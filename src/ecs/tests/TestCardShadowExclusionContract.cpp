@@ -16,34 +16,40 @@ static int g_fail = 0;
         }                                                                         \
     } while (0)
 
-static void TestResolutionMatrix()
+static void TestEmptyAndReversedDepthResolution()
 {
     ShadowDepthLayers layers;
-    CHECK(InsertShadowLayerCandidate(layers, { 0.2f, 11u }));
-    CHECK(InsertShadowLayerCandidate(layers, { 0.6f, 22u }));
-    CHECK(!InsertShadowLayerCandidate(layers, { 0.4f, 11u }));
-    CHECK(layers.nearest_owner == 11u && layers.nearest_depth == 0.2f);
-    CHECK(layers.secondary_owner == 22u && layers.secondary_depth == 0.6f);
+    const auto empty = ResolveExcludedShadowDepth(layers, 11u);
+    CHECK(empty.validity == ShadowDepthValidity::Empty && empty.depth == 0.0f);
 
-    // Own nearest layer is skipped; another caster behind it remains active.
-    CHECK(ResolveExcludedShadowDepth(layers, 11u) == 0.6f);
-    // Other receivers keep the nearest layer, including the owner of the second.
-    CHECK(ResolveExcludedShadowDepth(layers, 22u) == 0.2f);
-    CHECK(ResolveExcludedShadowDepth(layers, 33u) == 0.2f);
-    // Zero-init/unassigned material rows must not be excluded by any caster.
-    CHECK(ResolveExcludedShadowDepth(layers, kInvalidShadowOwnerId) == 0.2f);
+    // Reversed-Z: 0.8 is nearer than 0.4.
+    CHECK(InsertShadowLayerCandidate(layers, { 0.4f, 11u }));
+    CHECK(InsertShadowLayerCandidate(layers, { 0.8f, 22u }));
+    CHECK(InsertShadowLayerCandidate(layers, { 0.6f, 11u }));
+    CHECK(layers.nearest_owner == 22u && layers.nearest_depth == 0.8f);
+    CHECK(layers.secondary_owner == 11u && layers.secondary_depth == 0.6f);
+
+    const auto own = ResolveExcludedShadowDepth(layers, 22u);
+    CHECK(own.validity == ShadowDepthValidity::Valid && own.depth == 0.6f);
+    const auto second_owner = ResolveExcludedShadowDepth(layers, 11u);
+    CHECK(second_owner.validity == ShadowDepthValidity::Valid && second_owner.depth == 0.8f);
+    const auto background = ResolveExcludedShadowDepth(layers, 33u);
+    CHECK(background.validity == ShadowDepthValidity::Valid && background.depth == 0.8f);
+    const auto unassigned = ResolveExcludedShadowDepth(layers, kInvalidShadowOwnerId);
+    CHECK(unassigned.validity == ShadowDepthValidity::Valid && unassigned.depth == 0.8f);
 
     ShadowDepthLayers own_only;
-    CHECK(InsertShadowLayerCandidate(own_only, { 0.3f, 11u }));
-    CHECK(ResolveExcludedShadowDepth(own_only, 11u) == 1.0f);
-    CHECK(ResolveExcludedShadowDepth(own_only, 22u) == 0.3f);
+    CHECK(InsertShadowLayerCandidate(own_only, { 0.7f, 22u }));
+    CHECK(ResolveExcludedShadowDepth(own_only, 22u).validity == ShadowDepthValidity::Empty);
+    CHECK(ResolveExcludedShadowDepth(own_only, 33u).validity == ShadowDepthValidity::Valid);
+    CHECK(ResolveExcludedShadowDepth(own_only, 33u).depth == 0.7f);
 }
 
 static void TestInsertionOrderDoesNotChangeLayerMeaning()
 {
     const ShadowDepthCandidate candidates[] = {
-        { 0.55f, 50u }, { 0.15f, 10u }, { 0.30f, 30u }, { 0.10f, 10u },
-        { 0.20f, 20u }, { 0.45f, 40u }, { 0.05f, 10u }, { 0.70f, 60u }
+        { 0.45f, 50u }, { 0.85f, 10u }, { 0.70f, 30u }, { 0.90f, 10u },
+        { 0.80f, 20u }, { 0.55f, 40u }, { 0.95f, 10u }, { 0.30f, 60u }
     };
     ShadowDepthLayers expected_reference;
     for (const auto &candidate : candidates)
@@ -58,56 +64,78 @@ static void TestInsertionOrderDoesNotChangeLayerMeaning()
         CHECK(layers.nearest_depth == expected_reference.nearest_depth);
         CHECK(layers.secondary_owner == expected_reference.secondary_owner);
         CHECK(layers.secondary_depth == expected_reference.secondary_depth);
-        CHECK(layers.nearest_owner == 10u && layers.nearest_depth == 0.05f);
-        CHECK(layers.secondary_owner == 20u && layers.secondary_depth == 0.20f);
-        CHECK(ResolveExcludedShadowDepth(layers, 10u) == 0.20f);
-        CHECK(ResolveExcludedShadowDepth(layers, 20u) == 0.05f);
+        CHECK(layers.nearest_owner == 10u && layers.nearest_depth == 0.95f);
+        CHECK(layers.secondary_owner == 20u && layers.secondary_depth == 0.80f);
+        CHECK(ResolveExcludedShadowDepth(layers, 10u).depth == 0.80f);
+        CHECK(ResolveExcludedShadowDepth(layers, 20u).depth == 0.95f);
     }
 }
 
-static void TestRealOwnedFragmentsDoNotReplaceAnotherOwner()
+static void TestSameOwnerFragmentsAndEqualDepths()
 {
     ShadowDepthLayers layers;
-    InsertShadowLayerCandidate(layers, { 0.10f, 10u });
-    InsertShadowLayerCandidate(layers, { 0.20f, 10u });
+    InsertShadowLayerCandidate(layers, { 0.90f, 10u });
+    InsertShadowLayerCandidate(layers, { 0.80f, 10u });
     InsertShadowLayerCandidate(layers, { 0.50f, 20u });
     CHECK(layers.nearest_owner == 10u && layers.secondary_owner == 20u);
-    CHECK(ResolveExcludedShadowDepth(layers, 10u) == 0.50f);
-    CHECK(ResolveExcludedShadowDepth(layers, 20u) == 0.10f);
+    CHECK(ResolveExcludedShadowDepth(layers, 10u).depth == 0.50f);
+    CHECK(ResolveExcludedShadowDepth(layers, 20u).depth == 0.90f);
 
-    // Equal depths still keep distinct owners separable.
     ShadowDepthLayers equal_depth;
-    InsertShadowLayerCandidate(equal_depth, { 0.25f, 10u });
-    InsertShadowLayerCandidate(equal_depth, { 0.25f, 20u });
+    InsertShadowLayerCandidate(equal_depth, { 0.75f, 10u });
+    InsertShadowLayerCandidate(equal_depth, { 0.75f, 20u });
     CHECK(equal_depth.nearest_owner == 10u && equal_depth.secondary_owner == 20u);
-    CHECK(ResolveExcludedShadowDepth(equal_depth, 10u) == 0.25f);
+    CHECK(ResolveExcludedShadowDepth(equal_depth, 10u).depth == 0.75f);
+    CHECK(ResolveExcludedShadowDepth(equal_depth, 20u).depth == 0.75f);
 }
 
-static void TestInvalidInputFailsClosed()
+static void TestInvalidLayerDataIsExplicit()
 {
     ShadowDepthLayers layers;
     CHECK(!InsertShadowLayerCandidate(layers, { 0.2f, kInvalidShadowOwnerId }));
     CHECK(!InsertShadowLayerCandidate(layers, { -0.1f, 10u }));
     CHECK(!InsertShadowLayerCandidate(layers, { 1.1f, 10u }));
     CHECK(!InsertShadowLayerCandidate(layers, { NAN, 10u }));
-    CHECK(!layers.nearest_valid());
+    CHECK(!InsertShadowLayerCandidate(layers, { 0.0f, 10u }));
+    CHECK(ValidateShadowDepthLayers(layers) == ShadowDepthValidity::Empty);
 
-    ShadowDepthLayers invalid;
-    invalid.nearest_depth = 0.1f;
-    invalid.nearest_owner = 10u;
-    invalid.secondary_depth = 0.05f;
-    invalid.secondary_owner = 20u;
-    CHECK(!invalid.secondary_valid());
-    CHECK(ResolveExcludedShadowDepth(invalid, 10u) == 1.0f);
+    ShadowDepthLayers owned_zero;
+    owned_zero.nearest_owner = 10u;
+    CHECK(ValidateShadowDepthLayers(owned_zero) == ShadowDepthValidity::Invalid);
+    CHECK(ResolveExcludedShadowDepth(owned_zero, 10u).validity == ShadowDepthValidity::Invalid);
+
+    ShadowDepthLayers nearest_without_owner;
+    nearest_without_owner.nearest_depth = 0.8f;
+    CHECK(ValidateShadowDepthLayers(nearest_without_owner) == ShadowDepthValidity::Invalid);
+
+    ShadowDepthLayers duplicate_owner;
+    duplicate_owner.nearest_depth = 0.9f;
+    duplicate_owner.nearest_owner = 10u;
+    duplicate_owner.secondary_depth = 0.4f;
+    duplicate_owner.secondary_owner = 10u;
+    CHECK(ValidateShadowDepthLayers(duplicate_owner) == ShadowDepthValidity::Invalid);
+
+    ShadowDepthLayers secondary_without_nearest;
+    secondary_without_nearest.secondary_depth = 0.4f;
+    secondary_without_nearest.secondary_owner = 20u;
+    CHECK(ValidateShadowDepthLayers(secondary_without_nearest) == ShadowDepthValidity::Invalid);
+
+    ShadowDepthLayers secondary_nearer_than_nearest;
+    secondary_nearer_than_nearest.nearest_depth = 0.4f;
+    secondary_nearer_than_nearest.nearest_owner = 10u;
+    secondary_nearer_than_nearest.secondary_depth = 0.9f;
+    secondary_nearer_than_nearest.secondary_owner = 20u;
+    CHECK(ValidateShadowDepthLayers(secondary_nearer_than_nearest) == ShadowDepthValidity::Invalid);
+    CHECK(ResolveExcludedShadowDepth(secondary_nearer_than_nearest, 10u).validity == ShadowDepthValidity::Invalid);
 }
 
 int main()
 {
     logger::InitLogger(OS_TEXT("TestCardShadowExclusionContract"));
-    TestResolutionMatrix();
+    TestEmptyAndReversedDepthResolution();
     TestInsertionOrderDoesNotChangeLayerMeaning();
-    TestRealOwnedFragmentsDoNotReplaceAnotherOwner();
-    TestInvalidInputFailsClosed();
+    TestSameOwnerFragmentsAndEqualDepths();
+    TestInvalidLayerDataIsExplicit();
 
     if (g_fail)
     {
