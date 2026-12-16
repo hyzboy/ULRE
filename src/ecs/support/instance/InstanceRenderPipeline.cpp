@@ -1137,6 +1137,7 @@ namespace hgl::ecs
             scene::InstanceBatch &batch = record.batch;
             record.draw_ready = false;
             record.frame_slot = frame_slot;
+            record.material_rows_addr[pass_kind] = 0u;
             bindings[i] = { 0ul, 0u, 0u };
             if (!record.enabled || batch.IsEmpty())
                 continue;
@@ -1255,6 +1256,7 @@ namespace hgl::ecs
             BufferHandle draw_handle = batch.GetGPUBufferHandle(frame_slot);
             uint32_t draw_count = batch.GetUploadedCount(frame_slot);
             bool card_shadow = false;
+            bool owner_rows_compacted = false;
             if (use_card_shadow)
             {
                 const auto validation = scene::render::ValidateCardShadowProxyConfig(record.card_shadow_proxy);
@@ -1340,6 +1342,7 @@ namespace hgl::ecs
                 glm::vec3 local_min, local_max;
                 GetPrimitiveLocalBounds(record.primitive, local_min, local_max);
                 compact_rows_.Clear();
+                compact_owner_ids_.Clear();
                 const scene::ssbo::InstanceTransformRow *rows = batch.GetRows();
                 const uint32_t source_count = batch.GetInstanceCount();
                 const float viewport_w = static_cast<float>(viewport->GetViewportWidth());
@@ -1416,6 +1419,7 @@ namespace hgl::ecs
                                     continue;
                                 }
                                 compact_rows_.Add(rows[src]);
+                                compact_owner_ids_.Add(batch.GetInstanceShadowOwner(src));
                             }
                         }
                         else
@@ -1438,6 +1442,7 @@ namespace hgl::ecs
                             continue;
                         }
                         compact_rows_.Add(rows[src]);
+                        compact_owner_ids_.Add(batch.GetInstanceShadowOwner(src));
                     }
                 }
                 culling_stats_.instances_submitted += static_cast<uint64_t>(compact_rows_.GetCount());
@@ -1473,6 +1478,7 @@ namespace hgl::ecs
                             draw_addr = compact_addr;
                             draw_handle = compact;
                             draw_count = compact_count;
+                            owner_rows_compacted = true;
                         }
                     }
                 }
@@ -1480,6 +1486,55 @@ namespace hgl::ecs
             record.draw_instance_handle = draw_handle;
             record.draw_instance_addr = draw_addr;
             record.draw_instance_count = draw_count;
+
+            // Build per-instance material rows carrying stable receiver owners.
+            // Rows follow the final draw order (compacted rows keep their
+            // source instance identities); card proxy rows preserve batch order.
+            if (draw_count != 0u)
+            {
+                const uint32_t owner_count = draw_count;
+                const bool use_compact_owners = owner_rows_compacted
+                    && static_cast<uint32_t>(compact_owner_ids_.GetCount()) == owner_count;
+                if (!owner_rows_compacted
+                 || static_cast<uint32_t>(compact_owner_ids_.GetCount()) == owner_count)
+                {
+                    material_rows_.Clear();
+                    material_rows_.Reserve(static_cast<int>(owner_count));
+                    for (uint32_t n = 0u; n < owner_count; ++n)
+                    {
+                        const scene::render::ShadowOwnerId owner = use_compact_owners
+                            ? compact_owner_ids_[n]
+                            : batch.GetInstanceShadowOwner(n);
+                        ::hgl::mtl::MaterialInstanceAddresses row{};
+                        row.shadow_bias_multiplier = 1.0f;
+                        row.shadow_flags = 0u;
+                        row.shadow_owner_lo = static_cast<uint32_t>(owner & 0xFFFFFFFFu);
+                        row.shadow_owner_hi = static_cast<uint32_t>(owner >> 32u);
+                        material_rows_.Add(row);
+                    }
+
+                    BufferHandle &mtl_slot = record.material_rows_slots[pass_kind];
+                    const vk::BufferUsageFlags usage =
+                        vk::BufferUsageFlagBits::eStorageBuffer
+                        | vk::BufferUsageFlagBits::eShaderDeviceAddress;
+                    if (!mtl_slot.IsValid())
+                        mtl_slot = buffer_manager_->CreateDeviceBuffer(
+                            usage,
+                            static_cast<VkDeviceSize>(batch.GetCapacity())
+                                * sizeof(::hgl::mtl::MaterialInstanceAddresses),
+                            nullptr,
+                            vk::BufferAllocPolicy::Auto,
+                            vk::SharingMode::Exclusive);
+                    if (mtl_slot.IsValid()
+                     && buffer_manager_->WriteDeviceBuffer(
+                            mtl_slot, material_rows_.GetData(), 0u,
+                            owner_count * static_cast<uint32_t>(sizeof(::hgl::mtl::MaterialInstanceAddresses))))
+                    {
+                        record.material_rows_addr[pass_kind] =
+                            buffer_manager_->GetDeviceBufferAddressAligned16(mtl_slot).Resolve();
+                    }
+                }
+            }
 
             const uint64_t pos_addr = device_->GetBufferDeviceAddressAligned16(pos_vab->GetVkBuffer());
             const uint64_t color_addr = device_->GetBufferDeviceAddressAligned16(color_vab->GetVkBuffer());
@@ -1772,7 +1827,10 @@ namespace hgl::ecs
                 addr_global, addr_world,
                 command_gpu, nullptr, nullptr, nullptr, texture_binding_addr,
                 nullptr, nullptr, nullptr, active_cam_row,
-                ring_row * sizeof(::hgl::mtl::MeshDrawCommand));
+                ring_row * sizeof(::hgl::mtl::MeshDrawCommand),
+                0, 0,
+                static_cast<uint32_t>(::hgl::shader::contract::DrawPassFlag::EnableMeshletHiz),
+                record.material_rows_addr[pass_kind]);
 
             const uint32_t instance_count = record.draw_instance_count;
             if (instance_count == 0u)
@@ -1830,6 +1888,13 @@ namespace hgl::ecs
                         continue;
                     buffer_manager_->ReleaseDeviceBuffer(card_slot);
                     card_slot = BufferHandle{};
+                }
+                for (BufferHandle &mtl_slot : record->material_rows_slots)
+                {
+                    if (!mtl_slot.IsValid())
+                        continue;
+                    buffer_manager_->ReleaseDeviceBuffer(mtl_slot);
+                    mtl_slot = BufferHandle{};
                 }
             }
             if (buffer_manager_ && record->batch.HasGPUResource())

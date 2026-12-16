@@ -2,7 +2,7 @@
 // @ulre-codegen begin
 //   由 src/Tools/BufferGen/buffer_gen.py 生成，请勿手工修改。
 //   源：inc/hgl/scene/ubo/ShadowInfo.h → ShadowCascadeInfo
-//   布局：kind=struct bda=0 access=readwrite size=176 align=4 ref_align=16
+//   布局：kind=struct bda=0 access=readwrite size=208 align=4 ref_align=16
 //   说明：嵌套结构：被 ShadowInfo.cascades[4] 引用，自身不成块。
 // @ulre-codegen end
 // ─────────────────────────────────────────────────────────────────────────────
@@ -10,7 +10,7 @@
 // @ulre-codegen begin
 //   由 src/Tools/BufferGen/buffer_gen.py 生成，请勿手工修改。
 //   源：inc/hgl/scene/ubo/ShadowInfo.h → ShadowInfo
-//   布局：kind=ubo bda=1 access=readonly size=832 align=4 ref_align=16
+//   布局：kind=ubo bda=1 access=readonly size=960 align=4 ref_align=16
 //   说明：按帧槽各一份（ring[i] 对应帧槽 i）。
 // @ulre-codegen end
 // ─────────────────────────────────────────────────────────────────────────────
@@ -28,6 +28,8 @@ struct ShadowCascadeInfo
     vec4 cache_origin;
     uvec4 cache_offset;
     uvec4 cache_valid_rect;
+    uvec4 card_depth_tex;
+    uvec4 card_owner_tex;
 };
 
 struct ShadowInfoData

@@ -55,7 +55,7 @@ struct MaterialInstanceAddresses
     uint shadow_owner_lo;
     uint shadow_owner_hi;
 };
-layout(buffer_reference, scalar, buffer_reference_align=16) buffer MaterialInstanceAddressesRef
+layout(buffer_reference, scalar, buffer_reference_align=8) buffer MaterialInstanceAddressesRef
 {
     MaterialInstanceAddresses values[];
 };

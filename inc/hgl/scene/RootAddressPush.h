@@ -56,7 +56,10 @@ namespace hgl::scene
                                   VkDeviceSize l2w_index_offset        = 0,
                                   VkDeviceSize mtl_data_addrs_offset   = 0,
                                   uint32_t draw_pass_flags = static_cast<uint32_t>(
-                                      hgl::shader::contract::DrawPassFlag::EnableMeshletHiz))
+                                      hgl::shader::contract::DrawPassFlag::EnableMeshletHiz),
+                                  // Optional already-resolved BDA override for per-instance
+                                  // material rows owned by BufferManager handles.
+                                  uint64_t mtl_data_addrs_addr_override = 0)
     {
         if (!cmd || !dev || !layout)
             return;
@@ -88,6 +91,8 @@ namespace hgl::scene
         fill(ra.addr_l2w,                 l2w);
         fill(ra.addr_l2w_index,           l2w_index,          l2w_index_offset);
         fill(ra.addr_mtl_data_addrs,      mtl_data_addrs,     mtl_data_addrs_offset);
+        if (mtl_data_addrs_addr_override != 0)
+            ra.addr_mtl_data_addrs = mtl_data_addrs_addr_override;
         ra.addr_texture_references = addr_texture_references;
         fill(ra.addr_text_char_info,      text_char_info);
         fill(ra.addr_text_char_style,     text_char_style);

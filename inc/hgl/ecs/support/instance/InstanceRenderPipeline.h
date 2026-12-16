@@ -10,6 +10,7 @@
 #include<hgl/scene/render/CardShadowProxyContract.h>
 #include<hgl/ecs/core/entity/EntityHandle.h>
 #include<hgl/mtl/PipelineConfig.h>
+#include<hgl/mtl/ShaderBufferSources.h>
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/vk/VkContractAliases.h>
 #include<hgl/vk/VkFwd.h>
@@ -97,6 +98,9 @@ namespace hgl::ecs
             BufferHandle draw_instance_handle{};
             uint64_t draw_instance_addr = 0u;
             uint32_t draw_instance_count = 0u;
+            /// Per-instance MaterialInstanceAddresses rows carrying receiver ShadowOwnerId.
+            BufferHandle material_rows_slots[2]{};
+            uint64_t material_rows_addr[2]{ 0u, 0u };
             InstanceCoverageMode coverage_mode = InstanceCoverageMode::Opaque;
             scene::render::CardShadowProxyConfig card_shadow_proxy{};
             bool shadow_only = false; ///< Internal proxy draw: never enters color pass.
@@ -167,6 +171,8 @@ namespace hgl::ecs
         bool hism_enabled_ = true;
         CullingStats culling_stats_{};
         ValueArray<scene::ssbo::InstanceTransformRow> compact_rows_;
+        ValueArray<scene::render::ShadowOwnerId> compact_owner_ids_;
+        ValueArray<::hgl::mtl::MaterialInstanceAddresses> material_rows_;
         ValueArray<uint32_t> node_stack_;
         uint64_t shadow_caster_revision_ = 1u;
         ManagedArray<BatchRecord> batches_;

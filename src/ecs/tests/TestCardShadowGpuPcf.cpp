@@ -271,6 +271,7 @@ int main()
     vk::Texture2D *result_tex = nullptr;
     if (ok)
     {
+        // CreateTexture2D(TextureCreateInfo*) takes ownership and deletes tci.
         result_tci = new vk::TextureCreateInfo(PF_RGBA32F);
         result_tci->extent = { kW, kOutH, 1u };
         result_tci->usage = VkImageUsageFlags(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);

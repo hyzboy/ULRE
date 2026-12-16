@@ -28,6 +28,10 @@
 #include "module/provider/shadow/shadow_poisson.glsl"
 #include "module/provider/shadow/shadow_owner_sampling.glsl"
 
+// Per-invocation receiver owner consumed by the cascade sampler. Set by
+// GetShadowFactor before EvalPCFShadowAt; compatibility entries leave it zero.
+uvec2 g_shadow_receiver_owner = uvec2(0u);
+
 #if HGL_SHADOW_PCF_POISSON_TAPS > 0
 // Poisson 磁盘 PCF：返回受光比例 ∈ [0,1]（未乘 darkness）。
 // wrap_uv = true 时对每次采样做 fract() 环形寻址（滚动缓存 Toroidal Clipmap，
@@ -185,25 +189,48 @@ float EvalCascadePCF(uint c, vec3 light_ndc, vec2 shadow_uv, float bias_scale)
     const float layer         = float(shadow_info.cascades[c].shadow_tex.y);
     const uint  tex_handle    = shadow_info.cascades[c].shadow_tex.x;
 
-#if HGL_SHADOW_PCF_POISSON_TAPS > 0
-    const float unshadowed = EvalPoissonPCF(tex_handle, ShadowPCFSampler, phys_uv, texel,
-                                            pcf_radius, current_depth, toroidal_wrap,
-                                            ShadowPoissonPhase(gl_FragCoord.xy));
-#else
-    float lit = 0.0;
-    for (int dy = -1; dy <= 1; ++dy)
+    const uvec4 card_depth = shadow_info.cascades[c].card_depth_tex;
+    const uvec4 card_owner = shadow_info.cascades[c].card_owner_tex;
+    float unshadowed = 0.0f;
+    bool card_resolved = false;
+
+    // Card-proxy layers are optional per cascade. When present, resolve the
+    // receiver's own card per tap and combine with the ordinary hardware PCF;
+    // malformed card data falls back to the ordinary single-layer result.
+    if (card_depth.x != 0u)
     {
-        for (int dx = -1; dx <= 1; ++dx)
-        {
-            vec2 tap = phys_uv + vec2(float(dx), float(dy)) * (texel * pcf_radius);
-            tap = toroidal_wrap ? fract(tap)
-                                : clamp(tap, vec2(0.0), vec2(1.0));
-            lit += Sample2DArrayShadow(tex_handle, ShadowPCFSampler, tap, layer, current_depth);
-        }
+        const int card_status = EvalCombinedShadowPCF(
+            tex_handle, ShadowPCFSampler, uint(layer),
+            card_depth.x, card_owner.x, card_depth.z,
+            card_depth.y, card_owner.y, card_depth.w,
+            phys_uv, texel, pcf_radius, current_depth, toroidal_wrap,
+            ShadowPoissonPhase(gl_FragCoord.xy), g_shadow_receiver_owner,
+            unshadowed);
+        card_resolved = card_status >= 0;
     }
 
-    const float unshadowed = lit * (1.0 / 9.0);
+    if (!card_resolved)
+    {
+#if HGL_SHADOW_PCF_POISSON_TAPS > 0
+        unshadowed = EvalPoissonPCF(tex_handle, ShadowPCFSampler, phys_uv, texel,
+                                    pcf_radius, current_depth, toroidal_wrap,
+                                    ShadowPoissonPhase(gl_FragCoord.xy));
+#else
+        float lit = 0.0;
+        for (int dy = -1; dy <= 1; ++dy)
+        {
+            for (int dx = -1; dx <= 1; ++dx)
+            {
+                vec2 tap = phys_uv + vec2(float(dx), float(dy)) * (texel * pcf_radius);
+                tap = toroidal_wrap ? fract(tap)
+                                    : clamp(tap, vec2(0.0), vec2(1.0));
+                lit += Sample2DArrayShadow(tex_handle, ShadowPCFSampler, tap, layer, current_depth);
+            }
+        }
+
+        unshadowed = lit * (1.0 / 9.0);
 #endif
+    }
 
     return mix(shadow_info.cascades[c].shadow_params.z, 1.0, unshadowed);
 }
@@ -447,6 +474,7 @@ float GetShadowFactor(SurfaceInput surface, uint data_index)
                                                * receive_params.bias_multiplier);
 #endif
 
+    g_shadow_receiver_owner = receive_params.owner;
     return EvalPCFShadowAt(sample_pos, surface.worldPos, receive_params.bias_multiplier);
 }
 

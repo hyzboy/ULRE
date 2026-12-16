@@ -47,9 +47,16 @@ namespace hgl::scene
         Vector4f cache_origin           = Vector4f(0.0f);
         Vector4u cache_offset           = Vector4u(0);
         Vector4u cache_valid_rect       = Vector4u(0);
+
+        /// Card-proxy owner-aware layers (bindless handles; all zero = legacy
+        /// single-layer path). \n card_depth_tex: x=layer1 depth, y=layer2 depth,
+        /// z=layer1 bindless layer, w=layer2 bindless layer. \n card_owner_tex:
+        /// x=layer1 packed owner, y=layer2 packed owner.
+        Vector4u card_depth_tex         = Vector4u(0);
+        Vector4u card_owner_tex         = Vector4u(0);
     };
 
-    static_assert(sizeof(ShadowCascadeInfo) == 176, "ShadowCascadeInfo size must be 176 bytes for std140 ABI");
+    static_assert(sizeof(ShadowCascadeInfo) == 208, "ShadowCascadeInfo size must be 208 bytes for std140 ABI");
 
     /**
      * CPU 侧的滚动缓存状态。
@@ -94,5 +101,5 @@ namespace hgl::scene
         ShadowCascadeInfo cascades[kMaxShadowCascades];
     };
 
-    static_assert(sizeof(ShadowInfo) == 832, "ShadowInfo size must be 832 bytes for std140 ABI");
+    static_assert(sizeof(ShadowInfo) == 960, "ShadowInfo size must be 960 bytes for std140 ABI");
 }
