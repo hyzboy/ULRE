@@ -9,6 +9,7 @@
 #include <hgl/vk/CommandBuffer.h>
 #include <hgl/vk/buffer/Buffer.h>
 #include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
+#include <hgl/type/Smart.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 #include <cmath>
@@ -145,8 +146,8 @@ int main()
               sizeof(PushConstants))
         : nullptr;
     ok = ok && pipeline != nullptr;
-    ComputeCmdBuffer *cmd = ok ? dev->CreateComputeCommandBuffer("CardShadowLayersProbe") : nullptr;
-    vk::Queue *queue = ok ? dev->CreateQueue("CardShadowLayersProbe") : nullptr;
+    AutoDelete<ComputeCmdBuffer> cmd(ok ? dev->CreateComputeCommandBuffer("CardShadowLayersProbe") : nullptr);
+    AutoDelete<vk::Queue> queue(ok ? dev->CreateQueue("CardShadowLayersProbe") : nullptr);
     ok = ok && cmd && queue;
     GpuSubmissionToken submitted_token{};
     if (ok)
@@ -202,15 +203,20 @@ int main()
 
     if (pipeline && gc && gc->GetMaterialManager())
         gc->GetMaterialManager()->ReleaseComputePipeline(pipeline);
-    if (gc && ok)
+    if (gc)
     {
+        // Sanitize both success and failure paths: a valid submission credential
+        // must be retired even when WaitLastSubmitFence or readback failed.
+        if (submitted_token.IsValid() && queue && !queue->WaitLastSubmitFence())
+            dev->WaitIdle();
         gc->DispatchCredentialRetires(submitted_token);
         gc->PumpBufferRetirement();
     }
-    if (cmd)
-        delete cmd;
-    if (queue)
-        delete queue;
+    // Ensure the queue/commands no longer reference the buffers before destruction.
+    if (dev && !dev->WaitIdle())
+        ok = false;
+    cmd = nullptr;
+    queue = nullptr;
     if (input)
         BufferLifecycleAccess::Destroy(input);
     if (output)
