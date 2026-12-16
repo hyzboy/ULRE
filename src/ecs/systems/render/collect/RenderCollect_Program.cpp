@@ -678,10 +678,23 @@ namespace hgl::ecs
         const AnsiString &ambient_provider = ResolveAmbientProviderModule(world);
         const auto purpose = shadow_pass ? ::hgl::mtl::ShaderProgramPurpose::ShadowDepth
                                          : ::hgl::mtl::ShaderProgramPurpose::ForwardColor;
+        // Meshlet Task/Mesh（meshlet_64.mesh）只接受 vec3 位置：
+        // 它直接调用位置解码模块的 ReadVertexAttributes()/ApplyVertexSkinning()，
+        // 并把 DGF 解出的 vec3 位置写回全局 Position。2D 位置格式（VF_V2F 等）
+        // 同样可能由 GeometryCreater 自动生成 meshlet 数据，但进入该管线必然编译失败
+        // （TextureQuad 即如此）；这类几何只能走 tri_192 直通路径。
+        const bool meshlet_position_supported =
+            vertex_format
+            && [&]()
+            {
+                const auto *position = vertex_format->Find(graph::VertexSemantic::Position);
+                return position && position->format == VK_FORMAT_R32G32B32_SFLOAT;
+            }();
         const bool build_meshlet_task_pipeline =
             !shadow_pass
             && primitive_type == graph::PrimitiveType::Triangles
-            && use_meshlet_task_pipeline;
+            && use_meshlet_task_pipeline
+            && meshlet_position_supported;
         const auto build_hash = ::hgl::mtl::HashMaterialProgramBuildContext(
             primitive_type, vertex_format,
             graphics->GetPhysicalDeviceProfile(), purpose, ambient_provider.c_str(),

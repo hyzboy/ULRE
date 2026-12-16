@@ -50,11 +50,12 @@ private:
     * @param height 字符高度(像素)
     * @return 字体源，失败返回 nullptr
     */
-    static FontSourceLease CreateMonoBitmapFontSource(const OSString &filename, const int width, const int height)
+    static FontSourceLease CreateMonoBitmapFontSource(const char *tag, const OSString &filename, const int width, const int height)
     {
         // 创建 + 加载 + 接管一步完成：数据源与聚合体都归注册表所有，
         // 调用方拿不到「自己 new 一个再 delete」的中间形态。
-        return AdoptMonoBitmapFont(filename, width, height, "TextDrawMonoBitmap");
+        // 标签是注册表的去重键：每个直连源必须使用不同的标签。
+        return AdoptMonoBitmapFont(filename, width, height, tag);
     }
 
     bool CreateTextLine(FontSource *fs,const layout::CharStyle &cs,const os_char *text,const math::Vector2i &position)
@@ -131,12 +132,12 @@ protected:
             return(false);
 
         // 1. 8x16 点阵字体：VGA8.F16
-        font_vga16=CreateMonoBitmapFontSource(OS_TEXT("res/font/VGA8.F16"), 8, 16);
+        font_vga16=CreateMonoBitmapFontSource("TextDrawMonoBitmap/VGA8.F16", OS_TEXT("res/font/VGA8.F16"), 8, 16);
         if(!font_vga16)
             return(false);
 
         // 2. 8x8 点阵字体：FM-T-437.F08
-        font_fmt08=CreateMonoBitmapFontSource(OS_TEXT("res/font/FM-T-437.F08"), 8, 8);
+        font_fmt08=CreateMonoBitmapFontSource("TextDrawMonoBitmap/FM-T-437.F08", OS_TEXT("res/font/FM-T-437.F08"), 8, 8);
         if(!font_fmt08)
             return(false);
 

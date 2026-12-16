@@ -83,6 +83,15 @@ namespace hgl::scene
 
         FontSourceLease lease = AdoptFontSource(mono, tag);
 
+        if (!lease)
+        {
+            // 接管失败：所有权仍在本地，必须回滚，不能泄漏。
+            DestroyUnadoptedDataSource(mono);
+            if (out_source)
+                *out_source = nullptr;
+            return FontSourceLease();
+        }
+
         // 出参是**非拥有**观察指针：租约在，数据源就在（聚合体持有它的所有权）。
         if (out_source)
             *out_source = lease ? mono : nullptr;
