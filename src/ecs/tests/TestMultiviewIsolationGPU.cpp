@@ -60,9 +60,18 @@ int main()
     AppFramework app(OS_TEXT("TestMultiviewIsolationGPU"));
     if(!app.Init(128,128))
     {
-        GLogWarning("[MultiviewIsolation] no Vulkan device/window; skipping");
+        const bool env_unavailable=app.IsInitEnvironmentUnavailable();
+        if(env_unavailable)
+        {
+            GLogWarning("[MultiviewIsolation] no graphics session/Vulkan device; skipping");
+        }
+        else
+        {
+            GLogError("[MultiviewIsolation] AppFramework::Init failed (failure=%d)",
+                      static_cast<int>(app.GetInitFailure()));
+        }
         (void)app.Close();
-        return 77;
+        return env_unavailable?77:1;
     }
 
     bool ok=true;

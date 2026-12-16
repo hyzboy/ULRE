@@ -46,7 +46,21 @@ int main()
 {
     hgl::logger::InitLogger(OS_TEXT("TestMultiframeOffscreenGPU"));
     AppFramework app(OS_TEXT("TestMultiframeOffscreenGPU"));
-    if(!app.Init(128,128)){ (void)app.Close(); return 77; }
+    if(!app.Init(128,128))
+    {
+        const bool env_unavailable=app.IsInitEnvironmentUnavailable();
+        if(env_unavailable)
+        {
+            GLogWarning("[MultiframeOffscreen] no graphics session/Vulkan device; skipping");
+        }
+        else
+        {
+            GLogError("[MultiframeOffscreen] AppFramework::Init failed (failure=%d)",
+                      static_cast<int>(app.GetInitFailure()));
+        }
+        (void)app.Close();
+        return env_unavailable?77:1;
+    }
     bool ok=true;
     auto *graphics=app.GetECSContext()->Environment().GetGraphicsContext();
     auto *rtm=graphics?graphics->GetRenderTargetManager():nullptr;

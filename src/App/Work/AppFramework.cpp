@@ -456,6 +456,7 @@ namespace hgl::app
     {
         (void)argc;
         (void)argv;
+        init_failure_ = AppInitFailure::None;
 
         if (APP_FRAMEWORK_COUNT == 0)
         {
@@ -463,7 +464,10 @@ namespace hgl::app
             // 此时 SPV 全部来自预烘焙资产，生成器初始化必须整段消失，否则会拉入 glslang。
 #if ULRE_ENABLE_SHADER_PROGRAM_BUILD
             if (!graph::InitShaderCompiler())
+            {
+                init_failure_ = AppInitFailure::InitializationFailed;
                 return false;
+            }
             // 插件就绪后立刻装领域构建后端（原先由生命周期钩子在 InitShaderCompiler
             // 内部触发；改为显式调用，链接器凭引用自然拉入后端 TU）。
             ::hgl::mtl::InstallDomainShaderBuildBackend();
@@ -518,12 +522,16 @@ namespace hgl::app
         {
             win = CreateRenderWindow(app_name);
             if (!win)
+            {
+                init_failure_ = AppInitFailure::EnvironmentUnavailable;
                 return false;
+            }
 
             if (!win->Create(w, h))
             {
                 delete win;
                 win = nullptr;
+                init_failure_ = AppInitFailure::EnvironmentUnavailable;
                 return false;
             }
 
@@ -533,7 +541,10 @@ namespace hgl::app
         {
             // 外部注入的窗口：仅同步初始尺寸（不创建 OS 窗口）
             if (!win->Create(w, h))
+            {
+                init_failure_ = AppInitFailure::EnvironmentUnavailable;
                 return false;
+            }
         }
 
         // Create Vulkan instance
@@ -541,24 +552,36 @@ namespace hgl::app
 
         inst = CreateVulkanInstance(u8_app_name);
         if (!inst)
+        {
+            init_failure_ = AppInitFailure::EnvironmentUnavailable;
             return false;
+        }
 
         // Create Vulkan device
         vk::HardwareRequirement vh_req;
 
         device = vk::CreateRenderDevice(inst, win, &vh_req);
         if (!device)
+        {
+            init_failure_ = AppInitFailure::EnvironmentUnavailable;
             return false;
+        }
 
         win->AddChildDispatcher(this);
 
         // Create graphics context
         graphics_context = new scene::GraphicsContext(device);
         if (!graphics_context)
+        {
+            init_failure_ = AppInitFailure::InitializationFailed;
             return false;
+        }
 
         if (!graphics_context->Initialize())
+        {
+            init_failure_ = AppInitFailure::InitializationFailed;
             return false;
+        }
 
         // Create render context
         render_context = std::make_unique<scene::RenderContext>();
@@ -611,6 +634,7 @@ namespace hgl::app
             if (!default_ecs_context->Initialize(device, GetSwapchainRenderTarget()))
             {
                 GLogError("[AppFramework] ECSContext::Initialize failed; aborting startup");
+                init_failure_ = AppInitFailure::InitializationFailed;
                 return false;
             }
         }
