@@ -144,13 +144,15 @@ namespace hgl::mtl
     // payload_index 指向全局池（PBRSurface / EmissiveSurface / TransmissionSurface）的行号；
     // texture_reference_index 指向每材质 MaterialTextureReferencePool 的行号。
     //
-    // 后两个字段是**接收侧阴影参数**（D3）：阴影接收是逐图元的着色决策
-    // （ShadowProxy::receive_shadow / bias_multiplier），不是材质业务数据，
-    // 也不是逐批次共享量，故携带在本行——FS 已按 dataIndex（= 本表行号）寻址。
+    // 后四个字段是**接收侧阴影参数**：shadow_bias_multiplier / shadow_flags 是
+    // 既有接收旋钮（D3）；shadow_owner_lo/hi 是 64 位 ShadowOwnerId 的两半
+    // （bit63=1 实体命名空间，bit62=1 逐实例命名空间，0/0=无身份）。
+    // 接收者是逐图元着色决策，不是材质业务数据，也不是逐批次共享量。
     //
     // 零值即引擎默认，任何零初始化的行（文本/线条/示例自建行）行为与 D3 之前一致：
     //   shadow_bias_multiplier 0 → 视为 1.0（引擎默认倍率）
     //   shadow_flags            0 → 未置位 = 正常接收阴影
+    //   shadow_owner_lo/hi      0 → 无自身身份（不排除任何遮挡）
     //
     // 单一真源（X 列表）：CPU struct / 布局断言全部从这一份生成——改字段只改这里。
     //
@@ -163,7 +165,9 @@ namespace hgl::mtl
         M(payload_index,           "uint",  uint32_t)      \
         M(texture_reference_index, "uint",  uint32_t)      \
         M(shadow_bias_multiplier,  "float", float)         \
-        M(shadow_flags,            "uint",  uint32_t)
+        M(shadow_flags,            "uint",  uint32_t)      \
+        M(shadow_owner_lo,         "uint",  uint32_t)      \
+        M(shadow_owner_hi,         "uint",  uint32_t)
 
     /// shadow_flags 位定义
     enum MaterialShadowFlags : uint32
@@ -198,7 +202,7 @@ namespace hgl::mtl
         static_cast<uint32>(sizeof(kMaterialInstanceAddressesFieldNames)
                            / sizeof(kMaterialInstanceAddressesFieldNames[0]));
 
-    // 布局断言（scalar 布局，全标量成员无 padding）：4×4B = 16B，逐字段 4B 连续。
+    // 布局断言（scalar 布局，全标量成员无 padding）：6×4B = 24B，逐字段 4B 连续。
     constexpr bool MaterialInstanceAddressesLayoutValid() noexcept
     {
         const size_t offsets[] =

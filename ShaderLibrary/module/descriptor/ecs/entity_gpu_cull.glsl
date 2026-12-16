@@ -54,7 +54,7 @@ layout(push_constant) uniform PushConstants
     uint64_t indirect_commands_addr; // icb（VkDrawMeshTasksIndirectCommandEXT ×12B）
     uint64_t l2w_out_addr;           // per-batch l2w_index 表（u32×4B/行）
     uint64_t cmds_out_addr;          // per-batch mesh 参数表（MeshDrawCommand 8B/行）
-    uint64_t mtl_out_addr;           // per-batch 材质行表（MaterialInstanceAddresses 16B/行）
+    uint64_t mtl_out_addr;           // per-batch 材质行表（MaterialInstanceAddresses 24B/行）
     uint64_t draw_count_addr;        // 幸存计数
     uint64_t batch_tag_addr;         // T3i：批标签数组（当前帧槽；0xFFFFFFFF = 不属任何接管批）
     uint64_t batch_info_addr;        // T3i：批分区表（BatchInfoRow × batch_count）
@@ -418,16 +418,17 @@ layout(buffer_reference, scalar, buffer_reference_align=4) buffer BatchCmdsOutRe
     BatchCmdRow cmds[];
 };
 
-// 输出（形态 B）：per-batch 材质行表（CPU 端 MaterialInstanceAddresses 16B 四字段；
-// 消费点 = MTL_ROW/MTL_TEX 宏 `values[data_index]`）。阴影两位恒写 0 = 引擎默认
-//（正常受影 / 倍率 1.0）——与 CPU 写行在"未挂 ShadowProxy"场景逐字节一致；
-// 非默认实体由 CPU guard 挡在接管范围外。
+// 输出（形态 B）：per-batch 材质行表（CPU 端 MaterialInstanceAddresses 24B 六字段；
+// 消费点 = MTL_ROW/MTL_TEX 宏 `values[data_index]`）。shadow_owner_lo/hi 由实体
+// slot+generation 构成 bit63 命名空间身份（generation=0 ⇒ 0/0 无身份）。
 struct MtlRow
 {
     uint  payload_index;
     uint  texture_reference_index;
     float shadow_bias_multiplier;
     uint  shadow_flags;
+    uint  shadow_owner_lo;
+    uint  shadow_owner_hi;
 };
 
 layout(buffer_reference, scalar, buffer_reference_align=4) buffer MtlRowsOutRef
@@ -714,11 +715,18 @@ uint emit_bucket_instance(const uint blk,
     else
         L2WIndexOutRef(pc.l2w_out_addr).values[inst_row] = transform_id;
 
+    const uint64_t shadow_owner = (entity.entity_generation == 0u)
+        ? uint64_t(0)
+        : (uint64_t(1) << uint64_t(63))
+        | (uint64_t(entity.entity_generation) << uint64_t(32))
+        | uint64_t(entity_index);
     MtlRowsOutRef(pc.mtl_out_addr).values[inst_row] =
         MtlRow(material_id,
                texture_id,
                entity.shadow_bias_multiplier,
-               entity.shadow_receive == 0u ? 1u : 0u);
+               entity.shadow_receive == 0u ? 1u : 0u,
+               uint(shadow_owner & uint64_t(0xFFFFFFFF)),
+               uint(shadow_owner >> uint64_t(32)));
 
     if (pc.bone_offset_out_addr != uint64_t(0))
         BoneOffsetOutRef(pc.bone_offset_out_addr).values[inst_row] = entity.bone_palette_offset;

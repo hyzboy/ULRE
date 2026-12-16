@@ -52,7 +52,7 @@ C4 基础缓存：卡片批次纳入静态阴影快照（实例数据、纹理�
 ## 当前剩余工作包（详见会话计划）
 
 1. **P1 `shadow-owner-identity`（已完成）**：逐实例 owner 改为每次 `AddInstance` 单调分配的 bit-62 身份，`SetInstance` 更新保持身份；`Clear/Configure` 使旧身份失效，复用行号得到新身份；生成号溢出饱和为无效，不回绕。批次级 owner 与实体 owner 原语义保留。
-2. **P2 `shadow-gpu-pcf`**：接收者身份送入片元着色器，验证整数 bindless 或经过设备验证的等价方案，在真实 GPU shader 内逐 tap 选层并与 CPU 参考对拍；不得用 CPU 读回后的过滤代替。
+2. **P2 `shadow-gpu-pcf`（已完成采样路径与接收身份行）**：采用无需新增全局 descriptor binding 的等价整数通道：owner 以四个 16 位块无损存入 RGBA32F，通过现有浮点 bindless `texture2DArray` 的 `texelFetch` 精确读取；R32F 深度层在 `shadow_owner_sampling.glsl` 中按接收者 owner 逐 tap 选层并与 CPU 参考对拍。`TestCardShadowGpuPcf` 在真实 RX 6700 XT（Vulkan validation 开启）上覆盖 6 组接收者/模式（自身、其他、无身份、抖动、wrap），1536 像素与 CPU 参考一致，记录自身跳过 6128 次、与单层 naive 不同 822 像素，无 validation 错误。生产 per-draw `MaterialInstanceAddresses` 行扩展 `shadow_owner_lo/hi`，GPU 剔除写实体 slot+generation owner，`shadow_pcf` 读取到 `ShadowReceiveParams`；CSM 生产目标、组合普通遮挡和最终 ABI 接入属于 P3。
 3. **P3 `shadow-csm-layers`**：生产 CSM 目标与 caster 输出普通深度和卡片身份/多层；普通无身份 caster 仍保留遮挡；PCF 接入生产 `ShadowInfo`，此时尚不公开启用 `exclude_self`。
 4. **P4 `shadow-csm-cache-life`**：静/动态缓存失效、滚动条带、多级联、多帧在途与资源退休。
 5. **P5 `shadow-enable-exclusion`**：公开启用 `exclude_self=true` 并完成模型/2D 实例双路径 GPU 遮挡矩阵。

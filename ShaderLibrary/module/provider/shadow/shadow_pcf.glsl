@@ -16,7 +16,6 @@
 #include "module/interface/surface_interface.glsl"
 #include "module/descriptor/bindless_textures.glsl"
 #include "module/descriptor/ubo/scene_ubo.glsl"
-
 // ── PCF 采样方式（编译期宏，由 ShaderGen 生成 GLSL 时注入）─────────────────
 // 值 = Poisson 磁盘采样数：
 //   0   → 旧版 3x3 网格盒式采样（保留以便 A/B 对比与回退）
@@ -26,32 +25,10 @@
 #ifndef HGL_SHADOW_PCF_POISSON_TAPS
 #define HGL_SHADOW_PCF_POISSON_TAPS 16
 #endif
+#include "module/provider/shadow/shadow_poisson.glsl"
+#include "module/provider/shadow/shadow_owner_sampling.glsl"
 
 #if HGL_SHADOW_PCF_POISSON_TAPS > 0
-// 32 点 Poisson 磁盘（固定种子生成，半径归一化到 1，最小间距 ≈ 0.27）。
-// 采样范围与旧版 3x3 盒式一致：偏移量 = 磁盘坐标 * texel * pcf_radius。
-const vec2 ShadowPoissonDisk[32] = vec2[32](
-    vec2( 0.000000,  0.000000), vec2(-0.978611, -0.205718), vec2( 0.733448,  0.676034),
-    vec2( 0.004679, -0.997756), vec2( 0.927512, -0.349982), vec2(-0.330630,  0.941093),
-    vec2(-0.839914,  0.453569), vec2(-0.482138, -0.560177), vec2( 0.385253, -0.536410),
-    vec2( 0.159607,  0.559925), vec2( 0.571619,  0.115694), vec2(-0.348539,  0.358100),
-    vec2(-0.035266, -0.447095), vec2(-0.482025, -0.118002), vec2( 0.289812,  0.948986),
-    vec2( 0.988193,  0.026413), vec2( 0.402792, -0.912604), vec2(-0.762932,  0.103883),
-    vec2( 0.737857, -0.672531), vec2(-0.652872,  0.732887), vec2(-0.345053, -0.899931),
-    vec2( 0.319079, -0.148446), vec2( 0.492496,  0.443917), vec2(-0.855182, -0.515254),
-    vec2( 0.900179,  0.351873), vec2(-0.145322,  0.685199), vec2( 0.647886, -0.202118),
-    vec2( 0.254332,  0.223268), vec2(-0.046856,  0.340706), vec2(-0.020054,  0.942472),
-    vec2( 0.436034,  0.718961), vec2( 0.140202, -0.678706));
-
-// 每片元旋转相位：gl_FragCoord 生成交错梯度噪声（Jimenez）再映射到 [0, 2π)。
-// 不抖动时固定采样图案会在大平面上形成结构性走样。
-float ShadowPoissonPhase(vec2 frag_coord)
-{
-    const float noise =
-        fract(52.9829189 * fract(0.06711056 * frag_coord.x + 0.00583715 * frag_coord.y));
-    return noise * 6.28318530717958648;
-}
-
 // Poisson 磁盘 PCF：返回受光比例 ∈ [0,1]（未乘 darkness）。
 // wrap_uv = true 时对每次采样做 fract() 环形寻址（滚动缓存 Toroidal Clipmap，
 // 仅当该级联 cache_offset 非零时由调用方开启）；false 时越界 tap 钳在贴图
@@ -157,6 +134,7 @@ struct ShadowReceiveParams
 {
     bool  receive;
     float bias_multiplier;
+    uvec2 owner;
 };
 
 ShadowReceiveParams GetShadowReceiveParams(uint data_index)
@@ -164,6 +142,7 @@ ShadowReceiveParams GetShadowReceiveParams(uint data_index)
     ShadowReceiveParams params;
     params.receive         = true;
     params.bias_multiplier = 1.0;
+    params.owner           = uvec2(0u);
 
     if (pc_root.addr_mtl_data_addrs == uint64_t(0))
         return params;
@@ -177,6 +156,7 @@ ShadowReceiveParams GetShadowReceiveParams(uint data_index)
     params.bias_multiplier = row.shadow_bias_multiplier > 0.0
                                  ? row.shadow_bias_multiplier
                                  : 1.0;
+    params.owner = uvec2(row.shadow_owner_lo, row.shadow_owner_hi);
     return params;
 }
 

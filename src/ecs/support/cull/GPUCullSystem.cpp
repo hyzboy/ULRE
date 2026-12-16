@@ -1539,12 +1539,13 @@ namespace hgl::ecs
         // ── 形态 B（T3f-2）gather 输出表：输入 pass 两块 + MainLate 独立第三扇区 ──
         // 行距契约（与着色器镜像逐字段一致，§8.2d 的"读真源零复制"口径）：
         //   l2w_out  = uint32 × 4 B/行；cmds_out = MeshDrawCommand 8 B/行；
-        //   mtl_out  = MaterialInstanceAddresses 16 B/行。
+        //   mtl_out  = MaterialInstanceAddresses 24 B/行（含 64 位接收者 owner）。
         // usage：STORAGE（CS 写）+ INDIRECT（icb/count 已有；三张行表被 mesh shader
         // 经 BDA 解引用 ⇒ SHADER_DEVICE_ADDRESS 必带，与 §7.6 设备地址纪律一致）。
         const VkDeviceSize l2w_bytes  = VkDeviceSize(kCullOutputRows) * sizeof(uint32_t);
         const VkDeviceSize cmds_bytes = VkDeviceSize(kCullOutputCommandCount) * 8; // MeshDrawCommand
-        const VkDeviceSize mtl_bytes  = VkDeviceSize(kCullOutputRows) * 16;   // MaterialInstanceAddresses
+        const VkDeviceSize mtl_bytes  = VkDeviceSize(kCullOutputRows)
+                                      * sizeof(::hgl::mtl::MaterialInstanceAddresses);
         const VkDeviceSize custom_data_bytes = VkDeviceSize(kCullOutputRows) * 16; // InstanceCustomData (16 B)
 
         vk::BufferUsageFlags gather_usage =

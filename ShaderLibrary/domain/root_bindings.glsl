@@ -41,7 +41,7 @@ layout(push_constant) uniform RootAddresses
 // 材质实例行寻址。`.mi.toml`（MaterialRecipe）在运行时只是一行 BDA 记录，
 // 从不参与编译——这是"材质实例不需要独立 SPV"的物理依据。
 //
-// ⚠ 下面这 4 个字段是**手写**的（域固定架构下不再由发射器遍历 X 列表生成）。
+// ⚠ 下面这 6 个字段是**手写**的（域固定架构下不再由发射器遍历 X 列表生成）。
 // 字段名与顺序必须与 inc/hgl/mtl/ShaderBufferSources.h 的
 // `HGL_MATERIAL_INSTANCE_ADDRESSES_FIELD_LIST` 完全一致——顺序决定行内偏移，
 // 错位即静默读错字段。该不变量由 TestCSMIncrementalPass Test 14 ②
@@ -52,6 +52,8 @@ struct MaterialInstanceAddresses
     uint texture_reference_index;
     float shadow_bias_multiplier;
     uint shadow_flags;
+    uint shadow_owner_lo;
+    uint shadow_owner_hi;
 };
 layout(buffer_reference, scalar, buffer_reference_align=16) buffer MaterialInstanceAddressesRef
 {
