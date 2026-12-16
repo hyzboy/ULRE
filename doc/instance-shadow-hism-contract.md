@@ -1,0 +1,42 @@
+# 实例阴影、可见性与 HISM 契约（阶段 A）
+
+本文件记录阶段 A 核对的调度事实和执行约束；不代表阴影、剔除或 HISM 已经实现。
+
+## 已核对的当前路径
+
+- `InstanceBuildSystem` 处于 `RenderBatch`，调用 `InstanceRenderPipeline::RunBuild()`；`InstanceRenderSystem` 处于 `RenderDrawSubmit`，调用 `Render()`。两者由 `EnsureCoreEcsSystems()` 注册。
+- `MainLightShadowSystem` 以光源相机为 `req.camera`、设置 `is_shadow_pass` 和 `shadow_reference_camera`，调用 `context->RenderTo(req)`。
+- `WorldRenderRunner::RenderDrawOnly()` 经 `FramePassScheduler` 的 `ForwardPass` 回调执行 `RenderCollect` 到 `RenderStat` 区间，包含 `RenderBatch` 和 `RenderDrawSubmit`，因此 shadow 绘制路径包含实例 `RunBuild()`/`Render()`；仍需在 B 包用实际 GPU 用例验证。
+- 当前 `RenderTo()` 用 `req.is_shadow_pass || foreign_target` 设置 `PassScope::BeginShadow`。因此 `IsShadowPass()` 不是 CSM 的专属证据，纯颜色外来 RT 与普通 depth-only pass 也不能被误当成 CSM。
+- `Render()` 当前对 `GetColorCount()==0` 直接返回，所以实例不会写入阴影深度；仅删除该判断没有实现阴影。
+- `stage_common_head.glsl` 把 `gl_InstanceIndex` 定义为 `first_instance + gl_WorkGroupID.y`；实例变换读取原始行，`interDataIndexID` 和纹理数组 provider 也读取同一原始行。筛选后不能只减少任务组数量，必须携带原始实例身份映射，并让所有消费者一致使用。
+
+## 批次和数据版本契约
+
+- `InstanceBatch::Configure()`、`AddInstance()`、`SetInstance()`、`Clear()` 是当前允许的变更入口；它们递增 `data_revision`。`Configure()` 和 `Clear()` 同时递增 `generation`，用于识别清空后复用的行索引。
+- 已移除可写的 `InstanceBatch::GetRows()`；只读访问返回 const 指针。后续若需要批量编辑，应通过显式提交并递增版本的接口，不能让外部长期持有裸指针写回。
+- `InstanceTransformBatchConfig::mobility` 属于批次，默认 `Static`；动态批次不得进入静态缓存/HISM 静态树。
+- 行索引只在当前 generation 内有效，不承诺跨 `Clear`、销毁或未来删除操作永久稳定。
+
+## 可见性结果契约
+
+- `InstanceVisibilityKind` 区分颜色与 shadow cascade；`InstanceVisibilityKey` 记录世界、批次槽与 generation、数据版本、视图、pass 序号、级联、目标 generation 和帧槽。仅帧槽或只读批次索引都不足以区分同帧多 pass。
+- `visible_slot -> source_instance_id` 映射必须非越界且无重复；空映射合法并要求绘制 0 个实例。具体映射表或紧凑行方案在 B/C 实现，同版本绑定原始实例数据。
+- 保守世界 AABB 仅覆盖 World 朝向/尺寸：局部 AABB 经行旋转基与缩放的绝对值计算。视图相关模式、无法证明或非有限输入必须保留/诊断，不得据此剔除。
+- 所有数据变更、材质/覆盖和资源可用性变化须在 CSM 决定更新前使相关缓存失效；实例 revision 不会自动推进 ECS 的空间 revision。
+
+## 同步与所有权审计清单
+
+| 产物 | 生产者 → 消费者 | 必须绑定的身份 |
+|---|---|---|
+| 原始实例行 | `InstanceBatch` staging → upload → mesh/fragment | generation、data revision、frame slot |
+| 静态层级 | 实例数据/几何边界 → 各视图遍历 | 构建版本、失效、回退、退休 |
+| 可见映射/计数 | 剔除 → draw/mesh/fragment | 世界、批次、pass、视图、级联、slot、提交 |
+| draw 参数/命令/绑定 | build → pass draw | 原始地址与映射同版本；同槽多 pass 不覆盖 |
+| CSM 深度 | shadow pass → 采样/条带更新 | 级联、物理偏移、脏区域、写读完成 |
+
+同一帧同槽多个视图/条带需要独立区域或有完成证据的复用；不得用 CPU 顺序或 `WaitIdle` 代替屏障、阶段与退休证据。
+
+## 当前范围与未完成项
+
+- 阶段 A 只落契约、版本化修改边界和测试；B 接入 Opaque World 实例阴影；C 落线性小物体剔除；D 落静态 HISM；E 待确认 Billboard/多视图阴影策略，且遮罩语义独立跟进。

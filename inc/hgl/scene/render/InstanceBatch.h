@@ -39,6 +39,7 @@ namespace hgl::scene
         ValueArray<ssbo::InstanceTransformRow> rows;
         GPUSlot gpu_slots[kGPURingSlotCount]{};
         uint64_t data_revision = 0u;
+        uint64_t generation = 1u;
 
         static bool IsValidFrameSlot(const uint32_t frame_slot) noexcept
         {
@@ -73,6 +74,7 @@ namespace hgl::scene
             rows.Reserve(static_cast<int>(capacity));
             for (GPUSlot &slot : gpu_slots)
                 slot = GPUSlot{};
+            ++generation;
             ++data_revision;
             return true;
         }
@@ -81,7 +83,6 @@ namespace hgl::scene
         uint32_t GetCapacity() const { return capacity; }
         uint32_t GetInstanceCount() const { return static_cast<uint32_t>(rows.GetCount()); }
         const ssbo::InstanceTransformRow *GetRows() const { return rows.GetData(); }
-        ssbo::InstanceTransformRow *GetRows() { return rows.GetData(); }
 
         bool IsEmpty() const { return rows.IsEmpty(); }
 
@@ -136,6 +137,7 @@ namespace hgl::scene
                 return;
 
             rows.Clear();
+            ++generation;
             ++data_revision;
         }
 
@@ -152,6 +154,7 @@ namespace hgl::scene
         }
 
         uint64_t GetDataRevision() const { return data_revision; }
+        uint64_t GetGeneration() const { return generation; }
         uint64_t GetUploadedRevision(const uint32_t frame_slot = 0u) const
         {
             return IsValidFrameSlot(frame_slot) ? gpu_slots[frame_slot].uploaded_revision : 0u;

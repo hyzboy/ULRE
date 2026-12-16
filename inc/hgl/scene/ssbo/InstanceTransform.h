@@ -59,11 +59,19 @@ namespace hgl::scene::ssbo
         FixedPixelSize = 1  ///< 使用实例 pixel_size 的通用屏幕像素尺寸
     };
 
+    /// 批次级运动归属；静态批次可进入静态阴影/空间缓存，动态批次不进入静态缓存。
+    enum class InstanceBatchMobility : uint32_t
+    {
+        Static = 0,
+        Dynamic = 1
+    };
+
     /// 批次变换配置。分辨率、相机矩阵由绘制上下文给 shader，不在实例数据中重复。
     struct InstanceTransformBatchConfig
     {
         InstanceOrientationMode orientation = InstanceOrientationMode::World;
         InstanceSizeMode        size         = InstanceSizeMode::World;
+        InstanceBatchMobility   mobility     = InstanceBatchMobility::Static;
 
         /// 几何局部参考半范围（X/Y，单位：几何本地单位）。
         /// 仅 FixedPixelSize 有意义：本地 X 半宽与 Z 半高（+Y 为正面）

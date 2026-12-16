@@ -1,4 +1,5 @@
 #include<hgl/scene/render/InstanceBatch.h>
+#include<hgl/scene/render/InstanceVisibilityContract.h>
 #include<hgl/scene/render/InstanceTransformMath.h>
 #include<hgl/scene/ssbo/InstanceTransform.h>
 #include<hgl/log/Log.h>
@@ -86,7 +87,10 @@ static void TestStagingAndCapacity()
 
     CHECK(!batch.Configure(cfg, 0u));
 
+    const uint64_t generation_before_configure = batch.GetGeneration();
     CHECK(batch.Configure(cfg, 2u));
+    CHECK(batch.GetGeneration() == generation_before_configure + 1u);
+    CHECK(cfg.mobility == InstanceBatchMobility::Static);
     CHECK(batch.GetCapacity() == 2u);
     CHECK(batch.GetInstanceCount() == 0u);
     CHECK(batch.IsEmpty());
@@ -136,8 +140,12 @@ static void TestStagingAndCapacity()
     CHECK(!batch.GetGPUBufferHandle(InstanceBatch::kGPURingSlotCount).IsValid());
     CHECK(batch.GetUploadedRevision(InstanceBatch::kGPURingSlotCount) == 0u);
 
+    const uint64_t generation_before_clear = batch.GetGeneration();
+    const uint64_t revision_before_clear = batch.GetDataRevision();
     batch.Clear();
     CHECK(batch.GetInstanceCount() == 0u);
+    CHECK(batch.GetGeneration() == generation_before_clear + 1u);
+    CHECK(batch.GetDataRevision() == revision_before_clear + 1u);
     CHECK(batch.GetCapacity() == 2u);
     CHECK(batch.NeedsGPUUpload());
     CHECK(batch.NeedsGPUUpload(InstanceBatch::kGPURingSlotCount - 1u));
@@ -165,6 +173,60 @@ static void TestTextureLayerValidation()
 
     batch.Clear();
     CHECK(batch.FindInvalidTextureLayer(0u) == InstanceBatch::InvalidInstanceIndex);
+}
+
+static bool NearV3(const glm::vec3 &a, const glm::vec3 &b, float eps);
+
+static void TestVisibilityContract()
+{
+    using namespace hgl::scene::render;
+    using namespace hgl::scene::ssbo;
+
+    InstanceTransformRow row;
+    row.position[0] = 10.0f;
+    row.position[1] = -2.0f;
+    row.position[2] = 3.0f;
+    row.scale[0] = -2.0f;
+    row.scale[1] = 3.0f;
+    row.scale[2] = 1.0f;
+    const glm::mat3 basis = InstanceQuatToBasis(row.rotation);
+    const InstanceWorldBounds b = ComputeWorldBounds(
+        glm::vec3(-1.0f, -2.0f, -0.5f), glm::vec3(2.0f, 1.0f, 4.0f), row);
+    CHECK(b.valid);
+    const glm::vec3 center = glm::vec3(10.0f, -2.0f, 3.0f)
+                           + basis * (glm::vec3(-2.0f, 3.0f, 1.0f) * glm::vec3(0.5f, -0.5f, 1.75f));
+    const glm::vec3 half = glm::abs(basis[0] * -2.0f) * 1.5f
+                         + glm::abs(basis[1] * 3.0f) * 1.5f
+                         + glm::abs(basis[2] * 1.0f) * 2.25f;
+    CHECK(NearV3(b.min, center - half, 1e-4f));
+    CHECK(NearV3(b.max, center + half, 1e-4f));
+
+    InstanceTransformRow invalid;
+    invalid.position[0] = NAN;
+    CHECK(!ComputeWorldBounds(glm::vec3(0.0f), glm::vec3(1.0f), invalid).valid);
+    CHECK(!ComputeWorldBounds(glm::vec3(2.0f), glm::vec3(1.0f), row).valid);
+
+    const uint32_t sparse[] = { 0u, 3u, 7u };
+    CHECK(ValidateInstanceIdMap(nullptr, 0u, 0u) == InstanceIdMapStatus::Ok);
+    CHECK(ValidateInstanceIdMap(sparse, 3u, 8u) == InstanceIdMapStatus::Ok);
+    const uint32_t duplicate[] = { 0u, 3u, 3u };
+    CHECK(ValidateInstanceIdMap(duplicate, 3u, 8u) == InstanceIdMapStatus::DuplicateSource);
+    const uint32_t out_of_range[] = { 0u, 8u };
+    CHECK(ValidateInstanceIdMap(out_of_range, 2u, 8u) == InstanceIdMapStatus::SourceOutOfRange);
+    CHECK(ValidateInstanceIdMap(sparse, 1u, 0u) == InstanceIdMapStatus::InvalidSourceCount);
+
+    InstanceVisibilityKey color;
+    color.kind = InstanceVisibilityKind::Color;
+    color.batch_slot = 2u;
+    color.view_slot = 1u;
+    color.frame_slot = 3u;
+    InstanceVisibilityKey shadow = color;
+    shadow.kind = InstanceVisibilityKind::ShadowCascade;
+    shadow.cascade_index = 1u;
+    CHECK(color != shadow);
+    InstanceVisibilityKey other_pass = color;
+    other_pass.pass_serial = 1u;
+    CHECK(color != other_pass);
 }
 
 static bool Near(float a, float b, float eps = 1e-4f)
@@ -495,6 +557,7 @@ int main(int argc, char **argv)
     TestBatchModeContract();
     TestStagingAndCapacity();
     TestTextureLayerValidation();
+    TestVisibilityContract();
     TestFacingBasisIndependentOfScale();
     TestFacingDegenerateFallback();
     TestFacingBasisOrthographicParallel();
