@@ -8,6 +8,7 @@
 #include<hgl/scene/render/InstanceBatch.h>
 #include<hgl/scene/render/InstanceStaticHierarchy.h>
 #include<hgl/mtl/PipelineConfig.h>
+#include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/vk/VkContractAliases.h>
 #include<hgl/vk/VkFwd.h>
 #include<cstdint>
@@ -39,6 +40,13 @@ namespace hgl::ecs
 
         static const AnsiString kName;
         static constexpr uint32_t kMaxInstanceBatches = 256u;
+
+        enum class InstanceCoverageMode : uint8_t
+        {
+            Opaque = 0,
+            AlphaTest = 1,
+            Dither = 2
+        };
 
         struct SmallObjectCullingConfig
         {
@@ -72,6 +80,7 @@ namespace hgl::ecs
             BufferHandle draw_instance_handle{};
             uint64_t draw_instance_addr = 0u;
             uint32_t draw_instance_count = 0u;
+            InstanceCoverageMode coverage_mode = InstanceCoverageMode::Opaque;
             scene::render::InstanceStaticHierarchy hierarchy{};
             uint64_t hierarchy_attempt_revision = 0u;
             uint64_t hierarchy_attempt_generation = 0u;
@@ -101,6 +110,10 @@ namespace hgl::ecs
             vk::Pipeline *pipeline = nullptr;
             vk::RenderPass *render_pass = nullptr;
             PipelineHandle pipeline_handle{};
+            ::hgl::mtl::MaterialRecipe recipe{};
+            ::hgl::mtl::MaterialPipelineConfig resolved_config{};
+            bool recipe_pipeline = false;
+            bool program_attempted = false;
         };
 
         ECSContext *context_ = nullptr;
@@ -116,6 +129,8 @@ namespace hgl::ecs
         static constexpr uint32_t kTransformModeCount = 10u;
         ModeResources modes_[kTransformModeCount][2]; // [transform mode][0=VertexColor, 1=Texture2DArray]
         ModeResources shadow_modes_[2]; // World + World only; [0=VertexColor, 1=Texture2DArray]
+        ModeResources coverage_modes_[kTransformModeCount][2]; // textured AlphaTest / Dither
+        ModeResources masked_shadow_modes_[2]; // textured World+World AlphaTest / Dither
         ::hgl::mtl::MaterialPipelineConfig shadow_pipeline_config_{};
         SmallObjectCullingConfig small_object_culling_{};
         bool hism_enabled_ = true;
@@ -162,6 +177,10 @@ namespace hgl::ecs
         /// only the layer index (`texture_layer`); layer/pipeline is not split.
         bool SetBatchTextureArray(uint32_t index, hgl::TextureHandle texture);
         void ClearBatchTextureArray(uint32_t index);
+
+        /// Masked coverage is only valid for a bound Texture2DArray; AlphaTest uses
+        /// the engine default cutoff 0.5. Returns false and leaves mode unchanged.
+        bool SetBatchCoverage(uint32_t index, InstanceCoverageMode mode);
 
         void SetBatchEnabled(uint32_t index, bool enabled);
         uint32_t GetBatchCount() const { return static_cast<uint32_t>(batches_.GetCount()); }

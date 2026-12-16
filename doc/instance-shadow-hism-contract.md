@@ -58,6 +58,13 @@
 - 节点只有在其整体保守投影上界低于阈值时才剪枝（足以证明节点内所有实例均低于阈值）；否则下钻叶子并复用同一逐实例投影判据。沿用的同一阈值仍无量下迟滞。
 - `CullingStats` 记录透/影 pass 数、节点访问、叶子实例测试、线性实例测试、提交/剔除数量与层级构建/重建/回退；`ResetCullingStats` 用于基线对拍。GPU 测试验证线性与层级图像一致、实例编辑触发重建、动态批次线性回退，以及 40 个小实例簇节点剪枝使叶测试从 40 降到 0。
 
+## 阶段 E（遮罩部分已完成，Billboard 待策略确认）
+
+- 新增 `InstanceCoverageMode`（Opaque / AlphaTest / Dither）与 `SetBatchCoverage`：仅对已绑定 Texture2DArray 的批次允许遮罩模式，AlphaTest 固定使用引擎默认 cutoff 0.5；纹理更换/清空自动回到 Opaque。
+- UnlitTexture3D 领域增加 depth-only 固定着色器：`shadow_caster.frag`（空覆盖）和 `shadow_caster_masked.frag`（通过 `HGL_INSTANCE_TEXTURE_ARRAY` 读取逐实例纹理层并按 `HGLApplyAlpha` discard）。遮罩深度 pipeline 使用 recipe 重载保留片元阶段并保持双面剔除。
+- 前向遮罩程序按需构建；`TestInstanceVisibilityGPU` 验证透明层在颜色路径被丢弃、不透明层显示；`TestInstanceShadowGPU` 验证透明层 AlphaTest 不写深度、不透明层写深度、Dither 对透明层只留下少量阈值覆盖（非整块）且级联缓存随覆盖/层变化更新。
+- Billboard / FixedPixelSize 与多视图阴影策略仍未确认，未修改其参考相机或共享/独立阴影语义；AlphaBlend 仍不默认作为 Opaque 阴影投射体。
+
 ## 当前范围与未完成项
 
 - 阶段 A 只落契约、版本化修改边界和测试；B 接入 Opaque World 实例阴影；C 落线性小物体剔除；D 落静态 HISM；E 待确认 Billboard/多视图阴影策略，且遮罩语义独立跟进。

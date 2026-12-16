@@ -163,6 +163,51 @@ namespace hgl::ecs
             }
             return recipe;
         }
+
+        ::hgl::mtl::MaterialRecipe MakeInstanceCoverageRecipe(InstanceRenderPipeline::InstanceCoverageMode coverage)
+        {
+            ::hgl::mtl::MaterialRecipe recipe = MakeInstanceMaterialRecipe(true);
+            recipe.recipe_name = coverage == InstanceRenderPipeline::InstanceCoverageMode::Dither
+                ? "Instance.Texture2DArray.Dither"
+                : "Instance.Texture2DArray.AlphaTest";
+            auto &overrides = recipe.render_state_overrides;
+            overrides.has_alpha_test = true;
+            overrides.alpha_test = coverage == InstanceRenderPipeline::InstanceCoverageMode::AlphaTest;
+            overrides.has_alpha_cutoff = true;
+            overrides.alpha_cutoff = 0.5f;
+            overrides.has_dither = true;
+            overrides.dither = coverage == InstanceRenderPipeline::InstanceCoverageMode::Dither;
+            return recipe;
+        }
+
+        bool BuildInstanceCoverageRequest(bool shadow,
+                                          uint32_t shader_mode,
+                                          InstanceRenderPipeline::InstanceCoverageMode coverage,
+                                          ::hgl::mtl::MaterialBuildRequest &request)
+        {
+            request = {};
+            request.recipe = MakeInstanceCoverageRecipe(coverage);
+            request.primitive_type = graph::PrimitiveType::Triangles;
+            static const scene::GeometryVertexFormat gvf = MakeInstanceQuadVertexFormat();
+            request.geometry_vertex_format = &gvf;
+            request.has_vertex_node_config_override = true;
+            request.vertex_node_config_override = MakeInstanceNodeConfig(shadow ? 0u : shader_mode);
+            ::hgl::mtl::PassProfileValidationDiagnostic diag{};
+            if (shadow)
+            {
+                request.shader_program_purpose = ::hgl::mtl::ShaderProgramPurpose::ShadowDepth;
+                return ::hgl::mtl::ResolveScenePassProfileRequest(
+                    ::hgl::mtl::PassProfileID::ShadowCasterMasked,
+                    graph::ShaderStage::Fragment,
+                    ::hgl::mtl::MakeShadowCasterProfile(),
+                    request.render_template_request, diag);
+            }
+            return ::hgl::mtl::ResolveScenePassProfileRequest(
+                ::hgl::mtl::PassProfileID::ForwardUnlit,
+                graph::ShaderStage::Fragment,
+                ::hgl::mtl::MakeForwardUnlitProfile(),
+                request.render_template_request, diag);
+        }
     }//namespace
 
     InstanceRenderPipeline::InstanceRenderPipeline(ECSContext *context)
@@ -288,6 +333,26 @@ namespace hgl::ecs
             if (!shadow_modes_[textured].program)
             {
                 GLogError(u8"[InstanceRenderPipeline] shadow shader program build failed textured=%u", textured);
+                ReleaseModeResources();
+                return false;
+            }
+        }
+
+        for (uint32_t cov = 0u; cov < 2u; ++cov)
+        {
+            const auto mode = cov == 0u
+                ? InstanceCoverageMode::AlphaTest
+                : InstanceCoverageMode::Dither;
+            ::hgl::mtl::MaterialBuildRequest request{};
+            const bool resolved = BuildInstanceCoverageRequest(true, 0u, mode, request);
+            ::hgl::mtl::NormalizeRecipe(request.recipe);
+            ModeResources &slot = masked_shadow_modes_[cov];
+            slot.recipe = request.recipe;
+            slot.recipe_pipeline = true;
+            slot.program_attempted = true;
+            if (!resolved || !(slot.program = mat_mgr->AcquireShaderProgram(request)))
+            {
+                GLogError(u8"[InstanceRenderPipeline] masked shadow shader program build failed cov=%u", cov);
                 ReleaseModeResources();
                 return false;
             }
@@ -507,6 +572,19 @@ namespace hgl::ecs
             mode.render_pass = nullptr;
             mode.pipeline_handle = PipelineHandle{};
         }
+        for (auto &row : coverage_modes_)
+            for (auto &mode : row)
+            {
+                if (mat_mgr && mode.program)
+                    mat_mgr->Release(mode.program);
+                mode = ModeResources{};
+            }
+        for (auto &mode : masked_shadow_modes_)
+        {
+            if (mat_mgr && mode.program)
+                mat_mgr->Release(mode.program);
+            mode = ModeResources{};
+        }
     }
 
     InstanceRenderPipeline::ModeResources *InstanceRenderPipeline::GetModeResources(uint32_t mode, bool textured)
@@ -595,6 +673,26 @@ namespace hgl::ecs
         record.texture_unique_id = 0u;
         record.warned_unavailable = false;
         record.warned_layer = false;
+        record.draw_ready = false;
+        record.coverage_mode = InstanceCoverageMode::Opaque;
+        ++shadow_caster_revision_;
+        return true;
+    }
+
+    bool InstanceRenderPipeline::SetBatchCoverage(uint32_t index, InstanceCoverageMode mode)
+    {
+        if (index >= static_cast<uint32_t>(batches_.GetCount()))
+            return false;
+        if (mode != InstanceCoverageMode::Opaque && mode != InstanceCoverageMode::AlphaTest
+         && mode != InstanceCoverageMode::Dither)
+            return false;
+
+        BatchRecord &record = *batches_[index];
+        if (mode != InstanceCoverageMode::Opaque && !record.texture_array.IsValid())
+            return false;
+        if (record.coverage_mode == mode)
+            return true;
+        record.coverage_mode = mode;
         record.draw_ready = false;
         ++shadow_caster_revision_;
         return true;
@@ -1073,23 +1171,63 @@ namespace hgl::ecs
                     continue;
                 }
             }
-            ModeResources *mode = shadow_pass
-                ? &shadow_modes_[textured ? 1u : 0u]
-                : GetModeResources(record.shader_mode, textured);
+            const InstanceCoverageMode coverage = record.coverage_mode;
+            ModeResources *mode = nullptr;
+            if (shadow_pass)
+            {
+                if (coverage == InstanceCoverageMode::Opaque)
+                    mode = &shadow_modes_[textured ? 1u : 0u];
+                else
+                {
+                    if (!textured)
+                        continue;
+                    mode = &masked_shadow_modes_[coverage == InstanceCoverageMode::AlphaTest ? 0u : 1u];
+                }
+            }
+            else if (coverage == InstanceCoverageMode::Opaque || !textured)
+            {
+                mode = GetModeResources(record.shader_mode, textured);
+            }
+            else
+            {
+                mode = &coverage_modes_[record.shader_mode]
+                                       [coverage == InstanceCoverageMode::AlphaTest ? 0u : 1u];
+                if (!mode->program && !mode->program_attempted)
+                {
+                    mode->program_attempted = true;
+                    auto *mat_mgr = gc->GetMaterialManager();
+                    ::hgl::mtl::MaterialBuildRequest request{};
+                    if (mat_mgr && BuildInstanceCoverageRequest(false, record.shader_mode, coverage, request))
+                    {
+                        ::hgl::mtl::NormalizeRecipe(request.recipe);
+                        mode->recipe = request.recipe;
+                        mode->program = mat_mgr->AcquireShaderProgram(request);
+                    }
+                }
+            }
             if (!mode || !mode->program)
                 continue;
-            const ::hgl::mtl::MaterialPipelineConfig &draw_config =
-                shadow_pass ? shadow_pipeline_config_ : pipeline_config_;
+            const ::hgl::mtl::MaterialPipelineConfig *draw_config =
+                shadow_pass ? &shadow_pipeline_config_ : &pipeline_config_;
 
             if (mode->render_pass != active_pass)
             {
-                mode->pipeline = active_pass->CreatePipeline(mode->program, draw_config);
+                if (mode->recipe_pipeline)
+                {
+                    mode->pipeline = active_pass->CreatePipeline(mode->program, mode->recipe, &mode->resolved_config);
+                    if (mode->pipeline)
+                        mode->resolved_config.cull_mode = vk::CullModeFlagBits::eNone;
+                }
+                else
+                    mode->pipeline = active_pass->CreatePipeline(mode->program, *draw_config);
                 mode->render_pass = mode->pipeline ? active_pass : nullptr;
                 mode->pipeline_handle = mode->pipeline
                     ? active_pass->HandleOfPipeline(mode->pipeline) : PipelineHandle{};
             }
             if (!mode->pipeline || !mode->pipeline_handle.IsValid())
                 continue;
+            if (mode->recipe_pipeline)
+                draw_config = &mode->resolved_config;
 
             // Evidence gates: pipeline, geometry VABs, command table, instance buffer, texture binding.
             if (!detail::RecordPipelineReadUse(cmd, mode->pipeline_handle, "instance-pipeline"))
@@ -1111,7 +1249,7 @@ namespace hgl::ecs
                 continue;
 
             cmd->BindPipeline(mode->pipeline);
-            cmd->ApplyPipelineState(draw_config);
+            cmd->ApplyPipelineState(*draw_config);
             gc->BindGlobalDescriptorSets(cmd, mode->program->GetPipelineLayout());
 
             const uint64_t ring_row = static_cast<uint64_t>(frame_slot) * kMaxInstanceBatches + i;

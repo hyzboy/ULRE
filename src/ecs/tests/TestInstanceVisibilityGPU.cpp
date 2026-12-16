@@ -5,7 +5,11 @@
 #include <hgl/ecs/components/CameraControlMode.h>
 #include <hgl/ecs/support/instance/InstanceRenderPipeline.h>
 #include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/module/TextureManager.h>
 #include <hgl/scene/ssbo/InstanceTransform.h>
+#include <hgl/vk/Device.h>
+#include <hgl/vk/buffer/Buffer.h>
+#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include <hgl/vk/VKRenderTarget.h>
 #include <hgl/vk/VKTextureReadback.h>
 #include <hgl/world/assembly/OffscreenWorld.h>
@@ -270,6 +274,73 @@ int main()
                        "unfiltered readback failed")
               && Check(color_unaffected.left > 32u && color_unaffected.right > 32u,
                        "shadow threshold affected color visibility") && ok;
+
+            // Forward masked coverage path (texture array layer alpha in color pass).
+            pipeline->SetBatchEnabled(batch_index, false);
+            auto *tex_mgr = graphics->GetTextureManager();
+            vk::Texture2DArray *array = tex_mgr
+                ? tex_mgr->CreateTexture2DArray(AnsiString("InstanceVisibilityMaskedArray"), 4u, 4u, 2u, PF_RGBA8UN, 1u)
+                : nullptr;
+            TextureHandle array_handle = array ? tex_mgr->WrapTextureAsset(array) : TextureHandle{};
+            ok = Check(array && array_handle.IsValid(), "masked color array creation failed") && ok;
+            if (ok)
+            {
+                ValueArray<uint8_t> texels;
+                for (uint32_t layer = 0u; layer < 2u; ++layer)
+                    for (uint32_t i = 0u; i < 4u * 4u; ++i)
+                    {
+                        const uint8_t pixel[4] = { 255u, 255u, 255u,
+                                                   static_cast<uint8_t>(layer == 0u ? 0u : 255u) };
+                        texels.Add(pixel, 4);
+                    }
+                vk::Buffer *upload = app.GetDevice()->CreateSSBO(
+                    AnsiString("InstanceVisibilityMaskedUpload"),
+                    static_cast<VkDeviceSize>(texels.GetCount()),
+                    texels.GetData(), vk::BufferAllocPolicy::Auto, vk::SharingMode::Exclusive,
+                    vk::BufferUpdateClass::Default);
+                RectScope2ui scope;
+                scope.Width = 4u;
+                scope.Height = 4u;
+                ok = Check(upload && tex_mgr->ChangeTexture2DArray(array, upload, scope, 0u, 2u),
+                           "masked color array upload failed") && ok;
+                if (upload)
+                    vk::BufferLifecycleAccess::Destroy(upload);
+            }
+
+            if (ok)
+            {
+                ssbo::InstanceTransformBatchConfig mask_cfg;
+                mask_cfg.orientation = ssbo::InstanceOrientationMode::World;
+                mask_cfg.size = ssbo::InstanceSizeMode::World;
+                const uint32_t mask_index = pipeline->CreateBatch(mask_cfg, 1, "VisibilityMaskedColor");
+                InstanceBatch *mask_batch = pipeline->GetBatch(mask_index);
+                ssbo::InstanceTransformRow row;
+                row.scale[0] = row.scale[1] = row.scale[2] = 1.5f;
+                row.texture_layer = 0u;
+                ok = Check(mask_batch && mask_batch->AddInstance(row) == 0u
+                        && pipeline->SetBatchTextureArray(mask_index, array_handle)
+                        && pipeline->SetBatchCoverage(mask_index,
+                              InstanceRenderPipeline::InstanceCoverageMode::AlphaTest),
+                           "masked color batch setup failed") && ok;
+                for (uint32_t i = 0; i < 3; ++i)
+                    offscreen->Render(0.016f);
+                HalfCounts transparent;
+                ok = Check(CountChangedHalves(offscreen->GetRenderTarget(), 128, 128, transparent),
+                           "masked color transparent readback failed")
+                  && Check(transparent.left == 0u && transparent.right == 0u,
+                           "transparent color layer was not discarded") && ok;
+
+                ssbo::InstanceTransformRow opaque_row = *mask_batch->GetInstance(0);
+                opaque_row.texture_layer = 1u;
+                ok = Check(mask_batch->SetInstance(0u, opaque_row), "masked color layer switch failed") && ok;
+                for (uint32_t i = 0; i < 3; ++i)
+                    offscreen->Render(0.016f);
+                HalfCounts opaque;
+                ok = Check(CountChangedHalves(offscreen->GetRenderTarget(), 128, 128, opaque),
+                           "masked color opaque readback failed")
+                  && Check(opaque.left > 32u && opaque.right > 32u,
+                           "opaque color layer was not rendered") && ok;
+            }
         }
 
         const auto prepared = app.PrepareClose();

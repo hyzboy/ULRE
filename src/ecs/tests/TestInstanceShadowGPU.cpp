@@ -7,7 +7,12 @@
 #include <hgl/ecs/systems/render/light_shadow/LightSystem.h>
 #include <hgl/ecs/systems/render/light_shadow/MainLightShadowSystem.h>
 #include <hgl/scene/render/shadow/CascadedShadowController.h>
+#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/module/TextureManager.h>
 #include <hgl/scene/ssbo/InstanceTransform.h>
+#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
+#include <hgl/vk/buffer/Buffer.h>
+#include <hgl/vk/Device.h>
 #include <hgl/vk/VKRenderTarget.h>
 #include <hgl/vk/VKTextureReadback.h>
 #include <hgl/log/Log.h>
@@ -32,8 +37,9 @@ namespace
         return value;
     }
 
-    bool CountShadowDepth(IRenderTarget *target, uint32_t width, uint32_t height, bool expect_positive)
+    bool ReadShadowDepthCount(IRenderTarget *target, uint32_t width, uint32_t height, uint32_t &non_zero)
     {
+        non_zero = 0u;
         ValueArray<uint8_t> pixels;
         TextureReadbackInfo info;
         if (!Check(ReadbackDepthTarget(target, pixels, &info), "depth readback failed")
@@ -42,7 +48,6 @@ namespace
                    "unexpected depth readback dimensions"))
             return false;
 
-        uint32_t non_zero = 0;
         for (uint32_t y = 0; y < height; ++y)
             for (uint32_t x = 0; x < width; ++x)
             {
@@ -55,7 +60,14 @@ namespace
                         ++non_zero;
                 }
             }
+        return true;
+    }
 
+    bool CountShadowDepth(IRenderTarget *target, uint32_t width, uint32_t height, bool expect_positive)
+    {
+        uint32_t non_zero = 0u;
+        if (!ReadShadowDepthCount(target, width, height, non_zero))
+            return false;
         if (expect_positive)
             return Check(non_zero > 16u, "instance did not write shadow depth");
         return Check(non_zero == 0u, "stale instance shadow depth remained after disabling");
@@ -182,6 +194,95 @@ int main()
             frame();
         ok = Check(CountShadowDepth(cascade, 256, 256, true),
                    "shadow depth did not return after disabling culling") && ok;
+
+        // Masked texture-array caster: each layer has a different alpha profile.
+        pipeline->SetBatchEnabled(batch_index, false);
+        ok = Check(!pipeline->SetBatchCoverage(batch_index, InstanceRenderPipeline::InstanceCoverageMode::AlphaTest),
+                   "untextured batch accepted masked coverage") && ok;
+
+        auto *tex_mgr = app.GetECSContext()->Environment().GetGraphicsContext()->GetTextureManager();
+        vk::Texture2DArray *array = tex_mgr
+            ? tex_mgr->CreateTexture2DArray(AnsiString("InstanceMaskedProbeArray"), 4u, 4u, 2u, PF_RGBA8UN, 1u)
+            : nullptr;
+        TextureHandle array_handle = array ? tex_mgr->WrapTextureAsset(array) : TextureHandle{};
+        ok = Check(array && array_handle.IsValid(), "masked texture array creation failed") && ok;
+        if (ok)
+        {
+            ValueArray<uint8_t> texels;
+            for (uint32_t layer = 0u; layer < 2u; ++layer)
+                for (uint32_t i = 0u; i < 4u * 4u; ++i)
+                {
+                    const uint8_t pixel[4] = { 255u, 255u, 255u,
+                                               static_cast<uint8_t>(layer == 0u ? 0u : 255u) };
+                    texels.Add(pixel, 4);
+                }
+            vk::Buffer *upload = app.GetDevice()->CreateSSBO(
+                AnsiString("InstanceMaskedArrayUpload"),
+                static_cast<VkDeviceSize>(texels.GetCount()),
+                texels.GetData(), vk::BufferAllocPolicy::Auto, vk::SharingMode::Exclusive,
+                vk::BufferUpdateClass::Default);
+            RectScope2ui scope;
+            scope.Width = 4u;
+            scope.Height = 4u;
+            ok = Check(upload && tex_mgr->ChangeTexture2DArray(array, upload, scope, 0u, 2u),
+                       "masked texture array upload failed") && ok;
+            if (upload)
+                vk::BufferLifecycleAccess::Destroy(upload);
+        }
+
+        uint32_t masked_index = UINT32_MAX;
+        InstanceBatch *masked_batch = nullptr;
+        if (ok)
+        {
+            ssbo::InstanceTransformBatchConfig masked_cfg;
+            masked_cfg.orientation = ssbo::InstanceOrientationMode::World;
+            masked_cfg.size = ssbo::InstanceSizeMode::World;
+            masked_cfg.mobility = ssbo::InstanceBatchMobility::Static;
+            masked_index = pipeline->CreateBatch(masked_cfg, 1, "MaskedShadowProbe", true,
+                                                 InstancePrimitiveType::Cube);
+            masked_batch = pipeline->GetBatch(masked_index);
+            ok = Check(masked_batch && pipeline->SetBatchTextureArray(masked_index, array_handle),
+                       "masked instance batch setup failed") && ok;
+            ssbo::InstanceTransformRow row;
+            row.scale[0] = row.scale[1] = row.scale[2] = 1.0f;
+            row.texture_layer = 0u;
+            ok = Check(masked_batch && masked_batch->AddInstance(row) == 0u,
+                       "masked instance add failed") && ok;
+            ok = Check(pipeline->SetBatchCoverage(masked_index,
+                        InstanceRenderPipeline::InstanceCoverageMode::AlphaTest),
+                       "alpha-test coverage rejected") && ok;
+        }
+
+        if (ok)
+        {
+            for (uint32_t i = 0; i < 3; ++i)
+                frame();
+            ok = Check(CountShadowDepth(cascade, 256, 256, false),
+                       "transparent layer 0 wrote alpha-tested shadow depth") && ok;
+
+            ssbo::InstanceTransformRow opaqueRow = *masked_batch->GetInstance(0);
+            opaqueRow.texture_layer = 1u;
+            ok = Check(masked_batch->SetInstance(0u, opaqueRow), "opaque layer switch failed") && ok;
+            for (uint32_t i = 0; i < 3; ++i)
+                frame();
+            ok = Check(CountShadowDepth(cascade, 256, 256, true),
+                       "opaque layer 1 did not write alpha-tested shadow depth") && ok;
+
+            uint32_t opaque_pixels = 0u;
+            uint32_t dither_pixels = 0u;
+            ok = Check(ReadShadowDepthCount(cascade, 256, 256, opaque_pixels), "opaque count failed") && ok;
+            ssbo::InstanceTransformRow clearRow = *masked_batch->GetInstance(0);
+            clearRow.texture_layer = 0u;
+            ok = Check(pipeline->SetBatchCoverage(masked_index,
+                        InstanceRenderPipeline::InstanceCoverageMode::Dither),
+                       "dither coverage rejected") && ok;
+            ok = Check(masked_batch->SetInstance(0u, clearRow), "dither layer switch failed") && ok;
+            for (uint32_t i = 0; i < 3; ++i)
+                frame();
+            ok = Check(ReadShadowDepthCount(cascade, 256, 256, dither_pixels), "dither count failed") && ok;
+            ok = Check(opaque_pixels > 16u && dither_pixels < opaque_pixels,
+                       "dither did not reduce transparent layer coverage") && ok;
+        }
     }
 
     if (shadow)
