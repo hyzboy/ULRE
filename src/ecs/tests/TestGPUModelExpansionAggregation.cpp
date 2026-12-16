@@ -478,6 +478,8 @@ namespace
               "Task WorkItem 只能继承 cone-culling 位，不能泄漏 depth-role bits" },
             { "work_items.rows[work_item_row].meshlet_flags &=",
               "蒙皮实例必须清除 Task WorkItem 的背面锥剔除位" },
+            { "entity.bone_palette_offset == 0u",
+              "蒙皮实例必须跳过 Cluster LOD 选级并保守使用叶前缀" },
             { "batch_is_depth_prepass_eligible(part_dispatch_flags)",
               "模板部件的 Early/Late 历史门控必须读取该桶的 depth-prepass role" },
             { "if (slot >= binfo.capacity || (expansion && slot >= l2w_capacity))",

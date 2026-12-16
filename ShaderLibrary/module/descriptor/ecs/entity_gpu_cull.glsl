@@ -661,7 +661,10 @@ uint emit_bucket_instance(const uint blk,
                 const ClusterGeometryBaseData geometry =
                     ClusterGeometryBaseBufferRef(global_addresses.addr_cluster_geometry_base_pool)
                         .rows[geometry_id];
+                // 蒙皮实例的绑定姿态误差预算不代表动画变形后的误差：保守跳过 Cluster LOD 选级，
+                // 始终使用叶前缀（等效动态误差放大到最细层），待引入动态包围体后再放开粗层。
                 if (selection_address != 0ul && geometry.cluster_count > geometry.leaf_count
+                    && entity.bone_palette_offset == 0u
                     && (lod_arena.flags & (MODEL_EXPANSION_FLAG_CULL_BYPASS
                         | MODEL_EXPANSION_FLAG_DIAGNOSTIC_RECORDS)) == 0u)
                 {

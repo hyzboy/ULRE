@@ -52,9 +52,12 @@
 | `simplify_threshold` | **0.85** | 上游「停滞」判定门限，见下方 **lod_reduction 上限** |
 | `simplify_regularize` / `simplify_preserve_folds` / `simplify_dilate_borders` | false | 默认；`dilate_borders` 会就地改写 positions，禁止开启 |
 | `vertex_lock`（R2） | 开放边/非流形边端点置 `meshopt_SimplifyVertex_Lock` | vendor 的 `lockBoundary` 只锁「被不同组共享」的顶点，源网格自身的开放边界不在保护范围内，简化时会被缩短，导致细/粗落点不同（斜视角裂缝 / T-junction）。锁在每层都生效（`clusterlod.h:442-443` 把 `vertex_lock` OR 进 `locks`）；报告输出 `locked=<顶点数>` |
+| `vertex_lock`（蒙皮接缝） | 蒙皮接缝三角形的三个角点置 `meshopt_SimplifyVertex_Lock` | `BuildClusterDag` 可传入可选 `pure::SkinStream`；相邻源顶点主关节不同或 4 权重归一化后的 L1 差超过 0.35 视为蒙皮接缝，与边界锁同口径做整三角锁定并按 `position_remap` 等价类闭合，避免简化跨骨骼边界造成粗层权重跳变/塌陷 |
 
 约束与已知边界：
 
+- **蒙皮实例运行时保守使用叶层**：`entity_gpu_cull.glsl` 对 `bone_palette_offset != 0u` 的实例跳过 Cluster LOD 选级（等效把动态变形误差阈值放大到无穷），使用叶前缀渲染，防止绑定姿态的静态包围体/误差在动画变形下失效；待引入动态包围体和蒙皮误差模型后再放开粗层。
+- **蒙皮粗层 + DGF 的量化边界**：DGF 严格校验遇到粗层简化产生的极小 sliver 三角形仍可能量化塌陷并回退 Standard（如 CesiumMan `--with-skin --dgf --cluster-lod` 触发 `DGF quantization collapses a source triangle`）；该组合暂不得视为已验收的 DGF 粗层资产。
 - meshoptimizer v1.3 **没有** `meshopt_meshletSimplify`，粗层由「简化 + 重新 clusterize」得到，这正是 `clodBuild` 的内部做法，无需额外 API。
 - `clodBuild` **没有深度上限参数**，深度上限由输出回调记录 `over_depth` 后在构建后闭包撤销实现（`--lod-max-depth`，`0` = 仅叶、`auto` = 不限）；代价是**不缩短构建时间**，只裁剪输出。`partition_size` 是**目标**而非硬上限，实际每组 cluster 数可浮动。
 - **`lod_reduction` 上限 0.8（实测得出）**：`simplify_threshold = 0.85` 是「简化结果体积 > 合并体积×0.85 → 该组停滞」的判据。
