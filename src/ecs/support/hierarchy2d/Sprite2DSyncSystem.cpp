@@ -183,10 +183,13 @@ namespace hgl::ecs
                 const float cx = (b.GetLeft() + b.GetRight()) * 0.5f;
                 const float cy = (b.GetBottom() + b.GetTop()) * 0.5f;
 
+                // ZeroOneToNDC 已把 [0,1] 映射到 [-1,1]（局部宽度为 2），
+                // 因此 NDC 缩放取 width/viewport 才是像素 AABB 的实际尺寸；
+                // 若再乘 2 会让精灵变成两倍宽度/高度并相对中心偏移。
                 accessor.SetLocalTRS(
                     glm::vec3(cx * 2.0f / vw - 1.0f, cy * 2.0f / vh - 1.0f, 0.0f),
                     glm::quat(1.0f, 0.0f, 0.0f, 0.0f),
-                    glm::vec3(b.Width * 2.0f / vw, b.Height * 2.0f / vh, 1.0f));
+                    glm::vec3(b.Width / vw, b.Height / vh, 1.0f));
             }
 
             // -- 纹理覆盖：仅在授权代变化时下发一次 --

@@ -1539,8 +1539,8 @@ namespace gate
     /// 为什么必须门禁（T3f-2 形态 B）：镜像是 gather 里 `groupCountX` 的**唯一读源**
     /// ——X 列表头部漂移（改名/调序/插字段）而镜像没跟 ⇒ CS 按错偏移读 is_indexed/
     /// index_count/vertex_count ⇒ 组数算错 = 静默画错/画漏，实机与现有门都抓不到。
-    /// 镜像只承诺头部前 9 项（尾部 10×uint64 地址不进镜像 ⇒ 不做全表前缀断言），
-    /// 但**步长必须 ==120**（池行 sizeof 契约；`_pad` 承担余量，与 entity_gpu 同纪律）。
+    /// 镜像只承诺头部前 9 项（尾部 11×uint64 地址与实例参数不进镜像 ⇒ 不做全表前缀断言），
+    /// 但**步长必须 ==144**（池行 sizeof 契约；`_pad` 承担余量，与 entity_gpu 同纪律）。
     GateResult RunMeshDrawParamsHeadParityCase()
     {
         GateResult result;
@@ -1667,7 +1667,7 @@ namespace gate
             return result;
         }
 
-        // 步长契约：载荷 + _pad == 128（池行 sizeof；scalar layout 无隐式填充）
+        // 步长契约：载荷 + _pad == 144（池行 sizeof；scalar layout 无隐式填充）
         std::string glsl_stripped = glsl_text;
         StripCommentTokens(glsl_stripped);
         const auto glsl_defines = CollectDefineConstantsWithContract(glsl_stripped);
@@ -1687,12 +1687,12 @@ namespace gate
         }
 
         // CPU 端对照：X 列表头部 9 项 = 4B×8 + float×1 = 36 B（sizeof 断言在头文件里，
-        // 门里核对镜像总尺寸 == 池行 120 即可；36+84=120 是本用例的算术前提）
-        if (glsl_bytes != 120)
+        // 门里核对镜像总尺寸 == 池行 144 即可；36+108=144 是本用例的算术前提）
+        if (glsl_bytes != 144)
         {
             result.diagnostics.emplace_back(
                 "MeshDrawParamsHeadData 的 GLSL 总存储 = " + std::to_string(glsl_bytes)
-                + " B，必须 == 120 B（池行 sizeof；差值必须由行尾 _pad 显式写死）");
+                + " B，必须 == 144 B（池行 sizeof；差值必须由行尾 _pad 显式写死）");
         }
 
         result.passed = result.diagnostics.empty();

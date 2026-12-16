@@ -10,7 +10,7 @@
 namespace hgl::mtl
 {
     // mesh per-draw 参数行——与 MeshTemplateEmitter 生成的 GLSL struct MeshDrawParams
-    // 严格同构（std430 头部 9×4B 成员 + 4B 对齐填充 + 10×uint64 设备地址尾 = 120B；
+    // 严格同构（std430 头部 9×4B 成员 + 4B 对齐填充 + 11×uint64 设备地址 + 实例参数，对齐后 144B；
     // offsetof 连续性由下方 MeshDrawParamsLayoutValid() 断言）。
     //
     // 单一真源（X 列表）：CPU struct 成员 / GLSL 字段名 / GLSL 字段类型 /
