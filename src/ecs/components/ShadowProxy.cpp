@@ -23,6 +23,8 @@ namespace hgl::ecs
     {
         if (scene::render::ValidateCardShadowProxyConfig(config) != scene::render::CardShadowProxyValidation::Ok)
             return false;
+        if (config.selection == scene::render::CardShadowSelection::SunFacingCard)
+            GLogWarning(u8"[ShadowProxy] 实体模型卡片阴影配置已保存，但模型卡片渲染路径尚未接入；当前抑制本体投影以避免重复，不会冒充已绘制卡片");
         card_shadow_proxy = config;
         if (auto *context = owner ? owner->GetContextAs<ECSContext>() : nullptr)
         {

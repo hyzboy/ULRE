@@ -36,7 +36,11 @@ namespace hgl::ecs
         ~ShadowProxy() = default;
 
         // ── 投射控制 (Caster) ──
-        bool CanCastShadow() const { return cast_shadow; }
+        bool CanCastShadow() const
+        {
+            return scene::render::ResolveCardShadowProjection(cast_shadow, card_shadow_proxy).projection
+                == scene::render::CardShadowProjection::Body;
+        }
         void SetCastShadow(bool enable);
 
         float GetMaxDistance() const { return max_cast_distance; }
