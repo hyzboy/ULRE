@@ -1170,7 +1170,7 @@ namespace hgl::ecs
             record.read_write         = make_access(use.state.access);
             record.declaration_source = static_cast<uint32_t>(vk::SyncDeclarationSource::Declared);
             if(!desc)
-                record.flags |= scene::kSyncEventIdentityUnknown;
+                record.flags |= vk::kSyncEventIdentityUnknown;
 
             vk::SyncTrace::RecordUse(record);
         };
@@ -1196,9 +1196,9 @@ namespace hgl::ecs
             record.read_write         = make_access(use.access);
             record.declaration_source = static_cast<uint32_t>(vk::SyncDeclarationSource::Declared);
             if(!desc)
-                record.flags |= scene::kSyncEventIdentityUnknown;
+                record.flags |= vk::kSyncEventIdentityUnknown;
             if(use.size==VK_WHOLE_SIZE)
-                record.flags |= scene::kSyncEventWholeSize;
+                record.flags |= vk::kSyncEventWholeSize;
 
             vk::SyncTrace::RecordUse(record);
         };
