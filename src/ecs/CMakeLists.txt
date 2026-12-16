@@ -52,6 +52,7 @@ set(ECS_GROUP_DIRS
     "support/material:Support\\Material"
     "support/render:Support\\Render"
     "support/pipeline:Support\\Pipeline"
+    "support/lifecycle:Support\\Lifecycle"
     "support/line:Support\\Line"
     "support/primitive:Support\\Primitive"
     "support/text:Support\\Text"
