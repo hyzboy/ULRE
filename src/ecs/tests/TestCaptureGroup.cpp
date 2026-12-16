@@ -520,6 +520,47 @@ int main()
         Queue::UnregisterTarget(id);
     }
 
+    // ── 8b. 多帧槽轮转：附件身份变化但目标未重建，不得失败排队请求或推进代次 ──
+    {
+        ReleaseAll();
+        const uint64_t id=MakeMRTTarget("frame_slots");
+        const uint64_t before=Queue::GetTargetGeneration(id);
+        const uint32_t indices[2]={0,1};
+        const char *error=nullptr;
+        const uint64_t group_id=Queue::RequestGroup(id,indices,2,false,&error);
+        if(!group_id || error)
+        {
+            GLogError(u8"pre-frame-update group request failed");
+            return 9;
+        }
+        Queue::AttachmentInfo colors[Queue::kMaxColorAttachments]{};
+        colors[0]=ColorAttachment(0x1000,VK_FORMAT_R8G8B8A8_UNORM,64,64);
+        colors[1]=ColorAttachment(0x2222,VK_FORMAT_B8G8R8A8_UNORM,64,64);
+        colors[2]=ColorAttachment(0x3000,VK_FORMAT_R32G32B32A32_SFLOAT,32,16);
+        const Queue::AttachmentInfo depth=DepthAttachment(0x4000,VK_FORMAT_D32_SFLOAT,64,64);
+        Queue::UpdateFrameAttachments(id,colors,3,&depth);
+        if(Queue::GetTargetGeneration(id)!=before)
+        {
+            GLogError(u8"frame slot rotation must not advance target generation");
+            return 9;
+        }
+        Queue::AttachmentInfo probe{};
+        if(!Queue::GetAttachmentInfo(id,1,probe) || probe.image!=FakeImage(0x2222))
+        {
+            GLogError(u8"frame slot rotation did not refresh current attachment identity");
+            return 9;
+        }
+        Queue::Result result{};
+        if(!Queue::GetResult(group_id,result) || result.state!=State::Queued
+           || (result.error && ::strcmp(result.error,"target_rebuilt")==0))
+        {
+            GLogError(u8"frame slot rotation must keep queued capture request alive");
+            return 9;
+        }
+        Finish(group_id);
+        Queue::UnregisterTarget(id);
+    }
+
     // ── 9. 帧身份冻结与提交序号（两世界交错不串帧）──────────────────────────
     {
         ReleaseAll();

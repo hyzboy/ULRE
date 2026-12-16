@@ -247,6 +247,12 @@ namespace hgl::vk
          */
         static void SetAttachments(uint64_t target_id,const AttachmentInfo *colors,uint32_t color_count,
                                    const AttachmentInfo *depth);
+        /**
+         * 多帧目标的槽轮转刷新：当前提交槽的附件纹理与上一槽不同，但目标并未重建。
+         * 只替换逐附件描述（格式/尺寸/镜像身份），不递增目标代次，不使已排队请求失败。
+         */
+        static void UpdateFrameAttachments(uint64_t target_id,const AttachmentInfo *colors,uint32_t color_count,
+                                            const AttachmentInfo *depth);
         /// 当前目标代次（0=目标未注册）
         static uint64_t GetTargetGeneration(uint64_t target_id);
         /// 读取已登记的附件信息；`slot` 取 0..kMaxColorAttachments-1 为颜色，末位为深度

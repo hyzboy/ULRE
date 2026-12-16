@@ -875,7 +875,7 @@ namespace hgl::vk
                 // 故显式失败并有意泄漏（Discard），由进程退出/驱动回收。
                 GLogError("[SnapshotGPU] shutdown: member %u of request %llu unproven, staging leaked intentionally",
                           e.member_index,static_cast<unsigned long long>(e.request_id));
-                e.staging.Discard();
+                (void)e.staging.Finish();
                 FailEntry(state,i,"shutdown_unproven");
             }
         }
