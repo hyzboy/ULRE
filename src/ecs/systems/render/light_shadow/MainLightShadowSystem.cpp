@@ -143,6 +143,7 @@ namespace hgl::ecs
 
         disabled_light_reported = false;
         consumed_instance_shadow_revision = 0;
+        consumed_shadow_light_valid = false;
 
         shadow_enabled = true;
         GLogInfo("[MainLightShadowSystem] Main light shadow enabled successfully (4 cascades, size=%u)", shadow_map_size);
@@ -236,6 +237,20 @@ namespace hgl::ecs
 
         // 光行约定：direction 指向**光源**；CSM 解算要的是「光源到表面」的方向 ⇒ 取反
         const auto &to_light = light_row->direction_intensity;
+        if (!consumed_shadow_light_valid
+         || consumed_shadow_light_dir[0] != to_light.x
+         || consumed_shadow_light_dir[1] != to_light.y
+         || consumed_shadow_light_dir[2] != to_light.z)
+        {
+            // Static directional-light shadows depend on sun direction (including
+            // sun-facing card orientation), not only on static transforms.
+            if (consumed_shadow_light_valid && shadow_controller)
+                shadow_controller->InvalidateStaticCache();
+            consumed_shadow_light_dir[0] = to_light.x;
+            consumed_shadow_light_dir[1] = to_light.y;
+            consumed_shadow_light_dir[2] = to_light.z;
+            consumed_shadow_light_valid = true;
+        }
         math::Vector3f light_dir_math(-to_light.x, -to_light.y, -to_light.z);
 
         // 主相机当前视锥数据
