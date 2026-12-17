@@ -1,7 +1,8 @@
 #include <hgl/ecs/support/cull/CullComputeUse.h>
 
 #include <hgl/scene/module/BufferManager.h>
-#include <hgl/log/Log.h>
+#include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include <hgl/vk/DeviceQueueCompletionOracle.h>
 #include <hgl/vk/Queue.h>
 #include <hgl/vk/VKSubmissionToken.h>
@@ -86,7 +87,7 @@ namespace hgl::ecs
             // 无凭据却仍持有用途 ⇒ 提交事实丢失，必须报出来；否则用途静默悬挂。
             if(use_set.GetActiveUseCount()>0)
             {
-                GLogError(u8"[CullComputeUse] compute 提交凭据缺失但仍有 %u 条活跃用途，无法收敛",
+                MLogError(ECSCull, u8"[CullComputeUse] compute 提交凭据缺失但仍有 %u 条活跃用途，无法收敛",
                           use_set.GetActiveUseCount());
                 return vk::FrameDiag{vk::FrameSubmitStatus::Invalid,"settle-token-missing",0};
             }
@@ -98,7 +99,7 @@ namespace hgl::ecs
         if(token.queue_instance!=queue->GetInstanceId()
            || token.device_generation!=queue->GetDeviceGeneration())
         {
-            GLogWarning(u8"[CullComputeUse] compute 提交凭据不属于本队列（凭据队列=%llu 本队列=%llu），拒绝收敛",
+            MLogWarning(ECSCull, u8"[CullComputeUse] compute 提交凭据不属于本队列（凭据队列=%llu 本队列=%llu），拒绝收敛",
                         (unsigned long long)token.queue_instance,
                         (unsigned long long)queue->GetInstanceId());
             return vk::FrameDiag{vk::FrameSubmitStatus::Rejected,"settle-unknown-submission",0};
@@ -119,7 +120,7 @@ namespace hgl::ecs
                 ? "settle-proof-unavailable"
                 : (wait_for_completion?"settle-wait-failed":"settle-in-flight");
             const vk::FrameDiag diag{vk::FrameSubmitStatus::Rejected,reason,0};
-            GLogWarning(u8"[CullComputeUse] compute 提交尚未证明完成（%s），队列=%p ring=%llu gen=%llu submit=%llu fence_slot=%u",
+            MLogWarning(ECSCull, u8"[CullComputeUse] compute 提交尚未证明完成（%s），队列=%p ring=%llu gen=%llu submit=%llu fence_slot=%u",
                         diag.reason,(void*)queue,
                         static_cast<unsigned long long>(token.queue_instance),
                         static_cast<unsigned long long>(token.device_generation),
@@ -133,7 +134,7 @@ namespace hgl::ecs
         if(vk::FrameSubmitStatus::Ok!=diag.status
            && vk::FrameSubmitStatus::Already!=diag.status)
         {
-            GLogError(u8"[CullComputeUse] compute 用途完成回报被拒：%s 队列=%llu 序号=%llu",
+            MLogError(ECSCull, u8"[CullComputeUse] compute 用途完成回报被拒：%s 队列=%llu 序号=%llu",
                       diag.reason,
                       (unsigned long long)token.queue_instance,
                       (unsigned long long)token.submit_serial);

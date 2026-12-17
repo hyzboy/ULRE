@@ -6,6 +6,7 @@
 #include<hgl/scene/core/GraphicsContext.h>
 #include<hgl/vk/VKRenderTarget.h>
 #include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include<algorithm>
 
 namespace hgl::ecs
@@ -22,14 +23,14 @@ namespace hgl::ecs
     TransformSystem::~TransformSystem()
     {
         if (ULRE_DEBUG_ON(Transform))
-            GLogInfo("[TransformSystem] Destructor called, clearing transform_buffer...");
+            MLogInfo(ECSTick, "[TransformSystem] Destructor called, clearing transform_buffer...");
 
         // Clean up transform_buffer when system is destroyed
         // This is created by this system in EnsureTransformBuffer(), so this system owns it
         SAFE_CLEAR(transform_buffer);
 
         if (ULRE_DEBUG_ON(Transform))
-            GLogInfo("[TransformSystem] Destructor complete");
+            MLogInfo(ECSTick, "[TransformSystem] Destructor complete");
     }
 
 
@@ -141,7 +142,7 @@ namespace hgl::ecs
             ++s_update_log_tick;
             if ((s_update_log_tick % 60u) == 1u)
             {
-                GLogInfo("[TransformSystem] Update: movable_total=%u dirty=%u updated=%u skip_mask=%u skip_ver=%u",
+                MLogInfo(ECSTick, "[TransformSystem] Update: movable_total=%u dirty=%u updated=%u skip_mask=%u skip_ver=%u",
                          total_movable,
                          dirty_movable,
                          updated_movable,
@@ -427,7 +428,7 @@ namespace hgl::ecs
                     const glm::mat4 world = storage->GetWorldMatrix(handle);
                     const glm::vec3 pos(world[3]);
 
-                    GLogInfo("[TransformSystem] SubmitTransformUpdates: static=%u dynamic=%u dynamic_base=%u first_dynamic_handle=%u world_pos=(%.3f, %.3f, %.3f)",
+                    MLogInfo(ECSTick, "[TransformSystem] SubmitTransformUpdates: static=%u dynamic=%u dynamic_base=%u first_dynamic_handle=%u world_pos=(%.3f, %.3f, %.3f)",
                              static_count,
                              dynamic_count,
                              dynamic_base,
@@ -438,7 +439,7 @@ namespace hgl::ecs
                 }
                 else
                 {
-                    GLogInfo("[TransformSystem] SubmitTransformUpdates: static=%u dynamic=%u dynamic_base=%u (no dynamic sample)",
+                    MLogInfo(ECSTick, "[TransformSystem] SubmitTransformUpdates: static=%u dynamic=%u dynamic_base=%u (no dynamic sample)",
                              static_count,
                              dynamic_count,
                              dynamic_base);

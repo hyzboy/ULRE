@@ -1,3 +1,4 @@
+#include<hgl/log/LogModules.h>
 #include<hgl/ecs/systems/render/streaming/GeometryStreamingSystem.h>
 #include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include <hgl/scene/geo/GeometryFactory.h>
@@ -91,7 +92,7 @@ namespace hgl::ecs
 
             // 理论上不可达：LoadedFileManager 保证所有请求在销毁前派发终态回调。
             // 兜底回收在途缓冲，避免泄漏 host-visible 映射内存。
-            GLogError(u8"[GeometryStreaming] %d in-flight staging buffer(s) reclaimed at handler teardown",
+            MLogError(ECSRenderSystems, u8"[GeometryStreaming] %d in-flight staging buffer(s) reclaimed at handler teardown",
                       direct_all.GetCount());
 
             vk::Buffer **bufs = direct_all.GetData();
@@ -208,7 +209,7 @@ namespace hgl::ecs
                     {
                         const U8String u8_name = ToU8String(file->GetFilename());
 
-                        GLogDebug(u8"[GeometryStreaming] 就绪：%s（geo=%p）",
+                        MLogDebug(ECSRenderSystems, u8"[GeometryStreaming] 就绪：%s（geo=%p）",
                                   reinterpret_cast<const char *>(u8_name.c_str()),
                                   static_cast<void *>(geometry));
                     }
@@ -242,7 +243,7 @@ namespace hgl::ecs
                 // 所有权在调用返回后完全归句柄（或已按其关闭状态处置）。
                 if (asset->CommitGeometry(owned))
                 {
-                    GLogDebug(u8"[GeometryStreaming] DMA 就绪：geo=%p", static_cast<void *>(owned));
+                    MLogDebug(ECSRenderSystems, u8"[GeometryStreaming] DMA 就绪：geo=%p", static_cast<void *>(owned));
                 }
             }
             else
@@ -354,7 +355,7 @@ namespace hgl::ecs
 
             if (handler->GetInFlightUploadJobs() > 0)
             {
-                GLogWarning(u8"[GeometryStreaming] %d upload job(s) still in flight at shutdown; "
+                MLogWarning(ECSRenderSystems, u8"[GeometryStreaming] %d upload job(s) still in flight at shutdown; "
                             u8"proving device idle before reporting them as cancelled",
                             handler->GetInFlightUploadJobs());
 
@@ -367,7 +368,7 @@ namespace hgl::ecs
                  && outcome != scene::GpuUploadQueue::QuiesceOutcome::DeviceLostFinalized
                  && outcome != scene::GpuUploadQueue::QuiesceOutcome::Empty)
                 {
-                    GLogError(u8"[GeometryStreaming] upload queue could not prove device idle; "
+                    MLogError(ECSRenderSystems, u8"[GeometryStreaming] upload queue could not prove device idle; "
                                  u8"%d job(s) stay in flight and keep their staging",
                               handler->GetInFlightUploadJobs());
                 }

@@ -18,6 +18,7 @@
 #include<hgl/vk/VKTexture.h>
 #include<hgl/vk/VKBindlessTextureManager.h>
 #include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include<hgl/scene/module/BufferManager.h>
 #include<hgl/scene/module/SSBOBufferRegistry.h>
 #include<hgl/scene/module/GlobalSSBOBufferRegistry.h>
@@ -125,7 +126,7 @@ namespace hgl::ecs
         auto *registry = gc ? gc->GetGlobalSSBOBufferRegistry() : nullptr;
         if (!registry)
         {
-            GLogError("[SceneUBO] viewport 地址入表失败：GlobalSSBOBufferRegistry 不可用");
+            MLogError(ECSRenderSystems, "[SceneUBO] viewport 地址入表失败：GlobalSSBOBufferRegistry 不可用");
             ReleaseViewportUBO();
             return;
         }
@@ -135,13 +136,13 @@ namespace hgl::ecs
         if (viewport_addr == 0)
         {
             // 取不到地址 = shader 解引用 0 基址（UB）⇒ fail-fast（0 校验层消息抓不到这类崩）
-            GLogError("[SceneUBO] viewport 取不到设备地址（usage / 16B 对齐）");
+            MLogError(ECSRenderSystems, "[SceneUBO] viewport 取不到设备地址（usage / 16B 对齐）");
             ReleaseViewportUBO();
             return;
         }
 
         registry->SetViewportAddress(viewport_addr);
-        GLogInfo("[SceneUBO] viewport addr=0x%llX 入表（全帧槽）",
+        MLogInfo(ECSRenderSystems, "[SceneUBO] viewport addr=0x%llX 入表（全帧槽）",
                  (unsigned long long)viewport_addr);
     }
 
@@ -160,7 +161,7 @@ namespace hgl::ecs
             {
                 // Failed ⇒ 一字未改，责任仍在调用方；必须上报而不是静默丢弃。
                 if (bm->ReleaseByHandle(buf->GetHandle(), buf->GetBufferKind(), "scene-ubo") == scene::BufferReleaseStatus::Failed)
-                    GLogError(u8"[SceneUBO] viewport 缓冲释放被拒（身份未变），责任仍在系统侧");
+                    MLogError(ECSRenderSystems, u8"[SceneUBO] viewport 缓冲释放被拒（身份未变），责任仍在系统侧");
             }
         }
     }

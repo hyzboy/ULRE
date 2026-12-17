@@ -33,7 +33,8 @@
 #include <hgl/scene/RootAddressPush.h>
 #include <hgl/vk/VKBindlessTextureManager.h>
 #include <hgl/math/geometry/Frustum.h>
-#include <hgl/log/Log.h>
+#include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include <hgl/debug/DebugChannel.h>
 #include <hgl/common/RenderOptions.h>
 #include <glm/glm.hpp>
@@ -52,7 +53,7 @@ namespace hgl::ecs
     void LinePeriodicLog(uint32_t &tick, const char *fmt, Args... args)
     {
         if ((++tick % 60u) == 1u)
-            GLogInfo(fmt, args...);
+            MLogInfo(ECSLine, fmt, args...);
     }
     namespace
     {
@@ -138,7 +139,7 @@ namespace hgl::ecs
          || (geometry && (!data_buffer || !draw_range))
          || (!geometry && (data_buffer || draw_range)))
         {
-            GLogError("[LineRenderPipeline] LineBuffer state invariant failed (capacity=%u geometry=%p data=%p range=%p)",
+            MLogError(ECSLine, "[LineRenderPipeline] LineBuffer state invariant failed (capacity=%u geometry=%p data=%p range=%p)",
                       gpu_capacity,
                       static_cast<void *>(geometry),
                       static_cast<void *>(data_buffer),
@@ -152,7 +153,7 @@ namespace hgl::ecs
              && (!va_pos.IsValid() || !va_color.IsValid()
               || !va_transform.IsValid() || !va_width.IsValid()))
             {
-                GLogError("[LineRenderPipeline] LineBuffer accessors invalid at existing capacity=%u",
+                MLogError(ECSLine, "[LineRenderPipeline] LineBuffer accessors invalid at existing capacity=%u",
                           gpu_capacity);
                 return false;
             }
@@ -161,14 +162,14 @@ namespace hgl::ecs
 
         if (!dev)
         {
-            GLogError("[LineRenderPipeline] Cannot grow LineBuffer without a Vulkan device");
+            MLogError(ECSLine, "[LineRenderPipeline] Cannot grow LineBuffer without a Vulkan device");
             return false;
         }
 
         // 同上：无 BufferManager 的设备直连几何没有份额与退休环，关闭期无法证明收敛。
         if (!bm)
         {
-            GLogError("[LineRenderPipeline] Cannot grow LineBuffer without BufferManager (device-direct geometry is not a supported path)");
+            MLogError(ECSLine, "[LineRenderPipeline] Cannot grow LineBuffer without BufferManager (device-direct geometry is not a supported path)");
             return false;
         }
 
@@ -180,7 +181,7 @@ namespace hgl::ecs
                                                      gpu_capacity,
                                                      new_cap))
         {
-            GLogError("[LineRenderPipeline] LineBuffer capacity overflow: need=%u max=%llu",
+            MLogError(ECSLine, "[LineRenderPipeline] LineBuffer capacity overflow: need=%u max=%llu",
                       needed,
                       static_cast<unsigned long long>(detail::kLineBufferMaxCapacity));
             return false;
@@ -188,7 +189,7 @@ namespace hgl::ecs
 
         if (dev->IsDrawPhaseActive())
         {
-            GLogError("[LineRenderPipeline] Refusing to grow LineBuffer while draw commands are being recorded");
+            MLogError(ECSLine, "[LineRenderPipeline] Refusing to grow LineBuffer while draw commands are being recorded");
             return false;
         }
 
@@ -222,7 +223,7 @@ namespace hgl::ecs
 
         if (pos_idx < 0 || color_idx < 0 || transform_idx < 0 || size_idx < 0)
         {
-            GLogError("[LineRenderPipeline] Replacement LineBuffer is missing a required vertex semantic");
+            MLogError(ECSLine, "[LineRenderPipeline] Replacement LineBuffer is missing a required vertex semantic");
             candidate.Discard();
             return record_failure();
         }
@@ -239,7 +240,7 @@ namespace hgl::ecs
             const bool width_valid = candidate_va_width.IsValid();
             if (!pos_valid || !color_valid || !transform_valid || !width_valid)
             {
-                GLogError("[LineRenderPipeline] Replacement LineBuffer accessor map failed (pos=%d color=%d transform=%d width=%d)",
+                MLogError(ECSLine, "[LineRenderPipeline] Replacement LineBuffer accessor map failed (pos=%d color=%d transform=%d width=%d)",
                           pos_valid ? 1 : 0,
                           color_valid ? 1 : 0,
                           transform_valid ? 1 : 0,
@@ -323,7 +324,7 @@ namespace hgl::ecs
 
         if (!pos_valid || !color_valid || !transform_valid || !width_valid)
         {
-            GLogWarning("[LineRenderPipeline] AddSegment accessor invalid: pos=%d color=%d transform=%d width=%d",
+            MLogWarning(ECSLine, "[LineRenderPipeline] AddSegment accessor invalid: pos=%d color=%d transform=%d width=%d",
                         pos_valid ? 1 : 0,
                         color_valid ? 1 : 0,
                         transform_valid ? 1 : 0,
@@ -374,7 +375,7 @@ namespace hgl::ecs
     {
         if (!cmd)
         {
-            GLogWarning("[LineRenderPipeline] Draw skipped: cmd is null");
+            MLogWarning(ECSLine, "[LineRenderPipeline] Draw skipped: cmd is null");
             return;
         }
 
@@ -383,7 +384,7 @@ namespace hgl::ecs
 
         if (!data_buffer || !draw_range || !geometry || !material)
         {
-            GLogWarning("[LineRenderPipeline] Draw skipped: data_buffer/draw_range/geometry/material null while line_count=%u", line_count);
+            MLogWarning(ECSLine, "[LineRenderPipeline] Draw skipped: data_buffer/draw_range/geometry/material null while line_count=%u", line_count);
             return;
         }
 
@@ -446,7 +447,7 @@ namespace hgl::ecs
                 if (buffer.geometry || buffer.mesh_draw_params)
                     ++pending;
 
-            GLogError("[LineRenderPipeline] destructor: %u LineBuffer slot(s) still hold GPU resources "
+            MLogError(ECSLine, "[LineRenderPipeline] destructor: %u LineBuffer slot(s) still hold GPU resources "
                       "(shutdown deferred; leak reported, not silently dropped)",
                       pending);
         }
@@ -460,7 +461,7 @@ namespace hgl::ecs
         if (initialized_)
             return true;
 
-        GLogInfo(OS_TEXT("[LineRenderPipeline] Initialize: START"));
+        MLogInfo(ECSLine, OS_TEXT("[LineRenderPipeline] Initialize: START"));
 
         auto* gc = context_ ? context_->Environment().GetGraphicsContext() : nullptr;
         if (!gc)
@@ -668,19 +669,19 @@ namespace hgl::ecs
             // 闲置管线（本场景无 LinesComponent）每帧走到这里是正常空态而非异常
             // ⇒ 空跳过日志受 line 通道门控；也**先于**未初始化检查，避免空闲期刷 Warning
             if (ULRE_DEBUG_ON(Line))
-                GLogInfo("[LineRenderPipeline] RunBuild skipped: no collected line components");
+                MLogInfo(ECSLine, "[LineRenderPipeline] RunBuild skipped: no collected line components");
             return;
         }
 
         if (!initialized_)
         {
-            GLogWarning("[LineRenderPipeline] RunBuild skipped: pipeline not initialized");
+            MLogWarning(ECSLine, "[LineRenderPipeline] RunBuild skipped: pipeline not initialized");
             return;
         }
 
         if (!current_line_buffer_)
         {
-            GLogError("[LineRenderPipeline] RunBuild skipped: no prepared frame buffer");
+            MLogError(ECSLine, "[LineRenderPipeline] RunBuild skipped: no prepared frame buffer");
             return;
         }
         LineBuffer &line_buffer_ = *current_line_buffer_;
@@ -716,7 +717,7 @@ namespace hgl::ecs
             const size_t component_line_count = static_cast<size_t>(comp->lines.GetCount());
             if (component_line_count > static_cast<size_t>(0xFFFFFFFFu - expected_total))
             {
-                GLogError("[LineRenderPipeline] Total line count exceeds the supported 32-bit capacity");
+                MLogError(ECSLine, "[LineRenderPipeline] Total line count exceeds the supported 32-bit capacity");
                 return;
             }
             expected_total += static_cast<uint32_t>(component_line_count);
@@ -747,7 +748,7 @@ namespace hgl::ecs
 
         if (line_buffer_.gpu_capacity < expected_total)
         {
-            GLogWarning("[LineRenderPipeline] LineBuffer capacity insufficient after ensure: cap=%u need=%u",
+            MLogWarning(ECSLine, "[LineRenderPipeline] LineBuffer capacity insufficient after ensure: cap=%u need=%u",
                         line_buffer_.gpu_capacity,
                         expected_total);
         }
@@ -871,7 +872,7 @@ namespace hgl::ecs
     {
         if (!cmd)
         {
-            GLogWarning("[LineRenderPipeline] Render skipped: cmd is null");
+            MLogWarning(ECSLine, "[LineRenderPipeline] Render skipped: cmd is null");
             return;
         }
 
@@ -880,7 +881,7 @@ namespace hgl::ecs
             // 无组件时的空渲染为正常状态（闲置管线同样命中），line 通道开启时才输出；
             // 先于未初始化检查，避免空闲期刷 Warning
             if (ULRE_DEBUG_ON(Line))
-                GLogInfo("[LineRenderPipeline] Render skipped: total_line_count=0 (visible_components=%u total_components=%u)",
+                MLogInfo(ECSLine, "[LineRenderPipeline] Render skipped: total_line_count=0 (visible_components=%u total_components=%u)",
                          stats_.visible_components,
                          stats_.total_components);
             return;
@@ -888,13 +889,13 @@ namespace hgl::ecs
 
         if (!initialized_)
         {
-            GLogWarning("[LineRenderPipeline] Render skipped: pipeline not initialized");
+            MLogWarning(ECSLine, "[LineRenderPipeline] Render skipped: pipeline not initialized");
             return;
         }
 
         if (!material_)
         {
-            GLogWarning("[LineRenderPipeline] Render skipped: invalid material");
+            MLogWarning(ECSLine, "[LineRenderPipeline] Render skipped: invalid material");
             return;
         }
 
@@ -902,7 +903,7 @@ namespace hgl::ecs
         vk::RenderPass* active_pass = active_target ? active_target->GetRenderPass() : nullptr;
         if (!active_pass)
         {
-            GLogWarning("[LineRenderPipeline] Render skipped: no active vk::RenderPass");
+            MLogWarning(ECSLine, "[LineRenderPipeline] Render skipped: no active vk::RenderPass");
             return;
         }
         if (context_->Runner().PassScope().IsCardShadowLayerPass())
@@ -922,7 +923,7 @@ namespace hgl::ecs
 
         if (!current_line_buffer_)
         {
-            GLogError("[LineRenderPipeline] Render skipped: no prepared frame buffer");
+            MLogError(ECSLine, "[LineRenderPipeline] Render skipped: no prepared frame buffer");
             return;
         }
         LineBuffer &line_buffer_ = *current_line_buffer_;
@@ -1011,7 +1012,7 @@ namespace hgl::ecs
             if (!device_)
             {
                 shutdown_deferred_ = true;
-                GLogError("[LineRenderPipeline] Shutdown deferred: no Vulkan device to prove completion (%u slot(s) retained)",
+                MLogError(ECSLine, "[LineRenderPipeline] Shutdown deferred: no Vulkan device to prove completion (%u slot(s) retained)",
                           pending_slots);
                 return;
             }
@@ -1019,7 +1020,7 @@ namespace hgl::ecs
             if (!device_->WaitIdle())
             {
                 shutdown_deferred_ = true;
-                GLogError("[LineRenderPipeline] Shutdown deferred: GPU completion not proven (%u slot(s) retained)",
+                MLogError(ECSLine, "[LineRenderPipeline] Shutdown deferred: GPU completion not proven (%u slot(s) retained)",
                           pending_slots);
                 return;
             }
@@ -1071,7 +1072,7 @@ namespace hgl::ecs
         auto* transform_data_buffer = transform_buffer->GetTransformDataBuffer();
         if (!transform_data_buffer)
         {
-            GLogWarning("[LineRenderPipeline] SyncTransformBinding: transform_data_buffer is null");
+            MLogWarning(ECSLine, "[LineRenderPipeline] SyncTransformBinding: transform_data_buffer is null");
             return;
         }
 
@@ -1099,7 +1100,7 @@ namespace hgl::ecs
             bound_transform_buffer_ = transform_buffer;
             bound_transform_data_buffer_ = transform_data_buffer;
 
-            GLogInfo("[LineRenderPipeline] SyncTransformBinding: transform buffer changed (l2w addr pushed via pc_root)");
+            MLogInfo(ECSLine, "[LineRenderPipeline] SyncTransformBinding: transform buffer changed (l2w addr pushed via pc_root)");
         }
     }
 

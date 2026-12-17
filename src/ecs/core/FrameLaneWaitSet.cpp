@@ -1,5 +1,6 @@
 #include <hgl/ecs/core/FrameLaneWaitSet.h>
-#include <hgl/log/Log.h>
+#include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 
 namespace hgl::ecs
 {
@@ -19,7 +20,7 @@ namespace hgl::ecs
 
         if (frame_lane_wait_count >= kMaxLaneWaits)
         {
-            GLogWarning("[FrameLaneWaitSet] 车道等待列表已满(%u)，忽略 lane=%p value=%llu",
+            MLogWarning(ECSCore, "[FrameLaneWaitSet] 车道等待列表已满(%u)，忽略 lane=%p value=%llu",
                         kMaxLaneWaits, static_cast<void *>(lane),
                         static_cast<unsigned long long>(value));
             return;

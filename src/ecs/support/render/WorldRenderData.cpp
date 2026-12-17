@@ -5,7 +5,8 @@
 #include <hgl/ecs/support/storage/InstanceCustomDataRowTable.h>
 #include <hgl/scene/core/GraphicsContext.h>
 #include <hgl/scene/module/GlobalSSBOBufferRegistry.h>
-#include <hgl/log/Log.h>
+#include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include <stdlib.h>
 
 
@@ -35,7 +36,7 @@ namespace hgl::ecs
     {
         if (!Clear())
         {
-            GLogFatal(u8"WorldRenderData: destruction after unsuccessful clear");
+            MLogFatal(ECSRender, u8"WorldRenderData: destruction after unsuccessful clear");
             ::abort();
         }
     }
@@ -46,7 +47,7 @@ namespace hgl::ecs
         {
             if (!camera_info_storage->Create(device, world_name.c_str()))
             {
-                GLogError("[WorldRenderData] 世界相机行存储（CameraInfoStorage）创建失败");
+                MLogError(ECSRender, "[WorldRenderData] 世界相机行存储（CameraInfoStorage）创建失败");
                 return false;
             }
         }
@@ -281,7 +282,7 @@ namespace hgl::ecs
         auto owner = std::static_pointer_cast<CameraComponent>(camera->weak_from_this().lock());
         if (!owner)
         {
-            GLogError("[WorldRenderData] 相机 \"%s\" 没有 shared_ptr 宿主，无法认领相机槽"
+            MLogError(ECSRender, "[WorldRenderData] 相机 \"%s\" 没有 shared_ptr 宿主，无法认领相机槽"
                       "（槽账目按宿主弱引用计占用期）", camera->GetName().c_str());
             return false;
         }
@@ -310,7 +311,7 @@ namespace hgl::ecs
 
         if (slot == CameraInfoStorage::INVALID_SLOT)
         {
-            GLogError("[WorldRenderData] 世界相机槽耗尽（上限 %u）：相机 \"%s\" 未拿到槽，"
+            MLogError(ECSRender, "[WorldRenderData] 世界相机槽耗尽（上限 %u）：相机 \"%s\" 未拿到槽，"
                       "本帧不会发布它的相机行——检查是否有相机未归还",
                       CameraInfoStorage::kSlotCapacity, camera->GetName().c_str());
             return false;
@@ -346,7 +347,7 @@ namespace hgl::ecs
         fallback_camera = camera;
         SetDefaultCamera(camera);
 
-        GLogInfo("[ECS] %s: 世界内没有相机 ⇒ 在 (0,0,0) 生成常驻 fallback 相机（占 0 号槽）",
+        MLogInfo(ECSRender, "[ECS] %s: 世界内没有相机 ⇒ 在 (0,0,0) 生成常驻 fallback 相机（占 0 号槽）",
                  world_name.c_str());
 
         return fallback_camera.get();

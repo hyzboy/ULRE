@@ -3,6 +3,7 @@
 #include<hgl/ecs/support/storage/CameraInfoStorage.h>
 #include<hgl/ecs/components/CameraComponent.h>
 #include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 
 namespace hgl::ecs
 {
@@ -12,13 +13,13 @@ namespace hgl::ecs
     {
         if (!world)
         {
-            GLogError("[CameraSlotGuard] 申请相机槽失败：世界为空（owner=\"%s\"）", owner.c_str());
+            MLogError(ECSStorage, "[CameraSlotGuard] 申请相机槽失败：世界为空（owner=\"%s\"）", owner.c_str());
             return;
         }
 
         if (!camera)
         {
-            GLogError("[CameraSlotGuard] 申请相机槽失败：宿主相机为空（owner=\"%s\"）——槽的宿主必须由 shared_ptr 持有",
+            MLogError(ECSStorage, "[CameraSlotGuard] 申请相机槽失败：宿主相机为空（owner=\"%s\"）——槽的宿主必须由 shared_ptr 持有",
                       owner.c_str());
             return;
         }
@@ -31,7 +32,7 @@ namespace hgl::ecs
         auto shared = storage.lock();
         if (!shared || !shared->IsReady())
         {
-            GLogError("[CameraSlotGuard] 申请相机槽失败：本世界相机行池未就绪（owner=\"%s\"）"
+            MLogError(ECSStorage, "[CameraSlotGuard] 申请相机槽失败：本世界相机行池未就绪（owner=\"%s\"）"
                       "——该相机保持无槽，不会被发布",
                       owner.c_str());
             storage.reset();
@@ -43,7 +44,7 @@ namespace hgl::ecs
         if (slot == CameraInfoStorage::INVALID_SLOT)
         {
             // 容量 16、不扩容（fail-fast）：必须留痕，否则表现为"某个相机安静地不出图"
-            GLogError("[CameraSlotGuard] 相机槽耗尽：owner=\"%s\" 未拿到槽（本世界上限 %u 槽）"
+            MLogError(ECSStorage, "[CameraSlotGuard] 相机槽耗尽：owner=\"%s\" 未拿到槽（本世界上限 %u 槽）"
                       "——检查是否有相机 / guard 未归还",
                       owner.c_str(), CameraInfoStorage::kSlotCapacity);
         }
@@ -52,7 +53,7 @@ namespace hgl::ecs
             // 槽账目里这一条就是"本世界 + 该相机"的绑定；相机侧只记"哪个世界"
             camera->world_owner = world_identity;
 
-            GLogInfo("[CameraSlotGuard] 相机槽已申请：owner=\"%s\" slot=%u", owner.c_str(), slot);
+            MLogInfo(ECSStorage, "[CameraSlotGuard] 相机槽已申请：owner=\"%s\" slot=%u", owner.c_str(), slot);
         }
     }
 
@@ -103,12 +104,12 @@ namespace hgl::ecs
                 if (shared->ReleaseCameraSlot(slot))
                 {
                     // 与申请日志对称：申请/归还各一行，漏还槽时一眼能看出是谁
-                    GLogInfo("[CameraSlotGuard] 相机槽已归还：owner=\"%s\" slot=%u",
+                    MLogInfo(ECSStorage, "[CameraSlotGuard] 相机槽已归还：owner=\"%s\" slot=%u",
                              owner_name.c_str(), slot);
                 }
                 else
                 {
-                    GLogWarning("[CameraSlotGuard] Reset: ReleaseCameraSlot(%u) 被拒（宿主已死 / 槽已归还过？）", slot);
+                    MLogWarning(ECSStorage, "[CameraSlotGuard] Reset: ReleaseCameraSlot(%u) 被拒（宿主已死 / 槽已归还过？）", slot);
                 }
             }
         }

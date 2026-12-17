@@ -10,6 +10,7 @@
 #include<hgl/scene/module/GlobalSSBOBufferRegistry.h>
 #include<hgl/debug/DebugChannel.h>
 #include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 
 
 
@@ -65,7 +66,7 @@ namespace hgl::ecs
 
         const bool ok = palette_ubo->Write(palette_cpu_.color, 0, uint32_t(sizeof(scene::ColorPalette)));
         if (ULRE_DEBUG_ON(Upload))
-            GLogInfo(u8"[ColorPaletteSystem] Flush: Write result=%d size=%zu bytes",
+            MLogInfo(ECSRenderSystems, u8"[ColorPaletteSystem] Flush: Write result=%d size=%zu bytes",
                      ok ? 1 : 0, sizeof(scene::ColorPalette));
         palette_dirty_ = false;
     }
@@ -126,14 +127,14 @@ namespace hgl::ecs
             device->GetBufferDeviceAddressAligned16(buf->GetBuffer());
         if (palette_addr == 0)
         {
-            GLogError(u8"[ColorPaletteSystem] ColorPaletteSSBO 取不到设备地址（usage/16B 对齐不满足）");
+            MLogError(ECSRenderSystems, u8"[ColorPaletteSystem] ColorPaletteSSBO 取不到设备地址（usage/16B 对齐不满足）");
             return;
         }
 
         if (auto *registry = gc->GetGlobalSSBOBufferRegistry())
             registry->UpdateColorPaletteAddress(palette_addr);
 
-        GLogInfo(u8"[ColorPaletteSystem] ColorPaletteSSBO 就绪: addr=0x%llx size=%zu",
+        MLogInfo(ECSRenderSystems, u8"[ColorPaletteSystem] ColorPaletteSSBO 就绪: addr=0x%llx size=%zu",
                  static_cast<unsigned long long>(palette_addr),
                  sizeof(scene::ColorPalette));
     }

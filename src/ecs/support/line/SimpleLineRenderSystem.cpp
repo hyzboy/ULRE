@@ -1,7 +1,8 @@
 #include <hgl/ecs/support/line/SimpleLineRenderSystem.h>
 #include <hgl/ecs/support/line/SimpleLineRenderPipeline.h>
 #include <hgl/ecs/core/Context.h>
-#include <hgl/log/Log.h>
+#include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 
 namespace hgl::ecs
 {
@@ -21,13 +22,13 @@ namespace hgl::ecs
     {
         if (!pipeline)
         {
-            GLogWarning("[SimpleLineRenderSystem] OnRender skipped: pipeline is null");
+            MLogWarning(ECSLine, "[SimpleLineRenderSystem] OnRender skipped: pipeline is null");
             return;
         }
 
         if (!cmd)
         {
-            GLogWarning("[SimpleLineRenderSystem] OnRender skipped: cmd buffer is null");
+            MLogWarning(ECSLine, "[SimpleLineRenderSystem] OnRender skipped: cmd buffer is null");
             return;
         }
 

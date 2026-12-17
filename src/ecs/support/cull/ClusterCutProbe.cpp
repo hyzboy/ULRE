@@ -14,6 +14,7 @@
 #include<hgl/scene/ssbo/ClusterWorkItem.h>
 #include<hgl/type/Smart.h>
 #include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include<hgl/mtl/ShaderLibrarySource.h>
 #include<hgl/vk/Device.h>
 #include<hgl/vk/DeviceAttribute.h>
@@ -61,7 +62,7 @@ void ClusterCutProbe::Shutdown()
 {
     if (pending_.queue)
     {
-        GLogError(u8"[ClusterCutProbe] 提交尚未回收，拒绝关闭");
+        MLogError(ECSCull, u8"[ClusterCutProbe] 提交尚未回收，拒绝关闭");
         return;
     }
     // pipeline 由 ShaderProgramManager 拥有（与 GPUCullSystem 同约定：不在这里 delete）
@@ -75,20 +76,20 @@ bool ClusterCutProbe::WaitPending(ClusterWorkItemGen *gen, uint64_t timeout_ns)
 {
     if (!pending_.queue || timeout_ns == UINT64_MAX)
     {
-        GLogError(u8"[ClusterCutProbe] 待回收提交不存在或等待超时不有限");
+        MLogError(ECSCull, u8"[ClusterCutProbe] 待回收提交不存在或等待超时不有限");
         return false;
     }
     if (!pending_.queue->WaitLastSubmitFence(true, timeout_ns))
     {
         if (pending_.queue->IsDeviceLost())
-            GLogError(u8"[ClusterCutProbe] 设备丢失，无法证明提交完成");
+            MLogError(ECSCull, u8"[ClusterCutProbe] 设备丢失，无法证明提交完成");
         return false;
     }
     if (pending_.chain)
     {
         if (!gen || !gen->StreamTryRetire(pending_.slot, *pending_.queue))
         {
-            GLogError(u8"[ClusterCutProbe] 生成链的原始帧槽无法退役");
+            MLogError(ECSCull, u8"[ClusterCutProbe] 生成链的原始帧槽无法退役");
             return false;
         }
         // StreamTryRetire 已 reset 并确认用途集（含探针登记的用途）；自建 CB 在此安全销毁。
@@ -99,7 +100,7 @@ bool ClusterCutProbe::WaitPending(ClusterWorkItemGen *gen, uint64_t timeout_ns)
     {
         if (vkResetCommandBuffer(static_cast<VkCommandBuffer>(*pending_.cmd), 0) != VK_SUCCESS)
         {
-            GLogError(u8"[ClusterCutProbe] 已完成的探针命令缓冲重置失败");
+            MLogError(ECSCull, u8"[ClusterCutProbe] 已完成的探针命令缓冲重置失败");
             return false;
         }
         pending_.cmd->ConfirmUseReset("probe-wait-pending");
@@ -140,12 +141,12 @@ bool ClusterCutProbe::Init(scene::GraphicsContext *context)
 {
     if (pending_.queue)
     {
-        GLogError(u8"[ClusterCutProbe] 提交尚未回收，拒绝重新初始化");
+        MLogError(ECSCull, u8"[ClusterCutProbe] 提交尚未回收，拒绝重新初始化");
         return false;
     }
     if (!context)
     {
-        GLogError(u8"[ClusterCutProbe] Init: context 为空");
+        MLogError(ECSCull, u8"[ClusterCutProbe] Init: context 为空");
         return false;
     }
 
@@ -158,7 +159,7 @@ bool ClusterCutProbe::Init(scene::GraphicsContext *context)
     buffer_manager_ = context->GetBufferManager();
     if (!buffer_manager_)
     {
-        GLogError(u8"[ClusterCutProbe] Init: BufferManager 不可用");
+        MLogError(ECSCull, u8"[ClusterCutProbe] Init: BufferManager 不可用");
         context_ = nullptr;
         return false;
     }
@@ -166,7 +167,7 @@ bool ClusterCutProbe::Init(scene::GraphicsContext *context)
     auto *shader_manager = context->GetMaterialManager();
     if (!shader_manager)
     {
-        GLogError(u8"[ClusterCutProbe] Init: ShaderProgramManager 不可用");
+        MLogError(ECSCull, u8"[ClusterCutProbe] Init: ShaderProgramManager 不可用");
         return false;
     }
 
@@ -175,13 +176,13 @@ bool ClusterCutProbe::Init(scene::GraphicsContext *context)
         AnsiString source;
         if (!::hgl::mtl::ReadShaderLibraryText(rel, source) || source.IsEmpty())
         {
-            GLogError(u8"[ClusterCutProbe] Init: 读不到着色器 %ls", rel.c_str());
+            MLogError(ECSCull, u8"[ClusterCutProbe] Init: 读不到着色器 %ls", rel.c_str());
             return nullptr;
         }
         vk::ComputePipeline *pipeline =
             shader_manager->CreateComputePipeline(name, source, kProbePushBytes);
         if (!pipeline)
-            GLogError(u8"[ClusterCutProbe] Init: compute 管线创建失败（%ls，见上面的编译诊断）", rel.c_str());
+            MLogError(ECSCull, u8"[ClusterCutProbe] Init: compute 管线创建失败（%ls，见上面的编译诊断）", rel.c_str());
         return pipeline;
     };
 
@@ -200,7 +201,7 @@ bool ClusterCutProbe::Init(scene::GraphicsContext *context)
     pipeline_nf_handle_      = shader_manager->HandleOfComputePipeline(pipeline_nf_);
     pipeline_closure_handle_ = shader_manager->HandleOfComputePipeline(pipeline_closure_);
 
-    GLogInfo(u8"[ClusterCutProbe] compute 管线就绪（cut / group_nf / closure 三核，push %uB）",
+    MLogInfo(ECSCull, u8"[ClusterCutProbe] compute 管线就绪（cut / group_nf / closure 三核，push %uB）",
              kProbePushBytes);
     return true;
 }
@@ -215,7 +216,7 @@ bool ClusterCutProbe::Run(const scene::ClusterGeometryData &clusters,
     auto reject = [&result](const char *why)
     {
         result.error = why;
-        GLogError(u8"[ClusterCutProbe] %s", why);
+        MLogError(ECSCull, u8"[ClusterCutProbe] %s", why);
         return false;
     };
 
@@ -271,7 +272,7 @@ bool ClusterCutProbe::Dispatch(const ClusterCutProbeItem *items,
     if (pending_.queue)
     {
         why = "前次探针提交尚未回收";
-        GLogError(u8"[ClusterCutProbe] %s", why);
+        MLogError(ECSCull, u8"[ClusterCutProbe] %s", why);
         return false;
     }
     why = nullptr;
@@ -866,7 +867,7 @@ bool ClusterCutProbe::RunGpu(const scene::ClusterGeometryData &clusters,
                   gpu_rows, read_header, read_diag, why))
     {
         result.error = why ? why : "GPU 派发失败";
-        GLogError(u8"[ClusterCutProbe] %s", result.error);
+        MLogError(ECSCull, u8"[ClusterCutProbe] %s", result.error);
         return false;
     }
 
@@ -894,7 +895,7 @@ bool ClusterCutProbe::RunGpu(const scene::ClusterGeometryData &clusters,
         if (read_diag[1] != 0 || read_diag[2] != 0)
         {
             result.error = "GPU 报出非法误差球或越界索引";
-            GLogError(u8"[ClusterCutProbe] diag: illegal_balls=%u out_of_range=%u（必须为 0）",
+            MLogError(ECSCull, u8"[ClusterCutProbe] diag: illegal_balls=%u out_of_range=%u（必须为 0）",
                       read_diag[1], read_diag[2]);
             return false;
         }
@@ -903,7 +904,7 @@ bool ClusterCutProbe::RunGpu(const scene::ClusterGeometryData &clusters,
         if (read_diag[0] != result.closure_flips)
         {
             result.error = "GPU 闭包翻转次数与 CPU 参考不一致";
-            GLogError(u8"[ClusterCutProbe] 闭包不一致：cpu=%u gpu=%u",
+            MLogError(ECSCull, u8"[ClusterCutProbe] 闭包不一致：cpu=%u gpu=%u",
                       result.closure_flips, read_diag[0]);
             return false;
         }
@@ -920,7 +921,7 @@ bool ClusterCutProbe::RunGpu(const scene::ClusterGeometryData &clusters,
     if (!result.equal)
     {
         result.error = "GPU 选中集合与 CPU 参考 cut 不一致";
-        GLogError(u8"[ClusterCutProbe] 不一致：missing=%u extra=%u descriptor_mismatch=%u（cpu=%u gpu=%u）",
+        MLogError(ECSCull, u8"[ClusterCutProbe] 不一致：missing=%u extra=%u descriptor_mismatch=%u（cpu=%u gpu=%u）",
                   parity.missing, parity.extra, parity.descriptor_mismatch,
                   result.cpu_selected, result.gpu_selected);
         return false;
@@ -943,7 +944,7 @@ bool ClusterCutProbe::RunBatchCommon(const hgl::ValueArray<ClusterCutProbeItem> 
     auto reject = [&batch](const char *why)
     {
         batch.error = why;
-        GLogError(u8"[ClusterCutProbe] 批次失败：%s", why);
+        MLogError(ECSCull, u8"[ClusterCutProbe] 批次失败：%s", why);
         return false;
     };
 
@@ -1233,7 +1234,7 @@ bool ClusterCutProbe::RunGpuGenChain(ClusterWorkItemGen &gen,
     auto reject = [&batch](const char *why)
     {
         batch.error = why;
-        GLogError(u8"[ClusterCutProbe] 生成链失败：%s", why);
+        MLogError(ECSCull, u8"[ClusterCutProbe] 生成链失败：%s", why);
         return false;
     };
 
@@ -1335,7 +1336,7 @@ bool ClusterCutProbe::RunGpuGenChain(ClusterWorkItemGen &gen,
     {
         batch.equal = false;
         batch.error = "生成链容量不足/候选非法，整批作废";
-        GLogError(u8"[ClusterCutProbe] 生成链作废：count=%u capacity=%u overflow=%u rejected=%u",
+        MLogError(ECSCull, u8"[ClusterCutProbe] 生成链作废：count=%u capacity=%u overflow=%u rejected=%u",
                   gres.count, gres.capacity, gres.overflow, gres.rejected);
         return false;
     }
@@ -1388,7 +1389,7 @@ bool ClusterCutProbe::RunCamera(const scene::ClusterGeometryData &clusters,
     auto reject = [&result](const char *why)
     {
         result.error = why;
-        GLogError(u8"[ClusterCutProbe] %s", why);
+        MLogError(ECSCull, u8"[ClusterCutProbe] %s", why);
         return false;
     };
 

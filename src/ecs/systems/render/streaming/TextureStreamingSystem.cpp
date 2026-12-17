@@ -1,3 +1,4 @@
+#include<hgl/log/LogModules.h>
 #include<hgl/ecs/systems/render/streaming/TextureStreamingSystem.h>
 #include <hgl/scene/module/detail/TextureLifecycleAccess.h>
 #include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
@@ -68,7 +69,7 @@ namespace hgl::ecs
                     scene::TextureLifecycleAccess::DiscardUnpublished(*tm, task->target_texture);
                     task->target_texture = nullptr;
 
-                    GLogWarning(u8"[TextureStreaming] 上传完成但句柄已失效，丢弃目标纹理（task=%llu）",
+                    MLogWarning(ECSRenderSystems, u8"[TextureStreaming] 上传完成但句柄已失效，丢弃目标纹理（task=%llu）",
                                 static_cast<unsigned long long>(task->task_id));
                 }
                 return;
@@ -111,7 +112,7 @@ namespace hgl::ecs
 
             const U8String u8_filename = ToU8String(asset->GetFilename());
 
-            GLogDebug(u8"[TextureStreaming] 就绪：%s（tex=%p）",
+            MLogDebug(ECSRenderSystems, u8"[TextureStreaming] 就绪：%s（tex=%p）",
                       reinterpret_cast<const char *>(u8_filename.c_str()),
                       static_cast<void *>(task->target_texture));
         }
@@ -153,7 +154,7 @@ namespace hgl::ecs
 
             // 理论上不可达：LoadedFileManager 保证所有请求在销毁前派发终态回调。
             // 兜底回收在途缓冲，避免泄漏 host-visible 映射内存。
-            GLogError(u8"[TextureStreaming] %d in-flight staging buffer(s) reclaimed at handler teardown",
+            MLogError(ECSRenderSystems, u8"[TextureStreaming] %d in-flight staging buffer(s) reclaimed at handler teardown",
                       direct_all.GetCount());
 
             vk::Buffer **bufs = direct_all.GetData();
@@ -536,7 +537,7 @@ namespace hgl::ecs
 
                 const U8String u8_claimed = ToU8String(filename);
 
-                GLogVerbose(u8"[TextureStreaming] 句柄#%d 认领同步纹理（不读盘）：%s",
+                MLogVerbose(ECSRenderSystems, u8"[TextureStreaming] 句柄#%d 认领同步纹理（不读盘）：%s",
                           handle_index,
                           reinterpret_cast<const char *>(u8_claimed.c_str()));
                 continue;

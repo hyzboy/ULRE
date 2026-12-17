@@ -18,6 +18,7 @@
 #include<hgl/vk/VKBindlessTextureManager.h>
 #include<hgl/utf.h>
 #include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 
 #include<hgl/mtl/MtlIncludes.h>
 
@@ -199,7 +200,7 @@ namespace hgl::ecs
         auto *gc = ResolveGraphicsContext();
         if (!gc)
         {
-            GLogError(u8"[EnvironmentSystem] 没有图形上下文，无法装载天空贴图");
+            MLogError(ECSRenderSystems, u8"[EnvironmentSystem] 没有图形上下文，无法装载天空贴图");
             return false;
         }
 
@@ -207,7 +208,7 @@ namespace hgl::ecs
         auto *bindless        = gc->GetBindlessTextureManager();
         if (!texture_manager || !bindless)
         {
-            GLogError(u8"[EnvironmentSystem] TextureManager / BindlessTextureManager 不可用");
+            MLogError(ECSRenderSystems, u8"[EnvironmentSystem] TextureManager / BindlessTextureManager 不可用");
             return false;
         }
 
@@ -231,7 +232,7 @@ namespace hgl::ecs
 
         if (!texture)
         {
-            GLogError(u8"[EnvironmentSystem] 天空贴图装载失败：%s", u8_uri.c_str());
+            MLogError(ECSRenderSystems, u8"[EnvironmentSystem] 天空贴图装载失败：%s", u8_uri.c_str());
             return false;
         }
 
@@ -242,14 +243,14 @@ namespace hgl::ecs
         const uint32 handle = bindless->RegisterTexture(texture);
         if (handle == 0)
         {
-            GLogError(u8"[EnvironmentSystem] 天空贴图 bindless 注册失败：%s", u8_uri.c_str());
+            MLogError(ECSRenderSystems, u8"[EnvironmentSystem] 天空贴图 bindless 注册失败：%s", u8_uri.c_str());
             return false;
         }
 
         if (SkyTextureBinding *prev = binding_out;
             prev && IsBindingCurrent(*prev, unique_id) && prev->bindless != handle)
         {
-            GLogWarning(u8"[EnvironmentSystem] 天空贴图槽号已被重新分配（旧 %u → 新 %u，%s）："
+            MLogWarning(ECSRenderSystems, u8"[EnvironmentSystem] 天空贴图槽号已被重新分配（旧 %u → 新 %u，%s）："
                         u8"上一帧写进 env_tex 的槽号已失效",
                         prev->bindless, handle, u8_uri.c_str());
         }
@@ -274,7 +275,7 @@ namespace hgl::ecs
             }
             else
             {
-                GLogWarning(u8"[EnvironmentSystem] 天空贴图份额取得失败（%s）："
+                MLogWarning(ECSRenderSystems, u8"[EnvironmentSystem] 天空贴图份额取得失败（%s）："
                             u8"该贴图退回「仅所有权寿命」兜底，退休侧查不到它在被采样",
                             u8_uri.c_str());
             }
@@ -315,7 +316,7 @@ namespace hgl::ecs
         auto *info = EditAmbientEnvInfo();
         if (!info)
         {
-            GLogWarning(u8"[EnvironmentSystem] 没有 ambient_env 参数块，SH 系数未写入");
+            MLogWarning(ECSRenderSystems, u8"[EnvironmentSystem] 没有 ambient_env 参数块，SH 系数未写入");
             return false;
         }
 
@@ -397,7 +398,7 @@ namespace hgl::ecs
 
         if (!lights)
         {
-            GLogWarning(u8"[EnvironmentSystem] 资产带 [sun] 但 LightSystem 未注册，主光源保持现值");
+            MLogWarning(ECSRenderSystems, u8"[EnvironmentSystem] 资产带 [sun] 但 LightSystem 未注册，主光源保持现值");
             return;
         }
 
@@ -414,7 +415,7 @@ namespace hgl::ecs
         }
         else
         {
-            GLogWarning(u8"[EnvironmentSystem] [sun].direction 长度近零，跳过方向同步");
+            MLogWarning(ECSRenderSystems, u8"[EnvironmentSystem] [sun].direction 长度近零，跳过方向同步");
         }
 
         const Color4f color(sky_config.sun_color.x, sky_config.sun_color.y,
@@ -431,7 +432,7 @@ namespace hgl::ecs
         {
             // 失败时不破坏现有环境：`GetOrLoadURI()` 在装载/校验阶段就返回空，
             // 一个像素都还没动过。
-            GLogError(u8"[EnvironmentSystem] 环境资产装载失败: %ls (%s)",
+            MLogError(ECSRenderSystems, u8"[EnvironmentSystem] 环境资产装载失败: %ls (%s)",
                       env_uri.c_str(), environment_registry.GetLastError().c_str());
             return false;
         }
@@ -454,7 +455,7 @@ namespace hgl::ecs
     {
         if (!context)
         {
-            GLogError(u8"[EnvironmentSystem] SetupSkyEnvironment 无 ECS 上下文");
+            MLogError(ECSRenderSystems, u8"[EnvironmentSystem] SetupSkyEnvironment 无 ECS 上下文");
             return false;
         }
 
@@ -464,7 +465,7 @@ namespace hgl::ecs
         auto *gc = ResolveGraphicsContext();
         if (!gc)
         {
-            GLogError(u8"[EnvironmentSystem] SetupSkyEnvironment 无图形上下文");
+            MLogError(ECSRenderSystems, u8"[EnvironmentSystem] SetupSkyEnvironment 无图形上下文");
             return false;
         }
 
@@ -483,13 +484,13 @@ namespace hgl::ecs
         if (sky_config.mode == scene::SkyMode::None)
         {
             if (sky_config.HasSkyVisual() || sky_config.HasIBLData())
-                GLogWarning(u8"[EnvironmentSystem] mode=None 忽略 sky_recipe/IBL 贴图：该模式只声明无天光");
+                MLogWarning(ECSRenderSystems, u8"[EnvironmentSystem] mode=None 忽略 sky_recipe/IBL 贴图：该模式只声明无天光");
 
             const AnsiString provider(::hgl::mtl::kAmbientLightProviderNone);
 
             if (!SetAmbientProvider(provider))
             {
-                GLogError(u8"[EnvironmentSystem] ambient provider 切换失败：%s", provider.c_str());
+                MLogError(ECSRenderSystems, u8"[EnvironmentSystem] ambient provider 切换失败：%s", provider.c_str());
                 DestroySkyEnvironment();
                 return false;
             }
@@ -498,7 +499,7 @@ namespace hgl::ecs
 
             sky_managed = true;
 
-            GLogInfo(u8"[EnvironmentSystem] 天空就绪：mode=%s provider=%s（无天光）",
+            MLogInfo(ECSRenderSystems, u8"[EnvironmentSystem] 天空就绪：mode=%s provider=%s（无天光）",
                      GetSkyModeName(sky_config.mode), provider.c_str());
 
             return true;
@@ -513,7 +514,7 @@ namespace hgl::ecs
 
             if (!geometry_uri)
             {
-                GLogError(u8"[EnvironmentSystem] 天空模式 %s 没有默认几何体，且未指定 sky_geometry_uri",
+                MLogError(ECSRenderSystems, u8"[EnvironmentSystem] 天空模式 %s 没有默认几何体，且未指定 sky_geometry_uri",
                           GetSkyModeName(sky_config.mode));
                 DestroySkyEnvironment();
                 return false;
@@ -531,7 +532,7 @@ namespace hgl::ecs
             auto *registry = gc->GetGeometryAssetRegistry();
             if (!registry)
             {
-                GLogError(u8"[EnvironmentSystem] 没有几何资产注册器");
+                MLogError(ECSRenderSystems, u8"[EnvironmentSystem] 没有几何资产注册器");
                 DestroySkyEnvironment();
                 return false;
             }
@@ -543,7 +544,7 @@ namespace hgl::ecs
 
             if (!geometry_asset || !geometry_asset->GetGeometry())
             {
-                GLogError(u8"[EnvironmentSystem] 天空几何体装载失败：%s", geometry_uri);
+                MLogError(ECSRenderSystems, u8"[EnvironmentSystem] 天空几何体装载失败：%s", geometry_uri);
                 DestroySkyEnvironment();
                 return false;
             }
@@ -553,7 +554,7 @@ namespace hgl::ecs
 
             if (!recipe)
             {
-                GLogError(u8"[EnvironmentSystem] 天空材质配方装载失败：%s",
+                MLogError(ECSRenderSystems, u8"[EnvironmentSystem] 天空材质配方装载失败：%s",
                           sky_config.sky_recipe.c_str());
                 DestroySkyEnvironment();
                 return false;
@@ -600,7 +601,7 @@ namespace hgl::ecs
         auto *ambient_env = EditAmbientEnvInfo();
         if (!ambient_env)
         {
-            GLogError(u8"[EnvironmentSystem] 没有 ambient_env 参数块（env profile 未就绪？）");
+            MLogError(ECSRenderSystems, u8"[EnvironmentSystem] 没有 ambient_env 参数块（env profile 未就绪？）");
             DestroySkyEnvironment();
             return false;
         }
@@ -625,7 +626,7 @@ namespace hgl::ecs
 
             if (!ok_irradiance || !ok_prefilter || !ok_brdf_lut)
             {
-                GLogError(u8"[EnvironmentSystem] IBL 天光贴图未全部就绪");
+                MLogError(ECSRenderSystems, u8"[EnvironmentSystem] IBL 天光贴图未全部就绪");
                 DestroySkyEnvironment();
                 return false;
             }
@@ -714,7 +715,7 @@ namespace hgl::ecs
 
         if (!SetAmbientProvider(provider))
         {
-            GLogError(u8"[EnvironmentSystem] ambient provider 切换失败：%s", provider.c_str());
+            MLogError(ECSRenderSystems, u8"[EnvironmentSystem] ambient provider 切换失败：%s", provider.c_str());
             DestroySkyEnvironment();
             return false;
         }
@@ -723,7 +724,7 @@ namespace hgl::ecs
 
         sky_managed = true;
 
-        GLogInfo(u8"[EnvironmentSystem] 天空就绪：mode=%s recipe=%s provider=%s ldr=%d mips=%u",
+        MLogInfo(ECSRenderSystems, u8"[EnvironmentSystem] 天空就绪：mode=%s recipe=%s provider=%s ldr=%d mips=%u",
                  GetSkyModeName(sky_config.mode),
                  sky_config.sky_recipe.IsEmpty() ? "(none)" : sky_config.sky_recipe.c_str(),
                  provider.c_str(),

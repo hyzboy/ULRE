@@ -18,7 +18,8 @@
 #if ULRE_ENABLE_DEBUG_BRIDGE
 #include <hgl/vk/DebugCaptureQueue.h>
 #endif
-#include <hgl/log/Log.h>
+#include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include <cstring>
 #include <cstdio>
 #include <vector>
@@ -73,14 +74,14 @@ namespace hgl::ecs
         {
             if (!gc)
             {
-                GLogError("[%s] graphics context is null", tag);
+                MLogError(ECSRender, "[%s] graphics context is null", tag);
                 return false;
             }
 
             auto *bm = gc->GetBufferManager();
             if (!bm)
             {
-                GLogError("[%s] buffer manager is null", tag);
+                MLogError(ECSRender, "[%s] buffer manager is null", tag);
                 return false;
             }
 
@@ -90,7 +91,7 @@ namespace hgl::ecs
             out_buffer = bm->CreateSSBO(name_buf, bytes);
             if (!out_buffer)
             {
-                GLogError("[%s] CreateSSBO failed", tag);
+                MLogError(ECSRender, "[%s] CreateSSBO failed", tag);
                 return false;
             }
 
@@ -99,7 +100,7 @@ namespace hgl::ecs
             out_view = vk::StructView<RowType>::Create(out_buffer, false);
             if (!out_view)
             {
-                GLogError("[%s] vk::StructView create failed", tag);
+                MLogError(ECSRender, "[%s] vk::StructView create failed", tag);
                 return false;
             }
 
@@ -108,7 +109,7 @@ namespace hgl::ecs
                 : 0;
             if (out_addr == 0)
             {
-                GLogError("[%s] 取不到设备地址（16B 对齐 / SHADER_DEVICE_ADDRESS usage 检查）", tag);
+                MLogError(ECSRender, "[%s] 取不到设备地址（16B 对齐 / SHADER_DEVICE_ADDRESS usage 检查）", tag);
                 return false;
             }
 
@@ -318,7 +319,7 @@ namespace hgl::ecs
 
         entity_render_id_view->Commit();
 
-        GLogInfo("[WorldGPUResources] 实体 4-ID 表就绪：%s  %u 行 × %zu B = %zu KB／份 × %u 份（帧槽）= %zu KB，"
+        MLogInfo(ECSRender, "[WorldGPUResources] 实体 4-ID 表就绪：%s  %u 行 × %zu B = %zu KB／份 × %u 份（帧槽）= %zu KB，"
                 "帧槽 0 基址=0x%llX（消费者：GPU 剔除 / CPU 参考对拍 / 形态 B gather；"
                 "每帧地址=基址+帧槽×每份字节，经 WorldAddresses.addr_entity_render_ids 下发）",
                 world_name_cstr, EntityRenderIDTable::kRowStride,
@@ -373,7 +374,7 @@ namespace hgl::ecs
             (AnsiString("World:") + world_name + ":EntityGPUTable").c_str());
 #endif
 
-        GLogInfo("[WorldGPUResources] 实体行表就绪：%s  %u 行 × %zu B = %zu KB／份 × %u 份（帧槽）= %zu KB，"
+        MLogInfo(ECSRender, "[WorldGPUResources] 实体行表就绪：%s  %u 行 × %zu B = %zu KB／份 × %u 份（帧槽）= %zu KB，"
                 "帧槽 0 基址=0x%llX（消费者：GPU 剔除读实体行；每帧地址=基址+帧槽×每份字节，"
                 "经 WorldAddresses.addr_entity_gpu 下发）",
                 world_name_cstr, EntityGPUTable::kCapacity, sizeof(EntityGPU),
@@ -428,7 +429,7 @@ namespace hgl::ecs
         light_row_view->Commit();
         light_row_table.GetDirtySet().ClearDirty();
 
-        GLogInfo("[WorldGPUResources] 光源行表就绪：%s  %u 行 × %zu B = %zu B／份 × %u 份（帧槽），"
+        MLogInfo(ECSRender, "[WorldGPUResources] 光源行表就绪：%s  %u 行 × %zu B = %zu B／份 × %u 份（帧槽），"
                 "帧槽 0 基址=0x%llX（行 0 = 主方向光；每帧地址=基址+帧槽×每份字节，"
                 "经 WorldAddresses.addr_lights 下发）",
                 world_name_cstr, LightRowTable::kCapacity, sizeof(scene::LightRow),
@@ -469,7 +470,7 @@ namespace hgl::ecs
 
         shadow_info_view->Commit();
 
-        GLogInfo("[WorldGPUResources] 影子数据表就绪：%s  %zu B × %u 份（帧槽）= %zu KB，帧槽 0 基址=0x%llX"
+        MLogInfo(ECSRender, "[WorldGPUResources] 影子数据表就绪：%s  %zu B × %u 份（帧槽）= %zu KB，帧槽 0 基址=0x%llX"
                 "（世界私有；写者 = MainLightShadowSystem 的 EditShadowInfo + 提交点 CommitShadowInfo；"
                 "每帧地址=基址+帧槽×每份字节，经 WorldAddresses.addr_shadow 下发）",
                 world_name_cstr, size_t(one_copy),
@@ -595,7 +596,7 @@ namespace hgl::ecs
         world_addresses_table->Commit();
 
         if (old_shadow != want.addr_shadow || old_ambient_env != want.addr_ambient_env)
-            GLogInfo("[WorldGPUResources::SyncWorldAddresses] 世界 \"%s\" 地址入表：profile=%u "
+            MLogInfo(ECSRender, "[WorldGPUResources::SyncWorldAddresses] 世界 \"%s\" 地址入表：profile=%u "
                     "shadow[%u]=0x%llX ambient_env=0x%llX",
                     world_name.c_str(), active_env_profile, slot,
                     static_cast<unsigned long long>(want.addr_shadow),

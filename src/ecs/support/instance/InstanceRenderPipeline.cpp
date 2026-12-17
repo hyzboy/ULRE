@@ -39,6 +39,7 @@
 #include<hgl/vk/VKTexture.h>
 #include<hgl/util/hash/FNV1a.h>
 #include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include<hgl/common/RenderOptions.h>
 #include<glm/glm.hpp>
 #include<glm/gtc/quaternion.hpp>
@@ -513,7 +514,7 @@ namespace hgl::ecs
                 slot->program = mat_mgr->AcquireShaderProgram(request);
                 if (!slot->program)
                 {
-                    GLogError(u8"[InstanceRenderPipeline] shader program build failed mode=%u textured=%u",
+                    MLogError(ECSInstance, u8"[InstanceRenderPipeline] shader program build failed mode=%u textured=%u",
                               mode, textured);
                     ReleaseModeResources();
                     return false;
@@ -542,7 +543,7 @@ namespace hgl::ecs
                         ::hgl::mtl::MakeShadowCasterProfile(),
                         request.render_template_request, diag))
                 {
-                    GLogError(u8"[InstanceRenderPipeline] shadow pass profile resolve failed mode=%u textured=%u",
+                    MLogError(ECSInstance, u8"[InstanceRenderPipeline] shadow pass profile resolve failed mode=%u textured=%u",
                               shader_mode, textured);
                     ReleaseModeResources();
                     return false;
@@ -558,7 +559,7 @@ namespace hgl::ecs
                 slot->program = mat_mgr->AcquireShaderProgram(request);
                 if (!slot->program)
                 {
-                    GLogError(u8"[InstanceRenderPipeline] shadow shader program build failed mode=%u textured=%u",
+                    MLogError(ECSInstance, u8"[InstanceRenderPipeline] shadow shader program build failed mode=%u textured=%u",
                               shader_mode, textured);
                     ReleaseModeResources();
                     return false;
@@ -585,7 +586,7 @@ namespace hgl::ecs
                 slot->program = resolved ? mat_mgr->AcquireShaderProgram(request) : nullptr;
                 if (!slot->program)
                 {
-                    GLogError(u8"[InstanceRenderPipeline] masked shadow shader program build failed mode=%u cov=%u",
+                    MLogError(ECSInstance, u8"[InstanceRenderPipeline] masked shadow shader program build failed mode=%u cov=%u",
                               shader_mode, cov);
                     ReleaseModeResources();
                     return false;
@@ -615,7 +616,7 @@ namespace hgl::ecs
             slot->program = resolved ? mat_mgr->AcquireShaderProgram(request) : nullptr;
             if (!slot->program)
             {
-                GLogError(u8"[InstanceRenderPipeline] card shadow shader program build failed");
+                MLogError(ECSInstance, u8"[InstanceRenderPipeline] card shadow shader program build failed");
                 ReleaseModeResources();
                 return false;
             }
@@ -636,7 +637,7 @@ namespace hgl::ecs
              || !creater.WriteVAB(graph::VAN::Color, VF_V4F, kInstanceQuadColor)
              || !creater.WriteVAB(graph::VAN::TexCoord, VF_V2F, kInstanceQuadTexCoord))
             {
-                GLogError(u8"[InstanceRenderPipeline] 方形四边形创建失败");
+                MLogError(ECSInstance, u8"[InstanceRenderPipeline] 方形四边形创建失败");
                 ReleaseModeResources();
                 return false;
             }
@@ -696,7 +697,7 @@ namespace hgl::ecs
              || !creater.WriteVAB(graph::VAN::Color, VF_V4F, circle_color.GetData())
              || !creater.WriteVAB(graph::VAN::TexCoord, VF_V2F, circle_uv.GetData()))
             {
-                GLogError(u8"[InstanceRenderPipeline] 圆形图元创建失败");
+                MLogError(ECSInstance, u8"[InstanceRenderPipeline] 圆形图元创建失败");
                 ReleaseModeResources();
                 return false;
             }
@@ -760,7 +761,7 @@ namespace hgl::ecs
              || !creater.WriteVAB(graph::VAN::Color, VF_V4F, cube_color.GetData())
              || !creater.WriteVAB(graph::VAN::TexCoord, VF_V2F, cube_uv.GetData()))
             {
-                GLogError(u8"[InstanceRenderPipeline] 立方体图元创建失败");
+                MLogError(ECSInstance, u8"[InstanceRenderPipeline] 立方体图元创建失败");
                 ReleaseModeResources();
                 return false;
             }
@@ -877,13 +878,13 @@ namespace hgl::ecs
     {
         if (static_cast<uint32_t>(primitive) >= static_cast<uint32_t>(InstancePrimitiveType::Count))
         {
-            GLogError(u8"[InstanceRenderPipeline] 非法图元类型 %u", static_cast<uint32_t>(primitive));
+            MLogError(ECSInstance, u8"[InstanceRenderPipeline] 非法图元类型 %u", static_cast<uint32_t>(primitive));
             return UINT32_MAX;
         }
         const bool has_free_slot = !free_batch_slots_.IsEmpty();
         if (!has_free_slot && batches_.GetCount() >= static_cast<int>(kMaxInstanceBatches))
         {
-            GLogError(u8"[InstanceRenderPipeline] 批次数超过上限 %u", kMaxInstanceBatches);
+            MLogError(ECSInstance, u8"[InstanceRenderPipeline] 批次数超过上限 %u", kMaxInstanceBatches);
             return UINT32_MAX;
         }
 
@@ -891,7 +892,7 @@ namespace hgl::ecs
             scene::ssbo::ValidateInstanceTransformBatch(config);
         if (status != scene::ssbo::InstanceTransformModeStatus::Ok)
         {
-            GLogError(u8"[InstanceRenderPipeline] 非法批次变换配置: %s",
+            MLogError(ECSInstance, u8"[InstanceRenderPipeline] 非法批次变换配置: %s",
                       scene::ssbo::GetInstanceTransformModeStatusName(status));
             return UINT32_MAX;
         }
@@ -914,7 +915,7 @@ namespace hgl::ecs
 
         if (!record->batch.Configure(config, capacity))
         {
-            GLogError(u8"[InstanceRenderPipeline] InstanceBatch 配置失败");
+            MLogError(ECSInstance, u8"[InstanceRenderPipeline] InstanceBatch 配置失败");
             return UINT32_MAX;
         }
 
@@ -959,7 +960,7 @@ namespace hgl::ecs
         BatchRecord &record = *batches_[index];
         if (ReadShadowState(record).shadow_only)
         {
-            GLogWarning(u8"[InstanceRenderPipeline] 拒绝销毁内部 shadow_only 代理批次 %u", index);
+            MLogWarning(ECSInstance, u8"[InstanceRenderPipeline] 拒绝销毁内部 shadow_only 代理批次 %u", index);
             return false;
         }
 
@@ -1129,7 +1130,7 @@ namespace hgl::ecs
         if (config.size == scene::ssbo::InstanceSizeMode::FixedPixelSize
          && ReadShadowState(record).card_shadow_proxy.selection == scene::render::CardShadowSelection::SunFacingCard)
         {
-            GLogWarning(u8"[InstanceRenderPipeline] 批次 %u 配置了 SunFacingCard 代理，拒绝重配为 FixedPixelSize", index);
+            MLogWarning(ECSInstance, u8"[InstanceRenderPipeline] 批次 %u 配置了 SunFacingCard 代理，拒绝重配为 FixedPixelSize", index);
             return false;
         }
         if (!record.batch.Configure(config, capacity))
@@ -1203,7 +1204,7 @@ namespace hgl::ecs
         if (!texture.IsValid()
          && (record.coverage_mode != InstanceCoverageMode::Opaque || ReadShadowState(record).shadow_receive))
         {
-            GLogWarning(u8"[InstanceRenderPipeline] 批次 %u 仍依赖当前纹理（coverage=%u，shadow_receive=%d），"
+            MLogWarning(ECSInstance, u8"[InstanceRenderPipeline] 批次 %u 仍依赖当前纹理（coverage=%u，shadow_receive=%d），"
                         u8"拒绝清除；请先切换为 Opaque 并关闭阴影接收",
                         index, static_cast<unsigned>(record.coverage_mode),
                         ReadShadowState(record).shadow_receive ? 1 : 0);
@@ -1327,19 +1328,19 @@ namespace hgl::ecs
          && (config.selection == scene::render::CardShadowSelection::SunFacingCard
           || config.selection == scene::render::CardShadowSelection::Body))
         {
-            GLogWarning(u8"[InstanceRenderPipeline] AlphaBlend 批次 %u 不支持显式投影/代理阴影", index);
+            MLogWarning(ECSInstance, u8"[InstanceRenderPipeline] AlphaBlend 批次 %u 不支持显式投影/代理阴影", index);
             return false;
         }
         if (validation != scene::render::CardShadowProxyValidation::Ok)
         {
-            GLogWarning(u8"[InstanceRenderPipeline] 批次 %u 卡片阴影配置无效（validation=%u），配置已拒绝",
+            MLogWarning(ECSInstance, u8"[InstanceRenderPipeline] 批次 %u 卡片阴影配置无效（validation=%u），配置已拒绝",
                         index, static_cast<unsigned>(validation));
             return false;
         }
         if (config.selection == scene::render::CardShadowSelection::SunFacingCard
          && batches_[index]->batch.GetConfig().size != scene::ssbo::InstanceSizeMode::World)
         {
-            GLogWarning(u8"[InstanceRenderPipeline] 批次 %u 为 FixedPixelSize，拒绝 SunFacingCard 代理阴影",
+            MLogWarning(ECSInstance, u8"[InstanceRenderPipeline] 批次 %u 为 FixedPixelSize，拒绝 SunFacingCard 代理阴影",
                         index);
             return false;
         }
@@ -1351,7 +1352,7 @@ namespace hgl::ecs
             const scene::TextureAsset *asset = tex_mgr ? tex_mgr->ResolveTextureAsset(config.texture) : nullptr;
             if (!asset || !asset->IsReady())
             {
-                GLogWarning(u8"[InstanceRenderPipeline] 批次 %u exclude_self=true 的卡片纹理尚未就绪；"
+                MLogWarning(ECSInstance, u8"[InstanceRenderPipeline] 批次 %u exclude_self=true 的卡片纹理尚未就绪；"
                             u8"将在资源可用或失败回退时显式报告", index);
             }
         }
@@ -1834,7 +1835,7 @@ namespace hgl::ecs
         if (pass_kind == kInstancePassCardLayer2
          && (card_layer_input_owner_handle_ == 0u || !card_layer_input_owner_texture_))
         {
-            GLogError(u8"[InstanceRenderPipeline] 卡片 Layer2 缺少 Layer1 owner 输入，拒绝录制");
+            MLogError(ECSInstance, u8"[InstanceRenderPipeline] 卡片 Layer2 缺少 Layer1 owner 输入，拒绝录制");
             return;
         }
         const uint32_t batch_slots = static_cast<uint32_t>(batches_.GetCount());
@@ -1908,7 +1909,7 @@ namespace hgl::ecs
                 if (!record.warned_shadow_unsupported)
                 {
                     record.warned_shadow_unsupported = true;
-                    GLogWarning(u8"[InstanceRenderPipeline] 批次 %u 的卡片代理为 FixedPixelSize，跳过阴影 pass", i);
+                    MLogWarning(ECSInstance, u8"[InstanceRenderPipeline] 批次 %u 的卡片代理为 FixedPixelSize，跳过阴影 pass", i);
                 }
                 continue;
             }
@@ -1922,7 +1923,7 @@ namespace hgl::ecs
                 if (!record.warned_reference_camera)
                 {
                     record.warned_reference_camera = true;
-                    GLogWarning(u8"[InstanceRenderPipeline] 批次 %u 缺少有效的阴影参考观察相机，跳过视图相关 Billboard 投影", i);
+                    MLogWarning(ECSInstance, u8"[InstanceRenderPipeline] 批次 %u 缺少有效的阴影参考观察相机，跳过视图相关 Billboard 投影", i);
                 }
                 continue;
             }
@@ -1953,7 +1954,7 @@ namespace hgl::ecs
                     if (!record.warned_unavailable)
                     {
                         record.warned_unavailable = true;
-                        GLogWarning(u8"[InstanceRenderPipeline] 批次 %u 的 Texture2DArray 尚未就绪，跳过绘制",
+                        MLogWarning(ECSInstance, u8"[InstanceRenderPipeline] 批次 %u 的 Texture2DArray 尚未就绪，跳过绘制",
                                     i);
                     }
                     continue;
@@ -1965,7 +1966,7 @@ namespace hgl::ecs
                     if (!record.warned_unavailable)
                     {
                         record.warned_unavailable = true;
-                        GLogError(u8"[InstanceRenderPipeline] 批次 %u 绑定的纹理不是 Texture2DArray，跳过绘制", i);
+                        MLogError(ECSInstance, u8"[InstanceRenderPipeline] 批次 %u 绑定的纹理不是 Texture2DArray，跳过绘制", i);
                     }
                     continue;
                 }
@@ -1980,7 +1981,7 @@ namespace hgl::ecs
                     if (!record.warned_unavailable)
                     {
                         record.warned_unavailable = true;
-                        GLogError(u8"[InstanceRenderPipeline] 批次 %u 的 Texture2DArray 无法注册 bindless 句柄", i);
+                        MLogError(ECSInstance, u8"[InstanceRenderPipeline] 批次 %u 的 Texture2DArray 无法注册 bindless 句柄", i);
                     }
                     continue;
                 }
@@ -1994,7 +1995,7 @@ namespace hgl::ecs
                         if (!record.warned_layer)
                         {
                             record.warned_layer = true;
-                            GLogError(u8"[InstanceRenderPipeline] 批次 %u 卡片代理 texture_layer=%u 超出数组层数 %u，跳过整批绘制",
+                            MLogError(ECSInstance, u8"[InstanceRenderPipeline] 批次 %u 卡片代理 texture_layer=%u 超出数组层数 %u，跳过整批绘制",
                                       i, ReadShadowState(record).card_shadow_proxy.texture_layer, layer_count);
                         }
                         continue;
@@ -2008,7 +2009,7 @@ namespace hgl::ecs
                         if (!record.warned_layer)
                         {
                             record.warned_layer = true;
-                            GLogError(u8"[InstanceRenderPipeline] 批次 %u 实例 %u 的 texture_layer=%u 超出数组层数 %u，跳过整批绘制",
+                            MLogError(ECSInstance, u8"[InstanceRenderPipeline] 批次 %u 实例 %u 的 texture_layer=%u 超出数组层数 %u，跳过整批绘制",
                                       i, invalid_index,
                                       batch.GetRows()[invalid_index].texture_layer, layer_count);
                         }
@@ -2048,7 +2049,7 @@ namespace hgl::ecs
                     if (!record.warned_shadow_unsupported)
                     {
                         record.warned_shadow_unsupported = true;
-                        GLogWarning(u8"[InstanceRenderPipeline] 批次 %u 卡片阴影配置或纹理无效，明确跳过阴影而非回退本体", i);
+                        MLogWarning(ECSInstance, u8"[InstanceRenderPipeline] 批次 %u 卡片阴影配置或纹理无效，明确跳过阴影而非回退本体", i);
                     }
                     continue;
                 }
@@ -2105,7 +2106,7 @@ namespace hgl::ecs
                     if (!record.warned_shadow_unsupported)
                     {
                         record.warned_shadow_unsupported = true;
-                        GLogWarning(u8"[InstanceRenderPipeline] 批次 %u 卡片阴影缓冲分配或更新失败，跳过阴影", i);
+                        MLogWarning(ECSInstance, u8"[InstanceRenderPipeline] 批次 %u 卡片阴影缓冲分配或更新失败，跳过阴影", i);
                     }
                     continue;
                 }
@@ -2273,7 +2274,7 @@ namespace hgl::ecs
                     if (!EnsureAlphaSortState(record).warned_alpha_sort)
                     {
                         EnsureAlphaSortState(record).warned_alpha_sort = true;
-                        GLogWarning(u8"[InstanceRenderPipeline] AlphaBlend 批次 %u 缺少观察相机，跳过透明绘制", i);
+                        MLogWarning(ECSInstance, u8"[InstanceRenderPipeline] AlphaBlend 批次 %u 缺少观察相机，跳过透明绘制", i);
                     }
                     continue;
                 }
@@ -2349,7 +2350,7 @@ namespace hgl::ecs
                     if (!EnsureAlphaSortState(record).warned_alpha_sort)
                     {
                         EnsureAlphaSortState(record).warned_alpha_sort = true;
-                        GLogWarning(u8"[InstanceRenderPipeline] AlphaBlend 批次 %u 排序缓冲写入失败，跳过透明绘制", i);
+                        MLogWarning(ECSInstance, u8"[InstanceRenderPipeline] AlphaBlend 批次 %u 排序缓冲写入失败，跳过透明绘制", i);
                     }
                     continue;
                 }
@@ -2562,7 +2563,7 @@ namespace hgl::ecs
                         if (!record.warned_shadow_unsupported)
                         {
                             record.warned_shadow_unsupported = true;
-                            GLogWarning(u8"[InstanceRenderPipeline] 批次 %u 的卡片代理为 FixedPixelSize，跳过阴影 pass", i);
+                            MLogWarning(ECSInstance, u8"[InstanceRenderPipeline] 批次 %u 的卡片代理为 FixedPixelSize，跳过阴影 pass", i);
                         }
                         continue;
                     }
@@ -2573,7 +2574,7 @@ namespace hgl::ecs
                         if (!record.warned_shadow_unsupported)
                         {
                             record.warned_shadow_unsupported = true;
-                            GLogWarning(u8"[InstanceRenderPipeline] 批次 %u 卡片阴影配置或纹理无效，已跳过 shadow pass", i);
+                            MLogWarning(ECSInstance, u8"[InstanceRenderPipeline] 批次 %u 卡片阴影配置或纹理无效，已跳过 shadow pass", i);
                         }
                         continue;
                     }
@@ -2586,7 +2587,7 @@ namespace hgl::ecs
                     if (!record.warned_shadow_unsupported && !card_layer_pass)
                     {
                         record.warned_shadow_unsupported = true;
-                        GLogWarning(u8"[InstanceRenderPipeline] 批次 %u 当前变换模式或显式投影开关不支持阴影，已跳过 shadow pass", i);
+                        MLogWarning(ECSInstance, u8"[InstanceRenderPipeline] 批次 %u 当前变换模式或显式投影开关不支持阴影，已跳过 shadow pass", i);
                     }
                     continue;
                 }
@@ -2595,7 +2596,7 @@ namespace hgl::ecs
                     if (!record.warned_reference_camera)
                     {
                         record.warned_reference_camera = true;
-                        GLogWarning(u8"[InstanceRenderPipeline] 批次 %u 缺少有效的阴影参考观察相机，跳过视图相关 Billboard 投影", i);
+                        MLogWarning(ECSInstance, u8"[InstanceRenderPipeline] 批次 %u 缺少有效的阴影参考观察相机，跳过视图相关 Billboard 投影", i);
                     }
                     continue;
                 }
@@ -2702,7 +2703,7 @@ namespace hgl::ecs
                     if (!record.warned_shadow_unsupported)
                     {
                         record.warned_shadow_unsupported = true;
-                        GLogError(u8"[InstanceRenderPipeline] 批次 %u 卡片 owner 层 %u 写入程序构建失败，跳过绘制",
+                        MLogError(ECSInstance, u8"[InstanceRenderPipeline] 批次 %u 卡片 owner 层 %u 写入程序构建失败，跳过绘制",
                                   i, card_layer_index + 1u);
                     }
                     continue;
@@ -2731,7 +2732,7 @@ namespace hgl::ecs
                         if (!record.warned_shadow_unsupported)
                         {
                             record.warned_shadow_unsupported = true;
-                            GLogError(u8"[InstanceRenderPipeline] 批次 %u 阴影接变体构建失败，跳过颜色绘制", i);
+                            MLogError(ECSInstance, u8"[InstanceRenderPipeline] 批次 %u 阴影接变体构建失败，跳过颜色绘制", i);
                         }
                         continue;
                     }
@@ -2830,7 +2831,7 @@ namespace hgl::ecs
                 if (!record.warned_shadow_unsupported)
                 {
                     record.warned_shadow_unsupported = true;
-                    GLogError(u8"[InstanceRenderPipeline] 批次 %u 缺少材质 owner 行，跳过绘制", i);
+                    MLogError(ECSInstance, u8"[InstanceRenderPipeline] 批次 %u 缺少材质 owner 行，跳过绘制", i);
                 }
                 continue;
             }
@@ -2892,7 +2893,7 @@ namespace hgl::ecs
             if (!device_->WaitIdle())
             {
                 shutdown_deferred_ = true;
-                GLogError("[InstanceRenderPipeline] Shutdown deferred: GPU completion not proven");
+                MLogError(ECSInstance, "[InstanceRenderPipeline] Shutdown deferred: GPU completion not proven");
                 return;
             }
         }

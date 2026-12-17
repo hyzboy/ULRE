@@ -2,7 +2,8 @@
 #include <hgl/ecs/support/line/LineCollectSystem.h>
 #include <hgl/ecs/support/line/LineRenderPipeline.h>
 #include <hgl/ecs/core/Context.h>
-#include <hgl/log/Log.h>
+#include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 
 namespace hgl::ecs
 {
@@ -22,7 +23,7 @@ namespace hgl::ecs
     {
         if (!pipeline)
         {
-            GLogWarning("[LineBuildSystem] OnBuild skipped: pipeline is null");
+            MLogWarning(ECSLine, "[LineBuildSystem] OnBuild skipped: pipeline is null");
             return;
         }
 
@@ -30,7 +31,7 @@ namespace hgl::ecs
         //if (line_pipeline)
         //{
         //    const LineCollectStats& stats = line_pipeline->GetCollectStats();
-        //    GLogInfo("[LineBuildSystem] Build begin: visible_components=%u total_components=%u pre_total_lines=%u",
+        //    MLogInfo(ECSLine, "[LineBuildSystem] Build begin: visible_components=%u total_components=%u pre_total_lines=%u",
         //             stats.visible_components,
         //             stats.total_components,
         //             line_pipeline->GetTotalLineCount());
@@ -40,7 +41,7 @@ namespace hgl::ecs
 
         //if (line_pipeline)
         //{
-        //    GLogInfo("[LineBuildSystem] Build end: built_total_lines=%u",
+        //    MLogInfo(ECSLine, "[LineBuildSystem] Build end: built_total_lines=%u",
         //             line_pipeline->GetTotalLineCount());
         //}
     }

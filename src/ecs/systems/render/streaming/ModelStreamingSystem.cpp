@@ -15,6 +15,7 @@
 #include<hgl/asset/LoadedFileHandler.h>
 #include<hgl/filesystem/Path.h>
 #include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include<hgl/utf.h>
 
 #include<hgl/mtl/MtlIncludes.h>
@@ -186,7 +187,7 @@ namespace hgl::ecs
                 stream->request.GetPackPath(),
                 specs))
         {
-            GLogError(u8"[ModelStreaming] 材质扇出：模型包材质绑定无效 path=%ls",
+            MLogError(ECSRenderSystems, u8"[ModelStreaming] 材质扇出：模型包材质绑定无效 path=%ls",
                       stream->request.GetPackPath().c_str());
             return;
         }
@@ -216,7 +217,7 @@ namespace hgl::ecs
             const OSString recipe_path = make_material_ref(spec.recipe_file);
             if (recipe_path.IsEmpty())
             {
-                GLogError(u8"[ModelStreaming] 材质配方无法定位，且当前来源没有物理目录: %s",
+                MLogError(ECSRenderSystems, u8"[ModelStreaming] 材质配方无法定位，且当前来源没有物理目录: %s",
                           spec.recipe_file.c_str());
             }
             else if (lane->BeginRecipeFile(recipe_path))
@@ -229,7 +230,7 @@ namespace hgl::ecs
             }
         }
 
-        GLogDebug(u8"[ModelStreaming] 显式材质扇出：dir=%ls recipes=%d",
+        MLogDebug(ECSRenderSystems, u8"[ModelStreaming] 显式材质扇出：dir=%ls recipes=%d",
                   scene_dir.c_str(), recipes);
     }
 

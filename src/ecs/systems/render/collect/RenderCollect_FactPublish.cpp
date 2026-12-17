@@ -10,7 +10,8 @@
 #include <hgl/scene/core/GraphicsContext.h>
 #include <hgl/scene/module/GlobalSSBOBufferRegistry.h>
 #include <hgl/scene/ssbo/ModelTemplateRows.h>
-#include <hgl/log/Log.h>
+#include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 
 namespace hgl::ecs
 {
@@ -171,7 +172,7 @@ namespace hgl::ecs
 
                         if (!pool_cd || !pool_cd->IsCustomDataRowUsable(custom_data_row))
                         {
-                            GLogWarning(u8"[RenderCollectSystem] custom_data_index 不可用，按缺省 0 发布：row=%u",
+                            MLogWarning(ECSRenderSystems, u8"[RenderCollectSystem] custom_data_index 不可用，按缺省 0 发布：row=%u",
                                         custom_data_row);
                             custom_data_row = 0u;
                         }
@@ -213,7 +214,7 @@ namespace hgl::ecs
                 world->EntityRenderState().EntityRenderIDs().Row(pass_index, entity_id.index);
             if (verif_row && !(*verif_row == scene::RenderItemDescriptor{}))
             {
-                GLogError("[EntityRenderIDTable] 几何行不成立但本 pass 行未清零：entity_index=%u pass=%u geometry_id=%u",
+                MLogError(ECSRenderSystems, "[EntityRenderIDTable] 几何行不成立但本 pass 行未清零：entity_index=%u pass=%u geometry_id=%u",
                           entity_id.index, pass_index, geometry_id);
             }
 #endif

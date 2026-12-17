@@ -1,6 +1,7 @@
 ﻿#include<hgl/ecs/support/material/MaterialVariantTable.h>
 #include<hgl/scene/module/ShaderProgramManager.h>
 #include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 
 namespace hgl::ecs
 {
@@ -20,7 +21,7 @@ namespace hgl::ecs
             if (overflow_warn_count == 0)
             {
                 ++overflow_warn_count;
-                GLogError("[MaterialVariantTable] 变体表超过容量上限 %u（当前记录 %u，新键 build_context=%llu recipe=%llu）"
+                MLogError(ECSMaterial, "[MaterialVariantTable] 变体表超过容量上限 %u（当前记录 %u，新键 build_context=%llu recipe=%llu）"
                           "——拒绝登记并返回 INVALID；请检查是否有每帧/每实例维度被误加入 MaterialVariantKey",
                           kMaterialVariantCapacityLimit,
                           static_cast<uint32_t>(records.size()),

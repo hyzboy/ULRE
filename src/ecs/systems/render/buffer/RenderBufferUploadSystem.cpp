@@ -1,3 +1,4 @@
+#include<hgl/log/LogModules.h>
 #include<hgl/ecs/systems/render/buffer/RenderBufferUploadSystem.h>
 #include<hgl/ecs/core/Context.h>
 #include<hgl/vk/VK.h>
@@ -23,7 +24,7 @@ namespace hgl::ecs
         if (!ctx)
         {
             if (ULRE_DEBUG_ON(Upload))
-                GLogInfo("[RenderBufferUpload] skip: no ECS context");
+                MLogInfo(ECSRenderSystems, "[RenderBufferUpload] skip: no ECS context");
             return;
         }
 
@@ -31,7 +32,7 @@ namespace hgl::ecs
         if (!cmdBuffer)
         {
             if (ULRE_DEBUG_ON(Upload))
-                GLogInfo("[RenderBufferUpload] skip: no current render command buffer");
+                MLogInfo(ECSRenderSystems, "[RenderBufferUpload] skip: no current render command buffer");
             return;
         }
 
@@ -42,7 +43,7 @@ namespace hgl::ecs
         if (!active_device)
         {
             if (ULRE_DEBUG_ON(Upload))
-                GLogInfo("[RenderBufferUpload] skip: no active GPU device");
+                MLogInfo(ECSRenderSystems, "[RenderBufferUpload] skip: no active GPU device");
             return;
         }
 

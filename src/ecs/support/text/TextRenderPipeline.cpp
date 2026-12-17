@@ -1,3 +1,4 @@
+#include<hgl/log/LogModules.h>
 #include<hgl/ecs/support/text/TextRenderPipeline.h>
 #include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include<hgl/graph/contracts/DescriptorSetTypeDef.h>
@@ -117,7 +118,7 @@ namespace hgl::ecs
             teardown_deferred_ = true;
             teardown_pending_layers_ = static_cast<uint32_t>(resources_by_font.size());
 
-            GLogError("[TextRenderPipeline] teardown deferred: GPU completion not proven "
+            MLogError(ECSText, "[TextRenderPipeline] teardown deferred: GPU completion not proven "
                       "(layers=%u retained; not destroying live GPU buffers)",
                       teardown_pending_layers_);
             return;
@@ -137,7 +138,7 @@ namespace hgl::ecs
         {
             // L3-4c：析构不能把「未证明完成」变成静默释放。这里是 leak-and-report：
             // 资源随对象消失，但必须留下可被验收抓到的记录（设备余额同样会显示残留）。
-            GLogError("[TextRenderPipeline] destructor: %u font layer(s) still hold GPU resources "
+            MLogError(ECSText, "[TextRenderPipeline] destructor: %u font layer(s) still hold GPU resources "
                       "(teardown deferred; leak reported, not silently dropped)",
                       teardown_pending_layers_);
             return;
@@ -205,12 +206,12 @@ namespace hgl::ecs
                 }
                 else if (texture_registry)
                 {
-                    GLogWarning(
+                    MLogWarning(ECSText, 
                         "[TextRenderPipeline] vk::Texture configuration was already invalid during font teardown");
                 }
                 else
                 {
-                    GLogWarning(
+                    MLogWarning(ECSText, 
                         "[TextRenderPipeline] vk::Texture configuration registry unavailable during font teardown");
                 }
                 res.texture_configuration = {};
@@ -359,7 +360,7 @@ namespace hgl::ecs
 
             if (!vk::IsUsableResourceIdentity(key))
             {
-                GLogError("[TextRenderPipeline] %s 无可用本体身份，放弃本次绘制", what);
+                MLogError(ECSText, "[TextRenderPipeline] %s 无可用本体身份，放弃本次绘制", what);
                 return false;
             }
 
@@ -369,7 +370,7 @@ namespace hgl::ecs
 
             if (!diag.Ok() && diag.status != vk::FrameSubmitStatus::Already)
             {
-                GLogError("[TextRenderPipeline] %s 用途登记被拒(%s)，放弃本次绘制",
+                MLogError(ECSText, "[TextRenderPipeline] %s 用途登记被拒(%s)，放弃本次绘制",
                           what, diag.reason ? diag.reason : "unknown");
                 return false;
             }
@@ -445,7 +446,7 @@ namespace hgl::ecs
             vk::Buffer *candidate = device->CreateSSBO(name, bytes);
             if (!candidate)
             {
-                GLogError("[TextRenderPipeline] %s 扩容失败：SSBO 创建失败（bytes=%llu）",
+                MLogError(ECSText, "[TextRenderPipeline] %s 扩容失败：SSBO 创建失败（bytes=%llu）",
                           name, static_cast<unsigned long long>(bytes));
                 return false;
             }
@@ -455,7 +456,7 @@ namespace hgl::ecs
 
             if (!candidate_view || !candidate_view->IsValid())
             {
-                GLogError("[TextRenderPipeline] %s 扩容失败：映射视图无效", name);
+                MLogError(ECSText, "[TextRenderPipeline] %s 扩容失败：映射视图无效", name);
                 hgl::vk::BufferLifecycleAccess::Destroy(candidate);
                 return false;
             }
@@ -553,7 +554,7 @@ namespace hgl::ecs
             auto &res = pair.second;
 
             if (text_trace)
-                GLogInfo("[TextTrace] font draw: chars=%u pipeline=%p material=%p",
+                MLogInfo(ECSText, "[TextTrace] font draw: chars=%u pipeline=%p material=%p",
                          res.last_draw_char_count,
                          (void *)res.pipeline, (void *)res.material);
 
@@ -601,7 +602,7 @@ namespace hgl::ecs
                                     res.char_instance_buffer,
                                     res.tile_font ? res.tile_font->GetTileData()->GetTexture() : nullptr))
             {
-                GLogError("[TextRenderPipeline] 字体层用途登记失败，跳过本次绘制（chars=%u）",
+                MLogError(ECSText, "[TextRenderPipeline] 字体层用途登记失败，跳过本次绘制（chars=%u）",
                           res.last_draw_char_count);
                 continue;
             }
@@ -668,7 +669,7 @@ namespace hgl::ecs
 
         if (!font_source)
         {
-            GLogWarning("[TextRenderPipeline] 字体聚合体解析失败（身份已失效），跳过该图层");
+            MLogWarning(ECSText, "[TextRenderPipeline] 字体聚合体解析失败（身份已失效），跳过该图层");
             return nullptr;
         }
 
@@ -815,7 +816,7 @@ namespace hgl::ecs
                 recipe,
                 text_definition))
         {
-            GLogError(
+            MLogError(ECSText, 
                 "[TextRenderPipeline] Text material definition lookup failed: recipe=%s domain=%s",
                 recipe.recipe_name.c_str(),
                 ::hgl::mtl::GetMaterialDomainName(recipe.domain));
@@ -833,7 +834,7 @@ namespace hgl::ecs
          || texture_layout.reference_count != 1
          || atlas_texture_index != 0)
         {
-            GLogError(
+            MLogError(ECSText, 
                 "[TextRenderPipeline] Text material must declare base_color as its only texture reference");
             return nullptr;
         }
@@ -842,7 +843,7 @@ namespace hgl::ecs
             graphics_context->GetSSBOBufferRegistry();
         if (!texture_registry)
         {
-            GLogError(
+            MLogError(ECSText, 
                 "[TextRenderPipeline] vk::Texture configuration registry unavailable");
             return nullptr;
         }
@@ -861,7 +862,7 @@ namespace hgl::ecs
                 texture_layout,
                 guard.texture_configuration))
         {
-            GLogError(
+            MLogError(ECSText, 
                 "[TextRenderPipeline] Text texture configuration capacity exhausted");
             return nullptr;
         }
@@ -874,7 +875,7 @@ namespace hgl::ecs
                 &atlas_reference,
                 1))
         {
-            GLogError(
+            MLogError(ECSText, 
                 "[TextRenderPipeline] Failed to write text texture configuration");
             return nullptr;
         }
@@ -917,7 +918,7 @@ namespace hgl::ecs
         // b4b：壳体所有权交给注册表（唯一所有者）；资源桶只留非拥有观察指针。
         if (!font_registry->AdoptTileFont(key.font_handle, guard.tile_font))
         {
-            GLogError("[TextRenderPipeline] 图集壳体接管失败，放弃本次资源构建");
+            MLogError(ECSText, "[TextRenderPipeline] 图集壳体接管失败，放弃本次资源构建");
             return nullptr;      // guard 负责回滚壳体与其余部分
         }
 
@@ -930,7 +931,7 @@ namespace hgl::ecs
         resources_by_font.emplace(key, std::move(resources));
 
         if (ULRE_DEBUG_ON(Text))
-            GLogInfo("[TextTrace] font resources created: atlas_handle=%u", resources.bindless_atlas_handle);
+            MLogInfo(ECSText, "[TextTrace] font resources created: atlas_handle=%u", resources.bindless_atlas_handle);
 
         return &resources_by_font.find(key)->second;
     }
@@ -1102,7 +1103,7 @@ namespace hgl::ecs
                     ? render_pass->HandleOfPipeline(resources->pipeline)
                     : PipelineHandle();
                 if (!resources->pipeline)
-                    GLogError("[TextRenderPipeline] Failed to create GPU text pipeline");
+                    MLogError(ECSText, "[TextRenderPipeline] Failed to create GPU text pipeline");
             }
 
             const bool should_layout = input.dirty ||

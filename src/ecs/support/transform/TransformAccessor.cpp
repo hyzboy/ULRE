@@ -1,3 +1,4 @@
+#include<hgl/log/LogModules.h>
 #include<hgl/ecs/support/transform/TransformAccessor.h>
 #include<hgl/ecs/core/ECSCoreContext.h>
 #include<hgl/ecs/core/entity/Entity.h>
@@ -98,7 +99,7 @@ namespace hgl
             {
                 if (++steps > max_steps)
                 {
-                    GLogError(u8"[TransformAccessor] 后代标脏遍历步数异常（>%llu）—— 疑似父子成环，已停止传播"
+                    MLogError(ECSSupport, u8"[TransformAccessor] 后代标脏遍历步数异常（>%llu）—— 疑似父子成环，已停止传播"
                               u8"（环数据应由 SetParent 拒绝；绕过 API 写入属越界使用）",
                               static_cast<unsigned long long>(max_steps));
                     break;
@@ -137,7 +138,7 @@ namespace hgl
             if (Entity *owner = GetOwner())
                 entity_name = owner->GetName().c_str();
 
-            GLogWarning(u8"[Transform] 运行期写入 Static transform"
+            MLogWarning(ECSSupport, u8"[Transform] 运行期写入 Static transform"
                         u8"（%s｜实体 '%s' id=%u）：静态物体写入会整段重写静态矩阵并让"
                         u8"**全部**静态级联缓存失效（当帧 4 级全量重绘），且连带标脏整棵子树。"
                         u8"该对象若会动 ⇒ 创建期就用 Mobility::Movable"
@@ -263,7 +264,7 @@ namespace hgl
                 {
                     if (walker == id || steps > max_steps)
                     {
-                        GLogError(u8"[TransformAccessor] SetParent 拒绝成环：%u 认 %u 为父将与祖先链相撞"
+                        MLogError(ECSSupport, u8"[TransformAccessor] SetParent 拒绝成环：%u 认 %u 为父将与祖先链相撞"
                                   u8"（环上没有终止条件 ⇒ 后代标脏会死循环）—— 父链与子表均保持不变",
                                   static_cast<uint32_t>(id), static_cast<uint32_t>(new_parent));
                         return;
@@ -569,7 +570,7 @@ namespace hgl
             {
                 if (!spatial->MigrateTransform(id,to_movable))
                 {
-                    GLogWarning("[TransformAccessor] SetMobility 被拒绝（目标段预算用尽）—— mobility 与段名单均保持原状：%u",
+                    MLogWarning(ECSSupport, "[TransformAccessor] SetMobility 被拒绝（目标段预算用尽）—— mobility 与段名单均保持原状：%u",
                                 static_cast<uint32_t>(id));
                     return;
                 }

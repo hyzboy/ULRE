@@ -1,6 +1,7 @@
 #include <hgl/ecs/support/spatial/WorldSpatialState.h>
 #include <hgl/ecs/core/ECSCoreContext.h>
-#include <hgl/log/Log.h>
+#include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 
 namespace hgl::ecs
 {
@@ -119,7 +120,7 @@ namespace hgl::ecs
             if (!transform_slot_overflow_warned)
             {
                 transform_slot_overflow_warned = true;
-                GLogError("[WorldSpatialState] %s变换槽预算用尽（budget=%u）—— 该变换**没有 L2W 行**"
+                MLogError(ECSSupport, "[WorldSpatialState] %s变换槽预算用尽（budget=%u）—— 该变换**没有 L2W 行**"
                           "（拒绝，不扩容；请调大预算后重载）。",
                           isMovable ? "动态" : "静态",
                           GetTransformSegmentBudget(isMovable));
@@ -152,7 +153,7 @@ namespace hgl::ecs
             if (!transform_slot_overflow_warned)
             {
                 transform_slot_overflow_warned = true;
-                GLogError("[WorldSpatialState] %s变换槽预算用尽（budget=%u）—— Mobility 换边被拒绝，"
+                MLogError(ECSSupport, "[WorldSpatialState] %s变换槽预算用尽（budget=%u）—— Mobility 换边被拒绝，"
                           "该变换留在原段（不扩容）。",
                           toMovable ? "动态" : "静态",
                           GetTransformSegmentBudget(toMovable));
@@ -170,7 +171,7 @@ namespace hgl::ecs
         if (!transform_row_move_warned)
         {
             transform_row_move_warned = true;
-            GLogWarning("[WorldSpatialState] Mobility 换边 ⇒ L2W 行号移动（transform=%u 旧槽=%u → 新段槽=%u）；"
+            MLogWarning(ECSSupport, "[WorldSpatialState] Mobility 换边 ⇒ L2W 行号移动（transform=%u 旧槽=%u → 新段槽=%u）；"
                         "固化 ID / 预烘焙数据需重新取号。",
                         id, old_slot, slot);
         }

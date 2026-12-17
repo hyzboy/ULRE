@@ -3,7 +3,8 @@
 #include <hgl/scene/core/GraphicsContext.h>
 #include <hgl/scene/module/GlobalSSBOBufferRegistry.h>
 #include <hgl/scene/asset/ModelTemplateManager.h>
-#include <hgl/log/Log.h>
+#include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include <stdlib.h>
 
 namespace hgl::ecs
@@ -40,7 +41,7 @@ namespace hgl::ecs
     {
         if (!Clear())
         {
-            GLogFatal(u8"ModelTemplateMaterialTable: destruction after unsuccessful clear");
+            MLogFatal(ECSMaterial, u8"ModelTemplateMaterialTable: destruction after unsuccessful clear");
             ::abort();
         }
     }
@@ -67,21 +68,21 @@ namespace hgl::ecs
     bool ModelTemplateMaterialTable::RegisterBinding(const TemplateRenderBinding &binding)
     {        if (binding.template_id == 0)
         {
-            GLogError(u8"[ModelTemplateMaterialTable] RegisterBinding failed: template_id is 0");
+            MLogError(ECSMaterial, u8"[ModelTemplateMaterialTable] RegisterBinding failed: template_id is 0");
             return false;
         }
 
         MaterialRuntimeTable *runtime_table = render_data ? render_data->RuntimeMaterials() : nullptr;
         if (!runtime_table || binding.groups.IsEmpty())
         {
-            GLogError(u8"[ModelTemplateMaterialTable] RegisterBinding rejected: missing runtime table or groups");
+            MLogError(ECSMaterial, u8"[ModelTemplateMaterialTable] RegisterBinding rejected: missing runtime table or groups");
             return false;
         }
 
         if (binding.uses_instance_material
          && (binding.groups.GetCount() != 1 || !binding.owned_part_rows.IsEmpty()))
         {
-            GLogError(u8"[ModelTemplateMaterialTable] RegisterBinding rejected: invalid instance-material binding");
+            MLogError(ECSMaterial, u8"[ModelTemplateMaterialTable] RegisterBinding rejected: invalid instance-material binding");
             return false;
         }
 
@@ -90,14 +91,14 @@ namespace hgl::ecs
             const auto row = binding.owned_part_rows[i];
             if (!runtime_table->Get(row))
             {
-                GLogError(u8"[ModelTemplateMaterialTable] RegisterBinding rejected: dead owned row=%u", row);
+                MLogError(ECSMaterial, u8"[ModelTemplateMaterialTable] RegisterBinding rejected: dead owned row=%u", row);
                 return false;
             }
             for (int j = 0; j < i; ++j)
             {
                 if (binding.owned_part_rows[j] != row)
                     continue;
-                GLogError(u8"[ModelTemplateMaterialTable] RegisterBinding rejected: duplicate owned row=%u", row);
+                MLogError(ECSMaterial, u8"[ModelTemplateMaterialTable] RegisterBinding rejected: duplicate owned row=%u", row);
                 return false;
             }
         }
@@ -108,7 +109,7 @@ namespace hgl::ecs
              || (binding.uses_instance_material && group.runtime_row != INVALID_MATERIAL_RUNTIME_ROW_ID)
              || group.slot_geometry.GetCount() != group.slot_count.GetCount())
             {
-                GLogError(u8"[ModelTemplateMaterialTable] RegisterBinding rejected: invalid group=%d", g);
+                MLogError(ECSMaterial, u8"[ModelTemplateMaterialTable] RegisterBinding rejected: invalid group=%d", g);
                 return false;
             }
         }
@@ -126,7 +127,7 @@ namespace hgl::ecs
             if (!copy->template_handle.IsValid()
              || identity->ResolveModelTemplateID(copy->template_handle) != binding.template_id)
             {
-                GLogError(u8"[ModelTemplateMaterialTable] RegisterBinding rejected: missing/mismatched template identity for row=%u",
+                MLogError(ECSMaterial, u8"[ModelTemplateMaterialTable] RegisterBinding rejected: missing/mismatched template identity for row=%u",
                           binding.template_id);
                 binding_storage.Remove(copy);
                 return false;
@@ -139,7 +140,7 @@ namespace hgl::ecs
         {
             if (!owner->AcquireModelTemplateShare(copy->template_handle, copy->share))
             {
-                GLogError(u8"[ModelTemplateMaterialTable] RegisterBinding rejected: "
+                MLogError(ECSMaterial, u8"[ModelTemplateMaterialTable] RegisterBinding rejected: "
                             u8"template share unavailable for row=%u", binding.template_id);
                 binding_storage.Remove(copy);
                 return false;
@@ -397,7 +398,7 @@ namespace hgl::ecs
             return true;
         if (!IsGPUQuiescent())
         {
-            GLogError(u8"[ModelTemplateMaterialTable] Clear requires completed GPU submissions");
+            MLogError(ECSMaterial, u8"[ModelTemplateMaterialTable] Clear requires completed GPU submissions");
             return false;
         }
 
@@ -406,7 +407,7 @@ namespace hgl::ecs
         {
             if (ids.Add(pair.first) < 0)
             {
-                GLogError(u8"[ModelTemplateMaterialTable] Clear: cannot snapshot bindings");
+                MLogError(ECSMaterial, u8"[ModelTemplateMaterialTable] Clear: cannot snapshot bindings");
                 return false;
             }
         }
@@ -422,13 +423,13 @@ namespace hgl::ecs
             {
                 if (!registry || !binding->template_handle.IsValid())
                 {
-                    GLogError(u8"[ModelTemplateMaterialTable] Clear: missing registry or identity for row=%u", id);
+                    MLogError(ECSMaterial, u8"[ModelTemplateMaterialTable] Clear: missing registry or identity for row=%u", id);
                     complete = false;
                     continue;
                 }
                 if (binding->template_handle.Domain() != registry->GetModelTemplateDomain())
                 {
-                    GLogError(u8"[ModelTemplateMaterialTable] Clear: wrong registry domain for row=%u", id);
+                    MLogError(ECSMaterial, u8"[ModelTemplateMaterialTable] Clear: wrong registry domain for row=%u", id);
                     complete = false;
                     continue;
                 }
@@ -440,7 +441,7 @@ namespace hgl::ecs
                 {
                     if (!scene::ModelTemplateManager::CanRetireModelTemplate(registry, id))
                     {
-                        GLogError(u8"[ModelTemplateMaterialTable] Clear: preflight failed for row=%u "
+                        MLogError(ECSMaterial, u8"[ModelTemplateMaterialTable] Clear: preflight failed for row=%u "
                                   u8"(binding and share kept for retry)", id);
                         complete = false;
                         continue;
@@ -448,7 +449,7 @@ namespace hgl::ecs
 
                     if (registry->ModelTemplateShareCount(binding->template_handle) > 1)
                     {
-                        GLogError(u8"[ModelTemplateMaterialTable] Clear: row=%u still has other consumers "
+                        MLogError(ECSMaterial, u8"[ModelTemplateMaterialTable] Clear: row=%u still has other consumers "
                                   u8"(binding and share kept)", id);
                         complete = false;
                         continue;
@@ -457,7 +458,7 @@ namespace hgl::ecs
                     // 本表自己的份额必须交出去，否则退休会被自己挡住。
                     if (!ReleaseTemplateShare(id))
                     {
-                        GLogError(u8"[ModelTemplateMaterialTable] Clear: cannot release share for row=%u", id);
+                        MLogError(ECSMaterial, u8"[ModelTemplateMaterialTable] Clear: cannot release share for row=%u", id);
                         complete = false;
                         continue;
                     }
@@ -473,12 +474,12 @@ namespace hgl::ecs
                         // 注意：日志宏内部含 if/else，不能把它当成 if 的单语句体。
                         if (!AcquireTemplateShare(id))
                         {
-                            GLogError(u8"[ModelTemplateMaterialTable] Clear: row=%u retire failed AND "
+                            MLogError(ECSMaterial, u8"[ModelTemplateMaterialTable] Clear: row=%u retire failed AND "
                                       u8"share restore failed (binding is unprotected)", id);
                         }
                         else
                         {
-                            GLogError(u8"[ModelTemplateMaterialTable] Clear: RetireModelTemplate failed for row=%u "
+                            MLogError(ECSMaterial, u8"[ModelTemplateMaterialTable] Clear: RetireModelTemplate failed for row=%u "
                                       u8"(share restored)", id);
                         }
                         complete = false;
@@ -489,13 +490,13 @@ namespace hgl::ecs
                 {
                     // 身份已失效：本表的份额已无意义（身份不可解析），先交掉再做账。
                     if (!ReleaseTemplateShare(id))
-                        GLogError(u8"[ModelTemplateMaterialTable] Clear: cannot release stale share for row=%u", id);
+                        MLogError(ECSMaterial, u8"[ModelTemplateMaterialTable] Clear: cannot release stale share for row=%u", id);
 
                     auto *pool = registry->GetPool(scene::GlobalSSBOType::ModelTemplatePool);
                     const auto current = registry->GetModelTemplateHandle(id);
                     if (!pool || (!current.IsValid() && pool->IsActive(id) && !pool->IsPendingRelease(id)))
                     {
-                        GLogError(u8"[ModelTemplateMaterialTable] Clear: cannot account for stale row=%u", id);
+                        MLogError(ECSMaterial, u8"[ModelTemplateMaterialTable] Clear: cannot account for stale row=%u", id);
                         complete = false;
                         continue;
                     }

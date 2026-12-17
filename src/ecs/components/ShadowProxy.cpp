@@ -1,3 +1,4 @@
+#include<hgl/log/LogModules.h>
 #include<hgl/ecs/components/ShadowProxy.h>
 // 2026-10-10（审计 §1.1）：本文件用 `Entity::GetComponent<T>()`，其**模板定义在 Context.h 尾部**
 //（Entity.h 只声明）。此前该实例由 Context.cpp 的 `ECSContext::GetShadowProxy` 顺带实例化 —— 那四个
@@ -24,7 +25,7 @@ namespace hgl::ecs
         const auto validation = scene::render::ValidateCardShadowProxyConfig(config);
         if (validation != scene::render::CardShadowProxyValidation::Ok)
         {
-            GLogWarning(u8"[ShadowProxy] 卡片阴影配置无效（validation=%u），配置已拒绝",
+            MLogWarning(ECSCore, u8"[ShadowProxy] 卡片阴影配置无效（validation=%u），配置已拒绝",
                         static_cast<unsigned>(validation));
             return false;
         }
@@ -38,7 +39,7 @@ namespace hgl::ecs
                         owner->GetEntityID(), context->GetShadowOwnerWorldDomain());
                 if (identity == scene::render::kInvalidShadowOwnerId)
                 {
-                    GLogError(u8"[ShadowProxy] reject exclude_self=true: entity owner identity unavailable");
+                    MLogError(ECSCore, u8"[ShadowProxy] reject exclude_self=true: entity owner identity unavailable");
                     return false;
                 }
             }

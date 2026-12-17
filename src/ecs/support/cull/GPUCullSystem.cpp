@@ -51,7 +51,8 @@
 #include <hgl/io/FileInputStream.h>
 #include <hgl/type/Smart.h>
 #include <hgl/debug/DebugChannel.h>
-#include <hgl/log/Log.h>
+#include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 // 生成器开关（`#if ULRE_ENABLE_SHADER_PROGRAM_BUILD`）的唯一定义处：ON 时头内默认 1，
 // OFF 时 CMake 全局下发 0。必须显式包含，不能靠间接包含。
 #include <hgl/common/RenderOptions.h>
@@ -76,14 +77,14 @@ namespace hgl::ecs
 
             if (!manager || !buffer || !handle.IsValid())
             {
-                GLogError(u8"[GPUCullSystem] %s retirement unavailable; buffer identity retained", name);
+                MLogError(ECSCull, u8"[GPUCullSystem] %s retirement unavailable; buffer identity retained", name);
                 return false;
             }
 
             const scene::BufferReleaseStatus status = manager->ReleaseByHandle(buffer->GetHandle(), buffer->GetBufferKind(), "gpu-cull");
             if (status == scene::BufferReleaseStatus::Failed)
             {
-                GLogError(u8"[GPUCullSystem] %s retirement rejected; buffer identity retained", name);
+                MLogError(ECSCull, u8"[GPUCullSystem] %s retirement rejected; buffer identity retained", name);
                 return false;
             }
 
@@ -157,7 +158,7 @@ namespace hgl::ecs
                 hzb_mode_ = HZBMode::TwoPhase;
             else
             {
-                GLogError(u8"[GPUCullSystem] Invalid cull mode='%s' (expected off|single|two_phase)",
+                MLogError(ECSCull, u8"[GPUCullSystem] Invalid cull mode='%s' (expected off|single|two_phase)",
                           mode.c_str());
                 hzb_mode_config_valid_ = false;
             }
@@ -176,7 +177,7 @@ namespace hgl::ecs
             {
                 cull_fault_env_mask_ = 0u;
                 cull_fault_config_valid_ = false;
-                GLogError(u8"[GPUCullSystem] Invalid cull fault='%s' "
+                MLogError(ECSCull, u8"[GPUCullSystem] Invalid cull fault='%s' "
                           u8"(expected wrong_z_comparison|shrink_bounds|"
                           u8"reverse_cone|force_hzb_miss|force_mip0|"
                           u8"wrong_identity|wrong_world_transform|none)",
@@ -184,7 +185,7 @@ namespace hgl::ecs
             }
             else
             {
-                GLogInfo(u8"[GPUCullSystem] cull fault='%s' -> mask=0x%X",
+                MLogInfo(ECSCull, u8"[GPUCullSystem] cull fault='%s' -> mask=0x%X",
                          env_fault.c_str(), cull_fault_env_mask_);
             }
         }
@@ -237,7 +238,7 @@ namespace hgl::ecs
             if(vk::FrameSubmitStatus::Ok!=settle.status
                && vk::FrameSubmitStatus::Already!=settle.status)
             {
-                GLogWarning(u8"[GPUCullSystem] shutdown cannot settle cull slot=%u: %s",
+                MLogWarning(ECSCull, u8"[GPUCullSystem] shutdown cannot settle cull slot=%u: %s",
                             i,settle.reason);
             }
         }
@@ -319,12 +320,12 @@ namespace hgl::ecs
 
         if (buffers_retired)
         {
-            GLogInfo(u8"[GPUCullSystem] Shutdown 完成：compute pipeline %s，派发资源与缓冲退休请求已处理",
+            MLogInfo(ECSCull, u8"[GPUCullSystem] Shutdown 完成：compute pipeline %s，派发资源与缓冲退休请求已处理",
                      had_pipeline ? u8"已解除引用，交由 ShaderProgramManager 回收" : u8"无持有引用");
         }
         else
         {
-            GLogError(u8"[GPUCullSystem] Shutdown incomplete: buffer retirement rejected; unresolved identities retained for retry/context reconciliation");
+            MLogError(ECSCull, u8"[GPUCullSystem] Shutdown incomplete: buffer retirement rejected; unresolved identities retained for retry/context reconciliation");
         }
     }
 
@@ -338,32 +339,32 @@ namespace hgl::ecs
 
     bool GPUCullSystem::Initialize(ECSContext* context)
     {
-        GLogInfo(u8"[GPUCullSystem] Initialize started (deferred)");
+        MLogInfo(ECSCull, u8"[GPUCullSystem] Initialize started (deferred)");
 
         if(!hzb_mode_config_valid_)
             return false;
         if (shutdown_resources_pending_)
         {
-            GLogError(u8"[GPUCullSystem] Initialize refused: previous buffer retirement is still pending");
+            MLogError(ECSCull, u8"[GPUCullSystem] Initialize refused: previous buffer retirement is still pending");
             return false;
         }
         if(!cull_fault_config_valid_)
         {
             // 配置错误必须 fail-closed，但不能在引擎库内终止宿主进程。
             // 初始化失败会阻止剔除系统启动，调用方可正常处理关闭或切换世界。
-            GLogError(u8"[GPUCullSystem] cull fault 配置非法，拒绝初始化");
+            MLogError(ECSCull, u8"[GPUCullSystem] cull fault 配置非法，拒绝初始化");
             return false;
         }
         
         if (!context) 
         {
-            GLogError(u8"[GPUCullSystem] Initialize failed: context is null");
+            MLogError(ECSCull, u8"[GPUCullSystem] Initialize failed: context is null");
             return false;
         }
         context_ = context;
         
         // 延迟初始化：设备可能还没准备好，等到第一次 Update 时再初始化
-        GLogInfo(u8"[GPUCullSystem] Initialize registered, will init on first Update");
+        MLogInfo(ECSCull, u8"[GPUCullSystem] Initialize registered, will init on first Update");
         return true;
     }
 
@@ -387,7 +388,7 @@ namespace hgl::ecs
         buffer_manager_ = context_->Environment().GetGraphicsContext()->GetBufferManager();
         if (!buffer_manager_)
         {
-            GLogError(u8"[GPUCullSystem] BufferManager unavailable");
+            MLogError(ECSCull, u8"[GPUCullSystem] BufferManager unavailable");
             return false;
         }
 
@@ -399,32 +400,32 @@ namespace hgl::ecs
                 context_ = retry_context;
         };
 
-        GLogInfo(u8"[GPUCullSystem] Deferred initialization started");
+        MLogInfo(ECSCull, u8"[GPUCullSystem] Deferred initialization started");
 
         if (!CreateComputePipeline())
         {
-            GLogError(u8"[GPUCullSystem] Failed to create compute pipeline");
+            MLogError(ECSCull, u8"[GPUCullSystem] Failed to create compute pipeline");
             cleanup_failed_initialization();
             return false;
         }
 
         if (!CreateOutputBuffers())
         {
-            GLogError(u8"[GPUCullSystem] Failed to create output buffers");
+            MLogError(ECSCull, u8"[GPUCullSystem] Failed to create output buffers");
             cleanup_failed_initialization();
             return false;
         }
 
         if (!cluster_lod_.Init(context_->Environment().GetGraphicsContext()))
         {
-            GLogError(u8"[GPUCullSystem] Cluster LOD initialization failed");
+            MLogError(ECSCull, u8"[GPUCullSystem] Cluster LOD initialization failed");
             cleanup_failed_initialization();
             return false;
         }
 
         if (!CreateDispatchResources())
         {
-            GLogError(u8"[GPUCullSystem] Failed to create dispatch resources");
+            MLogError(ECSCull, u8"[GPUCullSystem] Failed to create dispatch resources");
             cleanup_failed_initialization();
             return false;
         }
@@ -482,7 +483,7 @@ namespace hgl::ecs
         // P2-2 诊断台架：HZB 缓冲由 Update 首帧惰性创建并注册（此处渲染目标可能尚未就位）。
 
         initialized_ = true;
-        GLogInfo(u8"[GPUCullSystem] Initialized: max_visible=%u, work_group=%u",
+        MLogInfo(ECSCull, u8"[GPUCullSystem] Initialized: max_visible=%u, work_group=%u",
                  kMaxVisibleEntities, kWorkGroupSize);
         return true;
     }
@@ -492,14 +493,14 @@ namespace hgl::ecs
         auto* gc = context_->Environment().GetGraphicsContext();
         if (!gc) 
         {
-            GLogError(u8"[GPUCullSystem] CreateComputePipeline: GetGraphicsContext returned null");
+            MLogError(ECSCull, u8"[GPUCullSystem] CreateComputePipeline: GetGraphicsContext returned null");
             return false;
         }
 
         auto* shader_manager = gc->GetMaterialManager();
         if (!shader_manager) 
         {
-            GLogError(u8"[GPUCullSystem] CreateComputePipeline: GetMaterialManager returned null");
+            MLogError(ECSCull, u8"[GPUCullSystem] CreateComputePipeline: GetMaterialManager returned null");
             return false;
         }
 
@@ -527,12 +528,12 @@ namespace hgl::ecs
         if (!::hgl::mtl::ReadShaderLibraryText(shader_rel, shader_source)
             || shader_source.IsEmpty())
         {
-            GLogError(u8"[GPUCullSystem] CreateComputePipeline: Failed to load shader source: %ls",
+            MLogError(ECSCull, u8"[GPUCullSystem] CreateComputePipeline: Failed to load shader source: %ls",
                       shader_rel.c_str());
             return false;
         }
 
-        GLogInfo(u8"[GPUCullSystem] Shader source loaded, size=%d", shader_source.Length());
+        MLogInfo(ECSCull, u8"[GPUCullSystem] Shader source loaded, size=%d", shader_source.Length());
 
         compute_pipeline_ = shader_manager->CreateComputePipeline(
             kProgramName,
@@ -550,14 +551,14 @@ namespace hgl::ecs
 
         if (!compute_pipeline_)
         {
-            GLogError(u8"[GPUCullSystem] CreateComputePipeline failed (pipeline is null)");
+            MLogError(ECSCull, u8"[GPUCullSystem] CreateComputePipeline failed (pipeline is null)");
             return false;
         }
 
         // C03：取本体身份，派发前据此登记 Read 用途（裸指针退休侧不可见）。
         compute_pipeline_handle_ = shader_manager->HandleOfComputePipeline(compute_pipeline_);
 
-        GLogInfo(u8"[GPUCullSystem] Compute pipeline created successfully");
+        MLogInfo(ECSCull, u8"[GPUCullSystem] Compute pipeline created successfully");
         return true;
     }
 
@@ -593,7 +594,7 @@ namespace hgl::ecs
         if (!::hgl::mtl::ReadShaderLibraryText(shader_rel, shader_source)
             || shader_source.IsEmpty())
         {
-            GLogError(u8"[GPUCullSystem] Failed to load HZB shader: %ls",
+            MLogError(ECSCull, u8"[GPUCullSystem] Failed to load HZB shader: %ls",
                       shader_rel.c_str());
             return false;
         }
@@ -606,7 +607,7 @@ namespace hgl::ecs
 
         if (!hzb_compute_pipeline_)
         {
-            GLogError(u8"[GPUCullSystem] HZB compute pipeline is null");
+            MLogError(ECSCull, u8"[GPUCullSystem] HZB compute pipeline is null");
             return false;
         }
 
@@ -621,13 +622,13 @@ namespace hgl::ecs
         if (!hzb_depth_handle_.IsValid())
         {
             if (hzb_depth_buffer_)
-                GLogError(u8"[GPUCullSystem] HZB buffer has no managed handle; refusing direct delete");
+                MLogError(ECSCull, u8"[GPUCullSystem] HZB buffer has no managed handle; refusing direct delete");
             return hzb_depth_buffer_ == nullptr;
         }
 
         if (!buffer_manager_)
         {
-            GLogError(u8"[GPUCullSystem] BufferManager unavailable; HZB retirement responsibility retained");
+            MLogError(ECSCull, u8"[GPUCullSystem] BufferManager unavailable; HZB retirement responsibility retained");
             return false;
         }
 
@@ -635,7 +636,7 @@ namespace hgl::ecs
             buffer_manager_->ReleaseDeviceBuffer(hzb_depth_handle_);
         if (status == scene::BufferReleaseStatus::Failed)
         {
-            GLogError(u8"[GPUCullSystem] HZB retirement was not accepted; handle retained for retry");
+            MLogError(ECSCull, u8"[GPUCullSystem] HZB retirement was not accepted; handle retained for retry");
             return false;
         }
 
@@ -670,7 +671,7 @@ namespace hgl::ecs
         InvalidateHistory();
 
         if (!retired)
-            GLogWarning(u8"[GPUCullSystem] HZB resize deferred until the old buffer can be retired");
+            MLogWarning(ECSCull, u8"[GPUCullSystem] HZB resize deferred until the old buffer can be retired");
     }
 
     void GPUCullSystem::InvalidateHistory()
@@ -822,7 +823,7 @@ namespace hgl::ecs
         // 失败表示管理侧尚未接管退休责任：保留旧句柄并停止重建，不能覆盖它。
         if (!ReleaseHZBDepthBuffer())
         {
-            GLogWarning(u8"[GPUCullSystem] HZB rebuild deferred until the old buffer can be retired");
+            MLogWarning(ECSCull, u8"[GPUCullSystem] HZB rebuild deferred until the old buffer can be retired");
             return false;
         }
 
@@ -863,7 +864,7 @@ namespace hgl::ecs
         hzb_height_ = height;
         hzb_mip_count_ = mip_count;
 
-        GLogInfo(u8"[GPUCullSystem] HZB resources: %ux%u, mip=%u, bytes=%llu",
+        MLogInfo(ECSCull, u8"[GPUCullSystem] HZB resources: %ux%u, mip=%u, bytes=%llu",
                  width, height, mip_count,
                  static_cast<unsigned long long>(bytes));
         return true;
@@ -897,7 +898,7 @@ namespace hgl::ecs
     {
         if(!depth_tex || !pass_name || !pass_name[0])
         {
-            GLogError(u8"[GPUCullSystem] Scheduled HZB reduction requires a depth texture and pass name");
+            MLogError(ECSCull, u8"[GPUCullSystem] Scheduled HZB reduction requires a depth texture and pass name");
             return false;
         }
 
@@ -917,7 +918,7 @@ namespace hgl::ecs
         }
         if(scheduled_hzb_context_count_ >= kMaxScheduledHZBReductions)
         {
-            GLogError(u8"[GPUCullSystem] Too many scheduled HZB reductions in one frame");
+            MLogError(ECSCull, u8"[GPUCullSystem] Too many scheduled HZB reductions in one frame");
             return false;
         }
 
@@ -985,7 +986,7 @@ namespace hgl::ecs
     {
         if(!pass_name || !pass_name[0])
         {
-            GLogError(u8"[GPUCullSystem] Scheduled cull requires a pass name");
+            MLogError(ECSCull, u8"[GPUCullSystem] Scheduled cull requires a pass name");
             return false;
         }
 
@@ -993,7 +994,7 @@ namespace hgl::ecs
         && phase_mode != CullPhaseMode::TwoPhaseEarly
         && phase_mode != CullPhaseMode::TwoPhaseLate)
         {
-            GLogError(u8"[GPUCullSystem] Scheduled cull phase mode is invalid");
+            MLogError(ECSCull, u8"[GPUCullSystem] Scheduled cull phase mode is invalid");
             return false;
         }
 
@@ -1010,7 +1011,7 @@ namespace hgl::ecs
         }
         if(scheduled_cull_context_count_ >= kMaxScheduledCulls)
         {
-            GLogError(u8"[GPUCullSystem] Too many scheduled cull phases in one frame");
+            MLogError(ECSCull, u8"[GPUCullSystem] Too many scheduled cull phases in one frame");
             return false;
         }
 
@@ -1276,14 +1277,14 @@ namespace hgl::ecs
     {
         if(!cmd || !cmd->IsBegin() || !depth_tex)
         {
-            GLogError(u8"[GPUCullSystem] RecordReduceToCmd requires a recording command buffer and depth texture");
+            MLogError(ECSCull, u8"[GPUCullSystem] RecordReduceToCmd requires a recording command buffer and depth texture");
             return false;
         }
 
         if(depth_tex->GetImageLayout()!=VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
             && depth_tex->GetImageLayout()!=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
         {
-            GLogError(u8"[GPUCullSystem] Scheduled depth texture was not transitioned to a sampled layout");
+            MLogError(ECSCull, u8"[GPUCullSystem] Scheduled depth texture was not transitioned to a sampled layout");
             return false;
         }
 
@@ -1366,7 +1367,7 @@ namespace hgl::ecs
 
             if (!depth_use.Ok())
             {
-                GLogError(u8"[GPUCullSystem] HZB 深度纹理用途登记被拒 status=%s reason=%s",
+                MLogError(ECSCull, u8"[GPUCullSystem] HZB 深度纹理用途登记被拒 status=%s reason=%s",
                           vk::FrameSubmitStatusName(depth_use.status),
                           depth_use.reason ? depth_use.reason : "");
                 return false;
@@ -1739,7 +1740,7 @@ namespace hgl::ecs
                         cull_diagnostic_buffer_,
                         "GPUCullSystem.CullDiagnostic");
                 if (!cull_diagnostic_capture_id_)
-                    GLogError(u8"[GPUCullSystem] Failed to register diagnostic buffer capture");
+                    MLogError(ECSCull, u8"[GPUCullSystem] Failed to register diagnostic buffer capture");
             }
 #endif
         }
@@ -1807,7 +1808,7 @@ namespace hgl::ecs
         if (!batch_counter_handle_.IsValid()) { hgl::vk::BufferLifecycleAccess::Destroy(batch_counter_buffer_); batch_counter_buffer_=nullptr; return false; }
         batch_counter_addr_ = buffer_manager_->GetDeviceBufferAddressAligned16(batch_counter_handle_).Resolve();
 
-        GLogInfo(u8"[GPUCullSystem] T3i batch buffers ready: tag=%p info=%p counter=%p（slots=%u, max_batches=%u）",
+        MLogInfo(ECSCull, u8"[GPUCullSystem] T3i batch buffers ready: tag=%p info=%p counter=%p（slots=%u, max_batches=%u）",
                  (void*)batch_tag_addr_, (void*)batch_info_addr_, (void*)batch_counter_addr_,
                  uint32_t(kCullSubmissionSlots), kMaxBatches);
 
@@ -1850,7 +1851,7 @@ namespace hgl::ecs
 
             model_group_routes.Create();
 
-            GLogInfo(u8"[GPUCullSystem] T3.1 model expansion arena ready: addr=%p（slots=%u, slot_bytes=%llu, bucket_base_rows=%u, group_slots=%u）",
+            MLogInfo(ECSCull, u8"[GPUCullSystem] T3.1 model expansion arena ready: addr=%p（slots=%u, slot_bytes=%llu, bucket_base_rows=%u, group_slots=%u）",
                      (void*)expansion_arena_addr_, uint32_t(kCullSubmissionSlots),
                      (unsigned long long)arena_slot_bytes, scene::kModelExpansionMaxBucketBaseRows,
                      scene::kModelExpansionMaxGroupBucketSlots);
@@ -1867,7 +1868,7 @@ namespace hgl::ecs
                                     : nullptr;
         if(!model_part_pool)
         {
-            GLogError(u8"[GPUCullSystem] ModelPartPool unavailable for part-history allocation");
+            MLogError(ECSCull, u8"[GPUCullSystem] ModelPartPool unavailable for part-history allocation");
             return false;
         }
 
@@ -1877,7 +1878,7 @@ namespace hgl::ecs
                                              model_part_pool->GetRowCapacity()))
             return false;
 
-        GLogInfo(u8"[GPUCullSystem] Output buffers created: visible_indices=%p, indirect_commands=%p, draw_count=%p, gather_l2w=%p cmds=%p mtl=%p",
+        MLogInfo(ECSCull, u8"[GPUCullSystem] Output buffers created: visible_indices=%p, indirect_commands=%p, draw_count=%p, gather_l2w=%p cmds=%p mtl=%p",
                  (void*)visible_indices_addr_, (void*)indirect_commands_addr_, (void*)draw_count_addr_,
                  (void*)l2w_out_addr_, (void*)cmds_out_addr_, (void*)mtl_out_addr_);
         return true;
@@ -2007,7 +2008,7 @@ namespace hgl::ecs
                 || header.overflow != 0u
                 || header.count > header.capacity)
             {
-                GLogWarning(u8"[GPUCullSystem] Cull diagnostic capture invalid: "
+                MLogWarning(ECSCull, u8"[GPUCullSystem] Cull diagnostic capture invalid: "
                             u8"frame=%llu header_frame=%u count=%u overflow=%u "
                             u8"header_capacity=%u capture_capacity=%u",
                             static_cast<unsigned long long>(frame_serial),
@@ -2096,7 +2097,7 @@ namespace hgl::ecs
 
                 if (!diagnostic.AddDecision(run_id, decision))
                 {
-                    GLogWarning(u8"[GPUCullSystem] Cull diagnostic record rejected "
+                    MLogWarning(ECSCull, u8"[GPUCullSystem] Cull diagnostic record rejected "
                                 u8"entity=%u generation=%u template=%u part=%u "
                                 u8"meshlet=%u geometry=%u evaluated=0x%X rejected=0x%X "
                                 u8"decisions=%u max_records=%u",
@@ -2230,7 +2231,7 @@ namespace hgl::ecs
             if (!s_map_warned)
             {
                 s_map_warned = true;
-                GLogError(u8"[GPUCullSystem] T3.1 展开竞技场 map 失败（slot=%u）——本帧不展开", slot);
+                MLogError(ECSCull, u8"[GPUCullSystem] T3.1 展开竞技场 map 失败（slot=%u）——本帧不展开", slot);
             }
             return;
         }
@@ -2333,7 +2334,7 @@ namespace hgl::ecs
 
         if (batch_tag_cpu_)
         {
-            GLogError(u8"[GPUCullSystem] batch tag write already active in slot=%u", batch_tag_cpu_slot_);
+            MLogError(ECSCull, u8"[GPUCullSystem] batch tag write already active in slot=%u", batch_tag_cpu_slot_);
             return nullptr;
         }
 
@@ -2359,7 +2360,7 @@ namespace hgl::ecs
         if (!p)
         {
             batch_layout.Abort(pass_index);
-            GLogError(u8"[GPUCullSystem] cannot map batch tags slot=%u pass=%u", slot, pass_index);
+            MLogError(ECSCull, u8"[GPUCullSystem] cannot map batch tags slot=%u pass=%u", slot, pass_index);
             return nullptr;
         }
 
@@ -2387,7 +2388,7 @@ namespace hgl::ecs
     {
         if (!context_ || pass_index >= kArenaPasses)
         {
-            GLogError(u8"[GPUCullSystem] cannot finish batch layout: invalid context or pass=%u", pass_index);
+            MLogError(ECSCull, u8"[GPUCullSystem] cannot finish batch layout: invalid context or pass=%u", pass_index);
             AbortBatchTagWrite();
             return false;
         }
@@ -2396,7 +2397,7 @@ namespace hgl::ecs
         if (!batch_tag_cpu_ || batch_tag_cpu_slot_ != slot
             || batch_tag_cpu_pass_ != pass_index || !batch_tag_buffer_)
         {
-            GLogError(u8"[GPUCullSystem] cannot finish batch layout slot=%u pass=%u mapped_slot=%u mapped_pass=%u",
+            MLogError(ECSCull, u8"[GPUCullSystem] cannot finish batch layout slot=%u pass=%u mapped_slot=%u mapped_pass=%u",
                       slot, pass_index, batch_tag_cpu_slot_, batch_tag_cpu_pass_);
             AbortBatchTagWrite();
             batch_layout.Abort(pass_index);
@@ -2405,7 +2406,7 @@ namespace hgl::ecs
 
         if (!BatchLayoutStaging::IsValidBatchCount(batch_count))
         {
-            GLogError(u8"[GPUCullSystem] 批数越界：%u > kMaxBatches(%u) ⇒ 拒绝写入",
+            MLogError(ECSCull, u8"[GPUCullSystem] 批数越界：%u > kMaxBatches(%u) ⇒ 拒绝写入",
                       batch_count, kMaxBatches);
             AbortBatchTagWrite();
             batch_layout.Abort(pass_index);
@@ -2428,7 +2429,7 @@ namespace hgl::ecs
             if (!dst)
             {
                 batch_layout.Abort(pass_index);
-                GLogError(u8"[GPUCullSystem] cannot map batch layout slot=%u pass=%u", slot, pass_index);
+                MLogError(ECSCull, u8"[GPUCullSystem] cannot map batch layout slot=%u pass=%u", slot, pass_index);
                 return false;
             }
             std::memcpy(dst, batch_layout.Data(),
@@ -2470,7 +2471,7 @@ namespace hgl::ecs
             if (!reported_unsynced_map_)
             {
                 reported_unsynced_map_ = true;
-                GLogError(u8"[GPUCullSystem] MapCurrentBatchCounters 未先 SyncForParityReadback"
+                MLogError(ECSCull, u8"[GPUCullSystem] MapCurrentBatchCounters 未先 SyncForParityReadback"
                           u8"（本帧=%u / 已同步帧=%u）⇒ 读数是残影，拒绝返回（契约 §9 M6）",
                           context_->Runner().GetFrameIndex(), counters_sync_frame_);
             }
@@ -2536,7 +2537,7 @@ namespace hgl::ecs
             || !cluster_lod_.ReadStats(slot, late, header) || header.overflow || header.invalid
             || !cluster_lod_.ReadSelection(slot, late, selection))
         {
-            GLogError(u8"[ClusterLOD] Parity snapshot unavailable or rejected");
+            MLogError(ECSCull, u8"[ClusterLOD] Parity snapshot unavailable or rejected");
             return false;
         }
         vk::Buffer *items = late ? late_meshlet_work_item_buffer_ : meshlet_work_item_buffer_;
@@ -2561,7 +2562,7 @@ namespace hgl::ecs
                     VkDeviceSize(item.geometry_id) * sizeof(geometry), sizeof(geometry), &geometry)
                 || item.meshlet_first != base->descriptor_first)
             {
-                GLogError(u8"[ClusterLOD] Geometry mapping unavailable: row=%u geometry=%u", row, item.geometry_id);
+                MLogError(ECSCull, u8"[ClusterLOD] Geometry mapping unavailable: row=%u geometry=%u", row, item.geometry_id);
                 return false;
             }
             uint32_t transform_row = 0;
@@ -2587,7 +2588,7 @@ namespace hgl::ecs
                     VkDeviceSize(base->group_first) * sizeof(scene::ssbo::ClusterGroupRow),
                     VkDeviceSize(base->group_count) * sizeof(scene::ssbo::ClusterGroupRow), clusters.groups.GetData()))
             {
-                GLogError(u8"[ClusterLOD] Geometry DAG snapshot failed: geometry=%u", item.geometry_id);
+                MLogError(ECSCull, u8"[ClusterLOD] Geometry DAG snapshot failed: geometry=%u", item.geometry_id);
                 return false;
             }
             double matrix[16];
@@ -2622,7 +2623,7 @@ namespace hgl::ecs
                                                               expected.GetData(), stats);
             if (!result.ok || !stats.valid || stats.selected_clusters != item.meshlet_count)
             {
-                GLogError(u8"[ClusterLOD] CPU cut mismatch: row=%u cpu=%u gpu=%u error=%s",
+                MLogError(ECSCull, u8"[ClusterLOD] CPU cut mismatch: row=%u cpu=%u gpu=%u error=%s",
                           row, stats.selected_clusters, item.meshlet_count, result.error);
                 return false;
             }
@@ -2636,7 +2637,7 @@ namespace hgl::ecs
                 const uint32_t id = selection[selected_base + c];
                 if (id >= base->cluster_count || seen[id])
                 {
-                    GLogError(u8"[ClusterLOD] Invalid or duplicate selected ID: row=%u cluster=%u", row, id);
+                    MLogError(ECSCull, u8"[ClusterLOD] Invalid or duplicate selected ID: row=%u cluster=%u", row, id);
                     return false;
                 }
                 seen[id] = 1u;
@@ -2644,7 +2645,7 @@ namespace hgl::ecs
             for (uint32_t c = 0; c < stats.selected_clusters; ++c)
                 if (!seen[expected[c].cluster_index])
                 {
-                    GLogError(u8"[ClusterLOD] Selected ID mismatch: row=%u cluster=%u",
+                    MLogError(ECSCull, u8"[ClusterLOD] Selected ID mismatch: row=%u cluster=%u",
                               row, expected[c].cluster_index);
                     return false;
                 }
@@ -2654,7 +2655,7 @@ namespace hgl::ecs
         }
         if (total_selected != header.selected_clusters || total_triangles != header.selected_triangles)
         {
-            GLogError(u8"[ClusterLOD] Selection statistics mismatch: clusters=%u/%u triangles=%u/%u",
+            MLogError(ECSCull, u8"[ClusterLOD] Selection statistics mismatch: clusters=%u/%u triangles=%u/%u",
                       total_selected, header.selected_clusters, total_triangles, header.selected_triangles);
             return false;
         }
@@ -2667,7 +2668,7 @@ namespace hgl::ecs
         {
             if (static_cast<VkQueue>(*cull_queue_) == device_->GetGraphicsQueue())
                 return true;
-            GLogError(u8"[GPUCullSystem] cull queue must be the graphics queue");
+            MLogError(ECSCull, u8"[GPUCullSystem] cull queue must be the graphics queue");
             return false;
         }
 
@@ -2677,12 +2678,12 @@ namespace hgl::ecs
                                            uint32_t(kCullSubmissionSlots), false);
         if (!cull_queue_)
         {
-            GLogError(u8"[GPUCullSystem] CreateDispatchResources: CreateQueue failed");
+            MLogError(ECSCull, u8"[GPUCullSystem] CreateDispatchResources: CreateQueue failed");
             return false;
         }
         if (static_cast<VkQueue>(*cull_queue_) != device_->GetGraphicsQueue())
         {
-            GLogError(u8"[GPUCullSystem] cull queue must be the graphics queue");
+            MLogError(ECSCull, u8"[GPUCullSystem] cull queue must be the graphics queue");
             return false;
         }
 
@@ -2694,12 +2695,12 @@ namespace hgl::ecs
             cull_cmds_[i] = device_->CreateComputeCommandBuffer(name);
             if (!cull_cmds_[i])
             {
-                GLogError(u8"[GPUCullSystem] CreateDispatchResources: cmd ring[%u] failed", i);
+                MLogError(ECSCull, u8"[GPUCullSystem] CreateDispatchResources: cmd ring[%u] failed", i);
                 return false;
             }
         }
 
-        GLogInfo(u8"[GPUCullSystem] Dispatch resources created: queue + %u-slot cmd ring",
+        MLogInfo(ECSCull, u8"[GPUCullSystem] Dispatch resources created: queue + %u-slot cmd ring",
                  uint32_t(kCullSubmissionSlots));
         return true;
     }
@@ -2711,7 +2712,7 @@ namespace hgl::ecs
 
         if (!cull_queue_ || !cull_cmds_[slot])
         {
-            GLogError(u8"[GPUCullSystem] cannot reuse cull slot=%u: queue or command buffer unavailable",
+            MLogError(ECSCull, u8"[GPUCullSystem] cannot reuse cull slot=%u: queue or command buffer unavailable",
                       slot);
             return false;
         }
@@ -2725,7 +2726,7 @@ namespace hgl::ecs
         if(vk::FrameSubmitStatus::Ok!=settle.status
            && vk::FrameSubmitStatus::Already!=settle.status)
         {
-            GLogError(u8"[GPUCullSystem] cannot settle cull slot=%u fence_slot=%u submit=%llu: %s",
+            MLogError(ECSCull, u8"[GPUCullSystem] cannot settle cull slot=%u fence_slot=%u submit=%llu: %s",
                       slot, cull_cmd_fence_slots_[slot],
                       static_cast<unsigned long long>(cull_submit_tokens_[slot].submit_serial),
                       settle.reason);
@@ -2772,7 +2773,7 @@ namespace hgl::ecs
     {
         if(!cmd || !cmd->IsBegin())
         {
-            GLogError(u8"[GPUCullSystem] inline cull requires an active RenderCmdBuffer");
+            MLogError(ECSCull, u8"[GPUCullSystem] inline cull requires an active RenderCmdBuffer");
             return false;
         }
 
@@ -2783,7 +2784,7 @@ namespace hgl::ecs
            && phase_mode != CullPhaseMode::TwoPhaseEarly
            && phase_mode != CullPhaseMode::TwoPhaseLate)
         {
-            GLogError(u8"[GPUCullSystem] inline cull phase mode is invalid");
+            MLogError(ECSCull, u8"[GPUCullSystem] inline cull phase mode is invalid");
             return false;
         }
 
@@ -2802,7 +2803,7 @@ namespace hgl::ecs
             global_registry ? global_registry->GetGlobalAddressesAddress() : 0;
         if(world_addr == 0 || global_addr == 0)
         {
-            GLogError(u8"[GPUCullSystem] inline cull missing frame address tables world=%llu global=%llu",
+            MLogError(ECSCull, u8"[GPUCullSystem] inline cull missing frame address tables world=%llu global=%llu",
                       static_cast<unsigned long long>(world_addr),
                       static_cast<unsigned long long>(global_addr));
             return false;
@@ -3150,7 +3151,7 @@ namespace hgl::ecs
         // The queue fence ring can drift from frame slots when dispatches are skipped.
         if(!WaitForCullSlot(batch_slot))
         {
-            GLogError(u8"[GPUCullSystem] refusing to re-record pending command buffer frame=%u slot=%u cmd=%p fence_slot=%u",
+            MLogError(ECSCull, u8"[GPUCullSystem] refusing to re-record pending command buffer frame=%u slot=%u cmd=%p fence_slot=%u",
                       frame_slot,batch_slot,(void*)(VkCommandBuffer)*cmd,
                       cull_cmd_fence_slots_[batch_slot]);
 #if ULRE_ENABLE_DEBUG_BRIDGE
@@ -3196,7 +3197,7 @@ namespace hgl::ecs
         // 诊断接线（`ULRE_DEBUG.toml` 的 `channels.batch/cull = true`）：派发当帧用的槽 —— 与接管侧（绘制读的槽）对照，
         // 定位"派发写的槽 ≠ 绘制读的槽"（帧内切 RT 时槽会变，而派发每帧只跑一次）。
         if (ULRE_DEBUG_ON(Batch))
-            GLogInfo("[T3i][TRACE] dispatch frame_slot=%u(槽=%u) 批=[main:%u, shadow:%u] 相机行=%u",
+            MLogInfo(ECSCull, "[T3i][TRACE] dispatch frame_slot=%u(槽=%u) 批=[main:%u, shadow:%u] 相机行=%u",
                      context_->Runner().GetFrameIndex(), batch_slot, batch_layout.BatchCount(0), batch_layout.BatchCount(1), context_->GetActiveCameraRow());
 
         // ── T3.1：写本帧槽的展开竞技场（CPU 侧，Q 之前完成）──
@@ -3318,7 +3319,7 @@ namespace hgl::ecs
 
         if(!cmd->Begin())
         {
-            GLogError(u8"[GPUCullSystem] command buffer begin failed frame=%u slot=%u cmd=%p",
+            MLogError(ECSCull, u8"[GPUCullSystem] command buffer begin failed frame=%u slot=%u cmd=%p",
                       frame_slot,batch_slot,(void*)(VkCommandBuffer)*cmd);
 #if ULRE_ENABLE_DEBUG_BRIDGE
             if(draw_count_capture_id_)
@@ -3580,7 +3581,7 @@ namespace hgl::ecs
 
         if(!cmd->End())
         {
-            GLogError(u8"[GPUCullSystem] command buffer end failed frame=%u slot=%u cmd=%p",
+            MLogError(ECSCull, u8"[GPUCullSystem] command buffer end failed frame=%u slot=%u cmd=%p",
                       frame_slot,batch_slot,(void*)(VkCommandBuffer)*cmd);
             // 录制失败 ⇒ 这些用途永远不会被提交，必须丢弃，否则本槽位上的用途
             // 永久悬挂，下次 WaitForCullSlot 会拒绝重录（与 GpuUploadQueue 同一口径）。
@@ -3600,7 +3601,7 @@ namespace hgl::ecs
         vk::GpuSubmissionToken cull_token;
         if(!cull_queue_->Submit(cmd, nullptr, 0, nullptr, 0, &cull_token))
         {
-            GLogError(u8"[GPUCullSystem] command buffer submit failed frame=%u slot=%u cmd=%p dispatch_count=%llu",
+            MLogError(ECSCull, u8"[GPUCullSystem] command buffer submit failed frame=%u slot=%u cmd=%p dispatch_count=%llu",
                       frame_slot,batch_slot,(void*)(VkCommandBuffer)*cmd,
                       static_cast<unsigned long long>(dispatch_count_));
 #if ULRE_ENABLE_DEBUG_BRIDGE
@@ -3654,7 +3655,7 @@ namespace hgl::ecs
                 DumpCullSSBOs("AFTER_DISPATCH");
             }
             else
-                GLogError(u8"[GPUCullSystem] SSBO dump skipped: dispatch fence wait failed");
+                MLogError(ECSCull, u8"[GPUCullSystem] SSBO dump skipped: dispatch fence wait failed");
         }
     }
 
@@ -3724,7 +3725,7 @@ namespace hgl::ecs
                 if (!readback_guard_warned_)
                 {
                     readback_guard_warned_ = true;
-                    GLogError(u8"[GPUCullSystem] GetGPUVisibleCount 前置条件未满足：本帧(%u)既未"
+                    MLogError(ECSCull, u8"[GPUCullSystem] GetGPUVisibleCount 前置条件未满足：本帧(%u)既未"
                               u8"WaitLastSubmitFence（已记账帧=%u）也未 SyncForParityReadback"
                               u8"（已同步帧=%u）⇒ 拒绝返回残影（契约 §9 M6 / §3-④）",
                               frame, readback_ready_frame_, counters_sync_frame_);
@@ -3752,12 +3753,12 @@ namespace hgl::ecs
         const uint32_t current_frame = context_->Runner().GetFrameIndex();
         const uint32_t current_slot  = current_frame % kCullSubmissionSlots;
 
-        GLogInfo(u8"========== [SSBO DUMP: %s] frame=%u (slot=%u) ==========",
+        MLogInfo(ECSCull, u8"========== [SSBO DUMP: %s] frame=%u (slot=%u) ==========",
                  stage_tag ? stage_tag : "INFO", current_frame, current_slot);
 
         // 1. 全局幸存数 draw_count_buffer_
         const uint32_t global_survivors = GetGPUVisibleCount();
-        GLogInfo(u8"  [DrawCount] 全局幸存数: %u", global_survivors);
+        MLogInfo(ECSCull, u8"  [DrawCount] 全局幸存数: %u", global_survivors);
 
         // 2. 批计数缓冲 batch_counter_buffer_
         if (batch_counter_buffer_)
@@ -3794,7 +3795,7 @@ namespace hgl::ecs
                     shadow_info += "ovf=" + AnsiString::numberOf(shadow_ovf) + "]";
 
                     const char *slot_mark = (s == current_slot) ? " <= CURRENT" : "";
-                    GLogInfo(u8"  [BatchCounters] Slot %u (offset=%u): %s %s%s",
+                    MLogInfo(ECSCull, u8"  [BatchCounters] Slot %u (offset=%u): %s %s%s",
                              s, static_cast<uint32_t>(s * slot_bytes),
                              main_info.c_str(), shadow_info.c_str(), slot_mark);
                 }
@@ -3818,7 +3819,7 @@ namespace hgl::ecs
                     for (uint32_t b = 0; b < batch_layout.BatchCount(p); ++b)
                     {
                         const auto &row = infos[blk_base + b];
-                        GLogInfo(u8"  [BatchInfo] Slot %u Pass %u Batch %u: row_base=%u, capacity=%u, topology=%u, group_size=%u, dispatch_mode=%u, dispatch_flags=%u",
+                        MLogInfo(ECSCull, u8"  [BatchInfo] Slot %u Pass %u Batch %u: row_base=%u, capacity=%u, topology=%u, group_size=%u, dispatch_mode=%u, dispatch_flags=%u",
                                  current_slot, p, b, row.row_base, row.capacity, row.topology,
                                  row.group_size, row.dispatch_mode, row.dispatch_flags);
                     }
@@ -3859,7 +3860,7 @@ namespace hgl::ecs
                         hist_str += "b" + AnsiString::numberOf(b) + ":" + AnsiString::numberOf(batch_histogram[b]) + " ";
                     }
 
-                    GLogInfo(u8"  [BatchTag] Slot %u Pass %u: 有效标签实体数=%u (%s)",
+                    MLogInfo(ECSCull, u8"  [BatchTag] Slot %u Pass %u: 有效标签实体数=%u (%s)",
                              current_slot, p, valid_tags, hist_str.c_str());
                 }
             }
@@ -3877,7 +3878,7 @@ namespace hgl::ecs
                 {
                     if (cmds[i].groupCountX != 0 || cmds[i].groupCountY != 0)
                     {
-                        GLogInfo(u8"  [IndirectCmd] row %u: groupCount=(%u, %u, %u)",
+                        MLogInfo(ECSCull, u8"  [IndirectCmd] row %u: groupCount=(%u, %u, %u)",
                                  i, cmds[i].groupCountX, cmds[i].groupCountY, cmds[i].groupCountZ);
                     }
                 }
@@ -3892,19 +3893,19 @@ namespace hgl::ecs
             const graph::CameraInfo *ci = storage->GetCameraRow(0, current_slot);
             if (ci)
             {
-                GLogInfo(u8"  [CameraInfo] Slot %u (row=%u): pos=(%.2f, %.2f, %.2f) z=(%.2f, %.2f) revZ=%u",
+                MLogInfo(ECSCull, u8"  [CameraInfo] Slot %u (row=%u): pos=(%.2f, %.2f, %.2f) z=(%.2f, %.2f) revZ=%u",
                          current_slot, active_cam_row, ci->pos.x, ci->pos.y, ci->pos.z,
                          ci->znear, ci->zfar, ci->use_reversed_z);
                 for (int p = 0; p < 6; ++p)
                 {
-                    GLogInfo(u8"    plane[%d] = (%.3f, %.3f, %.3f, w=%.3f)",
+                    MLogInfo(ECSCull, u8"    plane[%d] = (%.3f, %.3f, %.3f, w=%.3f)",
                              p, ci->frustum_planes[p].x, ci->frustum_planes[p].y,
                              ci->frustum_planes[p].z, ci->frustum_planes[p].w);
                 }
             }
             else
             {
-                GLogWarning(u8"  [CameraInfo] Slot %u: GetCameraRow 返回 nullptr!", current_slot);
+                MLogWarning(ECSCull, u8"  [CameraInfo] Slot %u: GetCameraRow 返回 nullptr!", current_slot);
             }
         }
 
@@ -3917,11 +3918,11 @@ namespace hgl::ecs
             const auto *desc = rid_table.Row(0, e);
             if (row && desc)
             {
-                GLogInfo(u8"  [EntityDump] Slot %u Entity %u: flags=0x%08X, transform_id=%u, geom_id=%u",
+                MLogInfo(ECSCull, u8"  [EntityDump] Slot %u Entity %u: flags=0x%08X, transform_id=%u, geom_id=%u",
                          current_slot, e, row->flags, row->row[1], desc->geometry_id);
             }
         }
 
-        GLogInfo(u8"============================================================");
+        MLogInfo(ECSCull, u8"============================================================");
     }
 }

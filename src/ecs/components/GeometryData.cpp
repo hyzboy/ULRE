@@ -11,6 +11,7 @@
 #include<hgl/vk/VKShaderProgram.h>
 #include<hgl/Macro.h>
 #include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 
 #include<hgl/mtl/MtlIncludes.h>
 
@@ -120,7 +121,7 @@ namespace hgl::ecs
 
         if (registry && handle.IsValid() && !registry->AcquireShare(handle, next_share))
         {
-            GLogError(u8"[GeometryData] 图元份额获取失败，拒绝建立绑定（已受理退休或身份失效）");
+            MLogError(ECSCore, u8"[GeometryData] 图元份额获取失败，拒绝建立绑定（已受理退休或身份失效）");
             bind_handle = hgl::PrimitiveHandle();
         }
 

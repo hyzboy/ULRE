@@ -3,6 +3,7 @@
 #if ULRE_STRATEGY_PARITY_ENABLED
 
 #include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 
 namespace hgl
 {
@@ -71,7 +72,7 @@ namespace hgl
                     return;
             }
 
-            GLogInfo(u8"[策略判定对拍] collect=%llu/不一致=%llu  caster=%llu/不一致=%llu  receiver=%llu/不一致=%llu  fallback=%llu/不一致=%llu",
+            MLogInfo(ECSRender, u8"[策略判定对拍] collect=%llu/不一致=%llu  caster=%llu/不一致=%llu  receiver=%llu/不一致=%llu  fallback=%llu/不一致=%llu",
                      (unsigned long long)g_stats.collect_checks,
                      (unsigned long long)g_stats.collect_mismatch,
                      (unsigned long long)g_stats.caster_checks,
@@ -94,7 +95,7 @@ namespace hgl
                 {
                     ++g_collect_logged;
 
-                    GLogError(u8"[策略判定对拍] 收集判定不一致：表=%d 旧链=%d（%s）",
+                    MLogError(ECSRender, u8"[策略判定对拍] 收集判定不一致：表=%d 旧链=%d（%s）",
                               table_verdict ? 1 : 0,
                               existing_verdict ? 1 : 0,
                               context ? context : "?");
@@ -118,7 +119,7 @@ namespace hgl
                 {
                     ++g_caster_logged;
 
-                    GLogError(u8"[策略判定对拍] 阴影 caster 判定不一致：表=%d 旧链=%d（%s）",
+                    MLogError(ECSRender, u8"[策略判定对拍] 阴影 caster 判定不一致：表=%d 旧链=%d（%s）",
                               table_verdict ? 1 : 0,
                               existing_verdict ? 1 : 0,
                               context ? context : "?");
@@ -140,7 +141,7 @@ namespace hgl
                 {
                     ++g_fallback_logged;
 
-                    GLogError(u8"[策略判定对拍] 回退材质判定不一致：表=%d 参考=%d（%s）",
+                    MLogError(ECSRender, u8"[策略判定对拍] 回退材质判定不一致：表=%d 参考=%d（%s）",
                               table_verdict ? 1 : 0,
                               existing_verdict ? 1 : 0,
                               context ? context : "?");
@@ -162,7 +163,7 @@ namespace hgl
                 {
                     ++g_receiver_logged;
 
-                    GLogError(u8"[策略判定对拍] 阴影接收判定不一致：表=%d 旧链=%d（%s）",
+                    MLogError(ECSRender, u8"[策略判定对拍] 阴影接收判定不一致：表=%d 旧链=%d（%s）",
                               table_verdict ? 1 : 0,
                               existing_verdict ? 1 : 0,
                               context ? context : "?");

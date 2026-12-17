@@ -4,7 +4,8 @@
 #include <hgl/ecs/core/entity/Entity.h>
 #include <hgl/ecs/components/GPUModelRefComponent.h>
 #include <hgl/scene/asset/ModelAsset.h>
-#include <hgl/log/Log.h>
+#include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 
 namespace hgl::ecs::assembly
 {
@@ -41,7 +42,7 @@ namespace hgl::ecs::assembly
 
     void FailModelAssembly(ModelRefComponent &ref, const char *reason)
     {
-        GLogError(u8"ModelRef 装配失败：%s", reason);
+        MLogError(ECSSupport, u8"ModelRef 装配失败：%s", reason);
 
         ref.instance.Release();
         ref.failed_reported = true;

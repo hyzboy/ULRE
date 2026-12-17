@@ -1,5 +1,6 @@
 #include <hgl/ecs/core/system/SystemGroup.h>
-#include <hgl/log/Log.h>
+#include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include <algorithm>
 
 namespace hgl
@@ -20,14 +21,14 @@ namespace hgl
         {
             if (group.name.empty())
             {
-                GLogWarning("[SystemGroup] Attempting to register group with empty name");
+                MLogWarning(ECSCore, "[SystemGroup] Attempting to register group with empty name");
                 return;
             }
 
             auto it = groups.find(group.name);
             if (it != groups.end())
             {
-                GLogDebug("[SystemGroup] Overwriting existing group: %s (phases %d-%d) -> (%d-%d)",
+                MLogDebug(ECSCore, "[SystemGroup] Overwriting existing group: %s (phases %d-%d) -> (%d-%d)",
                          group.name.c_str(),
                          static_cast<int>(it->second.startPhase),
                          static_cast<int>(it->second.endPhase),
@@ -36,7 +37,7 @@ namespace hgl
             }
             else
             {
-                GLogDebug("[SystemGroup] Registering new group: %s (phases %d-%d)",
+                MLogDebug(ECSCore, "[SystemGroup] Registering new group: %s (phases %d-%d)",
                          group.name.c_str(),
                          static_cast<int>(group.startPhase),
                          static_cast<int>(group.endPhase));
@@ -86,18 +87,18 @@ namespace hgl
 
         void SystemGroupRegistry::DebugPrint() const
         {
-            GLogInfo("[SystemGroup] === SystemGroup Registry ===");
-            GLogInfo("[SystemGroup] Total groups: %zu", groups.size());
+            MLogInfo(ECSCore, "[SystemGroup] === SystemGroup Registry ===");
+            MLogInfo(ECSCore, "[SystemGroup] Total groups: %zu", groups.size());
 
             for (const auto& [name, group] : groups)
             {
-                GLogInfo("[SystemGroup]   %-12s [%3d - %3d]",
+                MLogInfo(ECSCore, "[SystemGroup]   %-12s [%3d - %3d]",
                          name.c_str(),
                          static_cast<int>(group.startPhase),
                          static_cast<int>(group.endPhase));
             }
 
-            GLogInfo("[SystemGroup] ===================================");
+            MLogInfo(ECSCore, "[SystemGroup] ===================================");
         }
 
     } // namespace ecs

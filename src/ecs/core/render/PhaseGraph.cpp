@@ -7,6 +7,7 @@
 #include<hgl/vk/VKRenderTarget.h>
 #include<hgl/vk/Device.h>
 #include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include<hgl/debug/DebugChannel.h>
 #include<hgl/type/StringList.h>
 
@@ -175,7 +176,7 @@ namespace hgl
             if(!Runner().ExecuteScheduledMainFrame(
                     "ForwardPass",RecordPhaseGraph,&record,deltaTime))
             {
-                GLogError("[ECS RENDER] FramePassScheduler failed to record ForwardPass");
+                MLogError(ECSCore, "[ECS RENDER] FramePassScheduler failed to record ForwardPass");
             }
         }
 

@@ -7,7 +7,8 @@
 #include <hgl/ecs/support/transform/TransformAccessor.h>
 #include <hgl/ecs/support/transform/TransformDataStorage.h>
 #include <hgl/vk/CommandBuffer.h>
-#include <hgl/log/Log.h>
+#include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include <algorithm>
 #include <vector>
 
@@ -145,7 +146,7 @@ namespace hgl::ecs
             mask = CullOutputStreamMask::LateOnly;
         else
         {
-            GLogError(u8"[PrimitiveRenderSystem] Depth prepass requires a main-view output stream");
+            MLogError(ECSSupport, u8"[PrimitiveRenderSystem] Depth prepass requires a main-view output stream");
             return;
         }
 

@@ -14,6 +14,7 @@
 #include <cstdlib>
 #include<hgl/debug/DebugChannel.h>
 #include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 
 namespace hgl::ecs
 {
@@ -57,7 +58,7 @@ namespace hgl::ecs
 
         if (!gc)
         {
-            GLogError("[MainLightShadowSystem] EnableMainLightShadow failed: GraphicsContext unavailable");
+            MLogError(ECSRenderSystems, "[MainLightShadowSystem] EnableMainLightShadow failed: GraphicsContext unavailable");
             return false;
         }
 
@@ -65,7 +66,7 @@ namespace hgl::ecs
         auto *btm = gc->GetBindlessTextureManager();
         if (!rtm || !btm)
         {
-            GLogError("[MainLightShadowSystem] EnableMainLightShadow failed: RenderTargetManager or BindlessTextureManager unavailable");
+            MLogError(ECSRenderSystems, "[MainLightShadowSystem] EnableMainLightShadow failed: RenderTargetManager or BindlessTextureManager unavailable");
             return false;
         }
 
@@ -91,7 +92,7 @@ namespace hgl::ecs
             cascade_rts[c] = rtm->Create(desc);
             if (!cascade_rts[c] || !cascade_rts[c]->hasDepth())
             {
-                GLogError("[MainLightShadowSystem] EnableMainLightShadow: failed to create depth RT for cascade %u", c);
+                MLogError(ECSRenderSystems, "[MainLightShadowSystem] EnableMainLightShadow: failed to create depth RT for cascade %u", c);
                 DisableMainLightShadow();
                 return false;
             }
@@ -99,7 +100,7 @@ namespace hgl::ecs
             auto *depth_tex = cascade_rts[c]->GetDepthTexture();
             if (!depth_tex)
             {
-                GLogError("[MainLightShadowSystem] EnableMainLightShadow: depth texture null for cascade %u", c);
+                MLogError(ECSRenderSystems, "[MainLightShadowSystem] EnableMainLightShadow: depth texture null for cascade %u", c);
                 DisableMainLightShadow();
                 return false;
             }
@@ -146,9 +147,9 @@ namespace hgl::ecs
         if (internal_card_shadow_partition_enabled)
         {
             if (!EnsureCardShadowLayerTargets())
-                GLogError("[MainLightShadowSystem] card partition targets unavailable after enable; partition will fail closed/fallback");
+                MLogError(ECSRenderSystems, "[MainLightShadowSystem] card partition targets unavailable after enable; partition will fail closed/fallback");
         }
-        GLogInfo("[MainLightShadowSystem] Main light shadow enabled successfully (4 cascades, size=%u)", shadow_map_size);
+        MLogInfo(ECSRenderSystems, "[MainLightShadowSystem] Main light shadow enabled successfully (4 cascades, size=%u)", shadow_map_size);
         return true;
     }
 
@@ -244,7 +245,7 @@ namespace hgl::ecs
         if (shadow_enabled)
         {
             if (!EnsureCardShadowLayerTargets())
-                GLogError("[MainLightShadowSystem] card partition targets unavailable; partition will fail closed/fallback");
+                MLogError(ECSRenderSystems, "[MainLightShadowSystem] card partition targets unavailable; partition will fail closed/fallback");
         }
         if (context)
         {
@@ -288,7 +289,7 @@ namespace hgl::ecs
             if (!targets.Create(gc, extent.width, extent.height,
                                 AnsiString("CSM_CardLayer_") + AnsiString::numberOf(c)))
             {
-                GLogError("[MainLightShadowSystem] failed to create card layer targets for cascade %u", c);
+                MLogError(ECSRenderSystems, "[MainLightShadowSystem] failed to create card layer targets for cascade %u", c);
                 return false;
             }
             for (uint32_t layer = 1u; layer <= 2u; ++layer)
@@ -304,7 +305,7 @@ namespace hgl::ecs
                  || targets.GetOwnerHandle(layer) == 0u
                  || targets.GetDepthHandle(layer) == 0u)
                 {
-                    GLogError("[MainLightShadowSystem] card layer %u format/view/handle validation failed for cascade %u",
+                    MLogError(ECSRenderSystems, "[MainLightShadowSystem] card layer %u format/view/handle validation failed for cascade %u",
                               layer, c);
                     targets.Reset();
                     return false;
@@ -351,7 +352,7 @@ namespace hgl::ecs
             if (!disabled_light_reported)
             {
                 disabled_light_reported = true;
-                GLogWarning("[MainLightShadowSystem] 主方向光未启用（光行 0 的 flags 缺 enabled）"
+                MLogWarning(ECSRenderSystems, "[MainLightShadowSystem] 主方向光未启用（光行 0 的 flags 缺 enabled）"
                             "⇒ 本帧跳过阴影解算；请经 LightSystem 点亮主光");
             }
 
@@ -366,7 +367,7 @@ namespace hgl::ecs
             if (!disabled_light_reported)
             {
                 disabled_light_reported = true;
-                GLogWarning("[MainLightShadowSystem] 主方向光方向非法或为零向量 ⇒ 本帧跳过阴影解算");
+                MLogWarning(ECSRenderSystems, "[MainLightShadowSystem] 主方向光方向非法或为零向量 ⇒ 本帧跳过阴影解算");
             }
             return;
         }
@@ -416,7 +417,7 @@ namespace hgl::ecs
             {
                 shadow_controller->InvalidateStaticCache();
                 consumed_static_scene_revision = revision;
-                GLogInfo("[MainLightShadowSystem] static scene revision %llu -> invalidating static cascade cache",
+                MLogInfo(ECSRenderSystems, "[MainLightShadowSystem] static scene revision %llu -> invalidating static cascade cache",
                          static_cast<unsigned long long>(revision));
             }
         }
@@ -537,7 +538,7 @@ namespace hgl::ecs
                     if ((card_partition_fallback_logged_mask & bit) == 0u)
                     {
                         card_partition_fallback_logged_mask |= bit;
-                        GLogError("[MainLightShadowSystem] cascade %u card partition fell back to complete legacy shadow map; owner exclusion inactive",
+                        MLogError(ECSRenderSystems, "[MainLightShadowSystem] cascade %u card partition fell back to complete legacy shadow map; owner exclusion inactive",
                                   c);
                     }
                 };
@@ -549,7 +550,7 @@ namespace hgl::ecs
                     if ((card_partition_unavailable_logged_mask & bit) == 0u)
                     {
                         card_partition_unavailable_logged_mask |= bit;
-                        GLogError("[MainLightShadowSystem] cascade %u card shadow partition unavailable; failing closed",
+                        MLogError(ECSRenderSystems, "[MainLightShadowSystem] cascade %u card shadow partition unavailable; failing closed",
                                   c);
                     }
                 };
@@ -643,7 +644,7 @@ namespace hgl::ecs
                         }
                     }
                     if (!targets_ready)
-                        GLogError("[MainLightShadowSystem] cascade %u card targets incomplete; partition cannot publish", c);
+                        MLogError(ECSRenderSystems, "[MainLightShadowSystem] cascade %u card targets incomplete; partition cannot publish", c);
                 }
 
                 if (has_casters && resources_ready && identities_ready && targets_ready)
@@ -811,7 +812,7 @@ namespace hgl::ecs
                 context->RenderTo(req);
 
                 if (s6_pass_log)
-                    GLogInfo("[S6-PASS] cascade=%u kind=full mobility=%d off=(%u,%u) "
+                    MLogInfo(ECSRenderSystems, "[S6-PASS] cascade=%u kind=full mobility=%d off=(%u,%u) "
                              "view_t=(%.4f,%.4f) load_depth=%d",
                              c, req.mobility_filter, res.cache_offset.x, res.cache_offset.y,
                              res.light_view_draw[3][0], res.light_view_draw[3][1],
@@ -844,7 +845,7 @@ namespace hgl::ecs
                     context->RenderTo(req);
 
                     if (s6_pass_log)
-                        GLogInfo("[S6-PASS] cascade=%u kind=strip mobility=%d off=(%u,%u) "
+                        MLogInfo(ECSRenderSystems, "[S6-PASS] cascade=%u kind=strip mobility=%d off=(%u,%u) "
                                  "view_t=(%.4f,%.4f) rect=(%u,%u,%u,%u) load_depth=%d",
                                  c, req.mobility_filter, res.cache_offset.x, res.cache_offset.y,
                                  res.light_view_draw[3][0], res.light_view_draw[3][1],

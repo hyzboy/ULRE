@@ -1,7 +1,8 @@
 #include <hgl/ecs/support/storage/CameraInfoStorage.h>
 
 #include <hgl/vk/Device.h>
-#include <hgl/log/Log.h>
+#include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 
 #include <cstdio>
 #include <cstring>
@@ -17,7 +18,7 @@ namespace hgl::ecs
 
         if (!device)
         {
-            GLogError("[CameraInfoStorage] Create rejected: device is null");
+            MLogError(ECSStorage, "[CameraInfoStorage] Create rejected: device is null");
             return false;
         }
 
@@ -30,7 +31,7 @@ namespace hgl::ecs
         // 相机行只走 BDA，不经 recipe ssbo_id ⇒ 传 0。
         if (!pool.Create(device, pool_name, sizeof(graph::CameraInfo), kRowCount, 0u, 0u))
         {
-            GLogError("[CameraInfoStorage] pool creation failed: %s (row_bytes=%u rows=%u)",
+            MLogError(ECSStorage, "[CameraInfoStorage] pool creation failed: %s (row_bytes=%u rows=%u)",
                       pool_name.c_str(),
                       static_cast<uint32_t>(sizeof(graph::CameraInfo)),
                       kRowCount);
@@ -39,7 +40,7 @@ namespace hgl::ecs
 
         if (!pool.ActivateAllRows())
         {
-            GLogError("[CameraInfoStorage] ActivateAllRows failed (rows=%u)", kRowCount);
+            MLogError(ECSStorage, "[CameraInfoStorage] ActivateAllRows failed (rows=%u)", kRowCount);
             Reset();
             return false;
         }
@@ -60,7 +61,7 @@ namespace hgl::ecs
     {
         if (!owner)
         {
-            GLogError("[CameraInfoStorage] AcquireCameraSlot 拒绝空宿主：槽的宿主必须由 shared_ptr 持有"
+            MLogError(ECSStorage, "[CameraInfoStorage] AcquireCameraSlot 拒绝空宿主：槽的宿主必须由 shared_ptr 持有"
                       "（槽占用期 = 宿主生命期）");
             return INVALID_SLOT;
         }
@@ -76,7 +77,7 @@ namespace hgl::ecs
             }
         }
 
-        GLogError("[CameraInfoStorage] 相机槽耗尽：上限 %u 槽（%u 行 / %u 帧槽）——容量不扩容，请检查是否有相机未归还",
+        MLogError(ECSStorage, "[CameraInfoStorage] 相机槽耗尽：上限 %u 槽（%u 行 / %u 帧槽）——容量不扩容，请检查是否有相机未归还",
                   kSlotCapacity, kRowCount, kFrameSlotCount);
         return INVALID_SLOT;
     }
@@ -85,7 +86,7 @@ namespace hgl::ecs
     {
         if (!IsValidSlot(slot) || !owner)
         {
-            GLogError("[CameraInfoStorage] BindCameraSlot 拒绝：slot=%u owner=%p（0..%u 有效，宿主不得为空）",
+            MLogError(ECSStorage, "[CameraInfoStorage] BindCameraSlot 拒绝：slot=%u owner=%p（0..%u 有效，宿主不得为空）",
                       slot, static_cast<const void *>(owner.get()), kSlotCapacity - 1u);
             return false;
         }
@@ -99,7 +100,7 @@ namespace hgl::ecs
     {
         if (slot == kDefaultCameraSlot || slot >= kSlotCapacity)
         {
-            GLogError("[CameraInfoStorage] ReleaseCameraSlot 拒绝无效槽：%u（1..%u 有效；0 号槽=默认相机）",
+            MLogError(ECSStorage, "[CameraInfoStorage] ReleaseCameraSlot 拒绝无效槽：%u（1..%u 有效；0 号槽=默认相机）",
                       slot, kSlotCapacity - 1u);
             return false;
         }
@@ -157,7 +158,7 @@ namespace hgl::ecs
         (void)frame_slot;
         if (camera_slot >= kSlotCapacity)
         {
-            GLogError("[CameraInfoStorage] WriteCameraRow 越界：camera_slot=%u（上限 %u）",
+            MLogError(ECSStorage, "[CameraInfoStorage] WriteCameraRow 越界：camera_slot=%u（上限 %u）",
                       camera_slot, kSlotCapacity);
             return false;
         }
@@ -167,7 +168,7 @@ namespace hgl::ecs
         void *dst = pool.RowCPU(row);
         if (!dst || pool.GetRowBytes() < sizeof(graph::CameraInfo))
         {
-            GLogError("[CameraInfoStorage] WriteCameraRow 取不到行内存：row=%u", row);
+            MLogError(ECSStorage, "[CameraInfoStorage] WriteCameraRow 取不到行内存：row=%u", row);
             return false;
         }
 

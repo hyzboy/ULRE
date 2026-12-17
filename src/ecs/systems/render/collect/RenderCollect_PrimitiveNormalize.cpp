@@ -26,7 +26,8 @@
 #if ULRE_ENABLE_DEBUG_BRIDGE
 #include <hgl/vk/RenderHealthLedger.h>
 #endif
-#include <hgl/log/Log.h>
+#include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 
 namespace hgl::ecs
 {
@@ -89,7 +90,7 @@ namespace hgl::ecs
                         template_row->part_offset + part_index,
                         updated))
                 {
-                    GLogError(u8"模板部件材质行回填失败 template=%u part=%u",
+                    MLogError(ECSRenderSystems, u8"模板部件材质行回填失败 template=%u part=%u",
                               template_id, part_index);
                     return false;
                 }
@@ -372,14 +373,14 @@ namespace hgl::ecs
 
         if (retries == 1)
         {
-            GLogWarning("[RenderCollectSystem] shadow pass skip for '%s': %s -- "
+            MLogWarning(ECSRenderSystems, "[RenderCollectSystem] shadow pass skip for '%s': %s -- "
                         "caster excluded from this frame's depth map; static cascade revision is bumped "
                         "every frame for the first %u frames to converge",
                         name, reason, kShadowRetryFullBumpFrames);
         }
         else if (retries == kShadowRetryFullBumpFrames + 1)
         {
-            GLogError("[RenderCollectSystem] shadow pass skip for '%s' persisted %u frames (%s) -- "
+            MLogError(ECSRenderSystems, "[RenderCollectSystem] shadow pass skip for '%s' persisted %u frames (%s) -- "
                       "throttling static cascade redraw to once every %u frames; this caster's shadow stays "
                       "missing meanwhile (check the forward materialization chain)",
                       name, kShadowRetryFullBumpFrames, reason, kShadowRetryBumpPeriod);

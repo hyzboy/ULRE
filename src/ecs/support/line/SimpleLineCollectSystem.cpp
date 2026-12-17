@@ -1,7 +1,8 @@
 #include <hgl/ecs/support/line/SimpleLineCollectSystem.h>
 #include <hgl/ecs/support/line/SimpleLineRenderPipeline.h>
 #include <hgl/ecs/core/Context.h>
-#include <hgl/log/Log.h>
+#include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 
 namespace hgl::ecs
 {
@@ -23,7 +24,7 @@ namespace hgl::ecs
     {
         if (!pipeline)
         {
-            GLogWarning("[SimpleLineCollectSystem] OnCollect skipped: pipeline is null");
+            MLogWarning(ECSLine, "[SimpleLineCollectSystem] OnCollect skipped: pipeline is null");
             return;
         }
 

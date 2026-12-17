@@ -1,6 +1,7 @@
 #include <hgl/ecs/support/cull/ClusterSelectionSlot.h>
 #include <hgl/common/RenderOptions.h>
-#include <hgl/log/Log.h>
+#include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include <hgl/vk/Queue.h>
 
 
@@ -248,7 +249,7 @@ bool ClusterSelectionSlot::Cancel(AnsiString &error)
 void ClusterSelectionSlot::Invalidate(const char *reason)
 {
     state_ = ClusterSelectionSlotState::Invalid;
-    GLogError(u8"[ClusterSelectionSlot] 批次 %llu 作废：%s",
+    MLogError(ECSCull, u8"[ClusterSelectionSlot] 批次 %llu 作废：%s",
               static_cast<unsigned long long>(batch_serial_), reason ? reason : "unknown");
 }
 

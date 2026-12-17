@@ -15,6 +15,7 @@
 #include<hgl/scene/geo/GeometryCreater.h>
 #include<hgl/vk/VKRenderTarget.h>
 #include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include<glm/glm.hpp>
 #include<glm/gtc/quaternion.hpp>
 
@@ -90,7 +91,7 @@ namespace hgl::ecs
             !gc.WriteVAB(graph::VAN::Position, VF_V2F, kRectPosition) ||
             !gc.WriteVAB(graph::VAN::TexCoord, VF_V2F, kRectTexCoord))
         {
-            GLogWarning(u8"[Sprite2DSyncSystem] 单位矩形几何创建失败");
+            MLogWarning(ECSSupport, u8"[Sprite2DSyncSystem] 单位矩形几何创建失败");
             return false;
         }
 
@@ -120,7 +121,7 @@ namespace hgl::ecs
             if (!warned_no_resources)
             {
                 warned_no_resources = true;
-                GLogWarning(u8"[Sprite2DSyncSystem] 渲染资源未就绪（GraphicsContext/配方缺失？），精灵同步跳过");
+                MLogWarning(ECSSupport, u8"[Sprite2DSyncSystem] 渲染资源未就绪（GraphicsContext/配方缺失？），精灵同步跳过");
             }
             return;
         }
@@ -221,7 +222,7 @@ namespace hgl::ecs
                                                           MaterialTextureResourceKind::Texture2D, 0, /*required=*/true);
                     }
                     else
-                        GLogWarning(u8"[Sprite2DSyncSystem] 纹理句柄已失效，跳过下发（entity index=%u）",
+                        MLogWarning(ECSSupport, u8"[Sprite2DSyncSystem] 纹理句柄已失效，跳过下发（entity index=%u）",
                                     static_cast<uint32>(eid.index));
                 }
             }

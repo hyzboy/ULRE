@@ -9,7 +9,8 @@
 #include <hgl/vk/Device.h>
 #include <hgl/vk/CommandBuffer.h>
 #include <hgl/vk/ResourceIdentity.h>
-#include <hgl/log/Log.h>
+#include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include <hgl/debug/DebugChannel.h>
 
 
@@ -125,7 +126,7 @@ namespace hgl::ecs::detail
                                          vk::BufferAllocPolicy::StagedUpload);
         if (!geometry)
         {
-            GLogError("%s Failed to create replacement LineBuffer geometry (capacity=%u)", log_tag, capacity_lines);
+            MLogError(ECSLine, "%s Failed to create replacement LineBuffer geometry (capacity=%u)", log_tag, capacity_lines);
             return false;
         }
 
@@ -137,7 +138,7 @@ namespace hgl::ecs::detail
                                                     geometry->GetVDM());
         if (!data_buffer || !data_buffer->Update(geometry))
         {
-            GLogError("%s GeometryDataBuffer::Update failed (capacity=%u)", log_tag, capacity_lines);
+            MLogError(ECSLine, "%s GeometryDataBuffer::Update failed (capacity=%u)", log_tag, capacity_lines);
             Discard();
             return false;
         }
@@ -145,7 +146,7 @@ namespace hgl::ecs::detail
         draw_range = new scene::GeometryDrawRange();
         if (!draw_range)
         {
-            GLogError("%s Failed to create replacement LineBuffer draw range (capacity=%u)", log_tag, capacity_lines);
+            MLogError(ECSLine, "%s Failed to create replacement LineBuffer draw range (capacity=%u)", log_tag, capacity_lines);
             Discard();
             return false;
         }
@@ -195,7 +196,7 @@ namespace hgl::ecs::detail
             // 静默跳过会让「已声明的顶点流」缺少用途证据，因此按失败处理。
             if (!vk::IsUsableResourceIdentity(key))
             {
-                GLogError("[LineBuffer] VAB %u 无可用本体身份，放弃本次绘制（用途证据不可缺失）", i);
+                MLogError(ECSLine, "[LineBuffer] VAB %u 无可用本体身份，放弃本次绘制（用途证据不可缺失）", i);
                 return false;
             }
 
@@ -205,7 +206,7 @@ namespace hgl::ecs::detail
 
             if (!diag.Ok() && diag.status != vk::FrameSubmitStatus::Already)
             {
-                GLogError("[LineBuffer] VAB 用途登记被拒(%s)，放弃本次绘制",
+                MLogError(ECSLine, "[LineBuffer] VAB 用途登记被拒(%s)，放弃本次绘制",
                           diag.reason ? diag.reason : "unknown");
                 return false;
             }
@@ -223,7 +224,7 @@ namespace hgl::ecs::detail
 
         if (!vk::IsUsableResourceIdentity(identity))
         {
-            GLogError("[LineBuffer] %s 无可用本体身份，放弃本次绘制",
+            MLogError(ECSLine, "[LineBuffer] %s 无可用本体身份，放弃本次绘制",
                       what ? what : "buffer");
             return false;
         }
@@ -234,7 +235,7 @@ namespace hgl::ecs::detail
 
         if (!diag.Ok() && diag.status != vk::FrameSubmitStatus::Already)
         {
-            GLogError("[LineBuffer] %s 用途登记被拒(%s)，放弃本次绘制",
+            MLogError(ECSLine, "[LineBuffer] %s 用途登记被拒(%s)，放弃本次绘制",
                       what ? what : "buffer",
                       diag.reason ? diag.reason : "unknown");
             return false;

@@ -6,7 +6,8 @@
 #include <hgl/scene/asset/AssetSourceMount.h>
 #include <hgl/scene/core/GraphicsContext.h>
 #include <hgl/scene/ssbo/GlobalSSBOTypes.h>
-#include <hgl/log/Log.h>
+#include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 
 namespace hgl::ecs
 {
@@ -119,7 +120,7 @@ namespace hgl::ecs
                 scene::GlobalSSBOType::BoneMatrixPool, count);
             if (first == hgl::vk::ActiveRowPool::InvalidRowID)
             {
-                GLogWarning(u8"[SkeletonAnimation] BoneMatrixPool 分配失败（joints=%u）", count);
+                MLogWarning(ECSCore, u8"[SkeletonAnimation] BoneMatrixPool 分配失败（joints=%u）", count);
                 return false;
             }
             bone_palette_offset = first;
@@ -131,7 +132,7 @@ namespace hgl::ecs
                                      static_cast<const void *>(joint_skin_matrices.GetData()),
                                      count))
         {
-            GLogWarning(u8"[SkeletonAnimation] BoneMatrixPool 上传失败（row=%u count=%u）",
+            MLogWarning(ECSCore, u8"[SkeletonAnimation] BoneMatrixPool 上传失败（row=%u count=%u）",
                         bone_palette_offset, count);
             return false;
         }

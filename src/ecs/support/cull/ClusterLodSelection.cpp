@@ -12,7 +12,8 @@
 #include <hgl/vk/buffer/Buffer.h>
 #include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include <hgl/vk/pipeline/VKComputePipeline.h>
-#include <hgl/log/Log.h>
+#include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 
 namespace hgl::ecs
 {
@@ -20,7 +21,7 @@ namespace hgl::ecs
     {
         if (graphics_ || !graphics)
         {
-            GLogError(u8"[ClusterLOD] Initialization requires an empty selection and graphics context");
+            MLogError(ECSCull, u8"[ClusterLOD] Initialization requires an empty selection and graphics context");
             return false;
         }
         graphics_ = graphics;
@@ -35,7 +36,7 @@ namespace hgl::ecs
             AnsiString source;
             if (!mtl::ReadShaderLibraryText(path, source))
             {
-                GLogError(u8"[ClusterLOD] Shader source unavailable: %s", name);
+                MLogError(ECSCull, u8"[ClusterLOD] Shader source unavailable: %s", name);
                 return static_cast<vk::ComputePipeline *>(nullptr);
             }
             return manager->CreateComputePipeline(AnsiString(name), source, sizeof(ClusterLodPush));
@@ -47,7 +48,7 @@ namespace hgl::ecs
         finalize_ = create_pipeline("ClusterLOD.Finalize", OS_TEXT("module/cluster/cluster_lod_finalize.comp"));
         if (!select_ || !finalize_)
         {
-            GLogError(u8"[ClusterLOD] Compute pipeline creation failed");
+            MLogError(ECSCull, u8"[ClusterLOD] Compute pipeline creation failed");
             return false;
         }
         select_handle_ = manager->HandleOfComputePipeline(select_);
@@ -69,7 +70,7 @@ namespace hgl::ecs
             {
                 vk::BufferLifecycleAccess::Destroy(scratch_[phase]);
                 scratch_[phase] = nullptr;
-                GLogError(u8"[ClusterLOD] Scratch registration failed");
+                MLogError(ECSCull, u8"[ClusterLOD] Scratch registration failed");
                 return false;
             }
             address_[phase] =
@@ -88,7 +89,7 @@ namespace hgl::ecs
             {
                 vk::BufferLifecycleAccess::Destroy(stats_[phase]);
                 stats_[phase] = nullptr;
-                GLogError(u8"[ClusterLOD] Stats registration failed");
+                MLogError(ECSCull, u8"[ClusterLOD] Stats registration failed");
                 return false;
             }
             if (!address_[phase])
@@ -111,7 +112,7 @@ namespace hgl::ecs
                         buffer->GetHandle(), buffer->GetBufferKind(), "cluster-lod")
                             == scene::BufferReleaseStatus::Failed)
                 {
-                    GLogError(u8"[ClusterLOD] Retirement rejected; identity retained");
+                    MLogError(ECSCull, u8"[ClusterLOD] Retirement rejected; identity retained");
                     retired = false;
                     return;
                 }
@@ -170,12 +171,12 @@ namespace hgl::ecs
             ClusterLodStats previous;
             if (!ReadStats(slot, late, previous))
             {
-                GLogError(u8"[ClusterLOD] Completed-slot diagnostics unavailable");
+                MLogError(ECSCull, u8"[ClusterLOD] Completed-slot diagnostics unavailable");
                 return false;
             }
             if (previous.overflow || previous.invalid)
             {
-                GLogError(u8"[ClusterLOD] Selection rejected: slot=%u late=%u overflow=%u invalid=%u words=%u/%u",
+                MLogError(ECSCull, u8"[ClusterLOD] Selection rejected: slot=%u late=%u overflow=%u invalid=%u words=%u/%u",
                           slot, late, previous.overflow, previous.invalid,
                           previous.allocated_words, kDataWords);
                 return false;
@@ -189,7 +190,7 @@ namespace hgl::ecs
             || (stats_use.status != vk::FrameSubmitStatus::Ok
                 && stats_use.status != vk::FrameSubmitStatus::Already))
         {
-            GLogError(u8"[ClusterLOD] Resource use rejected: %s / %s", use.reason, stats_use.reason);
+            MLogError(ECSCull, u8"[ClusterLOD] Resource use rejected: %s / %s", use.reason, stats_use.reason);
             return false;
         }
         const VkBuffer buffer = buffers_->GetDeviceVkBuffer(scratch_handle_[late]);
@@ -226,7 +227,7 @@ namespace hgl::ecs
         const uint64_t offset = push.scratch - address_[late];
         if (offset >= kSlotBytes * 1u || offset % kSlotBytes != 0)
         {
-            GLogError(u8"[ClusterLOD] Invalid phase/slot scratch address");
+            MLogError(ECSCull, u8"[ClusterLOD] Invalid phase/slot scratch address");
             return false;
         }
         const uint32_t slot = static_cast<uint32_t>(offset / kSlotBytes);

@@ -1,3 +1,4 @@
+#include<hgl/log/LogModules.h>
 #include <hgl/ecs/systems/render/collect/RenderCollectSystem.h>
 #include "RenderCollectInternal.h"
 #include <hgl/scene/core/GraphicsContext.h>
@@ -154,7 +155,7 @@ namespace hgl::ecs
                         world,effective_recipe,depth_source_config,
                         program,depth_shadow_program,depth_role,depth_prepass))
                 {
-                    GLogWarning(u8"[RenderCollect] Template depth-prepass pipeline unavailable (entity=%u group=%u); keeping group out of prepass",
+                    MLogWarning(ECSRenderSystems, u8"[RenderCollect] Template depth-prepass pipeline unavailable (entity=%u group=%u); keeping group out of prepass",
                                 entity_id.index,g);
                     depth_prepass = {};
                     depth_role = MaterialDepthPrepassRole::None;

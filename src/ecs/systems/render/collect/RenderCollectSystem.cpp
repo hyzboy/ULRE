@@ -42,6 +42,7 @@
 #include<hgl/util/hash/FNV1a.h>
 #include<hgl/debug/DebugChannel.h>
 #include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include<hgl/vk/VKRenderPass.h>
 #include<glm/glm.hpp>
 #include<cstring>
@@ -90,7 +91,7 @@ namespace hgl::ecs
 
             if (geometry_comp->GetGeometryID() == 0)
             {
-                GLogError("[RenderCollectSystem] 几何行未就位：owner=%s",
+                MLogError(ECSRenderSystems, "[RenderCollectSystem] 几何行未就位：owner=%s",
                           GetOwnerName(owner));
                 return false;
             }
@@ -660,7 +661,7 @@ namespace hgl::ecs
         // —— 共享行数与独占行数就是这两项，探针与单测共用同一组 getter。
         if (g_fallback_recipe_builds > 0)
         {
-            GLogWarning(u8"[MaterialFallback] shadow_pass=%d fallback material recipes built this pass: %u",
+            MLogWarning(ECSRenderSystems, u8"[MaterialFallback] shadow_pass=%d fallback material recipes built this pass: %u",
                         world->Runner().PassScope().IsShadowPass() ? 1 : 0, g_fallback_recipe_builds);
         }
 
@@ -669,7 +670,7 @@ namespace hgl::ecs
         {
             const MaterialRuntimeTable *runtime_stats = GetRuntimeTable(world);
 
-            GLogInfo("[S6-COLLECT] shadow pass mobility=%d items=%zu idsum=0x%llx "
+            MLogInfo(ECSRenderSystems, "[S6-COLLECT] shadow pass mobility=%d items=%zu idsum=0x%llx "
                      "skipped(invisible=%zu no_owner=%zu no_transform=%zu) "
                      "material_runtime(rows=%u shared=%u owned=%u slots=%u)",
                      active_mobility_filter, added,

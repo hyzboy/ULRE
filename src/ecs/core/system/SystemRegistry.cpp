@@ -1,7 +1,8 @@
 #include <hgl/ecs/core/system/SystemRegistry.h>
 #include <hgl/ecs/core/ECSCoreContext.h>
 #include <hgl/ecs/core/system/SystemOrderPlanner.h>
-#include <hgl/log/Log.h>
+#include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include <typeinfo>
 
 namespace hgl::ecs
@@ -43,7 +44,7 @@ namespace hgl::ecs
                 const auto result = planner.AddDependency(pair.first, dependency_key);
                 #ifdef _DEBUG
                 if (result == SystemOrderPlanner::DependencyResult::MissingDependency)
-                    GLogWarning("[SystemRegistry::SortSystemList] %s dependency missing for key %zu -> %zu",
+                    MLogWarning(ECSCore, "[SystemRegistry::SortSystemList] %s dependency missing for key %zu -> %zu",
                                 label, pair.first, dependency_key);
                 #else
                 (void)result;
@@ -59,7 +60,7 @@ namespace hgl::ecs
             sorted.Append(order_list[index]);
         order_list = std::move(sorted);
         if (!acyclic)
-            GLogWarning("[SystemRegistry::SortSystemList] %s system dependencies contain a cycle. Falling back to phase/group/insertion order.", label);
+            MLogWarning(ECSCore, "[SystemRegistry::SortSystemList] %s system dependencies contain a cycle. Falling back to phase/group/insertion order.", label);
 
         dirty_flag = false;
     }
@@ -124,7 +125,7 @@ namespace hgl::ecs
             if (!old_system || old_system == system)
                 return;
 
-            GLogDebug("[SystemRegistry] replacing system key=%zu: shutting down previous instance %s",
+            MLogDebug(ECSCore, "[SystemRegistry] replacing system key=%zu: shutting down previous instance %s",
                       key, typeid(*old_system).name());
 
             // 旧实例在本调用返回后可能只剩调用方的 shared_ptr，这里先放掉它持有的

@@ -45,6 +45,7 @@
 #include<hgl/ecs/systems/render/buffer/RenderBufferUploadSystem.h>
 #include<hgl/vk/CommandBuffer.h>
 #include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include<hgl/time/Time.h>
 #include<hgl/sync/Atomic.h>
 #include<algorithm>
@@ -84,7 +85,7 @@ namespace hgl
             shadow_world_domain_ = static_cast<uint8_t>(domain);
             if (shadow_world_domain_ == 0u)
             {
-                GLogError(u8"[ECSContext] card-shadow world domain 已耗尽（上限 255）；本世界实体不发布 owner 身份");
+                MLogError(ECSCore, u8"[ECSContext] card-shadow world domain 已耗尽（上限 255）；本世界实体不发布 owner 身份");
             }
 
             // P2：主帧拓扑快照默认开启；宿主可用环境变量（opt-out，`=0` 关闭）或显式 setter 调整。
@@ -100,7 +101,7 @@ namespace hgl
             const vk::DeviceCloseReport report = Close();
             if (!report.IsTerminalSuccess())
             {
-                GLogFatal(u8"ECSContext: destruction after unsuccessful close: %s",
+                MLogFatal(ECSCore, u8"ECSContext: destruction after unsuccessful close: %s",
                           report.ToString().c_str());
                 ::abort();
             }
@@ -390,7 +391,7 @@ namespace hgl
                     close_report_ = report;
                     in_close_     = false;
 
-                    GLogWarning(u8"ECSContext::Close：设备仍开放提交，拒绝进入 GPU 退休（可重试）：%s",
+                    MLogWarning(ECSCore, u8"ECSContext::Close：设备仍开放提交，拒绝进入 GPU 退休（可重试）：%s",
                                 report.reason.c_str());
                     return close_report_;
                 }
@@ -423,7 +424,7 @@ namespace hgl
                     report.reason = "GPU retire not proven";
                 close_report_ = report;
                 in_close_ = false;
-                GLogWarning(u8"ECSContext::Close：退休证据不足，未销毁任何对象（可重试）：%s",
+                MLogWarning(ECSCore, u8"ECSContext::Close：退休证据不足，未销毁任何对象（可重试）：%s",
                             report.ToString().c_str());
                 return close_report_;
             }
@@ -530,7 +531,7 @@ namespace hgl
             report.stage = vk::DeviceCloseStage::DestroyDependents;
             report.reason.Clear();
             const vk::DeviceCloseReport done = finish();
-            GLogInfo(u8"ECSContext::Close：完成 status=%d retn=%u（%s）",
+            MLogInfo(ECSCore, u8"ECSContext::Close：完成 status=%d retn=%u（%s）",
                      static_cast<int>(done.status),
                      done.blockage.outstanding_leases, done.ToString().c_str());
             return done;
@@ -544,7 +545,7 @@ namespace hgl
                 // void 适配层：外部调用点（AppFramework / OffscreenWorld / 析构 / 系统回调）
                 // 签名不变，但 Blocked 必须留在日志里 —— 那是「资源被有意保活」的事实，
                 // 不是失败静默（O1 = leak_and_report）。
-                GLogError(u8"ECSContext::Shutdown：关闭未达终态，资源已保留：%s",
+                MLogError(ECSCore, u8"ECSContext::Shutdown：关闭未达终态，资源已保留：%s",
                           report.ToString().c_str());
             }
             else

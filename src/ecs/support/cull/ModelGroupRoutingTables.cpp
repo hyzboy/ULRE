@@ -1,5 +1,6 @@
 #include <hgl/ecs/support/cull/ModelGroupRoutingTables.h>
-#include <hgl/log/Log.h>
+#include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 
 namespace hgl::ecs
 {
@@ -36,7 +37,7 @@ namespace hgl::ecs
             if (!s_row_warned)
             {
                 s_row_warned = true;
-                GLogError(u8"[ModelGroupRoutingTables] 组表偏移写入越界：pass=%u(≥%u) 实体=%u(≥%u) 偏移=%u(≥%u) ⇒ 丢弃",
+                MLogError(ECSCull, u8"[ModelGroupRoutingTables] 组表偏移写入越界：pass=%u(≥%u) 实体=%u(≥%u) 偏移=%u(≥%u) ⇒ 丢弃",
                           pass_index, kPasses,
                           entity_index, scene::kModelExpansionBucketBaseRowsPerPass,
                           group_table_offset, scene::kModelExpansionGroupBucketSlotsPerPass);
@@ -92,7 +93,7 @@ namespace hgl::ecs
             if (!s_warned)
             {
                 s_warned = true;
-                GLogError(u8"[ModelGroupRoutingTables] 组基址表槽位耗尽：pass=%u 需要 %u 槽，已用 %u / 容量 %u"
+                MLogError(ECSCull, u8"[ModelGroupRoutingTables] 组基址表槽位耗尽：pass=%u 需要 %u 槽，已用 %u / 容量 %u"
                           u8"（模板/组数超设计上限 ⇒ 该批本帧不接管）",
                           pass_index, group_count, next,
                           scene::kModelExpansionGroupBucketSlotsPerPass);
@@ -123,7 +124,7 @@ namespace hgl::ecs
          || offset >= scene::kModelExpansionGroupBucketSlotsPerPass
          || group_index >= scene::kModelExpansionGroupBucketSlotsPerPass - offset)
         {
-            GLogError(u8"[ModelGroupRoutingTables] Invalid group route: pass=%u offset=%u group=%u",
+            MLogError(ECSCull, u8"[ModelGroupRoutingTables] Invalid group route: pass=%u offset=%u group=%u",
                       pass_index, offset, group_index);
             return;
         }

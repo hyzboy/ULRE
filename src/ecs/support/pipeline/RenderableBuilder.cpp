@@ -8,7 +8,8 @@
 #include <hgl/scene/asset/MaterialDataBlockRegistry.h>
 #include <hgl/scene/module/GlobalSSBOBufferRegistry.h>
 #include <hgl/asset/AssetURI.h>
-#include <hgl/log/Log.h>
+#include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 
 #include<hgl/mtl/MtlIncludes.h>
 
@@ -39,7 +40,7 @@ namespace hgl::ecs
     void RenderableBuilder::Fail(const char *operation)
     {
         failed = true;
-        GLogError("[RenderableBuilder] %s failed", operation);
+        MLogError(ECSRender, "[RenderableBuilder] %s failed", operation);
     }
 
     RenderableBuilder &RenderableBuilder::WithTransform(

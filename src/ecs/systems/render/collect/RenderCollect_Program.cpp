@@ -43,6 +43,7 @@
 #include<hgl/util/hash/FNV1a.h>
 #include<hgl/debug/DebugChannel.h>
 #include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include<hgl/vk/VKRenderPass.h>
 #include<glm/glm.hpp>
 #include<cstring>
@@ -314,7 +315,7 @@ namespace hgl::ecs
                 out_recipe.recipe_name = "fallback_without_marker";
                 out_recipe.material_ssbo_binding = scene::GlobalSSBOBinding{};
 
-                GLogWarning(u8"[MaterialFallback] marker row unavailable (no graphics device or pool not ready); degrade to markerless domain %s: owner=%s",
+                MLogWarning(ECSRenderSystems, u8"[MaterialFallback] marker row unavailable (no graphics device or pool not ready); degrade to markerless domain %s: owner=%s",
                             ::hgl::mtl::GetMaterialDomainName(out_recipe.domain), GetOwnerName(primitive_comp));
                 return true;
             }
@@ -413,7 +414,7 @@ namespace hgl::ecs
             const ::hgl::mtl::FallbackMaterialRule &rule =
                 ::hgl::mtl::GetFallbackMaterialRule(geometry_error);
 
-            GLogError(u8"[MaterialFallback] 材质 \"%s\" 与几何顶点格式不匹配（错误种类 %s）"
+            MLogError(ECSRenderSystems, u8"[MaterialFallback] 材质 \"%s\" 与几何顶点格式不匹配（错误种类 %s）"
                       u8"=> 回退错误材质 %s（棋盘格，颜色=(%.2f,%.2f,%.2f,%.2f)）owner=%s",
                       out_recipe.recipe_name.c_str(),
                       rule.marker_name,
@@ -424,7 +425,7 @@ namespace hgl::ecs
 
             if (!::hgl::mtl::BuildFallbackMaterialRecipe(out_recipe, geometry_error))
             {
-                GLogError(u8"[MaterialFallback] 错误材质合成失败（错误种类 %s）=> 保留原配方 owner=%s",
+                MLogError(ECSRenderSystems, u8"[MaterialFallback] 错误材质合成失败（错误种类 %s）=> 保留原配方 owner=%s",
                           rule.marker_name,
                           GetOwnerName(primitive_comp));
             }
@@ -481,13 +482,13 @@ namespace hgl::ecs
 
                             const auto kind = ::hgl::mtl::MaterialErrorKind::MissingTextureResource;
                             const auto &rule = ::hgl::mtl::GetFallbackMaterialRule(kind);
-                            GLogError(u8"[MaterialFallback] texture terminal failure recipe=\"%s\" slot=%s resource=%s => %s color=(%.2f,%.2f,%.2f,%.2f) owner=%s",
+                            MLogError(ECSRenderSystems, u8"[MaterialFallback] texture terminal failure recipe=\"%s\" slot=%s resource=%s => %s color=(%.2f,%.2f,%.2f,%.2f) owner=%s",
                                       out_recipe.recipe_name.c_str(), binding.texture_name.c_str(),
                                       binding.resource_id.c_str(), rule.marker_name,
                                       rule.marker_color[0], rule.marker_color[1], rule.marker_color[2], rule.marker_color[3],
                                       GetOwnerName(primitive_comp));
                             if (!::hgl::mtl::BuildFallbackMaterialRecipe(out_recipe, kind))
-                                GLogError(u8"[MaterialFallback] failed to build fallback recipe owner=%s", GetOwnerName(primitive_comp));
+                                MLogError(ECSRenderSystems, u8"[MaterialFallback] failed to build fallback recipe owner=%s", GetOwnerName(primitive_comp));
                             break;
                         }
                     }
@@ -531,7 +532,7 @@ namespace hgl::ecs
             const ::hgl::mtl::FallbackMaterialRule &rule =
                 ::hgl::mtl::GetFallbackMaterialRule(fallback_kind);
 
-            GLogWarning(u8"[MaterialFallback] material error (%s) => fallback material %s color=(%.2f,%.2f,%.2f,%.2f) owner=%s",
+            MLogWarning(ECSRenderSystems, u8"[MaterialFallback] material error (%s) => fallback material %s color=(%.2f,%.2f,%.2f,%.2f) owner=%s",
                         rule.marker_name,
                         out_recipe.recipe_name.c_str(),
                         rule.marker_color[0], rule.marker_color[1],
@@ -769,7 +770,7 @@ namespace hgl::ecs
         scene::ShaderProgramManager *material_manager = nullptr;
         if (!ResolveGraphicsAndMaterialManager(world, graphics, material_manager))
         {
-            GLogWarning("[RenderCollectSystem] ShadowCaster resolve failed: graphics/material manager null for %s",
+            MLogWarning(ECSRenderSystems, "[RenderCollectSystem] ShadowCaster resolve failed: graphics/material manager null for %s",
                         GetOwnerName(primitive_comp));
             return false;
         }
@@ -818,7 +819,7 @@ namespace hgl::ecs
         ::hgl::mtl::MaterialRecipe effective_recipe{};
         if (!BuildResolvedRecipe(primitive_comp, nullptr, effective_recipe))
         {
-            GLogWarning("[RenderCollectSystem] ShadowCaster BuildResolvedRecipe failed for %s",
+            MLogWarning(ECSRenderSystems, "[RenderCollectSystem] ShadowCaster BuildResolvedRecipe failed for %s",
                         GetOwnerName(primitive_comp));
             return false;
         }
@@ -856,7 +857,7 @@ namespace hgl::ecs
 
         if (shadow_variant == INVALID_MATERIAL_VARIANT_ID)
         {
-            GLogWarning("[RenderCollectSystem] ShadowCaster variant unavailable/full for %s build_context=%llu recipe=%llu",
+            MLogWarning(ECSRenderSystems, "[RenderCollectSystem] ShadowCaster variant unavailable/full for %s build_context=%llu recipe=%llu",
                         GetOwnerName(primitive_comp),
                         (unsigned long long)build_context_hash,
                         (unsigned long long)recipe_hash);
@@ -892,7 +893,7 @@ namespace hgl::ecs
         ::hgl::mtl::ResolvedMaterial template_definition{};
         if (!ResolveResolvedMaterial(effective_recipe, template_definition))
         {
-            GLogWarning(
+            MLogWarning(ECSRenderSystems, 
                 "[RenderCollectSystem] ShadowCaster cannot select template for material=%s",
                 effective_recipe.recipe_name.c_str());
             return false;
@@ -901,7 +902,7 @@ namespace hgl::ecs
                 template_definition, mtl_request,
                 mtl_request.render_template_request))
         {
-            GLogWarning(
+            MLogWarning(ECSRenderSystems, 
                 "[RenderCollectSystem] ShadowCaster template selection failed for material=%s",
                 effective_recipe.recipe_name.c_str());
             return false;
@@ -911,7 +912,7 @@ namespace hgl::ecs
             material_manager->AcquireShaderProgram(mtl_request);
         if (!resolved_program)
         {
-            GLogWarning(
+            MLogWarning(ECSRenderSystems, 
                 "[RenderCollectSystem] ShadowCaster AcquireShaderProgram failed for %s recipe=%s",
                 GetOwnerName(primitive_comp),
                 effective_recipe.recipe_name.c_str());
@@ -976,7 +977,7 @@ namespace hgl::ecs
         ::hgl::mtl::MaterialRecipe effective_recipe{};
         if (!BuildResolvedRecipe(primitive_comp, nullptr, effective_recipe))
         {
-            GLogWarning("[RenderCollectSystem] BuildResolvedRecipe failed for %s",
+            MLogWarning(ECSRenderSystems, "[RenderCollectSystem] BuildResolvedRecipe failed for %s",
                         GetOwnerName(primitive_comp));
             return false;
         }
@@ -986,7 +987,7 @@ namespace hgl::ecs
         scene::ShaderProgramManager *material_manager = nullptr;
         if (!ResolveGraphicsAndMaterialManager(world, graphics, material_manager))
         {
-            GLogWarning("[RenderCollectSystem] ResolveMaterialProgram failed: graphics/material manager null for %s",
+            MLogWarning(ECSRenderSystems, "[RenderCollectSystem] ResolveMaterialProgram failed: graphics/material manager null for %s",
                         GetOwnerName(primitive_comp));
             return false;
         }
@@ -1069,7 +1070,7 @@ namespace hgl::ecs
         ::hgl::mtl::ResolvedMaterial template_definition{};
         if (!ResolveResolvedMaterial(effective_recipe, template_definition))
         {
-            GLogWarning(
+            MLogWarning(ECSRenderSystems, 
                 "[RenderCollectSystem] Cannot select template for material=%s",
                 effective_recipe.recipe_name.c_str());
             return false;
@@ -1090,7 +1091,7 @@ namespace hgl::ecs
                     template_definition, mtl_request,
                     mtl_request.render_template_request))
             {
-                GLogWarning(
+                MLogWarning(ECSRenderSystems, 
                     "[RenderCollectSystem] Template selection failed for material=%s",
                     effective_recipe.recipe_name.c_str());
                 return false;
@@ -1100,7 +1101,7 @@ namespace hgl::ecs
 
             if (!resolved_program)
             {
-                GLogWarning("[RenderCollectSystem] AcquireShaderProgram failed for %s recipe=%s",
+                MLogWarning(ECSRenderSystems, "[RenderCollectSystem] AcquireShaderProgram failed for %s recipe=%s",
                             GetOwnerName(primitive_comp),
                             effective_recipe.recipe_name.c_str());
                 return false;
@@ -1120,7 +1121,7 @@ namespace hgl::ecs
                 template_definition,
                 GetOwnerName(primitive_comp)))
         {
-            GLogWarning(
+            MLogWarning(ECSRenderSystems, 
                 "[RenderCollectSystem] Direct material recipe validation failed for %s",
                 GetOwnerName(primitive_comp));
             return false;
@@ -1157,7 +1158,7 @@ namespace hgl::ecs
             variant_table->Intern(VariantKeyOf(runtime_key));
         if (forward_variant == INVALID_MATERIAL_VARIANT_ID)
         {
-            GLogWarning("[RenderCollectSystem] forward variant unavailable/full for %s build_context=%llu recipe=%llu",
+            MLogWarning(ECSRenderSystems, "[RenderCollectSystem] forward variant unavailable/full for %s build_context=%llu recipe=%llu",
                         GetOwnerName(primitive_comp),
                         (unsigned long long)build_context_hash,
                         (unsigned long long)recipe_hash);
@@ -1171,7 +1172,7 @@ namespace hgl::ecs
         const MaterialRuntimeRowID row_id = AssignSlotRow(runtime_table, slot, runtime_key);
         if (row_id == INVALID_MATERIAL_RUNTIME_ROW_ID)
         {
-            GLogWarning("[RenderCollectSystem] runtime row unavailable/full for %s build_context=%llu recipe=%llu data_index=%u",
+            MLogWarning(ECSRenderSystems, "[RenderCollectSystem] runtime row unavailable/full for %s build_context=%llu recipe=%llu data_index=%u",
                         GetOwnerName(primitive_comp),
                         (unsigned long long)runtime_key.program_build_context,
                         (unsigned long long)runtime_key.recipe_hash,
@@ -1192,7 +1193,7 @@ namespace hgl::ecs
             const uint32_t planned_data =
                 material_binding_recipe.material_ssbo_binding.IsValid()
                     ? 1u : 0u;
-            GLogVerbose(
+            MLogVerbose(ECSRenderSystems, 
                 "[DeferredResource] owner=%s program=%s planned_texture=%u planned_data=%u recipe_texture=%zu recipe_data=%zu",
                 GetOwnerName(primitive_comp),
                 resolved_program->GetName().c_str(),
@@ -1231,7 +1232,7 @@ namespace hgl::ecs
         auto *pass_manager = graphics_context ? graphics_context->GetRenderPassManager() : nullptr;
         if (!pass_manager)
         {
-            GLogWarning(u8"[RenderCollectSystem] Render pass manager unavailable");
+            MLogWarning(ECSRenderSystems, u8"[RenderCollectSystem] Render pass manager unavailable");
             return false;
         }
 
@@ -1280,7 +1281,7 @@ namespace hgl::ecs
                                                                          &resolved_pipeline_config);
         if (!resolved_pipeline)
         {
-            GLogWarning("[RenderCollectSystem] ResolveRuntimePipeline failed: CreatePipeline failed for %s material=%s",
+            MLogWarning(ECSRenderSystems, "[RenderCollectSystem] ResolveRuntimePipeline failed: CreatePipeline failed for %s material=%s",
                         GetOwnerName(primitive_comp),
                         program->GetName().c_str());
             return false;
@@ -1314,7 +1315,7 @@ namespace hgl::ecs
                         world,effective_recipe,depth_source_config,
                         program,depth_shadow_program,depth_role,depth_prepass))
                 {
-                    GLogWarning("[RenderCollectSystem] Depth-prepass pipeline unavailable for %s; keeping it out of the depth prepass",
+                    MLogWarning(ECSRenderSystems, "[RenderCollectSystem] Depth-prepass pipeline unavailable for %s; keeping it out of the depth prepass",
                                 GetOwnerName(primitive_comp));
                     depth_prepass = {};
                     depth_role = MaterialDepthPrepassRole::None;
