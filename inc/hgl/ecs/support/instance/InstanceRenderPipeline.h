@@ -81,6 +81,40 @@ namespace hgl::ecs
             uint64_t reference_camera_signature = 0u;
         };
 
+        struct BatchHierarchyState
+        {
+            BatchHierarchyState() {}
+            ~BatchHierarchyState() {}
+            scene::render::InstanceStaticHierarchy hierarchy{};
+            uint64_t hierarchy_attempt_revision = 0u;
+            uint64_t hierarchy_attempt_generation = 0u;
+            uint32_t hierarchy_attempt_primitive = UINT32_MAX;
+            bool hierarchy_attempted = false;
+        };
+
+        struct BatchAlphaSortState
+        {
+            BatchAlphaSortState() {}
+            ~BatchAlphaSortState() {}
+            BufferHandle alpha_sorted_slots[scene::InstanceBatch::kGPURingSlotCount]{};
+            bool warned_alpha_sort = false;
+        };
+
+        struct BatchShadowState
+        {
+            BatchShadowState() {}
+            ~BatchShadowState() {}
+            bool cast_shadow = false;
+            bool shadow_receive = false;
+            bool shadow_exclude_self = false;
+            bool shadow_only = false;
+            ShadowCasterSnapshot shadow_snapshot{};
+            scene::render::CardShadowProxyConfig card_shadow_proxy{};
+            scene::render::ShadowOwnerId entity_card_owner = scene::render::kInvalidShadowOwnerId;
+            BufferHandle card_shadow_slots[scene::InstanceBatch::kGPURingSlotCount]{};
+            ValueArray<scene::ssbo::InstanceTransformRow> card_shadow_rows{};
+        };
+
         struct BatchRecord
         {
             scene::InstanceBatch batch;
@@ -96,15 +130,8 @@ namespace hgl::ecs
             bool warned_layer = false;
             bool warned_shadow_unsupported = false;
             bool warned_reference_camera = false;
-            bool cast_shadow = false; ///< Explicit opt-in for World-size view-dependent body shadows.
-            bool shadow_receive = false; ///< Explicit textured world-space shadow-receiving variant.
-            /// Internal/test-only receiver exclusion override carried into the
-            /// per-instance material row. Public requests derive from
-            /// card_shadow_proxy.exclude_self while shadow_receive is active.
-            bool shadow_exclude_self = false;
             bool draw_ready = false;
             bool enabled = true;
-            ShadowCasterSnapshot shadow_snapshot{};
             BufferHandle compact_slots[scene::InstanceBatch::kGPURingSlotCount]{};
             BufferHandle draw_instance_handle{};
             uint64_t draw_instance_addr = 0u;
@@ -113,20 +140,9 @@ namespace hgl::ecs
             BufferHandle material_rows_slots[kPassKindCount]{};
             uint64_t material_rows_addr[kPassKindCount]{};
             InstanceCoverageMode coverage_mode = InstanceCoverageMode::Opaque;
-            scene::render::CardShadowProxyConfig card_shadow_proxy{};
-            bool shadow_only = false; ///< Internal proxy draw: never enters color pass.
-            /// Source entity owner for entity-owned card proxy batches; invalid
-            /// means ordinary per-instance owner rows.
-            scene::render::ShadowOwnerId entity_card_owner = scene::render::kInvalidShadowOwnerId;
-            BufferHandle card_shadow_slots[scene::InstanceBatch::kGPURingSlotCount]{};
-            ValueArray<scene::ssbo::InstanceTransformRow> card_shadow_rows{};
-            BufferHandle alpha_sorted_slots[scene::InstanceBatch::kGPURingSlotCount]{};
-            bool warned_alpha_sort = false;
-            scene::render::InstanceStaticHierarchy hierarchy{};
-            uint64_t hierarchy_attempt_revision = 0u;
-            uint64_t hierarchy_attempt_generation = 0u;
-            uint32_t hierarchy_attempt_primitive = UINT32_MAX;
-            bool hierarchy_attempted = false;
+            BatchHierarchyState *hierarchy_state = nullptr;
+            BatchAlphaSortState *alpha_sort_state = nullptr;
+            BatchShadowState *shadow_state = nullptr;
         };
 
         struct CullingStats
@@ -248,6 +264,16 @@ namespace hgl::ecs
         ValueArray<scene::ssbo::InstanceTransformRow> alpha_rows_;
         uint64_t shadow_caster_revision_ = 1u;
         ManagedArray<BatchRecord> batches_;
+        ManagedArray<BatchHierarchyState> hierarchy_states_;
+        ManagedArray<BatchAlphaSortState> alpha_sort_states_;
+        ManagedArray<BatchShadowState> shadow_states_;
+
+        BatchHierarchyState &EnsureHierarchyState(BatchRecord &record);
+        const BatchHierarchyState &ReadHierarchyState(const BatchRecord &record) const;
+        BatchAlphaSortState &EnsureAlphaSortState(BatchRecord &record);
+        const BatchAlphaSortState &ReadAlphaSortState(const BatchRecord &record) const;
+        BatchShadowState &EnsureShadowState(BatchRecord &record);
+        const BatchShadowState &ReadShadowState(const BatchRecord &record) const;
 
         struct EntityCardBinding
         {

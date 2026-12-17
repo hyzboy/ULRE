@@ -345,33 +345,40 @@ namespace hgl::ecs
                 request.render_template_request, diag);
         }
 
+        const InstanceRenderPipeline::BatchShadowState &ShadowStateOf(
+            const InstanceRenderPipeline::BatchRecord &record) noexcept
+        {
+            static const InstanceRenderPipeline::BatchShadowState empty{};
+            return record.shadow_state ? *record.shadow_state : empty;
+        }
+
         bool IsOrdinaryShadowCandidate(const InstanceRenderPipeline::BatchRecord &record,
                                        const scene::ssbo::InstanceTransformBatchConfig &cfg) noexcept
         {
             if (record.coverage_mode == InstanceRenderPipeline::InstanceCoverageMode::AlphaBlend)
                 return false;
-            if (record.card_shadow_proxy.selection == scene::render::CardShadowSelection::Disabled
-             || record.card_shadow_proxy.selection == scene::render::CardShadowSelection::SunFacingCard)
+            if (ShadowStateOf(record).card_shadow_proxy.selection == scene::render::CardShadowSelection::Disabled
+             || ShadowStateOf(record).card_shadow_proxy.selection == scene::render::CardShadowSelection::SunFacingCard)
                 return false;
             if (InstanceRenderPipeline::SupportsShadowCasting(cfg))
                 return true;
-            return record.cast_shadow
+            return ShadowStateOf(record).cast_shadow
                 && InstanceRenderPipeline::SupportsReferenceViewShadowCasting(cfg);
         }
 
         bool RequiresReferenceObservationCamera(const InstanceRenderPipeline::BatchRecord &record,
                                                 const scene::ssbo::InstanceTransformBatchConfig &cfg) noexcept
         {
-            return record.cast_shadow
+            return ShadowStateOf(record).cast_shadow
                 && InstanceRenderPipeline::SupportsReferenceViewShadowCasting(cfg)
-                && record.card_shadow_proxy.selection != scene::render::CardShadowSelection::Disabled
-                && record.card_shadow_proxy.selection != scene::render::CardShadowSelection::SunFacingCard
+                && ShadowStateOf(record).card_shadow_proxy.selection != scene::render::CardShadowSelection::Disabled
+                && ShadowStateOf(record).card_shadow_proxy.selection != scene::render::CardShadowSelection::SunFacingCard
                 && record.coverage_mode != InstanceRenderPipeline::InstanceCoverageMode::AlphaBlend;
         }
 
         bool IsCardShadowProxyEligible(const InstanceRenderPipeline::BatchRecord &record) noexcept
         {
-            return record.card_shadow_proxy.selection == scene::render::CardShadowSelection::SunFacingCard
+            return ShadowStateOf(record).card_shadow_proxy.selection == scene::render::CardShadowSelection::SunFacingCard
                 && record.batch.GetConfig().size == scene::ssbo::InstanceSizeMode::World;
         }
 
@@ -898,12 +905,53 @@ namespace hgl::ecs
              ? &batches_[index]->batch : nullptr;
     }
 
+    InstanceRenderPipeline::BatchHierarchyState &InstanceRenderPipeline::EnsureHierarchyState(BatchRecord &record)
+    {
+        if (!record.hierarchy_state)
+            record.hierarchy_state = hierarchy_states_.Create();
+        return *record.hierarchy_state;
+    }
+
+    const InstanceRenderPipeline::BatchHierarchyState &InstanceRenderPipeline::ReadHierarchyState(const BatchRecord &record) const
+    {
+        static const BatchHierarchyState empty{};
+        return record.hierarchy_state ? *record.hierarchy_state : empty;
+    }
+
+    InstanceRenderPipeline::BatchAlphaSortState &InstanceRenderPipeline::EnsureAlphaSortState(BatchRecord &record)
+    {
+        if (!record.alpha_sort_state)
+            record.alpha_sort_state = alpha_sort_states_.Create();
+        return *record.alpha_sort_state;
+    }
+
+    const InstanceRenderPipeline::BatchAlphaSortState &InstanceRenderPipeline::ReadAlphaSortState(const BatchRecord &record) const
+    {
+        static const BatchAlphaSortState empty{};
+        return record.alpha_sort_state ? *record.alpha_sort_state : empty;
+    }
+
+    InstanceRenderPipeline::BatchShadowState &InstanceRenderPipeline::EnsureShadowState(BatchRecord &record)
+    {
+        if (!record.shadow_state)
+            record.shadow_state = shadow_states_.Create();
+        return *record.shadow_state;
+    }
+
+    const InstanceRenderPipeline::BatchShadowState &InstanceRenderPipeline::ReadShadowState(const BatchRecord &record) const
+    {
+        static const BatchShadowState empty{};
+        return record.shadow_state ? *record.shadow_state : empty;
+    }
+
     void InstanceRenderPipeline::InvalidateBatchDerivedState(BatchRecord &record)
     {
         record.draw_ready = false;
-        record.hierarchy_attempted = false;
-        if (record.batch.GetConfig().mobility == scene::ssbo::InstanceBatchMobility::Static)
-            record.shadow_snapshot = ShadowCasterSnapshot{};
+        if (record.hierarchy_state)
+            record.hierarchy_state->hierarchy_attempted = false;
+        if (record.batch.GetConfig().mobility == scene::ssbo::InstanceBatchMobility::Static
+         && record.shadow_state)
+            record.shadow_state->shadow_snapshot = ShadowCasterSnapshot{};
     }
 
     bool InstanceRenderPipeline::ConfigureBatch(uint32_t index,
@@ -917,7 +965,7 @@ namespace hgl::ecs
             != scene::ssbo::InstanceTransformModeStatus::Ok)
             return false;
         if (config.size == scene::ssbo::InstanceSizeMode::FixedPixelSize
-         && record.card_shadow_proxy.selection == scene::render::CardShadowSelection::SunFacingCard)
+         && ReadShadowState(record).card_shadow_proxy.selection == scene::render::CardShadowSelection::SunFacingCard)
         {
             GLogWarning(u8"[InstanceRenderPipeline] 批次 %u 配置了 SunFacingCard 代理，拒绝重配为 FixedPixelSize", index);
             return false;
@@ -991,12 +1039,12 @@ namespace hgl::ecs
 
         BatchRecord &record = *batches_[index];
         if (!texture.IsValid()
-         && (record.coverage_mode != InstanceCoverageMode::Opaque || record.shadow_receive))
+         && (record.coverage_mode != InstanceCoverageMode::Opaque || ReadShadowState(record).shadow_receive))
         {
             GLogWarning(u8"[InstanceRenderPipeline] 批次 %u 仍依赖当前纹理（coverage=%u，shadow_receive=%d），"
                         u8"拒绝清除；请先切换为 Opaque 并关闭阴影接收",
                         index, static_cast<unsigned>(record.coverage_mode),
-                        record.shadow_receive ? 1 : 0);
+                        ReadShadowState(record).shadow_receive ? 1 : 0);
             return false;
         }
         record.texture_array = texture;
@@ -1018,7 +1066,7 @@ namespace hgl::ecs
         if (enabled && (!record.texture_array.IsValid()
                      || record.coverage_mode == InstanceCoverageMode::AlphaBlend))
             return false;
-        record.shadow_receive = enabled;
+        EnsureShadowState(record).shadow_receive = enabled;
         return true;
     }
 
@@ -1026,7 +1074,7 @@ namespace hgl::ecs
     {
         if (index >= static_cast<uint32_t>(batches_.GetCount()))
             return false;
-        return batches_[index]->shadow_receive;
+        return ReadShadowState(*batches_[index]).shadow_receive;
     }
 
     bool InstanceRenderPipeline::SetBatchCastShadow(uint32_t index, bool enabled)
@@ -1036,9 +1084,9 @@ namespace hgl::ecs
         BatchRecord &record = *batches_[index];
         if (!enabled)
         {
-            if (record.cast_shadow)
+            if (ReadShadowState(record).cast_shadow)
             {
-                record.cast_shadow = false;
+                EnsureShadowState(record).cast_shadow = false;
                 record.warned_reference_camera = false;
                 record.warned_shadow_unsupported = false;
                 ++shadow_caster_revision_;
@@ -1049,13 +1097,13 @@ namespace hgl::ecs
         const auto &cfg = record.batch.GetConfig();
         if (!SupportsReferenceViewShadowCasting(cfg)
          || record.coverage_mode == InstanceCoverageMode::AlphaBlend
-         || record.shadow_only
-         || record.card_shadow_proxy.selection == scene::render::CardShadowSelection::Disabled
-         || record.card_shadow_proxy.selection == scene::render::CardShadowSelection::SunFacingCard)
+         || ReadShadowState(record).shadow_only
+         || ReadShadowState(record).card_shadow_proxy.selection == scene::render::CardShadowSelection::Disabled
+         || ReadShadowState(record).card_shadow_proxy.selection == scene::render::CardShadowSelection::SunFacingCard)
             return false;
-        if (!record.cast_shadow)
+        if (!ReadShadowState(record).cast_shadow)
         {
-            record.cast_shadow = true;
+            EnsureShadowState(record).cast_shadow = true;
             record.warned_reference_camera = false;
             record.warned_shadow_unsupported = false;
             ++shadow_caster_revision_;
@@ -1067,7 +1115,7 @@ namespace hgl::ecs
     {
         if (index >= static_cast<uint32_t>(batches_.GetCount()))
             return false;
-        return batches_[index]->cast_shadow;
+        return ReadShadowState(*batches_[index]).cast_shadow;
     }
 
     bool InstanceRenderPipeline::SetBatchCoverage(uint32_t index, InstanceCoverageMode mode)
@@ -1082,9 +1130,9 @@ namespace hgl::ecs
         if (mode != InstanceCoverageMode::Opaque && !record.texture_array.IsValid())
             return false;
         if (mode == InstanceCoverageMode::AlphaBlend
-         && (record.cast_shadow || record.shadow_receive
-          || record.card_shadow_proxy.selection == scene::render::CardShadowSelection::SunFacingCard
-          || record.card_shadow_proxy.selection == scene::render::CardShadowSelection::Body))
+         && (ReadShadowState(record).cast_shadow || ReadShadowState(record).shadow_receive
+          || ReadShadowState(record).card_shadow_proxy.selection == scene::render::CardShadowSelection::SunFacingCard
+          || ReadShadowState(record).card_shadow_proxy.selection == scene::render::CardShadowSelection::Body))
             return false;
         if (record.coverage_mode == mode)
             return true;
@@ -1146,7 +1194,7 @@ namespace hgl::ecs
             }
         }
         BatchRecord &record = *batches_[index];
-        record.card_shadow_proxy = config;
+        EnsureShadowState(record).card_shadow_proxy = config;
         record.warned_shadow_unsupported = false;
         if (record.batch.GetConfig().mobility == scene::ssbo::InstanceBatchMobility::Static)
             ++shadow_caster_revision_;
@@ -1157,7 +1205,7 @@ namespace hgl::ecs
     {
         if (index >= static_cast<uint32_t>(batches_.GetCount()))
             return false;
-        out = batches_[index]->card_shadow_proxy;
+        out = ReadShadowState(*batches_[index]).card_shadow_proxy;
         return true;
     }
 
@@ -1203,9 +1251,9 @@ namespace hgl::ecs
 
             has_casters = true;
             const auto validation =
-                scene::render::ValidateCardShadowProxyConfig(record->card_shadow_proxy);
+                scene::render::ValidateCardShadowProxyConfig(ReadShadowState(*record).card_shadow_proxy);
             if (validation != scene::render::CardShadowProxyValidation::Ok
-             || !record->card_shadow_proxy.texture.IsValid()
+             || !ReadShadowState(*record).card_shadow_proxy.texture.IsValid()
              || !tex_mgr || !btm || !btm->IsValid())
             {
                 resources_ready = false;
@@ -1213,7 +1261,7 @@ namespace hgl::ecs
             }
 
             const scene::TextureAsset *asset =
-                tex_mgr->ResolveTextureAsset(record->card_shadow_proxy.texture);
+                tex_mgr->ResolveTextureAsset(ReadShadowState(*record).card_shadow_proxy.texture);
             auto *array_tex = (asset && asset->IsReady())
                 ? dynamic_cast<vk::Texture2DArray *>(asset->GetTexture()) : nullptr;
             if (!array_tex || array_tex->GetLayer() == 0u)
@@ -1223,10 +1271,10 @@ namespace hgl::ecs
             }
 
             const uint32_t layers = array_tex->GetLayer();
-            const bool override_layer = record->shadow_only
-                || !(record->card_shadow_proxy.texture == record->texture_array);
+            const bool override_layer = ReadShadowState(*record).shadow_only
+                || !(ReadShadowState(*record).card_shadow_proxy.texture == record->texture_array);
             const bool layer_ok = override_layer
-                ? (record->card_shadow_proxy.texture_layer < layers)
+                ? (ReadShadowState(*record).card_shadow_proxy.texture_layer < layers)
                 : (record->batch.FindInvalidTextureLayer(layers)
                     == scene::InstanceBatch::InvalidInstanceIndex);
             if (!layer_ok)
@@ -1235,13 +1283,13 @@ namespace hgl::ecs
                 continue;
             }
 
-            const bool entity_owned = record->shadow_only
-                && record->entity_card_owner != scene::render::kInvalidShadowOwnerId;
+            const bool entity_owned = ReadShadowState(*record).shadow_only
+                && ReadShadowState(*record).entity_card_owner != scene::render::kInvalidShadowOwnerId;
             const uint32_t count = record->batch.GetInstanceCount();
             for (uint32_t n = 0u; n < count; ++n)
             {
                 const scene::render::ShadowOwnerId owner = entity_owned
-                    ? record->entity_card_owner
+                    ? ReadShadowState(*record).entity_card_owner
                     : record->batch.GetInstanceShadowOwner(n);
                 if (owner == scene::render::kInvalidShadowOwnerId)
                 {
@@ -1259,7 +1307,7 @@ namespace hgl::ecs
             const BatchRecord *record = batches_[i];
             if (!record || !record->enabled || record->batch.IsEmpty())
                 continue;
-            const auto &config = record->card_shadow_proxy;
+            const auto &config = ReadShadowState(*record).card_shadow_proxy;
             if (!IsCardShadowProxyEligible(*record) || !config.exclude_self)
                 continue;
             if (scene::render::ValidateCardShadowProxyConfig(config)
@@ -1309,11 +1357,11 @@ namespace hgl::ecs
             ShadowCasterSnapshot current;
             const auto &config = batch.GetConfig();
             const bool card_shadow = IsCardShadowProxyEligible(*record);
-            const bool view_dependent_caster = record->cast_shadow
+            const bool view_dependent_caster = ReadShadowState(*record).cast_shadow
                 && SupportsReferenceViewShadowCasting(config)
                 && record->coverage_mode != InstanceCoverageMode::AlphaBlend
-                && record->card_shadow_proxy.selection != scene::render::CardShadowSelection::Disabled
-                && record->card_shadow_proxy.selection != scene::render::CardShadowSelection::SunFacingCard;
+                && ReadShadowState(*record).card_shadow_proxy.selection != scene::render::CardShadowSelection::Disabled
+                && ReadShadowState(*record).card_shadow_proxy.selection != scene::render::CardShadowSelection::SunFacingCard;
             current.relevant = config.mobility == scene::ssbo::InstanceBatchMobility::Static
                             && (SupportsShadowCasting(config) || card_shadow || view_dependent_caster);
 
@@ -1327,7 +1375,7 @@ namespace hgl::ecs
                     current.coverage = card_shadow
                         ? InstanceCoverageMode::AlphaTest : record->coverage_mode;
                     current.texture = card_shadow
-                        ? record->card_shadow_proxy.texture : record->texture_array;
+                        ? ReadShadowState(*record).card_shadow_proxy.texture : record->texture_array;
                     current.shadow_culling_enabled = !card_shadow && small_object_culling_.shadow_enabled;
                     current.shadow_min_pixels = current.shadow_culling_enabled
                         ? small_object_culling_.shadow_min_shadow_pixels : 0.0f;
@@ -1343,9 +1391,9 @@ namespace hgl::ecs
                         {
                             const uint32_t layers = array_tex->GetLayer();
                             const bool check_proxy_layer = card_shadow
-                                && (record->shadow_only || !(record->card_shadow_proxy.texture == record->texture_array));
+                                && (ReadShadowState(*record).shadow_only || !(ReadShadowState(*record).card_shadow_proxy.texture == record->texture_array));
                             const bool layer_ok = check_proxy_layer
-                                ? (record->card_shadow_proxy.texture_layer < layers)
+                                ? (ReadShadowState(*record).card_shadow_proxy.texture_layer < layers)
                                 : (batch.FindInvalidTextureLayer(layers) == scene::InstanceBatch::InvalidInstanceIndex);
                             if (layers > 0u && layer_ok)
                             {
@@ -1360,7 +1408,7 @@ namespace hgl::ecs
                 }
             }
 
-            ShadowCasterSnapshot &seen = record->shadow_snapshot;
+            ShadowCasterSnapshot &seen = EnsureShadowState(*record).shadow_snapshot;
             if (!seen.initialized)
             {
                 current.initialized = true;
@@ -1405,7 +1453,7 @@ namespace hgl::ecs
             BatchRecord &record = *batches_[binding.batch_index];
             binding.entity_id = entity_id;
             binding.active = true;
-            record.entity_card_owner = scene::render::MakeShadowOwnerIdFromEntity(
+            EnsureShadowState(record).entity_card_owner = scene::render::MakeShadowOwnerIdFromEntity(
                 entity_id, context_->GetShadowOwnerWorldDomain());
 
             const bool config_changed = !same_config(binding.config, config);
@@ -1548,7 +1596,7 @@ namespace hgl::ecs
                 const uint32_t new_index = CreateBatch(batch_cfg, 1u, name.c_str(), true, InstancePrimitiveType::Square);
                 if (new_index == UINT32_MAX)
                     continue;
-                batches_[new_index]->shadow_only = true;
+                EnsureShadowState(*batches_[new_index]).shadow_only = true;
                 EntityCardBinding binding;
                 binding.entity_id = entity->GetEntityID();
                 binding.batch_index = new_index;
@@ -1659,16 +1707,16 @@ namespace hgl::ecs
                 continue;
             if (record.coverage_mode == InstanceCoverageMode::AlphaBlend && (shadow_pass || card_layer_pass))
                 continue;
-            if (record.shadow_only && !shadow_pass && !card_layer_pass)
+            if (ReadShadowState(record).shadow_only && !shadow_pass && !card_layer_pass)
                 continue;
             if (card_layer_pass
-             && record.card_shadow_proxy.selection != scene::render::CardShadowSelection::SunFacingCard)
+             && ReadShadowState(record).card_shadow_proxy.selection != scene::render::CardShadowSelection::SunFacingCard)
                 continue;
 
             const bool use_card_shadow = (shadow_pass || card_layer_pass)
                 && IsCardShadowProxyEligible(record);
             if ((shadow_pass || card_layer_pass)
-             && record.card_shadow_proxy.selection == scene::render::CardShadowSelection::SunFacingCard
+             && ReadShadowState(record).card_shadow_proxy.selection == scene::render::CardShadowSelection::SunFacingCard
              && !use_card_shadow)
             {
                 if (!record.warned_shadow_unsupported)
@@ -1707,7 +1755,7 @@ namespace hgl::ecs
                 continue;
 
             const hgl::TextureHandle active_texture_handle =
-                use_card_shadow ? record.card_shadow_proxy.texture : record.texture_array;
+                use_card_shadow ? ReadShadowState(record).card_shadow_proxy.texture : record.texture_array;
             const bool textured = active_texture_handle.IsValid();
             uint32_t texture_handle = 0u;
             uint32_t layer_count = 0u;
@@ -1752,16 +1800,16 @@ namespace hgl::ecs
                 }
 
                 const bool check_proxy_layer = use_card_shadow
-                    && (record.shadow_only || !(record.card_shadow_proxy.texture == record.texture_array));
+                    && (ReadShadowState(record).shadow_only || !(ReadShadowState(record).card_shadow_proxy.texture == record.texture_array));
                 if (check_proxy_layer)
                 {
-                    if (record.card_shadow_proxy.texture_layer >= layer_count)
+                    if (ReadShadowState(record).card_shadow_proxy.texture_layer >= layer_count)
                     {
                         if (!record.warned_layer)
                         {
                             record.warned_layer = true;
                             GLogError(u8"[InstanceRenderPipeline] 批次 %u 卡片代理 texture_layer=%u 超出数组层数 %u，跳过整批绘制",
-                                      i, record.card_shadow_proxy.texture_layer, layer_count);
+                                      i, ReadShadowState(record).card_shadow_proxy.texture_layer, layer_count);
                         }
                         continue;
                     }
@@ -1808,7 +1856,7 @@ namespace hgl::ecs
                                   && record.coverage_mode == InstanceCoverageMode::AlphaBlend;
             if (use_card_shadow)
             {
-                const auto validation = scene::render::ValidateCardShadowProxyConfig(record.card_shadow_proxy);
+                const auto validation = scene::render::ValidateCardShadowProxyConfig(EnsureShadowState(record).card_shadow_proxy);
                 if (validation != scene::render::CardShadowProxyValidation::Ok || !textured)
                 {
                     if (!record.warned_shadow_unsupported)
@@ -1820,14 +1868,14 @@ namespace hgl::ecs
                 }
 
                 const bool override_layer =
-                    record.shadow_only || !(record.card_shadow_proxy.texture == record.texture_array);
+                    EnsureShadowState(record).shadow_only || !(EnsureShadowState(record).card_shadow_proxy.texture == record.texture_array);
                 const scene::ssbo::InstanceTransformRow *source_rows = batch.GetRows();
                 const uint32_t source_count = batch.GetInstanceCount();
-                record.card_shadow_rows.Clear();
-                record.card_shadow_rows.Reserve(static_cast<int>(source_count));
-                const glm::vec3 anchor_local(record.card_shadow_proxy.anchor_local[0],
-                                             record.card_shadow_proxy.anchor_local[1],
-                                             record.card_shadow_proxy.anchor_local[2]);
+                EnsureShadowState(record).card_shadow_rows.Clear();
+                EnsureShadowState(record).card_shadow_rows.Reserve(static_cast<int>(source_count));
+                const glm::vec3 anchor_local(EnsureShadowState(record).card_shadow_proxy.anchor_local[0],
+                                             EnsureShadowState(record).card_shadow_proxy.anchor_local[1],
+                                             EnsureShadowState(record).card_shadow_proxy.anchor_local[2]);
                 for (uint32_t n = 0u; n < source_count; ++n)
                 {
                     scene::ssbo::InstanceTransformRow row = source_rows[n];
@@ -1840,16 +1888,16 @@ namespace hgl::ecs
                     row.rotation[1] = 0.0f;
                     row.rotation[2] = 0.0f;
                     row.rotation[3] = 1.0f;
-                    row.scale[0] = record.card_shadow_proxy.width * 0.5f;
+                    row.scale[0] = EnsureShadowState(record).card_shadow_proxy.width * 0.5f;
                     row.scale[1] = 1.0f;
-                    row.scale[2] = record.card_shadow_proxy.height * 0.5f;
+                    row.scale[2] = EnsureShadowState(record).card_shadow_proxy.height * 0.5f;
                     if (override_layer)
-                        row.texture_layer = record.card_shadow_proxy.texture_layer;
+                        row.texture_layer = EnsureShadowState(record).card_shadow_proxy.texture_layer;
                     row.flags = 0u;
-                    record.card_shadow_rows.Add(row);
+                    EnsureShadowState(record).card_shadow_rows.Add(row);
                 }
 
-                BufferHandle &slot = record.card_shadow_slots[frame_slot];
+                BufferHandle &slot = EnsureShadowState(record).card_shadow_slots[frame_slot];
                 const VkDeviceSize byte_size = static_cast<VkDeviceSize>(source_count)
                                              * sizeof(scene::ssbo::InstanceTransformRow);
                 if (!slot.IsValid())
@@ -1866,7 +1914,7 @@ namespace hgl::ecs
                 }
                 if (!slot.IsValid()
                  || !buffer_manager_->WriteDeviceBuffer(
-                        slot, record.card_shadow_rows.GetData(), 0u, static_cast<uint32_t>(byte_size)))
+                        slot, EnsureShadowState(record).card_shadow_rows.GetData(), 0u, static_cast<uint32_t>(byte_size)))
                 {
                     if (!record.warned_shadow_unsupported)
                     {
@@ -1908,18 +1956,18 @@ namespace hgl::ecs
                 bool hierarchy_ready = false;
                 if (hism_enabled_ && cfg.mobility == scene::ssbo::InstanceBatchMobility::Static)
                 {
-                    const bool need_attempt = !record.hierarchy_attempted
-                        || record.hierarchy_attempt_revision != batch.GetDataRevision()
-                        || record.hierarchy_attempt_generation != batch.GetGeneration()
-                        || record.hierarchy_attempt_primitive != static_cast<uint32_t>(record.primitive);
+                    const bool need_attempt = !EnsureHierarchyState(record).hierarchy_attempted
+                        || EnsureHierarchyState(record).hierarchy_attempt_revision != batch.GetDataRevision()
+                        || EnsureHierarchyState(record).hierarchy_attempt_generation != batch.GetGeneration()
+                        || EnsureHierarchyState(record).hierarchy_attempt_primitive != static_cast<uint32_t>(record.primitive);
                     if (need_attempt)
                     {
-                        const bool had_hierarchy = record.hierarchy.IsBuilt();
-                        record.hierarchy_attempted = true;
-                        record.hierarchy_attempt_revision = batch.GetDataRevision();
-                        record.hierarchy_attempt_generation = batch.GetGeneration();
-                        record.hierarchy_attempt_primitive = static_cast<uint32_t>(record.primitive);
-                        if (record.hierarchy.Build(rows, source_count, local_min, local_max))
+                        const bool had_hierarchy = EnsureHierarchyState(record).hierarchy.IsBuilt();
+                        EnsureHierarchyState(record).hierarchy_attempted = true;
+                        EnsureHierarchyState(record).hierarchy_attempt_revision = batch.GetDataRevision();
+                        EnsureHierarchyState(record).hierarchy_attempt_generation = batch.GetGeneration();
+                        EnsureHierarchyState(record).hierarchy_attempt_primitive = static_cast<uint32_t>(record.primitive);
+                        if (EnsureHierarchyState(record).hierarchy.Build(rows, source_count, local_min, local_max))
                         {
                             ++culling_stats_.hierarchy_builds;
                             if (had_hierarchy)
@@ -1927,20 +1975,20 @@ namespace hgl::ecs
                         }
                         else
                         {
-                            record.hierarchy.Clear();
+                            EnsureHierarchyState(record).hierarchy.Clear();
                         }
                     }
-                    hierarchy_ready = record.hierarchy.IsBuilt()
-                        && record.hierarchy.GetItemCount() == source_count;
+                    hierarchy_ready = EnsureHierarchyState(record).hierarchy.IsBuilt()
+                        && EnsureHierarchyState(record).hierarchy.GetItemCount() == source_count;
                     if (!hierarchy_ready)
                         ++culling_stats_.hierarchy_fallbacks;
                 }
 
                 if (hierarchy_ready)
                 {
-                    const auto &nodes = record.hierarchy.GetNodes();
-                    const auto &indices = record.hierarchy.GetIndices();
-                    const auto &item_bounds = record.hierarchy.GetItemBounds();
+                    const auto &nodes = ReadHierarchyState(record).hierarchy.GetNodes();
+                    const auto &indices = ReadHierarchyState(record).hierarchy.GetIndices();
+                    const auto &item_bounds = ReadHierarchyState(record).hierarchy.GetItemBounds();
                     node_stack_.Clear();
                     node_stack_.Add(0u);
                     while (!node_stack_.IsEmpty())
@@ -2036,9 +2084,9 @@ namespace hgl::ecs
             {
                 if (!camera_info)
                 {
-                    if (!record.warned_alpha_sort)
+                    if (!EnsureAlphaSortState(record).warned_alpha_sort)
                     {
-                        record.warned_alpha_sort = true;
+                        EnsureAlphaSortState(record).warned_alpha_sort = true;
                         GLogWarning(u8"[InstanceRenderPipeline] AlphaBlend 批次 %u 缺少观察相机，跳过透明绘制", i);
                     }
                     continue;
@@ -2095,7 +2143,7 @@ namespace hgl::ecs
                 alpha_rows_.Reserve(static_cast<int>(source_count));
                 for (uint32_t k = 0u; k < source_count; ++k)
                     alpha_rows_.Add(rows[alpha_entries_[k].source]);
-                BufferHandle &sorted_slot = record.alpha_sorted_slots[frame_slot];
+                BufferHandle &sorted_slot = EnsureAlphaSortState(record).alpha_sorted_slots[frame_slot];
                 if (!sorted_slot.IsValid())
                 {
                     const vk::BufferUsageFlags usage = vk::BufferUsageFlagBits::eStorageBuffer
@@ -2112,9 +2160,9 @@ namespace hgl::ecs
                         sorted_slot, alpha_rows_.GetData(), 0u,
                         source_count * static_cast<uint32_t>(sizeof(scene::ssbo::InstanceTransformRow))))
                 {
-                    if (!record.warned_alpha_sort)
+                    if (!EnsureAlphaSortState(record).warned_alpha_sort)
                     {
-                        record.warned_alpha_sort = true;
+                        EnsureAlphaSortState(record).warned_alpha_sort = true;
                         GLogWarning(u8"[InstanceRenderPipeline] AlphaBlend 批次 %u 排序缓冲写入失败，跳过透明绘制", i);
                     }
                     continue;
@@ -2122,7 +2170,7 @@ namespace hgl::ecs
                 draw_handle = sorted_slot;
                 draw_addr = buffer_manager_->GetDeviceBufferAddressAligned16(sorted_slot).Resolve();
                 draw_count = source_count;
-                record.warned_alpha_sort = false;
+                EnsureAlphaSortState(record).warned_alpha_sort = false;
             }
             record.draw_instance_handle = draw_handle;
             record.draw_instance_addr = draw_addr;
@@ -2141,23 +2189,23 @@ namespace hgl::ecs
                 {
                     material_rows_.Clear();
                     material_rows_.Reserve(static_cast<int>(owner_count));
-                    const bool entity_owned_card = record.shadow_only
-                        && record.entity_card_owner != scene::render::kInvalidShadowOwnerId;
+                    const bool entity_owned_card = ReadShadowState(record).shadow_only
+                        && ReadShadowState(record).entity_card_owner != scene::render::kInvalidShadowOwnerId;
                     for (uint32_t n = 0u; n < owner_count; ++n)
                     {
                         const scene::render::ShadowOwnerId owner = use_compact_owners
                             ? compact_owner_ids_[n]
                             : (entity_owned_card
-                                ? record.entity_card_owner
+                                ? ReadShadowState(record).entity_card_owner
                                 : batch.GetInstanceShadowOwner(n));
-                        const bool public_exclude_self = record.shadow_receive
-                            && record.card_shadow_proxy.exclude_self
-                            && record.card_shadow_proxy.selection == scene::render::CardShadowSelection::SunFacingCard
-                            && scene::render::ValidateCardShadowProxyConfig(record.card_shadow_proxy)
+                        const bool public_exclude_self = ReadShadowState(record).shadow_receive
+                            && ReadShadowState(record).card_shadow_proxy.exclude_self
+                            && ReadShadowState(record).card_shadow_proxy.selection == scene::render::CardShadowSelection::SunFacingCard
+                            && scene::render::ValidateCardShadowProxyConfig(ReadShadowState(record).card_shadow_proxy)
                                 == scene::render::CardShadowProxyValidation::Ok;
                         ::hgl::mtl::MaterialInstanceAddresses row{};
                         row.shadow_bias_multiplier = 1.0f;
-                        row.shadow_flags = (record.shadow_exclude_self || public_exclude_self)
+                        row.shadow_flags = (ReadShadowState(record).shadow_exclude_self || public_exclude_self)
                             ? uint32_t(::hgl::mtl::kMaterialShadowFlagExcludeSelf) : 0u;
                         row.shadow_owner_lo = static_cast<uint32_t>(owner & 0xFFFFFFFFu);
                         row.shadow_owner_hi = static_cast<uint32_t>(owner >> 32u);
@@ -2292,7 +2340,7 @@ namespace hgl::ecs
                 continue;
             if (alpha_blend_group && shadow_like_pass)
                 continue;
-            if (record.shadow_only && !shadow_like_pass)
+            if (ReadShadowState(record).shadow_only && !shadow_like_pass)
                 continue;
             if (!record.enabled || !record.draw_ready || record.batch.IsEmpty() || record.draw_param_row_id[pass_kind] == 0u)
                 continue;
@@ -2315,7 +2363,7 @@ namespace hgl::ecs
                 const int mobility_filter = context_->Runner().PassScope().GetMobilityFilter();
                 if (mobility_filter >= 0 && mobility_filter != static_cast<int>(cfg.mobility))
                     continue;
-                const auto selection = record.card_shadow_proxy.selection;
+                const auto selection = ReadShadowState(record).card_shadow_proxy.selection;
                 if (selection == scene::render::CardShadowSelection::Disabled)
                     continue;
                 if (selection == scene::render::CardShadowSelection::SunFacingCard)
@@ -2329,9 +2377,9 @@ namespace hgl::ecs
                         }
                         continue;
                     }
-                    if (scene::render::ValidateCardShadowProxyConfig(record.card_shadow_proxy)
+                    if (scene::render::ValidateCardShadowProxyConfig(ReadShadowState(record).card_shadow_proxy)
                             != scene::render::CardShadowProxyValidation::Ok
-                     || !record.card_shadow_proxy.texture.IsValid())
+                     || !ReadShadowState(record).card_shadow_proxy.texture.IsValid())
                     {
                         if (!record.warned_shadow_unsupported)
                         {
@@ -2369,7 +2417,7 @@ namespace hgl::ecs
                 }
             }
             const bool textured = card_shadow
-                ? record.card_shadow_proxy.texture.IsValid()
+                ? ReadShadowState(record).card_shadow_proxy.texture.IsValid()
                 : record.texture_array.IsValid();
             scene::Geometry *geometry = geometries_[static_cast<uint32_t>(
                 card_shadow ? InstancePrimitiveType::Square : record.primitive)];
@@ -2400,7 +2448,7 @@ namespace hgl::ecs
                     continue;
                 if (card_shadow)
                 {
-                    const float cutoff = record.card_shadow_proxy.alpha_cutoff;
+                    const float cutoff = ReadShadowState(record).card_shadow_proxy.alpha_cutoff;
                     program_key = make_program_key(kInstancePassShadow, 0u,
                                                    InstanceCoverageMode::AlphaTest, true,
                                                    kProgramFlagCardShadow, cutoff);
@@ -2444,7 +2492,7 @@ namespace hgl::ecs
             {
                 if (!textured || !card_shadow)
                     continue;
-                const float cutoff = record.card_shadow_proxy.alpha_cutoff;
+                const float cutoff = ReadShadowState(record).card_shadow_proxy.alpha_cutoff;
                 program_key = make_program_key(pass_kind, 0u, InstanceCoverageMode::AlphaTest,
                                                true, kProgramFlagCardShadow, cutoff);
                 mode = FindOrCreateProgram(program_key);
@@ -2471,7 +2519,7 @@ namespace hgl::ecs
                     continue;
                 }
             }
-            else if (record.shadow_receive)
+            else if (ReadShadowState(record).shadow_receive)
             {
                 if (!textured || shader_mode >= kTransformModeCount)
                     continue;
@@ -2585,7 +2633,7 @@ namespace hgl::ecs
                 continue;
 
             const bool requires_material_rows = card_layer_pass
-                || (!shadow_pass && record.shadow_receive);
+                || (!shadow_pass && ReadShadowState(record).shadow_receive);
             if (requires_material_rows
              && (record.material_rows_addr[pass_kind] == 0u
               || !record.material_rows_slots[pass_kind].IsValid()))
@@ -2678,20 +2726,6 @@ namespace hgl::ecs
                     buffer_manager_->ReleaseDeviceBuffer(compact);
                     compact = BufferHandle{};
                 }
-                for (BufferHandle &card_slot : record->card_shadow_slots)
-                {
-                    if (!card_slot.IsValid())
-                        continue;
-                    buffer_manager_->ReleaseDeviceBuffer(card_slot);
-                    card_slot = BufferHandle{};
-                }
-                for (BufferHandle &alpha_slot : record->alpha_sorted_slots)
-                {
-                    if (!alpha_slot.IsValid())
-                        continue;
-                    buffer_manager_->ReleaseDeviceBuffer(alpha_slot);
-                    alpha_slot = BufferHandle{};
-                }
                 for (BufferHandle &mtl_slot : record->material_rows_slots)
                 {
                     if (!mtl_slot.IsValid())
@@ -2710,6 +2744,28 @@ namespace hgl::ecs
             }
         }
 
+        if (buffer_manager_)
+        {
+            for (int i = 0; i < shadow_states_.GetCount(); ++i)
+                if (BatchShadowState *state = shadow_states_[i])
+                    for (BufferHandle &slot : state->card_shadow_slots)
+                        if (slot.IsValid())
+                        {
+                            buffer_manager_->ReleaseDeviceBuffer(slot);
+                            slot = BufferHandle{};
+                        }
+            for (int i = 0; i < alpha_sort_states_.GetCount(); ++i)
+                if (BatchAlphaSortState *state = alpha_sort_states_[i])
+                    for (BufferHandle &slot : state->alpha_sorted_slots)
+                        if (slot.IsValid())
+                        {
+                            buffer_manager_->ReleaseDeviceBuffer(slot);
+                            slot = BufferHandle{};
+                        }
+        }
+        shadow_states_.ClearAndDeallocate();
+        alpha_sort_states_.ClearAndDeallocate();
+        hierarchy_states_.ClearAndDeallocate();
         batches_.ClearAndDeallocate();
 
         if (mesh_draw_commands_)

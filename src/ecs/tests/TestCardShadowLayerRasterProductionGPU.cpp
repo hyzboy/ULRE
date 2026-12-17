@@ -42,8 +42,9 @@ namespace hgl::ecs
         {
             if (!pipeline || index >= static_cast<uint32_t>(pipeline->batches_.GetCount()))
                 return;
-            pipeline->batches_[index]->shadow_only = true;
-            pipeline->batches_[index]->entity_card_owner = owner;
+            auto &shadow = pipeline->EnsureShadowState(*pipeline->batches_[index]);
+            shadow.shadow_only = true;
+            shadow.entity_card_owner = owner;
         }
     };
 }
