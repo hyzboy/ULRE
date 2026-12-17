@@ -140,6 +140,7 @@ namespace
         float world_scale_max;
         float pixel_min;
         float pixel_max;
+        bool cast_shadow;
     };
 }
 
@@ -469,19 +470,19 @@ class InstanceShadowShowcaseApp final : public ulre_example::ExampleAppBase
         const ParticleGroupSpec specs[kParticleBatchCount] = {
             { "Particles.Opaque.FaceCamera.World", O::FaceCameraLocalY, S::World,
               InstancePrimitiveType::Circle, C::Opaque, 0x13579BDFu, 0u, UINT32_MAX,
-              { -3.05f, 0.15f, 1.75f }, { 1.30f, 1.00f, 0.85f }, 0.34f, 0.60f, 24.0f, 48.0f },
+              { -3.05f, 0.15f, 1.75f }, { 1.30f, 1.00f, 0.85f }, 0.34f, 0.60f, 24.0f, 48.0f, true },
             { "Particles.AlphaTest.FaceCamera.World", O::FaceCameraLocalY, S::World,
               InstancePrimitiveType::Square, C::AlphaTest, 0x2468ACE1u, 1u, 3u,
-              { 0.00f, 0.10f, 1.85f }, { 1.30f, 1.05f, 0.90f }, 0.34f, 0.66f, 24.0f, 48.0f },
+              { 0.00f, 0.10f, 1.85f }, { 1.30f, 1.05f, 0.90f }, 0.34f, 0.66f, 24.0f, 48.0f, true },
             { "Particles.Dither.ScreenParallel.World", O::ScreenParallel, S::World,
               InstancePrimitiveType::Circle, C::Dither, 0x31415927u, 2u, UINT32_MAX,
-              { 3.05f, 0.15f, 1.75f }, { 1.30f, 1.00f, 0.85f }, 0.34f, 0.62f, 24.0f, 48.0f },
+              { 3.05f, 0.15f, 1.75f }, { 1.30f, 1.00f, 0.85f }, 0.34f, 0.62f, 24.0f, 48.0f, true },
             { "Particles.Fixed.FaceCamera", O::FaceCameraLocalY, S::FixedPixelSize,
               InstancePrimitiveType::Circle, C::Opaque, 0x27182818u, 0u, UINT32_MAX,
-              { 0.00f, -2.05f, 2.35f }, { 4.15f, 0.45f, 0.85f }, 0.40f, 0.40f, 20.0f, 44.0f },
+              { 0.00f, -2.05f, 2.35f }, { 4.15f, 0.45f, 0.85f }, 0.40f, 0.40f, 20.0f, 44.0f, false },
             { "Particles.AlphaBlend.FaceCamera.World", O::FaceCameraLocalY, S::World,
               InstancePrimitiveType::Square, C::AlphaBlend, 0x16180339u, 4u, UINT32_MAX,
-              { 0.00f, 2.05f, 2.15f }, { 4.00f, 0.45f, 0.85f }, 0.42f, 0.72f, 24.0f, 48.0f },
+              { 0.00f, 2.05f, 2.15f }, { 4.00f, 0.45f, 0.85f }, 0.42f, 0.72f, 24.0f, 48.0f, false },
         };
 
         uint32_t total = 0u;
@@ -498,6 +499,8 @@ class InstanceShadowShowcaseApp final : public ulre_example::ExampleAppBase
                 return false;
             if (spec.coverage != C::Opaque
              && !pipeline->SetBatchCoverage(index, spec.coverage))
+                return false;
+            if (spec.cast_shadow && !pipeline->SetBatchCastShadow(index, true))
                 return false;
             InstanceBatch *batch = pipeline->GetBatch(index);
             if (!batch)
@@ -741,7 +744,8 @@ public:
         }
         else if (particle_mode)
         {
-            GLogInfo(u8"[ISS][PARTICLES] 静态批量粒子场景：80 个固定种子实例，5 个批次共用纹理数组，绕场景移动参考相机");
+            GLogInfo(u8"[ISS][PARTICLES] 静态批量粒子场景：80 个固定种子实例，5 个批次共用纹理数组；"
+                            u8"世界尺寸 Opaque/AlphaTest/Dither 显式投影，FixedPixelSize/AlphaBlend 仅可见；绕场景移动参考相机");
         }
         else
         {
