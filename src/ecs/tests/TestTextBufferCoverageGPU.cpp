@@ -5,7 +5,7 @@
  * 与纯 CPU 的 `TestTextTeardown`（源码契约 + 空管线幂等）互补：
  *   TB-1 首帧建立：TextComponent 驱动 TextRenderPipeline 首帧分配三表 SSBO。
  *   TB-2 在飞扩容与旧表保活：大幅扩长文本发布完整新代际，设备未静默前
- *        旧 SSBO 留在 retired_ssbo 保活，TrackedObjectCount 只增不减。
+ *        旧 Generation Range 留在 RangePool 退休队列保活，Block 不因每代更新而重建。
  *   TB-3 同容量更新也必须发布完整新代际（三表+参数行），不得原地覆盖旧代际。
  *   TB-4 关闭门控与终态收敛：设备仍开放准入时单独 Close 世界必须 Blocked（不半拆）；
  *        宿主 AppFramework::Close() 证明静默后，所有当前三表与 retired_ssbo
@@ -228,9 +228,13 @@ int main()
     Check(have_retried && retried.char_info_capacity > before.char_info_capacity
           && retried.char_instance_capacity > before.char_instance_capacity,
           "TB-1b 重试成功后 CharInfo/CharInstance 必须扩容到新容量");
-    Check(have_retried && retried.retired_ssbo_count >= 4u
+    Check(have_retried && retried.retired_ssbo_count >= 1u
           && retried.published_generation == before.published_generation + 1u,
-          "TB-1b 成功切换后三表与参数行的旧代际必须整体挂入身份退休队列");
+          "TB-1b 成功切换后四表打包的旧 Generation Range 必须整体挂入身份退休队列");
+    Check(have_retried && retried.range_block_count == 1u
+          && retried.range_block_creations == 1u
+          && retried.range_allocation_failures == 0u,
+          "TB-1b 新代际必须复用同一个大 Block，不得为每代新建 VkBuffer");
 
     // TB-2：在飞扩容 + 旧表保活（未静默前不得原地删除旧 SSBO）
     tc->SetText(MakeLongText() + U16String(OS_TEXT(" additional expansion payload 0123456789 qrstuvwxyz")));
@@ -260,8 +264,9 @@ int main()
           && same_capacity.char_info_capacity >= 1u
           && same_capacity.char_instance_capacity >= same_capacity.draw_char_count
           && same_capacity.published_generation == grown.published_generation + 1u
-          && same_capacity.retired_ssbo_count >= 4u,
-          "TB-3 同容量更新必须发布完整新代际（三表+参数行），旧代际挂入身份退休队列");
+          && same_capacity.retired_ssbo_count >= 1u
+          && same_capacity.range_block_count == 1u,
+          "TB-3 同容量更新必须发布完整新代际，旧 Generation Range 挂入身份退休队列且不新增 Block");
 
     // TB-4a：设备仍开放准入时单独 Close 世界必须 Blocked（不得半拆）
     const DeviceCloseReport blocked = world->Close();

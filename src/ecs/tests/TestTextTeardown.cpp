@@ -9,8 +9,8 @@
  *   T1 空资源表：Shutdown 不置推迟标志，且可重复调用（幂等）。
  *   T2 构造/析构空管线安全，析构不得遗留推迟标志（否则意味着有资源被静默丢弃）。
  *   T3 源码契约：Shutdown 的放行条件是「静默已证明或设备已丢失」。
- *   T4 源码契约：FlushRetiredSSBOs 按 ResourceUseIndex 身份证据退休，关闭期保留静默门控。
- *   T5 源码契约：文本代际必须先创建候选并校验，失败时在改动 slot 之前返回。
+ *   T4 源码契约：BufferRangePool 按 ResourceUseIndex 身份证据回收 Range，关闭期保留静默门控。
+ *   T5 源码契约：文本代际打包为单一 Range，失败走 Abort 回滚，绘制经绑定接口登记用途。
  *
  * 诚实边界：真实「在飞扩容 / 旧表保活 / 关闭收敛」需要字体夹具（TileFont +
  * TextComponent + 世界），本用例未构造；这部分仍缺专用真机用例，已在任务中
@@ -122,27 +122,40 @@ namespace
                               "teardown_deferred_ = true;"),
               "T3 推迟标志必须在「未证明且未能拆除」之后设置");
 
-        Check(ContainsInOrder(src, "void TextRenderPipeline::FlushRetiredSSBOs",
-                              "device->IsQuiesceProven() || device->IsDeviceLost()"),
-              "T4 FlushRetiredSSBOs 必须保留关闭期静默/设备丢失排空门控");
-        Check(ContainsInOrder(src, "void TextRenderPipeline::FlushRetiredSSBOs",
+        AnsiString pool_src;
+        if (!Check(ReadSource(OS_TEXT("src/Vulkan/buffer/BufferRangePool.cpp"), pool_src),
+                   "T4 必须能读到 BufferRangePool.cpp（从仓库根运行）"))
+            return;
+
+        Check(ContainsInOrder(pool_src, "CollectInternal(const bool proof_all)",
+                              "device->IsQuiesceProven() || device->IsDeviceLost()")
+              || Contains(pool_src, "ProofAll(Device *device)")
+              && Contains(pool_src, "device->IsQuiesceProven() || device->IsDeviceLost()"),
+              "T4 关闭期静默/设备丢失放行必须保留显式门控");
+        Check(ContainsInOrder(pool_src, "CollectInternal(const bool proof_all)",
                               "index->Query(entry.identity, report)")
-              && ContainsInOrder(src, "void TextRenderPipeline::FlushRetiredSSBOs",
+              && ContainsInOrder(pool_src, "CollectInternal(const bool proof_all)",
                               "index->CloseIdentity(entry.identity)")
-              && ContainsInOrder(src, "void TextRenderPipeline::FlushRetiredSSBOs",
-                              "report.fully_covered"),
-              "T4 运行期放行必须按资源身份关入并查询用途索引（不得再跨 Queue 比较水位）");
-        Check(ContainsInOrder(src, "bool PrepareTextSSBO",
-                              "vk::Buffer *candidate = device->CreateSSBO(name, bytes);"),
-              "T5 发布代际必须先创建候选 SSBO");
-        Check(ContainsInOrder(src, "bool PrepareTextSSBO",
-                              "void CommitTextSSBO(")
-              && ContainsInOrder(src, "void CommitTextSSBO(",
-                                 "slot_view.reset();"),
-              "T5 旧视图只能在全部候选准备通过后的统一提交阶段释放（Unmap 需要旧 buffer 存活）");
-        Check(ContainsInOrder(src, "retired.Add(old_entry);",
-                              "slot_buffer = candidate.buffer;"),
-              "T5 旧 buffer 必须连同资源身份先挂入 retired 再替换 slot");
+              && ContainsInOrder(pool_src, "CollectInternal(const bool proof_all)",
+                              "report.fully_covered")
+              && Contains(pool_src, "!report.coverage_lost"),
+              "T4 运行期回收必须按资源身份关入并查询用途索引（不得跨 Queue 比较水位）");
+        const bool acquire_commit = ContainsInOrder(
+            src, "range_pool_.Acquire(total_bytes, \"Text.Generation\")", "lease.Commit(new_handle)");
+        const bool acquire_abort = ContainsInOrder(
+            src, "range_pool_.Acquire(total_bytes, \"Text.Generation\")", "lease.Abort()");
+        const bool commit_impl = Contains(pool_src, "bool BufferRangeWriteLease::Commit(");
+        const bool dtor_impl = Contains(pool_src, "BufferRangeWriteLease::~BufferRangeWriteLease");
+        const bool abort_impl = Contains(pool_src, "BufferRangePoolCore::AbortBuilding");
+        Check(acquire_commit && acquire_abort && commit_impl && dtor_impl && abort_impl,
+              "T5 文本代际必须打包为单一 Range，候选失败/析构走 Abort 回滚");
+        Check(ContainsInOrder(src, "if (!gen.range.BindBda(cmd, vk::ResourceUsage::Read,",
+                              "scene::PushRootAddresses("),
+              "T5 文本绘制必须先经 Range 绑定接口登记用途再推送 BDA 地址");
+        Check(!Contains(src, "device->CreateSSBO(name, bytes)"),
+              "T5 文本高频更新不得再自行创建每代表 SSBO");
+        Check(!Contains(src, "FlushRetiredSSBOs"),
+              "T5 文本不得保留按字体手工退休/复用池");
 
         // T6（c50-font）：图集贴图的 bindless 槽必须在丢壳体之前注销。
         //

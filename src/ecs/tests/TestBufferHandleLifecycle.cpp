@@ -2968,10 +2968,13 @@ namespace
             Check(false, "BO-31 TextRenderPipeline.cpp 必须可读");
             return;
         }
-        Check(SegmentContains(trp, "res.char_info_view.reset();",
-                              "BufferLifecycleAccess::Destroy(res.char_instance_buffer);",
-                              "BufferLifecycleAccess::Destroy(res.char_info_buffer);"),
-              "BO-31 TextRenderPipeline 必须先释放视图再释放缓冲");
+        Check(SegmentContains(trp, "bool TextRenderPipeline::TeardownResources",
+                              "const AnsiString TextRenderPipeline::kName",
+                              "res.generation = TextGPUGeneration{};")
+              && SegmentContains(trp, "bool TextRenderPipeline::TeardownResources",
+                                 "const AnsiString TextRenderPipeline::kName",
+                                 "range_pool_.Shutdown(proof_all)"),
+              "BO-31 TextRenderPipeline 必须释放 Generation Range 后通过 RangePool 关闭/回收");
         Check(CountOccurrences(trp, "GetWindowData") == 0,
               "BO-31 TextRenderPipeline 不得裸取映射窗口指针");
 
@@ -4456,18 +4459,18 @@ void TestTextDrawUseContract()
     }
 
     const char *resources[] = {
-        "Text:mesh_draw_params",
         "Text:material_instance_addresses",
-        "Text:char_info",
-        "Text:char_style",
-        "Text:char_instance"
+        "Text:font_atlas"
     };
 
     for (const char *what : resources)
     {
         Check(CountOccurrences(text_src, what) >= 1,
-              "L3-4a Text 必须为每张自有缓冲登记 Read 用途");
+              "L3-4a Text 固定用途与纹理必须登记 Read 用途");
     }
+
+    Check(CountOccurrences(text_src, "gen.range.BindBda(cmd, vk::ResourceUsage::Read,") >= 4,
+          "L3-4a 文本四表切片必须全部经 Range 绑定接口登记 Read 用途");
 
     Check(CountOccurrences(text_src, "cmd->RecordResourceUse(key, vk::ResourceUsage::Read, lease)") == 1,
           "L3-4a Text 用途登记必须收敛在单一 helper（不得各自直写用途集合）");
@@ -4479,20 +4482,24 @@ void TestTextDrawUseContract()
                           "IsUsableResourceIdentity(key)"),
           "L3-4a 无本体身份必须 fail-closed，不得跳过");
     Check(SegmentContains(text_src, "bool RecordTextTextureUse",
-                          "bool RecordTextDrawUses",
+                          "bool RecordTextFixedDrawUses",
                           "MakeAttachmentResourceIdentity(texture)"),
           "c24a 纹理用途必须复用同一写入口（身份取纹理本体句柄）");
-    Check(SegmentContains(text_src, "bool RecordTextDrawUses",
-                          "void TextRenderPipeline::Render(",
-                          "Text:char_instance"),
-          "L3-4a 三张字符表必须都在批次登记清单里");
+    Check(SegmentContains(text_src, "void TextRenderPipeline::RenderLayer(",
+                          "TextRenderPipeline::GetOrCreateResources(",
+                          "gen.range.BindBda(cmd, vk::ResourceUsage::Read,"),
+          "L3-4a 文本四表必须经 Range 绑定接口登记用途");
+    Check(SegmentContains(text_src, "void TextRenderPipeline::RenderLayer(",
+                          "TextRenderPipeline::GetOrCreateResources(",
+                          "RecordTextFixedDrawUses(cmd,"),
+          "L3-4a 材质实例地址与字体纹理固定用途仍必须登记");
 
     // 登记必须早于 push 常量与 DrawMeshTasks（否则命令单元先被收口）。
-    Check(OrderedBefore(text_src, "RecordTextDrawUses(cmd,", "scene::PushRootAddresses("),
-          "L3-4a 用途登记必须早于 PushRootAddresses");
-    Check(OrderedBefore(text_src, "RecordTextDrawUses(cmd,", "cmd->DrawMeshTasks(group_count)"),
-          "L3-4a 用途登记必须早于 DrawMeshTasks");
-    Check(CountOccurrences(text_src, "字体层用途登记失败，跳过本次绘制") == 1,
+    Check(OrderedBefore(text_src, "gen.range.BindBda(cmd, vk::ResourceUsage::Read,", "scene::PushRootAddresses("),
+          "L3-4a Range 用途登记必须早于 PushRootAddresses");
+    Check(OrderedBefore(text_src, "gen.range.BindBda(cmd, vk::ResourceUsage::Read,", "cmd->DrawMeshTasks(group_count)"),
+          "L3-4a Range 用途登记必须早于 DrawMeshTasks");
+    Check(CountOccurrences(text_src, "Range 用途登记失败，跳过本次绘制") == 1,
           "L3-4a 登记被拒必须放弃本字体层绘制");
 }
 
@@ -4507,65 +4514,50 @@ void TestTextSSBOResizeContract()
         return;
     }
 
-    // ① 替换必须收敛到「先建全部候选再统一切换」的单一实现。
-    //    三张字符表 + 参数行共同组成不可变代际，每次发布全部换新。
-    Check(CountOccurrences(text_src, "bool PrepareTextSSBO(") == 1,
-          "L3-4b 文本代际各缓冲必须共用同一个候选准备实现");
-    Check(CountOccurrences(text_src, "PrepareTextSSBO(device,") == 4,
-          "L3-4b 三张字符表与参数行都必须走该实现");
-    Check(CountOccurrences(text_src, "void CommitTextSSBO(") == 1
-          && CountOccurrences(text_src, "CommitTextSSBO(device,") == 4,
-          "L3-4b 文本代际各缓冲必须共用同一个提交切换实现并整体替换");
+    AnsiString pool_src;
+    if (!ReadSource(OS_TEXT("src/Vulkan/buffer/BufferRangePool.cpp"), pool_src))
+    {
+        Check(false, "L3-4b BufferRangePool.cpp 必须可读（从仓库根运行本测试）");
+        return;
+    }
+
+    // ① 文本代际必须打包成单一 Range：一次申请、写、Commit 与 Abort 回滚。
+    Check(CountOccurrences(text_src, "range_pool_.Acquire(total_bytes, \"Text.Generation\")") == 1,
+          "L3-4b 整个文本代际必须一次申请一个 Generation Range");
+    Check(OrderedBefore(text_src, "range_pool_.Acquire(total_bytes, \"Text.Generation\")",
+                        "lease.Commit(new_handle)")
+          && OrderedBefore(text_src, "range_pool_.Acquire(total_bytes, \"Text.Generation\")",
+                           "lease.Abort()"),
+          "L3-4b 候选必须全部写入成功后才 Commit，失败走 Abort 回滚");
+    Check(CountOccurrences(text_src, "lease.Write(") >= 4,
+          "L3-4b 三表与参数行必须写入同一 Range 的四个对齐切片");
     Check(!SegmentContains(text_src, "void TextRenderPipeline::ProcessInputs",
                            "void TextRenderPipeline::ClearChanges",
-                           "memcpy(resources->char_info_view->GetData()")
-          && !SegmentContains(text_src, "void TextRenderPipeline::ProcessInputs",
-                              "void TextRenderPipeline::ClearChanges",
-                              "resources->mesh_draw_params = device->CreateSSBO"),
-          "L3-4b 已发布代际的三表与参数行不得在 ProcessInputs 中原地改写");
+                           "resources->generation = next;") ||
+          SegmentContains(text_src, "void TextRenderPipeline::ProcessInputs",
+                          "void TextRenderPipeline::ClearChanges",
+                          "lease.Commit(new_handle) && new_handle.IsValid()"),
+          "L3-4b 已发布 Generation 只能在候选 Commit 成功后整代切换");
 
-    // ② 候选失败不得触碰当前资源：必须先校验再统一 reset/赋值。
-    Check(SegmentContains(text_src, "bool PrepareTextSSBO(",
-                          "void TextRenderPipeline::FlushRetiredSSBOs",
-                          "!out_candidate.view || !out_candidate.view->IsValid()"),
-          "L3-4b 候选视图无效必须直接失败");
-    Check(SegmentContains(text_src, "bool PrepareTextSSBO(",
-                          "void TextRenderPipeline::FlushRetiredSSBOs",
-                          "DiscardTextSSBOCandidate(device, out_candidate);"),
-          "L3-4b 候选失败必须丢弃候选");
-    Check(OrderedBefore(text_src, "bool PrepareTextSSBO(",
-                        "void CommitTextSSBO(")
-          && OrderedBefore(text_src, "!out_candidate.view || !out_candidate.view->IsValid()",
-                           "slot_view.reset();"),
-          "L3-4b 只有全部候选验证通过后才允许在提交阶段动旧视图");
-
-    // ③ 旧 buffer 只在资源身份用途证据收敛或关闭期静默/设备丢失时销毁。
-    Check(CountOccurrences(text_src, "retired.Add(old_entry);") == 1,
-          "L3-text-watermark 旧 SSBO 必须连同资源身份挂入待销毁表，不得立刻 delete");
-    Check(SegmentContains(text_src, "void TextRenderPipeline::FlushRetiredSSBOs",
-                          "void TextRenderPipeline::Render(",
-                          "device->IsQuiesceProven() || device->IsDeviceLost()"),
-          "L3-text-watermark 静默/丢设备仍是放行证据之一（关闭期一次性排空）");
-    Check(SegmentContains(text_src, "void TextRenderPipeline::FlushRetiredSSBOs",
-                          "void TextRenderPipeline::Render(",
-                          "index->CloseIdentity(entry.identity)")
-          && SegmentContains(text_src, "void TextRenderPipeline::FlushRetiredSSBOs",
-                          "void TextRenderPipeline::Render(",
-                          "index->Query(entry.identity, report)")
-          && SegmentContains(text_src, "void TextRenderPipeline::FlushRetiredSSBOs",
-                          "void TextRenderPipeline::Render(",
-                          "report.fully_covered"),
-          "L3-text-watermark 运行期放行必须按资源身份用途索引判断，不得跨 wrapper 比较水位");
+    // ② 旧代际由 BufferRangePool 按用途身份证据回收，不跨 wrapper 比水位。
+    Check(CountOccurrences(pool_src, "BufferRangePoolCore::CollectInternal") >= 1
+          && CountOccurrences(pool_src, "index->CloseIdentity(entry.identity)") >= 1
+          && CountOccurrences(pool_src, "index->Query(entry.identity, report)") >= 1
+          && CountOccurrences(pool_src, "report.fully_covered") >= 1
+          && CountOccurrences(pool_src, "!report.coverage_lost") >= 1,
+          "L3-text-watermark 回收必须按 ResourceUseIndex 身份证据判断");
+    Check(CountOccurrences(pool_src, "BufferRangeWriteLease::~BufferRangeWriteLease") >= 1
+          && CountOccurrences(pool_src, "BufferRangePoolCore::AbortBuilding") >= 1,
+          "L3-4b 未提交候选析构必须自动回滚");
+    Check(OrderedBefore(text_src, "range_pool_.Collect();", "for (auto& pair : inputs)"),
+          "L3-4b 每帧开头回收已关闭 Range，避免退休区间无限挂起");
     Check(!SegmentContains(text_src, "void TextRenderPipeline::ProcessInputs",
                            "void TextRenderPipeline::ClearChanges",
                            "GetProvenCompletedSerial"),
-          "Text SSBO 退休不得再使用当前帧槽的已证明完成水位");
-    Check(OrderedBefore(text_src, "FlushRetiredSSBOs(device);", "for (auto& pair : inputs)"),
-          "L3-4b 每帧开头回收旧代际 SSBO，避免无限挂起");
-    Check(!SegmentContains(text_src, "if (need_rebuild_char_info)",
-                           "if (need_rebuild_style)",
-                           "SAFE_CLEAR(resources->char_info_buffer);"),
-          "L3-4b 不得在确认候选可用前销毁当前表");
+          "Text Range 退休不得再使用当前帧槽的已证明完成水位");
+    Check(CountOccurrences(text_src, "PrepareTextSSBO") == 0
+          && CountOccurrences(text_src, "FlushRetiredSSBOs") == 0,
+          "L3-4b 文本不得保留旧的逐表 SSBO 创建/手工回收实现");
 }
 
 // L3-4c：Text 资源 teardown 必须有完成证明，失败保留并可重试。

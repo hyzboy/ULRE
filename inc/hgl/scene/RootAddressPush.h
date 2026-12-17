@@ -63,7 +63,13 @@ namespace hgl::scene
                                   uint64_t mtl_data_addrs_addr_override = 0,
                                   // Optional second camera row for view-dependent instance
                                   // transforms. UINT32_MAX keeps the active camera row.
-                                  uint32_t reference_camera_row = UINT32_MAX)
+                                  uint32_t reference_camera_row = UINT32_MAX,
+                                  // Optional already-resolved BDA overrides for pooled
+                                  // ranges (BufferRangePool); 0 keeps the GPUBuffer-derived address.
+                                  uint64_t mesh_draw_params_addr_override = 0,
+                                  uint64_t text_char_info_addr_override = 0,
+                                  uint64_t text_char_style_addr_override = 0,
+                                  uint64_t text_char_instance_addr_override = 0)
     {
         if (!cmd || !dev || !layout)
             return;
@@ -100,6 +106,14 @@ namespace hgl::scene
         fill(ra.addr_text_char_info,      text_char_info);
         fill(ra.addr_text_char_style,     text_char_style);
         fill(ra.addr_text_char_instance,  text_char_inst);
+        if (mesh_draw_params_addr_override != 0)
+            ra.addr_batch_mesh_draw_params = mesh_draw_params_addr_override;
+        if (text_char_info_addr_override != 0)
+            ra.addr_text_char_info = text_char_info_addr_override;
+        if (text_char_style_addr_override != 0)
+            ra.addr_text_char_style = text_char_style_addr_override;
+        if (text_char_instance_addr_override != 0)
+            ra.addr_text_char_instance = text_char_instance_addr_override;
         ra.camera_row   = camera_row;
         ra.draw_pass_flags = draw_pass_flags;
         ra.reference_camera_row = reference_camera_row == UINT32_MAX
