@@ -442,7 +442,7 @@ namespace hgl::vk
 
                 if(chunk->live_allocations > 0)
                 {
-                    MLogError(Vulkan, "[MemoryPool] Shutdown with %u live sub-allocations (chunk=%p vkMemory=%p)",
+                    MLogErrorF(Vulkan,"[MemoryPool] Shutdown with {} live sub-allocations (chunk={:p} vkMemory={:p})",
                               chunk->live_allocations,
                               (void *)chunk,
                               (void *)(uintptr_t)chunk->memory);

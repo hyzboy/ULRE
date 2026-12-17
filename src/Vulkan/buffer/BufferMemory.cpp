@@ -117,7 +117,7 @@ DeviceMemory::DeviceMemory(VkDevice dev,VkDeviceMemory dm,VkDeviceSize offset,Vk
 
 DeviceMemory::~DeviceMemory()
 {
-    LogDebug("[DeviceMemory::~DeviceMemory] this=0x%llx VkDeviceMemory=0x%llx offset=%llu size=%zu",
+    LogDebugF("[DeviceMemory::~DeviceMemory] this=0x{:x} VkDeviceMemory=0x{:x} offset={} size={}",
               (unsigned long long)(uintptr_t)this, (unsigned long long)(uintptr_t)memory,
               (unsigned long long)memory_offset, req.size);
 
@@ -273,7 +273,7 @@ bool DeviceMemory::InvalidateMapped()
 {
     if(!is_mapped)
     {
-        LogError("[DeviceMemory::InvalidateMapped] Memory is not mapped");
+        LogErrorF("[DeviceMemory::InvalidateMapped] Memory is not mapped");
         return false;
     }
 
@@ -306,7 +306,7 @@ bool DeviceMemory::InvalidateMapped()
     const VkResult result=vkInvalidateMappedMemoryRanges(device,1,&range);
     if(result!=VK_SUCCESS)
     {
-        LogError("[DeviceMemory::InvalidateMapped] vkInvalidateMappedMemoryRanges failed result=%d",
+        LogErrorF("[DeviceMemory::InvalidateMapped] vkInvalidateMappedMemoryRanges failed result={}",
                  static_cast<int>(result));
         return false;
     }
@@ -331,7 +331,7 @@ void DeviceMemory::Flush(VkDeviceSize offset,VkDeviceSize size)
     {
         if(offset < mapped_offset || offset >= mapped_offset + mapped_size)
         {
-            LogWarning("[DeviceMemory::Flush] whole-size offset out of mapped range memory=%p vkMemory=%p offset=%llu mappedOffset=%llu mappedSize=%llu",
+            LogWarningF("[DeviceMemory::Flush] whole-size offset out of mapped range memory={:p} vkMemory={:p} offset={} mappedOffset={} mappedSize={}",
                         (void *)this,
                         (void *)memory,
                         static_cast<unsigned long long>(offset),
@@ -345,7 +345,7 @@ void DeviceMemory::Flush(VkDeviceSize offset,VkDeviceSize size)
         const VkDeviceSize mapped_end = mapped_offset + mapped_size;
         if(offset < mapped_offset || offset + aligned_size > mapped_end)
         {
-            LogWarning("[DeviceMemory::Flush] range exceeds mapped region memory=%p vkMemory=%p offset=%llu size=%llu aligned=%llu mappedOffset=%llu mappedSize=%llu",
+            LogWarningF("[DeviceMemory::Flush] range exceeds mapped region memory={:p} vkMemory={:p} offset={} size={} aligned={} mappedOffset={} mappedSize={}",
                         (void *)this,
                         (void *)memory,
                         static_cast<unsigned long long>(offset),
@@ -359,7 +359,7 @@ void DeviceMemory::Flush(VkDeviceSize offset,VkDeviceSize size)
 
     if(size != VK_WHOLE_SIZE && aligned_size > 0 && offset + aligned_size > req.size)
     {
-        LogWarning("[DeviceMemory::Flush] range overflow memory=%p vkMemory=%p offset=%llu size=%llu aligned=%llu memSize=%llu atomSize=%llu",
+        LogWarningF("[DeviceMemory::Flush] range overflow memory={:p} vkMemory={:p} offset={} size={} aligned={} memSize={} atomSize={}",
                     (void *)this,
                     (void *)memory,
                     static_cast<unsigned long long>(offset),

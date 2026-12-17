@@ -259,7 +259,7 @@ namespace hgl::vk
         stats.live_semaphores = 0;
 
         if (!report.ok)
-            MLogWarning(Vulkan, "[SyncObjectLedger] 关闭时仍有未收敛的同步对象：%s", report.ToString().c_str());
+            MLogWarningF(Vulkan,"[SyncObjectLedger] 关闭时仍有未收敛的同步对象：{}", report.ToString().c_str());
 
         return report;
     }

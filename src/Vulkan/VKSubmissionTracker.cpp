@@ -263,7 +263,7 @@ SubmissionTracker::~SubmissionTracker()
     }
 
     if(leaks!=0u)
-        LogWarning(u8"tracker 销毁时仍有 %u 个未释放证据租约（租约生命周期必须短于 tracker）",leaks);
+        LogWarningF("tracker 销毁时仍有 {} 个未释放证据租约（租约生命周期必须短于 tracker）",leaks);
 }
 
 void SubmissionTracker::SetProbe(ISubmissionProbe *probe_)
@@ -360,7 +360,7 @@ bool SubmissionTracker::RegisterRing(const uint64_t ring_id,const VkQueue vk_que
 {
     if(ring_id==0u || vk_queue==(VkQueue)0 || fence_count==0u)
     {
-        LogError(u8"RegisterRing 参数非法：ring_id=%llu vk_queue=%llu fence_count=%u",
+        LogErrorF("RegisterRing 参数非法：ring_id={} vk_queue={} fence_count={}",
                  (unsigned long long)ring_id,(unsigned long long)(size_t)vk_queue,fence_count);
         return false;
     }
@@ -371,7 +371,7 @@ bool SubmissionTracker::RegisterRing(const uint64_t ring_id,const VkQueue vk_que
         {
             if(fences[f]==nullptr)
             {
-                LogWarning(u8"提交环 %llu 的 fence 槽位 %u 为空，该槽位的完成只能由外部探针判定",
+                LogWarningF("提交环 {} 的 fence 槽位 {} 为空，该槽位的完成只能由外部探针判定",
                            (unsigned long long)ring_id,f);
             }
         }
@@ -384,7 +384,7 @@ bool SubmissionTracker::RegisterRing(const uint64_t ring_id,const VkQueue vk_que
 
     if(FindRing(ring_id)!=nullptr)
     {
-        LogError(u8"提交环 %llu 重复注册", (unsigned long long)ring_id);
+        LogErrorF("提交环 {} 重复注册", (unsigned long long)ring_id);
         return false;
     }
 
@@ -482,7 +482,7 @@ bool SubmissionTracker::ReserveSubmission(uint64_t ring_id,uint64_t *out_serial,
     {
         // 同一环同时只允许一个未绑定预留：调用方漏了 Commit/Abandon。
         ++rejected_reservations;
-        LogError(u8"提交环 %llu 存在未绑定的预留（serial=%llu），拒绝新提交",
+        LogErrorF("提交环 {} 存在未绑定的预留（serial={}），拒绝新提交",
                  (unsigned long long)ring_id,(unsigned long long)ring->reserved_serial);
         return false;
     }
@@ -493,14 +493,14 @@ bool SubmissionTracker::ReserveSubmission(uint64_t ring_id,uint64_t *out_serial,
     if(SubmissionFaults::Consume(kSubmissionFaultReserveOOM))
     {
         ++rejected_reservations;
-        LogError(u8"提交环 %llu 预留被注入拒绝（injected-reserve-oom）",(unsigned long long)ring_id);
+        LogErrorF("提交环 {} 预留被注入拒绝（injected-reserve-oom）",(unsigned long long)ring_id);
         return false;
     }
 
     if(SubmissionFaults::Consume(kSubmissionFaultRingFull))
     {
         ++rejected_reservations;
-        LogWarning(u8"提交环 %llu 预留被注入拒绝（injected-ring-full）",(unsigned long long)ring_id);
+        LogWarningF("提交环 {} 预留被注入拒绝（injected-ring-full）",(unsigned long long)ring_id);
         return false;
     }
 
@@ -512,7 +512,7 @@ bool SubmissionTracker::ReserveSubmission(uint64_t ring_id,uint64_t *out_serial,
         if(not wrap_reported)
         {
             wrap_reported=true;
-            LogError(u8"submit_serial 逼近回绕，提交环 %llu 已冻结", (unsigned long long)ring_id);
+            LogErrorF("submit_serial 逼近回绕，提交环 {} 已冻结", (unsigned long long)ring_id);
         }
 
         ++rejected_reservations;
@@ -522,7 +522,7 @@ bool SubmissionTracker::ReserveSubmission(uint64_t ring_id,uint64_t *out_serial,
     if(not RecycleRingHead(*ring))
     {
         ++rejected_reservations;
-        LogWarning(u8"提交环 %llu 记录已满且队首仍被持有，拒绝提交（fail-closed）",(unsigned long long)ring_id);
+        LogWarningF("提交环 {} 记录已满且队首仍被持有，拒绝提交（fail-closed）",(unsigned long long)ring_id);
         return false;
     }
 
@@ -560,7 +560,7 @@ bool SubmissionTracker::CommitSubmission(const uint64_t ring_id,const uint64_t s
 
     if(ring==nullptr || serial==0u || ring->reserved_serial!=serial || ring->reserved_slot!=slot)
     {
-        LogError(u8"CommitSubmission 预留不匹配：ring=%llu serial=%llu slot=%u",
+        LogErrorF("CommitSubmission 预留不匹配：ring={} serial={} slot={}",
                  (unsigned long long)ring_id,(unsigned long long)serial,slot);
         return false;
     }
@@ -569,7 +569,7 @@ bool SubmissionTracker::CommitSubmission(const uint64_t ring_id,const uint64_t s
 
     if(index<0)
     {
-        LogError(u8"CommitSubmission 找不到预留记录：ring=%llu",(unsigned long long)ring_id);
+        LogErrorF("CommitSubmission 找不到预留记录：ring={}",(unsigned long long)ring_id);
         ring->reserved_serial=0;
         return false;
     }
@@ -578,7 +578,7 @@ bool SubmissionTracker::CommitSubmission(const uint64_t ring_id,const uint64_t s
 
     if(record.state!=SubmissionRecordState::Reserved || record.token.submit_serial!=serial)
     {
-        LogError(u8"CommitSubmission 记录状态异常：ring=%llu serial=%llu state=%d",
+        LogErrorF("CommitSubmission 记录状态异常：ring={} serial={} state={}",
                  (unsigned long long)ring_id,(unsigned long long)serial,(int)record.state);
         ring->reserved_serial=0;
         return false;
@@ -859,7 +859,7 @@ SubmissionQueryResult SubmissionTracker::QueryToken(const GpuSubmissionToken &to
                 local_backend=SubmissionQueryResult::DeviceLost;
             else
             {
-                MLogError(Vulkan, u8"提交环 %llu 槽位 %u 的 fence 状态查询失败 res=%d",
+                MLogErrorF(Vulkan,"提交环 {} 槽位 {} 的 fence 状态查询失败 res={}",
                          (unsigned long long)token.queue_instance,(unsigned)token.fence_index,
                          static_cast<int>(status));
                 local_backend=SubmissionQueryResult::Error;
@@ -984,7 +984,7 @@ SubmissionQueryResult SubmissionTracker::WaitToken(const GpuSubmissionToken &tok
 
         if(status!=VK_SUCCESS)
         {
-            MLogError(Vulkan, u8"提交环 %llu 槽位 %u 的 fence 等待失败 res=%d",
+            MLogErrorF(Vulkan,"提交环 {} 槽位 {} 的 fence 等待失败 res={}",
                      (unsigned long long)token.queue_instance,(unsigned)token.fence_index,
                      static_cast<int>(status));
             return SubmissionQueryResult::Error;
@@ -1160,7 +1160,7 @@ VkResult SubmissionTracker::RecycleFenceSlot(const uint64_t ring_id,const uint32
 
         if(closed)
         {
-            MLogError(Vulkan, u8"RecycleFenceSlot: tracker 已关闭 ring=%llu slot=%u",(unsigned long long)ring_id,(unsigned)slot);
+            MLogErrorF(Vulkan,"RecycleFenceSlot: tracker 已关闭 ring={} slot={}",(unsigned long long)ring_id,(unsigned)slot);
             return VK_ERROR_INITIALIZATION_FAILED;
         }
 
@@ -1188,7 +1188,7 @@ VkResult SubmissionTracker::RecycleFenceSlot(const uint64_t ring_id,const uint32
 
             if(status==VK_NOT_READY)
             {
-                MLogWarning(Vulkan, u8"[FENCE] ring slot reuse wait ring=%llu slot=%u fence=%p queue=%p timeout_ns=%llu",
+                MLogWarningF(Vulkan,"[FENCE] ring slot reuse wait ring={} slot={} fence={:p} queue={:p} timeout_ns={}",
                             (unsigned long long)ring_id,(unsigned)slot,(void*)(VkFence)*fence,
                             (void*)ring->vk_queue,(unsigned long long)timeout_ns);
                 status=fence->Wait(timeout_ns);

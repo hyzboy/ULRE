@@ -106,7 +106,7 @@ SubmitResult RenderTargetData::SubmitDetailed(const SemaphoreSubmit *extra_waits
             // 事务是空壳，退休门不存在「提前复用」的风险。照常提交，但
             // 不预留、不绑定 token（提交事实仍由 queue/tracker 记账）。
             // 注意 tx_frame_refs：有附件却引用全失败的帧不走这条出口，按下方硬阻塞处理。
-            LogVerbose("[RenderTargetData] SubmitDetailed no attachment refs,submit without reservation slot=%u",
+            LogVerboseF("[RenderTargetData] SubmitDetailed no attachment refs,submit without reservation slot={}",
                        slot_index);
             reservation.Clear();
         }
@@ -114,8 +114,7 @@ SubmitResult RenderTargetData::SubmitDetailed(const SemaphoreSubmit *extra_waits
         {
             AnsiString line;
             tx->AppendReportLine(line);
-            LogError("[RenderTargetData] SubmitDetailed 事务预留被拒⇒硬阻塞 slot=%u state=%s "
-                     "status=%s reason=%s | %s",
+            LogErrorF("[RenderTargetData] SubmitDetailed 事务预留被拒⇒硬阻塞 slot={} state={} status={} reason={} | {}",
                      slot_index,FrameSubmissionStateName(tx->GetState()),
                      FrameSubmitStatusName(pd.status),pd.reason,line.c_str());
             return(SubmitResult::NotSubmitted(qid,pd.reason));
@@ -156,8 +155,7 @@ SubmitResult RenderTargetData::SubmitDetailed(const SemaphoreSubmit *extra_waits
                 const FrameDiag cd = tx->AddConsumer(res.token.queue_instance);
                 if(!cd.Ok())
                 {
-                    LogWarning("[RenderTargetData] 消费者登记未生效 status=%s reason=%s"
-                               "（仅记账，不回退提交事实）",
+                    LogWarningF("[RenderTargetData] 消费者登记未生效 status={} reason={}（仅记账，不回退提交事实）",
                                FrameSubmitStatusName(cd.status),cd.reason?cd.reason:"");
                 }
             }
@@ -226,8 +224,7 @@ bool RenderTargetData::TxRetireActiveRefs(FrameSubmission &tx,const char *why)
         const FrameDiag bd = tx.BeginRetire(key);
         if(!bd.Ok())
         {
-            LogError("[RenderTargetData] TxRetireActiveRefs BeginRetire 失败 domain=%llu kind=%u idx=%u gen=%u "
-                     "status=%s reason=%s (%s)",
+            LogErrorF("[RenderTargetData] TxRetireActiveRefs BeginRetire 失败 domain={} kind={} idx={} gen={} status={} reason={} ({})",
                      (unsigned long long)key.HighWord(),(unsigned)key.Kind(),(unsigned)key.Index(),key.Generation(),
                      FrameSubmitStatusName(bd.status),bd.reason,why);
             return(false);
@@ -240,8 +237,7 @@ bool RenderTargetData::TxRetireActiveRefs(FrameSubmission &tx,const char *why)
         const RetireGateResult gate = tx.QueryRetireGate(lease);
         if(!gate.IsReady())
         {
-            LogError("[RenderTargetData] TxRetireActiveRefs 退休门未就绪 domain=%llu kind=%u idx=%u gen=%u "
-                     "gate=%s reason=%s pending_deps=%u bound=%u first_serial=%llu (%s)",
+            LogErrorF("[RenderTargetData] TxRetireActiveRefs 退休门未就绪 domain={} kind={} idx={} gen={} gate={} reason={} pending_deps={} bound={} first_serial={} ({})",
                      (unsigned long long)key.HighWord(),(unsigned)key.Kind(),(unsigned)key.Index(),key.Generation(),
                      RetireGateStatusName(gate.status),gate.reason,gate.pending_deps,gate.bound_count,
                      (unsigned long long)gate.first_pending_serial,why);
@@ -251,8 +247,7 @@ bool RenderTargetData::TxRetireActiveRefs(FrameSubmission &tx,const char *why)
         const FrameDiag cd = tx.ConfirmPayloadReleased(key);
         if(!cd.Ok())
         {
-            LogError("[RenderTargetData] TxRetireActiveRefs ConfirmPayloadReleased 失败 domain=%llu kind=%u idx=%u "
-                     "status=%s reason=%s (%s)",
+            LogErrorF("[RenderTargetData] TxRetireActiveRefs ConfirmPayloadReleased 失败 domain={} kind={} idx={} status={} reason={} ({})",
                      (unsigned long long)key.HighWord(),(unsigned)key.Kind(),(unsigned)key.Index(),FrameSubmitStatusName(cd.status),cd.reason,why);
             return(false);
         }
@@ -285,7 +280,7 @@ bool RenderTargetData::TxConvergeUseSet(uint32_t slot,uint64_t qid,
 
     if(qid==0u)
     {
-        LogError("[RenderTargetData] 用途收敛缺少队列身份 slot=%u (%s)",slot,why);
+        LogErrorF("[RenderTargetData] 用途收敛缺少队列身份 slot={} ({})",slot,why);
         return(false);
     }
 
@@ -296,7 +291,7 @@ bool RenderTargetData::TxConvergeUseSet(uint32_t slot,uint64_t qid,
                                                  DependencyCompletion::Complete);
         if(!rd.Ok())
         {
-            LogError("[RenderTargetData] 用途完成回报被拒 slot=%u serial=%llu status=%s reason=%s (%s)",
+            LogErrorF("[RenderTargetData] 用途完成回报被拒 slot={} serial={} status={} reason={} ({})",
                      slot,(unsigned long long)deps[i].token.submit_serial,
                      FrameSubmitStatusName(rd.status),rd.reason,why);
             return(false);
@@ -307,7 +302,7 @@ bool RenderTargetData::TxConvergeUseSet(uint32_t slot,uint64_t qid,
     us.GetReport(rep);
     if(rep.submits_live>0u)
     {
-        LogError("[RenderTargetData] 用途仍有未证明提交 slot=%u live=%u deps=%d (%s)",
+        LogErrorF("[RenderTargetData] 用途仍有未证明提交 slot={} live={} deps={} ({})",
                  slot,rep.submits_live,dep_count,why);
         return(false);
     }
@@ -336,7 +331,7 @@ bool RenderTargetData::TxConvergeForReuse(uint32_t slot)
         // 设备丢失场景由 R3-D/E 的关闭仲裁处理。
         AnsiString line;
         tx.AppendReportLine(line);
-        LogError("[RenderTargetData] BeginRender 事务冻结⇒硬阻塞该槽 slot=%u state=%s reason=%s | %s",
+        LogErrorF("[RenderTargetData] BeginRender 事务冻结⇒硬阻塞该槽 slot={} state={} reason={} | {}",
                  slot,FrameSubmissionStateName(st),tx.GetLastDiag().reason,line.c_str());
         return(false);
     }
@@ -345,7 +340,7 @@ bool RenderTargetData::TxConvergeForReuse(uint32_t slot)
     {
         AnsiString line;
         tx.AppendReportLine(line);
-        LogError("[RenderTargetData] BeginRender 事务已隔离⇒硬阻塞该槽 slot=%u | %s",slot,line.c_str());
+        LogErrorF("[RenderTargetData] BeginRender 事务已隔离⇒硬阻塞该槽 slot={} | {}",slot,line.c_str());
         return(false);
     }
 
@@ -360,7 +355,7 @@ bool RenderTargetData::TxConvergeForReuse(uint32_t slot)
 
         if(qid==0u)
         {
-            LogError("[RenderTargetData] BeginRender 槽缺少队列,无法证明完成 slot=%u",slot);
+            LogErrorF("[RenderTargetData] BeginRender 槽缺少队列,无法证明完成 slot={}",slot);
             return(false);
         }
 
@@ -371,8 +366,7 @@ bool RenderTargetData::TxConvergeForReuse(uint32_t slot)
         {
             if(deps[i].queue_instance!=qid)
             {
-                LogError("[RenderTargetData] BeginRender 存在外来队列依赖 slot=%u dep_queue=%llu "
-                         "本槽队列=%llu serial=%u ⇒ 本批无法证明,硬阻塞",
+                LogErrorF("[RenderTargetData] BeginRender 存在外来队列依赖 slot={} dep_queue={} 本槽队列={} serial={} ⇒ 本批无法证明,硬阻塞",
                          slot,(unsigned long long)deps[i].queue_instance,(unsigned long long)qid,
                          (uint32_t)deps[i].token.submit_serial);
                 return(false);
@@ -382,8 +376,7 @@ bool RenderTargetData::TxConvergeForReuse(uint32_t slot)
                                                      DependencyCompletion::Complete);
             if(!rd.Ok())
             {
-                LogError("[RenderTargetData] BeginRender ReportCompletion 被拒 slot=%u serial=%llu "
-                         "status=%s reason=%s",
+                LogErrorF("[RenderTargetData] BeginRender ReportCompletion 被拒 slot={} serial={} status={} reason={}",
                          slot,(unsigned long long)deps[i].token.submit_serial,
                          FrameSubmitStatusName(rd.status),rd.reason);
                 return(false);
@@ -397,7 +390,7 @@ bool RenderTargetData::TxConvergeForReuse(uint32_t slot)
         {
             AnsiString line;
             tx.AppendReportLine(line);
-            LogError("[RenderTargetData] BeginRender 引用未能退休⇒硬阻塞该槽 slot=%u | %s",slot,line.c_str());
+            LogErrorF("[RenderTargetData] BeginRender 引用未能退休⇒硬阻塞该槽 slot={} | {}",slot,line.c_str());
             return(false);
         }
 
@@ -413,7 +406,7 @@ bool RenderTargetData::TxConvergeForReuse(uint32_t slot)
     const FrameDiag dd = tx.RequestDiscard("slot-reuse-unsubmitted");
     if(!dd.Ok())
     {
-        LogError("[RenderTargetData] BeginRender RequestDiscard 失败 slot=%u state=%s status=%s reason=%s",
+        LogErrorF("[RenderTargetData] BeginRender RequestDiscard 失败 slot={} state={} status={} reason={}",
                  slot,FrameSubmissionStateName(st),FrameSubmitStatusName(dd.status),dd.reason);
         return(false);
     }
@@ -437,7 +430,7 @@ void RenderTargetData::TxConfirmPendingDiscard(uint32_t slot)
     const FrameDiag cd = tx.ConfirmDiscard(TxOwner(),"cmdbuf-reset");
     if(!cd.Ok())
     {
-        LogError("[RenderTargetData] TxConfirmPendingDiscard 失败 slot=%u status=%s reason=%s",
+        LogErrorF("[RenderTargetData] TxConfirmPendingDiscard 失败 slot={} status={} reason={}",
                  slot,FrameSubmitStatusName(cd.status),cd.reason);
         return;
     }
@@ -462,7 +455,7 @@ void RenderTargetData::TxOpen(uint32_t slot)
     tx_frame_refs = 0u;
     if(!tx.Open(tx_frame_serial,0u,kFrameSubmissionDefaultMaxRefs,"offscreen-rt"))
     {
-        LogError("[RenderTargetData] TxOpen 失败 slot=%u state=%s frame=%llu",
+        LogErrorF("[RenderTargetData] TxOpen 失败 slot={} state={} frame={}",
                  slot,FrameSubmissionStateName(tx.GetState()),(unsigned long long)tx_frame_serial);
         return;
     }
@@ -499,8 +492,7 @@ void RenderTargetData::TxOpen(uint32_t slot)
             }
             else
             {
-                LogWarning("[RenderTargetData] TxOpen 颜色附件引用被拒 slot=%u index=%u tex=%llu "
-                           "status=%s reason=%s",
+                LogWarningF("[RenderTargetData] TxOpen 颜色附件引用被拒 slot={} index={} tex={} status={} reason={}",
                            slot,i,(unsigned long long)color_texture->GetUniqueID(),
                            FrameSubmitStatusName(ad.status),ad.reason);
             }
@@ -520,7 +512,7 @@ void RenderTargetData::TxOpen(uint32_t slot)
         }
         else
         {
-            LogWarning("[RenderTargetData] TxOpen 深度附件引用被拒 slot=%u tex=%llu status=%s reason=%s",
+            LogWarningF("[RenderTargetData] TxOpen 深度附件引用被拒 slot={} tex={} status={} reason={}",
                        slot,(unsigned long long)current_depth->GetUniqueID(),
                        FrameSubmitStatusName(ad.status),ad.reason);
         }
@@ -530,7 +522,7 @@ void RenderTargetData::TxOpen(uint32_t slot)
     {
         // 有附件却一个引用都没拿到 ⇒ 后面的 PrepareSubmit 必然被拒（no-active-refs），
         // 这里先给出可读原因，真正的硬阻塞发生在 SubmitDetailed。
-        LogError("[RenderTargetData] TxOpen 附件引用全部未取得 slot=%u expect=%u frame=%llu ⇒ 本帧将被阻塞",
+        LogErrorF("[RenderTargetData] TxOpen 附件引用全部未取得 slot={} expect={} frame={} ⇒ 本帧将被阻塞",
                  slot,expect,(unsigned long long)tx_frame_serial);
     }
 }
@@ -547,7 +539,7 @@ void RenderTargetData::TxMarkEnd(bool ended,const char *why)
         const FrameDiag md = tx.MarkRecorded(TxOwner());
         if(!md.Ok())
         {
-            LogError("[RenderTargetData] TxMarkEnd MarkRecorded 失败 slot=%u state=%s status=%s reason=%s",
+            LogErrorF("[RenderTargetData] TxMarkEnd MarkRecorded 失败 slot={} state={} status={} reason={}",
                      slot_index,FrameSubmissionStateName(tx.GetState()),
                      FrameSubmitStatusName(md.status),md.reason);
         }
@@ -561,7 +553,7 @@ void RenderTargetData::TxMarkEnd(bool ended,const char *why)
         TxAuditAddDiscards(1);
     else if(dd.status!=FrameSubmitStatus::Already)
     {
-        LogError("[RenderTargetData] TxMarkEnd RequestDiscard 失败 slot=%u state=%s status=%s reason=%s",
+        LogErrorF("[RenderTargetData] TxMarkEnd RequestDiscard 失败 slot={} state={} status={} reason={}",
                  slot_index,FrameSubmissionStateName(tx.GetState()),
                  FrameSubmitStatusName(dd.status),dd.reason);
     }
@@ -587,7 +579,7 @@ void RenderTargetData::TxRetireAll(const char *proof)
         {
             AnsiString line;
             tx.AppendReportLine(line);
-            LogError("[RenderTargetData] Clear 事务无法收敛（冻结/隔离）slot=%u state=%s | %s",
+            LogErrorF("[RenderTargetData] Clear 事务无法收敛（冻结/隔离）slot={} state={} | {}",
                      slot,FrameSubmissionStateName(st),line.c_str());
             continue;
         }
@@ -605,7 +597,7 @@ void RenderTargetData::TxRetireAll(const char *proof)
             {
                 if(deps[i].queue_instance!=qid)
                 {
-                    LogError("[RenderTargetData] Clear 存在外来队列依赖 slot=%u dep_queue=%llu (%s)",
+                    LogErrorF("[RenderTargetData] Clear 存在外来队列依赖 slot={} dep_queue={} ({})",
                              slot,(unsigned long long)deps[i].queue_instance,why);
                     proven = false;
                     break;
@@ -630,7 +622,7 @@ void RenderTargetData::TxRetireAll(const char *proof)
                 {
                     const FrameDiag rd = cmd->ConfirmUseReset("rt-clear");
                     if(!rd.Ok())
-                        LogWarning("[RenderTargetData] Clear 用途重置被拒 slot=%u status=%s reason=%s (%s)",
+                        LogWarningF("[RenderTargetData] Clear 用途重置被拒 slot={} status={} reason={} ({})",
                                    slot,FrameSubmitStatusName(rd.status),rd.reason,why);
                 }
             }
@@ -639,7 +631,7 @@ void RenderTargetData::TxRetireAll(const char *proof)
             {
                 AnsiString line;
                 tx.AppendReportLine(line);
-                LogError("[RenderTargetData] Clear 引用未退休 slot=%u | %s",slot,line.c_str());
+                LogErrorF("[RenderTargetData] Clear 引用未退休 slot={} | {}",slot,line.c_str());
             }
             continue;
         }
@@ -648,7 +640,7 @@ void RenderTargetData::TxRetireAll(const char *proof)
         const FrameDiag dd = tx.RequestDiscard("rt-clear-unsubmitted");
         if(!dd.Ok())
         {
-            LogError("[RenderTargetData] Clear RequestDiscard 失败 slot=%u state=%s status=%s reason=%s",
+            LogErrorF("[RenderTargetData] Clear RequestDiscard 失败 slot={} state={} status={} reason={}",
                      slot,FrameSubmissionStateName(tx.GetState()),
                      FrameSubmitStatusName(dd.status),dd.reason);
             continue;
@@ -657,7 +649,7 @@ void RenderTargetData::TxRetireAll(const char *proof)
         const FrameDiag cd = tx.ConfirmDiscard(TxOwner(),"rt-clear");
         if(!cd.Ok())
         {
-            LogError("[RenderTargetData] Clear ConfirmDiscard 失败 slot=%u status=%s reason=%s",
+            LogErrorF("[RenderTargetData] Clear ConfirmDiscard 失败 slot={} status={} reason={}",
                      slot,FrameSubmitStatusName(cd.status),cd.reason);
             continue;
         }
@@ -724,12 +716,12 @@ RenderCmdBuffer *RenderTargetData::BeginRender()
     Queue *queue=queues[next_slot_index];
     if(!queue)
     {
-        LogError("[RenderTargetData] BeginRender missing queue for slot=%u",next_slot_index);
+        LogErrorF("[RenderTargetData] BeginRender missing queue for slot={}",next_slot_index);
         return nullptr;
     }
     if(!queue->WaitLastSubmitFence())
     {
-        LogError("[RenderTargetData] BeginRender fence wait failed slot=%u queue=%p",
+        LogErrorF("[RenderTargetData] BeginRender fence wait failed slot={} queue={:p}",
                  next_slot_index,(void*)queue);
         return nullptr;
     }
@@ -740,7 +732,7 @@ RenderCmdBuffer *RenderTargetData::BeginRender()
     // 收敛不了（冻结/隔离/外来队列依赖/引用无法退休）⇒ 硬阻塞本槽，不重录。
     if(!TxEnsure())
     {
-        LogError("[RenderTargetData] BeginRender 事务数组分配失败 slot_count=%u",slot_count);
+        LogErrorF("[RenderTargetData] BeginRender 事务数组分配失败 slot_count={}",slot_count);
         return nullptr;
     }
 
@@ -759,7 +751,7 @@ RenderCmdBuffer *RenderTargetData::BeginRender()
 
     if(!cmd_buf->Begin())
     {
-        LogError("[RenderTargetData] BeginRender command buffer begin failed slot=%u cmd=%p",
+        LogErrorF("[RenderTargetData] BeginRender command buffer begin failed slot={} cmd={:p}",
                  slot_index,(void*)(VkCommandBuffer)*cmd_buf);
         slot_index=previous_slot_index;
         return nullptr;
@@ -820,7 +812,7 @@ bool RenderTargetData::EndRender()
 
 void RenderTargetData::Clear()
 {
-    LogDebug("[RenderTargetData] Clear");
+    LogDebugF("[RenderTargetData] Clear");
 
     if(fbos)
     {
@@ -853,7 +845,7 @@ void RenderTargetData::Clear()
         const VkResult idle = RunRawQueueOp(tracker,device->GetGraphicsQueue(),
                                             [this](){ return device->WaitIdleResult(); });
         if(idle!=VK_SUCCESS)
-            LogError("[RenderTargetData] Clear WaitIdle 未成功 result=%d,事务无法全部收敛",(int)idle);
+            LogErrorF("[RenderTargetData] Clear WaitIdle 未成功 result={},事务无法全部收敛",(int)idle);
 
         TxRetireAll("device-idle");
     }

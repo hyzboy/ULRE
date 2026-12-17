@@ -17,7 +17,7 @@ bool BindlessTextureManager::InitDescriptorBuffer()
 
     if (!attr_->physical_device->SupportDescriptorBuffer())
     {
-        LogError(u8"[BindlessTextureManager] 硬件或驱动不支持 VK_EXT_descriptor_buffer");
+        LogErrorF("[BindlessTextureManager] 硬件或驱动不支持 VK_EXT_descriptor_buffer");
         return false;
     }
 
@@ -27,7 +27,7 @@ bool BindlessTextureManager::InitDescriptorBuffer()
         !attr_->cmd_bind_descriptor_buffers ||
         !attr_->cmd_set_descriptor_buffer_offsets)
     {
-        LogError(u8"[BindlessTextureManager] Descriptor Buffer 扩展函数指针未正确加载");
+        LogErrorF("[BindlessTextureManager] Descriptor Buffer 扩展函数指针未正确加载");
         return false;
     }
 
@@ -75,7 +75,7 @@ bool BindlessTextureManager::InitDescriptorBuffer()
 
         if (vkCreateDescriptorSetLayout(device_, &layout_ci, nullptr, &layout_) != VK_SUCCESS)
         {
-            LogError(u8"[BindlessTextureManager] 创建 Descriptor Buffer 布局失败");
+            LogErrorF("[BindlessTextureManager] 创建 Descriptor Buffer 布局失败");
             return false;
         }
 
@@ -110,7 +110,7 @@ bool BindlessTextureManager::InitDescriptorBuffer()
 
     if (vkCreateBuffer(device_, &buf_ci, nullptr, &desc_buffer_) != VK_SUCCESS)
     {
-        LogError(u8"[BindlessTextureManager] vkCreateBuffer 失败");
+        LogErrorF("[BindlessTextureManager] vkCreateBuffer 失败");
         Destroy();
         return false;
     }
@@ -135,7 +135,7 @@ bool BindlessTextureManager::InitDescriptorBuffer()
     }
     if (mem_type < 0)
     {
-        LogError(u8"[BindlessTextureManager] 无法为 Descriptor Buffer 找到合适的 host-visible 内存类型");
+        LogErrorF("[BindlessTextureManager] 无法为 Descriptor Buffer 找到合适的 host-visible 内存类型");
         Destroy();
         return false;
     }
@@ -152,7 +152,7 @@ bool BindlessTextureManager::InitDescriptorBuffer()
 
     if (vkAllocateMemory(device_, &alloc_info, nullptr, &desc_memory_) != VK_SUCCESS)
     {
-        LogError(u8"[BindlessTextureManager] vkAllocateMemory 失败");
+        LogErrorF("[BindlessTextureManager] vkAllocateMemory 失败");
         Destroy();
         return false;
     }
@@ -163,14 +163,14 @@ bool BindlessTextureManager::InitDescriptorBuffer()
 
     if (vkBindBufferMemory(device_, desc_buffer_, desc_memory_, 0) != VK_SUCCESS)
     {
-        LogError(u8"[BindlessTextureManager] vkBindBufferMemory 失败");
+        LogErrorF("[BindlessTextureManager] vkBindBufferMemory 失败");
         Destroy();
         return false;
     }
 
     if (vkMapMemory(device_, desc_memory_, 0, layout_size_, 0, reinterpret_cast<void**>(&mapped_ptr_)) != VK_SUCCESS)
     {
-        LogError(u8"[BindlessTextureManager] vkMapMemory 失败");
+        LogErrorF("[BindlessTextureManager] vkMapMemory 失败");
         Destroy();
         return false;
     }
@@ -184,7 +184,7 @@ bool BindlessTextureManager::InitDescriptorBuffer()
 
     if (desc_buffer_address_ == 0)
     {
-        LogError(u8"[BindlessTextureManager] vkGetBufferDeviceAddress 获取地址失败");
+        LogErrorF("[BindlessTextureManager] vkGetBufferDeviceAddress 获取地址失败");
         Destroy();
         return false;
     }
@@ -192,7 +192,7 @@ bool BindlessTextureManager::InitDescriptorBuffer()
     attr_->use_descriptor_buffer = true;
     use_descriptor_buffer_       = true;
 
-    LogInfo(u8"[BindlessTextureManager] 初始化 Descriptor Buffer 模式成功 (layout_size=%llu, offsets=[%llu, %llu, %llu], sampledImageSize=%zu, samplerSize=%zu, addr=0x%llx)",
+    LogInfoF("[BindlessTextureManager] 初始化 Descriptor Buffer 模式成功 (layout_size={}, offsets=[{}, {}, {}], sampledImageSize={}, samplerSize={}, addr=0x{:x})",
             static_cast<unsigned long long>(layout_size_),
             static_cast<unsigned long long>(binding_offset_0_),
             static_cast<unsigned long long>(binding_offset_1_),
@@ -222,7 +222,7 @@ bool BindlessTextureManager::InitDescriptorPool()
 
     if (vkCreateDescriptorPool(device_, &pool_ci, nullptr, &pool_) != VK_SUCCESS)
     {
-        LogError(u8"[BindlessTextureManager] Failed to create descriptor pool");
+        LogErrorF("[BindlessTextureManager] Failed to create descriptor pool");
         return false;
     }
 
@@ -267,7 +267,7 @@ bool BindlessTextureManager::InitDescriptorPool()
 
     if (vkCreateDescriptorSetLayout(device_, &layout_ci, nullptr, &layout_) != VK_SUCCESS)
     {
-        LogError(u8"[BindlessTextureManager] Failed to create descriptor set layout");
+        LogErrorF("[BindlessTextureManager] Failed to create descriptor set layout");
         return false;
     }
 
@@ -284,13 +284,13 @@ bool BindlessTextureManager::InitDescriptorPool()
 
     if (vkAllocateDescriptorSets(device_, &alloc_info, &set_) != VK_SUCCESS)
     {
-        LogError(u8"[BindlessTextureManager] Failed to allocate descriptor set");
+        LogErrorF("[BindlessTextureManager] Failed to allocate descriptor set");
         return false;
     }
 
     use_descriptor_buffer_ = false;
 
-    LogInfo(u8"[BindlessTextureManager] 初始化 DescriptorPool 模式成功 (max_tex=%u, max_sampler=%u)", kMax, kMaxSampler);
+    LogInfoF("[BindlessTextureManager] 初始化 DescriptorPool 模式成功 (max_tex={}, max_sampler={})", kMax, kMaxSampler);
     return true;
 }
 #endif//HGL_VK_DESCRIPTOR_POOL_FALLBACK
@@ -323,12 +323,12 @@ bool BindlessTextureManager::Init(VkDevice device, DeviceAttribute *attr)
             return true;
 
 #if HGL_VK_DESCRIPTOR_POOL_FALLBACK
-        LogWarning(u8"[BindlessTextureManager] 初始化 Descriptor Buffer 模式失败，回退到 DescriptorPool 模式");
+        LogWarningF("[BindlessTextureManager] 初始化 Descriptor Buffer 模式失败，回退到 DescriptorPool 模式");
         Destroy();
         device_ = device;
         attr_   = attr;
 #else
-        LogError(u8"[BindlessTextureManager] 初始化 Descriptor Buffer 模式失败");
+        LogErrorF("[BindlessTextureManager] 初始化 Descriptor Buffer 模式失败");
         return false;
 #endif//HGL_VK_DESCRIPTOR_POOL_FALLBACK
     }
@@ -336,7 +336,7 @@ bool BindlessTextureManager::Init(VkDevice device, DeviceAttribute *attr)
 #if HGL_VK_DESCRIPTOR_POOL_FALLBACK
     return InitDescriptorPool();
 #else
-    LogError(u8"[BindlessTextureManager] 设备未启用 Descriptor Buffer，无可用回退路径");
+    LogErrorF("[BindlessTextureManager] 设备未启用 Descriptor Buffer，无可用回退路径");
     return false;
 #endif//HGL_VK_DESCRIPTOR_POOL_FALLBACK
 }
@@ -359,8 +359,7 @@ void BindlessTextureManager::Destroy()
     const uint32_t retiring = slot_allocator_.GetRetiringCount();
 
     if (retiring != 0)
-        LogWarning(u8"[BindlessTextureManager] 关闭时 %u 个纹理槽仍在等完成证明，"
-                   u8"随描述符缓冲一并失效（无完成证明，故不计为已收敛）", retiring);
+        LogWarningF("[BindlessTextureManager] 关闭时 {} 个纹理槽仍在等完成证明，随描述符缓冲一并失效（无完成证明，故不计为已收敛）", retiring);
 
     Device *owner = Device::FromDevice(device_);
 
@@ -445,7 +444,7 @@ uint32_t BindlessTextureManager::AllocateHandle(Texture *placeholder_tex)
     const uint32_t tex_handle = slot_allocator_.Allocate();
     if(tex_handle==0)
     {
-        LogError(u8"[BindlessTextureManager] texture slot pool exhausted (max=%u)", kMax);
+        LogErrorF("[BindlessTextureManager] texture slot pool exhausted (max={})", kMax);
         return 0;
     }
     if (placeholder_tex)
@@ -481,7 +480,7 @@ bool BindlessTextureManager::UpdateTextureHandle(uint32_t tex_handle, Texture *t
      && tex_layout != VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
      && tex_layout != VK_IMAGE_LAYOUT_GENERAL)
     {
-        LogWarning(u8"[BindlessTextureManager] 纹理 %p 当前布局 %d 不可采样，按 SHADER_READ_ONLY_OPTIMAL 注册",
+        LogWarningF("[BindlessTextureManager] 纹理 {:p} 当前布局 {} 不可采样，按 SHADER_READ_ONLY_OPTIMAL 注册",
                    (const void *)tex, static_cast<int>(tex_layout));
     }
 
@@ -496,7 +495,7 @@ bool BindlessTextureManager::UpdateTextureHandle(uint32_t tex_handle, Texture *t
 
     if (img_info.imageView == VK_NULL_HANDLE)
     {
-        LogError(u8"[BindlessTextureManager] Failed to get valid image view for texture %p", (const void *)tex);
+        LogErrorF("[BindlessTextureManager] Failed to get valid image view for texture {:p}", (const void *)tex);
         return false;
     }
 
@@ -535,11 +534,11 @@ bool BindlessTextureManager::UpdateTextureHandle(uint32_t tex_handle, Texture *t
         attr_->get_descriptor(device_, &get_info, sampled_image_desc_size_, mapped_ptr_ + item_offset);
     }
 
-    LogInfo(u8"[BindlessTextureManager] Update handle=%u tex=%p (%s) view=%p",
+    LogInfoF("[BindlessTextureManager] Update handle={} tex={:p} ({}) view={:p}",
             tex_handle,
             (const void *)tex,
             cube_view ? "cubearray" : "2darray",
-            img_info.imageView);
+            (const void *)img_info.imageView);
     return true;
 }
 
@@ -635,7 +634,7 @@ bool BindlessTextureManager::RegisterSamplerHandles(const VkSampler *handles, ui
         return false;
     if (count > kMaxSampler)
     {
-        LogError(u8"[BindlessTextureManager] sampler count %u exceeds max %u", count, kMaxSampler);
+        LogErrorF("[BindlessTextureManager] sampler count {} exceeds max {}", count, kMaxSampler);
         return false;
     }
 
@@ -648,7 +647,7 @@ bool BindlessTextureManager::RegisterSamplerHandles(const VkSampler *handles, ui
     {
         if (handles[i] == VK_NULL_HANDLE)
         {
-            LogError(u8"[BindlessTextureManager] null sampler handle idx=%u", i);
+            LogErrorF("[BindlessTextureManager] null sampler handle idx={}", i);
             return false;
         }
 
@@ -658,7 +657,7 @@ bool BindlessTextureManager::RegisterSamplerHandles(const VkSampler *handles, ui
             return false;
     }
 
-    LogInfo(u8"[BindlessTextureManager] Registered %u sampler handles (non-owning)", count);
+    LogInfoF("[BindlessTextureManager] Registered {} sampler handles (non-owning)", count);
     return true;
 }
 
@@ -669,8 +668,7 @@ void BindlessTextureManager::ClearSamplerHandles()
     // 违反「描述符仍可能引用该采样器期间不得销毁」的约束。
     if (samplers_owned_)
     {
-        LogWarning(u8"[BindlessTextureManager] ClearSamplerHandles 时仍有自建句柄（%u 个）："
-                     u8"调用方应先按 OwnsSamplers() 自行销毁", samplers_.GetCount());
+        LogWarningF("[BindlessTextureManager] ClearSamplerHandles 时仍有自建句柄（{} 个）：调用方应先按 OwnsSamplers() 自行销毁", samplers_.GetCount());
     }
 
     samplers_.Clear();
@@ -684,7 +682,7 @@ bool BindlessTextureManager::RegisterSamplers(const VkSamplerCreateInfo *infos, 
         return false;
     if (count > kMaxSampler)
     {
-        LogError(u8"[BindlessTextureManager] sampler count %u exceeds max %u", count, kMaxSampler);
+        LogErrorF("[BindlessTextureManager] sampler count {} exceeds max {}", count, kMaxSampler);
         return false;
     }
 
@@ -706,7 +704,7 @@ bool BindlessTextureManager::RegisterSamplers(const VkSamplerCreateInfo *infos, 
         VkSampler samp = VK_NULL_HANDLE;
         if (vkCreateSampler(device_, &infos[i], nullptr, &samp) != VK_SUCCESS)
         {
-            LogError(u8"[BindlessTextureManager] vkCreateSampler failed idx=%u", i);
+            LogErrorF("[BindlessTextureManager] vkCreateSampler failed idx={}", i);
             return false;
         }
         samplers_.Add(samp);
@@ -715,7 +713,7 @@ bool BindlessTextureManager::RegisterSamplers(const VkSamplerCreateInfo *infos, 
             return false;
     }
 
-    LogInfo(u8"[BindlessTextureManager] Registered %u samplers (owning)", count);
+    LogInfoF("[BindlessTextureManager] Registered {} samplers (owning)", count);
     return true;
 }
 

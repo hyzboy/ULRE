@@ -48,21 +48,20 @@ Queue::Queue(const DeviceAttribute *attr,VkQueue q,Fence **fl,const uint32_t fc)
         }
         else
         {
-            LogError("[QUEUE] Queue RegisterRing failed - instance=%llu fence_count=%u",
+            LogErrorF("[QUEUE] Queue RegisterRing failed - instance={} fence_count={}",
                      (unsigned long long)instance_id,fc);
         }
     }
     else
     {
-        LogError("[QUEUE] Queue has no submission tracker ring - instance=%llu tracker=%p "
-                 "queue=%p fence_count=%u, submissions will be rejected",
+        LogErrorF("[QUEUE] Queue has no submission tracker ring - instance={} tracker={:p} queue={:p} fence_count={}, submissions will be rejected",
                  (unsigned long long)instance_id,(void*)tracker,(void*)q,fc);
     }
 }
 
 Queue::~Queue()
 {
-    LogDebug("Queue::~Queue() - fence_count=%u instance=%llu registered=%d",
+    LogDebugF("Queue::~Queue() - fence_count={} instance={} registered={}",
              fence_count,(unsigned long long)instance_id,ring_registered?1:0);
 
     // 只注销身份，不删除 fence：仍在飞（或仍被证据引用）的记录与 fence 由 tracker 保活，
@@ -72,7 +71,7 @@ Queue::~Queue()
 
     // 仅未成功移交 tracker 的兜底路径才会走到这里（正常路径 fence_list 已为 nullptr）。
     SAFE_CLEAR_OBJECT_ARRAY_OBJECT(fence_list,fence_count)
-    LogDebug("Queue::~Queue() - Complete");
+    LogDebugF("Queue::~Queue() - Complete");
 }
 
 bool Queue::WaitQueue()
@@ -82,12 +81,12 @@ bool Queue::WaitQueue()
 
     if(queue==VK_NULL_HANDLE)
     {
-        LogError("[QUEUE] WaitQueue called with null queue");
+        LogErrorF("[QUEUE] WaitQueue called with null queue");
         return false;
     }
 
     if(tracker==nullptr)
-        LogWarning("[QUEUE] WaitQueue without submission tracker: queue calls are not serialized queue=%p",(void*)queue);
+        LogWarningF("[QUEUE] WaitQueue without submission tracker: queue calls are not serialized queue={:p}",(void*)queue);
 
     // R1-3 物理队列同步域：submit / present / queue wait 是同一个 VkQueue 上的
     // external-synchronization 对象，必须互斥。域锁**只**允许被本函数这类
@@ -104,7 +103,7 @@ bool Queue::WaitQueue()
     {
         if(result==VK_ERROR_DEVICE_LOST)
             device_lost=true;
-        LogError("[QUEUE] vkQueueWaitIdle failed queue=%p result=%d",
+        LogErrorF("[QUEUE] vkQueueWaitIdle failed queue={:p} result={}",
                  (void*)queue,static_cast<int>(result));
         return false;
     }
@@ -119,7 +118,7 @@ bool Queue::WaitQueueBounded(const uint64_t time_out_ns)
 
     if(queue==VK_NULL_HANDLE)
     {
-        LogError("[QUEUE] WaitQueueBounded called with null queue");
+        LogErrorF("[QUEUE] WaitQueueBounded called with null queue");
         return false;
     }
 
@@ -127,7 +126,7 @@ bool Queue::WaitQueueBounded(const uint64_t time_out_ns)
     // 这是唯一可用的证据，且调用方已显式选择有界入口，退回时如实记录。
     if(!ring_registered || tracker==nullptr)
     {
-        LogWarning("[QUEUE] WaitQueueBounded without token evidence: falling back to queue wait queue=%p",
+        LogWarningF("[QUEUE] WaitQueueBounded without token evidence: falling back to queue wait queue={:p}",
                    (void*)queue);
         return WaitQueue();
     }
@@ -152,7 +151,7 @@ bool Queue::WaitQueueBounded(const uint64_t time_out_ns)
     if(result == SubmissionQueryResult::DeviceLost)
         device_lost = true;
 
-    LogError("[QUEUE] WaitQueueBounded not proven complete queue=%p serial=%llu result=%d",
+    LogErrorF("[QUEUE] WaitQueueBounded not proven complete queue={:p} serial={} result={}",
              (void*)queue,static_cast<unsigned long long>(target),static_cast<int>(result));
     return false;
 }
@@ -164,7 +163,7 @@ VkResult Queue::Present(const VkPresentInfoKHR *pi)
 
     // R1-3：present 与 submit/queue wait 同域（同一个 VkQueue）。
     if(tracker==nullptr)
-        LogWarning("[QUEUE] Present without submission tracker: queue calls are not serialized queue=%p",(void*)queue);
+        LogWarningF("[QUEUE] Present without submission tracker: queue calls are not serialized queue={:p}",(void*)queue);
 
     QueueSyncGuard guard(tracker,queue);
 
@@ -200,7 +199,7 @@ bool Queue::WaitLastSubmitFence(const bool wait_all,uint64_t time_out)
 
     if(fence_object==nullptr)
     {
-        LogError("[FENCE] WaitLastSubmit has invalid fence slot=%u fence_count=%u",slot,fence_count);
+        LogErrorF("[FENCE] WaitLastSubmit has invalid fence slot={} fence_count={}",slot,fence_count);
         return false;
     }
 
@@ -211,7 +210,7 @@ bool Queue::WaitLastSubmitFence(const bool wait_all,uint64_t time_out)
     {
         if(result==VK_ERROR_DEVICE_LOST)
             device_lost=true;
-        LogWarning("[FENCE] WaitLastSubmit FAILED res=%d fence=%p slot=%u submit=%llu queue=%p timeout_ns=%llu",
+        LogWarningF("[FENCE] WaitLastSubmit FAILED res={} fence={:p} slot={} submit={} queue={:p} timeout_ns={}",
                    static_cast<int>(result),(void*)(VkFence)*fence_object,slot,
                    static_cast<unsigned long long>(serial),(void*)queue,
                    static_cast<unsigned long long>(time_out));
@@ -237,7 +236,7 @@ bool Queue::WaitFenceAt(const uint32_t fence_index,const uint64_t time_out)
 
     if(!ring_registered || tracker==nullptr)
     {
-        LogError("[FENCE] WaitFenceAt called without a registered submission ring slot=%u fence_count=%u queue=%p",
+        LogErrorF("[FENCE] WaitFenceAt called without a registered submission ring slot={} fence_count={} queue={:p}",
                  fence_index,fence_count,(void*)queue);
         return false;
     }
@@ -257,7 +256,7 @@ bool Queue::WaitFenceAt(const uint32_t fence_index,const uint64_t time_out)
 
         Fence *fence_object=tracker->GetRingFence(instance_id,fence_index);
 
-        LogWarning("[FENCE] WaitFenceAt FAILED res=%d fence=%p slot=%u submit=%llu queue=%p timeout_ns=%llu",
+        LogWarningF("[FENCE] WaitFenceAt FAILED res={} fence={:p} slot={} submit={} queue={:p} timeout_ns={}",
                    static_cast<int>(VK_TIMEOUT),(void*)(fence_object?(VkFence)*fence_object:VK_NULL_HANDLE),
                    fence_index,(unsigned long long)tracker->GetSubmitCount(instance_id),(void*)queue,
                    static_cast<unsigned long long>(time_out));
@@ -270,7 +269,7 @@ bool Queue::WaitFenceAt(const uint32_t fence_index,const uint64_t time_out)
         return false;
     }
 
-    LogError("[FENCE] WaitFenceAt invalid slot=%u fence_count=%u queue=%p",
+    LogErrorF("[FENCE] WaitFenceAt invalid slot={} fence_count={} queue={:p}",
              fence_index,fence_count,(void*)queue);
     return false;
 }
@@ -297,7 +296,7 @@ bool Queue::IsLastSubmitComplete() const
     const SubmissionQueryResult result=tracker->QueryToken(token);
 
     if(result!=SubmissionQueryResult::Complete && result!=SubmissionQueryResult::Pending)
-        MLogError(Vulkan, "[FENCE] IsLastSubmitComplete failed result=%d slot=%u submit=%llu queue=%p",
+        MLogErrorF(Vulkan,"[FENCE] IsLastSubmitComplete failed result={} slot={} submit={} queue={:p}",
                   static_cast<int>(result),slot,
                   static_cast<unsigned long long>(serial),(void*)queue);
 
@@ -391,7 +390,7 @@ SubmitResult Queue::SubmitDetailed(const VkCommandBuffer *cmd_buf,const uint32_t
         if(!device_lost_submit_reported)
         {
             device_lost_submit_reported=true;
-            LogError("[QUEUE] Submit blocked after VK_ERROR_DEVICE_LOST queue=%p submit=%llu",
+            LogErrorF("[QUEUE] Submit blocked after VK_ERROR_DEVICE_LOST queue={:p} submit={}",
                      (void*)queue,static_cast<unsigned long long>(GetSubmitCount()+1));
         }
         // device lost 后驱动调用被前置拦截 ⇒ 确定性「未提交」
@@ -401,7 +400,7 @@ SubmitResult Queue::SubmitDetailed(const VkCommandBuffer *cmd_buf,const uint32_t
     if(!cmd_buf||cb_count==0||!queue||!device
        ||(wait_count>0&&!waits)||(signal_count>0&&!signals))
     {
-        LogError("[QUEUE] Submit rejected invalid arguments queue=%p cmd_count=%u wait_count=%u signal_count=%u fence_count=%u",
+        LogErrorF("[QUEUE] Submit rejected invalid arguments queue={:p} cmd_count={} wait_count={} signal_count={} fence_count={}",
                  (void*)queue,cb_count,wait_count,signal_count,fence_count);
         return SubmitResult::NotSubmitted(instance_id,"invalid-arguments");
     }
@@ -417,7 +416,7 @@ SubmitResult Queue::SubmitDetailed(const VkCommandBuffer *cmd_buf,const uint32_t
         if(!closure_submit_reported)
         {
             closure_submit_reported=true;
-            LogError("[QUEUE] Submit blocked: device admissions closed queue=%p submit=%llu",
+            LogErrorF("[QUEUE] Submit blocked: device admissions closed queue={:p} submit={}",
                      (void*)queue,static_cast<unsigned long long>(GetSubmitCount()+1));
         }
         return SubmitResult::NotSubmitted(instance_id,"device-admissions-closed");
@@ -438,7 +437,7 @@ SubmitResult Queue::SubmitDetailed(const VkCommandBuffer *cmd_buf,const uint32_t
     // 因此不产生 token、不占用 fence 槽、不推进任何计数（冻结/环满时 fail closed）。
     if(!ring_registered || tracker==nullptr)
     {
-        LogError("[QUEUE] Submit rejected: submission ring not registered queue=%p fence_count=%u",
+        LogErrorF("[QUEUE] Submit rejected: submission ring not registered queue={:p} fence_count={}",
                  (void*)queue,fence_count);
         return SubmitResult::NotSubmitted(instance_id,"ring-unregistered");
     }
@@ -448,8 +447,7 @@ SubmitResult Queue::SubmitDetailed(const VkCommandBuffer *cmd_buf,const uint32_t
 
     if(!tracker->ReserveSubmission(instance_id,&submit_serial,&fence_slot))
     {
-        LogError("[QUEUE] Submit rejected: submission ring unavailable (frozen/closed/full) queue=%p "
-                 "fence_count=%u submit=%llu",
+        LogErrorF("[QUEUE] Submit rejected: submission ring unavailable (frozen/closed/full) queue={:p} fence_count={} submit={}",
                  (void*)queue,fence_count,
                  static_cast<unsigned long long>(tracker->GetSubmitCount(instance_id)+1));
         // 预留失败：驱动调用未发生，也没占用 fence 槽 ⇒ 确定性「未提交」
@@ -460,7 +458,7 @@ SubmitResult Queue::SubmitDetailed(const VkCommandBuffer *cmd_buf,const uint32_t
     {
         if(cmd_buf[i]==VK_NULL_HANDLE)
         {
-            LogError("[QUEUE] Submit rejected null command buffer index=%u/%u queue=%p",
+            LogErrorF("[QUEUE] Submit rejected null command buffer index={}/{} queue={:p}",
                      i,cb_count,(void*)queue);
             tracker->AbandonSubmission(instance_id,submit_serial,fence_slot);
             return SubmitResult::NotSubmitted(instance_id,"null-command-buffer");
@@ -550,7 +548,7 @@ SubmitResult Queue::SubmitDetailed(const VkCommandBuffer *cmd_buf,const uint32_t
 
     if(fence_object==nullptr)
     {
-        LogError("[FENCE] Submit has invalid fence slot=%u fence_count=%u queue=%p",
+        LogErrorF("[FENCE] Submit has invalid fence slot={} fence_count={} queue={:p}",
                  fence_slot,fence_count,(void*)queue);
         tracker->AbandonSubmission(instance_id,submit_serial,fence_slot);
         return SubmitResult::NotSubmitted(instance_id,"invalid-fence-slot");
@@ -559,7 +557,7 @@ SubmitResult Queue::SubmitDetailed(const VkCommandBuffer *cmd_buf,const uint32_t
     VkFence fence=*fence_object;
     if(fence==VK_NULL_HANDLE)
     {
-        LogError("[FENCE] Submit has null fence handle slot=%u queue=%p",
+        LogErrorF("[FENCE] Submit has null fence handle slot={} queue={:p}",
                  fence_slot,(void*)queue);
         tracker->AbandonSubmission(instance_id,submit_serial,fence_slot);
         return SubmitResult::NotSubmitted(instance_id,"null-fence-handle");
@@ -579,12 +577,12 @@ SubmitResult Queue::SubmitDetailed(const VkCommandBuffer *cmd_buf,const uint32_t
         // 「空语句 + illegal else」编译错误（C2181）。
         if(recycle==VK_ERROR_INITIALIZATION_FAILED)
         {
-            LogError("[FENCE] Submit fence slot unavailable slot=%u fence_count=%u queue=%p",
+            LogErrorF("[FENCE] Submit fence slot unavailable slot={} fence_count={} queue={:p}",
                      fence_slot,fence_count,(void*)queue);
         }
         else
         {
-            LogError("[FENCE] Submit cannot reuse fence slot=%u fence=%p result=%d next_submit=%llu queue=%p",
+            LogErrorF("[FENCE] Submit cannot reuse fence slot={} fence={:p} result={} next_submit={} queue={:p}",
                      fence_slot,(void*)fence,static_cast<int>(recycle),
                      static_cast<unsigned long long>(submit_serial),(void*)queue);
         }
@@ -601,7 +599,7 @@ SubmitResult Queue::SubmitDetailed(const VkCommandBuffer *cmd_buf,const uint32_t
     if(SubmissionFaults::Consume(kSubmissionFaultSubmitDriverFail))
     {
         tracker->AbandonSubmission(instance_id,submit_serial,fence_slot);
-        LogError("[QUEUE] Submit injected driver failure queue=%p submit=%llu (injected-driver-fail)",
+        LogErrorF("[QUEUE] Submit injected driver failure queue={:p} submit={} (injected-driver-fail)",
                  (void*)queue,static_cast<unsigned long long>(submit_serial));
         return SubmitResult::Failed(instance_id,"injected-driver-fail");
     }
@@ -609,7 +607,7 @@ SubmitResult Queue::SubmitDetailed(const VkCommandBuffer *cmd_buf,const uint32_t
     if(SubmissionFaults::Consume(kSubmissionFaultSubmitUnknown))
     {
         tracker->AbandonSubmission(instance_id,submit_serial,fence_slot);
-        LogError("[QUEUE] Submit injected undecidable result queue=%p submit=%llu (injected-unknown)",
+        LogErrorF("[QUEUE] Submit injected undecidable result queue={:p} submit={} (injected-unknown)",
                  (void*)queue,static_cast<unsigned long long>(submit_serial));
         return SubmitResult::Unknown(instance_id,"injected-unknown");
     }
@@ -643,8 +641,7 @@ SubmitResult Queue::SubmitDetailed(const VkCommandBuffer *cmd_buf,const uint32_t
         if(!tracker->CommitSubmission(instance_id,submit_serial,fence_slot,&new_token))
         {
             device_lost=true;
-            LogError("[QUEUE] CommitSubmission FAILED after successful vkQueueSubmit2 queue=%p "
-                     "slot=%u submit=%llu",
+            LogErrorF("[QUEUE] CommitSubmission FAILED after successful vkQueueSubmit2 queue={:p} slot={} submit={}",
                      (void*)queue,fence_slot,static_cast<unsigned long long>(submit_serial));
             new_token.Reset();
             binding_failed=true;
@@ -656,7 +653,7 @@ SubmitResult Queue::SubmitDetailed(const VkCommandBuffer *cmd_buf,const uint32_t
 
         if(result==VK_ERROR_DEVICE_LOST)
             device_lost=true;
-        LogError("[QUEUE] vkQueueSubmit2 failed result=%d queue=%p fence=%p fence_slot=%u submit=%llu cmd_count=%u wait_count=%u signal_count=%u",
+        LogErrorF("[QUEUE] vkQueueSubmit2 failed result={} queue={:p} fence={:p} fence_slot={} submit={} cmd_count={} wait_count={} signal_count={}",
                  static_cast<int>(result),(void*)queue,(void*)fence,fence_slot,
                  static_cast<unsigned long long>(submit_serial),cb_count,real_wait_count,real_signal_count);
     }
@@ -669,13 +666,13 @@ SubmitResult Queue::SubmitDetailed(const VkCommandBuffer *cmd_buf,const uint32_t
 
     if(sync_trace_enabled||result!=VK_SUCCESS)
     {
-        LogInfo("[QUEUE][SYNC] submit=%llu result=%d queue=%p fence=%p fence_slot=%u cmd_count=%u wait_count=%u signal_count=%u",
+        LogInfoF("[QUEUE][SYNC] submit={} result={} queue={:p} fence={:p} fence_slot={} cmd_count={} wait_count={} signal_count={}",
                 static_cast<unsigned long long>(submit_serial),
                 static_cast<int>(result),(void*)queue,(void*)fence,fence_slot,
                 cb_count,real_wait_count,real_signal_count);
 
         for(uint32_t i=0;i<cb_count;i++)
-            LogInfo("[QUEUE][SYNC]   cmd[%u]=%p",i,(void*)cmd_buf[i]);
+            LogInfoF("[QUEUE][SYNC]   cmd[{}]={:p}",i,(void*)cmd_buf[i]);
 
         uint32_t wait_info_index=0;
         for(uint32_t i=0;i<wait_count;i++)
@@ -684,7 +681,7 @@ SubmitResult Queue::SubmitDetailed(const VkCommandBuffer *cmd_buf,const uint32_t
                 continue;
 
             const VkSemaphoreSubmitInfo &info=wait_infos[wait_info_index++];
-            LogInfo("[QUEUE][SYNC]   wait[%u] semaphore=%p type=%s value=%llu stage=0x%llx",
+            LogInfoF("[QUEUE][SYNC]   wait[{}] semaphore={:p} type={} value={} stage=0x{:x}",
                     wait_info_index-1,(void*)info.semaphore,
                     waits[i].semaphore->IsTimeline()?"timeline":"binary",
                     static_cast<unsigned long long>(info.value),
@@ -698,7 +695,7 @@ SubmitResult Queue::SubmitDetailed(const VkCommandBuffer *cmd_buf,const uint32_t
                 continue;
 
             const VkSemaphoreSubmitInfo &info=signal_infos[signal_info_index++];
-            LogInfo("[QUEUE][SYNC]   signal[%u] semaphore=%p type=%s value=%llu stage=0x%llx",
+            LogInfoF("[QUEUE][SYNC]   signal[{}] semaphore={:p} type={} value={} stage=0x{:x}",
                     signal_info_index-1,(void*)info.semaphore,
                     signals[i].semaphore->IsTimeline()?"timeline":"binary",
                     static_cast<unsigned long long>(info.value),
@@ -782,7 +779,7 @@ SubmitResult Queue::SubmitDetailed(CommandBuffer *const *cmd_bufs,const uint32_t
 
         if(cmd_bufs[i]->IsBegin()&&!cmd_bufs[i]->End())
         {
-            LogError("[QUEUE] Submit aborted: vkEndCommandBuffer failed index=%u/%u cmd=%p queue=%p",
+            LogErrorF("[QUEUE] Submit aborted: vkEndCommandBuffer failed index={}/{} cmd={:p} queue={:p}",
                      i,cb_count,(void*)(VkCommandBuffer)*cmd_bufs[i],(void*)queue);
             return SubmitResult::NotSubmitted(instance_id,"end-command-buffer-failed");
         }
@@ -814,7 +811,7 @@ SubmitResult Queue::SubmitDetailed(CommandBuffer *const *cmd_bufs,const uint32_t
 
         if(active_count>=kResourceUseSetMaxGroup)
         {
-            LogError("[QUEUE] Submit rejected before driver: too many active use-sets queue=%p count=%u max=%u",
+            LogErrorF("[QUEUE] Submit rejected before driver: too many active use-sets queue={:p} count={} max={}",
                      (void*)queue,cb_count,kResourceUseSetMaxGroup);
             return SubmitResult::NotSubmitted(instance_id,"group-capacity-exhausted");
         }
@@ -827,7 +824,7 @@ SubmitResult Queue::SubmitDetailed(CommandBuffer *const *cmd_bufs,const uint32_t
         const FrameDiag gd=group.Prepare(active_sets,active_count);
         if(!gd.Ok())
         {
-            LogError("[QUEUE] Submit rejected before driver: use-set group queue=%p reason=%s",
+            LogErrorF("[QUEUE] Submit rejected before driver: use-set group queue={:p} reason={}",
                      (void*)queue,gd.reason);
             return SubmitResult::NotSubmitted(instance_id,gd.reason);
         }

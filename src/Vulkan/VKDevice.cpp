@@ -113,11 +113,11 @@ Device::~Device()
         for(IDeviceCloseContributor *c:close_contributors)
         {
             if(c)
-                MLogError(Vulkan, "[CLOSE] contributor still registered at device destruction: %s",
+                MLogErrorF(Vulkan,"[CLOSE] contributor still registered at device destruction: {}",
                           c->CloseContributorName());
         }
 
-        MLogError(Vulkan, "[CLOSE] device destroyed before %u dependent tree(s) retired (last status=%d)",
+        MLogErrorF(Vulkan,"[CLOSE] device destroyed before {} dependent tree(s) retired (last status={})",
                   GetCloseContributorCount(),static_cast<int>(close_report_.status));
     }
 
@@ -129,8 +129,7 @@ Device::~Device()
 
     if(!use_index_quiescent)
     {
-        MLogError(Vulkan, u8"[CLOSE] Device 析构时用途索引未排空（gen=%llu leases=%u in_flight=%u）："
-                    "保留依赖、tracker、VkDevice 与 DeviceAttribute，不做任何部分拆除",
+        MLogErrorF(Vulkan,"[CLOSE] Device 析构时用途索引未排空（gen={} leases={} in_flight={}）：保留依赖、tracker、VkDevice 与 DeviceAttribute，不做任何部分拆除",
                   static_cast<unsigned long long>(attr?attr->device_generation:0ull),
                   attr->UseIndexAccessCount(),attr->UseIndexInFlightQueries());
 
@@ -149,7 +148,7 @@ Device::~Device()
     {
         if(!close_report_.IsTerminalSuccess())
         {
-            MLogError(Vulkan, "[CLOSE] Device destroyed without a successful Close() (gen=%llu): dependents and Vk teardown degrade to destructor fallback",
+            MLogErrorF(Vulkan,"[CLOSE] Device destroyed without a successful Close() (gen={}): dependents and Vk teardown degrade to destructor fallback",
                       static_cast<unsigned long long>(attr?attr->device_generation:0ull));
         }
 
@@ -178,17 +177,17 @@ Device::~Device()
         DeviceCloseReport fallback;
 
         if(!attr->CloseVkObjects(fallback,true,0.0))
-            MLogError(Vulkan, u8"[CLOSE] Device 析构兜底拆除未完成（gen=%llu）：%s",
+            MLogErrorF(Vulkan,"[CLOSE] Device 析构兜底拆除未完成（gen={}）：{}",
                       static_cast<unsigned long long>(attr->device_generation),
-                      fallback.reason.IsEmpty()?AnsiString("unknown"):fallback.reason);
+                      fallback.reason.IsEmpty()?"unknown":fallback.reason.c_str());
     }
 
     // 在设备销毁前，输出所有未销毁的对象以检测泄漏
-    LogInfo("\n=== Device Destructor Called ===");
+    LogInfoF("\n=== Device Destructor Called ===");
 
     DumpTrackedObjects();
 
-    LogInfo("=== End Device Destructor ===");
+    LogInfoF("=== End Device Destructor ===");
 
     // 归还主人引用：仍有 `DeviceAttributeAccess` 令牌时属性对象继续存活（Vk 上下文
     // 已在关闭阶段拆除），最后一个令牌归还时才析构。这样「读到门指针、尚未进入
@@ -236,7 +235,7 @@ uint32_t Device::ReportUnclosedLiveDevices(const char *tag)
         if(!dev || dev->IsDeviceClosed()) continue;
 
         ++unclosed;
-        MLogError(Vulkan, "[CLOSE] live device never reached a terminal Close (caller=%s): vk=%llu gen=%llu %s",
+        MLogErrorF(Vulkan,"[CLOSE] live device never reached a terminal Close (caller={}): vk={} gen={} {}",
                   tag?tag:"?",
                   static_cast<unsigned long long>((uint64_t)(size_t)kv.first),
                   static_cast<unsigned long long>(dev->attr?dev->attr->device_generation:0ull),
@@ -244,7 +243,7 @@ uint32_t Device::ReportUnclosedLiveDevices(const char *tag)
     }
 
     if(unclosed==0)
-        MLogInfo(Vulkan, "[CLOSE] no unclosed live device (caller=%s)", tag?tag:"?");
+        MLogInfoF(Vulkan,"[CLOSE] no unclosed live device (caller={})", tag?tag:"?");
 
     return unclosed;
 }
@@ -297,7 +296,7 @@ void Device::NotifyDeviceLost(VkResult res)
     if(device_lost_flag.exchange(true))
         return;
 
-    MLogError(Vulkan, "[CLOSE] device lost (gen=%llu vk=%d): subsequent Close() takes the DeviceLostFinalized exit",
+    MLogErrorF(Vulkan,"[CLOSE] device lost (gen={} vk={}): subsequent Close() takes the DeviceLostFinalized exit",
               static_cast<unsigned long long>(attr?attr->device_generation:0ull),
               static_cast<int>(res));
 
@@ -330,7 +329,7 @@ void Device::RegisterCloseContributor(IDeviceCloseContributor *c)
         return;
 
     close_contributors.Add(c);
-    MLogVerbose(Vulkan, "[CLOSE] contributor registered: %s (total=%u)",
+    MLogVerboseF(Vulkan,"[CLOSE] contributor registered: {} (total={})",
                 c->CloseContributorName(),GetCloseContributorCount());
 }
 
@@ -341,7 +340,7 @@ void Device::UnregisterCloseContributor(IDeviceCloseContributor *c)
 
     if(close_contributors.Remove(c))
     {
-        MLogVerbose(Vulkan, "[CLOSE] contributor unregistered: %s (remaining=%u)",
+        MLogVerboseF(Vulkan,"[CLOSE] contributor unregistered: {} (remaining={})",
                     c->CloseContributorName(),GetCloseContributorCount());
     }
 }
@@ -374,7 +373,7 @@ bool Device::AdmissionsAllowed(const char *what)
         return true;
 
     refused_admissions.fetch_add(1);
-    MLogVerbose(Vulkan, "[CLOSE] admission refused by device: %s (refused=%u)",
+    MLogVerboseF(Vulkan,"[CLOSE] admission refused by device: {} (refused={})",
                 what?what:"<unnamed>",GetRefusedAdmissionCount());
     return false;
 }
@@ -391,7 +390,7 @@ bool Device::CloseStopAdmissions(DeviceCloseReport &io){
 
     // 事实记录：本阶段只关闭「设备侧」准入位。上下文/资源层的新建闸门在 R2-C/R2-D 接入，
     // 因此这里不能声称「已无任何新建可能」，只能声称设备侧位已落下。
-    MLogVerbose(Vulkan, "[CLOSE] StopAdmissions: device-side admissions closed (gen=%llu)",
+    MLogVerboseF(Vulkan,"[CLOSE] StopAdmissions: device-side admissions closed (gen={})",
                 static_cast<unsigned long long>(attr?attr->device_generation:0ull));
     return true;
 }
@@ -411,7 +410,7 @@ bool Device::CloseStopProducers(DeviceCloseReport &io)
             io.reason = AnsiString("producer stop refused by ") +
                         AnsiString(c->CloseContributorName()) +
                         AnsiString(": ") + (reason.IsEmpty()?AnsiString("unspecified"):reason);
-            MLogWarning(Vulkan, "[CLOSE] StopProducers: %s", io.reason.c_str());
+            MLogWarningF(Vulkan,"[CLOSE] StopProducers: {}", io.reason.c_str());
             return false;
         }
     }
@@ -438,7 +437,7 @@ bool Device::CloseResolveRecorded(DeviceCloseReport &io)
         const int64_t rec = vk::UseSetAuditRecording();
         const int64_t rdy = vk::UseSetAuditRecorded();
         if(rec>0 || rdy>0)
-            MLogInfo(Vulkan, "[CLOSE] ResolveRecorded: 派发窗未收敛 recording=%lld recorded=%lld",
+            MLogInfoF(Vulkan,"[CLOSE] ResolveRecorded: 派发窗未收敛 recording={} recorded={}",
                      static_cast<long long>(rec),static_cast<long long>(rdy));
     }
 
@@ -449,7 +448,7 @@ bool Device::CloseResolveRecorded(DeviceCloseReport &io)
         const uint32_t resolved = attr->submission_tracker->ResolveSubmittedRecords();
 
         if(resolved != 0u)
-            MLogVerbose(Vulkan, "[CLOSE] ResolveRecorded: %u 条提交已证明完成", resolved);
+            MLogVerboseF(Vulkan,"[CLOSE] ResolveRecorded: {} 条提交已证明完成", resolved);
     }
 
     CloseSampleResidual(io);
@@ -488,7 +487,7 @@ bool Device::CloseDrainSubmitted(const DeviceClosePolicy &policy,DeviceCloseRepo
             io.reason = AnsiString("submit admission windows still in flight (uncommitted submissions), budget=") +
                         AnsiString::numberOf(budget_us) + AnsiString("us waited=") +
                         AnsiString::numberOf(admission_wait_us) + AnsiString("us");
-            MLogWarning(Vulkan, "[CLOSE] DrainSubmitted: %s",io.reason.c_str());
+            MLogWarningF(Vulkan,"[CLOSE] DrainSubmitted: {}",io.reason.c_str());
             return false;
         }
     }
@@ -510,7 +509,7 @@ bool Device::CloseDrainSubmitted(const DeviceClosePolicy &policy,DeviceCloseRepo
         if(attr->submission_tracker->CanClose(&io.blockage))
         {
             if(resolved_total!=0u)
-                MLogVerbose(Vulkan, "[CLOSE] DrainSubmitted: 轮询中证明完成 %u 条", resolved_total);
+                MLogVerboseF(Vulkan,"[CLOSE] DrainSubmitted: 轮询中证明完成 {} 条", resolved_total);
             return true;
         }
 
@@ -550,7 +549,7 @@ bool Device::CloseDrainSubmitAdmissions(const DeviceClosePolicy &policy,DeviceCl
         return true;
 
     io.reason = "submit admission windows still in flight after device loss";
-    MLogWarning(Vulkan, "[CLOSE] DrainSubmitAdmissions: %s",io.reason.c_str());
+    MLogWarningF(Vulkan,"[CLOSE] DrainSubmitAdmissions: {}",io.reason.c_str());
     return false;
 }
 
@@ -560,7 +559,7 @@ bool Device::CloseQuiesce(DeviceCloseReport &io)
        (attr && (!attr->IsSubmitAdmissionClosed() || !attr->IsSubmitAdmissionDrained())))
     {
         io.reason = "quiesce requires closed device admission and drained CPU submit windows";
-        MLogWarning(Vulkan, "[CLOSE] Quiesce refused: %s",io.reason.c_str());
+        MLogWarningF(Vulkan,"[CLOSE] Quiesce refused: {}",io.reason.c_str());
         return false;
     }
 
@@ -645,7 +644,7 @@ bool Device::CloseRetireResources(DeviceCloseReport &io)
             io.reason = AnsiString("retire refused by ") +
                         AnsiString(c->CloseContributorName()) +
                         AnsiString(": ") + (reason.IsEmpty()?AnsiString("unspecified"):reason);
-            MLogWarning(Vulkan, "[CLOSE] RetireResources: %s（贡献者留在表内，可重试）", io.reason.c_str());
+            MLogWarningF(Vulkan,"[CLOSE] RetireResources: {}（贡献者留在表内，可重试）", io.reason.c_str());
             return false;
         }
 
@@ -661,7 +660,7 @@ bool Device::CloseRetireResources(DeviceCloseReport &io)
             io.reason = AnsiString("domain close refused by ") +
                         AnsiString(c->CloseContributorName()) +
                         AnsiString(": ") + (domain_reason.IsEmpty()?AnsiString("unspecified"):domain_reason);
-            MLogWarning(Vulkan, "[CLOSE] CloseDomains: %s（贡献者留在表内，可重试）", io.reason.c_str());
+            MLogWarningF(Vulkan,"[CLOSE] CloseDomains: {}（贡献者留在表内，可重试）", io.reason.c_str());
             return false;
         }
         io.resource_blockage.Accumulate(occ);
@@ -692,13 +691,13 @@ bool Device::CloseRetireResources(DeviceCloseReport &io)
 
         if(audit.AllAccounted())
         {
-            MLogInfo(Vulkan, "[CLOSE] residual after quiesce 已逐条归因: records=%u (complete=%u provable=%u abandoned=%u) leases=0 rings=%u untracked=%llu",
+            MLogInfoF(Vulkan,"[CLOSE] residual after quiesce 已逐条归因: records={} (complete={} provable={} abandoned={}) leases=0 rings={} untracked={}",
                      audit.total,audit.complete,audit.provable,audit.abandoned,io.rings_left,
                      static_cast<unsigned long long>(io.untracked_ops));
         }
         else
         {
-            MLogWarning(Vulkan, "[CLOSE] residual after quiesce 未收口: records=%u unaccounted=%u (reserved=%u unproven=%u) leases=%u rings=%u untracked=%llu",
+            MLogWarningF(Vulkan,"[CLOSE] residual after quiesce 未收口: records={} unaccounted={} (reserved={} unproven={}) leases={} rings={} untracked={}",
                         audit.total,audit.unaccounted,audit.reserved,audit.unproven,audit.leases,
                         io.rings_left,static_cast<unsigned long long>(io.untracked_ops));
         }
@@ -725,7 +724,7 @@ bool Device::CloseCloseDomains(DeviceCloseReport &io)
 
     io.device_lost = verdict.device_lost;
     io.reason      = verdict.reason;
-    MLogWarning(Vulkan, "[CLOSE] CloseDomains: %s",io.reason.c_str());
+    MLogWarningF(Vulkan,"[CLOSE] CloseDomains: {}",io.reason.c_str());
     return false;
 }
 
@@ -753,7 +752,7 @@ bool Device::CloseSealUseIndex(const DeviceClosePolicy &policy,DeviceCloseReport
                 AnsiString::numberOf(io.use_index_leases) +
                 AnsiString(" in_flight=") + AnsiString::numberOf(io.use_index_in_flight);
 
-    MLogWarning(Vulkan, "[CLOSE] SealUseIndex: %s（依赖树与设备保留，可重试）",io.reason.c_str());
+    MLogWarningF(Vulkan,"[CLOSE] SealUseIndex: {}（依赖树与设备保留，可重试）",io.reason.c_str());
     return false;
 }
 
@@ -809,7 +808,7 @@ bool Device::CloseDrainUseIndex(const DeviceClosePolicy &policy,DeviceCloseRepor
                 AnsiString(" in_flight=") +
                 AnsiString::numberOf(io.use_index_in_flight);
 
-    MLogWarning(Vulkan, "[CLOSE] DrainUseIndex: %s（依赖树与设备保留，可重试）",io.reason.c_str());
+    MLogWarningF(Vulkan,"[CLOSE] DrainUseIndex: {}（依赖树与设备保留，可重试）",io.reason.c_str());
     return false;
 }
 
@@ -1029,7 +1028,7 @@ DeviceCloseReport Device::Close(const DeviceClosePolicy &policy)
     if(close_report_.IsTerminalSuccess())
     {
         // 可重入：已达终态就复用同一份审计结果，绝不重复推进阶段。
-        MLogVerbose(Vulkan, "[CLOSE] already finalized (gen=%llu): %s",
+        MLogVerboseF(Vulkan,"[CLOSE] already finalized (gen={}): {}",
                     static_cast<unsigned long long>(close_report_.device_identity),
                     close_report_.ToString().c_str());
         return close_report_;
@@ -1129,7 +1128,7 @@ void Device::TrackObject(VkObjectType type, uint64_t handle, const ObjectNameBui
 
 //#ifdef _DEBUG
 //    // 详细日志：记录对象创建
-//    LogDebug("[CREATE] Object tracked");
+//    LogDebugF("[CREATE] Object tracked");
 //#endif//_DEBUG
 
     ObjectKey key{type, handle};
@@ -1191,7 +1190,7 @@ void Device::UntrackObject(VkObjectType type, uint64_t handle)
     if (it == tracked_objects.end())
     {
         // 必须带上身份：否则「未登记」与「重复销毁」无法区分，也无法归因到具体对象。
-        LogWarning("[DESTROY-WARNING] %s 0x%llx 未在追踪表中（从未登记或已注销，需逐条归因）",
+        LogWarningF("[DESTROY-WARNING] {} 0x{:x} 未在追踪表中（从未登记或已注销，需逐条归因）",
                    ToString(type), static_cast<unsigned long long>(handle));
     }
 #endif//_DEBUG
@@ -1203,11 +1202,11 @@ void Device::DumpTrackedObjects() const
 {
     if (tracked_objects.empty())
     {
-        MLogInfo(Vulkan, "No live objects at device destruction");
+        MLogInfoF(Vulkan,"No live objects at device destruction");
         return;
     }
 
-    MLogWarning(Vulkan, "%lu objects still alive at device destruction", (unsigned long)tracked_objects.size());
+    MLogWarningF(Vulkan,"{} objects still alive at device destruction", (unsigned long)tracked_objects.size());
 
     // 按类型分类统计
     std::map<VkObjectType, int> type_counts;
@@ -1232,7 +1231,7 @@ void Device::DumpTrackedObjects() const
         else if (tc.first == VK_OBJECT_TYPE_DESCRIPTOR_SET) type_name = "VkDescriptorSet";
         else if (tc.first == VK_OBJECT_TYPE_DESCRIPTOR_SET_LAYOUT) type_name = "VkDescriptorSetLayout";
 
-        MLogWarning(Vulkan, "  %s: %d", type_name, tc.second);
+        MLogWarningF(Vulkan,"  {}: {}", type_name, tc.second);
     }
 
     // 输出详细泄漏信息
@@ -1243,7 +1242,7 @@ void Device::DumpTrackedObjects() const
 
         // 归因：泄漏条目必须能指回创建点。没有 file:line 时只能看到通用对象名
         // （如 `TransferSrcBuffer`），无法区分哪个 CreateBuffer 调用漏了释放。
-        MLogWarning(Vulkan, "[LEAK] Type: 0x%x Handle: 0x%llx Name: %s CreateAt: %s(%u)",
+        MLogWarningF(Vulkan,"[LEAK] Type: 0x{:x} Handle: 0x{:x} Name: {} CreateAt: {}({})",
                     (unsigned int)key.type,
                     (unsigned long long)key.handle,
                     record.name.c_str(),
@@ -1280,7 +1279,7 @@ VkResult Device::WaitIdleResult() const
 {
     if (!attr || attr->device == VK_NULL_HANDLE)
     {
-        MLogError(Vulkan, "Device::WaitIdle invalid device (attr=%p device=%p)",
+        MLogErrorF(Vulkan,"Device::WaitIdle invalid device (attr={:p} device={:p})",
                   (void *)attr,
                   attr ? (void *)attr->device : nullptr);
         return VK_ERROR_INITIALIZATION_FAILED;
@@ -1300,7 +1299,7 @@ VkResult Device::WaitIdleResult() const
         // 记录的 raw 队列操作数（R1-4 迁移覆盖度证据）。
         if (ULRE_DEBUG_ON(VkSync))
         {
-            MLogInfo(Vulkan, "[DEVICE] WaitIdle OK device=%p tracked_rings=%u domains=%u outstanding_records=%u untracked_ops=%llu",
+            MLogInfoF(Vulkan,"[DEVICE] WaitIdle OK device={:p} tracked_rings={} domains={} outstanding_records={} untracked_ops={}",
                      (void *)attr->device, tracked_rings, domains, outstanding,
                      static_cast<unsigned long long>(untracked_ops));
         }
@@ -1315,7 +1314,7 @@ VkResult Device::WaitIdleResult() const
         const_cast<Device*>(this)->NotifyDeviceLost(res);
 
     const auto tid = std::hash<std::thread::id>{}(std::this_thread::get_id());
-    MLogError(Vulkan, "Device::WaitIdle failed res=%d device=%p thread=%llu tracked_rings=%u domains=%u outstanding_records=%u untracked_ops=%llu",
+    MLogErrorF(Vulkan,"Device::WaitIdle failed res={} device={:p} thread={} tracked_rings={} domains={} outstanding_records={} untracked_ops={}",
               static_cast<int>(res),
               (void *)attr->device,
               static_cast<unsigned long long>(tid),
@@ -1438,7 +1437,7 @@ Fence *Device::CreateFence(const ObjectNameBuilder &name, bool create_signaled, 
 
     if (!result->Init())
     {
-        MLogError(Vulkan, u8"[Device] Fence object initialization failed: %s",
+        MLogErrorF(Vulkan,"[Device] Fence object initialization failed: {}",
                   fence_name.c_str());
         return nullptr;
     }
@@ -1498,7 +1497,7 @@ Queue *Device::CreateQueue(const ObjectNameBuilder &name, const uint32_t fence_c
     // 无 tracker ⇒ wrapper 无法证明任何提交完成，直接拒绝创建（fail closed）。
     if(attr==nullptr || attr->submission_tracker==nullptr)
     {
-        MLogError(Vulkan, u8"[QUEUE] CreateQueue 失败：设备无提交追踪器 fence_count=%u",fence_count);
+        MLogErrorF(Vulkan,"[QUEUE] CreateQueue 失败：设备无提交追踪器 fence_count={}",fence_count);
         return nullptr;
     }
 
@@ -1516,7 +1515,7 @@ Queue *Device::CreateQueue(const ObjectNameBuilder &name, const uint32_t fence_c
             for(uint32_t k=0;k<i;k++)
                 delete fence_list[k];
             delete[] fence_list;
-            MLogError(Vulkan, u8"[QUEUE] CreateQueue 失败：Fence[%u] 创建失败",i);
+            MLogErrorF(Vulkan,"[QUEUE] CreateQueue 失败：Fence[{}] 创建失败",i);
             return nullptr;
         }
     }
@@ -1534,7 +1533,7 @@ Queue *Device::CreateTransferQueue(const ObjectNameBuilder &name, const uint32_t
 
     if(attr==nullptr || attr->submission_tracker==nullptr)
     {
-        MLogError(Vulkan, u8"[QUEUE] CreateTransferQueue 失败：设备无提交追踪器 fence_count=%u",fence_count);
+        MLogErrorF(Vulkan,"[QUEUE] CreateTransferQueue 失败：设备无提交追踪器 fence_count={}",fence_count);
         return nullptr;
     }
 
@@ -1551,7 +1550,7 @@ Queue *Device::CreateTransferQueue(const ObjectNameBuilder &name, const uint32_t
             for(uint32_t k=0;k<i;k++)
                 delete fence_list[k];
             delete[] fence_list;
-            MLogError(Vulkan, u8"[QUEUE] CreateTransferQueue 失败：Fence[%u] 创建失败",i);
+            MLogErrorF(Vulkan,"[QUEUE] CreateTransferQueue 失败：Fence[{}] 创建失败",i);
             return nullptr;
         }
     }
@@ -1575,7 +1574,7 @@ Queue *Device::GetReadbackQueue(const std::source_location &loc)
     // 环满时 Queue::Submit 在复用前有界等待旧槽，不会无限阻塞。
     readback_queue = CreateQueue(ObjectNameBuilder(AnsiString("ReadbackQueue")), 16, false, loc);
     if(!readback_queue)
-        MLogError(Vulkan, u8"[QUEUE] 读回托管队列创建失败：读回路径将 fail closed");
+        MLogErrorF(Vulkan,"[QUEUE] 读回托管队列创建失败：读回路径将 fail closed");
 
     return readback_queue;
 }

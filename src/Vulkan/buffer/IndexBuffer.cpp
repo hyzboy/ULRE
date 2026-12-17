@@ -49,7 +49,7 @@ IndexBuffer *Device::CreateIBO(const ObjectNameBuilder &name, IndexType index_ty
     {
         // 纯 device-local（无 host 影子）：内容由 GpuUploadQueue BufferToBuffer DMA 写入，禁止 Map/Write
         if(data)
-            LogWarning("GPUDeviceLocal policy ignores inline data; contents must be uploaded via GpuUploadQueue DMA");
+            LogWarningF("GPUDeviceLocal policy ignores inline data; contents must be uploaded via GpuUploadQueue DMA");
 
         ObjectNameBuilder memory_name = name.base_name[0] == '\0'
             ? ObjectNameBuilder("Memory")

@@ -49,7 +49,7 @@ namespace
                 }
             }
 
-            MLogInfo(Vulkan, "%s Queue Family [%d] count: %u, timestampValidBits: %u, minImageTransferGranularity [%u,%u,%u], queueFlags[%s]",
+            MLogInfoF(Vulkan,"{} Queue Family [{}] count: {}, timestampValidBits: {}, minImageTransferGranularity [{},{},{}], queueFlags[{}]",
                      front, i, p->queueCount, p->timestampValidBits,
                      p->minImageTransferGranularity.width, p->minImageTransferGranularity.height, p->minImageTransferGranularity.depth,
                      flags.c_str());
@@ -289,7 +289,7 @@ PhysicalDevice::PhysicalDevice(VkInstance inst,VkPhysicalDevice pd)
         vkEnumerateDeviceLayerProperties(physical_device,&property_count,layer_properties.GetData());
 
         // Log Vulkan API version support
-        MLogInfo(Vulkan, "%s supported Vulkan API version: %d.%d",
+        MLogInfoF(Vulkan,"{} supported Vulkan API version: {}.{}",
                  debug_front.c_str(), version_major, version_minor);
 
         debug_out(debug_front.c_str(),layer_properties);
@@ -313,14 +313,14 @@ PhysicalDevice::PhysicalDevice(VkInstance inst,VkPhysicalDevice pd)
         support_u8_index=CheckExtensionSupport(VK_EXT_INDEX_TYPE_UINT8_EXTENSION_NAME);
 
     // VK_EXT_mesh_shader：mesh shader 为必用路径，特性值仅作诊断记录
-    MLogInfo(Vulkan, "%s mesh shader: (taskShader=%d meshShader=%d meshShaderQueries=%d)",
+    MLogInfoF(Vulkan,"{} mesh shader: (taskShader={} meshShader={} meshShaderQueries={})",
              debug_front.c_str(),
              mesh_shader_features.taskShader,
              mesh_shader_features.meshShader,
              mesh_shader_features.meshShaderQueries);
 
     // VK_EXT_descriptor_buffer 状态记录
-    MLogInfo(Vulkan, "%s descriptor buffer: (supported=%d, sampledImageSize=%zu, samplerSize=%zu, offsetAlignment=%zu)",
+    MLogInfoF(Vulkan,"{} descriptor buffer: (supported={}, sampledImageSize={}, samplerSize={}, offsetAlignment={})",
              debug_front.c_str(),
              support_descriptor_buffer ? 1 : 0,
              (size_t)descriptor_buffer_properties.sampledImageDescriptorSize,
@@ -328,7 +328,7 @@ PhysicalDevice::PhysicalDevice(VkInstance inst,VkPhysicalDevice pd)
              (size_t)descriptor_buffer_properties.descriptorBufferOffsetAlignment);
 
     // VK_AMDX_dense_geometry_format 能力记录：当前软解光栅化不依赖该能力
-    MLogInfo(Vulkan, "[DGF] extension=%d feature=%d usable=%d device=%s",
+    MLogInfoF(Vulkan,"[DGF] extension={} feature={} usable={} device={}",
              dense_geometry_capability.extension ? 1 : 0,
              dense_geometry_capability.feature ? 1 : 0,
              dense_geometry_capability.Usable() ? 1 : 0,

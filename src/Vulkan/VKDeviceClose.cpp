@@ -172,7 +172,7 @@ namespace
             report.status = DeviceCloseStatus::Blocked;
             report.reason = AnsiString("device lost: CPU submitters not drained; context retained: ") +
                             report.reason;
-            MLogWarning(Vulkan, "[CLOSE] %s",report.ToString().c_str());
+            MLogWarningF(Vulkan,"[CLOSE] {}",report.ToString().c_str());
             return report.status;
         }
 
@@ -188,7 +188,7 @@ namespace
                 report.status = DeviceCloseStatus::Blocked;
                 report.reason = AnsiString("device lost: CPU use-index users not drained; context retained: ") +
                                 report.reason;
-                MLogWarning(Vulkan, "[CLOSE] %s",report.ToString().c_str());
+                MLogWarningF(Vulkan,"[CLOSE] {}",report.ToString().c_str());
                 return report.status;
             }
         }
@@ -199,7 +199,7 @@ namespace
             report.status = DeviceCloseStatus::Blocked;
             report.reason = AnsiString("device lost: CPU use-index users not drained; context retained: ") +
                             report.reason;
-            MLogWarning(Vulkan, "[CLOSE] %s",report.ToString().c_str());
+            MLogWarningF(Vulkan,"[CLOSE] {}",report.ToString().c_str());
             return report.status;
         }
 
@@ -213,7 +213,7 @@ namespace
             {
                 EnsureReason(report,DeviceCloseStageName(report.stage));
                 report.status = DeviceCloseStatus::DeviceLostLeaked;
-                MLogError(Vulkan, "[CLOSE] device-lost: resource retirement incomplete; context retained (%s)",
+                MLogErrorF(Vulkan,"[CLOSE] device-lost: resource retirement incomplete; context retained ({})",
                           report.reason.c_str());
                 return report.status;
             }
@@ -230,7 +230,7 @@ namespace
                 report.status = DeviceCloseStatus::Blocked;
                 report.reason = AnsiString("device lost: retirement access not drained; context retained: ") +
                                 report.reason;
-                MLogWarning(Vulkan, "[CLOSE] %s",report.ToString().c_str());
+                MLogWarningF(Vulkan,"[CLOSE] {}",report.ToString().c_str());
                 return report.status;
             }
             report.use_index_retirement_closed = true;
@@ -249,7 +249,7 @@ namespace
                 // 也不能报终态成功：整组上下文保留，明确标注为泄漏。
                 EnsureReason(report,DeviceCloseStageName(report.stage));
                 report.status = DeviceCloseStatus::DeviceLostLeaked;
-                MLogError(Vulkan, "[CLOSE] device-lost: DestroyDependents incomplete; context retained (%s)",
+                MLogErrorF(Vulkan,"[CLOSE] device-lost: DestroyDependents incomplete; context retained ({})",
                           report.reason.c_str());
                 return report.status;
             }
@@ -258,7 +258,7 @@ namespace
         report.stage = DeviceCloseStage::DestroyDevice;
         if(!hooks.DestroyDeviceOnLost(report))
         {
-            MLogError(Vulkan, "[CLOSE] device-lost finalize failed: %s",report.reason.c_str());
+            MLogErrorF(Vulkan,"[CLOSE] device-lost finalize failed: {}",report.reason.c_str());
             report.status = DeviceCloseStatus::Error;
             return report.status;
         }
@@ -267,7 +267,7 @@ namespace
         if(report.reason.IsEmpty())
             report.reason = "device lost; finalized without quiesce";
 
-        MLogWarning(Vulkan, "[CLOSE] %s",report.ToString().c_str());
+        MLogWarningF(Vulkan,"[CLOSE] {}",report.ToString().c_str());
         return report.status;
     }
 
@@ -547,7 +547,7 @@ DeviceCloseStatus RunDeviceCloseStateMachine(IDeviceCloseHooks &hooks,const Devi
                     report.reason = report.reason + "; resource occupancy: " + occ;
             }
         }
-        MLogInfo(Vulkan, "[CLOSE] %s",report.ToString().c_str());
+        MLogInfoF(Vulkan,"[CLOSE] {}",report.ToString().c_str());
         return report.status;
     }
 
@@ -565,7 +565,7 @@ DeviceCloseStatus RunDeviceCloseStateMachine(IDeviceCloseHooks &hooks,const Devi
         report.device_lost = true;
         report.reason = "device lost before quiesce; finalize_on_device_lost=false refuses the terminal exit";
         report.status = DeviceCloseStatus::Error;
-        MLogError(Vulkan, "[CLOSE] %s",report.ToString().c_str());
+        MLogErrorF(Vulkan,"[CLOSE] {}",report.ToString().c_str());
         return report.status;
     }
 
@@ -614,7 +614,7 @@ DeviceCloseStatus RunDeviceCloseStateMachine(IDeviceCloseHooks &hooks,const Devi
             return FinalizeDeviceLost(hooks,policy,report);
 
         report.status = DeviceCloseStatus::Blocked;
-        MLogWarning(Vulkan, "[CLOSE] %s",report.ToString().c_str());
+        MLogWarningF(Vulkan,"[CLOSE] {}",report.ToString().c_str());
         return report.status;
     }
 
@@ -668,7 +668,7 @@ DeviceCloseStatus RunDeviceCloseStateMachine(IDeviceCloseHooks &hooks,const Devi
     if(report.reason.IsEmpty())
         report.reason = "closed";
 
-    MLogInfo(Vulkan, "[CLOSE] %s",report.ToString().c_str());
+    MLogInfoF(Vulkan,"[CLOSE] {}",report.ToString().c_str());
     return report.status;
 }
 

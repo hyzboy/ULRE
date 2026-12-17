@@ -45,7 +45,7 @@ GpuQueryProfiler::GpuQueryProfiler(Device *device)
     timestamp_period_ns = props.limits.timestampPeriod;
     CopyName(device_name,sizeof(device_name),props.deviceName);
 
-    LogInfo(u8"GpuQueryProfiler: device=\"%hs\" timestampPeriod=%.3f ns",
+    LogInfoF("GpuQueryProfiler: device=\"{}\" timestampPeriod={:.3f} ns",
             props.deviceName, timestamp_period_ns);
 }
 
@@ -160,7 +160,7 @@ bool GpuQueryProfiler::InitPools(Device *device_)
     // 回收复用依赖 host 复位（Vulkan 1.2 起核心特性；1.4 设备必支持）
     if(!device_->GetPhyDevice()->GetFeatures12().hostQueryReset)
     {
-        LogError(u8"GpuQueryProfiler: 设备不支持 hostQueryReset，禁用 GPU 查询采样");
+        LogErrorF("GpuQueryProfiler: 设备不支持 hostQueryReset，禁用 GPU 查询采样");
         return false;
     }
 
@@ -172,7 +172,7 @@ bool GpuQueryProfiler::InitPools(Device *device_)
     ci.queryCount  = kFrameSlots * kMaxPassesPerFrame * 2;
     if(vkCreateQueryPool(device,&ci,nullptr,&ts_pool)!=VK_SUCCESS)
     {
-        LogError(u8"GpuQueryProfiler: timestamp QueryPool 创建失败");
+        LogErrorF("GpuQueryProfiler: timestamp QueryPool 创建失败");
         return false;
     }
 
@@ -181,7 +181,7 @@ bool GpuQueryProfiler::InitPools(Device *device_)
 
     if(!device_->GetPhyDevice()->GetFeatures10().pipelineStatisticsQuery)
     {
-        LogInfo(u8"GpuQueryProfiler: 设备不支持 pipelineStatisticsQuery，仅采集 timestamp");
+        LogInfoF("GpuQueryProfiler: 设备不支持 pipelineStatisticsQuery，仅采集 timestamp");
         return true;
     }
 
@@ -210,7 +210,7 @@ bool GpuQueryProfiler::InitPools(Device *device_)
                                   | VK_QUERY_PIPELINE_STATISTIC_MESH_SHADER_INVOCATIONS_BIT_EXT);
         if(vkCreateQueryPool(device,&sci,nullptr,&stats_pool)!=VK_SUCCESS)
         {
-            LogInfo(u8"GpuQueryProfiler: statistics QueryPool 创建失败，仅采集 timestamp");
+            LogInfoF("GpuQueryProfiler: statistics QueryPool 创建失败，仅采集 timestamp");
             stats_pool = VK_NULL_HANDLE;
             return true;
         }
@@ -232,7 +232,7 @@ bool GpuQueryProfiler::InitPools(Device *device_)
 
     vkResetQueryPool(device,stats_pool,0,kFrameSlots*kMaxPassesPerFrame);
 
-    LogInfo(u8"GpuQueryProfiler: pipeline statistics 已启用（%u 个计数器）",stats_result_count);
+    LogInfoF("GpuQueryProfiler: pipeline statistics 已启用（{} 个计数器）",stats_result_count);
     return true;
 }
 
@@ -294,7 +294,7 @@ void GpuQueryProfiler::PassBegin(VkCommandBuffer cb,const char *name,uint32_t wi
     ps.recording = true;
     fs.pass_count++;
     if (ULRE_DEBUG_ON(Perf))
-        LogInfo(u8"GpuQueryProfiler: PassBegin [%s] pi=%u slot=%u cb=%p", name, pi, write_slot, (void*)cb);
+        LogInfoF("GpuQueryProfiler: PassBegin [{}] pi={} slot={} cb={:p}", name, pi, write_slot, (void*)cb);
 }
 
 void GpuQueryProfiler::PassEnd(VkCommandBuffer cb)
@@ -311,7 +311,7 @@ void GpuQueryProfiler::PassEnd(VkCommandBuffer cb)
     ps.recording = false;
     CmdEndPassQueries(cb,ps);
     if (ULRE_DEBUG_ON(Perf))
-        LogInfo(u8"GpuQueryProfiler: PassEnd [%s] pi=%u slot=%u cb=%p", ps.name, fs.pass_count-1, write_slot, (void*)cb);
+        LogInfoF("GpuQueryProfiler: PassEnd [{}] pi={} slot={} cb={:p}", ps.name, fs.pass_count-1, write_slot, (void*)cb);
 }
 
 void GpuQueryProfiler::FrameSubmitted(Queue *queue,const GpuSubmissionToken &token)
@@ -334,7 +334,7 @@ void GpuQueryProfiler::FrameSubmitted(Queue *queue,const GpuSubmissionToken &tok
         // 回收仍由上面的 Collect 持续轮询，GPU 恢复后自动续录。
         ++blocked_frame_count;
         if((blocked_frame_count & 0xFFu)==1)
-            LogWarning(u8"GpuQueryProfiler: 无可写查询槽，安全丢样（累计 %llu 帧）",
+            LogWarningF("GpuQueryProfiler: 无可写查询槽，安全丢样（累计 {} 帧）",
                 (unsigned long long)blocked_frame_count);
         return;
     }
@@ -344,7 +344,7 @@ void GpuQueryProfiler::FrameSubmitted(Queue *queue,const GpuSubmissionToken &tok
         // 提交成功却没交回凭据：调用方违反契约（禁止事后组装）。本帧不进入回收队列，
         // 槽位保持可写——绝不以「猜测的 fence 环位」当作完成证据。
         if((unproven_frame_count & 0xFFu)==1)
-            LogWarning(u8"GpuQueryProfiler: 帧边界缺少提交凭据，安全丢样（累计 %llu 帧）",
+            LogWarningF("GpuQueryProfiler: 帧边界缺少提交凭据，安全丢样（累计 {} 帧）",
                 (unsigned long long)unproven_frame_count);
         ++unproven_frame_count;
         return;
@@ -450,7 +450,7 @@ bool GpuQueryProfiler::CollectSlot(uint32_t slot_index)
     if(!ts_usable)
     {
         // 真错误（例如 VK_ERROR_DEVICE_LOST）：也计入重试上限，避免无限等待
-        LogError(u8"GpuQueryProfiler: ts_r=%d", (int)ts_r);
+        LogErrorF("GpuQueryProfiler: ts_r={}", (int)ts_r);
         return BumpCollectAttempt(fs);
     }
 
@@ -466,7 +466,7 @@ bool GpuQueryProfiler::CollectSlot(uint32_t slot_index)
             static int limit_str = 0;
             if(limit_str++ < 10)
             {
-                LogError(u8"GpuQueryProfiler: st_r=%d for slot=%u, pass_count=%u", (int)st_r, slot_index, fs.pass_count);
+                LogErrorF("GpuQueryProfiler: st_r={} for slot={}, pass_count={}", (int)st_r, slot_index, fs.pass_count);
                 for(uint32_t p=0; p<fs.pass_count; ++p)
                 {
                     uint64_t single_st[16]{};
@@ -474,13 +474,13 @@ bool GpuQueryProfiler::CollectSlot(uint32_t slot_index)
                         slot_index*kMaxPassesPerFrame + p, 1,
                         sizeof(single_st), single_st, sizeof(uint64_t)*(stats_result_count+1),
                         VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
-                    LogError(u8"  pass[%u]=%s has_stats=%d recording=%d single_r=%d avail=%llu",
+                    LogErrorF("  pass[{}]={} has_stats={} recording={} single_r={} avail={}",
                         p, fs.passes[p].name, (int)fs.passes[p].has_stats, (int)fs.passes[p].recording,
                         (int)single_r, (unsigned long long)single_st[stats_result_count]);
                     if(single_r == VK_SUCCESS)
                     {
                         for(uint32_t s=0; s<stats_result_count; ++s)
-                            LogError(u8"    stat[%u]=%llu", s, (unsigned long long)single_st[s]);
+                            LogErrorF("    stat[{}]={}", s, (unsigned long long)single_st[s]);
                     }
                 }
             }
@@ -511,7 +511,7 @@ bool GpuQueryProfiler::CollectSlot(uint32_t slot_index)
             const bool st_ok = !descs[i].has_stats || !st_usable || (st_buf && st_buf[i*(stats_result_count+1)+stats_result_count] != 0);
             if ((!ts_ok || !st_ok) && ULRE_DEBUG_ON(Perf))
             {
-                LogInfo(u8"GpuQueryProfiler: slot=%u pass[%u]=%s NOT READY (ts_ok=%d, st_ok=%d)",
+                LogInfoF("GpuQueryProfiler: slot={} pass[{}]={} NOT READY (ts_ok={}, st_ok={})",
                     slot_index, i, fs.passes[i].name, (int)ts_ok, (int)st_ok);
             }
         }
@@ -519,7 +519,7 @@ bool GpuQueryProfiler::CollectSlot(uint32_t slot_index)
         if(!BumpCollectAttempt(fs))
         {
             if (ULRE_DEBUG_ON(Perf))
-                LogInfo(u8"GpuQueryProfiler: slot=%u not ready (avail=%u/%u, attempt=%u); keep in fifo",
+                LogInfoF("GpuQueryProfiler: slot={} not ready (avail={}/{}, attempt={}); keep in fifo",
                         slot_index,avail,fs.pass_count,fs.collect_attempts);
             return false;       // 保序：队头等下一帧
         }
@@ -546,7 +546,7 @@ bool GpuQueryProfiler::CollectSlot(uint32_t slot_index)
         static int limit_pt = 0;
         if(limit_pt++ < 10)
         {
-            LogWarning(u8"GpuQueryProfiler: slot=%u frame=%llu 回收超限，强收 partial=%u/%u（丢 %u 个 pass，待退休=%d）",
+            LogWarningF("GpuQueryProfiler: slot={} frame={} 回收超限，强收 partial={}/{}（丢 {} 个 pass，待退休={}）",
                 slot_index,(unsigned long long)fs.frame_id,avail,fs.pass_count,metric.dropped_pass_count,(int)fs.awaiting_retirement);
         }
         return true;            // 逻辑出队；物理复位由完成证据门控

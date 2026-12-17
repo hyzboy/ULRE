@@ -699,7 +699,7 @@ namespace hgl::vk
             slot->created_us=GetTimeUs();
             slot->expires_at_ms=GetUptimeMs()+input.timeout_ms;
             slot->state=RequestState::Queued;
-            MLogDebug(Vulkan, u8"[Snapshot] request %llu queued: world=%llu frames=%u points=%u buffers=%u staging=%llu",
+            MLogDebugF(Vulkan,"[Snapshot] request {} queued: world={} frames={} points={} buffers={} staging={}",
                       static_cast<unsigned long long>(slot->request_id),
                       static_cast<unsigned long long>(input.world_id),
                       input.frame_count,input.point_count,input.buffer_count,
@@ -887,7 +887,7 @@ namespace hgl::vk
                 entry.id=world_id;
                 return true;
             }
-        MLogWarning(Vulkan, u8"[Snapshot] world registry full (%u)",kMaxWorlds);
+        MLogWarningF(Vulkan,"[Snapshot] world registry full ({})",kMaxWorlds);
         return false;
     }
 
@@ -929,7 +929,7 @@ namespace hgl::vk
                 entry.cap=capability;
                 return true;
             }
-        MLogWarning(Vulkan, u8"[Snapshot] point capability registry full (%u)",kMaxPointCapabilities);
+        MLogWarningF(Vulkan,"[Snapshot] point capability registry full ({})",kMaxPointCapabilities);
         return false;
     }
 

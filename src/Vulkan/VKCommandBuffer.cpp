@@ -35,7 +35,7 @@ CommandBuffer::~CommandBuffer()
     if (!dev_attr || dev_attr->device == VK_NULL_HANDLE)
     {
         if (cmd_pool)
-            LogError("[CMD] command buffer outlived its Vulkan device; Vk teardown skipped cmd=%p",
+            LogErrorF("[CMD] command buffer outlived its Vulkan device; Vk teardown skipped cmd={:p}",
                      (void*)cmd_buf);
         return;
     }
@@ -54,7 +54,7 @@ CommandBuffer::~CommandBuffer()
                 (use_set.GetState()==ResourceUseSetState::DiscardPending
                     ?ConfirmUseDiscard("cmd-free"):ConfirmUseReset("cmd-free"));
             if(!released.Ok())
-                LogError("[CMD] freed command uses remain unproven cmd=%p reason=%s",
+                LogErrorF("[CMD] freed command uses remain unproven cmd={:p} reason={}",
                          (void*)cmd_buf,released.reason);
         }
     }
@@ -78,7 +78,7 @@ void CommandBuffer::Dispatch(uint32_t group_count_x,uint32_t group_count_y,uint3
     if(use_set.HasRegistrationRefusal())
     {
         if(use_set.ShouldLogRegistrationRefusal())
-            LogError("[CMD] dispatch skipped: use registration refused cmd=%p",(void*)cmd_buf);
+            LogErrorF("[CMD] dispatch skipped: use registration refused cmd={:p}",(void*)cmd_buf);
         return;
     }
 
@@ -93,7 +93,7 @@ void CommandBuffer::DispatchIndirect(VkBuffer buf,VkDeviceSize offset)
     if(use_set.HasRegistrationRefusal())
     {
         if(use_set.ShouldLogRegistrationRefusal())
-            LogError("[CMD] dispatch-indirect skipped: use registration refused cmd=%p",(void*)cmd_buf);
+            LogErrorF("[CMD] dispatch-indirect skipped: use registration refused cmd={:p}",(void*)cmd_buf);
         return;
     }
 
@@ -127,7 +127,7 @@ bool CommandBuffer::Begin()
 {
     if(cmd_begin)
     {
-        LogError("[CMD] vkBeginCommandBuffer rejected: command buffer already recording cmd=%p",
+        LogErrorF("[CMD] vkBeginCommandBuffer rejected: command buffer already recording cmd={:p}",
                  (void*)cmd_buf);
         return false;
     }
@@ -146,7 +146,7 @@ bool CommandBuffer::Begin()
 
         if(!admit.IsValid())
         {
-            LogError("[CMD] Begin rejected: use-index admission closed cmd=%p",(void*)cmd_buf);
+            LogErrorF("[CMD] Begin rejected: use-index admission closed cmd={:p}",(void*)cmd_buf);
             return false;
         }
 
@@ -156,7 +156,7 @@ bool CommandBuffer::Begin()
 
         if(!use_index_pin.IsValid())
         {
-            LogError("[CMD] Begin rejected: use-index unavailable for binding cmd=%p",(void*)cmd_buf);
+            LogErrorF("[CMD] Begin rejected: use-index unavailable for binding cmd={:p}",(void*)cmd_buf);
             return false;
         }
     }
@@ -167,7 +167,7 @@ bool CommandBuffer::Begin()
         const FrameDiag reset_check=use_set.CheckReset(use_owner);
         if(!completion.Ok() || !reset_check.Ok())
         {
-            LogError("[CMD] Begin rejected before driver cmd=%p reason=%s",
+            LogErrorF("[CMD] Begin rejected before driver cmd={:p} reason={}",
                      (void*)cmd_buf,completion.Ok()?reset_check.reason:completion.reason);
             return false;
         }
@@ -180,7 +180,7 @@ bool CommandBuffer::Begin()
     VkResult result=vkBeginCommandBuffer(cmd_buf, &cmd_buf_info);
     if(result!=VK_SUCCESS)
     {
-        LogError("[CMD] vkBeginCommandBuffer failed cmd=%p result=%d",
+        LogErrorF("[CMD] vkBeginCommandBuffer failed cmd={:p} result={}",
                  (void*)cmd_buf,static_cast<int>(result));
         return(false);
     }
@@ -194,7 +194,7 @@ bool CommandBuffer::Begin()
         const FrameDiag reset_diag=use_set.ConfirmReset(use_owner,"cmd-begin");
         if(!reset_diag.Ok())
         {
-            LogError("[CMD] use-set reset failed after driver begin cmd=%p reason=%s",
+            LogErrorF("[CMD] use-set reset failed after driver begin cmd={:p} reason={}",
                        (void*)cmd_buf,reset_diag.reason);
             return false;
         }
@@ -209,7 +209,7 @@ bool CommandBuffer::Begin()
         if(!use_set.Open(use_owner,use_max_resources,use_resubmittable,use_label.c_str())
            || !use_set.BeginRecording().Ok())
         {
-            LogError("[CMD] use-set recording failed cmd=%p",(void*)cmd_buf);
+            LogErrorF("[CMD] use-set recording failed cmd={:p}",(void*)cmd_buf);
             return false;
         }
 

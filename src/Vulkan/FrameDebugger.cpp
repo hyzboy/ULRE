@@ -266,7 +266,7 @@ uint32_t FrameDebugger::CollectPending()
             {
                 result.valid=false;
                 result.error="write_failed";
-                MLogError(Vulkan, u8"[FrameDebugger] Capture write failed: %s",request.name);
+                MLogErrorF(Vulkan,"[FrameDebugger] Capture write failed: {}",request.name);
             }
             else
                 result.error=nullptr;
@@ -278,7 +278,7 @@ uint32_t FrameDebugger::CollectPending()
         if(result.valid)
             collected++;
         else
-            MLogError(Vulkan, u8"[FrameDebugger] Capture failed: %s (%s)",request.name,result.error);
+            MLogErrorF(Vulkan,"[FrameDebugger] Capture failed: {} ({})",request.name,result.error);
 
         Requests()[i].kind=RequestKind::None;
     }

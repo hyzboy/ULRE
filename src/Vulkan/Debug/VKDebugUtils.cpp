@@ -30,7 +30,7 @@ void DebugUtils::SetName(VkObjectType type,uint64_t handle,const char *name)
 
     if(type==VK_OBJECT_TYPE_UNKNOWN)
     {
-        MLogError(Vulkan, "DebugUtils::SetName(%s): type is VK_OBJECT_TYPE_UNKNOWN", name);
+        MLogErrorF(Vulkan,"DebugUtils::SetName({}): type is VK_OBJECT_TYPE_UNKNOWN", name);
         //return;
     }
 

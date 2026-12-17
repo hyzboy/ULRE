@@ -129,8 +129,7 @@ namespace hgl::vk
                 if(target.source==DebugCaptureQueue::Source::Buffer) ++buffer_slots;
                 else ++target_slots;
             }
-            MLogWarning(Vulkan, u8"[DebugCapture] 捕获注册表已满（%s）: %u/%u 槽位占用 = %u 渲染目标 + %u 缓冲；"
-                        u8"注册将返回 0，直到有目标释放。",
+            MLogWarningF(Vulkan,"[DebugCapture] 捕获注册表已满（{}）: {}/{} 槽位占用 = {} 渲染目标 + {} 缓冲；注册将返回 0，直到有目标释放。",
                         buffer_source?"Buffer":"Target",used,kMaxTargets,target_slots,buffer_slots);
         }
 
@@ -633,17 +632,17 @@ namespace hgl::vk
         void RemoveCapture(const DebugCaptureQueue::Result &result)
         {
             if(result.path[0] && !filesystem::FileDelete(ToOSString(result.path)))
-                MLogError(Vulkan, u8"[DebugCapture] Failed to remove partial capture data");
+                MLogErrorF(Vulkan,"[DebugCapture] Failed to remove partial capture data");
             if(result.metadata_path[0] && !filesystem::FileDelete(ToOSString(result.metadata_path)))
-                MLogError(Vulkan, u8"[DebugCapture] Failed to remove partial capture manifest");
+                MLogErrorF(Vulkan,"[DebugCapture] Failed to remove partial capture manifest");
         }
 
         void RemoveFiles(const char *path,const char *metadata)
         {
             if(path && path[0] && !filesystem::FileDelete(ToOSString(path)))
-                MLogError(Vulkan, u8"[DebugCapture] Failed to remove group member data");
+                MLogErrorF(Vulkan,"[DebugCapture] Failed to remove group member data");
             if(metadata && metadata[0] && !filesystem::FileDelete(ToOSString(metadata)))
-                MLogError(Vulkan, u8"[DebugCapture] Failed to remove group member manifest");
+                MLogErrorF(Vulkan,"[DebugCapture] Failed to remove group member manifest");
         }
 
         /// 组内单个成员落盘后的事实（manifest 用它描述文件，不重复推断）
@@ -1085,14 +1084,14 @@ namespace hgl::vk
             return 0;
         if(!buffer || !buffer->GetBuffer())
         {
-            MLogError(Vulkan, u8"[DebugCapture] Cannot register an invalid buffer");
+            MLogErrorF(Vulkan,"[DebugCapture] Cannot register an invalid buffer");
             return 0;
         }
         QueueState &queue=CaptureQueueState();
         hgl::MutexLock lock(&queue.lock);
         if(!queue.next_target || buffer->debug_capture_id)
         {
-            MLogError(Vulkan, u8"[DebugCapture] Buffer already registered or resource IDs exhausted");
+            MLogErrorF(Vulkan,"[DebugCapture] Buffer already registered or resource IDs exhausted");
             return 0;
         }
         for(Target &target:queue.targets)
@@ -1127,7 +1126,7 @@ namespace hgl::vk
         hgl::MutexLock lock(&queue.lock);
         if(!queue.next_target)
         {
-            MLogError(Vulkan, u8"[DebugCapture] Resource IDs exhausted");
+            MLogErrorF(Vulkan,"[DebugCapture] Resource IDs exhausted");
             return 0;
         }
         for(Target &target:queue.targets)
@@ -2380,7 +2379,7 @@ namespace hgl::vk
             }
             else CaptureAttachment(target,result);
             if(result.error)
-                MLogError(Vulkan, u8"[DebugCapture] Request %llu failed: %s",
+                MLogErrorF(Vulkan,"[DebugCapture] Request {} failed: {}",
                           static_cast<unsigned long long>(result.request_id),result.error);
             QueueState &queue=CaptureQueueState();
             hgl::MutexLock lock(&queue.lock);
@@ -2469,7 +2468,7 @@ namespace hgl::vk
                 result.error=nullptr;
             }
             if(result.error)
-                MLogError(Vulkan, u8"[DebugCapture] Buffer request %llu failed: %s",
+                MLogErrorF(Vulkan,"[DebugCapture] Buffer request {} failed: {}",
                           static_cast<unsigned long long>(result.request_id),result.error);
             QueueState &queue=CaptureQueueState();
             hgl::MutexLock lock(&queue.lock);

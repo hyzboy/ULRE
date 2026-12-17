@@ -16,7 +16,7 @@ SwapchainImage::~SwapchainImage()
      * 不是可以在这里补一刀的情形：直接 `delete` 会跳过身份释放与 bindless 注销，
      * 于是「纹理消失、槽位仍在」的悬空身份会一路带进关闭报告。 */
     if(color||depth)
-        MLogError(Vulkan, u8"[WSI] 交换链包装纹理未被所有者销毁（color=%p depth=%p）——身份将残留",
+        MLogErrorF(Vulkan,"[WSI] 交换链包装纹理未被所有者销毁（color={:p} depth={:p}）——身份将残留",
                   (void *)color,(void *)depth);
 
     SAFE_CLEAR(fbo);

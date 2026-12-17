@@ -79,11 +79,11 @@ VkImageView TextureCube::GetBindlessArrayView()
     if(owner && data->array_view)
         data->array_view_handle = owner->RegisterImageView(data->array_view);   // c21-images
 
-    MLogInfo(Vulkan, "[CubeView] tex=%p device=%p view=%p image=%p mips=%u",
+    MLogInfoF(Vulkan,"[CubeView] tex={:p} device={:p} view={:p} image={:p} mips={}",
              (const void *)this,
-             owner->GetOwnerVkDevice(),
-             data->array_view?data->array_view->GetImageView():VK_NULL_HANDLE,
-             data->image,
+             (const void *)owner->GetOwnerVkDevice(),
+             (const void *)(data->array_view?data->array_view->GetImageView():VK_NULL_HANDLE),
+             (const void *)data->image,
              data->miplevel);
 
     return data->array_view ? data->array_view->GetImageView() : VK_NULL_HANDLE;

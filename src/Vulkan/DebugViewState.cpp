@@ -54,14 +54,14 @@ namespace hgl::vk
                 if(!name.IsEmpty())
                 {
                     if(!ParseDebugViewMode(name.c_str(),status.requested))
-                        MLogWarning(Vulkan, u8"[DebugView] Invalid debug_view.mode/ULRE_DEBUG_VIEW: %s",name.c_str());
+                        MLogWarningF(Vulkan,"[DebugView] Invalid debug_view.mode/ULRE_DEBUG_VIEW: {}",name.c_str());
                 }
                 const AnsiString policy=::hgl::debug::ConfigString("debug_view","policy","ULRE_DEBUG_VIEW_POLICY","");
                 if(!policy.IsEmpty())
                 {
                     if(!ParseDebugViewPolicy(policy.c_str(),status.policy))
                     {
-                        MLogWarning(Vulkan, u8"[DebugView] Invalid debug_view.policy/ULRE_DEBUG_VIEW_POLICY: %s",policy.c_str());
+                        MLogWarningF(Vulkan,"[DebugView] Invalid debug_view.policy/ULRE_DEBUG_VIEW_POLICY: {}",policy.c_str());
                         status.policy=DebugViewPolicy::Partial;
                     }
                 }

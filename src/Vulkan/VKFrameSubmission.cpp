@@ -83,7 +83,7 @@ bool FrameSubmission::Open(uint64_t in_frame_serial,uint64_t in_world_id,uint32_
     if(state!=FrameSubmissionState::Invalid && state!=FrameSubmissionState::Retired &&
        state!=FrameSubmissionState::DiscardConfirmed)
     {
-        MLogError(Vulkan, "[FrameSubmission] 未结束的事务不能重新 Open:state=%s frame=%llu",
+        MLogErrorF(Vulkan,"[FrameSubmission] 未结束的事务不能重新 Open:state={} frame={}",
                   FrameSubmissionStateName(state),(unsigned long long)frame_serial);
         return false;
     }
@@ -92,7 +92,7 @@ bool FrameSubmission::Open(uint64_t in_frame_serial,uint64_t in_world_id,uint32_
     if(max_resources>kFrameSubmissionMaxRefs)
     {
         // 内联数组上限是编译期常量；超限不静默扩容器，直接截断并告警。
-        MLogWarning(Vulkan, "[FrameSubmission] max_resources=%u 超编译期上限 %u,已截断",
+        MLogWarningF(Vulkan,"[FrameSubmission] max_resources={} 超编译期上限 {},已截断",
                     max_resources,kFrameSubmissionMaxRefs);
         max_resources=kFrameSubmissionMaxRefs;
     }
@@ -219,7 +219,7 @@ void FrameSubmission::Close()
         reserved_refs=0u;
     }
 
-    if(warn) MLogWarning(Vulkan, "[FrameSubmission] 关闭时仍未收敛:%s",report.ToString().c_str());
+    if(warn) MLogWarningF(Vulkan,"[FrameSubmission] 关闭时仍未收敛:{}",report.ToString().c_str());
 }
 
 /* ── 资源引用租约 ───────────────────────────────────────────────────────── */
@@ -532,14 +532,14 @@ void FrameSubmission::CommitSubmitted(const SubmitReservation &reservation,const
     if(!pending_reservation.IsValid() || reservation_epoch!=reservation.epoch || !reservation.IsValid())
     {
         // 契约违例：既不能假装提交成功，也不能当作未提交 ⇒ 冻结并暴露证据缺口。
-        MLogError(Vulkan, "[FrameSubmission] 预留凭据无效或已过期,事务冻结:res=%u/%u cur=%u frame=%llu",
+        MLogErrorF(Vulkan,"[FrameSubmission] 预留凭据无效或已过期,事务冻结:res={}/{} cur={} frame={}",
                   reservation.index,reservation.epoch,reservation_epoch,(unsigned long long)frame_serial);
         FreezeLocked("stale-reservation");
         return;
     }
     if(!token.IsValid())
     {
-        MLogError(Vulkan, "[FrameSubmission] 提交了无效 token,事务冻结:frame=%llu",
+        MLogErrorF(Vulkan,"[FrameSubmission] 提交了无效 token,事务冻结:frame={}",
                   (unsigned long long)frame_serial);
         pending_reservation.Clear();
         reserved_refs=0u;
@@ -548,7 +548,7 @@ void FrameSubmission::CommitSubmitted(const SubmitReservation &reservation,const
     }
     if(state!=FrameSubmissionState::SubmitPrepared)
     {
-        MLogError(Vulkan, "[FrameSubmission] 状态非 SubmitPrepared 却绑定 token,事务冻结:state=%s",
+        MLogErrorF(Vulkan,"[FrameSubmission] 状态非 SubmitPrepared 却绑定 token,事务冻结:state={}",
                   FrameSubmissionStateName(state));
         pending_reservation.Clear();
         reserved_refs=0u;
@@ -568,7 +568,7 @@ void FrameSubmission::CommitSubmitted(const SubmitReservation &reservation,const
         if(ref.dep_count>=kFrameSubmissionMaxDeps)
         {
             // PrepareSubmit 已保证容量；走到这里说明中间状态被破坏。
-            MLogError(Vulkan, "[FrameSubmission] 提交时依赖容量溢出,事务冻结:slot=%d frame=%llu",
+            MLogErrorF(Vulkan,"[FrameSubmission] 提交时依赖容量溢出,事务冻结:slot={} frame={}",
                       i,(unsigned long long)frame_serial);
             FreezeLocked("commit-capacity-overflow");
             return;

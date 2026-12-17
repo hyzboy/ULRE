@@ -57,9 +57,10 @@ Instance *CreateInstance(const U8String &app_name,VKDebugOut *out,CreateInstance
     VkResult inst_result = vkCreateInstance(&inst_info, nullptr, &inst);
     if (inst_result != VK_SUCCESS)
     {
-        MLogError(Vulkan, "vkCreateInstance failed, result=",inst_result,
-                  " ext_count=",inst_info.enabledExtensionCount,
-                  " layer_count=",inst_info.enabledLayerCount);
+        MLogErrorF(Vulkan,"vkCreateInstance failed, result={} ext_count={} layer_count={}",
+                   static_cast<int>(inst_result),
+                   inst_info.enabledExtensionCount,
+                   inst_info.enabledLayerCount);
         return nullptr;
     }
 

@@ -44,7 +44,7 @@ bool RenderCmdBuffer::CanRecordCompute(const char *operation)
     if(!is_rendering_active_)
         return true;
 
-    LogError("[CMD] %s rejected while dynamic rendering is active cmd=%p",
+    LogErrorF("[CMD] {} rejected while dynamic rendering is active cmd={:p}",
              operation,(void*)cmd_buf);
     assert(!is_rendering_active_ && "Compute commands are invalid inside dynamic rendering");
     return false;
@@ -63,7 +63,7 @@ bool RenderCmdBuffer::BeginRendering(IRenderTarget *rt, const RenderPassOptions 
     if(options && options->depth_read_only
         && (!has_depth || !options->load_depth || options->clear_scissor_depth))
     {
-        LogError("[CMD] read-only depth rendering requires a loaded depth attachment without scissored clear");
+        LogErrorF("[CMD] read-only depth rendering requires a loaded depth attachment without scissored clear");
         return false;
     }
     for(uint32_t i=0;i<color_count;++i)
@@ -79,7 +79,7 @@ bool RenderCmdBuffer::BeginRendering(IRenderTarget *rt, const RenderPassOptions 
         {
             if(rt->GetColorTexture(i)->GetImageLayout()!=VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
             {
-                LogError("[CMD] managed rendering pass received an unprepared color attachment");
+                LogErrorF("[CMD] managed rendering pass received an unprepared color attachment");
                 return false;
             }
         }
@@ -91,7 +91,7 @@ bool RenderCmdBuffer::BeginRendering(IRenderTarget *rt, const RenderPassOptions 
                                                       : VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
             if(rt->GetDepthTexture()->GetImageLayout()!=expected_depth_layout)
             {
-                LogError("[CMD] managed rendering pass received an unprepared depth attachment");
+                LogErrorF("[CMD] managed rendering pass received an unprepared depth attachment");
                 return false;
             }
         }
@@ -677,7 +677,7 @@ void RenderCmdBuffer::DrawMeshTasks(const uint32_t group_count_x,const uint32_t 
     if(use_set.HasRegistrationRefusal())
     {
         if(use_set.ShouldLogRegistrationRefusal())
-            MLogError(Vulkan, u8"[CMD] draw skipped: use registration refused cmd=%p",(void*)cmd_buf);
+            MLogErrorF(Vulkan,"[CMD] draw skipped: use registration refused cmd={:p}",(void*)cmd_buf);
         return;
     }
 
@@ -692,7 +692,7 @@ void RenderCmdBuffer::DrawMeshTasksIndirect(VkBuffer buffer,VkDeviceSize offset,
     if(use_set.HasRegistrationRefusal())
     {
         if(use_set.ShouldLogRegistrationRefusal())
-            MLogError(Vulkan, u8"[CMD] draw-indirect skipped: use registration refused cmd=%p",(void*)cmd_buf);
+            MLogErrorF(Vulkan,"[CMD] draw-indirect skipped: use registration refused cmd={:p}",(void*)cmd_buf);
         return;
     }
 
@@ -715,7 +715,7 @@ void RenderCmdBuffer::DrawMeshTasksIndirectCount(VkBuffer buffer,VkDeviceSize of
     if(use_set.HasRegistrationRefusal())
     {
         if(use_set.ShouldLogRegistrationRefusal())
-            MLogError(Vulkan, u8"[CMD] draw-indirect-count skipped: use registration refused cmd=%p",(void*)cmd_buf);
+            MLogErrorF(Vulkan,"[CMD] draw-indirect-count skipped: use registration refused cmd={:p}",(void*)cmd_buf);
         return;
     }
 

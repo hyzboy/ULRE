@@ -1660,7 +1660,7 @@ bool DebugBridgeServer::StartServer()
     stop_event=CreateEventW(nullptr,TRUE,FALSE,nullptr);
     if(!stop_event)
     {
-        MLogError(Vulkan, u8"[DebugBridge] CreateEvent failed: %u",static_cast<unsigned>(GetLastError()));
+        MLogErrorF(Vulkan,"[DebugBridge] CreateEvent failed: {}",static_cast<unsigned>(GetLastError()));
         return false;
     }
     if(Start()) return true;
@@ -1679,7 +1679,7 @@ void DebugBridgeServer::StopServer()
     {
         if(!StopAndJoin())
         {
-            MLogError(Vulkan, u8"[DebugBridge] Failed to stop server thread");
+            MLogErrorF(Vulkan,"[DebugBridge] Failed to stop server thread");
             return;
         }
         CloseHandle(stop_event);
@@ -1715,7 +1715,7 @@ bool DebugBridgeServer::Execute()
         const DWORD error=GetLastError();
         if(error!=ERROR_PIPE_BUSY)
         {
-            MLogError(Vulkan, u8"[DebugBridge] CreateNamedPipe failed: %u",static_cast<unsigned>(error));
+            MLogErrorF(Vulkan,"[DebugBridge] CreateNamedPipe failed: {}",static_cast<unsigned>(error));
             return false;
         }
         hgl::SleepSecond(0.025);
@@ -1723,7 +1723,7 @@ bool DebugBridgeServer::Execute()
 
     if(pipe_handle==INVALID_HANDLE_VALUE)
     {
-        MLogError(Vulkan, u8"[DebugBridge] CreateNamedPipe failed: %u",static_cast<unsigned>(GetLastError()));
+        MLogErrorF(Vulkan,"[DebugBridge] CreateNamedPipe failed: {}",static_cast<unsigned>(GetLastError()));
         return false;
     }
 
@@ -1740,7 +1740,7 @@ bool DebugBridgeServer::Execute()
     hgl::ValueArray<char> request_buffer;
     if(!request_buffer.Resize(static_cast<int>(kMaxRequestBytes)))
     {
-        MLogError(Vulkan, u8"[DebugBridge] Request buffer allocation failed");
+        MLogErrorF(Vulkan,"[DebugBridge] Request buffer allocation failed");
         DisconnectNamedPipe(pipe_handle);
         CloseHandle(pipe_handle);
         pipe_handle=INVALID_HANDLE_VALUE;
@@ -2417,7 +2417,7 @@ bool DebugBridgeServer::Execute()
     if(SendPipeResponse(pipe_handle,stop_event,parsed.GetId(),result,protocol_error))
         WaitForClientClose(pipe_handle,stop_event);
     else if(!IsStopRequested())
-        MLogError(Vulkan, u8"[DebugBridge] Failed to send pipe response");
+        MLogErrorF(Vulkan,"[DebugBridge] Failed to send pipe response");
     DisconnectNamedPipe(pipe_handle);
     CloseHandle(pipe_handle);
     pipe_handle=INVALID_HANDLE_VALUE;

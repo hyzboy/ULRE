@@ -58,7 +58,7 @@ namespace hgl::vk
         {
             if(identity_required)
             {
-                MLogError(Vulkan, "[%s] source identity unavailable: readback refused (fail closed)",
+                MLogErrorF(Vulkan,"[{}] source identity unavailable: readback refused (fail closed)",
                           tag ? tag : "Readback");
                 return false;
             }
@@ -69,7 +69,7 @@ namespace hgl::vk
         const FrameDiag diag = cmd->RecordResourceUse(identity, ResourceUsage::Read, lease);
         if(!diag.Ok() && diag.status != FrameSubmitStatus::Already)
         {
-            MLogError(Vulkan, "[%s] source read use rejected (%s): readback not issued",
+            MLogErrorF(Vulkan,"[{}] source read use rejected ({}): readback not issued",
                       tag ? tag : "Readback", diag.reason ? diag.reason : "unknown");
             return false;
         }
@@ -143,7 +143,7 @@ namespace hgl::vk
             MutexLock guard(&lock);
             if(reserved == 0 || count >= kMaxRetiredReadbacks)
             {
-                MLogFatal(Vulkan, u8"[Readback] retirement book published without a reservation");
+                MLogFatalF(Vulkan,"[Readback] retirement book published without a reservation");
                 return;
             }
 
@@ -253,7 +253,7 @@ namespace hgl::vk
             Release();
             if(!target)
             {
-                MLogError(Vulkan, u8"[Readback] retirement reservation requires a device book");
+                MLogErrorF(Vulkan,"[Readback] retirement reservation requires a device book");
                 return false;
             }
             if(!target->TryReserve())
@@ -278,7 +278,7 @@ namespace hgl::vk
         {
             if(!held || !book)
             {
-                MLogFatal(Vulkan, u8"[Readback] missing retirement reservation");
+                MLogFatalF(Vulkan,"[Readback] missing retirement reservation");
                 return;
             }
 

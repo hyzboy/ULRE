@@ -173,7 +173,7 @@ namespace hgl::vk
 
         // 日志不持锁：格式化可能触发分配/其它锁，避免与登记路径交叉。
         if (deferred)
-            MLogError(Vulkan, "[BufferObjectRegistry] identity release deferred: payload=%p",
+            MLogErrorF(Vulkan,"[BufferObjectRegistry] identity release deferred: payload={:p}",
                       (void *)payload);
     }
 

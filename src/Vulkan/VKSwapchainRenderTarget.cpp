@@ -82,11 +82,11 @@ Semaphore *SwapchainRenderTarget::EnsureMainLane()
 
     if (!main_lane)
     {
-        LogError("SwapchainRenderTarget: 主帧车道（timeline 信号量）创建失败");
+        LogErrorF("SwapchainRenderTarget: 主帧车道（timeline 信号量）创建失败");
         return nullptr;
     }
 
-    MLogInfo(Vulkan, "[SwapchainRenderTarget] 主帧车道（A1 timeline 信号量）就位（延迟创建）");
+    MLogInfoF(Vulkan,"[SwapchainRenderTarget] 主帧车道（A1 timeline 信号量）就位（延迟创建）");
     return main_lane;
 }
 
@@ -129,7 +129,7 @@ bool SwapchainRenderTarget::TxConvergeUseSet(RenderCmdBuffer *cmd,const char *wh
     const FrameDiag diag=cmd->PollUseCompletions();
     if(!diag.Ok())
     {
-        LogError("[WSI] command uses not converged cmd=%p reason=%s (%s)",
+        LogErrorF("[WSI] command uses not converged cmd={:p} reason={} ({})",
                  (void*)(VkCommandBuffer)*cmd,diag.reason,why);
         return(false);
     }
@@ -154,7 +154,7 @@ void SwapchainRenderTarget::TxOpen(uint32_t slot)
     tx_frame_refs = 0u;
     if(!tx.Open(tx_frame_serial,0u,kFrameSubmissionDefaultMaxRefs,"swapchain-rt"))
     {
-        LogError("[WSI] TxOpen 失败 slot=%u state=%s frame=%llu",
+        LogErrorF("[WSI] TxOpen 失败 slot={} state={} frame={}",
                  slot,FrameSubmissionStateName(tx.GetState()),(unsigned long long)tx_frame_serial);
         return;
     }
@@ -183,7 +183,7 @@ void SwapchainRenderTarget::TxOpen(uint32_t slot)
         }
         else
         {
-            LogWarning("[WSI] TxOpen 颜色附件引用被拒 slot=%u image=%u tex=%llu status=%s reason=%s",
+            LogWarningF("[WSI] TxOpen 颜色附件引用被拒 slot={} image={} tex={} status={} reason={}",
                        slot,acquired_image,(unsigned long long)img.color->GetUniqueID(),
                        FrameSubmitStatusName(ad.status),ad.reason);
         }
@@ -202,7 +202,7 @@ void SwapchainRenderTarget::TxOpen(uint32_t slot)
         }
         else
         {
-            LogWarning("[WSI] TxOpen 深度附件引用被拒 slot=%u image=%u tex=%llu status=%s reason=%s",
+            LogWarningF("[WSI] TxOpen 深度附件引用被拒 slot={} image={} tex={} status={} reason={}",
                        slot,acquired_image,(unsigned long long)img.depth->GetUniqueID(),
                        FrameSubmitStatusName(ad.status),ad.reason);
         }
@@ -212,7 +212,7 @@ void SwapchainRenderTarget::TxOpen(uint32_t slot)
     {
         // 有附件却一个引用都没拿到 ⇒ 后面的 PrepareSubmit 必然被拒（no-active-refs），
         // 这里先给出可读原因，真正的硬阻塞发生在 Submit。
-        LogError("[WSI] TxOpen 附件引用全部未取得 slot=%u expect=%u image=%u frame=%llu ⇒ 本帧将被阻塞",
+        LogErrorF("[WSI] TxOpen 附件引用全部未取得 slot={} expect={} image={} frame={} ⇒ 本帧将被阻塞",
                  slot,expect,acquired_image,(unsigned long long)tx_frame_serial);
     }
 }
@@ -282,8 +282,7 @@ int SwapchainRenderTarget::MergeAdvisoryLeases(Texture2D *const *textures,int co
         // 建议性：只汇总一条，绝不逐条刷屏，也绝不阻塞出帧。
         // 正常帧在这里应当保持沉默（交换链自身附件已在上面排除）⇒ 剩下两类都是异常：
         // Rejected=本事务之外的持有者/状态冲突；Blocked=容量或状态上限（须与 R3-E 的注入用例一起看）。
-        LogInfo("[WSI] 建议性租约并入 slot=%u merged=%d refused=%d"
-                "（独占冲突=%d 容量/状态受限=%d；权威保护在各自离屏 RT 事务，见 §4.6）",
+        LogInfoF("[WSI] 建议性租约并入 slot={} merged={} refused={}（独占冲突={} 容量/状态受限={}；权威保护在各自离屏 RT 事务，见 §4.6）",
                 current_slot,merged,refused,refused-refused_capacity,refused_capacity);
     }
 
@@ -361,8 +360,7 @@ int SwapchainRenderTarget::MergeAdvisoryBufferLeases(const SwapchainAdvisoryBuff
     if(refused>0)
     {
         // 同纹理版：一条汇总，不逐条刷屏，不影响出帧。正常帧（独占键已在上面跳过）应当沉默。
-        LogInfo("[WSI] buffer 覆盖并入 slot=%u merged=%d refused=%d"
-                "（独占冲突=%d 容量/预留受限=%d；身份取自 SyncResourceRegistry，见 §4.6）",
+        LogInfoF("[WSI] buffer 覆盖并入 slot={} merged={} refused={}（独占冲突={} 容量/预留受限={}；身份取自 SyncResourceRegistry，见 §4.6）",
                 current_slot,merged,refused,refused-refused_capacity,refused_capacity);
     }
 
@@ -413,7 +411,7 @@ void SwapchainRenderTarget::TxYieldImageHolders()
             continue;
 
         if(!TxProveSubmitted(slot,"image-reacquire"))
-            LogWarning("[WSI] 该 image 的原持有槽未能退休 slot=%u 本槽=%u ⇒ 本帧将被独占阻塞",
+            LogWarningF("[WSI] 该 image 的原持有槽未能退休 slot={} 本槽={} ⇒ 本帧将被独占阻塞",
                        slot,current_slot);
     }
 }
@@ -458,7 +456,7 @@ bool SwapchainRenderTarget::ConvergeCommandUsesForClose(const char *why)
             const FrameDiag cd=cmd->ConfirmUseDiscard(why);
             if(!cd.Ok()&&cd.status!=FrameSubmitStatus::Already)
             {
-                LogError("[WSI] 关闭收敛：丢弃确认被拒 image=%u status=%s reason=%s (%s)",
+                LogErrorF("[WSI] 关闭收敛：丢弃确认被拒 image={} status={} reason={} ({})",
                          image,FrameSubmitStatusName(cd.status),cd.reason,why);
                 ok=false;
             }
@@ -471,7 +469,7 @@ bool SwapchainRenderTarget::ConvergeCommandUsesForClose(const char *why)
         const FrameDiag rd=cmd->ConfirmUseReset(why);
         if(!rd.Ok()&&rd.status!=FrameSubmitStatus::Already)
         {
-            LogError("[WSI] 关闭收敛：用途收回被拒 image=%u state=%s status=%s reason=%s (%s)",
+            LogErrorF("[WSI] 关闭收敛：用途收回被拒 image={} state={} status={} reason={} ({})",
                      image,ResourceUseSetStateName(us.GetState()),
                      FrameSubmitStatusName(rd.status),rd.reason,why);
             ok=false;
@@ -497,10 +495,10 @@ SwapchainRenderTarget::~SwapchainRenderTarget()
             const VkResult idle = RunRawQueueOp(tracker,device->GetGraphicsQueue(),
                                                 [device](){ return device->WaitIdleResult(); });
             if(idle!=VK_SUCCESS)
-                LogError("[WSI] 析构 WaitIdle 未成功 result=%d，交换链事务无法全部收敛",(int)idle);
+                LogErrorF("[WSI] 析构 WaitIdle 未成功 result={}，交换链事务无法全部收敛",(int)idle);
         }
         else
-            LogError("[WSI] 析构时无设备，交换链事务只能隔离销毁");
+            LogErrorF("[WSI] 析构时无设备，交换链事务只能隔离销毁");
 
         TxRetireAll("rt-destroy");
     }
@@ -555,14 +553,14 @@ bool SwapchainRenderTarget::NextFrame()
     {
         acquire_window_open=false;
         resize_required=true;
-        LogError("[WSI] NextFrame rejected unconsumed acquire slot=%u image=%u; recreate required",
+        LogErrorF("[WSI] NextFrame rejected unconsumed acquire slot={} image={}; recreate required",
                  current_slot,acquired_image);
         return false;
     }
 
     if(!swapchain||!sync_slots||slot_count==0||current_slot>=slot_count)
     {
-        LogError("[WSI] NextFrame rejected invalid state swapchain=%p slots=%p slot_count=%u current_slot=%u",
+        LogErrorF("[WSI] NextFrame rejected invalid state swapchain={:p} slots={:p} slot_count={} current_slot={}",
                  (void*)swapchain,(void*)sync_slots,slot_count,current_slot);
         return false;
     }
@@ -570,7 +568,7 @@ bool SwapchainRenderTarget::NextFrame()
     SwapchainFrameSync& slot = sync_slots[current_slot];
     if(!slot.queue||!slot.image_available||!slot.render_finished)
     {
-        LogError("[WSI] NextFrame missing sync object slot=%u queue=%p image_available=%p render_finished=%p",
+        LogErrorF("[WSI] NextFrame missing sync object slot={} queue={:p} image_available={:p} render_finished={:p}",
                  current_slot,(void*)slot.queue,(void*)slot.image_available,
                  (void*)slot.render_finished);
         return false;
@@ -581,7 +579,7 @@ bool SwapchainRenderTarget::NextFrame()
     {
         if(slot.queue->IsDeviceLost())
             fatal_sync_error=true;
-        LogError("[WSI] Not acquiring: frame-slot fence wait failed slot=%u queue=%p image_available=%p",
+        LogErrorF("[WSI] Not acquiring: frame-slot fence wait failed slot={} queue={:p} image_available={:p}",
                  current_slot,(void*)slot.queue,(void*)*slot.image_available);
         return false;
     }
@@ -605,7 +603,7 @@ bool SwapchainRenderTarget::NextFrame()
     {
         resize_required = true;
         acquire_window_open = false;
-        LogWarning("[WSI] vkAcquireNextImageKHR OUT_OF_DATE slot=%u semaphore=%p swapchain=%p",
+        LogWarningF("[WSI] vkAcquireNextImageKHR OUT_OF_DATE slot={} semaphore={:p} swapchain={:p}",
                    current_slot,(void*)*slot.image_available,(void*)swapchain->swap_chain);
         return false;
     }
@@ -617,7 +615,7 @@ bool SwapchainRenderTarget::NextFrame()
         if(result==VK_ERROR_DEVICE_LOST)
             fatal_sync_error=true;
         acquire_window_open = false;
-        LogError("[WSI] vkAcquireNextImageKHR failed result=%d slot=%u semaphore=%p swapchain=%p",
+        LogErrorF("[WSI] vkAcquireNextImageKHR failed result={} slot={} semaphore={:p} swapchain={:p}",
                  (int)result,current_slot,(void*)*slot.image_available,
                  (void*)swapchain->swap_chain);
         return false;
@@ -627,7 +625,7 @@ bool SwapchainRenderTarget::NextFrame()
     {
         fatal_sync_error=true;
         acquire_window_open=false;
-        LogError("[WSI] vkAcquireNextImageKHR returned invalid image index=%u image_count=%u slot=%u",
+        LogErrorF("[WSI] vkAcquireNextImageKHR returned invalid image index={} image_count={} slot={}",
                  acquired_image,swapchain->image_count,current_slot);
         return false;
     }
@@ -638,12 +636,12 @@ bool SwapchainRenderTarget::NextFrame()
     {
         if(!prev_owner->WaitLastSubmitFence())
         {
-            LogWarning("[WSI] Image owner fence timed out after acquire slot=%u image=%u owner_queue=%p; waiting queue idle",
+            LogWarningF("[WSI] Image owner fence timed out after acquire slot={} image={} owner_queue={:p}; waiting queue idle",
                        current_slot,acquired_image,(void*)prev_owner);
             if(!prev_owner->WaitQueue())
             {
                 fatal_sync_error=true;
-                LogError("[WSI] Cannot safely reuse acquired image slot=%u image=%u owner_queue=%p",
+                LogErrorF("[WSI] Cannot safely reuse acquired image slot={} image={} owner_queue={:p}",
                          current_slot,acquired_image,(void*)prev_owner);
                 return false;
             }
@@ -709,7 +707,7 @@ bool SwapchainRenderTarget::Submit(const SemaphoreSubmit *extra_waits,const uint
     if(!acquire_window_open||!swapchain||!sync_slots||current_slot>=slot_count
        ||acquired_image>=swapchain->image_count)
     {
-        LogError("[WSI] Submit rejected without a valid acquired image slot=%u image=%u slot_count=%u image_count=%u acquired=%d",
+        LogErrorF("[WSI] Submit rejected without a valid acquired image slot={} image={} slot_count={} image_count={} acquired={}",
                  current_slot,acquired_image,slot_count,swapchain?swapchain->image_count:0,
                  acquire_window_open?1:0);
         fail_not_submitted("wsi-invalid-acquired-image");
@@ -717,7 +715,7 @@ bool SwapchainRenderTarget::Submit(const SemaphoreSubmit *extra_waits,const uint
     }
     if(extra_wait_count>0&&!extra_waits)
     {
-        LogError("[WSI] Submit rejected null extra-wait list count=%u slot=%u image=%u",
+        LogErrorF("[WSI] Submit rejected null extra-wait list count={} slot={} image={}",
                  extra_wait_count,current_slot,acquired_image);
         fail_not_submitted("wsi-null-extra-waits");
         return false;
@@ -794,15 +792,14 @@ bool SwapchainRenderTarget::Submit(const SemaphoreSubmit *extra_waits,const uint
                 tx_frame_refs==0u)
         {
             reservation.Clear();
-            LogVerbose("[WSI] Submit 无附件引用,不预留照常提交 slot=%u reason=%s",
+            LogVerboseF("[WSI] Submit 无附件引用,不预留照常提交 slot={} reason={}",
                        current_slot,pd.reason);
         }
         else
         {
             AnsiString line;
             tx->AppendReportLine(line);
-            LogError("[WSI] Submit 事务预留被拒⇒硬阻塞不提交 slot=%u image=%u state=%s "
-                     "status=%s reason=%s active=%u | %s",
+            LogErrorF("[WSI] Submit 事务预留被拒⇒硬阻塞不提交 slot={} image={} state={} status={} reason={} active={} | {}",
                      current_slot,acquired_image,FrameSubmissionStateName(tx->GetState()),
                      FrameSubmitStatusName(pd.status),pd.reason,tx->GetActiveRefCount(),line.c_str());
             fail_not_submitted(pd.reason);
@@ -843,7 +840,7 @@ bool SwapchainRenderTarget::Submit(const SemaphoreSubmit *extra_waits,const uint
         fatal_sync_error    = true;
         acquire_window_open = false;
 
-        LogError("[WSI] Submit 同步对象缺失⇒硬阻塞 slot=%u image=%u queue=%p image_avail=%p render_fin=%p cmd=%p",
+        LogErrorF("[WSI] Submit 同步对象缺失⇒硬阻塞 slot={} image={} queue={:p} image_avail={:p} render_fin={:p} cmd={:p}",
                  current_slot,acquired_image,(void*)slot.queue,(void*)(VkSemaphore)slot.image_available,
                  (void*)(VkSemaphore)slot.render_finished,
                  image?(void*)*image->cmd_buf:nullptr);
@@ -883,7 +880,7 @@ bool SwapchainRenderTarget::Submit(const SemaphoreSubmit *extra_waits,const uint
             acquire_window_open = false;
             resize_required     = true;
 
-            LogError("[WSI] Submit 确定未提交⇒本帧作废 slot=%u image=%u reason=%s",
+            LogErrorF("[WSI] Submit 确定未提交⇒本帧作废 slot={} image={} reason={}",
                      current_slot,acquired_image,res.reason);
 #if ULRE_ENABLE_DEBUG_BRIDGE
             if(debug_capture_target)
@@ -906,7 +903,7 @@ bool SwapchainRenderTarget::Submit(const SemaphoreSubmit *extra_waits,const uint
         fatal_sync_error    = true;
         acquire_window_open = false;
 
-        LogError("SwapchainRenderTarget: queue submit failed (slot=%u image=%u status=%s reason=%s)",
+        LogErrorF("SwapchainRenderTarget: queue submit failed (slot={} image={} status={} reason={})",
                  current_slot,acquired_image,SubmitStatusName(res.status),res.reason);
 #if ULRE_ENABLE_DEBUG_BRIDGE
         if(debug_capture_target)
@@ -944,8 +941,7 @@ bool SwapchainRenderTarget::Submit(const SemaphoreSubmit *extra_waits,const uint
         const FrameDiag cd = tx->AddConsumer(submission_token.queue_instance);
         if(!cd.Ok())
         {
-            LogWarning("[WSI] 消费者登记未生效 slot=%u status=%s reason=%s"
-                       "（仅记账，不回退提交事实）",
+            LogWarningF("[WSI] 消费者登记未生效 slot={} status={} reason={}（仅记账，不回退提交事实）",
                        current_slot,FrameSubmitStatusName(cd.status),cd.reason?cd.reason:"");
         }
     }
@@ -999,12 +995,12 @@ bool SwapchainRenderTarget::Submit(const SemaphoreSubmit *extra_waits,const uint
     if (SubmissionFaults::Consume(kSubmissionFaultPresentOutOfDate))
     {
         result = VK_ERROR_OUT_OF_DATE_KHR;
-        LogWarning("[WSI] present result injected OUT_OF_DATE (injected-present-out-of-date)");
+        LogWarningF("[WSI] present result injected OUT_OF_DATE (injected-present-out-of-date)");
     }
     else if (SubmissionFaults::Consume(kSubmissionFaultPresentFail))
     {
         result = VK_ERROR_SURFACE_LOST_KHR;
-        LogError("[WSI] present result injected failure (injected-present-fail)");
+        LogErrorF("[WSI] present result injected failure (injected-present-fail)");
     }
 
     /* R3-D（A3）：present 的成败**不改动事务状态**。队列提交在更早处已成为既成事实，
@@ -1022,13 +1018,13 @@ bool SwapchainRenderTarget::Submit(const SemaphoreSubmit *extra_waits,const uint
     if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR)
     {
         resize_required = true;
-        LogWarning("vkQueuePresentKHR: result=%d (OUT_OF_DATE or SUBOPTIMAL)", (int)result);
+        LogWarningF("vkQueuePresentKHR: result={} (OUT_OF_DATE or SUBOPTIMAL)", (int)result);
         return result == VK_SUBOPTIMAL_KHR;
     }
     if (result != VK_SUCCESS)
     {
         fatal_sync_error=true;
-        LogError("vkQueuePresentKHR failed, result=%d", (int)result);
+        LogErrorF("vkQueuePresentKHR failed, result={}", (int)result);
         return false;
     }
 
@@ -1115,7 +1111,7 @@ RenderCmdBuffer* SwapchainRenderTarget::BeginRender()
         acquire_window_open=false;
         if(acquire_wait_pending)
             resize_required=true;
-        LogError("[WSI] acquired frame abandoned slot=%u image=%u reason=%s",
+        LogErrorF("[WSI] acquired frame abandoned slot={} image={} reason={}",
                  current_slot,acquired_image,reason);
 #if ULRE_ENABLE_DEBUG_BRIDGE
         if(debug_capture_target)
@@ -1129,7 +1125,7 @@ RenderCmdBuffer* SwapchainRenderTarget::BeginRender()
     if(fatal_sync_error||!acquire_window_open||!swapchain||!swapchain->sc_image
        ||acquired_image>=swapchain->image_count)
     {
-        LogError("[WSI] BeginRender without valid acquired image slot=%u image=%u acquired=%d",
+        LogErrorF("[WSI] BeginRender without valid acquired image slot={} image={} acquired={}",
                  current_slot,acquired_image,acquire_window_open?1:0);
         return fail_acquired_frame("invalid-acquired-image");
     }
@@ -1147,7 +1143,7 @@ RenderCmdBuffer* SwapchainRenderTarget::BeginRender()
     if(!TxEnsure())
     {
         // 事务不可用只降级为警告：本帧不纳入事务审计，但渲染照常（保持既有行为）
-        LogWarning("[WSI] 帧事务不可用 slot=%u cap=%u ⇒ 本帧不纳入事务审计",current_slot,tx_slot_cap);
+        LogWarningF("[WSI] 帧事务不可用 slot={} cap={} ⇒ 本帧不纳入事务审计",current_slot,tx_slot_cap);
     }
     else
     {
@@ -1155,7 +1151,7 @@ RenderCmdBuffer* SwapchainRenderTarget::BeginRender()
 
         if(!TxConvergeForReuse(current_slot))
         {
-            LogError("[WSI] BeginRender 事务未收敛⇒硬阻塞 slot=%u image=%u",current_slot,acquired_image);
+            LogErrorF("[WSI] BeginRender 事务未收敛⇒硬阻塞 slot={} image={}",current_slot,acquired_image);
             return fail_acquired_frame("transaction-not-converged");
         }
     }
@@ -1165,7 +1161,7 @@ RenderCmdBuffer* SwapchainRenderTarget::BeginRender()
 
     if(!cb->Begin())
     {
-        LogError("[WSI] BeginRender failed slot=%u image=%u cmd=%p",
+        LogErrorF("[WSI] BeginRender failed slot={} image={} cmd={:p}",
                  current_slot,acquired_image,(void*)(VkCommandBuffer)*cb);
         return fail_acquired_frame("command-begin-failed");
     }

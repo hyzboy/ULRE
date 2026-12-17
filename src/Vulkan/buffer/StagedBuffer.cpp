@@ -162,7 +162,7 @@ void StagedBuffer::CopyToDevice(VkCommandBuffer cmd)
 
     ClearDirty();
 
-    //MLogInfo(Vulkan, "[StagedBuffer] CopyToDevice buffer=%p offset=%llu size=%llu",
+    //MLogInfoF(Vulkan,"[StagedBuffer] CopyToDevice buffer={:p} offset={} size={}",
     //         (void *)this,
     //         static_cast<unsigned long long>(copy_region.srcOffset),
     //         static_cast<unsigned long long>(copy_region.size));

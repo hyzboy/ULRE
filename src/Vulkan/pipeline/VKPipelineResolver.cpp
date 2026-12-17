@@ -42,8 +42,7 @@ namespace hgl::vk
                 const uint64_t module_hash = device->GetShaderModuleHash(stages[i].module);
                 if(module_hash == 0)
                 {
-                    MLogError(Vulkan, "[PipelineResolver] shader module 0x%llx (stage 0x%x) has no registered SPIRV hash"
-                              " -- not created via Device::CreateShaderModule? pipeline key cannot be built",
+                    MLogErrorF(Vulkan,"[PipelineResolver] shader module 0x{:x} (stage 0x{:x}) has no registered SPIRV hash -- not created via Device::CreateShaderModule? pipeline key cannot be built",
                               (unsigned long long)(uintptr_t)stages[i].module,
                               (unsigned)stages[i].stage);
                     return 0;
@@ -174,7 +173,7 @@ namespace hgl::vk
             if(!ULRE_DEBUG_ON(Pipeline))
                 return;
 
-            MLogInfo(Vulkan, "[PipelineResolver] req=%llu invalid=%llu incomplete_key=%llu final_cache(h/m)=%llu/%llu materialize(ok/fail)=%llu/%llu",
+            MLogInfoF(Vulkan,"[PipelineResolver] req={} invalid={} incomplete_key={} final_cache(h/m)={}/{} materialize(ok/fail)={}/{}",
                      (unsigned long long)g_resolve_stats.requests,
                      (unsigned long long)g_resolve_stats.invalid_request,
                      (unsigned long long)g_resolve_stats.incomplete_key,
@@ -527,7 +526,7 @@ namespace hgl::vk
         {
             ++g_resolve_stats.invalid_request;
 
-            MLogError(Vulkan, "[PipelineResolver] Resolve failed: %s", ResolveErrorText(request_error));
+            MLogErrorF(Vulkan,"[PipelineResolver] Resolve failed: {}", ResolveErrorText(request_error));
             LogResolveStatsIfNeeded();
             return false;
         }
@@ -536,7 +535,7 @@ namespace hgl::vk
         if(!HasCompleteFinalKey(out_result.key))
         {
             ++g_resolve_stats.incomplete_key;
-            MLogError(Vulkan, "[PipelineResolver] Resolve failed: incomplete FinalPipelineKey");
+            MLogErrorF(Vulkan,"[PipelineResolver] Resolve failed: incomplete FinalPipelineKey");
             LogResolveStatsIfNeeded();
             return false;
         }
@@ -553,7 +552,7 @@ namespace hgl::vk
         if(!MaterializePipeline(request, out_result.pipeline))
         {
             ++g_resolve_stats.materialize_failed;
-            MLogError(Vulkan, "[PipelineResolver] Materialize failed");
+            MLogErrorF(Vulkan,"[PipelineResolver] Materialize failed");
             LogResolveStatsIfNeeded();
             return false;
         }
@@ -638,7 +637,7 @@ namespace hgl::vk
 
             if(entry.pipeline != VK_NULL_HANDLE)
             {
-                MLogWarning(Vulkan, "[PipelineResolver] Leaked VkPipeline 0x%llx (references=%u) on device %p being destroyed in ClearCacheForDevice",
+                MLogWarningF(Vulkan,"[PipelineResolver] Leaked VkPipeline 0x{:x} (references={}) on device {:p} being destroyed in ClearCacheForDevice",
                             (unsigned long long)(uintptr_t)entry.pipeline,
                             entry.references,
                             (void *)device);
@@ -653,7 +652,7 @@ namespace hgl::vk
             g_pipeline_cache_free_indices.Add(i);
         }
 
-        MLogInfo(Vulkan, "[PipelineResolver] Cleared caches for device %p. Remaining: %d",
+        MLogInfoF(Vulkan,"[PipelineResolver] Cleared caches for device {:p}. Remaining: {}",
                  (void *)device,
                  remaining);
     }

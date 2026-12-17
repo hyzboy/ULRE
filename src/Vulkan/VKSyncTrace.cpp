@@ -471,7 +471,7 @@ namespace hgl::vk
         state.writing         = nullptr;
 
         // 仅在开启态输出；该通道默认关闭，开启时本就期望有日志量。
-        MLogInfo(Vulkan, "%s",GetSummary().c_str());
+        MLogInfoF(Vulkan,"{}",GetSummary().c_str());
     }
 
     void SyncTrace::MarkRecordAborted()

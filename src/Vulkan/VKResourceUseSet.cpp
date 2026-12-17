@@ -124,7 +124,7 @@ ResourceUseSet::~ResourceUseSet()
             ResourceUseSetReport rep;
             BuildReportLocked(rep);
             if(!rep.Clean())
-                LogWarning(u8"销毁时仍未收敛:%s",rep.ToString().c_str());
+                LogWarningF("销毁时仍未收敛:{}",rep.ToString().c_str());
         }
 
         DropDispatchCensusLocked();
@@ -404,7 +404,7 @@ void ResourceUseSet::FreezeLocked(const char *reason)
     pending_reservation.Clear();
     tx_reservation.Clear();
     last_diag=FrameDiag{FrameSubmitStatus::Unknown,reason,owner.id};
-    LogError(u8"使用集合冻结（%s）:%s",reason,label);
+    LogErrorF("使用集合冻结（{}）:{}",reason,label);
 }
 
 void ResourceUseSet::ReleaseAllUsesLocked()
@@ -695,7 +695,7 @@ bool ResourceUseSet::Open(const CommandOwner &command_owner,uint32_t max_resourc
 
     if(frozen)
     {
-        LogError(u8"冻结的使用集合不得重开:%s",label);
+        LogErrorF("冻结的使用集合不得重开:{}",label);
         return false;
     }
     if(state!=ResourceUseSetState::Invalid
@@ -703,12 +703,12 @@ bool ResourceUseSet::Open(const CommandOwner &command_owner,uint32_t max_resourc
        && state!=ResourceUseSetState::DiscardConfirmed
        && state!=ResourceUseSetState::Retired)
     {
-        LogError(u8"使用集合状态不允许重开:%s state=%s",label,ResourceUseSetStateName(state));
+        LogErrorF("使用集合状态不允许重开:{} state={}",label,ResourceUseSetStateName(state));
         return false;
     }
     if(command_owner.id==0u)
     {
-        LogError(u8"使用集合缺少命令所有者身份:%s",use_label?use_label:"");
+        LogErrorF("使用集合缺少命令所有者身份:{}",use_label?use_label:"");
         return false;
     }
 
@@ -830,7 +830,7 @@ void ResourceUseSet::BindUseIndex(ResourceUseIndex *index)
                 ++stat_unproven;
             }
 
-            MLogError(Vulkan, u8"[ResourceUseSet] 重绑定索引未能登记全部用途(%s)，用途标为不可证明: label=%s",
+            MLogErrorF(Vulkan,"[ResourceUseSet] 重绑定索引未能登记全部用途({})，用途标为不可证明: label={}",
                       UseSetIndexSyncResultName(index_sync),label?label:"");
         }
     }
@@ -1475,7 +1475,7 @@ void ResourceUseSet::CommitSubmitShared(const UseSetReservation &reservation,con
 
     if(!contract_ok)
     {
-        LogError(u8"提交契约被违反（预留过期/token 无效/状态不符）:%s",label);
+        LogErrorF("提交契约被违反（预留过期/token 无效/状态不符）:{}",label);
         FreezeLocked("submit-contract-violation");
         if(tx)
             tx->MarkSubmitUnknown("use-set-contract-violation");
@@ -1608,7 +1608,7 @@ FrameDiag ResourceUseSet::ReportCompletion(uint64_t queue_instance,uint64_t subm
         pending_reservation.Clear();
         tx_reservation.Clear();
         last_diag=FrameDiag{FrameSubmitStatus::DeviceLost,"device-lost",queue_instance};
-        LogError(u8"设备丢失，使用集合转终态:%s",label);
+        LogErrorF("设备丢失，使用集合转终态:{}",label);
         return last_diag;
     }
 
@@ -1825,7 +1825,7 @@ void ResourceUseSet::MarkDeviceLost(const char *reason)
     pending_reservation.Clear();
     tx_reservation.Clear();
     last_diag=FrameDiag{FrameSubmitStatus::DeviceLost,reason,owner.id};
-    LogError(u8"设备丢失，使用集合转终态（%s）:%s",reason,label);
+    LogErrorF("设备丢失，使用集合转终态（{}）:{}",reason,label);
 }
 
 /* ── 查询与审计 ───────────────────────────────────────────────────────── */
@@ -2075,7 +2075,7 @@ FrameDiag UseSetSubmitGroup::Prepare(ResourceUseSet *const *in_sets,uint32_t in_
     if(in_count>kResourceUseSetMaxGroup)
     {
         // 定长组容量不足属于硬阻塞，且必须发生在驱动调用之前。
-        LogError(u8"共享证据组容量不足:count=%u max=%u",in_count,kResourceUseSetMaxGroup);
+        LogErrorF("共享证据组容量不足:count={} max={}",in_count,kResourceUseSetMaxGroup);
         return FrameDiag{FrameSubmitStatus::Blocked,"group-capacity-exhausted",0u};
     }
 
@@ -2149,7 +2149,7 @@ void UseSetSubmitGroup::Commit(const GpuSubmissionToken &token)
     if(!token.IsValid())
     {
         // 驱动已成功却拿不到有效凭据：不可判定，绝不假装未提交。
-        LogError(u8"共享证据组收到无效 token:sets=%u",set_count);
+        LogErrorF("共享证据组收到无效 token:sets={}",set_count);
         for(uint32_t j=0u;j<tx_count;++j)
             if(transactions[j]) transactions[j]->MarkSubmitUnknown("group-invalid-token");
         for(uint32_t i=0u;i<set_count;++i)

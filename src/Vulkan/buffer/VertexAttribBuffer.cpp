@@ -18,7 +18,8 @@ VAB *Device::CreateVAB(VkFormat format,uint32_t count,const void *data,BufferAll
 
     if(stride==0)
     {
-        LogError("format[",format,u"] stride length is 0, please use CreateBuffer(VkBufferUsageFlags,VkDeviceSize,VkSharingMode) function");
+        LogErrorF("format[{}] stride length is 0, please use CreateBuffer(VkBufferUsageFlags,VkDeviceSize,VkSharingMode) function",
+                  static_cast<int>(format));
         return(nullptr);
     }
 
@@ -30,7 +31,7 @@ VAB *Device::CreateVAB(VkFormat format,uint32_t count,const void *data,BufferAll
     {
         // 纯 device-local（无 host 影子）：内容由 GpuUploadQueue BufferToBuffer DMA 写入，禁止 Map/Write
         if(data)
-            LogWarning("GPUDeviceLocal policy ignores inline data; contents must be uploaded via GpuUploadQueue DMA");
+            LogWarningF("GPUDeviceLocal policy ignores inline data; contents must be uploaded via GpuUploadQueue DMA");
 
         DeviceBufferData buf;
         if(!CreateBuffer(&buf,VertexAttribBufferDeviceLocalUsage(),size,size,nullptr,sharing_mode,MemoryUsage::GPUOnly,ObjectNameBuilder("VAB:Memory"),loc))
@@ -96,7 +97,8 @@ VAB *Device::CreateVAB(const ObjectNameBuilder &name,
 
     if(stride==0)
     {
-        LogError("format[",format,u"] stride length is 0, please use CreateBuffer(VkBufferUsageFlags,VkDeviceSize,VkSharingMode) function");
+        LogErrorF("format[{}] stride length is 0, please use CreateBuffer(VkBufferUsageFlags,VkDeviceSize,VkSharingMode) function",
+                  static_cast<int>(format));
         return(nullptr);
     }
 
@@ -108,7 +110,7 @@ VAB *Device::CreateVAB(const ObjectNameBuilder &name,
     {
         // 纯 device-local（无 host 影子）：内容由 GpuUploadQueue BufferToBuffer DMA 写入，禁止 Map/Write
         if(data)
-            LogWarning("GPUDeviceLocal policy ignores inline data; contents must be uploaded via GpuUploadQueue DMA");
+            LogWarningF("GPUDeviceLocal policy ignores inline data; contents must be uploaded via GpuUploadQueue DMA");
 
         ObjectNameBuilder memory_name = name.base_name[0] == '\0'
             ? ObjectNameBuilder("Memory")

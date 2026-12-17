@@ -36,14 +36,14 @@ RenderPass::RenderPass(Device *dev,const AnsiString &n,VkRenderPass rp,const VkF
 
     vkGetRenderAreaGranularity(*device,render_pass,&granularity);
 
-    LogInfo("[RenderPass::RenderPass] Created RenderPass '%s' with VkRenderPass=0x%llx, color attachment count=%u, depth format=%u, granularity=(%ux%u)",
-             name.c_str(), (unsigned long long)(uintptr_t)render_pass, color_formats.GetCount(), depth_format,
+    LogInfoF("[RenderPass::RenderPass] Created RenderPass '{}' with VkRenderPass=0x{:x}, color attachment count={}, depth format={}, granularity=({}x{})",
+             name.c_str(), (unsigned long long)(uintptr_t)render_pass, color_formats.GetCount(), static_cast<int>(depth_format),
              granularity.width, granularity.height);
 }
 
 RenderPass::~RenderPass()
 {
-    LogInfo("[RenderPass::~RenderPass] Destroying RenderPass with %u pipelines (VkRenderPass=0x%llx, RenderPass*=0x%llx)",
+    LogInfoF("[RenderPass::~RenderPass] Destroying RenderPass with {} pipelines (VkRenderPass=0x{:x}, RenderPass*=0x{:x})",
              (unsigned int)pipeline_list.GetCount(), (unsigned long long)(uintptr_t)render_pass, (unsigned long long)(uintptr_t)this);
 
     // 列出所有要被销毁的管道
@@ -51,10 +51,10 @@ RenderPass::~RenderPass()
     {
         Pipeline* p = pipeline_list[i];
         if (p)
-            LogInfo("  [RenderPass::~RenderPass] Clearing Pipeline [%zu]: '%s'", i, p->GetName().c_str());
+            LogInfoF("  [RenderPass::~RenderPass] Clearing Pipeline [{}]: '{}'", i, p->GetName().c_str());
     }
 
-    LogDebug("[RenderPass::~RenderPass] Closing pipeline domain...");
+    LogDebugF("[RenderPass::~RenderPass] Closing pipeline domain...");
 
     // 管线回收 = 准入关闭 + 载荷移交的**一次原子操作**。
     //
@@ -84,8 +84,7 @@ RenderPass::~RenderPass()
      * 那是「本应被逐管线证据门挡住」的局面。如实报出（此时已无法回退）。 */
     if (HasAnyUnprovenPipelineUses())
     {
-        MLogError(Vulkan, u8"[RenderPass::~RenderPass] 通道析构时仍有管线带着未证明的在飞用途；"
-                    u8"整体释放绕过了逐管线证据门，按 fail-closed 泄漏风险上报");
+        MLogErrorF(Vulkan,"[RenderPass::~RenderPass] 通道析构时仍有管线带着未证明的在飞用途；整体释放绕过了逐管线证据门，按 fail-closed 泄漏风险上报");
     }
 
     const auto close_result = pipeline_slots.TryCloseAndTakeAlive(alive, nullptr, &close_blockers);
@@ -114,8 +113,7 @@ RenderPass::~RenderPass()
 
         if (duplicate)
         {
-            MLogError(Vulkan, u8"[RenderPass::~RenderPass] 槽表交出重复载荷 0x%llx，已跳过重复销毁"
-                        u8"（一个管线包装对象只能有一个登记槽位）",
+            MLogErrorF(Vulkan,"[RenderPass::~RenderPass] 槽表交出重复载荷 0x{:x}，已跳过重复销毁（一个管线包装对象只能有一个登记槽位）",
                       (unsigned long long)(uintptr_t)alive[i]);
             continue;
         }
@@ -127,15 +125,14 @@ RenderPass::~RenderPass()
     }
     if (close_result == decltype(pipeline_slots)::CloseResult::BlockedByUses)
     {
-        LogWarning("[RenderPass::~RenderPass] 通道析构时仍有 %u 个管线借用未归还、%u 个在途任务；"
-                   "已回收 %d 条，借出部分将在归还后无人收割（fail-closed 泄漏，不 UAF）",
+        LogWarningF("[RenderPass::~RenderPass] 通道析构时仍有 {} 个管线借用未归还、{} 个在途任务；已回收 {} 条，借出部分将在归还后无人收割（fail-closed 泄漏，不 UAF）",
                    close_blockers.borrow_slots,
                    close_blockers.pending_release_tasks,
                    alive.GetCount());
     }
     else if (close_result == decltype(pipeline_slots)::CloseResult::BlockedByLeases)
     {
-        LogWarning("[RenderPass::~RenderPass] 通道析构时仍有 %u 个在世依赖租约指向管线域；已回收 %d 条",
+        LogWarningF("[RenderPass::~RenderPass] 通道析构时仍有 {} 个在世依赖租约指向管线域；已回收 {} 条",
                    close_blockers.dependency_leases,
                    alive.GetCount());
     }
@@ -146,13 +143,13 @@ RenderPass::~RenderPass()
     // 本通道的发布者行随之注销：通道会反复创建/销毁，不注销会把发布者表占满，
     // 让后续通道的管线统计被丢弃。
     GetResourceTelemetryLedger().Unpublish(this);
-    LogDebug("[RenderPass::~RenderPass] Pipelines cleared, now destroying VkRenderPass");
+    LogDebugF("[RenderPass::~RenderPass] Pipelines cleared, now destroying VkRenderPass");
 
     if (device)
         device->UntrackObject(VK_OBJECT_TYPE_RENDER_PASS, (uint64_t)(uintptr_t)render_pass);
 
     vkDestroyRenderPass(*device,render_pass,nullptr);
-    LogInfo("[RenderPass::~RenderPass] RenderPass destroyed");
+    LogInfoF("[RenderPass::~RenderPass] RenderPass destroyed");
 }
 
 Pipeline *RenderPass::CreatePipeline(const AnsiString &name,
@@ -216,15 +213,14 @@ Pipeline *RenderPass::CreatePipeline(const AnsiString &name,
             // 下一帧重建，而不是把死身份交出去。
             if(!HandleOfPipeline(existing_pipeline).IsValid())
             {
-                MLogWarning(Vulkan, "[RenderPass::CreatePipeline] 管线 '%s' 正在退休（身份已释放），"
-                            "本帧不重建同 VkPipeline 的第二个包装对象；等 DrainDeferredPipelines 回收后重试",
+                MLogWarningF(Vulkan,"[RenderPass::CreatePipeline] 管线 '{}' 正在退休（身份已释放），本帧不重建同 VkPipeline 的第二个包装对象；等 DrainDeferredPipelines 回收后重试",
                             existing_pipeline->GetName().c_str());
                 return nullptr;
             }
 
             PipelineResolver::ReleaseFinalPipeline(device, graphicsPipeline);
             if (ULRE_DEBUG_ON(Pipeline))
-                LogDebug("[RenderPass::CreatePipeline] Reuse existing Pipeline wrapper '%s' in RenderPass '%s' (VkPipeline=0x%llx, Pipeline*=0x%llx)",
+                LogDebugF("[RenderPass::CreatePipeline] Reuse existing Pipeline wrapper '{}' in RenderPass '{}' (VkPipeline=0x{:x}, Pipeline*=0x{:x})",
                          existing_pipeline->GetName().c_str(),
                          this->name.c_str(),
                          (unsigned long long)(uintptr_t)graphicsPipeline,
@@ -235,7 +231,7 @@ Pipeline *RenderPass::CreatePipeline(const AnsiString &name,
 
     Pipeline *pipeline = new Pipeline(name,*device,graphicsPipeline);
 
-    LogInfo("[RenderPass::CreatePipeline] Created Pipeline '%s' in RenderPass '%s' (VkPipeline=0x%llx, Pipeline*=0x%llx)",
+    LogInfoF("[RenderPass::CreatePipeline] Created Pipeline '{}' in RenderPass '{}' (VkPipeline=0x{:x}, Pipeline*=0x{:x})",
              name.c_str(), this->name.c_str(), (unsigned long long)(uintptr_t)graphicsPipeline, (unsigned long long)(uintptr_t)pipeline);
 
     if (device)
@@ -299,7 +295,7 @@ Pipeline *RenderPass::CreatePipelineForProgram(ShaderProgram *mtl,
         if(HandleOfPipeline(p).IsValid())
         {
             if(ULRE_DEBUG_ON(Pipeline))
-                LogDebug("[RenderPass::CreatePipeline] 复用已登记包装对象 '%s'（Pipeline*=0x%llx），不重复登记",
+                LogDebugF("[RenderPass::CreatePipeline] 复用已登记包装对象 '{}'（Pipeline*=0x{:x}），不重复登记",
                          p->GetName().c_str(), (unsigned long long)(uintptr_t)p);
             return p;
         }
@@ -323,7 +319,7 @@ Pipeline *RenderPass::CreatePipelineForProgram(ShaderProgram *mtl,
         if(!capacity_ready
          ||tx.PrepareUnnamed(pipeline_slots,p)!=RegistryPrepareResult::Ok)
         {
-            MLogError(Vulkan, u8"[RenderPass] 管线身份预留失败，管线未入表");
+            MLogErrorF(Vulkan,"[RenderPass] 管线身份预留失败，管线未入表");
             delete p;
             return(nullptr);
         }
@@ -332,7 +328,7 @@ Pipeline *RenderPass::CreatePipelineForProgram(ShaderProgram *mtl,
 
         if(!pipeline_handle.IsValid())
         {
-            MLogError(Vulkan, u8"[RenderPass] 管线身份提交被否决，管线未入表");
+            MLogErrorF(Vulkan,"[RenderPass] 管线身份提交被否决，管线未入表");
             delete p;
             return(nullptr);
         }
@@ -382,7 +378,7 @@ Pipeline *RenderPass::CreatePipeline(ShaderProgram *mtl,const ::hgl::mtl::Materi
     if(!::hgl::mtl::TryGetNormalizedRecipeRenderState(recipe, render_state))
     {
         // 唯一取用口（S4b/D4）：未归一化 ⇒ 明确失败，不再有"静默给默认值"的第二条路。
-        MLogError(Vulkan, u8"[RenderPass::CreatePipeline] recipe not normalized (call NormalizeRecipe at the authoring/acquire boundary): '%s' domain=%s",
+        MLogErrorF(Vulkan,"[RenderPass::CreatePipeline] recipe not normalized (call NormalizeRecipe at the authoring/acquire boundary): '{}' domain={}",
                   recipe.recipe_name.c_str(), ::hgl::mtl::GetMaterialDomainName(recipe.domain));
         return nullptr;
     }
@@ -487,7 +483,7 @@ bool RenderPass::DeclarePipelineFullUseCoverage(const PipelineHandle handle, con
     const bool declared = index->DeclareFullCoverage(identity);
 
     if (!declared)
-        MLogError(Vulkan, u8"[RenderPass::DeclarePipelineFullUseCoverage] 声明用途覆盖失败（索引容量？）: %s",
+        MLogErrorF(Vulkan,"[RenderPass::DeclarePipelineFullUseCoverage] 声明用途覆盖失败（索引容量？）: {}",
                   reason ? reason : "unspecified");
 
     return declared;
@@ -521,8 +517,7 @@ bool RenderPass::ReleasePipeline(const PipelineHandle handle)
     {
         const Pipeline *const still_alive = ResolvePipeline(handle);
 
-        MLogWarning(Vulkan, u8"[RenderPass::ReleasePipeline] 管线 '%s' 仍有未证明的用途，拒绝销毁"
-                    u8"（等命令单元 reset/discard 后再退休）",
+        MLogWarningF(Vulkan,"[RenderPass::ReleasePipeline] 管线 '{}' 仍有未证明的用途，拒绝销毁（等命令单元 reset/discard 后再退休）",
                     still_alive ? still_alive->GetName().c_str() : "<unknown>");
         return false;
     }

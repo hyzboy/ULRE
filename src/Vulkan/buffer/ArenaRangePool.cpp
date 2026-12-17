@@ -23,13 +23,13 @@ bool ArenaRangePool::Create(Device *device,
 {
     if (buffer)
     {
-        MLogError(Vulkan, "[ArenaRangePool] Create rejected: pool already created (name=%s)", name.c_str());
+        MLogErrorF(Vulkan,"[ArenaRangePool] Create rejected: pool already created (name={})", name.c_str());
         return false;
     }
 
     if (!device || in_row_bytes == 0 || in_capacity == 0)
     {
-        MLogError(Vulkan, "[ArenaRangePool] Create rejected: device=%p row_bytes=%u capacity=%u",
+        MLogErrorF(Vulkan,"[ArenaRangePool] Create rejected: device={:p} row_bytes={} capacity={}",
                   (void *)device, in_row_bytes, in_capacity);
         return false;
     }
@@ -39,7 +39,7 @@ bool ArenaRangePool::Create(Device *device,
     BufferAutoDelete<Buffer> new_buffer(device->CreateArenaBuffer(name, buffer_bytes));
     if (!new_buffer)
     {
-        MLogError(Vulkan, "[ArenaRangePool] buffer allocation failed: name=%s row_bytes=%u capacity=%u",
+        MLogErrorF(Vulkan,"[ArenaRangePool] buffer allocation failed: name={} row_bytes={} capacity={}",
                   name.c_str(), in_row_bytes, in_capacity);
         return false;
     }
@@ -47,7 +47,7 @@ bool ArenaRangePool::Create(Device *device,
     auto *gpu_buffer = new_buffer->GetGPUBuffer();
     if (!gpu_buffer)
     {
-        MLogError(Vulkan, "[ArenaRangePool] buffer has no GPU buffer: name=%s", name.c_str());
+        MLogErrorF(Vulkan,"[ArenaRangePool] buffer has no GPU buffer: name={}", name.c_str());
         return false;
     }
 
@@ -56,14 +56,14 @@ bool ArenaRangePool::Create(Device *device,
         : device->GetBufferDeviceAddress(new_buffer->GetBuffer());
     if (addr == 0)
     {
-        MLogError(Vulkan, "[ArenaRangePool] buffer has no device address: name=%s", name.c_str());
+        MLogErrorF(Vulkan,"[ArenaRangePool] buffer has no device address: name={}", name.c_str());
         return false;
     }
 
     void *cpu = gpu_buffer->Map(0, buffer_bytes);
     if (!cpu)
     {
-        MLogError(Vulkan, "[ArenaRangePool] buffer mapping failed: name=%s", name.c_str());
+        MLogErrorF(Vulkan,"[ArenaRangePool] buffer mapping failed: name={}", name.c_str());
         return false;
     }
 
@@ -99,13 +99,13 @@ bool ArenaRangePool::CreateHostBacked(const AnsiString &name,
 {
     if (buffer || host_backed)
     {
-        MLogError(Vulkan, "[ArenaRangePool] CreateHostBacked rejected: pool already created (name=%s)", name.c_str());
+        MLogErrorF(Vulkan,"[ArenaRangePool] CreateHostBacked rejected: pool already created (name={})", name.c_str());
         return false;
     }
 
     if (in_row_bytes == 0 || in_capacity == 0)
     {
-        MLogError(Vulkan, "[ArenaRangePool] CreateHostBacked rejected: row_bytes=%u capacity=%u",
+        MLogErrorF(Vulkan,"[ArenaRangePool] CreateHostBacked rejected: row_bytes={} capacity={}",
                   in_row_bytes, in_capacity);
         return false;
     }
@@ -113,13 +113,13 @@ bool ArenaRangePool::CreateHostBacked(const AnsiString &name,
     const uint64_t buffer_bytes = uint64_t(in_row_bytes) * in_capacity;
     if (buffer_bytes > uint64_t(INT_MAX))
     {
-        MLogError(Vulkan, "[ArenaRangePool] CreateHostBacked rejected: bytes exceed host array (name=%s)", name.c_str());
+        MLogErrorF(Vulkan,"[ArenaRangePool] CreateHostBacked rejected: bytes exceed host array (name={})", name.c_str());
         return false;
     }
 
     if (!host_storage.Resize(static_cast<int>(buffer_bytes)))
     {
-        MLogError(Vulkan, "[ArenaRangePool] host storage allocation failed: name=%s bytes=%llu",
+        MLogErrorF(Vulkan,"[ArenaRangePool] host storage allocation failed: name={} bytes={}",
                   name.c_str(), static_cast<unsigned long long>(buffer_bytes));
         return false;
     }
@@ -290,13 +290,13 @@ ArenaRangePool::RowID ArenaRangePool::AcquireRange(const uint32_t count)
 {
     if (!IsReady())
     {
-        MLogError(Vulkan, "[ArenaRangePool] AcquireRange failed: pool not ready (ssbo_id=%u)", ssbo_id);
+        MLogErrorF(Vulkan,"[ArenaRangePool] AcquireRange failed: pool not ready (ssbo_id={})", ssbo_id);
         return InvalidRowID;
     }
 
     if (count == 0 || count > row_capacity)
     {
-        MLogError(Vulkan, "[ArenaRangePool] AcquireRange rejected: ssbo_id=%u count=%u capacity=%u",
+        MLogErrorF(Vulkan,"[ArenaRangePool] AcquireRange rejected: ssbo_id={} count={} capacity={}",
                   ssbo_id, count, row_capacity);
         return InvalidRowID;
     }
@@ -325,7 +325,7 @@ ArenaRangePool::RowID ArenaRangePool::AcquireRange(const uint32_t count)
     const uint64_t end = uint64_t(watermark) + count;
     if (end > row_capacity)
     {
-        MLogError(Vulkan, "[ArenaRangePool] AcquireRange exceeded capacity: ssbo_id=%u watermark=%u count=%u capacity=%u",
+        MLogErrorF(Vulkan,"[ArenaRangePool] AcquireRange exceeded capacity: ssbo_id={} watermark={} count={} capacity={}",
                   ssbo_id, watermark, count, row_capacity);
         return InvalidRowID;
     }
@@ -346,7 +346,7 @@ bool ArenaRangePool::AddPendingRange(const uint32_t first, const uint32_t count,
     }
     catch (...)
     {
-        MLogError(Vulkan, "[ArenaRangePool] AddPendingRange allocation failed: ssbo_id=%u first=%u count=%u",
+        MLogErrorF(Vulkan,"[ArenaRangePool] AddPendingRange allocation failed: ssbo_id={} first={} count={}",
                   ssbo_id, first, count);
         return false;
     }
@@ -363,14 +363,14 @@ bool ArenaRangePool::ReleaseDeferred(const RowID first, const uint32_t count,
      || uint64_t(first) + count > uint64_t(row_capacity)
      || first < reserved_rows)
     {
-        MLogError(Vulkan, "[ArenaRangePool] ReleaseDeferred rejected: ssbo_id=%u first=%u count=%u capacity=%u reserved=%u",
+        MLogErrorF(Vulkan,"[ArenaRangePool] ReleaseDeferred rejected: ssbo_id={} first={} count={} capacity={} reserved={}",
                   ssbo_id, first, count, row_capacity, reserved_rows);
         return false;
     }
 
     if (!IsReleasableRange(first, count))
     {
-        MLogError(Vulkan, "[ArenaRangePool] ReleaseDeferred rejected inactive/pending range: ssbo_id=%u first=%u count=%u",
+        MLogErrorF(Vulkan,"[ArenaRangePool] ReleaseDeferred rejected inactive/pending range: ssbo_id={} first={} count={}",
                   ssbo_id, first, count);
         return false;
     }
@@ -385,14 +385,14 @@ bool ArenaRangePool::ReleaseRange(const RowID first, const uint32_t count, const
      || uint64_t(first) + count > uint64_t(row_capacity)
      || first < reserved_rows)
     {
-        MLogError(Vulkan, "[ArenaRangePool] ReleaseRange rejected: ssbo_id=%u first=%u count=%u capacity=%u reserved=%u",
+        MLogErrorF(Vulkan,"[ArenaRangePool] ReleaseRange rejected: ssbo_id={} first={} count={} capacity={} reserved={}",
                   ssbo_id, first, count, row_capacity, reserved_rows);
         return false;
     }
 
     if (!IsReleasableRange(first, count))
     {
-        MLogError(Vulkan, "[ArenaRangePool] ReleaseRange rejected inactive/pending range: ssbo_id=%u first=%u count=%u",
+        MLogErrorF(Vulkan,"[ArenaRangePool] ReleaseRange rejected inactive/pending range: ssbo_id={} first={} count={}",
                   ssbo_id, first, count);
         return false;
     }
@@ -401,7 +401,7 @@ bool ArenaRangePool::ReleaseRange(const RowID first, const uint32_t count, const
     {
         if (nullptr == retire_gate)
         {
-            MLogError(Vulkan, "[ArenaRangePool] ReleaseRange rejected bounded epoch without retire gate: ssbo_id=%u first=%u count=%u",
+            MLogErrorF(Vulkan,"[ArenaRangePool] ReleaseRange rejected bounded epoch without retire gate: ssbo_id={} first={} count={}",
                       ssbo_id, first, count);
             return false;
         }
@@ -477,7 +477,7 @@ void ArenaRangePool::AddFreeSpan(const uint32_t first, const uint32_t count)
     }
     catch (...)
     {
-        MLogError(Vulkan, "[ArenaRangePool] AddFreeSpan allocation failed: ssbo_id=%u first=%u count=%u",
+        MLogErrorF(Vulkan,"[ArenaRangePool] AddFreeSpan allocation failed: ssbo_id={} first={} count={}",
                   ssbo_id, first, count);
         ++commit_reject_count;
     }
@@ -552,7 +552,7 @@ bool ArenaRangePool::CommitRange(const RowID first, const uint32_t count)
      || !IsAllocatedRange(first, count))
     {
         ++commit_reject_count;
-        MLogError(Vulkan, "[ArenaRangePool] CommitRange rejected invalid/inactive range: ssbo_id=%u first=%u count=%u capacity=%u",
+        MLogErrorF(Vulkan,"[ArenaRangePool] CommitRange rejected invalid/inactive range: ssbo_id={} first={} count={} capacity={}",
                   ssbo_id, first, count, row_capacity);
         return false;
     }
