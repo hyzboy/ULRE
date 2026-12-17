@@ -253,6 +253,11 @@ int main()
             ok = Check(pipeline->SetBatchCoverage(masked_index,
                         InstanceRenderPipeline::InstanceCoverageMode::AlphaTest),
                        "alpha-test coverage rejected") && ok;
+            ok = Check(!pipeline->SetBatchTextureArray(masked_index, TextureHandle{}),
+                       "alpha-tested batch accepted clearing its texture") && ok;
+            pipeline->ClearBatchTextureArray(masked_index);
+            ok = Check(pipeline->SetBatchTextureArray(masked_index, array_handle),
+                       "alpha-tested batch could not replace texture") && ok;
         }
 
         if (ok)
@@ -276,8 +281,9 @@ int main()
             ssbo::InstanceTransformRow clearRow = *masked_batch->GetInstance(0);
             clearRow.texture_layer = 0u;
             ok = Check(pipeline->SetBatchCoverage(masked_index,
-                        InstanceRenderPipeline::InstanceCoverageMode::Dither),
-                       "dither coverage rejected") && ok;
+                        InstanceRenderPipeline::InstanceCoverageMode::Dither)
+                    && pipeline->SetBatchTextureArray(masked_index, array_handle),
+                       "dither coverage or texture replacement failed") && ok;
             ok = Check(masked_batch->SetInstance(0u, clearRow), "dither layer switch failed") && ok;
             for (uint32_t i = 0; i < 3; ++i)
                 frame();
@@ -769,6 +775,73 @@ int main()
                         && CountShadowDepth(cascade, 256, 256, false),
                            "disabled card proxy left partition or ordinary shadow depth") && ok;
             }
+        }
+
+        // World+World AlphaBlend stays transparent and out of the shadow pass
+        // after switching to a different valid texture array.
+        if (ok && shadow && cascade && tex_mgr && array_handle.IsValid())
+        {
+            vk::Texture2DArray *replacement = tex_mgr->CreateTexture2DArray(
+                AnsiString("InstanceShadow.ReplacementArray"), 4u, 4u, 1u, PF_RGBA8UN, 1u);
+            TextureHandle replacement_handle = replacement
+                ? tex_mgr->WrapTextureAsset(replacement) : TextureHandle{};
+            ok = Check(replacement && replacement_handle.IsValid(),
+                       "replacement texture array creation failed") && ok;
+            if (ok && app.GetDevice())
+            {
+                ValueArray<uint8_t> texels;
+                for (uint32_t i = 0u; i < 4u * 4u; ++i)
+                {
+                    const uint8_t pixel[4] = { 255u, 255u, 255u, 128u };
+                    texels.Add(pixel, 4);
+                }
+                vk::Buffer *upload = app.GetDevice()->CreateSSBO(
+                    AnsiString("InstanceShadow.ReplacementUpload"),
+                    static_cast<VkDeviceSize>(texels.GetCount()), texels.GetData(),
+                    vk::BufferAllocPolicy::Auto, vk::SharingMode::Exclusive,
+                    vk::BufferUpdateClass::Default);
+                RectScope2ui scope;
+                scope.Width = 4u;
+                scope.Height = 4u;
+                ok = Check(upload && tex_mgr->ChangeTexture2DArray(
+                               replacement, upload, scope, 0u, 1u),
+                           "replacement texture upload failed") && ok;
+                if (upload)
+                    vk::BufferLifecycleAccess::Destroy(upload);
+            }
+
+            ssbo::InstanceTransformBatchConfig alpha_cfg;
+            alpha_cfg.orientation = ssbo::InstanceOrientationMode::World;
+            alpha_cfg.size = ssbo::InstanceSizeMode::World;
+            alpha_cfg.mobility = ssbo::InstanceBatchMobility::Static;
+            const uint32_t alpha_index = pipeline->CreateBatch(
+                alpha_cfg, 1u, "WorldAlphaNeverCastsProbe", true, InstancePrimitiveType::Square);
+            InstanceBatch *alpha_batch = pipeline->GetBatch(alpha_index);
+            ssbo::InstanceTransformRow alpha_row;
+            alpha_row.position[2] = 1.0f;
+            alpha_row.rotation[3] = 1.0f;
+            alpha_row.scale[0] = alpha_row.scale[1] = alpha_row.scale[2] = 2.0f;
+            alpha_row.texture_layer = 0u;
+            ok = Check(alpha_batch
+                    && pipeline->SetBatchTextureArray(alpha_index, array_handle)
+                    && pipeline->SetBatchCoverage(alpha_index,
+                           InstanceRenderPipeline::InstanceCoverageMode::AlphaBlend)
+                    && alpha_batch->AddInstance(alpha_row) == 0u,
+                       "World AlphaBlend shadow exclusion probe setup failed") && ok;
+            for (uint32_t i = 0u; i < 2u; ++i)
+                frame();
+            ok = Check(CountShadowDepth(cascade, 256, 256, false)
+                    && !pipeline->SetBatchCastShadow(alpha_index, true),
+                       "World AlphaBlend wrote shadow depth before replacement") && ok;
+
+            ok = Check(pipeline->SetBatchTextureArray(alpha_index, replacement_handle)
+                    && !pipeline->SetBatchShadowReceive(alpha_index, true),
+                       "valid texture replacement reset AlphaBlend shadow state") && ok;
+            for (uint32_t i = 0u; i < 2u; ++i)
+                frame();
+            ok = Check(CountShadowDepth(cascade, 256, 256, false),
+                       "World AlphaBlend wrote shadow depth after replacement") && ok;
+            pipeline->SetBatchEnabled(alpha_index, false);
         }
     }
 

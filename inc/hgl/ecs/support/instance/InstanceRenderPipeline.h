@@ -268,6 +268,10 @@ namespace hgl::ecs
 
         /// Bind one shared Texture2DArray to the batch. Per-instance rows carry
         /// only the layer index (`texture_layer`); layer/pipeline is not split.
+        /// Replacing with a valid texture preserves coverage and shadow receive.
+        /// Clearing (invalid handle) is rejected, leaving state unchanged, until
+        /// coverage is Opaque and shadow receive is off. ClearBatchTextureArray
+        /// uses the same rule and logs rejection; call this bool API to observe it.
         bool SetBatchTextureArray(uint32_t index, hgl::TextureHandle texture);
         void ClearBatchTextureArray(uint32_t index);
 

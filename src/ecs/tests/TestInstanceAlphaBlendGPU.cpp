@@ -86,15 +86,22 @@ namespace
             && std::fabs(rgb[2] - b) <= eps;
     }
 
-    bool UploadTexture(Device *device, TextureManager *tex_mgr, Texture2DArray *array)
+    bool UploadTexture(Device *device, TextureManager *tex_mgr, Texture2DArray *array,
+                       const bool replacement = false)
     {
         if (!device || !tex_mgr || !array)
             return false;
-        const uint8_t layers[3][4] = {
+        const uint8_t original[3][4] = {
             { 255u, 0u, 0u, 128u },   // far red, half alpha
             { 0u, 0u, 255u, 128u },   // near blue, half alpha
             { 0u, 255u, 0u, 255u }    // opaque green occluder
         };
+        const uint8_t alternate[3][4] = {
+            { 0u, 255u, 0u, 128u },   // far green, half alpha
+            { 255u, 0u, 255u, 128u }, // near magenta, half alpha
+            { 255u, 255u, 255u, 255u }
+        };
+        const uint8_t (&layers)[3][4] = replacement ? alternate : original;
         ValueArray<uint8_t> texels;
         for (uint32_t layer = 0u; layer < 3u; ++layer)
             for (uint32_t i = 0u; i < 2u * 2u; ++i)
@@ -149,7 +156,14 @@ int main()
 
         auto *array = ok ? tex_mgr->CreateTexture2DArray("AlphaPatterns", 2u, 2u, 3u, PF_RGBA8UN, 1u) : nullptr;
         TextureHandle pattern = array ? tex_mgr->WrapTextureAsset(array) : TextureHandle{};
-        ok = Check(array && pattern.IsValid() && UploadTexture(app.GetDevice(), tex_mgr, array),
+        auto *replacement_array = ok
+            ? tex_mgr->CreateTexture2DArray("AlphaPatternsReplacement", 2u, 2u, 3u, PF_RGBA8UN, 1u)
+            : nullptr;
+        TextureHandle replacement_pattern = replacement_array
+            ? tex_mgr->WrapTextureAsset(replacement_array) : TextureHandle{};
+        ok = Check(array && pattern.IsValid() && UploadTexture(app.GetDevice(), tex_mgr, array)
+                && replacement_array && replacement_pattern.IsValid()
+                && UploadTexture(app.GetDevice(), tex_mgr, replacement_array, true),
                    "pattern texture upload failed") && ok;
 
         if (ok)
@@ -194,6 +208,14 @@ int main()
             proxy.texture = pattern;
             ok = Check(!pipeline->SetBatchCardShadowProxy(alpha_batch, proxy),
                        "AlphaBlend accepted SunFacingCard proxy") && ok;
+            scene::render::CardShadowProxyConfig body_proxy = proxy;
+            body_proxy.selection = scene::render::CardShadowSelection::Body;
+            ok = Check(!pipeline->SetBatchTextureArray(alpha_batch, TextureHandle{}),
+                       "AlphaBlend accepted clearing its bound texture") && ok;
+            pipeline->ClearBatchTextureArray(alpha_batch);
+            ok = Check(!pipeline->SetBatchShadowReceive(alpha_batch, true)
+                    && !pipeline->SetBatchCardShadowProxy(alpha_batch, body_proxy),
+                       "rejected clear changed AlphaBlend state") && ok;
 
             const uint32_t opaque_batch = pipeline->CreateBatch(cfg, 1u, "OpaqueOccluder");
             InstanceBatch *opaque_instances = pipeline->GetBatch(opaque_batch);
@@ -250,6 +272,37 @@ int main()
                        "far blue -> near red blend mismatch after camera reversal") && ok;
             if (!NearRgb(rgb, 0.502f, 0.0f, 0.251f))
                 GLogError("[InstanceAlphaBlendGPU] reversed rgb=(%.3f,%.3f,%.3f)", rgb[0], rgb[1], rgb[2]);
+
+            // Replacing the texture must keep AlphaBlend active and use the new layers:
+            // camera from -Y sees green layer 0 near and magenta layer 1 far.
+            ok = Check(pipeline->SetBatchTextureArray(alpha_batch, replacement_pattern),
+                       "AlphaBlend rejected replacement texture") && ok;
+            render();
+            ok = Check(ReadPixel(target, 64u, 64u, rgb), "replacement blend read failed") && ok;
+            ok = Check(NearRgb(rgb, 0.251f, 0.502f, 0.251f),
+                       "replacement broke AlphaBlend coverage or retained stale texture") && ok;
+            if (!NearRgb(rgb, 0.251f, 0.502f, 0.251f))
+                GLogError("[InstanceAlphaBlendGPU] replacement rgb=(%.3f,%.3f,%.3f)", rgb[0], rgb[1], rgb[2]);
+            ok = Check(!pipeline->SetBatchShadowReceive(alpha_batch, true)
+                    && !pipeline->SetBatchCardShadowProxy(alpha_batch, body_proxy),
+                       "valid texture replacement reset AlphaBlend coverage") && ok;
+
+            // Clearing requires explicit Opaque and receive-off preconditions.
+            ok = Check(pipeline->SetBatchCoverage(alpha_batch,
+                        InstanceRenderPipeline::InstanceCoverageMode::Opaque)
+                    && pipeline->SetBatchShadowReceive(alpha_batch, true),
+                       "opaque receiver setup before clear failed") && ok;
+            ok = Check(!pipeline->SetBatchTextureArray(alpha_batch, TextureHandle{}),
+                       "shadow-receiving batch accepted clearing its texture") && ok;
+            pipeline->ClearBatchTextureArray(alpha_batch);
+            ok = Check(pipeline->GetBatchShadowReceive(alpha_batch),
+                       "rejected clear reset shadow receive or texture state") && ok;
+            ok = Check(pipeline->SetBatchShadowReceive(alpha_batch, false)
+                    && pipeline->SetBatchTextureArray(alpha_batch, TextureHandle{}),
+                       "unreferenced opaque batch rejected clear") && ok;
+            ok = Check(!pipeline->SetBatchCoverage(alpha_batch,
+                        InstanceRenderPipeline::InstanceCoverageMode::AlphaTest),
+                       "cleared batch still exposed a bound texture") && ok;
 
             const uint32_t untextured = pipeline->CreateBatch(cfg, 1u, "UntexturedAlpha");
             ok = Check(untextured != UINT32_MAX && !pipeline->SetBatchCoverage(untextured,

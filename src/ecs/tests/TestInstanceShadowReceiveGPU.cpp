@@ -324,10 +324,27 @@ int main()
             ok = Check(receive_mean > 0.02f && receive_mean < default_mean * 0.35f,
                        "shadow-receiving billboard was not darkened by production CSM") && ok;
 
-            // Alpha-test coverage must still discard transparent texels in the variant.
+            ok = Check(!pipeline->SetBatchTextureArray(billboard_index, TextureHandle{}),
+                       "shadow-receiving billboard accepted clearing its texture") && ok;
+            pipeline->ClearBatchTextureArray(billboard_index);
+            ok = Check(pipeline->GetBatchShadowReceive(billboard_index),
+                       "rejected clear reset shadow receive or texture") && ok;
+            float retained_receive_mean = 0.0f;
+            for (uint32_t i = 0u; i < 2u; ++i)
+                frame();
+            ok = Check(sample(retained_receive_mean, "retained receive")
+                    && std::fabs(retained_receive_mean - receive_mean) < 0.02f,
+                       "rejected clear changed shadow-receiving output") && ok;
+
+            // Alpha-test coverage must survive valid texture replacement and
+            // still discard transparent texels in the receiving variant.
             ok = Check(pipeline->SetBatchCoverage(billboard_index,
-                        InstanceRenderPipeline::InstanceCoverageMode::AlphaTest),
-                       "alpha-test coverage rejected") && ok;
+                        InstanceRenderPipeline::InstanceCoverageMode::AlphaTest)
+                    && pipeline->SetBatchTextureArray(billboard_index, array_handle)
+                    && pipeline->GetBatchShadowReceive(billboard_index),
+                       "alpha-test coverage or shadow receive was lost on texture replacement") && ok;
+            ok = Check(!pipeline->SetBatchTextureArray(billboard_index, TextureHandle{}),
+                       "shadow-receiving alpha-tested billboard accepted clear") && ok;
             ssbo::InstanceTransformRow row = *billboard_batch->GetInstance(1u);
             row.texture_layer = 0u;
             ok = Check(billboard_batch->SetInstance(1u, row),

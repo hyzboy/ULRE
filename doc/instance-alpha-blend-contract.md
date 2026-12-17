@@ -11,6 +11,7 @@
 - 深度测试开启；**不写深度**；不做 alpha-to-coverage。Opaque、AlphaTest、Dither 保持各自深度写入和覆盖路径。透明纹理仍按实例原始 `texture_layer` 采样，不被排序改写。
 - 默认不投射阴影，也不能进入只写深度的 shadow pass；AlphaBlend 与显式卡片代理/阴影接收组合返回失败或明确诊断，不静默变成实心代理或接受无定义阴影。阴影接收若以后支持必须单列并验证，当前不承诺。
 - AlphaBlend 与 Opaque/AlphaTest/Dither 的管线状态不同，必须拆成独立批次，不能只用纹理图层在同一 draw 混用。
+- 纹理绑定与覆盖模式独立：绑定或替换为有效 `Texture2DArray` 只更新纹理资源与绘制就绪状态，不改变 coverage 或阴影接收。清除纹理在 coverage 非 Opaque 或阴影接收仍开启时拒绝并保留原纹理与状态；调用方须先显式切换为 Opaque 并关闭阴影接收。`SetBatchTextureArray(index, {})` 返回拒绝结果；为兼容保留的 `ClearBatchTextureArray` 遵循同一规则并记录诊断。
 
 ## 3. 排序身份与规则
 

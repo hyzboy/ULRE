@@ -896,6 +896,15 @@ namespace hgl::ecs
             return false;
 
         BatchRecord &record = *batches_[index];
+        if (!texture.IsValid()
+         && (record.coverage_mode != InstanceCoverageMode::Opaque || record.shadow_receive))
+        {
+            GLogWarning(u8"[InstanceRenderPipeline] 批次 %u 仍依赖当前纹理（coverage=%u，shadow_receive=%d），"
+                        u8"拒绝清除；请先切换为 Opaque 并关闭阴影接收",
+                        index, static_cast<unsigned>(record.coverage_mode),
+                        record.shadow_receive ? 1 : 0);
+            return false;
+        }
         record.texture_array = texture;
         record.bindless_texture_handle = 0u;
         record.texture_layer_count = 0u;
@@ -904,9 +913,6 @@ namespace hgl::ecs
         record.warned_layer = false;
         record.warned_shadow_unsupported = false;
         record.draw_ready = false;
-        record.coverage_mode = InstanceCoverageMode::Opaque;
-        if (!texture.IsValid())
-            record.shadow_receive = false;
         return true;
     }
 
