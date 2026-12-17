@@ -597,7 +597,7 @@ int main()
             const uint32_t bill_batch = ok
                 ? pipeline->CreateBatch(bill_cfg, 2u, "P3DReceivingBillboard", true, InstancePrimitiveType::Square)
                 : UINT32_MAX;
-            InstanceBatch *bill_inst = pipeline->GetBatch(bill_batch);
+            const InstanceBatch *bill_inst = pipeline->GetBatch(bill_batch);
             ok = Check(bill_inst && pipeline->SetBatchTextureArray(bill_batch, bill_handle)
                     && pipeline->SetBatchShadowReceive(bill_batch, true),
                        "billboard batch setup failed") && ok;
@@ -622,7 +622,7 @@ int main()
                 row.rotation[3] = rot.w;
                 row.scale[0] = row.scale[1] = row.scale[2] = 2.0f;
                 row.texture_layer = 0u;
-                ok = Check(bill_inst->AddInstance(row) == 0u, "billboard instance add failed") && ok;
+                ok = Check(pipeline->AddBatchInstance(bill_batch, row) == 0u, "billboard instance add failed") && ok;
             }
 
             // Shadow-only card caster owning the billboard's instance identity.
@@ -633,7 +633,7 @@ int main()
             const uint32_t self_card_batch = ok
                 ? pipeline->CreateBatch(caster_cfg, 1u, "P3DBillboardSelfCard", true, InstancePrimitiveType::Square)
                 : UINT32_MAX;
-            InstanceBatch *self_card_inst = pipeline->GetBatch(self_card_batch);
+            const InstanceBatch *self_card_inst = pipeline->GetBatch(self_card_batch);
             CardShadowProxyConfig bill_card = card_cfg;
             bill_card.anchor_local[0] = bill_card.anchor_local[1] = bill_card.anchor_local[2] = 0.0f;
             bill_card.width = 2.0f;
@@ -652,7 +652,7 @@ int main()
                 row.rotation[3] = 1.0f;
                 row.scale[0] = row.scale[1] = row.scale[2] = 1.0f;
                 row.texture_layer = 0u;
-                ok = Check(self_card_inst->AddInstance(row) == 0u,
+                ok = Check(pipeline->AddBatchInstance(self_card_batch, row) == 0u,
                            "billboard self card instance failed") && ok;
                 const scene::render::ShadowOwnerId bill_owner = bill_inst
                     ? bill_inst->GetInstanceShadowOwner(0u) : scene::render::kInvalidShadowOwnerId;

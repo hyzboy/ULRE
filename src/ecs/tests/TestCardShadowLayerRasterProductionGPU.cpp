@@ -288,13 +288,13 @@ int main()
 
     auto add_instance = [&](uint32_t batch_index, float x, float y, float z, uint32_t texture_layer)
     {
-        InstanceBatch *b = pipeline->GetBatch(batch_index);
+        const InstanceBatch *b = pipeline->GetBatch(batch_index);
         ssbo::InstanceTransformRow row;
         row.position[0] = x;
         row.position[1] = y;
         row.position[2] = z;
         row.texture_layer = texture_layer;
-        return b && b->AddInstance(row) != InstanceBatch::InvalidInstanceIndex;
+        return b && pipeline->AddBatchInstance(batch_index, row) != InstanceBatch::InvalidInstanceIndex;
     };
 
     auto render_layers = [&]() -> bool

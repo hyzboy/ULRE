@@ -202,10 +202,9 @@ public:
 
         // Diagnostic readback bridge into the CPU staging ring. The simulation
         // itself stays GPU-resident and skips CPU physics.
-        InstanceBatch *batch = pipeline->GetBatch(batch_index);
-        if (!batch)
+        if (!pipeline->GetBatch(batch_index))
             return;
-        batch->Clear();
+        pipeline->ClearBatch(batch_index);
         const uint32_t count = static_cast<uint32_t>(states.GetCount());
         for (uint32_t i = 0u; i < count && i < kCapacity; ++i)
         {
@@ -219,7 +218,7 @@ public:
             row.pixel_size[1] = s.pixel_size[1];
             row.texture_layer = s.texture_layer;
             SetInstanceVelocityDirection(row, glm::vec3(s.velocity[0], s.velocity[1], s.velocity[2]));
-            if (batch->AddInstance(row) == InstanceBatch::InvalidInstanceIndex)
+            if (pipeline->AddBatchInstance(batch_index, row) == InstanceBatch::InvalidInstanceIndex)
                 break;
         }
 

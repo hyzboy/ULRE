@@ -274,7 +274,7 @@ class GPUInstanceStaticParticlesApp final : public ulre_example::ExampleAppBase
 
     bool BuildStaticInstances()
     {
-        auto *batch = pipeline->GetBatch(batch_index);
+        const auto *batch = pipeline->GetBatch(batch_index);
         if (!batch)
             return false;
 
@@ -318,7 +318,7 @@ class GPUInstanceStaticParticlesApp final : public ulre_example::ExampleAppBase
                 ? valid_layers[rng.NextInt(0, valid_layers.GetCount() - 1)]
                 : 0u;
 
-            if (batch->AddInstance(instance) == scene::InstanceBatch::InvalidInstanceIndex)
+            if (pipeline->AddBatchInstance(batch_index, instance) == scene::InstanceBatch::InvalidInstanceIndex)
             {
                 GLogError(u8"[GSP] AddInstance 失败 index=%u", i);
                 return false;

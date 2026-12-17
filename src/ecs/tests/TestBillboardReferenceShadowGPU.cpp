@@ -227,7 +227,7 @@ int main()
 
         uint32_t world_batches[5] = {};
         uint32_t fixed_batches[5] = {};
-        InstanceBatch *face_batch = nullptr;
+        const InstanceBatch *face_batch = nullptr;
         uint32_t face_index = UINT32_MAX;
         if (ok)
         {
@@ -252,15 +252,15 @@ int main()
                 world_cfg.mobility = InstanceBatchMobility::Dynamic;
                 world_batches[oi] = pipeline->CreateBatch(world_cfg, 1u, "ReferenceShadow.World",
                                                            false, InstancePrimitiveType::Cube);
-                InstanceBatch *world_batch = pipeline->GetBatch(world_batches[oi]);
+                const InstanceBatch *world_batch = pipeline->GetBatch(world_batches[oi]);
                 InstanceTransformBatchConfig fixed_cfg = world_cfg;
                 fixed_cfg.size = InstanceSizeMode::FixedPixelSize;
                 fixed_batches[oi] = pipeline->CreateBatch(fixed_cfg, 1u, "ReferenceShadow.Fixed",
                                                            false, InstancePrimitiveType::Cube);
-                InstanceBatch *fixed_batch = pipeline->GetBatch(fixed_batches[oi]);
+                const InstanceBatch *fixed_batch = pipeline->GetBatch(fixed_batches[oi]);
                 ok = Check(world_batch && fixed_batch
-                        && world_batch->AddInstance(row) == 0u
-                        && fixed_batch->AddInstance(row) == 0u,
+                        && pipeline->AddBatchInstance(world_batches[oi], row) == 0u
+                        && pipeline->AddBatchInstance(fixed_batches[oi], row) == 0u,
                            "instance batch setup failed") && ok;
             }
             face_index = world_batches[1];
@@ -435,7 +435,7 @@ int main()
             card_cfg.mobility = InstanceBatchMobility::Dynamic;
             const uint32_t card_index = pipeline->CreateBatch(
                 card_cfg, 1u, "FixedPixelProxyConfigureProbe", true, InstancePrimitiveType::Square);
-            InstanceBatch *card_batch = pipeline->GetBatch(card_index);
+            const InstanceBatch *card_batch = pipeline->GetBatch(card_index);
             CardShadowProxyConfig card_proxy{};
             card_proxy.selection = CardShadowSelection::SunFacingCard;
             card_proxy.width = 3.0f;
@@ -447,7 +447,7 @@ int main()
             card_row.scale[0] = card_row.scale[1] = card_row.scale[2] = 1.5f;
             card_row.pixel_size[0] = 56.0f;
             card_row.pixel_size[1] = 38.0f;
-            ok = Check(card_batch && card_batch->AddInstance(card_row) == 0u
+            ok = Check(card_batch && pipeline->AddBatchInstance(card_index, card_row) == 0u
                     && pipeline->SetBatchCardShadowProxy(card_index, card_proxy),
                        "World-size card proxy probe setup failed") && ok;
             if (ok)
@@ -458,21 +458,13 @@ int main()
 
                 InstanceTransformBatchConfig fixed_card_cfg = card_cfg;
                 fixed_card_cfg.size = InstanceSizeMode::FixedPixelSize;
-                ok = Check(card_batch->ReleaseGPU(graphics->GetBufferManager(), "fixed card configure probe")
-                        && card_batch->Configure(fixed_card_cfg, 1u)
-                        && card_batch->AddInstance(card_row) == 0u,
-                           "card batch reconfiguration to FixedPixelSize failed") && ok;
-                ok = Check(render_shadow(reference), "reconfigured fixed card render failed") && ok;
-                ok = CountDepth(depth_target, false,
-                                "reconfigured FixedPixelSize card proxy wrote shadow depth") && ok;
-
-                ok = Check(card_batch->ReleaseGPU(graphics->GetBufferManager(), "world card restore probe")
-                        && card_batch->Configure(card_cfg, 1u)
-                        && card_batch->AddInstance(card_row) == 0u,
-                           "card batch restore to World failed") && ok;
-                ok = Check(render_shadow(reference), "restored World card render failed") && ok;
+                ok = Check(!pipeline->ConfigureBatch(card_index, fixed_card_cfg, 1u),
+                           "card batch accepted reconfiguration to FixedPixelSize") && ok;
+                ok = Check(card_batch->GetConfig().size == InstanceSizeMode::World,
+                           "rejected card batch reconfiguration changed config") && ok;
+                ok = Check(render_shadow(reference), "rejected reconfigure card render failed") && ok;
                 ok = CountDepth(depth_target, true,
-                                "restored World-size card proxy did not write shadow depth") && ok;
+                                "rejected FixedPixelSize card reconfiguration changed shadow depth") && ok;
                 pipeline->SetBatchEnabled(card_index, false);
             }
         }

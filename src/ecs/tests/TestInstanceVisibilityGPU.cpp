@@ -126,7 +126,7 @@ int main()
                 config.orientation = ssbo::InstanceOrientationMode::World;
                 config.size = ssbo::InstanceSizeMode::World;
                 batch_index = pipeline->CreateBatch(config, 2, "VisibilityProbe");
-                InstanceBatch *batch = pipeline->GetBatch(batch_index);
+                const InstanceBatch *batch = pipeline->GetBatch(batch_index);
                 ssbo::InstanceTransformRow tiny;
                 tiny.position[0] = -2.0f;
                 tiny.scale[0] = tiny.scale[1] = tiny.scale[2] = 0.3f;
@@ -134,8 +134,8 @@ int main()
                 large.position[0] = 2.0f;
                 large.scale[0] = large.scale[1] = large.scale[2] = 1.5f;
                 ok = Check(batch
-                        && batch->AddInstance(tiny) == 0u
-                        && batch->AddInstance(large) == 1u,
+                        && pipeline->AddBatchInstance(batch_index, tiny) == 0u
+                        && pipeline->AddBatchInstance(batch_index, large) == 1u,
                         "instance batch creation failed") && ok;
             }
         }
@@ -198,10 +198,10 @@ int main()
               && Check(hism_pixels.left == linear_pixels.left && hism_pixels.right == linear_pixels.right,
                        "HISM output diverged from linear reference") && ok;
 
-            InstanceBatch *batch = pipeline->GetBatch(batch_index);
+            const InstanceBatch *batch = pipeline->GetBatch(batch_index);
             ssbo::InstanceTransformRow moved = *batch->GetInstance(1);
             moved.position[0] = 2.5f;
-            ok = Check(batch && batch->SetInstance(1u, moved), "instance edit failed") && ok;
+            ok = Check(batch && pipeline->SetBatchInstance(batch_index, 1u, moved), "instance edit failed") && ok;
             pipeline->ResetCullingStats();
             offscreen->Render(0.016f);
             ok = Check(pipeline->GetCullingStats().hierarchy_rebuilds >= 1u,
@@ -211,7 +211,7 @@ int main()
             ssbo::InstanceTransformBatchConfig sparse_cfg;
             sparse_cfg.mobility = ssbo::InstanceBatchMobility::Static;
             const uint32_t sparse_index = pipeline->CreateBatch(sparse_cfg, 40, "VisibilitySparse");
-            InstanceBatch *sparse_batch = pipeline->GetBatch(sparse_index);
+            const InstanceBatch *sparse_batch = pipeline->GetBatch(sparse_index);
             for (uint32_t i = 0u; i < 40u; ++i)
             {
                 ssbo::InstanceTransformRow r;
@@ -219,7 +219,7 @@ int main()
                 r.position[2] = static_cast<float>(i % 2u) * 0.05f;
                 r.scale[0] = r.scale[1] = r.scale[2] = 0.05f;
                 ok = Check(sparse_batch
-                        && sparse_batch->AddInstance(r) != InstanceBatch::InvalidInstanceIndex,
+                        && pipeline->AddBatchInstance(sparse_index, r) != InstanceBatch::InvalidInstanceIndex,
                            "sparse instance add failed") && ok;
             }
             cull.color_min_projected_pixels = 40.0f;
@@ -249,11 +249,11 @@ int main()
             ssbo::InstanceTransformBatchConfig dynamic_cfg;
             dynamic_cfg.mobility = ssbo::InstanceBatchMobility::Dynamic;
             const uint32_t dynamic_index = pipeline->CreateBatch(dynamic_cfg, 1, "VisibilityDynamic");
-            InstanceBatch *dynamic_batch = pipeline->GetBatch(dynamic_index);
+            const InstanceBatch *dynamic_batch = pipeline->GetBatch(dynamic_index);
             ssbo::InstanceTransformRow dynamic_row;
             dynamic_row.position[0] = 0.0f;
             dynamic_row.scale[0] = dynamic_row.scale[1] = dynamic_row.scale[2] = 0.3f;
-            ok = Check(dynamic_batch && dynamic_batch->AddInstance(dynamic_row) == 0u,
+            ok = Check(dynamic_batch && pipeline->AddBatchInstance(dynamic_index, dynamic_row) == 0u,
                        "dynamic batch creation failed") && ok;
             pipeline->ResetCullingStats();
             offscreen->Render(0.016f);
@@ -313,11 +313,11 @@ int main()
                 mask_cfg.orientation = ssbo::InstanceOrientationMode::World;
                 mask_cfg.size = ssbo::InstanceSizeMode::World;
                 const uint32_t mask_index = pipeline->CreateBatch(mask_cfg, 1, "VisibilityMaskedColor");
-                InstanceBatch *mask_batch = pipeline->GetBatch(mask_index);
+                const InstanceBatch *mask_batch = pipeline->GetBatch(mask_index);
                 ssbo::InstanceTransformRow row;
                 row.scale[0] = row.scale[1] = row.scale[2] = 1.5f;
                 row.texture_layer = 0u;
-                ok = Check(mask_batch && mask_batch->AddInstance(row) == 0u
+                ok = Check(mask_batch && pipeline->AddBatchInstance(mask_index, row) == 0u
                         && pipeline->SetBatchTextureArray(mask_index, array_handle)
                         && pipeline->SetBatchCoverage(mask_index,
                               InstanceRenderPipeline::InstanceCoverageMode::AlphaTest),
@@ -332,7 +332,7 @@ int main()
 
                 ssbo::InstanceTransformRow opaque_row = *mask_batch->GetInstance(0);
                 opaque_row.texture_layer = 1u;
-                ok = Check(mask_batch->SetInstance(0u, opaque_row), "masked color layer switch failed") && ok;
+                ok = Check(pipeline->SetBatchInstance(mask_index, 0u, opaque_row), "masked color layer switch failed") && ok;
                 for (uint32_t i = 0; i < 3; ++i)
                     offscreen->Render(0.016f);
                 HalfCounts opaque;

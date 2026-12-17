@@ -429,7 +429,7 @@ int main()
                 cfg.orientation=ssbo::InstanceOrientationMode::ScreenParallel;
                 uint32_t bi=pipe->CreateBatch(cfg,1,"MFO");
                 ssbo::InstanceTransformRow row;
-                ok=Check(pipe->GetBatch(bi) && pipe->GetBatch(bi)->AddInstance(row)!=InstanceBatch::InvalidInstanceIndex,
+                ok=Check(pipe->GetBatch(bi) && pipe->AddBatchInstance(bi,row)!=InstanceBatch::InvalidInstanceIndex,
                          "instance batch failed") && ok;
             }
         }

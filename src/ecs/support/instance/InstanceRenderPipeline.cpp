@@ -871,16 +871,90 @@ namespace hgl::ecs
         return static_cast<uint32_t>(batches_.GetCount() - 1);
     }
 
-    scene::InstanceBatch *InstanceRenderPipeline::GetBatch(uint32_t index)
+    const scene::InstanceBatch *InstanceRenderPipeline::GetBatch(uint32_t index) const
     {
         return (index < static_cast<uint32_t>(batches_.GetCount()))
              ? &batches_[index]->batch : nullptr;
     }
 
-    const scene::InstanceBatch *InstanceRenderPipeline::GetBatch(uint32_t index) const
+    void InstanceRenderPipeline::InvalidateBatchDerivedState(BatchRecord &record)
     {
-        return (index < static_cast<uint32_t>(batches_.GetCount()))
-             ? &batches_[index]->batch : nullptr;
+        record.draw_ready = false;
+        record.hierarchy_attempted = false;
+        if (record.batch.GetConfig().mobility == scene::ssbo::InstanceBatchMobility::Static)
+            record.shadow_snapshot = ShadowCasterSnapshot{};
+    }
+
+    bool InstanceRenderPipeline::ConfigureBatch(uint32_t index,
+                                               const scene::ssbo::InstanceTransformBatchConfig &config,
+                                               uint32_t capacity)
+    {
+        if (index >= static_cast<uint32_t>(batches_.GetCount()))
+            return false;
+        BatchRecord &record = *batches_[index];
+        if (scene::ssbo::ValidateInstanceTransformBatch(config)
+            != scene::ssbo::InstanceTransformModeStatus::Ok)
+            return false;
+        if (config.size == scene::ssbo::InstanceSizeMode::FixedPixelSize
+         && record.card_shadow_proxy.selection == scene::render::CardShadowSelection::SunFacingCard)
+        {
+            GLogWarning(u8"[InstanceRenderPipeline] 批次 %u 配置了 SunFacingCard 代理，拒绝重配为 FixedPixelSize", index);
+            return false;
+        }
+        if (!record.batch.Configure(config, capacity))
+            return false;
+        InvalidateBatchDerivedState(record);
+        return true;
+    }
+
+    uint32_t InstanceRenderPipeline::AddBatchInstance(uint32_t index,
+                                                     const scene::ssbo::InstanceTransformRow &row)
+    {
+        if (index >= static_cast<uint32_t>(batches_.GetCount()))
+            return scene::InstanceBatch::InvalidInstanceIndex;
+        BatchRecord &record = *batches_[index];
+        const uint32_t instance_index = record.batch.AddInstance(row);
+        if (instance_index != scene::InstanceBatch::InvalidInstanceIndex)
+            InvalidateBatchDerivedState(record);
+        return instance_index;
+    }
+
+    bool InstanceRenderPipeline::SetBatchInstance(uint32_t index, uint32_t instance_index,
+                                                 const scene::ssbo::InstanceTransformRow &row)
+    {
+        if (index >= static_cast<uint32_t>(batches_.GetCount()))
+            return false;
+        BatchRecord &record = *batches_[index];
+        if (!record.batch.SetInstance(instance_index, row))
+            return false;
+        InvalidateBatchDerivedState(record);
+        return true;
+    }
+
+    void InstanceRenderPipeline::ClearBatch(uint32_t index)
+    {
+        if (index >= static_cast<uint32_t>(batches_.GetCount()))
+            return;
+        BatchRecord &record = *batches_[index];
+        record.batch.Clear();
+        InvalidateBatchDerivedState(record);
+    }
+
+    bool InstanceRenderPipeline::ReleaseBatchGPU(uint32_t index, const char *reason)
+    {
+        if (index >= static_cast<uint32_t>(batches_.GetCount()))
+            return false;
+        scene::BufferManager *manager = buffer_manager_;
+        if (!manager && context_)
+        {
+            if (auto *gc = context_->Environment().GetGraphicsContext())
+                manager = gc->GetBufferManager();
+        }
+        BatchRecord &record = *batches_[index];
+        if (!record.batch.ReleaseGPU(manager, reason))
+            return false;
+        InvalidateBatchDerivedState(record);
+        return true;
     }
 
     InstancePrimitiveType InstanceRenderPipeline::GetBatchPrimitive(uint32_t index) const
@@ -1352,8 +1426,8 @@ namespace hgl::ecs
                 row.position[2] = anchor_world.z;
                 row.texture_layer = config.texture_layer;
                 if (record.batch.GetInstanceCount() == 0u)
-                    record.batch.AddInstance(row);
-                else if (!record.batch.SetInstance(0u, row))
+                    AddBatchInstance(binding.batch_index, row);
+                else if (!SetBatchInstance(binding.batch_index, 0u, row))
                     return;
                 binding.last_position[0] = anchor_world.x;
                 binding.last_position[1] = anchor_world.y;

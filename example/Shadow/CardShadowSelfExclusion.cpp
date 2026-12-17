@@ -426,7 +426,7 @@ class CardShadowSelfExclusionApp final : public ulre_example::ExampleAppBase
         bill_cfg.mobility = ssbo::InstanceBatchMobility::Static;
         bill_batch = pipeline->CreateBatch(bill_cfg, 2u, "CSSEPublicBillboard", true,
                                            InstancePrimitiveType::Square);
-        InstanceBatch *bill_inst = pipeline->GetBatch(bill_batch);
+        const InstanceBatch *bill_inst = pipeline->GetBatch(bill_batch);
         if (!bill_inst || !pipeline->SetBatchTextureArray(bill_batch, bill_handle)
          || !pipeline->SetBatchShadowReceive(bill_batch, true))
             return false;
@@ -464,7 +464,7 @@ class CardShadowSelfExclusionApp final : public ulre_example::ExampleAppBase
         bill_row.rotation[3] = rot.w;
         bill_row.scale[0] = bill_row.scale[1] = bill_row.scale[2] = 1.0f;
         bill_row.texture_layer = 0u;
-        return bill_inst->AddInstance(bill_row) == 0u;
+        return pipeline->AddBatchInstance(bill_batch, bill_row) == 0u;
     }
 
     CardShadowProxyConfig GroundConfig() const
@@ -504,14 +504,14 @@ class CardShadowSelfExclusionApp final : public ulre_example::ExampleAppBase
             GLogError(u8"[CSSE] billboard card config rejected");
             return false;
         }
-        if (InstanceBatch *bill_inst = pipeline->GetBatch(bill_batch))
+        if (const InstanceBatch *bill_inst = pipeline->GetBatch(bill_batch))
         {
             const ssbo::InstanceTransformRow *row = bill_inst->GetInstance(0u);
             if (!row)
                 return false;
             ssbo::InstanceTransformRow updated = *row;
             updated.texture_layer = masked_layer ? 1u : 0u;
-            if (!bill_inst->SetInstance(0u, updated))
+            if (!pipeline->SetBatchInstance(bill_batch, 0u, updated))
                 return false;
         }
         if (ordinary_proxy)

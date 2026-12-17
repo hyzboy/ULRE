@@ -167,7 +167,7 @@ class BillboardShowcaseApp final : public ulre_example::ExampleAppBase
          || !pipeline->SetBatchCoverage(index, coverage))
             return UINT32_MAX;
 
-        InstanceBatch *batch = pipeline->GetBatch(index);
+        const InstanceBatch *batch = pipeline->GetBatch(index);
         if (!batch)
             return UINT32_MAX;
         for (uint32_t i = 0u; i < count; ++i)
@@ -195,7 +195,7 @@ class BillboardShowcaseApp final : public ulre_example::ExampleAppBase
                 row.rotation[1] = std::sin(0.28f);
                 row.rotation[3] = std::cos(0.28f);
             }
-            if (batch->AddInstance(row) == InstanceBatch::InvalidInstanceIndex)
+            if (pipeline->AddBatchInstance(index, row) == InstanceBatch::InvalidInstanceIndex)
                 return UINT32_MAX;
         }
         return index;
@@ -219,7 +219,7 @@ class BillboardShowcaseApp final : public ulre_example::ExampleAppBase
         if (!pipeline->SetBatchTextureArray(index, pattern_handle)
          || !pipeline->SetBatchCoverage(index, coverage))
             return UINT32_MAX;
-        InstanceBatch *batch = pipeline->GetBatch(index);
+        const InstanceBatch *batch = pipeline->GetBatch(index);
         if (!batch)
             return UINT32_MAX;
         uint32_t state = 0x51F15EA7u;
@@ -248,7 +248,7 @@ class BillboardShowcaseApp final : public ulre_example::ExampleAppBase
                 row.rotation[2] = next_unit() * 0.3f - 0.15f;
                 row.rotation[3] = 0.0f;
             }
-            if (batch->AddInstance(row) == InstanceBatch::InvalidInstanceIndex)
+            if (pipeline->AddBatchInstance(index, row) == InstanceBatch::InvalidInstanceIndex)
                 return UINT32_MAX;
         }
         return index;

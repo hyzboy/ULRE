@@ -165,7 +165,7 @@ int main()
     }
 
     uint32_t batch_index = UINT32_MAX;
-    InstanceBatch *batch = nullptr;
+    const InstanceBatch *batch = nullptr;
     scene::render::CardShadowProxyConfig card;
     if (ok)
     {
@@ -185,7 +185,7 @@ int main()
         // Deliberately huge body scale: the card must use its configured width/height.
         instance.scale[0] = instance.scale[1] = instance.scale[2] = 50.0f;
         instance.texture_layer = 1u;
-        ok = Check(batch && batch->AddInstance(instance) == 0u, "card instance add failed") && ok;
+        ok = Check(batch && pipeline->AddBatchInstance(batch_index, instance) == 0u, "card instance add failed") && ok;
 
         card.selection = scene::render::CardShadowSelection::SunFacingCard;
         card.exclude_self = true;
@@ -217,13 +217,13 @@ int main()
 
             ssbo::InstanceTransformRow row = *batch->GetInstance(0u);
             row.texture_layer = 0u;
-            ok = Check(batch->SetInstance(0u, row), "transparent layer switch failed") && ok;
+            ok = Check(pipeline->SetBatchInstance(batch_index, 0u, row), "transparent layer switch failed") && ok;
             for (uint32_t i = 0u; i < 3u; ++i)
                 frame();
             ok = ExpectShadow(cascade, false, "transparent card layer wrote shadow depth") && ok;
 
             row.texture_layer = 1u;
-            ok = Check(batch->SetInstance(0u, row), "opaque layer switch failed") && ok;
+            ok = Check(pipeline->SetBatchInstance(batch_index, 0u, row), "opaque layer switch failed") && ok;
             card.selection = scene::render::CardShadowSelection::Disabled;
             ok = Check(pipeline->SetBatchCardShadowProxy(batch_index, card), "disable card failed") && ok;
             for (uint32_t i = 0u; i < 3u; ++i)
@@ -316,11 +316,11 @@ int main()
             cube_cfg.mobility = ssbo::InstanceBatchMobility::Static;
             const uint32_t cube_batch_idx = pipeline->CreateBatch(
                 cube_cfg, 1u, "CubeCardShadowProbe", true, InstancePrimitiveType::Cube);
-            InstanceBatch *cube_batch = pipeline->GetBatch(cube_batch_idx);
+            const InstanceBatch *cube_batch = pipeline->GetBatch(cube_batch_idx);
             ssbo::InstanceTransformRow cube_row;
             cube_row.position[2] = 2.0f;
             cube_row.texture_layer = 1u;
-            ok = Check(cube_batch && cube_batch->AddInstance(cube_row) == 0u,
+            ok = Check(cube_batch && pipeline->AddBatchInstance(cube_batch_idx, cube_row) == 0u,
                        "cube batch instance add failed") && ok;
             scene::render::CardShadowProxyConfig cube_card;
             cube_card.selection = scene::render::CardShadowSelection::SunFacingCard;

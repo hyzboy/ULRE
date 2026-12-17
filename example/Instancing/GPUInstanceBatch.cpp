@@ -137,7 +137,7 @@ public:
          || pipeline->GetBatchPrimitive(batch_index) != primitive)
             return false;
 
-        InstanceBatch *batch = pipeline->GetBatch(batch_index);
+        const InstanceBatch *batch = pipeline->GetBatch(batch_index);
         if (!batch)
             return false;
 
@@ -184,7 +184,7 @@ public:
                 instance.scale[2] = 0.45f;
             }
 
-            if (batch->AddInstance(instance) == InstanceBatch::InvalidInstanceIndex)
+            if (pipeline->AddBatchInstance(batch_index, instance) == InstanceBatch::InvalidInstanceIndex)
             {
                 GLogError(u8"[GPUInstanceBatch] AddInstance 失败 index=%u", i);
                 return false;

@@ -299,7 +299,7 @@ public:
             return false;
         }
 
-        auto *batch = pipeline->GetBatch(batch_index);
+        const auto *batch = pipeline->GetBatch(batch_index);
         if (!batch)
             return false;
 
@@ -321,7 +321,7 @@ public:
         instance.pixel_size[1] = 84.0f;
         instance.texture_layer = layer;
 
-        if (batch->AddInstance(instance) == scene::InstanceBatch::InvalidInstanceIndex)
+        if (pipeline->AddBatchInstance(batch_index, instance) == scene::InstanceBatch::InvalidInstanceIndex)
         {
             GLogError(u8"[GITA] AddInstance 失败 layer=%u", layer);
             return false;

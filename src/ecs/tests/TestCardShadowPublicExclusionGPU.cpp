@@ -552,7 +552,7 @@ int main()
             const uint32_t bill_batch = ok
                 ? pipeline->CreateBatch(bill_cfg, 2u, "P5PublicBillboard", true, InstancePrimitiveType::Square)
                 : UINT32_MAX;
-            InstanceBatch *bill_inst = pipeline->GetBatch(bill_batch);
+            const InstanceBatch *bill_inst = pipeline->GetBatch(bill_batch);
             ok = Check(bill_inst && pipeline->SetBatchTextureArray(bill_batch, bill_handle)
                     && pipeline->SetBatchShadowReceive(bill_batch, true),
                        "billboard receiver setup failed") && ok;
@@ -600,7 +600,7 @@ int main()
                 row.scale[0] = row.scale[1] = row.scale[2] = 2.0f;
                 row.texture_layer = 0u;
                 ok = Check(pipeline->SetBatchCardShadowProxy(bill_batch, bill_disabled)
-                        && bill_inst->AddInstance(row) == 0u,
+                        && pipeline->AddBatchInstance(bill_batch, row) == 0u,
                            "billboard instance add failed") && ok;
             }
 
@@ -633,7 +633,7 @@ int main()
             const uint32_t other_batch = ok
                 ? pipeline->CreateBatch(other_cfg, 1u, "P5OtherBillboardCard", true, InstancePrimitiveType::Square)
                 : UINT32_MAX;
-            InstanceBatch *other_inst = pipeline->GetBatch(other_batch);
+            const InstanceBatch *other_inst = pipeline->GetBatch(other_batch);
             CardShadowProxyConfig other_card = bill_card;
             other_card.exclude_self = false;
             const glm::vec3 offscreen_pos(100.0f, 0.0f, 0.0f);
@@ -652,7 +652,7 @@ int main()
                 row.rotation[3] = 1.0f;
                 row.scale[0] = row.scale[1] = row.scale[2] = 1.0f;
                 row.texture_layer = 0u;
-                ok = Check(other_inst->AddInstance(row) == 0u,
+                ok = Check(pipeline->AddBatchInstance(other_batch, row) == 0u,
                            "other public card instance add failed") && ok;
             }
             for (uint32_t i = 0u; i < 4u; ++i) frame();

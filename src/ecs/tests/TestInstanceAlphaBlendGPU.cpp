@@ -185,7 +185,7 @@ int main()
             cfg.size = ssbo::InstanceSizeMode::World;
 
             const uint32_t alpha_batch = pipeline->CreateBatch(cfg, 2u, "AlphaBlend");
-            InstanceBatch *alpha_instances = pipeline->GetBatch(alpha_batch);
+            const InstanceBatch *alpha_instances = pipeline->GetBatch(alpha_batch);
             ok = Check(alpha_instances && pipeline->SetBatchTextureArray(alpha_batch, pattern),
                        "alpha batch setup failed") && ok;
             ssbo::InstanceTransformRow red;
@@ -195,8 +195,8 @@ int main()
             ssbo::InstanceTransformRow blue = red;
             blue.position[1] = 4.0f;
             blue.texture_layer = 1u;
-            ok = Check(alpha_instances && alpha_instances->AddInstance(red) == 0u
-                    && alpha_instances->AddInstance(blue) == 1u, "alpha instance setup failed") && ok;
+            ok = Check(alpha_instances && pipeline->AddBatchInstance(alpha_batch, red) == 0u
+                    && pipeline->AddBatchInstance(alpha_batch, blue) == 1u, "alpha instance setup failed") && ok;
             ok = Check(pipeline->SetBatchCoverage(alpha_batch,
                         InstanceRenderPipeline::InstanceCoverageMode::AlphaBlend),
                        "AlphaBlend coverage rejected for textured batch") && ok;
@@ -218,13 +218,13 @@ int main()
                        "rejected clear changed AlphaBlend state") && ok;
 
             const uint32_t opaque_batch = pipeline->CreateBatch(cfg, 1u, "OpaqueOccluder");
-            InstanceBatch *opaque_instances = pipeline->GetBatch(opaque_batch);
+            const InstanceBatch *opaque_instances = pipeline->GetBatch(opaque_batch);
             ssbo::InstanceTransformRow green;
             green.position[0] = 0.0f; green.position[1] = 8.0f; green.position[2] = 0.0f;
             green.scale[0] = green.scale[1] = green.scale[2] = 0.35f;
             green.texture_layer = 2u;
             ok = Check(opaque_instances && pipeline->SetBatchTextureArray(opaque_batch, pattern)
-                    && opaque_instances->AddInstance(green) == 0u, "opaque occluder setup failed") && ok;
+                    && pipeline->AddBatchInstance(opaque_batch, green) == 0u, "opaque occluder setup failed") && ok;
             pipeline->SetBatchEnabled(opaque_batch, false);
 
             TargetPassRequest req{};

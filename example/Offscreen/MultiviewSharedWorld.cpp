@@ -112,7 +112,7 @@ int main()
                     cfg.orientation=ssbo::InstanceOrientationMode::ScreenParallel;
                     uint32_t batch=pipeline->CreateBatch(cfg,1,"MultiviewBatch");
                     ssbo::InstanceTransformRow row;
-                    ok=Check(pipeline->GetBatch(batch) && pipeline->GetBatch(batch)->AddInstance(row)!=InstanceBatch::InvalidInstanceIndex,
+                    ok=Check(pipeline->GetBatch(batch) && pipeline->AddBatchInstance(batch,row)!=InstanceBatch::InvalidInstanceIndex,
                              "instance batch creation failed") && ok;
                     if(ok)
                     {

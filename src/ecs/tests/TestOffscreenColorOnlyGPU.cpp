@@ -120,9 +120,9 @@ int main()
                     ssbo::InstanceTransformBatchConfig config;
                     config.orientation = ssbo::InstanceOrientationMode::ScreenParallel;
                     batch_index = pipeline->CreateBatch(config, 1, "ColorOnlyProbe");
-                    InstanceBatch *batch = pipeline->GetBatch(batch_index);
+                    const InstanceBatch *batch = pipeline->GetBatch(batch_index);
                     ssbo::InstanceTransformRow row;
-                    ok = Check(batch && batch->AddInstance(row) != InstanceBatch::InvalidInstanceIndex,
+                    ok = Check(batch && pipeline->AddBatchInstance(batch_index, row) != InstanceBatch::InvalidInstanceIndex,
                                "instance batch creation failed");
                 }
             }

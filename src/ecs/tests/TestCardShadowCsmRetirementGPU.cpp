@@ -165,7 +165,7 @@ int main()
         cfg.mobility = ssbo::InstanceBatchMobility::Static;
         const uint32_t card_batch = pipeline->CreateBatch(
             cfg, 4u, "RetireCardBatch", true, InstancePrimitiveType::Square);
-        InstanceBatch *batch = pipeline->GetBatch(card_batch);
+        const InstanceBatch *batch = pipeline->GetBatch(card_batch);
         ok = Check(batch && pipeline->SetBatchTextureArray(card_batch, array_handle),
                    "card batch setup failed") && ok;
         if (ok)
@@ -177,7 +177,7 @@ int main()
             row.rotation[3] = 1.0f;
             row.scale[0] = row.scale[1] = row.scale[2] = 1.0f;
             row.texture_layer = 0u;
-            ok = ok && Check(batch->AddInstance(row) == 0u, "card instance add failed");
+            ok = ok && Check(pipeline->AddBatchInstance(card_batch, row) == 0u, "card instance add failed");
         }
         CardShadowProxyConfig card_cfg{};
         card_cfg.selection = CardShadowSelection::SunFacingCard;

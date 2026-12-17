@@ -162,7 +162,7 @@ namespace
         const uint32_t batch_index = pipeline->CreateBatch(config, 1u, case_name, true, primitive);
         if (!Check(batch_index != UINT32_MAX, "CreateBatch failed"))
             return false;
-        InstanceBatch *batch = pipeline->GetBatch(batch_index);
+        const InstanceBatch *batch = pipeline->GetBatch(batch_index);
         if (!Check(batch != nullptr, "instance batch missing"))
             return false;
 
@@ -190,7 +190,7 @@ namespace
             row.rotation[3] = 0.0f;
         }
 
-        if (!Check(batch->AddInstance(row) == 0u, "AddInstance failed"))
+        if (!Check(pipeline->AddBatchInstance(batch_index, row) == 0u, "AddInstance failed"))
             return false;
 
         TargetPassRequest req{};
@@ -262,7 +262,7 @@ namespace
             initial_config, 1u, g_current_case, true, InstancePrimitiveType::Square);
         if (!Check(batch_index != UINT32_MAX, "reconfigure CreateBatch failed"))
             return false;
-        InstanceBatch *batch = pipeline->GetBatch(batch_index);
+        const InstanceBatch *batch = pipeline->GetBatch(batch_index);
         if (!Check(batch != nullptr, "reconfigure instance batch missing"))
             return false;
 
@@ -273,7 +273,7 @@ namespace
         row.scale[0] = row.scale[1] = row.scale[2] = 0.75f;
         row.pixel_size[0] = 64.0f;
         row.pixel_size[1] = 40.0f;
-        if (!Check(batch->AddInstance(row) == 0u, "reconfigure initial AddInstance failed"))
+        if (!Check(pipeline->AddBatchInstance(batch_index, row) == 0u, "reconfigure initial AddInstance failed"))
             return false;
 
         TargetPassRequest req{};
@@ -295,9 +295,9 @@ namespace
         ssbo::InstanceTransformBatchConfig reconfigured = initial_config;
         reconfigured.orientation = ssbo::InstanceOrientationMode::FaceCameraLocalY;
         reconfigured.size = ssbo::InstanceSizeMode::FixedPixelSize;
-        ok = Check(batch->ReleaseGPU(graphics->GetBufferManager(), "shader mode reconfigure probe")
-                   && batch->Configure(reconfigured, 1u)
-                   && batch->AddInstance(row) == 0u,
+        ok = Check(pipeline->ReleaseBatchGPU(batch_index, "shader mode reconfigure probe")
+                   && pipeline->ConfigureBatch(batch_index, reconfigured, 1u)
+                   && pipeline->AddBatchInstance(batch_index, row) == 0u,
                    "reconfigure ReleaseGPU/Configure/AddInstance failed");
         if (!ok)
             return false;

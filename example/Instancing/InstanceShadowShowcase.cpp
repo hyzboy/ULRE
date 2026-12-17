@@ -166,7 +166,6 @@ class InstanceShadowShowcaseApp final : public ulre_example::ExampleAppBase
     uint32_t dither_batch_index = UINT32_MAX;
     uint32_t detail_batch_index = UINT32_MAX;
     uint32_t dynamic_batch_index = UINT32_MAX;
-    InstanceBatch *dynamic_batch = nullptr;
     uint32_t view_cast_index = UINT32_MAX;
     uint32_t view_nocast_index = UINT32_MAX;
     uint32_t view_fixed_index = UINT32_MAX;
@@ -410,9 +409,9 @@ class InstanceShadowShowcaseApp final : public ulre_example::ExampleAppBase
             config.size = size;
             config.mobility = ssbo::InstanceBatchMobility::Static;
             const uint32_t index = pipeline->CreateBatch(config, 1u, name, true, primitive);
-            InstanceBatch *batch = pipeline->GetBatch(index);
+            const InstanceBatch *batch = pipeline->GetBatch(index);
             if (index == UINT32_MAX || !batch || !pipeline->SetBatchTextureArray(index, mask_handle)
-             || batch->AddInstance(row) == InstanceBatch::InvalidInstanceIndex)
+             || pipeline->AddBatchInstance(index, row) == InstanceBatch::InvalidInstanceIndex)
                 return UINT32_MAX;
             return index;
         };
@@ -502,7 +501,7 @@ class InstanceShadowShowcaseApp final : public ulre_example::ExampleAppBase
                 return false;
             if (spec.cast_shadow && !pipeline->SetBatchCastShadow(index, true))
                 return false;
-            InstanceBatch *batch = pipeline->GetBatch(index);
+            const InstanceBatch *batch = pipeline->GetBatch(index);
             if (!batch)
                 return false;
             particle_batches[bi] = index;
@@ -524,7 +523,7 @@ class InstanceShadowShowcaseApp final : public ulre_example::ExampleAppBase
                 row.texture_layer = (spec.layer_alternate != UINT32_MAX && (i & 1u) != 0u)
                     ? spec.layer_alternate : spec.layer_primary;
                 if (row.texture_layer >= kMaskLayers
-                 || batch->AddInstance(row) == InstanceBatch::InvalidInstanceIndex)
+                 || pipeline->AddBatchInstance(index, row) == InstanceBatch::InvalidInstanceIndex)
                     return false;
                 ++total;
             }
@@ -598,23 +597,20 @@ class InstanceShadowShowcaseApp final : public ulre_example::ExampleAppBase
          || dynamic_batch_index == UINT32_MAX)
             return false;
 
-        InstanceBatch *opaque = pipeline->GetBatch(opaque_batch_index);
-        InstanceBatch *alpha = pipeline->GetBatch(alpha_batch_index);
-        InstanceBatch *dither = pipeline->GetBatch(dither_batch_index);
-        InstanceBatch *details = pipeline->GetBatch(detail_batch_index);
-        dynamic_batch = pipeline->GetBatch(dynamic_batch_index);
-        if (!opaque || !alpha || !dither || !details || !dynamic_batch)
+        if (!pipeline->GetBatch(opaque_batch_index) || !pipeline->GetBatch(alpha_batch_index)
+         || !pipeline->GetBatch(dither_batch_index) || !pipeline->GetBatch(detail_batch_index)
+         || !pipeline->GetBatch(dynamic_batch_index))
             return false;
 
-        opaque->AddInstance(CubeRow(-5.0f,  0.2f, 1.55f, 0.75f, 0u));
-        opaque->AddInstance(CubeRow(-3.4f, -0.2f, 1.55f, 0.75f, 0u));
+        pipeline->AddBatchInstance(opaque_batch_index, CubeRow(-5.0f,  0.2f, 1.55f, 0.75f, 0u));
+        pipeline->AddBatchInstance(opaque_batch_index, CubeRow(-3.4f, -0.2f, 1.55f, 0.75f, 0u));
 
-        alpha->AddInstance(CubeRow(-1.9f,  0.1f, 1.85f, 0.85f, 1u));
-        alpha->AddInstance(CubeRow(-0.3f, -0.4f, 1.70f, 0.80f, 3u));
-        alpha->AddInstance(CubeRow( 1.3f,  0.25f, 1.85f, 0.85f, 1u));
+        pipeline->AddBatchInstance(alpha_batch_index, CubeRow(-1.9f,  0.1f, 1.85f, 0.85f, 1u));
+        pipeline->AddBatchInstance(alpha_batch_index, CubeRow(-0.3f, -0.4f, 1.70f, 0.80f, 3u));
+        pipeline->AddBatchInstance(alpha_batch_index, CubeRow( 1.3f,  0.25f, 1.85f, 0.85f, 1u));
 
-        dither->AddInstance(CubeRow(3.0f, -0.1f, 1.55f, 0.75f, 2u));
-        dither->AddInstance(CubeRow(4.6f,  0.2f, 1.55f, 0.75f, 2u));
+        pipeline->AddBatchInstance(dither_batch_index, CubeRow(3.0f, -0.1f, 1.55f, 0.75f, 2u));
+        pipeline->AddBatchInstance(dither_batch_index, CubeRow(4.6f,  0.2f, 1.55f, 0.75f, 2u));
 
         for (uint32_t i = 0u; i < kDetailCount; ++i)
         {
@@ -623,11 +619,13 @@ class InstanceShadowShowcaseApp final : public ulre_example::ExampleAppBase
             const float y = -2.1f - static_cast<float>((i / 18u) & 1u) * 0.75f;
             const float z = 0.70f + static_cast<float>((i * 7u) % 11u) * 0.08f;
             const float scale = 0.055f + static_cast<float>(i % 7u) * 0.026f;
-            if (details->AddInstance(CubeRow(x, y, z, scale, 0u)) == InstanceBatch::InvalidInstanceIndex)
+            if (pipeline->AddBatchInstance(detail_batch_index, CubeRow(x, y, z, scale, 0u))
+                == InstanceBatch::InvalidInstanceIndex)
                 return false;
         }
 
-        if (dynamic_batch->AddInstance(CubeRow(0.0f, 0.4f, 4.2f, 0.55f, 2u))
+        if (pipeline->AddBatchInstance(dynamic_batch_index,
+                                       CubeRow(0.0f, 0.4f, 4.2f, 0.55f, 2u))
             == InstanceBatch::InvalidInstanceIndex)
             return false;
 
@@ -657,6 +655,7 @@ class InstanceShadowShowcaseApp final : public ulre_example::ExampleAppBase
 
     void AnimateDynamic(const double delta_time)
     {
+        const InstanceBatch *dynamic_batch = pipeline->GetBatch(dynamic_batch_index);
         if (!dynamic_batch)
             return;
         animation_time += delta_time;
@@ -673,7 +672,7 @@ class InstanceShadowShowcaseApp final : public ulre_example::ExampleAppBase
         row.rotation[1] = rotation.y;
         row.rotation[2] = rotation.z;
         row.rotation[3] = rotation.w;
-        dynamic_batch->SetInstance(0u, row);
+        pipeline->SetBatchInstance(dynamic_batch_index, 0u, row);
     }
 
     bool Edge(const bool down, bool &previous)

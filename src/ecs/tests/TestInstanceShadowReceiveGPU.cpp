@@ -132,7 +132,7 @@ int main()
         LightSystem *light = nullptr;
         InstanceRenderPipeline *pipeline = nullptr;
         uint32_t billboard_index = UINT32_MAX;
-        InstanceBatch *billboard_batch = nullptr;
+        const InstanceBatch *billboard_batch = nullptr;
         TextureHandle array_handle{};
 
         if (ok)
@@ -277,8 +277,8 @@ int main()
             main_row.rotation[3] = 0.0f;
             main_row.scale[0] = main_row.scale[1] = main_row.scale[2] = 2.2f;
             main_row.texture_layer = 1u;
-            ok = Check(billboard_batch->AddInstance(tiny) == 0u
-                    && billboard_batch->AddInstance(main_row) == 1u,
+            ok = Check(pipeline->AddBatchInstance(billboard_index, tiny) == 0u
+                    && pipeline->AddBatchInstance(billboard_index, main_row) == 1u,
                        "billboard instance setup failed") && ok;
         }
 
@@ -347,7 +347,7 @@ int main()
                        "shadow-receiving alpha-tested billboard accepted clear") && ok;
             ssbo::InstanceTransformRow row = *billboard_batch->GetInstance(1u);
             row.texture_layer = 0u;
-            ok = Check(billboard_batch->SetInstance(1u, row),
+            ok = Check(pipeline->SetBatchInstance(billboard_index, 1u, row),
                        "transparent layer switch failed") && ok;
             for (uint32_t i = 0u; i < 3u; ++i)
                 frame();
@@ -355,7 +355,7 @@ int main()
                        "alpha-tested transparent billboard was not discarded") && ok;
 
             row.texture_layer = 1u;
-            ok = Check(billboard_batch->SetInstance(1u, row),
+            ok = Check(pipeline->SetBatchInstance(billboard_index, 1u, row),
                        "opaque layer restore failed") && ok;
             ok = Check(pipeline->SetBatchCoverage(billboard_index,
                         InstanceRenderPipeline::InstanceCoverageMode::Opaque),

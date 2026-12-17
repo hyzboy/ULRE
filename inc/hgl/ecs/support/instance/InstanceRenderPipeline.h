@@ -234,6 +234,7 @@ namespace hgl::ecs
         ModeResources *GetModeResources(uint32_t mode, bool textured);
         void ReleaseModeResources();
         static uint32_t ResolveShaderMode(const scene::ssbo::InstanceTransformBatchConfig &config);
+        void InvalidateBatchDerivedState(BatchRecord &record);
 
     public:
 
@@ -261,9 +262,21 @@ namespace hgl::ecs
                              bool enabled = true,
                              InstancePrimitiveType primitive = InstancePrimitiveType::Square);
 
-        scene::InstanceBatch *GetBatch(uint32_t index);
         const scene::InstanceBatch *GetBatch(uint32_t index) const;
         InstancePrimitiveType GetBatchPrimitive(uint32_t index) const;
+
+        /// Controlled batch mutation API. Successful mutations invalidate derived
+        /// HISM/shadow snapshots and bump the shadow caster revision. Reconfiguring
+        /// preserves the batch texture/coverage/proxy but clears instance rows, and
+        /// rejects FixedPixelSize when a SunFacingCard proxy is configured.
+        bool ConfigureBatch(uint32_t index,
+                            const scene::ssbo::InstanceTransformBatchConfig &config,
+                            uint32_t capacity);
+        uint32_t AddBatchInstance(uint32_t index, const scene::ssbo::InstanceTransformRow &row);
+        bool SetBatchInstance(uint32_t index, uint32_t instance_index,
+                              const scene::ssbo::InstanceTransformRow &row);
+        void ClearBatch(uint32_t index);
+        bool ReleaseBatchGPU(uint32_t index, const char *reason = nullptr);
 
         /// Bind one shared Texture2DArray to the batch. Per-instance rows carry
         /// only the layer index (`texture_layer`); layer/pipeline is not split.

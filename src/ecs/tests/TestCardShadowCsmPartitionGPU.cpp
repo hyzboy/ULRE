@@ -251,7 +251,7 @@ int main()
         cfg.mobility = ssbo::InstanceBatchMobility::Static;
         card_batch = pipeline->CreateBatch(cfg, 4u, "CsmPartitionCardBatch", true,
                                            InstancePrimitiveType::Square);
-        InstanceBatch *batch = pipeline->GetBatch(card_batch);
+        const InstanceBatch *batch = pipeline->GetBatch(card_batch);
         ok = Check(batch && pipeline->SetBatchTextureArray(card_batch, array_handle),
                    "card batch setup failed") && ok;
         if (ok)
@@ -265,8 +265,8 @@ int main()
             near_row.texture_layer = 0u;
             ssbo::InstanceTransformRow far_row = near_row;
             far_row.position[1] = 5.0f;
-            ok = Check(batch->AddInstance(near_row) == 0u
-                    && batch->AddInstance(far_row) == 1u,
+            ok = Check(pipeline->AddBatchInstance(card_batch, near_row) == 0u
+                    && pipeline->AddBatchInstance(card_batch, far_row) == 1u,
                        "card instances add failed") && ok;
         }
 
