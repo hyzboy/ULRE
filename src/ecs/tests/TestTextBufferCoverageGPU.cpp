@@ -4,9 +4,9 @@
  *
  * 与纯 CPU 的 `TestTextTeardown`（源码契约 + 空管线幂等）互补：
  *   TB-1 首帧建立：TextComponent 驱动 TextRenderPipeline 首帧分配三表 SSBO。
- *   TB-2 在飞扩容与旧表保活：大幅扩长文本触发 RebuildTextSSBO，设备未静默前
+ *   TB-2 在飞扩容与旧表保活：大幅扩长文本发布完整新代际，设备未静默前
  *        旧 SSBO 留在 retired_ssbo 保活，TrackedObjectCount 只增不减。
- *   TB-3 逐帧写入同步：同容量下再次修改文本并 Tick，覆盖逐帧写入与脏标。
+ *   TB-3 同容量更新也必须发布完整新代际（三表+参数行），不得原地覆盖旧代际。
  *   TB-4 关闭门控与终态收敛：设备仍开放准入时单独 Close 世界必须 Blocked（不半拆）；
  *        宿主 AppFramework::Close() 证明静默后，所有当前三表与 retired_ssbo
  *        全部释放，达终态成功。
@@ -208,8 +208,9 @@ int main()
           && failed.char_info_capacity == before.char_info_capacity
           && failed.char_style_capacity == before.char_style_capacity
           && failed.char_instance_capacity == before.char_instance_capacity
-          && failed.retired_ssbo_count == before.retired_ssbo_count,
-          "TB-1b 任一表准备失败不得发布混合版本，旧三表与绘制数量必须保持不变");
+          && failed.retired_ssbo_count == before.retired_ssbo_count
+          && failed.published_generation == before.published_generation,
+          "TB-1b 任一表准备失败不得发布混合版本，旧代际、容量与绘制数量必须保持不变");
     Check(device->GetTrackedObjectCount() >= tracked_after_first,
           "TB-1b 失败事务必须回滚候选且保留旧资源");
 
@@ -227,8 +228,9 @@ int main()
     Check(have_retried && retried.char_info_capacity > before.char_info_capacity
           && retried.char_instance_capacity > before.char_instance_capacity,
           "TB-1b 重试成功后 CharInfo/CharInstance 必须扩容到新容量");
-    Check(have_retried && retried.retired_ssbo_count >= 2u,
-          "TB-1b 成功切换后旧表必须连同退休阈值挂入退休队列");
+    Check(have_retried && retried.retired_ssbo_count >= 4u
+          && retried.published_generation == before.published_generation + 1u,
+          "TB-1b 成功切换后三表与参数行的旧代际必须整体挂入身份退休队列");
 
     // TB-2：在飞扩容 + 旧表保活（未静默前不得原地删除旧 SSBO）
     tc->SetText(MakeLongText() + U16String(OS_TEXT(" additional expansion payload 0123456789 qrstuvwxyz")));
@@ -243,8 +245,10 @@ int main()
         && text_pipeline->GetResourceStats(fs.Handle(), ::hgl::mtl::RenderLayer::UI2D, grown);
     Check(have_grown && grown.draw_char_count > retried.draw_char_count,
           "TB-2 再次增长必须发布更多字符并扩容");
+    Check(have_grown && grown.published_generation > retried.published_generation,
+          "TB-2 扩容发布必须产生新的文本代际");
 
-    // TB-3：同容量下再次修改文本并逐帧写入同步
+    // TB-3：数量不增长的更新同样必须发布完整新代际，禁止原地覆盖旧代际的三表/参数行。
     tc->SetText(U16String(OS_TEXT("Frame3-SyncWrite-Check")));
     RenderFrame();
     Check(device->GetTrackedObjectCount() >= tracked_after_first,
@@ -253,9 +257,11 @@ int main()
     const bool have_same = text_pipeline
         && text_pipeline->GetResourceStats(fs.Handle(), ::hgl::mtl::RenderLayer::UI2D, same_capacity);
     Check(have_same && same_capacity.draw_char_count == 22u
-          && same_capacity.char_info_capacity == grown.char_info_capacity
-          && same_capacity.char_instance_capacity == grown.char_instance_capacity,
-          "TB-3 同容量更新必须原地写入新数量且不重建三表");
+          && same_capacity.char_info_capacity >= 1u
+          && same_capacity.char_instance_capacity >= same_capacity.draw_char_count
+          && same_capacity.published_generation == grown.published_generation + 1u
+          && same_capacity.retired_ssbo_count >= 4u,
+          "TB-3 同容量更新必须发布完整新代际（三表+参数行），旧代际挂入身份退休队列");
 
     // TB-4a：设备仍开放准入时单独 Close 世界必须 Blocked（不得半拆）
     const DeviceCloseReport blocked = world->Close();

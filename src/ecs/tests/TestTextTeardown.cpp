@@ -9,8 +9,8 @@
  *   T1 空资源表：Shutdown 不置推迟标志，且可重复调用（幂等）。
  *   T2 构造/析构空管线安全，析构不得遗留推迟标志（否则意味着有资源被静默丢弃）。
  *   T3 源码契约：Shutdown 的放行条件是「静默已证明或设备已丢失」。
- *   T4 源码契约：FlushRetiredSSBOs 同样受完成证明门控（不得就地删除被替换 SSBO）。
- *   T5 源码契约：RebuildTextSSBO 必须先创建候选并校验，失败时在改动 slot 之前返回。
+ *   T4 源码契约：FlushRetiredSSBOs 按 ResourceUseIndex 身份证据退休，关闭期保留静默门控。
+ *   T5 源码契约：文本代际必须先创建候选并校验，失败时在改动 slot 之前返回。
  *
  * 诚实边界：真实「在飞扩容 / 旧表保活 / 关闭收敛」需要字体夹具（TileFont +
  * TextComponent + 世界），本用例未构造；这部分仍缺专用真机用例，已在任务中
@@ -124,21 +124,25 @@ namespace
 
         Check(ContainsInOrder(src, "void TextRenderPipeline::FlushRetiredSSBOs",
                               "device->IsQuiesceProven() || device->IsDeviceLost()"),
-              "T4 FlushRetiredSSBOs 必须受完成证明门控（不得就地删除被替换 SSBO）");
+              "T4 FlushRetiredSSBOs 必须保留关闭期静默/设备丢失排空门控");
         Check(ContainsInOrder(src, "void TextRenderPipeline::FlushRetiredSSBOs",
-                              "entry.ready_epoch <= proven_completed"),
-              "T4/L3-text-watermark 运行期放行只认已证明完成水位线，不认帧计数");
+                              "index->Query(entry.identity, report)")
+              && ContainsInOrder(src, "void TextRenderPipeline::FlushRetiredSSBOs",
+                              "index->CloseIdentity(entry.identity)")
+              && ContainsInOrder(src, "void TextRenderPipeline::FlushRetiredSSBOs",
+                              "report.fully_covered"),
+              "T4 运行期放行必须按资源身份关入并查询用途索引（不得再跨 Queue 比较水位）");
         Check(ContainsInOrder(src, "bool PrepareTextSSBO",
                               "vk::Buffer *candidate = device->CreateSSBO(name, bytes);"),
-              "T5 扩容必须先创建候选 SSBO");
+              "T5 发布代际必须先创建候选 SSBO");
         Check(ContainsInOrder(src, "bool PrepareTextSSBO",
                               "void CommitTextSSBO(")
               && ContainsInOrder(src, "void CommitTextSSBO(",
                                  "slot_view.reset();"),
               "T5 旧视图只能在全部候选准备通过后的统一提交阶段释放（Unmap 需要旧 buffer 存活）");
-        Check(ContainsInOrder(src, "retired.Add({ slot_buffer, ready_epoch });",
+        Check(ContainsInOrder(src, "retired.Add(old_entry);",
                               "slot_buffer = candidate.buffer;"),
-              "T5/L3-text-watermark 旧 buffer 必须连同退休阈值先挂入 retired 再替换 slot");
+              "T5 旧 buffer 必须连同资源身份先挂入 retired 再替换 slot");
 
         // T6（c50-font）：图集贴图的 bindless 槽必须在丢壳体之前注销。
         //

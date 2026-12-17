@@ -1,6 +1,7 @@
 #pragma once
 
 #include<hgl/mtl/MtlIncludes.h>
+#include<hgl/mtl/ShaderBufferSources.h>
 
 #include<hgl/ecs/support/pipeline/RenderPipelineBase.h>
 #include<hgl/type/UnorderedMap.h>
@@ -16,6 +17,7 @@
 #include<memory>
 #include<limits>
 #include <hgl/vk/VkFwd.h>
+#include <hgl/vk/ResourceIdentity.h>
 
 namespace hgl::scene
 {
@@ -71,24 +73,17 @@ namespace hgl
         {
         public:
             /**
-             * L3-text-watermark：被替换下来的 Text SSBO + 它的有界退休阈值。
+             * 被完整文本代际替换下来的旧 SSBO。
              *
-             * 为什么需要 `ready_epoch`：`FlushRetiredSSBOs` 原先只在「设备静默已证明
-             * 或设备已丢失」时销毁。连续渲染循环里静默态几乎等不到 ⇒ 每次高频扩容
-             * （字符数/样式数/实例数增长都会重建 SSBO）都把旧 buffer 挂成永久残留，
-             * 只有关闭期才真正释放。改为按**已成功提交序号 + 余量**排期，回收只看
-             * 「已证明完成」水位线，与 `MaterialTextureConfigurationRetireEpoch` 同口径。
-             *
-             * 公开只是为了同文件的扩容辅助模板（`RebuildTextSSBO`）能命名它；
-             * 它不是对外契约，外部不要据此推断任何生命周期承诺。
+             * 退休只认资源身份在 `ResourceUseIndex` 中的真实用途证据：替换时关闭身份
+             * 准入，待该身份所有已登记用途收敛后才销毁；静默已证明或设备丢失时允许
+             * 关闭期一次性排空。不再比较可能分属不同帧槽 Queue wrapper 的提交序号。
              */
             struct RetiredTextSSBO
             {
                 vk::Buffer *buffer = nullptr;
-
-                /// 最早可销毁的「已成功提交」计数（R3-G 口径）。
-                /// `UINT64_MAX` = 无凭据 ⇒ 永久挂起，只在静默已证明/设备丢失时释放。
-                uint64_t ready_epoch = UINT64_MAX;
+                vk::ResourceIdentity identity;
+                bool identity_closed = false;
             };
 
         private:
@@ -123,15 +118,22 @@ namespace hgl
                     nullptr;
                 uint64_t texture_pool_base = 0;
                 vk::Buffer* mesh_draw_params = nullptr;    ///<mesh per-draw 参数表（row 0——每字体单 draw）
+                vk::ResourceIdentity mesh_draw_params_identity;
+                std::unique_ptr<vk::ArrayView<::hgl::mtl::MeshDrawParams>> mesh_draw_params_view;
                 uint32_t bindless_atlas_handle = 0;
 
                 // GPU path SSBOs：L1 vk::Buffer（本管线拥有）+ L3 数组视图（写/dirty）
+                // 三表与参数行共同构成一个不可变发布代际；布局变化时整代替换，绝不原地改写。
                 vk::Buffer* char_info_buffer = nullptr;      // b14
                 vk::Buffer* char_style_buffer = nullptr;     // b15
                 vk::Buffer* char_instance_buffer = nullptr;  // b16
+                vk::ResourceIdentity char_info_identity;
+                vk::ResourceIdentity char_style_identity;
+                vk::ResourceIdentity char_instance_identity;
                 std::unique_ptr<vk::ArrayView<scene::layout::TextCharInfo>> char_info_view;
                 std::unique_ptr<vk::ArrayView<scene::layout::CharStyle>>    char_style_view;
                 std::unique_ptr<vk::ArrayView<scene::layout::CharInstance>> char_instance_view;
+                uint64_t published_generation = 0;
 
 
                 std::vector<scene::layout::CharStyle> styles;   ///<收集的所有组件样式（GPU路径用）
@@ -140,12 +142,11 @@ namespace hgl
                 uint32_t last_draw_char_count = 0;
                 uint32_t last_string_count = 0;
 
-                /// L3-4b / L3-text-watermark：被替换下来的旧 SSBO。
+                /// 被替换下来的旧代际 SSBO。
                 ///
-                /// 仍可能被在飞命令读取，因此销毁有**两条放行证据**（取并集）：
-                ///   · 已证明完成水位越过该条目自己的 `ready_epoch`（运行期主路径）；
-                ///   · 设备静默已证明或设备已丢失（关闭期/丢设备时的一次性排空）。
-                /// 见 `FlushRetiredSSBOs`。
+                /// 仍可能被已录制/在飞命令读取，因此运行期必须关闭身份准入并等待
+                /// `ResourceUseIndex` 的用途证据收敛；设备静默已证明或已丢失时允许
+                /// 关闭期一次性排空。见 `FlushRetiredSSBOs`。
                 ValueArray<RetiredTextSSBO> retired_ssbo;
             };
 
@@ -212,6 +213,7 @@ namespace hgl
                 uint32_t char_style_capacity = 0u;
                 uint32_t char_instance_capacity = 0u;
                 uint32_t retired_ssbo_count = 0u;
+                uint64_t published_generation = 0u;
             };
             bool GetResourceStats(hgl::FontAggregateHandle font_handle,
                                   ::hgl::mtl::RenderLayer layer,
@@ -246,11 +248,10 @@ namespace hgl
 
             void ClearChanges(const ValueArray<TextComponent *> &texts);
 
-            /// L3-4b / L3-text-watermark：销毁所有已确认安全的被替换 SSBO。
+            /// 销毁所有用途证据已收敛的被替换 SSBO。
             ///
-            /// 两条放行证据取并集：条目自己的 `ready_epoch` 已被**已证明完成**水位线
-            /// 越过（运行期主路径），或设备静默已证明/已丢失（关闭期一次性排空）。
-            /// 无凭据时一条都不放行（fail-closed：宁可留着，也不释放仍被读取的内存）。
+            /// 运行期：关闭身份准入后查询 `ResourceUseIndex`，仅在全部用途
+            /// `Empty/Complete` 且覆盖完整时销毁；关闭期静默已证明或设备丢失时可一次性排空。
             void FlushRetiredSSBOs(vk::Device* device);
         };
     }

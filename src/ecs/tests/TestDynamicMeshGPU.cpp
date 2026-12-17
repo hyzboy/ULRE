@@ -758,6 +758,53 @@ int main()
                        && !pipeline->GetStats(fault_id, stats) && pipe.record_count == 0u,
                        "故障注入测试退休后不得残留资源或记录") && ok;
         }
+
+        // Shutdown 不得仅凭 WaitIdle 销毁仍被已录制未提交命令引用的版本。
+        if (ok)
+        {
+            const uint32_t shutdown_id = pipeline->CreateMesh("ShutdownRecordedUse");
+            ok = Check(shutdown_id != 0u && pipeline->PublishMerged(shutdown_id, &parts[1], 1u),
+                       "关闭证据测试创建失败") && ok;
+            if (ok)
+                ok = RenderFrame();
+            auto *held = DynamicMeshTestAccess::CurrentVersion(*pipeline, shutdown_id);
+            ok = Check(held != nullptr && held->command_buffer != nullptr,
+                       "关闭证据测试未生成版本") && ok;
+
+            vk::Device *vk_device = graphics ? graphics->GetDevice() : nullptr;
+            vk::RenderCmdBuffer *cmd = vk_device
+                ? vk_device->CreateRenderCommandBuffer(vk::ObjectNameBuilder("DynamicShutdownHoldCmd")) : nullptr;
+            ok = Check(cmd != nullptr, "关闭证据测试命令单元创建失败") && ok;
+
+            bool recorded = false;
+            if (ok && held)
+                recorded = cmd->Begin()
+                    && ecs::detail::RecordBufferReadUse(cmd, held->command_buffer->GetResourceIdentity(),
+                                                        "DynamicMesh:shutdown-hold")
+                    && cmd->End();
+            ok = Check(recorded, "关闭前必须成功录制对版本缓冲的读取用途") && ok;
+
+            if (ok)
+                pipeline->Shutdown();
+            ok = Check(pipeline->IsShutdownDeferred(),
+                       "仅等待已提交工作不得放行已录制未提交命令的资源退休") && ok;
+            pipeline->GetPipelineStats(pipe);
+            ok = Check(pipe.live_versions >= 1u && held && held->command_buffer != nullptr,
+                       "关闭推迟后版本及其 GPU 缓冲必须保留") && ok;
+
+            if (cmd)
+            {
+                ok = Check(cmd->ConfirmUseReset("dynamic-shutdown-complete").Ok(),
+                           "关闭证据测试命令用途释放失败") && ok;
+                delete cmd;
+            }
+            // 让渲染目标各槽命令单元也完成回收；已关闭的版本会拒绝新用途，只推进证据收敛。
+            for (uint32_t frame = 0u; ok && frame < 8u; ++frame)
+                ok = RenderFrame() && ok;
+            if (ok)
+                pipeline->Shutdown();
+            ok = Check(!pipeline->IsShutdownDeferred(), "录制用途释放后重试关闭必须成功") && ok;
+        }
     }
 
     const auto prepared = app.PrepareClose();

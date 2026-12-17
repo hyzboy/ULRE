@@ -1055,11 +1055,37 @@ namespace hgl::ecs
         if(!has_resources)
             return;
 
+        // 关闭必须先封住所有版本的用途准入；WaitIdle 只覆盖已经提交的 GPU 工作，
+        // 不能证明「已录制但未提交」的命令不再引用版本资源。
+        for(int i = 0; i < versions_.GetCount(); ++i)
+        {
+            Version *version = versions_[i];
+            if(version && !CloseVersionUseAdmission(*version))
+            {
+                shutdown_deferred_ = true;
+                MLogErrorF(ECSRender, "[DynamicMeshRenderPipeline] Shutdown 推迟：版本用途准入关闭未被记录，资源保留");
+                return;
+            }
+        }
+
         if(device_ && !device_->WaitIdle())
         {
             shutdown_deferred_ = true;
             MLogErrorF(ECSRender, "[DynamicMeshRenderPipeline] Shutdown 推迟：GPU 完成未被证明，资源保留");
             return;
+        }
+
+        // 只有全部已关闭身份在用途索引中收敛到 Empty/Complete 才允许销毁并 Forget。
+        // 仍处于录制/在途/不可证明状态的版本保持完整，等待命令所有者在后续重试前收敛。
+        for(int i = 0; i < versions_.GetCount(); ++i)
+        {
+            Version *version = versions_[i];
+            if(version && !VersionUseIsRetired(*version))
+            {
+                shutdown_deferred_ = true;
+                MLogErrorF(ECSRender, "[DynamicMeshRenderPipeline] Shutdown 推迟：版本仍有录制或在途用途，资源保留");
+                return;
+            }
         }
 
         prepared_frame_ = UINT32_MAX;

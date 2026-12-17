@@ -4508,41 +4508,60 @@ void TestTextSSBOResizeContract()
     }
 
     // ① 替换必须收敛到「先建全部候选再统一切换」的单一实现。
+    //    三张字符表 + 参数行共同组成不可变代际，每次发布全部换新。
     Check(CountOccurrences(text_src, "bool PrepareTextSSBO(") == 1,
-          "L3-4b 三张表必须共用同一个候选准备实现");
-    Check(CountOccurrences(text_src, "PrepareTextSSBO(device,") == 3,
-          "L3-4b 三张字符表都必须走该实现");
-    Check(CountOccurrences(text_src, "void CommitTextSSBO(") == 1,
-          "L3-4b 三张表必须共用同一个提交切换实现");
+          "L3-4b 文本代际各缓冲必须共用同一个候选准备实现");
+    Check(CountOccurrences(text_src, "PrepareTextSSBO(device,") == 4,
+          "L3-4b 三张字符表与参数行都必须走该实现");
+    Check(CountOccurrences(text_src, "void CommitTextSSBO(") == 1
+          && CountOccurrences(text_src, "CommitTextSSBO(device,") == 4,
+          "L3-4b 文本代际各缓冲必须共用同一个提交切换实现并整体替换");
+    Check(!SegmentContains(text_src, "void TextRenderPipeline::ProcessInputs",
+                           "void TextRenderPipeline::ClearChanges",
+                           "memcpy(resources->char_info_view->GetData()")
+          && !SegmentContains(text_src, "void TextRenderPipeline::ProcessInputs",
+                              "void TextRenderPipeline::ClearChanges",
+                              "resources->mesh_draw_params = device->CreateSSBO"),
+          "L3-4b 已发布代际的三表与参数行不得在 ProcessInputs 中原地改写");
 
     // ② 候选失败不得触碰当前资源：必须先校验再统一 reset/赋值。
     Check(SegmentContains(text_src, "bool PrepareTextSSBO(",
                           "void TextRenderPipeline::FlushRetiredSSBOs",
-                          "if (!out_candidate.view || !out_candidate.view->IsValid())"),
+                          "!out_candidate.view || !out_candidate.view->IsValid()"),
           "L3-4b 候选视图无效必须直接失败");
     Check(SegmentContains(text_src, "bool PrepareTextSSBO(",
                           "void TextRenderPipeline::FlushRetiredSSBOs",
-                          "DiscardTextSSBOCandidate(out_candidate);"),
+                          "DiscardTextSSBOCandidate(device, out_candidate);"),
           "L3-4b 候选失败必须丢弃候选");
     Check(OrderedBefore(text_src, "bool PrepareTextSSBO(",
                         "void CommitTextSSBO(")
-          && OrderedBefore(text_src, "if (!out_candidate.view || !out_candidate.view->IsValid())",
+          && OrderedBefore(text_src, "!out_candidate.view || !out_candidate.view->IsValid()",
                            "slot_view.reset();"),
           "L3-4b 只有全部候选验证通过后才允许在提交阶段动旧视图");
 
-    // ③ 旧 buffer 只在「已证明完成水位越过其阈值」或「静默证明/设备丢失」时销毁。
-    Check(CountOccurrences(text_src, "retired.Add({ slot_buffer, ready_epoch });") == 1,
-          "L3-text-watermark 旧 SSBO 必须连同退休阈值挂入待销毁表，不得立刻 delete");
+    // ③ 旧 buffer 只在资源身份用途证据收敛或关闭期静默/设备丢失时销毁。
+    Check(CountOccurrences(text_src, "retired.Add(old_entry);") == 1,
+          "L3-text-watermark 旧 SSBO 必须连同资源身份挂入待销毁表，不得立刻 delete");
     Check(SegmentContains(text_src, "void TextRenderPipeline::FlushRetiredSSBOs",
                           "void TextRenderPipeline::Render(",
                           "device->IsQuiesceProven() || device->IsDeviceLost()"),
           "L3-text-watermark 静默/丢设备仍是放行证据之一（关闭期一次性排空）");
     Check(SegmentContains(text_src, "void TextRenderPipeline::FlushRetiredSSBOs",
                           "void TextRenderPipeline::Render(",
-                          "entry.ready_epoch <= proven_completed"),
-          "L3-text-watermark 运行期放行必须按「已证明完成」水位判断到期（不得用帧计数）");
+                          "index->CloseIdentity(entry.identity)")
+          && SegmentContains(text_src, "void TextRenderPipeline::FlushRetiredSSBOs",
+                          "void TextRenderPipeline::Render(",
+                          "index->Query(entry.identity, report)")
+          && SegmentContains(text_src, "void TextRenderPipeline::FlushRetiredSSBOs",
+                          "void TextRenderPipeline::Render(",
+                          "report.fully_covered"),
+          "L3-text-watermark 运行期放行必须按资源身份用途索引判断，不得跨 wrapper 比较水位");
+    Check(!SegmentContains(text_src, "void TextRenderPipeline::ProcessInputs",
+                           "void TextRenderPipeline::ClearChanges",
+                           "GetProvenCompletedSerial"),
+          "Text SSBO 退休不得再使用当前帧槽的已证明完成水位");
     Check(OrderedBefore(text_src, "FlushRetiredSSBOs(device);", "for (auto& pair : inputs)"),
-          "L3-4b 每帧开头回收旧 SSBO，避免无限挂起");
+          "L3-4b 每帧开头回收旧代际 SSBO，避免无限挂起");
     Check(!SegmentContains(text_src, "if (need_rebuild_char_info)",
                            "if (need_rebuild_style)",
                            "SAFE_CLEAR(resources->char_info_buffer);"),
