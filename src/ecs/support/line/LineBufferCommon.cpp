@@ -181,22 +181,11 @@ namespace hgl::ecs::detail
         if (!cmd || !geometry)
             return true;
 
-        const uint32_t vab_count = geometry->GetVABCount();
-
-        for (uint32_t i = 0; i < vab_count; ++i)
+        const auto record_read = [cmd](const vk::ResourceIdentity &key, const char *label)
         {
-            vk::VAB *const vab = geometry->GetVAB(static_cast<int>(i));
-
-            if (!vab)
-                continue;
-
-            const vk::ResourceIdentity key = vab->GetResourceIdentity();
-
-            // L3-2a：存在 VAB 却拿不到本体身份 = 这条流在退休侧不可见。
-            // 静默跳过会让「已声明的顶点流」缺少用途证据，因此按失败处理。
             if (!vk::IsUsableResourceIdentity(key))
             {
-                MLogErrorF(ECSLine,"[LineBuffer] VAB {} 无可用本体身份，放弃本次绘制（用途证据不可缺失）", i);
+                MLogErrorF(ECSLine,"[LineBuffer] {} 无可用本体身份，放弃本次绘制（用途证据不可缺失）", label);
                 return false;
             }
 
@@ -206,10 +195,34 @@ namespace hgl::ecs::detail
 
             if (!diag.Ok() && diag.status != vk::FrameSubmitStatus::Already)
             {
-                MLogErrorF(ECSLine,"[LineBuffer] VAB 用途登记被拒({})，放弃本次绘制",
+                MLogErrorF(ECSLine,"[LineBuffer] {} 用途登记被拒({})，放弃本次绘制",
+                          label,
                           diag.reason ? diag.reason : "unknown");
                 return false;
             }
+
+            return true;
+        };
+
+        const uint32_t vab_count = geometry->GetVABCount();
+
+        for (uint32_t i = 0; i < vab_count; ++i)
+        {
+            vk::VAB *const vab = geometry->GetVAB(static_cast<int>(i));
+
+            if (!vab)
+                continue;
+
+            if (!record_read(vab->GetResourceIdentity(), "VAB"))
+                return false;
+        }
+
+        // 索引缓冲同样由 shader 通过 mesh_draw_params.addr_index 按 BDA 读取；
+        // 它不在 VAB 列表中，漏登记会让索引缓冲在仍被使用时被回收复用。
+        if (vk::IndexBuffer *const ibo = geometry->GetIBO())
+        {
+            if (!record_read(ibo->GetResourceIdentity(), "IBO"))
+                return false;
         }
 
         return true;

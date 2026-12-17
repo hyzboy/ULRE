@@ -537,6 +537,13 @@ namespace
                               "}//namespace hgl::ecs::detail",
                               "RecordResourceUse(key, vk::ResourceUsage::Read, lease)"),
               "PW-7b2 必须以 Read 用途登记 VAB");
+        Check(SegmentContains(line_common_src, "bool RecordGeometryReadUses",
+                              "}//namespace hgl::ecs::detail",
+                              "geometry->GetIBO()") &&
+              SegmentContains(line_common_src, "geometry->GetIBO()",
+                              "}//namespace hgl::ecs::detail",
+                              "ibo->GetResourceIdentity()"),
+              "PW-7b3 索引缓冲必须与 VAB 一同登记读取用途，含 IBO 的几何不得漏账");
 
         Check(SegmentContains(line_src, "void LineRenderPipeline::LineBuffer::Draw",
                               "cmd->DrawMeshTasks(",
