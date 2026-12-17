@@ -24,11 +24,11 @@ namespace hgl
 
             ObjectMap<Form *,ThemeForm> form_list;
 
-            vk::RenderTarget *CreateRT(const uint32_t,const uint32_t,const VkFormat);
+            vk::OffscreenRenderTarget *CreateRT(const uint32_t,const uint32_t,const VkFormat);
 
         protected:
 
-            virtual ThemeForm *CreateForm(Form *,vk::RenderTarget *,vk::RenderCmdBuffer *)=0;
+            virtual ThemeForm *CreateForm(Form *,vk::OffscreenRenderTarget *,vk::RenderCmdBuffer *)=0;
 
             virtual bool Render(ThemeForm *);
 

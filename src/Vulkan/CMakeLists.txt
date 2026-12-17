@@ -117,7 +117,6 @@ SET(VK_BUFFER_FILES     ${BUFFER_HEADER_PATH}/BufferOwner.h
                         ${BUFFER_HEADER_PATH}/TypedArrayView.h
                         ${BUFFER_HEADER_PATH}/ActiveRowPool.h
                         ${BUFFER_HEADER_PATH}/ArenaRangePool.h
-                        ${BUFFER_HEADER_PATH}/RangeAllocator.h
                         ${BUFFER_HEADER_PATH}/BufferRangeRegistry.h
                         ${BUFFER_HEADER_PATH}/BufferRangePool.h
                         ${BUFFER_HEADER_PATH}/ActiveRowView.h

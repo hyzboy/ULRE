@@ -1,6 +1,6 @@
 // TestRangeAllocator.cpp —— 纯 CPU 对齐连续区间分配器测试。
 
-#include <hgl/vk/buffer/RangeAllocator.h>
+#include <hgl/type/RangeAllocator.h>
 #include <hgl/vk/buffer/BufferRangeRegistry.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>

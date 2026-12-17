@@ -605,7 +605,7 @@ namespace hgl::mtl
             for (int i = 0; i < files.GetCount(); ++i)
             {
                 MaterialRecipeAsset *asset = files[i];
-                if (!asset || asset->GetState() != MaterialRecipeAssetState::Parsed)
+                if (!asset || asset->GetState() != hgl::asset::AssetState::Parsed)
                     continue;
 
                 if (ResolveOne(*asset, texture_manager) > 0)
@@ -621,7 +621,7 @@ namespace hgl::mtl
         for (int i = files.GetCount() - 1; i >= 0; --i)
         {
             MaterialRecipeAsset *asset = files[i];
-            if (asset && asset->GetState() == MaterialRecipeAssetState::Failed)
+            if (asset && asset->GetState() == hgl::asset::AssetState::Failed)
             {
                 // 先让句柄失效，再删对象：单条记录也可能已被 PrimitiveVariant 引用。
                 const MaterialRecipeHandle handle = slot_map.FindHandle(asset);
@@ -672,7 +672,7 @@ namespace hgl::mtl
         for (int i = 0; i < files.GetCount(); ++i)
         {
             MaterialRecipeAsset *asset = files[i];
-            if (!asset || asset->GetState() != MaterialRecipeAssetState::Parsed)
+            if (!asset || asset->GetState() != hgl::asset::AssetState::Parsed)
                 continue;
 
             const bool cycle = HasParentCycle(*asset);
@@ -689,7 +689,7 @@ namespace hgl::mtl
         for (int i = files.GetCount() - 1; i >= 0; --i)
         {
             MaterialRecipeAsset *asset = files[i];
-            if (asset && asset->GetState() == MaterialRecipeAssetState::Failed)
+            if (asset && asset->GetState() == hgl::asset::AssetState::Failed)
             {
                 // 先让句柄失效，再删对象：单条记录也可能已被 PrimitiveVariant 引用。
                 const MaterialRecipeHandle handle = slot_map.FindHandle(asset);

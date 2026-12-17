@@ -221,8 +221,6 @@ public:
     const uint32_t GetWidth()const{return extent.width;}
     const uint32_t GetHeight()const{return extent.height;}
 };//class FramebufferInfo:public RenderbufferFormatInfo
-
-using FBOInfo=FramebufferInfo;
 }//namespace hgl::vk
 
 #include<hgl/vk/VkFwd.h>

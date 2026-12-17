@@ -19,7 +19,7 @@ namespace hgl::vk{
  * - SwapchainRenderTarget —— 窗口交换链，由 SwapchainModule 创建
  *
  * 文件名原为 VKRenderTargetSingle.h，类名原为 RenderTarget；
- * 标准化阶段 B 起统一为 OffscreenRenderTarget（旧名以别名形式保留，见 VK.h）。
+ * 标准化阶段 B 起统一使用 OffscreenRenderTarget。
  */
 class OffscreenRenderTarget:public IRenderTarget
 {

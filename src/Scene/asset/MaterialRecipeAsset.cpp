@@ -66,16 +66,16 @@ namespace hgl::mtl
     }
 
     void MaterialRecipeAsset::MarkReady() noexcept    {
-        if (state == MaterialRecipeAssetState::Ready)
+        if (state == hgl::asset::AssetState::Ready)
             return;
 
-        state = MaterialRecipeAssetState::Ready;
+        state = hgl::asset::AssetState::Ready;
         failure_reason.Clear();
     }
 
     void MaterialRecipeAsset::MarkFailed(const char *reason)
     {
-        state = MaterialRecipeAssetState::Failed;
+        state = hgl::asset::AssetState::Failed;
 
         if (reason && reason[0])
             failure_reason = reason;

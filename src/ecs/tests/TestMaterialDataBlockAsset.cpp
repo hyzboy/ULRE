@@ -135,7 +135,7 @@ namespace
         if (!handle)
             return false;
 
-        if (handle->IsFailed() || handle->GetState() != mtl::MaterialDataBlockAssetState::Parsed)
+        if (handle->IsFailed() || handle->GetState() != hgl::asset::AssetState::Parsed)
             return false;
 
         // 授权形态就在这里：名字、行数、行宽都能回读。
@@ -350,7 +350,7 @@ namespace
         // 未绑池：批量上传一个都不成，但**不**把数据判成坏的。
         if (registry.UploadAll(nullptr) != 0)
             return false;
-        if (handle->IsFailed() || handle->GetState() != mtl::MaterialDataBlockAssetState::Parsed)
+        if (handle->IsFailed() || handle->GetState() != hgl::asset::AssetState::Parsed)
             return false;
 
         // 单块上传同样是软失败：数据仍在（行数可读），原因写明。

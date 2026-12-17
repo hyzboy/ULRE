@@ -31,7 +31,7 @@ namespace hgl
             form_list.Clear();
         }
 
-        ThemeForm *DefaultThemeEngine::CreateForm(Form *f,vk::RenderTarget *rt,vk::RenderCmdBuffer *rc)
+        ThemeForm *DefaultThemeEngine::CreateForm(Form *f,vk::OffscreenRenderTarget *rt,vk::RenderCmdBuffer *rc)
         {
             return(new DefaultThemeForm(f,rt,rc));
         }

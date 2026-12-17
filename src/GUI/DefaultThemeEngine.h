@@ -32,7 +32,7 @@ namespace hgl
             bool Init() override;
             void Clear() override;
 
-            ThemeForm *CreateForm(Form *,vk::RenderTarget *,vk::RenderCmdBuffer *) override;
+            ThemeForm *CreateForm(Form *,vk::OffscreenRenderTarget *,vk::RenderCmdBuffer *) override;
 
         public:
 

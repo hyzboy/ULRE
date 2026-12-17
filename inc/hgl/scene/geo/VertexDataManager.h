@@ -176,6 +176,4 @@ public:
     vk::IndexBuffer *GetIBO(){return ibo;}
     vk::VAB *GetVAB(const uint index){return vab[index];}
 };//class VertexDataManager
-
-using VDM=VertexDataManager;
 }//namespace hgl::scene

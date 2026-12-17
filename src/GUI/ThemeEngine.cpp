@@ -51,7 +51,7 @@ namespace hgl
             return GetDefaultThemeEngine();
         }
 
-        vk::RenderTarget *ThemeEngine::CreateRT(const uint32_t w,const uint32_t h,const VkFormat format)
+        vk::OffscreenRenderTarget *ThemeEngine::CreateRT(const uint32_t w,const uint32_t h,const VkFormat format)
         {
             const uint width=power_to_2(w);
             const uint height=power_to_2(h);
@@ -70,7 +70,7 @@ namespace hgl
 
             Vector2f size=f->GetSize();
 
-            vk::RenderTarget *rt=CreateRT(size.x,size.y,format);
+            vk::OffscreenRenderTarget *rt=CreateRT(size.x,size.y,format);
 
             if(!rt)return(false);
 
@@ -108,7 +108,7 @@ namespace hgl
                 return(true);
             }
 
-            vk::RenderTarget *old_rt=tf->GetRenderTarget();
+            vk::OffscreenRenderTarget *old_rt=tf->GetRenderTarget();
 
             if(old_rt)      // 原为 if(!old_rt)，条件写反会导致空指针解引用
             {
@@ -122,7 +122,7 @@ namespace hgl
                 }
             }
 
-            vk::RenderTarget *rt=CreateRT(w,h,format);
+            vk::OffscreenRenderTarget *rt=CreateRT(w,h,format);
 
             if(!rt)return(false);
 

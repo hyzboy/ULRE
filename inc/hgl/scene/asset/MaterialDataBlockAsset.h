@@ -52,12 +52,7 @@
 
 namespace hgl::mtl
 {
-    /// 数据块资产的装配阶段（见文件头「状态只有三态」）
-    ///
-    /// 已上移为通用的 `hgl::asset::AssetState`（见 `inc/hgl/asset/AssetObject.h`）：
-    /// 本别名只为保持既有调用点与文档表述不变而存在，**不要**再往这里加项。
-    using MaterialDataBlockAssetState = hgl::asset::AssetState;
-
+    /// 数据块资产的装配阶段使用通用 `hgl::asset::AssetState`（见 `inc/hgl/asset/AssetObject.h`）。
     /// 状态名请直接用 `hgl::serialize::EnumNameOf`（登记块在 `AssetObject.h`）。
 
     /**
@@ -80,7 +75,7 @@ namespace hgl::mtl
         AnsiString                  asset_name;             ///<`AssetObject` 契约要求的稳定名字
 
         AnsiString                  failure_reason;         ///<`Failed` 或上传失败的原因（诊断文案）
-        MaterialDataBlockAssetState state = MaterialDataBlockAssetState::Parsed;
+        hgl::asset::AssetState state = hgl::asset::AssetState::Parsed;
 
         scene::GlobalSSBORowRangeLease     row_lease;              ///<上传成功后持有的整段行租约
 
@@ -124,11 +119,11 @@ namespace hgl::mtl
         /// 这是身份标识，并非可直接加载的 URI；按 ID 加载需指定包裹。
         const U8String &GetResourceId() const { return resource_id; }
 
-        MaterialDataBlockAssetState GetState() const { return state; }
+        hgl::asset::AssetState GetState() const { return state; }
 
-        MaterialDataBlockAssetState GetAssetState() const override { return state; }
+        hgl::asset::AssetState GetAssetState() const override { return state; }
 
-        bool IsReady() const override { return state == MaterialDataBlockAssetState::Ready; }
+        bool IsReady() const override { return state == hgl::asset::AssetState::Ready; }
 
         bool IsUploaded() const { return row_lease.IsValid(); }
 

@@ -53,14 +53,7 @@ namespace hgl::scene
 
 namespace hgl::mtl
 {
-    /**
-     * 配方资产的装配阶段。
-     *
-     * 已上移为通用的 `hgl::asset::AssetState`（见 `inc/hgl/asset/AssetObject.h`）：
-     * 本别名只为保持既有调用点与文档表述不变而存在，**不要**再往这里加项。
-     */
-    using MaterialRecipeAssetState = hgl::asset::AssetState;
-
+    /// 配方资产的装配阶段使用通用 `hgl::asset::AssetState`（见 `inc/hgl/asset/AssetObject.h`）。
     /// 状态名请直接用 `hgl::serialize::EnumNameOf`（登记块在 `AssetObject.h`）。
 
     /**
@@ -81,7 +74,7 @@ namespace hgl::mtl
         AnsiString                      asset_name;     ///<`AssetObject` 契约要求的稳定名字
 
         AnsiString                      failure_reason; ///<`Failed` 态的原因（诊断文案）
-        MaterialRecipeAssetState        state = MaterialRecipeAssetState::Parsed;
+        hgl::asset::AssetState          state = hgl::asset::AssetState::Parsed;
 
     public:
 
@@ -118,11 +111,11 @@ namespace hgl::mtl
         /// 资产身份：配方名唯一 ⇒ `rcp:@<name>`；无名（解析器已拒绝）兜底 `rcpfile:<path>`
         const U8String &GetResourceId() const { return resource_id; }
 
-        MaterialRecipeAssetState GetState() const { return state; }
+        hgl::asset::AssetState GetState() const { return state; }
 
-        MaterialRecipeAssetState GetAssetState() const override { return state; }
+        hgl::asset::AssetState GetAssetState() const override { return state; }
 
-        bool IsReady() const override { return state == MaterialRecipeAssetState::Ready; }
+        bool IsReady() const override { return state == hgl::asset::AssetState::Ready; }
 
         const AnsiString &GetFailureReason() const { return failure_reason; }
 

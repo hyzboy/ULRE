@@ -71,7 +71,7 @@ namespace hgl::mtl
 
     void MaterialDataBlockAsset::MarkFailed(const char *reason, uint64_t submit_serial)
     {
-        state = MaterialDataBlockAssetState::Failed;
+        state = hgl::asset::AssetState::Failed;
 
         if (reason && reason[0])
             failure_reason = reason;
@@ -115,7 +115,7 @@ namespace hgl::mtl
         if (IsUploaded())
             return true;
 
-        if (state == MaterialDataBlockAssetState::Failed)
+        if (state == hgl::asset::AssetState::Failed)
             return false;
 
         if (!block.IsValid())
@@ -141,7 +141,7 @@ namespace hgl::mtl
         }
 
         row_lease = std::move(lease);
-        state = MaterialDataBlockAssetState::Ready;
+        state = hgl::asset::AssetState::Ready;
         failure_reason.Clear();
 
         MLogInfoF(SceneAsset,"[MaterialDataBlockAsset] 数据块已上传: {} type={} rows={} first={} ssbo={}",

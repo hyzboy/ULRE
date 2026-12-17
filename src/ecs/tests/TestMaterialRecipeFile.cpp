@@ -413,7 +413,7 @@ namespace
         const MaterialRecipeAsset *asset =
             registry.FindAssetByName("RecipeParser.Registry");
         if (!asset
-         || asset->GetState() != MaterialRecipeAssetState::Ready
+         || asset->GetState() != hgl::asset::AssetState::Ready
          || !asset->IsReady()
          || &asset->GetRecipe() != recipe)
             return false;
