@@ -86,6 +86,21 @@ namespace hgl::scene
             return true;
         }
 
+        /// Destructively reset a batch for slot reuse. Callers must release GPU
+        /// resources and derived consumer state before calling.
+        void Reset()
+        {
+            config = {};
+            capacity = 0u;
+            rows.Clear();
+            instance_shadow_owner_ids.Clear();
+            for (GPUSlot &slot : gpu_slots)
+                slot = GPUSlot{};
+            shadow_owner_id = render::CardShadowOwnerIdAllocator::Allocate();
+            ++generation;
+            ++data_revision;
+        }
+
         const ssbo::InstanceTransformBatchConfig &GetConfig() const { return config; }
         /// Stable across Clear/Configure and never reused by another batch.
         render::ShadowOwnerId GetShadowOwnerId() const noexcept { return shadow_owner_id; }

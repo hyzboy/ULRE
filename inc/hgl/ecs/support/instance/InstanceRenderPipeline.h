@@ -115,9 +115,22 @@ namespace hgl::ecs
             ValueArray<scene::ssbo::InstanceTransformRow> card_shadow_rows{};
         };
 
+        struct BatchHandle
+        {
+            uint32_t index = UINT32_MAX;
+            uint32_t generation = 0u;
+            bool IsValid() const { return index != UINT32_MAX && generation != 0u; }
+            bool operator==(const BatchHandle &other) const
+            {
+                return index == other.index && generation == other.generation;
+            }
+        };
+
         struct BatchRecord
         {
             scene::InstanceBatch batch;
+            bool active = true;
+            uint32_t slot_generation = 1u;
             AnsiString name;
             uint32_t draw_param_row_id[kPassKindCount] = {}; // color / shadow / card layer 1 / card layer 2
             uint32_t frame_slot = 0u;
@@ -267,6 +280,7 @@ namespace hgl::ecs
         ManagedArray<BatchHierarchyState> hierarchy_states_;
         ManagedArray<BatchAlphaSortState> alpha_sort_states_;
         ManagedArray<BatchShadowState> shadow_states_;
+        ValueArray<uint32_t> free_batch_slots_;
 
         BatchHierarchyState &EnsureHierarchyState(BatchRecord &record);
         const BatchHierarchyState &ReadHierarchyState(const BatchRecord &record) const;
@@ -327,6 +341,12 @@ namespace hgl::ecs
 
         const scene::InstanceBatch *GetBatch(uint32_t index) const;
         InstancePrimitiveType GetBatchPrimitive(uint32_t index) const;
+        BatchHandle GetBatchHandle(uint32_t index) const;
+        bool IsBatchHandleValid(const BatchHandle &handle) const;
+        /// Destroy a public batch, release its owned GPU buffers and return the
+        /// slot for reuse with a new generation. Internal shadow_only entity card
+        /// proxy batches cannot be destroyed through this API.
+        bool DestroyBatch(uint32_t index);
 
         /// Controlled batch mutation API. Successful mutations invalidate derived
         /// HISM/shadow snapshots and bump the shadow caster revision. Reconfiguring

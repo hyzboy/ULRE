@@ -865,7 +865,8 @@ namespace hgl::ecs
             GLogError(u8"[InstanceRenderPipeline] 非法图元类型 %u", static_cast<uint32_t>(primitive));
             return UINT32_MAX;
         }
-        if (batches_.GetCount() >= static_cast<int>(kMaxInstanceBatches))
+        const bool has_free_slot = !free_batch_slots_.IsEmpty();
+        if (!has_free_slot && batches_.GetCount() >= static_cast<int>(kMaxInstanceBatches))
         {
             GLogError(u8"[InstanceRenderPipeline] 批次数超过上限 %u", kMaxInstanceBatches);
             return UINT32_MAX;
@@ -880,7 +881,19 @@ namespace hgl::ecs
             return UINT32_MAX;
         }
 
-        BatchRecord *record = batches_.Create();
+        uint32_t slot_index = UINT32_MAX;
+        BatchRecord *record = nullptr;
+        if (has_free_slot)
+        {
+            slot_index = free_batch_slots_[free_batch_slots_.GetCount() - 1];
+            free_batch_slots_.Delete(free_batch_slots_.GetCount() - 1, 1);
+            record = batches_[slot_index];
+        }
+        else
+        {
+            record = batches_.Create();
+            slot_index = static_cast<uint32_t>(batches_.GetCount() - 1);
+        }
         if (!record)
             return UINT32_MAX;
 
@@ -892,17 +905,153 @@ namespace hgl::ecs
 
         record->name = (debug_name && debug_name[0] != '\0')
                      ? AnsiString(debug_name)
-                     : AnsiString("InstanceBatch") + AnsiString::numberOf(batches_.GetCount() - 1);
+                     : AnsiString("InstanceBatch") + AnsiString::numberOf(slot_index);
         record->primitive = primitive;
         record->enabled = enabled;
+        record->active = true;
         ++shadow_caster_revision_;
-        return static_cast<uint32_t>(batches_.GetCount() - 1);
+        return slot_index;
     }
 
     const scene::InstanceBatch *InstanceRenderPipeline::GetBatch(uint32_t index) const
     {
-        return (index < static_cast<uint32_t>(batches_.GetCount()))
+        return (index < static_cast<uint32_t>(batches_.GetCount()) && batches_[index]->active)
              ? &batches_[index]->batch : nullptr;
+    }
+
+    InstanceRenderPipeline::BatchHandle InstanceRenderPipeline::GetBatchHandle(uint32_t index) const
+    {
+        if (index >= static_cast<uint32_t>(batches_.GetCount()) || !batches_[index]->active)
+            return BatchHandle{};
+        BatchHandle handle;
+        handle.index = index;
+        handle.generation = batches_[index]->slot_generation;
+        return handle;
+    }
+
+    bool InstanceRenderPipeline::IsBatchHandleValid(const BatchHandle &handle) const
+    {
+        return handle.IsValid()
+            && handle.index < static_cast<uint32_t>(batches_.GetCount())
+            && batches_[handle.index]->active
+            && batches_[handle.index]->slot_generation == handle.generation;
+    }
+
+    bool InstanceRenderPipeline::DestroyBatch(uint32_t index)
+    {
+        if (index >= static_cast<uint32_t>(batches_.GetCount()) || !batches_[index]->active)
+            return false;
+        BatchRecord &record = *batches_[index];
+        if (ReadShadowState(record).shadow_only)
+        {
+            GLogWarning(u8"[InstanceRenderPipeline] 拒绝销毁内部 shadow_only 代理批次 %u", index);
+            return false;
+        }
+
+        scene::BufferManager *manager = buffer_manager_;
+        if (!manager && context_)
+        {
+            if (auto *gc = context_->Environment().GetGraphicsContext())
+                manager = gc->GetBufferManager();
+        }
+        if (!record.batch.ReleaseGPU(manager, "InstanceRenderPipeline DestroyBatch"))
+            return false;
+
+        auto delete_hierarchy = [&]() {
+            if (!record.hierarchy_state)
+                return;
+            const int idx = hierarchy_states_.Find(record.hierarchy_state);
+            if (idx >= 0)
+                hierarchy_states_.DeleteAt(idx);
+            record.hierarchy_state = nullptr;
+        };
+        auto delete_alpha = [&]() {
+            if (!record.alpha_sort_state)
+                return;
+            const int idx = alpha_sort_states_.Find(record.alpha_sort_state);
+            if (idx >= 0)
+                alpha_sort_states_.DeleteAt(idx);
+            record.alpha_sort_state = nullptr;
+        };
+        auto delete_shadow = [&]() {
+            if (!record.shadow_state)
+                return;
+            const int idx = shadow_states_.Find(record.shadow_state);
+            if (idx >= 0)
+                shadow_states_.DeleteAt(idx);
+            record.shadow_state = nullptr;
+        };
+
+        if (manager)
+        {
+            for (BufferHandle &slot : record.compact_slots)
+                if (slot.IsValid())
+                {
+                    manager->ReleaseDeviceBuffer(slot);
+                    slot = BufferHandle{};
+                }
+            for (BufferHandle &slot : record.material_rows_slots)
+                if (slot.IsValid())
+                {
+                    manager->ReleaseDeviceBuffer(slot);
+                    slot = BufferHandle{};
+                }
+            if (record.shadow_state)
+                for (BufferHandle &slot : record.shadow_state->card_shadow_slots)
+                    if (slot.IsValid())
+                    {
+                        manager->ReleaseDeviceBuffer(slot);
+                        slot = BufferHandle{};
+                    }
+            if (record.alpha_sort_state)
+                for (BufferHandle &slot : record.alpha_sort_state->alpha_sorted_slots)
+                    if (slot.IsValid())
+                    {
+                        manager->ReleaseDeviceBuffer(slot);
+                        slot = BufferHandle{};
+                    }
+        }
+        delete_hierarchy();
+        delete_alpha();
+        delete_shadow();
+
+        if (auto *gc = context_ ? context_->Environment().GetGraphicsContext() : nullptr)
+            if (auto *pool = gc->GetGlobalSSBOBufferRegistry())
+                for (uint32_t k = 0u; k < kPassKindCount; ++k)
+                    if (record.draw_param_row_id[k] != 0u)
+                        pool->ReleaseID(record.draw_param_row_id[k], UINT64_MAX);
+
+        for (uint32_t k = 0u; k < kPassKindCount; ++k)
+        {
+            record.draw_param_row_id[k] = 0u;
+            record.material_rows_slots[k] = BufferHandle{};
+            record.material_rows_addr[k] = 0u;
+        }
+        for (BufferHandle &slot : record.compact_slots)
+            slot = BufferHandle{};
+        record.name = AnsiString();
+        record.frame_slot = 0u;
+        record.primitive = InstancePrimitiveType::Square;
+        record.texture_array = hgl::TextureHandle{};
+        record.bindless_texture_handle = 0u;
+        record.texture_layer_count = 0u;
+        record.texture_unique_id = 0u;
+        record.warned_unavailable = false;
+        record.warned_layer = false;
+        record.warned_shadow_unsupported = false;
+        record.warned_reference_camera = false;
+        record.draw_ready = false;
+        record.enabled = false;
+        record.draw_instance_handle = BufferHandle{};
+        record.draw_instance_addr = 0u;
+        record.draw_instance_count = 0u;
+        record.coverage_mode = InstanceCoverageMode::Opaque;
+        record.batch.Reset();
+        record.active = false;
+        ++record.slot_generation;
+        free_batch_slots_.Add(index);
+        ++shadow_caster_revision_;
+        return true;
     }
 
     InstanceRenderPipeline::BatchHierarchyState &InstanceRenderPipeline::EnsureHierarchyState(BatchRecord &record)
@@ -958,7 +1107,7 @@ namespace hgl::ecs
                                                const scene::ssbo::InstanceTransformBatchConfig &config,
                                                uint32_t capacity)
     {
-        if (index >= static_cast<uint32_t>(batches_.GetCount()))
+        if (index >= static_cast<uint32_t>(batches_.GetCount()) || !batches_[index]->active)
             return false;
         BatchRecord &record = *batches_[index];
         if (scene::ssbo::ValidateInstanceTransformBatch(config)
@@ -979,7 +1128,7 @@ namespace hgl::ecs
     uint32_t InstanceRenderPipeline::AddBatchInstance(uint32_t index,
                                                      const scene::ssbo::InstanceTransformRow &row)
     {
-        if (index >= static_cast<uint32_t>(batches_.GetCount()))
+        if (index >= static_cast<uint32_t>(batches_.GetCount()) || !batches_[index]->active)
             return scene::InstanceBatch::InvalidInstanceIndex;
         BatchRecord &record = *batches_[index];
         const uint32_t instance_index = record.batch.AddInstance(row);
@@ -991,7 +1140,7 @@ namespace hgl::ecs
     bool InstanceRenderPipeline::SetBatchInstance(uint32_t index, uint32_t instance_index,
                                                  const scene::ssbo::InstanceTransformRow &row)
     {
-        if (index >= static_cast<uint32_t>(batches_.GetCount()))
+        if (index >= static_cast<uint32_t>(batches_.GetCount()) || !batches_[index]->active)
             return false;
         BatchRecord &record = *batches_[index];
         if (!record.batch.SetInstance(instance_index, row))
@@ -1002,7 +1151,7 @@ namespace hgl::ecs
 
     void InstanceRenderPipeline::ClearBatch(uint32_t index)
     {
-        if (index >= static_cast<uint32_t>(batches_.GetCount()))
+        if (index >= static_cast<uint32_t>(batches_.GetCount()) || !batches_[index]->active)
             return;
         BatchRecord &record = *batches_[index];
         record.batch.Clear();
@@ -1011,7 +1160,7 @@ namespace hgl::ecs
 
     bool InstanceRenderPipeline::ReleaseBatchGPU(uint32_t index, const char *reason)
     {
-        if (index >= static_cast<uint32_t>(batches_.GetCount()))
+        if (index >= static_cast<uint32_t>(batches_.GetCount()) || !batches_[index]->active)
             return false;
         scene::BufferManager *manager = buffer_manager_;
         if (!manager && context_)
@@ -1028,13 +1177,13 @@ namespace hgl::ecs
 
     InstancePrimitiveType InstanceRenderPipeline::GetBatchPrimitive(uint32_t index) const
     {
-        return (index < static_cast<uint32_t>(batches_.GetCount()))
+        return (index < static_cast<uint32_t>(batches_.GetCount()) && batches_[index]->active)
              ? batches_[index]->primitive : InstancePrimitiveType::Square;
     }
 
     bool InstanceRenderPipeline::SetBatchTextureArray(uint32_t index, hgl::TextureHandle texture)
     {
-        if (index >= static_cast<uint32_t>(batches_.GetCount()))
+        if (index >= static_cast<uint32_t>(batches_.GetCount()) || !batches_[index]->active)
             return false;
 
         BatchRecord &record = *batches_[index];
@@ -1060,7 +1209,7 @@ namespace hgl::ecs
 
     bool InstanceRenderPipeline::SetBatchShadowReceive(uint32_t index, bool enabled)
     {
-        if (index >= static_cast<uint32_t>(batches_.GetCount()))
+        if (index >= static_cast<uint32_t>(batches_.GetCount()) || !batches_[index]->active)
             return false;
         BatchRecord &record = *batches_[index];
         if (enabled && (!record.texture_array.IsValid()
@@ -1072,14 +1221,14 @@ namespace hgl::ecs
 
     bool InstanceRenderPipeline::GetBatchShadowReceive(uint32_t index) const
     {
-        if (index >= static_cast<uint32_t>(batches_.GetCount()))
+        if (index >= static_cast<uint32_t>(batches_.GetCount()) || !batches_[index]->active)
             return false;
         return ReadShadowState(*batches_[index]).shadow_receive;
     }
 
     bool InstanceRenderPipeline::SetBatchCastShadow(uint32_t index, bool enabled)
     {
-        if (index >= static_cast<uint32_t>(batches_.GetCount()))
+        if (index >= static_cast<uint32_t>(batches_.GetCount()) || !batches_[index]->active)
             return false;
         BatchRecord &record = *batches_[index];
         if (!enabled)
@@ -1113,14 +1262,14 @@ namespace hgl::ecs
 
     bool InstanceRenderPipeline::GetBatchCastShadow(uint32_t index) const
     {
-        if (index >= static_cast<uint32_t>(batches_.GetCount()))
+        if (index >= static_cast<uint32_t>(batches_.GetCount()) || !batches_[index]->active)
             return false;
         return ReadShadowState(*batches_[index]).cast_shadow;
     }
 
     bool InstanceRenderPipeline::SetBatchCoverage(uint32_t index, InstanceCoverageMode mode)
     {
-        if (index >= static_cast<uint32_t>(batches_.GetCount()))
+        if (index >= static_cast<uint32_t>(batches_.GetCount()) || !batches_[index]->active)
             return false;
         if (mode != InstanceCoverageMode::Opaque && mode != InstanceCoverageMode::AlphaTest
          && mode != InstanceCoverageMode::Dither && mode != InstanceCoverageMode::AlphaBlend)
@@ -1148,7 +1297,7 @@ namespace hgl::ecs
 
     void InstanceRenderPipeline::SetBatchEnabled(uint32_t index, bool enabled)
     {
-        if (index < static_cast<uint32_t>(batches_.GetCount()))
+        if (index < static_cast<uint32_t>(batches_.GetCount()) && batches_[index]->active)
         {
             batches_[index]->enabled = enabled;
         }
@@ -1156,7 +1305,7 @@ namespace hgl::ecs
 
     bool InstanceRenderPipeline::SetBatchCardShadowProxy(uint32_t index, const scene::render::CardShadowProxyConfig &config)
     {
-        if (index >= static_cast<uint32_t>(batches_.GetCount()))
+        if (index >= static_cast<uint32_t>(batches_.GetCount()) || !batches_[index]->active)
             return false;
         const auto validation = scene::render::ValidateCardShadowProxyConfig(config);
         if (validation == scene::render::CardShadowProxyValidation::Ok
@@ -1203,7 +1352,7 @@ namespace hgl::ecs
 
     bool InstanceRenderPipeline::GetBatchCardShadowProxy(uint32_t index, scene::render::CardShadowProxyConfig &out) const
     {
-        if (index >= static_cast<uint32_t>(batches_.GetCount()))
+        if (index >= static_cast<uint32_t>(batches_.GetCount()) || !batches_[index]->active)
             return false;
         out = ReadShadowState(*batches_[index]).card_shadow_proxy;
         return true;
@@ -1239,7 +1388,7 @@ namespace hgl::ecs
         for (int i = 0; i < batches_.GetCount(); ++i)
         {
             const BatchRecord *record = batches_[i];
-            if (!record || !record->enabled || record->batch.IsEmpty())
+            if (!record || !record->active || !record->enabled || record->batch.IsEmpty())
                 continue;
             if (!IsCardShadowProxyEligible(*record))
                 continue;
@@ -1305,7 +1454,7 @@ namespace hgl::ecs
         for (int i = 0; i < batches_.GetCount(); ++i)
         {
             const BatchRecord *record = batches_[i];
-            if (!record || !record->enabled || record->batch.IsEmpty())
+            if (!record || !record->active || !record->enabled || record->batch.IsEmpty())
                 continue;
             const auto &config = ReadShadowState(*record).card_shadow_proxy;
             if (!IsCardShadowProxyEligible(*record) || !config.exclude_self)
@@ -1350,7 +1499,7 @@ namespace hgl::ecs
         for (int i = 0; i < batches_.GetCount(); ++i)
         {
             BatchRecord *record = batches_[i];
-            if (!record)
+            if (!record || !record->active)
                 continue;
 
             const scene::InstanceBatch &batch = record->batch;
@@ -1578,7 +1727,7 @@ namespace hgl::ecs
             }
             else
             {
-                if (GetBatchCount() >= kMaxInstanceBatches)
+                if (free_batch_slots_.IsEmpty() && GetBatchCount() >= kMaxInstanceBatches)
                 {
                     if (!entity_card_capacity_warned_)
                     {
@@ -1658,7 +1807,7 @@ namespace hgl::ecs
             GLogError(u8"[InstanceRenderPipeline] 卡片 Layer2 缺少 Layer1 owner 输入，拒绝录制");
             return;
         }
-        const uint32_t active_batches = GetBatchCount();
+        const uint32_t batch_slots = static_cast<uint32_t>(batches_.GetCount());
         const uint32_t ring_slots = scene::InstanceBatch::kGPURingSlotCount;
         const uint32_t frame_slot = context_->Runner().GetFrameIndex() % ring_slots;
         const uint32_t ring_slot_base = frame_slot * kPassKindCount + pass_kind;
@@ -1695,9 +1844,11 @@ namespace hgl::ecs
             : small_object_culling_.color_min_projected_pixels;
 
         bool any_visible = false;
-        for (uint32_t i = 0; i < active_batches; ++i)
+        for (uint32_t i = 0; i < batch_slots; ++i)
         {
             BatchRecord &record = *batches_[i];
+            if (!record.active)
+                continue;
             scene::InstanceBatch &batch = record.batch;
             record.draw_ready = false;
             record.frame_slot = frame_slot;
@@ -2330,11 +2481,13 @@ namespace hgl::ecs
         const uint64_t binding_gpu_addr = device_->GetBufferDeviceAddressAligned16(binding_gpu->GetVkDeviceBuffer());
 
         const uint32_t ring_slots = scene::InstanceBatch::kGPURingSlotCount;
-        const uint32_t active_batches = GetBatchCount();
+        const uint32_t batch_slots = static_cast<uint32_t>(batches_.GetCount());
         for (uint32_t draw_group = 0u; draw_group < 2u; ++draw_group)
-        for (uint32_t i = 0; i < active_batches; ++i)
+        for (uint32_t i = 0; i < batch_slots; ++i)
         {
             BatchRecord &record = *batches_[i];
+            if (!record.active)
+                continue;
             const bool alpha_blend_group = draw_group == 1u;
             if ((record.coverage_mode == InstanceCoverageMode::AlphaBlend) != alpha_blend_group)
                 continue;
@@ -2714,7 +2867,7 @@ namespace hgl::ecs
         for (int i = 0; i < batches_.GetCount(); ++i)
         {
             BatchRecord *record = batches_[i];
-            if (!record)
+            if (!record || !record->active)
                 continue;
 
             if (buffer_manager_)

@@ -243,6 +243,38 @@ namespace
         return ok;
     }
 
+    bool ValidateBatchLifecycle(InstanceRenderPipeline *pipeline)
+    {
+        g_current_case = "BatchLifecycle";
+        ssbo::InstanceTransformBatchConfig config{};
+        config.orientation = ssbo::InstanceOrientationMode::World;
+        config.size = ssbo::InstanceSizeMode::World;
+        const uint32_t index = pipeline->CreateBatch(config, 2u, "LifecycleProbe", true);
+        if (!Check(index != UINT32_MAX, "lifecycle CreateBatch failed"))
+            return false;
+        const InstanceRenderPipeline::BatchHandle handle = pipeline->GetBatchHandle(index);
+        ssbo::InstanceTransformRow row;
+        row.scale[0] = row.scale[1] = row.scale[2] = 1.0f;
+        bool ok = Check(handle.IsValid() && pipeline->IsBatchHandleValid(handle),
+                        "lifecycle initial handle invalid");
+        ok = Check(pipeline->AddBatchInstance(index, row) == 0u, "lifecycle AddInstance failed") && ok;
+        ok = Check(pipeline->DestroyBatch(index), "lifecycle DestroyBatch failed") && ok;
+        ok = Check(pipeline->GetBatch(index) == nullptr, "destroyed batch still visible") && ok;
+        ok = Check(!pipeline->IsBatchHandleValid(handle), "destroyed batch handle still valid") && ok;
+        ok = Check(pipeline->AddBatchInstance(index, row) == InstanceBatch::InvalidInstanceIndex,
+                   "destroyed batch accepted AddBatchInstance") && ok;
+        ok = Check(!pipeline->DestroyBatch(index), "double DestroyBatch accepted") && ok;
+        const uint32_t reused_index = pipeline->CreateBatch(config, 2u, "LifecycleReuse", true);
+        ok = Check(reused_index == index, "destroyed batch slot was not reused") && ok;
+        const InstanceRenderPipeline::BatchHandle reused_handle = pipeline->GetBatchHandle(reused_index);
+        ok = Check(reused_handle.IsValid() && reused_handle.generation != handle.generation
+                && !pipeline->IsBatchHandleValid(handle)
+                && pipeline->IsBatchHandleValid(reused_handle),
+                   "reused batch generation did not invalidate old handle") && ok;
+        ok = Check(pipeline->DestroyBatch(reused_index), "reused batch DestroyBatch failed") && ok;
+        return ok;
+    }
+
     bool ValidateReconfiguredCase(ECSContext *world, InstanceRenderPipeline *pipeline,
                                   CameraComponent *camera, IRenderTarget *target,
                                   GraphicsContext *graphics,
@@ -434,6 +466,7 @@ int main()
                                           projections[0] * view, projections[0],
                                           camera_pos, camera_up, camera_right,
                                           camera_view_line) && ok;
+            ok = ValidateBatchLifecycle(pipeline) && ok;
         }
     }
 
