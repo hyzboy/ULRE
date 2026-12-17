@@ -23,7 +23,7 @@ namespace hgl::ecs
     {
         if (!pipeline)
         {
-            MLogWarning(ECSLine, "[LineBuildSystem] OnBuild skipped: pipeline is null");
+            MLogWarningF(ECSLine,"[LineBuildSystem] OnBuild skipped: pipeline is null");
             return;
         }
 
@@ -31,7 +31,7 @@ namespace hgl::ecs
         //if (line_pipeline)
         //{
         //    const LineCollectStats& stats = line_pipeline->GetCollectStats();
-        //    MLogInfo(ECSLine, "[LineBuildSystem] Build begin: visible_components=%u total_components=%u pre_total_lines=%u",
+        //    MLogInfoF(ECSLine,"[LineBuildSystem] Build begin: visible_components={} total_components={} pre_total_lines={}",
         //             stats.visible_components,
         //             stats.total_components,
         //             line_pipeline->GetTotalLineCount());
@@ -41,7 +41,7 @@ namespace hgl::ecs
 
         //if (line_pipeline)
         //{
-        //    MLogInfo(ECSLine, "[LineBuildSystem] Build end: built_total_lines=%u",
+        //    MLogInfoF(ECSLine,"[LineBuildSystem] Build end: built_total_lines={}",
         //             line_pipeline->GetTotalLineCount());
         //}
     }

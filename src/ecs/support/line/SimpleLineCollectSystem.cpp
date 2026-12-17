@@ -24,7 +24,7 @@ namespace hgl::ecs
     {
         if (!pipeline)
         {
-            MLogWarning(ECSLine, "[SimpleLineCollectSystem] OnCollect skipped: pipeline is null");
+            MLogWarningF(ECSLine,"[SimpleLineCollectSystem] OnCollect skipped: pipeline is null");
             return;
         }
 

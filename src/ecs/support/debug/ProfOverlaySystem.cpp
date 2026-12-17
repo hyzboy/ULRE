@@ -84,7 +84,7 @@ namespace hgl::ecs
             if (!s_warned)
             {
                 s_warned = true;
-                LogWarning(u8"profui: Text system group not installed, overlay waits for it");
+                LogWarningF("profui: Text system group not installed, overlay waits for it");
             }
             return false;   // 不置 failed ⇒ 下个 Update 再试（只是一次 bool 检查）
         }
@@ -98,7 +98,7 @@ namespace hgl::ecs
         {
             data_source = nullptr;
             failed = true;
-            LogError(u8"profui: bitmap font load failed: res/font/FM-T-437.F08");
+            LogErrorF("profui: bitmap font load failed: res/font/FM-T-437.F08");
             return false;
         }
 
@@ -123,7 +123,7 @@ namespace hgl::ecs
             if (!l.entity)
             {
                 failed = true;
-                LogError(u8"profui: entity pool creation failed at line %d", i);
+                LogErrorF("profui: entity pool creation failed at line {}", i);
                 return false;
             }
 
@@ -131,7 +131,7 @@ namespace hgl::ecs
             if (!l.comp)
             {
                 failed = true;
-                LogError(u8"profui: TextComponent attach failed at line %d", i);
+                LogErrorF("profui: TextComponent attach failed at line {}", i);
                 return false;
             }
 
@@ -161,11 +161,11 @@ namespace hgl::ecs
 
             if (s_channel)
             {
-                LogInfo(u8"profui: 通道已开启，启动即显示覆盖层（F1 切换）");
+                LogInfoF("profui: 通道已开启，启动即显示覆盖层（F1 切换）");
             }
             else
             {
-                LogInfo(u8"profui: 通道未开启（ULRE_DEBUG.toml 的 channels.profui = true），可随时按 F1 显示");
+                LogInfoF("profui: 通道未开启（ULRE_DEBUG.toml 的 channels.profui = true），可随时按 F1 显示");
             }
         }
 

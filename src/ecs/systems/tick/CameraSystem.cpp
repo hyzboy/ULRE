@@ -413,7 +413,7 @@ namespace hgl::ecs
             // 跨世界相机 = 项目 bug ⇒ fail-fast 拒绝（它的槽号是别的世界的行空间，发出去就是错数据）。
             if (override_camera->world_owner && override_camera->world_owner != world)
             {
-                MLogErrorF(ECSTick, "[CameraSystem] pass 相机 \"{}\" 属于另一个世界（world_owner={:p}，本世界={:p}）——拒绝使用",
+                MLogErrorF(ECSTick,"[CameraSystem] pass 相机 \"{}\" 属于另一个世界（world_owner={:p}，本世界={:p}）——拒绝使用",
                            override_camera->GetName().c_str(),
                            static_cast<const void*>(override_camera->world_owner),
                            static_cast<const void*>(world));
@@ -687,8 +687,7 @@ namespace hgl::ecs
             if (!warned_publish_without_slot)
             {
                 warned_publish_without_slot = true;
-                MLogErrorF(ECSTick,"[CameraSystem] PublishCamera 跳过未认领相机槽的相机 \"{}\"："
-                          "本世界相机槽上限 %u，检查是否有相机未归还 / 行池未就绪",
+                MLogErrorF(ECSTick,"[CameraSystem] PublishCamera 跳过未认领相机槽的相机 \"{}\"：本世界相机槽上限 {}，检查是否有相机未归还 / 行池未就绪",
                           camera->GetName().c_str(), CameraInfoStorage::kSlotCapacity);
             }
             return;
@@ -816,8 +815,7 @@ namespace hgl::ecs
 
             if (!owner)
             {
-                MLogErrorF(ECSTick,"[CameraSystem] 相机 \"{}\" 没有 shared_ptr 宿主，无法成为默认相机"
-                          "（槽账目按宿主弱引用计占用期）", camera->GetName().c_str());
+                MLogErrorF(ECSTick,"[CameraSystem] 相机 \"{}\" 没有 shared_ptr 宿主，无法成为默认相机（槽账目按宿主弱引用计占用期）", camera->GetName().c_str());
                 return nullptr;
             }
 

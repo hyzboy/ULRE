@@ -137,7 +137,7 @@ namespace hgl::ecs
             if(state->target && state->manager
                && !state->manager->Destroy(state->target,usage_token))
             {
-                MLogError(ECSDebug, u8"[DebugViewPass] Failed to destroy debug target");
+                MLogErrorF(ECSDebug,"[DebugViewPass] Failed to destroy debug target");
                 if(!shutdown) return false;
             }
             if(state->target_id)
@@ -213,7 +213,7 @@ namespace hgl::ecs
             if(!id)
             {
                 if(!manager->Destroy(target))
-                    MLogError(ECSDebug, u8"[DebugViewPass] Failed to clean up target after registration failure");
+                    MLogErrorF(ECSDebug,"[DebugViewPass] Failed to clean up target after registration failure");
                 error="target_registration_failed";
                 return false;
             }
@@ -441,7 +441,7 @@ namespace hgl::ecs
 
             if(!cmd->BeginRendering(swapchain,&replay_options))
             {
-                MLogError(ECSDebug, u8"[DebugView] Failed to reopen swapchain for auxiliary layer replay");
+                MLogErrorF(ECSDebug,"[DebugView] Failed to reopen swapchain for auxiliary layer replay");
                 return;
             }
 
@@ -672,7 +672,7 @@ namespace hgl::ecs
                 state=Worlds().GetValuePointer(world);
             }
             if(ShouldLogSkippedReason(state,wire_raster_reason))
-                MLogWarning(ECSDebug, u8"[DebugView] Wireframe 不可用：%s",wire_raster_reason);
+                MLogWarningF(ECSDebug,"[DebugView] Wireframe 不可用：{}",wire_raster_reason);
 #if ULRE_ENABLE_DEBUG_BRIDGE
             if(capture_requested && state && state->target_id)
                 vk::DebugCaptureQueue::FailQueued(state->target_id,
@@ -765,7 +765,7 @@ namespace hgl::ecs
                                     recipe_name=row->cached_normalized_recipe.recipe_name.c_str();
                                 }
                             }
-                            MLogWarning(ECSDebug, u8"[DebugView] Partial 跳过不支持的场景批：%s（domain=%s recipe=%s items=%zu）",
+                            MLogWarningF(ECSDebug,"[DebugView] Partial 跳过不支持的场景批：{}（domain={} recipe={} items={}）",
                                         reason,domain_name,recipe_name,batch->items.size());
                         }
                         continue;
@@ -780,7 +780,7 @@ namespace hgl::ecs
                     {
                         error=reason;
                     }
-                    MLogError(ECSDebug, u8"[DebugView] 场景批不合格：%s（items=%zu）",
+                    MLogErrorF(ECSDebug,"[DebugView] 场景批不合格：{}（items={}）",
                               reason,batch->items.size());
                     break;
                 }
@@ -857,7 +857,7 @@ namespace hgl::ecs
         if(mode==mtl::DebugViewMode::Wireframe && !state->logged_wire_applied)
         {
             state->logged_wire_applied=true;
-            MLogInfo(ECSDebug, u8"[DebugView] Wireframe 已应用：真实 polygonMode=LINE，line_width=1.0，batches=%u，items=%u，complete=%s",
+            MLogInfoF(ECSDebug,"[DebugView] Wireframe 已应用：真实 polygonMode=LINE，line_width=1.0，batches={}，items={}，complete={}",
                      prepared.GetCount(),total_entities,report.complete?"true":"false");
         }
 

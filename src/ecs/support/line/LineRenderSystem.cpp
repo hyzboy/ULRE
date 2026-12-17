@@ -24,13 +24,13 @@ namespace hgl::ecs
     {
         if (!pipeline)
         {
-            MLogWarning(ECSLine, "[LineRenderSystem] OnRender skipped: pipeline is null");
+            MLogWarningF(ECSLine,"[LineRenderSystem] OnRender skipped: pipeline is null");
             return;
         }
 
         if (!cmd)
         {
-            MLogWarning(ECSLine, "[LineRenderSystem] OnRender skipped: cmd buffer is null");
+            MLogWarningF(ECSLine,"[LineRenderSystem] OnRender skipped: cmd buffer is null");
             return;
         }
 

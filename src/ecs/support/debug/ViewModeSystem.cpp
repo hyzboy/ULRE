@@ -151,11 +151,11 @@ namespace hgl::ecs
         const AltDigitBinding &binding = kAltBindings[fired];
         if (!DebugViewController::RequestMode(binding.mode))
         {
-            LogWarning(u8"Alt+%d ViewMode request was rejected", static_cast<int>(binding.digit));
+            LogWarningF("Alt+{} ViewMode request was rejected", static_cast<int>(binding.digit));
         }
         else
         {
-            LogInfo(u8"Alt+%d pressed: Switched ViewMode to %s",
+            LogInfoF("Alt+{} pressed: Switched ViewMode to {}",
                     static_cast<int>(binding.digit),
                     ::hgl::mtl::GetDebugViewModeName(binding.mode));
         }

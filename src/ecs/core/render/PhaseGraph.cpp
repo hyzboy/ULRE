@@ -280,8 +280,7 @@ namespace hgl
             {
                 if (SystemGroupFromName(group.name.c_str()) == SystemGroupID::None)
                 {
-                    MLogWarningF(PhaseGraph,"[PhaseGraph] 未知系统组名 '{}'（未在 kSystemGroupNames 里）⇒ 本组不启用；"
-                        "系统侧 SetRenderElementType 与组名表必须同名",
+                    MLogWarningF(PhaseGraph,"[PhaseGraph] 未知系统组名 '{}'（未在 kSystemGroupNames 里）⇒ 本组不启用；系统侧 SetRenderElementType 与组名表必须同名",
                         group.name.c_str());
                 }
             }

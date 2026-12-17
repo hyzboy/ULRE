@@ -20,7 +20,7 @@ namespace hgl::ecs
 
         if (frame_lane_wait_count >= kMaxLaneWaits)
         {
-            MLogWarningF(ECSCore, "[FrameLaneWaitSet] 车道等待列表已满({})，忽略 lane={:p} value={}",
+            MLogWarningF(ECSCore,"[FrameLaneWaitSet] 车道等待列表已满({})，忽略 lane={:p} value={}",
                          kMaxLaneWaits, static_cast<void *>(lane),
                          static_cast<unsigned long long>(value));
             return;

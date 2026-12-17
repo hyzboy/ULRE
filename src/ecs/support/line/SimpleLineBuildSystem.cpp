@@ -22,7 +22,7 @@ namespace hgl::ecs
     {
         if (!pipeline)
         {
-            MLogWarning(ECSLine, "[SimpleLineBuildSystem] OnBuild skipped: pipeline is null");
+            MLogWarningF(ECSLine,"[SimpleLineBuildSystem] OnBuild skipped: pipeline is null");
             return;
         }
 

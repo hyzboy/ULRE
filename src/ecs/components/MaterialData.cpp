@@ -432,8 +432,7 @@ namespace hgl::ecs
                 const hgl::mtl::FallbackMaterialRule &rule =
                     hgl::mtl::GetFallbackMaterialRule(resource_error);
 
-                MLogErrorF(ECSCore,"[MaterialFallback] 材质 \"{}\" 声明为 required 的纹理缺少实际资源 "
-                          u8"=> 回退错误材质 %s（棋盘格；错误种类 %s，颜色=(%.2f,%.2f,%.2f,%.2f)）",
+                MLogErrorF(ECSCore,"[MaterialFallback] 材质 \"{}\" 声明为 required 的纹理缺少实际资源 => 回退错误材质 {}（棋盘格；错误种类 {}，颜色=({:.2f},{:.2f},{:.2f},{:.2f})）",
                           out_recipe.recipe_name.c_str(),
                           hgl::mtl::GetMaterialDomainName(rule.domain),
                           rule.marker_name,
