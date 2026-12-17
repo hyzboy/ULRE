@@ -1524,7 +1524,7 @@ Geometry *LoadGeometryFromMiniPackBytes(vk::Device *device,const GeometryVertexF
 
             if (!found)
             {
-                MLogError(LoadGeometry, OS_TEXT("staged geometry task not recognized: %llu"),
+                MLogErrorF(LoadGeometry,"staged geometry task not recognized: {}",
                           static_cast<unsigned long long>(task->task_id));
                 return;
             }
@@ -1532,7 +1532,7 @@ Geometry *LoadGeometryFromMiniPackBytes(vk::Device *device,const GeometryVertexF
             // 状态去重：重复回调幂等忽略，禁止重复扣减（防止过早 finalize 导致 UAF）
             if (found->settled)
             {
-                MLogError(LoadGeometry, OS_TEXT("staged geometry task already settled: %llu"),
+                MLogErrorF(LoadGeometry,"staged geometry task already settled: {}",
                           static_cast<unsigned long long>(task->task_id));
                 return;
             }

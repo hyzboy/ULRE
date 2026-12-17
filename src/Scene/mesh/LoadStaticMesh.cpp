@@ -477,7 +477,7 @@ static bool BuildModelFromMiniPack(
 
     if (!device || !geo_registry || geometry_vertex_format.GetCount() == 0 || !recipe || !mpm)
     {
-        MLogError(LoadStaticMesh, OS_TEXT("LoadModelAsPrimitiveAssets: invalid argument"));
+        MLogErrorF(LoadStaticMesh,"LoadModelAsPrimitiveAssets: invalid argument");
         return false;
     }
 
@@ -1101,7 +1101,7 @@ bool BuildSelfContainedModelMaterials(
         {
             if (spin >= 15000)
             {
-                MLogWarning(LoadStaticMesh, OS_TEXT("BuildSelfContainedModelMaterials: material lane pending timeout"));
+                MLogWarningF(LoadStaticMesh,"BuildSelfContainedModelMaterials: material lane pending timeout");
                 break;
             }
             if (file_manager)

@@ -75,7 +75,7 @@ namespace hgl::scene
                 // 析构是最后一次请求；未被受理（无权威）时如实记录，不把
                 // 「调用过释放」当成「责任已移交」。
                 if (!allocator->ReleaseAllocatorIBO(ibo_handle))
-                    LogError(u8"VertexDataManager: IBO 释放未被受理，责任未能移交");
+                    LogErrorF("VertexDataManager: IBO 释放未被受理，责任未能移交");
 
                 ibo_handle = BufferHandle();
             }
@@ -99,7 +99,7 @@ namespace hgl::scene
             ibo = nullptr;
         }
 
-        LogVerbose(OS_TEXT("VertexDataManager destroyed."));
+        LogVerboseF("VertexDataManager destroyed.");
     }
 
     /**
@@ -114,7 +114,7 @@ namespace hgl::scene
 
         if(vab[0]||ibo)     //已经初始化过了
         {
-            LogWarning(OS_TEXT("Init skipped: already initialized."));
+            LogWarningF("Init skipped: already initialized.");
             return(false);
         }
 
@@ -211,7 +211,7 @@ namespace hgl::scene
             MLogInfo(VertexDataManager, OS_TEXT("IBO created and ibo_data_chain initialized with size=") + OSString::numberOf(ibo_size));
         }
 
-        LogVerbose(OS_TEXT("VertexDataManager Init success."));
+        LogVerboseF("VertexDataManager Init success.");
 
         return(true);
     }
@@ -250,7 +250,7 @@ namespace hgl::scene
     {
         if(!un)
         {
-            LogWarning(OS_TEXT("ReleaseIB called with null node."));
+            LogWarningF("ReleaseIB called with null node.");
             return(false);
         }
 
@@ -310,7 +310,7 @@ namespace hgl::scene
     {
         if(!un)
         {
-            LogWarning(OS_TEXT("ReleaseVAB called with null node."));
+            LogWarningF("ReleaseVAB called with null node.");
             return(false);
         }
 
@@ -340,7 +340,7 @@ namespace hgl::scene
     {
         if(!un)
         {
-            LogWarning(OS_TEXT("RetireIB called with null node."));
+            LogWarningF("RetireIB called with null node.");
             return(false);
         }
 
@@ -362,7 +362,7 @@ namespace hgl::scene
     {
         if(!un)
         {
-            LogWarning(OS_TEXT("RetireVAB called with null node."));
+            LogWarningF("RetireVAB called with null node.");
             return(false);
         }
 

@@ -17,7 +17,7 @@ namespace hgl::scene
             || index_count < 3 || index_count % 3 != 0
             || index_count > 0x7fffffffu)
         {
-            MLogError(SceneGeo, "[BuildMeshletGeometryData] Invalid source buffers or counts: vertices=%u indices=%u",
+            MLogErrorF(SceneGeo,"[BuildMeshletGeometryData] Invalid source buffers or counts: vertices={} indices={}",
                       vertex_count, index_count);
             return false;
         }
@@ -26,7 +26,7 @@ namespace hgl::scene
         {
             if (indices[i] >= vertex_count)
             {
-                MLogError(SceneGeo, "[BuildMeshletGeometryData] Index out of range: indices[%u]=%u vertex_count=%u",
+                MLogErrorF(SceneGeo,"[BuildMeshletGeometryData] Index out of range: indices[{}]={} vertex_count={}",
                           i, indices[i], vertex_count);
                 return false;
             }

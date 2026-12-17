@@ -35,7 +35,7 @@ namespace hgl::scene
     {
         if(!lfm||path.IsEmpty())
         {
-            MLogError(SceneMesh, u8"[ModelStreaming] Begin 收到空管理器或空路径");
+            MLogErrorF(SceneMesh,"[ModelStreaming] Begin 收到空管理器或空路径");
             delete source;                          // 所有权已移交：本对象负责处置
             return(false);
         }
@@ -59,7 +59,7 @@ namespace hgl::scene
 
         if(request_id==0)
         {
-            MLogError(SceneMesh, u8"[ModelStreaming] 提交读盘失败：%s",
+            MLogErrorF(SceneMesh,"[ModelStreaming] 提交读盘失败：{}",
                       reinterpret_cast<const char *>(ToU8String(path).c_str()));
             state=ModelStreamingState::Failed;
             return(false);
@@ -67,7 +67,7 @@ namespace hgl::scene
 
         state=ModelStreamingState::Loading;
 
-        MLogDebug(SceneMesh, u8"[ModelStreaming] 提交读取：%s（request=%llu）",
+        MLogDebugF(SceneMesh,"[ModelStreaming] 提交读取：{}（request={}）",
                   reinterpret_cast<const char *>(ToU8String(path).c_str()),
                   static_cast<unsigned long long>(request_id));
 
@@ -90,7 +90,7 @@ namespace hgl::scene
     {
         if(!data||size==0)
         {
-            MLogError(SceneMesh, u8"[ModelStreaming] SetPackBytes 收到空字节");
+            MLogErrorF(SceneMesh,"[ModelStreaming] SetPackBytes 收到空字节");
             return(false);
         }
 
@@ -100,7 +100,7 @@ namespace hgl::scene
 
         if(!pack_bytes)
         {
-            MLogError(SceneMesh, u8"[ModelStreaming] 模型包缓冲分配失败（%u 字节）",size);
+            MLogErrorF(SceneMesh,"[ModelStreaming] 模型包缓冲分配失败（{} 字节）",size);
             state=ModelStreamingState::Failed;
             return(false);
         }
@@ -123,7 +123,7 @@ namespace hgl::scene
 
         if(size==0||size>static_cast<uint64>(UINT32_MAX))
         {
-            MLogError(SceneMesh, u8"[ModelStreaming] 模型包尺寸非法（%llu 字节）：%s",
+            MLogErrorF(SceneMesh,"[ModelStreaming] 模型包尺寸非法（{} 字节）：{}",
                       static_cast<unsigned long long>(size),
                       reinterpret_cast<const char *>(ToU8String(pack_path).c_str()));
             state=ModelStreamingState::Failed;
@@ -136,7 +136,7 @@ namespace hgl::scene
 
         if(!pack_bytes)
         {
-            MLogError(SceneMesh, u8"[ModelStreaming] 模型包缓冲分配失败（%llu 字节）",
+            MLogErrorF(SceneMesh,"[ModelStreaming] 模型包缓冲分配失败（{} 字节）",
                       static_cast<unsigned long long>(size));
             state=ModelStreamingState::Failed;
             return;
@@ -147,7 +147,7 @@ namespace hgl::scene
 
         state=ModelStreamingState::Ready;
 
-        MLogDebug(SceneMesh, u8"[ModelStreaming] 字节就绪：%s（%u 字节）",
+        MLogDebugF(SceneMesh,"[ModelStreaming] 字节就绪：{}（{} 字节）",
                   reinterpret_cast<const char *>(ToU8String(pack_path).c_str()),
                   pack_size);
     }
@@ -159,7 +159,7 @@ namespace hgl::scene
 
         request_id=0;
 
-        MLogError(SceneMesh, u8"[ModelStreaming] 读盘失败（AsyncFileLoadError=%d）：%s",
+        MLogErrorF(SceneMesh,"[ModelStreaming] 读盘失败（AsyncFileLoadError={}）：{}",
                   static_cast<int>(error),
                   reinterpret_cast<const char *>(ToU8String(pack_path).c_str()));
 
@@ -189,7 +189,7 @@ namespace hgl::scene
     {
         if(state!=ModelStreamingState::Ready||!pack_bytes||pack_size==0)
         {
-            MLogError(SceneMesh, u8"[ModelStreaming] Build 时机不对（当前状态 %d）",
+            MLogErrorF(SceneMesh,"[ModelStreaming] Build 时机不对（当前状态 {}）",
                       static_cast<int>(state));
             return(false);
         }

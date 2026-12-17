@@ -302,11 +302,11 @@ namespace
                             // 但析构路径会把责任记入孤儿环；两者都必须可诊断，不能静默。
                             if(st==HolderReleaseStatus::WrongThread)
                             {
-                                MLogError(SceneGeo, u8"[GeometryDataPrivateBufferBM] VAB 份额归还越界，责任仍在份额中");
+                                MLogErrorF(SceneGeo,"[GeometryDataPrivateBufferBM] VAB 份额归还越界，责任仍在份额中");
                             }
                             else if(st==HolderReleaseStatus::Orphaned)
                             {
-                                MLogWarning(SceneGeo, u8"[GeometryDataPrivateBufferBM] VAB 份额已由孤儿环接管");
+                                MLogWarningF(SceneGeo,"[GeometryDataPrivateBufferBM] VAB 份额已由孤儿环接管");
                             }
                         }
                     }
@@ -314,7 +314,7 @@ namespace
                     // 析构是最后一次请求：`Failed` 表示责任仍在调用方，必须显式
                     // 记录，不能假装已释放。
                     if(buffer_manager->ReleaseByHandle(vab->GetHandle(), vab->GetBufferKind(), "geometry-vab")==BufferReleaseStatus::Failed)
-                        MLogError(SceneGeo, u8"[GeometryDataPrivateBufferBM] VAB 释放未被受理，责任仍在本对象");
+                        MLogErrorF(SceneGeo,"[GeometryDataPrivateBufferBM] VAB 释放未被受理，责任仍在本对象");
                 }
                 vab = nullptr;
             }
@@ -356,11 +356,11 @@ namespace
 
                     if(st==HolderReleaseStatus::WrongThread)
                     {
-                        MLogError(SceneGeo, u8"[GeometryDataPrivateBufferBM] IBO 回滚归还越界，责任仍在份额中");
+                        MLogErrorF(SceneGeo,"[GeometryDataPrivateBufferBM] IBO 回滚归还越界，责任仍在份额中");
                     }
                     else if(st==HolderReleaseStatus::Orphaned)
                     {
-                        MLogWarning(SceneGeo, u8"[GeometryDataPrivateBufferBM] IBO 回滚归还已由孤儿环接管");
+                        MLogWarningF(SceneGeo,"[GeometryDataPrivateBufferBM] IBO 回滚归还已由孤儿环接管");
                     }
                 }
 
@@ -396,12 +396,12 @@ namespace
 
                 if(share_status==HolderReleaseStatus::WrongThread)
                 {
-                    MLogError(SceneGeo, u8"[GeometryDataPrivateBufferBM] IBO 份额归还越界，保留句柄与观察指针");
+                    MLogErrorF(SceneGeo,"[GeometryDataPrivateBufferBM] IBO 份额归还越界，保留句柄与观察指针");
                     return;
                 }
 
                 if(share_status==HolderReleaseStatus::Orphaned)
-                    MLogWarning(SceneGeo, u8"[GeometryDataPrivateBufferBM] IBO 份额已由孤儿环接管");
+                    MLogWarningF(SceneGeo,"[GeometryDataPrivateBufferBM] IBO 份额已由孤儿环接管");
             }
 
             if(buffer_manager && ibo_handle.IsValid())
@@ -423,7 +423,7 @@ namespace
             if(!buffer_manager)return(nullptr);
             if(vab_index<0||vab_index>=kMaxHeldVAB)
             {
-                MLogError(SceneGeo, u8"[GeometryDataPrivateBufferBM] 顶点语义超出保活槽位，拒绝创建 VAB");
+                MLogErrorF(SceneGeo,"[GeometryDataPrivateBufferBM] 顶点语义超出保活槽位，拒绝创建 VAB");
                 return(nullptr);
             }
 
@@ -440,11 +440,11 @@ namespace
 
                 if(!buffer_manager->AcquireBufferShare(vab->GetHandle(),share))
                 {
-                    MLogError(SceneGeo, u8"[GeometryDataPrivateBufferBM] VAB 份额取得失败，拒绝发布: %s",
+                    MLogErrorF(SceneGeo,"[GeometryDataPrivateBufferBM] VAB 份额取得失败，拒绝发布: {}",
                               name.c_str());
 
                     if(buffer_manager->ReleaseByHandle(vab->GetHandle(), vab->GetBufferKind(), "geometry-vab")==BufferReleaseStatus::Failed)
-                        MLogError(SceneGeo, u8"[GeometryDataPrivateBufferBM] VAB 回滚未被受理，责任仍在本对象");
+                        MLogErrorF(SceneGeo,"[GeometryDataPrivateBufferBM] VAB 回滚未被受理，责任仍在本对象");
 
                     return(nullptr);
                 }
@@ -497,7 +497,7 @@ namespace
             vab_node=_vdm ? _vdm->AcquireVAB(vc) : nullptr;
 
             if(!vab_node)
-                MLogError(SceneGeo, u8"[GeometryDataVDM] VAB 子范围取得失败（池满或 VDM 无效），资源不可发布");
+                MLogErrorF(SceneGeo,"[GeometryDataVDM] VAB 子范围取得失败（池满或 VDM 无效），资源不可发布");
         }
 
         ~GeometryDataVDM() override
@@ -519,7 +519,7 @@ namespace
                 const bool ok = defer ? vdm->RetireIB(ib_node,epoch)
                                       : vdm->ReleaseIB(ib_node);
                 if(!ok)
-                    MLogError(SceneGeo, u8"[GeometryDataVDM] IB 子范围归还未被受理");
+                    MLogErrorF(SceneGeo,"[GeometryDataVDM] IB 子范围归还未被受理");
 
                 ib_node=nullptr;
             }
@@ -529,7 +529,7 @@ namespace
                 const bool ok = defer ? vdm->RetireVAB(vab_node,epoch)
                                       : vdm->ReleaseVAB(vab_node);
                 if(!ok)
-                    MLogError(SceneGeo, u8"[GeometryDataVDM] VAB 子范围归还未被受理");
+                    MLogErrorF(SceneGeo,"[GeometryDataVDM] VAB 子范围归还未被受理");
 
                 vab_node=nullptr;
             }
@@ -631,7 +631,7 @@ GeometryData *CreateGeometryData(VertexDataManager *vdm,const GeometryVertexForm
     // 「看起来有效但没有区间」的几何数据（GetVertexOffset/CreateVAB 都会踩空节点）。
     if(!data->HasSubranges())
     {
-        MLogError(SceneGeo, u8"[GeometryDataVDM] 子范围申请失败，拒绝发布几何数据（vc=%u）",vc);
+        MLogErrorF(SceneGeo,"[GeometryDataVDM] 子范围申请失败，拒绝发布几何数据（vc={}）",vc);
         GeometryDataLifecycleAccess::Destroy(data);
         return(nullptr);
     }

@@ -330,7 +330,7 @@ bool GeometryCreater::WriteIBO(const void *data,const uint32_t count)
 
         if (content_bytes != 0 &&
             !ibo->CaptureContent(data, content_bytes, ibo->GetContentSource().NextVersion()))
-            MLogWarning(SceneGeo, u8"[GeometryCreater] IBO content mirror capture failed: %s",
+            MLogWarningF(SceneGeo,"[GeometryCreater] IBO content mirror capture failed: {}",
                         geometry_name.c_str());
     }
 
@@ -373,7 +373,7 @@ Geometry *GeometryCreater::Create()
                                       meshlet_data)
             || !geometry->SetMeshletData(meshlet_data))
         {
-            MLogError(SceneGeo, "[GeometryCreater] Meshlet build failed: %s", geometry_name.c_str());
+            MLogErrorF(SceneGeo,"[GeometryCreater] Meshlet build failed: {}", geometry_name.c_str());
             GeometryFactoryInternal::Destroy(geometry);
             geometry_data = nullptr;
             Clear();
@@ -381,7 +381,7 @@ Geometry *GeometryCreater::Create()
         }
     }
     else if (meshlet_build_enabled && index_number >= 3 && index_number % 3 == 0)
-        MLogWarning(SceneGeo, "[GeometryCreater] Meshlet omitted because CPU source data is unavailable: %s",
+        MLogWarningF(SceneGeo,"[GeometryCreater] Meshlet omitted because CPU source data is unavailable: {}",
                     geometry_name.c_str());
 
     auto *bm = buffer_manager;
