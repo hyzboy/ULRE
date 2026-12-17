@@ -147,7 +147,7 @@
 - ⏱️ 时间：`GetTimeSec`、`GetUptimeSec`、`SleepSecond`、`Timestamp` 类
 - 🔤 字符编码：`Endian`（字节序）、`Charset`（字符集转换）、`utf.h`（UTF-8↔UTF-16）
 - 📦 集合扩展：`Queue<T>`、`Stack<T>`、`LRUCache`、`FlatOrderedMap`、`OrderedMap`
-- 💾 内存管理：`MemoryBlock`、`BlockAllocator`、`SharedPtr`/`WeakPtr`
+- 💾 内存管理：`MemoryBlock`、`RangeAllocator`、`BlockPool`、`SharedPtr`/`WeakPtr`
 - 📋 STL→HGL线程/时间速查表（位于文档末尾）
 
 **快速导航：**
@@ -160,7 +160,7 @@
 需要队列/栈/LRU缓存？     → Queue<T> / Stack<T> / LRUCache<K,V>
 需要有序Map高频增删？      → OrderedMap（B树）
 需要静态有序Map序列化？   → FlatOrderedMap
-需要内存块管理？          → MemoryBlock / BlockAllocator
+需要内存块管理？          → MemoryBlock / RangeAllocator / BlockPool
 → 使用这个SKILL
 ```
 
@@ -609,7 +609,7 @@ A: 可能。这些SKILL针对ULRE的ECS系统设计。如果修改了架构，�
 | OrderedSet（B树）        | CMCORE_REFERENCE | §4.7 OrderedSet |
 | AnsiStringView          | CMCORE_REFERENCE | §4.8 StringView |
 | MemoryBlock             | CMCORE_REFERENCE | §5.1 MemoryBlock |
-| BlockAllocator          | CMCORE_REFERENCE | §5.2 BlockAllocator |
+| RangeAllocator/BlockPool | CMCORE_REFERENCE | §5.2 RangeAllocator |
 | SharedPtr/WeakPtr       | CMCORE_REFERENCE | §6 Smart |
 | EnumFile（递归枚举）     | CMCORE_REFERENCE | §8.1 EnumFile |
 | TextInputStream逐行     | CMCORE_REFERENCE | §9.1 TextInputStream |

@@ -664,23 +664,30 @@ uint64 size = mb.GetSize();
 
 ---
 
-### 5.2 块分配器 `BlockAllocator.h`
+### 5.2 通用连续区间分配器 `RangeAllocator.h`
 
-适用于固定单元大小的分配场景（GPU 缓冲区管理等）：
+适用于字节、元素、块号等连续逻辑区间管理（GPU 缓冲区子分配、BlockPool、几何顶点池等共用）：
 
 ```cpp
-#include <hgl/type/BlockAllocator.h>
+#include <hgl/type/RangeAllocator.h>
 
-hgl::BlockAllocator alloc(1024);        // 最多管理 1024 个块单元
+hgl::RangeAllocator alloc;
+alloc.Init(1024, 16);                           // 容量 1024 逻辑单位，起点按 16 对齐
 
-hgl::BlockAllocator::UserNode *node = alloc.Acquire(8); // 申请 8 个连续块
-if (node) {
-    int start = node->GetStart();      // 起始块索引
-    int count = node->GetCount();      // 占用块数量
-    
-    alloc.Release(node);               // 释放（自动合并相邻空闲块）
+hgl::RangeAllocation allocation;
+if (alloc.Acquire(8, allocation)) {
+    uint64 start = allocation.GetOffset();      // 起始逻辑单位
+    uint64 count = allocation.GetSize();        // 申请长度
+    bool active  = alloc.IsAllocated(allocation);
+
+    alloc.Release(allocation);                  // 自动合并相邻空闲段；旧句柄不可再次释放
 }
 ```
+
+- `RangeAllocation` 携带分配器身份与代际；同址复用、`Reset`/`Init` 后旧句柄不会被误认作新分配。
+- `(offset,size)` 重载仅保留给无身份需求的历史调用方；需要防 ABA 的场景使用句柄重载。
+- 分配器不解释单位，不持有 GPU 资源，也不判断 GPU 是否完成；延迟退休由上层完成证据协调。
+- `BlockPool` / `TypedBlockAllocator` 在其上提供 `uint32` 块号和固定容量类型化对象分配。
 
 ---
 
