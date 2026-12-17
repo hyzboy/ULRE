@@ -108,15 +108,30 @@ namespace hgl::ecs
         constexpr uint32_t kProgramFlagShadowReceive = 1u;
         constexpr uint32_t kProgramFlagCardShadow = 2u;
 
-        uint32_t ResolveInstancePassKind(const RenderPassScopeState &scope)
+        struct InstancePassContext
         {
+            uint32_t pass_kind = kInstancePassColor;
+            uint32_t card_layer_index = 0u;
+            bool shadow_pass = false;
+            bool card_layer_pass = false;
+            bool shadow_like_pass = false;
+        };
+
+        InstancePassContext ResolveInstancePassContext(const RenderPassScopeState &scope)
+        {
+            InstancePassContext context{};
             switch (scope.GetRoute())
             {
-            case RenderPassRoute::ShadowMap: return kInstancePassShadow;
-            case RenderPassRoute::CardShadowLayer1: return kInstancePassCardLayer1;
-            case RenderPassRoute::CardShadowLayer2: return kInstancePassCardLayer2;
-            default: return kInstancePassColor;
+            case RenderPassRoute::ShadowMap: context.pass_kind = kInstancePassShadow; break;
+            case RenderPassRoute::CardShadowLayer1: context.pass_kind = kInstancePassCardLayer1; break;
+            case RenderPassRoute::CardShadowLayer2: context.pass_kind = kInstancePassCardLayer2; break;
+            default: context.pass_kind = kInstancePassColor; break;
             }
+            context.shadow_pass = context.pass_kind == kInstancePassShadow;
+            context.card_layer_pass = context.pass_kind >= kInstancePassCardLayer1;
+            context.shadow_like_pass = context.shadow_pass || context.card_layer_pass;
+            context.card_layer_index = context.pass_kind == kInstancePassCardLayer2 ? 1u : 0u;
+            return context;
         }
 
         scene::GeometryVertexFormat MakeInstanceQuadVertexFormat()
@@ -1470,7 +1485,7 @@ namespace hgl::ecs
     {
         // Sync entity card proxies before CSM evaluates static cache invalidation
         // so newly added/moved/disabled static entity proxies update on the same frame.
-        SyncEntityCardProxies();
+        entity_card_proxy_sync_.Sync(this, context_);
 
         auto *gc = context_ ? context_->Environment().GetGraphicsContext() : nullptr;
         scene::TextureManager *tex_mgr = gc ? gc->GetTextureManager() : nullptr;
@@ -1575,13 +1590,45 @@ namespace hgl::ecs
         return shadow_caster_revision_;
     }
 
-    void InstanceRenderPipeline::SyncEntityCardProxies()
+    uint32_t InstanceRenderPipeline::CreateEntityCardProxyBatch(
+        const scene::ssbo::InstanceTransformBatchConfig &config,
+        const char *name, scene::render::ShadowOwnerId owner)
     {
-        if (!context_)
+        const uint32_t index = CreateBatch(config, 1u, name, true, InstancePrimitiveType::Square);
+        if (index == UINT32_MAX)
+            return UINT32_MAX;
+        auto &shadow = EnsureShadowState(*batches_[index]);
+        shadow.shadow_only = true;
+        shadow.entity_card_owner = owner;
+        return index;
+    }
+
+    void InstanceRenderPipeline::SetEntityCardProxyOwner(uint32_t index, scene::render::ShadowOwnerId owner)
+    {
+        if (index >= static_cast<uint32_t>(batches_.GetCount()) || !batches_[index]->active)
+            return;
+        auto &shadow = EnsureShadowState(*batches_[index]);
+        shadow.shadow_only = true;
+        shadow.entity_card_owner = owner;
+    }
+
+    void InstanceRenderPipeline::ResetBatchProxyDiagnostics(uint32_t index)
+    {
+        if (index >= static_cast<uint32_t>(batches_.GetCount()) || !batches_[index]->active)
+            return;
+        BatchRecord &record = *batches_[index];
+        record.warned_shadow_unsupported = false;
+        record.warned_reference_camera = false;
+        record.draw_ready = false;
+    }
+
+    void EntityCardShadowProxySync::Sync(InstanceRenderPipeline *pipeline, ECSContext *context)
+    {
+        if (!pipeline || !context)
             return;
 
-        for (int i = 0; i < entity_card_bindings_.GetCount(); ++i)
-            entity_card_bindings_[i].active = false;
+        for (int i = 0; i < bindings_.GetCount(); ++i)
+            bindings_[i].active = false;
 
         auto same_config = [](const scene::render::CardShadowProxyConfig &a,
                               const scene::render::CardShadowProxyConfig &b) {
@@ -1598,31 +1645,28 @@ namespace hgl::ecs
             const auto *proxy = entity->GetComponent<ShadowProxy>();
             const scene::render::CardShadowProxyConfig &config = proxy->GetCardShadowProxy();
             const EntityID entity_id = entity->GetEntityID();
-            EntityCardBinding &binding = entity_card_bindings_[binding_index];
-            BatchRecord &record = *batches_[binding.batch_index];
+            Binding &binding = bindings_[binding_index];
             binding.entity_id = entity_id;
             binding.active = true;
-            EnsureShadowState(record).entity_card_owner = scene::render::MakeShadowOwnerIdFromEntity(
-                entity_id, context_->GetShadowOwnerWorldDomain());
+            pipeline->SetEntityCardProxyOwner(binding.batch_index,
+                scene::render::MakeShadowOwnerIdFromEntity(entity_id, context->GetShadowOwnerWorldDomain()));
 
             const bool config_changed = !same_config(binding.config, config);
             if (config_changed)
             {
                 if (!(binding.config.texture == config.texture))
-                    SetBatchTextureArray(binding.batch_index, config.texture);
-                // anchor_local is transformed into world space per entity below so
-                // RunBuild does not add the local offset a second time.
+                    pipeline->SetBatchTextureArray(binding.batch_index, config.texture);
                 scene::render::CardShadowProxyConfig world_card_cfg = config;
                 world_card_cfg.anchor_local[0] = 0.0f;
                 world_card_cfg.anchor_local[1] = 0.0f;
                 world_card_cfg.anchor_local[2] = 0.0f;
-                if (!SetBatchCardShadowProxy(binding.batch_index, world_card_cfg))
+                if (!pipeline->SetBatchCardShadowProxy(binding.batch_index, world_card_cfg))
                     return;
                 binding.config = config;
             }
-            record.enabled = true;
+            pipeline->SetBatchEnabled(binding.batch_index, true);
 
-            const TransformAccessor tf = context_->Spatial().GetTransformByEntity(entity_id);
+            const TransformAccessor tf = context->Spatial().GetTransformByEntity(entity_id);
             const glm::mat4 world = tf.GetWorldMatrix();
             const glm::vec4 anchor_world = world * glm::vec4(
                 config.anchor_local[0], config.anchor_local[1], config.anchor_local[2], 1.0f);
@@ -1638,14 +1682,17 @@ namespace hgl::ecs
              || binding.last_position[1] != anchor_world.y
              || binding.last_position[2] != anchor_world.z)
             {
+                const scene::InstanceBatch *batch = pipeline->GetBatch(binding.batch_index);
+                if (!batch)
+                    return;
                 scene::ssbo::InstanceTransformRow row;
                 row.position[0] = anchor_world.x;
                 row.position[1] = anchor_world.y;
                 row.position[2] = anchor_world.z;
                 row.texture_layer = config.texture_layer;
-                if (record.batch.GetInstanceCount() == 0u)
-                    AddBatchInstance(binding.batch_index, row);
-                else if (!SetBatchInstance(binding.batch_index, 0u, row))
+                if (batch->GetInstanceCount() == 0u)
+                    pipeline->AddBatchInstance(binding.batch_index, row);
+                else if (!pipeline->SetBatchInstance(binding.batch_index, 0u, row))
                     return;
                 binding.last_position[0] = anchor_world.x;
                 binding.last_position[1] = anchor_world.y;
@@ -1656,15 +1703,13 @@ namespace hgl::ecs
             }
         };
 
-        // Phase 1: Match all still-alive entities that already own a binding
-        // with matching mobility so Phase 2 can never steal an active slot.
         struct UnmatchedEntityCard
         {
             Entity *entity = nullptr;
             scene::ssbo::InstanceBatchMobility mobility = scene::ssbo::InstanceBatchMobility::Static;
         };
         ValueArray<UnmatchedEntityCard> unmatched_entities;
-        context_->ForEachAliveEntity([&](Entity *entity) {
+        context->ForEachAliveEntity([&](Entity *entity) {
             if (!entity)
                 return;
             const auto *proxy = entity->GetComponent<ShadowProxy>();
@@ -1677,16 +1722,16 @@ namespace hgl::ecs
                 return;
 
             const EntityID entity_id = entity->GetEntityID();
-            const TransformAccessor tf = context_->Spatial().GetTransformByEntity(entity_id);
+            const TransformAccessor tf = context->Spatial().GetTransformByEntity(entity_id);
             const scene::ssbo::InstanceBatchMobility entity_mobility =
                 (tf.IsValid() && tf.IsMovable())
                     ? scene::ssbo::InstanceBatchMobility::Dynamic
                     : scene::ssbo::InstanceBatchMobility::Static;
 
             int binding_index = -1;
-            for (int i = 0; i < entity_card_bindings_.GetCount(); ++i)
-                if (entity_card_bindings_[i].entity_id == entity_id
-                 && entity_card_bindings_[i].mobility == entity_mobility)
+            for (int i = 0; i < bindings_.GetCount(); ++i)
+                if (bindings_[i].entity_id == entity_id
+                 && bindings_[i].mobility == entity_mobility)
                 {
                     binding_index = i;
                     break;
@@ -1697,78 +1742,64 @@ namespace hgl::ecs
                 unmatched_entities.Add({ entity, entity_mobility });
         });
 
-        // Phase 2: Reuse genuinely inactive bindings with matching mobility or allocate new batches.
         for (int u = 0; u < unmatched_entities.GetCount(); ++u)
         {
             Entity *entity = unmatched_entities[u].entity;
             const scene::ssbo::InstanceBatchMobility entity_mobility = unmatched_entities[u].mobility;
             int binding_index = -1;
-            for (int i = 0; i < entity_card_bindings_.GetCount(); ++i)
-                if (!entity_card_bindings_[i].active
-                 && entity_card_bindings_[i].batch_index != UINT32_MAX
-                 && entity_card_bindings_[i].mobility == entity_mobility)
+            for (int i = 0; i < bindings_.GetCount(); ++i)
+                if (!bindings_[i].active
+                 && bindings_[i].batch_index != UINT32_MAX
+                 && bindings_[i].mobility == entity_mobility)
                 {
                     binding_index = i;
                     break;
                 }
             if (binding_index >= 0)
             {
-                EntityCardBinding &reused = entity_card_bindings_[binding_index];
+                Binding &reused = bindings_[binding_index];
                 reused.has_row = false;
                 reused.last_position[0] = reused.last_position[1] = reused.last_position[2] = 0.0f;
                 reused.last_texture_layer = UINT32_MAX;
                 reused.last_transform_version = 0u;
                 reused.config = scene::render::CardShadowProxyConfig{};
-                if (reused.batch_index < static_cast<uint32_t>(batches_.GetCount()))
-                {
-                    batches_[reused.batch_index]->warned_shadow_unsupported = false;
-                    batches_[reused.batch_index]->draw_ready = false;
-                }
+                pipeline->ResetBatchProxyDiagnostics(reused.batch_index);
             }
             else
             {
-                if (free_batch_slots_.IsEmpty() && GetBatchCount() >= kMaxInstanceBatches)
-                {
-                    if (!entity_card_capacity_warned_)
-                    {
-                        entity_card_capacity_warned_ = true;
-                        GLogError(u8"[InstanceRenderPipeline] 实体卡片代理批次数已达上限 %u，超出的实体将无阴影",
-                                  kMaxInstanceBatches);
-                    }
-                    break;
-                }
                 scene::ssbo::InstanceTransformBatchConfig batch_cfg;
                 batch_cfg.orientation = scene::ssbo::InstanceOrientationMode::AxisLocked;
                 batch_cfg.size = scene::ssbo::InstanceSizeMode::World;
                 batch_cfg.mobility = entity_mobility;
-                const AnsiString name = AnsiString("EntityCardShadowProxy") + AnsiString::numberOf(GetBatchCount());
-                const uint32_t new_index = CreateBatch(batch_cfg, 1u, name.c_str(), true, InstancePrimitiveType::Square);
+                const AnsiString name = AnsiString("EntityCardShadowProxy")
+                    + AnsiString::numberOf(pipeline->GetBatchCount());
+                const uint32_t new_index = pipeline->CreateEntityCardProxyBatch(
+                    batch_cfg, name.c_str(), scene::render::kInvalidShadowOwnerId);
                 if (new_index == UINT32_MAX)
-                    continue;
-                EnsureShadowState(*batches_[new_index]).shadow_only = true;
-                EntityCardBinding binding;
+                    break;
+                Binding binding;
                 binding.entity_id = entity->GetEntityID();
                 binding.batch_index = new_index;
                 binding.mobility = entity_mobility;
-                binding_index = entity_card_bindings_.Add(binding);
+                binding_index = bindings_.Add(binding);
                 if (binding_index < 0)
                     continue;
             }
             sync_binding(entity, binding_index);
         }
 
-        for (int i = 0; i < entity_card_bindings_.GetCount(); ++i)
+        for (int i = 0; i < bindings_.GetCount(); ++i)
         {
-            EntityCardBinding &binding = entity_card_bindings_[i];
+            Binding &binding = bindings_[i];
             if (!binding.active && binding.batch_index != UINT32_MAX)
             {
                 bool used = false;
-                for (int j = 0; j < entity_card_bindings_.GetCount(); ++j)
-                    if (j != i && entity_card_bindings_[j].active
-                     && entity_card_bindings_[j].batch_index == binding.batch_index)
+                for (int j = 0; j < bindings_.GetCount(); ++j)
+                    if (j != i && bindings_[j].active
+                     && bindings_[j].batch_index == binding.batch_index)
                         used = true;
                 if (!used)
-                    batches_[binding.batch_index]->enabled = false;
+                    pipeline->SetBatchEnabled(binding.batch_index, false);
             }
         }
     }
@@ -1778,7 +1809,7 @@ namespace hgl::ecs
         if (!initialized_ && !Initialize())
             return;
 
-        SyncEntityCardProxies();
+        entity_card_proxy_sync_.Sync(this, context_);
         if (batches_.IsEmpty())
             return;
 
@@ -1796,9 +1827,10 @@ namespace hgl::ecs
         auto *rt = context_->Environment().GetRenderTarget();
         vk::RenderPass *active_pass = rt ? rt->GetRenderPass() : nullptr;
         const RenderPassScopeState &scope = context_->Runner().PassScope();
-        const uint32_t pass_kind = ResolveInstancePassKind(scope);
-        const bool shadow_pass = pass_kind == kInstancePassShadow;
-        const bool card_layer_pass = pass_kind >= kInstancePassCardLayer1;
+        const InstancePassContext pass = ResolveInstancePassContext(scope);
+        const uint32_t pass_kind = pass.pass_kind;
+        const bool shadow_pass = pass.shadow_pass;
+        const bool card_layer_pass = pass.card_layer_pass;
         const bool has_reference_camera = shadow_pass && scope.HasReferenceCameraSlot()
             && CameraInfoStorage::IsValidSlot(scope.GetReferenceCameraSlot());
         if (pass_kind == kInstancePassCardLayer2
@@ -2444,11 +2476,12 @@ namespace hgl::ecs
         if (!active_pass)
             return;
         const RenderPassScopeState &scope = context_->Runner().PassScope();
-        const uint32_t pass_kind = ResolveInstancePassKind(scope);
-        const bool shadow_pass = pass_kind == kInstancePassShadow;
-        const bool card_layer_pass = pass_kind >= kInstancePassCardLayer1;
-        const bool shadow_like_pass = shadow_pass || card_layer_pass;
-        const uint32_t card_layer_index = pass_kind == kInstancePassCardLayer2 ? 1u : 0u;
+        const InstancePassContext pass = ResolveInstancePassContext(scope);
+        const uint32_t pass_kind = pass.pass_kind;
+        const bool shadow_pass = pass.shadow_pass;
+        const bool card_layer_pass = pass.card_layer_pass;
+        const bool shadow_like_pass = pass.shadow_like_pass;
+        const uint32_t card_layer_index = pass.card_layer_index;
         if (pass_kind == kInstancePassCardLayer2
          && (card_layer_input_owner_handle_ == 0u || !card_layer_input_owner_texture_))
             return;

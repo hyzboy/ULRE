@@ -39,6 +39,32 @@ namespace hgl::ecs
     ///   mode = orientation_index * 2 + (FixedPixelSize ? 1 : 0)
     /// with orientation_index: World=0, FaceCameraLocalY=1, ScreenParallel=2,
     /// AxisLocked=3, VelocityAligned=4.
+    class InstanceRenderPipeline;
+
+    /// Owns persistent entity -> internal shadow-only card proxy batch bindings.
+    /// Communicates with InstanceRenderPipeline only through its batch facades
+    /// and internal proxy batch APIs.
+    class EntityCardShadowProxySync final
+    {
+    public:
+        void Sync(InstanceRenderPipeline *pipeline, ECSContext *context);
+
+    private:
+        struct Binding
+        {
+            hgl::ecs::EntityID entity_id{};
+            uint32_t batch_index = UINT32_MAX;
+            scene::ssbo::InstanceBatchMobility mobility = scene::ssbo::InstanceBatchMobility::Static;
+            bool active = false;
+            bool has_row = false;
+            float last_position[3] = { 0.0f, 0.0f, 0.0f };
+            uint32_t last_texture_layer = UINT32_MAX;
+            uint64_t last_transform_version = 0u;
+            scene::render::CardShadowProxyConfig config{};
+        };
+        ValueArray<Binding> bindings_;
+    };
+
     class InstanceRenderPipeline final : public RenderPipelineBase
     {
     public:
@@ -289,21 +315,12 @@ namespace hgl::ecs
         BatchShadowState &EnsureShadowState(BatchRecord &record);
         const BatchShadowState &ReadShadowState(const BatchRecord &record) const;
 
-        struct EntityCardBinding
-        {
-            hgl::ecs::EntityID entity_id{};
-            uint32_t batch_index = UINT32_MAX;
-            scene::ssbo::InstanceBatchMobility mobility = scene::ssbo::InstanceBatchMobility::Static;
-            bool active = false;
-            bool has_row = false;
-            float last_position[3] = { 0.0f, 0.0f, 0.0f };
-            uint32_t last_texture_layer = UINT32_MAX;
-            uint64_t last_transform_version = 0u;
-            scene::render::CardShadowProxyConfig config{};
-        };
-        ValueArray<EntityCardBinding> entity_card_bindings_;
+        EntityCardShadowProxySync entity_card_proxy_sync_;
         bool entity_card_capacity_warned_ = false;
-        void SyncEntityCardProxies();
+        uint32_t CreateEntityCardProxyBatch(const scene::ssbo::InstanceTransformBatchConfig &config,
+                                            const char *name, scene::render::ShadowOwnerId owner);
+        void SetEntityCardProxyOwner(uint32_t index, scene::render::ShadowOwnerId owner);
+        void ResetBatchProxyDiagnostics(uint32_t index);
 
         bool Initialize();
         ModeResources *FindOrCreateProgram(const InstanceProgramKey &key);
@@ -316,6 +333,7 @@ namespace hgl::ecs
     public:
 
         friend struct InstanceRenderPipelineTestAccess;
+        friend class EntityCardShadowProxySync;
 
         explicit InstanceRenderPipeline(ECSContext *context);
         ~InstanceRenderPipeline() override;
