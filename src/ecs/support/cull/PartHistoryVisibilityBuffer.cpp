@@ -111,7 +111,7 @@ namespace hgl::ecs
         if(!device || !buffer_manager || !PartHistoryVisibilityLayout::Calculate(
                           entity_capacity,part_row_capacity,layout_))
         {
-            MLogError(ECSCull, "[PartHistoryVisibilityBuffer] Invalid device or capacity (entities=%u parts=%u)",
+            MLogErrorF(ECSCull,"[PartHistoryVisibilityBuffer] Invalid device or capacity (entities={} parts={})",
                       entity_capacity,part_row_capacity);
             return false;
         }
@@ -119,7 +119,7 @@ namespace hgl::ecs
         hgl::ValueArray<uint8_t> initial_data;
         if(!initial_data.Resize(static_cast<int>(layout_.total_bytes)))
         {
-            MLogError(ECSCull, "[PartHistoryVisibilityBuffer] Cannot allocate %u-byte initialization image",
+            MLogErrorF(ECSCull,"[PartHistoryVisibilityBuffer] Cannot allocate {}-byte initialization image",
                       layout_.total_bytes);
             layout_ = {};
             return false;
@@ -160,7 +160,7 @@ namespace hgl::ecs
                 vk::BufferAllocPolicy::Auto,vk::SharingMode::Exclusive);
             if(!buffers_[i])
             {
-                MLogError(ECSCull, "[PartHistoryVisibilityBuffer] Failed to create ping-pong buffer %u",i);
+                MLogErrorF(ECSCull,"[PartHistoryVisibilityBuffer] Failed to create ping-pong buffer {}",i);
                 Shutdown();
                 return false;
             }
@@ -170,7 +170,7 @@ namespace hgl::ecs
             {
                 hgl::vk::BufferLifecycleAccess::Destroy(buffers_[i]);
                 buffers_[i] = nullptr;
-                MLogError(ECSCull, "[PartHistoryVisibilityBuffer] Failed to register buffer %u",i);
+                MLogErrorF(ECSCull,"[PartHistoryVisibilityBuffer] Failed to register buffer {}",i);
                 Shutdown();
                 return false;
             }
@@ -179,7 +179,7 @@ namespace hgl::ecs
                 buffer_manager->GetDeviceBufferAddressAligned16(handles_[i]).Resolve();
             if(addresses_[i] == 0u)
             {
-                MLogError(ECSCull, "[PartHistoryVisibilityBuffer] Buffer %u has no aligned device address",i);
+                MLogErrorF(ECSCull,"[PartHistoryVisibilityBuffer] Buffer {} has no aligned device address",i);
                 Shutdown();
                 return false;
             }
@@ -189,7 +189,7 @@ namespace hgl::ecs
         initialized_ = true;
         write_buffer_cleared_ = false;
         write_contents_produced_ = false;
-        MLogInfo(ECSCull, "[PartHistoryVisibilityBuffer] Ready: entities=%u part_rows=%u bytes=%u",
+        MLogInfoF(ECSCull,"[PartHistoryVisibilityBuffer] Ready: entities={} part_rows={} bytes={}",
                  layout_.entity_capacity,layout_.part_row_capacity,layout_.total_bytes);
         return true;
     }
@@ -208,7 +208,7 @@ namespace hgl::ecs
 
             if(!buffer_manager_ || !handles_[i].IsValid())
             {
-                MLogError(ECSCull, "[PartHistoryVisibilityBuffer] Buffer %u has no valid retirement path; identity retained",i);
+                MLogErrorF(ECSCull,"[PartHistoryVisibilityBuffer] Buffer {} has no valid retirement path; identity retained",i);
                 retired_all = false;
                 continue;
             }
@@ -217,7 +217,7 @@ namespace hgl::ecs
                 buffer_manager_->ReleaseDeviceBuffer(handles_[i]);
             if(status == scene::BufferReleaseStatus::Failed)
             {
-                MLogError(ECSCull, "[PartHistoryVisibilityBuffer] Buffer %u retirement rejected; handle retained",i);
+                MLogErrorF(ECSCull,"[PartHistoryVisibilityBuffer] Buffer {} retirement rejected; handle retained",i);
                 retired_all = false;
                 continue;
             }
@@ -236,7 +236,7 @@ namespace hgl::ecs
 
         if(!retired_all)
         {
-            MLogWarning(ECSCull, "[PartHistoryVisibilityBuffer] Shutdown incomplete; unresolved buffer identities retained");
+            MLogWarningF(ECSCull,"[PartHistoryVisibilityBuffer] Shutdown incomplete; unresolved buffer identities retained");
             return false;
         }
 
@@ -250,7 +250,7 @@ namespace hgl::ecs
     {
         if(!initialized_ || !cmd || !cmd->IsBegin())
         {
-            MLogError(ECSCull, "[PartHistoryVisibilityBuffer] Clear requires initialized buffers and an active command buffer");
+            MLogErrorF(ECSCull,"[PartHistoryVisibilityBuffer] Clear requires initialized buffers and an active command buffer");
             return false;
         }
 
@@ -274,7 +274,7 @@ namespace hgl::ecs
     {
         if(!initialized_ || !write_buffer_cleared_)
         {
-            MLogError(ECSCull, "[PartHistoryVisibilityBuffer] Cannot publish history before clearing the write buffer");
+            MLogErrorF(ECSCull,"[PartHistoryVisibilityBuffer] Cannot publish history before clearing the write buffer");
             return false;
         }
 
@@ -293,7 +293,7 @@ namespace hgl::ecs
 
         if(write_contents_produced_ && !write_buffer_cleared_)
         {
-            MLogError(ECSCull, "[PartHistoryVisibilityBuffer] Refusing to swap an uninitialized write buffer");
+            MLogErrorF(ECSCull,"[PartHistoryVisibilityBuffer] Refusing to swap an uninitialized write buffer");
             return false;
         }
 

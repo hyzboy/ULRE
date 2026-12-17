@@ -41,7 +41,7 @@ namespace hgl::ecs
     {
         if (!context) return false;
         context_ = context;
-        MLogInfo(ECSCull, u8"[CPUCullReferenceSystem] Initialized");
+        MLogInfoF(ECSCull,"[CPUCullReferenceSystem] Initialized");
         return true;
     }
 
@@ -214,8 +214,7 @@ namespace hgl::ecs
                 if (entity_index == UINT32_MAX)
                 {
                     if (bad < 5)
-                        MLogWarning(ECSCull, u8"[CPUCullReferenceSystem] slice row→entity 反查失败："
-                                    u8"batch=%u r=%u l2w_row=%u", b, r, l2w_row);
+                        MLogWarningF(ECSCull,"[CPUCullReferenceSystem] slice row→entity 反查失败：batch={} r={} l2w_row={}", b, r, l2w_row);
                     ++bad;
                     continue;
                 }
@@ -245,8 +244,7 @@ namespace hgl::ecs
                 if (nondefault)
                 {
                     if (ULRE_DEBUG_ON(Cull) && nondefault_seen < 8)
-                        MLogInfo(ECSCull, u8"[CPUCullReferenceSystem] shadow non-default: batch=%u"
-                                 u8" idx=%u bias=%.3f flags=%u（三段字节=%.3f/%.3f/%.3f %u/%u/%u）",
+                        MLogInfoF(ECSCull,"[CPUCullReferenceSystem] shadow non-default: batch={} idx={} bias={:.3f} flags={}（三段字节={:.3f}/{:.3f}/{:.3f} {}/{}/{}）",
                                  b, entity_index, bias_for_row, flags_for_row,
                                  bias_for_row, row->shadow_bias_multiplier,
                                  mtl_rows[r].shadow_bias_multiplier,
@@ -273,9 +271,7 @@ namespace hgl::ecs
                  || actual_owner != expected_owner)
                 {
                     if (bad < 5)
-                        MLogWarning(ECSCull, u8"[CPUCullReferenceSystem] shadow facts chain broken:"
-                                    u8" batch=%u r=%u idx=%u bias(accessor/row/gather)=%.3f/%.3f/%.3f"
-                                    u8" flags(receive-bit/row/gather)=%u/%u/%u",
+                        MLogWarningF(ECSCull,"[CPUCullReferenceSystem] shadow facts chain broken: batch={} r={} idx={} bias(accessor/row/gather)={:.3f}/{:.3f}/{:.3f} flags(receive-bit/row/gather)={}/{}/{}",
                                     b, r, entity_index,
                                     bias_for_row, row->shadow_bias_multiplier,
                                     mtl_rows[r].shadow_bias_multiplier,
@@ -283,7 +279,7 @@ namespace hgl::ecs
                                     row_shadow_flags,
                                     mtl_rows[r].shadow_flags);
                     if (actual_owner != expected_owner && bad < 5)
-                        MLogWarning(ECSCull, u8"[CPUCullReferenceSystem] shadow owner mismatch: batch=%u r=%u idx=%u expected=0x%llX actual=0x%llX",
+                        MLogWarningF(ECSCull,"[CPUCullReferenceSystem] shadow owner mismatch: batch={} r={} idx={} expected=0x{:X} actual=0x{:X}",
                                     b, r, entity_index,
                                     static_cast<unsigned long long>(expected_owner),
                                     static_cast<unsigned long long>(actual_owner));
@@ -304,7 +300,7 @@ namespace hgl::ecs
         // 硬判据（3A：非零即红）+ 两本账交叉核对
         // （Σ ≤ 全局幸存恒成立：全局表记**所有**幸存者，切片只记被接管批的）
         if (overflow != 0)
-            MLogError(ECSCull, u8"[T3i] 切片溢出！overflow=%u（批归属与切片容量不同源 = 布局错配）",
+            MLogErrorF(ECSCull,"[T3i] 切片溢出！overflow={}（批归属与切片容量不同源 = 布局错配）",
                       overflow);
 
         if (sum > gpu_count_)
@@ -314,14 +310,12 @@ namespace hgl::ecs
             const uint32_t legacy_instances = (expansion_rows <= sum) ? (sum - expansion_rows) : sum;
 
             if (legacy_instances > gpu_count_)
-                MLogError(ECSCull, u8"[T3i] 两本账越界：非展开实例=%u > 全局幸存=%u"
-                          u8"（标签/分区与 gather 输出不同源；Σ=%u 展开行=%u）",
+                MLogErrorF(ECSCull,"[T3i] 两本账越界：非展开实例={} > 全局幸存={}（标签/分区与 gather 输出不同源；Σ={} 展开行={}）",
                           legacy_instances, gpu_count_, sum, expansion_rows);
         }
 
         if (ULRE_DEBUG_ON(Cull))
-            MLogInfo(ECSCull, u8"[T3i] batch slices: image=%u batches=%u rows=%u Σcount=%u global=%u overflow=%u"
-                             u8" 展开行=%u 值链=%u/%u bad=%u nondefault=%u",
+            MLogInfoF(ECSCull,"[T3i] batch slices: image={} batches={} rows={} Σcount={} global={} overflow={} 展开行={} 值链={}/{} bad={} nondefault={}",
                              context_->Runner().GetFrameIndex(), batch_count, rows_read, sum, gpu_count_, overflow,
                              expansion_rows, checked, checked, bad, nondefault_seen);
     }
@@ -564,8 +558,8 @@ namespace hgl::ecs
                 if (cpu_only_shown < 5)
                 {
                     if (cpu_only_shown == 0)
-                        MLogWarning(ECSCull, u8"[CPUCullReferenceSystem] CPU-only indices:");
-                    MLogWarning(ECSCull, u8"  idx=%u", i);
+                        MLogWarningF(ECSCull,"[CPUCullReferenceSystem] CPU-only indices:");
+                    MLogWarningF(ECSCull,"  idx={}", i);
                     ++cpu_only_shown;
                 }
             }
@@ -574,15 +568,15 @@ namespace hgl::ecs
                 if (gpu_only_shown < 5)
                 {
                     if (gpu_only_shown == 0)
-                        MLogWarning(ECSCull, u8"[CPUCullReferenceSystem] GPU-only indices:");
-                    MLogWarning(ECSCull, u8"  idx=%u", i);
+                        MLogWarningF(ECSCull,"[CPUCullReferenceSystem] GPU-only indices:");
+                    MLogWarningF(ECSCull,"  idx={}", i);
                     ++gpu_only_shown;
                 }
             }
         }
 
         if (ULRE_DEBUG_ON(Cull))
-            MLogInfo(ECSCull, u8"[CPUCullReferenceSystem] Parity: image=%u CPU=%u, GPU=%u, match=%u, mismatch=%u",
+            MLogInfoF(ECSCull,"[CPUCullReferenceSystem] Parity: image={} CPU={}, GPU={}, match={}, mismatch={}",
                      context_->Runner().GetFrameIndex(), cpu_count_, gpu_count_, both, mismatch);
     }
 

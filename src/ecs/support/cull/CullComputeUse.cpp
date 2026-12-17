@@ -87,7 +87,7 @@ namespace hgl::ecs
             // 无凭据却仍持有用途 ⇒ 提交事实丢失，必须报出来；否则用途静默悬挂。
             if(use_set.GetActiveUseCount()>0)
             {
-                MLogError(ECSCull, u8"[CullComputeUse] compute 提交凭据缺失但仍有 %u 条活跃用途，无法收敛",
+                MLogErrorF(ECSCull,"[CullComputeUse] compute 提交凭据缺失但仍有 {} 条活跃用途，无法收敛",
                           use_set.GetActiveUseCount());
                 return vk::FrameDiag{vk::FrameSubmitStatus::Invalid,"settle-token-missing",0};
             }
@@ -99,7 +99,7 @@ namespace hgl::ecs
         if(token.queue_instance!=queue->GetInstanceId()
            || token.device_generation!=queue->GetDeviceGeneration())
         {
-            MLogWarning(ECSCull, u8"[CullComputeUse] compute 提交凭据不属于本队列（凭据队列=%llu 本队列=%llu），拒绝收敛",
+            MLogWarningF(ECSCull,"[CullComputeUse] compute 提交凭据不属于本队列（凭据队列={} 本队列={}），拒绝收敛",
                         (unsigned long long)token.queue_instance,
                         (unsigned long long)queue->GetInstanceId());
             return vk::FrameDiag{vk::FrameSubmitStatus::Rejected,"settle-unknown-submission",0};
@@ -120,7 +120,7 @@ namespace hgl::ecs
                 ? "settle-proof-unavailable"
                 : (wait_for_completion?"settle-wait-failed":"settle-in-flight");
             const vk::FrameDiag diag{vk::FrameSubmitStatus::Rejected,reason,0};
-            MLogWarning(ECSCull, u8"[CullComputeUse] compute 提交尚未证明完成（%s），队列=%p ring=%llu gen=%llu submit=%llu fence_slot=%u",
+            MLogWarningF(ECSCull,"[CullComputeUse] compute 提交尚未证明完成（{}），队列={:p} ring={} gen={} submit={} fence_slot={}",
                         diag.reason,(void*)queue,
                         static_cast<unsigned long long>(token.queue_instance),
                         static_cast<unsigned long long>(token.device_generation),
@@ -134,7 +134,7 @@ namespace hgl::ecs
         if(vk::FrameSubmitStatus::Ok!=diag.status
            && vk::FrameSubmitStatus::Already!=diag.status)
         {
-            MLogError(ECSCull, u8"[CullComputeUse] compute 用途完成回报被拒：%s 队列=%llu 序号=%llu",
+            MLogErrorF(ECSCull,"[CullComputeUse] compute 用途完成回报被拒：{} 队列={} 序号={}",
                       diag.reason,
                       (unsigned long long)token.queue_instance,
                       (unsigned long long)token.submit_serial);

@@ -249,7 +249,7 @@ bool ClusterSelectionSlot::Cancel(AnsiString &error)
 void ClusterSelectionSlot::Invalidate(const char *reason)
 {
     state_ = ClusterSelectionSlotState::Invalid;
-    MLogError(ECSCull, u8"[ClusterSelectionSlot] 批次 %llu 作废：%s",
+    MLogErrorF(ECSCull,"[ClusterSelectionSlot] 批次 {} 作废：{}",
               static_cast<unsigned long long>(batch_serial_), reason ? reason : "unknown");
 }
 

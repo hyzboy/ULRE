@@ -21,14 +21,14 @@ namespace hgl::ecs
     {
         if (pass_index >= kPasses)
         {
-            MLogError(ECSCull, u8"[BatchLayoutStaging] pass 号越界：%u ≥ kPasses(%u)（fail-fast）",
+            MLogErrorF(ECSCull,"[BatchLayoutStaging] pass 号越界：{} ≥ kPasses({})（fail-fast）",
                       pass_index, kPasses);
             return;
         }
 
         if (batch_index >= kMaxBatches)
         {
-            MLogError(ECSCull, u8"[BatchLayoutStaging] 批号越界：%u ≥ kMaxBatches(%u)（超限 = 项目 bug，fail-fast）",
+            MLogErrorF(ECSCull,"[BatchLayoutStaging] 批号越界：{} ≥ kMaxBatches({})（超限 = 项目 bug，fail-fast）",
                       batch_index, kMaxBatches);
             return;
         }
@@ -36,8 +36,7 @@ namespace hgl::ecs
         if (!reported_misaligned_rows && (row_base % kSliceRowAlignment) != 0u)
         {
             reported_misaligned_rows = true;
-            MLogError(ECSCull, u8"[BatchLayoutStaging] 切片起点未 %u 行对齐：row_base=%u（契约 §9 M4）"
-                      u8"⇒ 三表 push 地址会违 16B 对齐", kSliceRowAlignment, row_base);
+            MLogErrorF(ECSCull,"[BatchLayoutStaging] 切片起点未 {} 行对齐：row_base={}（契约 §9 M4）⇒ 三表 push 地址会违 16B 对齐", kSliceRowAlignment, row_base);
         }
 
         Row &row = rows[BlockBase(pass_index) + batch_index];
@@ -53,13 +52,13 @@ namespace hgl::ecs
     {
         if (pass_index >= kPasses)
         {
-            MLogError(ECSCull, u8"[BatchLayoutStaging] cannot finish batch layout: pass=%u", pass_index);
+            MLogErrorF(ECSCull,"[BatchLayoutStaging] cannot finish batch layout: pass={}", pass_index);
             return false;
         }
 
         if (batch_count > kMaxBatches)
         {
-            MLogError(ECSCull, u8"[BatchLayoutStaging] 批数越界：%u > kMaxBatches(%u) ⇒ 拒绝写入",
+            MLogErrorF(ECSCull,"[BatchLayoutStaging] 批数越界：{} > kMaxBatches({}) ⇒ 拒绝写入",
                       batch_count, kMaxBatches);
             counts[pass_index] = 0;
             return false;
