@@ -1,0 +1,60 @@
+# Billboard 示例覆盖矩阵
+
+## 目的与边界
+
+本矩阵规划面向使用者的 Billboard 可见示例，不新增渲染能力。2D 指内置 `Square`/`Circle` 图元，3D 指内置 `Cube`（不是任意模型导入）；不与屏幕空间 UI 混用。每个场景使用紧凑 GPU 实例批次，有限帧后自动退出，可用固定环境变量选择投影和帧数便于留证。
+
+当前材质覆盖为 **Opaque、AlphaTest、Dither**。`AlphaBlend` 与透明排序尚未实现，不列入本阶段可运行示例。不同覆盖模式通过独立批次展示，不能假定同一普通 draw 只换纹理数组图层即可混用状态。
+
+## 场景矩阵
+
+| 编号 | 几何与覆盖 | 朝向 / 尺寸 | 相机与观察点 |
+|---|---|---|---|
+| B1 | Square、Circle；Opaque 纹理 | World / World | 透视 + 正交；固定世界基准，调相机时位置随透视变化 |
+| B2 | Square；Opaque 纹理 | FaceCamera / World | 透视离中心摆放（各实例朝相机，屏幕轮廓可不同）；正交下平行且不退化成固定像素 |
+| B3 | Square、Circle；Opaque 纹理 | World / FixedPixelSize | 透视 + 正交，包含 resize；尺寸保持目标像素但朝向不自动面向相机 |
+| B4 | Square、Circle；Opaque 纹理 | FaceCamera / FixedPixelSize | 透视中心实例验证精确像素跨度；离中心或斜向实例只验证参考尺度/有界，不承诺包围盒恒像素 |
+| B5 | Cube；Opaque 纹理 | FaceCamera、World / World | 透视、正交；仅朝向时保持立体形状，World 固定旋转可对照 |
+| B6 | Cube；Opaque 纹理 | FaceCamera / FixedPixelSize | 透视 + 正交；确认三轴缩放/厚度、可见性和裁剪，不把 Cube 当纯四边形 |
+| B7 | Square、Circle；AlphaTest 纹理 | World、FaceCamera / World | 透视 + 正交；半透明/全透明镂空和裁切阈值可辨，检查 UV/翻转 |
+| B8 | Square、Circle；Dither | World、FaceCamera / FixedPixelSize | 透视 + 正交；使用有序/渐变 alpha 纹理，观察抖动镂空及相机移动时的采样变化；允许阈值近似而非逐像素稳定 |
+| B9 | Square、Cube；Opaque 或 AlphaTest | ScreenParallel、AxisLocked、VelocityAligned / World | 透视 + 正交；对照各自相机朝向和锁定/速度方向，含相机变化后不同行为的观察 |
+| B10 | Square、Circle；Opaque/AlphaTest | 上述新朝向 / FixedPixelSize | 选取代表性组合，验证固定像素与其他朝向独立；不为十种组合全部单独做程序 |
+
+B1–B10 可由一个覆盖展示程序按批次组织，避免重复基础设施；不要求完整笛卡尔积。每个批次使用明显不同的颜色/纹理/alpha 轮廓，并带有限帧数、超时和自退出。正交/透视切换与相机运动由环境变量或程序内确定性相位驱动，不能只截单帧作为完整验收。
+
+## 现有示例与复用
+
+- `example/Instancing/GPUInstanceBatch.cpp`：十种模式基础演示，已有 `GIB_MODE`、`GIB_ORTHO`、`GIB_FRAMES` 一类入口；作为矩阵所需命令行/相机约定的参考。
+- `example/Instancing/GPUInstanceStaticParticles.cpp`：静态随机粒子与纹理数组参考；本阶段不修改粒子运动。
+- `example/Instancing/GPUInstanceTextureArray.cpp`：逐实例纹理数组图层参考。
+- `example/Shadow/CardShadowSelfExclusion.cpp`：现有主光 `SunFacingCard` 代理、接收与自身排除的有限帧参考；见独立代理示例任务，不在本矩阵中重复算法。
+
+实现时应优先扩展现有示例的共享构造/纹理生成，或增加一个覆盖场景程序；不得复制粘贴多份相同实例调度逻辑。若现有示例已经包含部分 B 项，以复用和补齐可观察对照为准。
+
+## 显式代理阴影的独立示例范围
+
+`SunFacingCard` 不是观察相机驱动的 Billboard 本体阴影。后续示例使用固定主方向光、普通地面接收面和可辨别的投影，分为：
+
+| 编号 | 配置 | 观察点 |
+|---|---|---|
+| S1 | 普通 World 模型/地面投射并接收 | 基线 |
+| S2 | Billboard 显式 `SunFacingCard` 投射，地面接收 | 代理为世界尺寸、竖轴固定并朝主光；与观察相机朝向无关 |
+| S3 | 同一实例分别仅接收、仅投射、两者独立开关 | 接收与投射可独立配置，不默默互推 |
+| S4 | `SunFacingCard + exclude_self=true` | 自身不遮挡自己，其他物体/卡片仍投影；需要合法实例身份和接收路径 |
+| S5 | AlphaTest 代理纹理两个明显不同 alpha 图层 | 孔洞正确，阴影/颜色按同层身份读取；不使用透明混合或彩色阴影承诺 |
+| S6 | 主光接近竖直或代理尺寸无效 | 有明确退化行为或诊断；无 NaN/无界几何，不静默回退本体或另一层 |
+
+可复用 `CardShadowSelfExclusion` 和现有测试生成的输入，S1–S6 主要补面向使用者的可见组合与说明；若已有场景完整覆盖则只补文档入口和缺失对照，不新增重复算法。
+
+## 后续阶段的接口预留
+
+- **AlphaBlend 示例**：第 3 阶段契约确定后新增独立矩阵，覆盖相交 2D/3D、透明与不透明共场景、相机反向、透视/正交及透明投影限制。不得在本阶段用关闭深度测试冒充透明示例。
+- **观察相机阴影示例**：第 4 阶段策略决定后确定共享参考相机或独立视图场景；在此之前不得把 S2 标为“Billboard 本体阴影完成”。
+
+## 验证要点
+
+1. 每个可运行示例控制帧数并自动退出，验证层无新增错误。
+2. 覆盖模式用可辨纹理/轮廓，不能只改变透明度数值而看不出差异。
+3. 透视与正交均实际进入 GPU；相机/viewport 变化有可观察预期。
+4. 记录运行命令、帧数、帧范围、预期图和未覆盖项；历史测试或截图不作为本次新示例实测。
