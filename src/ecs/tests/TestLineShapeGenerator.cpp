@@ -179,6 +179,229 @@ namespace
               "LSG-16 far<=near 应失败");
     }
 
+    void TestDirectionalShapes()
+    {
+        LineShapeGeometry g;
+
+        Check(BuildLineShape(MakeLineSegmentShapeDesc({0.0f, 0.0f, 0.0f}, {2.0f, 0.0f, 0.0f}), g),
+              "LSG-21 LineSegment 生成成功");
+        Check(g.segments.GetCount() == 1, "LSG-21 LineSegment 应为 1 段");
+        Check(Near(g.segments[0].from.x, 0.0f) && Near(g.segments[0].to.x, 2.0f),
+              "LSG-21 LineSegment 端点应保持");
+        Check(!BuildLineShape(MakeLineSegmentShapeDesc({1.0f, 1.0f, 1.0f}, {1.0f, 1.0f, 1.0f}), g),
+              "LSG-21 LineSegment 零长度应失败");
+
+        Check(BuildLineShape(MakeRayShapeDesc({1.0f, 2.0f, 3.0f}, {0.0f, 0.0f, 5.0f}, 2.0f), g),
+              "LSG-22 Ray 生成成功");
+        Check(g.segments.GetCount() == 1 && Near(g.segments[0].to.z, 5.0f) && Near(g.segments[0].to.x, 1.0f),
+              "LSG-22 Ray 方向应归一化后按 length 延伸");
+        Check(!BuildLineShape(MakeRayShapeDesc({0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, 1.0f), g),
+              "LSG-22 Ray 零方向应失败");
+        Check(!BuildLineShape(MakeRayShapeDesc({0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, 0.0f), g),
+              "LSG-22 Ray 非正长度应失败");
+
+        Check(BuildLineShape(MakeArrowShapeDesc({0.0f, 0.0f, 0.0f}, {2.0f, 0.0f, 0.0f}, 0.4f, 0.2f), g),
+              "LSG-23 Arrow 生成成功");
+        Check(g.segments.GetCount() == 9, "LSG-23 Arrow 应为 1 段主干 + 8 段箭头");
+        Check(WithinBox(g, {2.0f, 0.2f, 0.2f}), "LSG-23 Arrow 顶点应在端点和宽度范围内");
+        Check(!BuildLineShape(MakeArrowShapeDesc({0.0f, 0.0f, 0.0f}, {0.4f, 0.0f, 0.0f}, 0.4f, 0.2f), g),
+              "LSG-23 Arrow 长度不足以容纳箭头应失败");
+        Check(!BuildLineShape(MakeArrowShapeDesc({0.0f, 0.0f, 0.0f}, {2.0f, 0.0f, 0.0f}, 0.4f, 0.0f), g),
+              "LSG-23 Arrow 零宽度应失败");
+
+        Check(BuildLineShape(MakeDoubleArrowShapeDesc({0.0f, 0.0f, 0.0f}, {2.0f, 0.0f, 0.0f}, 0.4f, 0.2f), g),
+              "LSG-24 DoubleArrow 生成成功");
+        Check(g.segments.GetCount() == 17, "LSG-24 DoubleArrow 应为 1 段主干 + 两端各 8 段箭头");
+        Check(WithinBox(g, {2.0f, 0.2f, 0.2f}), "LSG-24 DoubleArrow 顶点应在端点和宽度范围内");
+        Check(!BuildLineShape(MakeDoubleArrowShapeDesc({0.0f, 0.0f, 0.0f}, {0.8f, 0.0f, 0.0f}, 0.4f, 0.2f), g),
+              "LSG-24 DoubleArrow 长度不足以容纳两端箭头应失败");
+    }
+
+    void TestCurvesAndPlanes()
+    {
+        LineShapeGeometry g;
+
+        Check(BuildLineShape(MakeCircleShapeDesc(2.0f, 16), g), "LSG-25 Circle 生成成功");
+        Check(g.segments.GetCount() == 16, "LSG-25 Circle 段数等于 segments");
+        Check(WithinBox(g, {2.0f, 2.0f, 0.0f}), "LSG-25 Circle 应在 XY 平面半径范围内");
+
+        Check(BuildLineShape(MakeArcShapeDesc(2.0f, 0.0f, 90.0f, 4), g), "LSG-26 Arc 生成成功");
+        Check(g.segments.GetCount() == 4, "LSG-26 Arc 段数等于 segments");
+        Check(Near(g.segments[0].from.x, 2.0f) && Near(g.segments[0].from.y, 0.0f),
+              "LSG-26 Arc 起点应在 +X");
+        Check(Near(g.segments[3].to.x, 0.0f) && Near(g.segments[3].to.y, 2.0f),
+              "LSG-26 Arc 终点应在 +Y");
+        Check(BuildLineShape(MakeArcShapeDesc(1.0f, 0.0f, -90.0f, 4), g) && g.segments.GetCount() == 4,
+              "LSG-26 Arc 应支持负扫角");
+        Check(!BuildLineShape(MakeArcShapeDesc(1.0f, 0.0f, 0.0f, 4), g), "LSG-26 Arc 零扫角应失败");
+        Check(!BuildLineShape(MakeArcShapeDesc(1.0f, 0.0f, 361.0f, 4), g), "LSG-26 Arc 扫角超过 360 应失败");
+
+        Check(BuildLineShape(MakeSectorShapeDesc(2.0f, 0.0f, 90.0f, 4), g), "LSG-27 Sector 生成成功");
+        Check(g.segments.GetCount() == 6, "LSG-27 Sector 应为弧 4 段 + 两条半径");
+        Check(BuildLineShape(MakeSectorShapeDesc(2.0f, 0.0f, 360.0f, 8), g), "LSG-27 Sector 满圆生成成功");
+        Check(g.segments.GetCount() == 8, "LSG-27 Sector 满圆不应产生退化半径");
+
+        Check(BuildLineShape(MakeRectangleShapeDesc(4.0f, 2.0f), g), "LSG-28 Rectangle 生成成功");
+        Check(g.segments.GetCount() == 4 && WithinBox(g, {2.0f, 1.0f, 0.0f}), "LSG-28 Rectangle 应为 XY 平面矩形");
+
+        Check(BuildLineShape(MakePlaneGridShapeDesc(2.0f, 3.0f, 2, 2), g), "LSG-29 PlaneGrid 生成成功");
+        Check(g.segments.GetCount() == 6, "LSG-29 PlaneGrid 应为 (sx+1)+(sy+1) 条网格线");
+        uint32_t primary = 0;
+        uint32_t secondary = 0;
+        for (int i = 0; i < g.segments.GetCount(); ++i)
+        {
+            if (g.segments[i].role == LineColorRole::Primary) ++primary;
+            if (g.segments[i].role == LineColorRole::Secondary) ++secondary;
+        }
+        Check(primary == 4 && secondary == 2, "LSG-29 PlaneGrid 外边界 Primary、内部 Secondary");
+        Check(WithinBox(g, {1.0f, 1.5f, 0.0f}), "LSG-29 PlaneGrid 应在指定尺寸范围内");
+        Check(!BuildLineShape(MakePlaneGridShapeDesc(2.0f, 2.0f, 0, 2), g), "LSG-29 PlaneGrid 零细分应失败");
+        Check(BuildLineShape(MakePlaneGridShapeDesc(2.0f, 2.0f, 1000, 1000), g) && g.segments.GetCount() == 130,
+              "LSG-29 PlaneGrid 细分应夹取上界");
+    }
+
+    void TestVolumeAndMarkerShapes()
+    {
+        LineShapeGeometry g;
+
+        Check(BuildLineShape(MakeTruncatedConeShapeDesc(0.5f, 0.25f, 2.0f, 12, 4), g), "LSG-30 TruncatedCone 生成成功");
+        Check(g.segments.GetCount() == 12 + 12 + 4, "LSG-30 TruncatedCone 应为上下环 + 母线");
+        Check(WithinBox(g, {0.5f, 0.5f, 1.0f}), "LSG-30 TruncatedCone 应在尺寸范围内");
+        Check(BuildLineShape(MakeTruncatedConeShapeDesc(0.5f, 0.0f, 2.0f, 12, 4), g) && g.segments.GetCount() == 12 + 4,
+              "LSG-30 TruncatedCone 零上半径只生成下环与母线");
+        Check(!BuildLineShape(MakeTruncatedConeShapeDesc(0.0f, 0.0f, 1.0f, 12, 4), g),
+              "LSG-30 TruncatedCone 两端半径均为零应失败");
+        Check(!BuildLineShape(MakeTruncatedConeShapeDesc(-0.5f, 0.2f, 1.0f, 12, 4), g),
+              "LSG-30 TruncatedCone 负半径应失败");
+
+        Check(BuildLineShape(MakePyramidShapeDesc(2.0f, 4.0f, 2.0f), g), "LSG-31 Pyramid 生成成功");
+        Check(g.segments.GetCount() == 8 && WithinBox(g, {1.0f, 2.0f, 1.0f}), "LSG-31 Pyramid 应为底 4 边 + 4 棱");
+        Check(!BuildLineShape(MakePyramidShapeDesc(0.0f, 1.0f, 1.0f), g), "LSG-31 Pyramid 零底宽应失败");
+
+        Check(BuildLineShape(MakeTruncatedPyramidShapeDesc(2.0f, 2.0f, 1.0f, 1.0f, 2.0f), g), "LSG-32 TruncatedPyramid 生成成功");
+        Check(g.segments.GetCount() == 12 && WithinBox(g, {1.0f, 1.0f, 1.0f}), "LSG-32 TruncatedPyramid 应为上下矩形 + 4 侧棱");
+        Check(!BuildLineShape(MakeTruncatedPyramidShapeDesc(1.0f, 1.0f, 0.0f, 1.0f, 1.0f), g),
+              "LSG-32 TruncatedPyramid 零顶宽应失败");
+
+        Check(BuildLineShape(MakeCrossShapeDesc(0.5f), g), "LSG-33 Cross 生成成功");
+        Check(g.segments.GetCount() == 3 && WithinBox(g, {0.5f, 0.5f, 0.5f}), "LSG-33 Cross 应为 3 条过原点线段");
+        Check(!BuildLineShape(MakeCrossShapeDesc(0.0f), g), "LSG-33 Cross 零半长应失败");
+
+        Check(BuildLineShape(MakeDiamondShapeDesc({2.0f, 4.0f, 6.0f}), g), "LSG-34 Diamond 生成成功");
+        Check(g.segments.GetCount() == 12 && WithinBox(g, {1.0f, 2.0f, 3.0f}), "LSG-34 Diamond 应为 12 边八面体");
+        Check(!BuildLineShape(MakeDiamondShapeDesc({1.0f, 0.0f, 1.0f}), g), "LSG-34 Diamond 零尺寸应失败");
+
+        Check(BuildLineShape(MakeMarkerShapeDesc(0.25f, 1.0f), g), "LSG-35 Marker 生成成功");
+        Check(g.segments.GetCount() == 24 + 4, "LSG-35 Marker 应为环 + 4 条汇聚线");
+        Check(WithinBox(g, {0.25f, 0.25f, 1.0f}), "LSG-35 Marker 应在半径/高度范围内");
+        Check(!BuildLineShape(MakeMarkerShapeDesc(0.25f, -1.0f), g), "LSG-35 Marker 负高度应失败");
+
+        LineShapeDesc compound;
+        compound.type = LineShapeType::Compound;
+        compound.compound_part_count = 1;
+        compound.compound_parts[0].type = LineShapeType::Diamond;
+        compound.compound_parts[0].params.diamond.size = {1.0f, 1.0f, 1.0f};
+        Check(BuildLineShape(compound, g) && g.segments.GetCount() == 12, "LSG-36 Compound 应支持新形状类型");
+    }
+
+    void TestPathsTorusAndRings()
+    {
+        LineShapeGeometry g;
+        const math::Vector3f line[3] = {{0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, {2.0f, 0.0f, 0.0f}};
+
+        Check(BuildLineShape(MakePolylineShapeDesc(line, 3, false), g), "LSG-37 Polyline 生成成功");
+        Check(g.segments.GetCount() == 2, "LSG-37 开放折线应为 2 段");
+        Check(BuildLineShape(MakePolylineShapeDesc(line, 3, true), g) && g.segments.GetCount() == 3,
+              "LSG-37 闭合折线应补末点到首点");
+        const math::Vector3f duplicate[3] = {{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}};
+        Check(BuildLineShape(MakePolylineShapeDesc(duplicate, 3, false), g) && g.segments.GetCount() == 1,
+              "LSG-37 Polyline 应跳过零长度相邻段");
+        Check(!BuildLineShape(MakePolylineShapeDesc(line, 1, false), g), "LSG-37 Polyline 少于 2 点应失败");
+        LineShapeDesc too_many = MakePolylineShapeDesc(line, 3, false);
+        too_many.params.polyline.point_count = kLineShapeMaxPolylinePoints + 1;
+        Check(!BuildLineShape(too_many, g), "LSG-37 Polyline 超过容量应失败");
+        const math::Vector3f all_same[2] = {{1.0f, 1.0f, 1.0f}, {1.0f, 1.0f, 1.0f}};
+        Check(!BuildLineShape(MakePolylineShapeDesc(all_same, 2, false), g), "LSG-37 Polyline 全退化为一点应失败");
+
+        Check(BuildLineShape(MakePathArrowShapeDesc(line, 3, 0.2f, false), g), "LSG-38 PathArrow 生成成功");
+        Check(g.segments.GetCount() == 2 + 8, "LSG-38 PathArrow 默认仅在终点加 8 段箭头");
+        Check(BuildLineShape(MakePathArrowShapeDesc(line, 3, 0.2f, true), g), "LSG-38 PathArrow 每段箭头生成成功");
+        Check(g.segments.GetCount() == 2 + 16, "LSG-38 PathArrow 每段应有 2 个箭头");
+        const math::Vector3f short_path[2] = {{0.0f, 0.0f, 0.0f}, {0.15f, 0.0f, 0.0f}};
+        Check(!BuildLineShape(MakePathArrowShapeDesc(short_path, 2, 0.2f, false), g),
+              "LSG-38 PathArrow 末端不足以容纳箭头应失败");
+
+        Check(BuildLineShape(MakeTorusShapeDesc(1.0f, 0.25f, 12, 6, 4), g), "LSG-39 Torus 生成成功");
+        Check(g.segments.GetCount() == 4 * 12 + 4 * 6, "LSG-39 Torus 应为 4 条纬线 + section_count 个截面");
+        Check(WithinBox(g, {1.25f, 1.25f, 0.25f}), "LSG-39 Torus 应在外半径与副半径范围内");
+        Check(!BuildLineShape(MakeTorusShapeDesc(1.0f, 1.0f, 12, 6, 4), g), "LSG-39 Torus minor>=major 应失败");
+        Check(!BuildLineShape(MakeTorusShapeDesc(1.0f, 0.0f, 12, 6, 4), g), "LSG-39 Torus 零副半径应失败");
+
+        Check(BuildLineShape(MakeRotationRingsShapeDesc(1.0f, 12, 360.0f), g), "LSG-40 RotationRings 生成成功");
+        Check(g.segments.GetCount() == 36, "LSG-40 RotationRings 应为 3 个环");
+        uint32_t role_counts[6] = {0, 0, 0, 0, 0, 0};
+        for (int i = 0; i < g.segments.GetCount(); ++i)
+        {
+            const size_t r = static_cast<size_t>(g.segments[i].role);
+            if (r < 6) ++role_counts[r];
+        }
+        Check(role_counts[size_t(LineColorRole::AxisX)] == 12
+           && role_counts[size_t(LineColorRole::AxisY)] == 12
+           && role_counts[size_t(LineColorRole::AxisZ)] == 12,
+              "LSG-40 RotationRings 应分别使用 X/Y/Z 角色");
+        Check(BuildLineShape(MakeRotationRingsShapeDesc(1.0f, 12, 90.0f), g) && g.segments.GetCount() == 36,
+              "LSG-40 RotationRings 开口仍生成三段圆弧");
+        Check(!BuildLineShape(MakeRotationRingsShapeDesc(1.0f, 12, 0.0f), g), "LSG-40 RotationRings 零扫角应失败");
+        Check(!BuildLineShape(MakeRotationRingsShapeDesc(1.0f, 12, 361.0f), g), "LSG-40 RotationRings 超过 360 应失败");
+    }
+
+    void TestRetroCamera()
+    {
+        LineShapeGeometry g;
+        Check(BuildLineShape(MakeRetroCameraShapeDesc(0.5f), g), "LSG-41 RetroCamera 生成成功");
+        Check(g.segments.GetCount() == 12 + 2 * (2 * 24 + 4) + (2 * 24 + 4),
+              "LSG-41 RetroCamera 应为机身盒 + 两个胶卷圆柱 + 镜头截锥");
+        Check(AllFinite(g), "LSG-41 RetroCamera 顶点应有限");
+        Check(WithinBox(g, {0.35f, 0.575f, 0.55f}), "LSG-41 RetroCamera 应在外接范围内");
+        Check(!WithinBox(g, {0.36f, 0.58f, 0.26f}),
+              "LSG-41 RetroCamera 应超出机身前后范围（胶卷与镜头）");
+
+        uint32_t roles[6] = {0, 0, 0, 0, 0, 0};
+        bool lens_only_front = true;
+        bool reel_above_body = true;
+        float min_z = 1e9f;
+        float max_z = -1e9f;
+        float max_y = -1e9f;
+        for (int i = 0; i < g.segments.GetCount(); ++i)
+        {
+            const auto &s = g.segments[i];
+            const size_t r = static_cast<size_t>(s.role);
+            if (r < 6) ++roles[r];
+            min_z = s.from.z < min_z ? s.from.z : min_z;
+            min_z = s.to.z < min_z ? s.to.z : min_z;
+            max_z = s.from.z > max_z ? s.from.z : max_z;
+            max_z = s.to.z > max_z ? s.to.z : max_z;
+            max_y = s.from.y > max_y ? s.from.y : max_y;
+            max_y = s.to.y > max_y ? s.to.y : max_y;
+            if (s.role == LineColorRole::Accent)
+                lens_only_front = lens_only_front && s.from.z <= -0.25f + 1e-4f && s.to.z <= -0.25f + 1e-4f;
+            if (s.role == LineColorRole::Secondary)
+                reel_above_body = reel_above_body && s.from.y >= 0.225f - 1e-4f && s.to.y >= 0.225f - 1e-4f;
+        }
+        Check(Near(min_z, -0.55f) && Near(max_z, 0.3125f) && Near(max_y, 0.575f),
+              "LSG-41 RetroCamera 镜头前端 z、胶卷后缘与顶部范围正确");
+        Check(reel_above_body, "LSG-41 RetroCamera 胶卷应位于机身顶部上方");
+        Check(roles[size_t(LineColorRole::Primary)] == 12
+           && roles[size_t(LineColorRole::Secondary)] == 104
+           && roles[size_t(LineColorRole::Accent)] == 52,
+              "LSG-41 RetroCamera 机身/胶卷/镜头颜色角色数量正确");
+        Check(lens_only_front, "LSG-41 RetroCamera 镜头应全部位于机身前端 -Z");
+        Check(!BuildLineShape(MakeRetroCameraShapeDesc(0.0f), g), "LSG-41 RetroCamera 零机身尺度应失败");
+        LineShapeDesc bad = MakeRetroCameraShapeDesc(0.5f);
+        bad.params.retro_camera.lens_length_scale = 0.0f;
+        Check(!BuildLineShape(bad, g), "LSG-41 RetroCamera 零镜头比例应失败");
+    }
+
     void TestCompoundAndDeterminism()
     {
         LineShapeDesc compound;
@@ -253,6 +476,11 @@ int main()
     TestRoundedBox();
     TestSphereCapsuleCylinder();
     TestConeAndCamera();
+    TestDirectionalShapes();
+    TestCurvesAndPlanes();
+    TestVolumeAndMarkerShapes();
+    TestPathsTorusAndRings();
+    TestRetroCamera();
     TestCompoundAndDeterminism();
 
     if (g_failed > 0)

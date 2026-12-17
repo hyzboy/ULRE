@@ -60,6 +60,28 @@ namespace hgl::ecs
         Camera,
         Compound,
 
+        // 以下类型只追加，保持既有枚举数值不变。
+        LineSegment,
+        Ray,
+        Arrow,
+        DoubleArrow,
+        Circle,
+        Arc,
+        Sector,
+        Rectangle,
+        PlaneGrid,
+        TruncatedCone,
+        Pyramid,
+        TruncatedPyramid,
+        Cross,
+        Diamond,
+        Marker,
+        Polyline,
+        PathArrow,
+        Torus,
+        RotationRings,
+        RetroCamera,
+
         Count
     };
 
@@ -126,6 +148,148 @@ namespace hgl::ecs
         float body_size = 0.12f;
     };
 
+    struct LineSegmentShapeDesc
+    {
+        math::Vector3f from{0.0f, 0.0f, 0.0f};
+        math::Vector3f to{0.0f, 0.0f, 1.0f};
+    };
+
+    struct RayShapeDesc
+    {
+        math::Vector3f origin{0.0f, 0.0f, 0.0f};
+        math::Vector3f direction{0.0f, 0.0f, 1.0f};
+        float length = 1.0f;
+    };
+
+    struct ArrowShapeDesc
+    {
+        math::Vector3f from{0.0f, 0.0f, 0.0f};
+        math::Vector3f to{0.0f, 0.0f, 1.0f};
+        float head_length = 0.2f;
+        float head_width = 0.1f;
+    };
+
+    struct CircleShapeDesc
+    {
+        float radius = 1.0f;
+        uint32_t segments = 32;
+    };
+
+    struct ArcShapeDesc
+    {
+        float radius = 1.0f;
+        float start_angle_deg = 0.0f;
+        float sweep_angle_deg = 90.0f;
+        uint32_t segments = 16;
+    };
+
+    struct SectorShapeDesc
+    {
+        float radius = 1.0f;
+        float start_angle_deg = 0.0f;
+        float sweep_angle_deg = 90.0f;
+        uint32_t segments = 16;
+    };
+
+    struct RectangleShapeDesc
+    {
+        float width = 1.0f;
+        float height = 1.0f;
+    };
+
+    struct PlaneGridShapeDesc
+    {
+        float width = 2.0f;
+        float height = 2.0f;
+        uint32_t subdivisions_x = 4;
+        uint32_t subdivisions_y = 4;
+    };
+
+    struct TruncatedConeShapeDesc
+    {
+        float bottom_radius = 0.5f;
+        float top_radius = 0.3f;
+        float height = 1.0f;
+        uint32_t segments = 24;
+        uint32_t meridian_count = 4;
+    };
+
+    struct PyramidShapeDesc
+    {
+        float base_width = 1.0f;
+        float base_depth = 1.0f;
+        float height = 1.0f;
+    };
+
+    struct TruncatedPyramidShapeDesc
+    {
+        float bottom_width = 1.0f;
+        float bottom_depth = 1.0f;
+        float top_width = 0.5f;
+        float top_depth = 0.5f;
+        float height = 1.0f;
+    };
+
+    struct CrossShapeDesc
+    {
+        float half_length = 0.5f;
+    };
+
+    struct DiamondShapeDesc
+    {
+        math::Vector3f size{1.0f, 1.0f, 1.0f};
+    };
+
+    struct MarkerShapeDesc
+    {
+        float radius = 0.25f;
+        float height = 1.0f;
+    };
+
+    inline constexpr uint32_t kLineShapeMaxPolylinePoints = 32;
+
+    struct PolylineShapeDesc
+    {
+        uint32_t point_count = 0;
+        math::Vector3f points[kLineShapeMaxPolylinePoints]{};
+        bool closed = false;
+    };
+
+    struct PathArrowShapeDesc
+    {
+        uint32_t point_count = 0;
+        math::Vector3f points[kLineShapeMaxPolylinePoints]{};
+        float arrow_size = 0.15f;
+        bool arrow_at_each_segment = false;
+    };
+
+    struct TorusShapeDesc
+    {
+        float major_radius = 1.0f;
+        float minor_radius = 0.25f;
+        uint32_t major_segments = 32;
+        uint32_t minor_segments = 8;
+        uint32_t section_count = 8;
+    };
+
+    struct RotationRingsShapeDesc
+    {
+        float radius = 1.0f;
+        uint32_t segments = 32;
+        float sweep_angle_deg = 360.0f;
+    };
+
+    struct RetroCameraShapeDesc
+    {
+        float body_size = 0.5f;
+        float reel_radius_scale = 0.35f;
+        float reel_thickness_scale = 0.12f;
+        float reel_spacing_scale = 0.55f;
+        float lens_length_scale = 0.6f;
+        float lens_rear_radius_scale = 0.3f;
+        float lens_front_radius_scale = 0.22f;
+    };
+
     /// 一种形状的全部参数（各类型共用同一存储，按 type 读取对应成员）。
     struct LineShapeParams
     {
@@ -138,6 +302,27 @@ namespace hgl::ecs
         SpotlightConeShapeDesc spotlight_cone;
         CameraFrustumShapeDesc camera_frustum;
         CameraShapeDesc camera;
+
+        LineSegmentShapeDesc line_segment;
+        RayShapeDesc ray;
+        ArrowShapeDesc arrow;
+        ArrowShapeDesc double_arrow;
+        CircleShapeDesc circle;
+        ArcShapeDesc arc;
+        SectorShapeDesc sector;
+        RectangleShapeDesc rectangle;
+        PlaneGridShapeDesc plane_grid;
+        TruncatedConeShapeDesc truncated_cone;
+        PyramidShapeDesc pyramid;
+        TruncatedPyramidShapeDesc truncated_pyramid;
+        CrossShapeDesc cross;
+        DiamondShapeDesc diamond;
+        MarkerShapeDesc marker;
+        PolylineShapeDesc polyline;
+        PathArrowShapeDesc path_arrow;
+        TorusShapeDesc torus;
+        RotationRingsShapeDesc rotation_rings;
+        RetroCameraShapeDesc retro_camera;
     };
 
     inline constexpr uint32_t kLineShapeMaxCompoundParts = 8;
@@ -271,6 +456,260 @@ namespace hgl::ecs
         d.params.camera.frustum.near_plane = near_plane;
         d.params.camera.frustum.far_plane = far_plane;
         d.params.camera.body_size = body_size;
+        return d;
+    }
+
+    inline LineShapeDesc MakeLineSegmentShapeDesc(const math::Vector3f &from,
+                                                  const math::Vector3f &to)
+    {
+        LineShapeDesc d;
+        d.type = LineShapeType::LineSegment;
+        d.params.line_segment.from = from;
+        d.params.line_segment.to = to;
+        return d;
+    }
+
+    inline LineShapeDesc MakeRayShapeDesc(const math::Vector3f &origin,
+                                          const math::Vector3f &direction,
+                                          const float length = 1.0f)
+    {
+        LineShapeDesc d;
+        d.type = LineShapeType::Ray;
+        d.params.ray.origin = origin;
+        d.params.ray.direction = direction;
+        d.params.ray.length = length;
+        return d;
+    }
+
+    inline LineShapeDesc MakeArrowShapeDesc(const math::Vector3f &from,
+                                            const math::Vector3f &to,
+                                            const float head_length = 0.2f,
+                                            const float head_width = 0.1f)
+    {
+        LineShapeDesc d;
+        d.type = LineShapeType::Arrow;
+        d.params.arrow.from = from;
+        d.params.arrow.to = to;
+        d.params.arrow.head_length = head_length;
+        d.params.arrow.head_width = head_width;
+        return d;
+    }
+
+    inline LineShapeDesc MakeDoubleArrowShapeDesc(const math::Vector3f &from,
+                                                  const math::Vector3f &to,
+                                                  const float head_length = 0.2f,
+                                                  const float head_width = 0.1f)
+    {
+        LineShapeDesc d;
+        d.type = LineShapeType::DoubleArrow;
+        d.params.double_arrow.from = from;
+        d.params.double_arrow.to = to;
+        d.params.double_arrow.head_length = head_length;
+        d.params.double_arrow.head_width = head_width;
+        return d;
+    }
+
+    inline LineShapeDesc MakeCircleShapeDesc(const float radius,
+                                             const uint32_t segments = 32)
+    {
+        LineShapeDesc d;
+        d.type = LineShapeType::Circle;
+        d.params.circle.radius = radius;
+        d.params.circle.segments = segments;
+        return d;
+    }
+
+    inline LineShapeDesc MakeArcShapeDesc(const float radius,
+                                          const float start_angle_deg,
+                                          const float sweep_angle_deg,
+                                          const uint32_t segments = 16)
+    {
+        LineShapeDesc d;
+        d.type = LineShapeType::Arc;
+        d.params.arc.radius = radius;
+        d.params.arc.start_angle_deg = start_angle_deg;
+        d.params.arc.sweep_angle_deg = sweep_angle_deg;
+        d.params.arc.segments = segments;
+        return d;
+    }
+
+    inline LineShapeDesc MakeSectorShapeDesc(const float radius,
+                                             const float start_angle_deg,
+                                             const float sweep_angle_deg,
+                                             const uint32_t segments = 16)
+    {
+        LineShapeDesc d;
+        d.type = LineShapeType::Sector;
+        d.params.sector.radius = radius;
+        d.params.sector.start_angle_deg = start_angle_deg;
+        d.params.sector.sweep_angle_deg = sweep_angle_deg;
+        d.params.sector.segments = segments;
+        return d;
+    }
+
+    inline LineShapeDesc MakeRectangleShapeDesc(const float width,
+                                                const float height)
+    {
+        LineShapeDesc d;
+        d.type = LineShapeType::Rectangle;
+        d.params.rectangle.width = width;
+        d.params.rectangle.height = height;
+        return d;
+    }
+
+    inline LineShapeDesc MakePlaneGridShapeDesc(const float width,
+                                                const float height,
+                                                const uint32_t subdivisions_x = 4,
+                                                const uint32_t subdivisions_y = 4)
+    {
+        LineShapeDesc d;
+        d.type = LineShapeType::PlaneGrid;
+        d.params.plane_grid.width = width;
+        d.params.plane_grid.height = height;
+        d.params.plane_grid.subdivisions_x = subdivisions_x;
+        d.params.plane_grid.subdivisions_y = subdivisions_y;
+        return d;
+    }
+
+    inline LineShapeDesc MakeTruncatedConeShapeDesc(const float bottom_radius,
+                                                    const float top_radius,
+                                                    const float height,
+                                                    const uint32_t segments = 24,
+                                                    const uint32_t meridian_count = 4)
+    {
+        LineShapeDesc d;
+        d.type = LineShapeType::TruncatedCone;
+        d.params.truncated_cone.bottom_radius = bottom_radius;
+        d.params.truncated_cone.top_radius = top_radius;
+        d.params.truncated_cone.height = height;
+        d.params.truncated_cone.segments = segments;
+        d.params.truncated_cone.meridian_count = meridian_count;
+        return d;
+    }
+
+    inline LineShapeDesc MakePyramidShapeDesc(const float base_width,
+                                              const float base_depth,
+                                              const float height)
+    {
+        LineShapeDesc d;
+        d.type = LineShapeType::Pyramid;
+        d.params.pyramid.base_width = base_width;
+        d.params.pyramid.base_depth = base_depth;
+        d.params.pyramid.height = height;
+        return d;
+    }
+
+    inline LineShapeDesc MakeTruncatedPyramidShapeDesc(const float bottom_width,
+                                                       const float bottom_depth,
+                                                       const float top_width,
+                                                       const float top_depth,
+                                                       const float height)
+    {
+        LineShapeDesc d;
+        d.type = LineShapeType::TruncatedPyramid;
+        d.params.truncated_pyramid.bottom_width = bottom_width;
+        d.params.truncated_pyramid.bottom_depth = bottom_depth;
+        d.params.truncated_pyramid.top_width = top_width;
+        d.params.truncated_pyramid.top_depth = top_depth;
+        d.params.truncated_pyramid.height = height;
+        return d;
+    }
+
+    inline LineShapeDesc MakeCrossShapeDesc(const float half_length)
+    {
+        LineShapeDesc d;
+        d.type = LineShapeType::Cross;
+        d.params.cross.half_length = half_length;
+        return d;
+    }
+
+    inline LineShapeDesc MakeDiamondShapeDesc(const math::Vector3f &size)
+    {
+        LineShapeDesc d;
+        d.type = LineShapeType::Diamond;
+        d.params.diamond.size = size;
+        return d;
+    }
+
+    inline LineShapeDesc MakeMarkerShapeDesc(const float radius,
+                                             const float height)
+    {
+        LineShapeDesc d;
+        d.type = LineShapeType::Marker;
+        d.params.marker.radius = radius;
+        d.params.marker.height = height;
+        return d;
+    }
+
+    inline LineShapeDesc MakePolylineShapeDesc(const math::Vector3f *points,
+                                               const uint32_t point_count,
+                                               const bool closed = false)
+    {
+        LineShapeDesc d;
+        d.type = LineShapeType::Polyline;
+        d.params.polyline.point_count = point_count;
+        d.params.polyline.closed = closed;
+        const uint32_t copy_count = point_count < kLineShapeMaxPolylinePoints ? point_count : kLineShapeMaxPolylinePoints;
+        if (points)
+        {
+            for (uint32_t i = 0; i < copy_count; ++i)
+                d.params.polyline.points[i] = points[i];
+        }
+        return d;
+    }
+
+    inline LineShapeDesc MakePathArrowShapeDesc(const math::Vector3f *points,
+                                                const uint32_t point_count,
+                                                const float arrow_size = 0.15f,
+                                                const bool arrow_at_each_segment = false)
+    {
+        LineShapeDesc d;
+        d.type = LineShapeType::PathArrow;
+        d.params.path_arrow.point_count = point_count;
+        d.params.path_arrow.arrow_size = arrow_size;
+        d.params.path_arrow.arrow_at_each_segment = arrow_at_each_segment;
+        const uint32_t copy_count = point_count < kLineShapeMaxPolylinePoints ? point_count : kLineShapeMaxPolylinePoints;
+        if (points)
+        {
+            for (uint32_t i = 0; i < copy_count; ++i)
+                d.params.path_arrow.points[i] = points[i];
+        }
+        return d;
+    }
+
+    inline LineShapeDesc MakeTorusShapeDesc(const float major_radius,
+                                             const float minor_radius,
+                                             const uint32_t major_segments = 32,
+                                             const uint32_t minor_segments = 8,
+                                             const uint32_t section_count = 8)
+    {
+        LineShapeDesc d;
+        d.type = LineShapeType::Torus;
+        d.params.torus.major_radius = major_radius;
+        d.params.torus.minor_radius = minor_radius;
+        d.params.torus.major_segments = major_segments;
+        d.params.torus.minor_segments = minor_segments;
+        d.params.torus.section_count = section_count;
+        return d;
+    }
+
+    inline LineShapeDesc MakeRotationRingsShapeDesc(const float radius,
+                                                     const uint32_t segments = 32,
+                                                     const float sweep_angle_deg = 360.0f)
+    {
+        LineShapeDesc d;
+        d.type = LineShapeType::RotationRings;
+        d.params.rotation_rings.radius = radius;
+        d.params.rotation_rings.segments = segments;
+        d.params.rotation_rings.sweep_angle_deg = sweep_angle_deg;
+        return d;
+    }
+
+    inline LineShapeDesc MakeRetroCameraShapeDesc(const float body_size = 0.5f)
+    {
+        LineShapeDesc d;
+        d.type = LineShapeType::RetroCamera;
+        d.params.retro_camera.body_size = body_size;
         return d;
     }
 
