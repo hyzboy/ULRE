@@ -956,6 +956,7 @@ add_ecs_test(TestInstanceTransformGPU tests/TestInstanceTransformGPU.cpp)
 add_ecs_test(TestInstanceAlphaBlendGPU tests/TestInstanceAlphaBlendGPU.cpp)
 add_ecs_test(TestMultiframeOffscreenGPU tests/TestMultiframeOffscreenGPU.cpp)
 add_ecs_test(TestInstanceShadowGPU tests/TestInstanceShadowGPU.cpp)
+add_ecs_test(TestBillboardReferenceShadowGPU tests/TestBillboardReferenceShadowGPU.cpp)
 add_ecs_test(TestCardShadowGPU tests/TestCardShadowGPU.cpp)
 add_ecs_test(TestCardShadowLayersGPU tests/TestCardShadowLayersGPU.cpp)
 add_ecs_test(TestCardShadowRasterGPU tests/TestCardShadowRasterGPU.cpp)
@@ -1900,6 +1901,14 @@ if(BUILD_TESTING)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(
         TestInstanceShadowGPU
+        PROPERTIES LABELS "ecs;render;gpu;instance;shadow" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
+
+    add_test(
+        NAME TestBillboardReferenceShadowGPU
+        COMMAND TestBillboardReferenceShadowGPU
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestBillboardReferenceShadowGPU
         PROPERTIES LABELS "ecs;render;gpu;instance;shadow" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
 
     add_test(
