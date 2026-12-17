@@ -2,17 +2,25 @@
 
 ## 决定
 
-在无法等待额外策略确认的执行会话中，采用最小、可验证的 **单参考观察相机** 方案；不把该决定描述为每视图独立阴影。
+采用最小、可验证的 **单参考观察相机** 方案；不把该决定描述为每视图独立阴影。
 
 1. 每个世界继续仅有一套主方向光 CSM 与 ShadowInfo。普通 `World + World` 本体阴影行为不变。
-2. 视图相关实例（FaceCamera、ScreenParallel、AxisLocked、VelocityAligned 及任何 FixedPixelSize）默认不投影；必须显式选定一个参考观察视图后才允许提交为 caster。无有效参考相机、viewport 或投影时诊断并跳过该批 caster，禁止回退到光源相机或主视图之外的相机。
-3. 参考观察视图提供位置、视图方向、up/right、投影和实际观察 viewport，用于求出实例世界几何；之后只用光源 view-projection 投影到级联深度。FixedPixelSize 使用参考 viewport，不使用阴影图分辨率。
-4. 同世界的其他颜色视图共享这套阴影结果。它们可见的 Billboard 形状若与参考视图不同，不保证阴影匹配；文档和示例必须明确这一限制。需要各视图独立阴影属于后续扩展，不在本策略内宣称完成。
-5. `SunFacingCard` 仍是显式 opt-in 的独立代理，不读取观察相机。AlphaBlend 默认不投射；其近似遮罩/代理未定义。AlphaTest/Dither 沿用主光 CSM 的遮罩与逐实例 layer 语义，但须在视图相关 caster 实现中逐模式验收。
-6. 参考相机、投影、viewport、变换策略或资源状态改变都可能改变 caster 世界几何：视图相关 caster 不进入无条件静态缓存，按当前参考视图与资源状态刷新；原 World 静态缓存、滚动条带及失败回退不回归。
+2. **`FixedPixelSize` 无论朝向策略为何都永不投影。** 固定屏幕空间尺寸的 Billboard 是视图特效，不代表世界中的实体几何；它不进入阴影资格检查、阴影变换、阴影缓存或参考相机 viewport 计算。
+3. 只有 `World` 尺寸的 Billboard 具有投影资格。其中 `World + World` 保持既有本体阴影路径；视图相关朝向（FaceCameraLocalY、ScreenParallel、AxisLocked、VelocityAligned）必须显式启用投影，并显式指定一个参考观察视图后才允许作为 caster。资格不等于默认投影。
+4. 参考观察视图提供位置、视图方向、up/right 和投影，用于求出世界尺寸实例的世界空间几何；之后只用光源 view-projection 投影到级联深度。无需为 FixedPixelSize 传观察 viewport，也不得用阴影图分辨率替代观察 viewport。无有效参考相机、相机行不属于当前 World 或投影无效时，诊断并跳过该批 caster；禁止回退到光源相机。
+5. 同世界的其他颜色视图共享这套阴影结果。它们可见的 Billboard 形状若与参考视图不同，不保证阴影匹配。
+6. `SunFacingCard` 仍是显式 opt-in 的独立代理，不读取观察相机。AlphaBlend 一律不投射且不得静默进入阴影 pass；其近似遮罩/代理未定义。AlphaTest/Dither 沿用主光 CSM 的遮罩与逐实例 layer 语义，并须在视图相关 caster 实现中逐模式验收。
+7. 参考相机视图/投影、变换策略或相关实例/纹理资源状态改变都可能改变 caster 世界几何：视图相关 caster 不进入无条件静态缓存，按当前参考视图与资源状态刷新；首版允许参考相机变化时使受影响的静态级联失效，不提前做每视图缓存。原 World 静态缓存、滚动条带及失败回退不回归。
+
+## 相机数据传递
+
+- `RootAddresses::camera_row` 继续表示当前 pass 的活动相机。在阴影 pass 中它是光源相机，继续负责最终的投影。
+- `RootAddresses::reference_camera_row` 保存同一 World 中显式参考相机的相机行，只供视图相关 Billboard 朝向求世界几何；不是第二个投影相机，也不替代 `ShadowOrigin` 的剔除用途。
+- 参考行通过 `RenderPassScopeState` 从 pass 请求传递到实例绘制；普通颜色路径或未指定参考视图时保持明确的无效状态，不隐式取自另一视图。
+- 这是最小垂直切片；每视图独立阴影资源、缓存预算与调度需要另行设计，不能仅增加一个相机列表就声称每视图正确。
 
 ## 交付边界
 
-- 第一实现应至少让显式指定的单参考视图端到端工作，并覆盖 `exclude_self` 不误删其他 caster、Texture2DArray 层一致、相机只变化时的更新和无效参考视图跳过。
-- 本策略是最小垂直切片；若产品需要两个观察视图各自匹配，再另行设计视图级阴影资源、缓存预算与调度，不能仅增加一个相机列表就声称每视图正确。
-- 当前代码尚未完成参考视图到 shadow shader 的相机行/viewport 传递及视图相关 shadow 变体；本文件是策略与验收依据，不代表该实现已完成。
+- 实现应至少让显式指定的单参考视图端到端工作，并覆盖 `exclude_self` 不误删其他 caster、Texture2DArray 层一致、相机只变化时的更新、无效参考视图跳过，以及所有 FixedPixelSize 朝向均不投影。
+- AlphaBlend 阴影、每视图独立 CSM 和真正并发的多视图/多帧实例数据不属于本策略交付范围。
+- 本文件是策略与验收依据；实现状态以代码、测试与交接文档的最新校准为准。

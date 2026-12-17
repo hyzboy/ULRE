@@ -136,3 +136,11 @@ FixedPixelSize 仅继承当前参考尺度算法的能力，并非承诺任意 3
 - **多视图资源仍有边界**：当前 draw 参数已按 pass kind 分离，命令和绑定表已有 `[frame_slot][pass_kind][batch]` 维度，但尚无通用 view/cascade 身份分区，某些槽位与状态仍不是每视图/每帧独立。`WorldRenderRunner::PrepareRenderPassSetup()` 改写单版本世界数据前仍等待空闲；`doc/multiframe-submission-baseline.md` 记录生产 `RenderTo` 为串行 `inflight_max=1`。RT 多槽在途不能替代实例世界数据的并发证据。
 - **透明与变换仍是后续工作**：`InstanceRenderPipeline` 当前覆盖为 Opaque、AlphaTest、Dither，没有 AlphaBlend，`RunSort()` 为空。FixedPixelSize 仍按实例中心参考深度换算，不保证倾斜/有深度模型投影包围盒恒定；AxisLocked 的 GPU 与 CPU 近水平退化阈值仍分别使用 `1e-6` 与 `1e-12`，需在变换基线任务中统一并验证。
 - **当前实施顺序**：先校准文档与变换基线，再补 Opaque/AlphaTest/Dither 的 2D/3D 示例及现有显式代理示例；随后定稿并实现 AlphaBlend 与逐视图排序；参考观察相机或每视图独立阴影仍须先作策略决定；真正并发的视图/帧资源隔离仅在明确需要时实施，最后整合纹理数组、排序透明实例和显式代理阴影做有限帧粒子展示。
+
+## 12. 世界尺寸 Billboard 阴影定稿（2026-12-17，覆盖前文冲突项）
+
+- **尺寸资格**：FixedPixelSize 一律不投影，任何朝向均不例外。只有 World 尺寸 Billboard 有投影资格；视图相关朝向（FaceCameraLocalY、ScreenParallel、AxisLocked、VelocityAligned）需显式启用投影并指定有效参考观察视图。不再为 FixedPixelSize 传参考 viewport 或求阴影几何。
+- **策略已定**：每个 World 维持一套 CSM，采用显式单参考观察视图；其他颜色视图共享结果，不承诺轮廓匹配。每视图独立阴影资源退出当前范围，不作为首轮阻塞项。
+- **数据通路**：活动 `camera_row` 仍由光源相机负责投影；新增参考 `reference_camera_row` 供 Billboard 朝向求世界空间几何。参考行必须属于当前 World，缺失/无效时诊断并跳过，不回退到光源相机。
+- **覆盖与缓存**：AlphaBlend 不投影；Opaque、AlphaTest、Dither 的视图相关路径需独立验收。视图相关 caster 的缓存输入不与普通 World+World 静态快照混同；首版允许参考相机变化时静态级联失效，不实现每视图缓存。
+- **交付范围**：实现、缓存、遮罩/身份、GPU 验证和专用示例按会话计划分步提交；AlphaBlend 阴影、多视图独立阴影、并发重构和粒子展示整合不在本轮。第 10/11 节中“AlphaBlend 不存在”“D1/D2 待决定”“FixedPixelSize 使用参考 viewport”等旧陈述由本条与 `doc/billboard-view-shadow-policy.md` 覆盖。
