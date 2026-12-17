@@ -7,6 +7,7 @@
 #include <hgl/common/RenderOptions.h>
 #include <hgl/vk/buffer/TypedArrayView.h>
 #include <hgl/mtl/PipelineConfig.h>
+#include <hgl/mtl/MeshShaderLimits.h>
 #include <hgl/type/ValueArray.h>
 #include <cstdint>
 #include <hgl/vk/VkFwd.h>
@@ -29,6 +30,52 @@ namespace hgl
 namespace hgl::ecs
 {
     class TransformAssignmentBuffer;
+
+    namespace detail
+    {
+        /// 线段缓冲单帧上限：`MeshDrawParams.vertex_count = line_count * 2` 不得溢出 uint32。
+        inline constexpr uint32_t kSimpleLineMaxLines = 0x7FFFFFFFu;
+
+        struct SimpleLineDispatchPlan
+        {
+            uint32_t vertex_count = 0;   ///< 本帧实际写入的顶点数（每条线段 2 个）
+            uint32_t group_count  = 0;   ///< `vkCmdDrawMeshTasksEXT` 的 X 组数
+        };
+
+        /**
+         * @brief 计算 SimpleLine 的派发参数并校验上限。
+         *
+         * 失败（返回 false）的三种情况都必须由调用方放弃本次派发：
+         *  · 线段数超出 `vertex_count` 的 uint32 表示范围；
+         *  · 组大小为 0 或设备 `maxComputeWorkGroupCount[0]` 不可用；
+         *  · 计算出的组数超过设备单次 `vkCmdDrawMeshTasksEXT` 的 X 维上限。
+         */
+        inline bool ComputeSimpleLineDispatchPlan(const uint32_t line_count,
+                                                  const uint32_t group_size,
+                                                  const uint32_t max_group_count_x,
+                                                  SimpleLineDispatchPlan &out_plan)
+        {
+            out_plan = SimpleLineDispatchPlan{};
+
+            if (line_count == 0 || group_size == 0 || max_group_count_x == 0)
+                return false;
+            if (line_count > kSimpleLineMaxLines)
+                return false;
+
+            const uint64_t vertex_count = uint64_t(line_count) * 2ull;
+            if (vertex_count > 0xFFFFFFFFull)
+                return false;
+
+            const uint64_t group_count = (uint64_t(line_count) + uint64_t(group_size) - 1ull)
+                                       / uint64_t(group_size);
+            if (group_count == 0 || group_count > uint64_t(max_group_count_x))
+                return false;
+
+            out_plan.vertex_count = static_cast<uint32_t>(vertex_count);
+            out_plan.group_count  = static_cast<uint32_t>(group_count);
+            return true;
+        }
+    }
 
     // ----------------------------------------------------------------
     // Collect statistics（与 LineCollectStats 同形：线段收集/剔除账目）
@@ -62,6 +109,9 @@ namespace hgl::ecs
         static constexpr uint32_t LINES_GRANULE  = 1024; ///< VAB capacity granularity
         static constexpr uint32_t MESH_GROUP_SIZE = 64;  ///< mesh shader threadgroup（每线程 1 线段）
 
+        static_assert(MESH_GROUP_SIZE == ::hgl::mtl::kMeshLineListMaxInvocations,
+                      "SimpleLineRenderPipeline::MESH_GROUP_SIZE 必须与 LineList mesh 线程数契约一致");
+
     private:
         // ------- Core state -------
         ECSContext*  context_           = nullptr;
@@ -90,6 +140,7 @@ namespace hgl::ecs
 
             uint32_t line_count   = 0;
             uint32_t gpu_capacity = 0;   ///< current VAB capacity in line-count
+            bool     draw_ready   = false; ///< RunBuild 是否已完整写入顶点、参数行与命令；false 时 Draw 不得派发
             detail::LineBufferBackoff backoff;  ///< 扩容失败退避（与 Line 共用同一策略）
 
             scene::Geometry*  geometry  = nullptr;
@@ -123,7 +174,7 @@ namespace hgl::ecs
                             const hgl::math::Vector3f& to,
                             uint8_t                     color_index,
                             uint32_t                    transform_index);
-            void Draw(vk::RenderCmdBuffer* cmd);
+            void Draw(vk::RenderCmdBuffer* cmd, uint32_t max_group_count_x);
         };
 
         // A slot may be reused only after its render target has waited for its previous submission.

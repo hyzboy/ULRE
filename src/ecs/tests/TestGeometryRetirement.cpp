@@ -1962,7 +1962,7 @@ void TestLineDrawUseEvidenceContract()
         Check(OrderedBefore(*src, "RecordGeometryReadUses(cmd, geometry)",
                             "RecordBufferReadUse(cmd, mesh_draw_params->GetResourceIdentity()") &&
               OrderedBefore(*src, "RecordBufferReadUse(cmd, mesh_draw_params->GetResourceIdentity()",
-                            "cmd->DrawMeshTasks(group_count)"),
+                            "cmd->DrawMeshTasks("),
               "L3-2a 两处登记都必须早于 DrawMeshTasks");
         Check(ContainsToken(*src, "参数表用途登记失败，跳过本次绘制"),
               "L3-2a 参数表登记被拒时必须放弃本次绘制");

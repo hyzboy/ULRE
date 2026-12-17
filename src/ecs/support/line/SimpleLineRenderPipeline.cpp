@@ -84,6 +84,7 @@ namespace hgl::ecs
     void SimpleLineRenderPipeline::LineBuffer::Reset()
     {
         line_count = 0;
+        draw_ready = false;
         bool pos_valid = va_pos.IsValid();
         bool color_valid = va_color.IsValid();
         bool transform_valid = va_transform.IsValid();
@@ -96,6 +97,7 @@ namespace hgl::ecs
 
     void SimpleLineRenderPipeline::LineBuffer::Clear()
     {
+        draw_ready = false;
         va_pos.Bind(nullptr);
         va_color.Bind(nullptr);
         va_transform.Bind(nullptr);
@@ -336,7 +338,7 @@ namespace hgl::ecs
         return true;
     }
 
-    void SimpleLineRenderPipeline::LineBuffer::Draw(vk::RenderCmdBuffer* cmd)
+    void SimpleLineRenderPipeline::LineBuffer::Draw(vk::RenderCmdBuffer* cmd, const uint32_t max_group_count_x)
     {
         if (!cmd)
         {
@@ -347,9 +349,31 @@ namespace hgl::ecs
         if (line_count == 0)
             return;
 
-        if (!data_buffer || !draw_range || !geometry || !material)
+        if (!draw_ready)
         {
-            MLogWarningF(ECSLine,"[SimpleLineRenderPipeline] Draw skipped: data_buffer/draw_range/geometry/material null while line_count={}", line_count);
+            SimpleLinePeriodicLog(s_simpleline_log_ticks[11],
+                                  "[SimpleLineRenderPipeline] Draw skipped: draw_ready=false (per-draw params not fully prepared) line_count=%u",
+                                  line_count);
+            return;
+        }
+
+        if (!data_buffer || !draw_range || !geometry || !material || !mesh_draw_params)
+        {
+            MLogWarningF(ECSLine,"[SimpleLineRenderPipeline] Draw skipped: data_buffer/draw_range/geometry/material/mesh_draw_params null while line_count={}", line_count);
+            return;
+        }
+
+        detail::SimpleLineDispatchPlan plan{};
+        if (!detail::ComputeSimpleLineDispatchPlan(line_count,
+                                                   SimpleLineRenderPipeline::MESH_GROUP_SIZE,
+                                                   max_group_count_x,
+                                                   plan))
+        {
+            SimpleLinePeriodicLog(s_simpleline_log_ticks[12],
+                                  "[SimpleLineRenderPipeline] Draw skipped: dispatch plan rejected (line_count=%u group_size=%u max_group_count_x=%u)",
+                                  line_count,
+                                  SimpleLineRenderPipeline::MESH_GROUP_SIZE,
+                                  max_group_count_x);
             return;
         }
 
@@ -363,8 +387,7 @@ namespace hgl::ecs
         }
 
         // L3-2a：per-draw 参数表经 BDA 被 shader 读取，须单独登记。
-        if (mesh_draw_params
-         && !detail::RecordBufferReadUse(cmd, mesh_draw_params->GetResourceIdentity(),
+        if (!detail::RecordBufferReadUse(cmd, mesh_draw_params->GetResourceIdentity(),
                                          "SimpleLine:mesh_draw_params"))
         {
             SimpleLinePeriodicLog(s_simpleline_log_ticks[2],
@@ -376,9 +399,7 @@ namespace hgl::ecs
         // 顶点数据已 BDA 化：per-draw 参数经 pc_root（push constant）下发——
         // mesh_draw_params 行 0 地址与 l2w 表地址由 Render 在 draw 前 PushRootAddresses。
         // LineList mesh 绘制：每线程 1 线段（2 顶点 1 线图元），threadgroup = MESH_GROUP_SIZE
-        const uint32_t group_count = (line_count + SimpleLineRenderPipeline::MESH_GROUP_SIZE - 1)
-                                    / SimpleLineRenderPipeline::MESH_GROUP_SIZE;
-        cmd->DrawMeshTasks(group_count);
+        cmd->DrawMeshTasks(plan.group_count);
     }
 
     // -------------------------------------------------------------------------
@@ -655,13 +676,21 @@ namespace hgl::ecs
         uint32_t expected_total = 0;
         for (const auto& comp : collected_)
         {
-            const size_t component_line_count = static_cast<size_t>(comp->lines.GetCount());
-            if (component_line_count > static_cast<size_t>(0xFFFFFFFFu - expected_total))
+            const uint64_t component_line_count = static_cast<uint64_t>(comp->lines.GetCount());
+            if (component_line_count > static_cast<uint64_t>(0xFFFFFFFFu))
             {
                 MLogErrorF(ECSLine,"[SimpleLineRenderPipeline] Total line count exceeds the supported 32-bit capacity");
                 return;
             }
-            expected_total += static_cast<uint32_t>(component_line_count);
+            const uint64_t total_after = static_cast<uint64_t>(expected_total) + component_line_count;
+            if (total_after > static_cast<uint64_t>(detail::kSimpleLineMaxLines))
+            {
+                MLogErrorF(ECSLine, "[SimpleLineRenderPipeline] Total line count exceeds the supported vertex_count range (max_lines={} total={})",
+                          detail::kSimpleLineMaxLines,
+                          static_cast<unsigned long long>(total_after));
+                return;
+            }
+            expected_total = static_cast<uint32_t>(total_after);
         }
 
         // Ensure GPU capacity（单 buffer，按总数）
@@ -694,6 +723,7 @@ namespace hgl::ecs
         line_buffer_.Reset(); // seek back to 0
 
         // Second pass: write segments
+        bool build_ok = true;
         for (const auto& comp : collected_)
         {
             uint32_t transform_id = 0;
@@ -719,8 +749,16 @@ namespace hgl::ecs
 
             for (const auto& seg : comp->lines)
             {
-                (void)line_buffer_.AddSegment(seg.from, seg.to, seg.color_index, transform_id);
+                if (!line_buffer_.AddSegment(seg.from, seg.to, seg.color_index, transform_id))
+                {
+                    build_ok = false;
+                    MLogErrorF(ECSLine,"[SimpleLineRenderPipeline] AddSegment failed while writing segments; abort frame build (line_count=%u)",
+                              line_buffer_.line_count);
+                    break;
+                }
             }
+            if (!build_ok)
+                break;
         }
 
         // Tally total
@@ -728,7 +766,9 @@ namespace hgl::ecs
 
         // IndirectMeshDraw：写 mesh per-draw 参数（单 draw 非实例化——
         // 绘制时 gl_DrawID=0；shader 经 MeshDrawCommand -> geometry_id 查全局池）
-        if (device_ && total_line_count_ > 0)
+        bool params_row_ok = false;
+        bool command_ok = false;
+        if (build_ok && device_ && total_line_count_ > 0)
         {
             if (!line_buffer_.mesh_draw_params)
                 line_buffer_.mesh_draw_params = device_->CreateSSBO(
@@ -736,6 +776,12 @@ namespace hgl::ecs
 
             auto *gc_l = context_ ? context_->Environment().GetGraphicsContext() : nullptr;
             auto *pool = gc_l ? gc_l->GetGlobalSSBOBufferRegistry() : nullptr;
+
+            if (!line_buffer_.mesh_draw_params)
+            {
+                MLogErrorF(ECSLine,"[SimpleLineRenderPipeline] per-draw params buffer creation failed; skip frame draw (line_count=%u)",
+                          total_line_count_);
+            }
 
             if (line_buffer_.geometry && pool && device_)
                 line_buffer_.geometry->EnsureMeshDrawParams(pool, device_);
@@ -779,10 +825,20 @@ namespace hgl::ecs
                     }
                 }
 
-                pool->Write(geometry_id, row);
+                params_row_ok = pool->Write(geometry_id, row);
+                if (!params_row_ok)
+                {
+                    MLogErrorF(ECSLine,"[SimpleLineRenderPipeline] MeshDrawParams row write failed (geometry_id=%u line_count=%u); skip frame draw",
+                              geometry_id, total_line_count_);
+                }
+            }
+            else
+            {
+                MLogErrorF(ECSLine,"[SimpleLineRenderPipeline] MeshDrawParams row not available (pool=%d geometry_id=%u line_count=%u); skip frame draw",
+                          pool ? 1 : 0, geometry_id, total_line_count_);
             }
 
-            if (line_buffer_.mesh_draw_params)
+            if (line_buffer_.mesh_draw_params && params_row_ok)
             {
                 auto *gpu = line_buffer_.mesh_draw_params->GetGPUBuffer();
                 auto *cmd = gpu ? static_cast<::hgl::mtl::MeshDrawCommand *>(
@@ -793,8 +849,25 @@ namespace hgl::ecs
                     cmd->geometry_id = geometry_id;
                     cmd->first_instance = 0;
                     gpu->Unmap();
+                    command_ok = true;
+                }
+                else
+                {
+                    MLogErrorF(ECSLine,"[SimpleLineRenderPipeline] MeshDrawCommand mapping failed; skip frame draw (line_count=%u)",
+                              total_line_count_);
                 }
             }
+        }
+
+        line_buffer_.draw_ready = build_ok && params_row_ok && command_ok;
+
+        if (total_line_count_ > 0 && !line_buffer_.draw_ready)
+        {
+            MLogErrorF(ECSLine,"[SimpleLineRenderPipeline] build incomplete; skip frame draw (line_count=%u build_ok=%d params_row_ok=%d command_ok=%d)",
+                      total_line_count_,
+                      build_ok ? 1 : 0,
+                      params_row_ok ? 1 : 0,
+                      command_ok ? 1 : 0);
         }
     }
 
@@ -911,7 +984,12 @@ namespace hgl::ecs
             nullptr,
             active_cam_row);
 
-        line_buffer_.Draw(cmd);
+        const uint32_t max_group_count_x =
+            (device_ && device_->GetPhyDevice())
+                ? device_->GetPhyDevice()->GetLimits().maxComputeWorkGroupCount[0]
+                : 0u;
+
+        line_buffer_.Draw(cmd, max_group_count_x);
     }
 
     void SimpleLineRenderPipeline::Shutdown()

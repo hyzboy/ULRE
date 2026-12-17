@@ -27,6 +27,9 @@
 
 #include<hgl/color/Color.h>
 #include<hgl/math/geometry/AABB.h>
+#include<hgl/type/ManagedArray.h>
+#include<hgl/type/ValueArray.h>
+#include<hgl/type/String.h>
 
 // ECS headers
 #include<hgl/ecs/core/Context.h>
@@ -43,12 +46,14 @@
 #include<hgl/vk/VKShaderProgram.h>
 #include<hgl/vk/VKRenderTargetSwapchain.h>
 #include<hgl/vk/VKTextureReadback.h>
+#include<hgl/vk/Format.h>
 #include<hgl/util/hash/FNV1a.h>
 
 #include<glm/glm.hpp>
 #include<glm/gtc/quaternion.hpp>
 #include<glm/gtx/quaternion.hpp>
 
+#include<cmath>
 #include<cstring>
 #include<cstdlib>
 using namespace hgl::app;
@@ -83,6 +88,8 @@ namespace
 
 // 颜色数值已搬到数据块文件；这里只保留行数（门禁测试会核对文件行数与它一致）
 constexpr const size_t COLOR_COUNT = 16;
+constexpr const uint32_t BOUND_BOX_COLOR_ROW = 5;
+static_assert(BOUND_BOX_COLOR_ROW < COLOR_COUNT, "包围盒颜色行号必须落在材质数据块行数范围内");
 
 namespace
 {
@@ -90,6 +97,82 @@ namespace
     constexpr char MATERIAL_DATA_URI[] =
         "mtldata:pack(ShaderLibrary):asset/material_data/render_bound_box";
     constexpr uint32_t MATERIAL_DATA_ROW = 0;
+
+    // 自检用期望色（线性空间，与清屏色 / render_bound_box.material_data.toml 第 5 行一致）
+    constexpr float SELFCHECK_CLEAR_RGB[3] = { 0.2f, 0.2f, 0.2f };
+    constexpr float SELFCHECK_BBOX_RGB[3]  = { 1.0f, 0.88235295f, 0.20784314f };
+    constexpr float SELFCHECK_CLEAR_TOLERANCE = 0.03f;
+    constexpr float SELFCHECK_BBOX_TOLERANCE  = 0.10f;
+
+    struct SelfCheckRGB
+    {
+        float r = 0.0f;
+        float g = 0.0f;
+        float b = 0.0f;
+    };
+
+    bool DecodeSelfCheckRGB(const VkFormat format, const uint8_t *px, SelfCheckRGB &out)
+    {
+        switch (format)
+        {
+            case VK_FORMAT_R8G8B8A8_UNORM:
+            case VK_FORMAT_R8G8B8A8_SRGB:
+                out = { float(px[0]) / 255.0f, float(px[1]) / 255.0f, float(px[2]) / 255.0f };
+                return true;
+            case VK_FORMAT_B8G8R8A8_UNORM:
+            case VK_FORMAT_B8G8R8A8_SRGB:
+                out = { float(px[2]) / 255.0f, float(px[1]) / 255.0f, float(px[0]) / 255.0f };
+                return true;
+            case VK_FORMAT_A2B10G10R10_UNORM_PACK32:
+            {
+                uint32_t v = 0;
+                std::memcpy(&v, px, sizeof(v));
+                out = { float(v & 1023u) / 1023.0f,
+                        float((v >> 10) & 1023u) / 1023.0f,
+                        float((v >> 20) & 1023u) / 1023.0f };
+                return true;
+            }
+            case VK_FORMAT_A2R10G10B10_UNORM_PACK32:
+            {
+                uint32_t v = 0;
+                std::memcpy(&v, px, sizeof(v));
+                out = { float((v >> 20) & 1023u) / 1023.0f,
+                        float((v >> 10) & 1023u) / 1023.0f,
+                        float(v & 1023u) / 1023.0f };
+                return true;
+            }
+            default:
+                return false;
+        }
+    }
+
+    bool IsSRGBSwapchainFormat(const VkFormat format)
+    {
+        return format == VK_FORMAT_R8G8B8A8_SRGB || format == VK_FORMAT_B8G8R8A8_SRGB;
+    }
+
+    float LinearToSRGBChannel(const float c)
+    {
+        if (c <= 0.0031308f)
+            return c * 12.92f;
+        return 1.055f * powf(c, 1.0f / 2.4f) - 0.055f;
+    }
+
+    void AdaptExpectedRGBToFormat(const VkFormat format, const float src[3], SelfCheckRGB &out)
+    {
+        if (IsSRGBSwapchainFormat(format))
+            out = { LinearToSRGBChannel(src[0]), LinearToSRGBChannel(src[1]), LinearToSRGBChannel(src[2]) };
+        else
+            out = { src[0], src[1], src[2] };
+    }
+
+    float MaxRGBDelta(const SelfCheckRGB &a, const SelfCheckRGB &b)
+    {
+        const float dr = std::fabs(a.r - b.r);
+        const float dg = std::fabs(a.g - b.g);
+        const float db = std::fabs(a.b - b.b);
+        return dr > dg ? (dr > db ? dr : db) : (dg > db ? dg : db);
+    }
 }
 
 class RenderBoundBoxApp:public WorkObject
@@ -131,8 +214,8 @@ private:
     ulre_example::BoundedRun bounded_run_{"RBB"};
 
     MeshEntry *floor_mesh = nullptr;           // floor
-    std::vector<std::unique_ptr<MeshEntry>> render_mesh;
-    std::vector<std::unique_ptr<BoundingBoxMesh>> bounding_boxes;
+    hgl::ManagedArray<MeshEntry> render_mesh;
+    hgl::ValueArray<BoundingBoxMesh> bounding_boxes;
 
     Geometry *bbox_geometry = nullptr;
     PrimitiveAsset bbox_asset;
@@ -141,6 +224,7 @@ private:
     bool selfcheck = false;
     uint32_t selfcheck_frame = 0;
     uint32_t selfcheck_samples = 0;
+    uint64_t selfcheck_first_hash = 0;
 
 private:
 
@@ -148,8 +232,9 @@ private:
     {
         auto *target = ecs_context->Environment().GetRenderTarget();
         auto &pipelines = ecs_context->RenderData().GetMaterialRuntimePipelineTable();
-        for (const auto &box : bounding_boxes)
+        for (int i = 0; i < bounding_boxes.GetCount(); ++i)
         {
+            const auto *box = &bounding_boxes[i];
             auto *program = pipelines.GetProgram(box->entity->GetEntityID(), target->GetRenderPass());
             if (!program || program->GetPrimitiveType() != PrimitiveType::Lines)
             {
@@ -159,20 +244,86 @@ private:
                 return;
             }
         }
+
         ValueArray<uint8_t> pixels;
-        if (bounding_boxes.empty() || !ReadbackColorTarget(target, pixels) || pixels.IsEmpty())
+        TextureReadbackInfo info{};
+        if (bounding_boxes.IsEmpty() || !ReadbackColorTarget(target, pixels, 0, &info) || pixels.IsEmpty() || !info.valid
+            || info.width == 0 || info.height == 0 || info.pixel_size < 3)
         {
             GLogError(u8"[RBB] FAIL: wireframe frame readback unavailable");
             hgl::app::RequestAppExit(1);
             return;
         }
+
+        SelfCheckRGB expected_clear{};
+        SelfCheckRGB expected_bbox{};
+        AdaptExpectedRGBToFormat(info.format, SELFCHECK_CLEAR_RGB, expected_clear);
+        AdaptExpectedRGBToFormat(info.format, SELFCHECK_BBOX_RGB, expected_bbox);
+
+        const uint8_t *base = pixels.GetData();
+        uint64_t non_clear_pixels = 0;
+        uint64_t bbox_pixels = 0;
+
+        for (uint32_t y = 0; y < info.height; ++y)
+        {
+            const uint8_t *row = base + size_t(y) * size_t(info.row_pitch);
+            for (uint32_t x = 0; x < info.width; ++x)
+            {
+                SelfCheckRGB rgb{};
+                if (!DecodeSelfCheckRGB(info.format, row + size_t(x) * size_t(info.pixel_size), rgb))
+                {
+                    GLogError(u8"[RBB] FAIL: unsupported readback format=%s", GetVulkanFormatName(info.format));
+                    hgl::app::RequestAppExit(1);
+                    return;
+                }
+
+                if (MaxRGBDelta(rgb, expected_clear) > SELFCHECK_CLEAR_TOLERANCE)
+                    ++non_clear_pixels;
+                if (MaxRGBDelta(rgb, expected_bbox) <= SELFCHECK_BBOX_TOLERANCE)
+                    ++bbox_pixels;
+            }
+        }
+
+        const uint64_t pixel_count = uint64_t(info.width) * uint64_t(info.height);
+        if (bbox_pixels < 16ull || non_clear_pixels * 10000ull < pixel_count)
+        {
+            GLogError(u8"[RBB] FAIL: wireframe pixels not found (non_clear=%llu bbox_color=%llu total=%llu format=%s)",
+                      static_cast<unsigned long long>(non_clear_pixels),
+                      static_cast<unsigned long long>(bbox_pixels),
+                      static_cast<unsigned long long>(pixel_count),
+                      GetVulkanFormatName(info.format));
+            hgl::app::RequestAppExit(1);
+            return;
+        }
+
         hash::FNV1aHasher64 digest;
         digest.AppendBytes(pixels.GetData(), pixels.GetCount());
-        GLogInfo(u8"[RBB] FRAME sample=%u hash=%016llx", selfcheck_samples,
-                 static_cast<unsigned long long>(digest.Result()));
+        const uint64_t frame_hash = digest.Result();
+
+        GLogInfo(u8"[RBB] FRAME sample=%u hash=%016llx non_clear=%llu bbox_color=%llu format=%s",
+                 selfcheck_samples,
+                 static_cast<unsigned long long>(frame_hash),
+                 static_cast<unsigned long long>(non_clear_pixels),
+                 static_cast<unsigned long long>(bbox_pixels),
+                 GetVulkanFormatName(info.format));
+
+        if (selfcheck_samples == 0)
+        {
+            selfcheck_first_hash = frame_hash;
+        }
+        else if (frame_hash != selfcheck_first_hash)
+        {
+            GLogError(u8"[RBB] FAIL: frame hash unstable sample=%u hash=%016llx first=%016llx",
+                      selfcheck_samples,
+                      static_cast<unsigned long long>(frame_hash),
+                      static_cast<unsigned long long>(selfcheck_first_hash));
+            hgl::app::RequestAppExit(1);
+            return;
+        }
+
         if (++selfcheck_samples == 3u)
         {
-            GLogInfo(u8"[RBB] PASS: bounding-box programs use lines across three rendered frames");
+            GLogInfo(u8"[RBB] PASS: bounding-box programs use lines and wireframe pixels are stable across three rendered frames");
             hgl::app::RequestAppExit(0);
         }
     }
@@ -242,16 +393,18 @@ private:
         if(!geometry)
             return nullptr;
 
-        auto rm = std::make_unique<MeshEntry>();
-        rm->geometry = geometry;
-        rm->asset = PrimitiveAsset(geometry, &solid_recipe, PrimitiveType::Triangles);
-        if (!rm->asset.IsValid())
+        PrimitiveAsset asset(geometry, &solid_recipe, PrimitiveType::Triangles);
+        if (!asset.IsValid())
             return nullptr;
-        rm->color_index = color;
 
-        MeshEntry *result = rm.get();
-        render_mesh.push_back(std::move(rm));
-        return result;
+        MeshEntry *rm = render_mesh.Create();
+        if (!rm)
+            return nullptr;
+
+        rm->geometry = geometry;
+        rm->asset = asset;
+        rm->color_index = color;
+        return rm;
     }
 
     bool CreateGeometryMesh()
@@ -402,17 +555,18 @@ private:
             // [A5a] 可见性真值已收敛到实体级（默认即可见）：原组件级 SetVisible(true) 等义调用已删
         }
 
-        const size_t total = render_mesh.size();
+        const size_t total = static_cast<size_t>(render_mesh.GetCount());
         const size_t mesh_count = total > 1 ? (total - 1) : 1;
         size_t index = 0;
 
-        for (auto &rm_ptr : render_mesh)
+        for (int mesh_index = 0; mesh_index < render_mesh.GetCount(); ++mesh_index)
         {
-            auto *rm = rm_ptr.get();
+            auto *rm = render_mesh[mesh_index];
             if(!rm || rm == floor_mesh)
                 continue;
 
-            rm->entity = ecs_context->CreateEntity<Entity>("Mesh_" + std::to_string(index));
+            const AnsiString mesh_name = AnsiString("Mesh_") + AnsiString::numberOf(static_cast<uint32>(index));
+            rm->entity = ecs_context->CreateEntity<Entity>(mesh_name);
             rm->transform = ecs_context->Spatial().GetTransform(ecs_context->Spatial().CreateTransform(rm->entity->GetEntityID(), Mobility::Static));
             rm->primitive_comp = rm->entity->GetContextAs<hgl::ecs::ECSContext>()->GetOrCreateGeometryData(rm->entity);
             hgl::ecs::MaterialData *material_data_comp = rm->entity->GetContextAs<hgl::ecs::ECSContext>()->RenderData().GetOrCreateMaterialData(rm->entity);
@@ -441,12 +595,21 @@ private:
 
     bool InitBoundingBoxScene()
     {
-        if(!bbox_asset.IsValid())
+        if(!bbox_asset.IsValid() || !bbox_geometry)
             return false;
 
-        for (size_t i = 0; i < render_mesh.size(); ++i)
+        const auto &bbox_bounds = bbox_geometry->GetBoundingVolumes().aabb;
+        const auto &unit_center = bbox_bounds.GetCenter();
+        const auto &unit_size = bbox_bounds.GetLength();
+
+        auto scale_component = [](const float target_size, const float unit_extent)
         {
-            auto *rm = render_mesh[i].get();
+            return (std::fabs(unit_extent) > 1e-6f) ? (target_size / unit_extent) : target_size;
+        };
+
+        for (int i = 0; i < render_mesh.GetCount(); ++i)
+        {
+            auto *rm = render_mesh[i];
             if(!rm || !rm->entity || !rm->primitive_comp)
                 continue;
 
@@ -454,29 +617,38 @@ private:
             if(!rm->primitive_comp->GetOwner()->GetContextAs<hgl::ecs::ECSContext>()->GetOrCreateGeometryData(rm->primitive_comp->GetOwnerID())->GetLocalAABB(local_aabb))
                 continue;
 
-            auto bbox = std::make_unique<BoundingBoxMesh>();
-            bbox->entity = ecs_context->CreateEntity<Entity>("BBox_" + std::to_string(i));
-            bbox->transform = ecs_context->Spatial().GetTransform(ecs_context->Spatial().CreateTransform(bbox->entity->GetEntityID(), Mobility::Static));
-            bbox->primitive_comp = bbox->entity->GetContextAs<hgl::ecs::ECSContext>()->GetOrCreateGeometryData(bbox->entity);
-            hgl::ecs::MaterialData *material_data_comp = bbox->entity->GetContextAs<hgl::ecs::ECSContext>()->RenderData().GetOrCreateMaterialData(bbox->entity);
+            BoundingBoxMesh bbox{};
 
-            bbox->transform.SetParent(ecs_context->Spatial().GetTransformID(rm->entity->GetEntityID()));
+            const AnsiString bbox_name = AnsiString("BBox_") + AnsiString::numberOf(static_cast<uint32>(i));
+            bbox.entity = ecs_context->CreateEntity<Entity>(bbox_name);
+            bbox.transform = ecs_context->Spatial().GetTransform(ecs_context->Spatial().CreateTransform(bbox.entity->GetEntityID(), Mobility::Static));
+            bbox.primitive_comp = bbox.entity->GetContextAs<hgl::ecs::ECSContext>()->GetOrCreateGeometryData(bbox.entity);
+            hgl::ecs::MaterialData *material_data_comp = bbox.entity->GetContextAs<hgl::ecs::ECSContext>()->RenderData().GetOrCreateMaterialData(bbox.entity);
+
+            bbox.transform.SetParent(ecs_context->Spatial().GetTransformID(rm->entity->GetEntityID()));
 
             const auto &center = local_aabb.GetCenter();
             const auto &size = local_aabb.GetLength();
 
-            bbox->transform.SetLocalPosition(glm::vec3(center.x, center.y, center.z));
-            bbox->transform.SetLocalRotation(glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
-            bbox->transform.SetLocalScale(glm::vec3(size.x, size.y, size.z));
-            bbox->transform.SetMobility(Mobility::Static);
+            const glm::vec3 scale(scale_component(size.x, unit_size.x),
+                                  scale_component(size.y, unit_size.y),
+                                  scale_component(size.z, unit_size.z));
+            const glm::vec3 local_position(center.x - unit_center.x * scale.x,
+                                           center.y - unit_center.y * scale.y,
+                                           center.z - unit_center.z * scale.z);
 
-            bbox->primitive_comp->GetOwner()->GetContextAs<hgl::ecs::ECSContext>()->GetOrCreateGeometryData(bbox->primitive_comp->GetOwnerID())->SetPrimitiveAsset(&bbox_asset);
+            bbox.transform.SetLocalPosition(local_position);
+            bbox.transform.SetLocalRotation(glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
+            bbox.transform.SetLocalScale(scale);
+            bbox.transform.SetMobility(Mobility::Static);
+
+            bbox.primitive_comp->GetOwner()->GetContextAs<hgl::ecs::ECSContext>()->GetOrCreateGeometryData(bbox.primitive_comp->GetOwnerID())->SetPrimitiveAsset(&bbox_asset);
             hgl::ecs::MaterialData::MaterialDataAuthoringResource bbox_struct{};
-            bbox_struct = wire.material_data_ssbo_accessors[5];
+            bbox_struct = wire.material_data_ssbo_accessors[BOUND_BOX_COLOR_ROW];
             material_data_comp->SetDataResource(bbox_struct);
             // [A5a] 可见性真值已收敛到实体级（默认即可见）：原组件级 SetVisible(true) 等义调用已删
 
-            bounding_boxes.push_back(std::move(bbox));
+            bounding_boxes.Add(bbox);
         }
 
         return true;
@@ -545,21 +717,25 @@ public:
         bounded_run_.TickFrame();
         WorkObject::Tick(delta_time);
         if (!selfcheck)
-            return;        if (++selfcheck_frame >= 60u)
+            return;
+
+        if (++selfcheck_frame >= 60u)
         {
             GLogError(u8"[RBB] FAIL: wireframe self-check frame budget exhausted");
-                hgl::app::RequestAppExit(1);
-                return;
+            hgl::app::RequestAppExit(1);
+            return;
         }
+
         if (selfcheck_frame >= 8u)
         {
             auto *target = dynamic_cast<SwapchainRenderTarget *>(ecs_context->Environment().GetRenderTarget());
             if (!target)
             {
                 GLogError(u8"[RBB] FAIL: wireframe self-check requires a swapchain");
-                    hgl::app::RequestAppExit(1);
-                    return;
+                hgl::app::RequestAppExit(1);
+                return;
             }
+            // 帧内读回钩子走一次即清除（一次性）；每帧渲染前重挂以便连续采样 3 帧。
             target->SetInFrameReadbackHook([this]() { CheckWireframe(); });
         }
     }

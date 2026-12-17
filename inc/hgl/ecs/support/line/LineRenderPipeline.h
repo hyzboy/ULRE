@@ -7,6 +7,7 @@
 #include <hgl/common/RenderOptions.h>
 #include <hgl/vk/buffer/TypedArrayView.h>
 #include <hgl/mtl/PipelineConfig.h>
+#include <hgl/mtl/MeshShaderLimits.h>
 #include <hgl/type/ValueArray.h>
 #include <cstdint>
 #include <hgl/vk/VkFwd.h>
@@ -62,6 +63,9 @@ namespace hgl::ecs
     public:
         static constexpr uint32_t LINES_GRANULE  = 1024; ///< VAB capacity granularity
         static constexpr uint32_t MESH_GROUP_SIZE = 64;  ///< mesh shader threadgroup（每线程 1 线段）
+
+        static_assert(MESH_GROUP_SIZE == ::hgl::mtl::kMeshLineQuadMaxInvocations,
+                      "LineRenderPipeline::MESH_GROUP_SIZE 必须与 LineQuad mesh 线程数契约一致");
 
     private:
         // ------- Core state -------
