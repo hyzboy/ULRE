@@ -2,8 +2,7 @@
 #include<hgl/vk/VKUUID.h>
 #include<hgl/vk/PhysicalDevice.h>
 
-#include<iostream>
-#include<iomanip>
+#include<hgl/log/Log.h>
 #include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk{
@@ -11,9 +10,9 @@ namespace
 {
     void DebugOut(const VkPhysicalDeviceFeatures &features)
     {
-        std::cout<<"Vulkan 1.0 features"<<std::endl;
+        GLogInfo("Vulkan 1.0 features");
 
-    #define OUTPUT_PHYSICAL_DEVICE_FEATURE(name)    std::cout<<std::setw(60)<<std::right<<#name<<": "<<(features.name?"true":"false")<<std::endl;
+    #define OUTPUT_PHYSICAL_DEVICE_FEATURE(name)    GLogInfo("%60s: %s", #name, (features.name?"true":"false"));
             OUTPUT_PHYSICAL_DEVICE_FEATURE(robustBufferAccess)
             OUTPUT_PHYSICAL_DEVICE_FEATURE(fullDrawIndexUint32)
             OUTPUT_PHYSICAL_DEVICE_FEATURE(imageCubeArray)
@@ -74,9 +73,9 @@ namespace
 
     void DebugOut(const VkPhysicalDeviceVulkan11Features &features)
     {
-        std::cout<<"Vulkan 1.1 features"<<std::endl;
+        GLogInfo("Vulkan 1.1 features");
 
-    #define OUTPUT_PHYSICAL_DEVICE_FEATURE(name)    std::cout<<std::setw(60)<<std::right<<#name<<": "<<(features.name?"true":"false")<<std::endl;
+    #define OUTPUT_PHYSICAL_DEVICE_FEATURE(name)    GLogInfo("%60s: %s", #name, (features.name?"true":"false"));
         OUTPUT_PHYSICAL_DEVICE_FEATURE(storageBuffer16BitAccess)
         OUTPUT_PHYSICAL_DEVICE_FEATURE(uniformAndStorageBuffer16BitAccess)
         OUTPUT_PHYSICAL_DEVICE_FEATURE(storagePushConstant16)
@@ -94,9 +93,9 @@ namespace
 
     void DebugOut(const VkPhysicalDeviceVulkan12Features &features)
     {
-        std::cout<<"Vulkan 1.2 features"<<std::endl;
+        GLogInfo("Vulkan 1.2 features");
 
-    #define OUTPUT_PHYSICAL_DEVICE_FEATURE(name)    std::cout<<std::setw(60)<<std::right<<#name<<": "<<(features.name?"true":"false")<<std::endl;
+    #define OUTPUT_PHYSICAL_DEVICE_FEATURE(name)    GLogInfo("%60s: %s", #name, (features.name?"true":"false"));
         OUTPUT_PHYSICAL_DEVICE_FEATURE(samplerMirrorClampToEdge)
         OUTPUT_PHYSICAL_DEVICE_FEATURE(drawIndirectCount)
         OUTPUT_PHYSICAL_DEVICE_FEATURE(storageBuffer8BitAccess)
@@ -149,9 +148,9 @@ namespace
 
     void DebugOut(const VkPhysicalDeviceVulkan13Features &features)
     {
-        std::cout<<"Vulkan 1.3 features"<<std::endl;
+        GLogInfo("Vulkan 1.3 features");
 
-    #define OUTPUT_PHYSICAL_DEVICE_FEATURE(name)    std::cout<<std::setw(60)<<std::right<<#name<<": "<<(features.name?"true":"false")<<std::endl;
+    #define OUTPUT_PHYSICAL_DEVICE_FEATURE(name)    GLogInfo("%60s: %s", #name, (features.name?"true":"false"));
         OUTPUT_PHYSICAL_DEVICE_FEATURE(robustImageAccess)
         OUTPUT_PHYSICAL_DEVICE_FEATURE(inlineUniformBlock)
         OUTPUT_PHYSICAL_DEVICE_FEATURE(descriptorBindingInlineUniformBlockUpdateAfterBind)
@@ -172,9 +171,9 @@ namespace
 
     void DebugOut(const VkPhysicalDeviceVulkan14Features &features)
     {
-        std::cout<<"Vulkan 1.4 features"<<std::endl;
+        GLogInfo("Vulkan 1.4 features");
 
-    #define OUTPUT_PHYSICAL_DEVICE_FEATURE(name)    std::cout<<std::setw(60)<<std::right<<#name<<": "<<(features.name?"true":"false")<<std::endl;
+    #define OUTPUT_PHYSICAL_DEVICE_FEATURE(name)    GLogInfo("%60s: %s", #name, (features.name?"true":"false"));
         OUTPUT_PHYSICAL_DEVICE_FEATURE(globalPriorityQuery)
         OUTPUT_PHYSICAL_DEVICE_FEATURE(shaderSubgroupRotate)
         OUTPUT_PHYSICAL_DEVICE_FEATURE(shaderSubgroupRotateClustered)
@@ -199,17 +198,14 @@ namespace
     #undef OUTPUT_PHYSICAL_DEVICE_FEATURE
     }
 
-    void DebugOutVersion(uint32_t version)
-    {
-        std::cout<<VK_VERSION_MAJOR(version)<<"."<<VK_VERSION_MINOR(version)<<"."<<VK_VERSION_PATCH(version)<<std::endl;
-    }
-
     void DebugOut(const VkPhysicalDeviceLimits &limits)
     {
-    #define OUT_PHYSICAL_DEVICE_LIMIT_INTEGER(name) std::cout<<std::setw(60)<<std::right<<#name<<": "<<limits.name<<std::endl;
-    #define OUT_PHYSICAL_DEVICE_LIMIT_VECTOR2(name) std::cout<<std::setw(60)<<std::right<<#name<<": "<<limits.name[0]<<", "<<limits.name[1]<<std::endl;
-    #define OUT_PHYSICAL_DEVICE_LIMIT_VECTOR3(name) std::cout<<std::setw(60)<<std::right<<#name<<": "<<limits.name[0]<<", "<<limits.name[1]<<", "<<limits.name[2]<<std::endl;
-    #define OUT_PHYSICAL_DEVICE_LIMIT_BOOLEAN(name) std::cout<<std::setw(60)<<std::right<<#name<<": "<<(limits.name?"true":"false")<<std::endl;
+    #define OUT_PHYSICAL_DEVICE_LIMIT_INTEGER(name) GLogInfo("%60s: %lld", #name, static_cast<long long>(limits.name));
+    #define OUT_PHYSICAL_DEVICE_LIMIT_FLOAT(name) GLogInfo("%60s: %g", #name, static_cast<double>(limits.name));
+    #define OUT_PHYSICAL_DEVICE_LIMIT_VECTOR2_INTEGER(name) GLogInfo("%60s: %lld, %lld", #name, static_cast<long long>(limits.name[0]), static_cast<long long>(limits.name[1]));
+    #define OUT_PHYSICAL_DEVICE_LIMIT_VECTOR2_FLOAT(name) GLogInfo("%60s: %g, %g", #name, static_cast<double>(limits.name[0]), static_cast<double>(limits.name[1]));
+    #define OUT_PHYSICAL_DEVICE_LIMIT_VECTOR3(name) GLogInfo("%60s: %lld, %lld, %lld", #name, static_cast<long long>(limits.name[0]), static_cast<long long>(limits.name[1]), static_cast<long long>(limits.name[2]));
+    #define OUT_PHYSICAL_DEVICE_LIMIT_BOOLEAN(name) GLogInfo("%60s: %s", #name, (limits.name?"true":"false"));
 
         OUT_PHYSICAL_DEVICE_LIMIT_INTEGER(maxImageDimension1D)
         OUT_PHYSICAL_DEVICE_LIMIT_INTEGER(maxImageDimension2D)
@@ -271,11 +267,11 @@ namespace
         OUT_PHYSICAL_DEVICE_LIMIT_INTEGER(mipmapPrecisionBits)
         OUT_PHYSICAL_DEVICE_LIMIT_INTEGER(maxDrawIndexedIndexValue)
         OUT_PHYSICAL_DEVICE_LIMIT_INTEGER(maxDrawIndirectCount)
-        OUT_PHYSICAL_DEVICE_LIMIT_INTEGER(maxSamplerLodBias)
-        OUT_PHYSICAL_DEVICE_LIMIT_INTEGER(maxSamplerAnisotropy)
+        OUT_PHYSICAL_DEVICE_LIMIT_FLOAT(maxSamplerLodBias)
+        OUT_PHYSICAL_DEVICE_LIMIT_FLOAT(maxSamplerAnisotropy)
         OUT_PHYSICAL_DEVICE_LIMIT_INTEGER(maxViewports)
-        OUT_PHYSICAL_DEVICE_LIMIT_VECTOR2(maxViewportDimensions)
-        OUT_PHYSICAL_DEVICE_LIMIT_VECTOR2(viewportBoundsRange)
+        OUT_PHYSICAL_DEVICE_LIMIT_VECTOR2_INTEGER(maxViewportDimensions)
+        OUT_PHYSICAL_DEVICE_LIMIT_VECTOR2_FLOAT(viewportBoundsRange)
         OUT_PHYSICAL_DEVICE_LIMIT_INTEGER(viewportSubPixelBits)
         OUT_PHYSICAL_DEVICE_LIMIT_INTEGER(minMemoryMapAlignment)
         OUT_PHYSICAL_DEVICE_LIMIT_INTEGER(minTexelBufferOffsetAlignment)
@@ -285,8 +281,8 @@ namespace
         OUT_PHYSICAL_DEVICE_LIMIT_INTEGER(maxTexelOffset)
         OUT_PHYSICAL_DEVICE_LIMIT_INTEGER(minTexelGatherOffset)
         OUT_PHYSICAL_DEVICE_LIMIT_INTEGER(maxTexelGatherOffset)
-        OUT_PHYSICAL_DEVICE_LIMIT_INTEGER(minInterpolationOffset)
-        OUT_PHYSICAL_DEVICE_LIMIT_INTEGER(maxInterpolationOffset)
+        OUT_PHYSICAL_DEVICE_LIMIT_FLOAT(minInterpolationOffset)
+        OUT_PHYSICAL_DEVICE_LIMIT_FLOAT(maxInterpolationOffset)
         OUT_PHYSICAL_DEVICE_LIMIT_INTEGER(subPixelInterpolationOffsetBits)
         OUT_PHYSICAL_DEVICE_LIMIT_INTEGER(maxFramebufferWidth)
         OUT_PHYSICAL_DEVICE_LIMIT_INTEGER(maxFramebufferHeight)
@@ -303,15 +299,15 @@ namespace
         OUT_PHYSICAL_DEVICE_LIMIT_INTEGER(storageImageSampleCounts)
         OUT_PHYSICAL_DEVICE_LIMIT_INTEGER(maxSampleMaskWords)
         OUT_PHYSICAL_DEVICE_LIMIT_BOOLEAN(timestampComputeAndGraphics)
-        OUT_PHYSICAL_DEVICE_LIMIT_INTEGER(timestampPeriod)
+        OUT_PHYSICAL_DEVICE_LIMIT_FLOAT(timestampPeriod)
         OUT_PHYSICAL_DEVICE_LIMIT_INTEGER(maxClipDistances)
         OUT_PHYSICAL_DEVICE_LIMIT_INTEGER(maxCullDistances)
         OUT_PHYSICAL_DEVICE_LIMIT_INTEGER(maxCombinedClipAndCullDistances)
         OUT_PHYSICAL_DEVICE_LIMIT_INTEGER(discreteQueuePriorities)
-        OUT_PHYSICAL_DEVICE_LIMIT_VECTOR2(pointSizeRange)
-        OUT_PHYSICAL_DEVICE_LIMIT_VECTOR2(lineWidthRange)
-        OUT_PHYSICAL_DEVICE_LIMIT_INTEGER(pointSizeGranularity)
-        OUT_PHYSICAL_DEVICE_LIMIT_INTEGER(lineWidthGranularity)
+        OUT_PHYSICAL_DEVICE_LIMIT_VECTOR2_FLOAT(pointSizeRange)
+        OUT_PHYSICAL_DEVICE_LIMIT_VECTOR2_FLOAT(lineWidthRange)
+        OUT_PHYSICAL_DEVICE_LIMIT_FLOAT(pointSizeGranularity)
+        OUT_PHYSICAL_DEVICE_LIMIT_FLOAT(lineWidthGranularity)
         OUT_PHYSICAL_DEVICE_LIMIT_BOOLEAN(strictLines)
         OUT_PHYSICAL_DEVICE_LIMIT_BOOLEAN(standardSampleLocations)
         OUT_PHYSICAL_DEVICE_LIMIT_INTEGER(optimalBufferCopyOffsetAlignment)
@@ -320,7 +316,9 @@ namespace
 
     #undef OUT_PHYSICAL_DEVICE_LIMIT_BOOLEAN
     #undef OUT_PHYSICAL_DEVICE_LIMIT_VECTOR3
-    #undef OUT_PHYSICAL_DEVICE_LIMIT_VECTOR2
+    #undef OUT_PHYSICAL_DEVICE_LIMIT_VECTOR2_FLOAT
+    #undef OUT_PHYSICAL_DEVICE_LIMIT_VECTOR2_INTEGER
+    #undef OUT_PHYSICAL_DEVICE_LIMIT_FLOAT
     #undef OUT_PHYSICAL_DEVICE_LIMIT_INTEGER
     }
 
@@ -378,22 +376,24 @@ namespace
             "CPU"
         };
 
-        std::cout<<"       apiVersion: ";DebugOutVersion(pdp.apiVersion);
-        std::cout<<"    driverVersion: ";DebugOutVersion(pdp.driverVersion);
-        std::cout<<"           vendor: "<<GetVendorName(pdp.vendorID)<<std::endl;
-        std::cout<<"         deviceID: 0x"<<HexToString<char>(pdp.deviceID).c_str()<<std::endl;
-        std::cout<<"       deviceType: "<<DeviceTypeString[pdp.deviceType]<<std::endl;
-        std::cout<<"       deviceName: "<<pdp.deviceName<<std::endl;
+        GLogInfo("       apiVersion: %u.%u.%u",
+                 VK_VERSION_MAJOR(pdp.apiVersion), VK_VERSION_MINOR(pdp.apiVersion), VK_VERSION_PATCH(pdp.apiVersion));
+        GLogInfo("    driverVersion: %u.%u.%u",
+                 VK_VERSION_MAJOR(pdp.driverVersion), VK_VERSION_MINOR(pdp.driverVersion), VK_VERSION_PATCH(pdp.driverVersion));
+        GLogInfo("           vendor: %s", GetVendorName(pdp.vendorID));
+        GLogInfo("         deviceID: 0x%s", HexToString<char>(pdp.deviceID).c_str());
+        GLogInfo("       deviceType: %s", DeviceTypeString[pdp.deviceType]);
+        GLogInfo("       deviceName: %s", pdp.deviceName);
 
         if(memcmp(pdp.pipelineCacheUUID,"rdoc",4)==0)
         {
-            std::cout<<"pipelineCahceUUID: "<<(char *)pdp.pipelineCacheUUID<<std::endl;
+            GLogInfo("pipelineCahceUUID: %s", (const char *)pdp.pipelineCacheUUID);
         }
         else
         {
             AnsiString uuid=VkUUID2String<char>(pdp.pipelineCacheUUID);
 
-            std::cout<<"pipelineCahceUUID: "<<uuid.c_str()<<std::endl;
+            GLogInfo("pipelineCahceUUID: %s", uuid.c_str());
         }
 
         DebugOut(pdp.limits);

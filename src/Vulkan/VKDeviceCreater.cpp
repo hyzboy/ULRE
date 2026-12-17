@@ -346,6 +346,9 @@ bool DeviceCreator::IsDescriptorBufferSupported() const
 
     // RenderDoc 截获环境下（加载了 renderdoc.dll 或设置了环境变量）自动禁用 Descriptor Buffer，回退到标准的 DescriptorPool 模式保证截帧正常
 #if HGL_VK_DESCRIPTOR_POOL_FALLBACK
+    constexpr const char *kForceDescriptorPoolEnv      = "HGL_FORCE_DESCRIPTOR_POOL";
+    constexpr const char *kDisableDescriptorBufferEnv  = "HGL_DISABLE_DESCRIPTOR_BUFFER";
+    constexpr const char *kRenderDocCaptureEnv         = "ENABLE_VULKAN_RENDERDOC_CAPTURE";
 #if HGL_OS == HGL_OS_Windows
     if(::GetModuleHandleA("renderdoc.dll") != nullptr)
     {
@@ -354,15 +357,15 @@ bool DeviceCreator::IsDescriptorBufferSupported() const
     }
 
     char env_buf[32];
-    if(::GetEnvironmentVariableA("HGL_FORCE_DESCRIPTOR_POOL", env_buf, sizeof(env_buf)) > 0
-    || ::GetEnvironmentVariableA("HGL_DISABLE_DESCRIPTOR_BUFFER", env_buf, sizeof(env_buf)) > 0
-    || ::GetEnvironmentVariableA("ENABLE_VULKAN_RENDERDOC_CAPTURE", env_buf, sizeof(env_buf)) > 0)
+    if(::GetEnvironmentVariableA(kForceDescriptorPoolEnv, env_buf, sizeof(env_buf)) > 0
+    || ::GetEnvironmentVariableA(kDisableDescriptorBufferEnv, env_buf, sizeof(env_buf)) > 0
+    || ::GetEnvironmentVariableA(kRenderDocCaptureEnv, env_buf, sizeof(env_buf)) > 0)
     {
         GLogInfo(u8"[VKDeviceCreater] 环境变量强制禁用 Descriptor Buffer，回退到 DescriptorPool");
         return false;
     }
 #else
-    if(getenv("HGL_FORCE_DESCRIPTOR_POOL") || getenv("HGL_DISABLE_DESCRIPTOR_BUFFER") || getenv("ENABLE_VULKAN_RENDERDOC_CAPTURE"))
+    if(getenv(kForceDescriptorPoolEnv) || getenv(kDisableDescriptorBufferEnv) || getenv(kRenderDocCaptureEnv))
     {
         GLogInfo(u8"[VKDeviceCreater] 环境变量强制禁用 Descriptor Buffer，回退到 DescriptorPool");
         return false;

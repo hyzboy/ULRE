@@ -77,8 +77,6 @@ namespace hgl::ecs
         // on the second call (PhaseGraph re-runs Update inside BeginRenderPass).
         if (!any_uploads)
         {
-            //GLogInfo("[RenderBufferUpload] no dirty buffers; skip transfer barrier");
-            //std::fprintf(stderr, "[RenderBufferUpload] no dirty buffers; skip transfer barrier\n");
             return;
         }
 

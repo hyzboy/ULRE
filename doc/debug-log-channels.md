@@ -89,7 +89,8 @@ Debug View 源文件由 `src/ecs/CMakeLists.txt`、`src/Vulkan/CMakeLists.txt` �
 | `shadow`    | `Shadow`    | 渲染 | 阴影 / CSM 逐 pass 诊断（`[S6-PASS]`、`[S6-COLLECT]`） |
 | `line`      | `Line`      | 渲染 | 线渲染（`[LineStats]`） |
 | `text`      | `Text`      | 渲染 | 文本渲染（`[TextTrace]`） |
-| `transform` | `Transform` | 数据 | 变换提交、脏标记（编译期宏 `HGL_TRANSFORM_DEBUG_LOGGING` 的运行时替代） |
+| `transform` | `Transform` | 数据 | 变换提交、脏标记 |
+| `geometry` | `Geometry` | 几何 | 几何 Cluster / Meshlet 上传与回读对拍 |
 | `upload`    | `Upload`    | 数据 | 缓冲上传、资源行同步（`[RenderBufferUpload]`、`[ColorPaletteSystem] Flush`、`GeometryAABB 行写入`） |
 | `perf`      | `Perf`      | 计时 | `[PBR-PERF]`、`[PREPASS-TIMING]` |
 | `vksync`    | `VkSync`    | Vulkan | 队列 / fence / 信号量（`[QUEUE][SYNC]`） |
@@ -141,9 +142,9 @@ channels = "none"                # 全关（等价于不写）
 
 ## 5. 旧变量已废弃
 
-早先那 8 个环境变量（`ULRE_ARENA_DEBUG` / `CSM_PASS_LOG` / `ECS_TAKEOVER_TRACE` /
-`CULL_SSBO_DUMP` / `PBR_PERF` / `PREPASS_TIMING` / `VK_SYNC_TRACE` / `ULRE_DUMP_GLSL`）
-**已整条删除**，设了也不再生效。等价写法：
+早先那 9 个环境变量（`ULRE_ARENA_DEBUG` / `CSM_PASS_LOG` / `ECS_TAKEOVER_TRACE` /
+`CULL_SSBO_DUMP` / `PBR_PERF` / `PREPASS_TIMING` / `VK_SYNC_TRACE` / `ULRE_DUMP_GLSL` /
+`ULRE_GEOMETRY_DIAGNOSTIC`）**已整条删除**，设了也不再生效。等价写法：
 
 | 旧变量 | 现在写进 `ULRE_DEBUG.toml` 的 `[channels]` |
 |--------|--------------------------------------------|
@@ -155,6 +156,7 @@ channels = "none"                # 全关（等价于不写）
 | `PREPASS_TIMING`     | `perf = true` + `[perf] prepass_interval = N`（打印间隔，缺省 60） |
 | `VK_SYNC_TRACE`      | `vksync = true` |
 | `ULRE_DUMP_GLSL`     | `shadergen = true`（**不再需要 `_DEBUG` 构建**，Release 也能落盘 GLSL） |
+| `ULRE_GEOMETRY_DIAGNOSTIC` | `geometry = true`（Cluster 表上传后逐字段回读对拍） |
 
 > 历史档案（`doc/backlog.md`、`doc/ecs-quality-audit-2026-10.md`、`doc/future/ULRE_Phase0-1_*` 等）
 > 里仍会出现这些旧变量名——那是**当年测量的原始记录**，保留原样以示可追溯，不是现在可执行的用法。
@@ -171,9 +173,21 @@ channels = "none"                # 全关（等价于不写）
 | `ULRE_SHADER_CACHE_MODE` | 缓存模式（`readonly` / `ro`）取值语义 |
 | 各示例自己的 `GC_*` / `PG_*` / `PBR_*` / `CSM_*` / `AM_*` / `CV_*` / `LS_*` / `ATS_*` / `DWS_*` / `EF_*` / `SKYMIN_*` / `IBLENV_*` / `RTT*_SELFCHECK` | 示例的相机定位、定帧退出、自检参数，被既有测试脚本按名调用 |
 
-值语义的配置（打印间隔之类的数值）不走通道掩码，用
-`hgl::debug::ConfigInt("perf", "prepass_interval", 60)` 从同一份 TOML 的表里取，
-避免再在别处出现第二处环境读取。
+值语义的配置（打印间隔、模式选择、故障注入等）不走通道掩码，统一经
+`hgl::debug::ConfigInt` / `ConfigString` / `ConfigBool` 从同一份 TOML 表里取；
+诊断/配置覆盖相关的环境读取统一经 `DebugChannel.cpp`（路径覆盖与 RenderDoc 兼容变量见上表，仍就地读取）。
+历史环境变量仍作为**优先覆盖**保留：
+
+| TOML | 历史环境变量（仍优先） |
+|------|------------------------|
+| `[cull] mode` / `hzb` / `fault` | `ULRE_HZB_MODE` / `ULRE_HZB_CULL` / `ULRE_CULL_FAULT` |
+| `[vksync] submit_faults` | `ULRE_SUBMIT_FAULTS` |
+| `[debug_view] mode` / `policy` | `ULRE_DEBUG_VIEW` / `ULRE_DEBUG_VIEW_POLICY` |
+| `[mainframe] topo_cache` / `collect_cache` | `ULRE_MAINFRAME_TOPO_CACHE` / `ULRE_MAINFRAME_COLLECT_CACHE` |
+| `[shader] cache_mode` | `ULRE_SHADER_CACHE_MODE` |
+
+`ConfigString` / `ConfigBool` 的优先级：非空环境变量 → TOML `[table] key` → 默认值。
+布尔环境变量按首字符 `0/f/F/n/N` 判 `false`，其余判 `true`。
 
 ## 7. 按场景推荐的组合
 

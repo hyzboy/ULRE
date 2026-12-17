@@ -1,7 +1,7 @@
 #include<hgl/vk/DebugViewState.h>
 #include<hgl/sync/Mutex.h>
 #include<hgl/log/Log.h>
-#include<stdlib.h>
+#include<hgl/debug/DebugChannel.h>
 #include<cstdio>
 #include<cstring>
 #include<hgl/vk/VkContractAliases.h>
@@ -49,18 +49,18 @@ namespace hgl::vk
             static Status status;
             static const bool initialized=[]()
             {
-                const char *name=::getenv("ULRE_DEBUG_VIEW");
-                if(name && name[0])
+                const AnsiString name=::hgl::debug::ConfigString("debug_view","mode","ULRE_DEBUG_VIEW","");
+                if(!name.IsEmpty())
                 {
-                    if(!ParseDebugViewMode(name,status.requested))
-                        GLogWarning(u8"[DebugView] Invalid ULRE_DEBUG_VIEW: %s",name);
+                    if(!ParseDebugViewMode(name.c_str(),status.requested))
+                        GLogWarning(u8"[DebugView] Invalid debug_view.mode/ULRE_DEBUG_VIEW: %s",name.c_str());
                 }
-                const char *policy=::getenv("ULRE_DEBUG_VIEW_POLICY");
-                if(policy && policy[0])
+                const AnsiString policy=::hgl::debug::ConfigString("debug_view","policy","ULRE_DEBUG_VIEW_POLICY","");
+                if(!policy.IsEmpty())
                 {
-                    if(!ParseDebugViewPolicy(policy,status.policy))
+                    if(!ParseDebugViewPolicy(policy.c_str(),status.policy))
                     {
-                        GLogWarning(u8"[DebugView] Invalid ULRE_DEBUG_VIEW_POLICY: %s",policy);
+                        GLogWarning(u8"[DebugView] Invalid debug_view.policy/ULRE_DEBUG_VIEW_POLICY: %s",policy.c_str());
                         status.policy=DebugViewPolicy::Partial;
                     }
                 }

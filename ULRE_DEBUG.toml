@@ -23,6 +23,7 @@ program   = false   # 材质程序获取、清单解析、SPV 缓存命中
 shadergen = false   # 生成器内部：相位/模块注入/varying/GLSL 落盘
 binding   = false   # 材质行、SSBO 绑定、纹理引用落盘
 fallback  = false   # 错配回退与 Checkboard 兜底细节
+geometry  = false   # 几何 Cluster/Meshlet 上传与回读对拍
 
 # ── 渲染 / 剔除 / 批次 ───────────────────────────────────────────────────
 pipeline  = false   # PSO 创建/复用/缓存查找

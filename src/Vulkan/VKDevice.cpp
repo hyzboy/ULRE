@@ -21,6 +21,7 @@
 #include<hgl/vk/DebugBridgeServer.h>
 #endif
 #include<hgl/log/Log.h>
+#include<hgl/debug/DebugChannel.h>
 #include<hgl/type/Smart.h>
 #include<hgl/time/Time.h>
 #include<hgl/utf.h>
@@ -1294,11 +1295,14 @@ VkResult Device::WaitIdleResult() const
     const VkResult res = vkDeviceWaitIdle(attr->device);
     if (res == VK_SUCCESS)
     {
-        // Verbose 在 Release 下为空操作：不引入稳态日志噪声，诊断开关打开时可对照。
-        // untracked_ops：同域但未进 tracker 记录的 raw 队列操作数（R1-4 迁移覆盖度证据）。
-        GLogVerbose("[DEVICE] WaitIdle OK device=%p tracked_rings=%u domains=%u outstanding_records=%u untracked_ops=%llu",
-                    (void *)attr->device, tracked_rings, domains, outstanding,
-                    static_cast<unsigned long long>(untracked_ops));
+        // 默认静默，仅 vksync 通道打开时输出；untracked_ops 是同域但未进 tracker
+        // 记录的 raw 队列操作数（R1-4 迁移覆盖度证据）。
+        if (ULRE_DEBUG_ON(VkSync))
+        {
+            GLogInfo("[DEVICE] WaitIdle OK device=%p tracked_rings=%u domains=%u outstanding_records=%u untracked_ops=%llu",
+                     (void *)attr->device, tracked_rings, domains, outstanding,
+                     static_cast<unsigned long long>(untracked_ops));
+        }
         return VK_SUCCESS;
     }
 

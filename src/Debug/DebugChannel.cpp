@@ -8,6 +8,7 @@
 #include<hgl/io/FileInputStream.h>
 #include<hgl/filesystem/Path.h>
 #include<hgl/filesystem/FileSystem.h>
+#include<cstdlib>
 
 // toml11（header-only）。**全工程只有本 TU 把 toml11 拉进 Vulkan / ECS 层**，
 // 头文件侧不再引它，也别在别处再引一次。
@@ -42,6 +43,7 @@ namespace hgl::debug
             { "profui",    "屏显 DEBUG PROF 覆盖层" },
             { "phasegraph", "PhaseGraph pass 调度、SystemGroup 注册、[ECS RENDER] 帧边界" },
             { "debugbridge", "引擎内命名管道诊断桥接服务" },
+            { "geometry",   "几何 Cluster/Meshlet 上传与回读对拍" },
         };
         return table;
     }
@@ -509,6 +511,70 @@ namespace hgl::debug
         }
 
         return value.as_integer();
+    }
+
+    AnsiString ConfigString(const char *table, const char *key, const char *env_name, const char *default_value)
+    {
+        if (env_name)
+        {
+            const char *env = ::getenv(env_name);
+
+            if (env && *env)
+                return AnsiString(env);
+        }
+
+        const toml::value &root = ConfigRootRef();
+
+        if (!root.is_table() || !root.contains(table))
+            return AnsiString(default_value ? default_value : "");
+
+        const toml::value &table_value = root.at(table);
+
+        if (!table_value.is_table() || !table_value.contains(key))
+            return AnsiString(default_value ? default_value : "");
+
+        const toml::value &value = table_value.at(key);
+
+        if (!value.is_string())
+        {
+            GLogWarning("[DebugChannel] %s.%s 必须是字符串，已用默认值", table, key);
+            return AnsiString(default_value ? default_value : "");
+        }
+
+        return AnsiString(value.as_string().c_str());
+    }
+
+    bool ConfigBool(const char *table, const char *key, const char *env_name, bool default_value)
+    {
+        if (env_name)
+        {
+            const char *env = ::getenv(env_name);
+
+            if (env && *env)
+                return !(env[0] == '0'
+                    || env[0] == 'f' || env[0] == 'F'
+                    || env[0] == 'n' || env[0] == 'N');
+        }
+
+        const toml::value &root = ConfigRootRef();
+
+        if (!root.is_table() || !root.contains(table))
+            return default_value;
+
+        const toml::value &table_value = root.at(table);
+
+        if (!table_value.is_table() || !table_value.contains(key))
+            return default_value;
+
+        const toml::value &value = table_value.at(key);
+
+        if (!value.is_boolean())
+        {
+            GLogWarning("[DebugChannel] %s.%s 必须是布尔值，已用默认值", table, key);
+            return default_value;
+        }
+
+        return value.as_boolean();
     }
 
     void LogEnabledChannels(const char *tag)

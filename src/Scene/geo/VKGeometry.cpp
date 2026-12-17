@@ -1,6 +1,6 @@
 ﻿#include<hgl/scene/geo/VKGeometryData.h>
 #include<hgl/scene/geo/VKGeometry.h>
-#include<cstdlib>
+#include<hgl/debug/DebugChannel.h>
 #include<hgl/scene/geo/ClusterUploadRows.h>
 #include<hgl/vk/buffer/Buffer.h>
 #include<hgl/vk/buffer/detail/BufferLifecycleAccess.h>
@@ -700,8 +700,7 @@ bool Geometry::UploadClusterTables(GlobalSSBOBufferRegistry *pool,
     }
 
     // 全量回读对拍仅作为显式诊断：正常路径信任刚写入的 GPU-Native 段，不在每次加载做逐行 memcmp。
-    static const bool diagnostic_verify = (std::getenv("ULRE_GEOMETRY_DIAGNOSTIC") != nullptr);
-    if (diagnostic_verify)
+    if (ULRE_DEBUG_ON(Geometry))
     {
     // 回读对拍（逐字段，不是只比长度）：池里必须是刚写进去的那张表。
     bool verified = true;

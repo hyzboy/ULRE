@@ -4,8 +4,8 @@
 #include<hgl/ecs/core/render/PrimitiveRenderItem.h>
 #include<hgl/ecs/core/render/ModelTemplateRenderItem.h>
 #include<hgl/util/hash/FNV1a.h>
+#include<hgl/debug/DebugChannel.h>
 #include<algorithm>
-#include<cstdlib>
 
 #include<hgl/mtl/MtlIncludes.h>
 
@@ -37,37 +37,20 @@ namespace hgl::ecs
 
     bool GetMainFrameTopologySnapshotEnvDefault()
     {
-        // 函数内 static：规避静态初始化顺序问题（与 FrameProfiler 的通道默认值同一手法）。
-        // 默认开启：环境变量语义是 **opt-out**，仅 `0` / `f(alse)` / `n(o)` 视为关闭。
-        static const bool s_enabled = []
-        {
-            const char *value = getenv("ULRE_MAINFRAME_TOPO_CACHE");
-
-            if (!value || !*value)
-                return true;
-
-            return !(value[0] == '0'
-                || value[0] == 'f' || value[0] == 'F'
-                || value[0] == 'n' || value[0] == 'N');
-        }();
+        // 默认开启（opt-out）：配置读 [mainframe] topo_cache，历史环境变量
+        // ULRE_MAINFRAME_TOPO_CACHE 仍优先（非空且首字符 0/f/F/n/N 视为关闭）。
+        static const bool s_enabled =
+            hgl::debug::ConfigBool("mainframe","topo_cache","ULRE_MAINFRAME_TOPO_CACHE",true);
 
         return s_enabled;
     }
 
     bool GetMainFrameCollectCacheEnvDefault()
     {
-        // 默认开启（opt-out）：仅 `0` / `f(alse)` / `n(o)` 视为关闭。
-        static const bool s_enabled = []
-        {
-            const char *value = getenv("ULRE_MAINFRAME_COLLECT_CACHE");
-
-            if (!value || !*value)
-                return true;
-
-            return !(value[0] == '0'
-                || value[0] == 'f' || value[0] == 'F'
-                || value[0] == 'n' || value[0] == 'N');
-        }();
+        // 默认开启（opt-out）：配置读 [mainframe] collect_cache，历史环境变量
+        // ULRE_MAINFRAME_COLLECT_CACHE 仍优先。
+        static const bool s_enabled =
+            hgl::debug::ConfigBool("mainframe","collect_cache","ULRE_MAINFRAME_COLLECT_CACHE",true);
 
         return s_enabled;
     }

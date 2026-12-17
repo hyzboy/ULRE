@@ -8,6 +8,7 @@
 #include<hgl/vk/Queue.h>
 #include<hgl/vk/VKSubmissionTracker.h>
 #include<hgl/vk/VkContractAliases.h>
+#include<hgl/debug/DebugChannel.h>
 
 namespace hgl::vk
 {
@@ -284,7 +285,8 @@ void GpuQueryProfiler::PassBegin(VkCommandBuffer cb,const char *name,uint32_t wi
 
     ps.recording = true;
     fs.pass_count++;
-    LogInfo(u8"GpuQueryProfiler: PassBegin [%s] pi=%u slot=%u cb=%p", name, pi, write_slot, (void*)cb);
+    if (ULRE_DEBUG_ON(Perf))
+        LogInfo(u8"GpuQueryProfiler: PassBegin [%s] pi=%u slot=%u cb=%p", name, pi, write_slot, (void*)cb);
 }
 
 void GpuQueryProfiler::PassEnd(VkCommandBuffer cb)
@@ -299,7 +301,8 @@ void GpuQueryProfiler::PassEnd(VkCommandBuffer cb)
 
     ps.recording = false;
     CmdEndPassQueries(cb,ps);
-    LogInfo(u8"GpuQueryProfiler: PassEnd [%s] pi=%u slot=%u cb=%p", ps.name, fs.pass_count-1, write_slot, (void*)cb);
+    if (ULRE_DEBUG_ON(Perf))
+        LogInfo(u8"GpuQueryProfiler: PassEnd [%s] pi=%u slot=%u cb=%p", ps.name, fs.pass_count-1, write_slot, (void*)cb);
 }
 
 void GpuQueryProfiler::FrameSubmitted(Queue *queue,const GpuSubmissionToken &token)
@@ -498,17 +501,18 @@ bool GpuQueryProfiler::CollectSlot(uint32_t slot_index)
         {
             const bool ts_ok = (ts_buf[i*4+1] != 0 && ts_buf[i*4+3] != 0);
             const bool st_ok = !descs[i].has_stats || !st_usable || (st_buf && st_buf[i*(stats_result_count+1)+stats_result_count] != 0);
-            if (!ts_ok || !st_ok)
+            if ((!ts_ok || !st_ok) && ULRE_DEBUG_ON(Perf))
             {
-                LogDebug(u8"GpuQueryProfiler: slot=%u pass[%u]=%s NOT READY (ts_ok=%d, st_ok=%d)",
+                LogInfo(u8"GpuQueryProfiler: slot=%u pass[%u]=%s NOT READY (ts_ok=%d, st_ok=%d)",
                     slot_index, i, fs.passes[i].name, (int)ts_ok, (int)st_ok);
             }
         }
 
         if(!BumpCollectAttempt(fs))
         {
-            LogDebug(u8"GpuQueryProfiler: slot=%u not ready (avail=%u/%u, attempt=%u); keep in fifo",
-                     slot_index,avail,fs.pass_count,fs.collect_attempts);
+            if (ULRE_DEBUG_ON(Perf))
+                LogInfo(u8"GpuQueryProfiler: slot=%u not ready (avail=%u/%u, attempt=%u); keep in fifo",
+                        slot_index,avail,fs.pass_count,fs.collect_attempts);
             return false;       // 保序：队头等下一帧
         }
 

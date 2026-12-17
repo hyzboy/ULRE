@@ -139,16 +139,16 @@ namespace hgl::ecs
         : System("GPUCullSystem")
     {
         // 默认模式由**实测证据**决定：五项齐 ⇒ TwoPhase，否则 Single。
-        // env（ULRE_HZB_MODE / ULRE_HZB_CULL）存在时仍以 env 为准。
+        // 配置来源：[cull] mode / hzb；历史环境变量 ULRE_HZB_MODE / ULRE_HZB_CULL 仍优先。
         const bool evidence_default_two_phase =
             IsTwoPhaseDefaultAllowed(hgl::ecs::generated::kMeasuredEvidence);
         hzb_mode_ = evidence_default_two_phase ? HZBMode::TwoPhase : HZBMode::Single;
 
-        const char *env_mode = getenv("ULRE_HZB_MODE");
-        const char *env_hzb = getenv("ULRE_HZB_CULL");
-        if(env_mode)
+        const AnsiString env_mode = hgl::debug::ConfigString("cull","mode","ULRE_HZB_MODE","");
+        const AnsiString env_hzb = hgl::debug::ConfigString("cull","hzb","ULRE_HZB_CULL","");
+        if(!env_mode.IsEmpty())
         {
-            const AnsiString mode(env_mode);
+            const AnsiString &mode = env_mode;
             if(mode == "off")
                 hzb_mode_ = HZBMode::Off;
             else if(mode == "single")
@@ -157,36 +157,35 @@ namespace hgl::ecs
                 hzb_mode_ = HZBMode::TwoPhase;
             else
             {
-                GLogError(u8"[GPUCullSystem] Invalid ULRE_HZB_MODE='%s' (expected off|single|two_phase)",
-                          env_mode);
+                GLogError(u8"[GPUCullSystem] Invalid cull mode='%s' (expected off|single|two_phase)",
+                          mode.c_str());
                 hzb_mode_config_valid_ = false;
             }
         }
-        else if(env_hzb)
+        else if(!env_hzb.IsEmpty())
         {
-            hzb_mode_ = atoi(env_hzb) != 0 ? HZBMode::Single : HZBMode::Off;
+            hzb_mode_ = atoi(env_hzb.c_str()) != 0 ? HZBMode::Single : HZBMode::Off;
         }
 
         // 故障注入（验收台架 D1-D4）：非法名称必须 fail-fast，
         // 否则拼写错误会静默退化成"无故障"，让误剔除检测假绿。
-        const char *env_fault = getenv("ULRE_CULL_FAULT");
-        if (env_fault && env_fault[0] != '\0')
+        const AnsiString env_fault = hgl::debug::ConfigString("cull","fault","ULRE_CULL_FAULT","");
+        if (!env_fault.IsEmpty())
         {
-            if (!CullDiagnosticComparator::ParseFaultList(
-                    AnsiString(env_fault), cull_fault_env_mask_))
+            if (!CullDiagnosticComparator::ParseFaultList(env_fault, cull_fault_env_mask_))
             {
                 cull_fault_env_mask_ = 0u;
                 cull_fault_config_valid_ = false;
-                GLogError(u8"[GPUCullSystem] Invalid ULRE_CULL_FAULT='%s' "
+                GLogError(u8"[GPUCullSystem] Invalid cull fault='%s' "
                           u8"(expected wrong_z_comparison|shrink_bounds|"
                           u8"reverse_cone|force_hzb_miss|force_mip0|"
                           u8"wrong_identity|wrong_world_transform|none)",
-                          env_fault);
+                          env_fault.c_str());
             }
             else
             {
-                GLogInfo(u8"[GPUCullSystem] ULRE_CULL_FAULT='%s' -> mask=0x%X",
-                         env_fault, cull_fault_env_mask_);
+                GLogInfo(u8"[GPUCullSystem] cull fault='%s' -> mask=0x%X",
+                         env_fault.c_str(), cull_fault_env_mask_);
             }
         }
 
@@ -352,7 +351,7 @@ namespace hgl::ecs
         {
             // 配置错误必须 fail-closed，但不能在引擎库内终止宿主进程。
             // 初始化失败会阻止剔除系统启动，调用方可正常处理关闭或切换世界。
-            GLogError(u8"[GPUCullSystem] ULRE_CULL_FAULT 非法，拒绝初始化");
+            GLogError(u8"[GPUCullSystem] cull fault 配置非法，拒绝初始化");
             return false;
         }
         

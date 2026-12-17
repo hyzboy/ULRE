@@ -1,6 +1,6 @@
 ﻿#include<hgl/vk/VKSubmissionFaults.h>
 
-#include<stdlib.h>
+#include<hgl/debug/DebugChannel.h>
 #include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk{
@@ -214,11 +214,11 @@ void SubmissionFaults::InitFromEnvironment()
                                                   std::memory_order_relaxed))
         return;                         // 幂等：只应用一次
 
-    const char *env=::getenv("ULRE_SUBMIT_FAULTS");
-    if(!env||env[0]=='\0')
+    const AnsiString env=hgl::debug::ConfigString("vksync","submit_faults","ULRE_SUBMIT_FAULTS","");
+    if(env.IsEmpty())
         return;                         // 未配置 ⇒ 不动掩码（保留台架手工 Arm）
 
-    const char *cursor=env;
+    const char *cursor=env.c_str();
     uint32_t armed=0u;
 
     while(*cursor!='\0')
@@ -245,10 +245,10 @@ void SubmissionFaults::InitFromEnvironment()
         {
             fault_config_valid.store(false,std::memory_order_release);
             fault_mask.store(0u,std::memory_order_release);
-            GLogError(u8"[SUBMIT-FAULT] 非法 ULRE_SUBMIT_FAULTS='%s'（期望 "
+            GLogError(u8"[SUBMIT-FAULT] 非法 submit_faults='%s'（期望 "
                       u8"reserve-oom|ring-full|submit-fail|submit-unknown|"
                       u8"present-out-of-date|present-fail|reset-fail|none，可带 :次数）",
-                      env);
+                      env.c_str());
             return;
         }
 
@@ -260,7 +260,7 @@ void SubmissionFaults::InitFromEnvironment()
             {
                 fault_config_valid.store(false,std::memory_order_release);
                 fault_mask.store(0u,std::memory_order_release);
-                GLogError(u8"[SUBMIT-FAULT] 非法注入次数 ULRE_SUBMIT_FAULTS='%s'",env);
+                GLogError(u8"[SUBMIT-FAULT] 非法注入次数 submit_faults='%s'",env.c_str());
                 return;
             }
         }
@@ -272,7 +272,7 @@ void SubmissionFaults::InitFromEnvironment()
         }
     }
 
-    GLogInfo(u8"[SUBMIT-FAULT] ULRE_SUBMIT_FAULTS='%s' -> mask=0x%X",env,armed);
+    GLogInfo(u8"[SUBMIT-FAULT] submit_faults='%s' -> mask=0x%X",env.c_str(),armed);
 }
 
 }//namespace hgl::vk

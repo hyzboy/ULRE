@@ -1,16 +1,9 @@
 ﻿#include<hgl/type/ValueArray.h>
 #include<vulkan/vulkan.h>
-#include<iostream>
+#include<hgl/log/Log.h>
 #include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk{
-
-inline void debug_out_vk_version(const uint32_t version)
-{
-    std::cout<<VK_VERSION_MAJOR(version)<<"."
-             <<VK_VERSION_MINOR(version)<<"."
-             <<VK_VERSION_PATCH(version);
-}
 
 inline void debug_out(const char *front,const hgl::ValueArray<VkLayerProperties> &layer_properties)
 {
@@ -22,13 +15,15 @@ inline void debug_out(const char *front,const hgl::ValueArray<VkLayerProperties>
 
     for(int i=0;i<property_count;i++)
     {
-        std::cout<<front<<" Layer Propertyes ["<<i<<"] : "<<lp->layerName<<" [spec: ";
-        debug_out_vk_version(lp->specVersion);
-
-        std::cout<<", impl: ";
-        debug_out_vk_version(lp->implementationVersion);
-
-        std::cout<<"] desc: "<<lp->description<<std::endl;
+        GLogInfo("%s Layer Propertyes [%d] : %s [spec: %u.%u.%u, impl: %u.%u.%u] desc: %s",
+                 front, i, lp->layerName,
+                 VK_VERSION_MAJOR(lp->specVersion),
+                 VK_VERSION_MINOR(lp->specVersion),
+                 VK_VERSION_PATCH(lp->specVersion),
+                 VK_VERSION_MAJOR(lp->implementationVersion),
+                 VK_VERSION_MINOR(lp->implementationVersion),
+                 VK_VERSION_PATCH(lp->implementationVersion),
+                 lp->description);
         ++lp;
     }
 }
@@ -42,11 +37,11 @@ inline void debug_out(const char *front,const hgl::ValueArray<VkExtensionPropert
     const VkExtensionProperties *ep=extension_properties.GetData();
     for(int i=0;i<extension_count;i++)
     {
-        std::cout<<front<<" Extension Propertyes ["<<i<<"] : "<<ep->extensionName<<" ver: ";
-
-        debug_out_vk_version(ep->specVersion);
-
-        std::cout<<std::endl;
+        GLogInfo("%s Extension Propertyes [%d] : %s ver: %u.%u.%u",
+                 front, i, ep->extensionName,
+                 VK_VERSION_MAJOR(ep->specVersion),
+                 VK_VERSION_MINOR(ep->specVersion),
+                 VK_VERSION_PATCH(ep->specVersion));
         ++ep;
     }
 }

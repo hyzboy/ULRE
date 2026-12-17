@@ -111,15 +111,6 @@
 #endif
 
 /**
- * `TransformSystem` 诊断打印（脏变换 / 静态运行时写入等逐帧追踪）。
- *
- * 打开：`-DHGL_TRANSFORM_DEBUG_LOGGING=1`；默认关（逐帧打印代价大）。
- */
-#ifndef HGL_TRANSFORM_DEBUG_LOGGING
-#define HGL_TRANSFORM_DEBUG_LOGGING 0
-#endif
-
-/**
  * Vulkan：DescriptorPool 兼容回退（**给 RenderDoc 用**）。
  * RenderDoc 不支持 Descriptor Buffer ⇒ 在 RenderDoc 下启动程序需要回退到传统 DescriptorPool。
  * 未来/正式版可关掉它，只保留纯 Descriptor Buffer 路径。

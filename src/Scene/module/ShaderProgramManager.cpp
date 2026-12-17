@@ -1,5 +1,6 @@
 #include<hgl/scene/module/ShaderProgramManager.h>
 #include<hgl/scene/module/ComputePipelineRetirementClose.h>
+#include<hgl/debug/DebugChannel.h>
 #include<hgl/vk/Device.h>
 #include<hgl/vk/VKObjectNameBuilder.h>
 #include<hgl/vk/VKShaderProgram.h>
@@ -199,10 +200,8 @@ namespace
         static const OSString cache_root = ::hgl::mtl::GetShaderCacheRootPath();
         static const bool readonly_mode = []()
         {
-            const wchar_t *mode = _wgetenv(L"ULRE_SHADER_CACHE_MODE");
-            return mode
-                && (wcscmp(mode, L"readonly") == 0
-                 || wcscmp(mode, L"ro") == 0);
+            const AnsiString mode = hgl::debug::ConfigString("shader","cache_mode","ULRE_SHADER_CACHE_MODE","");
+            return mode == "readonly" || mode == "ro";
         }();
         static ::hgl::mtl::ShaderArtifactStore store(
             cache_root,
@@ -217,7 +216,7 @@ namespace
             {
                 GLogWarning(u8"[ShaderProgramManager] shader SPV cache disabled: cannot resolve cache root");
             }
-            else
+            else if (ULRE_DEBUG_ON(Program))
             {
                 const U8String root_utf8 = ToU8String(cache_root);
                 GLogInfo(u8"[ShaderProgramManager] shader SPV cache root=%s (mode=%s)",

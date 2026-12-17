@@ -70,6 +70,7 @@ namespace hgl::debug
         ProfUI,         ///< 屏显 DEBUG PROF 覆盖层（需 perf 通道或显式开关配合）
         PhaseGraph,    ///< PhaseGraph pass 调度 / SystemGroup 注册 / [ECS RENDER] 帧边界
         DebugBridge,    ///< 引擎内命名管道诊断桥接服务
+        Geometry,      ///< 几何 Cluster/Meshlet 上传与回读对拍
 
         Count
     };
@@ -128,6 +129,18 @@ namespace hgl::debug
      * 缺失或类型不对 ⇒ 返回默认值。
      */
     int64_t ConfigInt(const char *table, const char *key, int64_t default_value);
+
+    /**
+     * 字符串值配置：非空环境变量优先（env_name 可为 nullptr），其次 TOML 的 [table] key，
+     * 缺失或类型不对 ⇒ 返回默认值。历史诊断环境变量统一经此收敛，读取点集中在 DebugChannel.cpp。
+     */
+    AnsiString ConfigString(const char *table, const char *key, const char *env_name, const char *default_value);
+
+    /**
+     * 布尔值配置：非空环境变量优先（首字符 0/f/F/n/N 视为 false，其余 true），
+     * 其次 TOML 布尔 [table] key，都没有 ⇒ 返回默认值。
+     */
+    bool ConfigBool(const char *table, const char *key, const char *env_name, bool default_value);
 
     /// 启动时打印一行启用的通道清单，便于日志归档时回看当时开了什么
     void LogEnabledChannels(const char *tag);

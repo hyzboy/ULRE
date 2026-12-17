@@ -185,7 +185,7 @@ LOD 聚簇、位置重映射、包围球和背面锥计算必须使用内存中 
 
 - **常驻快速安全门（同步/异步共用，O(1)+O(C)）**：版本/头字段/行宽、段精确字节数、meta/descriptor/group/member/vertex/triangle 全部下标与范围边界、有限值、flags/reserved 约束；DGF 模式额外校验：互斥段禁止、descriptor `geometry_format=1` 且 `triangle_offset=0`、每块 `ParseDgfBlockHeader` 头解析合法、块头 `numVerts/numTris` 与 descriptor 一致、全部 DGF 块三角形总数等于 `cluster_triangle_total`。
 - **离线门禁**：`GLTFConvert` 写出前完整执行 `ValidateClusterDag`（结构与源几何一致性）；DGF 烘焙强制 1 Cluster = 1 个 128B 块（块头 `MAX_TRIS=64/MAX_VERTS=64`，前向位预算 768bit；离线 DGF 聚簇上限收紧为 16V/16T 以保证不会被 DGFBaker 拆成多块）。烘焙后用 DGFLib 解码顶点与三角形，对比源三角形面积与绕序；若量化造成有效三角形退化或翻转，仅该几何回退 Standard 并记录警告。块拆分、三角形计数变化、索引或顶点表非法等结构错误仍硬失败。
-- **显式诊断（默认关闭）**：`VerifyLeafContent` 全量三角形对拍仅在 `ULRE_ENABLE_GEOMETRY_DIAGNOSTIC_VERIFY` 构建下启用；`UploadClusterTables` 回读 `memcmp` 仅在环境变量 `ULRE_GEOMETRY_DIAGNOSTIC` 设置时启用。
+- **显式诊断（默认关闭）**：`VerifyLeafContent` 全量三角形对拍仅在 `ULRE_ENABLE_GEOMETRY_DIAGNOSTIC_VERIFY` 构建下启用；`UploadClusterTables` 回读 `memcmp` 仅在 `ULRE_DEBUG.toml` 的 `channels.geometry = true` 时启用。
 - **异步装载**：`LoadGeometryFromStagingAsync` 不再因 `cluster_header` 回退同步；VAB/IBO 走 `GpuUploadQueue` Direct-to-Staging DMA，v5 Cluster 段（含 DGF 128B 块段）在同一准备阶段经上述快速安全门直达 CPU 行镜像并挂到 `Geometry`，由拥有者线程的 `RegisterMeshDrawParams` 事务式分配/写入 `ArenaRangePool` 区间并发布基址行与 `Active`。格式不一致或解析/校验失败仍回退/失败关闭。
 - **DGF GPU 侧软解**：`ShaderLibrary/module/meshlet/decode_meshlet_dgf.glsl` 为 `DGFDecompression.hlsl` 的全平台 GLSL 460 软解移植；`meshlet_64.mesh` 按 descriptor `geometry_format` 分派 Standard/DGF。DGF 顶点位置由块内解码得到，属性由 `cluster_vertices` 指向 `MeshletVertexPool` 的 `LoadVertexData()` 读取，拓扑由 `DgfGetTriangle_BitScan_Lane` 解码。硬件 `VK_AMDX_dense_geometry_format` 仅作能力探测/前瞻（`[DGF] extension= feature= usable=`），缺失时不影响任何渲染。
 
@@ -896,7 +896,7 @@ cluster 25161 / group 748 / 叶 10950 / 深度 12，`CUTPROBE_FRAMES=40`）**
   GPU 侧经 `ClusterGeometryBasePool[geometry_id]` 的 `vertex_first` / `triangle_first` / `bounds_first` 相加。
 * **零 CPU 重定位**：`UploadClusterTables` 直接把 `src.metas/descriptors/bounds/groups/members` 整段写入 7 个 `ArenaRangePool`；
   `BuildClusterUploadDescriptors` 不再参与生产路径。
-* **默认不回读**：逐字段 `memcmp` 对拍仅在 `ULRE_GEOMETRY_DIAGNOSTIC` 环境变量设置时执行；失败路径整体回滚区间并保留 CPU 数组可重试。
+* **默认不回读**：逐字段 `memcmp` 对拍仅在 `ULRE_DEBUG.toml` 的 `channels.geometry = true` 时执行；失败路径整体回滚区间并保留 CPU 数组可重试。
 * 地址进 `GlobalAddresses::addr_cluster_*`（7 个 Cluster 地址，含 `addr_cluster_dgf_block_pool`；结构 160B，单槽步长保持 192B）。
 * 叶前置约定：`[0, leaf_count)` 为叶 cluster，GPU 绘制/剔除只需 `ClusterMetaRow + MeshletDescriptorRow + MeshletBoundsRow` 的 0 基相对寻址。
 
