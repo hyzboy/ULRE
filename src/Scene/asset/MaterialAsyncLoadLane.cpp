@@ -6,7 +6,8 @@
 #include <hgl/mtl/MaterialRecipeRegistry.h>
 
 #include <hgl/asset/AssetCPUTaskPool.h>
-#include <hgl/log/Log.h>
+#include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include <hgl/time/Time.h>
 
 #include <hgl/filesystem/FileSystem.h>
@@ -42,7 +43,7 @@ namespace hgl::mtl
 
             if (!pool->Start(worker_count > 0 ? static_cast<hgl::uint>(worker_count) : 2u))
             {
-                GLogError(u8"[MaterialAsyncLoadLane] 任务池启动失败");
+                MLogError(SceneAsset, u8"[MaterialAsyncLoadLane] 任务池启动失败");
                 delete pool;
                 pool = nullptr;
                 return false;
@@ -55,7 +56,7 @@ namespace hgl::mtl
 
         if (!created->Attach(pool))
         {
-            GLogError(u8"[MaterialAsyncLoadLane] 编译器挂接任务池失败");
+            MLogError(SceneAsset, u8"[MaterialAsyncLoadLane] 编译器挂接任务池失败");
             delete created;
             return false;
         }
@@ -79,7 +80,7 @@ namespace hgl::mtl
     {
         if (compiler)
         {
-            GLogWarning(u8"[MaterialAsyncLoadLane] 车道已启动，忽略注入的 CPU 任务池");
+            MLogWarning(SceneAsset, u8"[MaterialAsyncLoadLane] 车道已启动，忽略注入的 CPU 任务池");
             return;
         }
 
@@ -126,7 +127,7 @@ namespace hgl::mtl
             {
                 // 走到这里说明还有任务没被泵掉（例如池在 Drain 期间又收到了新的
                 // 提交）。编译器析构会再尝试一次并兜底释放成品，不会留下悬垂引用。
-                GLogWarning(u8"[MaterialAsyncLoadLane] 收尾时仍有在途任务，成品可能被丢弃");
+                MLogWarning(SceneAsset, u8"[MaterialAsyncLoadLane] 收尾时仍有在途任务，成品可能被丢弃");
             }
 
             delete compiler;

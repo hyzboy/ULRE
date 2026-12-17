@@ -1,4 +1,5 @@
-﻿#include<hgl/vk/Device.h>
+﻿#include<hgl/log/LogModules.h>
+#include<hgl/vk/Device.h>
 #include<hgl/vk/Queue.h>
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/vk/CommandBuffer.h>
@@ -102,7 +103,7 @@ bool TextureManager::SubmitTexture(vk::TextureCmdBuffer *cmd_buf)
 
     if(!submit_result.IsSubmitted())
     {
-        GLogError("[TextureManager] command buffer submission failed reason=%s cmd=%p",
+        MLogError(SceneModule, "[TextureManager] command buffer submission failed reason=%s cmd=%p",
                   submit_result.reason,(void*)(VkCommandBuffer)*cmd_buf);
 
         if(submit_result.IsDeterministicNotSubmitted())
@@ -113,7 +114,7 @@ bool TextureManager::SubmitTexture(vk::TextureCmdBuffer *cmd_buf)
                 :discard_request;
 
             if(!discard_result.Ok())
-                GLogError("[TextureManager] failed to discard unsubmitted command buffer cmd=%p reason=%s",
+                MLogError(SceneModule, "[TextureManager] failed to discard unsubmitted command buffer cmd=%p reason=%s",
                           (void*)(VkCommandBuffer)*cmd_buf,discard_result.reason);
         }
 
@@ -123,7 +124,7 @@ bool TextureManager::SubmitTexture(vk::TextureCmdBuffer *cmd_buf)
     if(!texture_queue->WaitLastSubmitFence(true,UINT64_MAX)
        &&!texture_queue->WaitQueue())
     {
-        GLogError("[TextureManager] command buffer completion wait failed cmd=%p",
+        MLogError(SceneModule, "[TextureManager] command buffer completion wait failed cmd=%p",
                   (void*)(VkCommandBuffer)*cmd_buf);
         return false;
     }

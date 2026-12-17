@@ -1,3 +1,4 @@
+#include<hgl/log/LogModules.h>
 #include<hgl/scene/texture/TextureLoader.h>
 #include<hgl/scene/asset/AssetSourceMount.h>
 #include<hgl/io/FileInputStream.h>
@@ -271,13 +272,13 @@ namespace hgl::scene
 
         if(memcmp(&header.id_str,TEXTURE_FILE_HEADER,TEXTURE_FILE_HEADER_LENGTH))
         {
-            GLogError(OS_TEXT("not a texture file."));
+            MLogError(SceneTexture, OS_TEXT("not a texture file."));
             return(false);
         }
 
         if(header.version!=0)
         {
-            GLogError(OS_TEXT("unknown texture file version: ") + OSString::numberOf(header.version));
+            MLogError(SceneTexture, OS_TEXT("unknown texture file version: ") + OSString::numberOf(header.version));
             return(false);
         }
 
@@ -293,7 +294,7 @@ namespace hgl::scene
             {
                 const OSString fmt_name = to_oschar((u8char *)header.pixel_format.compress_format,9);
 
-                GLogError(OS_TEXT("unknown texture compress format: ") + fmt_name);
+                MLogError(SceneTexture, OS_TEXT("unknown texture compress format: ") + fmt_name);
                 return(false);
             }
         }
@@ -347,7 +348,7 @@ namespace hgl::scene
 
         if(size<(int64)(TextureFileHeaderLength+(int64)total))
         {
-            GLogError(OS_TEXT("texture file data size error."));
+            MLogError(SceneTexture, OS_TEXT("texture file data size error."));
             out_format=VK_FORMAT_UNDEFINED;
             out_mipmap_zero_bytes=0;
             out_total_bytes=0;

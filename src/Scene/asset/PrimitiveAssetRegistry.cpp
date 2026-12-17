@@ -7,6 +7,7 @@
 #include<hgl/mtl/MaterialRecipeRegistry.h>
 #include<hgl/filesystem/Path.h>
 #include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include<hgl/utf.h>
 
 #include<hgl/mtl/MtlIncludes.h>
@@ -48,7 +49,7 @@ namespace hgl::scene
         // 不销毁（泄漏优于 UAF），如实记账后由域关闭路径作为违约残留上报。
         if (!entries.IsEmpty() || !deferred_entries_.IsEmpty())
         {
-            GLogError(u8"[PrimitiveAssetRegistry] 析构仍有残留：条目 %d、延迟 %d "
+            MLogError(SceneAsset, u8"[PrimitiveAssetRegistry] 析构仍有残留：条目 %d、延迟 %d "
                       u8"（借用/份额未归还，按违约保留，不提前销毁）",
                       entries.GetCount(), deferred_entries_.GetCount());
         }
@@ -80,7 +81,7 @@ namespace hgl::scene
 
         if(!geometry_registry||!recipe_registry)
         {
-            GLogError(u8"[PrimitiveAssetRegistry] 未绑定几何/配方注册器，无法装配图元资产");
+            MLogError(SceneAsset, u8"[PrimitiveAssetRegistry] 未绑定几何/配方注册器，无法装配图元资产");
             return(nullptr);
         }
 
@@ -90,7 +91,7 @@ namespace hgl::scene
 
         if(!geometry_asset)
         {
-            GLogError(u8"[PrimitiveAssetRegistry] 几何资产解析失败：%s",
+            MLogError(SceneAsset, u8"[PrimitiveAssetRegistry] 几何资产解析失败：%s",
                       reinterpret_cast<const char *>(ToU8String(spec.geometry_path).c_str()));
             return(nullptr);
         }
@@ -100,7 +101,7 @@ namespace hgl::scene
 
         if(!surface_recipe)
         {
-            GLogError(u8"[PrimitiveAssetRegistry] 材质配方未找到：%s（图元 %s）",
+            MLogError(SceneAsset, u8"[PrimitiveAssetRegistry] 材质配方未找到：%s（图元 %s）",
                       spec.recipe_name.c_str(),
                       reinterpret_cast<const char *>(resource_id.c_str()));
             return(nullptr);
@@ -131,7 +132,7 @@ namespace hgl::scene
 
             if(!recipe)
             {
-                GLogError(u8"[PrimitiveAssetRegistry] 变体材质配方未找到：%s（图元 %s）",
+                MLogError(SceneAsset, u8"[PrimitiveAssetRegistry] 变体材质配方未找到：%s（图元 %s）",
                           variant_spec->recipe_name.c_str(),
                           reinterpret_cast<const char *>(resource_id.c_str()));
 
@@ -165,7 +166,7 @@ namespace hgl::scene
 
         if(!entry->asset.IsDeclared())
         {
-            GLogError(u8"[PrimitiveAssetRegistry] 装配出的图元资产非法：%s",
+            MLogError(SceneAsset, u8"[PrimitiveAssetRegistry] 装配出的图元资产非法：%s",
                       reinterpret_cast<const char *>(resource_id.c_str()));
             delete entry;
             return(nullptr);
@@ -184,7 +185,7 @@ namespace hgl::scene
     {
         if(filename.IsEmpty())
         {
-            GLogError(u8"[PrimitiveAssetRegistry] GetOrLoad 收到空文件名");
+            MLogError(SceneAsset, u8"[PrimitiveAssetRegistry] GetOrLoad 收到空文件名");
             return(nullptr);
         }
 
@@ -225,7 +226,7 @@ namespace hgl::scene
     {
         if(!spec.IsValid())
         {
-            GLogError(u8"[PrimitiveAssetRegistry] GetOrCreate 收到非法规约");
+            MLogError(SceneAsset, u8"[PrimitiveAssetRegistry] GetOrCreate 收到非法规约");
             return(nullptr);
         }
 
@@ -279,7 +280,7 @@ namespace hgl::scene
         }
         catch(...)
         {
-            GLogError(u8"[PrimitiveAssetRegistry] 条目表扩容失败，条目未入表");
+            MLogError(SceneAsset, u8"[PrimitiveAssetRegistry] 条目表扩容失败，条目未入表");
             return(false);
         }
 
@@ -301,7 +302,7 @@ namespace hgl::scene
         if(tx.PrepareUnnamed(slot_map,&entry->asset,
                              dependency_graph,&geometry_spec,dependency_count)!=RegistryPrepareResult::Ok)
         {
-            GLogError(u8"[PrimitiveAssetRegistry] 图元身份预留失败，条目未入表");
+            MLogError(SceneAsset, u8"[PrimitiveAssetRegistry] 图元身份预留失败，条目未入表");
             return(false);
         }
 
@@ -309,7 +310,7 @@ namespace hgl::scene
 
         if(!handle.IsValid())
         {
-            GLogError(u8"[PrimitiveAssetRegistry] 图元身份提交被否决，条目未入表");
+            MLogError(SceneAsset, u8"[PrimitiveAssetRegistry] 图元身份提交被否决，条目未入表");
             return(false);
         }
 
@@ -410,7 +411,7 @@ namespace hgl::scene
                     // 责任仍在本表（槽位释放失败）⇒ 放回延迟表，不能留在原地被覆盖。
                     if (deferred_entries_.Add(deferred) < 0)
                     {
-                        GLogError(u8"[PrimitiveAssetRegistry] 延迟条目归还登记失败，条目保活至析构：%u",
+                        MLogError(SceneAsset, u8"[PrimitiveAssetRegistry] 延迟条目归还登记失败，条目保活至析构：%u",
                                   static_cast<uint32>(deferred.handle.Index()));
                     }
                     break;
@@ -446,7 +447,7 @@ namespace hgl::scene
         {
             if (deferred_entries_.Add({entry, handle, false}) < 0)
             {
-                GLogError(u8"[PrimitiveAssetRegistry] 借用期条目登记失败，退休责任保留：%u",
+                MLogError(SceneAsset, u8"[PrimitiveAssetRegistry] 借用期条目登记失败，退休责任保留：%u",
                           static_cast<uint32>(handle.Index()));
                 return SettleOutcome::Retained;
             }
@@ -470,7 +471,7 @@ namespace hgl::scene
             case HandleSlotMap::ReleaseResult::DeferredUses:
                 // 判据说没借用、槽表却说有：两边不一致。fail-closed 保活并记残留，
                 // 不猜、不摘边、不销毁（泄漏优于 UAF）。
-                GLogError(u8"[PrimitiveAssetRegistry] 借用判据与槽表不一致，条目保活并记残留：%u",
+                MLogError(SceneAsset, u8"[PrimitiveAssetRegistry] 借用判据与槽表不一致，条目保活并记残留：%u",
                           static_cast<uint32>(handle.Index()));
                 if (deferred_entries_.Add({entry, handle, true}) < 0)
                     return SettleOutcome::Retained;
@@ -541,7 +542,7 @@ namespace hgl::scene
             {
                 // 身份有效却找不到条目：责任无处可落。丢弃会变成「静默吞掉已受理
                 // 的退休」，因此保留请求并计入阻塞，由关闭报告如实暴露。
-                GLogError(u8"[PrimitiveAssetRegistry] 退休请求找不到条目，保留待查：%u",
+                MLogError(SceneAsset, u8"[PrimitiveAssetRegistry] 退休请求找不到条目，保留待查：%u",
                           static_cast<uint32>(handle.Index()));
                 retire_requests_[write++] = handle;
                 continue;
@@ -612,7 +613,7 @@ namespace hgl::scene
 
             if (retire_requests_.Add(entry->handle) < 0)
             {
-                GLogError(u8"[PrimitiveAssetRegistry] 清表后待退休登记失败，责任保留：%u",
+                MLogError(SceneAsset, u8"[PrimitiveAssetRegistry] 清表后待退休登记失败，责任保留：%u",
                           static_cast<uint32>(entry->handle.Index()));
             }
         }

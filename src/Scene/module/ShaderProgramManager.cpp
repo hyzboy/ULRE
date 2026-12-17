@@ -1,3 +1,4 @@
+#include<hgl/log/LogModules.h>
 #include<hgl/scene/module/ShaderProgramManager.h>
 #include<hgl/scene/module/ComputePipelineRetirementClose.h>
 #include<hgl/debug/DebugChannel.h>
@@ -53,7 +54,7 @@ namespace
 
         // 走到这里说明配方没有可用领域（`Custom` / 非法值）。`NormalizeRecipe` 本该
         // 在此之前就把它改写为保底领域配方；仍未改写 = 上游漏了规范化，必须出声。
-        GLogError(u8"[ShaderProgramManager] 配方无有效材质领域: recipe=%s domain=%s — 回退保底领域 %s",
+        MLogError(SceneModule, u8"[ShaderProgramManager] 配方无有效材质领域: recipe=%s domain=%s — 回退保底领域 %s",
                   request.recipe.recipe_name.c_str(),
                   ::hgl::mtl::GetMaterialDomainName(request.recipe.domain),
                   ::hgl::mtl::GetMaterialDomainName(::hgl::mtl::GetFallbackMaterialRule(::hgl::mtl::MaterialErrorKind::None).domain));
@@ -73,7 +74,7 @@ namespace
         (void)request;
         if (out_request.profile_id == ::hgl::mtl::PassProfileID::Unknown)
         {
-            GLogError(
+            MLogError(SceneModule, 
                 "[ShaderProgramManager] Render template request is not caller-selected: id=%s",
                 definition.domain_name.c_str());
             return false;
@@ -82,7 +83,7 @@ namespace
         if (::hgl::mtl::AppendMaterialPassProfileRoots(definition, out_request))
             return true;
 
-        GLogError(
+        MLogError(SceneModule, 
             "[ShaderProgramManager] Render template request completion failed: id=%s",
             definition.domain_name.c_str());
         return false;
@@ -152,7 +153,7 @@ namespace
                         reinterpret_cast<const uint32_t *>(cached_spv.GetData()),
                         static_cast<size_t>(cached_spv.GetCount()));
                     if (!module)
-                        GLogError(u8"[ShaderProgramManager] failed to create Vulkan shader module from SPV: %s",
+                        MLogError(SceneModule, u8"[ShaderProgramManager] failed to create Vulkan shader module from SPV: %s",
                                   cache_key->ToString().c_str());
                 }
             }
@@ -164,12 +165,12 @@ namespace
                 {
                     if (artifact_loaded)
                     {
-                        GLogError(u8"[ShaderProgramManager] readonly SPV artifact is invalid or incompatible: %s",
+                        MLogError(SceneModule, u8"[ShaderProgramManager] readonly SPV artifact is invalid or incompatible: %s",
                                   cache_key ? cache_key->ToString().c_str() : "<unknown>");
                     }
                     else
                     {
-                        GLogError(u8"[ShaderProgramManager] readonly shader artifact missing: %s",
+                        MLogError(SceneModule, u8"[ShaderProgramManager] readonly shader artifact missing: %s",
                                   cache_key ? cache_key->ToString().c_str() : "<unknown>");
                     }
 
@@ -214,12 +215,12 @@ namespace
             logged = true;
             if (cache_root.IsEmpty())
             {
-                GLogWarning(u8"[ShaderProgramManager] shader SPV cache disabled: cannot resolve cache root");
+                MLogWarning(SceneModule, u8"[ShaderProgramManager] shader SPV cache disabled: cannot resolve cache root");
             }
             else if (ULRE_DEBUG_ON(Program))
             {
                 const U8String root_utf8 = ToU8String(cache_root);
-                GLogInfo(u8"[ShaderProgramManager] shader SPV cache root=%s (mode=%s)",
+                MLogInfo(SceneModule, u8"[ShaderProgramManager] shader SPV cache root=%s (mode=%s)",
                          root_utf8.c_str(),
                          readonly_mode ? "ReadOnly" : "BuildIfMissing");
             }
@@ -266,7 +267,7 @@ void ShaderProgramManager::TraceProgramEvent(const char *stage,
     const bool alive = handle.IsValid() && shader_program_slots.IsAlive(handle);
     const char *name = mtl ? mtl->GetName().c_str() : "<null>";
 
-    GLogVerbose(u8"[ShaderProgramLifecycle] %s handle=%u:%u ptr=0x%llx borrow=%u alive=%u name=%s%s%s",
+    MLogVerbose(SceneModule, u8"[ShaderProgramLifecycle] %s handle=%u:%u ptr=0x%llx borrow=%u alive=%u name=%s%s%s",
                 stage ? stage : "?",
                 handle.Index(),
                 handle.Generation(),
@@ -295,7 +296,7 @@ void ShaderProgramManager::Release()
     // 「清空引用计数表」：它无条件 delete 全部值，会把正在被借用、以及已交给
     // 退役环保活的实例当场删掉（UAF / 与环双释放）。
     {
-        GLogVerbose(u8"[ShaderProgramLifecycle] manager_release begin live=%u borrowed_slots=%u pending_retire=%d cache=%d variant_cache=%d",
+        MLogVerbose(SceneModule, u8"[ShaderProgramLifecycle] manager_release begin live=%u borrowed_slots=%u pending_retire=%d cache=%d variant_cache=%d",
                     static_cast<uint32>(shader_program_slots.GetStats().live_count),
                     shader_program_slots.BorrowedSlotCount(),
                     PendingShaderProgramRetirementCount(),
@@ -305,7 +306,7 @@ void ShaderProgramManager::Release()
         const int discarded = shader_program_retire_ring_.DiscardAll();
         if (discarded > 0)
         {
-            GLogNotice(u8"[ShaderProgramManager] 关停时丢弃 %d 个待完成退役的材质程序", discarded);
+            MLogNotice(SceneModule, u8"[ShaderProgramManager] 关停时丢弃 %d 个待完成退役的材质程序", discarded);
         }
 
         ShaderProgramSlotMap::CloseBlockers blockers;
@@ -314,14 +315,14 @@ void ShaderProgramManager::Release()
         const ShaderProgramSlotMap::CloseResult result =
             shader_program_slots.TryCloseAndTakeAlive(alive, nullptr, &blockers);
 
-        GLogVerbose(u8"[ShaderProgramLifecycle] manager_release close_result=%d handed_alive=%d blocked_borrows=%u",
+        MLogVerbose(SceneModule, u8"[ShaderProgramLifecycle] manager_release close_result=%d handed_alive=%d blocked_borrows=%u",
                     static_cast<int>(result),
                     alive.GetCount(),
                     blockers.borrow_slots);
 
         for (int i = 0; i < alive.GetCount(); ++i)
         {
-            GLogVerbose(u8"[ShaderProgramLifecycle] manager_release delete_alive ptr=0x%llx name=%s",
+            MLogVerbose(SceneModule, u8"[ShaderProgramLifecycle] manager_release delete_alive ptr=0x%llx name=%s",
                         static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(alive[i])),
                         alive[i] ? alive[i]->GetName().c_str() : "<null>");
             delete alive[i];
@@ -336,7 +337,7 @@ void ShaderProgramManager::Release()
                    const bool slot_alive,
                    const bool release_pending)
                 {
-                    GLogWarning(u8"[ShaderProgramLifecycle] leaked_borrow handle=%u:%u ptr=0x%llx borrow=%u alive=%u release_pending=%u name=%s",
+                    MLogWarning(SceneModule, u8"[ShaderProgramLifecycle] leaked_borrow handle=%u:%u ptr=0x%llx borrow=%u alive=%u release_pending=%u name=%s",
                                 h.Index(),
                                 h.Generation(),
                                 static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(payload)),
@@ -346,7 +347,7 @@ void ShaderProgramManager::Release()
                                 payload ? payload->GetName().c_str() : "<null>");
                 });
 
-            GLogWarning(u8"[ShaderProgramManager] 关闭时仍有 %u 个材质程序被借用；"
+            MLogWarning(SceneModule, u8"[ShaderProgramManager] 关闭时仍有 %u 个材质程序被借用；"
                         u8"余下载荷按 fail-closed 保留（不 UAF，仅关停期泄漏）",
                         blockers.borrow_slots);
         }
@@ -365,7 +366,7 @@ void ShaderProgramManager::Release()
                 credential_retire_book->RemoveShaderProgramAt(i);
 
             if (parked_count > 0)
-                GLogNotice(u8"[ShaderProgramManager] 关停时结清 %d 条已 park 的材质程序退休请求",
+                MLogNotice(SceneModule, u8"[ShaderProgramManager] 关停时结清 %d 条已 park 的材质程序退休请求",
                            parked_count);
         }
     }
@@ -380,7 +381,7 @@ void ShaderProgramManager::Release()
     // （宁可关停期泄漏，也不 UAF）。旧实现完全不管这些管线，等 VkDevice 销毁时
     // 由驱动报 VUID-05137。
     {
-        GLogVerbose(u8"[ShaderProgramManager] compute close live=%u pending=%u",
+        MLogVerbose(SceneModule, u8"[ShaderProgramManager] compute close live=%u pending=%u",
                     GetComputePipelineLiveCount(),PendingComputePipelineRetirementCount());
 
         // 已退役但仍在队列里排队的载荷，必须在关闭点兑现：队列只是函数指针回调，
@@ -407,15 +408,15 @@ void ShaderProgramManager::Release()
             switch (drain_result)
             {
                 case detail::ComputeRetirementCloseDrainResult::DeviceNotQuiesced:
-                    GLogError(u8"[ShaderProgramManager] compute retirement retained: device quiesce not proven");
+                    MLogError(SceneModule, u8"[ShaderProgramManager] compute retirement retained: device quiesce not proven");
                     queued_settled=false;
                     break;
                 case detail::ComputeRetirementCloseDrainResult::ForeignDeviceGeneration:
-                    GLogError(u8"[ShaderProgramManager] compute retirement retained: foreign device token");
+                    MLogError(SceneModule, u8"[ShaderProgramManager] compute retirement retained: foreign device token");
                     queued_settled=false;
                     break;
                 case detail::ComputeRetirementCloseDrainResult::Pumping:
-                    GLogError(u8"[ShaderProgramManager] compute retirement retained: retirement pump is active");
+                    MLogError(SceneModule, u8"[ShaderProgramManager] compute retirement retained: retirement pump is active");
                     queued_settled=false;
                     break;
                 case detail::ComputeRetirementCloseDrainResult::Drained:
@@ -424,7 +425,7 @@ void ShaderProgramManager::Release()
                     for (const auto &record:pending)
                         record.release(record.owner,record.payload);
 
-                    GLogNotice(u8"[ShaderProgramManager] released %d quiesced compute retirements",
+                    MLogNotice(SceneModule, u8"[ShaderProgramManager] released %d quiesced compute retirements",
                                pending.GetCount());
                     break;
             }
@@ -452,7 +453,7 @@ void ShaderProgramManager::Release()
         {
             // 关闭时设备已静默，物理销毁是安全的；但「整体关闭绕过逐管线证据门」
             // 这一事实必须可见，不得静默当成干净。
-            GLogError(u8"[ShaderProgramManager] 关闭时仍有 %u 条 compute 管线带着"
+            MLogError(SceneModule, u8"[ShaderProgramManager] 关闭时仍有 %u 条 compute 管线带着"
                       u8"未证明的在飞用途；整体关闭绕过了逐管线证据门", unproven_uses);
         }
 
@@ -463,14 +464,14 @@ void ShaderProgramManager::Release()
         for (int i = 0; i < use_handles.GetCount(); ++i)
             ForgetComputePipelineUses(use_handles[i]);
 
-        GLogVerbose(u8"[ShaderProgramManager] compute close result=%d alive=%d borrows=%u",
+        MLogVerbose(SceneModule, u8"[ShaderProgramManager] compute close result=%d alive=%d borrows=%u",
                     (int)result,alive.GetCount(),blockers.borrow_slots);
         for (int i = 0; i < alive.GetCount(); ++i)
             delete alive[i];
 
         if (result == ComputePipelineSlotMap::CloseResult::BlockedByUses)
         {
-            GLogWarning(u8"[ShaderProgramManager] 关闭时仍有 %u 条 compute 管线被借用；"
+            MLogWarning(SceneModule, u8"[ShaderProgramManager] 关闭时仍有 %u 条 compute 管线被借用；"
                         u8"余下载荷按 fail-closed 保留（不 UAF，仅关停期泄漏）",
                         blockers.borrow_slots);
         }
@@ -484,7 +485,7 @@ void ShaderProgramManager::Release()
             const int discarded=compute_pipeline_retire_ring_.DiscardAll();
 
             if (discarded>0)
-                GLogWarning(u8"[ShaderProgramManager] compute close discarded %d unreclaimed retired pipelines",
+                MLogWarning(SceneModule, u8"[ShaderProgramManager] compute close discarded %d unreclaimed retired pipelines",
                             discarded);
         }
     }
@@ -632,7 +633,7 @@ const vk::ShaderModule *ShaderProgramManager::CreateComputeShaderModule(const An
 
     if(reflected_push_constant_size != push_constant_size)
     {
-        GLogError(u8"[ShaderProgramManager] compute push constant size mismatch: "
+        MLogError(SceneModule, u8"[ShaderProgramManager] compute push constant size mismatch: "
                   u8"shader=%u requested=%u (%s)",
                   reflected_push_constant_size,
                   push_constant_size,
@@ -654,7 +655,7 @@ const vk::ShaderModule *ShaderProgramManager::CreateComputeShaderModule(const An
 #else
     // 发行形态没有 GLSL→SPV 编译器。走到这里说明调用方还在用源码接口，
     // 应当改调 CreateComputePipelineFromCache。
-    GLogError(u8"[ShaderProgramManager] 生成器已编译出构建（ULRE_ENABLE_SHADER_PROGRAM_BUILD=0），"
+    MLogError(SceneModule, u8"[ShaderProgramManager] 生成器已编译出构建（ULRE_ENABLE_SHADER_PROGRAM_BUILD=0），"
                 u8"无法在运行时编译 compute GLSL：%s",shader_module_name.c_str());
     return(nullptr);
 #endif
@@ -670,14 +671,14 @@ vk::ComputePipeline *ShaderProgramManager::BuildComputePipeline(const AnsiString
     // 全局 Bindless 集必须已由 GraphicsContext::Init 就绪（Scene 集已退场）
     if(bindless_layout_==VK_NULL_HANDLE)
     {
-        GLogError(u8"[ShaderProgramManager] global sets not ready, cannot create compute pipeline (init GraphicsContext first?)");
+        MLogError(SceneModule, u8"[ShaderProgramManager] global sets not ready, cannot create compute pipeline (init GraphicsContext first?)");
         return(nullptr);
     }
 
     // 128B 是 Vulkan spec 保证的 maxPushConstantsSize 下限；超限时不同设备行为不一，直接拒绝
     if(push_constant_size>128)
     {
-        GLogError(u8"[ShaderProgramManager] push_constant_size %u exceeds 128B spec guarantee: %s",
+        MLogError(SceneModule, u8"[ShaderProgramManager] push_constant_size %u exceeds 128B spec guarantee: %s",
                   push_constant_size,name.c_str());
         return(nullptr);
     }
@@ -709,7 +710,7 @@ vk::ComputePipeline *ShaderProgramManager::BuildComputePipeline(const AnsiString
 
     if(vkCreatePipelineLayout(device->GetDevice(),&layout_ci,nullptr,&layout)!=VK_SUCCESS)
     {
-        GLogError(u8"[ShaderProgramManager] create compute pipeline layout failed: %s",name.c_str());
+        MLogError(SceneModule, u8"[ShaderProgramManager] create compute pipeline layout failed: %s",name.c_str());
         return(nullptr);
     }
 
@@ -731,7 +732,7 @@ vk::ComputePipeline *ShaderProgramManager::BuildComputePipeline(const AnsiString
     // 「有对象无身份」的半登记 —— 否则它永远不会被 Release() 回收。
     if(!compute_pipeline_slots.Acquire(cp).IsValid())
     {
-        GLogError(u8"[ShaderProgramManager] compute 管线身份分配失败，创建回滚: %s",name.c_str());
+        MLogError(SceneModule, u8"[ShaderProgramManager] compute 管线身份分配失败，创建回滚: %s",name.c_str());
         delete cp;
         return(nullptr);
     }
@@ -813,7 +814,7 @@ bool ShaderProgramManager::DeclareComputePipelineFullUseCoverage(const ComputePi
     const bool declared = index->DeclareFullCoverage(identity);
 
     if (!declared)
-        GLogError(u8"[ShaderProgramManager] compute 管线用途覆盖声明失败（索引容量？）: %s",
+        MLogError(SceneModule, u8"[ShaderProgramManager] compute 管线用途覆盖声明失败（索引容量？）: %s",
                   reason ? reason : "unspecified");
 
     return declared;
@@ -844,7 +845,7 @@ bool ShaderProgramManager::ReleaseComputePipeline(const ComputePipelineHandle ha
     // C03 证据门：仍有已证实的在飞用途 ⇒ 拒绝，等命令单元 reset/discard 后再退休。
     if (HasUnprovenComputePipelineUses(handle))
     {
-        GLogWarning(u8"[ShaderProgramManager] compute 管线仍有未证明的用途，拒绝销毁"
+        MLogWarning(SceneModule, u8"[ShaderProgramManager] compute 管线仍有未证明的用途，拒绝销毁"
                     u8"（等命令单元 reset/discard 后再退休）");
         return false;
     }
@@ -877,7 +878,7 @@ bool ShaderProgramManager::DestroyComputePipeline(vk::ComputePipeline *cp)
 
     if (!handle.IsValid())
     {
-        GLogError(u8"[ShaderProgramManager] DestroyComputePipeline：管线不属于本管理器，拒绝销毁");
+        MLogError(SceneModule, u8"[ShaderProgramManager] DestroyComputePipeline：管线不属于本管理器，拒绝销毁");
         return false;
     }
 
@@ -885,7 +886,7 @@ bool ShaderProgramManager::DestroyComputePipeline(vk::ComputePipeline *cp)
     // 而「先失效再推迟」会让它失去这种表达。
     if (compute_pipeline_slots.BorrowCountOf(handle) != 0)
     {
-        GLogWarning(u8"[ShaderProgramManager] 拒绝销毁正在被借用的 compute 管线（borrow=%u）",
+        MLogWarning(SceneModule, u8"[ShaderProgramManager] 拒绝销毁正在被借用的 compute 管线（borrow=%u）",
                     compute_pipeline_slots.BorrowCountOf(handle));
         return false;
     }
@@ -990,14 +991,14 @@ bool ShaderProgramManager::RetireShaderProgram(vk::ShaderProgram *mtl,
 
     if (!handle.IsValid())
     {
-        GLogError(u8"[ShaderProgramManager] RetireShaderProgram：程序不属于本管理器（或身份已失效），拒绝退役");
+        MLogError(SceneModule, u8"[ShaderProgramManager] RetireShaderProgram：程序不属于本管理器（或身份已失效），拒绝退役");
         return false;
     }
 
     // 先归还调用方自己那一次引用；归还不成立就不改变任何状态。
     if (!shader_program_slots.ReturnBorrow(handle))
     {
-        GLogWarning(u8"[ShaderProgramManager] RetireShaderProgram：引用归还不成立（borrow=%u），未改变状态",
+        MLogWarning(SceneModule, u8"[ShaderProgramManager] RetireShaderProgram：引用归还不成立（borrow=%u），未改变状态",
                     shader_program_slots.BorrowCountOf(handle));
         return false;
     }
@@ -1026,7 +1027,7 @@ bool ShaderProgramManager::RetireShaderProgram(vk::ShaderProgram *mtl,
 
     // 环拒绝（无凭据/表满等）：载荷仍是「已登记、零借用」，交回普通释放路径当场销毁，
     // 避免「已摘缓存却没人负责销毁」的泄漏。
-    GLogWarning(u8"[ShaderProgramManager] 材质程序退役被拒（reason=%s），回退为立即释放",
+    MLogWarning(SceneModule, u8"[ShaderProgramManager] 材质程序退役被拒（reason=%s），回退为立即释放",
                 reason ? reason : "null");
 
     vk::ShaderProgram *payload = nullptr;
@@ -1054,7 +1055,7 @@ bool ShaderProgramManager::TryParkReleasedProgram(const ShaderProgramHandle hand
 
     if (!credential_retire_book->ParkShaderProgram(handle))
     {
-        GLogWarning(u8"[ShaderProgramManager] 材质程序 park 失败（簿满），回退为立即释放 handle=%u:%u",
+        MLogWarning(SceneModule, u8"[ShaderProgramManager] 材质程序 park 失败（簿满），回退为立即释放 handle=%u:%u",
                     handle.Index(), handle.Generation());
         return false;
     }
@@ -1120,7 +1121,7 @@ int ShaderProgramManager::SettleParkedShaderProgramsOnClose(const bool quiesce_p
     }
 
     if (settled > 0)
-        GLogNotice(u8"[ShaderProgramManager] 关闭期按设备静默结清 %d 条已 park 的材质程序", settled);
+        MLogNotice(SceneModule, u8"[ShaderProgramManager] 关闭期按设备静默结清 %d 条已 park 的材质程序", settled);
 
     return settled;
 }
@@ -1129,7 +1130,7 @@ int ShaderProgramManager::PumpShaderProgramRetirement(const vk::SubmissionComple
 {
     const int released = shader_program_retire_ring_.PumpEnqueued(oracle);
     if (released > 0)
-        GLogVerbose(u8"[ShaderProgramLifecycle] PumpShaderProgramRetirement released=%d pending=%d",
+        MLogVerbose(SceneModule, u8"[ShaderProgramLifecycle] PumpShaderProgramRetirement released=%d pending=%d",
                     released, PendingShaderProgramRetirementCount());
     return released;
 }
@@ -1146,7 +1147,7 @@ void ShaderProgramManager::DrainDeferredShaderPrograms()
 
     for (int i = 0; i < pending.GetCount(); ++i)
     {
-        GLogVerbose(u8"[ShaderProgramLifecycle] DrainDeferred ptr=0x%llx name=%s",
+        MLogVerbose(SceneModule, u8"[ShaderProgramLifecycle] DrainDeferred ptr=0x%llx name=%s",
                     static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(pending[i])),
                     pending[i] ? pending[i]->GetName().c_str() : "<null>");
         delete pending[i];
@@ -1177,7 +1178,7 @@ vk::ComputePipeline *ShaderProgramManager::CreateComputePipelineFromCache(const 
     ::hgl::mtl::ShaderArtifactStore *store=GetRuntimeShaderArtifactStore();
     if(!store)
     {
-        GLogError(u8"[ShaderProgramManager] no shader artifact store, cannot load compute program: %s",
+        MLogError(SceneModule, u8"[ShaderProgramManager] no shader artifact store, cannot load compute program: %s",
                   name.c_str());
         return(nullptr);
     }
@@ -1192,7 +1193,7 @@ vk::ComputePipeline *ShaderProgramManager::CreateComputePipelineFromCache(const 
     // 与本进程下发的偏移脱节，建出来就是越界读。
     if(baked_push_constant_size!=push_constant_size)
     {
-        GLogError(u8"[ShaderProgramManager] compute program %s push constant size mismatch: baked=%u requested=%u",
+        MLogError(SceneModule, u8"[ShaderProgramManager] compute program %s push constant size mismatch: baked=%u requested=%u",
                   name.c_str(),baked_push_constant_size,push_constant_size);
         return(nullptr);
     }
@@ -1334,13 +1335,13 @@ vk::ShaderProgram *ShaderProgramManager::AcquireShaderProgram(
             device ? device->GetPhyDevice() : nullptr;
         if (!physical_device)
         {
-            GLogError(u8"[ShaderProgramManager] Task program requires a Vulkan physical device");
+            MLogError(SceneModule, u8"[ShaderProgramManager] Task program requires a Vulkan physical device");
             return nullptr;
         }
         const auto &mesh_features = physical_device->GetMeshShaderFeatures();
         if (!mesh_features.taskShader || !mesh_features.meshShader)
         {
-            GLogError(
+            MLogError(SceneModule, 
                 u8"[ShaderProgramManager] Task/Mesh program rejected: "
                 u8"taskShader=%u meshShader=%u",
                 static_cast<uint32>(mesh_features.taskShader),
@@ -1366,7 +1367,7 @@ vk::ShaderProgram *ShaderProgramManager::AcquireShaderProgram(
 
     if(precheck_decision != ShaderProgramCreatePrecheckDecision::Proceed)
     {
-        GLogError("[ShaderProgramManager] shader program precheck rejected: name=%s decision=%u",
+        MLogError(SceneModule, "[ShaderProgramManager] shader program precheck rejected: name=%s decision=%u",
                   mtl_name.c_str(),
                   static_cast<uint32>(precheck_decision));
         return nullptr;
@@ -1385,7 +1386,7 @@ vk::ShaderProgram *ShaderProgramManager::AcquireShaderProgram(
     // 不留「有对象无身份」的半登记 —— 那样它永远不会被 Release() 回收。
     if (!RegisterShaderProgram(mtl).IsValid())
     {
-        GLogError(u8"[ShaderProgramManager] 材质程序身份发放失败，创建回滚: %s", mtl_name.c_str());
+        MLogError(SceneModule, u8"[ShaderProgramManager] 材质程序身份发放失败，创建回滚: %s", mtl_name.c_str());
         return nullptr;
     }
 
@@ -1446,7 +1447,7 @@ namespace
 
         if (!::hgl::mtl::RecordShaderProgramManifestEntry(artifact_store, profile, baked_entry))
         {
-            GLogWarning("[ShaderProgramManager] failed to record shader program manifest entry: "
+            MLogWarning(SceneModule, "[ShaderProgramManager] failed to record shader program manifest entry: "
                         "id=%s key=0x%llx",
                         definition.domain_name.c_str(),
                         static_cast<unsigned long long>(baked_entry.lookup_key));
@@ -1475,7 +1476,7 @@ vk::ShaderProgram *ShaderProgramManager::AcquireShaderProgram(
     ::hgl::mtl::MaterialBuildRequest resolved_request{};
     if (!ResolveBuildRequest(normalized_request, definition, resolved_request))
     {
-        GLogError(u8"[ShaderProgramManager] material build request resolution failed: recipe=%s domain=%s",
+        MLogError(SceneModule, u8"[ShaderProgramManager] material build request resolution failed: recipe=%s domain=%s",
                   normalized_request.recipe.recipe_name.c_str(),
                   ::hgl::mtl::GetMaterialDomainName(normalized_request.recipe.domain));
         return nullptr;
@@ -1494,7 +1495,7 @@ vk::ShaderProgram *ShaderProgramManager::AcquireShaderProgram(
 
     if (vk::ShaderProgram *cached = TryGetCachedByVariantKey(variant_key))
     {
-        GLogVerbose(u8"[ShaderProgramLifecycle] AcquireRequest.L1Hit ptr=0x%llx recipe=%s domain=%s purpose=%u variant=0x%llx",
+        MLogVerbose(SceneModule, u8"[ShaderProgramLifecycle] AcquireRequest.L1Hit ptr=0x%llx recipe=%s domain=%s purpose=%u variant=0x%llx",
                     static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(cached)),
                     normalized_request.recipe.recipe_name.c_str(),
                     ::hgl::mtl::GetMaterialDomainName(normalized_request.recipe.domain),
@@ -1512,7 +1513,7 @@ vk::ShaderProgram *ShaderProgramManager::AcquireShaderProgram(
     {
         // 发行形态且尚未装 Manifest 后端时走到这里：明确报错，不能静默降级，
         // 否则会让「换个设备就少一批材质」变成难以定位的现象。
-        GLogError("[ShaderProgramManager] No shader program build backend installed; "
+        MLogError(SceneModule, "[ShaderProgramManager] No shader program build backend installed; "
                   "cannot build program for recipe=%s material id=%s name=%s",
                   normalized_request.recipe.recipe_name.c_str(),
                   definition.domain_name.c_str(),
@@ -1524,7 +1525,7 @@ vk::ShaderProgram *ShaderProgramManager::AcquireShaderProgram(
         build_backend->CreateBuildContext(profile, definition, resolved_request);
     if (!ctx)
     {
-        GLogError("[ShaderProgramManager] Material definition build failed: recipe=%s id=%s name=%s",
+        MLogError(SceneModule, "[ShaderProgramManager] Material definition build failed: recipe=%s id=%s name=%s",
                   normalized_request.recipe.recipe_name.c_str(),
                   definition.domain_name.c_str(),
                   definition.domain_name.c_str());
@@ -1533,7 +1534,7 @@ vk::ShaderProgram *ShaderProgramManager::AcquireShaderProgram(
 
     if (!ctx->HasProgramLink())
     {
-        GLogError(
+        MLogError(SceneModule, 
             "[ShaderProgramManager] Material build produced incomplete program identity: id=%s",
             definition.domain_name.c_str());
         return nullptr;
@@ -1552,7 +1553,7 @@ vk::ShaderProgram *ShaderProgramManager::AcquireShaderProgram(
             normalized_request.shader_artifact_store, profile,
             definition, resolved_request, ctx);
         RecordVariantProgramKey(variant_key, program_key);
-        GLogVerbose(u8"[ShaderProgramLifecycle] AcquireRequest.L2Hit ptr=0x%llx recipe=%s domain=%s purpose=%u variant=0x%llx",
+        MLogVerbose(SceneModule, u8"[ShaderProgramLifecycle] AcquireRequest.L2Hit ptr=0x%llx recipe=%s domain=%s purpose=%u variant=0x%llx",
                     static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(cached)),
                     normalized_request.recipe.recipe_name.c_str(),
                     ::hgl::mtl::GetMaterialDomainName(normalized_request.recipe.domain),
@@ -1563,7 +1564,7 @@ vk::ShaderProgram *ShaderProgramManager::AcquireShaderProgram(
 
     if (!build_backend->FinalizeBuildContext(ctx))
     {
-        GLogError(
+        MLogError(SceneModule, 
             "[ShaderProgramManager] Material build finalization failed: recipe=%s id=%s",
             normalized_request.recipe.recipe_name.c_str(),
             definition.domain_name.c_str());
@@ -1583,7 +1584,7 @@ vk::ShaderProgram *ShaderProgramManager::AcquireShaderProgram(
     if (program)
     {
         RecordVariantProgramKey(variant_key, program_key);
-        GLogVerbose(u8"[ShaderProgramLifecycle] AcquireRequest.New ptr=0x%llx recipe=%s domain=%s purpose=%u variant=0x%llx",
+        MLogVerbose(SceneModule, u8"[ShaderProgramLifecycle] AcquireRequest.New ptr=0x%llx recipe=%s domain=%s purpose=%u variant=0x%llx",
                     static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(program)),
                     normalized_request.recipe.recipe_name.c_str(),
                     ::hgl::mtl::GetMaterialDomainName(normalized_request.recipe.domain),
@@ -1591,7 +1592,7 @@ vk::ShaderProgram *ShaderProgramManager::AcquireShaderProgram(
                     static_cast<unsigned long long>(variant_key));
     }
     else
-        GLogError(u8"[ShaderProgramManager] shader program creation failed: recipe=%s definition=%s",
+        MLogError(SceneModule, u8"[ShaderProgramManager] shader program creation failed: recipe=%s definition=%s",
                   normalized_request.recipe.recipe_name.c_str(),
                   definition.domain_name.c_str());
 

@@ -1,5 +1,6 @@
 #include <hgl/scene/module/MaterialTextureReferencePool.h>
-#include <hgl/log/Log.h>
+#include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 
 #include <cstring>
 
@@ -83,7 +84,7 @@ bool MaterialTextureReferencePool::Initialize(
     next_allocation_generation = 1;
     row_generations = new_row_generations;
 
-    GLogInfo(
+    MLogInfo(SceneModule, 
         "[MaterialTextureReferencePool] created definition=%s references=%u row_stride=%u capacity=%u bytes=%llu",
         domain_name.c_str(),
         reference_count,
@@ -132,7 +133,7 @@ bool MaterialTextureReferencePool::Acquire(
     out_allocation = {};
     if (!row_pool.IsReady())
     {
-        GLogError(
+        MLogError(SceneModule, 
             "[MaterialTextureReferencePool] acquire rejected: pool not ready definition=%s",
             domain_name.c_str());
         return false;
@@ -141,7 +142,7 @@ bool MaterialTextureReferencePool::Acquire(
     const vk::ActiveRowPool::RowID row_index = row_pool.Acquire();
     if (row_index == vk::ActiveRowPool::InvalidRowID)
     {
-        GLogError(
+        MLogError(SceneModule, 
             "[MaterialTextureReferencePool] exhausted definition=%s live=%u capacity=%u",
             domain_name.c_str(),
             live_configuration_count,

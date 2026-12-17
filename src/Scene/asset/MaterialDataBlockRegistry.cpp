@@ -6,7 +6,8 @@
 #include <hgl/filesystem/FileSystem.h>
 #include <hgl/filesystem/Path.h>
 #include <hgl/io/FileInputStream.h>
-#include <hgl/log/Log.h>
+#include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include <hgl/mtl/MaterialDataBlockFlat.h>
 #include <hgl/type/Smart.h>
 #include <hgl/type/ValueArray.h>
@@ -75,28 +76,28 @@ namespace hgl::mtl
             hgl::io::OpenFileInputStream opener(path);
             if (!opener)
             {
-                GLogError(u8"[MaterialDataBlockRegistry] 文件打不开: %ls", path.c_str());
+                MLogError(SceneAsset, u8"[MaterialDataBlockRegistry] 文件打不开: %ls", path.c_str());
                 return false;
             }
 
             const int64 size = opener->GetSize();
             if (size <= 0 || size > INT_MAX)
             {
-                GLogError(u8"[MaterialDataBlockRegistry] 文件大小无效: %ls (%lld)",
+                MLogError(SceneAsset, u8"[MaterialDataBlockRegistry] 文件大小无效: %ls (%lld)",
                           path.c_str(), static_cast<long long>(size));
                 return false;
             }
 
             if (!out_buffer.alloc(static_cast<size_t>(size) + 1))
             {
-                GLogError(u8"[MaterialDataBlockRegistry] 文件缓冲分配失败: %ls (%lld)",
+                MLogError(SceneAsset, u8"[MaterialDataBlockRegistry] 文件缓冲分配失败: %ls (%lld)",
                           path.c_str(), static_cast<long long>(size));
                 return false;
             }
 
             if (opener->Read(out_buffer.data(), size) != size)
             {
-                GLogError(u8"[MaterialDataBlockRegistry] 文件读取失败: %ls", path.c_str());
+                MLogError(SceneAsset, u8"[MaterialDataBlockRegistry] 文件读取失败: %ls", path.c_str());
                 return false;
             }
 
@@ -121,7 +122,7 @@ namespace hgl::mtl
 
         if (!asset)
         {
-            GLogError(u8"[MaterialDataBlockRegistry] 无法分配数据块记录: %ls",
+            MLogError(SceneAsset, u8"[MaterialDataBlockRegistry] 无法分配数据块记录: %ls",
                       label ? label : OS_TEXT("<memory>"));
             return nullptr;
         }
@@ -136,7 +137,7 @@ namespace hgl::mtl
             if (tx.PrepareUnnamed(slot_map, asset) != RegistryPrepareResult::Ok
                 || !tx.Commit().IsValid())
             {
-                GLogError(u8"[MaterialDataBlockRegistry] 数据块身份登记失败，记录已摘除: source=%ls",
+                MLogError(SceneAsset, u8"[MaterialDataBlockRegistry] 数据块身份登记失败，记录已摘除: source=%ls",
                           label ? label : OS_TEXT("<memory>"));
 
                 MaterialDataBlockAsset *detached = asset;
@@ -152,7 +153,7 @@ namespace hgl::mtl
         // 但会让 `FindByName` 只拿到第一个，属于作者该知道的事情。
         if (asset->HasSpec() && !asset->GetSpec().name.IsEmpty()
          && FindByName(asset->GetSpec().name.c_str()) != asset)
-            GLogWarning(u8"[MaterialDataBlockRegistry] 数据块重名（先注册者优先）: %s source=%ls",
+            MLogWarning(SceneAsset, u8"[MaterialDataBlockRegistry] 数据块重名（先注册者优先）: %s source=%ls",
                         asset->GetSpec().name.c_str(), label ? label : OS_TEXT("<memory>"));
 
         return asset;
@@ -200,7 +201,7 @@ namespace hgl::mtl
 
             asset->MarkFailed(reason.c_str());
 
-            GLogError(u8"[MaterialDataBlockRegistry] 数据块解析失败: %ls (%s)"
+            MLogError(SceneAsset, u8"[MaterialDataBlockRegistry] 数据块解析失败: %ls (%s)"
                       u8" line=%d key=%s value=\"%s\" detail=%s",
                       source_label,
                       GetMaterialDataBlockParseResultName(result),
@@ -212,7 +213,7 @@ namespace hgl::mtl
             return asset;
         }
 
-        GLogInfo(u8"[MaterialDataBlockRegistry] 数据块已加载: %ls name=%s type=%s rows=%u row_bytes=%u",
+        MLogInfo(SceneAsset, u8"[MaterialDataBlockRegistry] 数据块已加载: %ls name=%s type=%s rows=%u row_bytes=%u",
                  source_label,
                  asset->GetSpec().name.c_str(),
                  hgl::serialize::EnumNameOf(asset->GetGlobalSSBOType()),
@@ -245,7 +246,7 @@ namespace hgl::mtl
                 asset->MarkFailed(reason.c_str());
             }
 
-            GLogError(u8"[MaterialDataBlockRegistry] 数据块二进制解析失败: %ls (%s)",
+            MLogError(SceneAsset, u8"[MaterialDataBlockRegistry] 数据块二进制解析失败: %ls (%s)",
                       source_label, error.c_str());
             return asset;
         }
@@ -265,7 +266,7 @@ namespace hgl::mtl
             return asset;
         }
 
-        GLogInfo(u8"[MaterialDataBlockRegistry] 数据块二进制已加载（无授权形态）: %ls type=%s rows=%u row_bytes=%u",
+        MLogInfo(SceneAsset, u8"[MaterialDataBlockRegistry] 数据块二进制已加载（无授权形态）: %ls type=%s rows=%u row_bytes=%u",
                  source_label,
                  hgl::serialize::EnumNameOf(asset->GetGlobalSSBOType()),
                  asset->GetRowCount(),
@@ -296,7 +297,7 @@ namespace hgl::mtl
                 asset->MarkFailed(reason.c_str());
             }
 
-            GLogError(u8"[MaterialDataBlockRegistry] 数据块 FlatBuffers 解析失败: %ls (%s)",
+            MLogError(SceneAsset, u8"[MaterialDataBlockRegistry] 数据块 FlatBuffers 解析失败: %ls (%s)",
                       source_label, error.c_str());
             return asset;
         }
@@ -324,7 +325,7 @@ namespace hgl::mtl
     {
         if (path.IsEmpty())
         {
-            GLogError(u8"[MaterialDataBlockRegistry] LoadFile 收到空路径");
+            MLogError(SceneAsset, u8"[MaterialDataBlockRegistry] LoadFile 收到空路径");
             return false;
         }
 
@@ -345,7 +346,7 @@ namespace hgl::mtl
             asset = RegisterFromFlat(path.c_str(), buffer.data(), static_cast<uint64>(size));
         else
         {
-            GLogError(u8"[MaterialDataBlockRegistry] 不是数据块文件（需 .material_data.toml/.mdb/.fb）: %ls",
+            MLogError(SceneAsset, u8"[MaterialDataBlockRegistry] 不是数据块文件（需 .material_data.toml/.mdb/.fb）: %ls",
                       path.c_str());
             return false;
         }
@@ -359,7 +360,7 @@ namespace hgl::mtl
     {
         if (!hgl::filesystem::Path(directory).IsDirectory())
         {
-            GLogError(u8"[MaterialDataBlockRegistry] 数据块目录不存在或不可访问: %ls",
+            MLogError(SceneAsset, u8"[MaterialDataBlockRegistry] 数据块目录不存在或不可访问: %ls",
                       directory.c_str());
             return false;
         }
@@ -369,7 +370,7 @@ namespace hgl::mtl
             file_list, directory, true, true, true);
         if (scan_count < 0)
         {
-            GLogError(u8"[MaterialDataBlockRegistry] 数据块目录扫描失败: %ls (result=%d)",
+            MLogError(SceneAsset, u8"[MaterialDataBlockRegistry] 数据块目录扫描失败: %ls (result=%d)",
                       directory.c_str(), scan_count);
             return false;
         }
@@ -393,7 +394,7 @@ namespace hgl::mtl
         if (out_error_count)
             *out_error_count = error_count;
 
-        GLogInfo(u8"[MaterialDataBlockRegistry] 数据块目录加载完成: directory=%ls loaded=%d errors=%d total=%d",
+        MLogInfo(SceneAsset, u8"[MaterialDataBlockRegistry] 数据块目录加载完成: directory=%ls loaded=%d errors=%d total=%d",
                  directory.c_str(), file_count, error_count, blocks.GetCount());
 
         return true;
@@ -403,7 +404,7 @@ namespace hgl::mtl
     {
         if (!registry)
         {
-            GLogWarning(u8"[MaterialDataBlockRegistry] UploadAll 未绑定 SSBO 注册表，%d 个数据块留在 Parsed",
+            MLogWarning(SceneAsset, u8"[MaterialDataBlockRegistry] UploadAll 未绑定 SSBO 注册表，%d 个数据块留在 Parsed",
                         blocks.GetCount());
             return 0;
         }
@@ -426,7 +427,7 @@ namespace hgl::mtl
     {
         if (uri.IsEmpty())
         {
-            GLogError(u8"[MaterialDataBlockRegistry] GetOrLoadURI 收到空 URI");
+            MLogError(SceneAsset, u8"[MaterialDataBlockRegistry] GetOrLoadURI 收到空 URI");
             return nullptr;
         }
 
@@ -435,7 +436,7 @@ namespace hgl::mtl
 
         if (parsed.HasType() && parsed.type != hgl::asset::AssetType::MaterialData)
         {
-            GLogError(u8"[MaterialDataBlockRegistry] URI 类型不是数据块：%s（实际 type=\"%s\"）",
+            MLogError(SceneAsset, u8"[MaterialDataBlockRegistry] URI 类型不是数据块：%s（实际 type=\"%s\"）",
                       hgl::asset::AssetURISegmentToAnsi(uri).c_str(),
                       hgl::asset::GetAssetTypeName(parsed.type));
             return nullptr;
@@ -449,14 +450,14 @@ namespace hgl::mtl
             MaterialDataBlockAsset *asset = FindByNameOS(name);
 
             if (!asset)
-                GLogError(u8"[MaterialDataBlockRegistry] 数据块名未注册：%ls", name.c_str());
+                MLogError(SceneAsset, u8"[MaterialDataBlockRegistry] 数据块名未注册：%ls", name.c_str());
 
             return asset;
         }
 
         if (parsed.source == hgl::asset::AssetSourceKind::RenderTarget)
         {
-            GLogError(u8"[MaterialDataBlockRegistry] 数据块不支持 rt: 来源：%s",
+            MLogError(SceneAsset, u8"[MaterialDataBlockRegistry] 数据块不支持 rt: 来源：%s",
                       hgl::asset::AssetURISegmentToAnsi(uri).c_str());
             return nullptr;
         }
@@ -484,7 +485,7 @@ namespace hgl::mtl
                     scene::OpenAssetInputStream(uri, hgl::asset::AssetType::MaterialData, &open_error);
                 if (!stream)
                 {
-                    GLogError(u8"[MaterialDataBlockRegistry] 包裹路径解析/取流失败: %s (%s)",
+                    MLogError(SceneAsset, u8"[MaterialDataBlockRegistry] 包裹路径解析/取流失败: %s (%s)",
                               hgl::asset::AssetURISegmentToAnsi(uri).c_str(),
                               open_error.c_str());
                     return nullptr;
@@ -495,7 +496,7 @@ namespace hgl::mtl
                 if (size <= 0 || size > INT_MAX)
                 {
                     delete stream;
-                    GLogError(u8"[MaterialDataBlockRegistry] 包裹数据块尺寸无效: %s",
+                    MLogError(SceneAsset, u8"[MaterialDataBlockRegistry] 包裹数据块尺寸无效: %s",
                               hgl::asset::AssetURISegmentToAnsi(uri).c_str());
                     return nullptr;
                 }
@@ -504,7 +505,7 @@ namespace hgl::mtl
                 delete stream;
                 if (!read_ok)
                 {
-                    GLogError(u8"[MaterialDataBlockRegistry] 包裹数据块读取失败: %s",
+                    MLogError(SceneAsset, u8"[MaterialDataBlockRegistry] 包裹数据块读取失败: %s",
                               hgl::asset::AssetURISegmentToAnsi(uri).c_str());
                     return nullptr;
                 }
@@ -522,7 +523,7 @@ namespace hgl::mtl
                     if (!hgl::asset::AssetID::Parse(loaded->GetSpec().id, actual_id)
                         || actual_id != requested_id)
                     {
-                        GLogError(u8"[MaterialDataBlockRegistry] 包裹数据块 AssetID 不匹配: %s",
+                        MLogError(SceneAsset, u8"[MaterialDataBlockRegistry] 包裹数据块 AssetID 不匹配: %s",
                                   hgl::asset::AssetURISegmentToAnsi(uri).c_str());
                         return nullptr;
                     }
@@ -545,7 +546,7 @@ namespace hgl::mtl
             hgl::asset::AssetID actual;
             if (!hgl::asset::AssetID::Parse(result->GetSpec().id, actual) || actual != requested)
             {
-                GLogError(u8"[MaterialDataBlockRegistry] 数据块身份与包裹索引不一致: %s",
+                MLogError(SceneAsset, u8"[MaterialDataBlockRegistry] 数据块身份与包裹索引不一致: %s",
                           hgl::asset::AssetURISegmentToAnsi(uri).c_str());
                 return nullptr;
             }
@@ -560,7 +561,7 @@ namespace hgl::mtl
     {
         if (!pool)
         {
-            GLogError(u8"[MaterialDataBlockRegistry] GetRowBinding 未提供 SSBO 池：%ls", uri.c_str());
+            MLogError(SceneAsset, u8"[MaterialDataBlockRegistry] GetRowBinding 未提供 SSBO 池：%ls", uri.c_str());
             return false;
         }
 
@@ -570,7 +571,7 @@ namespace hgl::mtl
 
         if (asset->IsFailed())
         {
-            GLogError(u8"[MaterialDataBlockRegistry] GetRowBinding 数据块处于失败态：%ls (%s)",
+            MLogError(SceneAsset, u8"[MaterialDataBlockRegistry] GetRowBinding 数据块处于失败态：%ls (%s)",
                       uri.c_str(), asset->GetFailureReason().c_str());
             return false;
         }
@@ -578,7 +579,7 @@ namespace hgl::mtl
         // 整块上传幂等：已上船的块直接返回 true。
         if (!asset->Upload(pool))
         {
-            GLogError(u8"[MaterialDataBlockRegistry] GetRowBinding 上传失败：%ls (%s)",
+            MLogError(SceneAsset, u8"[MaterialDataBlockRegistry] GetRowBinding 上传失败：%ls (%s)",
                       uri.c_str(), asset->GetFailureReason().c_str());
             return false;
         }
@@ -587,7 +588,7 @@ namespace hgl::mtl
 
         if (!binding.IsValid())
         {
-            GLogError(u8"[MaterialDataBlockRegistry] GetRowBinding 行号越界：%ls row=%u rows=%u",
+            MLogError(SceneAsset, u8"[MaterialDataBlockRegistry] GetRowBinding 行号越界：%ls row=%u rows=%u",
                       uri.c_str(), row_index, asset->GetRowCount());
             return false;
         }

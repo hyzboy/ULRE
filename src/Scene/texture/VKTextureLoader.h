@@ -1,4 +1,5 @@
 #pragma once
+#include<hgl/log/LogModules.h>
 #include<hgl/vk/VK.h>
 #include<hgl/vk/Device.h>
 #include<hgl/vk/buffer/Buffer.h>
@@ -46,7 +47,7 @@ public:
             return;
 
         if(tex_manager&&!TextureLifecycleAccess::DiscardUnpublished(*tex_manager, static_cast<vk::Texture *>(tex)))
-            GLogError(u8"[TextureLoader] 未发布纹理回滚被拒绝（可能已发布，必须走句柄退休）");
+            MLogError(SceneTexture, u8"[TextureLoader] 未发布纹理回滚被拒绝（可能已发布，必须走句柄退休）");
 
         tex=nullptr;
     }

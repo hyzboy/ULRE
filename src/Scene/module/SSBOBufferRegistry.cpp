@@ -3,7 +3,8 @@
 #include <hgl/scene/core/GraphicsContext.h>
 #include <hgl/scene/module/BufferManager.h>
 #include <hgl/vk/buffer/Buffer.h>
-#include <hgl/log/Log.h>
+#include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include <hgl/type/Smart.h>
 
 #include<hgl/mtl/MtlIncludes.h>
@@ -27,7 +28,7 @@ namespace
         if (element_stride == expected_stride)
             return true;
 
-        GLogError("[R11] %s rejected SSBO domain binding: type=%s ssbo_id=%u version=%u expected_stride=%u actual_stride=%u",
+        MLogError(SceneModule, "[R11] %s rejected SSBO domain binding: type=%s ssbo_id=%u version=%u expected_stride=%u actual_stride=%u",
                   source_tag ? source_tag : "SSBOBufferRegistry",
                   ::hgl::mtl::GetSSBOTypeName(address.ssbo_type),
                   address.ssbo_id,
@@ -163,7 +164,7 @@ bool SSBOBufferRegistry::AcquireMaterialTextureConfiguration(
     out_allocation = {};
     if (!layout.HasReferences())
     {
-        GLogError(
+        MLogError(SceneModule, 
             "[MaterialTextureReferencePool] allocation rejected: definition=%s has no texture references",
             definition.domain_name.c_str());
         return false;
@@ -179,7 +180,7 @@ bool SSBOBufferRegistry::AcquireMaterialTextureConfiguration(
 
         if (!pool->Initialize(GetDevice(), definition, layout))
         {
-            GLogError(
+            MLogError(SceneModule, 
                 "[MaterialTextureReferencePool] initialization failed: definition=%s layout_hash=%llu references=%u row_stride=%u capacity=%u",
                 definition.domain_name.c_str(),
                 static_cast<unsigned long long>(layout.layout_hash),
@@ -204,7 +205,7 @@ bool SSBOBufferRegistry::WriteMaterialTextureConfiguration(
         FindMaterialTextureReferencePool(allocation);
     if (!pool || !pool->Write(allocation, references, reference_count))
     {
-        GLogError(
+        MLogError(SceneModule, 
             "[MaterialTextureReferencePool] write rejected: pool=%llu row=%u generation=%llu references=%u",
             static_cast<unsigned long long>(allocation.pool_key),
             allocation.row_index,
@@ -241,7 +242,7 @@ bool SSBOBufferRegistry::RetireMaterialTextureConfiguration(
         FindMaterialTextureReferencePool(allocation);
     if (!pool || !pool->Retire(allocation, retire_epoch))
     {
-        GLogError(
+        MLogError(SceneModule, 
             "[MaterialTextureReferencePool] retirement rejected: pool=%llu row=%u generation=%llu retire_epoch=%llu",
             static_cast<unsigned long long>(allocation.pool_key),
             allocation.row_index,
@@ -278,7 +279,7 @@ bool SSBOBufferRegistry::RetireMaterialTextureConfigurationByEvidence(
         FindMaterialTextureReferencePool(allocation);
     if (!pool || !pool->RetireByEvidence(allocation))
     {
-        GLogError(
+        MLogError(SceneModule, 
             "[MaterialTextureReferencePool] evidence retirement rejected: pool=%llu row=%u generation=%llu touch=%llu",
             static_cast<unsigned long long>(allocation.pool_key),
             allocation.row_index,
@@ -352,7 +353,7 @@ bool SSBOBufferRegistry::RegisterBuffer(const ::hgl::mtl::SSBOAddress &address,
         const VkDeviceSize bytes = buffer->GetSize();
         if (bytes == 0 || (bytes % element_capacity) != 0)
         {
-            GLogError("[R11] RegisterBuffer rejected SSBO domain binding: type=%s ssbo_id=%u buffer_bytes=%llu element_capacity=%u",
+            MLogError(SceneModule, "[R11] RegisterBuffer rejected SSBO domain binding: type=%s ssbo_id=%u buffer_bytes=%llu element_capacity=%u",
                       ::hgl::mtl::GetSSBOTypeName(address.ssbo_type),
                       address.ssbo_id,
                       static_cast<unsigned long long>(bytes),
@@ -374,7 +375,7 @@ bool SSBOBufferRegistry::RegisterBuffer(const ::hgl::mtl::SSBOAddress &address,
     // 会造成悬空/二次释放（多 ECSContext 世界互踩即源于此，见 ShadowMap 用例记录）。
     if (binding.buffer && binding.buffer != buffer)
     {
-        GLogError("[R11] RegisterBuffer rejected: SSBO domain already bound to another buffer "
+        MLogError(SceneModule, "[R11] RegisterBuffer rejected: SSBO domain already bound to another buffer "
                   "(type=%s ssbo_id=%u old_buffer=%p new_buffer=%p)。"
                   "如确需替换，请先调用 ClearDomain，并确保旧 buffer 的持有者已不再引用它。",
                   ::hgl::mtl::GetSSBOTypeName(address.ssbo_type),

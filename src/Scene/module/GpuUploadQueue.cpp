@@ -12,7 +12,8 @@
 #include <hgl/vk/buffer/Buffer.h>
 #include <hgl/type/Smart.h>
 #include <hgl/time/Time.h>
-#include <hgl/log/Log.h>
+#include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 
 
 
@@ -353,7 +354,7 @@ namespace hgl::scene
             {
                 ++retained_not_proven_count_;
 
-                GLogError(u8"[GpuUploadQueue] Close 无法为 upload lane 取得设备级完成证明"
+                MLogError(SceneModule, u8"[GpuUploadQueue] Close 无法为 upload lane 取得设备级完成证明"
                           u8"（vk=%d）：保留信号量与队列（第 %u 次）",
                           static_cast<int>(wait), retained_not_proven_count_);
 
@@ -368,7 +369,7 @@ namespace hgl::scene
         {
             ++retained_not_proven_count_;
 
-            GLogError(u8"[GpuUploadQueue] Close 被拒绝：静默未证明，保留命令缓冲/传输环/"
+            MLogError(SceneModule, u8"[GpuUploadQueue] Close 被拒绝：静默未证明，保留命令缓冲/传输环/"
                       u8"在飞任务与 staging（可重试，第 %u 次）",
                       retained_not_proven_count_);
 
@@ -438,7 +439,7 @@ namespace hgl::scene
             }
             else
             {
-                GLogError(u8"[GpuUploadQueue] upload lane 退役被拒（quiesce=%d，已提交信号值=%llu）："
+                MLogError(SceneModule, u8"[GpuUploadQueue] upload lane 退役被拒（quiesce=%d，已提交信号值=%llu）："
                           u8"保留对象不删，交由设备销毁时归因",
                           static_cast<int>(quiesce_outcome),
                           (unsigned long long)upload_lane_value_);
@@ -486,7 +487,7 @@ namespace hgl::scene
         // （leak_and_report）留给进程退出，并如实上报供关闭报告归因。
         if (Close() == CloseResult::BlockedNotProven)
         {
-            GLogError(u8"[GpuUploadQueue] 析构期关闭未证明静默：命令缓冲/传输环/在飞任务"
+            MLogError(SceneModule, u8"[GpuUploadQueue] 析构期关闭未证明静默：命令缓冲/传输环/在飞任务"
                       u8"按残留保留，不释放（责任移交给进程退出）");
         }
     }

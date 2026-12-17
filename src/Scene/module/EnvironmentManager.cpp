@@ -6,6 +6,7 @@
 #include<hgl/vk/buffer/Buffer.h>
 #include<hgl/vk/buffer/StructView.h>
 #include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 
 
 
@@ -56,7 +57,7 @@ namespace hgl::scene
         if (!buffer_manager)
             return false;
 
-        GLogInfo(u8"[EnvironmentManager] Materialize%s: %s", seg_name, profile->name.c_str());
+        MLogInfo(SceneModule, u8"[EnvironmentManager] Materialize%s: %s", seg_name, profile->name.c_str());
 
         AnsiString buf_name = seg_name;
         buf_name += ":";
@@ -65,7 +66,7 @@ namespace hgl::scene
         auto *buf = buffer_manager->CreateSSBO(buf_name, vk::StructView<T>::GetSize());
         if (!buf)
         {
-            GLogError("[EnvironmentManager] create %s UBO failed: %s", seg_name, profile->name.c_str());
+            MLogError(SceneModule, "[EnvironmentManager] create %s UBO failed: %s", seg_name, profile->name.c_str());
             return false;
         }
 
@@ -74,7 +75,7 @@ namespace hgl::scene
         if (!segment)
         {
             buffer_manager->ReleaseByHandle(buf->GetHandle(), buf->GetBufferKind(), "environment-buffer");
-            GLogError("[EnvironmentManager] create %s accessor failed: %s", seg_name, profile->name.c_str());
+            MLogError(SceneModule, "[EnvironmentManager] create %s accessor failed: %s", seg_name, profile->name.c_str());
             return false;
         }
 
@@ -83,7 +84,7 @@ namespace hgl::scene
 
         if (gc->GetDevice()->GetBufferDeviceAddressAligned16(buf->GetBuffer()) == 0)
         {
-            GLogError("[EnvironmentManager] %s 取不到设备地址（usage / 16B 对齐）：%s",
+            MLogError(SceneModule, "[EnvironmentManager] %s 取不到设备地址（usage / 16B 对齐）：%s",
                       seg_name, profile->name.c_str());
             buffer_manager->ReleaseByHandle(buf->GetHandle(), buf->GetBufferKind(), "environment-buffer");
             delete segment;
@@ -121,7 +122,7 @@ namespace hgl::scene
             return;
 
         auto *gc = GetGraphicsContext();
-        GLogInfo(u8"[EnvironmentManager] EnsureDefault: gc=%p bm=%p",
+        MLogInfo(SceneModule, u8"[EnvironmentManager] EnsureDefault: gc=%p bm=%p",
                  (void *)gc,
                  (void *)(gc ? gc->GetBufferManager() : nullptr));
         if (!gc || !gc->GetBufferManager())
@@ -138,7 +139,7 @@ namespace hgl::scene
         // default 立即物化并标脏：任何 world 第一帧的设备级上传扫描即可拿到有效数据。
         MaterializeAmbientEnvUBO(p.get());
 
-        GLogInfo(u8"[EnvironmentManager] default profile ready (ambient_env UBO=%p)",
+        MLogInfo(SceneModule, u8"[EnvironmentManager] default profile ready (ambient_env UBO=%p)",
                  (void *)(p->ambient_env_ubo ? p->ambient_env_ubo->GetGPUBuffer() : nullptr));
     }
 
@@ -216,14 +217,14 @@ namespace hgl::scene
         auto *p = FindProfile(id);
         if (!p)
         {
-            GLogWarning("[EnvironmentManager] SetAmbientProvider: 无效 profile 句柄 %u", id);
+            MLogWarning(SceneModule, "[EnvironmentManager] SetAmbientProvider: 无效 profile 句柄 %u", id);
             return false;
         }
 
         if (p->ambient_module_name == module_name)
             return true;
 
-        GLogInfo(u8"[EnvironmentManager] ambient provider: profile=%s %s -> %s",
+        MLogInfo(SceneModule, u8"[EnvironmentManager] ambient provider: profile=%s %s -> %s",
                  p->name.c_str(),
                  p->ambient_module_name.IsEmpty() ? "(template default)"
                                                   : p->ambient_module_name.c_str(),
@@ -263,7 +264,7 @@ namespace hgl::scene
         if (addr == 0)
         {
             // 0 地址 = 读该段的 shader 解引用 0 基址（UB）⇒ 调用方必须保证不写进表
-            GLogError("[EnvironmentManager] GetAmbientEnvAddress 取不到设备地址: %s", p->name.c_str());
+            MLogError(SceneModule, "[EnvironmentManager] GetAmbientEnvAddress 取不到设备地址: %s", p->name.c_str());
         }
         return addr;
     }
@@ -285,7 +286,7 @@ namespace hgl::scene
 
             ReleaseProfileSegment(p->ambient_env_ubo, buffer_manager);
 
-            GLogInfo(u8"[EnvironmentManager] Release profile: %s (id=%u)",
+            MLogInfo(SceneModule, u8"[EnvironmentManager] Release profile: %s (id=%u)",
                      p->name.c_str(), p->id);
 
             profiles.Delete(i);      // 唯一强引用随之释放 ⇒ Profile 析构

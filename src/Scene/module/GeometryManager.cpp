@@ -3,6 +3,7 @@
 #include<hgl/scene/module/BufferManager.h>
 #include<hgl/vk/Device.h>
 #include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include<hgl/vk/Queue.h>
 
 
@@ -30,7 +31,7 @@ GeometryManager::~GeometryManager()
     {
         ++g_deferred_destroyed;
 
-        GLogError(u8"[GeometryManager] destroyed while release was still deferred "
+        MLogError(SceneModule, u8"[GeometryManager] destroyed while release was still deferred "
                     u8"(pools=%u): the retry point was never reached",
                   retained_pools_);
     }
@@ -41,7 +42,7 @@ VertexDataManager *GeometryManager::CreateVertexDataManager(const GeometryVertex
     GraphicsContext *context=GetGraphicsContext();
     if(!context)
     {
-        GLogError(u8"[GeometryManager] shared vertex pool requires GraphicsContext");
+        MLogError(SceneModule, u8"[GeometryManager] shared vertex pool requires GraphicsContext");
         return nullptr;
     }
     if(!context->AdmissionsAllowed("GeometryManager::CreateVertexDataManager"))
@@ -50,7 +51,7 @@ VertexDataManager *GeometryManager::CreateVertexDataManager(const GeometryVertex
     BufferManager *buffers=context->GetBufferManager();
     if(!buffers)
     {
-        GLogError(u8"[GeometryManager] shared vertex pool requires BufferManager");
+        MLogError(SceneModule, u8"[GeometryManager] shared vertex pool requires BufferManager");
         return nullptr;
     }
 
@@ -95,7 +96,7 @@ void GeometryManager::Release()
             release_deferred_ = true;
             retained_pools_   = static_cast<uint32_t>(vertex_data_managers.GetCount());
 
-            GLogError(u8"[GeometryManager] shared vertex pools retained: device quiesce not proven "
+            MLogError(SceneModule, u8"[GeometryManager] shared vertex pools retained: device quiesce not proven "
                         u8"(pools=%u); geometry and pools are both kept for retry",
                       retained_pools_);
             return;

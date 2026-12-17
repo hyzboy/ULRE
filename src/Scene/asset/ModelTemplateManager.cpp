@@ -5,7 +5,8 @@
 
 #include <hgl/scene/asset/ModelTemplateManager.h>
 
-#include <hgl/log/Log.h>
+#include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/math/geometry/AABB.h>
 #include <hgl/scene/asset/ModelAsset.h>
@@ -27,7 +28,7 @@ uint32_t ModelTemplateManager::RegisterModelTemplate(GlobalSSBOBufferRegistry *r
 
     if (!registry)
     {
-        GLogError(u8"[ModelTemplateManager] 注册失败：registry 为空");
+        MLogError(SceneAsset, u8"[ModelTemplateManager] 注册失败：registry 为空");
         return kInvalidModelTemplateID;
     }
 
@@ -50,7 +51,7 @@ uint32_t ModelTemplateManager::RegisterModelTemplate(GlobalSSBOBufferRegistry *r
 
     if (part_count == 0)
     {
-        GLogWarning(u8"[ModelTemplateManager] 模型无可打包部件（nodes=%zu assets=%zu），跳过注册",
+        MLogWarning(SceneAsset, u8"[ModelTemplateManager] 模型无可打包部件（nodes=%zu assets=%zu），跳过注册",
                     node_count, asset_count);
         return kInvalidModelTemplateID;
     }
@@ -61,7 +62,7 @@ uint32_t ModelTemplateManager::RegisterModelTemplate(GlobalSSBOBufferRegistry *r
 
     if (template_id == vk::ActiveRowPool::InvalidRowID)
     {
-        GLogError(u8"[ModelTemplateManager] 模板行发号失败：池容量 %u 已满",
+        MLogError(SceneAsset, u8"[ModelTemplateManager] 模板行发号失败：池容量 %u 已满",
                   registry->GetCapacity(::hgl::scene::GlobalSSBOType::ModelTemplatePool));
         return kInvalidModelTemplateID;
     }
@@ -70,7 +71,7 @@ uint32_t ModelTemplateManager::RegisterModelTemplate(GlobalSSBOBufferRegistry *r
 
     if (part_first == vk::ActiveRowPool::InvalidRowID)
     {
-        GLogError(u8"[ModelTemplateManager] 部件区间发号失败：需要 %u 行 / 池容量 %u",
+        MLogError(SceneAsset, u8"[ModelTemplateManager] 部件区间发号失败：需要 %u 行 / 池容量 %u",
                   part_count, registry->GetCapacity(::hgl::scene::GlobalSSBOType::ModelPartPool));
         registry->ReleaseID(::hgl::scene::GlobalSSBOType::ModelTemplatePool, template_id);
         return kInvalidModelTemplateID;
@@ -171,7 +172,7 @@ uint32_t ModelTemplateManager::RegisterModelTemplate(GlobalSSBOBufferRegistry *r
     // 行数必须与发号口径一致（两处计数共用同一循环条件，走形 = 写穿相邻模板的区间）。
     if (static_cast<uint32_t>(rows.GetCount()) != part_count)
     {
-        GLogError(u8"[ModelTemplateManager] 部件行数与发号不符：rows=%d expect=%u",
+        MLogError(SceneAsset, u8"[ModelTemplateManager] 部件行数与发号不符：rows=%d expect=%u",
                   rows.GetCount(), part_count);
         registry->ReleaseRowRange(::hgl::scene::GlobalSSBOType::ModelPartPool, part_first, part_count);
         registry->ReleaseID(::hgl::scene::GlobalSSBOType::ModelTemplatePool, template_id);
@@ -182,7 +183,7 @@ uint32_t ModelTemplateManager::RegisterModelTemplate(GlobalSSBOBufferRegistry *r
     if (!registry->WriteRowRange(::hgl::scene::GlobalSSBOType::ModelPartPool, part_first,
                                  rows.GetData(), part_count))
     {
-        GLogError(u8"[ModelTemplateManager] 部件区间写入失败：first=%u count=%u",
+        MLogError(SceneAsset, u8"[ModelTemplateManager] 部件区间写入失败：first=%u count=%u",
                   part_first, part_count);
         registry->ReleaseRowRange(::hgl::scene::GlobalSSBOType::ModelPartPool, part_first, part_count);
         registry->ReleaseID(::hgl::scene::GlobalSSBOType::ModelTemplatePool, template_id);
@@ -214,13 +215,13 @@ uint32_t ModelTemplateManager::RegisterModelTemplate(GlobalSSBOBufferRegistry *r
 
     if (!registry->Write(::hgl::scene::GlobalSSBOType::ModelTemplatePool, template_id, trow))
     {
-        GLogError(u8"[ModelTemplateManager] 模板行写入失败：id=%u", template_id);
+        MLogError(SceneAsset, u8"[ModelTemplateManager] 模板行写入失败：id=%u", template_id);
         registry->ReleaseRowRange(::hgl::scene::GlobalSSBOType::ModelPartPool, part_first, part_count);
         registry->ReleaseID(::hgl::scene::GlobalSSBOType::ModelTemplatePool, template_id);
         return kInvalidModelTemplateID;
     }
 
-    GLogInfo(u8"[ModelTemplateManager] 模板注册 id=%u parts=%u 素材桶=%u (几何就绪 %u) 区间=[%u,%u]",
+    MLogInfo(SceneAsset, u8"[ModelTemplateManager] 模板注册 id=%u parts=%u 素材桶=%u (几何就绪 %u) 区间=[%u,%u]",
              template_id, part_count, bucket_slot_count, ready_geometry,
              part_first, part_first + part_count - 1u);
 
@@ -241,7 +242,7 @@ bool ModelTemplateManager::CanRetireModelTemplate(GlobalSSBOBufferRegistry *regi
      || template_id < templates->GetReservedRowCount()
      || uint64_t(row->part_offset) + row->part_count > parts->GetRowCapacity())
     {
-        GLogError(u8"[ModelTemplateManager] Retirement rejected: invalid template=%u", template_id);
+        MLogError(SceneAsset, u8"[ModelTemplateManager] Retirement rejected: invalid template=%u", template_id);
         return false;
     }
 
@@ -256,7 +257,7 @@ bool ModelTemplateManager::CanRetireModelTemplate(GlobalSSBOBufferRegistry *regi
          && first + p >= parts->GetReservedRowCount())
             continue;
 
-        GLogError(u8"[ModelTemplateManager] Retirement rejected: invalid part=%u", first + p);
+        MLogError(SceneAsset, u8"[ModelTemplateManager] Retirement rejected: invalid part=%u", first + p);
         return false;
     }
 
@@ -288,7 +289,7 @@ bool ModelTemplateManager::RetireModelTemplate(GlobalSSBOBufferRegistry *registr
     // 而份额拒绝是本函数唯一可能「提交之后才发现不行」的来源 ⇒ 必须提前到这里问。
     if (registry->ModelTemplateHasShares(registry->GetModelTemplateHandle(template_id)))
     {
-        GLogError(u8"[ModelTemplateManager] Retirement deferred: template still has consumers=%u",
+        MLogError(SceneAsset, u8"[ModelTemplateManager] Retirement deferred: template still has consumers=%u",
                   template_id);
         return false;
     }
@@ -306,7 +307,7 @@ bool ModelTemplateManager::RetireModelTemplate(GlobalSSBOBufferRegistry *registr
 
     if (txn < 0)
     {
-        GLogError(u8"[ModelTemplateManager]  Retirement transaction reserve failed: template=%u",
+        MLogError(SceneAsset, u8"[ModelTemplateManager]  Retirement transaction reserve failed: template=%u",
                   template_id);
         return false;               // 一个字节都没改：调用方恢复份额即可重试
     }
@@ -325,7 +326,7 @@ bool ModelTemplateManager::RetireModelTemplate(GlobalSSBOBufferRegistry *registr
 
         // 无法回滚：前 p 行已进延迟回收。事务记录已就位 ⇒ 责任归注册表，
         // 返回值是**已受理**（调用方可以摘掉绑定，不得恢复份额）。
-        GLogError(u8"[ModelTemplateManager]  Retirement deferred at part=%u; "
+        MLogError(SceneAsset, u8"[ModelTemplateManager]  Retirement deferred at part=%u; "
                      u8"transaction kept for resume: template=%u", p, template_id);
         return true;
     }
@@ -340,7 +341,7 @@ bool ModelTemplateManager::RetireModelTemplate(GlobalSSBOBufferRegistry *registr
     }
 
     // 部件行已提交、不可回滚 ⇒ 事务记录仍在，泵会重试模板行。
-    GLogError(u8"[ModelTemplateManager]  Template row retire deferred; "
+    MLogError(SceneAsset, u8"[ModelTemplateManager]  Template row retire deferred; "
                  u8"transaction kept for resume: template=%u", template_id);
     return true;
 }
@@ -357,7 +358,7 @@ bool ModelTemplateManager::HandoffRetireOnOwnerLoss(GlobalSSBOBufferRegistry *re
     if (expected_handle.IsValid()
      && registry->ResolveModelTemplateID(expected_handle) != template_id)
     {
-        GLogError(u8"[ModelTemplateManager] Handoff rejected: stale identity for row=%u", template_id);
+        MLogError(SceneAsset, u8"[ModelTemplateManager] Handoff rejected: stale identity for row=%u", template_id);
         return false;
     }
 
@@ -376,7 +377,7 @@ bool ModelTemplateManager::HandoffRetireOnOwnerLoss(GlobalSSBOBufferRegistry *re
 
     if (!row || row->part_count == 0u)
     {
-        GLogError(u8"[ModelTemplateManager] Handoff rejected: row=%u has no valid parts", template_id);
+        MLogError(SceneAsset, u8"[ModelTemplateManager] Handoff rejected: row=%u has no valid parts", template_id);
         return false;
     }
 
@@ -385,7 +386,7 @@ bool ModelTemplateManager::HandoffRetireOnOwnerLoss(GlobalSSBOBufferRegistry *re
 
     if (has_consumers)
     {
-        GLogInfo(u8"[ModelTemplateManager] Handoff registered with live consumers; "
+        MLogInfo(SceneAsset, u8"[ModelTemplateManager] Handoff registered with live consumers; "
                     u8"retirement waits for them to return: template=%u", template_id);
     }
 
@@ -393,7 +394,7 @@ bool ModelTemplateManager::HandoffRetireOnOwnerLoss(GlobalSSBOBufferRegistry *re
                                               row->part_offset, row->part_count, 0u))
     {
         registry->ClearModelTemplateClosing(template_id);
-        GLogError(u8"[ModelTemplateManager] Handoff registration failed: template=%u", template_id);
+        MLogError(SceneAsset, u8"[ModelTemplateManager] Handoff registration failed: template=%u", template_id);
         return false;
     }
 
@@ -412,7 +413,7 @@ bool ModelTemplateManager::SetModelTemplateProxies(GlobalSSBOBufferRegistry *reg
 
     if (!registry || template_id == kInvalidModelTemplateID)
     {
-        GLogWarning(u8"[ModelTemplateManager] 代理回填被拒：registry/模板 id 非法（id=%u）", template_id);
+        MLogWarning(SceneAsset, u8"[ModelTemplateManager] 代理回填被拒：registry/模板 id 非法（id=%u）", template_id);
         return false;
     }
 
@@ -421,7 +422,7 @@ bool ModelTemplateManager::SetModelTemplateProxies(GlobalSSBOBufferRegistry *reg
 
     if (!base_row || base_row->part_count == 0u || base_row->part_offset == 0u)
     {
-        GLogWarning(u8"[ModelTemplateManager] 代理回填被拒：模板行无效或为空壳 id=%u", template_id);
+        MLogWarning(SceneAsset, u8"[ModelTemplateManager] 代理回填被拒：模板行无效或为空壳 id=%u", template_id);
         return false;
     }
 
@@ -456,21 +457,21 @@ bool ModelTemplateManager::SetModelTemplateProxies(GlobalSSBOBufferRegistry *reg
 
         if (!is_valid_template(id))
         {
-            GLogWarning(u8"[ModelTemplateManager] 代理回填被拒：LOD%u 代理 id=%u 不是有效模板（本体 id=%u）",
+            MLogWarning(SceneAsset, u8"[ModelTemplateManager] 代理回填被拒：LOD%u 代理 id=%u 不是有效模板（本体 id=%u）",
                         i + 1u, id, template_id);
             return false;
         }
 
         if (!(ratio > 0.0f) || ratio > 1.0f)
         {
-            GLogWarning(u8"[ModelTemplateManager] 代理回填被拒：LOD%u 阈值 %f 不在 (0,1]",
+            MLogWarning(SceneAsset, u8"[ModelTemplateManager] 代理回填被拒：LOD%u 阈值 %f 不在 (0,1]",
                         i + 1u, static_cast<double>(ratio));
             return false;
         }
 
         if (ratio > prev_ratio)
         {
-            GLogWarning(u8"[ModelTemplateManager] 代理回填被拒：LOD%u 阈值 %f 大于上一级 %f（必须单调不增）",
+            MLogWarning(SceneAsset, u8"[ModelTemplateManager] 代理回填被拒：LOD%u 阈值 %f 大于上一级 %f（必须单调不增）",
                         i + 1u, static_cast<double>(ratio), static_cast<double>(prev_ratio));
             return false;
         }
@@ -480,7 +481,7 @@ bool ModelTemplateManager::SetModelTemplateProxies(GlobalSSBOBufferRegistry *reg
         {
             if (normalized.lod_proxy_template_ids[j] == id)
             {
-                GLogWarning(u8"[ModelTemplateManager] 代理回填被拒：LOD%u 与 LOD%u 共用代理 id=%u",
+                MLogWarning(SceneAsset, u8"[ModelTemplateManager] 代理回填被拒：LOD%u 与 LOD%u 共用代理 id=%u",
                             j + 1u, i + 1u, id);
                 return false;
             }
@@ -493,7 +494,7 @@ bool ModelTemplateManager::SetModelTemplateProxies(GlobalSSBOBufferRegistry *reg
     if (normalized.shadow_proxy_template_id != 0u
         && !is_valid_template(normalized.shadow_proxy_template_id))
     {
-        GLogWarning(u8"[ModelTemplateManager] 代理回填被拒：阴影代理 id=%u 不是有效模板（本体 id=%u）",
+        MLogWarning(SceneAsset, u8"[ModelTemplateManager] 代理回填被拒：阴影代理 id=%u 不是有效模板（本体 id=%u）",
                     normalized.shadow_proxy_template_id, template_id);
         return false;
     }
@@ -567,7 +568,7 @@ bool ModelTemplateManager::SetModelTemplateProxies(GlobalSSBOBufferRegistry *reg
 
             if (!prow || prow->shading_group_count > 1u)
             {
-                GLogError(u8"[ModelTemplateManager] 代理回填被拒：模板 %u 是多 shading_group 模板（groups=%u），阶段 1 不支持代理",
+                MLogError(SceneAsset, u8"[ModelTemplateManager] 代理回填被拒：模板 %u 是多 shading_group 模板（groups=%u），阶段 1 不支持代理",
                           participants[pi], prow ? prow->shading_group_count : 0u);
                 return false;
             }
@@ -643,7 +644,7 @@ bool ModelTemplateManager::SetModelTemplateProxies(GlobalSSBOBufferRegistry *reg
 
             if (!parts)
             {
-                GLogError(u8"[ModelTemplateManager] 代理回填失败：模板 %u 的部件段不可读", participants[pi]);
+                MLogError(SceneAsset, u8"[ModelTemplateManager] 代理回填失败：模板 %u 的部件段不可读", participants[pi]);
                 return false;
             }
 
@@ -710,7 +711,7 @@ bool ModelTemplateManager::SetModelTemplateProxies(GlobalSSBOBufferRegistry *reg
             if (!registry->WriteRowRange(::hgl::scene::GlobalSSBOType::ModelPartPool, prow->part_offset,
                                          scratch.GetData(), prow->part_count))
             {
-                GLogError(u8"[ModelTemplateManager] 代理回填失败：模板 %u 部件段重编号写入失败",
+                MLogError(SceneAsset, u8"[ModelTemplateManager] 代理回填失败：模板 %u 部件段重编号写入失败",
                           participants[pi]);
                 return false;
             }
@@ -722,7 +723,7 @@ bool ModelTemplateManager::SetModelTemplateProxies(GlobalSSBOBufferRegistry *reg
 
             if (!registry->Write(::hgl::scene::GlobalSSBOType::ModelTemplatePool, participants[pi], updated))
             {
-                GLogError(u8"[ModelTemplateManager] 代理回填失败：模板 %u 行写入失败", participants[pi]);
+                MLogError(SceneAsset, u8"[ModelTemplateManager] 代理回填失败：模板 %u 行写入失败", participants[pi]);
                 return false;
             }
         }
@@ -738,11 +739,11 @@ bool ModelTemplateManager::SetModelTemplateProxies(GlobalSSBOBufferRegistry *reg
 
     if (!registry->Write(::hgl::scene::GlobalSSBOType::ModelTemplatePool, template_id, trow))
     {
-        GLogError(u8"[ModelTemplateManager] 代理回填写入失败：id=%u", template_id);
+        MLogError(SceneAsset, u8"[ModelTemplateManager] 代理回填写入失败：id=%u", template_id);
         return false;
     }
 
-    GLogInfo(u8"[ModelTemplateManager] 代理回填 id=%u LOD=[%u/%u/%u] 阈值=[%.4f/%.4f/%.4f] 阴影=%u",
+    MLogInfo(SceneAsset, u8"[ModelTemplateManager] 代理回填 id=%u LOD=[%u/%u/%u] 阈值=[%.4f/%.4f/%.4f] 阴影=%u",
              template_id,
              trow.lod_proxy_template_ids[0], trow.lod_proxy_template_ids[1],
              trow.lod_proxy_template_ids[2],

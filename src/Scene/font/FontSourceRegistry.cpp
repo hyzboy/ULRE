@@ -2,6 +2,7 @@
 #include<hgl/scene/font/TileFont.h>
 #include<hgl/scene/font/MonoBitmapFontSource.h>
 #include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 
 namespace hgl::scene
 {
@@ -135,7 +136,7 @@ namespace hgl::scene
 
             if (!slots.ResetStore())
             {
-                GLogError(u8"[FontSourceRegistry] 重建身份域失败，字体聚合体不可用");
+                MLogError(SceneFont, u8"[FontSourceRegistry] 重建身份域失败，字体聚合体不可用");
                 return false;
             }
 
@@ -229,7 +230,7 @@ namespace hgl::scene
 
             if (released != FontAggregateSlotMap::ReleaseResult::Released || handed != source)
             {
-                GLogError(u8"[FontSourceRegistry] 登记回滚未能归还新建聚合体，保留槽位所有权");
+                MLogError(SceneFont, u8"[FontSourceRegistry] 登记回滚未能归还新建聚合体，保留槽位所有权");
                 return FontAggregateHandle();
             }
 
@@ -261,7 +262,7 @@ namespace hgl::scene
 
         if (!dfs.IsValid())
         {
-            GLogError(u8"[FontSourceRegistry] 数据源身份取得失败（size=%u）", size);
+            MLogError(SceneFont, u8"[FontSourceRegistry] 数据源身份取得失败（size=%u）", size);
             return FontAggregateHandle();
         }
 
@@ -300,7 +301,7 @@ namespace hgl::scene
 
         if (!latin_handle.IsValid() || !cjk_handle.IsValid())
         {
-            GLogError(u8"[FontSourceRegistry] CJK 数据源身份取得失败（size=%u）", size);
+            MLogError(SceneFont, u8"[FontSourceRegistry] CJK 数据源身份取得失败（size=%u）", size);
             return FontAggregateHandle();
         }
 
@@ -331,7 +332,7 @@ namespace hgl::scene
         {
             if (slots.IsAlive(entry->handle))
             {
-                GLogError(u8"[FontSourceRegistry] 直连源标签重复接管被拒（已有一个在世聚合体）");
+                MLogError(SceneFont, u8"[FontSourceRegistry] 直连源标签重复接管被拒（已有一个在世聚合体）");
                 return FontAggregateHandle();
             }
 
@@ -350,7 +351,7 @@ namespace hgl::scene
                 source->adopted_direct = nullptr;
 
             delete source;
-            GLogError(u8"[FontSourceRegistry] 直连源登记失败，已回滚本次接管");
+            MLogError(SceneFont, u8"[FontSourceRegistry] 直连源登记失败，已回滚本次接管");
         }
 
         return handle;
@@ -365,7 +366,7 @@ namespace hgl::scene
 
         if (!handle.IsValid() || !slots.IsAlive(handle))
         {
-            GLogError(u8"[FontSourceRegistry] 图集壳体接管被拒：聚合体身份无效");
+            MLogError(SceneFont, u8"[FontSourceRegistry] 图集壳体接管被拒：聚合体身份无效");
             return false;
         }
 
@@ -378,7 +379,7 @@ namespace hgl::scene
 
             if (entry->tile_font)
             {
-                GLogError(u8"[FontSourceRegistry] 图集壳体接管被拒：该聚合体已挂有壳体");
+                MLogError(SceneFont, u8"[FontSourceRegistry] 图集壳体接管被拒：该聚合体已挂有壳体");
                 return false;
             }
 
@@ -389,7 +390,7 @@ namespace hgl::scene
             if (!entry->tile_borrow)
             {
                 entry->tile_borrow = FontAggregateBorrow();
-                GLogError(u8"[FontSourceRegistry] 图集壳体接管被拒：聚合体借用失败");
+                MLogError(SceneFont, u8"[FontSourceRegistry] 图集壳体接管被拒：聚合体借用失败");
                 return false;
             }
 
@@ -397,7 +398,7 @@ namespace hgl::scene
             return true;
         }
 
-        GLogError(u8"[FontSourceRegistry] 图集壳体接管被拒：找不到聚合体的键记录");
+        MLogError(SceneFont, u8"[FontSourceRegistry] 图集壳体接管被拒：找不到聚合体的键记录");
         return false;
     }
 
@@ -463,7 +464,7 @@ namespace hgl::scene
         {
             // 判定与释放之间被抢到借用（拥有者线程之外的误用）：身份已失效，
             // 载荷由借用最终归还后的 `PumpRetirement` 收割。
-            GLogWarning(u8"[FontSourceRegistry] 释放过程中出现新借用，载荷推迟到归还后销毁");
+            MLogWarning(SceneFont, u8"[FontSourceRegistry] 释放过程中出现新借用，载荷推迟到归还后销毁");
         }
 
         EraseStaleEntries();
@@ -560,7 +561,7 @@ namespace hgl::scene
         {
             retained_on_close = census.borrow_slots;
 
-            GLogWarning(u8"[FontSourceRegistry] 关闭被 %u 个仍被借用的聚合体阻塞，"
+            MLogWarning(SceneFont, u8"[FontSourceRegistry] 关闭被 %u 个仍被借用的聚合体阻塞，"
                           u8"载荷按 fail-closed 保留（可重试）", census.borrow_slots);
             return false;
         }
@@ -572,7 +573,7 @@ namespace hgl::scene
 
         if (result == FontAggregateSlotMap::CloseResult::BlockedByUses)
         {
-            GLogWarning(u8"[FontSourceRegistry] 关闭未完成：仍有借用或依赖未归还");
+            MLogWarning(SceneFont, u8"[FontSourceRegistry] 关闭未完成：仍有借用或依赖未归还");
             return false;
         }
 

@@ -1,5 +1,6 @@
 #include <hgl/scene/geo/MeshletGeometryData.h>
-#include <hgl/log/Log.h>
+#include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include <meshoptimizer.h>
 #include <cfloat>
 
@@ -16,7 +17,7 @@ namespace hgl::scene
             || index_count < 3 || index_count % 3 != 0
             || index_count > 0x7fffffffu)
         {
-            GLogError("[BuildMeshletGeometryData] Invalid source buffers or counts: vertices=%u indices=%u",
+            MLogError(SceneGeo, "[BuildMeshletGeometryData] Invalid source buffers or counts: vertices=%u indices=%u",
                       vertex_count, index_count);
             return false;
         }
@@ -25,7 +26,7 @@ namespace hgl::scene
         {
             if (indices[i] >= vertex_count)
             {
-                GLogError("[BuildMeshletGeometryData] Index out of range: indices[%u]=%u vertex_count=%u",
+                MLogError(SceneGeo, "[BuildMeshletGeometryData] Index out of range: indices[%u]=%u vertex_count=%u",
                           i, indices[i], vertex_count);
                 return false;
             }

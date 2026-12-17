@@ -1,3 +1,4 @@
+#include<hgl/log/LogModules.h>
 #include<hgl/scene/asset/GeometryRetirement.h>
 #include <hgl/scene/geo/GeometryFactory.h>
 #include <hgl/scene/geo/detail/GeometryFactoryInternal.h>
@@ -117,7 +118,7 @@ static bool ReleaseOneRange(GeometryRetireRecord &record,
 
     if (nullptr == record.pool)
     {
-        GLogError(u8"[GeometryRetire] %s 归还失败：注册表为空（first=%u count=%u）",
+        MLogError(SceneAsset, u8"[GeometryRetire] %s 归还失败：注册表为空（first=%u count=%u）",
                   tag, first, count);
         return false;
     }
@@ -126,7 +127,7 @@ static bool ReleaseOneRange(GeometryRetireRecord &record,
     // 否则「泵以为还完了、池却按另一套标准又挂一轮」会出现无法解释的行滞留。
     if (!record.pool->ReleaseRowRange(type, first, count, record.ready_epoch))
     {
-        GLogError(u8"[GeometryRetire] %s 归还失败：first=%u count=%u（保持 pin 等待重试）",
+        MLogError(SceneAsset, u8"[GeometryRetire] %s 归还失败：first=%u count=%u（保持 pin 等待重试）",
                   tag, first, count);
         return false;
     }
@@ -148,7 +149,7 @@ bool GeometryRetireClearBaseRow(GeometryRetireRecord &record)
 
     if (nullptr == record.pool)
     {
-        GLogError(u8"[GeometryRetire] 基行清零失败：注册表为空（geometry_id=%u）",
+        MLogError(SceneAsset, u8"[GeometryRetire] 基行清零失败：注册表为空（geometry_id=%u）",
                   record.payload.geometry_id);
         return false;
     }
@@ -225,7 +226,7 @@ bool GeometryRetireReleaseID(GeometryRetireRecord &record)
 
     if (nullptr == record.pool)
     {
-        GLogError(u8"[GeometryRetire] 行号归还失败：注册表为空（geometry_id=%u）",
+        MLogError(SceneAsset, u8"[GeometryRetire] 行号归还失败：注册表为空（geometry_id=%u）",
                   record.payload.geometry_id);
         return false;
     }
@@ -234,7 +235,7 @@ bool GeometryRetireReleaseID(GeometryRetireRecord &record)
      && !record.pool->ReleaseID(::hgl::scene::GlobalSSBOType::MeshDrawParams, record.payload.geometry_id,
                                 record.ready_epoch))
     {
-        GLogError(u8"[GeometryRetire] MeshDrawParams 行号归还失败：geometry_id=%u",
+        MLogError(SceneAsset, u8"[GeometryRetire] MeshDrawParams 行号归还失败：geometry_id=%u",
                   record.payload.geometry_id);
         return false;
     }

@@ -1,4 +1,5 @@
-﻿#include<hgl/scene/geo/VKGeometryData.h>
+﻿#include<hgl/log/LogModules.h>
+#include<hgl/scene/geo/VKGeometryData.h>
 #include<hgl/scene/geo/VKGeometry.h>
 #include<hgl/debug/DebugChannel.h>
 #include<hgl/scene/geo/ClusterUploadRows.h>
@@ -217,7 +218,7 @@ bool Geometry::ClearRetiredClusterBaseRow(GlobalSSBOBufferRegistry *pool, uint32
 
     if (!pool->Write(::hgl::scene::GlobalSSBOType::ClusterGeometryBasePool, id, row))
     {
-        GLogError("[Geometry] 退休基址行清零失败：geometry_id=%u（保留全部 range/ID 等待重试）", id);
+        MLogError(SceneGeo, "[Geometry] 退休基址行清零失败：geometry_id=%u（保留全部 range/ID 等待重试）", id);
         return false;
     }
 
@@ -248,7 +249,7 @@ Geometry::~Geometry()
         break;
 
     case GeometryDtorDisposition::RefusedLivePinned:
-        GLogError("[Geometry] 析构绕过退休泵，拒绝立即归还（转 pin）：name=%s state=%s "
+        MLogError(SceneGeo, "[Geometry] 析构绕过退休泵，拒绝立即归还（转 pin）：name=%s state=%s "
                   "geometry_id=%u meshlet=%u/%u/%u cluster=%u/%u/%u/%u "
                   "owner_gen=%llu pool_gen=%llu",
                   geometry_name.c_str(), GeometryStateName(geometry_state), geometry_id,
@@ -258,7 +259,7 @@ Geometry::~Geometry()
                   (unsigned long long)pool->GetInstanceGeneration());
         if (!PinPoolRowsUntilProven("Geometry::~Geometry(live)"))
         {
-            GLogError("[Geometry] 转 pin 失败，行号可能仍处可分配集（需查注册表状态）：%s",
+            MLogError(SceneGeo, "[Geometry] 转 pin 失败，行号可能仍处可分配集（需查注册表状态）：%s",
                       geometry_name.c_str());
         }
         break;
@@ -268,7 +269,7 @@ Geometry::~Geometry()
         // 别人刚申请走的行号命中。只报错，绝不重复归还。
         if (HasPoolResourceResidue())
         {
-            GLogError("[Geometry] 已退休仍残留池资源（不变量被破坏），跳过归还：%s geometry_id=%u",
+            MLogError(SceneGeo, "[Geometry] 已退休仍残留池资源（不变量被破坏），跳过归还：%s geometry_id=%u",
                       geometry_name.c_str(), geometry_id);
         }
         break;
@@ -276,7 +277,7 @@ Geometry::~Geometry()
     case GeometryDtorDisposition::RefusedStaleGeneration:
         // 期间注册表被 Release()/重建过：这些行号现在属于别人，任何 Write/Release 都是踩人。
         // 连 IsActive 都不能信（同一数字在新代里已换主人）⇒ 完全不碰池，只记账报错。
-        GLogError("[Geometry] 注册表代不匹配，析构拒绝触碰池：%s geometry_id=%u "
+        MLogError(SceneGeo, "[Geometry] 注册表代不匹配，析构拒绝触碰池：%s geometry_id=%u "
                   "owner_gen=%llu pool_gen=%llu",
                   geometry_name.c_str(), geometry_id,
                   (unsigned long long)owner_generation,
@@ -583,7 +584,7 @@ bool Geometry::RefreshClusterGeometryBaseRow()
 
     if (!mesh_draw_params_pool->Write(::hgl::scene::GlobalSSBOType::ClusterGeometryBasePool, geometry_id, row))
     {
-        GLogError("[Geometry] Cluster 基址行写入失败：name=%s geometry_id=%u",
+        MLogError(SceneGeo, "[Geometry] Cluster 基址行写入失败：name=%s geometry_id=%u",
                   geometry_name.c_str(), geometry_id);
         return false;
     }
@@ -605,7 +606,7 @@ bool Geometry::UploadClusterTables(GlobalSSBOBufferRegistry *pool,
     const ClusterGeometryData &src = meshlet_data.clusters;
     if (!src.IsValid())
     {
-        GLogError("[Geometry] Cluster DAG 数据不合法，拒绝上传：%s", geometry_name.c_str());
+        MLogError(SceneGeo, "[Geometry] Cluster DAG 数据不合法，拒绝上传：%s", geometry_name.c_str());
         return false;
     }
 
@@ -667,7 +668,7 @@ bool Geometry::UploadClusterTables(GlobalSSBOBufferRegistry *pool,
         || (dgf_count != 0 && cluster_dgf_block_offset == vk::ActiveRowPool::InvalidRowID))
     {
         rollback();
-        GLogError("[Geometry] Cluster 池容量不足（cluster=%u group=%u member=%u leaf=%u dgf=%u）：%s",
+        MLogError(SceneGeo, "[Geometry] Cluster 池容量不足（cluster=%u group=%u member=%u leaf=%u dgf=%u）：%s",
                   count, group_count, member_count, leaf_count, dgf_count, geometry_name.c_str());
         return false;
     }
@@ -695,7 +696,7 @@ bool Geometry::UploadClusterTables(GlobalSSBOBufferRegistry *pool,
     if (!written)
     {
         rollback();
-        GLogError("[Geometry] Cluster 表上传失败：%s", geometry_name.c_str());
+        MLogError(SceneGeo, "[Geometry] Cluster 表上传失败：%s", geometry_name.c_str());
         return false;
     }
 
@@ -733,7 +734,7 @@ bool Geometry::UploadClusterTables(GlobalSSBOBufferRegistry *pool,
     if (!verified)
     {
         rollback();
-        GLogError("[Geometry] Cluster 表回读对拍失败（已回滚）：%s", geometry_name.c_str());
+        MLogError(SceneGeo, "[Geometry] Cluster 表回读对拍失败（已回滚）：%s", geometry_name.c_str());
         return false;
     }
     }
@@ -744,7 +745,7 @@ bool Geometry::UploadClusterTables(GlobalSSBOBufferRegistry *pool,
     cluster_leaf_count = leaf_count;
     cluster_dgf_block_count = dgf_count;
 
-    GLogInfo("[Geometry] Cluster 全量表已上传：%s（cluster=%u group=%u member=%u leaf=%u dgf=%u，行号=稳定 cluster ID）",
+    MLogInfo(SceneGeo, "[Geometry] Cluster 全量表已上传：%s（cluster=%u group=%u member=%u leaf=%u dgf=%u，行号=稳定 cluster ID）",
              geometry_name.c_str(), count, group_count, member_count, leaf_count, dgf_count);
     return true;
 }
@@ -851,7 +852,7 @@ void Geometry::RefreshGeometryAABBRow()
     }
 
     if (!mesh_draw_params_pool->WriteGeometryAABB(geometry_id,aabb))
-        GLogError("[Geometry] 写 GeometryAABB 行失败：geometry_id=%u（一号双表要求与 MeshDrawParams 成对）",
+        MLogError(SceneGeo, "[Geometry] 写 GeometryAABB 行失败：geometry_id=%u（一号双表要求与 MeshDrawParams 成对）",
                   geometry_id);
 }
 
@@ -986,7 +987,7 @@ bool Geometry::RegisterMeshDrawParams(GlobalSSBOBufferRegistry *pool, vk::Device
     {
         if (!meshlet_data.IsValid())
         {
-            GLogError("[Geometry] Meshlet data is malformed: %s", geometry_name.c_str());
+            MLogError(SceneGeo, "[Geometry] Meshlet data is malformed: %s", geometry_name.c_str());
             if (acquired_geometry_id)
             {
                 pool->ReleaseID(::hgl::scene::GlobalSSBOType::MeshDrawParams, geometry_id);
@@ -1026,7 +1027,7 @@ bool Geometry::RegisterMeshDrawParams(GlobalSSBOBufferRegistry *pool, vk::Device
                 mesh_draw_params_pool = nullptr;
                 owner_generation = 0;
             }
-            GLogError("[Geometry] Meshlet pool capacity exhausted: %s desc=%u vertex=%u triangle=%u",
+            MLogError(SceneGeo, "[Geometry] Meshlet pool capacity exhausted: %s desc=%u vertex=%u triangle=%u",
                       geometry_name.c_str(), descriptor_count, vertex_count, triangle_count);
             return false;
         }
@@ -1050,7 +1051,7 @@ bool Geometry::RegisterMeshDrawParams(GlobalSSBOBufferRegistry *pool, vk::Device
                 mesh_draw_params_pool = nullptr;
                 owner_generation = 0;
             }
-            GLogError("[Geometry] Meshlet pool upload failed: %s", geometry_name.c_str());
+            MLogError(SceneGeo, "[Geometry] Meshlet pool upload failed: %s", geometry_name.c_str());
             return false;
         }
 
@@ -1096,7 +1097,7 @@ bool Geometry::RegisterMeshDrawParams(GlobalSSBOBufferRegistry *pool, vk::Device
     // 写失败必须让注册失败：否则几何会在池里“存在”，但生成内核按 geometry_id 读到 0 行并静默跳过。
     if (!RefreshClusterGeometryBaseRow())
     {
-        GLogError("[Geometry] 注册失败：Cluster 基址行无法发布（geometry_id=%u）", geometry_id);
+        MLogError(SceneGeo, "[Geometry] 注册失败：Cluster 基址行无法发布（geometry_id=%u）", geometry_id);
         // 新 acquiring 的 ID：整体回滚，回到 Unpublished。旧行为是直接 return false，
         // 把已拿到的 ID + 8 段行号留在对象里（调用方忽略返回值 ⇒ 只能等析构兜底），
         // 那会让状态机出现「有行号但从未发布」的第三种情形。

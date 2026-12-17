@@ -7,6 +7,7 @@
 #include<hgl/vk/Device.h>
 #include<hgl/vk/Format.h>
 #include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include"CopyBufferToImage.h"
 
 
@@ -225,7 +226,7 @@ bool TextureManager::GenerateTexture2DArrayMipmaps(vk::Texture2DArray *tex, cons
 
     if(vk::IsBlockCompressedFormat(tex->GetFormat()))       //块压缩格式不允许自动生成 mipmap
     {
-        GLogError("[Texture2DArray] compressed format %s does not support mipmap auto-generation (layer=%u)",
+        MLogError(SceneModule, "[Texture2DArray] compressed format %s does not support mipmap auto-generation (layer=%u)",
                   vk::GetVulkanFormatName(tex->GetFormat())?vk::GetVulkanFormatName(tex->GetFormat()):"unknown",
                   layer);
         return(false);

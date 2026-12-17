@@ -3,7 +3,8 @@
 #include <hgl/asset/AssetURI.h>
 #include <hgl/asset/AssetID.h>
 #include <hgl/asset/generated/MaterialDataBlockMeta.gen.h>
-#include <hgl/log/Log.h>
+#include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include <hgl/utf.h>
 
 #include <utility>
@@ -104,7 +105,7 @@ namespace hgl::mtl
             return true;
 
         // 区间校验不过（重复归还等）：保留租约，交回的只是「没排上」。
-        GLogError(u8"[MaterialDataBlockAsset] 行有界退休被拒: %s rows=%u first=%u",
+        MLogError(SceneAsset, u8"[MaterialDataBlockAsset] 行有界退休被拒: %s rows=%u first=%u",
                   asset_name.c_str(), row_lease.GetRowCount(), row_lease.GetFirstRow());
         return false;
     }
@@ -134,7 +135,7 @@ namespace hgl::mtl
         if (!registry->UploadMaterialDataBlock(MakeBlockView(block), lease))
         {
             failure_reason = "material data block: upload rejected (row_bytes mismatch or pool exhausted)";
-            GLogError(u8"[MaterialDataBlockAsset] 数据块上传失败: %s rows=%u row_bytes=%u",
+            MLogError(SceneAsset, u8"[MaterialDataBlockAsset] 数据块上传失败: %s rows=%u row_bytes=%u",
                       asset_name.c_str(), block.GetRowCount(), block.row_bytes);
             return false;
         }
@@ -143,7 +144,7 @@ namespace hgl::mtl
         state = MaterialDataBlockAssetState::Ready;
         failure_reason.Clear();
 
-        GLogInfo(u8"[MaterialDataBlockAsset] 数据块已上传: %s type=%s rows=%u first=%u ssbo=%u",
+        MLogInfo(SceneAsset, u8"[MaterialDataBlockAsset] 数据块已上传: %s type=%s rows=%u first=%u ssbo=%u",
                  asset_name.c_str(),
                  hgl::serialize::EnumNameOf(block.type),
                  block.GetRowCount(),

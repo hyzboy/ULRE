@@ -6,7 +6,8 @@
 #include <hgl/core/ResourceRegistryTransaction.h>
 #include <hgl/filesystem/FileSystem.h>
 #include <hgl/filesystem/Path.h>
-#include <hgl/log/Log.h>
+#include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include <hgl/serialize/ArchiveFile.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/utf.h>
@@ -59,7 +60,7 @@ namespace hgl::scene
         retire_book_bound_ = retire_book_.Bind(identity_graph_);
 
         if (!retire_book_bound_)
-            GLogError(u8"[EnvironmentAssetRegistry] 退休簿依赖图寿命信标绑定失败："
+            MLogError(SceneAsset, u8"[EnvironmentAssetRegistry] 退休簿依赖图寿命信标绑定失败："
                         u8"单资产退休受理将 fail-closed（Clear()/关闭路径不受影响）");
     }
 
@@ -109,7 +110,7 @@ namespace hgl::scene
 
         const bool auto_generate = !spec.sh9.auto_generate.present || spec.sh9.auto_generate.value;
         if (auto_generate)
-            GLogWarning(u8"[EnvironmentAssetRegistry] %s 同时写了 sh9.auto_generate=true 与 "
+            MLogWarning(SceneAsset, u8"[EnvironmentAssetRegistry] %s 同时写了 sh9.auto_generate=true 与 "
                         u8"sh9.bands（%d 条），bands 会被忽略",
                         spec.name.IsEmpty() ? "<unnamed>" : spec.name.c_str(),
                         static_cast<int>(bands.value.GetCount()));
@@ -127,7 +128,7 @@ namespace hgl::scene
 
         if (!asset)
         {
-            GLogError(u8"[EnvironmentAssetRegistry] 无法分配环境资产记录: %ls",
+            MLogError(SceneAsset, u8"[EnvironmentAssetRegistry] 无法分配环境资产记录: %ls",
                       label ? label : OS_TEXT("<memory>"));
             return nullptr;
         }
@@ -142,7 +143,7 @@ namespace hgl::scene
             if (tx.PrepareUnnamed(slot_map, asset) != RegistryPrepareResult::Ok
                 || !tx.Commit().IsValid())
             {
-                GLogError(u8"[EnvironmentAssetRegistry] 环境身份登记失败，记录已摘除: source=%ls",
+                MLogError(SceneAsset, u8"[EnvironmentAssetRegistry] 环境身份登记失败，记录已摘除: source=%ls",
                           label ? label : OS_TEXT("<memory>"));
 
                 EnvironmentAsset *detached = asset;
@@ -158,7 +159,7 @@ namespace hgl::scene
         // 但会让 `env:@Name` 只命中第一个 —— 作者该知道这件事。
         if (!asset->GetEnvironmentName().IsEmpty()
          && FindByName(asset->GetEnvironmentName().c_str()) != asset)
-            GLogWarning(u8"[EnvironmentAssetRegistry] 环境重名（先注册者优先）: %s source=%ls",
+            MLogWarning(SceneAsset, u8"[EnvironmentAssetRegistry] 环境重名（先注册者优先）: %s source=%ls",
                         asset->GetEnvironmentName().c_str(),
                         label ? label : OS_TEXT("<memory>"));
 
@@ -174,7 +175,7 @@ namespace hgl::scene
         if (!content || size <= 0)
         {
             last_error = "environment toml: 内容为空";
-            GLogError(u8"[EnvironmentAssetRegistry] %s", last_error.c_str());
+            MLogError(SceneAsset, u8"[EnvironmentAssetRegistry] %s", last_error.c_str());
             return nullptr;
         }
 
@@ -185,14 +186,14 @@ namespace hgl::scene
         {
             last_error = "environment toml: 解析失败: ";
             last_error += reason;
-            GLogError(u8"[EnvironmentAssetRegistry] 环境配置解析失败: %ls (%s)",
+            MLogError(SceneAsset, u8"[EnvironmentAssetRegistry] 环境配置解析失败: %ls (%s)",
                       label ? label : OS_TEXT("<memory>"), last_error.c_str());
             return nullptr;
         }
 
         if (!Validate(temp_asset.GetSpec(), last_error))
         {
-            GLogError(u8"[EnvironmentAssetRegistry] 环境配置校验失败: %ls (%s)",
+            MLogError(SceneAsset, u8"[EnvironmentAssetRegistry] 环境配置校验失败: %ls (%s)",
                       label ? label : OS_TEXT("<memory>"), last_error.c_str());
             return nullptr;
         }
@@ -200,7 +201,7 @@ namespace hgl::scene
         EnvironmentAsset *asset = Attach(std::move(const_cast<EnvironmentSpec&>(temp_asset.GetSpec())), label);
 
         if (asset)
-            GLogInfo(u8"[EnvironmentAssetRegistry] 环境已加载: %ls name=%s mode=%s",
+            MLogInfo(SceneAsset, u8"[EnvironmentAssetRegistry] 环境已加载: %ls name=%s mode=%s",
                      label ? label : OS_TEXT("<memory>"),
                      asset->GetEnvironmentName().c_str(),
                      hgl::asset::generated::AssetEnumName_SkyMode(
@@ -220,7 +221,7 @@ namespace hgl::scene
         if (!data || size == 0)
         {
             last_error = "environment flat: 数据为空";
-            GLogError(u8"[EnvironmentAssetRegistry] %s", last_error.c_str());
+            MLogError(SceneAsset, u8"[EnvironmentAssetRegistry] %s", last_error.c_str());
             return nullptr;
         }
 
@@ -231,14 +232,14 @@ namespace hgl::scene
         {
             last_error = "environment flat: 解码失败: ";
             last_error += reason;
-            GLogError(u8"[EnvironmentAssetRegistry] FlatBuffers 解码失败: %ls (%s)",
+            MLogError(SceneAsset, u8"[EnvironmentAssetRegistry] FlatBuffers 解码失败: %ls (%s)",
                       label ? label : OS_TEXT("<memory>"), last_error.c_str());
             return nullptr;
         }
 
         if (!Validate(temp_asset.GetSpec(), last_error))
         {
-            GLogError(u8"[EnvironmentAssetRegistry] 环境配置校验失败: %ls (%s)",
+            MLogError(SceneAsset, u8"[EnvironmentAssetRegistry] 环境配置校验失败: %ls (%s)",
                       label ? label : OS_TEXT("<memory>"), last_error.c_str());
             return nullptr;
         }
@@ -246,7 +247,7 @@ namespace hgl::scene
         EnvironmentAsset *asset = Attach(std::move(const_cast<EnvironmentSpec&>(temp_asset.GetSpec())), label);
 
         if (asset)
-            GLogInfo(u8"[EnvironmentAssetRegistry] 环境已加载(FlatBuffers): %ls name=%s mode=%s",
+            MLogInfo(SceneAsset, u8"[EnvironmentAssetRegistry] 环境已加载(FlatBuffers): %ls name=%s mode=%s",
                      label ? label : OS_TEXT("<memory>"),
                      asset->GetEnvironmentName().c_str(),
                      hgl::asset::generated::AssetEnumName_SkyMode(
@@ -264,7 +265,7 @@ namespace hgl::scene
         if (path.IsEmpty())
         {
             last_error = "environment: LoadFile 收到空路径";
-            GLogError(u8"[EnvironmentAssetRegistry] %s", last_error.c_str());
+            MLogError(SceneAsset, u8"[EnvironmentAssetRegistry] %s", last_error.c_str());
             return nullptr;
         }
 
@@ -275,7 +276,7 @@ namespace hgl::scene
         {
             last_error  = "environment: 不是支持的环境资产文件（需 .env / .env.fb / .env.toml）：";
             last_error += AnsiString(reinterpret_cast<const char *>(ToU8String(path).c_str()));
-            GLogError(u8"[EnvironmentAssetRegistry] %s", last_error.c_str());
+            MLogError(SceneAsset, u8"[EnvironmentAssetRegistry] %s", last_error.c_str());
             return nullptr;
         }
 
@@ -289,13 +290,13 @@ namespace hgl::scene
             last_error += " (";
             last_error += reason;
             last_error += ")";
-            GLogError(u8"[EnvironmentAssetRegistry] %s", last_error.c_str());
+            MLogError(SceneAsset, u8"[EnvironmentAssetRegistry] %s", last_error.c_str());
             return nullptr;
         }
 
         if (!Validate(temp_asset.GetSpec(), last_error))
         {
-            GLogError(u8"[EnvironmentAssetRegistry] 环境配置校验失败: %ls (%s)",
+            MLogError(SceneAsset, u8"[EnvironmentAssetRegistry] 环境配置校验失败: %ls (%s)",
                       path.c_str(), last_error.c_str());
             return nullptr;
         }
@@ -303,7 +304,7 @@ namespace hgl::scene
         EnvironmentAsset *asset = Attach(std::move(const_cast<EnvironmentSpec&>(temp_asset.GetSpec())), path.c_str());
 
         if (asset)
-            GLogInfo(u8"[EnvironmentAssetRegistry] 环境已加载: %ls name=%s mode=%s",
+            MLogInfo(SceneAsset, u8"[EnvironmentAssetRegistry] 环境已加载: %ls name=%s mode=%s",
                      path.c_str(),
                      asset->GetEnvironmentName().c_str(),
                      hgl::asset::generated::AssetEnumName_SkyMode(
@@ -330,7 +331,7 @@ namespace hgl::scene
         {
             last_error  = "environment: 目录不存在或不可访问: ";
             last_error += hgl::asset::AssetURISegmentToAnsi(directory);
-            GLogError(u8"[EnvironmentAssetRegistry] %s", last_error.c_str());
+            MLogError(SceneAsset, u8"[EnvironmentAssetRegistry] %s", last_error.c_str());
             return false;
         }
 
@@ -339,7 +340,7 @@ namespace hgl::scene
         if (hgl::filesystem::GetFileInfoList(file_list, directory, false, true, false) < 0)
         {
             last_error = "environment: 目录扫描失败";
-            GLogError(u8"[EnvironmentAssetRegistry] %s（%ls）", last_error.c_str(), directory.c_str());
+            MLogError(SceneAsset, u8"[EnvironmentAssetRegistry] %s（%ls）", last_error.c_str(), directory.c_str());
             return false;
         }
 
@@ -365,7 +366,7 @@ namespace hgl::scene
         if (out_error_count)
             *out_error_count = error_count;
 
-        GLogInfo(u8"[EnvironmentAssetRegistry] 环境目录加载完成: directory=%ls loaded=%d errors=%d total=%d",
+        MLogInfo(SceneAsset, u8"[EnvironmentAssetRegistry] 环境目录加载完成: directory=%ls loaded=%d errors=%d total=%d",
                  directory.c_str(), file_count, error_count, assets.GetCount());
 
         return true;
@@ -378,7 +379,7 @@ namespace hgl::scene
         if (uri.IsEmpty())
         {
             last_error = "environment: GetOrLoadURI 收到空 URI";
-            GLogError(u8"[EnvironmentAssetRegistry] %s", last_error.c_str());
+            MLogError(SceneAsset, u8"[EnvironmentAssetRegistry] %s", last_error.c_str());
             return nullptr;
         }
 
@@ -392,7 +393,7 @@ namespace hgl::scene
             last_error += "\"）：";
             last_error += hgl::asset::AssetURISegmentToAnsi(uri);
 
-            GLogError(u8"[EnvironmentAssetRegistry] %s", last_error.c_str());
+            MLogError(SceneAsset, u8"[EnvironmentAssetRegistry] %s", last_error.c_str());
             return nullptr;
         }
 
@@ -408,7 +409,7 @@ namespace hgl::scene
             {
                 last_error  = "environment: 环境名未注册：";
                 last_error += ansi_name;
-                GLogError(u8"[EnvironmentAssetRegistry] %s", last_error.c_str());
+                MLogError(SceneAsset, u8"[EnvironmentAssetRegistry] %s", last_error.c_str());
             }
 
             return asset;
@@ -418,7 +419,7 @@ namespace hgl::scene
         {
             last_error  = "environment: 环境配置不支持 rt: 来源：";
             last_error += hgl::asset::AssetURISegmentToAnsi(uri);
-            GLogError(u8"[EnvironmentAssetRegistry] %s", last_error.c_str());
+            MLogError(SceneAsset, u8"[EnvironmentAssetRegistry] %s", last_error.c_str());
             return nullptr;
         }
 
@@ -504,7 +505,7 @@ namespace hgl::scene
 
         if (live_shares != 0)
         {
-            GLogError(u8"[EnvironmentAssetRegistry] Clear 被拒绝：仍有 %u 份消费者份额在世"
+            MLogError(SceneAsset, u8"[EnvironmentAssetRegistry] Clear 被拒绝：仍有 %u 份消费者份额在世"
                       u8"（保留资产，待归还后重试）", live_shares);
             return false;
         }

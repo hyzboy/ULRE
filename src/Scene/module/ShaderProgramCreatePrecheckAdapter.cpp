@@ -1,6 +1,7 @@
 ﻿#include <hgl/scene/module/ShaderProgramCreatePrecheckAdapter.h>
 #include <hgl/mtl/ShaderBuildContext.h>
-#include <hgl/log/Log.h>
+#include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 
 #include<hgl/mtl/MtlIncludes.h>
 
@@ -14,21 +15,21 @@ namespace hgl::scene
 
         if (!ctx)
         {
-            GLogError("[ShaderProgramPrecheck] null build spec: name=%s", material_name.c_str());
+            MLogError(SceneModule, "[ShaderProgramPrecheck] null build spec: name=%s", material_name.c_str());
             return ShaderProgramCreatePrecheckDecision::Abort;
         }
 
         const ::hgl::mtl::ShaderCreateInfoMap &sci_map = ctx->GetShaderMap();
         if (sci_map.GetCount() < 2)
         {
-            GLogError("[ShaderProgramPrecheck] incomplete shader map: name=%s count=%d",
+            MLogError(SceneModule, "[ShaderProgramPrecheck] incomplete shader map: name=%s count=%d",
                       material_name.c_str(), sci_map.GetCount());
             return ShaderProgramCreatePrecheckDecision::Abort;
         }
 
         if (!ctx->GetStageShader(graph::ShaderStage::Fragment))
         {
-            GLogError("[ShaderProgramPrecheck] fragment stage missing: name=%s", material_name.c_str());
+            MLogError(SceneModule, "[ShaderProgramPrecheck] fragment stage missing: name=%s", material_name.c_str());
             return ShaderProgramCreatePrecheckDecision::Abort;
         }
 

@@ -3,6 +3,7 @@
 #include<hgl/scene/geo/GeometryCreater.h>
 #include<hgl/filesystem/Path.h>
 #include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include<hgl/utf.h>
 
 namespace hgl::scene
@@ -59,7 +60,7 @@ namespace hgl::scene
         if (!LoadGeometryAssetSpecFromTOML(filename, preset->spec))
         {
             preset->failed = true;
-            GLogError(u8"[GeometryPreset] 预设加载失败：%s",
+            MLogError(SceneAsset, u8"[GeometryPreset] 预设加载失败：%s",
                       reinterpret_cast<const char *>(ToU8String(filename).c_str()));
             return nullptr;
         }
@@ -67,7 +68,7 @@ namespace hgl::scene
         if (preset->spec.kind != GeometryAssetKind::Builtin)
         {
             preset->failed = true;
-            GLogError(u8"[GeometryPreset] 预设不是内置几何体（不能创建进共享 creater）：%s",
+            MLogError(SceneAsset, u8"[GeometryPreset] 预设不是内置几何体（不能创建进共享 creater）：%s",
                       reinterpret_cast<const char *>(ToU8String(filename).c_str()));
             return nullptr;
         }
@@ -92,7 +93,7 @@ namespace hgl::scene
         Geometry *geo = CreateGeometryFromSpec(creater, *spec);
 
         if (!geo)
-            GLogError(u8"[GeometryPreset] 创建失败：%s", name ? name : "(null)");
+            MLogError(SceneAsset, u8"[GeometryPreset] 创建失败：%s", name ? name : "(null)");
 
         return geo;
     }

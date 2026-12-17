@@ -1,4 +1,5 @@
-﻿#include<vulkan/vulkan.h>
+﻿#include<hgl/log/LogModules.h>
+#include<vulkan/vulkan.h>
 #include<hgl/scene/module/SwapchainModule.h>
 #include<hgl/scene/render/RenderTargetObserver.h>
 #include<hgl/scene/module/RenderPassManager.h>
@@ -94,14 +95,14 @@ namespace
 
         if(result!=VK_SUCCESS && old_swapchain!=VK_NULL_HANDLE)
         {
-            GLogWarning("vkCreateSwapchainKHR with oldSwapchain failed (result=%d), retrying with VK_NULL_HANDLE", (int)result);
+            MLogWarning(SceneModule, "vkCreateSwapchainKHR with oldSwapchain failed (result=%d), retrying with VK_NULL_HANDLE", (int)result);
             swapchain_ci.oldSwapchain=VK_NULL_HANDLE;
             result=vkCreateSwapchainKHR(dev_attr->device,&swapchain_ci,nullptr,&swap_chain);
         }
 
         if(result!=VK_SUCCESS)
         {
-            GLogError("vkCreateSwapchainKHR failed, result=",result);
+            MLogError(SceneModule, "vkCreateSwapchainKHR failed, result=",result);
             return(VK_NULL_HANDLE);
         }
 

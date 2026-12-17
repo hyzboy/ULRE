@@ -6,6 +6,7 @@
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/scene/texture/TextureMemoryLoader.h>
 #include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 
 
 
@@ -51,7 +52,7 @@ static bool CommitTexture2DLayer(TextureManager *tm,
      ||file_header.height!=ta->GetHeight()
      ||file_format!=ta->GetFormat())
     {
-        GLogError("[Texture2DArray] layer %u source mismatched: file=%ux%u %s vs array=%ux%u %s (%s)",
+        MLogError(SceneTexture, "[Texture2DArray] layer %u source mismatched: file=%ux%u %s vs array=%ux%u %s (%s)",
                   layer,
                   file_header.width,file_header.height,file_format_name,
                   ta->GetWidth(),ta->GetHeight(),
@@ -75,14 +76,14 @@ static bool CommitTexture2DLayer(TextureManager *tm,
 
     if(file_mips>1)                             //源链级数不足：不混合两种来源
     {
-        GLogError("[Texture2DArray] layer %u source mip chain insufficient: file=%u < array=%u, %s (%s)",
+        MLogError(SceneTexture, "[Texture2DArray] layer %u source mip chain insufficient: file=%u < array=%u, %s (%s)",
                   layer,file_mips,array_mips,file_format_name,source_u8.c_str());
         return(false);
     }
 
     if(vk::IsBlockCompressedFormat(file_format))    //源无链 + 块压缩 = 不支持自动生成
     {
-        GLogError("[Texture2DArray] layer %u block-compressed %s has no mip chain in source; "
+        MLogError(SceneTexture, "[Texture2DArray] layer %u block-compressed %s has no mip chain in source; "
                   "auto-generation is not supported (provide an asset with a mip chain): %s",
                   layer,file_format_name,source_u8.c_str());
         return(false);

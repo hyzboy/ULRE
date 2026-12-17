@@ -3,6 +3,7 @@
 #include<hgl/vk/Flags.h>
 #include<hgl/vk/VKObjectNameBuilder.h>
 #include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include<hgl/type/String.h>
 
 namespace hgl::scene
@@ -12,12 +13,12 @@ namespace hgl::scene
     {
         if (!manager)
         {
-            GLogError(u8"[InstanceBatch] UploadToGPU: BufferManager 为空");
+            MLogError(SceneRender, u8"[InstanceBatch] UploadToGPU: BufferManager 为空");
             return false;
         }
         if (!IsValidFrameSlot(frame_slot))
         {
-            GLogError(u8"[InstanceBatch] 无效帧槽 %u (总槽数 %u)",
+            MLogError(SceneRender, u8"[InstanceBatch] 无效帧槽 %u (总槽数 %u)",
                       frame_slot, kGPURingSlotCount);
             return false;
         }
@@ -58,14 +59,14 @@ namespace hgl::scene
 
             if (!slot.buffer.IsValid())
             {
-                GLogError(u8"[InstanceBatch] 创建实例 ring buffer 失败: %s slot=%u count=%u",
+                MLogError(SceneRender, u8"[InstanceBatch] 创建实例 ring buffer 失败: %s slot=%u count=%u",
                           base_name, frame_slot, count);
                 return false;
             }
         }
         else if (!manager->WriteDeviceBuffer(slot.buffer, rows.GetData(), 0u, byte_size))
         {
-            GLogError(u8"[InstanceBatch] 更新实例 ring buffer 失败 slot=%u count=%u bytes=%u",
+            MLogError(SceneRender, u8"[InstanceBatch] 更新实例 ring buffer 失败 slot=%u count=%u bytes=%u",
                       frame_slot, count, byte_size);
             return false;
         }
@@ -92,7 +93,7 @@ namespace hgl::scene
             const BufferReleaseStatus status = manager->ReleaseDeviceBuffer(slot.buffer);
             if (status == BufferReleaseStatus::Failed)
             {
-                GLogError(u8"[InstanceBatch] 释放实例 ring buffer 失败 slot=%u%s%s",
+                MLogError(SceneRender, u8"[InstanceBatch] 释放实例 ring buffer 失败 slot=%u%s%s",
                           i, reason ? ": " : "", reason ? reason : "");
                 all_ok = false;
                 retired = false;

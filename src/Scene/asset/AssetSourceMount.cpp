@@ -6,6 +6,7 @@
 #include<hgl/io/FileInputStream.h>
 #include<hgl/filesystem/FileSystem.h>
 #include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include<hgl/serialize/TomlCodec.h>
 #include<hgl/type/ManagedArray.h>
 #include<hgl/type/Smart.h>
@@ -314,7 +315,7 @@ namespace hgl::scene
 
             if(!GetAssetMountRoot(uri.pack_name,root))
             {
-                GLogError(u8"[AssetSourceMount] 挂载段无法定位物理根目录（未挂载或容器型）: %s",
+                MLogError(SceneAsset, u8"[AssetSourceMount] 挂载段无法定位物理根目录（未挂载或容器型）: %s",
                           uri.pack_name.c_str());
                 return false;
             }

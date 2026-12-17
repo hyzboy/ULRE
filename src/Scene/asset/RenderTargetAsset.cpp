@@ -5,6 +5,7 @@
 #include<hgl/vk/VKTexture.h>
 
 #include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 
 #include<hgl/filesystem/FileSystem.h>
 #include<hgl/filesystem/Filename.h>
@@ -361,7 +362,7 @@ namespace hgl::scene
 
         if(!opener)
         {
-            GLogError(OS_TEXT("[RenderTargetAsset] 打开失败：%s"),filename.c_str());
+            MLogError(SceneAsset, OS_TEXT("[RenderTargetAsset] 打开失败：%s"),filename.c_str());
             return(false);
         }
 
@@ -369,7 +370,7 @@ namespace hgl::scene
 
         if(size<=0)
         {
-            GLogError(OS_TEXT("[RenderTargetAsset] 文件为空：%s"),filename.c_str());
+            MLogError(SceneAsset, OS_TEXT("[RenderTargetAsset] 文件为空：%s"),filename.c_str());
             return(false);
         }
 
@@ -377,7 +378,7 @@ namespace hgl::scene
 
         if(!buffer||opener->Read(buffer.data(),size)!=size)
         {
-            GLogError(OS_TEXT("[RenderTargetAsset] 读取失败：%s"),filename.c_str());
+            MLogError(SceneAsset, OS_TEXT("[RenderTargetAsset] 读取失败：%s"),filename.c_str());
             return(false);
         }
 
@@ -391,13 +392,13 @@ namespace hgl::scene
         }
         catch(const toml::exception &)
         {
-            GLogError(OS_TEXT("[RenderTargetAsset] TOML 解析失败：%s"),filename.c_str());
+            MLogError(SceneAsset, OS_TEXT("[RenderTargetAsset] TOML 解析失败：%s"),filename.c_str());
             return(false);
         }
 
         if(!root.is_table())
         {
-            GLogError(OS_TEXT("[RenderTargetAsset] 根节点不是表：%s"),filename.c_str());
+            MLogError(SceneAsset, OS_TEXT("[RenderTargetAsset] 根节点不是表：%s"),filename.c_str());
             return(false);
         }
 
@@ -415,7 +416,7 @@ namespace hgl::scene
 
             if(base.IsEmpty())
             {
-                GLogError(OS_TEXT("[RenderTargetAsset] 缺少 name：%s"),filename.c_str());
+                MLogError(SceneAsset, OS_TEXT("[RenderTargetAsset] 缺少 name：%s"),filename.c_str());
                 return(false);
             }
 
@@ -433,7 +434,7 @@ namespace hgl::scene
                 spec.size_mode=RenderTargetSizeMode::Absolute;
             else
             {
-                GLogError(OS_TEXT("[RenderTargetAsset] size_mode 非法（%s）：%s"),
+                MLogError(SceneAsset, OS_TEXT("[RenderTargetAsset] size_mode 非法（%s）：%s"),
                           OS_TEXT("absolute / window_relative"),
                           filename.c_str());
                 return(false);
@@ -454,7 +455,7 @@ namespace hgl::scene
 
             if(!arr.is_array())
             {
-                GLogError(OS_TEXT("[RenderTargetAsset] color_formats 必须是数组：%s"),filename.c_str());
+                MLogError(SceneAsset, OS_TEXT("[RenderTargetAsset] color_formats 必须是数组：%s"),filename.c_str());
                 return(false);
             }
 
@@ -464,7 +465,7 @@ namespace hgl::scene
 
                 if(!item.is_string()||!ParseRenderTargetFormat(item.as_string().c_str(),fmt))
                 {
-                    GLogError(OS_TEXT("[RenderTargetAsset] color_formats 含未知格式：%s"),filename.c_str());
+                    MLogError(SceneAsset, OS_TEXT("[RenderTargetAsset] color_formats 含未知格式：%s"),filename.c_str());
                     return(false);
                 }
 
@@ -480,7 +481,7 @@ namespace hgl::scene
 
             if(!ParseRenderTargetFormat(depth_format.c_str(),fmt))
             {
-                GLogError(OS_TEXT("[RenderTargetAsset] depth_format 未知格式：%s"),filename.c_str());
+                MLogError(SceneAsset, OS_TEXT("[RenderTargetAsset] depth_format 未知格式：%s"),filename.c_str());
                 return(false);
             }
 
@@ -501,7 +502,7 @@ namespace hgl::scene
 
             if(!arr.is_array()||arr.as_array().size()!=4)
             {
-                GLogError(OS_TEXT("[RenderTargetAsset] clear_color 必须是 4 元素数组：%s"),filename.c_str());
+                MLogError(SceneAsset, OS_TEXT("[RenderTargetAsset] clear_color 必须是 4 元素数组：%s"),filename.c_str());
                 return(false);
             }
 
@@ -513,7 +514,7 @@ namespace hgl::scene
 
                 if(!item.is_floating()&&!item.is_integer())
                 {
-                    GLogError(OS_TEXT("[RenderTargetAsset] clear_color 含非数值：%s"),filename.c_str());
+                    MLogError(SceneAsset, OS_TEXT("[RenderTargetAsset] clear_color 含非数值：%s"),filename.c_str());
                     return(false);
                 }
 
@@ -527,7 +528,7 @@ namespace hgl::scene
 
         if(!spec.IsValid())
         {
-            GLogError(OS_TEXT("[RenderTargetAsset] 规约非法：%s"),filename.c_str());
+            MLogError(SceneAsset, OS_TEXT("[RenderTargetAsset] 规约非法：%s"),filename.c_str());
             return(false);
         }
 

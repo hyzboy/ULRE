@@ -20,7 +20,8 @@
 | `src/Scene/texture/` | `SceneTexture` |
 | `src/Scene/font/` | `SceneFont` |
 | `src/Scene/particle/` | `SceneParticle` |
-| `src/Scene/asset/` | 既有 17 个资产模块（按文件保留，P3-05 兼容映射） |
+| `src/Scene/asset/` | `SceneAsset`（既有 17 个细粒度资产模块保留兼容） |
+| `src/Scene/geo/`、`src/Scene/mesh/`（新增迁移） | `SceneGeo` / `SceneMesh` |
 | `src/Scene/geo/`、`src/Scene/mesh/` | `LoadGeometry`/`VertexDataManager`/`StaticMeshModel`/`LoadStaticMesh` 等既有模块 |
 | `src/ecs/support/cull/` | `ECSCull` |
 | `src/ecs/support/render/`、`pipeline/` | `ECSRender` |

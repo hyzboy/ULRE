@@ -1,3 +1,4 @@
+#include<hgl/log/LogModules.h>
 #include <cstdint>
 #include <vulkan/vulkan.h>
 #include <hgl/scene/GraphTypes.h>
@@ -148,14 +149,14 @@ RenderTargetOwnership RenderTargetManager::CreateFromSpec(const RenderTargetAsse
 
     if(!spec.ToDesc(window_width, window_height, desc))
     {
-        GLogError("[RenderTargetManager] CreateFromSpec: 规约非法（name=%s）", spec.name.c_str());
+        MLogError(SceneModule, "[RenderTargetManager] CreateFromSpec: 规约非法（name=%s）", spec.name.c_str());
         return RenderTargetOwnership();
     }
 
     // 名字是 rt: 的寻址键，重名会让「这张纹理来自哪个 RT」变得不确定 ⇒ fail-fast
     if(Find(desc.name))
     {
-        GLogError("[RenderTargetManager] CreateFromSpec: 同名 RenderTarget 已存在（%s）", desc.name.c_str());
+        MLogError(SceneModule, "[RenderTargetManager] CreateFromSpec: 同名 RenderTarget 已存在（%s）", desc.name.c_str());
         return RenderTargetOwnership();
     }
 
@@ -191,7 +192,7 @@ void RenderTargetOwnership::reset()
     if(!m)
     {
         // Manager 不可达（关停后期）⇒ 目标已经随设备/注册表一起收走，此处不碰。
-        GLogError(u8"[RenderTargetOwnership] 无管理器可归还目标 %p（关停期已收权，不在此销毁）",(void *)rt);
+        MLogError(SceneModule, u8"[RenderTargetOwnership] 无管理器可归还目标 %p（关停期已收权，不在此销毁）",(void *)rt);
         return;
     }
 
@@ -203,13 +204,13 @@ void RenderTargetOwnership::reset()
     if (m->HandleOf(rt).IsValid() || m->IsRetirePending(rt))
     {
         // 已受理：借用未归还，或还没有可判定完成凭据。管理器会在帧边界重试。
-        GLogWarning(u8"[RenderTargetOwnership] 释放请求已受理，但仍在等待（借用/凭据）："
+        MLogWarning(SceneModule, u8"[RenderTargetOwnership] 释放请求已受理，但仍在等待（借用/凭据）："
                     u8"目标由 RenderTargetManager 继续登记并按帧边界推进回收");
         return;
     }
 
     // 未受理：目标根本不在管理器里（或在受理前已失效）—— 这是真泄漏，必须可见。
-    GLogError(u8"[RenderTargetOwnership] 释放请求未被受理：目标 %p 不属于该管理器，"
+    MLogError(SceneModule, u8"[RenderTargetOwnership] 释放请求未被受理：目标 %p 不属于该管理器，"
               u8"没有任何一侧持有其销毁责任",(void *)rt);
 }
 
@@ -254,7 +255,7 @@ vk::OffscreenRenderTarget *RenderTargetManager::CreateOffscreenRT(RenderTargetOb
 
     if(!rtd->cmd_bufs || !rtd->queues)
     {
-        GLogError("[RenderTargetManager] %s: 槽数组分配失败", name.c_str());
+        MLogError(SceneModule, "[RenderTargetManager] %s: 槽数组分配失败", name.c_str());
         rtd->Clear();
         delete rtd;
         return(nullptr);
@@ -266,7 +267,7 @@ vk::OffscreenRenderTarget *RenderTargetManager::CreateOffscreenRT(RenderTargetOb
 
     if(!rtd->lane)
     {
-        GLogError("[RenderTargetManager] %s: 车道（timeline 信号量）创建失败", name.c_str());
+        MLogError(SceneModule, "[RenderTargetManager] %s: 车道（timeline 信号量）创建失败", name.c_str());
         rtd->Clear();
         delete rtd;
         return(nullptr);
@@ -281,7 +282,7 @@ vk::OffscreenRenderTarget *RenderTargetManager::CreateOffscreenRT(RenderTargetOb
 
         if(!rtd->queues[i] || !rtd->cmd_bufs[i])
         {
-            GLogError("[RenderTargetManager] %s: 槽 %u 设备资源创建失败", name.c_str(), i);
+            MLogError(SceneModule, "[RenderTargetManager] %s: 槽 %u 设备资源创建失败", name.c_str(), i);
             rtd->Clear();
             delete rtd;
             return(nullptr);
@@ -313,7 +314,7 @@ vk::OffscreenRenderTarget *RenderTargetManager::CreateOffscreenRT(RenderTargetOb
 
         if(!entry.handle.IsValid())
         {
-            GLogError("[RenderTargetManager] %s: 目标身份分配失败，创建回滚", name.c_str());
+            MLogError(SceneModule, "[RenderTargetManager] %s: 目标身份分配失败，创建回滚", name.c_str());
             delete rt;
             return(nullptr);
         }
@@ -498,7 +499,7 @@ bool RenderTargetManager::RebuildOffscreenRT(vk::OffscreenRenderTarget *rt,const
 
             if(!data->queues[i]->WaitLastSubmitFence() && !data->queues[i]->WaitQueue())
             {
-                GLogError("[RenderTargetManager] Cannot rebuild target %s: offscreen slot %u is still in flight",
+                MLogError(SceneModule, "[RenderTargetManager] Cannot rebuild target %s: offscreen slot %u is still in flight",
                           desc.name.IsEmpty() ? "RT" : desc.name.c_str(), i);
                 return(false);
             }
@@ -570,7 +571,7 @@ bool RenderTargetManager::Resize(vk::IRenderTarget *rt,const uint32_t width,cons
         // 结果会立刻失效。与 Destroy 同口径 —— 拒绝而不改变状态。
         if(entry.handle.IsValid() && target_slots.BorrowCountOf(entry.handle) != 0)
         {
-            GLogWarning("[RenderTargetManager] 拒绝重建正在被借用的目标 %s（borrow=%u）",
+            MLogWarning(SceneModule, "[RenderTargetManager] 拒绝重建正在被借用的目标 %s（borrow=%u）",
                         entry.name.c_str(),
                         target_slots.BorrowCountOf(entry.handle));
             return false;
@@ -700,7 +701,7 @@ bool RenderTargetManager::Destroy(vk::IRenderTarget *rt, const vk::GpuSubmission
         // （与管线不同：管线是可重建的派生资源）。
         if(it->handle.IsValid() && target_slots.BorrowCountOf(it->handle) != 0)
         {
-            GLogWarning("[RenderTargetManager] 拒绝销毁正在被借用的目标 %s（borrow=%u）",
+            MLogWarning(SceneModule, "[RenderTargetManager] 拒绝销毁正在被借用的目标 %s（borrow=%u）",
                         it->name.c_str(),
                         target_slots.BorrowCountOf(it->handle));
 
@@ -754,7 +755,7 @@ bool RenderTargetManager::Destroy(vk::IRenderTarget *rt, const vk::GpuSubmission
                 {
                     // 借用检查与失效之间被抢到借用：载荷随后由借用的最终归还接回
                     // （DrainDeferredTargets）。此处只记录，不撤销已受理的退休。
-                    GLogWarning("[RenderTargetManager] 目标 %s 在退休过程中出现新借用，等归还后回收",
+                    MLogWarning(SceneModule, "[RenderTargetManager] 目标 %s 在退休过程中出现新借用，等归还后回收",
                                 it->name.c_str());
                 }
             }
@@ -769,7 +770,7 @@ bool RenderTargetManager::Destroy(vk::IRenderTarget *rt, const vk::GpuSubmission
             ++retire_requested_count_;
         }
 
-        GLogVerbose("[RenderTargetManager] 目标 %s 暂无可判定完成凭据，退休推迟到帧边界",
+        MLogVerbose(SceneModule, "[RenderTargetManager] 目标 %s 暂无可判定完成凭据，退休推迟到帧边界",
                     it->name.c_str());
         return false;
     }
@@ -886,7 +887,7 @@ void RenderTargetManager::Release()
             }
 
             if (settled > 0)
-                GLogNotice("[RenderTargetManager] 关闭期按设备静默兑现 %d 个在飞退休目标", settled);
+                MLogNotice(SceneModule, "[RenderTargetManager] 关闭期按设备静默兑现 %d 个在飞退休目标", settled);
         }
 
         ValueArray<vk::IRenderTarget *> snapshot;
@@ -914,7 +915,7 @@ void RenderTargetManager::Release()
 
         if (result == RenderTargetSlotMap::CloseResult::BlockedByUses)
         {
-            GLogWarning("[RenderTargetManager] 关闭时仍有 %u 个目标借用未归还；"
+            MLogWarning(SceneModule, "[RenderTargetManager] 关闭时仍有 %u 个目标借用未归还；"
                         "剩余 %u 个目标按 fail-closed 保留（不 UAF，仅在关停期泄漏）",
                         blockers.borrow_slots,
                         static_cast<uint32>(registry.GetCount()));
@@ -930,14 +931,14 @@ void RenderTargetManager::Release()
     // 保留），但必须让它在关闭报告里可见，而不是安静地漏掉。
     if (retired_targets_.PendingCount() > 0)
     {
-        GLogError("[RenderTargetManager] 关闭时仍有 %u 个目标退休记录未兑现"
+        MLogError(SceneModule, "[RenderTargetManager] 关闭时仍有 %u 个目标退休记录未兑现"
                   "（设备静默未证明且凭据未到位），按 fail-closed 保留",
                   static_cast<uint32>(retired_targets_.PendingCount()));
     }
 
     if (retire_requested_count_ > 0)
     {
-        GLogError("[RenderTargetManager] 关闭时仍有 %u 条已受理的退休请求未推进",
+        MLogError(SceneModule, "[RenderTargetManager] 关闭时仍有 %u 条已受理的退休请求未推进",
                   static_cast<uint32>(retire_requested_count_));
         retire_requested_count_ = 0;
     }
@@ -963,7 +964,7 @@ void RenderTargetManager::DrainDeferredTargets()
         // 属于不可观测的泄漏。登记已不存在说明带/绑定早已处理过，故此时直接销毁并告警。
         if (!found)
         {
-            GLogError("[RenderTargetManager] 推迟回收的目标 %p 不在 registry 中："
+            MLogError(SceneModule, "[RenderTargetManager] 推迟回收的目标 %p 不在 registry 中："
                       "已直接销毁以避免不可见泄漏（若反复出现说明登记与槽表失配）", (void *)rt);
             delete rt;
         }
@@ -988,7 +989,7 @@ void RenderTargetManager::OnResize(const VkExtent2D &extent)
 
         if(entry.handle.IsValid() && target_slots.BorrowCountOf(entry.handle) != 0)
         {
-            GLogWarning("[RenderTargetManager] follow-window 目标 %s 正在被借用，跳过本次重建",
+            MLogWarning(SceneModule, "[RenderTargetManager] follow-window 目标 %s 正在被借用，跳过本次重建",
                         entry.name.c_str());
             continue;
         }
@@ -1000,7 +1001,7 @@ void RenderTargetManager::OnResize(const VkExtent2D &extent)
 
         if(!RebuildOffscreenRT(static_cast<vk::OffscreenRenderTarget *>(entry.rt), desc))
         {
-            GLogError("[RenderTargetManager] follow-window RT resize to %ux%u failed",
+            MLogError(SceneModule, "[RenderTargetManager] follow-window RT resize to %ux%u failed",
                       extent.width, extent.height);
             continue;
         }

@@ -3,7 +3,10 @@
 // New module loggers are defined exactly once here.  Existing Scene asset modules
 // remain defined in their original TUs to preserve compatibility.
 DEFINE_LOGGER_MODULE(Vulkan)
+DEFINE_LOGGER_MODULE(SceneAsset)
 DEFINE_LOGGER_MODULE(SceneModule)
+DEFINE_LOGGER_MODULE(SceneGeo)
+DEFINE_LOGGER_MODULE(SceneMesh)
 DEFINE_LOGGER_MODULE(SceneRender)
 DEFINE_LOGGER_MODULE(SceneTexture)
 DEFINE_LOGGER_MODULE(SceneFont)

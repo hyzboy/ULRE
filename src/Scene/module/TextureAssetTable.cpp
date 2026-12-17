@@ -8,6 +8,7 @@
 #include<hgl/core/ResourceRegistryTransaction.h>
 #include<hgl/asset/LoadedFile.h>
 #include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 
 
 
@@ -25,7 +26,7 @@ namespace hgl::scene
 
             if (live_shares != 0)
             {
-                GLogError(u8"[TextureAssetTable] ReleaseAll 被拒绝：仍有 %u 份纹理消费者份额在世"
+                MLogError(SceneModule, u8"[TextureAssetTable] ReleaseAll 被拒绝：仍有 %u 份纹理消费者份额在世"
                           u8"（保留纹理与句柄，待归还后重试）", live_shares);
                 return;
             }
@@ -89,7 +90,7 @@ namespace hgl::scene
 
         if (kept > 0)
         {
-            GLogWarning(u8"[TextureAssetTable] %d 个纹理仍在途，壳体延迟到下次 ReleaseAll 回收", kept);
+            MLogWarning(SceneModule, u8"[TextureAssetTable] %d 个纹理仍在途，壳体延迟到下次 ReleaseAll 回收", kept);
             GetResourceTelemetryLedger().Publish(this, slot_map, sizeof(TextureAsset));
         }
     }
@@ -197,7 +198,7 @@ namespace hgl::scene
             if (!row_reference_block_logged_)
             {
                 row_reference_block_logged_ = true;
-                GLogWarning(u8"[TextureAssetTable] 纹理退休被材质行引用挡住（行可达性证据）: "
+                MLogWarning(SceneModule, u8"[TextureAssetTable] 纹理退休被材质行引用挡住（行可达性证据）: "
                             u8"纹理仍被至少一条活着的材质纹理引用行指着，退休推迟到行回收之后");
             }
 
@@ -346,7 +347,7 @@ namespace hgl::scene
         // 把资产标成在途而回调反查不到句柄（那会让它永久停在 Loading）。
         if (!async_requests.Add(request_id, handle))
         {
-            GLogWarning(u8"[TextureAssetTable] 异步请求索引写入失败：request=%llu",
+            MLogWarning(SceneModule, u8"[TextureAssetTable] 异步请求索引写入失败：request=%llu",
                         static_cast<unsigned long long>(request_id));
             return(false);
         }
@@ -425,7 +426,7 @@ namespace hgl::scene
         {
             // 索引只是回填路径的加速结构：加不进也绝不能影响上传本身，
             // 但要把语义说清楚 —— 回调将解析不到句柄，从而销毁这趟上传结果。
-            GLogError(u8"[TextureAssetTable] GPU 上传任务索引写入失败：task=%llu",
+            MLogError(SceneModule, u8"[TextureAssetTable] GPU 上传任务索引写入失败：task=%llu",
                       static_cast<unsigned long long>(task_id));
             return(false);
         }
@@ -464,7 +465,7 @@ namespace hgl::scene
         }
         catch (...)
         {
-            GLogError(u8"[TextureAssetTable] 资产表扩容失败，资产未入表");
+            MLogError(SceneModule, u8"[TextureAssetTable] 资产表扩容失败，资产未入表");
             return false;
         }
 
@@ -472,7 +473,7 @@ namespace hgl::scene
 
         if (tx.PrepareUnnamed(slot_map, asset) != RegistryPrepareResult::Ok)
         {
-            GLogError(u8"[TextureAssetTable] 纹理身份预留失败，资产未入表");
+            MLogError(SceneModule, u8"[TextureAssetTable] 纹理身份预留失败，资产未入表");
             return false;
         }
 
@@ -480,7 +481,7 @@ namespace hgl::scene
 
         if (!handle.IsValid())
         {
-            GLogError(u8"[TextureAssetTable] 纹理身份提交被否决，资产未入表");
+            MLogError(SceneModule, u8"[TextureAssetTable] 纹理身份提交被否决，资产未入表");
             return false;
         }
 
@@ -516,7 +517,7 @@ namespace hgl::scene
     {
         if (filename.IsEmpty())
         {
-            GLogError(u8"[TextureAssetTable] CreateTextureAsset 收到空文件名");
+            MLogError(SceneModule, u8"[TextureAssetTable] CreateTextureAsset 收到空文件名");
             return(TextureHandle());
         }
 
@@ -528,7 +529,7 @@ namespace hgl::scene
 
         if (!uri.IsValid())
         {
-            GLogError(OS_TEXT("[TextureAssetTable] 纹理 URI 非法：%s"), filename.c_str());
+            MLogError(SceneModule, OS_TEXT("[TextureAssetTable] 纹理 URI 非法：%s"), filename.c_str());
             return(TextureHandle());
         }
 
@@ -551,7 +552,7 @@ namespace hgl::scene
                 && MakeLoadedFileKey(exist->GetFilename()) == key)
             {
                 // 追踪用：命中已有句柄 ⇒ 谁在引用它（配方名由调用方 MaterialRecipeRegistry 打）
-                GLogVerbose(u8"[TextureAssetTable] 纹理句柄命中已有：#%d %s",
+                MLogVerbose(SceneModule, u8"[TextureAssetTable] 纹理句柄命中已有：#%d %s",
                             i, ToU8String(uri.raw).c_str());
                 // 按下标取句柄：handles 与 assets 同序，省掉 HandleOf 的第二次线性扫描
                 return(handles[i]);
@@ -576,7 +577,7 @@ namespace hgl::scene
 
         // 追踪用：句柄入表 = 进入 TextureStreamingSystem 的工作集（之后会被无条件读盘）。
         // 想知道"这个文件是谁要开的"，往上看同一条 URI 的 [MaterialRecipeRegistry] 归属日志。
-        GLogDebug(u8"[TextureAssetTable] 纹理句柄入表：#%d（total=%d）%s auto_mip=%d",
+        MLogDebug(SceneModule, u8"[TextureAssetTable] 纹理句柄入表：#%d（total=%d）%s auto_mip=%d",
                   assets.GetCount()-1, assets.GetCount(),
                   ToU8String(uri.raw).c_str(), auto_mipmaps?1:0);
 
@@ -599,7 +600,7 @@ namespace hgl::scene
 
         if (spec_path.IsEmpty())
         {
-            GLogError(OS_TEXT("[TextureAssetTable] 纹理数组 URI 无法解析出规约路径：%s"), uri.raw.c_str());
+            MLogError(SceneModule, OS_TEXT("[TextureAssetTable] 纹理数组 URI 无法解析出规约路径：%s"), uri.raw.c_str());
             return(TextureHandle());
         }
 
@@ -608,7 +609,7 @@ namespace hgl::scene
 
         if (ParseTextureArraySpecFile(spec_path, spec, &spec_error) != TextureArraySpecParseResult::OK)
         {
-            GLogError(OS_TEXT("[TextureAssetTable] 纹理数组规约解析失败：%s（%s）"),
+            MLogError(SceneModule, OS_TEXT("[TextureAssetTable] 纹理数组规约解析失败：%s（%s）"),
                       spec_path.c_str(),
                       ToU8String(spec_error.Format()).c_str());
             return(TextureHandle());
@@ -631,7 +632,7 @@ namespace hgl::scene
         }
 
         // 追踪用：数组句柄在**创建期**就同步读盘装配（与文件句柄的异步流送不同）
-        GLogDebug(u8"[TextureAssetTable] 纹理数组句柄入表：#%d（total=%d）%s spec=%s",
+        MLogDebug(SceneModule, u8"[TextureAssetTable] 纹理数组句柄入表：#%d（total=%d）%s spec=%s",
                   assets.GetCount()-1, assets.GetCount(),
                   ToU8String(uri_text).c_str(), ToU8String(spec_path).c_str());
 
@@ -664,7 +665,7 @@ namespace hgl::scene
     {
         if (target.IsEmpty())
         {
-            GLogError(u8"[TextureAssetTable] GetOrCreateRenderTargetAsset 收到空 RenderTarget 名");
+            MLogError(SceneModule, u8"[TextureAssetTable] GetOrCreateRenderTargetAsset 收到空 RenderTarget 名");
             return(TextureHandle());
         }
 
@@ -719,7 +720,7 @@ namespace hgl::scene
     {
         if (!texture)
         {
-            GLogError(u8"[TextureAssetTable] WrapTextureAsset 收到空纹理");
+            MLogError(SceneModule, u8"[TextureAssetTable] WrapTextureAsset 收到空纹理");
             return(TextureHandle());
         }
 
