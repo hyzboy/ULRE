@@ -64,9 +64,7 @@ bool LoadCachedStage(
         return true;
 
     if (stored_digest != 0 && stored_digest != expected_digest)
-        MLogWarning(MtlShaderBuild, 
-            u8"[ShaderArtifactStore] stage %s 命中后校验失败："
-            u8"source digest 不匹配，按 miss 重新编译",
+        MLogWarningF(MtlShaderBuild,"[ShaderArtifactStore] stage {} 命中后校验失败：source digest 不匹配，按 miss 重新编译",
             ToU8String(key.ToString()).c_str());
     cached_spv.Clear();
     return false;
@@ -229,7 +227,7 @@ bool FinalizeShaderBuildContext(
                 fragment->GetSPVData(), fragment->GetSPVSize(),
                 stage_interface_error))
         {
-            MLogError(MtlShaderBuild, u8"[StageSPVCompiler] 双 Stage 接口反射校验失败：%s",
+            MLogErrorF(MtlShaderBuild,"[StageSPVCompiler] 双 Stage 接口反射校验失败：{}",
                       stage_interface_error.c_str());
             return false;
         }
@@ -264,8 +262,7 @@ bool FinalizeShaderBuildContext(
         if (!artifact_store->SaveProgramMetadata(
                 link,
                 build_spec->GetProgramArtifactMetadata()))
-            MLogWarning(MtlShaderBuild, 
-                u8"[ShaderArtifactStore] failed to save program link metadata: %s",
+            MLogWarningF(MtlShaderBuild,"[ShaderArtifactStore] failed to save program link metadata: {}",
                 ToU8String(link.BuildKey().ToString()).c_str());
 
         // 生成的最终 GLSL 源随 SPV 一起落盘：与 stage SPV 缓存文件
@@ -276,7 +273,7 @@ bool FinalizeShaderBuildContext(
          && !artifact_store->SaveStageGLSL(link.task_stage,
                                           task->GetFinalGLSL().data(),
                                           task->GetFinalGLSL().size()))
-            MLogWarning(MtlShaderBuild, u8"[ShaderArtifactStore] failed to save Task GLSL source: %s",
+            MLogWarningF(MtlShaderBuild,"[ShaderArtifactStore] failed to save Task GLSL source: {}",
                         ToU8String(link.task_stage.ToString()).c_str());
         if (!mesh_glsl.empty())
             artifact_store->SaveStageGLSL(link.mesh_stage,
@@ -330,7 +327,7 @@ static ShaderBuildContext *FailCompile(CompileContext &c)
 {
     if (!c.last_error.empty())
     {
-        MLogError(MtlShaderBuild, u8"[CompileMaterialStages] material=%s failed: %s",
+        MLogErrorF(MtlShaderBuild,"[CompileMaterialStages] material={} failed: {}",
             c.input && c.input->debug_name ? c.input->debug_name : "<unnamed>",
             c.last_error.c_str());
     }
@@ -635,8 +632,7 @@ std::string BuildSamplerMacros(const std::vector<std::string> &sampler_names)
         {
             // contract/sampler.toml 无此名字——不生成宏，shader 编译会因未定义
             // 宏显式失败（vs 静默错位成 Nearest）
-            MLogError(MtlShaderBuild, u8"[StageSPVCompiler] sampler preset not found: %s — "
-                      u8"check contract/sampler.toml ordering",
+            MLogErrorF(MtlShaderBuild,"[StageSPVCompiler] sampler preset not found: {} — check contract/sampler.toml ordering",
                       name.c_str());
             continue;
         }
@@ -663,7 +659,7 @@ static bool MaterialSourceRequiresMaterialDataRow(
         GetGlslModuleRegistry().FindByName(module_name);
     if (!module)
     {
-        MLogError(MtlShaderBuild, u8"[StageSPVCompiler] Material source module not registered: %s",
+        MLogErrorF(MtlShaderBuild,"[StageSPVCompiler] Material source module not registered: {}",
                   module_name);
         return false;
     }

@@ -186,7 +186,7 @@ namespace hgl
             compile_info.vulkan_version = ::hgl::mtl::contract::TARGET_VULKAN_VERSION;
             compile_info.spv_version = ::hgl::mtl::contract::TARGET_SPV_VERSION;
 
-            MLogInfo(ShaderCompiler, "[GLSLCompiler] target vulkan=%u.%u spv=%u.%u",
+            MLogInfoF(ShaderCompiler,"[GLSLCompiler] target vulkan={}.{} spv={}.{}",
                      ::hgl::mtl::contract::VkVersionMajor(compile_info.vulkan_version),
                      ::hgl::mtl::contract::VkVersionMinor(compile_info.vulkan_version),
                      (compile_info.spv_version >> 16) & 0xff,
@@ -238,7 +238,7 @@ namespace hgl
 
             if(!filesystem::GetCurrentPath(cur_path))
             {
-                MLogError(ShaderCompiler, u8"[GLSLCompiler] Init failed: cannot get current path");
+                MLogErrorF(ShaderCompiler,"[GLSLCompiler] Init failed: cannot get current path");
                 return(false);
             }
             glsl_compiler_fullname=filesystem::JoinPathWithFilename(cur_path,OS_TEXT("GLSLCompiler") HGL_PLUGIN_EXTNAME);
@@ -272,7 +272,7 @@ namespace hgl
 
             if(!gsi_module)
             {
-                MLogError(ShaderCompiler, u8"[GLSLCompiler] Init failed: cannot load GLSLCompiler plugin module");
+                MLogErrorF(ShaderCompiler,"[GLSLCompiler] Init failed: cannot load GLSLCompiler plugin module");
                 return(false);
             }
 
@@ -287,8 +287,7 @@ namespace hgl
                 {
                     if (gsi->abi_version != kGLSLCompilerInterfaceABIVersion)
                     {
-                        MLogError(ShaderCompiler, u8"[GLSLCompiler] interface ABI mismatch: plugin=%u expected=%u; "
-                                  u8"rebuild the plugin for the current include/resource contract",
+                        MLogErrorF(ShaderCompiler,"[GLSLCompiler] interface ABI mismatch: plugin={} expected={}; rebuild the plugin for the current include/resource contract",
                                   gsi->abi_version, kGLSLCompilerInterfaceABIVersion);
                         gsi=nullptr;
                         CloseShaderCompiler();
@@ -313,16 +312,16 @@ namespace hgl
                         return(true);
                     }
 
-                    MLogError(ShaderCompiler, u8"[GLSLCompiler] Init failed: plugin interface init returned false");
+                    MLogErrorF(ShaderCompiler,"[GLSLCompiler] Init failed: plugin interface init returned false");
                 }
                 else
                 {
-                    MLogError(ShaderCompiler, u8"[GLSLCompiler] Init failed: GetInterface returned null");
+                    MLogErrorF(ShaderCompiler,"[GLSLCompiler] Init failed: GetInterface returned null");
                 }
             }
             else
             {
-                MLogError(ShaderCompiler, u8"[GLSLCompiler] Init failed: cannot resolve GetInterface symbol");
+                MLogErrorF(ShaderCompiler,"[GLSLCompiler] Init failed: cannot resolve GetInterface symbol");
             }
 
             gsi=nullptr;
@@ -371,7 +370,7 @@ namespace hgl
                 OSString current;
                 if (!filesystem::GetCurrentPath(current))
                 {
-                    MLogError(ShaderCompiler, u8"[GLSLCompiler] Cannot resolve include root");
+                    MLogErrorF(ShaderCompiler,"[GLSLCompiler] Cannot resolve include root");
                     return false;
                 }
                 root = filesystem::NormalizeFilename(
@@ -379,7 +378,7 @@ namespace hgl
             }
             if (root.IsEmpty() || !filesystem::IsDirectory(root))
             {
-                MLogError(ShaderCompiler, u8"[GLSLCompiler] Include root must be an existing directory");
+                MLogErrorF(ShaderCompiler,"[GLSLCompiler] Include root must be an existing directory");
                 return false;
             }
 
@@ -391,13 +390,13 @@ namespace hgl
         {
             if (!paths || count == 0)
             {
-                MLogError(ShaderCompiler, u8"[GLSLCompiler] Include root list is empty");
+                MLogErrorF(ShaderCompiler,"[GLSLCompiler] Include root list is empty");
                 return false;
             }
 
             if (count > graph::MAX_INCLUDE_ROOTS)
             {
-                MLogError(ShaderCompiler, u8"[GLSLCompiler] Too many include roots: %u (max %u)",
+                MLogErrorF(ShaderCompiler,"[GLSLCompiler] Too many include roots: {} (max {})",
                           count, graph::MAX_INCLUDE_ROOTS);
                 return false;
             }
@@ -502,14 +501,14 @@ namespace hgl
              || !gsi->CreateShaderFlat
              || !gsi->FreeShaderFlat)
             {
-                MLogError(ShaderCompiler, u8"[GLSLCompiler] SPIR-V reflection API is unavailable");
+                MLogErrorF(ShaderCompiler,"[GLSLCompiler] SPIR-V reflection API is unavailable");
                 return false;
             }
 
             SPVParseData *parsed = gsi->ParseSPV(spv_data);
             if(!parsed)
             {
-                MLogError(ShaderCompiler, u8"[GLSLCompiler] SPIR-V reflection failed");
+                MLogErrorF(ShaderCompiler,"[GLSLCompiler] SPIR-V reflection failed");
                 return false;
             }
 
@@ -522,7 +521,7 @@ namespace hgl
                 if(flat_data)
                     gsi->FreeShaderFlat(flat_data);
                 gsi->FreeParseSPVData(parsed);
-                MLogError(ShaderCompiler, u8"[GLSLCompiler] Failed to serialize SPIR-V reflection");
+                MLogErrorF(ShaderCompiler,"[GLSLCompiler] Failed to serialize SPIR-V reflection");
                 return false;
             }
 
@@ -536,7 +535,7 @@ namespace hgl
             if(!copied)
             {
                 flat_storage.Clear();
-                MLogError(ShaderCompiler, u8"[GLSLCompiler] Failed to allocate SPIR-V reflection storage");
+                MLogErrorF(ShaderCompiler,"[GLSLCompiler] Failed to allocate SPIR-V reflection storage");
                 return false;
             }
 
@@ -544,7 +543,7 @@ namespace hgl
             {
                 flat_storage.Clear();
                 out_view = {};
-                MLogError(ShaderCompiler, u8"[GLSLCompiler] Serialized SPIR-V reflection is invalid");
+                MLogErrorF(ShaderCompiler,"[GLSLCompiler] Serialized SPIR-V reflection is invalid");
                 return false;
             }
 
@@ -566,7 +565,7 @@ namespace hgl
             {
                 flat_storage.Clear();
                 out_view = {};
-                MLogError(ShaderCompiler, u8"[GLSLCompiler] Invalid raw SPIR-V buffer for reflection");
+                MLogErrorF(ShaderCompiler,"[GLSLCompiler] Invalid raw SPIR-V buffer for reflection");
                 return false;
             }
 
@@ -606,7 +605,7 @@ namespace hgl
              || !reflection.GetPushConstantEnd(out_end))
             {
                 out_end = 0;
-                MLogError(ShaderCompiler, u8"[GLSLCompiler] Failed to extract reflected push-constant extent");
+                MLogErrorF(ShaderCompiler,"[GLSLCompiler] Failed to extract reflected push-constant extent");
                 return false;
             }
 
@@ -620,7 +619,7 @@ namespace hgl
 
             if(!gsi)
             {
-                MLogError(ShaderCompiler, u8"[GLSLCompiler] CompileShader failed: compiler not initialized (GLSLCompiler plugin unavailable?)");
+                MLogErrorF(ShaderCompiler,"[GLSLCompiler] CompileShader failed: compiler not initialized (GLSLCompiler plugin unavailable?)");
                 if(out_diagnostic)
                     *out_diagnostic = "compiler not initialized (GLSLCompiler plugin unavailable?)";
                 return(nullptr);
@@ -633,7 +632,7 @@ namespace hgl
             else
             if(bom!=ByteOrderMask::NONE)
             {
-                MLogError(ShaderCompiler, u8"[GLSLCompiler] CompileShader failed: unsupported BOM");
+                MLogErrorF(ShaderCompiler,"[GLSLCompiler] CompileShader failed: unsupported BOM");
                 if(out_diagnostic)
                     *out_diagnostic = "unsupported BOM";
                 return(nullptr);
@@ -643,7 +642,7 @@ namespace hgl
 
             if(!spv)
             {
-                MLogError(ShaderCompiler, u8"[GLSLCompiler] CompileShader failed: gsi->Compile returned null");
+                MLogErrorF(ShaderCompiler,"[GLSLCompiler] CompileShader failed: gsi->Compile returned null");
                 if(out_diagnostic)
                     *out_diagnostic = "GLSLCompiler::Compile returned null";
                 return(nullptr);
@@ -653,7 +652,7 @@ namespace hgl
 
             if(!result)
             {
-                MLogError(ShaderCompiler, u8"[GLSLCompiler] Compile failed: %s", spv->log ? spv->log : "");
+                MLogErrorF(ShaderCompiler,"[GLSLCompiler] Compile failed: {}", spv->log ? spv->log : "");
 
                 if(out_diagnostic)
                     *out_diagnostic = spv->log ? spv->log : "compile failed without a log";

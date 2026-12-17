@@ -64,7 +64,7 @@ namespace hgl::mtl
             if (!hgl::serialize::fb::EncodeToFlatBuffers(
                     out_payload, metadata, nullptr, &encode_error))
             {
-                MLogError(MtlData, u8"program metadata 编码失败：%s", encode_error.c_str());
+                MLogErrorF(MtlData,"program metadata 编码失败：{}", encode_error.c_str());
                 return false;
             }
             return true;
@@ -254,12 +254,12 @@ namespace hgl::mtl
             file_path, glsl_text, static_cast<int64>(byte_size));
         if (written != static_cast<int64>(byte_size))
         {
-            MLogWarning(MtlData, u8"[ShaderArtifactStore] failed to cache stage GLSL source: %s",
+            MLogWarningF(MtlData,"[ShaderArtifactStore] failed to cache stage GLSL source: {}",
                         ToU8String(file_path).c_str());
             return false;
         }
 
-        MLogInfo(MtlData, u8"[ShaderArtifactStore] stage GLSL source cached: %s",
+        MLogInfoF(MtlData,"[ShaderArtifactStore] stage GLSL source cached: {}",
                  ToU8String(file_path).c_str());
         return true;
     }

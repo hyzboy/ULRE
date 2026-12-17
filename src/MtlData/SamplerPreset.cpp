@@ -70,13 +70,13 @@ namespace hgl::mtl
         hgl::io::OpenFileInputStream opener(path);
         if (!opener)
         {
-            MLogError(MtlData, "[SamplerPreset] 打开失败: %s", path.c_str());
+            MLogErrorF(MtlData,"[SamplerPreset] 打开失败: {}", path.c_str());
             return false;
         }
         const int64 size = opener->GetSize();
         if (size <= 0)
         {
-            MLogError(MtlData, "[SamplerPreset] 文件为空: %s", path.c_str());
+            MLogErrorF(MtlData,"[SamplerPreset] 文件为空: {}", path.c_str());
             return false;
         }
 
@@ -84,7 +84,7 @@ namespace hgl::mtl
         char *buffer = raw.Resize(static_cast<int>(size));
         if (!buffer || opener->Read(buffer, size) != size)
         {
-            MLogError(MtlData, "[SamplerPreset] 读取失败: %s", path.c_str());
+            MLogErrorF(MtlData,"[SamplerPreset] 读取失败: {}", path.c_str());
             return false;
         }
 
@@ -97,7 +97,7 @@ namespace hgl::mtl
     {
         if (text.IsEmpty())
         {
-            MLogError(MtlData, "[SamplerPreset] 文本为空: %s", origin.c_str());
+            MLogErrorF(MtlData,"[SamplerPreset] 文本为空: {}", origin.c_str());
             return false;
         }
 
@@ -126,20 +126,20 @@ namespace hgl::mtl
                 why += ": ";
                 why += AnsiString(archive.ErrorMessage());
             }
-            MLogError(MtlData, "[SamplerPreset] 解析失败: %s (%s)", origin.c_str(), why.c_str());
+            MLogErrorF(MtlData,"[SamplerPreset] 解析失败: {} ({})", origin.c_str(), why.c_str());
             return false;
         }
 
         if (root.schema != 1)
         {
-            MLogError(MtlData, "[SamplerPreset] 不支持的 schema: %u (%s)", root.schema, origin.c_str());
+            MLogErrorF(MtlData,"[SamplerPreset] 不支持的 schema: {} ({})", root.schema, origin.c_str());
             return false;
         }
 
         const int count = root.samplers.GetCount();
         if (count <= 0)
         {
-            MLogError(MtlData, "[SamplerPreset] 缺少 samplers 数组: %s", origin.c_str());
+            MLogErrorF(MtlData,"[SamplerPreset] 缺少 samplers 数组: {}", origin.c_str());
             return false;
         }
 
@@ -155,12 +155,12 @@ namespace hgl::mtl
             const AnsiString name = spec.name;
             if (name.Length() == 0)
             {
-                MLogError(MtlData, "[SamplerPreset] 第 %d 项缺少 name", i);
+                MLogErrorF(MtlData,"[SamplerPreset] 第 {} 项缺少 name", i);
                 return false;
             }
             if (new_map.ContainsKey(name))
             {
-                MLogError(MtlData, "[SamplerPreset] 重复的 sampler 名: %s", name.c_str());
+                MLogErrorF(MtlData,"[SamplerPreset] 重复的 sampler 名: {}", name.c_str());
                 return false;
             }
 
@@ -190,7 +190,7 @@ namespace hgl::mtl
             {
                 if (!ParseVkFilter(spec.mag_filter.c_str(), sci.magFilter))
                 {
-                    MLogError(MtlData, "[SamplerPreset] %s: 非法 mag_filter: %s", name.c_str(), spec.mag_filter.c_str());
+                    MLogErrorF(MtlData,"[SamplerPreset] {}: 非法 mag_filter: {}", name.c_str(), spec.mag_filter.c_str());
                     return false;
                 }
             }
@@ -198,7 +198,7 @@ namespace hgl::mtl
             {
                 if (!ParseVkFilter(spec.min_filter.c_str(), sci.minFilter))
                 {
-                    MLogError(MtlData, "[SamplerPreset] %s: 非法 min_filter: %s", name.c_str(), spec.min_filter.c_str());
+                    MLogErrorF(MtlData,"[SamplerPreset] {}: 非法 min_filter: {}", name.c_str(), spec.min_filter.c_str());
                     return false;
                 }
             }
@@ -206,7 +206,7 @@ namespace hgl::mtl
             {
                 if (!ParseVkSamplerMipmapMode(spec.mipmap_mode.c_str(), sci.mipmapMode))
                 {
-                    MLogError(MtlData, "[SamplerPreset] %s: 非法 mipmap_mode: %s", name.c_str(), spec.mipmap_mode.c_str());
+                    MLogErrorF(MtlData,"[SamplerPreset] {}: 非法 mipmap_mode: {}", name.c_str(), spec.mipmap_mode.c_str());
                     return false;
                 }
             }
@@ -215,7 +215,7 @@ namespace hgl::mtl
                 VkSamplerAddressMode am = VK_SAMPLER_ADDRESS_MODE_REPEAT;
                 if (!ParseVkSamplerAddressMode(spec.address_mode.c_str(), am))
                 {
-                    MLogError(MtlData, "[SamplerPreset] %s: 非法 address_mode: %s", name.c_str(), spec.address_mode.c_str());
+                    MLogErrorF(MtlData,"[SamplerPreset] {}: 非法 address_mode: {}", name.c_str(), spec.address_mode.c_str());
                     return false;
                 }
                 sci.addressModeU = am;
@@ -232,7 +232,7 @@ namespace hgl::mtl
                 VkCompareOp op = VK_COMPARE_OP_NEVER;
                 if (!ParseVkCompareOp(spec.compare_op.c_str(), op))
                 {
-                    MLogError(MtlData, "[SamplerPreset] %s: 非法 compare_op: %s", name.c_str(), spec.compare_op.c_str());
+                    MLogErrorF(MtlData,"[SamplerPreset] {}: 非法 compare_op: {}", name.c_str(), spec.compare_op.c_str());
                     return false;
                 }
                 sci.compareEnable = VK_TRUE;
@@ -246,7 +246,7 @@ namespace hgl::mtl
         infos_ = new_infos;
         name_to_index_ = new_map;
 
-        MLogInfo(MtlData, "[SamplerPreset] 加载 %u 个 sampler: %s", static_cast<uint32>(count), origin.c_str());
+        MLogInfoF(MtlData,"[SamplerPreset] 加载 {} 个 sampler: {}", static_cast<uint32>(count), origin.c_str());
         return true;
     }
 }//namespace hgl::mtl

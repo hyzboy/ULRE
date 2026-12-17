@@ -108,7 +108,7 @@ namespace hgl::mtl
 
         if(!GetMaterialDomainContract(MaterialDomain::DebugAttribute))
         {
-            MLogError(MtlData, u8"[DebugView] DebugAttribute 领域无契约，调试通道不可用（mode=%s）",
+            MLogErrorF(MtlData,"[DebugView] DebugAttribute 领域无契约，调试通道不可用（mode={}）",
                       GetDebugViewModeName(mode));
             return false;
         }
@@ -142,7 +142,7 @@ namespace hgl::mtl
             ResolvedMaterial base_definition{};
             if(!ResolveMaterialFromRecipe(*base_recipe,base_definition))
             {
-                MLogError(MtlData, u8"[DebugView] base 配方无法解析（recipe=%s）",
+                MLogErrorF(MtlData,"[DebugView] base 配方无法解析（recipe={}）",
                           base_recipe->recipe_name.c_str());
                 return false;
             }

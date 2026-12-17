@@ -72,7 +72,7 @@ namespace hgl::mtl
             OSString current_path;
             if (!filesystem::GetCurrentPath(current_path))
             {
-                MLogError(MtlData, u8"[GlslModuleRegistry] Cannot resolve scan root");
+                MLogErrorF(MtlData,"[GlslModuleRegistry] Cannot resolve scan root");
                 return false;
             }
             source_root = filesystem::NormalizeFilename(
@@ -91,7 +91,7 @@ namespace hgl::mtl
         const int scan_count = hgl::filesystem::GetFileInfoList(file_list, source_root, true, true, true);
         if (scan_count < 0)
         {
-            MLogError(MtlData, u8"[GlslModuleRegistry] Failed to scan code-module directory: %ls",
+            MLogErrorF(MtlData,"[GlslModuleRegistry] Failed to scan code-module directory: {}",
                       directory.c_str());
             return false;
         }
@@ -116,7 +116,7 @@ namespace hgl::mtl
             AnsiString text;
             if (!LoadFileContent(full_name, text))
             {
-                MLogError(MtlData, u8"[GlslModuleRegistry] Failed to read code-module file: %ls",
+                MLogErrorF(MtlData,"[GlslModuleRegistry] Failed to read code-module file: {}",
                           full_name.c_str());
                 ++error_count;
                 continue;
@@ -170,7 +170,7 @@ namespace hgl::mtl
 
         if (result != GlslModuleParseResult::OK)
         {
-            MLogError(MtlData, u8"[GlslModuleRegistry] Code-module metadata parse failed: file=%ls error=%s",
+            MLogErrorF(MtlData,"[GlslModuleRegistry] Code-module metadata parse failed: file={} error={}",
                       source_path.c_str(), GetGlslModuleParseResultName(result));
             file_data.DeleteAt(file_data.GetCount() - 1);
             return -1;
@@ -180,7 +180,7 @@ namespace hgl::mtl
         {
             // @ulre name 是必填身份——模块身份统一为 name（T2 起），
             // 不接受"文件名即名字"的隐式特例
-            MLogError(MtlData, u8"[GlslModuleRegistry] Code-module metadata missing @ulre name: file=%ls",
+            MLogErrorF(MtlData,"[GlslModuleRegistry] Code-module metadata missing @ulre name: file={}",
                       source_path.c_str());
             file_data.DeleteAt(file_data.GetCount() - 1);
             return -1;
@@ -188,7 +188,7 @@ namespace hgl::mtl
 
         if (FindByName(data->name.c_str()))
         {
-            MLogError(MtlData, u8"[GlslModuleRegistry] Duplicate code-module name: %s (file=%ls)",
+            MLogErrorF(MtlData,"[GlslModuleRegistry] Duplicate code-module name: {} (file={})",
                       data->name.c_str(), source_path.c_str());
             file_data.DeleteAt(file_data.GetCount() - 1);
             return -1;
@@ -242,7 +242,7 @@ namespace hgl::mtl
 
         if (!Register(data->definition))
         {
-            MLogError(MtlData, u8"[GlslModuleRegistry] Failed to register code module: %s",
+            MLogErrorF(MtlData,"[GlslModuleRegistry] Failed to register code module: {}",
                       data->name.c_str());
             file_data.DeleteAt(file_data.GetCount() - 1);
             return -1;
@@ -273,7 +273,7 @@ namespace hgl::mtl
                 const GlslModuleDefinition *dependency = FindByName(dependency_name.c_str());
                 if (!dependency)
                 {
-                    MLogError(MtlData, u8"[GlslModuleRegistry] Unresolved code-module dependency: module=%s depends_on=%s",
+                    MLogErrorF(MtlData,"[GlslModuleRegistry] Unresolved code-module dependency: module={} depends_on={}",
                               data->name.c_str(), dependency_name.c_str());
                     ++error_count;
                     data->metadata_resolution_valid = false;
@@ -335,7 +335,7 @@ namespace hgl::mtl
                     if (declared)
                         continue;
 
-                    MLogError(MtlData, u8"[GlslModuleRegistry] Undeclared code-module dependency: module=%s includes=%s (@ulre uses %s missing)",
+                    MLogErrorF(MtlData,"[GlslModuleRegistry] Undeclared code-module dependency: module={} includes={} (@ulre uses {} missing)",
                               data->name.c_str(),
                               include_paths[k].c_str(),
                               included->name.c_str());
@@ -401,15 +401,14 @@ namespace hgl::mtl
         if (!ValidateGlslModuleRegistryMetadata(
                 *this, validation_diagnostic))
         {
-            MLogError(MtlData, u8"[GlslModuleRegistry] Metadata validation failed: "
-                      u8"module=%s related=%s error=%u",
+            MLogErrorF(MtlData,"[GlslModuleRegistry] Metadata validation failed: module={} related={} error={}",
                       validation_diagnostic.module_name.c_str(),
                       validation_diagnostic.related_module_name.c_str(),
                       static_cast<uint32>(validation_diagnostic.error));
             ++error_count;
         }
 
-        MLogInfo(MtlData, u8"[GlslModuleRegistry] Loaded %d code modules from %ls (%d errors)",
+        MLogInfoF(MtlData,"[GlslModuleRegistry] Loaded {} code modules from {} ({} errors)",
                  file_count, origin.c_str(), error_count);
     }
 
@@ -433,7 +432,7 @@ namespace hgl::mtl
             const int listed = hgl::scene::ListAssetDirectory(dirs[d], entries, pack_name);
             if (listed < 0)
             {
-                MLogError(MtlData, u8"[GlslModuleRegistry] Pack directory not enumerable: %s",
+                MLogErrorF(MtlData,"[GlslModuleRegistry] Pack directory not enumerable: {}",
                           pack_name);
                 return false;
             }
@@ -489,7 +488,7 @@ namespace hgl::mtl
             }
             if (!ok)
             {
-                MLogError(MtlData, u8"[GlslModuleRegistry] Failed to read pack code-module: %s (%s)",
+                MLogErrorF(MtlData,"[GlslModuleRegistry] Failed to read pack code-module: {} ({})",
                           include_path.c_str(), err.c_str());
                 ++error_count;
                 continue;
@@ -592,8 +591,7 @@ namespace hgl::mtl
                     if (GetShaderLibraryRoot(root))
                         registry.LoadDirectory(root);
                     else
-                        MLogError(MtlData, u8"[GlslModuleRegistry] ShaderLibrary unavailable: "
-                                  u8"pack not mounted and physical root unresolved");
+                        MLogErrorF(MtlData,"[GlslModuleRegistry] ShaderLibrary unavailable: pack not mounted and physical root unresolved");
                 }
                 loaded = true;
             }

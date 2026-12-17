@@ -57,7 +57,7 @@ namespace hgl::mtl
         if (!hgl::serialize::fb::EncodeToFlatBuffers(payload, payload_struct,
                                                      nullptr, &encode_error))
         {
-            MLogError(MtlData, u8"%s 编码失败：%s", label, encode_error.c_str());
+            MLogErrorF(MtlData,"{} 编码失败：{}", label, encode_error.c_str());
             return false;
         }
 

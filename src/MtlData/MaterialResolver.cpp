@@ -117,9 +117,7 @@ bool SelectScenePassProfileRequest(
             GetMaterialDomainContract(definition.domain);
         if (!contract || !contract->no_material_source)
         {
-            MLogError(MtlData, 
-                "[MaterialResolver] 领域没有主着色器入口，拒绝回退到 Sky 模板: "
-                "id=%s domain=%s",
+            MLogErrorF(MtlData,"[MaterialResolver] 领域没有主着色器入口，拒绝回退到 Sky 模板: id={} domain={}",
                 definition.domain_name.c_str(),
                 contract ? contract->name : "(无契约)");
             return false;
@@ -165,9 +163,7 @@ bool SelectScenePassProfileRequest(
             break;
         }
         if (!ambient_applied)
-            MLogWarning(MtlData, 
-                "[MaterialResolver] ambient provider ignored: id=%s template=%s "
-                "has no ambient_light_provider slot",
+            MLogWarningF(MtlData,"[MaterialResolver] ambient provider ignored: id={} template={} has no ambient_light_provider slot",
                 definition.domain_name.c_str(),
                 GetPassProfileName(profile_id));
     }
@@ -184,7 +180,7 @@ bool SelectScenePassProfileRequest(
                    + "=" + scene_profile.module_names[index];
         }
         if (ULRE_DEBUG_ON(Route))
-            MLogInfo(MtlData, "[SkyRoute] id=%s depth=%d masked=%d has_mtl_src=%d has_ntb=%d -> template=%s slots(%s)",
+            MLogInfoF(MtlData,"[SkyRoute] id={} depth={} masked={} has_mtl_src={} has_ntb={} -> template={} slots({})",
                      definition.domain_name.c_str(),
                      int(depth_purpose), int(masked),
                      int(has_material_source), int(has_ntb_provider),
@@ -199,8 +195,7 @@ bool SelectScenePassProfileRequest(
             out_request, diagnostic))
         return true;
 
-    MLogError(MtlData, 
-        "[MaterialResolver] Scene render route selection failed: id=%s error=%s",
+    MLogErrorF(MtlData,"[MaterialResolver] Scene render route selection failed: id={} error={}",
         definition.domain_name.c_str(),
         GetPassProfileValidationErrorName(diagnostic.error));
     return false;
@@ -462,8 +457,7 @@ void NormalizeRecipe(MaterialRecipe &recipe)
                                      ? "未声明材质领域（domain 缺失）"
                                      : "材质领域无契约（domain 非法）";
 
-            MLogError(MtlData, u8"[MaterialFallback] %s: \"%s\" => 回退错误材质 %s"
-                      u8"（领域；错误种类 %s，颜色=(%.2f,%.2f,%.2f,%.2f)）",
+            MLogErrorF(MtlData,"[MaterialFallback] {}: \"{}\" => 回退错误材质 {}（领域；错误种类 {}，颜色=({:.2f},{:.2f},{:.2f},{:.2f})）",
                       reason, recipe.recipe_name.c_str(),
                       GetMaterialDomainName(fallback_rule.domain),
                       fallback_rule.marker_name,

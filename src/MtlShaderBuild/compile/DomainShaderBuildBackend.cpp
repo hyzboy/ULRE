@@ -83,7 +83,7 @@ namespace hgl::mtl
             va_end(args);
 
             g_last_domain_build_error = buffer;
-            MLogError(MtlShaderBuild, u8"%s", buffer);
+            MLogErrorF(MtlShaderBuild,"{}", buffer);
         }
 
         /// RAII：锁住全局着色器编译上下文（include 根表 + compile_info）。

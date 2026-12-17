@@ -94,8 +94,7 @@ namespace hgl::mtl
                 if (!state.stale_warned)
                 {
                     state.stale_warned = true;
-                    MLogWarning(MtlData, "[ShaderProgramManifest] codegen generation mismatch: "
-                                "manifest=%u runtime=%u; manifest ignored",
+                    MLogWarningF(MtlData,"[ShaderProgramManifest] codegen generation mismatch: manifest={} runtime={}; manifest ignored",
                                 state.manifest.GetCodegenGeneration(),
                                 contract::MATERIAL_CODEGEN_GENERATION);
                 }
@@ -103,7 +102,7 @@ namespace hgl::mtl
                 return false;
             }
 
-            MLogInfo(MtlData, "[ShaderProgramManifest] loaded %u entries from %s",
+            MLogInfoF(MtlData,"[ShaderProgramManifest] loaded {} entries from {}",
                      state.manifest.GetEntryCount(),
                      ToU8String(state.path).c_str());
             return !state.manifest.IsEmpty();
@@ -124,8 +123,7 @@ namespace hgl::mtl
             if (state.profile_warned)
                 return;
             state.profile_warned = true;
-            MLogError(MtlData, "[ShaderProgramManifest] compiler profile mismatch: "
-                      "manifest=0x%llx runtime=0x%llx; lookup will miss",
+            MLogErrorF(MtlData,"[ShaderProgramManifest] compiler profile mismatch: manifest=0x{:x} runtime=0x{:x}; lookup will miss",
                       static_cast<unsigned long long>(state.manifest.GetCompilerProfileHash()),
                       static_cast<unsigned long long>(runtime_profile_hash));
         }
@@ -150,8 +148,7 @@ namespace hgl::mtl
                 ShaderArtifactStore *store = bound_store;
                 if (!store || !LoadManifest(store))
                 {
-                    MLogError(MtlData, "[ShaderProgramManifest] no manifest available for id=%s "
-                              "(release form requires a baked shader-cache)",
+                    MLogErrorF(MtlData,"[ShaderProgramManifest] no manifest available for id={} (release form requires a baked shader-cache)",
                               definition.domain_name.c_str());
                     return nullptr;
                 }
@@ -164,8 +161,7 @@ namespace hgl::mtl
                 const ShaderProgramManifestEntry *entry = state.manifest.Find(lookup_key);
                 if (!entry)
                 {
-                    MLogError(MtlData, "[ShaderProgramManifest] missing program entry: id=%s key=0x%llx "
-                              "purpose=%u ambient=%s entries=%u",
+                    MLogErrorF(MtlData,"[ShaderProgramManifest] missing program entry: id={} key=0x{:x} purpose={} ambient={} entries={}",
                               definition.domain_name.c_str(),
                               static_cast<unsigned long long>(lookup_key),
                               static_cast<uint32>(request.shader_program_purpose),
@@ -179,7 +175,7 @@ namespace hgl::mtl
                 ShaderProgramArtifactMetadata metadata{};
                 if (!store->LoadProgramMetadata(link, metadata))
                 {
-                    MLogError(MtlData, "[ShaderProgramManifest] program metadata missing: id=%s program=%s",
+                    MLogErrorF(MtlData,"[ShaderProgramManifest] program metadata missing: id={} program={}",
                               definition.domain_name.c_str(),
                               link.BuildKey().ToString().c_str());
                     return nullptr;
@@ -205,7 +201,7 @@ namespace hgl::mtl
                     ShaderCreateInfo *stage_info = ctx->GetStageShader(stages[i]);
                     if (!stage_info)
                     {
-                        MLogError(MtlData, "[ShaderProgramManifest] build context missing stage %u",
+                        MLogErrorF(MtlData,"[ShaderProgramManifest] build context missing stage {}",
                                   static_cast<uint32>(stages[i]));
                         delete ctx;
                         return nullptr;
@@ -215,7 +211,7 @@ namespace hgl::mtl
                     if (!store->LoadStageSPV(*stage_keys[i], spv)
                      || !stage_info->SetCachedSPVData(spv.GetData(), spv.GetCount()))
                     {
-                        MLogError(MtlData, "[ShaderProgramManifest] stage SPV missing: id=%s stage=%s",
+                        MLogErrorF(MtlData,"[ShaderProgramManifest] stage SPV missing: id={} stage={}",
                                   definition.domain_name.c_str(),
                                   stage_keys[i]->ToString().c_str());
                         delete ctx;
@@ -321,7 +317,7 @@ namespace hgl::mtl
 
         if (!state.manifest.Save(state.path))
         {
-            MLogWarning(MtlData, "[ShaderProgramManifest] failed to save manifest: %s",
+            MLogWarningF(MtlData,"[ShaderProgramManifest] failed to save manifest: {}",
                         ToU8String(state.path).c_str());
             return false;
         }
