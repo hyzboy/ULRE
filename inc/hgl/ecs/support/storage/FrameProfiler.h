@@ -130,6 +130,19 @@ namespace hgl::ecs
         /// 被判定为无效（时间戳乱序 / 缺失）而丢弃的样本数
         static void     DropSample();
         static uint64_t DroppedSamples();
+
+        /// 线程安全快照：供 DebugBridge/Viewer 读取当前窗口全部槽位与计数（不重置）
+        struct Snapshot
+        {
+            bool     valid = false;
+            uint64_t us[kFrameProfileSlotCount]{};
+            uint64_t count[kFrameProfileCountCount]{};
+            uint64_t samples = 0;
+            uint64_t dropped = 0;
+            uint64_t total_us = 0;
+        };//struct Snapshot
+
+        static bool GetSnapshot(Snapshot &out);
     };
 
     /**
@@ -201,6 +214,16 @@ namespace hgl::ecs
         static void CountSample() {}
         static void DropSample() {}
         static uint64_t DroppedSamples() { return 0; }
+        struct Snapshot
+        {
+            bool     valid = false;
+            uint64_t us[kFrameProfileSlotCount]{};
+            uint64_t count[kFrameProfileCountCount]{};
+            uint64_t samples = 0;
+            uint64_t dropped = 0;
+            uint64_t total_us = 0;
+        };
+        static bool GetSnapshot(Snapshot &) { return false; }
     };
 
     struct SystemProfileEntry

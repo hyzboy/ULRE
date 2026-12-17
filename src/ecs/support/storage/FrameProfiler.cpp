@@ -1,7 +1,16 @@
 #include<hgl/ecs/support/storage/FrameProfiler.h>
+#include<hgl/sync/Mutex.h>
 
 namespace hgl::ecs
 {
+    namespace
+    {
+        hgl::Mutex & ProfileMutex()
+        {
+            static hgl::Mutex mutex;
+            return mutex;
+        }
+    }//namespace
     namespace
     {
         /// perf 通道判定走**函数本地 static**：全局 static 化会在别的 TU 的静态初始化期
@@ -120,7 +129,10 @@ namespace hgl::ecs
         const uint32_t index = static_cast<uint32_t>(slot);
 
         if (index < kFrameProfileSlotCount)
+        {
+            hgl::MutexLock lock(&ProfileMutex());
             UsTable()[index] += us;
+        }
     }
 
     void FrameProfiler::Count(FrameProfileCount slot, uint64_t n)
@@ -131,42 +143,56 @@ namespace hgl::ecs
         const uint32_t index = static_cast<uint32_t>(slot);
 
         if (index < kFrameProfileCountCount)
+        {
+            hgl::MutexLock lock(&ProfileMutex());
             CountTable()[index] += n;
+        }
     }
 
     uint64_t FrameProfiler::GetUs(FrameProfileSlot slot)
     {
         const uint32_t index = static_cast<uint32_t>(slot);
+        if (index >= kFrameProfileSlotCount)
+            return 0;
 
-        return (index < kFrameProfileSlotCount) ? UsTable()[index] : 0;
+        hgl::MutexLock lock(&ProfileMutex());
+        return UsTable()[index];
     }
 
     uint64_t FrameProfiler::GetCount(FrameProfileCount slot)
     {
         const uint32_t index = static_cast<uint32_t>(slot);
+        if (index >= kFrameProfileCountCount)
+            return 0;
 
-        return (index < kFrameProfileCountCount) ? CountTable()[index] : 0;
+        hgl::MutexLock lock(&ProfileMutex());
+        return CountTable()[index];
     }
 
     void FrameProfiler::Reset()
     {
-        uint64_t *us = UsTable();
-        uint64_t *count = CountTable();
+        {
+            hgl::MutexLock lock(&ProfileMutex());
 
-        for (uint32_t i = 0; i < kFrameProfileSlotCount; ++i)
-            us[i] = 0;
+            uint64_t *us = UsTable();
+            uint64_t *count = CountTable();
 
-        for (uint32_t i = 0; i < kFrameProfileCountCount; ++i)
-            count[i] = 0;
+            for (uint32_t i = 0; i < kFrameProfileSlotCount; ++i)
+                us[i] = 0;
 
-        Samples() = 0;
-        Dropped() = 0;
+            for (uint32_t i = 0; i < kFrameProfileCountCount; ++i)
+                count[i] = 0;
+
+            Samples() = 0;
+            Dropped() = 0;
+        }
 
         SystemProfiler::Reset();
     }
 
     uint64_t FrameProfiler::SumUs()
     {
+        hgl::MutexLock lock(&ProfileMutex());
         const uint64_t *us = UsTable();
 
         // 只累加**互不重叠的顶层槽**：`ScenePrePass..SubmitPresent` 连续 16 项，
@@ -186,24 +212,61 @@ namespace hgl::ecs
 
     uint64_t FrameProfiler::SampleCount()
     {
+        hgl::MutexLock lock(&ProfileMutex());
         return Samples();
     }
 
     void FrameProfiler::CountSample()
     {
         if (IsEnabled())
+        {
+            hgl::MutexLock lock(&ProfileMutex());
             ++Samples();
+        }
     }
 
     void FrameProfiler::DropSample()
     {
         if (IsEnabled())
+        {
+            hgl::MutexLock lock(&ProfileMutex());
             ++Dropped();
+        }
     }
 
     uint64_t FrameProfiler::DroppedSamples()
     {
+        hgl::MutexLock lock(&ProfileMutex());
         return Dropped();
+    }
+
+    bool FrameProfiler::GetSnapshot(Snapshot &out)
+    {
+        out = Snapshot();
+
+        hgl::MutexLock lock(&ProfileMutex());
+
+        const uint64_t *us = UsTable();
+        const uint64_t *count = CountTable();
+
+        for (uint32_t i = 0; i < kFrameProfileSlotCount; ++i)
+            out.us[i] = us[i];
+
+        for (uint32_t i = 0; i < kFrameProfileCountCount; ++i)
+            out.count[i] = count[i];
+
+        out.samples = Samples();
+        out.dropped = Dropped();
+        out.total_us = 0;
+
+        for (uint32_t i = static_cast<uint32_t>(FrameProfileSlot::ScenePrePass);
+                        i <= static_cast<uint32_t>(FrameProfileSlot::SubmitPresent); ++i)
+            out.total_us += us[i];
+
+        out.total_us += us[static_cast<uint32_t>(FrameProfileSlot::AppTick)];
+        out.total_us += us[static_cast<uint32_t>(FrameProfileSlot::SampleReadback)];
+        out.valid = true;
+        return true;
     }
 
     // ── SystemProfiler ────────────────────────────────────────────────────────

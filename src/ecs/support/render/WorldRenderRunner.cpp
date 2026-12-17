@@ -47,6 +47,7 @@
 #include <hgl/time/Time.h>
 #include <hgl/debug/DebugChannel.h>
 #include <hgl/log/Log.h>
+#include <hgl/log/LogMessage.h>
 #include <hgl/sync/Mutex.h>
 
 
@@ -2173,6 +2174,7 @@ namespace hgl::ecs
         (void)frameIndex;
         SetFrameIndex(GetFrameIndex() + 1u);
         render_frame_cache.BeginFrame();
+        hgl::logger::SetLogFrameSerial(render_frame_cache.frame_serial);
 
         if (auto transform_system = context->GetSystem<TransformSystem>())
         {

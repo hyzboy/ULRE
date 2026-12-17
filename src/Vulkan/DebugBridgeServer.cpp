@@ -19,6 +19,9 @@
 #include<hgl/core/ResourceTelemetryLedger.h>
 #include<hgl/time/Time.h>
 #include<hgl/log/Log.h>
+#include<hgl/log/LogMessage.h>
+#include<hgl/log/RingBufferLogger.h>
+#include<hgl/ecs/support/storage/FrameProfiler.h>
 #include<hgl/type/ValueArray.h>
 #include "DebugBridgeProtocol.h"
 #include "DebugBridgeJson.h"
@@ -75,6 +78,211 @@ static nlohmann::json MakeMetricsJSON()
 #else
     return nlohmann::json{{"valid",false},{"error","profiling_disabled"}};
 #endif
+}
+
+static bool ParseLogLevelName(const AnsiString &text,hgl::LogLevel &out)
+{
+    if(text=="verbose"){ out=hgl::LogLevel::Verbose; return true; }
+    if(text=="debug")  { out=hgl::LogLevel::Debug;   return true; }
+    if(text=="info")   { out=hgl::LogLevel::Info;    return true; }
+    if(text=="notice") { out=hgl::LogLevel::Notice;  return true; }
+    if(text=="warning"){ out=hgl::LogLevel::Warning; return true; }
+    if(text=="error")  { out=hgl::LogLevel::Error;   return true; }
+    if(text=="fatal")  { out=hgl::LogLevel::Fatal;   return true; }
+    return false;
+}
+
+static const char *LogLevelName(const hgl::LogLevel level)
+{
+    switch(level)
+    {
+        case hgl::LogLevel::Verbose: return "verbose";
+        case hgl::LogLevel::Debug:   return "debug";
+        case hgl::LogLevel::Info:    return "info";
+        case hgl::LogLevel::Notice:  return "notice";
+        case hgl::LogLevel::Warning: return "warning";
+        case hgl::LogLevel::Error:   return "error";
+        case hgl::LogLevel::Fatal:   return "fatal";
+        default:                     return "unknown";
+    }
+}
+
+static nlohmann::json MakeLogsJSON(const debug_bridge::Request &request,const bool force_frame_filter=false,const uint64_t forced_frame=0)
+{
+    using namespace hgl::logger;
+
+    RingBufferLogger *ring=GetActiveLogRingBuffer();
+    if(!ring)
+        return nlohmann::json{{"valid",false},{"error","ring_unavailable"}};
+
+    uint64_t after_sequence=0;
+    uint64_t max_count=256;
+    request.GetParamUInt64("after_sequence",after_sequence);
+    if(!request.GetParamUInt64("max_count",max_count)||max_count==0)
+        max_count=256;
+    if(max_count>ring->GetCapacity())
+        max_count=ring->GetCapacity();
+    if(max_count>1024)
+        max_count=1024;
+
+    hgl::LogLevel min_level=hgl::LogLevel::Verbose;
+    AnsiString level_text=request.GetParamString("min_level");
+    if(level_text.IsEmpty())
+        level_text=request.GetParamString("level");
+    if(!level_text.IsEmpty()&&!ParseLogLevelName(level_text,min_level))
+        return nlohmann::json{{"valid",false},{"error","unknown_log_level"}};
+
+    uint64_t category_id=0;
+    uint64_t thread_id=0;
+    request.GetParamUInt64("category_id",category_id);
+    request.GetParamUInt64("thread_id",thread_id);
+
+    const AnsiString category_text=request.GetParamString("category");
+    if(category_id==0&&!category_text.IsEmpty())
+    {
+        const LogCategoryId found=FindLogCategory(ToOSString(category_text.c_str()));
+        if(found==InvalidLogCategoryId)
+            return nlohmann::json{{"valid",false},{"error","unknown_log_category"}};
+        category_id=found;
+    }
+
+    uint64_t frame_serial=0;
+    bool filter_frame=force_frame_filter;
+    if(force_frame_filter)
+        frame_serial=forced_frame;
+    else if(request.GetParamUInt64("frame_serial",frame_serial))
+        filter_frame=true;
+
+    hgl::ValueArray<RingBufferLogger::Record> records;
+    records.Resize(static_cast<int>(max_count));
+    const uint32_t count=ring->ReadAfter(after_sequence,records.GetData(),
+                                         static_cast<uint32_t>(max_count),
+                                         min_level,
+                                         static_cast<LogCategoryId>(category_id),
+                                         thread_id,filter_frame,frame_serial);
+
+    nlohmann::json logs=nlohmann::json::array();
+    uint64_t next_sequence=after_sequence;
+    for(uint32_t i=0;i<count;++i)
+    {
+        const RingBufferLogger::Record &rec=records[i];
+        logs.push_back({
+            {"sequence_id",rec.sequence_id},
+            {"timestamp_us",rec.timestamp_us},
+            {"thread_id",rec.thread_id},
+            {"thread_name",rec.thread_name},
+            {"frame_serial",rec.frame_serial},
+            {"object_logger_id",rec.object_logger_id},
+            {"object_id",rec.object_id},
+            {"object_type_id",rec.object_type_id},
+            {"category_id",rec.category_id},
+            {"category_name",rec.category_name},
+            {"instance_name",rec.instance_name},
+            {"level",LogLevelName(rec.level)},
+            {"file",rec.file_name},
+            {"line",rec.line},
+            {"text",rec.text},
+            {"text_length",rec.text_length},
+            {"text_truncated",rec.text_truncated!=0}});
+        next_sequence=rec.sequence_id;
+    }
+
+    return nlohmann::json{
+        {"valid",true},
+        {"logs",logs},
+        {"count",count},
+        {"next_sequence",next_sequence},
+        {"latest_sequence",ring->GetLatestSequence()},
+        {"dropped_count",ring->GetDroppedCount()},
+        {"ring_capacity",ring->GetCapacity()}};
+}
+
+static nlohmann::json SetLogFilterJSON(const debug_bridge::Request &request)
+{
+    using namespace hgl::logger;
+
+    const AnsiString level_text=request.GetParamString("level");
+    hgl::LogLevel level=hgl::LogLevel::Verbose;
+    if(level_text.IsEmpty()||!ParseLogLevelName(level_text,level))
+        return nlohmann::json{{"valid",false},{"error","invalid_log_level"}};
+
+    uint64_t category_id=0;
+    uint64_t outputter_id=0;
+    request.GetParamUInt64("category_id",category_id);
+    request.GetParamUInt64("outputter_id",outputter_id);
+
+    const AnsiString category_text=request.GetParamString("category");
+    if(category_id==0&&!category_text.IsEmpty())
+    {
+        category_id=FindLogCategory(ToOSString(category_text.c_str()));
+        if(category_id==InvalidLogCategoryId)
+            return nlohmann::json{{"valid",false},{"error","unknown_log_category"}};
+    }
+
+    const AnsiString outputter_text=request.GetParamString("outputter");
+    if(outputter_id==0&&!outputter_text.IsEmpty())
+    {
+        outputter_id=FindLogOutputter(ToOSString(outputter_text.c_str()));
+        if(outputter_id==InvalidLogOutputterId)
+            return nlohmann::json{{"valid",false},{"error","unknown_log_outputter"}};
+    }
+
+    bool ok=false;
+    if(category_id!=0&&outputter_id!=0)
+        ok=SetLogCategoryOutputterLevel(static_cast<LogCategoryId>(category_id),
+                                        static_cast<LogOutputterId>(outputter_id),level);
+    else if(category_id!=0)
+        ok=SetLogCategoryLevel(static_cast<LogCategoryId>(category_id),level);
+    else if(outputter_id!=0)
+        ok=SetLogOutputterLevel(static_cast<LogOutputterId>(outputter_id),level);
+    else
+        return nlohmann::json{{"valid",false},{"error","missing_filter_target"}};
+
+    if(!ok)
+        return nlohmann::json{{"valid",false},{"error","filter_update_failed"}};
+
+    return nlohmann::json{
+        {"valid",true},
+        {"category_id",category_id},
+        {"outputter_id",outputter_id},
+        {"level",LogLevelName(level)}};
+}
+
+static nlohmann::json MakeTelemetryFrameJSON(const debug_bridge::Request &request)
+{
+    uint64_t frame_serial=0;
+    const bool has_frame=request.GetParamUInt64("frame_serial",frame_serial);
+
+    nlohmann::json cpu_profile=nlohmann::json{{"valid",false}};
+    hgl::ecs::FrameProfiler::Snapshot snapshot;
+    if(hgl::ecs::FrameProfiler::GetSnapshot(snapshot)&&snapshot.valid)
+    {
+        nlohmann::json slots=nlohmann::json::array();
+        for(uint32_t i=0;i<hgl::ecs::kFrameProfileSlotCount;++i)
+            slots.push_back({{"name",hgl::ecs::GetFrameProfileSlotName(static_cast<hgl::ecs::FrameProfileSlot>(i))},
+                             {"us",snapshot.us[i]}});
+
+        nlohmann::json counts=nlohmann::json::array();
+        for(uint32_t i=0;i<hgl::ecs::kFrameProfileCountCount;++i)
+            counts.push_back({{"name",hgl::ecs::GetFrameProfileCountName(static_cast<hgl::ecs::FrameProfileCount>(i))},
+                              {"value",snapshot.count[i]}});
+
+        cpu_profile={
+            {"valid",true},
+            {"slots",slots},
+            {"counts",counts},
+            {"total_us",snapshot.total_us},
+            {"samples",snapshot.samples},
+            {"dropped",snapshot.dropped}};
+    }
+
+    return nlohmann::json{
+        {"valid",true},
+        {"frame_serial",has_frame?frame_serial:0ull},
+        {"cpu_profile",cpu_profile},
+        {"gpu_profile",MakeMetricsJSON()},
+        {"render_health",debug_bridge::DebugJsonFromText(RenderHealthLedger::GetStatusJSON())},
+        {"logs",MakeLogsJSON(request,has_frame,frame_serial)}};
 }
 
 static nlohmann::json MakeDebugViewJSON()
@@ -1459,6 +1667,12 @@ bool DebugBridgeServer::Execute()
 
         if(method=="get_render_health")
             result=debug_bridge::DebugJsonFromText(RenderHealthLedger::GetStatusJSON());
+        else if(method=="get_logs")
+            result=MakeLogsJSON(parsed);
+        else if(method=="set_log_filter")
+            result=SetLogFilterJSON(parsed);
+        else if(method=="get_telemetry_frame")
+            result=MakeTelemetryFrameJSON(parsed);
         else if(method=="get_pass_metrics")
             result=MakeMetricsJSON();
         else if(method=="get_cpu_metrics")

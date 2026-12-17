@@ -91,7 +91,9 @@ namespace hgl::vk::debug_bridge
                      "baseline_world_id","baseline_frame_serial",
                      "rejected_world_id","rejected_frame_serial",
                      "candidate_count","passed_count","rejected_count",
-                     "not_evaluated_count","overflow_count","timeout_ms"};
+                     "not_evaluated_count","overflow_count","timeout_ms",
+                     "after_sequence","max_count","category_id","thread_id",
+                     "outputter_id"};
                 for(const char *key:unsigned_keys)
                 {
                     if(snapshot_method && ::strcmp(key,"world_id")==0)
@@ -111,7 +113,8 @@ namespace hgl::vk::debug_bridge
                 // 用无符号数，新快照方法用十进制字符串，类型由各自处理器校验。
                 static const char *string_keys[]=
                     {"mode","policy","attachment","name","entity","id","cursor",
-                     "execution","cull_mode","capture_point","fault"};
+                     "execution","cull_mode","capture_point","fault",
+                     "level","min_level","category","outputter"};
                 int entity_aliases=0;
                 for(const char *key:string_keys)
                 {
