@@ -64,7 +64,7 @@ namespace hgl::ecs
             {
                 if (pi < 0 || static_cast<size_t>(pi) >= content.assets.size())
                 {
-                    MLogError(ECSMaterial, u8"[BuildMultiMaterialModelTemplate] Invalid primitive index: %d", pi);
+                    MLogErrorF(ECSMaterial,"[BuildMultiMaterialModelTemplate] Invalid primitive index: {}", pi);
                     return 0;
                 }
                 const auto &asset = content.assets[static_cast<size_t>(pi)];
@@ -72,7 +72,7 @@ namespace hgl::ecs
                     ? asset.GetMaterialIndex() : parts.GetCount();
                 if (material_index < 0 || material_index >= desc.material_inputs.GetCount())
                 {
-                    MLogError(ECSMaterial, u8"[BuildMultiMaterialModelTemplate] Missing material input: %d", material_index);
+                    MLogErrorF(ECSMaterial,"[BuildMultiMaterialModelTemplate] Missing material input: {}", material_index);
                     return 0;
                 }
                 ModelTemplatePartInput part;
@@ -107,7 +107,7 @@ namespace hgl::ecs
 
         if (!registry || !context || !parts || part_count == 0u)
         {
-            MLogError(ECSMaterial, u8"[BuildMultiMaterialModelTemplate] registry 或 context 为空");
+            MLogErrorF(ECSMaterial,"[BuildMultiMaterialModelTemplate] registry 或 context 为空");
             return kInvalidModelTemplateID;
         }
 
@@ -115,7 +115,7 @@ namespace hgl::ecs
         ModelTemplateMaterialTable *mat_table = context->RenderData().TemplateMaterials();
         if (!runtime_table || !mat_table)
         {
-            MLogError(ECSMaterial, u8"[BuildMultiMaterialModelTemplate] Material tables unavailable");
+            MLogErrorF(ECSMaterial,"[BuildMultiMaterialModelTemplate] Material tables unavailable");
             return kInvalidModelTemplateID;
         }
         auto *graphics = context->Environment().GetGraphicsContext();
@@ -124,7 +124,7 @@ namespace hgl::ecs
          || !part_pool || part_count >= part_pool->GetRowCapacity()
          || part_count > uint32_t(INT32_MAX))
         {
-            MLogError(ECSMaterial, u8"[BuildMultiMaterialModelTemplate] Invalid resource domain or part capacity=%u", part_count);
+            MLogErrorF(ECSMaterial,"[BuildMultiMaterialModelTemplate] Invalid resource domain or part capacity={}", part_count);
             return kInvalidModelTemplateID;
         }
 
@@ -139,7 +139,7 @@ namespace hgl::ecs
             const auto *row = runtime_table->Get(input.material.runtime_row);
             if (input.material.runtime_row != INVALID_MATERIAL_RUNTIME_ROW_ID && !row)
             {
-                MLogError(ECSMaterial, u8"[BuildMultiMaterialModelTemplate] Dead material row: part=%u row=%u",
+                MLogErrorF(ECSMaterial,"[BuildMultiMaterialModelTemplate] Dead material row: part={} row={}",
                           p, input.material.runtime_row);
                 return kInvalidModelTemplateID;
             }
@@ -154,7 +154,7 @@ namespace hgl::ecs
              || !registry->IsActive(::hgl::scene::GlobalSSBOType::MeshDrawParams,
                                     input.geometry->GetPublishedGeometryID()))
             {
-                MLogError(ECSMaterial, u8"[BuildMultiMaterialModelTemplate] Geometry belongs to an unavailable domain: part=%u", p);
+                MLogErrorF(ECSMaterial,"[BuildMultiMaterialModelTemplate] Geometry belongs to an unavailable domain: part={}", p);
                 return kInvalidModelTemplateID;
             }
         }
@@ -293,14 +293,14 @@ namespace hgl::ecs
         const uint32_t template_id = registry->Acquire(::hgl::scene::GlobalSSBOType::ModelTemplatePool);
         if (template_id == vk::ActiveRowPool::InvalidRowID)
         {
-            MLogError(ECSMaterial, u8"[BuildMultiMaterialModelTemplate] ModelTemplatePool 发号失败");
+            MLogErrorF(ECSMaterial,"[BuildMultiMaterialModelTemplate] ModelTemplatePool 发号失败");
             return kInvalidModelTemplateID;
         }
 
         const uint32_t part_first = registry->AcquireRowRange(::hgl::scene::GlobalSSBOType::ModelPartPool, part_count);
         if (part_first == vk::ActiveRowPool::InvalidRowID)
         {
-            MLogError(ECSMaterial, u8"[BuildMultiMaterialModelTemplate] ModelPartPool 发号失败，count=%u", part_count);
+            MLogErrorF(ECSMaterial,"[BuildMultiMaterialModelTemplate] ModelPartPool 发号失败，count={}", part_count);
             registry->ReleaseID(::hgl::scene::GlobalSSBOType::ModelTemplatePool, template_id);
             return kInvalidModelTemplateID;
         }
@@ -336,7 +336,7 @@ namespace hgl::ecs
         // 7. 写入 GPU 部件区间
         if (!registry->WriteRowRange(::hgl::scene::GlobalSSBOType::ModelPartPool, part_first, part_rows.GetData(), part_count))
         {
-            MLogError(ECSMaterial, u8"[BuildMultiMaterialModelTemplate] ModelPartPool 写入失败");
+            MLogErrorF(ECSMaterial,"[BuildMultiMaterialModelTemplate] ModelPartPool 写入失败");
             registry->ReleaseRowRange(::hgl::scene::GlobalSSBOType::ModelPartPool, part_first, part_count);
             registry->ReleaseID(::hgl::scene::GlobalSSBOType::ModelTemplatePool, template_id);
             return kInvalidModelTemplateID;
@@ -359,7 +359,7 @@ namespace hgl::ecs
 
         if (!registry->Write(::hgl::scene::GlobalSSBOType::ModelTemplatePool, template_id, trow))
         {
-            MLogError(ECSMaterial, u8"[BuildMultiMaterialModelTemplate] ModelTemplatePool 写入失败");
+            MLogErrorF(ECSMaterial,"[BuildMultiMaterialModelTemplate] ModelTemplatePool 写入失败");
             registry->ReleaseRowRange(::hgl::scene::GlobalSSBOType::ModelPartPool, part_first, part_count);
             registry->ReleaseID(::hgl::scene::GlobalSSBOType::ModelTemplatePool, template_id);
             return kInvalidModelTemplateID;
@@ -395,7 +395,7 @@ namespace hgl::ecs
 
         if (!mat_table->RegisterBinding(binding))
         {
-            MLogError(ECSMaterial, u8"[BuildMultiMaterialModelTemplate] Binding publication failed: template=%u", template_id);
+            MLogErrorF(ECSMaterial,"[BuildMultiMaterialModelTemplate] Binding publication failed: template={}", template_id);
             registry->ReleaseRowRange(::hgl::scene::GlobalSSBOType::ModelPartPool, part_first, part_count);
             registry->ReleaseID(::hgl::scene::GlobalSSBOType::ModelTemplatePool, template_id);
             return kInvalidModelTemplateID;
@@ -445,12 +445,12 @@ namespace hgl::ecs
             switch (registry->BindModelTemplateGeometry(template_id, parts[p].geometry_handle))
             {
                 case scene::ModelTemplateGeometryBind::Rejected:
-                    MLogError(ECSMaterial, u8"[BuildMultiMaterialModelTemplate] 模板→几何依赖边登记失败: template=%u part=%u",
+                    MLogErrorF(ECSMaterial,"[BuildMultiMaterialModelTemplate] 模板→几何依赖边登记失败: template={} part={}",
                               template_id, p);
                     if (!DestroyMultiMaterialModelTemplate(registry, context, template_id,
                                                            registry->GetModelTemplateHandle(template_id)))
                     {
-                        MLogError(ECSMaterial, u8"[BuildMultiMaterialModelTemplate] 依赖边失败的模板回滚未完成: template=%u",
+                        MLogErrorF(ECSMaterial,"[BuildMultiMaterialModelTemplate] 依赖边失败的模板回滚未完成: template={}",
                                   template_id);
                     }
                     return kInvalidModelTemplateID;
@@ -481,15 +481,15 @@ namespace hgl::ecs
 
         if (!registry || !context || geometry_id == 0)
         {
-            MLogError(ECSMaterial, u8"[BuildSinglePrimitiveModelTemplate] 参数无效: registry=%p, context=%p, geometry_id=%u",
-                      registry, context, geometry_id);
+            MLogErrorF(ECSMaterial, "[BuildSinglePrimitiveModelTemplate] 参数无效: registry={:p}, context={:p}, geometry_id={}",
+                       static_cast<const void*>(registry), static_cast<const void*>(context), geometry_id);
             return kInvalidModelTemplateID;
         }
 
         ModelTemplateMaterialTable *mat_table = context->RenderData().TemplateMaterials();
         if (!mat_table)
         {
-            MLogError(ECSMaterial, u8"[BuildSinglePrimitiveModelTemplate] context 未初始化 ModelTemplateMaterialTable");
+            MLogErrorF(ECSMaterial,"[BuildSinglePrimitiveModelTemplate] context 未初始化 ModelTemplateMaterialTable");
             return kInvalidModelTemplateID;
         }
 
@@ -510,14 +510,14 @@ namespace hgl::ecs
         const uint32_t template_id = registry->Acquire(::hgl::scene::GlobalSSBOType::ModelTemplatePool);
         if (template_id == vk::ActiveRowPool::InvalidRowID)
         {
-            MLogError(ECSMaterial, u8"[BuildSinglePrimitiveModelTemplate] ModelTemplatePool 发号失败");
+            MLogErrorF(ECSMaterial,"[BuildSinglePrimitiveModelTemplate] ModelTemplatePool 发号失败");
             return kInvalidModelTemplateID;
         }
 
         const uint32_t part_first = registry->AcquireRowRange(::hgl::scene::GlobalSSBOType::ModelPartPool, 1);
         if (part_first == vk::ActiveRowPool::InvalidRowID)
         {
-            MLogError(ECSMaterial, u8"[BuildSinglePrimitiveModelTemplate] ModelPartPool 发号失败");
+            MLogErrorF(ECSMaterial,"[BuildSinglePrimitiveModelTemplate] ModelPartPool 发号失败");
             registry->ReleaseID(::hgl::scene::GlobalSSBOType::ModelTemplatePool, template_id);
             return kInvalidModelTemplateID;
         }
@@ -550,7 +550,7 @@ namespace hgl::ecs
 
         if (!registry->WriteRowRange(::hgl::scene::GlobalSSBOType::ModelPartPool, part_first, &part_row, 1))
         {
-            MLogError(ECSMaterial, u8"[BuildSinglePrimitiveModelTemplate] ModelPartPool 写入失败");
+            MLogErrorF(ECSMaterial,"[BuildSinglePrimitiveModelTemplate] ModelPartPool 写入失败");
             registry->ReleaseRowRange(::hgl::scene::GlobalSSBOType::ModelPartPool, part_first, 1);
             registry->ReleaseID(::hgl::scene::GlobalSSBOType::ModelTemplatePool, template_id);
             return kInvalidModelTemplateID;
@@ -567,7 +567,7 @@ namespace hgl::ecs
 
         if (!registry->Write(::hgl::scene::GlobalSSBOType::ModelTemplatePool, template_id, tmpl_row))
         {
-            MLogError(ECSMaterial, u8"[BuildSinglePrimitiveModelTemplate] ModelTemplatePool 写入失败");
+            MLogErrorF(ECSMaterial,"[BuildSinglePrimitiveModelTemplate] ModelTemplatePool 写入失败");
             registry->ReleaseRowRange(::hgl::scene::GlobalSSBOType::ModelPartPool, part_first, 1);
             registry->ReleaseID(::hgl::scene::GlobalSSBOType::ModelTemplatePool, template_id);
             return kInvalidModelTemplateID;
@@ -591,7 +591,7 @@ namespace hgl::ecs
 
         if (!mat_table->RegisterBinding(binding))
         {
-            MLogError(ECSMaterial, u8"[BuildSinglePrimitiveModelTemplate] RegisterBinding 失败");
+            MLogErrorF(ECSMaterial,"[BuildSinglePrimitiveModelTemplate] RegisterBinding 失败");
             registry->ReleaseRowRange(::hgl::scene::GlobalSSBOType::ModelPartPool, part_first, 1);
             registry->ReleaseID(::hgl::scene::GlobalSSBOType::ModelTemplatePool, template_id);
             return kInvalidModelTemplateID;
@@ -661,12 +661,12 @@ namespace hgl::ecs
         // 依赖图在场却登记失败：此时模板引用着一条无法被退休流程看见的几何行，
         // 顺序不变式既不成立也无法事后补。宁可让本次构建失败（调用方按「无模板」处理），
         // 也不能留下一个不受保护的模板。
-        MLogError(ECSMaterial, u8"[BuildSinglePrimitiveModelTemplate] template.geometry 依赖边登记失败，回滚模板 row=%u",
+        MLogErrorF(ECSMaterial,"[BuildSinglePrimitiveModelTemplate] template.geometry 依赖边登记失败，回滚模板 row={}",
                   template_id);
         if (!DestroyMultiMaterialModelTemplate(registry, context, template_id,
                                               registry->GetModelTemplateHandle(template_id)))
         {
-            MLogError(ECSMaterial, u8"[BuildSinglePrimitiveModelTemplate] 回滚失败，模板 row=%u 仍驻留", template_id);
+            MLogErrorF(ECSMaterial,"[BuildSinglePrimitiveModelTemplate] 回滚失败，模板 row={} 仍驻留", template_id);
         }
         return scene::ssbo::kInvalidModelTemplateID;
     }
@@ -681,7 +681,7 @@ namespace hgl::ecs
 
         if (!registry || !context)
         {
-            MLogError(ECSMaterial, u8"[DestroyMultiMaterialModelTemplate] Missing registry/context");
+            MLogErrorF(ECSMaterial,"[DestroyMultiMaterialModelTemplate] Missing registry/context");
             return false;
         }
         // 身份守卫（模型模板身份 P0）：调用方携带原始句柄时，必须仍解析到本行才允许退休。
@@ -689,7 +689,7 @@ namespace hgl::ecs
         if (expected_handle.IsValid()
          && registry->ResolveModelTemplateID(expected_handle) != template_id)
         {
-            MLogError(ECSMaterial, u8"[DestroyMultiMaterialModelTemplate] Stale template identity for row=%u; refuse to retire reused row",
+            MLogErrorF(ECSMaterial,"[DestroyMultiMaterialModelTemplate] Stale template identity for row={}; refuse to retire reused row",
                       template_id);
             return false;
         }
@@ -701,7 +701,7 @@ namespace hgl::ecs
         });
         if (referenced)
         {
-            MLogError(ECSMaterial, u8"[DestroyMultiMaterialModelTemplate] Template still has live instances: %u", template_id);
+            MLogErrorF(ECSMaterial,"[DestroyMultiMaterialModelTemplate] Template still has live instances: {}", template_id);
             return false;
         }
         auto *table = context->RenderData().TemplateMaterials();
@@ -720,15 +720,14 @@ namespace hgl::ecs
         //    份额机制不记录持有者，因此只能靠计数区分「我这 1 份」与「别人那份」。
         if (has_binding && registry->ModelTemplateShareCount(template_handle) > 1)
         {
-            MLogError(ECSMaterial, u8"[DestroyMultiMaterialModelTemplate] Template %u still has other consumers; "
-                      u8"binding and share kept", template_id);
+            MLogErrorF(ECSMaterial,"[DestroyMultiMaterialModelTemplate] Template {} still has other consumers; binding and share kept", template_id);
             return false;
         }
 
         // ③ 交本表份额（不发脾气：失败说明份额状态与预期不符，保持原样）。
         if (has_binding && !table->ReleaseTemplateShare(template_id))
         {
-            MLogError(ECSMaterial, u8"[DestroyMultiMaterialModelTemplate] Cannot release template share: %u", template_id);
+            MLogErrorF(ECSMaterial,"[DestroyMultiMaterialModelTemplate] Cannot release template share: {}", template_id);
             return false;
         }
 
@@ -746,8 +745,7 @@ namespace hgl::ecs
             // 预检已过、份额已降为 0，失败只可能来自行状态的时序变化：
             // 就地恢复本表份额，绝不留一个没有保护的活绑定。
             if (has_binding && !table->AcquireTemplateShare(template_id))
-                MLogError(ECSMaterial, u8"[DestroyMultiMaterialModelTemplate] Retire failed AND share restore failed "
-                          u8"for template %u (binding is unprotected)", template_id);
+                MLogErrorF(ECSMaterial,"[DestroyMultiMaterialModelTemplate] Retire failed AND share restore failed for template {} (binding is unprotected)", template_id);
 
             return false;
         }

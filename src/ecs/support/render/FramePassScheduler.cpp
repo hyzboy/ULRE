@@ -487,7 +487,7 @@ namespace hgl::ecs
     {
         if(!texture || !texture->GetImage())
         {
-            MLogError(ECSRender, "[FramePassScheduler] Cannot track a null or uninitialized texture");
+            MLogErrorF(ECSRender,"[FramePassScheduler] Cannot track a null or uninitialized texture");
             return {};
         }
 
@@ -545,7 +545,7 @@ namespace hgl::ecs
         if(!texture.IsValid()
          || texture.index>=static_cast<uint32_t>(textures.GetCount()))
         {
-            MLogError(ECSRender, "[FramePassScheduler] Invalid texture use declaration");
+            MLogErrorF(ECSRender,"[FramePassScheduler] Invalid texture use declaration");
             return false;
         }
 
@@ -588,7 +588,7 @@ namespace hgl::ecs
          || layout==VK_IMAGE_LAYOUT_UNDEFINED
          || range.level_count==0 || range.layer_count==0)
         {
-            MLogError(ECSRender, "[FramePassScheduler] Invalid texture use declaration");
+            MLogErrorF(ECSRender,"[FramePassScheduler] Invalid texture use declaration");
             return false;
         }
 
@@ -603,7 +603,7 @@ namespace hgl::ecs
             || range.base_mip + range.level_count > tracked->GetMipLevel()
             || range.base_layer + range.layer_count > layer_limit)
             {
-                MLogError(ECSRender, "[FramePassScheduler] vk::Texture use range is not a subset of the resource");
+                MLogErrorF(ECSRender,"[FramePassScheduler] vk::Texture use range is not a subset of the resource");
                 return false;
             }
         }
@@ -644,7 +644,7 @@ namespace hgl::ecs
 
             if(existing.state.layout!=layout)
             {
-                MLogError(ECSRender, "[FramePassScheduler] One pass declares incompatible layouts for a texture");
+                MLogErrorF(ECSRender,"[FramePassScheduler] One pass declares incompatible layouts for a texture");
                 return false;
             }
 
@@ -687,7 +687,7 @@ namespace hgl::ecs
     {
         if(!buffer)
         {
-            MLogError(ECSRender, "[FramePassScheduler] Invalid buffer group use declaration");
+            MLogErrorF(ECSRender,"[FramePassScheduler] Invalid buffer group use declaration");
             return false;
         }
 
@@ -714,7 +714,7 @@ namespace hgl::ecs
          || buffer==VK_NULL_HANDLE
          || stage==VK_PIPELINE_STAGE_2_NONE)
         {
-            MLogError(ECSRender, "[FramePassScheduler] Invalid buffer group use declaration");
+            MLogErrorF(ECSRender,"[FramePassScheduler] Invalid buffer group use declaration");
             return false;
         }
 
@@ -772,7 +772,7 @@ namespace hgl::ecs
     {
         if(collecting_setup || !pass.name)
         {
-            MLogError(ECSRender, "[FramePassScheduler] Cannot add a nested pass or a pass without a name");
+            MLogErrorF(ECSRender,"[FramePassScheduler] Cannot add a nested pass or a pass without a name");
             return false;
         }
 
@@ -795,7 +795,7 @@ namespace hgl::ecs
             buffer_uses.Resize(static_cast<int>(pass.buffer_use_begin));
             shadow_texture_uses.Resize(static_cast<int>(pass.shadow_texture_use_begin));
             shadow_buffer_uses.Resize(static_cast<int>(pass.shadow_buffer_use_begin));
-            MLogError(ECSRender, "[FramePassScheduler] Resource setup failed for pass '%s'",pass.name);
+            MLogErrorF(ECSRender,"[FramePassScheduler] Resource setup failed for pass '{}'",pass.name);
             return false;
         }
 
@@ -839,7 +839,7 @@ namespace hgl::ecs
          || stage==VK_PIPELINE_STAGE_2_NONE
          || range.level_count==0 || range.layer_count==0)
         {
-            MLogError(ECSRender, "[FramePassScheduler] Invalid shadow texture declaration");
+            MLogErrorF(ECSRender,"[FramePassScheduler] Invalid shadow texture declaration");
             return false;
         }
 
@@ -872,7 +872,7 @@ namespace hgl::ecs
     {
         if(!buffer)
         {
-            MLogError(ECSRender, "[FramePassScheduler] Invalid shadow buffer declaration");
+            MLogErrorF(ECSRender,"[FramePassScheduler] Invalid shadow buffer declaration");
             return false;
         }
 
@@ -897,7 +897,7 @@ namespace hgl::ecs
         if(!collecting_setup || native==VK_NULL_HANDLE || byte_size==0
          || stage==VK_PIPELINE_STAGE_2_NONE)
         {
-            MLogError(ECSRender, "[FramePassScheduler] Invalid shadow buffer declaration");
+            MLogErrorF(ECSRender,"[FramePassScheduler] Invalid shadow buffer declaration");
             return false;
         }
 
@@ -906,7 +906,7 @@ namespace hgl::ecs
         if(offset > byte_size || resolved_size==0
         || offset + resolved_size > byte_size)
         {
-            MLogError(ECSRender, "[FramePassScheduler] Shadow buffer declaration exceeds the resource");
+            MLogErrorF(ECSRender,"[FramePassScheduler] Shadow buffer declaration exceeds the resource");
             return false;
         }
 
@@ -940,7 +940,7 @@ namespace hgl::ecs
     {
         if(!name || !record)
         {
-            MLogError(ECSRender, "[FramePassScheduler] Compute pass requires a name and a record callback");
+            MLogErrorF(ECSRender,"[FramePassScheduler] Compute pass requires a name and a record callback");
             return false;
         }
 
@@ -962,7 +962,7 @@ namespace hgl::ecs
     {
         if(!name || !render_target || !record)
         {
-            MLogError(ECSRender, "[FramePassScheduler] Graphics pass requires a name, target, and record callback");
+            MLogErrorF(ECSRender,"[FramePassScheduler] Graphics pass requires a name, target, and record callback");
             return false;
         }
 
@@ -1245,7 +1245,7 @@ namespace hgl::ecs
 
         if(!applied)
         {
-            MLogError(ECSRender, "[FramePassScheduler] Resource transition failed for pass '%s'",pass.name);
+            MLogErrorF(ECSRender,"[FramePassScheduler] Resource transition failed for pass '{}'",pass.name);
             last_pass_abort_reason = FrameTransactionAbortReason::ApplyResourcesFailed;
 #if ULRE_ENABLE_DEBUG_BRIDGE
             vk::SyncTrace::ClearPassIdentity();
@@ -1275,7 +1275,7 @@ namespace hgl::ecs
 
             if(!record_ok)
             {
-                MLogError(ECSRender, "[FramePassScheduler] Compute recording failed for pass '%s'",pass.name);
+                MLogErrorF(ECSRender,"[FramePassScheduler] Compute recording failed for pass '{}'",pass.name);
                 last_pass_abort_reason = FrameTransactionAbortReason::ComputeRecordFailed;
             }
             else
@@ -1303,7 +1303,7 @@ namespace hgl::ecs
         {
             // 旧实现在这里直接 return false，把 pass 身份留在了 trace 里：
             // 之后同帧的任何记录都会被错误归因到失败的 pass 上。
-            MLogError(ECSRender, "[FramePassScheduler] Could not begin graphics pass '%s'",pass.name);
+            MLogErrorF(ECSRender,"[FramePassScheduler] Could not begin graphics pass '{}'",pass.name);
             last_pass_abort_reason = FrameTransactionAbortReason::BeginRenderingFailed;
 #if ULRE_ENABLE_DEBUG_BRIDGE
             vk::SyncTrace::ClearPassIdentity();
@@ -1348,7 +1348,7 @@ namespace hgl::ecs
 
         if(!record_ok)
         {
-            MLogError(ECSRender, "[FramePassScheduler] Graphics recording failed for pass '%s'",pass.name);
+            MLogErrorF(ECSRender,"[FramePassScheduler] Graphics recording failed for pass '{}'",pass.name);
             last_pass_abort_reason = FrameTransactionAbortReason::GraphicsRecordFailed;
         }
 #if ULRE_ENABLE_DEBUG_BRIDGE
@@ -1386,7 +1386,7 @@ namespace hgl::ecs
         // ——半帧的布局事实不可证明，只能退回 UNKNOWN（无历史）。
         if(frame_transaction_state == FrameTransactionState::Aborted && queue_submitted_ok)
         {
-            MLogWarning(ECSRender, "[FramePassScheduler] PublishCommittedState ignored on aborted frame transaction reason=%s",
+            MLogWarningF(ECSRender,"[FramePassScheduler] PublishCommittedState ignored on aborted frame transaction reason={}",
                         FrameTransactionAbortReasonName(frame_transaction_abort_reason));
             PublishCommittedState(false);
             return;
@@ -1632,7 +1632,7 @@ namespace hgl::ecs
     {
         if(!buffer)
         {
-            MLogError(ECSRender, "[FramePassScheduler] Invalid shadow buffer read declaration");
+            MLogErrorF(ECSRender,"[FramePassScheduler] Invalid shadow buffer read declaration");
             return false;
         }
 
@@ -1656,14 +1656,14 @@ namespace hgl::ecs
         if(!collecting_setup || native==VK_NULL_HANDLE || byte_size==0
          || stage==VK_PIPELINE_STAGE_2_NONE)
         {
-            MLogError(ECSRender, "[FramePassScheduler] Invalid shadow buffer read declaration");
+            MLogErrorF(ECSRender,"[FramePassScheduler] Invalid shadow buffer read declaration");
             return false;
         }
 
         // 读声明只允许读访问位：误带写位说明调用方想声明写，应走 DeclareShadowBuffer。
         if(!IsReadOnlyAccess(access))
         {
-            MLogError(ECSRender, "[FramePassScheduler] Shadow buffer read declaration must not carry write access");
+            MLogErrorF(ECSRender,"[FramePassScheduler] Shadow buffer read declaration must not carry write access");
             return false;
         }
 
@@ -1672,7 +1672,7 @@ namespace hgl::ecs
 
         if(!ResolveBufferRange(byte_size,offset,size,resolved_offset,resolved_size))
         {
-            MLogError(ECSRender, "[FramePassScheduler] Shadow buffer read declaration exceeds the resource");
+            MLogErrorF(ECSRender,"[FramePassScheduler] Shadow buffer read declaration exceeds the resource");
             return false;
         }
 
@@ -1889,7 +1889,7 @@ namespace hgl::ecs
 
             // 缺的就是 M-02（附件初态登记）：它属计划器独占、不在回退白名单内，
             // 因此只能拒绝 automatic，不能留给 legacy 发半套屏障。
-            MLogWarning(ECSRender, "[FramePassScheduler] %s texture use %u has edge %s (%s) outside planner coverage",
+            MLogWarningF(ECSRender,"[FramePassScheduler] {} texture use {} has edge {} ({}) outside planner coverage",
                         kind,
                         index,
                         FixedSyncEdgeName(FixedSyncEdge::M02_AttachmentInitialLayout),
@@ -2165,7 +2165,7 @@ namespace hgl::ecs
             last_pass_abort_reason = collecting_setup
                 ? FrameTransactionAbortReason::SetupNotClosed
                 : FrameTransactionAbortReason::NullCommandBuffer;
-            MLogError(ECSRender, "[FramePassScheduler] Execute requires a recording command buffer and a closed setup phase (%s)",
+            MLogErrorF(ECSRender,"[FramePassScheduler] Execute requires a recording command buffer and a closed setup phase ({})",
                       FrameTransactionAbortReasonName(last_pass_abort_reason));
             return false;
         }
@@ -2176,7 +2176,7 @@ namespace hgl::ecs
             // 本帧已发过命令（或已中途失败）。同一帧内再次 Execute 会把两批前提
             // 混进同一个命令缓冲（半帧切换），必须显式 ResetFrame 开启新帧。
             AbortFrameTransaction(FrameTransactionAbortReason::ReentryWithoutReset);
-            MLogError(ECSRender, "[FramePassScheduler] Execute called twice without ResetFrame; frame transaction aborted");
+            MLogErrorF(ECSRender,"[FramePassScheduler] Execute called twice without ResetFrame; frame transaction aborted");
             return false;
         }
 
@@ -2192,7 +2192,7 @@ namespace hgl::ecs
         if(!frame_sync_policy.frozen)
         {
             // 未经帧边界就直接 Execute 的调用方：补播种一次并留痕，行为与旧版等价。
-            MLogWarning(ECSRender, "[FramePassScheduler] Execute called without ResetFrame; seeding sync policy");
+            MLogWarningF(ECSRender,"[FramePassScheduler] Execute called without ResetFrame; seeding sync policy");
             SeedFrameSyncPolicy();
         }
 
@@ -2208,7 +2208,7 @@ namespace hgl::ecs
             {
                 // 计划不完整：本帧整帧回退 legacy，避免半接管。
                 frame_sync_fallback_reason = FrameSyncFallbackReason::PlanIncomplete;
-                MLogWarning(ECSRender, "[FramePassScheduler] automatic plan failed status=%d; falling back to legacy",
+                MLogWarningF(ECSRender,"[FramePassScheduler] automatic plan failed status={}; falling back to legacy",
                             static_cast<int>(auto_status));
                 auto_enabled = false;
             }
@@ -2221,7 +2221,7 @@ namespace hgl::ecs
                 if(violation != FrameSyncFallbackReason::None)
                 {
                     frame_sync_fallback_reason = violation;
-                    MLogWarning(ECSRender, "[FramePassScheduler] automatic refused by edge whitelist reason=%s; falling back to legacy",
+                    MLogWarningF(ECSRender,"[FramePassScheduler] automatic refused by edge whitelist reason={}; falling back to legacy",
                                 FrameSyncFallbackReasonName(violation));
                     auto_enabled = false;
                 }

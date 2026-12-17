@@ -199,14 +199,14 @@ namespace hgl::ecs
 
             if(!slice_valid)
             {
-                MLogError(ECSRender, "[PipelineMaterialRenderer] invalid command slice base=%u pass_base=%u",
+                MLogErrorF(ECSRender,"[PipelineMaterialRenderer] invalid command slice base={} pass_base={}",
                           slice.cmd_base,pass_block_base);
                 return;
             }
 
             // 诊断接线（`ULRE_DEBUG.toml` 的 `channels.batch/cull = true`）：绘制侧读的槽/切片 —— 与派发侧对照
             if (ULRE_DEBUG_ON(Batch))
-                MLogInfo(ECSRender, "[T5][TRACE] flush stream=%u cmd_base=%u cmds=%u gpu_driven=%d inst_base=%u inst_rows=%u pass=%u",
+                MLogInfoF(ECSRender,"[T5][TRACE] flush stream={} cmd_base={} cmds={} gpu_driven={} inst_base={} inst_rows={} pass={}",
                          static_cast<uint32_t>(stream), first, cmd_count,
                          cur_owner_batch->gpu_driven_override ? 1 : 0,
                          slice.inst_base, slice.inst_rows, cur_pass_index);
@@ -216,8 +216,7 @@ namespace hgl::ecs
                 engaged_logged_ = true;
 
                 if (ULRE_DEBUG_ON(Batch))
-                    MLogInfo(ECSRender, u8"[IndirectMeshDraw] mesh indirect flush engaged: stream=%u cmd_base=%u cmds=%u"
-                             u8"（gpu_driven=%d inst_base=%u inst_rows=%u）",
+                    MLogInfoF(ECSRender,"[IndirectMeshDraw] mesh indirect flush engaged: stream={} cmd_base={} cmds={}（gpu_driven={} inst_base={} inst_rows={}）",
                              static_cast<uint32_t>(stream), first, cmd_count,
                              cur_owner_batch->gpu_driven_override ? 1 : 0,
                              slice.inst_base, slice.inst_rows);
@@ -246,7 +245,7 @@ namespace hgl::ecs
                 if (false == indirect_use_refused_logged_)
                 {
                     indirect_use_refused_logged_ = true;
-                    MLogWarning(ECSRender, u8"[IndirectMeshDraw] ICB use registration refused, draw skipped: status=%s reason=%s",
+                    MLogWarningF(ECSRender,"[IndirectMeshDraw] ICB use registration refused, draw skipped: status={} reason={}",
                                 vk::FrameSubmitStatusName(use_diag.status), use_diag.reason);
                 }
 
@@ -291,7 +290,7 @@ namespace hgl::ecs
         // 前置条件检查
         if (!rcb)
         {
-            MLogError(ECSRender, "[PipelineMaterialRenderer::Render] No render command buffer");
+            MLogErrorF(ECSRender,"[PipelineMaterialRenderer::Render] No render command buffer");
             return;
         }
 
@@ -300,7 +299,7 @@ namespace hgl::ecs
            && output_stream_mask != CullOutputStreamMask::LateOnly
            && output_stream_mask != CullOutputStreamMask::EarlyAndLate)
         {
-            MLogError(ECSRender, "[PipelineMaterialRenderer::Render] Invalid cull output stream mask=%u",
+            MLogErrorF(ECSRender,"[PipelineMaterialRenderer::Render] Invalid cull output stream mask={}",
                       static_cast<uint32_t>(output_stream_mask));
             return;
         }
@@ -447,7 +446,7 @@ namespace hgl::ecs
                     if (false == model_indirect_use_refused_logged_)
                     {
                         model_indirect_use_refused_logged_ = true;
-                        MLogWarning(ECSRender, u8"[IndirectMeshDraw] model data use registration refused, batch skipped: count=%u status=%s reason=%s",
+                        MLogWarningF(ECSRender,"[IndirectMeshDraw] model data use registration refused, batch skipped: count={} status={} reason={}",
                                     model_use_refused,
                                     vk::FrameSubmitStatusName(model_use_diag.status),
                                     model_use_diag.reason);

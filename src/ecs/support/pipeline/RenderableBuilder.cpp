@@ -40,7 +40,7 @@ namespace hgl::ecs
     void RenderableBuilder::Fail(const char *operation)
     {
         failed = true;
-        MLogError(ECSRender, "[RenderableBuilder] %s failed", operation);
+        MLogErrorF(ECSRender,"[RenderableBuilder] {} failed", operation);
     }
 
     RenderableBuilder &RenderableBuilder::WithTransform(

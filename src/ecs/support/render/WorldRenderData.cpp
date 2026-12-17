@@ -36,7 +36,7 @@ namespace hgl::ecs
     {
         if (!Clear())
         {
-            MLogFatal(ECSRender, u8"WorldRenderData: destruction after unsuccessful clear");
+            MLogFatalF(ECSRender,"WorldRenderData: destruction after unsuccessful clear");
             ::abort();
         }
     }
@@ -47,7 +47,7 @@ namespace hgl::ecs
         {
             if (!camera_info_storage->Create(device, world_name.c_str()))
             {
-                MLogError(ECSRender, "[WorldRenderData] 世界相机行存储（CameraInfoStorage）创建失败");
+                MLogErrorF(ECSRender,"[WorldRenderData] 世界相机行存储（CameraInfoStorage）创建失败");
                 return false;
             }
         }
@@ -282,8 +282,7 @@ namespace hgl::ecs
         auto owner = std::static_pointer_cast<CameraComponent>(camera->weak_from_this().lock());
         if (!owner)
         {
-            MLogError(ECSRender, "[WorldRenderData] 相机 \"%s\" 没有 shared_ptr 宿主，无法认领相机槽"
-                      "（槽账目按宿主弱引用计占用期）", camera->GetName().c_str());
+            MLogErrorF(ECSRender,"[WorldRenderData] 相机 \"{}\" 没有 shared_ptr 宿主，无法认领相机槽（槽账目按宿主弱引用计占用期）", camera->GetName().c_str());
             return false;
         }
 
@@ -311,8 +310,7 @@ namespace hgl::ecs
 
         if (slot == CameraInfoStorage::INVALID_SLOT)
         {
-            MLogError(ECSRender, "[WorldRenderData] 世界相机槽耗尽（上限 %u）：相机 \"%s\" 未拿到槽，"
-                      "本帧不会发布它的相机行——检查是否有相机未归还",
+            MLogErrorF(ECSRender,"[WorldRenderData] 世界相机槽耗尽（上限 {}）：相机 \"{}\" 未拿到槽，本帧不会发布它的相机行——检查是否有相机未归还",
                       CameraInfoStorage::kSlotCapacity, camera->GetName().c_str());
             return false;
         }
@@ -347,7 +345,7 @@ namespace hgl::ecs
         fallback_camera = camera;
         SetDefaultCamera(camera);
 
-        MLogInfo(ECSRender, "[ECS] %s: 世界内没有相机 ⇒ 在 (0,0,0) 生成常驻 fallback 相机（占 0 号槽）",
+        MLogInfoF(ECSRender,"[ECS] {}: 世界内没有相机 ⇒ 在 (0,0,0) 生成常驻 fallback 相机（占 0 号槽）",
                  world_name.c_str());
 
         return fallback_camera.get();

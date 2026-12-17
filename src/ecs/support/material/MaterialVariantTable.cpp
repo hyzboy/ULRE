@@ -21,8 +21,7 @@ namespace hgl::ecs
             if (overflow_warn_count == 0)
             {
                 ++overflow_warn_count;
-                MLogError(ECSMaterial, "[MaterialVariantTable] 变体表超过容量上限 %u（当前记录 %u，新键 build_context=%llu recipe=%llu）"
-                          "——拒绝登记并返回 INVALID；请检查是否有每帧/每实例维度被误加入 MaterialVariantKey",
+                MLogErrorF(ECSMaterial,"[MaterialVariantTable] 变体表超过容量上限 {}（当前记录 {}，新键 build_context={} recipe={}）——拒绝登记并返回 INVALID；请检查是否有每帧/每实例维度被误加入 MaterialVariantKey",
                           kMaterialVariantCapacityLimit,
                           static_cast<uint32_t>(records.size()),
                           static_cast<unsigned long long>(key.program_build_context),

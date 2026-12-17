@@ -117,7 +117,7 @@ namespace hgl::ecs
 
                     if(!use.texture)
                     {
-                        MLogError(ECSRender, "[WorldRenderRunner] step \"%s\" declares use #%u without a texture",
+                        MLogErrorF(ECSRender,"[WorldRenderRunner] step \"{}\" declares use #{} without a texture",
                                   setup->name ? setup->name : "?",static_cast<unsigned>(i));
                         return false;
                     }
@@ -126,7 +126,7 @@ namespace hgl::ecs
 
                     if(!handle.IsValid())
                     {
-                        MLogError(ECSRender, "[WorldRenderRunner] step \"%s\" cannot track declared texture \"%s\"",
+                        MLogErrorF(ECSRender,"[WorldRenderRunner] step \"{}\" cannot track declared texture \"{}\"",
                                   setup->name ? setup->name : "?",
                                   use.name ? use.name : "(unnamed)");
                         return false;
@@ -146,8 +146,7 @@ namespace hgl::ecs
                                              range,
                                              use.discard))
                     {
-                        MLogError(ECSRender, "[WorldRenderRunner] step \"%s\" use \"%s\" rejected "
-                                  "(stage=%llu access=%llu layout=%u mip=[%u,%u) layer=[%u,%u) write=%u discard=%u)",
+                        MLogErrorF(ECSRender,"[WorldRenderRunner] step \"{}\" use \"{}\" rejected (stage={} access={} layout={} mip=[{},{}) layer=[{},{}) write={} discard={})",
                                   setup->name ? setup->name : "?",
                                   use.name ? use.name : "(unnamed)",
                                   static_cast<unsigned long long>(use.stage),
@@ -356,9 +355,7 @@ namespace hgl::ecs
             if (interval > 0 && interval <= 0xFFFF)
                 g_prepass_timing.print_interval = static_cast<uint32_t>(interval);
 
-            MLogInfo(ECSRender, "[PREPASS-TIMING] 启用（ULRE_DEBUG.toml 的 channels.perf=true，"
-                     "间隔 [perf] prepass_interval=%u）：每 %u 个主帧报一次均值；"
-                     "本引擎无 GPU 时间戳 ⇒ 量的是 CPU 可见账（两处 fence 等待 + 其余）",
+            MLogInfoF(ECSRender,"[PREPASS-TIMING] 启用（ULRE_DEBUG.toml 的 channels.perf=true，间隔 [perf] prepass_interval={}）：每 {} 个主帧报一次均值；本引擎无 GPU 时间戳 ⇒ 量的是 CPU 可见账（两处 fence 等待 + 其余）",
                      g_prepass_timing.print_interval, g_prepass_timing.print_interval);
         }
 
@@ -394,10 +391,7 @@ namespace hgl::ecs
             const double rest_us   = total_us - up_us - down_us - begin_us - draw_us - submit_us;
             const double blocked_us = up_us + down_us;
 
-            MLogInfo(ECSRender, "[PREPASS-TIMING] 主帧#%llu（窗口 %u 帧）：主帧均值=%.0fus | 离屏 pass=%.2f 次/帧、"
-                     "合计=%.0fus/帧〔begin=%.0fus（collect/装配/派发） draw=%.0fus submit=%.0fus "
-                     "| 上沿等主帧=%.0fus 下沿等自身=%.0fus | 其余=%.0fus〕"
-                     "阻塞=%.0fus（占总 %.1f%%）⇒ 占主帧 %.1f%%",
+            MLogInfoF(ECSRender,"[PREPASS-TIMING] 主帧#{}（窗口 {} 帧）：主帧均值={:.0f}us | 离屏 pass={:.2f} 次/帧、合计={:.0f}us/帧〔begin={:.0f}us（collect/装配/派发） draw={:.0f}us submit={:.0f}us | 上沿等主帧={:.0f}us 下沿等自身={:.0f}us | 其余={:.0f}us〕阻塞={:.0f}us（占总 {:.1f}%）⇒ 占主帧 {:.1f}%",
                      static_cast<unsigned long long>(T.frames_total), T.frames, frame_us, calls_pf,
                      total_us, begin_us, draw_us, submit_us, up_us, down_us, rest_us,
                      blocked_us,
@@ -446,8 +440,7 @@ namespace hgl::ecs
         // 帧内改动只影响下一帧：冻结快照不动，只留一条可诊断告警。
         if (fixed_path_snapshot.frozen)
         {
-            MLogWarning(ECSRender, u8"[WorldRenderRunner] 固定路径配置在帧内被修改，本帧仍使用冻结快照"
-                        u8"（请求附件数=%u 下一帧生效）",
+            MLogWarningF(ECSRender,"[WorldRenderRunner] 固定路径配置在帧内被修改，本帧仍使用冻结快照（请求附件数={} 下一帧生效）",
                         static_cast<uint32_t>(options.color_attachment_count));
         }
 
@@ -502,7 +495,7 @@ namespace hgl::ecs
             if (next.status != last_fixed_path_invalid_status)
             {
                 last_fixed_path_invalid_status = next.status;
-                MLogWarning(ECSRender, u8"[WorldRenderRunner] 固定路径组合校验失败(%s)，本帧回退到 mode=%d",
+                MLogWarningF(ECSRender,"[WorldRenderRunner] 固定路径组合校验失败({})，本帧回退到 mode={}",
                             FixedPathValidationName(next.status),
                             static_cast<int>(fixed_path_snapshot.frozen
                                                 ? fixed_path_snapshot.mode
@@ -791,7 +784,7 @@ namespace hgl::ecs
             FrameProfileSpan acquire_span(FrameProfileSlot::AcquireSwapchain);
             if (!AcquireSwapchainImage(deltaTime))
             {
-                MLogWarning(ECSRender, "[WorldRenderRunner] AcquireSwapchainImage FAILED");
+                MLogWarningF(ECSRender,"[WorldRenderRunner] AcquireSwapchainImage FAILED");
                 AbortPreparedFrame();
                 return false;
             }
@@ -817,7 +810,7 @@ namespace hgl::ecs
             FrameProfileSpan begin_span(FrameProfileSlot::RenderCoreBegin);
             if (!render_core->BeginFrame())
             {
-                MLogWarning(ECSRender, "[WorldRenderRunner] BeginFrame FAILED");
+                MLogWarningF(ECSRender,"[WorldRenderRunner] BeginFrame FAILED");
                 AbortPreparedFrame();
                 return false;
             }
@@ -903,7 +896,7 @@ namespace hgl::ecs
             submitted = SubmitFrameToRenderTarget(deltaTime, &queue_submit);
             if (!submitted)
             {
-                MLogError(ECSRender, "[WorldRenderRunner] SubmitFrameToRenderTarget FAILED");
+                MLogErrorF(ECSRender,"[WorldRenderRunner] SubmitFrameToRenderTarget FAILED");
             }
             if (auto cull_system = context->GetSystem<GPUCullSystem>())
             {
@@ -1055,8 +1048,7 @@ namespace hgl::ecs
         if(injection_refusals || layout_unknown
          || fallback != FramePassScheduler::FrameSyncFallbackReason::None)
         {
-            MLogInfo(ECSRender, "[SYNC-SCOPE] fallback=%s injection_refusals=%u layout_unknown=%u "
-                     "transaction=%s abort=%s",
+            MLogInfoF(ECSRender,"[SYNC-SCOPE] fallback={} injection_refusals={} layout_unknown={} transaction={} abort={}",
                      FramePassScheduler::FrameSyncFallbackReasonName(fallback),
                      injection_refusals,
                      layout_unknown,
@@ -1068,7 +1060,7 @@ namespace hgl::ecs
 
         if(!vk::SyncTrace::AcquireFrame(world_id,render_frame_cache.frame_serial,lease))
         {
-            MLogInfo(ECSRender, "[SYNC-SHADOW] capture unavailable world=%llu serial=%llu plan_status=%u plan=%u",
+            MLogInfoF(ECSRender,"[SYNC-SHADOW] capture unavailable world={} serial={} plan_status={} plan={}",
                      static_cast<unsigned long long>(world_id),
                      static_cast<unsigned long long>(render_frame_cache.frame_serial),
                      static_cast<unsigned>(frame_pass_scheduler.GetShadowPlanStatus()),
@@ -1097,9 +1089,7 @@ namespace hgl::ecs
                                  options,
                                  report);
 
-        MLogInfo(ECSRender, "[SYNC-SHADOW] valid=%d plan_status=%u plan=%u matched=%u missing=%u "
-                 "actual_auto=%u actual_extra=%u manual_compute=%u manual_graphics=%u failures=%u "
-                 "dropped=%u",
+        MLogInfoF(ECSRender,"[SYNC-SHADOW] valid={} plan_status={} plan={} matched={} missing={} actual_auto={} actual_extra={} manual_compute={} manual_graphics={} failures={} dropped={}",
                  report.valid ? 1 : 0,
                  report.plan_status,
                  report.planned_barriers,
@@ -1115,7 +1105,7 @@ namespace hgl::ecs
         for(uint32_t i=0;i<report.missing_detail_count;++i)
         {
             const vk::SyncContrastDetail &detail = report.missing[i];
-            MLogInfo(ECSRender, "[SYNC-SHADOW]   missing resource=0x%llx kind=%u reason=0x%x",
+            MLogInfoF(ECSRender,"[SYNC-SHADOW]   missing resource=0x{:x} kind={} reason=0x{:x}",
                      static_cast<unsigned long long>(detail.resource),
                      detail.kind,detail.reason);
         }
@@ -1123,7 +1113,7 @@ namespace hgl::ecs
         for(uint32_t i=0;i<report.extra_detail_count;++i)
         {
             const vk::SyncContrastDetail &detail = report.extra[i];
-            MLogInfo(ECSRender, "[SYNC-SHADOW]   extra resource=0x%llx kind=%u pass=%s",
+            MLogInfoF(ECSRender,"[SYNC-SHADOW]   extra resource=0x{:x} kind={} pass={}",
                      static_cast<unsigned long long>(detail.resource),
                      detail.kind,
                      frame_pass_scheduler.GetPassName(detail.pass_index)
@@ -1134,7 +1124,7 @@ namespace hgl::ecs
         for(uint32_t i=0;i<report.failure_detail_count;++i)
         {
             const vk::SyncContrastDetail &detail = report.failures[i];
-            MLogInfo(ECSRender, "[SYNC-SHADOW]   plan-failure use=%u status=%u detail=%u",
+            MLogInfoF(ECSRender,"[SYNC-SHADOW]   plan-failure use={} status={} detail={}",
                      detail.pass_index,detail.reason,detail.kind);
         }
 #endif
@@ -1157,7 +1147,7 @@ namespace hgl::ecs
 
         if (log_prefix && ULRE_DEBUG_ON(PhaseGraph))
         {
-            MLogInfo(ECSRender, "%s phase range %d to %d",
+            MLogInfoF(ECSRender,"{} phase range {} to {}",
                      log_prefix,
                      static_cast<int>(minPhase),
                      static_cast<int>(maxPhase));
@@ -1181,7 +1171,7 @@ namespace hgl::ecs
             : "ForwardPass";
         if(!ExecuteScheduledMainFrame(pass_name,RecordDrawOnlyPass,
                                       &draw_context,deltaTime))
-            MLogError(ECSRender, "[WorldRenderRunner::RenderDrawOnly] scheduled %s failed", pass_name);
+            MLogErrorF(ECSRender,"[WorldRenderRunner::RenderDrawOnly] scheduled {} failed", pass_name);
 
         if (current_render_cmd == cmd)
             current_render_cmd = nullptr;
@@ -1284,7 +1274,7 @@ namespace hgl::ecs
                                     : render_core->GetRenderCmd();
         if(!target || !cmd)
         {
-            MLogError(ECSRender, "[WorldRenderRunner] Cannot record scheduled pass without a target and command buffer");
+            MLogErrorF(ECSRender,"[WorldRenderRunner] Cannot record scheduled pass without a target and command buffer");
             return false;
         }
 
@@ -1348,7 +1338,7 @@ namespace hgl::ecs
                         }
                         else if(pass_name=="ForwardPass")
                         {
-                            MLogError(ECSRender, u8"[WorldRenderRunner] ULRE_HZB_MODE=two_phase requires EarlyDepthPrepass and LateDepthPrepass; refusing the unsplit ForwardPass");
+                            MLogErrorF(ECSRender,"[WorldRenderRunner] ULRE_HZB_MODE=two_phase requires EarlyDepthPrepass and LateDepthPrepass; refusing the unsplit ForwardPass");
                             pass_ok = false;
                         }
                     }
@@ -1361,7 +1351,7 @@ namespace hgl::ecs
         }
         if(!pass_ok || !render_core->CompleteScheduledRenderPass(&frame_render_options))
         {
-            MLogError(ECSRender, "[WorldRenderRunner] FramePassScheduler failed for pass '%s'",name);
+            MLogErrorF(ECSRender,"[WorldRenderRunner] FramePassScheduler failed for pass '{}'",name);
             return false;
         }
 
@@ -1386,8 +1376,7 @@ namespace hgl::ecs
         if(IsEffectiveTestMRTMode()
             && fixed_path_snapshot.status == FixedPathValidation::Ok)
         {
-            MLogError(ECSRender, u8"[WorldRenderRunner] 本帧快照已冻结为固定 MRT 路径(frame_serial=%llu)，"
-                      u8"拒绝单 pass 主帧 '%s'；固定序列请用 ExecuteScheduledTestMRTPath",
+            MLogErrorF(ECSRender,"[WorldRenderRunner] 本帧快照已冻结为固定 MRT 路径(frame_serial={})，拒绝单 pass 主帧 '{}'；固定序列请用 ExecuteScheduledTestMRTPath",
                       static_cast<unsigned long long>(fixed_path_snapshot.frame_serial),
                       name ? name : "");
             return false;
@@ -1417,7 +1406,7 @@ namespace hgl::ecs
         if(!target || !target->IsSwapchain() || !target->hasDepth()
             || !cmd || !cull_system || !primitive_system)
         {
-            MLogError(ECSRender, u8"[WorldRenderRunner] Two-phase main frame requires a swapchain depth target, GPUCullSystem, and PrimitiveRenderSystem");
+            MLogErrorF(ECSRender,"[WorldRenderRunner] Two-phase main frame requires a swapchain depth target, GPUCullSystem, and PrimitiveRenderSystem");
             return false;
         }
 
@@ -1505,7 +1494,7 @@ namespace hgl::ecs
         if(!pass_ok
             || !render_core->CompleteScheduledRenderPass(&transparent_options))
         {
-            MLogError(ECSRender, u8"[WorldRenderRunner] FramePassScheduler failed for the two-phase main-frame sequence");
+            MLogErrorF(ECSRender,"[WorldRenderRunner] FramePassScheduler failed for the two-phase main-frame sequence");
             return false;
         }
 
@@ -1523,27 +1512,27 @@ namespace hgl::ecs
 
         if(!steps || step_count == 0u)
         {
-            MLogError(ECSRender, u8"[WorldRenderRunner] TestMRT 固定序列拒绝执行：步骤数组为空");
+            MLogErrorF(ECSRender,"[WorldRenderRunner] TestMRT 固定序列拒绝执行：步骤数组为空");
             return false;
         }
 
         if(!context || !context->IsActive() || !render_core)
         {
-            MLogError(ECSRender, u8"[WorldRenderRunner] TestMRT 固定序列拒绝执行：runner 未就绪");
+            MLogErrorF(ECSRender,"[WorldRenderRunner] TestMRT 固定序列拒绝执行：runner 未就绪");
             return false;
         }
 
         // 只信冻结快照：没有快照（未走帧边界）或快照校验未通过 ⇒ 零 GPU 命令。
         if(!fixed_path_snapshot.frozen)
         {
-            MLogError(ECSRender, u8"[WorldRenderRunner] TestMRT 固定序列拒绝执行：%s",
+            MLogErrorF(ECSRender,"[WorldRenderRunner] TestMRT 固定序列拒绝执行：{}",
                       FixedPathValidationName(FixedPathValidation::SnapshotNotFrozen));
             return false;
         }
 
         if(fixed_path_snapshot.status != FixedPathValidation::Ok)
         {
-            MLogError(ECSRender, u8"[WorldRenderRunner] TestMRT 固定序列拒绝执行：本帧快照校验状态=%s",
+            MLogErrorF(ECSRender,"[WorldRenderRunner] TestMRT 固定序列拒绝执行：本帧快照校验状态={}",
                       FixedPathValidationName(fixed_path_snapshot.status));
             return false;
         }
@@ -1559,7 +1548,7 @@ namespace hgl::ecs
                               static_cast<uint32_t>(descs.GetCount()),
                               test_mrt_executed_steps)!=FixedPathValidation::Ok)
         {
-            MLogError(ECSRender, u8"[WorldRenderRunner] TestMRT 固定序列规划失败：step_count=%u",
+            MLogErrorF(ECSRender,"[WorldRenderRunner] TestMRT 固定序列规划失败：step_count={}",
                       step_count);
             test_mrt_executed_steps.Clear();
             return false;
@@ -1589,7 +1578,7 @@ namespace hgl::ecs
 
         if(use_validation != FixedPathValidation::Ok)
         {
-            MLogError(ECSRender, u8"[WorldRenderRunner] TestMRT 资源使用声明校验失败：%s",
+            MLogErrorF(ECSRender,"[WorldRenderRunner] TestMRT 资源使用声明校验失败：{}",
                       FixedPathValidationName(use_validation));
             test_mrt_executed_steps.Clear();
             return false;
@@ -1601,7 +1590,7 @@ namespace hgl::ecs
                                     : render_core->GetRenderCmd();
         if(!frame_target || !cmd)
         {
-            MLogError(ECSRender, u8"[WorldRenderRunner] TestMRT 固定序列缺少目标或命令缓冲，拒绝执行");
+            MLogErrorF(ECSRender,"[WorldRenderRunner] TestMRT 固定序列缺少目标或命令缓冲，拒绝执行");
             test_mrt_executed_steps.Clear();
             return false;
         }
@@ -1617,7 +1606,7 @@ namespace hgl::ecs
             vk::IRenderTarget *target = step.target ? step.target : frame_target;
             if(!target || !step.record)
             {
-                MLogError(ECSRender, u8"[WorldRenderRunner] TestMRT 步骤 '%s' 缺少目标或录制回调",
+                MLogErrorF(ECSRender,"[WorldRenderRunner] TestMRT 步骤 '{}' 缺少目标或录制回调",
                           step.desc.name ? step.desc.name : "");
                 test_mrt_executed_steps.Clear();
                 return false;
@@ -1633,7 +1622,7 @@ namespace hgl::ecs
            planned.color_count < fixed_path_snapshot.options.color_attachment_count ||
            (fixed_path_snapshot.options.require_depth_attachment && !planned.has_depth))
         {
-            MLogError(ECSRender, u8"[WorldRenderRunner] TestMRT 目标附件与冻结快照不符，拒绝执行");
+            MLogErrorF(ECSRender,"[WorldRenderRunner] TestMRT 目标附件与冻结快照不符，拒绝执行");
             test_mrt_executed_steps.Clear();
             return false;
         }
@@ -1674,7 +1663,7 @@ namespace hgl::ecs
                                 &setups[i]);
                 if(!pass_ok)
                 {
-                    MLogError(ECSRender, u8"[WorldRenderRunner] TestMRT 步骤 '%s' 注册失败，整帧零提交",
+                    MLogErrorF(ECSRender,"[WorldRenderRunner] TestMRT 步骤 '{}' 注册失败，整帧零提交",
                               steps[test_mrt_executed_steps[i]].desc.name ?
                           steps[test_mrt_executed_steps[i]].desc.name : "");
                     break;
@@ -1695,7 +1684,7 @@ namespace hgl::ecs
         if(!pass_ok || !render_core->CompleteScheduledRenderPass(
                            setups.GetCount()>0 ? &last_options : nullptr))
         {
-            MLogError(ECSRender, u8"[WorldRenderRunner] TestMRT 固定序列执行失败（frame_serial=%llu）",
+            MLogErrorF(ECSRender,"[WorldRenderRunner] TestMRT 固定序列执行失败（frame_serial={}）",
                       static_cast<unsigned long long>(fixed_path_snapshot.frame_serial));
             return false;
         }
@@ -1720,7 +1709,7 @@ namespace hgl::ecs
         vk::IRenderTarget *rt = req.target;
         if (!rt)
         {
-            MLogError(ECSRender, "[WorldRenderRunner::RenderTo] render target is null");
+            MLogErrorF(ECSRender,"[WorldRenderRunner::RenderTo] render target is null");
             return false;
         }
 
@@ -1743,7 +1732,7 @@ namespace hgl::ecs
                         if (!s_a1_wait_logged)
                         {
                             s_a1_wait_logged = true;
-                            MLogInfo(ECSRender, "[A1] 离屏提交挂上主帧车道等待 v=%llu（prepass 覆写阴影前，在途主帧已读完）",
+                            MLogInfoF(ECSRender,"[A1] 离屏提交挂上主帧车道等待 v={}（prepass 覆写阴影前，在途主帧已读完）",
                                      static_cast<unsigned long long>(main_value));
                         }
                     }
@@ -1872,7 +1861,7 @@ namespace hgl::ecs
                 }
                 else
                 {
-                    MLogWarning(ECSRender, "[WorldRenderRunner::RenderTo] shadow reference camera is not a valid row in this world; reference transforms will be skipped");
+                    MLogWarningF(ECSRender,"[WorldRenderRunner::RenderTo] shadow reference camera is not a valid row in this world; reference transforms will be skipped");
                 }
             }
             else
@@ -1943,8 +1932,7 @@ namespace hgl::ecs
                     if (!shadow_use_refused_logged_)
                     {
                         shadow_use_refused_logged_ = true;
-                        MLogWarning(ECSRender, "[WorldRenderRunner::RenderTo] 阴影附件用途登记被拒 %u 条："
-                                    "status=%s reason=%s（放弃本 pass 绘制，避免无账命令）",
+                        MLogWarningF(ECSRender,"[WorldRenderRunner::RenderTo] 阴影附件用途登记被拒 {} 条：status={} reason={}（放弃本 pass 绘制，避免无账命令）",
                                     shadow_use_refused,
                                     vk::FrameSubmitStatusName(shadow_use_diag.status), shadow_use_diag.reason);
                     }
@@ -2013,7 +2001,7 @@ namespace hgl::ecs
             return;
 
         frame_pass_scheduler.ClearTrackedResources();
-        MLogInfo(ECSRender, "[WorldRenderRunner] OnResize: %s %ux%u", context->GetName().c_str(), extent.width, extent.height);
+        MLogInfoF(ECSRender,"[WorldRenderRunner] OnResize: {} {}x{}", context->GetName().c_str(), extent.width, extent.height);
 
         main_frame_topology.MarkTopology(TopologyChange::PassAndTarget);
         main_frame_topology.InvalidateSnapshot();
@@ -2166,7 +2154,7 @@ namespace hgl::ecs
             prepare_wait_idle_ns_ += PrepassTimingNow() - wait_begin;
             if (idle != VK_SUCCESS)
             {
-                MLogError(ECSRender, "[WorldRenderRunner] PrepareRenderPassSetup WaitIdle 失败 result=%d",
+                MLogErrorF(ECSRender,"[WorldRenderRunner] PrepareRenderPassSetup WaitIdle 失败 result={}",
                           static_cast<int>(idle));
                 return;
             }
@@ -2347,7 +2335,7 @@ namespace hgl::ecs
                 const bool history_commit_ok =
                     cull_system->CommitPartHistoryFrame(history_submitted);
                 if(history_submitted && !history_commit_ok)
-                    MLogError(ECSRender, "[WorldRenderRunner] Failed to commit part-history buffers");
+                    MLogErrorF(ECSRender,"[WorldRenderRunner] Failed to commit part-history buffers");
             }
         }
 

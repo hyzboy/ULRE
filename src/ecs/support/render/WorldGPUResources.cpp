@@ -74,14 +74,14 @@ namespace hgl::ecs
         {
             if (!gc)
             {
-                MLogError(ECSRender, "[%s] graphics context is null", tag);
+                MLogErrorF(ECSRender,"[{}] graphics context is null", tag);
                 return false;
             }
 
             auto *bm = gc->GetBufferManager();
             if (!bm)
             {
-                MLogError(ECSRender, "[%s] buffer manager is null", tag);
+                MLogErrorF(ECSRender,"[{}] buffer manager is null", tag);
                 return false;
             }
 
@@ -91,7 +91,7 @@ namespace hgl::ecs
             out_buffer = bm->CreateSSBO(name_buf, bytes);
             if (!out_buffer)
             {
-                MLogError(ECSRender, "[%s] CreateSSBO failed", tag);
+                MLogErrorF(ECSRender,"[{}] CreateSSBO failed", tag);
                 return false;
             }
 
@@ -100,7 +100,7 @@ namespace hgl::ecs
             out_view = vk::StructView<RowType>::Create(out_buffer, false);
             if (!out_view)
             {
-                MLogError(ECSRender, "[%s] vk::StructView create failed", tag);
+                MLogErrorF(ECSRender,"[{}] vk::StructView create failed", tag);
                 return false;
             }
 
@@ -109,7 +109,7 @@ namespace hgl::ecs
                 : 0;
             if (out_addr == 0)
             {
-                MLogError(ECSRender, "[%s] 取不到设备地址（16B 对齐 / SHADER_DEVICE_ADDRESS usage 检查）", tag);
+                MLogErrorF(ECSRender,"[{}] 取不到设备地址（16B 对齐 / SHADER_DEVICE_ADDRESS usage 检查）", tag);
                 return false;
             }
 
@@ -319,9 +319,7 @@ namespace hgl::ecs
 
         entity_render_id_view->Commit();
 
-        MLogInfo(ECSRender, "[WorldGPUResources] 实体 4-ID 表就绪：%s  %u 行 × %zu B = %zu KB／份 × %u 份（帧槽）= %zu KB，"
-                "帧槽 0 基址=0x%llX（消费者：GPU 剔除 / CPU 参考对拍 / 形态 B gather；"
-                "每帧地址=基址+帧槽×每份字节，经 WorldAddresses.addr_entity_render_ids 下发）",
+        MLogInfoF(ECSRender,"[WorldGPUResources] 实体 4-ID 表就绪：{}  {} 行 × {} B = {} KB／份 × {} 份（帧槽）= {} KB，帧槽 0 基址=0x{:X}（消费者：GPU 剔除 / CPU 参考对拍 / 形态 B gather；每帧地址=基址+帧槽×每份字节，经 WorldAddresses.addr_entity_render_ids 下发）",
                 world_name_cstr, EntityRenderIDTable::kRowStride,
                 sizeof(scene::RenderItemDescriptor),
                 size_t(EntityRenderIDTable::kRowStride) * sizeof(scene::RenderItemDescriptor) / 1024,
@@ -374,9 +372,7 @@ namespace hgl::ecs
             (AnsiString("World:") + world_name + ":EntityGPUTable").c_str());
 #endif
 
-        MLogInfo(ECSRender, "[WorldGPUResources] 实体行表就绪：%s  %u 行 × %zu B = %zu KB／份 × %u 份（帧槽）= %zu KB，"
-                "帧槽 0 基址=0x%llX（消费者：GPU 剔除读实体行；每帧地址=基址+帧槽×每份字节，"
-                "经 WorldAddresses.addr_entity_gpu 下发）",
+        MLogInfoF(ECSRender,"[WorldGPUResources] 实体行表就绪：{}  {} 行 × {} B = {} KB／份 × {} 份（帧槽）= {} KB，帧槽 0 基址=0x{:X}（消费者：GPU 剔除读实体行；每帧地址=基址+帧槽×每份字节，经 WorldAddresses.addr_entity_gpu 下发）",
                 world_name_cstr, EntityGPUTable::kCapacity, sizeof(EntityGPU),
                 size_t(EntityGPUTable::kCapacity) * sizeof(EntityGPU) / 1024,
                 uint32_t(scene::kWorldAddressesSlotCount),
@@ -429,9 +425,7 @@ namespace hgl::ecs
         light_row_view->Commit();
         light_row_table.GetDirtySet().ClearDirty();
 
-        MLogInfo(ECSRender, "[WorldGPUResources] 光源行表就绪：%s  %u 行 × %zu B = %zu B／份 × %u 份（帧槽），"
-                "帧槽 0 基址=0x%llX（行 0 = 主方向光；每帧地址=基址+帧槽×每份字节，"
-                "经 WorldAddresses.addr_lights 下发）",
+        MLogInfoF(ECSRender,"[WorldGPUResources] 光源行表就绪：{}  {} 行 × {} B = {} B／份 × {} 份（帧槽），帧槽 0 基址=0x{:X}（行 0 = 主方向光；每帧地址=基址+帧槽×每份字节，经 WorldAddresses.addr_lights 下发）",
                 world_name_cstr, LightRowTable::kCapacity, sizeof(scene::LightRow),
                 size_t(one_copy),
                 uint32_t(scene::kWorldAddressesSlotCount),
@@ -470,9 +464,7 @@ namespace hgl::ecs
 
         shadow_info_view->Commit();
 
-        MLogInfo(ECSRender, "[WorldGPUResources] 影子数据表就绪：%s  %zu B × %u 份（帧槽）= %zu KB，帧槽 0 基址=0x%llX"
-                "（世界私有；写者 = MainLightShadowSystem 的 EditShadowInfo + 提交点 CommitShadowInfo；"
-                "每帧地址=基址+帧槽×每份字节，经 WorldAddresses.addr_shadow 下发）",
+        MLogInfoF(ECSRender,"[WorldGPUResources] 影子数据表就绪：{}  {} B × {} 份（帧槽）= {} KB，帧槽 0 基址=0x{:X}（世界私有；写者 = MainLightShadowSystem 的 EditShadowInfo + 提交点 CommitShadowInfo；每帧地址=基址+帧槽×每份字节，经 WorldAddresses.addr_shadow 下发）",
                 world_name_cstr, size_t(one_copy),
                 uint32_t(scene::kWorldAddressesSlotCount),
                 size_t(scene::kWorldAddressesSlotCount) * size_t(one_copy) / 1024,
@@ -596,8 +588,7 @@ namespace hgl::ecs
         world_addresses_table->Commit();
 
         if (old_shadow != want.addr_shadow || old_ambient_env != want.addr_ambient_env)
-            MLogInfo(ECSRender, "[WorldGPUResources::SyncWorldAddresses] 世界 \"%s\" 地址入表：profile=%u "
-                    "shadow[%u]=0x%llX ambient_env=0x%llX",
+            MLogInfoF(ECSRender,"[WorldGPUResources::SyncWorldAddresses] 世界 \"{}\" 地址入表：profile={} shadow[{}]=0x{:X} ambient_env=0x{:X}",
                     world_name.c_str(), active_env_profile, slot,
                     static_cast<unsigned long long>(want.addr_shadow),
                     static_cast<unsigned long long>(want.addr_ambient_env));

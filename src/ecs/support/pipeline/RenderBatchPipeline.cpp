@@ -655,7 +655,7 @@ namespace hgl::ecs
             {
                 ++s_texture_base_reported;
 
-                MLogInfo(ECSRender, "[BatchTextureRef] batch_items=%u base=0x%llx",
+                MLogInfoF(ECSRender,"[BatchTextureRef] batch_items={} base=0x{:x}",
                          uint32_t(batch.items.size()),
                          static_cast<unsigned long long>(batch.texture_reference_base_addr));
             }
@@ -718,7 +718,7 @@ namespace hgl::ecs
                 {
                     new_item_batch.Add(MaterialBatchPlanCache::kNoPlanBatch);
 
-                    LogWarning("[RenderBatchPipeline] Skip primitive item: unresolved recipe rows. shader_prog=%s",
+                    LogWarningF("[RenderBatchPipeline] Skip primitive item: unresolved recipe rows. shader_prog={}",
                                shader_prog ? shader_prog->GetName().c_str() : "<null>");
                     continue;
                 }
@@ -731,9 +731,9 @@ namespace hgl::ecs
                 // 它“本来没有材质”就无声跳过（这正是被用户拍板取消的那条旧语义）。
                 new_item_batch.Add(MaterialBatchPlanCache::kNoPlanBatch);
 
-                LogWarning("[RenderBatchPipeline] Skip primitive item: unresolved runtime pipeline. shader_prog=%s render_pass=%p",
-                           shader_prog ? shader_prog->GetName().c_str() : "<null>",
-                           current_render_pass);
+                LogWarningF("[RenderBatchPipeline] Skip primitive item: unresolved runtime pipeline. shader_prog={} render_pass={:p}",
+                            shader_prog ? shader_prog->GetName().c_str() : "<null>",
+                            static_cast<const void*>(current_render_pass));
                 continue;
             }
 
@@ -752,7 +752,7 @@ namespace hgl::ecs
             if(depth_prepass_role!=MaterialDepthPrepassRole::None
                 && (!depth_prepass_pipeline || !depth_prepass_program))
             {
-                MLogWarning(ECSRender, u8"[RenderBatchPipeline] Missing depth-prepass pipeline/program for entity=%u; routing it as role=None",
+                MLogWarningF(ECSRender,"[RenderBatchPipeline] Missing depth-prepass pipeline/program for entity={}; routing it as role=None",
                             prim_item->GetEntityID().index);
                 depth_prepass_role = MaterialDepthPrepassRole::None;
                 depth_prepass_pipeline = nullptr;
@@ -896,9 +896,7 @@ namespace hgl::ecs
             if (!gpu_cull_reject_warned_)
             {
                 gpu_cull_reject_warned_ = true;
-                MLogError(ECSRender, "[T3i] GPU cull draw override 该批前提不满足：%s（批=%s）"
-                          "⇒ fail-fast：该批本帧**不绘制**（容量/前提为拍板冻结值，超限属项目 bug；"
-                          "不回 CPU 账、不静默丢批）",
+                MLogErrorF(ECSRender,"[T3i] GPU cull draw override 该批前提不满足：{}（批={}）⇒ fail-fast：该批本帧**不绘制**（容量/前提为拍板冻结值，超限属项目 bug；不回 CPU 账、不静默丢批）",
                           why, batch_name ? batch_name : "<null>");
             }
 
@@ -1007,8 +1005,7 @@ namespace hgl::ecs
                 if (!tags)
                 {
                     // 响亮（A6-d T4b 政策：不许静默丢接管）：Map 失败 = 设备/资源问题
-                    MLogError(ECSRender, "[T3i] GPU cull draw override：BeginBatchTagWrite 拿不到标签映射"
-                              "（世界=%s pass=%u）⇒ 本帧不接管",
+                    MLogErrorF(ECSRender,"[T3i] GPU cull draw override：BeginBatchTagWrite 拿不到标签映射（世界={} pass={}）⇒ 本帧不接管",
                               world->GetName().c_str(), pass_index);
                     return;
                 }
@@ -1055,7 +1052,7 @@ namespace hgl::ecs
                     bucket_list += AnsiString::numberOf(bucket_drafts[static_cast<int>(k)].geometry_id);
                 }
 
-                MLogInfo(ECSRender, u8"[T5][BUCKETS] 批=%s items=%u 桶=%u [%s] 档=%u 组大小=%u",
+                MLogInfoF(ECSRender,"[T5][BUCKETS] 批={} items={} 桶={} [{}] 档={} 组大小={}",
                          batch_name, uint32_t(b->items.size()), bucket_total,
                          bucket_list.c_str(), topology, group_size);
             }
@@ -1073,7 +1070,7 @@ namespace hgl::ecs
             if (tags)
                 gpu_cull->EndBatchLayout(pass_index, 0);   // 无接管批 ⇒ 本 pass 批数=0
             if (s_takeover_trace)
-                MLogInfo(ECSRender, "[T3i][TRACE] 世界=%s frame=%u pass=%u 出口=pending0 几何批=%u 辖批=%u items=%u arena_rows=%u",
+                MLogInfoF(ECSRender,"[T3i][TRACE] 世界={} frame={} pass={} 出口=pending0 几何批={} 辖批={} items={} arena_rows={}",
                          world ? world->GetName().c_str() : "<null>",
                          world ? world->Runner().GetFrameIndex() : 0u, (world && world->Runner().PassScope().IsShadowPass()) ? 1u : 0u, "pending0",
                          geometry_batches, pending_count, total_items, row_cursor);
@@ -1113,8 +1110,7 @@ namespace hgl::ecs
         // 正向判据日志（一次性）：证明"绘制真走 gather 表"（T4b 起已无 CPU 账可退，
         // 本日志仍是"接管真发生"的正面证据）。逐桶计数由台架在 cull 之后读。
         if (s_takeover_trace)
-            MLogInfo(ECSRender, "[T5][TRACE] 世界=%s frame=%u pass=%u 出口=ok 槽=%u 几何批=%u 辖批=%u 桶=%u items=%u arena_rows=%u "
-                     "标签项=%u（应 == items）",
+            MLogInfoF(ECSRender,"[T5][TRACE] 世界={} frame={} pass={} 出口=ok 槽={} 几何批={} 辖批={} 桶={} items={} arena_rows={} 标签项={}（应 == items）",
                      world ? world->GetName().c_str() : "<null>",
                      world ? world->Runner().GetFrameIndex() : 0u, (world && world->Runner().PassScope().IsShadowPass()) ? 1u : 0u,
                      0u, geometry_batches,
@@ -1123,8 +1119,7 @@ namespace hgl::ecs
         if (!gpu_cull_engaged_logged_)
         {
             gpu_cull_engaged_logged_ = true;
-            MLogInfo(ECSRender, "[T5] GPU cull instanced draw ENGAGED: 世界=%s batches=%u/%u buckets=%u items=%u"
-                     " arena_rows=%u（实例化：每条命令承载整桶实例）",
+            MLogInfoF(ECSRender,"[T5] GPU cull instanced draw ENGAGED: 世界={} batches={}/{} buckets={} items={} arena_rows={}（实例化：每条命令承载整桶实例）",
                      world ? world->GetName().c_str() : "<null>",
                      engaged, geometry_batches, next_index, total_items, row_cursor);
         }

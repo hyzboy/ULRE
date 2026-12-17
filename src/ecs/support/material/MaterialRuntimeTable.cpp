@@ -132,8 +132,7 @@ namespace hgl::ecs
             if (overflow_warn_count == 0)
             {
                 ++overflow_warn_count;
-                MLogError(ECSMaterial, "[MaterialRuntimeTable] 运行期行表超过容量上限 %u（当前活行 %u，空闲行 %u，新键 build_context=%llu recipe=%llu data_index=%u）"
-                          "——拒绝登记并返回 INVALID；请检查是否有每帧/每实例维度被误加入 MaterialRuntimeKey",
+                MLogErrorF(ECSMaterial,"[MaterialRuntimeTable] 运行期行表超过容量上限 {}（当前活行 {}，空闲行 {}，新键 build_context={} recipe={} data_index={}）——拒绝登记并返回 INVALID；请检查是否有每帧/每实例维度被误加入 MaterialRuntimeKey",
                           kMaterialRuntimeCapacityLimit,
                           live_row_count,
                           static_cast<uint32_t>(free_rows.size()),
@@ -212,8 +211,7 @@ namespace hgl::ecs
             if (overflow_warn_count == 0)
             {
                 ++overflow_warn_count;
-                MLogError(ECSMaterial, "[MaterialRuntimeTable] CoW 分裂失败：行表超过容量上限 %u"
-                          "（当前活行 %u，空闲行 %u）",
+                MLogErrorF(ECSMaterial,"[MaterialRuntimeTable] CoW 分裂失败：行表超过容量上限 {}（当前活行 {}，空闲行 {}）",
                           kMaterialRuntimeCapacityLimit,
                           live_row_count,
                           static_cast<uint32_t>(free_rows.size()));
@@ -365,8 +363,7 @@ namespace hgl::ecs
         if (row.key.recipe_hash == written_recipe_hash)
             return;
 
-        MLogError(ECSMaterial, u8"[MaterialRuntimeTable] 行 recipe_hash 与身份键不一致（写入点=%s）："
-                  u8"key.recipe_hash=%llu 写入值=%llu（共享行的两者必须同值；自有行不参与）",
+        MLogErrorF(ECSMaterial,"[MaterialRuntimeTable] 行 recipe_hash 与身份键不一致（写入点={}）：key.recipe_hash={} 写入值={}（共享行的两者必须同值；自有行不参与）",
                   what,
                   static_cast<unsigned long long>(row.key.recipe_hash),
                   static_cast<unsigned long long>(written_recipe_hash));
@@ -387,9 +384,7 @@ namespace hgl::ecs
         if (row.data_index_row == row.key.data_index_row)
             return;
 
-        MLogError(ECSMaterial, u8"[MaterialRuntimeTable] 行 data_index_row 与身份键不一致（写入点=%s）："
-                  u8"key.data_index_row=%u row.data_index_row=%u"
-                  u8"（共享行已物化时必须同值；自有行/未物化行不参与）",
+        MLogErrorF(ECSMaterial,"[MaterialRuntimeTable] 行 data_index_row 与身份键不一致（写入点={}）：key.data_index_row={} row.data_index_row={}（共享行已物化时必须同值；自有行/未物化行不参与）",
                   what, row.key.data_index_row, row.data_index_row);
     #else
         (void)row; (void)what;

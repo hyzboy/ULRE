@@ -72,7 +72,7 @@ namespace hgl
                     return;
             }
 
-            MLogInfo(ECSRender, u8"[策略判定对拍] collect=%llu/不一致=%llu  caster=%llu/不一致=%llu  receiver=%llu/不一致=%llu  fallback=%llu/不一致=%llu",
+            MLogInfoF(ECSRender,"[策略判定对拍] collect={}/不一致={}  caster={}/不一致={}  receiver={}/不一致={}  fallback={}/不一致={}",
                      (unsigned long long)g_stats.collect_checks,
                      (unsigned long long)g_stats.collect_mismatch,
                      (unsigned long long)g_stats.caster_checks,
@@ -95,7 +95,7 @@ namespace hgl
                 {
                     ++g_collect_logged;
 
-                    MLogError(ECSRender, u8"[策略判定对拍] 收集判定不一致：表=%d 旧链=%d（%s）",
+                    MLogErrorF(ECSRender,"[策略判定对拍] 收集判定不一致：表={} 旧链={}（{}）",
                               table_verdict ? 1 : 0,
                               existing_verdict ? 1 : 0,
                               context ? context : "?");
@@ -119,7 +119,7 @@ namespace hgl
                 {
                     ++g_caster_logged;
 
-                    MLogError(ECSRender, u8"[策略判定对拍] 阴影 caster 判定不一致：表=%d 旧链=%d（%s）",
+                    MLogErrorF(ECSRender,"[策略判定对拍] 阴影 caster 判定不一致：表={} 旧链={}（{}）",
                               table_verdict ? 1 : 0,
                               existing_verdict ? 1 : 0,
                               context ? context : "?");
@@ -141,7 +141,7 @@ namespace hgl
                 {
                     ++g_fallback_logged;
 
-                    MLogError(ECSRender, u8"[策略判定对拍] 回退材质判定不一致：表=%d 参考=%d（%s）",
+                    MLogErrorF(ECSRender,"[策略判定对拍] 回退材质判定不一致：表={} 参考={}（{}）",
                               table_verdict ? 1 : 0,
                               existing_verdict ? 1 : 0,
                               context ? context : "?");
@@ -163,7 +163,7 @@ namespace hgl
                 {
                     ++g_receiver_logged;
 
-                    MLogError(ECSRender, u8"[策略判定对拍] 阴影接收判定不一致：表=%d 旧链=%d（%s）",
+                    MLogErrorF(ECSRender,"[策略判定对拍] 阴影接收判定不一致：表={} 旧链={}（{}）",
                               table_verdict ? 1 : 0,
                               existing_verdict ? 1 : 0,
                               context ? context : "?");
