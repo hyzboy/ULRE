@@ -120,6 +120,7 @@ class InstanceShadowShowcaseApp final : public ulre_example::ExampleAppBase
     InstanceRenderPipeline *pipeline = nullptr;
     LightSystem *light_system = nullptr;
     MainLightShadowSystem *shadow_system = nullptr;
+    CameraComponent *main_camera = nullptr;
 
     VertexDataManager *vdm = nullptr;
     Geometry *ground_geometry = nullptr;
@@ -136,6 +137,10 @@ class InstanceShadowShowcaseApp final : public ulre_example::ExampleAppBase
     uint32_t detail_batch_index = UINT32_MAX;
     uint32_t dynamic_batch_index = UINT32_MAX;
     InstanceBatch *dynamic_batch = nullptr;
+    uint32_t view_cast_index = UINT32_MAX;
+    uint32_t view_nocast_index = UINT32_MAX;
+    uint32_t view_fixed_index = UINT32_MAX;
+    bool view_shadow_mode = false;
 
     InstanceRenderPipeline::InstanceCoverageMode alpha_mode =
         InstanceRenderPipeline::InstanceCoverageMode::AlphaTest;
@@ -169,21 +174,22 @@ class InstanceShadowShowcaseApp final : public ulre_example::ExampleAppBase
             return false;
 
         Entity *camera_entity = ecs_context->CreateEntity<Entity>("MainCamera");
-        auto *camera = ecs_context->GetOrCreateCamera(camera_entity);
-        if (!camera)
+        main_camera = ecs_context->GetOrCreateCamera(camera_entity);
+        if (!main_camera)
             return false;
-        camera->is_main_camera = true;
-        camera->control_mode = CameraControlMode::LookAt;
-        camera->position = math::Vector3f(0.0f, -7.5f, 5.5f);
-        camera->target = math::Vector3f(0.0f, 0.0f, 1.2f);
-        camera->world_up = math::Vector3f(0.0f, 0.0f, 1.0f);
-        camera->yaw = 90.0f;
-        camera->pitch = -22.0f;
-        camera->fov = 55.0f;
-        camera->near_plane = 0.1f;
-        camera->far_plane = 200.0f;
-        camera->viewport_info = GetViewportInfo();
-        camera->matrix_dirty = true;
+        main_camera->is_main_camera = true;
+        main_camera->control_mode = view_shadow_mode ? CameraControlMode::Free
+                                                     : CameraControlMode::LookAt;
+        main_camera->position = math::Vector3f(0.0f, -7.5f, 5.5f);
+        main_camera->target = math::Vector3f(0.0f, 0.0f, 1.2f);
+        main_camera->world_up = math::Vector3f(0.0f, 0.0f, 1.0f);
+        main_camera->yaw = 90.0f;
+        main_camera->pitch = -22.0f;
+        main_camera->fov = 55.0f;
+        main_camera->near_plane = 0.1f;
+        main_camera->far_plane = 200.0f;
+        main_camera->viewport_info = GetViewportInfo();
+        main_camera->matrix_dirty = true;
 
         light_system->SetMainLightTime(10, 0, 0);
 
@@ -352,8 +358,74 @@ class InstanceShadowShowcaseApp final : public ulre_example::ExampleAppBase
         return index;
     }
 
+    bool InitViewShadowBatches()
+    {
+        const auto make_batch = [&](const char *name, const ssbo::InstanceOrientationMode orientation,
+                                    const ssbo::InstanceSizeMode size, const InstancePrimitiveType primitive,
+                                    const ssbo::InstanceTransformRow &row) -> uint32_t
+        {
+            ssbo::InstanceTransformBatchConfig config;
+            config.orientation = orientation;
+            config.size = size;
+            config.mobility = ssbo::InstanceBatchMobility::Static;
+            const uint32_t index = pipeline->CreateBatch(config, 1u, name, true, primitive);
+            InstanceBatch *batch = pipeline->GetBatch(index);
+            if (index == UINT32_MAX || !batch || !pipeline->SetBatchTextureArray(index, mask_handle)
+             || batch->AddInstance(row) == InstanceBatch::InvalidInstanceIndex)
+                return UINT32_MAX;
+            return index;
+        };
+
+        ssbo::InstanceTransformRow cast_row;
+        cast_row.position[0] = -2.3f;
+        cast_row.position[1] = 0.2f;
+        cast_row.position[2] = 1.35f;
+        cast_row.scale[0] = 0.95f;
+        cast_row.scale[1] = 0.42f;
+        cast_row.scale[2] = 0.85f;
+        cast_row.texture_layer = 0u;
+        view_cast_index = make_batch("View.World.FaceCamera.Cast",
+            ssbo::InstanceOrientationMode::FaceCameraLocalY, ssbo::InstanceSizeMode::World,
+            InstancePrimitiveType::Cube, cast_row);
+        if (view_cast_index == UINT32_MAX || !pipeline->SetBatchCastShadow(view_cast_index, true))
+            return false;
+
+        ssbo::InstanceTransformRow nocast_row = cast_row;
+        nocast_row.position[0] = 0.0f;
+        nocast_row.texture_layer = 2u;
+        view_nocast_index = make_batch("View.World.FaceCamera.NoCast",
+            ssbo::InstanceOrientationMode::FaceCameraLocalY, ssbo::InstanceSizeMode::World,
+            InstancePrimitiveType::Cube, nocast_row);
+        if (view_nocast_index == UINT32_MAX
+         || !pipeline->SetBatchCastShadow(view_nocast_index, false))
+            return false;
+
+        ssbo::InstanceTransformRow fixed_row;
+        fixed_row.position[0] = 2.35f;
+        fixed_row.position[1] = 0.0f;
+        fixed_row.position[2] = 1.35f;
+        fixed_row.scale[0] = fixed_row.scale[1] = fixed_row.scale[2] = 1.0f;
+        fixed_row.pixel_size[0] = 104.0f;
+        fixed_row.pixel_size[1] = 78.0f;
+        fixed_row.texture_layer = 0u;
+        view_fixed_index = make_batch("View.Fixed.FaceCamera.NoCast",
+            ssbo::InstanceOrientationMode::FaceCameraLocalY, ssbo::InstanceSizeMode::FixedPixelSize,
+            InstancePrimitiveType::Circle, fixed_row);
+        if (view_fixed_index == UINT32_MAX)
+            return false;
+        const bool fixed_cast_rejected = !pipeline->SetBatchCastShadow(view_fixed_index, true);
+        GLogInfo(u8"[ISS][VIEW] World FaceCamera cast=%s, World FaceCamera cast-disabled, FixedPixelSize cast-rejected=%s",
+                 pipeline->GetBatchCastShadow(view_cast_index) ? "on" : "off",
+                 fixed_cast_rejected ? "yes" : "NO");
+        return fixed_cast_rejected && pipeline->GetBatchCastShadow(view_cast_index)
+            && !pipeline->GetBatchCastShadow(view_nocast_index);
+    }
+
     bool InitBatches()
     {
+        if (view_shadow_mode)
+            return InitViewShadowBatches();
+
         opaque_batch_index = CreateTexturedCubeBatch("ISS.Opaque", ssbo::InstanceBatchMobility::Static, 2u,
                                                      InstanceRenderPipeline::InstanceCoverageMode::Opaque);
         alpha_batch_index = CreateTexturedCubeBatch("ISS.AlphaTest", ssbo::InstanceBatchMobility::Static, 3u,
@@ -531,6 +603,9 @@ public:
         if (!ecs_context)
             return false;
 
+        if (const char *value = getenv("ISS_VIEWSHADOW"))
+            view_shadow_mode = atoi(value) != 0;
+
         if (!InitSystems())
             return false;
         ParseShowcaseEnv();
@@ -540,7 +615,14 @@ public:
             return false;
         }
 
-        GLogInfo(u8"[ISS] 已启动：H=HISM C=颜色剔除 S=阴影剔除 M=覆盖模式 T=改写棋盘遮罩");
+        if (view_shadow_mode)
+        {
+            GLogInfo(u8"[ISS][VIEW] 专用场景：左侧世界尺寸 FaceCamera 投影，中间显式关闭投影，右侧 FixedPixelSize 永不投影；固定主光并绕场景移动参考相机");
+        }
+        else
+        {
+            GLogInfo(u8"[ISS] 已启动：H=HISM C=颜色剔除 S=阴影剔除 M=覆盖模式 T=改写棋盘遮罩");
+        }
         return true;
     }
 
@@ -580,6 +662,22 @@ public:
 
     void OnPreTick(double delta_time) override
     {
+        if (view_shadow_mode)
+        {
+            if (main_camera)
+            {
+                const float theta = static_cast<float>(example_frame_seen) * 0.035f;
+                const math::Vector3f target(0.0f, 0.0f, 1.0f);
+                main_camera->position = math::Vector3f(sinf(theta) * 7.5f,
+                                                       -cosf(theta) * 7.5f, 5.5f);
+                const math::Vector3f direction = glm::normalize(target - main_camera->position);
+                main_camera->target = target;
+                main_camera->yaw = glm::degrees(atan2f(direction.y, direction.x));
+                main_camera->pitch = glm::degrees(asinf(direction.z));
+                main_camera->matrix_dirty = true;
+            }
+            return;
+        }
         PollControls();
         RunAutoDemo();
         AnimateDynamic(delta_time);

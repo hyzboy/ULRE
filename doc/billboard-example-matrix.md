@@ -30,6 +30,7 @@ B1–B10 可由一个覆盖展示程序按批次组织，避免重复基础设�
 - `example/Instancing/GPUInstanceStaticParticles.cpp`：静态随机粒子与纹理数组参考；本阶段不修改粒子运动。
 - `example/Instancing/GPUInstanceTextureArray.cpp`：逐实例纹理数组图层参考。
 - `example/Shadow/CardShadowSelfExclusion.cpp`：现有主光 `SunFacingCard` 代理、接收与自身排除的有限帧参考；见独立代理示例任务，不在本矩阵中重复算法。
+- `example/Instancing/InstanceShadowShowcase.cpp` 的 `ISS_VIEWSHADOW=1` 专用模式：在固定主光与地面接收面上并排展示三个实例：左侧 World 尺寸 `FaceCameraLocalY` Cube 显式启用投影并在绕场景移动参考相机时改变世界朝向/阴影轮廓；中间 World 尺寸 `FaceCameraLocalY` Cube 显式关闭投影；右侧 `FaceCameraLocalY + FixedPixelSize` Circle 保持屏幕空间尺寸且拒绝显式投影设置，不产生任何阴影。该模式使用单参考观察相机共享现有 CSM；其它颜色视图若使用不同相机，共享的阴影结果不保证与各自轮廓匹配。`ISS_FRAMES=N` 提供有界退出；在 RX 6700 XT 上以 `ISS_VIEWSHADOW=1 ISS_FRAMES=24` 运行退出 0 且无 VUID，原默认模式 `ISS_FRAMES=4` 也退出 0。详细 GPU 数值验收见 `TestBillboardReferenceShadowGPU` 与 `TestInstanceShadowGPU`。
 
 实现时应优先扩展现有示例的共享构造/纹理生成，或增加一个覆盖场景程序；不得复制粘贴多份相同实例调度逻辑。若现有示例已经包含部分 B 项，以复用和补齐可观察对照为准。
 
@@ -51,7 +52,7 @@ B1–B10 可由一个覆盖展示程序按批次组织，避免重复基础设�
 ## 后续阶段的接口预留
 
 - **AlphaBlend 示例**：契约已定稿并实现 `BBS_SCENE=4`，覆盖相邻重叠 2D/3D、透明与不透明共场景、相机运动重排及透视/正交。当前是逐批 CPU 中心深度排序基线，跨批透明不自动归并、同一模型相互穿透不保证逐片元正确，投影阴影不支持；详见 `doc/instance-alpha-blend-contract.md`。
-- **观察相机阴影示例**：第 4 阶段策略决定后确定共享参考相机或独立视图场景；在此之前不得把 S2 标为“Billboard 本体阴影完成”。
+- **观察相机阴影示例**：已由 `InstanceShadowShowcase` 的 `ISS_VIEWSHADOW=1` 模式交付（World 尺寸 FaceCamera 投影/关闭与 FixedPixelSize 永不投影）。`SunFacingCard` 代理示例仍独立，不因该模式被改称为观察相机本体阴影；每视图独立 CSM 与 AlphaBlend 阴影仍不在范围内。
 
 ## 验证要点
 

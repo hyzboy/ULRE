@@ -31,3 +31,4 @@
 - 视图相关阴影使用已有的 Opaque/AlphaTest/Dither 阴影程序，并由参考相机行和活动光源相机行分别驱动世界几何与深度投影。纹理数组层在颜色和阴影中读取同一条实例记录；视图相关 caster 不参与缩小物体剔除或紧凑重排，阴影身份不依赖颜色排序下标。
 - 静态缓存比较显式参考相机的视图、投影、位置、朝向派生量与 up/right 等签名，并继续跟踪实例数据、覆盖、纹理就绪与内容修订；关闭或不存在启用的视图相关静态 caster 时，参考相机变化不会使普通 World+World 静态缓存失效。
 - 这里的本体投影写入普通 CSM depth map，不提供逐实例 owner 级自身排除。`exclude_self` 仍只属于显式 `SunFacingCard` 代理及独立 owner layer 路径；视图相关本体 caster 不能据此宣称自己支持卡片式自身排除，但也不会删除代理路径的其他 caster 或接收者。
+- 专用可见示例为 `InstanceShadowShowcase` 的 `ISS_VIEWSHADOW=1` 模式；有界 GPU 行为/缓存/遮罩验证见 `TestBillboardReferenceShadowGPU` 与 `TestInstanceShadowGPU`。
