@@ -1035,6 +1035,23 @@ int main()
                 return 85;
         }
 
+        // B2. 重试上限必须小于帧槽环深度：持续 partial 不得把 write_slot 顶死成连环丢样。
+        {
+            FakeProfiler p;
+            p.ts_result=VK_NOT_READY; p.avail_passes=1;   // 4 pass 中仅 1 可用
+            p.fence_complete=true; p.complete_through=1000;
+            for(uint32_t f=0;f<64;f++) p.SubmitFrame(4,f%4);
+
+            if(!Check(p.GetBlockedFrameCount()==0,
+                      "P2-B2: partial collection must recycle slots before ring wrap without blocked frames"))
+                return 93;
+            Profiler::FrameMetric m;
+            if(!Check(p.GetHistoryCount()>0 && p.GetLatestFrameSnapshot(m)
+                      && m.partial && m.pass_count==1 && m.dropped_pass_count==3,
+                      "P2-B2: bounded partial history must keep advancing every frame"))
+                return 94;
+        }
+
         // C. 空帧：及时出队、不累积、不复位、不进历史。
         // Collect 在 FrameSubmitted 开头轮询，故最近一帧空帧恒留队至下一轮 ⇒ fifo<=1。
         {

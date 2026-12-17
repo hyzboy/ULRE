@@ -83,9 +83,16 @@ VkResult GpuQueryProfiler::ReadStatsResults(uint32_t slot,uint32_t pass_count,ui
 
 void GpuQueryProfiler::ResetSlotQueries(uint32_t slot)
 {
-    // Each query is reset on the GPU immediately before its next use.
-    // Host-resetting the shared pool while another slot is in flight is unsafe.
-    (void)slot;
+    // 仅在 IsSubmissionComplete() 已证明该槽对应提交完成之后调用：此时该槽范围内
+    // 的查询都已完成执行，host reset 只触碰本槽子区间（其它在飞槽的区间不受影响）。
+    // 除逐 pass 的 vkCmdResetQueryPool 外再做一次整槽复位，避免被跳过/未重录的
+    // 旧查询状态残留为「永远不可用」。
+    if(device==VK_NULL_HANDLE)
+        return;
+    if(ts_pool)
+        vkResetQueryPool(device,ts_pool,slot*kMaxPassesPerFrame*2,kMaxPassesPerFrame*2);
+    if(stats_pool)
+        vkResetQueryPool(device,stats_pool,slot*kMaxPassesPerFrame,kMaxPassesPerFrame);
 }
 
 bool GpuQueryProfiler::IsSubmissionComplete(Queue *queue,const GpuSubmissionToken &token,uint64_t generation)
@@ -277,6 +284,7 @@ void GpuQueryProfiler::PassBegin(VkCommandBuffer cb,const char *name,uint32_t wi
 
     ps.ts_first    = write_slot*kMaxPassesPerFrame*2 + pi*2;
     ps.stats_index = write_slot*kMaxPassesPerFrame + pi;
+    ps.cmd_buf     = cb;
     ps.width=width; ps.height=height;
     CopyName(ps.name,sizeof(ps.name),name);
 
@@ -298,6 +306,7 @@ void GpuQueryProfiler::PassEnd(VkCommandBuffer cb)
 
     PassSlot &ps = fs.passes[fs.pass_count-1];
     if(!ps.recording) return;                         // 未配对的 End（如 BeginRendering(ri) 路径）
+    if(ps.cmd_buf != cb) return;                      // 跨命令缓冲的错配 End：不关闭别人的查询
 
     ps.recording = false;
     CmdEndPassQueries(cb,ps);
@@ -403,11 +412,10 @@ uint32_t GpuQueryProfiler::BuildFrameMetric(const uint64_t *ts_buf,const uint64_
 
 bool GpuQueryProfiler::BumpCollectAttempt(FrameSlot &fs)
 {
+    // collect_attempts 由 Collect() 在每次帧边界为 FIFO 中所有在飞槽统一累加，
+    // 此处只判定是否已到强收上限。
     if(fs.collect_attempts < kMaxCollectAttempts)
-    {
-        ++fs.collect_attempts;
         return false;                       // 还有重试窗口：下一帧再轮询
-    }
     fs.queries_dirty = true;                // 强收：残余查询延后到槽位复用时复位
     return true;                            // 允许出队（队头不再被卡死）
 }
@@ -435,7 +443,7 @@ bool GpuQueryProfiler::CollectSlot(uint32_t slot_index)
     // timestamp 结果：每个 u64 查询后跟一个 availability u64。
     // 带 VK_QUERY_RESULT_WITH_AVAILABILITY_BIT 时 VK_NOT_READY 是**合法返回**：
     // 整批值未必全部有效，但逐查询可用位已写入缓冲 ⇒ 允许部分回收。
-    uint64_t ts_buf[kMaxPassesPerFrame*4];
+    uint64_t ts_buf[kMaxPassesPerFrame*4]{};
     const VkResult ts_r = ReadTimestampResults(slot_index,fs.pass_count,ts_buf);
 
     const bool ts_usable = (ts_r==VK_SUCCESS || ts_r==VK_NOT_READY);
@@ -446,7 +454,7 @@ bool GpuQueryProfiler::CollectSlot(uint32_t slot_index)
         return BumpCollectAttempt(fs);
     }
 
-    uint64_t st_buf[kMaxPassesPerFrame*(1+GpuQueryProfiler::StatCount+1)];
+    uint64_t st_buf[kMaxPassesPerFrame*(1+GpuQueryProfiler::StatCount+1)]{};
     bool st_usable = true;
     if(stats_pool)
     {
@@ -565,6 +573,15 @@ bool GpuQueryProfiler::CollectSlot(uint32_t slot_index)
 void GpuQueryProfiler::Collect()
 {
     ReclaimRetired();
+
+    // 对 FIFO 中全部在飞槽各记一次轮询：队头未就绪时后面的槽也在同步变老，
+    // 否则队头被强收后下一槽才从 0 attempts 重新计数，会拖过 write_slot 回绕点。
+    for(uint32_t k=0;k<fifo_count;++k)
+    {
+        const uint32_t si=fifo[(fifo_head+k)%kFrameSlots];
+        if(slots[si].collect_attempts<kMaxCollectAttempts)
+            ++slots[si].collect_attempts;
+    }
 
     while(fifo_count>0)
     {

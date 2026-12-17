@@ -69,9 +69,10 @@ public:
     static const uint32_t kMaxPassesPerFrame = 32;
     static const uint32_t kHistoryFrames     = 16;
 
-    /// 单帧回收轮询上限（每次 Collect 记一次尝试）。超限后强制回收可用子集并出队，
-    /// 保证队头永不因个别查询缺失而无限滞留。
-    static const uint32_t kMaxCollectAttempts = kFrameSlots;
+    /// 单帧回收轮询上限（每次 Collect 对全部在飞槽各记一次尝试）。超限后强制回收可用子集并出队，
+    /// 保证队头永不因个别查询缺失而无限滞留；必须小于 kFrameSlots，确保槽在 write_slot
+    /// 回绕前已被回收/退休，不会出现「环已满却仍在等队头」的连环丢样。
+    static const uint32_t kMaxCollectAttempts = kFrameSlots - 1;
 
     /// 单个 pass 的已回收指标
     struct PassMetric
@@ -181,6 +182,7 @@ protected:
         uint32_t height = 0;
         uint32_t ts_first = 0;      ///<本 pass 的 timestamp 查询对起始索引
         uint32_t stats_index = 0;   ///<本 pass 的 statistics 查询索引
+        VkCommandBuffer cmd_buf = VK_NULL_HANDLE; ///<录制本 pass 的命令缓冲（Begin/End 配对校验）
         bool recording = false;     ///<已 Begin 未 End
         bool has_stats = false;
     };
