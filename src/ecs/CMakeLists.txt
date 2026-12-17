@@ -1938,6 +1938,13 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestCardShadowCsmRetirementGPU
         PROPERTIES LABELS "ecs;render;gpu;shadow;card;csm;retirement" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
+    add_test(
+        NAME TestCardShadowPublicExclusionGPU
+        COMMAND TestCardShadowPublicExclusionGPU
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestCardShadowPublicExclusionGPU
+        PROPERTIES LABELS "ecs;render;gpu;shadow;card;csm;public" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
 
     # c06-bare-render-path：裸主帧驱动后关闭收敛（主帧命令单元由所有者收回用途）
     add_test(

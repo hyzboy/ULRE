@@ -1172,9 +1172,13 @@ namespace hgl::ecs
             current_render_cmd = cmd;
 
         RenderDrawOnlyContext draw_context{this,deltaTime};
-        if(!ExecuteScheduledMainFrame("ForwardPass",RecordDrawOnlyPass,
+
+        const char *pass_name = (frame_render_options.pass_name && frame_render_options.pass_name[0])
+            ? frame_render_options.pass_name
+            : "ForwardPass";
+        if(!ExecuteScheduledMainFrame(pass_name,RecordDrawOnlyPass,
                                       &draw_context,deltaTime))
-            GLogError("[WorldRenderRunner::RenderDrawOnly] scheduled ForwardPass failed");
+            GLogError("[WorldRenderRunner::RenderDrawOnly] scheduled %s failed", pass_name);
 
         if (current_render_cmd == cmd)
             current_render_cmd = nullptr;
@@ -1865,6 +1869,7 @@ namespace hgl::ecs
         pass_options.clear_scissor_color = req.clear_scissor_color;
         pass_options.clear_depth_value = 0.0f;
         pass_options.cull_mode = static_cast<int>(req.cull_mode);
+        pass_options.pass_name = req.pass_name;
         if (req.load_color)
         {
             if (auto *color_tex = rt->GetColorTexture(0))
@@ -1879,7 +1884,7 @@ namespace hgl::ecs
         const vk::RenderPassOptions *p_options =
             (req.load_depth || req.load_color || req.use_scissor
              || req.clear_scissor_depth || req.clear_scissor_color
-             || req.cull_mode != CullMode::Inherit) ? &pass_options : nullptr;
+             || req.cull_mode != CullMode::Inherit || req.pass_name) ? &pass_options : nullptr;
 
         bool ok = false;
 

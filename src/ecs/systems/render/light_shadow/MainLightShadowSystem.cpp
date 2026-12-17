@@ -571,6 +571,7 @@ namespace hgl::ecs
                     req.is_shadow_pass = true;
                     req.shadow_reference_camera = main_camera;
                     req.mobility_filter = mobility_filter;
+                    req.pass_name = "pass:shadow_csm";
                     return req;
                 };
 
@@ -673,6 +674,9 @@ namespace hgl::ecs
                                     : RenderPassRoute::CardShadowLayer2;
                                 req.shadow_reference_camera = main_camera;
                                 req.mobility_filter = mobility_filter;
+                                req.pass_name = (layer == 1u)
+                                    ? "pass:shadow_card_layer1"
+                                    : "pass:shadow_card_layer2";
                                 return req;
                             };
                             if (full_update)
@@ -799,6 +803,7 @@ namespace hgl::ecs
                 req.cull_mode = CullMode::Front;
                 req.is_shadow_pass = true;
                 req.shadow_reference_camera = main_camera;
+                req.pass_name = "pass:shadow_csm";
                 req.mobility_filter = c == 0
                     ? (shadow_controller->GetConfig().c0_dynamic_overlay ? static_cast<int>(Mobility::Movable) : -1)
                     : static_cast<int>(Mobility::Static);
@@ -833,6 +838,7 @@ namespace hgl::ecs
                     req.cull_mode = CullMode::Front;
                     req.is_shadow_pass = true;
                     req.shadow_reference_camera = main_camera;
+                    req.pass_name = "pass:shadow_csm";
                     req.mobility_filter = static_cast<int>(Mobility::Static);
 
                     context->RenderTo(req);

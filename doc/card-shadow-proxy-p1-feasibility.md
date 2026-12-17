@@ -1,6 +1,6 @@
 # 竖轴卡片阴影代理：自身排除契约与 GPU 原型状态
 
-当前状态（2026-12-18）：P1–P5 已完成并接入生产路径。稳定 owner 身份、GPU shader 每 tap 采样、生产 CSM 双层卡片接入、缓存/条带更新与失败/退休均已通过真实 GPU 验收；`SunFacingCard + exclude_self=true` 已公开启用，并通过 `TestCardShadowPublicExclusionGPU` 验证标准模型与可接收 Billboard 两条路径。仍待完成 P6 有限帧综合示例与 P7 实测证据/全量回归交接。
+当前状态：P1–P7 已实现并提交。稳定 owner 身份、GPU shader 每 tap 采样、生产 CSM 双层卡片接入、缓存/条带更新与失败/退休均已通过真实 GPU 验收；`SunFacingCard + exclude_self=true` 已公开启用，并通过 `TestCardShadowPublicExclusionGPU` 验证标准模型与可接收 Billboard 两条路径。P6 有限帧综合示例与 P7 实测证据/回归交接已完成；P7 记录了一项回归失败 `TestMultiWindowOffscreenGPU`（详见下方交接记录），未把它误报为通过。
 
 ## 已确定的契约
 
@@ -53,9 +53,59 @@ C4 基础缓存：卡片批次纳入静态阴影快照（实例数据、纹理�
 
 1. **P1 `shadow-owner-identity`（已完成）**：逐实例 owner 改为每次 `AddInstance` 单调分配的 bit-62 身份，`SetInstance` 更新保持身份；`Clear/Configure` 使旧身份失效，复用行号得到新身份；生成号溢出饱和为无效，不回绕。批次级 owner 与实体 owner 原语义保留。
 2. **P2 `shadow-gpu-pcf`（已完成采样路径与接收身份行）**：采用无需新增全局 descriptor binding 的等价整数通道：owner 以四个 16 位块无损存入 RGBA32F，通过现有浮点 bindless `texture2DArray` 的 `texelFetch` 精确读取；R32F 深度层在 `shadow_owner_sampling.glsl` 中按接收者 owner 逐 tap 选层并与 CPU 参考对拍。`TestCardShadowGpuPcf` 在真实 RX 6700 XT（Vulkan validation 开启）上覆盖 6 组接收者/模式（自身、其他、无身份、抖动、wrap），1536 像素与 CPU 参考一致，记录自身跳过 6128 次、与单层 naive 不同 822 像素，无 validation 错误。生产 per-draw `MaterialInstanceAddresses` 行扩展 `shadow_owner_lo/hi`，GPU 剔除写实体 slot+generation owner，`shadow_pcf` 读取到 `ShadowReceiveParams`；CSM 生产目标、组合普通遮挡和最终 ABI 接入属于 P3。
-3. **P3 `shadow-csm-layers`**：生产 CSM 目标与 caster 输出普通深度和卡片身份/多层；普通无身份 caster 仍保留遮挡；PCF 接入生产 `ShadowInfo`，此时尚不公开启用 `exclude_self`。
-4. **P4 `shadow-csm-cache-life`**：静/动态缓存失效、滚动条带、多级联、多帧在途与资源退休。
-5. **P5 `shadow-enable-exclusion`**：已公开启用 `exclude_self=true`；标准模型接收者经 `ShadowProxy` 配置，2D 实例经 `SetBatchCardShadowProxy + SetBatchShadowReceive` 配置，显式诊断无效身份/缺失渲染能力，并完成 `TestCardShadowPublicExclusionGPU` 模型/Billboard 遮挡矩阵。
-6. **P6/P7**：有限帧综合示例，以及真实 GPU timestamp、实测资源/带宽、全量回归与最终文档交接。
+3. **P3 `shadow-csm-layers`（已完成）**：P3A `00080a70c` 建立显式卡片 pass 路由；P3B `e4835b3ac` 实现独立两层 D32F+RGBA32F 光栅与屏障；P3C `386562257` 调度并发布生产 CSM 双层目标，普通 depth-only 不变，失败只允许完整 legacy 或显式不可用；P3D `c01e9ff56` 通过生产 caster/receiver GPU 闭环验收。
+4. **P4 `shadow-csm-cache-life`（已完成）**：P4A `eaf98d913` 接回静/动态缓存、滚动条带、多级联与卡 owner 层；P4B `378429d4f` 通过 NotSubmitted/Failed/Unknown 注入验证失败与退休，真实目标计数与延迟退休队列收敛，未新增全设备等待。
+5. **P5 `shadow-enable-exclusion`（已完成，`471ca4b7a`）**：已公开启用 `exclude_self=true`；标准模型接收者经 `ShadowProxy` 配置，2D 实例经 `SetBatchCardShadowProxy + SetBatchShadowReceive` 配置，显式诊断无效身份/缺失渲染能力，公开排除请求自动激活生产 CSM 卡片分区；`TestCardShadowPublicExclusionGPU` 验证模型/Billboard 遮挡矩阵。
+6. **P6 `shadow-f1-example`（已完成，`049d7e741`）**：新增 `example/Shadow/CardShadowSelfExclusion.cpp`（`CardShadowSelfExclusion` 目标），同场包含标准地面模型、普通立方体 caster、可接收 Billboard 与公共 `SunFacingCard` 卡片代理；六个相位覆盖本体/卡片/禁用、`exclude_self` 开关、其他 caster 与高太阳角。有限帧自动演示退出码 0，逐相位 raw 读回、接收事实与分区发布日志一致，无 validation 错误。
+7. **P7 `shadow-f1-evidence`（已完成）**：真实 GPU timestamp、资源实测与回归交接见下节。
 
 在此之前不得声称卡片代理已支持严格自身排除；CPU 契约、Shader 编译、原型退出码或读回后由 CPU 计算 PCF 均不能替代 GPU 生产路径证据。
+
+## P6 有限帧综合示例验收
+
+- 目标：`CardShadowSelfExclusion`（`example/Shadow/CardShadowSelfExclusion.cpp`）。
+- 场景：地面标准模型 `DualWorldShadows.Lit`（静态阴影接收者）、普通立方体 caster，以及带接收变体的 2D Billboard 批次（显式 `SunFacingCard` 公共卡片代理）；材质行来自 `mtldata:.../alpha_test_shadow`。
+- 六个自动相位（每相位 6 帧）：0 地面 `SunFacingCard exclude=false` / Billboard 禁用 / 普通 caster 关；1 地面 `SunFacingCard exclude=true`；2 地面与 Billboard 全禁用；3 地面 `Inherit`、Billboard `Body`、普通 caster 开；4 高太阳角、两者 `SunFacingCard exclude=false`；5 高太阳角、两者 `exclude_self=true`。
+- 环境变量：`CSSE_FRAMES=N` 有界退出，`CSSE_AUTO=1` 自动演示，`CSSE_PHASE_DUMP=<prefix>` 逐相位原始交换链读回，`CSSE_GPU=1` 输出 GPU 查询采样，`CSSE_PHASE_PIN=N` 固定相位采样，`CSSE_GPU_AT=N` / `CSSE_GPU_SAMPLE=N` 控制采样窗口。
+- 实测：`CSSE_FRAMES=36 CSSE_AUTO=1 CSSE_PHASE_DUMP=build/p7-evidence/full` 退出码 0；相位 0→1（仅打开地面 `exclude_self`）`partition published` 从 0 变为 3，地面 `shadow_receive` 事实从 1 变为 3，中心区平均亮度从 0.5027 变为 0.5486，原始读回 digest 变化（`full_p0_1280x720_A2BGR10UN.raw` 与 `full_p1_...raw`），地面自身卡片阴影消失；相位 4→5 同样观察到 digest/亮度变化与分区发布。相位 1、5 中地面 `fallback=0 unavailable=0`。
+- 读回日志与验证：`full_auto.log` 未出现 VUID/Validation Error；读回文件为真实交换链 RGB10A2 像素，未以 CPU 逻辑尺寸冒充 GPU 证据。
+
+## P7 真实 GPU 成本、资源实测与回归交接
+
+### 采样环境与方法
+
+- 设备：AMD Radeon RX 6700 XT，Vulkan 1.4（device property `timestampPeriod=10.000 ns`）；构建：`RelWithDebInfo`，`ULRE_ENABLE_PROFILING=ON`。
+- 方法：对 P6 示例每个相位分别固定采样（`CSSE_AUTO=1 CSSE_PHASE_PIN=p CSSE_GPU=1 CSSE_FRAMES=44 CSSE_GPU_AT=40 CSSE_GPU_SAMPLE=16`），重复 3 次；每相位取 16 个完整 GPU 历史帧，全部样本 `complete=16 partial=0 dropped=0`。
+- 表内口径：`GpuQueryProfiler` 的真实 Vulkan timestamp 差值；各 `pass` 的 `gpu_ms` 为 16 帧内该 pass 所有出现次数累计时间除以完整帧数（即每帧贡献）；不同名 pass 相加与 `total_gpu_ms` 在四舍五入误差内一致。下表为 3 次运行的中位数（括号内为最小–最大）。
+- 说明：这些数值只代表本机、本场景、1280×720、该构建配置下的 GPU timestamp 成本；不把 CPU 提交等待、逻辑字节大小或世界数据并发当作 GPU 证据，也不外推为一般带宽测量。
+
+| 相位 | 配置摘要 | total GPU ms | ForwardPass | ShadowCull | shadow_csm | card_layer1 | card_layer2 | MainCull | HZBSingleBuild |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 0 | 地面 SunFacingCard exclude=false，Billboard 关，普通 caster 关 | 1.0334 (0.9768–1.0611) | 0.6067 | 0.1179 (2 次/帧) | 0.0334 | — | — | 0.1117 | 0.1600 |
+| 1 | 地面 SunFacingCard exclude=true（公开触发卡片分区） | 2.0127 (2.0059–2.0254) | 1.3963 | 0.2340 (4 次/帧) | 0.0148 | 0.0421 | 0.0434 | 0.1121 | 0.1658 |
+| 2 | 地面/Billboard/普通 caster 全关 | 1.0651 (1.0309–1.1684) | 0.6093 | 0.1202 (2 次/帧) | 0.0153 | — | — | 0.1136 | 0.2080 |
+| 3 | Inherit + Body + 普通 caster 开 | 1.1086 (1.0877–1.1186) | 0.6093 | 0.1654 (2 次/帧) | 0.0287 | — | — | 0.1121 | 0.1930 |
+| 4 | 高太阳角，两者 SunFacingCard exclude=false | 1.0788 (1.0778–1.0798) | 0.6081 | 0.1637 (2 次/帧) | 0.0323 | — | — | 0.1130 | 0.1623 |
+| 5 | 高太阳角，两者 SunFacingCard exclude=true | 2.1085 (2.1040–2.1161) | 1.3936 | 0.3207 (4 次/帧) | 0.0282 | 0.0416 | 0.0422 | 0.1130 | 0.1667 |
+
+- timestamp 细分：相位 1 的卡片层 GPU 成本为每帧 `0.0421 + 0.0434 ms`；`shadow_csm` 为每帧 `0.0148 ms`；ShadowCull 因普通+两层卡片路径从 2 次/帧变为 4 次/帧，但其单次/总计数均来自真实查询；ForwardPass 从约 0.61 ms 升至约 1.40 ms 是同场景打开卡片分区后的实测差，不能只归因为某一条 shader 指令。
+- 统计计数：例如相位 1 `ForwardPass` 约 635,859 fragment invocations/帧、`ShadowCull` 约 163,840 compute invocations/帧（4 次调用合计，见 `build/p7-evidence/gpu_p*_r*.log`），均来自 pipeline statistics 查询，未用 CPU 估算替代。
+
+### 可测资源成本
+
+- `CSSE` 示例 `OnTick` 资源日志（`[CSSE][RES]`）实测：基线（相位 0/2/3/4）`rt_alive=2 rt_live=2`、卡片目标 0、卡片纹理字节 0；相位 1/5 打开公开 `exclude_self` 后 `rt_alive=6 rt_live=6`、`card_cascades=2 card_targets=4 card_tex_bytes=5393280`，`rt_retire_pending=0 rt_retire_req=0`。
+- 每级联两层目标，每层 256×256：1 张 D32F（4 B/px）+ 1 张 RGBA32F（16 B/px）；4 个目标即 8 张附件纹理。原始像素载荷为 2×2×256×256×(4+16)=5,242,880 字节；驱动 `Texture2D::GetMemory()->GetSize()` 实测合计 5,393,280 字节（约多 150,400 字节对齐/平铺需求）。
+- 关闭 `exclude_self`/切回禁用后，相位 2 日志回到 `rt_alive=2`、卡片目标 0、待退休计数 0；再次在相位 5 重建得到同样的 6/4/5,393,280，说明本示例的创建→退休→重建没有遗留目标。更细的提交故障注入与延迟退休证据见 `TestCardShadowCsmRetirementGPU` 与 `TestCardShadowCsmCacheLifeGPU`。
+
+### 回归测试与失败记录
+
+- 在当前 `RelWithDebInfo`（`ULRE_ENABLE_PROFILING=ON`）构建下运行 CTest 27 项中实际注册的 25 项（`TestCardShadowProxyContract` / `TestCardShadowExclusionContract` 为直接构建单元测试，额外单独运行均退出 0）：
+  - **通过（26 项）**：`TestCSMIncrementalPass`、`TestFrameSubmission`、`TestAppFrameworkClose`、`TestOffscreenColorOnlyGPU`、`TestMultiviewIsolationGPU`、`TestMultiframeOffscreenGPU`、`TestCardShadowGPU`、`TestCardShadowLayersGPU`、`TestCardShadowRasterGPU`、`TestCardShadowGpuPcf`、`TestCardShadowProductionPcf`、`TestInstanceShadowGPU`、`TestInstanceShadowReceiveGPU`、`TestCardShadowLayerRasterProductionGPU`、`TestCardShadowCsmPartitionGPU`、`TestCardShadowProductionGpuGate`、`TestCardShadowCsmCacheLifeGPU`、`TestCardShadowCsmRetirementGPU`、`TestCardShadowPublicExclusionGPU`、`TestBareRenderCloseGPU`、`TestMainDrawUsesGPU`、`TestShadowUsesGPU`、`TestOffscreenUsesGPU`、`TestFramePrepareOncePerFrame`，以及直接运行的 `TestCardShadowProxyContract`、`TestCardShadowExclusionContract`。
+  - **失败（1 项，已记录，不冒充通过）**：`TestMultiWindowOffscreenGPU`，失败项为 `MW-4 gap area must keep compose clear color` 及三个窗口合成区域不匹配（window=0 `mismatches=2218`、window=1 `mismatches=1057`、window=2 `mismatches=1977`），总计 28 checks / 4 failed。该失败在当前 Profiling ON 的 `RelWithDebInfo` 下可稳定复现；仅将 P7 的 `pass_name` 命名接线回退后同样失败，故不是 P7 pass 命名单独造成，仍需作为后续离屏多窗口合成回归定位项处理。旧版未包含本期改动的 Debug/Release 二进制该测试各 42 checks passed（仅作对照，不能替代当前构建验收）。
+  - **跳过**：本批 27 项无 skip 返回（77）。
+- 另外已修复 P5 公共排除测试的 CTest 注册缺口：`TestCardShadowPublicExclusionGPU` 现在同时进入 `add_ecs_test` 与手动多配置 `add_test` 列表；之前只构建了可执行文件、CTest `-N` 看不到，导致“已注册”记录不准确。本次实跑通过。
+- P7 证据文件保存在本机 `build/p7-evidence/`（不纳入源码提交）：`full_auto.log`、`full_p0..p5_*.raw`、`gpu_p{0..5}_r{1..3}.log`、`ctest.log`、`TestCardShadowProxyContract.log`、`TestCardShadowExclusionContract.log`。所有示例/测试日志扫描未发现 VUID/Validation Error。
+
+### 范围外/阻塞项
+
+`instance-billboard-shadow`（观察相机驱动的 Billboard/FixedPixelSize 阴影及多视图阴影归属策略）仍为 blocked，不在本期范围。本期结论仅覆盖主光 CSM 生产路径、公开 `exclude_self` 模型/Billboard 接入与上述实测成本。

@@ -8,7 +8,8 @@
 // 交互：1 切换地面模型阴影选择（本体/卡片/禁用），2 切换地面 exclude_self，
 //       3 切换 Billboard 阴影选择，4 切换 Billboard exclude_self，5 高太阳角，6 其他 caster。
 // 环境变量：CSSE_FRAMES=N 有界帧退出；CSSE_AUTO=1 固定相位自动演示；
-//           CSSE_DUMP=<tag> 经示例基类指定帧落盘；CSSE_PHASE_DUMP=<prefix> 逐相位原始读回落盘。
+//           CSSE_DUMP=<tag> 经示例基类指定帧落盘；CSSE_PHASE_DUMP=<prefix> 逐相位原始读回落盘；
+//           CSSE_GPU=1 输出 GpuQueryProfiler 实测逐 pass GPU 时间/计数；CSSE_PHASE_PIN=N 固定某一相位采样。
 
 #include<hgl/app/WorkManager.h>
 #include<hgl/scene/core/GraphicsContext.h>
@@ -33,12 +34,15 @@
 #include<hgl/ecs/systems/render/light_shadow/LightSystem.h>
 #include<hgl/ecs/systems/render/light_shadow/MainLightShadowSystem.h>
 #include<hgl/ecs/systems/tick/InputSystem.h>
+#include<hgl/scene/module/RenderTargetManager.h>
 #include<hgl/vk/Device.h>
 #include<hgl/vk/VKTexture.h>
 #include<hgl/vk/VKRenderTarget.h>
 #include<hgl/vk/VKRenderTargetSwapchain.h>
 #include<hgl/vk/VKTextureReadback.h>
+#include<hgl/vk/VKQueryProfiler.h>
 #include<hgl/vk/buffer/Buffer.h>
+#include<hgl/vk/buffer/DeviceMemory.h>
 #include<hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include<hgl/filesystem/FileSystem.h>
 #include<hgl/util/hash/FNV1a.h>
@@ -182,6 +186,11 @@ class CardShadowSelfExclusionApp final : public ulre_example::ExampleAppBase
     CardShadowProxyConfig bill_body{};
 
     bool auto_demo = false;
+    bool gpu_sample = false;
+    bool gpu_printed = false;
+    uint32_t gpu_at = 24u;
+    uint32_t gpu_sample_frames = 8u;
+    int phase_pin = -1;
     AnsiString phase_dump_prefix;
     uint32_t applied_phase = UINT32_MAX;
     bool high_sun = false;
@@ -550,6 +559,147 @@ class CardShadowSelfExclusionApp final : public ulre_example::ExampleAppBase
                  high_sun ? "high" : "normal", ordinary_enabled ? "on" : "off");
     }
 
+    void LogGpuSample(const uint32_t sample)
+    {
+#if ULRE_ENABLE_PROFILING
+        GpuQueryProfiler *profiler = GpuQueryProfiler::GetActive();
+        GpuQueryProfiler::FrameMetric history[GpuQueryProfiler::kHistoryFrames]{};
+        const uint32_t count = profiler
+            ? profiler->GetHistorySnapshot(history, GpuQueryProfiler::kHistoryFrames)
+            : 0u;
+        struct PassSum
+        {
+            char name[48]{};
+            double gpu_ms = 0.0;
+            uint64_t fragments = 0u;
+            uint64_t compute = 0u;
+            uint64_t task = 0u;
+            uint64_t mesh = 0u;
+            uint32_t samples = 0u;
+            bool has_stats = false;
+        };
+        PassSum sums[GpuQueryProfiler::kMaxPassesPerFrame]{};
+        uint32_t pass_count = 0u;
+        uint32_t complete = 0u;
+        uint32_t partial = 0u;
+        uint32_t dropped = 0u;
+        double total_gpu_ms = 0.0;
+        const uint32_t start = count > sample ? count - sample : 0u;
+        for (uint32_t i = start; i < count; ++i)
+        {
+            const GpuQueryProfiler::FrameMetric &frame = history[i];
+            if (frame.partial || frame.dropped_pass_count != 0u)
+            {
+                if (frame.partial)
+                    ++partial;
+                dropped += frame.dropped_pass_count;
+                continue;
+            }
+            ++complete;
+            total_gpu_ms += frame.total_gpu_ms;
+            for (uint32_t p = 0u; p < frame.pass_count; ++p)
+            {
+                const GpuQueryProfiler::PassMetric &metric = frame.passes[p];
+                uint32_t index = 0u;
+                for (; index < pass_count; ++index)
+                    if (hgl::strcmp(sums[index].name, metric.name.c_str()) == 0)
+                        break;
+                if (index == pass_count)
+                {
+                    if (pass_count >= GpuQueryProfiler::kMaxPassesPerFrame)
+                        continue;
+                    hgl::strcpy(sums[index].name, static_cast<int>(sizeof(sums[index].name)),
+                                metric.name.c_str());
+                    ++pass_count;
+                }
+                PassSum &sum = sums[index];
+                if (metric.gpu_ms >= 0.0)
+                {
+                    sum.gpu_ms += metric.gpu_ms;
+                    ++sum.samples;
+                }
+                if (metric.has_stats)
+                {
+                    sum.has_stats = true;
+                    sum.fragments += metric.stats[GpuQueryProfiler::StatFragmentShaderInvocations];
+                    sum.compute += metric.stats[GpuQueryProfiler::StatComputeShaderInvocations];
+                    sum.task += metric.stats[GpuQueryProfiler::StatTaskShaderInvocations];
+                    sum.mesh += metric.stats[GpuQueryProfiler::StatMeshShaderInvocations];
+                }
+            }
+        }
+        if (complete == 0u)
+        {
+            GLogWarning(u8"[CSSE][GPU] unavailable complete=0 history=%u partial=%u dropped=%u",
+                        count, partial, dropped);
+            return;
+        }
+        GLogInfo(u8"[CSSE][GPU] phase=%u pin=%d device=\"%s\" ts_period_ns=%.3f frames=%u complete=%u partial=%u dropped=%u total_gpu_ms=%.4f passes=%u",
+                 applied_phase == UINT32_MAX ? 0u : applied_phase, phase_pin,
+                 profiler ? profiler->GetDeviceName() : "?",
+                 profiler ? profiler->GetTimestampPeriodNs() : 0.0,
+                 sample, complete, partial, dropped, total_gpu_ms / static_cast<double>(complete),
+                 pass_count);
+        for (uint32_t i = 0u; i < pass_count; ++i)
+        {
+            const PassSum &sum = sums[i];
+            const double ms = sum.samples ? sum.gpu_ms / static_cast<double>(complete) : -1.0;
+            GLogInfo(u8"[CSSE][GPU] pass=%s gpu_ms=%.4f occurrences_per_frame=%.2f valid=%u fragments=%llu compute=%llu task=%llu mesh=%llu stats=%d",
+                     sum.name, ms,
+                     static_cast<double>(sum.samples) / static_cast<double>(complete),
+                     sum.samples,
+                     static_cast<unsigned long long>(sum.fragments / complete),
+                     static_cast<unsigned long long>(sum.compute / complete),
+                     static_cast<unsigned long long>(sum.task / complete),
+                     static_cast<unsigned long long>(sum.mesh / complete),
+                     sum.has_stats ? 1 : 0);
+        }
+#else
+        (void)sample;
+        GLogWarning(u8"[CSSE][GPU] unavailable: ULRE_ENABLE_PROFILING=OFF");
+#endif
+    }
+
+    void LogResources(const char *tag)
+    {
+        auto *rtm = graphics ? graphics->GetRenderTargetManager() : nullptr;
+        auto *tm = graphics ? graphics->GetTextureManager() : nullptr;
+        uint32_t card_targets = 0u;
+        uint32_t card_cascades = 0u;
+        uint64_t card_bytes = 0u;
+        if (shadow_system)
+        {
+            for (uint32_t c = 0u; c < hgl::scene::kMaxShadowCascades; ++c)
+            {
+                const scene::render::CardShadowLayerTargets *targets =
+                    shadow_system->GetCardShadowLayerTargets(c);
+                if (!targets || !targets->IsValid())
+                    continue;
+                ++card_cascades;
+                for (uint32_t layer = 1u; layer <= 2u; ++layer)
+                {
+                    ++card_targets;
+                    vk::Texture2D *owner = targets->GetOwnerTexture(layer);
+                    vk::Texture2D *depth = targets->GetDepthTexture(layer);
+                    if (owner && owner->GetMemory())
+                        card_bytes += owner->GetMemory()->GetSize();
+                    if (depth && depth->GetMemory())
+                        card_bytes += depth->GetMemory()->GetSize();
+                }
+            }
+        }
+        GLogInfo(u8"[CSSE][RES] %s frame=%u rt_alive=%u rt_live=%u rt_retire_pending=%u rt_retire_req=%u tex_live_shares=%u tex_assets=%d card_cascades=%u card_targets=%u card_tex_bytes=%llu",
+                 tag, example_frame_seen,
+                 rtm ? rtm->GetAliveCount() : 0u,
+                 rtm ? rtm->GetLiveIdentityCount() : 0u,
+                 rtm ? rtm->PendingRenderTargetRetirementCount() : 0u,
+                 rtm ? rtm->RetireRequestedCount() : 0u,
+                 tm ? tm->GetTextureLiveShareCount() : 0u,
+                 tm ? tm->GetTextureAssetCount() : 0,
+                 card_cascades, card_targets,
+                 static_cast<unsigned long long>(card_bytes));
+    }
+
     void RequestPhaseReadback(const uint32_t phase, const uint32_t frame)
     {
         auto *sc_rt = dynamic_cast<SwapchainRenderTarget *>(GetActiveRenderTarget());
@@ -697,6 +847,26 @@ public:
     {
         if (const char *v = getenv("CSSE_AUTO"))
             auto_demo = atoi(v) != 0;
+        if (const char *v = getenv("CSSE_GPU"))
+            gpu_sample = atoi(v) != 0;
+        if (const char *v = getenv("CSSE_GPU_AT"))
+        {
+            const int at = atoi(v);
+            if (at > 0)
+                gpu_at = static_cast<uint32_t>(at);
+        }
+        if (const char *v = getenv("CSSE_GPU_SAMPLE"))
+        {
+            const int frames = atoi(v);
+            if (frames > 0 && frames <= static_cast<int>(GpuQueryProfiler::kHistoryFrames))
+                gpu_sample_frames = static_cast<uint32_t>(frames);
+        }
+        if (const char *v = getenv("CSSE_PHASE_PIN"))
+        {
+            phase_pin = atoi(v);
+            if (phase_pin < 0 || phase_pin >= static_cast<int>(kPhaseCount))
+                phase_pin = -1;
+        }
         if (const char *v = getenv("CSSE_PHASE_DUMP"))
             phase_dump_prefix = v;
         SetClearColor(Color4f(0.055f, 0.075f, 0.11f, 1.0f));
@@ -724,15 +894,25 @@ public:
             return;
         }
         const uint32_t next_frame = example_frame_seen + 1u;
-        const uint32_t phase = (next_frame <= 0u ? 0u : (next_frame - 1u) / kPhaseFrames);
-        ApplyPhase(phase < kPhaseCount ? phase : (kPhaseCount - 1u));
+        const uint32_t computed = (next_frame <= 0u ? 0u : (next_frame - 1u) / kPhaseFrames);
+        const uint32_t phase = phase_pin >= 0
+            ? static_cast<uint32_t>(phase_pin)
+            : (computed < kPhaseCount ? computed : (kPhaseCount - 1u));
+        ApplyPhase(phase);
         if (next_frame >= kPhaseFrames && (next_frame % kPhaseFrames) == 0u)
-            RequestPhaseReadback(phase < kPhaseCount ? phase : (kPhaseCount - 1u), next_frame);
+            RequestPhaseReadback(phase, next_frame);
     }
 
     void OnTick(double delta_time) override
     {
         (void)delta_time;
+        if (gpu_sample && !gpu_printed && example_frame_seen >= gpu_at)
+        {
+            gpu_printed = true;
+            LogGpuSample(gpu_sample_frames);
+        }
+        if (example_frame_seen == 1u || (example_frame_seen % 6u) == 0u)
+            LogResources("phase");
         if (example_frame_seen == 1u || (example_frame_seen % 12u) == 0u)
         {
             const uint32_t published = shadow_system ? shadow_system->GetCardShadowPartitionPublishedMask() : 0u;
