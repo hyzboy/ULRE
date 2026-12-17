@@ -19,6 +19,7 @@
 #include<hgl/ecs/components/Sprite2DComponent.h>
 #include<hgl/ecs/support/transform/TransformAccessor.h>
 #include<hgl/ecs/support/render/WorldRenderRunner.h>
+#include<hgl/ecs/support/debug/ProfOverlaySystem.h>
 #include<hgl/scene/asset/PrimitiveAsset.h>
 #include<hgl/scene/asset/TextureURI.h>
 #include<hgl/scene/geo/GeometryCreater.h>
@@ -400,6 +401,10 @@ int main()
     }
 
     bool ok = true;
+#if ULRE_ENABLE_PROFILING
+    if (auto overlay = app.GetECSContext()->GetSystem<ProfOverlaySystem>())
+        overlay->Disable();
+#endif
     GraphicsContext *graphics = app.GetECSContext()->Environment().GetGraphicsContext();
     ECSContext *main_world = app.GetECSContext();
 

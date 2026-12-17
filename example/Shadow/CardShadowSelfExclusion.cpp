@@ -34,6 +34,7 @@
 #include<hgl/ecs/systems/render/light_shadow/LightSystem.h>
 #include<hgl/ecs/systems/render/light_shadow/MainLightShadowSystem.h>
 #include<hgl/ecs/systems/tick/InputSystem.h>
+#include<hgl/ecs/support/debug/ProfOverlaySystem.h>
 #include<hgl/scene/module/RenderTargetManager.h>
 #include<hgl/vk/Device.h>
 #include<hgl/vk/VKTexture.h>
@@ -875,6 +876,10 @@ public:
             GLogError(u8"[CSSE] init failed");
             return false;
         }
+#if ULRE_ENABLE_PROFILING
+        if (auto overlay = ecs_context->GetSystem<ProfOverlaySystem>())
+            overlay->Disable();
+#endif
         if (!auto_demo)
         {
             ground_selection = CardShadowSelection::Inherit;
