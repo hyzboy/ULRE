@@ -74,7 +74,7 @@ Editor/Debug 场景常需要绘制大量参数化辅助线框：包围盒、圆�
 
 箭头由 `from -> to` 的实际方向构造正交基，主干在箭头底部截止，不依赖额外局部轴。平面形状（圆、圆弧、扇形、矩形、网格）统一在本地 XY 平面，使用世界矩阵旋转到目标朝向。
 
-`RetroCamera` 局部空间固定为 **-Z 朝前、+Y 朝上、+X 朝右**，与 Camera 视空间一致。默认比例下机身尺寸为 `(1.4, 0.9, 1.0) * body_size`，胶卷盘半径为 `0.35 * body_size`、厚度为 `0.12 * body_size`、前后间距为 `0.55 * body_size`，两盘位于机身上方且圆柱轴沿 X；镜头为从机身前端向 -Z 伸出的圆台，长度 `0.6 * body_size`，后端/前端半径分别为 `0.30/0.22 * body_size`。颜色角色：机身 Primary、胶卷盘 Secondary、镜头 Accent。默认 `body_size=0.5` 时共 168 段（机身 12 + 两个胶卷盘各 52 + 镜头 52）。`RetroCamera` **不生成视锥**；真实视锥需另建独立 `CameraFrustum` 句柄并使用相同/相关世界矩阵，分别调用 `SetVisible` 控制显隐。旧 `Camera` 类型保持原段数与语义不变。
+`RetroCamera` 局部空间固定为 **-Z 朝前、+Y 朝上、+X 朝右**，与 Camera 视空间一致。默认比例下机身尺寸为 `(1.4, 0.65, 1.0) * body_size`（高度压扁以突出前后横向机身），胶卷盘半径为 `0.35 * body_size`、厚度为 `0.12 * body_size`、前后间距为 `0.55 * body_size`，两盘位于机身上方且圆柱轴沿 X；镜头为从机身前端向 -Z 伸出的圆台，长度 `0.6 * body_size`，后端/前端半径分别为 `0.30/0.22 * body_size`。颜色角色：机身 Primary、胶卷盘 Secondary、镜头 Accent。默认 `body_size=0.5` 时共 168 段（机身 12 + 两个胶卷盘各 52 + 镜头 52）。`RetroCamera` **不生成视锥**；真实视锥需另建独立 `CameraFrustum` 句柄并使用相同/相关世界矩阵，分别调用 `SetVisible` 控制显隐。旧 `Camera` 类型保持原段数与语义不变。
 
 颜色角色 `LineColorRole`：`Primary / Secondary / AxisX / AxisY / AxisZ / Accent`；每个形状实例的 `LineColorScheme` 把角色映射到 `color_palette` 索引（默认：主色 GoldenYellow、辅色 LightGray、坐标轴红/绿/蓝、强调 Cyan）。新形状延续该约定：箭头/棱锥侧棱/网格内部/定位针汇聚线/圆环截面用 Secondary；旋转环用三色轴角色；复古 Camera 镜头用 Accent。
 

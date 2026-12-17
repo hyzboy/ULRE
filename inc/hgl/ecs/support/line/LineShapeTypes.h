@@ -286,8 +286,8 @@ namespace hgl::ecs
         float reel_thickness_scale = 0.12f;
         float reel_spacing_scale = 0.55f;
         float lens_length_scale = 0.6f;
-        float lens_rear_radius_scale = 0.3f;
-        float lens_front_radius_scale = 0.22f;
+        float lens_rear_radius_scale = 0.2f;
+        float lens_front_radius_scale = 0.3f;
     };
 
     /// 一种形状的全部参数（各类型共用同一存储，按 type 读取对应成员）。

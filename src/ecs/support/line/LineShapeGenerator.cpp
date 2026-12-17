@@ -930,9 +930,9 @@ namespace hgl::ecs
                 return false;
 
             const float s = d.body_size;
-            const float body_w = s * 1.4f;
-            const float body_h = s * 0.9f;
-            const float body_d = s * 1.0f;
+            const float body_w = s * 1.0f;
+            const float body_h = s * 1.0f;
+            const float body_d = s * 2.0f;
 
             BoxShapeDesc body;
             body.size = {body_w, body_h, body_d};

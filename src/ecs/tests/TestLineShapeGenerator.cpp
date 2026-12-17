@@ -362,7 +362,7 @@ namespace
         Check(g.segments.GetCount() == 12 + 2 * (2 * 24 + 4) + (2 * 24 + 4),
               "LSG-41 RetroCamera 应为机身盒 + 两个胶卷圆柱 + 镜头截锥");
         Check(AllFinite(g), "LSG-41 RetroCamera 顶点应有限");
-        Check(WithinBox(g, {0.35f, 0.575f, 0.55f}), "LSG-41 RetroCamera 应在外接范围内");
+        Check(WithinBox(g, {0.35f, 0.5125f, 0.55f}), "LSG-41 RetroCamera 应在外接范围内");
         Check(!WithinBox(g, {0.36f, 0.58f, 0.26f}),
               "LSG-41 RetroCamera 应超出机身前后范围（胶卷与镜头）");
 
@@ -386,9 +386,9 @@ namespace
             if (s.role == LineColorRole::Accent)
                 lens_only_front = lens_only_front && s.from.z <= -0.25f + 1e-4f && s.to.z <= -0.25f + 1e-4f;
             if (s.role == LineColorRole::Secondary)
-                reel_above_body = reel_above_body && s.from.y >= 0.225f - 1e-4f && s.to.y >= 0.225f - 1e-4f;
+                reel_above_body = reel_above_body && s.from.y >= 0.1625f - 1e-4f && s.to.y >= 0.1625f - 1e-4f;
         }
-        Check(Near(min_z, -0.55f) && Near(max_z, 0.3125f) && Near(max_y, 0.575f),
+        Check(Near(min_z, -0.55f) && Near(max_z, 0.3125f) && Near(max_y, 0.5125f),
               "LSG-41 RetroCamera 镜头前端 z、胶卷后缘与顶部范围正确");
         Check(reel_above_body, "LSG-41 RetroCamera 胶卷应位于机身顶部上方");
         Check(roles[size_t(LineColorRole::Primary)] == 12
