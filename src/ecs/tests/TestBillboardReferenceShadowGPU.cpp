@@ -8,10 +8,15 @@
 #include<hgl/ecs/support/instance/InstanceRenderPipeline.h>
 #include<hgl/scene/core/GraphicsContext.h>
 #include<hgl/scene/module/RenderTargetManager.h>
+#include<hgl/scene/module/TextureManager.h>
+#include<hgl/scene/render/CardShadowProxyContract.h>
 #include<hgl/scene/render/RenderTargetDesc.h>
 #include<hgl/scene/ssbo/InstanceTransform.h>
+#include<hgl/vk/Device.h>
 #include<hgl/vk/VKRenderTarget.h>
 #include<hgl/vk/VKTextureReadback.h>
+#include<hgl/vk/buffer/Buffer.h>
+#include<hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/Logger.h>
 #include<hgl/type/ValueArray.h>
@@ -23,6 +28,7 @@ using namespace hgl;
 using namespace hgl::app;
 using namespace hgl::ecs;
 using namespace hgl::scene;
+using namespace hgl::scene::render;
 using namespace hgl::scene::ssbo;
 using namespace hgl::vk;
 
@@ -105,6 +111,34 @@ int main()
         auto *camera_system = world ? world->GetSystem<CameraSystem>().get() : nullptr;
         ok = Check(world && pipeline && graphics && rtm && camera_system,
                    "core systems unavailable") && ok;
+
+        TextureManager *tex_mgr = graphics ? graphics->GetTextureManager() : nullptr;
+        vk::Texture2DArray *card_array = tex_mgr
+            ? tex_mgr->CreateTexture2DArray(AnsiString("ReferenceShadowCardArray"),
+                                            4u, 4u, 1u, PF_RGBA8UN, 1u) : nullptr;
+        TextureHandle card_texture = card_array ? tex_mgr->WrapTextureAsset(card_array) : TextureHandle{};
+        ok = Check(card_array && card_texture.IsValid(), "card texture array setup failed") && ok;
+        if (ok)
+        {
+            ValueArray<uint8_t> texels;
+            for (uint32_t i = 0u; i < 4u * 4u; ++i)
+            {
+                const uint8_t pixel[4] = { 255u, 255u, 255u, 255u };
+                texels.Add(pixel, 4);
+            }
+            vk::Buffer *upload = app.GetDevice()->CreateSSBO(
+                AnsiString("ReferenceShadowCardUpload"),
+                static_cast<VkDeviceSize>(texels.GetCount()), texels.GetData(),
+                vk::BufferAllocPolicy::Auto, vk::SharingMode::Exclusive,
+                vk::BufferUpdateClass::Default);
+            RectScope2ui scope;
+            scope.Width = 4u;
+            scope.Height = 4u;
+            ok = Check(upload && tex_mgr->ChangeTexture2DArray(card_array, upload, scope, 0u, 1u),
+                       "card texture upload failed") && ok;
+            if (upload)
+                vk::BufferLifecycleAccess::Destroy(upload);
+        }
 
         RenderTargetOwnership depth_owner;
         IRenderTarget *depth_target = nullptr;
@@ -351,17 +385,87 @@ int main()
             }
 
             // FixedPixelSize never probes or writes shadow depth, for every
-            // orientation including World.
+            // orientation including World. The explicit card proxy path must
+            // reject the same combination and retain the previous selection.
+            CardShadowProxyConfig fixed_card{};
+            fixed_card.selection = CardShadowSelection::SunFacingCard;
+            fixed_card.width = 2.0f;
+            fixed_card.height = 2.0f;
+            fixed_card.texture = card_texture;
+            CardShadowProxyConfig disabled_card{};
+            disabled_card.selection = CardShadowSelection::Disabled;
             for (uint32_t oi = 0u; oi < 5u && ok; ++oi)
             {
                 const uint32_t index = fixed_batches[oi];
+                CardShadowProxyConfig actual{};
                 ok = Check(!pipeline->SetBatchCastShadow(index, true),
                            "FixedPixelSize accepted caster opt-in") && ok;
+                ok = Check(!pipeline->SetBatchCardShadowProxy(index, fixed_card)
+                        && pipeline->GetBatchCardShadowProxy(index, actual)
+                        && actual.selection == CardShadowSelection::Inherit,
+                           "FixedPixelSize accepted SunFacingCard proxy or changed initial config") && ok;
+                ok = Check(pipeline->SetBatchCardShadowProxy(index, disabled_card)
+                        && !pipeline->SetBatchCardShadowProxy(index, fixed_card)
+                        && pipeline->GetBatchCardShadowProxy(index, actual)
+                        && actual.selection == CardShadowSelection::Disabled,
+                           "rejected FixedPixelSize proxy did not retain previous config") && ok;
                 pipeline->SetBatchEnabled(index, true);
                 ok = Check(render_shadow(reference), "fixed-pixel render failed") && ok;
                 ok = CountDepth(depth_target, false,
                                 "FixedPixelSize billboard wrote shadow depth") && ok;
                 pipeline->SetBatchEnabled(index, false);
+            }
+        }
+
+        // A batch configured directly through InstanceBatch::Configure must not
+        // bypass the eligibility check while its stored proxy remains SunFacingCard.
+        if (ok)
+        {
+            InstanceTransformBatchConfig card_cfg;
+            card_cfg.orientation = InstanceOrientationMode::AxisLocked;
+            card_cfg.size = InstanceSizeMode::World;
+            card_cfg.mobility = InstanceBatchMobility::Dynamic;
+            const uint32_t card_index = pipeline->CreateBatch(
+                card_cfg, 1u, "FixedPixelProxyConfigureProbe", true, InstancePrimitiveType::Square);
+            InstanceBatch *card_batch = pipeline->GetBatch(card_index);
+            CardShadowProxyConfig card_proxy{};
+            card_proxy.selection = CardShadowSelection::SunFacingCard;
+            card_proxy.width = 3.0f;
+            card_proxy.height = 3.0f;
+            card_proxy.texture = card_texture;
+            InstanceTransformRow card_row;
+            card_row.position[2] = 1.0f;
+            card_row.rotation[3] = 1.0f;
+            card_row.scale[0] = card_row.scale[1] = card_row.scale[2] = 1.5f;
+            card_row.pixel_size[0] = 56.0f;
+            card_row.pixel_size[1] = 38.0f;
+            ok = Check(card_batch && card_batch->AddInstance(card_row) == 0u
+                    && pipeline->SetBatchCardShadowProxy(card_index, card_proxy),
+                       "World-size card proxy probe setup failed") && ok;
+            if (ok)
+            {
+                ok = Check(render_shadow(reference), "World card proxy render failed") && ok;
+                ok = CountDepth(depth_target, true,
+                                "World-size card proxy did not write shadow depth") && ok;
+
+                InstanceTransformBatchConfig fixed_card_cfg = card_cfg;
+                fixed_card_cfg.size = InstanceSizeMode::FixedPixelSize;
+                ok = Check(card_batch->ReleaseGPU(graphics->GetBufferManager(), "fixed card configure probe")
+                        && card_batch->Configure(fixed_card_cfg, 1u)
+                        && card_batch->AddInstance(card_row) == 0u,
+                           "card batch reconfiguration to FixedPixelSize failed") && ok;
+                ok = Check(render_shadow(reference), "reconfigured fixed card render failed") && ok;
+                ok = CountDepth(depth_target, false,
+                                "reconfigured FixedPixelSize card proxy wrote shadow depth") && ok;
+
+                ok = Check(card_batch->ReleaseGPU(graphics->GetBufferManager(), "world card restore probe")
+                        && card_batch->Configure(card_cfg, 1u)
+                        && card_batch->AddInstance(card_row) == 0u,
+                           "card batch restore to World failed") && ok;
+                ok = Check(render_shadow(reference), "restored World card render failed") && ok;
+                ok = CountDepth(depth_target, true,
+                                "restored World-size card proxy did not write shadow depth") && ok;
+                pipeline->SetBatchEnabled(card_index, false);
             }
         }
 

@@ -293,8 +293,10 @@ namespace hgl::ecs
 
         void SetBatchEnabled(uint32_t index, bool enabled);
         /// Configure the scene element's shadow representation. Invalid configs
-        /// leave the previous state unchanged. Rendering support is tracked by
-        /// the individual shadow implementation, not implied by accepting config.
+        /// leave the previous state unchanged. World-size batches accept valid
+        /// card configs; SunFacingCard is rejected for FixedPixelSize batches.
+        /// Rendering support is tracked by the individual shadow implementation,
+        /// not implied by accepting config.
         bool SetBatchCardShadowProxy(uint32_t index, const scene::render::CardShadowProxyConfig &config);
         bool GetBatchCardShadowProxy(uint32_t index, scene::render::CardShadowProxyConfig &out) const;
 

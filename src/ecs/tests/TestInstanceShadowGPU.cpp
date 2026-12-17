@@ -8,6 +8,7 @@
 #include <hgl/ecs/systems/render/light_shadow/MainLightShadowSystem.h>
 #include <hgl/scene/render/shadow/CascadedShadowController.h>
 #include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/module/BufferManager.h>
 #include <hgl/scene/module/TextureManager.h>
 #include <hgl/scene/ssbo/InstanceTransform.h>
 #include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
@@ -676,6 +677,97 @@ int main()
                     ok = Check(CountShadowDepth(view_cascade1, 256, 256, false),
                                "AlphaBlend view-dependent billboard leaked into shadow map") && ok;
                 }
+            }
+        }
+
+        // FixedPixelSize card proxies must not render through CSM or owner layers,
+        // and reconfiguring a cached static World card batch must invalidate it.
+        if (ok && shadow && cascade && tex_mgr && array_handle.IsValid())
+        {
+            auto *graphics = app.GetECSContext()->Environment().GetGraphicsContext();
+            auto *buffer_mgr = graphics ? graphics->GetBufferManager() : nullptr;
+            auto *controller = shadow->GetShadowController();
+            for (uint32_t i = 0u; i < pipeline->GetBatchCount(); ++i)
+                pipeline->SetBatchEnabled(i, false);
+
+            ssbo::InstanceTransformBatchConfig card_cfg;
+            card_cfg.orientation = ssbo::InstanceOrientationMode::AxisLocked;
+            card_cfg.size = ssbo::InstanceSizeMode::World;
+            card_cfg.mobility = ssbo::InstanceBatchMobility::Static;
+            const uint32_t card_index = pipeline->CreateBatch(
+                card_cfg, 1u, "StaticWorldCardFixedProxyProbe", true, InstancePrimitiveType::Square);
+            InstanceBatch *card_batch = pipeline->GetBatch(card_index);
+            scene::render::CardShadowProxyConfig card_proxy{};
+            card_proxy.selection = scene::render::CardShadowSelection::SunFacingCard;
+            card_proxy.exclude_self = true;
+            card_proxy.width = 3.0f;
+            card_proxy.height = 3.0f;
+            card_proxy.texture = array_handle;
+            card_proxy.texture_layer = 1u;
+            ssbo::InstanceTransformRow card_row;
+            card_row.position[2] = 1.0f;
+            card_row.rotation[3] = 1.0f;
+            card_row.scale[0] = card_row.scale[1] = card_row.scale[2] = 1.0f;
+            card_row.texture_layer = 1u;
+            card_row.pixel_size[0] = 56.0f;
+            card_row.pixel_size[1] = 38.0f;
+            ok = Check(card_batch
+                    && pipeline->SetBatchTextureArray(card_index, array_handle)
+                    && pipeline->SetBatchCardShadowProxy(card_index, card_proxy)
+                    && card_batch->AddInstance(card_row) == 0u,
+                       "static World card proxy setup failed") && ok;
+            if (ok && buffer_mgr && controller)
+            {
+                for (uint32_t i = 0u; i < 3u; ++i)
+                    frame();
+                const scene::render::CardShadowLayerTargets *targets =
+                    shadow->GetCardShadowLayerTargets(0u);
+                IRenderTarget *layer = targets ? targets->GetTarget(1u) : nullptr;
+                uint32_t layer_depth = 0u;
+                ok = Check(shadow->GetCardShadowPartitionPublishedMask() == 3u
+                        && CountShadowDepth(cascade, 256, 256, false)
+                        && layer && ReadShadowDepthCount(layer, 256, 256, layer_depth)
+                        && layer_depth > 16u,
+                           "World static card proxy did not populate owner layers only") && ok;
+
+                const uint32_t inv_before = controller->GetInvalidateCallCount();
+                ssbo::InstanceTransformBatchConfig fixed_card_cfg = card_cfg;
+                fixed_card_cfg.size = ssbo::InstanceSizeMode::FixedPixelSize;
+                ok = Check(card_batch->ReleaseGPU(buffer_mgr, "fixed card CSM probe")
+                        && card_batch->Configure(fixed_card_cfg, 1u)
+                        && card_batch->AddInstance(card_row) == 0u,
+                           "cached card batch reconfigure to FixedPixelSize failed") && ok;
+                for (uint32_t i = 0u; i < 3u; ++i)
+                    frame();
+                ok = Check(controller->GetInvalidateCallCount() > inv_before
+                        && shadow->GetCardShadowPartitionPublishedMask() == 0u
+                        && CountShadowDepth(cascade, 256, 256, false),
+                           "FixedPixelSize reconfigured card proxy was not excluded or invalidated") && ok;
+
+                const uint32_t inv_fixed = controller->GetInvalidateCallCount();
+                ok = Check(card_batch->ReleaseGPU(buffer_mgr, "world card CSM restore")
+                        && card_batch->Configure(card_cfg, 1u)
+                        && card_batch->AddInstance(card_row) == 0u,
+                           "cached card batch restore to World failed") && ok;
+                for (uint32_t i = 0u; i < 3u; ++i)
+                    frame();
+                const scene::render::CardShadowLayerTargets *restored_targets =
+                    shadow->GetCardShadowLayerTargets(0u);
+                IRenderTarget *restored_layer = restored_targets ? restored_targets->GetTarget(1u) : nullptr;
+                uint32_t restored_depth = 0u;
+                ok = Check(controller->GetInvalidateCallCount() > inv_fixed
+                        && shadow->GetCardShadowPartitionPublishedMask() == 3u
+                        && restored_layer && ReadShadowDepthCount(restored_layer, 256, 256, restored_depth)
+                        && restored_depth > 16u,
+                           "World-size card proxy did not recover after reconfigure") && ok;
+                GLogInfo("[InstanceShadowGPU] card proxy layer depth=%u restored=%u",
+                         layer_depth, restored_depth);
+                pipeline->SetBatchEnabled(card_index, false);
+                for (uint32_t i = 0u; i < 2u; ++i)
+                    frame();
+                ok = Check(shadow->GetCardShadowPartitionPublishedMask() == 0u
+                        && CountShadowDepth(cascade, 256, 256, false),
+                           "disabled card proxy left partition or ordinary shadow depth") && ok;
             }
         }
     }

@@ -366,6 +366,12 @@ namespace hgl::ecs
                 && record.coverage_mode != InstanceRenderPipeline::InstanceCoverageMode::AlphaBlend;
         }
 
+        bool IsCardShadowProxyEligible(const InstanceRenderPipeline::BatchRecord &record) noexcept
+        {
+            return record.card_shadow_proxy.selection == scene::render::CardShadowSelection::SunFacingCard
+                && record.batch.GetConfig().size == scene::ssbo::InstanceSizeMode::World;
+        }
+
         uint64_t HashReferenceCameraForShadow(const graph::CameraInfo *camera)
         {
             if (!camera)
@@ -1020,6 +1026,13 @@ namespace hgl::ecs
                         index, static_cast<unsigned>(validation));
             return false;
         }
+        if (config.selection == scene::render::CardShadowSelection::SunFacingCard
+         && batches_[index]->batch.GetConfig().size != scene::ssbo::InstanceSizeMode::World)
+        {
+            GLogWarning(u8"[InstanceRenderPipeline] 批次 %u 为 FixedPixelSize，拒绝 SunFacingCard 代理阴影",
+                        index);
+            return false;
+        }
         if (config.exclude_self && config.selection == scene::render::CardShadowSelection::SunFacingCard
          && config.texture.IsValid())
         {
@@ -1080,8 +1093,7 @@ namespace hgl::ecs
             const BatchRecord *record = batches_[i];
             if (!record || !record->enabled || record->batch.IsEmpty())
                 continue;
-            if (record->card_shadow_proxy.selection
-                != scene::render::CardShadowSelection::SunFacingCard)
+            if (!IsCardShadowProxyEligible(*record))
                 continue;
 
             const auto &batch_cfg = record->batch.GetConfig();
@@ -1148,8 +1160,7 @@ namespace hgl::ecs
             if (!record || !record->enabled || record->batch.IsEmpty())
                 continue;
             const auto &config = record->card_shadow_proxy;
-            if (config.selection != scene::render::CardShadowSelection::SunFacingCard
-             || !config.exclude_self)
+            if (!IsCardShadowProxyEligible(*record) || !config.exclude_self)
                 continue;
             if (scene::render::ValidateCardShadowProxyConfig(config)
                 == scene::render::CardShadowProxyValidation::Ok)
@@ -1197,8 +1208,7 @@ namespace hgl::ecs
             const scene::InstanceBatch &batch = record->batch;
             ShadowCasterSnapshot current;
             const auto &config = batch.GetConfig();
-            const bool card_shadow = record->card_shadow_proxy.selection
-                == scene::render::CardShadowSelection::SunFacingCard;
+            const bool card_shadow = IsCardShadowProxyEligible(*record);
             const bool view_dependent_caster = record->cast_shadow
                 && SupportsReferenceViewShadowCasting(config)
                 && record->coverage_mode != InstanceCoverageMode::AlphaBlend
@@ -1556,7 +1566,18 @@ namespace hgl::ecs
                 continue;
 
             const bool use_card_shadow = (shadow_pass || card_layer_pass)
-                && record.card_shadow_proxy.selection == scene::render::CardShadowSelection::SunFacingCard;
+                && IsCardShadowProxyEligible(record);
+            if ((shadow_pass || card_layer_pass)
+             && record.card_shadow_proxy.selection == scene::render::CardShadowSelection::SunFacingCard
+             && !use_card_shadow)
+            {
+                if (!record.warned_shadow_unsupported)
+                {
+                    record.warned_shadow_unsupported = true;
+                    GLogWarning(u8"[InstanceRenderPipeline] 批次 %u 的卡片代理为 FixedPixelSize，跳过阴影 pass", i);
+                }
+                continue;
+            }
             if (shadow_pass && use_card_shadow && card_shadow_partition_enabled_)
                 continue;
             const scene::ssbo::InstanceTransformBatchConfig &cfg = batch.GetConfig();
@@ -2199,6 +2220,15 @@ namespace hgl::ecs
                     continue;
                 if (selection == scene::render::CardShadowSelection::SunFacingCard)
                 {
+                    if (!IsCardShadowProxyEligible(record))
+                    {
+                        if (!record.warned_shadow_unsupported)
+                        {
+                            record.warned_shadow_unsupported = true;
+                            GLogWarning(u8"[InstanceRenderPipeline] 批次 %u 的卡片代理为 FixedPixelSize，跳过阴影 pass", i);
+                        }
+                        continue;
+                    }
                     if (scene::render::ValidateCardShadowProxyConfig(record.card_shadow_proxy)
                             != scene::render::CardShadowProxyValidation::Ok
                      || !record.card_shadow_proxy.texture.IsValid())
