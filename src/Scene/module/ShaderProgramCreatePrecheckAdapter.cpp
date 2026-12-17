@@ -15,21 +15,21 @@ namespace hgl::scene
 
         if (!ctx)
         {
-            MLogError(SceneModule, "[ShaderProgramPrecheck] null build spec: name=%s", material_name.c_str());
+            MLogErrorF(SceneModule,"[ShaderProgramPrecheck] null build spec: name={}", material_name.c_str());
             return ShaderProgramCreatePrecheckDecision::Abort;
         }
 
         const ::hgl::mtl::ShaderCreateInfoMap &sci_map = ctx->GetShaderMap();
         if (sci_map.GetCount() < 2)
         {
-            MLogError(SceneModule, "[ShaderProgramPrecheck] incomplete shader map: name=%s count=%d",
+            MLogErrorF(SceneModule,"[ShaderProgramPrecheck] incomplete shader map: name={} count={}",
                       material_name.c_str(), sci_map.GetCount());
             return ShaderProgramCreatePrecheckDecision::Abort;
         }
 
         if (!ctx->GetStageShader(graph::ShaderStage::Fragment))
         {
-            MLogError(SceneModule, "[ShaderProgramPrecheck] fragment stage missing: name=%s", material_name.c_str());
+            MLogErrorF(SceneModule,"[ShaderProgramPrecheck] fragment stage missing: name={}", material_name.c_str());
             return ShaderProgramCreatePrecheckDecision::Abort;
         }
 

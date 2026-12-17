@@ -145,7 +145,7 @@ BufferHandle BufferManager::CreateIBO(const vk::ObjectNameBuilder &name, vk::Ind
     {
         if (!buf->CaptureContent(data, uint64_t(stride) * uint64_t(count),
                                  buf->GetContentSource().NextVersion()))
-            MLogWarning(SceneModule, u8"[BufferManager] IBO 内容镜像捕获失败，该缓冲不得无损卸载: count=%u stride=%u",
+            MLogWarningF(SceneModule,"[BufferManager] IBO 内容镜像捕获失败，该缓冲不得无损卸载: count={} stride={}",
                         count, stride);
     }
 
@@ -393,7 +393,7 @@ bool BufferManager::DeclareFullUseCoverage(BufferHandle handle, const char *reas
     const bool declared = index->DeclareFullCoverage(payload->GetResourceIdentity());
 
     if (!declared)
-        MLogError(SceneModule, u8"[BufferManager] 声明用途覆盖失败（索引容量？）: %s",
+        MLogErrorF(SceneModule,"[BufferManager] 声明用途覆盖失败（索引容量？）: {}",
                   reason ? reason : "unspecified");
 
     return declared;
@@ -427,7 +427,7 @@ bool BufferManager::CloseUseAdmission(BufferHandle handle)
 
     // 关闭没记下来 ⇒ 该身份仍可能接受新用途，退休必须保持等待。这里不降级成
     // 「静默放行」，也不影响其他身份；泵动会重试，其他身份退休后释放槽位。
-    MLogError(SceneModule, u8"[BufferManager] 关闭用途准入失败（闭入表容量不足？）: handle=%u",
+    MLogErrorF(SceneModule,"[BufferManager] 关闭用途准入失败（闭入表容量不足？）: handle={}",
               handle.Index());
     return false;
 }
@@ -599,7 +599,7 @@ BufferReleaseStatus BufferManager::RequestBufferRetirement(BufferHandle handle,
     if (accept != BufferLifecycleAccept::Accepted &&
         accept != BufferLifecycleAccept::AlreadyAccepted)
     {
-        MLogError(SceneModule, "[BufferManager] retirement intent rejected: status=%s",
+        MLogErrorF(SceneModule,"[BufferManager] retirement intent rejected: status={}",
                   GetBufferLifecycleAcceptName(accept));
         return BufferReleaseStatus::Failed;
     }
@@ -1167,7 +1167,7 @@ BufferReleaseStatus BufferManager::Release(vk::BufferOwner *buf)
 
     if (!handle.IsValid())
     {
-        MLogError(SceneModule, u8"[BufferManager::Release] 载荷没有托管句柄，拒绝释放；责任仍在调用方");
+        MLogErrorF(SceneModule,"[BufferManager::Release] 载荷没有托管句柄，拒绝释放；责任仍在调用方");
         return BufferReleaseStatus::Failed;
     }
 
@@ -1175,7 +1175,7 @@ BufferReleaseStatus BufferManager::Release(vk::BufferOwner *buf)
         RequestBufferRetirement(handle, buf->GetBufferKind(), "buffer-release");
 
     if (status == BufferReleaseStatus::Failed)
-        MLogError(SceneModule, u8"[BufferManager::Release] 释放请求未被受理，句柄仍由调用方承担");
+        MLogErrorF(SceneModule,"[BufferManager::Release] 释放请求未被受理，句柄仍由调用方承担");
 
     return status;
 }

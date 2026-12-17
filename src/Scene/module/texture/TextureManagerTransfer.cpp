@@ -103,7 +103,7 @@ bool TextureManager::SubmitTexture(vk::TextureCmdBuffer *cmd_buf)
 
     if(!submit_result.IsSubmitted())
     {
-        MLogError(SceneModule, "[TextureManager] command buffer submission failed reason=%s cmd=%p",
+        MLogErrorF(SceneModule,"[TextureManager] command buffer submission failed reason={} cmd={:p}",
                   submit_result.reason,(void*)(VkCommandBuffer)*cmd_buf);
 
         if(submit_result.IsDeterministicNotSubmitted())
@@ -114,7 +114,7 @@ bool TextureManager::SubmitTexture(vk::TextureCmdBuffer *cmd_buf)
                 :discard_request;
 
             if(!discard_result.Ok())
-                MLogError(SceneModule, "[TextureManager] failed to discard unsubmitted command buffer cmd=%p reason=%s",
+                MLogErrorF(SceneModule,"[TextureManager] failed to discard unsubmitted command buffer cmd={:p} reason={}",
                           (void*)(VkCommandBuffer)*cmd_buf,discard_result.reason);
         }
 
@@ -124,7 +124,7 @@ bool TextureManager::SubmitTexture(vk::TextureCmdBuffer *cmd_buf)
     if(!texture_queue->WaitLastSubmitFence(true,UINT64_MAX)
        &&!texture_queue->WaitQueue())
     {
-        MLogError(SceneModule, "[TextureManager] command buffer completion wait failed cmd=%p",
+        MLogErrorF(SceneModule,"[TextureManager] command buffer completion wait failed cmd={:p}",
                   (void*)(VkCommandBuffer)*cmd_buf);
         return false;
     }

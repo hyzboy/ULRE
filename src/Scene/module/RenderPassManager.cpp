@@ -210,7 +210,7 @@ RenderPassManager::~RenderPassManager()
     // 否则设备关闭时通道会泄漏。违约路径不置位 ClosedViaAdmission。
     if (render_pass_slots.BorrowedSlotCount() > 0)
     {
-        MLogWarning(SceneModule, "[RenderPassManager] 析构时仍有 %u 个借用在手，强制关闭通道域",
+        MLogWarningF(SceneModule,"[RenderPassManager] 析构时仍有 {} 个借用在手，强制关闭通道域",
                     render_pass_slots.BorrowedSlotCount());
 
         render_pass_slots.CloseDomain();
@@ -256,7 +256,7 @@ void RenderPassManager::Release()
     const uint32 pending_retirement = PendingPipelineRetirementCount();
 
     if (pending_retirement > 0)
-        MLogWarning(SceneModule, "[RenderPassManager] 关闭时仍有 %u 条管线退役未被证明完成（fail-closed 保留）",
+        MLogWarningF(SceneModule,"[RenderPassManager] 关闭时仍有 {} 条管线退役未被证明完成（fail-closed 保留）",
                     pending_retirement);
 
     // 关闭与载荷移交必须是**一次原子操作**：`TryClose` 内部会先清空无借用槽位的
@@ -276,20 +276,20 @@ void RenderPassManager::Release()
         case RenderPassSlotMap::CloseResult::BlockedByUses:
             // 仍有借用/在途回收任务：槽表已进入 Closing，身份全部失效；无借用载荷
             // 已在上方回收，借出部分等归还后由 DrainDeferredDestroy 收割。
-            MLogWarning(SceneModule, "[RenderPassManager] 关闭被占用阻塞：borrow=%u pending=%u 已回收=%d",
+            MLogWarningF(SceneModule,"[RenderPassManager] 关闭被占用阻塞：borrow={} pending={} 已回收={}",
                         blockers.borrow_slots,
                         blockers.pending_release_tasks,
                         alive.GetCount());
             break;
 
         case RenderPassSlotMap::CloseResult::BlockedByLeases:
-            MLogWarning(SceneModule, "[RenderPassManager] 关闭被依赖租约阻塞：leases=%u 已回收=%d",
+            MLogWarningF(SceneModule,"[RenderPassManager] 关闭被依赖租约阻塞：leases={} 已回收={}",
                         blockers.dependency_leases,
                         alive.GetCount());
             break;
 
         case RenderPassSlotMap::CloseResult::Failed:
-            MLogError(SceneModule, "[RenderPassManager] 关闭准入失败（域未绑定）——通道身份未失效");
+            MLogErrorF(SceneModule,"[RenderPassManager] 关闭准入失败（域未绑定）——通道身份未失效");
             break;
 
         default:
@@ -378,8 +378,7 @@ bool RenderPassManager::ReleaseRenderPass(const RenderPassHandle handle)
     {
         if (peek->HasAnyUnprovenPipelineUses())
         {
-            MLogWarning(SceneModule, u8"[RenderPassManager::ReleaseRenderPass] 通道 '0x%llx' 内仍有管线带着"
-                        u8"未证明的在飞用途，拒绝整体释放（等命令单元收口后可重试）",
+            MLogWarningF(SceneModule,"[RenderPassManager::ReleaseRenderPass] 通道 '0x{:x}' 内仍有管线带着未证明的在飞用途，拒绝整体释放（等命令单元收口后可重试）",
                         (unsigned long long)handle.Index());
             return false;
         }
@@ -517,7 +516,7 @@ vk::RenderPass *RenderPassManager::AcquireRenderPass(const vk::RenderbufferInfo 
     {
         // 创建失败绝不入缓存：登记空条目会让同一个 key 之后恒命中 nullptr，
         // 把一次瞬时失败固化成永久的「该格式不可用」。不入表则可原地重试。
-        MLogError(SceneModule, "[RenderPassManager::AcquireRenderPass] Failed to create RenderPass '%s'",
+        MLogErrorF(SceneModule,"[RenderPassManager::AcquireRenderPass] Failed to create RenderPass '{}'",
                   key.c_str());
         return nullptr;
     }
@@ -528,7 +527,7 @@ vk::RenderPass *RenderPassManager::AcquireRenderPass(const vk::RenderbufferInfo 
 
     if (!handle.IsValid())
     {
-        MLogError(SceneModule, "[RenderPassManager::AcquireRenderPass] 身份分配失败，通道未入表：'%s'",
+        MLogErrorF(SceneModule,"[RenderPassManager::AcquireRenderPass] 身份分配失败，通道未入表：'{}'",
                   key.c_str());
         delete rp;
         return nullptr;

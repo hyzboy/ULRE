@@ -138,7 +138,7 @@ void GlobalSSBOBufferRegistry::OnGraphicsContextChanged(GraphicsContext *gc)
 
     if (!InitializePools())
     {
-        MLogError(SceneModule, "[GlobalSSBOBufferRegistry] Failed to initialize global SSBO pools");
+        MLogErrorF(SceneModule,"[GlobalSSBOBufferRegistry] Failed to initialize global SSBO pools");
     }
 }
 
@@ -191,7 +191,7 @@ void GlobalSSBOBufferRegistry::Release()
             const uint32_t ssbo = IsArenaRangePoolType(type)
                 ? range_pools[index].GetSSBOId()
                 : pools[index].GetSSBOId();
-            MLogWarning(SceneModule, "[GlobalSSBOBufferRegistry] 销毁时仍有 %u 行处于 pin 状态未回收（ssbo_id=%u）",
+            MLogWarningF(SceneModule,"[GlobalSSBOBufferRegistry] 销毁时仍有 {} 行处于 pin 状态未回收（ssbo_id={}）",
                         pending, ssbo);
         }
 
@@ -262,7 +262,7 @@ void GlobalSSBOBufferRegistry::RemoveModelTemplateGeometryEdges(const ModelTempl
     // 租约残留说明还有字段借用引用这条边 —— 那是借用者未在模板注销前归还，属真实缺陷。
     if (stale_leases != 0u)
     {
-        MLogWarning(SceneModule, "[GlobalSSBOBufferRegistry] 模板注销时 %d 条依赖边仍有未归还租约（row=%u）",
+        MLogWarningF(SceneModule,"[GlobalSSBOBufferRegistry] 模板注销时 {} 条依赖边仍有未归还租约（row={}）",
                     removed, ResolveModelTemplateID(handle));
     }
 }
@@ -312,12 +312,12 @@ bool GlobalSSBOBufferRegistry::InitializeHostBackedForTest(uint32_t part_reserve
                                     ssbo_id,
                                     reserve))
         {
-            MLogError(SceneModule, "[GlobalSSBOBufferRegistry] Host-backed pool creation failed: %s", config.name);
+            MLogErrorF(SceneModule,"[GlobalSSBOBufferRegistry] Host-backed pool creation failed: {}", config.name);
             return false;
         }
         if (!pool->IsReady())
         {
-            MLogError(SceneModule, "[GlobalSSBOBufferRegistry] Host-backed pool not ready: %s", config.name);
+            MLogErrorF(SceneModule,"[GlobalSSBOBufferRegistry] Host-backed pool not ready: {}", config.name);
             return false;
         }
     }
@@ -347,13 +347,13 @@ bool GlobalSSBOBufferRegistry::CreatePool(const GlobalSSBOConfig &config)
                           ssbo_id,
                           config.reserve_rows))
         {
-            MLogError(SceneModule, "[GlobalSSBOBufferRegistry] Arena pool creation failed: %s", config.name);
+            MLogErrorF(SceneModule,"[GlobalSSBOBufferRegistry] Arena pool creation failed: {}", config.name);
             return false;
         }
 
         if (!pool->IsReady())
         {
-            MLogError(SceneModule, "[GlobalSSBOBufferRegistry] Arena pool not ready after create: %s", config.name);
+            MLogErrorF(SceneModule,"[GlobalSSBOBufferRegistry] Arena pool not ready after create: {}", config.name);
             return false;
         }
 
@@ -375,7 +375,7 @@ bool GlobalSSBOBufferRegistry::CreatePool(const GlobalSSBOConfig &config)
                           ssbo_id,
                           config.reserve_rows))
         {
-            MLogError(SceneModule, "[GlobalSSBOBufferRegistry] Pool creation failed: %s", config.name);
+            MLogErrorF(SceneModule,"[GlobalSSBOBufferRegistry] Pool creation failed: {}", config.name);
             return false;
         }
 
@@ -383,7 +383,7 @@ bool GlobalSSBOBufferRegistry::CreatePool(const GlobalSSBOConfig &config)
         // 否则后续 RowCPU 写行会静默落到空指针，行复用也就无从证明可见。
         if (!pool->IsReady())
         {
-            MLogError(SceneModule, "[GlobalSSBOBufferRegistry] Pool not ready after create (no mapped base row): %s", config.name);
+            MLogErrorF(SceneModule,"[GlobalSSBOBufferRegistry] Pool not ready after create (no mapped base row): {}", config.name);
             return false;
         }
 
@@ -420,7 +420,7 @@ bool GlobalSSBOBufferRegistry::InitializeGlobalAddressesTable()
         bm->CreateSSBO("GlobalAddressesTable", VkDeviceSize(kGlobalAddressesSlotStride));
     if (!global_addresses_table_buffer)
     {
-        MLogError(SceneModule, "[GlobalSSBOBufferRegistry] Failed to create GlobalAddressesTable buffer");
+        MLogErrorF(SceneModule,"[GlobalSSBOBufferRegistry] Failed to create GlobalAddressesTable buffer");
         return false;
     }
 
@@ -428,7 +428,7 @@ bool GlobalSSBOBufferRegistry::InitializeGlobalAddressesTable()
     global_addresses_table = vk::StructView<GlobalAddresses>::Create(global_addresses_table_buffer, false);
     if (!global_addresses_table)
     {
-        MLogError(SceneModule, "[GlobalSSBOBufferRegistry] Failed to create StructView for GlobalAddressesTable");
+        MLogErrorF(SceneModule,"[GlobalSSBOBufferRegistry] Failed to create StructView for GlobalAddressesTable");
         return false;
     }
 
@@ -437,7 +437,7 @@ bool GlobalSSBOBufferRegistry::InitializeGlobalAddressesTable()
     if (global_addresses_addr == 0)
     {
         // 地址缺失 = shader 解引用 0 基址 = UB / 设备丢失（0 VUID 判据抓不到）⇒ fail-fast
-        MLogError(SceneModule, "[GlobalSSBOBufferRegistry] GlobalAddressesTable 取不到设备地址（16B 对齐 / usage 检查）");
+        MLogErrorF(SceneModule,"[GlobalSSBOBufferRegistry] GlobalAddressesTable 取不到设备地址（16B 对齐 / usage 检查）");
         return false;
     }
 
@@ -558,7 +558,7 @@ bool GlobalSSBOBufferRegistry::InitializePools()
      || aabb_pool->GetActiveCount() != aabb_pool->GetRowCapacity())
     {
         // 容量/行空间不一致 = 同号取到别人家的 AABB（GPU 剔除静默错剔除，画面上什么都看不出来）⇒ fail-fast
-        MLogError(SceneModule, "[GlobalSSBOBufferRegistry] 一号双表不变量失败：MeshDrawParams rows=%u AABB rows=%u active=%u",
+        MLogErrorF(SceneModule,"[GlobalSSBOBufferRegistry] 一号双表不变量失败：MeshDrawParams rows={} AABB rows={} active={}",
                   mdp_pool  ? mdp_pool->GetRowCapacity()  : 0u,
                   aabb_pool ? aabb_pool->GetRowCapacity() : 0u,
                   aabb_pool ? aabb_pool->GetActiveCount() : 0u);
@@ -572,12 +572,12 @@ bool GlobalSSBOBufferRegistry::InitializePools()
 
     if (!WriteGeometryAABB(0u,sentinel))
     {
-        MLogError(SceneModule, "[GlobalSSBOBufferRegistry] GeometryAABB 行 0 哨兵写入失败（一号双表未就位）");
+        MLogErrorF(SceneModule,"[GlobalSSBOBufferRegistry] GeometryAABB 行 0 哨兵写入失败（一号双表未就位）");
         Release();
         return false;
     }
 
-    MLogInfo(SceneModule, "[GlobalSSBOBufferRegistry] 一号双表就位：GeometryAABB 与 MeshDrawParams 同 ID 索引 rows=%u（AABB %u B/行）aabb_bda=0x%llx",
+    MLogInfoF(SceneModule,"[GlobalSSBOBufferRegistry] 一号双表就位：GeometryAABB 与 MeshDrawParams 同 ID 索引 rows={}（AABB {} B/行）aabb_bda=0x{:x}",
              aabb_pool->GetRowCapacity(),
              aabb_pool->GetRowBytes(),
              static_cast<unsigned long long>(aabb_pool->GetGPUBase()));
@@ -592,7 +592,7 @@ bool GlobalSSBOBufferRegistry::InitializePools()
      || mdp_pool->GetRowCapacity() != base_pool->GetRowCapacity()
      || base_pool->GetActiveCount() != base_pool->GetRowCapacity())
     {
-        MLogError(SceneModule, "[GlobalSSBOBufferRegistry] Cluster 基址表不变量失败：MeshDrawParams rows=%u base rows=%u active=%u",
+        MLogErrorF(SceneModule,"[GlobalSSBOBufferRegistry] Cluster 基址表不变量失败：MeshDrawParams rows={} base rows={} active={}",
                   mdp_pool  ? mdp_pool->GetRowCapacity()  : 0u,
                   base_pool ? base_pool->GetRowCapacity() : 0u,
                   base_pool ? base_pool->GetActiveCount() : 0u);
@@ -605,12 +605,12 @@ bool GlobalSSBOBufferRegistry::InitializePools()
 
     if (!Write(::hgl::scene::GlobalSSBOType::ClusterGeometryBasePool, 0u, base_sentinel))
     {
-        MLogError(SceneModule, "[GlobalSSBOBufferRegistry] ClusterGeometryBase 行 0 哨兵写入失败（一号双表未就位）");
+        MLogErrorF(SceneModule,"[GlobalSSBOBufferRegistry] ClusterGeometryBase 行 0 哨兵写入失败（一号双表未就位）");
         Release();
         return false;
     }
 
-    MLogInfo(SceneModule, "[GlobalSSBOBufferRegistry] 一号双表就位：ClusterGeometryBase rows=%u（%u B/行）base_bda=0x%llx",
+    MLogInfoF(SceneModule,"[GlobalSSBOBufferRegistry] 一号双表就位：ClusterGeometryBase rows={}（{} B/行）base_bda=0x{:x}",
              base_pool->GetRowCapacity(),
              base_pool->GetRowBytes(),
              static_cast<unsigned long long>(base_pool->GetGPUBase()));
@@ -673,8 +673,7 @@ bool GlobalSSBOBufferRegistry::WriteGeometryAABB(const uint32_t id,const ::hgl::
 
     if (!pool || !pool->IsReady() || id >= pool->GetRowCapacity() || !pool->IsActive(id))
     {
-        MLogError(SceneModule, "[GlobalSSBOBufferRegistry] WriteGeometryAABB 拒绝：id=%u capacity=%u active=%d"
-                  "（一号双表要求行号来自 MeshDrawParams 池）",
+        MLogErrorF(SceneModule,"[GlobalSSBOBufferRegistry] WriteGeometryAABB 拒绝：id={} capacity={} active={}（一号双表要求行号来自 MeshDrawParams 池）",
                   id,
                   pool ? pool->GetRowCapacity() : 0u,
                   (pool && pool->IsActive(id)) ? 1 : 0);
@@ -690,7 +689,7 @@ bool GlobalSSBOBufferRegistry::WriteGeometryAABB(const uint32_t id,const ::hgl::
     // 每次行写入留痕（几何创建期各一次，量级 = 场景几何数）：一号双表的**运行期证据**
     // 默认静默，ULRE_DEBUG.toml 的 channels.upload = true 打开
     if (ULRE_DEBUG_ON(Upload))
-        MLogInfo(SceneModule, "[GlobalSSBOBufferRegistry] GeometryAABB 行写入 id=%u radius=%.4f center=(%.3f,%.3f,%.3f) extents=(%.3f,%.3f,%.3f)",
+        MLogInfoF(SceneModule,"[GlobalSSBOBufferRegistry] GeometryAABB 行写入 id={} radius={:.4f} center=({:.3f},{:.3f},{:.3f}) extents=({:.3f},{:.3f},{:.3f})",
                  id, aabb.center[3],
                  aabb.center[0], aabb.center[1], aabb.center[2],
                  aabb.extents[0], aabb.extents[1], aabb.extents[2]);
@@ -705,8 +704,7 @@ bool GlobalSSBOBufferRegistry::UploadMaterialDataBlock(const ::hgl::mtl::Materia
 
     if (!view.IsValid())
     {
-        MLogError(SceneModule, "[GlobalSSBOBufferRegistry] UploadMaterialDataBlock 拒绝：数据块视图非法"
-                  "（type=%s row_bytes=%u rows=%u）",
+        MLogErrorF(SceneModule,"[GlobalSSBOBufferRegistry] UploadMaterialDataBlock 拒绝：数据块视图非法（type={} row_bytes={} rows={}）",
                   hgl::serialize::EnumNameOf(view.type), view.row_bytes, view.row_count);
         return false;
     }
@@ -714,7 +712,7 @@ bool GlobalSSBOBufferRegistry::UploadMaterialDataBlock(const ::hgl::mtl::Materia
     auto *pool = GetPool(view.type);
     if (!pool || !pool->IsReady())
     {
-        MLogError(SceneModule, "[GlobalSSBOBufferRegistry] UploadMaterialDataBlock 拒绝：%s 行池未就绪",
+        MLogErrorF(SceneModule,"[GlobalSSBOBufferRegistry] UploadMaterialDataBlock 拒绝：{} 行池未就绪",
                   hgl::serialize::EnumNameOf(view.type));
         return false;
     }
@@ -723,8 +721,7 @@ bool GlobalSSBOBufferRegistry::UploadMaterialDataBlock(const ::hgl::mtl::Materia
     // 这是「文件里的块」与「池里的行」之间唯一的口径检查点 ⇒ 在这里 fail-fast。
     if (view.row_bytes != pool->GetRowBytes())
     {
-        MLogError(SceneModule, "[GlobalSSBOBufferRegistry] UploadMaterialDataBlock 行距不符：type=%s"
-                  " 块=%u 池=%u",
+        MLogErrorF(SceneModule,"[GlobalSSBOBufferRegistry] UploadMaterialDataBlock 行距不符：type={} 块={} 池={}",
                   hgl::serialize::EnumNameOf(view.type), view.row_bytes, pool->GetRowBytes());
         return false;
     }
@@ -744,7 +741,7 @@ bool GlobalSSBOBufferRegistry::UploadMaterialDataBlock(const ::hgl::mtl::Materia
     out_lease = std::move(lease);
 
     if (ULRE_DEBUG_ON(Upload))
-        MLogInfo(SceneModule, "[GlobalSSBOBufferRegistry] MaterialDataBlock 上传 type=%s rows=%u first_row=%u row_bytes=%u",
+        MLogInfoF(SceneModule,"[GlobalSSBOBufferRegistry] MaterialDataBlock 上传 type={} rows={} first_row={} row_bytes={}",
                  hgl::serialize::EnumNameOf(view.type), view.row_count, out_lease.GetFirstRow(), view.row_bytes);
 
     return true;

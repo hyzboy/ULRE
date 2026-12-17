@@ -95,14 +95,14 @@ namespace
 
         if(result!=VK_SUCCESS && old_swapchain!=VK_NULL_HANDLE)
         {
-            MLogWarning(SceneModule, "vkCreateSwapchainKHR with oldSwapchain failed (result=%d), retrying with VK_NULL_HANDLE", (int)result);
+            MLogWarningF(SceneModule,"vkCreateSwapchainKHR with oldSwapchain failed (result={}), retrying with VK_NULL_HANDLE", (int)result);
             swapchain_ci.oldSwapchain=VK_NULL_HANDLE;
             result=vkCreateSwapchainKHR(dev_attr->device,&swapchain_ci,nullptr,&swap_chain);
         }
 
         if(result!=VK_SUCCESS)
         {
-            MLogError(SceneModule, "vkCreateSwapchainKHR failed, result=",result);
+            MLogErrorF(SceneModule,"vkCreateSwapchainKHR failed, result={}",(int)result);
             return(VK_NULL_HANDLE);
         }
 
@@ -121,7 +121,7 @@ bool SwapchainModule::CreateSwapchainFBO(vk::Swapchain *swapchain)
     VkResult sc_result=vkGetSwapchainImagesKHR(swapchain->device,swapchain->swap_chain,&(swapchain->image_count),nullptr);
     if(sc_result!=VK_SUCCESS)
     {
-        LogError("vkGetSwapchainImagesKHR(count) failed, result=",sc_result);
+        LogErrorF("vkGetSwapchainImagesKHR(count) failed, result={}",(int)sc_result);
         return(false);
     }
 
@@ -130,7 +130,7 @@ bool SwapchainModule::CreateSwapchainFBO(vk::Swapchain *swapchain)
     sc_result=vkGetSwapchainImagesKHR(swapchain->device,swapchain->swap_chain,&(swapchain->image_count),sc_images);
     if(sc_result!=VK_SUCCESS)
     {
-        LogError("vkGetSwapchainImagesKHR(list) failed, result=",sc_result);
+        LogErrorF("vkGetSwapchainImagesKHR(list) failed, result={}",(int)sc_result);
         return(false);
     }
 
@@ -192,7 +192,7 @@ vk::Swapchain *SwapchainModule::CreateSwapchain(const VkExtent2D &extent, VkSwap
 
     if(!dev_attr)
     {
-        LogError("dev_attr is null");
+        LogErrorF("dev_attr is null");
         return(nullptr);
     }
 
@@ -236,11 +236,11 @@ vk::Swapchain *SwapchainModule::CreateSwapchain(const VkExtent2D &extent, VkSwap
         if(CreateSwapchainFBO(swapchain))
             return swapchain;
 
-        LogError("CreateSwapchainFBO failed");
+        LogErrorF("CreateSwapchainFBO failed");
     }
     else
     {
-        LogError("CreateVulkanSwapChain returned null");
+        LogErrorF("CreateVulkanSwapChain returned null");
     }
 
     delete swapchain;
@@ -317,7 +317,7 @@ SwapchainModule::SwapchainModule(GraphicsContext *gc,RenderTargetObserver *obser
     }
 
     if(!CreateSwapchainRenderTarget(init_extent))
-        LogError("SwapchainModule: CreateSwapchainRenderTarget failed");
+        LogErrorF("SwapchainModule: CreateSwapchainRenderTarget failed");
 }
 
 SwapchainModule::~SwapchainModule()
@@ -371,7 +371,7 @@ void SwapchainModule::DestroySwapchainTextures()
 
 void SwapchainModule::OnResize(const VkExtent2D &extent)
 {
-    LogInfo("SwapchainModule::OnResize: requested extent=%ux%u", extent.width, extent.height);
+    LogInfoF("SwapchainModule::OnResize: requested extent={}x{}", extent.width, extent.height);
 
     if(extent.width == 0 || extent.height == 0)
         return;
@@ -390,7 +390,7 @@ void SwapchainModule::OnResize(const VkExtent2D &extent)
                                            device->GetGraphicsQueue(),
                                            [device](){ return device->WaitIdleResult(); });
         if(idle!=VK_SUCCESS && idle!=VK_ERROR_DEVICE_LOST)
-            LogWarning("[SwapchainModule] OnResize WaitIdle 未成功 result=%d,旧帧事务可能无法收敛",
+            LogWarningF("[SwapchainModule] OnResize WaitIdle 未成功 result={},旧帧事务可能无法收敛",
                        (int)idle);
     }
 
@@ -404,7 +404,7 @@ void SwapchainModule::OnResize(const VkExtent2D &extent)
         sc_render_target=old_rt;
         if(target_observer)
             target_observer->OnSwapchainTargetChanged(sc_render_target);
-        LogError("SwapchainModule::OnResize: surface is null");
+        LogErrorF("SwapchainModule::OnResize: surface is null");
         return;
     }
 
@@ -423,7 +423,7 @@ void SwapchainModule::OnResize(const VkExtent2D &extent)
         sc_render_target=old_rt;
         if(target_observer)
             target_observer->OnSwapchainTargetChanged(sc_render_target);
-        LogWarning("SwapchainModule::OnResize: target extent is 0, skipping recreation");
+        LogWarningF("SwapchainModule::OnResize: target extent is 0, skipping recreation");
         return;
     }
 
@@ -434,11 +434,11 @@ void SwapchainModule::OnResize(const VkExtent2D &extent)
         sc_render_target=old_rt;
         if(target_observer)
             target_observer->OnSwapchainTargetChanged(sc_render_target);
-        LogError("SwapchainModule::OnResize: CreateSwapchainRenderTarget failed");
+        LogErrorF("SwapchainModule::OnResize: CreateSwapchainRenderTarget failed");
         return;
     }
 
-    LogInfo("SwapchainModule::OnResize: successfully recreated swapchain with extent=%ux%u", target_extent.width, target_extent.height);
+    LogInfoF("SwapchainModule::OnResize: successfully recreated swapchain with extent={}x{}", target_extent.width, target_extent.height);
     SAFE_CLEAR(old_rt);
 }
 

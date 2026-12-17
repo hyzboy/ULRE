@@ -23,7 +23,7 @@ namespace hgl::scene
 
         if(!data||size==0)
         {
-            MLogError(SceneModule, u8"[TextureLoadCommitter] empty payload: %s",to_u8(file->GetFilename().c_str(),file->GetFilename().Length()).c_str());
+            MLogErrorF(SceneModule,"[TextureLoadCommitter] empty payload: {}",to_u8(file->GetFilename().c_str(),file->GetFilename().Length()).c_str());
             return(0);
         }
 
@@ -39,7 +39,7 @@ namespace hgl::scene
                                                             file->GetFilename());
 
         if(task_id==0)
-            MLogError(SceneModule, u8"[TextureLoadCommitter] submit failed: %s",to_u8(file->GetFilename().c_str(),file->GetFilename().Length()).c_str());
+            MLogErrorF(SceneModule,"[TextureLoadCommitter] submit failed: {}",to_u8(file->GetFilename().c_str(),file->GetFilename().Length()).c_str());
 
         return(task_id);
     }
@@ -56,7 +56,7 @@ namespace hgl::scene
 
         if(!data||size==0)
         {
-            MLogError(SceneModule, u8"[TextureLoadCommitter] empty payload for array layer %u: %s",
+            MLogErrorF(SceneModule,"[TextureLoadCommitter] empty payload for array layer {}: {}",
                       layer,to_u8(file->GetFilename().c_str(),file->GetFilename().Length()).c_str());
             return(false);
         }
@@ -84,7 +84,7 @@ namespace hgl::scene
 
         if(!file->IsDirectBuffer())
         {
-            MLogError(SceneModule, u8"[TextureLoadCommitter] not a direct-buffer payload: %s",
+            MLogErrorF(SceneModule,"[TextureLoadCommitter] not a direct-buffer payload: {}",
                       to_u8(file->GetFilename().c_str(),file->GetFilename().Length()).c_str());
             staging->Unmap();
             return(0);
@@ -95,7 +95,7 @@ namespace hgl::scene
 
         if(!data||size==0)
         {
-            MLogError(SceneModule, u8"[TextureLoadCommitter] empty direct payload: %s",
+            MLogErrorF(SceneModule,"[TextureLoadCommitter] empty direct payload: {}",
                       to_u8(file->GetFilename().c_str(),file->GetFilename().Length()).c_str());
             staging->Unmap();
             return(0);
@@ -114,7 +114,7 @@ namespace hgl::scene
                                                              file->GetFilename());
 
         if(task_id==0)
-            MLogError(SceneModule, u8"[TextureLoadCommitter] direct submit failed: %s",
+            MLogErrorF(SceneModule,"[TextureLoadCommitter] direct submit failed: {}",
                       to_u8(file->GetFilename().c_str(),file->GetFilename().Length()).c_str());
 
         return(task_id);

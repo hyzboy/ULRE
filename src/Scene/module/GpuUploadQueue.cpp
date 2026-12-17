@@ -270,8 +270,7 @@ namespace hgl::scene
 
             if (wait != VK_SUCCESS && wait != VK_ERROR_DEVICE_LOST)
             {
-                LogError(u8"[GpuUploadQueue] Quiesce could not prove device idle (vk=%d); "
-                            u8"leaving in-flight tasks unsettled",
+                LogErrorF("[GpuUploadQueue] Quiesce could not prove device idle (vk={}); leaving in-flight tasks unsettled",
                          static_cast<int>(wait));
                 return QuiesceOutcome::NotProven;
             }
@@ -280,8 +279,7 @@ namespace hgl::scene
             // 「已标已通知、却没人收到」的任务，之后也不会再重试。
             if (!notify.Reserve(task_scheduler.InFlightTasks().GetCount()))
             {
-                LogError(u8"[GpuUploadQueue] Quiesce could not reserve notification snapshot; "
-                            u8"leaving in-flight tasks unsettled");
+                LogErrorF("[GpuUploadQueue] Quiesce could not reserve notification snapshot; leaving in-flight tasks unsettled");
                 return QuiesceOutcome::NotProven;
             }
 
@@ -354,8 +352,7 @@ namespace hgl::scene
             {
                 ++retained_not_proven_count_;
 
-                MLogError(SceneModule, u8"[GpuUploadQueue] Close 无法为 upload lane 取得设备级完成证明"
-                          u8"（vk=%d）：保留信号量与队列（第 %u 次）",
+                MLogErrorF(SceneModule,"[GpuUploadQueue] Close 无法为 upload lane 取得设备级完成证明（vk={}）：保留信号量与队列（第 {} 次）",
                           static_cast<int>(wait), retained_not_proven_count_);
 
                 return CloseResult::BlockedNotProven;
@@ -369,8 +366,7 @@ namespace hgl::scene
         {
             ++retained_not_proven_count_;
 
-            MLogError(SceneModule, u8"[GpuUploadQueue] Close 被拒绝：静默未证明，保留命令缓冲/传输环/"
-                      u8"在飞任务与 staging（可重试，第 %u 次）",
+            MLogErrorF(SceneModule,"[GpuUploadQueue] Close 被拒绝：静默未证明，保留命令缓冲/传输环/在飞任务与 staging（可重试，第 {} 次）",
                       retained_not_proven_count_);
 
             return CloseResult::BlockedNotProven;
@@ -439,8 +435,7 @@ namespace hgl::scene
             }
             else
             {
-                MLogError(SceneModule, u8"[GpuUploadQueue] upload lane 退役被拒（quiesce=%d，已提交信号值=%llu）："
-                          u8"保留对象不删，交由设备销毁时归因",
+                MLogErrorF(SceneModule,"[GpuUploadQueue] upload lane 退役被拒（quiesce={}，已提交信号值={}）：保留对象不删，交由设备销毁时归因",
                           static_cast<int>(quiesce_outcome),
                           (unsigned long long)upload_lane_value_);
             }
@@ -487,8 +482,7 @@ namespace hgl::scene
         // （leak_and_report）留给进程退出，并如实上报供关闭报告归因。
         if (Close() == CloseResult::BlockedNotProven)
         {
-            MLogError(SceneModule, u8"[GpuUploadQueue] 析构期关闭未证明静默：命令缓冲/传输环/在飞任务"
-                      u8"按残留保留，不释放（责任移交给进程退出）");
+            MLogErrorF(SceneModule,"[GpuUploadQueue] 析构期关闭未证明静默：命令缓冲/传输环/在飞任务按残留保留，不释放（责任移交给进程退出）");
         }
     }
 
@@ -605,7 +599,7 @@ namespace hgl::scene
             task->state = UploadTaskState::Cancelled;
             task->on_complete(task, task->user_data);
         }
-        LogWarning(u8"[GpuUploadQueue] Enqueue rejected during shutdown（任务与其 staging 一并销毁）");
+        LogWarningF("[GpuUploadQueue] Enqueue rejected during shutdown（任务与其 staging 一并销毁）");
 
         // 调用方仍持有 staging（Direct-to-Staging）时先摘链，避免双重释放：
         // 它会在收到 0 之后自己 delete 那副缓冲。
@@ -701,7 +695,7 @@ namespace hgl::scene
             if (!submitted)
             {
                 // 自旋超限仍未派出：放回队列，交给下一轮 Update 继续，绝不丢任务。
-                LogWarning(u8"[GpuUploadQueue] WaitTask could not dispatch task=%llu synchronously; deferring",
+                LogWarningF("[GpuUploadQueue] WaitTask could not dispatch task={} synchronously; deferring",
                            static_cast<unsigned long long>(task->task_id));
                 DeferTask(task);
                 return;
@@ -714,7 +708,7 @@ namespace hgl::scene
             {
                 // 结果不可判定：队列排空也不构成「本批次完成」的证明，staging 可能
                 // 仍被 GPU 读取。保守保活，交给 Update 的不可判定分支收敛。
-                LogError(u8"[GpuUploadQueue] WaitTask refuses to complete undeterminable task=%llu",
+                LogErrorF("[GpuUploadQueue] WaitTask refuses to complete undeterminable task={}",
                          static_cast<unsigned long long>(task->task_id));
                 return;
             }
@@ -723,13 +717,13 @@ namespace hgl::scene
             {
                 if(!transfer_queue_)
                 {
-                    LogError(u8"[GpuUploadQueue] CompleteTask has no transfer queue for in-flight task=%llu",
+                    LogErrorF("[GpuUploadQueue] CompleteTask has no transfer queue for in-flight task={}",
                              static_cast<unsigned long long>(task->task_id));
                     return;
                 }
                 if(!transfer_queue_->WaitLastSubmitFence()&&!transfer_queue_->WaitQueue())
                 {
-                    LogError(u8"[GpuUploadQueue] CompleteTask could not drain transfer queue task=%llu",
+                    LogErrorF("[GpuUploadQueue] CompleteTask could not drain transfer queue task={}",
                              static_cast<unsigned long long>(task->task_id));
                     return;
                 }
@@ -738,14 +732,14 @@ namespace hgl::scene
             {
                 if(!graphics_queue_->WaitLastSubmitFence()&&!graphics_queue_->WaitQueue())
                 {
-                    LogError(u8"[GpuUploadQueue] CompleteTask could not drain graphics queue task=%llu",
+                    LogErrorF("[GpuUploadQueue] CompleteTask could not drain graphics queue task={}",
                              static_cast<unsigned long long>(task->task_id));
                     return;
                 }
             }
             else
             {
-                LogError(u8"[GpuUploadQueue] CompleteTask has no queue for in-flight task=%llu",
+                LogErrorF("[GpuUploadQueue] CompleteTask has no queue for in-flight task={}",
                          static_cast<unsigned long long>(task->task_id));
                 return;
             }
@@ -757,7 +751,7 @@ namespace hgl::scene
             if (SettleTask(task))
                 task_scheduler.RemoveFromInFlight(task);
             else
-                LogWarning(u8"[GpuUploadQueue] WaitTask evidence not proven task=%llu; leaving it in flight",
+                LogWarningF("[GpuUploadQueue] WaitTask evidence not proven task={}; leaving it in flight",
                            static_cast<unsigned long long>(task->task_id));
         }
     }
@@ -786,7 +780,7 @@ namespace hgl::scene
         if (!task)
             return;
 
-        LogError(u8"[GpuUploadQueue] task %llu failed permanently: %s",
+        LogErrorF("[GpuUploadQueue] task {} failed permanently: {}",
                  static_cast<unsigned long long>(task->task_id),
                  reason ? reason : u8"unknown");
 
@@ -847,14 +841,14 @@ namespace hgl::scene
 
         if(!transfer_queue_||!transfer_cmd_buf_)
         {
-            LogError(u8"[GpuUploadQueue] GpuTransferDma missing queue or command buffer");
+            LogErrorF("[GpuUploadQueue] GpuTransferDma missing queue or command buffer");
             return DispatchOutcome::Failed;
         }
         if(!transfer_queue_->WaitLastSubmitFence())
         {
             // 上一批 DMA 仍在执行 ⇒ 只是"暂时不可派发"，任务必须留在队列里下轮重试，
             // 不能当作失败丢弃（否则上层回调永不到达）。
-            LogDebug(u8"[GpuUploadQueue] GpuTransferDma prior submission still in flight; retry next update");
+            LogDebugF("[GpuUploadQueue] GpuTransferDma prior submission still in flight; retry next update");
             return DispatchOutcome::Deferred;
         }
 
@@ -867,7 +861,7 @@ namespace hgl::scene
         const VkDeviceSize total_bytes = tci->total_bytes > 0 ? tci->total_bytes : (tci->buffer ? tci->buffer->GetSize() : 0);
         if (total_bytes == 0)
         {
-            LogError(u8"[GpuUploadQueue] GpuTransferDma failed: zero total bytes");
+            LogErrorF("[GpuUploadQueue] GpuTransferDma failed: zero total bytes");
             return DispatchOutcome::Failed;
         }
 
@@ -911,7 +905,7 @@ namespace hgl::scene
         }
         else
         {
-            LogError(u8"[GpuUploadQueue] GpuTransferDma failed: no pixel data or buffer");
+            LogErrorF("[GpuUploadQueue] GpuTransferDma failed: no pixel data or buffer");
             return DispatchOutcome::Failed;
         }
 
@@ -921,7 +915,7 @@ namespace hgl::scene
 
         if(!transfer_cmd_buf_->Begin())
         {
-            LogError(u8"[GpuUploadQueue] GpuTransferDma command buffer begin failed task=%llu",
+            LogErrorF("[GpuUploadQueue] GpuTransferDma command buffer begin failed task={}",
                      static_cast<unsigned long long>(task->task_id));
             return DispatchOutcome::Failed;
         }
@@ -1003,7 +997,7 @@ namespace hgl::scene
 
         if(!transfer_cmd_buf_->End())
         {
-            LogError(u8"[GpuUploadQueue] GpuTransferDma command buffer end failed task=%llu",
+            LogErrorF("[GpuUploadQueue] GpuTransferDma command buffer end failed task={}",
                      static_cast<unsigned long long>(task->task_id));
             return DispatchOutcome::Failed;
         }
@@ -1016,7 +1010,7 @@ namespace hgl::scene
         vk::SemaphoreSubmit transfer_signal = vk::SemaphoreSubmit::Signal(upload_lane_, lane_signal);
         if(!transfer_queue_->Submit(transfer_cmd_buf_, nullptr, 0, &transfer_signal, 1))
         {
-            LogError(u8"[GpuUploadQueue] GpuTransferDma submit failed task=%llu",
+            LogErrorF("[GpuUploadQueue] GpuTransferDma submit failed task={}",
                      static_cast<unsigned long long>(task->task_id));
             return DispatchOutcome::Failed;
         }
@@ -1036,7 +1030,7 @@ namespace hgl::scene
                 // 同步等待失败不是派发失败：任务已在在飞表，Update() 会按完成状态收尾。
                 // 绝不能在这里丢弃任务（旧实现直接 return false ⇒ 任务永久滞留在在飞表
                 // 且调用方以为失败）。
-                LogWarning(u8"[GpuUploadQueue] Immediate transfer completion wait failed task=%llu; leaving it in flight",
+                LogWarningF("[GpuUploadQueue] Immediate transfer completion wait failed task={}; leaving it in flight",
                            static_cast<unsigned long long>(task->task_id));
                 return DispatchOutcome::Submitted;
             }
@@ -1072,12 +1066,12 @@ namespace hgl::scene
 
         if(!graphics_queue_||!graphics_cmd_buf_)
         {
-            LogError(u8"[GpuUploadQueue] GpuGraphicsDma missing queue or command buffer");
+            LogErrorF("[GpuUploadQueue] GpuGraphicsDma missing queue or command buffer");
             return DispatchOutcome::Failed;
         }
         if(!graphics_queue_->WaitLastSubmitFence())
         {
-            LogDebug(u8"[GpuUploadQueue] GpuGraphicsDma prior submission still in flight; retry next update");
+            LogDebugF("[GpuUploadQueue] GpuGraphicsDma prior submission still in flight; retry next update");
             return DispatchOutcome::Deferred;
         }
 
@@ -1090,7 +1084,7 @@ namespace hgl::scene
         const VkDeviceSize total_bytes = tci->total_bytes > 0 ? tci->total_bytes : (tci->buffer ? tci->buffer->GetSize() : 0);
         if (total_bytes == 0)
         {
-            LogError(u8"[GpuUploadQueue] GpuGraphicsDma failed: zero total bytes");
+            LogErrorF("[GpuUploadQueue] GpuGraphicsDma failed: zero total bytes");
             return DispatchOutcome::Failed;
         }
 
@@ -1134,7 +1128,7 @@ namespace hgl::scene
         }
         else
         {
-            LogError(u8"[GpuUploadQueue] GpuGraphicsDma failed: no pixel data or buffer");
+            LogErrorF("[GpuUploadQueue] GpuGraphicsDma failed: no pixel data or buffer");
             return DispatchOutcome::Failed;
         }
 
@@ -1144,7 +1138,7 @@ namespace hgl::scene
 
         if(!graphics_cmd_buf_->Begin())
         {
-            LogError(u8"[GpuUploadQueue] GpuGraphicsDma command buffer begin failed task=%llu",
+            LogErrorF("[GpuUploadQueue] GpuGraphicsDma command buffer begin failed task={}",
                      static_cast<unsigned long long>(task->task_id));
             return DispatchOutcome::Failed;
         }
@@ -1252,7 +1246,7 @@ namespace hgl::scene
 
         if(!graphics_cmd_buf_->End())
         {
-            LogError(u8"[GpuUploadQueue] GpuGraphicsDma command buffer end failed task=%llu",
+            LogErrorF("[GpuUploadQueue] GpuGraphicsDma command buffer end failed task={}",
                      static_cast<unsigned long long>(task->task_id));
             return DispatchOutcome::Failed;
         }
@@ -1261,7 +1255,7 @@ namespace hgl::scene
 
         if(!graphics_queue_->Submit(graphics_cmd_buf_, nullptr, 0, nullptr, 0))
         {
-            LogError(u8"[GpuUploadQueue] GpuGraphicsDma submit failed task=%llu",
+            LogErrorF("[GpuUploadQueue] GpuGraphicsDma submit failed task={}",
                      static_cast<unsigned long long>(task->task_id));
             return DispatchOutcome::Failed;
         }
@@ -1273,7 +1267,7 @@ namespace hgl::scene
         {
             if(!graphics_queue_->WaitLastSubmitFence()&&!graphics_queue_->WaitQueue())
             {
-                LogWarning(u8"[GpuUploadQueue] Immediate graphics completion wait failed task=%llu; leaving it in flight",
+                LogWarningF("[GpuUploadQueue] Immediate graphics completion wait failed task={}; leaving it in flight",
                            static_cast<unsigned long long>(task->task_id));
                 return DispatchOutcome::Submitted;
             }
@@ -1307,7 +1301,7 @@ namespace hgl::scene
     {
         if (!staging || !target || regions.IsEmpty())
         {
-            LogError(u8"[GpuUploadQueue] EnqueueBufferCopyRegions: invalid args");
+            LogErrorF("[GpuUploadQueue] EnqueueBufferCopyRegions: invalid args");
             return 0;
         }
 
@@ -1356,7 +1350,7 @@ namespace hgl::scene
     {
         if (!task || !task->staging_buffer || !task->target_buffer || !device_)
         {
-            LogError(u8"[GpuUploadQueue] BufferToBuffer dispatch: missing staging(%p) or target(%p)",
+            LogErrorF("[GpuUploadQueue] BufferToBuffer dispatch: missing staging({:p}) or target({:p})",
                      task ? (void *)task->staging_buffer : nullptr,
                      task ? (void *)task->target_buffer : nullptr);
             return DispatchOutcome::Failed;
@@ -1369,7 +1363,7 @@ namespace hgl::scene
         vk::TextureCmdBuffer *cmd_buf = via_transfer ? transfer_cmd_buf_  : graphics_cmd_buf_;
         if (!queue || !cmd_buf)
         {
-            LogError(u8"[GpuUploadQueue] BufferToBuffer missing %s queue or command buffer",
+            LogErrorF("[GpuUploadQueue] BufferToBuffer missing {} queue or command buffer",
                      via_transfer ? u8"transfer" : u8"graphics");
             return DispatchOutcome::Failed;
         }
@@ -1388,14 +1382,14 @@ namespace hgl::scene
             if (other->uses_recorded && !other->completion_reported && !other->submit_unknown
                 && !other->settled)
             {
-                LogDebug(u8"[GpuUploadQueue] BufferToBuffer still holds unreported evidence; retry next update");
+                LogDebugF("[GpuUploadQueue] BufferToBuffer still holds unreported evidence; retry next update");
                 return DispatchOutcome::Deferred;
             }
         }
 
         if (!queue->WaitLastSubmitFence())
         {
-            LogDebug(u8"[GpuUploadQueue] BufferToBuffer prior submission still in flight; retry next update");
+            LogDebugF("[GpuUploadQueue] BufferToBuffer prior submission still in flight; retry next update");
             return DispatchOutcome::Deferred;
         }
 
@@ -1413,7 +1407,7 @@ namespace hgl::scene
             const BufferCopyRegion &r = regions[i];
             if (r.size == 0 || r.src_offset + r.size > src_cap || r.dst_offset + r.size > dst_cap)
             {
-                LogError(u8"[GpuUploadQueue] BufferToBuffer region %d out of range (src=%llu+%llu/%llu dst=%llu+%llu/%llu)",
+                LogErrorF("[GpuUploadQueue] BufferToBuffer region {} out of range (src={}+{}/{} dst={}+{}/{})",
                          i,
                          (unsigned long long)r.src_offset, (unsigned long long)r.size, (unsigned long long)src_cap,
                          (unsigned long long)r.dst_offset, (unsigned long long)r.size, (unsigned long long)dst_cap);
@@ -1428,7 +1422,7 @@ namespace hgl::scene
 
         if (!cmd_buf->Begin())
         {
-            LogError(u8"[GpuUploadQueue] BufferToBuffer command buffer begin failed task=%llu",
+            LogErrorF("[GpuUploadQueue] BufferToBuffer command buffer begin failed task={}",
                      static_cast<unsigned long long>(task->task_id));
             return DispatchOutcome::Failed;
         }
@@ -1450,12 +1444,12 @@ namespace hgl::scene
             {
                 // 不可判定提交已把本命令单元隔离：用途再也登记不进去，证据链断了。
                 // 诚实终态失败 —— 既不静默无限重试，也不「无证据继续上传」。
-                LogError(u8"[GpuUploadQueue] BufferToBuffer use-set frozen (state=%s); refusing to upload without evidence",
+                LogErrorF("[GpuUploadQueue] BufferToBuffer use-set frozen (state={}); refusing to upload without evidence",
                          vk::ResourceUseSetStateName(cmd_buf->GetUseSet().GetState()));
                 return DispatchOutcome::Failed;
             }
 
-            LogDebug(u8"[GpuUploadQueue] BufferToBuffer use-set not recording (state=%s); retry next update",
+            LogDebugF("[GpuUploadQueue] BufferToBuffer use-set not recording (state={}); retry next update",
                      vk::ResourceUseSetStateName(cmd_buf->GetUseSet().GetState()));
             return DispatchOutcome::Deferred;
         }
@@ -1466,7 +1460,7 @@ namespace hgl::scene
         const vk::FrameDiag src_diag = cmd_buf->RecordResourceUse(task->src_key, vk::ResourceUsage::Read, task->src_lease);
         if (!src_diag.Ok())
         {
-            LogError(u8"[GpuUploadQueue] BufferToBuffer source use rejected task=%llu status=%s reason=%s",
+            LogErrorF("[GpuUploadQueue] BufferToBuffer source use rejected task={} status={} reason={}",
                      static_cast<unsigned long long>(task->task_id),
                      vk::FrameSubmitStatusName(src_diag.status), src_diag.reason);
             cmd_buf->End();
@@ -1480,7 +1474,7 @@ namespace hgl::scene
             task->dst_key, vk::ResourceUsage::Write, copy_deps, 1u, task->dst_lease);
         if (!dst_diag.Ok())
         {
-            LogError(u8"[GpuUploadQueue] BufferToBuffer target use rejected task=%llu status=%s reason=%s",
+            LogErrorF("[GpuUploadQueue] BufferToBuffer target use rejected task={} status={} reason={}",
                      static_cast<unsigned long long>(task->task_id),
                      vk::FrameSubmitStatusName(dst_diag.status), dst_diag.reason);
             cmd_buf->End();
@@ -1518,7 +1512,7 @@ namespace hgl::scene
 
         if (!cmd_buf->End())
         {
-            LogError(u8"[GpuUploadQueue] BufferToBuffer command buffer end failed task=%llu",
+            LogErrorF("[GpuUploadQueue] BufferToBuffer command buffer end failed task={}",
                      static_cast<unsigned long long>(task->task_id));
             // 录制收口失败 ⇒ 本批次绝不会进驱动。已登记的用途必须走未提交 discard，
             // 否则 FailTask 销毁 staging 时用途集合还认为 GPU 在读它。
@@ -1563,7 +1557,7 @@ namespace hgl::scene
             cmd_buf->ConfirmUseDiscard(submit_result.reason);
             task->uses_recorded = false;
 
-            LogError(u8"[GpuUploadQueue] BufferToBuffer not submitted task=%llu reason=%s",
+            LogErrorF("[GpuUploadQueue] BufferToBuffer not submitted task={} reason={}",
                      static_cast<unsigned long long>(task->task_id), submit_result.reason);
             return DispatchOutcome::Failed;
         }
@@ -1582,7 +1576,7 @@ namespace hgl::scene
             task->state = UploadTaskState::InFlight;
             task_scheduler.MarkInFlight(task);
 
-            LogError(u8"[GpuUploadQueue] BufferToBuffer submit undeterminable task=%llu status=%s reason=%s",
+            LogErrorF("[GpuUploadQueue] BufferToBuffer submit undeterminable task={} status={} reason={}",
                      static_cast<unsigned long long>(task->task_id),
                      vk::SubmitStatusName(submit_result.status), submit_result.reason);
             return DispatchOutcome::Submitted;
@@ -1595,7 +1589,7 @@ namespace hgl::scene
         {
             if (!queue->WaitLastSubmitFence() && !queue->WaitQueue())
             {
-                LogWarning(u8"[GpuUploadQueue] BufferToBuffer immediate wait failed task=%llu; leaving it in flight",
+                LogWarningF("[GpuUploadQueue] BufferToBuffer immediate wait failed task={}; leaving it in flight",
                            static_cast<unsigned long long>(task->task_id));
                 return DispatchOutcome::Submitted;
             }
@@ -1605,7 +1599,7 @@ namespace hgl::scene
             if (SettleTask(task))
                 task_scheduler.RemoveFromInFlight(task);
             else
-                LogWarning(u8"[GpuUploadQueue] BufferToBuffer immediate evidence not proven task=%llu; leaving it in flight",
+                LogWarningF("[GpuUploadQueue] BufferToBuffer immediate evidence not proven task={}; leaving it in flight",
                            static_cast<unsigned long long>(task->task_id));
         }
 
@@ -1688,7 +1682,7 @@ namespace hgl::scene
             if (!task->completion_report_logged)
             {
                 task->completion_report_logged = true;
-                LogError(u8"[GpuUploadQueue] BufferToBuffer completion report rejected task=%llu status=%s reason=%s",
+                LogErrorF("[GpuUploadQueue] BufferToBuffer completion report rejected task={} status={} reason={}",
                          static_cast<unsigned long long>(task->task_id),
                          vk::FrameSubmitStatusName(diag.status), diag.reason);
             }

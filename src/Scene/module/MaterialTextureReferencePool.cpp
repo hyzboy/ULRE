@@ -84,8 +84,7 @@ bool MaterialTextureReferencePool::Initialize(
     next_allocation_generation = 1;
     row_generations = new_row_generations;
 
-    MLogInfo(SceneModule, 
-        "[MaterialTextureReferencePool] created definition=%s references=%u row_stride=%u capacity=%u bytes=%llu",
+    MLogInfoF(SceneModule,"[MaterialTextureReferencePool] created definition={} references={} row_stride={} capacity={} bytes={}",
         domain_name.c_str(),
         reference_count,
         layout.row_stride,
@@ -133,8 +132,7 @@ bool MaterialTextureReferencePool::Acquire(
     out_allocation = {};
     if (!row_pool.IsReady())
     {
-        MLogError(SceneModule, 
-            "[MaterialTextureReferencePool] acquire rejected: pool not ready definition=%s",
+        MLogErrorF(SceneModule,"[MaterialTextureReferencePool] acquire rejected: pool not ready definition={}",
             domain_name.c_str());
         return false;
     }
@@ -142,8 +140,7 @@ bool MaterialTextureReferencePool::Acquire(
     const vk::ActiveRowPool::RowID row_index = row_pool.Acquire();
     if (row_index == vk::ActiveRowPool::InvalidRowID)
     {
-        MLogError(SceneModule, 
-            "[MaterialTextureReferencePool] exhausted definition=%s live=%u capacity=%u",
+        MLogErrorF(SceneModule,"[MaterialTextureReferencePool] exhausted definition={} live={} capacity={}",
             domain_name.c_str(),
             live_configuration_count,
             max_configuration_count);

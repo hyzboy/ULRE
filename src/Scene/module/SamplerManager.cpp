@@ -25,7 +25,7 @@ SamplerManager::~SamplerManager()
     // 借出载荷无法在此销毁（借用方仍可能读），按 fail-closed 保留而不是 UAF。
     if (sampler_slots.BorrowedSlotCount() > 0)
     {
-        MLogWarning(SceneModule, "[SamplerManager] 析构时仍有 %u 个借用在手，强制关闭采样器域",
+        MLogWarningF(SceneModule,"[SamplerManager] 析构时仍有 {} 个借用在手，强制关闭采样器域",
                    sampler_slots.BorrowedSlotCount());
 
         sampler_slots.CloseDomain();
@@ -121,8 +121,7 @@ void SamplerManager::Release()
     if (result == SamplerSlotMap::CloseResult::BlockedByUses)
     {
         // 借用中的载荷已在归还时进入 pending_released；此处如实报出，不假装干净。
-        MLogWarning(SceneModule, "[SamplerManager] 关闭时仍有 %u 个采样器被借用、%u 个待回收；"
-                   "余下载荷按 fail-closed 保留（不 UAF，仅关停期泄漏）",
+        MLogWarningF(SceneModule,"[SamplerManager] 关闭时仍有 {} 个采样器被借用、{} 个待回收；余下载荷按 fail-closed 保留（不 UAF，仅关停期泄漏）",
                    blockers.borrow_slots,
                    sampler_slots.PendingReleaseCount());
     }

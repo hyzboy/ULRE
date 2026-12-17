@@ -226,7 +226,7 @@ bool TextureManager::GenerateTexture2DArrayMipmaps(vk::Texture2DArray *tex, cons
 
     if(vk::IsBlockCompressedFormat(tex->GetFormat()))       //块压缩格式不允许自动生成 mipmap
     {
-        MLogError(SceneModule, "[Texture2DArray] compressed format %s does not support mipmap auto-generation (layer=%u)",
+        MLogErrorF(SceneModule,"[Texture2DArray] compressed format {} does not support mipmap auto-generation (layer={})",
                   vk::GetVulkanFormatName(tex->GetFormat())?vk::GetVulkanFormatName(tex->GetFormat()):"unknown",
                   layer);
         return(false);

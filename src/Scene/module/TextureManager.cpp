@@ -78,8 +78,7 @@ TextureManager::~TextureManager()
         {
             if (upload_queue->Close() == GpuUploadQueue::CloseResult::BlockedNotProven)
             {
-                MLogError(SceneModule, u8"[TextureManager] 析构期上传队列关闭未证明静默："
-                            u8"队列与在飞 staging 按残留保留（不释放）");
+                MLogErrorF(SceneModule,"[TextureManager] 析构期上传队列关闭未证明静默：队列与在飞 staging 按残留保留（不释放）");
                 upload_queue = nullptr;     // 只断引用，不 delete
             }
             else
@@ -127,8 +126,7 @@ GpuUploadQueue::CloseResult TextureManager::CloseUploadQueueForShutdown()
     {
         // 不 delete、不清指针：责任仍在该队列上。调用方（Release / 上下文关闭）
         // 必须据此阻塞，等取得设备静默证明后重试，而不是往下销毁纹理。
-        MLogError(SceneModule, u8"[TextureManager] 上传队列关闭未证明静默：保留队列与其在飞 staging，"
-                    u8"纹理清理中止（可重试）");
+        MLogErrorF(SceneModule,"[TextureManager] 上传队列关闭未证明静默：保留队列与其在飞 staging，纹理清理中止（可重试）");
         return result;
     }
 
@@ -158,8 +156,7 @@ void TextureManager::Release()
 
         if (live_texture_shares != 0)
         {
-            MLogError(SceneModule, u8"[TextureManager] Release 被拒绝：仍有 %u 份纹理消费者份额在世"
-                        u8"（保留纹理与上传队列，待归还后重试）", live_texture_shares);
+            MLogErrorF(SceneModule,"[TextureManager] Release 被拒绝：仍有 {} 份纹理消费者份额在世（保留纹理与上传队列，待归还后重试）", live_texture_shares);
             return;
         }
     }
@@ -227,8 +224,7 @@ void TextureManager::Release()
 
     if(!view_blocked.IsEmpty())
     {
-        MLogError(SceneModule, u8"[TextureManager] 关闭时仍有 %d 个纹理的图像视图借用未归还；"
-                    u8"这些图像本体按 fail-closed 保留（不 UAF，仅关停期泄漏）",
+        MLogErrorF(SceneModule,"[TextureManager] 关闭时仍有 {} 个纹理的图像视图借用未归还；这些图像本体按 fail-closed 保留（不 UAF，仅关停期泄漏）",
                   view_blocked.GetCount());
     }
 
@@ -240,7 +236,7 @@ void TextureManager::Release()
         const uint32 borrowed=image_view_slots.BorrowedSlotCount();
 
         if(borrowed!=0)
-            MLogError(SceneModule, u8"[TextureManager] 关闭时仍有 %u 个图像视图被借用",borrowed);
+            MLogErrorF(SceneModule,"[TextureManager] 关闭时仍有 {} 个图像视图被借用",borrowed);
 
         image_view_slots.CloseDomain();
     }
@@ -418,7 +414,7 @@ ImageViewHandle TextureManager::RegisterImageView(vk::ImageView *view)
     const ImageViewHandle handle=image_view_slots.Acquire(view);
 
     if(!handle.IsValid())
-        MLogError(SceneModule, u8"[TextureManager] 视图身份登记失败（域已关闭/容量耗尽）：ImageView=%p",
+        MLogErrorF(SceneModule,"[TextureManager] 视图身份登记失败（域已关闭/容量耗尽）：ImageView={:p}",
                   static_cast<void *>(view));
 
     return handle;
@@ -503,7 +499,7 @@ void TextureManager::ReleaseTextureIdentity(vk::Texture *tex){
         texture_object_slots.ReleaseSlotGuaranteed(tex->GetHandle(),released);
 
     if(result==SlotReleaseResult::DeferredUses)
-        MLogError(SceneModule, u8"[TextureManager] 纹理身份释放被借用推迟（不得销毁，id=%d）",tex->GetID());
+        MLogErrorF(SceneModule,"[TextureManager] 纹理身份释放被借用推迟（不得销毁，id={}）",tex->GetID());
 }
 
 bool TextureManager::HasLiveMaterialTextureReferences(const vk::Texture *tex) const
@@ -600,7 +596,7 @@ const vk::TextureID TextureManager::Add(vk::Texture *tex)
     // 因此先做可失败步骤，成功后才写入集合/ID 映射/设备追踪。
     if(!RegisterTextureIdentity(tex).IsValid())
     {
-        MLogError(SceneModule, u8"[TextureManager] 纹理本体身份登记失败，拒绝发布（id=%d）",tex->GetID());
+        MLogErrorF(SceneModule,"[TextureManager] 纹理本体身份登记失败，拒绝发布（id={}）",tex->GetID());
         return(-3);
     }
 
@@ -704,7 +700,7 @@ bool TextureManager::DestroyOwnedTextureOnShutdown(vk::Texture *tex)
     {
         ++shutdown_texture_refusals_;
 
-        MLogError(SceneModule, u8"[TextureManager] 关闭期销毁纹理被拒：设备静默未证明（tex=%p，累计拒绝=%u）",
+        MLogErrorF(SceneModule,"[TextureManager] 关闭期销毁纹理被拒：设备静默未证明（tex={:p}，累计拒绝={}）",
                   static_cast<void *>(tex),
                   static_cast<uint32>(shutdown_texture_refusals_));
         return(false);
@@ -766,7 +762,7 @@ bool TextureManager::RegisterTextureFilename(const OSString &filename,vk::Textur
 
     if(!dynamic_cast<vk::Texture2D *>(texture))
     {
-        MLogError(SceneModule, u8"[TextureManager] Cannot register a non-2D texture in the 2D filename cache");
+        MLogErrorF(SceneModule,"[TextureManager] Cannot register a non-2D texture in the 2D filename cache");
         return(false);
     }
 
@@ -849,7 +845,7 @@ vk::Texture2DArray *TextureManager::CreateTexture2DArray(const AnsiString &name,
     else
         return nullptr;
 
-    MLogInfo(SceneModule, "[Texture2DArray] create name=%s %ux%u layers=%u fmt=%s mip_levels=%u",
+    MLogInfoF(SceneModule,"[Texture2DArray] create name={} {}x{} layers={} fmt={} mip_levels={}",
              name.c_str(),
              width,height,layer,
              vk::GetVulkanFormatName(fmt)?vk::GetVulkanFormatName(fmt):"unknown",
@@ -904,7 +900,7 @@ vk::Texture2DArray *TextureManager::BuildTextureArray(const TextureArraySpec &sp
 
     if(layer_count<=0)
     {
-        MLogError(SceneModule, "[TextureManager] BuildTextureArray 规约为空：%s",spec.name.c_str());
+        MLogErrorF(SceneModule,"[TextureManager] BuildTextureArray 规约为空：{}",spec.name.c_str());
         return(nullptr);
     }
 
@@ -914,7 +910,7 @@ vk::Texture2DArray *TextureManager::BuildTextureArray(const TextureArraySpec &sp
 
     if(!probe)
     {
-        MLogError(SceneModule, "[TextureManager] BuildTextureArray 首层加载失败：%s (%ls)",
+        MLogErrorF(SceneModule,"[TextureManager] BuildTextureArray 首层加载失败：{} ({})",
                   spec.name.c_str(),spec.layers[0]->uri.c_str());
         return(nullptr);
     }
@@ -933,7 +929,7 @@ vk::Texture2DArray *TextureManager::BuildTextureArray(const TextureArraySpec &sp
 
     if(!array)
     {
-        MLogError(SceneModule, "[TextureManager] BuildTextureArray 建数组失败：%s %ux%u layers=%d",
+        MLogErrorF(SceneModule,"[TextureManager] BuildTextureArray 建数组失败：{} {}x{} layers={}",
                   spec.name.c_str(),width,height,layer_count);
         return(nullptr);
     }
@@ -945,12 +941,12 @@ vk::Texture2DArray *TextureManager::BuildTextureArray(const TextureArraySpec &sp
             continue;
 
         // 层失败没有「部分可用」的说法：尺寸/格式已经定死，缺层的数组采样结果不可信。
-        MLogError(SceneModule, "[TextureManager] BuildTextureArray 第 %d/%d 层加载失败：%s (%ls)",
+        MLogErrorF(SceneModule,"[TextureManager] BuildTextureArray 第 {}/{} 层加载失败：{} ({})",
                   i,layer_count,spec.name.c_str(),spec.layers[i]->uri.c_str());
         return(nullptr);
     }
 
-    MLogInfo(SceneModule, "[TextureManager] 纹理数组装配完成：%s %ux%u layers=%d mip_levels=%u",
+    MLogInfoF(SceneModule,"[TextureManager] 纹理数组装配完成：{} {}x{} layers={} mip_levels={}",
              spec.name.c_str(),width,height,layer_count,array->GetMipLevel());
 
     return(array);
@@ -1148,7 +1144,7 @@ void TextureManager::UpdateUploadQueue(vk::BindlessTextureManager *bindless_mgr)
                 // Discarded 同宽限路径销毁，绝不静默丢弃（否则纹理常驻却永不注册）。
                 if (!bindless_mgr->UpdateTextureHandle(task->bindless_handle, task->target_texture))
                 {
-                    MLogWarning(SceneModule, u8"TextureManager: 上传完成但 bindless 句柄 %u 已失效，目标纹理改走销毁宽限",
+                    MLogWarningF(SceneModule,"TextureManager: 上传完成但 bindless 句柄 {} 已失效，目标纹理改走销毁宽限",
                                 task->bindless_handle);
                     Destory(task->target_texture);
                     task->target_texture = nullptr;
