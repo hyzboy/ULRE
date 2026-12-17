@@ -1,7 +1,7 @@
 // BillboardShowcase —— GPU 实例 Billboard 变换与覆盖模式可见示例。
 //
 // 环境变量：
-//   BBS_SCENE=0..3   0=2D/3D 朝向与尺寸对照，1=Opaque/AlphaTest/Dither，2=ScreenParallel/AxisLocked/VelocityAligned，3=Cube 对照
+//   BBS_SCENE=0..4   0=2D/3D 朝向与尺寸对照，1=Opaque/AlphaTest/Dither，2=ScreenParallel/AxisLocked/VelocityAligned，3=Cube 对照，4=AlphaBlend 与相机运动重排
 //   BBS_ORTHO=1      使用正交相机；默认透视
 //   BBS_FRAMES=N     有界运行帧数（建议 6）；未设置时交互运行
 
@@ -36,19 +36,21 @@ class BillboardShowcaseApp final : public ulre_example::ExampleAppBase
 {
     ECSContext *ecs_context = nullptr;
     InstanceRenderPipeline *pipeline = nullptr;
+    CameraComponent *camera = nullptr;
     uint32_t scene = 0u;
     TextureHandle pattern_handle{};
     uint32_t batch_count = 0u;
 
     static constexpr uint32_t kPatternSize = 64u;
-    static constexpr uint32_t kPatternLayers = 4u;
+    static constexpr uint32_t kPatternLayers = 5u;
+    static constexpr uint32_t kAlphaLayerCycle = UINT32_MAX - 1u;
 
     bool InitCamera()
     {
         if (!ecs_context || !ecs_context->EnsureCameraSystem())
             return false;
         Entity *camera_entity = ecs_context->CreateEntity<Entity>("MainCamera");
-        auto *camera = camera_entity ? ecs_context->GetOrCreateCamera(camera_entity) : nullptr;
+        camera = camera_entity ? ecs_context->GetOrCreateCamera(camera_entity) : nullptr;
         if (!camera)
             return false;
 
@@ -119,11 +121,15 @@ class BillboardShowcaseApp final : public ulre_example::ExampleAppBase
                         alpha = static_cast<uint8_t>(wave ? 170u : 85u);
                         if (border) alpha = 255u;
                     }
+                    else if (layer == 3u)
+                    {
+                        rgb[0] = 70u; rgb[1] = 145u; rgb[2] = 255u;
+                        alpha = 128u;
+                    }
                     else
                     {
-                        rgb[0] = 110u; rgb[1] = 160u; rgb[2] = 255u;
-                        rgb[0] = checker ? rgb[0] : 210u;
-                        rgb[1] = checker ? rgb[1] : 230u;
+                        rgb[0] = 255u; rgb[1] = 135u; rgb[2] = 55u;
+                        alpha = 128u;
                     }
                     const uint8_t pixel[4] = { rgb[0], rgb[1], rgb[2], alpha };
                     texels.Add(pixel, 4u);
@@ -148,7 +154,7 @@ class BillboardShowcaseApp final : public ulre_example::ExampleAppBase
                       InstancePrimitiveType primitive,
                       InstanceRenderPipeline::InstanceCoverageMode coverage,
                       float z, float scale, float pixel_w, float pixel_h,
-                      uint32_t count, uint32_t layer_mode)
+                      uint32_t count, uint32_t layer_mode, float spacing = 1.85f)
     {
         ssbo::InstanceTransformBatchConfig config;
         config.orientation = orientation;
@@ -167,13 +173,15 @@ class BillboardShowcaseApp final : public ulre_example::ExampleAppBase
         for (uint32_t i = 0u; i < count; ++i)
         {
             ssbo::InstanceTransformRow row;
-            row.position[0] = (float(i) - float(count - 1u) * 0.5f) * 1.85f;
+            row.position[0] = (float(i) - float(count - 1u) * 0.5f) * spacing;
             row.position[1] = 0.0f;
             row.position[2] = z;
             row.scale[0] = row.scale[1] = row.scale[2] = scale;
             row.pixel_size[0] = pixel_w;
             row.pixel_size[1] = pixel_h;
-            row.texture_layer = layer_mode == UINT32_MAX ? (i % kPatternLayers) : layer_mode;
+            row.texture_layer = layer_mode == UINT32_MAX
+                ? (i % kPatternLayers)
+                : (layer_mode == kAlphaLayerCycle ? (i % 2u == 0u ? 3u : 4u) : layer_mode);
             if (orientation == ssbo::InstanceOrientationMode::VelocityAligned)
             {
                 const float t = float(i) * 0.45f;
@@ -228,12 +236,24 @@ class BillboardShowcaseApp final : public ulre_example::ExampleAppBase
             last = AddBatch("VelocityAligned.World", O::VelocityAligned, S::World,
                             InstancePrimitiveType::Circle, C::Opaque, -2.0f, 0.68f, 72, 52, 5, UINT32_MAX);
         }
-        else
+        else if (scene == 3u)
         {
             last = AddBatch("Cube.World.World", O::World, S::World,
                             InstancePrimitiveType::Cube, C::Opaque, 1.6f, 0.55f, 64, 48, 4, UINT32_MAX);
             last = AddBatch("Cube.FaceCamera.Fixed", O::FaceCameraLocalY, S::FixedPixelSize,
                             InstancePrimitiveType::Cube, C::Opaque, -1.8f, 0.55f, 72, 48, 4, 0u);
+        }
+        else
+        {
+            last = AddBatch("Opaque.Foreground.Circle", O::FaceCameraLocalY, S::World,
+                            InstancePrimitiveType::Circle, C::Opaque, 0.5f, 0.5f, 56, 56,
+                            4, 0u, 1.55f);
+            last = AddBatch("AlphaBlend.Overlapping.Square", O::FaceCameraLocalY, S::FixedPixelSize,
+                            InstancePrimitiveType::Square, C::AlphaBlend, -0.25f, 0.55f, 88, 62,
+                            6, kAlphaLayerCycle, 1.12f);
+            last = AddBatch("AlphaBlend.Overlapping.Cube", O::World, S::World,
+                            InstancePrimitiveType::Cube, C::AlphaBlend, -1.8f, 0.48f, 72, 56,
+                            4, kAlphaLayerCycle, 1.35f);
         }
         return last != UINT32_MAX;
     }
@@ -263,17 +283,33 @@ public:
         }
         if (const char *scene_env = getenv("BBS_SCENE"))
             scene = static_cast<uint32_t>(atoi(scene_env));
-        if (scene > 3u)
+        if (scene > 4u)
             scene = 0u;
         if (!InitPatterns() || !InitScene())
         {
             GLogError(u8"[BBS] 示例初始化失败 scene=%u", scene);
             return false;
         }
-        GLogInfo(u8"[BBS] scene=%u ortho=%s batches=%u AlphaBlend=未支持 阴影代理=见CardShadowSelfExclusion",
+        GLogInfo(u8"[BBS] scene=%u ortho=%s batches=%u AlphaBlend=%s 阴影代理=见CardShadowSelfExclusion",
                  scene, (getenv("BBS_ORTHO") && atoi(getenv("BBS_ORTHO")) != 0) ? "1" : "0",
-                 batch_count);
+                 batch_count, scene == 4u ? "逐批远到近(CPU排序基线)" : "本场景未启用");
         return true;
+    }
+
+    void OnPreTick(double delta_time) override
+    {
+        (void)delta_time;
+        if (scene != 4u || !camera)
+            return;
+        const float theta = 0.62f * std::sin(float(example_frame_seen) * 0.075f);
+        camera->position = math::Vector3f(15.0f * std::sin(theta), 15.0f * std::cos(theta),
+                                          camera->custom_matrices ? 0.0f : 2.0f);
+        camera->yaw = -90.0f - theta * 57.2957795f;
+        camera->pitch = camera->custom_matrices ? 0.0f : -8.0f;
+        if (camera->custom_matrices)
+            camera->custom_view = math::LookAtMatrix(camera->position,
+                                                      math::Vector3f(0.0f, 0.0f, 0.0f), camera->world_up);
+        camera->matrix_dirty = true;
     }
 };
 
