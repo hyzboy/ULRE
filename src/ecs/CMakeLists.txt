@@ -203,6 +203,8 @@ set(ECS_CORE_HEADERS
     "support/line/SimpleLineBuildSystem.h"
     "support/line/SimpleLineCollectSystem.h"
     "support/line/SimpleLineRenderSystem.h"
+    "support/line/LineShapeTypes.h"
+    "support/line/LineShapeGenerator.h"
     "support/material/MaterialVariantTable.h"
     "support/pipeline/RenderPassSlot.h"
     "support/pipeline/RenderPipelineBase.h"
@@ -298,6 +300,7 @@ set(ECS_RENDER_SOURCES
     "support/line/SimpleLineCollectSystem.cpp"
     "support/line/SimpleLineRenderPipeline.cpp"
     "support/line/SimpleLineRenderSystem.cpp"
+    "support/line/LineShapeGenerator.cpp"
     "support/instance/InstanceRenderPipeline.cpp"
     "support/instance/InstanceRenderSystem.cpp"
     "support/material/MaterialRuntimeTable.cpp"
@@ -956,6 +959,8 @@ add_ecs_test(TestGeometryPoolCloseGPU tests/TestGeometryPoolCloseGPU.cpp)
 add_ecs_test(TestLineUseGateGPU tests/TestLineUseGateGPU.cpp)# c17-native-sync-objects：Fence/Semaphore 身份与退役前置的真机验收
 # l3-line-contract：SimpleLine 派发上限/就绪门禁/64 线程组与示例自检契约（纯 CPU）。
 add_ecs_test(TestSimpleLineContract tests/TestSimpleLineContract.cpp)
+# dls-generators：Editor/Debug 线框形状生成器纯 CPU 单测。
+add_ecs_test(TestLineShapeGenerator tests/TestLineShapeGenerator.cpp)
 # （未 signal 拒绝且零状态变化、指针复用旧身份不复活、二进制须外部担保、timeline 按计数）。
 add_ecs_test(TestNativeSyncObjectRetireGPU tests/TestNativeSyncObjectRetireGPU.cpp)
 # l3-line-growth-gpu：线条缓冲在飞扩容、容量不回退、在飞关闭收敛的真机验收。
@@ -1833,6 +1838,15 @@ if(BUILD_TESTING)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(
         TestSimpleLineContract
+        PROPERTIES LABELS "ecs;render;line;fast" TIMEOUT 60)
+
+    # dls-generators：Editor/Debug 线框形状生成器纯 CPU 单测
+    add_test(
+        NAME TestLineShapeGenerator
+        COMMAND TestLineShapeGenerator
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestLineShapeGenerator
         PROPERTIES LABELS "ecs;render;line;fast" TIMEOUT 60)
 
     add_test(
