@@ -22,6 +22,8 @@
 //   ISS_SHADOWCULL=0/1     初始阴影小物体剔除
 //   ISS_ALPHA_MODE=0/1/2   0=Opaque 1=AlphaTest 2=Dither（用于有界回归）
 //   ISS_AUTO=1             在固定帧自动演示 HISM/Coverage/纹理内容切换（配合 ISS_FRAMES 无交互运行）
+//   ISS_VIEWSHADOW=1       世界尺寸 FaceCamera 本体投影专用演示（与 ISS_PARTICLES 互斥）
+//   ISS_PARTICLES=1        80 个静态批量粒子的参考视图阴影演示（与 ISS_VIEWSHADOW 互斥）
 
 #include<hgl/app/WorkManager.h>
 #include<hgl/scene/core/GraphicsContext.h>
@@ -72,8 +74,11 @@ using namespace hgl::ecs;
 namespace
 {
     constexpr uint32_t kMaskSize = 64u;
-    constexpr uint32_t kMaskLayers = 4u;
+    constexpr uint32_t kMaskLayers = 5u;
     constexpr uint32_t kDetailCount = 36u;
+    constexpr uint32_t kParticleCount = 80u;
+    constexpr uint32_t kParticleBatchSize = 16u;
+    constexpr uint32_t kParticleBatchCount = 5u;
     constexpr uint32_t kShadowMapSize = 1024u;
     constexpr float kColorCullPixels = 18.0f;
     constexpr float kShadowCullPixels = 24.0f;
@@ -112,6 +117,30 @@ namespace
         default:                                                     return "Opaque";
         }
     }
+
+    float ParticleRandom01(uint32_t &state)
+    {
+        state = state * 1664525u + 1013904223u;
+        return static_cast<float>(state >> 8) * (1.0f / 16777216.0f);
+    }
+
+    struct ParticleGroupSpec
+    {
+        const char *name;
+        ssbo::InstanceOrientationMode orientation;
+        ssbo::InstanceSizeMode size;
+        InstancePrimitiveType primitive;
+        InstanceRenderPipeline::InstanceCoverageMode coverage;
+        uint32_t seed;
+        uint32_t layer_primary;
+        uint32_t layer_alternate;
+        float center[3];
+        float extent[3];
+        float world_scale_min;
+        float world_scale_max;
+        float pixel_min;
+        float pixel_max;
+    };
 }
 
 class InstanceShadowShowcaseApp final : public ulre_example::ExampleAppBase
@@ -140,7 +169,9 @@ class InstanceShadowShowcaseApp final : public ulre_example::ExampleAppBase
     uint32_t view_cast_index = UINT32_MAX;
     uint32_t view_nocast_index = UINT32_MAX;
     uint32_t view_fixed_index = UINT32_MAX;
+    uint32_t particle_batches[kParticleBatchCount] = { UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX };
     bool view_shadow_mode = false;
+    bool particle_mode = false;
 
     InstanceRenderPipeline::InstanceCoverageMode alpha_mode =
         InstanceRenderPipeline::InstanceCoverageMode::AlphaTest;
@@ -178,8 +209,8 @@ class InstanceShadowShowcaseApp final : public ulre_example::ExampleAppBase
         if (!main_camera)
             return false;
         main_camera->is_main_camera = true;
-        main_camera->control_mode = view_shadow_mode ? CameraControlMode::Free
-                                                     : CameraControlMode::LookAt;
+        main_camera->control_mode = (view_shadow_mode || particle_mode) ? CameraControlMode::Free
+                                                                        : CameraControlMode::LookAt;
         main_camera->position = math::Vector3f(0.0f, -7.5f, 5.5f);
         main_camera->target = math::Vector3f(0.0f, 0.0f, 1.2f);
         main_camera->world_up = math::Vector3f(0.0f, 0.0f, 1.0f);
@@ -288,6 +319,15 @@ class InstanceShadowShowcaseApp final : public ulre_example::ExampleAppBase
                     const int dy = static_cast<int>(y % 16u) - 7;
                     alpha = (dx * dx + dy * dy) <= 28 ? 255u : 0u;
                     r = 255u; g = 122u; b = 106u;
+                }
+                else if (layer == 4u)
+                {
+                    const float u = (static_cast<float>(x) + 0.5f) / static_cast<float>(kMaskSize) * 2.0f - 1.0f;
+                    const float v = (static_cast<float>(y) + 0.5f) / static_cast<float>(kMaskSize) * 2.0f - 1.0f;
+                    const float radius = std::sqrt(u * u + v * v);
+                    const float falloff = radius < 0.95f ? 1.0f - radius / 0.95f : 0.0f;
+                    alpha = static_cast<uint8_t>(falloff * 170.0f);
+                    r = 142u; g = 104u; b = 255u;
                 }
                 else
                 {
@@ -421,10 +461,83 @@ class InstanceShadowShowcaseApp final : public ulre_example::ExampleAppBase
             && !pipeline->GetBatchCastShadow(view_nocast_index);
     }
 
+    bool InitParticleBatches()
+    {
+        using O = ssbo::InstanceOrientationMode;
+        using S = ssbo::InstanceSizeMode;
+        using C = InstanceRenderPipeline::InstanceCoverageMode;
+        const ParticleGroupSpec specs[kParticleBatchCount] = {
+            { "Particles.Opaque.FaceCamera.World", O::FaceCameraLocalY, S::World,
+              InstancePrimitiveType::Circle, C::Opaque, 0x13579BDFu, 0u, UINT32_MAX,
+              { -3.05f, 0.15f, 1.75f }, { 1.30f, 1.00f, 0.85f }, 0.34f, 0.60f, 24.0f, 48.0f },
+            { "Particles.AlphaTest.FaceCamera.World", O::FaceCameraLocalY, S::World,
+              InstancePrimitiveType::Square, C::AlphaTest, 0x2468ACE1u, 1u, 3u,
+              { 0.00f, 0.10f, 1.85f }, { 1.30f, 1.05f, 0.90f }, 0.34f, 0.66f, 24.0f, 48.0f },
+            { "Particles.Dither.ScreenParallel.World", O::ScreenParallel, S::World,
+              InstancePrimitiveType::Circle, C::Dither, 0x31415927u, 2u, UINT32_MAX,
+              { 3.05f, 0.15f, 1.75f }, { 1.30f, 1.00f, 0.85f }, 0.34f, 0.62f, 24.0f, 48.0f },
+            { "Particles.Fixed.FaceCamera", O::FaceCameraLocalY, S::FixedPixelSize,
+              InstancePrimitiveType::Circle, C::Opaque, 0x27182818u, 0u, UINT32_MAX,
+              { 0.00f, -2.05f, 2.35f }, { 4.15f, 0.45f, 0.85f }, 0.40f, 0.40f, 20.0f, 44.0f },
+            { "Particles.AlphaBlend.FaceCamera.World", O::FaceCameraLocalY, S::World,
+              InstancePrimitiveType::Square, C::AlphaBlend, 0x16180339u, 4u, UINT32_MAX,
+              { 0.00f, 2.05f, 2.15f }, { 4.00f, 0.45f, 0.85f }, 0.42f, 0.72f, 24.0f, 48.0f },
+        };
+
+        uint32_t total = 0u;
+        for (uint32_t bi = 0u; bi < kParticleBatchCount; ++bi)
+        {
+            const ParticleGroupSpec &spec = specs[bi];
+            ssbo::InstanceTransformBatchConfig config;
+            config.orientation = spec.orientation;
+            config.size = spec.size;
+            config.mobility = ssbo::InstanceBatchMobility::Static;
+            const uint32_t index = pipeline->CreateBatch(config, kParticleBatchSize,
+                                                         spec.name, true, spec.primitive);
+            if (index == UINT32_MAX || !pipeline->SetBatchTextureArray(index, mask_handle))
+                return false;
+            if (spec.coverage != C::Opaque
+             && !pipeline->SetBatchCoverage(index, spec.coverage))
+                return false;
+            InstanceBatch *batch = pipeline->GetBatch(index);
+            if (!batch)
+                return false;
+            particle_batches[bi] = index;
+
+            uint32_t state = spec.seed;
+            for (uint32_t i = 0u; i < kParticleBatchSize; ++i)
+            {
+                ssbo::InstanceTransformRow row;
+                row.position[0] = spec.center[0] + (ParticleRandom01(state) * 2.0f - 1.0f) * spec.extent[0];
+                row.position[1] = spec.center[1] + (ParticleRandom01(state) * 2.0f - 1.0f) * spec.extent[1];
+                row.position[2] = spec.center[2] + (ParticleRandom01(state) * 2.0f - 1.0f) * spec.extent[2];
+                const float scale = spec.world_scale_min
+                    + (spec.world_scale_max - spec.world_scale_min) * ParticleRandom01(state);
+                row.scale[0] = row.scale[1] = row.scale[2] = scale;
+                row.pixel_size[0] = spec.pixel_min
+                    + (spec.pixel_max - spec.pixel_min) * ParticleRandom01(state);
+                row.pixel_size[1] = spec.pixel_min
+                    + (spec.pixel_max - spec.pixel_min) * ParticleRandom01(state);
+                row.texture_layer = (spec.layer_alternate != UINT32_MAX && (i & 1u) != 0u)
+                    ? spec.layer_alternate : spec.layer_primary;
+                if (row.texture_layer >= kMaskLayers
+                 || batch->AddInstance(row) == InstanceBatch::InvalidInstanceIndex)
+                    return false;
+                ++total;
+            }
+        }
+
+        GLogInfo(u8"[ISS][PARTICLES] static seed layout: instances=%u batches=%u layers=%u",
+                 total, kParticleBatchCount, kMaskLayers);
+        return total == kParticleCount;
+    }
+
     bool InitBatches()
     {
         if (view_shadow_mode)
             return InitViewShadowBatches();
+        if (particle_mode)
+            return InitParticleBatches();
 
         opaque_batch_index = CreateTexturedCubeBatch("ISS.Opaque", ssbo::InstanceBatchMobility::Static, 2u,
                                                      InstanceRenderPipeline::InstanceCoverageMode::Opaque);
@@ -605,6 +718,13 @@ public:
 
         if (const char *value = getenv("ISS_VIEWSHADOW"))
             view_shadow_mode = atoi(value) != 0;
+        if (const char *value = getenv("ISS_PARTICLES"))
+            particle_mode = atoi(value) != 0;
+        if (view_shadow_mode && particle_mode)
+        {
+            GLogError(u8"[ISS] ISS_VIEWSHADOW 与 ISS_PARTICLES 互斥，不能同时启用");
+            return false;
+        }
 
         if (!InitSystems())
             return false;
@@ -618,6 +738,10 @@ public:
         if (view_shadow_mode)
         {
             GLogInfo(u8"[ISS][VIEW] 专用场景：左侧世界尺寸 FaceCamera 投影，中间显式关闭投影，右侧 FixedPixelSize 永不投影；固定主光并绕场景移动参考相机");
+        }
+        else if (particle_mode)
+        {
+            GLogInfo(u8"[ISS][PARTICLES] 静态批量粒子场景：80 个固定种子实例，5 个批次共用纹理数组，绕场景移动参考相机");
         }
         else
         {
@@ -670,6 +794,22 @@ public:
                 const math::Vector3f target(0.0f, 0.0f, 1.0f);
                 main_camera->position = math::Vector3f(sinf(theta) * 7.5f,
                                                        -cosf(theta) * 7.5f, 5.5f);
+                const math::Vector3f direction = glm::normalize(target - main_camera->position);
+                main_camera->target = target;
+                main_camera->yaw = glm::degrees(atan2f(direction.y, direction.x));
+                main_camera->pitch = glm::degrees(asinf(direction.z));
+                main_camera->matrix_dirty = true;
+            }
+            return;
+        }
+        if (particle_mode)
+        {
+            if (main_camera)
+            {
+                const float theta = static_cast<float>(example_frame_seen) * 0.028f;
+                const math::Vector3f target(0.0f, 0.0f, 1.15f);
+                main_camera->position = math::Vector3f(sinf(theta) * 10.5f,
+                                                       -cosf(theta) * 10.5f, 6.0f);
                 const math::Vector3f direction = glm::normalize(target - main_camera->position);
                 main_camera->target = target;
                 main_camera->yaw = glm::degrees(atan2f(direction.y, direction.x));
