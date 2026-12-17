@@ -81,20 +81,6 @@ VkResult GpuQueryProfiler::ReadStatsResults(uint32_t slot,uint32_t pass_count,ui
         VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
 }
 
-void GpuQueryProfiler::ResetSlotQueries(uint32_t slot)
-{
-    // 仅在 IsSubmissionComplete() 已证明该槽对应提交完成之后调用：此时该槽范围内
-    // 的查询都已完成执行，host reset 只触碰本槽子区间（其它在飞槽的区间不受影响）。
-    // 除逐 pass 的 vkCmdResetQueryPool 外再做一次整槽复位，避免被跳过/未重录的
-    // 旧查询状态残留为「永远不可用」。
-    if(device==VK_NULL_HANDLE)
-        return;
-    if(ts_pool)
-        vkResetQueryPool(device,ts_pool,slot*kMaxPassesPerFrame*2,kMaxPassesPerFrame*2);
-    if(stats_pool)
-        vkResetQueryPool(device,stats_pool,slot*kMaxPassesPerFrame,kMaxPassesPerFrame);
-}
-
 bool GpuQueryProfiler::IsSubmissionComplete(Queue *queue,const GpuSubmissionToken &token,uint64_t generation)
 {
     (void)generation; // 代际仅供测试替身/可追溯；判据来自提交凭据的身份全等校验
@@ -121,8 +107,13 @@ void GpuQueryProfiler::ForgetSubmitQueue(Queue *queue)
     if(submit_queue==queue)
         submit_queue=nullptr;
     for(uint32_t i=0;i<kFrameSlots;++i)
+    {
         if(slots[i].submit_queue==queue)
             slots[i].submit_queue=nullptr;
+        for(uint32_t p=0;p<slots[i].pass_count;++p)
+            if(slots[i].passes[p].submit_queue==queue)
+                slots[i].passes[p].submit_queue=nullptr;
+    }
 }
 
 void GpuQueryProfiler::CmdBeginPassQueries(VkCommandBuffer cb,PassSlot &ps)
@@ -157,7 +148,7 @@ bool GpuQueryProfiler::InitPools(Device *device_)
 {
     device = device_->GetDevice();
 
-    // 回收复用依赖 host 复位（Vulkan 1.2 起核心特性；1.4 设备必支持）
+    // 首次初始化使用 host 复位；运行期仅在命令缓冲中复位。
     if(!device_->GetPhyDevice()->GetFeatures12().hostQueryReset)
     {
         LogErrorF("GpuQueryProfiler: 设备不支持 hostQueryReset，禁用 GPU 查询采样");
@@ -272,9 +263,9 @@ void GpuQueryProfiler::PassBegin(VkCommandBuffer cb,const char *name,uint32_t wi
 
     if(fs.pass_count==0 && fs.queries_dirty)
     {
-        // 上一轮该槽的记录未随帧提交（提交失败），复位后重录，避免 00830
-        ResetSlotQueries(write_slot);
-        fs.queries_dirty = false;
+        // 缺少提交证据的脏槽不能通过重录隐式复位。
+        fs.awaiting_retirement = true;
+        return;
     }
 
     fs.queries_dirty = true;
@@ -285,6 +276,8 @@ void GpuQueryProfiler::PassBegin(VkCommandBuffer cb,const char *name,uint32_t wi
     ps.ts_first    = write_slot*kMaxPassesPerFrame*2 + pi*2;
     ps.stats_index = write_slot*kMaxPassesPerFrame + pi;
     ps.cmd_buf     = cb;
+    ps.submit_token.Reset();
+    ps.submit_queue = nullptr;
     ps.width=width; ps.height=height;
     CopyName(ps.name,sizeof(ps.name),name);
 
@@ -304,14 +297,52 @@ void GpuQueryProfiler::PassEnd(VkCommandBuffer cb)
     FrameSlot &fs = slots[write_slot];
     if(fs.submitted || fs.awaiting_retirement || fs.pass_count==0) return;
 
-    PassSlot &ps = fs.passes[fs.pass_count-1];
-    if(!ps.recording) return;                         // 未配对的 End（如 BeginRendering(ri) 路径）
-    if(ps.cmd_buf != cb) return;                      // 跨命令缓冲的错配 End：不关闭别人的查询
+    // 独立 compute 录制可能插入尚未闭合的 graphics pass，不能只检查全局最后一个 pass。
+    for(uint32_t p=fs.pass_count;p>0;--p)
+    {
+        PassSlot &ps = fs.passes[p-1];
+        if(!ps.recording || ps.cmd_buf!=cb)
+            continue;
+        ps.recording = false;
+        CmdEndPassQueries(cb,ps);
+        if (ULRE_DEBUG_ON(Perf))
+            LogInfoF("GpuQueryProfiler: PassEnd [{}] pi={} slot={} cb={:p}", ps.name, p-1, write_slot, (void*)cb);
+        return;
+    }
+}
 
-    ps.recording = false;
-    CmdEndPassQueries(cb,ps);
-    if (ULRE_DEBUG_ON(Perf))
-        LogInfoF("GpuQueryProfiler: PassEnd [{}] pi={} slot={} cb={:p}", ps.name, fs.pass_count-1, write_slot, (void*)cb);
+void GpuQueryProfiler::CommandBufferSubmitted(VkCommandBuffer cb,Queue *queue,const GpuSubmissionToken &token)
+{
+    if(!token.IsValid())
+        return;
+    if(queue)
+        submit_tracker = queue->GetSubmissionTracker();
+
+    FrameSlot &fs = slots[write_slot];
+    if(!SlotWritable(write_slot))
+        return;
+    for(uint32_t p=0;p<fs.pass_count;++p)
+    {
+        PassSlot &ps = fs.passes[p];
+        if(ps.cmd_buf!=cb)
+            continue;
+        ps.submit_token = token;
+        ps.submit_queue = queue;
+    }
+}
+
+bool GpuQueryProfiler::IsSlotComplete(const FrameSlot &fs)
+{
+    if(!IsSubmissionComplete(fs.submit_queue,fs.submit_token,fs.submit_generation))
+        return false;
+    for(uint32_t p=0;p<fs.pass_count;++p)
+    {
+        const PassSlot &ps = fs.passes[p];
+        if(!ps.submit_token.IsValid()
+         || !IsSubmissionComplete(ps.submit_queue,ps.submit_token,fs.submit_generation))
+            return false;
+    }
+    return true;
 }
 
 void GpuQueryProfiler::FrameSubmitted(Queue *queue,const GpuSubmissionToken &token)
@@ -341,13 +372,11 @@ void GpuQueryProfiler::FrameSubmitted(Queue *queue,const GpuSubmissionToken &tok
 
     if(!token.IsValid())
     {
-        // 提交成功却没交回凭据：调用方违反契约（禁止事后组装）。本帧不进入回收队列，
-        // 槽位保持可写——绝不以「猜测的 fence 环位」当作完成证据。
+        // 没有凭据也必须封存槽位，不能覆盖可能已由独立队列提交的查询。
+        ++unproven_frame_count;
         if((unproven_frame_count & 0xFFu)==1)
             LogWarningF("GpuQueryProfiler: 帧边界缺少提交凭据，安全丢样（累计 {} 帧）",
                 (unsigned long long)unproven_frame_count);
-        ++unproven_frame_count;
-        return;
     }
 
     fs.frame_id    = frame_counter++;
@@ -378,10 +407,12 @@ uint32_t GpuQueryProfiler::BuildFrameMetric(const uint64_t *ts_buf,const uint64_
     uint32_t n = 0;
     for(uint32_t i=0;i<pass_count;i++)
     {
-        // 逐查询 availability：t0/t1 与（如请求）stats 全可用才计入本帧
+        // timestamp 决定 pass 是否计入本帧；stats 作为可选增强独立判定，避免驱动未写入
+        // stats availability 时连带丢弃有效的 GPU 耗时。
         if(ts_buf[i*4+1]==0 || ts_buf[i*4+3]==0) continue;
         const bool want_stats = (st_buf!=nullptr) && descs[i].has_stats;
-        if(want_stats && st_buf[i*(stats_result_count+1)+stats_result_count]==0) continue;
+        const bool stats_ready = want_stats
+            && (st_buf[i*(stats_result_count+1)+stats_result_count]!=0);
 
         PassMetric &pm = out.passes[n++];
         pm.name    = AnsiString(descs[i].name?descs[i].name:"");
@@ -393,7 +424,7 @@ uint32_t GpuQueryProfiler::BuildFrameMetric(const uint64_t *ts_buf,const uint64_
         pm.gpu_ms = static_cast<double>(t1-t0) * timestamp_period_ns / 1.0e6;
         out.total_gpu_ms += pm.gpu_ms;
 
-        if(want_stats)
+        if(stats_ready)
         {
             const uint64_t *row = st_buf + i*(stats_result_count+1);
             for(uint32_t s=0;s<StatCount;s++)
@@ -432,7 +463,7 @@ bool GpuQueryProfiler::CollectSlot(uint32_t slot_index)
 
     // Resets are recorded in the command buffers. Before their submission
     // completes, available results may still belong to an earlier use of the slot.
-    if(!IsSubmissionComplete(fs.submit_queue,fs.submit_token,fs.submit_generation))
+    if(!IsSlotComplete(fs))
     {
         if(!BumpCollectAttempt(fs))
             return false;
@@ -487,7 +518,7 @@ bool GpuQueryProfiler::CollectSlot(uint32_t slot_index)
         }
     }
 
-    // 装配本帧可用子集（timestamp 全可用且统计可读 ⇒ dropped==0 即完整帧）
+    // 装配本帧可用子集（timestamp 全可用 ⇒ dropped==0 即完整帧；stats 独立降级）
     PassDesc descs[kMaxPassesPerFrame];
     for(uint32_t i=0;i<fs.pass_count;i++)
     {
@@ -501,18 +532,16 @@ bool GpuQueryProfiler::CollectSlot(uint32_t slot_index)
         fs.pass_count,stats_result_count,stats_result_map,timestamp_period_ns,
         fs.frame_id,metric);
 
-    const bool complete = (avail==fs.pass_count) && (ts_r==VK_SUCCESS) &&
-                          (!stats_pool || st_usable);
+    const bool complete = (avail==fs.pass_count) && (ts_r==VK_SUCCESS);
     if(!complete)
     {
         for(uint32_t i=0; i<fs.pass_count; ++i)
         {
             const bool ts_ok = (ts_buf[i*4+1] != 0 && ts_buf[i*4+3] != 0);
-            const bool st_ok = !descs[i].has_stats || !st_usable || (st_buf && st_buf[i*(stats_result_count+1)+stats_result_count] != 0);
-            if ((!ts_ok || !st_ok) && ULRE_DEBUG_ON(Perf))
+            if (!ts_ok && ULRE_DEBUG_ON(Perf))
             {
-                LogInfoF("GpuQueryProfiler: slot={} pass[{}]={} NOT READY (ts_ok={}, st_ok={})",
-                    slot_index, i, fs.passes[i].name, (int)ts_ok, (int)st_ok);
+                LogInfoF("GpuQueryProfiler: slot={} pass[{}]={} timestamp NOT READY",
+                    slot_index, i, fs.passes[i].name);
             }
         }
 
@@ -526,9 +555,8 @@ bool GpuQueryProfiler::CollectSlot(uint32_t slot_index)
 
         // 重试超限：强收可用子集出队，防止队头无限滞留。
         // 逻辑记录已收，但物理槽能否复用取决于 GPU 完成证据，而非计数阈值：
-        if(IsSubmissionComplete(fs.submit_queue,fs.submit_token,fs.submit_generation))
+        if(IsSlotComplete(fs))
         {
-            ResetSlotQueries(slot_index);
             fs.queries_dirty = false;
             fs.awaiting_retirement = false;
         }
@@ -549,15 +577,14 @@ bool GpuQueryProfiler::CollectSlot(uint32_t slot_index)
             LogWarningF("GpuQueryProfiler: slot={} frame={} 回收超限，强收 partial={}/{}（丢 {} 个 pass，待退休={}）",
                 slot_index,(unsigned long long)fs.frame_id,avail,fs.pass_count,metric.dropped_pass_count,(int)fs.awaiting_retirement);
         }
-        return true;            // 逻辑出队；物理复位由完成证据门控
+        return true;            // 逻辑出队；槽位复用由完成证据门控
     }
 
     PushHistory(metric);
 
     // Query availability does not prove that the submission has completed.
-    if(IsSubmissionComplete(fs.submit_queue,fs.submit_token,fs.submit_generation))
+    if(IsSlotComplete(fs))
     {
-        ResetSlotQueries(slot_index);
         fs.queries_dirty = false;
         fs.awaiting_retirement = false;
     }
@@ -592,7 +619,8 @@ void GpuQueryProfiler::Collect()
         FrameSlot &fs = slots[si];
         fs.submitted  = false;
         fs.in_fifo    = false;
-        fs.pass_count = 0;
+        if(!fs.awaiting_retirement)
+            fs.pass_count = 0;
         fs.collect_attempts = 0;
         for(uint32_t i=0;i<kMaxPassesPerFrame;i++)
             fs.passes[i].recording = false;
@@ -605,14 +633,13 @@ void GpuQueryProfiler::Collect()
 void GpuQueryProfiler::ReclaimRetired()
 {
     // 待退休槽：逻辑记录已强收，但物理查询可能仍在 GPU 执行。
-    // 仅在取得 fence 完成证据后整槽复位并释放，绝不以计数阈值代替完成证明。
+    // 仅在取得全部提交的完成证据后释放槽位，绝不以计数阈值代替完成证明。
     for(uint32_t i=0;i<kFrameSlots;i++)
     {
         FrameSlot &fs = slots[i];
         if(!fs.awaiting_retirement) continue;
-        if(!IsSubmissionComplete(fs.submit_queue,fs.submit_token,fs.submit_generation)) continue;
+        if(!IsSlotComplete(fs)) continue;
 
-        ResetSlotQueries(i);
         fs.queries_dirty = false;
         fs.awaiting_retirement = false;
         fs.submitted = false;

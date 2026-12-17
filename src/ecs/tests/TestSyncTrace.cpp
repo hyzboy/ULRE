@@ -907,11 +907,14 @@ int main()
                   "P1: one not-ready pass must not drop the whole frame; keep order of available passes"))
             return 72;
 
-        // 反例 2：stats 不可用 → 该 pass 整条不入帧（不得伪造计数）
+        // 反例 2：stats 不可用 → 保留有效 timestamp，仅该 pass 的 has_stats 保持 false（不得伪造计数）
         uint64_t st_na[15]; memcpy(st_na,st,sizeof(st_na)); st_na[9]=0;
-        if(!Check(Profiler::BuildFrameMetric(ts,st_na,descs,3,stats_cols,stat_map,period,779,m)==2
-                  && m.dropped_pass_count==1,
-                  "P1: missing stats availability must exclude that pass instead of faking counters"))
+        if(!Check(Profiler::BuildFrameMetric(ts,st_na,descs,3,stats_cols,stat_map,period,779,m)==3
+                  && m.dropped_pass_count==0
+                  && m.passes[1].gpu_ms==3.0
+                  && !m.passes[1].has_stats
+                  && m.passes[1].stats[0]==0,
+                  "P1: missing stats availability must keep timestamp while leaving has_stats false"))
             return 73;
 
         // 反例 3：全部不可用 → 0 pass（调用方决定丢帧还是重试）
@@ -944,11 +947,13 @@ int main()
         {
         public:
             VkResult ts_result = VK_NOT_READY;
+            VkResult stats_result = VK_SUCCESS;
             uint32_t avail_passes = 0;          // 前 N 个 pass 的 timestamp 可用
             bool fence_complete = false;        // fence 完成证据
             uint64_t complete_through = 0;      // 仅 generation<=此值才视为完成
-            int reset_calls = 0;
             int begin_calls = 0;
+            int end_calls = 0;
+            uint64_t pending_queue = 0;
 
             void SubmitFrame(uint32_t passes,uint32_t fence_index)
             {
@@ -961,6 +966,7 @@ int main()
                 tok.submit_serial     = fence_index + 1;
                 tok.fence_index       = fence_index;
                 tok.submitted         = 1;
+                CommandBufferSubmitted(nullptr,nullptr,tok);
                 FrameSubmitted(nullptr,tok);
             }
         protected:
@@ -974,12 +980,12 @@ int main()
                 }
                 return ts_result;
             }
-            VkResult ReadStatsResults(uint32_t,uint32_t,uint64_t*) override { return VK_SUCCESS; }
-            void ResetSlotQueries(uint32_t) override { ++reset_calls; }
+            VkResult ReadStatsResults(uint32_t,uint32_t,uint64_t*) override { return stats_result; }
             bool IsSubmissionComplete(hgl::vk::Queue *,const hgl::vk::GpuSubmissionToken &token,uint64_t generation) override
-            { return token.IsValid() && fence_complete && generation<=complete_through; }
+            { return token.IsValid() && token.queue_instance!=pending_queue
+                  && fence_complete && generation<=complete_through; }
             void CmdBeginPassQueries(VkCommandBuffer,PassSlot&) override { ++begin_calls; }
-            void CmdEndPassQueries(VkCommandBuffer,PassSlot&) override {}
+            void CmdEndPassQueries(VkCommandBuffer,PassSlot&) override { ++end_calls; }
         };
 
         // A. 持续 NOT_READY 远超环长：不得永久卡死；无完成证据时绝不 host reset 在飞查询。
@@ -991,8 +997,8 @@ int main()
             if(!Check(p.GetBlockedFrameCount()>0,
                       "P2-A: ring-full must safely drop frames (bounded), not silently stall"))
                 return 77;
-            if(!Check(p.reset_calls==0,
-                      "P2-A: without GPU completion evidence no in-flight query may be host-reset"))
+            if(!Check(p.IsSlotQueriesDirty(0),
+                      "P2-A: without GPU completion evidence in-flight slots must stay dirty"))
                 return 78;
             bool any_awaiting=false;
             for(uint32_t i=0;i<8;i++) any_awaiting = any_awaiting || p.IsSlotAwaitingRetirement(i);
@@ -1007,8 +1013,8 @@ int main()
             p.ts_result=VK_SUCCESS; p.avail_passes=1;
             const int begins_before=p.begin_calls;
             for(uint32_t f=0;f<12;f++) p.SubmitFrame(1,f%4);
-            if(!Check(p.reset_calls>0,
-                      "P2-A: once completion is proven, retired slots must be reset and reused"))
+            if(!Check(!p.IsSlotAwaitingRetirement(0),
+                      "P2-A: once completion is proven, retired slots must be released for reuse"))
                 return 81;
             if(!Check(p.GetHistoryCount()>0,
                       "P2-A: after GPU recovery complete frames must reach history (no permanent deadlock)"))
@@ -1018,7 +1024,7 @@ int main()
                 return 83;
         }
 
-        // B. partial 传播：超限强收可用子集，完成证据成立时安全复位。
+        // B. partial 传播：超限强收可用子集，完成证据成立时安全释放槽位。
         {
             FakeProfiler p;
             p.ts_result=VK_NOT_READY; p.avail_passes=1;   // 2 pass 中仅 1 可用
@@ -1030,8 +1036,8 @@ int main()
                       && m.partial && m.pass_count==1 && m.dropped_pass_count==1,
                       "P2-B: forced collection must publish a partial metric with the available subset"))
                 return 84;
-            if(!Check(p.reset_calls>0,
-                      "P2-B: partial slot with proven completion must be reset for reuse"))
+            if(!Check(!p.IsSlotAwaitingRetirement(0),
+                      "P2-B: partial slot with proven completion must be released for reuse"))
                 return 85;
         }
 
@@ -1057,8 +1063,8 @@ int main()
         {
             FakeProfiler p;
             for(uint32_t f=0;f<6;f++) p.SubmitFrame(0,f%4);
-            if(!Check(p.GetFifoCount()<=1 && p.GetHistoryCount()==0 && p.reset_calls==0,
-                      "P2-C: empty frames must dequeue promptly without accumulating, reset or history"))
+            if(!Check(p.GetFifoCount()<=1 && p.GetHistoryCount()==0 && !p.IsSlotQueriesDirty(0),
+                      "P2-C: empty frames must dequeue promptly without dirty queries or history"))
                 return 86;
         }
 
@@ -1067,8 +1073,8 @@ int main()
             FakeProfiler p;
             p.ts_result=VK_ERROR_DEVICE_LOST; p.avail_passes=0; p.fence_complete=false;
             for(uint32_t f=0;f<14;f++) p.SubmitFrame(1,f%4);
-            if(!Check(p.reset_calls==0 && p.GetHistoryCount()==0 && p.GetFifoCount()<=8,
-                      "P2-D: device-lost reads must bound retries and never reset in-flight queries"))
+            if(!Check(p.IsSlotQueriesDirty(0) && p.GetHistoryCount()==0 && p.GetFifoCount()<=8,
+                      "P2-D: device-lost reads must bound retries and retain dirty in-flight slots"))
                 return 87;
             if(!Check(p.GetBlockedFrameCount()>0,
                       "P2-D: device-lost ring-full must safely drop frames"))
@@ -1098,16 +1104,81 @@ int main()
             p.ts_result=VK_SUCCESS; p.avail_passes=1;
             p.SubmitFrame(1,0);
             p.Collect();
-            if(!Check(p.GetHistoryCount()==0 && p.reset_calls==0
+            if(!Check(p.GetHistoryCount()==0 && p.IsSlotQueriesDirty(0)
                       && p.IsSlotSubmitted(0),
                       "P2-F: unfinished submissions must not publish stale query results"))
                 return 91;
             p.fence_complete=true; p.complete_through=1;
             p.Collect();
-            if(!Check(p.GetHistoryCount()==1 && p.reset_calls==1
+            if(!Check(p.GetHistoryCount()==1 && !p.IsSlotQueriesDirty(0)
                       && !p.IsSlotSubmitted(0),
                       "P2-F: completed submission must retire the query slot"))
                 return 92;
+        }
+
+        // The frame fence cannot retire queries still owned by an independent compute submit.
+        {
+            FakeProfiler p;
+            p.ts_result=VK_SUCCESS; p.avail_passes=2;
+            p.fence_complete=true; p.complete_through=1000; p.pending_queue=2;
+            int compute_identity=0,graphics_identity=0;
+            const VkCommandBuffer compute_cb=reinterpret_cast<VkCommandBuffer>(&compute_identity);
+            const VkCommandBuffer graphics_cb=reinterpret_cast<VkCommandBuffer>(&graphics_identity);
+            p.PassBegin(graphics_cb,"Draw",64,64);
+            p.PassBegin(compute_cb,"Cull",0,0); p.PassEnd(compute_cb);
+            p.PassEnd(graphics_cb);
+            p.PassEnd(graphics_cb);
+            if(!Check(p.end_calls==2,
+                      "P2-G: interleaved compute must not prevent graphics query closure"))
+                return 98;
+            hgl::vk::GpuSubmissionToken graphics_token{1,1,1,0,1};
+            hgl::vk::GpuSubmissionToken compute_token{2,1,1,0,1};
+            p.CommandBufferSubmitted(compute_cb,nullptr,compute_token);
+            p.CommandBufferSubmitted(graphics_cb,nullptr,graphics_token);
+            p.FrameSubmitted(nullptr,graphics_token);
+            for(uint32_t i=0;i<Profiler::kMaxCollectAttempts;++i)
+                p.Collect();
+            if(!Check(p.IsSlotQueriesDirty(0) && p.GetHistoryCount()==0
+                      && p.IsSlotAwaitingRetirement(0) && p.GetSlotPassCount(0)==2,
+                      "P2-G: completed graphics must not retire pending compute queries"))
+                return 95;
+            p.pending_queue=0;
+            p.Collect();
+            if(!Check(!p.IsSlotQueriesDirty(0) && !p.IsSlotAwaitingRetirement(0),
+                      "P2-G: retired slot must retain compute evidence until completion"))
+                return 96;
+        }
+
+        // Missing per-command-buffer evidence must never be replaced by the frame token.
+        {
+            FakeProfiler p;
+            p.ts_result=VK_SUCCESS; p.avail_passes=1;
+            p.fence_complete=true; p.complete_through=1000;
+            p.PassBegin(nullptr,"Unproven",0,0); p.PassEnd(nullptr);
+            hgl::vk::GpuSubmissionToken token{1,1,1,0,1};
+            p.FrameSubmitted(nullptr,token);
+            for(uint32_t i=0;i<Profiler::kMaxCollectAttempts+1;++i)
+                p.Collect();
+            if(!Check(p.IsSlotQueriesDirty(0) && p.GetHistoryCount()==0
+                      && p.IsSlotAwaitingRetirement(0),
+                      "P2-H: unbound pass must remain quarantined despite a completed frame"))
+                return 97;
+        }
+
+        // Unready pipeline statistics must not block or drop completed timestamp metrics.
+        {
+            FakeProfiler p;
+            p.ts_result=VK_SUCCESS; p.stats_result=VK_NOT_READY;
+            p.avail_passes=2; p.fence_complete=true; p.complete_through=1000;
+            p.SubmitFrame(2,0);
+            p.Collect();
+            Profiler::FrameMetric m;
+            if(!Check(p.GetHistoryCount()==1 && p.GetLatestFrameSnapshot(m)
+                      && !m.partial && m.pass_count==2 && m.dropped_pass_count==0
+                      && !m.passes[0].has_stats && !m.passes[1].has_stats
+                      && !p.IsSlotSubmitted(0) && !p.IsSlotAwaitingRetirement(0),
+                      "P2-I: unready stats must not stall or partial-drop completed timestamps"))
+                return 99;
         }
     }
 

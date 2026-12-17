@@ -4,6 +4,9 @@
 #include<hgl/vk/CommandBuffer.h>
 #include<hgl/vk/Device.h>
 #include<hgl/vk/DeviceAttribute.h>
+#if ULRE_ENABLE_PROFILING
+#include<hgl/vk/VKQueryProfiler.h>
+#endif
 #if ULRE_ENABLE_DEBUG_BRIDGE
 #include<hgl/vk/VKSyncTrace.h>
 #endif
@@ -61,6 +64,10 @@ Queue::Queue(const DeviceAttribute *attr,VkQueue q,Fence **fl,const uint32_t fc)
 
 Queue::~Queue()
 {
+#if ULRE_ENABLE_PROFILING
+    if(GpuQueryProfiler *profiler=GpuQueryProfiler::GetActive())
+        profiler->ForgetSubmitQueue(this);
+#endif
     LogDebugF("Queue::~Queue() - fence_count={} instance={} registered={}",
              fence_count,(unsigned long long)instance_id,ring_registered?1:0);
 
@@ -710,6 +717,11 @@ SubmitResult Queue::SubmitDetailed(const VkCommandBuffer *cmd_buf,const uint32_t
             // 驱动已接受提交，但跟踪器绑定失败 ⇒ 不可判定（绝非"未提交"）
             return SubmitResult::Unknown(instance_id,"commit-binding-failed");
         }
+#if ULRE_ENABLE_PROFILING
+        if(GpuQueryProfiler *profiler=GpuQueryProfiler::GetActive())
+            for(uint32_t i=0;i<cb_count;++i)
+                profiler->CommandBufferSubmitted(cmd_buf[i],this,new_token);
+#endif
         return SubmitResult::Success(new_token,instance_id);
     }
 

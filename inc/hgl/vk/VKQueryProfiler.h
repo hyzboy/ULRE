@@ -12,8 +12,10 @@
 // 生命周期：环状 kFrameSlots 帧槽位；swapchain Submit 视为帧边界（FrameSubmitted(queue, token)
 // 收下 Queue::Submit 交回的 GpuSubmissionToken 作为本帧的完成凭据），之后在 Collect()
 // 里以**非阻塞** availability 轮询回收最老在飞帧，写入历史环形缓冲，
-// 供上层（FrameDebugger / DebugBridge / MCP）读取。查询在回收后立即 vkResetQueryPool
-// 复用。无 STL、无每帧新分配（槽位与池均在 Init 一次性建）。
+// 供上层（FrameDebugger / DebugBridge / MCP）读取。Queue::SubmitDetailed 为每个 pass
+// 绑定真实提交凭据；帧边界和全部 pass 提交均完成后才复用槽位。
+// 复位由下一轮录制的 vkCmdResetQueryPool 执行，回收阶段不做 host reset。
+// 无 STL、无每帧新分配（槽位与池均在 Init 一次性建）。
 //
 // 完成凭据（R1-E）：IsSubmissionComplete() 先查设备级 SubmissionTracker（按 token 的
 // queue_instance/device_generation/submit_serial/fence_index 判定），仅当 tracker 缺失时
@@ -110,7 +112,8 @@ public:
     /// 纯函数（不触碰设备）：从一次 vkGetQueryPoolResults 读回的缓冲装配 FrameMetric。
     /// ts_buf 布局：每 pass 4 个 u64（t0, t0_avail, t1, t1_avail）；
     /// st_buf 布局：每 pass (stats_result_count+1) 个 u64，无统计池传 nullptr。
-    /// 可用位为 0 的 pass 被跳过（其余保持录制顺序），返回写入的 pass 数；
+    /// timestamp 可用位为 0 的 pass 被跳过（其余保持录制顺序），返回写入的 pass 数；
+    /// stats 仅在可用位非 0 时填充（否则保持 has_stats=false，不阻塞也不丢弃 timestamp）。
     /// out.dropped_pass_count = pass_count - 返回值；out.partial 不由本函数置位。
     static uint32_t BuildFrameMetric(const uint64_t *ts_buf,const uint64_t *st_buf,
         const PassDesc *descs,uint32_t pass_count,uint32_t stats_result_count,
@@ -138,16 +141,20 @@ public: // 录制钩子（RenderCmdBuffer 调用；无活动实例/未使能时�
     /// pass 开始：写首 timestamp、（可选）reset+begin statistics 查询
     void PassBegin(VkCommandBuffer cb,const char *name,uint32_t width,uint32_t height);
 
-    /// pass 结束：end statistics、写末 timestamp。与最近一次未闭合的 PassBegin 配对。
+    /// pass 结束：end statistics、写末 timestamp。与同一命令缓冲最近未闭合的 PassBegin 配对。
     void PassEnd(VkCommandBuffer cb);
 
     /// 帧边界：swapchain Submit 成功后调用，交回本次提交的真实凭据。
+    /// 此凭据仅证明帧边界提交，不替代独立 compute/offscreen pass 的提交凭据。
     /// token 必须来自 Queue::Submit() 的输出参数（禁止事后用
     /// GetSubmitCount()/GetLastSubmittedFenceIndex() 组装）；无效 token 意味着
     /// 本帧没有任何完成证据，其查询槽只能安全丢样，绝不 host reset 在飞查询。
     void FrameSubmitted(Queue *queue,const GpuSubmissionToken &token);
 
-    /// 非阻塞回收：轮询最老在飞帧的 availability，完成帧写入历史环并复位其查询。
+    /// Queue 的统一成功提交入口调用；按命令缓冲绑定当前槽内各 pass 的真实凭据。
+    void CommandBufferSubmitted(VkCommandBuffer cb,Queue *queue,const GpuSubmissionToken &token);
+
+    /// 非阻塞回收：轮询最老在飞帧的 availability，完成帧写入历史环并释放槽位。
     void Collect();
 
 public: // 结果读取
@@ -183,6 +190,8 @@ protected:
         uint32_t ts_first = 0;      ///<本 pass 的 timestamp 查询对起始索引
         uint32_t stats_index = 0;   ///<本 pass 的 statistics 查询索引
         VkCommandBuffer cmd_buf = VK_NULL_HANDLE; ///<录制本 pass 的命令缓冲（Begin/End 配对校验）
+        GpuSubmissionToken submit_token{};
+        Queue *submit_queue = nullptr;
         bool recording = false;     ///<已 Begin 未 End
         bool has_stats = false;
     };
@@ -196,8 +205,8 @@ protected:
         uint32_t collect_attempts = 0;  ///<本轮在飞期间的回收轮询次数
         bool submitted = false;     ///<已随帧提交，等待回收
         bool in_fifo   = false;     ///<在回收队列中
-        bool queries_dirty = false; ///<本槽查询被录制过但未复位（提交失败等异常帧）
-        bool awaiting_retirement = false; ///<逻辑记录已强收，物理槽待 GPU 完成证明后方可复位复用
+        bool queries_dirty = false; ///<本槽已录制查询，尚未取得完成证据并释放槽位
+        bool awaiting_retirement = false; ///<逻辑记录已强收，物理槽待全部 GPU 提交完成后方可复用
         uint64_t submit_generation = 0;   ///<单调递增序号（仅作可追溯/测试旋钮；判据见 submit_token）
         PassSlot passes[kMaxPassesPerFrame];
     };
@@ -212,7 +221,6 @@ protected:
     /// 设备侧操作接缝（真实实现走 Vulkan；测试替身可控覆盖，用于状态机回归）
     virtual VkResult ReadTimestampResults(uint32_t slot,uint32_t pass_count,uint64_t *buf);
     virtual VkResult ReadStatsResults(uint32_t slot,uint32_t pass_count,uint64_t *buf);
-    virtual void ResetSlotQueries(uint32_t slot);
     virtual bool IsSubmissionComplete(Queue *queue,const GpuSubmissionToken &token,uint64_t generation);
     virtual void CmdBeginPassQueries(VkCommandBuffer cb,PassSlot &ps);
     virtual void CmdEndPassQueries(VkCommandBuffer cb,PassSlot &ps);
@@ -256,6 +264,7 @@ private:
     bool BumpCollectAttempt(FrameSlot &fs);       ///<轮询未超限记一次=false；超限强收=true
     void ReclaimRetired();                        ///<释放已证明 GPU 完成的待退休槽
     bool SlotWritable(uint32_t slot)const;        ///<可录制：未提交且未待退休
+    bool IsSlotComplete(const FrameSlot &fs);      ///<帧边界及全部 pass 的提交均有完成证明
     void PushHistory(const FrameMetric &metric);
 };//class GpuQueryProfiler
 
