@@ -530,8 +530,49 @@ class InstanceShadowShowcaseApp final : public ulre_example::ExampleAppBase
             }
         }
 
-        GLogInfo(u8"[ISS][PARTICLES] static seed layout: instances=%u batches=%u layers=%u",
-                 total, kParticleBatchCount, kMaskLayers);
+        uint32_t cast_enabled = 0u;
+        uint32_t cast_rejected = 0u;
+        uint32_t fixed_rejected = 0u;
+        uint32_t alpha_blend_rejected = 0u;
+        for (uint32_t bi = 0u; bi < kParticleBatchCount; ++bi)
+        {
+            const ParticleGroupSpec &spec = specs[bi];
+            const uint32_t index = particle_batches[bi];
+            if (index == UINT32_MAX || pipeline->GetBatchCastShadow(index) != spec.cast_shadow)
+            {
+                GLogError(u8"[ISS][PARTICLES] 批次投影状态不符合预期：%s", spec.name);
+                return false;
+            }
+            if (spec.cast_shadow)
+            {
+                ++cast_enabled;
+                continue;
+            }
+
+            if (pipeline->SetBatchCastShadow(index, true)
+             || pipeline->GetBatchCastShadow(index))
+            {
+                pipeline->SetBatchCastShadow(index, false);
+                GLogError(u8"[ISS][PARTICLES] 非投影批次错误接受投影启用：%s", spec.name);
+                return false;
+            }
+            ++cast_rejected;
+            if (spec.size == S::FixedPixelSize)
+                ++fixed_rejected;
+            if (spec.coverage == C::AlphaBlend)
+                ++alpha_blend_rejected;
+        }
+        if (cast_enabled != 3u || cast_rejected != 2u
+         || fixed_rejected != 1u || alpha_blend_rejected != 1u)
+        {
+            GLogError(u8"[ISS][PARTICLES] 投影资格矩阵不符合预期：enabled=%u rejected=%u fixed=%u alphaBlend=%u",
+                      cast_enabled, cast_rejected, fixed_rejected, alpha_blend_rejected);
+            return false;
+        }
+
+        GLogInfo(u8"[ISS][PARTICLES] static seed layout: instances=%u batches=%u layers=%u castEnabled=%u castRejected=%u fixedRejected=%u alphaBlendRejected=%u",
+                 total, kParticleBatchCount, kMaskLayers,
+                 cast_enabled, cast_rejected, fixed_rejected, alpha_blend_rejected);
         return total == kParticleCount;
     }
 
