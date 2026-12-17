@@ -35,7 +35,7 @@
 #include <hgl/scene/asset/ModelAsset.h>
 #include <hgl/scene/font/FontSourceRegistry.h>
 #include <hgl/scene/asset/MaterialDataBlockRegistry.h>
-#include <hgl/vk/VertexBufferAllocator.h>
+#include <hgl/vk/GeometryBufferAllocator.h>
 #include <hgl/core/ResourceHolderRights.h>
 #include <hgl/vk/ResourceRetirementRing.h>
 #include <hgl/scene/core/BufferLifecycleBook.h>

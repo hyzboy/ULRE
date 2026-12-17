@@ -28,7 +28,7 @@
 #include <hgl/vk/VKSubmissionFaults.h>
 #include <hgl/vk/VKSubmissionTracker.h>
 #include <hgl/vk/CommandBuffer.h>
-#include <hgl/vk/VertexBufferAllocator.h>
+#include <hgl/vk/GeometryBufferAllocator.h>
 #include <hgl/vk/ResourceRetirementRing.h>
 #include <hgl/vk/DeferredRetirementQueue.h>
 #include <hgl/vk/DeviceQueueCompletionOracle.h>

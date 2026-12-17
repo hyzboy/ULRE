@@ -7,7 +7,7 @@
 #include<hgl/scene/core/CredentialRetireBook.h>
 #include<hgl/core/ResourceHolderRights.h>
 #include<hgl/vk/ResourceUseIndex.h>
-#include<hgl/vk/VertexBufferAllocator.h>
+#include<hgl/vk/GeometryBufferAllocator.h>
 #include<hgl/vk/ResourceRetirementRing.h>
 #include<hgl/vk/Device.h>
 #include<hgl/vk/buffer/BufferOwner.h>
@@ -43,7 +43,7 @@ enum class BufferReleaseStatus : uint8
     Failed,         ///< 什么都没变：责任仍在调用方（未登记/无权威/重试仍可能成功）
 };
 
-GRAPH_MODULE_CLASS(BufferManager), public vk::VertexBufferAllocator
+GRAPH_MODULE_CLASS(BufferManager), public vk::GeometryBufferAllocator
 {
 private:
 
@@ -290,7 +290,7 @@ public:
     /// 该身份是否仍有在世份额（全局退休的准入判据）。未挂注册表 ⇒ false。
     bool HasLiveBufferShares(BufferHandle handle) const;
 
-    // ── VertexBufferAllocator（下层契约；见 inc/hgl/vk/VertexBufferAllocator.h）──
+    // ── GeometryBufferAllocator（下层契约；见 inc/hgl/vk/GeometryBufferAllocator.h）──
     // 方法名刻意与既有 CreateVAB/CreateIndexBuffer/Release 区分：本类同时继承 GraphModule
     // 与契约，同名会让 `this->X()` 产生重载歧义。实现全部转发到既有入口，语义不变。
 

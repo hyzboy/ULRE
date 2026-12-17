@@ -4,7 +4,7 @@
 
 #include<hgl/vk/VK.h>
 #include<hgl/vk/buffer/IndexBuffer.h>
-#include<hgl/vk/VertexBufferAllocator.h>
+#include<hgl/vk/GeometryBufferAllocator.h>
 #include<hgl/type/RangeAllocator.h>
 #include<hgl/scene/geo/GeometryVertexFormat.h>
 #include<hgl/type/ValueArray.h>
@@ -54,7 +54,7 @@ class VertexDataManager
 
     /// 顶点/索引缓冲的分配契约（可为空 ⇒ 退回直接向 device 申请）。
     /// 由 `BufferManager` 实现 ⇒ 本层不再认识任何上层模块类型。
-    vk::VertexBufferAllocator *allocator;
+    vk::GeometryBufferAllocator *allocator;
 
 protected:
 
@@ -96,7 +96,7 @@ private:
     /// 共享顶点池只能由 `GeometryManager` 创建与销毁（构造/析构均不对外）。
     /// 业务层通过 `GeometryManager::CreateVertexDataManager()` 取得借用指针。
     VertexDataManager(vk::Device *dev,const GeometryVertexFormat &gvf);
-    VertexDataManager(vk::VertexBufferAllocator *alloc,const GeometryVertexFormat &gvf);
+    VertexDataManager(vk::GeometryBufferAllocator *alloc,const GeometryVertexFormat &gvf);
     ~VertexDataManager();
 
     friend class GeometryManager;
@@ -105,7 +105,7 @@ private:
 public:
 
           vk::Device *GetDevice       ()const{return device;}                                     ///<取得GPU设备
-    vk::VertexBufferAllocator *GetAllocator()const{return allocator;}                                ///<取得缓冲分配器（可为空）
+    vk::GeometryBufferAllocator *GetAllocator()const{return allocator;}                                ///<取得缓冲分配器（可为空）
 
     const GeometryVertexFormat &GetGeometryVertexFormat()const{return geometry_vertex_format;}
 

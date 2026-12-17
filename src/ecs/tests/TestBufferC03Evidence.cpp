@@ -13,7 +13,7 @@
 #include <hgl/scene/mesh/GeometryDataBuffer.h>
 #include <hgl/vk/buffer/IndexBuffer.h>
 #include <hgl/vk/buffer/BufferOwner.h>
-#include <hgl/vk/VertexBufferAllocator.h>
+#include <hgl/vk/GeometryBufferAllocator.h>
 #include <hgl/vk/DeferredRetirementQueue.h>
 #include <hgl/vk/ResourceRetirementRing.h>
 #include <hgl/vk/ResourceUseIndex.h>

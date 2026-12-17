@@ -18,7 +18,7 @@
 //
 // 运行：`TestBufferHandleLifecycle`，退出码 0 = 全部通过。
 
-#include <hgl/vk/VertexBufferAllocator.h>
+#include <hgl/vk/GeometryBufferAllocator.h>
 #include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include <hgl/vk/buffer/BufferOwner.h>
 #include <hgl/vk/buffer/BufferAccess.h>
@@ -78,17 +78,17 @@ namespace
     static_assert(std::is_base_of_v<BufferOwner, IndexBuffer>,
                   "rhp-buffer-owner IndexBuffer 必须是 BufferOwner 的子类");
 
-    static_assert(std::is_same_v<decltype(((VertexBufferAllocator *)nullptr)->CreateAllocatorIndexBuffer(
+    static_assert(std::is_same_v<decltype(((GeometryBufferAllocator *)nullptr)->CreateAllocatorIndexBuffer(
                                      IndexType::U32, 0u, nullptr)),
                                  BufferHandle>,
                   "rhp-buffer-owner 分配契约的 IBO 入口必须返回句柄，不得回吐裸指针");
 
-    static_assert(std::is_same_v<decltype(((VertexBufferAllocator *)nullptr)->BorrowAllocatorIndexBuffer(
+    static_assert(std::is_same_v<decltype(((GeometryBufferAllocator *)nullptr)->BorrowAllocatorIndexBuffer(
                                      BufferHandle())),
                                  BufferBorrow>,
                   "rhp-buffer-owner 取 IBO 载荷必须经带租约的借用");
 
-    static_assert(std::is_same_v<decltype(((VertexBufferAllocator *)nullptr)->ReleaseAllocatorIndexBuffer(
+    static_assert(std::is_same_v<decltype(((GeometryBufferAllocator *)nullptr)->ReleaseAllocatorIndexBuffer(
                                      BufferHandle())),
                                  bool>,
                   "rhp-buffer-owner 归还 IBO 必须可判定（仍有借用时不销毁）");

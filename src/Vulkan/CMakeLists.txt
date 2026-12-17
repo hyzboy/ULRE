@@ -281,7 +281,7 @@ SET(VK_BUFFER_OPS_FILES         VKDeviceMemory.cpp
 SOURCE_GROUP("BufferOperations" FILES ${VK_BUFFER_OPS_FILES})
 
 SET(GEOMETRY_VERTEX_DATA_FILES  ${VK_INCLUDE_PATH}/VertexAttribDataAccess.h
-                                ${VK_INCLUDE_PATH}/VertexBufferAllocator.h
+                                ${VK_INCLUDE_PATH}/GeometryBufferAllocator.h
                                 ${COMMON_INCLUDE_PATH}/VertexAttribDef.h
                                 VertexAttrib.cpp)
 

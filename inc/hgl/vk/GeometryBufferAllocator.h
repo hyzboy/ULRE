@@ -105,10 +105,10 @@ namespace hgl::vk
      * `std::source_location` 是为了保留原有的「按调用点记录分配来源」诊断口径 ——
      * 若在此处吞掉位置信息，泄漏告警会全部指到本层而非真正的调用点。
      */
-    class VertexBufferAllocator
+    class GeometryBufferAllocator
     {
     public:
-        virtual ~VertexBufferAllocator() = default;
+        virtual ~GeometryBufferAllocator() = default;
 
         virtual Device *GetAllocatorDevice() = 0;
 

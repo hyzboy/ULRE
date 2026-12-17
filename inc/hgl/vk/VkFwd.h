@@ -231,7 +231,7 @@ namespace hgl::vk
     class VKDebugOut;
     class VertexAttribBuffer;
     struct VertexAttribDataPtr;
-    class VertexBufferAllocator;
+    class GeometryBufferAllocator;
     struct VertexInputFormat;
     class CommandBuffer;
     struct ColorSpace;

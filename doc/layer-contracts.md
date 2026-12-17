@@ -9,7 +9,7 @@
 | 契约头 | 声明方（下层） | 实现方（上层） | 下层为何需要它 |
 |---|---|---|---|
 | `hgl/vk/VKTextureOwner.h` | `src/Vulkan/VKTexture.cpp` | `graph::TextureManager` | 纹理析构要通知 bindless 经理并从所有者表注销；伴生 view 要 `VkDevice` |
-| `hgl/vk/VertexBufferAllocator.h` | `src/Vulkan/VertexDataManager.cpp` | `graph::BufferManager` | 顶点/索引缓冲池要创建 VAB/IBO 并在析构时归还 |
+| `hgl/vk/GeometryBufferAllocator.h` | `src/Vulkan/VertexDataManager.cpp` | `graph::BufferManager` | 顶点/索引缓冲池要创建 VAB/IBO 并在析构时归还 |
 | `hgl/vk/UploadLaneProvider.h` | `src/Vulkan/VKSwapchainRenderTarget.cpp` | `graph::TextureManager` | 交换链提交要把上传车道串进等待列表 |
 
 共同设计约束：
@@ -18,7 +18,7 @@
   句柄或纯值结构，因此实现方（上层）能自由变化，下层不受影响。
 - **方法名刻意与继承来的同名成员区分**（如 `GetOwnerVkDevice` / `CreateAllocatorVAB`）。
   实现方多半同时继承 `GraphModule`，同名会产生重载歧义 —— 这是实测踩到的编译错误。
-- **`std::source_location` 透传**：`VertexBufferAllocator` 保留调用点位置参数，
+- **`std::source_location` 透传**：`GeometryBufferAllocator` 保留调用点位置参数，
   否则泄漏报告会把所有分配都归到契约层而不是真正的调用点。
 
 ## 2. Vulkan 层剩余反向 include 的复核结论
@@ -37,7 +37,7 @@
 **已消除的管理器依赖**（重组前存在，现已不存在）：
 
 - `VKTexture.cpp` → `TextureManager.h` / `GraphicsContext.h`（改为 `TextureOwner`）
-- `VertexDataManager.cpp` → `BufferManager.h`（改为 `VertexBufferAllocator`）
+- `VertexDataManager.cpp` → `BufferManager.h`（改为 `GeometryBufferAllocator`）
 - `VKSwapchainRenderTarget.cpp` → `GraphicsContext.h` / `TextureManager.h` /
   `GpuUploadQueue.h`（改为 `UploadLaneProvider`）
 

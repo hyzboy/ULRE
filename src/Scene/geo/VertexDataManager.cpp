@@ -2,7 +2,7 @@
 #include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include<hgl/vk/buffer/VertexAttribBuffer.h>
 #include<hgl/vk/Device.h>
-#include<hgl/vk/VertexBufferAllocator.h>
+#include<hgl/vk/GeometryBufferAllocator.h>
 #include<hgl/vk/Queue.h>
 
 
@@ -27,7 +27,7 @@ namespace hgl::scene
         LogVerbose(OS_TEXT("VertexDataManager constructed: vi_count=") + OSString::numberOf(vi_count));
     }
 
-    VertexDataManager::VertexDataManager(vk::VertexBufferAllocator *alloc,const GeometryVertexFormat &gvf)
+    VertexDataManager::VertexDataManager(vk::GeometryBufferAllocator *alloc,const GeometryVertexFormat &gvf)
     {
         allocator=alloc;
         device=alloc?alloc->GetAllocatorDevice():nullptr;
