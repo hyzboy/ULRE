@@ -381,6 +381,8 @@ static nlohmann::json MakeTelemetryFrameJSON(const debug_bridge::Request &reques
 {
     uint64_t frame_serial=0;
     const bool has_frame=request.GetParamUInt64("frame_serial",frame_serial);
+    if(!has_frame)
+        frame_serial=hgl::logger::GetLogFrameSerial();
 
     nlohmann::json cpu_profile=nlohmann::json{{"valid",false}};
     hgl::ecs::FrameProfiler::Snapshot snapshot;
@@ -407,7 +409,7 @@ static nlohmann::json MakeTelemetryFrameJSON(const debug_bridge::Request &reques
 
     return nlohmann::json{
         {"valid",true},
-        {"frame_serial",has_frame?frame_serial:0ull},
+        {"frame_serial",frame_serial},
         {"cpu_profile",cpu_profile},
         {"gpu_profile",MakeMetricsJSON()},
         {"render_health",debug_bridge::DebugJsonFromText(RenderHealthLedger::GetStatusJSON())},

@@ -128,6 +128,7 @@ def build_state(args):
         recorder = JsonlRecorder(args.record, {"pipe": args.pipe})
     client = DebugBridgeClient(args.pipe)
     store = TelemetryStore()
+    store.metadata["pipe"] = args.pipe
     return ViewerState(store, client=client, recorder=recorder,
                        replay_mode=False, poll_interval=args.poll_seconds)
 
@@ -158,8 +159,7 @@ def main(argv=None):
         if not state.replay_mode:
             state.poll_once()
         print(json.dumps(state.snapshot(limit=args.limit), ensure_ascii=False, indent=2))
-        if state.recorder:
-            state.recorder.close()
+        state.close()
         return 0
 
     if not state.replay_mode:
@@ -174,8 +174,7 @@ def main(argv=None):
         stop_event.set()
         if poll_thread:
             poll_thread.join(timeout=2.0)
-        if state.recorder:
-            state.recorder.close()
+        state.close()
     return 0
 
 

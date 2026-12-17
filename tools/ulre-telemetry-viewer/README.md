@@ -7,16 +7,19 @@
 
 ```powershell
 # 在线查看（默认 http://127.0.0.1:8765/）
-python Tools/ulre-telemetry-viewer/viewer.py
+python tools/ulre-telemetry-viewer/viewer.py
 
-# 同时录制会话
-python Tools/ulre-telemetry-viewer/viewer.py --record session.jsonl
+# 同时录制会话（字典/启动墙钟随 meta 记录写入 JSONL）
+python tools/ulre-telemetry-viewer/viewer.py --record session.jsonl
 
 # 离线回放（只读）
-python Tools/ulre-telemetry-viewer/viewer.py --replay session.jsonl
+python tools/ulre-telemetry-viewer/viewer.py --replay session.jsonl
 
 # 只取一次快照
-python Tools/ulre-telemetry-viewer/viewer.py --once --limit 100
+python tools/ulre-telemetry-viewer/viewer.py --once --limit 100
+
+# 回放仓库内样例录制（36 条日志 + 5 帧 CPU/GPU/健康数据）
+python tools/ulre-telemetry-viewer/viewer.py --replay tools/ulre-telemetry-viewer/samples/chessboard-stress.jsonl --once
 ```
 
 依赖 Python 3 标准库，无需第三方包；Windows 下使用 DebugBridge 默认管道
@@ -29,13 +32,17 @@ python Tools/ulre-telemetry-viewer/viewer.py --once --limit 100
 - Profile 曲线：`FrameProfiler::Snapshot` 的 `total_us` 及各 slot 曲线，点击采样点联动帧过滤
 - Stat / Health：`FrameProfileCount`、GPU pass 摘要、`RenderHealthLedger` 告警
 - 运行时控制：调用 `set_log_filter` 调整 category/outputter 阈值（回放模式只读）
-- 录制/导出：JSONL 包含 `meta` / `log` / `frame` 三类记录
+- 录制/导出：JSONL 包含 `meta` / `log` / `frame` 三类记录；`meta` 内嵌字典与墙钟基准，
+  回放时重新解析 `file_id/category_id/thread_id/level/timestamp_us`
+- 样例录制：`samples/chessboard-stress.jsonl`（真实 `ChessboardStress` 会话裁剪）
 
 ## 测试
 
 ```powershell
-python -m unittest discover -s Tools/ulre-telemetry-viewer -p "test_*.py" -v
+python -m unittest discover -s tools/ulre-telemetry-viewer -p "test_*.py" -v
 ```
+
+真实设备端到端验收记录见 `doc/logging-telemetry-acceptance.md`。
 
 ## 协议依赖
 

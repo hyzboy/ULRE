@@ -21,7 +21,27 @@ class ViewerState:
         self._poll_lock = threading.Lock()
         self._next_frame_at = 0.0
         self._last_frame_serial = None
+        self._recorded_dict_seq = -1
         self._ui_path = os.path.join(os.path.dirname(__file__), "ui.html")
+
+    def _record_metadata(self, force=False):
+        if not self.recorder:
+            return
+        seq = self.store.dict_seq
+        if not force and seq == self._recorded_dict_seq:
+            return
+        metadata = self.store.metadata_snapshot()
+        metadata.update(self.store.metadata)
+        with self._record_lock:
+            if self.recorder:
+                self.recorder.write_metadata(metadata)
+        self._recorded_dict_seq = seq
+
+    def close(self):
+        self._record_metadata(force=True)
+        with self._record_lock:
+            if self.recorder:
+                self.recorder.close()
 
     def _record_log(self, record):
         if not self.recorder:
@@ -81,6 +101,7 @@ class ViewerState:
                             self._last_frame_serial = serial
                     self._next_frame_at = now + max(self.poll_interval, 1.0)
 
+                self._record_metadata()
                 self.store.set_status(True, None)
                 self.store.last_poll_time = time.time()
             except Exception as exc:  # noqa: BLE001 - surfaced in dashboard

@@ -30,6 +30,9 @@ class JsonlRecorder:
         self._file.write(json.dumps(entry, ensure_ascii=False) + "\n")
         self._file.flush()
 
+    def write_metadata(self, metadata):
+        self.write({"type": "meta", "version": 1, "metadata": metadata or {}})
+
     def write_log(self, record):
         self.write({"type": "log", "record": record})
 
@@ -126,7 +129,7 @@ class TelemetryStore:
             boot_wall = self.boot_wall_time_us
             if timestamp_us > 0 and boot_wall > 0:
                 resolved["wall_time_us"] = boot_wall + timestamp_us
-            else:
+            elif not resolved.get("wall_time_us"):
                 resolved["wall_time_us"] = 0
         return resolved
 
@@ -263,17 +266,21 @@ class TelemetryStore:
                 "gpu_profile": gpu_profile,
             }
 
-    def export_jsonl(self, path):
+    def metadata_snapshot(self):
         with self._lock:
             meta = {"latest_sequence": self.latest_sequence,
                     "dropped_count": self.dropped_count,
                     "ring_capacity": self.ring_capacity,
                     "dict_seq": self.dict_seq,
-                    "boot_wall_time_us": self.boot_wall_time_us}
+                    "boot_wall_time_us": self.boot_wall_time_us,
+                    "dictionary": self.snapshot_dictionary()}
+        return meta
+
+    def export_jsonl(self, path):
+        with self._lock:
             logs = list(self._logs)
             frames = list(self._frames)
-            dictionary = self.snapshot_dictionary()
-        meta["dictionary"] = dictionary
+        meta = self.metadata_snapshot()
         recorder = JsonlRecorder(path, meta)
         try:
             for rec in logs:
@@ -299,11 +306,17 @@ class TelemetryStore:
                     continue
                 kind = entry.get("type")
                 if kind == "meta":
-                    store.metadata = entry.get("metadata") or {}
-                    meta = store.metadata
+                    meta = entry.get("metadata") or {}
                     if isinstance(meta, dict):
-                        store.dropped_count = int(meta.get("dropped_count") or 0)
-                        store.ring_capacity = int(meta.get("ring_capacity") or 0)
+                        store.metadata.update(meta)
+                        if "dropped_count" in meta:
+                            store.dropped_count = int(meta.get("dropped_count") or 0)
+                        if "ring_capacity" in meta:
+                            store.ring_capacity = int(meta.get("ring_capacity") or 0)
+                        if "latest_sequence" in meta:
+                            store.latest_sequence = max(
+                                store.latest_sequence,
+                                int(meta.get("latest_sequence") or 0))
                         dictionary = meta.get("dictionary")
                         if isinstance(dictionary, dict):
                             full = dict(dictionary)

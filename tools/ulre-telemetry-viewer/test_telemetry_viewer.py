@@ -174,6 +174,58 @@ class StoreTests(unittest.TestCase):
             self.assertEqual(loaded.summary()["total_log_count"], 2)
             self.assertEqual(loaded.summary()["frame_count"], 1)
 
+    def test_live_recorder_persists_dictionary_for_replay(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "dict_record.jsonl")
+            recorder = JsonlRecorder(path, {"pipe": "test-pipe"})
+            dict_sent = {"value": False}
+
+            def transport(method, params):
+                if method == "get_logs":
+                    after = params.get("after_sequence", 0)
+                    if dict_sent["value"]:
+                        return {"valid": True, "logs": [], "next_sequence": after,
+                                "latest_sequence": after, "dropped_count": 0,
+                                "ring_capacity": 2048,
+                                "dict_delta": {"seq": 3, "full": False, "boot_wall_time_us": 0,
+                                               "files": [], "categories": [], "threads": []}}
+                    dict_sent["value"] = True
+                    return {
+                        "valid": True, "count": 1, "next_sequence": 1,
+                        "latest_sequence": 1, "dropped_count": 0, "ring_capacity": 2048,
+                        "dict_delta": {
+                            "seq": 3, "full": True,
+                            "boot_wall_time_us": 1_700_000_000_000_000,
+                            "files": [{"id": 1, "name": "src/render/foo.cpp"}],
+                            "categories": [{"id": 2, "name": "RenderCategory"}],
+                            "threads": [{"id": 9, "name": "render-main"}],
+                        },
+                        "logs": [{
+                            "sequence_id": 1, "timestamp_us": 5000, "thread_id": 9,
+                            "frame_serial": 7, "category_id": 2, "file_id": 1,
+                            "line": 42, "level": 4, "text": "id only",
+                        }],
+                    }
+                if method == "get_telemetry_frame":
+                    return make_frame(500)
+                raise AssertionError(method)
+
+            state = ViewerState(TelemetryStore(), client=DebugBridgeClient(transport=transport),
+                                recorder=recorder)
+            state.poll_once()
+            state.close()
+
+            loaded = TelemetryStore.load_jsonl(path)
+            logs = loaded.filtered_logs()
+            self.assertEqual(len(logs), 1)
+            self.assertEqual(logs[0]["file"], "src/render/foo.cpp")
+            self.assertEqual(logs[0]["category_name"], "RenderCategory")
+            self.assertEqual(logs[0]["thread_name"], "render-main")
+            self.assertEqual(logs[0]["wall_time_us"], 1_700_000_000_005_000)
+            self.assertEqual(loaded.dict_seq, 3)
+            self.assertEqual(loaded.boot_wall_time_us, 1_700_000_000_000_000)
+            self.assertEqual(loaded.metadata.get("pipe"), "test-pipe")
+
     def test_http_server_snapshot_and_control(self):
         store = TelemetryStore()
         store.add_log(make_log(1))

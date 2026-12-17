@@ -68,7 +68,8 @@ category 与 outputter 至少提供一个；两者同时提供时调用 `SetLogC
 返回：`valid`、`frame_serial`、`cpu_profile`（`FrameProfiler::Snapshot`：全部 slot 耗时、统计计数、
 `total_us`、`samples`、`dropped`，通过互斥锁保证并发读不撕裂）、`gpu_profile`（现有 `get_pass_metrics`
 的 GPU pass 数据）、`render_health`（`RenderHealthLedger` 状态）与 `logs`（按帧过滤的日志页）。
-未启用/无数据时对应块返回 `valid:false`，不静默伪造数值。
+`frame_serial` 省略时返回引擎当前日志帧号（`GetLogFrameSerial()`），便于查看器把连续采样点关联到
+对应帧；显式传入时按该帧过滤 `logs`。未启用/无数据时对应块返回 `valid:false`，不静默伪造数值。
 
 ## 已知边界
 
@@ -79,6 +80,9 @@ category 与 outputter 至少提供一个；两者同时提供时调用 `SetLogC
   `get_telemetry_frame`。
 - `ULRE_DEBUG.toml` 的 `[log] timestamp` / `[log_levels]` / `[log_outputters]` 在 `AppFramework`
   初始化日志后应用，不修改 `[channels]` 的热路径门控语义。
-- 独立查看器（`Tools/ulre-telemetry-viewer/`）本地缓存 `dict_delta` 并还原 `file_id/category_id/
-  thread_id/level/timestamp_us`；离线 JSONL 元数据内嵌字典，回放时可直接还原。
-  若 `[log] timestamp=false`，查看器显示 `-` 时间并按 `sequence_id` 排列线程泳道。
+- 独立查看器（`tools/ulre-telemetry-viewer/`）本地缓存 `dict_delta` 并还原 `file_id/category_id/
+  thread_id/level/timestamp_us`；`--record` 会把字典/启动墙钟快照写入 JSONL `meta` 记录，回放时
+  可直接还原文件、类别、线程名与本地墙钟时间。若 `[log] timestamp=false`，查看器显示 `-` 时间并按
+  `sequence_id` 排列线程泳道。
+- 真实设备验收记录与复现命令见 `doc/logging-telemetry-acceptance.md`，样例录制位于
+  `tools/ulre-telemetry-viewer/samples/chessboard-stress.jsonl`。
