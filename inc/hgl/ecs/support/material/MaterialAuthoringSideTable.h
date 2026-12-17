@@ -319,8 +319,7 @@ namespace hgl::ecs
              || accessor.GetGlobalSSBOType() != type
              || accessor.GetRowBytes() != sizeof(T))
             {
-                MLogError(ECSCore, 
-                    "[MaterialData] typed row lease mismatch type=%s bytes=%u expected=%zu",
+                MLogErrorF(ECSCore,"[MaterialData] typed row lease mismatch type={} bytes={} expected={}",
                     hgl::serialize::EnumNameOf(type),
                     accessor.GetRowBytes(),
                     sizeof(T));
@@ -454,7 +453,7 @@ namespace hgl::ecs
     {
         if (!entity_id.IsValid())
         {
-            MLogError(ECSCore, "[MaterialAuthoringSideTable] 拒绝非法 EntityID（index=0x%08X）",
+            MLogErrorF(ECSCore,"[MaterialAuthoringSideTable] 拒绝非法 EntityID（index=0x{:08X}）",
                       entity_id.index);
             return nullptr;
         }
@@ -468,7 +467,7 @@ namespace hgl::ecs
 
         if (!entries.Add(entity_id, record))
         {
-            MLogError(ECSCore, "[MaterialAuthoringSideTable] 旁表分配失败 entity=%u（内存不足？）",
+            MLogErrorF(ECSCore,"[MaterialAuthoringSideTable] 旁表分配失败 entity={}（内存不足？）",
                       entity_id.index);
             return nullptr;
         }

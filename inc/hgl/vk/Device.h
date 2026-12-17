@@ -346,7 +346,7 @@ public: //R2-B 关闭阶段实现（由 VulkanDeviceCloseHooks 转调；宿主�
 
                     if (!payload->HasObjectIdentity())
                     {
-                        MLogError(ECSCore, "[Device] 缓冲本体身份登记失败，拒绝出厂：%s",
+                        MLogErrorF(ECSCore,"[Device] 缓冲本体身份登记失败，拒绝出厂：{}",
                                   name.base_name[0] ? name.base_name : "Buffer");
                         BufferLifecycleAccess::Destroy(payload);
                         return nullptr;
@@ -469,7 +469,7 @@ public: //Buffer相关
     static void LogCreateBufferBegin(const char *name,const ShaderBufferDesc *desc,BufferUpdateClass update_class)
     {
 #ifdef _DEBUG
-        MLogWarning(ECSCore, "[Create%s] type=%s size=%llu desc=%p update_class=%u",
+        MLogWarningF(ECSCore,"[Create{}] type={} size={} desc={:p} update_class={}",
                     name,
                     typeid(T).name(),
                     static_cast<unsigned long long>(T::GetSize()),
@@ -482,7 +482,7 @@ public: //Buffer相关
     static void LogCreateBufferEnd(const char *name,Buffer *buf)
     {
 #ifdef _DEBUG
-        MLogWarning(ECSCore, "[Create%s] type=%s buffer=%p mem=%p memSize=%llu bufRange=%llu",
+        MLogWarningF(ECSCore,"[Create{}] type={} buffer={:p} mem={:p} memSize={} bufRange={}",
                     name,
                     typeid(T).name(),
                     (void *)buf,

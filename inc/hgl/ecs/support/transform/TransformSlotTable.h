@@ -46,7 +46,7 @@ namespace hgl::ecs
             auto &slots = MutableSlots(movable);
             if (slot >= static_cast<uint32_t>(slots.GetCount()) || !IsValidTransformID(id))
             {
-                MLogError(ECSCore, u8"[TransformSlotTable] invalid assignment: movable=%u slot=%u id=%u",
+                MLogErrorF(ECSCore,"[TransformSlotTable] invalid assignment: movable={} slot={} id={}",
                           movable ? 1u : 0u, slot, id);
                 return false;
             }

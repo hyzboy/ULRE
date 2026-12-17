@@ -68,8 +68,7 @@ namespace hgl::mtl
             if (IsShaderLibraryRoot(env_root))
                 return ShaderLibraryPathToUTF8(env_value);
 
-            MLogWarning(ECSCore, 
-                "[ShaderLibraryPath] ULRE_SHADERLIBRARY_PATH points to a non-ShaderLibrary root: %s (ignored)",
+            MLogWarningF(ECSCore,"[ShaderLibraryPath] ULRE_SHADERLIBRARY_PATH points to a non-ShaderLibrary root: {} (ignored)",
                 ShaderLibraryPathToUTF8(env_value).c_str());
         }
 
@@ -125,9 +124,7 @@ namespace hgl::mtl
                 chain += "; ";
             chain += candidate;
         }
-        MLogError(ECSCore, 
-            "[ShaderLibraryPath] ShaderLibrary root not found. Set ULRE_SHADERLIBRARY_PATH to the ShaderLibrary directory "
-            "(or run from a location that contains it). Searched: %s",
+        MLogErrorF(ECSCore,"[ShaderLibraryPath] ShaderLibrary root not found. Set ULRE_SHADERLIBRARY_PATH to the ShaderLibrary directory (or run from a location that contains it). Searched: {}",
             chain.empty() ? "<none>" : chain.c_str());
         return requested_path && requested_path[0]
             ? requested_path

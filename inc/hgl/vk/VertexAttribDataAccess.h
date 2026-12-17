@@ -70,7 +70,7 @@ namespace hgl::vk
                 total_bytes = 0;
                 access = nullptr;
                 start_access = nullptr;
-                LogError(OS_TEXT("SetData(nullptr)"));
+                LogErrorF("SetData(nullptr)");
                 return;
             }
             else
@@ -90,7 +90,7 @@ namespace hgl::vk
         {
             if(!ptr || !data)
             {
-                LogError(OS_TEXT("Write(nullptr)"));
+                LogErrorF("Write(nullptr)");
                 return;
             }
 
@@ -106,7 +106,7 @@ namespace hgl::vk
         {
             if(!data)
             {
-                LogError(OS_TEXT("VertexAttribDataAccess::Get() data==nullptr"));
+                LogErrorF("VertexAttribDataAccess::Get() data==nullptr");
                 return(nullptr);
             }
 
@@ -161,7 +161,7 @@ namespace hgl::vk
         {
             if(!data)
             {
-                LogWarning(OS_TEXT("VertexAttribDataAccess::Seek() data==nullptr"));
+                LogWarningF("VertexAttribDataAccess::Seek() data==nullptr");
                 return(false);
             }
 
@@ -182,7 +182,7 @@ namespace hgl::vk
                 }
                 else
                 {
-                    LogWarning(OS_TEXT("VertexAttribDataAccess::Seek() target out of range"));
+                    LogWarningF("VertexAttribDataAccess::Seek() target out of range");
                     return(false);
                 }
             }
@@ -242,7 +242,7 @@ namespace hgl::vk
         {
             if(!this->data || !this->count)
             {
-                LogError(OS_TEXT("GetBoundingBox, no any data."));
+                LogErrorF("GetBoundingBox, no any data.");
                 return(false);
             }
 
@@ -284,7 +284,7 @@ namespace hgl::vk
         {
             if(!this->access||this->access+1>this->data_end)
             {
-                LogWarning(OS_TEXT("VertexAttribDataAccess1::Write(const T) out"));
+                LogWarningF("VertexAttribDataAccess1::Write(const T) out");
                 return(false);
             }
 
@@ -338,7 +338,7 @@ namespace hgl::vk
         {
             if(!this->data || !this->count)
             {
-                LogError(OS_TEXT("GetBoundingBox, no any data."));
+                LogErrorF("GetBoundingBox, no any data.");
                 return(false);
             }
 
@@ -382,7 +382,7 @@ namespace hgl::vk
         {
             if(!this->access||this->access+2>this->data_end)
             {
-                LogWarning(OS_TEXT("VertexAttribDataAccess2::Write(const T ,const T) out"));
+                LogWarningF("VertexAttribDataAccess2::Write(const T ,const T) out");
                 return(false);
             }
 
@@ -396,7 +396,7 @@ namespace hgl::vk
         {
             if(!this->access||this->access+2>this->data_end)
             {
-                LogWarning(OS_TEXT("VertexAttribDataAccess2::Write(T *) out"));
+                LogWarningF("VertexAttribDataAccess2::Write(T *) out");
                 return(false);
             }
 
@@ -410,7 +410,7 @@ namespace hgl::vk
         {
             if(!this->access||this->access+(count*2)>this->data_end)
             {
-                LogWarning(OS_TEXT("VertexAttribDataAccess2::Write(T *) out"));
+                LogWarningF("VertexAttribDataAccess2::Write(T *) out");
                 return(false);
             }
 
@@ -428,7 +428,7 @@ namespace hgl::vk
         {
             if(!this->access||this->access+2>this->data_end)
             {
-                LogWarning(OS_TEXT("VertexAttribDataAccess2::Write(vec2 &) out"));
+                LogWarningF("VertexAttribDataAccess2::Write(vec2 &) out");
                 return(false);
             }
 
@@ -465,7 +465,7 @@ namespace hgl::vk
         {
             if(!this->access||this->access+4>this->data_end)
             {
-                LogWarning(OS_TEXT("VertexAttribDataAccess2::WriteLine(T,T,T,T) out"));
+                LogWarningF("VertexAttribDataAccess2::WriteLine(T,T,T,T) out");
                 return(false);
             }
 
@@ -482,7 +482,7 @@ namespace hgl::vk
         {
             if(!this->access||this->access+4>this->data_end)
             {
-                LogWarning(OS_TEXT("VertexAttribDataAccess2::WriteLine(vec2,vec2) out"));
+                LogWarningF("VertexAttribDataAccess2::WriteLine(vec2,vec2) out");
                 return(false);
             }
 
@@ -502,7 +502,7 @@ namespace hgl::vk
         {
             if(!this->access||this->access+6>this->data_end)
             {
-                LogWarning(OS_TEXT("VertexAttribDataAccess2::WriteTriangle(vec2,vec2,vec2) out"));
+                LogWarningF("VertexAttribDataAccess2::WriteTriangle(vec2,vec2,vec2) out");
                 return(false);
             }
 
@@ -526,7 +526,7 @@ namespace hgl::vk
         {
             if(!this->access||this->access+6>this->data_end)
             {
-                LogWarning(OS_TEXT("VertexAttribDataAccess2::WriteTriangle(vec2 *) out"));
+                LogWarningF("VertexAttribDataAccess2::WriteTriangle(vec2 *) out");
                 return(false);
             }
 
@@ -554,7 +554,7 @@ namespace hgl::vk
             if(WriteTriangle(lt,rb,rt))
                 return(true);
 
-            LogWarning(OS_TEXT("VertexAttribDataAccess2::WriteQuad(vec2 &,vec2 &,vec2 &,vec2 &) error"));
+            LogWarningF("VertexAttribDataAccess2::WriteQuad(vec2 &,vec2 &,vec2 &,vec2 &) error");
             return(false);
         }
 
@@ -586,7 +586,7 @@ namespace hgl::vk
         {
             if(!this->access||this->access+8>this->data_end)
             {
-                LogWarning(OS_TEXT("VertexAttribDataAccess2::WriteRectFan(RectScope2 *) out"));
+                LogWarningF("VertexAttribDataAccess2::WriteRectFan(RectScope2 *) out");
                 return(false);
             }
 
@@ -610,7 +610,7 @@ namespace hgl::vk
         {
             if(!this->access||this->access+8>this->data_end)
             {
-                LogWarning(OS_TEXT("VertexAttribDataAccess2::WriteRectTriangleStrip(RectScope2 *) out"));
+                LogWarningF("VertexAttribDataAccess2::WriteRectTriangleStrip(RectScope2 *) out");
                 return(false);
             }
 
@@ -657,7 +657,7 @@ namespace hgl::vk
         {
             if(!this->data || !this->count)
             {
-                LogError(OS_TEXT("GetBoundingBox, no any data."));
+                LogErrorF("GetBoundingBox, no any data.");
                 return(false);
             }
 
@@ -704,7 +704,7 @@ namespace hgl::vk
         {
             if(!this->access||this->access+3>this->data_end)
             {
-                LogWarning(OS_TEXT("VertexAttribDataAccess3::Write(T,T,T) out"));
+                LogWarningF("VertexAttribDataAccess3::Write(T,T,T) out");
                 return(false);
             }
 
@@ -719,7 +719,7 @@ namespace hgl::vk
         {
             if(!this->access||this->access+3>this->data_end)
             {
-                LogWarning(OS_TEXT("VertexAttribDataAccess3::Write(T *) out"));
+                LogWarningF("VertexAttribDataAccess3::Write(T *) out");
                 return(false);
             }
 
@@ -735,7 +735,7 @@ namespace hgl::vk
         {
             if(!this->access||this->access+3>this->data_end)
             {
-                LogWarning(OS_TEXT("VertexAttribDataAccess3::Write(vec3 &) out"));
+                LogWarningF("VertexAttribDataAccess3::Write(vec3 &) out");
                 return(false);
             }
 
@@ -800,7 +800,7 @@ namespace hgl::vk
         {
             if(!this->access||this->access+3>this->data_end)
             {
-                LogWarning(OS_TEXT("VertexAttribDataAccess3::Write(color3f &) out"));
+                LogWarningF("VertexAttribDataAccess3::Write(color3f &) out");
                 return(false);
             }
 
@@ -815,7 +815,7 @@ namespace hgl::vk
         {
             if(!this->access||this->access+6>this->data_end)
             {
-                LogWarning(OS_TEXT("VertexAttribDataAccess3::WriteLine(T,T,T,T,T,T) out"));
+                LogWarningF("VertexAttribDataAccess3::WriteLine(T,T,T,T,T,T) out");
                 return(false);
             }
 
@@ -834,7 +834,7 @@ namespace hgl::vk
         {
             if(!this->access||this->access+6>this->data_end)
             {
-                LogWarning(OS_TEXT("VertexAttribDataAccess3::WriteLine(vec3,vec3) out"));
+                LogWarningF("VertexAttribDataAccess3::WriteLine(vec3,vec3) out");
                 return(false);
             }
 
@@ -856,7 +856,7 @@ namespace hgl::vk
         {
             if(!this->access||this->access+9>this->data_end)
             {
-                LogWarning(OS_TEXT("VertexAttribDataAccess3::WriteTriangle(vec3,vec3,vec3) out"));
+                LogWarningF("VertexAttribDataAccess3::WriteTriangle(vec3,vec3,vec3) out");
                 return(false);
             }
 
@@ -883,7 +883,7 @@ namespace hgl::vk
         {
             if(!this->access||this->access+9>this->data_end)
             {
-                LogWarning(OS_TEXT("VertexAttribDataAccess3::WriteTriangle(vec3 *) out"));
+                LogWarningF("VertexAttribDataAccess3::WriteTriangle(vec3 *) out");
                 return(false);
             }
 
@@ -932,7 +932,7 @@ namespace hgl::vk
         {
             if(!this->data || !this->count)
             {
-                LogError(OS_TEXT("GetBoundingBox, no any data."));
+                LogErrorF("GetBoundingBox, no any data.");
                 return(false);
             }
 
@@ -982,7 +982,7 @@ namespace hgl::vk
         {
             if(!this->access||this->access+4>this->data_end)
             {
-                LogWarning(OS_TEXT("VertexAttribDataAccess4::Write(T,T,T,T) out"));
+                LogWarningF("VertexAttribDataAccess4::Write(T,T,T,T) out");
                 return(false);
             }
 
@@ -998,7 +998,7 @@ namespace hgl::vk
         {
             if(!this->access||this->access+4>this->data_end)
             {
-                LogWarning(OS_TEXT("VertexAttribDataAccess4::Write(T *) out"));
+                LogWarningF("VertexAttribDataAccess4::Write(T *) out");
                 return(false);
             }
 
@@ -1015,7 +1015,7 @@ namespace hgl::vk
         {
             if(!this->access||this->access+4>this->data_end)
             {
-                LogWarning(OS_TEXT("VertexAttribDataAccess4::Write(color4 &) out"));
+                LogWarningF("VertexAttribDataAccess4::Write(color4 &) out");
                 return(false);
             }
 
@@ -1031,7 +1031,7 @@ namespace hgl::vk
         {
             if(!this->access||this->access+4>this->data_end)
             {
-                LogWarning(OS_TEXT("VertexAttribDataAccess4::Write(color4 &) out"));
+                LogWarningF("VertexAttribDataAccess4::Write(color4 &) out");
                 return(false);
             }
 
@@ -1049,7 +1049,7 @@ namespace hgl::vk
 
             if(!this->access||this->access+(4*count)>this->data_end)
             {
-                LogWarning(OS_TEXT("VertexAttribDataAccess4::Write(color4 &,count) out"));
+                LogWarningF("VertexAttribDataAccess4::Write(color4 &,count) out");
                 return(false);
             }
 
@@ -1120,7 +1120,7 @@ namespace hgl::vk
         {
             if(!this->access||this->access+8>this->data_end)
             {
-                LogWarning(OS_TEXT("VertexAttribDataAccess4::WriteLine(T,T,T,T,T,T) out"));
+                LogWarningF("VertexAttribDataAccess4::WriteLine(T,T,T,T,T,T) out");
                 return(false);
             }
 
@@ -1141,7 +1141,7 @@ namespace hgl::vk
         {
             if(!this->access||this->access+8>this->data_end)
             {
-                LogWarning(OS_TEXT("VertexAttribDataAccess4::WriteLine(vec3,vec3) out"));
+                LogWarningF("VertexAttribDataAccess4::WriteLine(vec3,vec3) out");
                 return(false);
             }
 
@@ -1165,7 +1165,7 @@ namespace hgl::vk
         {
             if(!this->access||this->access+12>this->data_end)
             {
-                LogWarning(OS_TEXT("VertexAttribDataAccess4::WriteTriangle(vec3,vec3,vec3) out"));
+                LogWarningF("VertexAttribDataAccess4::WriteTriangle(vec3,vec3,vec3) out");
                 return(false);
             }
 
@@ -1195,7 +1195,7 @@ namespace hgl::vk
         {
             if(!this->access||this->access+12>this->data_end)
             {
-                LogWarning(OS_TEXT("VertexAttribDataAccess4::WriteTriangle(vec3 *) out"));
+                LogWarningF("VertexAttribDataAccess4::WriteTriangle(vec3 *) out");
                 return(false);
             }
 
@@ -1227,7 +1227,7 @@ namespace hgl::vk
         {
             if(!this->access||this->access+4>this->data_end)
             {
-                LogWarning(OS_TEXT("VertexAttribDataAccess4::WriteRectangle2D(RectScope2 ) out"));
+                LogWarningF("VertexAttribDataAccess4::WriteRectangle2D(RectScope2 ) out");
                 return(false);
             }
 
@@ -1247,7 +1247,7 @@ namespace hgl::vk
         {
             if(!this->access||this->access+(4*count)>this->data_end)
             {
-                LogWarning(OS_TEXT("VertexAttribDataAccess4::WriteRectangle2D(RectScope2 *,count) out"));
+                LogWarningF("VertexAttribDataAccess4::WriteRectangle2D(RectScope2 *,count) out");
                 return(false);
             }
 

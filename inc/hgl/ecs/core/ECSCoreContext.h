@@ -260,7 +260,7 @@ namespace hgl::ecs
         {
             if (notifying_entity_lifecycle)
             {
-                LogError(u8"实体生命周期回调期间不能重入场景结构通知");
+                LogErrorF("实体生命周期回调期间不能重入场景结构通知");
                 return;
             }
             MutationScope scope(notifying_entity_lifecycle);

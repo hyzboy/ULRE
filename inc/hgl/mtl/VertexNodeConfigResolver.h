@@ -30,8 +30,7 @@ namespace hgl::mtl
             if (required == s1_component_count)
                 return true;
 
-            MLogError(ECSCore, u8"位置映射与顶点位置输入不匹配：position_mapping=%s 需要 Position 分量数 %u，"
-                      u8"而 Stage 1 输入模块提供 %u 个分量（%s）",
+            MLogErrorF(ECSCore,"位置映射与顶点位置输入不匹配：position_mapping={} 需要 Position 分量数 {}，而 Stage 1 输入模块提供 {} 个分量（{}）",
                       hgl::serialize::EnumNameOf(cfg.position_mapping),
                       required, s1_component_count,
                       context ? context : "");

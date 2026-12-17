@@ -71,7 +71,7 @@ namespace hgl::ecs
             if (!rows.Add(id, std::move(lease)))
             {
                 registry->ReleaseRowRange(scene::GlobalSSBOType::InstanceCustomDataPool, row, 1u);
-                MLogError(ECSCore, "[InstanceCustomDataRowTable] 行入表失败（重复键），已按 pin 归还：row=%u", row);
+                MLogErrorF(ECSCore,"[InstanceCustomDataRowTable] 行入表失败（重复键），已按 pin 归还：row={}", row);
                 return scene::ssbo::kInstanceCustomDataNone;
             }
 

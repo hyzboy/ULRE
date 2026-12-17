@@ -29,7 +29,7 @@ namespace hgl::mtl
         AnsiString text;
         if (!ReadShaderLibraryText(ToOSString(relative_path), text) || text.IsEmpty())
         {
-            MLogError(ECSCore, u8"[ShaderLibrarySource] 读取 shader 源失败（发行形态不带 .glsl）：%s",
+            MLogErrorF(ECSCore,"[ShaderLibrarySource] 读取 shader 源失败（发行形态不带 .glsl）：{}",
                       relative_path);
             return AnsiString();
         }

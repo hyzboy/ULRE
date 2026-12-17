@@ -68,8 +68,7 @@ namespace hgl
                     return;
 
                 // fail-fast：预算与场景规模不匹配是**项目 bug**（设计稿 P-B8-6：预算制、超限报错、不扩容）
-                MLogError(ECSCore, "[EntityGPUTable] 实体行表超容量：index=%u ≥ %u ⇒ 该实体不进表"
-                          "（容量是拍板冻结值，超限=项目 bug；不扩容、不静默截断）",
+                MLogErrorF(ECSCore,"[EntityGPUTable] 实体行表超容量：index={} ≥ {} ⇒ 该实体不进表（容量是拍板冻结值，超限=项目 bug；不扩容、不静默截断）",
                           id.index, kCapacity);
             }
 
@@ -422,9 +421,7 @@ namespace hgl
 
                 const uint32_t slot = bad_row ? bad_row : bad_type;
 
-                MLogError(ECSCore, u8"[EntityGPUTable] 实体行表与 component_rows 失步（写入点=%s）："
-                          u8"entity=%s id=(%u,%u) mismatch_type=%u mismatch_row=%u；"
-                          u8"该槽 type[%u]=%u row[%u]=%u，权威 component_rows[%u]=%u",
+                MLogErrorF(ECSCore,"[EntityGPUTable] 实体行表与 component_rows 失步（写入点={}）：entity={} id=({},{}) mismatch_type={} mismatch_row={}；该槽 type[{}]={} row[{}]={}，权威 component_rows[{}]={}",
                           what, entity->GetName().c_str(),
                           entity->GetEntityID().index, entity->GetEntityID().generation,
                           bad_type, bad_row,
@@ -479,10 +476,7 @@ namespace hgl
 
                 visible_mirror_warned[index] = 1;
 
-                MLogWarning(ECSCore, u8"[EntityGPUTable] 可见性镜像与权威不同源（%s）：entity=%s id=(%u,%u) "
-                            u8"权威=%u 派生位=%u；已知失步（父不可见不传播 / 后建立 / 重挂父链），"
-                            u8"按构造不会错画（闸门 = 4-ID 表 geometry_id==0 + 批标签 0xFFFFFFFF）；"
-                            u8"成因与口径见 doc/visibility-authority-chain.md §3。本报告只点名一次/行。",
+                MLogWarningF(ECSCore,"[EntityGPUTable] 可见性镜像与权威不同源（{}）：entity={} id=({},{}) 权威={} 派生位={}；已知失步（父不可见不传播 / 后建立 / 重挂父链），按构造不会错画（闸门 = 4-ID 表 geometry_id==0 + 批标签 0xFFFFFFFF）；成因与口径见 doc/visibility-authority-chain.md §3。本报告只点名一次/行。",
                             what, entity->GetName().c_str(),
                             index, entity->GetEntityID().generation,
                             authority_visible ? 1u : 0u, mirror ? 1u : 0u);

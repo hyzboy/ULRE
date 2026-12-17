@@ -48,13 +48,13 @@ namespace hgl::ecs
 
             if (probe_name)
             {
-                MLogInfo(ECSCore, "[PBR-PERF] %s: frames=%u avg=%.1f us/frame (total=%.1f ms) %s=%zu",
+                MLogInfoF(ECSCore,"[PBR-PERF] {}: frames={} avg={:.1f} us/frame (total={:.1f} ms) {}={}",
                          name, frames, double(total_us) / frames, double(total_us) / 1000.0,
                          probe_name, probe_value);
             }
             else
             {
-                MLogInfo(ECSCore, "[PBR-PERF] %s: frames=%u avg=%.1f us/frame (total=%.1f ms)",
+                MLogInfoF(ECSCore,"[PBR-PERF] {}: frames={} avg={:.1f} us/frame (total={:.1f} ms)",
                          name, frames, double(total_us) / frames, double(total_us) / 1000.0);
             }
 

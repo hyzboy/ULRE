@@ -255,7 +255,7 @@ namespace hgl
                 if (!engaged)
                 {
                     ++detected;
-                    MLogFatal(ECSCore, u8"ResourceTelemetryLedger 写侧重入/并发：违反单线程写侧契约（边界契约第 1 条）");
+                    MLogFatalF(ECSCore,"ResourceTelemetryLedger 写侧重入/并发：违反单线程写侧契约（边界契约第 1 条）");
                 }
             }
 

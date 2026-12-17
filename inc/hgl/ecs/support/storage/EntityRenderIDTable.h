@@ -65,7 +65,7 @@ namespace hgl
                     return;
 
                 // 与实体行表同纪律：预算与场景规模不匹配 = 项目 bug（fail-fast，不扩容）
-                MLogError(ECSCore, "[EntityRenderIDTable] 实体 4-ID 表超容量：index=%u ≥ %u ⇒ 该实体不进表",
+                MLogErrorF(ECSCore,"[EntityRenderIDTable] 实体 4-ID 表超容量：index={} ≥ {} ⇒ 该实体不进表",
                           id.index, kCapacity);
             }
 

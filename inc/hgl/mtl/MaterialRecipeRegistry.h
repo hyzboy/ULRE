@@ -169,8 +169,7 @@ namespace hgl::mtl
             recipe_book_bound_ = recipe_book_.Bind(recipe_graph_);
 
             if (!recipe_book_bound_)
-                MLogError(ECSCore, u8"[MaterialRecipeRegistry] 退休簿依赖图寿命信标绑定失败："
-                            u8"单资产退休受理将 fail-closed（Clear()/关闭路径不受影响）");
+                MLogErrorF(ECSCore,"[MaterialRecipeRegistry] 退休簿依赖图寿命信标绑定失败：单资产退休受理将 fail-closed（Clear()/关闭路径不受影响）");
         }
 
         /// R1：owner 消失后，旧 MaterialRecipeHandle 必须确定地解析失败。
@@ -515,8 +514,7 @@ namespace hgl::mtl
 
             if (live_shares != 0)
             {
-                MLogError(ECSCore, u8"[MaterialRecipeRegistry] Clear 被拒绝：仍有 %u 份配方消费者份额在世"
-                          u8"（保留配方，待归还后重试）", live_shares);
+                MLogErrorF(ECSCore,"[MaterialRecipeRegistry] Clear 被拒绝：仍有 {} 份配方消费者份额在世（保留配方，待归还后重试）", live_shares);
                 return(false);
             }
 

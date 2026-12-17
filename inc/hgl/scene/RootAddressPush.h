@@ -76,8 +76,7 @@ namespace hgl::scene
             if (!warned_missing_table)
             {
                 warned_missing_table = true;
-                MLogWarning(ECSCore, "[PushRootAddresses] addr_global_addresses=0 —— 全局地址表地址缺失"
-                            "（shader 解引用即 UB；查 GlobalSSBOBufferRegistry 是否已初始化）");
+                MLogWarningF(ECSCore,"[PushRootAddresses] addr_global_addresses=0 —— 全局地址表地址缺失（shader 解引用即 UB；查 GlobalSSBOBufferRegistry 是否已初始化）");
             }
         }
 

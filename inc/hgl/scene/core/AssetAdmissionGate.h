@@ -120,7 +120,7 @@ protected:
     {
         const uint32_t total = static_cast<uint32_t>(++refused_admissions_);
 
-        MLogWarning(ECSCore, u8"[CLOSE] 准入/退休已关，拒绝 %s（累计拒绝 %u 次）",
+        MLogWarningF(ECSCore,"[CLOSE] 准入/退休已关，拒绝 {}（累计拒绝 {} 次）",
                     what?what:"(null)",total);
         return false;
     }
@@ -132,7 +132,7 @@ protected:
         if(refusal_logged_.exchange(true))
             return;
 
-        MLogWarning(ECSCore, u8"[CLOSE] 退休已关，拒绝并保留 %s（计数继续累计）",what?what:"(null)");
+        MLogWarningF(ECSCore,"[CLOSE] 退休已关，拒绝并保留 {}（计数继续累计）",what?what:"(null)");
     }
 
 protected:

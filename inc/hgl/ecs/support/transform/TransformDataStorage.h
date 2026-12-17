@@ -194,8 +194,7 @@ namespace hgl
                     if (!row_overflow_warned)
                     {
                         row_overflow_warned = true;
-                        MLogError(ECSCore, "[TransformDataStorage] 变换行预算超限：budget=%u（static=%u + dynamic=%u）"
-                                  " —— 预算没调够，本行**拒绝分配**（不扩容；固化 ID/存档会失效）。",
+                        MLogErrorF(ECSCore,"[TransformDataStorage] 变换行预算超限：budget={}（static={} + dynamic={}） —— 预算没调够，本行**拒绝分配**（不扩容；固化 ID/存档会失效）。",
                                   GetRowBudget(), max_static_rows, max_dynamic_rows);
                     }
 
@@ -696,8 +695,7 @@ namespace hgl
                     if (!s_warned_invalid)
                     {
                         s_warned_invalid = true;
-                        MLogError(ECSCore, "[TransformDataStorage] IsDirty 收到无效句柄 id=%u（空洞 INVALID_HANDLE=%u / 越界 rows=%u）"
-                                  "—— 名单遍历必须走 ECSContext::ForEach*Transform（内部跳洞），不要裸遍历名单",
+                        MLogErrorF(ECSCore,"[TransformDataStorage] IsDirty 收到无效句柄 id={}（空洞 INVALID_HANDLE={} / 越界 rows={}）—— 名单遍历必须走 ECSContext::ForEach*Transform（内部跳洞），不要裸遍历名单",
                                   id, static_cast<uint32_t>(INVALID_HANDLE), static_cast<uint32_t>(matrixDirty.GetCount()));
                     }
                     return false;

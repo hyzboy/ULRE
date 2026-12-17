@@ -337,7 +337,7 @@ public:
             const uint32 alive = buffer_slots->GetStats().live_count;
             if (alive != 0)
             {
-                MLogWarning(ECSCore, "[BufferManager::Release] WARNING: Found %u undestroyed buffers in the handle map.", alive);
+                MLogWarningF(ECSCore,"[BufferManager::Release] WARNING: Found {} undestroyed buffers in the handle map.", alive);
             }
         }
 
@@ -348,7 +348,7 @@ public:
 
             if (pending != 0 || waiting_borrow != 0)
             {
-                MLogWarning(ECSCore, "[BufferManager::Release] WARNING: %u retirement records and %u borrow waits remain unconverged.",
+                MLogWarningF(ECSCore,"[BufferManager::Release] WARNING: {} retirement records and {} borrow waits remain unconverged.",
                             pending, waiting_borrow);
             }
         }
@@ -359,7 +359,7 @@ public:
 
             if (lifecycle_pending != 0)
             {
-                MLogWarning(ECSCore, "[BufferManager::Release] WARNING: %u lifecycle retirement intents remain unconverged.",
+                MLogWarningF(ECSCore,"[BufferManager::Release] WARNING: {} lifecycle retirement intents remain unconverged.",
                             lifecycle_pending);
             }
         }

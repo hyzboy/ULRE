@@ -34,7 +34,7 @@ namespace hgl::ecs::detail
 
         if (!handle.IsValid())
         {
-            MLogError(ECSCore, "[PipelineUse] %s 无可用本体身份，放弃本次绘制",
+            MLogErrorF(ECSCore,"[PipelineUse] {} 无可用本体身份，放弃本次绘制",
                       what ? what : "pipeline");
             return false;
         }
@@ -43,7 +43,7 @@ namespace hgl::ecs::detail
 
         if (!vk::IsUsableResourceIdentity(identity))
         {
-            MLogError(ECSCore, "[PipelineUse] %s 本体身份不可用，放弃本次绘制",
+            MLogErrorF(ECSCore,"[PipelineUse] {} 本体身份不可用，放弃本次绘制",
                       what ? what : "pipeline");
             return false;
         }
@@ -54,7 +54,7 @@ namespace hgl::ecs::detail
 
         if (!diag.Ok() && diag.status != vk::FrameSubmitStatus::Already)
         {
-            MLogError(ECSCore, "[PipelineUse] %s 用途登记被拒(%s)，放弃本次绘制",
+            MLogErrorF(ECSCore,"[PipelineUse] {} 用途登记被拒({})，放弃本次绘制",
                       what ? what : "pipeline",
                       diag.reason ? diag.reason : "unknown");
             return false;

@@ -12,7 +12,7 @@
 //
 // 用法（代码侧不变）：
 //   if (ULRE_DEBUG_ON(Batch))
-//       GLogInfo(u8"[T3i] ...");
+//       GLogInfoF("[T3i] ...");
 //
 // 打开方式（编辑 ULRE_DEBUG.toml）：
 //   [channels]

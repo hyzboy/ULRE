@@ -107,8 +107,7 @@ namespace hgl::mtl
             retire_book_bound_ = retire_book_.Bind(identity_graph_);
 
             if (!retire_book_bound_)
-                MLogError(ECSCore, u8"[MaterialDataBlockRegistry] 退休簿依赖图寿命信标绑定失败："
-                            u8"单资产退休受理将 fail-closed（Clear()/关闭路径不受影响）");
+                MLogErrorF(ECSCore,"[MaterialDataBlockRegistry] 退休簿依赖图寿命信标绑定失败：单资产退休受理将 fail-closed（Clear()/关闭路径不受影响）");
         }
 
         ~MaterialDataBlockRegistry()
@@ -224,8 +223,7 @@ namespace hgl::mtl
 
             if(live_shares != 0)
             {
-                MLogError(ECSCore, u8"[MaterialDataBlockRegistry] Clear 被拒绝：仍有 %u 份消费者份额在世"
-                          u8"（保留数据块，待归还后重试）", live_shares);
+                MLogErrorF(ECSCore,"[MaterialDataBlockRegistry] Clear 被拒绝：仍有 {} 份消费者份额在世（保留数据块，待归还后重试）", live_shares);
                 return(false);
             }
 

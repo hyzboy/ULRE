@@ -160,7 +160,7 @@ public:
     {
         if (!IsValid())
         {
-            MLogError(ECSCore, "[ActiveRowLease] Write failed: invalid lease");
+            MLogErrorF(ECSCore,"[ActiveRowLease] Write failed: invalid lease");
             return false;
         }
 
@@ -172,7 +172,7 @@ public:
     {
         if (!IsValid())
         {
-            MLogError(ECSCore, "[ActiveRowLease] Read failed: invalid lease");
+            MLogErrorF(ECSCore,"[ActiveRowLease] Read failed: invalid lease");
             return false;
         }
 

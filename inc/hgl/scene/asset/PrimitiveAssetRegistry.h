@@ -399,8 +399,7 @@ namespace hgl::scene
                 // R3-b：容量耗尽不得静默变成"绑定失败却没人知道"。占用大头通常是
                 // 历史占位；泵会清理，日志把两个计数一起打出便于归因。
                 const auto stats = holders_->GetStats();
-                MLogError(ECSCore, u8"[PrimitiveAssetRegistry] 份额容量耗尽：live=%u pending=%u；"
-                          u8"调用方将拿不到绑定保护（等待帧泵清理占位后重试）",
+                MLogErrorF(ECSCore,"[PrimitiveAssetRegistry] 份额容量耗尽：live={} pending={}；调用方将拿不到绑定保护（等待帧泵清理占位后重试）",
                           stats.live_shares, stats.pending_returns);
             }
 

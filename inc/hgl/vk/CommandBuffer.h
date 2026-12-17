@@ -185,7 +185,7 @@ public:
         VkResult result=vkEndCommandBuffer(cmd_buf);
         if(result!=VK_SUCCESS)
         {
-            LogError("[CMD] vkEndCommandBuffer failed cmd=%p result=%d",
+            LogErrorF("[CMD] vkEndCommandBuffer failed cmd={:p} result={}",
                      (void*)cmd_buf,static_cast<int>(result));
 #if ULRE_ENABLE_DEBUG_BRIDGE
             SyncTrace::OnCommandBufferEnd(false);
@@ -202,7 +202,7 @@ public:
         {
             const FrameDiag use_diag=use_set.EndRecording();
             if(!use_diag.Ok())
-                LogError("[CMD] use-set EndRecording failed cmd=%p reason=%s",
+                LogErrorF("[CMD] use-set EndRecording failed cmd={:p} reason={}",
                          (void*)cmd_buf,use_diag.reason);
         }
         return(true);

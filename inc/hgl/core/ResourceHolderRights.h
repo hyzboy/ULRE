@@ -683,7 +683,7 @@ namespace hgl
             const uint32 seen = foreign_thread_calls.fetch_add(1);
 
             if (seen == 0)
-                MLogError(ECSCore, u8"[ResourceHolderRegistry] 非拥有者线程访问份额注册表，已拒绝：%s",
+                MLogErrorF(ECSCore,"[ResourceHolderRegistry] 非拥有者线程访问份额注册表，已拒绝：{}",
                           what ? what : "unspecified");
 
             return false;
@@ -702,8 +702,7 @@ namespace hgl
             if (published)
                 return true;
 
-            MLogError(ECSCore, u8"[ResourceHolderRegistry] 越界析构责任无法写入预留交接格子"
-                        "（index=%u serial=%llu），拒绝把丢失当成已交接",
+            MLogErrorF(ECSCore,"[ResourceHolderRegistry] 越界析构责任无法写入预留交接格子（index={} serial={}），拒绝把丢失当成已交接",
                       share.index, (unsigned long long)share.serial);
             return false;
         }

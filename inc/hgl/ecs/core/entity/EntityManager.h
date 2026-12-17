@@ -92,7 +92,7 @@ namespace hgl::ecs
             slots[index].generation = generation;
 
         #if ULRE_ECS_DEBUG_API
-            LogDebug("[EntityManager] CreateEntity name='%s' id=(%u,%u)",
+            LogDebugF("[EntityManager] CreateEntity name='{}' id=({},{})",
                      entity->GetName().c_str(), id.index, id.generation);
         #endif
 

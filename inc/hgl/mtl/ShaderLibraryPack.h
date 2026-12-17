@@ -130,7 +130,7 @@ namespace hgl::mtl
             }
             if (!ok)
             {
-                MLogError(ECSCore, u8"[ShaderLibraryPack] 读取包内文件失败：pack(%s):%ls（%s）",
+                MLogErrorF(ECSCore,"[ShaderLibraryPack] 读取包内文件失败：pack({}):{}（{}）",
                           SHADER_LIBRARY_PACK_NAME, rel_path.c_str(),
                           err.IsEmpty() ? reinterpret_cast<const char *>(u8"流不可用") : err.c_str());
             }
@@ -147,7 +147,7 @@ namespace hgl::mtl
         hgl::io::OpenFileInputStream opener(full_name);
         if (!opener)
         {
-            MLogError(ECSCore, u8"[ShaderLibraryPack] 包未挂载且物理直读失败：%ls", full_name.c_str());
+            MLogErrorF(ECSCore,"[ShaderLibraryPack] 包未挂载且物理直读失败：{}", full_name.c_str());
             return false;
         }
 

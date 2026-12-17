@@ -47,8 +47,7 @@ namespace hgl
                     return;
 
                 // fail-fast：容量与场景规模不匹配是**项目 bug**（冻结值、不扩容、不静默截断）
-                MLogError(ECSCore, "[LightRowTable] 光源行表超容量：row=%u ≥ %u ⇒ 该光源不进表"
-                          "（容量是拍板冻结值，超限=项目 bug；不扩容、不静默截断）",
+                MLogErrorF(ECSCore,"[LightRowTable] 光源行表超容量：row={} ≥ {} ⇒ 该光源不进表（容量是拍板冻结值，超限=项目 bug；不扩容、不静默截断）",
                           index, kCapacity);
             }
 

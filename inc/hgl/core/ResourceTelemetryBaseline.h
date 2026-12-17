@@ -358,7 +358,7 @@ namespace hgl
 
         if (!parent.IsEmpty() && !filesystem::MakePath(parent))
         {
-            MLogError(ECSCore, u8"资源基线落盘失败：无法创建目录");
+            MLogErrorF(ECSCore,"资源基线落盘失败：无法创建目录");
             return false;
         }
 
@@ -372,7 +372,7 @@ namespace hgl
 
             if (!stream)
             {
-                MLogError(ECSCore, u8"资源基线落盘失败：无法创建临时文件");
+                MLogErrorF(ECSCore,"资源基线落盘失败：无法创建临时文件");
                 return false;
             }
 
@@ -381,7 +381,7 @@ namespace hgl
 
         if (!written)
         {
-            MLogError(ECSCore, u8"资源基线落盘失败：写入不完整");
+            MLogErrorF(ECSCore,"资源基线落盘失败：写入不完整");
             filesystem::FileDelete(tmp);
             return false;
         }
@@ -391,7 +391,7 @@ namespace hgl
 
         if (!filesystem::FileRename(path, tmp))
         {
-            MLogError(ECSCore, u8"资源基线落盘失败：重命名未成功");
+            MLogErrorF(ECSCore,"资源基线落盘失败：重命名未成功");
             filesystem::FileDelete(tmp);
             return false;
         }
