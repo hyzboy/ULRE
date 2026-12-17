@@ -567,6 +567,61 @@ int main()
                 frame();
             ok = Check(CountShadowDepth(cascade, 256, 256, false),
                        "FixedPixelSize billboard produced shadow depth") && ok;
+
+            // Static view-dependent casters invalidate the rolling cache when the
+            // reference camera changes, and stay stable while it is unchanged.
+            IRenderTarget *view_cascade1 = shadow->GetCascadeRenderTarget(1);
+            scene::CascadedShadowController *view_controller = shadow->GetShadowController();
+            ok = Check(view_cascade1 && view_controller,
+                       "cascade 1 shadow cache probe unavailable") && ok;
+            if (view_cascade1 && view_controller)
+            {
+                view_cfg.mobility = ssbo::InstanceBatchMobility::Static;
+                const uint32_t static_view_index = pipeline->CreateBatch(
+                    view_cfg, 1u, "StaticReferenceViewShadowProbe", true, InstancePrimitiveType::Cube);
+                InstanceBatch *static_view_batch = pipeline->GetBatch(static_view_index);
+                ssbo::InstanceTransformRow static_row = view_row;
+                static_row.position[0] = 15.0f;
+                ok = Check(static_view_batch && static_view_batch->AddInstance(static_row) == 0u
+                        && pipeline->SetBatchCastShadow(static_view_index, true),
+                           "static reference-view shadow probe setup failed") && ok;
+                for (uint32_t i = 0; i < 3; ++i)
+                    frame();
+                ok = Check(CountShadowDepth(view_cascade1, 256, 256, true),
+                           "static reference-view caster missing from cascade 1") && ok;
+                const uint32_t inv_view_stable = view_controller->GetInvalidateCallCount();
+                for (uint32_t i = 0; i < 3; ++i)
+                    frame();
+                ok = Check(view_controller->GetInvalidateCallCount() == inv_view_stable,
+                           "static reference-view caster invalidated while reference camera was unchanged") && ok;
+
+                camera->yaw = 150.0f;
+                camera->matrix_dirty = true;
+                for (uint32_t i = 0; i < 2; ++i)
+                    frame();
+                ok = Check(view_controller->GetInvalidateCallCount() == inv_view_stable + 1u,
+                           "reference camera rotation did not invalidate the static shadow cache") && ok;
+                const uint32_t inv_view_rotated = view_controller->GetInvalidateCallCount();
+                for (uint32_t i = 0; i < 2; ++i)
+                    frame();
+                ok = Check(view_controller->GetInvalidateCallCount() == inv_view_rotated
+                        && CountShadowDepth(view_cascade1, 256, 256, true),
+                           "static reference-view cache did not settle after camera rotation") && ok;
+
+                pipeline->SetBatchEnabled(static_view_index, false);
+                for (uint32_t i = 0; i < 2; ++i)
+                    frame();
+                ok = Check(view_controller->GetInvalidateCallCount() == inv_view_rotated + 1u
+                        && CountShadowDepth(view_cascade1, 256, 256, false),
+                           "disabling static reference-view caster left stale cascade depth") && ok;
+                const uint32_t inv_fixed_only = view_controller->GetInvalidateCallCount();
+                camera->yaw = 30.0f;
+                camera->matrix_dirty = true;
+                for (uint32_t i = 0; i < 2; ++i)
+                    frame();
+                ok = Check(view_controller->GetInvalidateCallCount() == inv_fixed_only,
+                           "reference camera rotation invalidated cache with only FixedPixelSize remaining") && ok;
+            }
         }
     }
 

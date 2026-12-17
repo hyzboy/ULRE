@@ -76,6 +76,7 @@ namespace hgl::ecs
             uint32_t texture_layer_count = 0u;
             bool shadow_culling_enabled = false;
             float shadow_min_pixels = 0.0f;
+            uint64_t reference_camera_signature = 0u;
         };
 
         struct BatchRecord

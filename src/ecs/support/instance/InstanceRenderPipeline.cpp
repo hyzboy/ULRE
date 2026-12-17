@@ -365,6 +365,28 @@ namespace hgl::ecs
                 && record.card_shadow_proxy.selection != scene::render::CardShadowSelection::SunFacingCard
                 && record.coverage_mode != InstanceRenderPipeline::InstanceCoverageMode::AlphaBlend;
         }
+
+        uint64_t HashReferenceCameraForShadow(const graph::CameraInfo *camera)
+        {
+            if (!camera)
+                return 0u;
+            hgl::hash::FNV1aHasher64 hasher;
+            const auto append_matrix = [&](const math::Matrix4f &matrix) {
+                for (int column = 0; column < 4; ++column)
+                    for (int row = 0; row < 4; ++row)
+                        hasher << matrix[column][row];
+            };
+            append_matrix(camera->view);
+            append_matrix(camera->projection);
+            append_matrix(camera->vp);
+            hasher << camera->pos.x << camera->pos.y << camera->pos.z
+                   << camera->view_line.x << camera->view_line.y << camera->view_line.z
+                   << camera->world_up.x << camera->world_up.y << camera->world_up.z
+                   << camera->camera_facing_up.x << camera->camera_facing_up.y << camera->camera_facing_up.z
+                   << camera->camera_facing_right.x << camera->camera_facing_right.y << camera->camera_facing_right.z
+                   << camera->znear << camera->zfar << camera->use_reversed_z;
+            return static_cast<uint64_t>(hasher);
+        }
     }//namespace
 
     InstanceRenderPipeline::InstanceRenderPipeline(ECSContext *context)
@@ -1157,8 +1179,14 @@ namespace hgl::ecs
                 && a.texture_content_revision == b.texture_content_revision
                 && a.texture_layer_count == b.texture_layer_count
                 && a.shadow_culling_enabled == b.shadow_culling_enabled
-                && a.shadow_min_pixels == b.shadow_min_pixels;
+                && a.shadow_min_pixels == b.shadow_min_pixels
+                && a.reference_camera_signature == b.reference_camera_signature;
         };
+
+        const graph::CameraInfo *reference_camera_info = context_
+            ? context_->ResolveActiveCameraInfo() : nullptr;
+        const uint64_t reference_camera_signature =
+            HashReferenceCameraForShadow(reference_camera_info);
 
         for (int i = 0; i < batches_.GetCount(); ++i)
         {
@@ -1193,6 +1221,8 @@ namespace hgl::ecs
                     current.shadow_culling_enabled = !card_shadow && small_object_culling_.shadow_enabled;
                     current.shadow_min_pixels = current.shadow_culling_enabled
                         ? small_object_culling_.shadow_min_shadow_pixels : 0.0f;
+                    current.reference_camera_signature = view_dependent_caster
+                        ? reference_camera_signature : 0u;
 
                     if (current.texture.IsValid() && tex_mgr)
                     {
