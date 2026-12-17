@@ -4261,28 +4261,38 @@ namespace
 // L3-3a：VDM 子范围账目与几何归还契约（CPU/源码契约）。
 void TestVDMSuballocationAccountingContract()
 {
-    AnsiString vdm_cpp, geo_data_cpp;
+    AnsiString vdm_cpp, geo_data_cpp, range_cpp;
 
     if (!ReadSource(OS_TEXT("src/Scene/geo/VertexDataManager.cpp"), vdm_cpp)
-     || !ReadSource(OS_TEXT("src/Scene/geo/VKGeometryData.cpp"), geo_data_cpp))
+     || !ReadSource(OS_TEXT("src/Scene/geo/VKGeometryData.cpp"), geo_data_cpp)
+     || !ReadSource(OS_TEXT("src/Vulkan/buffer/RangeAllocator.cpp"), range_cpp))
     {
-        Check(false, "L3-3a VDM 源文件必须可读（从仓库根运行本测试）");
+        Check(false, "L3-3a VDM/RangeAllocator 源文件必须可读（从仓库根运行本测试）");
         return;
     }
 
-    // ① 计数不得跌破 0：重复/越界归还会让「当前占用」失真，掩盖真实泄漏。
-    Check(SegmentContains(vdm_cpp, "VertexDataManager::ReleaseIB",
-                          "VertexDataManager::AcquireVAB",
-                          "accounting underflow"),
-          "L3-3a ReleaseIB 必须拒绝把 ibo_cur_size 减成负数");
-    Check(SegmentContains(vdm_cpp, "VertexDataManager::ReleaseVAB",
-                          "}//namespace hgl::scene",
-                          "accounting underflow"),
-          "L3-3a ReleaseVAB 必须拒绝把 vab_cur_size 减成负数");
+    // ① 占用由通用分段层统一统计；上层不再保留容易分叉的镜像计数器。
+    Check(CountOccurrences(vdm_cpp, "vbo_data_chain.GetStats().allocated") >= 1 &&
+          CountOccurrences(vdm_cpp, "ibo_data_chain.GetStats().allocated") >= 1 &&
+          CountOccurrences(vdm_cpp, "vab_cur_size") == 0 &&
+          CountOccurrences(vdm_cpp, "ibo_cur_size") == 0,
+          "L3-3a 通用区间层统一统计占用，DM 不再维护重复计数器");
+    Check(SegmentContains(range_cpp, "bool RangeAllocator::Release(const RangeAllocation &allocation)",
+                          "bool RangeAllocator::Release(const VkDeviceSize offset",
+                          "active_allocations_.Delete(i, 1)") &&
+          SegmentContains(range_cpp, "bool RangeAllocator::Release(const RangeAllocation &allocation)",
+                          "bool RangeAllocator::Release(const VkDeviceSize offset",
+                          "active.offset_ != target.offset_"),
+          "L3-3a 下层归还必须校验活跃身份并恰好删除一项");
+    Check(SegmentContains(range_cpp, "bool RangeAllocator::Release(const RangeAllocation &allocation)",
+                          "bool RangeAllocator::Release(const VkDeviceSize offset",
+                          "allocated_ -= target.size_"),
+          "L3-3a 占用只在真实释放后扣减");
 
     // ② 子范围取得失败时不得发布「没有区间」的几何数据。
-    Check(CountOccurrences(geo_data_cpp, "AcquireVAB(vc) : nullptr") >= 1,
-          "L3-3a VDM 无效时不得解引用空管理器");
+    Check(CountOccurrences(geo_data_cpp, "vab_allocation=_vdm->AcquireVAB(vc)") == 1 &&
+          CountOccurrences(geo_data_cpp, "if(!vab_allocation.IsValid())") >= 1,
+          "L3-3a VDM 无效或池满时不得解引用空管理器");
     Check(CountOccurrences(geo_data_cpp, "HasSubranges() const") >= 1,
           "L3-3a 必须提供「子范围是否完整」的判据");
     Check(SegmentContains(geo_data_cpp, "GeometryData *CreateGeometryData(VertexDataManager *vdm",
@@ -4291,18 +4301,18 @@ void TestVDMSuballocationAccountingContract()
           "L3-3a 子范围申请失败必须丢弃对象并返回 nullptr，不得发布半成品");
     Check(SegmentContains(geo_data_cpp, "int32_t             GetVertexOffset",
                           "VertexDataManager * GetVDM",
-                          "vab_node ? vab_node->GetStart() : 0"),
-          "L3-3a GetVertexOffset 必须对空节点 fail-closed（返回 0 而非解引用）");
-    Check(CountOccurrences(geo_data_cpp, "if(!vdm || !vab_node)") >= 1,
+                          "vab_allocation.IsValid() ? static_cast<int32_t>(vab_allocation.GetOffset()) : 0"),
+          "L3-3a GetVertexOffset 必须对无效句柄 fail-closed（返回 0）");
+    Check(CountOccurrences(geo_data_cpp, "if(!vdm || !vab_allocation.IsValid())") >= 1,
           "L3-3a CreateVAB 必须先校验子范围已取得");
 
     // ③ 析构必须恰好归还一次，且把失败如实记录（不假装已归还）。
     Check(SegmentContains(geo_data_cpp, "~GeometryDataVDM()",
                           "VAB *CreateVAB",
-                          "if(ib_node)") &&
+                          "if(ib_allocation.IsValid())") &&
           SegmentContains(geo_data_cpp, "~GeometryDataVDM()",
                           "VAB *CreateVAB",
-                          "ib_node=nullptr;"),
+                          "ib_allocation=vk::RangeAllocation();"),
           "L3-3a IB 归还后必须置空，避免二次归还");
     Check(SegmentContains(geo_data_cpp, "~GeometryDataVDM()",
                           "VAB *CreateVAB",
@@ -4366,8 +4376,9 @@ void TestVDMDeferredRetirementContract()
 
     Check(CountOccurrences(vdm_hdr, "bool RetireIB(") == 1 &&
           CountOccurrences(vdm_hdr, "bool RetireVAB(") == 1 &&
-          CountOccurrences(vdm_hdr, "CollectRetiredRanges(") >= 1,
-          "L3-3b 必须提供「带证据阈值的退休 + 显式收集」入口");
+          CountOccurrences(vdm_hdr, "CollectRetiredRanges(") >= 1 &&
+          CountOccurrences(vdm_hdr, "vk::RangeAllocation") >= 1,
+          "L3-3b 必须提供「带证据阈值的退休 + 显式收集」入口，并以低层区间句柄作为标识");
 
     // 退休不得直接归还：挂进待回收表，只有收集入口在证据覆盖后才 Release。
     Check(SegmentContains(vdm_cpp, "bool VertexDataManager::RetireIB",
@@ -4388,15 +4399,15 @@ void TestVDMDeferredRetirementContract()
           "L3-3b 证明未覆盖时必须继续保留（不提前复用）");
     Check(SegmentContains(vdm_cpp, "uint32_t VertexDataManager::CollectRetiredRanges",
                           "uint32_t VertexDataManager::PendingRangeCount",
-                          "ReleaseIB(pending.node)"),
+                          "ReleaseIB(pending.allocation)"),
           "L3-3b 证明覆盖后必须经统一归还路径交回 allocator");
 
     // 几何数据：有阈值才推迟，没有阈值维持历史行为（不得悄悄改成永久挂起）。
     Check(SegmentContains(geo_data_cpp, "~GeometryDataVDM()", "VAB *CreateVAB",
                           "(epoch != UINT64_MAX)"),
           "L3-3b 只有拿到证据阈值时才推迟归还");
-    Check(CountOccurrences(geo_data_cpp, "vdm->RetireIB(ib_node,epoch)") == 1 &&
-          CountOccurrences(geo_data_cpp, "vdm->RetireVAB(vab_node,epoch)") == 1,
+    Check(CountOccurrences(geo_data_cpp, "vdm->RetireIB(ib_allocation,epoch)") == 1 &&
+          CountOccurrences(geo_data_cpp, "vdm->RetireVAB(vab_allocation,epoch)") == 1,
           "L3-3b 推迟路径必须把阈值传给 VDM");
 
     Check(SegmentContains(vdm_cpp, "VertexDataManager::~VertexDataManager()",
@@ -4421,14 +4432,14 @@ void TestVDMDeferredRetirementContract()
     Check(CountOccurrences(vdm_hdr, "SetRetireClockQueue(") == 1 &&
           CountOccurrences(vdm_hdr, "GetRetireEpoch()const") == 1,
           "L3-3b VDM 必须能绑定退休时钟并按提交序号给出阈值");
-    Check(SegmentContains(vdm_cpp, "BlockAllocator::UserNode *VertexDataManager::AcquireIB",
+    Check(SegmentContains(vdm_cpp, "vk::RangeAllocation VertexDataManager::AcquireIB",
                           "bool VertexDataManager::ReleaseIB",
                           "CollectRetiredRanges(retire_clock_queue->GetProvenCompletedSerial())"),
-          "L3-3b 复用前必须按已证明水位线回收（VAB）");
-    Check(SegmentContains(vdm_cpp, "BlockAllocator::UserNode *VertexDataManager::AcquireVAB",
+          "L3-3b 复用前必须按已证明水位线回收（IB）");
+    Check(SegmentContains(vdm_cpp, "vk::RangeAllocation VertexDataManager::AcquireVAB",
                               "bool VertexDataManager::ReleaseVAB",
                           "CollectRetiredRanges(retire_clock_queue->GetProvenCompletedSerial())"),
-          "L3-3b 复用前必须按已证明水位线回收（IB）");
+          "L3-3b 复用前必须按已证明水位线回收（VAB）");
 
     Check(SegmentContains(geo_data_cpp, "~GeometryDataVDM()", "VAB *CreateVAB",
                           "epoch = vdm->GetRetireEpoch()"),

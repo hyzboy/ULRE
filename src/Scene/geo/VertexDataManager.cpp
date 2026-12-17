@@ -20,10 +20,8 @@ namespace hgl::scene
         vi_count=geometry_vertex_format.GetCount();
 
         vab_max_size=0;
-        vab_cur_size=0;
         vab=zero_new<vk::VAB *>(vi_count);
 
-        ibo_cur_size=0;
         ibo=nullptr;
 
         LogVerbose(OS_TEXT("VertexDataManager constructed: vi_count=") + OSString::numberOf(vi_count));
@@ -38,10 +36,8 @@ namespace hgl::scene
         vi_count=geometry_vertex_format.GetCount();
 
         vab_max_size=0;
-        vab_cur_size=0;
         vab=zero_new<vk::VAB *>(vi_count);
 
-        ibo_cur_size=0;
         ibo=nullptr;
 
         LogVerbose(OS_TEXT("VertexDataManager constructed: vi_count=") + OSString::numberOf(vi_count));
@@ -49,7 +45,7 @@ namespace hgl::scene
 
     VertexDataManager::~VertexDataManager()
     {
-        LogVerbose(OS_TEXT("VertexDataManager destroying: vab_cur_size=") + OSString::numberOf(vab_cur_size) + OS_TEXT(", ibo_cur_size=") + OSString::numberOf(ibo_cur_size));
+        LogVerbose(OS_TEXT("VertexDataManager destroying: vab_allocated=") + OSString::numberOf(vbo_data_chain.GetStats().allocated) + OS_TEXT(", ibo_allocated=") + OSString::numberOf(ibo_data_chain.GetStats().allocated));
 
         // L3-3b：池即将销毁，挂起的子范围已不存在「被新几何复用」的风险；
         // 在这里一次性交回，保持 allocator 账目完整（不把挂起项带进析构后）。
@@ -118,17 +114,13 @@ namespace hgl::scene
             return(false);
         }
 
-        if(vbo_size<=0)
+        if(vbo_size==0 || vbo_size>UINT32_MAX || ibo_size>UINT32_MAX)
         {
-            LogError(OS_TEXT("Init failed: invalid vbo_size=") + OSString::numberOf(vbo_size));
+            LogError(OS_TEXT("Init failed: invalid vbo/ibo size (element counts must be non-zero for VBO and fit in uint32)"));
             return(false);
         }
 
         vab_max_size=vbo_size;
-        ibo_cur_size=ibo_size;
-
-        vab_cur_size=0;
-        ibo_cur_size=0;
 
         for(uint i=0;i<vi_count;i++)
         {
@@ -170,7 +162,7 @@ namespace hgl::scene
             LogVerbose(OS_TEXT("VAB[") + OSString::numberOf(i) + OS_TEXT("] created."));
         }
 
-        vbo_data_chain.Init(vab_max_size);
+        vbo_data_chain.Init(vab_max_size,4);
         LogVerbose(OS_TEXT("vbo_data_chain initialized with size=") + OSString::numberOf(vab_max_size));
 
         if(ibo_size>0)
@@ -207,7 +199,7 @@ namespace hgl::scene
                 return(false);
             }
 
-            ibo_data_chain.Init(ibo_size);
+            ibo_data_chain.Init(ibo_size,4);
             MLogInfo(VertexDataManager, OS_TEXT("IBO created and ibo_data_chain initialized with size=") + OSString::numberOf(ibo_size));
         }
 
@@ -216,14 +208,14 @@ namespace hgl::scene
         return(true);
     }
 
-    BlockAllocator::UserNode *VertexDataManager::AcquireIB(const VkDeviceSize count)
+    vk::RangeAllocation VertexDataManager::AcquireIB(const VkDeviceSize count)
     {
         LogVerbose(OS_TEXT("AcquireIB requested: count=") + OSString::numberOf(count));
 
-        if(count<=0)
+        if(count==0)
         {
             LogWarning(OS_TEXT("AcquireIB: invalid count=") + OSString::numberOf(count));
-            return(nullptr);
+            return(vk::RangeAllocation());
         }
 
         // L3-3b：复用前先按已证明水位线回收挂起区间——「再次分配」是唯一会让旧数据
@@ -231,152 +223,125 @@ namespace hgl::scene
         if(retire_clock_queue && !pending_ranges.IsEmpty())
             CollectRetiredRanges(retire_clock_queue->GetProvenCompletedSerial());
 
-        BlockAllocator::UserNode *un=ibo_data_chain.Acquire(hgl_align<int>(count,4));
+        vk::RangeAllocation allocation;
+        const VkDeviceSize aligned_count=hgl::align_to<VkDeviceSize>(count,4);
 
-        if(!un)
+        if(!ibo_data_chain.Acquire(aligned_count,allocation))
         {
             LogError(OS_TEXT("AcquireIB failed: no space for count=") + OSString::numberOf(count));
-            return(nullptr);
+            return(vk::RangeAllocation());
         }
 
-        ibo_cur_size+=un->GetCount();
+        LogVerbose(OS_TEXT("AcquireIB success: allocated=") + OSString::numberOf(allocation.GetSize()) + OS_TEXT(", ibo_allocated=") + OSString::numberOf(ibo_data_chain.GetStats().allocated));
 
-        LogVerbose(OS_TEXT("AcquireIB success: allocated=") + OSString::numberOf(un->GetCount()) + OS_TEXT(", ibo_cur_size=") + OSString::numberOf(ibo_cur_size));
-
-        return(un);
+        return(allocation);
     }
 
-    bool VertexDataManager::ReleaseIB(BlockAllocator::UserNode *un)
+    bool VertexDataManager::ReleaseIB(const vk::RangeAllocation &allocation)
     {
-        if(!un)
+        if(!allocation.IsValid())
         {
-            LogWarningF("ReleaseIB called with null node.");
+            LogWarningF("ReleaseIB called with invalid allocation.");
             return(false);
         }
 
-        const auto count=un->GetCount();
-
-        if(!ibo_data_chain.Release(un))
+        if(!ibo_data_chain.Release(allocation))
         {
-            LogError(OS_TEXT("ReleaseIB failed for count=") + OSString::numberOf(count));
+            LogError(OS_TEXT("ReleaseIB failed: allocation is not active or has been released."));
             return(false);
         }
 
-        // L3-3a：归还一次即减一次；计数不得跌破 0（重复归还/越界归还会让
-        // 「当前占用」失真，掩盖真实泄漏）。
-        if(static_cast<int64>(ibo_cur_size) < static_cast<int64>(count))
-        {
-            LogError(OS_TEXT("ReleaseIB accounting underflow: released=") + OSString::numberOf(static_cast<int64>(count))
-                   + OS_TEXT(", ibo_cur_size=") + OSString::numberOf(static_cast<int64>(ibo_cur_size)));
-            ibo_cur_size=0;
-        }
-        else
-            ibo_cur_size-=count;
-
-        LogVerbose(OS_TEXT("ReleaseIB success: released=") + OSString::numberOf(count) + OS_TEXT(", ibo_cur_size=") + OSString::numberOf(ibo_cur_size));
+        LogVerbose(OS_TEXT("ReleaseIB success: released=") + OSString::numberOf(allocation.GetSize()) + OS_TEXT(", ibo_allocated=") + OSString::numberOf(ibo_data_chain.GetStats().allocated));
         return(true);
     }
 
-    BlockAllocator::UserNode *VertexDataManager::AcquireVAB(const VkDeviceSize count)
+    vk::RangeAllocation VertexDataManager::AcquireVAB(const VkDeviceSize count)
     {
         LogVerbose(OS_TEXT("AcquireVAB requested: count=") + OSString::numberOf(count));
 
-        if(count<=0)
+        if(count==0)
         {
             LogWarning(OS_TEXT("AcquireVAB: invalid count=") + OSString::numberOf(count));
-            return(nullptr);
+            return(vk::RangeAllocation());
         }
 
         // L3-3b：与 AcquireIB 同一口径——未证明完成的区间不得复用。
         if(retire_clock_queue && !pending_ranges.IsEmpty())
             CollectRetiredRanges(retire_clock_queue->GetProvenCompletedSerial());
 
-        BlockAllocator::UserNode *un=vbo_data_chain.Acquire(hgl_align<int>(count,4));
+        vk::RangeAllocation allocation;
+        const VkDeviceSize aligned_count=hgl::align_to<VkDeviceSize>(count,4);
 
-        if(!un)
+        if(!vbo_data_chain.Acquire(aligned_count,allocation))
         {
             LogError(OS_TEXT("AcquireVAB failed: no space for count=") + OSString::numberOf(count));
-            return(nullptr);
+            return(vk::RangeAllocation());
         }
 
-        vab_cur_size+=un->GetCount();
+        LogVerbose(OS_TEXT("AcquireVAB success: allocated=") + OSString::numberOf(allocation.GetSize()) + OS_TEXT(", vab_allocated=") + OSString::numberOf(vbo_data_chain.GetStats().allocated));
 
-        LogVerbose(OS_TEXT("AcquireVAB success: allocated=") + OSString::numberOf(un->GetCount()) + OS_TEXT(", vab_cur_size=") + OSString::numberOf(vab_cur_size));
-
-        return(un);
+        return(allocation);
     }
 
-    bool VertexDataManager::ReleaseVAB(BlockAllocator::UserNode *un)
+    bool VertexDataManager::ReleaseVAB(const vk::RangeAllocation &allocation)
     {
-        if(!un)
+        if(!allocation.IsValid())
         {
-            LogWarningF("ReleaseVAB called with null node.");
+            LogWarningF("ReleaseVAB called with invalid allocation.");
             return(false);
         }
 
-        const auto count=un->GetCount();
-
-        if(!vbo_data_chain.Release(un))
+        if(!vbo_data_chain.Release(allocation))
         {
-            LogError(OS_TEXT("ReleaseVAB failed for count=") + OSString::numberOf(count));
+            LogError(OS_TEXT("ReleaseVAB failed: allocation is not active or has been released."));
             return(false);
         }
 
-        // L3-3a：与 ReleaseIB 同一口径——计数不得跌破 0。
-        if(static_cast<int64>(vab_cur_size) < static_cast<int64>(count))
-        {
-            LogError(OS_TEXT("ReleaseVAB accounting underflow: released=") + OSString::numberOf(static_cast<int64>(count))
-                   + OS_TEXT(", vab_cur_size=") + OSString::numberOf(static_cast<int64>(vab_cur_size)));
-            vab_cur_size=0;
-        }
-        else
-            vab_cur_size-=count;
-
-        LogVerbose(OS_TEXT("ReleaseVAB success: released=") + OSString::numberOf(count) + OS_TEXT(", vab_cur_size=") + OSString::numberOf(vab_cur_size));
+        LogVerbose(OS_TEXT("ReleaseVAB success: released=") + OSString::numberOf(allocation.GetSize()) + OS_TEXT(", vab_allocated=") + OSString::numberOf(vbo_data_chain.GetStats().allocated));
         return(true);
     }
 
-    bool VertexDataManager::RetireIB(BlockAllocator::UserNode *un, const uint64_t retire_epoch)
+    bool VertexDataManager::RetireIB(const vk::RangeAllocation &allocation, const uint64_t retire_epoch)
     {
-        if(!un)
+        if(!allocation.IsValid())
         {
-            LogWarningF("RetireIB called with null node.");
+            LogWarningF("RetireIB called with invalid allocation.");
             return(false);
         }
 
         PendingRange pending;
-        pending.node  = un;
+        pending.allocation = allocation;
         pending.epoch = retire_epoch;
         pending.is_ibo= true;
         pending.queue = retire_clock_queue;
 
         pending_ranges.Add(pending);
 
-        LogVerbose(OS_TEXT("RetireIB deferred: count=") + OSString::numberOf(static_cast<int64>(un->GetCount()))
-                 + OS_TEXT(", epoch=") + OSString::numberOf(static_cast<int64>(retire_epoch))
-                 + OS_TEXT(", pending=") + OSString::numberOf(static_cast<int64>(pending_ranges.GetCount())));
+        LogVerbose(OS_TEXT("RetireIB deferred: count=") + OSString::numberOf(allocation.GetSize())
+                 + OS_TEXT(", epoch=") + OSString::numberOf(retire_epoch)
+                 + OS_TEXT(", pending=") + OSString::numberOf(pending_ranges.GetCount()));
         return(true);
     }
 
-    bool VertexDataManager::RetireVAB(BlockAllocator::UserNode *un, const uint64_t retire_epoch)
+    bool VertexDataManager::RetireVAB(const vk::RangeAllocation &allocation, const uint64_t retire_epoch)
     {
-        if(!un)
+        if(!allocation.IsValid())
         {
-            LogWarningF("RetireVAB called with null node.");
+            LogWarningF("RetireVAB called with invalid allocation.");
             return(false);
         }
 
         PendingRange pending;
-        pending.node  = un;
+        pending.allocation = allocation;
         pending.epoch = retire_epoch;
         pending.is_ibo= false;
         pending.queue = retire_clock_queue;
 
         pending_ranges.Add(pending);
 
-        LogVerbose(OS_TEXT("RetireVAB deferred: count=") + OSString::numberOf(static_cast<int64>(un->GetCount()))
-                 + OS_TEXT(", epoch=") + OSString::numberOf(static_cast<int64>(retire_epoch))
-                 + OS_TEXT(", pending=") + OSString::numberOf(static_cast<int64>(pending_ranges.GetCount())));
+        LogVerbose(OS_TEXT("RetireVAB deferred: count=") + OSString::numberOf(allocation.GetSize())
+                 + OS_TEXT(", epoch=") + OSString::numberOf(retire_epoch)
+                 + OS_TEXT(", pending=") + OSString::numberOf(pending_ranges.GetCount()));
         return(true);
     }
 
@@ -406,11 +371,11 @@ namespace hgl::scene
                 }
             }
 
-            const bool ok = pending.is_ibo ? ReleaseIB(pending.node) : ReleaseVAB(pending.node);
+            const bool ok = pending.is_ibo ? ReleaseIB(pending.allocation) : ReleaseVAB(pending.allocation);
             if(!ok)
             {
-                // 归还被拒（节点已不在本表/重复归还）：不删除待办项以外的状态，
-                // 但也不能无限重试同一个坏节点 —— 记录后丢弃该待办项。
+                // 归还被拒（句柄已失效或重复归还）：不把拒绝当成成功，
+                // 但也不能无限重试同一个坏句柄 —— 记录后丢弃该待办项。
                 LogError(OS_TEXT("CollectRetiredRanges: release rejected, dropping pending range (ibo=")
                        + OSString::numberOf(pending.is_ibo ? 1 : 0) + OS_TEXT(")"));
             }

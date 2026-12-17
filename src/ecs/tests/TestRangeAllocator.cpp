@@ -69,6 +69,50 @@ int main()
     Check(!alloc.Acquire(512, offset, size), "剩余容量不足拒绝");
     Check(alloc.GetStats().active_ranges == 2, "失败申请不增加活跃区间");
 
+    // 带代际身份的句柄：释放、复用和 stale 引用不得误操作。
+    {
+        RangeAllocator ranges;
+        Check(ranges.Init(64, 4), "句柄用例初始化");
+        RangeAllocation first, second, reused, foreign;
+        Check(ranges.Acquire(16, first) && first.IsValid() && first.GetOffset() == 0 && first.GetSize() == 16,
+              "句柄记录分配起点与长度");
+        const RangeAllocation stale = first;
+        Check(ranges.Acquire(16, second) && second.GetOffset() == 16, "第二个句柄独立");
+        Check(ranges.Release(first) && !ranges.IsAllocated(first) && ranges.IsAllocated(second),
+              "释放仅移除目标句柄");
+        Check(ranges.GetStats().allocated == 16 && ranges.GetStats().active_ranges == 1,
+              "释放后占用统计正确");
+        Check(!ranges.Release(stale) && ranges.GetStats().allocated == 16,
+              "重复归还旧句柄不得再次扣减占用");
+
+        Check(ranges.Acquire(16, reused) && reused.GetOffset() == first.GetOffset() &&
+              reused.GetSize() == first.GetSize(), "释放后同尺寸复用到原区间");
+        Check(!ranges.IsAllocated(stale) && ranges.IsAllocated(reused),
+              "同址复用必须换代，旧句柄不得命中新占用");
+        Check(!ranges.Release(stale) && ranges.IsAllocated(reused) &&
+              ranges.GetStats().active_ranges == 2 && ranges.GetStats().allocated == 32,
+              "旧句柄不得释放同址的新占用");
+
+        RangeAllocator other;
+        Check(other.Init(64, 4) && other.Acquire(16, foreign), "第二个分配器独立初始化");
+        Check(!ranges.IsAllocated(foreign) && !ranges.Release(foreign) &&
+              ranges.GetStats().active_ranges == 2,
+              "分配器实例之间不得互认句柄");
+        Check(other.Release(foreign) && other.GetStats().active_ranges == 0,
+              "句柄只由所属分配器归还");
+
+        ranges.Reset();
+        Check(!ranges.IsAllocated(reused) && !ranges.Release(reused),
+              "Reset 后旧句柄失效");
+        Check(ranges.Init(64, 4), "Reset 后可重新初始化");
+        Check(ranges.Acquire(16, foreign) && foreign.GetOffset() == reused.GetOffset(),
+              "重新初始化后可重新分配原区间");
+        Check(!ranges.IsAllocated(reused) && !ranges.Release(reused) && ranges.IsAllocated(foreign),
+              "重新初始化不得让上一代句柄复活");
+        RangeAllocation invalid;
+        Check(!invalid.IsValid() && !ranges.Release(invalid), "默认句柄不可释放");
+    }
+
     // Range 身份注册域：独立身份、释放后复用槽位也必须换代。
     const BufferRangeHandleId h1 = RegisterBufferRangeIdentity();
     const BufferRangeHandleId h2 = RegisterBufferRangeIdentity();

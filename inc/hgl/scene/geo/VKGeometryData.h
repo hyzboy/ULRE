@@ -123,7 +123,7 @@ GeometryData *CreateGeometryData(BufferManager *bm,const GeometryVertexFormat &g
 GeometryData *CreateGeometryData(BufferManager *bm,const GeometryVertexFormat &gvf,const uint32_t vc,vk::BufferAllocPolicy policy);
 GeometryData *CreateGeometryData(VertexDataManager *vdm,const GeometryVertexFormat &gvf,const uint32_t vc);
 /// L3-3b：带完成证据阈值的 VDM 几何数据。`retire_epoch` 是覆盖本几何子范围的
-/// 最后一条用途的提交序号；销毁时按该阈值推迟归还（见 `VertexDataManager::Retire*`）。
+/// 最后一条用途的提交序号；销毁时按该阈值推迟归还（见 `VertexDataManager::RetireIB/RetireVAB`）。
 GeometryData *CreateGeometryData(VertexDataManager *vdm,const GeometryVertexFormat &gvf,const uint32_t vc,
                                  const uint64_t retire_epoch);
 }//namespace hgl::scene

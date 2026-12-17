@@ -5,8 +5,8 @@
 #include<hgl/vk/VK.h>
 #include<hgl/vk/buffer/IndexBuffer.h>
 #include<hgl/vk/VertexBufferAllocator.h>
+#include<hgl/vk/buffer/RangeAllocator.h>
 #include<hgl/scene/geo/GeometryVertexFormat.h>
-#include<hgl/type/BlockAllocator.h>
 #include<hgl/type/ValueArray.h>
 #include<hgl/log/Logger.h>
 #include <hgl/vk/VkFwd.h>
@@ -19,12 +19,16 @@ namespace hgl
 namespace hgl::scene{
 
 /**
- * 顶点数据管理器——所有模型共享的大 VBO/SSBO（超级大缓冲）
+ * 顶点数据管理器——共享顶点/索引缓冲的几何封装层。
  *
- * 设计：每个顶点语义（Position/UV/NTB/...）一个 VAB（大 buffer），所有模型的数据
- * 通过 BlockAllocator 分段写入（AcquireVAB 分配段，GetStart() 即段起始顶点号）。
- * 模型的顶点偏移 = vab_node->GetStart()（顶点号，非字节）——渲染时作为
- * push constant 的 vertex_base（顶点号）传给 SSBO 绘制路径。
+ * 分层：
+ * - 下层 `vk::RangeAllocator` 只管理容量、占用区间、对齐与空闲合并，单位为逻辑元素；
+ * - 本类按顶点格式创建多个属性流缓冲和索引缓冲，并把区间起点解释为顶点偏移/首索引；
+ * - GPU 延迟回收留在本层：由队列提交证据决定何时把区间交还下层。
+ *
+ * 每个顶点语义（Position/UV/NTB/...）一个 VAB（大 buffer），所有模型的数据
+ * 通过 `AcquireVAB` 取得区间后写入。模型中顶点偏移为分配区间起点（顶点号，非字节），
+ * 渲染时作为 push constant 的 vertex_base（顶点号）传给 SSBO 绘制路径。
  *
  * 顶点偏移计算（VBO 与 SSBO 顶点输入统一语义）：
  * - VBO 模式（传统 attribute fetch）：硬件自动用 firstVertex + 索引取顶点——
@@ -58,10 +62,11 @@ protected:
           uint      vi_count;       ///<顶点输入流数量
 
     VkDeviceSize    vab_max_size;   ///<顶点缓冲区分配空间大小(顶点数)
-    VkDeviceSize    vab_cur_size;   ///<顶点缓冲区当前使用大小
     vk::VAB **          vab;            ///<顶点缓冲区列表
 
-    VkDeviceSize    ibo_cur_size;   ///<索引缓冲区当前使用大小
+    /// 通用分段层：只管理顶点/索引元素区间，不接触 GPU 资源或完成证据。
+    vk::RangeAllocator vbo_data_chain; ///<顶点区间
+    vk::RangeAllocator ibo_data_chain; ///<索引区间
 
     /// IBO 的**非拥有观察指针**。所有权按路径分流：
     /// - allocator 路径：`ibo_handle` + `ibo_borrow`（所有权在分配器的句柄表里）；
@@ -73,9 +78,9 @@ protected:
     /// L3-3b：等完成证明才归还的子范围。
     struct PendingRange
     {
-        BlockAllocator::UserNode *node  = nullptr;
-        uint64_t                  epoch = 0;
-        bool                      is_ibo= false;
+        vk::RangeAllocation allocation;
+        uint64_t            epoch = 0;
+        bool                is_ibo = false;
         /// 该 `epoch` 取自哪个队列的提交序号。不同队列的序号不可比，
         /// 收集时必须校验身份，不能拿 B 队列的水位证明 A 队列的用途。
         vk::Queue              *queue = nullptr;
@@ -85,11 +90,6 @@ protected:
 
     /// L3-3b：退休时钟（渲染目标队列，非拥有）。未绑定时子范围立刻归还。
     vk::Queue *retire_clock_queue = nullptr;
-
-protected:
-
-    BlockAllocator       vbo_data_chain; ///<数据链
-    BlockAllocator       ibo_data_chain; ///<数据链
 
 private:
 
@@ -110,29 +110,31 @@ public:
     const GeometryVertexFormat &GetGeometryVertexFormat()const{return geometry_vertex_format;}
 
     const VkDeviceSize  GetVABMaxCount  ()const{return vab_max_size;}                                ///<取得顶点属性缓冲区分配的空间最大数量
-    const VkDeviceSize  GetVABCurCount  ()const{return vab_cur_size;}                                ///<取得顶点属性缓冲区当前数量
+    const VkDeviceSize  GetVABCurCount  ()const{return vbo_data_chain.GetStats().allocated;}         ///<取得顶点属性缓冲区当前占用数量
 
     const vk::IndexType     GetIndexType      ()const{return ibo?ibo->GetType():vk::IndexType::ERR;}         ///<取得索引缓冲区类型
     const VkDeviceSize  GetIndexMaxCount  ()const{return ibo?ibo->GetCount():-1;}                    ///<取得索引缓冲区分配的空间最大数量
-    const VkDeviceSize  GetIndexCurCount  ()const{return ibo?ibo_cur_size:-1;}                       ///<取得索引缓冲区当前数量
+    const VkDeviceSize  GetIndexCurCount  ()const{return ibo?ibo_data_chain.GetStats().allocated:-1;} ///<取得索引缓冲区当前占用数量
     const uint          GetVABStreamCount ()const{return vi_count;}
 
 public:
 
     bool Init(const VkDeviceSize vbo_size,const VkDeviceSize ibo_size,const vk::IndexType index_type);
 
-    BlockAllocator::UserNode *AcquireIB(const VkDeviceSize count);
-    BlockAllocator::UserNode *AcquireVAB(const VkDeviceSize count);
+    /// 从通用分段层取得区间句柄；容量不足返回无效句柄。下层不理解 GPU 完成状态。
+    vk::RangeAllocation AcquireIB(const VkDeviceSize count);
+    vk::RangeAllocation AcquireVAB(const VkDeviceSize count);
 
-    bool ReleaseIB(BlockAllocator::UserNode *);
-    bool ReleaseVAB(BlockAllocator::UserNode *);
+    /// 立即把区间交回通用分段层；句柄不属于本池、已归还或代际已失效时拒绝。
+    bool ReleaseIB(const vk::RangeAllocation &);
+    bool ReleaseVAB(const vk::RangeAllocation &);
 
     /**
      * L3-3b：带完成证据阈值的子范围退休。
      *
-     * `Release*` 会把节点**立刻**交回 `BlockAllocator`，下一几何可能马上复用同一段
+     * `Release*` 会把区间**立刻**交回 `RangeAllocator`，下一几何可能马上复用同一段
      * 顶点/索引空间——若旧几何的绘制命令仍在飞，GPU 会读到被覆盖的内容。这里把
-     * 节点挂进待回收表，只有 `CollectRetiredRanges(proven_epoch)` 收到
+     * 区间句柄挂进待回收表，只有 `CollectRetiredRanges(proven_epoch)` 收到
      * `proven_epoch >= retire_epoch` 的证明后才真正归还。
      *
      * `retire_epoch` 是「覆盖该范围的最后一条用途所对应的提交序号」；调用方必须在
@@ -141,8 +143,8 @@ public:
      *
      * 没有可用证据时不得调用这两个入口（行为退化为立刻复用）。
      */
-    bool RetireIB(BlockAllocator::UserNode *, uint64_t retire_epoch);
-    bool RetireVAB(BlockAllocator::UserNode *, uint64_t retire_epoch);
+    bool RetireIB(const vk::RangeAllocation &, uint64_t retire_epoch);
+    bool RetireVAB(const vk::RangeAllocation &, uint64_t retire_epoch);
 
     /// 归还所有 `retire_epoch <= proven_epoch` 的子范围；返回真正归还数量。
     uint32_t CollectRetiredRanges(uint64_t proven_epoch);

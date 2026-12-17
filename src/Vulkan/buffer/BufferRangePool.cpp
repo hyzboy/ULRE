@@ -865,7 +865,7 @@ namespace hgl::vk
                 continue;
             const RangeAllocatorStats a = blocks[i]->allocator.GetStats();
             stats.allocated_bytes += a.allocated;
-            stats.free_bytes += a.free_bytes;
+            stats.free_bytes += a.free_units;
         }
 
         for (int i = 0; i < entries.GetCount(); ++i)

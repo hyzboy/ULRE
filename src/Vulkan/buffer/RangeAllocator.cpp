@@ -1,10 +1,19 @@
 #include <hgl/vk/buffer/RangeAllocator.h>
+#include <hgl/sync/Atomic.h>
 #include <limits>
 
 namespace hgl::vk
 {
     namespace
     {
+        hgl::atom<uint64_t> g_next_range_allocator_id{0};
+
+        uint64_t NextRangeAllocatorId()
+        {
+            const uint64_t id = g_next_range_allocator_id.fetch_add(1) + 1;
+            return id != 0 ? id : 1;
+        }
+
         bool AlignUp(const VkDeviceSize value,
                      const VkDeviceSize alignment,
                      VkDeviceSize &out)
@@ -34,6 +43,8 @@ namespace hgl::vk
         }
     }
 
+    RangeAllocator::RangeAllocator():owner_id_(NextRangeAllocatorId()){}
+
     bool RangeAllocator::Init(const VkDeviceSize capacity, const VkDeviceSize alignment)
     {
         if (capacity == 0 || alignment == 0)
@@ -44,7 +55,7 @@ namespace hgl::vk
         allocated_ = 0;
         high_water_ = 0;
         free_spans_.Clear();
-        active_spans_.Clear();
+        active_allocations_.Clear();
 
         RangeSpan all;
         all.offset = 0;
@@ -60,7 +71,7 @@ namespace hgl::vk
         allocated_ = 0;
         high_water_ = 0;
         free_spans_.Clear();
-        active_spans_.Clear();
+        active_allocations_.Clear();
     }
 
     bool RangeAllocator::AddFreeSpan(const VkDeviceSize offset, const VkDeviceSize size)
@@ -112,17 +123,15 @@ namespace hgl::vk
         return true;
     }
 
-    bool RangeAllocator::Acquire(const VkDeviceSize bytes,
-                                 VkDeviceSize &out_offset,
-                                 VkDeviceSize &out_size)
+    bool RangeAllocator::Acquire(const VkDeviceSize size,
+                                 RangeAllocation &out_allocation)
     {
-        out_offset = 0;
-        out_size = 0;
+        out_allocation = RangeAllocation();
 
-        if (!IsInitialized() || bytes == 0)
+        if (!IsInitialized() || size == 0)
             return false;
 
-        if (bytes > capacity_)
+        if (size > capacity_)
             return false;
 
         int best = -1;
@@ -144,10 +153,10 @@ namespace hgl::vk
                 continue;
 
             const VkDeviceSize avail = span.offset + span.size - aligned;
-            if (avail < bytes)
+            if (avail < size)
                 continue;
 
-            const VkDeviceSize waste = avail - bytes;
+            const VkDeviceSize waste = avail - size;
             if (waste < best_waste)
             {
                 best_waste = waste;
@@ -161,7 +170,7 @@ namespace hgl::vk
 
         // 预先保证空闲/活跃表容量，避免切分过程中因内部扩容留下半更新状态。
         if (!free_spans_.Reserve(free_spans_.GetCount() + 3)
-         || !active_spans_.Reserve(active_spans_.GetCount() + 1))
+         || !active_allocations_.Reserve(active_allocations_.GetCount() + 1))
             return false;
 
         const RangeSpan chosen = free_spans_[best];
@@ -170,11 +179,15 @@ namespace hgl::vk
         if (!free_spans_.Delete(best, 1))
             return false;
 
-        RangeSpan active;
-        active.offset = best_aligned;
-        active.size = bytes;
+        RangeAllocation allocation;
+        allocation.offset_ = best_aligned;
+        allocation.size_ = size;
+        allocation.owner_ = owner_id_;
+        allocation.generation_ = ++next_generation_;
+        if (allocation.generation_ == 0)
+            allocation.generation_ = ++next_generation_;
 
-        if (active_spans_.Add(active) < 0)
+        if (active_allocations_.Add(allocation) < 0)
         {
             AddFreeSpan(chosen.offset, chosen.size);
             return false;
@@ -184,57 +197,76 @@ namespace hgl::vk
         {
             if (!AddFreeSpan(chosen.offset, best_aligned - chosen.offset))
             {
-                active_spans_.Delete(active_spans_.GetCount() - 1, 1);
+                active_allocations_.Delete(active_allocations_.GetCount() - 1, 1);
                 AddFreeSpan(chosen.offset, chosen.size);
                 return false;
             }
         }
 
-        const VkDeviceSize tail_offset = best_aligned + bytes;
+        const VkDeviceSize tail_offset = best_aligned + size;
         if (tail_offset < chosen_end)
         {
             if (!AddFreeSpan(tail_offset, chosen_end - tail_offset))
             {
-                active_spans_.Delete(active_spans_.GetCount() - 1, 1);
+                active_allocations_.Delete(active_allocations_.GetCount() - 1, 1);
                 // leading 已加入空闲表；重新加入完整原段会与其合并恢复。
                 AddFreeSpan(chosen.offset, chosen.size);
                 return false;
             }
         }
 
-        allocated_ += bytes;
-        if (best_aligned + bytes > high_water_)
-            high_water_ = best_aligned + bytes;
+        allocated_ += size;
+        if (best_aligned + size > high_water_)
+            high_water_ = best_aligned + size;
 
-        out_offset = best_aligned;
-        out_size = bytes;
+        out_allocation = allocation;
         return true;
     }
 
-    bool RangeAllocator::Release(const VkDeviceSize offset, const VkDeviceSize size)
+    bool RangeAllocator::Acquire(const VkDeviceSize size,
+                                 VkDeviceSize &out_offset,
+                                 VkDeviceSize &out_size)
     {
-        if (!IsInitialized() || size == 0)
+        RangeAllocation allocation;
+        if (!Acquire(size, allocation))
+        {
+            out_offset = 0;
+            out_size = 0;
+            return false;
+        }
+
+        out_offset = allocation.GetOffset();
+        out_size = allocation.GetSize();
+        return true;
+    }
+
+    bool RangeAllocator::Release(const RangeAllocation &allocation)
+    {
+        if (!IsInitialized() || !allocation.IsValid() || allocation.owner_ != owner_id_)
             return false;
 
-        for (int i = 0; i < active_spans_.GetCount(); ++i)
+        // 以值持有待归还记录：删除活跃项可能移动其所在存储，不能继续引用入参别名。
+        const RangeAllocation target = allocation;
+
+        for (int i = 0; i < active_allocations_.GetCount(); ++i)
         {
-            if (active_spans_[i].offset != offset || active_spans_[i].size != size)
+            const RangeAllocation &active = active_allocations_[i];
+            if (active.generation_ != target.generation_ ||
+                active.offset_ != target.offset_ ||
+                active.size_ != target.size_)
                 continue;
 
-            if (!active_spans_.Delete(i, 1))
+            if (!active_allocations_.Delete(i, 1))
                 return false;
 
-            if (!AddFreeSpan(offset, size))
+            if (!AddFreeSpan(target.offset_, target.size_))
             {
-                RangeSpan restored;
-                restored.offset = offset;
-                restored.size = size;
-                active_spans_.Add(restored);
+                active_allocations_.Add(target);
                 return false;
             }
 
-            if (allocated_ >= size)
-                allocated_ -= size;
+            if (allocated_ >= target.size_)
+                allocated_ -= target.size_;
             else
                 allocated_ = 0;
             return true;
@@ -243,11 +275,42 @@ namespace hgl::vk
         return false;
     }
 
+    bool RangeAllocator::Release(const VkDeviceSize offset, const VkDeviceSize size)
+    {
+        if (!IsInitialized() || size == 0)
+            return false;
+
+        for (int i = 0; i < active_allocations_.GetCount(); ++i)
+        {
+            const RangeAllocation active = active_allocations_[i];
+            if (active.offset_ == offset && active.size_ == size)
+                return Release(active);
+        }
+        return false;
+    }
+
+    bool RangeAllocator::IsAllocated(const RangeAllocation &allocation) const
+    {
+        if (!allocation.IsValid() || allocation.owner_ != owner_id_)
+            return false;
+
+        for (int i = 0; i < active_allocations_.GetCount(); ++i)
+        {
+            const RangeAllocation &active = active_allocations_[i];
+            if (active.generation_ == allocation.generation_ &&
+                active.offset_ == allocation.offset_ &&
+                active.size_ == allocation.size_)
+                return true;
+        }
+        return false;
+    }
+
     bool RangeAllocator::IsAllocated(const VkDeviceSize offset, const VkDeviceSize size) const
     {
-        for (int i = 0; i < active_spans_.GetCount(); ++i)
+        for (int i = 0; i < active_allocations_.GetCount(); ++i)
         {
-            if (active_spans_[i].offset == offset && active_spans_[i].size == size)
+            const RangeAllocation &active = active_allocations_[i];
+            if (active.offset_ == offset && active.size_ == size)
                 return true;
         }
         return false;
@@ -258,8 +321,8 @@ namespace hgl::vk
         RangeAllocatorStats stats;
         stats.capacity = capacity_;
         stats.allocated = allocated_;
-        stats.free_bytes = (capacity_ >= allocated_) ? (capacity_ - allocated_) : 0;
-        stats.active_ranges = static_cast<uint32_t>(active_spans_.GetCount());
+        stats.free_units = (capacity_ >= allocated_) ? (capacity_ - allocated_) : 0;
+        stats.active_ranges = static_cast<uint32_t>(active_allocations_.GetCount());
         stats.free_spans = static_cast<uint32_t>(free_spans_.GetCount());
 
         for (int i = 0; i < free_spans_.GetCount(); ++i)

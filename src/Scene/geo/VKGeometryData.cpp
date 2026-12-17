@@ -463,8 +463,8 @@ namespace
     {
         VertexDataManager *vdm;
 
-        BlockAllocator::UserNode *ib_node;
-        BlockAllocator::UserNode *vab_node;
+        vk::RangeAllocation ib_allocation;
+        vk::RangeAllocation vab_allocation;
 
         /// L3-3b：覆盖本对象子范围最后一条用途的提交序号；`UINT64_MAX` 表示
         /// 创建方没有提供证据来源（退化为立刻归还，与既有行为一致）。
@@ -475,14 +475,14 @@ namespace
         /**
          * 构造期取得的子范围是否完整（L3-3a）。
          *
-         * `AcquireVAB` 在池满时返回 nullptr；此时对象仍被构造出来，但任何
-         * `GetStart()`/`GetCount()` 都会解引用空节点。工厂必须据此丢弃对象，
-         * 不能把「没有子范围」的对象当成有效资源发布。
+         * `AcquireVAB` 在池满时返回无效句柄；此时对象仍被构造出来，但任何
+         * 偏移查询都不可用。工厂必须据此丢弃对象，不能把「没有子范围」的对象
+         * 当成有效资源发布。
          */
-        bool HasSubranges() const { return vdm != nullptr && vab_node != nullptr; }
+        bool HasSubranges() const { return vdm != nullptr && vab_allocation.IsValid(); }
 
-        int32_t             GetVertexOffset ()const override{return vab_node ? vab_node->GetStart() : 0;}
-        uint32_t            GetFirstIndex   ()const override{return ib_node ? static_cast<uint32_t>(ib_node->GetStart()) : 0u;}
+        int32_t             GetVertexOffset ()const override{return vab_allocation.IsValid() ? static_cast<int32_t>(vab_allocation.GetOffset()) : 0;}
+        uint32_t            GetFirstIndex   ()const override{return ib_allocation.IsValid() ? static_cast<uint32_t>(ib_allocation.GetOffset()) : 0u;}
         VertexDataManager * GetVDM          ()const override{return vdm;}                           ///<取得顶点数据管理器
 
     public:
@@ -493,10 +493,10 @@ namespace
         {
             vdm=_vdm;
 
-            ib_node=nullptr;
-            vab_node=_vdm ? _vdm->AcquireVAB(vc) : nullptr;
+            if(_vdm)
+                vab_allocation=_vdm->AcquireVAB(vc);
 
-            if(!vab_node)
+            if(!vab_allocation.IsValid())
                 MLogErrorF(SceneGeo,"[GeometryDataVDM] VAB 子范围取得失败（池满或 VDM 无效），资源不可发布");
         }
 
@@ -514,24 +514,24 @@ namespace
 
             const bool defer = (epoch != UINT64_MAX);
 
-            if(ib_node)
+            if(ib_allocation.IsValid())
             {
-                const bool ok = defer ? vdm->RetireIB(ib_node,epoch)
-                                      : vdm->ReleaseIB(ib_node);
+                const bool ok = defer ? vdm->RetireIB(ib_allocation,epoch)
+                                      : vdm->ReleaseIB(ib_allocation);
                 if(!ok)
                     MLogErrorF(SceneGeo,"[GeometryDataVDM] IB 子范围归还未被受理");
 
-                ib_node=nullptr;
+                ib_allocation=vk::RangeAllocation();
             }
 
-            if(vab_node)
+            if(vab_allocation.IsValid())
             {
-                const bool ok = defer ? vdm->RetireVAB(vab_node,epoch)
-                                      : vdm->ReleaseVAB(vab_node);
+                const bool ok = defer ? vdm->RetireVAB(vab_allocation,epoch)
+                                      : vdm->ReleaseVAB(vab_allocation);
                 if(!ok)
                     MLogErrorF(SceneGeo,"[GeometryDataVDM] VAB 子范围归还未被受理");
 
-                vab_node=nullptr;
+                vab_allocation=vk::RangeAllocation();
             }
         }
 
@@ -540,19 +540,19 @@ namespace
             if(!vdm)
                 return(nullptr);
 
-            if(!ib_node)
+            if(!ib_allocation.IsValid())
             {
-                ib_node=vdm->AcquireIB(ic);
+                ib_allocation=vdm->AcquireIB(ic);
 
-                if(!ib_node)
+                if(!ib_allocation.IsValid())
                     return(nullptr);
             }
 
             return vdm->GetIBO();
         }
 
-        /// VDM 的 IBO 由多个几何共享，本对象只持有块分配节点，**不拥有**缓冲。
-        /// 因此这里只断开观察指针，真正的归还发生在析构的 `ReleaseIB(ib_node)`。
+        /// VDM 的 IBO 由多个几何共享，本对象只持有区间句柄，**不拥有**缓冲。
+        /// 因此这里只断开观察指针，真正的归还发生在析构的 `ReleaseIB(ib_allocation)`。
         void DestroyIBO() override
         {
             ibo=nullptr;
@@ -560,7 +560,7 @@ namespace
 
         vk::VAB *CreateVAB(const int vab_index,const VkFormat format,const void *data,const AnsiString &name) override
         {
-            if(!vdm || !vab_node)
+            if(!vdm || !vab_allocation.IsValid())
                 return(nullptr);
 
             vk::VAB *vab=vdm->GetVAB(vab_index);
@@ -568,7 +568,7 @@ namespace
             if(!vab)return(nullptr);
 
             if(data)
-                vab->Write(data,vab_node->GetStart(),vertex_count);
+                vab->Write(data,vab_allocation.GetOffset(),vertex_count);
 
             return vab;
         }
