@@ -2380,7 +2380,7 @@ namespace hgl::vk
             else CaptureAttachment(target,result);
             if(result.error)
                 MLogErrorF(Vulkan,"[DebugCapture] Request {} failed: {}",
-                          static_cast<unsigned long long>(result.request_id),result.error);
+                          static_cast<unsigned long long>(result.request_id),result.error.c_str());
             QueueState &queue=CaptureQueueState();
             hgl::MutexLock lock(&queue.lock);
             for(uint32_t i=0;i<kMaxRequests;++i)
@@ -2469,7 +2469,7 @@ namespace hgl::vk
             }
             if(result.error)
                 MLogErrorF(Vulkan,"[DebugCapture] Buffer request {} failed: {}",
-                          static_cast<unsigned long long>(result.request_id),result.error);
+                          static_cast<unsigned long long>(result.request_id),result.error.c_str());
             QueueState &queue=CaptureQueueState();
             hgl::MutexLock lock(&queue.lock);
             for(Result &entry:queue.requests)

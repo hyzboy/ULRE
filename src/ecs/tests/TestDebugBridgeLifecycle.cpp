@@ -9,6 +9,9 @@
 #include<hgl/time/Time.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/Logger.h>
+#include<hgl/log/LogModules.h>
+#include<hgl/log/LogMessage.h>
+#include<hgl/log/RingBufferLogger.h>
 #include<hgl/type/ValueArray.h>
 #include<cstring>
 #include<cstdlib>
@@ -33,6 +36,23 @@ namespace
             hgl::SleepSecond(0.01);
         }
         return INVALID_HANDLE_VALUE;
+    }
+
+    bool AskBridge(const hgl::AnsiString &name,const char *text,char *out,const size_t out_size)
+    {
+        HANDLE pipe=Connect(name);
+        if(pipe==INVALID_HANDLE_VALUE)
+            return false;
+        const DWORD length=static_cast<DWORD>(::strlen(text));
+        DWORD written=0,received=0;
+        bool ok=WriteFile(pipe,text,length,&written,nullptr) && written==length;
+        if(ok)
+        {
+            ::memset(out,0,out_size);
+            ok=ReadFile(pipe,out,static_cast<DWORD>(out_size)-1,&received,nullptr)&&received>0;
+        }
+        CloseHandle(pipe);
+        return ok;
     }
 }
 #endif
@@ -950,6 +970,223 @@ int main()
         SnapQueue::UnregisterWorld(4242);
         SnapQueue::Reset();
     }
+    // ── P4-09：DebugBridge 遥测读取/过滤/字典增量/重连恢复 ─────────────
+    uint64_t telemetry_resume_sequence=0;
+    uint64_t telemetry_resume_dict_seq=0;
+    {
+        using namespace hgl::logger;
+
+        char telemetry_response[65536]{};
+        const auto ask_json=[&](const char *request_text,nlohmann::json &out)->bool
+        {
+            if(!AskBridge(name,request_text,telemetry_response,sizeof(telemetry_response)))
+                return false;
+            try
+            {
+                const nlohmann::json envelope=nlohmann::json::parse(telemetry_response);
+                if(!envelope.contains("result")||!envelope["result"].is_object())
+                    return false;
+                out=envelope["result"];
+            }
+            catch(...)
+            {
+                return false;
+            }
+            return true;
+        };
+
+        SetLogTimestampEnabled(true);
+        SetLogFrameSerial(0);
+        SetCurrentLogThreadName(OS_TEXT("BridgeTestThreadA"));
+        MLogInfoF(DebugChannel,"bridge-marker-warmup");
+
+        // 首次读取：字典全量下发，记录游标作为后续增量/分页基线。
+        nlohmann::json first;
+        if(!ask_json("{\"jsonrpc\":\"2.0\",\"id\":200,\"method\":\"get_logs\","
+                     "\"params\":{\"after_sequence\":0,\"max_count\":1,\"known_dict_seq\":0}}",
+                     first))
+            return 140;
+        if(!first.value("valid",false)||first.value("count",0u)<1||
+           !first.contains("next_sequence")||!first.contains("latest_sequence")||
+           !first.contains("dict_delta"))
+            return 140;
+
+        const nlohmann::json &first_dict=first["dict_delta"];
+        if(!first_dict.value("full",false)||first_dict.value("boot_wall_time_us",0ull)==0||
+           first_dict["files"].empty()||first_dict["categories"].empty()||
+           first_dict["threads"].empty())
+            return 141;
+
+        const nlohmann::json &first_log=first["logs"][0];
+        for(const char *key:{"sequence_id","timestamp_us","thread_id","frame_serial",
+                             "object_logger_id","object_id","object_type_id",
+                             "category_id","file_id","line","level","text",
+                             "text_length","text_truncated"})
+            if(!first_log.contains(key))
+                return 142;
+        if(first_log.contains("category_name")||first_log.contains("thread_name")||
+           first_log.contains("file_name")||first_log.contains("instance_name"))
+            return 142;
+
+        telemetry_resume_sequence=first["latest_sequence"].get<uint64_t>();
+        telemetry_resume_dict_seq=first_dict["seq"].get<uint64_t>();
+        const LogCategoryId debug_category_id=FindLogCategory(OS_TEXT("DebugChannel"));
+        if(debug_category_id==InvalidLogCategoryId)
+            return 142;
+        const uint64_t category_id=debug_category_id;
+
+        // 切换线程名+关闭时间采样：新日志只存 0 时间戳，字典增量仅包含新线程名。
+        SetCurrentLogThreadName(OS_TEXT("BridgeTestThreadB"));
+        SetLogTimestampEnabled(true);
+        MLogInfoF(DebugChannel,"bridge-marker-pagination-one");
+        SetLogTimestampEnabled(false);
+        MLogInfoF(DebugChannel,"bridge-marker-timestamp-off");
+        SetLogTimestampEnabled(true);
+
+        char telemetry_request[512]{};
+        nlohmann::json page1;
+        ::snprintf(telemetry_request,sizeof(telemetry_request),
+                   "{\"jsonrpc\":\"2.0\",\"id\":201,\"method\":\"get_logs\","
+                   "\"params\":{\"after_sequence\":%llu,\"max_count\":1,\"known_dict_seq\":%llu}}",
+                   static_cast<unsigned long long>(telemetry_resume_sequence),
+                   static_cast<unsigned long long>(telemetry_resume_dict_seq));
+        if(!ask_json(telemetry_request,page1)||!page1.value("valid",false)||
+           page1.value("count",0u)!=1)
+            return 143;
+
+        const nlohmann::json &one=page1["logs"][0];
+        if(one.value("text","")!="bridge-marker-pagination-one"||
+           one.value("timestamp_us",0ull)==0)
+            return 144;
+        if(page1.value("next_sequence",0ull)!=one["sequence_id"].get<uint64_t>()||
+           page1.value("next_sequence",0ull)<=telemetry_resume_sequence)
+            return 145;
+
+        const nlohmann::json &delta1=page1["dict_delta"];
+        if(delta1.value("full",false)||delta1.value("seq",0ull)<=telemetry_resume_dict_seq||
+           !delta1["files"].empty()||!delta1["categories"].empty()||
+           delta1["threads"].empty()||delta1["threads"][0].value("name","")!="BridgeTestThreadB")
+            return 146;
+        telemetry_resume_dict_seq=delta1["seq"].get<uint64_t>();
+
+        const uint64_t second_cursor=page1["next_sequence"].get<uint64_t>();
+        nlohmann::json page2;
+        ::snprintf(telemetry_request,sizeof(telemetry_request),
+                   "{\"jsonrpc\":\"2.0\",\"id\":202,\"method\":\"get_logs\","
+                   "\"params\":{\"after_sequence\":%llu,\"max_count\":1,\"known_dict_seq\":%llu}}",
+                   static_cast<unsigned long long>(second_cursor),
+                   static_cast<unsigned long long>(telemetry_resume_dict_seq));
+        if(!ask_json(telemetry_request,page2)||!page2.value("valid",false)||
+           page2.value("count",0u)!=1)
+            return 147;
+        const nlohmann::json &two=page2["logs"][0];
+        if(two.value("text","")!="bridge-marker-timestamp-off"||
+           two.value("timestamp_us",0ull)!=0)
+            return 148;
+        if(page2.value("next_sequence",0ull)!=two["sequence_id"].get<uint64_t>()||
+           page2["dict_delta"].value("seq",0ull)!=telemetry_resume_dict_seq||
+           !page2["dict_delta"]["files"].empty()||
+           !page2["dict_delta"]["categories"].empty()||
+           !page2["dict_delta"]["threads"].empty())
+            return 149;
+        telemetry_resume_sequence=page2["next_sequence"].get<uint64_t>();
+
+        // set_log_filter：错误参数校验 + 类别阈值生效（Info 被拦，Error 通过）。
+        nlohmann::json filter_result;
+        if(!ask_json("{\"jsonrpc\":\"2.0\",\"id\":203,\"method\":\"set_log_filter\","
+                     "\"params\":{\"level\":\"bogus\",\"category_id\":1}}",
+                     filter_result)||filter_result.value("error","")!="invalid_log_level")
+            return 150;
+        if(!ask_json("{\"jsonrpc\":\"2.0\",\"id\":204,\"method\":\"set_log_filter\","
+                     "\"params\":{\"level\":\"info\"}}",
+                     filter_result)||filter_result.value("error","")!="missing_filter_target")
+            return 151;
+        if(!ask_json("{\"jsonrpc\":\"2.0\",\"id\":205,\"method\":\"set_log_filter\","
+                     "\"params\":{\"level\":\"info\",\"category_id\":999999}}",
+                     filter_result)||filter_result.value("error","")!="filter_update_failed")
+            return 151;
+
+        ::snprintf(telemetry_request,sizeof(telemetry_request),
+                   "{\"jsonrpc\":\"2.0\",\"id\":206,\"method\":\"set_log_filter\","
+                   "\"params\":{\"level\":\"error\",\"category_id\":%llu}}",
+                   static_cast<unsigned long long>(category_id));
+        if(!ask_json(telemetry_request,filter_result)||!filter_result.value("valid",false)||
+           filter_result.value("level","")!="error"||
+           filter_result.value("category_id",0ull)!=category_id)
+            return 152;
+
+        MLogInfoF(DebugChannel,"bridge-marker-filtered-info");
+        MLogErrorF(DebugChannel,"bridge-marker-filtered-error");
+
+        ::snprintf(telemetry_request,sizeof(telemetry_request),
+                   "{\"jsonrpc\":\"2.0\",\"id\":207,\"method\":\"set_log_filter\","
+                   "\"params\":{\"level\":\"verbose\",\"category_id\":%llu}}",
+                   static_cast<unsigned long long>(category_id));
+        if(!ask_json(telemetry_request,filter_result)||!filter_result.value("valid",false))
+            return 153;
+
+        nlohmann::json filtered;
+        ::snprintf(telemetry_request,sizeof(telemetry_request),
+                   "{\"jsonrpc\":\"2.0\",\"id\":208,\"method\":\"get_logs\","
+                   "\"params\":{\"after_sequence\":%llu,\"max_count\":8,\"known_dict_seq\":%llu}}",
+                   static_cast<unsigned long long>(telemetry_resume_sequence),
+                   static_cast<unsigned long long>(telemetry_resume_dict_seq));
+        if(!ask_json(telemetry_request,filtered)||!filtered.value("valid",false)||
+           filtered.value("count",0u)==0)
+            return 154;
+
+        bool saw_filtered_error=false;
+        for(const auto &item:filtered["logs"])
+        {
+            if(item.value("text","")=="bridge-marker-filtered-info")
+                return 155;
+            if(item.value("text","")=="bridge-marker-filtered-error")
+                saw_filtered_error=true;
+        }
+        if(!saw_filtered_error)
+            return 155;
+        telemetry_resume_sequence=filtered["next_sequence"].get<uint64_t>();
+
+        // get_telemetry_frame：帧过滤 + CPU/GPU/健康聚合，无帧参数时仍返回结构。
+        SetLogFrameSerial(77);
+        MLogInfoF(DebugChannel,"bridge-marker-frame77");
+        SetLogFrameSerial(0);
+
+        nlohmann::json telemetry;
+        if(!ask_json("{\"jsonrpc\":\"2.0\",\"id\":209,\"method\":\"get_telemetry_frame\","
+                     "\"params\":{\"frame_serial\":77,\"max_count\":16}}",
+                     telemetry))
+            return 156;
+        if(!telemetry.value("valid",false)||telemetry.value("frame_serial",0ull)!=77||
+           !telemetry.contains("cpu_profile")||!telemetry["cpu_profile"].is_object()||
+           !telemetry.contains("gpu_profile")||!telemetry["gpu_profile"].is_object()||
+           !telemetry.contains("render_health")||!telemetry["render_health"].is_object()||
+           !telemetry.contains("logs")||!telemetry["logs"].value("valid",false))
+            return 157;
+
+        bool saw_frame77=false;
+        for(const auto &item:telemetry["logs"]["logs"])
+        {
+            if(item.value("frame_serial",0ull)!=77)
+                return 158;
+            if(item.value("text","")=="bridge-marker-frame77")
+                saw_frame77=true;
+        }
+        if(!saw_frame77)
+            return 158;
+
+        nlohmann::json telemetry_plain;
+        if(!ask_json("{\"jsonrpc\":\"2.0\",\"id\":210,\"method\":\"get_telemetry_frame\"}",
+                     telemetry_plain)||!telemetry_plain.value("valid",false)||
+           telemetry_plain.value("frame_serial",1ull)!=0||
+           !telemetry_plain["logs"].value("valid",false))
+            return 159;
+
+        SetCurrentLogThreadName(OS_TEXT(""));
+        // 模拟查看器断开后重连：用先前游标继续拉取不丢数据（下一段重启后再验证）。
+        telemetry_resume_sequence=PeekActiveLogRingBuffer()->GetLatestSequence();
+    }
+
     pipe=Connect(name);
     if(pipe==INVALID_HANDLE_VALUE)
         return 15;
@@ -983,6 +1220,32 @@ int main()
 
     if(!server.StartServer())
         return 9;
+    {
+        char restart_response[4096]{};
+        char restart_request[512]{};
+        ::snprintf(restart_request,sizeof(restart_request),
+                   "{\"jsonrpc\":\"2.0\",\"id\":211,\"method\":\"get_logs\","
+                   "\"params\":{\"after_sequence\":%llu,\"max_count\":1,\"known_dict_seq\":%llu}}",
+                   static_cast<unsigned long long>(telemetry_resume_sequence),
+                   static_cast<unsigned long long>(telemetry_resume_dict_seq));
+        if(!AskBridge(name,restart_request,restart_response,sizeof(restart_response)))
+            return 160;
+        try
+        {
+            const nlohmann::json envelope=nlohmann::json::parse(restart_response);
+            if(!envelope.contains("result")||!envelope["result"].is_object())
+                return 160;
+            const nlohmann::json &recovered=envelope["result"];
+            if(!recovered.value("valid",false)||
+               recovered.value("next_sequence",0ull)<telemetry_resume_sequence||
+               recovered["dict_delta"].value("seq",0ull)!=telemetry_resume_dict_seq)
+                return 161;
+        }
+        catch(...)
+        {
+            return 160;
+        }
+    }
     server.StopServer();
 
     // ── P4 能力表不可用原因：缺 TRANSFER_SRC 的已注册缓冲在能力表标记
