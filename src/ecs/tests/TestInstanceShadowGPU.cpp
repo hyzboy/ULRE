@@ -621,6 +621,61 @@ int main()
                     frame();
                 ok = Check(view_controller->GetInvalidateCallCount() == inv_fixed_only,
                            "reference camera rotation invalidated cache with only FixedPixelSize remaining") && ok;
+
+                // Per-instance Texture2DArray coverage on the same view-dependent caster.
+                ok = Check(array && array_handle.IsValid(),
+                           "masked texture array unavailable for view-dependent coverage") && ok;
+                if (ok)
+                {
+                    ok = Check(pipeline->SetBatchTextureArray(static_view_index, array_handle)
+                            && pipeline->SetBatchCoverage(static_view_index,
+                                   InstanceRenderPipeline::InstanceCoverageMode::AlphaTest),
+                               "view-dependent masked coverage setup failed") && ok;
+                    ssbo::InstanceTransformRow masked_row = *static_view_batch->GetInstance(0u);
+                    masked_row.texture_layer = 0u;
+                    ok = Check(static_view_batch->SetInstance(0u, masked_row),
+                               "view-dependent transparent layer switch failed") && ok;
+                    pipeline->SetBatchEnabled(static_view_index, true);
+                    for (uint32_t i = 0; i < 3; ++i)
+                        frame();
+                    ok = Check(CountShadowDepth(view_cascade1, 256, 256, false),
+                               "view-dependent AlphaTest transparent layer wrote shadow depth") && ok;
+
+                    masked_row.texture_layer = 1u;
+                    ok = Check(static_view_batch->SetInstance(0u, masked_row),
+                               "view-dependent opaque layer switch failed") && ok;
+                    for (uint32_t i = 0; i < 3; ++i)
+                        frame();
+                    uint32_t view_opaque_pixels = 0u;
+                    uint32_t view_dither_pixels = 0u;
+                    ok = Check(ReadShadowDepthCount(view_cascade1, 256, 256, view_opaque_pixels)
+                            && view_opaque_pixels > 16u,
+                               "view-dependent AlphaTest opaque layer wrote no shadow depth") && ok;
+
+                    masked_row.texture_layer = 0u;
+                    ok = Check(static_view_batch->SetInstance(0u, masked_row)
+                            && pipeline->SetBatchCoverage(static_view_index,
+                                   InstanceRenderPipeline::InstanceCoverageMode::Dither),
+                               "view-dependent Dither setup failed") && ok;
+                    for (uint32_t i = 0; i < 3; ++i)
+                        frame();
+                    ok = Check(ReadShadowDepthCount(view_cascade1, 256, 256, view_dither_pixels)
+                            && view_dither_pixels < view_opaque_pixels,
+                               "view-dependent Dither did not approximate transparent coverage") && ok;
+
+                    ok = Check(!pipeline->SetBatchCoverage(static_view_index,
+                                   InstanceRenderPipeline::InstanceCoverageMode::AlphaBlend),
+                               "AlphaBlend accepted while explicit view shadow casting was enabled") && ok;
+                    ok = Check(pipeline->SetBatchCastShadow(static_view_index, false)
+                            && pipeline->SetBatchCoverage(static_view_index,
+                                   InstanceRenderPipeline::InstanceCoverageMode::AlphaBlend)
+                            && !pipeline->SetBatchCastShadow(static_view_index, true),
+                               "AlphaBlend accepted view-dependent shadow casting") && ok;
+                    for (uint32_t i = 0; i < 3; ++i)
+                        frame();
+                    ok = Check(CountShadowDepth(view_cascade1, 256, 256, false),
+                               "AlphaBlend view-dependent billboard leaked into shadow map") && ok;
+                }
             }
         }
     }
