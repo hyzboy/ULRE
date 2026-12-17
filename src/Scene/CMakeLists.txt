@@ -463,6 +463,38 @@ set(SG_FONT_FILES   ${SG_FONT_CORE_FILES}
 # Build Library
 # ============================================================================
 
+# ── 引擎侧 meshoptimizer ──────────────────────────────────────────────────
+# GLTFConvert 目录下的 meshoptimizer target 被固定为动态 CRT（/MD、/MDd，供
+# GLTFConvertCore 动态库使用），而引擎按 USE_STATIC_CRT 使用 /MT、/MTd。
+# 直接把那份静态库链接进引擎会导致 LNK4098（MSVCRTD 冲突）与 LNK4217/LNK4286
+# （__wassert、sqrtf 由 libucrtd.lib 定义却被动态 CRT 目标导入）。
+# 这里复用同一份源码，按引擎自身的 CRT 单独编译一个静态库。
+set(ULRE_MESHOPTIMIZER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../Tools/GLTFConvert/meshoptimizer")
+add_library(ULRE.MeshOptimizer STATIC
+    "${ULRE_MESHOPTIMIZER_DIR}/src/allocator.cpp"
+    "${ULRE_MESHOPTIMIZER_DIR}/src/clusterizer.cpp"
+    "${ULRE_MESHOPTIMIZER_DIR}/src/indexanalyzer.cpp"
+    "${ULRE_MESHOPTIMIZER_DIR}/src/indexcodec.cpp"
+    "${ULRE_MESHOPTIMIZER_DIR}/src/indexgenerator.cpp"
+    "${ULRE_MESHOPTIMIZER_DIR}/src/meshletcodec.cpp"
+    "${ULRE_MESHOPTIMIZER_DIR}/src/meshletutils.cpp"
+    "${ULRE_MESHOPTIMIZER_DIR}/src/opacitymap.cpp"
+    "${ULRE_MESHOPTIMIZER_DIR}/src/overdrawoptimizer.cpp"
+    "${ULRE_MESHOPTIMIZER_DIR}/src/partition.cpp"
+    "${ULRE_MESHOPTIMIZER_DIR}/src/quantization.cpp"
+    "${ULRE_MESHOPTIMIZER_DIR}/src/rasterizer.cpp"
+    "${ULRE_MESHOPTIMIZER_DIR}/src/remesher.cpp"
+    "${ULRE_MESHOPTIMIZER_DIR}/src/simplifier.cpp"
+    "${ULRE_MESHOPTIMIZER_DIR}/src/spatialorder.cpp"
+    "${ULRE_MESHOPTIMIZER_DIR}/src/stripifier.cpp"
+    "${ULRE_MESHOPTIMIZER_DIR}/src/tangentspace.cpp"
+    "${ULRE_MESHOPTIMIZER_DIR}/src/vcacheoptimizer.cpp"
+    "${ULRE_MESHOPTIMIZER_DIR}/src/vertexcodec.cpp"
+    "${ULRE_MESHOPTIMIZER_DIR}/src/vertexfilter.cpp"
+    "${ULRE_MESHOPTIMIZER_DIR}/src/vfetchoptimizer.cpp")
+target_include_directories(ULRE.MeshOptimizer PUBLIC "${ULRE_MESHOPTIMIZER_DIR}/src")
+set_target_properties(ULRE.MeshOptimizer PROPERTIES CXX_SCAN_FOR_MODULES OFF)
+
 add_cm_library(ULRE.SceneGraph "ULRE" ${SG_INCLUDE_PATH}
 
     ${SG_FOUNDATION_FILES}
@@ -485,6 +517,7 @@ target_include_directories(ULRE.SceneGraph PUBLIC ${ROOT_INCLUDE_PATH})
 # inline 函数，必须真链一次；PRIVATE 是因为 `hgl::serialize` 的类型全部来自
 # 公开头，消费方不需要经由我们二次传播。
 target_link_libraries(ULRE.SceneGraph PRIVATE CMAssetsManage)
+target_link_libraries(ULRE.SceneGraph PRIVATE ULRE.MeshOptimizer)
 
 # 分层的显式边：SceneGraph 的公开头直接 include hgl/vk 与契约层类型，
 # 因此这两条是 PUBLIC（消费方必须拿到同一批头与目标），不再靠根目标的
