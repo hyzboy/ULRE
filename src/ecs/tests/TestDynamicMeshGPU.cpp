@@ -577,6 +577,29 @@ int main()
         ok = Check(ok && pipe.pending_retirement == 0u, "全部旧版本必须在用途证据收敛后退出退休队列") && ok;
         ok = Check(pipe.active_records == 0u && pipe.live_versions == 0u && pipe.record_count == 0u,
                    "退休后的移除记录及活动版本必须回收") && ok;
+
+        // 多轮创建/发布/移除：CPU 记录、版本对象与参数行都必须复用收敛，不能随移除次数累积。
+        const uint32_t rows_before_cycles = pipe.owned_rows;
+        for (uint32_t cycle = 0u; ok && cycle < 16u; ++cycle)
+        {
+            const uint32_t cycle_id = pipeline->CreateMesh("ReclaimCycle");
+            ok = Check(cycle_id != 0u && pipeline->PublishMerged(cycle_id, &parts[1], 1u),
+                       "多轮回收测试创建并发布失败") && ok;
+            if (ok)
+                ok = RenderFrame();
+            if (ok)
+                ok = Check(pipeline->RemoveMesh(cycle_id), "多轮回收测试移除失败") && ok;
+            if (ok)
+                ok = RenderFrame();
+            if (ok)
+                ok = Check(!pipeline->GetStats(cycle_id, stats), "回收完成后循环网格记录必须消失") && ok;
+        }
+        pipeline->GetPipelineStats(pipe);
+        ok = Check(ok && pipe.pending_retirement == 0u && pipe.live_versions == 0u
+                   && pipe.record_count == 0u && pipe.active_records == 0u,
+                   "多轮移除后不得残留记录、版本或待退休项") && ok;
+        ok = Check(pipe.owned_rows <= rows_before_cycles + 1u,
+                   "多轮移除后参数行必须复用而不得线性增长") && ok;
     }
 
     const auto prepared = app.PrepareClose();
