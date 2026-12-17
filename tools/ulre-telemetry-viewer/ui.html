@@ -166,14 +166,22 @@ function renderFilters(data){
   const dl=$("categoryList");
   dl.innerHTML=(data.categories||[]).map(c=>`<option value="${esc(c)}"></option>`).join("");
 }
+function formatLocalTime(wallUs){
+  if(!wallUs||wallUs<=0) return "-";
+  const d=new Date(Number(Math.floor(wallUs/1000)));
+  const p=n=>String(n).padStart(2,"0");
+  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${String(d.getMilliseconds()).padStart(3,"0")}`;
+}
 function renderLogs(logs){
   $("logCount").textContent=`显示 ${logs.length} / 缓冲 ${state.snapshot.total_log_count||0}`;
   const body=$("logBody");
   if(!logs.length){body.innerHTML='<tr><td colspan="7" style="color:var(--muted);padding:10px">无匹配日志</td></tr>';return;}
   body.innerHTML=logs.map(r=>{
     const lvl=esc(r.level||"info");
+    const ts=Number(r.timestamp_us||0);
+    const timeText=ts>0&&r.wall_time_us?formatLocalTime(r.wall_time_us):"-";
     return `<tr class="log-row" data-frame="${r.frame_serial||0}" title="${esc(r.file||"")}:${r.line||0} ${esc(r.text||"")}">
-      <td>${r.sequence_id}</td><td>${r.timestamp_us||0}</td>
+      <td>${r.sequence_id}</td><td>${esc(timeText)}</td>
       <td class="lvl-${lvl}">${lvl}</td><td>${r.frame_serial||0}</td>
       <td title="${esc(r.thread_name||"")}">${r.thread_id}${r.thread_name?" · "+esc(r.thread_name):""}</td>
       <td>${esc(r.category_name||"")}</td><td><div class="msg">${esc(r.text||"")}</div></td></tr>`;
@@ -185,9 +193,12 @@ function renderLogs(logs){
 function renderLanes(logs){
   const root=$("lanes");
   if(!logs.length){root.innerHTML='<div style="color:var(--muted)">暂无日志</div>';return;}
-  const valid=logs.filter(r=>r.timestamp_us&&r.timestamp_us>0);
-  if(!valid.length){root.innerHTML='<div style="color:var(--muted)">无时间戳数据</div>';return;}
-  const min=Math.min(...valid.map(r=>r.timestamp_us)), max=Math.max(...valid.map(r=>r.timestamp_us));
+  const timed=logs.filter(r=>r.timestamp_us&&r.timestamp_us>0);
+  const useTime=timed.length>0;
+  const valid=timed.length?timed:logs;
+  const pos=r=>useTime?Number(r.timestamp_us):Number(r.sequence_id||0);
+  const values=valid.map(pos);
+  const min=Math.min(...values), max=Math.max(...values);
   const span=Math.max(1,max-min);
   const groups=new Map();
   for(const r of valid){
@@ -198,13 +209,13 @@ function renderLanes(logs){
   const parts=[];
   for(const [tid,g] of groups){
     const dots=g.items.slice(-400).map(r=>{
-      const x=Math.max(0,Math.min(99.5,((r.timestamp_us-min)/span)*100));
+      const x=Math.max(0,Math.min(99.5,((pos(r)-min)/span)*100));
       const lvl=esc(r.level||"info");
       return `<span class="lane-dot ${lvl}" style="left:${x}%" title="#${r.sequence_id} ${lvl} frame=${r.frame_serial||0} ${esc(r.text||"")}" data-frame="${r.frame_serial||0}"></span>`;
     }).join("");
     parts.push(`<div class="lane"><div class="lane-name" title="${esc(g.name)}">${esc(g.name)} · ${tid} (${g.items.length})</div><div class="lane-track">${dots}</div></div>`);
   }
-  root.innerHTML=parts.join("");
+  root.innerHTML=(useTime?"":'<div style="color:var(--muted);font-size:11px">时间戳已屏蔽，按 sequence_id 顺序排列</div>')+parts.join("");
   root.querySelectorAll(".lane-dot").forEach(dot=>dot.addEventListener("click",()=>{
     if(dot.dataset.frame && dot.dataset.frame!=="0"){$("frameSerial").value=dot.dataset.frame;refresh();}
   }));

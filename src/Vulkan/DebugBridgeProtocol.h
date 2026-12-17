@@ -93,7 +93,7 @@ namespace hgl::vk::debug_bridge
                      "candidate_count","passed_count","rejected_count",
                      "not_evaluated_count","overflow_count","timeout_ms",
                      "after_sequence","max_count","category_id","thread_id",
-                     "outputter_id"};
+                     "outputter_id","known_dict_seq"};
                 for(const char *key:unsigned_keys)
                 {
                     if(snapshot_method && ::strcmp(key,"world_id")==0)

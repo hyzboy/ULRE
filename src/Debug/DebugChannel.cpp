@@ -3,6 +3,7 @@
 #include<string>
 
 #include<hgl/log/Log.h>
+#include<hgl/log/LogMessage.h>
 #include<hgl/log/LogModules.h>
 #include<hgl/utf.h>
 #include<hgl/type/Smart.h>
@@ -603,6 +604,8 @@ namespace hgl::debug
     void ApplyLogFilterConfig()
     {
         using namespace hgl::logger;
+
+        SetLogTimestampEnabled(ConfigBool("log","timestamp","ULRE_LOG_TIMESTAMP",true));
 
         const toml::value &root=ConfigRootRef();
 

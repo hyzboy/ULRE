@@ -17,6 +17,18 @@ ObjectLogger/宏
 
 `RingBufferLogger` 默认 2048 条、正文截断 1024 字节；初始化 `InitLogger()` 时自动挂入 Logger 列表。
 结构化记录不依赖 Console/File 是否开启，供 DebugBridge 增量拉取。
+`RingBufferLogger::Record` 仅保存 `file_id`/`category_id`/`thread_id`/整数 `level` 与 `timestamp_us`
+（不再复制文件名/类别名/线程名字符串）；`CMCore` 用 `LogInternFileName` 驻留表分配稳定 `file_id`，
+并由 DebugBridge 维护增量字典。
+
+### 时间采样屏蔽
+
+`ULRE_DEBUG.toml` 的 `[log] timestamp = false`（或环境变量 `ULRE_LOG_TIMESTAMP=0`，运行期
+`SetLogTimestampEnabled(false)`）关闭后：
+
+- `ObjectLogger::EmitRaw` 跳过 `GetUptimeUs()`，`timestamp_us` 恒为 0；
+- Console/File 前缀跳过日历时间 `ToDateTime()`；
+- `sequence_id` 仍严格递增，外部查看器泳道自动退化为按 `sequence_id` 排列。
 
 ## DebugBridge RPC
 
@@ -32,10 +44,16 @@ ObjectLogger/宏
 | `category_id` / `category` | uint64 / string | 按类别过滤 |
 | `thread_id` | uint64 | 按线程过滤 |
 | `frame_serial` | uint64 | 按帧号过滤 |
+| `known_dict_seq` | uint64 | 客户端已持有的字典版本；0/省略返回全量字典 |
 
-返回：`valid`、`logs[]`（每条含 `sequence_id/timestamp_us/thread_id/thread_name/frame_serial/
-object_logger_id/object_id/object_type_id/category_id/category_name/instance_name/level/file/line/text/
-text_length/text_truncated`）、`count`、`next_sequence`、`latest_sequence`、`dropped_count`、`ring_capacity`。
+返回：`valid`、`logs[]`（每条为 ID 化紧凑记录：`sequence_id/timestamp_us/thread_id/frame_serial/
+object_logger_id/object_id/object_type_id/category_id/file_id/line/level/text/text_length/text_truncated`，
+其中 `level` 为整数枚举 `0..6`）、`count`、`next_sequence`、`latest_sequence`、`dropped_count`、
+`ring_capacity`、`dict_delta`。
+
+`dict_delta` 结构：`seq`（本次字典版本）、`full`（是否全量）、`boot_wall_time_us`（进程启动墙钟
+Unix epoch 微秒，用于本地时间换算：`wall_time_us = boot_wall_time_us + timestamp_us`）、
+`files/categories/threads`（各为 `[{id,name}]` 增量数组，仅包含 `known_dict_seq` 之后新增或变更项）。
 
 ### `set_log_filter`
 
@@ -59,5 +77,8 @@ category 与 outputter 至少提供一个；两者同时提供时调用 `SetLogC
 - 独立外部查看器位于 `Tools/ulre-telemetry-viewer/`（`python viewer.py` 启动 HTTP 仪表盘，
   支持 `--record` / `--replay`）；MCP 工具层已暴露 `get_logs` / `set_log_filter` /
   `get_telemetry_frame`。
-- `ULRE_DEBUG.toml` 的 `[log_levels]` / `[log_outputters]` 在 `AppFramework` 初始化日志后应用，
-  不修改 `[channels]` 的热路径门控语义。
+- `ULRE_DEBUG.toml` 的 `[log] timestamp` / `[log_levels]` / `[log_outputters]` 在 `AppFramework`
+  初始化日志后应用，不修改 `[channels]` 的热路径门控语义。
+- 独立查看器（`Tools/ulre-telemetry-viewer/`）本地缓存 `dict_delta` 并还原 `file_id/category_id/
+  thread_id/level/timestamp_us`；离线 JSONL 元数据内嵌字典，回放时可直接还原。
+  若 `[log] timestamp=false`，查看器显示 `-` 时间并按 `sequence_id` 排列线程泳道。

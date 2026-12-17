@@ -99,6 +99,7 @@ TOOLS = [
             "category_id": {"type": "integer", "minimum": 1},
             "thread_id": {"type": "integer", "minimum": 0},
             "frame_serial": {"type": "integer", "minimum": 0},
+            "known_dict_seq": {"type": "integer", "minimum": 0},
         }},
     },
     {

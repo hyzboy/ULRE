@@ -53,6 +53,12 @@ profui    = true    # 屏显 DEBUG PROF 覆盖层（开启即强制 FrameProfile
 # 注意：写成字符串时上面逐个通道的 true/false 不再生效。
 # ----------------------------------------------------------------------------
 
+[log]
+# timestamp = false  # 关闭每条日志的 GetUptimeUs 采样（RingBuffer timestamp_us=0；
+#                    # 控制台/文件前缀也跳过日历时间），仅保留 sequence_id 严格顺序。
+#                    # 也可用环境变量 ULRE_LOG_TIMESTAMP=0 覆盖。
+timestamp = true
+
 [log_levels]
 # 运行时日志过滤（不替代上面的 [channels] 热路径门控）：
 # 类别名 -> verbose/debug/info/notice/warning/error/fatal

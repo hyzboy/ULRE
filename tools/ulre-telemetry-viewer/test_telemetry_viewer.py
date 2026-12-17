@@ -90,6 +90,49 @@ class StoreTests(unittest.TestCase):
             self.assertEqual(summary["frames"][-1]["frame_serial"], 101)
             self.assertEqual(summary["logs"][0]["text"], "message 1")
 
+    def test_id_dictionary_and_timestamp_suppression(self):
+        store = TelemetryStore()
+        store.apply_dictionary({
+            "seq": 3, "full": True,
+            "boot_wall_time_us": 1_700_000_000_000_000,
+            "files": [{"id": 1, "name": "src/render/foo.cpp"}],
+            "categories": [{"id": 2, "name": "RenderCategory"}],
+            "threads": [{"id": 9, "name": "render-main"}],
+        })
+        self.assertTrue(store.add_log({
+            "sequence_id": 1, "timestamp_us": 5000, "thread_id": 9,
+            "frame_serial": 7, "category_id": 2, "file_id": 1,
+            "line": 42, "level": 4, "text": "id only",
+        }))
+        self.assertTrue(store.add_log({
+            "sequence_id": 2, "timestamp_us": 0, "thread_id": 9,
+            "frame_serial": 7, "category_id": 2, "file_id": 1,
+            "line": 43, "level": 2, "text": "no timestamp",
+        }))
+        logs = store.filtered_logs()
+        self.assertEqual(len(logs), 2)
+        first = logs[0]
+        self.assertEqual(first["file"], "src/render/foo.cpp")
+        self.assertEqual(first["category_name"], "RenderCategory")
+        self.assertEqual(first["thread_name"], "render-main")
+        self.assertEqual(first["level"], "warning")
+        self.assertEqual(first["wall_time_us"], 1_700_000_000_005_000)
+        second = logs[1]
+        self.assertEqual(second["level"], "info")
+        self.assertEqual(second["timestamp_us"], 0)
+        self.assertEqual(second["wall_time_us"], 0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "id_session.jsonl")
+            store.export_jsonl(path)
+            loaded = TelemetryStore.load_jsonl(path)
+            loaded_logs = loaded.filtered_logs()
+            self.assertEqual(loaded_logs[0]["file"], "src/render/foo.cpp")
+            self.assertEqual(loaded_logs[0]["category_name"], "RenderCategory")
+            self.assertEqual(loaded_logs[1]["timestamp_us"], 0)
+            self.assertEqual(loaded.dict_seq, 3)
+            self.assertEqual(loaded.boot_wall_time_us, 1_700_000_000_000_000)
+
     def test_live_recorder(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "record.jsonl")

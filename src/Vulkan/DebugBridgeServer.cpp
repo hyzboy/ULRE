@@ -24,6 +24,8 @@
 #include<hgl/log/RingBufferLogger.h>
 #include<hgl/ecs/support/storage/FrameProfiler.h>
 #include<hgl/type/ValueArray.h>
+#include<hgl/type/UnorderedMap.h>
+#include<hgl/sync/Mutex.h>
 #include "DebugBridgeProtocol.h"
 #include "DebugBridgeJson.h"
 #include<hgl/vk/VkContractAliases.h>
@@ -108,6 +110,130 @@ static const char *LogLevelName(const hgl::LogLevel level)
     }
 }
 
+struct LogDictionaryState
+{
+    hgl::Mutex lock;
+    uint64_t seq=0;
+    uint64_t boot_wall_time_us=0;
+    hgl::UnorderedMap<uint64_t,uint8_t> seen_files;
+    hgl::UnorderedMap<uint64_t,uint8_t> seen_categories;
+    hgl::UnorderedMap<uint64_t,OSString> seen_threads;
+    nlohmann::json history=nlohmann::json::array();
+};
+
+static LogDictionaryState &GetLogDictionaryState()
+{
+    static LogDictionaryState state;
+    return state;
+}
+
+static AnsiString OsToUtf8Ansi(const OSString &text)
+{
+    const U8String u8=ToU8String(text);
+    return AnsiString(reinterpret_cast<const char*>(u8.c_str()),static_cast<int>(u8.Length()));
+}
+
+static void AppendLogDictEntry(LogDictionaryState &state,const char *kind,const uint64_t id,const AnsiString &name)
+{
+    ++state.seq;
+    state.history.push_back({
+        {"seq",state.seq},
+        {"kind",kind},
+        {"id",id},
+        {"name",name.c_str()}});
+}
+
+static void SyncLogDictionaryLocked(LogDictionaryState &state)
+{
+    using namespace hgl::logger;
+
+    if(state.boot_wall_time_us==0)
+        state.boot_wall_time_us=GetLogBootWallTimeUs();
+
+    const int file_count=GetLogFileNameCount();
+    for(int i=0;i<file_count;++i)
+    {
+        uint32_t id=0;
+        AnsiString name;
+        if(!GetLogFileNameByIndex(i,id,name))
+            continue;
+        if(state.seen_files.ContainsKey(id))
+            continue;
+
+        state.seen_files.Add(id,1);
+        AppendLogDictEntry(state,"file",id,name);
+    }
+
+    const int category_count=GetLogCategoryCount();
+    for(int i=0;i<category_count;++i)
+    {
+        LogCategoryId id=0;
+        OSString name;
+        if(!GetLogCategoryByIndex(i,id,name))
+            continue;
+        if(state.seen_categories.ContainsKey(id))
+            continue;
+
+        state.seen_categories.Add(id,1);
+        const AnsiString utf8=OsToUtf8Ansi(name);
+        AppendLogDictEntry(state,"category",id,utf8);
+    }
+
+    const int thread_count=GetLogThreadCount();
+    for(int i=0;i<thread_count;++i)
+    {
+        uint64_t id=0;
+        OSString name;
+        if(!GetLogThreadByIndex(i,id,name))
+            continue;
+
+        const OSString *seen=state.seen_threads.GetValuePointer(id);
+        if(seen&&*seen==name)
+            continue;
+
+        if(!state.seen_threads.Update(id,name))
+            state.seen_threads.Add(id,name);
+
+        const AnsiString utf8=OsToUtf8Ansi(name);
+        AppendLogDictEntry(state,"thread",id,utf8);
+    }
+}
+
+static nlohmann::json MakeLogDictDelta(const uint64_t known_dict_seq)
+{
+    LogDictionaryState &state=GetLogDictionaryState();
+    hgl::MutexLock lock(&state.lock);
+    SyncLogDictionaryLocked(state);
+
+    nlohmann::json files=nlohmann::json::array();
+    nlohmann::json categories=nlohmann::json::array();
+    nlohmann::json threads=nlohmann::json::array();
+
+    for(const auto &entry:state.history)
+    {
+        const uint64_t entry_seq=entry["seq"].get<uint64_t>();
+        if(entry_seq<=known_dict_seq)
+            continue;
+
+        nlohmann::json item={{"id",entry["id"]},{"name",entry["name"]}};
+
+        if(entry["kind"]=="file")
+            files.push_back(item);
+        else if(entry["kind"]=="category")
+            categories.push_back(item);
+        else if(entry["kind"]=="thread")
+            threads.push_back(item);
+    }
+
+    return nlohmann::json{
+        {"seq",state.seq},
+        {"full",known_dict_seq==0},
+        {"boot_wall_time_us",state.boot_wall_time_us},
+        {"files",files},
+        {"categories",categories},
+        {"threads",threads}};
+}
+
 static nlohmann::json MakeLogsJSON(const debug_bridge::Request &request,const bool force_frame_filter=false,const uint64_t forced_frame=0)
 {
     using namespace hgl::logger;
@@ -162,6 +288,10 @@ static nlohmann::json MakeLogsJSON(const debug_bridge::Request &request,const bo
                                          static_cast<LogCategoryId>(category_id),
                                          thread_id,filter_frame,frame_serial);
 
+    uint64_t known_dict_seq=0;
+    if(!request.HasParam("known_dict_seq")||!request.GetParamUInt64("known_dict_seq",known_dict_seq))
+        known_dict_seq=0;
+
     nlohmann::json logs=nlohmann::json::array();
     uint64_t next_sequence=after_sequence;
     for(uint32_t i=0;i<count;++i)
@@ -171,17 +301,14 @@ static nlohmann::json MakeLogsJSON(const debug_bridge::Request &request,const bo
             {"sequence_id",rec.sequence_id},
             {"timestamp_us",rec.timestamp_us},
             {"thread_id",rec.thread_id},
-            {"thread_name",rec.thread_name},
             {"frame_serial",rec.frame_serial},
             {"object_logger_id",rec.object_logger_id},
             {"object_id",rec.object_id},
             {"object_type_id",rec.object_type_id},
             {"category_id",rec.category_id},
-            {"category_name",rec.category_name},
-            {"instance_name",rec.instance_name},
-            {"level",LogLevelName(rec.level)},
-            {"file",rec.file_name},
+            {"file_id",rec.file_id},
             {"line",rec.line},
+            {"level",static_cast<int>(rec.level)},
             {"text",rec.text},
             {"text_length",rec.text_length},
             {"text_truncated",rec.text_truncated!=0}});
@@ -195,7 +322,8 @@ static nlohmann::json MakeLogsJSON(const debug_bridge::Request &request,const bo
         {"next_sequence",next_sequence},
         {"latest_sequence",ring->GetLatestSequence()},
         {"dropped_count",ring->GetDroppedCount()},
-        {"ring_capacity",ring->GetCapacity()}};
+        {"ring_capacity",ring->GetCapacity()},
+        {"dict_delta",MakeLogDictDelta(known_dict_seq)}};
 }
 
 static nlohmann::json SetLogFilterJSON(const debug_bridge::Request &request)

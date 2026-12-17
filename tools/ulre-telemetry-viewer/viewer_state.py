@@ -47,13 +47,18 @@ class ViewerState:
                     result = self.client.call("get_logs", {
                         "after_sequence": self.cursor,
                         "max_count": 512,
+                        "known_dict_seq": self.store.dict_seq,
                     })
                     if not result.get("valid"):
                         raise DebugBridgeError(result.get("error") or "get_logs failed")
+                    delta = result.get("dict_delta")
+                    if isinstance(delta, dict):
+                        self.store.apply_dictionary(delta)
                     logs = result.get("logs") or []
                     for rec in logs:
-                        if self.store.add_log(rec):
-                            self._record_log(rec)
+                        resolved = self.store.resolve_record(rec)
+                        if self.store.add_log(resolved):
+                            self._record_log(resolved)
                     self.store.update_log_status(
                         latest_sequence=result.get("latest_sequence"),
                         dropped_count=result.get("dropped_count"),

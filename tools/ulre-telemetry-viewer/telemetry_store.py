@@ -57,6 +57,78 @@ class TelemetryStore:
         self.connected = False
         self.last_error = None
         self.last_poll_time = 0.0
+        self.dict_seq = 0
+        self.boot_wall_time_us = 0
+        self.files = {}
+        self.categories = {}
+        self.threads = {}
+
+    def apply_dictionary(self, delta):
+        """Apply a dict_delta from DebugBridge (or a legacy snapshot)."""
+        if not isinstance(delta, dict):
+            return
+        with self._lock:
+            if delta.get("full"):
+                self.files = {}
+                self.categories = {}
+                self.threads = {}
+                self.dict_seq = 0
+            for entry in delta.get("files") or []:
+                if isinstance(entry, dict) and entry.get("id") is not None:
+                    self.files[int(entry["id"])] = str(entry.get("name") or "")
+            for entry in delta.get("categories") or []:
+                if isinstance(entry, dict) and entry.get("id") is not None:
+                    self.categories[int(entry["id"])] = str(entry.get("name") or "")
+            for entry in delta.get("threads") or []:
+                if isinstance(entry, dict) and entry.get("id") is not None:
+                    self.threads[int(entry["id"])] = str(entry.get("name") or "")
+            if delta.get("seq") is not None:
+                self.dict_seq = int(delta["seq"])
+            if delta.get("boot_wall_time_us") is not None:
+                self.boot_wall_time_us = int(delta["boot_wall_time_us"])
+
+    def snapshot_dictionary(self):
+        with self._lock:
+            return {
+                "seq": self.dict_seq,
+                "boot_wall_time_us": self.boot_wall_time_us,
+                "files": [{"id": k, "name": v} for k, v in sorted(self.files.items())],
+                "categories": [{"id": k, "name": v} for k, v in sorted(self.categories.items())],
+                "threads": [{"id": k, "name": v} for k, v in sorted(self.threads.items())],
+            }
+
+    def resolve_record(self, record):
+        """Return a record with IDs resolved to display text where possible."""
+        if not isinstance(record, dict):
+            return record
+        resolved = dict(record)
+        with self._lock:
+            file_id = _int_or_none(resolved.get("file_id"))
+            if file_id and not resolved.get("file"):
+                resolved["file"] = self.files.get(file_id, "")
+            category_id = _int_or_none(resolved.get("category_id"))
+            if category_id and not resolved.get("category_name"):
+                resolved["category_name"] = self.categories.get(category_id, "")
+            thread_id = _int_or_none(resolved.get("thread_id"))
+            if thread_id is not None and not resolved.get("thread_name"):
+                resolved["thread_name"] = self.threads.get(thread_id, "")
+            if not resolved.get("thread_name") and thread_id is not None:
+                resolved["thread_name"] = f"thread {thread_id}"
+            level = resolved.get("level")
+            if isinstance(level, int):
+                resolved["level"] = LEVELS[level] if 0 <= level < len(LEVELS) else "info"
+            elif isinstance(level, str):
+                resolved["level"] = level.lower()
+            else:
+                resolved["level"] = "info"
+            timestamp_us = _int_or_none(resolved.get("timestamp_us")) or 0
+            resolved["timestamp_us"] = timestamp_us
+            boot_wall = self.boot_wall_time_us
+            if timestamp_us > 0 and boot_wall > 0:
+                resolved["wall_time_us"] = boot_wall + timestamp_us
+            else:
+                resolved["wall_time_us"] = 0
+        return resolved
 
     def add_log(self, record):
         if not isinstance(record, dict):
@@ -64,10 +136,11 @@ class TelemetryStore:
         seq = _int_or_none(record.get("sequence_id"))
         if seq is None:
             return False
+        resolved = self.resolve_record(record)
         with self._lock:
             if seq in self._log_sequences:
                 return False
-            self._logs.append(record)
+            self._logs.append(resolved)
             self._log_sequences.add(seq)
             if len(self._logs) > self.max_logs:
                 old = self._logs.pop(0)
@@ -180,6 +253,8 @@ class TelemetryStore:
                 "total_log_count": len(self._logs),
                 "log_count": len(logs),
                 "frame_count": len(frames),
+                "dict_seq": self.dict_seq,
+                "boot_wall_time_us": self.boot_wall_time_us,
                 "logs": logs,
                 "threads": threads,
                 "categories": categories,
@@ -192,9 +267,13 @@ class TelemetryStore:
         with self._lock:
             meta = {"latest_sequence": self.latest_sequence,
                     "dropped_count": self.dropped_count,
-                    "ring_capacity": self.ring_capacity}
+                    "ring_capacity": self.ring_capacity,
+                    "dict_seq": self.dict_seq,
+                    "boot_wall_time_us": self.boot_wall_time_us}
             logs = list(self._logs)
             frames = list(self._frames)
+            dictionary = self.snapshot_dictionary()
+        meta["dictionary"] = dictionary
         recorder = JsonlRecorder(path, meta)
         try:
             for rec in logs:
@@ -225,6 +304,13 @@ class TelemetryStore:
                     if isinstance(meta, dict):
                         store.dropped_count = int(meta.get("dropped_count") or 0)
                         store.ring_capacity = int(meta.get("ring_capacity") or 0)
+                        dictionary = meta.get("dictionary")
+                        if isinstance(dictionary, dict):
+                            full = dict(dictionary)
+                            full["full"] = True
+                            store.apply_dictionary(full)
+                elif kind == "dict":
+                    store.apply_dictionary(entry.get("delta"))
                 elif kind == "log":
                     store.add_log(entry.get("record"))
                 elif kind == "frame":
