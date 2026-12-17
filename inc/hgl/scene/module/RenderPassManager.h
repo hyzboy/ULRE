@@ -43,14 +43,14 @@ private:
                                         const ValueArray<VkAttachmentDescription> &desc_list,
                                         const ValueArray<VkSubpassDescription> &subpass,
                                         const ValueArray<VkSubpassDependency> &dependency,
-                                        const vk::RenderbufferInfo *);
+                                        const vk::RenderAttachmentInfo *);
 
     /// 从索引里摘掉指向该通道的条目（只摘名字，不碰槽位）。
     void EraseIndexByPayload(const vk::RenderPass *);
 
 public:
 
-    vk::RenderPass *    AcquireRenderPass(   const vk::RenderbufferInfo *,const uint subpass_count=2);
+    vk::RenderPass *    AcquireRenderPass(   const vk::RenderAttachmentInfo *,const uint subpass_count=2);
     vk::RenderPass *    AcquireDepthOnlyRenderPass(VkFormat depth_format);
 
 public: // 身份与借用

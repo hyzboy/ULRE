@@ -70,7 +70,7 @@
 #include <hgl/mtl/PipelineConfig.h>
 #include <hgl/ShaderCompilerAPI.h>
 #include <hgl/vk/VKRenderPass.h>
-#include <hgl/vk/VKRenderbufferInfo.h>
+#include <hgl/vk/VKRenderAttachmentInfo.h>
 #include <hgl/mtl/MaterialRecipeRegistry.h>
 #include <hgl/core/ResourceTelemetryLedger.h>
 #include <hgl/io/FileInputStream.h>
@@ -914,7 +914,7 @@ namespace
             const int publishers_before_pass = ledger.GetPublisherCount();
 
             // ForwardColor 需颜色附件：1 color(R8G8B8A8) + depth(D32)。
-            RenderbufferInfo rbi(VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_D32_SFLOAT);
+            RenderAttachmentInfo rbi(VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_D32_SFLOAT);
             pass = rpm->AcquireRenderPass(&rbi);
             if (!Check(pass != nullptr,
                        "PL8 真机必须能建 R8G8B8A8+D32 颜色通道（失败即缺陷）"))

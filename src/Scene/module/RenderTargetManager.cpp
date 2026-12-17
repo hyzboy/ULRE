@@ -18,7 +18,7 @@
 #include <hgl/vk/Format.h>
 #include <hgl/vk/VKFramebuffer.h>
 #include <hgl/vk/VKImageView.h>
-#include <hgl/vk/VKRenderbufferInfo.h>
+#include <hgl/vk/VKRenderAttachmentInfo.h>
 #include <hgl/vk/VKRenderPass.h>
 #include <hgl/vk/VKRenderTargetData.h>
 #include<hgl/vk/VKOffscreenRenderTarget.h>

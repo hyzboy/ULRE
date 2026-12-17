@@ -147,7 +147,7 @@ namespace hgl::vk
     class RenderPass;
     struct RenderPassOptions;
     struct RenderTargetData;
-    class RenderbufferInfo;
+    class RenderAttachmentInfo;
     struct RenderingAttachment;
     struct ResourceCloseBlockage;
     struct ResourceLease;
@@ -188,7 +188,7 @@ namespace hgl::vk
     struct SwapchainFrameSync;
     struct SwapchainImage;
     class SwapchainRenderTarget;
-    class SwapchainRenderbufferInfo;
+    class SwapchainRenderAttachmentInfo;
     struct SyncContrastDetail;
     struct SyncContrastOptions;
     struct SyncContrastReport;

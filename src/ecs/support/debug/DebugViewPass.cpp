@@ -25,7 +25,7 @@
 #include<hgl/vk/DebugViewState.h>
 #include<hgl/vk/VKRenderTargetSwapchain.h>
 #include<hgl/vk/VKOffscreenRenderTarget.h>
-#include<hgl/vk/VKRenderbufferInfo.h>
+#include<hgl/vk/VKRenderAttachmentInfo.h>
 #include<hgl/vk/VKTexture.h>
 #include<hgl/vk/CommandBuffer.h>
 #include<hgl/vk/Device.h>

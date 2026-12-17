@@ -4,7 +4,7 @@
 #include<hgl/vk/VKRenderPass.h>
 #include<hgl/vk/PhysicalDevice.h>
 #include<hgl/vk/Device.h>
-#include<hgl/vk/VKRenderbufferInfo.h>
+#include<hgl/vk/VKRenderAttachmentInfo.h>
 #include<hgl/vk/VKObjectNameBuilder.h>
 #include<cstdint>
 
@@ -81,7 +81,7 @@ inline void CreateColorAttachmentReference(VkAttachmentReference *ref_list, uint
 inline void CreateDepthAttachmentReference(VkAttachmentReference *depth_ref,uint index)             {CreateAttachmentReference(depth_ref,   index,1    ,VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);}
 inline void CreateInputAttachmentReference(VkAttachmentReference *ref_list, uint start,uint count)  {CreateAttachmentReference(ref_list,    start,count,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);}
 
-bool CreateAttachmentDescription(ValueArray<VkAttachmentDescription> &desc_list,const vk::RenderbufferInfo *rbi)
+bool CreateAttachmentDescription(ValueArray<VkAttachmentDescription> &desc_list,const vk::RenderAttachmentInfo *rbi)
 {
     const uint image_count=rbi->GetColorCount();
 
@@ -411,7 +411,7 @@ bool RenderPassManager::ReleaseRenderPass(const RenderPassHandle handle)
 
 namespace
 {
-    AnsiString GenerateRenderPassKey(const vk::RenderbufferInfo *rbi,const uint8 subpass_count)
+    AnsiString GenerateRenderPassKey(const vk::RenderAttachmentInfo *rbi,const uint8 subpass_count)
     {
         AnsiString key;
         hgl::Sprintf(key,
@@ -436,7 +436,7 @@ vk::RenderPass *RenderPassManager::CreateRenderPass(const AnsiString &name,
                                                 const ValueArray<VkAttachmentDescription> &desc_list,
                                                 const ValueArray<VkSubpassDescription> &subpass,
                                                 const ValueArray<VkSubpassDependency> &dependency,
-                                                const vk::RenderbufferInfo *rbi)
+                                                const vk::RenderAttachmentInfo *rbi)
 {
     const VkFormat depth_format=rbi->GetDepthFormat();
 
@@ -459,7 +459,7 @@ vk::RenderPass *RenderPassManager::CreateRenderPass(const AnsiString &name,
     return(new vk::RenderPass(GetDevice(),name,render_pass,rbi->GetColorFormatList(),depth_format));
 }
 
-vk::RenderPass *RenderPassManager::AcquireRenderPass(const vk::RenderbufferInfo *rbi,const uint subpass_count)
+vk::RenderPass *RenderPassManager::AcquireRenderPass(const vk::RenderAttachmentInfo *rbi,const uint subpass_count)
 {
 
     {
@@ -563,7 +563,7 @@ vk::RenderPass *RenderPassManager::AcquireRenderPass(const vk::RenderbufferInfo 
 
 vk::RenderPass *RenderPassManager::AcquireDepthOnlyRenderPass(const VkFormat depth_format)
 {
-    vk::RenderbufferInfo rbi;
+    vk::RenderAttachmentInfo rbi;
     if(!rbi.SetDepth(depth_format))
         return nullptr;
 

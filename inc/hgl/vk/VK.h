@@ -8,7 +8,7 @@
 #include<hgl/vk/Format.h>
 #include<hgl/graph/contracts/PrimitiveType.h>
 #include<hgl/vk/VKStruct.h>
-#include<hgl/vk/VKRenderbufferInfo.h>
+#include<hgl/vk/VKRenderAttachmentInfo.h>
 #include<cstring>
 #include<hgl/vk/VkContractAliases.h>
 

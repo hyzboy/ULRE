@@ -69,7 +69,7 @@
 #include <hgl/vk/VKObjectNameBuilder.h>
 #include <hgl/vk/Queue.h>
 #include <hgl/vk/VKRenderPass.h>
-#include <hgl/vk/VKRenderbufferInfo.h>
+#include <hgl/vk/VKRenderAttachmentInfo.h>
 #include <hgl/vk/VKSubmissionFaults.h>
 #include <hgl/vk/VKSubmissionToken.h>
 #include <hgl/vk/VKSubmissionTracker.h>
@@ -460,7 +460,7 @@ namespace
                 return false;
             }
 
-            RenderbufferInfo rbi(VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_D32_SFLOAT);
+            RenderAttachmentInfo rbi(VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_D32_SFLOAT);
             pass = rpm->AcquireRenderPass(&rbi);
             if (!Check(pass != nullptr, "真机必须能建 R8G8B8A8+D32 颜色通道（失败即缺陷）"))
             {

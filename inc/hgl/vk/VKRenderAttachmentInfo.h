@@ -4,7 +4,7 @@
 #include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk{
-class RenderbufferInfo
+class RenderAttachmentInfo
 {
 protected:
 
@@ -48,7 +48,7 @@ private:
 
 public:
 
-    RenderbufferInfo()
+    RenderAttachmentInfo()
     {
         ClearDepthStencil();
 
@@ -56,7 +56,7 @@ public:
         depth_final_image_layout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     }
 
-    RenderbufferInfo(const VkFormat format):RenderbufferInfo()
+    RenderAttachmentInfo(const VkFormat format):RenderAttachmentInfo()
     {
         if(!CheckVulkanFormat(format))return;
 
@@ -64,13 +64,13 @@ public:
             color_format_list.Add(format);
     }
 
-    RenderbufferInfo(const VkFormat color,const VkFormat ds):RenderbufferInfo()
+    RenderAttachmentInfo(const VkFormat color,const VkFormat ds):RenderAttachmentInfo()
     {
         AddColor(color);
         SetDepthOrStencil(ds);
     }
 
-    RenderbufferInfo(const VkFormat *cl,const uint32_t count,const VkFormat ds):RenderbufferInfo()
+    RenderAttachmentInfo(const VkFormat *cl,const uint32_t count,const VkFormat ds):RenderAttachmentInfo()
     {
         for(uint32_t i=0;i<count;i++)
         {
@@ -81,7 +81,7 @@ public:
         SetDepthOrStencil(ds);
     }
 
-    RenderbufferInfo(const ValueArray<VkFormat> &cl,const VkFormat ds):RenderbufferInfo(cl.GetData(),cl.GetCount(),ds){}
+    RenderAttachmentInfo(const ValueArray<VkFormat> &cl,const VkFormat ds):RenderAttachmentInfo(cl.GetData(),cl.GetCount(),ds){}
 
     bool AddColor(const VkFormat format)
     {
@@ -172,13 +172,13 @@ public:
 
     const VkImageLayout     GetColorLayout()const{return color_final_image_layout;}
     const VkImageLayout     GetDepthLayout()const{return depth_final_image_layout;}
-};//class RenderbufferFormatInfo
+};//class RenderAttachmentInfo
 
-class SwapchainRenderbufferInfo:public RenderbufferInfo
+class SwapchainRenderAttachmentInfo:public RenderAttachmentInfo
 {
 public:
 
-    SwapchainRenderbufferInfo(const VkFormat cf,const VkFormat df):RenderbufferInfo(cf,df)
+    SwapchainRenderAttachmentInfo(const VkFormat cf,const VkFormat df):RenderAttachmentInfo(cf,df)
     {
         this->color_final_image_layout=VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
         this->depth_final_image_layout=VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
@@ -187,20 +187,20 @@ public:
     const bool      IsSwapchain()const override{return true;}
 };//
 
-class FramebufferInfo:public RenderbufferInfo
+class FramebufferInfo:public RenderAttachmentInfo
 {
     VkExtent2D extent;
 
 public:
 
-    using RenderbufferInfo::RenderbufferInfo;
+    using RenderAttachmentInfo::RenderAttachmentInfo;
 
-    FramebufferInfo(const VkFormat format,const VkExtent2D &ext):RenderbufferInfo(format)
+    FramebufferInfo(const VkFormat format,const VkExtent2D &ext):RenderAttachmentInfo(format)
     {
         extent=ext;
     }
 
-    FramebufferInfo(const VkFormat format,const uint32_t w,const uint32_t h):RenderbufferInfo(format)
+    FramebufferInfo(const VkFormat format,const uint32_t w,const uint32_t h):RenderAttachmentInfo(format)
     {
         SetExtent(w,h);
     }
@@ -220,7 +220,7 @@ public:
 
     const uint32_t GetWidth()const{return extent.width;}
     const uint32_t GetHeight()const{return extent.height;}
-};//class FramebufferInfo:public RenderbufferFormatInfo
+};//class FramebufferInfo:public RenderAttachmentInfo
 }//namespace hgl::vk
 
 #include<hgl/vk/VkFwd.h>

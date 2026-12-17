@@ -11,7 +11,7 @@
 #include<hgl/vk/DeviceAttribute.h>
 #include<hgl/vk/PhysicalDevice.h>
 #include<hgl/vk/CommandBuffer.h>
-#include<hgl/vk/VKRenderbufferInfo.h>
+#include<hgl/vk/VKRenderAttachmentInfo.h>
 #include<hgl/vk/VKTexture.h>
 #include<hgl/vk/VKTextureCreateInfo.h>
 #include<hgl/vk/VKRenderTargetSwapchain.h>
@@ -301,7 +301,7 @@ SwapchainModule::SwapchainModule(GraphicsContext *gc,RenderTargetObserver *obser
 
     auto *dev_attr=GetDevAttr();
 
-    vk::SwapchainRenderbufferInfo rbi(dev_attr->surface_format.format,dev_attr->physical_device->GetDepthFormat());
+    vk::SwapchainRenderAttachmentInfo rbi(dev_attr->surface_format.format,dev_attr->physical_device->GetDepthFormat());
     sc_render_pass=rp_manager->AcquireRenderPass(&rbi);
 
 #ifdef _DEBUG
