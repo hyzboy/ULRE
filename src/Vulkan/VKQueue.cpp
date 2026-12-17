@@ -11,6 +11,7 @@
 #include<hgl/sync/Atomic.h>
 #include<hgl/debug/DebugChannel.h>
 #include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include<cstdint>
 #include<cstdlib>
 #include<hgl/vk/VkContractAliases.h>
@@ -296,7 +297,7 @@ bool Queue::IsLastSubmitComplete() const
     const SubmissionQueryResult result=tracker->QueryToken(token);
 
     if(result!=SubmissionQueryResult::Complete && result!=SubmissionQueryResult::Pending)
-        GLogError("[FENCE] IsLastSubmitComplete failed result=%d slot=%u submit=%llu queue=%p",
+        MLogError(Vulkan, "[FENCE] IsLastSubmitComplete failed result=%d slot=%u submit=%llu queue=%p",
                   static_cast<int>(result),slot,
                   static_cast<unsigned long long>(serial),(void*)queue);
 

@@ -1,4 +1,5 @@
-﻿#include<hgl/vk/VKDebugUtils.h>
+#include<hgl/log/LogModules.h>
+#include<hgl/vk/VKDebugUtils.h>
 #include<hgl/vk/Device.h>
 #include<hgl/vk/VkContractAliases.h>
 
@@ -29,7 +30,7 @@ void DebugUtils::SetName(VkObjectType type,uint64_t handle,const char *name)
 
     if(type==VK_OBJECT_TYPE_UNKNOWN)
     {
-        GLogError("DebugUtils::SetName(%s): type is VK_OBJECT_TYPE_UNKNOWN", name);
+        MLogError(Vulkan, "DebugUtils::SetName(%s): type is VK_OBJECT_TYPE_UNKNOWN", name);
         //return;
     }
 

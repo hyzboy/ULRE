@@ -17,6 +17,7 @@
 #include<hgl/debug/DebugChannel.h>
 #include<hgl/Macro.h>
 #include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk{
@@ -85,7 +86,7 @@ Semaphore *SwapchainRenderTarget::EnsureMainLane()
         return nullptr;
     }
 
-    GLogInfo("[SwapchainRenderTarget] 主帧车道（A1 timeline 信号量）就位（延迟创建）");
+    MLogInfo(Vulkan, "[SwapchainRenderTarget] 主帧车道（A1 timeline 信号量）就位（延迟创建）");
     return main_lane;
 }
 

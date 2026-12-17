@@ -9,6 +9,7 @@
 #include<hgl/sync/Mutex.h>
 #include<hgl/time/Time.h>
 #include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include "DebugBridgeJson.h"
 #include<cstring>
 #include<cstdio>
@@ -265,7 +266,7 @@ uint32_t FrameDebugger::CollectPending()
             {
                 result.valid=false;
                 result.error="write_failed";
-                GLogError(u8"[FrameDebugger] Capture write failed: %s",request.name);
+                MLogError(Vulkan, u8"[FrameDebugger] Capture write failed: %s",request.name);
             }
             else
                 result.error=nullptr;
@@ -277,7 +278,7 @@ uint32_t FrameDebugger::CollectPending()
         if(result.valid)
             collected++;
         else
-            GLogError(u8"[FrameDebugger] Capture failed: %s (%s)",request.name,result.error);
+            MLogError(Vulkan, u8"[FrameDebugger] Capture failed: %s (%s)",request.name,result.error);
 
         Requests()[i].kind=RequestKind::None;
     }

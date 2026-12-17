@@ -1,4 +1,4 @@
-﻿#include<hgl/vk/DebugBridgeServer.h>
+#include<hgl/vk/DebugBridgeServer.h>
 #include<hgl/vk/RenderHealthLedger.h>
 #include<hgl/vk/FrameDebugger.h>
 #include<hgl/vk/DebugCaptureQueue.h>
@@ -19,6 +19,7 @@
 #include<hgl/core/ResourceTelemetryLedger.h>
 #include<hgl/time/Time.h>
 #include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include<hgl/log/LogMessage.h>
 #include<hgl/log/RingBufferLogger.h>
 #include<hgl/ecs/support/storage/FrameProfiler.h>
@@ -1531,7 +1532,7 @@ bool DebugBridgeServer::StartServer()
     stop_event=CreateEventW(nullptr,TRUE,FALSE,nullptr);
     if(!stop_event)
     {
-        GLogError(u8"[DebugBridge] CreateEvent failed: %u",static_cast<unsigned>(GetLastError()));
+        MLogError(Vulkan, u8"[DebugBridge] CreateEvent failed: %u",static_cast<unsigned>(GetLastError()));
         return false;
     }
     if(Start()) return true;
@@ -1550,7 +1551,7 @@ void DebugBridgeServer::StopServer()
     {
         if(!StopAndJoin())
         {
-            GLogError(u8"[DebugBridge] Failed to stop server thread");
+            MLogError(Vulkan, u8"[DebugBridge] Failed to stop server thread");
             return;
         }
         CloseHandle(stop_event);
@@ -1586,7 +1587,7 @@ bool DebugBridgeServer::Execute()
         const DWORD error=GetLastError();
         if(error!=ERROR_PIPE_BUSY)
         {
-            GLogError(u8"[DebugBridge] CreateNamedPipe failed: %u",static_cast<unsigned>(error));
+            MLogError(Vulkan, u8"[DebugBridge] CreateNamedPipe failed: %u",static_cast<unsigned>(error));
             return false;
         }
         hgl::SleepSecond(0.025);
@@ -1594,7 +1595,7 @@ bool DebugBridgeServer::Execute()
 
     if(pipe_handle==INVALID_HANDLE_VALUE)
     {
-        GLogError(u8"[DebugBridge] CreateNamedPipe failed: %u",static_cast<unsigned>(GetLastError()));
+        MLogError(Vulkan, u8"[DebugBridge] CreateNamedPipe failed: %u",static_cast<unsigned>(GetLastError()));
         return false;
     }
 
@@ -1611,7 +1612,7 @@ bool DebugBridgeServer::Execute()
     hgl::ValueArray<char> request_buffer;
     if(!request_buffer.Resize(static_cast<int>(kMaxRequestBytes)))
     {
-        GLogError(u8"[DebugBridge] Request buffer allocation failed");
+        MLogError(Vulkan, u8"[DebugBridge] Request buffer allocation failed");
         DisconnectNamedPipe(pipe_handle);
         CloseHandle(pipe_handle);
         pipe_handle=INVALID_HANDLE_VALUE;
@@ -2288,7 +2289,7 @@ bool DebugBridgeServer::Execute()
     if(SendPipeResponse(pipe_handle,stop_event,parsed.GetId(),result,protocol_error))
         WaitForClientClose(pipe_handle,stop_event);
     else if(!IsStopRequested())
-        GLogError(u8"[DebugBridge] Failed to send pipe response");
+        MLogError(Vulkan, u8"[DebugBridge] Failed to send pipe response");
     DisconnectNamedPipe(pipe_handle);
     CloseHandle(pipe_handle);
     pipe_handle=INVALID_HANDLE_VALUE;

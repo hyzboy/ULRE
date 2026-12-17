@@ -1,5 +1,6 @@
-﻿#include<hgl/vk/VKDebugOut.h>
+#include<hgl/vk/VKDebugOut.h>
 #include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 
 #include<iostream>
 #include<hgl/vk/VkContractAliases.h>
@@ -91,11 +92,11 @@ namespace
                                             const VkDebugUtilsMessengerCallbackDataEXT *pCallbackData)
     {
         if(messageSeverity&VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT)
-            GLogError   (pCallbackData->pMessage) else
-        if(messageSeverity&VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT) GLogWarning (pCallbackData->pMessage) else
-        if(messageSeverity&VK_DEBUG_UTILS_MESSAGE_SEVERITY_INFO_BIT_EXT)    GLogInfo    (pCallbackData->pMessage) else
-        if(messageSeverity&VK_DEBUG_UTILS_MESSAGE_SEVERITY_VERBOSE_BIT_EXT) GLogVerbose (pCallbackData->pMessage) else
-                                                                            GLogNotice  (pCallbackData->pMessage)
+            MLogError(Vulkan, pCallbackData->pMessage) else
+        if(messageSeverity&VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT) MLogWarning(Vulkan, pCallbackData->pMessage) else
+        if(messageSeverity&VK_DEBUG_UTILS_MESSAGE_SEVERITY_INFO_BIT_EXT)    MLogInfo(Vulkan, pCallbackData->pMessage) else
+        if(messageSeverity&VK_DEBUG_UTILS_MESSAGE_SEVERITY_VERBOSE_BIT_EXT) MLogVerbose(Vulkan, pCallbackData->pMessage) else
+                                                                            MLogNotice(Vulkan, pCallbackData->pMessage)
 
 
         return VK_FALSE;
@@ -157,11 +158,11 @@ namespace
                             + "] " + AnsiString(pMsg);
 
         if(msgFlags&VK_DEBUG_REPORT_ERROR_BIT_EXT)
-            GLogError   (msg_string) else
-        if(msgFlags&VK_DEBUG_REPORT_WARNING_BIT_EXT)            GLogWarning (msg_string) else
-        if(msgFlags&VK_DEBUG_REPORT_PERFORMANCE_WARNING_BIT_EXT)GLogNotice  (msg_string) else
-        if(msgFlags&VK_DEBUG_REPORT_INFORMATION_BIT_EXT)        GLogInfo    (msg_string) else
-        if(msgFlags&VK_DEBUG_REPORT_DEBUG_BIT_EXT)              GLogDebug   (msg_string)
+            MLogError(Vulkan, msg_string) else
+        if(msgFlags&VK_DEBUG_REPORT_WARNING_BIT_EXT)            MLogWarning(Vulkan, msg_string) else
+        if(msgFlags&VK_DEBUG_REPORT_PERFORMANCE_WARNING_BIT_EXT)MLogNotice(Vulkan, msg_string) else
+        if(msgFlags&VK_DEBUG_REPORT_INFORMATION_BIT_EXT)        MLogInfo(Vulkan, msg_string) else
+        if(msgFlags&VK_DEBUG_REPORT_DEBUG_BIT_EXT)              MLogDebug(Vulkan, msg_string)
 
         return VK_FALSE;
     }

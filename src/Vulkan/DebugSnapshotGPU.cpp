@@ -15,6 +15,7 @@
 #include<hgl/type/UnorderedMap.h>
 #include<hgl/debug/DebugChannel.h>
 #include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include<cstdio>
 #include<cstring>
 #include<hgl/vk/VkContractAliases.h>
@@ -489,7 +490,7 @@ namespace hgl::vk
             {
                 if(state.scope_depth>=kMaxScopeDepth)
                 {
-                    GLogWarning("[SnapshotGPU] scope stack full, skip nested frame");
+                    MLogWarning(Vulkan, "[SnapshotGPU] scope stack full, skip nested frame");
                     return 0;
                 }
                 state.scope_stack[state.scope_depth].token=state.active_frame_token;
@@ -580,7 +581,7 @@ namespace hgl::vk
         const uint32_t occurrence=AcquireOccurrence(state,pass_name,boundary);
         if(occurrence==UINT32_MAX)
         {
-            GLogWarning("[SnapshotGPU] pass occurrence table full, skip '%s'",pass_name);
+            MLogWarning(Vulkan, "[SnapshotGPU] pass occurrence table full, skip '%s'",pass_name);
             return;
         }
 
@@ -873,7 +874,7 @@ namespace hgl::vk
                 // vkQueueWaitIdle 按规范只返回 SUCCESS/DEVICE_LOST，此分支理论不可达。
                 // BufferOwner 析构无条件 vkDestroyBuffer——持 staging 跨过设备销毁是 UB，
                 // 故显式失败并有意泄漏（Discard），由进程退出/驱动回收。
-                GLogError("[SnapshotGPU] shutdown: member %u of request %llu unproven, staging leaked intentionally",
+                MLogError(Vulkan, "[SnapshotGPU] shutdown: member %u of request %llu unproven, staging leaked intentionally",
                           e.member_index,static_cast<unsigned long long>(e.request_id));
                 (void)e.staging.Finish();
                 FailEntry(state,i,"shutdown_unproven");

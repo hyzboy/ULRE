@@ -1,4 +1,5 @@
-﻿#include<hgl/vk/CommandBuffer.h>
+﻿#include<hgl/log/LogModules.h>
+#include<hgl/vk/CommandBuffer.h>
 #include<hgl/vk/VKRenderPass.h>
 #include<hgl/vk/VKFramebuffer.h>
 #include<hgl/vk/DeviceAttribute.h>
@@ -676,7 +677,7 @@ void RenderCmdBuffer::DrawMeshTasks(const uint32_t group_count_x,const uint32_t 
     if(use_set.HasRegistrationRefusal())
     {
         if(use_set.ShouldLogRegistrationRefusal())
-            GLogError(u8"[CMD] draw skipped: use registration refused cmd=%p",(void*)cmd_buf);
+            MLogError(Vulkan, u8"[CMD] draw skipped: use registration refused cmd=%p",(void*)cmd_buf);
         return;
     }
 
@@ -691,7 +692,7 @@ void RenderCmdBuffer::DrawMeshTasksIndirect(VkBuffer buffer,VkDeviceSize offset,
     if(use_set.HasRegistrationRefusal())
     {
         if(use_set.ShouldLogRegistrationRefusal())
-            GLogError(u8"[CMD] draw-indirect skipped: use registration refused cmd=%p",(void*)cmd_buf);
+            MLogError(Vulkan, u8"[CMD] draw-indirect skipped: use registration refused cmd=%p",(void*)cmd_buf);
         return;
     }
 
@@ -714,7 +715,7 @@ void RenderCmdBuffer::DrawMeshTasksIndirectCount(VkBuffer buffer,VkDeviceSize of
     if(use_set.HasRegistrationRefusal())
     {
         if(use_set.ShouldLogRegistrationRefusal())
-            GLogError(u8"[CMD] draw-indirect-count skipped: use registration refused cmd=%p",(void*)cmd_buf);
+            MLogError(Vulkan, u8"[CMD] draw-indirect-count skipped: use registration refused cmd=%p",(void*)cmd_buf);
         return;
     }
 

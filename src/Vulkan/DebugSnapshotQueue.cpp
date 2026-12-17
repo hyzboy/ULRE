@@ -7,6 +7,7 @@
 #include<hgl/utf.h>
 #include<hgl/debug/DebugChannel.h>
 #include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include<cstdio>
 #include<cstring>
 #include<hgl/vk/VkContractAliases.h>
@@ -698,7 +699,7 @@ namespace hgl::vk
             slot->created_us=GetTimeUs();
             slot->expires_at_ms=GetUptimeMs()+input.timeout_ms;
             slot->state=RequestState::Queued;
-            GLogDebug(u8"[Snapshot] request %llu queued: world=%llu frames=%u points=%u buffers=%u staging=%llu",
+            MLogDebug(Vulkan, u8"[Snapshot] request %llu queued: world=%llu frames=%u points=%u buffers=%u staging=%llu",
                       static_cast<unsigned long long>(slot->request_id),
                       static_cast<unsigned long long>(input.world_id),
                       input.frame_count,input.point_count,input.buffer_count,
@@ -886,7 +887,7 @@ namespace hgl::vk
                 entry.id=world_id;
                 return true;
             }
-        GLogWarning(u8"[Snapshot] world registry full (%u)",kMaxWorlds);
+        MLogWarning(Vulkan, u8"[Snapshot] world registry full (%u)",kMaxWorlds);
         return false;
     }
 
@@ -928,7 +929,7 @@ namespace hgl::vk
                 entry.cap=capability;
                 return true;
             }
-        GLogWarning(u8"[Snapshot] point capability registry full (%u)",kMaxPointCapabilities);
+        MLogWarning(Vulkan, u8"[Snapshot] point capability registry full (%u)",kMaxPointCapabilities);
         return false;
     }
 

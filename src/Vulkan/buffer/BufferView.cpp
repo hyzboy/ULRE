@@ -1,5 +1,6 @@
 ﻿#include<hgl/vk/buffer/BufferView.h>
 #include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk{
@@ -30,7 +31,7 @@ void BufferView::ReportDeadOnce() const
     // 一个视图一生只吼一次：判死后调用方往往还会逐元素地问一遍，
     // 不去重会把日志刷满，反而盖掉真正的首次现场。
     dead_reported_ = true;
-    GLogError(u8"BufferView 拒绝访问：数据源 BufferOwner 已判死（退役进行中 / 域已关闭 / 所有权已移交）");
+    MLogError(Vulkan, u8"BufferView 拒绝访问：数据源 BufferOwner 已判死（退役进行中 / 域已关闭 / 所有权已移交）");
 }
 
 void BufferView::SetBuffer(BufferOwner *buf)
@@ -93,14 +94,14 @@ void BufferView::AttachWindow(void *ptr, VkDeviceSize size_bytes, BufferOwner *h
     {
         // 没有宿主就铸不出存活令牌 ⇒ 这条窗口永远判不死。宁可拒绝挂接，
         // 也不留一个「看起来像窗口、实则无人能对它的生死负责」的状态。
-        GLogError(u8"BufferView::AttachWindow 拒绝：外部窗口必须交出宿主载荷，否则无从判定生死");
+        MLogError(Vulkan, u8"BufferView::AttachWindow 拒绝：外部窗口必须交出宿主载荷，否则无从判定生死");
         UnmapWindow();
         return;
     }
 
     if(buffer && buffer != host_owner)
     {
-        GLogError(u8"BufferView::AttachWindow 拒绝：宿主载荷与视图已绑定的数据源不是同一个");
+        MLogError(Vulkan, u8"BufferView::AttachWindow 拒绝：宿主载荷与视图已绑定的数据源不是同一个");
         UnmapWindow();
         return;
     }

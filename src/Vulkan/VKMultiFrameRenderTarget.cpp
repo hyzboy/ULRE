@@ -1,3 +1,4 @@
+#include<hgl/log/LogModules.h>
 #include<hgl/vk/VKMultiFrameRenderTarget.h>
 #include<hgl/vk/Device.h>
 #include<hgl/vk/Queue.h>
@@ -64,7 +65,7 @@ bool MultiFrameRenderTarget::TxRetireActiveRefs(FrameSubmission &tx,const char *
         const FrameDiag bd = tx.BeginRetire(key);
         if(!bd.Ok())
         {
-            GLogError("[%s] TxRetireActiveRefs BeginRetire 失败 domain=%llu kind=%u idx=%u gen=%u "
+            MLogError(Vulkan, "[%s] TxRetireActiveRefs BeginRetire 失败 domain=%llu kind=%u idx=%u gen=%u "
                      "status=%s reason=%s (%s)",
                      GetTxLogTag(),
                      (unsigned long long)key.HighWord(),(unsigned)key.Kind(),(unsigned)key.Index(),key.Generation(),
@@ -79,7 +80,7 @@ bool MultiFrameRenderTarget::TxRetireActiveRefs(FrameSubmission &tx,const char *
         const RetireGateResult gate = tx.QueryRetireGate(lease);
         if(!gate.IsReady())
         {
-            GLogError("[%s] TxRetireActiveRefs 退休门未就绪 domain=%llu kind=%u idx=%u gen=%u "
+            MLogError(Vulkan, "[%s] TxRetireActiveRefs 退休门未就绪 domain=%llu kind=%u idx=%u gen=%u "
                      "gate=%s reason=%s pending_deps=%u bound=%u first_serial=%llu (%s)",
                      GetTxLogTag(),
                      (unsigned long long)key.HighWord(),(unsigned)key.Kind(),(unsigned)key.Index(),key.Generation(),
@@ -91,7 +92,7 @@ bool MultiFrameRenderTarget::TxRetireActiveRefs(FrameSubmission &tx,const char *
         const FrameDiag cd = tx.ConfirmPayloadReleased(key);
         if(!cd.Ok())
         {
-            GLogError("[%s] TxRetireActiveRefs ConfirmPayloadReleased 失败 domain=%llu kind=%u idx=%u gen=%u "
+            MLogError(Vulkan, "[%s] TxRetireActiveRefs ConfirmPayloadReleased 失败 domain=%llu kind=%u idx=%u gen=%u "
                      "status=%s reason=%s (%s)",
                      GetTxLogTag(),
                      (unsigned long long)key.HighWord(),(unsigned)key.Kind(),(unsigned)key.Index(),key.Generation(),
@@ -116,7 +117,7 @@ bool MultiFrameRenderTarget::TxProveSubmitted(const uint32_t slot,const char *wh
 
     if(qid==0u)
     {
-        GLogError("[%s] 槽缺少队列,无法证明完成 slot=%u (%s)",GetTxLogTag(),slot,why);
+        MLogError(Vulkan, "[%s] 槽缺少队列,无法证明完成 slot=%u (%s)",GetTxLogTag(),slot,why);
         return false;
     }
 
@@ -127,7 +128,7 @@ bool MultiFrameRenderTarget::TxProveSubmitted(const uint32_t slot,const char *wh
     {
         if(deps[i].queue_instance!=qid)
         {
-            GLogError("[%s] 存在外来队列依赖 slot=%u dep_queue=%llu 本槽队列=%llu serial=%llu ⇒ 无法证明 (%s)",
+            MLogError(Vulkan, "[%s] 存在外来队列依赖 slot=%u dep_queue=%llu 本槽队列=%llu serial=%llu ⇒ 无法证明 (%s)",
                      GetTxLogTag(),slot,
                      (unsigned long long)deps[i].queue_instance,(unsigned long long)qid,
                      (unsigned long long)deps[i].token.submit_serial,why);
@@ -138,7 +139,7 @@ bool MultiFrameRenderTarget::TxProveSubmitted(const uint32_t slot,const char *wh
                                                  DependencyCompletion::Complete);
         if(!rd.Ok())
         {
-            GLogError("[%s] ReportCompletion 被拒 slot=%u serial=%llu status=%s reason=%s",
+            MLogError(Vulkan, "[%s] ReportCompletion 被拒 slot=%u serial=%llu status=%s reason=%s",
                      GetTxLogTag(),slot,(unsigned long long)deps[i].token.submit_serial,
                      FrameSubmitStatusName(rd.status),rd.reason);
             return false;
@@ -166,7 +167,7 @@ bool MultiFrameRenderTarget::TxConvergeForReuse(const uint32_t slot)
     {
         AnsiString line;
         tx.AppendReportLine(line);
-        GLogError("[%s] BeginRender 事务冻结⇒硬阻塞该槽 slot=%u state=%s reason=%s | %s",
+        MLogError(Vulkan, "[%s] BeginRender 事务冻结⇒硬阻塞该槽 slot=%u state=%s reason=%s | %s",
                  GetTxLogTag(),slot,FrameSubmissionStateName(st),tx.GetLastDiag().reason,line.c_str());
         return false;
     }
@@ -175,7 +176,7 @@ bool MultiFrameRenderTarget::TxConvergeForReuse(const uint32_t slot)
     {
         AnsiString line;
         tx.AppendReportLine(line);
-        GLogError("[%s] BeginRender 事务已隔离⇒硬阻塞该槽 slot=%u | %s",
+        MLogError(Vulkan, "[%s] BeginRender 事务已隔离⇒硬阻塞该槽 slot=%u | %s",
                  GetTxLogTag(),slot,line.c_str());
         return false;
     }
@@ -186,7 +187,7 @@ bool MultiFrameRenderTarget::TxConvergeForReuse(const uint32_t slot)
         {
             AnsiString line;
             tx.AppendReportLine(line);
-            GLogError("[%s] BeginRender 引用未能退休⇒硬阻塞该槽 slot=%u | %s",
+            MLogError(Vulkan, "[%s] BeginRender 引用未能退休⇒硬阻塞该槽 slot=%u | %s",
                      GetTxLogTag(),slot,line.c_str());
             return false;
         }
@@ -211,7 +212,7 @@ bool MultiFrameRenderTarget::TxConvergeForReuse(const uint32_t slot)
     const FrameDiag dd = tx.RequestDiscard("slot-reuse-unsubmitted");
     if(!dd.Ok())
     {
-        GLogError("[%s] BeginRender RequestDiscard 失败 slot=%u state=%s status=%s reason=%s",
+        MLogError(Vulkan, "[%s] BeginRender RequestDiscard 失败 slot=%u state=%s status=%s reason=%s",
                  GetTxLogTag(),slot,FrameSubmissionStateName(st),
                  FrameSubmitStatusName(dd.status),dd.reason);
         return false;
@@ -238,7 +239,7 @@ void MultiFrameRenderTarget::TxOpenFrame(const uint32_t slot,const char *label,
 
     if(!tx.Open(tx_frame_serial,0u,kFrameSubmissionDefaultMaxRefs,label))
     {
-        GLogError("[%s] TxOpen 失败 slot=%u state=%s frame=%llu",
+        MLogError(Vulkan, "[%s] TxOpen 失败 slot=%u state=%s frame=%llu",
                  GetTxLogTag(),slot,FrameSubmissionStateName(tx.GetState()),
                  (unsigned long long)tx_frame_serial);
         return;
@@ -266,7 +267,7 @@ void MultiFrameRenderTarget::TxOpenFrame(const uint32_t slot,const char *label,
         }
         else
         {
-            GLogWarning("[%s] TxOpen 附件引用被拒 slot=%u index=%u status=%s reason=%s",
+            MLogWarning(Vulkan, "[%s] TxOpen 附件引用被拒 slot=%u index=%u status=%s reason=%s",
                        GetTxLogTag(),slot,i,FrameSubmitStatusName(ad.status),ad.reason);
         }
     }
@@ -275,7 +276,7 @@ void MultiFrameRenderTarget::TxOpenFrame(const uint32_t slot,const char *label,
 
     if(acquired==0u && expect>0u)
     {
-        GLogError("[%s] TxOpen 附件引用全部未取得 slot=%u expect=%u frame=%llu ⇒ 本帧将被阻塞",
+        MLogError(Vulkan, "[%s] TxOpen 附件引用全部未取得 slot=%u expect=%u frame=%llu ⇒ 本帧将被阻塞",
                  GetTxLogTag(),slot,expect,(unsigned long long)tx_frame_serial);
     }
 }
@@ -292,7 +293,7 @@ void MultiFrameRenderTarget::TxConfirmPendingDiscard(const uint32_t slot)
     const FrameDiag cd = tx.ConfirmDiscard(TxOwner(),"cmdbuf-reset");
     if(!cd.Ok())
     {
-        GLogError("[%s] TxConfirmPendingDiscard 失败 slot=%u status=%s reason=%s",
+        MLogError(Vulkan, "[%s] TxConfirmPendingDiscard 失败 slot=%u status=%s reason=%s",
                  GetTxLogTag(),slot,FrameSubmitStatusName(cd.status),cd.reason);
         return;
     }
@@ -315,7 +316,7 @@ void MultiFrameRenderTarget::TxMarkEnd(const uint32_t slot,const bool ended,cons
         const FrameDiag md = tx.MarkRecorded(TxOwner());
         if(!md.Ok())
         {
-            GLogError("[%s] TxMarkEnd MarkRecorded 失败 slot=%u state=%s status=%s reason=%s",
+            MLogError(Vulkan, "[%s] TxMarkEnd MarkRecorded 失败 slot=%u state=%s status=%s reason=%s",
                      GetTxLogTag(),slot,FrameSubmissionStateName(tx.GetState()),
                      FrameSubmitStatusName(md.status),md.reason);
         }
@@ -327,7 +328,7 @@ void MultiFrameRenderTarget::TxMarkEnd(const uint32_t slot,const bool ended,cons
         TxAuditAddDiscards(1);
     else if(dd.status!=FrameSubmitStatus::Already)
     {
-        GLogError("[%s] TxMarkEnd RequestDiscard 失败 slot=%u state=%s status=%s reason=%s",
+        MLogError(Vulkan, "[%s] TxMarkEnd RequestDiscard 失败 slot=%u state=%s status=%s reason=%s",
                  GetTxLogTag(),slot,FrameSubmissionStateName(tx.GetState()),
                  FrameSubmitStatusName(dd.status),dd.reason);
     }
@@ -347,7 +348,7 @@ void MultiFrameRenderTarget::TxRetireSubmittedSlots(const char *why)
         {
             AnsiString line;
             txs[slot].AppendReportLine(line);
-            GLogWarning("[%s] 排空后仍未退休 slot=%u（下次复用该槽时重试）| %s",
+            MLogWarning(Vulkan, "[%s] 排空后仍未退休 slot=%u（下次复用该槽时重试）| %s",
                        GetTxLogTag(),slot,line.c_str());
         }
     }
@@ -373,7 +374,7 @@ void MultiFrameRenderTarget::TxRetireAll(const char *proof)
         {
             AnsiString line;
             tx.AppendReportLine(line);
-            GLogError("[%s] 事务无法收敛（冻结/隔离）slot=%u state=%s | %s",
+            MLogError(Vulkan, "[%s] 事务无法收敛（冻结/隔离）slot=%u state=%s | %s",
                      GetTxLogTag(),slot,FrameSubmissionStateName(st),line.c_str());
             continue;
         }
@@ -391,7 +392,7 @@ void MultiFrameRenderTarget::TxRetireAll(const char *proof)
             {
                 if(deps[i].queue_instance!=qid)
                 {
-                    GLogError("[%s] 存在外来队列依赖 slot=%u dep_queue=%llu (%s)",
+                    MLogError(Vulkan, "[%s] 存在外来队列依赖 slot=%u dep_queue=%llu (%s)",
                              GetTxLogTag(),slot,
                              (unsigned long long)deps[i].queue_instance,why);
                     proven = false;
@@ -412,7 +413,7 @@ void MultiFrameRenderTarget::TxRetireAll(const char *proof)
             {
                 AnsiString line;
                 tx.AppendReportLine(line);
-                GLogError("[%s] 事务引用未退休 slot=%u | %s",
+                MLogError(Vulkan, "[%s] 事务引用未退休 slot=%u | %s",
                          GetTxLogTag(),slot,line.c_str());
             }
             continue;
@@ -421,7 +422,7 @@ void MultiFrameRenderTarget::TxRetireAll(const char *proof)
         const FrameDiag dd = tx.RequestDiscard("rt-retire-unsubmitted");
         if(!dd.Ok())
         {
-            GLogError("[%s] RequestDiscard 失败 slot=%u state=%s status=%s reason=%s",
+            MLogError(Vulkan, "[%s] RequestDiscard 失败 slot=%u state=%s status=%s reason=%s",
                      GetTxLogTag(),slot,FrameSubmissionStateName(tx.GetState()),
                      FrameSubmitStatusName(dd.status),dd.reason);
             continue;
@@ -430,7 +431,7 @@ void MultiFrameRenderTarget::TxRetireAll(const char *proof)
         const FrameDiag cd = tx.ConfirmDiscard(TxOwner(),"rt-retire");
         if(!cd.Ok())
         {
-            GLogError("[%s] ConfirmDiscard 失败 slot=%u status=%s reason=%s",
+            MLogError(Vulkan, "[%s] ConfirmDiscard 失败 slot=%u status=%s reason=%s",
                      GetTxLogTag(),slot,FrameSubmitStatusName(cd.status),cd.reason);
             continue;
         }

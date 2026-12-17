@@ -19,6 +19,7 @@
 #include<hgl/mtl/ShaderCompilerProfileAPI.h>
 
 #include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include<hgl/vk/VkContractAliases.h>
 
 #include<hgl/mtl/MtlIncludes.h>
@@ -34,12 +35,12 @@ void LogSurfaceFormat(const VkSurfaceFormatKHR &sf)
     const Format *    vf=GetVulkanFormat(sf.format);
     const ColorSpace *cs=GetVulkanColorSpace(sf.colorSpace);
 
-    GLogDebug("%-10s, %s", vf->name, cs->name);
+    MLogDebug(Vulkan, "%-10s, %s", vf->name, cs->name);
 }
 
 void LogSurfaceFormat(const VkSurfaceFormatList &surface_formats_list)
 {
-    GLogDebug("Current physics device support %u surface format", surface_formats_list.GetCount());
+    MLogDebug(Vulkan, "Current physics device support %u surface format", surface_formats_list.GetCount());
 
     for(auto &sf:surface_formats_list)
         LogSurfaceFormat(sf);
@@ -216,7 +217,7 @@ namespace
         VkResult res = vkCreateDescriptorPool(device,&dp_create_info,nullptr,&desc_pool);
         if(res != VK_SUCCESS)
         {
-            GLogError(u8"vkCreateDescriptorPool 失败，VkResult = %d", int(res));
+            MLogError(Vulkan, u8"vkCreateDescriptorPool 失败，VkResult = %d", int(res));
             return(VK_NULL_HANDLE);
         }
 
@@ -226,17 +227,17 @@ namespace
 
     void LogDeviceCreateInfo(const VkDeviceCreateInfo *create_info, const VkResult result)
     {
-        GLogError(u8"vkCreateDevice 失败，VkResult = %d", int(result));
-        GLogError(u8"  queueCreateInfoCount = %u", create_info->queueCreateInfoCount);
+        MLogError(Vulkan, u8"vkCreateDevice 失败，VkResult = %d", int(result));
+        MLogError(Vulkan, u8"  queueCreateInfoCount = %u", create_info->queueCreateInfoCount);
         for(uint32_t i = 0; i < create_info->queueCreateInfoCount; ++i)
         {
             const auto &q = create_info->pQueueCreateInfos[i];
-            GLogError(u8"    Queue[%u]: family = %u, count = %u", i, q.queueFamilyIndex, q.queueCount);
+            MLogError(Vulkan, u8"    Queue[%u]: family = %u, count = %u", i, q.queueFamilyIndex, q.queueCount);
         }
-        GLogError(u8"  enabledExtensionCount = %u", create_info->enabledExtensionCount);
+        MLogError(Vulkan, u8"  enabledExtensionCount = %u", create_info->enabledExtensionCount);
         for(uint32_t i = 0; i < create_info->enabledExtensionCount; ++i)
         {
-            GLogError(u8"    Extension[%u]: %s", i, create_info->ppEnabledExtensionNames[i]);
+            MLogError(Vulkan, u8"    Extension[%u]: %s", i, create_info->ppEnabledExtensionNames[i]);
         }
 
         struct GenericVkHeader
@@ -245,7 +246,7 @@ namespace
             const void *pNext;
         };
 
-        GLogError(u8"  pNext 链节点:");
+        MLogError(Vulkan, u8"  pNext 链节点:");
         const void *curr = create_info->pNext;
         uint32_t node_index = 0;
         while(curr)
@@ -256,62 +257,62 @@ namespace
             case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_DRAW_PARAMETERS_FEATURES:
             {
                 const auto *f = static_cast<const VkPhysicalDeviceShaderDrawParametersFeatures *>(curr);
-                GLogError(u8"    [%u] ShaderDrawParametersFeatures (sType=%d): shaderDrawParameters=%d",
+                MLogError(Vulkan, u8"    [%u] ShaderDrawParametersFeatures (sType=%d): shaderDrawParameters=%d",
                           node_index, int(hdr->sType), int(f->shaderDrawParameters));
                 break;
             }
             case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES:
             {
                 const auto *f = static_cast<const VkPhysicalDeviceVulkan12Features *>(curr);
-                GLogError(u8"    [%u] Vulkan12Features (sType=%d): scalarBlockLayout=%d, 8BitAccess=%d, bufferDeviceAddress=%d, drawIndirectCount=%d",
+                MLogError(Vulkan, u8"    [%u] Vulkan12Features (sType=%d): scalarBlockLayout=%d, 8BitAccess=%d, bufferDeviceAddress=%d, drawIndirectCount=%d",
                           node_index, int(hdr->sType), int(f->scalarBlockLayout), int(f->storageBuffer8BitAccess), int(f->bufferDeviceAddress), int(f->drawIndirectCount));
                 break;
             }
             case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_16BIT_STORAGE_FEATURES:
             {
                 const auto *f = static_cast<const VkPhysicalDevice16BitStorageFeatures *>(curr);
-                GLogError(u8"    [%u] 16BitStorageFeatures (sType=%d): storageBuffer16BitAccess=%d, uniformAndStorageBuffer16BitAccess=%d",
+                MLogError(Vulkan, u8"    [%u] 16BitStorageFeatures (sType=%d): storageBuffer16BitAccess=%d, uniformAndStorageBuffer16BitAccess=%d",
                           node_index, int(hdr->sType), int(f->storageBuffer16BitAccess), int(f->uniformAndStorageBuffer16BitAccess));
                 break;
             }
             case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES:
             {
                 const auto *f = static_cast<const VkPhysicalDeviceVulkan13Features *>(curr);
-                GLogError(u8"    [%u] Vulkan13Features (sType=%d): dynamicRendering=%d, maintenance4=%d, synchronization2=%d",
+                MLogError(Vulkan, u8"    [%u] Vulkan13Features (sType=%d): dynamicRendering=%d, maintenance4=%d, synchronization2=%d",
                           node_index, int(hdr->sType), int(f->dynamicRendering), int(f->maintenance4), int(f->synchronization2));
                 break;
             }
             case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_4_FEATURES:
             {
                 const auto *f = static_cast<const VkPhysicalDeviceVulkan14Features *>(curr);
-                GLogError(u8"    [%u] Vulkan14Features (sType=%d): indexTypeUint8=%d",
+                MLogError(Vulkan, u8"    [%u] Vulkan14Features (sType=%d): indexTypeUint8=%d",
                           node_index, int(hdr->sType), int(f->indexTypeUint8));
                 break;
             }
             case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_FEATURES_EXT:
             {
                 const auto *f = static_cast<const VkPhysicalDeviceMeshShaderFeaturesEXT *>(curr);
-                GLogError(u8"    [%u] MeshShaderFeaturesEXT (sType=%d): taskShader=%d, meshShader=%d, queries=%d",
+                MLogError(Vulkan, u8"    [%u] MeshShaderFeaturesEXT (sType=%d): taskShader=%d, meshShader=%d, queries=%d",
                           node_index, int(hdr->sType), int(f->taskShader), int(f->meshShader), int(f->meshShaderQueries));
                 break;
             }
             case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_FEATURES_EXT:
             {
                 const auto *f = static_cast<const VkPhysicalDeviceExtendedDynamicStateFeaturesEXT *>(curr);
-                GLogError(u8"    [%u] ExtendedDynamicStateFeaturesEXT (sType=%d): extendedDynamicState=%d",
+                MLogError(Vulkan, u8"    [%u] ExtendedDynamicStateFeaturesEXT (sType=%d): extendedDynamicState=%d",
                           node_index, int(hdr->sType), int(f->extendedDynamicState));
                 break;
             }
             case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_3_FEATURES_EXT:
             {
                 const auto *f = static_cast<const VkPhysicalDeviceExtendedDynamicState3FeaturesEXT *>(curr);
-                GLogError(u8"    [%u] ExtendedDynamicState3FeaturesEXT (sType=%d): colorBlend=%d, equation=%d, writeMask=%d, polygonMode=%d",
+                MLogError(Vulkan, u8"    [%u] ExtendedDynamicState3FeaturesEXT (sType=%d): colorBlend=%d, equation=%d, writeMask=%d, polygonMode=%d",
                           node_index, int(hdr->sType), int(f->extendedDynamicState3ColorBlendEnable), int(f->extendedDynamicState3ColorBlendEquation),
                           int(f->extendedDynamicState3ColorWriteMask), int(f->extendedDynamicState3PolygonMode));
                 break;
             }
             default:
-                GLogError(u8"    [%u] 未知 sType = %d, ptr = %p", node_index, int(hdr->sType), curr);
+                MLogError(Vulkan, u8"    [%u] 未知 sType = %d, ptr = %p", node_index, int(hdr->sType), curr);
                 break;
             }
             curr = hdr->pNext;
@@ -352,7 +353,7 @@ bool DeviceCreator::IsDescriptorBufferSupported() const
 #if HGL_OS == HGL_OS_Windows
     if(::GetModuleHandleA("renderdoc.dll") != nullptr)
     {
-        GLogInfo(u8"[VKDeviceCreater] 检测到 RenderDoc 正在截帧 (renderdoc.dll 已加载)，自动禁用 Descriptor Buffer 并回退到 DescriptorPool");
+        MLogInfo(Vulkan, u8"[VKDeviceCreater] 检测到 RenderDoc 正在截帧 (renderdoc.dll 已加载)，自动禁用 Descriptor Buffer 并回退到 DescriptorPool");
         return false;
     }
 
@@ -361,13 +362,13 @@ bool DeviceCreator::IsDescriptorBufferSupported() const
     || ::GetEnvironmentVariableA(kDisableDescriptorBufferEnv, env_buf, sizeof(env_buf)) > 0
     || ::GetEnvironmentVariableA(kRenderDocCaptureEnv, env_buf, sizeof(env_buf)) > 0)
     {
-        GLogInfo(u8"[VKDeviceCreater] 环境变量强制禁用 Descriptor Buffer，回退到 DescriptorPool");
+        MLogInfo(Vulkan, u8"[VKDeviceCreater] 环境变量强制禁用 Descriptor Buffer，回退到 DescriptorPool");
         return false;
     }
 #else
     if(getenv(kForceDescriptorPoolEnv) || getenv(kDisableDescriptorBufferEnv) || getenv(kRenderDocCaptureEnv))
     {
-        GLogInfo(u8"[VKDeviceCreater] 环境变量强制禁用 Descriptor Buffer，回退到 DescriptorPool");
+        MLogInfo(Vulkan, u8"[VKDeviceCreater] 环境变量强制禁用 Descriptor Buffer，回退到 DescriptorPool");
         return false;
     }
 #endif
@@ -459,7 +460,7 @@ VkDevice DeviceCreator::CreateDevice(const uint32_t graphics_family)
         // 强制要求，无回退路径（零兼容）；硬件不支持即 fail-fast。
         if(!dev12.timelineSemaphore)
         {
-            GLogError(u8"[VKDeviceCreater] 硬件不支持 timelineSemaphore，创建设备失败！");
+            MLogError(Vulkan, u8"[VKDeviceCreater] 硬件不支持 timelineSemaphore，创建设备失败！");
             return nullptr;
         }
 
@@ -511,7 +512,7 @@ VkDevice DeviceCreator::CreateDevice(const uint32_t graphics_family)
 
         if(!dev13.synchronization2)
         {
-            GLogError(u8"[VKDeviceCreater] 硬件不支持 synchronization2，创建设备失败！");
+            MLogError(Vulkan, u8"[VKDeviceCreater] 硬件不支持 synchronization2，创建设备失败！");
             return nullptr;
         }
 
@@ -760,7 +761,7 @@ Device *DeviceCreator::CreateRenderDevice()
 
         if(!device_attr->cmd_pipeline_barrier2 || !device_attr->queue_submit2)
         {
-            GLogError(u8"[VKDeviceCreater] 无法获取 vkCmdPipelineBarrier2 或 vkQueueSubmit2 函数指针！");
+            MLogError(Vulkan, u8"[VKDeviceCreater] 无法获取 vkCmdPipelineBarrier2 或 vkQueueSubmit2 函数指针！");
             return nullptr;
         }
     }
@@ -980,7 +981,7 @@ bool DeviceCreator::RequirementCheck()
         || !features12.descriptorBindingSampledImageUpdateAfterBind
         || !features12.runtimeDescriptorArray)
         {
-            GLogError(u8"[DeviceCreator] 物理设备不支持 descriptor indexing（bindless 硬需求）: "
+            MLogError(Vulkan, u8"[DeviceCreator] 物理设备不支持 descriptor indexing（bindless 硬需求）: "
                         u8"descriptorIndexing=%d shaderSampledImageArrayNonUniformIndexing=%d "
                         u8"descriptorBindingPartiallyBound=%d descriptorBindingSampledImageUpdateAfterBind=%d runtimeDescriptorArray=%d",
                 features12.descriptorIndexing,
@@ -997,7 +998,7 @@ bool DeviceCreator::RequirementCheck()
         if(!features12.bufferDeviceAddress
         || !features10.shaderInt64)
         {
-            GLogError(u8"[DeviceCreator] 物理设备不支持 bufferDeviceAddress/shaderInt64（材质数据 Arena 硬需求）: "
+            MLogError(Vulkan, u8"[DeviceCreator] 物理设备不支持 bufferDeviceAddress/shaderInt64（材质数据 Arena 硬需求）: "
                         u8"bufferDeviceAddress=%d shaderInt64=%d",
                 features12.bufferDeviceAddress,
                 features10.shaderInt64);
@@ -1014,7 +1015,7 @@ bool DeviceCreator::RequirementCheck()
         || limits.maxDescriptorSetSamplers             < BindlessTextureManager::kMaxSampler
         || props12.maxDescriptorSetUpdateAfterBindSamplers      < BindlessTextureManager::kMaxSampler)
         {
-            GLogError(u8"[DeviceCreator] 物理设备描述符集上限不足（bindless 硬需求）: "
+            MLogError(Vulkan, u8"[DeviceCreator] 物理设备描述符集上限不足（bindless 硬需求）: "
                         u8"需要 SampledImage=%u / Sampler=%u，实际 %u/%u %u/%u",
                 kRequiredSampledImages,
                 BindlessTextureManager::kMaxSampler,

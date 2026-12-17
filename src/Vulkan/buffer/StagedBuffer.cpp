@@ -2,6 +2,7 @@
 #include<hgl/vk/Device.h>
 #include<hgl/vk/buffer/DeviceMemory.h>
 #include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include<string.h>
 #include<hgl/vk/VkContractAliases.h>
 
@@ -161,7 +162,7 @@ void StagedBuffer::CopyToDevice(VkCommandBuffer cmd)
 
     ClearDirty();
 
-    //GLogInfo("[StagedBuffer] CopyToDevice buffer=%p offset=%llu size=%llu",
+    //MLogInfo(Vulkan, "[StagedBuffer] CopyToDevice buffer=%p offset=%llu size=%llu",
     //         (void *)this,
     //         static_cast<unsigned long long>(copy_region.srcOffset),
     //         static_cast<unsigned long long>(copy_region.size));

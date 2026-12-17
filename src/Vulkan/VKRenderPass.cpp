@@ -9,6 +9,7 @@
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/debug/DebugChannel.h>
 #include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include<hgl/vk/VkContractAliases.h>
 
 #include<hgl/mtl/MtlIncludes.h>
@@ -83,7 +84,7 @@ RenderPass::~RenderPass()
      * 那是「本应被逐管线证据门挡住」的局面。如实报出（此时已无法回退）。 */
     if (HasAnyUnprovenPipelineUses())
     {
-        GLogError(u8"[RenderPass::~RenderPass] 通道析构时仍有管线带着未证明的在飞用途；"
+        MLogError(Vulkan, u8"[RenderPass::~RenderPass] 通道析构时仍有管线带着未证明的在飞用途；"
                     u8"整体释放绕过了逐管线证据门，按 fail-closed 泄漏风险上报");
     }
 
@@ -113,7 +114,7 @@ RenderPass::~RenderPass()
 
         if (duplicate)
         {
-            GLogError(u8"[RenderPass::~RenderPass] 槽表交出重复载荷 0x%llx，已跳过重复销毁"
+            MLogError(Vulkan, u8"[RenderPass::~RenderPass] 槽表交出重复载荷 0x%llx，已跳过重复销毁"
                         u8"（一个管线包装对象只能有一个登记槽位）",
                       (unsigned long long)(uintptr_t)alive[i]);
             continue;
@@ -215,7 +216,7 @@ Pipeline *RenderPass::CreatePipeline(const AnsiString &name,
             // 下一帧重建，而不是把死身份交出去。
             if(!HandleOfPipeline(existing_pipeline).IsValid())
             {
-                GLogWarning("[RenderPass::CreatePipeline] 管线 '%s' 正在退休（身份已释放），"
+                MLogWarning(Vulkan, "[RenderPass::CreatePipeline] 管线 '%s' 正在退休（身份已释放），"
                             "本帧不重建同 VkPipeline 的第二个包装对象；等 DrainDeferredPipelines 回收后重试",
                             existing_pipeline->GetName().c_str());
                 return nullptr;
@@ -322,7 +323,7 @@ Pipeline *RenderPass::CreatePipelineForProgram(ShaderProgram *mtl,
         if(!capacity_ready
          ||tx.PrepareUnnamed(pipeline_slots,p)!=RegistryPrepareResult::Ok)
         {
-            GLogError(u8"[RenderPass] 管线身份预留失败，管线未入表");
+            MLogError(Vulkan, u8"[RenderPass] 管线身份预留失败，管线未入表");
             delete p;
             return(nullptr);
         }
@@ -331,7 +332,7 @@ Pipeline *RenderPass::CreatePipelineForProgram(ShaderProgram *mtl,
 
         if(!pipeline_handle.IsValid())
         {
-            GLogError(u8"[RenderPass] 管线身份提交被否决，管线未入表");
+            MLogError(Vulkan, u8"[RenderPass] 管线身份提交被否决，管线未入表");
             delete p;
             return(nullptr);
         }
@@ -381,7 +382,7 @@ Pipeline *RenderPass::CreatePipeline(ShaderProgram *mtl,const ::hgl::mtl::Materi
     if(!::hgl::mtl::TryGetNormalizedRecipeRenderState(recipe, render_state))
     {
         // 唯一取用口（S4b/D4）：未归一化 ⇒ 明确失败，不再有"静默给默认值"的第二条路。
-        GLogError(u8"[RenderPass::CreatePipeline] recipe not normalized (call NormalizeRecipe at the authoring/acquire boundary): '%s' domain=%s",
+        MLogError(Vulkan, u8"[RenderPass::CreatePipeline] recipe not normalized (call NormalizeRecipe at the authoring/acquire boundary): '%s' domain=%s",
                   recipe.recipe_name.c_str(), ::hgl::mtl::GetMaterialDomainName(recipe.domain));
         return nullptr;
     }
@@ -486,7 +487,7 @@ bool RenderPass::DeclarePipelineFullUseCoverage(const PipelineHandle handle, con
     const bool declared = index->DeclareFullCoverage(identity);
 
     if (!declared)
-        GLogError(u8"[RenderPass::DeclarePipelineFullUseCoverage] 声明用途覆盖失败（索引容量？）: %s",
+        MLogError(Vulkan, u8"[RenderPass::DeclarePipelineFullUseCoverage] 声明用途覆盖失败（索引容量？）: %s",
                   reason ? reason : "unspecified");
 
     return declared;
@@ -520,7 +521,7 @@ bool RenderPass::ReleasePipeline(const PipelineHandle handle)
     {
         const Pipeline *const still_alive = ResolvePipeline(handle);
 
-        GLogWarning(u8"[RenderPass::ReleasePipeline] 管线 '%s' 仍有未证明的用途，拒绝销毁"
+        MLogWarning(Vulkan, u8"[RenderPass::ReleasePipeline] 管线 '%s' 仍有未证明的用途，拒绝销毁"
                     u8"（等命令单元 reset/discard 后再退休）",
                     still_alive ? still_alive->GetName().c_str() : "<unknown>");
         return false;

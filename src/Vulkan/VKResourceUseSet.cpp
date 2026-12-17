@@ -1,3 +1,4 @@
+#include<hgl/log/LogModules.h>
 #include<hgl/vk/VKResourceUseSet.h>
 #include<hgl/vk/DeferredRetirementQueue.h>
 #include<hgl/vk/ResourceUseIndex.h>
@@ -829,7 +830,7 @@ void ResourceUseSet::BindUseIndex(ResourceUseIndex *index)
                 ++stat_unproven;
             }
 
-            GLogError(u8"[ResourceUseSet] 重绑定索引未能登记全部用途(%s)，用途标为不可证明: label=%s",
+            MLogError(Vulkan, u8"[ResourceUseSet] 重绑定索引未能登记全部用途(%s)，用途标为不可证明: label=%s",
                       UseSetIndexSyncResultName(index_sync),label?label:"");
         }
     }

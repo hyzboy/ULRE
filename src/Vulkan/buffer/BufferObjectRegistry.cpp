@@ -4,6 +4,7 @@
 #include<hgl/core/ResourceDomain.h>
 #include<hgl/sync/Mutex.h>
 #include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk
@@ -172,7 +173,7 @@ namespace hgl::vk
 
         // 日志不持锁：格式化可能触发分配/其它锁，避免与登记路径交叉。
         if (deferred)
-            GLogError("[BufferObjectRegistry] identity release deferred: payload=%p",
+            MLogError(Vulkan, "[BufferObjectRegistry] identity release deferred: payload=%p",
                       (void *)payload);
     }
 

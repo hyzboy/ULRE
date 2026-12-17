@@ -1,8 +1,9 @@
-﻿#include<hgl/vk/VK.h>
+#include<hgl/vk/VK.h>
 #include<hgl/vk/VKUUID.h>
 #include<hgl/vk/PhysicalDevice.h>
 
 #include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk{
@@ -10,9 +11,9 @@ namespace
 {
     void DebugOut(const VkPhysicalDeviceFeatures &features)
     {
-        GLogInfo("Vulkan 1.0 features");
+        MLogInfo(Vulkan, "Vulkan 1.0 features");
 
-    #define OUTPUT_PHYSICAL_DEVICE_FEATURE(name)    GLogInfo("%60s: %s", #name, (features.name?"true":"false"));
+    #define OUTPUT_PHYSICAL_DEVICE_FEATURE(name)    MLogInfo(Vulkan, "%60s: %s", #name, (features.name?"true":"false"));
             OUTPUT_PHYSICAL_DEVICE_FEATURE(robustBufferAccess)
             OUTPUT_PHYSICAL_DEVICE_FEATURE(fullDrawIndexUint32)
             OUTPUT_PHYSICAL_DEVICE_FEATURE(imageCubeArray)
@@ -73,9 +74,9 @@ namespace
 
     void DebugOut(const VkPhysicalDeviceVulkan11Features &features)
     {
-        GLogInfo("Vulkan 1.1 features");
+        MLogInfo(Vulkan, "Vulkan 1.1 features");
 
-    #define OUTPUT_PHYSICAL_DEVICE_FEATURE(name)    GLogInfo("%60s: %s", #name, (features.name?"true":"false"));
+    #define OUTPUT_PHYSICAL_DEVICE_FEATURE(name)    MLogInfo(Vulkan, "%60s: %s", #name, (features.name?"true":"false"));
         OUTPUT_PHYSICAL_DEVICE_FEATURE(storageBuffer16BitAccess)
         OUTPUT_PHYSICAL_DEVICE_FEATURE(uniformAndStorageBuffer16BitAccess)
         OUTPUT_PHYSICAL_DEVICE_FEATURE(storagePushConstant16)
@@ -93,9 +94,9 @@ namespace
 
     void DebugOut(const VkPhysicalDeviceVulkan12Features &features)
     {
-        GLogInfo("Vulkan 1.2 features");
+        MLogInfo(Vulkan, "Vulkan 1.2 features");
 
-    #define OUTPUT_PHYSICAL_DEVICE_FEATURE(name)    GLogInfo("%60s: %s", #name, (features.name?"true":"false"));
+    #define OUTPUT_PHYSICAL_DEVICE_FEATURE(name)    MLogInfo(Vulkan, "%60s: %s", #name, (features.name?"true":"false"));
         OUTPUT_PHYSICAL_DEVICE_FEATURE(samplerMirrorClampToEdge)
         OUTPUT_PHYSICAL_DEVICE_FEATURE(drawIndirectCount)
         OUTPUT_PHYSICAL_DEVICE_FEATURE(storageBuffer8BitAccess)
@@ -148,9 +149,9 @@ namespace
 
     void DebugOut(const VkPhysicalDeviceVulkan13Features &features)
     {
-        GLogInfo("Vulkan 1.3 features");
+        MLogInfo(Vulkan, "Vulkan 1.3 features");
 
-    #define OUTPUT_PHYSICAL_DEVICE_FEATURE(name)    GLogInfo("%60s: %s", #name, (features.name?"true":"false"));
+    #define OUTPUT_PHYSICAL_DEVICE_FEATURE(name)    MLogInfo(Vulkan, "%60s: %s", #name, (features.name?"true":"false"));
         OUTPUT_PHYSICAL_DEVICE_FEATURE(robustImageAccess)
         OUTPUT_PHYSICAL_DEVICE_FEATURE(inlineUniformBlock)
         OUTPUT_PHYSICAL_DEVICE_FEATURE(descriptorBindingInlineUniformBlockUpdateAfterBind)
@@ -171,9 +172,9 @@ namespace
 
     void DebugOut(const VkPhysicalDeviceVulkan14Features &features)
     {
-        GLogInfo("Vulkan 1.4 features");
+        MLogInfo(Vulkan, "Vulkan 1.4 features");
 
-    #define OUTPUT_PHYSICAL_DEVICE_FEATURE(name)    GLogInfo("%60s: %s", #name, (features.name?"true":"false"));
+    #define OUTPUT_PHYSICAL_DEVICE_FEATURE(name)    MLogInfo(Vulkan, "%60s: %s", #name, (features.name?"true":"false"));
         OUTPUT_PHYSICAL_DEVICE_FEATURE(globalPriorityQuery)
         OUTPUT_PHYSICAL_DEVICE_FEATURE(shaderSubgroupRotate)
         OUTPUT_PHYSICAL_DEVICE_FEATURE(shaderSubgroupRotateClustered)
@@ -200,12 +201,12 @@ namespace
 
     void DebugOut(const VkPhysicalDeviceLimits &limits)
     {
-    #define OUT_PHYSICAL_DEVICE_LIMIT_INTEGER(name) GLogInfo("%60s: %lld", #name, static_cast<long long>(limits.name));
-    #define OUT_PHYSICAL_DEVICE_LIMIT_FLOAT(name) GLogInfo("%60s: %g", #name, static_cast<double>(limits.name));
-    #define OUT_PHYSICAL_DEVICE_LIMIT_VECTOR2_INTEGER(name) GLogInfo("%60s: %lld, %lld", #name, static_cast<long long>(limits.name[0]), static_cast<long long>(limits.name[1]));
-    #define OUT_PHYSICAL_DEVICE_LIMIT_VECTOR2_FLOAT(name) GLogInfo("%60s: %g, %g", #name, static_cast<double>(limits.name[0]), static_cast<double>(limits.name[1]));
-    #define OUT_PHYSICAL_DEVICE_LIMIT_VECTOR3(name) GLogInfo("%60s: %lld, %lld, %lld", #name, static_cast<long long>(limits.name[0]), static_cast<long long>(limits.name[1]), static_cast<long long>(limits.name[2]));
-    #define OUT_PHYSICAL_DEVICE_LIMIT_BOOLEAN(name) GLogInfo("%60s: %s", #name, (limits.name?"true":"false"));
+    #define OUT_PHYSICAL_DEVICE_LIMIT_INTEGER(name) MLogInfo(Vulkan, "%60s: %lld", #name, static_cast<long long>(limits.name));
+    #define OUT_PHYSICAL_DEVICE_LIMIT_FLOAT(name) MLogInfo(Vulkan, "%60s: %g", #name, static_cast<double>(limits.name));
+    #define OUT_PHYSICAL_DEVICE_LIMIT_VECTOR2_INTEGER(name) MLogInfo(Vulkan, "%60s: %lld, %lld", #name, static_cast<long long>(limits.name[0]), static_cast<long long>(limits.name[1]));
+    #define OUT_PHYSICAL_DEVICE_LIMIT_VECTOR2_FLOAT(name) MLogInfo(Vulkan, "%60s: %g, %g", #name, static_cast<double>(limits.name[0]), static_cast<double>(limits.name[1]));
+    #define OUT_PHYSICAL_DEVICE_LIMIT_VECTOR3(name) MLogInfo(Vulkan, "%60s: %lld, %lld, %lld", #name, static_cast<long long>(limits.name[0]), static_cast<long long>(limits.name[1]), static_cast<long long>(limits.name[2]));
+    #define OUT_PHYSICAL_DEVICE_LIMIT_BOOLEAN(name) MLogInfo(Vulkan, "%60s: %s", #name, (limits.name?"true":"false"));
 
         OUT_PHYSICAL_DEVICE_LIMIT_INTEGER(maxImageDimension1D)
         OUT_PHYSICAL_DEVICE_LIMIT_INTEGER(maxImageDimension2D)
@@ -376,24 +377,24 @@ namespace
             "CPU"
         };
 
-        GLogInfo("       apiVersion: %u.%u.%u",
+        MLogInfo(Vulkan, "       apiVersion: %u.%u.%u",
                  VK_VERSION_MAJOR(pdp.apiVersion), VK_VERSION_MINOR(pdp.apiVersion), VK_VERSION_PATCH(pdp.apiVersion));
-        GLogInfo("    driverVersion: %u.%u.%u",
+        MLogInfo(Vulkan, "    driverVersion: %u.%u.%u",
                  VK_VERSION_MAJOR(pdp.driverVersion), VK_VERSION_MINOR(pdp.driverVersion), VK_VERSION_PATCH(pdp.driverVersion));
-        GLogInfo("           vendor: %s", GetVendorName(pdp.vendorID));
-        GLogInfo("         deviceID: 0x%s", HexToString<char>(pdp.deviceID).c_str());
-        GLogInfo("       deviceType: %s", DeviceTypeString[pdp.deviceType]);
-        GLogInfo("       deviceName: %s", pdp.deviceName);
+        MLogInfo(Vulkan, "           vendor: %s", GetVendorName(pdp.vendorID));
+        MLogInfo(Vulkan, "         deviceID: 0x%s", HexToString<char>(pdp.deviceID).c_str());
+        MLogInfo(Vulkan, "       deviceType: %s", DeviceTypeString[pdp.deviceType]);
+        MLogInfo(Vulkan, "       deviceName: %s", pdp.deviceName);
 
         if(memcmp(pdp.pipelineCacheUUID,"rdoc",4)==0)
         {
-            GLogInfo("pipelineCahceUUID: %s", (const char *)pdp.pipelineCacheUUID);
+            MLogInfo(Vulkan, "pipelineCahceUUID: %s", (const char *)pdp.pipelineCacheUUID);
         }
         else
         {
             AnsiString uuid=VkUUID2String<char>(pdp.pipelineCacheUUID);
 
-            GLogInfo("pipelineCahceUUID: %s", uuid.c_str());
+            MLogInfo(Vulkan, "pipelineCahceUUID: %s", uuid.c_str());
         }
 
         DebugOut(pdp.limits);

@@ -6,6 +6,7 @@
 #include<hgl/vk/buffer/Buffer.h>
 #include<hgl/vk/buffer/DeviceMemory.h>
 #include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include "ReadbackRetirement.h"
 #include<string.h>
 #include<hgl/vk/VkContractAliases.h>
@@ -29,7 +30,7 @@ namespace hgl::vk
 
         if (identity_required && !IsUsableResourceIdentity(src_identity))
         {
-            GLogError(u8"[BufferReadback] managed source has no usable identity: refused");
+            MLogError(Vulkan, u8"[BufferReadback] managed source has no usable identity: refused");
             return false;
         }
 
@@ -39,7 +40,7 @@ namespace hgl::vk
         ReadbackRetirementReservation reservation;
         if(!reservation.TryAcquire(device->GetReadbackRetirementBook()))
         {
-            GLogWarning(u8"[BufferReadback] retirement queue is full");
+            MLogWarning(Vulkan, u8"[BufferReadback] retirement queue is full");
             return false;
         }
 
@@ -53,7 +54,7 @@ namespace hgl::vk
         // L3-1c：预排空必须有界——用本 wrapper 的提交证据等待，不用无界队列空闲等待。
         if(!readback_queue->WaitQueueBounded(kBufferReadbackTimeoutMs * 1000000ull))
         {
-            GLogError("[BufferReadback] bounded pre-drain failed");
+            MLogError(Vulkan, "[BufferReadback] bounded pre-drain failed");
             return false;
         }
 
@@ -120,7 +121,7 @@ namespace hgl::vk
                         kBufferReadbackTimeoutMs * 1000000ull))
                 {
                     // 超时或设备丢失：GPU 可能仍引用 cmd/staging，移交共享退休队列
-                    GLogWarning("[BufferReadback] readback not complete in %llums, retired (device_lost=%d)",
+                    MLogWarning(Vulkan, "[BufferReadback] readback not complete in %llums, retired (device_lost=%d)",
                                 (unsigned long long)kBufferReadbackTimeoutMs,
                                 readback_queue->IsDeviceLost() ? 1 : 0);
                     RetireReadbackResources(reservation, readback_queue, res.token, cmd, staging);
@@ -134,7 +135,7 @@ namespace hgl::vk
                 // 空用途集合不会参加队列提交组，仍需显式隔离：未知提交不是未提交。
                 // 命令与 staging 一起退休，不能保留外部 Recorded 占用或确认丢弃。
                 cmd->GetUseSet().MarkSubmitUnknown(res.reason);
-                GLogError("[BufferReadback] managed submit indeterminate (%s), retired", res.reason);
+                MLogError(Vulkan, "[BufferReadback] managed submit indeterminate (%s), retired", res.reason);
                 RetireReadbackResources(reservation, readback_queue, res.token, cmd, staging);
                 cmd = nullptr;
                 staging = nullptr;
@@ -144,7 +145,7 @@ namespace hgl::vk
             {
                 // 确定性未提交（含 device lost 前置拦截）：资源无在途引用，走统一回收路径。
                 // 下方命令所有者析构会释放录制用途，不留下延迟退休的 Recorded 占用。
-                GLogError("[BufferReadback] managed submit rejected (%s)", res.reason);
+                MLogError(Vulkan, "[BufferReadback] managed submit rejected (%s)", res.reason);
                 ok = false;
             }
         }
@@ -160,7 +161,7 @@ namespace hgl::vk
                 else
                 {
                     if(!memory)
-                        GLogError(u8"[BufferReadback] Staging memory is unavailable");
+                        MLogError(Vulkan, u8"[BufferReadback] Staging memory is unavailable");
                     ok=false;
                 }
                 staging->GetGPUBuffer()->Unmap();

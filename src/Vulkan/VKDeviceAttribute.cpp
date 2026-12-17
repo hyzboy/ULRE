@@ -1,3 +1,4 @@
+#include<hgl/log/LogModules.h>
 #include<hgl/common/RenderOptions.h>   // 编译期开关台帐（§2：HGL_VK_DESCRIPTOR_POOL_FALLBACK）
 #include<hgl/vk/DeviceAttribute.h>
 #include<hgl/vk/PhysicalDevice.h>
@@ -45,7 +46,7 @@ DeviceAttribute::~DeviceAttribute()
     // 因此只记一条错误并走「兜底终态拆除」，不做任何等待或补救。
     if(!vk_closed)
     {
-        GLogError(u8"[CLOSE] DeviceAttribute 未经 Close 即析构（gen=%llu）：进入兜底终态拆除",
+        MLogError(Vulkan, u8"[CLOSE] DeviceAttribute 未经 Close 即析构（gen=%llu）：进入兜底终态拆除",
                   (unsigned long long)device_generation);
 
         // 非阻塞尝试：关闭准入并检查是否已无访问者。未排空 ⇒ 不拆除任何对象，
@@ -53,7 +54,7 @@ DeviceAttribute::~DeviceAttribute()
         DeviceCloseReport fallback;
         if(!CloseVkObjects(fallback,true,0.0))
         {
-            GLogError(u8"[CLOSE] 兜底关闭未完成（gen=%llu）：%s",
+            MLogError(Vulkan, u8"[CLOSE] 兜底关闭未完成（gen=%llu）：%s",
                       (unsigned long long)device_generation,
                       fallback.reason.IsEmpty() ? AnsiString("unknown") : fallback.reason);
         }
@@ -81,7 +82,7 @@ void DeviceAttribute::ReleaseLifetime() const noexcept
     {
         // 仍有 Vk 上下文：此处可能是任意线程（最后一个令牌的析构线程），
         // 不能进入兜底 Vk 拆除。整组保留并如实记录，而不是制造跨线程 Vk 调用。
-        GLogError(u8"[CLOSE] DeviceAttribute 寿命归零但 Vk 上下文未拆除（gen=%llu）："
+        MLogError(Vulkan, u8"[CLOSE] DeviceAttribute 寿命归零但 Vk 上下文未拆除（gen=%llu）："
                     "整组保留，交由创建方处置",
                   (unsigned long long)device_generation);
         return;
@@ -242,7 +243,7 @@ bool DeviceAttribute::CloseVkObjects(DeviceCloseReport &io,bool force_tracker,
             io.reason = AnsiString("use-index retirement access not drained: leases=") +
                         AnsiString::numberOf(io.use_index_leases) +
                         AnsiString(" in_flight=") + AnsiString::numberOf(io.use_index_in_flight);
-            GLogError(u8"[CLOSE] 退休期管理访问未排空（gen=%llu）：%s；保留设备上下文",
+            MLogError(Vulkan, u8"[CLOSE] 退休期管理访问未排空（gen=%llu）：%s；保留设备上下文",
                       (unsigned long long)device_generation,io.reason.c_str());
             return false;
         }
@@ -265,7 +266,7 @@ bool DeviceAttribute::CloseVkObjects(DeviceCloseReport &io,bool force_tracker,
                             AnsiString(" in_flight=") +
                             AnsiString::numberOf(in_flight);
 
-                GLogError(u8"[CLOSE] 用途索引未排空（gen=%llu）：%s；保留索引与设备上下文",
+                MLogError(Vulkan, u8"[CLOSE] 用途索引未排空（gen=%llu）：%s；保留索引与设备上下文",
                           (unsigned long long)device_generation,io.reason.c_str());
                 return false;
             }
@@ -275,7 +276,7 @@ bool DeviceAttribute::CloseVkObjects(DeviceCloseReport &io,bool force_tracker,
             // 只保留索引、继续拆 tracker 与 VkDevice 仍会制造悬垂访问，因此这里
             // 整体保留（索引/tracker/VkDevice 一起泄漏），并以 vk_closed=false
             // 如实报告「没有拆除」。
-            GLogError(u8"[CLOSE] 兜底路径：用途索引仍未排空（leases=%u in_flight=%u），"
+            MLogError(Vulkan, u8"[CLOSE] 兜底路径：用途索引仍未排空（leases=%u in_flight=%u），"
                         "保留索引、tracker 与 VkDevice，不做部分拆除（gen=%llu）",
                       leases,in_flight,(unsigned long long)device_generation);
             io.reason = AnsiString("destructor fallback: use-index not drained: leases=") +
@@ -315,23 +316,23 @@ bool DeviceAttribute::CloseVkObjects(DeviceCloseReport &io,bool force_tracker,
                             AnsiString(" device_lost_records=") +
                             AnsiString::numberOf(io.blockage.device_lost_records);
 
-                GLogError(u8"[CLOSE] 提交追踪器拒绝关闭（gen=%llu）：%s",
+                MLogError(Vulkan, u8"[CLOSE] 提交追踪器拒绝关闭（gen=%llu）：%s",
                           (unsigned long long)device_generation,io.reason.c_str());
                 return false;
             }
 
-            GLogError(u8"[CLOSE] 兜底路径：追踪器未过闸仍强行终态关闭（gen=%llu）：%s",
+            MLogError(Vulkan, u8"[CLOSE] 兜底路径：追踪器未过闸仍强行终态关闭（gen=%llu）：%s",
                       (unsigned long long)device_generation,io.reason.c_str());
             submission_tracker->BeginShutdown();
         }
 
         if(ring_verdict.wrapper_leak)
         {
-            GLogWarning(u8"设备销毁时仍有 %u 个提交环未注销（wrapper 生命周期必须短于设备）",ring_verdict.registered);
+            MLogWarning(Vulkan, u8"设备销毁时仍有 %u 个提交环未注销（wrapper 生命周期必须短于设备）",ring_verdict.registered);
         }
         else if(ring_verdict.kept_alive!=0u)
         {
-            GLogInfo(u8"设备销毁时 %u 个提交环已注销，记录/fence 由追踪器保活至设备销毁（非泄漏）",ring_verdict.kept_alive);
+            MLogInfo(Vulkan, u8"设备销毁时 %u 个提交环已注销，记录/fence 由追踪器保活至设备销毁（非泄漏）",ring_verdict.kept_alive);
         }
 
         // 追踪器可能被其它线程读取（`DeviceAttribute::WithTracker`）：销毁必须与

@@ -2,6 +2,7 @@
 #include<hgl/vk/Device.h>
 #include<hgl/vk/PhysicalDevice.h>
 #include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk
@@ -441,7 +442,7 @@ namespace hgl::vk
 
                 if(chunk->live_allocations > 0)
                 {
-                    GLogError("[MemoryPool] Shutdown with %u live sub-allocations (chunk=%p vkMemory=%p)",
+                    MLogError(Vulkan, "[MemoryPool] Shutdown with %u live sub-allocations (chunk=%p vkMemory=%p)",
                               chunk->live_allocations,
                               (void *)chunk,
                               (void *)(uintptr_t)chunk->memory);

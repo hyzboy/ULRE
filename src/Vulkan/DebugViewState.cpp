@@ -1,6 +1,7 @@
 #include<hgl/vk/DebugViewState.h>
 #include<hgl/sync/Mutex.h>
 #include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include<hgl/debug/DebugChannel.h>
 #include<cstdio>
 #include<cstring>
@@ -53,14 +54,14 @@ namespace hgl::vk
                 if(!name.IsEmpty())
                 {
                     if(!ParseDebugViewMode(name.c_str(),status.requested))
-                        GLogWarning(u8"[DebugView] Invalid debug_view.mode/ULRE_DEBUG_VIEW: %s",name.c_str());
+                        MLogWarning(Vulkan, u8"[DebugView] Invalid debug_view.mode/ULRE_DEBUG_VIEW: %s",name.c_str());
                 }
                 const AnsiString policy=::hgl::debug::ConfigString("debug_view","policy","ULRE_DEBUG_VIEW_POLICY","");
                 if(!policy.IsEmpty())
                 {
                     if(!ParseDebugViewPolicy(policy.c_str(),status.policy))
                     {
-                        GLogWarning(u8"[DebugView] Invalid debug_view.policy/ULRE_DEBUG_VIEW_POLICY: %s",policy.c_str());
+                        MLogWarning(Vulkan, u8"[DebugView] Invalid debug_view.policy/ULRE_DEBUG_VIEW_POLICY: %s",policy.c_str());
                         status.policy=DebugViewPolicy::Partial;
                     }
                 }

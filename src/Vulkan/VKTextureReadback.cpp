@@ -7,6 +7,7 @@
 #include<hgl/vk/buffer/Buffer.h>
 #include<hgl/vk/buffer/DeviceMemory.h>
 #include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include<hgl/type/String.h>
 #include<hgl/sync/Mutex.h>
 #include "ReadbackRetirement.h"
@@ -120,7 +121,7 @@ namespace hgl::vk
                 is_depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
             if (is_depth && !(aspect & VK_IMAGE_ASPECT_DEPTH_BIT))
             {
-                GLogError(u8"[Readback] Stencil-only readback is not supported");
+                MLogError(Vulkan, u8"[Readback] Stencil-only readback is not supported");
                 return false;
             }
             if (is_depth && HasStencil(format))
@@ -142,7 +143,7 @@ namespace hgl::vk
             }
             if (pixel_size == 0)
             {
-                GLogError(u8"[Readback] Unsupported format %d", static_cast<int>(format));
+                MLogError(Vulkan, u8"[Readback] Unsupported format %d", static_cast<int>(format));
                 return false;
             }
 
@@ -188,19 +189,19 @@ namespace hgl::vk
         const ResourceIdentity src_identity = MakeResourceIdentity(tex->GetHandle());
         if (!IsUsableResourceIdentity(src_identity))
         {
-            GLogError(u8"[TextureReadback] texture has no usable identity: readback refused");
+            MLogError(Vulkan, u8"[TextureReadback] texture has no usable identity: readback refused");
             return false;
         }
 
         ReadbackRetirementReservation reservation;
         if(!reservation.TryAcquire(device->GetReadbackRetirementBook()))
         {
-            GLogWarning(u8"[TextureReadback] retirement queue is full");
+            MLogWarning(Vulkan, u8"[TextureReadback] retirement queue is full");
             return false;
         }
         if (!tex->GetUsage().Has(ImageUsageFlagBits::eTransferSrc))
         {
-            GLogError(u8"[Readback] Image does not support transfer-source usage");
+            MLogError(Vulkan, u8"[Readback] Image does not support transfer-source usage");
             return false;
         }
 
@@ -232,7 +233,7 @@ namespace hgl::vk
         // L3-1c：预排空必须有界——用本 wrapper 的提交证据等待，不用无界队列空闲等待。
         if(!readback_queue->WaitQueueBounded(kSyncReadbackTimeoutMs * 1000000ull))
         {
-            GLogError("[TextureReadback] bounded pre-drain failed");
+            MLogError(Vulkan, "[TextureReadback] bounded pre-drain failed");
             return false;
         }
 
@@ -294,7 +295,7 @@ namespace hgl::vk
                         kSyncReadbackTimeoutMs * 1000000ull))
                 {
                     // 超时或设备丢失：GPU 可能仍引用 cmd/staging，移交退休队列
-                    GLogWarning("[TextureReadback] sync readback not complete in %llums, retired (device_lost=%d)",
+                    MLogWarning(Vulkan, "[TextureReadback] sync readback not complete in %llums, retired (device_lost=%d)",
                                 (unsigned long long)kSyncReadbackTimeoutMs,
                                 readback_queue->IsDeviceLost() ? 1 : 0);
                     RetireReadbackResources(reservation, readback_queue, res.token, cmd, staging);
@@ -307,7 +308,7 @@ namespace hgl::vk
             {
                 // 与批量路径一致：空用途命令也须隔离，保留未知提交责任直到安全回收。
                 cmd->GetUseSet().MarkSubmitUnknown(res.reason);
-                GLogError("[TextureReadback] managed submit indeterminate (%s), retired", res.reason);
+                MLogError(Vulkan, "[TextureReadback] managed submit indeterminate (%s), retired", res.reason);
                 RetireReadbackResources(reservation, readback_queue, res.token, cmd, staging);
                 cmd = nullptr;
                 staging = nullptr;
@@ -316,7 +317,7 @@ namespace hgl::vk
             else
             {
                 // 确定性未提交（含 device lost 前置拦截）：资源无在途引用，走统一回收路径
-                GLogError("[TextureReadback] managed submit rejected (%s)", res.reason);
+                MLogError(Vulkan, "[TextureReadback] managed submit rejected (%s)", res.reason);
                 ok = false;
             }
         }
@@ -338,7 +339,7 @@ namespace hgl::vk
                 else
                 {
                     if(!memory)
-                        GLogError(u8"[TextureReadback] Staging memory is unavailable");
+                        MLogError(Vulkan, u8"[TextureReadback] Staging memory is unavailable");
                     ok=false;
                 }
                 staging->GetGPUBuffer()->Unmap();
@@ -370,7 +371,7 @@ namespace hgl::vk
         // 去掉——需要它就在 SwapchainRenderTarget::SetInFrameReadbackHook() 的回调里调用本函数。
         if (!rt->IsColorReadbackWindowOpen())
         {
-            GLogError(u8"[Readback] 颜色附件不在读回窗口内（交换链图仅在本帧提交后、present 前可访问）"
+            MLogError(Vulkan, u8"[Readback] 颜色附件不在读回窗口内（交换链图仅在本帧提交后、present 前可访问）"
                       u8"——请用 SwapchainRenderTarget::SetInFrameReadbackHook() 在帧内读回");
             out_pixels.Clear();
 
@@ -542,7 +543,7 @@ namespace hgl::vk
             {
                 ok=false;
                 indeterminate=!res.IsDeterministicNotSubmitted();
-                GLogError(u8"[Readback] 批量托管提交未成功 reason=%s",res.reason);
+                MLogError(Vulkan, u8"[Readback] 批量托管提交未成功 reason=%s",res.reason);
             }
         }
 

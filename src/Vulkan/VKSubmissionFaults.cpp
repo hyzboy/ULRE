@@ -1,4 +1,5 @@
-﻿#include<hgl/vk/VKSubmissionFaults.h>
+﻿#include<hgl/log/LogModules.h>
+#include<hgl/vk/VKSubmissionFaults.h>
 
 #include<hgl/debug/DebugChannel.h>
 #include<hgl/vk/VkContractAliases.h>
@@ -245,7 +246,7 @@ void SubmissionFaults::InitFromEnvironment()
         {
             fault_config_valid.store(false,std::memory_order_release);
             fault_mask.store(0u,std::memory_order_release);
-            GLogError(u8"[SUBMIT-FAULT] 非法 submit_faults='%s'（期望 "
+            MLogError(Vulkan, u8"[SUBMIT-FAULT] 非法 submit_faults='%s'（期望 "
                       u8"reserve-oom|ring-full|submit-fail|submit-unknown|"
                       u8"present-out-of-date|present-fail|reset-fail|none，可带 :次数）",
                       env.c_str());
@@ -260,7 +261,7 @@ void SubmissionFaults::InitFromEnvironment()
             {
                 fault_config_valid.store(false,std::memory_order_release);
                 fault_mask.store(0u,std::memory_order_release);
-                GLogError(u8"[SUBMIT-FAULT] 非法注入次数 submit_faults='%s'",env.c_str());
+                MLogError(Vulkan, u8"[SUBMIT-FAULT] 非法注入次数 submit_faults='%s'",env.c_str());
                 return;
             }
         }
@@ -272,7 +273,7 @@ void SubmissionFaults::InitFromEnvironment()
         }
     }
 
-    GLogInfo(u8"[SUBMIT-FAULT] submit_faults='%s' -> mask=0x%X",env.c_str(),armed);
+    MLogInfo(Vulkan, u8"[SUBMIT-FAULT] submit_faults='%s' -> mask=0x%X",env.c_str(),armed);
 }
 
 }//namespace hgl::vk

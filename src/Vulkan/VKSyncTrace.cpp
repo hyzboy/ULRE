@@ -1,6 +1,7 @@
 #include<hgl/vk/VKSyncTrace.h>
 #include<hgl/debug/DebugChannel.h>
 #include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 
 #include<cstring>
 #include<hgl/vk/VkContractAliases.h>
@@ -470,7 +471,7 @@ namespace hgl::vk
         state.writing         = nullptr;
 
         // 仅在开启态输出；该通道默认关闭，开启时本就期望有日志量。
-        GLogInfo("%s",GetSummary().c_str());
+        MLogInfo(Vulkan, "%s",GetSummary().c_str());
     }
 
     void SyncTrace::MarkRecordAborted()

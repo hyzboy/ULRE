@@ -1,6 +1,7 @@
 #include<hgl/vk/SyncObjectLedger.h>
 #include<hgl/core/ResourceDomain.h>
 #include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk
@@ -258,7 +259,7 @@ namespace hgl::vk
         stats.live_semaphores = 0;
 
         if (!report.ok)
-            GLogWarning("[SyncObjectLedger] 关闭时仍有未收敛的同步对象：%s", report.ToString().c_str());
+            MLogWarning(Vulkan, "[SyncObjectLedger] 关闭时仍有未收敛的同步对象：%s", report.ToString().c_str());
 
         return report;
     }

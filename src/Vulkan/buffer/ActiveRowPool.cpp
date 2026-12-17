@@ -2,7 +2,8 @@
 #include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include <hgl/vk/buffer/Buffer.h>
 #include <hgl/vk/Device.h>
-#include <hgl/log/Log.h>
+#include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include <hgl/type/Smart.h>
 #include <hgl/type/ValueArray.h>
 
@@ -24,13 +25,13 @@ bool ActiveRowPool::Create(Device *device,
 {
     if (buffer)
     {
-        GLogError("[ActiveRowPool] Create rejected: pool already created (name=%s)", name.c_str());
+        MLogError(Vulkan, "[ActiveRowPool] Create rejected: pool already created (name=%s)", name.c_str());
         return false;
     }
 
     if (!device || in_row_bytes == 0 || in_capacity == 0)
     {
-        GLogError("[ActiveRowPool] Create rejected: device=%p row_bytes=%u capacity=%u",
+        MLogError(Vulkan, "[ActiveRowPool] Create rejected: device=%p row_bytes=%u capacity=%u",
                   (void *)device, in_row_bytes, in_capacity);
         return false;
     }
@@ -41,7 +42,7 @@ bool ActiveRowPool::Create(Device *device,
         device->CreateArenaBuffer(name, buffer_bytes));
     if (!new_buffer)
     {
-        GLogError("[ActiveRowPool] buffer allocation failed: name=%s row_bytes=%u capacity=%u",
+        MLogError(Vulkan, "[ActiveRowPool] buffer allocation failed: name=%s row_bytes=%u capacity=%u",
                   name.c_str(), in_row_bytes, in_capacity);
         return false;
     }
@@ -49,7 +50,7 @@ bool ActiveRowPool::Create(Device *device,
     auto *gpu_buffer = new_buffer->GetGPUBuffer();
     if (!gpu_buffer)
     {
-        GLogError("[ActiveRowPool] buffer has no GPU buffer: name=%s", name.c_str());
+        MLogError(Vulkan, "[ActiveRowPool] buffer has no GPU buffer: name=%s", name.c_str());
         return false;
     }
 
@@ -58,14 +59,14 @@ bool ActiveRowPool::Create(Device *device,
         : device->GetBufferDeviceAddress(new_buffer->GetBuffer());
     if (addr == 0)
     {
-        GLogError("[ActiveRowPool] buffer has no device address: name=%s", name.c_str());
+        MLogError(Vulkan, "[ActiveRowPool] buffer has no device address: name=%s", name.c_str());
         return false;
     }
 
     void *cpu = gpu_buffer->Map(0, buffer_bytes);
     if (!cpu)
     {
-        GLogError("[ActiveRowPool] buffer mapping failed: name=%s", name.c_str());
+        MLogError(Vulkan, "[ActiveRowPool] buffer mapping failed: name=%s", name.c_str());
         return false;
     }
 
@@ -100,7 +101,7 @@ bool ActiveRowPool::Create(Device *device,
         int reserved_id = -1;
         if (ids.CreateActive(&reserved_id) != 1)
         {
-            GLogError("[ActiveRowPool] reserve row failed: name=%s i=%u", name.c_str(), i);
+            MLogError(Vulkan, "[ActiveRowPool] reserve row failed: name=%s i=%u", name.c_str(), i);
             Reset();
             return false;
         }
@@ -117,13 +118,13 @@ bool ActiveRowPool::CreateHostBacked(const AnsiString &name,
 {
     if (buffer || host_backed)
     {
-        GLogError("[ActiveRowPool] CreateHostBacked rejected: pool already created (name=%s)", name.c_str());
+        MLogError(Vulkan, "[ActiveRowPool] CreateHostBacked rejected: pool already created (name=%s)", name.c_str());
         return false;
     }
 
     if (in_row_bytes == 0 || in_capacity == 0)
     {
-        GLogError("[ActiveRowPool] CreateHostBacked rejected: row_bytes=%u capacity=%u",
+        MLogError(Vulkan, "[ActiveRowPool] CreateHostBacked rejected: row_bytes=%u capacity=%u",
                   in_row_bytes, in_capacity);
         return false;
     }
@@ -131,13 +132,13 @@ bool ActiveRowPool::CreateHostBacked(const AnsiString &name,
     const uint64_t buffer_bytes = uint64_t(in_row_bytes) * in_capacity;
     if (buffer_bytes > uint64_t(INT_MAX))
     {
-        GLogError("[ActiveRowPool] CreateHostBacked rejected: bytes exceed host array (name=%s)", name.c_str());
+        MLogError(Vulkan, "[ActiveRowPool] CreateHostBacked rejected: bytes exceed host array (name=%s)", name.c_str());
         return false;
     }
 
     if (!host_storage.Resize(static_cast<int>(buffer_bytes)))
     {
-        GLogError("[ActiveRowPool] host storage allocation failed: name=%s bytes=%llu",
+        MLogError(Vulkan, "[ActiveRowPool] host storage allocation failed: name=%s bytes=%llu",
                   name.c_str(), static_cast<unsigned long long>(buffer_bytes));
         return false;
     }
@@ -170,7 +171,7 @@ bool ActiveRowPool::CreateHostBacked(const AnsiString &name,
         int reserved_id = -1;
         if (ids.CreateActive(&reserved_id) != 1)
         {
-            GLogError("[ActiveRowPool] host-backed reserve row failed: name=%s i=%u", name.c_str(), i);
+            MLogError(Vulkan, "[ActiveRowPool] host-backed reserve row failed: name=%s i=%u", name.c_str(), i);
             Reset();
             return false;
         }
@@ -218,20 +219,20 @@ bool ActiveRowPool::ActivateAllRows()
 {
     if (!IsReady())
     {
-        GLogError("[ActiveRowPool] ActivateAllRows failed: pool not ready (ssbo_id=%u)", ssbo_id);
+        MLogError(Vulkan, "[ActiveRowPool] ActivateAllRows failed: pool not ready (ssbo_id=%u)", ssbo_id);
         return false;
     }
 
     if (ids.GetHistoryMaxId() != 0)
     {
-        GLogError("[ActiveRowPool] ActivateAllRows: 行号空间非空 (ssbo_id=%u watermark=%d)",
+        MLogError(Vulkan, "[ActiveRowPool] ActivateAllRows: 行号空间非空 (ssbo_id=%u watermark=%d)",
                   ssbo_id, ids.GetHistoryMaxId());
         return false;
     }
 
     if (ids.CreateActive(static_cast<int>(row_capacity)) != static_cast<int>(row_capacity))
     {
-        GLogError("[ActiveRowPool] ActivateAllRows failed: CreateActive(count=%u ssbo_id=%u)",
+        MLogError(Vulkan, "[ActiveRowPool] ActivateAllRows failed: CreateActive(count=%u ssbo_id=%u)",
                   row_capacity, ssbo_id);
         return false;
     }
@@ -245,13 +246,13 @@ ActiveRowPool::RowID ActiveRowPool::Acquire()
 {
     if (!IsReady())
     {
-        GLogError("[ActiveRowPool] Acquire failed: pool not ready (ssbo_id=%u)", ssbo_id);
+        MLogError(Vulkan, "[ActiveRowPool] Acquire failed: pool not ready (ssbo_id=%u)", ssbo_id);
         return InvalidRowID;
     }
 
     if (row_capacity > static_cast<uint32_t>(INT_MAX))
     {
-        GLogError("[ActiveRowPool] Acquire rejected invalid capacity: ssbo_id=%u capacity=%u",
+        MLogError(Vulkan, "[ActiveRowPool] Acquire rejected invalid capacity: ssbo_id=%u capacity=%u",
                   ssbo_id, row_capacity);
         return InvalidRowID;
     }
@@ -265,14 +266,14 @@ ActiveRowPool::RowID ActiveRowPool::Acquire()
     {
         if (ids.GetHistoryMaxId() >= static_cast<int>(row_capacity))
         {
-            GLogError("[ActiveRowPool] Acquire exceeded capacity: ssbo_id=%u capacity=%u",
+            MLogError(Vulkan, "[ActiveRowPool] Acquire exceeded capacity: ssbo_id=%u capacity=%u",
                       ssbo_id, row_capacity);
             return InvalidRowID;
         }
 
         if (ids.CreateActive(&id) != 1)
         {
-            GLogError("[ActiveRowPool] Acquire failed: ssbo_id=%u", ssbo_id);
+            MLogError(Vulkan, "[ActiveRowPool] Acquire failed: ssbo_id=%u", ssbo_id);
             return InvalidRowID;
         }
     }
@@ -282,7 +283,7 @@ ActiveRowPool::RowID ActiveRowPool::Acquire()
         if (id >= 0 && ids.IsActive(id))
             ids.Release(&id);
 
-        GLogError("[ActiveRowPool] Acquire produced an invalid ID: ssbo_id=%u id=%d capacity=%u",
+        MLogError(Vulkan, "[ActiveRowPool] Acquire produced an invalid ID: ssbo_id=%u id=%d capacity=%u",
                   ssbo_id, id, row_capacity);
         return InvalidRowID;
     }
@@ -300,7 +301,7 @@ bool ActiveRowPool::Release(const RowID id, const uint64_t ready_epoch)
      || id > static_cast<RowID>(INT_MAX)
      || !ids.IsActive(static_cast<int>(id)))
     {
-        GLogError("[ActiveRowPool] Release rejected inactive ID: ssbo_id=%u id=%u",
+        MLogError(Vulkan, "[ActiveRowPool] Release rejected inactive ID: ssbo_id=%u id=%u",
                   ssbo_id, id);
         return false;
     }
@@ -308,7 +309,7 @@ bool ActiveRowPool::Release(const RowID id, const uint64_t ready_epoch)
     // 预留行（行 0 等哨兵）永不参与分配，也不得被归还；放回 Idle 会被再发放。
     if (id < static_cast<RowID>(reserved_rows))
     {
-        GLogError("[ActiveRowPool] Release rejected reserved row: ssbo_id=%u id=%u reserved=%u",
+        MLogError(Vulkan, "[ActiveRowPool] Release rejected reserved row: ssbo_id=%u id=%u reserved=%u",
                   ssbo_id, id, reserved_rows);
         return false;
     }
@@ -322,7 +323,7 @@ bool ActiveRowPool::Release(const RowID id, const uint64_t ready_epoch)
         {
             // 没有闸门就没有认领这批 pin 的回收域，登记进去等于永久泄漏：
             // 明确报错而不是假装受理。
-            GLogError("[ActiveRowPool] Release rejected bounded epoch without retire gate: ssbo_id=%u id=%u",
+            MLogError(Vulkan, "[ActiveRowPool] Release rejected bounded epoch without retire gate: ssbo_id=%u id=%u",
                       ssbo_id, id);
             return false;
         }
@@ -363,13 +364,13 @@ ActiveRowPool::RowID ActiveRowPool::AcquireRun(const uint32_t count)
 {
     if (!IsReady())
     {
-        GLogError("[ActiveRowPool] AcquireRun failed: pool not ready (ssbo_id=%u)", ssbo_id);
+        MLogError(Vulkan, "[ActiveRowPool] AcquireRun failed: pool not ready (ssbo_id=%u)", ssbo_id);
         return InvalidRowID;
     }
 
     if (count == 0 || count > row_capacity || row_capacity > static_cast<uint32_t>(INT_MAX))
     {
-        GLogError("[ActiveRowPool] AcquireRun rejected: ssbo_id=%u count=%u capacity=%u",
+        MLogError(Vulkan, "[ActiveRowPool] AcquireRun rejected: ssbo_id=%u count=%u capacity=%u",
                   ssbo_id, count, row_capacity);
         return InvalidRowID;
     }
@@ -381,7 +382,7 @@ ActiveRowPool::RowID ActiveRowPool::AcquireRun(const uint32_t count)
         idle.Resize(idle_count);
         if (!ids.Get(idle.GetData(), idle_count))
         {
-            GLogError("[ActiveRowPool] AcquireRun could not acquire idle rows: ssbo_id=%u", ssbo_id);
+            MLogError(Vulkan, "[ActiveRowPool] AcquireRun could not acquire idle rows: ssbo_id=%u", ssbo_id);
             return InvalidRowID;
         }
         qsort(idle.GetData(), size_t(idle_count), sizeof(int),
@@ -423,7 +424,7 @@ ActiveRowPool::RowID ActiveRowPool::AcquireRun(const uint32_t count)
     const int64_t watermark = static_cast<int64_t>(ids.GetHistoryMaxId());
     if (watermark + static_cast<int64_t>(count) > static_cast<int64_t>(row_capacity))
     {
-        GLogError("[ActiveRowPool] AcquireRun exceeded capacity: ssbo_id=%u watermark=%lld count=%u capacity=%u",
+        MLogError(Vulkan, "[ActiveRowPool] AcquireRun exceeded capacity: ssbo_id=%u watermark=%lld count=%u capacity=%u",
                   ssbo_id, static_cast<long long>(watermark), count, row_capacity);
         return InvalidRowID;
     }
@@ -432,7 +433,7 @@ ActiveRowPool::RowID ActiveRowPool::AcquireRun(const uint32_t count)
 
     if (ids.CreateActive(static_cast<int>(count)) != static_cast<int>(count))
     {
-        GLogError("[ActiveRowPool] AcquireRun failed: CreateActive(ssbo_id=%u first=%u count=%u)",
+        MLogError(Vulkan, "[ActiveRowPool] AcquireRun failed: CreateActive(ssbo_id=%u first=%u count=%u)",
                   ssbo_id, static_cast<uint32_t>(first), count);
         return InvalidRowID;
     }
@@ -450,7 +451,7 @@ bool ActiveRowPool::ReleaseRun(const RowID first, const uint32_t count, const ui
      || first == InvalidRowID
      || static_cast<uint64_t>(first) + count > static_cast<uint64_t>(row_capacity))
     {
-        GLogError("[ActiveRowPool] ReleaseRun rejected: ssbo_id=%u first=%u count=%u capacity=%u",
+        MLogError(Vulkan, "[ActiveRowPool] ReleaseRun rejected: ssbo_id=%u first=%u count=%u capacity=%u",
                   ssbo_id, static_cast<uint32_t>(first), count, row_capacity);
         return false;
     }
@@ -459,7 +460,7 @@ bool ActiveRowPool::ReleaseRun(const RowID first, const uint32_t count, const ui
     // 下一次 Acquire/AcquireRun 就会把它发给普通消费者，哨兵语义当场失效。
     if (first < static_cast<RowID>(reserved_rows))
     {
-        GLogError("[ActiveRowPool] ReleaseRun rejected reserved range: ssbo_id=%u first=%u count=%u reserved=%u",
+        MLogError(Vulkan, "[ActiveRowPool] ReleaseRun rejected reserved range: ssbo_id=%u first=%u count=%u reserved=%u",
                   ssbo_id, static_cast<uint32_t>(first), count, reserved_rows);
         return false;
     }
@@ -475,7 +476,7 @@ bool ActiveRowPool::ReleaseRun(const RowID first, const uint32_t count, const ui
          || !ids.IsActive(static_cast<int>(id))
          || IsPendingRelease(id))
         {
-            GLogError("[ActiveRowPool] ReleaseRun rejected range with unusable row: ssbo_id=%u first=%u count=%u bad_row=%u",
+            MLogError(Vulkan, "[ActiveRowPool] ReleaseRun rejected range with unusable row: ssbo_id=%u first=%u count=%u bad_row=%u",
                       ssbo_id, static_cast<uint32_t>(first), count, static_cast<uint32_t>(id));
             return false;
         }
@@ -486,7 +487,7 @@ bool ActiveRowPool::ReleaseRun(const RowID first, const uint32_t count, const ui
     {
         if (nullptr == retire_gate)
         {
-            GLogError("[ActiveRowPool] ReleaseRun rejected bounded epoch without retire gate: ssbo_id=%u first=%u count=%u",
+            MLogError(Vulkan, "[ActiveRowPool] ReleaseRun rejected bounded epoch without retire gate: ssbo_id=%u first=%u count=%u",
                       ssbo_id, static_cast<uint32_t>(first), count);
             return false;
         }
@@ -619,7 +620,7 @@ bool ActiveRowPool::CommitRun(const RowID first, const uint32_t count)
     {
         ++commit_reject_count;
 
-        GLogError("[ActiveRowPool] CommitRun rejected invalid range: ssbo_id=%u first=%u count=%u capacity=%u",
+        MLogError(Vulkan, "[ActiveRowPool] CommitRun rejected invalid range: ssbo_id=%u first=%u count=%u capacity=%u",
                   ssbo_id, static_cast<uint32_t>(first), count, row_capacity);
         return false;
     }
@@ -643,7 +644,7 @@ bool ActiveRowPool::CommitRun(const RowID first, const uint32_t count)
     {
         ++commit_reject_count;
 
-        GLogError("[ActiveRowPool] CommitRun rejected inactive row: ssbo_id=%u (first=%u count=%u)",
+        MLogError(Vulkan, "[ActiveRowPool] CommitRun rejected inactive row: ssbo_id=%u (first=%u count=%u)",
                   ssbo_id, static_cast<uint32_t>(first), count);
         return false;
     }
@@ -670,7 +671,7 @@ bool ActiveRowPool::CommitRow(const RowID id)
     {
         ++commit_reject_count;
 
-        GLogError("[ActiveRowPool] CommitRow rejected invalid row: ssbo_id=%u id=%u",
+        MLogError(Vulkan, "[ActiveRowPool] CommitRow rejected invalid row: ssbo_id=%u id=%u",
                   ssbo_id, id);
         return false;
     }
@@ -709,7 +710,7 @@ bool ActiveRowPool::NoteRowTouch(const RowID id, const uint64_t serial)
         ++touch_reject_count;
         if (touch_reject_count == 1ull)
         {
-            GLogError("[ActiveRowPool] NoteRowTouch rejected unknown serial: ssbo_id=%u id=%u",
+            MLogError(Vulkan, "[ActiveRowPool] NoteRowTouch rejected unknown serial: ssbo_id=%u id=%u",
                       ssbo_id, id);
         }
         return false;
@@ -722,7 +723,7 @@ bool ActiveRowPool::NoteRowTouch(const RowID id, const uint64_t serial)
         ++touch_reject_count;
         if (touch_reject_count == 1ull)
         {
-            GLogError("[ActiveRowPool] NoteRowTouch rejected out-of-range row: ssbo_id=%u id=%u count=%d",
+            MLogError(Vulkan, "[ActiveRowPool] NoteRowTouch rejected out-of-range row: ssbo_id=%u id=%u count=%d",
                       ssbo_id, id, last_touch_serials.GetCount());
         }
         return false;
@@ -762,7 +763,7 @@ uint32_t ActiveRowPool::StampRangeTouch(const RowID first, const uint32_t count,
         ++touch_reject_count;
         if (touch_reject_count == 1ull)
         {
-            GLogError("[ActiveRowPool] StampRangeTouch rejected: ssbo_id=%u first=%u count=%u capacity=%u serial=%llu",
+            MLogError(Vulkan, "[ActiveRowPool] StampRangeTouch rejected: ssbo_id=%u first=%u count=%u capacity=%u serial=%llu",
                       ssbo_id, static_cast<uint32_t>(first), count, row_capacity,
                       static_cast<unsigned long long>(serial));
         }
@@ -783,7 +784,7 @@ bool ActiveRowPool::ReleaseDeferred(const RowID id, const uint64_t ready_epoch, 
 {
     if (!IsActive(id))
     {
-        GLogError("[ActiveRowPool] ReleaseDeferred rejected inactive ID: ssbo_id=%u id=%u",
+        MLogError(Vulkan, "[ActiveRowPool] ReleaseDeferred rejected inactive ID: ssbo_id=%u id=%u",
                   ssbo_id, id);
         return false;
     }
@@ -791,14 +792,14 @@ bool ActiveRowPool::ReleaseDeferred(const RowID id, const uint64_t ready_epoch, 
     // 预留行不允许进入延迟回收：回收后同样会被再发放。
     if (id < static_cast<RowID>(reserved_rows))
     {
-        GLogError("[ActiveRowPool] ReleaseDeferred rejected reserved row: ssbo_id=%u id=%u reserved=%u",
+        MLogError(Vulkan, "[ActiveRowPool] ReleaseDeferred rejected reserved row: ssbo_id=%u id=%u reserved=%u",
                   ssbo_id, id, reserved_rows);
         return false;
     }
 
     if (IsPendingRelease(id))
     {
-        GLogError("[ActiveRowPool] ReleaseDeferred rejected duplicated ID: ssbo_id=%u id=%u",
+        MLogError(Vulkan, "[ActiveRowPool] ReleaseDeferred rejected duplicated ID: ssbo_id=%u id=%u",
                   ssbo_id, id);
         return false;
     }
@@ -847,7 +848,7 @@ uint32_t ActiveRowPool::CollectRecyclable(const uint64_t completed_epoch,
         }
         else
         {
-            GLogError("[ActiveRowPool] CollectRecyclable failed to release: ssbo_id=%u id=%u",
+            MLogError(Vulkan, "[ActiveRowPool] CollectRecyclable failed to release: ssbo_id=%u id=%u",
                       ssbo_id, pending.row_id);
         }
 

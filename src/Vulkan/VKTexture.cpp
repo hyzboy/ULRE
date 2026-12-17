@@ -3,6 +3,7 @@
 #include<hgl/vk/buffer/DeviceMemory.h>
 #include<hgl/vk/Device.h>
 #include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include<cstdint>
 #include<hgl/vk/VkContractAliases.h>
 namespace hgl::vk{
@@ -78,7 +79,7 @@ VkImageView TextureCube::GetBindlessArrayView()
     if(owner && data->array_view)
         data->array_view_handle = owner->RegisterImageView(data->array_view);   // c21-images
 
-    GLogInfo("[CubeView] tex=%p device=%p view=%p image=%p mips=%u",
+    MLogInfo(Vulkan, "[CubeView] tex=%p device=%p view=%p image=%p mips=%u",
              (const void *)this,
              owner->GetOwnerVkDevice(),
              data->array_view?data->array_view->GetImageView():VK_NULL_HANDLE,

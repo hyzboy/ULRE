@@ -4,6 +4,7 @@
 #include<hgl/vk/buffer/ReBarBuffer.h>
 #include<hgl/vk/PhysicalDevice.h>
 #include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include"BufferPolicyResolve.h"
 #include<hgl/vk/VkContractAliases.h>
 
@@ -39,7 +40,7 @@ bool Device::CreateBuffer(DeviceBufferData *buf,BufferUsageFlags buf_usage,VkDev
 #ifdef _DEBUG
     if(buf_usage.Has(BufferUsageFlagBits::eUniformBuffer))
     {
-        GLogWarning("[CreateBuffer] UBO size=%llu range=%llu memReqSize=%llu memReqAlign=%llu uboAlign=%llu uboRange=%llu",
+        MLogWarning(Vulkan, "[CreateBuffer] UBO size=%llu range=%llu memReqSize=%llu memReqAlign=%llu uboAlign=%llu uboRange=%llu",
                     static_cast<unsigned long long>(size),
                     static_cast<unsigned long long>(range),
                     static_cast<unsigned long long>(mem_reqs.size),
@@ -49,7 +50,7 @@ bool Device::CreateBuffer(DeviceBufferData *buf,BufferUsageFlags buf_usage,VkDev
     }
     if(buf_usage.Has(BufferUsageFlagBits::eStorageBuffer))
     {
-        GLogWarning("[CreateBuffer] SSBO size=%llu range=%llu memReqSize=%llu memReqAlign=%llu ssboAlign=%llu ssboRange=%llu",
+        MLogWarning(Vulkan, "[CreateBuffer] SSBO size=%llu range=%llu memReqSize=%llu memReqAlign=%llu ssboAlign=%llu ssboRange=%llu",
                     static_cast<unsigned long long>(size),
                     static_cast<unsigned long long>(range),
                     static_cast<unsigned long long>(mem_reqs.size),
@@ -307,7 +308,7 @@ uint64_t Device::GetBufferDeviceAddressAligned16(VkBuffer buf) const
     // 承诺不成立 = 未定义行为（Validation Layer 不查——fail-fast 并记错误日志）
     if(addr && (addr & 0xFull)!=0ull)
     {
-        GLogError("[BDA] buffer device address 0x%llx not 16-byte aligned -- "
+        MLogError(Vulkan, "[BDA] buffer device address 0x%llx not 16-byte aligned -- "
                   "buffer_reference_align=16 promise broken",
                   (unsigned long long)addr);
         return 0;

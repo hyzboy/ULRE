@@ -3,6 +3,7 @@
 #include<hgl/vk/PhysicalDevice.h>
 #include<hgl/vk/VKDebugOut.h>
 #include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk{
@@ -56,7 +57,7 @@ Instance *CreateInstance(const U8String &app_name,VKDebugOut *out,CreateInstance
     VkResult inst_result = vkCreateInstance(&inst_info, nullptr, &inst);
     if (inst_result != VK_SUCCESS)
     {
-        GLogError("vkCreateInstance failed, result=",inst_result,
+        MLogError(Vulkan, "vkCreateInstance failed, result=",inst_result,
                   " ext_count=",inst_info.enabledExtensionCount,
                   " layer_count=",inst_info.enabledLayerCount);
         return nullptr;

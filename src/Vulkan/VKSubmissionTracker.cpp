@@ -1,3 +1,4 @@
+#include<hgl/log/LogModules.h>
 #include<hgl/vk/VKSubmissionTracker.h>
 #include<hgl/vk/VKSubmissionFaults.h>
 #include<hgl/vk/VKFence.h>
@@ -858,7 +859,7 @@ SubmissionQueryResult SubmissionTracker::QueryToken(const GpuSubmissionToken &to
                 local_backend=SubmissionQueryResult::DeviceLost;
             else
             {
-                GLogError(u8"提交环 %llu 槽位 %u 的 fence 状态查询失败 res=%d",
+                MLogError(Vulkan, u8"提交环 %llu 槽位 %u 的 fence 状态查询失败 res=%d",
                          (unsigned long long)token.queue_instance,(unsigned)token.fence_index,
                          static_cast<int>(status));
                 local_backend=SubmissionQueryResult::Error;
@@ -983,7 +984,7 @@ SubmissionQueryResult SubmissionTracker::WaitToken(const GpuSubmissionToken &tok
 
         if(status!=VK_SUCCESS)
         {
-            GLogError(u8"提交环 %llu 槽位 %u 的 fence 等待失败 res=%d",
+            MLogError(Vulkan, u8"提交环 %llu 槽位 %u 的 fence 等待失败 res=%d",
                      (unsigned long long)token.queue_instance,(unsigned)token.fence_index,
                      static_cast<int>(status));
             return SubmissionQueryResult::Error;
@@ -1159,7 +1160,7 @@ VkResult SubmissionTracker::RecycleFenceSlot(const uint64_t ring_id,const uint32
 
         if(closed)
         {
-            GLogError(u8"RecycleFenceSlot: tracker 已关闭 ring=%llu slot=%u",(unsigned long long)ring_id,(unsigned)slot);
+            MLogError(Vulkan, u8"RecycleFenceSlot: tracker 已关闭 ring=%llu slot=%u",(unsigned long long)ring_id,(unsigned)slot);
             return VK_ERROR_INITIALIZATION_FAILED;
         }
 
@@ -1187,7 +1188,7 @@ VkResult SubmissionTracker::RecycleFenceSlot(const uint64_t ring_id,const uint32
 
             if(status==VK_NOT_READY)
             {
-                GLogWarning(u8"[FENCE] ring slot reuse wait ring=%llu slot=%u fence=%p queue=%p timeout_ns=%llu",
+                MLogWarning(Vulkan, u8"[FENCE] ring slot reuse wait ring=%llu slot=%u fence=%p queue=%p timeout_ns=%llu",
                             (unsigned long long)ring_id,(unsigned)slot,(void*)(VkFence)*fence,
                             (void*)ring->vk_queue,(unsigned long long)timeout_ns);
                 status=fence->Wait(timeout_ns);
