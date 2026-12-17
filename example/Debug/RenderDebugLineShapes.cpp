@@ -41,7 +41,7 @@ using namespace hgl::ecs;
 
 namespace
 {
-    constexpr uint32_t EXPECTED_SHAPE_COUNT = 9u;
+    constexpr uint32_t EXPECTED_SHAPE_COUNT = 30u;
     constexpr float SELFCHECK_CLEAR_RGB[3] = { 0.2f, 0.2f, 0.2f };
     constexpr float SELFCHECK_CLEAR_TOLERANCE = 0.03f;
 
@@ -102,6 +102,14 @@ namespace
         colors.palette_index[size_t(LineColorRole::Secondary)] = static_cast<uint8_t>(secondary);
         return colors;
     }
+
+    // 相机本地空间 +Y 朝上、-Z 朝前；先绕 X +90° 立起，再按世界 Z 旋转。
+    math::Matrix4f MakeCameraIconMatrix(const glm::vec3 &position, const float yaw_deg)
+    {
+        return math::TranslateMatrix(position)
+             * math::AxisZRotate(glm::radians(yaw_deg))
+             * math::AxisXRotate(glm::radians(90.0f));
+    }
 }
 
 class RenderDebugLineShapesApp : public WorkObject
@@ -117,6 +125,16 @@ private:
     uint32_t selfcheck_samples = 0;
     uint64_t selfcheck_first_hash = 0;
 
+    LineShapeHandle AddShapeMatrix(const LineShapeDesc &desc,
+                                   const LineColorScheme &colors,
+                                   const math::Matrix4f &matrix)
+    {
+        const LineShapeHandle handle = line_shape_manager->CreateShape(desc, colors, matrix);
+        if (!handle.IsValid())
+            GLogError(u8"[DLS] CreateShape failed (type=%d)", int(desc.type));
+        return handle;
+    }
+
     LineShapeHandle AddShapeAt(const LineShapeDesc &desc,
                                const LineColorScheme &colors,
                                const glm::vec3 &position,
@@ -125,11 +143,7 @@ private:
         math::Matrix4f matrix = glm::translate(math::Matrix4f(1.0f), position);
         if (rotate_z_deg != 0.0f)
             matrix = matrix * glm::rotate(math::Matrix4f(1.0f), glm::radians(rotate_z_deg), glm::vec3(0.0f, 0.0f, 1.0f));
-
-        const LineShapeHandle handle = line_shape_manager->CreateShape(desc, colors, matrix);
-        if (!handle.IsValid())
-            GLogError(u8"[DLS] CreateShape failed (type=%d)", int(desc.type));
-        return handle;
+        return AddShapeMatrix(desc, colors, matrix);
     }
 
     bool InitShapes()
@@ -141,46 +155,20 @@ private:
             return false;
         }
 
-        // 3x3 布局展示各 Editor/Debug 常用几何体与不同调色板颜色。
+        // 6x5 展区：列 -10..10、行 8..-8，行内按类别分组。
         int created = 0;
 
-        // Box + Axis
+        // 第 0 行：既有基础/圆滑/复合形状。
         if (AddShapeAt(MakeBoxShapeDesc({2.0f, 2.0f, 2.0f}), MakePrimaryColors(COLOR::GoldenYellow),
-                       glm::vec3(-5.0f, -5.0f, 1.2f), 25.0f).IsValid()) ++created;
-        if (AddShapeAt(MakeAxisShapeDesc(2.0f), LineColorScheme{},
-                       glm::vec3(-1.5f, -5.0f, 0.5f)).IsValid()) ++created;
-
-        // RoundedBox
-        if (AddShapeAt(MakeRoundedBoxShapeDesc({2.4f, 1.8f, 1.6f}, 0.35f, 6), MakePrimaryColors(COLOR::Cyan, COLOR::White),
-                       glm::vec3(4.5f, -5.0f, 1.2f), 20.0f).IsValid()) ++created;
-
-        // RoundedSphere
-        if (AddShapeAt(MakeRoundedSphereShapeDesc(1.2f, 32, 2), MakePrimaryColors(COLOR::Orange, COLOR::White),
-                       glm::vec3(-5.0f, 0.0f, 1.8f)).IsValid()) ++created;
-
-        // Capsule
-        if (AddShapeAt(MakeCapsuleShapeDesc(0.7f, 0.9f, 24, 4), MakePrimaryColors(COLOR::Lime, COLOR::LightGray),
-                       glm::vec3(0.0f, 0.0f, 1.8f), 30.0f).IsValid()) ++created;
-
-        // Cylinder
-        if (AddShapeAt(MakeCylinderShapeDesc(0.8f, 1.1f, 24, 4), MakePrimaryColors(COLOR::Magenta, COLOR::White),
-                       glm::vec3(5.0f, 0.0f, 1.8f)).IsValid()) ++created;
-
-        // SpotlightCone (含轴线)
-        if (AddShapeAt(MakeSpotlightConeShapeDesc(1.0f, 2.2f, 24, 4, true), MakePrimaryColors(COLOR::DeepSkyBlue, COLOR::White),
-                       glm::vec3(-5.0f, 5.0f, 2.0f)).IsValid()) ++created;
-
-        // Camera (frustum + body)
-        {
-            math::Matrix4f camera_matrix = glm::translate(math::Matrix4f(1.0f), glm::vec3(0.0f, 5.0f, 2.0f))
-                                         * glm::rotate(math::Matrix4f(1.0f), glm::radians(-70.0f), glm::vec3(1.0f, 0.0f, 0.0f));
-            if (line_shape_manager->CreateShape(MakeCameraShapeDesc(50.0f, 16.0f / 9.0f, 0.25f, 2.6f, 0.25f),
-                                                MakePrimaryColors(COLOR::CornflowerBlue, COLOR::LightGray),
-                                                camera_matrix).IsValid())
-                ++created;
-        }
-
-        // Compound: Box + Axis（子局部矩阵）
+                       glm::vec3(-10.0f, 8.0f, 1.5f), 25.0f).IsValid()) ++created;
+        if (AddShapeAt(MakeRoundedBoxShapeDesc({2.2f, 1.8f, 1.6f}, 0.35f, 6), MakePrimaryColors(COLOR::Cyan, COLOR::White),
+                       glm::vec3(-6.0f, 8.0f, 1.5f), 20.0f).IsValid()) ++created;
+        if (AddShapeAt(MakeRoundedSphereShapeDesc(0.9f, 32, 2), MakePrimaryColors(COLOR::Orange, COLOR::White),
+                       glm::vec3(-2.0f, 8.0f, 1.8f)).IsValid()) ++created;
+        if (AddShapeAt(MakeCapsuleShapeDesc(0.5f, 0.7f, 24, 4), MakePrimaryColors(COLOR::Lime, COLOR::LightGray),
+                       glm::vec3(2.0f, 8.0f, 1.8f), 30.0f).IsValid()) ++created;
+        if (AddShapeAt(MakeCylinderShapeDesc(0.65f, 0.9f, 24, 4), MakePrimaryColors(COLOR::Magenta, COLOR::White),
+                       glm::vec3(6.0f, 8.0f, 1.8f)).IsValid()) ++created;
         {
             LineShapeDesc compound;
             compound.type = LineShapeType::Compound;
@@ -190,11 +178,79 @@ private:
             compound.compound_parts[1].type = LineShapeType::Axis;
             compound.compound_parts[1].params.axis.length = 1.2f;
             compound.compound_parts[1].local_matrix = math::TranslateMatrix(0.0f, 0.0f, 0.8f);
-
             if (AddShapeAt(compound, MakePrimaryColors(COLOR::Tomato, COLOR::White),
-                           glm::vec3(5.0f, 5.0f, 1.5f), -20.0f).IsValid())
-                ++created;
+                           glm::vec3(10.0f, 8.0f, 1.5f), -20.0f).IsValid()) ++created;
         }
+
+        // 第 1 行：坐标轴、基础方向图元、十字。
+        if (AddShapeAt(MakeAxisShapeDesc(1.8f), LineColorScheme{},
+                       glm::vec3(-10.0f, 4.0f, 0.8f)).IsValid()) ++created;
+        if (AddShapeAt(MakeLineSegmentShapeDesc({-1.2f, -0.5f, 0.0f}, {1.2f, 0.6f, 0.0f}),
+                       MakePrimaryColors(COLOR::Lime), glm::vec3(-6.0f, 4.0f, 1.5f)).IsValid()) ++created;
+        if (AddShapeAt(MakeRayShapeDesc({-1.0f, -0.5f, 0.0f}, {1.0f, 0.6f, 0.4f}, 2.0f),
+                       MakePrimaryColors(COLOR::Cyan), glm::vec3(-2.0f, 4.0f, 1.5f)).IsValid()) ++created;
+        if (AddShapeAt(MakeArrowShapeDesc({-1.4f, 0.0f, 0.0f}, {1.4f, 0.0f, 0.0f}, 0.45f, 0.35f),
+                       MakePrimaryColors(COLOR::GoldenYellow, COLOR::White), glm::vec3(2.0f, 4.0f, 1.5f), 15.0f).IsValid()) ++created;
+        if (AddShapeAt(MakeDoubleArrowShapeDesc({-1.4f, 0.0f, 0.0f}, {1.4f, 0.0f, 0.0f}, 0.35f, 0.3f),
+                       MakePrimaryColors(COLOR::Orange, COLOR::White), glm::vec3(6.0f, 4.0f, 1.5f), 15.0f).IsValid()) ++created;
+        if (AddShapeAt(MakeCrossShapeDesc(0.9f), MakePrimaryColors(COLOR::Magenta),
+                       glm::vec3(10.0f, 4.0f, 1.5f)).IsValid()) ++created;
+
+        // 第 2 行：平面曲线、矩形、网格、菱形标记。
+        if (AddShapeAt(MakeCircleShapeDesc(0.9f, 32), MakePrimaryColors(COLOR::Cyan),
+                       glm::vec3(-10.0f, 0.0f, 1.5f)).IsValid()) ++created;
+        if (AddShapeAt(MakeArcShapeDesc(1.0f, 15.0f, 130.0f, 24), MakePrimaryColors(COLOR::Cyan, COLOR::White),
+                       glm::vec3(-6.0f, 0.0f, 1.5f), 20.0f).IsValid()) ++created;
+        if (AddShapeAt(MakeSectorShapeDesc(1.0f, 20.0f, 100.0f, 20), MakePrimaryColors(COLOR::Orange, COLOR::White),
+                       glm::vec3(-2.0f, 0.0f, 1.5f), -20.0f).IsValid()) ++created;
+        if (AddShapeAt(MakeRectangleShapeDesc(1.8f, 1.2f), MakePrimaryColors(COLOR::Lime),
+                       glm::vec3(2.0f, 0.0f, 1.5f), 25.0f).IsValid()) ++created;
+        if (AddShapeAt(MakePlaneGridShapeDesc(2.6f, 2.6f, 4, 4), MakePrimaryColors(COLOR::LightGray, COLOR::White),
+                       glm::vec3(6.0f, 0.0f, 1.5f)).IsValid()) ++created;
+        if (AddShapeAt(MakeDiamondShapeDesc({1.1f, 1.1f, 1.8f}), MakePrimaryColors(COLOR::Tomato, COLOR::White),
+                       glm::vec3(10.0f, 0.0f, 1.8f)).IsValid()) ++created;
+
+        // 第 3 行：体积体、定位标记、圆环体。
+        if (AddShapeAt(MakeSpotlightConeShapeDesc(0.8f, 2.0f, 24, 4, true), MakePrimaryColors(COLOR::DeepSkyBlue, COLOR::White),
+                       glm::vec3(-10.0f, -4.0f, 1.8f)).IsValid()) ++created;
+        if (AddShapeAt(MakeTruncatedConeShapeDesc(0.9f, 0.45f, 1.8f, 24, 4), MakePrimaryColors(COLOR::Magenta, COLOR::White),
+                       glm::vec3(-6.0f, -4.0f, 1.8f)).IsValid()) ++created;
+        if (AddShapeAt(MakePyramidShapeDesc(1.8f, 1.4f, 1.8f), MakePrimaryColors(COLOR::Lime, COLOR::White),
+                       glm::vec3(-2.0f, -4.0f, 1.6f)).IsValid()) ++created;
+        if (AddShapeAt(MakeTruncatedPyramidShapeDesc(1.8f, 1.4f, 0.8f, 0.6f, 1.8f), MakePrimaryColors(COLOR::Cyan, COLOR::White),
+                       glm::vec3(2.0f, -4.0f, 1.6f)).IsValid()) ++created;
+        if (AddShapeAt(MakeMarkerShapeDesc(0.45f, 1.5f), MakePrimaryColors(COLOR::GoldenYellow, COLOR::White),
+                       glm::vec3(6.0f, -4.0f, 0.8f)).IsValid()) ++created;
+        if (AddShapeAt(MakeTorusShapeDesc(1.0f, 0.28f, 32, 12, 8), MakePrimaryColors(COLOR::Magenta, COLOR::White),
+                       glm::vec3(10.0f, -4.0f, 1.6f)).IsValid()) ++created;
+
+        // 第 4 行：路径、旋转环、旧 Camera、复古 Camera 与独立视锥。
+        const math::Vector3f polyline_points[4] = {
+            {-1.1f, -0.8f, 0.0f}, {-1.1f, 0.8f, 0.0f}, {0.5f, 1.0f, 0.0f}, {1.2f, -0.6f, 0.0f}
+        };
+        if (AddShapeAt(MakePolylineShapeDesc(polyline_points, 4, true), MakePrimaryColors(COLOR::Lime),
+                       glm::vec3(-10.0f, -8.0f, 1.6f)).IsValid()) ++created;
+
+        const math::Vector3f path_points[4] = {
+            {-1.2f, -0.6f, 0.0f}, {-0.2f, 0.7f, 0.0f}, {0.7f, 0.1f, 0.0f}, {1.2f, 0.9f, 0.0f}
+        };
+        if (AddShapeAt(MakePathArrowShapeDesc(path_points, 4, 0.3f, true), MakePrimaryColors(COLOR::Orange, COLOR::White),
+                       glm::vec3(-6.0f, -8.0f, 1.6f)).IsValid()) ++created;
+
+        if (AddShapeAt(MakeRotationRingsShapeDesc(1.0f, 32, 360.0f), LineColorScheme{},
+                       glm::vec3(-2.0f, -8.0f, 1.8f)).IsValid()) ++created;
+
+        // 旧 Camera 保持原有语义：机身 + 视锥合在一个形状。
+        if (AddShapeMatrix(MakeCameraShapeDesc(50.0f, 1.6f, 0.2f, 2.2f, 0.25f),
+                           MakePrimaryColors(COLOR::CornflowerBlue, COLOR::LightGray),
+                           MakeCameraIconMatrix(glm::vec3(2.0f, -8.0f, 1.8f), 20.0f)).IsValid()) ++created;
+
+        // 新 RetroCamera 仅绘制机身/胶卷盘/镜头；真实视锥由独立 CameraFrustum 句柄绘制。
+        if (AddShapeMatrix(MakeRetroCameraShapeDesc(0.8f), LineColorScheme{},
+                           MakeCameraIconMatrix(glm::vec3(6.0f, -8.0f, 1.8f), 20.0f)).IsValid()) ++created;
+        if (AddShapeMatrix(MakeCameraFrustumShapeDesc(55.0f, 1.6f, 0.15f, 2.4f),
+                           MakePrimaryColors(COLOR::CornflowerBlue, COLOR::LightGray),
+                           MakeCameraIconMatrix(glm::vec3(10.0f, -8.0f, 1.8f), 20.0f)).IsValid()) ++created;
 
         if (created != int(EXPECTED_SHAPE_COUNT))
         {
@@ -309,9 +365,9 @@ public:
         auto *camera = ecs_context->GetOrCreateCamera(camera_entity);
         camera->control_mode = CameraControlMode::ViewModel;
         camera->target = math::Vector3f(0.0f, 0.0f, 0.0f);
-        camera->distance = 22.0f;
+        camera->distance = 46.0f;
         camera->yaw = 45.0f;
-        camera->pitch = -25.0f;
+        camera->pitch = -32.0f;
         camera->is_main_camera = true;
         camera->matrix_dirty = true;
         camera->viewport_info = GetViewportInfo();
