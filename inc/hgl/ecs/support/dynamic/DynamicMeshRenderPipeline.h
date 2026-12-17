@@ -14,6 +14,7 @@
 namespace hgl::ecs
 {
     class ECSContext;
+    struct DynamicMeshTestAccess;
 
     struct DynamicMeshPipelineStats
     {
@@ -72,6 +73,14 @@ namespace hgl::ecs
         static constexpr uint32_t kMeshGroupElements = 192u;
         static constexpr uint32_t kMaxDispatchGroups = 65535u;
 
+        enum class FaultInjection : uint8_t
+        {
+            None = 0,
+            AfterBufferAllocation,
+            AfterRowAcquisition,
+            CoverageDeclaration
+        };
+
         explicit DynamicMeshRenderPipeline(ECSContext *context);
         ~DynamicMeshRenderPipeline() override;
 
@@ -100,7 +109,12 @@ namespace hgl::ecs
         void GetPipelineStats(DynamicMeshPipelineStats &out) const;
         bool IsShutdownDeferred() const { return shutdown_deferred_; }
 
+        /// 测试专用：下一次版本准备在指定阶段失败一次，用于验证旧版本保留与重试。
+        void InjectNextVersionFaultForTesting(FaultInjection fault) { next_fault_ = fault; }
+
     private:
+        friend struct DynamicMeshTestAccess;
+        FaultInjection next_fault_ = FaultInjection::None;
 
         struct Version
         {

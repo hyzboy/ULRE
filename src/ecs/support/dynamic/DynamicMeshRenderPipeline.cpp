@@ -599,6 +599,13 @@ namespace hgl::ecs
                                                   vk::SharingMode::Exclusive,
                                                   vk::BufferUpdateClass::Default);
 
+        if(next_fault_ == FaultInjection::AfterBufferAllocation)
+        {
+            next_fault_ = FaultInjection::None;
+            discard();
+            return false;
+        }
+
         if(!version.position_vab || !version.color_vab || !version.ibo
          || !version.command_buffer || !version.task_buffer)
         {
@@ -638,6 +645,13 @@ namespace hgl::ecs
             return false;
         }
         row_acquired = true;
+
+        if(next_fault_ == FaultInjection::AfterRowAcquisition)
+        {
+            next_fault_ = FaultInjection::None;
+            discard();
+            return false;
+        }
 
         ::hgl::mtl::MeshDrawParams params{};
         params.is_indexed = 1u;
@@ -706,6 +720,13 @@ namespace hgl::ecs
         task->groupCountY = 1u;
         task->groupCountZ = 1u;
         task_gpu->Unmap();
+
+        if(next_fault_ == FaultInjection::CoverageDeclaration)
+        {
+            next_fault_ = FaultInjection::None;
+            discard();
+            return false;
+        }
 
         if(!DeclareVersionUseCoverage(version))
         {

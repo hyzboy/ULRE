@@ -5,8 +5,14 @@
 #include<hgl/ecs/components/CameraControlMode.h>
 #include<hgl/ecs/support/dynamic/DynamicMeshRenderPipeline.h>
 #include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/ecs/support/line/LineBufferCommon.h>
+#include<hgl/time/Time.h>
+#include<hgl/vk/CommandBuffer.h>
 #include<hgl/vk/Device.h>
 #include<hgl/vk/Queue.h>
+#include<hgl/vk/VKSubmitResult.h>
+#include<hgl/vk/VKSubmissionToken.h>
+#include<hgl/vk/buffer/Buffer.h>
 #include<hgl/vk/VKRenderTarget.h>
 #include<hgl/vk/VKTextureReadback.h>
 #include<hgl/world/assembly/OffscreenWorld.h>
@@ -24,6 +30,18 @@ using namespace hgl::ecs;
 using namespace hgl::scene;
 using namespace hgl::vk;
 using namespace hgl::world;
+
+namespace hgl::ecs
+{
+    struct DynamicMeshTestAccess
+    {
+        static auto CurrentVersion(DynamicMeshRenderPipeline &pipeline, const uint32_t id)
+        {
+            DynamicMeshRenderPipeline::Record *record = pipeline.FindRecord(id);
+            return record ? record->current : nullptr;
+        }
+    };
+}
 
 namespace
 {
@@ -600,6 +618,146 @@ int main()
                    "多轮移除后不得残留记录、版本或待退休项") && ok;
         ok = Check(pipe.owned_rows <= rows_before_cycles + 1u,
                    "多轮移除后参数行必须复用而不得线性增长") && ok;
+
+        // 已录制未提交的命令仍引用旧版本：不得提前退休，证据收敛后才释放。
+        if (ok)
+        {
+            const uint32_t hold_id = pipeline->CreateMesh("RecordedUseHold");
+            ok = Check(hold_id != 0u && pipeline->PublishMerged(hold_id, &parts[1], 1u),
+                       "证据保留测试创建失败") && ok;
+            if (ok)
+                ok = RenderFrame();
+            auto *held = DynamicMeshTestAccess::CurrentVersion(*pipeline, hold_id);
+            ok = Check(held != nullptr && held->command_buffer != nullptr, "证据保留测试未生成版本") && ok;
+
+            vk::Device *vk_device = graphics ? graphics->GetDevice() : nullptr;
+            vk::RenderCmdBuffer *hold_cmd = vk_device
+                ? vk_device->CreateRenderCommandBuffer(vk::ObjectNameBuilder("DynamicEvidenceHoldCmd")) : nullptr;
+            vk::Queue *hold_queue = vk_device
+                ? vk_device->CreateQueue(vk::ObjectNameBuilder("DynamicEvidenceHoldQueue"), 4u) : nullptr;
+            ok = Check(hold_cmd != nullptr && hold_queue != nullptr, "证据保留测试命令单元创建失败") && ok;
+
+            bool recorded = false;
+            if (ok && held)
+                recorded = hold_cmd->Begin()
+                    && ecs::detail::RecordBufferReadUse(hold_cmd, held->command_buffer->GetResourceIdentity(),
+                                                        "DynamicMesh:hold-test")
+                    && hold_cmd->End();
+            ok = Check(recorded, "已录制命令必须能登记旧版本读取用途") && ok;
+
+            if (ok)
+                ok = Check(pipeline->RemoveMesh(hold_id), "证据保留测试移除失败") && ok;
+            if (ok)
+                ok = RenderFrame();
+            pipeline->GetPipelineStats(pipe);
+            ok = Check(ok && pipe.pending_retirement >= 1u
+                       && pipeline->GetStats(hold_id, stats) && !stats.active && stats.retirement_pending >= 1u,
+                       "仍有已录制未提交读取时旧版本及移除记录必须保留") && ok;
+            if (ok)
+                ok = Check(ScanPixels(target, pixels), "证据保留测试读回失败") && ok;
+            ok = Check(pixels.nonblack == 0u, "移除后即使旧版本保活也不得继续绘制") && ok;
+
+            bool proven = false;
+            if (ok && hold_cmd && hold_queue)
+            {
+                vk::SubmitResult submitted = hold_queue->SubmitDetailed(hold_cmd, nullptr, 0, nullptr, 0);
+                ok = Check(submitted.IsSubmitted(), "证据保留测试命令提交失败") && ok;
+                for (uint32_t attempt = 0u; ok && attempt < 500u && submitted.IsSubmitted(); ++attempt)
+                {
+                    if (hold_queue->IsSubmissionComplete(submitted.token))
+                    {
+                        proven = true;
+                        break;
+                    }
+                    SleepSecond(0.01);
+                }
+                ok = Check(proven, "证据保留测试命令未取得完成证明") && ok;
+            }
+
+            if (ok && hold_cmd)
+            {
+                ok = Check(hold_cmd->Begin() && hold_cmd->End(), "完成后的命令单元重置失败") && ok;
+                ok = Check(hold_cmd->RequestUseDiscard("dynamic-hold-complete").Ok()
+                           && hold_cmd->ConfirmUseDiscard("dynamic-hold-complete").Ok(),
+                           "完成后的命令用途释放失败") && ok;
+            }
+            if (hold_queue)
+                delete hold_queue;
+            if (hold_cmd)
+                delete hold_cmd;
+
+            for (uint32_t frame = 0u; ok && frame < 8u; ++frame)
+            {
+                pipeline->GetPipelineStats(pipe);
+                if (pipe.pending_retirement == 0u)
+                    break;
+                ok = RenderFrame() && ok;
+            }
+            pipeline->GetPipelineStats(pipe);
+            ok = Check(ok && pipe.pending_retirement == 0u && !pipeline->GetStats(hold_id, stats),
+                       "已录制用途提交并证明完成后旧版本必须退休且记录消失") && ok;
+        }
+
+        // 版本准备故障注入：任一阶段失败都必须保留旧 GPU 版本，下一次 Build 可重试。
+        if (ok)
+        {
+            const uint32_t fault_id = pipeline->CreateMesh("VersionFaultProbe");
+            ok = Check(fault_id != 0u && pipeline->PublishMerged(fault_id, &parts[1], 1u),
+                       "故障注入测试创建失败") && ok;
+            if (ok)
+                ok = RenderFrame();
+            uint64_t expected_revision = 1u;
+            bool expect_green = true;
+            const DynamicMeshRenderPipeline::FaultInjection faults[3] = {
+                DynamicMeshRenderPipeline::FaultInjection::AfterBufferAllocation,
+                DynamicMeshRenderPipeline::FaultInjection::AfterRowAcquisition,
+                DynamicMeshRenderPipeline::FaultInjection::CoverageDeclaration
+            };
+            for (uint32_t i = 0u; ok && i < 3u; ++i)
+            {
+                const bool next_green = !expect_green;
+                ok = Check(pipeline->PublishMerged(fault_id, &parts[next_green ? 1u : 0u], 1u),
+                           "故障注入测试发布新版本失败") && ok;
+                const uint64_t requested_revision = expected_revision + 1u;
+                pipeline->InjectNextVersionFaultForTesting(faults[i]);
+                if (ok)
+                    ok = RenderFrame();
+                if (ok)
+                    ok = Check(pipeline->GetStats(fault_id, stats) && stats.revision == requested_revision
+                               && stats.published_revision == expected_revision && stats.dirty
+                               && !stats.last_sync_ok && stats.last_status == DynamicMeshStatus::NotValidated,
+                               "候选版本准备失败必须保留旧发布版本与 dirty 重试状态") && ok;
+                if (ok)
+                    ok = Check(ScanPixels(target, pixels), "故障注入失败后读回失败") && ok;
+                ok = Check(expect_green ? (pixels.dominant_green > 20u && pixels.dominant_red == 0u)
+                                        : (pixels.dominant_red > 20u && pixels.dominant_green == 0u),
+                           "候选版本失败后必须继续绘制上一有效版本") && ok;
+                if (ok)
+                    ok = RenderFrame();
+                if (ok)
+                    ok = Check(pipeline->GetStats(fault_id, stats) && stats.published_revision == requested_revision
+                               && !stats.dirty && stats.last_sync_ok && stats.last_status == DynamicMeshStatus::Ok,
+                               "故障仅消费一次，下一帧重试必须成功") && ok;
+                if (ok)
+                    ok = Check(ScanPixels(target, pixels), "故障恢复后读回失败") && ok;
+                ok = Check(next_green ? (pixels.dominant_green > 20u && pixels.dominant_red == 0u)
+                                      : (pixels.dominant_red > 20u && pixels.dominant_green == 0u),
+                           "重试成功后必须切换到新版本画面") && ok;
+                expected_revision = requested_revision;
+                expect_green = next_green;
+            }
+            pipeline->GetPipelineStats(pipe);
+            ok = Check(ok && pipe.owned_rows <= rows_before_cycles + 1u,
+                       "故障回滚不得泄漏版本参数行") && ok;
+            if (ok)
+                ok = Check(pipeline->RemoveMesh(fault_id), "故障注入测试移除失败") && ok;
+            if (ok)
+                ok = RenderFrame();
+            pipeline->GetPipelineStats(pipe);
+            ok = Check(ok && pipe.pending_retirement == 0u && pipe.live_versions == 0u
+                       && !pipeline->GetStats(fault_id, stats) && pipe.record_count == 0u,
+                       "故障注入测试退休后不得残留资源或记录") && ok;
+        }
     }
 
     const auto prepared = app.PrepareClose();

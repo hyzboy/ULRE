@@ -574,8 +574,10 @@ int main(int, char **)
     AnsiString buffer_src, program_src, texture_src, table_hdr, book_hdr;
     AnsiString ctx_src, ctx_hdr, runner_src, material_src, row_table_hdr;
     AnsiString line_common_src, line_src, simple_line_src;
+    AnsiString dynamic_src;
 
-    if (!ReadSource(OS_TEXT("src/Scene/module/BufferManager.cpp"), buffer_src)
+    if (!ReadSource(OS_TEXT("src/ecs/support/dynamic/DynamicMeshRenderPipeline.cpp"), dynamic_src)
+        || !ReadSource(OS_TEXT("src/Scene/module/BufferManager.cpp"), buffer_src)
         || !ReadSource(OS_TEXT("src/Scene/module/ShaderProgramManager.cpp"), program_src)
         || !ReadSource(OS_TEXT("src/Scene/module/TextureManager.cpp"), texture_src)
         || !ReadSource(OS_TEXT("inc/hgl/scene/module/TextureAssetTable.h"), table_hdr)
@@ -599,6 +601,16 @@ int main(int, char **)
     TestCloseConvergence(ctx_src);
     TestRowEvidenceFallback(material_src, row_table_hdr);
     TestLineGeometryWiring(line_common_src, line_src, simple_line_src);
+
+    Check(ContainsToken(dynamic_src, "DeclareFullCoverage"),
+          "动态网格版本必须声明完整用途覆盖后再依赖用途索引退休");
+    Check(ContainsToken(dynamic_src, "CloseIdentity")
+          && ContainsToken(dynamic_src, "ResourceUseIndexAccess"),
+          "动态网格退休必须先关闭身份准入并查询用途索引");
+    Check(!ContainsToken(dynamic_src, "GetGraphicsSubmitSerial")
+          && !ContainsToken(dynamic_src, "GetProvenCompletedSerial")
+          && !ContainsToken(dynamic_src, "MakeRetireEpoch"),
+          "动态网格不得再用跨 wrapper 提交计数或水位作为退休证明");
 
     if (g_failed == 0)
     {

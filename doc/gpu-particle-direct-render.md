@@ -26,6 +26,12 @@ ParticleRenderPipeline::Render（直接消费，不读回 CPU、不经过 Instan
   间接命令参数按 `{groupCountX=1, groupCountY=alive, groupCountZ=1}` 解释，`Compact` 产出
   `{groups_x, alive, 1}`。`groups_x != 1` 被 `ParticleRenderPipeline` 明确拒绝为
   `ParticleRenderStatus::UnsupportedDispatch`，不会提交绘制。
+- `ParticleRenderPipeline::Render` 在每次绘制前还会读取实际设备的
+  `VkPhysicalDeviceMeshShaderPropertiesEXT`：要求 `groups_x <= maxMeshWorkGroupCount[0]`、
+  `capacity <= maxMeshWorkGroupCount[1]`、`1 <= maxMeshWorkGroupCount[2]` 且
+  `groups_x * capacity <= maxMeshWorkGroupTotalCount`。模拟器保证 `alive <= capacity`，因此只凭容量即可
+  保证间接命令不超限，无需 CPU 读回活跃数；容量超出任一上限时返回 `UnsupportedDispatch`、记录日志且不提交
+  绘制，不截断粒子。容量超过单次设备上限所需的分批绘制不在本首版。
 - `state A` 与 `indirect` 缓冲以只读视图由 `GPUParticleSimulation::GetRenderStateBuffer()` /
   `GetRenderIndirectBuffer()` 暴露；所有权仍归模拟器。渲染管线只登记 Read 用途，不销毁它们。
 - 正式绘制路径不调用 `Readback` / `ReadbackIndirect`，不逐粒子写实例行；诊断读回仍是显式 API。
@@ -80,6 +86,7 @@ ParticleRenderPipeline::Render（直接消费，不读回 CPU、不经过 Instan
 | 颜色 RGB、alpha | `ParticleState.color` 直接进入顶点色；alpha 直写目标（无混合） |
 | 固定屏幕像素尺寸、速度方向对齐 | 支持（24×40 等 `pixel_size` 经实例变换数学投影） |
 | `groups_x != 1` | 明确拒绝（`UnsupportedDispatch`），不提交绘制 |
+| 容量超过设备 mesh 单次 workgroup 上限 | 明确拒绝（`UnsupportedDispatch`），不提交、不截断；不支持分批 |
 | 纹理数组采样 / `texture_layer` 选择 | **不支持**：字段保留但不绑定纹理 |
 | AlphaBlend、透明排序、跨批排序 | **不支持**：首版仅不透明输出 |
 | 阴影、卡片代理、GPU 剔除、逐粒子 CPU 裁剪 | **不支持** |
@@ -93,7 +100,8 @@ ParticleRenderPipeline::Render（直接消费，不读回 CPU、不经过 Instan
   直接绘制；删除了逐帧 `Readback`、CPU 实例转换和 `InstanceBatch` staging 路径。
   该窗口示例已编译通过，本次未在窗口环境运行性能/人工验收。
 - 新增 `TestParticleRenderGPU`（真实 GPU，CTest 标签 `ecs;render;particle;gpu;lifecycle`）：
-  100 项全部通过（AMD Radeon RX 6700 XT，Debug，Khronos validation 已加载）。覆盖：
+  通过（AMD Radeon RX 6700 XT，Debug，Khronos validation 已加载）。覆盖：
+  - 可控设备上限：容量等于 Y/total 上限允许绘制；超过 Y 上限或 total 上限返回 `UnsupportedDispatch`、不提交命令、无像素；解除限制后恢复绘制；
   - `groups_x=2` 明确拒绝且不产生像素；
   - 未 Step 的空模拟 `alive=0` 不产生像素；
   - 1 粒子：与 CPU 参考逐字段对拍；`24x24` 固定像素经速度对齐投影面积与 CPU 几何预期一致；
