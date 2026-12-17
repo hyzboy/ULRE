@@ -89,6 +89,42 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
+        "name": "get_logs",
+        "description": "Read structured engine logs from the in-process ring buffer (cursor paging and filters by level, category, thread and frame).",
+        "inputSchema": {"type": "object", "properties": {
+            "after_sequence": {"type": "integer", "minimum": 0, "default": 0},
+            "max_count": {"type": "integer", "minimum": 1, "maximum": 1024, "default": 256},
+            "min_level": {"type": "string", "enum": ["verbose", "debug", "info", "notice", "warning", "error", "fatal"]},
+            "category": {"type": "string"},
+            "category_id": {"type": "integer", "minimum": 1},
+            "thread_id": {"type": "integer", "minimum": 0},
+            "frame_serial": {"type": "integer", "minimum": 0},
+        }},
+    },
+    {
+        "name": "set_log_filter",
+        "description": "Adjust runtime log filtering for a category and/or outputter without changing DebugChannel or ULRE_DEBUG.toml defaults.",
+        "inputSchema": {"type": "object", "properties": {
+            "level": {"type": "string", "enum": ["verbose", "debug", "info", "notice", "warning", "error", "fatal"]},
+            "category": {"type": "string"},
+            "category_id": {"type": "integer", "minimum": 1},
+            "outputter": {"type": "string"},
+            "outputter_id": {"type": "integer", "minimum": 1},
+        }, "required": ["level"]},
+    },
+    {
+        "name": "get_telemetry_frame",
+        "description": "Read CPU FrameProfiler slots/counts, GPU pass metrics, render health and frame-associated logs in one view.",
+        "inputSchema": {"type": "object", "properties": {
+            "frame_serial": {"type": "integer", "minimum": 0},
+            "max_count": {"type": "integer", "minimum": 1, "maximum": 1024, "default": 256},
+            "min_level": {"type": "string", "enum": ["verbose", "debug", "info", "notice", "warning", "error", "fatal"]},
+            "category": {"type": "string"},
+            "category_id": {"type": "integer", "minimum": 1},
+            "thread_id": {"type": "integer", "minimum": 0},
+        }},
+    },
+    {
         "name": "get_resource_metrics",
         "description": ("Read the resource lifecycle ledger (ulre.resource.metrics): per-kind live/peak/"
                         "capacity, acquire/release totals, stale-resolve and generation-wrap counts, "

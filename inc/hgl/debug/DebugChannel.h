@@ -144,6 +144,9 @@ namespace hgl::debug
 
     /// 启动时打印一行启用的通道清单，便于日志归档时回看当时开了什么
     void LogEnabledChannels(const char *tag);
+
+    /// 应用 ULRE_DEBUG.toml 的 [log_levels] / [log_outputters] 到运行期日志过滤
+    void ApplyLogFilterConfig();
 }//namespace hgl::debug
 
 /**

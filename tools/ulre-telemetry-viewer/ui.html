@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ULRE Telemetry Viewer</title>
+<style>
+:root{--bg:#0d1117;--panel:#161b22;--border:#30363d;--text:#c9d1d9;--muted:#8b949e;--accent:#58a6ff;--err:#f85149;--warn:#d29922;--ok:#3fb950;}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:13px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace}
+header{display:flex;align-items:center;gap:14px;padding:10px 16px;background:var(--panel);border-bottom:1px solid var(--border);flex-wrap:wrap}
+h1{font-size:15px;margin:0;color:#fff}.badge{padding:2px 8px;border-radius:10px;border:1px solid var(--border);color:var(--muted)}
+.badge.live{color:var(--ok);border-color:var(--ok)}.badge.replay{color:var(--accent);border-color:var(--accent)}
+.badge.err{color:var(--err);border-color:var(--err)}
+.filters{display:flex;gap:8px;flex-wrap:wrap;padding:10px 16px;border-bottom:1px solid var(--border);background:#11161d}
+input,select,button{background:#0d1117;color:var(--text);border:1px solid var(--border);border-radius:5px;padding:4px 7px;font:inherit}
+button{cursor:pointer}button:hover{border-color:var(--accent)}
+.grid{display:grid;grid-template-columns:minmax(420px,1.35fr) minmax(360px,1fr);gap:12px;padding:12px 16px}
+.panel{background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:10px;min-width:0}
+.panel h2{font-size:13px;margin:0 0 8px;color:#fff;display:flex;justify-content:space-between;align-items:center}
+.log-wrap{max-height:52vh;overflow:auto;border:1px solid var(--border);border-radius:5px}
+table{border-collapse:collapse;width:100%;table-layout:fixed}th,td{padding:3px 6px;border-bottom:1px solid #21262d;text-align:left;vertical-align:top;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+th{position:sticky;top:0;background:#1c232c;color:var(--muted);z-index:1}
+tr.log-row{cursor:pointer}tr.log-row:hover{background:#1f2933}
+.lvl-warning{color:var(--warn)}.lvl-error,.lvl-fatal{color:var(--err)}.lvl-debug,.lvl-verbose{color:var(--muted)}.lvl-notice{color:var(--ok)}
+.msg{white-space:pre-wrap;overflow:hidden;text-overflow:ellipsis;max-height:3.9em}
+.lanes{display:flex;flex-direction:column;gap:5px;max-height:22vh;overflow:auto}
+.lane{display:grid;grid-template-columns:150px 1fr;gap:8px;align-items:center}
+.lane-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)}
+.lane-track{position:relative;height:16px;background:#0d1117;border:1px solid #21262d;border-radius:3px}
+.lane-dot{position:absolute;top:2px;width:4px;height:10px;border-radius:1px;background:var(--accent);cursor:pointer}
+.lane-dot.warning{background:var(--warn)}.lane-dot.error,.lane-dot.fatal{background:var(--err)}
+.chart{width:100%;height:190px;background:#0d1117;border:1px solid #21262d;border-radius:5px}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:8px}
+.stat{background:#0d1117;border:1px solid #21262d;border-radius:5px;padding:6px}
+.stat .v{font-size:16px;color:#fff}.stat .k{color:var(--muted);font-size:11px}
+pre{margin:0;background:#0d1117;border:1px solid #21262d;border-radius:5px;padding:7px;max-height:160px;overflow:auto;font-size:11px;white-space:pre-wrap}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.controls{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.status-line{color:var(--muted);font-size:11px;margin-top:4px}
+a{color:var(--accent)}
+@media(max-width:900px){.grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header>
+  <h1>ULRE Telemetry</h1>
+  <span id="modeBadge" class="badge">connecting</span>
+  <span>seq <b id="latestSeq">0</b></span>
+  <span>stored <b id="totalLogs">0</b></span>
+  <span>frames <b id="frameCount">0</b></span>
+  <span>dropped <b id="dropped">0</b></span>
+  <span id="errorText" class="badge err" style="display:none"></span>
+  <span style="margin-left:auto"><a href="/api/export">导出 JSONL</a></span>
+</header>
+<div class="filters">
+  <label>级别 <select id="minLevel">
+    <option value="verbose">verbose</option><option value="debug">debug</option>
+    <option value="info">info</option><option value="notice">notice</option>
+    <option value="warning">warning</option><option value="error">error</option>
+    <option value="fatal">fatal</option>
+  </select></label>
+  <label>类别 <input id="category" list="categoryList" placeholder="category" size="14"><datalist id="categoryList"></datalist></label>
+  <label>线程 <select id="threadId"><option value="">全部</option></select></label>
+  <label>帧 <input id="frameSerial" type="number" placeholder="frame_serial" style="width:105px"></label>
+  <label>关键字 <input id="keyword" placeholder="text/category/file" size="18"></label>
+  <button id="clearFilters">清除过滤</button>
+</div>
+<div class="grid">
+  <div>
+    <div class="panel">
+      <h2>日志 <span id="logCount" style="color:var(--muted);font-weight:normal"></span></h2>
+      <div class="log-wrap">
+        <table>
+          <colgroup><col style="width:52px"><col style="width:86px"><col style="width:62px"><col style="width:58px"><col style="width:125px"><col style="width:125px"><col></colgroup>
+          <thead><tr><th>seq</th><th>time us</th><th>level</th><th>frame</th><th>thread</th><th>category</th><th>text</th></tr></thead>
+          <tbody id="logBody"></tbody>
+        </table>
+      </div>
+      <div class="status-line" id="logHint">点击日志行可按帧号过滤；环形缓冲为空时请确认引擎已走 InitLogger 且 DebugBridge 开启。</div>
+    </div>
+    <div class="panel" style="margin-top:12px">
+      <h2>线程泳道</h2>
+      <div class="lanes" id="lanes"></div>
+    </div>
+    <div class="panel" style="margin-top:12px">
+      <h2>运行时过滤控制 <span id="controlResult" class="status-line"></span></h2>
+      <div class="controls">
+        <input id="ctrlLevel" placeholder="level，如 info" size="10" value="info">
+        <input id="ctrlCategory" placeholder="category，如 Global" size="16">
+        <input id="ctrlOutputter" placeholder="outputter（可选）Console/File/RingBuffer" size="22">
+        <button id="applyFilter">调用 set_log_filter</button>
+      </div>
+    </div>
+  </div>
+  <div>
+    <div class="panel">
+      <h2>CPU Profile / 帧关联
+        <span><select id="slotSelect"></select></span>
+      </h2>
+      <svg id="profileChart" class="chart" viewBox="0 0 600 190" preserveAspectRatio="none"></svg>
+      <div class="stats" style="margin-top:8px">
+        <div class="stat"><div class="v" id="statTotal">-</div><div class="k">total_us（窗口）</div></div>
+        <div class="stat"><div class="v" id="statSamples">-</div><div class="k">samples</div></div>
+        <div class="stat"><div class="v" id="statDropped">-</div><div class="k">dropped samples</div></div>
+      </div>
+      <div class="cols">
+        <div><h2>FrameProfileCount</h2><pre id="countsBox">{}</pre></div>
+        <div><h2>GPU passes</h2><pre id="gpuBox">{}</pre></div>
+      </div>
+    </div>
+    <div class="panel" style="margin-top:12px">
+      <h2>Render Health</h2>
+      <pre id="healthBox">{}</pre>
+    </div>
+  </div>
+</div>
+<script>
+const state = {snapshot:null, slot:"total_us", timer:null};
+const $ = id => document.getElementById(id);
+const esc = v => String(v??"").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+function filters(){
+  const p = new URLSearchParams();
+  p.set("min_level", $("minLevel").value);
+  for(const [q,id] of [["category","category"],["thread_id","threadId"],["frame_serial","frameSerial"],["keyword","keyword"]]){
+    if($(id).value.trim()!=="") p.set(q,$(id).value.trim());
+  }
+  p.set("limit","500");
+  return p;
+}
+async function refresh(){
+  try{
+    const res = await fetch("/api/snapshot?"+filters().toString());
+    const data = await res.json();
+    if(!res.ok || data.valid===false) throw new Error(data.error||("HTTP "+res.status));
+    state.snapshot = data;
+    render(data);
+  }catch(e){
+    $("errorText").style.display=""; $("errorText").textContent = "API: "+e.message;
+  }
+}
+function render(data){
+  const mode = $("modeBadge");
+  if(data.replay_mode){mode.className="badge replay";mode.textContent="replay";}
+  else if(data.connected){mode.className="badge live";mode.textContent="live";}
+  else {mode.className="badge err";mode.textContent="disconnected";}
+  if(data.error){$("errorText").style.display="";$("errorText").textContent=data.error;}
+  else $("errorText").style.display="none";
+  $("latestSeq").textContent=data.latest_sequence||0;
+  $("totalLogs").textContent=data.total_log_count||0;
+  $("frameCount").textContent=data.frame_count||0;
+  $("dropped").textContent=data.dropped_count||0;
+  renderFilters(data);
+  renderLogs(data.logs||[]);
+  renderLanes(data.logs||[]);
+  renderProfile(data);
+  renderHealth(data);
+}
+function renderFilters(data){
+  const threadSel=$("threadId"), curThread=threadSel.value;
+  const opts=['<option value="">全部</option>'];
+  for(const t of (data.threads||[])){
+    const name=t.thread_name?`${t.thread_name} (${t.thread_id})`:`thread ${t.thread_id}`;
+    opts.push(`<option value="${t.thread_id}">${esc(name)} · ${t.count}</option>`);
+  }
+  threadSel.innerHTML=opts.join(""); threadSel.value=curThread;
+  const dl=$("categoryList");
+  dl.innerHTML=(data.categories||[]).map(c=>`<option value="${esc(c)}"></option>`).join("");
+}
+function renderLogs(logs){
+  $("logCount").textContent=`显示 ${logs.length} / 缓冲 ${state.snapshot.total_log_count||0}`;
+  const body=$("logBody");
+  if(!logs.length){body.innerHTML='<tr><td colspan="7" style="color:var(--muted);padding:10px">无匹配日志</td></tr>';return;}
+  body.innerHTML=logs.map(r=>{
+    const lvl=esc(r.level||"info");
+    return `<tr class="log-row" data-frame="${r.frame_serial||0}" title="${esc(r.file||"")}:${r.line||0} ${esc(r.text||"")}">
+      <td>${r.sequence_id}</td><td>${r.timestamp_us||0}</td>
+      <td class="lvl-${lvl}">${lvl}</td><td>${r.frame_serial||0}</td>
+      <td title="${esc(r.thread_name||"")}">${r.thread_id}${r.thread_name?" · "+esc(r.thread_name):""}</td>
+      <td>${esc(r.category_name||"")}</td><td><div class="msg">${esc(r.text||"")}</div></td></tr>`;
+  }).join("");
+  body.querySelectorAll(".log-row").forEach(row=>row.addEventListener("click",()=>{
+    const f=row.dataset.frame; if(f && f!=="0"){$("frameSerial").value=f; refresh();}
+  }));
+}
+function renderLanes(logs){
+  const root=$("lanes");
+  if(!logs.length){root.innerHTML='<div style="color:var(--muted)">暂无日志</div>';return;}
+  const valid=logs.filter(r=>r.timestamp_us&&r.timestamp_us>0);
+  if(!valid.length){root.innerHTML='<div style="color:var(--muted)">无时间戳数据</div>';return;}
+  const min=Math.min(...valid.map(r=>r.timestamp_us)), max=Math.max(...valid.map(r=>r.timestamp_us));
+  const span=Math.max(1,max-min);
+  const groups=new Map();
+  for(const r of valid){
+    const key=r.thread_id||0;
+    if(!groups.has(key)) groups.set(key,{name:r.thread_name||("thread "+key),items:[]});
+    groups.get(key).items.push(r);
+  }
+  const parts=[];
+  for(const [tid,g] of groups){
+    const dots=g.items.slice(-400).map(r=>{
+      const x=Math.max(0,Math.min(99.5,((r.timestamp_us-min)/span)*100));
+      const lvl=esc(r.level||"info");
+      return `<span class="lane-dot ${lvl}" style="left:${x}%" title="#${r.sequence_id} ${lvl} frame=${r.frame_serial||0} ${esc(r.text||"")}" data-frame="${r.frame_serial||0}"></span>`;
+    }).join("");
+    parts.push(`<div class="lane"><div class="lane-name" title="${esc(g.name)}">${esc(g.name)} · ${tid} (${g.items.length})</div><div class="lane-track">${dots}</div></div>`);
+  }
+  root.innerHTML=parts.join("");
+  root.querySelectorAll(".lane-dot").forEach(dot=>dot.addEventListener("click",()=>{
+    if(dot.dataset.frame && dot.dataset.frame!=="0"){$("frameSerial").value=dot.dataset.frame;refresh();}
+  }));
+}
+function renderProfile(data){
+  const frames=(data.frames||[]).filter(f=>f.valid);
+  const latest=frames[frames.length-1];
+  const cpu=latest&&latest.cpu_profile;
+  $("statTotal").textContent=cpu&&cpu.total_us!==undefined?cpu.total_us:"-";
+  $("statSamples").textContent=cpu&&cpu.samples!==undefined?cpu.samples:"-";
+  $("statDropped").textContent=cpu&&cpu.dropped!==undefined?cpu.dropped:"-";
+  $("countsBox").textContent=JSON.stringify(cpu&&cpu.counts?cpu.counts:[],null,2);
+  $("gpuBox").textContent=JSON.stringify(data.gpu_profile||{},null,2);
+  const slotSel=$("slotSelect");
+  const slots=(cpu&&cpu.slots)||[];
+  const wanted=state.slot;
+  const opts=['<option value="total_us">total_us</option>'].concat(slots.map(s=>`<option value="${esc(s.name)}">${esc(s.name)}</option>`));
+  slotSel.innerHTML=opts.join(""); slotSel.value=[...slotSel.options].some(o=>o.value===wanted)?wanted:"total_us";
+  const chart=$("profileChart");
+  if(!frames.length){chart.innerHTML='<text x="20" y="95" fill="#8b949e" font-size="12">暂无 telemetry frame 数据</text>';return;}
+  const values=frames.map((f,i)=>{
+    const c=f.cpu_profile||{};
+    let v=slotSel.value==="total_us"?(c.total_us||0):0;
+    if(slotSel.value!=="total_us"){
+      const s=(c.slots||[]).find(x=>x.name===slotSel.value); v=s?s.us||0:0;
+    }
+    return {v:Number(v)||0, frame:f.frame_serial||i, idx:i, raw:f};
+  });
+  const maxV=Math.max(1,...values.map(x=>x.v));
+  const W=600,H=190,L=48,R=10,T=12,B=24;
+  const px=i=>L+(i*(W-L-R))/Math.max(1,values.length-1);
+  const py=v=>H-B-(v/maxV)*(H-T-B);
+  const pts=values.map((x,i)=>`${px(i).toFixed(1)},${py(x.v).toFixed(1)}`).join(" ");
+  let svg=`<line x1="${L}" y1="${H-B}" x2="${W-R}" y2="${H-B}" stroke="#30363d"/>`;
+  svg+=`<line x1="${L}" y1="${T}" x2="${L}" y2="${H-B}" stroke="#30363d"/>`;
+  svg+=`<text x="4" y="${T+10}" fill="#8b949e" font-size="10">${maxV}</text><text x="4" y="${H-B}" fill="#8b949e" font-size="10">0</text>`;
+  svg+=`<polyline fill="none" stroke="#58a6ff" stroke-width="1.6" points="${pts}"/>`;
+  for(let i=0;i<values.length;i++){
+    const x=values[i], cx=px(i), cy=py(x.v);
+    svg+=`<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="2.8" fill="${slotSel.value==='total_us'?'#3fb950':'#d29922'}" data-frame="${x.frame}" style="cursor:pointer"><title>frame ${x.frame} ${slotSel.value}=${x.v}us</title></circle>`;
+  }
+  svg+=`<text x="${W-R-4}" y="${H-7}" text-anchor="end" fill="#8b949e" font-size="10">frames ${values[0].frame}..${values[values.length-1].frame}</text>`;
+  chart.innerHTML=svg;
+  chart.querySelectorAll("circle").forEach(c=>c.addEventListener("click",()=>{
+    if(c.dataset.frame){$("frameSerial").value=c.dataset.frame;refresh();}
+  }));
+}
+function renderHealth(data){
+  const h=data.health;
+  $("healthBox").textContent=h===null||h===undefined?"(无数据)":JSON.stringify(h,null,2);
+}
+$("slotSelect").addEventListener("change",e=>{state.slot=e.target.value;if(state.snapshot)renderProfile(state.snapshot);});
+for(const id of ["minLevel","category","threadId","frameSerial","keyword"]){
+  $(id).addEventListener("change",refresh);
+}
+let keywordTimer=null;
+$("keyword").addEventListener("input",()=>{clearTimeout(keywordTimer);keywordTimer=setTimeout(refresh,250);});
+$("clearFilters").addEventListener("click",()=>{
+  $("minLevel").value="verbose";$("category").value="";$("threadId").value="";$("frameSerial").value="";$("keyword").value="";refresh();
+});
+$("applyFilter").addEventListener("click",async()=>{
+  const body={level:$("ctrlLevel").value.trim()};
+  if($("ctrlCategory").value.trim())body.category=$("ctrlCategory").value.trim();
+  if($("ctrlOutputter").value.trim())body.outputter=$("ctrlOutputter").value.trim();
+  $("controlResult").textContent="请求中...";
+  try{
+    const res=await fetch("/api/control",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+    const data=await res.json();
+    $("controlResult").style.color=data.valid?"var(--ok)":"var(--err)";
+    $("controlResult").textContent=data.valid?`已应用 level=${data.level}`:`失败：${data.error||"unknown"}`;
+  }catch(e){$("controlResult").style.color="var(--err)";$("controlResult").textContent=e.message;}
+});
+refresh(); state.timer=setInterval(refresh,1000);
+</script>
+</body>
+</html>

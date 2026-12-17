@@ -577,6 +577,92 @@ namespace hgl::debug
         return value.as_boolean();
     }
 
+    namespace
+    {
+        bool ParseConfiguredLogLevel(const std::string &text,hgl::LogLevel &out)
+        {
+            if(text=="verbose"){ out=hgl::LogLevel::Verbose; return true; }
+            if(text=="debug")  { out=hgl::LogLevel::Debug;   return true; }
+            if(text=="info")   { out=hgl::LogLevel::Info;    return true; }
+            if(text=="notice") { out=hgl::LogLevel::Notice;  return true; }
+            if(text=="warning"||text=="warn"){ out=hgl::LogLevel::Warning; return true; }
+            if(text=="error")  { out=hgl::LogLevel::Error;   return true; }
+            if(text=="fatal")  { out=hgl::LogLevel::Fatal;   return true; }
+            return false;
+        }
+    }//namespace
+
+    void ApplyLogFilterConfig()
+    {
+        using namespace hgl::logger;
+
+        const toml::value &root=ConfigRootRef();
+
+        const auto apply_table=[&](const char *section_name,const bool is_outputter)
+        {
+            if(!root.contains(section_name))
+                return;
+
+            const toml::value &section=root.at(section_name);
+
+            if(!section.is_table())
+            {
+                GLogWarning("[DebugChannel] %s.%s 必须是表，已忽略",kDebugConfigFilename,section_name);
+                return;
+            }
+
+            for(const auto &entry:section.as_table())
+            {
+                const std::string &name=entry.first;
+                const toml::value &value=entry.second;
+
+                if(!value.is_string())
+                {
+                    GLogWarning("[DebugChannel] %s.%s.%s 必须是字符串级别名，已忽略",
+                                kDebugConfigFilename,section_name,name.c_str());
+                    continue;
+                }
+
+                hgl::LogLevel level;
+                if(!ParseConfiguredLogLevel(value.as_string(),level))
+                {
+                    GLogWarning("[DebugChannel] %s.%s.%s 未知日志级别 '%s'，已忽略",
+                                kDebugConfigFilename,section_name,name.c_str(),
+                                value.as_string().c_str());
+                    continue;
+                }
+
+                const OSString os_name=ToOSString(name.c_str());
+
+                if(is_outputter)
+                {
+                    const LogOutputterId id=FindLogOutputter(os_name);
+                    if(id==InvalidLogOutputterId)
+                    {
+                        GLogWarning("[DebugChannel] %s.%s.%s 找不到日志输出器，已忽略",
+                                    kDebugConfigFilename,section_name,name.c_str());
+                        continue;
+                    }
+                    SetLogOutputterLevel(id,level);
+                }
+                else
+                {
+                    const LogCategoryId id=FindLogCategory(os_name);
+                    if(id==InvalidLogCategoryId)
+                    {
+                        GLogWarning("[DebugChannel] %s.%s.%s 找不到日志类别（可能尚未注册），已忽略",
+                                    kDebugConfigFilename,section_name,name.c_str());
+                        continue;
+                    }
+                    SetLogCategoryLevel(id,level);
+                }
+            }
+        };
+
+        apply_table("log_levels",false);
+        apply_table("log_outputters",true);
+    }
+
     void LogEnabledChannels(const char *tag)
     {
         const uint32_t mask = GetEnabledMask();

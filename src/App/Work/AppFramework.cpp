@@ -11,6 +11,7 @@
 #include <hgl/core/ResourceOrphanLedger.h>
 #include <hgl/ecs/core/DefaultSystems.h>
 #include <hgl/log/Logger.h>
+#include <hgl/debug/DebugChannel.h>
 #include <stdlib.h>
 #include <hgl/io/event/MouseEvent.h>
 #include <hgl/ecs/systems/render/collect/RenderCollectSystem.h>
@@ -474,6 +475,7 @@ namespace hgl::app
 #endif
 
             logger::InitLogger(app_name);
+            ::hgl::debug::ApplyLogFilterConfig();
 
             // 资产包裹统一挂载（进程级能力，职责在框架而非图形层）：
             // 读当前工作目录下的 asset_mount.toml，逐条登记 pack(<name>)；

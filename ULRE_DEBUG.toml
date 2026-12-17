@@ -53,5 +53,15 @@ profui    = true    # 屏显 DEBUG PROF 覆盖层（开启即强制 FrameProfile
 # 注意：写成字符串时上面逐个通道的 true/false 不再生效。
 # ----------------------------------------------------------------------------
 
+[log_levels]
+# 运行时日志过滤（不替代上面的 [channels] 热路径门控）：
+# 类别名 -> verbose/debug/info/notice/warning/error/fatal
+# 默认不列出 = 保持 CMCore 原有默认级别（Verbose），不会意外关闭日志。
+# 例：Global = "info"
+
+[log_outputters]
+# 输出器名 -> 级别；输出器：Console / File / Dialog / RingBuffer
+# 例：File = "info"
+
 [perf]
 prepass_interval = 60   # channels.perf=true 时，每 N 个主帧打印一次 prepass 墙钟均值

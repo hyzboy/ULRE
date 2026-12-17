@@ -56,4 +56,8 @@ category 与 outputter 至少提供一个；两者同时提供时调用 `SetLogC
 
 - 引擎帧号 0 表示“未设置帧上下文”，`frame_serial=0` 过滤只匹配未关联帧的日志。
 - `get_logs` 游标按全局 `sequence_id` 递增；当前 `EmitRaw` 用串行化发射锁保证跨 Sink 顺序一致。
-- 独立外部查看器与 MCP 工具层按后续任务直接消费上述三个 RPC。
+- 独立外部查看器位于 `Tools/ulre-telemetry-viewer/`（`python viewer.py` 启动 HTTP 仪表盘，
+  支持 `--record` / `--replay`）；MCP 工具层已暴露 `get_logs` / `set_log_filter` /
+  `get_telemetry_frame`。
+- `ULRE_DEBUG.toml` 的 `[log_levels]` / `[log_outputters]` 在 `AppFramework` 初始化日志后应用，
+  不修改 `[channels]` 的热路径门控语义。
