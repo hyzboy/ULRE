@@ -1,0 +1,284 @@
+// BillboardShowcase —— GPU 实例 Billboard 变换与覆盖模式可见示例。
+//
+// 环境变量：
+//   BBS_SCENE=0..3   0=2D/3D 朝向与尺寸对照，1=Opaque/AlphaTest/Dither，2=ScreenParallel/AxisLocked/VelocityAligned，3=Cube 对照
+//   BBS_ORTHO=1      使用正交相机；默认透视
+//   BBS_FRAMES=N     有界运行帧数（建议 6）；未设置时交互运行
+
+#include<hgl/app/WorkManager.h>
+#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/core/entity/Entity.h>
+#include<hgl/ecs/support/instance/InstanceRenderPipeline.h>
+#include<hgl/ecs/components/CameraControlMode.h>
+#include<hgl/scene/module/TextureManager.h>
+#include<hgl/scene/ssbo/InstanceTransform.h>
+#include<hgl/scene/render/InstanceBatch.h>
+#include<hgl/vk/Device.h>
+#include<hgl/vk/VKTexture.h>
+#include<hgl/vk/buffer/Buffer.h>
+#include<hgl/vk/buffer/detail/BufferLifecycleAccess.h>
+#include<hgl/color/Color.h>
+#include<hgl/log/Log.h>
+#include "../Shared/ExampleAppBase.h"
+#include<glm/glm.hpp>
+#include<glm/gtc/quaternion.hpp>
+#include<cstdlib>
+#include<cmath>
+
+using namespace hgl;
+using namespace hgl::app;
+using namespace hgl::graph;
+using namespace hgl::vk;
+using namespace hgl::scene;
+using namespace hgl::ecs;
+
+class BillboardShowcaseApp final : public ulre_example::ExampleAppBase
+{
+    ECSContext *ecs_context = nullptr;
+    InstanceRenderPipeline *pipeline = nullptr;
+    uint32_t scene = 0u;
+    TextureHandle pattern_handle{};
+    uint32_t batch_count = 0u;
+
+    static constexpr uint32_t kPatternSize = 64u;
+    static constexpr uint32_t kPatternLayers = 4u;
+
+    bool InitCamera()
+    {
+        if (!ecs_context || !ecs_context->EnsureCameraSystem())
+            return false;
+        Entity *camera_entity = ecs_context->CreateEntity<Entity>("MainCamera");
+        auto *camera = camera_entity ? ecs_context->GetOrCreateCamera(camera_entity) : nullptr;
+        if (!camera)
+            return false;
+
+        camera->control_mode = CameraControlMode::Free;
+        camera->is_main_camera = true;
+        camera->world_up = math::Vector3f(0.0f, 0.0f, 1.0f);
+
+        const bool ortho = getenv("BBS_ORTHO") && atoi(getenv("BBS_ORTHO")) != 0;
+        camera->yaw = -90.0f;
+        camera->pitch = ortho ? 0.0f : -8.0f;
+        camera->position = math::Vector3f(0.0f, ortho ? 12.0f : 15.0f, ortho ? 0.0f : 2.0f);
+        camera->target = math::Vector3f(0.0f, 0.0f, 0.0f);
+        camera->viewport_info = GetViewportInfo();
+
+        if (ortho)
+        {
+            camera->custom_matrices = true;
+            camera->custom_view = math::LookAtMatrix(camera->position,
+                                                      math::Vector3f(0.0f, 0.0f, 0.0f),
+                                                      camera->world_up);
+            camera->custom_projection = math::OrthoMatrix(-8.0f, 8.0f, -4.5f, 4.5f, 0.1f, 100.0f);
+        }
+        camera->matrix_dirty = true;
+        return true;
+    }
+
+    bool InitPatterns()
+    {
+        auto *tex_manager = GetManager<TextureManager>();
+        auto *device = GetDevice();
+        if (!tex_manager || !device)
+            return false;
+        auto *array = tex_manager->CreateTexture2DArray("BBS.Patterns", kPatternSize, kPatternSize,
+                                                       kPatternLayers, PF_RGBA8UN, 1u);
+        if (!array)
+            return false;
+        pattern_handle = tex_manager->WrapTextureAsset(array);
+        if (!pattern_handle.IsValid())
+            return false;
+
+        ValueArray<uint8_t> texels;
+        texels.Reserve(kPatternSize * kPatternSize * kPatternLayers * 4u);
+        for (uint32_t layer = 0u; layer < kPatternLayers; ++layer)
+            for (uint32_t y = 0u; y < kPatternSize; ++y)
+                for (uint32_t x = 0u; x < kPatternSize; ++x)
+                {
+                    const float u = (float(x) + 0.5f) / float(kPatternSize) * 2.0f - 1.0f;
+                    const float v = (float(y) + 0.5f) / float(kPatternSize) * 2.0f - 1.0f;
+                    const bool checker = ((x / 8u) + (y / 8u)) % 2u == 0u;
+                    const bool border = x < 3u || y < 3u || x >= kPatternSize - 3u || y >= kPatternSize - 3u;
+                    uint8_t rgb[3] = { 255u, 255u, 255u };
+                    uint8_t alpha = 255u;
+                    if (layer == 0u)
+                    {
+                        rgb[0] = 255u; rgb[1] = checker ? 210u : 150u; rgb[2] = border ? 60u : 100u;
+                    }
+                    else if (layer == 1u)
+                    {
+                        const float r = std::sqrt(u * u + v * v);
+                        rgb[0] = 70u; rgb[1] = 235u; rgb[2] = 245u;
+                        alpha = r < 0.68f ? 255u : 0u;
+                        if (border) rgb[0] = 255u;
+                    }
+                    else if (layer == 2u)
+                    {
+                        rgb[0] = 245u; rgb[1] = 80u; rgb[2] = 210u;
+                        const uint32_t wave = ((x / 4u) + (y / 4u)) % 2u;
+                        alpha = static_cast<uint8_t>(wave ? 170u : 85u);
+                        if (border) alpha = 255u;
+                    }
+                    else
+                    {
+                        rgb[0] = 110u; rgb[1] = 160u; rgb[2] = 255u;
+                        rgb[0] = checker ? rgb[0] : 210u;
+                        rgb[1] = checker ? rgb[1] : 230u;
+                    }
+                    const uint8_t pixel[4] = { rgb[0], rgb[1], rgb[2], alpha };
+                    texels.Add(pixel, 4u);
+                }
+
+        Buffer *upload = device->CreateSSBO("BBS.PatternUpload",
+            static_cast<VkDeviceSize>(texels.GetCount()), texels.GetData(),
+            BufferAllocPolicy::Auto, SharingMode::Exclusive, BufferUpdateClass::Default);
+        if (!upload)
+            return false;
+        RectScope2ui scope;
+        scope.Width = kPatternSize;
+        scope.Height = kPatternSize;
+        const bool uploaded = tex_manager->ChangeTexture2DArray(array, upload, scope, 0u, kPatternLayers);
+        BufferLifecycleAccess::Destroy(upload);
+        return uploaded;
+    }
+
+    uint32_t AddBatch(const char *name,
+                      ssbo::InstanceOrientationMode orientation,
+                      ssbo::InstanceSizeMode size,
+                      InstancePrimitiveType primitive,
+                      InstanceRenderPipeline::InstanceCoverageMode coverage,
+                      float z, float scale, float pixel_w, float pixel_h,
+                      uint32_t count, uint32_t layer_mode)
+    {
+        ssbo::InstanceTransformBatchConfig config;
+        config.orientation = orientation;
+        config.size = size;
+        const uint32_t index = pipeline->CreateBatch(config, count, name, true, primitive);
+        if (index == UINT32_MAX)
+            return index;
+        ++batch_count;
+        if (!pipeline->SetBatchTextureArray(index, pattern_handle)
+         || !pipeline->SetBatchCoverage(index, coverage))
+            return UINT32_MAX;
+
+        InstanceBatch *batch = pipeline->GetBatch(index);
+        if (!batch)
+            return UINT32_MAX;
+        for (uint32_t i = 0u; i < count; ++i)
+        {
+            ssbo::InstanceTransformRow row;
+            row.position[0] = (float(i) - float(count - 1u) * 0.5f) * 1.85f;
+            row.position[1] = 0.0f;
+            row.position[2] = z;
+            row.scale[0] = row.scale[1] = row.scale[2] = scale;
+            row.pixel_size[0] = pixel_w;
+            row.pixel_size[1] = pixel_h;
+            row.texture_layer = layer_mode == UINT32_MAX ? (i % kPatternLayers) : layer_mode;
+            if (orientation == ssbo::InstanceOrientationMode::VelocityAligned)
+            {
+                const float t = float(i) * 0.45f;
+                row.rotation[0] = 0.15f + 0.2f * std::sin(t);
+                row.rotation[1] = 1.0f;
+                row.rotation[2] = 0.05f + 0.18f * std::cos(t);
+                row.rotation[3] = 0.0f;
+            }
+            else if (orientation == ssbo::InstanceOrientationMode::World && size == ssbo::InstanceSizeMode::World)
+            {
+                row.rotation[1] = std::sin(0.28f);
+                row.rotation[3] = std::cos(0.28f);
+            }
+            if (batch->AddInstance(row) == InstanceBatch::InvalidInstanceIndex)
+                return UINT32_MAX;
+        }
+        return index;
+    }
+
+    bool InitScene()
+    {
+        using O = ssbo::InstanceOrientationMode;
+        using S = ssbo::InstanceSizeMode;
+        using C = InstanceRenderPipeline::InstanceCoverageMode;
+        uint32_t last = 0u;
+        if (scene == 0u)
+        {
+            last = AddBatch("FaceCamera.Square.World", O::FaceCameraLocalY, S::World,
+                            InstancePrimitiveType::Square, C::Opaque, 2.0f, 0.55f, 64, 44, 5, UINT32_MAX);
+            last = AddBatch("World.Circle.Fixed", O::World, S::FixedPixelSize,
+                            InstancePrimitiveType::Circle, C::Opaque, 0.5f, 0.6f, 70, 54, 5, UINT32_MAX);
+            last = AddBatch("FaceCamera.Square.Fixed", O::FaceCameraLocalY, S::FixedPixelSize,
+                            InstancePrimitiveType::Square, C::Opaque, -1.0f, 0.6f, 78, 48, 5, UINT32_MAX);
+            last = AddBatch("FaceCamera.Cube.World", O::FaceCameraLocalY, S::World,
+                            InstancePrimitiveType::Cube, C::Opaque, -2.75f, 0.42f, 64, 48, 4, UINT32_MAX);
+        }
+        else if (scene == 1u)
+        {
+            last = AddBatch("Opaque.Square.Fixed", O::FaceCameraLocalY, S::FixedPixelSize,
+                            InstancePrimitiveType::Square, C::Opaque, 2.0f, 0.6f, 72, 52, 5, 0u);
+            last = AddBatch("AlphaTest.Square", O::FaceCameraLocalY, S::World,
+                            InstancePrimitiveType::Square, C::AlphaTest, 0.0f, 0.72f, 72, 52, 5, 1u);
+            last = AddBatch("Dither.Circle.Fixed", O::World, S::FixedPixelSize,
+                            InstancePrimitiveType::Circle, C::Dither, -2.0f, 0.6f, 78, 64, 5, 2u);
+        }
+        else if (scene == 2u)
+        {
+            last = AddBatch("ScreenParallel.Fixed", O::ScreenParallel, S::FixedPixelSize,
+                            InstancePrimitiveType::Square, C::Opaque, 2.0f, 0.6f, 82, 40, 5, 3u);
+            last = AddBatch("AxisLocked.Fixed", O::AxisLocked, S::FixedPixelSize,
+                            InstancePrimitiveType::Square, C::Opaque, 0.0f, 0.6f, 82, 40, 5, 0u);
+            last = AddBatch("VelocityAligned.World", O::VelocityAligned, S::World,
+                            InstancePrimitiveType::Circle, C::Opaque, -2.0f, 0.68f, 72, 52, 5, UINT32_MAX);
+        }
+        else
+        {
+            last = AddBatch("Cube.World.World", O::World, S::World,
+                            InstancePrimitiveType::Cube, C::Opaque, 1.6f, 0.55f, 64, 48, 4, UINT32_MAX);
+            last = AddBatch("Cube.FaceCamera.Fixed", O::FaceCameraLocalY, S::FixedPixelSize,
+                            InstancePrimitiveType::Cube, C::Opaque, -1.8f, 0.55f, 72, 48, 4, 0u);
+        }
+        return last != UINT32_MAX;
+    }
+
+public:
+    BillboardShowcaseApp()
+    {
+        ulre_example::ExampleConfig cfg;
+        cfg.env_prefix = "BBS";
+        cfg.selfcheck_frame = 3u;
+        cfg.dump_frame = 3u;
+        SetupExampleConfig(cfg);
+    }
+
+    bool OnInit() override
+    {
+        SetClearColor(Color4f(0.025f, 0.035f, 0.055f, 1.0f));
+        ecs_context = GetECSContext();
+        if (!ecs_context || !InitCamera())
+            return false;
+        pipeline = dynamic_cast<InstanceRenderPipeline *>(
+            ecs_context->PipelineRegistry().Get(InstanceRenderPipeline::kName));
+        if (!pipeline)
+        {
+            GLogError(u8"[BBS] InstanceRenderPipeline 未注册");
+            return false;
+        }
+        if (const char *scene_env = getenv("BBS_SCENE"))
+            scene = static_cast<uint32_t>(atoi(scene_env));
+        if (scene > 3u)
+            scene = 0u;
+        if (!InitPatterns() || !InitScene())
+        {
+            GLogError(u8"[BBS] 示例初始化失败 scene=%u", scene);
+            return false;
+        }
+        GLogInfo(u8"[BBS] scene=%u ortho=%s batches=%u AlphaBlend=未支持 阴影代理=见CardShadowSelfExclusion",
+                 scene, (getenv("BBS_ORTHO") && atoi(getenv("BBS_ORTHO")) != 0) ? "1" : "0",
+                 batch_count);
+        return true;
+    }
+};
+
+int os_main(int argc, os_char **argv)
+{
+    return RunFramework<BillboardShowcaseApp>(
+        OS_TEXT("Billboard Showcase (Facing / Fixed Pixel / Coverage)"), argc, argv, 1280, 720);
+}
