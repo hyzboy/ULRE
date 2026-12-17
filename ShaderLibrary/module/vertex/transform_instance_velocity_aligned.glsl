@@ -18,10 +18,10 @@ InstanceTransformData InstanceLoadTransform()
 
 mat3 InstanceCurrentVelocityBasis(InstanceTransformData inst)
 {
-    const bool orthographic = camera.projection[3][3] > 0.5;
-    return InstanceVelocityBasis(inst, InstancePosition(inst), camera.pos,
-                                 camera.camera_facing_up, camera.camera_facing_right,
-                                 camera.view_line, camera.view_line, orthographic);
+    const bool orthographic = reference_camera.projection[3][3] > 0.5;
+    return InstanceVelocityBasis(inst, InstancePosition(inst), reference_camera.pos,
+                                 reference_camera.camera_facing_up, reference_camera.camera_facing_right,
+                                 reference_camera.view_line, reference_camera.view_line, orthographic);
 }
 
 vec3 GetWorldPos(vec4 local_pos)

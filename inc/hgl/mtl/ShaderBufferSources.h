@@ -287,7 +287,7 @@ namespace hgl::mtl
     //     长期有效的表与池地址都从那张表里取，表内寻址，不再逐个 push；
     //   · 其余 8 个 = **本批 / 本材质 / 本字体**的表地址（同帧内逐批不同，故无法集中于
     //     一张表；它们本来就是每批重推的「本批 buffer 指针」）。
-    // 渲染路径每 MaterialBatch 渲染前一次 PushConstants 下发（88B）。
+    // 渲染路径每 MaterialBatch 渲染前一次 PushConstants 下发（92B）。
     // 单一真源（X 列表）：CPU struct / GLSL 字段名 / GLSL 字段类型从这一份生成，
     // A3 发射 push_constant block 时遍历名字+类型表——改字段只改这里。
     #define HGL_ROOT_ADDRESSES_FIELD_LIST(M)  \
@@ -302,8 +302,12 @@ namespace hgl::mtl
         M(addr_text_char_style,    "uint64_t", uint64_t)  \
         M(addr_text_char_instance, "uint64_t", uint64_t)  \
         M(camera_row,              "uint",     uint32_t)  \
-        M(draw_pass_flags,          "uint",     uint32_t)
+        M(draw_pass_flags,          "uint",     uint32_t)  \
+        M(reference_camera_row,     "uint",     uint32_t)
 
+    // Pack to the scalar-block 4-byte tail alignment: ten uint64 addresses are
+    // followed by three uint32 scalars (92 bytes), with no trailing padding.
+#pragma pack(push, 4)
     struct RootAddresses
     {
     #define HGL_RA_CPU_FIELD(name, glsl_type, cpu_type) cpu_type name;
@@ -311,6 +315,7 @@ namespace hgl::mtl
 
     #undef HGL_RA_CPU_FIELD
     };
+#pragma pack(pop)
 
     // GLSL 字段名（A3 发射 push_constant block 遍历）
     constexpr const char *const kRootAddressesFieldNames[] =

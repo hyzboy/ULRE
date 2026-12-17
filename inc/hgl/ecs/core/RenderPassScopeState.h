@@ -1,6 +1,7 @@
 #pragma once
 
 #include<glm/glm.hpp>
+#include<cstdint>
 
 namespace hgl::ecs
 {
@@ -36,6 +37,8 @@ namespace hgl::ecs
         bool is_shadow_map_pass = false;
         bool has_shadow_origin = false;
         glm::vec3 shadow_origin{0.0f};
+        static constexpr uint32_t kInvalidReferenceCameraSlot = UINT32_MAX;
+        uint32_t reference_camera_slot = kInvalidReferenceCameraSlot;
 
     public:
         void SetCameraSlot(uint32_t slot) { active_camera_slot = slot; }
@@ -53,6 +56,7 @@ namespace hgl::ecs
                               || in_route == RenderPassRoute::CardShadowLayer1
                               || in_route == RenderPassRoute::CardShadowLayer2;
             has_shadow_origin = false;
+            reference_camera_slot = kInvalidReferenceCameraSlot;
         }
 
         /// 进入 pass：兼容旧调用，转换为显式 route。
@@ -70,6 +74,7 @@ namespace hgl::ecs
             is_shadow_pass = false;
             is_shadow_map_pass = false;
             has_shadow_origin = false;
+            reference_camera_slot = kInvalidReferenceCameraSlot;
         }
 
         RenderPassRoute GetRoute() const { return route; }
@@ -100,5 +105,16 @@ namespace hgl::ecs
         bool IsShadowMapPass() const { return is_shadow_map_pass; }
         bool HasShadowOrigin() const { return has_shadow_origin; }
         const glm::vec3 &ShadowOrigin() const { return shadow_origin; }
+
+        void SetReferenceCameraSlot(const uint32_t slot)
+        {
+            reference_camera_slot = (slot != kInvalidReferenceCameraSlot)
+                ? slot : kInvalidReferenceCameraSlot;
+        }
+        bool HasReferenceCameraSlot() const
+        {
+            return reference_camera_slot != kInvalidReferenceCameraSlot;
+        }
+        uint32_t GetReferenceCameraSlot() const { return reference_camera_slot; }
     };
 }

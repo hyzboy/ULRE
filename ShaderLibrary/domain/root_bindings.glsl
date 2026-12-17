@@ -36,6 +36,7 @@ layout(push_constant) uniform RootAddresses
     uint64_t addr_text_char_instance;
     uint camera_row;
     uint draw_pass_flags;
+    uint reference_camera_row;
 } pc_root;
 
 // 材质实例行寻址。`.mi.toml`（MaterialRecipe）在运行时只是一行 BDA 记录，

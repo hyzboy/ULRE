@@ -10,7 +10,7 @@
 //   · **全局 / 长期有效**：全部收在全局地址表（GlobalAddresses SSBO）里，push 只带该表
 //     的基址（addr_global_addresses，表内寻址）；
 //   · **每批 / 每材质 / 本字体**：同帧内逐批不同，只能随 push 走（本批的 8 个表地址）。
-// 二者合成一个 88B push constant block（RootAddresses，ShaderBufferSources.h X 列表），渲染路径
+// 二者合成一个 92B push constant block（RootAddresses，ShaderBufferSources.h X 列表），渲染路径
 // 每 MaterialBatch/每绘制路径渲染前 PushConstants 一次（每材质一次的开销可忽略——
 // push 的是当批表地址，不是 per-draw 数据；一次 vkCmdDrawMeshTasksIndirectEXT 内
 // N 命令共享同一份，gl_DrawID 仍查行表，不违反间接合批）。
@@ -59,7 +59,10 @@ namespace hgl::scene
                                       hgl::shader::contract::DrawPassFlag::EnableMeshletHiz),
                                   // Optional already-resolved BDA override for per-instance
                                   // material rows owned by BufferManager handles.
-                                  uint64_t mtl_data_addrs_addr_override = 0)
+                                  uint64_t mtl_data_addrs_addr_override = 0,
+                                  // Optional second camera row for view-dependent instance
+                                  // transforms. UINT32_MAX keeps the active camera row.
+                                  uint32_t reference_camera_row = UINT32_MAX)
     {
         if (!cmd || !dev || !layout)
             return;
@@ -99,6 +102,8 @@ namespace hgl::scene
         fill(ra.addr_text_char_instance,  text_char_inst);
         ra.camera_row   = camera_row;
         ra.draw_pass_flags = draw_pass_flags;
+        ra.reference_camera_row = reference_camera_row == UINT32_MAX
+            ? camera_row : reference_camera_row;
 
         cmd->PushConstants(layout, &ra, sizeof(ra));
     }

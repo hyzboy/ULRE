@@ -1,5 +1,6 @@
 #include<hgl/ecs/support/instance/InstanceRenderPipeline.h>
 #include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/support/storage/CameraInfoStorage.h>
 #include<hgl/ecs/support/lifecycle/PipelineUseGate.h>
 #include<hgl/ecs/support/line/LineBufferCommon.h>
 #include<hgl/ecs/support/render/ShadowPassUse.h>
@@ -320,7 +321,7 @@ namespace hgl::ecs
             static const scene::GeometryVertexFormat gvf = MakeInstanceQuadVertexFormat();
             request.geometry_vertex_format = &gvf;
             request.has_vertex_node_config_override = true;
-            request.vertex_node_config_override = MakeInstanceNodeConfig(shadow ? 0u : shader_mode);
+            request.vertex_node_config_override = MakeInstanceNodeConfig(shader_mode);
             if (sun_facing_card)
                 request.vertex_node_config_override.orientation =
                     ::hgl::mtl::OrientationMode::InstanceSunFacingCard;
@@ -339,6 +340,30 @@ namespace hgl::ecs
                 graph::ShaderStage::Fragment,
                 ::hgl::mtl::MakeForwardUnlitProfile(),
                 request.render_template_request, diag);
+        }
+
+        bool IsOrdinaryShadowCandidate(const InstanceRenderPipeline::BatchRecord &record,
+                                       const scene::ssbo::InstanceTransformBatchConfig &cfg) noexcept
+        {
+            if (record.coverage_mode == InstanceRenderPipeline::InstanceCoverageMode::AlphaBlend)
+                return false;
+            if (record.card_shadow_proxy.selection == scene::render::CardShadowSelection::Disabled
+             || record.card_shadow_proxy.selection == scene::render::CardShadowSelection::SunFacingCard)
+                return false;
+            if (InstanceRenderPipeline::SupportsShadowCasting(cfg))
+                return true;
+            return record.cast_shadow
+                && InstanceRenderPipeline::SupportsReferenceViewShadowCasting(cfg);
+        }
+
+        bool RequiresReferenceObservationCamera(const InstanceRenderPipeline::BatchRecord &record,
+                                                const scene::ssbo::InstanceTransformBatchConfig &cfg) noexcept
+        {
+            return record.cast_shadow
+                && InstanceRenderPipeline::SupportsReferenceViewShadowCasting(cfg)
+                && record.card_shadow_proxy.selection != scene::render::CardShadowSelection::Disabled
+                && record.card_shadow_proxy.selection != scene::render::CardShadowSelection::SunFacingCard
+                && record.coverage_mode != InstanceRenderPipeline::InstanceCoverageMode::AlphaBlend;
         }
     }//namespace
 
@@ -436,57 +461,64 @@ namespace hgl::ecs
             }
         }
 
-        // Depth-only shadow programs for the opaque World + World baseline.
-        // Other transform modes remain explicitly unsupported until their
-        // view-dependent shadow semantics are defined.
-        for (uint32_t textured = 0u; textured < 2u; ++textured)
+        // World-size shadow programs. FixedPixelSize (odd shader modes) is never
+        // compiled for shadow passes and is rejected by caster eligibility.
+        for (uint32_t shader_mode = 0u; shader_mode < kTransformModeCount; shader_mode += 2u)
         {
-            ::hgl::mtl::MaterialBuildRequest request{};
-            request.recipe = MakeInstanceShadowRecipe();
-            request.primitive_type = graph::PrimitiveType::Triangles;
-            request.geometry_vertex_format = &gvf;
-            request.has_vertex_node_config_override = true;
-            request.vertex_node_config_override = MakeInstanceNodeConfig(0u);
-            request.shader_program_purpose = ::hgl::mtl::ShaderProgramPurpose::ShadowDepth;
-
-            ::hgl::mtl::PassProfileValidationDiagnostic diag{};
-            if (!::hgl::mtl::ResolveScenePassProfileRequest(
-                    ::hgl::mtl::PassProfileID::ShadowCasterOpaque,
-                    graph::ShaderStage::Fragment,
-                    ::hgl::mtl::MakeShadowCasterProfile(),
-                    request.render_template_request, diag))
+            for (uint32_t textured = 0u; textured < 2u; ++textured)
             {
-                GLogError(u8"[InstanceRenderPipeline] shadow pass profile resolve failed textured=%u", textured);
-                ReleaseModeResources();
-                return false;
+                ::hgl::mtl::MaterialBuildRequest request{};
+                request.recipe = MakeInstanceShadowRecipe();
+                request.primitive_type = graph::PrimitiveType::Triangles;
+                request.geometry_vertex_format = &gvf;
+                request.has_vertex_node_config_override = true;
+                request.vertex_node_config_override = MakeInstanceNodeConfig(shader_mode);
+                request.shader_program_purpose = ::hgl::mtl::ShaderProgramPurpose::ShadowDepth;
+
+                ::hgl::mtl::PassProfileValidationDiagnostic diag{};
+                if (!::hgl::mtl::ResolveScenePassProfileRequest(
+                        ::hgl::mtl::PassProfileID::ShadowCasterOpaque,
+                        graph::ShaderStage::Fragment,
+                        ::hgl::mtl::MakeShadowCasterProfile(),
+                        request.render_template_request, diag))
+                {
+                    GLogError(u8"[InstanceRenderPipeline] shadow pass profile resolve failed mode=%u textured=%u",
+                              shader_mode, textured);
+                    ReleaseModeResources();
+                    return false;
+                }
+
+                ModeResources &slot = shadow_modes_[shader_mode][textured];
+                slot.program_attempted = true;
+                slot.program = mat_mgr->AcquireShaderProgram(request);
+                if (!slot.program)
+                {
+                    GLogError(u8"[InstanceRenderPipeline] shadow shader program build failed mode=%u textured=%u",
+                              shader_mode, textured);
+                    ReleaseModeResources();
+                    return false;
+                }
             }
 
-            shadow_modes_[textured].program = mat_mgr->AcquireShaderProgram(request);
-            if (!shadow_modes_[textured].program)
+            for (uint32_t cov = 0u; cov < 2u; ++cov)
             {
-                GLogError(u8"[InstanceRenderPipeline] shadow shader program build failed textured=%u", textured);
-                ReleaseModeResources();
-                return false;
-            }
-        }
-
-        for (uint32_t cov = 0u; cov < 2u; ++cov)
-        {
-            const auto mode = cov == 0u
-                ? InstanceCoverageMode::AlphaTest
-                : InstanceCoverageMode::Dither;
-            ::hgl::mtl::MaterialBuildRequest request{};
-            const bool resolved = BuildInstanceCoverageRequest(true, 0u, mode, request);
-            ::hgl::mtl::NormalizeRecipe(request.recipe);
-            ModeResources &slot = masked_shadow_modes_[cov];
-            slot.recipe = request.recipe;
-            slot.recipe_pipeline = true;
-            slot.program_attempted = true;
-            if (!resolved || !(slot.program = mat_mgr->AcquireShaderProgram(request)))
-            {
-                GLogError(u8"[InstanceRenderPipeline] masked shadow shader program build failed cov=%u", cov);
-                ReleaseModeResources();
-                return false;
+                const auto coverage = cov == 0u
+                    ? InstanceCoverageMode::AlphaTest
+                    : InstanceCoverageMode::Dither;
+                ::hgl::mtl::MaterialBuildRequest request{};
+                const bool resolved = BuildInstanceCoverageRequest(true, shader_mode, coverage, request);
+                ::hgl::mtl::NormalizeRecipe(request.recipe);
+                ModeResources &slot = masked_shadow_modes_[shader_mode][cov];
+                slot.recipe = request.recipe;
+                slot.recipe_pipeline = true;
+                slot.program_attempted = true;
+                if (!resolved || !(slot.program = mat_mgr->AcquireShaderProgram(request)))
+                {
+                    GLogError(u8"[InstanceRenderPipeline] masked shadow shader program build failed mode=%u cov=%u",
+                              shader_mode, cov);
+                    ReleaseModeResources();
+                    return false;
+                }
             }
         }
 
@@ -711,15 +743,13 @@ namespace hgl::ecs
                 mode.pipeline_handle = PipelineHandle{};
             }
         }
-        for (auto &mode : shadow_modes_)
-        {
-            if (mat_mgr && mode.program)
-                mat_mgr->Release(mode.program);
-            mode.program = nullptr;
-            mode.pipeline = nullptr;
-            mode.render_pass = nullptr;
-            mode.pipeline_handle = PipelineHandle{};
-        }
+        for (auto &row : shadow_modes_)
+            for (auto &mode : row)
+            {
+                if (mat_mgr && mode.program)
+                    mat_mgr->Release(mode.program);
+                mode = ModeResources{};
+            }
         for (auto &row : coverage_modes_)
             for (auto &mode : row)
             {
@@ -740,12 +770,13 @@ namespace hgl::ecs
                     mat_mgr->Release(mode.program);
                 mode = ModeResources{};
             }
-        for (auto &mode : masked_shadow_modes_)
-        {
-            if (mat_mgr && mode.program)
-                mat_mgr->Release(mode.program);
-            mode = ModeResources{};
-        }
+        for (auto &row : masked_shadow_modes_)
+            for (auto &mode : row)
+            {
+                if (mat_mgr && mode.program)
+                    mat_mgr->Release(mode.program);
+                mode = ModeResources{};
+            }
         if (mat_mgr && card_shadow_mode_.program)
             mat_mgr->Release(card_shadow_mode_.program);
         card_shadow_mode_ = ModeResources{};
@@ -870,6 +901,47 @@ namespace hgl::ecs
         return batches_[index]->shadow_receive;
     }
 
+    bool InstanceRenderPipeline::SetBatchCastShadow(uint32_t index, bool enabled)
+    {
+        if (index >= static_cast<uint32_t>(batches_.GetCount()))
+            return false;
+        BatchRecord &record = *batches_[index];
+        if (!enabled)
+        {
+            if (record.cast_shadow)
+            {
+                record.cast_shadow = false;
+                record.warned_reference_camera = false;
+                record.warned_shadow_unsupported = false;
+                ++shadow_caster_revision_;
+            }
+            return true;
+        }
+
+        const auto &cfg = record.batch.GetConfig();
+        if (!SupportsReferenceViewShadowCasting(cfg)
+         || record.coverage_mode == InstanceCoverageMode::AlphaBlend
+         || record.shadow_only
+         || record.card_shadow_proxy.selection == scene::render::CardShadowSelection::Disabled
+         || record.card_shadow_proxy.selection == scene::render::CardShadowSelection::SunFacingCard)
+            return false;
+        if (!record.cast_shadow)
+        {
+            record.cast_shadow = true;
+            record.warned_reference_camera = false;
+            record.warned_shadow_unsupported = false;
+            ++shadow_caster_revision_;
+        }
+        return true;
+    }
+
+    bool InstanceRenderPipeline::GetBatchCastShadow(uint32_t index) const
+    {
+        if (index >= static_cast<uint32_t>(batches_.GetCount()))
+            return false;
+        return batches_[index]->cast_shadow;
+    }
+
     bool InstanceRenderPipeline::SetBatchCoverage(uint32_t index, InstanceCoverageMode mode)
     {
         if (index >= static_cast<uint32_t>(batches_.GetCount()))
@@ -882,7 +954,7 @@ namespace hgl::ecs
         if (mode != InstanceCoverageMode::Opaque && !record.texture_array.IsValid())
             return false;
         if (mode == InstanceCoverageMode::AlphaBlend
-         && (record.shadow_receive
+         && (record.cast_shadow || record.shadow_receive
           || record.card_shadow_proxy.selection == scene::render::CardShadowSelection::SunFacingCard
           || record.card_shadow_proxy.selection == scene::render::CardShadowSelection::Body))
             return false;
@@ -1099,8 +1171,13 @@ namespace hgl::ecs
             const auto &config = batch.GetConfig();
             const bool card_shadow = record->card_shadow_proxy.selection
                 == scene::render::CardShadowSelection::SunFacingCard;
+            const bool view_dependent_caster = record->cast_shadow
+                && SupportsReferenceViewShadowCasting(config)
+                && record->coverage_mode != InstanceCoverageMode::AlphaBlend
+                && record->card_shadow_proxy.selection != scene::render::CardShadowSelection::Disabled
+                && record->card_shadow_proxy.selection != scene::render::CardShadowSelection::SunFacingCard;
             current.relevant = config.mobility == scene::ssbo::InstanceBatchMobility::Static
-                            && (SupportsShadowCasting(config) || card_shadow);
+                            && (SupportsShadowCasting(config) || card_shadow || view_dependent_caster);
 
             if (current.relevant)
             {
@@ -1385,6 +1462,8 @@ namespace hgl::ecs
         const uint32_t pass_kind = ResolveInstancePassKind(scope);
         const bool shadow_pass = pass_kind == kInstancePassShadow;
         const bool card_layer_pass = pass_kind >= kInstancePassCardLayer1;
+        const bool has_reference_camera = shadow_pass && scope.HasReferenceCameraSlot()
+            && CameraInfoStorage::IsValidSlot(scope.GetReferenceCameraSlot());
         if (pass_kind == kInstancePassCardLayer2
          && (card_layer_input_owner_handle_ == 0u || !card_layer_input_owner_texture_))
         {
@@ -1450,6 +1529,20 @@ namespace hgl::ecs
                 && record.card_shadow_proxy.selection == scene::render::CardShadowSelection::SunFacingCard;
             if (shadow_pass && use_card_shadow && card_shadow_partition_enabled_)
                 continue;
+            const scene::ssbo::InstanceTransformBatchConfig &cfg = batch.GetConfig();
+            if (shadow_pass && !use_card_shadow
+             && RequiresReferenceObservationCamera(record, cfg)
+             && !has_reference_camera)
+            {
+                if (!record.warned_reference_camera)
+                {
+                    record.warned_reference_camera = true;
+                    GLogWarning(u8"[InstanceRenderPipeline] 批次 %u 缺少有效的阴影参考观察相机，跳过视图相关 Billboard 投影", i);
+                }
+                continue;
+            }
+            if (shadow_pass && !use_card_shadow && RequiresReferenceObservationCamera(record, cfg))
+                record.warned_reference_camera = false;
             const InstancePrimitiveType effective_primitive =
                 use_card_shadow ? InstancePrimitiveType::Square : record.primitive;
             scene::Geometry *geometry = geometries_[static_cast<uint32_t>(effective_primitive)];
@@ -1555,7 +1648,6 @@ namespace hgl::ecs
             if (!batch.GetGPUAddress(buffer_manager_, instance_addr, frame_slot))
                 continue;
 
-            const scene::ssbo::InstanceTransformBatchConfig &cfg = batch.GetConfig();
             uint64_t draw_addr = instance_addr;
             BufferHandle draw_handle = batch.GetGPUBufferHandle(frame_slot);
             uint32_t draw_count = batch.GetUploadedCount(frame_slot);
@@ -2024,6 +2116,12 @@ namespace hgl::ecs
             return;
 
         const uint32_t active_cam_row = context_->GetActiveCameraRow();
+        const bool has_reference_camera = shadow_pass && scope.HasReferenceCameraSlot()
+            && CameraInfoStorage::IsValidSlot(scope.GetReferenceCameraSlot());
+        const uint32_t reference_cam_row = has_reference_camera
+            ? CameraInfoStorage::CameraRow(scope.GetReferenceCameraSlot(),
+                                           context_->Runner().GetFrameIndex())
+            : active_cam_row;
         const uint64_t addr_global = gc->GetGlobalAddressesAddress();
         const uint64_t addr_world = context_->GPUResources().GetWorldAddressesAddress();
         vk::GPUBuffer *command_gpu = mesh_draw_commands_ ? mesh_draw_commands_->GetGPUBuffer() : nullptr;
@@ -2086,14 +2184,28 @@ namespace hgl::ecs
                     if (shadow_pass && card_shadow_partition_enabled_)
                         continue;
                 }
-                else if (card_layer_pass || !SupportsShadowCasting(cfg))
+                else if (card_layer_pass || !IsOrdinaryShadowCandidate(record, cfg))
                 {
                     if (!record.warned_shadow_unsupported && !card_layer_pass)
                     {
                         record.warned_shadow_unsupported = true;
-                        GLogWarning(u8"[InstanceRenderPipeline] 批次 %u 当前变换模式不支持阴影，已跳过 shadow pass", i);
+                        GLogWarning(u8"[InstanceRenderPipeline] 批次 %u 当前变换模式或显式投影开关不支持阴影，已跳过 shadow pass", i);
                     }
                     continue;
+                }
+                else if (RequiresReferenceObservationCamera(record, cfg) && !has_reference_camera)
+                {
+                    if (!record.warned_reference_camera)
+                    {
+                        record.warned_reference_camera = true;
+                        GLogWarning(u8"[InstanceRenderPipeline] 批次 %u 缺少有效的阴影参考观察相机，跳过视图相关 Billboard 投影", i);
+                    }
+                    continue;
+                }
+                else if (RequiresReferenceObservationCamera(record, cfg))
+                {
+                    record.warned_reference_camera = false;
+                    record.warned_shadow_unsupported = false;
                 }
             }
             const bool textured = card_shadow
@@ -2161,12 +2273,12 @@ namespace hgl::ecs
                     }
                 }
                 else if (coverage == InstanceCoverageMode::Opaque)
-                    mode = &shadow_modes_[textured ? 1u : 0u];
+                    mode = &shadow_modes_[record.shader_mode][textured ? 1u : 0u];
                 else
                 {
                     if (!textured)
                         continue;
-                    mode = &masked_shadow_modes_[coverage == InstanceCoverageMode::AlphaTest ? 0u : 1u];
+                    mode = &masked_shadow_modes_[record.shader_mode][coverage == InstanceCoverageMode::AlphaTest ? 0u : 1u];
                 }
             }
             else if (card_layer_pass)
@@ -2436,7 +2548,8 @@ namespace hgl::ecs
                 ring_row * sizeof(::hgl::mtl::MeshDrawCommand),
                 0, 0,
                 static_cast<uint32_t>(::hgl::shader::contract::DrawPassFlag::EnableMeshletHiz),
-                record.material_rows_addr[pass_kind]);
+                record.material_rows_addr[pass_kind],
+                reference_cam_row);
 
             const uint32_t instance_count = record.draw_instance_count;
             if (instance_count == 0u)

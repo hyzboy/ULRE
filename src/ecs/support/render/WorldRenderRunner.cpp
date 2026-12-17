@@ -18,6 +18,7 @@
 #include <hgl/ecs/support/pipeline/PrimitiveState.h>
 #include <hgl/ecs/components/GeometryData.h>
 #include <hgl/ecs/components/GPUModelRefComponent.h>
+#include <hgl/ecs/components/CameraComponent.h>
 #include <hgl/scene/ssbo/ModelTemplateRows.h>
 #include <hgl/vk/VKRenderTarget.h>
 #include <hgl/vk/VKRenderTargetSwapchain.h>
@@ -1851,6 +1852,23 @@ namespace hgl::ecs
             if (req.shadow_reference_camera)
             {
                 pass_scope.SetShadowOrigin(glm::vec3(req.shadow_reference_camera->position));
+
+                const CameraComponent *reference = req.shadow_reference_camera;
+                const CameraInfoStorage *camera_rows = context->RenderData().CameraRows();
+                const uint32_t slot = camera_rows ? camera_rows->FindSlot(reference)
+                                                  : CameraInfoStorage::INVALID_SLOT;
+                const bool same_world = reference->world_owner == nullptr
+                                     || reference->world_owner == static_cast<const void *>(context);
+                if (same_world && CameraInfoStorage::IsValidSlot(slot)
+                 && camera_rows->GetSlotOwner(slot) == reference
+                 && camera_rows->GetCameraRow(slot, frame_index) != nullptr)
+                {
+                    pass_scope.SetReferenceCameraSlot(slot);
+                }
+                else
+                {
+                    GLogWarning("[WorldRenderRunner::RenderTo] shadow reference camera is not a valid row in this world; reference transforms will be skipped");
+                }
             }
             else
             {

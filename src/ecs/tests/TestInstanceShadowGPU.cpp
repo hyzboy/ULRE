@@ -92,6 +92,7 @@ int main()
     InstanceRenderPipeline *pipeline = nullptr;
     uint32_t batch_index = UINT32_MAX;
     IRenderTarget *cascade = nullptr;
+    CameraComponent *camera = nullptr;
 
     if (Check(world != nullptr, "world missing"))
     {
@@ -118,7 +119,7 @@ int main()
         ok = Check(shadow->EnableMainLightShadow(cfg, 256u), "enable main light shadow failed") && ok;
 
         Entity *camera_entity = world->CreateEntity<Entity>("InstanceShadowCamera");
-        auto *camera = camera_entity ? world->GetOrCreateCamera(camera_entity) : nullptr;
+        camera = camera_entity ? world->GetOrCreateCamera(camera_entity) : nullptr;
         ok = Check(camera != nullptr, "camera creation failed") && ok;
         if (camera)
         {
@@ -503,6 +504,69 @@ int main()
                     && controller->GetFullUpdateCallCount(1) == full_base
                     && CountShadowDepth(cascade1, 256, 256, true),
                        "color culling reset invalidated or changed cascade 1") && ok;
+        }
+
+        // View-dependent World-size caster uses the reference observation camera
+        // for orientation while the active shadow camera still projects the depth.
+        if (ok && cascade && camera)
+        {
+            for (uint32_t i = 0u; i < pipeline->GetBatchCount(); ++i)
+                pipeline->SetBatchEnabled(i, false);
+
+            ssbo::InstanceTransformBatchConfig view_cfg;
+            view_cfg.orientation = ssbo::InstanceOrientationMode::FaceCameraLocalY;
+            view_cfg.size = ssbo::InstanceSizeMode::World;
+            view_cfg.mobility = ssbo::InstanceBatchMobility::Dynamic;
+            const uint32_t view_index = pipeline->CreateBatch(view_cfg, 1u, "ReferenceViewBillboardProbe",
+                                                               true, InstancePrimitiveType::Cube);
+            InstanceBatch *view_batch = pipeline->GetBatch(view_index);
+            ssbo::InstanceTransformRow view_row;
+            view_row.position[0] = -3.0f;
+            view_row.position[2] = 1.0f;
+            view_row.scale[0] = 1.8f;
+            view_row.scale[1] = 0.45f;
+            view_row.scale[2] = 0.9f;
+            ok = Check(view_batch && view_batch->AddInstance(view_row) == 0u
+                    && pipeline->GetBatchCastShadow(view_index) == false
+                    && pipeline->SetBatchCastShadow(view_index, true)
+                    && pipeline->GetBatchCastShadow(view_index),
+                       "view-dependent World-size shadow opt-in failed") && ok;
+
+            for (uint32_t i = 0; i < 3; ++i)
+                frame();
+            uint32_t view_pixels_a = 0u;
+            uint32_t view_pixels_b = 0u;
+            ok = Check(ReadShadowDepthCount(cascade, 256, 256, view_pixels_a)
+                    && view_pixels_a > 16u,
+                       "view-dependent billboard did not write shadow depth") && ok;
+
+            camera->yaw = 75.0f;
+            camera->matrix_dirty = true;
+            for (uint32_t i = 0; i < 3; ++i)
+                frame();
+            ok = Check(ReadShadowDepthCount(cascade, 256, 256, view_pixels_b)
+                    && view_pixels_b > 16u,
+                       "view-dependent billboard vanished after reference camera rotation") && ok;
+            GLogInfo("[InstanceShadowGPU] reference view billboard pixels yaw0=%u yaw75=%u",
+                     view_pixels_a, view_pixels_b);
+            ok = Check(view_pixels_a != view_pixels_b,
+                       "reference camera rotation did not change billboard shadow silhouette") && ok;
+
+            pipeline->SetBatchEnabled(view_index, false);
+            ssbo::InstanceTransformBatchConfig fixed_cfg = view_cfg;
+            fixed_cfg.orientation = ssbo::InstanceOrientationMode::FaceCameraLocalY;
+            fixed_cfg.size = ssbo::InstanceSizeMode::FixedPixelSize;
+            const uint32_t fixed_index = pipeline->CreateBatch(fixed_cfg, 1u, "FixedPixelNeverCasts",
+                                                                true, InstancePrimitiveType::Cube);
+            InstanceBatch *fixed_batch = pipeline->GetBatch(fixed_index);
+            ok = Check(fixed_batch && fixed_batch->AddInstance(view_row) == 0u
+                    && !pipeline->SetBatchCastShadow(fixed_index, true)
+                    && !pipeline->GetBatchCastShadow(fixed_index),
+                       "FixedPixelSize accepted shadow casting opt-in") && ok;
+            for (uint32_t i = 0; i < 3; ++i)
+                frame();
+            ok = Check(CountShadowDepth(cascade, 256, 256, false),
+                       "FixedPixelSize billboard produced shadow depth") && ok;
         }
     }
 

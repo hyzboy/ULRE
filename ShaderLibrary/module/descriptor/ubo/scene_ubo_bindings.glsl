@@ -47,5 +47,9 @@
 // 相机行：**世界私有**（世界表 WorldAddresses 的 addr_camera_info），行号 = 相机槽 × 帧槽总数 + 帧槽。
 // 为什么不在全局表：相机是每个世界独有的观察者数据（多个世界同帧时全局表只能表达一个）。
 #define camera CameraInfoBufferRef(world_addresses.addr_camera_info).cameras[pc_root.camera_row]
+// Optional observation camera row for view-dependent world-size instances. Color passes
+// publish the active row here; shadow passes publish the explicit reference observation
+// camera while `camera` remains the active light camera used for projection.
+#define reference_camera CameraInfoBufferRef(world_addresses.addr_camera_info).cameras[pc_root.reference_camera_row]
 
 #endif // HGL_SHADERLIB_UBO_SCENE_UBO_BINDINGS_GLSL

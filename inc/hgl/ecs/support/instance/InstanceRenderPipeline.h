@@ -93,6 +93,8 @@ namespace hgl::ecs
             bool warned_unavailable = false;
             bool warned_layer = false;
             bool warned_shadow_unsupported = false;
+            bool warned_reference_camera = false;
+            bool cast_shadow = false; ///< Explicit opt-in for World-size view-dependent body shadows.
             bool shadow_receive = false; ///< Explicit textured world-space shadow-receiving variant.
             /// Internal/test-only receiver exclusion override carried into the
             /// per-instance material row. Public requests derive from
@@ -183,11 +185,11 @@ namespace hgl::ecs
         ::hgl::mtl::MaterialPipelineConfig pipeline_config_{};
         static constexpr uint32_t kTransformModeCount = 10u;
         ModeResources modes_[kTransformModeCount][2]; // [transform mode][0=VertexColor, 1=Texture2DArray]
-        ModeResources shadow_modes_[2]; // World + World only; [0=VertexColor, 1=Texture2DArray]
+        ModeResources shadow_modes_[kTransformModeCount][2]; // World-size modes; [0=VertexColor, 1=Texture2DArray]
         ModeResources coverage_modes_[kTransformModeCount][2]; // textured AlphaTest / Dither
         ModeResources alpha_modes_[kTransformModeCount]; // textured AlphaBlend + depth test/no write
         ModeResources shadow_receive_modes_[kTransformModeCount][3]; // textured Opaque/AlphaTest/Dither shadow receiver
-        ModeResources masked_shadow_modes_[2]; // textured World+World AlphaTest / Dither
+        ModeResources masked_shadow_modes_[kTransformModeCount][2]; // textured World-size AlphaTest / Dither
         ModeResources card_shadow_mode_;       // textured vertical-axis light-facing AlphaTest card
         ModeResources card_layer_modes_[2];    // dedicated owner writers: [0]=Layer1, [1]=Layer2
         uint32_t card_layer_input_owner_handle_ = 0u; // Layer1 owner bindless texture for Layer2 read
@@ -281,6 +283,13 @@ namespace hgl::ecs
         bool SetBatchShadowReceive(uint32_t index, bool enabled);
         bool GetBatchShadowReceive(uint32_t index) const;
 
+        /// Explicit opt-in for the body shadow of a World-size, view-dependent
+        /// Billboard batch. FixedPixelSize, World+World, AlphaBlend, shadow-only
+        /// and Disabled/SunFacingCard proxy batches reject enabling. Disabling is
+        /// always accepted for a valid batch.
+        bool SetBatchCastShadow(uint32_t index, bool enabled);
+        bool GetBatchCastShadow(uint32_t index) const;
+
         void SetBatchEnabled(uint32_t index, bool enabled);
         /// Configure the scene element's shadow representation. Invalid configs
         /// leave the previous state unchanged. Rendering support is tracked by
@@ -329,6 +338,14 @@ namespace hgl::ecs
         static bool SupportsShadowCasting(const scene::ssbo::InstanceTransformBatchConfig &config) noexcept
         {
             return config.orientation == scene::ssbo::InstanceOrientationMode::World
+                && config.size == scene::ssbo::InstanceSizeMode::World;
+        }
+
+        /// View-dependent, World-size body casters need explicit opt-in and a
+        /// valid reference observation camera. FixedPixelSize never qualifies.
+        static bool SupportsReferenceViewShadowCasting(const scene::ssbo::InstanceTransformBatchConfig &config) noexcept
+        {
+            return config.orientation != scene::ssbo::InstanceOrientationMode::World
                 && config.size == scene::ssbo::InstanceSizeMode::World;
         }
 

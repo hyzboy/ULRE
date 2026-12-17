@@ -1341,10 +1341,10 @@ void main()
             return result;
         }
 
-        // RootAddresses = 10 个 uint64 地址 + 2 个 uint 标量（camera_row + 显式
-        // padding）。这里刻意写死数值（与 `PM.compute-release-cache` 的 112 同理）：
+        // RootAddresses = 10 个 uint64 地址 + 3 个 uint 标量（camera_row、
+        // draw_pass_flags、reference_camera_row）。这里刻意写死数值：
         // 若两侧一起漂，本门才会失败。
-        const uint32_t kRootAddressesPCBytes = 88;
+        const uint32_t kRootAddressesPCBytes = 92;
 
         // 诊断通道自检：故意编一段非法 GLSL，必须同时得到 nullptr 与非空报错。
         // 这道断言保护的是「本用例下方那些编译失败诊断有内容」这件事本身 ——

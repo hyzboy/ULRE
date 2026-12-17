@@ -18,8 +18,9 @@ InstanceTransformData InstanceLoadTransform()
 
 mat3 InstanceCurrentScreenParallelBasis()
 {
-    return InstanceScreenParallelBasis(camera.camera_facing_up, camera.camera_facing_right,
-                                       camera.view_line, camera.view_line);
+    return InstanceScreenParallelBasis(reference_camera.camera_facing_up,
+                                       reference_camera.camera_facing_right,
+                                       reference_camera.view_line, reference_camera.view_line);
 }
 
 vec3 GetWorldPos(vec4 local_pos)

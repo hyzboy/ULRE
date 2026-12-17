@@ -143,12 +143,16 @@ static void TestExplicitRenderPassRoutes()
     scope.BeginRoute(hgl::ecs::RenderPassRoute::ShadowMap);
     CHECK(scope.IsShadowPass() && scope.IsShadowMapPass() && scope.IsOrdinaryShadowPass());
     CHECK(!scope.IsCardShadowLayerPass() && scope.GetCardShadowLayer() == 0u);
+    CHECK(!scope.HasReferenceCameraSlot());
     scope.SetShadowOrigin(glm::vec3(1.0f));
+    scope.SetReferenceCameraSlot(3u);
+    CHECK(scope.HasReferenceCameraSlot() && scope.GetReferenceCameraSlot() == 3u);
     scope.BeginRoute(hgl::ecs::RenderPassRoute::CardShadowLayer1);
     CHECK(scope.IsShadowPass() && scope.IsShadowMapPass() && !scope.IsOrdinaryShadowPass());
     CHECK(scope.IsCardShadowLayerPass() && scope.IsCardShadowLayer1Pass());
     CHECK(!scope.IsCardShadowLayer2Pass() && scope.GetCardShadowLayer() == 1u);
     CHECK(!scope.HasShadowOrigin());
+    CHECK(!scope.HasReferenceCameraSlot());
     scope.BeginRoute(hgl::ecs::RenderPassRoute::CardShadowLayer2);
     CHECK(scope.IsCardShadowLayerPass() && scope.IsCardShadowLayer2Pass());
     CHECK(scope.GetCardShadowLayer() == 2u);
@@ -161,9 +165,12 @@ static void TestExplicitRenderPassRoutes()
     CHECK(scope.GetRoute() == hgl::ecs::RenderPassRoute::GenericShadow && scope.IsShadowPass());
     scope.BeginShadow(true, true);
     CHECK(scope.GetRoute() == hgl::ecs::RenderPassRoute::ShadowMap && scope.IsOrdinaryShadowPass());
+    scope.SetReferenceCameraSlot(0u);
+    CHECK(scope.HasReferenceCameraSlot() && scope.GetReferenceCameraSlot() == 0u);
     scope.ClearShadow();
     CHECK(scope.GetRoute() == hgl::ecs::RenderPassRoute::Color);
     CHECK(!scope.IsShadowPass() && !scope.IsShadowMapPass() && !scope.IsCardShadowLayerPass());
+    CHECK(!scope.HasReferenceCameraSlot());
 }
 
 static void TestInstanceBatchOwnerSurvivesClearAndConfigure()

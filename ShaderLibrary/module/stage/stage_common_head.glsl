@@ -37,6 +37,7 @@ layout(push_constant) uniform RootAddresses
     uint64_t addr_text_char_instance;
     uint camera_row;
     uint draw_pass_flags;
+    uint reference_camera_row;
 } pc_root;
 
 #define gl_InstanceIndex (draw_params.first_instance + gl_WorkGroupID.y)

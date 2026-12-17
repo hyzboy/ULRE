@@ -2,6 +2,7 @@
 #include<hgl/ecs/support/cull/GPUCullSystem.h>
 #include<hgl/ecs/support/pipeline/PipelineMaterialRenderer.h>
 #include<hgl/ecs/support/material/MaterialRuntimePipelineTable.h>
+#include<hgl/ecs/support/instance/InstanceRenderPipeline.h>
 #include<hgl/ecs/core/render/ShaderProgramPipelineKey.h>
 #include<hgl/mtl/ShaderBufferSources.h>
 #include<hgl/scene/ubo/ModelExpansionArena.h>
@@ -101,7 +102,35 @@ int main()
               "resolving the forward pipeline must preserve its depth-prepass cache entry"))
         return 1;
 
-    if(!Check(RenderPassSlot::Main==0u && RenderPassSlot::Shadow==1u
+    bool billboard_shadow_eligibility_ok = true;
+    {
+        hgl::ecs::InstanceRenderPipeline pipeline(nullptr);
+        using namespace hgl::scene::ssbo;
+        for (uint32_t size_index = 0u; size_index < 2u; ++size_index)
+        {
+            const auto size_mode = size_index == 0u
+                ? InstanceSizeMode::World : InstanceSizeMode::FixedPixelSize;
+            for (uint32_t orientation_index = 0u; orientation_index < 5u; ++orientation_index)
+            {
+                InstanceTransformBatchConfig cfg;
+                cfg.orientation = static_cast<InstanceOrientationMode>(orientation_index);
+                cfg.size = size_mode;
+                const uint32_t index = pipeline.CreateBatch(cfg, 1u, "shadow-eligibility-contract");
+                if (index == UINT32_MAX)
+                {
+                    billboard_shadow_eligibility_ok = false;
+                    continue;
+                }
+                const bool view_world = orientation_index != 0u && size_mode == InstanceSizeMode::World;
+                if (pipeline.SetBatchCastShadow(index, true) != view_world
+                 || pipeline.GetBatchCastShadow(index) != view_world)
+                    billboard_shadow_eligibility_ok = false;
+            }
+        }
+    }
+    if(!Check(billboard_shadow_eligibility_ok,
+              "only World-size view-dependent billboards opt into reference-view shadow casting; FixedPixelSize never qualifies")
+     || !Check(RenderPassSlot::Main==0u && RenderPassSlot::Shadow==1u
            && RenderPassSlot::Count==2u,
               "view/material pass slots must remain Main=0, Shadow=1")
      || !Check(static_cast<uint32_t>(CullOutputStream::MainEarly)==0u
@@ -144,10 +173,11 @@ int main()
             && BatchLayoutStaging::kDispatchFlagDepthPrepassRoleShift==8u
             && BatchLayoutStaging::kDispatchFlagDepthPrepassRoleMask==0x300u,
                "depth-prepass role and BatchInfo flag encoding must remain stable")
-     || !Check(sizeof(RootAddresses)==88u
+     || !Check(sizeof(RootAddresses)==92u
             && offsetof(RootAddresses,camera_row)==80u
-            && offsetof(RootAddresses,draw_pass_flags)==84u,
-               "RootAddresses must preserve its 88-byte push-constant layout")
+            && offsetof(RootAddresses,draw_pass_flags)==84u
+            && offsetof(RootAddresses,reference_camera_row)==88u,
+               "RootAddresses must preserve its 92-byte push-constant layout")
      || !Check(sizeof(ModelExpansionArena)==112u
             && alignof(ModelExpansionArena)==16u
             && kModelExpansionHeaderBytes==112u
