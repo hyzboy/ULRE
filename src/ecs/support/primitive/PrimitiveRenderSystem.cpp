@@ -146,7 +146,7 @@ namespace hgl::ecs
             mask = CullOutputStreamMask::LateOnly;
         else
         {
-            MLogError(ECSSupport, u8"[PrimitiveRenderSystem] Depth prepass requires a main-view output stream");
+            MLogErrorF(ECSSupport,"[PrimitiveRenderSystem] Depth prepass requires a main-view output stream");
             return;
         }
 

@@ -104,8 +104,7 @@ namespace hgl::ecs
 
             if (!DestroyMultiMaterialModelTemplate(registry, world, model_template_id, model_template_handle))
             {
-                FLogError(u8"Release: GPU 模型模板注销失败（template=%u）⇒ 保留 %d 份几何资产"
-                            u8"与模板登记等待重试（先销毁模板再放几何，否则部件行会指向别人的行）",
+                FLogErrorF("Release: GPU 模型模板注销失败（template={}）⇒ 保留 {} 份几何资产与模板登记等待重试（先销毁模板再放几何，否则部件行会指向别人的行）",
                           model_template_id, owned_assets.GetCount());
 
                 if (!destructing)
@@ -121,12 +120,11 @@ namespace hgl::ecs
 
                 if (!handed)
                 {
-                    FLogError(u8"Release: 析构期模板退休移交失败（template=%u）⇒ 保留登记，"
-                                u8"由关闭路径按残留处置", model_template_id);
+                    FLogErrorF("Release: 析构期模板退休移交失败（template={}）⇒ 保留登记，由关闭路径按残留处置", model_template_id);
                     return false;
                 }
 
-                FLogInfo(u8"Release: 析构期模板退休已移交管理侧（template=%u）", model_template_id);
+                FLogInfoF("Release: 析构期模板退休已移交管理侧（template={}）", model_template_id);
             }
             // 注销成功 ⇒ 清空身份，避免重复 Release 拿已失效句柄去退休被复用的行。
             model_template_id = 0u;
@@ -153,18 +151,18 @@ namespace hgl::ecs
     {
         if (world)
         {
-            FLogWarning(u8"InstantiateSkeleton: 实例已存在，请先 Release()");
+            FLogWarningF("InstantiateSkeleton: 实例已存在，请先 Release()");
             return false;
         }
         if (!ctx)
         {
-            FLogError(u8"InstantiateSkeleton: ECSContext 为空");
+            FLogErrorF("InstantiateSkeleton: ECSContext 为空");
             return false;
         }
         if (existing_root
             && ctx->GetEntity(existing_root->GetEntityID()) != existing_root)
         {
-            FLogError(u8"InstantiateSkeleton: 外部根实体不属于该 ECS 世界");
+            FLogErrorF("InstantiateSkeleton: 外部根实体不属于该 ECS 世界");
             return false;
         }
 
@@ -182,7 +180,7 @@ namespace hgl::ecs
                 world->CreateEntity<ecs::Entity>("StaticMeshModelRoot");
             if (!entity)
             {
-                FLogError(u8"InstantiateSkeleton: 根实体创建失败");
+                FLogErrorF("InstantiateSkeleton: 根实体创建失败");
                 Release();
                 return false;
             }
@@ -195,7 +193,7 @@ namespace hgl::ecs
             root_transform = world->Spatial().CreateTransform(root_entity, ecs::Mobility::Movable);
         if (!ecs::IsValidTransformID(root_transform))
         {
-            FLogError(u8"InstantiateSkeleton: 根 Transform 创建失败");
+            FLogErrorF("InstantiateSkeleton: 根 Transform 创建失败");
             Release();
             return false;
         }
@@ -203,7 +201,7 @@ namespace hgl::ecs
         ecs::TransformAccessor transform = world->Spatial().GetTransform(root_transform);
         if (!transform.IsValid())
         {
-            FLogError(u8"InstantiateSkeleton: 根 Transform 句柄无效");
+            FLogErrorF("InstantiateSkeleton: 根 Transform 句柄无效");
             Release();
             return false;
         }
@@ -230,7 +228,7 @@ namespace hgl::ecs
             world->Spatial().GetOrCreateBoundingBox(root_entity).SetLocalBounds(merged_box);
         }
 
-        FLogInfo(u8"InstantiateSkeleton: 单根模型锚点就绪（模型节点 %zu，包围盒 %s）",
+        FLogInfoF("InstantiateSkeleton: 单根模型锚点就绪（模型节点 {}，包围盒 {}）",
                  nodes.size(), any_box ? "有效" : "缺失");
         return true;
     }
@@ -252,7 +250,7 @@ namespace hgl::ecs
         MaterialVariantTable *variant_table = world->RenderData().Variants();
         if (!graphics || !registry || !runtime_table || !variant_table)
         {
-            FLogError(u8"BuildTemplate: GraphicsContext 或材质运行期表未就绪");
+            FLogErrorF("BuildTemplate: GraphicsContext 或材质运行期表未就绪");
             return false;
         }
 
@@ -276,7 +274,7 @@ namespace hgl::ecs
                 if (primitive_index < 0
                     || primitive_index >= owned_assets.GetCount())
                 {
-                    FLogError(u8"BuildTemplate: 图元索引越界（index=%d）", primitive_index);
+                    FLogErrorF("BuildTemplate: 图元索引越界（index={}）", primitive_index);
                     release_acquired_rows();
                     return false;
                 }
@@ -288,7 +286,7 @@ namespace hgl::ecs
                 if (!asset || !scene::IsPrimitiveGeometryReady(*asset, geometry_registry) || !geometry
                     || !variant || !variant->material_recipe)
                 {
-                    FLogWarning(u8"BuildTemplate: 图元几何或配方尚未就绪（index=%d）",
+                    FLogWarningF("BuildTemplate: 图元几何或配方尚未就绪（index={}）",
                                 primitive_index);
                     release_acquired_rows();
                     return false;
@@ -296,7 +294,7 @@ namespace hgl::ecs
 
                 if (!geometry->EnsureMeshDrawParams(registry, graphics->GetDevice()))
                 {
-                    FLogError(u8"BuildTemplate: Geometry 全局池注册失败（index=%d）",
+                    FLogErrorF("BuildTemplate: Geometry 全局池注册失败（index={}）",
                               primitive_index);
                     release_acquired_rows();
                     return false;
@@ -341,7 +339,7 @@ namespace hgl::ecs
                 const MaterialRuntimeRowID row_id = runtime_table->Intern(key);
                 if (row_id == INVALID_MATERIAL_RUNTIME_ROW_ID)
                 {
-                    FLogError(u8"BuildTemplate: MaterialRuntimeTable 容量不足");
+                    FLogErrorF("BuildTemplate: MaterialRuntimeTable 容量不足");
                     release_acquired_rows();
                     return false;
                 }
@@ -350,7 +348,7 @@ namespace hgl::ecs
                 MaterialRuntimeRow *runtime_row = runtime_table->GetMutable(row_id);
                 if (!runtime_row)
                 {
-                    FLogError(u8"BuildTemplate: MaterialRuntimeRow 登记后不可读取");
+                    FLogErrorF("BuildTemplate: MaterialRuntimeRow 登记后不可读取");
                     release_acquired_rows();
                     return false;
                 }
@@ -389,7 +387,7 @@ namespace hgl::ecs
 
         if (parts.IsEmpty())
         {
-            FLogError(u8"BuildTemplate: 模型没有可绘制图元");
+            FLogErrorF("BuildTemplate: 模型没有可绘制图元");
             release_acquired_rows();
             return false;
         }
@@ -401,7 +399,7 @@ namespace hgl::ecs
         release_acquired_rows();
         if (template_id == scene::ssbo::kInvalidModelTemplateID)
         {
-            FLogError(u8"BuildTemplate: 多材质 GPU 模型模板构建失败（status=%u）",
+            FLogErrorF("BuildTemplate: 多材质 GPU 模型模板构建失败（status={}）",
                       static_cast<uint32_t>(status));
             return false;
         }
@@ -413,7 +411,7 @@ namespace hgl::ecs
             model_ref = root->AddComponent<GPUModelRefComponent>();
         if (!model_ref)
         {
-            FLogError(u8"BuildTemplate: 根实体无法挂载 GPUModelRefComponent");
+            FLogErrorF("BuildTemplate: 根实体无法挂载 GPUModelRefComponent");
             DestroyMultiMaterialModelTemplate(registry, world, template_id);
             return false;
         }
@@ -422,7 +420,7 @@ namespace hgl::ecs
         model_template_handle = registry->GetModelTemplateHandle(template_id);
         model_ref->SetTemplateBinding(model_template_id);
         attached_primitive_count = parts.GetCount();
-        FLogInfo(u8"BuildTemplate: 单根实体绑定 GPU 模型（template=%u, parts=%d, meshlet_geometries=%u, meshlets=%llu）",
+        FLogInfoF("BuildTemplate: 单根实体绑定 GPU 模型（template={}, parts={}, meshlet_geometries={}, meshlets={}）",
                  model_template_id, attached_primitive_count, meshlet_geometry_count,
                  static_cast<unsigned long long>(total_meshlet_count));
         return true;
@@ -435,12 +433,12 @@ namespace hgl::ecs
     {
         if (!world || !root_entity.IsValid())
         {
-            FLogError(u8"AttachGeometries: 根实体未就绪，请先 InstantiateSkeleton()");
+            FLogErrorF("AttachGeometries: 根实体未就绪，请先 InstantiateSkeleton()");
             return false;
         }
         if (nodes.size() != static_cast<size_t>(source_node_count))
         {
-            FLogError(u8"AttachGeometries: 节点数与骨架不一致（骨架 %d / 入参 %zu）",
+            FLogErrorF("AttachGeometries: 节点数与骨架不一致（骨架 {} / 入参 {}）",
                       source_node_count, nodes.size());
             return false;
         }
@@ -451,7 +449,7 @@ namespace hgl::ecs
         {
             if (!owned_assets.Create(assets[static_cast<size_t>(i)]))
             {
-                FLogError(u8"AttachGeometries: 资产副本分配失败（index=%d）", i);
+                FLogErrorF("AttachGeometries: 资产副本分配失败（index={}）", i);
                 return false;
             }
         }
@@ -468,7 +466,7 @@ namespace hgl::ecs
                 if (primitive_index < 0
                     || primitive_index >= owned_assets.GetCount())
                 {
-                    FLogError(u8"AttachGeometries: 图元索引越界（index=%d）",
+                    FLogErrorF("AttachGeometries: 图元索引越界（index={}）",
                               primitive_index);
                     return false;
                 }
@@ -508,19 +506,19 @@ namespace hgl::ecs
 
         if (!AttachGeometries(assets, nodes, options))
         {
-            FLogError(u8"Instantiate: GPU 模型模板未能构建");
+            FLogErrorF("Instantiate: GPU 模型模板未能构建");
             Release();
             return false;
         }
 
         if (!AttachMaterials(options))
         {
-            FLogError(u8"Instantiate: 模型模板材质绑定未完成");
+            FLogErrorF("Instantiate: 模型模板材质绑定未完成");
             Release();
             return false;
         }
 
-        FLogInfo(u8"Instantiate: 单根模型实例化完成（节点 %d，图元 %d，template=%u）",
+        FLogInfoF("Instantiate: 单根模型实例化完成（节点 {}，图元 {}，template={}）",
                  source_node_count, attached_primitive_count, model_template_id);
         return true;
     }

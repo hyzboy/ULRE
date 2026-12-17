@@ -42,7 +42,7 @@ namespace hgl::ecs::assembly
 
     void FailModelAssembly(ModelRefComponent &ref, const char *reason)
     {
-        MLogError(ECSSupport, u8"ModelRef 装配失败：%s", reason);
+        MLogErrorF(ECSSupport,"ModelRef 装配失败：{}", reason);
 
         ref.instance.Release();
         ref.failed_reported = true;

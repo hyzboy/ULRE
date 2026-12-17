@@ -151,8 +151,7 @@ namespace hgl::ecs
             if (!budget_warned)
             {
                 budget_warned = true;
-                MLogError(ECSSupport, "[TransformAssignmentBuffer] 变换预算超限：static=%u/%u dynamic=%u/%u"
-                          " —— 预算没调够（行号已移动、固化 ID/存档失效）；本帧**不扩容**，超出部分不写入 L2W。",
+                MLogErrorF(ECSSupport,"[TransformAssignmentBuffer] 变换预算超限：static={}/{} dynamic={}/{} —— 预算没调够（行号已移动、固化 ID/存档失效）；本帧**不扩容**，超出部分不写入 L2W。",
                           static_count, max_static_rows, dynamic_count, max_dynamic_rows);
             }
         }
@@ -238,7 +237,7 @@ namespace hgl::ecs
         const VkDeviceSize span_matrix_count = static_cast<VkDeviceSize>(max_last - min_first + 1);
         if (span_logical_first + span_matrix_count > transform_buffer_max_count)
         {
-            MLogError(ECSSupport, "[TransformAssignmentBuffer] %s L2W 越界拦截：span_end=%llu > max_count=%u",
+            MLogErrorF(ECSSupport,"[TransformAssignmentBuffer] {} L2W 越界拦截：span_end={} > max_count={}",
                       label,
                       static_cast<unsigned long long>(span_logical_first + span_matrix_count),
                       transform_buffer_max_count);
@@ -250,7 +249,7 @@ namespace hgl::ecs
         math::Matrix4f *mapped = static_cast<math::Matrix4f *>(tbuf->Map(span_offset_bytes, span_size_bytes));
         if (!mapped)
         {
-            MLogWarning(ECSSupport, "[TransformAssignmentBuffer] %s L2W map failed: map_offset=%llu map_size=%llu handles=%u dirty_indices=%u",
+            MLogWarningF(ECSSupport,"[TransformAssignmentBuffer] {} L2W map failed: map_offset={} map_size={} handles={} dirty_indices={}",
                         label,
                         static_cast<unsigned long long>(span_offset_bytes),
                         static_cast<unsigned long long>(span_size_bytes),
@@ -333,7 +332,7 @@ namespace hgl::ecs
 
         if (!buffer_manager)
         {
-            MLogError(ECSSupport, "[TransformAssignmentBuffer] 预算分配失败：buffer_manager 为空（static=%u dynamic=%u）",
+            MLogErrorF(ECSSupport,"[TransformAssignmentBuffer] 预算分配失败：buffer_manager 为空（static={} dynamic={}）",
                       max_static_rows, max_dynamic_rows);
             return false;
         }
@@ -347,8 +346,7 @@ namespace hgl::ecs
 
         if (MaxTransformCount && row_count > MaxTransformCount)
         {
-            MLogError(ECSSupport, "[TransformAssignmentBuffer] 声明预算超过设备 SSBO 上限：需要 %u 行 > 设备上限 %u 行"
-                      " —— 拒绝分配（请调小预算），不截断以防行号算术越界写。",
+            MLogErrorF(ECSSupport,"[TransformAssignmentBuffer] 声明预算超过设备 SSBO 上限：需要 {} 行 > 设备上限 {} 行 —— 拒绝分配（请调小预算），不截断以防行号算术越界写。",
                       row_count, MaxTransformCount);
             return false;
         }
@@ -361,17 +359,17 @@ namespace hgl::ecs
 
         if (!transform_buffer)
         {
-            MLogError(ECSSupport, "[TransformAssignmentBuffer] 预算期分配失败：L2W rows=%u（static=%u + dynamic=%u）",
+            MLogErrorF(ECSSupport,"[TransformAssignmentBuffer] 预算期分配失败：L2W rows={}（static={} + dynamic={}）",
                       row_count, max_static_rows, max_dynamic_rows);
             return false;
         }
 
         if (!WriteIdentityToL2WSlot0(transform_buffer))
         {
-            MLogError(ECSSupport, "[TransformAssignmentBuffer] failed to initialize identity matrix at L2W slot 0");
+            MLogErrorF(ECSSupport,"[TransformAssignmentBuffer] failed to initialize identity matrix at L2W slot 0");
         }
 
-        MLogInfo(ECSSupport, "[TransformAssignmentBuffer] 预算期一次性分配完成：L2W rows=%u（static=%u + dynamic=%u）bytes=%llu",
+        MLogInfoF(ECSSupport,"[TransformAssignmentBuffer] 预算期一次性分配完成：L2W rows={}（static={} + dynamic={}）bytes={}",
                  transform_buffer_max_count,
                  max_static_rows,
                  max_dynamic_rows,

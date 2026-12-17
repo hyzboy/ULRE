@@ -91,7 +91,7 @@ namespace hgl::ecs
             !gc.WriteVAB(graph::VAN::Position, VF_V2F, kRectPosition) ||
             !gc.WriteVAB(graph::VAN::TexCoord, VF_V2F, kRectTexCoord))
         {
-            MLogWarning(ECSSupport, u8"[Sprite2DSyncSystem] 单位矩形几何创建失败");
+            MLogWarningF(ECSSupport,"[Sprite2DSyncSystem] 单位矩形几何创建失败");
             return false;
         }
 
@@ -121,7 +121,7 @@ namespace hgl::ecs
             if (!warned_no_resources)
             {
                 warned_no_resources = true;
-                MLogWarning(ECSSupport, u8"[Sprite2DSyncSystem] 渲染资源未就绪（GraphicsContext/配方缺失？），精灵同步跳过");
+                MLogWarningF(ECSSupport,"[Sprite2DSyncSystem] 渲染资源未就绪（GraphicsContext/配方缺失？），精灵同步跳过");
             }
             return;
         }
@@ -222,7 +222,7 @@ namespace hgl::ecs
                                                           MaterialTextureResourceKind::Texture2D, 0, /*required=*/true);
                     }
                     else
-                        MLogWarning(ECSSupport, u8"[Sprite2DSyncSystem] 纹理句柄已失效，跳过下发（entity index=%u）",
+                        MLogWarningF(ECSSupport,"[Sprite2DSyncSystem] 纹理句柄已失效，跳过下发（entity index={}）",
                                     static_cast<uint32>(eid.index));
                 }
             }
