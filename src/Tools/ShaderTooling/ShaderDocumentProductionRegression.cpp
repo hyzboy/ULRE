@@ -1123,7 +1123,7 @@ int main(const int argc, char **argv)
     g_dump_source_dir = options.dump_source_dir;
 
     const hgl::filesystem::Path sampler_toml =
-        hgl::filesystem::Path(ToOSString(mtl::GetShaderLibraryPath()))
+        hgl::filesystem::Path(ToOSString(mtl::GetShaderLibraryPath().c_str()))
         / OSString(OS_TEXT("contract/sampler.toml"));
     if (!mtl::SamplerPresetLibrary::Instance().Load(sampler_toml.ToOSString()))
     {

@@ -1234,7 +1234,7 @@ namespace gate
         int module_file_count = 0;
         int module_error_count = 0;
         const bool registry_ok = registry.LoadDirectory(
-            hgl::ToOSString(mtl::GetShaderLibraryPath()),
+            hgl::ToOSString(mtl::GetShaderLibraryPath().c_str()),
             &module_file_count, &module_error_count);
         if (!registry_ok)
             result.diagnostics.emplace_back("domain contract: module registry scan failed");

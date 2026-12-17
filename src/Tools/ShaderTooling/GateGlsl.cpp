@@ -125,7 +125,7 @@ namespace gate
         int file_count = 0;
         int error_count = 0;
         if (!registry.LoadDirectory(
-                hgl::ToOSString(mtl::GetShaderLibraryPath()), &file_count, &error_count))
+                hgl::ToOSString(mtl::GetShaderLibraryPath().c_str()), &file_count, &error_count))
         {
             result.diagnostics.emplace_back("provider registry directory scan failed");
         }
@@ -365,7 +365,7 @@ namespace gate
 
         int file_count = 0;
         int error_count = 0;
-        if (!registry.LoadDirectory(hgl::ToOSString(mtl::GetShaderLibraryPath()), &file_count, &error_count))
+        if (!registry.LoadDirectory(hgl::ToOSString(mtl::GetShaderLibraryPath().c_str()), &file_count, &error_count))
             result.diagnostics.emplace_back("LoadDirectory failed to scan directory");
         else
         {
@@ -908,7 +908,7 @@ void main()
         int file_count = 0;
         int error_count = 0;
         if (!registry.LoadDirectory(
-                hgl::ToOSString(mtl::GetShaderLibraryPath()),
+                hgl::ToOSString(mtl::GetShaderLibraryPath().c_str()),
                 &file_count, &error_count))
         {
             result.diagnostics.emplace_back(
@@ -971,7 +971,7 @@ void main()
         int file_count = 0;
         int error_count = 0;
         if (!registry.LoadDirectory(
-                hgl::ToOSString(mtl::GetShaderLibraryPath()),
+                hgl::ToOSString(mtl::GetShaderLibraryPath().c_str()),
                 &file_count, &error_count))
         {
             result.diagnostics.emplace_back(
@@ -988,7 +988,7 @@ void main()
 
         auto &lib = mtl::SamplerPresetLibrary::Instance();
         if (lib.GetCount() == 0
-         && !lib.Load(hgl::ToOSString(mtl::GetShaderLibraryPath() + "/contract/sampler.toml")))
+         && !lib.Load(hgl::ToOSString((mtl::GetShaderLibraryPath() + "/contract/sampler.toml").c_str())))
         {
             result.diagnostics.emplace_back("contract/sampler.toml load failed");
             result.passed = false;
@@ -1190,7 +1190,7 @@ void main()
         int file_count = 0;
         int error_count = 0;
         if (!registry.LoadDirectory(
-                hgl::ToOSString(mtl::GetShaderLibraryPath()),
+                hgl::ToOSString(mtl::GetShaderLibraryPath().c_str()),
                 &file_count, &error_count))
         {
             result.diagnostics.emplace_back(
