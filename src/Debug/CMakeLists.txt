@@ -19,7 +19,9 @@ SET(DEBUG_INCLUDE_PATH ${ROOT_INCLUDE_PATH}/hgl/common)
 
 SET(DEBUG_FILES ${DEBUG_INCLUDE_PATH}/BuildFeatures.h
                 ${ROOT_INCLUDE_PATH}/hgl/debug/DebugChannel.h
-                DebugChannel.cpp)
+                ${ROOT_INCLUDE_PATH}/hgl/log/LogModules.h
+                DebugChannel.cpp
+                LogModules.cpp)
 
 SOURCE_GROUP("Debug" FILES ${DEBUG_FILES})
 
