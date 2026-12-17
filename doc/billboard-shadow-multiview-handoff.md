@@ -124,3 +124,15 @@ FixedPixelSize 仅继承当前参考尺度算法的能力，并非承诺任意 3
 - 哪些材质覆盖模式真正接通，哪些依赖其他工作包；固定像素实际保证的范围。
 - 关键资源的视图/帧槽身份、同步和退休证据；CSM 缓存如何更新。
 - 可复现测试命令、有限帧运行参数、结果及未验证项目；不要把已有历史运行记录当作本次验收。
+
+## 11. 最新校准（2026-12-17，第 10 节过时项以此为准）
+
+本节对照 `c7b48c1f4` 及之前的卡片阴影提交校准第 2、10 节；不覆盖其他会话尚未提交的编辑。校准过程未重新运行 GPU 测试，下列测试结果均为现有代码与文档证据。
+
+- **同世界多视图颜色已有串行 GPU 证据**：`TestMultiviewIsolationGPU` 在同一 `ECSContext`、`ScreenParallel + World` 批次下覆盖两个不同相机和不同尺寸 RT、交错/逆序提交、批次启停、相机矩阵更新、销毁重建及单视图 resize。它不能证明全部朝向/尺寸组合、真正同时多帧在途或并发世界数据安全，但第 10.4 节“尚无任何验收证据”已过时。详见 `doc/multiframe-validation-matrix.md`。
+- **卡片代理已实现并公开**：主方向光 CSM 可为显式 `SunFacingCard` 发布世界尺寸、固定世界竖轴、绕竖轴朝向主光的 AlphaTest 代理，支持逐实例纹理和主光近竖直退化。独立配置的阴影接收变体及 `exclude_self=true` 可用；自身排除使用逐 PCF tap 的不同 owner 双层深度数据，不等同于无差别删除整个阴影图。实现与边界见 `inc/hgl/scene/render/CardShadowProxyContract.h`、`ShaderLibrary/module/vertex/transform_instance_sun_facing.glsl`、`doc/card-shadow-proxy-p1-feasibility.md`。
+- **代理不等于观察相机 Billboard 阴影**：`SunFacingCard` 不读取观察相机；FaceCamera/ScreenParallel/AxisLocked 等观察视图驱动的本体几何仍不进入阴影。World 本体和该代理不支持的效果不能通过配置名称外推。透明投影、彩色/半透明阴影仍未定义。
+- **历史验证记录**：`doc/card-shadow-proxy-p1-feasibility.md` 记录 RelWithDebInfo + Profiling ON、RX 6700 XT 上 27 项 CTest 通过且无跳过，包括 `TestCardShadowPublicExclusionGPU`、`TestCardShadowCsmCacheLifeGPU`、`TestCardShadowCsmRetirementGPU` 和 `TestMultiviewIsolationGPU`。这是其他会话的历史运行记录，不是本次文档校准的实测结果。
+- **多视图资源仍有边界**：当前 draw 参数已按 pass kind 分离，命令和绑定表已有 `[frame_slot][pass_kind][batch]` 维度，但尚无通用 view/cascade 身份分区，某些槽位与状态仍不是每视图/每帧独立。`WorldRenderRunner::PrepareRenderPassSetup()` 改写单版本世界数据前仍等待空闲；`doc/multiframe-submission-baseline.md` 记录生产 `RenderTo` 为串行 `inflight_max=1`。RT 多槽在途不能替代实例世界数据的并发证据。
+- **透明与变换仍是后续工作**：`InstanceRenderPipeline` 当前覆盖为 Opaque、AlphaTest、Dither，没有 AlphaBlend，`RunSort()` 为空。FixedPixelSize 仍按实例中心参考深度换算，不保证倾斜/有深度模型投影包围盒恒定；AxisLocked 的 GPU 与 CPU 近水平退化阈值仍分别使用 `1e-6` 与 `1e-12`，需在变换基线任务中统一并验证。
+- **当前实施顺序**：先校准文档与变换基线，再补 Opaque/AlphaTest/Dither 的 2D/3D 示例及现有显式代理示例；随后定稿并实现 AlphaBlend 与逐视图排序；参考观察相机或每视图独立阴影仍须先作策略决定；真正并发的视图/帧资源隔离仅在明确需要时实施，最后整合纹理数组、排序透明实例和显式代理阴影做有限帧粒子展示。
