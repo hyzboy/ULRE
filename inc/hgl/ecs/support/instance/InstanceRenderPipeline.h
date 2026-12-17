@@ -2,7 +2,9 @@
 
 #include<hgl/type/ManagedArray.h>
 #include<hgl/type/String.h>
+#include<hgl/type/UnorderedMap.h>
 #include<hgl/type/ValueArray.h>
+#include<hgl/util/hash/FNV1a.h>
 #include<hgl/core/ResourceHandle.h>
 #include<hgl/ecs/support/pipeline/RenderPipelineBase.h>
 #include<hgl/scene/render/InstanceBatch.h>
@@ -125,24 +127,6 @@ namespace hgl::ecs
             uint64_t hierarchy_attempt_generation = 0u;
             uint32_t hierarchy_attempt_primitive = UINT32_MAX;
             bool hierarchy_attempted = false;
-            // Optional per-batch card shadow program when alpha_cutoff != 0.5f.
-            vk::ShaderProgram *card_custom_program = nullptr;
-            vk::Pipeline *card_custom_pipeline = nullptr;
-            vk::RenderPass *card_custom_render_pass = nullptr;
-            PipelineHandle card_custom_pipeline_handle{};
-            ::hgl::mtl::MaterialRecipe card_custom_recipe{};
-            ::hgl::mtl::MaterialPipelineConfig card_custom_resolved_config{};
-            float card_custom_cutoff = 0.5f;
-            bool card_custom_attempted = false;
-            // Dedicated card owner-layer writer variants (index 0=Layer1, 1=Layer2).
-            vk::ShaderProgram *card_layer_custom_program[2] = {};
-            vk::Pipeline *card_layer_custom_pipeline[2] = {};
-            vk::RenderPass *card_layer_custom_render_pass[2] = {};
-            PipelineHandle card_layer_custom_pipeline_handle[2]{};
-            ::hgl::mtl::MaterialRecipe card_layer_custom_recipe[2]{};
-            ::hgl::mtl::MaterialPipelineConfig card_layer_custom_resolved_config[2]{};
-            float card_layer_custom_cutoff = 0.5f;
-            bool card_layer_custom_attempted[2] = {};
         };
 
         struct CullingStats
@@ -161,16 +145,73 @@ namespace hgl::ecs
 
     private:
 
+        struct InstanceProgramKey
+        {
+            uint32_t pass_kind = 0u;
+            uint32_t shader_mode = 0u;
+            uint32_t coverage = 0u;
+            uint32_t textured = 0u;
+            uint32_t flags = 0u;
+            uint32_t alpha_cutoff_bits = 0u;
+
+            bool operator==(const InstanceProgramKey &other) const noexcept
+            {
+                return pass_kind == other.pass_kind
+                    && shader_mode == other.shader_mode
+                    && coverage == other.coverage
+                    && textured == other.textured
+                    && flags == other.flags
+                    && alpha_cutoff_bits == other.alpha_cutoff_bits;
+            }
+        };
+
+        struct InstanceProgramKeyHash
+        {
+            size_t operator()(const InstanceProgramKey &key) const noexcept
+            {
+                hgl::hash::FNV1aHasher64 h;
+                h << key.pass_kind << key.shader_mode << key.coverage
+                  << key.textured << key.flags << key.alpha_cutoff_bits;
+                return static_cast<size_t>(h.Result());
+            }
+        };
+
+        struct InstancePipelineKey
+        {
+            InstanceProgramKey program{};
+            vk::RenderPass *render_pass = nullptr;
+
+            bool operator==(const InstancePipelineKey &other) const noexcept
+            {
+                return program == other.program && render_pass == other.render_pass;
+            }
+        };
+
+        struct InstancePipelineKeyHash
+        {
+            size_t operator()(const InstancePipelineKey &key) const noexcept
+            {
+                hgl::hash::FNV1aHasher64 h;
+                h << key.program.pass_kind << key.program.shader_mode << key.program.coverage
+                  << key.program.textured << key.program.flags << key.program.alpha_cutoff_bits
+                  << reinterpret_cast<uintptr_t>(key.render_pass);
+                return static_cast<size_t>(h.Result());
+            }
+        };
+
         struct ModeResources
         {
             vk::ShaderProgram *program = nullptr;
-            vk::Pipeline *pipeline = nullptr;
-            vk::RenderPass *render_pass = nullptr;
-            PipelineHandle pipeline_handle{};
             ::hgl::mtl::MaterialRecipe recipe{};
-            ::hgl::mtl::MaterialPipelineConfig resolved_config{};
             bool recipe_pipeline = false;
             bool program_attempted = false;
+        };
+
+        struct PipelineEntry
+        {
+            vk::Pipeline *pipeline = nullptr;
+            PipelineHandle pipeline_handle{};
+            ::hgl::mtl::MaterialPipelineConfig resolved_config{};
         };
 
         ECSContext *context_ = nullptr;
@@ -184,14 +225,8 @@ namespace hgl::ecs
 
         ::hgl::mtl::MaterialPipelineConfig pipeline_config_{};
         static constexpr uint32_t kTransformModeCount = 10u;
-        ModeResources modes_[kTransformModeCount][2]; // [transform mode][0=VertexColor, 1=Texture2DArray]
-        ModeResources shadow_modes_[kTransformModeCount][2]; // World-size modes; [0=VertexColor, 1=Texture2DArray]
-        ModeResources coverage_modes_[kTransformModeCount][2]; // textured AlphaTest / Dither
-        ModeResources alpha_modes_[kTransformModeCount]; // textured AlphaBlend + depth test/no write
-        ModeResources shadow_receive_modes_[kTransformModeCount][3]; // textured Opaque/AlphaTest/Dither shadow receiver
-        ModeResources masked_shadow_modes_[kTransformModeCount][2]; // textured World-size AlphaTest / Dither
-        ModeResources card_shadow_mode_;       // textured vertical-axis light-facing AlphaTest card
-        ModeResources card_layer_modes_[2];    // dedicated owner writers: [0]=Layer1, [1]=Layer2
+        UnorderedMap<InstanceProgramKey, ModeResources, InstanceProgramKeyHash> programs_;
+        UnorderedMap<InstancePipelineKey, PipelineEntry, InstancePipelineKeyHash> pipelines_;
         uint32_t card_layer_input_owner_handle_ = 0u; // Layer1 owner bindless texture for Layer2 read
         vk::Texture2D *card_layer_input_owner_texture_ = nullptr; // read-use evidence for Layer2 sampling
         bool card_shadow_partition_enabled_ = false; // Internal CSM partition routing (legacy default false).
@@ -231,7 +266,9 @@ namespace hgl::ecs
         void SyncEntityCardProxies();
 
         bool Initialize();
-        ModeResources *GetModeResources(uint32_t mode, bool textured);
+        ModeResources *FindOrCreateProgram(const InstanceProgramKey &key);
+        PipelineEntry *GetOrCreatePipeline(const InstanceProgramKey &key, ModeResources &mode,
+                                           vk::RenderPass *active_pass);
         void ReleaseModeResources();
         static uint32_t ResolveShaderMode(const scene::ssbo::InstanceTransformBatchConfig &config);
         void InvalidateBatchDerivedState(BatchRecord &record);

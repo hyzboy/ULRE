@@ -43,6 +43,7 @@
 #include<glm/glm.hpp>
 #include<glm/gtc/quaternion.hpp>
 #include<cmath>
+#include<cstring>
 
 namespace hgl::ecs
 {
@@ -104,6 +105,8 @@ namespace hgl::ecs
         constexpr uint32_t kInstancePassShadow = 1u;
         constexpr uint32_t kInstancePassCardLayer1 = 2u;
         constexpr uint32_t kInstancePassCardLayer2 = 3u;
+        constexpr uint32_t kProgramFlagShadowReceive = 1u;
+        constexpr uint32_t kProgramFlagCardShadow = 2u;
 
         uint32_t ResolveInstancePassKind(const RenderPassScopeState &scope)
         {
@@ -478,8 +481,15 @@ namespace hgl::ecs
                         request.render_template_request, diag))
                     return false;
 
-                modes_[mode][textured].program = mat_mgr->AcquireShaderProgram(request);
-                if (!modes_[mode][textured].program)
+                InstanceProgramKey key{};
+                key.pass_kind = kInstancePassColor;
+                key.shader_mode = mode;
+                key.coverage = static_cast<uint32_t>(InstanceCoverageMode::Opaque);
+                key.textured = textured;
+                ModeResources *slot = FindOrCreateProgram(key);
+                slot->program_attempted = true;
+                slot->program = mat_mgr->AcquireShaderProgram(request);
+                if (!slot->program)
                 {
                     GLogError(u8"[InstanceRenderPipeline] shader program build failed mode=%u textured=%u",
                               mode, textured);
@@ -516,10 +526,15 @@ namespace hgl::ecs
                     return false;
                 }
 
-                ModeResources &slot = shadow_modes_[shader_mode][textured];
-                slot.program_attempted = true;
-                slot.program = mat_mgr->AcquireShaderProgram(request);
-                if (!slot.program)
+                InstanceProgramKey key{};
+                key.pass_kind = kInstancePassShadow;
+                key.shader_mode = shader_mode;
+                key.coverage = static_cast<uint32_t>(InstanceCoverageMode::Opaque);
+                key.textured = textured;
+                ModeResources *slot = FindOrCreateProgram(key);
+                slot->program_attempted = true;
+                slot->program = mat_mgr->AcquireShaderProgram(request);
+                if (!slot->program)
                 {
                     GLogError(u8"[InstanceRenderPipeline] shadow shader program build failed mode=%u textured=%u",
                               shader_mode, textured);
@@ -536,11 +551,17 @@ namespace hgl::ecs
                 ::hgl::mtl::MaterialBuildRequest request{};
                 const bool resolved = BuildInstanceCoverageRequest(true, shader_mode, coverage, request);
                 ::hgl::mtl::NormalizeRecipe(request.recipe);
-                ModeResources &slot = masked_shadow_modes_[shader_mode][cov];
-                slot.recipe = request.recipe;
-                slot.recipe_pipeline = true;
-                slot.program_attempted = true;
-                if (!resolved || !(slot.program = mat_mgr->AcquireShaderProgram(request)))
+                InstanceProgramKey key{};
+                key.pass_kind = kInstancePassShadow;
+                key.shader_mode = shader_mode;
+                key.coverage = static_cast<uint32_t>(coverage);
+                key.textured = 1u;
+                ModeResources *slot = FindOrCreateProgram(key);
+                slot->recipe = request.recipe;
+                slot->recipe_pipeline = true;
+                slot->program_attempted = true;
+                slot->program = resolved ? mat_mgr->AcquireShaderProgram(request) : nullptr;
+                if (!slot->program)
                 {
                     GLogError(u8"[InstanceRenderPipeline] masked shadow shader program build failed mode=%u cov=%u",
                               shader_mode, cov);
@@ -555,10 +576,22 @@ namespace hgl::ecs
             const bool resolved = BuildInstanceCoverageRequest(
                 true, 0u, InstanceCoverageMode::AlphaTest, request, true);
             ::hgl::mtl::NormalizeRecipe(request.recipe);
-            card_shadow_mode_.recipe = request.recipe;
-            card_shadow_mode_.recipe_pipeline = true;
-            card_shadow_mode_.program_attempted = true;
-            if (!resolved || !(card_shadow_mode_.program = mat_mgr->AcquireShaderProgram(request)))
+            float cutoff = 0.5f;
+            uint32_t cutoff_bits = 0u;
+            std::memcpy(&cutoff_bits, &cutoff, sizeof(cutoff_bits));
+            InstanceProgramKey key{};
+            key.pass_kind = kInstancePassShadow;
+            key.shader_mode = 0u;
+            key.coverage = static_cast<uint32_t>(InstanceCoverageMode::AlphaTest);
+            key.textured = 1u;
+            key.flags = kProgramFlagCardShadow;
+            key.alpha_cutoff_bits = cutoff_bits;
+            ModeResources *slot = FindOrCreateProgram(key);
+            slot->recipe = request.recipe;
+            slot->recipe_pipeline = true;
+            slot->program_attempted = true;
+            slot->program = resolved ? mat_mgr->AcquireShaderProgram(request) : nullptr;
+            if (!slot->program)
             {
                 GLogError(u8"[InstanceRenderPipeline] card shadow shader program build failed");
                 ReleaseModeResources();
@@ -759,66 +792,54 @@ namespace hgl::ecs
         scene::GraphicsContext *gc = context_ ? context_->Environment().GetGraphicsContext() : nullptr;
         auto *mat_mgr = gc ? gc->GetMaterialManager() : nullptr;
 
-        for (auto &row : modes_)
+        for (auto &kv : programs_)
         {
-            for (auto &mode : row)
-            {
-                if (mat_mgr && mode.program)
-                    mat_mgr->Release(mode.program);
-                mode.program = nullptr;
-                mode.pipeline = nullptr;
-                mode.render_pass = nullptr;
-                mode.pipeline_handle = PipelineHandle{};
-            }
-        }
-        for (auto &row : shadow_modes_)
-            for (auto &mode : row)
-            {
-                if (mat_mgr && mode.program)
-                    mat_mgr->Release(mode.program);
-                mode = ModeResources{};
-            }
-        for (auto &row : coverage_modes_)
-            for (auto &mode : row)
-            {
-                if (mat_mgr && mode.program)
-                    mat_mgr->Release(mode.program);
-                mode = ModeResources{};
-            }
-        for (auto &mode : alpha_modes_)
-        {
+            ModeResources &mode = kv.second;
             if (mat_mgr && mode.program)
                 mat_mgr->Release(mode.program);
             mode = ModeResources{};
         }
-        for (auto &row : shadow_receive_modes_)
-            for (auto &mode : row)
-            {
-                if (mat_mgr && mode.program)
-                    mat_mgr->Release(mode.program);
-                mode = ModeResources{};
-            }
-        for (auto &row : masked_shadow_modes_)
-            for (auto &mode : row)
-            {
-                if (mat_mgr && mode.program)
-                    mat_mgr->Release(mode.program);
-                mode = ModeResources{};
-            }
-        if (mat_mgr && card_shadow_mode_.program)
-            mat_mgr->Release(card_shadow_mode_.program);
-        card_shadow_mode_ = ModeResources{};
-        for (auto &mode : card_layer_modes_)
-        {
-            if (mat_mgr && mode.program)
-                mat_mgr->Release(mode.program);
-            mode = ModeResources{};
-        }
+        programs_.Clear();
+        pipelines_.Clear();
     }
 
-    InstanceRenderPipeline::ModeResources *InstanceRenderPipeline::GetModeResources(uint32_t mode, bool textured)
+    InstanceRenderPipeline::ModeResources *InstanceRenderPipeline::FindOrCreateProgram(
+        const InstanceProgramKey &key)
     {
-        return (mode < kTransformModeCount) ? &modes_[mode][textured ? 1u : 0u] : nullptr;
+        if (ModeResources *existing = programs_.GetValuePointer(key))
+            return existing;
+        programs_.Add(key, ModeResources{});
+        return programs_.GetValuePointer(key);
+    }
+
+    InstanceRenderPipeline::PipelineEntry *InstanceRenderPipeline::GetOrCreatePipeline(
+        const InstanceProgramKey &key, ModeResources &mode, vk::RenderPass *active_pass)
+    {
+        InstancePipelineKey pipeline_key{};
+        pipeline_key.program = key;
+        pipeline_key.render_pass = active_pass;
+        if (PipelineEntry *existing = pipelines_.GetValuePointer(pipeline_key))
+            return existing;
+        pipelines_.Add(pipeline_key, PipelineEntry{});
+        PipelineEntry *entry = pipelines_.GetValuePointer(pipeline_key);
+        if (!entry || !mode.program || !active_pass)
+            return nullptr;
+        if (mode.recipe_pipeline)
+        {
+            entry->pipeline = active_pass->CreatePipeline(mode.program, mode.recipe, &entry->resolved_config);
+            if (entry->pipeline)
+                entry->resolved_config.cull_mode = vk::CullModeFlagBits::eNone;
+        }
+        else
+        {
+            const ::hgl::mtl::MaterialPipelineConfig &config = key.pass_kind == kInstancePassShadow
+                ? shadow_pipeline_config_ : pipeline_config_;
+            entry->pipeline = active_pass->CreatePipeline(mode.program, config);
+            entry->resolved_config = config;
+        }
+        entry->pipeline_handle = entry->pipeline
+            ? active_pass->HandleOfPipeline(entry->pipeline) : PipelineHandle{};
+        return entry;
     }
 
     bool InstanceRenderPipeline::PrepareFrame()
@@ -2357,84 +2378,39 @@ namespace hgl::ecs
             const InstanceCoverageMode coverage = record.coverage_mode;
             const uint32_t shader_mode = ResolveShaderMode(record.batch.GetConfig());
             ModeResources *mode = nullptr;
-            bool custom_card_mode = false;
-            bool custom_card_layer_mode = false;
+            auto *mat_mgr = gc->GetMaterialManager();
+            auto make_program_key = [](uint32_t pass_kind, uint32_t smode,
+                                       InstanceCoverageMode cov, bool textured_mode,
+                                       uint32_t flags, float cutoff) -> InstanceProgramKey
+            {
+                InstanceProgramKey key{};
+                key.pass_kind = pass_kind;
+                key.shader_mode = smode;
+                key.coverage = static_cast<uint32_t>(cov);
+                key.textured = textured_mode ? 1u : 0u;
+                key.flags = flags;
+                std::memcpy(&key.alpha_cutoff_bits, &cutoff, sizeof(key.alpha_cutoff_bits));
+                return key;
+            };
+
+            InstanceProgramKey program_key{};
             if (shadow_pass)
             {
                 if (coverage == InstanceCoverageMode::AlphaBlend)
                     continue;
                 if (card_shadow)
                 {
-                    if (record.card_shadow_proxy.alpha_cutoff == 0.5f)
-                    {
-                        mode = &card_shadow_mode_;
-                    }
-                    else
-                    {
-                        custom_card_mode = true;
-                        if (record.card_custom_cutoff != record.card_shadow_proxy.alpha_cutoff)
-                        {
-                            if (auto *mat_mgr = gc->GetMaterialManager(); mat_mgr && record.card_custom_program)
-                                mat_mgr->Release(record.card_custom_program);
-                            record.card_custom_program = nullptr;
-                            record.card_custom_pipeline = nullptr;
-                            record.card_custom_render_pass = nullptr;
-                            record.card_custom_pipeline_handle = PipelineHandle{};
-                            record.card_custom_cutoff = record.card_shadow_proxy.alpha_cutoff;
-                            record.card_custom_attempted = false;
-                        }
-                        if (!record.card_custom_program && !record.card_custom_attempted)
-                        {
-                            record.card_custom_attempted = true;
-                            auto *mat_mgr = gc->GetMaterialManager();
-                            ::hgl::mtl::MaterialBuildRequest request{};
-                            if (mat_mgr && BuildInstanceCoverageRequest(
-                                    true, 0u, InstanceCoverageMode::AlphaTest, request,
-                                    true, record.card_shadow_proxy.alpha_cutoff))
-                            {
-                                ::hgl::mtl::NormalizeRecipe(request.recipe);
-                                record.card_custom_recipe = request.recipe;
-                                record.card_custom_program = mat_mgr->AcquireShaderProgram(request);
-                            }
-                        }
-                        if (!record.card_custom_program)
-                            continue;
-                        if (record.card_custom_render_pass != active_pass)
-                        {
-                            record.card_custom_pipeline = active_pass->CreatePipeline(
-                                record.card_custom_program, record.card_custom_recipe,
-                                &record.card_custom_resolved_config);
-                            if (record.card_custom_pipeline)
-                                record.card_custom_resolved_config.cull_mode = vk::CullModeFlagBits::eNone;
-                            record.card_custom_render_pass = record.card_custom_pipeline ? active_pass : nullptr;
-                            record.card_custom_pipeline_handle = record.card_custom_pipeline
-                                ? active_pass->HandleOfPipeline(record.card_custom_pipeline) : PipelineHandle{};
-                        }
-                    }
-                }
-                else if (coverage == InstanceCoverageMode::Opaque)
-                    mode = &shadow_modes_[shader_mode][textured ? 1u : 0u];
-                else
-                {
-                    if (!textured)
-                        continue;
-                    mode = &masked_shadow_modes_[shader_mode][coverage == InstanceCoverageMode::AlphaTest ? 0u : 1u];
-                }
-            }
-            else if (card_layer_pass)
-            {
-                if (!textured || !card_shadow)
-                    continue;
-                const float cutoff = record.card_shadow_proxy.alpha_cutoff;
-                if (cutoff == 0.5f)
-                {
-                    mode = &card_layer_modes_[card_layer_index];
+                    const float cutoff = record.card_shadow_proxy.alpha_cutoff;
+                    program_key = make_program_key(kInstancePassShadow, 0u,
+                                                   InstanceCoverageMode::AlphaTest, true,
+                                                   kProgramFlagCardShadow, cutoff);
+                    mode = FindOrCreateProgram(program_key);
                     if (!mode->program && !mode->program_attempted)
                     {
                         mode->program_attempted = true;
-                        auto *mat_mgr = gc->GetMaterialManager();
                         ::hgl::mtl::MaterialBuildRequest request{};
-                        if (mat_mgr && BuildInstanceCardLayerRequest(card_layer_index, cutoff, request))
+                        if (mat_mgr && BuildInstanceCoverageRequest(
+                                true, 0u, InstanceCoverageMode::AlphaTest, request, true, cutoff))
                         {
                             ::hgl::mtl::NormalizeRecipe(request.recipe);
                             mode->recipe = request.recipe;
@@ -2443,75 +2419,68 @@ namespace hgl::ecs
                         }
                     }
                     if (!mode->program)
-                    {
-                        if (!record.warned_shadow_unsupported)
-                        {
-                            record.warned_shadow_unsupported = true;
-                            GLogError(u8"[InstanceRenderPipeline] 批次 %u 卡片 owner 层 %u 写入程序构建失败，跳过绘制",
-                                      i, card_layer_index + 1u);
-                        }
                         continue;
-                    }
+                }
+                else if (coverage == InstanceCoverageMode::Opaque)
+                {
+                    program_key = make_program_key(kInstancePassShadow, shader_mode, coverage,
+                                                   textured, 0u, 0.0f);
+                    mode = FindOrCreateProgram(program_key);
+                    if (!mode->program)
+                        continue;
                 }
                 else
                 {
-                    custom_card_layer_mode = true;
-                    if (record.card_layer_custom_cutoff != cutoff)
-                    {
-                        auto *mat_mgr = gc->GetMaterialManager();
-                        for (uint32_t layer = 0u; layer < 2u; ++layer)
-                        {
-                            if (mat_mgr && record.card_layer_custom_program[layer])
-                                mat_mgr->Release(record.card_layer_custom_program[layer]);
-                            record.card_layer_custom_program[layer] = nullptr;
-                            record.card_layer_custom_pipeline[layer] = nullptr;
-                            record.card_layer_custom_render_pass[layer] = nullptr;
-                            record.card_layer_custom_pipeline_handle[layer] = PipelineHandle{};
-                            record.card_layer_custom_attempted[layer] = false;
-                        }
-                        record.card_layer_custom_cutoff = cutoff;
-                    }
-                    vk::ShaderProgram *&prog = record.card_layer_custom_program[card_layer_index];
-                    if (!prog && !record.card_layer_custom_attempted[card_layer_index])
-                    {
-                        record.card_layer_custom_attempted[card_layer_index] = true;
-                        auto *mat_mgr = gc->GetMaterialManager();
-                        ::hgl::mtl::MaterialBuildRequest request{};
-                        if (mat_mgr && BuildInstanceCardLayerRequest(card_layer_index, cutoff, request))
-                        {
-                            ::hgl::mtl::NormalizeRecipe(request.recipe);
-                            record.card_layer_custom_recipe[card_layer_index] = request.recipe;
-                            prog = mat_mgr->AcquireShaderProgram(request);
-                        }
-                    }
-                    if (!prog)
+                    if (!textured)
                         continue;
-                    if (record.card_layer_custom_render_pass[card_layer_index] != active_pass)
+                    program_key = make_program_key(kInstancePassShadow, shader_mode, coverage,
+                                                   true, 0u, 0.0f);
+                    mode = FindOrCreateProgram(program_key);
+                    if (!mode->program)
+                        continue;
+                }
+            }
+            else if (card_layer_pass)
+            {
+                if (!textured || !card_shadow)
+                    continue;
+                const float cutoff = record.card_shadow_proxy.alpha_cutoff;
+                program_key = make_program_key(pass_kind, 0u, InstanceCoverageMode::AlphaTest,
+                                               true, kProgramFlagCardShadow, cutoff);
+                mode = FindOrCreateProgram(program_key);
+                if (!mode->program && !mode->program_attempted)
+                {
+                    mode->program_attempted = true;
+                    ::hgl::mtl::MaterialBuildRequest request{};
+                    if (mat_mgr && BuildInstanceCardLayerRequest(card_layer_index, cutoff, request))
                     {
-                        record.card_layer_custom_pipeline[card_layer_index] = active_pass->CreatePipeline(
-                            prog, record.card_layer_custom_recipe[card_layer_index],
-                            &record.card_layer_custom_resolved_config[card_layer_index]);
-                        if (record.card_layer_custom_pipeline[card_layer_index])
-                            record.card_layer_custom_resolved_config[card_layer_index].cull_mode =
-                                vk::CullModeFlagBits::eNone;
-                        record.card_layer_custom_render_pass[card_layer_index] =
-                            record.card_layer_custom_pipeline[card_layer_index] ? active_pass : nullptr;
-                        record.card_layer_custom_pipeline_handle[card_layer_index] =
-                            record.card_layer_custom_pipeline[card_layer_index]
-                                ? active_pass->HandleOfPipeline(record.card_layer_custom_pipeline[card_layer_index])
-                                : PipelineHandle{};
+                        ::hgl::mtl::NormalizeRecipe(request.recipe);
+                        mode->recipe = request.recipe;
+                        mode->recipe_pipeline = true;
+                        mode->program = mat_mgr->AcquireShaderProgram(request);
                     }
+                }
+                if (!mode->program)
+                {
+                    if (!record.warned_shadow_unsupported)
+                    {
+                        record.warned_shadow_unsupported = true;
+                        GLogError(u8"[InstanceRenderPipeline] 批次 %u 卡片 owner 层 %u 写入程序构建失败，跳过绘制",
+                                  i, card_layer_index + 1u);
+                    }
+                    continue;
                 }
             }
             else if (record.shadow_receive)
             {
                 if (!textured || shader_mode >= kTransformModeCount)
                     continue;
-                mode = &shadow_receive_modes_[shader_mode][InstanceCoverageIndex(coverage)];
+                program_key = make_program_key(kInstancePassColor, shader_mode, coverage,
+                                               true, kProgramFlagShadowReceive, 0.0f);
+                mode = FindOrCreateProgram(program_key);
                 if (!mode->program && !mode->program_attempted)
                 {
                     mode->program_attempted = true;
-                    auto *mat_mgr = gc->GetMaterialManager();
                     ::hgl::mtl::MaterialBuildRequest request{};
                     if (mat_mgr && BuildInstanceShadowReceiveRequest(shader_mode, coverage, request))
                     {
@@ -2537,11 +2506,12 @@ namespace hgl::ecs
             {
                 if (!textured || shader_mode >= kTransformModeCount)
                     continue;
-                mode = &alpha_modes_[shader_mode];
+                program_key = make_program_key(kInstancePassColor, shader_mode, coverage,
+                                               true, 0u, 0.0f);
+                mode = FindOrCreateProgram(program_key);
                 if (!mode->program && !mode->program_attempted)
                 {
                     mode->program_attempted = true;
-                    auto *mat_mgr = gc->GetMaterialManager();
                     ::hgl::mtl::MaterialBuildRequest request{};
                     if (mat_mgr && BuildInstanceAlphaBlendRequest(shader_mode, pipeline_config_, request))
                     {
@@ -2551,19 +2521,25 @@ namespace hgl::ecs
                         mode->program = mat_mgr->AcquireShaderProgram(request);
                     }
                 }
+                if (!mode->program)
+                    continue;
             }
             else if (coverage == InstanceCoverageMode::Opaque || !textured)
             {
-                mode = GetModeResources(shader_mode, textured);
+                program_key = make_program_key(kInstancePassColor, shader_mode,
+                                               InstanceCoverageMode::Opaque, textured, 0u, 0.0f);
+                mode = FindOrCreateProgram(program_key);
+                if (!mode->program)
+                    continue;
             }
             else
             {
-                mode = &coverage_modes_[shader_mode]
-                                       [coverage == InstanceCoverageMode::AlphaTest ? 0u : 1u];
+                program_key = make_program_key(kInstancePassColor, shader_mode, coverage,
+                                               true, 0u, 0.0f);
+                mode = FindOrCreateProgram(program_key);
                 if (!mode->program && !mode->program_attempted)
                 {
                     mode->program_attempted = true;
-                    auto *mat_mgr = gc->GetMaterialManager();
                     ::hgl::mtl::MaterialBuildRequest request{};
                     if (mat_mgr && BuildInstanceCoverageRequest(false, shader_mode, coverage, request))
                     {
@@ -2572,55 +2548,20 @@ namespace hgl::ecs
                         mode->program = mat_mgr->AcquireShaderProgram(request);
                     }
                 }
-            }
-            vk::ShaderProgram *draw_program = custom_card_mode
-                ? record.card_custom_program
-                : (custom_card_layer_mode
-                    ? record.card_layer_custom_program[card_layer_index]
-                    : (mode ? mode->program : nullptr));
-            vk::Pipeline *draw_pipeline = custom_card_mode
-                ? record.card_custom_pipeline
-                : (custom_card_layer_mode
-                    ? record.card_layer_custom_pipeline[card_layer_index]
-                    : (mode ? mode->pipeline : nullptr));
-            PipelineHandle draw_pipeline_handle = custom_card_mode
-                ? record.card_custom_pipeline_handle
-                : (custom_card_layer_mode
-                    ? record.card_layer_custom_pipeline_handle[card_layer_index]
-                    : (mode ? mode->pipeline_handle : PipelineHandle{}));
-            const ::hgl::mtl::MaterialPipelineConfig *draw_config =
-                shadow_pass ? &shadow_pipeline_config_ : &pipeline_config_;
-            if (!custom_card_mode && !custom_card_layer_mode)
-            {
-                if (!mode || !mode->program)
+                if (!mode->program)
                     continue;
-                if (mode->render_pass != active_pass)
-                {
-                    if (mode->recipe_pipeline)
-                    {
-                        mode->pipeline = active_pass->CreatePipeline(mode->program, mode->recipe, &mode->resolved_config);
-                        if (mode->pipeline)
-                            mode->resolved_config.cull_mode = vk::CullModeFlagBits::eNone;
-                    }
-                    else
-                        mode->pipeline = active_pass->CreatePipeline(mode->program, *draw_config);
-                    mode->render_pass = mode->pipeline ? active_pass : nullptr;
-                    mode->pipeline_handle = mode->pipeline
-                        ? active_pass->HandleOfPipeline(mode->pipeline) : PipelineHandle{};
-                }
-                draw_pipeline = mode->pipeline;
-                draw_pipeline_handle = mode->pipeline_handle;
-                if (mode->recipe_pipeline)
-                    draw_config = &mode->resolved_config;
             }
-            else if (custom_card_mode)
-            {
-                draw_config = &record.card_custom_resolved_config;
-            }
-            else
-            {
-                draw_config = &record.card_layer_custom_resolved_config[card_layer_index];
-            }
+
+            PipelineEntry *pipeline_entry = GetOrCreatePipeline(program_key, *mode, active_pass);
+            if (!pipeline_entry)
+                continue;
+            vk::ShaderProgram *draw_program = mode->program;
+            vk::Pipeline *draw_pipeline = pipeline_entry->pipeline;
+            PipelineHandle draw_pipeline_handle = pipeline_entry->pipeline_handle;
+            const ::hgl::mtl::MaterialPipelineConfig *draw_config = mode->recipe_pipeline
+                ? &pipeline_entry->resolved_config
+                : (program_key.pass_kind == kInstancePassShadow
+                    ? &shadow_pipeline_config_ : &pipeline_config_);
             if (!draw_program || !draw_pipeline || !draw_pipeline_handle.IsValid())
                 continue;
 
@@ -2704,11 +2645,7 @@ namespace hgl::ecs
 
     void InstanceRenderPipeline::Shutdown()
     {
-        bool any_mode = false;
-        for (const auto &row : modes_)
-            for (const auto &mode : row)
-                any_mode = any_mode || mode.program != nullptr;
-        if (!initialized_ && !any_mode)
+        if (!initialized_ && programs_.IsEmpty())
             return;
 
         if (device_)
@@ -2771,16 +2708,6 @@ namespace hgl::ecs
                     if (record->draw_param_row_id[k] != 0u)
                         pool->ReleaseID(record->draw_param_row_id[k], UINT64_MAX);
             }
-            if (auto *mat_mgr = gc ? gc->GetMaterialManager() : nullptr; mat_mgr && record->card_custom_program)
-                mat_mgr->Release(record->card_custom_program);
-            record->card_custom_program = nullptr;
-            if (auto *mat_mgr = gc ? gc->GetMaterialManager() : nullptr)
-                for (uint32_t layer = 0u; layer < 2u; ++layer)
-                {
-                    if (record->card_layer_custom_program[layer])
-                        mat_mgr->Release(record->card_layer_custom_program[layer]);
-                    record->card_layer_custom_program[layer] = nullptr;
-                }
         }
 
         batches_.ClearAndDeallocate();
