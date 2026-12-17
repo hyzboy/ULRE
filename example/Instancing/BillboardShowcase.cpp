@@ -1,7 +1,7 @@
 // BillboardShowcase —— GPU 实例 Billboard 变换与覆盖模式可见示例。
 //
 // 环境变量：
-//   BBS_SCENE=0..4   0=2D/3D 朝向与尺寸对照，1=Opaque/AlphaTest/Dither，2=ScreenParallel/AxisLocked/VelocityAligned，3=Cube 对照，4=AlphaBlend 与相机运动重排
+//   BBS_SCENE=0..5   0=2D/3D 朝向与尺寸对照，1=Opaque/AlphaTest/Dither，2=ScreenParallel/AxisLocked/VelocityAligned，3=Cube 对照，4=AlphaBlend 与相机运动重排，5=批量 Billboard 粒子综合展示
 //   BBS_ORTHO=1      使用正交相机；默认透视
 //   BBS_FRAMES=N     有界运行帧数（建议 6）；未设置时交互运行
 
@@ -201,6 +201,59 @@ class BillboardShowcaseApp final : public ulre_example::ExampleAppBase
         return index;
     }
 
+    uint32_t AddParticleBatch(const char *name,
+                              ssbo::InstanceOrientationMode orientation,
+                              ssbo::InstanceSizeMode size,
+                              InstancePrimitiveType primitive,
+                              InstanceRenderPipeline::InstanceCoverageMode coverage,
+                              uint32_t count, uint32_t layer_mode)
+    {
+        ssbo::InstanceTransformBatchConfig config;
+        config.orientation = orientation;
+        config.size = size;
+        config.mobility = ssbo::InstanceBatchMobility::Dynamic;
+        const uint32_t index = pipeline->CreateBatch(config, count, name, true, primitive);
+        if (index == UINT32_MAX)
+            return index;
+        ++batch_count;
+        if (!pipeline->SetBatchTextureArray(index, pattern_handle)
+         || !pipeline->SetBatchCoverage(index, coverage))
+            return UINT32_MAX;
+        InstanceBatch *batch = pipeline->GetBatch(index);
+        if (!batch)
+            return UINT32_MAX;
+        uint32_t state = 0x51F15EA7u;
+        const auto next_unit = [&state]()
+        {
+            state = state * 1664525u + 1013904223u;
+            return float(state >> 8) / 16777216.0f;
+        };
+        for (uint32_t i = 0u; i < count; ++i)
+        {
+            ssbo::InstanceTransformRow row;
+            row.position[0] = (next_unit() * 2.0f - 1.0f) * 5.2f;
+            row.position[1] = (next_unit() * 2.0f - 1.0f) * 1.2f;
+            row.position[2] = (next_unit() * 2.0f - 1.0f) * 2.5f;
+            const float scale = 0.28f + next_unit() * 0.25f;
+            row.scale[0] = row.scale[1] = row.scale[2] = scale;
+            row.pixel_size[0] = 28.0f + next_unit() * 34.0f;
+            row.pixel_size[1] = 28.0f + next_unit() * 30.0f;
+            row.texture_layer = layer_mode == kAlphaLayerCycle
+                ? (i % 2u == 0u ? 3u : 4u)
+                : (layer_mode == UINT32_MAX ? (i % 3u) : layer_mode);
+            if (orientation == ssbo::InstanceOrientationMode::VelocityAligned)
+            {
+                row.rotation[0] = next_unit() * 0.6f - 0.3f;
+                row.rotation[1] = 0.8f + next_unit() * 0.4f;
+                row.rotation[2] = next_unit() * 0.3f - 0.15f;
+                row.rotation[3] = 0.0f;
+            }
+            if (batch->AddInstance(row) == InstanceBatch::InvalidInstanceIndex)
+                return UINT32_MAX;
+        }
+        return index;
+    }
+
     bool InitScene()
     {
         using O = ssbo::InstanceOrientationMode;
@@ -243,7 +296,7 @@ class BillboardShowcaseApp final : public ulre_example::ExampleAppBase
             last = AddBatch("Cube.FaceCamera.Fixed", O::FaceCameraLocalY, S::FixedPixelSize,
                             InstancePrimitiveType::Cube, C::Opaque, -1.8f, 0.55f, 72, 48, 4, 0u);
         }
-        else
+        else if (scene == 4u)
         {
             last = AddBatch("Opaque.Foreground.Circle", O::FaceCameraLocalY, S::World,
                             InstancePrimitiveType::Circle, C::Opaque, 0.5f, 0.5f, 56, 56,
@@ -254,6 +307,17 @@ class BillboardShowcaseApp final : public ulre_example::ExampleAppBase
             last = AddBatch("AlphaBlend.Overlapping.Cube", O::World, S::World,
                             InstancePrimitiveType::Cube, C::AlphaBlend, -1.8f, 0.48f, 72, 56,
                             4, kAlphaLayerCycle, 1.35f);
+        }
+        else
+        {
+            last = AddParticleBatch("Particles.Opaque.Circle", O::World, S::FixedPixelSize,
+                                    InstancePrimitiveType::Circle, C::Opaque, 16u, 0u);
+            last = AddParticleBatch("Particles.AlphaTest.Square", O::FaceCameraLocalY, S::World,
+                                    InstancePrimitiveType::Square, C::AlphaTest, 16u, 1u);
+            last = AddParticleBatch("Particles.Dither.Circle", O::ScreenParallel, S::FixedPixelSize,
+                                    InstancePrimitiveType::Circle, C::Dither, 16u, 2u);
+            last = AddParticleBatch("Particles.AlphaBlend.Square", O::FaceCameraLocalY, S::FixedPixelSize,
+                                    InstancePrimitiveType::Square, C::AlphaBlend, 32u, kAlphaLayerCycle);
         }
         return last != UINT32_MAX;
     }
@@ -283,7 +347,7 @@ public:
         }
         if (const char *scene_env = getenv("BBS_SCENE"))
             scene = static_cast<uint32_t>(atoi(scene_env));
-        if (scene > 4u)
+        if (scene > 5u)
             scene = 0u;
         if (!InitPatterns() || !InitScene())
         {
@@ -292,14 +356,14 @@ public:
         }
         GLogInfo(u8"[BBS] scene=%u ortho=%s batches=%u AlphaBlend=%s 阴影代理=见CardShadowSelfExclusion",
                  scene, (getenv("BBS_ORTHO") && atoi(getenv("BBS_ORTHO")) != 0) ? "1" : "0",
-                 batch_count, scene == 4u ? "逐批远到近(CPU排序基线)" : "本场景未启用");
+                 batch_count, (scene == 4u || scene == 5u) ? "逐批远到近(CPU排序基线)" : "本场景未启用");
         return true;
     }
 
     void OnPreTick(double delta_time) override
     {
         (void)delta_time;
-        if (scene != 4u || !camera)
+        if ((scene != 4u && scene != 5u) || !camera)
             return;
         const float theta = 0.62f * std::sin(float(example_frame_seen) * 0.075f);
         camera->position = math::Vector3f(15.0f * std::sin(theta), 15.0f * std::cos(theta),

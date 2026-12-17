@@ -25,7 +25,7 @@ B1–B10 可由一个覆盖展示程序按批次组织，避免重复基础设�
 
 ## 现有示例与复用
 
-- `example/Instancing/BillboardShowcase.cpp`（本次新增并扩展）：`BBS_SCENE=0` 展示 2D/3D 的 FaceCamera、World 和 FixedPixelSize 对照；`BBS_SCENE=1` 展示 Opaque、AlphaTest 镂空和 Dither；`BBS_SCENE=2` 展示 ScreenParallel、AxisLocked、VelocityAligned；`BBS_SCENE=3` 展示 Cube 的 World/FaceCamera 与固定像素对照；`BBS_SCENE=4` 展示 Opaque Circle 与 AlphaBlend Square/Cube 共场景、相邻重叠及相机绕场景旋转重排。`BBS_ORTHO=1` 切正交，`BBS_FRAMES=N` 有界退出，默认 1280×720。示例使用五层程序生成纹理数组（layer 3/4 为半透明颜色层）。已在 RX 6700 XT 上以 `BBS_FRAMES=4` 运行场景 0–3 的透视/正交共 8 次、以 `BBS_FRAMES=18` 运行场景 4 的透视/正交两次，均返回 0 且无 VUID/验证错误；这是可运行性检查，实际混合颜色与深度关系由 `TestInstanceAlphaBlendGPU` 数值验收。
+- `example/Instancing/BillboardShowcase.cpp`（本次新增并扩展）：`BBS_SCENE=0` 展示 2D/3D 的 FaceCamera、World 和 FixedPixelSize 对照；`BBS_SCENE=1` 展示 Opaque、AlphaTest 镂空和 Dither；`BBS_SCENE=2` 展示 ScreenParallel、AxisLocked、VelocityAligned；`BBS_SCENE=3` 展示 Cube 的 World/FaceCamera 与固定像素对照；`BBS_SCENE=4` 展示 Opaque Circle 与 AlphaBlend Square/Cube 共场景、相邻重叠及相机绕场景旋转重排；`BBS_SCENE=5` 以固定种子随机摆放 80 个静态实例（16 Opaque Circle、16 AlphaTest Square、16 Dither Circle、32 AlphaBlend Square），纹理数组逐实例图层、动态实例批次、相机轨道运动和逐批透明排序，不运行粒子模拟。`BBS_ORTHO=1` 切正交，`BBS_FRAMES=N` 有界退出，默认 1280×720。示例使用五层程序生成纹理数组（layer 3/4 为半透明颜色层）。已在 RX 6700 XT 上以 `BBS_FRAMES=4` 运行场景 0–3 的透视/正交共 8 次、以 `BBS_FRAMES=18` 运行场景 4、以 `BBS_FRAMES=24` 运行场景 5 的透视/正交，均返回 0 且无 VUID/验证错误；这是可运行性检查，实际混合颜色与深度关系由 `TestInstanceAlphaBlendGPU` 数值验收。场景 5 **未包含 CSM/显式代理阴影**，阴影投射/接收/自身排除仍由独立 `CardShadowSelfExclusion` 示例展示，两示例尚未合并为带阴影的透明粒子场景。
 - `example/Instancing/GPUInstanceBatch.cpp`：十种模式基础演示，已有 `GIB_MODE`、`GIB_ORTHO`、`GIB_FRAMES` 一类入口；作为矩阵所需命令行/相机约定的参考。
 - `example/Instancing/GPUInstanceStaticParticles.cpp`：静态随机粒子与纹理数组参考；本阶段不修改粒子运动。
 - `example/Instancing/GPUInstanceTextureArray.cpp`：逐实例纹理数组图层参考。
