@@ -1839,7 +1839,12 @@ namespace hgl::ecs
         }
         const uint32_t batch_slots = static_cast<uint32_t>(batches_.GetCount());
         const uint32_t ring_slots = scene::InstanceBatch::kGPURingSlotCount;
-        const uint32_t frame_slot = context_->Runner().GetFrameIndex() % ring_slots;
+        // Camera frame index is a render-target slot and may stay constant for
+        // offscreen targets. Use the world frame sequence for ring selection;
+        // static batches stay pinned to slot 0, dynamic batches rotate while
+        // kGPURingSlotCount remains 1 until multi-in-flight submission sync is proven.
+        const uint32_t frame_serial = context_->Runner().FrameCache().frame_serial;
+        const uint32_t frame_slot = (frame_serial % ring_slots);
         const uint32_t ring_slot_base = frame_slot * kPassKindCount + pass_kind;
         const VkDeviceSize command_slice_bytes =
             static_cast<VkDeviceSize>(kMaxInstanceBatches) * sizeof(::hgl::mtl::MeshDrawCommand);

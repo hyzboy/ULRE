@@ -45,6 +45,10 @@ namespace hgl::scene
     public:
 
         static constexpr uint32_t InvalidInstanceIndex = UINT32_MAX;
+        // Synchronous single-slot model: BufferManager retirement is not proven
+        // to permit overwriting a slot while a previous submission is in flight.
+        // Keep 1 until multi-in-flight submission synchronization is implemented;
+        // static batches are pinned to slot 0 conceptually, dynamic batches rotate.
         static constexpr uint32_t kGPURingSlotCount = 1u;
 
     private:
