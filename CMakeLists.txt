@@ -140,6 +140,7 @@ SET(ULRE_RUNTIME
 #            CMGUI
             ULRE.Debug
             ULRE.GraphicsContracts
+            ULRE.Curve
             ULRE.Work
             ULRE.ECS
             ULRE.Vulkan
