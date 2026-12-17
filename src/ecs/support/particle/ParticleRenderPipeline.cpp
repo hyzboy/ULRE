@@ -15,6 +15,7 @@
 #include<hgl/mtl/ShaderBufferSources.h>
 #include<hgl/vk/CommandBuffer.h>
 #include<hgl/vk/Device.h>
+#include<hgl/vk/PhysicalDevice.h>
 #include<hgl/vk/VKRenderPass.h>
 #include<hgl/vk/VKShaderProgram.h>
 #include<hgl/vk/buffer/Buffer.h>
@@ -84,6 +85,22 @@ namespace hgl::ecs
     {
         out = stats_;
         return true;
+    }
+
+    void ParticleRenderPipeline::SetMeshDispatchLimitsForTesting(const uint32_t x, const uint32_t y,
+                                                                 const uint32_t z, const uint32_t total)
+    {
+        testing_dispatch_limits_ = true;
+        testing_limit_x_ = x;
+        testing_limit_y_ = y;
+        testing_limit_z_ = z;
+        testing_limit_total_ = total;
+    }
+
+    void ParticleRenderPipeline::ClearMeshDispatchLimitsForTesting()
+    {
+        testing_dispatch_limits_ = false;
+        testing_limit_x_ = testing_limit_y_ = testing_limit_z_ = testing_limit_total_ = 0u;
     }
 
     bool ParticleRenderPipeline::Initialize()
@@ -213,6 +230,38 @@ namespace hgl::ecs
         if(!sim_device || sim_device != device_)
         {
             stats_.last_status = ParticleRenderStatus::DeviceMismatch;
+            stats_.source_ready = false;
+            return;
+        }
+
+        uint32_t limit_x = testing_limit_x_;
+        uint32_t limit_y = testing_limit_y_;
+        uint32_t limit_z = testing_limit_z_;
+        uint32_t limit_total = testing_limit_total_;
+
+        if(!testing_dispatch_limits_)
+        {
+            const vk::PhysicalDevice *physical = device_->GetPhyDevice();
+            const VkPhysicalDeviceMeshShaderPropertiesEXT &mesh_props =
+                physical ? physical->GetMeshShaderProperties()
+                         : VkPhysicalDeviceMeshShaderPropertiesEXT{};
+            limit_x = mesh_props.maxMeshWorkGroupCount[0];
+            limit_y = mesh_props.maxMeshWorkGroupCount[1];
+            limit_z = mesh_props.maxMeshWorkGroupCount[2];
+            limit_total = mesh_props.maxMeshWorkGroupTotalCount;
+        }
+
+        // 间接命令为 {1, alive, 1}，模拟器保证 alive <= capacity。只凭容量即可
+        // 在不读回 GPU 的情况下保证命令不越过设备单次 mesh dispatch 上限。
+        const uint64_t total_groups = static_cast<uint64_t>(stats_.groups_x) * stats_.capacity;
+        if(limit_x == 0u || limit_y == 0u || limit_z == 0u || limit_total == 0u
+         || stats_.groups_x > limit_x || stats_.capacity == 0u || stats_.capacity > limit_y
+         || 1u > limit_z || total_groups > limit_total)
+        {
+            MLogErrorF(ECSRender,"[ParticleRenderPipeline] 单次 mesh 派发超限：groups_x={} capacity={} limit=({},{},{}) total_limit={}",
+                      stats_.groups_x, stats_.capacity, limit_x, limit_y, limit_z,
+                      static_cast<unsigned long long>(limit_total));
+            stats_.last_status = ParticleRenderStatus::UnsupportedDispatch;
             stats_.source_ready = false;
             return;
         }

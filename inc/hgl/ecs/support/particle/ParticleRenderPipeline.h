@@ -81,7 +81,16 @@ namespace hgl::ecs
         bool GetStats(ParticleRenderStats &out) const;
         bool IsShutdownDeferred() const { return shutdown_deferred_; }
 
+        /// 测试专用：用可控设备上限验证单次间接派发限制，不读回粒子活跃数。
+        void SetMeshDispatchLimitsForTesting(uint32_t x, uint32_t y, uint32_t z, uint32_t total);
+        void ClearMeshDispatchLimitsForTesting();
+
     private:
+        bool testing_dispatch_limits_ = false;
+        uint32_t testing_limit_x_ = 0u;
+        uint32_t testing_limit_y_ = 0u;
+        uint32_t testing_limit_z_ = 0u;
+        uint32_t testing_limit_total_ = 0u;
 
         ECSContext *context_ = nullptr;
         scene::particle::GPUParticleSimulation *simulation_ = nullptr;

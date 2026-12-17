@@ -367,6 +367,41 @@ int main()
             }
         }
 
+        // 设备单次 mesh 派发上限：容量等于 Y/total 上限可通过；容量超限必须拒绝且不发绘制。
+        if(ok)
+        {
+            uint64_t before = stats.draw_submitted;
+            pipeline->SetMeshDispatchLimitsForTesting(1u, kCapacity, 1u, kCapacity);
+            ok = RenderFrame() && ok;
+            ok = Check(pipeline->GetStats(stats) && stats.last_status == ParticleRenderStatus::Ok
+                       && stats.source_ready && stats.draw_submitted == before + 1u,
+                       "容量恰等于设备上限时必须允许绘制") && ok;
+
+            before = stats.draw_submitted;
+            pipeline->SetMeshDispatchLimitsForTesting(1u, kCapacity - 1u, 1u, UINT32_MAX);
+            ok = RenderFrame() && ok;
+            ok = Check(pipeline->GetStats(stats) && stats.last_status == ParticleRenderStatus::UnsupportedDispatch
+                       && !stats.source_ready && stats.draw_submitted == before,
+                       "容量超过 Y 上限必须拒绝且不得提交命令") && ok;
+            if(ok)
+                ok = Check(ScanPixels(target, pixels), "超限拒绝后读回失败") && ok;
+            ok = Check(pixels.nonblack == 0u, "超限拒绝不得产生粒子像素") && ok;
+
+            before = stats.draw_submitted;
+            pipeline->SetMeshDispatchLimitsForTesting(1u, UINT32_MAX, 1u, kCapacity - 1u);
+            ok = RenderFrame() && ok;
+            ok = Check(pipeline->GetStats(stats) && stats.last_status == ParticleRenderStatus::UnsupportedDispatch
+                       && !stats.source_ready && stats.draw_submitted == before,
+                       "总工作组上限超限必须拒绝且不得提交命令") && ok;
+
+            pipeline->ClearMeshDispatchLimitsForTesting();
+            before = stats.draw_submitted;
+            ok = RenderFrame() && ok;
+            ok = Check(pipeline->GetStats(stats) && stats.last_status == ParticleRenderStatus::Ok
+                       && stats.source_ready && stats.draw_submitted == before + 1u,
+                       "解除限制后必须恢复绘制") && ok;
+        }
+
         // 生产者停止更新：仍绘制最后有效状态，不读回也不清空。
         if(ok)
         {
