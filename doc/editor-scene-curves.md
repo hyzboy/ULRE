@@ -1,14 +1,14 @@
 # 场景折线/曲线系统（SceneCurve）
 
 > 相关代码：
-> - CPU 核心库：`inc/hgl/curve/CurveTypes.h`、`CurveDocument.h`、`CurvePath.h`、`CurveExchange.h`；实现位于 `src/curve/`
+> - CPU 核心库：`CMMath/inc/hgl/curve/CurveTypes.h`、`CurveDocument.h`、`CurvePath.h`、`CurveExchange.h`；实现位于 `CMMath/src/curve/`
 > - 世界级预览管理：`inc/hgl/ecs/support/curve/SceneCurveManager.h`、`SceneCurveSystems.h`；实现位于 `src/ecs/support/curve/`
 > - 示例：`example/Debug/RenderSceneCurves.cpp`
 > - 测试：`TestCurveEvaluator`、`TestCurvePath`、`TestCurveDocument`、`TestCurveExchange`、`TestSceneCurveContract`
 
 ## 1. 定位与边界
 
-`ULRE.Curve` 是纯 CPU、无 Vulkan/ECS 依赖的曲线数据与查询库，为编辑器场景曲线、轨迹和 Spline Mesh 提供统一权威数据：
+曲线 CPU 核心位于 `CMMath` 的 `hgl/curve` 模块，是纯 CPU、无 Vulkan/ECS 依赖的曲线数据与查询库，为编辑器场景曲线、轨迹和 Spline Mesh 提供统一权威数据：
 
 - 支持 `Polyline`、`CubicBezier`、`CubicHermite`、`NURBS` 一维曲线。
 - CPU 求值/采样结果可绘制、可烘焙、可按弧长/时间查询；不实现 NURBS 曲面、GPU 求值或曲线细分 shader。
@@ -16,7 +16,7 @@
 - 绘画复用 `VertexPaletteLines + linelist_128.mesh`、调色板颜色、1px 实线、单 LineBuffer 合并 dispatch；无新 shader/TaskShader。
 - 提供 Blender/Unreal 纯 CPU 数据适配与有损诊断；不写 `.blend`/`.uasset`，不提供插件或独立编辑器 GUI。编辑器前端调用文档/管理器 API 完成交互。
 
-`ULRE.Curve` 仅依赖 CMCore/CMMath（HGL 容器/数学），已接入 `ULRE_RUNTIME` / `ULRE::Engine`。
+曲线核心作为 `CMMath` 库的一部分编译与链接；ULRE 侧仅保留 `SceneCurveManager` / `SceneCurveSystems` 渲染集成，不再存在 `ULRE.Curve` 目标。曲线数组与诊断字符串使用 CMMath 自带的 HGL 分配容器，避免 `CMMath` 反向依赖 `CMCore`。
 
 ## 2. 数据模型
 
@@ -176,7 +176,7 @@ RenderSceneCurves.exe
 
 纯 CPU 测试：
 
-- `TestCurveEvaluator`：Polyline/Bezier/Hermite/NURBS 求值、切线与非法参数；有理二次圆恒半径、闭合周期首尾一致。
+- `TestCurveEvaluator`（源文件位于 `CMMath/tests/`）：Polyline/Bezier/Hermite/NURBS 求值、切线与非法参数；有理二次圆恒半径、闭合周期首尾一致。
 - `TestCurvePath`：长度/距离/最近点、最大段数拒绝、Constant 断点、框架稳定与闭合接缝校正、初值平行回退、轨迹映射、Spline Mesh 分段、世界变换。
 - `TestCurveDocument`：句柄/节点稳定 ID、编辑/Undo/Redo/历史上限、原子失败、Bezier 柄模式、Hermite key/闭合、NURBS 权重/阶数/节点/插入删除、世界空间命中优先级。
 - `TestCurveExchange`：Blender Poly/Bezier/NURBS 精确与近似映射、Hermite→Bezier 形状一致、Constant 拒绝；Unreal 类型/切线/坐标/手性/缩放、非单位 key、NURBS 近似开关、非法输入拒绝。

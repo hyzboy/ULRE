@@ -641,7 +641,7 @@ namespace hgl::ecs
             curve::CurveFrameOptions fo;
             fo.initial_up = visual.sampling.initial_up;
             fo.correct_closed_twist = true;
-            ValueArray<curve::CurveFrame> frames;
+            curve::CurveArray<curve::CurveFrame> frames;
             if (curve::SampleCurveFrames(curve, path, visual.sampling.frame_sample_count, true, fo, frames) == curve::CurveStatus::Ok)
             {
                 const float axis = visual.sampling.frame_axis_size;
@@ -692,7 +692,7 @@ namespace hgl::ecs
         if (!context_)
             return;
 
-        ValueArray<curve::CurveHandle> handles;
+        curve::CurveArray<curve::CurveHandle> handles;
         document_.GetActiveHandles(handles);
         const uint32_t active_count = static_cast<uint32_t>(handles.GetCount());
         uint32_t expected_total = 0;

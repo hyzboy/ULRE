@@ -278,7 +278,7 @@ private:
             return false;
         }
 
-        // 通过 CPU 取样验证导出/运行期数据契约（轨迹与 Spline Mesh 分段仅依赖 ULRE.Curve）。
+        // 通过 CPU 取样验证导出/运行期数据契约（轨迹与 Spline Mesh 分段仅依赖 CMMath 曲线核心）。
         const CurveData *trajectory_curve = curve_manager->GetDocument().GetCurve(trajectory_handle);
         if (!trajectory_curve)
             return false;
@@ -287,7 +287,7 @@ private:
         CurvePath path;
         CurveFrameOptions fo;
         fo.initial_up = {0, 0, 1};
-        ValueArray<SplineMeshSection> sections;
+        CurveArray<SplineMeshSection> sections;
         const CurveMotionKey motion[3] = {{0.0f, 0.0f}, {2.0f, 0.5f}, {4.0f, 1.0f}};
         CurvePathQuery tq;
         if (BakeCurvePath(*trajectory_curve, bo, path) != CurveStatus::Ok

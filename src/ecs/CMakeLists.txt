@@ -550,7 +550,6 @@ target_link_libraries(ULRE.ECS.Core PUBLIC Jolt::Jolt CMCore CMMath ULRE.Debug)
 target_link_libraries(ULRE.ECS.Render
     PUBLIC
         ULRE.ECS.Core
-        ULRE.Curve
         ULRE.SceneGraph
         ULRE.Vulkan
         ULRE.ShaderMaterialData)
@@ -622,10 +621,10 @@ add_ulre_unit_test(TestBindlessHandleOwnership tests/TestBindlessHandleOwnership
 # 统一代际句柄基建（P1-3）：ResourceHandle / GenerationalSlotMap 的失效语义。
 # 纯 CPU，只依赖 CMCore（ValueArray + CoreType）与日志。
 add_ulre_unit_test(TestResourceHandleCore tests/TestResourceHandleCore.cpp)
-add_ulre_unit_test(TestCurveEvaluator tests/TestCurveEvaluator.cpp LIBS ULRE.Curve)
-add_ulre_unit_test(TestCurvePath tests/TestCurvePath.cpp LIBS ULRE.Curve)
-add_ulre_unit_test(TestCurveDocument tests/TestCurveDocument.cpp LIBS ULRE.Curve)
-add_ulre_unit_test(TestCurveExchange tests/TestCurveExchange.cpp LIBS ULRE.Curve)
+add_ulre_unit_test(TestCurveEvaluator ../../../CMMath/tests/TestCurveEvaluator.cpp LIBS CMMath)
+add_ulre_unit_test(TestCurvePath ../../../CMMath/tests/TestCurvePath.cpp LIBS CMMath)
+add_ulre_unit_test(TestCurveDocument ../../../CMMath/tests/TestCurveDocument.cpp LIBS CMMath)
+add_ulre_unit_test(TestCurveExchange ../../../CMMath/tests/TestCurveExchange.cpp LIBS CMMath)
 
 # 弱引用改绑/清空的计数语义（R4 前置修复 rh4-weakptr-fix 的回归用例）。
 # 纯 CPU，只依赖 CMCore 的 Smart.h 与日志；钉住 _Smart::inc_ref_weak 释放旧目标的
