@@ -37,8 +37,8 @@ namespace hgl::app
         auto *graphics = GetGraphicsContext();
         if (!graphics)
         {
-            MLogError(App, u8"[WorkObject] 无法查找材质配方：GraphicsContext 未就绪 recipe=%s",
-                      name ? name : "<null>");
+            MLogErrorF(App, "[WorkObject] 无法查找材质配方：GraphicsContext 未就绪 recipe={}",
+                       name ? name : "<null>");
             return nullptr;
         }
         return graphics->FindOrLoadMaterialRecipe(name);
@@ -50,14 +50,14 @@ namespace hgl::app
         auto *graphics = GetGraphicsContext();
         if (!graphics)
         {
-            MLogError(App, u8"[WorkObject] 无法解析几何 URI：GraphicsContext 未就绪 uri=%s",
-                      uri ? uri : "<null>");
+            MLogErrorF(App, "[WorkObject] 无法解析几何 URI：GraphicsContext 未就绪 uri={}",
+                       uri ? uri : "<null>");
             return nullptr;
         }
 
         if (!uri || !uri[0])
         {
-            MLogError(App, u8"[WorkObject] 无法解析几何 URI：URI 为空");
+            MLogErrorF(App, "[WorkObject] 无法解析几何 URI：URI 为空");
             return nullptr;
         }
 
@@ -83,21 +83,21 @@ namespace hgl::app
     {
         if (!uri || !uri[0])
         {
-            MLogError(App, u8"[WorkObject] 无法解析数据块 URI：URI 为空");
+            MLogErrorF(App, "[WorkObject] 无法解析数据块 URI：URI 为空");
             return false;
         }
 
         auto *graphics = GetGraphicsContext();
         if (!graphics)
         {
-            MLogError(App, u8"[WorkObject] 无法解析数据块 URI：GraphicsContext 未就绪 uri=%s", uri);
+            MLogErrorF(App, "[WorkObject] 无法解析数据块 URI：GraphicsContext 未就绪 uri={}", uri);
             return false;
         }
 
         auto *blocks = graphics->GetMaterialDataBlockRegistry();
         if (!blocks)
         {
-            MLogError(App, u8"[WorkObject] 无法解析数据块 URI：MaterialDataBlockRegistry 未就绪 uri=%s", uri);
+            MLogErrorF(App, "[WorkObject] 无法解析数据块 URI：MaterialDataBlockRegistry 未就绪 uri={}", uri);
             return false;
         }
 

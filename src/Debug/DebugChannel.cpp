@@ -72,6 +72,13 @@ namespace hgl::debug
             return (kChannelCount >= 32) ? ~0u : ((1u << kChannelCount) - 1u);
         }
 
+        std::string PathToUtf8(const OSString &path)
+        {
+            const U8String u8=ToU8String(path);
+            return std::string(reinterpret_cast<const char *>(u8.c_str()),
+                               static_cast<size_t>(u8.Length()));
+        }
+
         bool TokenEqual(const char *begin, const char *end, const char *literal)
         {
             while (begin != end && *literal)
@@ -190,8 +197,8 @@ namespace hgl::debug
                     detail = info.title().c_str();
             }
 
-            MLogWarning(DebugChannel, "[DebugChannel] %ls 语法错误（第 %d 行）：%s；全部通道按关闭处理",
-                        path.c_str(), line, detail ? detail : error.what());
+            MLogWarningF(DebugChannel, "[DebugChannel] {} 语法错误（第 {} 行）：{}；全部通道按关闭处理",
+                         PathToUtf8(path), line, detail ? detail : error.what());
         }
 
         /// 配置文件根表，整个进程只解析一次；文件缺失或解析失败时是空表
@@ -210,7 +217,7 @@ namespace hgl::debug
 
                 if (!ReadWholeFile(path, text))
                 {
-                    MLogWarning(DebugChannel, "[DebugChannel] %ls 读取失败；全部通道按关闭处理", path.c_str());
+                    MLogWarningF(DebugChannel, "[DebugChannel] {} 读取失败；全部通道按关闭处理", PathToUtf8(path));
                     return empty;
                 }
 
@@ -220,7 +227,7 @@ namespace hgl::debug
 
                     if (!parsed.is_table())
                     {
-                        MLogWarning(DebugChannel, "[DebugChannel] %ls 根不是表；全部通道按关闭处理", path.c_str());
+                        MLogWarningF(DebugChannel, "[DebugChannel] {} 根不是表；全部通道按关闭处理", PathToUtf8(path));
                         return empty;
                     }
 
@@ -233,8 +240,8 @@ namespace hgl::debug
                 }
                 catch (const toml::exception &error)
                 {
-                    MLogWarning(DebugChannel, "[DebugChannel] %ls 解析失败：%s；全部通道按关闭处理",
-                                path.c_str(), error.what());
+                    MLogWarningF(DebugChannel, "[DebugChannel] {} 解析失败：{}；全部通道按关闭处理",
+                                 PathToUtf8(path), error.what());
                     return empty;
                 }
             }();
@@ -302,9 +309,9 @@ namespace hgl::debug
 
                 if (index < 0)
                 {
-                    MLogWarning(DebugChannel, "[DebugChannel] %s 里未知通道 '%.*s'，已忽略（可用令牌：%s）",
-                                kDebugConfigFilename, int(end - begin), begin,
-                                MakeChannelTokenList().c_str());
+                    MLogWarningF(DebugChannel, "[DebugChannel] {} 里未知通道 '{}'，已忽略（可用令牌：{}）",
+                                 kDebugConfigFilename, std::string(begin, end),
+                                 MakeChannelTokenList().c_str());
                     continue;
                 }
 
@@ -335,7 +342,7 @@ namespace hgl::debug
 
             if (!channels.is_table())
             {
-                MLogWarning(DebugChannel, "[DebugChannel] %s 的 channels 必须是表或字符串，已忽略", kDebugConfigFilename);
+                MLogWarningF(DebugChannel, "[DebugChannel] {} 的 channels 必须是表或字符串，已忽略", kDebugConfigFilename);
                 return 0;
             }
 
@@ -348,7 +355,7 @@ namespace hgl::debug
                 if (all.is_boolean())
                     mask = all.as_boolean() ? AllChannelsMask() : 0;
                 else
-                    MLogWarning(DebugChannel, "[DebugChannel] channels.all 必须是布尔值，已忽略");
+                    MLogWarningF(DebugChannel, "[DebugChannel] channels.all 必须是布尔值，已忽略");
             }
 
             const ChannelInfo *table = GetChannelTable();
@@ -362,8 +369,8 @@ namespace hgl::debug
 
                 if (!value.is_boolean())
                 {
-                    MLogWarning(DebugChannel, "[DebugChannel] channels.%s 必须是布尔值（true/false），已忽略",
-                                table[i].token);
+                    MLogWarningF(DebugChannel, "[DebugChannel] channels.{} 必须是布尔值（true/false），已忽略",
+                                 table[i].token);
                     continue;
                 }
 
@@ -383,9 +390,9 @@ namespace hgl::debug
                                  item.first.c_str() + item.first.size()) >= 0)
                     continue;
 
-                MLogWarning(DebugChannel, "[DebugChannel] %s 里未知通道 'channels.%s'，已忽略（可用令牌：%s）",
-                            kDebugConfigFilename, item.first.c_str(),
-                            MakeChannelTokenList().c_str());
+                MLogWarningF(DebugChannel, "[DebugChannel] {} 里未知通道 'channels.{}'，已忽略（可用令牌：{}）",
+                             kDebugConfigFilename, item.first.c_str(),
+                             MakeChannelTokenList().c_str());
             }
 
             return mask;
@@ -421,7 +428,7 @@ namespace hgl::debug
                         list += table[i].token;
                     }
 
-                    MLogInfo(DebugChannel, "[DebugChannel] %s 启用通道：%s", kDebugConfigFilename, list.c_str());
+                    MLogInfoF(DebugChannel, "[DebugChannel] {} 启用通道：{}", kDebugConfigFilename, list.c_str());
                 }
 
                 return parsed;
@@ -506,8 +513,8 @@ namespace hgl::debug
 
         if (!value.is_integer())
         {
-            MLogWarning(DebugChannel, "[DebugChannel] %s.%s 必须是整数，已用默认值 %lld",
-                        table, key, static_cast<long long>(default_value));
+            MLogWarningF(DebugChannel, "[DebugChannel] {}.{} 必须是整数，已用默认值 {}",
+                         table, key, static_cast<long long>(default_value));
             return default_value;
         }
 
@@ -538,7 +545,7 @@ namespace hgl::debug
 
         if (!value.is_string())
         {
-            MLogWarning(DebugChannel, "[DebugChannel] %s.%s 必须是字符串，已用默认值", table, key);
+            MLogWarningF(DebugChannel, "[DebugChannel] {}.{} 必须是字符串，已用默认值", table, key);
             return AnsiString(default_value ? default_value : "");
         }
 
@@ -571,7 +578,7 @@ namespace hgl::debug
 
         if (!value.is_boolean())
         {
-            MLogWarning(DebugChannel, "[DebugChannel] %s.%s 必须是布尔值，已用默认值", table, key);
+            MLogWarningF(DebugChannel, "[DebugChannel] {}.{} 必须是布尔值，已用默认值", table, key);
             return default_value;
         }
 
@@ -608,7 +615,7 @@ namespace hgl::debug
 
             if(!section.is_table())
             {
-                MLogWarning(DebugChannel, "[DebugChannel] %s.%s 必须是表，已忽略",kDebugConfigFilename,section_name);
+                MLogWarningF(DebugChannel, "[DebugChannel] {}.{} 必须是表，已忽略",kDebugConfigFilename,section_name);
                 return;
             }
 
@@ -619,17 +626,17 @@ namespace hgl::debug
 
                 if(!value.is_string())
                 {
-                    MLogWarning(DebugChannel, "[DebugChannel] %s.%s.%s 必须是字符串级别名，已忽略",
-                                kDebugConfigFilename,section_name,name.c_str());
+                    MLogWarningF(DebugChannel, "[DebugChannel] {}.{}.{} 必须是字符串级别名，已忽略",
+                                 kDebugConfigFilename,section_name,name.c_str());
                     continue;
                 }
 
                 hgl::LogLevel level;
                 if(!ParseConfiguredLogLevel(value.as_string(),level))
                 {
-                    MLogWarning(DebugChannel, "[DebugChannel] %s.%s.%s 未知日志级别 '%s'，已忽略",
-                                kDebugConfigFilename,section_name,name.c_str(),
-                                value.as_string().c_str());
+                    MLogWarningF(DebugChannel, "[DebugChannel] {}.{}.{} 未知日志级别 '{}'，已忽略",
+                                 kDebugConfigFilename,section_name,name.c_str(),
+                                 value.as_string().c_str());
                     continue;
                 }
 
@@ -640,8 +647,8 @@ namespace hgl::debug
                     const LogOutputterId id=FindLogOutputter(os_name);
                     if(id==InvalidLogOutputterId)
                     {
-                        MLogWarning(DebugChannel, "[DebugChannel] %s.%s.%s 找不到日志输出器，已忽略",
-                                    kDebugConfigFilename,section_name,name.c_str());
+                        MLogWarningF(DebugChannel, "[DebugChannel] {}.{}.{} 找不到日志输出器，已忽略",
+                                     kDebugConfigFilename,section_name,name.c_str());
                         continue;
                     }
                     SetLogOutputterLevel(id,level);
@@ -651,8 +658,8 @@ namespace hgl::debug
                     const LogCategoryId id=FindLogCategory(os_name);
                     if(id==InvalidLogCategoryId)
                     {
-                        MLogWarning(DebugChannel, "[DebugChannel] %s.%s.%s 找不到日志类别（可能尚未注册），已忽略",
-                                    kDebugConfigFilename,section_name,name.c_str());
+                        MLogWarningF(DebugChannel, "[DebugChannel] {}.{}.{} 找不到日志类别（可能尚未注册），已忽略",
+                                     kDebugConfigFilename,section_name,name.c_str());
                         continue;
                     }
                     SetLogCategoryLevel(id,level);
@@ -685,6 +692,6 @@ namespace hgl::debug
             list += table[i].token;
         }
 
-        MLogInfo(DebugChannel, "[DebugChannel] %s 启用通道：%s", tag ? tag : "", list.c_str());
+        MLogInfoF(DebugChannel, "[DebugChannel] {} 启用通道：{}", tag ? tag : "", list.c_str());
     }
 }//namespace hgl::debug

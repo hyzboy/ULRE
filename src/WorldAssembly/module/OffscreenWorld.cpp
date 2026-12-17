@@ -11,6 +11,7 @@
 #include<hgl/vk/VKTexture.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>
+#include<hgl/utf.h>
 #include<stdlib.h>
 
 
@@ -47,8 +48,8 @@ namespace hgl::world
         AnsiString reason;
         if(!DestroyDependents(reason))
         {
-            MLogFatal(WorldAssembly, "[OffscreenWorld] destruction after unsuccessful close: %s",
-                      reason.c_str());
+            MLogFatalF(WorldAssembly, "[OffscreenWorld] destruction after unsuccessful close: {}",
+                       reason.c_str());
             ::abort();
         }
     }
@@ -114,7 +115,7 @@ namespace hgl::world
     {
         if(!gc)
         {
-            MLogError(WorldAssembly, "[OffscreenWorld] GraphicsContext is null");
+            MLogErrorF(WorldAssembly, "[OffscreenWorld] GraphicsContext is null");
             return false;
         }
 
@@ -130,13 +131,13 @@ namespace hgl::world
 
         if(!device || !rtm)
         {
-            MLogError(WorldAssembly, "[OffscreenWorld] device or RenderTargetManager is null");
+            MLogErrorF(WorldAssembly, "[OffscreenWorld] device or RenderTargetManager is null");
             return false;
         }
 
         if(!desc.has_depth && (desc.depth_only || desc.depth_format != PF_UNDEFINED))
         {
-            MLogError(WorldAssembly, "[OffscreenWorld] color-only target cannot request depth-only or a depth format");
+            MLogErrorF(WorldAssembly, "[OffscreenWorld] color-only target cannot request depth-only or a depth format");
             return false;
         }
 
@@ -162,7 +163,7 @@ namespace hgl::world
 
         if(!rt_)
         {
-            MLogError(WorldAssembly, "[OffscreenWorld] create render target failed (%ux%u)", desc.width, desc.height);
+            MLogErrorF(WorldAssembly, "[OffscreenWorld] create render target failed ({}x{})", desc.width, desc.height);
             return false;
         }
 
@@ -181,7 +182,7 @@ namespace hgl::world
 
         if(!ubo_system_)
         {
-            MLogError(WorldAssembly, "[OffscreenWorld] register RenderSceneUBOSystem failed");
+            MLogErrorF(WorldAssembly, "[OffscreenWorld] register RenderSceneUBOSystem failed");
             return false;
         }
 
@@ -207,7 +208,7 @@ namespace hgl::world
         // 后续每帧渲染会访问空地址表。必须上抛而不是继续跑。
         if(!world_->Initialize(device, rt))
         {
-            MLogError(WorldAssembly, "[OffscreenWorld] ECSContext::Initialize failed for '%s'", desc.name.c_str());
+            MLogErrorF(WorldAssembly, "[OffscreenWorld] ECSContext::Initialize failed for '{}'", desc.name.c_str());
             return false;
         }
 
@@ -266,10 +267,10 @@ namespace hgl::world
         ++pending_frames_;
 
         if(pending_frames_ == kPendingWarnFrames)
-            MLogWarning(WorldAssembly, "[OffscreenWorld] 已连续 %u 帧离屏内容不可用（资源就绪=%d，本帧建批=%u），输出暂不可用",
-                        pending_frames_,
-                        scene_ready ? 1 : 0,
-                        (uint32_t)frame_cache.materialBatches.GetCount());
+            MLogWarningF(WorldAssembly, "[OffscreenWorld] 已连续 {} 帧离屏内容不可用（资源就绪={}，本帧建批={}），输出暂不可用",
+                         pending_frames_,
+                         scene_ready ? 1 : 0,
+                         static_cast<uint32_t>(frame_cache.materialBatches.GetCount()));
     }
 
     bool OffscreenWorld::IsSceneContentReady() const
@@ -295,9 +296,9 @@ namespace hgl::world
             const int count = tm->MarkRenderTargetContentReady(rt_name_);
 
             if(first_ready)
-                MLogInfo(WorldAssembly, OS_TEXT("[OffscreenWorld] 离屏输出就绪（rt:%s，%d 个句柄）"),
-                         rt_name_.c_str(),
-                         count);
+                MLogInfoF(WorldAssembly, "[OffscreenWorld] 离屏输出就绪（rt:{}，{} 个句柄）",
+                          reinterpret_cast<const char *>(ToU8String(rt_name_).c_str()),
+                          count);
         }
     }
 

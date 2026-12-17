@@ -85,14 +85,14 @@ namespace hgl::app
         // 析构兜底走同一仲裁；未达终态时不能继续执行成员析构。
         if (!close_attempted_)
         {
-            MLogError(App, u8"[AppFramework] 宿主未显式 Close()，析构兜底仲裁");
+            MLogErrorF(App, "[AppFramework] 宿主未显式 Close()，析构兜底仲裁");
         }
 
         const vk::DeviceCloseReport report = Close();
         if (!report.IsTerminalSuccess())
         {
-            MLogFatal(App, u8"[AppFramework] 析构期关闭未达终态，不能销毁依赖树：%s",
-                      report.ToString().c_str());
+            MLogFatalF(App, "[AppFramework] 析构期关闭未达终态，不能销毁依赖树：{}",
+                       report.ToString().c_str());
             ::abort();
         }
 
@@ -161,8 +161,8 @@ namespace hgl::app
                     : AnsiString("late orphan ledger query unavailable; responsibility not decidable");
             }
 
-            MLogVerbose(App, u8"[AppFramework] 已关闭，重放缓存报告：%s",
-                        close_report_.ToString().c_str());
+            MLogVerboseF(App, "[AppFramework] 已关闭，重放缓存报告：{}",
+                         close_report_.ToString().c_str());
             return close_report_;
         }
 
@@ -173,8 +173,8 @@ namespace hgl::app
             reentrant.status = vk::DeviceCloseStatus::Blocked;
             reentrant.stage = vk::DeviceCloseStage::StopProducers;
             reentrant.reason = AnsiString("AppFramework::Close() re-entered before the outer call finished");
-            MLogError(App, u8"[AppFramework] 关闭重入，按 Blocked 返回（本次未拆除任何对象）：%s",
-                      reentrant.reason.c_str());
+            MLogErrorF(App, "[AppFramework] 关闭重入，按 Blocked 返回（本次未拆除任何对象）：{}",
+                       reentrant.reason.c_str());
             return reentrant;
         }
 
@@ -208,8 +208,8 @@ namespace hgl::app
                                    AnsiString(vk::DeviceCloseStageName(inner.stage)) +
                                    AnsiString(" [") + AnsiString(layer) +
                                    AnsiString("] ") + inner.reason;
-            MLogError(App, u8"[AppFramework] 关闭未达终态，保留依赖树与设备（leak_and_report，可重试）：%s",
-                      close_report_.ToString().c_str());
+            MLogErrorF(App, "[AppFramework] 关闭未达终态，保留依赖树与设备（leak_and_report，可重试）：{}",
+                       close_report_.ToString().c_str());
             in_close_ = false;
             return close_report_;
         };
@@ -382,13 +382,12 @@ namespace hgl::app
 
         if (!orphan_query_ok)
         {
-            MLogError(App, u8"[AppFramework] 收尾时孤儿台账无法完整查询：责任状态不可判定，"
-                      u8"不得据此宣称干净");
+            MLogErrorF(App, "[AppFramework] 收尾时孤儿台账无法完整查询：责任状态不可判定，不得据此宣称干净");
         }
         else if (orphan_residue != 0)
         {
-            MLogError(App, u8"[AppFramework] 收尾发现 %u 条未履行的份额责任（资源未退休，"
-                      u8"仅已逐条上报；不得据此宣称干净）", orphan_residue);
+            MLogErrorF(App, "[AppFramework] 收尾发现 {} 条未履行的份额责任（资源未退休，仅已逐条上报；不得据此宣称干净）",
+                       orphan_residue);
         }
 
         // 终态报告以设备仲裁结果为准（携带 status/device_lost/各类残留计数）；
@@ -418,13 +417,13 @@ namespace hgl::app
         close_report_.stage = vk::DeviceCloseStage::DestroyDevice;
         in_close_ = false;
 
-        MLogInfo(App, u8"[AppFramework] 关闭完成 status=%d stage=%s 设备已仲裁=%d "
-                 u8"拒绝新建=%u 残留(环=%u 域=%u 记录=%u 租约=%u)：%s",
-                 (int)close_report_.status, vk::DeviceCloseStageName(close_report_.stage),
-                 device_arbitrated ? 1 : 0, refused_admissions,
-                 close_report_.rings_left, close_report_.domains_left,
-                 close_report_.records_left, close_report_.leases_left,
-                 close_report_.ToString().c_str());
+        MLogInfoF(App, "[AppFramework] 关闭完成 status={} stage={} 设备已仲裁={} "
+                  "拒绝新建={} 残留(环={} 域={} 记录={} 租约={})：{}",
+                  static_cast<int>(close_report_.status), vk::DeviceCloseStageName(close_report_.stage),
+                  device_arbitrated ? 1 : 0, refused_admissions,
+                  close_report_.rings_left, close_report_.domains_left,
+                  close_report_.records_left, close_report_.leases_left,
+                  close_report_.ToString().c_str());
 
         return close_report_;
     }
@@ -490,12 +489,12 @@ namespace hgl::app
                 {
                     if (!mount_error.IsEmpty() &&
                         mount_error != AnsiString("mount toml: cannot open file"))
-                        MLogWarning(App, "资产挂载配置未生效（%s），退回默认包裹",
-                                    mount_error.c_str());
+                        MLogWarningF(App, "资产挂载配置未生效（{}），退回默认包裹",
+                                     mount_error.c_str());
 
                     if (!scene::MountDefaultAssetSources(&mount_error) &&
                         !mount_error.IsEmpty())
-                        MLogWarning(App, "默认资产包裹挂载失败：%s", mount_error.c_str());
+                        MLogWarningF(App, "默认资产包裹挂载失败：{}", mount_error.c_str());
                 }
             }
 
@@ -509,8 +508,8 @@ namespace hgl::app
 
                 if (!hgl::asset::AutoMountAndroidSources(&android_error))
                 {
-                    MLogWarning(App, "Android 资源段挂载不完整：%s",
-                                android_error.IsEmpty() ? "unknown" : android_error.c_str());
+                    MLogWarningF(App, "Android 资源段挂载不完整：{}",
+                                 android_error.IsEmpty() ? "unknown" : android_error.c_str());
                 }
             }
 #endif
@@ -636,7 +635,7 @@ namespace hgl::app
             // 必须把失败上抛，不能像过去那样忽略返回值后当作正常启动。
             if (!default_ecs_context->Initialize(device, GetSwapchainRenderTarget()))
             {
-                MLogError(App, "[AppFramework] ECSContext::Initialize failed; aborting startup");
+                MLogErrorF(App, "[AppFramework] ECSContext::Initialize failed; aborting startup");
                 init_failure_ = AppInitFailure::InitializationFailed;
                 return false;
             }
@@ -647,7 +646,7 @@ namespace hgl::app
 
     void AppFramework::OnResize(uint w, uint h)
     {
-        MLogInfo(App, "AppFramework::OnResize: window size %ux%u", w, h);
+        MLogInfoF(App, "AppFramework::OnResize: window size {}x{}", w, h);
 
         // WM_SIZE reports a zero extent while the window is minimized. Keep the
         // current swapchain alive and rebuild it on the next non-zero resize.
