@@ -4,7 +4,7 @@
 
 本矩阵规划面向使用者的 Billboard 可见示例，不新增渲染能力。2D 指内置 `Square`/`Circle` 图元，3D 指内置 `Cube`（不是任意模型导入）；不与屏幕空间 UI 混用。每个场景使用紧凑 GPU 实例批次，有限帧后自动退出，可用固定环境变量选择投影和帧数便于留证。
 
-当前材质覆盖为 **Opaque、AlphaTest、Dither**。`AlphaBlend` 与透明排序尚未实现，不列入本阶段可运行示例。不同覆盖模式通过独立批次展示，不能假定同一普通 draw 只换纹理数组图层即可混用状态。
+当前材质覆盖为 **Opaque、AlphaTest、Dither、AlphaBlend**。AlphaBlend 已接入逐批 CPU 中心深度排序基线，支持颜色混合与相机变化重排；不参与阴影投影，跨批透明不自动归并，同一模型相互穿透不保证逐片元正确。不同覆盖模式通过独立批次展示，不能假定同一普通 draw 只换纹理数组图层即可混用状态。
 
 ## 场景矩阵
 
@@ -31,6 +31,10 @@ B1–B10 可由一个覆盖展示程序按批次组织，避免重复基础设�
 - `example/Instancing/GPUInstanceTextureArray.cpp`：逐实例纹理数组图层参考。
 - `example/Shadow/CardShadowSelfExclusion.cpp`：现有主光 `SunFacingCard` 代理、接收与自身排除的有限帧参考；见独立代理示例任务，不在本矩阵中重复算法。
 - `example/Instancing/InstanceShadowShowcase.cpp` 的 `ISS_VIEWSHADOW=1` 专用模式：在固定主光与地面接收面上并排展示三个实例：左侧 World 尺寸 `FaceCameraLocalY` Cube 显式启用投影并在绕场景移动参考相机时改变世界朝向/阴影轮廓；中间 World 尺寸 `FaceCameraLocalY` Cube 显式关闭投影；右侧 `FaceCameraLocalY + FixedPixelSize` Circle 保持屏幕空间尺寸且拒绝显式投影设置，不产生任何阴影。该模式使用单参考观察相机共享现有 CSM；其它颜色视图若使用不同相机，共享的阴影结果不保证与各自轮廓匹配。`ISS_FRAMES=N` 提供有界退出；在 RX 6700 XT 上以 `ISS_VIEWSHADOW=1 ISS_FRAMES=24` 运行退出 0 且无 VUID，原默认模式 `ISS_FRAMES=4` 也退出 0。详细 GPU 数值验收见 `TestBillboardReferenceShadowGPU` 与 `TestInstanceShadowGPU`。
+- `example/Instancing/InstanceShadowShowcase.cpp` 的 `ISS_PARTICLES=1` 静态批量粒子模式（与 `ISS_VIEWSHADOW=1` 互斥）：固定种子生成 80 个静态实例，分为 5 个每批 16 个的 GPU 实例批次，共用 5 层运行时 `Texture2DArray`；不运行粒子模拟，参考相机沿确定性轨道移动。
+  - 显式投影的 World 尺寸批次：`Opaque + FaceCameraLocalY`（Circle，layer 0）、`AlphaTest + FaceCameraLocalY`（Square，layer 1/3 交替）、`Dither + ScreenParallel`（Circle，layer 2）。
+  - 仅颜色可见、不投影的对照批次：`Opaque + FaceCameraLocalY + FixedPixelSize`（Circle，layer 0）与 `AlphaBlend + FaceCameraLocalY + World`（Square，径向半透明 layer 4）。示例初始化断言 FixedPixelSize 与 AlphaBlend 批次均拒绝 `SetBatchCastShadow(true)`，并核对 `castEnabled=3 castRejected=2 fixedRejected=1 alphaBlendRejected=1`。
+  - 复用现有主光 CSM、地面与单参考观察相机；其它颜色视图共享阴影结果但不保证轮廓匹配，AlphaBlend 不投影，也没有每视图独立 CSM。`ISS_FRAMES=N` 控制有界运行；本次 `ISS_PARTICLES=1 ISS_FRAMES=24` 退出 0 且无 VUID，`ISS_PARTICLES=1 ISS_VIEWSHADOW=1` 初始化被拒绝；`TestInstanceShadowGPU`、`TestBillboardReferenceShadowGPU` 与 `shader_resource_schema_regression_gate` 通过。本次环境的主循环在默认、`ISS_VIEWSHADOW=1`、`ISS_PARTICLES=1` 及既有 `BillboardShowcase` 均出现既有 `use-capacity-exhausted`/`ForwardPass` 记录失败，故尚未完成新增模式的可视帧验收。详细边界见 `doc/billboard-shadow-multiview-handoff.md` 第 13 节。
 
 实现时应优先扩展现有示例的共享构造/纹理生成，或增加一个覆盖场景程序；不得复制粘贴多份相同实例调度逻辑。若现有示例已经包含部分 B 项，以复用和补齐可观察对照为准。
 
@@ -53,6 +57,7 @@ B1–B10 可由一个覆盖展示程序按批次组织，避免重复基础设�
 
 - **AlphaBlend 示例**：契约已定稿并实现 `BBS_SCENE=4`，覆盖相邻重叠 2D/3D、透明与不透明共场景、相机运动重排及透视/正交。当前是逐批 CPU 中心深度排序基线，跨批透明不自动归并、同一模型相互穿透不保证逐片元正确，投影阴影不支持；详见 `doc/instance-alpha-blend-contract.md`。
 - **观察相机阴影示例**：已由 `InstanceShadowShowcase` 的 `ISS_VIEWSHADOW=1` 模式交付（World 尺寸 FaceCamera 投影/关闭与 FixedPixelSize 永不投影）。`SunFacingCard` 代理示例仍独立，不因该模式被改称为观察相机本体阴影；每视图独立 CSM 与 AlphaBlend 阴影仍不在范围内。
+- **静态粒子阴影示例**：已由 `InstanceShadowShowcase` 的 `ISS_PARTICLES=1` 模式提供 80 个静态粒子的纹理数组批量渲染与单参考视图阴影整合；仅 World 尺寸 Opaque/AlphaTest/Dither 组显式投影，FixedPixelSize 与 AlphaBlend 组仅可见。保持无粒子模拟、无每视图独立 CSM、无 AlphaBlend 阴影；详见上节与 `doc/billboard-shadow-multiview-handoff.md` 第 13 节。
 
 ## 验证要点
 

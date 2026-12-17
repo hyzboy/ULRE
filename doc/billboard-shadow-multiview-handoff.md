@@ -144,3 +144,12 @@ FixedPixelSize 仅继承当前参考尺度算法的能力，并非承诺任意 3
 - **数据通路**：活动 `camera_row` 仍由光源相机负责投影；新增参考 `reference_camera_row` 供 Billboard 朝向求世界空间几何。参考行必须属于当前 World，缺失/无效时诊断并跳过，不回退到光源相机。
 - **覆盖与缓存**：AlphaBlend 不投影；Opaque、AlphaTest、Dither 的视图相关路径需独立验收。视图相关 caster 的缓存输入不与普通 World+World 静态快照混同；首版允许参考相机变化时静态级联失效，不实现每视图缓存。
 - **交付范围**：实现、缓存、遮罩/身份、GPU 验证和专用示例按会话计划分步提交；AlphaBlend 阴影、多视图独立阴影、并发重构和粒子展示整合不在本轮。第 10/11 节中“AlphaBlend 不存在”“D1/D2 待决定”“FixedPixelSize 使用参考 viewport”等旧陈述由本条与 `doc/billboard-view-shadow-policy.md` 覆盖。
+
+## 13. 静态批量粒子与参考视图阴影示例（2026-12-17，后续工作）
+
+- **示例入口**：`example/Instancing/InstanceShadowShowcase.cpp` 新增 `ISS_PARTICLES=1`，与 `ISS_VIEWSHADOW=1` 互斥；同时启用时在初始化阶段明确报错并失败。默认模式与 `ISS_VIEWSHADOW=1` 行为保持不变。
+- **静态布局**：固定种子生成 80 个静态实例，分配到 5 个 GPU 实例批次（每批 16 个），共用 5 层运行时 `Texture2DArray`；不运行粒子发射、运动或模拟。相机按确定性轨道移动以改变参考视图。
+- **投影分组**：前 3 批为 World 尺寸且显式启用参考视图本体阴影：`Opaque + FaceCameraLocalY`（Circle，layer 0）、`AlphaTest + FaceCameraLocalY`（Square，layer 1/3 交替）、`Dither + ScreenParallel`（Circle，layer 2）。第 4 批 `Opaque + FaceCameraLocalY + FixedPixelSize`（Circle，layer 0）与第 5 批 `AlphaBlend + FaceCameraLocalY + World`（Square，半透明径向 layer 4）仅颜色可见、不投影；示例初始化时检查二者对 `SetBatchCastShadow(true)` 的请求被拒绝且状态保持关闭。
+- **边界**：继续使用单参考观察视图共享现有主光 CSM；其它颜色视图不保证与各自 Billboard 轮廓匹配。世界尺寸 Dither 仍为近似覆盖；AlphaBlend 不投影；没有新增每视图独立 CSM、并发重构、粒子模拟或显式 `SunFacingCard` 代理合并。
+- **本次验证**：`cmake --build build --config RelWithDebInfo --target InstanceShadowShowcase` 成功；`TestInstanceShadowGPU`、`TestBillboardReferenceShadowGPU`、`shader_resource_schema_regression_gate` 全部通过（RX 6700 XT）。`ISS_PARTICLES=1 ISS_FRAMES=24` 退出码 0，初始化日志确认 `instances=80 batches=5 layers=5 castEnabled=3 castRejected=2 fixedRejected=1 alphaBlendRejected=1`；`ISS_PARTICLES=1 ISS_VIEWSHADOW=1` 初始化被拒绝；默认模式 `ISS_FRAMES=4` 与 `ISS_VIEWSHADOW=1 ISS_FRAMES=24` 退出码 0；未观察到 VUID/验证错误。
+- **验证限制**：本次构建运行示例主循环时，默认模式、`ISS_VIEWSHADOW=1`、`ISS_PARTICLES=1` 及既有 `BillboardShowcase` 均出现既有 `use-capacity-exhausted` 与 `FramePassScheduler failed to record ForwardPass`，因此未取得新增模式的可视帧截图；该阻塞不是本示例引入，也不由本计划修改。投影资格、阴影深度和参考相机行为以通过的 GPU 测试及初始化断言为证据，后续应在该既有主循环阻塞解决后补可视验收。
