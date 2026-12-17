@@ -463,8 +463,8 @@ namespace
     {
         VertexDataManager *vdm;
 
-        vk::RangeAllocation ib_allocation;
-        vk::RangeAllocation vab_allocation;
+        RangeAllocation ib_allocation;
+        RangeAllocation vab_allocation;
 
         /// L3-3b：覆盖本对象子范围最后一条用途的提交序号；`UINT64_MAX` 表示
         /// 创建方没有提供证据来源（退化为立刻归还，与既有行为一致）。
@@ -521,7 +521,7 @@ namespace
                 if(!ok)
                     MLogErrorF(SceneGeo,"[GeometryDataVDM] IB 子范围归还未被受理");
 
-                ib_allocation=vk::RangeAllocation();
+                ib_allocation=RangeAllocation();
             }
 
             if(vab_allocation.IsValid())
@@ -531,7 +531,7 @@ namespace
                 if(!ok)
                     MLogErrorF(SceneGeo,"[GeometryDataVDM] VAB 子范围归还未被受理");
 
-                vab_allocation=vk::RangeAllocation();
+                vab_allocation=RangeAllocation();
             }
         }
 

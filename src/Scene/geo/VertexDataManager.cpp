@@ -208,14 +208,14 @@ namespace hgl::scene
         return(true);
     }
 
-    vk::RangeAllocation VertexDataManager::AcquireIB(const VkDeviceSize count)
+    RangeAllocation VertexDataManager::AcquireIB(const VkDeviceSize count)
     {
         LogVerbose(OS_TEXT("AcquireIB requested: count=") + OSString::numberOf(count));
 
         if(count==0)
         {
             LogWarning(OS_TEXT("AcquireIB: invalid count=") + OSString::numberOf(count));
-            return(vk::RangeAllocation());
+            return(RangeAllocation());
         }
 
         // L3-3b：复用前先按已证明水位线回收挂起区间——「再次分配」是唯一会让旧数据
@@ -223,13 +223,13 @@ namespace hgl::scene
         if(retire_clock_queue && !pending_ranges.IsEmpty())
             CollectRetiredRanges(retire_clock_queue->GetProvenCompletedSerial());
 
-        vk::RangeAllocation allocation;
+        RangeAllocation allocation;
         const VkDeviceSize aligned_count=hgl::align_to<VkDeviceSize>(count,4);
 
         if(!ibo_data_chain.Acquire(aligned_count,allocation))
         {
             LogError(OS_TEXT("AcquireIB failed: no space for count=") + OSString::numberOf(count));
-            return(vk::RangeAllocation());
+            return(RangeAllocation());
         }
 
         LogVerbose(OS_TEXT("AcquireIB success: allocated=") + OSString::numberOf(allocation.GetSize()) + OS_TEXT(", ibo_allocated=") + OSString::numberOf(ibo_data_chain.GetStats().allocated));
@@ -237,7 +237,7 @@ namespace hgl::scene
         return(allocation);
     }
 
-    bool VertexDataManager::ReleaseIB(const vk::RangeAllocation &allocation)
+    bool VertexDataManager::ReleaseIB(const RangeAllocation &allocation)
     {
         if(!allocation.IsValid())
         {
@@ -255,27 +255,27 @@ namespace hgl::scene
         return(true);
     }
 
-    vk::RangeAllocation VertexDataManager::AcquireVAB(const VkDeviceSize count)
+    RangeAllocation VertexDataManager::AcquireVAB(const VkDeviceSize count)
     {
         LogVerbose(OS_TEXT("AcquireVAB requested: count=") + OSString::numberOf(count));
 
         if(count==0)
         {
             LogWarning(OS_TEXT("AcquireVAB: invalid count=") + OSString::numberOf(count));
-            return(vk::RangeAllocation());
+            return(RangeAllocation());
         }
 
         // L3-3b：与 AcquireIB 同一口径——未证明完成的区间不得复用。
         if(retire_clock_queue && !pending_ranges.IsEmpty())
             CollectRetiredRanges(retire_clock_queue->GetProvenCompletedSerial());
 
-        vk::RangeAllocation allocation;
+        RangeAllocation allocation;
         const VkDeviceSize aligned_count=hgl::align_to<VkDeviceSize>(count,4);
 
         if(!vbo_data_chain.Acquire(aligned_count,allocation))
         {
             LogError(OS_TEXT("AcquireVAB failed: no space for count=") + OSString::numberOf(count));
-            return(vk::RangeAllocation());
+            return(RangeAllocation());
         }
 
         LogVerbose(OS_TEXT("AcquireVAB success: allocated=") + OSString::numberOf(allocation.GetSize()) + OS_TEXT(", vab_allocated=") + OSString::numberOf(vbo_data_chain.GetStats().allocated));
@@ -283,7 +283,7 @@ namespace hgl::scene
         return(allocation);
     }
 
-    bool VertexDataManager::ReleaseVAB(const vk::RangeAllocation &allocation)
+    bool VertexDataManager::ReleaseVAB(const RangeAllocation &allocation)
     {
         if(!allocation.IsValid())
         {
@@ -301,7 +301,7 @@ namespace hgl::scene
         return(true);
     }
 
-    bool VertexDataManager::RetireIB(const vk::RangeAllocation &allocation, const uint64_t retire_epoch)
+    bool VertexDataManager::RetireIB(const RangeAllocation &allocation, const uint64_t retire_epoch)
     {
         if(!allocation.IsValid())
         {
@@ -323,7 +323,7 @@ namespace hgl::scene
         return(true);
     }
 
-    bool VertexDataManager::RetireVAB(const vk::RangeAllocation &allocation, const uint64_t retire_epoch)
+    bool VertexDataManager::RetireVAB(const RangeAllocation &allocation, const uint64_t retire_epoch)
     {
         if(!allocation.IsValid())
         {

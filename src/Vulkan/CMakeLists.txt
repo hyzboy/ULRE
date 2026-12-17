@@ -140,7 +140,6 @@ SET(VK_BUFFER_FILES     ${BUFFER_HEADER_PATH}/BufferOwner.h
                         ${BUFFER_SOURCE_PATH}/BufferView.cpp
                         ${BUFFER_SOURCE_PATH}/ActiveRowPool.cpp
                         ${BUFFER_SOURCE_PATH}/ArenaRangePool.cpp
-                        ${BUFFER_SOURCE_PATH}/RangeAllocator.cpp
                         ${BUFFER_SOURCE_PATH}/BufferRangeRegistry.cpp
                         ${BUFFER_SOURCE_PATH}/BufferRangePool.cpp)
 

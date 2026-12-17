@@ -5,7 +5,7 @@
 #include<hgl/vk/VK.h>
 #include<hgl/vk/buffer/IndexBuffer.h>
 #include<hgl/vk/VertexBufferAllocator.h>
-#include<hgl/vk/buffer/RangeAllocator.h>
+#include<hgl/type/RangeAllocator.h>
 #include<hgl/scene/geo/GeometryVertexFormat.h>
 #include<hgl/type/ValueArray.h>
 #include<hgl/log/Logger.h>
@@ -22,7 +22,7 @@ namespace hgl::scene{
  * 顶点数据管理器——共享顶点/索引缓冲的几何封装层。
  *
  * 分层：
- * - 下层 `vk::RangeAllocator` 只管理容量、占用区间、对齐与空闲合并，单位为逻辑元素；
+ * - 下层 `RangeAllocator`（CMCore）只管理容量、占用区间、对齐与空闲合并，单位为逻辑元素；
  * - 本类按顶点格式创建多个属性流缓冲和索引缓冲，并把区间起点解释为顶点偏移/首索引；
  * - GPU 延迟回收留在本层：由队列提交证据决定何时把区间交还下层。
  *
@@ -65,8 +65,8 @@ protected:
     vk::VAB **          vab;            ///<顶点缓冲区列表
 
     /// 通用分段层：只管理顶点/索引元素区间，不接触 GPU 资源或完成证据。
-    vk::RangeAllocator vbo_data_chain; ///<顶点区间
-    vk::RangeAllocator ibo_data_chain; ///<索引区间
+    RangeAllocator vbo_data_chain; ///<顶点区间
+    RangeAllocator ibo_data_chain; ///<索引区间
 
     /// IBO 的**非拥有观察指针**。所有权按路径分流：
     /// - allocator 路径：`ibo_handle` + `ibo_borrow`（所有权在分配器的句柄表里）；
@@ -78,7 +78,7 @@ protected:
     /// L3-3b：等完成证明才归还的子范围。
     struct PendingRange
     {
-        vk::RangeAllocation allocation;
+        RangeAllocation allocation;
         uint64_t            epoch = 0;
         bool                is_ibo = false;
         /// 该 `epoch` 取自哪个队列的提交序号。不同队列的序号不可比，
@@ -122,12 +122,12 @@ public:
     bool Init(const VkDeviceSize vbo_size,const VkDeviceSize ibo_size,const vk::IndexType index_type);
 
     /// 从通用分段层取得区间句柄；容量不足返回无效句柄。下层不理解 GPU 完成状态。
-    vk::RangeAllocation AcquireIB(const VkDeviceSize count);
-    vk::RangeAllocation AcquireVAB(const VkDeviceSize count);
+    RangeAllocation AcquireIB(const VkDeviceSize count);
+    RangeAllocation AcquireVAB(const VkDeviceSize count);
 
     /// 立即把区间交回通用分段层；句柄不属于本池、已归还或代际已失效时拒绝。
-    bool ReleaseIB(const vk::RangeAllocation &);
-    bool ReleaseVAB(const vk::RangeAllocation &);
+    bool ReleaseIB(const RangeAllocation &);
+    bool ReleaseVAB(const RangeAllocation &);
 
     /**
      * L3-3b：带完成证据阈值的子范围退休。
@@ -143,8 +143,8 @@ public:
      *
      * 没有可用证据时不得调用这两个入口（行为退化为立刻复用）。
      */
-    bool RetireIB(const vk::RangeAllocation &, uint64_t retire_epoch);
-    bool RetireVAB(const vk::RangeAllocation &, uint64_t retire_epoch);
+    bool RetireIB(const RangeAllocation &, uint64_t retire_epoch);
+    bool RetireVAB(const RangeAllocation &, uint64_t retire_epoch);
 
     /// 归还所有 `retire_epoch <= proven_epoch` 的子范围；返回真正归还数量。
     uint32_t CollectRetiredRanges(uint64_t proven_epoch);

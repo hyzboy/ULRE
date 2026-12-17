@@ -1,6 +1,6 @@
 #include <hgl/vk/buffer/BufferRangePool.h>
 #include <hgl/vk/buffer/BufferRangeRegistry.h>
-#include <hgl/vk/buffer/RangeAllocator.h>
+#include <hgl/type/RangeAllocator.h>
 #include <hgl/vk/buffer/Buffer.h>
 #include <hgl/vk/buffer/GPUBuffer.h>
 #include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
@@ -97,7 +97,7 @@ namespace hgl::vk
             VkDeviceSize capacity = 0;
             ResourceIdentity physical_identity;
             bool physical_coverage = false;
-            RangeAllocator allocator;
+            hgl::RangeAllocator allocator;
         };
 
         struct Entry
@@ -110,6 +110,7 @@ namespace hgl::vk
             bool blocked = false;
             uint32_t token = 0;
             uint32_t block_index = 0;
+            hgl::RangeAllocation allocation;
             VkDeviceSize offset = 0;
             VkDeviceSize size = 0;
             ResourceIdentity identity;
@@ -410,15 +411,12 @@ namespace hgl::vk
         }
 
         int chosen_block = -1;
-        VkDeviceSize chosen_offset = 0;
+        hgl::RangeAllocation chosen_allocation;
         for (int i = 0; i < blocks.GetCount(); ++i)
         {
-            VkDeviceSize offset = 0;
-            VkDeviceSize allocated = 0;
-            if (blocks[i] && blocks[i]->allocator.Acquire(reserved_bytes, offset, allocated))
+            if (blocks[i] && blocks[i]->allocator.Acquire(reserved_bytes, chosen_allocation))
             {
                 chosen_block = i;
-                chosen_offset = offset;
                 break;
             }
         }
@@ -432,15 +430,12 @@ namespace hgl::vk
             }
 
             Block *new_block = blocks[blocks.GetCount() - 1];
-            VkDeviceSize offset = 0;
-            VkDeviceSize allocated = 0;
-            if (!new_block || !new_block->allocator.Acquire(reserved_bytes, offset, allocated))
+            if (!new_block || !new_block->allocator.Acquire(reserved_bytes, chosen_allocation))
             {
                 ++stats.allocation_failures;
                 return false;
             }
             chosen_block = blocks.GetCount() - 1;
-            chosen_offset = offset;
         }
 
         Entry &entry = entries[entry_index];
@@ -449,8 +444,9 @@ namespace hgl::vk
         entry.published = false;
         entry.external_alive = true;
         entry.block_index = static_cast<uint32_t>(chosen_block);
-        entry.offset = chosen_offset;
-        entry.size = reserved_bytes;
+        entry.allocation = chosen_allocation;
+        entry.offset = chosen_allocation.GetOffset();
+        entry.size = chosen_allocation.GetSize();
         { const char *src = debug_name.Length() > 0 ? debug_name.c_str() : "Range"; size_t n = 0; while(src[n] && n + 1 < sizeof(entry.debug_name)) { entry.debug_name[n] = src[n]; ++n; } entry.debug_name[n] = 0; }
         entry.token = next_token++;
         if (next_token == 0)
@@ -595,7 +591,7 @@ namespace hgl::vk
             return;
 
         if (entry.block_index < static_cast<uint32_t>(blocks.GetCount()) && blocks[entry.block_index])
-            blocks[entry.block_index]->allocator.Release(entry.offset, entry.size);
+            blocks[entry.block_index]->allocator.Release(entry.allocation);
         entry = Entry();
     }
 
@@ -619,7 +615,7 @@ namespace hgl::vk
         else if (!entry.published)
         {
             if (entry.block_index < static_cast<uint32_t>(blocks.GetCount()) && blocks[entry.block_index])
-                blocks[entry.block_index]->allocator.Release(entry.offset, entry.size);
+                blocks[entry.block_index]->allocator.Release(entry.allocation);
             entry = Entry();
         }
     }
@@ -734,7 +730,7 @@ namespace hgl::vk
         }
 
         if (entry.block_index < static_cast<uint32_t>(blocks.GetCount()) && blocks[entry.block_index])
-            blocks[entry.block_index]->allocator.Release(entry.offset, entry.size);
+            blocks[entry.block_index]->allocator.Release(entry.allocation);
 
         if (recycle_count)
         {
@@ -863,7 +859,7 @@ namespace hgl::vk
         {
             if (!blocks[i])
                 continue;
-            const RangeAllocatorStats a = blocks[i]->allocator.GetStats();
+            const hgl::RangeAllocatorStats a = blocks[i]->allocator.GetStats();
             stats.allocated_bytes += a.allocated;
             stats.free_bytes += a.free_units;
         }
