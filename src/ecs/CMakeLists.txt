@@ -3249,6 +3249,22 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestResourceIdentityUnification
         PROPERTIES LABELS "ecs;render;synchronization;handle;identity" TIMEOUT 60)
+
+    add_test(
+        NAME TestCardShadowExclusionContract
+        COMMAND TestCardShadowExclusionContract
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestCardShadowExclusionContract
+        PROPERTIES LABELS "ecs;render;shadow;card;contract;fast" TIMEOUT 60)
+
+    add_test(
+        NAME TestCardShadowProxyContract
+        COMMAND TestCardShadowProxyContract
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestCardShadowProxyContract
+        PROPERTIES LABELS "ecs;render;shadow;card;contract;fast" TIMEOUT 60)
 endif()
 
 endif()  # BUILD_TESTING AND ULRE_BUILD_ECS_TEST_TARGETS
