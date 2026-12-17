@@ -95,9 +95,17 @@ int main()
     AppFramework app(OS_TEXT("TestBillboardReferenceShadowGPU"));
     if (!app.Init(kMapSize, kMapSize))
     {
-        GLogWarning("[BillboardReferenceShadowGPU] no Vulkan device or window; skipping");
+        const bool unavailable = app.IsInitEnvironmentUnavailable();
+        if (unavailable)
+        {
+            GLogWarning("[BillboardReferenceShadowGPU] no Vulkan device or window; skipping");
+        }
+        else
+        {
+            GLogError("[BillboardReferenceShadowGPU] application initialization failed");
+        }
         (void)app.Close();
-        return 77;
+        return unavailable ? 77 : 1;
     }
 
     bool ok = true;
