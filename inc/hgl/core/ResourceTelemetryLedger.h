@@ -53,7 +53,8 @@
 
 #include <hgl/core/ResourceHandle.h>
 #include <hgl/core/GenerationalSlotMap.h>
-#include <hgl/log/Log.h>
+#include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include <hgl/sync/Mutex.h>
 #include <hgl/sync/Atomic.h>
 #include <hgl/type/ManagedArray.h>
@@ -254,7 +255,7 @@ namespace hgl
                 if (!engaged)
                 {
                     ++detected;
-                    GLogFatal(u8"ResourceTelemetryLedger 写侧重入/并发：违反单线程写侧契约（边界契约第 1 条）");
+                    MLogFatal(ECSCore, u8"ResourceTelemetryLedger 写侧重入/并发：违反单线程写侧契约（边界契约第 1 条）");
                 }
             }
 

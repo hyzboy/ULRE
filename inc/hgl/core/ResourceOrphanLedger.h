@@ -28,7 +28,8 @@
 #include <hgl/type/ValueArray.h>
 #include <hgl/sync/Atomic.h>
 #include <hgl/sync/Mutex.h>
-#include <hgl/log/Log.h>
+#include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 
 namespace hgl
 {
@@ -564,11 +565,11 @@ namespace hgl
             out = total;
 
             if (overflow_total != 0)
-                GLogError(u8"[CLOSE] 孤儿份额台账溢出 %u 条（无身份明细）："
+                MLogError(ECSCore, u8"[CLOSE] 孤儿份额台账溢出 %u 条（无身份明细）："
                           u8"它们同样未被履行，必须按未收敛处理", overflow_total);
 
             for (int i = 0; i < snapshot.GetCount(); ++i)
-                GLogWarning(u8"[CLOSE] 未履行的份额归还责任（注册表已消亡，无法再退休）："
+                MLogWarning(ECSCore, u8"[CLOSE] 未履行的份额归还责任（注册表已消亡，无法再退休）："
                             u8"owner=%llu handle=%llu/%llu serial=%llu index=%u",
                             static_cast<unsigned long long>(snapshot[i].owner_id),
                             static_cast<unsigned long long>(snapshot[i].handle.LowWord()),

@@ -3,7 +3,8 @@
 #include<hgl/mtl/MtlIncludes.h>
 
 #include <hgl/mtl/ShaderLibraryPack.h>
-#include <hgl/log/Log.h>
+#include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include <hgl/type/String.h>
 
 namespace hgl::mtl
@@ -28,7 +29,7 @@ namespace hgl::mtl
         AnsiString text;
         if (!ReadShaderLibraryText(ToOSString(relative_path), text) || text.IsEmpty())
         {
-            GLogError(u8"[ShaderLibrarySource] 读取 shader 源失败（发行形态不带 .glsl）：%s",
+            MLogError(ECSCore, u8"[ShaderLibrarySource] 读取 shader 源失败（发行形态不带 .glsl）：%s",
                       relative_path);
             return AnsiString();
         }

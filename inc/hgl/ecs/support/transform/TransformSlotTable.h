@@ -2,7 +2,8 @@
 
 #include <hgl/ecs/support/transform/TransformID.h>
 #include <hgl/type/ValueArray.h>
-#include <hgl/log/Log.h>
+#include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 
 namespace hgl::ecs
 {
@@ -45,7 +46,7 @@ namespace hgl::ecs
             auto &slots = MutableSlots(movable);
             if (slot >= static_cast<uint32_t>(slots.GetCount()) || !IsValidTransformID(id))
             {
-                GLogError(u8"[TransformSlotTable] invalid assignment: movable=%u slot=%u id=%u",
+                MLogError(ECSCore, u8"[TransformSlotTable] invalid assignment: movable=%u slot=%u id=%u",
                           movable ? 1u : 0u, slot, id);
                 return false;
             }

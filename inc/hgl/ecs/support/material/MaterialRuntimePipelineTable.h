@@ -1,5 +1,6 @@
 #pragma once
 
+#include<hgl/log/LogModules.h>
 #include<hgl/mtl/MtlIncludes.h>
 
 #include<hgl/CoreType.h>
@@ -134,7 +135,7 @@ namespace hgl::ecs
             entry.pipeline_store = entry.pipeline_handle.IsValid()
                 ? pass_borrow->pipeline_slots.ShareControlStore() : SharedPtr<PipelineStore>();
             if (pipeline && (!entry.pipeline_handle.IsValid() || !entry.pass_handle.IsValid()))
-                GLogWarning(u8"[MaterialRuntimePipelineTable] Unregistered forward pipeline or pass");
+                MLogWarning(ECSCore, u8"[MaterialRuntimePipelineTable] Unregistered forward pipeline or pass");
             entry.program = program;
             entry.config = config;
         }
@@ -161,7 +162,7 @@ namespace hgl::ecs
                 ? depth_pass_borrow->pipeline_slots.ShareControlStore() : SharedPtr<PipelineStore>();
             if (depth_prepass_pipeline && (!entry.depth_prepass_pipeline_handle.IsValid()
                                            || !depth_pass_handle.IsValid()))
-                GLogWarning(u8"[MaterialRuntimePipelineTable] Unregistered depth pipeline or pass");
+                MLogWarning(ECSCore, u8"[MaterialRuntimePipelineTable] Unregistered depth pipeline or pass");
             entry.depth_prepass_program = depth_prepass_program;
             entry.depth_prepass_config = config;
         }

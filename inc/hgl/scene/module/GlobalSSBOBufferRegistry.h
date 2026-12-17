@@ -4,7 +4,8 @@
 
 #include<hgl/mtl/MtlIncludes.h>
 
-#include <hgl/log/Log.h>
+#include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include <hgl/core/ResourceUnloadAdmission.h>
 #include <hgl/scene/core/AssetAdmissionGate.h>
 #include <hgl/scene/module/GraphModule.h>
@@ -515,7 +516,7 @@ public:
             if (tx.PrepareUnnamed(model_template_slots, slot) != RegistryPrepareResult::Ok
                 || !tx.Commit().IsValid())
             {
-                GLogError(u8"[GlobalSSBOBufferRegistry] 模板行身份登记失败，行号已退回");
+                MLogError(ECSCore, u8"[GlobalSSBOBufferRegistry] 模板行身份登记失败，行号已退回");
                 model_template_slot_store.Remove(slot);
                 pool->Release(id);
                 return vk::ActiveRowPool::InvalidRowID;
@@ -548,7 +549,7 @@ public:
         if (type == ::hgl::scene::GlobalSSBOType::ModelTemplatePool
          && IsModelTemplatePublished(id))
         {
-            GLogError(u8"[GlobalSSBOBufferRegistry] ReleaseID 被拒绝：模板行 %u 已发布"
+            MLogError(ECSCore, u8"[GlobalSSBOBufferRegistry] ReleaseID 被拒绝：模板行 %u 已发布"
                       u8"（已发布模板必须走退休入口）", id);
             return false;
         }
@@ -556,7 +557,7 @@ public:
         if (type == ::hgl::scene::GlobalSSBOType::ModelTemplatePool
          && ModelTemplateHasShares(GetModelTemplateHandle(id)))
         {
-            GLogError(u8"[GlobalSSBOBufferRegistry] ReleaseID 被拒绝：模板行 %u 仍有消费者份额"
+            MLogError(ECSCore, u8"[GlobalSSBOBufferRegistry] ReleaseID 被拒绝：模板行 %u 仍有消费者份额"
                       u8"（已发布模板必须走退休入口）", id);
             return false;
         }
@@ -1187,7 +1188,7 @@ public:
 
         if (row_bytes != sizeof(T))
         {
-            GLogError("[GlobalSSBOBufferRegistry] WriteRowRange row-size mismatch: type=%s expected=%zu actual=%u",
+            MLogError(ECSCore, "[GlobalSSBOBufferRegistry] WriteRowRange row-size mismatch: type=%s expected=%zu actual=%u",
                       hgl::serialize::EnumNameOf(type), sizeof(T), row_bytes);
             return false;
         }
@@ -1237,7 +1238,7 @@ public:
         if (!initialized || !pool || !pool->IsReady() || pool->GetSSBOId() == 0)
         {
             // 三条件逐项打出：否则「未就绪」只能靠猜（initialized / 池就绪 / SSBO id）
-            GLogError("[GlobalSSBOBufferRegistry] Accessor requested before ready: type=%s"
+            MLogError(ECSCore, "[GlobalSSBOBufferRegistry] Accessor requested before ready: type=%s"
                       "（initialized=%d pool=%p IsReady=%d ssbo_id=%u）",
                       hgl::serialize::EnumNameOf(type),
                       initialized ? 1 : 0, (const void *)pool,
@@ -1256,7 +1257,7 @@ public:
 
         if (accessor && accessor.GetRowBytes() != sizeof(T))
         {
-            GLogError(
+            MLogError(ECSCore, 
                 "[GlobalSSBOBufferRegistry] Material accessor row-size mismatch: type=%s expected=%u actual=%zu",
                 hgl::serialize::EnumNameOf(ssbo::GlobalRowTypeTraits<T>::TYPE),
                 accessor.GetRowBytes(),
@@ -1534,7 +1535,7 @@ inline GlobalSSBORowRangeLease GlobalSSBOBufferRegistry::AcquireRowRangeLease(co
 
     if (first == vk::ActiveRowPool::InvalidRowID)
     {
-        GLogError("[GlobalSSBOBufferRegistry] AcquireRowRangeLease failed: type=%s count=%u capacity=%u",
+        MLogError(ECSCore, "[GlobalSSBOBufferRegistry] AcquireRowRangeLease failed: type=%s count=%u capacity=%u",
                   hgl::serialize::EnumNameOf(type), count, GetCapacity(type));
         return {};
     }

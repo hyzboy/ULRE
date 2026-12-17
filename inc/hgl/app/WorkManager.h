@@ -1,5 +1,6 @@
 #pragma once
 
+#include<hgl/log/LogModules.h>
 #include<hgl/app/WorkObject.h>
 #include<hgl/app/AppFramework.h>
 #include<hgl/app/AppExit.h>
@@ -88,7 +89,7 @@ namespace hgl::app
                 const vk::DeviceCloseReport init_close = app->Close();
                 if(!init_close.IsTerminalSuccess())
                 {
-                    GLogError(u8"[RunFramework] init failure close not terminal; host retained: %s",
+                    MLogError(ECSCore, u8"[RunFramework] init failure close not terminal; host retained: %s",
                               init_close.ToString().c_str());
                     app_holder.Discard();
                     return -5;
@@ -139,7 +140,7 @@ namespace hgl::app
                     {
                         // Blocked/Error 都意味着「未销毁任何东西」：保留宿主与整棵依赖树，
                         // 向上传播可判定的状态，而不是用 abort 把未证明的资源拆掉。
-                        GLogError(u8"[RunFramework] close preparation not terminal (%s); "
+                        MLogError(ECSCore, u8"[RunFramework] close preparation not terminal (%s); "
                                      u8"host and owned trees retained (leak_and_report): %s",
                                   vk::DeviceCloseStatusName(prepared.status),
                                   prepared.ToString().c_str());
@@ -162,7 +163,7 @@ namespace hgl::app
                     if (!released)
                     {
                         // 依赖树仍有未拆完的节点：绝不进入 wo 析构，也绝不 Close 宿主。
-                        GLogError(u8"[RunFramework] owned trees retained; host kept alive "
+                        MLogError(ECSCore, u8"[RunFramework] owned trees retained; host kept alive "
                                      u8"(leak_and_report): %s", reason.c_str());
                         wo.Discard();
                         app_holder.Discard();
@@ -174,7 +175,7 @@ namespace hgl::app
             const vk::DeviceCloseReport close_report=app->Close();
             if(!close_report.IsTerminalSuccess())
             {
-                GLogError(u8"[RunFramework] close not terminal (%s); host retained "
+                MLogError(ECSCore, u8"[RunFramework] close not terminal (%s); host retained "
                              u8"(leak_and_report): %s",
                           vk::DeviceCloseStatusName(close_report.status),
                           close_report.ToString().c_str());

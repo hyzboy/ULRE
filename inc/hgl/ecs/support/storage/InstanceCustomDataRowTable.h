@@ -3,7 +3,8 @@
 #include <hgl/ecs/core/entity/EntityHandle.h>
 #include <hgl/scene/module/GlobalSSBOBufferRegistry.h>
 #include <hgl/scene/ssbo/InstanceCustomData.h>
-#include <hgl/log/Log.h>
+#include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include <hgl/type/UnorderedMap.h>
 #include <utility>
 
@@ -70,7 +71,7 @@ namespace hgl::ecs
             if (!rows.Add(id, std::move(lease)))
             {
                 registry->ReleaseRowRange(scene::GlobalSSBOType::InstanceCustomDataPool, row, 1u);
-                GLogError("[InstanceCustomDataRowTable] 行入表失败（重复键），已按 pin 归还：row=%u", row);
+                MLogError(ECSCore, "[InstanceCustomDataRowTable] 行入表失败（重复键），已按 pin 归还：row=%u", row);
                 return scene::ssbo::kInstanceCustomDataNone;
             }
 

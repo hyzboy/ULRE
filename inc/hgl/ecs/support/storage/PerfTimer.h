@@ -4,6 +4,7 @@
 #include<cstdint>
 #include<hgl/debug/DebugChannel.h>
 #include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include<hgl/time/Time.h>
 
 namespace hgl::ecs
@@ -47,13 +48,13 @@ namespace hgl::ecs
 
             if (probe_name)
             {
-                GLogInfo("[PBR-PERF] %s: frames=%u avg=%.1f us/frame (total=%.1f ms) %s=%zu",
+                MLogInfo(ECSCore, "[PBR-PERF] %s: frames=%u avg=%.1f us/frame (total=%.1f ms) %s=%zu",
                          name, frames, double(total_us) / frames, double(total_us) / 1000.0,
                          probe_name, probe_value);
             }
             else
             {
-                GLogInfo("[PBR-PERF] %s: frames=%u avg=%.1f us/frame (total=%.1f ms)",
+                MLogInfo(ECSCore, "[PBR-PERF] %s: frames=%u avg=%.1f us/frame (total=%.1f ms)",
                          name, frames, double(total_us) / frames, double(total_us) / 1000.0);
             }
 

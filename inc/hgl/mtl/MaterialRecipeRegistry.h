@@ -37,7 +37,8 @@
 #include <hgl/core/ResourceRetireBook.h>
 #include <hgl/core/ResourceDomain.h>
 #include <hgl/core/ResourceTelemetryLedger.h>
-#include <hgl/log/Log.h>
+#include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include <hgl/type/ManagedArray.h>
 
 namespace hgl::scene
@@ -168,7 +169,7 @@ namespace hgl::mtl
             recipe_book_bound_ = recipe_book_.Bind(recipe_graph_);
 
             if (!recipe_book_bound_)
-                GLogError(u8"[MaterialRecipeRegistry] 退休簿依赖图寿命信标绑定失败："
+                MLogError(ECSCore, u8"[MaterialRecipeRegistry] 退休簿依赖图寿命信标绑定失败："
                             u8"单资产退休受理将 fail-closed（Clear()/关闭路径不受影响）");
         }
 
@@ -514,7 +515,7 @@ namespace hgl::mtl
 
             if (live_shares != 0)
             {
-                GLogError(u8"[MaterialRecipeRegistry] Clear 被拒绝：仍有 %u 份配方消费者份额在世"
+                MLogError(ECSCore, u8"[MaterialRecipeRegistry] Clear 被拒绝：仍有 %u 份配方消费者份额在世"
                           u8"（保留配方，待归还后重试）", live_shares);
                 return(false);
             }

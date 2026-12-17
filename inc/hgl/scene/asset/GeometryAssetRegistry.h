@@ -9,7 +9,8 @@
 #include <hgl/core/ResourceBorrow.h>
 #include <hgl/core/ResourceDomain.h>
 #include <hgl/core/ResourceUnloadAdmission.h>
-#include <hgl/log/Log.h>
+#include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include <hgl/sync/Atomic.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/vk/VKSubmissionToken.h>
@@ -411,7 +412,7 @@ namespace hgl::scene
             if (!unload_admission.Bind(*graph))
             {
                 // 没有寿命证明就不保留裸指针：留着只会让调用方以为接入成功。
-                GLogError(u8"[GeometryAssetRegistry] 依赖图寿命信标绑定失败：卸载准入将 fail-closed");
+                MLogError(ECSCore, u8"[GeometryAssetRegistry] 依赖图寿命信标绑定失败：卸载准入将 fail-closed");
                 return false;
             }
 

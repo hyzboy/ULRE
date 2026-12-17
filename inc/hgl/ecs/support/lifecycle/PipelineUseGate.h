@@ -14,7 +14,8 @@
  */
 
 #include <hgl/core/ResourceHandle.h>
-#include <hgl/log/Log.h>
+#include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include <hgl/vk/CommandBuffer.h>
 #include <hgl/vk/ResourceIdentity.h>
 
@@ -33,7 +34,7 @@ namespace hgl::ecs::detail
 
         if (!handle.IsValid())
         {
-            GLogError("[PipelineUse] %s 无可用本体身份，放弃本次绘制",
+            MLogError(ECSCore, "[PipelineUse] %s 无可用本体身份，放弃本次绘制",
                       what ? what : "pipeline");
             return false;
         }
@@ -42,7 +43,7 @@ namespace hgl::ecs::detail
 
         if (!vk::IsUsableResourceIdentity(identity))
         {
-            GLogError("[PipelineUse] %s 本体身份不可用，放弃本次绘制",
+            MLogError(ECSCore, "[PipelineUse] %s 本体身份不可用，放弃本次绘制",
                       what ? what : "pipeline");
             return false;
         }
@@ -53,7 +54,7 @@ namespace hgl::ecs::detail
 
         if (!diag.Ok() && diag.status != vk::FrameSubmitStatus::Already)
         {
-            GLogError("[PipelineUse] %s 用途登记被拒(%s)，放弃本次绘制",
+            MLogError(ECSCore, "[PipelineUse] %s 用途登记被拒(%s)，放弃本次绘制",
                       what ? what : "pipeline",
                       diag.reason ? diag.reason : "unknown");
             return false;

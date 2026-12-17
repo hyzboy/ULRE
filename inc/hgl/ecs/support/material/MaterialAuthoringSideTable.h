@@ -19,6 +19,7 @@
 
 #include<hgl/CoreType.h>
 #include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/core/ResourceHandle.h>
 #include<hgl/scene/asset/TextureAsset.h>
@@ -318,7 +319,7 @@ namespace hgl::ecs
              || accessor.GetGlobalSSBOType() != type
              || accessor.GetRowBytes() != sizeof(T))
             {
-                GLogError(
+                MLogError(ECSCore, 
                     "[MaterialData] typed row lease mismatch type=%s bytes=%u expected=%zu",
                     hgl::serialize::EnumNameOf(type),
                     accessor.GetRowBytes(),
@@ -453,7 +454,7 @@ namespace hgl::ecs
     {
         if (!entity_id.IsValid())
         {
-            GLogError("[MaterialAuthoringSideTable] 拒绝非法 EntityID（index=0x%08X）",
+            MLogError(ECSCore, "[MaterialAuthoringSideTable] 拒绝非法 EntityID（index=0x%08X）",
                       entity_id.index);
             return nullptr;
         }
@@ -467,7 +468,7 @@ namespace hgl::ecs
 
         if (!entries.Add(entity_id, record))
         {
-            GLogError("[MaterialAuthoringSideTable] 旁表分配失败 entity=%u（内存不足？）",
+            MLogError(ECSCore, "[MaterialAuthoringSideTable] 旁表分配失败 entity=%u（内存不足？）",
                       entity_id.index);
             return nullptr;
         }

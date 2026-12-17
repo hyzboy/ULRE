@@ -1,5 +1,6 @@
 #pragma once
 
+#include<hgl/log/LogModules.h>
 #include <hgl/ecs/support/storage/EntityGPUTable.h>
 #include <hgl/ecs/support/pipeline/RenderPassSlot.h>   // 跨模块单源：pass 槽位/遍数（T4c3a）
 #include <hgl/scene/render/RenderItemDescriptor.h>
@@ -64,7 +65,7 @@ namespace hgl
                     return;
 
                 // 与实体行表同纪律：预算与场景规模不匹配 = 项目 bug（fail-fast，不扩容）
-                GLogError("[EntityRenderIDTable] 实体 4-ID 表超容量：index=%u ≥ %u ⇒ 该实体不进表",
+                MLogError(ECSCore, "[EntityRenderIDTable] 实体 4-ID 表超容量：index=%u ≥ %u ⇒ 该实体不进表",
                           id.index, kCapacity);
             }
 

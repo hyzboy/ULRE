@@ -59,7 +59,7 @@ class SwapchainRenderTarget : public MultiFrameRenderTarget
     bool                fatal_sync_error    = false;    ///< Stop WSI reuse after device loss / failed submit
 
     SwapchainFrameSync* sync_slots          = nullptr;  ///< [slot_count] - owned
-    Queue**       images_in_flight    = nullptr;  ///< [image_count] - which slot owns each image
+    Queue**             images_in_flight    = nullptr;  ///< [image_count] - which slot owns each image
     bool                resize_required     = false;
     uint64_t            debug_capture_target = 0;
     uint64_t            debug_capture_frame = 0;

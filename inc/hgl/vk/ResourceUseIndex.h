@@ -38,7 +38,8 @@
 #include <hgl/sync/CondVar.h>
 #include <hgl/sync/Atomic.h>
 #include <hgl/time/Time.h>
-#include <hgl/log/Log.h>
+#include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk
@@ -518,7 +519,7 @@ namespace hgl::vk
             // 记错并**保留**索引，不把「关不上」当成「已关上」。
             if (index && !index->CloseQueryAdmissionAndWait(0.0))
             {
-                GLogError(u8"[CLOSE] 用途索引在控制块析构时仍有访问者：保留索引对象"
+                MLogError(ECSCore, u8"[CLOSE] 用途索引在控制块析构时仍有访问者：保留索引对象"
                             "（access=%u in_flight=%u），拒绝以删除冒充关闭",
                           index->AccessCount(), index->InFlightQueryCount());
                 index = nullptr;   // 所有权随之放弃：宁可泄漏，也不制造悬垂访问

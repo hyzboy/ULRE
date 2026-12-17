@@ -5,6 +5,7 @@
 #include<hgl/ecs/support/storage/DirtyRowSet.h>
 #include<hgl/common/RenderOptions.h>   // 编译期开关台帐（§2）：写入侧对拍挂在 ULRE_ECS_DEBUG_API 下
 #include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include<algorithm>
 #include<cstdint>
 #include<vector>
@@ -67,7 +68,7 @@ namespace hgl
                     return;
 
                 // fail-fast：预算与场景规模不匹配是**项目 bug**（设计稿 P-B8-6：预算制、超限报错、不扩容）
-                GLogError("[EntityGPUTable] 实体行表超容量：index=%u ≥ %u ⇒ 该实体不进表"
+                MLogError(ECSCore, "[EntityGPUTable] 实体行表超容量：index=%u ≥ %u ⇒ 该实体不进表"
                           "（容量是拍板冻结值，超限=项目 bug；不扩容、不静默截断）",
                           id.index, kCapacity);
             }
@@ -421,7 +422,7 @@ namespace hgl
 
                 const uint32_t slot = bad_row ? bad_row : bad_type;
 
-                GLogError(u8"[EntityGPUTable] 实体行表与 component_rows 失步（写入点=%s）："
+                MLogError(ECSCore, u8"[EntityGPUTable] 实体行表与 component_rows 失步（写入点=%s）："
                           u8"entity=%s id=(%u,%u) mismatch_type=%u mismatch_row=%u；"
                           u8"该槽 type[%u]=%u row[%u]=%u，权威 component_rows[%u]=%u",
                           what, entity->GetName().c_str(),
@@ -478,7 +479,7 @@ namespace hgl
 
                 visible_mirror_warned[index] = 1;
 
-                GLogWarning(u8"[EntityGPUTable] 可见性镜像与权威不同源（%s）：entity=%s id=(%u,%u) "
+                MLogWarning(ECSCore, u8"[EntityGPUTable] 可见性镜像与权威不同源（%s）：entity=%s id=(%u,%u) "
                             u8"权威=%u 派生位=%u；已知失步（父不可见不传播 / 后建立 / 重挂父链），"
                             u8"按构造不会错画（闸门 = 4-ID 表 geometry_id==0 + 批标签 0xFFFFFFFF）；"
                             u8"成因与口径见 doc/visibility-authority-chain.md §3。本报告只点名一次/行。",

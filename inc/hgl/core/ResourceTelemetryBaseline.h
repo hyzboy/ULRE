@@ -33,7 +33,8 @@
 #include <hgl/io/FileOutputStream.h>
 #include <hgl/filesystem/FileSystem.h>
 #include <hgl/filesystem/Filename.h>
-#include <hgl/log/Log.h>
+#include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 
 namespace hgl
 {
@@ -357,7 +358,7 @@ namespace hgl
 
         if (!parent.IsEmpty() && !filesystem::MakePath(parent))
         {
-            GLogError(u8"资源基线落盘失败：无法创建目录");
+            MLogError(ECSCore, u8"资源基线落盘失败：无法创建目录");
             return false;
         }
 
@@ -371,7 +372,7 @@ namespace hgl
 
             if (!stream)
             {
-                GLogError(u8"资源基线落盘失败：无法创建临时文件");
+                MLogError(ECSCore, u8"资源基线落盘失败：无法创建临时文件");
                 return false;
             }
 
@@ -380,7 +381,7 @@ namespace hgl
 
         if (!written)
         {
-            GLogError(u8"资源基线落盘失败：写入不完整");
+            MLogError(ECSCore, u8"资源基线落盘失败：写入不完整");
             filesystem::FileDelete(tmp);
             return false;
         }
@@ -390,7 +391,7 @@ namespace hgl
 
         if (!filesystem::FileRename(path, tmp))
         {
-            GLogError(u8"资源基线落盘失败：重命名未成功");
+            MLogError(ECSCore, u8"资源基线落盘失败：重命名未成功");
             filesystem::FileDelete(tmp);
             return false;
         }

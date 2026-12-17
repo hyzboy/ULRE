@@ -26,6 +26,7 @@
 
 #include<hgl/mtl/ShaderBufferSources.h>
 #include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include<hgl/vk/CommandBuffer.h>
 #include<hgl/vk/buffer/GPUBuffer.h>
 #include<hgl/vk/Device.h>
@@ -75,7 +76,7 @@ namespace hgl::scene
             if (!warned_missing_table)
             {
                 warned_missing_table = true;
-                GLogWarning("[PushRootAddresses] addr_global_addresses=0 —— 全局地址表地址缺失"
+                MLogWarning(ECSCore, "[PushRootAddresses] addr_global_addresses=0 —— 全局地址表地址缺失"
                             "（shader 解引用即 UB；查 GlobalSSBOBufferRegistry 是否已初始化）");
             }
         }

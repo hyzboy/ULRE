@@ -1,5 +1,6 @@
 #pragma once
 
+#include<hgl/log/LogModules.h>
 #include <hgl/vk/buffer/ActiveRowPool.h>
 #include<hgl/vk/VkContractAliases.h>
 
@@ -54,7 +55,7 @@ public:
         if (!in_pool || !in_pool->IsReady())
         {
             Detach();
-            GLogError("[ActiveRowView] Attach rejected: pool not ready");
+            MLogError(ECSCore, "[ActiveRowView] Attach rejected: pool not ready");
             return false;
         }
 
@@ -88,7 +89,7 @@ public:
     {
         if (!pool || !pool->IsActive(id))
         {
-            GLogError("[ActiveRowView] GetByID failed: ID=%u is not active", id);
+            MLogError(ECSCore, "[ActiveRowView] GetByID failed: ID=%u is not active", id);
             return nullptr;
         }
 
@@ -99,7 +100,7 @@ public:
     {
         if (!pool || !pool->IsActive(id))
         {
-            GLogError("[ActiveRowView] GetByID failed: ID=%u is not active", id);
+            MLogError(ECSCore, "[ActiveRowView] GetByID failed: ID=%u is not active", id);
             return nullptr;
         }
 
@@ -115,7 +116,7 @@ public:
 
         if (bytes > pool->GetRowBytes())
         {
-            GLogError("[ActiveRowView] WriteRow rejected oversized write: bytes=%u row_bytes=%u",
+            MLogError(ECSCore, "[ActiveRowView] WriteRow rejected oversized write: bytes=%u row_bytes=%u",
                       bytes, pool->GetRowBytes());
             return false;
         }
@@ -136,7 +137,7 @@ public:
 
         if (static_cast<uint64_t>(offset) + bytes > pool->GetRowBytes())
         {
-            GLogError("[ActiveRowView] WriteAt rejected out-of-range write: offset=%u bytes=%u row_bytes=%u",
+            MLogError(ECSCore, "[ActiveRowView] WriteAt rejected out-of-range write: offset=%u bytes=%u row_bytes=%u",
                       offset, bytes, pool->GetRowBytes());
             return false;
         }
@@ -153,7 +154,7 @@ public:
 
         if (bytes > pool->GetRowBytes())
         {
-            GLogError("[ActiveRowView] ReadByID rejected oversized read: bytes=%u row_bytes=%u",
+            MLogError(ECSCore, "[ActiveRowView] ReadByID rejected oversized read: bytes=%u row_bytes=%u",
                       bytes, pool->GetRowBytes());
             return false;
         }
@@ -179,7 +180,7 @@ public:
 
         if (sizeof(T) > pool->GetRowBytes())
         {
-            GLogError("[ActiveRowView] WriteAs rejected oversized type: sizeof(T)=%zu row_bytes=%u",
+            MLogError(ECSCore, "[ActiveRowView] WriteAs rejected oversized type: sizeof(T)=%zu row_bytes=%u",
                       sizeof(T), pool->GetRowBytes());
             return false;
         }
@@ -195,7 +196,7 @@ public:
 
         if (sizeof(T) > pool->GetRowBytes())
         {
-            GLogError("[ActiveRowView] ReadAs rejected oversized type: sizeof(T)=%zu row_bytes=%u",
+            MLogError(ECSCore, "[ActiveRowView] ReadAs rejected oversized type: sizeof(T)=%zu row_bytes=%u",
                       sizeof(T), pool->GetRowBytes());
             return false;
         }

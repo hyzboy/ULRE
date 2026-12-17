@@ -27,7 +27,8 @@
  *   不允许静默吞掉。
  */
 
-#include <hgl/log/Log.h>
+#include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include <hgl/sync/Atomic.h>
 #include <hgl/type/String.h>
 
@@ -119,7 +120,7 @@ protected:
     {
         const uint32_t total = static_cast<uint32_t>(++refused_admissions_);
 
-        GLogWarning(u8"[CLOSE] 准入/退休已关，拒绝 %s（累计拒绝 %u 次）",
+        MLogWarning(ECSCore, u8"[CLOSE] 准入/退休已关，拒绝 %s（累计拒绝 %u 次）",
                     what?what:"(null)",total);
         return false;
     }
@@ -131,7 +132,7 @@ protected:
         if(refusal_logged_.exchange(true))
             return;
 
-        GLogWarning(u8"[CLOSE] 退休已关，拒绝并保留 %s（计数继续累计）",what?what:"(null)");
+        MLogWarning(ECSCore, u8"[CLOSE] 退休已关，拒绝并保留 %s（计数继续累计）",what?what:"(null)");
     }
 
 protected:

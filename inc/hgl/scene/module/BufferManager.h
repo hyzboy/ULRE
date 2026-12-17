@@ -16,6 +16,7 @@
 #include<hgl/vk/buffer/VertexAttribBuffer.h>
 #include<hgl/vk/buffer/IndexBuffer.h>
 #include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include<source_location>
 
 #include<hgl/vk/VkFwd.h>
@@ -336,7 +337,7 @@ public:
             const uint32 alive = buffer_slots->GetStats().live_count;
             if (alive != 0)
             {
-                GLogWarning("[BufferManager::Release] WARNING: Found %u undestroyed buffers in the handle map.", alive);
+                MLogWarning(ECSCore, "[BufferManager::Release] WARNING: Found %u undestroyed buffers in the handle map.", alive);
             }
         }
 
@@ -347,7 +348,7 @@ public:
 
             if (pending != 0 || waiting_borrow != 0)
             {
-                GLogWarning("[BufferManager::Release] WARNING: %u retirement records and %u borrow waits remain unconverged.",
+                MLogWarning(ECSCore, "[BufferManager::Release] WARNING: %u retirement records and %u borrow waits remain unconverged.",
                             pending, waiting_borrow);
             }
         }
@@ -358,7 +359,7 @@ public:
 
             if (lifecycle_pending != 0)
             {
-                GLogWarning("[BufferManager::Release] WARNING: %u lifecycle retirement intents remain unconverged.",
+                MLogWarning(ECSCore, "[BufferManager::Release] WARNING: %u lifecycle retirement intents remain unconverged.",
                             lifecycle_pending);
             }
         }

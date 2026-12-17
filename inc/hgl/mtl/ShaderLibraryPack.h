@@ -25,7 +25,8 @@
 #include <hgl/scene/asset/AssetSourceMount.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/io/InputStream.h>
-#include <hgl/log/Log.h>
+#include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include <hgl/mtl/ShaderLibraryPath.h>
 #include <hgl/type/String.h>
 #include <hgl/utf.h>
@@ -129,7 +130,7 @@ namespace hgl::mtl
             }
             if (!ok)
             {
-                GLogError(u8"[ShaderLibraryPack] 读取包内文件失败：pack(%s):%ls（%s）",
+                MLogError(ECSCore, u8"[ShaderLibraryPack] 读取包内文件失败：pack(%s):%ls（%s）",
                           SHADER_LIBRARY_PACK_NAME, rel_path.c_str(),
                           err.IsEmpty() ? reinterpret_cast<const char *>(u8"流不可用") : err.c_str());
             }
@@ -146,7 +147,7 @@ namespace hgl::mtl
         hgl::io::OpenFileInputStream opener(full_name);
         if (!opener)
         {
-            GLogError(u8"[ShaderLibraryPack] 包未挂载且物理直读失败：%ls", full_name.c_str());
+            MLogError(ECSCore, u8"[ShaderLibraryPack] 包未挂载且物理直读失败：%ls", full_name.c_str());
             return false;
         }
 

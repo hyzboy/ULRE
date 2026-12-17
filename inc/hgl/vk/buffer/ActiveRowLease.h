@@ -1,5 +1,6 @@
 #pragma once
 
+#include<hgl/log/LogModules.h>
 #include <hgl/vk/buffer/ActiveRowView.h>
 #include<hgl/vk/VkContractAliases.h>
 
@@ -159,7 +160,7 @@ public:
     {
         if (!IsValid())
         {
-            GLogError("[ActiveRowLease] Write failed: invalid lease");
+            MLogError(ECSCore, "[ActiveRowLease] Write failed: invalid lease");
             return false;
         }
 
@@ -171,7 +172,7 @@ public:
     {
         if (!IsValid())
         {
-            GLogError("[ActiveRowLease] Read failed: invalid lease");
+            MLogError(ECSCore, "[ActiveRowLease] Read failed: invalid lease");
             return false;
         }
 
