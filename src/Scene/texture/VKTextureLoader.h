@@ -47,7 +47,7 @@ public:
             return;
 
         if(tex_manager&&!TextureLifecycleAccess::DiscardUnpublished(*tex_manager, static_cast<vk::Texture *>(tex)))
-            MLogError(SceneTexture, u8"[TextureLoader] 未发布纹理回滚被拒绝（可能已发布，必须走句柄退休）");
+            MLogErrorF(SceneTexture,"[TextureLoader] 未发布纹理回滚被拒绝（可能已发布，必须走句柄退休）");
 
         tex=nullptr;
     }

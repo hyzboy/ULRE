@@ -52,7 +52,7 @@ static bool CommitTexture2DLayer(TextureManager *tm,
      ||file_header.height!=ta->GetHeight()
      ||file_format!=ta->GetFormat())
     {
-        MLogError(SceneTexture, "[Texture2DArray] layer %u source mismatched: file=%ux%u %s vs array=%ux%u %s (%s)",
+        MLogErrorF(SceneTexture,"[Texture2DArray] layer {} source mismatched: file={}x{} {} vs array={}x{} {} ({})",
                   layer,
                   file_header.width,file_header.height,file_format_name,
                   ta->GetWidth(),ta->GetHeight(),
@@ -76,15 +76,14 @@ static bool CommitTexture2DLayer(TextureManager *tm,
 
     if(file_mips>1)                             //源链级数不足：不混合两种来源
     {
-        MLogError(SceneTexture, "[Texture2DArray] layer %u source mip chain insufficient: file=%u < array=%u, %s (%s)",
+        MLogErrorF(SceneTexture,"[Texture2DArray] layer {} source mip chain insufficient: file={} < array={}, {} ({})",
                   layer,file_mips,array_mips,file_format_name,source_u8.c_str());
         return(false);
     }
 
     if(vk::IsBlockCompressedFormat(file_format))    //源无链 + 块压缩 = 不支持自动生成
     {
-        MLogError(SceneTexture, "[Texture2DArray] layer %u block-compressed %s has no mip chain in source; "
-                  "auto-generation is not supported (provide an asset with a mip chain): %s",
+        MLogErrorF(SceneTexture,"[Texture2DArray] layer {} block-compressed {} has no mip chain in source; auto-generation is not supported (provide an asset with a mip chain): {}",
                   layer,file_format_name,source_u8.c_str());
         return(false);
     }

@@ -20,7 +20,7 @@ namespace hgl::scene::inline_geometry
         if(!GeometryValidator::ValidateBasicParams(pc, numberVertices, numberIndices))
             return nullptr;
 
-        MLogInfo(SceneRender, "[CreateSphere] slices=%u parallels=%u vertices=%u indices=%u",
+        MLogInfoF(SceneRender,"[CreateSphere] slices={} parallels={} vertices={} indices={}",
                  numberSlices,
                  numberParallels,
                  numberVertices,
@@ -34,11 +34,11 @@ namespace hgl::scene::inline_geometry
 
         if(!builder.IsValid())
         {
-            MLogWarning(SceneRender, "[CreateSphere] builder invalid: missing position VAB map");
+            MLogWarningF(SceneRender,"[CreateSphere] builder invalid: missing position VAB map");
             return(nullptr);
         }
 
-        MLogInfo(SceneRender, "[CreateSphere] hasNormals=%d hasTangents=%d hasTexCoords=%d",
+        MLogInfoF(SceneRender,"[CreateSphere] hasNormals={} hasTangents={} hasTexCoords={}",
                  builder.HasNormals() ? 1 : 0,
                  builder.HasTangents() ? 1 : 0,
                  builder.HasTexCoords() ? 1 : 0);
@@ -59,11 +59,11 @@ namespace hgl::scene::inline_geometry
 
                 if (i == 0 && j == 0)
                 {
-                    MLogInfo(SceneRender, "[CreateSphere] v00 pos=(%f,%f,%f) uv=(%f,%f)", x, y, z, tex_x, tex_y);
+                    MLogInfoF(SceneRender,"[CreateSphere] v00 pos=({:f},{:f},{:f}) uv=({:f},{:f})", x, y, z, tex_x, tex_y);
                 }
                 else if (i == 1 && j == 1)
                 {
-                    MLogInfo(SceneRender, "[CreateSphere] v11 pos=(%f,%f,%f) uv=(%f,%f)", x, y, z, tex_x, tex_y);
+                    MLogInfoF(SceneRender,"[CreateSphere] v11 pos=({:f},{:f},{:f}) uv=({:f},{:f})", x, y, z, tex_x, tex_y);
                 }
 
                 // Calculate tangent using CMMATH quaternion functions

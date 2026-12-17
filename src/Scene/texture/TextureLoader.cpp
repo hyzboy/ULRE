@@ -272,7 +272,7 @@ namespace hgl::scene
 
         if(memcmp(&header.id_str,TEXTURE_FILE_HEADER,TEXTURE_FILE_HEADER_LENGTH))
         {
-            MLogError(SceneTexture, OS_TEXT("not a texture file."));
+            MLogErrorF(SceneTexture,"not a texture file.");
             return(false);
         }
 
@@ -348,7 +348,7 @@ namespace hgl::scene
 
         if(size<(int64)(TextureFileHeaderLength+(int64)total))
         {
-            MLogError(SceneTexture, OS_TEXT("texture file data size error."));
+            MLogErrorF(SceneTexture,"texture file data size error.");
             out_format=VK_FORMAT_UNDEFINED;
             out_mipmap_zero_bytes=0;
             out_total_bytes=0;
@@ -374,7 +374,7 @@ namespace hgl::scene
 
         if(memcmp(&file_header.id_str,TEXTURE_FILE_HEADER,TEXTURE_FILE_HEADER_LENGTH))
         {
-            LogError(OS_TEXT("not a texture file."));
+            LogErrorF("not a texture file.");
             return(false);
         }
 
@@ -418,7 +418,7 @@ namespace hgl::scene
 
         if(file_left_bytes<total_bytes)
         {
-            LogError(OS_TEXT("texture file data size error."));
+            LogErrorF("texture file data size error.");
             return(false);
         }
 
@@ -426,7 +426,7 @@ namespace hgl::scene
 
         if(!ptr)
         {
-            LogError(OS_TEXT("texture OnBegin() failed."));
+            LogErrorF("texture OnBegin() failed.");
             return(false);
         }
 

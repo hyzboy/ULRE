@@ -148,7 +148,7 @@ namespace hgl::scene
 
                     if (!slots.ResetStore())
                     {
-                        MLogError(SceneFont, u8"[FontSourceCache] 重建身份域失败，字体缓存不可用");
+                        MLogErrorF(SceneFont,"[FontSourceCache] 重建身份域失败，字体缓存不可用");
                         return;
                     }
 
@@ -171,8 +171,7 @@ namespace hgl::scene
                 // 启用后异线程析构走交接邮箱（由拥有者 DrainOrphans 收割），
                 // 异线程显式归还返回 WrongThread 并保留责任 —— 两个方向都 fail-closed。
                 if (!holders.EnableOwnerThreadGuard())
-                    MLogWarning(SceneFont, u8"[FontSourceCache] 字体份额注册表拥有者线程守卫未能启用"
-                                  u8"（重复绑定或线程不符），跨线程归还将无法区分");
+                    MLogWarningF(SceneFont,"[FontSourceCache] 字体份额注册表拥有者线程守卫未能启用（重复绑定或线程不符），跨线程归还将无法区分");
 
                 domain_bound = true;
             }
@@ -244,7 +243,7 @@ namespace hgl::scene
                 bound = book.Bind(graph);
 
                 if (!bound)
-                    MLogError(SceneFont, u8"[FontRetire] 依赖图寿命信标绑定失败：退休受理将 fail-closed");
+                    MLogErrorF(SceneFont,"[FontRetire] 依赖图寿命信标绑定失败：退休受理将 fail-closed");
             }
         };
 
@@ -312,7 +311,7 @@ namespace hgl::scene
         if (!source)
         {
             // 失败绝不入缓存：缓存空值会把一次瞬时失败固化成「该字体永久不可用」。
-            MLogError(SceneFont, u8"[FontSourceCache] CreateFontSource failed: size=%u", f.height);
+            MLogErrorF(SceneFont,"[FontSourceCache] CreateFontSource failed: size={}", f.height);
             return FontHandle();
         }
 
@@ -320,7 +319,7 @@ namespace hgl::scene
 
         if (!handle.IsValid())
         {
-            MLogError(SceneFont, u8"[FontSourceCache] 身份分配失败，数据源未入缓存: size=%u", f.height);
+            MLogErrorF(SceneFont,"[FontSourceCache] 身份分配失败，数据源未入缓存: size={}", f.height);
             delete source;
             return FontHandle();
         }
@@ -347,7 +346,7 @@ namespace hgl::scene
         // 谁也无法据此阻止全局退休。取不到份额 ⇒ 回滚本次登记，不留半个缓存项。
         if (!cache.AddKeeper(handle))
         {
-            MLogError(SceneFont, u8"[FontSourceCache] 缓存保留份额发行失败，撤销本次登记: size=%u", f.height);
+            MLogErrorF(SceneFont,"[FontSourceCache] 缓存保留份额发行失败，撤销本次登记: size={}", f.height);
 
             cache.index.DeleteByKey(f);
 
@@ -436,7 +435,7 @@ namespace hgl::scene
         if (current && (current->RefCount() > 0 ||
                         FontSourceRetirementBlockedByShares(&cache.holders, handle)))
         {
-            MLogWarning(SceneFont, u8"[FontSourceCache] 拒绝释放仍被 FontSource 持有的数据源（ref=%d）",
+            MLogWarningF(SceneFont,"[FontSourceCache] 拒绝释放仍被 FontSource 持有的数据源（ref={}）",
                         current->RefCount());
             return false;
         }
@@ -705,7 +704,7 @@ namespace hgl::scene
                     out_blockers->borrow_slots = referenced;
                 }
 
-                MLogWarning(SceneFont, u8"[FontSourceCache] 关闭被 %u 个仍在使用的数据源阻塞", referenced);
+                MLogWarningF(SceneFont,"[FontSourceCache] 关闭被 {} 个仍在使用的数据源阻塞", referenced);
                 return FontSourceSlotMap::CloseResult::BlockedByUses;
             }
         }
@@ -727,7 +726,7 @@ namespace hgl::scene
                     out_blockers->borrow_slots += consumers;
                 }
 
-                MLogWarning(SceneFont, u8"[FontSourceCache] 关闭被阻塞：借用 %u、推迟 %u、未结算 %u、消费者份额 %u",
+                MLogWarningF(SceneFont,"[FontSourceCache] 关闭被阻塞：借用 {}、推迟 {}、未结算 {}、消费者份额 {}",
                             census.borrow_slots, census.pending_release_tasks,
                             census.unsettled_releases, consumers);
                 return FontSourceSlotMap::CloseResult::BlockedByUses;
@@ -738,7 +737,7 @@ namespace hgl::scene
                 if (out_blockers)
                     *out_blockers = census;
 
-                MLogWarning(SceneFont, u8"[FontSourceCache] 关闭被依赖阻塞：租约 %u、入边 %u",
+                MLogWarningF(SceneFont,"[FontSourceCache] 关闭被依赖阻塞：租约 {}、入边 {}",
                             census.dependency_leases, census.dependency_edges);
                 return FontSourceSlotMap::CloseResult::BlockedByLeases;
             }
@@ -772,10 +771,10 @@ namespace hgl::scene
         const uint32 leftover = retire_state.book.PendingCount();
 
         if (cleared != 0)
-            MLogWarning(SceneFont, u8"[FontSourceCache] 关闭时清掉 %u 条未完成的退休请求（身份已随域关闭）",
+            MLogWarningF(SceneFont,"[FontSourceCache] 关闭时清掉 {} 条未完成的退休请求（身份已随域关闭）",
                         cleared);
         if (leftover != 0)
-            MLogWarning(SceneFont, u8"[FontSourceCache] 关闭后仍有 %u 条未完成的退休请求", leftover);
+            MLogWarningF(SceneFont,"[FontSourceCache] 关闭后仍有 {} 条未完成的退休请求", leftover);
 
         return result;
     }

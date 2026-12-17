@@ -67,7 +67,7 @@ namespace hgl::scene
         Shutdown();
         if (!IsClosed())
         {
-            MLogFatal(SceneRender, u8"GraphicsContext: destruction after unsuccessful close: %s",
+            MLogFatalF(SceneRender,"GraphicsContext: destruction after unsuccessful close: {}",
                       close_report_.ToString().c_str());
             ::abort();
         }
@@ -518,8 +518,7 @@ namespace hgl::scene
             // 两个方向都是 fail-closed，因此启用不会放宽任何安全性；若某条真实路径
             // 被拒绝，会以可诊断的方式暴露出来，而不是变成数据竞争。
             if (!buffer_holders_.EnableOwnerThreadGuard())
-                MLogWarning(SceneRender, u8"[GraphicsContext] 份额注册表拥有者线程守卫未能启用"
-                              u8"（重复初始化或线程不符），跨线程归还将无法区分");
+                MLogWarningF(SceneRender,"[GraphicsContext] 份额注册表拥有者线程守卫未能启用（重复初始化或线程不符），跨线程归还将无法区分");
 
             buffer_manager->SetBufferLifecycle(&buffer_lifecycle_);
             buffer_slots_ready_ = true;
@@ -580,7 +579,7 @@ namespace hgl::scene
             global_ssbo_registry->SetDependencyGraph(&resource_dependency_graph_);
         if (!geo_graph_bound || !primitive_graph_bound || !ssbo_graph_bound)
         {
-            MLogError(SceneRender, "[GraphicsContext] 跨域依赖图寿命信标绑定失败：拒绝以无准入权威的状态继续初始化");
+            MLogErrorF(SceneRender,"[GraphicsContext] 跨域依赖图寿命信标绑定失败：拒绝以无准入权威的状态继续初始化");
             return false;
         }
 
@@ -628,7 +627,7 @@ namespace hgl::scene
         if (!asset_cpu_pool_->Start(2))
         {
             // 起不了共享池不致命：消费者退回自建池路径。
-            MLogWarning(SceneRender, "[GraphicsContext] AssetCPUTaskPool Start failed; consumers will self-own pools");
+            MLogWarningF(SceneRender,"[GraphicsContext] AssetCPUTaskPool Start failed; consumers will self-own pools");
             SAFE_CLEAR(asset_cpu_pool_)
         }
 
@@ -639,7 +638,7 @@ namespace hgl::scene
 
         if (!loaded_file_manager_ || !loaded_file_manager_->Start(1))
         {
-            MLogError(SceneRender, "[GraphicsContext] LoadedFileManager Start failed");
+            MLogErrorF(SceneRender,"[GraphicsContext] LoadedFileManager Start failed");
             return false;
         }
 
@@ -661,7 +660,7 @@ namespace hgl::scene
             AnsiString mount_error;
 
             if (!MountDefaultAssetSources(&mount_error) && !mount_error.IsEmpty())
-                MLogWarning(SceneRender, "[GraphicsContext] 默认资产包裹挂载失败：%s", mount_error.c_str());
+                MLogWarningF(SceneRender,"[GraphicsContext] 默认资产包裹挂载失败：{}", mount_error.c_str());
         }
 
         // Scene 集（Set 0）已整体退场（S3）：viewport/sky/shadow 全走 BDA，
@@ -672,8 +671,7 @@ namespace hgl::scene
 
         if (!global_ssbo_registry->IsInitialized())
         {
-            MLogError(SceneRender, 
-                "[GraphicsContext] GlobalSSBOBufferRegistry initialization failed");
+            MLogErrorF(SceneRender,"[GraphicsContext] GlobalSSBOBufferRegistry initialization failed");
             return false;
         }
 
@@ -708,7 +706,7 @@ namespace hgl::scene
 
                     if (!sampler)
                     {
-                        MLogError(SceneRender, "[GraphicsContext] CreateSampler failed idx=%u", i);
+                        MLogErrorF(SceneRender,"[GraphicsContext] CreateSampler failed idx={}", i);
                         created = false;
                         break;
                     }
@@ -722,13 +720,13 @@ namespace hgl::scene
                         && !bindless_texture_manager_->RegisterSamplerHandles(
                                preset_samplers.GetData(), count)))
                 {
-                    MLogError(SceneRender, "[GraphicsContext] RegisterSamplerHandles failed");
+                    MLogErrorF(SceneRender,"[GraphicsContext] RegisterSamplerHandles failed");
                     return false;
                 }
             }
             else
             {
-                MLogWarning(SceneRender, "[GraphicsContext] contract/sampler.toml 加载失败，sampler 将不可用");
+                MLogWarningF(SceneRender,"[GraphicsContext] contract/sampler.toml 加载失败，sampler 将不可用");
             }
         }
 
@@ -1226,7 +1224,7 @@ namespace hgl::scene
                 close_report_ = report;
                 in_close_     = false;
 
-                MLogWarning(SceneRender, u8"GraphicsContext::Close：仍有已录制命令单元，拒绝进入静默点（可重试）：%s",
+                MLogWarningF(SceneRender,"GraphicsContext::Close：仍有已录制命令单元，拒绝进入静默点（可重试）：{}",
                             report.reason.c_str());
                 return close_report_;
             }
@@ -1263,7 +1261,7 @@ namespace hgl::scene
                 close_report_ = report;
                 in_close_     = false;
 
-                MLogWarning(SceneRender, u8"GraphicsContext::Close：设备仍开放提交，拒绝进入 GPU 退休（可重试）：%s",
+                MLogWarningF(SceneRender,"GraphicsContext::Close：设备仍开放提交，拒绝进入 GPU 退休（可重试）：{}",
                             report.reason.c_str());
                 return close_report_;
             }
@@ -1300,7 +1298,7 @@ namespace hgl::scene
                 report.reason = "GPU retire not proven";
             close_report_ = report;
             in_close_ = false;
-            MLogWarning(SceneRender, u8"GraphicsContext::Close：退休证据不足，未销毁任何资源（可重试）：%s",
+            MLogWarningF(SceneRender,"GraphicsContext::Close：退休证据不足，未销毁任何资源（可重试）：{}",
                         report.ToString().c_str());
             return close_report_;
         }
@@ -1336,8 +1334,7 @@ namespace hgl::scene
 
                 if (stuck)
                 {
-                    MLogError(SceneRender, u8"[CLOSE] 静默点仍有 %d 条几何退休记录未走完（闸门关闭 %d 次、"
-                              u8"注册表缺失/换代 %d 次、归还失败 %d 次）；注册表销毁前将封缄记录，行号计入残留",
+                    MLogErrorF(SceneRender,"[CLOSE] 静默点仍有 {} 条几何退休记录未走完（闸门关闭 {} 次、注册表缺失/换代 {} 次、归还失败 {} 次）；注册表销毁前将封缄记录，行号计入残留",
                               stuck,
                               geometry_asset_registry_.GetRetireBlockRetire(),
                               geometry_asset_registry_.GetRetireBlockPool(),
@@ -1349,7 +1346,7 @@ namespace hgl::scene
             const uint32_t refused = global_ssbo_registry->GetRefusedRetirementCount();
             if (recycled || refused)
             {
-                MLogInfo(SceneRender, u8"[CLOSE] GlobalSSBO 行池：回收 pin 行 %u 个，退休拒绝累计 %u 次",
+                MLogInfoF(SceneRender,"[CLOSE] GlobalSSBO 行池：回收 pin 行 {} 个，退休拒绝累计 {} 次",
                          recycled, refused);
             }
         }
@@ -1373,8 +1370,7 @@ namespace hgl::scene
             close_report_ = report;
             in_close_     = false;
 
-            MLogWarning(SceneRender, u8"GraphicsContext::Close：仍有 %u 份关卡定义被借用，"
-                        u8"未销毁任何模块（可重试）",
+            MLogWarningF(SceneRender,"GraphicsContext::Close：仍有 {} 份关卡定义被借用，未销毁任何模块（可重试）",
                         level_asset_registry_.BorrowedCount());
             return close_report_;
         }
@@ -1392,8 +1388,7 @@ namespace hgl::scene
         {
             if (!font_registry->Clear())
             {
-                MLogWarning(SceneRender, u8"GraphicsContext::Close：字体聚合体注册表仍有 %u 个被借用/持有，"
-                            u8"按 fail-closed 保留（CPU-only，计入关闭残留）",
+                MLogWarningF(SceneRender,"GraphicsContext::Close：字体聚合体注册表仍有 {} 个被借用/持有，按 fail-closed 保留（CPU-only，计入关闭残留）",
                             font_registry->GetRetainedOnCloseCount());
             }
         }
@@ -1436,8 +1431,7 @@ namespace hgl::scene
                 close_report_ = report;
                 in_close_     = false;
 
-                MLogWarning(SceneRender, u8"GraphicsContext::Close：图元域仍有未收敛责任，"
-                            u8"保留依赖图/几何来源与条目（可重试）：%s",
+                MLogWarningF(SceneRender,"GraphicsContext::Close：图元域仍有未收敛责任，保留依赖图/几何来源与条目（可重试）：{}",
                             report.reason.c_str());
                 return close_report_;
             }
@@ -1485,8 +1479,7 @@ namespace hgl::scene
             close_report_ = report;
             in_close_     = false;
 
-            MLogWarning(SceneRender, u8"GraphicsContext::Close：配方仍有消费者份额在世，"
-                        u8"未销毁任何模块（可重试）");
+            MLogWarningF(SceneRender,"GraphicsContext::Close：配方仍有消费者份额在世，未销毁任何模块（可重试）");
             return close_report_;
         }
 
@@ -1518,8 +1511,7 @@ namespace hgl::scene
             close_report_ = report;
             in_close_     = false;
 
-            MLogWarning(SceneRender, u8"GraphicsContext::Close：数据块仍有消费者份额在世，"
-                        u8"未销毁任何模块（可重试）");
+            MLogWarningF(SceneRender,"GraphicsContext::Close：数据块仍有消费者份额在世，未销毁任何模块（可重试）");
             return close_report_;
         }
 
@@ -1527,7 +1519,7 @@ namespace hgl::scene
         {
             // 有数据块被保活 ⇒ 行区间租约没还回全局池。O1：宁可泄漏并上报，
             // 也不在证据不足时把可能在途的池行交给别人复用。
-            MLogError(SceneRender, u8"GraphicsContext::Close：%d 个材质数据块被保活（行区间未归还）", retained);
+            MLogErrorF(SceneRender,"GraphicsContext::Close：{} 个材质数据块被保活（行区间未归还）", retained);
         }
 
         // 数据块行在上面按凭据阈值有界退休（不再是永久 pin），必须在模块销毁前再收一次
@@ -1562,7 +1554,7 @@ namespace hgl::scene
                         continue;
                     }
 
-                    MLogWarning(SceneRender, u8"GraphicsContext::Close：%s 未被受理，责任保留（句柄仍活）",
+                    MLogWarningF(SceneRender,"GraphicsContext::Close：{} 未被受理，责任保留（句柄仍活）",
                                 reason);
                 }
             };
@@ -1588,7 +1580,7 @@ namespace hgl::scene
                         continue;
                     }
 
-                    MLogWarning(SceneRender, u8"GraphicsContext::Close：close-parked-texture 未被受理，责任保留（句柄仍活）");
+                    MLogWarningF(SceneRender,"GraphicsContext::Close：close-parked-texture 未被受理，责任保留（句柄仍活）");
                 }
             }
         }
@@ -1625,7 +1617,7 @@ namespace hgl::scene
             close_report_ = report;
             in_close_     = false;
 
-            MLogWarning(SceneRender, u8"GraphicsContext::Close：仍有 %d 项几何保留在共享顶点池上，未释放池（可重试）",
+            MLogWarningF(SceneRender,"GraphicsContext::Close：仍有 {} 项几何保留在共享顶点池上，未释放池（可重试）",
                         geometry_retained);
             return close_report_;
         }
@@ -1673,7 +1665,7 @@ namespace hgl::scene
                         close_report_ = report;
                         in_close_     = false;
 
-                        MLogWarning(SceneRender, u8"GraphicsContext::Close：交换链命令单元用途未收敛，未销毁任何模块（可重试）");
+                        MLogWarningF(SceneRender,"GraphicsContext::Close：交换链命令单元用途未收敛，未销毁任何模块（可重试）");
                         return close_report_;
                     }
                 }
@@ -1730,7 +1722,7 @@ namespace hgl::scene
                 close_report_ = report;
                 in_close_     = false;
 
-                MLogWarning(SceneRender, u8"GraphicsContext::Close：Buffer 生命周期未收敛，未销毁任何模块（可重试）：%s",
+                MLogWarningF(SceneRender,"GraphicsContext::Close：Buffer 生命周期未收敛，未销毁任何模块（可重试）：{}",
                             report.reason.c_str());
                 return close_report_;
             }
@@ -1766,7 +1758,7 @@ namespace hgl::scene
                 close_report_ = report;
                 in_close_     = false;
 
-                MLogWarning(SceneRender, u8"GraphicsContext::Close：凭据退休请求簿残留 %d 条，未销毁任何模块（可重试）",
+                MLogWarningF(SceneRender,"GraphicsContext::Close：凭据退休请求簿残留 {} 条，未销毁任何模块（可重试）",
                             book_pending);
                 return close_report_;
             }
@@ -1797,7 +1789,7 @@ namespace hgl::scene
                 close_report_ = report;
                 in_close_     = false;
 
-                MLogWarning(SceneRender, u8"GraphicsContext::Close：退休期管理访问未排空，未销毁任何模块（可重试）：%s",
+                MLogWarningF(SceneRender,"GraphicsContext::Close：退休期管理访问未排空，未销毁任何模块（可重试）：{}",
                             report.reason.c_str());
                 return close_report_;
             }
@@ -1806,12 +1798,11 @@ namespace hgl::scene
         }
         else if (device && contributor_retire_)
         {
-            MLogDebug(SceneRender, u8"GraphicsContext::Close：设备驱动退休，推迟退休访问封门到设备 SealUseIndex 阶段");
+            MLogDebugF(SceneRender,"GraphicsContext::Close：设备驱动退休，推迟退休访问封门到设备 SealUseIndex 阶段");
         }
         else if (device)
         {
-            MLogWarning(SceneRender, u8"GraphicsContext::Close：设备仍在接收新工作（共享/独立上下文关闭），"
-                          u8"不封闭设备级退休访问；由整机关闭负责最终封门");
+            MLogWarningF(SceneRender,"GraphicsContext::Close：设备仍在接收新工作（共享/独立上下文关闭），不封闭设备级退休访问；由整机关闭负责最终封门");
         }
 
         report.resources_retired = true;
@@ -1875,8 +1866,7 @@ namespace hgl::scene
                 close_report_ = report;
                 in_close_     = false;
 
-                MLogWarning(SceneRender, u8"GraphicsContext::Close：仍有消费者份额在世（%s），"
-                            u8"未销毁任何模块（可重试）", report.reason.c_str());
+                MLogWarningF(SceneRender,"GraphicsContext::Close：仍有消费者份额在世（{}），未销毁任何模块（可重试）", report.reason.c_str());
                 return close_report_;
             }
         }
@@ -1896,16 +1886,16 @@ namespace hgl::scene
                 close_report_ = report;
                 in_close_     = false;
 
-                MLogWarning(SceneRender, u8"GraphicsContext::Close：上传队列静默未证明，未销毁任何模块（可重试）");
+                MLogWarningF(SceneRender,"GraphicsContext::Close：上传队列静默未证明，未销毁任何模块（可重试）");
                 return close_report_;
             }
         }
 
-        MLogDebug(SceneRender, u8"GraphicsContext::Shutdown() - 正在销毁 GraphModuleManager");
+        MLogDebugF(SceneRender,"GraphicsContext::Shutdown() - 正在销毁 GraphModuleManager");
         // GraphModuleManager destructor will call Release() on all modules automatically
         // This ensures proper cleanup order
         SAFE_CLEAR(module_manager)
-        MLogDebug(SceneRender, u8"GraphicsContext::Shutdown() - GraphModuleManager 已销毁");
+        MLogDebugF(SceneRender,"GraphicsContext::Shutdown() - GraphModuleManager 已销毁");
 
         // Clear all manager pointers (they're owned by module_manager)
         rp_manager = nullptr;
@@ -1974,8 +1964,7 @@ namespace hgl::scene
 
             for (int i = 0; i < orphans.GetCount(); ++i)
             {
-                MLogError(SceneRender, u8"[CLOSE] 未履行的份额归还责任（owner=%llu）："
-                            u8"handle=%llu/%llu serial=%llu index=%u",
+                MLogErrorF(SceneRender,"[CLOSE] 未履行的份额归还责任（owner={}）：handle={}/{} serial={} index={}",
                             static_cast<unsigned long long>(buffer_holders_.OwnerID()),
                             static_cast<unsigned long long>(orphans[i].handle.LowWord()),
                             static_cast<unsigned long long>(orphans[i].handle.HighWord()),
@@ -1984,19 +1973,17 @@ namespace hgl::scene
             }
 
             if (!orphan_query_ok)
-                MLogError(SceneRender, u8"[CLOSE] 孤儿台账快照失败：责任状态不可判定，不得判定干净");
+                MLogErrorF(SceneRender,"[CLOSE] 孤儿台账快照失败：责任状态不可判定，不得判定干净");
 
             if (own_orphans != 0)
-                MLogError(SceneRender, u8"[CLOSE] 本上下文仍有 %u 条份额归还责任无人履行"
-                          u8"（注册表已封口，资源已退休也不能据此判定干净）", own_orphans);
+                MLogErrorF(SceneRender,"[CLOSE] 本上下文仍有 {} 条份额归还责任无人履行（注册表已封口，资源已退休也不能据此判定干净）", own_orphans);
 
             // 关闭入口已拒绝「存在无法归因溢出」的上下文；这里再采一次是因为
             // 关闭过程本身可能产生新的晚到溢出。
             unknown_orphans = ledger.UnattributedCount();
 
             if (unknown_orphans != 0)
-                MLogError(SceneRender, u8"[CLOSE] 孤儿台账在关闭期间出现无法归因的溢出 %u 条"
-                          u8"（这些责任没有承接者）", unknown_orphans);
+                MLogErrorF(SceneRender,"[CLOSE] 孤儿台账在关闭期间出现无法归因的溢出 {} 条（这些责任没有承接者）", unknown_orphans);
         }
 
         if (!orphan_query_ok || own_orphans != 0 || unknown_orphans != 0)
@@ -2024,7 +2011,7 @@ namespace hgl::scene
         close_report_ = report;
         in_close_ = false;
 
-        MLogInfo(SceneRender, u8"GraphicsContext::Close：完成 status=%d 拒绝新建=%u 拒绝退休=%u（%s）",
+        MLogInfoF(SceneRender,"GraphicsContext::Close：完成 status={} 拒绝新建={} 拒绝退休={}（{}）",
                  static_cast<int>(close_report_.status),
                  GetRefusedAdmissionCount(), GetRefusedRetirementCount(),
                  close_report_.ToString().c_str());
@@ -2043,7 +2030,7 @@ namespace hgl::scene
         {
             // 空返回适配层：外部调用点（AppFramework / ECSContext / 析构）无需改动，
             // 但 Blocked 必须留在日志里 —— 它是「资源被有意保活」的事实，不是失败静默。
-            MLogError(SceneRender, u8"GraphicsContext::Shutdown：关闭未达终态，资源已保留：%s",
+            MLogErrorF(SceneRender,"GraphicsContext::Shutdown：关闭未达终态，资源已保留：{}",
                       report.ToString().c_str());
         }
 

@@ -75,7 +75,7 @@ namespace hgl::scene::particle
         compute_queue_ = device_->CreateQueue("ParticleSimulation", 1u);
         if (!state_a_ || !state_b_ || !control_ || !indirect_ || !modules_ || !compute_cmd_ || !compute_queue_)
         {
-            MLogError(SceneParticle, u8"[GPUParticleSimulation] 创建 GPU 模拟资源失败");
+            MLogErrorF(SceneParticle,"[GPUParticleSimulation] 创建 GPU 模拟资源失败");
             Shutdown();
             return false;
         }
@@ -85,7 +85,7 @@ namespace hgl::scene::particle
         const AnsiString compact_src = ::hgl::mtl::LoadShaderLibrarySourceText("compute/particle_compact.glsl");
         if (spawn_src.IsEmpty() || update_src.IsEmpty() || compact_src.IsEmpty())
         {
-            MLogError(SceneParticle, u8"[GPUParticleSimulation] 无法加载粒子 compute shader 源码");
+            MLogErrorF(SceneParticle,"[GPUParticleSimulation] 无法加载粒子 compute shader 源码");
             Shutdown();
             return false;
         }
@@ -98,7 +98,7 @@ namespace hgl::scene::particle
             "ParticleSimulation.Compact", compact_src, sizeof(ParticleSimulationPush));
         if (!spawn_pipeline_ || !update_pipeline_ || !compact_pipeline_)
         {
-            MLogError(SceneParticle, u8"[GPUParticleSimulation] 创建粒子 compute pipeline 失败");
+            MLogErrorF(SceneParticle,"[GPUParticleSimulation] 创建粒子 compute pipeline 失败");
             Shutdown();
             return false;
         }
@@ -114,13 +114,13 @@ namespace hgl::scene::particle
             return false;
         if (plan.GetCount() > module_capacity_)
         {
-            MLogError(SceneParticle, u8"[GPUParticleSimulation] 模块数 %u 超过容量 %u", plan.GetCount(), module_capacity_);
+            MLogErrorF(SceneParticle,"[GPUParticleSimulation] 模块数 {} 超过容量 {}", plan.GetCount(), module_capacity_);
             return false;
         }
         uint32_t bad_index = UINT32_MAX;
         if (!ValidateComputeParticlePlan(plan, bad_index))
         {
-            MLogError(SceneParticle, u8"[GPUParticleSimulation] 计划无效或含未支持模块 index=%u", bad_index);
+            MLogErrorF(SceneParticle,"[GPUParticleSimulation] 计划无效或含未支持模块 index={}", bad_index);
             return false;
         }
 
@@ -128,7 +128,7 @@ namespace hgl::scene::particle
          && !modules_->Write(plan.modules.GetData(), 0u,
                              static_cast<uint32_t>(plan.GetCount() * sizeof(ParticleModuleDesc))))
         {
-            MLogError(SceneParticle, u8"[GPUParticleSimulation] 上传模块计划失败");
+            MLogErrorF(SceneParticle,"[GPUParticleSimulation] 上传模块计划失败");
             return false;
         }
 
@@ -147,7 +147,7 @@ namespace hgl::scene::particle
         if (pc.state_a_addr == 0u || pc.state_b_addr == 0u || pc.control_addr == 0u
          || pc.indirect_addr == 0u || pc.module_addr == 0u)
         {
-            MLogError(SceneParticle, u8"[GPUParticleSimulation] 粒子模拟缓冲 BDA 无效");
+            MLogErrorF(SceneParticle,"[GPUParticleSimulation] 粒子模拟缓冲 BDA 无效");
             return false;
         }
 
@@ -231,7 +231,7 @@ namespace hgl::scene::particle
         const uint32_t count = out_control.active_count;
         if (count > capacity_)
         {
-            MLogError(SceneParticle, u8"[GPUParticleSimulation] 活跃数 %u 超过容量 %u", count, capacity_);
+            MLogErrorF(SceneParticle,"[GPUParticleSimulation] 活跃数 {} 超过容量 {}", count, capacity_);
             return false;
         }
         if (count == 0u)

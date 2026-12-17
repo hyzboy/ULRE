@@ -13,12 +13,12 @@ namespace hgl::scene
     {
         if (!manager)
         {
-            MLogError(SceneRender, u8"[InstanceBatch] UploadToGPU: BufferManager 为空");
+            MLogErrorF(SceneRender,"[InstanceBatch] UploadToGPU: BufferManager 为空");
             return false;
         }
         if (!IsValidFrameSlot(frame_slot))
         {
-            MLogError(SceneRender, u8"[InstanceBatch] 无效帧槽 %u (总槽数 %u)",
+            MLogErrorF(SceneRender,"[InstanceBatch] 无效帧槽 {} (总槽数 {})",
                       frame_slot, kGPURingSlotCount);
             return false;
         }
@@ -59,14 +59,14 @@ namespace hgl::scene
 
             if (!slot.buffer.IsValid())
             {
-                MLogError(SceneRender, u8"[InstanceBatch] 创建实例 ring buffer 失败: %s slot=%u count=%u",
+                MLogErrorF(SceneRender,"[InstanceBatch] 创建实例 ring buffer 失败: {} slot={} count={}",
                           base_name, frame_slot, count);
                 return false;
             }
         }
         else if (!manager->WriteDeviceBuffer(slot.buffer, rows.GetData(), 0u, byte_size))
         {
-            MLogError(SceneRender, u8"[InstanceBatch] 更新实例 ring buffer 失败 slot=%u count=%u bytes=%u",
+            MLogErrorF(SceneRender,"[InstanceBatch] 更新实例 ring buffer 失败 slot={} count={} bytes={}",
                       frame_slot, count, byte_size);
             return false;
         }
@@ -93,7 +93,7 @@ namespace hgl::scene
             const BufferReleaseStatus status = manager->ReleaseDeviceBuffer(slot.buffer);
             if (status == BufferReleaseStatus::Failed)
             {
-                MLogError(SceneRender, u8"[InstanceBatch] 释放实例 ring buffer 失败 slot=%u%s%s",
+                MLogErrorF(SceneRender,"[InstanceBatch] 释放实例 ring buffer 失败 slot={}{}{}",
                           i, reason ? ": " : "", reason ? reason : "");
                 all_ok = false;
                 retired = false;

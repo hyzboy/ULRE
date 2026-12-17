@@ -124,7 +124,7 @@ namespace hgl::scene
                                                        &err);
         if (!stream)
         {
-            MLogError(SceneRender, u8"[MaterialRecipeResolver] 配方取流失败: uri=%ls reason=%s",
+            MLogErrorF(SceneRender,"[MaterialRecipeResolver] 配方取流失败: uri={} reason={}",
                       uri_text.c_str(), err.c_str());
             return false;
         }
@@ -136,14 +136,14 @@ namespace hgl::scene
 
         if (!ok && out_recipe_name.IsEmpty())
         {
-            MLogError(SceneRender, u8"[MaterialRecipeResolver] 配方解析/注册失败: uri=%ls", uri_text.c_str());
+            MLogErrorF(SceneRender,"[MaterialRecipeResolver] 配方解析/注册失败: uri={}", uri_text.c_str());
             return false;
         }
 
         if (!ok)
         {
             // 重名撞上已存在的句柄：名字照样可用，调用方按名继续查即可。
-            MLogWarning(SceneRender, u8"[MaterialRecipeResolver] 配方已注册（重名命中已有句柄）: uri=%ls recipe=%s",
+            MLogWarningF(SceneRender,"[MaterialRecipeResolver] 配方已注册（重名命中已有句柄）: uri={} recipe={}",
                         uri_text.c_str(), out_recipe_name.c_str());
         }
 
@@ -181,7 +181,7 @@ namespace hgl::scene
     {
         if (!request || !request[0])
         {
-            MLogError(SceneRender, u8"[MaterialRecipeResolver] 无法查找材质配方：名称为空");
+            MLogErrorF(SceneRender,"[MaterialRecipeResolver] 无法查找材质配方：名称为空");
             return nullptr;
         }
 
@@ -208,7 +208,7 @@ namespace hgl::scene
             OSString uri_text;
             if (!LocateURI(request, uri_text))
             {
-                MLogError(SceneRender, u8"[MaterialRecipeResolver] 材质配方未找到: recipe=%s registered=%d",
+                MLogErrorF(SceneRender,"[MaterialRecipeResolver] 材质配方未找到: recipe={} registered={}",
                           request, registry->GetCount());
                 lookup_cache.Add(key, AnsiString());
                 return nullptr;
@@ -226,7 +226,7 @@ namespace hgl::scene
 
             if (const ::hgl::mtl::MaterialRecipe *recipe = registry->FindByName(registered.c_str()))
             {
-                MLogDebug(SceneRender, u8"[MaterialRecipeResolver] 材质配方已按需加载: request=%s uri=%ls domain=%s",
+                MLogDebugF(SceneRender,"[MaterialRecipeResolver] 材质配方已按需加载: request={} uri={} domain={}",
                           request, uri_text.c_str(),
                           ::hgl::mtl::GetMaterialDomainName(recipe->domain));
                 return recipe;
@@ -237,7 +237,7 @@ namespace hgl::scene
         // 父配方；父注册时触发的 `ResolvePending` 会把本条推进到 `Ready`。
         if (depth >= kMaxParentDepth)
         {
-            MLogError(SceneRender, u8"[MaterialRecipeResolver] 配方父链过深（疑似成环）: recipe=%s",
+            MLogErrorF(SceneRender,"[MaterialRecipeResolver] 配方父链过深（疑似成环）: recipe={}",
                       registered.c_str());
             lookup_cache.GetValueRef(key) = AnsiString();
             return nullptr;
@@ -247,7 +247,7 @@ namespace hgl::scene
         if (!asset)
         {
             // 句柄在等待期间被摘除（校验失败 / 父链成环收尾）⇒ 本请求不可满足。
-            MLogError(SceneRender, u8"[MaterialRecipeResolver] 配方句柄已摘除: recipe=%s", registered.c_str());
+            MLogErrorF(SceneRender,"[MaterialRecipeResolver] 配方句柄已摘除: recipe={}", registered.c_str());
             lookup_cache.GetValueRef(key) = AnsiString();
             return nullptr;
         }
@@ -258,7 +258,7 @@ namespace hgl::scene
             !::hgl::mtl::ParseMaterialRecipeParentRef(parent_text.c_str(), parent_ref) ||
             parent_ref.IsNone())
         {
-            MLogError(SceneRender, u8"[MaterialRecipeResolver] 配方停在等待态但父引用不可解析: recipe=%s parent=%s",
+            MLogErrorF(SceneRender,"[MaterialRecipeResolver] 配方停在等待态但父引用不可解析: recipe={} parent={}",
                       registered.c_str(), parent_text.c_str());
             lookup_cache.GetValueRef(key) = AnsiString();
             return nullptr;
@@ -283,7 +283,7 @@ namespace hgl::scene
         if (const ::hgl::mtl::MaterialRecipe *recipe = registry->FindByName(registered.c_str()))
             return recipe;
 
-        MLogError(SceneRender, u8"[MaterialRecipeResolver] 材质配方父链无法解析: recipe=%s parent=%s parent_loaded=%d",
+        MLogErrorF(SceneRender,"[MaterialRecipeResolver] 材质配方父链无法解析: recipe={} parent={} parent_loaded={}",
                   registered.c_str(), parent_text.c_str(), parent_loaded ? 1 : 0);
         lookup_cache.GetValueRef(key) = AnsiString();
         return nullptr;

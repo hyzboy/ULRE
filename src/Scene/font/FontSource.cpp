@@ -60,7 +60,7 @@ namespace hgl::scene
         // 使用权益与借用分工：份额表达「本聚合体还在用」，借用只保护访问期间。
         // 份额取不到不是致命错误，但必须如实记录 —— 此时无法阻止该源被整体退休。
         if (default_handle.IsValid() && !AcquireFontSourceShare(default_handle, default_share))
-            MLogWarning(SceneFont, u8"[FontSource] 默认源的使用份额取得失败，退休准入不受本对象保护");
+            MLogWarningF(SceneFont,"[FontSource] 默认源的使用份额取得失败，退休准入不受本对象保护");
 
         // 构造即借用缺省源并保持到析构：这条借用让「聚合体存活 ⇒ 数据源不可回收」
         // 成为槽表的**客观事实**（CloseFontSourceCache 因此返回 BlockedByUses），
@@ -211,7 +211,7 @@ namespace hgl::scene
         // ① 先准备新份额：失败时旧映射、旧份额与键缓存全部保持原状。
         if (!AcquireMappedShare(fs))
         {
-            MLogError(SceneFont, u8"[FontSource] 映射源使用份额取得失败，保持原有块映射");
+            MLogErrorF(SceneFont,"[FontSource] 映射源使用份额取得失败，保持原有块映射");
             return;
         }
 

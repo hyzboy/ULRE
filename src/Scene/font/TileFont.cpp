@@ -44,7 +44,7 @@ namespace hgl::scene
         if(stats.not_found + solid_reserve > stats.can_free + tile_data->GetFreeCount())         //不存在的字符数量总量>剩余可释放的闲置项+剩余可用的空余tile
         {
             //容量不足会导致本批次全部字符注册失败、当帧该字体文本整体消失；静默失败难以定位，留一条告警
-            MLogWarning(SceneFont, u8"TileFont 图集容量不足: not_found=%d can_free=%d free=%d，本批次注册失败",
+            MLogWarningF(SceneFont,"TileFont 图集容量不足: not_found={} can_free={} free={}，本批次注册失败",
                         stats.not_found, stats.can_free, tile_data->GetFreeCount());
             return(false);
         }

@@ -49,7 +49,7 @@ namespace hgl::scene
 
         if(width <= 0 || height <= 0 || count <= 0)
         {
-            LogError(u8"点阵字体参数无效: %s (width=%d, height=%d, count=%d)",
+            LogErrorF("点阵字体参数无效: {} (width={}, height={}, count={})",
                      ToU8String(filename).c_str(), width, height, count);
             return(false);
         }
@@ -58,7 +58,7 @@ namespace hgl::scene
 
         if(!fis)
         {
-            LogError(u8"无法打开点阵字体文件: %s", ToU8String(filename).c_str());
+            LogErrorF("无法打开点阵字体文件: {}", ToU8String(filename).c_str());
             return(false);
         }
 
@@ -70,7 +70,7 @@ namespace hgl::scene
 
         if(file_size != expected_bytes)
         {
-            LogError(u8"点阵字体文件尺寸不正确: %s (期望 %d 字节，实际 %d 字节)",
+            LogErrorF("点阵字体文件尺寸不正确: {} (期望 {} 字节，实际 {} 字节)",
                      ToU8String(filename).c_str(), expected_bytes, int(file_size));
             return(false);
         }
@@ -78,14 +78,14 @@ namespace hgl::scene
         uint8 *packed = zero_new<uint8>(expected_bytes);        //原始 1 位点阵数据（临时，展开后即丢弃）
         if(!packed)
         {
-            LogError(u8"点阵字体读取缓冲分配失败 (%d 字节): %s", expected_bytes, ToU8String(filename).c_str());
+            LogErrorF("点阵字体读取缓冲分配失败 ({} 字节): {}", expected_bytes, ToU8String(filename).c_str());
             return(false);
         }
 
         if(fis->Read(packed, expected_bytes) != expected_bytes)
         {
             SAFE_CLEAR_ARRAY(packed);
-            LogError(u8"点阵字体文件读取失败: %s", ToU8String(filename).c_str());
+            LogErrorF("点阵字体文件读取失败: {}", ToU8String(filename).c_str());
             return(false);
         }
 
@@ -112,7 +112,7 @@ namespace hgl::scene
         {
             SAFE_CLEAR_ARRAY(packed);
             Clear();
-            LogError(u8"点阵字体灰度/位图描述缓冲分配失败: %s", ToU8String(filename).c_str());
+            LogErrorF("点阵字体灰度/位图描述缓冲分配失败: {}", ToU8String(filename).c_str());
             return(false);
         }
 
@@ -148,7 +148,7 @@ namespace hgl::scene
 
         loaded = true;
 
-        LogInfo(u8"点阵字体加载完成: %s (%d 字符 %dx%d)",
+        LogInfoF("点阵字体加载完成: {} ({} 字符 {}x{})",
                 ToU8String(filename).c_str(), char_count, char_width, char_height);
 
         return(true);
