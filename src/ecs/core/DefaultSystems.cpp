@@ -18,6 +18,8 @@
 #include <hgl/ecs/support/line/SimpleLineCollectSystem.h>
 #include <hgl/ecs/support/line/SimpleLineBuildSystem.h>
 #include <hgl/ecs/support/line/SimpleLineRenderSystem.h>
+#include <hgl/ecs/support/line/DebugLineShapeManager.h>
+#include <hgl/ecs/support/line/DebugLineShapeSystems.h>
 #include <hgl/ecs/support/instance/InstanceRenderPipeline.h>
 #include <hgl/ecs/support/instance/InstanceRenderSystem.h>
 #include <hgl/ecs/support/dynamic/DynamicMeshRenderPipeline.h>
@@ -332,6 +334,16 @@ namespace hgl::ecs
         }
         EnsureSystem<ecs::ParticleBuildSystem>(ctx);
         EnsureSystem<ecs::ParticleRenderSystem>(ctx);
+
+        // Debug/Editor 专用线框形状：无 Entity/Component，世界级管理器 + 两薄代理系统；
+        // 不设 RenderElementType（不挂组件驱动组，始终启用），空集零 GPU 初始化。
+        if (!ctx->PipelineRegistry().Get(ecs::DebugLineShapeManager::kName))
+        {
+            AutoDelete<ecs::DebugLineShapeManager> pipeline(new ecs::DebugLineShapeManager(ctx));
+            ctx->PipelineRegistry().Register(ecs::DebugLineShapeManager::kName, pipeline.Finish());
+        }
+        EnsureSystem<ecs::DebugLineShapeBuildSystem>(ctx);
+        EnsureSystem<ecs::DebugLineShapeRenderSystem>(ctx);
     }
 
     bool EnsureSystemGroupSystems(ECSContext *ctx, SystemGroupID group, vk::IRenderTarget *default_rt)
