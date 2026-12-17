@@ -3,6 +3,7 @@
 CreateProject(RenderBoundBox                 RenderBoundBox.cpp)
 CreateProject(RenderBoundBoxLineList         RenderBoundBoxLineList.cpp)
 CreateProject(RenderDebugLineShapes          RenderDebugLineShapes.cpp)
+CreateProject(RenderSceneCurves              RenderSceneCurves.cpp)
 CreateProject(SimplestAxis SimplestAxis.cpp)
 CreateProject(PlaneGrid3D PlaneGrid3D.cpp)
 # 诊断台架同时依赖 Bridge（捕获/RPC）与 DebugView（视图状态轮询），两者缺一不建。
