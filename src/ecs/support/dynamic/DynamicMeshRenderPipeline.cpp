@@ -1055,6 +1055,12 @@ namespace hgl::ecs
         if(!has_resources)
             return;
 
+        // 设备静默已由关闭仲裁证明（或设备已丢失）：终态关闭路径允许在排空已提交工作后
+        // 统一销毁，即使帧槽用途集合尚未被所有者 reset。正常运行期直接调用 Shutdown
+        // 不享有该豁免，必须继续走下面的逐版本用途索引证据检查。
+        const bool terminal_close_proof =
+            device_ && (device_->IsQuiesceProven() || device_->IsDeviceLost());
+
         // 关闭必须先封住所有版本的用途准入；WaitIdle 只覆盖已经提交的 GPU 工作，
         // 不能证明「已录制但未提交」的命令不再引用版本资源。
         for(int i = 0; i < versions_.GetCount(); ++i)
@@ -1077,14 +1083,17 @@ namespace hgl::ecs
 
         // 只有全部已关闭身份在用途索引中收敛到 Empty/Complete 才允许销毁并 Forget。
         // 仍处于录制/在途/不可证明状态的版本保持完整，等待命令所有者在后续重试前收敛。
-        for(int i = 0; i < versions_.GetCount(); ++i)
+        if(!terminal_close_proof)
         {
-            Version *version = versions_[i];
-            if(version && !VersionUseIsRetired(*version))
+            for(int i = 0; i < versions_.GetCount(); ++i)
             {
-                shutdown_deferred_ = true;
-                MLogErrorF(ECSRender, "[DynamicMeshRenderPipeline] Shutdown 推迟：版本仍有录制或在途用途，资源保留");
-                return;
+                Version *version = versions_[i];
+                if(version && !VersionUseIsRetired(*version))
+                {
+                    shutdown_deferred_ = true;
+                    MLogErrorF(ECSRender, "[DynamicMeshRenderPipeline] Shutdown 推迟：版本仍有录制或在途用途，资源保留");
+                    return;
+                }
             }
         }
 
