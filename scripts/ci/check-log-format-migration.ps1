@@ -6,6 +6,7 @@ param(
 )
 
 $rootFull = [System.IO.Path]::GetFullPath($Root)
+$Path = @($Path | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 $files = @()
 foreach ($p in $Path) {
     $full = Join-Path $rootFull $p

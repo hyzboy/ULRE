@@ -35,26 +35,6 @@ namespace hgl::ecs
         }
 
         //auto* line_pipeline = dynamic_cast<LineRenderPipeline*>(pipeline);
-        //if (line_pipeline)
-        //{
-        //    static uint32_t s_render_begin_tick = 0;
-        //    if ((++s_render_begin_tick % 60u) == 1u)
-        //        MLogInfo(ECSLine, "[LineRenderSystem] Render begin: pipeline=%p cmd=%p total_lines=%u",
-        //             pipeline,
-        //             cmd,
-        //             line_pipeline->GetTotalLineCount());
-        //}
-
         pipeline->Render(cmd);
-
-        //if (line_pipeline)
-        //{
-        //    static uint32_t s_render_end_tick = 0;
-        //    if ((++s_render_end_tick % 60u) == 1u)
-        //        MLogInfo(ECSLine, "[LineRenderSystem] Render end: pipeline=%p cmd=%p total_lines=%u",
-        //             pipeline,
-        //             cmd,
-        //             line_pipeline->GetTotalLineCount());
-        //}
     }
 }  // namespace hgl::ecs
