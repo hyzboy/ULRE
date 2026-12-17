@@ -1,0 +1,760 @@
+// CardShadowSelfExclusion —— 竖轴卡片阴影代理公开 exclude_self 有限帧综合示例。
+//
+// 同场内容：
+//   · 标准 3D 模型：地面与立方体（StandardOpaque + PBR 材质行）
+//   · 2D Billboard 实例批次（显式阴影接收变体 + 公共 SunFacingCard 卡片代理）
+//   · 其他普通 3D 模型 caster、地面受影、高太阳角退化方向
+//
+// 交互：1 切换地面模型阴影选择（本体/卡片/禁用），2 切换地面 exclude_self，
+//       3 切换 Billboard 阴影选择，4 切换 Billboard exclude_self，5 高太阳角，6 其他 caster。
+// 环境变量：CSSE_FRAMES=N 有界帧退出；CSSE_AUTO=1 固定相位自动演示；
+//           CSSE_DUMP=<tag> 经示例基类指定帧落盘；CSSE_PHASE_DUMP=<prefix> 逐相位原始读回落盘。
+
+#include<hgl/app/WorkManager.h>
+#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/module/BufferManager.h>
+#include<hgl/scene/module/TextureManager.h>
+#include<hgl/scene/module/GlobalSSBOBufferRegistry.h>
+#include<hgl/scene/asset/PrimitiveAsset.h>
+#include<hgl/scene/asset/GeometryAssetRegistry.h>
+#include<hgl/scene/geo/GeometryCreater.h>
+#include<hgl/scene/ssbo/GlobalSSBOTypes.h>
+#include<hgl/scene/ssbo/InstanceTransform.h>
+#include<hgl/scene/render/shadow/CascadedShadowController.h>
+#include<hgl/mtl/MaterialRecipe.h>
+#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/core/entity/Entity.h>
+#include<hgl/ecs/core/render/ScenePipelineMode.h>
+#include<hgl/ecs/components/CameraControlMode.h>
+#include<hgl/ecs/components/GeometryData.h>
+#include<hgl/ecs/components/ShadowProxy.h>
+#include<hgl/ecs/support/instance/InstanceRenderPipeline.h>
+#include<hgl/ecs/support/pipeline/PrimitiveState.h>
+#include<hgl/ecs/systems/render/light_shadow/LightSystem.h>
+#include<hgl/ecs/systems/render/light_shadow/MainLightShadowSystem.h>
+#include<hgl/ecs/systems/tick/InputSystem.h>
+#include<hgl/vk/Device.h>
+#include<hgl/vk/VKTexture.h>
+#include<hgl/vk/VKRenderTarget.h>
+#include<hgl/vk/VKRenderTargetSwapchain.h>
+#include<hgl/vk/VKTextureReadback.h>
+#include<hgl/vk/buffer/Buffer.h>
+#include<hgl/vk/buffer/detail/BufferLifecycleAccess.h>
+#include<hgl/filesystem/FileSystem.h>
+#include<hgl/util/hash/FNV1a.h>
+#include<hgl/log/Log.h>
+#include<glm/glm.hpp>
+#include<glm/gtc/quaternion.hpp>
+#include<glm/gtx/quaternion.hpp>
+#include<cmath>
+#include<cstdlib>
+
+#include "../Shared/ExampleAppBase.h"
+
+using namespace hgl;
+using namespace hgl::app;
+using namespace hgl::graph;
+using namespace hgl::vk;
+using namespace hgl::scene;
+using namespace hgl::scene::render;
+using namespace hgl::ecs;
+
+namespace
+{
+    constexpr uint32_t kMapSize = 256u;
+    constexpr uint32_t kPhaseCount = 6u;
+    constexpr uint32_t kPhaseFrames = 6u;
+    constexpr const char *kGroundMaterialRecipe = "DualWorldShadows.Lit";
+    constexpr const char *kGroundMaterialDataURI =
+        "mtldata:pack(ShaderLibrary):asset/material_data/alpha_test_shadow";
+
+    const char *SelectionName(const CardShadowSelection selection)
+    {
+        switch (selection)
+        {
+        case CardShadowSelection::Inherit: return "Inherit";
+        case CardShadowSelection::Body: return "Body";
+        case CardShadowSelection::Disabled: return "Disabled";
+        case CardShadowSelection::SunFacingCard: return "SunFacingCard";
+        default: return "?";
+        }
+    }
+
+    GeometryVertexFormat MeshFormat()
+    {
+        return GeometryVertexFormat{
+            {graph::VertexSemantic::Position, VF_V3F},
+            {graph::VertexSemantic::Normal, VF_V3F},
+            {graph::VertexSemantic::TexCoord, VF_V2F},
+        };
+    }
+
+    void AppendQuad(float *pos, float *normal, float *uv, uint32_t base,
+                    const float p[4][3], const float n[3])
+    {
+        const uint32_t order[6] = { 0, 1, 2, 0, 2, 3 };
+        const float q_uv[4][2] = { {0,0}, {1,0}, {1,1}, {0,1} };
+        for (uint32_t i = 0u; i < 6u; ++i)
+        {
+            const uint32_t k = base + i;
+            const uint32_t c = order[i];
+            pos[k * 3 + 0] = p[c][0];
+            pos[k * 3 + 1] = p[c][1];
+            pos[k * 3 + 2] = p[c][2];
+            normal[k * 3 + 0] = n[0];
+            normal[k * 3 + 1] = n[1];
+            normal[k * 3 + 2] = n[2];
+            uv[k * 2 + 0] = q_uv[c][0];
+            uv[k * 2 + 1] = q_uv[c][1];
+        }
+    }
+
+    Geometry *CreateRuntimeMesh(Device *device, GraphicsContext *gc, const char *name,
+                                const float *positions, const float *normals,
+                                const float *uvs, uint32_t vertex_count)
+    {
+        auto *buffer_manager = gc ? gc->GetBufferManager() : nullptr;
+        auto *registry = gc ? gc->GetGeometryAssetRegistry() : nullptr;
+        if (!device || !buffer_manager || !registry)
+            return nullptr;
+        const GeometryVertexFormat format = MeshFormat();
+        GeometryCreater creater(device, format, buffer_manager);
+        if (!creater.Init(AnsiString(name), vertex_count)
+         || !creater.WriteVAB(graph::VertexSemantic::Position, VF_V3F, positions)
+         || !creater.WriteVAB(graph::VertexSemantic::Normal, VF_V3F, normals)
+         || !creater.WriteVAB(graph::VertexSemantic::TexCoord, VF_V2F, uvs))
+            return nullptr;
+        Geometry *geometry = creater.Create();
+        if (!geometry)
+            return nullptr;
+        return registry->AdoptRuntimeGeometry(
+            geometry,
+            ToU8String(AnsiString("runtime:CSSE.") + AnsiString(name)),
+            "[CardShadowSelfExclusion]");
+    }
+
+    float DecodeLuma(const TextureReadbackInfo &info, const uint8_t *p)
+    {
+        if (info.format == VK_FORMAT_A2B10G10R10_UNORM_PACK32)
+        {
+            uint32_t v = 0u;
+            memcpy(&v, p, sizeof(v));
+            const float r = static_cast<float>(v & 1023u) / 1023.0f;
+            const float g = static_cast<float>((v >> 10u) & 1023u) / 1023.0f;
+            const float b = static_cast<float>((v >> 20u) & 1023u) / 1023.0f;
+            return (r + g + b) / 3.0f;
+        }
+        if (info.format == VK_FORMAT_R8G8B8A8_UNORM || info.format == VK_FORMAT_R8G8B8A8_SRGB)
+            return (static_cast<float>(p[0]) + p[1] + p[2]) / (3.0f * 255.0f);
+        if (info.format == VK_FORMAT_B8G8R8A8_UNORM || info.format == VK_FORMAT_B8G8R8A8_SRGB)
+            return (static_cast<float>(p[2]) + p[1] + p[0]) / (3.0f * 255.0f);
+        return static_cast<float>(p[0]) / 255.0f;
+    }
+}
+
+class CardShadowSelfExclusionApp final : public ulre_example::ExampleAppBase
+{
+    ECSContext *ecs_context = nullptr;
+    GraphicsContext *graphics = nullptr;
+    TextureManager *tex_mgr = nullptr;
+    InstanceRenderPipeline *pipeline = nullptr;
+    LightSystem *light_system = nullptr;
+    MainLightShadowSystem *shadow_system = nullptr;
+
+    Texture2DArray *card_array = nullptr;
+    TextureHandle card_handle{};
+    Texture2DArray *bill_array = nullptr;
+    TextureHandle bill_handle{};
+
+    ::hgl::mtl::MaterialRecipe std_recipe{};
+    scene::GlobalSSBOBinding material_binding{};
+    PrimitiveAsset ground_asset{};
+    PrimitiveAsset cube_asset{};
+    Entity *ground_entity = nullptr;
+    Entity *ordinary_entity = nullptr;
+    ShadowProxy *ground_proxy = nullptr;
+    ShadowProxy *ordinary_proxy = nullptr;
+
+    uint32_t bill_batch = UINT32_MAX;
+    CardShadowProxyConfig card_cfg{};
+    CardShadowProxyConfig bill_card{};
+    CardShadowProxyConfig bill_disabled{};
+    CardShadowProxyConfig bill_body{};
+
+    bool auto_demo = false;
+    AnsiString phase_dump_prefix;
+    uint32_t applied_phase = UINT32_MAX;
+    bool high_sun = false;
+    bool ordinary_enabled = true;
+    CardShadowSelection ground_selection = CardShadowSelection::SunFacingCard;
+    bool ground_exclude = false;
+    CardShadowSelection bill_selection = CardShadowSelection::SunFacingCard;
+    bool bill_exclude = false;
+    bool failed = false;
+
+    bool prev_1 = false, prev_2 = false, prev_3 = false;
+    bool prev_4 = false, prev_5 = false, prev_6 = false;
+
+    bool UploadArray(Texture2DArray *array, const uint32_t width, const uint32_t height,
+                     const uint32_t layers, const uint8_t base[4])
+    {
+        if (!array || !tex_mgr || !GetDevice())
+            return false;
+        ValueArray<uint8_t> texels;
+        for (uint32_t layer = 0u; layer < layers; ++layer)
+        {
+            for (uint32_t i = 0u; i < width * height; ++i)
+            {
+                const uint8_t pixel[4] = {
+                    base[0], base[1], base[2],
+                    static_cast<uint8_t>(layer == 0u ? base[3] : 0u) };
+                texels.Add(pixel, 4);
+            }
+        }
+        Buffer *upload = GetDevice()->CreateSSBO(
+            AnsiString("CSSEUpload"), static_cast<VkDeviceSize>(texels.GetCount()),
+            texels.GetData(), BufferAllocPolicy::Auto, SharingMode::Exclusive,
+            BufferUpdateClass::Default);
+        if (!upload)
+            return false;
+        RectScope2ui scope;
+        scope.Width = width;
+        scope.Height = height;
+        const bool changed = tex_mgr->ChangeTexture2DArray(array, upload, scope, 0u, layers);
+        BufferLifecycleAccess::Destroy(upload);
+        return changed;
+    }
+
+    bool InitScene()
+    {
+        ecs_context = GetECSContext();
+        graphics = GetGraphicsContext();
+        tex_mgr = graphics ? graphics->GetTextureManager() : nullptr;
+        if (!ecs_context || !graphics || !tex_mgr)
+        {
+            GLogError(u8"[CSSE] core graphics context missing");
+            return false;
+        }
+
+        ecs_context->Runner().SetScenePipelineMode(ScenePipelineMode::StandardLitCSM);
+        if (!ecs_context->EnsureCameraSystem())
+            return false;
+        if (!ecs_context->GetSystem<LightSystem>())
+            ecs_context->RegisterSystem<LightSystem>();
+        if (!ecs_context->GetSystem<MainLightShadowSystem>())
+            ecs_context->RegisterSystem<MainLightShadowSystem>();
+        light_system = ecs_context->GetSystem<LightSystem>().get();
+        shadow_system = ecs_context->GetSystem<MainLightShadowSystem>().get();
+        pipeline = dynamic_cast<InstanceRenderPipeline *>(
+            ecs_context->PipelineRegistry().Get(InstanceRenderPipeline::kName));
+        if (!light_system || !shadow_system || !pipeline)
+        {
+            GLogError(u8"[CSSE] systems missing");
+            return false;
+        }
+
+        Entity *camera_entity = ecs_context->CreateEntity<Entity>("CSSECamera");
+        auto *camera = camera_entity ? ecs_context->GetOrCreateCamera(camera_entity) : nullptr;
+        if (!camera)
+            return false;
+        camera->control_mode = CameraControlMode::Free;
+        camera->position = math::Vector3f(0.0f, -7.0f, 4.0f);
+        camera->yaw = 90.0f;
+        camera->pitch = -25.0f;
+        camera->world_up = math::Vector3f(0.0f, 0.0f, 1.0f);
+        camera->fov = 50.0f;
+        camera->near_plane = 0.1f;
+        camera->far_plane = 50.0f;
+        camera->is_main_camera = true;
+        camera->matrix_dirty = true;
+        camera->viewport_info = GetViewportInfo();
+
+        scene::LightRow row;
+        row.flags = scene::kLightFlagEnabled;
+        row.direction_intensity = math::Vector4f(0.0f, 0.45f, 0.893f, 3.0f);
+        row.color_angle = math::Vector4f(1.0f, 1.0f, 1.0f, 8.0f);
+        light_system->SetMainLight(row);
+
+        scene::CascadedShadowConfig cfg;
+        cfg.cascade_count = 2u;
+        cfg.shadow_map_size = static_cast<float>(kMapSize);
+        cfg.split_distances[0] = 5.0f;
+        cfg.split_distances[1] = 40.0f;
+        cfg.max_distance = 40.0f;
+        cfg.use_custom_splits = true;
+        cfg.c0_dynamic_overlay = false;
+        cfg.pcf_radius = 1.0f;
+        cfg.darkness = 0.12f;
+        if (!shadow_system->EnableMainLightShadow(cfg, kMapSize))
+            return false;
+
+        card_array = tex_mgr->CreateTexture2DArray(
+            AnsiString("CSSECardArray"), 8u, 8u, 2u, PF_RGBA8UN, 1u);
+        card_handle = card_array ? tex_mgr->WrapTextureAsset(card_array) : TextureHandle{};
+        if (!card_array || !card_handle.IsValid())
+            return false;
+        const uint8_t card_pixel[4] = { 255u, 255u, 255u, 255u };
+        if (!UploadArray(card_array, 8u, 8u, 2u, card_pixel))
+            return false;
+
+        bill_array = tex_mgr->CreateTexture2DArray(
+            AnsiString("CSSEBillboardArray"), 4u, 4u, 1u, PF_RGBA8UN, 1u);
+        bill_handle = bill_array ? tex_mgr->WrapTextureAsset(bill_array) : TextureHandle{};
+        if (!bill_array || !bill_handle.IsValid())
+            return false;
+        const uint8_t bill_pixel[4] = { 255u, 204u, 102u, 255u };
+        if (!UploadArray(bill_array, 4u, 4u, 1u, bill_pixel))
+            return false;
+
+        const ::hgl::mtl::MaterialRecipe *loaded = graphics->FindOrLoadMaterialRecipe(kGroundMaterialRecipe);
+        if (!loaded)
+        {
+            GLogError(u8"[CSSE] recipe %s missing", kGroundMaterialRecipe);
+            return false;
+        }
+        if (!GetMaterialDataBinding(kGroundMaterialDataURI, 0u, material_binding))
+        {
+            GLogError(u8"[CSSE] material data binding missing: %s", kGroundMaterialDataURI);
+            return false;
+        }
+        std_recipe = *loaded;
+        std_recipe.material_ssbo_binding = material_binding;
+
+        const float ground_p[4][3] = {
+            {-6.0f, -6.0f, 0.0f}, {6.0f, -6.0f, 0.0f},
+            {6.0f, 6.0f, 0.0f}, {-6.0f, 6.0f, 0.0f}
+        };
+        const float ground_n[3] = { 0.0f, 0.0f, 1.0f };
+        float gp[18], gn[18], guv[12];
+        AppendQuad(gp, gn, guv, 0u, ground_p, ground_n);
+        Geometry *ground_geo = CreateRuntimeMesh(GetDevice(), graphics, "GroundQuad",
+                                                 gp, gn, guv, 6u);
+
+        float cp[36 * 3], cn[36 * 3], cuv[36 * 2];
+        const float c = 0.6f;
+        const float faces[6][4][3] = {
+            {{-c,-c,-c},{-c,c,-c},{c,c,-c},{c,-c,-c}},
+            {{-c,-c,c},{c,-c,c},{c,c,c},{-c,c,c}},
+            {{-c,-c,-c},{c,-c,-c},{c,-c,c},{-c,-c,c}},
+            {{-c,c,-c},{-c,c,c},{c,c,c},{c,c,-c}},
+            {{-c,-c,-c},{-c,-c,c},{-c,c,c},{-c,c,-c}},
+            {{c,-c,-c},{c,c,-c},{c,c,c},{c,-c,c}},
+        };
+        const float fn[6][3] = {
+            {0,0,-1},{0,0,1},{0,-1,0},{0,1,0},{-1,0,0},{1,0,0}
+        };
+        for (uint32_t f = 0u; f < 6u; ++f)
+            AppendQuad(cp, cn, cuv, f * 6u, faces[f], fn[f]);
+        Geometry *cube_geo = CreateRuntimeMesh(GetDevice(), graphics, "CasterCube",
+                                               cp, cn, cuv, 36u);
+        if (!ground_geo || !cube_geo)
+        {
+            GLogError(u8"[CSSE] runtime geometry creation failed");
+            return false;
+        }
+
+        auto setup_material = [&](Entity *entity, PrimitiveAsset &asset) -> bool
+        {
+            auto *geometry_data = ecs_context->GetOrCreateGeometryData(entity);
+            auto *material_data = ecs_context->RenderData().GetOrCreateMaterialData(entity);
+            if (!geometry_data || !material_data)
+                return false;
+            geometry_data->SetPrimitiveAsset(&asset);
+            MaterialData::MaterialDataAuthoringResource row_resource{};
+            row_resource = material_binding;
+            return material_data->SetDataResource(row_resource);
+        };
+
+        ground_asset = PrimitiveAsset(ground_geo, &std_recipe, PrimitiveType::Triangles);
+        ground_entity = ecs_context->CreateEntity<Entity>("CSSEGround");
+        ordinary_entity = ecs_context->CreateEntity<Entity>("CSSEOrdinaryCaster");
+        if (!ground_entity || !ordinary_entity || !ground_asset.IsValid())
+            return false;
+        TransformAccessor ground_tf = ecs_context->Spatial().GetTransform(
+            ecs_context->Spatial().CreateTransform(ground_entity->GetEntityID(), Mobility::Static));
+        ground_tf.SetLocalPosition(glm::vec3(0.0f));
+        if (!setup_material(ground_entity, ground_asset))
+            return false;
+        ground_proxy = ground_entity->AddComponent<ShadowProxy>();
+        if (!ground_proxy)
+            return false;
+        ground_proxy->SetReceiveShadow(true);
+        ground_proxy->SetCastShadow(true);
+
+        cube_asset = PrimitiveAsset(cube_geo, &std_recipe, PrimitiveType::Triangles);
+        if (!cube_asset.IsValid())
+            return false;
+        TransformAccessor ordinary_tf = ecs_context->Spatial().GetTransform(
+            ecs_context->Spatial().CreateTransform(ordinary_entity->GetEntityID(), Mobility::Static));
+        ordinary_tf.SetLocalPosition(glm::vec3(1.5f, 0.4f, 0.6f));
+        if (!setup_material(ordinary_entity, cube_asset))
+            return false;
+        ordinary_proxy = ordinary_entity->AddComponent<ShadowProxy>();
+        if (!ordinary_proxy)
+            return false;
+        ordinary_proxy->SetCastShadow(true);
+        ordinary_proxy->SetReceiveShadow(false);
+
+        card_cfg.selection = CardShadowSelection::SunFacingCard;
+        card_cfg.exclude_self = false;
+        card_cfg.anchor_local[2] = 1.5f;
+        card_cfg.width = 2.4f;
+        card_cfg.height = 2.4f;
+        card_cfg.alpha_cutoff = 0.5f;
+        card_cfg.texture = card_handle;
+        card_cfg.texture_layer = 0u;
+
+        ssbo::InstanceTransformBatchConfig bill_cfg;
+        bill_cfg.orientation = ssbo::InstanceOrientationMode::World;
+        bill_cfg.size = ssbo::InstanceSizeMode::World;
+        bill_cfg.mobility = ssbo::InstanceBatchMobility::Static;
+        bill_batch = pipeline->CreateBatch(bill_cfg, 2u, "CSSEPublicBillboard", true,
+                                           InstancePrimitiveType::Square);
+        InstanceBatch *bill_inst = pipeline->GetBatch(bill_batch);
+        if (!bill_inst || !pipeline->SetBatchTextureArray(bill_batch, bill_handle)
+         || !pipeline->SetBatchShadowReceive(bill_batch, true))
+            return false;
+
+        const glm::vec3 bill_pos(-1.5f, -0.8f, 1.3f);
+        const glm::vec3 cam_pos(0.0f, -7.0f, 4.0f);
+        const glm::vec3 normal = glm::normalize(cam_pos - bill_pos);
+        const glm::quat rot = glm::rotation(glm::vec3(0.0f, 1.0f, 0.0f), normal);
+        const glm::vec3 to_light = glm::normalize(glm::vec3(0.0f, 0.45f, 0.893f));
+        const glm::vec3 local_anchor = glm::inverse(rot) * (to_light * 0.55f);
+        bill_card.selection = CardShadowSelection::SunFacingCard;
+        bill_card.exclude_self = false;
+        bill_card.anchor_local[0] = local_anchor.x;
+        bill_card.anchor_local[1] = local_anchor.y;
+        bill_card.anchor_local[2] = local_anchor.z;
+        bill_card.width = 2.0f;
+        bill_card.height = 2.0f;
+        bill_card.alpha_cutoff = 0.5f;
+        bill_card.texture = card_handle;
+        bill_card.texture_layer = 0u;
+        bill_disabled = bill_card;
+        bill_disabled.selection = CardShadowSelection::Disabled;
+        bill_body = bill_card;
+        bill_body.selection = CardShadowSelection::Body;
+        if (!pipeline->SetBatchCardShadowProxy(bill_batch, bill_disabled))
+            return false;
+
+        ssbo::InstanceTransformRow bill_row;
+        bill_row.position[0] = bill_pos.x;
+        bill_row.position[1] = bill_pos.y;
+        bill_row.position[2] = bill_pos.z;
+        bill_row.rotation[0] = rot.x;
+        bill_row.rotation[1] = rot.y;
+        bill_row.rotation[2] = rot.z;
+        bill_row.rotation[3] = rot.w;
+        bill_row.scale[0] = bill_row.scale[1] = bill_row.scale[2] = 1.0f;
+        bill_row.texture_layer = 0u;
+        return bill_inst->AddInstance(bill_row) == 0u;
+    }
+
+    CardShadowProxyConfig GroundConfig() const
+    {
+        CardShadowProxyConfig config = card_cfg;
+        config.selection = ground_selection;
+        config.exclude_self = ground_exclude;
+        return config;
+    }
+
+    CardShadowProxyConfig BillboardConfig() const
+    {
+        CardShadowProxyConfig config = bill_card;
+        config.selection = bill_selection;
+        config.exclude_self = bill_exclude;
+        if (bill_selection == CardShadowSelection::Disabled)
+            config = bill_disabled;
+        else if (bill_selection == CardShadowSelection::Body)
+            config = bill_body;
+        config.exclude_self = bill_exclude;
+        return config;
+    }
+
+    bool ApplyState()
+    {
+        if (!ground_proxy || !pipeline)
+            return false;
+        if (!ground_proxy->SetCardShadowProxy(GroundConfig()))
+        {
+            GLogError(u8"[CSSE] ground card config rejected");
+            return false;
+        }
+        if (!pipeline->SetBatchCardShadowProxy(bill_batch, BillboardConfig()))
+        {
+            GLogError(u8"[CSSE] billboard card config rejected");
+            return false;
+        }
+        if (ordinary_proxy)
+        {
+            ordinary_proxy->SetCastShadow(ordinary_enabled);
+            ordinary_proxy->SetReceiveShadow(false);
+        }
+        if (light_system)
+        {
+            scene::LightRow row;
+            row.flags = scene::kLightFlagEnabled;
+            row.direction_intensity = high_sun
+                ? math::Vector4f(0.0f, 0.08f, 0.9968f, 3.0f)
+                : math::Vector4f(0.0f, 0.45f, 0.893f, 3.0f);
+            row.color_angle = math::Vector4f(1.0f, 1.0f, 1.0f, 8.0f);
+            light_system->SetMainLight(row);
+        }
+        return true;
+    }
+
+    void ApplyPhase(const uint32_t phase)
+    {
+        if (phase == applied_phase)
+            return;
+        applied_phase = phase;
+        switch (phase)
+        {
+        case 0:
+            ground_selection = CardShadowSelection::SunFacingCard; ground_exclude = false;
+            bill_selection = CardShadowSelection::Disabled; bill_exclude = false;
+            high_sun = false; ordinary_enabled = false;
+            break;
+        case 1:
+            ground_selection = CardShadowSelection::SunFacingCard; ground_exclude = true;
+            bill_selection = CardShadowSelection::Disabled; bill_exclude = false;
+            high_sun = false; ordinary_enabled = false;
+            break;
+        case 2:
+            ground_selection = CardShadowSelection::Disabled; ground_exclude = false;
+            bill_selection = CardShadowSelection::Disabled; bill_exclude = false;
+            high_sun = false; ordinary_enabled = false;
+            break;
+        case 3:
+            ground_selection = CardShadowSelection::Inherit; ground_exclude = false;
+            bill_selection = CardShadowSelection::Body; bill_exclude = false;
+            high_sun = false; ordinary_enabled = true;
+            break;
+        case 4:
+            ground_selection = CardShadowSelection::SunFacingCard; ground_exclude = false;
+            bill_selection = CardShadowSelection::SunFacingCard; bill_exclude = false;
+            high_sun = true; ordinary_enabled = true;
+            break;
+        default:
+            ground_selection = CardShadowSelection::SunFacingCard; ground_exclude = true;
+            bill_selection = CardShadowSelection::SunFacingCard; bill_exclude = true;
+            high_sun = true; ordinary_enabled = true;
+            break;
+        }
+        if (!ApplyState())
+            failed = true;
+        GLogInfo(u8"[CSSE][PHASE] %u ground=%s exclude=%d billboard=%s exclude=%d sun=%s ordinary=%s",
+                 phase, SelectionName(ground_selection), ground_exclude ? 1 : 0,
+                 SelectionName(bill_selection), bill_exclude ? 1 : 0,
+                 high_sun ? "high" : "normal", ordinary_enabled ? "on" : "off");
+    }
+
+    void RequestPhaseReadback(const uint32_t phase, const uint32_t frame)
+    {
+        auto *sc_rt = dynamic_cast<SwapchainRenderTarget *>(GetActiveRenderTarget());
+        if (!sc_rt)
+        {
+            GLogWarning(u8"[CSSE] active target is not swapchain; readback skipped");
+            return;
+        }
+        const AnsiString prefix = phase_dump_prefix;
+        sc_rt->SetInFrameReadbackHook([this, sc_rt, phase, frame, prefix]()
+        {
+            ValueArray<uint8_t> pixels;
+            TextureReadbackInfo info;
+            if (!ReadbackColorTarget(sc_rt, pixels, 0, &info) || pixels.IsEmpty())
+            {
+                GLogError(u8"[CSSE][READBACK] failed phase=%u", phase);
+                failed = true;
+                return;
+            }
+            double sum = 0.0;
+            double center_sum = 0.0;
+            uint32_t center_count = 0u;
+            uint32_t distinct[256]{};
+            uint32_t distinct_count = 0u;
+            const uint32_t pixel_count = info.width * info.height;
+            const uint32_t cx0 = info.width * 3u / 10u;
+            const uint32_t cx1 = info.width * 7u / 10u;
+            const uint32_t cy0 = info.height / 4u;
+            const uint32_t cy1 = info.height * 7u / 10u;
+            for (uint32_t y = 0u; y < info.height; ++y)
+                for (uint32_t x = 0u; x < info.width; ++x)
+                {
+                    const uint8_t *p = pixels.GetData() + y * info.row_pitch + x * info.pixel_size;
+                    const float luma = DecodeLuma(info, p);
+                    sum += luma;
+                    if (x >= cx0 && x < cx1 && y >= cy0 && y < cy1)
+                    {
+                        center_sum += luma;
+                        ++center_count;
+                    }
+                }
+            for (uint8_t b : pixels)
+                if (!distinct[b])
+                {
+                    distinct[b] = 1u;
+                    ++distinct_count;
+                }
+            hgl::hash::FNV1aHasher64 hasher;
+            hasher.AppendBytes(pixels.GetData(), pixels.size());
+            const uint64_t digest = hasher;
+            GLogInfo(u8"[CSSE][READBACK] phase=%u frame=%u size=%ux%u format=%s mean_luma=%.4f center_luma=%.4f distinct=%u digest=%016llx",
+                     phase, frame, info.width, info.height,
+                     GetVulkanFormatName(info.format),
+                     pixel_count ? sum / static_cast<double>(pixel_count) : 0.0,
+                     center_count ? center_sum / static_cast<double>(center_count) : 0.0,
+                     distinct_count, static_cast<unsigned long long>(digest));
+            if (!prefix.IsEmpty())
+            {
+                const AnsiString path = prefix + "_p" + AnsiString::numberOf(phase)
+                    + "_" + AnsiString::numberOf(info.width) + "x" + AnsiString::numberOf(info.height)
+                    + "_" + AnsiString(GetVulkanFormatName(info.format)) + ".raw";
+                if (hgl::filesystem::SaveMemoryToFile(hgl::ToOSString(path), pixels.GetData(), pixels.size())
+                    != static_cast<hgl::int64>(pixels.size()))
+                {
+                    GLogWarning(u8"[CSSE] phase dump failed: %s", path.c_str());
+                }
+                else
+                {
+                    GLogInfo(u8"[CSSE][DUMP] saved %s (%u bytes)", path.c_str(),
+                             static_cast<unsigned>(pixels.size()));
+                }
+            }
+        });
+    }
+
+    bool Edge(const bool down, bool &previous)
+    {
+        const bool pressed = down && !previous;
+        previous = down;
+        return pressed;
+    }
+
+    void PollControls()
+    {
+        auto input = ecs_context ? ecs_context->GetSystem<InputSystem>() : nullptr;
+        if (!input)
+            return;
+        bool changed = false;
+        if (Edge(input->IsKeyDown(io::KeyboardButton::_1), prev_1))
+        {
+            ground_selection = ground_selection == CardShadowSelection::Inherit
+                ? CardShadowSelection::SunFacingCard
+                : (ground_selection == CardShadowSelection::SunFacingCard
+                    ? CardShadowSelection::Disabled : CardShadowSelection::Inherit);
+            changed = true;
+        }
+        if (Edge(input->IsKeyDown(io::KeyboardButton::_2), prev_2))
+        {
+            ground_exclude = !ground_exclude;
+            changed = true;
+        }
+        if (Edge(input->IsKeyDown(io::KeyboardButton::_3), prev_3))
+        {
+            bill_selection = bill_selection == CardShadowSelection::Inherit
+                ? CardShadowSelection::SunFacingCard
+                : (bill_selection == CardShadowSelection::SunFacingCard
+                    ? CardShadowSelection::Disabled : CardShadowSelection::Inherit);
+            changed = true;
+        }
+        if (Edge(input->IsKeyDown(io::KeyboardButton::_4), prev_4))
+        {
+            bill_exclude = !bill_exclude;
+            changed = true;
+        }
+        if (Edge(input->IsKeyDown(io::KeyboardButton::_5), prev_5))
+        {
+            high_sun = !high_sun;
+            changed = true;
+        }
+        if (Edge(input->IsKeyDown(io::KeyboardButton::_6), prev_6))
+        {
+            ordinary_enabled = !ordinary_enabled;
+            changed = true;
+        }
+        if (changed && ApplyState())
+        {
+            GLogInfo(u8"[CSSE] ground=%s exclude=%d billboard=%s exclude=%d sun=%s ordinary=%s",
+                     SelectionName(ground_selection), ground_exclude ? 1 : 0,
+                     SelectionName(bill_selection), bill_exclude ? 1 : 0,
+                     high_sun ? "high" : "normal", ordinary_enabled ? "on" : "off");
+        }
+    }
+
+public:
+    CardShadowSelfExclusionApp()
+    {
+        ulre_example::ExampleConfig cfg;
+        cfg.env_prefix = "CSSE";
+        cfg.selfcheck_frame = 12u;
+        cfg.dump_frame = 12u;
+        SetupExampleConfig(cfg);
+    }
+
+    bool OnInit() override
+    {
+        if (const char *v = getenv("CSSE_AUTO"))
+            auto_demo = atoi(v) != 0;
+        if (const char *v = getenv("CSSE_PHASE_DUMP"))
+            phase_dump_prefix = v;
+        SetClearColor(Color4f(0.055f, 0.075f, 0.11f, 1.0f));
+        if (!InitScene())
+        {
+            GLogError(u8"[CSSE] init failed");
+            return false;
+        }
+        if (!auto_demo)
+        {
+            ground_selection = CardShadowSelection::Inherit;
+            bill_selection = CardShadowSelection::Disabled;
+            ApplyState();
+        }
+        GLogInfo(u8"[CSSE] ready: 1=ground selection 2=ground exclude 3=billboard selection 4=billboard exclude 5=high sun 6=ordinary");
+        return true;
+    }
+
+    void OnPreTick(double delta_time) override
+    {
+        (void)delta_time;
+        if (!auto_demo)
+        {
+            PollControls();
+            return;
+        }
+        const uint32_t next_frame = example_frame_seen + 1u;
+        const uint32_t phase = (next_frame <= 0u ? 0u : (next_frame - 1u) / kPhaseFrames);
+        ApplyPhase(phase < kPhaseCount ? phase : (kPhaseCount - 1u));
+        if (next_frame >= kPhaseFrames && (next_frame % kPhaseFrames) == 0u)
+            RequestPhaseReadback(phase < kPhaseCount ? phase : (kPhaseCount - 1u), next_frame);
+    }
+
+    void OnTick(double delta_time) override
+    {
+        (void)delta_time;
+        if (example_frame_seen == 1u || (example_frame_seen % 12u) == 0u)
+        {
+            const uint32_t published = shadow_system ? shadow_system->GetCardShadowPartitionPublishedMask() : 0u;
+            const uint32_t fallback = shadow_system ? shadow_system->GetCardShadowPartitionFallbackMask() : 0u;
+            const uint32_t unavailable = shadow_system ? shadow_system->GetCardShadowPartitionUnavailableMask() : 0u;
+            uint32_t receive_fact = 0u;
+            if (ground_entity)
+                if (const EntityGPU *row = ecs_context->EntityRenderState().EntityGPU().Row(
+                        ground_entity->GetEntityID()))
+                    receive_fact = row->shadow_receive;
+            GLogInfo(u8"[CSSE] frame=%u partition published=%u fallback=%u unavailable=%u ground_exclude=%d receive=%u request=%d",
+                     example_frame_seen, published, fallback, unavailable,
+                     ground_proxy && ground_proxy->GetCardShadowProxy().exclude_self ? 1 : 0,
+                     receive_fact,
+                     ground_entity && GetShadowExcludeSelfRequest(ground_entity) ? 1 : 0);
+        }
+    }
+};
+
+int os_main(int argc, os_char **argv)
+{
+    return RunFramework<CardShadowSelfExclusionApp>(
+        OS_TEXT("Card Shadow Self Exclusion (public exclude_self finite-frame example)"),
+        argc, argv, 1280, 720);
+}

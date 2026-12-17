@@ -5,3 +5,4 @@
 CreateProject(CascadeShadowMap               CascadeShadowMap.cpp)
 CreateProject(AlphaTestShadow                AlphaTestShadow.cpp)
 CreateProject(DualWorldShadows               DualWorldShadows.cpp)
+CreateProject(CardShadowSelfExclusion          CardShadowSelfExclusion.cpp)
