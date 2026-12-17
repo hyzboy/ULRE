@@ -19,8 +19,8 @@ enum class BufferUpdateClass
     Default        = 0,     // 默认
     CriticalPerFrame = 1,   // 关键帧数据 (相机, 每帧UBO)
     TransformData  = 2,     // 变换ID/数据缓冲区
-    MeshStatic     = 3,     // 静态VBO/IBO
-    MeshDynamic    = 4,     // 动态VBO/IBO
+    MeshStatic     = 3,     // 静态顶点缓冲/索引缓冲
+    MeshDynamic    = 4,     // 动态顶点缓冲/索引缓冲
     TextureTile    = 5,     // 瓦片/流式纹理
     Particle       = 6,     // 粒子位置数据
     Deferred       = 7,     // 可延迟到下一帧

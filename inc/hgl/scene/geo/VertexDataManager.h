@@ -30,8 +30,8 @@ namespace hgl::scene{
  * 通过 `AcquireVAB` 取得区间后写入。模型中顶点偏移为分配区间起点（顶点号，非字节），
  * 渲染时作为 push constant 的 vertex_base（顶点号）传给 SSBO 绘制路径。
  *
- * 顶点偏移计算（VBO 与 SSBO 顶点输入统一语义）：
- * - VBO 模式（传统 attribute fetch）：硬件自动用 firstVertex + 索引取顶点——
+ * 顶点偏移计算（顶点缓冲与 SSBO 顶点输入统一语义）：
+ * - 顶点缓冲模式（传统 attribute fetch）：硬件自动用 firstVertex + 索引取顶点——
  *   shader 无需任何处理（attribute 已按绝对顶点寻址）。
  * - SSBO 顶点输入模式（MeshShader 方向，stream_* 模块）：
  *   Vulkan 的 gl_VertexIndex（SPIR-V VertexIndex）在 indexed draw 中 =
@@ -68,7 +68,7 @@ protected:
     RangeAllocator vbo_data_chain; ///<顶点区间
     RangeAllocator ibo_data_chain; ///<索引区间
 
-    /// IBO 的**非拥有观察指针**。所有权按路径分流：
+    /// 索引缓冲的**非拥有观察指针**。所有权按路径分流：
     /// - allocator 路径：`ibo_handle` + `ibo_borrow`（所有权在分配器的句柄表里）；
     /// - device 直连路径：本对象自持裸指针（尚未迁入句柄表，由 R4 承接）。
     vk::IndexBuffer *   ibo;

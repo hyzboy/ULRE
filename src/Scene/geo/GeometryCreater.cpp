@@ -443,7 +443,7 @@ Geometry *CreateGeometry(vk::Device *device, const GeometryVertexFormat &geometr
         return nullptr;
     }
 
-    // 创建 IBO（如果需要）
+    // 创建索引缓冲（如果需要）
     if(index_count>0)
     {
         vk::IndexBuffer *ibo = pd->InitIBO(index_count, index_type, name+":IBO");

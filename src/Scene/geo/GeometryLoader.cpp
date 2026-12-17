@@ -347,7 +347,7 @@ namespace
         return true;
     }
 
-    // Read attributes/VBOs by semantic mapping, with automatic format fallback conversion
+    // Read attributes/顶点缓冲by semantic mapping, with automatic format fallback conversion
     bool ReadAttributesVBO(hgl::io::minipack::MiniPackReader *mpr,
                            GeometryData *geo_data,
                            const GeometryVertexFormat &geometry_vertex_format,
@@ -529,7 +529,7 @@ namespace
         return true;
     }
 
-    // Read indices into IBO (uniform uint32 indices)
+    // Read indices into index buffer(uniform uint32 indices)
     bool ReadIndicesData(hgl::io::minipack::MiniPackReader *mpr,
                          GeometryData *geo_data,
                          const GeometryHeader &header,
@@ -1635,7 +1635,7 @@ Geometry *LoadGeometryFromMiniPackBytes(vk::Device *device,const GeometryVertexF
 
         // 解析失败/需要格式转换/无队列 ⇒ 同步回退（经典路径，含转换逻辑），随后释放 staging。
         // v4 Cluster DAG 不再触发回退：准备阶段按同一常驻安全门读取 7 段直达 CPU 行镜像，
-        // VAB/IBO 走 Staging DMA；最终发布仍由拥有者线程的 RegisterMeshDrawParams 事务式完成。
+        // VAB/索引缓冲走 Staging DMA；最终发布仍由拥有者线程的 RegisterMeshDrawParams 事务式完成。
         bool classic_fallback = true;
 
         MiniPackMemory *mpm = nullptr;
@@ -1692,7 +1692,7 @@ Geometry *LoadGeometryFromMiniPackBytes(vk::Device *device,const GeometryVertexF
             }
         }
 
-        // ── DMA 路径：纯 device-local 几何 + 每 VAB/IBO 一个 BufferToBuffer 任务 ──
+        // ── DMA 路径：纯 device-local 几何 + 每 VAB/索引缓冲一个 BufferToBuffer 任务 ──
         GeometryData *geo_data = CreateGeometryData(device, geometry_vertex_format, header.vertexCount,
                                                     vk::BufferAllocPolicy::GPUDeviceLocal);
         if (!geo_data)

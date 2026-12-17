@@ -101,7 +101,7 @@ namespace hgl::scene
     /**
     * 初始化顶点数据管理器
     * @param vbo_size VAB大小
-    * @param ibo_size IBO大小
+    * @param ibo_size 索引缓冲大小
     * @param index_type 索引类型
     */
     bool VertexDataManager::Init(const VkDeviceSize vbo_size,const VkDeviceSize ibo_size,const vk::IndexType index_type)

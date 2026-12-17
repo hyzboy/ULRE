@@ -13,8 +13,8 @@ namespace hgl::vk{
 
 /**
  * 原始类型数据访问器（单元素类型）
- * CN: 用于单通道 VBO 和 IndexBuffer 的轻量级包装器
- * EN: Lightweight wrapper for single-channel VBO and IndexBuffer
+ * CN: 用于单通道顶点缓冲和 IndexBuffer 的轻量级包装器
+ * EN: Lightweight wrapper for single-channel 顶点缓冲 and IndexBuffer
  *
  * 提供与 VertexAttribDataAccess 兼容的接口，但直接返回原始指针
  *
@@ -454,7 +454,7 @@ using IndexAccessorU8  = TypedArrayView<RawDataAccess<uint8>>;
 using IndexAccessorU16 = TypedArrayView<RawDataAccess<uint16>>;
 using IndexAccessorU32 = TypedArrayView<RawDataAccess<uint32>>;
 
-// 单通道原始类型访问器（用于单通道 VBO）
+// 单通道原始类型访问器（用于单通道顶点缓冲）
 using RawAccessorU8    = TypedArrayView<RawDataAccess<uint8>>;
 using RawAccessorI8    = TypedArrayView<RawDataAccess<int8>>;
 using RawAccessorU16   = TypedArrayView<RawDataAccess<uint16>>;

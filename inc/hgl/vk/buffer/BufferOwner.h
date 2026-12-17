@@ -85,12 +85,12 @@ struct DeviceBufferData
  * BufferKind — 载荷的 Buffer 子类判别位。
  *
  * 为什么需要：Buffer 句柄表（`GenerationalSlotMap<BufferTag, BufferOwner>`）的载荷
- * 取**基类**，这样 VAB / IBO / Buffer / 间接缓冲可以共用同一张表与同一个域。
- * 但 `ResourceHandle` 的位布局里没有子类字段，句柄本身无法区分「这是 IBO 还是 VAB」。
- * 于是把判别位放在载荷上：按 IBO 解析时必须核对 `GetBufferKind()==Index`，
- * 否则 `static_cast<IndexBuffer *>` 就是把 VAB 当 IBO 用的类型混淆。
+ * 取**基类**，这样 VAB / 索引缓冲 / Buffer / 间接缓冲可以共用同一张表与同一个域。
+ * 但 `ResourceHandle` 的位布局里没有子类字段，句柄本身无法区分「这是索引缓冲还是 VAB」。
+ * 于是把判别位放在载荷上：按索引缓冲解析时必须核对 `GetBufferKind()==Index`，
+ * 否则 `static_cast<IndexBuffer *>` 就是把 VAB 当索引缓冲用的类型混淆。
  *
- * `Unknown` 是**未纳入所有权**的诚实标记：四个内置子类（VAB/IBO/Buffer/
+ * `Unknown` 是**未纳入所有权**的诚实标记：四个内置子类（VAB / 索引缓冲 / Buffer/
  * 间接缓冲）在构造函数里各自置位，仍留在 `Unknown` 的载荷即「尚未接入句柄表的
  * 自定义子类」，按句柄解析时一律被 kind 门拒绝。
  */

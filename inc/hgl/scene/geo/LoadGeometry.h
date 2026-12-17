@@ -66,7 +66,7 @@ namespace hgl::scene
      *
      * 全部顶点属性格式与 geometry_vertex_format 精确一致、且索引为 U32（或无索引）时，
      * 创建纯 device-local 的 GeometryData（BufferAllocPolicy::GPUDeviceLocal），
-     * 由上传队列把各 VAB/IBO 从 staging DMA 填充；v4 Cluster DAG（若声明）在准备阶段
+     * 由上传队列把各 VAB/索引缓冲从 staging DMA 填充；v4 Cluster DAG（若声明）在准备阶段
      * 经与同步路径相同的快速安全门直达 CPU 行镜像并挂到 Geometry，不阻止 DMA。
      * 任一属性需要格式转换（如 Normal float3→RG8/Half2、TexCoord→Half2、U8/U16 索引展开）
      * 或解析/校验失败才回退到同步解析 LoadGeometryFromMiniPackBytes。两条路径

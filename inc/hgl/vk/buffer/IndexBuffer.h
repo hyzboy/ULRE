@@ -6,13 +6,13 @@
 namespace hgl::vk{
 
 /**
- * IBO 的 VkBuffer usage 唯一口径 —— 三条创建路径必须共用本函数。
+ * 索引缓冲的 VkBuffer usage 唯一口径 —— 三条创建路径必须共用本函数。
  *
  * INDEX：索引绘制。STORAGE + SHADER_DEVICE_ADDRESS：SSBO 顶点输入查表与 BDA 寻址。
  * TRANSFER_DST：被 DMA 上传写入。TRANSFER_SRC：作为真实 copy 命令的**源**。
  *
  * TRANSFER_SRC 是 rhp-buffer-transfer-cap 补上的能力位。此前 GPUDeviceLocal /
- * StagedUpload / GPUOnly / ReBar 四条 policy 全都不带它，IBO 只能当 copy 的目标、
+ * StagedUpload / GPUOnly / ReBar 四条 policy 全都不带它，索引缓冲只能当 copy 的目标、
  * 不能当源，于是 GPU 侧搬迁与读回只能绕道 VKBufferReadback 这类自带 fence +
  * vkQueueWaitIdle 的旁路，拿不到可交接的提交凭据。
  *

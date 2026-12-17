@@ -43,14 +43,14 @@ protected:
 
 protected:
 
-    /// IBO 的**非拥有观察指针**：真正的所有权由派生类按创建路径持有
+    /// 索引缓冲的**非拥有观察指针**：真正的所有权由派生类按创建路径持有
     /// （device 直连自持裸指针 / BufferManager 句柄表 / VDM 共享块）。
     vk::IndexBuffer *   ibo;
 
     virtual vk::IndexBuffer *CreateIndexBuffer(const uint32_t ic,const vk::IndexType &it,const AnsiString &name)=0;
 
     /**
-     * 交回上一次 `CreateIndexBuffer` 得到的 IBO，并把 `ibo` 置空。
+     * 交回上一次 `CreateIndexBuffer` 得到的索引缓冲，并把 `ibo` 置空。
      *
      * 基类**不得**直接 `delete ibo`：BM 路径那样会绕过登记留下悬空身份，
      * VDM 路径那样会销毁多个几何共享的同一块索引缓冲（跨几何双 free）。
@@ -99,7 +99,7 @@ public:
             uint32_t        GetIndexCount   ()const{return index_count;}
 
             /**
-             * 本 IBO 的托管句柄（没有托管身份时返回无效句柄）。
+             * 本索引缓冲的托管句柄（没有托管身份时返回无效句柄）。
              *
              * 基类只观察裸指针；句柄是 `BufferTag` 粒度的访问身份，与本体
              * `BufferObjectHandle` 不是同一个东西，也不能由裸指针反推。派生类

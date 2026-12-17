@@ -158,7 +158,7 @@ vk::IndexBuffer *GeometryData::InitIBO(const int ic,vk::IndexType it,const AnsiS
     {
         DestroyIBO();
 
-        // 旧 IBO 没能退休（设备未静默 / 仍有别的借用）⇒ 绝不覆盖观察指针去建新的：
+        // 旧索引缓冲没能退休（设备未静默 / 仍有别的借用）⇒ 绝不覆盖观察指针去建新的：
         // 那会让旧缓冲失去唯一的退休入口。fail-closed：本次重建失败，调用方可重试。
         if(ibo)
             return(nullptr);
@@ -176,13 +176,13 @@ vk::IndexBuffer *GeometryData::InitIBO(const int ic,vk::IndexType it,const AnsiS
 
 void GeometryData::UnmapAll()
 {
-    // VAB/IBO 访问已由 TypedArrayView 自动管理
+    // VAB/索引缓冲访问已由 TypedArrayView 自动管理
 }
 
 namespace
 {
     /**
-    * 直接使用VulkanDevice创建VAB/IBO,并在释构时释放
+    * 直接使用VulkanDevice创建VAB/索引缓冲,并在释构时释放
     */
     class GeometryDataPrivateBuffer:public GeometryData
     {
@@ -239,14 +239,14 @@ namespace
     };//class GeometryDataPrivateBuffer:public GeometryData
 
     /**
-    * 使用BufferManager创建VAB/IBO,并在析构时通过BufferManager释放
+    * 使用BufferManager创建VAB/索引缓冲,并在析构时通过BufferManager释放
     */
     class GeometryDataPrivateBufferBM:public GeometryData
     {
         BufferManager *buffer_manager;
         vk::BufferAllocPolicy policy;
 
-        BufferHandle ibo_handle;    ///<IBO 的拥有句柄（所有权在 BufferManager 的句柄表里）
+        BufferHandle ibo_handle;    ///<索引缓冲的拥有句柄（所有权在 BufferManager 的句柄表里）
         vk::BufferBorrow ibo_borrow;    ///<带租约借用，保证基类的观察指针不悬空
         ResourceHolderShare<BufferTag> ibo_share; ///<共享使用权益：仍在用 ⇒ 不得全局退休
 
@@ -457,7 +457,7 @@ namespace
     };//class GeometryDataPrivateBufferBM:public GeometryData
 
     /**
-    * 使用VertexDataManager分配VAB/IBO，在本类析构时归还数据
+    * 使用VertexDataManager分配VAB/索引缓冲，在本类析构时归还数据
     */
     class GeometryDataVDM:public GeometryData
     {
@@ -551,7 +551,7 @@ namespace
             return vdm->GetIBO();
         }
 
-        /// VDM 的 IBO 由多个几何共享，本对象只持有区间句柄，**不拥有**缓冲。
+        /// VDM 的索引缓冲由多个几何共享，本对象只持有区间句柄，**不拥有**缓冲。
         /// 因此这里只断开观察指针，真正的归还发生在析构的 `ReleaseIB(ib_allocation)`。
         void DestroyIBO() override
         {
@@ -581,7 +581,7 @@ GeometryData *CreateGeometryData(vk::Device *dev,const GeometryVertexFormat &gvf
     if(vc<=0)return(nullptr);
     if(gvf.GetCount()==0)return(nullptr);
 
-    // TODO: Route VAB/IBO creation through BufferManager while keeping GeometryData API stable.
+    // TODO: Route VAB/索引缓冲creation through BufferManager while keeping GeometryData API stable.
     return(new GeometryDataPrivateBuffer(dev,gvf,vc,vk::BufferAllocPolicy::GPUOnly));
 }
 
@@ -591,7 +591,7 @@ GeometryData *CreateGeometryData(vk::Device *dev,const GeometryVertexFormat &gvf
     if(vc<=0)return(nullptr);
     if(gvf.GetCount()==0)return(nullptr);
 
-    // TODO: Route VAB/IBO creation through BufferManager while keeping GeometryData API stable.
+    // TODO: Route VAB/索引缓冲creation through BufferManager while keeping GeometryData API stable.
     return(new GeometryDataPrivateBuffer(dev,gvf,vc,policy));
 }
 

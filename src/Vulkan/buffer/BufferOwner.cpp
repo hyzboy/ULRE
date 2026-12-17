@@ -30,7 +30,7 @@ BufferOwner::~BufferOwner()
     else
     {
         // 与 StagedBuffer / ReBarBuffer 同一口径：销毁前先注销对象台账，
-        // 否则纯 device-local 缓冲（无 staged_source，如 GPUDeviceLocal 的 IBO）
+        // 否则纯 device-local 缓冲（无 staged_source，如 GPUDeviceLocal 的索引缓冲）
         // 会在设备析构时留下一条陈旧的 BUFFER 记录，被报成假泄漏。
         Device *owner = Device::FromDevice(device);
         if (owner && buf.buffer)
