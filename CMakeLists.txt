@@ -256,7 +256,13 @@ target_link_libraries(ULRE.SceneGraph         PRIVATE toml11::toml11)
 #   · TestDebugBridgeLifecycle 直接包含 DebugBridgeProtocol.h（见 src/ecs/CMakeLists.txt）
 # find_package(nlohmann_json) 已在 add_subdirectory(src) 之前完成（见上方）。
 if(ULRE_ENABLE_DEBUG_BRIDGE)
-    target_link_libraries(ULRE.Vulkan PRIVATE nlohmann_json::nlohmann_json)
+    # DebugBridgeServer.cpp 直接调用 ECS Core（诊断/剖析）与 CMUtil JsonTool；
+    # 只链接 ULRE.Vulkan 的轻量测试也必须能解析这些符号，因此显式声明 PRIVATE 依赖
+    # （静态库的 PRIVATE 依赖会以 LINK_ONLY 传播到最终可执行文件，不污染公共头）。
+    target_link_libraries(ULRE.Vulkan PRIVATE
+        nlohmann_json::nlohmann_json
+        CMUtil
+        ULRE.ECS.Core)
 endif()
 
 # 消费 inc/hgl/asset/generated/*.gen.h 的核心库必须在代码生成之后编译；
