@@ -45,13 +45,13 @@ namespace hgl::ecs
         char buffer[1024];
         vsnprintf(buffer, sizeof(buffer), inFMT, list);
         va_end(list);
-        MLogInfo(ECSTick, "[Jolt] %s", buffer);
+        MLogInfoF(ECSTick,"[Jolt] {}", buffer);
     }
 
 #ifdef JPH_ENABLE_ASSERTS
     static bool JoltAssertFailedImpl(const char *inExpression, const char *inMessage, const char *inFile, JPH::uint inLine)
     {
-        MLogError(ECSTick, "[Jolt Assert] %s:%u: (%s) %s", inFile, inLine, inExpression, inMessage ? inMessage : "");
+        MLogErrorF(ECSTick,"[Jolt Assert] {}:{}: ({}) {}", inFile, inLine, inExpression, inMessage ? inMessage : "");
         return true;
     }
 #endif
@@ -368,8 +368,8 @@ namespace hgl::ecs
         JPH::Shape::ShapeResult shapeResult = compound->Create(*impl->temp_allocator);
         if (!shapeResult.IsValid())
         {
-            MLogError(ECSTick, "[JoltPhysicsSystem] Failed to create shape for Entity %u: %s",
-                      entity->GetEntityID(), shapeResult.GetError().c_str());
+            MLogErrorF(ECSTick,"[JoltPhysicsSystem] Failed to create shape for Entity {}: {}",
+                      entity->GetEntityID().index, shapeResult.GetError().c_str());
             return 0xFFFFFFFFu;
         }
 
@@ -428,7 +428,7 @@ namespace hgl::ecs
 
         if (body_id.IsInvalid())
         {
-            MLogError(ECSTick, "[JoltPhysicsSystem] Failed to CreateAndAddBody for Entity %u", entity->GetEntityID());
+            MLogErrorF(ECSTick,"[JoltPhysicsSystem] Failed to CreateAndAddBody for Entity {}", entity->GetEntityID().index);
             return 0xFFFFFFFFu;
         }
 

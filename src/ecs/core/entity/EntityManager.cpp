@@ -33,14 +33,14 @@ namespace hgl::ecs
         if (!IsValidID(id))
         {
             #ifdef _DEBUG
-            LogWarning("[EntityManager] Attempting to destroy invalid entity ID");
+            LogWarningF("[EntityManager] Attempting to destroy invalid entity ID");
             #endif
             return;
         }
 
         EntitySlot& slot = slots[id.index];
     #if ULRE_ECS_DEBUG_API
-        LogDebug("[EntityManager] DestroyEntity id=(%u,%u) has_entity=%d",
+        LogDebugF("[EntityManager] DestroyEntity id=({},{}) has_entity={}",
              id.index,
              id.generation,
              slot.entity ? 1 : 0);
@@ -55,7 +55,7 @@ namespace hgl::ecs
         // 任何旧 EntityID 都不可能再命中（32 位下实际不可达，属于兜底而非路径）。
         if (slot.generation == UINT32_MAX)
         {
-            LogWarning("[EntityManager] slot %u exhausted its 32-bit generation; retiring the slot",
+            LogWarningF("[EntityManager] slot {} exhausted its 32-bit generation; retiring the slot",
                        id.index);
             return;
         }
@@ -95,7 +95,7 @@ namespace hgl::ecs
         size_t detach_count = 0;
 
     #if ULRE_ECS_DEBUG_API
-        LogDebug("[EntityManager] Clear begin slots=%zu", slots.size());
+        LogDebugF("[EntityManager] Clear begin slots={}", slots.size());
     #endif
 
         for (auto& slot : slots)
@@ -115,7 +115,7 @@ namespace hgl::ecs
         next_index = 0;
 
     #if ULRE_ECS_DEBUG_API
-        LogDebug("[EntityManager] Clear end detached=%zu", detach_count);
+        LogDebugF("[EntityManager] Clear end detached={}", detach_count);
     #endif
     }
 

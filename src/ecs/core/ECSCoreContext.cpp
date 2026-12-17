@@ -72,7 +72,7 @@ namespace hgl::ecs
         if (!notifying_entity_lifecycle && !mutating_component)
             return true;
 
-        LogError(u8"实体生命周期或组件生命周期回调期间不能修改实体或组件生命周期");
+        LogErrorF("实体生命周期或组件生命周期回调期间不能修改实体或组件生命周期");
         return false;
     }
 

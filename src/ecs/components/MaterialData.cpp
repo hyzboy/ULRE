@@ -92,8 +92,7 @@ namespace hgl::ecs
     {
         if (!hgl::mtl::IsValidMaterialTextureName(name))
         {
-            MLogError(ECSCore, 
-                "[MaterialData] Texture authoring rejected invalid name=%s",
+            MLogErrorF(ECSCore,"[MaterialData] Texture authoring rejected invalid name={}",
                 name.c_str());
             return false;
         }
@@ -102,8 +101,7 @@ namespace hgl::ecs
         // 采样器不是授权数据（Bindless 预设统一管理）⇒ 这里不再校验。
         if (!resource.HasSource(GetTextureManager()))
         {
-            MLogError(ECSCore, 
-                "[MaterialData] Texture authoring rejected empty handle name=%s",
+            MLogErrorF(ECSCore,"[MaterialData] Texture authoring rejected empty handle name={}",
                 name.c_str());
             return false;
         }
@@ -113,8 +111,7 @@ namespace hgl::ecs
                 name,
                 resource))
         {
-            MLogError(ECSCore, 
-                "[MaterialData] Texture authoring rejected upsert failed name=%s",
+            MLogErrorF(ECSCore,"[MaterialData] Texture authoring rejected upsert failed name={}",
                 name.c_str());
             return false;
         }
@@ -132,8 +129,7 @@ namespace hgl::ecs
     {
         if (!texture)
         {
-            MLogError(ECSCore, 
-                "[MaterialData] Texture authoring rejected null texture name=%s",
+            MLogErrorF(ECSCore,"[MaterialData] Texture authoring rejected null texture name={}",
                 name.c_str());
             return false;
         }
@@ -145,8 +141,7 @@ namespace hgl::ecs
 
         if (!tex_manager)
         {
-            MLogError(ECSCore, 
-                "[MaterialData] Texture authoring rejected no TextureManager name=%s",
+            MLogErrorF(ECSCore,"[MaterialData] Texture authoring rejected no TextureManager name={}",
                 name.c_str());
             return false;
         }
@@ -155,8 +150,7 @@ namespace hgl::ecs
 
         if (!handle.IsValid())
         {
-            MLogError(ECSCore, 
-                "[MaterialData] Texture authoring rejected wrap failed name=%s",
+            MLogErrorF(ECSCore,"[MaterialData] Texture authoring rejected wrap failed name={}",
                 name.c_str());
             return false;
         }
@@ -179,8 +173,7 @@ namespace hgl::ecs
     {
         if (!texture.IsValid() || !GetTextureManager())
         {
-            MLogError(ECSCore, 
-                "[MaterialData] Texture authoring rejected invalid handle name=%s",
+            MLogErrorF(ECSCore,"[MaterialData] Texture authoring rejected invalid handle name={}",
                 name.c_str());
             return false;
         }
@@ -261,8 +254,7 @@ namespace hgl::ecs
 
         if (!resource.GetGlobalSSBOBinding().IsValid())
         {
-            MLogError(ECSCore, 
-                "[MaterialData] Material data resource rejected missing active row ID type=%s ssbo_id=%u data_index=%u",
+            MLogErrorF(ECSCore,"[MaterialData] Material data resource rejected missing active row ID type={} ssbo_id={} data_index={}",
                 hgl::serialize::EnumNameOf(
                     resource.ssbo_type),
                 resource.ssbo_id,
@@ -440,7 +432,7 @@ namespace hgl::ecs
                 const hgl::mtl::FallbackMaterialRule &rule =
                     hgl::mtl::GetFallbackMaterialRule(resource_error);
 
-                MLogError(ECSCore, u8"[MaterialFallback] 材质 \"%s\" 声明为 required 的纹理缺少实际资源 "
+                MLogErrorF(ECSCore,"[MaterialFallback] 材质 \"{}\" 声明为 required 的纹理缺少实际资源 "
                           u8"=> 回退错误材质 %s（棋盘格；错误种类 %s，颜色=(%.2f,%.2f,%.2f,%.2f)）",
                           out_recipe.recipe_name.c_str(),
                           hgl::mtl::GetMaterialDomainName(rule.domain),

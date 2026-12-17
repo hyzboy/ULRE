@@ -25,7 +25,7 @@ namespace hgl::ecs
         const auto validation = scene::render::ValidateCardShadowProxyConfig(config);
         if (validation != scene::render::CardShadowProxyValidation::Ok)
         {
-            MLogWarning(ECSCore, u8"[ShadowProxy] 卡片阴影配置无效（validation=%u），配置已拒绝",
+            MLogWarningF(ECSCore,"[ShadowProxy] 卡片阴影配置无效（validation={}），配置已拒绝",
                         static_cast<unsigned>(validation));
             return false;
         }
@@ -39,7 +39,7 @@ namespace hgl::ecs
                         owner->GetEntityID(), context->GetShadowOwnerWorldDomain());
                 if (identity == scene::render::kInvalidShadowOwnerId)
                 {
-                    MLogError(ECSCore, u8"[ShadowProxy] reject exclude_self=true: entity owner identity unavailable");
+                    MLogErrorF(ECSCore,"[ShadowProxy] reject exclude_self=true: entity owner identity unavailable");
                     return false;
                 }
             }

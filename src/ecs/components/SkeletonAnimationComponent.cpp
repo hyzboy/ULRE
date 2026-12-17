@@ -120,7 +120,7 @@ namespace hgl::ecs
                 scene::GlobalSSBOType::BoneMatrixPool, count);
             if (first == hgl::vk::ActiveRowPool::InvalidRowID)
             {
-                MLogWarning(ECSCore, u8"[SkeletonAnimation] BoneMatrixPool 分配失败（joints=%u）", count);
+                MLogWarningF(ECSCore,"[SkeletonAnimation] BoneMatrixPool 分配失败（joints={}）", count);
                 return false;
             }
             bone_palette_offset = first;
@@ -132,7 +132,7 @@ namespace hgl::ecs
                                      static_cast<const void *>(joint_skin_matrices.GetData()),
                                      count))
         {
-            MLogWarning(ECSCore, u8"[SkeletonAnimation] BoneMatrixPool 上传失败（row=%u count=%u）",
+            MLogWarningF(ECSCore,"[SkeletonAnimation] BoneMatrixPool 上传失败（row={} count={}）",
                         bone_palette_offset, count);
             return false;
         }

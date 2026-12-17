@@ -54,7 +54,7 @@ namespace hgl
                         "[ECS RENDER] Render");
 
                     if(ULRE_DEBUG_ON(PhaseGraph))
-                        MLogInfo(PhaseGraph,"[ECS RENDER] Completed slice %d",slice_index);
+                        MLogInfoF(PhaseGraph,"[ECS RENDER] Completed slice {}",slice_index);
                 }
 
                 return true;
@@ -69,7 +69,7 @@ namespace hgl
 
             if (!context)
             {
-                MLogWarning(PhaseGraph, "[PhaseGraph] EnsureSystemGroupsRegistered called with null context");
+                MLogWarningF(PhaseGraph,"[PhaseGraph] EnsureSystemGroupsRegistered called with null context");
                 return;
             }
 
@@ -155,7 +155,7 @@ namespace hgl
             // phasegraph 通道：注册清单只在启动/新元素类型出现时打一次（含全表 DebugPrint）
             if (added && ULRE_DEBUG_ON(PhaseGraph))
             {
-                MLogInfo(PhaseGraph, "[PhaseGraph] Registered %zu system groups (total %zu)",
+                MLogInfoF(PhaseGraph,"[PhaseGraph] Registered {} system groups (total {})",
                          added, registry.GetAllGroups().size());
                 registry.DebugPrint();
             }
@@ -176,7 +176,7 @@ namespace hgl
             if(!Runner().ExecuteScheduledMainFrame(
                     "ForwardPass",RecordPhaseGraph,&record,deltaTime))
             {
-                MLogError(ECSCore, "[ECS RENDER] FramePassScheduler failed to record ForwardPass");
+                MLogErrorF(ECSCore,"[ECS RENDER] FramePassScheduler failed to record ForwardPass");
             }
         }
 
@@ -190,7 +190,7 @@ namespace hgl
             const bool graph_trace = ULRE_DEBUG_ON(PhaseGraph);
 
             if (graph_trace)
-                MLogInfo(PhaseGraph, "[ECS RENDER] ===== Frame Start (PhaseGraph with %d slices) =====",
+                MLogInfoF(PhaseGraph,"[ECS RENDER] ===== Frame Start (PhaseGraph with {} slices) =====",
                          graph.slices.GetCount());
 
             // ── 场景预处理（主光 CSM 阴影）已内聚到 BeginManagedRenderFrame（D6）──
@@ -202,7 +202,7 @@ namespace hgl
             render_runner.EndManagedRenderFrame(deltaTime);
 
             if (graph_trace)
-                MLogInfo(PhaseGraph, "[ECS RENDER] ===== Frame End (PhaseGraph) =====");
+                MLogInfoF(PhaseGraph,"[ECS RENDER] ===== Frame End (PhaseGraph) =====");
         }
 
         SceneStats GatherSceneStats(ECSContext* context)
@@ -246,7 +246,7 @@ namespace hgl
             {
                 for (const auto& group_name : stats.active_render_groups)
                 {
-                    MLogInfo(PhaseGraph, "[PhaseGraph]   active group: %s", group_name.c_str());
+                    MLogInfoF(PhaseGraph,"[PhaseGraph]   active group: {}", group_name.c_str());
                 }
             }
 
@@ -280,8 +280,7 @@ namespace hgl
             {
                 if (SystemGroupFromName(group.name.c_str()) == SystemGroupID::None)
                 {
-                    MLogWarning(PhaseGraph,
-                        "[PhaseGraph] 未知系统组名 '%s'（未在 kSystemGroupNames 里）⇒ 本组不启用；"
+                    MLogWarningF(PhaseGraph,"[PhaseGraph] 未知系统组名 '{}'（未在 kSystemGroupNames 里）⇒ 本组不启用；"
                         "系统侧 SetRenderElementType 与组名表必须同名",
                         group.name.c_str());
                 }

@@ -121,7 +121,7 @@ namespace hgl::ecs
 
         if (registry && handle.IsValid() && !registry->AcquireShare(handle, next_share))
         {
-            MLogError(ECSCore, u8"[GeometryData] 图元份额获取失败，拒绝建立绑定（已受理退休或身份失效）");
+            MLogErrorF(ECSCore,"[GeometryData] 图元份额获取失败，拒绝建立绑定（已受理退休或身份失效）");
             bind_handle = hgl::PrimitiveHandle();
         }
 

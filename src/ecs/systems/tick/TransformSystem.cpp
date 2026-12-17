@@ -23,14 +23,14 @@ namespace hgl::ecs
     TransformSystem::~TransformSystem()
     {
         if (ULRE_DEBUG_ON(Transform))
-            MLogInfo(ECSTick, "[TransformSystem] Destructor called, clearing transform_buffer...");
+            MLogInfoF(ECSTick,"[TransformSystem] Destructor called, clearing transform_buffer...");
 
         // Clean up transform_buffer when system is destroyed
         // This is created by this system in EnsureTransformBuffer(), so this system owns it
         SAFE_CLEAR(transform_buffer);
 
         if (ULRE_DEBUG_ON(Transform))
-            MLogInfo(ECSTick, "[TransformSystem] Destructor complete");
+            MLogInfoF(ECSTick,"[TransformSystem] Destructor complete");
     }
 
 
@@ -142,7 +142,7 @@ namespace hgl::ecs
             ++s_update_log_tick;
             if ((s_update_log_tick % 60u) == 1u)
             {
-                MLogInfo(ECSTick, "[TransformSystem] Update: movable_total=%u dirty=%u updated=%u skip_mask=%u skip_ver=%u",
+                MLogInfoF(ECSTick,"[TransformSystem] Update: movable_total={} dirty={} updated={} skip_mask={} skip_ver={}",
                          total_movable,
                          dirty_movable,
                          updated_movable,
@@ -428,7 +428,7 @@ namespace hgl::ecs
                     const glm::mat4 world = storage->GetWorldMatrix(handle);
                     const glm::vec3 pos(world[3]);
 
-                    MLogInfo(ECSTick, "[TransformSystem] SubmitTransformUpdates: static=%u dynamic=%u dynamic_base=%u first_dynamic_handle=%u world_pos=(%.3f, %.3f, %.3f)",
+                    MLogInfoF(ECSTick,"[TransformSystem] SubmitTransformUpdates: static={} dynamic={} dynamic_base={} first_dynamic_handle={} world_pos=({:.3f}, {:.3f}, {:.3f})",
                              static_count,
                              dynamic_count,
                              dynamic_base,
@@ -439,7 +439,7 @@ namespace hgl::ecs
                 }
                 else
                 {
-                    MLogInfo(ECSTick, "[TransformSystem] SubmitTransformUpdates: static=%u dynamic=%u dynamic_base=%u (no dynamic sample)",
+                    MLogInfoF(ECSTick,"[TransformSystem] SubmitTransformUpdates: static={} dynamic={} dynamic_base={} (no dynamic sample)",
                              static_count,
                              dynamic_count,
                              dynamic_base);

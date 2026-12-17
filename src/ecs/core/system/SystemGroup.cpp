@@ -21,14 +21,14 @@ namespace hgl
         {
             if (group.name.empty())
             {
-                MLogWarning(ECSCore, "[SystemGroup] Attempting to register group with empty name");
+                MLogWarningF(ECSCore,"[SystemGroup] Attempting to register group with empty name");
                 return;
             }
 
             auto it = groups.find(group.name);
             if (it != groups.end())
             {
-                MLogDebug(ECSCore, "[SystemGroup] Overwriting existing group: %s (phases %d-%d) -> (%d-%d)",
+                MLogDebugF(ECSCore,"[SystemGroup] Overwriting existing group: {} (phases {}-{}) -> ({}-{})",
                          group.name.c_str(),
                          static_cast<int>(it->second.startPhase),
                          static_cast<int>(it->second.endPhase),
@@ -37,7 +37,7 @@ namespace hgl
             }
             else
             {
-                MLogDebug(ECSCore, "[SystemGroup] Registering new group: %s (phases %d-%d)",
+                MLogDebugF(ECSCore,"[SystemGroup] Registering new group: {} (phases {}-{})",
                          group.name.c_str(),
                          static_cast<int>(group.startPhase),
                          static_cast<int>(group.endPhase));
@@ -87,18 +87,18 @@ namespace hgl
 
         void SystemGroupRegistry::DebugPrint() const
         {
-            MLogInfo(ECSCore, "[SystemGroup] === SystemGroup Registry ===");
-            MLogInfo(ECSCore, "[SystemGroup] Total groups: %zu", groups.size());
+            MLogInfoF(ECSCore,"[SystemGroup] === SystemGroup Registry ===");
+            MLogInfoF(ECSCore,"[SystemGroup] Total groups: {}", groups.size());
 
             for (const auto& [name, group] : groups)
             {
-                MLogInfo(ECSCore, "[SystemGroup]   %-12s [%3d - %3d]",
+                MLogInfoF(ECSCore,"[SystemGroup]   {:<12} [{:3} - {:3}]",
                          name.c_str(),
                          static_cast<int>(group.startPhase),
                          static_cast<int>(group.endPhase));
             }
 
-            MLogInfo(ECSCore, "[SystemGroup] ===================================");
+            MLogInfoF(ECSCore,"[SystemGroup] ===================================");
         }
 
     } // namespace ecs
