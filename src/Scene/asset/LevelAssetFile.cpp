@@ -31,7 +31,7 @@ namespace hgl::scene
         if (filename.EndsWithIgnoreCase(OS_TEXT(".level.fb")))
             return LoadLevelSpecFromFlatBuffers(filename, out_spec);
 
-        MLogError(ModelAsset, OS_TEXT("LoadLevelSpecFromFile: unsupported level file extension in ")
+        MLogError(ModelAsset,OS_TEXT("LoadLevelSpecFromFile: unsupported level file extension in ")
                   + filename);
         return false;
     }
@@ -42,7 +42,7 @@ namespace hgl::scene
         hgl::io::OpenFileInputStream opener(filename);
         if (!opener)
         {
-            MLogError(ModelAsset, OS_TEXT("LoadLevelSpecFromTOML: cannot open file ")
+            MLogError(ModelAsset,OS_TEXT("LoadLevelSpecFromTOML: cannot open file ")
                       + filename);
             return false;
         }
@@ -50,7 +50,7 @@ namespace hgl::scene
         const int64 size = opener->GetSize();
         if (size <= 0 || size > 16 * 1024 * 1024)
         {
-            MLogError(ModelAsset, OS_TEXT("LoadLevelSpecFromTOML: invalid file size in ")
+            MLogError(ModelAsset,OS_TEXT("LoadLevelSpecFromTOML: invalid file size in ")
                       + filename);
             return false;
         }
@@ -58,7 +58,7 @@ namespace hgl::scene
         hgl::AutoDeleteArray<char> buffer(static_cast<size_t>(size) + 1);
         if (!buffer || opener->Read(buffer.data(), size) != size)
         {
-            MLogError(ModelAsset, OS_TEXT("LoadLevelSpecFromTOML: read failed in ")
+            MLogError(ModelAsset,OS_TEXT("LoadLevelSpecFromTOML: read failed in ")
                       + filename);
             return false;
         }
@@ -74,7 +74,7 @@ namespace hgl::scene
         hgl::io::OpenFileInputStream opener(filename);
         if (!opener)
         {
-            MLogError(ModelAsset, OS_TEXT("LoadLevelSpecFromFlatBuffers: cannot open file ")
+            MLogError(ModelAsset,OS_TEXT("LoadLevelSpecFromFlatBuffers: cannot open file ")
                       + filename);
             return false;
         }
@@ -82,7 +82,7 @@ namespace hgl::scene
         const int64 size = opener->GetSize();
         if (size <= 0 || size > 64 * 1024 * 1024)
         {
-            MLogError(ModelAsset, OS_TEXT("LoadLevelSpecFromFlatBuffers: invalid file size in ")
+            MLogError(ModelAsset,OS_TEXT("LoadLevelSpecFromFlatBuffers: invalid file size in ")
                       + filename);
             return false;
         }
@@ -90,7 +90,7 @@ namespace hgl::scene
         hgl::AutoDeleteArray<uint8> buffer(static_cast<size_t>(size));
         if (!buffer || opener->Read(buffer.data(), size) != size)
         {
-            MLogError(ModelAsset, OS_TEXT("LoadLevelSpecFromFlatBuffers: read failed in ")
+            MLogError(ModelAsset,OS_TEXT("LoadLevelSpecFromFlatBuffers: read failed in ")
                       + filename);
             return false;
         }
@@ -104,7 +104,7 @@ namespace hgl::scene
     {
         if (spec.schema != 1 || spec.name.Length() == 0)
         {
-            MLogError(ModelAsset, OS_TEXT("SaveLevelSpecToFlatBuffers: invalid scene specification"));
+            MLogErrorF(ModelAsset,"SaveLevelSpecToFlatBuffers: invalid scene specification");
             return false;
         }
 
@@ -112,14 +112,14 @@ namespace hgl::scene
         // 从表里取值做校验，等于让「能否落盘」依赖 TOML 编码器；现在这条依赖没有了。
         if (!ValidateRelationships(spec))
         {
-            MLogError(ModelAsset, OS_TEXT("SaveLevelSpecToFlatBuffers: invalid scene relationships"));
+            MLogErrorF(ModelAsset,"SaveLevelSpecToFlatBuffers: invalid scene relationships");
             return false;
         }
 
         hgl::ValueArray<uint8> buffer;
         if (!hgl::serialize::fb::EncodeToFlatBuffers<LevelSpec>(buffer, spec))
         {
-            MLogError(ModelAsset, OS_TEXT("SaveLevelSpecToFlatBuffers: serialization failed"));
+            MLogErrorF(ModelAsset,"SaveLevelSpecToFlatBuffers: serialization failed");
             return false;
         }
 
@@ -127,7 +127,7 @@ namespace hgl::scene
             hgl::io::CreateFileOutputStream(filename));
         if (!output)
         {
-            MLogError(ModelAsset, OS_TEXT("SaveLevelSpecToFlatBuffers: cannot create file ")
+            MLogError(ModelAsset,OS_TEXT("SaveLevelSpecToFlatBuffers: cannot create file ")
                       + filename);
             return false;
         }
@@ -135,7 +135,7 @@ namespace hgl::scene
         if (output->Write(buffer.GetData(), buffer.GetCount())
             != static_cast<int64>(buffer.GetCount()))
         {
-            MLogError(ModelAsset, OS_TEXT("SaveLevelSpecToFlatBuffers: write failed in ")
+            MLogError(ModelAsset,OS_TEXT("SaveLevelSpecToFlatBuffers: write failed in ")
                       + filename);
             return false;
         }
@@ -150,14 +150,14 @@ namespace hgl::scene
     {
         if (!data || size == 0 || size > 64 * 1024 * 1024)
         {
-            MLogError(ModelAsset, OS_TEXT("ParseLevelSpecFromFlatBuffers: invalid buffer in ")
+            MLogError(ModelAsset,OS_TEXT("ParseLevelSpecFromFlatBuffers: invalid buffer in ")
                       + OSString(debug_name));
             return false;
         }
 
         if (!hgl::serialize::fb::VerifyBuffer<LevelSpec>(data, size))
         {
-            MLogError(ModelAsset, OS_TEXT("ParseLevelSpecFromFlatBuffers: verification failed in ")
+            MLogError(ModelAsset,OS_TEXT("ParseLevelSpecFromFlatBuffers: verification failed in ")
                       + OSString(debug_name));
             return false;
         }
@@ -168,21 +168,21 @@ namespace hgl::scene
         if (!hgl::serialize::fb::DecodeFromFlatBuffers<LevelSpec>(
                 static_cast<const uint8_t *>(data), size, out_spec))
         {
-            MLogError(ModelAsset, OS_TEXT("ParseLevelSpecFromFlatBuffers: decode failed in ")
+            MLogError(ModelAsset,OS_TEXT("ParseLevelSpecFromFlatBuffers: decode failed in ")
                       + OSString(debug_name));
             return false;
         }
 
         if (out_spec.schema != 1 || out_spec.name.Length() == 0)
         {
-            MLogError(ModelAsset, OS_TEXT("ParseLevelSpecFromFlatBuffers: invalid schema or name in ")
+            MLogError(ModelAsset,OS_TEXT("ParseLevelSpecFromFlatBuffers: invalid schema or name in ")
                       + OSString(debug_name));
             return false;
         }
 
         if (!ValidateRelationships(out_spec))
         {
-            MLogError(ModelAsset, OS_TEXT("ParseLevelSpecFromFlatBuffers: semantic validation failed in ")
+            MLogError(ModelAsset,OS_TEXT("ParseLevelSpecFromFlatBuffers: semantic validation failed in ")
                       + OSString(debug_name));
             return false;
         }
@@ -556,13 +556,13 @@ namespace hgl::scene
 
         if (!content || size == 0)
         {
-            MLogError(ModelAsset, OS_TEXT("ParseLevelSpec: empty content in ") + OSString(debug_name));
+            MLogError(ModelAsset,OS_TEXT("ParseLevelSpec: empty content in ") + OSString(debug_name));
             return false;
         }
 
         if (size > 0x7FFFFFFFu || std::memchr(content, '\0', size))
         {
-            MLogError(ModelAsset, OS_TEXT("ParseLevelSpec: invalid content size or embedded null in ")
+            MLogError(ModelAsset,OS_TEXT("ParseLevelSpec: invalid content size or embedded null in ")
                       + OSString(debug_name));
             return false;
         }
@@ -572,7 +572,7 @@ namespace hgl::scene
 
         if (!hgl::serialize::FromTomlText(content, size, root, &toml_error))
         {
-            MLogError(ModelAsset, OS_TEXT("ParseLevelSpec: TOML parse error in ")
+            MLogError(ModelAsset,OS_TEXT("ParseLevelSpec: TOML parse error in ")
                       + OSString(debug_name) + OS_TEXT(": ")
                       + ToOSString(toml_error.Format().c_str()));
             return false;
@@ -580,7 +580,7 @@ namespace hgl::scene
 
         if (!root.IsTable())
         {
-            MLogError(ModelAsset, OS_TEXT("ParseLevelSpec: root is not a table in ")
+            MLogError(ModelAsset,OS_TEXT("ParseLevelSpec: root is not a table in ")
                       + OSString(debug_name));
             return false;
         }
@@ -592,7 +592,7 @@ namespace hgl::scene
 
             if (!schema_node || !schema_node->GetInt(schema_value) || schema_value != 1)
             {
-                MLogError(ModelAsset, OS_TEXT("ParseLevelSpec: unsupported schema in ")
+                MLogError(ModelAsset,OS_TEXT("ParseLevelSpec: unsupported schema in ")
                           + OSString(debug_name));
                 return false;
             }
@@ -604,7 +604,7 @@ namespace hgl::scene
 
             if (!nodes_node || !nodes_node->IsArray())
             {
-                MLogError(ModelAsset, OS_TEXT("ParseLevelSpec: missing 'nodes' array in ")
+                MLogError(ModelAsset,OS_TEXT("ParseLevelSpec: missing 'nodes' array in ")
                           + OSString(debug_name));
                 return false;
             }
@@ -616,7 +616,7 @@ namespace hgl::scene
 
             if (materials_node && !materials_node->IsArray())
             {
-                MLogError(ModelAsset, OS_TEXT("ParseLevelSpec: materials must be an array in ")
+                MLogError(ModelAsset,OS_TEXT("ParseLevelSpec: materials must be an array in ")
                           + OSString(debug_name));
                 return false;
             }
@@ -626,7 +626,7 @@ namespace hgl::scene
         // 并不存在，展开成数组之后键校验看到的才是 `name` / `uri` / `required`。
         if (!NormalizeTextureTables(root))
         {
-            MLogError(ModelAsset, OS_TEXT("ParseLevelSpec: invalid material textures table in ")
+            MLogError(ModelAsset,OS_TEXT("ParseLevelSpec: invalid material textures table in ")
                       + OSString(debug_name));
             return false;
         }
@@ -643,13 +643,13 @@ namespace hgl::scene
             {
                 if (bad_path.IsEmpty())
                 {
-                    MLogError(ModelAsset, OS_TEXT("ParseLevelSpec: unknown key '")
+                    MLogError(ModelAsset,OS_TEXT("ParseLevelSpec: unknown key '")
                               + ToOSString(bad_key.c_str()) + OS_TEXT("' in ")
                               + OSString(debug_name));
                 }
                 else
                 {
-                    MLogError(ModelAsset, OS_TEXT("ParseLevelSpec: unknown key '")
+                    MLogError(ModelAsset,OS_TEXT("ParseLevelSpec: unknown key '")
                               + ToOSString(bad_key.c_str()) + OS_TEXT("' at '")
                               + ToOSString(bad_path.c_str()) + OS_TEXT("' in ")
                               + OSString(debug_name));
@@ -665,7 +665,7 @@ namespace hgl::scene
 
             if (!hgl::serialize::ReadFromValue(root, out_spec, &archive))
             {
-                MLogError(ModelAsset, OS_TEXT("ParseLevelSpec: field '")
+                MLogError(ModelAsset,OS_TEXT("ParseLevelSpec: field '")
                           + ToOSString(archive.FailedPath()) + OS_TEXT("' is invalid (")
                           + ToOSString(archive.ErrorMessage()) + OS_TEXT(") in ")
                           + OSString(debug_name));
@@ -675,7 +675,7 @@ namespace hgl::scene
 
         if (out_spec.name.IsEmpty())
         {
-            MLogError(ModelAsset, OS_TEXT("ParseLevelSpec: missing 'name' in ")
+            MLogError(ModelAsset,OS_TEXT("ParseLevelSpec: missing 'name' in ")
                       + OSString(debug_name));
             return false;
         }
@@ -689,14 +689,14 @@ namespace hgl::scene
         // 以下全是**跨字段策略**，不属于「字段规约」，因此留在解析层。
         if (!ValidateMaterialTables(root, out_spec))
         {
-            MLogError(ModelAsset, OS_TEXT("ParseLevelSpec: invalid material table in ")
+            MLogError(ModelAsset,OS_TEXT("ParseLevelSpec: invalid material table in ")
                       + OSString(debug_name));
             return false;
         }
 
         if (!ValidateRelationships(out_spec))
         {
-            MLogError(ModelAsset, OS_TEXT("ParseLevelSpec: invalid material/node reference, type, or transform in ")
+            MLogError(ModelAsset,OS_TEXT("ParseLevelSpec: invalid material/node reference, type, or transform in ")
                       + OSString(debug_name));
             return false;
         }

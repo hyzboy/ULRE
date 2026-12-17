@@ -81,7 +81,7 @@ namespace hgl::scene
 
             if(!geo)
             {
-                MLogError(SceneAsset, u8"[GeometryAsset] 内置几何体创建失败（%s）",
+                MLogErrorF(SceneAsset,"[GeometryAsset] 内置几何体创建失败（{}）",
                           reinterpret_cast<const char *>(GetResourceId().c_str()));
                 payload_state=PayloadState::LoadFailed;
                 return(false);
@@ -98,7 +98,7 @@ namespace hgl::scene
 
         if(!geo)
         {
-            MLogError(SceneAsset, u8"[GeometryAsset] 几何文件加载失败（%s）",
+            MLogErrorF(SceneAsset,"[GeometryAsset] 几何文件加载失败（{}）",
                       reinterpret_cast<const char *>(GetResourceId().c_str()));
             payload_state=PayloadState::LoadFailed;
             return(false);
@@ -160,7 +160,7 @@ namespace hgl::scene
     {
         if(!device)
         {
-            MLogError(SceneAsset, u8"[GeometryAsset] SetupFromSpec 时未绑定设备");
+            MLogErrorF(SceneAsset,"[GeometryAsset] SetupFromSpec 时未绑定设备");
             return(false);
         }
 
@@ -185,7 +185,7 @@ namespace hgl::scene
 
         if(vertex_format.GetCount()==0)
         {
-            MLogError(SceneAsset, u8"[GeometryAsset] SetupFromSpec 得到空的顶点布局");
+            MLogErrorF(SceneAsset,"[GeometryAsset] SetupFromSpec 得到空的顶点布局");
             return(false);
         }
 
@@ -193,7 +193,7 @@ namespace hgl::scene
         {
             if(spec.file_path.IsEmpty())
             {
-                MLogError(SceneAsset, u8"[GeometryAsset] 文件几何体缺少路径");
+                MLogErrorF(SceneAsset,"[GeometryAsset] 文件几何体缺少路径");
                 return(false);
             }
 
@@ -221,7 +221,7 @@ namespace hgl::scene
     {
         if(filename.IsEmpty())
         {
-            MLogError(SceneAsset, u8"[GeometryAsset] SetupFromMiniPackFile 收到空文件名");
+            MLogErrorF(SceneAsset,"[GeometryAsset] SetupFromMiniPackFile 收到空文件名");
             return(false);
         }
 
@@ -239,13 +239,13 @@ namespace hgl::scene
     {
         if(!device)
         {
-            MLogError(SceneAsset, u8"[GeometryAsset] SetupRuntimeShell 时未绑定设备");
+            MLogErrorF(SceneAsset,"[GeometryAsset] SetupRuntimeShell 时未绑定设备");
             return(false);
         }
 
         if(format.GetCount()==0)
         {
-            MLogError(SceneAsset, u8"[GeometryAsset] SetupRuntimeShell 得到空的顶点布局");
+            MLogErrorF(SceneAsset,"[GeometryAsset] SetupRuntimeShell 得到空的顶点布局");
             return(false);
         }
 
@@ -331,7 +331,7 @@ namespace hgl::scene
         if(geometry)
         {
             // 同一句柄被提交两次（读盘与同步兜底撞车）：保留先到的那一份，丢弃后到的。
-            MLogWarning(SceneAsset, u8"[GeometryAsset] 重复提交几何体，忽略后到的（%s）",
+            MLogWarningF(SceneAsset,"[GeometryAsset] 重复提交几何体，忽略后到的（{}）",
                         reinterpret_cast<const char *>(GetResourceId().c_str()));
 
             if(!registry || registry->IsGPURetireOpen())
@@ -357,7 +357,7 @@ namespace hgl::scene
 
     void GeometryAsset::FailAsyncLoad(const char *reason)
     {
-        MLogError(SceneAsset, u8"[GeometryAsset] 加载失败：%s（%s）",
+        MLogErrorF(SceneAsset,"[GeometryAsset] 加载失败：{}（{}）",
                   reinterpret_cast<const char *>(GetResourceId().c_str()),
                   reason?reason:"未指明原因");
 

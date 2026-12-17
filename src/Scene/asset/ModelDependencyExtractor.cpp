@@ -56,7 +56,7 @@ namespace hgl::scene
 
             if(!NormalizeAssetRef(ref, declared_type, key))
             {
-                FLogWarning(u8"依赖引用无法规范化，已忽略：%s", ref.c_str());
+                FLogWarningF("依赖引用无法规范化，已忽略：{}", ref.c_str());
                 return false;
             }
 
@@ -118,7 +118,7 @@ namespace hgl::scene
         ModelPackDiagnostic diag;
         if(!ParseModelPack(pack_header_raw, header_len, payload_raw, payload_len, view, &diag))
         {
-            FLogError(u8"提取模型包依赖失败：%s（table=%u row=%d）",
+            FLogErrorF("提取模型包依赖失败：{}（table={} row={}）",
                       GetModelPackErrorName(diag.code), diag.table_type,
                       diag.row == 0xFFFFFFFFu ? -1 : static_cast<int>(diag.row));
             return false;
@@ -207,7 +207,7 @@ namespace hgl::scene
 
         if(!NormalizeAssetRef(scene_ref, AssetType::Model, root))
         {
-            FLogError(u8"提取场景依赖失败：场景引用无法规范化 %s", scene_ref.c_str());
+            FLogErrorF("提取场景依赖失败：场景引用无法规范化 {}", scene_ref.c_str());
             return false;
         }
 
@@ -216,7 +216,7 @@ namespace hgl::scene
         if(out_edge_count)
             *out_edge_count = written;
 
-        FLogInfo(u8"场景依赖已提取：%s 边=%d", root.MakeId().c_str(), written);
+        FLogInfoF("场景依赖已提取：{} 边={}", root.MakeId().c_str(), written);
 
         return true;
     }
@@ -232,7 +232,7 @@ namespace hgl::scene
 
         if(!content || content_size <= 0)
         {
-            FLogError(u8"提取配方依赖失败：内容为空 %s", recipe_ref.c_str());
+            FLogErrorF("提取配方依赖失败：内容为空 {}", recipe_ref.c_str());
             return false;
         }
 
@@ -249,7 +249,7 @@ namespace hgl::scene
         {
             if (spec.schema != 1 || spec.name.IsEmpty())
             {
-                FLogError(u8"提取配方依赖失败：FlatBuffers 配方身份字段非法 %s",
+                FLogErrorF("提取配方依赖失败：FlatBuffers 配方身份字段非法 {}",
                           recipe_ref.c_str());
                 return false;
             }
@@ -267,7 +267,7 @@ namespace hgl::scene
             const char *detail = data.parse_error.detail.IsEmpty()
                                ? "-" : data.parse_error.detail.c_str();
 
-            FLogError(u8"提取配方依赖失败：%s（%s，第 %d 行 %s）",
+            FLogErrorF("提取配方依赖失败：{}（{}，第 {} 行 {}）",
                       recipe_ref.c_str(),
                       ::hgl::mtl::GetMaterialRecipeFileParseResultName(result),
                       data.parse_error.line, detail);
@@ -346,7 +346,7 @@ namespace hgl::scene
         }
         else if (!NormalizeAssetRef(recipe_ref, AssetType::MaterialRecipe, root))
         {
-            FLogError(u8"提取配方依赖失败：配方引用无法规范化 %s", recipe_ref.c_str());
+            FLogErrorF("提取配方依赖失败：配方引用无法规范化 {}", recipe_ref.c_str());
             return false;
         }
 
@@ -355,7 +355,7 @@ namespace hgl::scene
         if(out_edge_count)
             *out_edge_count = written;
 
-        FLogInfo(u8"配方依赖已提取：%s 边=%d", root.MakeId().c_str(), written);
+        FLogInfoF("配方依赖已提取：{} 边={}", root.MakeId().c_str(), written);
 
         return true;
     }

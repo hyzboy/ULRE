@@ -43,7 +43,7 @@ namespace hgl::scene
         {
             // RenderTarget / TextureArray 来源没有「单张文件」可读：
             // RT 等 RenderTargetManager 绑定，数组在创建时就装配完了。
-            MLogError(SceneAsset, OS_TEXT("[TextureAsset] 非文件来源的句柄不支持同步加载（kind=%u, %s）"),
+            MLogErrorF(SceneAsset,"[TextureAsset] 非文件来源的句柄不支持同步加载（kind={}, {}）",
                       static_cast<uint>(source_kind),
                       GetMeta().source_path.c_str());
             return(false);
@@ -51,7 +51,7 @@ namespace hgl::scene
 
         if(!tex_manager)
         {
-            MLogError(SceneAsset, OS_TEXT("[TextureAsset] 同步加载失败：未绑定 TextureManager（%s）"),
+            MLogErrorF(SceneAsset,"[TextureAsset] 同步加载失败：未绑定 TextureManager（{}）",
                       GetMeta().source_path.c_str());
             return(false);
         }
@@ -62,7 +62,7 @@ namespace hgl::scene
 
         if(!texture)
         {
-            MLogError(SceneAsset, OS_TEXT("[TextureAsset] 纹理加载失败：%s"),meta.source_path.c_str());
+            MLogErrorF(SceneAsset,"[TextureAsset] 纹理加载失败：{}",meta.source_path.c_str());
             return(false);
         }
 
@@ -86,13 +86,13 @@ namespace hgl::scene
     {
         if(filename.IsEmpty())
         {
-            MLogError(SceneAsset, u8"[TextureAsset] SetupFromFilename 收到空文件名");
+            MLogErrorF(SceneAsset,"[TextureAsset] SetupFromFilename 收到空文件名");
             return(false);
         }
 
         if(!tex_manager)
         {
-            MLogError(SceneAsset, OS_TEXT("[TextureAsset] SetupFromFilename 时未绑定 TextureManager（%s）"),
+            MLogErrorF(SceneAsset,"[TextureAsset] SetupFromFilename 时未绑定 TextureManager（{}）",
                       filename.c_str());
             return(false);
         }
@@ -102,7 +102,7 @@ namespace hgl::scene
 
         if(!uri.IsValid())
         {
-            MLogError(SceneAsset, OS_TEXT("[TextureAsset] 纹理 URI 非法：%s"),filename.c_str());
+            MLogErrorF(SceneAsset,"[TextureAsset] 纹理 URI 非法：{}",filename.c_str());
             return(false);
         }
 
@@ -153,7 +153,7 @@ namespace hgl::scene
     {
         if(target.IsEmpty())
         {
-            MLogError(SceneAsset, u8"[TextureAsset] SetupFromRenderTarget 收到空 RenderTarget 名");
+            MLogErrorF(SceneAsset,"[TextureAsset] SetupFromRenderTarget 收到空 RenderTarget 名");
             return(false);
         }
 
@@ -175,7 +175,7 @@ namespace hgl::scene
     {
         if(!tex)
         {
-            MLogError(SceneAsset, u8"[TextureAsset] SetupFromTexture 收到空纹理");
+            MLogErrorF(SceneAsset,"[TextureAsset] SetupFromTexture 收到空纹理");
             return(false);
         }
 
@@ -193,13 +193,13 @@ namespace hgl::scene
     {
         if(spec.layers.GetCount()<=0||spec.name.IsEmpty())
         {
-            MLogError(SceneAsset, u8"[TextureAsset] SetupFromTextureArray 收到空规约");
+            MLogErrorF(SceneAsset,"[TextureAsset] SetupFromTextureArray 收到空规约");
             return(false);
         }
 
         if(!tex_manager)
         {
-            MLogError(SceneAsset, u8"[TextureAsset] SetupFromTextureArray 时未绑定 TextureManager（%s）",
+            MLogErrorF(SceneAsset,"[TextureAsset] SetupFromTextureArray 时未绑定 TextureManager（{}）",
                       spec.name.c_str());
             return(false);
         }
@@ -274,7 +274,7 @@ namespace hgl::scene
         // UTF-8 再用 %s，否则格式化参数与格式串编码不一致，日志会输出乱码甚至读越界。
         const U8String u8_path=ToU8String(meta.source_path);
 
-        MLogError(SceneAsset, u8"[TextureAsset] 异步加载失败：%s（%s）",
+        MLogErrorF(SceneAsset,"[TextureAsset] 异步加载失败：{}（{}）",
                   reinterpret_cast<const char *>(u8_path.c_str()),
                   reason?reason:"未指明原因");
 
@@ -289,14 +289,14 @@ namespace hgl::scene
     {
         if(source_kind!=TextureURIKind::RenderTarget)
         {
-            MLogError(SceneAsset, OS_TEXT("[TextureAsset] BindRenderTargetTexture 用在非 RT 句柄上（%s）"),
+            MLogErrorF(SceneAsset,"[TextureAsset] BindRenderTargetTexture 用在非 RT 句柄上（{}）",
                       meta.source_path.c_str());
             return(false);
         }
 
         if(!tex)
         {
-            MLogError(SceneAsset, OS_TEXT("[TextureAsset] BindRenderTargetTexture 收到空纹理（rt:%s:%s）"),
+            MLogErrorF(SceneAsset,"[TextureAsset] BindRenderTargetTexture 收到空纹理（rt:{}:{}）",
                       rt_target.c_str(),
                       rt_attachment.c_str());
             payload_state=PayloadState::LoadFailed;
@@ -319,7 +319,7 @@ namespace hgl::scene
 
         content_ready=true;
 
-        MLogDebug(SceneAsset, OS_TEXT("[TextureAsset] RT 内容就绪（rt:%s:%s）"),
+        MLogDebugF(SceneAsset,"[TextureAsset] RT 内容就绪（rt:{}:{}）",
                   rt_target.c_str(),
                   rt_attachment.c_str());
     }
@@ -330,7 +330,7 @@ namespace hgl::scene
             return;
 
         if(texture)
-            MLogInfo(SceneAsset, OS_TEXT("[TextureAsset] RT 附件解绑（rt:%s:%s，%s）"),
+            MLogInfoF(SceneAsset,"[TextureAsset] RT 附件解绑（rt:{}:{}，{}）",
                      rt_target.c_str(),
                      rt_attachment.c_str(),
                      reason?reason:"未指明原因");

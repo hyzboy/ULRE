@@ -108,7 +108,7 @@ namespace hgl::scene
         RebuildStats();
 
         if (!plan.acyclic)
-            FLogWarning(u8"场景依赖有环，装载顺序不再严格拓扑：%s", uri.c_str());
+            FLogWarningF("场景依赖有环，装载顺序不再严格拓扑：{}", uri.c_str());
 
         state = ModelAssetState::Assembling;
 
@@ -136,7 +136,7 @@ namespace hgl::scene
         if (GetPendingChildCount() <= 0)
         {
             // 派发出去的落定比登记的子任务还多 —— 上层记账有误，不能继续递减成负数。
-            FLogWarning(u8"场景子项落定数超出登记数：%s", uri.c_str());
+            FLogWarningF("场景子项落定数超出登记数：{}", uri.c_str());
             return true;
         }
 
@@ -161,7 +161,7 @@ namespace hgl::scene
 
         if (ready_delta < 0 || failed_delta < 0)
         {
-            FLogWarning(u8"场景子项落定增量非法（ready=%d failed=%d）：%s",
+            FLogWarningF("场景子项落定增量非法（ready={} failed={}）：{}",
                         ready_delta, failed_delta, uri.c_str());
             return false;
         }
@@ -173,7 +173,7 @@ namespace hgl::scene
         // 汇总口径同样不能把计数推成负数：超出部分说明上层记账有误，截断并告警。
         if (ok + bad > pending)
         {
-            FLogWarning(u8"场景子项落定数超出登记数（本帧 ready=%d failed=%d 未落定=%d）：%s",
+            FLogWarningF("场景子项落定数超出登记数（本帧 ready={} failed={} 未落定={}）：{}",
                         ready_delta, failed_delta, pending, uri.c_str());
 
             bad = (pending > ok) ? (pending - ok) : 0;
@@ -193,7 +193,7 @@ namespace hgl::scene
 
         if (child_ready > 0 || child_failed > 0)
         {
-            FLogWarning(u8"场景已有子项落定，拒绝改写子项总数：%s", uri.c_str());
+            FLogWarningF("场景已有子项落定，拒绝改写子项总数：{}", uri.c_str());
             return;
         }
 
@@ -223,7 +223,7 @@ namespace hgl::scene
 
         // 子项失败不阻断场景：缺一张纹理应当降级显示，而不是整个场景打不开。
         if (child_failed > 0)
-            FLogWarning(u8"场景已就绪，但有 %d/%d 个子项失败：%s",
+            FLogWarningF("场景已就绪，但有 {}/{} 个子项失败：{}",
                         child_failed, child_total, uri.c_str());
 
         if (on_ready)
@@ -245,7 +245,7 @@ namespace hgl::scene
         async_request_id = 0;
         fail_reason = reason ? reason : "";
 
-        FLogError(u8"场景装载失败：%s（%s）", uri.c_str(), fail_reason.c_str());
+        FLogErrorF("场景装载失败：{}（{}）", uri.c_str(), fail_reason.c_str());
 
         if (on_failed)
             on_failed(this, fail_reason.c_str(), notify_user);
@@ -282,7 +282,7 @@ namespace hgl::scene
         // 或移交失败后槽表已丢弃载荷。一律不 delete —— 前者会砸在借用者手上（UAF），
         // 后者无法与「仍被扣留」区分。按 O1 = leak_and_report 计入残留并告警。
         if (deferred_assets.GetCount() > 0)
-            FLogError(u8"[ModelAssetRegistry] 析构时仍有 %d 条载荷未接回（借用未归还/移交失败），按泄漏上报",
+            FLogErrorF("[ModelAssetRegistry] 析构时仍有 {} 条载荷未接回（借用未归还/移交失败），按泄漏上报",
                       deferred_assets.GetCount());
 
         // 域随表关闭：表消失后，任何仍被别处持有的 ModelAssetHandle 都必须确定地
@@ -315,7 +315,7 @@ namespace hgl::scene
         }
         catch (...)
         {
-            FLogError(u8"[ModelAssetRegistry] 资产表扩容失败，资产未入表");
+            FLogErrorF("[ModelAssetRegistry] 资产表扩容失败，资产未入表");
             return false;
         }
 
@@ -323,13 +323,13 @@ namespace hgl::scene
 
         if (tx.PrepareUnnamed(slot_map,asset) != RegistryPrepareResult::Ok)
         {
-            FLogError(u8"[ModelAssetRegistry] 场景身份预留失败，资产未入表");
+            FLogErrorF("[ModelAssetRegistry] 场景身份预留失败，资产未入表");
             return false;
         }
 
         if (!tx.Commit().IsValid())
         {
-            FLogError(u8"[ModelAssetRegistry] 场景身份提交被否决，资产未入表");
+            FLogErrorF("[ModelAssetRegistry] 场景身份提交被否决，资产未入表");
             return false;
         }
 
@@ -380,7 +380,7 @@ namespace hgl::scene
     {
         if (uri.IsEmpty())
         {
-            FLogError(u8"请求场景句柄失败：URI 为空");
+            FLogErrorF("请求场景句柄失败：URI 为空");
             return nullptr;
         }
 
@@ -393,7 +393,7 @@ namespace hgl::scene
         ModelAsset *asset = new ModelAsset(this, uri);
         if (!asset)
         {
-            FLogError(u8"请求场景句柄失败：内存不足（%s）", uri.c_str());
+            FLogErrorF("请求场景句柄失败：内存不足（{}）", uri.c_str());
             return nullptr;
         }
 
@@ -401,7 +401,7 @@ namespace hgl::scene
         if (!RegisterAsset(asset))
         {
             delete asset;
-            FLogError(u8"请求场景句柄失败：身份登记失败（%s）", uri.c_str());
+            FLogErrorF("请求场景句柄失败：身份登记失败（{}）", uri.c_str());
             return nullptr;
         }
 
@@ -532,7 +532,7 @@ namespace hgl::scene
         ModelAssetRegistry *registry = g_default_model_asset_registry;
         if (!registry)
         {
-            FLogError(u8"请求场景句柄失败：默认句柄表未登记（设备尚未初始化？）");
+            FLogErrorF("请求场景句柄失败：默认句柄表未登记（设备尚未初始化？）");
             return nullptr;
         }
 
@@ -544,7 +544,7 @@ namespace hgl::scene
         ModelAssetRegistry *registry = g_default_model_asset_registry;
         if (!registry)
         {
-            FLogError(u8"请求场景句柄失败：默认句柄表未登记（设备尚未初始化？）");
+            FLogErrorF("请求场景句柄失败：默认句柄表未登记（设备尚未初始化？）");
             return ModelAssetHandle();
         }
 

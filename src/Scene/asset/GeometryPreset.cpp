@@ -60,7 +60,7 @@ namespace hgl::scene
         if (!LoadGeometryAssetSpecFromTOML(filename, preset->spec))
         {
             preset->failed = true;
-            MLogError(SceneAsset, u8"[GeometryPreset] 预设加载失败：%s",
+            MLogErrorF(SceneAsset,"[GeometryPreset] 预设加载失败：{}",
                       reinterpret_cast<const char *>(ToU8String(filename).c_str()));
             return nullptr;
         }
@@ -68,7 +68,7 @@ namespace hgl::scene
         if (preset->spec.kind != GeometryAssetKind::Builtin)
         {
             preset->failed = true;
-            MLogError(SceneAsset, u8"[GeometryPreset] 预设不是内置几何体（不能创建进共享 creater）：%s",
+            MLogErrorF(SceneAsset,"[GeometryPreset] 预设不是内置几何体（不能创建进共享 creater）：{}",
                       reinterpret_cast<const char *>(ToU8String(filename).c_str()));
             return nullptr;
         }
@@ -93,7 +93,7 @@ namespace hgl::scene
         Geometry *geo = CreateGeometryFromSpec(creater, *spec);
 
         if (!geo)
-            MLogError(SceneAsset, u8"[GeometryPreset] 创建失败：%s", name ? name : "(null)");
+            MLogErrorF(SceneAsset,"[GeometryPreset] 创建失败：{}", name ? name : "(null)");
 
         return geo;
     }

@@ -41,9 +41,7 @@ namespace hgl::scene
 
         if (borrowed != 0)
         {
-            MLogError(LevelAssetRegistry,
-                      "析构时仍有 %u 份关卡定义被借用：定义按残留保留（不销毁），"
-                      "旧句柄已失效", borrowed);
+            MLogErrorF(LevelAssetRegistry,"析构时仍有 {} 份关卡定义被借用：定义按残留保留（不销毁），旧句柄已失效", borrowed);
         }
 
         // 定义表消失后，任何仍被别处持有的 LevelHandle 都必须确定解析失败。
@@ -73,13 +71,13 @@ namespace hgl::scene
         // R2-a：关闭准入后不得再装载/发身份，否则会在关闭途中重新长出定义。
         if (closing)
         {
-            MLogError(LevelAssetRegistry, "GetOrLoadHandle 被拒绝：定义表已进入关闭准入");
+            MLogErrorF(LevelAssetRegistry,"GetOrLoadHandle 被拒绝：定义表已进入关闭准入");
             return LevelHandle();
         }
 
         if (filename.IsEmpty())
         {
-            MLogError(LevelAssetRegistry, "GetOrLoad received an empty filename");
+            MLogErrorF(LevelAssetRegistry,"GetOrLoad received an empty filename");
             return LevelHandle();
         }
 
@@ -133,8 +131,7 @@ namespace hgl::scene
 
         if (borrowed != 0)
         {
-            MLogError(LevelAssetRegistry,
-                      "Clear 被拒绝：仍有 %u 份关卡定义被借用（保留定义，待归还后重试）",
+            MLogErrorF(LevelAssetRegistry,"Clear 被拒绝：仍有 {} 份关卡定义被借用（保留定义，待归还后重试）",
                       borrowed);
             return ClearResult::BlockedBorrowed;
         }

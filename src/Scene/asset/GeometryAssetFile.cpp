@@ -46,7 +46,7 @@ namespace hgl::scene
 
         if (!content || size == 0)
         {
-            MLogError(GeometryAsset, OS_TEXT("ParseGeometryAssetSpec: empty content for ") + OSString(debug_name));
+            MLogError(GeometryAsset,OS_TEXT("ParseGeometryAssetSpec: empty content for ") + OSString(debug_name));
             return false;
         }
 
@@ -55,14 +55,14 @@ namespace hgl::scene
 
         if (!hgl::serialize::FromTomlText(content, size, root, &toml_error))
         {
-            MLogError(GeometryAsset, OS_TEXT("ParseGeometryAssetSpec: TOML parse error in ")
+            MLogError(GeometryAsset,OS_TEXT("ParseGeometryAssetSpec: TOML parse error in ")
                      + OSString(debug_name) + OS_TEXT(": ") + ToOSString(toml_error.Format().c_str()));
             return false;
         }
 
         if (!root.IsTable())
         {
-            MLogError(GeometryAsset, OS_TEXT("ParseGeometryAssetSpec: root is not a table in ") + OSString(debug_name));
+            MLogError(GeometryAsset,OS_TEXT("ParseGeometryAssetSpec: root is not a table in ") + OSString(debug_name));
             return false;
         }
 
@@ -74,7 +74,7 @@ namespace hgl::scene
 
             if (!schema_node || !schema_node->GetInt(schema_value) || schema_value != 1)
             {
-                MLogError(GeometryAsset, OS_TEXT("ParseGeometryAssetSpec: unsupported schema in ") + OSString(debug_name));
+                MLogError(GeometryAsset,OS_TEXT("ParseGeometryAssetSpec: unsupported schema in ") + OSString(debug_name));
                 return false;
             }
         }
@@ -92,27 +92,27 @@ namespace hgl::scene
 
                 if (failed_path == "type")
                 {
-                    MLogError(GeometryAsset, OS_TEXT("ParseGeometryAssetSpec: unknown type '")
+                    MLogError(GeometryAsset,OS_TEXT("ParseGeometryAssetSpec: unknown type '")
                              + ToOSString(raw_text.c_str()) + OS_TEXT("' in ") + OSString(debug_name));
                 }
                 else if (failed_path == "shape")
                 {
-                    MLogError(GeometryAsset, OS_TEXT("ParseGeometryAssetSpec: unknown shape '")
+                    MLogError(GeometryAsset,OS_TEXT("ParseGeometryAssetSpec: unknown shape '")
                              + ToOSString(raw_text.c_str()) + OS_TEXT("' in ") + OSString(debug_name));
                 }
                 else if (failed_path.StartsWith("vertex_format"))
                 {
-                    MLogError(GeometryAsset, OS_TEXT("ParseGeometryAssetSpec: unknown normal vertex format '")
+                    MLogError(GeometryAsset,OS_TEXT("ParseGeometryAssetSpec: unknown normal vertex format '")
                              + ToOSString(raw_text.c_str()) + OS_TEXT("' in ") + OSString(debug_name));
                 }
                 else if (failed_path.StartsWith("builtin"))
                 {
-                    MLogError(GeometryAsset, OS_TEXT("ParseGeometryAssetSpec: invalid shape parameter value/type at '")
+                    MLogError(GeometryAsset,OS_TEXT("ParseGeometryAssetSpec: invalid shape parameter value/type at '")
                              + ToOSString(failed_path.c_str()) + OS_TEXT("' in ") + OSString(debug_name));
                 }
                 else
                 {
-                    MLogError(GeometryAsset, OS_TEXT("ParseGeometryAssetSpec: field '")
+                    MLogError(GeometryAsset,OS_TEXT("ParseGeometryAssetSpec: field '")
                              + ToOSString(failed_path.c_str()) + OS_TEXT("' is invalid (")
                              + ToOSString(archive.ErrorMessage()) + OS_TEXT(") in ") + OSString(debug_name));
                 }
@@ -126,7 +126,7 @@ namespace hgl::scene
         {
             if (out_spec.file_path.IsEmpty())
             {
-                MLogError(GeometryAsset, OS_TEXT("ParseGeometryAssetSpec: missing 'file' attribute for file geometry in ") + OSString(debug_name));
+                MLogError(GeometryAsset,OS_TEXT("ParseGeometryAssetSpec: missing 'file' attribute for file geometry in ") + OSString(debug_name));
                 return false;
             }
 
@@ -138,7 +138,7 @@ namespace hgl::scene
         // 表不存在时该形状的参数全是类内缺省值。
         if (!root.FindFieldExact("shape"))
         {
-            MLogError(GeometryAsset, OS_TEXT("ParseGeometryAssetSpec: missing 'shape' for builtin geometry in ") + OSString(debug_name));
+            MLogError(GeometryAsset,OS_TEXT("ParseGeometryAssetSpec: missing 'shape' for builtin geometry in ") + OSString(debug_name));
             return false;
         }
 
@@ -150,21 +150,21 @@ namespace hgl::scene
         hgl::io::OpenFileInputStream opener(filename);
         if (!opener)
         {
-            MLogError(GeometryAsset, OS_TEXT("LoadGeometryAssetSpecFromTOML: cannot open file ") + filename);
+            MLogError(GeometryAsset,OS_TEXT("LoadGeometryAssetSpecFromTOML: cannot open file ") + filename);
             return false;
         }
 
         const int64 size = opener->GetSize();
         if (size <= 0 || size > 16 * 1024 * 1024)
         {
-            MLogError(GeometryAsset, OS_TEXT("LoadGeometryAssetSpecFromTOML: invalid file size in ") + filename);
+            MLogError(GeometryAsset,OS_TEXT("LoadGeometryAssetSpecFromTOML: invalid file size in ") + filename);
             return false;
         }
 
         hgl::AutoDeleteArray<char> buffer(static_cast<size_t>(size) + 1);
         if (!buffer || opener->Read(buffer.data(), size) != size)
         {
-            MLogError(GeometryAsset, OS_TEXT("LoadGeometryAssetSpecFromTOML: read failed in ") + filename);
+            MLogError(GeometryAsset,OS_TEXT("LoadGeometryAssetSpecFromTOML: read failed in ") + filename);
             return false;
         }
         buffer[static_cast<size_t>(size)] = '\0';
@@ -192,7 +192,7 @@ namespace hgl::scene
         {
             // 文件来源要自己管 VDM/缓冲池，无法塞进外部 creater。
             // 调用方应改用 (device,bm) 重载或走异步流送。
-            MLogError(GeometryAsset, OS_TEXT("CreateGeometryFromSpec(creater): file-side geometry needs its own VDM, use the device overload"));
+            MLogErrorF(GeometryAsset,"CreateGeometryFromSpec(creater): file-side geometry needs its own VDM, use the device overload");
             return nullptr;
         }
 
@@ -360,7 +360,7 @@ namespace hgl::scene
         Geometry *geo = CreateGeometryFromSpec(creater, spec);
 
         if (!geo)
-            MLogError(GeometryAsset, OS_TEXT("CreateGeometryFromAssetFile failed: ") + toml_filename);
+            MLogError(GeometryAsset,OS_TEXT("CreateGeometryFromAssetFile failed: ") + toml_filename);
 
         return geo;
     }

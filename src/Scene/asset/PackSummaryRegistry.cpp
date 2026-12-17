@@ -77,20 +77,20 @@ namespace hgl::scene
         if (!hgl::filesystem::FileCanRead(summary_path))
         {
             UnloadPackSummaryForMount(mount_name);
-            FLogInfo(u8"包裹 <%s> 未发现 .asset_summary.bin，摘要预统计降级", mount_name.c_str());
+            FLogInfoF("包裹 <{}> 未发现 .asset_summary.bin，摘要预统计降级", mount_name.c_str());
             return false;
         }
 
         hgl::io::OpenFileInputStream input(summary_path);
         if (!input)
         {
-            FLogWarning(u8"包裹 <%s> 无法打开 .asset_summary.bin，摘要预统计降级", mount_name.c_str());
+            FLogWarningF("包裹 <{}> 无法打开 .asset_summary.bin，摘要预统计降级", mount_name.c_str());
             return false;
         }
         const int64 size = input->GetSize();
         if (size < static_cast<int64>(kPackSummaryHeaderSize) || size > 64 * 1024 * 1024)
         {
-            FLogWarning(u8"包裹 <%s> .asset_summary.bin 大小非法（%lld），摘要预统计降级",
+            FLogWarningF("包裹 <{}> .asset_summary.bin 大小非法（{}），摘要预统计降级",
                         mount_name.c_str(), static_cast<long long>(size));
             return false;
         }
@@ -99,7 +99,7 @@ namespace hgl::scene
         bytes.Resize(static_cast<int>(size));
         if (input->Read(bytes.GetData(), size) != size)
         {
-            FLogWarning(u8"包裹 <%s> .asset_summary.bin 读取不完整，摘要预统计降级", mount_name.c_str());
+            FLogWarningF("包裹 <{}> .asset_summary.bin 读取不完整，摘要预统计降级", mount_name.c_str());
             return false;
         }
 
@@ -107,7 +107,7 @@ namespace hgl::scene
         PackSummaryError parse_error = PackSummaryError::Ok;
         if (!ParsePackSummary(bytes.GetData(), static_cast<size_t>(size), view, &parse_error))
         {
-            FLogWarning(u8"包裹 <%s> .asset_summary.bin 校验失败：%s，摘要预统计降级",
+            FLogWarningF("包裹 <{}> .asset_summary.bin 校验失败：{}，摘要预统计降级",
                         mount_name.c_str(), GetPackSummaryErrorName(parse_error));
             return false;
         }
@@ -133,7 +133,7 @@ namespace hgl::scene
             return false;
         }
 
-        FLogInfo(u8"包裹 <%s> .asset_summary.bin 已加载：textures=%u models=%u bytes=%lld",
+        FLogInfoF("包裹 <{}> .asset_summary.bin 已加载：textures={} models={} bytes={}",
                  mount_name.c_str(), summary->view.TextureCount(),
                  summary->view.ModelCount(), static_cast<long long>(size));
         return true;

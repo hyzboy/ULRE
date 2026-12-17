@@ -64,7 +64,7 @@ namespace hgl::scene
         // 调一次本函数，而挂载表是进程级的 —— 重复挂载必须是无害的。
         if(asset::GetSource(config.name))
         {
-            FLogInfo(u8"包裹 <%s> 已挂载，跳过",config.name.c_str());
+            FLogInfoF("包裹 <{}> 已挂载，跳过",config.name.c_str());
             return true;
         }
 
@@ -105,7 +105,7 @@ namespace hgl::scene
 
         if(index==nullptr)
         {
-            FLogWarning(u8"包裹 <%s> 未建索引，只能按物理路径取流",config.name.c_str());
+            FLogWarningF("包裹 <{}> 未建索引，只能按物理路径取流",config.name.c_str());
         }
         else if(config.build_index)
         {
@@ -127,7 +127,7 @@ namespace hgl::scene
         {
             if(out_error)
                 out_error->Clear();
-            FLogNotice(u8"未发现 res/ 目录，跳过默认包裹挂载");
+            FLogNoticeF("未发现 res/ 目录，跳过默认包裹挂载");
             return false;
         }
 
@@ -220,7 +220,7 @@ namespace hgl::scene
 
             if(!name_v||!name_v->IsString()||!root_v||!root_v->IsString())
             {
-                FLogWarning(u8"资产挂载配置第 %d 条缺少 name/root 字符串字段，跳过",i+1);
+                FLogWarningF("资产挂载配置第 {} 条缺少 name/root 字符串字段，跳过",i+1);
                 continue;
             }
 
@@ -273,7 +273,7 @@ namespace hgl::scene
     void UnmountAssetSource(const AnsiString &name)
     {
         if(asset::UnregisterAssetsSource(name))
-            FLogInfo(u8"包裹 <%s> 已注销",name.c_str());
+            FLogInfoF("包裹 <{}> 已注销",name.c_str());
 
         RemoveMountRoot(name);
         UnloadPackSummaryForMount(name);
@@ -315,7 +315,7 @@ namespace hgl::scene
 
             if(!GetAssetMountRoot(uri.pack_name,root))
             {
-                MLogError(SceneAsset, u8"[AssetSourceMount] 挂载段无法定位物理根目录（未挂载或容器型）: %s",
+                MLogErrorF(SceneAsset,"[AssetSourceMount] 挂载段无法定位物理根目录（未挂载或容器型）: {}",
                           uri.pack_name.c_str());
                 return false;
             }

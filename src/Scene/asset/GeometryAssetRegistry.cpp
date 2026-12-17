@@ -75,8 +75,7 @@ namespace hgl::scene
                 PumpRetainedGeometry();
 
             if(retained_geometry.GetCount()>0)
-                MLogError(SceneAsset, u8"[GeometryAssetRegistry] 析构时仍有 %d 份拒绝退休的几何未回收"
-                          u8"（leak_and_report）",retained_geometry.GetCount());
+                MLogErrorF(SceneAsset,"[GeometryAssetRegistry] 析构时仍有 {} 份拒绝退休的几何未回收（leak_and_report）",retained_geometry.GetCount());
         }
 
         // 域随表关闭：表消失后，任何仍被别处持有的 GeometryHandle 都必须确定地
@@ -97,7 +96,7 @@ namespace hgl::scene
         }
         catch(...)
         {
-            MLogError(SceneAsset, u8"[GeometryAssetRegistry] 资产表扩容失败，资产未入表");
+            MLogErrorF(SceneAsset,"[GeometryAssetRegistry] 资产表扩容失败，资产未入表");
             return(false);
         }
 
@@ -105,13 +104,13 @@ namespace hgl::scene
 
         if(tx.PrepareUnnamed(slot_map,asset)!=RegistryPrepareResult::Ok)
         {
-            MLogError(SceneAsset, u8"[GeometryAssetRegistry] 几何身份预留失败，资产未入表");
+            MLogErrorF(SceneAsset,"[GeometryAssetRegistry] 几何身份预留失败，资产未入表");
             return(false);
         }
 
         if(!tx.Commit().IsValid())
         {
-            MLogError(SceneAsset, u8"[GeometryAssetRegistry] 几何身份提交被否决，资产未入表");
+            MLogErrorF(SceneAsset,"[GeometryAssetRegistry] 几何身份提交被否决，资产未入表");
             return(false);
         }
 
@@ -158,7 +157,7 @@ namespace hgl::scene
         if(!RegisterAsset(asset))
         {
             // 登记失败 ⇒ 资产没有入表也没有身份，所有权仍在本地。
-            MLogError(SceneAsset, u8"%s: 几何资产登记失败（壳与几何就地销毁）",tag);
+            MLogErrorF(SceneAsset,"{}: 几何资产登记失败（壳与几何就地销毁）",tag);
             delete asset;
             GeometryFactoryInternal::Destroy(geometry);
             return(nullptr);
@@ -167,14 +166,14 @@ namespace hgl::scene
         if(!shell_ready)
         {
             // 壳已入表并由本表持有；几何还没提交给它 ⇒ 就地销毁。
-            MLogError(SceneAsset, u8"%s: 几何资产壳装配失败",tag);
+            MLogErrorF(SceneAsset,"{}: 几何资产壳装配失败",tag);
             GeometryFactoryInternal::Destroy(geometry);
             return(nullptr);
         }
 
         if(!asset->CommitGeometry(geometry))
         {
-            MLogError(SceneAsset, u8"%s: 几何提交被拒绝（已按关闭状态处置）",tag);
+            MLogErrorF(SceneAsset,"{}: 几何提交被拒绝（已按关闭状态处置）",tag);
             return(nullptr);
         }
 
@@ -203,7 +202,7 @@ namespace hgl::scene
         // 同身份已有句柄 ⇒ 保留先到的，后到的按退休闸门处置。
         if(GeometryAsset *existing = FindByResourceId(resource_id))
         {
-            MLogWarning(SceneAsset, u8"%s: 重复的运行期几何身份（%s），保留先到的那份",
+            MLogWarningF(SceneAsset,"{}: 重复的运行期几何身份（{}），保留先到的那份",
                         tag,reinterpret_cast<const char *>(resource_id.c_str()));
 
             if(IsGPURetireOpen())
@@ -219,7 +218,7 @@ namespace hgl::scene
         if(!asset->SetupRuntimeShell(geometry->GetGeometryVertexFormat(),
                                      AnsiString(reinterpret_cast<const char *>(resource_id.c_str()))))
         {
-            MLogError(SceneAsset, u8"%s: 运行期几何壳装配失败",tag);
+            MLogErrorF(SceneAsset,"{}: 运行期几何壳装配失败",tag);
             delete asset;
 
             if(IsGPURetireOpen())
@@ -232,7 +231,7 @@ namespace hgl::scene
 
         if(!RegisterAsset(asset))
         {
-            MLogError(SceneAsset, u8"%s: 几何资产登记失败（壳与几何就地销毁）",tag);
+            MLogErrorF(SceneAsset,"{}: 几何资产登记失败（壳与几何就地销毁）",tag);
             delete asset;
             GeometryFactoryInternal::Destroy(geometry);
             return(nullptr);
@@ -240,7 +239,7 @@ namespace hgl::scene
 
         if(!asset->CommitGeometry(geometry))
         {
-            MLogError(SceneAsset, u8"%s: 几何提交被拒绝（已按关闭状态处置）",tag);
+            MLogErrorF(SceneAsset,"{}: 几何提交被拒绝（已按关闭状态处置）",tag);
             return(nullptr);
         }
 
@@ -330,7 +329,7 @@ namespace hgl::scene
         // 设备状态未证明 ⇒ 保活。绝不在此 delete，也绝不丢弃指针（O1 = leak_and_report）。
         retained_geometry.Add(geometry);
 
-        MLogWarning(SceneAsset, u8"[GeometryAssetRegistry] 拒绝退休的几何已保活（%d 份）: %s",
+        MLogWarningF(SceneAsset,"[GeometryAssetRegistry] 拒绝退休的几何已保活（{} 份）: {}",
                     retained_geometry.GetCount(),tag);
     }
 
@@ -419,7 +418,7 @@ namespace hgl::scene
 
         if(!device)
         {
-            MLogError(SceneAsset, u8"[GeometryAssetRegistry] 未绑定设备，无法创建几何资产");
+            MLogErrorF(SceneAsset,"[GeometryAssetRegistry] 未绑定设备，无法创建几何资产");
             return(nullptr);
         }
 
@@ -485,13 +484,13 @@ namespace hgl::scene
     {
         if(filename.IsEmpty())
         {
-            MLogError(SceneAsset, u8"[GeometryAssetRegistry] GetOrLoad 收到空文件名");
+            MLogErrorF(SceneAsset,"[GeometryAssetRegistry] GetOrLoad 收到空文件名");
             return(nullptr);
         }
 
         if(!device)
         {
-            MLogError(SceneAsset, u8"[GeometryAssetRegistry] 未绑定设备，无法加载几何资产");
+            MLogErrorF(SceneAsset,"[GeometryAssetRegistry] 未绑定设备，无法加载几何资产");
             return(nullptr);
         }
 
@@ -547,7 +546,7 @@ namespace hgl::scene
     {
         if(uri.IsEmpty())
         {
-            MLogError(SceneAsset, u8"[GeometryAssetRegistry] GetOrLoadURI 收到空 URI");
+            MLogErrorF(SceneAsset,"[GeometryAssetRegistry] GetOrLoadURI 收到空 URI");
             return(nullptr);
         }
 
@@ -556,7 +555,7 @@ namespace hgl::scene
         // 类型段写的是别的资产（`tex:...`）⇒ 走错门了，明确报错而不是当路径去读盘。
         if(parsed.HasType() && parsed.type != asset::AssetType::Geometry)
         {
-            MLogError(SceneAsset, u8"[GeometryAssetRegistry] URI 类型不是几何：%s（实际 gtype=\"%s\"）",
+            MLogErrorF(SceneAsset,"[GeometryAssetRegistry] URI 类型不是几何：{}（实际 gtype=\"{}\"）",
                       asset::AssetURISegmentToAnsi(uri).c_str(),
                       asset::GetAssetTypeName(parsed.type));
             return(nullptr);
@@ -569,7 +568,7 @@ namespace hgl::scene
 
             if(!spec)
             {
-                MLogError(SceneAsset, u8"[GeometryAssetRegistry] 内置几何预设不存在：%s",
+                MLogErrorF(SceneAsset,"[GeometryAssetRegistry] 内置几何预设不存在：{}",
                           asset::AssetURISegmentToAnsi(parsed.target).c_str());
                 return(nullptr);
             }
@@ -580,7 +579,7 @@ namespace hgl::scene
 
         if(parsed.source == asset::AssetSourceKind::RenderTarget)
         {
-            MLogError(SceneAsset, u8"[GeometryAssetRegistry] 几何不支持 rt: 来源：%s",
+            MLogErrorF(SceneAsset,"[GeometryAssetRegistry] 几何不支持 rt: 来源：{}",
                       asset::AssetURISegmentToAnsi(uri).c_str());
             return(nullptr);
         }
@@ -630,7 +629,7 @@ namespace hgl::scene
                     return(true);
             }
 
-            MLogError(SceneAsset, u8"[GeometryAssetRegistry] 句柄已标记退休却不在 retiring 表中（reason=%s）",
+            MLogErrorF(SceneAsset,"[GeometryAssetRegistry] 句柄已标记退休却不在 retiring 表中（reason={}）",
                       reason ? reason : "?");
             return(false);
         }
@@ -653,8 +652,7 @@ namespace hgl::scene
             if(hgl::UnloadAdmission::Allowed!=admission)
             {
                 ++refuse_dependents;
-                MLogError(SceneAsset, u8"[GeometryAssetRegistry] 仍有依赖者，拒绝退休（reason=%s，admission=%d）："
-                          u8"图元等消费者还指着这份几何，身份与载荷原样保留",
+                MLogErrorF(SceneAsset,"[GeometryAssetRegistry] 仍有依赖者，拒绝退休（reason={}，admission={}）：图元等消费者还指着这份几何，身份与载荷原样保留",
                           reason ? reason : "?",(int)admission);
                 return(false);
             }
@@ -683,7 +681,7 @@ namespace hgl::scene
            hgl::UnloadAdmission::Allowed!=unload_admission.CommitSet(ResourceRef::Of(retire_handle),prepared))
         {
             ++refuse_dependents;
-            MLogError(SceneAsset, u8"[GeometryAssetRegistry] 普查与移交之间依赖集合发生变化，拒绝退休（reason=%s）",
+            MLogErrorF(SceneAsset,"[GeometryAssetRegistry] 普查与移交之间依赖集合发生变化，拒绝退休（reason={}）",
                       reason ? reason : "?");
             return(false);
         }
@@ -697,8 +695,7 @@ namespace hgl::scene
 
         if(hgl::SlotReleaseResult::Failed == identity)
         {
-            MLogError(SceneAsset, u8"[GeometryAssetRegistry] 身份失效失败，拒绝退休（reason=%s）："
-                      u8"句柄仍可解析，资产原样保留在 assets",
+            MLogErrorF(SceneAsset,"[GeometryAssetRegistry] 身份失效失败，拒绝退休（reason={}）：句柄仍可解析，资产原样保留在 assets",
                       reason ? reason : "?");
             return(false);
         }
@@ -883,8 +880,7 @@ namespace hgl::scene
             record.last_gate = static_cast<uint8_t>(GeometryRetireGate::PoolMissing);
         }
 
-        MLogError(SceneAsset, u8"[GeometryAssetRegistry] %d 条退休记录未走完，已封缄注册表指针并按 leak_and_report "
-                  u8"保留（原因=%s，闸门关闭 %u 次，注册表缺失/换代 %u 次，归还失败 %u 次）",
+        MLogErrorF(SceneAsset,"[GeometryAssetRegistry] {} 条退休记录未走完，已封缄注册表指针并按 leak_and_report 保留（原因={}，闸门关闭 {} 次，注册表缺失/换代 {} 次，归还失败 {} 次）",
                   count,
                   why ? why : "close",
                   retire_block_retire,retire_block_pool,retire_block_step);
@@ -908,10 +904,7 @@ namespace hgl::scene
         // exchange 而非「读后写」：并发下仍然只告警一次，且不会两边都判到未告警
         if(!single_unload_warned.exchange(true))
         {
-            MLogWarning(SceneAsset, u8"[GeometryAssetRegistry] 单资产卸载被拒：运行期退休凭据尚未成立"
-                        u8"（reason=%s）。几何体随 DeviceOwner 关闭序列在证明静默的点上排空；"
-                        u8"S1 起本门禁没有任何自动解除路径（绑定队列 ≠ GPU 静默证明），"
-                        u8"只有 owner 在凭据（S3）落地后显式调用 OpenGeometryUnloadGate 才会放行。",
+            MLogWarningF(SceneAsset,"[GeometryAssetRegistry] 单资产卸载被拒：运行期退休凭据尚未成立（reason={}）。几何体随 DeviceOwner 关闭序列在证明静默的点上排空；S1 起本门禁没有任何自动解除路径（绑定队列 ≠ GPU 静默证明），只有 owner 在凭据（S3）落地后显式调用 OpenGeometryUnloadGate 才会放行。",
                         reason ? reason : "null");
         }
 
@@ -925,11 +918,7 @@ namespace hgl::scene
 
         geometry_unload_gate_open = true;
 
-        MLogWarning(SceneAsset, u8"[GeometryAssetRegistry] 单资产卸载门禁被显式解除（owner/测试接线）。"
-                    u8"此后 BeginRetire 会登记「归零时提交数 + 宽限」的有界阈值，"
-                    u8"泵按 GetProvenCompletedSerial 放行回收 —— 该证据在 S3 之前**未被证明**"
-                    u8"（不覆盖已录制未提交的命令，也不覆盖其它队列/其它帧槽的序号域）。"
-                    u8"若时钟未绑定或有界证据未生效，记录仍退回 pin（leak_and_report）。");
+        MLogWarningF(SceneAsset,"[GeometryAssetRegistry] 单资产卸载门禁被显式解除（owner/测试接线）。此后 BeginRetire 会登记「归零时提交数 + 宽限」的有界阈值，泵按 GetProvenCompletedSerial 放行回收 —— 该证据在 S3 之前**未被证明**（不覆盖已录制未提交的命令，也不覆盖其它队列/其它帧槽的序号域）。若时钟未绑定或有界证据未生效，记录仍退回 pin（leak_and_report）。");
     }
 
     void GeometryAssetRegistry::Clear()

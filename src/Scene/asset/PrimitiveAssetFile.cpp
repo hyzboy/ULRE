@@ -27,7 +27,7 @@ namespace hgl::scene
 
         if (!content || size == 0)
         {
-            MLogError(PrimitiveAsset, OS_TEXT("ParsePrimitiveAssetSpec: empty content for ") + OSString(debug_name));
+            MLogError(PrimitiveAsset,OS_TEXT("ParsePrimitiveAssetSpec: empty content for ") + OSString(debug_name));
             return false;
         }
 
@@ -36,14 +36,14 @@ namespace hgl::scene
 
         if (!hgl::serialize::FromTomlText(content, size, root, &toml_error))
         {
-            MLogError(PrimitiveAsset, OS_TEXT("ParsePrimitiveAssetSpec: TOML parse error in ")
+            MLogError(PrimitiveAsset,OS_TEXT("ParsePrimitiveAssetSpec: TOML parse error in ")
                      + OSString(debug_name) + OS_TEXT(": ") + ToOSString(toml_error.Format().c_str()));
             return false;
         }
 
         if (!root.IsTable())
         {
-            MLogError(PrimitiveAsset, OS_TEXT("ParsePrimitiveAssetSpec: root is not a table in ") + OSString(debug_name));
+            MLogError(PrimitiveAsset,OS_TEXT("ParsePrimitiveAssetSpec: root is not a table in ") + OSString(debug_name));
             return false;
         }
 
@@ -55,7 +55,7 @@ namespace hgl::scene
 
             if (!schema_node || !schema_node->GetInt(schema_value) || schema_value != 1)
             {
-                MLogError(PrimitiveAsset, OS_TEXT("ParsePrimitiveAssetSpec: unsupported schema in ") + OSString(debug_name));
+                MLogError(PrimitiveAsset,OS_TEXT("ParsePrimitiveAssetSpec: unsupported schema in ") + OSString(debug_name));
                 return false;
             }
         }
@@ -66,7 +66,7 @@ namespace hgl::scene
 
             if (variants_node && !variants_node->IsArray())
             {
-                MLogError(PrimitiveAsset, OS_TEXT("ParsePrimitiveAssetSpec: 'variants' must be an array in ") + OSString(debug_name));
+                MLogError(PrimitiveAsset,OS_TEXT("ParsePrimitiveAssetSpec: 'variants' must be an array in ") + OSString(debug_name));
                 return false;
             }
         }
@@ -88,17 +88,17 @@ namespace hgl::scene
                                                      ? node->GetString().c_str()
                                                      : U8_TEXT("");
 
-                    MLogError(PrimitiveAsset, OS_TEXT("ParsePrimitiveAssetSpec: unknown primitive_type '")
+                    MLogError(PrimitiveAsset,OS_TEXT("ParsePrimitiveAssetSpec: unknown primitive_type '")
                              + ToOSString(reinterpret_cast<const char *>(raw)) + OS_TEXT("' in ") + OSString(debug_name));
                 }
                 else if (failed_path.StartsWith("variants"))
                 {
-                    MLogError(PrimitiveAsset, OS_TEXT("ParsePrimitiveAssetSpec: invalid variant entry at '")
+                    MLogError(PrimitiveAsset,OS_TEXT("ParsePrimitiveAssetSpec: invalid variant entry at '")
                              + ToOSString(failed_path.c_str()) + OS_TEXT("' in ") + OSString(debug_name));
                 }
                 else
                 {
-                    MLogError(PrimitiveAsset, OS_TEXT("ParsePrimitiveAssetSpec: field '")
+                    MLogError(PrimitiveAsset,OS_TEXT("ParsePrimitiveAssetSpec: field '")
                              + ToOSString(failed_path.c_str()) + OS_TEXT("' is invalid (")
                              + ToOSString(archive.ErrorMessage()) + OS_TEXT(") in ") + OSString(debug_name));
                 }
@@ -110,13 +110,13 @@ namespace hgl::scene
         // 以下全是**跨字段策略**，不属于「字段规约」，因此仍留在解析层。
         if (out_spec.geometry_path.IsEmpty())
         {
-            MLogError(PrimitiveAsset, OS_TEXT("ParsePrimitiveAssetSpec: missing 'geometry' in ") + OSString(debug_name));
+            MLogError(PrimitiveAsset,OS_TEXT("ParsePrimitiveAssetSpec: missing 'geometry' in ") + OSString(debug_name));
             return false;
         }
 
         if (out_spec.recipe_name.IsEmpty())
         {
-            MLogError(PrimitiveAsset, OS_TEXT("ParsePrimitiveAssetSpec: missing 'recipe' in ") + OSString(debug_name));
+            MLogError(PrimitiveAsset,OS_TEXT("ParsePrimitiveAssetSpec: missing 'recipe' in ") + OSString(debug_name));
             return false;
         }
 
@@ -129,14 +129,14 @@ namespace hgl::scene
 
             if (variant->recipe_name.IsEmpty())
             {
-                MLogError(PrimitiveAsset, OS_TEXT("ParsePrimitiveAssetSpec: variant missing 'recipe' in ") + OSString(debug_name));
+                MLogError(PrimitiveAsset,OS_TEXT("ParsePrimitiveAssetSpec: variant missing 'recipe' in ") + OSString(debug_name));
                 return false;
             }
 
             if (variant->purpose == PrimitiveVariantPurpose::Surface)
             {
                 // Surface 变体就是主配方，重复声明会与 recipe 打架
-                MLogError(PrimitiveAsset, OS_TEXT("ParsePrimitiveAssetSpec: extra variant must not use surface purpose in ")
+                MLogError(PrimitiveAsset,OS_TEXT("ParsePrimitiveAssetSpec: extra variant must not use surface purpose in ")
                          + OSString(debug_name));
                 return false;
             }
@@ -144,7 +144,7 @@ namespace hgl::scene
 
         if (!out_spec.IsValid())
         {
-            MLogError(PrimitiveAsset, OS_TEXT("ParsePrimitiveAssetSpec: incomplete spec in ") + OSString(debug_name));
+            MLogError(PrimitiveAsset,OS_TEXT("ParsePrimitiveAssetSpec: incomplete spec in ") + OSString(debug_name));
             return false;
         }
 
@@ -157,7 +157,7 @@ namespace hgl::scene
 
         if (!opener)
         {
-            MLogError(PrimitiveAsset, OS_TEXT("LoadPrimitiveAssetSpecFromTOML: cannot open file ") + filename);
+            MLogError(PrimitiveAsset,OS_TEXT("LoadPrimitiveAssetSpecFromTOML: cannot open file ") + filename);
             return false;
         }
 
@@ -165,7 +165,7 @@ namespace hgl::scene
 
         if (size <= 0 || size > 16 * 1024 * 1024)
         {
-            MLogError(PrimitiveAsset, OS_TEXT("LoadPrimitiveAssetSpecFromTOML: invalid file size in ") + filename);
+            MLogError(PrimitiveAsset,OS_TEXT("LoadPrimitiveAssetSpecFromTOML: invalid file size in ") + filename);
             return false;
         }
 
@@ -173,7 +173,7 @@ namespace hgl::scene
 
         if (!buffer || opener->Read(buffer.data(), size) != size)
         {
-            MLogError(PrimitiveAsset, OS_TEXT("LoadPrimitiveAssetSpecFromTOML: read failed in ") + filename);
+            MLogError(PrimitiveAsset,OS_TEXT("LoadPrimitiveAssetSpecFromTOML: read failed in ") + filename);
             return false;
         }
 

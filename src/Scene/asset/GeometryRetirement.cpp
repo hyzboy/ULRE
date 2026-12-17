@@ -118,7 +118,7 @@ static bool ReleaseOneRange(GeometryRetireRecord &record,
 
     if (nullptr == record.pool)
     {
-        MLogError(SceneAsset, u8"[GeometryRetire] %s 归还失败：注册表为空（first=%u count=%u）",
+        MLogErrorF(SceneAsset,"[GeometryRetire] {} 归还失败：注册表为空（first={} count={}）",
                   tag, first, count);
         return false;
     }
@@ -127,7 +127,7 @@ static bool ReleaseOneRange(GeometryRetireRecord &record,
     // 否则「泵以为还完了、池却按另一套标准又挂一轮」会出现无法解释的行滞留。
     if (!record.pool->ReleaseRowRange(type, first, count, record.ready_epoch))
     {
-        MLogError(SceneAsset, u8"[GeometryRetire] %s 归还失败：first=%u count=%u（保持 pin 等待重试）",
+        MLogErrorF(SceneAsset,"[GeometryRetire] {} 归还失败：first={} count={}（保持 pin 等待重试）",
                   tag, first, count);
         return false;
     }
@@ -149,7 +149,7 @@ bool GeometryRetireClearBaseRow(GeometryRetireRecord &record)
 
     if (nullptr == record.pool)
     {
-        MLogError(SceneAsset, u8"[GeometryRetire] 基行清零失败：注册表为空（geometry_id=%u）",
+        MLogErrorF(SceneAsset,"[GeometryRetire] 基行清零失败：注册表为空（geometry_id={}）",
                   record.payload.geometry_id);
         return false;
     }
@@ -226,7 +226,7 @@ bool GeometryRetireReleaseID(GeometryRetireRecord &record)
 
     if (nullptr == record.pool)
     {
-        MLogError(SceneAsset, u8"[GeometryRetire] 行号归还失败：注册表为空（geometry_id=%u）",
+        MLogErrorF(SceneAsset,"[GeometryRetire] 行号归还失败：注册表为空（geometry_id={}）",
                   record.payload.geometry_id);
         return false;
     }
@@ -235,7 +235,7 @@ bool GeometryRetireReleaseID(GeometryRetireRecord &record)
      && !record.pool->ReleaseID(::hgl::scene::GlobalSSBOType::MeshDrawParams, record.payload.geometry_id,
                                 record.ready_epoch))
     {
-        MLogError(SceneAsset, u8"[GeometryRetire] MeshDrawParams 行号归还失败：geometry_id=%u",
+        MLogErrorF(SceneAsset,"[GeometryRetire] MeshDrawParams 行号归还失败：geometry_id={}",
                   record.payload.geometry_id);
         return false;
     }

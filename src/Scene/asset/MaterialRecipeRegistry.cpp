@@ -103,8 +103,7 @@ namespace hgl::mtl
             const MaterialRecipeFileParseResult result,
             const MaterialRecipeFileParseError &error)
         {
-            MLogError(SceneAsset, u8"[MaterialRecipeRegistry] 配方解析失败: %ls (%s)"
-                      u8" line=%d table=%s key=%s value=\"%s\" detail=%s",
+            MLogErrorF(SceneAsset,"[MaterialRecipeRegistry] 配方解析失败: {} ({}) line={} table={} key={} value=\"{}\" detail={}",
                       label,
                       GetMaterialRecipeFileParseResultName(result),
                       error.line,
@@ -127,7 +126,7 @@ namespace hgl::mtl
 
         if (!contract)
         {
-            MLogError(SceneAsset, u8"[MaterialRecipeRegistry] 配方未声明有效领域: recipe=%s domain=%s",
+            MLogErrorF(SceneAsset,"[MaterialRecipeRegistry] 配方未声明有效领域: recipe={} domain={}",
                       recipe.recipe_name.c_str(),
                       GetMaterialDomainName(recipe.domain));
             return false;
@@ -137,7 +136,7 @@ namespace hgl::mtl
         // 没有主着色器。加载期就拒绝，避免运行期才在构建里失败。
         if (!HasMaterialDomainEntrySource(recipe.domain))
         {
-            MLogError(SceneAsset, u8"[MaterialRecipeRegistry] 该领域尚无固定主着色器入口: recipe=%s domain=%s",
+            MLogErrorF(SceneAsset,"[MaterialRecipeRegistry] 该领域尚无固定主着色器入口: recipe={} domain={}",
                       recipe.recipe_name.c_str(),
                       contract->name);
             return false;
@@ -154,7 +153,7 @@ namespace hgl::mtl
                                           probe,
                                           recipe.surface_module_name.c_str()))
             {
-                MLogError(SceneAsset, u8"[MaterialRecipeRegistry] 配方表面模块不可用: recipe=%s surface=%s domain=%s",
+                MLogErrorF(SceneAsset,"[MaterialRecipeRegistry] 配方表面模块不可用: recipe={} surface={} domain={}",
                           recipe.recipe_name.c_str(),
                           recipe.surface_module_name.c_str(),
                           contract->name);
@@ -171,7 +170,7 @@ namespace hgl::mtl
                                               binding.texture_name.c_str());
             if (!slot)
             {
-                MLogError(SceneAsset, u8"[MaterialRecipeRegistry] 配方纹理槽不在领域契约内: recipe=%s slot=%s domain=%s",
+                MLogErrorF(SceneAsset,"[MaterialRecipeRegistry] 配方纹理槽不在领域契约内: recipe={} slot={} domain={}",
                           recipe.recipe_name.c_str(),
                           binding.texture_name.c_str(),
                           contract->name);
@@ -184,7 +183,7 @@ namespace hgl::mtl
             if (binding.array_layer != 0
              && !IsMaterialTextureArraySampler(sampler_type))
             {
-                MLogError(SceneAsset, u8"[MaterialRecipeRegistry] 非数组纹理不能指定非零 layer: recipe=%s slot=%s layer=%u",
+                MLogErrorF(SceneAsset,"[MaterialRecipeRegistry] 非数组纹理不能指定非零 layer: recipe={} slot={} layer={}",
                           recipe.recipe_name.c_str(),
                           binding.texture_name.c_str(),
                           binding.array_layer);
@@ -195,7 +194,7 @@ namespace hgl::mtl
             // （`required = false` 是"可缺"语义，与契约的 must_declare 不是一回事）。
             if (domain_slot.must_declare && binding.resource_id.empty())
             {
-                MLogError(SceneAsset, u8"[MaterialRecipeRegistry] 领域契约要求该槽必须给出资源: recipe=%s slot=%s domain=%s",
+                MLogErrorF(SceneAsset,"[MaterialRecipeRegistry] 领域契约要求该槽必须给出资源: recipe={} slot={} domain={}",
                           recipe.recipe_name.c_str(),
                           binding.texture_name.c_str(),
                           contract->name);
@@ -205,7 +204,7 @@ namespace hgl::mtl
 
         if (!recipe.textures.empty() && !texture_manager)
         {
-            MLogError(SceneAsset, u8"[MaterialRecipeRegistry] 配方声明纹理但没有 TextureManager: recipe=%s",
+            MLogErrorF(SceneAsset,"[MaterialRecipeRegistry] 配方声明纹理但没有 TextureManager: recipe={}",
                       recipe.recipe_name.c_str());
             return false;
         }
@@ -222,7 +221,7 @@ namespace hgl::mtl
 
             if (!texture_handle.IsValid())
             {
-                MLogError(SceneAsset, u8"[MaterialRecipeRegistry] 创建纹理句柄失败: recipe=%s slot=%s resource=%s",
+                MLogErrorF(SceneAsset,"[MaterialRecipeRegistry] 创建纹理句柄失败: recipe={} slot={} resource={}",
                           recipe.recipe_name.c_str(),
                           binding.texture_name.c_str(),
                           binding.resource_id.c_str());
@@ -236,7 +235,7 @@ namespace hgl::mtl
 
             if (!texture_asset)
             {
-                MLogError(SceneAsset, u8"[MaterialRecipeRegistry] 纹理句柄解析失败: recipe=%s slot=%s resource=%s",
+                MLogErrorF(SceneAsset,"[MaterialRecipeRegistry] 纹理句柄解析失败: recipe={} slot={} resource={}",
                           recipe.recipe_name.c_str(),
                           binding.texture_name.c_str(),
                           binding.resource_id.c_str());
@@ -249,7 +248,7 @@ namespace hgl::mtl
                                    binding.required,
                                    binding.array_layer))
             {
-                MLogError(SceneAsset, u8"[MaterialRecipeRegistry] 无法绑定纹理句柄: recipe=%s slot=%s",
+                MLogErrorF(SceneAsset,"[MaterialRecipeRegistry] 无法绑定纹理句柄: recipe={} slot={}",
                           recipe.recipe_name.c_str(),
                           binding.texture_name.c_str());
                 return false;
@@ -258,7 +257,7 @@ namespace hgl::mtl
             // 每个纹理槽都会在 TextureManager 的句柄表里落一个句柄，之后
             // TextureStreamingSystem 会按整张表读盘。
             // 「场景里没人用的文件为什么被打开」的答案就在这一行的 recipe/source 上。
-            MLogVerbose(SceneAsset, u8"[MaterialRecipeRegistry] 配方建纹理句柄: recipe=%s slot=%s resource=%ls source=%ls required=%d layer=%u",
+            MLogVerboseF(SceneAsset,"[MaterialRecipeRegistry] 配方建纹理句柄: recipe={} slot={} resource={} source={} required={} layer={}",
                       recipe.recipe_name.c_str(),
                       binding.texture_name.c_str(),
                       resource_path.c_str(),
@@ -270,7 +269,7 @@ namespace hgl::mtl
         NormalizeRecipe(recipe);
         if (!IsRecipeNormalized(recipe))
         {
-            MLogError(SceneAsset, u8"[MaterialRecipeRegistry] 配方规范化失败: recipe=%s domain=%s",
+            MLogErrorF(SceneAsset,"[MaterialRecipeRegistry] 配方规范化失败: recipe={} domain={}",
                       recipe.recipe_name.c_str(),
                       GetMaterialDomainName(recipe.domain));
             return false;
@@ -292,7 +291,7 @@ namespace hgl::mtl
                                                  &open_error);
             if (!stream)
             {
-                MLogError(SceneAsset, u8"[MaterialRecipeRegistry] 配方 URI 取流失败: %ls (%s)",
+                MLogErrorF(SceneAsset,"[MaterialRecipeRegistry] 配方 URI 取流失败: {} ({})",
                           path.c_str(), open_error.c_str());
                 return false;
             }
@@ -304,7 +303,7 @@ namespace hgl::mtl
         hgl::io::OpenFileInputStream opener(path);
         if (!opener)
         {
-            MLogError(SceneAsset, u8"[MaterialRecipeRegistry] 配方文件打不开: %ls", path.c_str());
+            MLogErrorF(SceneAsset,"[MaterialRecipeRegistry] 配方文件打不开: {}", path.c_str());
             return false;
         }
 
@@ -319,7 +318,7 @@ namespace hgl::mtl
     {
         if (!stream)
         {
-            MLogError(SceneAsset, u8"[MaterialRecipeRegistry] 配方流为空: source=%ls",
+            MLogErrorF(SceneAsset,"[MaterialRecipeRegistry] 配方流为空: source={}",
                       label ? label : OS_TEXT("<memory>"));
             return false;
         }
@@ -327,7 +326,7 @@ namespace hgl::mtl
         const int64 size = stream->CanSize() ? stream->GetSize() : -1;
         if (size <= 0 || size > INT_MAX)
         {
-            MLogError(SceneAsset, u8"[MaterialRecipeRegistry] 配方流尺寸无效: source=%ls (%lld)",
+            MLogErrorF(SceneAsset,"[MaterialRecipeRegistry] 配方流尺寸无效: source={} ({})",
                       label ? label : OS_TEXT("<memory>"),
                       static_cast<long long>(size));
             return false;
@@ -336,7 +335,7 @@ namespace hgl::mtl
         hgl::AutoDeleteArray<char> buffer(static_cast<size_t>(size) + 1);
         if (!buffer || stream->Read(buffer.data(), size) != size)
         {
-            MLogError(SceneAsset, u8"[MaterialRecipeRegistry] 配方流读取失败: source=%ls",
+            MLogErrorF(SceneAsset,"[MaterialRecipeRegistry] 配方流读取失败: source={}",
                       label ? label : OS_TEXT("<memory>"));
             return false;
         }
@@ -349,7 +348,7 @@ namespace hgl::mtl
         {
             if (flat_spec.schema != 1 || flat_spec.name.IsEmpty())
             {
-                MLogError(SceneAsset, u8"[MaterialRecipeRegistry] 配方 FlatBuffers 身份字段非法: %ls",
+                MLogErrorF(SceneAsset,"[MaterialRecipeRegistry] 配方 FlatBuffers 身份字段非法: {}",
                           label ? label : OS_TEXT("<memory>"));
                 return false;
             }
@@ -359,7 +358,7 @@ namespace hgl::mtl
             {
                 if (!BuildMaterialRecipe(flat_spec, flat_data.recipe))
                 {
-                    MLogError(SceneAsset, u8"[MaterialRecipeRegistry] 配方 FlatBuffers 无法构建运行时定义: %ls",
+                    MLogErrorF(SceneAsset,"[MaterialRecipeRegistry] 配方 FlatBuffers 无法构建运行时定义: {}",
                               label ? label : OS_TEXT("<memory>"));
                     return false;
                 }
@@ -386,7 +385,7 @@ namespace hgl::mtl
     {
         if (!hgl::filesystem::Path(directory).IsDirectory())
         {
-            MLogError(SceneAsset, u8"[MaterialRecipeRegistry] 配方目录不存在或不可访问: %ls",
+            MLogErrorF(SceneAsset,"[MaterialRecipeRegistry] 配方目录不存在或不可访问: {}",
                       directory.c_str());
             return false;
         }
@@ -396,7 +395,7 @@ namespace hgl::mtl
             file_list, directory, true, true, true);
         if (scan_count < 0)
         {
-            MLogError(SceneAsset, u8"[MaterialRecipeRegistry] 配方目录扫描失败: %ls (result=%d)",
+            MLogErrorF(SceneAsset,"[MaterialRecipeRegistry] 配方目录扫描失败: {} (result={})",
                       directory.c_str(), scan_count);
             return false;
         }
@@ -407,7 +406,7 @@ namespace hgl::mtl
         // 整目录扫描 = 目录里**每个**配方的纹理槽都会建句柄（不管本次运行有没有用到）。
         const int tex_handles_before =
             texture_manager ? texture_manager->GetTextureAssetCount() : 0;
-        MLogDebug(SceneAsset, u8"[MaterialRecipeRegistry] 开始加载配方目录: directory=%ls entries=%d tex_handles_before=%d",
+        MLogDebugF(SceneAsset,"[MaterialRecipeRegistry] 开始加载配方目录: directory={} entries={} tex_handles_before={}",
                   directory.c_str(), file_list.GetCount(), tex_handles_before);
 
         for (int i = 0; i < file_list.GetCount(); ++i)
@@ -434,8 +433,7 @@ namespace hgl::mtl
 
         const int tex_handles_after =
             texture_manager ? texture_manager->GetTextureAssetCount() : 0;
-        MLogInfo(SceneAsset, u8"[MaterialRecipeRegistry] 配方目录加载完成: directory=%ls loaded=%d errors=%d total=%d "
-                 u8"tex_handles_after=%d（新增=%d）",
+        MLogInfoF(SceneAsset,"[MaterialRecipeRegistry] 配方目录加载完成: directory={} loaded={} errors={} total={} tex_handles_after={}（新增={}）",
                  directory.c_str(), file_count, error_count, files.GetCount(),
                  tex_handles_after, tex_handles_after - tex_handles_before);
         return true;
@@ -476,7 +474,7 @@ namespace hgl::mtl
         if (const MaterialRecipeAsset *existing =
                 FindAssetByName(data.recipe.recipe_name.c_str()))
         {
-            MLogError(SceneAsset, u8"[MaterialRecipeRegistry] 配方名称重复: %s (source=%ls)",
+            MLogErrorF(SceneAsset,"[MaterialRecipeRegistry] 配方名称重复: {} (source={})",
                       data.recipe.recipe_name.c_str(),
                       source_label);
             // 回填**已存在**的名字：按需加载的调用方拿着这个名字照样能查到配方，
@@ -489,7 +487,7 @@ namespace hgl::mtl
         MaterialRecipeAsset *asset = files.Create(data, std::move(spec));
         if (!asset)
         {
-            MLogError(SceneAsset, u8"[MaterialRecipeRegistry] 无法分配配方记录: source=%ls", source_label);
+            MLogErrorF(SceneAsset,"[MaterialRecipeRegistry] 无法分配配方记录: source={}", source_label);
             return false;
         }
 
@@ -503,7 +501,7 @@ namespace hgl::mtl
         if (tx.PrepareUnnamed(slot_map, asset) != RegistryPrepareResult::Ok
             || !tx.Commit().IsValid())
         {
-            MLogError(SceneAsset, u8"[MaterialRecipeRegistry] 配方身份登记失败，记录已摘除: source=%ls",
+            MLogErrorF(SceneAsset,"[MaterialRecipeRegistry] 配方身份登记失败，记录已摘除: source={}",
                       source_label);
             files.Remove(asset);
             return false;
@@ -520,7 +518,7 @@ namespace hgl::mtl
         const MaterialRecipeAsset *resolved = FindAssetByName(recipe_name.c_str());
         if (!resolved)
         {
-            MLogError(SceneAsset, u8"[MaterialRecipeRegistry] 配方不可用（已摘除）: source=%ls recipe=%s",
+            MLogErrorF(SceneAsset,"[MaterialRecipeRegistry] 配方不可用（已摘除）: source={} recipe={}",
                       source_label, recipe_name.c_str());
             return false;
         }
@@ -530,7 +528,7 @@ namespace hgl::mtl
             // 有 `parent` 但父配方还没注册。留在表里，等父配方就绪后由多轮推进
             // 或 `FinalizePending` 收尾（见头文件「加载顺序与差量继承」）。
             const AnsiString &parent_text = resolved->GetSpec().parent;
-            MLogWarning(SceneAsset, u8"[MaterialRecipeRegistry] 配方等待父配方: source=%ls recipe=%s parent=%s",
+            MLogWarningF(SceneAsset,"[MaterialRecipeRegistry] 配方等待父配方: source={} recipe={} parent={}",
                         source_label,
                         recipe_name.c_str(),
                         parent_text.IsEmpty() ? "" : parent_text.c_str());
@@ -556,7 +554,7 @@ namespace hgl::mtl
             MaterialRecipeParentRef parent_ref;
             if (!ParseMaterialRecipeParentRef(parent_text, parent_ref) || parent_ref.IsNone())
             {
-                MLogError(SceneAsset, u8"[MaterialRecipeRegistry] 父配方引用非法: recipe=%s parent=%s",
+                MLogErrorF(SceneAsset,"[MaterialRecipeRegistry] 父配方引用非法: recipe={} parent={}",
                           own_spec.name.c_str(), parent_text);
                 asset.MarkFailed("parent 引用写法非法");
                 return -1;
@@ -575,7 +573,7 @@ namespace hgl::mtl
 
             if (!asset.ApplyInheritedSpec(std::move(merged)))
             {
-                MLogError(SceneAsset, u8"[MaterialRecipeRegistry] 合并父配方后无法构建配方: recipe=%s parent=%s",
+                MLogErrorF(SceneAsset,"[MaterialRecipeRegistry] 合并父配方后无法构建配方: recipe={} parent={}",
                           own_spec.name.c_str(), parent_text);
                 asset.MarkFailed("合并父配方后无法构建运行时配方");
                 return -1;
@@ -584,7 +582,7 @@ namespace hgl::mtl
 
         if (!ResolveAndValidate(asset, texture_manager))
         {
-            MLogError(SceneAsset, u8"[MaterialRecipeRegistry] 配方校验失败: recipe=%s domain=%s",
+            MLogErrorF(SceneAsset,"[MaterialRecipeRegistry] 配方校验失败: recipe={} domain={}",
                       asset.GetRecipe().recipe_name.c_str(),
                       GetMaterialDomainName(asset.GetRecipe().domain));
             asset.MarkFailed("纹理槽与领域契约不符");
@@ -679,7 +677,7 @@ namespace hgl::mtl
 
             const bool cycle = HasParentCycle(*asset);
             const AnsiString &parent_text = asset->GetSpec().parent;
-            MLogError(SceneAsset, u8"[MaterialRecipeRegistry] 配方无法继承: recipe=%s parent=%s reason=%s",
+            MLogErrorF(SceneAsset,"[MaterialRecipeRegistry] 配方无法继承: recipe={} parent={} reason={}",
                       asset->GetAssetName().c_str(),
                       parent_text.IsEmpty() ? "" : parent_text.c_str(),
                       cycle ? "父链成环" : "父配方缺失或解析失败");

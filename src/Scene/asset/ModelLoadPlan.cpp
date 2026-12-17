@@ -136,7 +136,7 @@ namespace hgl::scene
                 if(out_error)
                     *out_error = "cannot parse model pack";
 
-                FLogError(u8"构建装载计划失败：模型包无法解析 %s", scene_ref.c_str());
+                FLogErrorF("构建装载计划失败：模型包无法解析 {}", scene_ref.c_str());
                 return false;
             }
 
@@ -220,7 +220,7 @@ namespace hgl::scene
                         {
                             // 配方缺失/解析失败属于材质资源故障：计划仍可装载几何、
                             // 数据块和其他健康材质，由装配阶段报告分类回退。
-                            FLogWarning(u8"配方读取失败，纹理依赖缺失：%s (%s)",
+                            FLogWarningF("配方读取失败，纹理依赖缺失：{} ({})",
                                         recipe_open_ref.c_str(), recipe_error.c_str());
                         }
                     }
@@ -228,13 +228,13 @@ namespace hgl::scene
             }
             else
             {
-                FLogError(u8"构建装载计划失败：ModelPackHeader/ModelPayload 为空 %s",
+                FLogErrorF("构建装载计划失败：ModelPackHeader/ModelPayload 为空 {}",
                           scene_ref.c_str());
             }
         }
         else
         {
-            FLogError(u8"构建装载计划失败：缺少 ModelPackHeader/ModelPayload 条目 %s",
+            FLogErrorF("构建装载计划失败：缺少 ModelPackHeader/ModelPayload 条目 {}",
                       scene_ref.c_str());
         }
 
@@ -302,7 +302,7 @@ namespace hgl::scene
         }
 
         if(!out.acyclic)
-            FLogWarning(u8"场景依赖图有环，装载顺序不再是严格拓扑序：%s", scene_ref.c_str());
+            FLogWarningF("场景依赖图有环，装载顺序不再是严格拓扑序：{}", scene_ref.c_str());
 
         return true;
     }
@@ -345,7 +345,7 @@ namespace hgl::scene
             if(out_error)
                 *out_error = "model pack bytes is empty";
 
-            FLogError(u8"构建装载计划失败：模型包字节为空 %s", scene_ref.c_str());
+            FLogErrorF("构建装载计划失败：模型包字节为空 {}", scene_ref.c_str());
             return false;
         }
 
@@ -369,7 +369,7 @@ namespace hgl::scene
             if(out_error)
                 *out_error = open_error.IsEmpty() ? AnsiString("cannot read scene") : open_error;
 
-            FLogError(u8"构建装载计划失败：读不到场景 %s", scene_ref.c_str());
+            FLogErrorF("构建装载计划失败：读不到场景 {}", scene_ref.c_str());
             return false;
         }
 
@@ -383,7 +383,7 @@ namespace hgl::scene
 
     void DumpModelLoadPlan(const AnsiString &scene_ref, const ModelLoadPlan &plan)
     {
-        FLogInfo(u8"装载计划：%s 任务=%d 几何=%d 配方=%d 数据块=%d 纹理=%d 无环=%d",
+        FLogInfoF("装载计划：{} 任务={} 几何={} 配方={} 数据块={} 纹理={} 无环={}",
                  scene_ref.c_str(),
                  plan.TotalCount(),
                  plan.CountOf(AssetDepKind::Geometry),
@@ -396,7 +396,7 @@ namespace hgl::scene
         {
             const ModelLoadTask &task = plan.tasks[i];
 
-            FLogInfo(u8"  [%d] %s %s ref=%d",
+            FLogInfoF("  [{}] {} {} ref={}",
                      i,
                      GetAssetDepKindName(task.kind),
                      task.key.MakeId().c_str(),

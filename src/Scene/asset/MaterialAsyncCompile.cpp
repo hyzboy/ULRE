@@ -261,13 +261,13 @@ namespace hgl::mtl
     {
         if (!task_pool || !task_pool->IsRunning())
         {
-            MLogError(SceneAsset, u8"[MaterialAsyncCompiler] 挂接失败：任务池为空或未启动");
+            MLogErrorF(SceneAsset,"[MaterialAsyncCompiler] 挂接失败：任务池为空或未启动");
             return false;
         }
 
         if (pool)
         {
-            MLogError(SceneAsset, u8"[MaterialAsyncCompiler] 已经挂接在任务池上，不能重复挂接");
+            MLogErrorF(SceneAsset,"[MaterialAsyncCompiler] 已经挂接在任务池上，不能重复挂接");
             return false;
         }
 
@@ -283,7 +283,7 @@ namespace hgl::mtl
 
         if (pending > 0)
         {
-            MLogWarning(SceneAsset, u8"[MaterialAsyncCompiler] 摘除时还有 %d 个任务未提交，等主线程 Pump 完再摘",
+            MLogWarningF(SceneAsset,"[MaterialAsyncCompiler] 摘除时还有 {} 个任务未提交，等主线程 Pump 完再摘",
                         pending);
             return false;
         }
@@ -299,7 +299,7 @@ namespace hgl::mtl
 
         if (!pool)
         {
-            MLogError(SceneAsset, u8"[MaterialAsyncCompiler] 未挂接任务池，无法投递");
+            MLogErrorF(SceneAsset,"[MaterialAsyncCompiler] 未挂接任务池，无法投递");
             delete task;
             return false;
         }
@@ -309,7 +309,7 @@ namespace hgl::mtl
 
         if (!pool->Submit(task))
         {
-            MLogError(SceneAsset, u8"[MaterialAsyncCompiler] 任务池拒绝任务（池已停？）");
+            MLogErrorF(SceneAsset,"[MaterialAsyncCompiler] 任务池拒绝任务（池已停？）");
             delete task;
             return false;
         }
@@ -322,14 +322,14 @@ namespace hgl::mtl
     {
         if (path.IsEmpty())
         {
-            MLogError(SceneAsset, u8"[MaterialAsyncCompiler] %s路径为空",
+            MLogErrorF(SceneAsset,"[MaterialAsyncCompiler] {}路径为空",
                       is_recipe ? u8"配方" : u8"数据块");
             return false;
         }
 
         if (!io_manager)
         {
-            MLogError(SceneAsset, u8"[MaterialAsyncCompiler] 未挂接 LoadedFileManager，文件投递失败: %ls",
+            MLogErrorF(SceneAsset,"[MaterialAsyncCompiler] 未挂接 LoadedFileManager，文件投递失败: {}",
                       path.c_str());
             return false;
         }
@@ -358,7 +358,7 @@ namespace hgl::mtl
         if (id == 0)
         {
             delete ctx;
-            MLogError(SceneAsset, u8"[MaterialAsyncCompiler] 文件读取投递失败: %ls", path.c_str());
+            MLogErrorF(SceneAsset,"[MaterialAsyncCompiler] 文件读取投递失败: {}", path.c_str());
             return false;
         }
 
@@ -446,7 +446,7 @@ namespace hgl::mtl
     {
         if (!hgl::filesystem::Path(directory).IsDirectory())
         {
-            MLogError(SceneAsset, u8"[MaterialAsyncCompiler] 配方目录不存在或不可访问: %ls", directory.c_str());
+            MLogErrorF(SceneAsset,"[MaterialAsyncCompiler] 配方目录不存在或不可访问: {}", directory.c_str());
             return -1;
         }
 
@@ -455,7 +455,7 @@ namespace hgl::mtl
             file_list, directory, true, true, true);
         if (scan_count < 0)
         {
-            MLogError(SceneAsset, u8"[MaterialAsyncCompiler] 配方目录扫描失败: %ls (result=%d)",
+            MLogErrorF(SceneAsset,"[MaterialAsyncCompiler] 配方目录扫描失败: {} (result={})",
                       directory.c_str(), scan_count);
             return -1;
         }
@@ -490,7 +490,7 @@ namespace hgl::mtl
     {
         if (!hgl::filesystem::Path(directory).IsDirectory())
         {
-            MLogError(SceneAsset, u8"[MaterialAsyncCompiler] 数据块目录不存在或不可访问: %ls", directory.c_str());
+            MLogErrorF(SceneAsset,"[MaterialAsyncCompiler] 数据块目录不存在或不可访问: {}", directory.c_str());
             return -1;
         }
 
@@ -499,7 +499,7 @@ namespace hgl::mtl
             file_list, directory, true, true, true);
         if (scan_count < 0)
         {
-            MLogError(SceneAsset, u8"[MaterialAsyncCompiler] 数据块目录扫描失败: %ls (result=%d)",
+            MLogErrorF(SceneAsset,"[MaterialAsyncCompiler] 数据块目录扫描失败: {} (result={})",
                       directory.c_str(), scan_count);
             return -1;
         }
@@ -549,7 +549,7 @@ namespace hgl::mtl
 
         if (!task->IsDone())
         {
-            MLogError(SceneAsset, u8"[MaterialAsyncCompiler] 任务失败: %s", task->error.c_str());
+            MLogErrorF(SceneAsset,"[MaterialAsyncCompiler] 任务失败: {}", task->error.c_str());
             ++failed;
             delete task;
             return;
@@ -563,7 +563,7 @@ namespace hgl::mtl
                 const MaterialRecipeFileParseError &parse_error =
                     recipe_task->GetData().parse_error;
 
-                MLogError(SceneAsset, u8"[MaterialAsyncCompiler] 配方解析失败: %ls line=%d table=%s key=%s value=\"%s\" detail=%s",
+                MLogErrorF(SceneAsset,"[MaterialAsyncCompiler] 配方解析失败: {} line={} table={} key={} value=\"{}\" detail={}",
                           recipe_task->GetLabel().c_str(),
                           parse_error.line,
                           parse_error.table.c_str(),
@@ -578,7 +578,7 @@ namespace hgl::mtl
 
             if (!recipes)
             {
-                MLogWarning(SceneAsset, u8"[MaterialAsyncCompiler] 收到配方但没有注册表，丢弃: %ls",
+                MLogWarningF(SceneAsset,"[MaterialAsyncCompiler] 收到配方但没有注册表，丢弃: {}",
                             recipe_task->GetLabel().c_str());
                 ++failed;
                 delete task;
@@ -607,7 +607,7 @@ namespace hgl::mtl
         {
             if (!blocks)
             {
-                MLogWarning(SceneAsset, u8"[MaterialAsyncCompiler] 收到数据块但没有注册表，丢弃: %ls",
+                MLogWarningF(SceneAsset,"[MaterialAsyncCompiler] 收到数据块但没有注册表，丢弃: {}",
                             block_task->GetLabel().c_str());
                 ++failed;
                 delete task;
@@ -636,7 +636,7 @@ namespace hgl::mtl
         }
 
         // 不是本编译器投递的任务类型：不认领，直接释放（任务串了才会走到这里）
-        MLogWarning(SceneAsset, u8"[MaterialAsyncCompiler] 收到未知任务类型，已释放");
+        MLogWarningF(SceneAsset,"[MaterialAsyncCompiler] 收到未知任务类型，已释放");
         ++failed;
         delete task;
     }
