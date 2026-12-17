@@ -1,0 +1,581 @@
+#include<hgl/app/AppFramework.h>
+#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/core/DefaultSystems.h>
+#include<hgl/ecs/core/entity/Entity.h>
+#include<hgl/ecs/components/CameraControlMode.h>
+#include<hgl/ecs/support/dynamic/DynamicMeshRenderPipeline.h>
+#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/vk/Device.h>
+#include<hgl/vk/Queue.h>
+#include<hgl/vk/VKRenderTarget.h>
+#include<hgl/vk/VKTextureReadback.h>
+#include<hgl/world/assembly/OffscreenWorld.h>
+#include<hgl/math/Projection.h>
+#include<hgl/log/Log.h>
+#include<hgl/log/Logger.h>
+#include<hgl/type/Smart.h>
+#include<hgl/type/ValueArray.h>
+#include<glm/glm.hpp>
+#include<cmath>
+
+using namespace hgl;
+using namespace hgl::app;
+using namespace hgl::ecs;
+using namespace hgl::scene;
+using namespace hgl::vk;
+using namespace hgl::world;
+
+namespace
+{
+    constexpr uint32_t kSize = 128u;
+
+    int g_checks = 0;
+    int g_failed = 0;
+
+    bool Check(const bool value, const char *message)
+    {
+        ++g_checks;
+        if (!value)
+        {
+            ++g_failed;
+            GLogError(u8"[DynamicMeshGPU] %s", message);
+        }
+        return value;
+    }
+
+    DynamicMeshVertex MakeVertex(float x, float y, float z, float r, float g, float b)
+    {
+        DynamicMeshVertex v{};
+        v.position[0] = x;
+        v.position[1] = y;
+        v.position[2] = z;
+        v.color[0] = r;
+        v.color[1] = g;
+        v.color[2] = b;
+        v.color[3] = 1.0f;
+        return v;
+    }
+
+    void AppendTriangle(ValueArray<DynamicMeshVertex> &vertices, ValueArray<uint32_t> &indices,
+                        const DynamicMeshVertex &a, const DynamicMeshVertex &b, const DynamicMeshVertex &c)
+    {
+        const uint32_t base = static_cast<uint32_t>(vertices.GetCount());
+        vertices.Add(a);
+        vertices.Add(b);
+        vertices.Add(c);
+        indices.Add(base);
+        indices.Add(base + 1u);
+        indices.Add(base + 2u);
+    }
+
+    struct PixelStats
+    {
+        uint32_t nonblack = 0u;
+        uint32_t dominant_red = 0u;
+        uint32_t dominant_green = 0u;
+        uint32_t dominant_blue = 0u;
+        uint32_t total = 0u;
+    };
+
+    bool DecodeRgb(const TextureReadbackInfo &info, const uint8_t *p, uint8_t rgb[3])
+    {
+        if (info.format == VK_FORMAT_A2B10G10R10_UNORM_PACK32)
+        {
+            uint32_t v = 0u;
+            memcpy(&v, p, sizeof(v));
+            rgb[0] = static_cast<uint8_t>(((v & 1023u) * 255u) / 1023u);
+            rgb[1] = static_cast<uint8_t>((((v >> 10u) & 1023u) * 255u) / 1023u);
+            rgb[2] = static_cast<uint8_t>((((v >> 20u) & 1023u) * 255u) / 1023u);
+            return true;
+        }
+        if (info.format == VK_FORMAT_R8G8B8A8_UNORM || info.format == VK_FORMAT_R8G8B8A8_SRGB)
+        {
+            rgb[0] = p[0]; rgb[1] = p[1]; rgb[2] = p[2];
+            return true;
+        }
+        if (info.format == VK_FORMAT_B8G8R8A8_UNORM || info.format == VK_FORMAT_B8G8R8A8_SRGB)
+        {
+            rgb[0] = p[2]; rgb[1] = p[1]; rgb[2] = p[0];
+            return true;
+        }
+        return false;
+    }
+
+    bool ScanPixels(IRenderTarget *target, PixelStats &out)
+    {
+        out = PixelStats{};
+
+        ValueArray<uint8_t> pixels;
+        TextureReadbackInfo info;
+        if (!Check(ReadbackColorTarget(target, pixels, 0, &info), "颜色目标读回失败")
+         || !Check(info.valid && info.width == kSize && info.height == kSize && info.pixel_size >= 3u
+                   && pixels.GetCount() >= info.row_pitch * info.height,
+                   "颜色目标读回尺寸/格式不合法"))
+            return false;
+
+        const uint8_t *data = pixels.GetData();
+        for (uint32_t y = 0u; y < kSize; ++y)
+        {
+            const uint8_t *row = data + static_cast<size_t>(y) * info.row_pitch;
+            for (uint32_t x = 0u; x < kSize; ++x)
+            {
+                uint8_t rgb[3]{};
+                if (!DecodeRgb(info, row + static_cast<size_t>(x) * info.pixel_size, rgb))
+                    return false;
+
+                ++out.total;
+                const int r = rgb[0];
+                const int g = rgb[1];
+                const int b = rgb[2];
+                if (r <= 8 && g <= 8 && b <= 8)
+                    continue;
+
+                ++out.nonblack;
+                if (r > g + 24 && r > b + 24)
+                    ++out.dominant_red;
+                if (g > r + 24 && g > b + 24)
+                    ++out.dominant_green;
+                if (b > r + 24 && b > g + 24)
+                    ++out.dominant_blue;
+            }
+        }
+        return true;
+    }
+}
+
+int main()
+{
+    hgl::logger::InitLogger(OS_TEXT("TestDynamicMeshGPU"));
+
+    AppFramework app(OS_TEXT("TestDynamicMeshGPU"));
+    if (!app.Init(128, 128))
+    {
+        const bool unavailable = app.IsInitEnvironmentUnavailable();
+        GLogWarning(u8"[DynamicMeshGPU] 无可用图形环境，跳过真机验收（unavailable=%d）", unavailable ? 1 : 0);
+        (void)app.Close();
+        return unavailable ? 77 : 1;
+    }
+
+    bool ok = true;
+    GraphicsContext *graphics = app.GetECSContext()->Environment().GetGraphicsContext();
+    OffscreenWorldDesc desc;
+    desc.width = kSize;
+    desc.height = kSize;
+    desc.name = "DynamicMeshProbe";
+    desc.resource_prefix = "DynamicMeshProbe";
+    desc.has_depth = true;
+    AutoDelete<OffscreenWorld> host(OffscreenWorld::Create(graphics, app.GetECSContext(), desc).release());
+    ok = Check(host && host->GetWorld() && host->GetRenderTarget(), "离屏世界创建失败") && ok;
+
+    ECSContext *world = host ? host->GetWorld() : nullptr;
+    IRenderTarget *target = host ? host->GetRenderTarget() : nullptr;
+    DynamicMeshRenderPipeline *pipeline = nullptr;
+    CameraComponent *camera = nullptr;
+    TargetPassRequest req{};
+
+    if (ok)
+    {
+        EnsureCoreEcsSystems(world, target);
+
+        Entity *camera_entity = world->CreateEntity<Entity>("DynamicMeshCamera");
+        camera = camera_entity ? world->GetOrCreateCamera(camera_entity) : nullptr;
+        ok = Check(camera != nullptr, "相机创建失败") && ok;
+
+        pipeline = dynamic_cast<DynamicMeshRenderPipeline *>(
+            world->PipelineRegistry().Get(DynamicMeshRenderPipeline::kName));
+        ok = Check(pipeline != nullptr, "默认核心系统必须注册 DynamicMesh 管线") && ok;
+    }
+
+    if (ok && camera)
+    {
+        const glm::vec3 camera_pos(0.0f, 12.0f, 0.0f);
+        const glm::vec3 camera_up(0.0f, 0.0f, 1.0f);
+        const glm::vec3 camera_forward(0.0f, -1.0f, 0.0f);
+
+        camera->control_mode = CameraControlMode::Free;
+        camera->custom_matrices = true;
+        camera->position = math::Vector3f(camera_pos.x, camera_pos.y, camera_pos.z);
+        camera->forward = math::Vector3f(camera_forward.x, camera_forward.y, camera_forward.z);
+        camera->right = math::Vector3f(-1.0f, 0.0f, 0.0f);
+        camera->world_up = math::Vector3f(camera_up.x, camera_up.y, camera_up.z);
+        camera->yaw = -90.0f;
+        camera->pitch = 0.0f;
+        camera->is_main_camera = true;
+        camera->viewport_info = target->GetViewportInfo();
+
+        const glm::mat4 view = math::LookAtMatrix(camera->position,
+                                                  math::Vector3f(0.0f, 0.0f, 0.0f),
+                                                  camera->world_up);
+        camera->custom_view = view;
+        camera->custom_projection = math::PerspectiveMatrixReversedZ(45.0f, 1.0f, 0.1f, 50.0f);
+
+        req.target = target;
+        req.camera = camera;
+        req.delta_time = 0.016f;
+        req.use_target_clear = false;
+        req.clear = Color4f(0.0f, 0.0f, 0.0f, 1.0f);
+
+        auto RenderFrame = [&]() -> bool
+        {
+            if (!Check(world->RenderTo(req), "RenderTo 失败"))
+                return false;
+            return true;
+        };
+
+        const uint32_t mesh_id = pipeline->CreateMesh("MergedProbe");
+        ok = Check(mesh_id != 0u, "创建逻辑动态网格失败") && ok;
+
+        // 两个同格式、同材质的常规三角形，各自平移后合并为一个模型空间网格。
+        const DynamicMeshVertex part_a[3] = {
+            MakeVertex(-2.0f, 0.0f, -1.0f, 1.0f, 0.0f, 0.0f),
+            MakeVertex( 0.0f, 0.0f, -1.0f, 1.0f, 0.0f, 0.0f),
+            MakeVertex(-1.0f, 0.0f,  1.0f, 1.0f, 0.0f, 0.0f),
+        };
+        const uint32_t part_a_indices[3] = { 0u, 1u, 2u };
+
+        const DynamicMeshVertex part_b[3] = {
+            MakeVertex(0.0f, 0.0f, -1.0f, 0.0f, 1.0f, 0.0f),
+            MakeVertex(2.0f, 0.0f, -1.0f, 0.0f, 1.0f, 0.0f),
+            MakeVertex(1.0f, 0.0f,  1.0f, 0.0f, 1.0f, 0.0f),
+        };
+        const uint32_t part_b_indices[3] = { 0u, 1u, 2u };
+
+        DynamicMeshPart parts[2]{};
+        parts[0].vertices = part_a;
+        parts[0].vertex_count = 3u;
+        parts[0].indices = part_a_indices;
+        parts[0].index_count = 3u;
+
+        parts[1].vertices = part_b;
+        parts[1].vertex_count = 3u;
+        parts[1].indices = part_b_indices;
+        parts[1].index_count = 3u;
+
+        ok = Check(pipeline->PublishMerged(mesh_id, parts, 2u), "首次合并发布失败") && ok;
+        if (ok)
+            ok = RenderFrame() && ok;
+
+        DynamicMeshStats stats{};
+        PixelStats pixels{};
+        ok = Check(pipeline->GetStats(mesh_id, stats), "取得首次统计失败") && ok;
+        ok = Check(stats.active && stats.drawable && !stats.dirty && stats.last_sync_ok, "首帧必须完成 CPU→GPU 同步") && ok;
+        ok = Check(stats.draw_vertex_count == 6u && stats.draw_index_count == 6u && stats.draw_groups == 1u,
+                   "合并后的有效数量与组数必须一致") && ok;
+        ok = Check(stats.gpu_vertex_capacity >= 256u && stats.gpu_index_capacity >= 384u,
+                   "首帧必须分配容量粒度的 GPU 资源") && ok;
+        ok = Check(stats.revision == 1u && stats.published_revision == 1u, "首次发布版本必须一致") && ok;
+        ok = Check(std::fabs(stats.bounds.aabb.GetMin().x + 2.0f) < 1e-5f
+                   && std::fabs(stats.bounds.aabb.GetMax().y) < 1e-5f
+                   && std::fabs(stats.bounds.aabb.GetMin().z + 1.0f) < 1e-5f
+                   && std::fabs(stats.bounds.aabb.GetMax().z - 1.0f) < 1e-5f,
+                   "动态网格统计的包围盒必须与合并数据一致") && ok;
+        ok = Check(ScanPixels(target, pixels), "首次绘制读回失败") && ok;
+        ok = Check(pixels.nonblack > 200u, "合并网格必须产生可见像素") && ok;
+        ok = Check(pixels.dominant_red > 20u && pixels.dominant_green > 20u,
+                   "两个部件的顶点颜色都必须可见") && ok;
+        GLogInfo(u8"[DynamicMeshGPU] merged pixels nonblack=%u red=%u green=%u",
+                 pixels.nonblack, pixels.dominant_red, pixels.dominant_green);
+
+        // 同一容量内更新并缩小：只保留绿色部件，旧红色部件不得残留。
+        if (ok)
+            ok = Check(pipeline->PublishMerged(mesh_id, &parts[1], 1u), "同容量更新发布失败") && ok;
+        if (ok)
+            ok = RenderFrame();
+        if (ok)
+            ok = Check(pipeline->GetStats(mesh_id, stats), "取得更新后统计失败") && ok;
+        ok = Check(stats.revision == 2u && stats.published_revision == 2u && stats.draw_index_count == 3u,
+                   "同容量更新后版本和有效索引数必须更新") && ok;
+        ok = Check(stats.gpu_index_capacity == 384u, "未超容量时不得重分配") && ok;
+        ok = Check(ScanPixels(target, pixels), "更新后读回失败") && ok;
+        ok = Check(pixels.nonblack > 80u && pixels.dominant_green > 20u && pixels.dominant_red == 0u,
+                   "缩小更新后只能绘制新版本内容") && ok;
+
+        // 空网格：不得残留上一版本图形。
+        if (ok)
+            ok = Check(pipeline->PublishMerged(mesh_id, nullptr, 0u), "发布空网格失败") && ok;
+        if (ok)
+            ok = RenderFrame();
+        if (ok)
+            ok = Check(pipeline->GetStats(mesh_id, stats), "取得空网格统计失败") && ok;
+        ok = Check(stats.revision == 3u && stats.published_revision == 3u && !stats.drawable
+                   && stats.draw_index_count == 0u && stats.draw_groups == 0u,
+                   "空网格必须标明不可绘制并消费版本") && ok;
+        ok = Check(ScanPixels(target, pixels), "空网格读回失败") && ok;
+        ok = Check(pixels.nonblack == 0u, "空网格不得绘制旧几何") && ok;
+
+        // 扩容：390 顶点 / 390 索引同时超过初始 256 / 384 容量。
+        if (ok)
+        {
+            ValueArray<DynamicMeshVertex> many_vertices;
+            ValueArray<uint32_t> many_indices;
+            for (uint32_t i = 0u; i < 130u; ++i)
+            {
+                const float cell_x = -4.0f + static_cast<float>(i % 10u) * 0.8f;
+                const float cell_z = -4.0f + static_cast<float>(i / 10u) * 0.8f;
+                const bool red = (i & 1u) != 0u;
+                const float r = red ? 1.0f : 0.0f;
+                const float g = red ? 0.0f : 1.0f;
+                AppendTriangle(many_vertices, many_indices,
+                               MakeVertex(cell_x, 0.0f, cell_z, r, g, 0.0f),
+                               MakeVertex(cell_x + 0.7f, 0.0f, cell_z, r, g, 0.0f),
+                               MakeVertex(cell_x, 0.0f, cell_z + 0.7f, r, g, 0.0f));
+            }
+
+            DynamicMeshData big;
+            ok = Check(big.Set(many_vertices.GetData(), static_cast<uint32_t>(many_vertices.GetCount()),
+                               many_indices.GetData(), static_cast<uint32_t>(many_indices.GetCount()))
+                       == DynamicMeshStatus::Ok, "构造大网格快照失败") && ok;
+            if (ok)
+                ok = Check(pipeline->Publish(mesh_id, big), "发布大网格失败") && ok;
+            if (ok)
+                ok = RenderFrame();
+            if (ok)
+                ok = Check(pipeline->GetStats(mesh_id, stats), "取得扩容后统计失败") && ok;
+            ok = Check(stats.revision == 4u && stats.published_revision == 4u, "扩容版本必须一致") && ok;
+            ok = Check(stats.gpu_vertex_capacity >= 512u && stats.gpu_index_capacity >= 768u,
+                       "超容量发布必须扩容 GPU 缓冲") && ok;
+            ok = Check(stats.draw_vertex_count == 390u && stats.draw_index_count == 390u
+                       && stats.draw_groups == 3u && stats.drawable && stats.last_sync_ok,
+                       "扩容后的有效数量与 192 组边界必须正确") && ok;
+            ok = Check(stats.retirement_pending >= 1u, "扩容必须先建后换并登记旧资源退休") && ok;
+            ok = Check(ScanPixels(target, pixels), "扩容后读回失败") && ok;
+            ok = Check(pixels.nonblack > 1000u, "扩容后的网格必须绘制") && ok;
+            GLogInfo(u8"[DynamicMeshGPU] grown pixels nonblack=%u caps=(%u,%u) retired=%llu",
+                     pixels.nonblack, stats.gpu_vertex_capacity, stats.gpu_index_capacity,
+                     static_cast<unsigned long long>(stats.retirement_pending));
+        }
+
+        // 包围盒剔除使用新版本：旧包围盒在视野外，更新到原点内必须重新可见。
+        if (ok)
+        {
+            const DynamicMeshVertex far_tri[3] = {
+                MakeVertex(100.0f, 0.0f, -1.0f, 1.0f, 0.0f, 0.0f),
+                MakeVertex(102.0f, 0.0f, -1.0f, 1.0f, 0.0f, 0.0f),
+                MakeVertex(101.0f, 0.0f,  1.0f, 1.0f, 0.0f, 0.0f),
+            };
+            const uint32_t tri_indices[3] = { 0u, 1u, 2u };
+            DynamicMeshPart far_part{};
+            far_part.vertices = far_tri;
+            far_part.vertex_count = 3u;
+            far_part.indices = tri_indices;
+            far_part.index_count = 3u;
+
+            ok = Check(pipeline->PublishMerged(mesh_id, &far_part, 1u), "发布视野外网格失败") && ok;
+            if (ok)
+                ok = RenderFrame();
+            if (ok)
+                ok = Check(pipeline->GetStats(mesh_id, stats), "取得视野外统计失败") && ok;
+            ok = Check(stats.drawable && stats.culled, "视野外网格必须按当前包围盒剔除") && ok;
+            ok = Check(ScanPixels(target, pixels), "视野外读回失败") && ok;
+            ok = Check(pixels.nonblack == 0u, "视野外网格不得产生像素") && ok;
+
+            if (ok)
+                ok = Check(pipeline->PublishMerged(mesh_id, &parts[1], 1u), "发布回到视野内的网格失败") && ok;
+            if (ok)
+                ok = RenderFrame();
+            if (ok)
+                ok = Check(pipeline->GetStats(mesh_id, stats), "取得回到视野内统计失败") && ok;
+            ok = Check(stats.drawable && !stats.culled, "包围盒更新到视野内后必须重新可见") && ok;
+            ok = Check(ScanPixels(target, pixels), "回到视野内读回失败") && ok;
+            ok = Check(pixels.nonblack > 80u, "包围盒不得沿用旧范围误剔除新网格") && ok;
+        }
+
+        // 多条动态记录同时可绘制：每条都必须读到自己的 command 行（gl_DrawID==0），
+        // 不能串用上一条记录的命令或越界。
+        if (ok)
+        {
+            const uint32_t mesh_b = pipeline->CreateMesh("MultiRecordB");
+            const uint32_t mesh_c = pipeline->CreateMesh("MultiRecordC");
+            ok = Check(mesh_b != 0u && mesh_c != 0u && mesh_b != mesh_c && mesh_b != mesh_id,
+                       "多条动态网格必须获得不同稳定ID") && ok;
+
+            const DynamicMeshVertex red_tri[3] = {
+                MakeVertex(-4.0f, 0.0f, -1.0f, 1.0f, 0.0f, 0.0f),
+                MakeVertex(-2.0f, 0.0f, -1.0f, 1.0f, 0.0f, 0.0f),
+                MakeVertex(-3.0f, 0.0f,  1.0f, 1.0f, 0.0f, 0.0f),
+            };
+            const DynamicMeshVertex blue_tri[3] = {
+                MakeVertex(2.0f, 0.0f, -1.0f, 0.0f, 0.0f, 1.0f),
+                MakeVertex(4.0f, 0.0f, -1.0f, 0.0f, 0.0f, 1.0f),
+                MakeVertex(3.0f, 0.0f,  1.0f, 0.0f, 0.0f, 1.0f),
+            };
+            const uint32_t tri_idx[3] = { 0u, 1u, 2u };
+            DynamicMeshPart red_part{};
+            red_part.vertices = red_tri;
+            red_part.vertex_count = 3u;
+            red_part.indices = tri_idx;
+            red_part.index_count = 3u;
+            DynamicMeshPart blue_part = red_part;
+            blue_part.vertices = blue_tri;
+
+            ok = Check(pipeline->PublishMerged(mesh_b, &red_part, 1u)
+                    && pipeline->PublishMerged(mesh_c, &blue_part, 1u),
+                       "发布多条动态网格失败") && ok;
+            if (ok)
+                ok = RenderFrame();
+            DynamicMeshStats stats_b{}, stats_c{};
+            ok = Check(pipeline->GetStats(mesh_b, stats_b) && pipeline->GetStats(mesh_c, stats_c),
+                       "取得多条动态网格统计失败") && ok;
+            ok = Check(stats_b.drawable && stats_c.drawable && stats_b.draw_groups == 1u && stats_c.draw_groups == 1u
+                       && stats_b.published_revision == 1u && stats_c.published_revision == 1u,
+                       "多条动态网格必须在同一帧各自完成同步") && ok;
+            ok = Check(ScanPixels(target, pixels), "多条动态网格读回失败") && ok;
+            ok = Check(pixels.dominant_red > 20u && pixels.dominant_green > 20u && pixels.dominant_blue > 20u,
+                       "同帧三条动态网格必须分别显示自己的颜色与命令") && ok;
+
+            ok = Check(pipeline->RemoveMesh(mesh_b) && pipeline->RemoveMesh(mesh_c), "移除多条动态网格失败") && ok;
+            if (ok)
+                ok = RenderFrame();
+            if (ok)
+                ok = Check(pipeline->GetStats(mesh_b, stats_b) && pipeline->GetStats(mesh_c, stats_c),
+                           "取得多条移除后统计失败") && ok;
+            ok = Check(!stats_b.active && !stats_c.active && stats_b.drawable == false && stats_c.drawable == false,
+                       "移除的多条动态网格不得继续可绘制") && ok;
+            ok = Check(ScanPixels(target, pixels), "移除多条动态网格后读回失败") && ok;
+            ok = Check(pixels.dominant_red == 0u && pixels.dominant_blue == 0u && pixels.dominant_green > 20u,
+                       "移除两条记录后仅保留未移除的绿色动态网格") && ok;
+            ok = Check(pipeline->GetStats(mesh_id, stats), "取得保留网格退休统计失败") && ok;
+            for (uint32_t frame = 0u; frame < 8u && stats.retirement_pending != 0u; ++frame)
+            {
+                ok = RenderFrame() && ok;
+                ok = pipeline->GetStats(mesh_id, stats) && ok;
+            }
+            ok = Check(stats.retirement_pending == 0u, "后续帧证明完成后扩容旧资源应已退出退休队列") && ok;
+        }
+
+        // 同容量更新的组边界：192 个索引恰为 1 组，195 个索引为 2 组，且不得重分配。
+        if (ok)
+        {
+            const uint32_t mesh_d = pipeline->CreateMesh("GroupBoundary");
+            ok = Check(mesh_d != 0u, "创建组边界探测网格失败") && ok;
+
+            DynamicMeshVertex tri_vertices[3] = {
+                MakeVertex(-1.0f, 0.0f, -1.0f, 1.0f, 0.0f, 0.0f),
+                MakeVertex( 1.0f, 0.0f, -1.0f, 1.0f, 0.0f, 0.0f),
+                MakeVertex( 0.0f, 0.0f,  1.0f, 1.0f, 0.0f, 0.0f),
+            };
+            ValueArray<DynamicMeshVertex> verts;
+            ValueArray<uint32_t> inds;
+            for (uint32_t i = 0u; i < 65u; ++i)
+                AppendTriangle(verts, inds, tri_vertices[0], tri_vertices[1], tri_vertices[2]);
+
+            ValueArray<uint32_t> exact;
+            exact.Resize(192);
+            for (uint32_t i = 0u; i < 192u; ++i)
+                exact[i] = inds[i];
+            DynamicMeshData boundary_189;
+            ok = Check(boundary_189.Set(verts.GetData(), 189u, inds.GetData(), 189u) == DynamicMeshStatus::Ok,
+                       "构造189索引边界快照失败") && ok;
+            if (ok)
+                ok = Check(pipeline->Publish(mesh_d, boundary_189), "发布189索引边界失败") && ok;
+            if (ok)
+                ok = RenderFrame();
+            DynamicMeshStats stats_d{};
+            ok = Check(pipeline->GetStats(mesh_d, stats_d), "取得189索引统计失败") && ok;
+            ok = Check(stats_d.drawable && stats_d.draw_groups == 1u && stats_d.draw_index_count == 189u
+                       && stats_d.gpu_vertex_capacity == 256u && stats_d.gpu_index_capacity == 384u,
+                       "189个索引必须为1组且不扩容") && ok;
+
+            DynamicMeshData boundary_data;
+            ok = Check(boundary_data.Set(verts.GetData(), 195u, exact.GetData(), 192u) == DynamicMeshStatus::Ok,
+                       "构造192索引边界快照失败") && ok;
+            if (ok)
+                ok = Check(pipeline->Publish(mesh_d, boundary_data), "发布192索引边界失败") && ok;
+            if (ok)
+                ok = RenderFrame();
+            ok = Check(pipeline->GetStats(mesh_d, stats_d), "取得192索引统计失败") && ok;
+            ok = Check(stats_d.drawable && stats_d.draw_groups == 1u && stats_d.draw_index_count == 192u
+                       && stats_d.gpu_vertex_capacity == 256u && stats_d.gpu_index_capacity == 384u,
+                       "恰好192个索引必须为1组且不扩容") && ok;
+            const uint32_t vcap_before = stats_d.gpu_vertex_capacity;
+            const uint32_t icap_before = stats_d.gpu_index_capacity;
+
+            DynamicMeshData boundary_plus;
+            ok = Check(boundary_plus.Set(verts.GetData(), 195u, inds.GetData(), 195u) == DynamicMeshStatus::Ok,
+                       "构造195索引边界快照失败") && ok;
+            if (ok)
+                ok = Check(pipeline->Publish(mesh_d, boundary_plus), "发布195索引边界失败") && ok;
+            if (ok)
+                ok = RenderFrame();
+            ok = Check(pipeline->GetStats(mesh_d, stats_d), "取得195索引统计失败") && ok;
+            ok = Check(stats_d.drawable && stats_d.draw_groups == 2u && stats_d.draw_index_count == 195u
+                       && stats_d.draw_vertex_count == 195u && stats_d.revision == 3u
+                       && stats_d.published_revision == 3u
+                       && stats_d.gpu_vertex_capacity == vcap_before && stats_d.gpu_index_capacity == icap_before,
+                       "超出192一个索引必须变为2组且保持同容量") && ok;
+            ok = Check(ScanPixels(target, pixels), "组边界网格读回失败") && ok;
+            ok = Check(pixels.dominant_red > 20u, "组边界网格必须绘制") && ok;
+            ok = Check(pipeline->RemoveMesh(mesh_d), "移除组边界网格失败") && ok;
+            if (ok)
+                ok = RenderFrame();
+            if (ok)
+                ok = Check(ScanPixels(target, pixels), "移除组边界网格后读回失败") && ok;
+            ok = Check(pixels.dominant_red == 0u && pixels.dominant_green > 20u,
+                       "移除组边界网格后不得残留红色绘制") && ok;
+        }
+
+        // 非法发布：应被拒绝，CPU 版本、GPU 有效绘制与上一版本保持一致。
+        if (ok)
+        {
+            uint64_t revision_before = stats.revision;
+            uint32_t draw_before = stats.draw_index_count;
+            const uint32_t bad_indices[3] = { 0u, 1u, 7u };
+            DynamicMeshPart bad_part = parts[1];
+            bad_part.indices = bad_indices;
+            ok = Check(!pipeline->PublishMerged(mesh_id, &bad_part, 1u), "非法合并必须被拒绝") && ok;
+            if (ok)
+                ok = RenderFrame();
+            if (ok)
+                ok = Check(pipeline->GetStats(mesh_id, stats), "取得非法发布后统计失败") && ok;
+            ok = Check(stats.last_status == DynamicMeshStatus::IndexOutOfRange, "非法发布应记录索引越界") && ok;
+            ok = Check(stats.revision == revision_before && stats.published_revision == revision_before
+                       && stats.draw_index_count == draw_before && stats.drawable,
+                       "非法发布必须保持上一有效版本") && ok;
+            ok = Check(ScanPixels(target, pixels), "非法发布后读回失败") && ok;
+            ok = Check(pixels.nonblack > 80u && pixels.dominant_green > 20u && pixels.dominant_red == 0u,
+                       "非法发布后仍绘制上一有效版本") && ok;
+        }
+
+        // 逻辑移除：立即不再绘制，重复移除拒绝。
+        if (ok)
+            ok = Check(pipeline->RemoveMesh(mesh_id), "移除动态网格失败") && ok;
+        if (ok)
+            ok = RenderFrame();
+        if (ok)
+            ok = Check(pipeline->GetStats(mesh_id, stats), "取得移除后统计失败") && ok;
+        ok = Check(!stats.active && !stats.drawable && stats.draw_index_count == 0u, "移除后不得再可绘制") && ok;
+        ok = Check(!pipeline->PublishMerged(mesh_id, &parts[1], 1u), "已移除网格不得再发布") && ok;
+        ok = Check(ScanPixels(target, pixels), "移除后读回失败") && ok;
+        ok = Check(pixels.nonblack == 0u, "移除后必须停止绘制") && ok;
+        if (ok)
+        {
+            for (uint32_t frame = 0u; frame < 8u && stats.retirement_pending != 0u; ++frame)
+                ok = RenderFrame() && ok;
+            ok = Check(pipeline->GetStats(mesh_id, stats), "取得最终退休统计失败") && ok;
+            ok = Check(stats.retirement_pending == 0u, "全部旧几何必须在各自证明水位后退出退休队列") && ok;
+        }
+    }
+
+    const auto prepared = app.PrepareClose();
+    ok = Check(prepared.status == DeviceCloseStatus::GatePrepared, "PrepareClose 未通过") && ok;
+    if (host)
+    {
+        AnsiString reason;
+        if (!host->DestroyDependents(reason))
+        {
+            GLogError(u8"[DynamicMeshGPU] DestroyDependents 失败：%s", reason.c_str());
+            host.Discard();
+            ok = false;
+        }
+    }
+    ok = Check(app.Close().IsTerminalSuccess(), "应用关闭未达终态") && ok;
+
+    if (ok && g_failed == 0)
+    {
+        GLogInfo(u8"=== TestDynamicMeshGPU: %d 项全部通过（真实设备） ===", g_checks);
+        return 0;
+    }
+
+    GLogError(u8"=== TestDynamicMeshGPU: %d 项检查，%d 项失败 ===", g_checks, g_failed);
+    return 1;
+}

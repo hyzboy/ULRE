@@ -456,6 +456,14 @@ public:
 
     void                SetGeometryID(uint32_t id) { geometry_id = id; }
 
+    /**
+     * 动态绘制所有者专用：只归还 MeshDrawParams（及其同号 AABB）行并交出行所有权。
+     * 仅接受 Active 且无 Meshlet/Cluster 区间的几何。ready_epoch 有限时行进入
+     * 有界退休队列，证明完成水位越过阈值前内容保留、行号不重用；UINT64_MAX 为
+     * pin 至关闭静默点。成功后对象转 Retired，析构不再重复归还或报绕过退休泵。
+     */
+    bool                RetireDynamicDrawRow(uint64_t ready_epoch);
+
     bool                RegisterMeshDrawParams(GlobalSSBOBufferRegistry *pool, vk::Device *dev);
     bool                EnsureMeshDrawParams(GlobalSSBOBufferRegistry *pool, vk::Device *dev)
     {

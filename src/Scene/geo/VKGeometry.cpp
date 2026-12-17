@@ -79,6 +79,27 @@ bool Geometry::BeginGeometryClosing()
     return true;
 }
 
+bool Geometry::RetireDynamicDrawRow(uint64_t ready_epoch)
+{
+    if(GeometryState::Active != geometry_state || nullptr == mesh_draw_params_pool || 0 == geometry_id)
+        return false;
+
+    if(meshlet_count != 0 || meshlet_vertex_count != 0 || meshlet_triangle_count != 0
+     || cluster_count != 0 || cluster_group_count != 0 || cluster_member_count != 0
+     || cluster_leaf_count != 0 || cluster_dgf_block_count != 0)
+        return false;
+
+    GlobalSSBOBufferRegistry *pool = mesh_draw_params_pool;
+    if(!pool->ReleaseID(::hgl::scene::GlobalSSBOType::MeshDrawParams, geometry_id, ready_epoch))
+        return false;
+
+    geometry_id = 0;
+    mesh_draw_params_pool = nullptr;
+    owner_generation = 0;
+    geometry_state = GeometryState::Retired;
+    return true;
+}
+
 bool Geometry::MarkGeometryRetired()
 {
     if (GeometryState::Retired == geometry_state)
