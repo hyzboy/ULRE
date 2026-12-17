@@ -2,6 +2,8 @@
 
 当前状态：P1–P7 已实现并提交。稳定 owner 身份、GPU shader 每 tap 采样、生产 CSM 双层卡片接入、缓存/条带更新与失败/退休均已通过真实 GPU 验收；`SunFacingCard + exclude_self=true` 已公开启用，并通过 `TestCardShadowPublicExclusionGPU` 验证标准模型与可接收 Billboard 两条路径。P6 有限帧综合示例与 P7 实测证据/回归交接已完成。`TestMultiWindowOffscreenGPU` 在 Profiling ON 下的失败已定位为调试覆盖层 `profui` 污染主窗口像素对照，不是渲染回归；示例和多窗口测试已显式禁用覆盖层（`f76db5ce3`），两份契约测试已注册进 CTest（`75f18b73c`），刷新后的 27 项回归全部通过。
 
+> 示例扩展（2026-12-17）：`CardShadowSelfExclusion` 保留既有 0–5 相位及历史证据不变，新增自动相位 6：地面与 Billboard 卡片代理及接收都切到 AlphaTest 镂空纹理层（layer 1），地面/Billboard 的 `exclude_self=true`，普通 caster 开启。RX 6700 XT 以 `CSSE_AUTO=1 CSSE_FRAMES=44` 实测退出 0，相位 6 读回均值 0.4555、中心均值 0.5123、digest `c0352d2f40274bbe`，日志无 VUID。此补充不改变 P1–P7 的原始 27 项历史记录。
+
 ## 已确定的契约
 
 `inc/hgl/scene/render/CardShadowExclusionContract.h` 定义候选两层“不同所属对象”的参考契约：

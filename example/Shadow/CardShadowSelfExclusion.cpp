@@ -7,6 +7,7 @@
 //
 // 交互：1 切换地面模型阴影选择（本体/卡片/禁用），2 切换地面 exclude_self，
 //       3 切换 Billboard 阴影选择，4 切换 Billboard exclude_self，5 高太阳角，6 其他 caster。
+// 自动相位 0..6：相位 6 使用 AlphaTest 镂空图层展示颜色/阴影遮罩。
 // 环境变量：CSSE_FRAMES=N 有界帧退出；CSSE_AUTO=1 固定相位自动演示；
 //           CSSE_DUMP=<tag> 经示例基类指定帧落盘；CSSE_PHASE_DUMP=<prefix> 逐相位原始读回落盘；
 //           CSSE_GPU=1 输出 GpuQueryProfiler 实测逐 pass GPU 时间/计数；CSSE_PHASE_PIN=N 固定某一相位采样。
@@ -67,7 +68,7 @@ using namespace hgl::ecs;
 namespace
 {
     constexpr uint32_t kMapSize = 256u;
-    constexpr uint32_t kPhaseCount = 6u;
+    constexpr uint32_t kPhaseCount = 7u;
     constexpr uint32_t kPhaseFrames = 6u;
     constexpr const char *kGroundMaterialRecipe = "DualWorldShadows.Lit";
     constexpr const char *kGroundMaterialDataURI =
@@ -200,6 +201,7 @@ class CardShadowSelfExclusionApp final : public ulre_example::ExampleAppBase
     bool ground_exclude = false;
     CardShadowSelection bill_selection = CardShadowSelection::SunFacingCard;
     bool bill_exclude = false;
+    bool masked_layer = false;
     bool failed = false;
 
     bool prev_1 = false, prev_2 = false, prev_3 = false;
@@ -211,15 +213,19 @@ class CardShadowSelfExclusionApp final : public ulre_example::ExampleAppBase
         if (!array || !tex_mgr || !GetDevice())
             return false;
         ValueArray<uint8_t> texels;
+        const uint32_t border = width >= 8u ? 2u : 1u;
         for (uint32_t layer = 0u; layer < layers; ++layer)
         {
-            for (uint32_t i = 0u; i < width * height; ++i)
-            {
-                const uint8_t pixel[4] = {
-                    base[0], base[1], base[2],
-                    static_cast<uint8_t>(layer == 0u ? base[3] : 0u) };
-                texels.Add(pixel, 4);
-            }
+            for (uint32_t y = 0u; y < height; ++y)
+                for (uint32_t x = 0u; x < width; ++x)
+                {
+                    const bool covered = layer == 0u || x < border || y < border
+                                      || x >= width - border || y >= height - border;
+                    const uint8_t pixel[4] = {
+                        base[0], base[1], base[2],
+                        static_cast<uint8_t>(covered ? base[3] : 0u) };
+                    texels.Add(pixel, 4);
+                }
         }
         Buffer *upload = GetDevice()->CreateSSBO(
             AnsiString("CSSEUpload"), static_cast<VkDeviceSize>(texels.GetCount()),
@@ -308,12 +314,12 @@ class CardShadowSelfExclusionApp final : public ulre_example::ExampleAppBase
             return false;
 
         bill_array = tex_mgr->CreateTexture2DArray(
-            AnsiString("CSSEBillboardArray"), 4u, 4u, 1u, PF_RGBA8UN, 1u);
+            AnsiString("CSSEBillboardArray"), 4u, 4u, 2u, PF_RGBA8UN, 1u);
         bill_handle = bill_array ? tex_mgr->WrapTextureAsset(bill_array) : TextureHandle{};
         if (!bill_array || !bill_handle.IsValid())
             return false;
         const uint8_t bill_pixel[4] = { 255u, 204u, 102u, 255u };
-        if (!UploadArray(bill_array, 4u, 4u, 1u, bill_pixel))
+        if (!UploadArray(bill_array, 4u, 4u, 2u, bill_pixel))
             return false;
 
         const ::hgl::mtl::MaterialRecipe *loaded = graphics->FindOrLoadMaterialRecipe(kGroundMaterialRecipe);
@@ -466,6 +472,7 @@ class CardShadowSelfExclusionApp final : public ulre_example::ExampleAppBase
         CardShadowProxyConfig config = card_cfg;
         config.selection = ground_selection;
         config.exclude_self = ground_exclude;
+        config.texture_layer = masked_layer ? 1u : 0u;
         return config;
     }
 
@@ -479,6 +486,7 @@ class CardShadowSelfExclusionApp final : public ulre_example::ExampleAppBase
         else if (bill_selection == CardShadowSelection::Body)
             config = bill_body;
         config.exclude_self = bill_exclude;
+        config.texture_layer = masked_layer ? 1u : 0u;
         return config;
     }
 
@@ -495,6 +503,16 @@ class CardShadowSelfExclusionApp final : public ulre_example::ExampleAppBase
         {
             GLogError(u8"[CSSE] billboard card config rejected");
             return false;
+        }
+        if (InstanceBatch *bill_inst = pipeline->GetBatch(bill_batch))
+        {
+            const ssbo::InstanceTransformRow *row = bill_inst->GetInstance(0u);
+            if (!row)
+                return false;
+            ssbo::InstanceTransformRow updated = *row;
+            updated.texture_layer = masked_layer ? 1u : 0u;
+            if (!bill_inst->SetInstance(0u, updated))
+                return false;
         }
         if (ordinary_proxy)
         {
@@ -519,6 +537,7 @@ class CardShadowSelfExclusionApp final : public ulre_example::ExampleAppBase
         if (phase == applied_phase)
             return;
         applied_phase = phase;
+        masked_layer = phase == 6u;
         switch (phase)
         {
         case 0:
@@ -546,18 +565,24 @@ class CardShadowSelfExclusionApp final : public ulre_example::ExampleAppBase
             bill_selection = CardShadowSelection::SunFacingCard; bill_exclude = false;
             high_sun = true; ordinary_enabled = true;
             break;
-        default:
+        case 5:
             ground_selection = CardShadowSelection::SunFacingCard; ground_exclude = true;
             bill_selection = CardShadowSelection::SunFacingCard; bill_exclude = true;
             high_sun = true; ordinary_enabled = true;
             break;
+        default:
+            ground_selection = CardShadowSelection::SunFacingCard; ground_exclude = true;
+            bill_selection = CardShadowSelection::SunFacingCard; bill_exclude = true;
+            high_sun = false; ordinary_enabled = true;
+            break;
         }
         if (!ApplyState())
             failed = true;
-        GLogInfo(u8"[CSSE][PHASE] %u ground=%s exclude=%d billboard=%s exclude=%d sun=%s ordinary=%s",
+        GLogInfo(u8"[CSSE][PHASE] %u ground=%s exclude=%d billboard=%s exclude=%d sun=%s ordinary=%s layer=%u",
                  phase, SelectionName(ground_selection), ground_exclude ? 1 : 0,
                  SelectionName(bill_selection), bill_exclude ? 1 : 0,
-                 high_sun ? "high" : "normal", ordinary_enabled ? "on" : "off");
+                 high_sun ? "high" : "normal", ordinary_enabled ? "on" : "off",
+                 masked_layer ? 1u : 0u);
     }
 
     void LogGpuSample(const uint32_t sample)
