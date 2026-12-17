@@ -21,6 +21,8 @@
 #include<hgl/log/Logger.h>
 #include<hgl/type/Smart.h>
 #include<hgl/type/ValueArray.h>
+#include<hgl/color/ColorDecode.h>
+#include<hgl/color/ColorUtils.h>
 #include<glm/glm.hpp>
 #include<cmath>
 
@@ -97,26 +99,30 @@ namespace
 
     bool DecodeRgb(const TextureReadbackInfo &info, const uint8_t *p, uint8_t rgb[3])
     {
+        Color4f color;
         if (info.format == VK_FORMAT_A2B10G10R10_UNORM_PACK32)
         {
             uint32_t v = 0u;
             memcpy(&v, p, sizeof(v));
-            rgb[0] = static_cast<uint8_t>(((v & 1023u) * 255u) / 1023u);
-            rgb[1] = static_cast<uint8_t>((((v >> 10u) & 1023u) * 255u) / 1023u);
-            rgb[2] = static_cast<uint8_t>((((v >> 20u) & 1023u) * 255u) / 1023u);
-            return true;
+            color = DecodeUNormA2B10G10R10(v);
         }
-        if (info.format == VK_FORMAT_R8G8B8A8_UNORM || info.format == VK_FORMAT_R8G8B8A8_SRGB)
+        else if (info.format == VK_FORMAT_R8G8B8A8_UNORM || info.format == VK_FORMAT_R8G8B8A8_SRGB)
         {
-            rgb[0] = p[0]; rgb[1] = p[1]; rgb[2] = p[2];
-            return true;
+            color = DecodeUNormRGBA8(p);
         }
-        if (info.format == VK_FORMAT_B8G8R8A8_UNORM || info.format == VK_FORMAT_B8G8R8A8_SRGB)
+        else if (info.format == VK_FORMAT_B8G8R8A8_UNORM || info.format == VK_FORMAT_B8G8R8A8_SRGB)
         {
-            rgb[0] = p[2]; rgb[1] = p[1]; rgb[2] = p[0];
-            return true;
+            color = DecodeUNormBGRA8(p);
         }
-        return false;
+        else
+        {
+            return false;
+        }
+
+        rgb[0] = ColorUNorm8(color.r);
+        rgb[1] = ColorUNorm8(color.g);
+        rgb[2] = ColorUNorm8(color.b);
+        return true;
     }
 
     bool ScanPixels(IRenderTarget *target, PixelStats &out)

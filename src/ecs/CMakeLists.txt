@@ -625,6 +625,8 @@ add_ulre_unit_test(TestCurveEvaluator ../../../CMMath/tests/TestCurveEvaluator.c
 add_ulre_unit_test(TestCurvePath ../../../CMMath/tests/TestCurvePath.cpp LIBS CMMath)
 add_ulre_unit_test(TestCurveDocument ../../../CMMath/tests/TestCurveDocument.cpp LIBS CMMath)
 add_ulre_unit_test(TestCurveExchange ../../../CMMath/tests/TestCurveExchange.cpp LIBS CMMath)
+add_ulre_unit_test(TestColorCore ../../../CMCoreType/tests/TestColorCore.cpp LIBS CMCoreType)
+add_ulre_unit_test(TestColorProcessing ../../../CMMath/tests/TestColorProcessing.cpp LIBS CMMath)
 
 # 弱引用改绑/清空的计数语义（R4 前置修复 rh4-weakptr-fix 的回归用例）。
 # 纯 CPU，只依赖 CMCore 的 Smart.h 与日志；钉住 _Smart::inc_ref_weak 释放旧目标的
@@ -1880,6 +1882,15 @@ if(BUILD_TESTING)
             COMMAND ${_curve_test}
             WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
         set_tests_properties(${_curve_test} PROPERTIES LABELS "ecs;curve;fast" TIMEOUT 60)
+    endforeach()
+
+    # color：核心颜色类型、颜色空间转换、量化与抖动（纯 CPU）
+    foreach(_color_test TestColorCore TestColorProcessing)
+        add_test(
+            NAME ${_color_test}
+            COMMAND ${_color_test}
+            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+        set_tests_properties(${_color_test} PROPERTIES LABELS "ecs;color;fast" TIMEOUT 60)
     endforeach()
 
     add_test(

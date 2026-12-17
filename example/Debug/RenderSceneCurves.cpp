@@ -5,6 +5,9 @@
 #include <hgl/app/AppExit.h>
 #include "../Shared/ExampleBoundedRun.h"
 #include <hgl/color/Color.h>
+#include <hgl/color/ColorDecode.h>
+#include <hgl/color/ColorDifference.h>
+#include <hgl/color/sRGBConvert.h>
 #include <hgl/log/Log.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/type/String.h>
@@ -45,44 +48,33 @@ using namespace hgl::curve;
 namespace
 {
     constexpr uint32_t EXPECTED_CURVE_COUNT = 6u;
-    constexpr float SELFCHECK_CLEAR_RGB[3] = { 0.2f, 0.2f, 0.2f };
+    const Color3f SELFCHECK_CLEAR_COLOR(0.2f, 0.2f, 0.2f);
     constexpr float SELFCHECK_CLEAR_TOLERANCE = 0.03f;
 
-    struct SelfCheckRGB
-    {
-        float r = 0.0f;
-        float g = 0.0f;
-        float b = 0.0f;
-    };
-
-    bool DecodeSelfCheckRGB(const VkFormat format, const uint8_t *px, SelfCheckRGB &out)
+    bool DecodeSelfCheckColor(const VkFormat format, const uint8_t *px, Color4f &out)
     {
         switch (format)
         {
             case VK_FORMAT_R8G8B8A8_UNORM:
             case VK_FORMAT_R8G8B8A8_SRGB:
-                out = { float(px[0]) / 255.0f, float(px[1]) / 255.0f, float(px[2]) / 255.0f };
+                out = DecodeUNormRGBA8(px);
                 return true;
             case VK_FORMAT_B8G8R8A8_UNORM:
             case VK_FORMAT_B8G8R8A8_SRGB:
-                out = { float(px[2]) / 255.0f, float(px[1]) / 255.0f, float(px[0]) / 255.0f };
+                out = DecodeUNormBGRA8(px);
                 return true;
             case VK_FORMAT_A2B10G10R10_UNORM_PACK32:
             {
                 uint32_t v = 0;
                 std::memcpy(&v, px, sizeof(v));
-                out = { float(v & 1023u) / 1023.0f,
-                        float((v >> 10) & 1023u) / 1023.0f,
-                        float((v >> 20) & 1023u) / 1023.0f };
+                out = DecodeUNormA2B10G10R10(v);
                 return true;
             }
             case VK_FORMAT_A2R10G10B10_UNORM_PACK32:
             {
                 uint32_t v = 0;
                 std::memcpy(&v, px, sizeof(v));
-                out = { float((v >> 20) & 1023u) / 1023.0f,
-                        float((v >> 10) & 1023u) / 1023.0f,
-                        float(v & 1023u) / 1023.0f };
+                out = DecodeUNormA2R10G10B10(v);
                 return true;
             }
             default:
@@ -90,12 +82,9 @@ namespace
         }
     }
 
-    float MaxRGBDelta(const SelfCheckRGB &a, const SelfCheckRGB &b)
+    bool IsSRGBReadback(const VkFormat format)
     {
-        const float dr = std::fabs(a.r - b.r);
-        const float dg = std::fabs(a.g - b.g);
-        const float db = std::fabs(a.b - b.b);
-        return dr > dg ? (dr > db ? dr : db) : (dg > db ? dg : db);
+        return format == VK_FORMAT_R8G8B8A8_SRGB || format == VK_FORMAT_B8G8R8A8_SRGB;
     }
 
     CurveColorScheme MakeCurveColors(const COLOR body,
@@ -338,7 +327,8 @@ private:
             return;
         }
 
-        SelfCheckRGB expected_clear{SELFCHECK_CLEAR_RGB[0], SELFCHECK_CLEAR_RGB[1], SELFCHECK_CLEAR_RGB[2]};
+        const Color3f expected_clear = SELFCHECK_CLEAR_COLOR;
+        const bool srgb_readback = IsSRGBReadback(info.format);
         const uint8_t *base = pixels.GetData();
         uint64_t non_clear_pixels = 0;
         for (uint32_t y = 0; y < info.height; ++y)
@@ -346,14 +336,17 @@ private:
             const uint8_t *row = base + size_t(y) * size_t(info.row_pitch);
             for (uint32_t x = 0; x < info.width; ++x)
             {
-                SelfCheckRGB rgb{};
-                if (!DecodeSelfCheckRGB(info.format, row + size_t(x) * size_t(info.pixel_size), rgb))
+                Color4f decoded;
+                if (!DecodeSelfCheckColor(info.format, row + size_t(x) * size_t(info.pixel_size), decoded))
                 {
                     GLogError(u8"[SC] FAIL: unsupported readback format=%s", GetVulkanFormatName(info.format));
                     hgl::app::RequestAppExit(1);
                     return;
                 }
-                if (MaxRGBDelta(rgb, expected_clear) > SELFCHECK_CLEAR_TOLERANCE)
+                const Color3f linear = srgb_readback
+                    ? Color3f(sRGB2Linear(decoded.r), sRGB2Linear(decoded.g), sRGB2Linear(decoded.b))
+                    : Color3f(decoded.r, decoded.g, decoded.b);
+                if (ColorMaxChannelDelta(linear, expected_clear) > SELFCHECK_CLEAR_TOLERANCE)
                     ++non_clear_pixels;
             }
         }
