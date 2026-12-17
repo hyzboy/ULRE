@@ -20,6 +20,8 @@
 #include <hgl/ecs/support/line/SimpleLineRenderSystem.h>
 #include <hgl/ecs/support/line/DebugLineShapeManager.h>
 #include <hgl/ecs/support/line/DebugLineShapeSystems.h>
+#include <hgl/ecs/support/curve/SceneCurveManager.h>
+#include <hgl/ecs/support/curve/SceneCurveSystems.h>
 #include <hgl/ecs/support/instance/InstanceRenderPipeline.h>
 #include <hgl/ecs/support/instance/InstanceRenderSystem.h>
 #include <hgl/ecs/support/dynamic/DynamicMeshRenderPipeline.h>
@@ -344,6 +346,15 @@ namespace hgl::ecs
         }
         EnsureSystem<ecs::DebugLineShapeBuildSystem>(ctx);
         EnsureSystem<ecs::DebugLineShapeRenderSystem>(ctx);
+
+        // 场景可编辑折线/曲线：CPU CurveDocument + 独立 LineList 预览管理器；同样无 Entity/Component、空集零 GPU。
+        if (!ctx->PipelineRegistry().Get(ecs::SceneCurveManager::kName))
+        {
+            AutoDelete<ecs::SceneCurveManager> pipeline(new ecs::SceneCurveManager(ctx));
+            ctx->PipelineRegistry().Register(ecs::SceneCurveManager::kName, pipeline.Finish());
+        }
+        EnsureSystem<ecs::SceneCurveBuildSystem>(ctx);
+        EnsureSystem<ecs::SceneCurveRenderSystem>(ctx);
     }
 
     bool EnsureSystemGroupSystems(ECSContext *ctx, SystemGroupID group, vk::IRenderTarget *default_rt)

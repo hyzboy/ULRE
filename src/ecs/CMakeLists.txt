@@ -207,6 +207,8 @@ set(ECS_CORE_HEADERS
     "support/line/LineShapeGenerator.h"
     "support/line/DebugLineShapeManager.h"
     "support/line/DebugLineShapeSystems.h"
+    "support/curve/SceneCurveManager.h"
+    "support/curve/SceneCurveSystems.h"
     "support/material/MaterialVariantTable.h"
     "support/pipeline/RenderPassSlot.h"
     "support/pipeline/RenderPipelineBase.h"
@@ -305,6 +307,8 @@ set(ECS_RENDER_SOURCES
     "support/line/LineShapeGenerator.cpp"
     "support/line/DebugLineShapeManager.cpp"
     "support/line/DebugLineShapeSystems.cpp"
+    "support/curve/SceneCurveManager.cpp"
+    "support/curve/SceneCurveSystems.cpp"
     "support/instance/InstanceRenderPipeline.cpp"
     "support/instance/InstanceRenderSystem.cpp"
     "support/material/MaterialRuntimeTable.cpp"
@@ -546,6 +550,7 @@ target_link_libraries(ULRE.ECS.Core PUBLIC Jolt::Jolt CMCore CMMath ULRE.Debug)
 target_link_libraries(ULRE.ECS.Render
     PUBLIC
         ULRE.ECS.Core
+        ULRE.Curve
         ULRE.SceneGraph
         ULRE.Vulkan
         ULRE.ShaderMaterialData)
@@ -617,6 +622,10 @@ add_ulre_unit_test(TestBindlessHandleOwnership tests/TestBindlessHandleOwnership
 # 统一代际句柄基建（P1-3）：ResourceHandle / GenerationalSlotMap 的失效语义。
 # 纯 CPU，只依赖 CMCore（ValueArray + CoreType）与日志。
 add_ulre_unit_test(TestResourceHandleCore tests/TestResourceHandleCore.cpp)
+add_ulre_unit_test(TestCurveEvaluator tests/TestCurveEvaluator.cpp LIBS ULRE.Curve)
+add_ulre_unit_test(TestCurvePath tests/TestCurvePath.cpp LIBS ULRE.Curve)
+add_ulre_unit_test(TestCurveDocument tests/TestCurveDocument.cpp LIBS ULRE.Curve)
+add_ulre_unit_test(TestCurveExchange tests/TestCurveExchange.cpp LIBS ULRE.Curve)
 
 # 弱引用改绑/清空的计数语义（R4 前置修复 rh4-weakptr-fix 的回归用例）。
 # 纯 CPU，只依赖 CMCore 的 Smart.h 与日志；钉住 _Smart::inc_ref_weak 释放旧目标的
@@ -967,6 +976,7 @@ add_ecs_test(TestSimpleLineContract tests/TestSimpleLineContract.cpp)
 add_ecs_test(TestLineShapeGenerator tests/TestLineShapeGenerator.cpp)
 # dls-contract：DebugLineShape 句柄/无 Entity/Component/LineList 复用/就绪门禁契约（纯 CPU）。
 add_ecs_test(TestDebugLineShapeContract tests/TestDebugLineShapeContract.cpp)
+add_ecs_test(TestSceneCurveContract tests/TestSceneCurveContract.cpp)
 # （未 signal 拒绝且零状态变化、指针复用旧身份不复活、二进制须外部担保、timeline 按计数）。
 add_ecs_test(TestNativeSyncObjectRetireGPU tests/TestNativeSyncObjectRetireGPU.cpp)
 # l3-line-growth-gpu：线条缓冲在飞扩容、容量不回退、在飞关闭收敛的真机验收。
@@ -1863,6 +1873,15 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestDebugLineShapeContract
         PROPERTIES LABELS "ecs;render;line;fast" TIMEOUT 60)
+
+    # sc-curve：CPU 曲线求值/路径/文档/交换与 SceneCurve 渲染契约（纯 CPU）
+    foreach(_curve_test TestCurveEvaluator TestCurvePath TestCurveDocument TestCurveExchange TestSceneCurveContract)
+        add_test(
+            NAME ${_curve_test}
+            COMMAND ${_curve_test}
+            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+        set_tests_properties(${_curve_test} PROPERTIES LABELS "ecs;curve;fast" TIMEOUT 60)
+    endforeach()
 
     add_test(
         NAME TestDynamicMeshContract
