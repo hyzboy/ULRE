@@ -128,14 +128,16 @@ namespace
         Check(ContainsInOrder(src, "void TextRenderPipeline::FlushRetiredSSBOs",
                               "entry.ready_epoch <= proven_completed"),
               "T4/L3-text-watermark 运行期放行只认已证明完成水位线，不认帧计数");
-        Check(ContainsInOrder(src, "bool RebuildTextSSBO",
+        Check(ContainsInOrder(src, "bool PrepareTextSSBO",
                               "vk::Buffer *candidate = device->CreateSSBO(name, bytes);"),
               "T5 扩容必须先创建候选 SSBO");
-        Check(ContainsInOrder(src, "bool RebuildTextSSBO",
-                              "slot_view.reset();"),
-              "T5 旧视图必须在候选校验通过之后才释放（Unmap 需要旧 buffer 存活）");
+        Check(ContainsInOrder(src, "bool PrepareTextSSBO",
+                              "void CommitTextSSBO(")
+              && ContainsInOrder(src, "void CommitTextSSBO(",
+                                 "slot_view.reset();"),
+              "T5 旧视图只能在全部候选准备通过后的统一提交阶段释放（Unmap 需要旧 buffer 存活）");
         Check(ContainsInOrder(src, "retired.Add({ slot_buffer, ready_epoch });",
-                              "slot_buffer = candidate;"),
+                              "slot_buffer = candidate.buffer;"),
               "T5/L3-text-watermark 旧 buffer 必须连同退休阈值先挂入 retired 再替换 slot");
 
         // T6（c50-font）：图集贴图的 bindless 槽必须在丢壳体之前注销。

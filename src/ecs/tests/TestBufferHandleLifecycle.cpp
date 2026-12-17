@@ -4507,24 +4507,28 @@ void TestTextSSBOResizeContract()
         return;
     }
 
-    // ① 替换必须收敛到「先建候选再切换」的单一实现。
-    Check(CountOccurrences(text_src, "bool RebuildTextSSBO(") == 1,
-          "L3-4b 三张表必须共用同一个先建后换实现");
-    Check(CountOccurrences(text_src, "RebuildTextSSBO(device,") == 3,
+    // ① 替换必须收敛到「先建全部候选再统一切换」的单一实现。
+    Check(CountOccurrences(text_src, "bool PrepareTextSSBO(") == 1,
+          "L3-4b 三张表必须共用同一个候选准备实现");
+    Check(CountOccurrences(text_src, "PrepareTextSSBO(device,") == 3,
           "L3-4b 三张字符表都必须走该实现");
+    Check(CountOccurrences(text_src, "void CommitTextSSBO(") == 1,
+          "L3-4b 三张表必须共用同一个提交切换实现");
 
-    // ② 候选失败不得触碰当前资源：必须先校验再 reset/赋值。
-    Check(SegmentContains(text_src, "bool RebuildTextSSBO(",
+    // ② 候选失败不得触碰当前资源：必须先校验再统一 reset/赋值。
+    Check(SegmentContains(text_src, "bool PrepareTextSSBO(",
                           "void TextRenderPipeline::FlushRetiredSSBOs",
-                          "if (!candidate_view || !candidate_view->IsValid())"),
+                          "if (!out_candidate.view || !out_candidate.view->IsValid())"),
           "L3-4b 候选视图无效必须直接失败");
-    Check(SegmentContains(text_src, "bool RebuildTextSSBO(",
+    Check(SegmentContains(text_src, "bool PrepareTextSSBO(",
                           "void TextRenderPipeline::FlushRetiredSSBOs",
-                          "BufferLifecycleAccess::Destroy(candidate);"),
+                          "DiscardTextSSBOCandidate(out_candidate);"),
           "L3-4b 候选失败必须丢弃候选");
-    Check(OrderedBefore(text_src, "if (!candidate_view || !candidate_view->IsValid())",
-                        "slot_view.reset();"),
-          "L3-4b 只有候选验证通过后才允许动旧视图");
+    Check(OrderedBefore(text_src, "bool PrepareTextSSBO(",
+                        "void CommitTextSSBO(")
+          && OrderedBefore(text_src, "if (!out_candidate.view || !out_candidate.view->IsValid())",
+                           "slot_view.reset();"),
+          "L3-4b 只有全部候选验证通过后才允许在提交阶段动旧视图");
 
     // ③ 旧 buffer 只在「已证明完成水位越过其阈值」或「静默证明/设备丢失」时销毁。
     Check(CountOccurrences(text_src, "retired.Add({ slot_buffer, ready_epoch });") == 1,

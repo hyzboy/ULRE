@@ -204,12 +204,30 @@ namespace hgl
 
             bool IsTeardownDeferred() const { return teardown_deferred_; }
 
+            /// 测试/诊断：观察某个字体桶当前已发布版本与三表容量，不改变资源状态。
+            struct TextResourceStats
+            {
+                uint32_t draw_char_count = 0u;
+                uint32_t char_info_capacity = 0u;
+                uint32_t char_style_capacity = 0u;
+                uint32_t char_instance_capacity = 0u;
+                uint32_t retired_ssbo_count = 0u;
+            };
+            bool GetResourceStats(hgl::FontAggregateHandle font_handle,
+                                  ::hgl::mtl::RenderLayer layer,
+                                  TextResourceStats &out) const;
+
+            /// 测试接缝：下一次事务中令指定表（0=CharInfo, 1=CharStyle, 2=CharInstance）
+            /// 的候选准备失败一次，随后自动复位；用于验证三表原子发布与重试。
+            void FailNextTextSSBORebuildForTesting(int table_index) { fail_next_rebuild_table_ = table_index; }
+
         private:
             /// 拆除一次资源表；`force` 为 false 时在缺少完成证明的情况下拒绝。
             bool TeardownResources(bool force);
 
             bool teardown_deferred_ = false;
             uint32_t teardown_pending_layers_ = 0;
+            int fail_next_rebuild_table_ = -1;
 
             RenderResources* GetOrCreateResources(const TextLayerKey& key, uint32_t estimate_chars);
 

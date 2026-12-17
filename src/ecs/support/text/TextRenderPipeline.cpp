@@ -424,15 +424,30 @@ namespace hgl::ecs
          * 由 `FlushRetiredSSBOs` 在静默证明后释放。任何一步失败都不触碰当前资源，
          * 下一帧仍会因容量不足重试。
          */
+        /// 三表原子发布：候选先各自创建/映射，全部成功后才统一提交切换。
         template<typename T>
-        bool RebuildTextSSBO(vk::Device *device,
+        struct TextSSBOCandidate
+        {
+            vk::Buffer *buffer = nullptr;
+            std::unique_ptr<vk::ArrayView<T>> view;
+        };
+
+        template<typename T>
+        void DiscardTextSSBOCandidate(TextSSBOCandidate<T> &candidate)
+        {
+            candidate.view.reset();          // 先解除映射，再销毁候选 buffer
+            if (candidate.buffer)
+                hgl::vk::BufferLifecycleAccess::Destroy(candidate.buffer);
+            candidate.buffer = nullptr;
+        }
+
+        template<typename T>
+        bool PrepareTextSSBO(vk::Device *device,
                              const char *name,
                              const size_t element_count,
-                             vk::Buffer *&slot_buffer,
-                             std::unique_ptr<vk::ArrayView<T>> &slot_view,
-                             ValueArray<TextRenderPipeline::RetiredTextSSBO> &retired,
-                             const uint64_t ready_epoch)
+                             TextSSBOCandidate<T> &out_candidate)
         {
+            DiscardTextSSBOCandidate(out_candidate);
             if (!device || element_count == 0)
                 return false;
 
@@ -447,29 +462,33 @@ namespace hgl::ecs
                 return false;
             }
 
-            std::unique_ptr<vk::ArrayView<T>> candidate_view(
+            out_candidate.buffer = candidate;
+            out_candidate.view.reset(
                 vk::ArrayView<T>::Create(candidate, static_cast<uint32_t>(element_count)));
 
-            if (!candidate_view || !candidate_view->IsValid())
+            if (!out_candidate.view || !out_candidate.view->IsValid())
             {
                 MLogErrorF(ECSText,"[TextRenderPipeline] {} 扩容失败：映射视图无效", name);
-                hgl::vk::BufferLifecycleAccess::Destroy(candidate);
+                DiscardTextSSBOCandidate(out_candidate);
                 return false;
             }
-
-            slot_view.reset();               // 旧视图先死（Unmap 需要旧 buffer 存活）
-
-            if (slot_buffer)
-            {
-                // L3-text-watermark：旧 buffer 按「成功提交序号 + 余量」排期，销毁由
-                // `FlushRetiredSSBOs` 在已证明完成水位越过阈值后执行。无凭据
-                // （`ready_epoch == UINT64_MAX`）⇒ 永久挂起，与接线前同行为。
-                retired.Add({ slot_buffer, ready_epoch });
-            }
-
-            slot_buffer = candidate;
-            slot_view   = std::move(candidate_view);
             return true;
+        }
+
+        template<typename T>
+        void CommitTextSSBO(TextSSBOCandidate<T> &candidate,
+                            vk::Buffer *&slot_buffer,
+                            std::unique_ptr<vk::ArrayView<T>> &slot_view,
+                            ValueArray<TextRenderPipeline::RetiredTextSSBO> &retired,
+                            const uint64_t ready_epoch)
+        {
+            // 旧视图先死（Unmap 需要旧 buffer 存活），旧 buffer 连同退休阈值进入待销毁表。
+            slot_view.reset();
+            if (slot_buffer)
+                retired.Add({ slot_buffer, ready_epoch });
+            slot_buffer = candidate.buffer;
+            slot_view = std::move(candidate.view);
+            candidate.buffer = nullptr;
         }
     }//namespace
 
@@ -514,6 +533,27 @@ namespace hgl::ecs
             if (kept != res.retired_ssbo.GetCount())
                 res.retired_ssbo.Delete(kept, res.retired_ssbo.GetCount() - kept);
         }
+    }
+
+    bool TextRenderPipeline::GetResourceStats(const hgl::FontAggregateHandle font_handle,
+                                               const ::hgl::mtl::RenderLayer layer,
+                                               TextResourceStats &out) const
+    {
+        out = TextResourceStats{};
+        const auto it = resources_by_font.find(TextLayerKey{font_handle, layer});
+        if (it == resources_by_font.end())
+            return false;
+
+        const RenderResources &res = it->second;
+        out.draw_char_count = res.last_draw_char_count;
+        out.char_info_capacity = (res.char_info_view && res.char_info_view->IsValid())
+            ? static_cast<uint32_t>(res.char_info_view->GetCount()) : 0u;
+        out.char_style_capacity = (res.char_style_view && res.char_style_view->IsValid())
+            ? static_cast<uint32_t>(res.char_style_view->GetCount()) : 0u;
+        out.char_instance_capacity = (res.char_instance_view && res.char_instance_view->IsValid())
+            ? static_cast<uint32_t>(res.char_instance_view->GetCount()) : 0u;
+        out.retired_ssbo_count = static_cast<uint32_t>(res.retired_ssbo.GetCount());
+        return true;
     }
 
     void TextRenderPipeline::Render(vk::RenderCmdBuffer* cmd)
@@ -1127,22 +1167,21 @@ namespace hgl::ecs
 
                     const int draw_count = layout_engine.End();
 
-                    input.processed = true;     //布局完整跑完：组件脏位已被消费（或明确产出为空），RunSync 可清除
-
                     if (draw_count > 0)
                     {
-                        resources->last_draw_char_count = static_cast<uint32_t>(draw_count);
+                        const uint32_t new_char_count = static_cast<uint32_t>(draw_count);
+                        bool published = false;
 
-                        // === Phase A: Build GPU three-layer data model ===
-                        if (device)
+                        if (!device)
                         {
-                            // 1. vk::Use char_info_table and gpu_char_instances directly from TextLayout
-                            //    (TextLayout now builds the unique char table and assigns char_id during sl_l2r)
+                            // 无 GPU 设备的纯 CPU 夹具：保持旧语义，仅提交逻辑版本。
+                            published = true;
+                        }
+                        else
+                        {
                             const auto& unique_chars = layout_engine.GetCharInfoTable();
                             const auto& gpu_instances = layout_engine.GetGpuCharInstances();
 
-                            // 阴影 UV 偏移：阴影偏移为 0.05 倍字符高度(像素)，
-                            // 换算为图集归一化坐标后打包为两个 half-float (du 低位, dv 高位)
                             uint32_t shadow_uv_offset = 0;
                             {
                                 const float off_px = 0.05f * static_cast<float>(
@@ -1159,20 +1198,13 @@ namespace hgl::ecs
                                 }
                             }
 
-                            // 2. styles 已经是 packed CharStyle 格式，直接使用。
-                            //    补丁 shadow_uv_offset（依赖图集尺寸）与钳制 outline_px
-                            //    只作用于"上传副本"——绝不写 resources->styles，否则下一帧
-                            //    resources->styles != input.styles 恒成立（注入值 vs 原始值），
-                            //    style_changed/dirty 每帧为 true，触发每帧重建 + 三表全量重写上传。
                             std::vector<scene::layout::CharStyle> upload_styles;
                             if (resources->styles.empty())
                             {
-                                // fallback: one default style（颜色为 packUnorm4x8 序：
-                                // 白 = 0xFFFFFFFF、黑 = 0xFF000000，与 CharStyle 约定一致）
                                 scene::layout::CharStyle s{};
-                                s.text_color    = 0xFFFFFFFF;   // 白
+                                s.text_color    = 0xFFFFFFFF;
                                 s.outline_color = 0;
-                                s.shadow_color  = 0xFF000000;   // 黑
+                                s.shadow_color  = 0xFF000000;
                                 s.flags         = 0;
                                 s.italic        = 0.0f;
                                 s.bold_px       = 0.0f;
@@ -1192,79 +1224,169 @@ namespace hgl::ecs
                                 s.outline_px = std::min(s.outline_px, static_cast<float>(scene::TEXT_SDF_SPREAD));
                             }
 
-                            // 3. SSBO 元素 stride = sizeof(T)：std430 期望 stride = sizeof(struct)，
-                            //    不做额外填充（minStorageBufferOffsetAlignment 只约束绑定起始偏移，
-                            //    不影响 buffer 内部元素 stride）。
-                            //
-                            // 4. 创建/重建三表：L1 vk::Buffer（本管线拥有）+ L3 数组视图（写/dirty）。
-                            //    容量不足才重建；新表映射区先清零，尾部未被本帧写入的槽位不留垃圾。
                             const bool need_rebuild_char_info = !resources->char_info_view || resources->char_info_view->GetCount() < unique_chars.size();
                             const bool need_rebuild_style     = !resources->char_style_view || resources->char_style_view->GetCount() < upload_styles.size();
                             const bool need_rebuild_instance  = !resources->char_instance_view || resources->char_instance_view->GetCount() < gpu_instances.size();
 
-                            // L3-text-watermark：旧 SSBO 的退休阈值按「成功提交序号 + 余量」排期。
-                            // 与材质纹理配置行同口径：0（无凭据）⇒ UINT64_MAX ⇒ 永久挂起，fail-closed。
                             const uint64_t ssbo_retire_epoch =
                                 scene::MaterialTextureConfigurationRetireEpoch(graphics_submit_serial);
 
-                            if (need_rebuild_char_info)
+                            TextSSBOCandidate<scene::layout::TextCharInfo> info_candidate;
+                            TextSSBOCandidate<scene::layout::CharStyle> style_candidate;
+                            TextSSBOCandidate<scene::layout::CharInstance> instance_candidate;
+
+                            bool prepared = true;
+                            auto consume_fault = [this](const int table_index) -> bool
                             {
-                                if (RebuildTextSSBO(device, "ECS:Text:CharInfo",
-                                                    unique_chars.size(), resources->char_info_buffer,
-                                                    resources->char_info_view, resources->retired_ssbo,
-                                                    ssbo_retire_epoch)
-                                 && resources->char_info_view && resources->char_info_view->IsValid())
-                                    memset(resources->char_info_view->GetData(), 0,
-                                           unique_chars.size() * sizeof(scene::layout::TextCharInfo));
+                                if (fail_next_rebuild_table_ != table_index)
+                                    return false;
+                                fail_next_rebuild_table_ = -1;
+                                MLogWarningF(ECSText,"[TextRenderPipeline] 测试注入：表 {} 候选准备失败", table_index);
+                                return true;
+                            };
+
+                            // 1) 所有需要扩容的表先建候选：任一失败都丢弃全部候选，旧表完全不动。
+                            if (prepared && need_rebuild_char_info)
+                            {
+                                if (consume_fault(0)
+                                 || !PrepareTextSSBO(device, "ECS:Text:CharInfo",
+                                                     unique_chars.size(), info_candidate))
+                                    prepared = false;
                             }
-                            if (need_rebuild_style)
+                            if (prepared && need_rebuild_style)
                             {
-                                if (RebuildTextSSBO(device, "ECS:Text:CharStyle",
-                                                    upload_styles.size(), resources->char_style_buffer,
-                                                    resources->char_style_view, resources->retired_ssbo,
-                                                    ssbo_retire_epoch)
-                                 && resources->char_style_view && resources->char_style_view->IsValid())
-                                    memset(resources->char_style_view->GetData(), 0,
-                                           upload_styles.size() * sizeof(scene::layout::CharStyle));
+                                if (consume_fault(1)
+                                 || !PrepareTextSSBO(device, "ECS:Text:CharStyle",
+                                                     upload_styles.size(), style_candidate))
+                                    prepared = false;
                             }
-                            if (need_rebuild_instance)
+                            if (prepared && need_rebuild_instance)
                             {
-                                if (RebuildTextSSBO(device, "ECS:Text:CharInstance",
-                                                    gpu_instances.size(), resources->char_instance_buffer,
-                                                    resources->char_instance_view, resources->retired_ssbo,
-                                                    ssbo_retire_epoch)
-                                 && resources->char_instance_view && resources->char_instance_view->IsValid())
-                                    memset(resources->char_instance_view->GetData(), 0,
-                                           gpu_instances.size() * sizeof(scene::layout::CharInstance));
+                                if (consume_fault(2)
+                                 || !PrepareTextSSBO(device, "ECS:Text:CharInstance",
+                                                     gpu_instances.size(), instance_candidate))
+                                    prepared = false;
                             }
 
-                            // 5. 写入视图映射区（vk::StagedBuffer=staging / vk::ReBarBuffer=设备内存直写），
-                            //    只标记脏范围；上传由 RenderBufferUploadSystem 本帧统一执行
-                            //    （vk::StagedBuffer::Unmap 原本也是标记脏范围，时序等价）
-                            if (resources->char_info_view && resources->char_info_view->IsValid())
+                            // 2) 不需要扩容的表必须已有有效可写视图，否则视为失败（不混合新旧版本）。
+                            if (prepared && !need_rebuild_char_info
+                             && !(resources->char_info_view && resources->char_info_view->IsValid()
+                               && resources->char_info_view->GetData()))
+                                prepared = false;
+                            if (prepared && !need_rebuild_style
+                             && !(resources->char_style_view && resources->char_style_view->IsValid()
+                               && resources->char_style_view->GetData()))
+                                prepared = false;
+                            if (prepared && !need_rebuild_instance
+                             && !(resources->char_instance_view && resources->char_instance_view->IsValid()
+                               && resources->char_instance_view->GetData()))
+                                prepared = false;
+
+                            // 3) 先确保参数行缓冲可用并完成映射；映射失败同样在提交三表前失败。
+                            ::hgl::mtl::MeshDrawParams *param_row = nullptr;
+                            vk::GPUBuffer *param_gpu = nullptr;
+                            if (prepared)
                             {
+                                if (!resources->mesh_draw_params)
+                                    resources->mesh_draw_params = device->CreateSSBO(
+                                        "ECS:Text:MeshDrawParams", sizeof(::hgl::mtl::MeshDrawParams));
+                                param_gpu = resources->mesh_draw_params
+                                    ? resources->mesh_draw_params->GetGPUBuffer() : nullptr;
+                                param_row = param_gpu
+                                    ? static_cast<::hgl::mtl::MeshDrawParams *>(
+                                        param_gpu->Map(0, sizeof(::hgl::mtl::MeshDrawParams)))
+                                    : nullptr;
+                                if (!param_row)
+                                    prepared = false;
+                            }
+
+                            if (prepared)
+                            {
+                                // 4) 所有候选与参数行就绪：原子提交三表替换，随后写数据。
+                                if (need_rebuild_char_info)
+                                    CommitTextSSBO(info_candidate, resources->char_info_buffer,
+                                                   resources->char_info_view, resources->retired_ssbo, ssbo_retire_epoch);
+                                if (need_rebuild_style)
+                                    CommitTextSSBO(style_candidate, resources->char_style_buffer,
+                                                   resources->char_style_view, resources->retired_ssbo, ssbo_retire_epoch);
+                                if (need_rebuild_instance)
+                                    CommitTextSSBO(instance_candidate, resources->char_instance_buffer,
+                                                   resources->char_instance_view, resources->retired_ssbo, ssbo_retire_epoch);
+
+                                if (need_rebuild_char_info)
+                                    memset(resources->char_info_view->GetData(), 0,
+                                           unique_chars.size() * sizeof(scene::layout::TextCharInfo));
+                                if (need_rebuild_style)
+                                    memset(resources->char_style_view->GetData(), 0,
+                                           upload_styles.size() * sizeof(scene::layout::CharStyle));
+                                if (need_rebuild_instance)
+                                    memset(resources->char_instance_view->GetData(), 0,
+                                           gpu_instances.size() * sizeof(scene::layout::CharInstance));
+
                                 memcpy(resources->char_info_view->GetData(), unique_chars.data(),
                                        unique_chars.size() * sizeof(scene::layout::TextCharInfo));
-                                resources->char_info_view->MarkDirty();
-                            }
-                            if (resources->char_style_view && resources->char_style_view->IsValid())
-                            {
-                                // 颜色字段已是 packUnorm4x8 序（见 TextCharSSBO.h 约定），
-                                // GPU 端直接用标准 unpackUnorm4x8 解包。
                                 memcpy(resources->char_style_view->GetData(), upload_styles.data(),
                                        upload_styles.size() * sizeof(scene::layout::CharStyle));
-                                resources->char_style_view->MarkDirty();
-                            }
-                            if (resources->char_instance_view && resources->char_instance_view->IsValid())
-                            {
                                 memcpy(resources->char_instance_view->GetData(), gpu_instances.data(),
                                        gpu_instances.size() * sizeof(scene::layout::CharInstance));
+                                resources->char_info_view->MarkDirty();
+                                resources->char_style_view->MarkDirty();
                                 resources->char_instance_view->MarkDirty();
+
+                                param_row->index_base      = 0;
+                                param_row->vertex_base     = 0;
+                                param_row->first_instance  = 0;
+                                param_row->is_indexed      = 0;
+                                param_row->vertex_count    = new_char_count;
+                                param_row->index_count     = 0;
+                                param_row->data_vertex_count = new_char_count;
+                                param_row->data_index_count  = 0;
+
+                                if (auto *rdm = render_context ? render_context->GetGraphicsContext()->GetSSBOBufferRegistry() : nullptr)
+                                {
+                                    const uint64_t null_addr = rdm->GetNullRowAddress();
+                                    param_row->addr_position = null_addr;
+                                    param_row->addr_uv = null_addr;
+                                    param_row->addr_ntb = null_addr;
+                                    param_row->addr_color = null_addr;
+                                    param_row->addr_luminance = null_addr;
+                                    param_row->addr_transform_id = null_addr;
+                                    param_row->addr_size = null_addr;
+                                    param_row->addr_index = null_addr;
+                                }
+                                param_row->char_height = static_cast<float>(
+                                    resources->tile_font ? resources->tile_font->GetFontSource()->GetCharHeight() : 0);
+                                param_gpu->Unmap();
+
+                                published = true;
                             }
+                            else
+                            {
+                                // 候选全部是独立资源，直接回滚；旧三表、旧参数行、旧绘制数量均保持。
+                                DiscardTextSSBOCandidate(info_candidate);
+                                DiscardTextSSBOCandidate(style_candidate);
+                                DiscardTextSSBOCandidate(instance_candidate);
+                                MLogWarningF(ECSText,"[TextRenderPipeline] 三表扩容/上传准备失败，保留上一有效版本并等待重试（待绘制字符={}）",
+                                           new_char_count);
+                            }
+                        }
+
+                        if (published)
+                        {
+                            resources->last_draw_char_count = new_char_count;
+                            input.processed = true;
+                        }
+                        else
+                        {
+                            // 组件脏位与 input.processed 保持未消费状态，RunSync 不会清脏，下帧重试。
+                            input.dirty = true;
                         }
                     }
                     else
+                    {
                         resources->last_draw_char_count = 0;
+                        input.processed = true;
+                    }
                 }
             }
             else
@@ -1272,7 +1394,9 @@ namespace hgl::ecs
                 input.processed = true;         //未触发布局：本批组件本就无待消费变更（任一脏位都会置 input.dirty），清除无害
             }
 
-            resources->last_string_count = static_cast<uint32_t>(input.texts.size());
+            if (input.processed)
+                resources->last_string_count = static_cast<uint32_t>(input.texts.size());
+
 
             // IndirectMeshDraw：写 mesh per-draw 参数行 row 0（每字体一次 draw，
             // gl_DrawID=0；shader 不再读 push constant。build 阶段写入，
