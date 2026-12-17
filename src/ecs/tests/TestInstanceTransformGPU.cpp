@@ -242,6 +242,99 @@ namespace
         pipeline->SetBatchEnabled(batch_index, false);
         return ok;
     }
+
+    bool ValidateReconfiguredCase(ECSContext *world, InstanceRenderPipeline *pipeline,
+                                  CameraComponent *camera, IRenderTarget *target,
+                                  GraphicsContext *graphics,
+                                  const glm::mat4 &view_projection,
+                                  const glm::mat4 &projection,
+                                  const glm::vec3 &camera_pos,
+                                  const glm::vec3 &camera_up,
+                                  const glm::vec3 &camera_right,
+                                  const glm::vec3 &camera_view_line)
+    {
+        g_current_case = "ReconfigureWorldToFaceCameraFixed";
+        ssbo::InstanceTransformBatchConfig initial_config{};
+        initial_config.orientation = ssbo::InstanceOrientationMode::World;
+        initial_config.size = ssbo::InstanceSizeMode::World;
+
+        const uint32_t batch_index = pipeline->CreateBatch(
+            initial_config, 1u, g_current_case, true, InstancePrimitiveType::Square);
+        if (!Check(batch_index != UINT32_MAX, "reconfigure CreateBatch failed"))
+            return false;
+        InstanceBatch *batch = pipeline->GetBatch(batch_index);
+        if (!Check(batch != nullptr, "reconfigure instance batch missing"))
+            return false;
+
+        ssbo::InstanceTransformRow row;
+        row.position[0] = 1.5f;
+        row.position[1] = 0.0f;
+        row.position[2] = 1.0f;
+        row.scale[0] = row.scale[1] = row.scale[2] = 0.75f;
+        row.pixel_size[0] = 64.0f;
+        row.pixel_size[1] = 40.0f;
+        if (!Check(batch->AddInstance(row) == 0u, "reconfigure initial AddInstance failed"))
+            return false;
+
+        TargetPassRequest req{};
+        req.target = target;
+        req.camera = camera;
+        req.delta_time = 0.016f;
+        req.use_target_clear = false;
+        req.clear = Color4f(0.0f, 0.0f, 0.0f, 1.0f);
+
+        bool ok = true;
+        for (uint32_t frame = 0u; frame < kFramesPerCase && ok; ++frame)
+        {
+            camera->matrix_dirty = true;
+            ok = Check(world->RenderTo(req), "reconfigure initial RenderTo failed");
+        }
+        if (!ok)
+            return false;
+
+        ssbo::InstanceTransformBatchConfig reconfigured = initial_config;
+        reconfigured.orientation = ssbo::InstanceOrientationMode::FaceCameraLocalY;
+        reconfigured.size = ssbo::InstanceSizeMode::FixedPixelSize;
+        ok = Check(batch->ReleaseGPU(graphics->GetBufferManager(), "shader mode reconfigure probe")
+                   && batch->Configure(reconfigured, 1u)
+                   && batch->AddInstance(row) == 0u,
+                   "reconfigure ReleaseGPU/Configure/AddInstance failed");
+        if (!ok)
+            return false;
+
+        for (uint32_t frame = 0u; frame < kFramesPerCase && ok; ++frame)
+        {
+            camera->matrix_dirty = true;
+            ok = Check(world->RenderTo(req), "reconfigured RenderTo failed");
+        }
+        if (!ok)
+            return false;
+
+        PixelBounds actual;
+        ExpectedBounds expected;
+        ok = Check(MeasureBounds(target, actual), "reconfigure measure failed");
+        ok = Check(actual.count > 32u, "reconfigured instance did not produce visible pixels") && ok;
+        ok = Check(ProjectExpected(reconfigured, row, InstancePrimitiveType::Square,
+                                   camera_pos, camera_up, camera_right, camera_view_line,
+                                   view_projection, projection, expected), "reconfigure CPU reference failed") && ok;
+
+        const float actual_width = float(actual.max_x - actual.min_x + 1u);
+        const float actual_height = float(actual.max_y - actual.min_y + 1u);
+        const float expected_width = expected.max_x - expected.min_x;
+        const float expected_height = std::abs(expected.max_y - expected.min_y);
+        const float actual_center_x = 0.5f * float(actual.min_x + actual.max_x + 1u);
+        const float expected_center_x = 0.5f * (expected.min_x + expected.max_x);
+
+        ok = Check(std::abs(actual_width - expected_width) <= kTolerancePx,
+                   "reconfigured projected width mismatch") && ok;
+        ok = Check(std::abs(actual_height - expected_height) <= kTolerancePx,
+                   "reconfigured projected height mismatch") && ok;
+        ok = Check(std::abs(actual_center_x - expected_center_x) <= kTolerancePx,
+                   "reconfigured horizontal center mismatch") && ok;
+
+        pipeline->SetBatchEnabled(batch_index, false);
+        return ok;
+    }
 }
 
 int main()
@@ -334,6 +427,13 @@ int main()
                                               primitive_names[gi], projection_names[pi]) && ok;
                         }
             }
+
+            camera->custom_view = view;
+            camera->custom_projection = projections[0];
+            ok = ValidateReconfiguredCase(world, pipeline, camera, target, graphics,
+                                          projections[0] * view, projections[0],
+                                          camera_pos, camera_up, camera_right,
+                                          camera_view_line) && ok;
         }
     }
 

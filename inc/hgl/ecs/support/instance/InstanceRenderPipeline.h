@@ -84,7 +84,6 @@ namespace hgl::ecs
             scene::InstanceBatch batch;
             AnsiString name;
             uint32_t draw_param_row_id[kPassKindCount] = {}; // color / shadow / card layer 1 / card layer 2
-            uint32_t shader_mode = 0u;
             uint32_t frame_slot = 0u;
             InstancePrimitiveType primitive = InstancePrimitiveType::Square;
             hgl::TextureHandle texture_array{};

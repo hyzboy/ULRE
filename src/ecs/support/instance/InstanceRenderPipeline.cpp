@@ -865,7 +865,6 @@ namespace hgl::ecs
         record->name = (debug_name && debug_name[0] != '\0')
                      ? AnsiString(debug_name)
                      : AnsiString("InstanceBatch") + AnsiString::numberOf(batches_.GetCount() - 1);
-        record->shader_mode = ResolveShaderMode(config);
         record->primitive = primitive;
         record->enabled = enabled;
         ++shadow_caster_revision_;
@@ -2282,6 +2281,7 @@ namespace hgl::ecs
             if (!geometry)
                 continue;
             const InstanceCoverageMode coverage = record.coverage_mode;
+            const uint32_t shader_mode = ResolveShaderMode(record.batch.GetConfig());
             ModeResources *mode = nullptr;
             bool custom_card_mode = false;
             bool custom_card_layer_mode = false;
@@ -2339,12 +2339,12 @@ namespace hgl::ecs
                     }
                 }
                 else if (coverage == InstanceCoverageMode::Opaque)
-                    mode = &shadow_modes_[record.shader_mode][textured ? 1u : 0u];
+                    mode = &shadow_modes_[shader_mode][textured ? 1u : 0u];
                 else
                 {
                     if (!textured)
                         continue;
-                    mode = &masked_shadow_modes_[record.shader_mode][coverage == InstanceCoverageMode::AlphaTest ? 0u : 1u];
+                    mode = &masked_shadow_modes_[shader_mode][coverage == InstanceCoverageMode::AlphaTest ? 0u : 1u];
                 }
             }
             else if (card_layer_pass)
@@ -2431,15 +2431,15 @@ namespace hgl::ecs
             }
             else if (record.shadow_receive)
             {
-                if (!textured || record.shader_mode >= kTransformModeCount)
+                if (!textured || shader_mode >= kTransformModeCount)
                     continue;
-                mode = &shadow_receive_modes_[record.shader_mode][InstanceCoverageIndex(coverage)];
+                mode = &shadow_receive_modes_[shader_mode][InstanceCoverageIndex(coverage)];
                 if (!mode->program && !mode->program_attempted)
                 {
                     mode->program_attempted = true;
                     auto *mat_mgr = gc->GetMaterialManager();
                     ::hgl::mtl::MaterialBuildRequest request{};
-                    if (mat_mgr && BuildInstanceShadowReceiveRequest(record.shader_mode, coverage, request))
+                    if (mat_mgr && BuildInstanceShadowReceiveRequest(shader_mode, coverage, request))
                     {
                         ::hgl::mtl::NormalizeRecipe(request.recipe);
                         mode->recipe = request.recipe;
@@ -2461,15 +2461,15 @@ namespace hgl::ecs
             }
             else if (coverage == InstanceCoverageMode::AlphaBlend)
             {
-                if (!textured || record.shader_mode >= kTransformModeCount)
+                if (!textured || shader_mode >= kTransformModeCount)
                     continue;
-                mode = &alpha_modes_[record.shader_mode];
+                mode = &alpha_modes_[shader_mode];
                 if (!mode->program && !mode->program_attempted)
                 {
                     mode->program_attempted = true;
                     auto *mat_mgr = gc->GetMaterialManager();
                     ::hgl::mtl::MaterialBuildRequest request{};
-                    if (mat_mgr && BuildInstanceAlphaBlendRequest(record.shader_mode, pipeline_config_, request))
+                    if (mat_mgr && BuildInstanceAlphaBlendRequest(shader_mode, pipeline_config_, request))
                     {
                         ::hgl::mtl::NormalizeRecipe(request.recipe);
                         mode->recipe = request.recipe;
@@ -2480,18 +2480,18 @@ namespace hgl::ecs
             }
             else if (coverage == InstanceCoverageMode::Opaque || !textured)
             {
-                mode = GetModeResources(record.shader_mode, textured);
+                mode = GetModeResources(shader_mode, textured);
             }
             else
             {
-                mode = &coverage_modes_[record.shader_mode]
+                mode = &coverage_modes_[shader_mode]
                                        [coverage == InstanceCoverageMode::AlphaTest ? 0u : 1u];
                 if (!mode->program && !mode->program_attempted)
                 {
                     mode->program_attempted = true;
                     auto *mat_mgr = gc->GetMaterialManager();
                     ::hgl::mtl::MaterialBuildRequest request{};
-                    if (mat_mgr && BuildInstanceCoverageRequest(false, record.shader_mode, coverage, request))
+                    if (mat_mgr && BuildInstanceCoverageRequest(false, shader_mode, coverage, request))
                     {
                         ::hgl::mtl::NormalizeRecipe(request.recipe);
                         mode->recipe = request.recipe;
