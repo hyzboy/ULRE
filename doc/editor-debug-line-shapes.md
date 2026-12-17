@@ -47,12 +47,36 @@ Editor/Debug 场景常需要绘制大量参数化辅助线框：包围盒、圆�
 | `Cylinder` | `radius`、`half_height`、`segments`、`vertical_lines` | 上下圆环 + 竖线母线 |
 | `SpotlightCone` | `radius`、`height`、`segments`、`ray_count`、`include_axis` | 基圆环 + 顶点到基圆母线 + 可选轴线（局部朝向 -Z，顶点在 +Z） |
 | `CameraFrustum` | `fov_y_degrees`、`aspect`、`near_plane`、`far_plane` | 近/远矩形 8 边 + 4 条侧棱（相机局部空间朝向 -Z） |
-| `Camera` | 视锥参数 + `body_size` | 视锥 + 相机原点到近平面四角的锥体 + 机身盒 |
+| `Camera` | 视锥参数 + `body_size` | 旧版：视锥 + 相机原点到近平面四角的锥体 + 机身盒（保持兼容） |
 | `Compound` | `compound_parts[最多 8]`（子形状参数 + 局部矩阵） | 合并多个子形状；不允许嵌套 Compound |
+| `LineSegment` | `from`、`to` | 1 条线段；端点有限且不重合 |
+| `Ray` | `origin`、`direction`、`length` | 归一化方向后延伸指定长度；零方向或非正长度失败 |
+| `Arrow` | `from`、`to`、`head_length`、`head_width` | 主干 Primary + 四棱箭头 Secondary（4 条斜棱 + 4 条底边 = 8 段），共 9 段；要求 `length > head_length` |
+| `DoubleArrow` | 同 `Arrow` | 两端各一个箭头，主干避开两端箭头；共 17 段；要求 `length > 2 * head_length` |
+| `Circle` | `radius`、`segments` | 本地 XY 平面闭合圆环；段数夹取 8..256 |
+| `Arc` | `radius`、`start_angle_deg`、`sweep_angle_deg`、`segments` | XY 平面圆弧；支持正/负扫角，要求 `0 < |sweep| <= 360`，段数夹取 2..256 |
+| `Sector` | 同 `Arc` | 圆弧 + 圆心到起止端点的两条半径；满 360° 时不再生成径向线 |
+| `Rectangle` | `width`、`height` | 本地 XY 平面居中的 4 条边 |
+| `PlaneGrid` | `width`、`height`、`subdivisions_x`、`subdivisions_y` | XY 平面网格；外边界 Primary、内部网格 Secondary；细分必须非零，夹取到 1..64 |
+| `TruncatedCone` | `bottom_radius`、`top_radius`、`height`、`segments`、`meridian_count` | Z 轴圆台，上下端位于 ±height/2；两端半径非负且至少一端正；零半径端只保留汇聚顶点；用于镜头/灯罩 |
+| `Pyramid` | `base_width`、`base_depth`、`height` | Z 轴四棱锥：位于 -height/2 的底矩形 4 边 + 4 条到 +height/2 顶点的棱线，共 8 段 |
+| `TruncatedPyramid` | `bottom_width`、`bottom_depth`、`top_width`、`top_depth`、`height` | Z 轴四棱台：上下矩形各 4 边 + 4 条侧棱，共 12 段 |
+| `Cross` | `half_length` | 过原点的 X/Y/Z 三条垂直十字线，统一 Primary（区别于三色 Axis），共 3 段 |
+| `Diamond` | `size` | 八面体菱形：±X/±Y/±Z 六顶点、12 条边，全 Primary；尺寸按全轴长解释 |
+| `Marker` | `radius`、`height` | 定位针：尖端在原点、z=height 处 24 段水平圆环，圆环到尖端 4 条汇聚线；共 28 段 |
+| `Polyline` | `point_count`、`points[最多 32]`、`closed` | 固定容量折线，无动态分配；要求 2..32 点；跳过相邻零长度段，全退化失败；闭合时补末点到首点 |
+| `PathArrow` | `point_count`、`points[最多 32]`、`arrow_size`、`arrow_at_each_segment` | 开放折线路径 + Secondary 箭头；默认仅终点加箭头，可选每个非退化段终点均加；被选中的段长度必须大于 `arrow_size` |
+| `Torus` | `major_radius`、`minor_radius`、`major_segments`、`minor_segments`、`section_count` | Z 轴圆环体：外赤道/内赤道/顶/底 4 条纬线（Primary）+ `section_count` 个管截面圆环（Secondary）；要求 `0 < minor < major`；段数/截面数夹取 |
+| `RotationRings` | `radius`、`segments`、`sweep_angle_deg` | 绕 X/Y/Z 三个旋转环，分别使用 AxisX/AxisY/AxisZ 角色；位于 YZ/XZ/XY 平面；扫角范围 `(0, 360]`，默认 360° 全环 |
+| `RetroCamera` | `body_size` + 胶卷盘/镜头比例字段 | 仅复古摄影机图标：机身盒 + 顶部两个 X 轴薄圆柱胶卷盘 + 前方 -Z 截锥镜头；不包含视锥 |
 
-参数校验：尺寸/半径/高度必须为正有限值，非法 FOV / far<=near / 空或超量 Compound 返回 `false` 并清空输出；细分段数在生成器内做上界夹取（例如球/圆柱 segments 夹在 8..256）。
+参数校验：尺寸/半径/高度必须为正有限值；非法 FOV、`far<=near`、零长度线段、零方向射线、不足以容纳箭头的 Arrow/DoubleArrow、全退化 Polyline、`minor>=major` Torus、非法角度或空/超量 Compound 返回 `false` 并清空输出；细分段数在生成器内做上界夹取（例如球/圆柱/圆/圆弧 segments 夹在 8..256，Path 点上限 32）。
 
-颜色角色 `LineColorRole`：`Primary / Secondary / AxisX / AxisY / AxisZ / Accent`；每个形状实例的 `LineColorScheme` 把角色映射到 `color_palette` 索引（默认：主色 GoldenYellow、辅色 LightGray、坐标轴红/绿/蓝、强调 Cyan）。
+箭头由 `from -> to` 的实际方向构造正交基，主干在箭头底部截止，不依赖额外局部轴。平面形状（圆、圆弧、扇形、矩形、网格）统一在本地 XY 平面，使用世界矩阵旋转到目标朝向。
+
+`RetroCamera` 局部空间固定为 **-Z 朝前、+Y 朝上、+X 朝右**，与 Camera 视空间一致。默认比例下机身尺寸为 `(1.4, 0.9, 1.0) * body_size`，胶卷盘半径为 `0.35 * body_size`、厚度为 `0.12 * body_size`、前后间距为 `0.55 * body_size`，两盘位于机身上方且圆柱轴沿 X；镜头为从机身前端向 -Z 伸出的圆台，长度 `0.6 * body_size`，后端/前端半径分别为 `0.30/0.22 * body_size`。颜色角色：机身 Primary、胶卷盘 Secondary、镜头 Accent。默认 `body_size=0.5` 时共 168 段（机身 12 + 两个胶卷盘各 52 + 镜头 52）。`RetroCamera` **不生成视锥**；真实视锥需另建独立 `CameraFrustum` 句柄并使用相同/相关世界矩阵，分别调用 `SetVisible` 控制显隐。旧 `Camera` 类型保持原段数与语义不变。
+
+颜色角色 `LineColorRole`：`Primary / Secondary / AxisX / AxisY / AxisZ / Accent`；每个形状实例的 `LineColorScheme` 把角色映射到 `color_palette` 索引（默认：主色 GoldenYellow、辅色 LightGray、坐标轴红/绿/蓝、强调 Cyan）。新形状延续该约定：箭头/棱锥侧棱/网格内部/定位针汇聚线/圆环截面用 Secondary；旋转环用三色轴角色；复古 Camera 镜头用 Accent。
 
 ## 4. DebugLineShapeManager
 
@@ -119,8 +143,8 @@ uint32_t GetTotalLineCount() const;
 
 ### 5.2 `RenderDebugLineShapes`（展示示例）
 
-- 场景摆放 9 种形状（Box、Axis、RoundedBox、RoundedSphere、Capsule、Cylinder、SpotlightCone、Camera、Compound），使用不同调色板颜色与旋转/平移矩阵；
-- 自检 `DLS_SELFCHECK=1`：验证 `shape_count==9`、`line_count>0`、`draw_ready`、回读非清屏像素阈值与连续 3 帧哈希稳定后 `PASS`。
+- 场景采用 6×5 展区共 30 个形状，覆盖既有形状及全部新增类型：LineSegment、Ray、Arrow、DoubleArrow、Circle、Arc、Sector、Rectangle、PlaneGrid、TruncatedCone、Pyramid、TruncatedPyramid、Cross、Diamond、Marker、Polyline、PathArrow、Torus、RotationRings、RetroCamera；同时保留旧 `Camera`，并将 `RetroCamera` 与独立 `CameraFrustum` 分别放在相邻展位演示分离管理。
+- 自检 `DLS_SELFCHECK=1`：验证 `shape_count==30`、`line_count>0`、`draw_ready`、回读非清屏像素阈值与连续 3 帧哈希稳定后 `PASS`（当前实测 30 shapes / 1333 lines，回读 `non_clear=5716`）。
 
 ### 5.3 与旧 `RenderBoundBox` 对比
 
@@ -144,5 +168,8 @@ uint32_t GetTotalLineCount() const;
 - 当前单 buffer 单 dispatch；线段总数上限 `kSimpleLineMaxLines`（0x7FFFFFFF），组数上限由设备 `maxComputeWorkGroupCount[0]` 校验，超限时跳过本帧并报错。
 - 当前沿用 `MakeLineMeshConfig()`（双面 + 深度 test/write，主场景渲染相位）；如果 Editor 后续需要 X-Ray/置顶绘制，可在管理器增加深度模式选项并切换管线配置/相位。
 - 无量线宽/虚线/点标记能力（顶点 ABI 无 Size 流，恒 1px 实线）。
+- Polyline / PathArrow 使用 `LineShapeParams` 内固定 32 点数组，保持描述 POD 与可平凡拷贝，不动态分配；超量点在生成时拒绝。
+- 新形状只追加枚举值，既有 `Camera` 与旧形状输出兼容；`RetroCamera` 只是图标，不能替代 `CameraFrustum` 表达真实投影参数。
+- 新增单测见 `TestLineShapeGenerator`（当前 152 项断言），覆盖各形状段数、范围、角色、确定性、参数失败与夹取。
 - 每个形状的世界矩阵由调用方提供/更新（管理器不依赖 Entity/Transform 表）；若需直接跟随实体变换，可由上层编辑器在对象移动时调用 `SetWorldMatrix()` 或加辅助函数读取实体 Transform。
 - 未来若性能证据表明 CPU 生成/上传成为瓶颈，可对热点形状增加 GPU 程序化 MeshShader 后端；当前仍坚持 CPU 生成 + 复用原生 LineList 管线。
