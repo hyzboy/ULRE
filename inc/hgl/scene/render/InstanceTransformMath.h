@@ -88,6 +88,8 @@ namespace hgl::scene
         return glm::mat3(X, F, U);
     }
 
+    inline constexpr float kInstanceAxisLockedHorizontalThresholdSq = 1e-6f;
+
     inline glm::mat3 ComputeInstanceAxisLockedBasis(const glm::vec3 &center,
                                                     const glm::vec3 &camera_position,
                                                     const glm::vec3 &camera_right,
@@ -111,7 +113,7 @@ namespace hgl::scene
             horizontal = camera_right - lock_up * glm::dot(camera_right, lock_up);
             h2 = glm::dot(horizontal, horizontal);
         }
-        if (!(h2 > 1e-12f))
+        if (!(h2 > kInstanceAxisLockedHorizontalThresholdSq))
             horizontal = glm::vec3(0, 1, 0);
         else
             horizontal *= glm::inversesqrt(h2);

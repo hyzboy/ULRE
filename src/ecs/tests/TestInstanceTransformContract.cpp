@@ -658,6 +658,74 @@ static void TestExtendedOrientationModes()
     CHECK(Near(glm::determinant(va_fallback), 1.0f));
 }
 
+static void TestAxisLockedHorizontalDegeneracy()
+{
+    using namespace hgl::scene;
+    using namespace hgl::scene::ssbo;
+
+    const glm::vec3 right(1, 0, 0);
+    const glm::vec3 no_horizontal_fallback(0, 0, -1);
+
+    // h2 = 8.1e-7 is above the first fallback guard (1e-12) but below the
+    // final 1e-6 threshold; CPU and GPU must both choose +Y.
+    const glm::mat3 below = ComputeInstanceAxisLockedBasis(
+        glm::vec3(0), glm::vec3(0.0009f, 0, 10), right, no_horizontal_fallback);
+    CHECK(NearMat3(below, glm::mat3(1.0f)));
+
+    // h2 = 1.21e-6 is above the threshold and remains the normalized direction.
+    const glm::mat3 above = ComputeInstanceAxisLockedBasis(
+        glm::vec3(0), glm::vec3(0.0011f, 0, 10), right, no_horizontal_fallback);
+    CHECK(NearV3(above * glm::vec3(0, 1, 0), glm::vec3(1, 0, 0)));
+    CHECK(NearV3(above * glm::vec3(0, 0, 1), glm::vec3(0, 0, 1)));
+    CHECK(Near(glm::determinant(above), 1.0f));
+}
+
+static void TestFixedPixelDegenerateInputs()
+{
+    using namespace hgl::scene;
+    using namespace hgl::scene::ssbo;
+
+    InstanceTransformBatchConfig cfg;
+    cfg.size = InstanceSizeMode::FixedPixelSize;
+
+    InstanceTransformRow row;
+    row.position[2] = 5.0f;
+    row.pixel_size[0] = 64.0f;
+    row.pixel_size[1] = 32.0f;
+
+    const glm::vec3 cam(0, 0, 20);
+    const glm::vec3 up(0, 1, 0), right(1, 0, 0), fallback(0, 0, 1);
+    const glm::vec2 viewport(800.0f, 600.0f);
+    const glm::mat4 proj = glm::perspective(glm::radians(60.0f), 800.0f / 600.0f, 0.1f, 100.0f);
+    const glm::mat4 vp = proj * glm::lookAt(cam, glm::vec3(0), up);
+    const glm::vec4 local(-1, 0, -1, 1);
+    const auto all_finite = [](const glm::vec4 &v)
+    {
+        return std::isfinite(v.x) && std::isfinite(v.y) &&
+               std::isfinite(v.z) && std::isfinite(v.w);
+    };
+    const glm::vec4 center_clip = vp * glm::vec4(0, 0, 5, 1);
+
+    const glm::vec4 bad_viewport = ComputeInstanceClipPosition(
+        local, row, cfg, cam, up, right, fallback, vp, proj, glm::vec2(0, 600));
+    CHECK(NearV3(glm::vec3(bad_viewport), glm::vec3(center_clip), 1e-6f));
+    CHECK(Near(bad_viewport.w, center_clip.w, 1e-6f));
+
+    const glm::mat4 zero_projection(0.0f);
+    const glm::vec4 bad_projection = ComputeInstanceClipPosition(
+        local, row, cfg, cam, up, right, fallback, zero_projection, zero_projection, viewport);
+    CHECK(bad_projection == glm::vec4(0, 0, 0, 0));
+
+    row.position[2] = 30.0f; // Behind the perspective camera: must not scale unboundedly.
+    const glm::vec4 behind = ComputeInstanceClipPosition(
+        local, row, cfg, cam, up, right, fallback, vp, proj, viewport);
+    const glm::vec4 behind_center = vp * glm::vec4(0, 0, 30, 1);
+    CHECK(!(behind.w > 1e-6f));
+    CHECK(NearV3(glm::vec3(behind), glm::vec3(behind_center), 1e-6f));
+    CHECK(Near(behind.w, behind_center.w, 1e-6f));
+    CHECK(all_finite(behind));
+}
+
 static void TestFacingWithFixedPixelSize()
 {
     using namespace hgl::scene::ssbo;
@@ -712,6 +780,8 @@ int main(int argc, char **argv)
     TestFixedPixelSizeIndependentOfOrientation();
     TestFixedPixelPerspectiveDepth();
     TestExtendedOrientationModes();
+    TestAxisLockedHorizontalDegeneracy();
+    TestFixedPixelDegenerateInputs();
     TestFacingWithFixedPixelSize();
 
     if (g_fail > 0)

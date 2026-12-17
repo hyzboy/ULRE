@@ -5,6 +5,7 @@
 // @ulre end
 // Instance transform math shared by GPU-side batch material shaders.
 // Mirrors inc/hgl/scene/render/InstanceTransformMath.h.
+// AxisLocked final horizontal degeneracy threshold: h2 <= 1e-6 -> +Y.
 // Functions take explicit camera/geometry inputs so they work with both 2D and
 // 3D cameras and do not assume a particular material domain.
 
