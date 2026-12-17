@@ -11,7 +11,8 @@
 
 #include <hgl/filesystem/FileSystem.h>
 #include <hgl/filesystem/Path.h>
-#include <hgl/log/Log.h>
+#include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include <hgl/mtl/ShaderArtifactContract.h>
 #include <hgl/serialize/FlatCodec.h>
 #include <hgl/util/hash/FNV1a.h>
@@ -56,7 +57,7 @@ namespace hgl::mtl
         if (!hgl::serialize::fb::EncodeToFlatBuffers(payload, payload_struct,
                                                      nullptr, &encode_error))
         {
-            GLogError(u8"%s 编码失败：%s", label, encode_error.c_str());
+            MLogError(MtlData, u8"%s 编码失败：%s", label, encode_error.c_str());
             return false;
         }
 

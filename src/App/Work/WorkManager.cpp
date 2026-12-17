@@ -1,6 +1,7 @@
 #include<hgl/app/WorkManager.h>
 #include<hgl/app/AppExit.h>
 #include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include<hgl/time/Time.h>
 
 namespace hgl::app
@@ -26,7 +27,7 @@ namespace hgl::app
     {
         if (!app_exit_target)
         {
-            GLogError(u8"[EXIT] 退出请求没有宿主目标（未绑定 WorkObject），忽略请求");
+            MLogError(App, u8"[EXIT] 退出请求没有宿主目标（未绑定 WorkObject），忽略请求");
             return false;
         }
 

@@ -10,6 +10,7 @@
 #include<hgl/mtl/GlslModuleRegistry.h>
 #include<hgl/mtl/ShaderLibraryPath.h>
 #include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include<hgl/type/String.h>
 #include<cstring>
 
@@ -213,7 +214,7 @@ namespace
             {
                 if (!color_attribute || color_attribute->format != VK_FORMAT_R8_UINT)
                 {
-                    GLogError(u8"调色板顶点色需要 R8_UINT 索引颜色流: definition=%s",
+                    MLogError(MtlShaderBuild, u8"调色板顶点色需要 R8_UINT 索引颜色流: definition=%s",
                               definition.domain_name.c_str());
                     return false;
                 }
@@ -256,7 +257,7 @@ namespace
                 // input=None 表示不读外部顶点位置（CharQuad 一类自持 SSBO），格式对本路径无意义
                 if (definition.vertex_node_config.input != VertexInputMode::None)
                 {
-                    GLogError(u8"顶点位置格式没有对应的 stream_position_* 解码模块：VkFormat=%d（definition=%s）",
+                    MLogError(MtlShaderBuild, u8"顶点位置格式没有对应的 stream_position_* 解码模块：VkFormat=%d（definition=%s）",
                               static_cast<int>(out_position_format), definition.domain_name.c_str());
                     return false;
                 }

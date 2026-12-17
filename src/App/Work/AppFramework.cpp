@@ -1,3 +1,4 @@
+#include<hgl/log/LogModules.h>
 #include <hgl/app/AppFramework.h>
 #include <hgl/common/RenderOptions.h>
 #include <hgl/vk/Instance.h>
@@ -79,18 +80,18 @@ namespace hgl::app
 
     AppFramework::~AppFramework()
     {
-        GLogDebug("================ AppFramework Destructor Start ================");
+        MLogDebug(App, "================ AppFramework Destructor Start ================");
 
         // 析构兜底走同一仲裁；未达终态时不能继续执行成员析构。
         if (!close_attempted_)
         {
-            GLogError(u8"[AppFramework] 宿主未显式 Close()，析构兜底仲裁");
+            MLogError(App, u8"[AppFramework] 宿主未显式 Close()，析构兜底仲裁");
         }
 
         const vk::DeviceCloseReport report = Close();
         if (!report.IsTerminalSuccess())
         {
-            GLogFatal(u8"[AppFramework] 析构期关闭未达终态，不能销毁依赖树：%s",
+            MLogFatal(App, u8"[AppFramework] 析构期关闭未达终态，不能销毁依赖树：%s",
                       report.ToString().c_str());
             ::abort();
         }
@@ -105,7 +106,7 @@ namespace hgl::app
         {
             win = nullptr;   // 外部窗口由创建方管理
         }
-        GLogDebug("================ AppFramework Destructor End ================");
+        MLogDebug(App, "================ AppFramework Destructor End ================");
 
         --APP_FRAMEWORK_COUNT;
 
@@ -160,7 +161,7 @@ namespace hgl::app
                     : AnsiString("late orphan ledger query unavailable; responsibility not decidable");
             }
 
-            GLogVerbose(u8"[AppFramework] 已关闭，重放缓存报告：%s",
+            MLogVerbose(App, u8"[AppFramework] 已关闭，重放缓存报告：%s",
                         close_report_.ToString().c_str());
             return close_report_;
         }
@@ -172,7 +173,7 @@ namespace hgl::app
             reentrant.status = vk::DeviceCloseStatus::Blocked;
             reentrant.stage = vk::DeviceCloseStage::StopProducers;
             reentrant.reason = AnsiString("AppFramework::Close() re-entered before the outer call finished");
-            GLogError(u8"[AppFramework] 关闭重入，按 Blocked 返回（本次未拆除任何对象）：%s",
+            MLogError(App, u8"[AppFramework] 关闭重入，按 Blocked 返回（本次未拆除任何对象）：%s",
                       reentrant.reason.c_str());
             return reentrant;
         }
@@ -207,7 +208,7 @@ namespace hgl::app
                                    AnsiString(vk::DeviceCloseStageName(inner.stage)) +
                                    AnsiString(" [") + AnsiString(layer) +
                                    AnsiString("] ") + inner.reason;
-            GLogError(u8"[AppFramework] 关闭未达终态，保留依赖树与设备（leak_and_report，可重试）：%s",
+            MLogError(App, u8"[AppFramework] 关闭未达终态，保留依赖树与设备（leak_and_report，可重试）：%s",
                       close_report_.ToString().c_str());
             in_close_ = false;
             return close_report_;
@@ -333,17 +334,17 @@ namespace hgl::app
         // 路径踩悬垂宿主指针：实测 AV @ 0xFEEEFEEE（ECSContext::~ECSContext →
         // WorldRenderData::~WorldRenderData → WorldRenderData::Clear →
         // WorldRenderEnvironment::GetGraphicsSubmitSerial）。
-        GLogDebug("Step 3: Deleting ECSContext (dependents first)");
+        MLogDebug(App, "Step 3: Deleting ECSContext (dependents first)");
         if (default_ecs_context)
         {
             delete default_ecs_context;
             default_ecs_context = nullptr;
         }
 
-        GLogDebug("Step 4: Resetting RenderContext");
+        MLogDebug(App, "Step 4: Resetting RenderContext");
         render_context.reset();
 
-        GLogDebug("Step 5: Deleting GraphicsContext");
+        MLogDebug(App, "Step 5: Deleting GraphicsContext");
         sc_module = nullptr;   // 观测指针：所有权在 module_manager（随下一步销毁）
         SAFE_CLEAR(graphics_context);
 
@@ -366,9 +367,9 @@ namespace hgl::app
             device_report_holder = device_report;
             device_arbitrated = true;
 
-            GLogDebug("Step 7: Deleting Device (will check for leaks)");
+            MLogDebug(App, "Step 7: Deleting Device (will check for leaks)");
             SAFE_CLEAR(device);
-            GLogDebug("Step 7 complete");
+            MLogDebug(App, "Step 7 complete");
         }
 
         SAFE_CLEAR(inst);
@@ -381,12 +382,12 @@ namespace hgl::app
 
         if (!orphan_query_ok)
         {
-            GLogError(u8"[AppFramework] 收尾时孤儿台账无法完整查询：责任状态不可判定，"
+            MLogError(App, u8"[AppFramework] 收尾时孤儿台账无法完整查询：责任状态不可判定，"
                       u8"不得据此宣称干净");
         }
         else if (orphan_residue != 0)
         {
-            GLogError(u8"[AppFramework] 收尾发现 %u 条未履行的份额责任（资源未退休，"
+            MLogError(App, u8"[AppFramework] 收尾发现 %u 条未履行的份额责任（资源未退休，"
                       u8"仅已逐条上报；不得据此宣称干净）", orphan_residue);
         }
 
@@ -417,7 +418,7 @@ namespace hgl::app
         close_report_.stage = vk::DeviceCloseStage::DestroyDevice;
         in_close_ = false;
 
-        GLogInfo(u8"[AppFramework] 关闭完成 status=%d stage=%s 设备已仲裁=%d "
+        MLogInfo(App, u8"[AppFramework] 关闭完成 status=%d stage=%s 设备已仲裁=%d "
                  u8"拒绝新建=%u 残留(环=%u 域=%u 记录=%u 租约=%u)：%s",
                  (int)close_report_.status, vk::DeviceCloseStageName(close_report_.stage),
                  device_arbitrated ? 1 : 0, refused_admissions,
@@ -489,12 +490,12 @@ namespace hgl::app
                 {
                     if (!mount_error.IsEmpty() &&
                         mount_error != AnsiString("mount toml: cannot open file"))
-                        GLogWarning("资产挂载配置未生效（%s），退回默认包裹",
+                        MLogWarning(App, "资产挂载配置未生效（%s），退回默认包裹",
                                     mount_error.c_str());
 
                     if (!scene::MountDefaultAssetSources(&mount_error) &&
                         !mount_error.IsEmpty())
-                        GLogWarning("默认资产包裹挂载失败：%s", mount_error.c_str());
+                        MLogWarning(App, "默认资产包裹挂载失败：%s", mount_error.c_str());
                 }
             }
 
@@ -508,7 +509,7 @@ namespace hgl::app
 
                 if (!hgl::asset::AutoMountAndroidSources(&android_error))
                 {
-                    GLogWarning("Android 资源段挂载不完整：%s",
+                    MLogWarning(App, "Android 资源段挂载不完整：%s",
                                 android_error.IsEmpty() ? "unknown" : android_error.c_str());
                 }
             }
@@ -635,7 +636,7 @@ namespace hgl::app
             // 必须把失败上抛，不能像过去那样忽略返回值后当作正常启动。
             if (!default_ecs_context->Initialize(device, GetSwapchainRenderTarget()))
             {
-                GLogError("[AppFramework] ECSContext::Initialize failed; aborting startup");
+                MLogError(App, "[AppFramework] ECSContext::Initialize failed; aborting startup");
                 init_failure_ = AppInitFailure::InitializationFailed;
                 return false;
             }
@@ -646,7 +647,7 @@ namespace hgl::app
 
     void AppFramework::OnResize(uint w, uint h)
     {
-        GLogInfo("AppFramework::OnResize: window size %ux%u", w, h);
+        MLogInfo(App, "AppFramework::OnResize: window size %ux%u", w, h);
 
         // WM_SIZE reports a zero extent while the window is minimized. Keep the
         // current swapchain alive and rebuild it on the next non-zero resize.

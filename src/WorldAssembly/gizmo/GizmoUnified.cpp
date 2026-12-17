@@ -32,6 +32,7 @@ struct ViewportInfo;
 #include<hgl/ecs/systems/tick/CameraSystem.h>
 #include<hgl/ecs/systems/render/light_shadow/EnvironmentSystem.h>
 #include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include<hgl/math/geometry/Ray.h>
 #include<hgl/scene/render/RenderContext.h>
 #include<hgl/vk/VKRenderTarget.h>
@@ -209,7 +210,7 @@ GizmoECS *CreateTransformGizmo(hgl::ecs::ECSContext *world,
     gizmo->root = world->CreateEntity<hgl::ecs::Entity>(name ? name : "Gizmo");
     if (!gizmo->root)
     {
-        GLogError("[GizmoECS] Create root entity failed");
+        MLogError(WorldAssembly, "[GizmoECS] Create root entity failed");
         delete gizmo;
         return nullptr;
     }
@@ -226,7 +227,7 @@ GizmoECS *CreateTransformGizmo(hgl::ecs::ECSContext *world,
         gizmo->move_mode.entity = world->CreateEntity<hgl::ecs::Entity>("Gizmo_Move");
         if (!gizmo->move_mode.entity)
         {
-            GLogError("[GizmoECS] Create move entity failed");
+            MLogError(WorldAssembly, "[GizmoECS] Create move entity failed");
             DestroyTransformGizmo(gizmo);
             return nullptr;
         }
@@ -249,7 +250,7 @@ GizmoECS *CreateTransformGizmo(hgl::ecs::ECSContext *world,
         gizmo->rotate_mode.entity = world->CreateEntity<hgl::ecs::Entity>("Gizmo_Rotate");
         if (!gizmo->rotate_mode.entity)
         {
-            GLogError("[GizmoECS] Create rotate entity failed");
+            MLogError(WorldAssembly, "[GizmoECS] Create rotate entity failed");
             DestroyTransformGizmo(gizmo);
             return nullptr;
         }
@@ -272,7 +273,7 @@ GizmoECS *CreateTransformGizmo(hgl::ecs::ECSContext *world,
         gizmo->scale_mode.entity = world->CreateEntity<hgl::ecs::Entity>("Gizmo_Scale");
         if (!gizmo->scale_mode.entity)
         {
-            GLogError("[GizmoECS] Create scale entity failed");
+            MLogError(WorldAssembly, "[GizmoECS] Create scale entity failed");
             DestroyTransformGizmo(gizmo);
             return nullptr;
         }

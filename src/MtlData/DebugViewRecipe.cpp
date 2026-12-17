@@ -2,6 +2,7 @@
 #include<hgl/mtl/MaterialDomain.h>
 #include<hgl/mtl/MaterialResolver.h>
 #include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include<cstring>
 
 #include<hgl/mtl/MtlIncludes.h>
@@ -107,7 +108,7 @@ namespace hgl::mtl
 
         if(!GetMaterialDomainContract(MaterialDomain::DebugAttribute))
         {
-            GLogError(u8"[DebugView] DebugAttribute 领域无契约，调试通道不可用（mode=%s）",
+            MLogError(MtlData, u8"[DebugView] DebugAttribute 领域无契约，调试通道不可用（mode=%s）",
                       GetDebugViewModeName(mode));
             return false;
         }
@@ -141,7 +142,7 @@ namespace hgl::mtl
             ResolvedMaterial base_definition{};
             if(!ResolveMaterialFromRecipe(*base_recipe,base_definition))
             {
-                GLogError(u8"[DebugView] base 配方无法解析（recipe=%s）",
+                MLogError(MtlData, u8"[DebugView] base 配方无法解析（recipe=%s）",
                           base_recipe->recipe_name.c_str());
                 return false;
             }

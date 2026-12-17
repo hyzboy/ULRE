@@ -43,7 +43,8 @@
 #include <hgl/scene/geo/GeometryVertexFormat.h>
 #include <hgl/filesystem/FileSystem.h>
 #include <hgl/io/FileOutputStream.h>
-#include <hgl/log/Log.h>
+#include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include <hgl/type/String.h>
 #include <hgl/util/hash/FNV1a.h>
 
@@ -82,7 +83,7 @@ namespace hgl::mtl
             va_end(args);
 
             g_last_domain_build_error = buffer;
-            GLogError(u8"%s", buffer);
+            MLogError(MtlShaderBuild, u8"%s", buffer);
         }
 
         /// RAII：锁住全局着色器编译上下文（include 根表 + compile_info）。

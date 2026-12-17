@@ -9,7 +9,8 @@
 
 #include <hgl/asset/generated/ShaderCacheSerialize.gen.h>
 #include <hgl/filesystem/Path.h>
-#include <hgl/log/Log.h>
+#include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include <hgl/mtl/ShaderArtifactStore.h>
 #include <hgl/mtl/contract/ShaderGenProfileTargetVersion.h>
 #include <hgl/utf.h>
@@ -189,14 +190,14 @@ namespace hgl::mtl
 
         if (!entry.IsValid())
         {
-            GLogError("[ShaderComputeManifest] invalid entry for %s (push constant %u)",
+            MLogError(MtlData, "[ShaderComputeManifest] invalid entry for %s (push constant %u)",
                       program_name, push_constant_size);
             return false;
         }
 
         if (!store.SaveStageSPV(entry.compute_stage, spv_data, spv_size))
         {
-            GLogError("[ShaderComputeManifest] failed to save compute SPV for %s", program_name);
+            MLogError(MtlData, "[ShaderComputeManifest] failed to save compute SPV for %s", program_name);
             return false;
         }
 
@@ -208,7 +209,7 @@ namespace hgl::mtl
         if (manifest.Load(path)
             && manifest.GetCodegenGeneration() != contract::MATERIAL_CODEGEN_GENERATION)
         {
-            GLogWarning("[ShaderComputeManifest] codegen generation %u != %u; rebuilding manifest",
+            MLogWarning(MtlData, "[ShaderComputeManifest] codegen generation %u != %u; rebuilding manifest",
                         manifest.GetCodegenGeneration(),
                         contract::MATERIAL_CODEGEN_GENERATION);
             manifest.Clear();
@@ -221,7 +222,7 @@ namespace hgl::mtl
 
         if (!manifest.Save(path))
         {
-            GLogError("[ShaderComputeManifest] failed to save %s",
+            MLogError(MtlData, "[ShaderComputeManifest] failed to save %s",
                       ToU8String(path).c_str());
             return false;
         }
@@ -248,13 +249,13 @@ namespace hgl::mtl
         ShaderComputeProgramManifest manifest;
         if (!manifest.Load(path))
         {
-            GLogError("[ShaderComputeManifest] cannot load %s", ToU8String(path).c_str());
+            MLogError(MtlData, "[ShaderComputeManifest] cannot load %s", ToU8String(path).c_str());
             return false;
         }
 
         if (manifest.GetCodegenGeneration() != contract::MATERIAL_CODEGEN_GENERATION)
         {
-            GLogError("[ShaderComputeManifest] codegen generation mismatch: manifest=%u runtime=%u (%s)",
+            MLogError(MtlData, "[ShaderComputeManifest] codegen generation mismatch: manifest=%u runtime=%u (%s)",
                       manifest.GetCodegenGeneration(),
                       contract::MATERIAL_CODEGEN_GENERATION,
                       program_name);
@@ -264,14 +265,14 @@ namespace hgl::mtl
         const ShaderComputeProgramManifestEntry *entry = manifest.Find(program_key);
         if (!entry)
         {
-            GLogError("[ShaderComputeManifest] no baked artifact for compute program '%s'",
+            MLogError(MtlData, "[ShaderComputeManifest] no baked artifact for compute program '%s'",
                       program_name);
             return false;
         }
 
         if (!store.LoadStageSPV(entry->compute_stage, out_spv))
         {
-            GLogError("[ShaderComputeManifest] baked SPV missing or corrupt for compute program '%s'",
+            MLogError(MtlData, "[ShaderComputeManifest] baked SPV missing or corrupt for compute program '%s'",
                       program_name);
             return false;
         }

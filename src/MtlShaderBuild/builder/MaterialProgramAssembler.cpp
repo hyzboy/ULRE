@@ -1,3 +1,4 @@
+#include<hgl/log/LogModules.h>
 /// MaterialProgramAssembler.cpp — phase-split generic material compilation.
 ///
 /// This file is the behavior-preserving decomposition of the former
@@ -137,7 +138,7 @@ namespace hgl::mtl
                 request.render_template_request;
             if (resolved_request.profile_id == PassProfileID::Unknown)
             {
-                GLogError(
+                MLogError(MtlShaderBuild, 
                    "[MaterialProgramAssembler] Material build requires a resolved render template request: name=%s",
                    definition.domain_name.c_str());
                 return false;
@@ -158,7 +159,7 @@ namespace hgl::mtl
                           ? PassProfileID::ShadowCasterMasked
                           : PassProfileID::ShadowCasterOpaque))
                 {
-                    GLogError(
+                    MLogError(MtlShaderBuild, 
                        "[MaterialProgramAssembler] Render template request rejected: name=%s "
                        "template=%s expected=%s",
                        definition.domain_name.c_str(),
@@ -176,7 +177,7 @@ namespace hgl::mtl
                        plan.resolved_render_template,
                        diagnostic))
                 {
-                    GLogError(
+                    MLogError(MtlShaderBuild, 
                        "[MaterialProgramAssembler] Render template resolution failed: name=%s "
                        "template=%s validation=%s role=%s module=%s include=%s expected=%s",
                        definition.domain_name.c_str(),
@@ -231,7 +232,7 @@ namespace hgl::mtl
                     stage_interface,
                     stage_interface_diagnostic))
             {
-                GLogError(
+                MLogError(MtlShaderBuild, 
                     "[MaterialProgramAssembler] Material stage interface build failed: name=%s error=%s",
                     definition.domain_name.c_str(),
                     GetMaterialStageInterfaceErrorName(
@@ -271,7 +272,7 @@ namespace hgl::mtl
                 if (!BuildResolvedMaterialVertexABI(
                         plan.vertex_definition, request, resolved_abi))
                 {
-                    GLogError("[MaterialProgramAssembler] Resolved vertex ABI build failed: name=%s",
+                    MLogError(MtlShaderBuild, "[MaterialProgramAssembler] Resolved vertex ABI build failed: name=%s",
                               definition.domain_name.c_str());
                     return false;
                 }
@@ -326,7 +327,7 @@ namespace hgl::mtl
                 const uint32_t declared = definition.mesh_shader_max_invocations;
                 if (declared != 0 && declared != TEXT_CHARQUAD_MAX_INVOCATIONS)
                 {
-                    GLogError(
+                    MLogError(MtlShaderBuild, 
                         "[MaterialProgramAssembler] CharQuad 线程数契约被破坏：definition=%s "
                         "mesh_shader_max_invocations=%u 必须为 %u"
                         "（CPU dispatch 固定按该常量算组数，改小会整段漏字）",
@@ -341,7 +342,7 @@ namespace hgl::mtl
                     TEXT_CHARQUAD_MAX_INVOCATIONS);
                 if (clamped != TEXT_CHARQUAD_MAX_INVOCATIONS)
                 {
-                    GLogError(
+                    MLogError(MtlShaderBuild, 
                         "[MaterialProgramAssembler] CharQuad 线程数契约无法兑现：definition=%s "
                         "设备能力上限折算后 group_size=%u < %u"
                         "（CPU dispatch 固定按 %u 算组数，退让会整段漏字）",
@@ -368,7 +369,7 @@ namespace hgl::mtl
                 const uint32_t declared = definition.mesh_shader_max_invocations;
                 if (declared != 0 && declared != kMeshLineListMaxInvocations)
                 {
-                    GLogError(
+                    MLogError(MtlShaderBuild, 
                         "[MaterialProgramAssembler] LineList 线程数契约被破坏：definition=%s "
                         "mesh_shader_max_invocations=%u 必须为 %u"
                         "（CPU dispatch 固定按该常量算组数，改小会整段漏线）",
@@ -383,7 +384,7 @@ namespace hgl::mtl
                     kMeshLineListMaxInvocations);
                 if (clamped != kMeshLineListMaxInvocations)
                 {
-                    GLogError(
+                    MLogError(MtlShaderBuild, 
                         "[MaterialProgramAssembler] LineList 线程数契约无法兑现：definition=%s "
                         "设备能力上限折算后 group_size=%u < %u"
                         "（CPU dispatch 固定按 %u 算组数，退让会整段漏线）",
@@ -449,7 +450,7 @@ namespace hgl::mtl
                     module_registry.FindByName(root->module_name.c_str());
                 if (!provider)
                 {
-                    GLogError("[MaterialProgramAssembler] Selected provider has no registered metadata: %s",
+                    MLogError(MtlShaderBuild, "[MaterialProgramAssembler] Selected provider has no registered metadata: %s",
                               root->module_name.c_str());
                     return false;
                 }
@@ -460,7 +461,7 @@ namespace hgl::mtl
                     manifest_definition, plan.manifest,
                     provider_root_names, provider_root_count, &module_registry))
             {
-                GLogError("[MaterialProgramAssembler] Generic material resource manifest failed: name=%s",
+                MLogError(MtlShaderBuild, "[MaterialProgramAssembler] Generic material resource manifest failed: name=%s",
                           definition.domain_name.c_str());
                 return false;
             }
@@ -470,7 +471,7 @@ namespace hgl::mtl
                     manifest_definition,
                     &invalid_texture_reference))
             {
-                GLogError(
+                MLogError(MtlShaderBuild, 
                     "[MaterialProgramAssembler] Provider texture reference is not declared by material: material=%s texture=%s",
                     definition.domain_name.c_str(),
                     invalid_texture_reference
@@ -484,7 +485,7 @@ namespace hgl::mtl
                     manifest_definition,
                     &missing_sampler_reference))
             {
-                GLogError(
+                MLogError(MtlShaderBuild, 
                     "[MaterialProgramAssembler] Provider sampler preset is not declared by material: material=%s sampler=%s",
                     definition.domain_name.c_str(),
                     missing_sampler_reference
@@ -494,7 +495,7 @@ namespace hgl::mtl
             }
             if (!plan.manifest.IsValid())
             {
-                GLogError("[MaterialProgramAssembler] Generic material resource contract failed: name=%s error=%s",
+                MLogError(MtlShaderBuild, "[MaterialProgramAssembler] Generic material resource contract failed: name=%s error=%s",
                           definition.domain_name.c_str(),
                           GetShaderCodeResourceManifestErrorName(plan.manifest.error));
                 return false;
@@ -621,7 +622,7 @@ namespace hgl::mtl
                 {
                     s_last_material_program_assembly_error =
                         "fixed mesh source is missing a topology declaration";
-                    GLogError(
+                    MLogError(MtlShaderBuild, 
                         "[MaterialProgramAssembler] Mesh source has no %s declaration: mode=%u "
                         "invocations=%u",
                         token.label,
@@ -646,7 +647,7 @@ namespace hgl::mtl
                 {
                     s_last_material_program_assembly_error =
                         "fixed mesh source topology disagrees with the build contract";
-                    GLogError(
+                    MLogError(MtlShaderBuild, 
                         "[MaterialProgramAssembler] Mesh source %s mismatch: declared=%llu "
                         "expected=%u mode=%u invocations=%u（CPU 侧按契约派发/取址，"
                         "数值分叉会静默漏画或读越界）",
@@ -710,7 +711,7 @@ namespace hgl::mtl
                     s_last_material_program_assembly_error =
                         AnsiString("fixed mesh master source is missing or unreadable: ")
                         + master_include_path;
-                    GLogError(
+                    MLogError(MtlShaderBuild, 
                         "[MaterialProgramAssembler] Generic material build cannot load fixed mesh master: "
                         "name=%s shape=%s path=%s mode=%u invocations=%u",
                         definition.domain_name.c_str(),
@@ -753,7 +754,7 @@ namespace hgl::mtl
                                    "(mask has a semantic the unified varying file "
                                    "does not implement) for shape ")
                         + shape_name;
-                    GLogError(
+                    MLogError(MtlShaderBuild, 
                         "[MaterialProgramAssembler] Generic material build failed to emit interstage varying options: "
                         "name=%s shape=%s mask=0x%08x",
                         definition.domain_name.c_str(),
@@ -821,7 +822,7 @@ namespace hgl::mtl
                                        "decode / position mapping / stage3 combination) "
                                        "for shape ")
                             + shape_name;
-                        GLogError(
+                        MLogError(MtlShaderBuild, 
                             "[MaterialProgramAssembler] Generic material build failed to emit mesh options: "
                             "name=%s shape=%s mapping=%s stage3=%s",
                             definition.domain_name.c_str(),
@@ -865,7 +866,7 @@ namespace hgl::mtl
             {
                 s_last_material_program_assembly_error =
                     "fixed fragment source is required (fragment stage is physically fixed)";
-                GLogError(
+                MLogError(MtlShaderBuild, 
                     "[MaterialProgramAssembler] Generic material build has no fixed fragment source: name=%s",
                     definition.domain_name.c_str());
                 return false;
@@ -1023,7 +1024,7 @@ namespace hgl::mtl
             {
                 s_last_material_program_assembly_error =
                     "BuildOutputContract failed";
-                GLogError(
+                MLogError(MtlShaderBuild, 
                     "[MaterialProgramAssembler] Material output contract build failed: name=%s",
                     definition.domain_name.c_str());
                 return false;
@@ -1105,7 +1106,7 @@ namespace hgl::mtl
             // 容忍者（棋盘格）静默；必须顶点法线却走到这里 = ECS 层漏判 ⇒ 出声。
             if (MaterialRequiresVertexNormal(definition))
             {
-                GLogError(
+                MLogError(MtlShaderBuild, 
                     u8"[MaterialProgramAssembler] 材质 %s 必须要顶点法线（normal_mode=%s，ntb_module=%s），但几何"
                     u8"顶点格式缺少 Normal 语义 => 兜底降级为三角形面法线光照（cross(dFdx,dFdy)）。"
                     u8"这是**几何顶点格式错配**，正常应已由 ECS 渲染层回退为错误棋盘格",
@@ -1296,7 +1297,7 @@ namespace hgl::mtl
             {
                 s_last_material_program_assembly_error =
                     "fixed fragment interface hash is required when the fragment stage is physically fixed";
-                GLogError(
+                MLogError(MtlShaderBuild, 
                     "[MaterialProgramAssembler] Generic material build has no fixed fragment interface hash: name=%s",
                     definition.domain_name.c_str());
                 return false;
@@ -1365,7 +1366,7 @@ namespace hgl::mtl
                 if (s_last_material_program_assembly_error.IsEmpty())
                     s_last_material_program_assembly_error =
                         "AssembleProgramLinkFromSource failed";
-                GLogError("[AssembleMaterialProgram] AssembleProgramLinkFromSource failed");
+                MLogError(MtlShaderBuild, "[AssembleMaterialProgram] AssembleProgramLinkFromSource failed");
                 return false;
             }
 
@@ -1407,7 +1408,7 @@ namespace hgl::mtl
         if (!PrepareResolvedDefinition(definition, request, resolved_definition))
         {
             s_last_material_program_assembly_error = "semantic_contract invalid";
-            GLogError("[MaterialProgramAssembler] Generic material contract invalid: name=%s semantic_requirements=%d",
+            MLogError(MtlShaderBuild, "[MaterialProgramAssembler] Generic material contract invalid: name=%s semantic_requirements=%d",
                       definition.domain_name.c_str(),
                       resolved_definition.vertex_semantic_requirements.GetCount());
             return nullptr;
@@ -1423,7 +1424,7 @@ namespace hgl::mtl
         {
             if (s_last_material_program_assembly_error.IsEmpty())
                 s_last_material_program_assembly_error = "ResolvePurposeAndCoverage failed";
-            GLogError("[AssembleMaterialProgram] ResolvePurposeAndCoverage failed");
+            MLogError(MtlShaderBuild, "[AssembleMaterialProgram] ResolvePurposeAndCoverage failed");
             return nullptr;
         }
 
@@ -1431,7 +1432,7 @@ namespace hgl::mtl
         {
             if (s_last_material_program_assembly_error.IsEmpty())
                 s_last_material_program_assembly_error = "ResolveVertexABI failed";
-            GLogError("[AssembleMaterialProgram] ResolveVertexABI failed");
+            MLogError(MtlShaderBuild, "[AssembleMaterialProgram] ResolveVertexABI failed");
             return nullptr;
         }
 
@@ -1439,7 +1440,7 @@ namespace hgl::mtl
         {
             if (s_last_material_program_assembly_error.IsEmpty())
                 s_last_material_program_assembly_error = "ResolveMeshStageMode failed";
-            GLogError("[AssembleMaterialProgram] ResolveMeshStageMode failed");
+            MLogError(MtlShaderBuild, "[AssembleMaterialProgram] ResolveMeshStageMode failed");
             return nullptr;
         }
 
@@ -1447,7 +1448,7 @@ namespace hgl::mtl
         {
             if (s_last_material_program_assembly_error.IsEmpty())
                 s_last_material_program_assembly_error = "BuildResourceContract failed";
-            GLogError("[AssembleMaterialProgram] BuildResourceContract failed");
+            MLogError(MtlShaderBuild, "[AssembleMaterialProgram] BuildResourceContract failed");
             return nullptr;
         }
 
@@ -1457,7 +1458,7 @@ namespace hgl::mtl
         {
             if (s_last_material_program_assembly_error.IsEmpty())
                 s_last_material_program_assembly_error = "BuildFragmentOutputContract failed";
-            GLogError("[AssembleMaterialProgram] BuildFragmentOutputContract failed");
+            MLogError(MtlShaderBuild, "[AssembleMaterialProgram] BuildFragmentOutputContract failed");
             return nullptr;
         }
 
@@ -1466,7 +1467,7 @@ namespace hgl::mtl
         {
             if (s_last_material_program_assembly_error.IsEmpty())
                 s_last_material_program_assembly_error = "GenerateStageSources failed";
-            GLogError("[AssembleMaterialProgram] GenerateStageSources failed");
+            MLogError(MtlShaderBuild, "[AssembleMaterialProgram] GenerateStageSources failed");
             return nullptr;
         }
         StageSPVCompilerInput compiler_input{};
@@ -1477,7 +1478,7 @@ namespace hgl::mtl
         {
             if (s_last_material_program_assembly_error.IsEmpty())
                 s_last_material_program_assembly_error = "FinalizeProgramLink failed";
-            GLogError("[AssembleMaterialProgram] FinalizeProgramLink failed");
+            MLogError(MtlShaderBuild, "[AssembleMaterialProgram] FinalizeProgramLink failed");
             return nullptr;
         }
 
@@ -1486,7 +1487,7 @@ namespace hgl::mtl
         if (!result)
         {
             s_last_material_program_assembly_error = "CompileMaterialStages failed";
-            GLogError("[MaterialProgramAssembler] Generic material compilation failed: name=%s",
+            MLogError(MtlShaderBuild, "[MaterialProgramAssembler] Generic material compilation failed: name=%s",
                       definition.domain_name.c_str());
             return nullptr;
         }

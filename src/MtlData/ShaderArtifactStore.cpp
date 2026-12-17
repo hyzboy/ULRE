@@ -2,7 +2,8 @@
 
 #include <hgl/asset/generated/ShaderCacheSerialize.gen.h>
 #include <hgl/filesystem/FileSystem.h>
-#include <hgl/log/Log.h>
+#include<hgl/log/Log.h>
+#include<hgl/log/LogModules.h>
 #include <hgl/serialize/FlatCodec.h>
 #include <hgl/type/StrChar.h>
 #include <hgl/utf.h>
@@ -63,7 +64,7 @@ namespace hgl::mtl
             if (!hgl::serialize::fb::EncodeToFlatBuffers(
                     out_payload, metadata, nullptr, &encode_error))
             {
-                GLogError(u8"program metadata 编码失败：%s", encode_error.c_str());
+                MLogError(MtlData, u8"program metadata 编码失败：%s", encode_error.c_str());
                 return false;
             }
             return true;
@@ -253,12 +254,12 @@ namespace hgl::mtl
             file_path, glsl_text, static_cast<int64>(byte_size));
         if (written != static_cast<int64>(byte_size))
         {
-            GLogWarning(u8"[ShaderArtifactStore] failed to cache stage GLSL source: %s",
+            MLogWarning(MtlData, u8"[ShaderArtifactStore] failed to cache stage GLSL source: %s",
                         ToU8String(file_path).c_str());
             return false;
         }
 
-        GLogInfo(u8"[ShaderArtifactStore] stage GLSL source cached: %s",
+        MLogInfo(MtlData, u8"[ShaderArtifactStore] stage GLSL source cached: %s",
                  ToU8String(file_path).c_str());
         return true;
     }
