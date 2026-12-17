@@ -8,6 +8,7 @@ include_directories(${CMAKE_CURRENT_SOURCE_DIR}/../../src/Scene/Vulkan)        #
 CreateProject(MixedBufferMeshes                  MixedBufferMeshes.cpp)
 CreateProject(LineRender                        LineRender.cpp)
 CreateProject(SimpleLineRender                  SimpleLineRender.cpp)
+CreateProject(DynamicMeshShowcase                DynamicMeshShowcase.cpp)
 
 add_subdirectory(LoadGeometry)
 add_subdirectory(LoadModel)
