@@ -626,6 +626,7 @@ add_ulre_unit_test(TestResourceDomainResolve tests/TestResourceDomainResolve.cpp
 # 槽位耗尽与扩容稳定（R1-4）：耗尽必须显式拒绝，扩容不得让句柄失效。
 add_ulre_unit_test(TestSlotMapCapacity tests/TestSlotMapCapacity.cpp)
 add_ulre_unit_test(TestArenaRangePool tests/TestArenaRangePool.cpp LIBS ULRE.Vulkan)
+add_ulre_unit_test(TestRangeAllocator tests/TestRangeAllocator.cpp LIBS ULRE.Vulkan)
 
 # 强类型位掩码模板（Phase F）：Flags<BitType> 位运算与 Vulkan 核心掩码注册。
 add_ulre_unit_test(TestFlags tests/TestFlags.cpp)
@@ -1006,6 +1007,7 @@ add_ecs_test(TestModelTemplateShares tests/TestModelTemplateShares.cpp)
 add_ecs_test(TestGeometryIBOWindow tests/TestGeometryIBOWindow.cpp)
 # p5-test-text-buffers：文本 SSBO 三表在飞扩容、旧表保活、逐帧写入与关闭收敛真机验收。
 add_ecs_test(TestTextBufferCoverageGPU tests/TestTextBufferCoverageGPU.cpp)
+add_ecs_test(TestBufferRangePoolGPU tests/TestBufferRangePoolGPU.cpp)
 # p8-enforce-boundary：生产接线下的可执行线程边界（守卫启用 + 异线程 fail-closed）真机验收。
 add_ecs_test(TestProductionBoundaryGuardGPU tests/TestProductionBoundaryGuardGPU.cpp)
 # rh11-geometry-holds：几何经 BufferManager 路径装配时的 BDA 保活份额真机验收。
@@ -2099,6 +2101,14 @@ if(BUILD_TESTING)
         TestTextBufferCoverageGPU
         PROPERTIES LABELS "ecs;render;text;gpu;lifecycle" TIMEOUT 120 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
 
+    add_test(
+        NAME TestBufferRangePoolGPU
+        COMMAND TestBufferRangePoolGPU
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestBufferRangePoolGPU
+        PROPERTIES LABELS "ecs;buffer;gpu;lifecycle" TIMEOUT 120 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
+
     # p8-enforce-boundary：生产接线下的可执行线程边界（守卫启用 + 异线程 fail-closed）
     add_test(
         NAME TestProductionBoundaryGuardGPU
@@ -2572,6 +2582,13 @@ if(BUILD_TESTING)
         COMMAND TestArenaRangePool)
     set_tests_properties(
         TestArenaRangePool
+        PROPERTIES LABELS "ecs;resource_handle;buffer" TIMEOUT 120)
+
+    add_test(
+        NAME TestRangeAllocator
+        COMMAND TestRangeAllocator)
+    set_tests_properties(
+        TestRangeAllocator
         PROPERTIES LABELS "ecs;resource_handle;buffer" TIMEOUT 120)
 
     # 强类型位掩码模板（Phase F）

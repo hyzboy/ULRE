@@ -117,6 +117,9 @@ SET(VK_BUFFER_FILES     ${BUFFER_HEADER_PATH}/BufferOwner.h
                         ${BUFFER_HEADER_PATH}/TypedArrayView.h
                         ${BUFFER_HEADER_PATH}/ActiveRowPool.h
                         ${BUFFER_HEADER_PATH}/ArenaRangePool.h
+                        ${BUFFER_HEADER_PATH}/RangeAllocator.h
+                        ${BUFFER_HEADER_PATH}/BufferRangeRegistry.h
+                        ${BUFFER_HEADER_PATH}/BufferRangePool.h
                         ${BUFFER_HEADER_PATH}/ActiveRowView.h
                         ${BUFFER_HEADER_PATH}/ActiveRowLease.h
                         ${BUFFER_SOURCE_PATH}/BufferOwner.cpp
@@ -136,7 +139,10 @@ SET(VK_BUFFER_FILES     ${BUFFER_HEADER_PATH}/BufferOwner.h
                         ${BUFFER_SOURCE_PATH}/BufferPolicyResolve.h
                         ${BUFFER_SOURCE_PATH}/BufferView.cpp
                         ${BUFFER_SOURCE_PATH}/ActiveRowPool.cpp
-                        ${BUFFER_SOURCE_PATH}/ArenaRangePool.cpp)
+                        ${BUFFER_SOURCE_PATH}/ArenaRangePool.cpp
+                        ${BUFFER_SOURCE_PATH}/RangeAllocator.cpp
+                        ${BUFFER_SOURCE_PATH}/BufferRangeRegistry.cpp
+                        ${BUFFER_SOURCE_PATH}/BufferRangePool.cpp)
 
 SOURCE_GROUP("Buffer" FILES ${VK_BUFFER_FILES})
 

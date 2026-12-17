@@ -208,6 +208,8 @@ namespace hgl
     struct ModelAssetTag {};
     struct RenderPassTag {};
     struct BufferTag {};
+    /** 缓冲子区间（BufferRangePool 分配的生命周期单元）身份标签。 */
+    struct BufferRangeTag {};
     struct SamplerTag {};
     struct RenderTargetTag {};
     struct ShaderProgramTag {};
@@ -244,6 +246,7 @@ namespace hgl
     template<> struct ResourceKindOf<ModelAssetTag>      { static constexpr ResourceKind value = ResourceKind::ModelAsset; };
     template<> struct ResourceKindOf<RenderPassTag>      { static constexpr ResourceKind value = ResourceKind::RenderPass; };
     template<> struct ResourceKindOf<BufferTag>          { static constexpr ResourceKind value = ResourceKind::Buffer; };
+    template<> struct ResourceKindOf<BufferRangeTag>     { static constexpr ResourceKind value = ResourceKind::Buffer; };
     template<> struct ResourceKindOf<SamplerTag>         { static constexpr ResourceKind value = ResourceKind::Sampler; };
     template<> struct ResourceKindOf<RenderTargetTag>    { static constexpr ResourceKind value = ResourceKind::RenderTarget; };
     template<> struct ResourceKindOf<ShaderProgramTag>   { static constexpr ResourceKind value = ResourceKind::ShaderProgram; };
@@ -434,6 +437,7 @@ namespace hgl
     using ModelAssetHandle      = ResourceHandle<ModelAssetTag>;
     using RenderPassHandle      = ResourceHandle<RenderPassTag>;
     using BufferHandle          = ResourceHandle<BufferTag>;
+    using BufferRangeHandleId   = ResourceHandle<BufferRangeTag>;
     using BufferObjectHandle    = ResourceHandle<BufferObjectTag>;
     using SamplerHandle         = ResourceHandle<SamplerTag>;
     using RenderTargetHandle    = ResourceHandle<RenderTargetTag>;
