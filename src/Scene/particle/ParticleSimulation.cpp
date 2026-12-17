@@ -159,6 +159,15 @@ namespace hgl::scene::particle
         const VkBuffer control_vk = control_->GetBuffer();
         const VkBuffer indirect_vk = indirect_->GetBuffer();
 
+        // 上一帧图形消费者读取 state A / indirect；下一次 compute 覆写前建立 WAR 依赖。
+        // 本模拟的 Queue 与渲染共享设备图形队列，不涉及跨队列族所有权转移。
+        compute_cmd_->BufferMemoryBarrier2(state_a_vk,
+            VK_PIPELINE_STAGE_2_MESH_SHADER_BIT_EXT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+            VK_ACCESS_2_SHADER_READ_BIT, VK_ACCESS_2_SHADER_WRITE_BIT);
+        compute_cmd_->BufferMemoryBarrier2(indirect_vk,
+            VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+            VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT, VK_ACCESS_2_SHADER_WRITE_BIT);
+
         if (spawn_count > 0u)
         {
             auto *p = spawn_pipeline_;
@@ -196,22 +205,28 @@ namespace hgl::scene::particle
             compute_cmd_->PushConstants(p->GetPipelineLayout(), &pc, sizeof(pc));
             compute_cmd_->Dispatch(1u, 1u, 1u);
 
-            // Make the compacted state and counters visible to host readback after fence.
+            // Compact 结果除诊断读回外，也直接供后续 mesh shader / 间接绘制消费。
             compute_cmd_->BufferMemoryBarrier2(state_a_vk,
-                VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_2_HOST_BIT,
-                VK_ACCESS_2_SHADER_WRITE_BIT, VK_ACCESS_2_HOST_READ_BIT);
+                VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                VK_PIPELINE_STAGE_2_HOST_BIT | VK_PIPELINE_STAGE_2_MESH_SHADER_BIT_EXT,
+                VK_ACCESS_2_SHADER_WRITE_BIT,
+                VK_ACCESS_2_HOST_READ_BIT | VK_ACCESS_2_SHADER_READ_BIT);
             compute_cmd_->BufferMemoryBarrier2(control_vk,
                 VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_2_HOST_BIT,
                 VK_ACCESS_2_SHADER_WRITE_BIT, VK_ACCESS_2_HOST_READ_BIT);
             compute_cmd_->BufferMemoryBarrier2(indirect_vk,
-                VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_2_HOST_BIT,
-                VK_ACCESS_2_SHADER_WRITE_BIT, VK_ACCESS_2_HOST_READ_BIT);
+                VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                VK_PIPELINE_STAGE_2_HOST_BIT | VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT,
+                VK_ACCESS_2_SHADER_WRITE_BIT,
+                VK_ACCESS_2_HOST_READ_BIT | VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT);
         }
 
         if (!compute_cmd_->End())
             return false;
-        if (!compute_queue_->Submit(compute_cmd_, nullptr, 0, nullptr, 0))
+        vk::GpuSubmissionToken token{};
+        if (!compute_queue_->Submit(compute_cmd_, nullptr, 0, nullptr, 0, &token))
             return false;
+        last_token_ = token;
         return compute_queue_->WaitLastSubmitFence();
     }
 
@@ -273,16 +288,24 @@ namespace hgl::scene::particle
 
         if (shader_manager_)
         {
-            if (spawn_pipeline_)
-                shader_manager_->ReleaseComputePipeline(spawn_pipeline_);
-            if (update_pipeline_)
-                shader_manager_->ReleaseComputePipeline(update_pipeline_);
-            if (compact_pipeline_)
-                shader_manager_->ReleaseComputePipeline(compact_pipeline_);
+            auto release_or_retire = [this](vk::ComputePipeline *&pipeline)
+            {
+                if (!pipeline)
+                    return;
+                const auto handle = shader_manager_->HandleOfComputePipeline(pipeline);
+                if (!(last_token_.IsValid() && handle.IsValid()
+                   && shader_manager_->RetireComputePipeline(handle, last_token_, "ParticleSimulation.Shutdown")))
+                    shader_manager_->ReleaseComputePipeline(pipeline);
+                pipeline = nullptr;
+            };
+            release_or_retire(spawn_pipeline_);
+            release_or_retire(update_pipeline_);
+            release_or_retire(compact_pipeline_);
         }
         spawn_pipeline_ = nullptr;
         update_pipeline_ = nullptr;
         compact_pipeline_ = nullptr;
+        last_token_.Reset();
 
         if (state_a_) { vk::BufferLifecycleAccess::Destroy(state_a_); state_a_ = nullptr; }
         if (state_b_) { vk::BufferLifecycleAccess::Destroy(state_b_); state_b_ = nullptr; }

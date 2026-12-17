@@ -360,7 +360,9 @@ bool ResolveMaterialFromRecipe(const MaterialRecipe &recipe,
     }
 
     out_definition.vertex_normal_mode = contract->vertex_normal_mode;
-    out_definition.mesh_shader_mode = contract->mesh_shader_mode;
+    out_definition.mesh_shader_mode = recipe.mesh_shader_mode != MeshShaderMode::VertexPassthrough
+        ? recipe.mesh_shader_mode
+        : contract->mesh_shader_mode;
 
     if (!contract->no_material_source)
         out_definition.material_source_module_name =

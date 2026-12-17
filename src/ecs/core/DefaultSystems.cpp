@@ -20,6 +20,10 @@
 #include <hgl/ecs/support/line/SimpleLineRenderSystem.h>
 #include <hgl/ecs/support/instance/InstanceRenderPipeline.h>
 #include <hgl/ecs/support/instance/InstanceRenderSystem.h>
+#include <hgl/ecs/support/dynamic/DynamicMeshRenderPipeline.h>
+#include <hgl/ecs/support/dynamic/DynamicMeshRenderSystem.h>
+#include <hgl/ecs/support/particle/ParticleRenderPipeline.h>
+#include <hgl/ecs/support/particle/ParticleRenderSystem.h>
 #include <hgl/type/Smart.h>
 #include <hgl/ecs/systems/render/collect/SimpleLineStatsSystem.h>
 #include <hgl/ecs/support/text/TextRenderPipeline.h>
@@ -310,6 +314,24 @@ namespace hgl::ecs
         }
         EnsureSystem<ecs::InstanceBuildSystem>(ctx);
         EnsureSystem<ecs::InstanceRenderSystem>(ctx);
+
+        // 独立动态网格最小路径：只有显式发布动态网格时才分配 GPU 资源。
+        if (!ctx->PipelineRegistry().Get(ecs::DynamicMeshRenderPipeline::kName))
+        {
+            AutoDelete<ecs::DynamicMeshRenderPipeline> pipeline(new ecs::DynamicMeshRenderPipeline(ctx));
+            ctx->PipelineRegistry().Register(ecs::DynamicMeshRenderPipeline::kName, pipeline.Finish());
+        }
+        EnsureSystem<ecs::DynamicMeshBuildSystem>(ctx);
+        EnsureSystem<ecs::DynamicMeshRenderSystem>(ctx);
+
+        // GPU 粒子直连最小路径：未 BindSimulation 时不创建材质/PSO。
+        if (!ctx->PipelineRegistry().Get(ecs::ParticleRenderPipeline::kName))
+        {
+            AutoDelete<ecs::ParticleRenderPipeline> pipeline(new ecs::ParticleRenderPipeline(ctx));
+            ctx->PipelineRegistry().Register(ecs::ParticleRenderPipeline::kName, pipeline.Finish());
+        }
+        EnsureSystem<ecs::ParticleBuildSystem>(ctx);
+        EnsureSystem<ecs::ParticleRenderSystem>(ctx);
     }
 
     bool EnsureSystemGroupSystems(ECSContext *ctx, SystemGroupID group, vk::IRenderTarget *default_rt)

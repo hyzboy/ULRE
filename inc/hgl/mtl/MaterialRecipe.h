@@ -621,6 +621,10 @@ namespace hgl::mtl
 
         VertexShaderNodeConfig vertex_node_config = MakeDefault3DNodeConfig();
 
+        // 引擎内部可选覆盖：默认 VertexPassthrough 表示沿用领域契约；
+        // 非默认值用于专用自持拓扑（如 GPU 粒子直连 ParticleQuad）。
+        MeshShaderMode mesh_shader_mode = MeshShaderMode::VertexPassthrough;
+
         MaterialRenderStateOverrides render_state_overrides;
 
         std::vector<RecipeTextureBinding> textures; // 所有纹理语义绑定
@@ -1121,6 +1125,10 @@ namespace hgl::mtl
           << resolved_state.alpha_cutoff
           << resolved_state.dither
           << resolved_state.pipeline_config.alpha_blend;
+
+        // 默认值不参与哈希以保持既有烘焙键稳定；显式特殊拓扑（如粒子 quad）必须区分变体。
+        if (recipe.mesh_shader_mode != MeshShaderMode::VertexPassthrough)
+            h << static_cast<uint32_t>(recipe.mesh_shader_mode);
 
         return h;
     }

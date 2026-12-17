@@ -1,17 +1,14 @@
-// GPUInstanceDynamicParticles —— GPU compute 粒子模拟 + 通用实例管线动态渲染演示。
-// 每步在 GPU 上 Spawn/Update/Compact（含基础影响器与 AgeCurves），读回当前状态后
-// 写入 InstanceBatch 动态 ring 并用 VelocityAligned+FixedPixelSize 绘制。
-// 注：此处读回是当前阶段 GPU 模拟到通用实例渲染的桥接路径；直接间接绘制集成在后续工作包。
+// GPUInstanceDynamicParticles —— GPU compute 粒子模拟 + GPU 粒子直连渲染演示。
+// 每步在 GPU 上 Spawn/Update/Compact（含基础影响器与 AgeCurves），渲染管线直接消费
+// Compact 后的 state A 与 GPU 生成的间接命令 {1, alive, 1}；正式绘制零 CPU 读回、
+// 不经过 InstanceBatch、不逐粒子重建实例。首版使用不透明固定像素速度对齐 quad。
 #include<hgl/app/WorkManager.h>
 #include<hgl/ecs/core/Context.h>
 #include<hgl/ecs/core/entity/Entity.h>
-#include<hgl/ecs/support/instance/InstanceRenderPipeline.h>
+#include<hgl/ecs/support/particle/ParticleRenderPipeline.h>
 #include<hgl/ecs/components/CameraControlMode.h>
 #include<hgl/ecs/systems/tick/CameraSystem.h>
 #include<hgl/scene/particle/ParticleSimulation.h>
-#include<hgl/scene/render/InstanceBatch.h>
-#include<hgl/scene/render/InstanceTransformMath.h>
-#include<hgl/scene/ssbo/InstanceTransform.h>
 #include<hgl/color/Color.h>
 #include<hgl/log/Log.h>
 #include "../Shared/ExampleAppBase.h"
@@ -30,15 +27,10 @@ using namespace hgl::ecs;
 class GPUInstanceDynamicParticlesApp final : public ulre_example::ExampleAppBase
 {
     ECSContext *ecs_context = nullptr;
-    InstanceRenderPipeline *pipeline = nullptr;
-    uint32_t batch_index = UINT32_MAX;
+    ParticleRenderPipeline *pipeline = nullptr;
     GPUParticleSimulation simulation;
-    ValueArray<ParticleState> states;
     uint32_t sim_step = 0u;
     bool sim_ok = false;
-    uint32_t last_active = 0u;
-    uint32_t last_overflow = 0u;
-    uint32_t last_dead = 0u;
 
     static constexpr uint32_t kCapacity = 192u;
     static constexpr float kFixedDt = 1.0f / 30.0f;
@@ -130,6 +122,9 @@ public:
 
     ~GPUInstanceDynamicParticlesApp() override
     {
+        // 生产者资源的只读视图必须先于 Simulation::Shutdown 解绑。
+        if (pipeline)
+            pipeline->UnbindSimulation();
         simulation.Shutdown();
     }
 
@@ -140,11 +135,11 @@ public:
         if (!ecs_context || !InitCamera())
             return false;
 
-        pipeline = dynamic_cast<InstanceRenderPipeline *>(
-            ecs_context->PipelineRegistry().Get(InstanceRenderPipeline::kName));
+        pipeline = dynamic_cast<ParticleRenderPipeline *>(
+            ecs_context->PipelineRegistry().Get(ParticleRenderPipeline::kName));
         if (!pipeline)
         {
-            GLogError(u8"[GCDP] InstanceRenderPipeline 未注册");
+            GLogError(u8"[GCDP] ParticleRenderPipeline 未注册");
             return false;
         }
 
@@ -155,17 +150,9 @@ public:
             return false;
         }
 
-        ssbo::InstanceTransformBatchConfig config{};
-        config.orientation = ssbo::InstanceOrientationMode::VelocityAligned;
-        config.size = ssbo::InstanceSizeMode::FixedPixelSize;
-        config.reference_extent[0] = 1.0f;
-        config.reference_extent[1] = 1.0f;
-
-        batch_index = pipeline->CreateBatch(config, kCapacity, "GPUInstanceDynamicParticles",
-                                            true, InstancePrimitiveType::Square);
-        if (batch_index == UINT32_MAX || !pipeline->GetBatch(batch_index))
+        if (!pipeline->BindSimulation(&simulation))
         {
-            GLogError(u8"[GCDP] 创建动态实例批次失败");
+            GLogError(u8"[GCDP] ParticleRenderPipeline 绑定粒子源失败");
             return false;
         }
         sim_ok = true;
@@ -188,46 +175,10 @@ public:
         }
         ++sim_step;
 
-        ParticleSimulationControl control{};
-        if (!simulation.Readback(states, control))
-        {
-            sim_ok = false;
-            GLogError(u8"[GCDP] GPU 状态读回失败");
-            return;
-        }
-
-        last_active = control.active_count;
-        last_overflow = control.overflow_count;
-        last_dead = control.dead_count;
-
-        // Diagnostic readback bridge into the CPU staging ring. The simulation
-        // itself stays GPU-resident and skips CPU physics.
-        if (!pipeline->GetBatch(batch_index))
-            return;
-        pipeline->ClearBatch(batch_index);
-        const uint32_t count = static_cast<uint32_t>(states.GetCount());
-        for (uint32_t i = 0u; i < count && i < kCapacity; ++i)
-        {
-            const ParticleState &s = states[i];
-            ssbo::InstanceTransformRow row{};
-            row.position[0] = s.position[0];
-            row.position[1] = s.position[1];
-            row.position[2] = s.position[2];
-            row.scale[0] = 1.0f; row.scale[1] = 1.0f; row.scale[2] = 1.0f;
-            row.pixel_size[0] = s.pixel_size[0];
-            row.pixel_size[1] = s.pixel_size[1];
-            row.texture_layer = s.texture_layer;
-            SetInstanceVelocityDirection(row, glm::vec3(s.velocity[0], s.velocity[1], s.velocity[2]));
-            if (pipeline->AddBatchInstance(batch_index, row) == InstanceBatch::InvalidInstanceIndex)
-                break;
-        }
-
+        // 正式绘制直接由 ParticleRenderPipeline 消费 GPU 状态与间接命令；
+        // CPU 不读回活跃数，不维护实例行副本。
         if ((sim_step % 30u) == 0u)
-        {
-            GLogInfo(u8"[GCDP] step=%u active=%u overflow=%u dead=%u stagetexture_layer=%u",
-                     sim_step, last_active, last_overflow, last_dead,
-                     count > 0u ? states[0].texture_layer : 0u);
-        }
+            GLogInfo(u8"[GCDP] step=%u (GPU-resident direct particle render)", sim_step);
     }
 
     void OnTick(double delta_time) override

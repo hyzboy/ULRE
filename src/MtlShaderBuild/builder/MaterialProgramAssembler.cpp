@@ -257,8 +257,8 @@ namespace hgl::mtl
             plan.vertex_definition.vertex_node_config = plan.vertex_node_config;
             plan.resolved_vertex_input_glsl.Clear();
 
-            // CharQuad: mesh shader self-declares all SSBOs; no vertex ABI needed.
-            if (IsCharQuadMode(definition.mesh_shader_mode))
+            // CharQuad / ParticleQuad: mesh shader self-declares all SSBOs; no vertex ABI needed.
+            if (IsCharQuadMode(definition.mesh_shader_mode) || IsParticleQuadMode(definition.mesh_shader_mode))
                 return true;
 
             {
@@ -346,6 +346,32 @@ namespace hgl::mtl
                 // CPU dispatch 共享）。
                 plan.mesh_max_invocations = TEXT_CHARQUAD_MAX_INVOCATIONS;
                 // CharQuad 自声明所有 SSBO，不需要外部顶点输入/provider
+            }
+            else if (IsParticleQuadMode(definition.mesh_shader_mode))
+            {
+                plan.mesh_shader_mode = MeshShaderMode::ParticleQuad;
+                const uint32_t declared = definition.mesh_shader_max_invocations;
+                if (declared != 0 && declared != kMeshParticleQuadMaxInvocations)
+                {
+                    MLogErrorF(MtlShaderBuild,"[MaterialProgramAssembler] ParticleQuad 线程数契约被破坏：definition={} mesh_shader_max_invocations={} 必须为 {}",
+                        definition.domain_name.c_str(),
+                        static_cast<unsigned>(declared),
+                        static_cast<unsigned>(kMeshParticleQuadMaxInvocations));
+                    return false;
+                }
+
+                const uint32_t clamped = ClampMeshInvocationsByDevice(
+                    profile, plan.mesh_shader_mode, kMeshParticleQuadMaxInvocations);
+                if (clamped != kMeshParticleQuadMaxInvocations)
+                {
+                    MLogErrorF(MtlShaderBuild,"[MaterialProgramAssembler] ParticleQuad 线程数契约无法兑现：definition={} 设备能力上限折算后 group_size={} < {}",
+                        definition.domain_name.c_str(),
+                        static_cast<unsigned>(clamped),
+                        static_cast<unsigned>(kMeshParticleQuadMaxInvocations));
+                    return false;
+                }
+
+                plan.mesh_max_invocations = kMeshParticleQuadMaxInvocations;
             }
             else if (definition.mesh_shader_mode == MeshShaderMode::LineList)
             {
@@ -512,6 +538,8 @@ namespace hgl::mtl
             const char *prefix = "tri_";
             if (IsCharQuadMode(mode))
                 prefix = "charquad_";
+            else if (IsParticleQuadMode(mode))
+                prefix = "particlequad_";
             else if (mode == MeshShaderMode::LineQuad)
                 prefix = "linequad_";
             else if (mode == MeshShaderMode::LineList)
@@ -752,7 +780,7 @@ namespace hgl::mtl
                 // 返回（没有 stream_*/position_*/transform_* 三段），options 只能是空文件；而主
                 // 着色器自持全部 SSBO 与 2D 变换链（直接乘 viewport.ortho_matrix），
                 // 也不需要它们。发一份空 options 只会多一次磁盘写入，故跳过。
-                if (!IsCharQuadMode(plan.mesh_shader_mode))
+                if (!IsCharQuadMode(plan.mesh_shader_mode) && !IsParticleQuadMode(plan.mesh_shader_mode))
                 {
                     mtl::MeshOptionsInput mesh_options_input;
                     mesh_options_input.vertex_decode_includes =

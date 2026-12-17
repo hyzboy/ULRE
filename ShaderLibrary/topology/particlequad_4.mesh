@@ -1,0 +1,41 @@
+#version 460
+// ShaderLibrary/topology/particlequad_4.mesh
+//
+// GPU 粒子直连四边形（ParticleQuad，4 顶点 / 2 三角形 / 4 线程）。
+// 1 个工作组处理 gl_WorkGroupID.y 指定的 1 个紧凑 ParticleState；
+// 间接命令由 GPUParticleSimulation 生成 {groups_x=1, alive, 1}。
+//
+// 与 CharQuad 一样自持数据与变换链，不消费 generated/mesh_options.glsl：
+// 粒子状态从 pc_root.addr_l2w 指向的只读缓冲读取，颜色/大小/速度对齐
+// 均由 module/stage/particle_quad_body.glsl 计算。
+
+#define ULRE_MESH_MAX_VERTS 4u
+#define ULRE_MESH_MAX_PRIMITIVES 2u
+#define ULRE_MESH_INVOCATIONS 4u
+#define HGL_MESH_OUTPUT_VARYINGS
+
+#include "module/stage/stage_common_head.glsl"
+
+layout(local_size_x = 4) in;
+layout(triangles, max_vertices = 4, max_primitives = 2) out;
+#include "module/stage/stage_common.glsl"
+#include "module/vertex/stream_particle_quad.glsl"
+
+#include "generated/common_options.glsl"
+#include "module/stage/interstage_varying.glsl"
+
+#if defined(HGL_VARYING_WORLD_POS) || defined(HGL_VARYING_WORLD_NORMAL) \
+ || defined(HGL_VARYING_UV0) || defined(HGL_VARYING_DATA_INDEX_ID) \
+ || defined(HGL_VARYING_STYLE_ID) || defined(HGL_VARYING_LUMINANCE) \
+ || defined(HGL_VARYING_FRAG_DIRECTION)
+#error "particlequad_4.mesh: 粒子形状只输出 VertexColor，材质请求了未产生的语义"
+#endif
+
+void WriteParticleVertexOutputs(uint vid, vec4 color)
+{
+#if defined(HGL_VARYING_VERTEX_COLOR)
+    fragVertexColor[vid] = color;
+#endif
+}
+
+#include "module/stage/particle_quad_body.glsl"

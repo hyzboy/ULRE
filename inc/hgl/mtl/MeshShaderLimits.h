@@ -18,6 +18,9 @@ namespace hgl::mtl
     constexpr uint32_t kMeshVertexPassthroughMaxVertices    = 192u;
     constexpr uint32_t kMeshLineQuadMaxInvocations          = 64u;
     constexpr uint32_t kMeshLineListMaxInvocations          = 64u;
+    constexpr uint32_t kMeshParticleQuadMaxInvocations      = 4u;
+    constexpr uint32_t kMeshParticleQuadMaxVertices         = 4u;
+    constexpr uint32_t kMeshParticleQuadMaxPrimitives       = 2u;
     // CharQuad 用 TEXT_CHARQUAD_MAX_INVOCATIONS（CharQuadConfig.h——与 CPU dispatch 共享的唯一真源）
 
     struct MeshModeCapacity
@@ -52,6 +55,12 @@ namespace hgl::mtl
                 // 每线程 1 线段 → 1 原生线图元（2 顶点 1 line）。
                 capacity.max_vertices   = max_invocations * 2u;
                 capacity.max_primitives = max_invocations;
+                break;
+
+            case MeshShaderMode::ParticleQuad:
+                // 每个工作组固定 4 线程展开一个 quad；与每线程多 quad 的模式不同。
+                capacity.max_vertices   = kMeshParticleQuadMaxVertices;
+                capacity.max_primitives = kMeshParticleQuadMaxPrimitives;
                 break;
 
             case MeshShaderMode::LineQuad:

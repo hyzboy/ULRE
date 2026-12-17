@@ -4,6 +4,7 @@
 #include<hgl/scene/particle/ParticleStageContract.h>
 #include<hgl/type/ValueArray.h>
 #include<hgl/vk/VkFwd.h>
+#include<hgl/vk/VKSubmissionToken.h>
 
 namespace hgl::scene
 {
@@ -185,6 +186,7 @@ namespace hgl::scene::particle
         uint32_t groups_x_ = 1u;
         uint32_t module_capacity_ = 32u;
         bool initialized_ = false;
+        vk::GpuSubmissionToken last_token_{};
 
     public:
         GPUParticleSimulation() = default;
@@ -206,5 +208,16 @@ namespace hgl::scene::particle
                       ParticleSimulationControl &out_control) const;
         /// 读取 GPU 生成的间接绘制参数 {groups_x, alive_count, 1}。
         bool ReadbackIndirect(uint32_t out_args[3]) const;
+
+        /// 渲染消费者只读视图（不转移所有权）。ParticleQuad 直连要求 groups_x == 1：
+        /// 间接命令解释为 {groupCountX=1, groupCountY=alive, groupCountZ=1}。
+        vk::Device *GetRenderDevice() const { return device_; }
+        vk::Buffer *GetRenderStateBuffer() const { return state_a_; }
+        vk::Buffer *GetRenderIndirectBuffer() const { return indirect_; }
+        uint32_t GetRenderCapacity() const { return capacity_; }
+        uint32_t GetRenderGroupsX() const { return groups_x_; }
+
+        /// 消费者必须在 Shutdown 前解绑；Step 已用同一图形队列的 compute 提交并等待 fence。
+        /// 生产不保证跨队列族所有权转移；构造队列与渲染共享设备图形队列。
     };
 }

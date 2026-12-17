@@ -55,6 +55,8 @@ set(ECS_GROUP_DIRS
     "support/lifecycle:Support\\Lifecycle"
     "support/line:Support\\Line"
     "support/instance:Support\\Instance"
+    "support/dynamic:Support\\Dynamic"
+    "support/particle:Support\\Particle"
     "support/primitive:Support\\Primitive"
     "support/text:Support\\Text"
     "support/hierarchy2d:Support\\Hierarchy2D"
@@ -408,6 +410,10 @@ set(ECS_RENDER_HEADERS
     "support/line/SimpleLineRenderPipeline.h"
     "support/instance/InstanceRenderPipeline.h"
     "support/instance/InstanceRenderSystem.h"
+    "support/dynamic/DynamicMeshRenderPipeline.h"
+    "support/dynamic/DynamicMeshRenderSystem.h"
+    "support/particle/ParticleRenderPipeline.h"
+    "support/particle/ParticleRenderSystem.h"
     "support/material/MaterialAuthoringSideTable.h"
     "support/material/MaterialRuntimePipelineTable.h"
     "support/material/MaterialRuntimeTable.h"
@@ -951,6 +957,9 @@ add_ecs_test(TestLineUseGateGPU tests/TestLineUseGateGPU.cpp)# c17-native-sync-o
 add_ecs_test(TestNativeSyncObjectRetireGPU tests/TestNativeSyncObjectRetireGPU.cpp)
 # l3-line-growth-gpu：线条缓冲在飞扩容、容量不回退、在飞关闭收敛的真机验收。
 add_ecs_test(TestLineGrowthGPU tests/TestLineGrowthGPU.cpp)
+add_ecs_test(TestDynamicMeshContract tests/TestDynamicMeshContract.cpp)
+add_ecs_test(TestDynamicMeshGPU tests/TestDynamicMeshGPU.cpp)
+add_ecs_test(TestParticleRenderGPU tests/TestParticleRenderGPU.cpp)
 add_ecs_test(TestOffscreenColorOnlyGPU tests/TestOffscreenColorOnlyGPU.cpp)
 add_ecs_test(TestMultiWindowOffscreenGPU tests/TestMultiWindowOffscreenGPU.cpp)
 add_ecs_test(TestMultiviewIsolationGPU tests/TestMultiviewIsolationGPU.cpp)
@@ -1812,6 +1821,30 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestLineGrowthGPU
         PROPERTIES LABELS "ecs;render;gpu;line;lifecycle" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
+
+    add_test(
+        NAME TestDynamicMeshContract
+        COMMAND TestDynamicMeshContract
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestDynamicMeshContract
+        PROPERTIES LABELS "ecs;render;dynamic_mesh;contract;fast" TIMEOUT 120)
+
+    add_test(
+        NAME TestDynamicMeshGPU
+        COMMAND TestDynamicMeshGPU
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestDynamicMeshGPU
+        PROPERTIES LABELS "ecs;render;dynamic_mesh;gpu;lifecycle" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
+
+    add_test(
+        NAME TestParticleRenderGPU
+        COMMAND TestParticleRenderGPU
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestParticleRenderGPU
+        PROPERTIES LABELS "ecs;render;particle;gpu;lifecycle" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
 
     add_test(
         NAME TestOffscreenColorOnlyGPU
