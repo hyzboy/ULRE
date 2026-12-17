@@ -24,7 +24,7 @@ namespace hgl::ecs
         if (!ctx)
         {
             if (ULRE_DEBUG_ON(Upload))
-                MLogInfo(ECSRenderSystems, "[RenderBufferUpload] skip: no ECS context");
+                MLogInfoF(ECSRenderSystems,"[RenderBufferUpload] skip: no ECS context");
             return;
         }
 
@@ -32,7 +32,7 @@ namespace hgl::ecs
         if (!cmdBuffer)
         {
             if (ULRE_DEBUG_ON(Upload))
-                MLogInfo(ECSRenderSystems, "[RenderBufferUpload] skip: no current render command buffer");
+                MLogInfoF(ECSRenderSystems,"[RenderBufferUpload] skip: no current render command buffer");
             return;
         }
 
@@ -43,7 +43,7 @@ namespace hgl::ecs
         if (!active_device)
         {
             if (ULRE_DEBUG_ON(Upload))
-                MLogInfo(ECSRenderSystems, "[RenderBufferUpload] skip: no active GPU device");
+                MLogInfoF(ECSRenderSystems,"[RenderBufferUpload] skip: no active GPU device");
             return;
         }
 

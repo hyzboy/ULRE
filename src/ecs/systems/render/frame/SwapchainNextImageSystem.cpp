@@ -29,7 +29,7 @@ namespace hgl::ecs
         last_acquire_ok = swapchain_rt->NextFrame();
         if (!last_acquire_ok)
         {
-            LogWarning("SwapchainNextImageSystem: Swapchain NextFrame failed");
+            LogWarningF("SwapchainNextImageSystem: Swapchain NextFrame failed");
         }
     }
 }//namespace hgl::ecs

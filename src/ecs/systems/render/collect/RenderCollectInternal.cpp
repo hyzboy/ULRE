@@ -165,7 +165,7 @@ namespace hgl::ecs
                 ::hgl::mtl::ResolvedMaterialRenderState state{};
                 if(!::hgl::mtl::TryGetNormalizedRecipeRenderState(recipe,state))
                 {
-                    MLogError(ECSRenderSystems, u8"[RenderCollect] Depth-role classification requires a normalized material recipe");
+                    MLogErrorF(ECSRenderSystems,"[RenderCollect] Depth-role classification requires a normalized material recipe");
                     return false;
                 }
 
@@ -211,7 +211,7 @@ namespace hgl::ecs
                     render_pass_manager->AcquireDepthOnlyRenderPass(depth->GetFormat());
                 if(!depth_pass)
                 {
-                    MLogWarning(ECSRenderSystems, u8"[RenderCollect] Could not acquire depth-only RenderPass (format=%u)",
+                    MLogWarningF(ECSRenderSystems,"[RenderCollect] Could not acquire depth-only RenderPass (format={})",
                                 static_cast<uint32_t>(depth->GetFormat()));
                     return false;
                 }
@@ -219,7 +219,7 @@ namespace hgl::ecs
                 result.pass_handle = render_pass_manager->HandleOf(depth_pass);
                 if(!result.pass_handle.IsValid())
                 {
-                    MLogWarning(ECSRenderSystems, u8"[RenderCollect] Depth-only RenderPass has no registered identity");
+                    MLogWarningF(ECSRenderSystems,"[RenderCollect] Depth-only RenderPass has no registered identity");
                     return false;
                 }
 
@@ -238,7 +238,7 @@ namespace hgl::ecs
                 {
                     if(!shadow_program)
                     {
-                        MLogWarning(ECSRenderSystems, u8"[RenderCollect] Alpha-test depth role has no ShadowDepth program");
+                        MLogWarningF(ECSRenderSystems,"[RenderCollect] Alpha-test depth role has no ShadowDepth program");
                         return false;
                     }
                     result.program = shadow_program;
@@ -250,7 +250,7 @@ namespace hgl::ecs
 
                 if(!result.pipeline)
                 {
-                    MLogWarning(ECSRenderSystems, u8"[RenderCollect] Could not resolve depth-prepass pipeline for role=%u",
+                    MLogWarningF(ECSRenderSystems,"[RenderCollect] Could not resolve depth-prepass pipeline for role={}",
                                 static_cast<uint32_t>(role));
                     return false;
                 }
@@ -271,7 +271,7 @@ namespace hgl::ecs
                     graphics ? graphics->GetMaterialManager() : nullptr;
                 if(!material_manager)
                 {
-                    MLogWarning(ECSRenderSystems, u8"[RenderCollect] Depth-prepass program has no material manager");
+                    MLogWarningF(ECSRenderSystems,"[RenderCollect] Depth-prepass program has no material manager");
                     return nullptr;
                 }
 
@@ -289,7 +289,7 @@ namespace hgl::ecs
                 if(!scene::SelectCurrentScenePassProfileRequest(
                         definition,request,request.render_template_request))
                 {
-                    MLogWarning(ECSRenderSystems, u8"[RenderCollect] Could not select ShadowDepth depth-prepass program");
+                    MLogWarningF(ECSRenderSystems,"[RenderCollect] Could not select ShadowDepth depth-prepass program");
                     return nullptr;
                 }
 

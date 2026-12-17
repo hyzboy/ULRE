@@ -79,7 +79,7 @@ namespace hgl::ecs
             any_material_work = true;
             ++cache.dropped_other;
             cache.RecordDrop(entity_name, entity_id.index, "RenderCollect", reason, message);
-            LogWarning(u8"Model template group skipped: owner=%s template=%u group=%u reason=%s",
+            LogWarningF("Model template group skipped: owner={} template={} group={} reason={}",
                        entity_name, model_ref->GetTemplateID(), group, reason);
             if (trace)
                 ::strncpy(trace->collect_reason, reason, sizeof(trace->collect_reason) - 1);
@@ -155,7 +155,7 @@ namespace hgl::ecs
                         world,effective_recipe,depth_source_config,
                         program,depth_shadow_program,depth_role,depth_prepass))
                 {
-                    MLogWarning(ECSRenderSystems, u8"[RenderCollect] Template depth-prepass pipeline unavailable (entity=%u group=%u); keeping group out of prepass",
+                    MLogWarningF(ECSRenderSystems,"[RenderCollect] Template depth-prepass pipeline unavailable (entity={} group={}); keeping group out of prepass",
                                 entity_id.index,g);
                     depth_prepass = {};
                     depth_role = MaterialDepthPrepassRole::None;

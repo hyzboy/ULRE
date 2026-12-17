@@ -66,7 +66,7 @@ namespace hgl::ecs
 
         const bool ok = palette_ubo->Write(palette_cpu_.color, 0, uint32_t(sizeof(scene::ColorPalette)));
         if (ULRE_DEBUG_ON(Upload))
-            MLogInfo(ECSRenderSystems, u8"[ColorPaletteSystem] Flush: Write result=%d size=%zu bytes",
+            MLogInfoF(ECSRenderSystems,"[ColorPaletteSystem] Flush: Write result={} size={} bytes",
                      ok ? 1 : 0, sizeof(scene::ColorPalette));
         palette_dirty_ = false;
     }
@@ -127,14 +127,14 @@ namespace hgl::ecs
             device->GetBufferDeviceAddressAligned16(buf->GetBuffer());
         if (palette_addr == 0)
         {
-            MLogError(ECSRenderSystems, u8"[ColorPaletteSystem] ColorPaletteSSBO 取不到设备地址（usage/16B 对齐不满足）");
+            MLogErrorF(ECSRenderSystems,"[ColorPaletteSystem] ColorPaletteSSBO 取不到设备地址（usage/16B 对齐不满足）");
             return;
         }
 
         if (auto *registry = gc->GetGlobalSSBOBufferRegistry())
             registry->UpdateColorPaletteAddress(palette_addr);
 
-        MLogInfo(ECSRenderSystems, u8"[ColorPaletteSystem] ColorPaletteSSBO 就绪: addr=0x%llx size=%zu",
+        MLogInfoF(ECSRenderSystems,"[ColorPaletteSystem] ColorPaletteSSBO 就绪: addr=0x{:x} size={}",
                  static_cast<unsigned long long>(palette_addr),
                  sizeof(scene::ColorPalette));
     }

@@ -33,7 +33,7 @@ namespace hgl::ecs
         const auto& stats = pipeline->GetCollectStats();
         const uint32_t uploaded = pipeline->GetTotalLineCount();
 
-        LogInfo("[SimpleLineStats] total=%u visible=%u skipped_empty=%u culled(vis=%u frustum=%u) ratio=%.2f uploaded_lines=%u",
+        LogInfoF("[SimpleLineStats] total={} visible={} skipped_empty={} culled(vis={} frustum={}) ratio={:.2f} uploaded_lines={}",
                 stats.total_components,
                 stats.visible_components,
                 stats.skipped_empty,

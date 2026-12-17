@@ -69,7 +69,7 @@ namespace hgl::ecs
                     scene::TextureLifecycleAccess::DiscardUnpublished(*tm, task->target_texture);
                     task->target_texture = nullptr;
 
-                    MLogWarning(ECSRenderSystems, u8"[TextureStreaming] 上传完成但句柄已失效，丢弃目标纹理（task=%llu）",
+                    MLogWarningF(ECSRenderSystems,"[TextureStreaming] 上传完成但句柄已失效，丢弃目标纹理（task={}）",
                                 static_cast<unsigned long long>(task->task_id));
                 }
                 return;
@@ -112,7 +112,7 @@ namespace hgl::ecs
 
             const U8String u8_filename = ToU8String(asset->GetFilename());
 
-            MLogDebug(ECSRenderSystems, u8"[TextureStreaming] 就绪：%s（tex=%p）",
+            MLogDebugF(ECSRenderSystems,"[TextureStreaming] 就绪：{}（tex={:p}）",
                       reinterpret_cast<const char *>(u8_filename.c_str()),
                       static_cast<void *>(task->target_texture));
         }
@@ -154,7 +154,7 @@ namespace hgl::ecs
 
             // 理论上不可达：LoadedFileManager 保证所有请求在销毁前派发终态回调。
             // 兜底回收在途缓冲，避免泄漏 host-visible 映射内存。
-            MLogError(ECSRenderSystems, u8"[TextureStreaming] %d in-flight staging buffer(s) reclaimed at handler teardown",
+            MLogErrorF(ECSRenderSystems,"[TextureStreaming] {} in-flight staging buffer(s) reclaimed at handler teardown",
                       direct_all.GetCount());
 
             vk::Buffer **bufs = direct_all.GetData();
@@ -388,14 +388,12 @@ namespace hgl::ecs
             if (residual != 0)
             {
                 // 兜底留给 handler 析构（那时设备仍然活着）。如实报出，不假装收敛。
-                LogError(u8"[TextureStreaming] 关闭时仍有 %d 个读盘请求未达终态"
-                         u8"（取消=%d 自旋=%d 初始=%d）：staging 将由 handler 析构兜底回收",
+                LogErrorF("[TextureStreaming] 关闭时仍有 {} 个读盘请求未达终态（取消={} 自旋={} 初始={}）：staging 将由 handler 析构兜底回收",
                          residual, cancelled, spins, pending_before);
             }
             else if (cancelled > 0)
             {
-                LogVerbose(u8"[TextureStreaming] 关闭排空：取消 %d 个在途读盘请求，"
-                           u8"终态回调已全部派发", cancelled);
+                LogVerboseF("[TextureStreaming] 关闭排空：取消 {} 个在途读盘请求，终态回调已全部派发", cancelled);
             }
         }
 
@@ -537,7 +535,7 @@ namespace hgl::ecs
 
                 const U8String u8_claimed = ToU8String(filename);
 
-                MLogVerbose(ECSRenderSystems, u8"[TextureStreaming] 句柄#%d 认领同步纹理（不读盘）：%s",
+                MLogVerboseF(ECSRenderSystems,"[TextureStreaming] 句柄#{} 认领同步纹理（不读盘）：{}",
                           handle_index,
                           reinterpret_cast<const char *>(u8_claimed.c_str()));
                 continue;
@@ -637,7 +635,7 @@ namespace hgl::ecs
             // 反查不到句柄会自行丢弃 staging 结果（收敛，无泄漏）。
             if (!tex_manager->MarkTextureAssetAsyncRequested(handle_table[handle_index], id))
             {
-                LogWarning(u8"[TextureStreaming] 异步请求索引写入失败，下帧重试（request=%llu）",
+                LogWarningF("[TextureStreaming] 异步请求索引写入失败，下帧重试（request={}）",
                            static_cast<unsigned long long>(id));
                 continue;
             }
@@ -650,8 +648,7 @@ namespace hgl::ecs
             const U8String u8_filename = ToU8String(filename);
             const U8String u8_key      = ToU8String(key_path);
 
-            LogDebug(u8"[TextureStreaming] 提交读取：句柄#%d uri=%s 读盘键=%s"
-                     u8"（request=%llu，direct=%d，state=%d，句柄表=%d）",
+            LogDebugF("[TextureStreaming] 提交读取：句柄#{} uri={} 读盘键={}（request={}，direct={}，state={}，句柄表={}）",
                      handle_index,
                      reinterpret_cast<const char *>(u8_filename.c_str()),
                      reinterpret_cast<const char *>(u8_key.c_str()),
@@ -667,8 +664,7 @@ namespace hgl::ecs
         {
             first_scan_logged = true;
 
-            LogVerbose(u8"[TextureStreaming] 句柄表扫描：total=%d ready=%d in_flight=%d claimed=%d "
-                       u8"no_payload=%d failed=%d submitted=%d throttled=%d",
+            LogVerboseF("[TextureStreaming] 句柄表扫描：total={} ready={} in_flight={} claimed={} no_payload={} failed={} submitted={} throttled={}",
                      scanned, ready, in_flight, claimed, no_payload, failed, submitted, throttled);
         }
     }

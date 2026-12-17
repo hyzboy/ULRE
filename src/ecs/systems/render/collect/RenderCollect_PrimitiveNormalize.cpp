@@ -90,7 +90,7 @@ namespace hgl::ecs
                         template_row->part_offset + part_index,
                         updated))
                 {
-                    MLogError(ECSRenderSystems, u8"模板部件材质行回填失败 template=%u part=%u",
+                    MLogErrorF(ECSRenderSystems,"模板部件材质行回填失败 template={} part={}",
                               template_id, part_index);
                     return false;
                 }
@@ -373,16 +373,12 @@ namespace hgl::ecs
 
         if (retries == 1)
         {
-            MLogWarning(ECSRenderSystems, "[RenderCollectSystem] shadow pass skip for '%s': %s -- "
-                        "caster excluded from this frame's depth map; static cascade revision is bumped "
-                        "every frame for the first %u frames to converge",
+            MLogWarningF(ECSRenderSystems,"[RenderCollectSystem] shadow pass skip for '{}': {} -- caster excluded from this frame's depth map; static cascade revision is bumped every frame for the first {} frames to converge",
                         name, reason, kShadowRetryFullBumpFrames);
         }
         else if (retries == kShadowRetryFullBumpFrames + 1)
         {
-            MLogError(ECSRenderSystems, "[RenderCollectSystem] shadow pass skip for '%s' persisted %u frames (%s) -- "
-                      "throttling static cascade redraw to once every %u frames; this caster's shadow stays "
-                      "missing meanwhile (check the forward materialization chain)",
+            MLogErrorF(ECSRenderSystems,"[RenderCollectSystem] shadow pass skip for '{}' persisted {} frames ({}) -- throttling static cascade redraw to once every {} frames; this caster's shadow stays missing meanwhile (check the forward materialization chain)",
                       name, kShadowRetryFullBumpFrames, reason, kShadowRetryBumpPeriod);
         }
 

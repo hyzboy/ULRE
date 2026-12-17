@@ -18,7 +18,7 @@ RenderSystemCore::RenderSystemCore(ECSContext* ctx)
     : world(ctx), gpu_device(nullptr), render_target(nullptr),
     swapchain_image_index(0), frame_begun(false), render_pass_begun(false) {
     if (!world) {
-        LogError("RenderSystemCore: ECSContext is null");
+        LogErrorF("RenderSystemCore: ECSContext is null");
     }
 }
 
@@ -34,14 +34,14 @@ RenderSystemCore::~RenderSystemCore() {
             gpu_device->GetGraphicsQueue(),
             [this]() { return gpu_device->WaitIdleResult(); });
         if (idle != VK_SUCCESS)
-            LogWarning("RenderSystemCore: ~RenderSystemCore WaitIdle 未成功 result=%d（设备可能已丢失或已终结）",
+            LogWarningF("RenderSystemCore: ~RenderSystemCore WaitIdle 未成功 result={}（设备可能已丢失或已终结）",
                        static_cast<int>(idle));
     }
 }
 
 bool RenderSystemCore::Initialize() {
     if (!world) {
-        LogError("RenderSystemCore::Initialize: ECSContext is null");
+        LogErrorF("RenderSystemCore::Initialize: ECSContext is null");
         return false;
     }
 
@@ -49,11 +49,11 @@ bool RenderSystemCore::Initialize() {
     render_target = world->Environment().GetRenderTarget();
 
     if (!gpu_device || !render_target) {
-        LogError("RenderSystemCore::Initialize: gpu_device or render_target is null");
+        LogErrorF("RenderSystemCore::Initialize: gpu_device or render_target is null");
         return false;
     }
 
-    LogInfo("RenderSystemCore initialized successfully");
+    LogInfoF("RenderSystemCore initialized successfully");
     return true;
 }
 
@@ -64,19 +64,19 @@ bool RenderSystemCore::BeginFrame() {
     }
 
     if (!render_target) {
-        LogError("RenderSystemCore::BeginFrame: render_target is null");
+        LogErrorF("RenderSystemCore::BeginFrame: render_target is null");
         return false;
     }
 
     if (frame_begun) {
-        LogWarning("RenderSystemCore::BeginFrame: frame already begun");
+        LogWarningF("RenderSystemCore::BeginFrame: frame already begun");
         return false;
     }
 
     render_cmd = render_target->BeginRender();
     if (!render_cmd)
     {
-        LogError("RenderSystemCore::BeginFrame: BeginRender failed");
+        LogErrorF("RenderSystemCore::BeginFrame: BeginRender failed");
         return false;
     }
 
@@ -105,7 +105,7 @@ bool RenderSystemCore::BeginRenderPass(const hgl::vk::RenderPassOptions *options
 {
     if (!frame_begun || !render_cmd)
     {
-        LogWarning("RenderSystemCore::BeginRenderPass: frame not ready");
+        LogWarningF("RenderSystemCore::BeginRenderPass: frame not ready");
         return false;
     }
 
@@ -157,7 +157,7 @@ bool RenderSystemCore::CompleteScheduledRenderPass(const hgl::vk::RenderPassOpti
 
 bool RenderSystemCore::EndFrame() {
     if (!frame_begun) {
-        LogWarning("RenderSystemCore::EndFrame: frame not begun");
+        LogWarningF("RenderSystemCore::EndFrame: frame not begun");
         return false;
     }
 
@@ -167,7 +167,7 @@ bool RenderSystemCore::EndFrame() {
     }
 
     if (!render_target) {
-        LogError("RenderSystemCore::EndFrame: render_target is null");
+        LogErrorF("RenderSystemCore::EndFrame: render_target is null");
         frame_begun = false;
         render_pass_begun = false;
         scheduled_pass_completed = false;

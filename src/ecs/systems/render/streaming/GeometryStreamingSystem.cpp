@@ -92,7 +92,7 @@ namespace hgl::ecs
 
             // 理论上不可达：LoadedFileManager 保证所有请求在销毁前派发终态回调。
             // 兜底回收在途缓冲，避免泄漏 host-visible 映射内存。
-            MLogError(ECSRenderSystems, u8"[GeometryStreaming] %d in-flight staging buffer(s) reclaimed at handler teardown",
+            MLogErrorF(ECSRenderSystems,"[GeometryStreaming] {} in-flight staging buffer(s) reclaimed at handler teardown",
                       direct_all.GetCount());
 
             vk::Buffer **bufs = direct_all.GetData();
@@ -209,7 +209,7 @@ namespace hgl::ecs
                     {
                         const U8String u8_name = ToU8String(file->GetFilename());
 
-                        MLogDebug(ECSRenderSystems, u8"[GeometryStreaming] 就绪：%s（geo=%p）",
+                        MLogDebugF(ECSRenderSystems,"[GeometryStreaming] 就绪：{}（geo={:p}）",
                                   reinterpret_cast<const char *>(u8_name.c_str()),
                                   static_cast<void *>(geometry));
                     }
@@ -243,7 +243,7 @@ namespace hgl::ecs
                 // 所有权在调用返回后完全归句柄（或已按其关闭状态处置）。
                 if (asset->CommitGeometry(owned))
                 {
-                    MLogDebug(ECSRenderSystems, u8"[GeometryStreaming] DMA 就绪：geo=%p", static_cast<void *>(owned));
+                    MLogDebugF(ECSRenderSystems,"[GeometryStreaming] DMA 就绪：geo={:p}", static_cast<void *>(owned));
                 }
             }
             else
@@ -355,8 +355,7 @@ namespace hgl::ecs
 
             if (handler->GetInFlightUploadJobs() > 0)
             {
-                MLogWarning(ECSRenderSystems, u8"[GeometryStreaming] %d upload job(s) still in flight at shutdown; "
-                            u8"proving device idle before reporting them as cancelled",
+                MLogWarningF(ECSRenderSystems,"[GeometryStreaming] {} upload job(s) still in flight at shutdown; proving device idle before reporting them as cancelled",
                             handler->GetInFlightUploadJobs());
 
                 // 不可判定（Unknown）提交不会在 Update 里提前发终态：GPU 可能仍在读
@@ -368,8 +367,7 @@ namespace hgl::ecs
                  && outcome != scene::GpuUploadQueue::QuiesceOutcome::DeviceLostFinalized
                  && outcome != scene::GpuUploadQueue::QuiesceOutcome::Empty)
                 {
-                    MLogError(ECSRenderSystems, u8"[GeometryStreaming] upload queue could not prove device idle; "
-                                 u8"%d job(s) stay in flight and keep their staging",
+                    MLogErrorF(ECSRenderSystems,"[GeometryStreaming] upload queue could not prove device idle; {} job(s) stay in flight and keep their staging",
                               handler->GetInFlightUploadJobs());
                 }
             }
@@ -558,7 +556,7 @@ namespace hgl::ecs
 
             const U8String u8_filename = ToU8String(filename);
 
-            LogDebug(u8"[GeometryStreaming] 提交读取：%s（request=%llu）",
+            LogDebugF("[GeometryStreaming] 提交读取：{}（request={}）",
                      reinterpret_cast<const char *>(u8_filename.c_str()),
                      static_cast<unsigned long long>(id));
         }

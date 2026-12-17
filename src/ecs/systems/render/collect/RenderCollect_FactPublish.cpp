@@ -172,7 +172,7 @@ namespace hgl::ecs
 
                         if (!pool_cd || !pool_cd->IsCustomDataRowUsable(custom_data_row))
                         {
-                            MLogWarning(ECSRenderSystems, u8"[RenderCollectSystem] custom_data_index 不可用，按缺省 0 发布：row=%u",
+                            MLogWarningF(ECSRenderSystems,"[RenderCollectSystem] custom_data_index 不可用，按缺省 0 发布：row={}",
                                         custom_data_row);
                             custom_data_row = 0u;
                         }
@@ -214,7 +214,7 @@ namespace hgl::ecs
                 world->EntityRenderState().EntityRenderIDs().Row(pass_index, entity_id.index);
             if (verif_row && !(*verif_row == scene::RenderItemDescriptor{}))
             {
-                MLogError(ECSRenderSystems, "[EntityRenderIDTable] 几何行不成立但本 pass 行未清零：entity_index=%u pass=%u geometry_id=%u",
+                MLogErrorF(ECSRenderSystems,"[EntityRenderIDTable] 几何行不成立但本 pass 行未清零：entity_index={} pass={} geometry_id={}",
                           entity_id.index, pass_index, geometry_id);
             }
 #endif

@@ -43,7 +43,7 @@ namespace hgl::ecs
 
         if (!last_submit_ok)
         {
-            LogWarning("SwapchainSubmitSystem: RenderTarget submit failed (queue=%s reason=%s)",
+            LogWarningF("SwapchainSubmitSystem: RenderTarget submit failed (queue={} reason={})",
                        vk::SubmitStatusName(last_submit_result.status),
                        last_submit_result.reason ? last_submit_result.reason : "-");
         }

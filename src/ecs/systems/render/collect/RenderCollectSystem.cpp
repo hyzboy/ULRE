@@ -91,7 +91,7 @@ namespace hgl::ecs
 
             if (geometry_comp->GetGeometryID() == 0)
             {
-                MLogError(ECSRenderSystems, "[RenderCollectSystem] 几何行未就位：owner=%s",
+                MLogErrorF(ECSRenderSystems,"[RenderCollectSystem] 几何行未就位：owner={}",
                           GetOwnerName(owner));
                 return false;
             }
@@ -661,7 +661,7 @@ namespace hgl::ecs
         // —— 共享行数与独占行数就是这两项，探针与单测共用同一组 getter。
         if (g_fallback_recipe_builds > 0)
         {
-            MLogWarning(ECSRenderSystems, u8"[MaterialFallback] shadow_pass=%d fallback material recipes built this pass: %u",
+            MLogWarningF(ECSRenderSystems,"[MaterialFallback] shadow_pass={} fallback material recipes built this pass: {}",
                         world->Runner().PassScope().IsShadowPass() ? 1 : 0, g_fallback_recipe_builds);
         }
 
@@ -670,9 +670,7 @@ namespace hgl::ecs
         {
             const MaterialRuntimeTable *runtime_stats = GetRuntimeTable(world);
 
-            MLogInfo(ECSRenderSystems, "[S6-COLLECT] shadow pass mobility=%d items=%zu idsum=0x%llx "
-                     "skipped(invisible=%zu no_owner=%zu no_transform=%zu) "
-                     "material_runtime(rows=%u shared=%u owned=%u slots=%u)",
+            MLogInfoF(ECSRenderSystems,"[S6-COLLECT] shadow pass mobility={} items={} idsum=0x{:x} skipped(invisible={} no_owner={} no_transform={}) material_runtime(rows={} shared={} owned={} slots={})",
                      active_mobility_filter, added,
                      static_cast<unsigned long long>(shadow_pass_idsum),
                      skipped_invisible, skipped_no_owner, skipped_no_transform,

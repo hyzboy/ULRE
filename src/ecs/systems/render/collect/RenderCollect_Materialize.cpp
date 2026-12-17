@@ -54,8 +54,7 @@ namespace hgl::ecs
             if (!::hgl::mtl::IsValidMaterialTextureName(
                     binding.texture_name))
             {
-                MLogError(ECSRenderSystems, 
-                    "[MaterialBinding] Invalid texture name owner=%s texture=%s",
+                MLogErrorF(ECSRenderSystems,"[MaterialBinding] Invalid texture name owner={} texture={}",
                     owner_name ? owner_name : "<null>",
                     binding.texture_name.c_str());
                 return false;
@@ -63,8 +62,7 @@ namespace hgl::ecs
 
             if (binding.required && binding.resource_id.empty())
             {
-                MLogError(ECSRenderSystems, 
-                    "[MaterialBinding] Required texture resource missing owner=%s texture=%s",
+                MLogErrorF(ECSRenderSystems,"[MaterialBinding] Required texture resource missing owner={} texture={}",
                     owner_name ? owner_name : "<null>",
                     binding.texture_name.c_str());
                 return false;
@@ -75,8 +73,7 @@ namespace hgl::ecs
                 if (recipe.textures[j].texture_name
                         == binding.texture_name)
                 {
-                    MLogError(ECSRenderSystems, 
-                        "[MaterialBinding] Duplicate texture binding owner=%s texture=%s",
+                    MLogErrorF(ECSRenderSystems,"[MaterialBinding] Duplicate texture binding owner={} texture={}",
                         owner_name ? owner_name : "<null>",
                         binding.texture_name.c_str());
                     return false;
@@ -90,8 +87,7 @@ namespace hgl::ecs
             if (!definition.texture_declarations.empty()
              && declaration_index < 0)
             {
-                MLogError(ECSRenderSystems, 
-                    "[MaterialBinding] Undeclared texture owner=%s texture=%s definition=%s",
+                MLogErrorF(ECSRenderSystems,"[MaterialBinding] Undeclared texture owner={} texture={} definition={}",
                     owner_name ? owner_name : "<null>",
                     binding.texture_name.c_str(),
                     definition.domain_name.c_str());
@@ -107,8 +103,7 @@ namespace hgl::ecs
                  && !::hgl::mtl::IsMaterialTextureArraySampler(
                         declaration.sampler_type))
                 {
-                    MLogError(ECSRenderSystems, 
-                        "[MaterialBinding] Non-array texture received array layer owner=%s texture=%s layer=%u",
+                    MLogErrorF(ECSRenderSystems,"[MaterialBinding] Non-array texture received array layer owner={} texture={} layer={}",
                         owner_name ? owner_name : "<null>",
                         binding.texture_name.c_str(),
                         binding.array_layer);
@@ -124,8 +119,7 @@ namespace hgl::ecs
                 declaration.name);
             if (!binding && declaration.required)
             {
-                MLogError(ECSRenderSystems, 
-                    "[MaterialBinding] Required texture binding missing owner=%s texture=%s",
+                MLogErrorF(ECSRenderSystems,"[MaterialBinding] Required texture binding missing owner={} texture={}",
                     owner_name ? owner_name : "<null>",
                     declaration.name.c_str());
                 return false;
@@ -135,8 +129,7 @@ namespace hgl::ecs
              && (binding->required || declaration.required)
              && binding->resource_id.empty())
             {
-                MLogError(ECSRenderSystems, 
-                    "[MaterialBinding] Required texture resource missing owner=%s texture=%s",
+                MLogErrorF(ECSRenderSystems,"[MaterialBinding] Required texture resource missing owner={} texture={}",
                     owner_name ? owner_name : "<null>",
                     declaration.name.c_str());
                 return false;
@@ -164,8 +157,7 @@ namespace hgl::ecs
             const auto &private_binding = recipe.material_ssbo_binding;
             if (!private_binding.IsValid())
             {
-                MLogError(ECSRenderSystems, 
-                    "[MaterialBinding] Program requires runtime rows but material SSBO binding is invalid owner=%s definition=%s ssbo_id=%u data_index=%u",
+                MLogErrorF(ECSRenderSystems,"[MaterialBinding] Program requires runtime rows but material SSBO binding is invalid owner={} definition={} ssbo_id={} data_index={}",
                     owner_name ? owner_name : "<null>",
                     definition.domain_name.c_str(),
                     private_binding.ssbo_id,
@@ -179,8 +171,7 @@ namespace hgl::ecs
             if (private_binding.ssbo_type
                     != definition.material_private_data)
             {
-                MLogError(ECSRenderSystems, 
-                    "[MaterialBinding] Material SSBO type mismatch owner=%s definition=%s expected=%s actual=%s",
+                MLogErrorF(ECSRenderSystems,"[MaterialBinding] Material SSBO type mismatch owner={} definition={} expected={} actual={}",
                     owner_name ? owner_name : "<null>",
                     definition.domain_name.c_str(),
                     hgl::serialize::EnumNameOf(
@@ -270,8 +261,7 @@ namespace hgl::ecs
                     {
                         // 材质链成功后 `valid=true` 且代数不变 ⇒ 本分支每个图元最多走一次，
                         // 不会刷屏；坏文件本身由 `TextureAsset::FailAsyncLoad` 报过 Error。
-                        MLogWarning(ECSRenderSystems, 
-                            "[DeferredResource] Texture load failed, slot falls back to handle 0: owner=%s texture=%s",
+                        MLogWarningF(ECSRenderSystems,"[DeferredResource] Texture load failed, slot falls back to handle 0: owner={} texture={}",
                             owner_name,
                             binding.texture_name.c_str());
                         continue;
@@ -288,16 +278,14 @@ namespace hgl::ecs
                         if (state == hgl::PayloadState::MetaOnly
                          || state == hgl::PayloadState::Loading)
                         {
-                            MLogDebug(ECSRenderSystems, 
-                                "[DeferredResource] Texture still streaming, primitive waits: owner=%s texture=%s",
+                            MLogDebugF(ECSRenderSystems,"[DeferredResource] Texture still streaming, primitive waits: owner={} texture={}",
                                 owner_name,
                                 binding.texture_name.c_str());
                             return false;
                         }
                     }
 
-                    MLogError(ECSRenderSystems, 
-                        "[DeferredResource] Texture acquisition failed: owner=%s texture=%s required=%d override=%d state=%d bindless=%d",
+                    MLogErrorF(ECSRenderSystems,"[DeferredResource] Texture acquisition failed: owner={} texture={} required={} override={} state={} bindless={}",
                         owner_name,
                         binding.texture_name.c_str(),
                         binding.required ? 1 : 0,
@@ -313,8 +301,7 @@ namespace hgl::ecs
                     BuildTextureResourceId(binding_asset);
                 if (resource_id != binding.resource_id)
                 {
-                    MLogError(ECSRenderSystems, 
-                        "[DeferredResource] Texture identity mismatch: owner=%s texture=%s",
+                    MLogErrorF(ECSRenderSystems,"[DeferredResource] Texture identity mismatch: owner={} texture={}",
                         owner_name,
                         binding.texture_name.c_str());
                     return false;
@@ -369,8 +356,7 @@ namespace hgl::ecs
             row->cached_effective_recipe;
         if (row->cached_effective_recipe_hash == 0)
         {
-            MLogWarning(ECSRenderSystems, 
-                "[RenderCollectSystem] Materialize failed: effective material recipe is not cached for %s",
+            MLogWarningF(ECSRenderSystems,"[RenderCollectSystem] Materialize failed: effective material recipe is not cached for {}",
                 GetOwnerName(primitive_comp));
             return false;
         }
@@ -381,13 +367,13 @@ namespace hgl::ecs
         if(!material_binding_recipe.material_ssbo_binding.IsValid())
         {
             if (ULRE_DEBUG_ON(Binding))
-                MLogInfo(ECSRenderSystems, "[ArenaTrace] materialize entry: material_binding_valid=false");
+                MLogInfoF(ECSRenderSystems,"[ArenaTrace] materialize entry: material_binding_valid=false");
         }
 
         auto rdbs = world->GetSystem<RenderSceneUBOSystem>();
         if (!rdbs)
         {
-            MLogWarning(ECSRenderSystems, "[RenderCollectSystem] Materialize failed: RenderSceneUBOSystem missing for %s",
+            MLogWarningF(ECSRenderSystems,"[RenderCollectSystem] Materialize failed: RenderSceneUBOSystem missing for {}",
                         GetOwnerName(primitive_comp));
             return false;
         }
@@ -417,8 +403,7 @@ namespace hgl::ecs
                         asset_binding.ssbo_id,
                         material_buffer))
                 {
-                    MLogError(ECSRenderSystems, 
-                        "[RenderCollectSystem] Materialize failed: material row buffer missing for %s type=%s ssbo_id=%u",
+                    MLogErrorF(ECSRenderSystems,"[RenderCollectSystem] Materialize failed: material row buffer missing for {} type={} ssbo_id={}",
                         GetOwnerName(primitive_comp),
                         hgl::serialize::EnumNameOf(
                             asset_binding.ssbo_type),
@@ -429,8 +414,7 @@ namespace hgl::ecs
                         asset_binding.ssbo_type,
                         asset_binding.data_index))
                 {
-                    MLogError(ECSRenderSystems, 
-                        "[RenderCollectSystem] Materialize failed: inactive material row ID for %s type=%s ssbo_id=%u data_index=%u",
+                    MLogErrorF(ECSRenderSystems,"[RenderCollectSystem] Materialize failed: inactive material row ID for {} type={} ssbo_id={} data_index={}",
                         GetOwnerName(primitive_comp),
                         hgl::serialize::EnumNameOf(
                             asset_binding.ssbo_type),
@@ -445,8 +429,7 @@ namespace hgl::ecs
                  || material_buffer.row_capacity == 0
                  || asset_binding.data_index >= material_buffer.row_capacity)
                 {
-                    MLogError(ECSRenderSystems, 
-                        "[RenderCollectSystem] Materialize failed: material row buffer invalid for %s type=%s buffer_type=%s ssbo_id=%u data_index=%u capacity=%u row_bytes=%u",
+                    MLogErrorF(ECSRenderSystems,"[RenderCollectSystem] Materialize failed: material row buffer invalid for {} type={} buffer_type={} ssbo_id={} data_index={} capacity={} row_bytes={}",
                         GetOwnerName(primitive_comp),
                         hgl::serialize::EnumNameOf(
                             asset_binding.ssbo_type),
@@ -490,8 +473,7 @@ namespace hgl::ecs
                 texture_definition,
                 texture_layout))
         {
-            MLogWarning(ECSRenderSystems, 
-                "[RenderCollectSystem] Materialize failed: texture definition lookup/layout failed for %s definition=%s",
+            MLogWarningF(ECSRenderSystems,"[RenderCollectSystem] Materialize failed: texture definition lookup/layout failed for {} definition={}",
                 GetOwnerName(primitive_comp),
                 effective_recipe.recipe_name.c_str());
             return false;
@@ -536,8 +518,7 @@ namespace hgl::ecs
                 {
                     if (declaration.required)
                     {
-                        MLogError(ECSRenderSystems, 
-                            "[RenderCollectSystem] Required texture binding missing: owner=%s texture=%s",
+                        MLogErrorF(ECSRenderSystems,"[RenderCollectSystem] Required texture binding missing: owner={} texture={}",
                             GetOwnerName(primitive_comp),
                             declaration.name.c_str());
                         return false;
@@ -549,8 +530,7 @@ namespace hgl::ecs
                  && !::hgl::mtl::IsMaterialTextureArraySampler(
                         declaration.sampler_type))
                 {
-                    MLogError(ECSRenderSystems, 
-                        "[RenderCollectSystem] Non-array texture received array layer: owner=%s texture=%s layer=%u",
+                    MLogErrorF(ECSRenderSystems,"[RenderCollectSystem] Non-array texture received array layer: owner={} texture={} layer={}",
                         GetOwnerName(primitive_comp),
                         declaration.name.c_str(),
                         recipe_binding->array_layer);
@@ -611,8 +591,7 @@ namespace hgl::ecs
                     if (!slot_asset
                      || slot_asset->GetPayloadState() != hgl::PayloadState::LoadFailed)
                     {
-                        MLogError(ECSRenderSystems, 
-                            "[RenderCollectSystem] Required texture handle missing: owner=%s texture=%s resource=%s",
+                        MLogErrorF(ECSRenderSystems,"[RenderCollectSystem] Required texture handle missing: owner={} texture={} resource={}",
                             GetOwnerName(primitive_comp),
                             declaration.name.c_str(),
                             recipe_binding->resource_id.empty()
@@ -621,8 +600,7 @@ namespace hgl::ecs
                         return false;
                     }
 
-                    MLogWarning(ECSRenderSystems, 
-                        "[RenderCollectSystem] Required texture load failed, slot falls back to handle 0: owner=%s texture=%s",
+                    MLogWarningF(ECSRenderSystems,"[RenderCollectSystem] Required texture load failed, slot falls back to handle 0: owner={} texture={}",
                         GetOwnerName(primitive_comp),
                         declaration.name.c_str());
                 }
@@ -645,8 +623,7 @@ namespace hgl::ecs
 
             if (!texture_registry)
             {
-                MLogError(ECSRenderSystems, 
-                    "[RenderCollectSystem] Materialize failed: SSBO registry missing for texture references owner=%s",
+                MLogErrorF(ECSRenderSystems,"[RenderCollectSystem] Materialize failed: SSBO registry missing for texture references owner={}",
                     GetOwnerName(primitive_comp));
                 return false;
             }
@@ -679,8 +656,7 @@ namespace hgl::ecs
                         texture_layout,
                         new_allocation))
                 {
-                    MLogError(ECSRenderSystems, 
-                        "[RenderCollectSystem] Materialize failed: texture configuration capacity exhausted owner=%s definition=%s",
+                    MLogErrorF(ECSRenderSystems,"[RenderCollectSystem] Materialize failed: texture configuration capacity exhausted owner={} definition={}",
                         GetOwnerName(primitive_comp),
                         effective_recipe.recipe_name.c_str());
                     return false;
@@ -697,8 +673,7 @@ namespace hgl::ecs
                     texture_registry->RetireMaterialTextureConfiguration(
                         new_allocation,
                         retire_epoch);
-                MLogError(ECSRenderSystems, 
-                    "[RenderCollectSystem] Materialize failed: texture configuration write failed owner=%s",
+                MLogErrorF(ECSRenderSystems,"[RenderCollectSystem] Materialize failed: texture configuration write failed owner={}",
                     GetOwnerName(primitive_comp));
                 return false;
             }
@@ -718,8 +693,7 @@ namespace hgl::ecs
                         texture_layout);
             if (row->material_texture_zero_row_gpu == 0)
             {
-                MLogError(ECSRenderSystems, 
-                    "[RenderCollectSystem] Materialize failed: texture configuration zero row unavailable owner=%s",
+                MLogErrorF(ECSRenderSystems,"[RenderCollectSystem] Materialize failed: texture configuration zero row unavailable owner={}",
                     GetOwnerName(primitive_comp));
                 return false;
             }
@@ -731,8 +705,7 @@ namespace hgl::ecs
             // SampleOptional 走 fallback（1.0）⇒ alpha 恒 1 ⇒ dither/blend 全看不出。
             if (ULRE_DEBUG_ON(Binding))
             {
-                MLogInfo(ECSRenderSystems, 
-                    "[MaterialTextureReferences] owner=%s definition=%s row=%u references=%u gpu=0x%llx",
+                MLogInfoF(ECSRenderSystems,"[MaterialTextureReferences] owner={} definition={} row={} references={} gpu=0x{:x}",
                     GetOwnerName(primitive_comp),
                     texture_definition.domain_name.c_str(),
                     new_allocation.row_index,
@@ -749,8 +722,7 @@ namespace hgl::ecs
                     const auto &reference =
                         references[static_cast<int>(i)];
 
-                    MLogInfo(ECSRenderSystems, 
-                        "[MaterialTextureReferences] texture=%s descriptor=%u layer=%u",
+                    MLogInfoF(ECSRenderSystems,"[MaterialTextureReferences] texture={} descriptor={} layer={}",
                         declaration.name.c_str(),
                         reference.descriptor_index,
                         reference.array_layer);

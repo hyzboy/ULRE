@@ -187,7 +187,7 @@ namespace hgl::ecs
                 stream->request.GetPackPath(),
                 specs))
         {
-            MLogError(ECSRenderSystems, u8"[ModelStreaming] 材质扇出：模型包材质绑定无效 path=%ls",
+            MLogErrorF(ECSRenderSystems,"[ModelStreaming] 材质扇出：模型包材质绑定无效 path={}",
                       stream->request.GetPackPath().c_str());
             return;
         }
@@ -217,7 +217,7 @@ namespace hgl::ecs
             const OSString recipe_path = make_material_ref(spec.recipe_file);
             if (recipe_path.IsEmpty())
             {
-                MLogError(ECSRenderSystems, u8"[ModelStreaming] 材质配方无法定位，且当前来源没有物理目录: %s",
+                MLogErrorF(ECSRenderSystems,"[ModelStreaming] 材质配方无法定位，且当前来源没有物理目录: {}",
                           spec.recipe_file.c_str());
             }
             else if (lane->BeginRecipeFile(recipe_path))
@@ -230,7 +230,7 @@ namespace hgl::ecs
             }
         }
 
-        MLogDebug(ECSRenderSystems, u8"[ModelStreaming] 显式材质扇出：dir=%ls recipes=%d",
+        MLogDebugF(ECSRenderSystems,"[ModelStreaming] 显式材质扇出：dir={} recipes={}",
                   scene_dir.c_str(), recipes);
     }
 
