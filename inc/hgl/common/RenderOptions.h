@@ -117,7 +117,7 @@
  *
  * 打开/关闭：`-DHGL_VK_DESCRIPTOR_POOL_FALLBACK=0` 关（默认 1 = 开，保持历史行为）。
  * 原定义点 `inc/hgl/common/RenderOptions.h` 已于 2026-10-13 收归本台帐；站点（7 档共 **22 处** `#ifdef`：`VKBindlessTextureManager.h/.cpp`、`VKDevice.h`、
- * `VKDeviceAttribute.h/.cpp`、`VKDeviceCreater.h/.cpp`）已改成 `#if`，且各自显式 include 本台帐。
+ * `VKDeviceAttribute.cpp`、`VKDeviceCreator.cpp`）已改成 `#if`，且各自显式 include 本台帐。
  */
 #ifndef HGL_VK_DESCRIPTOR_POOL_FALLBACK
 #define HGL_VK_DESCRIPTOR_POOL_FALLBACK 1

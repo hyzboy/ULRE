@@ -94,7 +94,7 @@ debugbridge = true   # 引擎内命名管道诊断桥接服务（显式启用）
 ### 3.2 桥接启动时机与管道参数
 
 `DebugBridgeServer::StartActive()` 在 **Vulkan 设备创建完成后**自动调用
-（`src/Vulkan/VKDeviceCreater.cpp`）。即：引擎进程启动且 Vulkan 初始化成功后，
+（`src/Vulkan/VKDeviceCreator.cpp`）。即：引擎进程启动且 Vulkan 初始化成功后，
 管道才可用；窗口程序需正常进入渲染循环。
 
 | 参数 | 值 | 来源 |

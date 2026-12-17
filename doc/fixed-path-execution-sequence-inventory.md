@@ -60,7 +60,7 @@ ResetFrame()
 | 诊断收口 | `:565-700` | `FrameDebugger::CommitHeldPipelineInspection` / timings / cull diagnostics |
 
 底层提交：`VKQueue.cpp:335` `vkQueueSubmit2(queue,1,&submit_info2,fence)`；失败日志 `:351`。
-设备创建强制 synchronization2（`VKDeviceCreater.cpp:738-746`）。
+设备创建强制 synchronization2（`VKDeviceCreator.cpp:738-746`）。
 
 ---
 

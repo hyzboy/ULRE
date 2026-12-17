@@ -1231,7 +1231,7 @@ double_sided 全链已删，不得复活 -- 'double_sided' 重新出现在 Pipel
 ### 20.6 明确排除（查过、判定不该动）
 
 - **值语义变量**：`ULRE_SHADER_CACHE_MODE`（`readonly`/`ro`）、`ULRE_SHADERLIBRARY_PATH` / `ULRE_SHADER_CACHE_PATH`（宽字符环境读取 + 跨平台双路径）。（`PREPASS_TIMING` 的打印间隔后来改为 `ULRE_DEBUG.toml` 的 `[perf] prepass_interval`，见 §20.9。）
-- **设备创建类**：`HGL_*` 系列（`VKDeviceCreater.cpp` 里宽/窄字符两套环境读取）。
+- **设备创建类**：`HGL_*` 系列（`VKDeviceCreator.cpp` 里宽/窄字符两套环境读取）。
 - **示例侧全部走环境变量开关**（`GC_*` / `PG_*` / `PBR_*` / `CSM_*` / `AM_*` / `CV_*` / `LS_*` / `ATS_*` / `DWS_*` / `EF_*` / `SKYMIN_*` / `IBLENV_*` / `RTT*_SELFCHECK`）：被既有测试脚本按名调用，改名即破脚本。
 - **`src/Tools/GLTFConvert/meshoptimizer/*`** 自带的环境变量读取（`DUMP` / `TEMP`）：第三方，本仓不改。
 
@@ -1324,7 +1324,7 @@ double_sided 全链已删，不得复活 -- 'double_sided' 重新出现在 Pipel
 
 **顺带清理**：全仓注释与文档里残留的 `getenv` 表述按新口径改写（`DebugChannel.h` 头注释、
 `PerfTimer.h`、`doc/debug-log-channels.md`、`doc/ecs-quality-audit-2026-10.md`、本档 §20.1–20.9）。
-**仍保留**的 `getenv` / `_wgetenv` 全是**非 DEBUG 门**的真实代码：`VKDeviceCreater.cpp` 的
+**仍保留**的 `getenv` / `_wgetenv` 全是**非 DEBUG 门**的真实代码：`VKDeviceCreator.cpp` 的
 `HGL_*` 设备创建开关、`ShaderCacheRoot.h` / `ShaderLibraryPath.h` / `ShaderProgramManager.cpp` 的
 路径与缓存模式变量、`src/Tools/GLTFConvert/meshoptimizer/*`（第三方）、以及示例各自的调参变量
 （`GC_*` / `PG_*` / `PBR_*`，被既有脚本按名调用，改名即破脚本）。

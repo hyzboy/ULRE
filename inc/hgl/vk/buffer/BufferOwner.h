@@ -97,7 +97,7 @@ struct DeviceBufferData
 enum class BufferKind : uint8
 {
     Unknown      = 0,
-    Device       = 1,   ///< Buffer（UBO/SSBO/INBO）
+    General      = 1,   ///< Buffer（UBO/SSBO/INBO）
     VertexAttrib = 2,   ///< VertexAttribBuffer
     Index        = 3,   ///< IndexBuffer
     Indirect     = 4,   ///< IndirectCommandBuffer

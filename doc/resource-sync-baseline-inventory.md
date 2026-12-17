@@ -18,7 +18,7 @@ S2 补充（纯 CPU，生产路径零改动）：资源身份与范围模型已�
 | 分支（会话） | `feat/two-phase-hiz-pass-scheduler` |
 | 生成器 / 平台 | `Visual Studio 18 2026` / `x64`（多配置，命令需带 `--config`） |
 | Vulkan SDK | `C:/VulkanSDK/1.4.363.0` |
-| Synchronization2 | 设备创建时强制要求 `vkCmdPipelineBarrier2` + `vkQueueSubmit2`（`VKDeviceCreater.cpp:736-746`） |
+| Synchronization2 | 设备创建时强制要求 `vkCmdPipelineBarrier2` + `vkQueueSubmit2`（`VKDeviceCreator.cpp:736-746`） |
 | 诊断通道 | `ULRE_DEBUG_ON(VkSync)` 运行时判定，对应 `channels.vksync`（`inc\hgl\common\DebugChannel.h:64`） |
 | 现有诊断快照先例 | `FrameDebugger::RecordDispatchTrace/CopyDispatchTrace/GetDispatchTraceJSON`（`inc\hgl\vk\FrameDebugger.h:245-266`） |
 

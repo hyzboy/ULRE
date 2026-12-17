@@ -376,7 +376,7 @@ T3e 首版（`f8dc8a0f4`）把 `GPUCullResultHookSystem` 做成**无条件**把�
    `VisibilityDataStorage` 的默认可见态，就出现「真值可见 / 行表不可见」漂移 ⇒ 全剔空。
 5. **`shaderInt8` 设备特性要显式启用**：`storageBuffer8BitAccess` 只管存储层，
    `uint8_t` 着色器算术声明 SPIR-V `Int8` capability ⇒ 缺 feature 时
-   `vkCreateShaderModule` 报 `VUID-...-pCode-08740`（`VKDeviceCreater` 已接）。
+   `vkCreateShaderModule` 报 `VUID-...-pCode-08740`（`VKDeviceCreator` 已接）。
 
 判据现状：**PBRSpheres 剔除计数对拍 `CPU=100 GPU=100 match=100 mismatch=0`**（= **T3d-2 达成**）；
 `[ERROR]=0`、`VUID=0`、策略判定对拍不一致=0；门 **43 PASS / 0 FAIL**；探针 `[T0c]` 全绿；
@@ -503,7 +503,7 @@ CPU 基线 == 形态 A == 形态 B **3,686,400 B 逐字节全等**（三方同 s
 1. **资源一次化**：`CreateDispatchResources()` 建一份队列（fence 环深 = 帧槽数）
    + 8 槽 cmd 环（`frame_index % HGL_FRAME_SLOT_TOTAL` 取用，同槽重录隔 8 帧 ≥
    在飞深度 ⇒ 必已执行完，与 swapchain per-image cmd 同假设；pool 带
-   `RESET_COMMAND_BUFFER_BIT` 已查实 `VKDeviceCreater.cpp:146`）；析构显式释放。
+   `RESET_COMMAND_BUFFER_BIT` 已查实 `VKDeviceCreator.cpp:146`）；析构显式释放。
 2. **计数清零进 cmd**：`FillBuffer(draw_count,0,4,0)` 替代 CPU `Write`。
    ⚠ 两个连带的坑（评审点名，都写进注释）：① **批内无隐式序**——`vkCmdFillBuffer`
    属 TRANSFER，紧随的 compute 原子读写必须显式 TRANSFER→COMPUTE barrier（同队列
@@ -612,7 +612,7 @@ CPU 剔除（~7us）——这条线在**当前场景规模**不省 CPU。它的�
    - **DGC 不在本线计划内**：开发机实测无 `VK_EXT_device_generated_commands`
      （Intel Arc 140T / 驱动 2025-01，`vulkaninfo` 查无）。形态 B **不依赖任何扩展**
      （compute + mesh shader + indirect count；引擎已按 `GetDeviceProc` 动态加载 +
-     空检查 + fallback 的既有模式接入，先例 `VKDeviceCreater.cpp:690-693`）。
+     空检查 + fallback 的既有模式接入，先例 `VKDeviceCreator.cpp:690-693`）。
      将来若真要用，只需插"执行层"（见下），决策层/校验层零改动。
    - **CPU 渲染路径的处置**：在 ②③④ 覆盖完真实场景之前，它是形态 B 覆盖不到的场景的
      **唯一出路** ⇒ 保留；等形态 B 在真实场景全集（多批/混材质/meshlet/实例化/阴影）
@@ -1044,7 +1044,7 @@ T3i 在 `src/ecs/support/pipeline/PipelineMaterialRenderer.cpp` 引入
 
 1. **拓扑是编译期固定的硬编码 triangles**：`MeshShaderHeaderGen.h:75` 只发 `layout(triangles, max_vertices = …)`
    ⇒ 真线拓扑**完全没有通路**；反过来说，拓扑不同的程序**天然自成一批**，与现有批键机制兼容。
-2. **宽线是设备可选特性**：`VKDeviceCreater.h:127` `wideLines = SupportLevel::Want`（可选）、
+2. **宽线是设备可选特性**：`DeviceCreator.h` `wideLines = SupportLevel::Want`（可选）、
    `VKPhysicalDevice.h:211 SupportWideLines()`、`lineWidthGranularity` ⇒ 现代驱动（含本机 AMDVLK）通常不支持
    ⇒ **真线只能是 1px**；**有厚度/抗锯齿的线必须 quad 模拟** ⇒ 这正是"内容线（质量）"与"调试线（1px 精确）"
    必须分开的硬件根据。

@@ -58,7 +58,7 @@ cmake -S . -B build-release `
 - Vulkan validation/debug-utils 与其它独立运行时日志通道不受这三个选项影响。
 
 实现分布：DebugBridge 的服务、Capture/Snapshot、FrameDebugger、RenderHealth 与 SyncTrace 源文件由
-`src/Vulkan/CMakeLists.txt` 统一纳入；调用接线主要位于 `VKDeviceCreater.cpp`、
+`src/Vulkan/CMakeLists.txt` 统一纳入；调用接线主要位于 `VKDeviceCreator.cpp`、
 `VKSwapchainRenderTarget.cpp`、`FramePassScheduler.cpp`、`WorldRenderRunner.cpp` 和
 `GPUCullSystem.cpp`。CPU profiling 位于 `inc/hgl/ecs/support/storage/FrameProfiler.h` /
 `src/ecs/support/storage/FrameProfiler.cpp` 与 `ProfOverlaySystem`；GPU profiling 位于
@@ -168,7 +168,7 @@ channels = "none"                # 全关（等价于不写）
 
 | 变量 | 性质 |
 |------|------|
-| `HGL_FORCE_DESCRIPTOR_POOL` / `HGL_DISABLE_DESCRIPTOR_BUFFER` / `ENABLE_VULKAN_RENDERDOC_CAPTURE` | 设备创建期的行为开关（`VKDeviceCreater.cpp`），跨平台宽/窄字符两套环境读取 |
+| `HGL_FORCE_DESCRIPTOR_POOL` / `HGL_DISABLE_DESCRIPTOR_BUFFER` / `ENABLE_VULKAN_RENDERDOC_CAPTURE` | 设备创建期的行为开关（`VKDeviceCreator.cpp`），跨平台宽/窄字符两套环境读取 |
 | `ULRE_SHADERLIBRARY_PATH` / `ULRE_SHADER_CACHE_PATH` | 路径覆盖（`ShaderLibraryPath.h` / `ShaderCacheRoot.h`，宽字符） |
 | `ULRE_SHADER_CACHE_MODE` | 缓存模式（`readonly` / `ro`）取值语义 |
 | 各示例自己的 `GC_*` / `PG_*` / `PBR_*` / `CSM_*` / `AM_*` / `CV_*` / `LS_*` / `ATS_*` / `DWS_*` / `EF_*` / `SKYMIN_*` / `IBLENV_*` / `RTT*_SELFCHECK` | 示例的相机定位、定帧退出、自检参数，被既有测试脚本按名调用 |

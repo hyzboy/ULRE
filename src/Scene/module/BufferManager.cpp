@@ -971,7 +971,7 @@ vk::BufferBorrow BufferManager::BorrowDeviceBuffer(BufferHandle handle)
     if (!borrow.IsValid())
         return vk::BufferBorrow();
 
-    if (borrow->GetBufferKind() != vk::BufferKind::Device)
+    if (borrow->GetBufferKind() != vk::BufferKind::General)
         return vk::BufferBorrow();
 
     return borrow;
@@ -979,14 +979,14 @@ vk::BufferBorrow BufferManager::BorrowDeviceBuffer(BufferHandle handle)
 
 BufferReleaseStatus BufferManager::ReleaseDeviceBuffer(BufferHandle handle)
 {
-    return RequestBufferRetirement(handle, vk::BufferKind::Device, "device-buffer-release");
+    return RequestBufferRetirement(handle, vk::BufferKind::General, "device-buffer-release");
 }
 
 BufferRetireRing::RetireResult BufferManager::RetireDeviceBuffer(BufferHandle handle,
                                                                  const vk::GpuSubmissionToken &token,
                                                                  const char *reason)
 {
-    return RetireWithCredential(handle, vk::BufferKind::Device, token, reason);
+    return RetireWithCredential(handle, vk::BufferKind::General, token, reason);
 }
 
 // ── Device 家族门控访问面 ─────────────────────────────────────────────────────

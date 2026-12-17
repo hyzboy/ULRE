@@ -85,7 +85,7 @@ SOURCE_GROUP("Builder" FILES ${BUILDER_FILES})
 
 # ── 设备 profile 契约（头-only）──────────────────────────────────────────────
 # 已整体迁入 ULRE.ShaderRuntimeContract：设备能力契约运行时也要用
-# （VKDeviceCreater / VKPhysicalDevice），不能跟着程序构建目标走。
+# （VKDeviceCreator / VKPhysicalDevice），不能跟着程序构建目标走。
 # 本清单不再重复列出 ShaderGenContract / PhysicalDeviceProfile{Adapter,Json} /
 # ProfileTargetVersion 四头，避免同一头被两个目标重复登记。
 

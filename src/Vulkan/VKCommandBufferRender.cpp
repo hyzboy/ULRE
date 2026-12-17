@@ -696,7 +696,7 @@ void RenderCmdBuffer::DrawMeshTasksIndirect(VkBuffer buffer,VkDeviceSize offset,
         return;
     }
 
-    // 多命令直发——引擎设备创建强制 multiDrawIndirect（VKDeviceCreater VHRC_F10），
+    // 多命令直发——引擎设备创建强制 multiDrawIndirect（VKDeviceCreator VHRC_F10），
     // 无逐条退化路径（零兼容：必用不留分支）
     // 点标记：GPU-driven 路径下"一次批绘制"是要在抓帧里定位的关键事件，
     // 频率是每批一次（非每对象），标注开销可忽略。

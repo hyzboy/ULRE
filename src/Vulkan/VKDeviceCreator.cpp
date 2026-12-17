@@ -102,8 +102,8 @@ namespace
     void SetDeviceFeatures(VkPhysicalDeviceFeatures *features,const VkPhysicalDeviceFeatures &pdf,const HardwareRequirement &require)
     {
         #define FEATURE_COPY(name)  features->name=pdf.name;
-        #define REQURE_FEATURE_COPY(name) if(require.name>=HardwareRequirement::SupportLevel::Want)features->name=pdf.name;
-        #define REQURE_TEXTURE_FEATURE_COPY(name) if(require.texture_compression.name>=HardwareRequirement::SupportLevel::Want)features->textureCompression##name=pdf.textureCompression##name;
+        #define REQUIRE_FEATURE_COPY(name) if(require.name>=HardwareRequirement::SupportLevel::Want)features->name=pdf.name;
+        #define REQUIRE_TEXTURE_FEATURE_COPY(name) if(require.texture_compression.name>=HardwareRequirement::SupportLevel::Want)features->textureCompression##name=pdf.textureCompression##name;
 
         FEATURE_COPY(multiDrawIndirect);
         FEATURE_COPY(samplerAnisotropy);
@@ -111,26 +111,26 @@ namespace
         FEATURE_COPY(pipelineStatisticsQuery);
 #endif
 
-        REQURE_FEATURE_COPY(geometryShader);
+        REQUIRE_FEATURE_COPY(geometryShader);
 
-        REQURE_FEATURE_COPY(imageCubeArray);
+        REQUIRE_FEATURE_COPY(imageCubeArray);
 
-        REQURE_FEATURE_COPY(fullDrawIndexUint32);
-        REQURE_FEATURE_COPY(sampleRateShading);
+        REQUIRE_FEATURE_COPY(fullDrawIndexUint32);
+        REQUIRE_FEATURE_COPY(sampleRateShading);
 
-        REQURE_FEATURE_COPY(fillModeNonSolid);
+        REQUIRE_FEATURE_COPY(fillModeNonSolid);
 
-        REQURE_FEATURE_COPY(wideLines)
-        REQURE_FEATURE_COPY(largePoints)
+        REQUIRE_FEATURE_COPY(wideLines)
+        REQUIRE_FEATURE_COPY(largePoints)
 
-        REQURE_FEATURE_COPY(shaderInt64)
+        REQUIRE_FEATURE_COPY(shaderInt64)
 
-        REQURE_TEXTURE_FEATURE_COPY(BC);
-        REQURE_TEXTURE_FEATURE_COPY(ETC2);
-        REQURE_TEXTURE_FEATURE_COPY(ASTC_LDR);
+        REQUIRE_TEXTURE_FEATURE_COPY(BC);
+        REQUIRE_TEXTURE_FEATURE_COPY(ETC2);
+        REQUIRE_TEXTURE_FEATURE_COPY(ASTC_LDR);
 
-        #undef REQURE_TEXTURE_FEATURE_COPY
-        #undef REQURE_FEATURE_COPY
+        #undef REQUIRE_TEXTURE_FEATURE_COPY
+        #undef REQUIRE_FEATURE_COPY
         #undef FEATURE_COPY
     }
 

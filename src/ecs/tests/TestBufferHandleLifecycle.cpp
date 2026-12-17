@@ -1492,7 +1492,7 @@ namespace
 
             for (int i = 0; i < rounds_; ++i)
             {
-                FakeBuffer *probe = new FakeBuffer(BufferKind::Device, &destroyed);
+                FakeBuffer *probe = new FakeBuffer(BufferKind::General, &destroyed);
 
                 const ResourceIdentity identity = probe->GetResourceIdentity();
 
@@ -1521,7 +1521,7 @@ namespace
         // 22a. 登记成功即给出可用身份，且本表是 IdentityOnly 域（不可按句柄反查）。
         {
             int destroyed = 0;
-            FakeBuffer probe(BufferKind::Device, &destroyed);
+            FakeBuffer probe(BufferKind::General, &destroyed);
 
             const BufferObjectHandle object_handle = probe.GetObjectHandle();
 
@@ -1611,7 +1611,7 @@ namespace
             const BufferObjectRegistryStats before = GetBufferObjectRegistryStats();
 
             int destroyed = 0;
-            FakeBuffer *probe = new FakeBuffer(BufferKind::Device, &destroyed);
+            FakeBuffer *probe = new FakeBuffer(BufferKind::General, &destroyed);
 
             const BufferObjectHandle first = probe->GetObjectHandle();
 
@@ -2052,11 +2052,11 @@ namespace
         int destroyed = 0;
 
         // ── 创建与登记（身份同源）──
-        FakeBuffer *dev = new FakeBuffer(BufferKind::Device, &destroyed);
+        FakeBuffer *dev = new FakeBuffer(BufferKind::General, &destroyed);
         const BufferHandle h = Register(map, dev);
         Check(h.IsValid(), "BO-20 Buffer 登记必须成功");
         Check(dev->HasHandle() && dev->GetHandle() == h, "BO-20 登记后载荷必须持有同源句柄");
-        Check(dev->GetBufferKind() == BufferKind::Device, "BO-20 判别位必须是 Device");
+        Check(dev->GetBufferKind() == BufferKind::General, "BO-20 判别位必须是 General");
 
         // ── 类型守卫：Device 不得被当 IBO 借用 ──
         {
@@ -2067,7 +2067,7 @@ namespace
         // ── 正确借用 ──
         BufferBorrow borrow(map, h);
         Check(borrow.IsValid(), "BO-20 Buffer 借用必须成功");
-        Check(borrow->GetBufferKind() == BufferKind::Device, "BO-20 借用载荷必须是 Device");
+        Check(borrow->GetBufferKind() == BufferKind::General, "BO-20 借用载荷必须是 General");
 
         // ── 借用未归还时释放 ⇒ DeferredUses ──
         BufferOwner *handed = nullptr;
@@ -2090,7 +2090,7 @@ namespace
         Check(!stale, "BO-20 已释放句柄不得再借出");
 
         // ── 同址重建：旧句柄继续失效 ──
-        FakeBuffer *dev2 = new FakeBuffer(BufferKind::Device, &destroyed);
+        FakeBuffer *dev2 = new FakeBuffer(BufferKind::General, &destroyed);
         const BufferHandle h2 = Register(map, dev2);
         Check(h2.IsValid() && h2 != h, "BO-20 重建必须获得新句柄");
         BufferBorrow old(map, h);
@@ -2136,7 +2136,7 @@ namespace
         void *const slot = ::operator new(sizeof(FakeBuffer));
         int destroyed = 0;
 
-        FakeBuffer *dev_buf = new (slot) FakeBuffer(BufferKind::Device, &destroyed);
+        FakeBuffer *dev_buf = new (slot) FakeBuffer(BufferKind::General, &destroyed);
         const BufferHandle h = Register(map, dev_buf);
         Check(h.IsValid(), "BO-21 Device 载荷必须登记成功");
 
@@ -2164,7 +2164,7 @@ namespace
               "BO-21 Device 载荷销毁后映射窗口必须失效");
 
         // 同址重建：旧值继续失效（ABA 防护）。
-        FakeBuffer *rebuilt = new (slot) FakeBuffer(BufferKind::Device, &destroyed);
+        FakeBuffer *rebuilt = new (slot) FakeBuffer(BufferKind::General, &destroyed);
         Check(!addr.IsValid() && addr.Resolve() == 0,
               "BO-21 同址重建后旧 Device 地址仍必须失效");
         Check(!win.IsValid() && win.Resolve() == nullptr,
@@ -2294,7 +2294,7 @@ namespace
 
         // 22e. 运行期：FakeBuffer 登记后借用成功，GetBuffer() 为 VK_NULL_HANDLE（替身无真实 VkBuffer）。
         int destroyed = 0;
-        FakeBuffer *fake = new FakeBuffer(BufferKind::Device, &destroyed);
+        FakeBuffer *fake = new FakeBuffer(BufferKind::General, &destroyed);
         BufferHandle h = Register(map, fake);
         Check(h.IsValid(), "BO-22 替身登记必须成功");
         BufferBorrow live = BufferBorrow::Borrow(map, h);
@@ -2302,7 +2302,7 @@ namespace
         if (live)
         {
             Check(live->GetBuffer() == VK_NULL_HANDLE, "BO-22 替身 VkBuffer 为空（无真实 GPU 分配）");
-            Check(live->GetBufferKind() == BufferKind::Device, "BO-22 替身类型必须为 Device");
+            Check(live->GetBufferKind() == BufferKind::General, "BO-22 替身类型必须为 General");
         }
 
         // 22f. 释放后借用失效。
@@ -2346,12 +2346,12 @@ namespace
         BufferSlotMap map;
         Check(BindDeviceDomain(map, 100), "BO-23 域登记必须成功");
         int destroyed = 0;
-        FakeBuffer *fake = new FakeBuffer(BufferKind::Device, &destroyed);
+        FakeBuffer *fake = new FakeBuffer(BufferKind::General, &destroyed);
         BufferHandle h = Register(map, fake);
         Check(h.IsValid(), "BO-23 外部登记必须返回有效句柄");
         BufferBorrow live = BufferBorrow::Borrow(map, h);
         Check(live.IsValid(), "BO-23 登记后借用必须成功");
-        Check(live->GetBufferKind() == BufferKind::Device, "BO-23 类型必须为 Device");
+        Check(live->GetBufferKind() == BufferKind::General, "BO-23 类型必须为 General");
 
         // 23c. 释放后借用失效，载荷恰好销毁一次。
         live.Reset();
@@ -2402,7 +2402,7 @@ namespace
         Check(live->GetBufferKind() == BufferKind::Indirect, "BO-24 类型必须为 Indirect");
 
         // 24c. Device 守卫拒绝 Indirect 载荷（与生产 BorrowDeviceBuffer 同构）。
-        Check(live->GetBufferKind() != BufferKind::Device,
+        Check(live->GetBufferKind() != BufferKind::General,
               "BO-24 Indirect 载荷不得通过 Device 类型守卫");
 
         // 24d. 释放后借用失效，载荷恰好销毁一次。

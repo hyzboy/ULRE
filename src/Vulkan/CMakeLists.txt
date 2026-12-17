@@ -38,7 +38,7 @@ SET(VK_DEVICE_LOGICAL_FILES     ${VK_INCLUDE_PATH}/Device.h
                                 ${VK_INCLUDE_PATH}/DeviceAttribute.h
                                 ${VK_INCLUDE_PATH}/DeviceCreator.h
                                 VKDeviceAttribute.cpp
-                                VKDeviceCreater.cpp
+                                VKDeviceCreator.cpp
                                 VKDevice.cpp)
 
 SOURCE_GROUP("Device\\Logical" FILES ${VK_DEVICE_LOGICAL_FILES})

@@ -179,7 +179,7 @@ bool GpuQueryProfiler::InitPools(Device *device_)
     // 只请求与 mesh shader 绘制兼容的位（见头文件 07076 注释）；
     // VUID-07069：未启用 meshShaderQueries 时不得请求 task/mesh 位 —— 校验层在
     // **首次建池**就会判错，不能只靠失败后重试（重试前的那次 VUID 已被记录）。
-    // 本工程在 VKDeviceCreater 里把设备支持的 mesh 特性原样启用，故此处读支持值即可。
+    // 本工程在 VKDeviceCreator 里把设备支持的 mesh 特性原样启用，故此处读支持值即可。
     VkQueryPipelineStatisticFlags stat_flags =
         VK_QUERY_PIPELINE_STATISTIC_FRAGMENT_SHADER_INVOCATIONS_BIT
       | VK_QUERY_PIPELINE_STATISTIC_COMPUTE_SHADER_INVOCATIONS_BIT;

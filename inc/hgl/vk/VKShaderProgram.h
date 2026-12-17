@@ -90,7 +90,7 @@ public:
 
 };//class ShaderProgram
 
-using MaterialSet=std::unordered_set<ShaderProgram *>;
+using ShaderProgramSet=std::unordered_set<ShaderProgram *>;
 }//namespace hgl::vk
 
 #include<hgl/vk/VkFwd.h>
