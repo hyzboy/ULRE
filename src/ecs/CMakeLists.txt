@@ -952,6 +952,7 @@ add_ecs_test(TestLineGrowthGPU tests/TestLineGrowthGPU.cpp)
 add_ecs_test(TestOffscreenColorOnlyGPU tests/TestOffscreenColorOnlyGPU.cpp)
 add_ecs_test(TestMultiWindowOffscreenGPU tests/TestMultiWindowOffscreenGPU.cpp)
 add_ecs_test(TestMultiviewIsolationGPU tests/TestMultiviewIsolationGPU.cpp)
+add_ecs_test(TestInstanceTransformGPU tests/TestInstanceTransformGPU.cpp)
 add_ecs_test(TestMultiframeOffscreenGPU tests/TestMultiframeOffscreenGPU.cpp)
 add_ecs_test(TestInstanceShadowGPU tests/TestInstanceShadowGPU.cpp)
 add_ecs_test(TestCardShadowGPU tests/TestCardShadowGPU.cpp)
@@ -1831,6 +1832,14 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestMultiviewIsolationGPU
         PROPERTIES LABELS "ecs;render;gpu;offscreen;multiview" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
+
+    add_test(
+        NAME TestInstanceTransformGPU
+        COMMAND TestInstanceTransformGPU
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestInstanceTransformGPU
+        PROPERTIES LABELS "ecs;render;gpu;instance;transform" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
 
     add_test(NAME TestMultiframeOffscreenGPU COMMAND TestMultiframeOffscreenGPU WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(TestMultiframeOffscreenGPU

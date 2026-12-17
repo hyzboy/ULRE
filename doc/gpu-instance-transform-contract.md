@@ -116,6 +116,7 @@ Blender 导入只负责把导入对象的位置/旋转/缩放映射到 `Instance
 
 ## 7. 验证记录与边界
 
+- GPU 变换数值对照（2026-12-17）：新增 `TestInstanceTransformGPU`，对 5 种朝向 × 2 种尺寸 × Square/Cube × 透视/正交共 40 个案例实际渲染，按像素包围盒与 CPU 投影参考逐项比较（容差 2.5 px），覆盖离中心实例的透视朝向、旋转 World、VelocityAligned 和固定像素参考行为。RX 6700 XT、Vulkan validation 开启下通过且无验证错误；`TestInstanceTransformContract` 同时通过退化阈值与无效/背后固定像素测试。
 - CPU ABI/契约：`TestInstanceTransformContract` 全部通过，覆盖 64B 布局/offset、模式校验、容量/非法数据拒绝、dirty revision、两种朝向数学（透视/正交及退化）、固定像素（正交/透视、viewport 变化、独立于 scale/朝向）与纹理层越界查询。
 - Shader/生成契约：重建并运行 `ShaderResourceSchemaRegressionGate`，58 项全部通过（含模块元数据/接口 parity、MeshDrawParams head parity、domain backend equivalence/cache）；`ShaderDocumentProductionRegression` 通过（105 个模块加载、0 error、smoke fixtures 通过）。
 - 既有回归：`TestMaterialTextureHandles`、`TestMaterialTextureFallback`、`TestTextureArraySpec`、`TestPrimitiveHandleLifecycle` 通过；`TestCSMIncrementalPass` Tests 1–26 通过，Test 27 为既有无关失败（`example/Geometry/LoadModel/LoadModel.cpp` 提及旧组件类型名，非本任务改动）。`Sprite2DShowcase`/`TextureArrayStreaming` 目标保持可编译；Sprite2D 层级同步实现未改动。
