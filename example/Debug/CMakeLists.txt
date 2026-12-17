@@ -1,6 +1,7 @@
 ﻿# 调试可视化：包围盒、坐标轴、地面网格等场景辅助绘制。
 
 CreateProject(RenderBoundBox                 RenderBoundBox.cpp)
+CreateProject(RenderBoundBoxLineList         RenderBoundBoxLineList.cpp)
 CreateProject(SimplestAxis SimplestAxis.cpp)
 CreateProject(PlaneGrid3D PlaneGrid3D.cpp)
 # 诊断台架同时依赖 Bridge（捕获/RPC）与 DebugView（视图状态轮询），两者缺一不建。
