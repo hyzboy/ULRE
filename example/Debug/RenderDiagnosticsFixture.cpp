@@ -67,8 +67,11 @@ int os_main(int argc,os_char **argv)
            || !format.Add(VertexSemantic::TexCoord,VF_V2HF))
             return 12;
     }
-    VertexDataManager vertices(buffers,format);
-    if(!vertices.Init(HGL_SIZE_1MB,HGL_SIZE_1MB,IndexType::U32))
+    GeometryManager *geometry_manager=graphics->GetGeometryManager();
+    if(!geometry_manager)
+        return 3;
+    VertexDataManager *vertices=geometry_manager->CreateVertexDataManager(format);
+    if(!vertices || !vertices->Init(HGL_SIZE_1MB,HGL_SIZE_1MB,IndexType::U32))
         return 4;
     GeometryVertexFormat color_format{
         {VertexSemantic::Position,VF_V3F},
@@ -78,13 +81,15 @@ int os_main(int argc,os_char **argv)
     if(!color_format.Add(VertexSemantic::Color,VF_V4F,4,
                          ::getenv("ULRE_DIAGNOSTIC_BAD_COLOR_STRIDE")?32:16))
         return 20;
-    VertexDataManager color_vertices(buffers,color_format);
+    VertexDataManager *color_vertices=geometry_manager->CreateVertexDataManager(color_format);
+    if(!color_vertices)
+        return 20;
     Geometry *color_geometry = nullptr;   // 所有权归 GeometryAssetRegistry（见下方 Adopt）
     PrimitiveAsset color_primitive;
     GlobalSSBODataAccessor custom_row;
     LevelInstance instance;
     LevelHandle level_handle=levels->GetOrLoadHandle(OS_TEXT("example/Debug/RenderDiagnosticsFixture.level.toml"));
-    GeometryCreater creater(&vertices);
+    GeometryCreater creater(vertices);
     if(!level_handle.IsValid() || !LevelLoader::Instantiate(level_handle,levels,world,&creater,instance))
         return 5;
 
@@ -103,9 +108,9 @@ int os_main(int argc,os_char **argv)
         geometry->SetPrimitiveAsset(&cube->primitive);
         if(::getenv("ULRE_DIAGNOSTIC_VERTEX_GEOMETRY"))
         {
-            if(!color_vertices.Init(HGL_SIZE_1MB,HGL_SIZE_1MB,IndexType::U32))
+            if(!color_vertices->Init(HGL_SIZE_1MB,HGL_SIZE_1MB,IndexType::U32))
                 return 13;
-            GeometryCreater color_creator(&color_vertices);
+            GeometryCreater color_creator(color_vertices);
             const math::Vector3f positions[]={
                 {-1,0,0},{1,0,0},{1,0,2},{-1,0,0},{1,0,2},{-1,0,2}};
             const math::Vector2f uv[]={{0,0},{1,0},{1,1},{0,0},{1,1},{0,1}};
