@@ -619,6 +619,53 @@ int main()
         ok = Check(pipe.owned_rows <= rows_before_cycles + 1u,
                    "多轮移除后参数行必须复用而不得线性增长") && ok;
 
+        // 稳态同容量更新：退休版本的 GPU 缓冲必须回到复用池，不得逐帧重新创建。
+        if (ok)
+        {
+            const uint32_t reuse_id = pipeline->CreateMesh("BufferReuseProbe");
+            ok = Check(reuse_id != 0u, "缓冲复用测试创建失败") && ok;
+
+            for (uint32_t i = 0u; ok && i < 24u; ++i)
+            {
+                ok = Check(pipeline->PublishMerged(reuse_id, &parts[i & 1u], 1u),
+                           "缓冲复用预热发布失败") && ok;
+                if (ok)
+                    ok = RenderFrame() && ok;
+            }
+
+            pipeline->GetPipelineStats(pipe);
+            const uint64_t creations_before = pipe.version_buffer_creations;
+            ok = Check(ok && pipe.pooled_buffers > 0u,
+                       "预热后退休版本缓冲必须进入复用池") && ok;
+
+            for (uint32_t i = 0u; ok && i < 24u; ++i)
+            {
+                ok = Check(pipeline->PublishMerged(reuse_id, &parts[i & 1u], 1u),
+                           "缓冲复用更新发布失败") && ok;
+                if (ok)
+                    ok = RenderFrame() && ok;
+            }
+
+            pipeline->GetPipelineStats(pipe);
+            ok = Check(ok && pipe.version_buffer_creations == creations_before,
+                       "稳态同容量更新不得继续创建新的版本 GPU 缓冲") && ok;
+            ok = Check(ScanPixels(target, pixels), "缓冲复用后读回失败") && ok;
+            ok = Check(pixels.nonblack > 80u && pixels.dominant_green > 20u && pixels.dominant_red == 0u,
+                       "复用缓冲后必须绘制最新版本内容且不残留旧颜色") && ok;
+
+            ok = Check(pipeline->RemoveMesh(reuse_id), "缓冲复用测试移除失败") && ok;
+            for (uint32_t frame = 0u; ok && frame < 8u; ++frame)
+            {
+                pipeline->GetPipelineStats(pipe);
+                if (pipe.pending_retirement == 0u)
+                    break;
+                ok = RenderFrame() && ok;
+            }
+            pipeline->GetPipelineStats(pipe);
+            ok = Check(ok && pipe.pending_retirement == 0u && !pipeline->GetStats(reuse_id, stats),
+                       "缓冲复用测试移除后必须正常退休回收") && ok;
+        }
+
         // 已录制未提交的命令仍引用旧版本：不得提前退休，证据收敛后才释放。
         if (ok)
         {

@@ -222,6 +222,8 @@ namespace hgl::ecs
         out.pending_retirement = static_cast<uint32_t>(retired_.GetCount());
         out.owned_rows = static_cast<uint32_t>(owned_rows_.GetCount());
         out.free_rows = static_cast<uint32_t>(free_rows_.GetCount());
+        out.pooled_buffers = CountPooledResources();
+        out.version_buffer_creations = version_buffer_creations_;
 
         for(int i = 0; i < records_.GetCount(); ++i)
         {
@@ -480,27 +482,34 @@ namespace hgl::ecs
             && is_empty(version.task_buffer);
     }
 
+    void DynamicMeshRenderPipeline::ForgetVersionIdentities(Version &version)
+    {
+        if(!device_)
+            return;
+
+        vk::DeviceAttribute *attr = device_->GetDevAttr();
+        vk::ResourceUseIndexAccess access = attr ? attr->AcquireUseIndexForRetirement() : vk::ResourceUseIndexAccess();
+        vk::ResourceUseIndex *index = access.Get();
+        if(!index)
+            return;
+
+        if(version.position_vab)
+            index->Forget(version.position_vab->GetResourceIdentity());
+        if(version.color_vab)
+            index->Forget(version.color_vab->GetResourceIdentity());
+        if(version.ibo)
+            index->Forget(version.ibo->GetResourceIdentity());
+        if(version.command_buffer)
+            index->Forget(version.command_buffer->GetResourceIdentity());
+        if(version.task_buffer)
+            index->Forget(version.task_buffer->GetResourceIdentity());
+        version.identity_closed = false;
+    }
+
     void DynamicMeshRenderPipeline::DestroyVersionResources(Version &version, const bool forget_identities)
     {
-        if(forget_identities && device_)
-        {
-            vk::DeviceAttribute *attr = device_->GetDevAttr();
-            vk::ResourceUseIndexAccess access = attr ? attr->AcquireUseIndexForRetirement() : vk::ResourceUseIndexAccess();
-            vk::ResourceUseIndex *index = access.Get();
-            if(index)
-            {
-                if(version.position_vab)
-                    index->Forget(version.position_vab->GetResourceIdentity());
-                if(version.color_vab)
-                    index->Forget(version.color_vab->GetResourceIdentity());
-                if(version.ibo)
-                    index->Forget(version.ibo->GetResourceIdentity());
-                if(version.command_buffer)
-                    index->Forget(version.command_buffer->GetResourceIdentity());
-                if(version.task_buffer)
-                    index->Forget(version.task_buffer->GetResourceIdentity());
-            }
-        }
+        if(forget_identities)
+            ForgetVersionIdentities(version);
 
         if(version.position_vab)
         {
@@ -527,6 +536,164 @@ namespace hgl::ecs
             vk::BufferLifecycleAccess::Destroy(version.task_buffer);
             version.task_buffer = nullptr;
         }
+    }
+
+    vk::VAB *DynamicMeshRenderPipeline::TakePooledVAB(ValueArray<PooledVAB> &pool, const uint32_t capacity)
+    {
+        for(int i = 0; i < pool.GetCount(); ++i)
+        {
+            if(pool[i].buffer && pool[i].capacity == capacity)
+            {
+                vk::VAB *buffer = pool[i].buffer;
+                pool.DeleteSwap(i);
+                return buffer;
+            }
+        }
+        return nullptr;
+    }
+
+    void DynamicMeshRenderPipeline::ReturnPooledVAB(ValueArray<PooledVAB> &pool,
+                                                    vk::VAB *buffer,
+                                                    const uint32_t capacity)
+    {
+        if(!buffer)
+            return;
+
+        if(pool.GetCount() >= static_cast<int>(kMaxPooledBuffersPerKind))
+        {
+            vk::BufferLifecycleAccess::Destroy(buffer);
+            return;
+        }
+
+        PooledVAB entry{};
+        entry.buffer = buffer;
+        entry.capacity = capacity;
+        pool.Add(entry);
+    }
+
+    vk::IndexBuffer *DynamicMeshRenderPipeline::TakePooledIBO(const uint32_t capacity)
+    {
+        for(int i = 0; i < pooled_index_buffers_.GetCount(); ++i)
+        {
+            if(pooled_index_buffers_[i].buffer && pooled_index_buffers_[i].capacity == capacity)
+            {
+                vk::IndexBuffer *buffer = pooled_index_buffers_[i].buffer;
+                pooled_index_buffers_.DeleteSwap(i);
+                return buffer;
+            }
+        }
+        return nullptr;
+    }
+
+    void DynamicMeshRenderPipeline::ReturnPooledIBO(vk::IndexBuffer *buffer, const uint32_t capacity)
+    {
+        if(!buffer)
+            return;
+
+        if(pooled_index_buffers_.GetCount() >= static_cast<int>(kMaxPooledBuffersPerKind))
+        {
+            vk::BufferLifecycleAccess::Destroy(buffer);
+            return;
+        }
+
+        PooledIBO entry{};
+        entry.buffer = buffer;
+        entry.capacity = capacity;
+        pooled_index_buffers_.Add(entry);
+    }
+
+    vk::Buffer *DynamicMeshRenderPipeline::TakePooledBuffer(ValueArray<vk::Buffer *> &pool)
+    {
+        if(pool.IsEmpty())
+            return nullptr;
+
+        const int last = pool.GetCount() - 1;
+        vk::Buffer *buffer = pool[last];
+        pool.Delete(last);
+        return buffer;
+    }
+
+    void DynamicMeshRenderPipeline::ReturnPooledBuffer(ValueArray<vk::Buffer *> &pool, vk::Buffer *buffer)
+    {
+        if(!buffer)
+            return;
+
+        if(pool.GetCount() >= static_cast<int>(kMaxPooledBuffersPerKind))
+        {
+            vk::BufferLifecycleAccess::Destroy(buffer);
+            return;
+        }
+
+        pool.Add(buffer);
+    }
+
+    void DynamicMeshRenderPipeline::RecycleVersionResources(Version &version)
+    {
+        ForgetVersionIdentities(version);
+
+        if(version.position_vab)
+        {
+            ReturnPooledVAB(pooled_position_vabs_, version.position_vab, version.vertex_capacity);
+            version.position_vab = nullptr;
+        }
+        if(version.color_vab)
+        {
+            ReturnPooledVAB(pooled_color_vabs_, version.color_vab, version.vertex_capacity);
+            version.color_vab = nullptr;
+        }
+        if(version.ibo)
+        {
+            ReturnPooledIBO(version.ibo, version.index_capacity);
+            version.ibo = nullptr;
+        }
+        if(version.command_buffer)
+        {
+            ReturnPooledBuffer(pooled_command_buffers_, version.command_buffer);
+            version.command_buffer = nullptr;
+        }
+        if(version.task_buffer)
+        {
+            ReturnPooledBuffer(pooled_task_buffers_, version.task_buffer);
+            version.task_buffer = nullptr;
+        }
+        version.identity_closed = false;
+    }
+
+    void DynamicMeshRenderPipeline::DestroyPooledResources()
+    {
+        for(int i = 0; i < pooled_position_vabs_.GetCount(); ++i)
+            if(pooled_position_vabs_[i].buffer)
+                vk::BufferLifecycleAccess::Destroy(pooled_position_vabs_[i].buffer);
+        pooled_position_vabs_.Clear();
+
+        for(int i = 0; i < pooled_color_vabs_.GetCount(); ++i)
+            if(pooled_color_vabs_[i].buffer)
+                vk::BufferLifecycleAccess::Destroy(pooled_color_vabs_[i].buffer);
+        pooled_color_vabs_.Clear();
+
+        for(int i = 0; i < pooled_index_buffers_.GetCount(); ++i)
+            if(pooled_index_buffers_[i].buffer)
+                vk::BufferLifecycleAccess::Destroy(pooled_index_buffers_[i].buffer);
+        pooled_index_buffers_.Clear();
+
+        for(int i = 0; i < pooled_command_buffers_.GetCount(); ++i)
+            if(pooled_command_buffers_[i])
+                vk::BufferLifecycleAccess::Destroy(pooled_command_buffers_[i]);
+        pooled_command_buffers_.Clear();
+
+        for(int i = 0; i < pooled_task_buffers_.GetCount(); ++i)
+            if(pooled_task_buffers_[i])
+                vk::BufferLifecycleAccess::Destroy(pooled_task_buffers_[i]);
+        pooled_task_buffers_.Clear();
+    }
+
+    uint32_t DynamicMeshRenderPipeline::CountPooledResources() const
+    {
+        return static_cast<uint32_t>(pooled_position_vabs_.GetCount()
+            + pooled_color_vabs_.GetCount()
+            + pooled_index_buffers_.GetCount()
+            + pooled_command_buffers_.GetCount()
+            + pooled_task_buffers_.GetCount());
     }
 
     bool DynamicMeshRenderPipeline::CreateVersion(const uint32_t record_id,
@@ -571,7 +738,7 @@ namespace hgl::ecs
         bool row_acquired = false;
         const auto discard = [&]()
         {
-            DestroyVersionResources(version, true);
+            RecycleVersionResources(version);
             if(row_acquired)
             {
                 ReturnRowToFreeList(version.row_id);
@@ -579,25 +746,50 @@ namespace hgl::ecs
             }
         };
 
-        version.position_vab = device_->CreateVAB(vk::ObjectNameBuilder(name + ":DynamicPosition"),
-                                                  VK_FORMAT_R32G32B32_SFLOAT, vcap, nullptr,
-                                                  vk::BufferAllocPolicy::CPUVisible);
-        version.color_vab = device_->CreateVAB(vk::ObjectNameBuilder(name + ":DynamicColor"),
-                                               VK_FORMAT_R32G32B32A32_SFLOAT, vcap, nullptr,
-                                               vk::BufferAllocPolicy::CPUVisible);
-        version.ibo = device_->CreateIBO(vk::ObjectNameBuilder(name + ":DynamicIndex"),
-                                         vk::IndexType::U32, icap, nullptr,
-                                         vk::BufferAllocPolicy::CPUVisible);
-        version.command_buffer = device_->CreateSSBO(name + ":DynamicDrawCommand",
-                                                     sizeof(::hgl::mtl::MeshDrawCommand), nullptr,
-                                                     vk::BufferAllocPolicy::CPUVisible,
-                                                     vk::SharingMode::Exclusive,
-                                                     vk::BufferUpdateClass::Default);
-        version.task_buffer = device_->CreateINBO(name + ":DynamicTaskIndirect",
-                                                  sizeof(VkDrawMeshTasksIndirectCommandEXT), nullptr,
-                                                  vk::BufferAllocPolicy::CPUVisible,
-                                                  vk::SharingMode::Exclusive,
-                                                  vk::BufferUpdateClass::Default);
+        version.position_vab = TakePooledVAB(pooled_position_vabs_, vcap);
+        if(!version.position_vab)
+        {
+            version.position_vab = device_->CreateVAB(vk::ObjectNameBuilder(name + ":DynamicPosition"),
+                                                      VK_FORMAT_R32G32B32_SFLOAT, vcap, nullptr,
+                                                      vk::BufferAllocPolicy::CPUVisible);
+            ++version_buffer_creations_;
+        }
+        version.color_vab = TakePooledVAB(pooled_color_vabs_, vcap);
+        if(!version.color_vab)
+        {
+            version.color_vab = device_->CreateVAB(vk::ObjectNameBuilder(name + ":DynamicColor"),
+                                                   VK_FORMAT_R32G32B32A32_SFLOAT, vcap, nullptr,
+                                                   vk::BufferAllocPolicy::CPUVisible);
+            ++version_buffer_creations_;
+        }
+        version.ibo = TakePooledIBO(icap);
+        if(!version.ibo)
+        {
+            version.ibo = device_->CreateIBO(vk::ObjectNameBuilder(name + ":DynamicIndex"),
+                                             vk::IndexType::U32, icap, nullptr,
+                                             vk::BufferAllocPolicy::CPUVisible);
+            ++version_buffer_creations_;
+        }
+        version.command_buffer = TakePooledBuffer(pooled_command_buffers_);
+        if(!version.command_buffer)
+        {
+            version.command_buffer = device_->CreateSSBO(name + ":DynamicDrawCommand",
+                                                         sizeof(::hgl::mtl::MeshDrawCommand), nullptr,
+                                                         vk::BufferAllocPolicy::CPUVisible,
+                                                         vk::SharingMode::Exclusive,
+                                                         vk::BufferUpdateClass::Default);
+            ++version_buffer_creations_;
+        }
+        version.task_buffer = TakePooledBuffer(pooled_task_buffers_);
+        if(!version.task_buffer)
+        {
+            version.task_buffer = device_->CreateINBO(name + ":DynamicTaskIndirect",
+                                                      sizeof(VkDrawMeshTasksIndirectCommandEXT), nullptr,
+                                                      vk::BufferAllocPolicy::CPUVisible,
+                                                      vk::SharingMode::Exclusive,
+                                                      vk::BufferUpdateClass::Default);
+            ++version_buffer_creations_;
+        }
 
         if(next_fault_ == FaultInjection::AfterBufferAllocation)
         {
@@ -775,7 +967,7 @@ namespace hgl::ecs
 
             const uint32_t row_id = version->row_id;
             retired_.DeleteSwap(i);
-            DestroyVersionResources(*version, true);
+            RecycleVersionResources(*version);
             versions_.Remove(version);
 
             if(row_id != 0u)
@@ -1050,7 +1242,8 @@ namespace hgl::ecs
             || !records_.IsEmpty()
             || !versions_.IsEmpty()
             || !retired_.IsEmpty()
-            || !owned_rows_.IsEmpty();
+            || !owned_rows_.IsEmpty()
+            || CountPooledResources() != 0u;
 
         if(!has_resources)
             return;
@@ -1108,6 +1301,7 @@ namespace hgl::ecs
         retired_.Clear();
         free_rows_.Clear();
         records_.ClearAndDeallocate();
+        DestroyPooledResources();
 
         GraphicsContext *gc = context_ ? context_->Environment().GetGraphicsContext() : nullptr;
         GlobalSSBOBufferRegistry *pool = gc ? gc->GetGlobalSSBOBufferRegistry() : nullptr;

@@ -24,7 +24,6 @@
 #include<hgl/type/ValueArray.h>
 #include<hgl/app/WorkManager.h>
 #include "../Shared/ExampleAppBase.h"
-#include<glm/glm.hpp>
 #include<cmath>
 
 using namespace hgl;
@@ -327,6 +326,8 @@ class DynamicMeshShowcaseApp final : public ulre_example::ExampleAppBase
         text += U16String::numberOf(pipe.owned_rows);
         text += U16_TEXT("   records=");
         text += U16String::numberOf(pipe.record_count);
+        text += U16_TEXT("\nversion_buffer_creations=");
+        text += U16String::numberOf(static_cast<uint64>(pipe.version_buffer_creations));
 
         if (text != last_hud)
         {
@@ -381,9 +382,9 @@ public:
         camera->custom_view = math::LookAtMatrix(camera->position,
                                                   math::Vector3f(0.0f, 0.0f, 0.8f),
                                                   camera->world_up);
-        camera->custom_projection = math::PerspectiveMatrix(glm::radians(55.0f),
-                                                             1600.0f / 900.0f,
-                                                             0.1f, 100.0f);
+        camera->custom_projection = math::PerspectiveMatrixReversedZ(55.0f,
+                                                                      1600.0f / 900.0f,
+                                                                      0.1f, 100.0f);
         camera->is_main_camera = true;
         camera->viewport_info = GetViewportInfo();
         camera->matrix_dirty = true;

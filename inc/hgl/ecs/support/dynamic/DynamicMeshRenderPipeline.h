@@ -24,6 +24,8 @@ namespace hgl::ecs
         uint32_t pending_retirement = 0u;
         uint32_t owned_rows = 0u;
         uint32_t free_rows = 0u;
+        uint32_t pooled_buffers = 0u;
+        uint64_t version_buffer_creations = 0u;
     };
 
     struct DynamicMeshStats
@@ -175,11 +177,31 @@ namespace hgl::ecs
         vk::Buffer *identity_l2w_index_ = nullptr;
         vk::Buffer *draw_count_buffer_ = nullptr;
 
+        struct PooledVAB
+        {
+            vk::VAB *buffer = nullptr;
+            uint32_t capacity = 0u;
+        };
+
+        struct PooledIBO
+        {
+            vk::IndexBuffer *buffer = nullptr;
+            uint32_t capacity = 0u;
+        };
+
+        static constexpr uint32_t kMaxPooledBuffersPerKind = 8u;
+
         ManagedArray<Record> records_;
         ManagedArray<Version> versions_;
         ValueArray<Version *> retired_;
         ValueArray<uint32_t> owned_rows_;
         ValueArray<uint32_t> free_rows_;
+        ValueArray<PooledVAB> pooled_position_vabs_;
+        ValueArray<PooledVAB> pooled_color_vabs_;
+        ValueArray<PooledIBO> pooled_index_buffers_;
+        ValueArray<vk::Buffer *> pooled_command_buffers_;
+        ValueArray<vk::Buffer *> pooled_task_buffers_;
+        uint64_t version_buffer_creations_ = 0u;
 
         Record *FindRecord(uint32_t id) const;
         bool Initialize();
@@ -188,7 +210,17 @@ namespace hgl::ecs
         bool DeclareVersionUseCoverage(Version &version);
         bool CloseVersionUseAdmission(Version &version);
         bool VersionUseIsRetired(Version &version);
+        void ForgetVersionIdentities(Version &version);
         void DestroyVersionResources(Version &version, bool forget_identities);
+        vk::VAB *TakePooledVAB(ValueArray<PooledVAB> &pool, uint32_t capacity);
+        void ReturnPooledVAB(ValueArray<PooledVAB> &pool, vk::VAB *buffer, uint32_t capacity);
+        vk::IndexBuffer *TakePooledIBO(uint32_t capacity);
+        void ReturnPooledIBO(vk::IndexBuffer *buffer, uint32_t capacity);
+        vk::Buffer *TakePooledBuffer(ValueArray<vk::Buffer *> &pool);
+        void ReturnPooledBuffer(ValueArray<vk::Buffer *> &pool, vk::Buffer *buffer);
+        void RecycleVersionResources(Version &version);
+        void DestroyPooledResources();
+        uint32_t CountPooledResources() const;
         bool CreateVersion(uint32_t record_id, const AnsiString &name,
                            const scene::DynamicMeshData &data, uint64_t revision, Version *&out_version);
         void ScheduleVersionRetirement(Version *version);
