@@ -71,8 +71,15 @@ static void TestCardRequiresCompleteResources()
     CHECK(ResolveCardShadowProjection(false, config).projection == CardShadowProjection::Disabled);
 
     config.exclude_self = true;
-    CHECK(ValidateCardShadowProxyConfig(config) == CardShadowProxyValidation::UnsupportedSelfExclusion);
-    CHECK(ResolveCardShadowProjection(true, config).validation == CardShadowProxyValidation::UnsupportedSelfExclusion);
+    CHECK(ValidateCardShadowProxyConfig(config) == CardShadowProxyValidation::Ok);
+    CHECK(ResolveCardShadowProjection(true, config).validation == CardShadowProxyValidation::Ok);
+    CHECK(ResolveCardShadowProjection(true, config).projection == CardShadowProjection::SunFacingCard);
+    CHECK(ResolveCardShadowProjection(false, config).projection == CardShadowProjection::Disabled);
+
+    config.selection = CardShadowSelection::Body;
+    CHECK(ValidateCardShadowProxyConfig(config) == CardShadowProxyValidation::Ok);
+    CHECK(ResolveCardShadowProjection(true, config).projection == CardShadowProjection::Body);
+    config.selection = CardShadowSelection::Disabled;
     CHECK(ResolveCardShadowProjection(true, config).projection == CardShadowProjection::Disabled);
 }
 

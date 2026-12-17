@@ -417,10 +417,12 @@ int main()
                     ground_proxy->SetCastShadow(true);
                     ok = Check(ground_proxy->SetCardShadowProxy(card_cfg),
                                "ground card proxy config rejected") && ok;
-                    CardShadowProxyConfig bad = card_cfg;
-                    bad.exclude_self = true;
-                    ok = Check(!ground_proxy->SetCardShadowProxy(bad),
-                               "public exclude_self=true must stay rejected") && ok;
+                    CardShadowProxyConfig accepted = card_cfg;
+                    accepted.exclude_self = true;
+                    ok = Check(ground_proxy->SetCardShadowProxy(accepted),
+                               "public exclude_self=true must be accepted") && ok;
+                    ok = Check(ground_proxy->SetCardShadowProxy(card_cfg),
+                               "restore public card config failed") && ok;
                 }
             }
 

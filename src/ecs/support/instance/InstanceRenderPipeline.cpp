@@ -872,9 +872,21 @@ namespace hgl::ecs
         const auto validation = scene::render::ValidateCardShadowProxyConfig(config);
         if (validation != scene::render::CardShadowProxyValidation::Ok)
         {
-            if (validation == scene::render::CardShadowProxyValidation::UnsupportedSelfExclusion)
-                GLogWarning(u8"[InstanceRenderPipeline] 批次 %u 卡片阴影暂不支持 exclude_self=true（待 E2 接入），配置已拒绝", index);
+            GLogWarning(u8"[InstanceRenderPipeline] 批次 %u 卡片阴影配置无效（validation=%u），配置已拒绝",
+                        index, static_cast<unsigned>(validation));
             return false;
+        }
+        if (config.exclude_self && config.selection == scene::render::CardShadowSelection::SunFacingCard
+         && config.texture.IsValid())
+        {
+            const auto *tex_mgr = context_ && context_->Environment().GetGraphicsContext()
+                ? context_->Environment().GetGraphicsContext()->GetTextureManager() : nullptr;
+            const scene::TextureAsset *asset = tex_mgr ? tex_mgr->ResolveTextureAsset(config.texture) : nullptr;
+            if (!asset || !asset->IsReady())
+            {
+                GLogWarning(u8"[InstanceRenderPipeline] 批次 %u exclude_self=true 的卡片纹理尚未就绪；"
+                            u8"将在资源可用或失败回退时显式报告", index);
+            }
         }
         BatchRecord &record = *batches_[index];
         record.card_shadow_proxy = config;
@@ -982,6 +994,24 @@ namespace hgl::ecs
                 }
             }
         }
+    }
+
+    bool InstanceRenderPipeline::HasPublicCardSelfExclusion() const
+    {
+        for (int i = 0; i < batches_.GetCount(); ++i)
+        {
+            const BatchRecord *record = batches_[i];
+            if (!record || !record->enabled || record->batch.IsEmpty())
+                continue;
+            const auto &config = record->card_shadow_proxy;
+            if (config.selection != scene::render::CardShadowSelection::SunFacingCard
+             || !config.exclude_self)
+                continue;
+            if (scene::render::ValidateCardShadowProxyConfig(config)
+                == scene::render::CardShadowProxyValidation::Ok)
+                return true;
+        }
+        return false;
     }
 
     uint64_t InstanceRenderPipeline::GetShadowCasterRevision()
@@ -1731,9 +1761,14 @@ namespace hgl::ecs
                             : (entity_owned_card
                                 ? record.entity_card_owner
                                 : batch.GetInstanceShadowOwner(n));
+                        const bool public_exclude_self = record.shadow_receive
+                            && record.card_shadow_proxy.exclude_self
+                            && record.card_shadow_proxy.selection == scene::render::CardShadowSelection::SunFacingCard
+                            && scene::render::ValidateCardShadowProxyConfig(record.card_shadow_proxy)
+                                == scene::render::CardShadowProxyValidation::Ok;
                         ::hgl::mtl::MaterialInstanceAddresses row{};
                         row.shadow_bias_multiplier = 1.0f;
-                        row.shadow_flags = record.shadow_exclude_self
+                        row.shadow_flags = (record.shadow_exclude_self || public_exclude_self)
                             ? uint32_t(::hgl::mtl::kMaterialShadowFlagExcludeSelf) : 0u;
                         row.shadow_owner_lo = static_cast<uint32_t>(owner & 0xFFFFFFFFu);
                         row.shadow_owner_hi = static_cast<uint32_t>(owner >> 32u);

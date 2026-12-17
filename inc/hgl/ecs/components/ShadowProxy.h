@@ -25,8 +25,8 @@ namespace hgl::ecs
         bool  cast_shadow        = true;   ///< 是否投射阴影（默认开启）
         float max_cast_distance  = 0.0f;   ///< 最大投射距离（米；<= 0.0f 代表不限/使用场景全局级联）
         bool  receive_shadow     = true;   ///< 是否接收阴影
-        /// Internal/test-only self-exclusion request. Public card config still
-        /// rejects exclude_self=true until the later public-enable task.
+        /// Internal/test-only self-exclusion injection retained for isolated
+        /// gate tests; public requests come from card_shadow_proxy.exclude_self.
         bool  internal_exclude_self_shadow = false;
         float bias_multiplier    = 1.0f;   ///< 局部 Bias 调节倍率（防止特异薄片物体阴影悬浮/acne）
         scene::render::CardShadowProxyConfig card_shadow_proxy{};
@@ -54,12 +54,27 @@ namespace hgl::ecs
         bool CanReceiveShadow() const { return receive_shadow; }
         /// 每帧由完整收集和快路径重新发布，无需拓扑失效。
         void SetReceiveShadow(bool enable) { receive_shadow = enable; }
-        /// Internal/test-only receiver self-exclusion request. It is gated by
-        /// receive_shadow and does not relax public config validation.
+        /// Internal/test-only receiver self-exclusion request retained for
+        /// isolated mask tests. It is gated by receive_shadow.
         void SetInternalShadowExcludeSelf(bool enable) { internal_exclude_self_shadow = enable; }
+        /// Effective receiver request: public SunFacingCard exclude_self is
+        /// active only while the card projection is active and receiving is on.
+        bool IsShadowExcludeSelfRequested() const
+        {
+            if (!receive_shadow)
+                return false;
+            if (internal_exclude_self_shadow)
+                return true;
+            if (!card_shadow_proxy.exclude_self
+             || card_shadow_proxy.selection != scene::render::CardShadowSelection::SunFacingCard)
+                return false;
+            const auto resolved = ResolveShadowProjection();
+            return resolved.validation == scene::render::CardShadowProxyValidation::Ok
+                && resolved.projection == scene::render::CardShadowProjection::SunFacingCard;
+        }
         bool IsInternalShadowExcludeSelfRequested() const
         {
-            return receive_shadow && internal_exclude_self_shadow;
+            return IsShadowExcludeSelfRequested();
         }
 
         // ── 局部偏差 ──

@@ -1,6 +1,6 @@
 # 竖轴卡片阴影代理：自身排除契约与 GPU 原型状态
 
-当前状态（2026-12-17）：C1–C4 已有基础提交；E1 只完成两层光栅与 CPU 参考对拍原型，不是 GPU shader 生产验收。严格自身排除尚未接入生产，`exclude_self=true` 仍被显式拒绝；后续按会话计划的 P1–P7 拆分为稳定 owner 身份、GPU shader 每 tap 采样、生产 CSM 多层接入、缓存/退休、公开启用和最终证据。此前把“尚未开发”当作 P1 阻塞的结论已撤销。
+当前状态（2026-12-18）：P1–P5 已完成并接入生产路径。稳定 owner 身份、GPU shader 每 tap 采样、生产 CSM 双层卡片接入、缓存/条带更新与失败/退休均已通过真实 GPU 验收；`SunFacingCard + exclude_self=true` 已公开启用，并通过 `TestCardShadowPublicExclusionGPU` 验证标准模型与可接收 Billboard 两条路径。仍待完成 P6 有限帧综合示例与 P7 实测证据/全量回归交接。
 
 ## 已确定的契约
 
@@ -55,7 +55,7 @@ C4 基础缓存：卡片批次纳入静态阴影快照（实例数据、纹理�
 2. **P2 `shadow-gpu-pcf`（已完成采样路径与接收身份行）**：采用无需新增全局 descriptor binding 的等价整数通道：owner 以四个 16 位块无损存入 RGBA32F，通过现有浮点 bindless `texture2DArray` 的 `texelFetch` 精确读取；R32F 深度层在 `shadow_owner_sampling.glsl` 中按接收者 owner 逐 tap 选层并与 CPU 参考对拍。`TestCardShadowGpuPcf` 在真实 RX 6700 XT（Vulkan validation 开启）上覆盖 6 组接收者/模式（自身、其他、无身份、抖动、wrap），1536 像素与 CPU 参考一致，记录自身跳过 6128 次、与单层 naive 不同 822 像素，无 validation 错误。生产 per-draw `MaterialInstanceAddresses` 行扩展 `shadow_owner_lo/hi`，GPU 剔除写实体 slot+generation owner，`shadow_pcf` 读取到 `ShadowReceiveParams`；CSM 生产目标、组合普通遮挡和最终 ABI 接入属于 P3。
 3. **P3 `shadow-csm-layers`**：生产 CSM 目标与 caster 输出普通深度和卡片身份/多层；普通无身份 caster 仍保留遮挡；PCF 接入生产 `ShadowInfo`，此时尚不公开启用 `exclude_self`。
 4. **P4 `shadow-csm-cache-life`**：静/动态缓存失效、滚动条带、多级联、多帧在途与资源退休。
-5. **P5 `shadow-enable-exclusion`**：公开启用 `exclude_self=true` 并完成模型/2D 实例双路径 GPU 遮挡矩阵。
+5. **P5 `shadow-enable-exclusion`**：已公开启用 `exclude_self=true`；标准模型接收者经 `ShadowProxy` 配置，2D 实例经 `SetBatchCardShadowProxy + SetBatchShadowReceive` 配置，显式诊断无效身份/缺失渲染能力，并完成 `TestCardShadowPublicExclusionGPU` 模型/Billboard 遮挡矩阵。
 6. **P6/P7**：有限帧综合示例，以及真实 GPU timestamp、实测资源/带宽、全量回归与最终文档交接。
 
 在此之前不得声称卡片代理已支持严格自身排除；CPU 契约、Shader 编译、原型退出码或读回后由 CPU 计算 PCF 均不能替代 GPU 生产路径证据。

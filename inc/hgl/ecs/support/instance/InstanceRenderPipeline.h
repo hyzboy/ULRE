@@ -93,9 +93,9 @@ namespace hgl::ecs
             bool warned_layer = false;
             bool warned_shadow_unsupported = false;
             bool shadow_receive = false; ///< Explicit textured world-space shadow-receiving variant.
-            /// Internal/test-only receiver exclusion request carried into the
-            /// per-instance material row. Public SetBatchCardShadowProxy still
-            /// rejects exclude_self=true; default false preserves behavior.
+            /// Internal/test-only receiver exclusion override carried into the
+            /// per-instance material row. Public requests derive from
+            /// card_shadow_proxy.exclude_self while shadow_receive is active.
             bool shadow_exclude_self = false;
             bool draw_ready = false;
             bool enabled = true;
@@ -263,8 +263,9 @@ namespace hgl::ecs
         /// Explicit optional shadow-receiving variant for textured world-space
         /// billboards. Keeps unlit color/alpha semantics and multiplies only RGB
         /// by the production shadow factor. Requires a bound Texture2DArray.
-        /// Receiving is independent from casting and from self exclusion; the
-        /// public path never enables exclude_self.
+        /// Receiving is independent from casting; exclude_self becomes active
+        /// when the batch has a valid SunFacingCard proxy, receiving is on, and
+        /// the card caster shares the instance's stable owner identity.
         bool SetBatchShadowReceive(uint32_t index, bool enabled);
         bool GetBatchShadowReceive(uint32_t index) const;
 
@@ -291,6 +292,12 @@ namespace hgl::ecs
         /// card projection. External receiver policy is unchanged.
         void SetCardShadowPartitionEnabled(bool enabled) { card_shadow_partition_enabled_ = enabled; }
         bool IsCardShadowPartitionEnabled() const { return card_shadow_partition_enabled_; }
+
+        /// True when any enabled public SunFacingCard caster requests
+        /// exclude_self. CSM uses this to activate the production card-layer
+        /// partition without an internal test switch while keeping legacy
+        /// behavior for exclude_self=false and Inherit/Body/Disabled.
+        bool HasPublicCardSelfExclusion() const;
 
         /// Inspect enabled SunFacingCard batches for a pass mobility filter.
         /// has_casters is true when any such batch has instances. resources_ready

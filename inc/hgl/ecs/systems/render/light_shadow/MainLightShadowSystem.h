@@ -72,6 +72,7 @@ namespace hgl
             // legacy ordinary-depth path and public exclude_self rejection.
             scene::render::CardShadowLayerTargets card_layer_targets[scene::kMaxShadowCascades];
             bool internal_card_shadow_partition_enabled = false;
+            bool consumed_card_partition_enabled = false;
             uint32_t shadow_cascade_count = 0;
             uint32_t card_partition_published_mask = 0;
             uint32_t card_partition_fallback_mask = 0;

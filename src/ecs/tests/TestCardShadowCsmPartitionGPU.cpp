@@ -280,10 +280,12 @@ int main()
         ok = Check(pipeline->SetBatchCardShadowProxy(card_batch, card_cfg),
                    "public card config rejected") && ok;
 
-        CardShadowProxyConfig bad_cfg = card_cfg;
-        bad_cfg.exclude_self = true;
-        ok = Check(!pipeline->SetBatchCardShadowProxy(card_batch, bad_cfg),
-                   "public exclude_self=true must remain rejected") && ok;
+        CardShadowProxyConfig accepted_cfg = card_cfg;
+        accepted_cfg.exclude_self = true;
+        ok = Check(pipeline->SetBatchCardShadowProxy(card_batch, accepted_cfg),
+                   "public exclude_self=true must be accepted") && ok;
+        ok = Check(pipeline->SetBatchCardShadowProxy(card_batch, card_cfg),
+                   "restore public card config failed") && ok;
     }
 
     auto frame = [&]()

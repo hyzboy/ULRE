@@ -24,9 +24,24 @@ namespace hgl::ecs
         const auto validation = scene::render::ValidateCardShadowProxyConfig(config);
         if (validation != scene::render::CardShadowProxyValidation::Ok)
         {
-            if (validation == scene::render::CardShadowProxyValidation::UnsupportedSelfExclusion)
-                GLogWarning(u8"[ShadowProxy] 卡片阴影暂不支持 exclude_self=true（待 E2 接入），配置已拒绝");
+            GLogWarning(u8"[ShadowProxy] 卡片阴影配置无效（validation=%u），配置已拒绝",
+                        static_cast<unsigned>(validation));
             return false;
+        }
+        if (config.exclude_self && config.selection == scene::render::CardShadowSelection::SunFacingCard
+         && owner)
+        {
+            if (auto *context = owner->GetContextAs<ECSContext>())
+            {
+                const scene::render::ShadowOwnerId identity =
+                    scene::render::MakeShadowOwnerIdFromEntity(
+                        owner->GetEntityID(), context->GetShadowOwnerWorldDomain());
+                if (identity == scene::render::kInvalidShadowOwnerId)
+                {
+                    GLogError(u8"[ShadowProxy] reject exclude_self=true: entity owner identity unavailable");
+                    return false;
+                }
+            }
         }
         card_shadow_proxy = config;
         if (auto *context = owner ? owner->GetContextAs<ECSContext>() : nullptr)
@@ -90,6 +105,6 @@ namespace hgl::ecs
     bool GetShadowExcludeSelfRequest(const Entity *owner)
     {
         const ShadowProxy *proxy = GetShadowProxy(owner);
-        return proxy ? proxy->IsInternalShadowExcludeSelfRequested() : false;
+        return proxy ? proxy->IsShadowExcludeSelfRequested() : false;
     }
 }//namespace hgl::ecs

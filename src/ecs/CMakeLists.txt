@@ -966,6 +966,7 @@ add_ecs_test(TestCardShadowCsmPartitionGPU tests/TestCardShadowCsmPartitionGPU.c
 add_ecs_test(TestCardShadowProductionGpuGate tests/TestCardShadowProductionGpuGate.cpp)
 add_ecs_test(TestCardShadowCsmCacheLifeGPU tests/TestCardShadowCsmCacheLifeGPU.cpp)
 add_ecs_test(TestCardShadowCsmRetirementGPU tests/TestCardShadowCsmRetirementGPU.cpp)
+add_ecs_test(TestCardShadowPublicExclusionGPU tests/TestCardShadowPublicExclusionGPU.cpp)
 # c06-bare-render-path：裸 world->Render（交换链主帧）驱动 N 帧后关闭必须收敛。
 # 归因依赖 ResourceUseIndex::DescribeHolders（集合 label + 状态）。
 add_ecs_test(TestBareRenderCloseGPU tests/TestBareRenderCloseGPU.cpp)
@@ -3244,3 +3245,4 @@ if(BUILD_TESTING)
 endif()
 
 endif()  # BUILD_TESTING AND ULRE_BUILD_ECS_TEST_TARGETS
+

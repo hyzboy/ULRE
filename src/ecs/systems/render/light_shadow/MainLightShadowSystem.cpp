@@ -167,6 +167,7 @@ namespace hgl::ecs
         card_partition_fallback_logged_mask = 0;
         card_partition_unavailable_logged_mask = 0;
         card_layer_pass_count = 0;
+        consumed_card_partition_enabled = false;
         shadow_cascade_count = 0;
         if (context)
         {
@@ -212,6 +213,7 @@ namespace hgl::ecs
         if (internal_card_shadow_partition_enabled == enabled)
             return;
         internal_card_shadow_partition_enabled = enabled;
+        consumed_card_partition_enabled = enabled;
         if (shadow_controller)
             shadow_controller->InvalidateStaticCache();
 
@@ -425,7 +427,8 @@ namespace hgl::ecs
             if (auto *instance = dynamic_cast<InstanceRenderPipeline *>(pipeline))
             {
                 instance_pipeline = instance;
-                instance->SetCardShadowPartitionEnabled(internal_card_shadow_partition_enabled);
+                // GetShadowCasterRevision synchronizes entity card proxies so
+                // their public exclude_self config is visible below.
                 const uint64_t instance_revision = instance->GetShadowCasterRevision();
                 if (instance_revision != consumed_instance_shadow_revision)
                 {
@@ -435,11 +438,26 @@ namespace hgl::ecs
             }
         }
 
+        const bool effective_card_partition = internal_card_shadow_partition_enabled
+            || (instance_pipeline && instance_pipeline->HasPublicCardSelfExclusion());
+        if (effective_card_partition != consumed_card_partition_enabled)
+        {
+            consumed_card_partition_enabled = effective_card_partition;
+            shadow_controller->InvalidateStaticCache();
+            if (!effective_card_partition)
+            {
+                for (uint32_t c = 0; c < scene::kMaxShadowCascades; ++c)
+                    card_layer_targets[c].Reset();
+            }
+        }
+        if (instance_pipeline)
+            instance_pipeline->SetCardShadowPartitionEnabled(effective_card_partition);
+
         // P4A: ordinary depth and both card layers share the same cascade
         // update decision (full / cache-hit / dirty strips). Recreated targets
         // invalidate the controller so cached old contents are never treated as
         // a complete snapshot.
-        if (internal_card_shadow_partition_enabled)
+        if (effective_card_partition)
         {
             uint32_t valid_before = 0u;
             for (uint32_t c = 0; c < scene::kMaxShadowCascades; ++c)
@@ -475,12 +493,11 @@ namespace hgl::ecs
 
         shadow_info->shadow_tex.x = active_global_tex;
 
-        if (internal_card_shadow_partition_enabled)
+        card_partition_published_mask = 0;
+        card_partition_fallback_mask = 0;
+        card_partition_unavailable_mask = 0;
+        if (effective_card_partition)
         {
-            card_partition_published_mask = 0;
-            card_partition_fallback_mask = 0;
-            card_partition_unavailable_mask = 0;
-
             for (uint32_t c = 0; c < scene::kMaxShadowCascades; ++c)
             {
                 if (c >= shadow_cascade_count || !IsCascadeEnabled(c))

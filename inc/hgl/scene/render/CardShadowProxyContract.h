@@ -93,8 +93,10 @@ namespace hgl::scene::render
     struct CardShadowProxyConfig
     {
         CardShadowSelection selection = CardShadowSelection::Inherit;
-        /// Self-exclusion is not yet wired into shadow_pcf (E2); requesting
-        /// true is explicitly rejected instead of silently pretending to work.
+        /// Request that the receiver whose stable owner equals this card
+        /// caster's owner skips its own card layer. Meaningful only for
+        /// SunFacingCard; Ignored for Inherit/Body/Disabled. Identity and
+        /// receiver-capability failures are diagnosed on the render path.
         bool exclude_self = false;
         float anchor_local[3] = { 0.0f, 0.0f, 0.0f };
         float width = 0.0f;
@@ -112,7 +114,7 @@ namespace hgl::scene::render
         InvalidSize,
         InvalidAlphaCutoff,
         MissingTexture,
-        UnsupportedSelfExclusion
+        UnsupportedSelfExclusion = MissingTexture + 1
     };
 
     inline CardShadowProxyValidation ValidateCardShadowProxyConfig(const CardShadowProxyConfig &config) noexcept
@@ -124,8 +126,6 @@ namespace hgl::scene::render
             return CardShadowProxyValidation::InvalidSelection;
         if (config.selection != CardShadowSelection::SunFacingCard)
             return CardShadowProxyValidation::Ok;
-        if (config.exclude_self)
-            return CardShadowProxyValidation::UnsupportedSelfExclusion;
         if (!hgl::math::IsFiniteArray(config.anchor_local))
             return CardShadowProxyValidation::InvalidAnchor;
         if (!(config.width > 0.0f) || !(config.height > 0.0f)

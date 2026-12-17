@@ -194,8 +194,8 @@ int main()
         card.height = 4.0f;
         card.alpha_cutoff = 0.5f;
         card.texture = array_handle;
-        ok = Check(!pipeline->SetBatchCardShadowProxy(batch_index, card),
-                   "unsupported exclude_self=true must be rejected") && ok;
+        ok = Check(pipeline->SetBatchCardShadowProxy(batch_index, card),
+                   "public exclude_self=true must be accepted") && ok;
         card.exclude_self = false;
         ok = Check(pipeline->SetBatchCardShadowProxy(batch_index, card), "card config rejected") && ok;
     }
