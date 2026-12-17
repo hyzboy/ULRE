@@ -1,5 +1,10 @@
 # Logging C++20 `std::format` 迁移指南
 
+## 迁移范围
+
+- 引擎 `src/` 与 `inc/` 的日志调用已迁移到 `*F` + `std::format`（预拼接字符串、动态格式转发 helper 除外）。
+- `src/ecs/tests` 与 `src/Tools`（含 `TexConv`）是独立测试/工具，不参与最终游戏产品，**不要求兼容本日志系统**，可继续使用旧接口或自有 STL 日志；旧 `%`/`LogPrintf` 路径因此保留为兼容层。
+
 ## 双轨状态
 
 `CMCore` 日志系统现在同时提供两套前端：
