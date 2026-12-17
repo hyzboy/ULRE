@@ -14,6 +14,8 @@
 
 ## 2. 当前状态及证据
 
+> 时效说明（2026-12-17）：本节保留交接时的历史快照，其中“实例绘制不进入 shadow pass”“遮蔽阴影未接入”等已被后续工作包完成。接手前请先读第 10 节的最新进度、阻塞决策与未完成清单。
+
 | 项目 | 可确认的现状 | 后续需验证或补齐 |
 |---|---|---|
 | 实例变换 | `inc/hgl/scene/ssbo/InstanceTransform.h` 定义五种朝向、两种尺寸和 64B 实例行；批次级组合在 GPU 求值 | 多个视图和阴影 pass 各使用哪套输入 |
@@ -124,6 +126,62 @@ FixedPixelSize 仅继承当前参考尺度算法的能力，并非承诺任意 3
 - 哪些材质覆盖模式真正接通，哪些依赖其他工作包；固定像素实际保证的范围。
 - 关键资源的视图/帧槽身份、同步和退休证据；CSM 缓存如何更新。
 - 可复现测试命令、有限帧运行参数、结果及未验证项目；不要把已有历史运行记录当作本次验收。
+
+## 10. 交接未完成内容整理（2026-12-17）
+
+### 10.1 已落地、可依赖的基线
+
+以下能力已经实现并有 CPU/GPU 回归，不再属于待做项；但它们只覆盖明确写出的范围，不能外推为 Billboard/多视图阴影已经完成：
+
+- 纯颜色离屏 RT、独立离屏世界与多窗口 RT 合成（`MultiWindowRT`、`TestOffscreenColorOnlyGPU`、`TestMultiWindowOffscreenGPU`）已有示例和测试；这是多视图颜色工作的基础，不是同一世界同一批次多视图隔离的证明。
+- `InstanceRenderPipeline` 已进入显式 CSM depth-only shadow pass，支持 **World 朝向 + World 尺寸** 的 Static/Dynamic 批次。视图相关模式仍在 `Render()` 中被明确跳过并诊断，见 `SupportsShadowCasting()`。
+- Opaque、AlphaTest、Dither 三种实例覆盖模式已接入颜色和阴影；纹理数组逐实例 layer、纹理就绪、覆盖切换、静态→动态层和阴影小物体剔除已有测试。Dither 的既定证据只是“相对 Opaque 明显减少透明层写入”，并非透明层绝对零深度，见 10.2。
+- `SmallObjectCullingConfig` 的颜色/阴影阈值独立且默认关闭；线性剔除、静态 HISM、线性/HISM 逐 ID 对拍及失败回退可用。HISM 已迁移到 `CMMath` 通用 `StaticBVH`，当前仅用于静态、World+World 且启用阴影/颜色剔除的查询路径。
+- 静态阴影缓存已按实际可绘制状态失效：纹理不可用/恢复、非 Opaque 纹理内容修订、静态实例数据/开关/层数/覆盖/有效阴影剔除变化会触发更新；动态实例逐帧变化和仅颜色剔除不会失效静态级联。
+- 相关边界与回归命令见 `doc/instance-shadow-hism-contract.md`；综合演示为 `example/Instancing/InstanceShadowShowcase.cpp`，通用 BVH CPU 演示为 `example/ApiValidation/StaticBVHQuery.cpp`。
+
+### 10.2 必须先确认的策略（阻塞后续实现）
+
+| 编号 | 待决定事项 | 当前行为/缺口 | 需要给出的决定 |
+|---|---|---|---|
+| D1 | 视图相关批次如何投射阴影 | FaceCameraLocalY、ScreenParallel、AxisLocked、VelocityAligned，以及 FixedPixelSize 均不进入 shadow pass，首帧告警后跳过 | 在“不投射 / 指定参考观察相机 / 每观察视图独立阴影 / 光源或代理几何”中选择；明确哪些模式与组合支持、默认是否投影 |
+| D2 | 多视图阴影共享还是独立 | 当前每个世界仅一套主光 CSM/ShadowInfo，尚无观察视图阴影归属或独立资源调度 | 共享时指定唯一参考观察视图及消费者；独立时确定视图数量上限、资源预算、缓存和降级策略。不得把 D2 留给实现者静默假定 |
+| D3 | AlphaBlend 阴影策略 | 实例覆盖枚举只有 Opaque/AlphaTest/Dither；AlphaBlend 未默认作为 Opaque caster | 明确不投影，还是定义近似遮罩/代理；透明排序、彩色阴影不在本交接范围 |
+| D4 | Dither 与 FixedPixelSize 的验收口径 | Dither 对不同采样空间是近似覆盖，完全透明层仍可能有少量阈值像素；FixedPixelSize 仍是中心深度参考尺度，不保证斜向/有深度 3D 模型投影包围盒精确恒像素 | 接受现有近似并写明范围，还是要求更严格算法/阈值；明确阴影 Dither 采样空间与“透明”的允许误差、近裁剪/背向/无效 viewport 的期望 |
+
+D1–D4 未确认前，不要把现有 World+World 支持改名为 “Billboard 阴影完成”，也不要先选定某一种策略作为生产默认。
+
+### 10.3 待实施的功能工作包
+
+| 编号 | 工作 | 当前缺口/落点 | 依赖 | 完成判据摘要 |
+|---|---|---|---|---|
+| U1 | 多视图颜色输入隔离 | `BatchRecord` 每批只有一个 `draw_param_row_id`；命令表/纹理绑定表按 `[frame_slot][batch]` 索引，没有 view/pass 维度。同帧第二视图的 `RunBuild` 可覆盖首视图仍在执行的 draw 行/命令数据；`InstanceVisibilityKey` 仅定义契约，未成为实际存储键 | 无，可与 D1 并行 | 同批实例在不同观察相机/viewport 下各自读取正确相机行、投影、viewport、draw 参数和缓冲；覆盖同帧多视图、跨帧在途、重排、resize、相机删除/重建与 validation |
+| U2 | 视图相关阴影的参考观察视图接入 | 即使 `MainLightShadowSystem` 传入 `req.shadow_reference_camera`，实例 shadow 路径当前也不消费它来求 billboard/FixedPixelSize 世界几何；必须先按参考观察相机与 viewport 求几何，再用光源 VP 投影 | D1（若选择不投影，则只需完成明确诊断与跳过验收） | 固定光源移动/旋转参考相机时，cascade 深度和接收面对应参考视图几何，不错误跟随光源相机；FixedPixelSize 使用参考 viewport 而非 shadow map 分辨率；无有效参考视图时不偷用光源相机 |
+| U3 | 视图相关 caster 的缓存与调度 | 当前静态快照不跟踪参考相机/投影/viewport/策略；World 静态缓存机制不可直接套给视图相关几何。若选每视图独立，还需视图级 ShadowInfo、级联目标/贴图、更新状态、缓存身份和生命周期隔离 | D1、D2 | 参考相机或 viewport 变化、实例/纹理/策略改变后无陈旧影子；World 静态缓存不回归；独立方案下两视图结果互不覆盖，共享方案下消费者明确使用参考视图；满足资源同步/退休证据 |
+| U4 | 视图相关模式下的遮罩与逐实例 layer | 当前 AlphaTest/Dither 阴影只覆盖 World+World；视图相关几何接入后需保证颜色与阴影读取同一原始实例身份/layer，并沿用遮罩/覆盖状态语义 | U2、D3、D4 | 透明/不透明 layer 的颜色与阴影相符；AlphaTest 孔洞正确；Dither 满足确认后的近似覆盖；AlphaBlend 按 D3 明确拒绝或投影，不静默变实心 |
+| U5 | 失败路径与退化诊断 | 视图相关模式目前直接整批跳过阴影；尚无参考视图缺失/无效/近裁剪/无效 viewport/退化朝向在阴影路径中的专项验收 | U2、D4 | 无效视图仅跳过受影响绘制并给出可诊断原因，不产生 NaN/无界几何/跨视图借用；其他有效视图继续工作 |
+| U6 | 视图相关可见性剔除（优化项） | 颜色/阴影小物体剔除和 HISM 均以 World+World 为前提，对其他朝向/尺寸保守跳过优化但仍全量绘制；没有视图相关保守 AABB/投影尺寸 | U1、U2、D4；若保持“不剔除”可登记为已知限制 | 若实现：每个观察视图按自己的参考变换保守剔除，不漏绘、不跨视图复用结果；若不做，文档和统计必须明确未启用，不得声称支持 |
+
+### 10.4 尚缺的验证与交付证据
+
+- **多视图颜色 GPU 端到端**：尚无验收证据证明同一世界同一批次在两个不同相机/viewport 同帧绘制、交换绘制顺序、跨帧在途、resize、视图重排及相机删除/重建时互不污染。现有 `GPUInstanceBatch` 的历史单视图/模式冒烟结果和 `MultiWindowRT` 的独立离屏世界结果不能替代此验收。
+- **视图相关阴影 GPU 端到端**：尚无参考观察相机驱动 billboard/FixedPixelSize 阴影的深度图、接收面、viewport 变化、缓存失效测试；没有双观察视图共享/独立策略的实际证据。
+- **遮罩与缓存扩展到视图相关模式**：现有 `TestInstanceShadowGPU` / `TestInstanceVisibilityGPU` / `InstanceShadowShowcase` 只验证 World+World。不要将它们已有的静态级联、纹理内容修订、动态隔离或 HISM 结果直接算作视图相关模式验收。
+- **AlphaBlend、Dither 允许误差与 FixedPixelSize 近似范围**：需按 D3/D4 的决定形成可复现判据；当前没有相应验收结论。
+- **资源时序与错误隔离**：多帧在途、多视图命令/draw 参数/阴影绑定、无效相机/viewport、资源未就绪/销毁重建需在 Vulkan validation 下保存有限帧运行参数和结果；CPU 单测、着色器编译或进程退出码 0 均不能单独证明图像、阴影或同步正确。
+
+### 10.5 建议推进顺序
+
+1. 先完成 D1–D4 决策记录，尤其是：是否需要 billboard 阴影、共享参考相机还是每视图独立、支持哪些朝向×尺寸组合、AlphaBlend 与 Dither/FixedPixelSize 的接受口径。
+2. 在策略讨论并行推进 U1（多视图颜色隔离）及可在纯 CPU/单视图验证的输入身份/生命周期设计；它不以阴影策略为前置。
+3. 按 D1 选择最小垂直切片：若选参考观察相机，先落 U2+U5+U3（单视图参考相机与缓存失效）再扩 U4；若选不投影，落明确诊断并保持 U1、完整记录不支持项。
+4. 只有 D2 选择每视图独立且预算明确后，才实施视图级阴影资源与 U3 独立绑定；否则实现并测试共享参考视图的显式消费者约束。
+5. 最后按 10.4 补端到端 GPU/validation 证据。U6 若不在本次范围，在交接和文档中继续列为保守跳过/未实现，不阻塞前五项的正确性验收。
+
+### 10.6 相关但非本交接核心的基建缺口
+
+- 当前公开 API 只在 `CreateBatch()` 时固定批次 `mobility`，没有运行时 Static↔Dynamic 迁移或销毁批次接口。现有静态阴影快照已限定仅 Static 阴影批次参与；未来若增加迁移/删除入口，必须先清除迁出/删除批次的旧深度并纳入快照测试。
+- `doc/gpu-instance-transform-contract.md` 部分历史验证段落（如旧的粒子示例能力描述）可能早于后续模式扩展；以当前代码与新鲜测试为准，不能直接作为本交接的验收记录。
 
 ## 11. 最新校准（2026-12-17，第 10 节过时项以此为准）
 

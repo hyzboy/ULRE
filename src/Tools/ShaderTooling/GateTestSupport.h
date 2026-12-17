@@ -219,7 +219,11 @@ namespace gate
     //   transform_instance_{facing_fixed_pixels,screen_parallel,
     //   screen_parallel_fixed_pixels,axis_locked,axis_locked_fixed_pixels,
     //   velocity_aligned,velocity_aligned_fixed_pixels}.glsl。
-    constexpr int kGlslModuleCount = 112;
+    // 112 → 115：SunFacingCard 阴影代理新增
+    //   transform_instance_sun_facing.glsl、
+    //   provider/shadow/shadow_owner_sampling.glsl、
+    //   provider/shadow/shadow_poisson.glsl。
+    constexpr int kGlslModuleCount = 115;
 
     // 仓库根路径（由 CMake 注入，避免硬编码盘符）
     static std::string RepoRootPath(const char *suffix)
