@@ -278,6 +278,35 @@ namespace hgl::ecs
             }
         }
 
+        bool BuildInstanceAlphaBlendRequest(uint32_t shader_mode,
+                                            const ::hgl::mtl::MaterialPipelineConfig &base_config,
+                                            ::hgl::mtl::MaterialBuildRequest &request)
+        {
+            request = {};
+            request.recipe = MakeInstanceMaterialRecipe(true);
+            request.recipe.recipe_name = "Instance.Texture2DArray.AlphaBlend";
+            auto &overrides = request.recipe.render_state_overrides;
+            overrides.has_pipeline_config = true;
+            overrides.pipeline_config = base_config;
+            overrides.pipeline_config.cull_mode = VK_CULL_MODE_NONE;
+            overrides.pipeline_config.depth_test = true;
+            overrides.pipeline_config.depth_write = false;
+            overrides.pipeline_config.alpha_blend = true;
+            overrides.pipeline_config.blend_src = VK_BLEND_FACTOR_SRC_ALPHA;
+            overrides.pipeline_config.blend_dst = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+            request.primitive_type = graph::PrimitiveType::Triangles;
+            static const scene::GeometryVertexFormat gvf = MakeInstanceQuadVertexFormat();
+            request.geometry_vertex_format = &gvf;
+            request.has_vertex_node_config_override = true;
+            request.vertex_node_config_override = MakeInstanceNodeConfig(shader_mode);
+            ::hgl::mtl::PassProfileValidationDiagnostic diag{};
+            return ::hgl::mtl::ResolveScenePassProfileRequest(
+                ::hgl::mtl::PassProfileID::ForwardUnlit,
+                graph::ShaderStage::Fragment,
+                ::hgl::mtl::MakeForwardUnlitProfile(),
+                request.render_template_request, diag);
+        }
+
         bool BuildInstanceCoverageRequest(bool shadow,
                                           uint32_t shader_mode,
                                           InstanceRenderPipeline::InstanceCoverageMode coverage,
@@ -698,6 +727,12 @@ namespace hgl::ecs
                     mat_mgr->Release(mode.program);
                 mode = ModeResources{};
             }
+        for (auto &mode : alpha_modes_)
+        {
+            if (mat_mgr && mode.program)
+                mat_mgr->Release(mode.program);
+            mode = ModeResources{};
+        }
         for (auto &row : shadow_receive_modes_)
             for (auto &mode : row)
             {
@@ -821,7 +856,8 @@ namespace hgl::ecs
         if (index >= static_cast<uint32_t>(batches_.GetCount()))
             return false;
         BatchRecord &record = *batches_[index];
-        if (enabled && !record.texture_array.IsValid())
+        if (enabled && (!record.texture_array.IsValid()
+                     || record.coverage_mode == InstanceCoverageMode::AlphaBlend))
             return false;
         record.shadow_receive = enabled;
         return true;
@@ -839,11 +875,16 @@ namespace hgl::ecs
         if (index >= static_cast<uint32_t>(batches_.GetCount()))
             return false;
         if (mode != InstanceCoverageMode::Opaque && mode != InstanceCoverageMode::AlphaTest
-         && mode != InstanceCoverageMode::Dither)
+         && mode != InstanceCoverageMode::Dither && mode != InstanceCoverageMode::AlphaBlend)
             return false;
 
         BatchRecord &record = *batches_[index];
         if (mode != InstanceCoverageMode::Opaque && !record.texture_array.IsValid())
+            return false;
+        if (mode == InstanceCoverageMode::AlphaBlend
+         && (record.shadow_receive
+          || record.card_shadow_proxy.selection == scene::render::CardShadowSelection::SunFacingCard
+          || record.card_shadow_proxy.selection == scene::render::CardShadowSelection::Body))
             return false;
         if (record.coverage_mode == mode)
             return true;
@@ -870,6 +911,15 @@ namespace hgl::ecs
         if (index >= static_cast<uint32_t>(batches_.GetCount()))
             return false;
         const auto validation = scene::render::ValidateCardShadowProxyConfig(config);
+        if (validation == scene::render::CardShadowProxyValidation::Ok
+         && index < static_cast<uint32_t>(batches_.GetCount())
+         && batches_[index]->coverage_mode == InstanceCoverageMode::AlphaBlend
+         && (config.selection == scene::render::CardShadowSelection::SunFacingCard
+          || config.selection == scene::render::CardShadowSelection::Body))
+        {
+            GLogWarning(u8"[InstanceRenderPipeline] AlphaBlend 批次 %u 不支持显式投影/代理阴影", index);
+            return false;
+        }
         if (validation != scene::render::CardShadowProxyValidation::Ok)
         {
             GLogWarning(u8"[InstanceRenderPipeline] 批次 %u 卡片阴影配置无效（validation=%u），配置已拒绝",
@@ -1388,6 +1438,8 @@ namespace hgl::ecs
             bindings[i] = {};
             if (!record.enabled || batch.IsEmpty())
                 continue;
+            if (record.coverage_mode == InstanceCoverageMode::AlphaBlend && (shadow_pass || card_layer_pass))
+                continue;
             if (record.shadow_only && !shadow_pass && !card_layer_pass)
                 continue;
             if (card_layer_pass
@@ -1509,6 +1561,8 @@ namespace hgl::ecs
             uint32_t draw_count = batch.GetUploadedCount(frame_slot);
             bool card_shadow = false;
             bool owner_rows_compacted = false;
+            const bool alpha_blend = !shadow_pass && !card_layer_pass
+                                  && record.coverage_mode == InstanceCoverageMode::AlphaBlend;
             if (use_card_shadow)
             {
                 const auto validation = scene::render::ValidateCardShadowProxyConfig(record.card_shadow_proxy);
@@ -1584,7 +1638,7 @@ namespace hgl::ecs
                 card_shadow = true;
             }
 
-            if (!card_shadow && cull_enabled && SupportsShadowCasting(cfg) && camera_info && viewport)
+            if (!card_shadow && !alpha_blend && cull_enabled && SupportsShadowCasting(cfg) && camera_info && viewport)
             {
                 if (shadow_pass)
                     ++culling_stats_.shadow_passes;
@@ -1734,6 +1788,98 @@ namespace hgl::ecs
                         }
                     }
                 }
+            }
+            if (alpha_blend)
+            {
+                if (!camera_info)
+                {
+                    if (!record.warned_alpha_sort)
+                    {
+                        record.warned_alpha_sort = true;
+                        GLogWarning(u8"[InstanceRenderPipeline] AlphaBlend 批次 %u 缺少观察相机，跳过透明绘制", i);
+                    }
+                    continue;
+                }
+                const uint32_t source_count = batch.GetInstanceCount();
+                const scene::ssbo::InstanceTransformRow *rows = batch.GetRows();
+                const glm::vec3 camera_position(camera_info->pos.x, camera_info->pos.y, camera_info->pos.z);
+                const glm::vec3 raw_view_direction(
+                    camera_info->view_line.x, camera_info->view_line.y, camera_info->view_line.z);
+                const float view_length_sq = glm::dot(raw_view_direction, raw_view_direction);
+                const glm::vec3 view_direction = view_length_sq > 1e-12f
+                    ? raw_view_direction * glm::inversesqrt(view_length_sq)
+                    : glm::vec3(0.0f, -1.0f, 0.0f);
+                alpha_entries_.Clear();
+                alpha_entries_.Reserve(static_cast<int>(source_count));
+                for (uint32_t source = 0u; source < source_count; ++source)
+                {
+                    const scene::ssbo::InstanceTransformRow &instance = rows[source];
+                    AlphaSortEntry entry;
+                    entry.source = source;
+                    entry.depth = glm::dot(glm::vec3(instance.position[0], instance.position[1], instance.position[2])
+                                           - camera_position, view_direction);
+                    alpha_entries_.Add(entry);
+                }
+                alpha_scratch_.Resize(static_cast<int>(source_count));
+                const auto ordered_before = [](const AlphaSortEntry &lhs, const AlphaSortEntry &rhs)
+                {
+                    return lhs.depth > rhs.depth
+                        || (lhs.depth == rhs.depth && lhs.source < rhs.source);
+                };
+                if (source_count > 0u && alpha_scratch_.GetCount() == static_cast<int>(source_count))
+                {
+                    AlphaSortEntry *input = alpha_entries_.GetData();
+                    AlphaSortEntry *output = alpha_scratch_.GetData();
+                    for (uint32_t width = 1u; width < source_count; width <<= 1u)
+                    {
+                        for (uint32_t left = 0u; left < source_count; left += width * 2u)
+                        {
+                            const uint32_t middle = left + width < source_count ? left + width : source_count;
+                            const uint32_t right = left + width * 2u < source_count ? left + width * 2u : source_count;
+                            uint32_t li = left, ri = middle, oi = left;
+                            while (li < middle && ri < right)
+                                output[oi++] = ordered_before(input[li], input[ri]) ? input[li++] : input[ri++];
+                            while (li < middle) output[oi++] = input[li++];
+                            while (ri < right) output[oi++] = input[ri++];
+                        }
+                        AlphaSortEntry *swap = input; input = output; output = swap;
+                    }
+                    if (input != alpha_entries_.GetData())
+                        for (uint32_t k = 0u; k < source_count; ++k)
+                            alpha_entries_[k] = input[k];
+                }
+                alpha_rows_.Clear();
+                alpha_rows_.Reserve(static_cast<int>(source_count));
+                for (uint32_t k = 0u; k < source_count; ++k)
+                    alpha_rows_.Add(rows[alpha_entries_[k].source]);
+                BufferHandle &sorted_slot = record.alpha_sorted_slots[frame_slot];
+                if (!sorted_slot.IsValid())
+                {
+                    const vk::BufferUsageFlags usage = vk::BufferUsageFlagBits::eStorageBuffer
+                                                     | vk::BufferUsageFlagBits::eShaderDeviceAddress;
+                    const AnsiString slot_name = record.name + ".AlphaSorted.Slot" + AnsiString::numberOf(frame_slot);
+                    const vk::ObjectNameBuilder builder(slot_name.c_str());
+                    sorted_slot = buffer_manager_->CreateDeviceBuffer(
+                        builder, usage,
+                        static_cast<VkDeviceSize>(batch.GetCapacity()) * sizeof(scene::ssbo::InstanceTransformRow),
+                        nullptr, vk::BufferAllocPolicy::Auto, vk::SharingMode::Exclusive);
+                }
+                if (!sorted_slot.IsValid()
+                 || !buffer_manager_->WriteDeviceBuffer(
+                        sorted_slot, alpha_rows_.GetData(), 0u,
+                        source_count * static_cast<uint32_t>(sizeof(scene::ssbo::InstanceTransformRow))))
+                {
+                    if (!record.warned_alpha_sort)
+                    {
+                        record.warned_alpha_sort = true;
+                        GLogWarning(u8"[InstanceRenderPipeline] AlphaBlend 批次 %u 排序缓冲写入失败，跳过透明绘制", i);
+                    }
+                    continue;
+                }
+                draw_handle = sorted_slot;
+                draw_addr = buffer_manager_->GetDeviceBufferAddressAligned16(sorted_slot).Resolve();
+                draw_count = source_count;
+                record.warned_alpha_sort = false;
             }
             record.draw_instance_handle = draw_handle;
             record.draw_instance_addr = draw_addr;
@@ -1888,9 +2034,15 @@ namespace hgl::ecs
 
         const uint32_t ring_slots = scene::InstanceBatch::kGPURingSlotCount;
         const uint32_t active_batches = GetBatchCount();
+        for (uint32_t draw_group = 0u; draw_group < 2u; ++draw_group)
         for (uint32_t i = 0; i < active_batches; ++i)
         {
             BatchRecord &record = *batches_[i];
+            const bool alpha_blend_group = draw_group == 1u;
+            if ((record.coverage_mode == InstanceCoverageMode::AlphaBlend) != alpha_blend_group)
+                continue;
+            if (alpha_blend_group && shadow_like_pass)
+                continue;
             if (record.shadow_only && !shadow_like_pass)
                 continue;
             if (!record.enabled || !record.draw_ready || record.batch.IsEmpty() || record.draw_param_row_id[pass_kind] == 0u)
@@ -1957,6 +2109,8 @@ namespace hgl::ecs
             bool custom_card_layer_mode = false;
             if (shadow_pass)
             {
+                if (coverage == InstanceCoverageMode::AlphaBlend)
+                    continue;
                 if (card_shadow)
                 {
                     if (record.card_shadow_proxy.alpha_cutoff == 0.5f)
@@ -2126,6 +2280,25 @@ namespace hgl::ecs
                 }
                 if (!mode->program)
                     continue;
+            }
+            else if (coverage == InstanceCoverageMode::AlphaBlend)
+            {
+                if (!textured || record.shader_mode >= kTransformModeCount)
+                    continue;
+                mode = &alpha_modes_[record.shader_mode];
+                if (!mode->program && !mode->program_attempted)
+                {
+                    mode->program_attempted = true;
+                    auto *mat_mgr = gc->GetMaterialManager();
+                    ::hgl::mtl::MaterialBuildRequest request{};
+                    if (mat_mgr && BuildInstanceAlphaBlendRequest(record.shader_mode, pipeline_config_, request))
+                    {
+                        ::hgl::mtl::NormalizeRecipe(request.recipe);
+                        mode->recipe = request.recipe;
+                        mode->recipe_pipeline = true;
+                        mode->program = mat_mgr->AcquireShaderProgram(request);
+                    }
+                }
             }
             else if (coverage == InstanceCoverageMode::Opaque || !textured)
             {
@@ -2321,6 +2494,13 @@ namespace hgl::ecs
                         continue;
                     buffer_manager_->ReleaseDeviceBuffer(card_slot);
                     card_slot = BufferHandle{};
+                }
+                for (BufferHandle &alpha_slot : record->alpha_sorted_slots)
+                {
+                    if (!alpha_slot.IsValid())
+                        continue;
+                    buffer_manager_->ReleaseDeviceBuffer(alpha_slot);
+                    alpha_slot = BufferHandle{};
                 }
                 for (BufferHandle &mtl_slot : record->material_rows_slots)
                 {

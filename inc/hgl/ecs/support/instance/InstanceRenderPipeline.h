@@ -49,7 +49,8 @@ namespace hgl::ecs
         {
             Opaque = 0,
             AlphaTest = 1,
-            Dither = 2
+            Dither = 2,
+            AlphaBlend = 3
         };
 
         struct SmallObjectCullingConfig
@@ -115,6 +116,8 @@ namespace hgl::ecs
             scene::render::ShadowOwnerId entity_card_owner = scene::render::kInvalidShadowOwnerId;
             BufferHandle card_shadow_slots[scene::InstanceBatch::kGPURingSlotCount]{};
             ValueArray<scene::ssbo::InstanceTransformRow> card_shadow_rows{};
+            BufferHandle alpha_sorted_slots[scene::InstanceBatch::kGPURingSlotCount]{};
+            bool warned_alpha_sort = false;
             scene::render::InstanceStaticHierarchy hierarchy{};
             uint64_t hierarchy_attempt_revision = 0u;
             uint64_t hierarchy_attempt_generation = 0u;
@@ -182,6 +185,7 @@ namespace hgl::ecs
         ModeResources modes_[kTransformModeCount][2]; // [transform mode][0=VertexColor, 1=Texture2DArray]
         ModeResources shadow_modes_[2]; // World + World only; [0=VertexColor, 1=Texture2DArray]
         ModeResources coverage_modes_[kTransformModeCount][2]; // textured AlphaTest / Dither
+        ModeResources alpha_modes_[kTransformModeCount]; // textured AlphaBlend + depth test/no write
         ModeResources shadow_receive_modes_[kTransformModeCount][3]; // textured Opaque/AlphaTest/Dither shadow receiver
         ModeResources masked_shadow_modes_[2]; // textured World+World AlphaTest / Dither
         ModeResources card_shadow_mode_;       // textured vertical-axis light-facing AlphaTest card
@@ -197,6 +201,14 @@ namespace hgl::ecs
         ValueArray<scene::render::ShadowOwnerId> compact_owner_ids_;
         ValueArray<::hgl::mtl::MaterialInstanceAddresses> material_rows_;
         ValueArray<uint32_t> node_stack_;
+        struct AlphaSortEntry
+        {
+            uint32_t source = 0u;
+            float depth = 0.0f;
+        };
+        ValueArray<AlphaSortEntry> alpha_entries_;
+        ValueArray<AlphaSortEntry> alpha_scratch_;
+        ValueArray<scene::ssbo::InstanceTransformRow> alpha_rows_;
         uint64_t shadow_caster_revision_ = 1u;
         ManagedArray<BatchRecord> batches_;
 
