@@ -104,7 +104,7 @@ BUFFER_MANAGER_CREATE_BUFFER(INBO)
 
 #undef BUFFER_MANAGER_CREATE_BUFFER
 
-BufferHandle BufferManager::CreateIBO(const vk::ObjectNameBuilder &name, vk::IndexType index_type, uint32_t count, const void *data, vk::BufferAllocPolicy policy, vk::SharingMode sharing_mode, const std::source_location &loc)
+BufferHandle BufferManager::CreateIndexBuffer(const vk::ObjectNameBuilder &name, vk::IndexType index_type, uint32_t count, const void *data, vk::BufferAllocPolicy policy, vk::SharingMode sharing_mode, const std::source_location &loc)
 {
     vk::Device *device = GetDevice();
 
@@ -120,7 +120,7 @@ BufferHandle BufferManager::CreateIBO(const vk::ObjectNameBuilder &name, vk::Ind
     if (!buffer_slots->ReserveSlotCapacityForRegistration())
         return BufferHandle();
 
-    vk::IndexBuffer *buf = device->CreateIBO(name, index_type, count, data, policy, sharing_mode, vk::BufferUpdateClass::Default, loc);
+    vk::IndexBuffer *buf = device->CreateIndexBuffer(name, index_type, count, data, policy, sharing_mode, vk::BufferUpdateClass::Default, loc);
 
     if (!buf)
         return BufferHandle();
@@ -152,9 +152,9 @@ BufferHandle BufferManager::CreateIBO(const vk::ObjectNameBuilder &name, vk::Ind
     return handle;
 }
 
-BufferHandle BufferManager::CreateIBO(vk::IndexType index_type, uint32_t count, const void *data, vk::BufferAllocPolicy policy, vk::SharingMode sharing_mode, const std::source_location &loc)
+BufferHandle BufferManager::CreateIndexBuffer(vk::IndexType index_type, uint32_t count, const void *data, vk::BufferAllocPolicy policy, vk::SharingMode sharing_mode, const std::source_location &loc)
 {
-    return CreateIBO(vk::ObjectNameBuilder("IBO"), index_type, count, data, policy, sharing_mode, loc);
+    return CreateIndexBuffer(vk::ObjectNameBuilder("IBO"), index_type, count, data, policy, sharing_mode, loc);
 }
 
 vk::BufferBorrow BufferManager::BorrowIBO(BufferHandle handle)

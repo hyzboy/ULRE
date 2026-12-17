@@ -46,7 +46,7 @@ namespace hgl::vk
      * 缓冲登记事务的**唯一实现**：把已创建的载荷提交进 Buffer 句柄表，并把提交成功的
      * 句柄回填给载荷（`BufferOwner::BindHandle`），使「表里的身份」与「载荷自报的身份」同源。
      *
-     * 为什么需要它：`BufferManager::CreateIBO` 原先只做「容量预留 → Reserve → Commit」，
+     * 为什么需要它：`BufferManager::CreateIndexBuffer` 原先只做「容量预留 → Reserve → Commit」，
      * 提交后从不回填句柄，于是生产路径上每个载荷的 `handle_` 恒为无效句柄、
      * `GetBufferVersion()` 恒为 0；视图侧的绑定身份判据（版本、代际、同址重建）只在
      * 「测试自带一份登记代码」时成立，与生产不同源。把整段事务收进本函数后，工厂与
@@ -117,8 +117,8 @@ namespace hgl::vk
                                         const std::source_location &loc = std::source_location::current()) = 0;
 
         /// 无名 IBO（索引缓冲）。返回句柄而非裸指针：所有权在分配器的句柄表里，
-        /// 调用方要拿载荷必须经 `BorrowAllocatorIBO` 取带租约的借用。
-        virtual BufferHandle CreateAllocatorIBO(IndexType index_type, uint32_t index_count, const void *data,
+        /// 调用方要拿载荷必须经 `BorrowAllocatorIndexBuffer` 取带租约的借用。
+        virtual BufferHandle CreateAllocatorIndexBuffer(IndexType index_type, uint32_t index_count, const void *data,
                                                 const std::source_location &loc = std::source_location::current()) = 0;
 
         /// 具名 VAB（几何装配用；名字进调试标记）
@@ -127,12 +127,12 @@ namespace hgl::vk
                                              const std::source_location &loc = std::source_location::current()) = 0;
 
         /// 取一份 IBO 的带租约借用（RAII，析构自动归还）。失效句柄 ⇒ 空借用。
-        virtual BufferBorrow BorrowAllocatorIBO(BufferHandle handle) = 0;
+        virtual BufferBorrow BorrowAllocatorIndexBuffer(BufferHandle handle) = 0;
 
         /// 归还一条 IBO。仍有借用未归还时不销毁，返回 false（调用方可稍后重试）。
-        virtual bool ReleaseAllocatorIBO(BufferHandle handle) = 0;
+        virtual bool ReleaseAllocatorIndexBuffer(BufferHandle handle) = 0;
 
-        /// 归还一条由本分配器创建的 **VAB**（IBO 走 `ReleaseAllocatorIBO`）。
+        /// 归还一条由本分配器创建的 **VAB**（IBO 走 `ReleaseAllocatorIndexBuffer`）。
         virtual void ReleaseAllocatedBuffer(BufferOwner *buffer) = 0;
     };
 }//namespace hgl::vk

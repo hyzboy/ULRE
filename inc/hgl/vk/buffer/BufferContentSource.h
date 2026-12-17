@@ -4,7 +4,7 @@
  * BufferContentSource —— GPU 载荷的**内容来源**（阶段 C11 试点前提）。
  *
  * 为什么需要它：`IndexBuffer` 只保存 type/stride/count，**不保留创建时提交的
- * 索引字节**；`CreateIBO(..., const void *data, ...)` 只表达「上传过这份数据」。
+ * 索引字节**；`CreateIndexBuffer(..., const void *data, ...)` 只表达「上传过这份数据」。
  * 于是「卸载 GPU 载荷后再恢复」缺少可恢复的最新内容 —— 没有镜像就无法证明恢复
  * 的是同一版本，也无从判断 GPU 写后镜像是否已过期。
  *

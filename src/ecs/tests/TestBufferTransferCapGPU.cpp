@@ -182,7 +182,7 @@ namespace
         FillPattern(pattern);
 
         const ObjectNameBuilder ibo_name(tag);
-        IndexBuffer *ibo = f.device->CreateIBO(ibo_name, IndexType::U32, kIndexCount,
+        IndexBuffer *ibo = f.device->CreateIndexBuffer(ibo_name, IndexType::U32, kIndexCount,
                                                pattern, policy);
         if (!Check(ibo != nullptr, "IBO 必须创建成功"))
             return false;

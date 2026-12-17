@@ -292,8 +292,8 @@ namespace
               "GIW-3 销毁末尾必须同时清空句柄与裸指针");
 
         // 创建期必须先拿句柄再借载荷：借用失败要能回滚句柄。
-        Check(OrderedBefore(geo_cpp, "IndexBuffer *CreateIBO(const uint32_t ic",
-                            "ibo_handle=buffer_manager->CreateIBO(",
+        Check(OrderedBefore(geo_cpp, "IndexBuffer *CreateIndexBuffer(const uint32_t ic",
+                            "ibo_handle=buffer_manager->CreateIndexBuffer(",
                             "ibo_borrow=buffer_manager->BorrowIBO(ibo_handle)"),
               "GIW-3 必须先有句柄再借载荷（借用失败要能回滚句柄）");
 

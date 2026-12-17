@@ -401,7 +401,7 @@ namespace
         uint32_t pattern[kSmallCount];
         FillPattern(pattern, seed);
 
-        IndexBuffer *ibo = f.device->CreateIBO(ObjectNameBuilder(name), IndexType::U32,
+        IndexBuffer *ibo = f.device->CreateIndexBuffer(ObjectNameBuilder(name), IndexType::U32,
                                                kSmallCount, pattern,
                                                BufferAllocPolicy::GPUDeviceLocal);
         if (!Check(ibo != nullptr, "小 IBO 必须创建成功"))
@@ -456,7 +456,7 @@ namespace
 
         // 创建期不直接带数据：GPU 上传必须经生产队列取得**完成证明**后再比对，
         // 否则读回可能早于上传完成，比对结果无意义。
-        IndexBuffer *ibo = f.device->CreateIBO(ObjectNameBuilder("ContentMirrorIBO"),
+        IndexBuffer *ibo = f.device->CreateIndexBuffer(ObjectNameBuilder("ContentMirrorIBO"),
                                                IndexType::U32, kSmallCount, nullptr,
                                                BufferAllocPolicy::GPUDeviceLocal);
         if (!Check(ibo != nullptr, "内容镜像轮的 IBO 必须创建成功"))
@@ -545,7 +545,7 @@ namespace
         uint32_t pattern[kSmallCount];
         FillPattern(pattern, seed);
 
-        IndexBuffer *ibo = f.device->CreateIBO(ObjectNameBuilder("ContentWriteIBO"),
+        IndexBuffer *ibo = f.device->CreateIndexBuffer(ObjectNameBuilder("ContentWriteIBO"),
                                                IndexType::U32, kSmallCount, nullptr,
                                                BufferAllocPolicy::CPUVisible);
         if (!Check(ibo != nullptr, "内容写入轮的 IBO 必须创建成功"))
@@ -607,7 +607,7 @@ namespace
     {
         const uint32_t seed = 20260u;
 
-        IndexBuffer *ibo = f.device->CreateIBO(ObjectNameBuilder("RetireBigIBO"), IndexType::U32,
+        IndexBuffer *ibo = f.device->CreateIndexBuffer(ObjectNameBuilder("RetireBigIBO"), IndexType::U32,
                                                kBigCount, nullptr, BufferAllocPolicy::GPUDeviceLocal);
         if (!Check(ibo != nullptr, "大块 IBO 必须创建成功"))
             return false;
@@ -965,7 +965,7 @@ namespace
     {
         const uint32_t seed = 20261u;
 
-        IndexBuffer *ibo = f.device->CreateIBO(ObjectNameBuilder("CancelInflightIBO"),
+        IndexBuffer *ibo = f.device->CreateIndexBuffer(ObjectNameBuilder("CancelInflightIBO"),
                                                IndexType::U32, kBigCount, nullptr,
                                                BufferAllocPolicy::GPUDeviceLocal);
         if (!Check(ibo != nullptr, "撤销轮 IBO 必须创建成功"))

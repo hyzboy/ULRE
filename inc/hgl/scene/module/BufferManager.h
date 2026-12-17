@@ -291,7 +291,7 @@ public:
     bool HasLiveBufferShares(BufferHandle handle) const;
 
     // ── VertexBufferAllocator（下层契约；见 inc/hgl/vk/VertexBufferAllocator.h）──
-    // 方法名刻意与既有 CreateVAB/CreateIBO/Release 区分：本类同时继承 GraphModule
+    // 方法名刻意与既有 CreateVAB/CreateIndexBuffer/Release 区分：本类同时继承 GraphModule
     // 与契约，同名会让 `this->X()` 产生重载歧义。实现全部转发到既有入口，语义不变。
 
     vk::Device * GetAllocatorDevice() override { return GetDevice(); }
@@ -300,20 +300,20 @@ public:
                              const std::source_location &loc) override
     { return CreateVAB(format, vertex_count, nullptr, vk::SharingMode::Exclusive, loc); }
 
-    BufferHandle CreateAllocatorIBO(vk::IndexType index_type, uint32_t index_count, const void *data,
+    BufferHandle CreateAllocatorIndexBuffer(vk::IndexType index_type, uint32_t index_count, const void *data,
                                     const std::source_location &loc) override
-    { return CreateIBO(index_type, index_count, data, vk::SharingMode::Exclusive, loc); }
+    { return CreateIndexBuffer(index_type, index_count, data, vk::SharingMode::Exclusive, loc); }
 
     vk::VAB * CreateAllocatorNamedVAB(const AnsiString &name, VkFormat format, uint32_t vertex_count,
                                   const void *data, vk::BufferAllocPolicy policy,
                                   const std::source_location &loc) override
     { return CreateVAB(vk::ObjectNameBuilder(name), format, vertex_count, data, policy, vk::SharingMode::Exclusive, loc); }
 
-    vk::BufferBorrow BorrowAllocatorIBO(BufferHandle handle) override { return BorrowIBO(handle); }
+    vk::BufferBorrow BorrowAllocatorIndexBuffer(BufferHandle handle) override { return BorrowIBO(handle); }
 
     /// true = 责任已移交（Released/Accepted），调用方可以放弃句柄；
     /// false = 一字未改，句柄仍由调用方承担（不得静默丢弃）。
-    bool ReleaseAllocatorIBO(BufferHandle handle) override
+    bool ReleaseAllocatorIndexBuffer(BufferHandle handle) override
     { return ReleaseIBO(handle) != BufferReleaseStatus::Failed; }
 
     void ReleaseAllocatedBuffer(vk::BufferOwner *buffer) override
@@ -397,13 +397,13 @@ public: // Index Buffer creation（句柄入口）
      * 一律返回无效句柄，且**不留半登记**：已创建的 GPU 缓冲会被就地销毁，
      * 槽位身份与计数一字未动。
      *
-     * 旧的裸指针 `CreateIBO` 家族与 `CreateIBO8/16/32` 便捷重载已随本次改造删除
+     * 旧的裸指针 `CreateIndexBuffer` 家族与 `CreateIndexBuffer8/16/32` 便捷重载已随本次改造删除
      * （后三者要么零调用者，要么走 `IndexBuffer::IsSupport` 明确拒绝的 U8/U16）。
      */
-    BufferHandle CreateIBO(const vk::ObjectNameBuilder &name, vk::IndexType index_type, uint32_t count, const void *data, vk::BufferAllocPolicy policy, vk::SharingMode sm = vk::SharingMode::Exclusive, const std::source_location &loc = std::source_location::current());
-    BufferHandle CreateIBO(vk::IndexType index_type, uint32_t count, const void *data, vk::BufferAllocPolicy policy, vk::SharingMode sm = vk::SharingMode::Exclusive, const std::source_location &loc = std::source_location::current());
-    BufferHandle CreateIBO(vk::IndexType index_type, uint32_t count, const void *data, vk::SharingMode sm = vk::SharingMode::Exclusive, const std::source_location &loc = std::source_location::current()) { return CreateIBO(index_type, count, data, vk::BufferAllocPolicy::Auto, sm, loc); }
-    BufferHandle CreateIBO(vk::IndexType index_type, uint32_t count, vk::SharingMode sm = vk::SharingMode::Exclusive, const std::source_location &loc = std::source_location::current()) { return CreateIBO(index_type, count, nullptr, sm, loc); }
+    BufferHandle CreateIndexBuffer(const vk::ObjectNameBuilder &name, vk::IndexType index_type, uint32_t count, const void *data, vk::BufferAllocPolicy policy, vk::SharingMode sm = vk::SharingMode::Exclusive, const std::source_location &loc = std::source_location::current());
+    BufferHandle CreateIndexBuffer(vk::IndexType index_type, uint32_t count, const void *data, vk::BufferAllocPolicy policy, vk::SharingMode sm = vk::SharingMode::Exclusive, const std::source_location &loc = std::source_location::current());
+    BufferHandle CreateIndexBuffer(vk::IndexType index_type, uint32_t count, const void *data, vk::SharingMode sm = vk::SharingMode::Exclusive, const std::source_location &loc = std::source_location::current()) { return CreateIndexBuffer(index_type, count, data, vk::BufferAllocPolicy::Auto, sm, loc); }
+    BufferHandle CreateIndexBuffer(vk::IndexType index_type, uint32_t count, vk::SharingMode sm = vk::SharingMode::Exclusive, const std::source_location &loc = std::source_location::current()) { return CreateIndexBuffer(index_type, count, nullptr, sm, loc); }
 
     /// 取带租约的 IBO 借用（RAII）。句柄失效 / 载荷不是 IBO ⇒ 空借用。
     vk::BufferBorrow BorrowIBO(BufferHandle handle);

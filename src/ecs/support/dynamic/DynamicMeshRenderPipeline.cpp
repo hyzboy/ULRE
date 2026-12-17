@@ -765,7 +765,7 @@ namespace hgl::ecs
         version.ibo = TakePooledIBO(icap);
         if(!version.ibo)
         {
-            version.ibo = device_->CreateIBO(vk::ObjectNameBuilder(name + ":DynamicIndex"),
+            version.ibo = device_->CreateIndexBuffer(vk::ObjectNameBuilder(name + ":DynamicIndex"),
                                              vk::IndexType::U32, icap, nullptr,
                                              vk::BufferAllocPolicy::CPUVisible);
             ++version_buffer_creations_;

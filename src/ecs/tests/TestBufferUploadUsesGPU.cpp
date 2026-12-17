@@ -484,7 +484,7 @@ namespace
 
         RoundBuffers res(deferred);
 
-        IndexBuffer *ibo = static_cast<IndexBuffer *>(res.Own(f.device->CreateIBO(
+        IndexBuffer *ibo = static_cast<IndexBuffer *>(res.Own(f.device->CreateIndexBuffer(
             ObjectNameBuilder("UploadUsesIBO"), IndexType::U32, kIndexCount, pattern,
             BufferAllocPolicy::GPUDeviceLocal)));
         if (!Check(ibo != nullptr, "GPUDeviceLocal IBO 必须创建成功"))
@@ -805,7 +805,7 @@ namespace
         uint32_t pattern[kIndexCount];
         FillPattern(pattern, 4321u);
 
-        IndexBuffer *ibo = f.device->CreateIBO(ObjectNameBuilder("ContentBypass"),
+        IndexBuffer *ibo = f.device->CreateIndexBuffer(ObjectNameBuilder("ContentBypass"),
                                                IndexType::U32, kIndexCount, pattern,
                                                BufferAllocPolicy::CPUVisible);
 

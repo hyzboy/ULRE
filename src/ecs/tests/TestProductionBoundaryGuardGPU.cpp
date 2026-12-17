@@ -202,7 +202,7 @@ namespace
               "PG-1 初始化阶段不应有异线程访问记录");
 
         // ── 前置：在拥有者线程建一个真实 IBO 并取一份份额 ────────────────
-        const BufferHandle ibo = bm->CreateIBO(IndexType::U32, 16, nullptr,
+        const BufferHandle ibo = bm->CreateIndexBuffer(IndexType::U32, 16, nullptr,
                                                BufferAllocPolicy::Auto);
         if (!Check(ibo.IsValid(), "前置：拥有者线程必须能创建 IBO"))
         {

@@ -164,7 +164,7 @@ vk::IndexBuffer *GeometryData::InitIBO(const int ic,vk::IndexType it,const AnsiS
             return(nullptr);
     }
 
-    ibo=CreateIBO(ic,it,name);
+    ibo=CreateIndexBuffer(ic,it,name);
 
     if(!ibo)
         return(nullptr);
@@ -215,11 +215,11 @@ namespace
             DestroyIBO();
         }
 
-        vk::IndexBuffer *CreateIBO(const uint32_t ic,const vk::IndexType &it,const AnsiString &name) override
+        vk::IndexBuffer *CreateIndexBuffer(const uint32_t ic,const vk::IndexType &it,const AnsiString &name) override
         {
             if(!device)return(nullptr);
 
-            return device->CreateIBO(vk::ObjectNameBuilder(name),it,ic,nullptr,policy);
+            return device->CreateIndexBuffer(vk::ObjectNameBuilder(name),it,ic,nullptr,policy);
         }
 
         /// device 直连路径：本对象自持所有权（尚未迁入句柄表，由 R4 承接）。
@@ -322,11 +322,11 @@ namespace
             DestroyIBO();
         }
 
-        vk::IndexBuffer *CreateIBO(const uint32_t ic,const vk::IndexType &it,const AnsiString &name) override
+        vk::IndexBuffer *CreateIndexBuffer(const uint32_t ic,const vk::IndexType &it,const AnsiString &name) override
         {
             if(!buffer_manager)return(nullptr);
 
-            ibo_handle=buffer_manager->CreateIBO(vk::ObjectNameBuilder(name),it,ic,nullptr,policy);
+            ibo_handle=buffer_manager->CreateIndexBuffer(vk::ObjectNameBuilder(name),it,ic,nullptr,policy);
 
             if(!ibo_handle.IsValid())
                 return(nullptr);
@@ -535,7 +535,7 @@ namespace
             }
         }
 
-        vk::IndexBuffer *CreateIBO(const uint32_t ic,const vk::IndexType &it,const AnsiString &/*name*/) override
+        vk::IndexBuffer *CreateIndexBuffer(const uint32_t ic,const vk::IndexType &it,const AnsiString &/*name*/) override
         {
             if(!vdm)
                 return(nullptr);

@@ -78,22 +78,22 @@ namespace
     static_assert(std::is_base_of_v<BufferOwner, IndexBuffer>,
                   "rhp-buffer-owner IndexBuffer 必须是 BufferOwner 的子类");
 
-    static_assert(std::is_same_v<decltype(((VertexBufferAllocator *)nullptr)->CreateAllocatorIBO(
+    static_assert(std::is_same_v<decltype(((VertexBufferAllocator *)nullptr)->CreateAllocatorIndexBuffer(
                                      IndexType::U32, 0u, nullptr)),
                                  BufferHandle>,
                   "rhp-buffer-owner 分配契约的 IBO 入口必须返回句柄，不得回吐裸指针");
 
-    static_assert(std::is_same_v<decltype(((VertexBufferAllocator *)nullptr)->BorrowAllocatorIBO(
+    static_assert(std::is_same_v<decltype(((VertexBufferAllocator *)nullptr)->BorrowAllocatorIndexBuffer(
                                      BufferHandle())),
                                  BufferBorrow>,
                   "rhp-buffer-owner 取 IBO 载荷必须经带租约的借用");
 
-    static_assert(std::is_same_v<decltype(((VertexBufferAllocator *)nullptr)->ReleaseAllocatorIBO(
+    static_assert(std::is_same_v<decltype(((VertexBufferAllocator *)nullptr)->ReleaseAllocatorIndexBuffer(
                                      BufferHandle())),
                                  bool>,
                   "rhp-buffer-owner 归还 IBO 必须可判定（仍有借用时不销毁）");
 
-    static_assert(std::is_same_v<decltype(((BufferManager *)nullptr)->CreateIBO(IndexType::U32, 0u)),
+    static_assert(std::is_same_v<decltype(((BufferManager *)nullptr)->CreateIndexBuffer(IndexType::U32, 0u)),
                                  BufferHandle>,
                   "rhp-buffer-owner BufferManager 的 IBO 创建入口必须返回句柄");
 
@@ -130,7 +130,7 @@ namespace
         }
     };
 
-    // 生产登记事务本身：与 `BufferManager::CreateIBO` 调用的是同一个函数，不是副本。
+    // 生产登记事务本身：与 `BufferManager::CreateIndexBuffer` 调用的是同一个函数，不是副本。
     BufferHandle Register(BufferSlotMap &map, BufferOwner *payload)
     {
         return CommitBufferRegistration(map, payload);
@@ -1110,7 +1110,7 @@ namespace
                               "BufferReleaseStatus::Failed"),
               "BO-13 只有责任已移交才允许置空句柄与观察指针（Failed 必须保留）");
         Check(SegmentContains(data_src, "IndexBuffer *GeometryData::InitIBO",
-                              "ibo=CreateIBO(ic,it,name);", "return(nullptr)"),
+                              "ibo=CreateIndexBuffer(ic,it,name);", "return(nullptr)"),
               "BO-13 旧 IBO 退不掉时重建必须 fail-closed，不得泄漏旧身份");
     }
 
@@ -1416,7 +1416,7 @@ namespace
         }
 
         Check(CountOccurrences(bm_src, "CommitManagedRegistration(buf)") == 4,
-              "BO-17 CreateIBO / Buffer 宏 / CreateDeviceBuffer / RegisterDeviceBuffer 必须经发布前登记（含生命周期记录）");
+              "BO-17 CreateIndexBuffer / Buffer 宏 / CreateDeviceBuffer / RegisterDeviceBuffer 必须经发布前登记（含生命周期记录）");
         Check(CountOccurrences(bm_src, "buffer_slots->CommitRegistration(") == 0,
               "BO-17 工厂不得再自带一份提交事务（副本会与载荷身份脱节）");
         Check(CountOccurrences(bm_src, "BindHandle(") == 0,
@@ -2658,12 +2658,12 @@ namespace
         }
         Check(SegmentContains(gd_src,
                               "~GeometryDataPrivateBuffer()",
-                              "IndexBuffer *CreateIBO",
+                              "IndexBuffer *CreateIndexBuffer",
                               "BufferLifecycleAccess::Destroy(vab)"),
               "BO-26 GeometryDataPrivateBuffer 析构必须 delete vab");
         Check(SegmentContains(gd_src,
                               "~GeometryDataPrivateBuffer()",
-                              "IndexBuffer *CreateIBO",
+                              "IndexBuffer *CreateIndexBuffer",
                               "DestroyIBO()"),
               "BO-26 GeometryDataPrivateBuffer 析构必须调用 DestroyIBO");
 
@@ -2684,7 +2684,7 @@ namespace
         Check(SegmentContains(vdm_src,
                               "VertexDataManager::~VertexDataManager()",
                               "VertexDataManager destroyed.",
-                              "ReleaseAllocatorIBO(ibo_handle)"),
+                              "ReleaseAllocatorIndexBuffer(ibo_handle)"),
               "BO-26 VDM 析构 allocator 路径必须归还 IBO 句柄");
         Check(SegmentContains(vdm_src,
                               "VertexDataManager::~VertexDataManager()",
@@ -2833,7 +2833,7 @@ namespace
 
         // 29d：两阶段事务预留仍存在
         Check(CountOccurrences(bm_src, "ReserveSlotCapacityForRegistration()") >= 2,
-              "BO-29 CreateVAB/CreateIBO 必须有容量预留");
+              "BO-29 CreateVAB/CreateIndexBuffer 必须有容量预留");
 
         // 29e：Release 无句柄时拒绝（不走旧路径）
         Check(SegmentContains(bm_src, "BufferReleaseStatus BufferManager::Release(vk::BufferOwner *buf)",

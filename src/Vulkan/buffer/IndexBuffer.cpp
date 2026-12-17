@@ -34,7 +34,7 @@ const bool Device::CheckIndexType(const IndexType it,const VkDeviceSize &vertex_
     return(false);
 }
 
-IndexBuffer *Device::CreateIBO(const ObjectNameBuilder &name, IndexType index_type, uint32_t count, const void *data, BufferAllocPolicy policy, SharingMode sharing_mode, BufferUpdateClass update_class, const std::source_location &loc)
+IndexBuffer *Device::CreateIndexBuffer(const ObjectNameBuilder &name, IndexType index_type, uint32_t count, const void *data, BufferAllocPolicy policy, SharingMode sharing_mode, BufferUpdateClass update_class, const std::source_location &loc)
 {
     if(count==0)return(nullptr);
 
@@ -113,9 +113,9 @@ IndexBuffer *Device::CreateIBO(const ObjectNameBuilder &name, IndexType index_ty
     return AdmitBufferPayload(ibo, name, loc);
 }
 
-IndexBuffer *Device::CreateIBO(IndexType index_type,uint32_t count,const void *data,BufferAllocPolicy policy,SharingMode sharing_mode,BufferUpdateClass update_class, const std::source_location &loc)
+IndexBuffer *Device::CreateIndexBuffer(IndexType index_type,uint32_t count,const void *data,BufferAllocPolicy policy,SharingMode sharing_mode,BufferUpdateClass update_class, const std::source_location &loc)
 {
-    return CreateIBO(ObjectNameBuilder("IBO"), index_type, count, data, policy, sharing_mode, update_class, loc);
+    return CreateIndexBuffer(ObjectNameBuilder("IBO"), index_type, count, data, policy, sharing_mode, update_class, loc);
 }
 
 }//namespace hgl::vk

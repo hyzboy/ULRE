@@ -70,7 +70,7 @@ namespace hgl::scene
             {
                 // 析构是最后一次请求；未被受理（无权威）时如实记录，不把
                 // 「调用过释放」当成「责任已移交」。
-                if (!allocator->ReleaseAllocatorIBO(ibo_handle))
+                if (!allocator->ReleaseAllocatorIndexBuffer(ibo_handle))
                     LogErrorF("VertexDataManager: IBO 释放未被受理，责任未能移交");
 
                 ibo_handle = BufferHandle();
@@ -169,13 +169,13 @@ namespace hgl::scene
         {
             if (allocator)
             {
-                ibo_handle=allocator->CreateAllocatorIBO(index_type,ibo_size,nullptr);
-                ibo_borrow=allocator->BorrowAllocatorIBO(ibo_handle);
+                ibo_handle=allocator->CreateAllocatorIndexBuffer(index_type,ibo_size,nullptr);
+                ibo_borrow=allocator->BorrowAllocatorIndexBuffer(ibo_handle);
                 ibo=static_cast<vk::IndexBuffer *>(ibo_borrow.Get());
             }
             else
             {
-                ibo=device->CreateIBO(index_type,ibo_size);
+                ibo=device->CreateIndexBuffer(index_type,ibo_size);
             }
             if(!ibo)
             {
