@@ -72,7 +72,7 @@ DeviceMemory::DeviceMemory(VkDevice dev,VkDeviceMemory dm,const VkMemoryRequirem
     persistent_ptr      =nullptr;
     pool_owner          =nullptr;
     pool_chunk          =nullptr;
-    pool_node           =nullptr;
+    pool_allocation     =hgl::RangeAllocation();
 
     is_mapped=false;  // Initially not mapped
     mapped_ptr=nullptr; // No mapped pointer initially
@@ -86,7 +86,7 @@ DeviceMemory::DeviceMemory(VkDevice dev,VkDeviceMemory dm,const VkMemoryRequirem
 
 DeviceMemory::DeviceMemory(VkDevice dev,VkDeviceMemory dm,VkDeviceSize offset,VkDeviceSize alloc_size,
                            void *persistent_base,const VkMemoryRequirements &mr,const uint32 i,const uint32_t p,const VkDeviceSize cas,
-                           DeviceMemoryPool *pool,DeviceMemoryPoolChunk *chunk,void *node)
+                           DeviceMemoryPool *pool,DeviceMemoryPoolChunk *chunk,const hgl::RangeAllocation &allocation)
 {
     device=dev;
     memory=dm;
@@ -103,7 +103,7 @@ DeviceMemory::DeviceMemory(VkDevice dev,VkDeviceMemory dm,VkDeviceSize offset,Vk
     persistent_ptr      =persistent_base;
     pool_owner          =pool;
     pool_chunk          =chunk;
-    pool_node           =node;
+    pool_allocation     =allocation;
 
     is_mapped=false;
     mapped_ptr=nullptr;
@@ -126,7 +126,7 @@ DeviceMemory::~DeviceMemory()
         // 池化子分配：底层 VkDeviceMemory 由 DeviceMemoryPool 持有，
         // 析构时由池归还区间与解除持久映射，不在这里 Untrack/Unmap/Free。
         if(pool_owner && pool_chunk)
-            pool_owner->ReleaseAllocation(pool_chunk,pool_node);
+            pool_owner->ReleaseAllocation(pool_chunk,pool_allocation);
 
         return;
     }

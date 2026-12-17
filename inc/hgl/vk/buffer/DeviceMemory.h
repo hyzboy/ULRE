@@ -4,6 +4,7 @@
 #include<hgl/vk/VK.h>
 #include<hgl/log/Log.h>
 #include<hgl/vk/VkContractAliases.h>
+#include<hgl/type/RangeAllocator.h>
 namespace hgl::vk{
 
 class DeviceMemoryPool;
@@ -59,7 +60,7 @@ class DeviceMemory
     void *                  persistent_ptr = nullptr;  ///< 指向本子分配起始处的持久映射指针
     DeviceMemoryPool *      pool_owner = nullptr;
     DeviceMemoryPoolChunk * pool_chunk = nullptr;
-    void *                  pool_node = nullptr;
+    hgl::RangeAllocation    pool_allocation; ///< 在 chunk 区间分配器中的身份句柄
 
     bool                    is_mapped;  // Track mapping state to avoid double map/unmap
     void *                  mapped_ptr; // Store mapped pointer for reuse
@@ -72,7 +73,7 @@ private:
     DeviceMemory(VkDevice dev,VkDeviceMemory dm,const VkMemoryRequirements &mr,const uint32 i,const uint32_t p,const VkDeviceSize cas);
     DeviceMemory(VkDevice dev,VkDeviceMemory dm,VkDeviceSize offset,VkDeviceSize alloc_size,
                  void *persistent_base,const VkMemoryRequirements &mr,const uint32 i,const uint32_t p,const VkDeviceSize cas,
-                 DeviceMemoryPool *pool,DeviceMemoryPoolChunk *chunk,void *node);
+                 DeviceMemoryPool *pool,DeviceMemoryPoolChunk *chunk,const hgl::RangeAllocation &allocation);
 
 public:
 

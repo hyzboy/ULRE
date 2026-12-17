@@ -2,7 +2,7 @@
 
 #include<hgl/vk/VK.h>
 #include<hgl/vk/buffer/DeviceMemory.h>
-#include<hgl/type/BlockAllocator.h>
+#include<hgl/type/RangeAllocator.h>
 #include<hgl/type/ValueArray.h>
 #include<hgl/sync/Mutex.h>
 #include<hgl/vk/VkContractAliases.h>
@@ -14,13 +14,13 @@ namespace hgl::vk
 
     /**
      * 一块由 DeviceMemoryPool 持有的物理 VkDeviceMemory Chunk。
-     * 内部用 hgl::BlockAllocator 以固定块粒度切分子分配区间。
+     * 内部用 hgl::RangeAllocator 以固定块粒度切分子分配区间。
      */
     struct DeviceMemoryPoolChunk
     {
         VkDeviceMemory      memory = VK_NULL_HANDLE;
         VkDeviceSize        size = 0;
-        hgl::BlockAllocator allocator;
+        hgl::RangeAllocator allocator;
 
         void *              mapped_ptr = nullptr;   ///< 持久映射基址（仅 HOST_VISIBLE Chunk）
         bool                persistent_mapped = false;
@@ -47,7 +47,7 @@ namespace hgl::vk
      *
      * - 按 (Kind::Buffer|Image, memoryTypeIndex, alloc_flags) 分桶，天然隔离
      *   bufferImageGranularity 与 BDA 分配标志；
-     * - 复用 CMCore hgl::BlockAllocator 以固定 4096B 块切分 Chunk；
+     * - 复用 CMCore hgl::RangeAllocator 以固定 4096B 块切分 Chunk；
      * - HOST_VISIBLE Chunk 创建时持久化 vkMapMemory，避免同一 VkDeviceMemory 多次 Map；
      * - 大块或超大对齐请求直通独占 vkAllocateMemory，不进入池；
      * - 物理 VkDeviceMemory 的 TrackObject/UntrackObject 仅由本池在 Chunk
@@ -102,7 +102,7 @@ namespace hgl::vk
                                      const ObjectNameBuilder &name,
                                      const std::source_location &loc = std::source_location::current());
 
-        void                ReleaseAllocation(DeviceMemoryPoolChunk *chunk,void *node);
+        void                ReleaseAllocation(DeviceMemoryPoolChunk *chunk,const hgl::RangeAllocation &allocation);
         DeviceMemoryPoolStats GetStats() const;
         void                Shutdown();
     };

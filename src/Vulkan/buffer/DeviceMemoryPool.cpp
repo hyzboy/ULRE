@@ -73,7 +73,7 @@ namespace hgl::vk
         chunk->size = chunk_size;
         chunk->bucket = bucket;
 
-        if(!chunk->allocator.Init(block_count))
+        if(!chunk->allocator.Init(static_cast<uint64>(block_count),1))
         {
             delete chunk;
             return nullptr;
@@ -245,16 +245,16 @@ namespace hgl::vk
                 if(!chunk)
                     continue;
 
-                BlockAllocator::UserNode *node = chunk->allocator.Acquire(blocks);
-                if(!node)
+                hgl::RangeAllocation allocation;
+                if(!chunk->allocator.Acquire(static_cast<uint64>(blocks),allocation))
                     continue;
 
-                const VkDeviceSize chunk_offset = static_cast<VkDeviceSize>(node->GetStart()) * kBlockSize;
+                const VkDeviceSize chunk_offset = static_cast<VkDeviceSize>(allocation.GetOffset()) * kBlockSize;
                 const VkDeviceSize bind_offset = hgl_align(chunk_offset,align);
 
                 if(bind_offset + req.size > chunk->size)
                 {
-                    chunk->allocator.Release(node);
+                    chunk->allocator.Release(allocation);
                     continue;
                 }
 
@@ -273,7 +273,7 @@ namespace hgl::vk
                                           non_coherent_atom_size,
                                           this,
                                           chunk,
-                                          node);
+                                          allocation);
 
                 ++chunk->live_allocations;
                 ++stats.sub_alloc_count;
@@ -286,10 +286,10 @@ namespace hgl::vk
                 DeviceMemoryPoolChunk *chunk = CreateChunk(bucket,name,loc);
                 if(chunk)
                 {
-                    BlockAllocator::UserNode *node = chunk->allocator.Acquire(blocks);
-                    if(node)
+                    hgl::RangeAllocation allocation;
+                    if(chunk->allocator.Acquire(static_cast<uint64>(blocks),allocation))
                     {
-                        const VkDeviceSize chunk_offset = static_cast<VkDeviceSize>(node->GetStart()) * kBlockSize;
+                        const VkDeviceSize chunk_offset = static_cast<VkDeviceSize>(allocation.GetOffset()) * kBlockSize;
                         const VkDeviceSize bind_offset = hgl_align(chunk_offset,align);
 
                         if(bind_offset + req.size <= chunk->size)
@@ -309,7 +309,7 @@ namespace hgl::vk
                                                       non_coherent_atom_size,
                                                       this,
                                                       chunk,
-                                                      node);
+                                                      allocation);
 
                             ++chunk->live_allocations;
                             ++stats.sub_alloc_count;
@@ -318,7 +318,7 @@ namespace hgl::vk
                         }
                         else
                         {
-                            chunk->allocator.Release(node);
+                            chunk->allocator.Release(allocation);
                         }
                     }
 
@@ -347,15 +347,14 @@ namespace hgl::vk
         return result;
     }
 
-    void DeviceMemoryPool::ReleaseAllocation(DeviceMemoryPoolChunk *chunk,void *node)
+    void DeviceMemoryPool::ReleaseAllocation(DeviceMemoryPoolChunk *chunk,const hgl::RangeAllocation &allocation)
     {
-        if(!chunk || !node)
+        if(!chunk || !allocation.IsValid())
             return;
 
         MutexLock lock(&mutex);
 
-        BlockAllocator::UserNode *user_node = static_cast<BlockAllocator::UserNode *>(node);
-        if(!chunk->allocator.Release(user_node))
+        if(!chunk->allocator.Release(allocation))
             return;
 
         if(chunk->live_allocations > 0)
@@ -367,7 +366,8 @@ namespace hgl::vk
         ++stats.sub_release_count;
 
         if(chunk->live_allocations == 0
-           && chunk->allocator.GetFreeCount() == chunk->allocator.GetMaxCount())
+           && chunk->allocator.GetStats().active_ranges == 0
+           && chunk->allocator.GetStats().free_units == chunk->allocator.GetStats().capacity)
         {
             Bucket *bucket = static_cast<Bucket *>(chunk->bucket);
             if(bucket)
