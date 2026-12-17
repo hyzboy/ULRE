@@ -176,20 +176,20 @@ enum class DescriptorType:uint32
     //  imageStore(myStorageImage, ivec2(x, y), vec4(1.0, 0.0, 0.0, 1.0));    //写入像素
     RWImage             =VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
 
-    // 只读数组，对应glsl中的samplerBuffer
+    // 只读texel缓冲，对应glsl中的samplerBuffer
     // 如
     //  layout(set = 0, binding = 4) uniform samplerBuffer myTexelBuffer;
     //
     //  vec4 color=texelFetch(myTexelBuffer,texelIndex);
-    Array               =VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER,
+    UniformTexelBuffer  =VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER,
 
-    // 可读写数组，对应glsl中的imageBuffer
+    // 可读写texel缓冲，对应glsl中的imageBuffer
     // 如
     //  layout(set = 0, binding = 5) uniform imageBuffer myStorageBuffer;
     //
     //  float val = imageLoad(myStorageBuffer, index).x;  // 读取
     //  imageStore(myStorageBuffer, index, vec4(val * 2.0));  // 写入
-    RWArray             =VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER,
+    StorageTexelBuffer  =VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER,
 
     UBO                 =VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
     SSBO                =VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
