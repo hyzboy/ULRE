@@ -285,7 +285,8 @@ int main()
             ok = Check(pipeline->GetStats(mesh_id, stats), "取得更新后统计失败") && ok;
         ok = Check(stats.revision == 2u && stats.published_revision == 2u && stats.draw_index_count == 3u,
                    "同容量更新后版本和有效索引数必须更新") && ok;
-        ok = Check(stats.gpu_index_capacity == 384u, "未超容量时不得重分配") && ok;
+        ok = Check(stats.gpu_index_capacity == 384u, "同容量版本保持既有容量粒度") && ok;
+        ok = Check(stats.retirement_pending >= 1u, "版本切换后旧 GPU 版本必须进入待退休") && ok;
         ok = Check(ScanPixels(target, pixels), "更新后读回失败") && ok;
         ok = Check(pixels.nonblack > 80u && pixels.dominant_green > 20u && pixels.dominant_red == 0u,
                    "缩小更新后只能绘制新版本内容") && ok;
@@ -337,7 +338,7 @@ int main()
             ok = Check(stats.draw_vertex_count == 390u && stats.draw_index_count == 390u
                        && stats.draw_groups == 3u && stats.drawable && stats.last_sync_ok,
                        "扩容后的有效数量与 192 组边界必须正确") && ok;
-            ok = Check(stats.retirement_pending >= 1u, "扩容必须先建后换并登记旧资源退休") && ok;
+            ok = Check(stats.retirement_pending == 0u, "空版本后的新版本没有仍存活的旧 GPU 版本") && ok;
             ok = Check(ScanPixels(target, pixels), "扩容后读回失败") && ok;
             ok = Check(pixels.nonblack > 1000u, "扩容后的网格必须绘制") && ok;
             GLogInfo(u8"[DynamicMeshGPU] grown pixels nonblack=%u caps=(%u,%u) retired=%llu",
@@ -425,12 +426,16 @@ int main()
 
             ok = Check(pipeline->RemoveMesh(mesh_b) && pipeline->RemoveMesh(mesh_c), "移除多条动态网格失败") && ok;
             if (ok)
+                ok = Check(pipeline->GetStats(mesh_b, stats_b) && pipeline->GetStats(mesh_c, stats_c),
+                           "取得多条移除后待退休统计失败") && ok;
+            ok = Check(!stats_b.active && !stats_c.active && stats_b.drawable == false && stats_c.drawable == false
+                       && stats_b.retirement_pending >= 1u && stats_c.retirement_pending >= 1u,
+                       "移除的多条动态网格立即不可绘制并等待退休") && ok;
+            if (ok)
                 ok = RenderFrame();
             if (ok)
-                ok = Check(pipeline->GetStats(mesh_b, stats_b) && pipeline->GetStats(mesh_c, stats_c),
-                           "取得多条移除后统计失败") && ok;
-            ok = Check(!stats_b.active && !stats_c.active && stats_b.drawable == false && stats_c.drawable == false,
-                       "移除的多条动态网格不得继续可绘制") && ok;
+                ok = Check(!pipeline->GetStats(mesh_b, stats_b) && !pipeline->GetStats(mesh_c, stats_c),
+                           "退休完成后多条移除记录必须消失") && ok;
             ok = Check(ScanPixels(target, pixels), "移除多条动态网格后读回失败") && ok;
             ok = Check(pixels.dominant_red == 0u && pixels.dominant_blue == 0u && pixels.dominant_green > 20u,
                        "移除两条记录后仅保留未移除的绿色动态网格") && ok;
@@ -507,7 +512,15 @@ int main()
             ok = Check(pixels.dominant_red > 20u, "组边界网格必须绘制") && ok;
             ok = Check(pipeline->RemoveMesh(mesh_d), "移除组边界网格失败") && ok;
             if (ok)
+                ok = Check(pipeline->GetStats(mesh_d, stats_d), "移除待退休期间仍可查询其状态") && ok;
+            if (ok)
+                ok = Check(!stats_d.active && !stats_d.drawable && stats_d.draw_index_count == 0u
+                           && stats_d.retirement_pending >= 1u,
+                           "移除后立即停止绘制，等待 GPU 用途证据收敛") && ok;
+            if (ok)
                 ok = RenderFrame();
+            if (ok)
+                ok = Check(!pipeline->GetStats(mesh_d, stats_d), "退休完成后移除记录不得继续存在") && ok;
             if (ok)
                 ok = Check(ScanPixels(target, pixels), "移除组边界网格后读回失败") && ok;
             ok = Check(pixels.dominant_red == 0u && pixels.dominant_green > 20u,
@@ -540,20 +553,30 @@ int main()
         if (ok)
             ok = Check(pipeline->RemoveMesh(mesh_id), "移除动态网格失败") && ok;
         if (ok)
+            ok = Check(pipeline->GetStats(mesh_id, stats), "移除后立即查询待退休记录失败") && ok;
+        ok = Check(!stats.active && !stats.drawable && stats.draw_index_count == 0u
+                   && stats.retirement_pending >= 1u,
+                   "移除后不得再可绘制，并保留待退休证据") && ok;
+        ok = Check(!pipeline->PublishMerged(mesh_id, &parts[1], 1u), "已移除网格不得再发布") && ok;
+        if (ok)
             ok = RenderFrame();
         if (ok)
-            ok = Check(pipeline->GetStats(mesh_id, stats), "取得移除后统计失败") && ok;
-        ok = Check(!stats.active && !stats.drawable && stats.draw_index_count == 0u, "移除后不得再可绘制") && ok;
-        ok = Check(!pipeline->PublishMerged(mesh_id, &parts[1], 1u), "已移除网格不得再发布") && ok;
-        ok = Check(ScanPixels(target, pixels), "移除后读回失败") && ok;
-        ok = Check(pixels.nonblack == 0u, "移除后必须停止绘制") && ok;
+            ok = Check(!pipeline->GetStats(mesh_id, stats), "退休完成后移除记录不得继续存在") && ok;
         if (ok)
+            ok = Check(ScanPixels(target, pixels), "移除后读回失败") && ok;
+        ok = Check(pixels.nonblack == 0u, "移除后必须停止绘制") && ok;
+        DynamicMeshPipelineStats pipe{};
+        if (pipeline)
+            pipeline->GetPipelineStats(pipe);
+        for (uint32_t frame = 0u; frame < 8u && pipe.pending_retirement != 0u; ++frame)
         {
-            for (uint32_t frame = 0u; frame < 8u && stats.retirement_pending != 0u; ++frame)
-                ok = RenderFrame() && ok;
-            ok = Check(pipeline->GetStats(mesh_id, stats), "取得最终退休统计失败") && ok;
-            ok = Check(stats.retirement_pending == 0u, "全部旧几何必须在各自证明水位后退出退休队列") && ok;
+            ok = RenderFrame() && ok;
+            if (pipeline)
+                pipeline->GetPipelineStats(pipe);
         }
+        ok = Check(ok && pipe.pending_retirement == 0u, "全部旧版本必须在用途证据收敛后退出退休队列") && ok;
+        ok = Check(pipe.active_records == 0u && pipe.live_versions == 0u && pipe.record_count == 0u,
+                   "退休后的移除记录及活动版本必须回收") && ok;
     }
 
     const auto prepared = app.PrepareClose();

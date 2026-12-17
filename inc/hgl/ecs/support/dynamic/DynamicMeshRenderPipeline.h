@@ -15,6 +15,16 @@ namespace hgl::ecs
 {
     class ECSContext;
 
+    struct DynamicMeshPipelineStats
+    {
+        uint32_t record_count = 0u;
+        uint32_t active_records = 0u;
+        uint32_t live_versions = 0u;
+        uint32_t pending_retirement = 0u;
+        uint32_t owned_rows = 0u;
+        uint32_t free_rows = 0u;
+    };
+
     struct DynamicMeshStats
     {
         bool exists = false;
@@ -47,9 +57,9 @@ namespace hgl::ecs
      * 每条记录通过单命令 IndirectCount 提交，确保 shader 的 gl_DrawID 恒为 0，
      * 不复用直接 DrawMeshTasks 可能残留的批次序号。
      *
-     * CPU 发布只产生新快照；Build 阶段按需整表写入或先建后换 GPU 资源。替换下来的
-     * Geometry 按已证明完成水位退休；其 MeshDrawParams/AABB 行以有限阈值进入池的
-     * 有界退休队列，水位越过阈值后回收，证明不足时留待关闭静默点。
+     * CPU 发布只产生新快照；Build 阶段创建独立的完整 GPU 版本（VAB/IBO、参数/AABB 行、
+     * draw command、indirect command），全部准备成功后才切换。旧版本关闭用途准入，按
+     * ResourceUseIndex 汇合的录制/在途用途证据退休；证据未收敛时保留并可重试。
      */
     class DynamicMeshRenderPipeline final : public RenderPipelineBase
     {
@@ -87,16 +97,41 @@ namespace hgl::ecs
         bool RemoveMesh(uint32_t id);
 
         bool GetStats(uint32_t id, DynamicMeshStats &out) const;
+        void GetPipelineStats(DynamicMeshPipelineStats &out) const;
         bool IsShutdownDeferred() const { return shutdown_deferred_; }
 
     private:
+
+        struct Version
+        {
+            uint32_t owner_record_id = 0u;
+            uint32_t row_id = 0u;
+            vk::VAB *position_vab = nullptr;
+            vk::VAB *color_vab = nullptr;
+            vk::IndexBuffer *ibo = nullptr;
+            vk::Buffer *command_buffer = nullptr;
+            vk::Buffer *task_buffer = nullptr;
+            scene::BoundingVolumes bounds{};
+            uint32_t vertex_capacity = 0u;
+            uint32_t index_capacity = 0u;
+            uint32_t vertex_count = 0u;
+            uint32_t index_count = 0u;
+            uint32_t draw_groups = 0u;
+            uint64_t revision = 0u;
+            bool identity_closed = false;
+
+            Version() {}
+            ~Version() {}
+        };
 
         struct Record
         {
             uint32_t id = 0u;
             AnsiString name;
             scene::DynamicMeshData cpu;
+            Version *current = nullptr;
             bool active = true;
+            bool retiring = false;
             bool dirty = false;
             bool drawable = false;
             bool culled = false;
@@ -104,23 +139,10 @@ namespace hgl::ecs
             scene::DynamicMeshStatus last_status = scene::DynamicMeshStatus::Ok;
             uint64_t revision = 0u;
             uint64_t published_revision = 0u;
-            uint32_t gpu_vertex_capacity = 0u;
-            uint32_t gpu_index_capacity = 0u;
             uint32_t draw_vertex_count = 0u;
             uint32_t draw_index_count = 0u;
             uint32_t draw_groups = 0u;
-            scene::Geometry *geometry = nullptr;
-            vk::Buffer *command_buffer = nullptr;
-            vk::Buffer *task_buffer = nullptr;
-
-            Record() {}
-            ~Record() {}
-        };
-
-        struct RetiredGeometry
-        {
-            scene::Geometry *geometry = nullptr;
-            uint64_t ready_epoch = UINT64_MAX;
+            scene::BoundingVolumes published_bounds{};
         };
 
         ECSContext *context_ = nullptr;
@@ -140,19 +162,24 @@ namespace hgl::ecs
         vk::Buffer *draw_count_buffer_ = nullptr;
 
         ManagedArray<Record> records_;
-        ValueArray<RetiredGeometry> retired_;
+        ManagedArray<Version> versions_;
+        ValueArray<Version *> retired_;
+        ValueArray<uint32_t> owned_rows_;
+        ValueArray<uint32_t> free_rows_;
 
         Record *FindRecord(uint32_t id) const;
         bool Initialize();
+        bool AcquireRow(uint32_t &out_row_id);
+        void ReturnRowToFreeList(uint32_t row_id);
+        bool DeclareVersionUseCoverage(Version &version);
+        bool CloseVersionUseAdmission(Version &version);
+        bool VersionUseIsRetired(Version &version);
+        void DestroyVersionResources(Version &version, bool forget_identities);
+        bool CreateVersion(uint32_t record_id, const AnsiString &name,
+                           const scene::DynamicMeshData &data, uint64_t revision, Version *&out_version);
+        void ScheduleVersionRetirement(Version *version);
+        void PumpRetiredVersions();
+        void ReapRetiredRecords();
         bool SyncRecord(Record &record);
-        bool WriteGeometryData(scene::Geometry *geometry,
-                               const scene::DynamicMeshVertex *vertices, uint32_t vertex_count,
-                               const uint32_t *indices, uint32_t index_count);
-        bool WriteDrawCounts(scene::Geometry *geometry, uint32_t vertex_count, uint32_t index_count);
-        bool EnsureCommandBuffer(Record &record);
-        bool WriteDrawGroups(Record &record, uint32_t groups);
-        uint64_t MakeRetireEpoch() const;
-        void FlushRetired(uint64_t proven_completed, bool proof_all);
-        static uint32_t RoundCapacity(uint32_t needed, uint32_t granule, uint32_t current);
     };
 }
