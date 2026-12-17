@@ -644,6 +644,7 @@ add_ulre_unit_test(TestResourceDomainResolve tests/TestResourceDomainResolve.cpp
 add_ulre_unit_test(TestSlotMapCapacity tests/TestSlotMapCapacity.cpp)
 add_ulre_unit_test(TestArenaRangePool tests/TestArenaRangePool.cpp LIBS ULRE.Vulkan)
 add_ulre_unit_test(TestRangeAllocator tests/TestRangeAllocator.cpp LIBS ULRE.Vulkan)
+add_ulre_unit_test(TestRangeCore tests/TestRangeCore.cpp)
 
 # 强类型位掩码模板（Phase F）：Flags<BitType> 位运算与 Vulkan 核心掩码注册。
 add_ulre_unit_test(TestFlags tests/TestFlags.cpp)
@@ -2659,6 +2660,13 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestRangeAllocator
         PROPERTIES LABELS "ecs;resource_handle;buffer" TIMEOUT 120)
+
+    add_test(
+        NAME TestRangeCore
+        COMMAND TestRangeCore)
+    set_tests_properties(
+        TestRangeCore
+        PROPERTIES LABELS "ecs;core;range" TIMEOUT 120)
 
     # 强类型位掩码模板（Phase F）
     add_test(
