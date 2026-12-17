@@ -123,4 +123,17 @@ namespace hgl::scene
         out_address = manager->GetDeviceBufferAddressAligned16(slot.buffer).Resolve();
         return out_address != 0u;
     }
+
+    bool InstanceBatch::GetDrawSource(BufferManager *manager, uint32_t frame_slot,
+                                      InstanceDrawSourceView &out) const
+    {
+        out = InstanceDrawSourceView{};
+        uint64_t address = 0u;
+        if (!GetGPUAddress(manager, address, frame_slot))
+            return false;
+        out.buffer = GetGPUBufferHandle(frame_slot);
+        out.device_address = address;
+        out.instance_count = GetUploadedCount(frame_slot);
+        return out.IsDirectValid();
+    }
 }//namespace hgl::scene

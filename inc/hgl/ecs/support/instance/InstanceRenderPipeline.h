@@ -172,9 +172,7 @@ namespace hgl::ecs
             bool draw_ready = false;
             bool enabled = true;
             BufferHandle compact_slots[scene::InstanceBatch::kGPURingSlotCount]{};
-            BufferHandle draw_instance_handle{};
-            uint64_t draw_instance_addr = 0u;
-            uint32_t draw_instance_count = 0u;
+            scene::InstanceDrawSourceView draw_source{};
             /// Per-instance MaterialInstanceAddresses rows carrying receiver ShadowOwnerId.
             BufferHandle material_rows_slots[kPassKindCount]{};
             uint64_t material_rows_addr[kPassKindCount]{};

@@ -18,6 +18,28 @@ namespace hgl::scene
     /// 持有一份独立 storage buffer（Frame-in-flight Ring）。同一帧槽只在其数据版本
     /// 落后时上传，静态批次在全部帧槽各自首传一次后不再重传。
     /// 批次不保存 CPU 生成的 4x4 世界矩阵；变换由 shader 的批次策略求值。
+    /// Read-only instance draw source consumed by renderers. CPU-staged batches
+    /// populate the direct fields; GPU-only producers may later provide an
+    /// indirect buffer/address without exposing staging rows.
+    struct InstanceDrawSourceView
+    {
+        BufferHandle buffer{};
+        uint64_t device_address = 0u;
+        uint32_t instance_count = 0u;
+        BufferHandle indirect_buffer{};
+        uint64_t indirect_address = 0u;
+        uint64_t indirect_offset = 0u;
+
+        bool IsDirectValid() const
+        {
+            return buffer.IsValid() && device_address != 0u && instance_count != 0u;
+        }
+        bool HasIndirect() const
+        {
+            return indirect_buffer.IsValid() && indirect_address != 0u;
+        }
+    };
+
     class InstanceBatch
     {
     public:
@@ -235,5 +257,9 @@ namespace hgl::scene
         /// 取得指定帧槽可供 shader BDA 使用的 16B 对齐地址；未上传/空批/失效返回 false。
         bool GetGPUAddress(BufferManager *manager, uint64_t &out_address,
                            const uint32_t frame_slot = 0u) const;
+
+        /// Produce the read-only draw source view for the given frame slot.
+        bool GetDrawSource(BufferManager *manager, uint32_t frame_slot,
+                           InstanceDrawSourceView &out) const;
     };
 }//namespace hgl::scene

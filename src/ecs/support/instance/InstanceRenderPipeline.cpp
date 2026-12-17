@@ -1057,9 +1057,7 @@ namespace hgl::ecs
         record.warned_reference_camera = false;
         record.draw_ready = false;
         record.enabled = false;
-        record.draw_instance_handle = BufferHandle{};
-        record.draw_instance_addr = 0u;
-        record.draw_instance_count = 0u;
+        record.draw_source = scene::InstanceDrawSourceView{};
         record.coverage_mode = InstanceCoverageMode::Opaque;
         record.batch.Reset();
         record.active = false;
@@ -2026,13 +2024,13 @@ namespace hgl::ecs
             if (!batch.UploadToGPU(buffer_manager_, record.name.c_str(), frame_slot))
                 continue;
 
-            uint64_t instance_addr = 0u;
-            if (!batch.GetGPUAddress(buffer_manager_, instance_addr, frame_slot))
+            scene::InstanceDrawSourceView draw_source{};
+            if (!batch.GetDrawSource(buffer_manager_, frame_slot, draw_source))
                 continue;
 
-            uint64_t draw_addr = instance_addr;
-            BufferHandle draw_handle = batch.GetGPUBufferHandle(frame_slot);
-            uint32_t draw_count = batch.GetUploadedCount(frame_slot);
+            uint64_t draw_addr = draw_source.device_address;
+            BufferHandle draw_handle = draw_source.buffer;
+            uint32_t draw_count = draw_source.instance_count;
             bool card_shadow = false;
             bool owner_rows_compacted = false;
             const bool alpha_blend = !shadow_pass && !card_layer_pass
@@ -2355,9 +2353,9 @@ namespace hgl::ecs
                 draw_count = source_count;
                 EnsureAlphaSortState(record).warned_alpha_sort = false;
             }
-            record.draw_instance_handle = draw_handle;
-            record.draw_instance_addr = draw_addr;
-            record.draw_instance_count = draw_count;
+            record.draw_source.buffer = draw_handle;
+            record.draw_source.device_address = draw_addr;
+            record.draw_source.instance_count = draw_count;
 
             // Build per-instance material rows carrying stable receiver owners.
             // Rows follow the final draw order (compacted rows keep their
@@ -2537,9 +2535,9 @@ namespace hgl::ecs
 
             // The build step has already resolved the compacted visible row buffer
             // (or the full raw buffer when no instances were removed).
-            const BufferHandle instance_handle = record.draw_instance_handle;
-            if (!instance_handle.IsValid() || record.draw_instance_count == 0u
-             || record.draw_instance_addr == 0u)
+            const scene::InstanceDrawSourceView &draw_source = record.draw_source;
+            const BufferHandle instance_handle = draw_source.buffer;
+            if (!draw_source.IsDirectValid())
                 continue;
 
             const scene::ssbo::InstanceTransformBatchConfig &cfg = record.batch.GetConfig();
@@ -2866,7 +2864,7 @@ namespace hgl::ecs
                 record.material_rows_addr[pass_kind],
                 reference_cam_row);
 
-            const uint32_t instance_count = record.draw_instance_count;
+            const uint32_t instance_count = draw_source.instance_count;
             if (instance_count == 0u)
                 continue;
 
