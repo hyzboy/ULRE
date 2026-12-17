@@ -136,7 +136,6 @@ class TextureCmdBuffer;
 class ComputeCmdBuffer;
 
 class RenderPass;
-class DeviceRenderPassManage;
 
 class Fence;
 class Semaphore;
@@ -230,14 +229,11 @@ enum class DynamicState:uint32_t
     ENUM_CLASS_RANGE(Viewport,LineStipple)
 };
 
-class ShaderResource;
 class ShaderModule;
 class ShaderModuleMap;
 
 class ShaderProgram;
 class Pipeline;
-
-struct VAConfig;
 
 struct VertexInputFormat;
 using VIF=VertexInputFormat;

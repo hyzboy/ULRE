@@ -87,7 +87,6 @@ namespace hgl::vk
     class DeviceMemory;
     class Queue;
     class DeviceQueueCompletionOracle;
-    class DeviceRenderPassManage;
     struct DeviceRetireVerdict;
     struct DomainCloseVerdict;
     class Fence;
@@ -168,7 +167,6 @@ namespace hgl::vk
     class ShaderModule;
     class ShaderModuleMap;
     class ShaderProgram;
-    class ShaderResource;
     struct ShutdownBlockage;
     class StagedBuffer;
     class SubmissionCompletionOracle;
@@ -230,7 +228,6 @@ namespace hgl::vk
     struct UseSetReservation;
     class UseSetSubmitGroup;
     struct UseSetUseEvidence;
-    struct VAConfig;
     class VKDebugOut;
     class VertexAttribBuffer;
     struct VertexAttribDataPtr;
