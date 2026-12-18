@@ -5,7 +5,7 @@
 //   2) 曲线每帧变化时只在 CPU 重算 SplineMeshSection 并写入 BufferRangePool 的不可变 Range；
 //   3) 分段复合碰撞代理同步到 ModelCollisionProxyComponent + JoltPhysicsSystem，
 //      动态小球落在实时变形的道路/管道上发生滚动与碰撞；
-//   4) [1]/[2]/[3] 切换 Pipe / Cube / Plane 道路；Space 暂停；[ ] 调节分段数；B 重置小球。
+//   4) [1]/[2]/[3]/[4] 切换 Pipe / Cube / Plane 道路 / 2D Ribbon 道路；Space 暂停；[ ] 调节分段数；B 重置小球。
 #include<hgl/ecs/core/Context.h>
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/components/CameraComponent.h>
@@ -86,6 +86,27 @@ namespace
         }
         return MakeHermiteCurve(points, kNodeCount, false);
     }
+
+    CurveData BuildAnimatedRibbon2DCurve(const double t)
+    {
+        constexpr uint32_t kNodeCount = 6u;
+        math::Vector3f points[kNodeCount];
+        float widths[kNodeCount];
+        for(uint32_t i = 0u; i < kNodeCount; ++i)
+        {
+            const float u = static_cast<float>(i) / static_cast<float>(kNodeCount - 1u);
+            const float x = -6.0f + 12.0f * u;
+            const float y = 0.85f * std::sin(static_cast<float>(t) * 0.55f + u * 3.2f);
+            points[i] = math::Vector3f(x, y, 0.0f);
+            widths[i] = 1.0f + 0.35f * std::sin(static_cast<float>(t) * 0.9f + u * 5.0f);
+        }
+
+        CurveData curve = MakeHermiteCurve(points, kNodeCount, false);
+        curve.space = CurveSpace::Curve2D;
+        for(uint32_t i = 0u; i < kNodeCount; ++i)
+            curve.nodes[static_cast<int>(i)].attributes.width = widths[i];
+        return curve;
+    }
 }
 
 class SplineMeshShowcaseApp final : public ulre_example::ExampleAppBase
@@ -95,6 +116,7 @@ class SplineMeshShowcaseApp final : public ulre_example::ExampleAppBase
         Pipe = 0,
         Cube,
         PlaneRoad,
+        Ribbon2D,
         Count
     };
 
@@ -105,7 +127,7 @@ class SplineMeshShowcaseApp final : public ulre_example::ExampleAppBase
     FontSourceLease hud_font;
     TextComponent *hud = nullptr;
 
-    uint32_t source_ids[3]{};
+    uint32_t source_ids[4]{};
     uint32_t active_mesh = 0u;
     ShowMode mode = ShowMode::PlaneRoad;
     uint32_t section_count = 48u;
@@ -126,6 +148,7 @@ class SplineMeshShowcaseApp final : public ulre_example::ExampleAppBase
     bool prev_1 = false;
     bool prev_2 = false;
     bool prev_3 = false;
+    bool prev_4 = false;
     bool prev_space = false;
     bool prev_left = false;
     bool prev_right = false;
@@ -140,6 +163,7 @@ class SplineMeshShowcaseApp final : public ulre_example::ExampleAppBase
             case ShowMode::Pipe: return "Pipe(Tube)";
             case ShowMode::Cube: return "Cube";
             case ShowMode::PlaneRoad: return "PlaneRoad";
+            case ShowMode::Ribbon2D: return "Ribbon2D";
             default: return "Unknown";
         }
     }
@@ -173,7 +197,16 @@ class SplineMeshShowcaseApp final : public ulre_example::ExampleAppBase
         road.width_segments = 3u;
         source_ids[static_cast<uint32_t>(ShowMode::PlaneRoad)] = pipeline->CreateSourceMesh(road);
 
-        return source_ids[0] != 0u && source_ids[1] != 0u && source_ids[2] != 0u;
+        SplineMeshSourceDesc ribbon{};
+        ribbon.shape = SplineSourceShape::Ribbon2D;
+        ribbon.length = 8.0f;
+        ribbon.width = 2.6f;
+        ribbon.thickness = 0.14f;
+        ribbon.length_segments = 32u;
+        ribbon.width_segments = 8u;
+        source_ids[static_cast<uint32_t>(ShowMode::Ribbon2D)] = pipeline->CreateSourceMesh(ribbon);
+
+        return source_ids[0] != 0u && source_ids[1] != 0u && source_ids[2] != 0u && source_ids[3] != 0u;
     }
 
     bool SelectMode(const ShowMode new_mode)
@@ -218,6 +251,12 @@ class SplineMeshShowcaseApp final : public ulre_example::ExampleAppBase
             return false;
 
         const float amplitude = paused ? 0.35f : 1.0f;
+        if(mode == ShowMode::Ribbon2D)
+        {
+            const CurveData ribbon_curve = BuildAnimatedRibbon2DCurve(paused ? 0.0 : elapsed);
+            return pipeline->PublishRibbon2D(active_mesh, ribbon_curve, section_count, math::Vector3f(0.0f, 0.0f, 1.0f));
+        }
+
         const CurveData curve = BuildAnimatedCurve(elapsed, amplitude);
 
         CurveBakeOptions bake{};
@@ -416,6 +455,8 @@ class SplineMeshShowcaseApp final : public ulre_example::ExampleAppBase
             SelectMode(ShowMode::Cube);
         if(KeyPressed(input->IsKeyDown(io::KeyboardButton::_3), prev_3))
             SelectMode(ShowMode::PlaneRoad);
+        if(KeyPressed(input->IsKeyDown(io::KeyboardButton::_4), prev_4))
+            SelectMode(ShowMode::Ribbon2D);
 
         if(KeyPressed(input->IsKeyDown(io::KeyboardButton::Space), prev_space))
             paused = !paused;
@@ -445,7 +486,7 @@ class SplineMeshShowcaseApp final : public ulre_example::ExampleAppBase
         pipeline->GetPipelineStats(pipe);
 
         U16String text = U16_TEXT("== SplineMeshShowcase ==\n");
-        text += U16_TEXT("[1] Pipe  [2] Cube  [3] PlaneRoad   [Space] ");
+        text += U16_TEXT("[1] Pipe  [2] Cube  [3] PlaneRoad  [4] Ribbon2D   [Space] ");
         text += paused ? U16_TEXT("继续") : U16_TEXT("暂停");
         text += U16_TEXT("   [ / ] 段数=");
         text += U16String::numberOf(section_count);
@@ -454,7 +495,9 @@ class SplineMeshShowcaseApp final : public ulre_example::ExampleAppBase
         {
             case ShowMode::Pipe: text += U16_TEXT("Pipe(Tube)"); break;
             case ShowMode::Cube: text += U16_TEXT("Cube"); break;
-            default: text += U16_TEXT("PlaneRoad"); break;
+            case ShowMode::PlaneRoad: text += U16_TEXT("PlaneRoad"); break;
+            case ShowMode::Ribbon2D: text += U16_TEXT("Ribbon2D"); break;
+            default: text += U16_TEXT("Unknown"); break;
         }
         if(have_mesh)
         {
@@ -584,6 +627,8 @@ public:
                 mode = ShowMode::Cube;
             else if(strcmp(m, "road") == 0 || strcmp(m, "3") == 0)
                 mode = ShowMode::PlaneRoad;
+            else if(strcmp(m, "ribbon") == 0 || strcmp(m, "ribbon2d") == 0 || strcmp(m, "4") == 0)
+                mode = ShowMode::Ribbon2D;
         }
 
         if(!SelectMode(mode))
