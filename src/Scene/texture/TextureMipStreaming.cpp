@@ -236,7 +236,7 @@ namespace hgl::scene
 
     bool PlanTextureMipChunk(const TextureMipLayout &layout, const TextureMipPlan &plan,
                              uint32 target_mip, uint32 start_y, uint32 max_y, uint32 max_bytes,
-                             TextureMipChunk &out, TextureMipError *error)
+                             TextureMipChunk &out, TextureMipError *error, uint32 face)
     {
         out = TextureMipChunk{};
         if (error) *error = TextureMipError::None;
@@ -274,7 +274,7 @@ namespace hgl::scene
             else
                 return Fail(error, TextureMipError::InvalidChunk);
         }
-        if (!row_bytes || (layout.faces != 1 && start_y != 0))
+        if (!row_bytes || (layout.faces == 6 && face >= 6) || (layout.faces != 1 && layout.faces != 6))
             return Fail(error, TextureMipError::InvalidChunk);
         if (src.height == 1 || start_y < src.height)
         {
@@ -289,7 +289,7 @@ namespace hgl::scene
             const uint32 rows = y - start_y;
             if (rows > src.height - start_y)
                 break;
-            const uint64 bytes = (uint64)row_bytes * rows * layout.faces;
+            const uint64 bytes = (uint64)row_bytes * rows;
             if (bytes > max_bytes)
                 break;
             best_end = y;
@@ -297,26 +297,26 @@ namespace hgl::scene
         if (best_end == start_y)
         {
             // 单块/单行也超预算：不能绕过硬上限。
-            if ((uint64)row_bytes * align_rows * layout.faces > max_bytes)
+            if ((uint64)row_bytes * align_rows > max_bytes)
                 return Fail(error, TextureMipError::InvalidBudget);
             best_end = start_y + (src.height - start_y < align_rows ? src.height - start_y : align_rows);
         }
         const uint32 rows = best_end - start_y;
-        const uint64 packed = (uint64)row_bytes * rows * layout.faces;
+        const uint64 packed = (uint64)row_bytes * rows;
         if (!packed || packed > max_bytes)
             return Fail(error, TextureMipError::InvalidBudget);
         const uint64 face_offset = (uint64)row_bytes * start_y;
-        // Cube 在文件中是 mip-major：该级各级连续 6 面。分块上传跨全部面时
-        // 文件内并非“每面一段”，所以 Cube 保持整级上传；2D/Array 单层允许纵向分块。
-        if (layout.faces == 6 && packed != src.stored_bytes)
+        // Cube 是 mip-major 六面连续；分块任务一次只读一个面，target layer 即 face。
+        if (layout.faces == 6 && (start_y % 4u != 0u || max_y > src.height))
             return Fail(error, TextureMipError::InvalidChunk);
         out.target_mip = target_mip;
         out.target_width = src.width;
         out.target_height = src.height;
+        out.face = layout.faces == 6 ? face : 0;
         out.y = start_y;
         out.width = src.width;
         out.height = rows;
-        out.source_offset = src.file_offset + (layout.faces == 1 ? face_offset : 0);
+        out.source_offset = src.file_offset + (layout.faces == 6 ? (uint64)face * src.face_bytes : 0) + face_offset;
         out.payload_bytes = packed;
         return true;
     }

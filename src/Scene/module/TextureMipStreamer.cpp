@@ -55,9 +55,11 @@ namespace hgl::scene
         uint32 upload_window_y = 0;
         uint32 upload_window_width = 0;
         uint32 upload_window_height = 0;
+        uint32 upload_face = 0;
         bool upload_is_chunk = false;
         uint32 round_target_mip = 0;
         uint32 round_next_y = 0;
+        uint32 round_face = 0;
         uint32 round_expected_chunks = 0;
         uint32 round_completed_chunks = 0;
         uint32 round_budget = 0;
@@ -66,6 +68,7 @@ namespace hgl::scene
         uint32 reading_y = 0;
         uint32 reading_w = 0;
         uint32 reading_h = 0;
+        uint32 reading_face = 0;
         bool reading_is_chunk = false;
         bool needs_refresh = false;
         bool lost = false;
@@ -78,6 +81,11 @@ namespace hgl::scene
         uint32 array_batch_count = 0;
         uint32 array_layers_done = 0;
         bool array_header_done = false;
+        bool array_chunked = false;
+        uint32 array_chunk_next_y = 0;
+        uint32 array_chunk_budget = 0;
+        uint32 array_chunk_expected = 0;
+        uint32 array_chunk_done = 0;
         OSString array_spec_path;
         OSString array_layer_file;
         ~Op() { delete array_spec; }
@@ -501,6 +509,14 @@ namespace hgl::scene
         if (op->is_array)
         {
             TextureAsset *asset = self->manager->ResolveTextureAsset(op->handle);
+            if (op->upload_is_chunk)
+            {
+                ++op->array_chunk_done;
+                if (op->array_chunk_done < op->array_chunk_expected)
+                { op->phase = TextureMipStreamPhase::Refining; return; }
+                op->array_chunked = false;
+                op->array_chunk_done = 0; op->array_chunk_expected = 0; op->array_chunk_next_y = 0;
+            }
             if (asset) asset->SetTextureArrayLayerState(op->array_layer, TextureArrayLayerState::Ready);
             ++op->array_layers_done;
             if (op->array_layers_done >= op->array_layers)
@@ -508,7 +524,7 @@ namespace hgl::scene
                 const uint32 published = op->array_batch_base;
                 self->PublishView(op, published);
                 if (initial) { op->sampleable = true; if (asset) asset->CommitAsyncTexture(op->texture); }
-                op->array_layer = 0; op->array_layers_done = 0; op->array_header_done = false;
+                op->array_layer = 0; op->array_layers_done = 0; op->array_header_done = false; op->array_chunked = false;
                 op->phase = (published == 0 && op->sampleable) ? TextureMipStreamPhase::Complete : TextureMipStreamPhase::Refining;
             }
             else { ++op->array_layer; op->array_header_done = false; op->phase = TextureMipStreamPhase::Refining; }
@@ -549,6 +565,17 @@ namespace hgl::scene
             op->desired_dimension = op->policy.max_dimension;
         op->active = active;
         return true;
+    }
+
+    bool TextureMipStreamer::SetScreenDemand(const hgl::TextureHandle &handle,float world_size,float distance_to_camera,
+                                             float vertical_fov_radians,uint32 viewport_height,float texels_per_screen_pixel,
+                                             bool active)
+    {
+        Op *op = EnsureOp(handle);
+        if (!op) return false;
+        const uint32 dim = EstimateTextureDemandDimension(world_size,distance_to_camera,
+            vertical_fov_radians,viewport_height,texels_per_screen_pixel,op->policy.max_dimension);
+        return SetDemand(handle,dim,active);
     }
 
     bool TextureMipStreamer::ClearDemand(const hgl::TextureHandle &handle)
@@ -646,11 +673,17 @@ namespace hgl::scene
             const uint32 sw = op->layout.levels[src].width;
             const uint32 sh = op->layout.levels[src].height;
             const uint32 face = (uint32)op->layout.levels[src].face_bytes;
-            op->upload_base_mip = base; op->upload_mip_count = op->array_batch_count;
-            op->upload_bytes = bytes; op->upload_is_chunk = false;
+            const bool chunk = op->reading_is_chunk;
+            op->upload_base_mip = base; op->upload_mip_count = chunk ? 1 : op->array_batch_count;
+            op->upload_bytes = bytes; op->upload_is_chunk = chunk;
+            op->upload_window_y = chunk ? op->reading_y : 0; op->upload_window_width = chunk ? op->reading_w : 0; op->upload_window_height = chunk ? op->reading_h : 0;
             const uint64 id = manager->UploadTextureMipRange(op->array_texture, op->payload.GetData(), bytes,
-                base, op->array_batch_count, UploadPriority::Normal, &TextureMipStreamer::OnUploadFinished, this,
-                sw, sh, face, op->array_layer, 1);
+                base, op->upload_mip_count, UploadPriority::Normal, &TextureMipStreamer::OnUploadFinished, this,
+                sw, sh, face, op->array_layer, 1, op->upload_window_y, op->upload_window_width, op->upload_window_height);
+            if (id && chunk)
+            {
+                op->array_chunk_next_y = op->reading_y + op->reading_h;
+            }
             if (!id)
             {
                 if (!op->sampleable) FailAsset(op, TextureMipError::InvalidChunk, "array layer upload refused");
@@ -694,8 +727,47 @@ namespace hgl::scene
             return;
         }
         const uint32 src = op->plan.base_source_mip + op->array_batch_base;
+        uint32 level_h = op->layout.levels[src].height;
+        const uint64 layer_level_bytes = op->layout.levels[src].face_bytes;
+        const uint64 cap_u = budget.io_bytes_per_frame < budget.upload_bytes_per_frame
+            ? budget.io_bytes_per_frame : budget.upload_bytes_per_frame;
+        const uint64 cap2 = cap_u < budget.max_inflight_bytes ? cap_u : budget.max_inflight_bytes;
+        if (op->sampleable && op->array_batch_count == 1 && layer_level_bytes > cap2)
+        {
+            if (cap2 == 0 || cap2 > 0x7fffffffu)
+            { op->active = false; op->phase = TextureMipStreamPhase::Paused; op->error = TextureMipError::InvalidBudget; return; }
+            if (!op->array_chunked)
+            {
+                op->array_chunk_budget = (uint32)cap2;
+                op->array_chunk_next_y = 0; op->array_chunk_done = 0; op->array_chunk_expected = 0;
+                uint32 y = 0; TextureMipChunk scan{}; TextureMipError pe = TextureMipError::None;
+                while (y < level_h)
+                {
+                    if (!PlanTextureMipChunk(op->layout, op->plan, op->array_batch_base, y, level_h, op->array_chunk_budget, scan, &pe))
+                    { op->array_chunk_expected = 0; break; }
+                    y += scan.height; ++op->array_chunk_expected;
+                }
+                if (!op->array_chunk_expected)
+                { op->active = false; op->phase = TextureMipStreamPhase::Paused; op->error = pe == TextureMipError::None ? TextureMipError::InvalidBudget : pe; return; }
+                op->array_chunked = true;
+            }
+            if (op->array_chunk_next_y >= level_h) return;
+            TextureMipChunk chunk{}; TextureMipError ce = TextureMipError::None;
+            if (!PlanTextureMipChunk(op->layout, op->plan, op->array_batch_base, op->array_chunk_next_y, level_h, op->array_chunk_budget, chunk, &ce))
+            { op->active = false; op->phase = TextureMipStreamPhase::Paused; op->error = ce; return; }
+            const uint64 bytes = chunk.payload_bytes;
+            if (stats.frame_io_bytes + bytes > budget.io_bytes_per_frame || stats.reserved_bytes + bytes > budget.max_inflight_bytes || submitted_requests >= budget.max_requests_per_frame)
+                return;
+            op->reading_target_mip = op->array_batch_base;
+            op->reading_y = chunk.y; op->reading_w = chunk.width; op->reading_h = chunk.height; op->reading_is_chunk = true;
+            if (SubmitRangeForFile(op, layer_file, chunk.source_offset, bytes, bytes, 2, op->array_layer))
+            { stats.frame_io_bytes += bytes; ++submitted_requests; op->phase = TextureMipStreamPhase::Refining; }
+            else FailAsset(op, TextureMipError::UnsupportedSourceRange, "array layer chunk rejected");
+            return;
+        }
         uint64 bytes = 0;
-        for (uint32 l = 0; l < op->array_batch_count; ++l) bytes += op->layout.levels[src + l].face_bytes;
+        for (uint32 l = 0; l < op->array_batch_count; ++l)
+            bytes += op->layout.levels[src + l].face_bytes;
         if (bytes > budget.io_bytes_per_frame || bytes > budget.max_inflight_bytes || bytes > budget.upload_bytes_per_frame)
         {
             op->active = false; op->phase = TextureMipStreamPhase::Paused; op->error = TextureMipError::InvalidBudget;
@@ -834,7 +906,7 @@ namespace hgl::scene
                     || stats.frame_upload_bytes + bytes > budget.upload_bytes_per_frame)
                     continue;
                 uint32 base = 0, count = 0, sw = 0, sh = 0, face_bytes = 0;
-                uint32 region_y = 0, region_w = 0, region_h = 0;
+                uint32 region_y = 0, region_w = 0, region_h = 0, region_face = 0;
                 bool chunk_upload = false;
                 if (!op->sampleable)
                 {
@@ -857,6 +929,7 @@ namespace hgl::scene
                     region_w = op->reading_w;
                     region_h = op->reading_h;
                     chunk_upload = op->reading_is_chunk;
+                    region_face = op->reading_face;
                 }
                 op->upload_base_mip = base;
                 op->upload_mip_count = count;
@@ -864,11 +937,12 @@ namespace hgl::scene
                 op->upload_window_y = region_y;
                 op->upload_window_width = region_w;
                 op->upload_window_height = region_h;
+                op->upload_face = region_face;
                 op->upload_is_chunk = chunk_upload;
                 const uint64 id = manager->UploadTextureMipRange(op->texture, op->payload.GetData(), bytes,
                     base, count, op->priority <= 0.5f ? UploadPriority::High : UploadPriority::Normal,
                     &TextureMipStreamer::OnUploadFinished, this, sw, sh, face_bytes,
-                    0, op->layout.faces, region_y, region_w, region_h);
+                    chunk_upload ? region_face : 0, chunk_upload ? 1 : op->layout.faces, region_y, region_w, region_h);
                 if (!id)
                 {
                     if (!op->sampleable) FailAsset(op, TextureMipError::InvalidChunk, "GPU mip upload refused");
@@ -877,7 +951,11 @@ namespace hgl::scene
                     continue;
                 }
                 if (chunk_upload)
+                {
                     op->round_next_y = region_y + region_h;
+                    if (op->round_next_y >= sh)
+                    { op->round_next_y = 0; ++op->round_face; }
+                }
                 op->task_id = id;
                 op->payload.Clear();
                 op->payload_ready = false;
@@ -918,27 +996,29 @@ namespace hgl::scene
                 const uint64 cap = fit < budget.upload_bytes_per_frame ? fit : budget.upload_bytes_per_frame;
                 if (level_bytes > cap)
                 {
-                    if (op->layout.faces != 1 || cap == 0 || cap > 0x7fffffffu)
+                    if (cap == 0 || cap > 0x7fffffffu)
                     {
                         op->active = false; op->phase = TextureMipStreamPhase::Paused;
-                        op->error = TextureMipError::InvalidBudget;
-                        MLogWarningF(SceneModule, "[TextureMipStreaming] mip {} requires region chunking unsupported for this layout/budget", op->round_target_mip);
-                        continue;
+                        op->error = TextureMipError::InvalidBudget; continue;
                     }
                     op->round_budget = (uint32)cap;
-                    op->round_next_y = 0;
-                    op->round_completed_chunks = 0;
-                    op->round_expected_chunks = 0;
-                    uint32 y = 0;
+                    op->round_next_y = 0; op->round_face = 0;
+                    op->round_completed_chunks = 0; op->round_expected_chunks = 0;
                     TextureMipChunk scan{};
                     TextureMipError pe = TextureMipError::None;
-                    while (y < op->layout.levels[src].height)
+                    const uint32 faces = op->layout.faces == 6 ? 6u : 1u;
+                    for (uint32 f = 0; f < faces; ++f)
                     {
-                        if (!PlanTextureMipChunk(op->layout, op->plan, op->round_target_mip, y,
-                                                 op->layout.levels[src].height, op->round_budget, scan, &pe))
-                        { op->round_expected_chunks = 0; break; }
-                        y += scan.height;
-                        ++op->round_expected_chunks;
+                        uint32 y = 0;
+                        while (y < op->layout.levels[src].height)
+                        {
+                            if (!PlanTextureMipChunk(op->layout, op->plan, op->round_target_mip, y,
+                                                     op->layout.levels[src].height, op->round_budget, scan, &pe, f))
+                            { op->round_expected_chunks = 0; break; }
+                            y += scan.height;
+                            ++op->round_expected_chunks;
+                        }
+                        if (!op->round_expected_chunks) break;
                     }
                     if (!op->round_expected_chunks)
                     {
@@ -977,12 +1057,15 @@ namespace hgl::scene
             if (op->round_active)
             {
                 const uint32 src = op->plan.base_source_mip + op->round_target_mip;
+                const uint32 faces = op->layout.faces == 6 ? 6u : 1u;
                 if (op->round_next_y >= op->layout.levels[src].height)
+                { op->round_next_y = 0; ++op->round_face; }
+                if (op->round_face >= faces)
                     continue;
                 TextureMipChunk chunk{};
                 TextureMipError ce = TextureMipError::None;
                 if (!PlanTextureMipChunk(op->layout, op->plan, op->round_target_mip, op->round_next_y,
-                                         op->layout.levels[src].height, op->round_budget, chunk, &ce))
+                                         op->layout.levels[src].height, op->round_budget, chunk, &ce, op->round_face))
                 {
                     op->active = false; op->phase = TextureMipStreamPhase::Paused; op->error = ce;
                     continue;
@@ -996,6 +1079,7 @@ namespace hgl::scene
                 op->reading_y = chunk.y;
                 op->reading_w = chunk.width;
                 op->reading_h = chunk.height;
+                op->reading_face = chunk.face;
                 op->reading_is_chunk = true;
                 ++submitted_requests;
                 if (SubmitRange(op, chunk.source_offset, bytes, bytes, 2))

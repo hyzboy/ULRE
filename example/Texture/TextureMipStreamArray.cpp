@@ -87,9 +87,9 @@ public:
         TextureMipStreamer *streamer = tex_manager->GetMipStreamer();
         if (!streamer) return false;
         TextureMipStreamBudget budget;
-        budget.io_bytes_per_frame = 512u * 1024u;
-        budget.upload_bytes_per_frame = 512u * 1024u;
-        budget.max_inflight_bytes = 1024u * 1024u;
+        budget.io_bytes_per_frame = 128u * 1024u;
+        budget.upload_bytes_per_frame = 128u * 1024u;
+        budget.max_inflight_bytes = 256u * 1024u;
         budget.max_requests_per_frame = 2u;
         budget.max_upload_tasks_per_frame = 1u;
         streamer->SetBudget(budget);
@@ -173,4 +173,5 @@ int os_main(int argc, os_char **argv)
 {
     return RunFramework<TextureMipStreamArrayApp>(OS_TEXT("Texture Mip Stream 2D"), argc, argv, 1024, 768);
 }
+
 

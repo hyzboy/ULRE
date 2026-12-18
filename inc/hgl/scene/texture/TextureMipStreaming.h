@@ -72,6 +72,7 @@ namespace hgl::scene
         uint32 target_width = 0;
         uint32 target_height = 0;
         uint32 y = 0;                       ///< 目标区域起始行/块行
+        uint32 face = 0;                    ///< Cube 单面分块时的目标层/面
         uint32 width = 0;
         uint32 height = 0;
         uint64 source_offset = 0;           ///< 从文件起点计的精确读取起点
@@ -97,7 +98,7 @@ namespace hgl::scene
     /// 取得单个目标 Mip 在主线程用于上传的紧凑区域，可拆分为多个严格预算任务。
     bool PlanTextureMipChunk(const TextureMipLayout &layout, const TextureMipPlan &plan,
                              uint32 target_mip, uint32 start_y, uint32 max_y, uint32 max_bytes,
-                             TextureMipChunk &out, TextureMipError *error = nullptr);
+                             TextureMipChunk &out, TextureMipError *error = nullptr, uint32 face = 0);
 
     /// 计算屏幕占用估算的目标尺寸（不超过分配上限，返回 2 的幂/裁剪后实际尺寸）。
     uint32 EstimateTextureDemandDimension(float world_size, float distance_to_camera,
