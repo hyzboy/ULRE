@@ -3,10 +3,22 @@
 #include<hgl/ecs/core/DefaultSystems.h>
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/components/CameraControlMode.h>
+#include<hgl/ecs/components/GeometryData.h>
 #include<hgl/ecs/components/ModelCollisionProxyComponent.h>
 #include<hgl/ecs/support/spline/SplineMeshRenderPipeline.h>
 #include<hgl/ecs/support/spline/SplineCollisionSystem.h>
+#include<hgl/ecs/systems/render/light_shadow/LightSystem.h>
+#include<hgl/ecs/systems/tick/CameraSystem.h>
+#include<hgl/ecs/systems/tick/InputSystem.h>
+#include<hgl/mtl/MaterialRecipe.h>
+#include<hgl/scene/asset/GeometryAsset.h>
+#include<hgl/scene/asset/MaterialDataBlockRegistry.h>
+#include<hgl/scene/asset/PrimitiveAsset.h>
 #include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/geo/GeometryCreater.h>
+#include<hgl/scene/geo/InlineGeometry.h>
+#include<hgl/scene/module/GeometryManager.h>
+#include<hgl/scene/module/GlobalSSBOBufferRegistry.h>
 #include<hgl/vk/VKRenderTarget.h>
 #include<hgl/vk/VKTextureReadback.h>
 #include<hgl/world/assembly/OffscreenWorld.h>
@@ -15,6 +27,7 @@
 #include<hgl/log/Logger.h>
 #include<hgl/type/Smart.h>
 #include<hgl/type/ValueArray.h>
+#include<hgl/utf.h>
 #include<glm/glm.hpp>
 #include<cmath>
 #include<cstring>
@@ -32,6 +45,10 @@ namespace
     constexpr uint32_t kSize = 128u;
     int g_checks = 0;
     int g_failed = 0;
+    constexpr char kSplineSourceRecipe[] =
+        "rcp:pack(ShaderLibrary):asset/recipe/Examples/Environment/BasicLitSunDirection.Lit";
+    constexpr char kSplineSourceMaterialData[] =
+        "mtldata:pack(ShaderLibrary):asset/material_data/basic_lit_sun_direction";
 
     bool Check(const bool value, const char *message)
     {
@@ -47,6 +64,7 @@ namespace
     struct PixelStats
     {
         uint32_t nonblack = 0u;
+        uint32_t lit = 0u;
         uint32_t dominant_red = 0u;
         uint32_t dominant_green = 0u;
         uint32_t dominant_blue = 0u;
@@ -102,6 +120,8 @@ namespace
                 if (r <= 8 && g <= 8 && b <= 8)
                     continue;
                 ++out.nonblack;
+                if(r + g + b > 96)
+                    ++out.lit;
                 if (r > g + 24 && r > b + 24)
                     ++out.dominant_red;
                 if (g > r + 24 && g > b + 24)
@@ -138,6 +158,48 @@ namespace
         if (BakeCurvePath(curve, bake, path) != CurveStatus::Ok)
             return false;
         return BuildSplineMeshSections(curve, path, section_count, frame_options, out) == CurveStatus::Ok;
+    }
+
+    struct SplineSourceFixture
+    {
+        Entity *entity = nullptr;
+        Geometry *geometry = nullptr;
+        ::hgl::mtl::MaterialRecipe recipe{};
+        PrimitiveAsset primitive{};
+        EntityID entity_id{};
+    };
+
+    bool CreateSourceFixture(ECSContext *world,
+                             const char *name,
+                             Geometry *geometry,
+                             const ::hgl::mtl::MaterialRecipe *recipe,
+                             const GlobalSSBOBinding &material_binding,
+                             SplineSourceFixture &out)
+    {
+        if(!world || !name || !geometry || !recipe || !material_binding.IsValid())
+            return false;
+
+        out.entity = world->CreateEntity<Entity>(name);
+        if(!out.entity)
+            return false;
+
+        out.entity_id = out.entity->GetEntityID();
+        out.geometry = geometry;
+        out.recipe = *recipe;
+        out.recipe.material_ssbo_binding = material_binding;
+        out.primitive = PrimitiveAsset(out.geometry, &out.recipe, PrimitiveType::Triangles);
+        if(!out.primitive.IsValid())
+            return false;
+
+        auto *geometry_data = world->GetOrCreateGeometryData(out.entity);
+        auto *material_data = world->RenderData().GetOrCreateMaterialData(out.entity);
+        if(!geometry_data || !material_data)
+            return false;
+
+        geometry_data->SetPrimitiveAsset(&out.primitive);
+        material_data->SetDataResource(material_binding);
+        world->Spatial().SetEntityVisible(out.entity_id, false);
+        return true;
     }
 
     CurveData MakeRibbon2DCurve(const float phase)
@@ -190,6 +252,15 @@ int main()
     if (ok)
     {
         EnsureCoreEcsSystems(world, target);
+        world->Runner().SetScenePipelineMode(ScenePipelineMode::StandardLitCSM);
+        auto light_system = world->GetSystem<LightSystem>();
+        if(light_system)
+        {
+            light_system->SetMainLightDirection(math::Vector3f(0.35f, -0.75f, 0.55f));
+            light_system->SetMainLightIntensity(3.0f);
+        }
+        ok = Check(light_system != nullptr, "标准光照场景缺少 LightSystem") && ok;
+
         Entity *camera_entity = world->CreateEntity<Entity>("SplineMeshCamera");
         camera = camera_entity ? world->GetOrCreateCamera(camera_entity) : nullptr;
         ok = Check(camera != nullptr, "相机创建失败") && ok;
@@ -204,6 +275,20 @@ int main()
         if (!Check(world->RenderTo(req), "RenderTo 失败"))
             return false;
         return true;
+    };
+
+    auto RenderUntilDrawable = [&](const uint32_t mesh_id) -> bool
+    {
+        for (uint32_t frame = 0u; frame < 32u; ++frame)
+        {
+            if (!RenderFrame())
+                return false;
+
+            SplineMeshRecordStats stats{};
+            if (pipeline->GetRecordStats(mesh_id, stats) && stats.drawable)
+                return true;
+        }
+        return false;
     };
 
     if (ok && camera)
@@ -230,7 +315,7 @@ int main()
     const CurveFrameOptions road_frames = []()
     {
         CurveFrameOptions fo{};
-        fo.initial_up = math::Vector3f(0.0f, 1.0f, 0.0f);
+        fo.initial_up = math::Vector3f(0.0f, -1.0f, 0.0f);
         return fo;
     }();
     const CurveFrameOptions pipe_frames = []()
@@ -242,33 +327,98 @@ int main()
 
     SplineMeshSourceDesc road_desc{};
     road_desc.shape = SplineSourceShape::Plane;
-    road_desc.length = 5.0f;
-    road_desc.width = 2.4f;
-    road_desc.thickness = 0.12f;
-    road_desc.length_segments = 24u;
-    road_desc.width_segments = 2u;
 
     SplineMeshSourceDesc pipe_desc{};
     pipe_desc.shape = SplineSourceShape::Tube;
-    pipe_desc.length = 2.4f;
-    pipe_desc.radius = 0.32f;
-    pipe_desc.thickness = 0.10f;
-    pipe_desc.length_segments = 24u;
-    pipe_desc.radial_segments = 12u;
 
     SplineMeshSourceDesc cube_desc{};
     cube_desc.shape = SplineSourceShape::Cube;
-    cube_desc.length = 2.2f;
-    cube_desc.width = 0.8f;
-    cube_desc.thickness = 0.8f;
-    cube_desc.length_segments = 20u;
 
+    SplineSourceFixture source_fixtures[4];
+    GeometryBufferPool *source_geometry_pool = nullptr;
     if (ok)
     {
-        const uint32_t road_source = pipeline->CreateSourceMesh(road_desc);
-        const uint32_t pipe_source = pipeline->CreateSourceMesh(pipe_desc);
-        const uint32_t cube_source = pipeline->CreateSourceMesh(cube_desc);
-        ok = Check(road_source && pipe_source && cube_source, "创建内置 Cube/Tube/Plane 源几何失败") && ok;
+        const GeometryVertexFormat source_format{
+            {VertexSemantic::Position, VF_V3F},
+            {VertexSemantic::TexCoord, VF_V2F},
+            {VertexSemantic::Normal,   VF_V3F},
+        };
+        GeometryManager *geometry_manager = graphics->GetGeometryManager();
+        GeometryAssetRegistry *geometry_registry = graphics->GetGeometryAssetRegistry();
+        ::hgl::mtl::MaterialDataBlockRegistry *material_blocks = graphics->GetMaterialDataBlockRegistry();
+        GlobalSSBOBufferRegistry *global_ssbo = graphics->GetGlobalSSBOBufferRegistry();
+        source_geometry_pool = geometry_manager
+            ? geometry_manager->CreateGeometryBufferPool(source_format)
+            : nullptr;
+        ok = Check(source_geometry_pool
+                   && source_geometry_pool->Init(HGL_SIZE_1MB, HGL_SIZE_1MB, IndexType::U32),
+                   "创建 Spline 调用方源几何池失败") && ok;
+        ok = Check(geometry_registry && material_blocks && global_ssbo,
+                   "创建源实体所需资产注册表未就绪") && ok;
+
+        GlobalSSBOBinding material_binding;
+        const ::hgl::mtl::MaterialRecipe *source_recipe = graphics->FindOrLoadMaterialRecipe(kSplineSourceRecipe);
+        ok = Check(source_recipe != nullptr, "Spline 调用方材质配方加载失败") && ok;
+        ok = Check(material_blocks
+                   && material_blocks->GetRowBinding(global_ssbo,
+                                                     ToOSString(kSplineSourceMaterialData),
+                                                     0u,
+                                                     material_binding),
+                   "Spline 调用方材质数据行加载失败") && ok;
+
+        const char *geometry_uris[4] = {
+            "geo:builtin:plane_square",
+            "geo:builtin:hollow_cylinder",
+            "geo:builtin:cube",
+            "geo:builtin:plane_square"
+        };
+        const char *entity_names[4] = {
+            "SplineRoadSourceEntity",
+            "SplinePipeSourceEntity",
+            "SplineCubeSourceEntity",
+            "SplineRibbonSourceEntity"
+        };
+        if(ok)
+        {
+            GeometryCreater creater(source_geometry_pool);
+            SharedCreaterScope scope(geometry_registry, &creater);
+            for(uint32_t i = 0u; ok && i < 4u; ++i)
+            {
+                Geometry *geometry = nullptr;
+                if(i == 1u)
+                {
+                    inline_geometry::TubeCreateInfo info{};
+                    info.length = 2.0f;
+                    info.outer_radius = 1.0f;
+                    info.inner_radius = 0.6f;
+                    info.segments = 64u;
+                    info.length_segments = 64u;
+                    geometry = geometry_registry->AdoptRuntimeGeometry(
+                        inline_geometry::CreateTube(&creater, &info),
+                        U8_TEXT("runtime/spline-test/tube"), "[SplineMeshGPU]");
+                }
+                else
+                {
+                    const GeometryAsset *geometry_asset =
+                        geometry_registry->GetOrLoadURI(ToOSString(geometry_uris[i]), &source_format);
+                    geometry = geometry_asset ? geometry_asset->GetGeometry() : nullptr;
+                }
+                ok = Check(geometry
+                           && geometry->EnsureMeshDrawParams(global_ssbo, graphics->GetDevice())
+                           && CreateSourceFixture(world, entity_names[i], geometry,
+                                                  source_recipe, material_binding, source_fixtures[i]),
+                           "创建调用方源 GeometryData/MaterialData 实体失败") && ok;
+            }
+        }
+
+        const uint32_t road_source = ok
+            ? pipeline->CreateSourceMesh(source_fixtures[0].entity_id, road_desc) : 0u;
+        const uint32_t pipe_source = ok
+            ? pipeline->CreateSourceMesh(source_fixtures[1].entity_id, pipe_desc) : 0u;
+        const uint32_t cube_source = ok
+            ? pipeline->CreateSourceMesh(source_fixtures[2].entity_id, cube_desc) : 0u;
+        ok = Check(road_source && pipe_source && cube_source,
+                   "绑定调用方 Plane/Tube/Cube 源实体失败") && ok;
 
         // ---- Plane -> 实时道路 ----
         const uint32_t road_id = pipeline->CreateMesh("Road", road_source, false, 1u);
@@ -278,15 +428,26 @@ int main()
                    "构建道路分段帧失败") && ok;
         SplineDeformParams road_params{};
         road_params.forward_axis = SplineForwardAxis::Y;
-        road_params.local_axis_min = -road_desc.length * 0.5f;
-        road_params.local_axis_max = road_desc.length * 0.5f;
         ok = Check(pipeline->PublishSections(road_id, road_sections, road_params), "发布 Plane 道路失败") && ok;
         if (ok)
-            ok = RenderFrame() && ok;
+            ok = Check(RenderUntilDrawable(road_id), "Plane 调用方材质资源未在重试窗口内就绪") && ok;
         SplineMeshRecordStats road_stats{};
         ok = Check(pipeline->GetRecordStats(road_id, road_stats), "查询道路统计失败") && ok;
         ok = Check(road_stats.drawable && road_stats.published_revision >= 1u && road_stats.section_count == 16u,
                    "Plane 道路必须成功发布并可绘制") && ok;
+        math::Vector3f road_source_min;
+        math::Vector3f road_source_max;
+        ValueArray<SplineMeshSection> road_latest;
+        SplineDeformParams road_effective_params{};
+        uint32_t road_latest_section_count = 0u;
+        uint32_t road_latest_instance_count = 0u;
+        ok = Check(pipeline->GetSourceBounds(road_source, road_source_min, road_source_max)
+                   && pipeline->GetLatestSections(road_id, road_latest, road_effective_params,
+                                                  road_latest_section_count,
+                                                  road_latest_instance_count)
+                   && std::fabs(road_effective_params.local_axis_min - road_source_min.y) < 1e-6f
+                   && std::fabs(road_effective_params.local_axis_max - road_source_max.y) < 1e-6f,
+                   "Plane 道路变形主轴必须来自 GeometryData 局部 AABB") && ok;
         PixelStats pixels{};
         ok = Check(ScanPixels(target, pixels), "Plane 道路读回失败") && ok;
         ok = Check(pixels.nonblack > 150u, "Plane 道路必须产生可见变形像素") && ok;
@@ -320,15 +481,14 @@ int main()
                    "构建 Pipe 分段帧失败") && ok;
         SplineDeformParams pipe_params{};
         pipe_params.forward_axis = SplineForwardAxis::Z;
-        pipe_params.local_axis_min = -pipe_desc.length * 0.5f;
-        pipe_params.local_axis_max = pipe_desc.length * 0.5f;
         ok = Check(pipeline->PublishSections(pipe_id, pipe_sections, pipe_params), "发布 Pipe 失败") && ok;
         if (ok)
-            ok = RenderFrame() && ok;
+            ok = Check(RenderUntilDrawable(pipe_id), "Pipe 调用方材质资源未在重试窗口内就绪") && ok;
         SplineMeshRecordStats pipe_stats{};
         ok = Check(pipeline->GetRecordStats(pipe_id, pipe_stats), "查询 Pipe 统计失败") && ok;
         ok = Check(pipe_stats.drawable && pipe_stats.section_count == 14u, "Pipe 必须成功发布") && ok;
         ok = Check(ScanPixels(target, pixels) && pixels.nonblack > 80u, "Pipe 变形必须产生可见像素") && ok;
+        ok = Check(pixels.lit > 150u, "细分 Tube 的外侧壁必须朝外并接受太阳光，不能只绘出暗轮廓") && ok;
 
         // ---- Cube ----
         ok = Check(pipeline->RemoveMesh(pipe_id), "移除 Pipe 失败") && ok;
@@ -338,11 +498,9 @@ int main()
                    "构建 Cube 分段帧失败") && ok;
         SplineDeformParams cube_params{};
         cube_params.forward_axis = SplineForwardAxis::Y;
-        cube_params.local_axis_min = -cube_desc.length * 0.5f;
-        cube_params.local_axis_max = cube_desc.length * 0.5f;
         ok = Check(pipeline->PublishSections(cube_id, cube_sections, cube_params), "发布 Cube 失败") && ok;
         if (ok)
-            ok = RenderFrame() && ok;
+            ok = Check(RenderUntilDrawable(cube_id), "Cube 调用方材质资源未在重试窗口内就绪") && ok;
         SplineMeshRecordStats cube_stats{};
         ok = Check(pipeline->GetRecordStats(cube_id, cube_stats), "查询 Cube 统计失败") && ok;
         ok = Check(cube_stats.drawable && cube_stats.section_count == 14u, "Cube 必须成功发布") && ok;
@@ -351,15 +509,10 @@ int main()
         // ---- Ribbon2D：由 2D 曲线生成道路 ----
         SplineMeshSourceDesc ribbon_desc{};
         ribbon_desc.shape = SplineSourceShape::Ribbon2D;
-        ribbon_desc.length = 5.0f;
-        ribbon_desc.width = 2.4f;
-        ribbon_desc.thickness = 0.12f;
-        ribbon_desc.length_segments = 24u;
-        ribbon_desc.width_segments = 8u;
-        ribbon_desc.radius = 0.0f;
-        ribbon_desc.radial_segments = 0u;
-        const uint32_t ribbon_source = pipeline->CreateSourceMesh(ribbon_desc);
-        ok = Check(ribbon_source != 0u, "Ribbon2D 源不应要求未使用的 radius/radial_segments") && ok;
+        const uint32_t ribbon_source =
+            pipeline->CreateSourceMesh(source_fixtures[3].entity_id, ribbon_desc);
+        ok = Check(ribbon_source != 0u,
+                   "Ribbon2D 调用方源不应要求未使用的 radius/radial_segments") && ok;
         const uint32_t ribbon_id = pipeline->CreateMesh("RibbonRoad", ribbon_source, false, 1u);
         ok = Check(ribbon_id != 0u, "创建 Ribbon2D 道路 SplineMesh 失败") && ok;
 
@@ -379,15 +532,15 @@ int main()
         ok = Check(pipeline->PublishRibbon2D(ribbon_id, ribbon_curve, 16u, math::Vector3f(0.0f, 0.0f, 1.0f)),
                    "发布 Ribbon2D 道路失败") && ok;
         if (ok)
-            ok = RenderFrame() && ok;
+            ok = Check(RenderUntilDrawable(ribbon_id), "Ribbon2D 调用方材质资源未在重试窗口内就绪") && ok;
         SplineMeshRecordStats ribbon_stats{};
         ok = Check(pipeline->GetRecordStats(ribbon_id, ribbon_stats), "查询 Ribbon2D 统计失败") && ok;
         ok = Check(ribbon_stats.drawable && ribbon_stats.published_revision >= 1u
                    && ribbon_stats.section_count == 16u,
                    "Ribbon2D 道路必须成功发布并可绘制") && ok;
         ok = Check(ScanPixels(target, pixels), "Ribbon2D 道路读回失败") && ok;
-        ok = Check(pixels.nonblack > 150u && pixels.dominant_red > 5u,
-                   "Ribbon2D 道路必须产生可见像素与黄色中心线") && ok;
+        ok = Check(pixels.nonblack > 150u,
+                   "Ribbon2D 道路必须产生调用方材质的可见像素") && ok;
 
         ValueArray<SplineMeshSection> ribbon_latest;
         SplineDeformParams ribbon_params{};
@@ -449,7 +602,11 @@ int main()
 
         // ---- InstancedSplineMesh ----
         ok = Check(pipeline->RemoveMesh(cube_id), "移除 Cube 失败") && ok;
-        const uint32_t inst_id = pipeline->CreateMesh("InstancedCubes", cube_source, true, 3u);
+        const uint32_t instanced_cube_source =
+            pipeline->CreateSourceMesh(source_fixtures[2].entity_id, cube_desc);
+        ok = Check(instanced_cube_source != 0u, "绑定 InstancedSplineMesh 调用方源失败") && ok;
+        const uint32_t inst_id = pipeline->CreateMesh(
+            "InstancedCubes", instanced_cube_source, true, 3u);
         ok = Check(inst_id != 0u, "创建 InstancedSplineMesh 失败") && ok;
         for (uint32_t i = 0u; ok && i < 3u; ++i)
         {
@@ -462,7 +619,7 @@ int main()
         }
         ok = Check(pipeline->CommitInstances(inst_id, cube_params), "提交实例批次失败") && ok;
         if (ok)
-            ok = RenderFrame() && ok;
+            ok = Check(RenderUntilDrawable(inst_id), "实例调用方材质资源未在重试窗口内就绪") && ok;
         SplineMeshRecordStats inst_stats{};
         ok = Check(pipeline->GetRecordStats(inst_id, inst_stats), "查询实例统计失败") && ok;
         ok = Check(inst_stats.drawable && inst_stats.instanced && inst_stats.instance_count == 3u
@@ -493,6 +650,52 @@ int main()
         pipeline->GetPipelineStats(pipe);
         ok = Check(ok && pipe.pending_retirement == 0u && pipe.live_versions == 0u && pipe.record_count == 0u,
                    "全部 SplineMesh 移除后版本/记录/Range 必须收敛") && ok;
+
+        if(ok)
+        {
+            auto input = world->GetSystem<InputSystem>();
+            if(!input)
+                input = world->RegisterSystem<InputSystem>();
+            auto camera_system = world->GetSystem<CameraSystem>();
+            ok = Check(input && camera_system, "ViewModel 相机输入系统不可用") && ok;
+            if(ok)
+            {
+                camera->control_mode = CameraControlMode::ViewModel;
+                camera->custom_matrices = false;
+                camera->target = math::Vector3f(0.0f, 0.0f, 0.2f);
+                camera->distance = 13.858f;
+                camera->yaw = 90.0f;
+                camera->pitch = -20.264f;
+                camera->matrix_dirty = true;
+                camera_system->SetViewportInfo(target->GetViewportInfo());
+                camera_system->Update(0.016f);
+                const auto before = camera->position;
+                const float yaw_before = camera->yaw;
+                const float pitch_before = camera->pitch;
+                auto send_mouse = [&](const io::MouseAction action, const int16_t x, const int16_t y)
+                {
+                    io::EventHeader header{};
+                    header.type = io::InputEventSource::Mouse;
+                    header.id = static_cast<uint16_t>(action);
+                    io::MouseEventData data{};
+                    data.button = static_cast<uint16_t>(io::MouseButton::Left);
+                    data.x = x;
+                    data.y = y;
+                    input->GetEventDispatcher()->OnEvent(header, data.data);
+                };
+                send_mouse(io::MouseAction::Pressed, 0, 0);
+                send_mouse(io::MouseAction::Move, 120, 40);
+                camera_system->Update(0.016f);
+                ok = Check(camera->yaw != yaw_before && camera->pitch != pitch_before
+                           && glm::length(camera->position - before) > 0.1f
+                           && std::fabs(glm::length(camera->position - camera->target)
+                                        - camera->distance) < 1e-3f,
+                           "左键拖拽必须改变 ViewModel 视角并保持绕目标旋转的距离") && ok;
+                send_mouse(io::MouseAction::Released, 120, 40);
+                camera_system->Update(0.016f);
+                ok = RenderFrame() && ok;
+            }
+        }
     }
 
     const auto prepared = app.PrepareClose();

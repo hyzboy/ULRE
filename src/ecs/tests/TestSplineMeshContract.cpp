@@ -37,12 +37,18 @@ namespace
     {
         return strstr(src.c_str(), needle) != nullptr;
     }
+    bool ContainsInOrder(const AnsiString &src, const char *first, const char *second)
+    {
+        const char *first_pos = strstr(src.c_str(), first);
+        const char *second_pos = first_pos ? strstr(first_pos, second) : nullptr;
+        return first_pos && second_pos;
+    }
 
     void TestSourceContracts()
     {
         AnsiString pipeline_cpp, pipeline_h, collision_cpp, collision_h, systems_cpp,
             defaults, vertex_cfg, resolver, glsl_helper, glsl_mesh, glsl_inst, inline_h,
-            component_h, curve_h, curve_cpp;
+            component_h, curve_h, curve_cpp, collect_h, collect_cpp;
         if (!ReadSource(OS_TEXT("src/ecs/support/spline/SplineMeshRenderPipeline.cpp"), pipeline_cpp)
          || !ReadSource(OS_TEXT("inc/hgl/ecs/support/spline/SplineMeshRenderPipeline.h"), pipeline_h)
          || !ReadSource(OS_TEXT("src/ecs/support/spline/SplineCollisionSystem.cpp"), collision_cpp)
@@ -57,7 +63,9 @@ namespace
          || !ReadSource(OS_TEXT("inc/hgl/scene/geo/InlineGeometry.h"), inline_h)
          || !ReadSource(OS_TEXT("inc/hgl/ecs/support/spline/SplineMeshComponent.h"), component_h)
          || !ReadSource(OS_TEXT("CMMath/inc/hgl/curve/CurvePath.h"), curve_h)
-         || !ReadSource(OS_TEXT("CMMath/src/curve/CurvePath.cpp"), curve_cpp))
+         || !ReadSource(OS_TEXT("CMMath/src/curve/CurvePath.cpp"), curve_cpp)
+         || !ReadSource(OS_TEXT("inc/hgl/ecs/systems/render/collect/RenderCollectSystem.h"), collect_h)
+         || !ReadSource(OS_TEXT("src/ecs/systems/render/collect/RenderCollect_Program.cpp"), collect_cpp))
         {
             Check(false, "SMC-1 source files readable");
             return;
@@ -67,14 +75,40 @@ namespace
            && Contains(pipeline_cpp, "lease.Commit(range)"), "SMC-2 immutable BufferRangePool-backed spline ranges");
         Check(Contains(pipeline_cpp, "BindBda(cmd, vk::ResourceUsage::Read")
            && Contains(pipeline_cpp, "RangeUseIsRetired"), "SMC-2 GPU use evidence gates range retirement");
-        Check(Contains(pipeline_cpp, "CreateTube") && Contains(pipeline_cpp, "CreateCube")
-           && Contains(pipeline_cpp, "CreateRectangle"), "SMC-3 uses built-in InlineGeometry generators");
+        Check(Contains(pipeline_h, "CreateSourceMesh(EntityID source_entity_id,")
+           && Contains(pipeline_cpp, "source->entity_id = source_entity_id")
+           && Contains(pipeline_cpp, "EnsureSourceSnapshot")
+           && Contains(pipeline_cpp, "MaterialRuntimePipelineTable")
+           && !Contains(pipeline_cpp, "CreateTube")
+           && !Contains(pipeline_cpp, "CreateCube")
+           && !Contains(pipeline_cpp, "CreateRectangle"),
+              "SMC-3 source geometry and material snapshots come from caller-owned entities");
         Check(Contains(pipeline_cpp, "OrientationMode::SplineMesh")
            && Contains(pipeline_cpp, "OrientationMode::SplineInstanced"), "SMC-3 single/instanced shader orientations");
         Check(Contains(pipeline_cpp, "instance_stride_sections")
            && Contains(pipeline_h, "pooled_command_buffers"), "SMC-3 instanced section table stride and buffer pool stats");
-        Check(Contains(pipeline_cpp, "RecordPipelineReadUse") && !Contains(pipeline_cpp, "RecordBufferReadUse"),
-              "SMC-4 avoids consuming limited per-command use slots for static buffers");
+        Check(Contains(collect_h, "GeometryData::PrimitiveAssetView primitive_asset")
+           && Contains(collect_cpp, "out_snapshot.primitive_asset = std::move(primitive_asset)")
+           && Contains(collect_cpp, "snapshot.primitive_asset = {}"),
+              "SMC-4 prepared snapshots retain and release the source primitive asset lease");
+        Check(Contains(pipeline_cpp, "source->snapshot.primitive_asset.Get()")
+           && Contains(pipeline_cpp, "RecordPipelineReadUse")
+           && Contains(pipeline_cpp, "RecordGeometryReadUses")
+           && Contains(pipeline_cpp, "SplineMesh:mesh_draw_params")
+           && Contains(pipeline_cpp, "SplineMesh:draw-command")
+           && Contains(pipeline_cpp, "SplineMesh:task-indirect")
+           && Contains(pipeline_cpp, "SplineMesh:draw-count")
+           && Contains(pipeline_cpp, "SplineMesh:identity-l2w")
+           && Contains(pipeline_cpp, "SplineMesh:identity-l2w-index")
+           && Contains(pipeline_cpp, "SplineMesh:material-instance-addresses")
+           && Contains(pipeline_cpp, "SplineMesh:material-data")
+           && ContainsInOrder(pipeline_cpp,
+                              "RecordGeometryReadUses",
+                              "scene::PushRootAddresses")
+           && ContainsInOrder(pipeline_cpp,
+                              "scene::PushRootAddresses",
+                              "DrawMeshTasksIndirectCount"),
+              "SMC-4 spline draws register every GPU read resource before root addresses and submit");
 
         Check(Contains(vertex_cfg, "SplineMesh,") && Contains(vertex_cfg, "SplineInstanced,")
            && Contains(resolver, "transform_spline_mesh.glsl")
@@ -106,9 +140,14 @@ namespace
            && Contains(pipeline_cpp, "PublishRibbon2D") && Contains(pipeline_cpp, "BuildSplineRibbon2DSections")
            && Contains(component_h, "case SplineSourceShape::Ribbon2D:"),
               "SMC-9 Ribbon2D source, PublishRibbon2D helper and Y-forward component mapping");
-        Check(Contains(collision_cpp, "case SplineSourceShape::Ribbon2D:")
-           && Contains(collision_cpp, "width_factor") && Contains(collision_cpp, "lateral_scale"),
-              "SMC-10 collision hulls cover Ribbon2D and section width scaling");
+        Check(Contains(collision_cpp, "GetLocalSideRange")
+           && Contains(collision_cpp, "GetSourceBounds")
+           && Contains(collision_cpp, "source_bounds_min")
+           && Contains(collision_cpp, "source_bounds_max")
+           && Contains(collision_cpp, "width_factor")
+           && Contains(collision_cpp, "lateral_scale")
+           && !Contains(collision_cpp, "case SplineSourceShape::"),
+              "SMC-10 collision hulls derive all source extents from GeometryData bounds and section width");
         Check(Contains(curve_h, "BuildSplineRibbon2DSections")
            && Contains(curve_h, "start_width") && Contains(curve_h, "end_width")
            && Contains(curve_cpp, "ValidateCurve") && Contains(curve_cpp, "Cross(start.tangent, up)")
