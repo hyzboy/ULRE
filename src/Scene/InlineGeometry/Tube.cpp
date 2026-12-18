@@ -166,8 +166,8 @@ namespace hgl::scene::inline_geometry
                     IndexT v2 = lower + static_cast<IndexT>(i + 1);
                     IndexT v3 = upper + static_cast<IndexT>(i + 1);
 
-                    *ip++ = v0; *ip++ = v1; *ip++ = v2;
-                    *ip++ = v2; *ip++ = v1; *ip++ = v3;
+                    *ip++ = v0; *ip++ = v2; *ip++ = v1;
+                    *ip++ = v2; *ip++ = v3; *ip++ = v1;
                 }
             }
 
@@ -185,8 +185,8 @@ namespace hgl::scene::inline_geometry
                     IndexT v2 = lower + static_cast<IndexT>(i + 1);
                     IndexT v3 = upper + static_cast<IndexT>(i + 1);
 
-                    *ip++ = v0; *ip++ = v2; *ip++ = v1;
-                    *ip++ = v2; *ip++ = v3; *ip++ = v1;
+                    *ip++ = v0; *ip++ = v1; *ip++ = v2;
+                    *ip++ = v2; *ip++ = v1; *ip++ = v3;
                 }
             }
 
