@@ -585,21 +585,24 @@ namespace hgl::scene
     TextureHandle TextureAssetTable::GetOrCreateTextureArray(const TextureURI &uri)
     {
         const OSString uri_text=uri.ToString();
-
-        for (int i = 0; i < assets.GetCount(); ++i)
-        {
-            TextureAsset *exist=assets[i];
-
-            if (exist && exist->IsTextureArray() && exist->GetTextureArrayURI() == uri_text)
-                return(handles[i]);
-        }
-
         const OSString spec_path=ResolveTextureArraySpecPath(uri);
 
         if (spec_path.IsEmpty())
         {
             MLogErrorF(SceneModule, "[TextureAssetTable] 纹理数组 URI 无法解析出规约路径：{}", uri.raw.c_str());
             return(TextureHandle());
+        }
+
+        for (int i = 0; i < assets.GetCount(); ++i)
+        {
+            TextureAsset *exist=assets[i];
+
+            if (!exist || !exist->IsTextureArray())
+                continue;
+
+            const OSString exist_path=ResolveTextureArraySpecPath(TextureURI::Parse(exist->GetTextureArrayURI()));
+            if (!exist_path.IsEmpty() && exist_path == spec_path)
+                return(handles[i]);
         }
 
         TextureArraySpec            spec;

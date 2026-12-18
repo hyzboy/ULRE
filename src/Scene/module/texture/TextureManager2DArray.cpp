@@ -235,6 +235,14 @@ bool TextureManager::GenerateTexture2DArrayMipmaps(vk::Texture2DArray *tex, cons
     if(tex->GetMipLevel()<=1)                           //单级数组无需生成
         return(true);
 
+    if(!CheckFormatSupport(tex->GetFormat(),VK_FORMAT_FEATURE_BLIT_DST_BIT))
+    {
+        MLogErrorF(SceneModule,"[Texture2DArray] format {} does not support blit dst mip generation (layer={})",
+                  vk::GetVulkanFormatName(tex->GetFormat())?vk::GetVulkanFormatName(tex->GetFormat()):"unknown",
+                  layer);
+        return(false);
+    }
+
     vk::ImageSubresourceRange range(tex->GetAspect(), tex->GetMipLevel(), 1);
     range.baseArrayLayer = layer;
 

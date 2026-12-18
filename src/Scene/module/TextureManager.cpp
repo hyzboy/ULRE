@@ -12,6 +12,7 @@
 #include<hgl/scene/module/SSBOBufferRegistry.h>
 #include<hgl/scene/core/GraphicsContext.h>
 #include<hgl/scene/asset/RenderTargetAsset.h>
+#include<hgl/scene/asset/TextureArrayLayout.h>
 #include<hgl/asset/LoadedFile.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>
@@ -865,13 +866,13 @@ vk::Texture2DArray *TextureManager::CreateTexture2DArray(const AnsiString &name,
     return ta;
 }
 
-bool LoadTexture2DLayerFromFile(TextureManager *tm,vk::Texture2DArray *t2d,const uint32_t layer,const OSString &filename);
+bool LoadTexture2DLayerFromFile(TextureManager *tm,vk::Texture2DArray *t2d,const uint32_t layer,const OSString &filename,const TextureArrayMipPolicy policy);
 
 bool TextureManager::LoadTexture2DArray(vk::Texture2DArray *ta,const uint32_t layer,const OSString &filename)
 {
     if(!ta)return(false);
 
-    if(!LoadTexture2DLayerFromFile(this,ta,layer,filename))
+    if(!LoadTexture2DLayerFromFile(this,ta,layer,filename,TextureArrayMipPolicy::Source))
         return(false);
 
     return(true);
@@ -904,50 +905,45 @@ vk::Texture2DArray *TextureManager::BuildTextureArray(const TextureArraySpec &sp
         return(nullptr);
     }
 
-    // 尺寸与格式只能从**第 0 层**读出来（规约里故意不写，避免第二份真源）。
-    // 第 0 层加载后留在 texture_by_filename 里复用：删掉它会让缓存指向已释放对象。
-    vk::Texture2D *probe=LoadTexture2D(ResolveTextureArrayLayerFilename(spec.layers[0]->uri),true);
+    TextureArrayLayout layout;
+    AnsiString layout_error;
 
-    if(!probe)
+    if(!MakeTextureArrayLayout(spec,layout,&layout_error))
     {
-        MLogErrorF(SceneModule,"[TextureManager] BuildTextureArray 首层加载失败：{} ({})",
-                  spec.name.c_str(),spec.layers[0]->uri.c_str());
+        MLogErrorF(SceneModule,"[TextureManager] BuildTextureArray 契约非法：{} ({})",
+                  spec.name.c_str(),layout_error.c_str());
         return(nullptr);
     }
 
-    const uint32_t    width =probe->GetWidth();
-    const uint32_t    height=probe->GetHeight();
-    const VkFormat    format=probe->GetFormat();
-    const uint32_t    mips  =spec.mipmaps>0
-                            ? spec.mipmaps
-                            : probe->GetMipLevel();
-
     vk::Texture2DArray *array=CreateTexture2DArray(spec.name,
-                                               width,height,
+                                               layout.width,layout.height,
                                                static_cast<uint32_t>(layer_count),
-                                               format,mips);
+                                               layout.format,layout.mipmaps);
 
     if(!array)
     {
         MLogErrorF(SceneModule,"[TextureManager] BuildTextureArray 建数组失败：{} {}x{} layers={}",
-                  spec.name.c_str(),width,height,layer_count);
+                  spec.name.c_str(),layout.width,layout.height,layer_count);
         return(nullptr);
     }
 
     for(int i=0;i<layer_count;i++)
     {
-        if(LoadTexture2DArray(array,static_cast<uint32_t>(i),
-                             ResolveTextureArrayLayerFilename(spec.layers[i]->uri)))
+        if(LoadTexture2DLayerFromFile(this,array,static_cast<uint32_t>(i),
+                                      ResolveTextureArrayLayerFilename(spec.layers[i]->uri),
+                                      layout.policy))
             continue;
 
         // 层失败没有「部分可用」的说法：尺寸/格式已经定死，缺层的数组采样结果不可信。
         MLogErrorF(SceneModule,"[TextureManager] BuildTextureArray 第 {}/{} 层加载失败：{} ({})",
                   i,layer_count,spec.name.c_str(),spec.layers[i]->uri.c_str());
+        if(!DiscardUnpublishedTexture(array))
+            MLogErrorF(SceneModule,"[TextureManager] 卸载未发布的失败数组失败：{}",spec.name.c_str());
         return(nullptr);
     }
 
     MLogInfoF(SceneModule,"[TextureManager] 纹理数组装配完成：{} {}x{} layers={} mip_levels={}",
-             spec.name.c_str(),width,height,layer_count,array->GetMipLevel());
+             spec.name.c_str(),layout.width,layout.height,layer_count,array->GetMipLevel());
 
     return(array);
 }

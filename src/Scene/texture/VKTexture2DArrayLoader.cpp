@@ -5,6 +5,7 @@
 #include<hgl/vk/Format.h>
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/scene/texture/TextureMemoryLoader.h>
+#include<hgl/scene/asset/TextureArrayLayout.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>
 
@@ -33,7 +34,8 @@ static bool CommitTexture2DLayer(TextureManager *tm,
                                  vk::Texture2DArray *ta,
                                  const uint32 layer,
                                  VkTextureLoader<vk::Texture2D,Texture2DLoader> &loader,
-                                 const OSString &source_name)
+                                 const OSString &source_name,
+                                 const TextureArrayMipPolicy policy)
 {
     vk::Buffer *buf=loader.GetBuffer();
 
@@ -48,44 +50,40 @@ static bool CommitTexture2DLayer(TextureManager *tm,
                             ?U8String((const u8char *)u8"<memory>")
                             :to_u8(source_name.c_str(),source_name.Length());
 
-    if(file_header.width!=ta->GetWidth()
-     ||file_header.height!=ta->GetHeight()
-     ||file_format!=ta->GetFormat())
+    TextureArrayLayout layout;
+    layout.width =ta->GetWidth();
+    layout.height=ta->GetHeight();
+    layout.mipmaps=ta->GetMipLevel();
+    layout.format =ta->GetFormat();
+    layout.policy =policy;
+
+    TextureArrayLayerPlan plan;
+    TextureArrayLayerError plan_error=TextureArrayLayerError::None;
+    const bool can_generate=tm->CheckFormatSupport(ta->GetFormat(),VK_FORMAT_FEATURE_BLIT_DST_BIT);
+
+    if(!PlanTextureArrayLayer(layout,file_header.width,file_header.height,file_format,
+                              file_header.mipmaps,can_generate,&plan,&plan_error))
     {
-        MLogErrorF(SceneTexture,"[Texture2DArray] layer {} source mismatched: file={}x{} {} vs array={}x{} {} ({})",
-                  layer,
-                  file_header.width,file_header.height,file_format_name,
-                  ta->GetWidth(),ta->GetHeight(),
-                  vk::GetVulkanFormatName(ta->GetFormat())?vk::GetVulkanFormatName(ta->GetFormat()):"unknown",
+        MLogErrorF(SceneTexture,
+                  "[Texture2DArray] layer {} rejected: {} source={}x{} mips={} format={} array={}x{} mips={} policy={} ({})",
+                  layer,GetTextureArrayLayerErrorName(plan_error),
+                  file_header.width,file_header.height,file_header.mipmaps,file_format_name,
+                  ta->GetWidth(),ta->GetHeight(),ta->GetMipLevel(),GetTextureArrayMipPolicyName(policy),
                   source_u8.c_str());
         return(false);
     }
-
-    const uint32 array_mips=ta->GetMipLevel();
-    const uint32 file_mips =file_header.mipmaps;
 
     RectScope2ui scope;
     scope.Width =ta->GetWidth();
     scope.Height=ta->GetHeight();
 
-    if(array_mips<=1)                           //数组只取 0 级
-        return tm->ChangeTexture2DArray(ta,buf,scope,layer,1);
-
-    if(file_mips>=array_mips)                   //源链足够：整链拷入
-        return tm->ChangeTexture2DArrayMipmaps(ta,buf,*ta->GetExtent(),loader.GetZeroMipmapBytes(),layer,1);
-
-    if(file_mips>1)                             //源链级数不足：不混合两种来源
+    if(plan.mode==TextureArrayLayerMode::CopySourceMips)
     {
-        MLogErrorF(SceneTexture,"[Texture2DArray] layer {} source mip chain insufficient: file={} < array={}, {} ({})",
-                  layer,file_mips,array_mips,file_format_name,source_u8.c_str());
-        return(false);
-    }
+        if(plan.copy_mips<=1)
+            return tm->ChangeTexture2DArray(ta,buf,scope,layer,1);
 
-    if(vk::IsBlockCompressedFormat(file_format))    //源无链 + 块压缩 = 不支持自动生成
-    {
-        MLogErrorF(SceneTexture,"[Texture2DArray] layer {} block-compressed {} has no mip chain in source; auto-generation is not supported (provide an asset with a mip chain): {}",
-                  layer,file_format_name,source_u8.c_str());
-        return(false);
+        return tm->ChangeTexture2DArrayMipmaps(ta,buf,*ta->GetExtent(),
+                                               loader.GetZeroMipmapBytes(),layer,1);
     }
 
     if(!tm->ChangeTexture2DArray(ta,buf,scope,layer,1,VK_PIPELINE_STAGE_TRANSFER_BIT))
@@ -94,7 +92,7 @@ static bool CommitTexture2DLayer(TextureManager *tm,
     return tm->GenerateTexture2DArrayMipmaps(ta,layer);
 }
 
-bool LoadTexture2DLayerFromFile(TextureManager *tm,vk::Texture2DArray *ta,const uint32 layer,const OSString &filename)
+bool LoadTexture2DLayerFromFile(TextureManager *tm,vk::Texture2DArray *ta,const uint32 layer,const OSString &filename,const TextureArrayMipPolicy policy)
 {
     if(!tm||!ta||filename.IsEmpty())
         return(false);
@@ -105,7 +103,7 @@ bool LoadTexture2DLayerFromFile(TextureManager *tm,vk::Texture2DArray *ta,const 
     if(!loader.Load(filename))
         return(false);
 
-    return CommitTexture2DLayer(tm,ta,layer,loader,filename);
+    return CommitTexture2DLayer(tm,ta,layer,loader,filename,policy);
 }
 
 /**
@@ -127,6 +125,6 @@ bool LoadTexture2DLayerFromMemory(TextureManager *tm,vk::Texture2DArray *ta,cons
     if(!loader.Load(&stream))
         return(false);
 
-    return CommitTexture2DLayer(tm,ta,layer,loader,source_name);
+    return CommitTexture2DLayer(tm,ta,layer,loader,source_name,TextureArrayMipPolicy::Source);
 }
 }//namespace hgl::scene
