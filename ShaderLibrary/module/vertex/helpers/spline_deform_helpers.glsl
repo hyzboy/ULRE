@@ -2,6 +2,7 @@
 // @ulre name spline_deform_helpers
 // @ulre kind Utility
 // @ulre priority 0
+// @ulre uses scene_ubo
 // @ulre end
 // GPU spline mesh deformation helpers shared by single and instanced transform modules.
 //
