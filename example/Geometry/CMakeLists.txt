@@ -9,6 +9,7 @@ CreateProject(MixedBufferMeshes                  MixedBufferMeshes.cpp)
 CreateProject(LineRender                        LineRender.cpp)
 CreateProject(SimpleLineRender                  SimpleLineRender.cpp)
 CreateProject(DynamicMeshShowcase                DynamicMeshShowcase.cpp)
+CreateProject(SplineMeshShowcase                 SplineMeshShowcase.cpp)
 
 add_subdirectory(LoadGeometry)
 add_subdirectory(LoadModel)
