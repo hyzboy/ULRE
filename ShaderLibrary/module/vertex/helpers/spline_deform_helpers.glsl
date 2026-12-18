@@ -43,7 +43,8 @@ struct SplineGPUSection
     vec3 end_binormal;
     vec3 start_scale;
     vec3 end_scale;
-    vec2 padding;
+    float start_width;
+    float end_width;
 };
 
 layout(buffer_reference, scalar, buffer_reference_align=16)
@@ -59,6 +60,7 @@ struct SplineGPUFrame
     vec3 normal;
     vec3 binormal;
     vec3 scale;
+    float width;
 };
 
 SplineGPUHeader SplineLoadHeader()
@@ -104,6 +106,7 @@ SplineGPUFrame SplineEvaluateFrame(SplineGPUHeader h, float local_axis, uint ins
     SplineGPUSection s = SplineLoadSection(h, index, instance_index);
     f.position = mix(s.start_position, s.end_position, u);
     f.scale = mix(s.start_scale, s.end_scale, u);
+    f.width = mix(s.start_width, s.end_width, u);
 
     vec3 raw_tangent = mix(s.start_tangent, s.end_tangent, u);
     float tangent_len = length(raw_tangent);
@@ -165,7 +168,7 @@ vec3 SplineDeformPosition(vec3 local_position, uint instance_index)
         b_scale = f.scale.z;
     }
 
-    return f.position + f.normal * (n_coord * n_scale) + f.binormal * (b_coord * b_scale);
+    return f.position + f.normal * (n_coord * n_scale * f.width) + f.binormal * (b_coord * b_scale);
 }
 
 vec3 SplineDeformNormal(vec3 local_position, vec3 local_normal, uint instance_index)
@@ -208,9 +211,12 @@ vec3 SplineDeformNormal(vec3 local_position, vec3 local_normal, uint instance_in
         n_scale = 1.0;
     if (abs(b_scale) <= 1e-8)
         b_scale = 1.0;
+    float n_scale_width = n_scale * f.width;
+    if (abs(n_scale_width) <= 1e-8)
+        n_scale_width = 1.0;
 
     vec3 world_normal = f.tangent * n_forward
-        + f.normal * (n_normal / n_scale)
+        + f.normal * (n_normal / n_scale_width)
         + f.binormal * (n_binormal / b_scale);
     float len = length(world_normal);
     return (len > 1e-8) ? world_normal / len : f.normal;

@@ -78,8 +78,10 @@ namespace
         Check(Contains(glsl_helper, "SplineGPUHeader") && Contains(glsl_helper, "SplineGPUSection")
            && Contains(glsl_helper, "SPLINE_GPU_HEADER_BYTES = 32u")
            && Contains(glsl_helper, "SPLINE_GPU_SECTION_BYTES = 128u")
+           && Contains(glsl_helper, "start_width") && Contains(glsl_helper, "end_width")
+           && Contains(pipeline_cpp, "out.start_width = s.start_width")
            && Contains(glsl_helper, "SplineDeformPosition") && Contains(glsl_helper, "SplineDeformNormal"),
-              "SMC-5 GPU layout matches CPU header 32B/section 128B");
+              "SMC-5 GPU layout matches CPU header 32B/section 128B with width");
         Check(Contains(glsl_mesh, "SplineDeformPosition(local_pos.xyz, 0u)")
            && Contains(glsl_inst, "gl_InstanceIndex"), "SMC-5 single and instanced transform modules bind correct instance");
 

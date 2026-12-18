@@ -77,7 +77,8 @@ namespace hgl::ecs
             float end_binormal[3];
             float start_scale[3];
             float end_scale[3];
-            float padding[2];
+            float start_width;
+            float end_width;
         };
         static_assert(sizeof(SplineGPUSectionCPU) == kSplineGPUSectionBytes, "spline section GPU layout");
 
@@ -101,6 +102,8 @@ namespace hgl::ecs
             CopyVec3(out.end_binormal, s.end_binormal);
             CopyVec3(out.start_scale, s.start_scale);
             CopyVec3(out.end_scale, s.end_scale);
+            out.start_width = s.start_width;
+            out.end_width = s.end_width;
             return out;
         }
 
