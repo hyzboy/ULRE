@@ -363,8 +363,8 @@ namespace
               "R4 通用 Release 不得绕过份额门");
 
         // 错类型入口拒绝，且一字未改。
-        Check(f.manager->ReleaseVAB(handle) == BufferReleaseStatus::Failed,
-              "R4 IBO 句柄不得从 VAB 入口退休");
+        Check(f.manager->ReleaseVertexAttribBuffer(handle) == BufferReleaseStatus::Failed,
+              "R4 IBO 句柄不得从 VertexAttribBuffer 入口退休");
         Check(f.manager->ReleaseDeviceBuffer(handle) == BufferReleaseStatus::Failed,
               "R4 IBO 句柄不得从 Device 入口退休");
         Check(f.slots.IsAlive(handle) && destroyed == 0,

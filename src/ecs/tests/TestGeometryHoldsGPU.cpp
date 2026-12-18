@@ -2,7 +2,7 @@
  * rh11-geometry-holds：几何经 BufferManager 路径装配时「BDA 保活份额」的真机行为验收。
  *
  * 被验收的生产链：
- *   CreateGeometryData(BufferManager*, ...) → GeometryDataPrivateBufferBM::CreateVAB
+ *   CreateGeometryData(BufferManager*, ...) → GeometryDataPrivateBufferBM::CreateVertexAttribBuffer
  *   → AcquireBufferShare（装配期保活）→ 几何析构归还份额 → Release(vab)
  *
  * 为什么必须用行为而不是源码契约：审计（p6-audit-geometry）确认代码「取不到份额就
@@ -11,7 +11,7 @@
  * 「无保活」状态，而源码契约断言仍会通过。
  *
  * 断言：
- *   H1 几何装配成功后，其 VAB 必须处于在册保活状态（注册表份额 +1）。
+ *   H1 几何装配成功后，其 VertexAttribBuffer 必须处于在册保活状态（注册表份额 +1）。
  *   H2 几何销毁后份额必须回到基线（不泄漏、不重复计数）。
  *   H3 再来一轮计数不漂移。
  *
@@ -171,14 +171,14 @@ namespace
         GeometryData *geo = CreateGeometryData(bm, format, kVertexCount);
         if (Check(geo != nullptr, "H1 几何必须经 BufferManager 路径装配成功"))
         {
-            // VAB 由调用方按顶点语义逐个创建（GeometryCreater 走的就是这条），
-            // 装配期保活份额正是在 CreateVAB 内取得。InitVAB 是它的公开入口。
-            VAB *vab = geo->InitVAB(0, nullptr, AnsiString("GeoHoldsTest"));
-            if (Check(vab != nullptr, "H1 VAB 必须创建成功（取不到 VAB 就无法验证保活）"))
+            // VertexAttribBuffer 由调用方按顶点语义逐个创建（GeometryCreater 走的就是这条），
+            // 装配期保活份额正是在 CreateVertexAttribBuffer 内取得。InitVertexAttribBuffer 是它的公开入口。
+            VertexAttribBuffer *vab = geo->InitVertexAttribBuffer(0, nullptr, AnsiString("GeoHoldsTest"));
+            if (Check(vab != nullptr, "H1 VertexAttribBuffer 必须创建成功（取不到 VertexAttribBuffer 就无法验证保活）"))
             {
-                Check(geo->GetVertexOffset() >= 0, "H1 几何必须取得 VAB 子区间");
+                Check(geo->GetVertexOffset() >= 0, "H1 几何必须取得 VertexAttribBuffer 子区间");
                 Check(bm->GetBufferHolders()->LiveShareCount() == baseline + 1u,
-                      "H1 装配成功的几何必须让 VAB 处于在册保活状态（注册表份额 +1）");
+                      "H1 装配成功的几何必须让 VertexAttribBuffer 处于在册保活状态（注册表份额 +1）");
             }
 
             hgl::scene::GeometryDataLifecycleAccess::Destroy(geo);
@@ -189,8 +189,8 @@ namespace
             GeometryData *again = CreateGeometryData(bm, format, kVertexCount);
             if (Check(again != nullptr, "H3 第二轮几何必须装配成功"))
             {
-                VAB *vab2 = again->InitVAB(0, nullptr, AnsiString("GeoHoldsTest2"));
-                Check(vab2 != nullptr, "H3 第二轮 VAB 必须创建成功");
+                VertexAttribBuffer *vab2 = again->InitVertexAttribBuffer(0, nullptr, AnsiString("GeoHoldsTest2"));
+                Check(vab2 != nullptr, "H3 第二轮 VertexAttribBuffer 必须创建成功");
                 Check(bm->GetBufferHolders()->LiveShareCount() == baseline + 1u,
                       "H3 第二轮装配份额计数必须可重复（+1）");
                 hgl::scene::GeometryDataLifecycleAccess::Destroy(again);
@@ -207,11 +207,11 @@ namespace
             GeometryData *in_flight = CreateGeometryData(bm, format, kVertexCount);
             if (Check(in_flight != nullptr, "H4 几何必须装配成功"))
             {
-                VAB *vab = in_flight->InitVAB(0, nullptr, AnsiString("GeoHoldsInFlight"));
-                if (Check(vab != nullptr, "H4 VAB 必须创建成功"))
+                VertexAttribBuffer *vab = in_flight->InitVertexAttribBuffer(0, nullptr, AnsiString("GeoHoldsInFlight"));
+                if (Check(vab != nullptr, "H4 VertexAttribBuffer 必须创建成功"))
                 {
                     const BufferHandle vab_handle = vab->GetHandle();
-                    Check(vab_handle.IsValid(), "H4 装配后的 VAB 必须已绑定托管句柄");
+                    Check(vab_handle.IsValid(), "H4 装配后的 VertexAttribBuffer 必须已绑定托管句柄");
                     Check(bm->HasLiveBufferShares(vab_handle),
                           "H4 几何在册保活必须在托管侧可见（关闭期据此判定未收敛）");
 

@@ -382,7 +382,7 @@ namespace
                 }
             }
 
-            vk::VAB *vab = geo_data->GetVAB(vab_index);
+            vk::VertexAttribBuffer *vab = geo_data->GetVertexAttribBuffer(vab_index);
             if(!vab)
             {
                 MLogError(LoadGeometry,OS_TEXT("Cannot get VAB for attribute index ") + OSString::numberOf(vab_index) + OS_TEXT(" in file ") + filename);
@@ -434,7 +434,7 @@ namespace
 
             if(geometry_attribute->format == src_attr->format)
             {
-                // Exact format match: read directly into VAB
+                // Exact format match: read directly into VertexAttribBuffer
                 if(mpr->ReadFile(src_attr->entry_index, vab_ptr, 0, static_cast<uint32>(target_size)) != target_size)
                 {
                     MLogError(LoadGeometry,OS_TEXT("Cannot read attribute data for ") + ToOSString(src_attr->name) + OS_TEXT(" from file ") + filename);
@@ -1296,7 +1296,7 @@ static Geometry *LoadGeometryFromReader(vk::Device *device,const GeometryVertexF
     if(!ReadBoundingVolumes(mpr, bounding_volumes, debug_name))
         return nullptr;
 
-    // 3) Create GeometryData and VABs
+    // 3) Create GeometryData and VertexAttribBuffers
     GeometryData *geo_data=CreateGeometryData(device,geometry_vertex_format,header.vertexCount);
 
     if(!geo_data)
@@ -1305,7 +1305,7 @@ static Geometry *LoadGeometryFromReader(vk::Device *device,const GeometryVertexF
         return(nullptr);
     }
 
-    if(!geo_data->CreateAllVAB())
+    if(!geo_data->CreateAllVertexAttribBuffers())
     {
         MLogError(LoadGeometry,OS_TEXT("Cannot create VAB for source ") + debug_name);
         GeometryDataLifecycleAccess::Destroy(geo_data);
@@ -1635,7 +1635,7 @@ Geometry *LoadGeometryFromMiniPackBytes(vk::Device *device,const GeometryVertexF
 
         // 解析失败/需要格式转换/无队列 ⇒ 同步回退（经典路径，含转换逻辑），随后释放 staging。
         // v4 Cluster DAG 不再触发回退：准备阶段按同一常驻安全门读取 7 段直达 CPU 行镜像，
-        // VAB/索引缓冲走 Staging DMA；最终发布仍由拥有者线程的 RegisterMeshDrawParams 事务式完成。
+        // VertexAttribBuffer/索引缓冲走 Staging DMA；最终发布仍由拥有者线程的 RegisterMeshDrawParams 事务式完成。
         bool classic_fallback = true;
 
         MiniPackMemory *mpm = nullptr;
@@ -1692,7 +1692,7 @@ Geometry *LoadGeometryFromMiniPackBytes(vk::Device *device,const GeometryVertexF
             }
         }
 
-        // ── DMA 路径：纯 device-local 几何 + 每 VAB/索引缓冲一个 BufferToBuffer 任务 ──
+        // ── DMA 路径：纯 device-local 几何 + 每 VertexAttribBuffer/索引缓冲一个 BufferToBuffer 任务 ──
         GeometryData *geo_data = CreateGeometryData(device, geometry_vertex_format, header.vertexCount,
                                                     vk::BufferAllocPolicy::GPUDeviceLocal);
         if (!geo_data)
@@ -1703,7 +1703,7 @@ Geometry *LoadGeometryFromMiniPackBytes(vk::Device *device,const GeometryVertexF
             return;
         }
 
-        if (!geo_data->CreateAllVAB())
+        if (!geo_data->CreateAllVertexAttribBuffers())
         {
             MLogError(LoadGeometry, OS_TEXT("Cannot create VAB for ") + debug_name);
             GeometryDataLifecycleAccess::Destroy(geo_data);
@@ -1757,7 +1757,7 @@ Geometry *LoadGeometryFromMiniPackBytes(vk::Device *device,const GeometryVertexF
                 }
             }
 
-            vk::VAB *vab = geo_data->GetVAB((int)vab_index);
+            vk::VertexAttribBuffer *vab = geo_data->GetVertexAttribBuffer((int)vab_index);
             const void *src_ptr = src_attr ? mpm->Map(src_attr->entry_index) : nullptr;
 
             if (!vab || !src_ptr)

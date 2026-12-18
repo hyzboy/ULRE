@@ -5,7 +5,7 @@
 // @ulre provide Normal
 // @ulre end
 // Stage 1: NTB 从独立 SSBO 读取——内容可变（格式由模块解码）
-// 当前格式：开发格式 Normal = R32G32B32_SFLOAT（VAB 12B/顶点紧凑——scalar 布局）
+// 当前格式：开发格式 Normal = R32G32B32_SFLOAT（VertexAttribBuffer 12B/顶点紧凑——scalar 布局）
 // 未来发行版格式：RG8/RG16F/RGB10A2/R11G11B10——uint 打包 + 模块内位解码
 //   （RG16F 用 unpackHalf2x16、RG8 用 unpackUnorm2x16、RGB10A2/R11G11B10 手写位解码）
 //   ——同一 VertexNTB SSBO，仅本模块的解码实现不同（C++ 侧零感知）

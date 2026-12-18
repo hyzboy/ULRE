@@ -245,7 +245,7 @@ private:
 
         }
 
-        // ===== 私有缓冲组：每几何独立 VAB/IBO（5 个，偏移恒 0） =====
+        // ===== 私有缓冲组：每几何独立 VertexAttribBuffer/IBO（5 个，偏移恒 0） =====
         {
 
             if (!create_mesh(MeshBufferSource::Private, "geo:builtin:hex_sphere"))

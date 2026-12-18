@@ -65,7 +65,7 @@ namespace
     static_assert(!std::is_destructible_v<hgl::vk::IndexBuffer>,
                   "IndexBuffer 只能经 ReleaseIBO / ReleaseByHandle 销毁");
     static_assert(!std::is_destructible_v<hgl::vk::VertexAttribBuffer>,
-                  "VertexAttribBuffer 只能经 ReleaseVAB / ReleaseByHandle 销毁");
+                  "VertexAttribBuffer 只能经 ReleaseVertexAttribBuffer / ReleaseByHandle 销毁");
     static_assert(!std::is_destructible_v<hgl::vk::GPUBuffer>,
                   "GPUBuffer 视图只能由缓冲所有权一侧销毁");
     static_assert(!std::is_destructible_v<hgl::vk::StagedBuffer>,

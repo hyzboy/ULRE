@@ -7,13 +7,13 @@
 //
 //   staging(host 可见, 已写入 minipack 字节)
 //        → LoadGeometryFromStagingAsync（生产入口，GeometryStreamingSystem 使用的那一个）
-//        → GpuUploadQueue::EnqueueBufferCopy（每 VAB/IBO 一个 BufferToBuffer 子任务）
+//        → GpuUploadQueue::EnqueueBufferCopy（每 VertexAttribBuffer/IBO 一个 BufferToBuffer 子任务）
 //        → 生产 Update/Quiesce 的完成证据判定
 //        → GeometryLoadComplete（业务终态恰好一次）
 //
 // 冻结以下结论：
 //   R1 正常链路：必须真的走 DMA（返回时不得已同步回调），终态恰好一次且成功，
-//      落定后 staging 预算归零、几何 VAB/IBO 内容与源字节逐字节一致（命令确实执行）；
+//      落定后 staging 预算归零、几何 VertexAttribBuffer/IBO 内容与源字节逐字节一致（命令确实执行）；
 //   R2 迟到/重复：终态之后再泵任意轮次不得二次回调，也不得残留证据占用；
 //   R3 驱动提交失败：可能已部分入队 ⇒ 绝不提前终态，全部子任务落定后恰好一次失败终态，
 //      半成品几何与 staging 一并回滚（不泄漏、不残留预算）；
@@ -546,7 +546,7 @@ namespace
 
     /// 正常链路：真实 DMA、终态恰好一次、内容落位、预算归零、可重复泵。
     ///
-    /// 内容核对只落在 IBO 上：device-local VAB 的能力位刻意不含 TRANSFER_SRC
+    /// 内容核对只落在 IBO 上：device-local VertexAttribBuffer 的能力位刻意不含 TRANSFER_SRC
     /// （内容只由 BufferToBuffer DMA 写入，见 VertexAttribBuffer.h），拿它当
     /// copy 源会被验证层判违规。顶点侧的「命令真的执行」由 lane 信号值与提交
     /// 计数间接证明；索引侧做逐字节比对。
@@ -595,7 +595,7 @@ namespace
             Check(probe.last_user == &probe, "回调上下文必须是发起方数据");
             Check(upload.GetCurrentStagingMemory() == 0, "落定后 staging 预算必须归零");
 
-            // 2 个 VAB + 1 个 IBO ⇒ 生产队列必须真的发出三次 DMA，且车道信号推进。
+            // 2 个 VertexAttribBuffer + 1 个 IBO ⇒ 生产队列必须真的发出三次 DMA，且车道信号推进。
             Check(upload.GetUploadLaneValue() >= 3u,
                   "三个子任务必须各产生一次真实提交（车道信号必须推进）");
 
@@ -609,11 +609,11 @@ namespace
             Check(probe.calls == 1, "终态之后的重复泵不得再次回调（迟到/重复必须幂等）");
             Check(upload.GetCurrentStagingMemory() == 0, "重复泵不得重新占用 staging 预算");
 
-            Check(geometry->GetVABCount() == 2, "几何必须建出两个顶点属性缓冲");
+            Check(geometry->GetVertexAttribBufferCount() == 2, "几何必须建出两个顶点属性缓冲");
             Check(geometry->GetIndexCount() == kIndexCount, "几何索引数必须与源一致");
-            Check(geometry->GetVAB(VertexSemantic::Position) != nullptr,
+            Check(geometry->GetVertexAttribBuffer(VertexSemantic::Position) != nullptr,
                   "必须建出 POSITION 顶点缓冲");
-            Check(geometry->GetVAB(VertexSemantic::Normal) != nullptr,
+            Check(geometry->GetVertexAttribBuffer(VertexSemantic::Normal) != nullptr,
                   "必须建出 NORMAL 顶点缓冲");
             Check(geometry->GetClusterData().IsValid()
                   && geometry->GetClusterData().metas.GetCount() == 1

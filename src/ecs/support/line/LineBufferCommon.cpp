@@ -33,7 +33,7 @@ namespace hgl::ecs::detail
         {
             RetiredLineBuffer entry = retired[i];
 
-            // 顺序不可换：先撤视图/几何，再由几何析构归还 VAB/IBO 的托管份额。
+            // 顺序不可换：先撤视图/几何，再由几何析构归还 VertexAttribBuffer/IBO 的托管份额。
             // （几何析构不是物理释放 —— 份额归还后仍由 BufferManager 的证据门把关。）
             if (entry.ready_epoch > watermark)
             {
@@ -204,11 +204,11 @@ namespace hgl::ecs::detail
             return true;
         };
 
-        const uint32_t vab_count = geometry->GetVABCount();
+        const uint32_t vab_count = geometry->GetVertexAttribBufferCount();
 
         for (uint32_t i = 0; i < vab_count; ++i)
         {
-            vk::VAB *const vab = geometry->GetVAB(static_cast<int>(i));
+            vk::VertexAttribBuffer *const vab = geometry->GetVertexAttribBuffer(static_cast<int>(i));
 
             if (!vab)
                 continue;
@@ -218,7 +218,7 @@ namespace hgl::ecs::detail
         }
 
         // 索引缓冲同样由 shader 通过 mesh_draw_params.addr_index 按 BDA 读取；
-        // 它不在 VAB 列表中，漏登记会让索引缓冲在仍被使用时被回收复用。
+        // 它不在 VertexAttribBuffer 列表中，漏登记会让索引缓冲在仍被使用时被回收复用。
         if (vk::IndexBuffer *const ibo = geometry->GetIBO())
         {
             if (!record_read(ibo->GetResourceIdentity(), "IBO"))

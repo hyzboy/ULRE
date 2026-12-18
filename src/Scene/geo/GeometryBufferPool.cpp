@@ -20,7 +20,7 @@ namespace hgl::scene
         vi_count=geometry_vertex_format.GetCount();
 
         vab_max_size=0;
-        vab=zero_new<vk::VAB *>(vi_count);
+        vab=zero_new<vk::VertexAttribBuffer *>(vi_count);
 
         ibo=nullptr;
 
@@ -36,7 +36,7 @@ namespace hgl::scene
         vi_count=geometry_vertex_format.GetCount();
 
         vab_max_size=0;
-        vab=zero_new<vk::VAB *>(vi_count);
+        vab=zero_new<vk::VertexAttribBuffer *>(vi_count);
 
         ibo=nullptr;
 
@@ -100,7 +100,7 @@ namespace hgl::scene
 
     /**
     * 初始化顶点数据管理器
-    * @param vbo_size VAB大小
+    * @param vbo_size VertexAttribBuffer大小
     * @param ibo_size 索引缓冲大小
     * @param index_type 索引类型
     */
@@ -134,14 +134,14 @@ namespace hgl::scene
             LogVerbose(OS_TEXT("Creating VAB[") + OSString::numberOf(i) + OS_TEXT("] format=") + OSString::numberOf((int)attribute->format) + OS_TEXT(", size=") + OSString::numberOf(vab_max_size));
 
             if (allocator)
-                vab[i]=allocator->CreateAllocatorVAB(attribute->format,vab_max_size);
+                vab[i]=allocator->CreateAllocatorVertexAttribBuffer(attribute->format,vab_max_size);
             else
-                vab[i]=device->CreateVAB(attribute->format,vab_max_size);
+                vab[i]=device->CreateVertexAttribBuffer(attribute->format,vab_max_size);
             if(!vab[i])
             {
                 LogError(OS_TEXT("CreateVAB failed for index=") + OSString::numberOf(i));
 
-                // cleanup any created VABs
+                // cleanup any created VertexAttribBuffers
                 for(uint j=0;j<i;j++)
                 {
                     if (vab[j])
@@ -184,7 +184,7 @@ namespace hgl::scene
                 ibo_borrow.Reset();
                 ibo_handle=BufferHandle();
 
-                // cleanup VABs
+                // cleanup VertexAttribBuffers
                 for(uint i=0;i<vi_count;i++)
                 {
                     if (allocator)
@@ -255,7 +255,7 @@ namespace hgl::scene
         return(true);
     }
 
-    RangeAllocation GeometryBufferPool::AcquireVAB(const VkDeviceSize count)
+    RangeAllocation GeometryBufferPool::AcquireVertexAttribBuffer(const VkDeviceSize count)
     {
         LogVerbose(OS_TEXT("AcquireVAB requested: count=") + OSString::numberOf(count));
 
@@ -283,7 +283,7 @@ namespace hgl::scene
         return(allocation);
     }
 
-    bool GeometryBufferPool::ReleaseVAB(const RangeAllocation &allocation)
+    bool GeometryBufferPool::ReleaseVertexAttribBuffer(const RangeAllocation &allocation)
     {
         if(!allocation.IsValid())
         {
@@ -323,7 +323,7 @@ namespace hgl::scene
         return(true);
     }
 
-    bool GeometryBufferPool::RetireVAB(const RangeAllocation &allocation, const uint64_t retire_epoch)
+    bool GeometryBufferPool::RetireVertexAttribBuffer(const RangeAllocation &allocation, const uint64_t retire_epoch)
     {
         if(!allocation.IsValid())
         {
@@ -371,7 +371,7 @@ namespace hgl::scene
                 }
             }
 
-            const bool ok = pending.is_ibo ? ReleaseIB(pending.allocation) : ReleaseVAB(pending.allocation);
+            const bool ok = pending.is_ibo ? ReleaseIB(pending.allocation) : ReleaseVertexAttribBuffer(pending.allocation);
             if(!ok)
             {
                 // 归还被拒（句柄已失效或重复归还）：不把拒绝当成成功，

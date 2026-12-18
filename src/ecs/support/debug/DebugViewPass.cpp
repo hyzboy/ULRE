@@ -277,7 +277,7 @@ namespace hgl::ecs
                 const auto *primitive=dynamic_cast<const PrimitiveRenderItem *>(item);
                 const MaterialRuntimeRow *row=primitive?primitive->GetMaterialRuntimeRow():nullptr;
                 const scene::GeometryVertexFormat *item_format=nullptr;
-                const vk::VAB *color_vab=nullptr;
+                const vk::VertexAttribBuffer *color_vab=nullptr;
                 graph::PrimitiveType item_type=graph::PrimitiveType::Triangles;
                 bool item_type_valid=false;
                 const auto *template_item=dynamic_cast<const ModelTemplateRenderItem *>(item);
@@ -309,7 +309,7 @@ namespace hgl::ecs
                     // 载体组未登记顶点格式时（meshlet 实例化路径）回退实体几何资产。
                     if(!item_format) item_format=&asset_geometry->GetGeometryVertexFormat();
                     if(!item_type_valid) item_type=asset->GetPrimitiveType();
-                    color_vab=asset_geometry->GetVAB(graph::VertexSemantic::Color);
+                    color_vab=asset_geometry->GetVertexAttribBuffer(graph::VertexSemantic::Color);
                 }
                 if(!row) return "item_missing_material_runtime_row";
                 if(!item_format) return "item_missing_geometry_format";

@@ -538,13 +538,13 @@ namespace hgl::ecs
         }
     }
 
-    vk::VAB *DynamicMeshRenderPipeline::TakePooledVAB(ValueArray<PooledVAB> &pool, const uint32_t capacity)
+    vk::VertexAttribBuffer *DynamicMeshRenderPipeline::TakePooledVertexAttribBuffer(ValueArray<PooledVertexAttribBuffer> &pool, const uint32_t capacity)
     {
         for(int i = 0; i < pool.GetCount(); ++i)
         {
             if(pool[i].buffer && pool[i].capacity == capacity)
             {
-                vk::VAB *buffer = pool[i].buffer;
+                vk::VertexAttribBuffer *buffer = pool[i].buffer;
                 pool.DeleteSwap(i);
                 return buffer;
             }
@@ -552,8 +552,8 @@ namespace hgl::ecs
         return nullptr;
     }
 
-    void DynamicMeshRenderPipeline::ReturnPooledVAB(ValueArray<PooledVAB> &pool,
-                                                    vk::VAB *buffer,
+    void DynamicMeshRenderPipeline::ReturnPooledVertexAttribBuffer(ValueArray<PooledVertexAttribBuffer> &pool,
+                                                    vk::VertexAttribBuffer *buffer,
                                                     const uint32_t capacity)
     {
         if(!buffer)
@@ -565,7 +565,7 @@ namespace hgl::ecs
             return;
         }
 
-        PooledVAB entry{};
+        PooledVertexAttribBuffer entry{};
         entry.buffer = buffer;
         entry.capacity = capacity;
         pool.Add(entry);
@@ -633,12 +633,12 @@ namespace hgl::ecs
 
         if(version.position_vab)
         {
-            ReturnPooledVAB(pooled_position_vabs_, version.position_vab, version.vertex_capacity);
+            ReturnPooledVertexAttribBuffer(pooled_position_vabs_, version.position_vab, version.vertex_capacity);
             version.position_vab = nullptr;
         }
         if(version.color_vab)
         {
-            ReturnPooledVAB(pooled_color_vabs_, version.color_vab, version.vertex_capacity);
+            ReturnPooledVertexAttribBuffer(pooled_color_vabs_, version.color_vab, version.vertex_capacity);
             version.color_vab = nullptr;
         }
         if(version.ibo)
@@ -746,18 +746,18 @@ namespace hgl::ecs
             }
         };
 
-        version.position_vab = TakePooledVAB(pooled_position_vabs_, vcap);
+        version.position_vab = TakePooledVertexAttribBuffer(pooled_position_vabs_, vcap);
         if(!version.position_vab)
         {
-            version.position_vab = device_->CreateVAB(vk::ObjectNameBuilder(name + ":DynamicPosition"),
+            version.position_vab = device_->CreateVertexAttribBuffer(vk::ObjectNameBuilder(name + ":DynamicPosition"),
                                                       VK_FORMAT_R32G32B32_SFLOAT, vcap, nullptr,
                                                       vk::BufferAllocPolicy::CPUVisible);
             ++version_buffer_creations_;
         }
-        version.color_vab = TakePooledVAB(pooled_color_vabs_, vcap);
+        version.color_vab = TakePooledVertexAttribBuffer(pooled_color_vabs_, vcap);
         if(!version.color_vab)
         {
-            version.color_vab = device_->CreateVAB(vk::ObjectNameBuilder(name + ":DynamicColor"),
+            version.color_vab = device_->CreateVertexAttribBuffer(vk::ObjectNameBuilder(name + ":DynamicColor"),
                                                    VK_FORMAT_R32G32B32A32_SFLOAT, vcap, nullptr,
                                                    vk::BufferAllocPolicy::CPUVisible);
             ++version_buffer_creations_;

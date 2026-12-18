@@ -60,7 +60,7 @@ namespace hgl::ecs
      * 每条记录通过单命令 IndirectCount 提交，确保 shader 的 gl_DrawID 恒为 0，
      * 不复用直接 DrawMeshTasks 可能残留的批次序号。
      *
-     * CPU 发布只产生新快照；Build 阶段创建独立的完整 GPU 版本（VAB/IBO、参数/AABB 行、
+     * CPU 发布只产生新快照；Build 阶段创建独立的完整 GPU 版本（VertexAttribBuffer/IBO、参数/AABB 行、
      * draw command、indirect command），全部准备成功后才切换。旧版本关闭用途准入，按
      * ResourceUseIndex 汇合的录制/在途用途证据退休；证据未收敛时保留并可重试。
      */
@@ -122,8 +122,8 @@ namespace hgl::ecs
         {
             uint32_t owner_record_id = 0u;
             uint32_t row_id = 0u;
-            vk::VAB *position_vab = nullptr;
-            vk::VAB *color_vab = nullptr;
+            vk::VertexAttribBuffer *position_vab = nullptr;
+            vk::VertexAttribBuffer *color_vab = nullptr;
             vk::IndexBuffer *ibo = nullptr;
             vk::Buffer *command_buffer = nullptr;
             vk::Buffer *task_buffer = nullptr;
@@ -177,9 +177,9 @@ namespace hgl::ecs
         vk::Buffer *identity_l2w_index_ = nullptr;
         vk::Buffer *draw_count_buffer_ = nullptr;
 
-        struct PooledVAB
+        struct PooledVertexAttribBuffer
         {
-            vk::VAB *buffer = nullptr;
+            vk::VertexAttribBuffer *buffer = nullptr;
             uint32_t capacity = 0u;
         };
 
@@ -196,8 +196,8 @@ namespace hgl::ecs
         ValueArray<Version *> retired_;
         ValueArray<uint32_t> owned_rows_;
         ValueArray<uint32_t> free_rows_;
-        ValueArray<PooledVAB> pooled_position_vabs_;
-        ValueArray<PooledVAB> pooled_color_vabs_;
+        ValueArray<PooledVertexAttribBuffer> pooled_position_vabs_;
+        ValueArray<PooledVertexAttribBuffer> pooled_color_vabs_;
         ValueArray<PooledIBO> pooled_index_buffers_;
         ValueArray<vk::Buffer *> pooled_command_buffers_;
         ValueArray<vk::Buffer *> pooled_task_buffers_;
@@ -212,8 +212,8 @@ namespace hgl::ecs
         bool VersionUseIsRetired(Version &version);
         void ForgetVersionIdentities(Version &version);
         void DestroyVersionResources(Version &version, bool forget_identities);
-        vk::VAB *TakePooledVAB(ValueArray<PooledVAB> &pool, uint32_t capacity);
-        void ReturnPooledVAB(ValueArray<PooledVAB> &pool, vk::VAB *buffer, uint32_t capacity);
+        vk::VertexAttribBuffer *TakePooledVertexAttribBuffer(ValueArray<PooledVertexAttribBuffer> &pool, uint32_t capacity);
+        void ReturnPooledVertexAttribBuffer(ValueArray<PooledVertexAttribBuffer> &pool, vk::VertexAttribBuffer *buffer, uint32_t capacity);
         vk::IndexBuffer *TakePooledIBO(uint32_t capacity);
         void ReturnPooledIBO(vk::IndexBuffer *buffer, uint32_t capacity);
         vk::Buffer *TakePooledBuffer(ValueArray<vk::Buffer *> &pool);

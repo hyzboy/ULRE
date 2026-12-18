@@ -148,8 +148,8 @@ namespace
                 AnsiString geo_name = "MultiWindowRT.Shape" + AnsiString::numberOf(i);
                 GeometryCreater creater(device, format, buffer_manager);
                 if (!creater.Init(geo_name.c_str(), 6u)
-                 || !creater.WriteVAB(VAN::Position, VF_V2F, kQuadPosition)
-                 || !creater.WriteVAB(VAN::Color, VF_V4F, color_data))
+                 || !creater.WriteVertexAttribBuffer(VAN::Position, VF_V2F, kQuadPosition)
+                 || !creater.WriteVertexAttribBuffer(VAN::Color, VF_V4F, color_data))
                 {
                     GLogError(u8"[MultiWindowRT] 图元顶点流创建失败 palette=%u", i);
                     return false;

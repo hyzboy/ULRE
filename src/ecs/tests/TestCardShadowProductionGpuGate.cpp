@@ -161,9 +161,9 @@ namespace
         };
         GeometryCreater creater(device, format, buffer_manager);
         if (!creater.Init(AnsiString(name), vertex_count)
-         || !creater.WriteVAB(graph::VertexSemantic::Position, VF_V3F, positions)
-         || !creater.WriteVAB(graph::VertexSemantic::Normal, VF_V3F, normals)
-         || !creater.WriteVAB(graph::VertexSemantic::TexCoord, VF_V2F, uvs))
+         || !creater.WriteVertexAttribBuffer(graph::VertexSemantic::Position, VF_V3F, positions)
+         || !creater.WriteVertexAttribBuffer(graph::VertexSemantic::Normal, VF_V3F, normals)
+         || !creater.WriteVertexAttribBuffer(graph::VertexSemantic::TexCoord, VF_V2F, uvs))
             return nullptr;
         Geometry *geometry = creater.Create();
         if (!geometry)

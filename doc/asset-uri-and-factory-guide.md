@@ -331,7 +331,7 @@ Geometry *CreateGeometryFromSpec(GeometryCreater*, const GeometryAssetSpec&);
 全量可解析性由 `TestGeometryPreset` 守住。
 
 `Arrow` / `PipeElbow` 这类**带运行时参数**的形状尚未进入 `*.geo.toml` schema，
-相关示例代码仍是 `#if 0`；运行时 `WriteVAB()` 写顶点数据的路径（射线线段、
+相关示例代码仍是 `#if 0`；运行时 `WriteVertexAttribBuffer()` 写顶点数据的路径（射线线段、
 动态网格）也保留直接 API。
 
 ---

@@ -179,7 +179,7 @@ namespace
                           "delete alive[i];",
                           "~RenderPass：移交载荷必须先做重复判据再销毁（否则堆毒指针进 delete）");
     }
-    // ── 5. 关闭顺序：共享顶点池必须先释放内部 IBO 借用/VAB 句柄 ─────────────
+    // ── 5. 关闭顺序：共享顶点池必须先释放内部 IBO 借用/VertexAttribBuffer 句柄 ─────────────
     void TestGeometryPoolsReleasedBeforeBufferConvergence()
     {
         AnsiString src;
@@ -187,7 +187,7 @@ namespace
                    "读取 GraphicsContext.cpp"))
             return;
 
-        // GeometryBufferPool 长期持有 IBO 借用（BufferBorrow）与 VAB 句柄；它们只在池销毁时归还。
+        // GeometryBufferPool 长期持有 IBO 借用（BufferBorrow）与 VertexAttribBuffer 句柄；它们只在池销毁时归还。
         // 若等到 module_manager 销毁，Buffer 收敛会永远等不到借用归零 ⇒ 永久 Blocked
         // 且重试无效。因此池释放必须发生在 BeginClose 之前。
         CheckOrderInSlice(src,

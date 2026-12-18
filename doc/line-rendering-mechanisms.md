@@ -51,7 +51,7 @@
 - `src/Scene/InlineGeometry/AxisBoundingBoxSquareArray.cpp::CreateBoundingBox`：
   - 8 顶点（`±0.5` 立方体角）、24 索引（12 条线段：底面 4 + 顶面 4 + 竖边 4）；
   - `pc->Init("BoundingBox", 8, 24, IndexType::U32)`、`SetMeshletBuildEnabled(false)`；
-  - `WriteVAB(Position, VF_V3F, points)` + `WriteIBO`；
+  - `WriteVertexAttribBuffer(Position, VF_V3F, points)` + `WriteIBO`；
   - `CreateWithAABB(-0.5, +0.5)` 写入 `Geometry::GetBoundingVolumes().aabb`。
 
 ### 2.3 管线与着色器
@@ -141,7 +141,7 @@
    - `AddSegment()` 每段写 2 个顶点（位置 from/to、颜色索引×2、TransformID×2），三流锁步回退；
      任一写入失败 ⇒ `build_ok = false`，整帧放弃构建派发；
    - 写 `MeshDrawParams` 行（`is_indexed=0`、`vertex_count = line_count*2`、
-     `addr_position/addr_color/addr_transform_id` = VAB BDA，其余写 null row 地址）
+     `addr_position/addr_color/addr_transform_id` = VertexAttribBuffer BDA，其余写 null row 地址）
      与单行 `MeshDrawCommand{geometry_id, first_instance=0}`；
    - **就绪门禁** `draw_ready = build_ok && params_row_ok && command_ok`：
      `mesh_draw_params` 创建失败、`geometry_id == 0`、`MeshDrawParams` 行写失败、
@@ -153,7 +153,7 @@
    - 检查 `draw_ready` 与相关指针；
    - `ComputeSimpleLineDispatchPlan(line_count, 64, max_compute_work_group_count_x, plan)`：
      拒绝超过 `kSimpleLineMaxLines`、组数为 0、或 `group_count > maxComputeWorkGroupCount[0]` 的派发；
-   - 登记几何 VAB 与 `mesh_draw_params` 的 Read 用途；
+   - 登记几何 VertexAttribBuffer 与 `mesh_draw_params` 的 Read 用途；
    - `cmd->DrawMeshTasks(plan.group_count)`，`group_count = ceil(line_count / 64)`。
 
 ### 3.5 GPU 着色器

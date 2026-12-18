@@ -35,7 +35,7 @@ void BufferManager::OnGraphicsContextChanged(GraphicsContext *)
     AcquireDeviceAttrLifetime();
 }
 
-vk::VAB *BufferManager::CreateVAB(VkFormat format, uint32_t count, const void *data, vk::BufferAllocPolicy policy, vk::SharingMode sharing_mode, const std::source_location &loc)
+vk::VertexAttribBuffer *BufferManager::CreateVertexAttribBuffer(VkFormat format, uint32_t count, const void *data, vk::BufferAllocPolicy policy, vk::SharingMode sharing_mode, const std::source_location &loc)
 {
     vk::Device *device = GetDevice();
     if (!device || !buffer_slots)
@@ -44,7 +44,7 @@ vk::VAB *BufferManager::CreateVAB(VkFormat format, uint32_t count, const void *d
     if (!buffer_slots->ReserveSlotCapacityForRegistration())
         return nullptr;
 
-    vk::VAB *vb = device->CreateVAB(format, count, data, policy, sharing_mode, vk::BufferUpdateClass::Default, loc);
+    vk::VertexAttribBuffer *vb = device->CreateVertexAttribBuffer(format, count, data, policy, sharing_mode, vk::BufferUpdateClass::Default, loc);
 
     if (!vb)
         return nullptr;
@@ -60,7 +60,7 @@ vk::VAB *BufferManager::CreateVAB(VkFormat format, uint32_t count, const void *d
     return vb;
 }
 
-vk::VAB *BufferManager::CreateVAB(const vk::ObjectNameBuilder &name, VkFormat format, uint32_t count, const void *data, vk::BufferAllocPolicy policy, vk::SharingMode sharing_mode, const std::source_location &loc)
+vk::VertexAttribBuffer *BufferManager::CreateVertexAttribBuffer(const vk::ObjectNameBuilder &name, VkFormat format, uint32_t count, const void *data, vk::BufferAllocPolicy policy, vk::SharingMode sharing_mode, const std::source_location &loc)
 {
     vk::Device *device = GetDevice();
     if (!device || !buffer_slots)
@@ -69,7 +69,7 @@ vk::VAB *BufferManager::CreateVAB(const vk::ObjectNameBuilder &name, VkFormat fo
     if (!buffer_slots->ReserveSlotCapacityForRegistration())
         return nullptr;
 
-    vk::VAB *vb = device->CreateVAB(name, format, count, data, policy, sharing_mode, vk::BufferUpdateClass::Default, loc);
+    vk::VertexAttribBuffer *vb = device->CreateVertexAttribBuffer(name, format, count, data, policy, sharing_mode, vk::BufferUpdateClass::Default, loc);
 
     if (!vb)
         return nullptr;
@@ -168,7 +168,7 @@ vk::BufferBorrow BufferManager::BorrowIBO(BufferHandle handle)
         return vk::BufferBorrow();
 
     // 载荷取基类，句柄里没有子类字段：错类型必须在这里拒绝，否则下游的
-    // static_cast<IndexBuffer *> 就是把 VAB/Buffer 当 IBO 用的类型混淆。
+    // static_cast<IndexBuffer *> 就是把 VertexAttribBuffer/Buffer 当 IBO 用的类型混淆。
     if (borrow->GetBufferKind() != vk::BufferKind::Index)
         return vk::BufferBorrow();   // 析构自动归还租约
 
@@ -929,9 +929,9 @@ bool BufferManager::HasLiveBufferShares(BufferHandle handle) const
     return vk::BufferRetirementBlockedByShares(buffer_holders, handle);
 }
 
-// ── VAB 句柄入口（与 IBO 共用同一张表和同一个退休环）─────────────────────
+// ── VertexAttribBuffer 句柄入口（与 IBO 共用同一张表和同一个退休环）─────────────────────
 
-vk::BufferBorrow BufferManager::BorrowVAB(BufferHandle handle)
+vk::BufferBorrow BufferManager::BorrowVertexAttribBuffer(BufferHandle handle)
 {
     if (!buffer_slots || !handle.IsValid())
         return vk::BufferBorrow();
@@ -947,19 +947,19 @@ vk::BufferBorrow BufferManager::BorrowVAB(BufferHandle handle)
     return borrow;
 }
 
-BufferReleaseStatus BufferManager::ReleaseVAB(BufferHandle handle)
+BufferReleaseStatus BufferManager::ReleaseVertexAttribBuffer(BufferHandle handle)
 {
     return RequestBufferRetirement(handle, vk::BufferKind::VertexAttrib, "vab-release");
 }
 
-BufferRetireRing::RetireResult BufferManager::RetireVAB(BufferHandle handle,
+BufferRetireRing::RetireResult BufferManager::RetireVertexAttribBuffer(BufferHandle handle,
                                                         const vk::GpuSubmissionToken &token,
                                                         const char *reason)
 {
     return RetireWithCredential(handle, vk::BufferKind::VertexAttrib, token, reason);
 }
 
-// ── Buffer（UBO/SSBO/INBO）句柄入口（与 IBO/VAB 共用同一张表和同一个退休环）──
+// ── Buffer（UBO/SSBO/INBO）句柄入口（与 IBO/VertexAttribBuffer 共用同一张表和同一个退休环）──
 
 vk::BufferBorrow BufferManager::BorrowDeviceBuffer(BufferHandle handle)
 {

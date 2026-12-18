@@ -122,7 +122,7 @@ public:
  *
  * 唯一的 CPU 可写区域（“窗口”）记录在基类，由两处提供：
  *   1. L2 的 Map()（MapWindow()）——窗口 = (offset_bytes, size_bytes)，
- *      可以只是 buffer 的一段（如 VAB 的 element_offset 窗口）；
+ *      可以只是 buffer 的一段（如 VertexAttribBuffer 的 element_offset 窗口）；
  *   2. 外部内存（AttachWindow()）——Arena/池行段直接给出 CPU 基址，不经 Map/Unmap。
  * 各视图不再各自保存 mapped_pointer，只在窗口上做自己的类型化语法。
  *

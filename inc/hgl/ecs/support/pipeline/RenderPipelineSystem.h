@@ -103,7 +103,7 @@ namespace hgl::ecs
 
     /**
      * BuildSystem - RenderBatch phase
-     * Builds batches, writes to VABs, prepares for GPU upload
+     * Builds batches, writes to VertexAttribBuffers, prepares for GPU upload
      */
     class BuildSystem : public RenderPipelineSystem
     {

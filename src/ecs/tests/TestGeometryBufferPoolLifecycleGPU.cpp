@@ -2,7 +2,7 @@
  * rh11-geometry-buffer-pool：共享顶点池（GeometryBufferPool）子范围退休的真机验收。
  *
  * 验收的是生产链本身：GeometryManager::CreateGeometryBufferPool → SetRetireClockQueue
- * → 几何销毁时按提交序号推迟归还 → AcquireIB/AcquireVAB 复用前按已证明水位线回收。
+ * → 几何销毁时按提交序号推迟归还 → AcquireIB/AcquireVertexAttribBuffer 复用前按已证明水位线回收。
  *
  * 断言（每项都可由实现回退造成红灯）：
  *   V1 新池必须继承模块级退休时钟（帧泵之前创建的池也要有证据来源）。

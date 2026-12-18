@@ -4,7 +4,7 @@
  *
  * ── 接线前的缺口 ────────────────────────────────────────────────────────────
  *
- * `RetireIBO / RetireVAB / RetireDeviceBuffer / RetireComputePipeline /
+ * `RetireIBO / RetireVertexAttribBuffer / RetireDeviceBuffer / RetireComputePipeline /
  * RetireTextureAsset` 与四个资产侧泵此前只有转发和测试在调；生产侧走的是
  * **无凭据**的 `ReleaseXXX`，它们在「设备未证明静默」时只能拒绝（fail-closed），
  * 拒绝之后没有任何人再管那个句柄 —— 要么永久泄漏，要么被调用方当成已释放。
@@ -170,18 +170,18 @@ namespace
         const PipelineHandle cp = MakeHandle<PipelineHandle>(1, 1);
         const TextureHandle  tx = MakeHandle<TextureHandle>(1, 1);
 
-        Check(book.ParkVAB(ibo1) && book.ParkDeviceBuffer(ibo2)
+        Check(book.ParkVertexAttribBuffer(ibo1) && book.ParkDeviceBuffer(ibo2)
               && book.ParkComputePipeline(cp) && book.ParkTextureAsset(tx),
               "PW-1b1 五类各有独立列");
         Check(book.PendingCount() == 4, "PW-1b2 总数按列累加");
-        Check(book.VABRequests().GetCount() == 1 && book.DeviceBufferRequests().GetCount() == 1
+        Check(book.VertexAttribBufferRequests().GetCount() == 1 && book.DeviceBufferRequests().GetCount() == 1
               && book.ComputePipelineRequests().GetCount() == 1
               && book.TextureAssetRequests().GetCount() == 1 && book.IBORequests().GetCount() == 0,
               "PW-1b3 同一低字在不同列互不覆盖");
         Check(book.ComputePipelineRequests()[0] == cp && book.TextureAssetRequests()[0] == tx,
               "PW-1b4 各列保存自己的类型");
 
-        book.RemoveVABAt(0);
+        book.RemoveVertexAttribBufferAt(0);
         book.RemoveDeviceBufferAt(0);
         book.RemoveComputePipelineAt(0);
         book.RemoveTextureAssetAt(0);
@@ -212,7 +212,7 @@ namespace
                           const AnsiString &texture_src, const AnsiString &table_hdr,
                           const AnsiString &book_hdr)
     {
-        const char *E_IBO = "BufferReleaseStatus BufferManager::ReleaseVAB(";
+        const char *E_IBO = "BufferReleaseStatus BufferManager::ReleaseVertexAttribBuffer(";
         const char *E_VAB = "BufferReleaseStatus BufferManager::ReleaseDeviceBuffer(";
         const char *E_DEV = "\n}//namespace";
         const char *EXEC_BEGIN = "BufferLifecycleExecute BufferManager::ExecuteRetireThunk(";
@@ -221,9 +221,9 @@ namespace
         Check(SegmentContains(buffer_src, "BufferReleaseStatus BufferManager::ReleaseIBO(",
                               E_IBO, "RequestBufferRetirement("),
               "PW-2a1 ReleaseIBO 必须把意图交给不可丢的统一受理");
-        Check(SegmentContains(buffer_src, "BufferReleaseStatus BufferManager::ReleaseVAB(",
+        Check(SegmentContains(buffer_src, "BufferReleaseStatus BufferManager::ReleaseVertexAttribBuffer(",
                               E_VAB, "RequestBufferRetirement("),
-              "PW-2a2 ReleaseVAB 必须把意图交给不可丢的统一受理");
+              "PW-2a2 ReleaseVertexAttribBuffer 必须把意图交给不可丢的统一受理");
         Check(SegmentContains(buffer_src, "BufferReleaseStatus BufferManager::ReleaseDeviceBuffer(",
                               E_DEV, "RequestBufferRetirement("),
               "PW-2a3 ReleaseDeviceBuffer 必须把意图交给不可丢的统一受理");
@@ -233,7 +233,7 @@ namespace
         Check(SegmentContains(buffer_src, EXEC_BEGIN, EXEC_END, "RetireQuiesced(handle, true"),
               "PW-2a5 静默退休必须经唯一授权的退休环");
         Check(!ContainsToken(buffer_src, "ParkIBO(")
-                  && !ContainsToken(buffer_src, "ParkVAB(")
+                  && !ContainsToken(buffer_src, "ParkVertexAttribBuffer(")
                   && !ContainsToken(buffer_src, "ParkDeviceBuffer("),
               "PW-2a6 Buffer 释放不得再依赖可失败的临时 park（记录在发布前已建立）");
 
@@ -304,8 +304,8 @@ namespace
               "PW-3b1 无效凭据一条都不派发（fail-closed）");
         Check(SegmentContains(ctx_src, B_DISP, E_DISP, "buffer_manager->RetireIBO(ibo[i], token,"),
               "PW-3b2 IBO 走带凭据入口");
-        Check(SegmentContains(ctx_src, B_DISP, E_DISP, "buffer_manager->RetireVAB(vab[i], token,"),
-              "PW-3b3 VAB 走带凭据入口");
+        Check(SegmentContains(ctx_src, B_DISP, E_DISP, "buffer_manager->RetireVertexAttribBuffer(vab[i], token,"),
+              "PW-3b3 VertexAttribBuffer 走带凭据入口");
         Check(SegmentContains(ctx_src, B_DISP, E_DISP,
                               "buffer_manager->RetireDeviceBuffer(dev[i], token,"),
               "PW-3b4 Buffer 走带凭据入口");
@@ -452,7 +452,7 @@ namespace
      *
      * 为什么必须钉 fail-closed：旧的实现要求 `WaitIdleResult()` 成功才允许销毁，
      * 换成阈值排期后，一旦阈值口径被写成「帧计数」或「当前提交序号」，就会在 GPU
-     * 仍按 BDA 读取旧 VAB 时回收内存。
+     * 仍按 BDA 读取旧 VertexAttribBuffer 时回收内存。
      */
     void TestLineRetireWatermarkBehavior()
     {
@@ -512,10 +512,10 @@ namespace
     }
 
     /**
-     * PW-7：线条几何必须走托管创建，且发绘制前登记 VAB 用途。
+     * PW-7：线条几何必须走托管创建，且发绘制前登记 VertexAttribBuffer 用途。
      *
      * 这两条是源码契约（线条管线需要真实设备与 ECS 上下文，`src/ecs/tests` 下没有）。
-     * 它们保证：几何创建点把 BufferManager 传进去（否则 VAB 没有本体身份，
+     * 它们保证：几何创建点把 BufferManager 传进去（否则 VertexAttribBuffer 没有本体身份，
      * 既不能登记用途也拿不到份额），并且两个 Draw 入口都在发命令前调用登记、
      * 失败即 return（不得只告警后继续画）。
      */
@@ -536,14 +536,14 @@ namespace
         Check(SegmentContains(line_common_src, "bool RecordGeometryReadUses",
                               "}//namespace hgl::ecs::detail",
                               "RecordResourceUse(key, vk::ResourceUsage::Read, lease)"),
-              "PW-7b2 必须以 Read 用途登记 VAB");
+              "PW-7b2 必须以 Read 用途登记 VertexAttribBuffer");
         Check(SegmentContains(line_common_src, "bool RecordGeometryReadUses",
                               "}//namespace hgl::ecs::detail",
                               "geometry->GetIBO()") &&
               SegmentContains(line_common_src, "geometry->GetIBO()",
                               "}//namespace hgl::ecs::detail",
                               "ibo->GetResourceIdentity()"),
-              "PW-7b3 索引缓冲必须与 VAB 一同登记读取用途，含 IBO 的几何不得漏账");
+              "PW-7b3 索引缓冲必须与 VertexAttribBuffer 一同登记读取用途，含 IBO 的几何不得漏账");
 
         Check(SegmentContains(line_src, "void LineRenderPipeline::LineBuffer::Draw",
                               "cmd->DrawMeshTasks(",

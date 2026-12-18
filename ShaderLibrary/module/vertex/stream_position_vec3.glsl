@@ -11,14 +11,14 @@
 // include 顺序：本模块须在各数据流模块之后（LoadVertexData 调用它们的 LoadXxx()）
 // 注意：Vulkan gl_VertexIndex 已包含 firstVertex（BaseVertex）——
 //       data[gl_VertexIndex] 即绝对顶点号（共享池大 buffer 段偏移自动含入）
-// 布局注意：顶点 Position buffer 是 VAB 格式（12B/顶点紧凑）——std430 默认
+// 布局注意：顶点 Position buffer 是 VertexAttribBuffer 格式（12B/顶点紧凑）——std430 默认
 //       vec3 数组 stride 16B 会错位，必须用 scalar 布局（GL_EXT_scalar_block_layout）
 #ifndef S1_POSITION_VEC3_GLSL
 #define S1_POSITION_VEC3_GLSL
 
 // BDA：位置基址由 MeshDrawParams 行 addr_position 携带（VertexPositionRef
 // 由 MeshShaderVertexAdapter 集中声明）——vec3 data[] 12B 紧凑 stride 与
-// VAB 布局逐字节一致，读法不变
+// VertexAttribBuffer 布局逐字节一致，读法不变
 #define sbo_vertex_position VertexPositionRef(draw_params.addr_position)
 
 // 缺流空实现必须先于 LoadVertexData 可见

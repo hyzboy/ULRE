@@ -243,11 +243,11 @@ public:
             virtual
             const   VkDeviceSize    GetVertexCount  ()const;
 
-            const   uint32_t        GetVABCount     ()const;
-            const   int             GetVABIndex     (const graph::VertexSemantic semantic)const;
+            const   uint32_t        GetVertexAttribBufferCount     ()const;
+            const   int             GetVertexAttribBufferIndex     (const graph::VertexSemantic semantic)const;
 
-            vk::VAB *           GetVAB          (const int)const;
-            vk::VAB *           GetVAB          (const graph::VertexSemantic semantic)const;
+            vk::VertexAttribBuffer *           GetVertexAttribBuffer          (const int)const;
+            vk::VertexAttribBuffer *           GetVertexAttribBuffer          (const graph::VertexSemantic semantic)const;
             VkBuffer        GetVkBuffer     (const int index)const;
             VkBuffer        GetVkBuffer     (const graph::VertexSemantic semantic)const;
 

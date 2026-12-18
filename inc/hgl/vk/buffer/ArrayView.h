@@ -55,7 +55,7 @@ private:
 private:
 
     // 元素窗口 = (element_offset, element_count)：窗口可以只是 buffer 的一段
-    // （VAB/索引缓冲子分配、池行段窗口都靠它），窗口偏移记在基类 window_offset 里。
+    // （VertexAttribBuffer/索引缓冲子分配、池行段窗口都靠它），窗口偏移记在基类 window_offset 里。
     explicit ArrayView(BufferOwner *buf, uint32_t element_offset, uint32_t count)
         : BufferView()
         , element_count(count)

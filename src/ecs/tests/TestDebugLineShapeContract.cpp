@@ -130,7 +130,7 @@ namespace
         Check(Contains(manager_cpp, "detail::ComputeSimpleLineDispatchPlan("),
               "DLS-15 必须通过派发上限 helper 校验组数");
         Check(Contains(manager_cpp, "RecordGeometryReadUses(cmd, geometry)"),
-              "DLS-15 绘制前必须登记几何 VAB 用途");
+              "DLS-15 绘制前必须登记几何 VertexAttribBuffer 用途");
         Check(Contains(manager_cpp, "RecordBufferReadUse(cmd, mesh_draw_params->GetResourceIdentity()"),
               "DLS-15 绘制前必须登记参数表用途");
         Check(Contains(manager_cpp, "line_buffer_.draw_ready = build_ok && params_row_ok && command_ok"),

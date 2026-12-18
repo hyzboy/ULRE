@@ -122,10 +122,10 @@ int os_main(int argc,os_char **argv)
                 {0.5f,0.75f,1,alpha},{0.5f,0.75f,1,alpha},{0.5f,0.75f,1,alpha},
                 {0.5f,0.75f,1,alpha},{0.5f,0.75f,1,alpha},{0.5f,0.75f,1,alpha}};
             if(!color_creator.Init("diagnostic_color_quad",6,6)
-               || !color_creator.WriteVAB(VertexSemantic::Position,VF_V3F,positions)
-               || !color_creator.WriteVAB(VertexSemantic::TexCoord,VF_V2F,uv)
-               || !color_creator.WriteVAB(VertexSemantic::Normal,VF_V3F,normals)
-               || !color_creator.WriteVAB(VertexSemantic::Color,VF_V4F,colors)
+               || !color_creator.WriteVertexAttribBuffer(VertexSemantic::Position,VF_V3F,positions)
+               || !color_creator.WriteVertexAttribBuffer(VertexSemantic::TexCoord,VF_V2F,uv)
+               || !color_creator.WriteVertexAttribBuffer(VertexSemantic::Normal,VF_V3F,normals)
+               || !color_creator.WriteVertexAttribBuffer(VertexSemantic::Color,VF_V4F,colors)
                || !color_creator.WriteIBO(indices,6))
                 return 14;
             color_geometry=graphics->GetGeometryAssetRegistry()->AdoptUniqueRuntimeGeometry(

@@ -10,7 +10,7 @@
 
 namespace hgl::vk{
 
-VAB *Device::CreateVAB(VkFormat format,uint32_t count,const void *data,BufferAllocPolicy policy,SharingMode sharing_mode,BufferUpdateClass update_class, const std::source_location &loc)
+VertexAttribBuffer *Device::CreateVertexAttribBuffer(VkFormat format,uint32_t count,const void *data,BufferAllocPolicy policy,SharingMode sharing_mode,BufferUpdateClass update_class, const std::source_location &loc)
 {
     if(count==0)return(nullptr);
 
@@ -55,7 +55,7 @@ VAB *Device::CreateVAB(VkFormat format,uint32_t count,const void *data,BufferAll
         buf.info.offset=0;
         buf.info.range=size;
         // usage 必须与其它分支同口径：staged 分支手拼 DeviceBufferData，漏写会让
-        // 同一块 VAB 的 usage 变成 0（下游按 usage 判能力位时就地失去 BDA/存储语义）。
+        // 同一块 VertexAttribBuffer 的 usage 变成 0（下游按 usage 判能力位时就地失去 BDA/存储语义）。
         buf.usage=VertexAttribBufferUsage()|BufferUsageFlagBits::eTransferDst;
         buf.size=size;
 
@@ -82,7 +82,7 @@ VAB *Device::CreateVAB(VkFormat format,uint32_t count,const void *data,BufferAll
     vab->SetUpdateClass(update_class == BufferUpdateClass::Default ? BufferUpdateClass::MeshStatic : update_class);
     return AdmitBufferPayload(vab, ObjectNameBuilder("VAB"), loc);
 }
-VAB *Device::CreateVAB(const ObjectNameBuilder &name,
+VertexAttribBuffer *Device::CreateVertexAttribBuffer(const ObjectNameBuilder &name,
                              VkFormat format,
                              uint32_t count,
                              const void *data,

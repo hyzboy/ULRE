@@ -134,13 +134,13 @@ public:
  * 1. 统一访问接口 - 不管底层是 CPUOnly、ReBAR、StagedBuffer 还是 RingBuffer
  * 2. 自动 Map/Unmap - RAII 管理，自动生命周期
  * 3. Dirty 追踪 - 写入自动标记，Commit 时才上传
- * 4. 零中间层 - 直接操作 VAB，不再需要 VABMap
+ * 4. 零中间层 - 直接操作 VertexAttribBuffer，不再需要 VABMap
  *
  * EN: Core design principles:
  * 1. Unified access interface - regardless of CPUOnly, ReBAR, StagedBuffer or RingBuffer
  * 2. Auto Map/Unmap - RAII management, automatic lifecycle
  * 3. Dirty tracking - writes auto-mark, upload only on Commit
- * 4. Zero intermediate layers - direct VAB access, no VABMap needed
+ * 4. Zero intermediate layers - direct VertexAttribBuffer access, no VABMap needed
  *
  * 使用示例 / Usage:
  * ```cpp
@@ -233,7 +233,7 @@ public:
       * EN: Constructor
       * \param vab Buffer 指针 / Buffer pointer
       */
-    TypedArrayView(VAB *vab = nullptr)
+    TypedArrayView(VertexAttribBuffer *vab = nullptr)
         : BufferView()
         , buffer_total_count(vab ? vab->GetCount() : 0)
         , buffer_stride(vab ? vab->GetStride() : 0)
@@ -246,7 +246,7 @@ public:
             MapInternal();
     }
 
-    TypedArrayView(VAB *vab, int32_t offset, uint32_t count)
+    TypedArrayView(VertexAttribBuffer *vab, int32_t offset, uint32_t count)
         : BufferView()
         , buffer_total_count(vab ? vab->GetCount() : 0)
         , buffer_stride(vab ? vab->GetStride() : 0)
@@ -316,7 +316,7 @@ public:
       * EN: Bind to new buffer
       * \param vab Buffer 指针 / Buffer pointer
       */
-    void Bind(VAB *vab, int32_t offset = 0, uint32_t count = 0)
+    void Bind(VertexAttribBuffer *vab, int32_t offset = 0, uint32_t count = 0)
     {
         UnmapInternal();
         SetBuffer(vab);

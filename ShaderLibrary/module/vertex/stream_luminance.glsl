@@ -5,7 +5,7 @@
 // @ulre provide Luminance
 // @ulre end
 // Stage 1: 顶点亮度从独立 SSBO 读取（VF_V1UN8——1B/顶点）
-// 打包布局：4 个亮度字节/uint（VAB stride 1 紧凑——uint 数组按 4B 对齐读）
+// 打包布局：4 个亮度字节/uint（VertexAttribBuffer stride 1 紧凑——uint 数组按 4B 对齐读）
 // 注：glslang 不支持 uint8_t 数组（8bit storage 转换失败）——uint 打包解码
 // 提供 LoadLuminance()，由 s1_position_* 的 LoadVertexData 调用
 #ifndef S1_LUMINANCE_GLSL

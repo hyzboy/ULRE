@@ -216,10 +216,10 @@ namespace hgl::ecs
 
         scene::Geometry *candidate_geometry = candidate.geometry;
 
-        const int pos_idx = candidate_geometry->GetVABIndex(graph::VertexSemantic::Position);
-        const int color_idx = candidate_geometry->GetVABIndex(graph::VertexSemantic::Color);
-        const int transform_idx = candidate_geometry->GetVABIndex(graph::VertexSemantic::TransformID);
-        const int size_idx = candidate_geometry->GetVABIndex(graph::VertexSemantic::Size);
+        const int pos_idx = candidate_geometry->GetVertexAttribBufferIndex(graph::VertexSemantic::Position);
+        const int color_idx = candidate_geometry->GetVertexAttribBufferIndex(graph::VertexSemantic::Color);
+        const int transform_idx = candidate_geometry->GetVertexAttribBufferIndex(graph::VertexSemantic::TransformID);
+        const int size_idx = candidate_geometry->GetVertexAttribBufferIndex(graph::VertexSemantic::Size);
 
         if (pos_idx < 0 || color_idx < 0 || transform_idx < 0 || size_idx < 0)
         {
@@ -230,10 +230,10 @@ namespace hgl::ecs
 
         bool replacement_installed = false;
         {
-            vk::TypedArrayView3f candidate_va_pos(candidate_geometry->GetVAB(pos_idx));
-            vk::TypedArrayView1u8 candidate_va_color(candidate_geometry->GetVAB(color_idx));
-            TransformIDAccessor candidate_va_transform(candidate_geometry->GetVAB(transform_idx));
-            SizeAccessor candidate_va_width(candidate_geometry->GetVAB(size_idx));
+            vk::TypedArrayView3f candidate_va_pos(candidate_geometry->GetVertexAttribBuffer(pos_idx));
+            vk::TypedArrayView1u8 candidate_va_color(candidate_geometry->GetVertexAttribBuffer(color_idx));
+            TransformIDAccessor candidate_va_transform(candidate_geometry->GetVertexAttribBuffer(transform_idx));
+            SizeAccessor candidate_va_width(candidate_geometry->GetVertexAttribBuffer(size_idx));
             const bool pos_valid = candidate_va_pos.IsValid();
             const bool color_valid = candidate_va_color.IsValid();
             const bool transform_valid = candidate_va_transform.IsValid();
@@ -270,7 +270,7 @@ namespace hgl::ecs
                         // L3-line-watermark：正常替换走**有界退休** —— 旧三元组保持存活，
                         // 等「已证明完成」水位越过 retire_epoch 后再由 FlushRetired 释放。
                         //
-                        // 依据：旧 VAB 的读用途已由 `RecordGeometryReadUses` 登记进绘制
+                        // 依据：旧 VertexAttribBuffer 的读用途已由 `RecordGeometryReadUses` 登记进绘制
                         // 它的命令单元，退休侧不会在命令仍可能读取时物理回收；而这里连
                         // CPU 侧对象都先留着，等于不假设那道门一定已接线。
                         retired_buffers.Add({ geometry, data_buffer, draw_range, retire_epoch });
@@ -388,7 +388,7 @@ namespace hgl::ecs
             return;
         }
 
-        // 发命令前登记几何 VAB 的 Read 用途：登记被拒即放弃本次绘制，绝不发出
+        // 发命令前登记几何 VertexAttribBuffer 的 Read 用途：登记被拒即放弃本次绘制，绝不发出
         // 依赖未登记用途的 GPU 工作。
         if (!detail::RecordGeometryReadUses(cmd, geometry))
         {
@@ -398,8 +398,8 @@ namespace hgl::ecs
             return;
         }
 
-        // L3-2a：per-draw 参数表同样经 BDA 被 shader 读取，不在几何 VAB 里，
-        // 必须单独登记；登记失败与 VAB 同样处理（不画）。
+        // L3-2a：per-draw 参数表同样经 BDA 被 shader 读取，不在几何 VertexAttribBuffer 里，
+        // 必须单独登记；登记失败与 VertexAttribBuffer 同样处理（不画）。
         if (mesh_draw_params
          && !detail::RecordBufferReadUse(cmd, mesh_draw_params->GetResourceIdentity(),
                                          "Line:mesh_draw_params"))
@@ -727,7 +727,7 @@ namespace hgl::ecs
             ? context_->Runner().FrameCache().frame_serial
             : 0;
 
-        // 托管创建：VAB 有本体身份才能登记用途/持有份额；无 GraphicsContext 时退回
+        // 托管创建：VertexAttribBuffer 有本体身份才能登记用途/持有份额；无 GraphicsContext 时退回
         // device 直连（该路径仍不可声明覆盖）。
         scene::GraphicsContext *const line_gc =
             context_ ? context_->Environment().GetGraphicsContext() : nullptr;
@@ -837,7 +837,7 @@ namespace hgl::ecs
                     {
                         auto fill_addr = [&](graph::VertexSemantic semantic, uint64_t &field)
                         {
-                            if (auto *vab = line_buffer_.geometry->GetVAB(semantic))
+                            if (auto *vab = line_buffer_.geometry->GetVertexAttribBuffer(semantic))
                                 field = device_->GetBufferDeviceAddressAligned16(vab->GetVkBuffer());
                         };
 

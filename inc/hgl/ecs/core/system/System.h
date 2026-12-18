@@ -37,7 +37,7 @@ namespace hgl
 
             // ── Pre-pass CPU work (command buffer open, outside render pass) ─
             RenderCollect,          // collect / cull visible components
-            RenderBatch,            // build batches, write VABs (StagedBuffer writes)
+            RenderBatch,            // build batches, write VertexAttribBuffers (StagedBuffer writes)
             RenderBufferCommit,     // finalize staged CPU writes
             RenderBufferUpload,     // GPU transfer: vkCmdCopyBuffer
             RenderFrameSync,        // sync frame UBOs/descriptors after upload

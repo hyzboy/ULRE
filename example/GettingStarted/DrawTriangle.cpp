@@ -103,8 +103,8 @@ private:
         // 非索引几何：无 IBO（gl_VertexIndex 直通——s1_index 不再查表）
         if (!pc.Init("Triangle", VERTEX_COUNT))
             return false;
-        if (!pc.WriteVAB(VAN::Position, POSITION_DATA_FORMAT, position_data) ||
-            !pc.WriteVAB(VAN::Color, COLOR_DATA_FORMAT, color_data))
+        if (!pc.WriteVertexAttribBuffer(VAN::Position, POSITION_DATA_FORMAT, position_data) ||
+            !pc.WriteVertexAttribBuffer(VAN::Color, COLOR_DATA_FORMAT, color_data))
             return false;
 
         geom_triangle = pc.Create();

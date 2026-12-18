@@ -16,7 +16,7 @@ namespace hgl::scene
 
     /**
      * NTB（法线/切线/副法线）生成类型——几何体 CreateInfo 统一用此声明
-     * 写入格式由 GeometryBuilder 按 VAB 格式自动选择（与调用方无关）
+     * 写入格式由 GeometryBuilder 按 VertexAttribBuffer 格式自动选择（与调用方无关）
      */
     enum class NTBType
     {

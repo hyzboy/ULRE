@@ -27,15 +27,15 @@ GeometryData::GeometryData(const GeometryVertexFormat &gvf,const uint32_t vc)
 
 GeometryData::~GeometryData()
 {
-    // 注意：这里并不释放 VAB，在派生类中释放
+    // 注意：这里并不释放 VertexAttribBuffer，在派生类中释放
 }
 
-const uint32_t GeometryData::GetVABCount()const
+const uint32_t GeometryData::GetVertexAttribBufferCount()const
 {
     return geometry_vertex_format.GetCount();
 }
 
-const int GeometryData::GetVABIndex(const graph::VertexSemantic semantic) const
+const int GeometryData::GetVertexAttribBufferIndex(const graph::VertexSemantic semantic) const
 {
     if(semantic==graph::VertexSemantic::Unknown)
         return -1;
@@ -58,7 +58,7 @@ int GeometryData::DeclareVertexAttribute(const graph::VertexSemantic semantic,co
     if(semantic==graph::VertexSemantic::Unknown||format==VK_FORMAT_UNDEFINED)
         return -1;
 
-    const int exist_index=GetVABIndex(semantic);
+    const int exist_index=GetVertexAttribBufferIndex(semantic);
     if(exist_index>=0)
     {
         const GeometryVertexAttributeFormat *attribute=geometry_vertex_format.Get(exist_index);
@@ -87,9 +87,9 @@ int GeometryData::DeclareVertexAttribute(const vk::VertexInputFormat *vif)
     return DeclareVertexAttribute(vif->semantic,vif->format,uint8_t(vif->vec_size),uint32_t(vif->stride));
 }
 
-bool GeometryData::CreateAllVAB(const AnsiString &geometry_name)
+bool GeometryData::CreateAllVertexAttribBuffers(const AnsiString &geometry_name)
 {
-    const uint32_t count=GetVABCount();
+    const uint32_t count=GetVertexAttribBufferCount();
 
     for(uint32_t i=0;i<count;i++)
     {
@@ -102,7 +102,7 @@ bool GeometryData::CreateAllVAB(const AnsiString &geometry_name)
         const char *semantic_name=graph::GetVertexSemanticName(attribute->semantic);
         const AnsiString semantic_tag=semantic_name?semantic_name:"Unknown";
         AnsiString vab_name = geometry_name + ":" + semantic_tag;
-        vab_list[i]=CreateVAB(i,attribute->format,nullptr,vab_name);
+        vab_list[i]=CreateVertexAttribBuffer(i,attribute->format,nullptr,vab_name);
 
         if(!vab_list[i])
             return(false);
@@ -111,16 +111,16 @@ bool GeometryData::CreateAllVAB(const AnsiString &geometry_name)
     return(true);
 }
 
-vk::VAB *GeometryData::GetVAB(const int index)const
+vk::VertexAttribBuffer *GeometryData::GetVertexAttribBuffer(const int index)const
 {
     if(index<0||index>=int(vab_list.size()))return(nullptr);
 
     return vab_list[index];
 }
 
-vk::VAB *GeometryData::GetVAB(const graph::VertexSemantic semantic)const
+vk::VertexAttribBuffer *GeometryData::GetVertexAttribBuffer(const graph::VertexSemantic semantic)const
 {
-    const int index=GetVABIndex(semantic);
+    const int index=GetVertexAttribBufferIndex(semantic);
 
     if(index<0||index>=int(vab_list.size()))
         return(nullptr);
@@ -128,7 +128,7 @@ vk::VAB *GeometryData::GetVAB(const graph::VertexSemantic semantic)const
     return vab_list[index];
 }
 
-vk::VAB *GeometryData::InitVAB(const int vab_index,const void *data,const AnsiString &name)
+vk::VertexAttribBuffer *GeometryData::InitVertexAttribBuffer(const int vab_index,const void *data,const AnsiString &name)
 {
     if(vab_index<0||vab_index>=int(vab_list.size()))
         return(nullptr);
@@ -139,7 +139,7 @@ vk::VAB *GeometryData::InitVAB(const int vab_index,const void *data,const AnsiSt
 
     if(!vab_list[vab_index])
     {
-        vab_list[vab_index]=CreateVAB(vab_index,attribute->format,data,name);
+        vab_list[vab_index]=CreateVertexAttribBuffer(vab_index,attribute->format,data,name);
 
         if(!vab_list[vab_index])
             return(nullptr);
@@ -176,13 +176,13 @@ vk::IndexBuffer *GeometryData::InitIBO(const int ic,vk::IndexType it,const AnsiS
 
 void GeometryData::UnmapAll()
 {
-    // VAB/索引缓冲访问已由 TypedArrayView 自动管理
+    // VertexAttribBuffer/索引缓冲访问已由 TypedArrayView 自动管理
 }
 
 namespace
 {
     /**
-    * 直接使用VulkanDevice创建VAB/索引缓冲,并在释构时释放
+    * 直接使用VulkanDevice创建VertexAttribBuffer/索引缓冲,并在释构时释放
     */
     class GeometryDataPrivateBuffer:public GeometryData
     {
@@ -206,7 +206,7 @@ namespace
 
         ~GeometryDataPrivateBuffer() override
         {
-            for(vk::VAB *vab:vab_list)
+            for(vk::VertexAttribBuffer *vab:vab_list)
             {
                 if(vab)
                     vk::BufferLifecycleAccess::Destroy(vab);
@@ -230,16 +230,16 @@ namespace
             ibo=nullptr;
         }
 
-        vk::VAB *CreateVAB(const int vab_index,const VkFormat format,const void *data,const AnsiString &name) override
+        vk::VertexAttribBuffer *CreateVertexAttribBuffer(const int vab_index,const VkFormat format,const void *data,const AnsiString &name) override
         {
             if(!device)return(nullptr);
 
-            return device->CreateVAB(vk::ObjectNameBuilder(name),format,vertex_count,data,policy);
+            return device->CreateVertexAttribBuffer(vk::ObjectNameBuilder(name),format,vertex_count,data,policy);
         }
     };//class GeometryDataPrivateBuffer:public GeometryData
 
     /**
-    * 使用BufferManager创建VAB/索引缓冲,并在析构时通过BufferManager释放
+    * 使用BufferManager创建VertexAttribBuffer/索引缓冲,并在析构时通过BufferManager释放
     */
     class GeometryDataPrivateBufferBM:public GeometryData
     {
@@ -251,11 +251,11 @@ namespace
         ResourceHolderShare<BufferTag> ibo_share; ///<共享使用权益：仍在用 ⇒ 不得全局退休
 
         /**
-         * VAB 的装配期保活份额。
+         * VertexAttribBuffer 的装配期保活份额。
          *
          * 几何把每路顶点缓冲的设备地址写进 `MeshDrawParams`，GPU 按 BDA 直接寻址；
          * 这条访问路径在 CPU 侧**无法逐命令枚举**（尤其 GPU-driven 间接绘制）。
-         * 因此这里在装配期（写入行参数时）对每个 VAB 取得一份份额：只要几何仍是
+         * 因此这里在装配期（写入行参数时）对每个 VertexAttribBuffer 取得一份份额：只要几何仍是
          * Active、行里的地址还可能被读到，退休就阻塞在这份 CPU 权益上。
          *
          * 索引与 `vab_index` 同序；固定容量与顶点语义数同量级，超限即拒绝创建，
@@ -281,11 +281,11 @@ namespace
 
         ~GeometryDataPrivateBufferBM() override
         {
-            // VAB 仍走旧的 `rm_buffers` 路径（R4 `rh4-buffer-refs` 范围）。它没有实例代与
+            // VertexAttribBuffer 仍走旧的 `rm_buffers` 路径（R4 `rh4-buffer-refs` 范围）。它没有实例代与
             // 行池闸门语义，安全性靠关闭顺序：GraphicsContext 在 RetireResources 段（设备级
             // 静默已证明）之后才 `geometry_asset_registry_.Clear()`，而 `BufferManager` 作为
             // module_manager 持有的模块活到更晚。这里只做置空 + 空判，避免半途失败二次 release。
-            for(vk::VAB *&vab:vab_list)
+            for(vk::VertexAttribBuffer *&vab:vab_list)
             {
                 if(vab && buffer_manager)
                 {
@@ -418,7 +418,7 @@ namespace
             ibo=nullptr;
         }
 
-        vk::VAB *CreateVAB(const int vab_index,const VkFormat format,const void *data,const AnsiString &name) override
+        vk::VertexAttribBuffer *CreateVertexAttribBuffer(const int vab_index,const VkFormat format,const void *data,const AnsiString &name) override
         {
             if(!buffer_manager)return(nullptr);
             if(vab_index<0||vab_index>=kMaxHeldVAB)
@@ -427,7 +427,7 @@ namespace
                 return(nullptr);
             }
 
-            vk::VAB *vab=buffer_manager->CreateVAB(vk::ObjectNameBuilder(name),format,vertex_count,data,policy);
+            vk::VertexAttribBuffer *vab=buffer_manager->CreateVertexAttribBuffer(vk::ObjectNameBuilder(name),format,vertex_count,data,policy);
 
             if(!vab)
                 return(nullptr);
@@ -457,7 +457,7 @@ namespace
     };//class GeometryDataPrivateBufferBM:public GeometryData
 
     /**
-    * 使用GeometryBufferPool分配VAB/索引缓冲，在本类析构时归还数据
+    * 使用GeometryBufferPool分配VertexAttribBuffer/索引缓冲，在本类析构时归还数据
     */
     class GeometryDataPool:public GeometryData
     {
@@ -475,7 +475,7 @@ namespace
         /**
          * 构造期取得的子范围是否完整（L3-3a）。
          *
-         * `AcquireVAB` 在池满时返回无效句柄；此时对象仍被构造出来，但任何
+         * `AcquireVertexAttribBuffer` 在池满时返回无效句柄；此时对象仍被构造出来，但任何
          * 偏移查询都不可用。工厂必须据此丢弃对象，不能把「没有子范围」的对象
          * 当成有效资源发布。
          */
@@ -494,7 +494,7 @@ namespace
             pool=_pool;
 
             if(_pool)
-                vab_allocation=_pool->AcquireVAB(vc);
+                vab_allocation=_pool->AcquireVertexAttribBuffer(vc);
 
             if(!vab_allocation.IsValid())
                 MLogErrorF(SceneGeo,"[GeometryDataPool] VAB 子范围取得失败（池满或 GeometryBufferPool 无效），资源不可发布");
@@ -526,8 +526,8 @@ namespace
 
             if(vab_allocation.IsValid())
             {
-                const bool ok = defer ? pool->RetireVAB(vab_allocation,epoch)
-                                      : pool->ReleaseVAB(vab_allocation);
+                const bool ok = defer ? pool->RetireVertexAttribBuffer(vab_allocation,epoch)
+                                      : pool->ReleaseVertexAttribBuffer(vab_allocation);
                 if(!ok)
                     MLogErrorF(SceneGeo,"[GeometryDataPool] VAB 子范围归还未被受理");
 
@@ -558,12 +558,12 @@ namespace
             ibo=nullptr;
         }
 
-        vk::VAB *CreateVAB(const int vab_index,const VkFormat format,const void *data,const AnsiString &name) override
+        vk::VertexAttribBuffer *CreateVertexAttribBuffer(const int vab_index,const VkFormat format,const void *data,const AnsiString &name) override
         {
             if(!pool || !vab_allocation.IsValid())
                 return(nullptr);
 
-            vk::VAB *vab=pool->GetVAB(vab_index);
+            vk::VertexAttribBuffer *vab=pool->GetVertexAttribBuffer(vab_index);
 
             if(!vab)return(nullptr);
 
@@ -581,7 +581,7 @@ GeometryData *CreateGeometryData(vk::Device *dev,const GeometryVertexFormat &gvf
     if(vc<=0)return(nullptr);
     if(gvf.GetCount()==0)return(nullptr);
 
-    // TODO: Route VAB/索引缓冲creation through BufferManager while keeping GeometryData API stable.
+    // TODO: Route VertexAttribBuffer/索引缓冲creation through BufferManager while keeping GeometryData API stable.
     return(new GeometryDataPrivateBuffer(dev,gvf,vc,vk::BufferAllocPolicy::GPUOnly));
 }
 
@@ -591,7 +591,7 @@ GeometryData *CreateGeometryData(vk::Device *dev,const GeometryVertexFormat &gvf
     if(vc<=0)return(nullptr);
     if(gvf.GetCount()==0)return(nullptr);
 
-    // TODO: Route VAB/索引缓冲creation through BufferManager while keeping GeometryData API stable.
+    // TODO: Route VertexAttribBuffer/索引缓冲creation through BufferManager while keeping GeometryData API stable.
     return(new GeometryDataPrivateBuffer(dev,gvf,vc,policy));
 }
 
@@ -628,7 +628,7 @@ GeometryData *CreateGeometryData(GeometryBufferPool *pool,const GeometryVertexFo
     GeometryDataPool *data=new GeometryDataPool(pool,gvf,vc,retire_epoch);
 
     // L3-3a：子范围取得失败时对象不可用 —— 直接丢弃，绝不发布一个
-    // 「看起来有效但没有区间」的几何数据（GetVertexOffset/CreateVAB 都会踩空节点）。
+    // 「看起来有效但没有区间」的几何数据（GetVertexOffset/CreateVertexAttribBuffer 都会踩空节点）。
     if(!data->HasSubranges())
     {
         MLogErrorF(SceneGeo,"[GeometryDataPool] 子范围申请失败，拒绝发布几何数据（vc={}）",vc);

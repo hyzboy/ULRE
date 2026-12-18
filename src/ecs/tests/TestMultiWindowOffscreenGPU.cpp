@@ -143,8 +143,8 @@ namespace
 
                 GeometryCreater creater(device, format, buffer_manager);
                 if (!creater.Init("MultiWindowTest.Shape", 6u)
-                 || !creater.WriteVAB(VertexSemantic::Position, VF_V2F, kQuadPosition)
-                 || !creater.WriteVAB(VertexSemantic::Color, VF_V4F, color_data))
+                 || !creater.WriteVertexAttribBuffer(VertexSemantic::Position, VF_V2F, kQuadPosition)
+                 || !creater.WriteVertexAttribBuffer(VertexSemantic::Color, VF_V4F, color_data))
                     return false;
 
                 Geometry *geometry = creater.Create();

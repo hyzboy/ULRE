@@ -106,7 +106,7 @@ namespace hgl::ecs
     class SimpleLineRenderPipeline : public RenderPipelineBase
     {
     public:
-        static constexpr uint32_t LINES_GRANULE  = 1024; ///< VAB capacity granularity
+        static constexpr uint32_t LINES_GRANULE  = 1024; ///< VertexAttribBuffer capacity granularity
         static constexpr uint32_t MESH_GROUP_SIZE = 64;  ///< mesh shader threadgroup（每线程 1 线段）
 
         static_assert(MESH_GROUP_SIZE == ::hgl::mtl::kMeshLineListMaxInvocations,
@@ -139,7 +139,7 @@ namespace hgl::ecs
             using TransformIDAccessor = hgl::vk::TypedArrayView<hgl::vk::RawDataAccess<uint32_t>>;
 
             uint32_t line_count   = 0;
-            uint32_t gpu_capacity = 0;   ///< current VAB capacity in line-count
+            uint32_t gpu_capacity = 0;   ///< current VertexAttribBuffer capacity in line-count
             bool     draw_ready   = false; ///< RunBuild 是否已完整写入顶点、参数行与命令；false 时 Draw 不得派发
             detail::LineBufferBackoff backoff;  ///< 扩容失败退避（与 Line 共用同一策略）
 

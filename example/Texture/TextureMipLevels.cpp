@@ -247,8 +247,8 @@ private:
         GeometryCreater pc(device, CreateRectGeometryVertexFormat(), buffer_manager);
         pc.Init("MipLevelRuler", uint32_t(position.size() / 2));
 
-        if (!pc.WriteVAB(VAN::Position, VF_V2F, position.data()) ||
-            !pc.WriteVAB(VAN::TexCoord, VF_V2F, tex_coord.data()))
+        if (!pc.WriteVertexAttribBuffer(VAN::Position, VF_V2F, position.data()) ||
+            !pc.WriteVertexAttribBuffer(VAN::TexCoord, VF_V2F, tex_coord.data()))
         {
             GLogError("InitRow: WriteVAB failed (row=%u)", row);
             return false;

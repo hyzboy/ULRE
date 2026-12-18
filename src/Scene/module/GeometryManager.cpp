@@ -25,7 +25,7 @@ uint32_t GeometryManager::GetDeferredDestroyedCount()
 GeometryManager::~GeometryManager()
 {
     // 走到这里还被标记为「推迟等重试」⇒ 没有任何人在可证明的静默点上兑现过它。
-    // 池已随本析构拆掉，其中的 IBO/VAB 借用会交还给同一次模块销毁里更早删除的
+    // 池已随本析构拆掉，其中的 IBO/VertexAttribBuffer 借用会交还给同一次模块销毁里更早删除的
     // BufferManager：寿命链已断。如实记账，供关闭审计与测试判定。
     if(release_deferred_)
     {

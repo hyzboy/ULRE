@@ -2,7 +2,7 @@
 //
 // 判据分两类：
 //   1) 结构契约（编译期）：分配契约与 BufferManager 的 IBO 入口一律返回 `BufferHandle`，
-//      载荷取基类 `BufferOwner`（VAB / Buffer / 间接缓冲后续共用同一张表），
+//      载荷取基类 `BufferOwner`（VertexAttribBuffer / Buffer / 间接缓冲后续共用同一张表），
 //      句柄表的寿命归 `GraphicsContext`（值成员 + 非拥有指针挂接）。
 //   2) 生命周期行为（运行期，纯 CPU、无需设备）：在**生产同一个** `BufferSlotMap`
 //      类型上验证唯一所有权、失败不留半登记、借用阻塞准入关闭、DeferredUses 推迟
@@ -170,7 +170,7 @@ namespace
         FakeBuffer unknown_buffer(BufferKind::Unknown, &destroyed);
 
         Check(index_buffer.GetBufferKind() == BufferKind::Index, "BO-1 IBO 判别位必须是 Index");
-        Check(vertex_buffer.GetBufferKind() == BufferKind::VertexAttrib, "BO-1 VAB 判别位必须是 VertexAttrib");
+        Check(vertex_buffer.GetBufferKind() == BufferKind::VertexAttrib, "BO-1 VertexAttribBuffer 判别位必须是 VertexAttrib");
         Check(unknown_buffer.GetBufferKind() == BufferKind::Unknown, "BO-1 未迁移子类必须保持 Unknown");
         Check(BufferKind::Unknown != BufferKind::Index, "BO-1 Unknown 不得与 Index 混淆");
     }
@@ -429,7 +429,7 @@ namespace
 
         {
             BufferBorrow wrong = BorrowIndexOnly(map, vab_handle);
-            Check(!wrong, "BO-7 按 IBO 借用 VAB 必须被拒（否则就是类型混淆）");
+            Check(!wrong, "BO-7 按 IBO 借用 VertexAttribBuffer 必须被拒（否则就是类型混淆）");
         }
 
         Check(map.GetStats().borrowed_count == 0u, "BO-7 被拒的借用不得留下租约");
@@ -444,7 +444,7 @@ namespace
         BufferOwner *handed_over = nullptr;
         Check(map.ReleaseSlot(ibo_handle, handed_over) == BufferSlotMap::ReleaseResult::Released, "BO-7 IBO 必须可释放");
         BufferLifecycleAccess::Destroy(handed_over);
-        Check(map.ReleaseSlot(vab_handle, handed_over) == BufferSlotMap::ReleaseResult::Released, "BO-7 VAB 必须可释放");
+        Check(map.ReleaseSlot(vab_handle, handed_over) == BufferSlotMap::ReleaseResult::Released, "BO-7 VertexAttribBuffer 必须可释放");
         BufferLifecycleAccess::Destroy(handed_over);
         Check(destroyed == 2, "BO-7 两条载荷必须各销毁一次");
     }
@@ -634,7 +634,7 @@ namespace
         Check(u.Has(BufferUsageFlagBits::eTransferDst), "BO-11 必须可被 DMA 写入");
         Check(u.Has(BufferUsageFlagBits::eTransferSrc), "BO-11 必须可作真实 copy 命令的源");
         Check(!u.HasAny(BufferUsageFlagBits::eVertexBuffer | BufferUsageFlagBits::eUniformBuffer),
-              "BO-11 范围仅 IBO：不得顺手带上 VAB/UBO 能力位");
+              "BO-11 范围仅 IBO：不得顺手带上 VertexAttribBuffer/UBO 能力位");
 
         AnsiString ibo_src, ibo_hdr, staged_src;
 
@@ -1189,15 +1189,15 @@ namespace
         ::operator delete(slot);
     }
 
-    // 编译期钉住：VAB 掩码必须带 BDA，且 device-local 变体才带 TRANSFER_DST。
+    // 编译期钉住：VertexAttribBuffer 掩码必须带 BDA，且 device-local 变体才带 TRANSFER_DST。
     static_assert(VertexAttribBufferUsage().Has(BufferUsageFlagBits::eStorageBuffer),
-                  "VAB 必须能作 SSBO 查表");
+                  "VertexAttribBuffer 必须能作 SSBO 查表");
     static_assert(VertexAttribBufferUsage().Has(BufferUsageFlagBits::eShaderDeviceAddress),
-                  "VAB 必须能取设备地址");
+                  "VertexAttribBuffer 必须能取设备地址");
     static_assert(!VertexAttribBufferUsage().Has(BufferUsageFlagBits::eTransferDst),
                   "基础掩码不该带 TRANSFER_DST（只有 device-local 需要）");
     static_assert(VertexAttribBufferDeviceLocalUsage().Has(BufferUsageFlagBits::eTransferDst),
-                  "device-local VAB 必须可被 DMA 写入");
+                  "device-local VertexAttribBuffer 必须可被 DMA 写入");
 
     // ── 15. 工厂纯化：usage 单一真源 + 不重复追踪 + 不取指针当名字 ─────────
     void TestFactoryPurityContract()
@@ -1214,10 +1214,10 @@ namespace
 
         Check(strstr(vab_hdr.c_str(), "VertexAttribBufferUsage()") != nullptr
               && strstr(vab_hdr.c_str(), "VertexAttribBufferDeviceLocalUsage()") != nullptr,
-              "BO-15 VAB 的 usage 必须收敛成命名函数，不得各处手写掩码");
+              "BO-15 VertexAttribBuffer 的 usage 必须收敛成命名函数，不得各处手写掩码");
 
         Check(CountOccurrences(vab_src, "VK_BUFFER_USAGE_STORAGE_BUFFER_BIT") == 0,
-              "BO-15 VAB 工厂不得再手写 STORAGE 掩码（必须走 VertexAttribBufferUsage）");
+              "BO-15 VertexAttribBuffer 工厂不得再手写 STORAGE 掩码（必须走 VertexAttribBufferUsage）");
 
         Check(CountOccurrences(vab_src, "buf.usage=VertexAttribBufferUsage()") == 2,
               "BO-15 两条 staged 分支都必须显式补 buf.usage（漏写会让 usage 变 0）");
@@ -1225,8 +1225,8 @@ namespace
         Check(CountOccurrences(bm_src, "reinterpret_cast<uintptr_t>(vb)") == 0,
               "BO-15 调试名不得取载荷指针值（不可复现且不是身份）");
 
-        Check(!SegmentContains(bm_src, "vk::VAB *BufferManager::CreateVAB(VkFormat",
-                               "vk::VAB *BufferManager::CreateVAB(const vk::ObjectNameBuilder",
+        Check(!SegmentContains(bm_src, "vk::VertexAttribBuffer *BufferManager::CreateVertexAttribBuffer(VkFormat",
+                               "vk::VertexAttribBuffer *BufferManager::CreateVertexAttribBuffer(const vk::ObjectNameBuilder",
                                "->TrackBuffer("),
               "BO-15 设备工厂已追踪过，BufferManager 不得重复 TrackBuffer");
 
@@ -1952,16 +1952,16 @@ namespace
                 Check(false, "BO-18 BufferOwner.cpp 必须可读（从仓库根运行本测试）");
         }
     }
-    // ── 19. VAB 家族：登记、类型守卫、释放、借用延迟、恰好一次销毁 ────────
-    void TestVABFamilyContract()
+    // ── 19. VertexAttribBuffer 家族：登记、类型守卫、释放、借用延迟、恰好一次销毁 ────────
+    void TestVertexAttribBufferFamilyContract()
     {
-        // 编译期钉住 VAB 句柄入口的类型口径
-        static_assert(std::is_same_v<decltype(((BufferManager *)nullptr)->BorrowVAB(BufferHandle())),
+        // 编译期钉住 VertexAttribBuffer 句柄入口的类型口径
+        static_assert(std::is_same_v<decltype(((BufferManager *)nullptr)->BorrowVertexAttribBuffer(BufferHandle())),
                                      BufferBorrow>,
-                      "BO-19 BorrowVAB 必须返回带租约借用");
-        static_assert(std::is_same_v<decltype(((BufferManager *)nullptr)->ReleaseVAB(BufferHandle())),
+                      "BO-19 BorrowVertexAttribBuffer 必须返回带租约借用");
+        static_assert(std::is_same_v<decltype(((BufferManager *)nullptr)->ReleaseVertexAttribBuffer(BufferHandle())),
                                      BufferReleaseStatus>,
-                      "BO-19 ReleaseVAB 必须区分 Released/Accepted/Failed");
+                      "BO-19 ReleaseVertexAttribBuffer 必须区分 Released/Accepted/Failed");
 
         BufferSlotMap map;
         Check(BindDeviceDomain(map, 90), "BO-19 域登记必须成功");
@@ -1971,20 +1971,20 @@ namespace
         // ── 创建与登记（身份同源）──
         FakeBuffer *vab = new FakeBuffer(BufferKind::VertexAttrib, &destroyed);
         const BufferHandle h = Register(map, vab);
-        Check(h.IsValid(), "BO-19 VAB 登记必须成功");
+        Check(h.IsValid(), "BO-19 VertexAttribBuffer 登记必须成功");
         Check(vab->HasHandle() && vab->GetHandle() == h, "BO-19 登记后载荷必须持有同源句柄");
         Check(vab->GetBufferKind() == BufferKind::VertexAttrib, "BO-19 判别位必须是 VertexAttrib");
 
-        // ── 类型守卫：VAB 不得被当 IBO 借用 ──
+        // ── 类型守卫：VertexAttribBuffer 不得被当 IBO 借用 ──
         {
             BufferBorrow wrong = BorrowIndexOnly(map, h);
-            Check(!wrong, "BO-19 按 IBO 借用 VAB 必须被拒");
+            Check(!wrong, "BO-19 按 IBO 借用 VertexAttribBuffer 必须被拒");
         }
 
         // ── 正确借用 ──
         BufferBorrow borrow(map, h);
-        Check(borrow.IsValid(), "BO-19 VAB 借用必须成功");
-        Check(borrow->GetBufferKind() == BufferKind::VertexAttrib, "BO-19 借用载荷必须是 VAB");
+        Check(borrow.IsValid(), "BO-19 VertexAttribBuffer 借用必须成功");
+        Check(borrow->GetBufferKind() == BufferKind::VertexAttrib, "BO-19 借用载荷必须是 VertexAttribBuffer");
 
         // ── 借用未归还时释放 ⇒ DeferredUses ──
         BufferOwner *handed = nullptr;
@@ -2019,18 +2019,18 @@ namespace
         Check(out == vab2, "BO-19 释放必须交出原载荷");
         BufferLifecycleAccess::Destroy(vab2);
 
-        // ── 源码契约：CreateVAB 必须走 CommitBufferRegistration，不得 rm_buffers.Add ──
+        // ── 源码契约：CreateVertexAttribBuffer 必须走 CommitBufferRegistration，不得 rm_buffers.Add ──
         AnsiString bm_src;
         if (ReadSource(OS_TEXT("src/Scene/module/BufferManager.cpp"), bm_src))
         {
-            Check(SegmentContains(bm_src, "vk::VAB *BufferManager::CreateVAB(VkFormat",
-                                  "vk::VAB *BufferManager::CreateVAB(const vk::ObjectNameBuilder",
+            Check(SegmentContains(bm_src, "vk::VertexAttribBuffer *BufferManager::CreateVertexAttribBuffer(VkFormat",
+                                  "vk::VertexAttribBuffer *BufferManager::CreateVertexAttribBuffer(const vk::ObjectNameBuilder",
                                   "CommitManagedRegistration("),
-                  "BO-19 CreateVAB 必须经发布前登记（不得绕过生命周期权威）");
-            Check(!SegmentContains(bm_src, "vk::VAB *BufferManager::CreateVAB(VkFormat",
-                                   "vk::VAB *BufferManager::CreateVAB(const vk::ObjectNameBuilder",
+                  "BO-19 CreateVertexAttribBuffer 必须经发布前登记（不得绕过生命周期权威）");
+            Check(!SegmentContains(bm_src, "vk::VertexAttribBuffer *BufferManager::CreateVertexAttribBuffer(VkFormat",
+                                   "vk::VertexAttribBuffer *BufferManager::CreateVertexAttribBuffer(const vk::ObjectNameBuilder",
                                    "rm_buffers.Add("),
-                  "BO-19 CreateVAB 不得再走 rm_buffers（所有权已迁至句柄表）");
+                  "BO-19 CreateVertexAttribBuffer 不得再走 rm_buffers（所有权已迁至句柄表）");
         }
         else
             Check(false, "BO-19 BufferManager.cpp 必须可读（从仓库根运行本测试）");
@@ -2779,7 +2779,7 @@ namespace
 
         // 28a：三家族 Retire 均经统一凭据入口；退休环调用收敛到唯一执行器。
         Check(CountOccurrences(bm_src, "RetireWithCredential(") == 4,
-              "BO-28 IBO/VAB/Buffer 三家族必须共用同一凭据退休入口");
+              "BO-28 IBO/VertexAttribBuffer/Buffer 三家族必须共用同一凭据退休入口");
         Check(CountOccurrences(bm_src, "buffer_retire_ring->RetireDetailed(") == 2,
               "BO-28 退休环调用只允许唯一执行器与未登记兼容路径");
 
@@ -2829,11 +2829,11 @@ namespace
 
         // 29c：所有 BM 工厂仍经发布前登记（唯一所有权 + 生命周期记录）
         Check(CountOccurrences(bm_src, "CommitManagedRegistration(") >= 5,
-              "BO-29 IBO/VAB/UBO/SSBO/INBO 工厂均经 CommitManagedRegistration");
+              "BO-29 IBO/VertexAttribBuffer/UBO/SSBO/INBO 工厂均经 CommitManagedRegistration");
 
         // 29d：两阶段事务预留仍存在
         Check(CountOccurrences(bm_src, "ReserveSlotCapacityForRegistration()") >= 2,
-              "BO-29 CreateVAB/CreateIndexBuffer 必须有容量预留");
+              "BO-29 CreateVertexAttribBuffer/CreateIndexBuffer 必须有容量预留");
 
         // 29e：Release 无句柄时拒绝（不走旧路径）
         Check(SegmentContains(bm_src, "BufferReleaseStatus BufferManager::Release(vk::BufferOwner *buf)",
@@ -4290,7 +4290,7 @@ void TestGeometryBufferPoolSuballocationAccountingContract()
           "L3-3a 占用只在真实释放后扣减");
 
     // ② 子范围取得失败时不得发布「没有区间」的几何数据。
-    Check(CountOccurrences(geo_data_cpp, "vab_allocation=_pool->AcquireVAB(vc)") == 1 &&
+    Check(CountOccurrences(geo_data_cpp, "vab_allocation=_pool->AcquireVertexAttribBuffer(vc)") == 1 &&
           CountOccurrences(geo_data_cpp, "if(!vab_allocation.IsValid())") >= 1,
           "L3-3a GeometryBufferPool 无效或池满时不得解引用空管理器");
     Check(CountOccurrences(geo_data_cpp, "HasSubranges() const") >= 1,
@@ -4304,18 +4304,18 @@ void TestGeometryBufferPoolSuballocationAccountingContract()
                           "vab_allocation.IsValid() ? static_cast<int32_t>(vab_allocation.GetOffset()) : 0"),
           "L3-3a GetVertexOffset 必须对无效句柄 fail-closed（返回 0）");
     Check(CountOccurrences(geo_data_cpp, "if(!pool || !vab_allocation.IsValid())") >= 1,
-          "L3-3a CreateVAB 必须先校验子范围已取得");
+          "L3-3a CreateVertexAttribBuffer 必须先校验子范围已取得");
 
     // ③ 析构必须恰好归还一次，且把失败如实记录（不假装已归还）。
     Check(SegmentContains(geo_data_cpp, "~GeometryDataPool()",
-                          "VAB *CreateVAB",
+                          "VertexAttribBuffer *CreateVertexAttribBuffer",
                           "if(ib_allocation.IsValid())") &&
           SegmentContains(geo_data_cpp, "~GeometryDataPool()",
-                          "VAB *CreateVAB",
+                          "VertexAttribBuffer *CreateVertexAttribBuffer",
                           "                ib_allocation=RangeAllocation();"),
           "L3-3a IB 归还后必须置空，避免二次归还");
     Check(SegmentContains(geo_data_cpp, "~GeometryDataPool()",
-                          "VAB *CreateVAB",
+                          "VertexAttribBuffer *CreateVertexAttribBuffer",
                           "IB 子范围归还未被受理"),
           "L3-3a 归还失败必须如实记录，不能静默当成已归还");
 }
@@ -4375,7 +4375,7 @@ void TestGeometryBufferPoolDeferredRetirementContract()
     }
 
     Check(CountOccurrences(pool_hdr, "bool RetireIB(") == 1 &&
-          CountOccurrences(pool_hdr, "bool RetireVAB(") == 1 &&
+          CountOccurrences(pool_hdr, "bool RetireVertexAttribBuffer(") == 1 &&
           CountOccurrences(pool_hdr, "CollectRetiredRanges(") >= 1 &&
           CountOccurrences(pool_hdr, "RangeAllocation") >= 1,
           "L3-3b 必须提供「带证据阈值的退休 + 显式收集」入口，并以低层区间句柄作为标识");
@@ -4385,10 +4385,10 @@ void TestGeometryBufferPoolDeferredRetirementContract()
                           "uint32_t GeometryBufferPool::CollectRetiredRanges",
                           "pending_ranges.Add("),
           "L3-3b RetireIB 必须挂入待回收表而不是立刻归还");
-    Check(SegmentContains(pool_cpp, "bool GeometryBufferPool::RetireVAB",
+    Check(SegmentContains(pool_cpp, "bool GeometryBufferPool::RetireVertexAttribBuffer",
                           "uint32_t GeometryBufferPool::CollectRetiredRanges",
                           "pending_ranges.Add("),
-          "L3-3b RetireVAB 必须挂入待回收表而不是立刻归还");
+          "L3-3b RetireVertexAttribBuffer 必须挂入待回收表而不是立刻归还");
     Check(SegmentContains(pool_cpp, "uint32_t GeometryBufferPool::CollectRetiredRanges",
                           "uint32_t GeometryBufferPool::PendingRangeCount",
                           "same_clock"),
@@ -4403,11 +4403,11 @@ void TestGeometryBufferPoolDeferredRetirementContract()
           "L3-3b 证明覆盖后必须经统一归还路径交回 allocator");
 
     // 几何数据：有阈值才推迟，没有阈值维持历史行为（不得悄悄改成永久挂起）。
-    Check(SegmentContains(geo_data_cpp, "~GeometryDataPool()", "VAB *CreateVAB",
+    Check(SegmentContains(geo_data_cpp, "~GeometryDataPool()", "VertexAttribBuffer *CreateVertexAttribBuffer",
                           "(epoch != UINT64_MAX)"),
           "L3-3b 只有拿到证据阈值时才推迟归还");
     Check(CountOccurrences(geo_data_cpp, "pool->RetireIB(ib_allocation,epoch)") == 1 &&
-          CountOccurrences(geo_data_cpp, "pool->RetireVAB(vab_allocation,epoch)") == 1,
+          CountOccurrences(geo_data_cpp, "pool->RetireVertexAttribBuffer(vab_allocation,epoch)") == 1,
           "L3-3b 推迟路径必须把阈值传给 GeometryBufferPool");
 
     Check(SegmentContains(pool_cpp, "GeometryBufferPool::~GeometryBufferPool()",
@@ -4436,12 +4436,12 @@ void TestGeometryBufferPoolDeferredRetirementContract()
                           "bool GeometryBufferPool::ReleaseIB",
                           "CollectRetiredRanges(retire_clock_queue->GetProvenCompletedSerial())"),
           "L3-3b 复用前必须按已证明水位线回收（IB）");
-    Check(SegmentContains(pool_cpp, "RangeAllocation GeometryBufferPool::AcquireVAB",
-                              "bool GeometryBufferPool::ReleaseVAB",
+    Check(SegmentContains(pool_cpp, "RangeAllocation GeometryBufferPool::AcquireVertexAttribBuffer",
+                              "bool GeometryBufferPool::ReleaseVertexAttribBuffer",
                           "CollectRetiredRanges(retire_clock_queue->GetProvenCompletedSerial())"),
-          "L3-3b 复用前必须按已证明水位线回收（VAB）");
+          "L3-3b 复用前必须按已证明水位线回收（VertexAttribBuffer）");
 
-    Check(SegmentContains(geo_data_cpp, "~GeometryDataPool()", "VAB *CreateVAB",
+    Check(SegmentContains(geo_data_cpp, "~GeometryDataPool()", "VertexAttribBuffer *CreateVertexAttribBuffer",
                           "epoch = pool->GetRetireEpoch()"),
           "L3-3b 阈值必须在销毁时刻取样（不早于最后一次可能引用）");
     Check(SegmentContains(geo_mgr_cpp, "void GeometryManager::SetRetireClockQueue",
@@ -4639,7 +4639,7 @@ int main()
     TestProductionTransactionBindsIdentity();
     TestObjectIdentityRegistryContract();
     TestViewAccessContract();
-    TestVABFamilyContract();
+    TestVertexAttribBufferFamilyContract();
     TestDeviceFamilyContract();
     TestDeviceAccessContract();
     TestDeviceGenericFactoryContract();

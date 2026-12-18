@@ -83,7 +83,7 @@ namespace hgl::scene::inline_geometry
         auto normal = pc->GetTypedArrayView<vk::TypedArrayView3f>(graph::VAN::Normal);
 
         // RG16F/RG8 压缩法线（octahedral）
-        vk::VAB *nrm_vab = pc->GetVAB(graph::VAN::Normal);
+        vk::VertexAttribBuffer *nrm_vab = pc->GetVertexAttribBuffer(graph::VAN::Normal);
         const bool nrm_rg8   = (nrm_vab && nrm_vab->GetFormat() == VK_FORMAT_R8G8_UNORM);
         const bool nrm_rg16f = (nrm_vab && nrm_vab->GetFormat() == VK_FORMAT_R16G16_SFLOAT);
         vk::TypedArrayView2u8 normal2u8 = nrm_rg8   ? pc->GetTypedArrayView<vk::TypedArrayView2u8>(graph::VAN::Normal) : vk::TypedArrayView2u8();
@@ -169,7 +169,7 @@ namespace hgl::scene::inline_geometry
         auto normal = pc->GetTypedArrayView<vk::TypedArrayView3f>(graph::VAN::Normal);
 
         // RG16F/RG8 压缩法线（octahedral）
-        vk::VAB *nrm_vab = pc->GetVAB(graph::VAN::Normal);
+        vk::VertexAttribBuffer *nrm_vab = pc->GetVertexAttribBuffer(graph::VAN::Normal);
         const bool nrm_rg8   = (nrm_vab && nrm_vab->GetFormat() == VK_FORMAT_R8G8_UNORM);
         const bool nrm_rg16f = (nrm_vab && nrm_vab->GetFormat() == VK_FORMAT_R16G16_SFLOAT);
         vk::TypedArrayView2u8 normal2u8 = nrm_rg8   ? pc->GetTypedArrayView<vk::TypedArrayView2u8>(graph::VAN::Normal) : vk::TypedArrayView2u8();

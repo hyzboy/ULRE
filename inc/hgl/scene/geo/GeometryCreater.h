@@ -114,7 +114,7 @@ inline void EncodeOctahedralNormal(float nx, float ny, float nz, float &out_p, f
  * 批量：RGB32F 法线数组 → RG8（octahedral 编码 + uint8 量化）——资产导入/预处理用
  * 输入 normals：count 个顶点的 float×3 连续数组（顶点 i 的法线 = normals[i*3..i*3+2]；
  *               无需预先单位化——内部归一化）
- * 输出 out_rg8：每顶点 2B（out_rg8[2i]=p、out_rg8[2i+1]=q）——R8G8_UNORM VAB 布局，
+ * 输出 out_rg8：每顶点 2B（out_rg8[2i]=p、out_rg8[2i+1]=q）——R8G8_UNORM VertexAttribBuffer 布局，
  *               与 GPU 端 stream_ntb_rg8 解码（低字节 p、高字节 q）逐字节一致
  */
 inline void EncodeNormalsToRG8(const float *normals, const int count, uint8_t *out_rg8)
@@ -177,7 +177,7 @@ protected:
 
 protected:
 
-    const int InitVAB(const graph::VertexSemantic semantic,const VkFormat format,const void *data);                                  ///<取得顶点属性索引
+    const int InitVertexAttribBuffer(const graph::VertexSemantic semantic,const VkFormat format,const void *data);                                  ///<取得顶点属性索引
 
     vk::IndexBuffer * GetIBO();                                                                                                 ///<取得索引缓冲区
     int32_t GetFirstIndex()const;                                                                                           ///<取得第一个索引
@@ -218,9 +218,9 @@ public: //顶点缓冲区
     const   uint32_t        GetVertexCount()const{ return vertices_number; }                                                ///<取得顶点数量
         int32_t         GetVertexOffset()const;                                                                         ///<取得顶点偏移(单位:元素)
 
-        vk::VertexAttribBuffer * GetVAB (const graph::VertexSemantic semantic,const VkFormat format=VK_FORMAT_UNDEFINED);       ///<获取VAB用于TypedArrayView
+        vk::VertexAttribBuffer * GetVertexAttribBuffer (const graph::VertexSemantic semantic,const VkFormat format=VK_FORMAT_UNDEFINED);       ///<获取VertexAttribBuffer用于TypedArrayView
 
-        bool            WriteVAB    (const graph::VertexSemantic semantic,const VkFormat format,const void *data);           ///<直接写入顶点属性数据
+        bool            WriteVertexAttribBuffer    (const graph::VertexSemantic semantic,const VkFormat format,const void *data);           ///<直接写入顶点属性数据
         void            RecordMeshletPosition(float x, float y, float z);
         void            SetMeshletBuildEnabled(bool enabled) { meshlet_build_enabled = enabled; }
 
@@ -233,7 +233,7 @@ public: //顶点缓冲区
             template<typename TypedArrayViewType>
             TypedArrayViewType GetTypedArrayView(const graph::VertexSemantic semantic)
             {
-                vk::VAB *vab = GetVAB(semantic);
+                vk::VertexAttribBuffer *vab = GetVertexAttribBuffer(semantic);
                 return TypedArrayViewType(vab, GetVertexOffset(), GetVertexCount());
             }
 

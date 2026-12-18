@@ -285,9 +285,9 @@ namespace
               "GIW-3 销毁顺序必须是 归还借用 → 归还份额 → 请求释放句柄");
 
         // 句柄与裸指针必须成对清空：只清一个就留下「有指针没身份」或反之。
-        Check(SegmentContains(geo_cpp, "ibo_borrow.Reset();", "\n        vk::VAB *CreateVAB(",
+        Check(SegmentContains(geo_cpp, "ibo_borrow.Reset();", "\n        vk::VertexAttribBuffer *CreateVertexAttribBuffer(",
                               "ibo_handle=BufferHandle();")
-           && SegmentContains(geo_cpp, "ibo_borrow.Reset();", "\n        vk::VAB *CreateVAB(",
+           && SegmentContains(geo_cpp, "ibo_borrow.Reset();", "\n        vk::VertexAttribBuffer *CreateVertexAttribBuffer(",
                               "ibo=nullptr;"),
               "GIW-3 销毁末尾必须同时清空句柄与裸指针");
 

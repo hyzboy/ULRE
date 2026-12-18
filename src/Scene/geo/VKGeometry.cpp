@@ -773,36 +773,36 @@ const VkDeviceSize Geometry::GetVertexCount()const
     return geometry_data->GetVertexCount();
 }
 
-const uint32_t Geometry::GetVABCount()const
+const uint32_t Geometry::GetVertexAttribBufferCount()const
 {
-    return geometry_data->GetVABCount();
+    return geometry_data->GetVertexAttribBufferCount();
 }
 
-const int Geometry::GetVABIndex(const graph::VertexSemantic semantic)const
+const int Geometry::GetVertexAttribBufferIndex(const graph::VertexSemantic semantic)const
 {
-    return geometry_data->GetVABIndex(semantic);
+    return geometry_data->GetVertexAttribBufferIndex(semantic);
 }
 
-vk::VAB *Geometry::GetVAB(const int vab_index)const
+vk::VertexAttribBuffer *Geometry::GetVertexAttribBuffer(const int vab_index)const
 {
-    return geometry_data->GetVAB(vab_index);
+    return geometry_data->GetVertexAttribBuffer(vab_index);
 }
 
-vk::VAB *Geometry::GetVAB(const graph::VertexSemantic semantic)const
+vk::VertexAttribBuffer *Geometry::GetVertexAttribBuffer(const graph::VertexSemantic semantic)const
 {
-    return geometry_data->GetVAB(semantic);
+    return geometry_data->GetVertexAttribBuffer(semantic);
 }
 
 VkBuffer Geometry::GetVkBuffer(const int index)const
 {
-    vk::VAB *vab=GetVAB(index);
+    vk::VertexAttribBuffer *vab=GetVertexAttribBuffer(index);
     if(!vab)return(VK_NULL_HANDLE);
     return vab->GetVkBuffer();
 }
 
 VkBuffer Geometry::GetVkBuffer(const graph::VertexSemantic semantic)const
 {
-    vk::VAB *vab=GetVAB(semantic);
+    vk::VertexAttribBuffer *vab=GetVertexAttribBuffer(semantic);
     if(!vab)return(VK_NULL_HANDLE);
     return vab->GetVkBuffer();
 }

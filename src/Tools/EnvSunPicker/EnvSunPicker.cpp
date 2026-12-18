@@ -168,7 +168,7 @@ private:
 
     // ── 线段渲染资源（RayPicking 同款通路）──
     scene::Geometry *          geom_line = nullptr;
-    vk::VAB *               line_vab  = nullptr;
+    vk::VertexAttribBuffer *               line_vab  = nullptr;
     scene::PrimitiveAsset      line_asset{};
     ::hgl::mtl::MaterialRecipe line_recipe{};
     scene::GlobalSSBOBinding   line_material_data_accessor{};
@@ -305,7 +305,7 @@ private:
     }
 
     // ════════════════════════════════════════════════════════════
-    //  线段（RayPicking 同款：GeometryCreater + 动态 VAB 写回）
+    //  线段（RayPicking 同款：GeometryCreater + 动态 VertexAttribBuffer 写回）
     // ════════════════════════════════════════════════════════════
 
     void WriteSunLine()
@@ -325,7 +325,7 @@ private:
                           dir.x * e1.y - dir.y * e1.x);
         e2 = NormalizeOr(e2, math::Vector3f(0.0f, 0.0f, 1.0f));
 
-        // 注意：sizeof(Vector3f)==16（GLM 对齐填充）而 VAB stride==12，
+        // 注意：sizeof(Vector3f)==16（GLM 对齐填充）而 VertexAttribBuffer stride==12，
         //       必须用紧凑 float[][3] 写，不能直接 Vector3f[]（见 RayPicking 注释）
         float pts[6][3];
         pts[0][0] = 0.0f;                        pts[0][1] = 0.0f;                        pts[0][2] = 0.0f;
@@ -349,8 +349,8 @@ private:
 
         scene::GeometryCreater gc(device, CreateVertexLuminance3DGeometryVertexFormat(), buffer_manager);
         gc.Init("EnvSunPicker.SunRay", 6);
-        if (!gc.WriteVAB(graph::VAN::Position, VF_V3F, g_line_positions) ||
-            !gc.WriteVAB(graph::VAN::Luminance, VF_V1UN8, g_line_luminance))
+        if (!gc.WriteVertexAttribBuffer(graph::VAN::Position, VF_V3F, g_line_positions) ||
+            !gc.WriteVertexAttribBuffer(graph::VAN::Luminance, VF_V1UN8, g_line_luminance))
             return false;
 
         geom_line = gc.Create();
@@ -363,7 +363,7 @@ private:
         line_asset = scene::PrimitiveAsset(geom_line, &line_recipe, graph::PrimitiveType::Lines);
 
         auto *line_entity = ecs_context->CreateEntity<ecs::Entity>("SunRay");
-        line_vab = geom_line->GetVAB(graph::VAN::Position);
+        line_vab = geom_line->GetVertexAttribBuffer(graph::VAN::Position);
 
         auto transform = ecs_context->Spatial().GetTransform(
             ecs_context->Spatial().CreateTransform(line_entity->GetEntityID(), ecs::Mobility::Static));

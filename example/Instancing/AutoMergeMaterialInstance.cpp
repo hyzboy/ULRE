@@ -125,7 +125,7 @@ private:
 
         GeometryCreater pc(device, CreateAutoMergeGeometryVertexFormat(), buffer_manager);
         pc.Init("Triangle", VERTEX_COUNT);   // 非索引几何：无 IBO（gl_VertexIndex 直通）
-        if (!pc.WriteVAB(VAN::Position, VF_V2F, position_data))
+        if (!pc.WriteVertexAttribBuffer(VAN::Position, VF_V2F, position_data))
             return false;
 
         geometry = pc.Create();

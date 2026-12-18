@@ -26,11 +26,11 @@ namespace hgl::scene::inline_geometry
         vk::TypedArrayView2f accessor_texcoord;
 
         // 压缩格式法线访问器（发行版：Normal 存 RG16F——xy 半浮点，z 由 shader 重建）
-        // 由构造函数按 VAB format 分派（VK_FORMAT_R16G16_SFLOAT 时使用）
+        // 由构造函数按 VertexAttribBuffer format 分派（VK_FORMAT_R16G16_SFLOAT 时使用）
         vk::TypedArrayView2hf accessor_normal_2hf;
 
         // 压缩格式 UV 访问器（发行版：UV 存 RG16F——half×2，4B/顶点）
-        // 由构造函数按 VAB format 分派（VK_FORMAT_R16G16_SFLOAT 时使用）
+        // 由构造函数按 VertexAttribBuffer format 分派（VK_FORMAT_R16G16_SFLOAT 时使用）
         vk::TypedArrayView2hf accessor_texcoord_2hf;
 
     public:
@@ -57,7 +57,7 @@ namespace hgl::scene::inline_geometry
         }
 
         /**
-         * 写入法线（只有 Normal）——输入 float×3，写入格式由内部按 VAB 自动选择
+         * 写入法线（只有 Normal）——输入 float×3，写入格式由内部按 VertexAttribBuffer 自动选择
          * （V3F → 3f 直写；RG16F → octahedral 编码 + half 位模式）
          */
         inline void WriteNTB(float nx, float ny, float nz)
@@ -91,12 +91,12 @@ namespace hgl::scene::inline_geometry
 
         /**
          * 写入完整 NTB（法线+切线+副法线）——输入 float×3，写入格式与外部调用无关
-         * 注：binormal 当前无独立 VAB（GeometryVertexFormat 无 Binormal 语义）——暂不写入
+         * 注：binormal 当前无独立 VertexAttribBuffer（GeometryVertexFormat 无 Binormal 语义）——暂不写入
          */
         /**
          * 写入完整 NTB（法线+切线+副法线）——输入 float×3/×4，写入格式与外部调用无关
          * 切线为 vec4（w 分量 = 面朝向符号——normalmap 副法线方向）
-         * 注：binormal 当前无独立 VAB（format 无 Binormal 语义）——暂不写入
+         * 注：binormal 当前无独立 VertexAttribBuffer（format 无 Binormal 语义）——暂不写入
          */
         inline void WriteNTB(const Vector3f &normal, const Vector4f &tangent, const Vector3f &binormal)
         {

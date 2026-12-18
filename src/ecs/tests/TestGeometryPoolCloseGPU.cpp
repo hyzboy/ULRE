@@ -2,7 +2,7 @@
  * rh11-geometry-pool-close：共享顶点池在「设备丢失」关闭路径上的寿命验收。
  *
  * 被验收的生产链：AppFramework::Close → 设备静默返回 DEVICE_LOST → 设备终态仲裁
- * → GraphicsContext 退休 → GeometryManager::Release → 共享池销毁 → 交还 IBO/VAB。
+ * → GraphicsContext 退休 → GeometryManager::Release → 共享池销毁 → 交还 IBO/VertexAttribBuffer。
  *
  * 背景缺陷（已证实，非推测）：
  *   `GeometryManager::Release()` 只在 `IsQuiesceProven()` 时放行，设备丢失路径没有
@@ -79,7 +79,7 @@ namespace
             return;
         }
 
-        // 建一个真实共享池：它的析构会把 IBO 借用与 VAB 句柄交还给 BufferManager。
+        // 建一个真实共享池：它的析构会把 IBO 借用与 VertexAttribBuffer 句柄交还给 BufferManager。
         const GeometryVertexFormat format{ { VertexSemantic::Position, VF_V3F } };
         GeometryBufferPool *pool = graphics->GetGeometryManager()->CreateGeometryBufferPool(format);
 

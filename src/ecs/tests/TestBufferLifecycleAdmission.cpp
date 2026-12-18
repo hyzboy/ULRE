@@ -644,8 +644,8 @@ namespace
 
         Check(ibo.IsValid(), "A12 身份必须登记成功");
 
-        // 错类型：把 IBO 当作 VAB 退休。类型不符，但身份仍然存活。
-        Check(f.manager->RetireVAB(ibo, MakeToken(1u, 1u), "a12-wrong-kind") !=
+        // 错类型：把 IBO 当作 VertexAttribBuffer 退休。类型不符，但身份仍然存活。
+        Check(f.manager->RetireVertexAttribBuffer(ibo, MakeToken(1u, 1u), "a12-wrong-kind") !=
                   BufferRetireRing::RetireResult::RejectedStale,
               "A12 错类型不得报告为身份已死");
         Check(f.slots.IsAlive(ibo) && ibo_destroyed == 0,

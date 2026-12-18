@@ -61,7 +61,7 @@ namespace hgl::ecs
     class LineRenderPipeline : public RenderPipelineBase
     {
     public:
-        static constexpr uint32_t LINES_GRANULE  = 1024; ///< VAB capacity granularity
+        static constexpr uint32_t LINES_GRANULE  = 1024; ///< VertexAttribBuffer capacity granularity
         static constexpr uint32_t MESH_GROUP_SIZE = 64;  ///< mesh shader threadgroup（每线程 1 线段）
 
         static_assert(MESH_GROUP_SIZE == ::hgl::mtl::kMeshLineQuadMaxInvocations,
@@ -97,7 +97,7 @@ namespace hgl::ecs
             using SizeAccessor        = hgl::vk::TypedArrayView<hgl::vk::RawDataAccess<hgl::math::Vector2f>>;
 
             uint32_t line_count   = 0;
-            uint32_t gpu_capacity = 0;   ///< current VAB capacity in line-count
+            uint32_t gpu_capacity = 0;   ///< current VertexAttribBuffer capacity in line-count
             detail::LineBufferBackoff backoff;  ///< 扩容失败退避（与 SimpleLine 共用同一策略）
 
             scene::Geometry*  geometry  = nullptr;
@@ -178,7 +178,7 @@ namespace hgl::ecs
         // 扩容与在飞关闭是「不扩容就丢几何 / 不保活就 UAF」的两条边界，只能在真机上
         // 观测。把判据收敛成两个只读访问器，用例不必依赖日志文本。
 
-        /// 指定帧槽的 VAB 容量（线数）；该槽尚未建立缓冲 ⇒ 0。
+        /// 指定帧槽的 VertexAttribBuffer 容量（线数）；该槽尚未建立缓冲 ⇒ 0。
         uint32_t GetLineBufferCapacity(uint32_t /*frame_slot*/) const
         {
             return line_buffers_[0].gpu_capacity;

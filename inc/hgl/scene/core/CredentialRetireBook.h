@@ -74,7 +74,7 @@ namespace hgl::scene
     public:
 
         bool ParkIBO            (const BufferHandle   handle){return Park(ibo_requests,handle);}
-        bool ParkVAB            (const BufferHandle   handle){return Park(vab_requests,handle);}
+        bool ParkVertexAttribBuffer            (const BufferHandle   handle){return Park(vab_requests,handle);}
         bool ParkDeviceBuffer   (const BufferHandle   handle){return Park(device_buffer_requests,handle);}
         bool ParkComputePipeline(const PipelineHandle handle){return Park(compute_pipeline_requests,handle);}
         bool ParkTextureAsset   (const TextureHandle  handle){return Park(texture_asset_requests,handle);}
@@ -82,7 +82,7 @@ namespace hgl::scene
         bool ParkShaderProgram  (const ShaderProgramHandle handle){return Park(shader_program_requests,handle);}
 
         const ValueArray<BufferHandle>   &IBORequests()             const{return ibo_requests;}
-        const ValueArray<BufferHandle>   &VABRequests()             const{return vab_requests;}
+        const ValueArray<BufferHandle>   &VertexAttribBufferRequests()             const{return vab_requests;}
         const ValueArray<BufferHandle>   &DeviceBufferRequests()    const{return device_buffer_requests;}
         const ValueArray<PipelineHandle> &ComputePipelineRequests() const{return compute_pipeline_requests;}
         const ValueArray<TextureHandle>  &TextureAssetRequests()    const{return texture_asset_requests;}
@@ -91,7 +91,7 @@ namespace hgl::scene
 
         /// 派发端受理成功后按位摘除（保序：派发按倒序遍历，摘除不影响未处理项）。
         void RemoveIBOAt            (const int index){ibo_requests.Delete(index,1);}
-        void RemoveVABAt            (const int index){vab_requests.Delete(index,1);}
+        void RemoveVertexAttribBufferAt            (const int index){vab_requests.Delete(index,1);}
         void RemoveDeviceBufferAt   (const int index){device_buffer_requests.Delete(index,1);}
         void RemoveComputePipelineAt(const int index){compute_pipeline_requests.Delete(index,1);}
         void RemoveTextureAssetAt   (const int index){texture_asset_requests.Delete(index,1);}

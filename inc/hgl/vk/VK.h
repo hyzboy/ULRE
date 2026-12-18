@@ -126,7 +126,6 @@ struct DeviceBufferData;
 
 
 class VertexAttribBuffer;
-using VAB=VertexAttribBuffer;
 
 class IndexBuffer;
 

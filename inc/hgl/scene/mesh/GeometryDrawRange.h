@@ -12,7 +12,7 @@ namespace hgl::scene{
 */
 struct GeometryDrawRange
 {
-    //因为要VAB是流式访问，所以我们这个结构会被用做排序依据
+    //因为要VertexAttribBuffer是流式访问，所以我们这个结构会被用做排序依据
     //也因此，把vertex_offset放在最前面
 
     int32_t         vertex_offset;  //注意：这里的offset是相对于vertex的，代表第几个顶点，不是字节偏移

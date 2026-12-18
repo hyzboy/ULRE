@@ -100,8 +100,8 @@ private:
 
         GeometryCreater pc(device, CreateAutoInstanceGeometryVertexFormat(), buffer_manager);
         pc.Init("Triangle", VERTEX_COUNT);   // 非索引几何：无 IBO（gl_VertexIndex 直通）
-        if (!pc.WriteVAB(VAN::Position, VF_V2F, position_data) ||
-            !pc.WriteVAB(VAN::Color, VF_V4F, color_data))
+        if (!pc.WriteVertexAttribBuffer(VAN::Position, VF_V2F, position_data) ||
+            !pc.WriteVertexAttribBuffer(VAN::Color, VF_V4F, color_data))
             return false;
 
         geom_triangle = pc.Create();

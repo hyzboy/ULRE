@@ -228,8 +228,8 @@ private:
 
         GeometryCreater pc(device, CreateIconQuadVertexFormat(), buffer_manager);
         pc.Init("IconQuad", 6);
-        if (!pc.WriteVAB(VAN::Position, VF_V2F, kQuadPosition) ||
-            !pc.WriteVAB(VAN::TexCoord, VF_V2F, kQuadTexCoord))
+        if (!pc.WriteVertexAttribBuffer(VAN::Position, VF_V2F, kQuadPosition) ||
+            !pc.WriteVertexAttribBuffer(VAN::TexCoord, VF_V2F, kQuadTexCoord))
             return false;
 
         auto *geometry = pc.Create();

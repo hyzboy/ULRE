@@ -200,9 +200,9 @@ namespace hgl::ecs
             return record_failure();
 
         scene::Geometry *candidate_geometry = candidate.geometry;
-        const int pos_idx = candidate_geometry->GetVABIndex(graph::VertexSemantic::Position);
-        const int color_idx = candidate_geometry->GetVABIndex(graph::VertexSemantic::Color);
-        const int transform_idx = candidate_geometry->GetVABIndex(graph::VertexSemantic::TransformID);
+        const int pos_idx = candidate_geometry->GetVertexAttribBufferIndex(graph::VertexSemantic::Position);
+        const int color_idx = candidate_geometry->GetVertexAttribBufferIndex(graph::VertexSemantic::Color);
+        const int transform_idx = candidate_geometry->GetVertexAttribBufferIndex(graph::VertexSemantic::TransformID);
         if (pos_idx < 0 || color_idx < 0 || transform_idx < 0)
         {
             MLogErrorF(ECSLine, "[SceneCurveManager] Replacement LineBuffer is missing a required vertex semantic");
@@ -212,9 +212,9 @@ namespace hgl::ecs
 
         bool replacement_installed = false;
         {
-            hgl::vk::TypedArrayView3f candidate_va_pos(candidate_geometry->GetVAB(pos_idx));
-            hgl::vk::TypedArrayView1u8 candidate_va_color(candidate_geometry->GetVAB(color_idx));
-            TransformIDAccessor candidate_va_transform(candidate_geometry->GetVAB(transform_idx));
+            hgl::vk::TypedArrayView3f candidate_va_pos(candidate_geometry->GetVertexAttribBuffer(pos_idx));
+            hgl::vk::TypedArrayView1u8 candidate_va_color(candidate_geometry->GetVertexAttribBuffer(color_idx));
+            TransformIDAccessor candidate_va_transform(candidate_geometry->GetVertexAttribBuffer(transform_idx));
             const bool pos_valid = candidate_va_pos.IsValid();
             const bool color_valid = candidate_va_color.IsValid();
             const bool transform_valid = candidate_va_transform.IsValid();
@@ -839,7 +839,7 @@ namespace hgl::ecs
                     row.addr_size = null_addr;
                     auto fill_addr = [&](graph::VertexSemantic semantic, uint64_t &field)
                     {
-                        if (auto *vab = line_buffer_.geometry->GetVAB(semantic))
+                        if (auto *vab = line_buffer_.geometry->GetVertexAttribBuffer(semantic))
                             field = device_->GetBufferDeviceAddressAligned16(vab->GetVkBuffer());
                     };
                     fill_addr(graph::VertexSemantic::Position, row.addr_position);

@@ -633,9 +633,9 @@ namespace hgl::ecs
         {
             scene::GeometryCreater creater(device_, gvf, buffer_manager_);
             if (!creater.Init("InstanceSquare", 6u)
-             || !creater.WriteVAB(graph::VAN::Position, VF_V3F, kInstanceQuadPosition)
-             || !creater.WriteVAB(graph::VAN::Color, VF_V4F, kInstanceQuadColor)
-             || !creater.WriteVAB(graph::VAN::TexCoord, VF_V2F, kInstanceQuadTexCoord))
+             || !creater.WriteVertexAttribBuffer(graph::VAN::Position, VF_V3F, kInstanceQuadPosition)
+             || !creater.WriteVertexAttribBuffer(graph::VAN::Color, VF_V4F, kInstanceQuadColor)
+             || !creater.WriteVertexAttribBuffer(graph::VAN::TexCoord, VF_V2F, kInstanceQuadTexCoord))
             {
                 MLogErrorF(ECSInstance,"[InstanceRenderPipeline] 方形四边形创建失败");
                 ReleaseModeResources();
@@ -693,9 +693,9 @@ namespace hgl::ecs
 
             scene::GeometryCreater creater(device_, gvf, buffer_manager_);
             if (!creater.Init("InstanceCircle", kCircleVertexCount)
-             || !creater.WriteVAB(graph::VAN::Position, VF_V3F, circle_position.GetData())
-             || !creater.WriteVAB(graph::VAN::Color, VF_V4F, circle_color.GetData())
-             || !creater.WriteVAB(graph::VAN::TexCoord, VF_V2F, circle_uv.GetData()))
+             || !creater.WriteVertexAttribBuffer(graph::VAN::Position, VF_V3F, circle_position.GetData())
+             || !creater.WriteVertexAttribBuffer(graph::VAN::Color, VF_V4F, circle_color.GetData())
+             || !creater.WriteVertexAttribBuffer(graph::VAN::TexCoord, VF_V2F, circle_uv.GetData()))
             {
                 MLogErrorF(ECSInstance,"[InstanceRenderPipeline] 圆形图元创建失败");
                 ReleaseModeResources();
@@ -757,9 +757,9 @@ namespace hgl::ecs
 
             scene::GeometryCreater creater(device_, gvf, buffer_manager_);
             if (!creater.Init("InstanceCube", 36u)
-             || !creater.WriteVAB(graph::VAN::Position, VF_V3F, cube_position.GetData())
-             || !creater.WriteVAB(graph::VAN::Color, VF_V4F, cube_color.GetData())
-             || !creater.WriteVAB(graph::VAN::TexCoord, VF_V2F, cube_uv.GetData()))
+             || !creater.WriteVertexAttribBuffer(graph::VAN::Position, VF_V3F, cube_position.GetData())
+             || !creater.WriteVertexAttribBuffer(graph::VAN::Color, VF_V4F, cube_color.GetData())
+             || !creater.WriteVertexAttribBuffer(graph::VAN::TexCoord, VF_V2F, cube_uv.GetData()))
             {
                 MLogErrorF(ECSInstance,"[InstanceRenderPipeline] 立方体图元创建失败");
                 ReleaseModeResources();
@@ -1933,9 +1933,9 @@ namespace hgl::ecs
             if (!geometry)
                 continue;
 
-            const auto *pos_vab = geometry->GetVAB(graph::VertexSemantic::Position);
-            const auto *color_vab = geometry->GetVAB(graph::VertexSemantic::Color);
-            const auto *uv_vab = geometry->GetVAB(graph::VertexSemantic::TexCoord);
+            const auto *pos_vab = geometry->GetVertexAttribBuffer(graph::VertexSemantic::Position);
+            const auto *color_vab = geometry->GetVertexAttribBuffer(graph::VertexSemantic::Color);
+            const auto *uv_vab = geometry->GetVertexAttribBuffer(graph::VertexSemantic::TexCoord);
             if (!pos_vab || !color_vab || !uv_vab)
                 continue;
 
@@ -2801,7 +2801,7 @@ namespace hgl::ecs
             if (!draw_program || !draw_pipeline || !draw_pipeline_handle.IsValid())
                 continue;
 
-            // Evidence gates: pipeline, geometry VABs, command table, instance buffer, texture binding.
+            // Evidence gates: pipeline, geometry VertexAttribBuffers, command table, instance buffer, texture binding.
             if (!detail::RecordPipelineReadUse(cmd, draw_pipeline_handle, "instance-pipeline"))
                 continue;
             if (!detail::RecordGeometryReadUses(cmd, geometry))

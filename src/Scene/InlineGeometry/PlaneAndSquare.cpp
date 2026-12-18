@@ -132,11 +132,11 @@ namespace hgl::scene::inline_geometry
         if(!pc->Init("Plane",4,6,vk::IndexType::U32))
             return(nullptr);
 
-        if(!pc->WriteVAB(graph::VAN::Position,VF_V3F,xy_vertices))
+        if(!pc->WriteVertexAttribBuffer(graph::VAN::Position,VF_V3F,xy_vertices))
             return(nullptr);
 
         {
-            vk::VAB *nrm_vab = pc->GetVAB(graph::VAN::Normal);
+            vk::VertexAttribBuffer *nrm_vab = pc->GetVertexAttribBuffer(graph::VAN::Normal);
             if(nrm_vab && nrm_vab->GetFormat() == VK_FORMAT_R8G8_UNORM)
             {
                 // RG8 压缩法线（octahedral → uint8 量化）
@@ -171,7 +171,7 @@ namespace hgl::scene::inline_geometry
         }
 
         {
-            vk::VAB *tan_vab = pc->GetVAB(graph::VAN::Tangent);
+            vk::VertexAttribBuffer *tan_vab = pc->GetVertexAttribBuffer(graph::VAN::Tangent);
             if(tan_vab && tan_vab->GetFormat() == VK_FORMAT_R32G32B32A32_SFLOAT)
             {
                 auto tangent4 = pc->GetTypedArrayView<vk::TypedArrayView4f>(graph::VAN::Tangent);
@@ -197,7 +197,7 @@ namespace hgl::scene::inline_geometry
             // 用 TypedArrayView2f 往 RG16F 槽位写 float2 会按 4B/顶点的 stride
             // 写入 8B/顶点 —— 既越界覆盖后续属性，又把 half 数据按 float 解释，
             // 顶点 uv 退化成 (0,0)(0,0)(0,1.875)(0,0)：uv0.x 恒为 0、uv0.y 乱值。
-            vk::VAB *uv_vab = pc->GetVAB(graph::VAN::TexCoord);
+            vk::VertexAttribBuffer *uv_vab = pc->GetVertexAttribBuffer(graph::VAN::TexCoord);
 
             if(uv_vab && uv_vab->GetFormat() == VK_FORMAT_R16G16_SFLOAT)
             {

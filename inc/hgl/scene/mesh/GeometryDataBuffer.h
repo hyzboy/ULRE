@@ -22,9 +22,9 @@ struct GeometryDataBuffer
     VkBuffer *          vab_list;
     graph::VertexSemantic *    vab_semantic;       //每个 binding 的顶点语义（Update 按 VIF 填充——SSBO 顶点绑定用）
 
-    // 理论上讲，每个VAB绑定时都是可以指定byte offsets的。但是随后Draw时，又可以指定vertexOffset。
-    // 在我们支持的两种draw模式中，一种是每个模型一批VAB，所有VAB的offset都是0。
-    // 另一种是使用GeometryBufferPool，为了批量渲染，所有的VAB又必须对齐，所以每个VAB单独指定offset也不可行。
+    // 理论上讲，每个VertexAttribBuffer绑定时都是可以指定byte offsets的。但是随后Draw时，又可以指定vertexOffset。
+    // 在我们支持的两种draw模式中，一种是每个模型一批VertexAttribBuffer，所有VertexAttribBuffer的offset都是0。
+    // 另一种是使用GeometryBufferPool，为了批量渲染，所有的VertexAttribBuffer又必须对齐，所以每个VertexAttribBuffer单独指定offset也不可行。
 
     VkDeviceSize *      vab_offset;         //注意：这里的offset是字节偏移，不是顶点偏移
 

@@ -132,13 +132,13 @@ bool GeometryCreater::Init(const AnsiString &pname,const uint32_t vertex_count,c
     return(true);
 }
 
-const int GeometryCreater::InitVAB(const graph::VertexSemantic semantic,const VkFormat format,const void *data)
+const int GeometryCreater::InitVertexAttribBuffer(const graph::VertexSemantic semantic,const VkFormat format,const void *data)
 {
     if(!geometry_data)return(-1);
 
-    const int vab_index=geometry_data->GetVABIndex(semantic);
+    const int vab_index=geometry_data->GetVertexAttribBufferIndex(semantic);
 
-    if(vab_index<0||vab_index>=int(geometry_data->GetVABCount()))
+    if(vab_index<0||vab_index>=int(geometry_data->GetVertexAttribBufferCount()))
         return(-1);
 
     if(format!=VK_FORMAT_UNDEFINED)
@@ -148,12 +148,12 @@ const int GeometryCreater::InitVAB(const graph::VertexSemantic semantic,const Vk
             return(-2);
     }
 
-    vk::VAB *vab=geometry_data->GetVAB(vab_index);
+    vk::VertexAttribBuffer *vab=geometry_data->GetVertexAttribBuffer(vab_index);
 
     if(!vab)
     {
         AnsiString vab_name = geometry_name + ":" + graph::GetVertexSemanticName(semantic);
-        vab=geometry_data->InitVAB(vab_index,data,vab_name);
+        vab=geometry_data->InitVertexAttribBuffer(vab_index,data,vab_name);
 
         if(!vab)
             return(-1);
@@ -162,21 +162,21 @@ const int GeometryCreater::InitVAB(const graph::VertexSemantic semantic,const Vk
     return(vab_index);
 }
 
-vk::VertexAttribBuffer *GeometryCreater::GetVAB(const graph::VertexSemantic semantic,const VkFormat format)
+vk::VertexAttribBuffer *GeometryCreater::GetVertexAttribBuffer(const graph::VertexSemantic semantic,const VkFormat format)
 {
-    const int vab_index=InitVAB(semantic,format,nullptr);
+    const int vab_index=InitVertexAttribBuffer(semantic,format,nullptr);
 
     if(vab_index<0)return nullptr;
 
-    return geometry_data->GetVAB(vab_index);
+    return geometry_data->GetVertexAttribBuffer(vab_index);
 }
 
-bool GeometryCreater::WriteVAB(const graph::VertexSemantic semantic,const VkFormat format,const void *data)
+bool GeometryCreater::WriteVertexAttribBuffer(const graph::VertexSemantic semantic,const VkFormat format,const void *data)
 {
     if(!geometry_data)return(false);
     if(!data)return(false);
 
-    if (InitVAB(semantic,format,data) < 0)
+    if (InitVertexAttribBuffer(semantic,format,data) < 0)
         return false;
 
     if (semantic == graph::VertexSemantic::Position)
@@ -217,7 +217,7 @@ static void CaptureMeshletSources(GeometryData *geometry_data,
 {
     if (positions.GetCount() != static_cast<int>(vertex_count * 3u))
     {
-        vk::VAB *position_vab = geometry_data->GetVAB(graph::VertexSemantic::Position);
+        vk::VertexAttribBuffer *position_vab = geometry_data->GetVertexAttribBuffer(graph::VertexSemantic::Position);
         void *mapped = position_vab ? position_vab->Map(geometry_data->GetVertexOffset(), vertex_count) : nullptr;
         if (mapped)
         {
@@ -436,8 +436,8 @@ Geometry *CreateGeometry(vk::Device *device, const GeometryVertexFormat &geometr
     if(!pd)
         return nullptr;
 
-    // 创建所有 VAB（内容为空）并传递 geometry 名字以追踪来源
-    if(!pd->CreateAllVAB(name))
+    // 创建所有 VertexAttribBuffer（内容为空）并传递 geometry 名字以追踪来源
+    if(!pd->CreateAllVertexAttribBuffers(name))
     {
         GeometryDataLifecycleAccess::Destroy(pd);
         return nullptr;

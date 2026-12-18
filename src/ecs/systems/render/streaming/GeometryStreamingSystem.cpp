@@ -160,7 +160,7 @@ namespace hgl::ecs
             if (staging)
             {
                 // Direct-to-Staging：字节已由 IO 线程直写进映射缓冲；解析、建
-                // device-local VAB/IBO 并挂 BufferToBuffer 上传任务，收尾走
+                // device-local VertexAttribBuffer/IBO 并挂 BufferToBuffer 上传任务，收尾走
                 // OnGeometryUploadDone（同步回退路径也会当场回调一次）。
                 // staging 所有权移交装载器；本引用活到上传完成回调。
                 void *map_ptr = staging->Map(0, staging->GetSize());

@@ -34,7 +34,7 @@ namespace hgl
 
 namespace hgl::ecs::detail
 {
-    /// 线段缓冲容量上限：`CreateVAB` 内部以 uint32_t 计算 stride * vertex_count。
+    /// 线段缓冲容量上限：`CreateVertexAttribBuffer` 内部以 uint32_t 计算 stride * vertex_count。
     inline constexpr uint64_t kLineBufferMaxCapacity = 0xFFFFFFFFu / (2u * 3u * sizeof(float));
 
     /**
@@ -104,7 +104,7 @@ namespace hgl::ecs::detail
         /// 按 `capacity_lines` 行（= `capacity_lines * 2` 顶点）建立候补三元组
         /// @param log_tag 失败日志前缀（`"[LineRenderPipeline]"` / `"[SimpleLineRenderPipeline]"`）
         ///
-        /// @param bm 非空时经 `BufferManager` 托管创建（VAB/IBO 有本体身份，可登记用途
+        /// @param bm 非空时经 `BufferManager` 托管创建（VertexAttribBuffer/IBO 有本体身份，可登记用途
         ///        与持有份额）；为空则退回 device 直连路径（无托管身份、不可声明覆盖）。
         bool Create(vk::Device *dev,
                     scene::BufferManager *bm,
@@ -122,13 +122,13 @@ namespace hgl::ecs::detail
     };
 
     /**
-     * @brief 在发绘制命令前登记该几何全部 VAB 的 Read 用途。
+     * @brief 在发绘制命令前登记该几何全部 VertexAttribBuffer 的 Read 用途。
      *
      * 线条把顶点缓冲的设备地址写进行参数，GPU 按 BDA 直接寻址；因此这些缓冲必须在
      * 命令单元里有可查的用途，退休侧才不会在命令仍可能被读取时回收。
      *
-     * @return false 表示**已托管**的某个 VAB 登记被拒 —— 调用方必须放弃本次绘制，
-     *         绝不发出依赖该用途的命令。有 VAB 却拿不到本体身份同样视为失败：
+     * @return false 表示**已托管**的某个 VertexAttribBuffer 登记被拒 —— 调用方必须放弃本次绘制，
+     *         绝不发出依赖该用途的命令。有 VertexAttribBuffer 却拿不到本体身份同样视为失败：
      *         「查不到身份」不等于「不需要用途证据」，静默跳过会让该流在退休侧不可见
      *         （L3-2a）。
      */
@@ -194,7 +194,7 @@ namespace hgl::ecs::detail
      * @brief 在发绘制命令前登记一个自有 vk::Buffer 的 Read 用途。
      *
      * 线条把 per-draw 参数表的设备地址写进 push constant（BDA），shader 会直接读取
-     * 该缓冲；它不在几何 VAB 里，`RecordGeometryReadUses` 覆盖不到（L3-2a）。
+     * 该缓冲；它不在几何 VertexAttribBuffer 里，`RecordGeometryReadUses` 覆盖不到（L3-2a）。
      *
      * @param identity 缓冲的本体身份（`vk::Buffer::GetResourceIdentity()`）
      * @param what     诊断标签（`"Line:mesh_draw_params"` 等）

@@ -194,16 +194,16 @@ namespace hgl::scene
                 }
             }
 
-            const ValueArray<BufferHandle> &vab = credential_retire_book_.VABRequests();
+            const ValueArray<BufferHandle> &vab = credential_retire_book_.VertexAttribBufferRequests();
 
             for (int i = vab.GetCount() - 1; i >= 0; --i)
             {
                 const BufferRetireRing::RetireResult result =
-                    buffer_manager->RetireVAB(vab[i], token, "credential-book-vab");
+                    buffer_manager->RetireVertexAttribBuffer(vab[i], token, "credential-book-vab");
 
                 if (result == BufferRetireRing::RetireResult::RejectedStale)
                 {
-                    credential_retire_book_.RemoveVABAt(i);
+                    credential_retire_book_.RemoveVertexAttribBufferAt(i);
                     continue;
                 }
 
@@ -211,7 +211,7 @@ namespace hgl::scene
                     result == BufferRetireRing::RetireResult::RetiredPendingUses ||
                     result == BufferRetireRing::RetireResult::RetirementAccepted)
                 {
-                    credential_retire_book_.RemoveVABAt(i);
+                    credential_retire_book_.RemoveVertexAttribBufferAt(i);
                     ++accepted;
                 }
             }
@@ -832,7 +832,7 @@ namespace hgl::scene
     // R3-E：资源句柄域的占用普查与准入关闭。
     //
     // 已接入两个域：图元资产域（`PrimitiveAssetRegistry`）与 Buffer 域
-    // （`buffer_slots_`，rhp-buffer-owner 起以 IBO 为试点，VAB / Buffer /
+    // （`buffer_slots_`，rhp-buffer-owner 起以 IBO 为试点，VertexAttribBuffer / Buffer /
     // 间接缓冲在 R4 接入同一张表）。材质配方 / 纹理 / 模型模板 / 管线槽表仍走各自
     // 既有的关闭路径，等它们的 owner 改造时一并接入 —— 这里不做「看起来全都接了」的假象。
     //
@@ -872,7 +872,7 @@ namespace hgl::scene
                 out.first_blocking_domain = primitive_asset_registry_.GetHandleDomain();
         }
 
-        // Buffer 域（IBO 试点；VAB / Buffer / 间接缓冲后续接入同一张表）。
+        // Buffer 域（IBO 试点；VertexAttribBuffer / Buffer / 间接缓冲后续接入同一张表）。
         // 域在 Initialize 里才分配：初始化没走到那一步的上下文没有 Buffer 域，
         // 既不该报占用，也不该被算成一个「活着的域」。
         const bool buffer_domain_bound = buffer_slots_.GetDomain() != 0;
@@ -1562,9 +1562,9 @@ namespace hgl::scene
             drain_parked(credential_retire_book_.IBORequests(),
                          &BufferManager::ReleaseIBO,
                          &CredentialRetireBook::RemoveIBOAt, "close-parked-ibo");
-            drain_parked(credential_retire_book_.VABRequests(),
-                         &BufferManager::ReleaseVAB,
-                         &CredentialRetireBook::RemoveVABAt, "close-parked-vab");
+            drain_parked(credential_retire_book_.VertexAttribBufferRequests(),
+                         &BufferManager::ReleaseVertexAttribBuffer,
+                         &CredentialRetireBook::RemoveVertexAttribBufferAt, "close-parked-vab");
             drain_parked(credential_retire_book_.DeviceBufferRequests(),
                          &BufferManager::ReleaseDeviceBuffer,
                          &CredentialRetireBook::RemoveDeviceBufferAt, "close-parked-device-buffer");
@@ -1594,9 +1594,9 @@ namespace hgl::scene
         // 人推进，唯一能做的只剩泄漏。
         //
         // 先释放**管理侧内部持有者**：共享顶点池（GeometryManager）长期持有 IBO
-        // 借用与 VAB 句柄，若等到 module_manager 销毁才归还，下面的收敛永远等不到
+        // 借用与 VertexAttribBuffer 句柄，若等到 module_manager 销毁才归还，下面的收敛永远等不到
         // 借用归零 —— 关闭会永久 Blocked，重试也不可能成功。此刻设备静默已证明，
-        // 释放顺序（先借用、后 VAB）由 GeometryBufferPool 自身保证。
+        // 释放顺序（先借用、后 VertexAttribBuffer）由 GeometryBufferPool 自身保证。
         //
         // 但池的销毁必须以几何侧已无保留项为前提：`GeometryDataPool` 持裸池指针，
         // 仍有被扣留/在途退休的几何时先清池，会让它们后续析构访问已亡的池。
@@ -1630,7 +1630,7 @@ namespace hgl::scene
             geometry_asset_registry_ready_ = false;
         }
 
-        // 共享顶点池必须在模块销毁之前拆掉：池持 IBO 借用与 VAB 句柄，最终交给
+        // 共享顶点池必须在模块销毁之前拆掉：池持 IBO 借用与 VertexAttribBuffer 句柄，最终交给
         // `BufferManager`（更早创建 ⇒ 在同一轮模块删除里也更早被删除）。
         // 只在静默已证明时在此释放；设备丢失路径的收敛点不同，由
         // TestGeometryPoolCloseGPU 的 G3 不变量守住「推迟状态不得带进析构」。

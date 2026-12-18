@@ -291,23 +291,23 @@ public:
     bool HasLiveBufferShares(BufferHandle handle) const;
 
     // ── GeometryBufferAllocator（下层契约；见 inc/hgl/vk/GeometryBufferAllocator.h）──
-    // 方法名刻意与既有 CreateVAB/CreateIndexBuffer/Release 区分：本类同时继承 GraphModule
+    // 方法名刻意与既有 CreateVertexAttribBuffer/CreateIndexBuffer/Release 区分：本类同时继承 GraphModule
     // 与契约，同名会让 `this->X()` 产生重载歧义。实现全部转发到既有入口，语义不变。
 
     vk::Device * GetAllocatorDevice() override { return GetDevice(); }
 
-    vk::VAB * CreateAllocatorVAB(VkFormat format, uint32_t vertex_count,
+    vk::VertexAttribBuffer * CreateAllocatorVertexAttribBuffer(VkFormat format, uint32_t vertex_count,
                              const std::source_location &loc) override
-    { return CreateVAB(format, vertex_count, nullptr, vk::SharingMode::Exclusive, loc); }
+    { return CreateVertexAttribBuffer(format, vertex_count, nullptr, vk::SharingMode::Exclusive, loc); }
 
     BufferHandle CreateAllocatorIndexBuffer(vk::IndexType index_type, uint32_t index_count, const void *data,
                                     const std::source_location &loc) override
     { return CreateIndexBuffer(index_type, index_count, data, vk::SharingMode::Exclusive, loc); }
 
-    vk::VAB * CreateAllocatorNamedVAB(const AnsiString &name, VkFormat format, uint32_t vertex_count,
+    vk::VertexAttribBuffer * CreateAllocatorNamedVertexAttribBuffer(const AnsiString &name, VkFormat format, uint32_t vertex_count,
                                   const void *data, vk::BufferAllocPolicy policy,
                                   const std::source_location &loc) override
-    { return CreateVAB(vk::ObjectNameBuilder(name), format, vertex_count, data, policy, vk::SharingMode::Exclusive, loc); }
+    { return CreateVertexAttribBuffer(vk::ObjectNameBuilder(name), format, vertex_count, data, policy, vk::SharingMode::Exclusive, loc); }
 
     vk::BufferBorrow BorrowAllocatorIndexBuffer(BufferHandle handle) override { return BorrowIBO(handle); }
 
@@ -325,7 +325,7 @@ public:
 
     void Release() override
     {
-        // IBO/VAB 走句柄表 + 退休环：这里没有完成预言机可用（模块析构时上传队列可能
+        // IBO/VertexAttribBuffer 走句柄表 + 退休环：这里没有完成预言机可用（模块析构时上传队列可能
         // 已经先亡），所以只泵「无需 GPU 凭据」的那部分 —— 借用已归还的静默项。
         // 带凭据的记录由 GraphicsContext 在静默点用真实预言机泵；泵不掉的如实报告。
         PumpIBORetirement(nullptr);
@@ -370,12 +370,12 @@ public:
         // Device::~Device() 在追踪器与显存池拆除后统一判定；这里只报告本模块责任。
     }
 
-public: // VAB/VAO
+public: // VertexAttribBuffer/VAO
 
-    vk::VAB *CreateVAB(VkFormat format, uint32_t count, const void *data, vk::BufferAllocPolicy policy, vk::SharingMode sm = vk::SharingMode::Exclusive, const std::source_location &loc = std::source_location::current());
-    vk::VAB *CreateVAB(const vk::ObjectNameBuilder &name, VkFormat format, uint32_t count, const void *data, vk::BufferAllocPolicy policy, vk::SharingMode sm = vk::SharingMode::Exclusive, const std::source_location &loc = std::source_location::current());
-    vk::VAB *CreateVAB(VkFormat format, uint32_t count, const void *data, vk::SharingMode sm = vk::SharingMode::Exclusive, const std::source_location &loc = std::source_location::current()) { return CreateVAB(format, count, data, vk::BufferAllocPolicy::Auto, sm, loc); }
-    vk::VAB *CreateVAB(VkFormat format, uint32_t count, vk::SharingMode sm = vk::SharingMode::Exclusive, const std::source_location &loc = std::source_location::current()) { return CreateVAB(format, count, nullptr, vk::BufferAllocPolicy::Auto, sm, loc); }
+    vk::VertexAttribBuffer *CreateVertexAttribBuffer(VkFormat format, uint32_t count, const void *data, vk::BufferAllocPolicy policy, vk::SharingMode sm = vk::SharingMode::Exclusive, const std::source_location &loc = std::source_location::current());
+    vk::VertexAttribBuffer *CreateVertexAttribBuffer(const vk::ObjectNameBuilder &name, VkFormat format, uint32_t count, const void *data, vk::BufferAllocPolicy policy, vk::SharingMode sm = vk::SharingMode::Exclusive, const std::source_location &loc = std::source_location::current());
+    vk::VertexAttribBuffer *CreateVertexAttribBuffer(VkFormat format, uint32_t count, const void *data, vk::SharingMode sm = vk::SharingMode::Exclusive, const std::source_location &loc = std::source_location::current()) { return CreateVertexAttribBuffer(format, count, data, vk::BufferAllocPolicy::Auto, sm, loc); }
+    vk::VertexAttribBuffer *CreateVertexAttribBuffer(VkFormat format, uint32_t count, vk::SharingMode sm = vk::SharingMode::Exclusive, const std::source_location &loc = std::source_location::current()) { return CreateVertexAttribBuffer(format, count, nullptr, vk::BufferAllocPolicy::Auto, sm, loc); }
 
 public: // Buffer creation methods
 
@@ -437,7 +437,7 @@ public: // Index Buffer creation（句柄入口）
                                              const char *reason = nullptr);
 
     /**
-     * 泵一次生命周期簿与退休环（IBO/VAB/Device 共用）。
+     * 泵一次生命周期簿与退休环（IBO/VertexAttribBuffer/Device 共用）。
      *
      * 顺序：先清死身份的待交接记录 → 推进生命周期簿（份额/依赖/证据）→ 泵退休环。
      * `token` 可为空：为空时执行器只接受「设备级静默已证明」这一种免凭据依据。
@@ -468,20 +468,20 @@ public: // Index Buffer creation（句柄入口）
      */
     void DescribePendingLifecycleBlockers(AnsiString &out) const;
 
-public: // VAB 句柄入口（与 IBO 共用同一张表和同一个退休环）
+public: // VertexAttribBuffer 句柄入口（与 IBO 共用同一张表和同一个退休环）
 
-    /// 取带租约的 VAB 借用（RAII）。句柄失效 / 载荷不是 VAB ⇒ 空借用。
-    vk::BufferBorrow BorrowVAB(BufferHandle handle);
+    /// 取带租约的 VertexAttribBuffer 借用（RAII）。句柄失效 / 载荷不是 VertexAttribBuffer ⇒ 空借用。
+    vk::BufferBorrow BorrowVertexAttribBuffer(BufferHandle handle);
 
-    /// 释放 VAB（语义同 ReleaseIBO：受理意图优先，证据不足时保持 Accepted）。
-    BufferReleaseStatus ReleaseVAB(BufferHandle handle);
+    /// 释放 VertexAttribBuffer（语义同 ReleaseIBO：受理意图优先，证据不足时保持 Accepted）。
+    BufferReleaseStatus ReleaseVertexAttribBuffer(BufferHandle handle);
 
-    /// 带提交凭据的 VAB 退休（语义同 RetireIBO）。
-    BufferRetireRing::RetireResult RetireVAB(BufferHandle handle,
+    /// 带提交凭据的 VertexAttribBuffer 退休（语义同 RetireIBO）。
+    BufferRetireRing::RetireResult RetireVertexAttribBuffer(BufferHandle handle,
                                              const vk::GpuSubmissionToken &token,
                                              const char *reason = nullptr);
 
-public: // Buffer（UBO/SSBO/INBO）句柄入口（与 IBO/VAB 共用同一张表和同一个退休环）
+public: // Buffer（UBO/SSBO/INBO）句柄入口（与 IBO/VertexAttribBuffer 共用同一张表和同一个退休环）
 
     /// 取带租约的 Buffer 借用（RAII）。句柄失效 / 载荷不是 Device ⇒ 空借用。
     vk::BufferBorrow BorrowDeviceBuffer(BufferHandle handle);

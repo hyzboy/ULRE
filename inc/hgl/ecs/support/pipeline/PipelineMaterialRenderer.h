@@ -4,7 +4,7 @@
  * 参照 PipelineMaterialRenderer 设计，但支持 ECS 版本的 Assignment Buffers
  * 职责：
  * - 执行ECS渲染命令
- * - 管理渲染状态（VAB绑定、IBO绑定等）
+ * - 管理渲染状态（VertexAttribBuffer绑定、IBO绑定等）
  * - 处理直接绘制和间接绘制
  * - 与 TransformAssignmentBuffer 配合
  */

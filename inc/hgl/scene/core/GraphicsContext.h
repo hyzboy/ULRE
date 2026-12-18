@@ -181,7 +181,7 @@ namespace hgl::scene
          * 而准入关闭发生在那之后；表若随模块析构，`~GenerationalSlotMap` 会先做一次
          * **非准入**的 `CloseDomain()`，`ClosedViaAdmission()` 从此永远为假。
          *
-         * 载荷取基类 `BufferOwner`，VAB / Buffer / 间接缓冲后续接入同一张表、同一个域。
+         * 载荷取基类 `BufferOwner`，VertexAttribBuffer / Buffer / 间接缓冲后续接入同一张表、同一个域。
          */
         vk::BufferSlotMap buffer_slots_;
         bool buffer_slots_ready_ = false;

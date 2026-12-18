@@ -86,7 +86,7 @@ public:
      * 被销毁时仍处于「已推迟、等宿主重试」状态的实例数（诊断/测试）。
      *
      * 非零意味着关闭流程没有在可证明静默（或设备丢失）的点上调用过 `Release()`：
-     * 池随管理器析构被拆掉，而推迟状态从未被兑现。此时池里的 IBO/VAB 借用会被
+     * 池随管理器析构被拆掉，而推迟状态从未被兑现。此时池里的 IBO/VertexAttribBuffer 借用会被
      * 交还给**同一次模块销毁中的** `BufferManager` —— 它更早被删除，寿命不再成立。
      */
     static uint32_t GetDeferredDestroyedCount();

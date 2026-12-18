@@ -48,7 +48,7 @@ namespace hgl::scene::inline_geometry
         if(!pc->Init("HollowCylinder", numberVertices, numberIndices))
             return nullptr;
 
-        // 使用 GeometryBuilder：写入端按 VAB 实际格式自动分派
+        // 使用 GeometryBuilder：写入端按 VertexAttribBuffer 实际格式自动分派
         // （V3F → 3f 直写；RG16F → octahedral + half；RG8 → octahedral + uint8 量化）
         GeometryBuilder builder(pc);
 

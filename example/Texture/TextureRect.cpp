@@ -80,8 +80,8 @@ private:
 
         GeometryCreater pc(device, CreateRectTexture2DGeometryVertexFormat(), buffer_manager);
         pc.Init("TextureRect", 6);
-        if (!pc.WriteVAB(VAN::Position, VF_V2F, position_data) ||
-            !pc.WriteVAB(VAN::TexCoord, VF_V2F, tex_coord_data))
+        if (!pc.WriteVertexAttribBuffer(VAN::Position, VF_V2F, position_data) ||
+            !pc.WriteVertexAttribBuffer(VAN::TexCoord, VF_V2F, tex_coord_data))
             return false;
 
         auto* geometry = pc.Create();

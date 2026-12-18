@@ -517,9 +517,9 @@ namespace
         Check(SegmentContains(buffer_hdr, "BufferRetireRing::RetireResult RetireIBO(BufferHandle handle,",
                               "uint32 PumpIBORetirement(", "const vk::GpuSubmissionToken &token,"),
               "PT-6a2 RetireIBO 要求凭据");
-        Check(SegmentContains(buffer_hdr, "BufferRetireRing::RetireResult RetireVAB(BufferHandle handle,",
+        Check(SegmentContains(buffer_hdr, "BufferRetireRing::RetireResult RetireVertexAttribBuffer(BufferHandle handle,",
                               "BufferRetireRing::RetireResult RetireDeviceBuffer(", "const vk::GpuSubmissionToken &token,"),
-              "PT-6a3 RetireVAB 要求凭据");
+              "PT-6a3 RetireVertexAttribBuffer 要求凭据");
         Check(SegmentContains(buffer_hdr, "BufferRetireRing::RetireResult RetireDeviceBuffer(BufferHandle handle,",
                               "BufferAddress::Resolve()", "const vk::GpuSubmissionToken &token,"),
               "PT-6a4 RetireDeviceBuffer 要求凭据");

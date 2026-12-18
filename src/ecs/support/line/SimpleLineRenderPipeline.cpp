@@ -211,9 +211,9 @@ namespace hgl::ecs
 
         scene::Geometry *candidate_geometry = candidate.geometry;
 
-        const int pos_idx = candidate_geometry->GetVABIndex(graph::VertexSemantic::Position);
-        const int color_idx = candidate_geometry->GetVABIndex(graph::VertexSemantic::Color);
-        const int transform_idx = candidate_geometry->GetVABIndex(graph::VertexSemantic::TransformID);
+        const int pos_idx = candidate_geometry->GetVertexAttribBufferIndex(graph::VertexSemantic::Position);
+        const int color_idx = candidate_geometry->GetVertexAttribBufferIndex(graph::VertexSemantic::Color);
+        const int transform_idx = candidate_geometry->GetVertexAttribBufferIndex(graph::VertexSemantic::TransformID);
 
         if (pos_idx < 0 || color_idx < 0 || transform_idx < 0)
         {
@@ -224,9 +224,9 @@ namespace hgl::ecs
 
         bool replacement_installed = false;
         {
-            vk::TypedArrayView3f candidate_va_pos(candidate_geometry->GetVAB(pos_idx));
-            vk::TypedArrayView1u8 candidate_va_color(candidate_geometry->GetVAB(color_idx));
-            TransformIDAccessor candidate_va_transform(candidate_geometry->GetVAB(transform_idx));
+            vk::TypedArrayView3f candidate_va_pos(candidate_geometry->GetVertexAttribBuffer(pos_idx));
+            vk::TypedArrayView1u8 candidate_va_color(candidate_geometry->GetVertexAttribBuffer(color_idx));
+            TransformIDAccessor candidate_va_transform(candidate_geometry->GetVertexAttribBuffer(transform_idx));
             const bool pos_valid = candidate_va_pos.IsValid();
             const bool color_valid = candidate_va_color.IsValid();
             const bool transform_valid = candidate_va_transform.IsValid();
@@ -377,7 +377,7 @@ namespace hgl::ecs
             return;
         }
 
-        // 发命令前登记几何 VAB 的 Read 用途：登记被拒即放弃本次绘制。
+        // 发命令前登记几何 VertexAttribBuffer 的 Read 用途：登记被拒即放弃本次绘制。
         if (!detail::RecordGeometryReadUses(cmd, geometry))
         {
             SimpleLinePeriodicLog(s_simpleline_log_ticks[2],
@@ -815,7 +815,7 @@ namespace hgl::ecs
                     {
                         auto fill_addr = [&](graph::VertexSemantic semantic, uint64_t &field)
                         {
-                            if (auto *vab = line_buffer_.geometry->GetVAB(semantic))
+                            if (auto *vab = line_buffer_.geometry->GetVertexAttribBuffer(semantic))
                                 field = device_->GetBufferDeviceAddressAligned16(vab->GetVkBuffer());
                         };
 

@@ -32,7 +32,7 @@ namespace hgl::ecs
         /// RenderSort phase: depth/distance sorting (optional for some pipelines)
         virtual void RunSort() {}
 
-        /// RenderBatch phase: build batches, write VABs, mark buffers dirty
+        /// RenderBatch phase: build batches, write VertexAttribBuffers, mark buffers dirty
         virtual void RunBuild() = 0;
 
         /// RenderBufferUpload/FrameSync phase: sync descriptors, UBOs after upload (optional)

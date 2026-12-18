@@ -68,8 +68,8 @@ public:
     const   GeometryDataBuffer *GetDataBuffer       ()const{return data_buffer;}
     const   GeometryDrawRange * GetRenderData       ()const{return &draw_range;}
 
-            vk::VAB *               GetVAB              (const int index)const{return geometry->GetVAB(index);}
-            vk::VAB *               GetVAB              (const graph::VertexSemantic semantic)const{return geometry->GetVAB(semantic);}
+            vk::VertexAttribBuffer *               GetVertexAttribBuffer              (const int index)const{return geometry->GetVertexAttribBuffer(index);}
+            vk::VertexAttribBuffer *               GetVertexAttribBuffer              (const graph::VertexSemantic semantic)const{return geometry->GetVertexAttribBuffer(semantic);}
             vk::IndexBuffer *       GetIBO              (){return geometry->GetIBO();}
             BufferHandle        GetIBOHandle        (){return geometry->GetIBOHandle();}
 

@@ -51,7 +51,7 @@ namespace hgl::scene::inline_geometry
 
         pc->SetMeshletBuildEnabled(false);
 
-        if(!pc->WriteVAB(graph::VAN::Position,VF_V3F,points))
+        if(!pc->WriteVertexAttribBuffer(graph::VAN::Position,VF_V3F,points))
             return(nullptr);
 
         if(cci->color_type!=BoundingBoxCreateInfo::ColorType::NoColor)

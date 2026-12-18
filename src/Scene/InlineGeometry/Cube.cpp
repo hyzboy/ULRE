@@ -146,7 +146,7 @@ namespace hgl::scene::inline_geometry
         if(!pc->Init("Cube", vertex_count, index_count))
             return nullptr;
 
-        // 4. 初始化 GeometryBuilder 获取VAB映射
+        // 4. 初始化 GeometryBuilder 获取VertexAttribBuffer映射
         GeometryBuilder builder(pc);
         if(!builder.IsValid())
             return nullptr;

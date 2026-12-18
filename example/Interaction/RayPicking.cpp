@@ -109,7 +109,7 @@ private:
     Geometry *          geom_line           =nullptr;
     ::hgl::mtl::MaterialRecipe line_recipe{};
     PrimitiveAsset             line_asset{};
-    VAB *               prim_line_vab       =nullptr;
+    VertexAttribBuffer *               prim_line_vab       =nullptr;
 
     math::Ray           ray;
 
@@ -159,8 +159,8 @@ private:
                                CreateVertexLuminance3DGeometryVertexFormat(),
                                buffer_manager);
             pc.Init("RayLine", 2);
-            if (!pc.WriteVAB(VAN::Position, VF_V3F, position_data) ||
-                !pc.WriteVAB(VAN::Luminance, VF_V1UN8, lumiance_data))
+            if (!pc.WriteVertexAttribBuffer(VAN::Position, VF_V3F, position_data) ||
+                !pc.WriteVertexAttribBuffer(VAN::Luminance, VF_V1UN8, lumiance_data))
                 return false;
 
             geom_line = pc.Create();
@@ -212,10 +212,10 @@ private:
         // === 步骤3: 创建射线线段实体 ===
         {
             ray_line_entity = ecs_world->CreateEntity<Entity>("RayLine");
-            prim_line_vab = geom_line ? geom_line->GetVAB(VAN::Position) : nullptr;
+            prim_line_vab = geom_line ? geom_line->GetVertexAttribBuffer(VAN::Position) : nullptr;
 
             // 添加变换（Transform）
-            auto transform = ecs_world->Spatial().GetTransform(ecs_world->Spatial().CreateTransform(ray_line_entity->GetEntityID(), Mobility::Static));//线段虽然会动，但我们改的是VAB不是Transform
+            auto transform = ecs_world->Spatial().GetTransform(ecs_world->Spatial().CreateTransform(ray_line_entity->GetEntityID(), Mobility::Static));//线段虽然会动，但我们改的是VertexAttribBuffer不是Transform
             transform.SetLocalPosition(glm::vec3(0.0f, 0.0f, 0.0f));
             transform.SetLocalRotation(glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
             transform.SetLocalScale(glm::vec3(1.0f, 1.0f, 1.0f));
@@ -314,9 +314,9 @@ public:
         // 设置射线查询的屏幕坐标点
         ray.SetFromViewportPoint(mouse_position,ci,vi->GetViewport());
 
-        // 更新VAB上射线的起点和方向（画出完整的射线线段）
+        // 更新VertexAttribBuffer上射线的起点和方向（画出完整的射线线段）
         // 注意: sizeof(Vector3f)==16 (GLM_FORCE_DEFAULT_ALIGNED_GENTYPES 对齐填充)，
-        //       但 VAB stride==12 (VK_FORMAT_R32G32B32_SFLOAT)，
+        //       但 VertexAttribBuffer stride==12 (VK_FORMAT_R32G32B32_SFLOAT)，
         //       所以不能直接用 Vector3f[] 数组传给 Write，必须用紧凑 float 数组。
         if(prim_line_vab)
         {
