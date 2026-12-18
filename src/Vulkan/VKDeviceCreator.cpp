@@ -134,7 +134,7 @@ namespace
         #undef FEATURE_COPY
     }
 
-    void GetDeviceQueue(DeviceAttribute *attr)
+    void GetDeviceQueue(DeviceRuntimeState *attr)
     {
         vkGetDeviceQueue(attr->device,attr->graphics_family_index,0,&attr->graphics_queue);
 
@@ -650,9 +650,9 @@ void DeviceCreator::ChooseSurfaceFormat()
 
 Device *DeviceCreator::CreateRenderDevice()
 {
-    DeviceAttribute *device_attr=new DeviceAttribute(instance,physical_device,surface);
+    DeviceRuntimeState *device_attr=new DeviceRuntimeState(instance,physical_device,surface);
 
-    AutoDelete<DeviceAttribute> auto_delete(device_attr);
+    AutoDelete<DeviceRuntimeState> auto_delete(device_attr);
 
     const uint32_t graphics_family=device_attr->surface->GetGraphicsFamilyIndex();
 

@@ -204,7 +204,7 @@ namespace
         // 模块由 GraphModuleManager 以空上下文构造 ⇒ 令牌只能在上下文变更时取。
         Check(strstr(spm_hdr.c_str(), "OnGraphicsContextChanged(GraphicsContext *gc) override;") != nullptr,
               "PUC-4 ShaderProgramManager 必须在上下文变更时取设备令牌");
-        Check(strstr(spm_cpp.c_str(), "dev_attr_lifetime = vk::DeviceAttributeAccess(dev->GetDevAttr());") != nullptr,
+        Check(strstr(spm_cpp.c_str(), "dev_attr_lifetime = vk::DeviceRuntimeLease(dev->GetDevAttr());") != nullptr,
               "PUC-4 设备令牌必须由 GetDevAttr 取得");
     }
 }//namespace

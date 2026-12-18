@@ -10,7 +10,7 @@
 #include<hgl/vk/buffer/DeviceMemory.h>
 #include<hgl/vk/buffer/Buffer.h>
 #include<hgl/graph/contracts/ShaderBufferContract.h>   // ShaderBufferDesc：LogCreateBufferBegin 的参数类型
-#include<hgl/vk/DeviceAttribute.h>
+#include<hgl/vk/DeviceRuntimeState.h>
 #include<hgl/vk/VKDeviceClose.h>
 #include<hgl/sync/Atomic.h>
 #include<hgl/vk/VKSwapchain.h>
@@ -50,7 +50,7 @@ class Device
 {
     OBJECT_LOGGER
 
-    DeviceAttribute *attr;
+    DeviceRuntimeState *attr;
     DeviceMemoryPool *memory_pool = nullptr;
     bool draw_phase_active = false;
 
@@ -83,7 +83,7 @@ class Device
 
     /// rh6-readback：帧外读回专用的持久托管提交 wrapper（懒创建，绑定图形物理队列）。
     /// 读回提交由此进入 SubmissionTracker 三段式记录，完成判定走 token 证据而非自持 fence。
-    /// 生命周期：必须早于 `DeviceAttribute`（含 tracker）销毁 —— 由 `CloseDestroyDependents` 负责。
+    /// 生命周期：必须早于 `DeviceRuntimeState`（含 tracker）销毁 —— 由 `CloseDestroyDependents` 负责。
     Queue *readback_queue = nullptr;
     mutable Mutex readback_queue_mutex;
 
@@ -136,7 +136,7 @@ private:
 
     friend class DeviceCreator;
 
-    Device(DeviceAttribute *da);
+    Device(DeviceRuntimeState *da);
 
 public:
 
@@ -152,7 +152,7 @@ public:
     virtual ~Device();
 
     operator    VkDevice                                ()      {return attr->device;}
-                DeviceAttribute *     GetDevAttr          ()      {return attr;}
+                DeviceRuntimeState *     GetDevAttr          ()      {return attr;}
 
     const       Surface *     GetSurface          ()const {return attr->surface;}
                 VkDevice            GetDevice           ()const {return attr->device;}

@@ -1525,7 +1525,7 @@ static int ScenarioConsumerCredentials()
 
 /* ── 场景 17：可判定、可重试的关闭闸门（R2 步骤 A，D3 修复前置）────────────
  *
- * 现网缺陷：~DeviceAttribute 无条件 BeginShutdown() 先摧毁 tracker 的证明能力，
+ * 现网缺陷：~DeviceRuntimeState 无条件 BeginShutdown() 先摧毁 tracker 的证明能力，
  * 使「关闭失败」与「无法证明」不可分辨。新闸门 TryBeginShutdown() 的契约：
  *   1) 无未决证据 ⇒ 关闭成功且幂等；
  *   2) 存在未证明的已提交记录 ⇒ 拒绝，且**完全不改状态**（仍可查询、仍可记账、

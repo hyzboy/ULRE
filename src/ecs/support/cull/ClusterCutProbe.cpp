@@ -17,7 +17,7 @@
 #include<hgl/log/LogModules.h>
 #include<hgl/mtl/ShaderLibrarySource.h>
 #include<hgl/vk/Device.h>
-#include<hgl/vk/DeviceAttribute.h>
+#include<hgl/vk/DeviceRuntimeState.h>
 #include<hgl/vk/Queue.h>
 #include<hgl/vk/buffer/Buffer.h>
 #include<hgl/vk/buffer/GPUBuffer.h>

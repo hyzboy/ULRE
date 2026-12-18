@@ -56,13 +56,13 @@ SubmitResult RenderTargetData::SubmitDetailed(const SemaphoreSubmit *extra_waits
 
     // Keep device-close submit admission across the entire outer FrameSubmission
     // transaction (PrepareSubmit -> queue->SubmitDetailed -> Commit/Cancel/MarkUnknown).
-    const DeviceAttribute *dev_attr = device ? device->GetDevAttr() : queue->GetDevAttr();
+    const DeviceRuntimeState *dev_attr = device ? device->GetDevAttr() : queue->GetDevAttr();
     if(dev_attr && !dev_attr->BeginSubmitAdmission())
         return(SubmitResult::NotSubmitted(qid,"device-admissions-closed"));
 
     struct OuterSubmitAdmissionGuard
     {
-        const DeviceAttribute *attr = nullptr;
+        const DeviceRuntimeState *attr = nullptr;
 
         ~OuterSubmitAdmissionGuard()
         {

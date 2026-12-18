@@ -3,7 +3,7 @@
 #include<hgl/vk/VKSubmissionFaults.h>
 #include<hgl/vk/CommandBuffer.h>
 #include<hgl/vk/Device.h>
-#include<hgl/vk/DeviceAttribute.h>
+#include<hgl/vk/DeviceRuntimeState.h>
 #if ULRE_ENABLE_PROFILING
 #include<hgl/vk/VKQueryProfiler.h>
 #endif
@@ -26,7 +26,7 @@ namespace
     hgl::atom_uint64 next_queue_instance_id{1};
 }
 
-Queue::Queue(const DeviceAttribute *attr,VkQueue q,Fence **fl,const uint32_t fc)
+Queue::Queue(const DeviceRuntimeState *attr,VkQueue q,Fence **fl,const uint32_t fc)
 {
     dev_attr=attr;
     device=attr?attr->device:VK_NULL_HANDLE;
@@ -431,7 +431,7 @@ SubmitResult Queue::SubmitDetailed(const VkCommandBuffer *cmd_buf,const uint32_t
 
     struct SubmitAdmissionGuard
     {
-        const DeviceAttribute *attr = nullptr;
+        const DeviceRuntimeState *attr = nullptr;
 
         ~SubmitAdmissionGuard()
         {
@@ -774,7 +774,7 @@ SubmitResult Queue::SubmitDetailed(CommandBuffer *const *cmd_bufs,const uint32_t
 
     struct SubmitTransactionGuard
     {
-        const DeviceAttribute *attr = nullptr;
+        const DeviceRuntimeState *attr = nullptr;
 
         ~SubmitTransactionGuard()
         {

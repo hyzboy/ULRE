@@ -10,7 +10,7 @@
 #include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk{
-struct DeviceAttribute;
+struct DeviceRuntimeState;
 
 /**
  * 一次提交的等待/信号项。
@@ -56,7 +56,7 @@ struct SemaphoreSubmit
  * 提交状态的所有权已上移到 `SubmissionTracker`：本类不再自持 `submit_count` /
  * fence 环游标，也不再在析构时删除在飞 fence。一次提交必须走
  * 「预留 → vkQueueSubmit → 绑定（或中止）」三段式，预留失败绝不触碰驱动。
- * 生命周期约束：**wrapper 必须先于 `DeviceAttribute`（含 tracker）销毁**。
+ * 生命周期约束：**wrapper 必须先于 `DeviceRuntimeState`（含 tracker）销毁**。
  */
 class Queue : public ISubmissionQuerySource
 {
@@ -64,7 +64,7 @@ class Queue : public ISubmissionQuerySource
 
 protected:
 
-    const DeviceAttribute *dev_attr;
+    const DeviceRuntimeState *dev_attr;
     VkDevice device;
     VkQueue queue;
 
@@ -87,7 +87,7 @@ private:
 
     friend class Device;
 
-    Queue(const DeviceAttribute *attr,VkQueue q,Fence **,const uint32_t fc);
+    Queue(const DeviceRuntimeState *attr,VkQueue q,Fence **,const uint32_t fc);
 
 public:
 
@@ -155,7 +155,7 @@ public:
     /// 设备实例代际；与 queue instance 一起构成 token 的身份部分。
     uint64_t GetDeviceGeneration() const override { return device_generation; }
 
-    const DeviceAttribute *GetDevAttr() const noexcept { return dev_attr; }
+    const DeviceRuntimeState *GetDevAttr() const noexcept { return dev_attr; }
 
     /// fence 环槽位数。
     uint32_t GetFenceCount() const;

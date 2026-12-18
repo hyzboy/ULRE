@@ -411,7 +411,7 @@ namespace hgl::scene
 
         // Device访问
         vk::Device *GetDevice() const { return device; }
-        vk::DeviceAttribute *GetDevAttr() const;
+        vk::DeviceRuntimeState *GetDevAttr() const;
         vk::PhysicalDevice *GetPhyDevice() const;
         const ::hgl::mtl::contract::PhysicalDeviceProfileLite *GetPhysicalDeviceProfile() const;
         VkDevice GetVkDevice() const;

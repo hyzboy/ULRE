@@ -19,7 +19,7 @@
 #include<hgl/scene/geo/GeometryCreater.h>   // FloatToHalf
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/vk/Device.h>
-#include<hgl/vk/DeviceAttribute.h>
+#include<hgl/vk/DeviceRuntimeState.h>
 #include<hgl/vk/ResourceUseIndex.h>
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/mtl/MaterialResolver.h>
@@ -100,7 +100,7 @@ namespace hgl::ecs
             if (!device || !vk::IsUsableResourceIdentity(identity))
                 return;
 
-            vk::DeviceAttribute *attr = device->GetDevAttr();
+            vk::DeviceRuntimeState *attr = device->GetDevAttr();
             vk::ResourceUseIndexAccess access =
                 attr ? attr->AcquireUseIndexForRetirement() : vk::ResourceUseIndexAccess();
             vk::ResourceUseIndex *index = access.Get();

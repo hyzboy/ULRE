@@ -27,7 +27,7 @@
 #include<hgl/vk/VKSubmissionTracker.h>
 #include<hgl/vk/CommandBuffer.h>
 #include<hgl/vk/VKRenderTargetData.h>
-#include<hgl/vk/DeviceAttribute.h>
+#include<hgl/vk/DeviceRuntimeState.h>
 #include <hgl/core/ResourceDomain.h>
 #include<hgl/sync/Mutex.h>
 #include<hgl/sync/CondVar.h>
@@ -402,7 +402,7 @@ int main(int, char **)
         Check(barrier.reached, "必须暂停在底层提交返回与事务交接之间");
         Check(f.cmd->GetUseSet().GetActiveUseCount() == 1u,
               "交接屏障必须覆盖一个实际活跃的 ResourceUseSet");
-        const DeviceAttribute *attr = f.device->GetDevAttr();
+        const DeviceRuntimeState *attr = f.device->GetDevAttr();
         attr->CloseSubmitAdmission();
         Check(!attr->WaitSubmitAdmitters(0.01),
               "交接尚未完成时关闭必须仍观察到活动提交租约");
@@ -507,7 +507,7 @@ int main(int, char **)
             }
 
             Check(barrier.reached, "RTD 必须停在队列返回与 FrameSubmission 结算之间");
-            const DeviceAttribute *rtd_attr = rtd_f.device->GetDevAttr();
+            const DeviceRuntimeState *rtd_attr = rtd_f.device->GetDevAttr();
             rtd_attr->CloseSubmitAdmission();
             Check(!rtd_attr->WaitSubmitAdmitters(0.01),
                   "队列返回后 FrameSubmission 尚未结算时，外层租约仍必须阻塞关闭");

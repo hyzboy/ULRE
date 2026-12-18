@@ -636,7 +636,7 @@ namespace hgl::ecs
         if(!swapchain) return;
         hgl::MutexLock world_lock(&WorldLock());
         scene::GraphicsContext *graphics=world->Environment().GetGraphicsContext();
-        const vk::DeviceAttribute *dev_attr=graphics?graphics->GetDevAttr():nullptr;
+        const vk::DeviceRuntimeState *dev_attr=graphics?graphics->GetDevAttr():nullptr;
         const bool wire_fill_mode=dev_attr?dev_attr->fill_mode_non_solid:false;
         const bool wire_polygon_dynamic=dev_attr?dev_attr->cmd_set_polygon_mode!=nullptr:false;
         const char *wire_raster_reason=vk::DebugViewState::EvaluateWireframeRaster(wire_fill_mode,wire_polygon_dynamic);

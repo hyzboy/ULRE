@@ -39,7 +39,7 @@ void TextureManager::AcquireDeviceAttrLifetime()
     if (!dev_attr_lifetime)
     {
         if (vk::Device *dev = GetDevice())
-            dev_attr_lifetime = vk::DeviceAttributeAccess(dev->GetDevAttr());
+            dev_attr_lifetime = vk::DeviceRuntimeLease(dev->GetDevAttr());
     }
 
     texture_asset_table.SetUseIndexProvider(this, &TextureManager::UseIndexProviderThunk);

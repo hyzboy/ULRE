@@ -235,8 +235,8 @@ namespace hgl::vk
     struct VertexInputFormat;
     class CommandBuffer;
     struct ColorSpace;
-    struct DeviceAttribute;
-    class DeviceAttributeAccess;
+    struct DeviceRuntimeState;
+    class DeviceRuntimeLease;
     class DeviceCreator;
     struct Format;
     struct HardwareRequirement;

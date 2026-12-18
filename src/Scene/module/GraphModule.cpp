@@ -15,7 +15,7 @@ const   ::hgl::mtl::contract::PhysicalDeviceProfileLite *GraphModule::GetPhysica
 {
         return graphics_context?graphics_context->GetPhysicalDeviceProfile():nullptr;
 }
-        vk::DeviceAttribute *     GraphModule::GetDevAttr         ()const {return graphics_context?graphics_context->GetDevAttr():nullptr;}
+        vk::DeviceRuntimeState *     GraphModule::GetDevAttr         ()const {return graphics_context?graphics_context->GetDevAttr():nullptr;}
         vk::Surface *     GraphModule::GetSurface         ()const
         {
             auto *attr = graphics_context?graphics_context->GetDevAttr():nullptr;

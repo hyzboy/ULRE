@@ -194,7 +194,7 @@ namespace
 
         bool Bind(Device *device)
         {
-            const DeviceAttribute *attr = device ? device->GetDevAttr() : nullptr;
+            const DeviceRuntimeState *attr = device ? device->GetDevAttr() : nullptr;
             const uint64 generation = attr ? attr->device_generation : 0;
             if (generation == 0)
                 return false;

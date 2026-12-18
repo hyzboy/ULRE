@@ -5,7 +5,7 @@
 #include <hgl/vk/buffer/GPUBuffer.h>
 #include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include <hgl/vk/Device.h>
-#include <hgl/vk/DeviceAttribute.h>
+#include <hgl/vk/DeviceRuntimeState.h>
 #include <hgl/vk/PhysicalDevice.h>
 #include <hgl/vk/ResourceUseIndex.h>
 #include <hgl/vk/CommandBuffer.h>
@@ -50,7 +50,7 @@ namespace hgl::vk
         {
             if (!device)
                 return nullptr;
-            DeviceAttribute *attr = device->GetDevAttr();
+            DeviceRuntimeState *attr = device->GetDevAttr();
             if (!attr)
                 return nullptr;
             access = attr->AcquireUseIndexForRetirement();
@@ -242,7 +242,7 @@ namespace hgl::vk
         if (align < 16)
             align = 16;
 
-        if (DeviceAttribute *attr = device->GetDevAttr())
+        if (DeviceRuntimeState *attr = device->GetDevAttr())
         {
             if (attr->physical_device)
             {

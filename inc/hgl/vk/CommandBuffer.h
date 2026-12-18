@@ -16,7 +16,7 @@
 #include<hgl/log/Log.h>
 #include<hgl/vk/VKResourceUseSet.h>
 #include<hgl/vk/ResourceUseIndex.h>
-#include<hgl/vk/DeviceAttribute.h>
+#include<hgl/vk/DeviceRuntimeState.h>
 #include<hgl/vk/VkContractAliases.h>
 namespace hgl::vk{
 class IRenderTarget;
@@ -36,9 +36,9 @@ protected:
      * `AcquireUseIndex()` 读取属性内部的索引门指针时不再依赖「设备恰好还没删
      * 属性」。设备关闭会先封准入，晚到的 acquire 仍是空租约。
      */
-    DeviceAttributeAccess attr_lifetime;
+    DeviceRuntimeLease attr_lifetime;
 
-    const DeviceAttribute *dev_attr;
+    const DeviceRuntimeState *dev_attr;
 
     VkCommandPool cmd_pool;
 
@@ -75,7 +75,7 @@ protected:
 
 public:
 
-    CommandBuffer(const DeviceAttribute *attr,VkCommandBuffer cb,VkCommandPool pool=VK_NULL_HANDLE);
+    CommandBuffer(const DeviceRuntimeState *attr,VkCommandBuffer cb,VkCommandPool pool=VK_NULL_HANDLE);
     virtual ~CommandBuffer();
 
     operator VkCommandBuffer(){return cmd_buf;}
@@ -351,7 +351,7 @@ public:
 
     using CommandBuffer::BindPipeline;
 
-    RenderCmdBuffer(const DeviceAttribute *attr,VkCommandBuffer cb);
+    RenderCmdBuffer(const DeviceRuntimeState *attr,VkCommandBuffer cb);
     ~RenderCmdBuffer();
 
     bool Begin() override
@@ -551,7 +551,7 @@ class ComputeCmdBuffer:public CommandBuffer
 {
 public:
 
-    ComputeCmdBuffer(const DeviceAttribute *attr,VkCommandBuffer cb):CommandBuffer(attr,cb)
+    ComputeCmdBuffer(const DeviceRuntimeState *attr,VkCommandBuffer cb):CommandBuffer(attr,cb)
     {
     }
 
@@ -571,7 +571,7 @@ class TextureCmdBuffer:public CommandBuffer
 {
 public:
 
-    TextureCmdBuffer(const DeviceAttribute *attr,VkCommandBuffer cb,VkCommandPool pool=VK_NULL_HANDLE):CommandBuffer(attr,cb,pool)
+    TextureCmdBuffer(const DeviceRuntimeState *attr,VkCommandBuffer cb,VkCommandPool pool=VK_NULL_HANDLE):CommandBuffer(attr,cb,pool)
     {
     }
 

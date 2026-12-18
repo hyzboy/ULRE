@@ -295,7 +295,7 @@ public:
     SubmissionTracker() = delete;
 
     /**
-     * @param device_generation_    本 `VkDevice` 实例的代际（`DeviceAttribute::device_generation`）
+     * @param device_generation_    本 `VkDevice` 实例的代际（`DeviceRuntimeState::device_generation`）
      * @param max_records_per_ring_ 每环记录上限，至少为 1
      * @param serial_freeze_limit_  回绕冻结阈值；可下调以便纯 CPU 台架验证 fail-closed 行为
      */
@@ -347,7 +347,7 @@ public:
 
     /**
      * 注销 wrapper。**记录与 fence 环不随之失效**：环对象连同其 fence 一直存活到
-     * tracker 自身销毁（`~DeviceAttribute` 早于 `vkDestroyDevice`），这样
+     * tracker 自身销毁（`~DeviceRuntimeState` 早于 `vkDestroyDevice`），这样
      * 「wrapper 注销后已签发 token 仍可判定」与 fence 引用不被悬空同时成立。
      * 注销后该环不再接受新的预留。
      *

@@ -21,7 +21,7 @@ namespace hgl::vk
 
         if(device)
         {
-            DeviceAttribute *attr = device->GetDevAttr();
+            DeviceRuntimeState *attr = device->GetDevAttr();
             if(attr)
             {
                 vk_device = attr->device;

@@ -80,7 +80,7 @@ private:
      * 「取指针」与「加引用」之间关闭时，那段窗口没有任何寿命保证。持有令牌后，
      * `AcquireUseIndex()` 读到的控制块指针在整个模块寿命内都有效。
      */
-    mutable vk::DeviceAttributeAccess dev_attr_lifetime;
+    mutable vk::DeviceRuntimeLease dev_attr_lifetime;
 
     /// 测试专用：替代设备级静默事实位（生产始终读 `Device::IsQuiesceProven()`）。
     bool quiesce_proven_for_testing = false;

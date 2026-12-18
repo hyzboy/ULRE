@@ -9,7 +9,7 @@
 #include<hgl/core/ResourceBorrow.h>
 #include<hgl/vk/ResourceRetirementRing.h>
 #include<hgl/vk/ResourceUseIndex.h>
-#include<hgl/vk/DeviceAttribute.h>
+#include<hgl/vk/DeviceRuntimeState.h>
 #include<hgl/type/ManagedArray.h>
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/log/Log.h>
@@ -33,10 +33,10 @@ class RenderPass
     /**
      * 设备属性寿命令牌（C03 pipeline-evidence-gate）。
      *
-     * 用途索引由设备控制块持有；`DeviceAttributeAccess` 保证索引在本通道存活期间
+     * 用途索引由设备控制块持有；`DeviceRuntimeLease` 保证索引在本通道存活期间
      * 不被提前销毁。必须在构造时取得（此时 `device` 已就绪），不能延后到首次查询。
      */
-    DeviceAttributeAccess dev_attr_lifetime;
+    DeviceRuntimeLease dev_attr_lifetime;
     VkRenderPass    render_pass;
     AnsiString      name;               ///< RenderPass名称，用于调试
 

@@ -12,7 +12,7 @@
 #include<hgl/scene/module/GlobalSSBOBufferRegistry.h>
 
 #ifdef _DEBUG
-#include<hgl/vk/DeviceAttribute.h>
+#include<hgl/vk/DeviceRuntimeState.h>
 
 #include<hgl/mtl/MtlIncludes.h>
 

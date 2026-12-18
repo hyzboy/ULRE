@@ -44,7 +44,7 @@ public:
                 VkDevice            GetVkDevice         ()const;                                        ///<取得VkDevice
         const   vk::PhysicalDevice *   GetPhyDevice        ()const;                                        ///<取得物理设备
             const   ::hgl::mtl::contract::PhysicalDeviceProfileLite *GetPhysicalDeviceProfile()const;             ///<取得物理设备Profile
-                vk::DeviceAttribute *     GetDevAttr          ()const;                                        ///<取得设备属性
+                vk::DeviceRuntimeState *     GetDevAttr          ()const;                                        ///<取得设备属性
                 vk::Surface *     GetSurface          ()const;                                        ///<取得表面
                 VkPipelineCache     GetPipelineCache    ()const;                                        ///<取得PipelineCache
 

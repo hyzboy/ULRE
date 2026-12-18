@@ -726,7 +726,7 @@ bool SwapchainRenderTarget::Submit(const SemaphoreSubmit *extra_waits,const uint
 
     // Keep device-close submit admission across the entire outer FrameSubmission
     // transaction (PrepareSubmit -> queue->SubmitDetailed -> Commit/Cancel/MarkUnknown).
-    const DeviceAttribute *dev_attr = slot.queue ? slot.queue->GetDevAttr() : nullptr;
+    const DeviceRuntimeState *dev_attr = slot.queue ? slot.queue->GetDevAttr() : nullptr;
     if(dev_attr && !dev_attr->BeginSubmitAdmission())
     {
         fail_not_submitted("device-admissions-closed");
@@ -736,7 +736,7 @@ bool SwapchainRenderTarget::Submit(const SemaphoreSubmit *extra_waits,const uint
 
     struct OuterSubmitAdmissionGuard
     {
-        const DeviceAttribute *attr = nullptr;
+        const DeviceRuntimeState *attr = nullptr;
 
         ~OuterSubmitAdmissionGuard()
         {

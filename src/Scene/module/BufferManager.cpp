@@ -1,7 +1,7 @@
 #include<hgl/scene/module/BufferManager.h>
 #include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include<hgl/vk/Device.h>
-#include<hgl/vk/DeviceAttribute.h>
+#include<hgl/vk/DeviceRuntimeState.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>
 #include <cstdint>
@@ -27,7 +27,7 @@ void BufferManager::AcquireDeviceAttrLifetime()
         return;
 
     if (vk::Device *dev = GetDevice())
-        dev_attr_lifetime = vk::DeviceAttributeAccess(dev->GetDevAttr());
+        dev_attr_lifetime = vk::DeviceRuntimeLease(dev->GetDevAttr());
 }
 
 void BufferManager::OnGraphicsContextChanged(GraphicsContext *)

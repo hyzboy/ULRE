@@ -91,7 +91,7 @@ namespace
 
     VkBuffer CreateTestBuffer(Device *device, VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryRequirements &req)
     {
-        DeviceAttribute *attr = device->GetDevAttr();
+        DeviceRuntimeState *attr = device->GetDevAttr();
         VkBufferCreateInfo info{};
         info.sType       = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
         info.size        = size;
@@ -109,7 +109,7 @@ namespace
 
     VkImage CreateTestImage(Device *device, VkMemoryRequirements &req)
     {
-        DeviceAttribute *attr = device->GetDevAttr();
+        DeviceRuntimeState *attr = device->GetDevAttr();
         VkImageCreateInfo info{};
         info.sType         = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
         info.imageType     = VK_IMAGE_TYPE_2D;
@@ -135,7 +135,7 @@ namespace
     void TestChunkSharingAndRecycle(Fixture &f)
     {
         Device *device = f.device;
-        DeviceAttribute *attr = device->GetDevAttr();
+        DeviceRuntimeState *attr = device->GetDevAttr();
 
         const size_t tracked_baseline = device->GetTrackedObjectCount();
 
@@ -244,7 +244,7 @@ namespace
     void TestHostVisiblePersistentMapping(Fixture &f)
     {
         Device *device = f.device;
-        DeviceAttribute *attr = device->GetDevAttr();
+        DeviceRuntimeState *attr = device->GetDevAttr();
 
         {
             DeviceMemoryPool pool(device);
@@ -300,7 +300,7 @@ namespace
     void TestDedicatedAndAlignment(Fixture &f)
     {
         Device *device = f.device;
-        DeviceAttribute *attr = device->GetDevAttr();
+        DeviceRuntimeState *attr = device->GetDevAttr();
 
         const size_t tracked_baseline = device->GetTrackedObjectCount();
 
@@ -405,7 +405,7 @@ namespace
     void TestDeviceCreateMemoryRouting(Fixture &f)
     {
         Device *device = f.device;
-        DeviceAttribute *attr = device->GetDevAttr();
+        DeviceRuntimeState *attr = device->GetDevAttr();
         DeviceMemoryPool *pool = device->GetMemoryPool();
 
         if (!Check(pool != nullptr, "Device 必须持有设备级 DeviceMemoryPool"))

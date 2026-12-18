@@ -8,7 +8,7 @@
 #include<hgl/vk/Device.h>
 #include<hgl/vk/VKSubmissionTracker.h>   // R3-D: RunRawQueueOp（未追踪队列操作统一入口）
 #include<hgl/vk/VKSwapchain.h>
-#include<hgl/vk/DeviceAttribute.h>
+#include<hgl/vk/DeviceRuntimeState.h>
 #include<hgl/vk/PhysicalDevice.h>
 #include<hgl/vk/CommandBuffer.h>
 #include<hgl/vk/VKRenderAttachmentInfo.h>
@@ -29,7 +29,7 @@ namespace hgl::scene{
 
 namespace
 {
-    VkSwapchainKHR CreateVulkanSwapChain(const vk::DeviceAttribute *dev_attr, const VkExtent2D &extent, VkSwapchainKHR old_swapchain = VK_NULL_HANDLE)
+    VkSwapchainKHR CreateVulkanSwapChain(const vk::DeviceRuntimeState *dev_attr, const VkExtent2D &extent, VkSwapchainKHR old_swapchain = VK_NULL_HANDLE)
     {
         uint32_t image_count;
 

@@ -35,9 +35,9 @@ SET(VK_DEVICE_PHYSICAL_FILES    ${VK_INCLUDE_PATH}/PhysicalDevice.h
 SOURCE_GROUP("Device\\PhysicalDevice" FILES ${VK_DEVICE_PHYSICAL_FILES})
 
 SET(VK_DEVICE_LOGICAL_FILES     ${VK_INCLUDE_PATH}/Device.h
-                                ${VK_INCLUDE_PATH}/DeviceAttribute.h
+                                ${VK_INCLUDE_PATH}/DeviceRuntimeState.h
                                 ${VK_INCLUDE_PATH}/DeviceCreator.h
-                                VKDeviceAttribute.cpp
+                                VKDeviceRuntimeState.cpp
                                 VKDeviceCreator.cpp
                                 VKDevice.cpp)
 

@@ -14,7 +14,7 @@
 #include<hgl/core/ResourceBorrow.h>
 #include<hgl/vk/ResourceRetirementRing.h>
 #include<hgl/vk/ResourceUseIndex.h>
-#include<hgl/vk/DeviceAttribute.h>
+#include<hgl/vk/DeviceRuntimeState.h>
 #include<hgl/type/UnorderedMap.h>
 #include <hgl/vk/VkFwd.h>
 
@@ -419,7 +419,7 @@ private:
      * 注意：本模块由 `GraphModuleManager::GetOrCreate` 以**空上下文**构造，之后才
      * `SetGraphicsContext`，所以只能在 `OnGraphicsContextChanged` 里取。
      */
-    vk::DeviceAttributeAccess dev_attr_lifetime;
+    vk::DeviceRuntimeLease dev_attr_lifetime;
 
 public:
 

@@ -6,7 +6,7 @@
 #include <hgl/vk/CommandBuffer.h>
 #include <hgl/vk/VKSemaphore.h>
 #include <hgl/vk/VKFence.h>
-#include <hgl/vk/DeviceAttribute.h>
+#include <hgl/vk/DeviceRuntimeState.h>
 #include <hgl/vk/PhysicalDevice.h>
 #include <hgl/vk/VKTexture.h>
 #include <hgl/vk/buffer/Buffer.h>

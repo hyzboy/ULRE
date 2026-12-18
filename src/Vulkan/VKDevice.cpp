@@ -89,7 +89,7 @@ namespace
     }
 }
 
-Device::Device(DeviceAttribute *da)
+Device::Device(DeviceRuntimeState *da)
 {
     attr=da;
 
@@ -129,7 +129,7 @@ Device::~Device()
 
     if(!use_index_quiescent)
     {
-        MLogErrorF(Vulkan,"[CLOSE] Device 析构时用途索引未排空（gen={} leases={} in_flight={}）：保留依赖、tracker、VkDevice 与 DeviceAttribute，不做任何部分拆除",
+        MLogErrorF(Vulkan,"[CLOSE] Device 析构时用途索引未排空（gen={} leases={} in_flight={}）：保留依赖、tracker、VkDevice 与 DeviceRuntimeState，不做任何部分拆除",
                   static_cast<unsigned long long>(attr?attr->device_generation:0ull),
                   attr->UseIndexAccessCount(),attr->UseIndexInFlightQueries());
 
@@ -189,12 +189,12 @@ Device::~Device()
 
     LogInfoF("=== End Device Destructor ===");
 
-    // 归还主人引用：仍有 `DeviceAttributeAccess` 令牌时属性对象继续存活（Vk 上下文
+    // 归还主人引用：仍有 `DeviceRuntimeLease` 令牌时属性对象继续存活（Vk 上下文
     // 已在关闭阶段拆除），最后一个令牌归还时才析构。这样「读到门指针、尚未进入
     // 索引准入」的访问者不会踩到已释放的属性对象。
     if(attr)
     {
-        DeviceAttribute *const releasing=attr;
+        DeviceRuntimeState *const releasing=attr;
         attr=nullptr;
         releasing->ReleaseLifetime();
     }
@@ -732,7 +732,7 @@ bool Device::CloseSealUseIndex(const DeviceClosePolicy &policy,DeviceCloseReport
 {
     if(!attr)
     {
-        io.reason = "no DeviceAttribute: no retirement access to seal";
+        io.reason = "no DeviceRuntimeState: no retirement access to seal";
         return true;
     }
 
@@ -788,7 +788,7 @@ bool Device::CloseDrainUseIndex(const DeviceClosePolicy &policy,DeviceCloseRepor
 {
     if(!attr)
     {
-        io.reason = "no DeviceAttribute: no use index to drain";
+        io.reason = "no DeviceRuntimeState: no use index to drain";
         return true;
     }
 
@@ -920,7 +920,7 @@ bool Device::CloseDestroyDevice(DeviceCloseReport &io)
 {
     if(!attr)
     {
-        io.reason = "no DeviceAttribute to destroy";
+        io.reason = "no DeviceRuntimeState to destroy";
         return true;
     }
 
@@ -945,7 +945,7 @@ bool Device::CloseDestroyDeviceOnLost(DeviceCloseReport &io)
 {
     if(!attr)
     {
-        io.reason = "no DeviceAttribute to destroy";
+        io.reason = "no DeviceRuntimeState to destroy";
         return true;
     }
 
@@ -1038,7 +1038,7 @@ DeviceCloseReport Device::Close(const DeviceClosePolicy &policy)
     {
         close_report_.status = DeviceCloseStatus::Error;
         close_report_.stage  = DeviceCloseStage::None;
-        close_report_.reason = "Device has no DeviceAttribute";
+        close_report_.reason = "Device has no DeviceRuntimeState";
         return close_report_;
     }
 
@@ -1069,7 +1069,7 @@ DeviceCloseReport Device::PrepareCloseGate(const DeviceClosePolicy &policy)
     {
         report.status = DeviceCloseStatus::Error;
         report.stage  = DeviceCloseStage::None;
-        report.reason = "Device has no DeviceAttribute";
+        report.reason = "Device has no DeviceRuntimeState";
         return report;
     }
 

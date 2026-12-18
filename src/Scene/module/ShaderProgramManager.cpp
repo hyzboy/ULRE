@@ -392,7 +392,7 @@ void ShaderProgramManager::Release()
             || compute_pipeline_retire_ring_.WaitingBorrowCount()!=0)
         {
             vk::Device *device=GetDevice();
-            const vk::DeviceAttribute *attr=device?device->GetDevAttr():nullptr;
+            const vk::DeviceRuntimeState *attr=device?device->GetDevAttr():nullptr;
             ValueArray<vk::DeferredRetirementQueue::Record> pending;
 
             const detail::ComputeRetirementCloseDrainResult drain_result =
@@ -747,7 +747,7 @@ void ShaderProgramManager::OnGraphicsContextChanged(GraphicsContext *gc)
 
     // 模块由 GetOrCreate 以 nullptr 上下文构造，设备要到这一刻才就绪。
     if (vk::Device *const dev = GetDevice())
-        dev_attr_lifetime = vk::DeviceAttributeAccess(dev->GetDevAttr());
+        dev_attr_lifetime = vk::DeviceRuntimeLease(dev->GetDevAttr());
 }
 
 vk::ResourceUseIndexAccess ShaderProgramManager::AcquireUseIndexForRetirement() const

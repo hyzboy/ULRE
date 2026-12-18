@@ -1,6 +1,6 @@
 ﻿#include<hgl/vk/CommandBuffer.h>
 #include<hgl/vk/Device.h>
-#include<hgl/vk/DeviceAttribute.h>
+#include<hgl/vk/DeviceRuntimeState.h>
 #include<hgl/vk/DeviceQueueCompletionOracle.h>
 #if ULRE_ENABLE_DEBUG_BRIDGE
 #include<hgl/vk/VKSyncTrace.h>
@@ -15,7 +15,7 @@ namespace hgl::vk{
 // 命令单元所有者身份：进程内单调递增，绝不复用（防 ABA）。
 static hgl::atom<uint64_t> g_cmd_owner_seq{0u};
 
-CommandBuffer::CommandBuffer(const DeviceAttribute *attr,VkCommandBuffer cb,VkCommandPool pool)
+CommandBuffer::CommandBuffer(const DeviceRuntimeState *attr,VkCommandBuffer cb,VkCommandPool pool)
     : attr_lifetime(attr)
 {
     dev_attr=attr;

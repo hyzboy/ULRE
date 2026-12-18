@@ -18,7 +18,7 @@
 namespace hgl::vk{
 class SubmissionTracker;
 class ResourceUseIndex;
-struct DeviceAttribute
+struct DeviceRuntimeState
 {
     Instance *                    instance        =nullptr;
     const PhysicalDevice *             physical_device =nullptr;
@@ -63,7 +63,7 @@ private:
     ResourceUseIndexControl *           use_index_control  = nullptr;
 
     /**
-     * 对象寿命引用计数（owner + 每个 `DeviceAttributeAccess` 令牌各一份）。
+     * 对象寿命引用计数（owner + 每个 `DeviceRuntimeLease` 令牌各一份）。
      *
      * 为什么不能只给「门 + 索引」加引用：调用方在 `AcquireUseIndex()` 里先读
      * `use_index_control` 这个**位于本对象内部**的指针。若本对象先被 delete，
@@ -113,7 +113,7 @@ public:
     /**
      * 归还一份寿命引用；归零时若本对象由设备拥有且 Vk 上下文已拆除，则析构。
      *
-     * 未拆除时**不**析构：`~DeviceAttribute` 会进入兜底 Vk 拆除，不能在任意线程
+     * 未拆除时**不**析构：`~DeviceRuntimeState` 会进入兜底 Vk 拆除，不能在任意线程
      * （可能是最后一个份额的析构线程）执行 Vk 调用。此时如实记录「整组保留」。
      */
     void ReleaseLifetime() const noexcept;
@@ -166,8 +166,8 @@ public:
 
 public:
 
-    DeviceAttribute(Instance *inst,const PhysicalDevice *pd,Surface *s);
-    ~DeviceAttribute();
+    DeviceRuntimeState(Instance *inst,const PhysicalDevice *pd,Surface *s);
+    ~DeviceRuntimeState();
 
     /**
      * R2-B：把原本埋在析构里的 Vk 设备级拆除，改为可被关闭仲裁器调用的显式阶段。
@@ -277,7 +277,7 @@ public:
     {
         return instance->GetDeviceProc<T>(device,name);
     }
-};//class DeviceAttribute
+};//class DeviceRuntimeState
 
     /**
      * 设备属性的稳定寿命令牌。
@@ -287,31 +287,31 @@ public:
      * 偶然有效。设备关闭会先封住索引准入，因此晚到的 `AcquireUseIndex()` 仍是
      * 空租约 —— 保活不等于重新开放准入。
      */
-    class DeviceAttributeAccess
+    class DeviceRuntimeLease
     {
-        const DeviceAttribute *attr = nullptr;
+        const DeviceRuntimeState *attr = nullptr;
 
     public:
 
-        DeviceAttributeAccess() = default;
+        DeviceRuntimeLease() = default;
 
-        explicit DeviceAttributeAccess(const DeviceAttribute *a) noexcept
+        explicit DeviceRuntimeLease(const DeviceRuntimeState *a) noexcept
             : attr(a)
         {
             if (attr)
                 attr->RetainLifetime();
         }
 
-        DeviceAttributeAccess(const DeviceAttributeAccess &) = delete;
-        DeviceAttributeAccess &operator=(const DeviceAttributeAccess &) = delete;
+        DeviceRuntimeLease(const DeviceRuntimeLease &) = delete;
+        DeviceRuntimeLease &operator=(const DeviceRuntimeLease &) = delete;
 
-        DeviceAttributeAccess(DeviceAttributeAccess &&other) noexcept
+        DeviceRuntimeLease(DeviceRuntimeLease &&other) noexcept
             : attr(other.attr)
         {
             other.attr = nullptr;
         }
 
-        DeviceAttributeAccess &operator=(DeviceAttributeAccess &&other) noexcept
+        DeviceRuntimeLease &operator=(DeviceRuntimeLease &&other) noexcept
         {
             if (this == &other)
                 return *this;
@@ -322,20 +322,20 @@ public:
             return *this;
         }
 
-        ~DeviceAttributeAccess() { Reset(); }
+        ~DeviceRuntimeLease() { Reset(); }
 
         void Reset() noexcept
         {
             if (!attr)
                 return;
 
-            const DeviceAttribute *const releasing = attr;
+            const DeviceRuntimeState *const releasing = attr;
             attr = nullptr;
             releasing->ReleaseLifetime();
         }
 
-        const DeviceAttribute *Get() const noexcept { return attr; }
-        const DeviceAttribute *operator->() const noexcept { return attr; }
+        const DeviceRuntimeState *Get() const noexcept { return attr; }
+        const DeviceRuntimeState *operator->() const noexcept { return attr; }
         explicit operator bool() const noexcept { return attr != nullptr; }
     };
 }//namespace hgl::vk

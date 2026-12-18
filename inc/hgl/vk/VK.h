@@ -99,7 +99,7 @@ class Instance;
 class PhysicalDevice;
 class Surface;
 class Device;
-struct DeviceAttribute;
+struct DeviceRuntimeState;
 class Queue;
 class ImageView;
 class Framebuffer;

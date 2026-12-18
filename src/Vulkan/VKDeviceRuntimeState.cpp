@@ -1,6 +1,6 @@
 #include<hgl/log/LogModules.h>
 #include<hgl/common/RenderOptions.h>   // 编译期开关台帐（§2：HGL_VK_DESCRIPTOR_POOL_FALLBACK）
-#include<hgl/vk/DeviceAttribute.h>
+#include<hgl/vk/DeviceRuntimeState.h>
 #include<hgl/vk/PhysicalDevice.h>
 #include<hgl/vk/VKImageView.h>
 #include<hgl/vk/VKTexture.h>
@@ -22,7 +22,7 @@ namespace
 
 void SavePipelineCacheData(VkDevice device,VkPipelineCache cache,const VkPhysicalDeviceProperties &pdp);
 
-DeviceAttribute::DeviceAttribute(Instance *inst,const PhysicalDevice *pd,Surface *s)
+DeviceRuntimeState::DeviceRuntimeState(Instance *inst,const PhysicalDevice *pd,Surface *s)
 {
     instance=inst;
     physical_device=pd;
@@ -40,13 +40,13 @@ DeviceAttribute::DeviceAttribute(Instance *inst,const PhysicalDevice *pd,Surface
     use_index_control=new ResourceUseIndexControl(new ResourceUseIndex());
 }
 
-DeviceAttribute::~DeviceAttribute()
+DeviceRuntimeState::~DeviceRuntimeState()
 {
     // 方案 A §5 护栏：析构不作安全机制。走到这里意味着宿主没有把 Close() 推到终态，
     // 因此只记一条错误并走「兜底终态拆除」，不做任何等待或补救。
     if(!vk_closed)
     {
-        MLogErrorF(Vulkan,"[CLOSE] DeviceAttribute 未经 Close 即析构（gen={}）：进入兜底终态拆除",
+        MLogErrorF(Vulkan,"[CLOSE] DeviceRuntimeState 未经 Close 即析构（gen={}）：进入兜底终态拆除",
                   (unsigned long long)device_generation);
 
         // 非阻塞尝试：关闭准入并检查是否已无访问者。未排空 ⇒ 不拆除任何对象，
@@ -70,7 +70,7 @@ DeviceAttribute::~DeviceAttribute()
     }
 }
 
-void DeviceAttribute::ReleaseLifetime() const noexcept
+void DeviceRuntimeState::ReleaseLifetime() const noexcept
 {
     if (lifetime_refs.fetch_sub(1) != 1)
         return;
@@ -82,61 +82,61 @@ void DeviceAttribute::ReleaseLifetime() const noexcept
     {
         // 仍有 Vk 上下文：此处可能是任意线程（最后一个令牌的析构线程），
         // 不能进入兜底 Vk 拆除。整组保留并如实记录，而不是制造跨线程 Vk 调用。
-        MLogErrorF(Vulkan,"[CLOSE] DeviceAttribute 寿命归零但 Vk 上下文未拆除（gen={}）：整组保留，交由创建方处置",
+        MLogErrorF(Vulkan,"[CLOSE] DeviceRuntimeState 寿命归零但 Vk 上下文未拆除（gen={}）：整组保留，交由创建方处置",
                   (unsigned long long)device_generation);
         return;
     }
 
-    delete const_cast<DeviceAttribute *>(this);
+    delete const_cast<DeviceRuntimeState *>(this);
 }
 
-ResourceUseIndexAccess DeviceAttribute::AcquireUseIndex() const noexcept
+ResourceUseIndexAccess DeviceRuntimeState::AcquireUseIndex() const noexcept
 {
     // 控制块指针在本对象寿命内**恒定**：所有者引用只在本对象析构时归还。
     // 因此这里读到的一定是有效控制块；关闭后 `Acquire()` 自己返回空租约。
     return use_index_control ? use_index_control->Acquire() : ResourceUseIndexAccess();
 }
 
-ResourceUseIndexPin DeviceAttribute::PinUseIndex(const bool require_open) const noexcept
+ResourceUseIndexPin DeviceRuntimeState::PinUseIndex(const bool require_open) const noexcept
 {
     return use_index_control ? use_index_control->Pin(require_open) : ResourceUseIndexPin();
 }
 
-ResourceUseIndexAccess DeviceAttribute::AcquireUseIndexForRetirement() const noexcept
+ResourceUseIndexAccess DeviceRuntimeState::AcquireUseIndexForRetirement() const noexcept
 {
     return use_index_control ? use_index_control->AcquireForRetirement()
                              : ResourceUseIndexAccess();
 }
 
-void DeviceAttribute::SetUseIndexAcquireBarrierForTesting(void (*fn)(void *),void *user) noexcept
+void DeviceRuntimeState::SetUseIndexAcquireBarrierForTesting(void (*fn)(void *),void *user) noexcept
 {
     if(use_index_control)
         use_index_control->SetAcquireBarrierForTesting(fn,user);
 }
 
-bool DeviceAttribute::ShutdownUseIndex(const double timeout_sec) noexcept
+bool DeviceRuntimeState::ShutdownUseIndex(const double timeout_sec) noexcept
 {
     return use_index_control ? use_index_control->Shutdown(timeout_sec) : true;
 }
 
-bool DeviceAttribute::CloseUseIndexRetirement(const double timeout_sec) noexcept
+bool DeviceRuntimeState::CloseUseIndexRetirement(const double timeout_sec) noexcept
 {
     return use_index_control ? use_index_control->CloseRetirementAdmissionAndWait(timeout_sec)
                              : true;
 }
 
-bool DeviceAttribute::IsUseIndexRetirementOpen() const noexcept
+bool DeviceRuntimeState::IsUseIndexRetirementOpen() const noexcept
 {
     return use_index_control && use_index_control->IsRetirementOpen();
 }
 
-bool DeviceAttribute::IsUseIndexRetirementSealed() const noexcept
+bool DeviceRuntimeState::IsUseIndexRetirementSealed() const noexcept
 {
     return use_index_control && !use_index_control->IsRetirementOpen() &&
            use_index_control->IsQuiescent();
 }
 
-bool DeviceAttribute::BeginSubmitAdmission() const noexcept
+bool DeviceRuntimeState::BeginSubmitAdmission() const noexcept
 {
     hgl::MutexLock guard(&submit_admission_gate);
 
@@ -147,7 +147,7 @@ bool DeviceAttribute::BeginSubmitAdmission() const noexcept
     return true;
 }
 
-void DeviceAttribute::EndSubmitAdmission() const noexcept
+void DeviceRuntimeState::EndSubmitAdmission() const noexcept
 {
     hgl::MutexLock guard(&submit_admission_gate);
 
@@ -158,13 +158,13 @@ void DeviceAttribute::EndSubmitAdmission() const noexcept
         submit_admission_cond.Broadcast();
 }
 
-void DeviceAttribute::CloseSubmitAdmission() const noexcept
+void DeviceRuntimeState::CloseSubmitAdmission() const noexcept
 {
     hgl::MutexLock guard(&submit_admission_gate);
     submit_admission_closed = true;
 }
 
-bool DeviceAttribute::WaitSubmitAdmitters(const double timeout_sec) const noexcept
+bool DeviceRuntimeState::WaitSubmitAdmitters(const double timeout_sec) const noexcept
 {
     const bool   bounded  = timeout_sec > 0.0;
     const double deadline = bounded ? hgl::GetMonotonicSec() + timeout_sec : 0.0;
@@ -187,39 +187,39 @@ bool DeviceAttribute::WaitSubmitAdmitters(const double timeout_sec) const noexce
     return true;
 }
 
-bool DeviceAttribute::IsSubmitAdmissionClosed() const noexcept
+bool DeviceRuntimeState::IsSubmitAdmissionClosed() const noexcept
 {
     hgl::MutexLock guard(&submit_admission_gate);
     return submit_admission_closed;
 }
 
-bool DeviceAttribute::IsSubmitAdmissionDrained() const noexcept
+bool DeviceRuntimeState::IsSubmitAdmissionDrained() const noexcept
 {
     hgl::MutexLock guard(&submit_admission_gate);
     return submit_admitters == 0;
 }
 
-uint32 DeviceAttribute::UseIndexInFlightQueries() const noexcept
+uint32 DeviceRuntimeState::UseIndexInFlightQueries() const noexcept
 {
     return use_index_control ? use_index_control->InFlightQueryCount() : 0u;
 }
 
-uint32 DeviceAttribute::UseIndexAccessCount() const noexcept
+uint32 DeviceRuntimeState::UseIndexAccessCount() const noexcept
 {
     return use_index_control ? use_index_control->AccessCount() : 0u;
 }
 
-bool DeviceAttribute::HasUseIndex() const noexcept
+bool DeviceRuntimeState::HasUseIndex() const noexcept
 {
     return use_index_control && use_index_control->HasIndex();
 }
 
-bool DeviceAttribute::IsUseIndexQuiescent() const noexcept
+bool DeviceRuntimeState::IsUseIndexQuiescent() const noexcept
 {
     return !use_index_control || use_index_control->IsQuiescent();
 }
 
-bool DeviceAttribute::CloseVkObjects(DeviceCloseReport &io,bool force_tracker,
+bool DeviceRuntimeState::CloseVkObjects(DeviceCloseReport &io,bool force_tracker,
                                    double use_index_timeout_sec)
 {
     if(vk_closed)
@@ -333,7 +333,7 @@ bool DeviceAttribute::CloseVkObjects(DeviceCloseReport &io,bool force_tracker,
             MLogInfoF(Vulkan,"设备销毁时 {} 个提交环已注销，记录/fence 由追踪器保活至设备销毁（非泄漏）",ring_verdict.kept_alive);
         }
 
-        // 追踪器可能被其它线程读取（`DeviceAttribute::WithTracker`）：销毁必须与
+        // 追踪器可能被其它线程读取（`DeviceRuntimeState::WithTracker`）：销毁必须与
         // 那些读取互斥，不能只依赖「命令单元一定先于设备拆除」的约定。
         {
             hgl::MutexLock guard(&context_lock);
@@ -414,7 +414,7 @@ bool DeviceAttribute::CloseVkObjects(DeviceCloseReport &io,bool force_tracker,
     return true;
 }
 
-int DeviceAttribute::GetMemoryType(uint32_t typeBits,MemoryPropertyFlags properties) const
+int DeviceRuntimeState::GetMemoryType(uint32_t typeBits,MemoryPropertyFlags properties) const
 {
     return physical_device->GetMemoryType(typeBits,properties);
 }

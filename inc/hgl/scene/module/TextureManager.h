@@ -17,7 +17,7 @@
 #include<hgl/scene/module/GpuUploadQueue.h>
 #include<hgl/vk/UploadLaneProvider.h>
 #include<hgl/vk/TextureRetireClock.h>
-#include<hgl/vk/DeviceAttribute.h>
+#include<hgl/vk/DeviceRuntimeState.h>
 #include<hgl/scene/module/TextureAssetTable.h>
 #include<hgl/type/ValueArray.h>
 #include <hgl/vk/VkFwd.h>
@@ -70,7 +70,7 @@ private:
      * 之后才 `SetGraphicsContext`，构造期取不到设备 ⇒ 真正取得点在
      * `OnGraphicsContextChanged`。
      */
-    vk::DeviceAttributeAccess dev_attr_lifetime;
+    vk::DeviceRuntimeLease dev_attr_lifetime;
 
     static vk::ResourceUseIndexAccess UseIndexProviderThunk(void *user) noexcept;
 

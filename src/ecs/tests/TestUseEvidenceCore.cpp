@@ -601,8 +601,8 @@ int main()
 
         source.Clear();
 
-        if (Check(ReadSourceFile(OS_TEXT("src/Vulkan/VKDeviceAttribute.cpp"), source),
-                  "I8 VKDeviceAttribute.cpp 必须可读"))
+        if (Check(ReadSourceFile(OS_TEXT("src/Vulkan/VKDeviceRuntimeState.cpp"), source),
+                  "I8 VKDeviceRuntimeState.cpp 必须可读"))
         {
             Check(!source.Contains("GetTimeSec"),
                   "I8 设备属性不得自行改用系统墙钟");

@@ -18,7 +18,7 @@
 #include <hgl/vk/ResourceRetirementRing.h>
 #include <hgl/vk/ResourceUseIndex.h>
 #include <hgl/vk/VKResourceUseSet.h>
-#include <hgl/vk/DeviceAttribute.h>
+#include <hgl/vk/DeviceRuntimeState.h>
 #include <hgl/vk/VKSubmissionTracker.h>
 #include <hgl/vk/Device.h>
 #include <hgl/time/Time.h>
@@ -48,7 +48,7 @@ namespace hgl::vk
     /// 借用 `Device` 的友元声明取得私有构造；只存在于测试编译单元。
     struct VulkanDeviceTestAccess
     {
-        static Device *Create(DeviceAttribute *attr) { return new Device(attr); }
+        static Device *Create(DeviceRuntimeState *attr) { return new Device(attr); }
     };
 }
 
@@ -2142,7 +2142,7 @@ namespace
     // ── G1：设备级访问门覆盖「已读指针、尚未进入索引」的窗口 ────────────────
     void TestDeviceUseIndexGate()
     {
-        DeviceAttribute attr(nullptr, nullptr, nullptr);
+        DeviceRuntimeState attr(nullptr, nullptr, nullptr);
 
         Check(attr.HasUseIndex(), "G1 设备必须持有用途索引");
 
@@ -2165,7 +2165,7 @@ namespace
 
         // 兜底路径在索引仍有访问者时不得做部分拆除：只保留索引、继续销毁 tracker
         // 与设备会让访问者踩到已被拆掉的上下文。
-        DeviceAttribute guarded(nullptr, nullptr, nullptr);
+        DeviceRuntimeState guarded(nullptr, nullptr, nullptr);
         ResourceUseIndexAccess guarded_lease = guarded.AcquireUseIndex();
 
         if(!Check(guarded_lease.IsValid(), "G1 兜底前置：准入开放时必须能取得租约"))
@@ -2189,7 +2189,7 @@ namespace
     // 已读取的指针。
     void TestDeviceUseIndexAcquireWindow()
     {
-        DeviceAttribute attr(nullptr, nullptr, nullptr);
+        DeviceRuntimeState attr(nullptr, nullptr, nullptr);
 
         struct AcquireWindow
         {
@@ -2217,7 +2217,7 @@ namespace
 
         struct AcquireThread : public hgl::Thread
         {
-            DeviceAttribute *attr = nullptr;
+            DeviceRuntimeState *attr = nullptr;
             ResourceUseIndexAccess lease;
 
             bool Execute() override
@@ -2279,7 +2279,7 @@ namespace
 
     void TestDeviceLostDrainsSubmitWindow()
     {
-        auto *attr = new DeviceAttribute(nullptr, nullptr, nullptr);
+        auto *attr = new DeviceRuntimeState(nullptr, nullptr, nullptr);
         attr->device = reinterpret_cast<VkDevice>(static_cast<uintptr_t>(0x1));
         Device *device = VulkanDeviceTestAccess::Create(attr);
 
@@ -2299,7 +2299,7 @@ namespace
 
         struct SubmitterThread final : hgl::Thread
         {
-            DeviceAttribute *attr = nullptr;
+            DeviceRuntimeState *attr = nullptr;
             SubmitWindow *window = nullptr;
             bool acquired = false;
 
@@ -2395,7 +2395,7 @@ namespace
     // 会踩到已析构对象。本用例走真实 ~Device。
     void TestDeviceDestructorRetainsUseIndexOwner()
     {
-        DeviceAttribute *attr = new DeviceAttribute(nullptr, nullptr, nullptr);
+        DeviceRuntimeState *attr = new DeviceRuntimeState(nullptr, nullptr, nullptr);
 
         if (!Check(attr->HasUseIndex(), "G3 前置：属性必须持有用途索引"))
         {
@@ -2464,7 +2464,7 @@ namespace
     // 救不了这次读取。因此调用方必须在本对象仍存活时取得令牌。
     void TestDeviceAttrLifetimeTokenCoversAcquireWindow()
     {
-        DeviceAttribute *attr = new DeviceAttribute(nullptr, nullptr, nullptr);
+        DeviceRuntimeState *attr = new DeviceRuntimeState(nullptr, nullptr, nullptr);
 
         attr->MarkHeapOwned();
         attr->device   = VK_NULL_HANDLE;
@@ -2484,7 +2484,7 @@ namespace
 
         struct Holder : public hgl::Thread
         {
-            const DeviceAttribute *attr = nullptr;
+            const DeviceRuntimeState *attr = nullptr;
             AcquireWaiter *waiter = nullptr;
             ResourceUseIndexAccess lease;
 
@@ -2507,7 +2507,7 @@ namespace
         };
 
         // 创建边界：令牌把整个属性对象保活。
-        DeviceAttributeAccess held(attr);
+        DeviceRuntimeLease held(attr);
 
         Holder holder;
         holder.attr   = attr;
@@ -2553,7 +2553,7 @@ namespace
     // 属性析构时失效，关闭只影响准入。
     void TestDeviceGatePointerStableAcrossClose()
     {
-        DeviceAttribute *attr = new DeviceAttribute(nullptr, nullptr, nullptr);
+        DeviceRuntimeState *attr = new DeviceRuntimeState(nullptr, nullptr, nullptr);
 
         attr->MarkHeapOwned();
         attr->device    = VK_NULL_HANDLE;
@@ -2584,7 +2584,7 @@ namespace
     // ── G6：关门后管理侧仍能取得退休证据，外部准入仍被拒绝 ──────────────────
     void TestRetirementAccessSurvivesAdmissionClose()
     {
-        DeviceAttribute *attr = new DeviceAttribute(nullptr, nullptr, nullptr);
+        DeviceRuntimeState *attr = new DeviceRuntimeState(nullptr, nullptr, nullptr);
 
         attr->MarkHeapOwned();
         attr->device    = VK_NULL_HANDLE;
@@ -2612,7 +2612,7 @@ namespace
     // ── G7：退休期封门 —— 在飞管理访问可重试，封门后不得再取证 ──────────────
     void TestRetirementAccessSealsBeforeDestruction()
     {
-        DeviceAttribute *attr = new DeviceAttribute(nullptr, nullptr, nullptr);
+        DeviceRuntimeState *attr = new DeviceRuntimeState(nullptr, nullptr, nullptr);
 
         attr->MarkHeapOwned();
         attr->device    = VK_NULL_HANDLE;
@@ -2651,7 +2651,7 @@ namespace
     // ── G8：封门≠排空 —— 设备层重试不得在访问者仍在飞时误报成功 ────────────
     void TestDeviceSealRetryRequiresDrain()
     {
-        DeviceAttribute *attr = new DeviceAttribute(nullptr, nullptr, nullptr);
+        DeviceRuntimeState *attr = new DeviceRuntimeState(nullptr, nullptr, nullptr);
 
         attr->MarkHeapOwned();
         attr->device    = VK_NULL_HANDLE;
@@ -2697,7 +2697,7 @@ namespace
     // ── G9：提交准入窗口协议（封门 → 等在飞窗口 → 排空）──────────────────
     void TestSubmitAdmissionDrainProtocol()
     {
-        DeviceAttribute *attr = new DeviceAttribute(nullptr, nullptr, nullptr);
+        DeviceRuntimeState *attr = new DeviceRuntimeState(nullptr, nullptr, nullptr);
 
         attr->MarkHeapOwned();
         attr->device    = VK_NULL_HANDLE;
@@ -2725,7 +2725,7 @@ namespace
     // ── G10：设备层提交排空必须等待已获准的提交窗口退出 ─────────────────
     void TestCloseDrainWaitsSubmitAdmission()
     {
-        DeviceAttribute *attr = new DeviceAttribute(nullptr, nullptr, nullptr);
+        DeviceRuntimeState *attr = new DeviceRuntimeState(nullptr, nullptr, nullptr);
 
         attr->MarkHeapOwned();
         attr->device    = VK_NULL_HANDLE;
@@ -2773,7 +2773,7 @@ namespace
 
     struct AdmissionReleaser : public hgl::Thread
     {
-        const DeviceAttribute *attr    = nullptr;
+        const DeviceRuntimeState *attr    = nullptr;
         uint64_t              hold_us = 0;
 
         bool Execute() override
@@ -2792,7 +2792,7 @@ namespace
         constexpr uint64_t kHoldUs   = 150000ull;   // 准入窗口占用 75% 预算
         constexpr uint64_t kLimitUs  = kBudgetUs + kBudgetUs / 2;
 
-        DeviceAttribute *attr = new DeviceAttribute(nullptr, nullptr, nullptr);
+        DeviceRuntimeState *attr = new DeviceRuntimeState(nullptr, nullptr, nullptr);
 
         attr->MarkHeapOwned();
         attr->device    = VK_NULL_HANDLE;

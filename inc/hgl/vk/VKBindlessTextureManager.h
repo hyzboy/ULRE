@@ -15,7 +15,7 @@ namespace hgl::vk
     class Texture;
     class Sampler;
     class Device;
-    struct DeviceAttribute;
+    struct DeviceRuntimeState;
 
     /**
      * 全局 Bindless 纹理管理器（对应 Descriptor Set 1）。
@@ -47,7 +47,7 @@ namespace hgl::vk
 
     private:
         VkDevice       device_ = VK_NULL_HANDLE;
-        DeviceAttribute *attr_   = nullptr;
+        DeviceRuntimeState *attr_   = nullptr;
         bool           use_descriptor_buffer_ = false;
 
         // ── Descriptor Pool 资源（传统回退路径） ──
@@ -114,7 +114,7 @@ namespace hgl::vk
          * 基于 VK_EXT_descriptor_buffer。
          */
         bool Init(Device *device);
-        bool Init(VkDevice device, DeviceAttribute *attr = nullptr);
+        bool Init(VkDevice device, DeviceRuntimeState *attr = nullptr);
 
         /** 释放所有 Vulkan 资源 */
         void Destroy();

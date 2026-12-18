@@ -302,7 +302,7 @@ bool BindlessTextureManager::Init(Device *device)
     return Init(device->GetDevice(), device->GetDevAttr());
 }
 
-bool BindlessTextureManager::Init(VkDevice device, DeviceAttribute *attr)
+bool BindlessTextureManager::Init(VkDevice device, DeviceRuntimeState *attr)
 {
     device_ = device;
     attr_   = attr;

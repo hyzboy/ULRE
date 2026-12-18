@@ -62,7 +62,7 @@
 #include <hgl/vk/CommandBuffer.h>
 #include <hgl/vk/ResourceUseIndex.h>
 #include <hgl/vk/VKResourceUseSet.h>
-#include <hgl/vk/DeviceAttribute.h>
+#include <hgl/vk/DeviceRuntimeState.h>
 #include <hgl/vk/Device.h>
 #include <hgl/vk/DeviceCreator.h>
 #include <hgl/vk/Instance.h>
@@ -508,7 +508,7 @@ namespace
                    "C03 前置：通道管理器/程序/设备必须就绪"))
             return;
 
-        DeviceAttribute *const attr = p.device->GetDevAttr();
+        DeviceRuntimeState *const attr = p.device->GetDevAttr();
         if (!Check(attr != nullptr, "C03 前置：设备属性必须可用"))
             return;
 

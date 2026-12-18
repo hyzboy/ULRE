@@ -484,7 +484,7 @@ namespace hgl::scene
         // Buffer 句柄域：设备绑定（上下文序号 + 设备代）。表是本上下文的值成员，
         // 模块只拿到非拥有指针 —— 见 `buffer_slots_` 的寿命说明。
         {
-            const vk::DeviceAttribute *attr = device->GetDevAttr();
+            const vk::DeviceRuntimeState *attr = device->GetDevAttr();
             const uint64 device_generation = attr ? attr->device_generation : 0;
             const uint64 domain = GetResourceDomainRegistry().Allocate(
                 ResourceDomainDesc::Device(ResourceKind::Buffer,
@@ -1151,7 +1151,7 @@ namespace hgl::scene
         in_close_ = true;
 
         vk::DeviceCloseReport report;
-        if (const vk::DeviceAttribute *attr = GetDevAttr())
+        if (const vk::DeviceRuntimeState *attr = GetDevAttr())
             report.device_identity = attr->device_generation;
 
         // ── 预检门：本上下文拥有缓冲退休路径，排空必须早于任何退休/销毁。
@@ -1913,7 +1913,7 @@ namespace hgl::scene
 
         // 设备级追踪存活诊断不能放在模块析构附近：BufferManager 早于 Texture/Shader/
         // RenderPass 等模块释放，而提交环的 fence 与显存池 Chunk 还会刻意保活到设备
-        // 关闭闸门（见 DeviceAttribute::CloseVkObjects）。最终唯一权威检查点是
+        // 关闭闸门（见 DeviceRuntimeState::CloseVkObjects）。最终唯一权威检查点是
         // Device::~Device() 在 tracker / memory pool 拆除后执行的 DumpTrackedObjects。
 
         // 本树已退休完毕：从设备注销贡献者，避免设备后续阶段再回调一棵拆完的树。
@@ -2082,7 +2082,7 @@ namespace hgl::scene
         if (geometry_manager) geometry_manager->OnResize(extent);
     }
 
-    vk::DeviceAttribute *GraphicsContext::GetDevAttr() const
+    vk::DeviceRuntimeState *GraphicsContext::GetDevAttr() const
     {
         return device ? device->GetDevAttr() : nullptr;
     }

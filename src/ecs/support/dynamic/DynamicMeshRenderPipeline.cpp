@@ -18,7 +18,7 @@
 #include<hgl/mtl/ShaderBufferSources.h>
 #include<hgl/vk/CommandBuffer.h>
 #include<hgl/vk/Device.h>
-#include<hgl/vk/DeviceAttribute.h>
+#include<hgl/vk/DeviceRuntimeState.h>
 #include<hgl/vk/VKRenderPass.h>
 #include<hgl/vk/VKShaderProgram.h>
 #include<hgl/vk/ResourceUseIndex.h>
@@ -405,7 +405,7 @@ namespace hgl::ecs
         if(!device_)
             return false;
 
-        vk::DeviceAttribute *attr = device_->GetDevAttr();
+        vk::DeviceRuntimeState *attr = device_->GetDevAttr();
         if(!attr)
             return false;
 
@@ -428,7 +428,7 @@ namespace hgl::ecs
         if(!device_)
             return false;
 
-        vk::DeviceAttribute *attr = device_->GetDevAttr();
+        vk::DeviceRuntimeState *attr = device_->GetDevAttr();
         if(!attr)
             return false;
 
@@ -451,7 +451,7 @@ namespace hgl::ecs
         if(!version.identity_closed || !device_)
             return false;
 
-        vk::DeviceAttribute *attr = device_->GetDevAttr();
+        vk::DeviceRuntimeState *attr = device_->GetDevAttr();
         if(!attr)
             return false;
 
@@ -487,7 +487,7 @@ namespace hgl::ecs
         if(!device_)
             return;
 
-        vk::DeviceAttribute *attr = device_->GetDevAttr();
+        vk::DeviceRuntimeState *attr = device_->GetDevAttr();
         vk::ResourceUseIndexAccess access = attr ? attr->AcquireUseIndexForRetirement() : vk::ResourceUseIndexAccess();
         vk::ResourceUseIndex *index = access.Get();
         if(!index)
