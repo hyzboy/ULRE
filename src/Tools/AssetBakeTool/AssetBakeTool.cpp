@@ -4,6 +4,9 @@
 #include <hgl/asset/AssetURI.h>
 #include <hgl/asset/generated/MaterialDataBlockSerialize.gen.h>
 #include <hgl/asset/generated/MaterialRecipeSerialize.gen.h>
+#include <hgl/asset/generated/TextureArraySerialize.gen.h>
+#include <hgl/scene/asset/TextureArraySpec.h>
+#include <hgl/scene/asset/TextureArrayLayout.h>
 #include <hgl/filesystem/FileSystem.h>
 #include <hgl/filesystem/Path.h>
 #include <hgl/io/FileInputStream.h>
@@ -69,6 +72,8 @@ namespace
         bool force = false;
         bool verify_hash = false;
         bool dry_run = false;
+        bool sync_texarray = false;
+        bool check_texarray = false;
     };
 
     struct MountWork
@@ -315,6 +320,10 @@ namespace
                 out.verify_hash = true;
             else if (arg == "--dry-run")
                 out.dry_run = true;
+            else if (arg == "--sync-texarray")
+                out.sync_texarray = true;
+            else if (arg == "--check-texarray")
+                out.check_texarray = true;
             else if (arg == "--mount")
             {
                 if (++i >= argc)
@@ -334,7 +343,9 @@ namespace
 
     void PrintUsage()
     {
-        GLogInfo(u8"用法: AssetBakeTool [--mount asset_mount.toml] [--force] [--verify-hash] [--dry-run]");
+        GLogInfo(u8"用法: AssetBakeTool [--mount asset_mount.toml] [--force] [--verify-hash] [--dry-run] [--sync-texarray|--check-texarray]");
+        GLogInfo(u8"  --sync-texarray  仅校验数组契约并写回工具维护的 id/guid/content_hash");
+        GLogInfo(u8"  --check-texarray 仅检查作者态数组工具字段是否与权威索引和内容一致，不写盘");
     }
 
     MountWork *FindMount(MountWorkArray &mounts, const AnsiString &name)
@@ -1461,7 +1472,212 @@ namespace
         if (type == AssetType::MaterialData)
             return ReplaceSuffix(ToU8String(source_rel), ".material_data.toml",
                                  OS_TEXT(".material_data.fb"), output_rel);
+        if (type == AssetType::TextureArray)
+            return ReplaceSuffix(ToU8String(source_rel), ".texarray.toml",
+                                 OS_TEXT(".texarray.fb"), output_rel);
         return false;
+    }
+
+    struct PreparedTextureArray
+    {
+        TextureArraySourceData source;
+        TextureArrayBakedData baked;
+        bool changed = false;
+    };
+
+    bool PrepareTextureArray(MountWork &mount, MountWorkArray &mounts,
+                             const AssetIndexEntry &entry,
+                             const U8String &source_rel,
+                             PreparedTextureArray &out, AnsiString &error)
+    {
+        out = PreparedTextureArray{};
+        const OSString spec_path =
+            hgl::filesystem::JoinPathWithFilename(mount.root, ToOS(source_rel));
+        TextureArraySpec spec;
+        TextureArraySpecParseError parse_error;
+        if (ParseTextureArraySpecFile(spec_path, spec, &parse_error)
+            != TextureArraySpecParseResult::OK)
+        {
+            error = AnsiString("array spec parse failed: ") + parse_error.Format();
+            return false;
+        }
+
+        TextureArrayLayout layout;
+        if (!MakeTextureArrayLayout(spec, layout, &error))
+            return false;
+
+        util::hash::Algorithm algorithm;
+        if (!ResolveHashAlgorithm(mount.hash_algorithm, algorithm, error))
+            return false;
+
+        const AnsiString array_id = entry.id.ToString();
+        if (!spec.id.IsEmpty() && spec.id != array_id)
+        {
+            error = AnsiString("array id does not match authoritative index: ") + spec.id;
+            return false;
+        }
+
+        TextureArraySourceData &src = out.source;
+        src.schema = 2;
+        src.id = array_id;
+        src.name = spec.name;
+        src.width = layout.width;
+        src.height = layout.height;
+        src.format = spec.format;
+        src.mipmaps = layout.mipmaps;
+        src.mip_policy = spec.mip_policy;
+        out.changed = spec.id != array_id;
+
+        TextureArrayBakedData &baked = out.baked;
+        baked.schema = 2;
+        baked.id = array_id;
+        baked.name = spec.name;
+        baked.width = layout.width;
+        baked.height = layout.height;
+        baked.format = spec.format;
+        baked.mipmaps = layout.mipmaps;
+        baked.mip_policy = spec.mip_policy;
+
+        const U8String &owner_file = source_rel;
+        for (int i = 0; i < spec.layers.GetCount(); ++i)
+        {
+            const TextureArrayLayerSpec &layer = *spec.layers[i];
+            AssetID layer_id;
+            if (!ResolveAssetID(ToAnsi(layer.uri), AssetType::Texture, owner_file,
+                                mount, mounts, layer_id, error))
+            {
+                error = AnsiString("layer[") + AnsiString::numberOf(static_cast<uint>(i))
+                      + "] cannot resolve source GUID: " + error;
+                return false;
+            }
+
+            AssetIndexEntry layer_entry;
+            MountWork *layer_mount = nullptr;
+            for (int m = 0; m < mounts.GetCount() && !layer_mount; ++m)
+            {
+                MountWork *candidate = mounts[m];
+                if (candidate && candidate->index.FindByID(layer_id, layer_entry)
+                    && layer_entry.type == AssetType::Texture)
+                    layer_mount = candidate;
+            }
+            if (!layer_mount)
+            {
+                error = AnsiString("layer[") + AnsiString::numberOf(static_cast<uint>(i))
+                      + "] GUID is absent from index";
+                return false;
+            }
+
+            const OSString layer_path = hgl::filesystem::JoinPathWithFilename(
+                layer_mount->root, ToOS(layer_entry.physical_path));
+            hgl::io::OpenFileInputStream input(layer_path);
+            if (!input || input->GetSize() < static_cast<int64>(TextureFileHeaderLength))
+            {
+                error = AnsiString("layer source unreadable: ") + ToAnsi(layer_path);
+                return false;
+            }
+            TextureFileHeader header{};
+            if (input->Read(&header, sizeof(header)) != sizeof(header))
+            {
+                error = AnsiString("layer header read failed: ") + ToAnsi(layer_path);
+                return false;
+            }
+            VkFormat file_format = VK_FORMAT_UNDEFINED;
+            uint32 zero_bytes = 0, total_bytes = 0;
+            if (!DecodeTexture2DFromHeaderBytes(header, file_format, zero_bytes, total_bytes)
+                || input->GetSize() < static_cast<int64>(TextureFileHeaderLength + total_bytes))
+            {
+                error = AnsiString("invalid texture header or truncated payload: ") + ToAnsi(layer_path);
+                return false;
+            }
+
+            TextureArrayLayerPlan plan;
+            TextureArrayLayerError layer_error = TextureArrayLayerError::None;
+            if (!PlanTextureArrayLayer(layout, header.width, header.height, file_format,
+                                       header.mipmaps, true, &plan, &layer_error))
+            {
+                error = AnsiString("layer[") + AnsiString::numberOf(static_cast<uint>(i))
+                      + "] contract mismatch: " + GetTextureArrayLayerErrorName(layer_error);
+                return false;
+            }
+
+            AnsiString digest;
+            if (!ComputeFileContentHash(layer_path, algorithm, digest, &error))
+                return false;
+
+            const AnsiString guid = layer_id.ToString();
+            if (!layer.guid.IsEmpty() && layer.guid != guid)
+            {
+                error = AnsiString("layer[") + AnsiString::numberOf(static_cast<uint>(i))
+                      + "] GUID does not match authoritative index";
+                return false;
+            }
+            if (layer.guid != guid || layer.content_hash != digest)
+                out.changed = true;
+
+            src.layers.Add(new TextureArraySourceLayer{layer.name, ToAnsi(layer.uri), guid, digest});
+            baked.layers.Add(new TextureArrayBakedLayer{layer.name, guid});
+        }
+        return true;
+    }
+
+    bool SyncTextureArrays(const Options &options, MountWorkArray &mounts, AnsiString &error)
+    {
+        int checked = 0, written = 0, failed = 0;
+        for (int m = 0; m < mounts.GetCount(); ++m)
+        {
+            MountWork *mount = mounts[m];
+            if (!mount)
+                continue;
+            ManagedArray<AssetIndexEntry> entries;
+            mount->index.GetEntriesByType(AssetType::TextureArray, entries);
+            for (int i = 0; i < entries.GetCount(); ++i)
+            {
+                const AssetIndexEntry &entry = *entries[i];
+                const U8String source_rel = entry.is_baked && entry.HasSourceFile()
+                    ? entry.source_file : entry.physical_path;
+                if (!ToAnsi(source_rel).EndsWith(".texarray.toml"))
+                    continue;
+                ++checked;
+                PreparedTextureArray prepared;
+                AnsiString item_error;
+                if (!PrepareTextureArray(*mount, mounts, entry, source_rel, prepared, item_error))
+                {
+                    GLogError(u8"数组同步失败 [%s/%s]: %s",
+                              mount->name.c_str(), ToAnsi(source_rel).c_str(), item_error.c_str());
+                    ++failed;
+                    continue;
+                }
+                if (!prepared.changed)
+                    continue;
+                if (options.check_texarray)
+                {
+                    GLogError(u8"数组工具字段过期 [%s]: %s", mount->name.c_str(), ToAnsi(source_rel).c_str());
+                    ++failed;
+                    continue;
+                }
+                if (options.dry_run)
+                {
+                    GLogInfo(u8"[dry-run] 将同步数组工具字段: %s", ToAnsi(source_rel).c_str());
+                    ++written;
+                    continue;
+                }
+                const AnsiString text = serialize::SaveToTomlText(prepared.source);
+                if (text.IsEmpty() || !WriteWholeFile(
+                        hgl::filesystem::JoinPathWithFilename(mount->root, ToOS(source_rel)),
+                        text.c_str(), static_cast<uint32_t>(text.Length()), item_error))
+                {
+                    GLogError(u8"数组规格写回失败: %s (%s)", ToAnsi(source_rel).c_str(), item_error.c_str());
+                    ++failed;
+                    continue;
+                }
+                ++written;
+            }
+        }
+        GLogInfo(u8"纹理数组同步完成: checked=%d written=%d failed=%d check_only=%d",
+                 checked, written, failed, options.check_texarray ? 1 : 0);
+        if (failed > 0)
+            error = "texture array synchronization failed";
+        return failed == 0;
     }
 
     bool BakeOne(const Options &options, MountWork &mount, MountWorkArray &mounts,
@@ -1513,6 +1729,25 @@ namespace
                 stale = true;
         }
 
+        PreparedTextureArray array_prepared;
+        if (type == AssetType::TextureArray)
+        {
+            const U8String array_source_rel = ToU8String(source_rel);
+            if (!PrepareTextureArray(mount, mounts, entry, array_source_rel, array_prepared, error))
+            {
+                GLogError(u8"数组依赖校验失败: %ls (%s)", source_path.c_str(), error.c_str());
+                ++summary.failed;
+                return false;
+            }
+            if (array_prepared.changed)
+            {
+                error = "texture array tool fields are stale; run AssetBakeTool --sync-texarray first";
+                GLogError(u8"数组烘焙源过期: %ls (%s)", source_path.c_str(), error.c_str());
+                ++summary.failed;
+                return false;
+            }
+        }
+
         if (!stale)
         {
             ++summary.skipped;
@@ -1556,6 +1791,25 @@ namespace
         {
             ok = BakeMaterialData(mount, ToU8String(source_rel), output_path,
                                   entry.id, error);
+        }
+        else if (type == AssetType::TextureArray)
+        {
+            ValueArray<uint8_t> bytes;
+            TextureArrayBakedData decoded;
+            AnsiString encode_error;
+            if (!serialize::fb::EncodeToFlatBuffers(bytes, array_prepared.baked)
+                || !serialize::fb::VerifyAndDecodeFlatBuffers(
+                       bytes.GetData(), static_cast<size_t>(bytes.GetCount()), decoded)
+                || decoded.id != array_prepared.baked.id
+                || decoded.layers.GetCount() != array_prepared.baked.layers.GetCount())
+            {
+                error = "texture array FlatBuffers verification failed";
+            }
+            else if (WriteWholeFile(output_path, bytes.GetData(),
+                                    static_cast<uint32_t>(bytes.GetCount()), error))
+            {
+                ok = true;
+            }
         }
 
         if (!ok)
@@ -1981,6 +2235,14 @@ int main(int argc, char **argv)
     {
         GLogError(u8"资产挂载准备失败: %s", error.c_str());
         return 1;
+    }
+
+    if (options.sync_texarray || options.check_texarray)
+    {
+        const bool synced = SyncTextureArrays(options, mounts, error);
+        if (!synced)
+            GLogError(u8"纹理数组同步失败: %s", error.c_str());
+        return synced ? 0 : 1;
     }
 
     BakeSummary summary;
