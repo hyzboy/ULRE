@@ -249,3 +249,10 @@ namespace     = "hgl::mtl"
 scan          = ["inc/hgl/mtl/SamplerPreset.h"]
 serialize     = "inc/hgl/asset/generated/SamplerPresetSerialize.gen.h"
 meta          = "inc/hgl/asset/generated/SamplerPresetMeta.gen.h"
+
+# ── 纹理数组作者态/发布态契约 ──────────────────────────────────────────────
+[group.TextureArray]
+namespace     = "hgl::scene"
+scan          = ["inc/hgl/scene/asset/TextureArrayAssetData.h"]
+serialize     = "inc/hgl/asset/generated/TextureArraySerialize.gen.h"
+meta          = "inc/hgl/asset/generated/TextureArrayMeta.gen.h"

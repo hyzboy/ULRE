@@ -39,8 +39,8 @@
 
 namespace hgl::scene
 {
-    /// 规约版本；不匹配直接判非法（避免旧代码读新文件时静默按默认值跑）
-    inline constexpr int kTextureArraySpecSchema = 1;
+    /// 规约版本；模式 2 要求显式数组契约。模式 1 在迁移完成前仅允许作者态兼容解析。
+    inline constexpr int kTextureArraySpecSchema = 2;
 
     /// 单个数组的层数上限（防御性；真实用途在 1..16）
     inline constexpr int kTextureArrayMaxLayers = 64;
@@ -54,16 +54,23 @@ namespace hgl::scene
     /// 一层：名字（可选，用于日志）+ 来源纹理 URI
     struct TextureArrayLayerSpec
     {
-        AnsiString  name;   ///<层名；文件里没写时由 URI 主干补齐
-        OSString    uri;    ///<层来源（`file:<path>` 或裸路径；`rt:` 不支持）
+        AnsiString  name;         ///<层名；文件里没写时由 URI 主干补齐
+        OSString    uri;          ///<层来源（`file:<path>` 或裸路径；`rt:` 不支持）
+        AnsiString  guid;         ///<模式 2：工具维护的层身份
+        AnsiString  content_hash; ///<模式 2：工具维护的源内容哈希（不进入发布态）
     };
 
     /// 一个 2D 数组的完整装配规约
     struct TextureArraySpec
     {
         int         schema  = kTextureArraySpecSchema;
+        AnsiString  id;                         ///<模式 2：工具维护的数组身份
         AnsiString  name;                       ///<数组名（决定纹理对象名与日志）
-        uint32_t    mipmaps = 0;                ///<0 = 由第 0 层探针决定
+        uint32_t    width   = 0;                ///<模式 2：显式宽度
+        uint32_t    height  = 0;                ///<模式 2：显式高度
+        AnsiString  format;                     ///<模式 2：规范像素格式名
+        uint32_t    mipmaps = 0;                ///<模式 2 必填；模式 1 的 0 仅表示待迁移
+        AnsiString  mip_policy;                 ///<模式 2："source" 或 "generate"
         ManagedArray<TextureArrayLayerSpec> layers;
     };
 

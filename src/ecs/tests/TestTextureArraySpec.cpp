@@ -14,6 +14,9 @@
 
 #include <hgl/filesystem/FileSystem.h>
 #include <hgl/scene/asset/TextureArraySpec.h>
+#include <hgl/scene/asset/TextureArrayAssetData.h>
+#include <hgl/asset/generated/TextureArraySerialize.gen.h>
+#include <hgl/serialize/FlatCodec.h>
 #include <hgl/scene/asset/TextureURI.h>
 #include <hgl/mtl/MaterialTextureProjection.h>
 #include <hgl/io/FileInputStream.h>
@@ -603,6 +606,114 @@ namespace
 
         return true;
     }
+
+    bool TestSchema2Contract()
+    {
+        const AnsiString valid =
+            "schema = 2\n"
+            "id = \"0190f2c1000070008000000000000001\"\n"
+            "name = \"icons\"\n"
+            "width = 512\nheight = 512\nformat = \"BC7UN\"\n"
+            "mipmaps = 7\nmip_policy = \"source\"\n"
+            "[[layers]]\nname = \"first\"\nuri = \"pack(res):icon/a.Tex2D\"\n"
+            "guid = \"0190f2c1000070008000000000000002\"\ncontent_hash = \"abc123\"\n"
+            "[[layers]]\nname = \"second\"\nuri = \"pack(res):icon/b.Tex2D\"\n";
+
+        scene::TextureArraySpec spec;
+        scene::TextureArraySpecParseError err;
+        Check(Parse(valid, spec, &err) == scene::TextureArraySpecParseResult::OK,
+              "模式 2 显式契约解析成功");
+        Check(spec.schema == 2 && spec.width == 512 && spec.height == 512,
+              "模式 2 保留尺寸");
+        Check(spec.format == "BC7UN" && spec.mipmaps == 7 && spec.mip_policy == "source",
+              "模式 2 保留格式、mip 级数与策略");
+        Check(spec.id == "0190f2c1000070008000000000000001", "模式 2 保留数组身份");
+        Check(spec.layers.GetCount() == 2 && spec.layers[0]->name == "first"
+              && spec.layers[1]->uri == OS_TEXT("pack(res):icon/b.Tex2D"),
+              "模式 2 保留有序层");
+        Check(spec.layers[0]->guid == "0190f2c1000070008000000000000002"
+              && spec.layers[0]->content_hash == "abc123",
+              "模式 2 保留工具字段");
+        Check(spec.layers[1]->guid.IsEmpty(), "首次同步前允许空工具字段");
+
+        AnsiString missing_width = valid;
+        missing_width.Replace("width = 512\n", "");
+        Check(Parse(missing_width, spec) == scene::TextureArraySpecParseResult::InvalidValue,
+              "模式 2 缺宽度被拒");
+
+        AnsiString zero_mips = valid;
+        zero_mips.Replace("mipmaps = 7", "mipmaps = 0");
+        Check(Parse(zero_mips, spec) == scene::TextureArraySpecParseResult::InvalidValue,
+              "模式 2 不允许由探针推断 mip");
+
+        AnsiString too_many_mips = valid;
+        too_many_mips.Replace("mipmaps = 7", "mipmaps = 11");
+        Check(Parse(too_many_mips, spec) == scene::TextureArraySpecParseResult::InvalidValue,
+              "模式 2 拒绝超过尺寸上限的 mip");
+
+        AnsiString bad_policy = valid;
+        bad_policy.Replace("mip_policy = \"source\"", "mip_policy = \"auto\"");
+        Check(Parse(bad_policy, spec) == scene::TextureArraySpecParseResult::InvalidValue,
+              "模式 2 拒绝未知 mip 策略");
+
+        AnsiString bad_guid = valid;
+        bad_guid.Replace("0190f2c1000070008000000000000002", "not-an-id");
+        Check(Parse(bad_guid, spec) == scene::TextureArraySpecParseResult::InvalidValue,
+              "模式 2 拒绝非法 GUID");
+
+        scene::TextureArraySourceData src;
+        src.id = "0190f2c1000070008000000000000001";
+        src.name = "icons";
+        src.width = 512;
+        src.height = 512;
+        src.format = "BC7UN";
+        src.mipmaps = 7;
+        src.mip_policy = "source";
+        scene::TextureArraySourceLayer a;
+        a.name = "b";
+        a.uri = "pack(res):icon/b.Tex2D";
+        a.guid = "0190f2c1000070008000000000000002";
+        a.content_hash = "def";
+        scene::TextureArraySourceLayer b;
+        b.name = "a";
+        b.uri = "pack(res):icon/a.Tex2D";
+        b.guid = "0190f2c1000070008000000000000003";
+        b.content_hash = "abc";
+        src.layers.Add(new scene::TextureArraySourceLayer(a));
+        src.layers.Add(new scene::TextureArraySourceLayer(b));
+
+        hgl::ValueArray<uint8_t> bytes;
+        Check(hgl::serialize::fb::EncodeToFlatBuffers(bytes, src), "作者态 FlatBuffers 编码");
+        scene::TextureArraySourceData src_decoded;
+        Check(hgl::serialize::fb::VerifyAndDecodeFlatBuffers(bytes.GetData(), bytes.GetCount(), src_decoded),
+              "作者态 FlatBuffers 解码");
+        Check(src_decoded.layers.GetCount() == 2 && src_decoded.layers[0]->name == "b"
+              && src_decoded.layers[1]->guid == "0190f2c1000070008000000000000003",
+              "作者态往返保持层顺序与工具字段");
+
+        scene::TextureArrayBakedData baked;
+        baked.id = src.id;
+        baked.name = src.name;
+        baked.width = src.width;
+        baked.height = src.height;
+        baked.format = src.format;
+        baked.mipmaps = src.mipmaps;
+        baked.mip_policy = src.mip_policy;
+        scene::TextureArrayBakedLayer bl;
+        bl.name = a.name;
+        bl.guid = a.guid;
+        baked.layers.Add(new scene::TextureArrayBakedLayer(bl));
+        bytes.Clear();
+        Check(hgl::serialize::fb::EncodeToFlatBuffers(bytes, baked), "发布态 FlatBuffers 编码");
+        scene::TextureArrayBakedData baked_decoded;
+        Check(hgl::serialize::fb::VerifyAndDecodeFlatBuffers(bytes.GetData(), bytes.GetCount(), baked_decoded),
+              "发布态 FlatBuffers 解码");
+        Check(baked_decoded.layers.GetCount() == 1 && baked_decoded.layers[0]->guid == bl.guid
+              && baked_decoded.layers[0]->name == "b" && baked_decoded.id == baked.id,
+              "发布态往返保持身份与顺序");
+
+        return true;
+    }
 }//namespace
 
 int main()
@@ -616,6 +727,7 @@ int main()
     Check(TestProbeTextureURI(), "无扩展名 URI 磁盘探测");
     Check(TestProjectionPrefix(), "URI 前缀推导采样投影");
     Check(TestExampleSources(), "示例不再手工装配数组");
+    Check(TestSchema2Contract(), "模式 2 契约与生成编解码");
 
     if (g_failed > 0)
     {

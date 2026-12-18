@@ -1,4 +1,7 @@
 #include<hgl/scene/asset/TextureArraySpec.h>
+#include<hgl/scene/asset/TextureArrayAssetData.h>
+#include<hgl/asset/generated/TextureArraySerialize.gen.h>
+#include<hgl/asset/AssetID.h>
 
 #include<hgl/filesystem/FileSystem.h>
 #include<hgl/filesystem/Path.h>
@@ -102,15 +105,22 @@ namespace hgl::scene
         bool IsAllowedRootKey(const AnsiString &key)
         {
             return key==AnsiString("schema")
+                || key==AnsiString("id")
                 || key==AnsiString("name")
+                || key==AnsiString("width")
+                || key==AnsiString("height")
+                || key==AnsiString("format")
                 || key==AnsiString("mipmaps")
+                || key==AnsiString("mip_policy")
                 || key==AnsiString("layers");
         }
 
         bool IsAllowedLayerKey(const AnsiString &key)
         {
             return key==AnsiString("name")
-                || key==AnsiString("uri");
+                || key==AnsiString("uri")
+                || key==AnsiString("guid")
+                || key==AnsiString("content_hash");
         }
 
         bool Fail(TextureArraySpecParseError *out_error,
@@ -257,7 +267,7 @@ namespace hgl::scene
             return result;
         }
 
-        if(schema_value!=kTextureArraySpecSchema)
+        if(schema_value!=kTextureArraySpecSchema && schema_value!=1)
         {
             Fail(out_error,result,TextureArraySpecParseResult::InvalidValue,
                  AnsiString("schema"),
@@ -265,6 +275,166 @@ namespace hgl::scene
                      +AnsiString::numberOf(static_cast<uint>(kTextureArraySpecSchema))
                      +"）");
             return result;
+        }
+
+        if(schema_value==kTextureArraySpecSchema)
+        {
+            TextureArraySourceData data;
+            hgl::serialize::Archive archive;
+            hgl::serialize::TomlParseError generated_error;
+
+            if(!hgl::serialize::LoadFromTomlText(content,static_cast<size_t>(content_size),
+                                                 data,&archive,&generated_error))
+            {
+                if(out_error)
+                {
+                    out_error->line  =generated_error.line;
+                    out_error->detail=generated_error.Format();
+                    if(out_error->detail.IsEmpty())
+                        out_error->detail=AnsiString(archive.FailedPath())+": "+AnsiString(archive.ErrorMessage());
+                }
+                return TextureArraySpecParseResult::InvalidValue;
+            }
+
+            if(data.schema!=static_cast<uint32>(kTextureArraySpecSchema))
+            {
+                Fail(out_error,result,TextureArraySpecParseResult::InvalidValue,
+                     AnsiString("schema"),"必须是整数 2");
+                return result;
+            }
+
+            if(data.name.IsEmpty())
+            {
+                Fail(out_error,result,TextureArraySpecParseResult::InvalidValue,
+                     AnsiString("name"),"必须是非空字符串");
+                return result;
+            }
+
+            if(data.width==0 || data.height==0 || data.width>16384 || data.height>16384)
+            {
+                Fail(out_error,result,TextureArraySpecParseResult::InvalidValue,
+                     AnsiString("width/height"),"模式 2 必须显式声明 1..16384 的尺寸");
+                return result;
+            }
+
+            if(data.format.IsEmpty())
+            {
+                Fail(out_error,result,TextureArraySpecParseResult::InvalidValue,
+                     AnsiString("format"),"模式 2 必须显式声明像素格式");
+                return result;
+            }
+
+            uint32 max_dim=(data.width>data.height)?data.width:data.height;
+            uint32 max_mips=1;
+
+            while(max_dim>1){max_dim>>=1;++max_mips;}
+
+            if(data.mipmaps<1 || data.mipmaps>max_mips)
+            {
+                Fail(out_error,result,TextureArraySpecParseResult::InvalidValue,
+                     AnsiString("mipmaps"),"模式 2 必须声明合法的具体 mip 级数");
+                return result;
+            }
+
+            if(data.mip_policy!="source" && data.mip_policy!="generate")
+            {
+                Fail(out_error,result,TextureArraySpecParseResult::InvalidValue,
+                     AnsiString("mip_policy"),"必须是 source 或 generate");
+                return result;
+            }
+
+            if(!data.id.IsEmpty())
+            {
+                hgl::asset::AssetID parsed_id;
+                if(!hgl::asset::AssetID::Parse(data.id,parsed_id))
+                {
+                    Fail(out_error,result,TextureArraySpecParseResult::InvalidValue,
+                         AnsiString("id"),"不是合法的 AssetID");
+                    return result;
+                }
+            }
+
+            const int layer_count=data.layers.GetCount();
+            if(layer_count<=0 || layer_count>kTextureArrayMaxLayers)
+            {
+                Fail(out_error,result,TextureArraySpecParseResult::InvalidValue,
+                     AnsiString("layers"),"层数必须在 1..64 之间");
+                return result;
+            }
+
+            out.schema =kTextureArraySpecSchema;
+            out.id     =data.id;
+            out.name   =data.name;
+            out.width  =data.width;
+            out.height =data.height;
+            out.format =data.format;
+            out.mipmaps=data.mipmaps;
+            out.mip_policy=data.mip_policy;
+
+            for(int i=0;i<layer_count;++i)
+            {
+                const TextureArraySourceLayer *src=data.layers[i];
+                if(!src)
+                {
+                    Fail(out_error,result,TextureArraySpecParseResult::InvalidValue,
+                         MakeField("layers",i),"层数据为空");
+                    return result;
+                }
+
+                if(src->uri.IsEmpty())
+                {
+                    Fail(out_error,result,TextureArraySpecParseResult::InvalidValue,
+                         MakeField("layers",i,"uri"),"必须是非空字符串");
+                    return result;
+                }
+
+                TextureArrayLayerSpec layer;
+                layer.uri=ToOSString(ToU8String(src->uri));
+
+                const TextureURI parsed=TextureURI::Parse(layer.uri);
+                if(!parsed.IsValid() || parsed.IsRenderTarget() || parsed.IsTextureArray())
+                {
+                    Fail(out_error,result,TextureArraySpecParseResult::InvalidValue,
+                         MakeField("layers",i,"uri"),"数组层必须是磁盘纹理，且不能是渲染目标或嵌套数组");
+                    return result;
+                }
+
+                layer.name=src->name.IsEmpty()?MakeLayerNameFromURI(layer.uri):src->name;
+                if(layer.name.IsEmpty())
+                {
+                    Fail(out_error,result,TextureArraySpecParseResult::InvalidValue,
+                         MakeField("layers",i,"name"),"无法推导层名，请显式写 name");
+                    return result;
+                }
+
+                layer.guid=src->guid;
+                layer.content_hash=src->content_hash;
+
+                if(!layer.guid.IsEmpty())
+                {
+                    hgl::asset::AssetID guid;
+                    if(!hgl::asset::AssetID::Parse(layer.guid,guid))
+                    {
+                        Fail(out_error,result,TextureArraySpecParseResult::InvalidValue,
+                             MakeField("layers",i,"guid"),"不是合法的 AssetID");
+                        return result;
+                    }
+                }
+
+                for(int j=0;j<out.layers.GetCount();++j)
+                {
+                    if(out.layers[j]->name==layer.name)
+                    {
+                        Fail(out_error,result,TextureArraySpecParseResult::InvalidValue,
+                             MakeField("layers",i,"name"),"层名重复："+layer.name);
+                        return result;
+                    }
+                }
+
+                out.layers.Add(new TextureArrayLayerSpec(layer));
+            }
+
+            return TextureArraySpecParseResult::OK;
         }
 
         // ── name ──────────────────────────────────────────────────────────
