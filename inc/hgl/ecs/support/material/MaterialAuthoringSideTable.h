@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include<hgl/mtl/MtlIncludes.h>
 
@@ -413,6 +413,9 @@ namespace hgl::ecs
 
         /// 摘除记录（实体死亡时调用）；返回是否真的摘到
         bool Remove(EntityID entity_id);
+
+        /// 只读遍历记录（用于流送需求收集；不得在遍历期间增删条目）。
+        const hgl::UnorderedMap<EntityID, MaterialData> &GetEntries() const { return entries; }
 
     private:
 

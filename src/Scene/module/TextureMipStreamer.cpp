@@ -81,6 +81,7 @@ namespace hgl::scene
         uint32 array_batch_count = 0;
         uint32 array_layers_done = 0;
         bool array_header_done = false;
+        bool explicit_override = false;
         bool array_chunked = false;
         uint32 array_chunk_next_y = 0;
         uint32 array_chunk_budget = 0;
@@ -564,18 +565,23 @@ namespace hgl::scene
         if (op->desired_dimension > op->policy.max_dimension)
             op->desired_dimension = op->policy.max_dimension;
         op->active = active;
+        op->explicit_override = true;
         return true;
     }
 
     bool TextureMipStreamer::SetScreenDemand(const hgl::TextureHandle &handle,float world_size,float distance_to_camera,
                                              float vertical_fov_radians,uint32 viewport_height,float texels_per_screen_pixel,
-                                             bool active)
+                                             bool active,bool explicit_override)
     {
         Op *op = EnsureOp(handle);
         if (!op) return false;
+        if (!explicit_override && op->explicit_override) return false;
         const uint32 dim = EstimateTextureDemandDimension(world_size,distance_to_camera,
             vertical_fov_radians,viewport_height,texels_per_screen_pixel,op->policy.max_dimension);
-        return SetDemand(handle,dim,active);
+        op->desired_dimension = dim;
+        op->active = active;
+        op->explicit_override = explicit_override;
+        return true;
     }
 
     bool TextureMipStreamer::ClearDemand(const hgl::TextureHandle &handle)
@@ -583,6 +589,7 @@ namespace hgl::scene
         Op *op = EnsureOp(handle);
         if (!op) return false;
         op->active = false;
+        op->explicit_override = true;
         return true;
     }
 

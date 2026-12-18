@@ -3,6 +3,11 @@
 #include <hgl/scene/module/detail/TextureLifecycleAccess.h>
 #include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/systems/tick/CameraSystem.h>
+#include<hgl/ecs/components/CameraComponent.h>
+#include<hgl/ecs/components/GeometryData.h>
+#include<hgl/ecs/support/transform/TransformAccessor.h>
+#include<hgl/ecs/support/render/WorldRenderData.h>
 #include<hgl/asset/LoadedFileManager.h>
 #include<hgl/asset/LoadedFileHandler.h>
 #include<hgl/asset/AssetByteSource.h>
@@ -1247,7 +1252,68 @@ namespace hgl::ecs
             return;
 
         if (auto *mip_streamer = tex_manager->GetMipStreamer())
+        {
+            // ECS 自动需求：门禁之前遍历授权的可见候选，按包围球/缩放/相机距离估算屏幕需求。
+            // 显式 SetDemand/ClearDemand 的资产具有优先权，自动生产者不会覆盖。
+            if (context)
+            {
+                auto camera_system = context->GetSystem<CameraSystem>();
+                CameraComponent *camera = camera_system ? camera_system->GetMainCameraComponent() : nullptr;
+                WorldRenderData &rd = context->RenderData();
+                MaterialAuthoringSideTable *authoring = rd.AuthoringMaterials();
+                if (camera && authoring)
+                {
+                    const float fov_deg = camera->fov > 1.0f && camera->fov < 179.0f ? camera->fov : 60.0f;
+                    const float fov_rad = fov_deg * 3.14159265358979323846f / 180.0f;
+                    const auto *vp = camera_system->GetViewportInfo();
+                    const uint32 vh = (vp && vp->GetViewportHeight() > 0) ? static_cast<uint32>(vp->GetViewportHeight()) : 720u;
+                    const glm::vec3 cam_pos(camera->position.x, camera->position.y, camera->position.z);
+                    glm::vec3 forward(camera->target.x - camera->position.x,
+                                      camera->target.y - camera->position.y,
+                                      camera->target.z - camera->position.z);
+                    const float fl = glm::length(forward);
+                    forward = fl > 1e-4f ? forward / fl : glm::vec3(0.0f, 0.0f, -1.0f);
+                    const auto &entries = authoring->GetEntries();
+                    for (const auto &entry : entries)
+                    {
+                        const EntityID eid = entry.first;
+                        const MaterialData &md = const_cast<MaterialData &>(entry.second);
+                        glm::vec3 center(0.0f);
+                        float radius = 0.5f;
+                        if (auto *gd = context->GetGeometryData(eid))
+                        {
+                            const glm::mat4 m = context->Spatial().GetTransformByEntity(eid).GetWorldMatrix();
+                            center = glm::vec3(m[3]);
+                            radius = gd->GetBoundingRadius();
+                            float ms = 1.0f;
+                            for (int c = 0; c < 3; ++c)
+                            {
+                                const float sc = glm::length(glm::vec3(m[c]));
+                                if (sc > ms) ms = sc;
+                            }
+                            radius *= ms;
+                        }
+                        else
+                        {
+                            const glm::mat4 m = context->Spatial().GetTransformByEntity(eid).GetWorldMatrix();
+                            center = glm::vec3(m[3]);
+                        }
+                        const glm::vec3 delta = center - cam_pos;
+                        const float dist = glm::length(delta);
+                        const bool in_front = dist < radius || glm::dot(delta, forward) >= -radius;
+                        const bool active = in_front && (camera->far_plane <= 0.0f || dist - radius <= camera->far_plane);
+                        const float demand_distance = dist > radius ? dist - radius : 0.01f;
+                        for (const auto &res : md.named_texture_resources)
+                        {
+                            if (!res.second.texture.IsValid()) continue;
+                            mip_streamer->SetScreenDemand(res.second.texture, radius * 2.0f, demand_distance,
+                                fov_rad, vh, 1.0f, active, false);
+                        }
+                    }
+                }
+            }
             mip_streamer->Update(load_manager);
+        }
         load_manager->Pump();       ///< ① 派发读盘完成回调（内部会提交 GPU 上传）
         AcquireOneFrame();          ///< ② 提交本帧该发起的读取
         load_manager->Collect();    ///< ③ 回收已归零的文件引用

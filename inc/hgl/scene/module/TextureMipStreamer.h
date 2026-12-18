@@ -122,7 +122,7 @@ namespace hgl::scene
         /// 调用方提交可见候选的世界尺寸/相机距离/视场/目标高度，自动估算并裁剪当前需求；不改变固定分配。
         bool SetScreenDemand(const hgl::TextureHandle &handle,float world_size,float distance_to_camera,
                              float vertical_fov_radians,uint32 viewport_height,float texels_per_screen_pixel=1.0f,
-                             bool active=true);
+                             bool active=true,bool explicit_override=true);
         bool IsDemandActive(const hgl::TextureHandle &handle) const;
         bool GetStreamStatus(const hgl::TextureHandle &handle, TextureMipStreamStatus &result) const;
         const TextureMipStreamStatistics &GetStatistics() const { return stats; }
