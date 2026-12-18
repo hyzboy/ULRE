@@ -23,7 +23,7 @@
 #include <hgl/scene/core/GraphicsContext.h>
 #include <hgl/ecs/core/Context.h>
 #include <hgl/scene/module/GeometryManager.h>
-#include <hgl/scene/geo/VertexDataManager.h>
+#include <hgl/scene/geo/GeometryBufferPool.h>
 #include <hgl/vk/Device.h>
 #include <hgl/vk/VKSubmissionFaults.h>
 #include <hgl/log/Log.h>
@@ -81,7 +81,7 @@ namespace
 
         // 建一个真实共享池：它的析构会把 IBO 借用与 VAB 句柄交还给 BufferManager。
         const GeometryVertexFormat format{ { VertexSemantic::Position, VF_V3F } };
-        VertexDataManager *pool = graphics->GetGeometryManager()->CreateVertexDataManager(format);
+        GeometryBufferPool *pool = graphics->GetGeometryManager()->CreateGeometryBufferPool(format);
 
         if (!Check(pool != nullptr && pool->Init(4096, 4096, IndexType::U32),
                    "共享顶点池必须创建并初始化成功"))

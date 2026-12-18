@@ -247,7 +247,7 @@ private:
         if (!(lit_recipe.material_ssbo_binding = material_accessor).IsValid())
             return LogStageFail("CreateSharedResources", "material SSBO binding invalid");
 
-        // 私有缓冲：每几何一套独立 VDM/缓冲（顶点布局由本处统一指定）
+        // 私有缓冲：每几何一套独立 GeometryBufferPool/缓冲（顶点布局由本处统一指定）
         const GeometryVertexFormat shape_format = CreateStandardGeometryVertexFormat();
         auto create_geometry = [&](const char *uri) -> Geometry *
         {

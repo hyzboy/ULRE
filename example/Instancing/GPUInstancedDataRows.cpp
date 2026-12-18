@@ -6,7 +6,7 @@
 
 #include <hgl/app/WorkManager.h>
 #include <hgl/app/AppExit.h>
-#include <hgl/scene/geo/VertexDataManager.h>
+#include <hgl/scene/geo/GeometryBufferPool.h>
 #include <hgl/scene/geo/GeometryCreater.h>
 #include <hgl/scene/asset/PrimitiveAsset.h>
 #include <hgl/scene/asset/MaterialDataBlockAsset.h>
@@ -52,7 +52,7 @@ class GPUInstancedDataRowsApp final : public ulre_example::ExampleAppBase
 {
     ECSContext *world = nullptr;
     Entity *camera_entity = nullptr;
-    VertexDataManager *mesh_vdm = nullptr;
+    GeometryBufferPool *mesh_pool = nullptr;
     Geometry *sphere_geometry = nullptr;
     PrimitiveAsset sphere_primitive{};
     PrimitiveAsset alternate_primitive{};
@@ -107,8 +107,8 @@ private:
         };
 
         // 借用设备级共享顶点池：关闭时先清几何资产，再由 GeometryManager 释放池。
-        mesh_vdm = geometry_manager->CreateVertexDataManager(gvf);
-        if (!mesh_vdm || !mesh_vdm->Init(HGL_SIZE_1MB, HGL_SIZE_1MB, IndexType::U32))
+        mesh_pool = geometry_manager->CreateGeometryBufferPool(gvf);
+        if (!mesh_pool || !mesh_pool->Init(HGL_SIZE_1MB, HGL_SIZE_1MB, IndexType::U32))
             return false;
 
         sphere_geometry = GetGeometry("geo:builtin:sphere_64");

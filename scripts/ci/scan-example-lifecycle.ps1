@@ -113,17 +113,17 @@ $script:MigratedMap = @{
 $script:Categories = @(
     [pscustomobject]@{
         Id      = 'new_vertex_pool'
-        Pattern = '\bnew\s+VertexDataManager\b'
-        Note    = '示例自建顶点池；共享池应由 GeometryManager::CreateVertexDataManager 创建'
+        Pattern = '\bnew\s+GeometryBufferPool\b'
+        Note    = '示例自建顶点池；共享池应由 GeometryManager::CreateGeometryBufferPool 创建'
     }
     [pscustomobject]@{
         Id      = 'owned_vertex_pool_wrapper'
-        Pattern = 'AutoDelete\s*<\s*VertexDataManager\s*>'
+        Pattern = 'AutoDelete\s*<\s*GeometryBufferPool\s*>'
         Note    = '示例用 RAII 独占顶点池；自动析构不等于经过统一退休'
     }
     [pscustomobject]@{
         Id      = 'scoped_clear_vertex_pool'
-        Pattern = 'SAFE_CLEAR\s*\(\s*\w*vdm\w*\s*\)'
+        Pattern = 'SAFE_CLEAR\s*\(\s*\w*(?:vdm|pool)\w*\s*\)'
         Note    = '示例在析构中拆除顶点池'
     }
     [pscustomobject]@{
@@ -222,7 +222,7 @@ $script:Categories = @(
     }
     [pscustomobject]@{
         Id      = 'managed_raii_wrapper'
-        Pattern = '(?:std\s*::\s*unique_ptr|AutoDelete)\s*<\s*(?:hgl\s*::\s*)?(?:graph\s*::\s*)?(?:Geometry|GeometryAsset|Texture|VertexDataManager|BufferOwner|DeviceBuffer|IndexBuffer|VertexAttribBuffer|StagedBuffer|ReBarBuffer)\s*>'
+        Pattern = '(?:std\s*::\s*unique_ptr|AutoDelete)\s*<\s*(?:hgl\s*::\s*)?(?:graph\s*::\s*)?(?:Geometry|GeometryAsset|Texture|GeometryBufferPool|BufferOwner|DeviceBuffer|IndexBuffer|VertexAttribBuffer|StagedBuffer|ReBarBuffer)\s*>'
         Note    = '用 RAII 包装受管资源：析构即物理销毁，绕过统一退休；仅覆盖已封口类型'
     }
 )

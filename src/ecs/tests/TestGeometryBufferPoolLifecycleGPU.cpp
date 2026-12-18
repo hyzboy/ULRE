@@ -1,7 +1,7 @@
 /**
- * rh11-vdm-pool：共享顶点池（VertexDataManager）子范围退休的真机验收。
+ * rh11-geometry-buffer-pool：共享顶点池（GeometryBufferPool）子范围退休的真机验收。
  *
- * 验收的是生产链本身：GeometryManager::CreateVertexDataManager → SetRetireClockQueue
+ * 验收的是生产链本身：GeometryManager::CreateGeometryBufferPool → SetRetireClockQueue
  * → 几何销毁时按提交序号推迟归还 → AcquireIB/AcquireVAB 复用前按已证明水位线回收。
  *
  * 断言（每项都可由实现回退造成红灯）：
@@ -25,7 +25,7 @@
 #include <hgl/vk/CommandBuffer.h>
 #include <hgl/scene/core/GraphicsContext.h>
 #include <hgl/scene/module/GeometryManager.h>
-#include <hgl/scene/geo/VertexDataManager.h>
+#include <hgl/scene/geo/GeometryBufferPool.h>
 #include <hgl/scene/geo/VKGeometryData.h>
 #include <hgl/scene/geo/detail/GeometryDataLifecycleAccess.h>
 #include <hgl/platform/Window.h>
@@ -77,7 +77,7 @@ namespace
         bool Setup()
         {
             InitNativeWindowSystem();
-            win = CreateRenderWindow(OS_TEXT("TestVDMPoolLifecycleGPU"));
+            win = CreateRenderWindow(OS_TEXT("TestGeometryBufferPoolLifecycleGPU"));
             if (!win || !win->Create(64, 64))
                 return false;
 
@@ -87,7 +87,7 @@ namespace
 
             InitVulkanInstanceProperties();
             validation = new vk_validation_test::ValidationCountOut;
-            inst = CreateInstance(U8_TEXT("TestVDMPoolLifecycleGPU"), validation, &cili);
+            inst = CreateInstance(U8_TEXT("TestGeometryBufferPoolLifecycleGPU"), validation, &cili);
             if (!inst)
             {
                 delete validation;
@@ -99,7 +99,7 @@ namespace
             if (!device)
                 return false;
 
-            obs_queue = device->CreateQueue(ObjectNameBuilder("VDMPoolObsQueue"), 4);
+            obs_queue = device->CreateQueue(ObjectNameBuilder("GeometryBufferPoolObsQueue"), 4);
             return obs_queue != nullptr;
         }
 
@@ -156,7 +156,7 @@ namespace
     bool SubmitWithoutWaiting(Probe &p, GpuSubmissionToken &out_token, RenderCmdBuffer *&out_cmd)
     {
         RenderCmdBuffer *cmd = p.device->CreateRenderCommandBuffer(
-            ObjectNameBuilder("VDMPoolProbeCmd"));
+            ObjectNameBuilder("GeometryBufferPoolProbeCmd"));
         if (!Check(cmd != nullptr, "探针命令缓冲必须创建成功"))
             return false;
 
@@ -179,7 +179,7 @@ namespace
         return ok;
     }
 
-    void RunVDMPoolLifecycle(Probe &p)
+    void RunGeometryBufferPoolLifecycle(Probe &p)
     {
         hgl::AutoDelete<GraphicsContext> graphics{ new GraphicsContext(p.device) };
 
@@ -202,7 +202,7 @@ namespace
                 return true;
 
             const DeviceCloseReport &report = graphics->GetCloseReport();
-            GLogError(u8"rh11-vdm-pool 关闭未到终态：status=%d stage=%d，丢弃所有权以免中止套件",
+            GLogError(u8"rh11-geometry-buffer-pool 关闭未到终态：status=%d stage=%d，丢弃所有权以免中止套件",
                       static_cast<int>(report.status), static_cast<int>(report.stage));
             graphics.Discard();
             return false;
@@ -227,7 +227,7 @@ namespace
         gm->SetRetireClockQueue(queue);
 
         const GeometryVertexFormat format{ { VertexSemantic::Position, VF_V3F } };
-        VertexDataManager *pool = gm->CreateVertexDataManager(format);
+        GeometryBufferPool *pool = gm->CreateGeometryBufferPool(format);
 
         if (!Check(pool != nullptr, "共享顶点池必须创建成功"))
         {
@@ -258,7 +258,7 @@ namespace
               "V2b 前置：完成证明尚未覆盖最后一次提交（否则无法区分推迟与立刻归还）");
 
         GeometryData *first = CreateGeometryData(pool, format, kVertexCount);
-        if (!Check(first != nullptr && first->GetVDM() != nullptr, "第一个几何必须取得完整子范围"))
+        if (!Check(first != nullptr && first->GetGeometryBufferPool() != nullptr, "第一个几何必须取得完整子范围"))
         {
             close_terminal();
             return;
@@ -275,7 +275,7 @@ namespace
 
         // V3：复用点就是覆盖点 —— 未证明完成前，同尺寸新几何不得拿到同一区间。
         GeometryData *second = CreateGeometryData(pool, format, kVertexCount);
-        if (!Check(second != nullptr && second->GetVDM() != nullptr, "第二个几何必须取得子范围"))
+        if (!Check(second != nullptr && second->GetGeometryBufferPool() != nullptr, "第二个几何必须取得子范围"))
         {
             close_terminal();
             return;
@@ -318,7 +318,7 @@ namespace
         {
             GeometryData *third = CreateGeometryData(pool, format, kVertexCount);
 
-            if (!Check(third != nullptr && third->GetVDM() != nullptr,
+            if (!Check(third != nullptr && third->GetGeometryBufferPool() != nullptr,
                        "V7 归还后第三个几何必须取得子范围"))
             {
                 delete probe_cmd;
@@ -370,7 +370,7 @@ namespace
             pool->SetRetireClockQueue(nullptr);
 
             GeometryData *immediate = CreateGeometryData(pool, format, kVertexCount);
-            if (Check(immediate != nullptr && immediate->GetVDM() != nullptr,
+            if (Check(immediate != nullptr && immediate->GetGeometryBufferPool() != nullptr,
                       "V6d 无证据来源时几何仍必须能装配（装配与退休是两件事）"))
             {
                 const uint32_t pending_before = pool->PendingRangeCount();
@@ -393,7 +393,7 @@ namespace
 
 int main()
 {
-    hgl::logger::InitLogger(OS_TEXT("TestVDMPoolLifecycleGPU"));
+    hgl::logger::InitLogger(OS_TEXT("TestGeometryBufferPoolLifecycleGPU"));
 
     Probe p;
     if (!p.Setup())
@@ -403,16 +403,16 @@ int main()
         return 77;   // 环境缺失：CTest SKIP，绝不计通过
     }
 
-    RunVDMPoolLifecycle(p);
+    RunGeometryBufferPoolLifecycle(p);
 
     p.Teardown();
 
     if (0 == g_failed)
     {
-        GLogInfo(u8"=== TestVDMPoolLifecycleGPU: %d 项全部通过（真实设备） ===", g_checks);
+        GLogInfo(u8"=== TestGeometryBufferPoolLifecycleGPU: %d 项全部通过（真实设备） ===", g_checks);
         return 0;
     }
 
-    GLogError(u8"=== TestVDMPoolLifecycleGPU: %d 项检查，%d 项失败 ===", g_checks, g_failed);
+    GLogError(u8"=== TestGeometryBufferPoolLifecycleGPU: %d 项检查，%d 项失败 ===", g_checks, g_failed);
     return 1;
 }

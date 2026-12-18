@@ -9,7 +9,7 @@
 
 #include<hgl/app/WorkManager.h>
 #include "../Shared/ExampleBoundedRun.h"
-#include<hgl/scene/geo/VertexDataManager.h>
+#include<hgl/scene/geo/GeometryBufferPool.h>
 #include<hgl/scene/asset/PrimitiveAsset.h>
 #include<hgl/scene/asset/GeometryPreset.h>
 #include<hgl/scene/asset/GeometryAssetRegistry.h>
@@ -102,7 +102,7 @@ private:
     /// 材质授权统一走配方：纹理句柄由 `MaterialRecipeRegistry` 按配方文件里的
     /// `[[textures]]` 自动创建，示例不再持有 TextureAsset 指针。
 
-    VertexDataManager *mesh_vdm = nullptr;
+    GeometryBufferPool *mesh_pool = nullptr;
     Geometry *sphere_geometry = nullptr;
     PrimitiveAsset sphere_asset{};
 
@@ -176,15 +176,15 @@ private:
             return LogFail("InitGeometry", "geometry manager is null");
 
         // 借用设备级共享顶点池：关闭时先清几何资产，再由 GeometryManager 释放池。
-        mesh_vdm = geometry_manager->CreateVertexDataManager(CreateStandardGeometryVertexFormat());
-        if (!mesh_vdm)
+        mesh_pool = geometry_manager->CreateGeometryBufferPool(CreateStandardGeometryVertexFormat());
+        if (!mesh_pool)
             return LogFail("InitGeometry", "failed to create shared vertex pool");
 
-        if (!mesh_vdm->Init(HGL_SIZE_1MB, HGL_SIZE_1MB, IndexType::U32))
+        if (!mesh_pool->Init(HGL_SIZE_1MB, HGL_SIZE_1MB, IndexType::U32))
             return LogFail("InitGeometry", "failed to init shared vertex pool");
 
-        // 共享顶点池：几何写进 mesh_vdm，由 GeometryAssetRegistry 按 URI 取得
-        GeometryCreater pc(mesh_vdm);
+        // 共享顶点池：几何写进 mesh_pool，由 GeometryAssetRegistry 按 URI 取得
+        GeometryCreater pc(mesh_pool);
         SharedCreaterScope scope(GetGeometryAssetRegistry(), &pc);
 
         sphere_geometry = GetGeometry("geo:builtin:sphere_64");

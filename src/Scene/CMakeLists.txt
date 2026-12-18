@@ -200,7 +200,7 @@ set(SG_RENDER_FILES ${SG_RENDER_CORE_FILES}
 
 set(SG_GEO_CORE_FILES   ${SG_INCLUDE_PATH}/geo/VKGeometry.h
                         ${SG_INCLUDE_PATH}/geo/MeshletGeometryData.h
-                        ${SG_INCLUDE_PATH}/geo/VertexDataManager.h
+                        ${SG_INCLUDE_PATH}/geo/GeometryBufferPool.h
                         ${SG_INCLUDE_PATH}/geo/VKGeometryData.h
                         ${SG_INCLUDE_PATH}/geo/GeometryVertexFormat.h
                         ${SG_INCLUDE_PATH}/geo/AttributeCompatibility.h
@@ -217,7 +217,7 @@ set(SG_GEO_CORE_FILES   ${SG_INCLUDE_PATH}/geo/VKGeometry.h
                         geo/ClusterUploadRows.cpp
                         geo/ClusterSelectionBuilder.cpp
                         geo/ClusterReferenceCut.cpp
-                        geo/VertexDataManager.cpp
+                        geo/GeometryBufferPool.cpp
                         geo/VKGeometryData.cpp
                         geo/AttributeCompatibilityRegistry.cpp
                         geo/GeometryLoader.cpp

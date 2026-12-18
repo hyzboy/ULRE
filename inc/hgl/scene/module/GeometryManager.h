@@ -6,7 +6,7 @@
 #include<hgl/scene/geo/VKGeometry.h>
 #include<hgl/type/ObjectManager.h>
 #include<hgl/type/ManagedArray.h>
-#include<hgl/scene/geo/VertexDataManager.h>
+#include<hgl/scene/geo/GeometryBufferPool.h>
 
 namespace hgl::scene{
 
@@ -16,7 +16,7 @@ GRAPH_MODULE_CLASS(GeometryManager)
 {
 private:
 
-    ManagedArray<VertexDataManager> vertex_data_managers;
+    ManagedArray<GeometryBufferPool> geometry_buffer_pools;
 
     /// L3-3c：关闭被推迟（设备静默未证明）⇒ 几何与共享池**都**保留，等待重试。
     bool     release_deferred_ = false;
@@ -35,7 +35,7 @@ public:
     /**
      * @brief 借用本模块持有的共享顶点池。
      *
-     * 所有权归 `GeometryManager::vertex_data_managers`，寿命到图形关闭：关闭序列先清几何资产
+     * 所有权归 `GeometryManager::geometry_buffer_pools`，寿命到图形关闭：关闭序列先清几何资产
      * （`GraphicsContext::Close`），再由本模块 `Release()` 统一销毁池。调用方只持有借用指针：
      *
      * - 不得 `delete` / `SAFE_CLEAR`，也不得放进 `AutoDelete`（自动析构不算经过统一退休）；
@@ -45,7 +45,7 @@ public:
      *
      * 关闭期若设备静默未证明，`Release()` 会 fail-closed 保留池并记账，这是预期行为。
      */
-    VertexDataManager *CreateVertexDataManager(const GeometryVertexFormat &);
+    GeometryBufferPool *CreateGeometryBufferPool(const GeometryVertexFormat &);
 
     /**
      * L3-3b：把所有共享顶点池里「已获完成证明」的待退休子范围交回 allocator。
@@ -61,7 +61,7 @@ public:
     /**
      * L3-3b：绑定退休时钟（与纹理/几何资产注册表同一个渲染目标队列）。
      *
-     * 绑定对所有**现有**池立即生效，并在 `CreateVertexDataManager` 时传给新池。
+     * 绑定对所有**现有**池立即生效，并在 `CreateGeometryBufferPool` 时传给新池。
      * 未绑定时子范围仍立刻归还（无证据来源）。
      */
     void SetRetireClockQueue(vk::Queue *queue);

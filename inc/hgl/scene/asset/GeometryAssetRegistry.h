@@ -225,21 +225,21 @@ namespace hgl::scene
         BufferManager * GetBufferManager()const{return buffer_manager;}
 
         /**
-         * @brief 绑定共享顶点池创建器（`GeometryCreater(VertexDataManager*)` 那种）。
+         * @brief 绑定共享顶点池创建器（`GeometryCreater(GeometryBufferPool*)` 那种）。
          *
          * 内置几何体默认走 `CreateGeometryFromSpec(device,bm,...)`，每个几何各建一套私有
-         * VDM/缓冲。想让一批几何共享同一个 `VertexDataManager`（混合缓冲、合并批次等），
+         * GeometryBufferPool/缓冲。想让一批几何共享同一个 `GeometryBufferPool`（混合缓冲、合并批次等），
          * 就先把创建器绑上来，之后的 URI 创建会改走
          * `CreateGeometryFromSpec(creater,spec)` —— 此时**顶点布局由创建器决定**，
          * `format_override` 只影响句柄记录的 `GetVertexFormat()`。
          *
          * 生命周期：本表**不拥有**创建器，创建器必须比它所创建的几何活得久。
          * 共享模式下的正确做法是把创建器绑定到一个**设备级持有**的顶点池
-         * （`GeometryManager::CreateVertexDataManager`），并在创建几何后立刻用
+         * （`GeometryManager::CreateGeometryBufferPool`），并在创建几何后立刻用
          * `SharedCreaterScope` 解除绑定：
          *
          * ```cpp
-         * VertexDataManager *pool = GetManager<GeometryManager>()->CreateVertexDataManager(fmt);
+         * GeometryBufferPool *pool = GetManager<GeometryManager>()->CreateGeometryBufferPool(fmt);
          * GeometryCreater creater(pool);
          * {
          *     SharedCreaterScope scope(registry, &creater);
@@ -338,7 +338,7 @@ namespace hgl::scene
         int GetResidentCount()const;
 
         /// 仍需共享顶点池才能安全销毁的保留项（未清空的句柄 + 在途退休记录）。
-        /// 关闭序列据此判断能否释放池：池先亡会让 VDM 持有的裸指针悬垂。
+        /// 关闭序列据此判断能否释放池：池先亡会让 GeometryBufferPool 持有的裸指针悬垂。
         int GetRetainedCount()const{return assets.GetCount() + retiring.GetCount() + retained_geometry.GetCount();}
 
         /// 拒绝退休而保活的几何数（关闭报告 / 诊断用）。
@@ -727,11 +727,11 @@ namespace hgl::scene
     /**
      * @brief RAII 作用域：把共享顶点池创建器临时绑到注册器上，析构自动还原。
      *
-     * 示例里创建器往往只是某个函数内的临时对象（`GeometryCreater pc(vdm);`），
+     * 示例里创建器往往只是某个函数内的临时对象（`GeometryCreater pc(pool);`），
      * 而注册器是设备级的，不能长期持有它。用本作用域包住「建几何」的那几行即可：
      *
      * ```cpp
-     * GeometryCreater pc(vdm);
+     * GeometryCreater pc(pool);
      * SharedCreaterScope scope(GetGeometryAssetRegistry(), &pc);
      * geom = GetGeometry("geo:builtin:cube");   // 写进共享顶点池
      * ```

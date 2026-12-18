@@ -147,10 +147,10 @@ namespace
           "基类观察指针：托管路径由 ibo_borrow 保活，销毁时与句柄成对清空" },
         { "inc/hgl/scene/geo/VKGeometryData.h", "IndexBuffer *   GetIBO          (){return ibo;}",
           "窗口内取值入口（调用方必须已持有 GeometryData 的借用/所有权）" },
-        { "inc/hgl/scene/geo/VertexDataManager.h", "IndexBuffer *   ibo;",
-          "VDM 路径：无托管句柄，指针就是唯一身份" },
-        { "inc/hgl/scene/geo/VertexDataManager.h", "IndexBuffer *GetIBO(){return ibo;}",
-          "VDM 路径取值入口" },
+        { "inc/hgl/scene/geo/GeometryBufferPool.h", "IndexBuffer *   ibo;",
+          "GeometryBufferPool 路径：无托管句柄，指针就是唯一身份" },
+        { "inc/hgl/scene/geo/GeometryBufferPool.h", "IndexBuffer *GetIBO(){return ibo;}",
+          "GeometryBufferPool 路径取值入口" },
         { "inc/hgl/scene/geo/GeometryCreater.h", "IndexBuffer *   ibo;",
           "创建期暂存：只在创建流程内使用，出表后交给 GeometryData" },
         { "inc/hgl/scene/geo/GeometryCreater.h", "IndexBuffer * GetIBO();",
@@ -161,7 +161,7 @@ namespace
           "创建期窗口内取值（几何刚建好，借用仍持有）" },
         { "src/Scene/geo/GeometryCreater.cpp", "IndexBuffer *GeometryCreater::GetIBO()",
           "创建期取值入口实现" },
-        { "src/Scene/geo/VertexDataManager.cpp",
+        { "src/Scene/geo/GeometryBufferPool.cpp",
           "ibo=static_cast<vk::IndexBuffer *>(ibo_borrow.Get());",
           "分配器路径：借用有效期内取值" },
     };
@@ -408,7 +408,7 @@ namespace
         Check(!ContainsToken(geo_cpp, "HandleOfIBO(ibo)"),
               "GIW-5 不得由裸指针反推托管句柄");
 
-        // VDM 路径必须继续不走托管句柄（否则会凭空造出一个不存在的权威）。
+        // GeometryBufferPool 路径必须继续不走托管句柄（否则会凭空造出一个不存在的权威）。
         Check(ContainsToken(hdr, "return handle.IsValid() ? nullptr : ib;"),
               "GIW-5 窗口收口必须是「有句柄就置空」，不得反过来");
 

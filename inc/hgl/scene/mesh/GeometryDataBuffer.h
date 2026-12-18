@@ -24,7 +24,7 @@ struct GeometryDataBuffer
 
     // 理论上讲，每个VAB绑定时都是可以指定byte offsets的。但是随后Draw时，又可以指定vertexOffset。
     // 在我们支持的两种draw模式中，一种是每个模型一批VAB，所有VAB的offset都是0。
-    // 另一种是使用VDM，为了批量渲染，所有的VAB又必须对齐，所以每个VAB单独指定offset也不可行。
+    // 另一种是使用GeometryBufferPool，为了批量渲染，所有的VAB又必须对齐，所以每个VAB单独指定offset也不可行。
 
     VkDeviceSize *      vab_offset;         //注意：这里的offset是字节偏移，不是顶点偏移
 
@@ -46,7 +46,7 @@ public:
      * 裸指针只用于立即取值；比较与「还是不是同一块缓冲」必须优先用句柄 ——
      * 指针地址可能被复用，句柄含代际，不会把同址重建的新缓冲认成旧缓冲。
      *
-     * VDM / device 直连等非托管路径没有句柄，此时保持无效并退回指针比较；
+     * GeometryBufferPool / device 直连等非托管路径没有句柄，此时保持无效并退回指针比较；
      * 绝不能由裸指针反推句柄，也不能假设它与本体 `BufferObjectHandle` 相等。
      */
     BufferHandle        ibo_handle;
@@ -82,11 +82,11 @@ public:
      */
     vk::IndexBuffer *GetUnmanagedIBO() const { return ibo; }
 
-    VertexDataManager * vdm;             //只是用来区分和比较的，不实际使用
+    GeometryBufferPool * pool;             //只是用来区分和比较的，不实际使用
 
 public:
 
-    GeometryDataBuffer(const uint32_t,vk::IndexBuffer *,VertexDataManager *_v=nullptr,
+    GeometryDataBuffer(const uint32_t,vk::IndexBuffer *,GeometryBufferPool *_v=nullptr,
                        BufferHandle _ibo_handle=BufferHandle());
     ~GeometryDataBuffer();
 
@@ -146,15 +146,15 @@ public:
 
         ptrdiff_t off;
 
-        // Compare vdm pointers
-        if(vdm && geom_data_buffer.vdm)
+        // Compare pool pointers
+        if(pool && geom_data_buffer.pool)
         {
-            if(auto cmp = vdm <=> geom_data_buffer.vdm; cmp != 0)
+            if(auto cmp = pool <=> geom_data_buffer.pool; cmp != 0)
                 return cmp;
         }
-        else if(vdm || geom_data_buffer.vdm)
+        else if(pool || geom_data_buffer.pool)
         {
-            return vdm ? std::strong_ordering::greater : std::strong_ordering::less;
+            return pool ? std::strong_ordering::greater : std::strong_ordering::less;
         }
 
         // Compare vab_count
@@ -184,8 +184,8 @@ public:
         if(geometry_id != other.geometry_id)
             return false;
 
-        // 比较 vdm 指针
-        if(vdm != other.vdm)
+        // 比较 pool 指针
+        if(pool != other.pool)
             return false;
 
         // 比较 vab_count

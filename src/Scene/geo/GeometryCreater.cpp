@@ -7,7 +7,7 @@
 #include<hgl/vk/buffer/IndexBuffer.h>
 #include<hgl/vk/buffer/VertexAttribBuffer.h>
 #include<hgl/scene/geo/VKGeometry.h>
-#include<hgl/scene/geo/VertexDataManager.h>
+#include<hgl/scene/geo/GeometryBufferPool.h>
 #include<hgl/math/geometry/BoundingVolumes.h>
 #include<hgl/scene/geo/VKGeometryData.h>
 #include<hgl/scene/geo/MeshletGeometryData.h>
@@ -22,7 +22,7 @@ GeometryCreater::GeometryCreater(vk::Device *dev,const GeometryVertexFormat &gvf
 {
     device          =dev;
     buffer_manager  =bm;
-    vdm             =nullptr;
+    buffer_pool             =nullptr;
     geometry_vertex_format=gvf;
 
     has_index       =false;
@@ -31,15 +31,15 @@ GeometryCreater::GeometryCreater(vk::Device *dev,const GeometryVertexFormat &gvf
     Clear();
 }
 
-GeometryCreater::GeometryCreater(VertexDataManager *_vdm)
-    :GeometryCreater(_vdm->GetDevice(),_vdm->GetGeometryVertexFormat(),
-                     dynamic_cast<BufferManager *>(_vdm->GetAllocator()))
+GeometryCreater::GeometryCreater(GeometryBufferPool *_pool)
+    :GeometryCreater(_pool->GetDevice(),_pool->GetGeometryVertexFormat(),
+                     dynamic_cast<BufferManager *>(_pool->GetAllocator()))
 {
-    vdm=_vdm;
+    buffer_pool=_pool;
 
-    has_index=vdm->GetIBO();
+    has_index=buffer_pool->GetIBO();
 
-    index_type=vdm->GetIndexType();
+    index_type=buffer_pool->GetIndexType();
 }
 
 GeometryCreater::~GeometryCreater()
@@ -99,11 +99,11 @@ bool GeometryCreater::Init(const AnsiString &pname,const uint32_t vertex_count,c
 
     vertices_number=vertex_count;
 
-    if(vdm)
+    if(buffer_pool)
     {
-        geometry_data=CreateGeometryData(vdm,geometry_vertex_format,vertices_number);
+        geometry_data=CreateGeometryData(buffer_pool,geometry_vertex_format,vertices_number);
 
-        index_type=vdm->GetIndexType();
+        index_type=buffer_pool->GetIndexType();
     }
     else
     {
@@ -388,11 +388,11 @@ Geometry *GeometryCreater::Create()
     if (bm && bm->GetGraphicsContext())
     {
         auto *gc = bm->GetGraphicsContext();
-        auto *dev = device ? device : (vdm ? vdm->GetDevice() : nullptr);
+        auto *dev = device ? device : (buffer_pool ? buffer_pool->GetDevice() : nullptr);
         if (gc && dev)
         {
-            if (auto *pool = gc->GetGlobalSSBOBufferRegistry())
-                geometry->RegisterMeshDrawParams(pool, dev);
+            if (auto *ssbo_registry = gc->GetGlobalSSBOBufferRegistry())
+                geometry->RegisterMeshDrawParams(ssbo_registry, dev);
         }
     }
 
@@ -471,8 +471,8 @@ Geometry *CreateGeometry(vk::Device *device, const GeometryVertexFormat &geometr
         auto *gc = bm->GetGraphicsContext();
         if (gc && device)
         {
-            if (auto *pool = gc->GetGlobalSSBOBufferRegistry())
-                geometry->RegisterMeshDrawParams(pool, device);
+            if (auto *ssbo_registry = gc->GetGlobalSSBOBufferRegistry())
+                geometry->RegisterMeshDrawParams(ssbo_registry, device);
         }
     }
 

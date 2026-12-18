@@ -69,7 +69,7 @@ namespace hgl::scene
         // 内置几何体：纯内存计算，没有可等待的 IO，直接建。
         if(spec.kind==GeometryAssetKind::Builtin)
         {
-            // 共享顶点池优先：布局由创建器决定，写进它自己那套 VDM/缓冲。
+            // 共享顶点池优先：布局由创建器决定，写进它自己那套 GeometryBufferPool/缓冲。
             GeometryCreater *creater=registry?registry->GetSharedCreater():nullptr;
 
             Geometry *geo=creater

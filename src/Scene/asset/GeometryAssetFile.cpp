@@ -190,9 +190,9 @@ namespace hgl::scene
 
         if (spec.kind == GeometryAssetKind::File)
         {
-            // 文件来源要自己管 VDM/缓冲池，无法塞进外部 creater。
+            // 文件来源要自己管 GeometryBufferPool/缓冲池，无法塞进外部 creater。
             // 调用方应改用 (device,bm) 重载或走异步流送。
-            MLogErrorF(GeometryAsset,"CreateGeometryFromSpec(creater): file-side geometry needs its own VDM, use the device overload");
+            MLogErrorF(GeometryAsset,"CreateGeometryFromSpec(creater): file-side geometry needs its own GeometryBufferPool, use the device overload");
             return nullptr;
         }
 

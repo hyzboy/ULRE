@@ -25,7 +25,7 @@
 #include<hgl/ecs/systems/tick/TransformSystem.h>
 #include<hgl/scene/module/SSBOBufferRegistry.h>
 #include<hgl/graph/CameraInfo.h>
-#include<hgl/scene/geo/VertexDataManager.h>
+#include<hgl/scene/geo/GeometryBufferPool.h>
 
 #include<hgl/scene/render/RenderContext.h>
 #include<hgl/scene/core/GraphicsContext.h>

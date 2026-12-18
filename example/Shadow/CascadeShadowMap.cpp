@@ -3,7 +3,7 @@
 #include "../Shared/ExampleAppBase.h"
 #include <hgl/vk/VKRenderTarget.h>
 #include <hgl/vk/VKTexture.h>
-#include <hgl/scene/geo/VertexDataManager.h>
+#include <hgl/scene/geo/GeometryBufferPool.h>
 #include <hgl/scene/asset/PrimitiveAsset.h>
 #include <hgl/scene/asset/GeometryPreset.h>
 #include <hgl/scene/render/RenderTargetDesc.h>
@@ -165,7 +165,7 @@ private:
     std::shared_ptr<LightSystem>           light_system;
     std::shared_ptr<MainLightShadowSystem> main_light_shadow_system;
 
-    VertexDataManager *vdm = nullptr; // Borrowed from GeometryManager.
+    GeometryBufferPool *pool = nullptr; // Borrowed from GeometryManager.
 
     /// 材质授权统一走配方：三张数组纹理的句柄由 `MaterialRecipeRegistry` 按配方文件
     /// 里的 `[[textures]]` 自动创建（`Resident`：数组层由 `texarray:` 规约一次性装配）。
@@ -861,26 +861,26 @@ private:
         return true;
     }
 
-    bool InitVDM()
+    bool InitGeometryBufferPool()
     {
         auto *geometry_manager = GetManager<GeometryManager>();
         if (!geometry_manager)
         {
-            GLogError(u8"[CSM] InitVDM: no GeometryManager");
+            GLogError(u8"[CSM] InitGeometryBufferPool: no GeometryManager");
             return false;
         }
 
-        vdm = geometry_manager->CreateVertexDataManager(
+        pool = geometry_manager->CreateGeometryBufferPool(
             CreateStandardTextureArrayGeometryVertexFormat());
-        if (!vdm)
+        if (!pool)
         {
-            GLogError(u8"[CSM] InitVDM: failed to create shared vertex pool");
+            GLogError(u8"[CSM] InitGeometryBufferPool: failed to create shared vertex pool");
             return false;
         }
 
-        if (!vdm->Init(HGL_SIZE_1MB * 4, HGL_SIZE_1MB * 4, IndexType::U32))
+        if (!pool->Init(HGL_SIZE_1MB * 4, HGL_SIZE_1MB * 4, IndexType::U32))
         {
-            GLogError(u8"[CSM] InitVDM: failed to initialize shared vertex pool");
+            GLogError(u8"[CSM] InitGeometryBufferPool: failed to initialize shared vertex pool");
             return false;
         }
         return true;
@@ -890,8 +890,8 @@ private:
     {
         using namespace inline_geometry;
 
-        // 共享顶点池：全部几何写进同一个 VertexDataManager
-        GeometryCreater pc(vdm);
+        // 共享顶点池：全部几何写进同一个 GeometryBufferPool
+        GeometryCreater pc(pool);
         SharedCreaterScope scope(GetGeometryAssetRegistry(), &pc);
 
         builtin_geometries[0] = GetGeometry("geo:builtin:sphere_64");
@@ -1532,7 +1532,7 @@ public:
 
         if (!InitMaterial())
             return false;
-        if (!InitVDM())
+        if (!InitGeometryBufferPool())
             return false;
         if (!CreateGeometries())
             return false;

@@ -1,14 +1,14 @@
 // MixedBufferMeshes — BasicLitMeshes 的变体：
-// 前半（7 个）Geometry 用共享 VertexDataManager（VDM）大缓冲池创建（同 BasicLitMeshes），
+// 前半（7 个）Geometry 用共享 GeometryBufferPool 大缓冲池创建（同 BasicLitMeshes），
 // 后半（7 个）Geometry 用每几何独立的私有缓冲创建（同 RenderToTexture/MaterialRecipeEntry），
 // 两批使用完全同一套材质（同一 MaterialRecipe / 同一材质 SSBO 行 / 同一组纹理）。
-// 用途：验证 ECS 渲染在同一材质 batch 内混绘 VDM 池几何与私有缓冲几何。
+// 用途：验证 ECS 渲染在同一材质 batch 内混绘共享池几何与私有缓冲几何。
 
 #include<hgl/app/WorkManager.h>
 #include "../Shared/ExampleBoundedRun.h"
 #include<hgl/scene/asset/PrimitiveAsset.h>
 #include<hgl/scene/asset/GeometryPreset.h>
-#include<hgl/scene/geo/VertexDataManager.h>
+#include<hgl/scene/geo/GeometryBufferPool.h>
 #include<hgl/scene/geo/InlineGeometry.h>
 #include<hgl/scene/geo/GeometryCreater.h>
 #include<hgl/scene/geo/VKGeometry.h>
@@ -58,11 +58,11 @@ namespace
 namespace
 {
     // 几何数据源——本示例的主题概念，代码/注释/实体名共用同一术语表：
-    //   VDM    —— 共享 VertexDataManager 大缓冲池（BasicLitMeshes 路径）
+    //   SharedPool —— 共享 GeometryBufferPool 大缓冲池（BasicLitMeshes 路径）
     //   Private—— 每几何独立私有缓冲（RenderToTexture 路径）
     enum class MeshBufferSource : uint8_t
     {
-        VDM,
+        SharedPool,
         Private,
     };
 
@@ -94,7 +94,7 @@ private:
 
     ::hgl::mtl::MaterialRecipe mesh_recipe{};
     scene::GlobalSSBOBinding material_data_ssbo_accessor{};
-    VertexDataManager* mesh_vdm = nullptr;
+    GeometryBufferPool* mesh_pool = nullptr;
 
     MeshEntry* floor_mesh = nullptr;
 
@@ -134,19 +134,19 @@ private:
         return GetMaterialDataBinding(MATERIAL_DATA_URI, MATERIAL_DATA_ROW, material_data_ssbo_accessor);
     }
 
-    bool InitVDM()
+    bool InitGeometryBufferPool()
     {
         auto *geometry_manager = GetManager<GeometryManager>();
         if (!geometry_manager)
             return false;
 
         // 借用设备级共享顶点池：关闭时先清几何资产，再由 GeometryManager 释放池。
-        mesh_vdm = geometry_manager->CreateVertexDataManager(
+        mesh_pool = geometry_manager->CreateGeometryBufferPool(
             CreateStandardGeometryVertexFormat());
-        if (!mesh_vdm)
+        if (!mesh_pool)
             return false;
 
-        if (!mesh_vdm->Init(HGL_SIZE_1MB, HGL_SIZE_1MB, IndexType::U32))
+        if (!mesh_pool->Init(HGL_SIZE_1MB, HGL_SIZE_1MB, IndexType::U32))
             return false;
 
         return true;
@@ -171,16 +171,16 @@ private:
     {
         using namespace inline_geometry;
 
-        // 创建并登记一个 mesh 条目：按数据源选择顶点池 —— VDM 池切片走共享创建器，
-        // 私有独立缓冲走注册器默认路径（每几何一套私有 VDM/缓冲）。
+        // 创建并登记一个 mesh 条目：按数据源选择顶点池 —— 共享池切片走共享创建器，
+        // 私有独立缓冲走注册器默认路径（每几何一套私有缓冲）。
         // 几何统一按 URI 取得，CreateMeshEntry() 只做资产打包。
-        // 本示例前 7 个几何走 VDM、后 5 个走私有缓冲（同一材质 batch 内两种数据源
+        // 本示例前 7 个几何走共享池、后 5 个走私有缓冲（同一材质 batch 内两种数据源
         // 混绘——本示例的验证主题）。
         auto create_mesh = [this](MeshBufferSource source, const char *uri) -> MeshEntry*
         {
             Geometry* geometry = nullptr;
 
-            if (source == MeshBufferSource::VDM)
+            if (source == MeshBufferSource::SharedPool)
             {
                 geometry = GetGeometry(uri);
             }
@@ -198,47 +198,47 @@ private:
 
 
         {
-            GeometryCreater pc(mesh_vdm);
+            GeometryCreater pc(mesh_pool);
             SharedCreaterScope scope(GetGeometryAssetRegistry(), &pc);
 
-            // ===== VDM 池组：共享 VertexDataManager 大缓冲（7 个，段偏移寻址） =====
+            // ===== 共享池组：GeometryBufferPool 大缓冲（7 个，段偏移寻址） =====
             {
-                floor_mesh = create_mesh(MeshBufferSource::VDM, "geo:builtin:plane_square");
+                floor_mesh = create_mesh(MeshBufferSource::SharedPool, "geo:builtin:plane_square");
                 if (!floor_mesh)
                     return false;
             }
 
             {
-                if (!create_mesh(MeshBufferSource::VDM, "geo:builtin:sphere_64"))
+                if (!create_mesh(MeshBufferSource::SharedPool, "geo:builtin:sphere_64"))
                     return false;
             }
 
             {
-                if (!create_mesh(MeshBufferSource::VDM, "geo:builtin:dome_64"))
-                    return false;
-            }
-
-            {
-
-                if (!create_mesh(MeshBufferSource::VDM, "geo:builtin:cone"))
+                if (!create_mesh(MeshBufferSource::SharedPool, "geo:builtin:dome_64"))
                     return false;
             }
 
             {
 
-                if (!create_mesh(MeshBufferSource::VDM, "geo:builtin:cylinder_big"))
+                if (!create_mesh(MeshBufferSource::SharedPool, "geo:builtin:cone"))
                     return false;
             }
 
             {
 
-                if (!create_mesh(MeshBufferSource::VDM, "geo:builtin:torus_ring"))
+                if (!create_mesh(MeshBufferSource::SharedPool, "geo:builtin:cylinder_big"))
                     return false;
             }
 
             {
 
-                if (!create_mesh(MeshBufferSource::VDM, "geo:builtin:hollow_cylinder_big"))
+                if (!create_mesh(MeshBufferSource::SharedPool, "geo:builtin:torus_ring"))
+                    return false;
+            }
+
+            {
+
+                if (!create_mesh(MeshBufferSource::SharedPool, "geo:builtin:hollow_cylinder_big"))
                     return false;
             }
 
@@ -326,10 +326,10 @@ private:
             // [A5a] 可见性真值已收敛到实体级（默认即可见）：原组件级 SetVisible(true) 等义调用已删
         }
 
-        // 环绕地板一圈摆放其余 mesh（VDM 半圈 / Private 半圈，同材质混绘对比）。
+        // 环绕地板一圈摆放其余 mesh（共享池半圈 / Private 半圈，同材质混绘对比）。
         const size_t ring_count = meshes.size() > 1 ? (meshes.size() - 1) : 1;
         size_t ring_slot = 0;          // 环位序号（决定摆放角度）
-        size_t vdm_seq = 0;            // 组内序号（实体名后缀，便于 RenderDoc 对号）
+        size_t pool_seq = 0;            // 组内序号（实体名后缀，便于 RenderDoc 对号）
         size_t private_seq = 0;
 
         for (auto& mesh_ptr : meshes)
@@ -338,12 +338,12 @@ private:
             if (!rm || rm == floor_mesh)
                 continue;
 
-            const MeshBufferSource source = (rm->geometry && rm->geometry->GetVDM() != nullptr)
-                                          ? MeshBufferSource::VDM
+            const MeshBufferSource source = (rm->geometry && rm->geometry->GetGeometryBufferPool() != nullptr)
+                                          ? MeshBufferSource::SharedPool
                                           : MeshBufferSource::Private;
 
-            std::string mesh_name = (source == MeshBufferSource::VDM) ? "Mesh_VDM_" : "Mesh_Private_";
-            mesh_name += std::to_string((source == MeshBufferSource::VDM) ? vdm_seq++ : private_seq++);
+            std::string mesh_name = (source == MeshBufferSource::SharedPool) ? "Mesh_Pool_" : "Mesh_Private_";
+            mesh_name += std::to_string((source == MeshBufferSource::SharedPool) ? pool_seq++ : private_seq++);
 
             auto* entity = ecs_context->CreateEntity<Entity>(mesh_name);
             auto transform = ecs_context->Spatial().GetTransform(ecs_context->Spatial().CreateTransform(entity->GetEntityID(), Mobility::Static));
@@ -378,7 +378,7 @@ private:
         if (!ecs_context)
             return false;
 
-        if (!InitVDM())
+        if (!InitGeometryBufferPool())
             return false;
 
         if (!CreateGeometryMesh())
@@ -432,5 +432,5 @@ public:
 
 int os_main(int argc, os_char** argv)
 {
-    return RunFramework<MixedBufferMeshesApp>(OS_TEXT("Mixed VDM/Private Meshes"), argc, argv, 1280, 720);
+    return RunFramework<MixedBufferMeshesApp>(OS_TEXT("Mixed Pool/Private Meshes"), argc, argv, 1280, 720);
 }

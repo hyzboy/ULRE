@@ -27,7 +27,7 @@
 #include <hgl/vk/buffer/IndexBuffer.h>
 #include <hgl/scene/module/BufferManager.h>
 #include <hgl/scene/core/GraphicsContext.h>
-#include <hgl/scene/geo/VertexDataManager.h>
+#include <hgl/scene/geo/GeometryBufferPool.h>
 #include <hgl/core/ResourceDomain.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/thread/Thread.h>
@@ -110,8 +110,8 @@ namespace
     static_assert(std::is_same_v<decltype(((const GraphicsContext *)nullptr)->GetBufferHandleDomain()), uint64>,
                   "rhp-buffer-owner Buffer 域身份必须可被外部普查");
 
-    static_assert(std::is_same_v<decltype(((VertexDataManager *)nullptr)->GetIBO()), IndexBuffer *>,
-                  "rhp-buffer-owner VDM 对外仍是观察指针（所有权在句柄表/自持路径里）");
+    static_assert(std::is_same_v<decltype(((GeometryBufferPool *)nullptr)->GetIBO()), IndexBuffer *>,
+                  "rhp-buffer-owner GeometryBufferPool 对外仍是观察指针（所有权在句柄表/自持路径里）");
 
     // ── 替身载荷：只置子类判别位，不触碰任何 Vulkan 对象 ──────────────────
     struct FakeBuffer : public BufferOwner
@@ -485,7 +485,7 @@ namespace
         const BufferHandle owner_handle = Register(map, shared);
         Check(owner_handle.IsValid(), "BO-9 共享 IBO 必须登记成功");
 
-        // 所有者（VDM）持带租约借用；两个几何体只持非拥有观察指针。
+        // 所有者（GeometryBufferPool）持带租约借用；两个几何体只持非拥有观察指针。
         BufferBorrow owner_borrow(map, owner_handle);
         Check(bool(owner_borrow), "BO-9 所有者借用必须成功");
 
@@ -2670,27 +2670,27 @@ namespace
         // 26b：GeometryDataPrivateBufferBM 已句柄化
         Check(SegmentContains(gd_src,
                               "class GeometryDataPrivateBufferBM",
-                              "class GeometryDataVDM",
+                              "class GeometryDataPool",
                               "ibo_handle"),
               "BO-26 GeometryDataPrivateBufferBM 必须持有 ibo_handle");
 
-        // 26c：VertexDataManager 双路径析构（allocator 归还 / device SAFE_CLEAR）
-        AnsiString vdm_src;
-        if (!ReadSource(OS_TEXT("src/Scene/geo/VertexDataManager.cpp"), vdm_src))
+        // 26c：GeometryBufferPool 双路径析构（allocator 归还 / device SAFE_CLEAR）
+        AnsiString pool_src;
+        if (!ReadSource(OS_TEXT("src/Scene/geo/GeometryBufferPool.cpp"), pool_src))
         {
-            Check(false, "BO-26 VertexDataManager.cpp 必须可读");
+            Check(false, "BO-26 GeometryBufferPool.cpp 必须可读");
             return;
         }
-        Check(SegmentContains(vdm_src,
-                              "VertexDataManager::~VertexDataManager()",
-                              "VertexDataManager destroyed.",
+        Check(SegmentContains(pool_src,
+                              "GeometryBufferPool::~GeometryBufferPool()",
+                              "GeometryBufferPool destroyed.",
                               "ReleaseAllocatorIndexBuffer(ibo_handle)"),
-              "BO-26 VDM 析构 allocator 路径必须归还 IBO 句柄");
-        Check(SegmentContains(vdm_src,
-                              "VertexDataManager::~VertexDataManager()",
-                              "VertexDataManager destroyed.",
+              "BO-26 GeometryBufferPool 析构 allocator 路径必须归还 IBO 句柄");
+        Check(SegmentContains(pool_src,
+                              "GeometryBufferPool::~GeometryBufferPool()",
+                              "GeometryBufferPool destroyed.",
                               "BufferLifecycleAccess::Destroy(ibo)"),
-              "BO-26 VDM 析构 device 路径必须经内部访问器销毁 ibo");
+              "BO-26 GeometryBufferPool 析构 device 路径必须经内部访问器销毁 ibo");
 
         // 26d：GeometryLoader staging 任务级瞬态（finalize 时 delete）
         AnsiString gl_src;
@@ -4258,24 +4258,24 @@ namespace
 
 }//namespace
 
-// L3-3a：VDM 子范围账目与几何归还契约（CPU/源码契约）。
-void TestVDMSuballocationAccountingContract()
+// L3-3a：GeometryBufferPool 子范围账目与几何归还契约（CPU/源码契约）。
+void TestGeometryBufferPoolSuballocationAccountingContract()
 {
-    AnsiString vdm_cpp, geo_data_cpp, range_cpp;
+    AnsiString pool_cpp, geo_data_cpp, range_cpp;
 
-    if (!ReadSource(OS_TEXT("src/Scene/geo/VertexDataManager.cpp"), vdm_cpp)
+    if (!ReadSource(OS_TEXT("src/Scene/geo/GeometryBufferPool.cpp"), pool_cpp)
      || !ReadSource(OS_TEXT("src/Scene/geo/VKGeometryData.cpp"), geo_data_cpp)
      || !ReadSource(OS_TEXT("CMCore/src/Type/RangeAllocator.cpp"), range_cpp))
     {
-        Check(false, "L3-3a VDM/RangeAllocator 源文件必须可读（从仓库根运行本测试）");
+        Check(false, "L3-3a GeometryBufferPool/RangeAllocator 源文件必须可读（从仓库根运行本测试）");
         return;
     }
 
     // ① 占用由通用分段层统一统计；上层不再保留容易分叉的镜像计数器。
-    Check(CountOccurrences(vdm_cpp, "vbo_data_chain.GetStats().allocated") >= 1 &&
-          CountOccurrences(vdm_cpp, "ibo_data_chain.GetStats().allocated") >= 1 &&
-          CountOccurrences(vdm_cpp, "vab_cur_size") == 0 &&
-          CountOccurrences(vdm_cpp, "ibo_cur_size") == 0,
+    Check(CountOccurrences(pool_cpp, "vbo_data_chain.GetStats().allocated") >= 1 &&
+          CountOccurrences(pool_cpp, "ibo_data_chain.GetStats().allocated") >= 1 &&
+          CountOccurrences(pool_cpp, "vab_cur_size") == 0 &&
+          CountOccurrences(pool_cpp, "ibo_cur_size") == 0,
           "L3-3a 通用区间层统一统计占用，DM 不再维护重复计数器");
     Check(SegmentContains(range_cpp, "bool RangeAllocator::Release(const RangeAllocation &allocation)",
                           "bool RangeAllocator::Release(const uint64 offset",
@@ -4290,38 +4290,38 @@ void TestVDMSuballocationAccountingContract()
           "L3-3a 占用只在真实释放后扣减");
 
     // ② 子范围取得失败时不得发布「没有区间」的几何数据。
-    Check(CountOccurrences(geo_data_cpp, "vab_allocation=_vdm->AcquireVAB(vc)") == 1 &&
+    Check(CountOccurrences(geo_data_cpp, "vab_allocation=_pool->AcquireVAB(vc)") == 1 &&
           CountOccurrences(geo_data_cpp, "if(!vab_allocation.IsValid())") >= 1,
-          "L3-3a VDM 无效或池满时不得解引用空管理器");
+          "L3-3a GeometryBufferPool 无效或池满时不得解引用空管理器");
     Check(CountOccurrences(geo_data_cpp, "HasSubranges() const") >= 1,
           "L3-3a 必须提供「子范围是否完整」的判据");
-    Check(SegmentContains(geo_data_cpp, "GeometryData *CreateGeometryData(VertexDataManager *vdm",
+    Check(SegmentContains(geo_data_cpp, "GeometryData *CreateGeometryData(GeometryBufferPool *pool",
                           "}//namespace hgl::scene",
                           "GeometryDataLifecycleAccess::Destroy(data);"),
           "L3-3a 子范围申请失败必须丢弃对象并返回 nullptr，不得发布半成品");
     Check(SegmentContains(geo_data_cpp, "int32_t             GetVertexOffset",
-                          "VertexDataManager * GetVDM",
+                          "GeometryBufferPool * GetGeometryBufferPool",
                           "vab_allocation.IsValid() ? static_cast<int32_t>(vab_allocation.GetOffset()) : 0"),
           "L3-3a GetVertexOffset 必须对无效句柄 fail-closed（返回 0）");
-    Check(CountOccurrences(geo_data_cpp, "if(!vdm || !vab_allocation.IsValid())") >= 1,
+    Check(CountOccurrences(geo_data_cpp, "if(!pool || !vab_allocation.IsValid())") >= 1,
           "L3-3a CreateVAB 必须先校验子范围已取得");
 
     // ③ 析构必须恰好归还一次，且把失败如实记录（不假装已归还）。
-    Check(SegmentContains(geo_data_cpp, "~GeometryDataVDM()",
+    Check(SegmentContains(geo_data_cpp, "~GeometryDataPool()",
                           "VAB *CreateVAB",
                           "if(ib_allocation.IsValid())") &&
-          SegmentContains(geo_data_cpp, "~GeometryDataVDM()",
+          SegmentContains(geo_data_cpp, "~GeometryDataPool()",
                           "VAB *CreateVAB",
                           "                ib_allocation=RangeAllocation();"),
           "L3-3a IB 归还后必须置空，避免二次归还");
-    Check(SegmentContains(geo_data_cpp, "~GeometryDataVDM()",
+    Check(SegmentContains(geo_data_cpp, "~GeometryDataPool()",
                           "VAB *CreateVAB",
                           "IB 子范围归还未被受理"),
           "L3-3a 归还失败必须如实记录，不能静默当成已归还");
 }
 
 // L3-3c：池所有者关闭顺序与可重试状态。
-void TestVDMPoolShutdownOrderContract()
+void TestGeometryBufferPoolShutdownOrderContract()
 {
     AnsiString geo_mgr_cpp, geo_mgr_hdr;
 
@@ -4350,67 +4350,67 @@ void TestVDMPoolShutdownOrderContract()
           CountOccurrences(geo_mgr_hdr, "rm_geometry") == 0,
           "L3-3c 双轨几何表必须删除（几何所有权唯一属 GeometryAssetRegistry）");
     Check(OrderedBefore(geo_mgr_cpp, "CollectRetiredRanges(UINT64_MAX);",
-                        "vertex_data_managers.Clear();"),
+                        "geometry_buffer_pools.Clear();"),
           "L3-3c 静默证明后先收集挂起子范围，再销毁池");
 
     // ③ 成功关闭必须清掉推迟状态，避免宿主误判。
-    Check(SegmentContains(geo_mgr_cpp, "vertex_data_managers.Clear();",
+    Check(SegmentContains(geo_mgr_cpp, "geometry_buffer_pools.Clear();",
                           "uint32_t GeometryManager::CollectRetiredRanges",
                           "release_deferred_ = false"),
           "L3-3c 成功关闭必须清掉推迟状态");
 }
 
-// L3-3b：VDM 子范围的「完成后才复用」机制契约。
-void TestVDMDeferredRetirementContract()
+// L3-3b：GeometryBufferPool 子范围的「完成后才复用」机制契约。
+void TestGeometryBufferPoolDeferredRetirementContract()
 {
-    AnsiString vdm_hdr, vdm_cpp, geo_data_cpp, geo_mgr_cpp;
+    AnsiString pool_hdr, pool_cpp, geo_data_cpp, geo_mgr_cpp;
 
-    if (!ReadSource(OS_TEXT("inc/hgl/scene/geo/VertexDataManager.h"), vdm_hdr)
-     || !ReadSource(OS_TEXT("src/Scene/geo/VertexDataManager.cpp"), vdm_cpp)
+    if (!ReadSource(OS_TEXT("inc/hgl/scene/geo/GeometryBufferPool.h"), pool_hdr)
+     || !ReadSource(OS_TEXT("src/Scene/geo/GeometryBufferPool.cpp"), pool_cpp)
      || !ReadSource(OS_TEXT("src/Scene/geo/VKGeometryData.cpp"), geo_data_cpp)
      || !ReadSource(OS_TEXT("src/Scene/module/GeometryManager.cpp"), geo_mgr_cpp))
     {
-        Check(false, "L3-3b VDM 源文件必须可读（从仓库根运行本测试）");
+        Check(false, "L3-3b GeometryBufferPool 源文件必须可读（从仓库根运行本测试）");
         return;
     }
 
-    Check(CountOccurrences(vdm_hdr, "bool RetireIB(") == 1 &&
-          CountOccurrences(vdm_hdr, "bool RetireVAB(") == 1 &&
-          CountOccurrences(vdm_hdr, "CollectRetiredRanges(") >= 1 &&
-          CountOccurrences(vdm_hdr, "RangeAllocation") >= 1,
+    Check(CountOccurrences(pool_hdr, "bool RetireIB(") == 1 &&
+          CountOccurrences(pool_hdr, "bool RetireVAB(") == 1 &&
+          CountOccurrences(pool_hdr, "CollectRetiredRanges(") >= 1 &&
+          CountOccurrences(pool_hdr, "RangeAllocation") >= 1,
           "L3-3b 必须提供「带证据阈值的退休 + 显式收集」入口，并以低层区间句柄作为标识");
 
     // 退休不得直接归还：挂进待回收表，只有收集入口在证据覆盖后才 Release。
-    Check(SegmentContains(vdm_cpp, "bool VertexDataManager::RetireIB",
-                          "uint32_t VertexDataManager::CollectRetiredRanges",
+    Check(SegmentContains(pool_cpp, "bool GeometryBufferPool::RetireIB",
+                          "uint32_t GeometryBufferPool::CollectRetiredRanges",
                           "pending_ranges.Add("),
           "L3-3b RetireIB 必须挂入待回收表而不是立刻归还");
-    Check(SegmentContains(vdm_cpp, "bool VertexDataManager::RetireVAB",
-                          "uint32_t VertexDataManager::CollectRetiredRanges",
+    Check(SegmentContains(pool_cpp, "bool GeometryBufferPool::RetireVAB",
+                          "uint32_t GeometryBufferPool::CollectRetiredRanges",
                           "pending_ranges.Add("),
           "L3-3b RetireVAB 必须挂入待回收表而不是立刻归还");
-    Check(SegmentContains(vdm_cpp, "uint32_t VertexDataManager::CollectRetiredRanges",
-                          "uint32_t VertexDataManager::PendingRangeCount",
+    Check(SegmentContains(pool_cpp, "uint32_t GeometryBufferPool::CollectRetiredRanges",
+                          "uint32_t GeometryBufferPool::PendingRangeCount",
                           "same_clock"),
           "L3-3b 队列身份不一致时不得放行待退休子范围");
-    Check(SegmentContains(vdm_cpp, "uint32_t VertexDataManager::CollectRetiredRanges",
-                          "uint32_t VertexDataManager::PendingRangeCount",
+    Check(SegmentContains(pool_cpp, "uint32_t GeometryBufferPool::CollectRetiredRanges",
+                          "uint32_t GeometryBufferPool::PendingRangeCount",
                           "proven_epoch < pending.epoch"),
           "L3-3b 证明未覆盖时必须继续保留（不提前复用）");
-    Check(SegmentContains(vdm_cpp, "uint32_t VertexDataManager::CollectRetiredRanges",
-                          "uint32_t VertexDataManager::PendingRangeCount",
+    Check(SegmentContains(pool_cpp, "uint32_t GeometryBufferPool::CollectRetiredRanges",
+                          "uint32_t GeometryBufferPool::PendingRangeCount",
                           "ReleaseIB(pending.allocation)"),
           "L3-3b 证明覆盖后必须经统一归还路径交回 allocator");
 
     // 几何数据：有阈值才推迟，没有阈值维持历史行为（不得悄悄改成永久挂起）。
-    Check(SegmentContains(geo_data_cpp, "~GeometryDataVDM()", "VAB *CreateVAB",
+    Check(SegmentContains(geo_data_cpp, "~GeometryDataPool()", "VAB *CreateVAB",
                           "(epoch != UINT64_MAX)"),
           "L3-3b 只有拿到证据阈值时才推迟归还");
-    Check(CountOccurrences(geo_data_cpp, "vdm->RetireIB(ib_allocation,epoch)") == 1 &&
-          CountOccurrences(geo_data_cpp, "vdm->RetireVAB(vab_allocation,epoch)") == 1,
-          "L3-3b 推迟路径必须把阈值传给 VDM");
+    Check(CountOccurrences(geo_data_cpp, "pool->RetireIB(ib_allocation,epoch)") == 1 &&
+          CountOccurrences(geo_data_cpp, "pool->RetireVAB(vab_allocation,epoch)") == 1,
+          "L3-3b 推迟路径必须把阈值传给 GeometryBufferPool");
 
-    Check(SegmentContains(vdm_cpp, "VertexDataManager::~VertexDataManager()",
+    Check(SegmentContains(pool_cpp, "GeometryBufferPool::~GeometryBufferPool()",
                           "if (allocator)",
                           "CollectRetiredRanges(UINT64_MAX)"),
           "L3-3b 池销毁必须先把挂起子范围收干净（账目完整，不带出析构）");
@@ -4429,24 +4429,24 @@ void TestVDMDeferredRetirementContract()
         return;
     }
 
-    Check(CountOccurrences(vdm_hdr, "SetRetireClockQueue(") == 1 &&
-          CountOccurrences(vdm_hdr, "GetRetireEpoch()const") == 1,
-          "L3-3b VDM 必须能绑定退休时钟并按提交序号给出阈值");
-    Check(SegmentContains(vdm_cpp, "RangeAllocation VertexDataManager::AcquireIB",
-                          "bool VertexDataManager::ReleaseIB",
+    Check(CountOccurrences(pool_hdr, "SetRetireClockQueue(") == 1 &&
+          CountOccurrences(pool_hdr, "GetRetireEpoch()const") == 1,
+          "L3-3b GeometryBufferPool 必须能绑定退休时钟并按提交序号给出阈值");
+    Check(SegmentContains(pool_cpp, "RangeAllocation GeometryBufferPool::AcquireIB",
+                          "bool GeometryBufferPool::ReleaseIB",
                           "CollectRetiredRanges(retire_clock_queue->GetProvenCompletedSerial())"),
           "L3-3b 复用前必须按已证明水位线回收（IB）");
-    Check(SegmentContains(vdm_cpp, "RangeAllocation VertexDataManager::AcquireVAB",
-                              "bool VertexDataManager::ReleaseVAB",
+    Check(SegmentContains(pool_cpp, "RangeAllocation GeometryBufferPool::AcquireVAB",
+                              "bool GeometryBufferPool::ReleaseVAB",
                           "CollectRetiredRanges(retire_clock_queue->GetProvenCompletedSerial())"),
           "L3-3b 复用前必须按已证明水位线回收（VAB）");
 
-    Check(SegmentContains(geo_data_cpp, "~GeometryDataVDM()", "VAB *CreateVAB",
-                          "epoch = vdm->GetRetireEpoch()"),
+    Check(SegmentContains(geo_data_cpp, "~GeometryDataPool()", "VAB *CreateVAB",
+                          "epoch = pool->GetRetireEpoch()"),
           "L3-3b 阈值必须在销毁时刻取样（不早于最后一次可能引用）");
     Check(SegmentContains(geo_mgr_cpp, "void GeometryManager::SetRetireClockQueue",
                           "void GeometryManager::Release()",
-                          "vdm->SetRetireClockQueue(queue)"),
+                          "pool->SetRetireClockQueue(queue)"),
           "L3-3b 时钟绑定必须对现有池生效");
     Check(SegmentContains(geo_mgr_cpp, "void GeometryManager::PumpRetiredRanges",
                           "}//namespace hgl::scene",
@@ -4455,7 +4455,7 @@ void TestVDMDeferredRetirementContract()
     Check(SegmentContains(runner_src, "if (auto *geometry_manager = graphics->GetGeometryManager())",
                           "geometry_registry->SetRetireClockQueue(queue);",
                           "geometry_manager->SetRetireClockQueue(queue);"),
-          "L3-3b 生产路径必须把渲染目标队列绑定为 VDM 退休时钟");
+          "L3-3b 生产路径必须把渲染目标队列绑定为 GeometryBufferPool 退休时钟");
 }
 
 // L3-4a：Text 绘制必须为每张自有表提供用途证据。
@@ -4661,9 +4661,9 @@ int main()
     TestUseIndexAccessContract();
     TestOffscreenUseConvergeContract();
     TestChokeCoverageContract();
-    TestVDMSuballocationAccountingContract();
-    TestVDMDeferredRetirementContract();
-    TestVDMPoolShutdownOrderContract();
+    TestGeometryBufferPoolSuballocationAccountingContract();
+    TestGeometryBufferPoolDeferredRetirementContract();
+    TestGeometryBufferPoolShutdownOrderContract();
     TestTextDrawUseContract();
     TestTextSSBOResizeContract();
     TestTextTeardownContract();

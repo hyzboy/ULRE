@@ -36,7 +36,7 @@ GeometryManager::~GeometryManager()
     }
 }
 
-VertexDataManager *GeometryManager::CreateVertexDataManager(const GeometryVertexFormat &format)
+GeometryBufferPool *GeometryManager::CreateGeometryBufferPool(const GeometryVertexFormat &format)
 {
     GraphicsContext *context=GetGraphicsContext();
     if(!context)
@@ -44,7 +44,7 @@ VertexDataManager *GeometryManager::CreateVertexDataManager(const GeometryVertex
         MLogErrorF(SceneModule,"[GeometryManager] shared vertex pool requires GraphicsContext");
         return nullptr;
     }
-    if(!context->AdmissionsAllowed("GeometryManager::CreateVertexDataManager"))
+    if(!context->AdmissionsAllowed("GeometryManager::CreateGeometryBufferPool"))
         return nullptr;
 
     BufferManager *buffers=context->GetBufferManager();
@@ -54,32 +54,32 @@ VertexDataManager *GeometryManager::CreateVertexDataManager(const GeometryVertex
         return nullptr;
     }
 
-    VertexDataManager *vdm=vertex_data_managers.Create(buffers,format);
+    GeometryBufferPool *pool=geometry_buffer_pools.Create(buffers,format);
 
     // L3-3b：时钟先于池创建时也必须对新池生效 —— 模块级时钟是唯一权威来源，
     // 否则「帧泵之前新建的池」会在未绑定状态下把子范围立刻交回复用池。
-    if(vdm && retire_clock_queue_)
-        vdm->SetRetireClockQueue(retire_clock_queue_);
+    if(pool && retire_clock_queue_)
+        pool->SetRetireClockQueue(retire_clock_queue_);
 
-    return vdm;
+    return pool;
 }
 
 void GeometryManager::SetRetireClockQueue(vk::Queue *queue)
 {
     retire_clock_queue_=queue;
 
-    for(int i=0;i<vertex_data_managers.GetCount();++i)
+    for(int i=0;i<geometry_buffer_pools.GetCount();++i)
     {
-        VertexDataManager *vdm=vertex_data_managers[i];
+        GeometryBufferPool *pool=geometry_buffer_pools[i];
 
-        if(vdm)
-            vdm->SetRetireClockQueue(queue);
+        if(pool)
+            pool->SetRetireClockQueue(queue);
     }
 }
 
 void GeometryManager::Release()
 {
-    if(!vertex_data_managers.IsEmpty())
+    if(!geometry_buffer_pools.IsEmpty())
     {
         vk::Device *device=GetDevice();
 
@@ -90,10 +90,10 @@ void GeometryManager::Release()
 
         if(device && !device_silent)
         {
-            // L3-3c：静默未证明 ⇒ 一个都不拆：几何（持有 VDM 子范围）与共享池
+            // L3-3c：静默未证明 ⇒ 一个都不拆：几何（持有 GeometryBufferPool 子范围）与共享池
             // 都保留，并留下可查询的推迟状态，让关闭流程能在可重试阶段再来。
             release_deferred_ = true;
-            retained_pools_   = static_cast<uint32_t>(vertex_data_managers.GetCount());
+            retained_pools_   = static_cast<uint32_t>(geometry_buffer_pools.GetCount());
 
             MLogErrorF(SceneModule,"[GeometryManager] shared vertex pools retained: device quiesce not proven (pools={}); geometry and pools are both kept for retry",
                       retained_pools_);
@@ -108,7 +108,7 @@ void GeometryManager::Release()
     }
 
     // 几何已由 `GeometryAssetRegistry` 在池之前退休；这里只销毁共享池本身（L3-3c）。
-    vertex_data_managers.Clear();
+    geometry_buffer_pools.Clear();
 
     release_deferred_ = false;
     retained_pools_   = 0;
@@ -118,12 +118,12 @@ uint32_t GeometryManager::CollectRetiredRanges(const uint64_t proven_epoch)
 {
     uint32_t released=0;
 
-    for(int i=0;i<vertex_data_managers.GetCount();++i)
+    for(int i=0;i<geometry_buffer_pools.GetCount();++i)
     {
-        VertexDataManager *vdm=vertex_data_managers[i];
+        GeometryBufferPool *pool=geometry_buffer_pools[i];
 
-        if(vdm)
-            released+=vdm->CollectRetiredRanges(proven_epoch);
+        if(pool)
+            released+=pool->CollectRetiredRanges(proven_epoch);
     }
 
     return released;
@@ -133,7 +133,7 @@ void GeometryManager::PumpRetiredRanges()
 {
     // L3-3b：用已证明水位线收一次挂起子范围；未绑定时钟时什么都不做
     //（没有证据就不能声称任何区间可以复用）。
-    if(!retire_clock_queue_ || vertex_data_managers.IsEmpty())
+    if(!retire_clock_queue_ || geometry_buffer_pools.IsEmpty())
         return;
 
     CollectRetiredRanges(retire_clock_queue_->GetProvenCompletedSerial());

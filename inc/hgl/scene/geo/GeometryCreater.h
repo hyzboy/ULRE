@@ -154,7 +154,7 @@ protected:
 
     vk::Device *      device;
     BufferManager *     buffer_manager;
-    VertexDataManager * vdm;
+    GeometryBufferPool * buffer_pool;
 
     GeometryVertexFormat geometry_vertex_format;
 
@@ -185,10 +185,10 @@ protected:
 public:
 
     GeometryCreater(vk::Device *,const GeometryVertexFormat &,BufferManager *bm=nullptr);
-    /// 共享 VDM 的创建器。顶点数据池只持有 `GeometryBufferAllocator` 契约，不再回吐
-    /// `BufferManager`；本层把它转回具体类型（VDM 由 BufferManager 构造时必然成功），
+    /// 共享 GeometryBufferPool 的创建器。该池只持有 `GeometryBufferAllocator` 契约，不再回吐
+    /// `BufferManager`；本层把它转回具体类型（GeometryBufferPool 由 BufferManager 构造时必然成功），
     /// 以便沿用既有的「有 GraphicsContext 就登记全局 SSBO」行为。
-    GeometryCreater(VertexDataManager *);
+    GeometryCreater(GeometryBufferPool *);
     virtual ~GeometryCreater();
 
             /**
@@ -196,7 +196,7 @@ public:
             * @parama name              原始图形名称
             * @parama vertices_count    顶点数量
             * @parama index_count       索引数量
-            * @parama it                索引类型(注：当使用VDM时，此值无效)
+            * @parama it                索引类型(注：当使用GeometryBufferPool时，此值无效)
             */
             bool            Init(const AnsiString &name,
                                  const uint32_t vertices_count,
@@ -205,11 +205,11 @@ public:
             void            SetBufferPolicy(const vk::BufferAllocPolicy policy){buffer_policy=policy;}
             const vk::BufferAllocPolicy GetBufferPolicy()const{return buffer_policy;}
 
-            /// 创建期确定的顶点布局（共享 VDM 时也有效）
+            /// 创建期确定的顶点布局（共享 GeometryBufferPool 时也有效）
             const GeometryVertexFormat & GetVertexFormat()const{return geometry_vertex_format;}
 
-            /// 是否挂在共享 `VertexDataManager` 上（false 表示每几何私有缓冲）
-            const bool      UsesVDM()const{return vdm!=nullptr;}
+            /// 是否挂在共享 `GeometryBufferPool` 上（false 表示每几何私有缓冲）
+            const bool      UsesGeometryBufferPool()const{return buffer_pool!=nullptr;}
 
             void            Clear();                                                                                        ///<清除创建器数据
 
@@ -225,7 +225,7 @@ public: //顶点缓冲区
         void            SetMeshletBuildEnabled(bool enabled) { meshlet_build_enabled = enabled; }
 
         /**
-         * 创建带偏移的 TypedArrayView（自动使用VDM子分配的正确范围）
+         * 创建带偏移的 TypedArrayView（自动使用 GeometryBufferPool 子分配的正确范围）
              * @tparam TypedArrayViewType TypedArrayView类型（如 TypedArrayView3f）
              * @param name 顶点属性名称
              * @return 已绑定到正确偏移/数量的 TypedArrayView
@@ -239,7 +239,7 @@ public: //顶点缓冲区
 
 public: //索引缓冲区
 
-    const   bool            hasIndex()const{return vdm?has_index:index_number>0;}
+    const   bool            hasIndex()const{return buffer_pool?has_index:index_number>0;}
     const   vk::IndexType       GetIndexType()const{return index_type;}
     const   uint32_t        GetIndexCount()const{return index_number;}
 

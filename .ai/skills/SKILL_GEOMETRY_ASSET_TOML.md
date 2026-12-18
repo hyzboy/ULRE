@@ -90,7 +90,7 @@ lod = 0
 ### 4.1 独立几何资产（自管 GPU 资源）
 
 ```cpp
-// 走注册器：句柄拥有自己的 VDM/缓冲，文件来源自动异步
+// 走注册器：句柄拥有自己的缓冲，文件来源自动异步
 auto *geo_asset = gc->GetGeometryAssetRegistry()->GetOrLoad(OS_TEXT("res/geo/unit_sphere.geo.toml"));
 Geometry *geo = geo_asset->GetGeometry();     // 文件来源此时可能还是 nullptr（未就绪）
 
@@ -104,15 +104,15 @@ RenderableBuilder(world, "GoldSphere")
     .Build();
 ```
 
-### 4.2 形状预设（共享 VertexDataManager）
+### 4.2 形状预设（共享 GeometryBufferPool）
 
-一批几何共用一个 VDM 时（示例的合并批次、混合缓冲）**不能**走注册器 —— 那会给每个
-几何各建一套 VDM。这类场合用预设库，只把「形状参数」外置：
+一批几何共用一个 GeometryBufferPool 时（示例的合并批次、混合缓冲）**不能**走注册器 —— 那会给每个
+几何各建一套缓冲。这类场合用预设库，只把「形状参数」外置：
 
 ```cpp
 #include <hgl/scene/asset/GeometryPreset.h>
 
-auto pc = std::make_unique<GeometryCreater>(mesh_vdm);   // VDM 仍由调用方持有
+auto pc = std::make_unique<GeometryCreater>(mesh_pool);   // 共享池仍由调用方持有
 
 Geometry *cube  = CreateGeometryPreset(pc.get(), "cube");
 Geometry *torus = CreateGeometryPreset(pc.get(), "torus_ring");

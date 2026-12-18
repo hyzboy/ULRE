@@ -7,7 +7,7 @@
 // Metallic/roughness gradients control material properties.
 
 #include<hgl/app/WorkManager.h>
-#include<hgl/scene/geo/VertexDataManager.h>
+#include<hgl/scene/geo/GeometryBufferPool.h>
 #include<hgl/scene/asset/PrimitiveAsset.h>
 #include<hgl/scene/asset/GeometryPreset.h>
 #include<hgl/scene/geo/InlineGeometry.h>
@@ -113,7 +113,7 @@ private:
     PrimitiveAsset base_primitives_b[GRID_SIZE]{};
     bool multibatch_enabled = false;
 
-    VertexDataManager * mesh_vdm = nullptr; // Borrowed from GeometryManager.
+    GeometryBufferPool * mesh_pool = nullptr; // Borrowed from GeometryManager.
     Geometry *          builtin_geometries[GEOMETRY_VARIANT_COUNT]{};
     PrimitiveAsset      base_primitives[GEOMETRY_VARIANT_COUNT]{};
 
@@ -263,23 +263,23 @@ private:
         return true;
     }
 
-    bool InitVDM()
+    bool InitGeometryBufferPool()
     {
         auto *geometry_manager = GetManager<GeometryManager>();
         if (!geometry_manager) {
-            GLogError(u8"[PBRGrid] InitVDM: no GeometryManager");
+            GLogError(u8"[PBRGrid] InitGeometryBufferPool: no GeometryManager");
             return false;
         }
 
-        mesh_vdm = geometry_manager->CreateVertexDataManager(
+        mesh_pool = geometry_manager->CreateGeometryBufferPool(
             CreateStandardTextureArrayGeometryVertexFormat());
-        if (!mesh_vdm) {
-            GLogError(u8"[PBRGrid] InitVDM: failed to create shared vertex pool");
+        if (!mesh_pool) {
+            GLogError(u8"[PBRGrid] InitGeometryBufferPool: failed to create shared vertex pool");
             return false;
         }
 
-        if (!mesh_vdm->Init(HGL_SIZE_1MB, HGL_SIZE_1MB, IndexType::U32)) {
-            GLogError(u8"[PBRGrid] InitVDM: failed to initialize shared vertex pool");
+        if (!mesh_pool->Init(HGL_SIZE_1MB, HGL_SIZE_1MB, IndexType::U32)) {
+            GLogError(u8"[PBRGrid] InitGeometryBufferPool: failed to initialize shared vertex pool");
             return false;
         }
         return true;
@@ -301,8 +301,8 @@ private:
             "geo:builtin:cube",
         };
 
-        // 共享顶点池：一批几何写进同一个 VertexDataManager（混合缓冲的前提）
-        GeometryCreater pc(mesh_vdm);
+        // 共享顶点池：一批几何写进同一个 GeometryBufferPool（混合缓冲的前提）
+        GeometryCreater pc(mesh_pool);
         SharedCreaterScope scope(GetGeometryAssetRegistry(), &pc);
 
         for (uint i = 0; i < GEOMETRY_VARIANT_COUNT; ++i)
@@ -512,7 +512,7 @@ public:
         if (!InitMaterial())
             return false;
 
-        if (!InitVDM())
+        if (!InitGeometryBufferPool())
             return false;
 
         if (!CreateBuiltinGeometries())

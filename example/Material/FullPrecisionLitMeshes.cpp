@@ -2,7 +2,7 @@
 #include "../Shared/ExampleBoundedRun.h"
 #include<hgl/scene/asset/PrimitiveAsset.h>
 #include<hgl/scene/asset/GeometryPreset.h>
-#include<hgl/scene/geo/VertexDataManager.h>
+#include<hgl/scene/geo/GeometryBufferPool.h>
 #include<hgl/scene/geo/InlineGeometry.h>
 #include<hgl/scene/geo/GeometryCreater.h>
 #include<hgl/mtl/MaterialResolver.h>
@@ -76,7 +76,7 @@ private:
 
     ::hgl::mtl::MaterialRecipe mesh_recipe{};
     scene::GlobalSSBOBinding material_data_ssbo_accessor{};
-    VertexDataManager* mesh_vdm = nullptr;
+    GeometryBufferPool* mesh_pool = nullptr;
 
     MeshEntry* floor_mesh = nullptr;
 
@@ -116,19 +116,19 @@ private:
         return GetMaterialDataBinding(MATERIAL_DATA_URI, MATERIAL_DATA_ROW, material_data_ssbo_accessor);
     }
 
-    bool InitVDM()
+    bool InitGeometryBufferPool()
     {
         auto *geometry_manager = GetManager<GeometryManager>();
         if (!geometry_manager)
             return false;
 
         // 借用设备级共享顶点池：关闭时先清几何资产，再由 GeometryManager 释放池。
-        mesh_vdm = geometry_manager->CreateVertexDataManager(
+        mesh_pool = geometry_manager->CreateGeometryBufferPool(
             CreateStandardGeometryVertexFormat());
-        if (!mesh_vdm)
+        if (!mesh_pool)
             return false;
 
-        if (!mesh_vdm->Init(HGL_SIZE_1MB, HGL_SIZE_1MB, IndexType::U32))
+        if (!mesh_pool->Init(HGL_SIZE_1MB, HGL_SIZE_1MB, IndexType::U32))
             return false;
 
         return true;
@@ -153,8 +153,8 @@ private:
     {
         using namespace inline_geometry;
 
-        // 共享顶点池：一批几何写进同一个 VertexDataManager
-        GeometryCreater pc(mesh_vdm);
+        // 共享顶点池：一批几何写进同一个 GeometryBufferPool
+        GeometryCreater pc(mesh_pool);
         SharedCreaterScope scope(GetGeometryAssetRegistry(), &pc);
 
         {
@@ -336,7 +336,7 @@ private:
         if (!ecs_context)
             return false;
 
-        if (!InitVDM())
+        if (!InitGeometryBufferPool())
             return false;
 
         if (!CreateGeometryMesh())

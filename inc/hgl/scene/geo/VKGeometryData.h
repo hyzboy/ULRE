@@ -44,7 +44,7 @@ protected:
 protected:
 
     /// 索引缓冲的**非拥有观察指针**：真正的所有权由派生类按创建路径持有
-    /// （device 直连自持裸指针 / BufferManager 句柄表 / VDM 共享块）。
+    /// （device 直连自持裸指针 / BufferManager 句柄表 / GeometryBufferPool 共享块）。
     vk::IndexBuffer *   ibo;
 
     virtual vk::IndexBuffer *CreateIndexBuffer(const uint32_t ic,const vk::IndexType &it,const AnsiString &name)=0;
@@ -53,7 +53,7 @@ protected:
      * 交回上一次 `CreateIndexBuffer` 得到的索引缓冲，并把 `ibo` 置空。
      *
      * 基类**不得**直接 `delete ibo`：BM 路径那样会绕过登记留下悬空身份，
-     * VDM 路径那样会销毁多个几何共享的同一块索引缓冲（跨几何双 free）。
+     * GeometryBufferPool 路径那样会销毁多个几何共享的同一块索引缓冲（跨几何双 free）。
      */
     virtual void DestroyIBO()=0;
 
@@ -111,7 +111,7 @@ public:
     virtual int32_t         GetVertexOffset ()const=0;                      ///<取得顶点偏移(注意是顶点不是字节)
     virtual uint32_t        GetFirstIndex   ()const=0;                      ///<取得第一个索引
 
-    virtual VertexDataManager * GetVDM()const=0;                            ///<取得顶点数据管理器
+    virtual GeometryBufferPool * GetGeometryBufferPool()const=0;                            ///<取得顶点数据管理器
 
             void            UnmapAll();
 
@@ -121,9 +121,9 @@ GeometryData *CreateGeometryData(vk::Device *dev,const GeometryVertexFormat &gvf
 GeometryData *CreateGeometryData(vk::Device *dev,const GeometryVertexFormat &gvf,const uint32_t vc,vk::BufferAllocPolicy policy);
 GeometryData *CreateGeometryData(BufferManager *bm,const GeometryVertexFormat &gvf,const uint32_t vc);
 GeometryData *CreateGeometryData(BufferManager *bm,const GeometryVertexFormat &gvf,const uint32_t vc,vk::BufferAllocPolicy policy);
-GeometryData *CreateGeometryData(VertexDataManager *vdm,const GeometryVertexFormat &gvf,const uint32_t vc);
-/// L3-3b：带完成证据阈值的 VDM 几何数据。`retire_epoch` 是覆盖本几何子范围的
-/// 最后一条用途的提交序号；销毁时按该阈值推迟归还（见 `VertexDataManager::RetireIB/RetireVAB`）。
-GeometryData *CreateGeometryData(VertexDataManager *vdm,const GeometryVertexFormat &gvf,const uint32_t vc,
+GeometryData *CreateGeometryData(GeometryBufferPool *pool,const GeometryVertexFormat &gvf,const uint32_t vc);
+/// L3-3b：带完成证据阈值的 GeometryBufferPool 几何数据。`retire_epoch` 是覆盖本几何子范围的
+/// 最后一条用途的提交序号；销毁时按该阈值推迟归还（见 `GeometryBufferPool::RetireIB/RetireVAB`）。
+GeometryData *CreateGeometryData(GeometryBufferPool *pool,const GeometryVertexFormat &gvf,const uint32_t vc,
                                  const uint64_t retire_epoch);
 }//namespace hgl::scene

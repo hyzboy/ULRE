@@ -5,7 +5,7 @@
 
 #include <hgl/app/WorkManager.h>
 #include <hgl/app/AppExit.h>
-#include <hgl/scene/geo/VertexDataManager.h>
+#include <hgl/scene/geo/GeometryBufferPool.h>
 #include <hgl/scene/geo/GeometryCreater.h>
 #include <hgl/scene/asset/PrimitiveAsset.h>
 #include <hgl/scene/asset/MaterialDataBlockAsset.h>
@@ -66,7 +66,7 @@ class GPUInstancedMultiMeshApp final : public ulre_example::ExampleAppBase
 {
     ECSContext *world = nullptr;
     Entity *camera_entity = nullptr;
-    VertexDataManager *mesh_vdm = nullptr;
+    GeometryBufferPool *mesh_pool = nullptr;
     Geometry *mesh_variants[MESH_VARIANT_COUNT]{};
     PrimitiveAsset mesh_primitives[MESH_VARIANT_COUNT]{};
     ::hgl::mtl::MaterialRecipe recipe{};
@@ -118,11 +118,11 @@ private:
         };
 
         // 借用设备级共享顶点池：关闭时先清几何资产，再由 GeometryManager 释放池。
-        mesh_vdm = geometry_manager->CreateVertexDataManager(gvf);
-        if (!mesh_vdm || !mesh_vdm->Init(HGL_SIZE_1MB, HGL_SIZE_1MB, IndexType::U32))
+        mesh_pool = geometry_manager->CreateGeometryBufferPool(gvf);
+        if (!mesh_pool || !mesh_pool->Init(HGL_SIZE_1MB, HGL_SIZE_1MB, IndexType::U32))
             return false;
 
-        GeometryCreater pc(mesh_vdm);
+        GeometryCreater pc(mesh_pool);
         SharedCreaterScope scope(GetGeometryAssetRegistry(), &pc);
 
         for (uint i = 0; i < MESH_VARIANT_COUNT; ++i)

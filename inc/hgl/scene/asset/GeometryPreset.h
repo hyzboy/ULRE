@@ -17,8 +17,8 @@ namespace hgl::scene
      *
      * | | GeometryAssetRegistry | GeometryPresetLibrary |
      * |---|---|---|
-     * | 谁拥有 GPU 资源 | 句柄（每资产一套 VDM/缓冲） | **调用方的** `GeometryCreater` |
-     * | 适合 | 独立资产、异步流送、图元资产引用 | 一批几何共享同一个 VDM 的场合（示例批次、混合缓冲） |
+     * | 谁拥有 GPU 资源 | 句柄（每资产一套 GeometryBufferPool/缓冲） | **调用方的** `GeometryCreater` |
+     * | 适合 | 独立资产、异步流送、图元资产引用 | 一批几何共享同一个 GeometryBufferPool 的场合（示例批次、混合缓冲） |
      *
      * 为什么需要它：示例里 `CreateCube(pc, &cci)` 这类调用把形状参数硬编码在 C++ 里，
      * 而且必须由调用方保证「同一批几何同布局」。本库只负责**把名字翻译成形状参数**，

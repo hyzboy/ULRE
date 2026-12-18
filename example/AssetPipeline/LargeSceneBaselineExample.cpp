@@ -11,7 +11,7 @@
 // BoneMatrixPool/Geometry/Texture 活跃计数与批次数。
 
 #include <hgl/app/WorkManager.h>
-#include <hgl/scene/geo/VertexDataManager.h>
+#include <hgl/scene/geo/GeometryBufferPool.h>
 #include <hgl/scene/geo/GeometryVertexFormat.h>
 #include <hgl/scene/asset/GeometryAssetRegistry.h>
 #include <hgl/mtl/MaterialResolver.h>

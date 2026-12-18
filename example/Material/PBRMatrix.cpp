@@ -12,7 +12,7 @@
 //   PBRM_PITCH / PBRM_YAW / PBRM_DIST / PBRM_TX / PBRM_Z  相机覆盖（敏感性对照）。
 
 #include<hgl/app/WorkManager.h>
-#include<hgl/scene/geo/VertexDataManager.h>
+#include<hgl/scene/geo/GeometryBufferPool.h>
 #include<hgl/scene/asset/PrimitiveAsset.h>
 #include<hgl/scene/geo/GeometryCreater.h>
 #include<hgl/scene/module/GeometryManager.h>
@@ -90,7 +90,7 @@ private:
 
     ::hgl::mtl::MaterialRecipe matrix_recipe{};
 
-    VertexDataManager * mesh_vdm  = nullptr;
+    GeometryBufferPool * mesh_pool  = nullptr;
     Geometry *          sphere_geo = nullptr;
     PrimitiveAsset      base_primitive{};
 
@@ -111,7 +111,7 @@ private:
         return true;
     }
 
-    bool InitVDM()
+    bool InitGeometryBufferPool()
     {
         auto *geometry_manager = GetManager<GeometryManager>();
         if (!geometry_manager)
@@ -128,14 +128,14 @@ private:
         };
 
         // 借用设备级共享顶点池：关闭时先清几何资产，再由 GeometryManager 释放池。
-        mesh_vdm = geometry_manager->CreateVertexDataManager(gvf);
-        if (!mesh_vdm)
+        mesh_pool = geometry_manager->CreateGeometryBufferPool(gvf);
+        if (!mesh_pool)
         {
             GLogError(u8"PBRMatrix: 共享顶点池创建失败");
             return false;
         }
 
-        if (!mesh_vdm->Init(HGL_SIZE_1MB, HGL_SIZE_1MB, IndexType::U32))
+        if (!mesh_pool->Init(HGL_SIZE_1MB, HGL_SIZE_1MB, IndexType::U32))
         {
             GLogError(u8"PBRMatrix: 共享顶点池初始化失败");
             return false;
@@ -145,7 +145,7 @@ private:
 
     bool CreateSphereGeometry()
     {
-        GeometryCreater pc(mesh_vdm);
+        GeometryCreater pc(mesh_pool);
         SharedCreaterScope scope(GetGeometryAssetRegistry(), &pc);
 
         sphere_geo = GetGeometry("geo:builtin:sphere_64");
@@ -323,7 +323,7 @@ public:
         SetClearColor(Color4f(0.08f, 0.08f, 0.08f, 1.0f));
 
         if (!InitMaterial())  return false;
-        if (!InitVDM())       return false;
+        if (!InitGeometryBufferPool())       return false;
         if (!CreateSphereGeometry()) return false;
         if (!InitECS())       return false;
         if (!InitCamera())    return false;

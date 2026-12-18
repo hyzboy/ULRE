@@ -6,7 +6,7 @@
     在临时目录里构造最小 example 树，分别用 scan-example-lifecycle.ps1 与
     check-example-lifecycle.ps1（零容忍）验证：
 
-    - 违规样例（delete 几何、SAFE_CLEAR(vdm)、new VertexDataManager、
+    - 违规样例（delete 几何、SAFE_CLEAR(pool)、new GeometryBufferPool、
       注册表 Clear、vkDestroy*）必须被判为命中 / 门禁失败；
     - 合法样例（借用池、AutoDelete 纯 CPU 对象、注释里的示例代码）必须 0 命中。
 
@@ -59,15 +59,15 @@ struct Geometry;
 class BadApp : public hgl::WorkObject
 {
     Geometry *geometry = nullptr;
-    void *vdm = nullptr;
+    void *pool = nullptr;
 
     ~BadApp()
     {
         delete geometry;
-        SAFE_CLEAR(vdm)
+        SAFE_CLEAR(pool)
         if (auto *registry = GetGeometryAssetRegistry())
             registry->Clear();
-        vdm = new VertexDataManager(nullptr, {});
+        pool = new GeometryBufferPool(nullptr, {});
         vkDestroyBuffer(nullptr, 0, nullptr);
         GeometryFactory::Destroy(geometry);
         GeometryFactory::DestroyRef(geometry);
@@ -113,12 +113,12 @@ class BadApp : public hgl::WorkObject
 
 class GoodApp : public hgl::WorkObject
 {
-    // 注释里的示例代码不应命中：delete geometry; SAFE_CLEAR(vdm) registry->Clear();
+    // 注释里的示例代码不应命中：delete geometry; SAFE_CLEAR(pool) registry->Clear();
     hgl::AutoDelete<class CpuPolicy> policy_;
 
     ~GoodApp()
     {
-        mesh_vdm = nullptr;   // 借用指针，只放弃引用
+        mesh_pool = nullptr;   // 借用指针，只放弃引用
     }
 };
 '@

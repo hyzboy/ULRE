@@ -33,7 +33,7 @@
 #include<hgl/scene/asset/TextureAsset.h>
 #include<hgl/scene/asset/PrimitiveAsset.h>
 #include<hgl/scene/asset/GeometryPreset.h>
-#include<hgl/scene/geo/VertexDataManager.h>
+#include<hgl/scene/geo/GeometryBufferPool.h>
 #include<hgl/scene/geo/GeometryCreater.h>
 #include<hgl/scene/ssbo/GlobalSSBOTypes.h>
 #include<hgl/scene/render/shadow/CascadedShadowController.h>
@@ -152,7 +152,7 @@ class InstanceShadowShowcaseApp final : public ulre_example::ExampleAppBase
     MainLightShadowSystem *shadow_system = nullptr;
     CameraComponent *main_camera = nullptr;
 
-    VertexDataManager *vdm = nullptr;
+    GeometryBufferPool *pool = nullptr;
     Geometry *ground_geometry = nullptr;
     PrimitiveAsset ground_primitive{};
     ::hgl::mtl::MaterialRecipe ground_recipe{};
@@ -245,8 +245,8 @@ class InstanceShadowShowcaseApp final : public ulre_example::ExampleAppBase
         auto *geometry_manager = GetManager<GeometryManager>();
         if (!geometry_manager)
             return false;
-        vdm = geometry_manager->CreateVertexDataManager(GroundVertexFormat());
-        if (!vdm || !vdm->Init(HGL_SIZE_1MB * 2u, HGL_SIZE_1MB * 2u, IndexType::U32))
+        pool = geometry_manager->CreateGeometryBufferPool(GroundVertexFormat());
+        if (!pool || !pool->Init(HGL_SIZE_1MB * 2u, HGL_SIZE_1MB * 2u, IndexType::U32))
             return false;
 
         const ::hgl::mtl::MaterialRecipe *loaded =
@@ -258,7 +258,7 @@ class InstanceShadowShowcaseApp final : public ulre_example::ExampleAppBase
         if (!ground_recipe.material_ssbo_binding.IsValid())
             return false;
 
-        GeometryCreater creator(vdm);
+        GeometryCreater creator(pool);
         SharedCreaterScope scope(GetGeometryAssetRegistry(), &creator);
         ground_geometry = GetGeometry("geo:builtin:plane_square");
         if (!ground_geometry)

@@ -837,9 +837,9 @@ const uint32_t Geometry::GetFirstIndex()const
     return geometry_data->GetFirstIndex();
 }
 
-VertexDataManager *Geometry::GetVDM()const
+GeometryBufferPool *Geometry::GetGeometryBufferPool()const
 {
-    return geometry_data->GetVDM();
+    return geometry_data->GetGeometryBufferPool();
 }
 
 void Geometry::RefreshGeometryAABBRow()

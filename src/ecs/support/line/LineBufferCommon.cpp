@@ -135,7 +135,7 @@ namespace hgl::ecs::detail
 
         data_buffer = new scene::GeometryDataBuffer(semantic_count,
                                                     geometry->GetIBO(),
-                                                    geometry->GetVDM());
+                                                    geometry->GetGeometryBufferPool());
         if (!data_buffer || !data_buffer->Update(geometry))
         {
             MLogErrorF(ECSLine,"{} GeometryDataBuffer::Update failed (capacity={})", log_tag, capacity_lines);

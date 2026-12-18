@@ -10,7 +10,7 @@
 // 接口约定：声明全局 Position + LoadVertexData()（s2/s3 模块读 Position）
 // include 顺序：本模块须在各数据流模块之后（LoadVertexData 调用它们的 LoadXxx()）
 // 注意：Vulkan gl_VertexIndex 已包含 firstVertex（BaseVertex）——
-//       data[gl_VertexIndex] 即绝对顶点号（VDM 大 buffer 段偏移自动含入）
+//       data[gl_VertexIndex] 即绝对顶点号（共享池大 buffer 段偏移自动含入）
 // 布局注意：顶点 Position buffer 是 VAB 格式（12B/顶点紧凑）——std430 默认
 //       vec3 数组 stride 16B 会错位，必须用 scalar 布局（GL_EXT_scalar_block_layout）
 #ifndef S1_POSITION_VEC3_GLSL

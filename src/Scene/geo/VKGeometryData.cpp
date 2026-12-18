@@ -5,7 +5,7 @@
 #include<hgl/vk/buffer/VertexAttribBuffer.h>
 #include<hgl/vk/buffer/IndexBuffer.h>
 #include<hgl/vk/Device.h>
-#include<hgl/scene/geo/VertexDataManager.h>
+#include<hgl/scene/geo/GeometryBufferPool.h>
 #include<hgl/scene/module/BufferManager.h>
 #include<hgl/core/ResourceHolderRights.h>
 
@@ -194,7 +194,7 @@ namespace
         int32_t  GetVertexOffset ()const override{return 0;}
         uint32_t GetFirstIndex   ()const override{return 0;}
 
-        VertexDataManager * GetVDM()const override{return nullptr;}                           ///<取得顶点数据管理器
+        GeometryBufferPool * GetGeometryBufferPool()const override{return nullptr;}                           ///<取得顶点数据管理器
 
     public:
 
@@ -269,7 +269,7 @@ namespace
         int32_t  GetVertexOffset ()const override{return 0;}
         uint32_t GetFirstIndex   ()const override{return 0;}
 
-        VertexDataManager * GetVDM()const override{return nullptr;}                           ///<取得顶点数据管理器
+        GeometryBufferPool * GetGeometryBufferPool()const override{return nullptr;}                           ///<取得顶点数据管理器
 
     public:
 
@@ -457,11 +457,11 @@ namespace
     };//class GeometryDataPrivateBufferBM:public GeometryData
 
     /**
-    * 使用VertexDataManager分配VAB/索引缓冲，在本类析构时归还数据
+    * 使用GeometryBufferPool分配VAB/索引缓冲，在本类析构时归还数据
     */
-    class GeometryDataVDM:public GeometryData
+    class GeometryDataPool:public GeometryData
     {
-        VertexDataManager *vdm;
+        GeometryBufferPool *pool;
 
         RangeAllocation ib_allocation;
         RangeAllocation vab_allocation;
@@ -479,30 +479,30 @@ namespace
          * 偏移查询都不可用。工厂必须据此丢弃对象，不能把「没有子范围」的对象
          * 当成有效资源发布。
          */
-        bool HasSubranges() const { return vdm != nullptr && vab_allocation.IsValid(); }
+        bool HasSubranges() const { return pool != nullptr && vab_allocation.IsValid(); }
 
         int32_t             GetVertexOffset ()const override{return vab_allocation.IsValid() ? static_cast<int32_t>(vab_allocation.GetOffset()) : 0;}
         uint32_t            GetFirstIndex   ()const override{return ib_allocation.IsValid() ? static_cast<uint32_t>(ib_allocation.GetOffset()) : 0u;}
-        VertexDataManager * GetVDM          ()const override{return vdm;}                           ///<取得顶点数据管理器
+        GeometryBufferPool * GetGeometryBufferPool          ()const override{return pool;}                           ///<取得顶点数据管理器
 
     public:
 
-        GeometryDataVDM(VertexDataManager *_vdm,const GeometryVertexFormat &gvf,const uint32_t vc,
+        GeometryDataPool(GeometryBufferPool *_pool,const GeometryVertexFormat &gvf,const uint32_t vc,
                         const uint64_t epoch)
             :GeometryData(gvf,vc),retire_epoch(epoch)
         {
-            vdm=_vdm;
+            pool=_pool;
 
-            if(_vdm)
-                vab_allocation=_vdm->AcquireVAB(vc);
+            if(_pool)
+                vab_allocation=_pool->AcquireVAB(vc);
 
             if(!vab_allocation.IsValid())
-                MLogErrorF(SceneGeo,"[GeometryDataVDM] VAB 子范围取得失败（池满或 VDM 无效），资源不可发布");
+                MLogErrorF(SceneGeo,"[GeometryDataPool] VAB 子范围取得失败（池满或 GeometryBufferPool 无效），资源不可发布");
         }
 
-        ~GeometryDataVDM() override
+        ~GeometryDataPool() override
         {
-            if(!vdm)
+            if(!pool)
                 return;
 
             // L3-3b：有完成证据阈值时推迟归还，避免在飞绘制读到被新几何覆盖的区间；
@@ -510,26 +510,26 @@ namespace
             // 阈值在这里取样（销毁时刻 = 该范围不再可能被新命令引用的最早时刻）。
             uint64_t epoch = retire_epoch;
             if(epoch == UINT64_MAX)
-                epoch = vdm->GetRetireEpoch();
+                epoch = pool->GetRetireEpoch();
 
             const bool defer = (epoch != UINT64_MAX);
 
             if(ib_allocation.IsValid())
             {
-                const bool ok = defer ? vdm->RetireIB(ib_allocation,epoch)
-                                      : vdm->ReleaseIB(ib_allocation);
+                const bool ok = defer ? pool->RetireIB(ib_allocation,epoch)
+                                      : pool->ReleaseIB(ib_allocation);
                 if(!ok)
-                    MLogErrorF(SceneGeo,"[GeometryDataVDM] IB 子范围归还未被受理");
+                    MLogErrorF(SceneGeo,"[GeometryDataPool] IB 子范围归还未被受理");
 
                 ib_allocation=RangeAllocation();
             }
 
             if(vab_allocation.IsValid())
             {
-                const bool ok = defer ? vdm->RetireVAB(vab_allocation,epoch)
-                                      : vdm->ReleaseVAB(vab_allocation);
+                const bool ok = defer ? pool->RetireVAB(vab_allocation,epoch)
+                                      : pool->ReleaseVAB(vab_allocation);
                 if(!ok)
-                    MLogErrorF(SceneGeo,"[GeometryDataVDM] VAB 子范围归还未被受理");
+                    MLogErrorF(SceneGeo,"[GeometryDataPool] VAB 子范围归还未被受理");
 
                 vab_allocation=RangeAllocation();
             }
@@ -537,21 +537,21 @@ namespace
 
         vk::IndexBuffer *CreateIndexBuffer(const uint32_t ic,const vk::IndexType &it,const AnsiString &/*name*/) override
         {
-            if(!vdm)
+            if(!pool)
                 return(nullptr);
 
             if(!ib_allocation.IsValid())
             {
-                ib_allocation=vdm->AcquireIB(ic);
+                ib_allocation=pool->AcquireIB(ic);
 
                 if(!ib_allocation.IsValid())
                     return(nullptr);
             }
 
-            return vdm->GetIBO();
+            return pool->GetIBO();
         }
 
-        /// VDM 的索引缓冲由多个几何共享，本对象只持有区间句柄，**不拥有**缓冲。
+        /// GeometryBufferPool 的索引缓冲由多个几何共享，本对象只持有区间句柄，**不拥有**缓冲。
         /// 因此这里只断开观察指针，真正的归还发生在析构的 `ReleaseIB(ib_allocation)`。
         void DestroyIBO() override
         {
@@ -560,10 +560,10 @@ namespace
 
         vk::VAB *CreateVAB(const int vab_index,const VkFormat format,const void *data,const AnsiString &name) override
         {
-            if(!vdm || !vab_allocation.IsValid())
+            if(!pool || !vab_allocation.IsValid())
                 return(nullptr);
 
-            vk::VAB *vab=vdm->GetVAB(vab_index);
+            vk::VAB *vab=pool->GetVAB(vab_index);
 
             if(!vab)return(nullptr);
 
@@ -572,7 +572,7 @@ namespace
 
             return vab;
         }
-    };//class GeometryDataVDM:public GeometryData
+    };//class GeometryDataPool:public GeometryData
 }//namespace
 
 GeometryData *CreateGeometryData(vk::Device *dev,const GeometryVertexFormat &gvf,const uint32_t vc)
@@ -613,25 +613,25 @@ GeometryData *CreateGeometryData(BufferManager *bm,const GeometryVertexFormat &g
     return(new GeometryDataPrivateBufferBM(bm,gvf,vc,policy));
 }
 
-GeometryData *CreateGeometryData(VertexDataManager *vdm,const GeometryVertexFormat &gvf,const uint32_t vc)
+GeometryData *CreateGeometryData(GeometryBufferPool *pool,const GeometryVertexFormat &gvf,const uint32_t vc)
 {
-    return CreateGeometryData(vdm,gvf,vc,UINT64_MAX);
+    return CreateGeometryData(pool,gvf,vc,UINT64_MAX);
 }
 
-GeometryData *CreateGeometryData(VertexDataManager *vdm,const GeometryVertexFormat &gvf,const uint32_t vc,
+GeometryData *CreateGeometryData(GeometryBufferPool *pool,const GeometryVertexFormat &gvf,const uint32_t vc,
                                  const uint64_t retire_epoch)
 {
-    if(!vdm)return(nullptr);
+    if(!pool)return(nullptr);
     if(vc<=0)return(nullptr);
     if(gvf.GetCount()==0)return(nullptr);
 
-    GeometryDataVDM *data=new GeometryDataVDM(vdm,gvf,vc,retire_epoch);
+    GeometryDataPool *data=new GeometryDataPool(pool,gvf,vc,retire_epoch);
 
     // L3-3a：子范围取得失败时对象不可用 —— 直接丢弃，绝不发布一个
     // 「看起来有效但没有区间」的几何数据（GetVertexOffset/CreateVAB 都会踩空节点）。
     if(!data->HasSubranges())
     {
-        MLogErrorF(SceneGeo,"[GeometryDataVDM] 子范围申请失败，拒绝发布几何数据（vc={}）",vc);
+        MLogErrorF(SceneGeo,"[GeometryDataPool] 子范围申请失败，拒绝发布几何数据（vc={}）",vc);
         GeometryDataLifecycleAccess::Destroy(data);
         return(nullptr);
     }

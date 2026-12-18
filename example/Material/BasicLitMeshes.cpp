@@ -7,7 +7,7 @@
 #include <hgl/scene/module/BufferManager.h>
 #include <hgl/scene/module/GeometryManager.h>
 #include <hgl/type/Smart.h>
-#include <hgl/scene/geo/VertexDataManager.h>
+#include <hgl/scene/geo/GeometryBufferPool.h>
 #include <hgl/ecs/core/Context.h>
 using namespace hgl::app;
 using namespace hgl::graph;
@@ -35,18 +35,18 @@ class BasicLitMeshesApp : public WorkObject
 {
 private:
     ECSContext *ecs_context = nullptr;
-    VertexDataManager *mesh_vdm = nullptr;
+    GeometryBufferPool *mesh_pool = nullptr;
     LevelInstance level_instance;
 
-    bool InitVDM()
+    bool InitGeometryBufferPool()
     {
         auto *geometry_manager = GetManager<GeometryManager>();
         if (!geometry_manager)
             return false;
 
         // 借用设备级共享顶点池：关闭时先清几何资产，再由 GeometryManager 释放池。
-        mesh_vdm = geometry_manager->CreateVertexDataManager(CreateStandardGeometryVertexFormat());
-        return mesh_vdm && mesh_vdm->Init(
+        mesh_pool = geometry_manager->CreateGeometryBufferPool(CreateStandardGeometryVertexFormat());
+        return mesh_pool && mesh_pool->Init(
             HGL_SIZE_1MB,
             HGL_SIZE_1MB,
             IndexType::U32);
@@ -55,7 +55,7 @@ private:
     bool InitLevel()
     {
         ecs_context = GetECSContext();
-        if (!ecs_context || !InitVDM())
+        if (!ecs_context || !InitGeometryBufferPool())
             return false;
 
         GraphicsContext *graphics = ecs_context->Environment().GetGraphicsContext();
@@ -69,7 +69,7 @@ private:
         if (!level_handle.IsValid())
             return false;
 
-        GeometryCreater creater(mesh_vdm);
+        GeometryCreater creater(mesh_pool);
         return LevelLoader::Instantiate(level_handle, level_registry, ecs_context,
                                         &creater, level_instance);
     }

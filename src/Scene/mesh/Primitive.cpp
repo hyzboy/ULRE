@@ -8,7 +8,7 @@
 
 
 namespace hgl::scene{
-GeometryDataBuffer::GeometryDataBuffer(const uint32_t c,vk::IndexBuffer *ib,VertexDataManager *_vdm,
+GeometryDataBuffer::GeometryDataBuffer(const uint32_t c,vk::IndexBuffer *ib,GeometryBufferPool *_pool,
                                        BufferHandle _ibo_handle)
 {
     vab_count=c;
@@ -19,7 +19,7 @@ GeometryDataBuffer::GeometryDataBuffer(const uint32_t c,vk::IndexBuffer *ib,Vert
 
     ibo=WindowPointer(ib,_ibo_handle);          // 有托管句柄 ⇒ 不存裸指针（见头文件的借用窗口说明）
     ibo_handle=_ibo_handle;
-    vdm=_vdm;
+    pool=_pool;
 }
 
 GeometryDataBuffer::~GeometryDataBuffer()
@@ -87,7 +87,7 @@ Primitive *DirectCreatePrimitive(Geometry *geom,vk::ShaderProgram *material,vk::
     const GeometryVertexFormat &gvf=geom->GetGeometryVertexFormat();
     const uint32_t attr_count=gvf.GetCount();
 
-    GeometryDataBuffer *geom_data_buffer=new GeometryDataBuffer(attr_count,geom->GetIBO(),geom->GetVDM(),
+    GeometryDataBuffer *geom_data_buffer=new GeometryDataBuffer(attr_count,geom->GetIBO(),geom->GetGeometryBufferPool(),
                                                                 geom->GetIBOHandle());
     // S2：行号会进 GPU 表，只认「已发布」状态（不变量 I1）。
     geom_data_buffer->geometry_id = geom->GetPublishedGeometryID();
@@ -128,7 +128,7 @@ bool GeometryDataBuffer::Update(const Geometry *geom)
     // 句柄先定：`WindowPointer` 的取舍以句柄为准，顺序反了就会先存下裸指针再被句柄否定。
     ibo_handle=geom->GetIBOHandle();            // 同址重建后句柄代际不同，比较不会误判为同一缓冲
     ibo=WindowPointer(geom->GetIBO(),ibo_handle);
-    vdm=geom->GetVDM();
+    pool=geom->GetGeometryBufferPool();
 
     for(uint i=0;i<vab_count;i++)
     {

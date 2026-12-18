@@ -187,7 +187,7 @@ namespace
                    "读取 GraphicsContext.cpp"))
             return;
 
-        // VDM 长期持有 IBO 借用（BufferBorrow）与 VAB 句柄；它们只在池销毁时归还。
+        // GeometryBufferPool 长期持有 IBO 借用（BufferBorrow）与 VAB 句柄；它们只在池销毁时归还。
         // 若等到 module_manager 销毁，Buffer 收敛会永远等不到借用归零 ⇒ 永久 Blocked
         // 且重试无效。因此池释放必须发生在 BeginClose 之前。
         CheckOrderInSlice(src,

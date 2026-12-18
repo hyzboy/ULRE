@@ -1,4 +1,4 @@
-#include<hgl/scene/geo/VertexDataManager.h>
+#include<hgl/scene/geo/GeometryBufferPool.h>
 #include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include<hgl/vk/buffer/VertexAttribBuffer.h>
 #include<hgl/vk/Device.h>
@@ -7,11 +7,11 @@
 
 
 
-DEFINE_LOGGER_MODULE(VertexDataManager)
+DEFINE_LOGGER_MODULE(GeometryBufferPool)
 
 namespace hgl::scene
 {
-    VertexDataManager::VertexDataManager(vk::Device *dev,const GeometryVertexFormat &gvf)
+    GeometryBufferPool::GeometryBufferPool(vk::Device *dev,const GeometryVertexFormat &gvf)
     {
         allocator=nullptr;
         device=dev;
@@ -24,10 +24,10 @@ namespace hgl::scene
 
         ibo=nullptr;
 
-        LogVerbose(OS_TEXT("VertexDataManager constructed: vi_count=") + OSString::numberOf(vi_count));
+        LogVerbose(OS_TEXT("GeometryBufferPool constructed: vi_count=") + OSString::numberOf(vi_count));
     }
 
-    VertexDataManager::VertexDataManager(vk::GeometryBufferAllocator *alloc,const GeometryVertexFormat &gvf)
+    GeometryBufferPool::GeometryBufferPool(vk::GeometryBufferAllocator *alloc,const GeometryVertexFormat &gvf)
     {
         allocator=alloc;
         device=alloc?alloc->GetAllocatorDevice():nullptr;
@@ -40,12 +40,12 @@ namespace hgl::scene
 
         ibo=nullptr;
 
-        LogVerbose(OS_TEXT("VertexDataManager constructed: vi_count=") + OSString::numberOf(vi_count));
+        LogVerbose(OS_TEXT("GeometryBufferPool constructed: vi_count=") + OSString::numberOf(vi_count));
     }
 
-    VertexDataManager::~VertexDataManager()
+    GeometryBufferPool::~GeometryBufferPool()
     {
-        LogVerbose(OS_TEXT("VertexDataManager destroying: vab_allocated=") + OSString::numberOf(vbo_data_chain.GetStats().allocated) + OS_TEXT(", ibo_allocated=") + OSString::numberOf(ibo_data_chain.GetStats().allocated));
+        LogVerbose(OS_TEXT("GeometryBufferPool destroying: vab_allocated=") + OSString::numberOf(vbo_data_chain.GetStats().allocated) + OS_TEXT(", ibo_allocated=") + OSString::numberOf(ibo_data_chain.GetStats().allocated));
 
         // L3-3b：池即将销毁，挂起的子范围已不存在「被新几何复用」的风险；
         // 在这里一次性交回，保持 allocator 账目完整（不把挂起项带进析构后）。
@@ -53,7 +53,7 @@ namespace hgl::scene
         {
             const uint32_t collected=CollectRetiredRanges(UINT64_MAX);
 
-            LogVerbose(OS_TEXT("VertexDataManager: collected pending ranges=") + OSString::numberOf(static_cast<int64>(collected)));
+            LogVerbose(OS_TEXT("GeometryBufferPool: collected pending ranges=") + OSString::numberOf(static_cast<int64>(collected)));
         }
 
         if (allocator)
@@ -71,7 +71,7 @@ namespace hgl::scene
                 // 析构是最后一次请求；未被受理（无权威）时如实记录，不把
                 // 「调用过释放」当成「责任已移交」。
                 if (!allocator->ReleaseAllocatorIndexBuffer(ibo_handle))
-                    LogErrorF("VertexDataManager: IBO 释放未被受理，责任未能移交");
+                    LogErrorF("GeometryBufferPool: IBO 释放未被受理，责任未能移交");
 
                 ibo_handle = BufferHandle();
             }
@@ -95,7 +95,7 @@ namespace hgl::scene
             ibo = nullptr;
         }
 
-        LogVerboseF("VertexDataManager destroyed.");
+        LogVerboseF("GeometryBufferPool destroyed.");
     }
 
     /**
@@ -104,9 +104,9 @@ namespace hgl::scene
     * @param ibo_size 索引缓冲大小
     * @param index_type 索引类型
     */
-    bool VertexDataManager::Init(const VkDeviceSize vbo_size,const VkDeviceSize ibo_size,const vk::IndexType index_type)
+    bool GeometryBufferPool::Init(const VkDeviceSize vbo_size,const VkDeviceSize ibo_size,const vk::IndexType index_type)
     {
-        MLogInfo(VertexDataManager, OS_TEXT("Init called: vbo_size=") + OSString::numberOf(vbo_size) + OS_TEXT(", ibo_size=") + OSString::numberOf(ibo_size) + OS_TEXT(", index_type=") + OSString::numberOf((int)index_type));
+        MLogInfo(GeometryBufferPool, OS_TEXT("Init called: vbo_size=") + OSString::numberOf(vbo_size) + OS_TEXT(", ibo_size=") + OSString::numberOf(ibo_size) + OS_TEXT(", index_type=") + OSString::numberOf((int)index_type));
 
         if(vab[0]||ibo)     //已经初始化过了
         {
@@ -200,15 +200,15 @@ namespace hgl::scene
             }
 
             ibo_data_chain.Init(ibo_size,4);
-            MLogInfo(VertexDataManager, OS_TEXT("IBO created and ibo_data_chain initialized with size=") + OSString::numberOf(ibo_size));
+            MLogInfo(GeometryBufferPool, OS_TEXT("IBO created and ibo_data_chain initialized with size=") + OSString::numberOf(ibo_size));
         }
 
-        LogVerboseF("VertexDataManager Init success.");
+        LogVerboseF("GeometryBufferPool Init success.");
 
         return(true);
     }
 
-    RangeAllocation VertexDataManager::AcquireIB(const VkDeviceSize count)
+    RangeAllocation GeometryBufferPool::AcquireIB(const VkDeviceSize count)
     {
         LogVerbose(OS_TEXT("AcquireIB requested: count=") + OSString::numberOf(count));
 
@@ -237,7 +237,7 @@ namespace hgl::scene
         return(allocation);
     }
 
-    bool VertexDataManager::ReleaseIB(const RangeAllocation &allocation)
+    bool GeometryBufferPool::ReleaseIB(const RangeAllocation &allocation)
     {
         if(!allocation.IsValid())
         {
@@ -255,7 +255,7 @@ namespace hgl::scene
         return(true);
     }
 
-    RangeAllocation VertexDataManager::AcquireVAB(const VkDeviceSize count)
+    RangeAllocation GeometryBufferPool::AcquireVAB(const VkDeviceSize count)
     {
         LogVerbose(OS_TEXT("AcquireVAB requested: count=") + OSString::numberOf(count));
 
@@ -283,7 +283,7 @@ namespace hgl::scene
         return(allocation);
     }
 
-    bool VertexDataManager::ReleaseVAB(const RangeAllocation &allocation)
+    bool GeometryBufferPool::ReleaseVAB(const RangeAllocation &allocation)
     {
         if(!allocation.IsValid())
         {
@@ -301,7 +301,7 @@ namespace hgl::scene
         return(true);
     }
 
-    bool VertexDataManager::RetireIB(const RangeAllocation &allocation, const uint64_t retire_epoch)
+    bool GeometryBufferPool::RetireIB(const RangeAllocation &allocation, const uint64_t retire_epoch)
     {
         if(!allocation.IsValid())
         {
@@ -323,7 +323,7 @@ namespace hgl::scene
         return(true);
     }
 
-    bool VertexDataManager::RetireVAB(const RangeAllocation &allocation, const uint64_t retire_epoch)
+    bool GeometryBufferPool::RetireVAB(const RangeAllocation &allocation, const uint64_t retire_epoch)
     {
         if(!allocation.IsValid())
         {
@@ -345,7 +345,7 @@ namespace hgl::scene
         return(true);
     }
 
-    uint32_t VertexDataManager::CollectRetiredRanges(const uint64_t proven_epoch)
+    uint32_t GeometryBufferPool::CollectRetiredRanges(const uint64_t proven_epoch)
     {
         uint32_t released = 0;
 
@@ -390,12 +390,12 @@ namespace hgl::scene
         return released;
     }
 
-    uint32_t VertexDataManager::PendingRangeCount() const
+    uint32_t GeometryBufferPool::PendingRangeCount() const
     {
         return static_cast<uint32_t>(pending_ranges.GetCount());
     }
 
-    uint64_t VertexDataManager::GetRetireEpoch() const
+    uint64_t GeometryBufferPool::GetRetireEpoch() const
     {
         // 未绑定时钟 ⇒ 没有可用阈值：调用方必须退回立刻归还（不假装有证据）。
         if(!retire_clock_queue)
@@ -407,7 +407,7 @@ namespace hgl::scene
         return serial?serial:UINT64_MAX;
     }
 
-    uint64_t VertexDataManager::GetProvenCompletedEpoch() const
+    uint64_t GeometryBufferPool::GetProvenCompletedEpoch() const
     {
         return retire_clock_queue?retire_clock_queue->GetProvenCompletedSerial():0ull;
     }

@@ -4,7 +4,7 @@
 #include <hgl/vk/VKRenderTarget.h>
 #include <hgl/vk/VKRenderTargetSwapchain.h>
 #include <hgl/vk/VKTexture.h>
-#include <hgl/scene/geo/VertexDataManager.h>
+#include <hgl/scene/geo/GeometryBufferPool.h>
 #include <hgl/scene/asset/PrimitiveAsset.h>
 #include <hgl/scene/asset/GeometryPreset.h>
 #include <hgl/scene/render/RenderTargetDesc.h>
@@ -147,7 +147,7 @@ private:
     std::shared_ptr<LightSystem> light_system;
     std::shared_ptr<MainLightShadowSystem> main_light_shadow_system;
 
-    VertexDataManager *vdm = nullptr;
+    GeometryBufferPool *pool = nullptr;
 
     ulre_example::BoundedRun bounded_run_{"ATS"};
 
@@ -522,16 +522,16 @@ public:
         return true;
     }
 
-    bool InitVDM()
+    bool InitGeometryBufferPool()
     {
         auto *geometry_manager = GetManager<GeometryManager>();
         if (!geometry_manager)
             return false;
 
         // 借用设备级共享顶点池：关闭时先清几何资产，再由 GeometryManager 释放池。
-        vdm = geometry_manager->CreateVertexDataManager(
+        pool = geometry_manager->CreateGeometryBufferPool(
             CreateStandardTextureArrayGeometryVertexFormat());
-        if (!vdm || !vdm->Init(HGL_SIZE_1MB * 2, HGL_SIZE_1MB * 2, IndexType::U32))
+        if (!pool || !pool->Init(HGL_SIZE_1MB * 2, HGL_SIZE_1MB * 2, IndexType::U32))
             return false;
 
         return true;
@@ -541,8 +541,8 @@ public:
     {
         using namespace inline_geometry;
 
-        // 共享顶点池：两个几何写进同一个 VertexDataManager
-        GeometryCreater pc(vdm);
+        // 共享顶点池：两个几何写进同一个 GeometryBufferPool
+        GeometryCreater pc(pool);
         SharedCreaterScope scope(GetGeometryAssetRegistry(), &pc);
 
         cube_geometry = GetGeometry("geo:builtin:cube");
@@ -941,7 +941,7 @@ public:
         // (0.4,0.5,0.76) 当场被模型方向覆盖、从未生效（死代码，本批一并删）。
         light_system->SetMainLightTime(10, 0, 0);
 
-        if (!InitVDM())
+        if (!InitGeometryBufferPool())
             return false;
         if (!InitMaterial())
             return false;

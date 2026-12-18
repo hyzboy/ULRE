@@ -18,7 +18,7 @@ namespace hgl::scene
     struct GeometryDrawRange;
     class GeometryVertexFormat;
     class TextureManager;
-    class VertexDataManager;
+    class GeometryBufferPool;
 }
 
 namespace hgl::graph

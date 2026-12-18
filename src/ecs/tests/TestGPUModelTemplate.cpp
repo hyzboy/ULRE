@@ -996,7 +996,7 @@ int main()
     Check(TestTemplateGroupFormatFallback(), "模板组已有顶点格式不受注册表查找失败影响");
     Check(TestMeshletGeometryDataBuild(), "meshoptimizer Meshlet 构建与打包");
     Check(TestMeshletInvalidIndices(), "Meshlet rejects out-of-range indices and clears output");
-    Check(TestMeshletCaptureOffsets(), "Meshlet capture respects VDM suballocation offsets");
+    Check(TestMeshletCaptureOffsets(), "Meshlet capture respects GeometryBufferPool suballocation offsets");
     Check(TestDefaultsAndConstants(), "默认值与常量口径");
     Check(TestCustomColorModulation(), "自定义颜色与透明度调制");
     Check(TestPrevTransformResolution(), "上一帧矩阵寻址与运动差分");

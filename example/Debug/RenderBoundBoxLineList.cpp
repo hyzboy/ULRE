@@ -11,7 +11,7 @@
 #include<hgl/app/WorkManager.h>
 #include<hgl/app/AppExit.h>
 #include "../Shared/ExampleBoundedRun.h"
-#include<hgl/scene/geo/VertexDataManager.h>
+#include<hgl/scene/geo/GeometryBufferPool.h>
 #include<hgl/log/Log.h>
 #include<hgl/mtl/MaterialResolver.h>
 #include<hgl/scene/asset/PrimitiveAsset.h>
@@ -195,7 +195,7 @@ private:
     MaterialData solid;
     ::hgl::mtl::MaterialRecipe solid_recipe{};
 
-    VertexDataManager *mesh_vdm = nullptr;
+    GeometryBufferPool *mesh_pool = nullptr;
 
     ulre_example::BoundedRun bounded_run_{"RBBL"};
 
@@ -350,17 +350,17 @@ private:
         return (solid_recipe.material_ssbo_binding = solid.material_data_ssbo_accessors[0]).IsValid();
     }
 
-    bool InitVDM()
+    bool InitGeometryBufferPool()
     {
         auto *geometry_manager = GetManager<GeometryManager>();
         if (!geometry_manager)
             return false;
 
-        mesh_vdm = geometry_manager->CreateVertexDataManager(
+        mesh_pool = geometry_manager->CreateGeometryBufferPool(
             CreateGizmo3DGeometryVertexFormat());
-        if (!mesh_vdm)
+        if (!mesh_pool)
             return false;
-        if (!mesh_vdm->Init(HGL_SIZE_1MB, HGL_SIZE_1MB, IndexType::U32))
+        if (!mesh_pool->Init(HGL_SIZE_1MB, HGL_SIZE_1MB, IndexType::U32))
             return false;
         return true;
     }
@@ -388,7 +388,7 @@ private:
     {
         using namespace inline_geometry;
 
-        GeometryCreater pc(mesh_vdm);
+        GeometryCreater pc(mesh_pool);
         SharedCreaterScope scope(GetGeometryAssetRegistry(), &pc);
 
         static const char *geometry_uri[] =
@@ -593,7 +593,7 @@ public:
         if (!InitSolidMDP())
             return false;
 
-        if (!InitVDM())
+        if (!InitGeometryBufferPool())
             return false;
 
         if (!InitECS())

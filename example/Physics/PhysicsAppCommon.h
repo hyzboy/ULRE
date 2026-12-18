@@ -15,7 +15,7 @@
 // 任何「按物理半长摆放」的视觉都必须 scale = 2 * half。
 
 #include <hgl/app/WorkObject.h>
-#include <hgl/scene/geo/VertexDataManager.h>
+#include <hgl/scene/geo/GeometryBufferPool.h>
 #include <hgl/scene/asset/PrimitiveAsset.h>
 #include <hgl/scene/asset/GeometryAssetRegistry.h>
 #include <hgl/scene/geo/GeometryCreater.h>
@@ -107,7 +107,7 @@ namespace hgl::example
         }
 
         bool InitRecipes();
-        bool InitVDM();
+        bool InitGeometryBufferPool();
         bool InitGeometries();
         scene::PrimitiveAsset *PushAsset(scene::Geometry *geo,
                                          const ::hgl::mtl::MaterialRecipe &recipe,
@@ -117,7 +117,7 @@ namespace hgl::example
         WorkObject *app_ = nullptr;
         ecs::ECSContext *ctx_ = nullptr;
 
-        scene::VertexDataManager *vdm_ = nullptr;
+        scene::GeometryBufferPool *pool_ = nullptr;
         ::hgl::mtl::MaterialRecipe solid_recipe_{};
         ::hgl::mtl::MaterialRecipe wire_recipe_{};
         scene::GlobalSSBOBinding solid_rows_[kPhysicsColorCount]{};
@@ -149,7 +149,7 @@ namespace hgl::example
             GLogError("[PhysicsKit] WorkObject has no ECS context");
             return false;
         }
-        return InitRecipes() && InitVDM() && InitGeometries();
+        return InitRecipes() && InitGeometryBufferPool() && InitGeometries();
     }
 
     inline bool PhysicsVisualKit::InitRecipes()
@@ -189,7 +189,7 @@ namespace hgl::example
         return true;
     }
 
-    inline bool PhysicsVisualKit::InitVDM()
+    inline bool PhysicsVisualKit::InitGeometryBufferPool()
     {
         auto *geometry_manager = app_->GetManager<scene::GeometryManager>();
         if(geometry_manager == nullptr)
@@ -199,12 +199,12 @@ namespace hgl::example
         }
 
         // 借用设备级共享顶点池：由 GeometryManager 在几何资产清理之后统一销毁。
-        vdm_ = geometry_manager->CreateVertexDataManager(
+        pool_ = geometry_manager->CreateGeometryBufferPool(
             {
                 {graph::VertexSemantic::Position, VF_V3F},
                 {graph::VertexSemantic::Normal,   VF_V3F},
             });
-        if(vdm_ == nullptr || !vdm_->Init(HGL_SIZE_1MB, HGL_SIZE_1MB, vk::IndexType::U32))
+        if(pool_ == nullptr || !pool_->Init(HGL_SIZE_1MB, HGL_SIZE_1MB, vk::IndexType::U32))
         {
             GLogError("[PhysicsKit] shared vertex pool init failed");
             return false;
@@ -214,7 +214,7 @@ namespace hgl::example
 
     inline bool PhysicsVisualKit::InitGeometries()
     {
-        scene::GeometryCreater pc(vdm_);
+        scene::GeometryCreater pc(pool_);
         scene::SharedCreaterScope scope(app_->GetGeometryAssetRegistry(), &pc);
 
         cube_geo_    = app_->GetGeometry("geo:builtin:cube_2x2x2");
@@ -441,7 +441,7 @@ namespace hgl::example
         assets_.clear();
         cube_solid_ = capsule_solid_ = cube_wire_ = capsule_wire_ = nullptr;
         cube_geo_ = capsule_geo_ = bbox_geo_ = nullptr;
-        vdm_ = nullptr;
+        pool_ = nullptr;
         app_ = nullptr;
         ctx_ = nullptr;
     }

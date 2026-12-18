@@ -26,7 +26,7 @@ when re-running on a clean tree:
      `::hgl::graph::XxxTestAccess`.
   5. VkFwd.h also needs a `namespace hgl::graph` block with SceneGraph
      forward declarations (CameraInfo, managers, Geometry*, TextureManager,
-     VertexDataManager, ...) plus the matching `using` lines in `hgl::vk`.
+     GeometryBufferPool, ...) plus the matching `using` lines in `hgl::vk`.
   6. Hand-written files: `inc/hgl/vk/Texture/GenMipmaps.h`,
      `VkFwd.h`, `VkContractAliases.h` (do not add SceneGraph entity types
      there — they collide with `hgl::ecs` under a using-directive).
@@ -64,7 +64,7 @@ GRAPH_OWNED = {
     "GeometryVertexFormat",
     "ShaderBufferDesc",
     "TextureManager",
-    "VertexDataManager",
+    "GeometryBufferPool",
     "ViewportInfo",
     "EnvironmentProfile",
     "EnvProfileID",
@@ -522,7 +522,7 @@ def main() -> int:
             "    class ShaderProgramManager;",
             "    class SwapchainModule;",
             "    class TextureManager;",
-            "    class VertexDataManager;",
+            "    class GeometryBufferPool;",
             "    struct CopyBufferToImageInfo;",
             "    struct GeometryDataBuffer;",
             "    struct GeometryDrawRange;",
@@ -558,7 +558,7 @@ def main() -> int:
         lines += ["namespace hgl::graph", "{"]
         for name in ("CameraInfo", "CopyBufferToImageInfo", "Geometry",
                      "GeometryData", "GeometryDataBuffer", "GeometryDrawRange",
-                     "GeometryVertexFormat", "TextureManager", "VertexDataManager"):
+                     "GeometryVertexFormat", "TextureManager", "GeometryBufferPool"):
             kind = "struct" if name in ("CameraInfo", "CopyBufferToImageInfo",
                                         "GeometryDataBuffer", "GeometryDrawRange") else "class"
             lines.append(f"    {kind} {name};")
@@ -567,7 +567,7 @@ def main() -> int:
         lines += [
             "    using ::hgl::graph::GeometryVertexFormat;",
             "    using ::hgl::graph::TextureManager;",
-            "    using ::hgl::graph::VertexDataManager;",
+            "    using ::hgl::graph::GeometryBufferPool;",
             "",
             "    template<typename T> class StructView;",
             "    template<typename T> class ArrayView;",

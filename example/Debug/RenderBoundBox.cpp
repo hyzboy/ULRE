@@ -11,7 +11,7 @@
 #include<hgl/app/WorkManager.h>
 #include<hgl/app/AppExit.h>
 #include "../Shared/ExampleBoundedRun.h"
-#include<hgl/scene/geo/VertexDataManager.h>
+#include<hgl/scene/geo/GeometryBufferPool.h>
 #include<hgl/log/Log.h>
 #include<hgl/mtl/MaterialResolver.h>
 #include<hgl/scene/asset/PrimitiveAsset.h>
@@ -209,7 +209,7 @@ private:
     ::hgl::mtl::MaterialRecipe solid_recipe{};
     ::hgl::mtl::MaterialRecipe wire_recipe{};
 
-    VertexDataManager *mesh_vdm = nullptr;
+    GeometryBufferPool *mesh_pool = nullptr;
 
     ulre_example::BoundedRun bounded_run_{"RBB"};
 
@@ -372,18 +372,18 @@ private:
         return (wire_recipe.material_ssbo_binding = wire.material_data_ssbo_accessors[0]).IsValid();
     }
 
-    bool InitVDM()
+    bool InitGeometryBufferPool()
     {
         auto *geometry_manager = GetManager<GeometryManager>();
         if (!geometry_manager)
             return false;
 
         // 借用设备级共享顶点池：关闭时先清几何资产，再由 GeometryManager 释放池。
-        mesh_vdm = geometry_manager->CreateVertexDataManager(
+        mesh_pool = geometry_manager->CreateGeometryBufferPool(
             CreateGizmo3DGeometryVertexFormat());
-        if (!mesh_vdm)
+        if (!mesh_pool)
             return false;
-        if (!mesh_vdm->Init(HGL_SIZE_1MB, HGL_SIZE_1MB, IndexType::U32))
+        if (!mesh_pool->Init(HGL_SIZE_1MB, HGL_SIZE_1MB, IndexType::U32))
             return false;
         return true;
     }
@@ -411,8 +411,8 @@ private:
     {
         using namespace inline_geometry;
 
-        // 共享顶点池：全部网格写进同一个 VertexDataManager
-        GeometryCreater pc(mesh_vdm);
+        // 共享顶点池：全部网格写进同一个 GeometryBufferPool
+        GeometryCreater pc(mesh_pool);
         SharedCreaterScope scope(GetGeometryAssetRegistry(), &pc);
 
         static const char *geometry_uri[] =
@@ -690,7 +690,7 @@ public:
         if(!InitWireMDP())
             return false;
 
-        if(!InitVDM())
+        if(!InitGeometryBufferPool())
             return false;
 
         if(!InitECS())

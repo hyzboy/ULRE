@@ -10,7 +10,7 @@
 #include<hgl/scene/module/GlobalSSBOBufferRegistry.h>
 #include<hgl/scene/ssbo/InstanceCustomData.h>
 #include<hgl/scene/render/shadow/CascadedShadowController.h>
-#include<hgl/scene/geo/VertexDataManager.h>
+#include<hgl/scene/geo/GeometryBufferPool.h>
 #include<hgl/vk/DebugCaptureQueue.h>
 #include<hgl/vk/VKOffscreenRenderTarget.h>
 #include<hgl/vk/VKRenderTargetSwapchain.h>
@@ -70,7 +70,7 @@ int os_main(int argc,os_char **argv)
     GeometryManager *geometry_manager=graphics->GetGeometryManager();
     if(!geometry_manager)
         return 3;
-    VertexDataManager *vertices=geometry_manager->CreateVertexDataManager(format);
+    GeometryBufferPool *vertices=geometry_manager->CreateGeometryBufferPool(format);
     if(!vertices || !vertices->Init(HGL_SIZE_1MB,HGL_SIZE_1MB,IndexType::U32))
         return 4;
     GeometryVertexFormat color_format{
@@ -81,7 +81,7 @@ int os_main(int argc,os_char **argv)
     if(!color_format.Add(VertexSemantic::Color,VF_V4F,4,
                          ::getenv("ULRE_DIAGNOSTIC_BAD_COLOR_STRIDE")?32:16))
         return 20;
-    VertexDataManager *color_vertices=geometry_manager->CreateVertexDataManager(color_format);
+    GeometryBufferPool *color_vertices=geometry_manager->CreateGeometryBufferPool(color_format);
     if(!color_vertices)
         return 20;
     Geometry *color_geometry = nullptr;   // 所有权归 GeometryAssetRegistry（见下方 Adopt）

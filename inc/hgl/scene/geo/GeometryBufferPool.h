@@ -19,7 +19,7 @@ namespace hgl
 namespace hgl::scene{
 
 /**
- * 顶点数据管理器——共享顶点/索引缓冲的几何封装层。
+ * 几何缓冲池——共享顶点属性/索引缓冲的几何封装层。
  *
  * 分层：
  * - 下层 `RangeAllocator`（CMCore）只管理容量、占用区间、对齐与空闲合并，单位为逻辑元素；
@@ -36,17 +36,17 @@ namespace hgl::scene{
  * - SSBO 顶点输入模式（MeshShader 方向，stream_* 模块）：
  *   Vulkan 的 gl_VertexIndex（SPIR-V VertexIndex）在 indexed draw 中 =
  *   BaseVertex + index buffer 值（firstVertex 自动含入！）——
- *   shader 直接 data[gl_VertexIndex] 即 VDM 大 buffer 的绝对顶点号，
+ *   shader 直接 data[gl_VertexIndex] 即共享大 buffer 的绝对顶点号，
  *   不要再加 gl_BaseVertex/gl_BaseVertexARB（会双加错位——多对象场景
  *   段偏移≠0 时暴露，RenderDoc 数据铁证：floor 段 0 → IDX 0..3、
  *   cube 段 4 → IDX 4..27、cone 段 28 → IDX 28..40）。
  * - 布局注意：VAB 数据是紧凑格式（如 vec3 = 12B/顶点）——SSBO 声明必须用
  *   layout(std430, scalar)（GL_EXT_scalar_block_layout）——std430 默认的
  *   vec3 数组 stride 16B 会错位（SimpleCube 顶点混乱的根因）。
- * - 验证教训：单对象（BaseVertex=0）验证通过≠多对象正确——VDM 多对象
+ * - 验证教训：单对象（BaseVertex=0）验证通过≠多对象正确——共享池多对象
  *   场景是顶点偏移类 bug 的必测项。
  */
-class VertexDataManager
+class GeometryBufferPool
 {
     OBJECT_LOGGER
 
@@ -94,13 +94,13 @@ protected:
 private:
 
     /// 共享顶点池只能由 `GeometryManager` 创建与销毁（构造/析构均不对外）。
-    /// 业务层通过 `GeometryManager::CreateVertexDataManager()` 取得借用指针。
-    VertexDataManager(vk::Device *dev,const GeometryVertexFormat &gvf);
-    VertexDataManager(vk::GeometryBufferAllocator *alloc,const GeometryVertexFormat &gvf);
-    ~VertexDataManager();
+    /// 业务层通过 `GeometryManager::CreateGeometryBufferPool()` 取得借用指针。
+    GeometryBufferPool(vk::Device *dev,const GeometryVertexFormat &gvf);
+    GeometryBufferPool(vk::GeometryBufferAllocator *alloc,const GeometryVertexFormat &gvf);
+    ~GeometryBufferPool();
 
     friend class GeometryManager;
-    friend class hgl::ManagedArray<VertexDataManager>;
+    friend class hgl::ManagedArray<GeometryBufferPool>;
 
 public:
 
@@ -153,13 +153,13 @@ public:
      * L3-3b：绑定退休时钟（渲染目标队列，与纹理/几何注册表同一 `Queue`）。
      *
      * 绑定后：
-     *   · 新几何的 VDM 子范围在销毁时按 `GetRetireEpoch()`（当前提交序号）推迟归还；
+     *   · 新几何的共享池子范围在销毁时按 `GetRetireEpoch()`（当前提交序号）推迟归还；
      *   · `AcquireIB/AcquireVAB` 在下一次分配前先按已证明水位线回收，
      *     因此「复用」永远晚于「覆盖该范围的提交被证明完成」；
      *   · 待退休项记录取样时的队列身份，收集时只放行同一队列、且水位已覆盖的项
      *     （`CollectRetiredRanges(UINT64_MAX)` 例外：那是设备静默已证明的终局排空）。
      * 未绑定时退回立刻归还（无证据来源，不假装安全），并由关闭静默点统一清理。
-     * 生产路径由 `GeometryManager::CreateVertexDataManager` 继承模块级时钟。
+     * 生产路径由 `GeometryManager::CreateGeometryBufferPool` 继承模块级时钟。
      */
     void SetRetireClockQueue(vk::Queue *queue){retire_clock_queue=queue;}
     vk::Queue *GetRetireClockQueue()const{return retire_clock_queue;}
@@ -175,5 +175,5 @@ public:
 
     vk::IndexBuffer *GetIBO(){return ibo;}
     vk::VAB *GetVAB(const uint index){return vab[index];}
-};//class VertexDataManager
+};//class GeometryBufferPool
 }//namespace hgl::scene

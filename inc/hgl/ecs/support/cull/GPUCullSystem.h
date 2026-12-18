@@ -474,7 +474,7 @@ namespace hgl::ecs
         /// 前提（§8.3/§8.5，一条不满足 ⇒ **该批**不接管 + 一次性报错，绝不让批指向错数据）：
         /// opt-in 开 && 主帧 pass && 批内全
         /// PrimitiveRenderItem && 全 mesh 批 && 批容量 ≤ gather 容量
-        /// && 全 item 有 owner 实体（禁 VDM 等无实体项——4-ID 表只覆盖实体）&&
+        /// && 全 item 有 owner 实体（禁 GeometryBufferPool 等无实体项——4-ID 表只覆盖实体）&&
         /// 每实体池行存在 && 非 lines &&
         /// 阴影全默认（receive 事实为 1 且 bias 常态 ⇒ gather 写 0 = 引擎默认，着色侧视 0 为 1.0）。
         /// T3i：逐批调用（`batch_index` = 该批在**本帧分区表**中的槽号，由 guard 装配时

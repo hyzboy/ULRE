@@ -964,7 +964,7 @@ namespace hgl::scene
         const bool buffer_domain_bound = buffer_slots_.GetDomain() != 0;
         vk::BufferSlotMap::CloseBlockers buffer_blockers;
 
-        // 模块销毁阶段（BufferManager::Release / ~VertexDataManager）可能又产生
+        // 模块销毁阶段（BufferManager::Release / ~GeometryBufferPool）可能又产生
         // 静默点退役；关域之前再泵一次，把「借用已归还」的载荷收干净。
         if (buffer_domain_bound)
             PumpBufferRetirement();
@@ -1596,9 +1596,9 @@ namespace hgl::scene
         // 先释放**管理侧内部持有者**：共享顶点池（GeometryManager）长期持有 IBO
         // 借用与 VAB 句柄，若等到 module_manager 销毁才归还，下面的收敛永远等不到
         // 借用归零 —— 关闭会永久 Blocked，重试也不可能成功。此刻设备静默已证明，
-        // 释放顺序（先借用、后 VAB）由 VDM 自身保证。
+        // 释放顺序（先借用、后 VAB）由 GeometryBufferPool 自身保证。
         //
-        // 但池的销毁必须以几何侧已无保留项为前提：`GeometryDataVDM` 持裸池指针，
+        // 但池的销毁必须以几何侧已无保留项为前提：`GeometryDataPool` 持裸池指针，
         // 仍有被扣留/在途退休的几何时先清池，会让它们后续析构访问已亡的池。
         //
         // 注意不能用 `geometry_asset_registry_ready_` 做条件：上面的 Clear() 已经把

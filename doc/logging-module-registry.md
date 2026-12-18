@@ -22,7 +22,7 @@
 | `src/Scene/particle/` | `SceneParticle` |
 | `src/Scene/asset/` | `SceneAsset`（既有 17 个细粒度资产模块保留兼容） |
 | `src/Scene/geo/`、`src/Scene/mesh/`（新增迁移） | `SceneGeo` / `SceneMesh` |
-| `src/Scene/geo/`、`src/Scene/mesh/` | `LoadGeometry`/`VertexDataManager`/`StaticMeshModel`/`LoadStaticMesh` 等既有模块 |
+| `src/Scene/geo/`、`src/Scene/mesh/` | `LoadGeometry`/`GeometryBufferPool`/`StaticMeshModel`/`LoadStaticMesh` 等既有模块 |
 | `src/ecs/support/cull/` | `ECSCull` |
 | `src/ecs/support/render/`、`pipeline/` | `ECSRender` |
 | `src/ecs/support/material/` | `ECSMaterial` |

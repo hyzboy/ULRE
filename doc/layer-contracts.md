@@ -9,7 +9,7 @@
 | 契约头 | 声明方（下层） | 实现方（上层） | 下层为何需要它 |
 |---|---|---|---|
 | `hgl/vk/VKTextureOwner.h` | `src/Vulkan/VKTexture.cpp` | `graph::TextureManager` | 纹理析构要通知 bindless 经理并从所有者表注销；伴生 view 要 `VkDevice` |
-| `hgl/vk/GeometryBufferAllocator.h` | `src/Vulkan/VertexDataManager.cpp` | `graph::BufferManager` | 顶点/索引缓冲池要创建 VAB/IBO 并在析构时归还 |
+| `hgl/vk/GeometryBufferAllocator.h` | `src/Scene/geo/GeometryBufferPool.cpp` | `graph::BufferManager` | 顶点/索引缓冲池要创建 VAB/IBO 并在析构时归还 |
 | `hgl/vk/UploadLaneProvider.h` | `src/Vulkan/VKSwapchainRenderTarget.cpp` | `graph::TextureManager` | 交换链提交要把上传车道串进等待列表 |
 
 共同设计约束：
@@ -37,7 +37,7 @@
 **已消除的管理器依赖**（重组前存在，现已不存在）：
 
 - `VKTexture.cpp` → `TextureManager.h` / `GraphicsContext.h`（改为 `TextureOwner`）
-- `VertexDataManager.cpp` → `BufferManager.h`（改为 `GeometryBufferAllocator`）
+- `GeometryBufferPool.cpp` → `BufferManager.h`（改为 `GeometryBufferAllocator`）
 - `VKSwapchainRenderTarget.cpp` → `GraphicsContext.h` / `TextureManager.h` /
   `GpuUploadQueue.h`（改为 `UploadLaneProvider`）
 

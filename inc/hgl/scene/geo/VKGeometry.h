@@ -259,7 +259,7 @@ public:
     const   uint32_t        GetFirstIndex   ()const;                        ///<取得第一个索引
     const   GeometryVertexFormat &GetGeometryVertexFormat()const;
 
-    VertexDataManager *     GetVDM          ()const;                        ///<取得顶点数据管理器
+    GeometryBufferPool *     GetGeometryBufferPool          ()const;                        ///<取得顶点数据管理器
 
 protected:
 

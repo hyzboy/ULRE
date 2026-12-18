@@ -963,9 +963,9 @@ add_ecs_test(TestDeviceMemoryPoolGPU tests/TestDeviceMemoryPoolGPU.cpp)
 # rh11-gpu-geometry：几何资产凭据 scoped 退休的真机验收（在飞受理不销毁 / 证明后归还行资源
 # 并清零基址行 / 有限水位回收后清零绘制参数行 / 无凭据被拒后可经派发簿补救）。
 add_ecs_test(TestGeometryRetireGPU tests/TestGeometryRetireGPU.cpp)
-# rh11-vdm-pool：共享顶点池子范围退休的真机验收（时钟继承 / 无完成证明不复用 /
+# rh11-geometry-buffer-pool：共享顶点池子范围退休的真机验收（时钟继承 / 无完成证明不复用 /
 # 队列身份缺失不放行 / 水位覆盖后才交回 allocator）。
-add_ecs_test(TestVDMPoolLifecycleGPU tests/TestVDMPoolLifecycleGPU.cpp)
+add_ecs_test(TestGeometryBufferPoolLifecycleGPU tests/TestGeometryBufferPoolLifecycleGPU.cpp)
 # rh11-geometry-pool-close：共享顶点池在设备丢失关闭路径上的寿命验收
 # （推迟状态必须被兑现，不得留到模块析构后才交给已亡的分配器）。
 add_ecs_test(TestGeometryPoolCloseGPU tests/TestGeometryPoolCloseGPU.cpp)
@@ -1804,13 +1804,13 @@ if(BUILD_TESTING)
         TestGeometryRetireGPU
         PROPERTIES LABELS "ecs;render;gpu;geometry;retire" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
 
-    # rh11-vdm-pool：共享顶点池子范围退休真机用例（同样串行）
+    # rh11-geometry-buffer-pool：共享顶点池子范围退休真机用例（同样串行）
     add_test(
-        NAME TestVDMPoolLifecycleGPU
-        COMMAND TestVDMPoolLifecycleGPU
+        NAME TestGeometryBufferPoolLifecycleGPU
+        COMMAND TestGeometryBufferPoolLifecycleGPU
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(
-        TestVDMPoolLifecycleGPU
+        TestGeometryBufferPoolLifecycleGPU
         PROPERTIES LABELS "ecs;render;gpu;geometry;retire" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
 
     # rh11-geometry-pool-close：共享顶点池设备丢失关闭真机用例（同样串行）

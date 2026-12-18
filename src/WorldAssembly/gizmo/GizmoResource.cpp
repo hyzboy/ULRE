@@ -1,6 +1,6 @@
 #include<hgl/scene/geo/VKGeometry.h>
 #include <hgl/vk/VkFwd.h>
-#include<hgl/scene/geo/VertexDataManager.h>
+#include<hgl/scene/geo/GeometryBufferPool.h>
 #include<hgl/scene/geo/GeometryCreater.h>
 #include<hgl/mtl/MaterialResolver.h>
 #include<hgl/mtl/MaterialRecipe.h>
@@ -61,7 +61,7 @@ namespace
 
             ColorDataAccessor color_row_accessors[size_t(GizmoColor::RANGE_SIZE)]{};
             scene::GlobalSSBOBinding color_bindings[size_t(GizmoColor::RANGE_SIZE)]{};
-            scene::VertexDataManager * vdm = nullptr;
+            scene::GeometryBufferPool * pool = nullptr;
             ::hgl::mtl::MaterialRecipe base_recipe{};
 
             scene::GeometryCreater *  prim_creater = nullptr;
@@ -175,19 +175,19 @@ namespace
                 if(!geometry_manager)
                     return(false);
 
-                gizmo_triangle.vdm = geometry_manager->CreateVertexDataManager(gizmo_gvf);
+                gizmo_triangle.pool = geometry_manager->CreateGeometryBufferPool(gizmo_gvf);
 
-                if(!gizmo_triangle.vdm)
+                if(!gizmo_triangle.pool)
                     return(false);
 
-                if(!gizmo_triangle.vdm->Init(   HGL_SIZE_1MB,       //最大顶点数量
+                if(!gizmo_triangle.pool->Init(   HGL_SIZE_1MB,       //最大顶点数量
                                                 HGL_SIZE_1MB,       //最大索引数量
                                                 vk::IndexType::U32))    //索引类型
                     return(false);
             }
 
             {
-                gizmo_triangle.prim_creater=new scene::GeometryCreater(gizmo_triangle.vdm);
+                gizmo_triangle.prim_creater=new scene::GeometryCreater(gizmo_triangle.pool);
 
                 if(!gizmo_triangle.prim_creater)
                     return(false);
@@ -290,7 +290,7 @@ namespace
             gr.Clear();
 
         SAFE_CLEAR(gizmo_triangle.prim_creater);
-        gizmo_triangle.vdm = nullptr;   ///< 共享池由 GeometryManager 持有，这里只放弃借用
+        gizmo_triangle.pool = nullptr;   ///< 共享池由 GeometryManager 持有，这里只放弃借用
         for (auto &accessor : gizmo_triangle.color_row_accessors)
             accessor.Release();
 

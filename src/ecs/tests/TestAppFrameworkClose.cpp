@@ -465,7 +465,7 @@ namespace
 
     class PoolWork final : public WorkObject
     {
-        scene::VertexDataManager *pool=nullptr;
+        scene::GeometryBufferPool *pool=nullptr;
         AutoDelete<hgl::world::OffscreenWorld> child_world;
 
     public:
@@ -477,7 +477,7 @@ namespace
 
             const scene::GeometryVertexFormat format{
                 {graph::VertexSemantic::Position,VF_V3F}};
-            pool=manager->CreateVertexDataManager(format);
+            pool=manager->CreateGeometryBufferPool(format);
             if(!pool || !pool->Init(4096,4096,vk::IndexType::U32))
                 return false;
 
