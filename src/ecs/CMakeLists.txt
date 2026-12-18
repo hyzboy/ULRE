@@ -993,6 +993,8 @@ add_ecs_test(TestNativeSyncObjectRetireGPU tests/TestNativeSyncObjectRetireGPU.c
 add_ecs_test(TestLineGrowthGPU tests/TestLineGrowthGPU.cpp)
 add_ecs_test(TestDynamicMeshContract tests/TestDynamicMeshContract.cpp)
 add_ecs_test(TestDynamicMeshGPU tests/TestDynamicMeshGPU.cpp)
+add_ecs_test(TestSplineMeshContract tests/TestSplineMeshContract.cpp)
+add_ecs_test(TestSplineMeshGPU tests/TestSplineMeshGPU.cpp)
 add_ecs_test(TestParticleRenderGPU tests/TestParticleRenderGPU.cpp)
 add_ecs_test(TestOffscreenColorOnlyGPU tests/TestOffscreenColorOnlyGPU.cpp)
 add_ecs_test(TestMultiWindowOffscreenGPU tests/TestMultiWindowOffscreenGPU.cpp)
@@ -1917,6 +1919,22 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestDynamicMeshGPU
         PROPERTIES LABELS "ecs;render;dynamic_mesh;gpu;lifecycle" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
+
+    add_test(
+        NAME TestSplineMeshContract
+        COMMAND TestSplineMeshContract
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestSplineMeshContract
+        PROPERTIES LABELS "ecs;render;spline_mesh;contract;fast" TIMEOUT 120)
+
+    add_test(
+        NAME TestSplineMeshGPU
+        COMMAND TestSplineMeshGPU
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestSplineMeshGPU
+        PROPERTIES LABELS "ecs;render;spline_mesh;gpu;lifecycle" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
 
     add_test(
         NAME TestParticleRenderGPU
