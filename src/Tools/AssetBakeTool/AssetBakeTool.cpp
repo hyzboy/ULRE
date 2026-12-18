@@ -74,6 +74,7 @@ namespace
         bool dry_run = false;
         bool sync_texarray = false;
         bool check_texarray = false;
+        bool only_texarray = false;
     };
 
     struct MountWork
@@ -324,6 +325,8 @@ namespace
                 out.sync_texarray = true;
             else if (arg == "--check-texarray")
                 out.check_texarray = true;
+            else if (arg == "--only-texarray")
+                out.only_texarray = true;
             else if (arg == "--mount")
             {
                 if (++i >= argc)
@@ -346,6 +349,7 @@ namespace
         GLogInfo(u8"用法: AssetBakeTool [--mount asset_mount.toml] [--force] [--verify-hash] [--dry-run] [--sync-texarray|--check-texarray]");
         GLogInfo(u8"  --sync-texarray  仅校验数组契约并写回工具维护的 id/guid/content_hash");
         GLogInfo(u8"  --check-texarray 仅检查作者态数组工具字段是否与权威索引和内容一致，不写盘");
+        GLogInfo(u8"  --only-texarray  仅烘焙纹理数组资产，用于局部验收");
     }
 
     MountWork *FindMount(MountWorkArray &mounts, const AnsiString &name)
@@ -2208,8 +2212,12 @@ namespace
         const int baked_before = summary.baked;
         bool success = true;
         for (int i = 0; i < entries.GetCount(); ++i)
+        {
+            if (options.only_texarray && entries[i]->type != AssetType::TextureArray)
+                continue;
             if (!BakeOne(options, mount, mounts, recipe_names, *entries[i], summary))
                 success = false;
+        }
 
         if (success)
         {
