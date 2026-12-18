@@ -146,17 +146,19 @@ vec3 SplineDeformPosition(vec3 local_position, uint instance_index)
     float b_coord;
     float n_scale;
     float b_scale;
+    // binormal = normal x tangent; X/Z forward negate the binormal coordinate so the
+    // mapping stays a proper rotation (no mirrored normals / winding). Keep in sync with CurvePath.cpp.
     if (h.forward_axis == 0u)
     {
         n_coord = local_position.y;
-        b_coord = local_position.z;
+        b_coord = -local_position.z;
         n_scale = f.scale.y;
         b_scale = f.scale.z;
     }
     else if (h.forward_axis == 2u)
     {
         n_coord = local_position.x;
-        b_coord = local_position.y;
+        b_coord = -local_position.y;
         n_scale = f.scale.x;
         b_scale = f.scale.y;
     }
@@ -186,7 +188,7 @@ vec3 SplineDeformNormal(vec3 local_position, vec3 local_normal, uint instance_in
     {
         n_forward = local_normal.x;
         n_normal = local_normal.y;
-        n_binormal = local_normal.z;
+        n_binormal = -local_normal.z;
         n_scale = f.scale.y;
         b_scale = f.scale.z;
     }
@@ -194,7 +196,7 @@ vec3 SplineDeformNormal(vec3 local_position, vec3 local_normal, uint instance_in
     {
         n_forward = local_normal.z;
         n_normal = local_normal.x;
-        n_binormal = local_normal.y;
+        n_binormal = -local_normal.y;
         n_scale = f.scale.x;
         b_scale = f.scale.y;
     }
