@@ -1,9 +1,12 @@
 #pragma once
 
+#include <hgl/ecs/components/GeometryData.h>
 #include<hgl/ecs/core/system/System.h>
 #include <hgl/ecs/support/material/MaterialRuntimeTable.h>
 #include <hgl/ecs/support/material/MaterializationEpochState.h>
 #include <hgl/ecs/support/storage/CollectCacheState.h>
+#include <hgl/math/geometry/AABB.h>
+#include <hgl/mtl/ShaderBufferSources.h>
 #include <hgl/type/ValueArray.h>
 
 namespace hgl
@@ -24,6 +27,21 @@ namespace hgl::ecs
     class PrimitiveRenderItem;
     class GPUModelRefComponent;
     class TransformAccessor;
+
+    struct PreparedPrimitiveRenderSnapshot
+    {
+        EntityID entity_id = {};
+        uint32_t geometry_id = 0u;
+        GeometryData::PrimitiveAssetView primitive_asset;
+        ::hgl::mtl::MeshDrawParams mesh_draw_params{};
+        hgl::math::AABB local_bounds;
+        bool has_local_bounds = false;
+        ::hgl::mtl::MaterialRecipe effective_recipe{};
+        MaterialRuntimeRowID material_runtime_row_id = INVALID_MATERIAL_RUNTIME_ROW_ID;
+        MaterialRuntimeRow material_runtime_row{};
+        bool owns_material_runtime_row = false;
+        bool valid = false;
+    };
 
     /**
      * RenderCollectSystem
@@ -110,13 +128,20 @@ namespace hgl::ecs
         /// 而这三个入口在缓存未命中时**会触发** GLSL 生成 + SPV 编译 + 磁盘落盘
         /// （经 ShaderProgramManager::AcquireShaderProgram）。
         bool EnsureMaterialProgramForPrimitive(Entity *primitive_comp,
-                                               MaterialRuntimeSlot &slot);
+                                               MaterialRuntimeSlot &slot,
+                                               const ::hgl::mtl::OrientationMode *orientation_override = nullptr);
         bool EnsureForwardProgram(Entity *primitive_comp,
-                                  MaterialRuntimeSlot &slot);
+                                  MaterialRuntimeSlot &slot,
+                                  const ::hgl::mtl::OrientationMode *orientation_override = nullptr);
         bool EnsureShadowCasterProgram(Entity *primitive_comp,
-                                       MaterialRuntimeSlot &slot);
+                                       MaterialRuntimeSlot &slot,
+                                       const ::hgl::mtl::OrientationMode *orientation_override = nullptr);
         bool ResolveRuntimePipelineForPrimitive(Entity *primitive_comp,
                                                 MaterialRuntimeSlot &slot);
+        bool ResolveRuntimePipelineForPrimitive(Entity *primitive_comp,
+                                                MaterialRuntimeSlot &slot,
+                                                bool shadow_pass,
+                                                vk::RenderPass *render_pass);
 
         // D9：阴影 pass 跳过/失败路径的统一收敛入口。
         // 推进该实例 slot 的 shadow_retry_frames（A4 起归**每实例侧**；A3 曾记在共享变体
@@ -167,6 +192,21 @@ namespace hgl::ecs
         bool     IsLastMainCollectSteady()  const { return collect_cache.IsLastMainCollectSteady(); }
 
         void SetWorld(ECSContext* w) { world = w; }
+
+        bool PreparePrimitiveSnapshot(
+            EntityID source_entity_id,
+            const ::hgl::mtl::OrientationMode *orientation_override,
+            vk::RenderPass *forward_render_pass,
+            vk::RenderPass *shadow_render_pass,
+            PreparedPrimitiveRenderSnapshot &out_snapshot);
+
+        bool EnsurePrimitiveSnapshotPass(
+            PreparedPrimitiveRenderSnapshot &snapshot,
+            const ::hgl::mtl::OrientationMode *orientation_override,
+            bool shadow_pass,
+            vk::RenderPass *render_pass);
+
+        void ReleasePrimitiveSnapshot(PreparedPrimitiveRenderSnapshot &snapshot);
 
         void Update(float deltaTime) override;
     };

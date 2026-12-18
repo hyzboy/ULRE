@@ -432,7 +432,8 @@ namespace hgl::ecs
 
         bool BuildResolvedRecipe(Entity *primitive_comp,
                                  const vk::ShaderProgram *material_program,
-                                 ::hgl::mtl::MaterialRecipe &out_recipe)
+                                 ::hgl::mtl::MaterialRecipe &out_recipe,
+                                 const ::hgl::mtl::OrientationMode *orientation_override = nullptr)
         {
             if (!primitive_comp)
                 return false;
@@ -508,7 +509,10 @@ namespace hgl::ecs
                 if (out_recipe.fallback_error_kind != ::hgl::mtl::MaterialErrorKind::None)
                     ++g_fallback_recipe_builds;
 
-                return AttachFallbackMarkerColor(primitive_comp, out_recipe);
+                const bool attached = AttachFallbackMarkerColor(primitive_comp, out_recipe);
+                if (orientation_override)
+                    out_recipe.vertex_node_config.orientation = *orientation_override;
+                return attached;
             }
 
             // ── A7b：材质错误（用户定稿）**不是剔除条件** ──────────────────────
@@ -538,7 +542,10 @@ namespace hgl::ecs
                         rule.marker_color[2], rule.marker_color[3],
                         GetOwnerName(primitive_comp));
 
-            return AttachFallbackMarkerColor(primitive_comp, out_recipe);
+            const bool attached = AttachFallbackMarkerColor(primitive_comp, out_recipe);
+            if (orientation_override)
+                out_recipe.vertex_node_config.orientation = *orientation_override;
+            return attached;
         }
 
         bool ResolveGraphicsAndMaterialManager(
@@ -754,7 +761,8 @@ namespace hgl::ecs
     // Forward↔Shadow 乒乓会让 InvalidateRecipeRuntime 反复 retire 纹理配置，
     // 并禁用 P1-1 全干净帧快路径。
     bool RenderCollectSystem::EnsureShadowCasterProgram(Entity *primitive_comp,
-                                                                  MaterialRuntimeSlot &slot)
+                                                                  MaterialRuntimeSlot &slot,
+                                                                  const ::hgl::mtl::OrientationMode *orientation_override)
     {
         if (!world || !primitive_comp)
             return false;
@@ -816,7 +824,8 @@ namespace hgl::ecs
         //     AdvanceShadowRetry 无变体键可记账 ⇒ 不 bump（与 graphics 缺失同类，
         //     该失败本身逐帧有独立告警）。代价换来"不同材质不再共用一条记录"。
         ::hgl::mtl::MaterialRecipe effective_recipe{};
-        if (!BuildResolvedRecipe(primitive_comp, nullptr, effective_recipe))
+        if (!BuildResolvedRecipe(primitive_comp, nullptr, effective_recipe,
+                                 orientation_override))
         {
             MLogWarningF(ECSRenderSystems,"[RenderCollectSystem] ShadowCaster BuildResolvedRecipe failed for {}",
                         GetOwnerName(primitive_comp));
@@ -928,7 +937,8 @@ namespace hgl::ecs
     }
 
     bool RenderCollectSystem::EnsureMaterialProgramForPrimitive(Entity *primitive_comp,
-                                                                          MaterialRuntimeSlot &slot)
+                                                                          MaterialRuntimeSlot &slot,
+                                                                          const ::hgl::mtl::OrientationMode *orientation_override)
     {
         if (!world || !primitive_comp)
             return false;
@@ -936,16 +946,17 @@ namespace hgl::ecs
         // A1：阴影 pass 一律走专用 ShadowCaster 程序槽；下方解析链只服务
         // forward pass，不感知当前 pass。
         if (world->Runner().PassScope().IsShadowPass())
-            return EnsureShadowCasterProgram(primitive_comp, slot);
+            return EnsureShadowCasterProgram(primitive_comp, slot, orientation_override);
 
-        return EnsureForwardProgram(primitive_comp, slot);
+        return EnsureForwardProgram(primitive_comp, slot, orientation_override);
     }
 
     // Forward 槽解析（主帧着色程序）。阴影 pass 中 masked caster 的行物化
     // 也会借道此处（见主循环 A1-4 分支）——纹理行是 per-primitive 共享
     // 状态，与 program 无关。
     bool RenderCollectSystem::EnsureForwardProgram(Entity *primitive_comp,
-                                                             MaterialRuntimeSlot &slot)
+                                                             MaterialRuntimeSlot &slot,
+                                                             const ::hgl::mtl::OrientationMode *orientation_override)
     {
         if (!world || !primitive_comp)
             return false;
@@ -971,7 +982,8 @@ namespace hgl::ecs
             return true;
 
         ::hgl::mtl::MaterialRecipe effective_recipe{};
-        if (!BuildResolvedRecipe(primitive_comp, nullptr, effective_recipe))
+        if (!BuildResolvedRecipe(primitive_comp, nullptr, effective_recipe,
+                                 orientation_override))
         {
             MLogWarningF(ECSRenderSystems,"[RenderCollectSystem] BuildResolvedRecipe failed for {}",
                         GetOwnerName(primitive_comp));
@@ -1108,7 +1120,8 @@ namespace hgl::ecs
         if (!BuildResolvedRecipe(
                 primitive_comp,
                 resolved_program,
-                material_binding_recipe)
+                material_binding_recipe,
+                orientation_override)
          || !ValidateMaterialRecipeForRuntime(
                 material_binding_recipe,
                 resolved_program,
@@ -1215,13 +1228,195 @@ namespace hgl::ecs
         return true;
     }
 
+    bool RenderCollectSystem::PreparePrimitiveSnapshot(
+        const EntityID source_entity_id,
+        const ::hgl::mtl::OrientationMode *orientation_override,
+        vk::RenderPass *forward_render_pass,
+        vk::RenderPass *shadow_render_pass,
+        PreparedPrimitiveRenderSnapshot &out_snapshot)
+    {
+        ReleasePrimitiveSnapshot(out_snapshot);
+        out_snapshot = {};
+
+        if (!world || !forward_render_pass)
+            return false;
+
+        Entity *source_entity = world->GetEntity(source_entity_id);
+        const GeometryData *geometry = FindGeometryOf(source_entity);
+        if (!source_entity || !geometry)
+            return false;
+
+        auto primitive_asset = geometry->BorrowPrimitiveAsset();
+        if (!primitive_asset)
+            return false;
+
+        const uint32_t geometry_id = geometry->GetGeometryID();
+        scene::GraphicsContext *graphics = world->Environment().GetGraphicsContext();
+        scene::GlobalSSBOBufferRegistry *registry =
+            graphics ? graphics->GetGlobalSSBOBufferRegistry() : nullptr;
+        const ::hgl::mtl::MeshDrawParams *draw_params =
+            registry ? registry->GetMeshDrawParamsRow(geometry_id) : nullptr;
+        if (geometry_id == 0u || !draw_params)
+            return false;
+
+        MaterialRuntimeTable *runtime_table = world->RenderData().RuntimeMaterials();
+        if (!runtime_table)
+            return false;
+
+        MaterialRuntimeSlot local_slot;
+        const auto release_local_slot = [&]()
+        {
+            detail::render_collect::ReleaseSlotRow(runtime_table, local_slot);
+        };
+
+        if (!EnsureForwardProgram(source_entity, local_slot, orientation_override)
+         || !MaterializeRecipeRowsForPrimitive(source_entity, local_slot)
+         || !ResolveRuntimePipelineForPrimitive(
+                source_entity, local_slot, false, forward_render_pass)
+         || (shadow_render_pass
+             && (!EnsureShadowCasterProgram(
+                     source_entity, local_slot, orientation_override)
+              || !ResolveRuntimePipelineForPrimitive(
+                     source_entity, local_slot, true, shadow_render_pass))))
+        {
+            release_local_slot();
+            return false;
+        }
+
+        const MaterialRuntimeRow *row = runtime_table->Get(local_slot.row);
+        if (!row)
+        {
+            release_local_slot();
+            return false;
+        }
+
+        out_snapshot.entity_id = source_entity_id;
+        out_snapshot.geometry_id = geometry_id;
+        out_snapshot.primitive_asset = std::move(primitive_asset);
+        out_snapshot.mesh_draw_params = *draw_params;
+        out_snapshot.has_local_bounds = geometry->GetLocalAABB(out_snapshot.local_bounds);
+        out_snapshot.effective_recipe = row->cached_effective_recipe;
+        out_snapshot.material_runtime_row_id = local_slot.row;
+        out_snapshot.material_runtime_row = *row;
+        out_snapshot.owns_material_runtime_row = true;
+        out_snapshot.valid = true;
+
+        local_slot.row = INVALID_MATERIAL_RUNTIME_ROW_ID;
+        return true;
+    }
+
+    bool RenderCollectSystem::EnsurePrimitiveSnapshotPass(
+        PreparedPrimitiveRenderSnapshot &snapshot,
+        const ::hgl::mtl::OrientationMode *orientation_override,
+        const bool shadow_pass,
+        vk::RenderPass *render_pass)
+    {
+        if (!world
+         || !snapshot.valid
+         || snapshot.owns_material_runtime_row == false
+         || !render_pass)
+            return false;
+
+        Entity *source_entity = world->GetEntity(snapshot.entity_id);
+        if (!source_entity)
+            return false;
+
+        MaterialRuntimeTable *runtime_table =
+            world->RenderData().RuntimeMaterials();
+        if (!runtime_table)
+            return false;
+
+        MaterialRuntimeSlot local_slot;
+        local_slot.row = runtime_table->AddRef(snapshot.material_runtime_row_id);
+        if (local_slot.row == INVALID_MATERIAL_RUNTIME_ROW_ID)
+            return false;
+
+        // Seed the per-instance resolve state from the snapshot's already-resolved row.
+        // A default slot (program_dirty=true, tracked generation 0) would miss the fast
+        // paths in EnsureForwardProgram/EnsureShadowCasterProgram and re-run the whole
+        // recipe resolve (and its verbose [DeferredResource] log) on every frame.
+        // A later authored-generation change still breaks the fast path as intended.
+        const uint32_t authored_generation = MaterialAuthoredGenerationOf(source_entity);
+        local_slot.program_dirty = false;
+        local_slot.tracked_material_data_generation = authored_generation;
+        local_slot.shadow_tracked_material_data_generation = authored_generation;
+
+        const bool resolved = shadow_pass
+            ? EnsureShadowCasterProgram(
+                  source_entity, local_slot, orientation_override)
+           && ResolveRuntimePipelineForPrimitive(
+                  source_entity, local_slot, true, render_pass)
+            : EnsureForwardProgram(
+                  source_entity, local_slot, orientation_override)
+           && ResolveRuntimePipelineForPrimitive(
+                  source_entity, local_slot, false, render_pass);
+
+        if (resolved)
+        {
+            if (local_slot.row != snapshot.material_runtime_row_id)
+            {
+                detail::render_collect::ReleaseSlotRow(runtime_table, local_slot);
+                return false;
+            }
+
+            if (const MaterialRuntimeRow *row = runtime_table->Get(local_slot.row))
+            {
+                snapshot.material_runtime_row = *row;
+            }
+            else
+            {
+                detail::render_collect::ReleaseSlotRow(runtime_table, local_slot);
+                return false;
+            }
+        }
+
+        detail::render_collect::ReleaseSlotRow(runtime_table, local_slot);
+        return resolved;
+    }
+
+    void RenderCollectSystem::ReleasePrimitiveSnapshot(
+        PreparedPrimitiveRenderSnapshot &snapshot)
+    {
+        if (world && snapshot.owns_material_runtime_row)
+        {
+            MaterialRuntimeTable *runtime_table =
+                world->RenderData().RuntimeMaterials();
+            if (runtime_table)
+                runtime_table->Release(snapshot.material_runtime_row_id);
+        }
+
+        snapshot.material_runtime_row_id = INVALID_MATERIAL_RUNTIME_ROW_ID;
+        snapshot.owns_material_runtime_row = false;
+        snapshot.primitive_asset = {};
+        snapshot.valid = false;
+    }
+
     bool RenderCollectSystem::ResolveRuntimePipelineForPrimitive(Entity *primitive_comp,
                                                                           MaterialRuntimeSlot &slot)
     {
         if (!world || !primitive_comp)
             return false;
+
+        auto *render_target = world->Environment().GetRenderTarget();
+        auto *render_pass = render_target ? render_target->GetRenderPass() : nullptr;
+        return ResolveRuntimePipelineForPrimitive(
+            primitive_comp,
+            slot,
+            world->Runner().PassScope().IsShadowPass(),
+            render_pass);
+    }
+
+    bool RenderCollectSystem::ResolveRuntimePipelineForPrimitive(
+        Entity *primitive_comp,
+        MaterialRuntimeSlot &slot,
+        const bool shadow_pass,
+        vk::RenderPass *render_pass)
+    {
+        if (!world || !primitive_comp || !render_pass)
+            return false;
         auto *graphics_context = world->Environment().GetGraphicsContext();
-        auto *pass_manager = graphics_context ? graphics_context->GetRenderPassManager() : nullptr;
+        auto *pass_manager =
+            graphics_context ? graphics_context->GetRenderPassManager() : nullptr;
         if (!pass_manager)
         {
             MLogWarningF(ECSRenderSystems,"[RenderCollectSystem] Render pass manager unavailable");
@@ -1236,17 +1431,9 @@ namespace hgl::ecs
         // A1：阴影 pass 用 ShadowCaster 槽的 program/recipe。运行期管线按 render_pass
         // 键控缓存在**每实例 slot** 上（A5b：渲染组件已删），两槽各自对应不同
         // vk::RenderPass，互不驱逐。
-        const bool shadow_pass = world->Runner().PassScope().IsShadowPass();
         vk::ShaderProgram *program = GetCurrentPassProgram(
             GetVariantTable(world), row, shadow_pass);
         if (!program)
-            return false;
-
-        // 当前渲染目标唯一权威：world->Environment().GetRenderTarget()（RenderContext 副本已删除；
-        // RenderTo 切 RT 时会同步本世界的 render_target 指针）
-        auto *render_target = world->Environment().GetRenderTarget();
-        auto *render_pass = render_target ? render_target->GetRenderPass() : nullptr;
-        if (!render_pass)
             return false;
 
         // 每个 vk::RenderPass 各自有解析好的管线（跨 RT 不互相驱逐）；
@@ -1326,7 +1513,9 @@ namespace hgl::ecs
                            render_pass,
                            pass_manager,
                            resolved_pipeline,
-                           resolved_pipeline_config);
+                           resolved_pipeline_config,
+                           0u,
+                           program);
         pipeline_table.SetDepthPrepass(
             primitive_comp->GetEntityID(),render_pass,pass_manager,depth_role,depth_prepass.pass,depth_prepass.pass_handle,
             depth_prepass.pipeline,depth_prepass.program,depth_prepass.config);
