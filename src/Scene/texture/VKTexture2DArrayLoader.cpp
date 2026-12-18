@@ -56,6 +56,7 @@ static bool CommitTexture2DLayer(TextureManager *tm,
     layout.mipmaps=ta->GetMipLevel();
     layout.format =ta->GetFormat();
     layout.policy =policy;
+    MakeTexturePixelFormatFromVulkan(ta->GetFormat(),layout.pixel_format);
 
     TextureArrayLayerPlan plan;
     TextureArrayLayerError plan_error=TextureArrayLayerError::None;

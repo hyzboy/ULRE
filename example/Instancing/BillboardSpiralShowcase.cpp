@@ -204,17 +204,18 @@ class BillboardSpiralShowcaseApp final : public ulre_example::ExampleAppBase
         if (!tex_manager)
             return false;
 
-        icon_array = tex_manager->CreateTexture2DArray("BSS.IconArray",
-                                                       kIconSize, kIconSize, kIconCount,
-                                                       PF_BC7UN, 1);
-        if (!icon_array)
-            return false;
-
-        icon_handle = tex_manager->WrapTextureAsset(icon_array);
+        const TextureURI uri = TextureURI::Parse(
+            OS_TEXT("texarray:pack(res):id:01a28a3c5817730193e43da378dd6a91"));
+        icon_handle = tex_manager->GetOrCreateTextureArrayAsset(uri);
         if (!icon_handle.IsValid())
             return false;
 
-        GLogInfo(u8"[BSS] Texture2DArray=%ux%u x %u layers PF_BC7UN", kIconSize, kIconSize, kIconCount);
+        TextureAsset *asset = tex_manager->ResolveTextureAsset(icon_handle);
+        icon_array = asset ? dynamic_cast<vk::Texture2DArray *>(asset->GetTexture()) : nullptr;
+        if (!icon_array || icon_array->GetLayer() < kIconCount)
+            return false;
+
+        GLogInfo(u8"[BSS] 共享纹理数组资产已就绪：freepik_icons_50 (%u 层)", icon_array->GetLayer());
         return true;
     }
 
@@ -325,6 +326,10 @@ class BillboardSpiralShowcaseApp final : public ulre_example::ExampleAppBase
                 GLogError(u8"[BSS] 批次纹理/覆盖模式设置失败：%s", kGroupName[g]);
                 return false;
             }
+            for (uint32_t layer = 0u; layer < kIconCount; ++layer)
+                if (pipeline->AddBatchInstance(index, MakeSpiralRow(g, layer))
+                    == InstanceBatch::InvalidInstanceIndex)
+                    return false;
         }
         return true;
     }
@@ -476,10 +481,7 @@ public:
         SetupExampleConfig(cfg);
     }
 
-    ~BillboardSpiralShowcaseApp() override
-    {
-        load_manager.Stop(thread::ShutdownMode::Drain);
-    }
+    ~BillboardSpiralShowcaseApp() override = default;
 
     bool OnInit() override
     {
@@ -503,47 +505,21 @@ public:
         }
 
         InitSpiralLayout();
-        if (!InitIconList() || !InitTextureArray() || !InitCamera() || !InitBatches() || !InitPlaneGrid())
+        if (!InitTextureArray() || !InitCamera() || !InitBatches() || !InitPlaneGrid())
         {
             GLogError(u8"[BSS] 示例初始化失败");
             return false;
         }
 
-        auto *tex_manager = GetManager<TextureManager>();
-        if (!tex_manager)
-            return false;
-        committer.SetTextureManager(tex_manager);
-
-        if (!load_manager.Start())
-        {
-            GLogError(u8"[BSS] IO 线程池启动失败");
-            return false;
-        }
-
-        GLogInfo(u8"[BSS] 六群就绪：NonFixed(World) ×3 与 FixedPixelSize ×3，均 ScreenParallel+Opaque/Dither/AlphaBlend，"
-                 u8"竖立于 plane grid 地板(z=0)；相机 ViewModel 手动控制 (dist=%.1f)",
-                 camera ? camera->distance : 0.0f);
-        SubmitMore(kPumpPerFrame * 4);
+        loaded_count = kIconCount;
+        reported = true;
+        finished = true;
+        GLogInfo(u8"[BSS] 六群就绪：共享资产 50 层，相机 ViewModel 手动控制");
         return true;
     }
 
     void OnTick(double /*delta_time*/) override
     {
-        if (finished)
-            return;
-
-        SubmitMore(kPumpPerFrame);
-        load_manager.Pump(kPumpPerFrame);
-        load_manager.Collect();
-
-        if (!reported && loaded_count + failed_count >= kIconCount)
-        {
-            reported = true;
-            finished = true;
-
-            GLogInfo(u8"[BSS] 全部完成：成功 %u / 失败 %u，共 %u 个 billboard（%u 群 × %u）",
-                     loaded_count, failed_count, loaded_count * kGroupCount, kGroupCount, kIconCount);
-        }
     }
 
     void OnIconFailed(uint32_t layer, const U8String &icon_name, io::AsyncFileLoadError error)
