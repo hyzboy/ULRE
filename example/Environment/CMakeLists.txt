@@ -7,6 +7,7 @@ CreateProject(AtmosphereSkyAmbient              AtmosphereSkyAmbient.cpp)
 CreateProject(BasicLitSunDirection              BasicLitSunDirection.cpp)
 
 CreateProject(IBLEnvironment                    IBLEnvironment.cpp)
+CreateProject(IBLEnvironmentMipStream         IBLEnvironmentMipStream.cpp)
 
 CreateProject(SkyEnvironmentShowcase             SkyEnvironmentShowcase.cpp)
 

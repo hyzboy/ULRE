@@ -1,4 +1,4 @@
-#include<hgl/ecs/systems/render/light_shadow/EnvironmentSystem.h>
+﻿#include<hgl/ecs/systems/render/light_shadow/EnvironmentSystem.h>
 #include<hgl/ecs/systems/render/light_shadow/LightSystem.h>
 #include<hgl/ecs/core/Context.h>
 #include<hgl/ecs/core/entity/Entity.h>
@@ -8,6 +8,7 @@
 #include<hgl/scene/core/GraphicsContext.h>
 #include<hgl/scene/module/EnvironmentManager.h>
 #include<hgl/scene/module/TextureManager.h>
+#include <hgl/scene/module/TextureMipStreamer.h>
 #include<hgl/scene/asset/TextureURI.h>
 #include<hgl/scene/asset/TextureAsset.h>
 #include<hgl/scene/asset/GeometryAsset.h>
@@ -190,7 +191,7 @@ namespace hgl::ecs
         }
     }
 
-    bool EnvironmentSystem::LoadSkyTexture(const OSString &uri, SkyTextureBinding *binding_out)
+    bool EnvironmentSystem::LoadSkyTexture(const OSString &uri, SkyTextureBinding *binding_out, bool allow_irradiance_stream)
     {
         if (binding_out)
             *binding_out = SkyTextureBinding{};
@@ -217,7 +218,16 @@ namespace hgl::ecs
 
         // 统一走资产句柄自动异步加载（2D/Cube/Octa 由 TextureStreamingSystem 驱动），
         // 不再在环境初始化线程同步 LoadTextureCube/LoadTexture2D 阻塞首帧。
-        const TextureHandle texture_handle = texture_manager->CreateTextureAsset(uri, false);
+        TextureHandle texture_handle;
+        if (allow_irradiance_stream && ambient_irradiance_stream_policy.max_dimension)
+        {
+            texture_handle = texture_manager->CreateMipStreamingTextureAsset(uri, ambient_irradiance_stream_policy);
+            if (texture_handle.IsValid())
+                if (auto *streamer = texture_manager->GetMipStreamer())
+                    streamer->SetDemand(texture_handle, ambient_irradiance_stream_policy.max_dimension, true);
+        }
+        else
+            texture_handle = texture_manager->CreateTextureAsset(uri, false);
         if (!texture_handle.IsValid())
         {
             MLogErrorF(ECSRenderSystems,"[EnvironmentSystem] 天空贴图句柄创建失败：{}", u8_uri.c_str());
@@ -703,7 +713,7 @@ namespace hgl::ecs
             sky_brdf_lut_binding   = SkyTextureBinding{};
 
             const bool ok_irradiance = LoadSkyTexture(sky_config.irradiance_texture,
-                                                      &sky_irradiance_binding);
+                                                      &sky_irradiance_binding, true);
             const bool ok_prefilter  = LoadSkyTexture(sky_config.prefilter_texture,
                                                       &sky_prefilter_binding);
             const bool ok_brdf_lut   = LoadSkyTexture(

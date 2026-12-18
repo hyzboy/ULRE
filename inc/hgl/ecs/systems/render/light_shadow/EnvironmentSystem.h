@@ -1,9 +1,10 @@
-#pragma once
+﻿#pragma once
 
 #include<hgl/ecs/systems/render/RenderSystem.h>
 #include<hgl/ecs/core/entity/EntityHandle.h>
 #include<hgl/ecs/systems/render/light_shadow/SkyEnvironmentConfig.h>
 #include<hgl/scene/asset/PrimitiveAsset.h>
+#include<hgl/scene/texture/TextureMipStreaming.h>
 #include<hgl/scene/asset/EnvironmentAssetRegistry.h>
 #include<hgl/core/ResourceHolderRights.h>
 #include<hgl/scene/ubo/EnvironmentInfo.h>
@@ -105,12 +106,20 @@ namespace hgl
                 return unique_id != 0 && binding.unique_id == unique_id && binding.bindless != 0;
             }
 
+        public:
+            /// 启用辐照度流送。必须在 SetupSkyEnvironment 之前调用；max_dimension=0 关闭。
+            void SetAmbientIrradianceStreamPolicy(const hgl::scene::TextureMipPolicy &policy)
+            { ambient_irradiance_stream_policy = policy; }
+
         private:
 
             /// 三张天空贴图的绑定记录（无 IBL 数据时为默认值 = 未绑定）。
             SkyTextureBinding sky_irradiance_binding;
             SkyTextureBinding sky_prefilter_binding;
             SkyTextureBinding sky_brdf_lut_binding;
+
+            /// 仅环境辐照度（低频漫反射）可固定上限流送；预滤波携带粗糙度LOD语义保持完整加载。
+            hgl::scene::TextureMipPolicy ambient_irradiance_stream_policy;
 
             /// 本次托管的完整配置（阶段 3 的太阳耦合 / SH 重算要回读）。
             SkyEnvironmentConfig sky_config;
@@ -140,7 +149,7 @@ namespace hgl
             /// 装载单张贴图并按投影形态注册 bindless。
             /// 成功时把「身份 + 槽 + mip + 格式」写进 `binding_out`（失败置默认值并返回 false）；
             /// **不再回填裸指针**：调用方需要纹理对象时当次解析、当次使用。
-            bool LoadSkyTexture(const OSString &uri, SkyTextureBinding *binding_out);
+            bool LoadSkyTexture(const OSString &uri, SkyTextureBinding *binding_out, bool allow_irradiance_stream=false);
             bool BindSkyTexture(SkyTextureBinding &binding, vk::Texture *texture, const OSString &uri);
             bool TryCompleteSkyIBL();
             bool sky_ibl_pending = false;
