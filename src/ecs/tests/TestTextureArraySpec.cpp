@@ -17,6 +17,7 @@
 #include <hgl/scene/asset/TextureArrayAssetData.h>
 #include <hgl/scene/asset/TextureArrayLayout.h>
 #include <hgl/asset/generated/TextureArraySerialize.gen.h>
+#include <hgl/asset/AssetURI.h>
 #include <hgl/serialize/FlatCodec.h>
 #include <hgl/scene/asset/TextureURI.h>
 #include <hgl/mtl/MaterialTextureProjection.h>
@@ -640,6 +641,11 @@ namespace
               && spec.layers[0]->content_hash == "abc123",
               "模式 2 保留工具字段");
         Check(spec.layers[1]->guid.IsEmpty(), "首次同步前允许空工具字段");
+        Check(hgl::asset::ParseAssetType("texarray") == hgl::asset::AssetType::TextureArray
+              && hgl::stricmp(hgl::asset::GetAssetTypeName(hgl::asset::AssetType::TextureArray), "texarray") == 0,
+              "数组是独立资产类型且拼写唯一");
+        Check(hgl::asset::ParseAssetType("tex") == hgl::asset::AssetType::Texture,
+              "单张纹理类型保持不变");
 
         AnsiString missing_width = valid;
         missing_width.Replace("width = 512\n", "");
