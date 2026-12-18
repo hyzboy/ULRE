@@ -1243,16 +1243,9 @@ namespace hgl::ecs
             if(!command_gpu || !task_gpu)
                 continue;
 
-            const bool used =
-                detail::RecordBufferReadUse(cmd, source->position_vab->GetResourceIdentity(), "SplineMesh:position")
-             && detail::RecordBufferReadUse(cmd, source->color_vab->GetResourceIdentity(), "SplineMesh:color")
-             && detail::RecordBufferReadUse(cmd, source->ibo->GetResourceIdentity(), "SplineMesh:index")
-             && detail::RecordBufferReadUse(cmd, version->command_buffer->GetResourceIdentity(), "SplineMesh:draw-command")
-             && detail::RecordBufferReadUse(cmd, version->task_buffer->GetResourceIdentity(), "SplineMesh:task-indirect")
-             && detail::RecordBufferReadUse(cmd, draw_count_buffer_->GetResourceIdentity(), "SplineMesh:draw-count");
-            if(!used)
-                continue;
-
+            // Range 用途已由 BindBda 同时登记逻辑 Range 与物理 Block；
+            // 源几何与命令/任务缓冲的生命周期由管线持有，随版本 Range 收敛后统一回收，
+            // 不再逐缓冲占用命令单元的有限用途槽（48）。
             scene::PushRootAddresses(cmd,
                                      device_,
                                      material->GetPipelineLayout(),
