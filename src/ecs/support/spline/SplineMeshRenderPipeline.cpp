@@ -166,8 +166,11 @@ namespace hgl::ecs
 
     uint32_t SplineMeshRenderPipeline::CreateSourceMesh(const SplineMeshSourceDesc &desc)
     {
-        if(desc.length <= 0.0f || desc.width <= 0.0f || desc.thickness <= 0.0f || desc.radius <= 0.0f
-         || desc.length_segments == 0u || desc.width_segments == 0u || desc.radial_segments == 0u)
+        if(desc.length <= 0.0f || desc.width <= 0.0f || desc.thickness <= 0.0f
+         || desc.length_segments == 0u || desc.width_segments == 0u)
+            return 0u;
+        if(desc.shape != SplineSourceShape::Ribbon2D
+         && (desc.radius <= 0.0f || desc.radial_segments == 0u))
             return 0u;
 
         SourceMesh *source = sources_.Create();
@@ -253,6 +256,45 @@ namespace hgl::ecs
         record->dirty = true;
         record->last_sync_ok = true;
         return true;
+    }
+
+    bool SplineMeshRenderPipeline::PublishRibbon2D(const uint32_t id,
+                                                   const hgl::curve::CurveData &curve_2d,
+                                                   const uint32_t section_count,
+                                                   const math::Vector3f &up,
+                                                   const hgl::curve::CurveBakeOptions *bake_options)
+    {
+        Record *record = FindRecord(id);
+        if(!record || !record->active || record->instanced)
+            return false;
+
+        SourceMesh *source = FindSource(record->source_id);
+        if(!source || source->desc.shape != SplineSourceShape::Ribbon2D)
+            return false;
+
+        if(curve_2d.space != hgl::curve::CurveSpace::Curve2D || section_count == 0u || section_count > 100000u)
+            return false;
+
+        hgl::curve::CurveBakeOptions bake{};
+        if(bake_options)
+            bake = *bake_options;
+
+        hgl::curve::CurvePath path;
+        if(hgl::curve::BakeCurvePath(curve_2d, bake, path) != hgl::curve::CurveStatus::Ok)
+            return false;
+
+        hgl::curve::CurveArray<hgl::curve::SplineMeshSection> sections;
+        if(hgl::curve::BuildSplineRibbon2DSections(curve_2d, path, section_count, up, sections)
+            != hgl::curve::CurveStatus::Ok)
+            return false;
+
+        hgl::curve::SplineDeformParams params{};
+        params.forward_axis = hgl::curve::SplineForwardAxis::Y;
+        params.local_axis_min = -source->desc.length * 0.5f;
+        params.local_axis_max = source->desc.length * 0.5f;
+        params.range_start = 0.0f;
+        params.range_end = 1.0f;
+        return PublishSections(id, sections, params);
     }
 
     bool SplineMeshRenderPipeline::SetInstanceSections(const uint32_t id,
@@ -383,6 +425,62 @@ namespace hgl::ecs
         if(!device_)
             return false;
 
+        if(desc.shape == SplineSourceShape::Ribbon2D)
+        {
+            const uint32_t wseg = desc.width_segments;
+            const uint32_t lseg = desc.length_segments;
+            if(wseg == 0u || lseg == 0u || desc.width <= 0.0f || desc.length <= 0.0f)
+                return false;
+
+            const uint32_t cols = wseg * 2u;
+            const uint32_t rows = lseg + 1u;
+            const uint32_t vc = cols * rows;
+            out_positions.Resize(static_cast<int>(vc * 3u));
+            float *pos = out_positions.GetData();
+            for(uint32_t iy = 0u; iy < rows; ++iy)
+            {
+                const float v = static_cast<float>(iy) / static_cast<float>(lseg);
+                const float y = -desc.length * 0.5f + desc.length * v;
+                for(uint32_t ix = 0u; ix < wseg; ++ix)
+                {
+                    const float x0 = -desc.width * 0.5f + desc.width * static_cast<float>(ix) / static_cast<float>(wseg);
+                    const float x1 = -desc.width * 0.5f + desc.width * static_cast<float>(ix + 1u) / static_cast<float>(wseg);
+                    const uint32_t vi = (iy * cols + ix * 2u) * 3u;
+                    pos[vi + 0u] = x0;
+                    pos[vi + 1u] = y;
+                    pos[vi + 2u] = 0.0f;
+                    pos[vi + 3u] = x1;
+                    pos[vi + 4u] = y;
+                    pos[vi + 5u] = 0.0f;
+                }
+            }
+
+            const uint32_t quad_count = wseg * lseg;
+            out_indices.Resize(static_cast<int>(quad_count * 6u));
+            uint32_t *idx = out_indices.GetData();
+            uint32_t k = 0u;
+            for(uint32_t iy = 0u; iy < lseg; ++iy)
+            {
+                for(uint32_t ix = 0u; ix < wseg; ++ix)
+                {
+                    const uint32_t i00 = iy * cols + ix * 2u;
+                    const uint32_t i10 = i00 + 1u;
+                    const uint32_t i01 = (iy + 1u) * cols + ix * 2u;
+                    const uint32_t i11 = i01 + 1u;
+                    idx[k++] = i00;
+                    idx[k++] = i10;
+                    idx[k++] = i01;
+                    idx[k++] = i10;
+                    idx[k++] = i11;
+                    idx[k++] = i01;
+                }
+            }
+
+            out_min = math::Vector3f(-desc.width * 0.5f, -desc.length * 0.5f, 0.0f);
+            out_max = math::Vector3f(desc.width * 0.5f, desc.length * 0.5f, 0.0f);
+            return true;
+        }
+
         GeometryVertexFormat gvf;
         gvf.Add(graph::VertexSemantic::Position, VK_FORMAT_R32G32B32_SFLOAT, 3u, sizeof(float) * 3u);
 
@@ -503,19 +601,61 @@ namespace hgl::ecs
         ValueArray<float> colors;
         colors.Resize(static_cast<int>(vc * 4u));
         float *cp = colors.GetData();
-        for(uint32_t i = 0u; i < vc; ++i)
+        if(source.desc.shape == SplineSourceShape::Ribbon2D)
         {
-            const float x = positions[i * 3u + 0u];
-            const float y = positions[i * 3u + 1u];
-            const float z = positions[i * 3u + 2u];
-            const float t = (bounds_max.y > bounds_min.y)
-                ? (y - bounds_min.y) / (bounds_max.y - bounds_min.y) : 0.5f;
-            const float lateral = (bounds_max.x > bounds_min.x)
-                ? (x - bounds_min.x) / (bounds_max.x - bounds_min.x) : 0.5f;
-            cp[i * 4u + 0u] = 0.20f + 0.70f * t;
-            cp[i * 4u + 1u] = 0.35f + 0.45f * lateral;
-            cp[i * 4u + 2u] = 0.45f + 0.45f * (1.0f - t);
-            cp[i * 4u + 3u] = 1.0f;
+            const uint32_t wseg = source.desc.width_segments;
+            const uint32_t lseg = source.desc.length_segments;
+            const uint32_t cols = wseg * 2u;
+            for(uint32_t i = 0u; i < vc; ++i)
+            {
+                const uint32_t cell = (cols > 0u) ? ((i % cols) / 2u) : 0u;
+                const uint32_t row = (cols > 0u) ? (i / cols) : 0u;
+                const float t = (lseg > 0u) ? static_cast<float>(row) / static_cast<float>(lseg) : 0.5f;
+
+                float r = 0.0f, g = 0.0f, b = 0.0f;
+                const bool shoulder = (cell == 0u || cell + 1u == wseg);
+                const bool center_line = (wseg >= 6u) && (cell == wseg / 2u - 1u || cell == wseg / 2u);
+                const bool lane_line = (wseg >= 8u) && !center_line && !shoulder
+                    && (cell == wseg / 4u || cell == (3u * wseg) / 4u);
+                if(shoulder)
+                {
+                    r = 0.56f; g = 0.58f; b = 0.60f;
+                }
+                else if(center_line)
+                {
+                    r = 0.90f; g = 0.72f; b = 0.12f;
+                }
+                else if(lane_line)
+                {
+                    r = 0.78f; g = 0.80f; b = 0.84f;
+                }
+                else
+                {
+                    const float shade = 0.14f + 0.05f * t;
+                    r = shade; g = shade + 0.01f; b = shade + 0.03f;
+                }
+                cp[i * 4u + 0u] = r;
+                cp[i * 4u + 1u] = g;
+                cp[i * 4u + 2u] = b;
+                cp[i * 4u + 3u] = 1.0f;
+            }
+        }
+        else
+        {
+            for(uint32_t i = 0u; i < vc; ++i)
+            {
+                const float x = positions[i * 3u + 0u];
+                const float y = positions[i * 3u + 1u];
+                const float z = positions[i * 3u + 2u];
+                const float t = (bounds_max.y > bounds_min.y)
+                    ? (y - bounds_min.y) / (bounds_max.y - bounds_min.y) : 0.5f;
+                const float lateral = (bounds_max.x > bounds_min.x)
+                    ? (x - bounds_min.x) / (bounds_max.x - bounds_min.x) : 0.5f;
+                cp[i * 4u + 0u] = 0.20f + 0.70f * t;
+                cp[i * 4u + 1u] = 0.35f + 0.45f * lateral;
+                cp[i * 4u + 2u] = 0.45f + 0.45f * (1.0f - t);
+                cp[i * 4u + 3u] = 1.0f;
+            }
         }
 
         const AnsiString base = AnsiString("SplineSource:") + AnsiString::numberOf(static_cast<uint32>(source.id));

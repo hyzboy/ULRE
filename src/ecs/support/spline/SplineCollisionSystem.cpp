@@ -5,6 +5,7 @@
 #include<hgl/log/LogModules.h>
 #include<hgl/math/Vector.h>
 #include<glm/geometric.hpp>
+#include<cmath>
 
 namespace hgl::ecs
 {
@@ -56,24 +57,36 @@ namespace hgl::ecs
             const math::Vector3f binormal = SafeNormalize(s.start_binormal, math::Vector3f(0.0f, 1.0f, 0.0f));
 
             const float half_tangent = chord_len * 0.5f + source.length / (2.0f * 16.0f);
+            float width_factor = s.start_width;
+            if(s.end_width > width_factor)
+                width_factor = s.end_width;
+            if(width_factor < 0.0f)
+                width_factor = -width_factor;
+            if(!(width_factor > 1e-6f) || !std::isfinite(width_factor))
+                width_factor = 1.0f;
             float ns = 1.0f;
             float bs = 1.0f;
             GetSideAxes(params.forward_axis, s.start_scale, ns, bs);
+            const float lateral_scale = ns * width_factor;
             float normal_extent = 0.5f;
             float binormal_extent = 0.5f;
             switch(source.shape)
             {
                 case SplineSourceShape::Tube:
-                    normal_extent = source.radius * ns * binding.width_scale;
+                    normal_extent = source.radius * lateral_scale * binding.width_scale;
                     binormal_extent = source.radius * bs * binding.thickness_scale;
                     break;
+                case SplineSourceShape::Ribbon2D:
+                    normal_extent = source.width * 0.5f * lateral_scale * binding.width_scale;
+                    binormal_extent = glm::max(source.thickness * 0.5f, 0.05f) * bs * binding.thickness_scale;
+                    break;
                 case SplineSourceShape::Plane:
-                    normal_extent = source.width * 0.5f * ns * binding.width_scale;
+                    normal_extent = source.width * 0.5f * lateral_scale * binding.width_scale;
                     binormal_extent = glm::max(source.thickness * 0.5f, 0.05f) * bs * binding.thickness_scale;
                     break;
                 case SplineSourceShape::Cube:
                 default:
-                    normal_extent = source.width * 0.5f * ns * binding.width_scale;
+                    normal_extent = source.width * 0.5f * lateral_scale * binding.width_scale;
                     binormal_extent = source.thickness * 0.5f * bs * binding.thickness_scale;
                     break;
             }

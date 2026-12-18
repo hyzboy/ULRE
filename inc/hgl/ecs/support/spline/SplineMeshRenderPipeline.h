@@ -22,7 +22,9 @@ namespace hgl::ecs
     {
         Cube = 0,
         Tube,
-        Plane
+        Plane,
+        /// 2D 中心线道路带状源：局部 +Y 前进、+X 横向路宽、+Z 朝上。
+        Ribbon2D
     };
 
     struct SplineMeshSourceDesc
@@ -93,7 +95,7 @@ namespace hgl::ecs
 
         bool IsShutdownDeferred() const { return shutdown_deferred_; }
 
-        /// 创建静态源几何（使用 InlineGeometry 的内置 Cube/Tube/Rectangle 生成并上传一次）。
+        /// 创建静态源几何：Cube/Tube/Plane 使用 InlineGeometry 生成；Ribbon2D 程序化生成道路带状网格。
         uint32_t CreateSourceMesh(const SplineMeshSourceDesc &desc);
 
         /// 创建单条 SplineMesh（instanced=false）或实例化批次（instanced=true）。
@@ -104,6 +106,13 @@ namespace hgl::ecs
         bool PublishSections(uint32_t id,
                              const hgl::curve::CurveArray<hgl::curve::SplineMeshSection> &sections,
                              const hgl::curve::SplineDeformParams &params);
+
+        /// Ribbon2D：由 XY 平面 2D 曲线生成道路分段帧并发布；要求记录源为 Ribbon2D 且 curve.space == CurveSpace::Curve2D。
+        bool PublishRibbon2D(uint32_t id,
+                             const hgl::curve::CurveData &curve_2d,
+                             uint32_t section_count,
+                             const math::Vector3f &up,
+                             const hgl::curve::CurveBakeOptions *bake_options = nullptr);
 
         /// InstancedSplineMesh：写入指定实例的分段帧（所有实例需在 CommitInstances 前填好）。
         bool SetInstanceSections(uint32_t id,

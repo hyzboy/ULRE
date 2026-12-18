@@ -27,9 +27,16 @@ namespace hgl::ecs
 
         hgl::curve::SplineForwardAxis GetSourceForwardAxis(const SplineMeshSourceDesc &desc) const
         {
-            return desc.shape == SplineSourceShape::Tube
-                ? hgl::curve::SplineForwardAxis::Z
-                : hgl::curve::SplineForwardAxis::Y;
+            switch(desc.shape)
+            {
+                case SplineSourceShape::Tube:
+                    return hgl::curve::SplineForwardAxis::Z;
+                case SplineSourceShape::Ribbon2D:
+                case SplineSourceShape::Plane:
+                case SplineSourceShape::Cube:
+                default:
+                    return hgl::curve::SplineForwardAxis::Y;
+            }
         }
     };
 }
