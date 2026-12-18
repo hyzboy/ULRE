@@ -244,8 +244,11 @@ namespace hgl::scene
 
         const float sx = (row.pixel_size[0] / (2.0f * config.reference_extent[0])) * world_x;
         const float sy = (row.pixel_size[1] / (2.0f * config.reference_extent[1])) * world_y;
+        // FixedPixelSize: scale magnitude does not drive screen size; the sign of
+        // scale.x mirrors local X (same convention as the World size path).
+        const float mirror_x = (row.scale[0] < 0.0f) ? -1.0f : 1.0f;
 
-        const glm::vec3 scaled = glm::vec3(local_pos.x * sx, local_pos.y * sy, local_pos.z * sy);
+        const glm::vec3 scaled = glm::vec3(local_pos.x * sx * mirror_x, local_pos.y * sy, local_pos.z * sy);
         return view_projection * glm::vec4(center + basis * scaled, 1.0f);
     }
 }//namespace hgl::scene

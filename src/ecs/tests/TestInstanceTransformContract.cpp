@@ -562,6 +562,15 @@ static void TestFixedPixelSizeIndependentOfOrientation()
         glm::vec4( 1,  1, 0, 1), row, cfg, cam, up, right, fallback, vp2, proj2, viewport2);
     CHECK(Near((b4.x - a4.x) * 0.5f * viewport2.x / b4.w, 64.0f, 1e-3f));
     CHECK(Near((b4.y - a4.y) * 0.5f * viewport2.y / b4.w, 32.0f, 1e-3f));
+
+    // Negative scale.x mirrors local X without changing the fixed pixel size.
+    row.scale[0] = -0.01f;
+    const glm::vec4 a5 = ComputeInstanceClipPosition(
+        glm::vec4(-1, -1, 0, 1), row, cfg, cam, up, right, fallback, vp, proj, viewport);
+    const glm::vec4 b5 = ComputeInstanceClipPosition(
+        glm::vec4( 1,  1, 0, 1), row, cfg, cam, up, right, fallback, vp, proj, viewport);
+    CHECK(Near((b5.x - a5.x) * 0.5f * viewport.x / b5.w, -64.0f, 1e-3f));
+    CHECK(Near((b5.y - a5.y) * 0.5f * viewport.y / b5.w, 32.0f, 1e-3f));
 }
 
 static void TestFixedPixelPerspectiveDepth()

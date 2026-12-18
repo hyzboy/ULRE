@@ -172,10 +172,12 @@ vec4 InstanceWorldClipPos(vec4 local_pos, InstanceTransformData inst,
 }
 
 // Fixed pixel path for a geometry whose local reference half-extent is
-// `reference_extent` (X/Y). Does not depend on inst.scale. `basis` is the
-// orientation-selected basis (World/FaceCamera/ScreenParallel/AxisLocked/
-// VelocityAligned); the local X/Z reference box at center depth spans pixel_size
-// pixels along those basis axes. The world scale remains independent.
+// `reference_extent` (X/Y). Scale magnitude does not affect screen size; the sign
+// of inst.scale.x mirrors local X (same convention as the World size path), so
+// facing bases whose local +X lands on screen-left can use standard UVs.
+// `basis` is the orientation-selected basis (World/FaceCamera/ScreenParallel/
+// AxisLocked/VelocityAligned); the local X/Z reference box at center depth spans
+// pixel_size pixels along those basis axes.
 vec4 InstanceFixedPixelClipPos(vec4 local_pos, InstanceTransformData inst,
                                mat3 basis, vec2 reference_extent,
                                mat4 view_projection, mat4 projection,
@@ -197,7 +199,8 @@ vec4 InstanceFixedPixelClipPos(vec4 local_pos, InstanceTransformData inst,
 
     float sx = (inst.pixel_size[0] / (2.0 * reference_extent.x)) * world_x;
     float sy = (inst.pixel_size[1] / (2.0 * reference_extent.y)) * world_y;
+    float mirror_x = (inst.scale[0] < 0.0) ? -1.0 : 1.0;
 
-    vec3 scaled = vec3(local_pos.x * sx, local_pos.y * sy, local_pos.z * sy);
+    vec3 scaled = vec3(local_pos.x * sx * mirror_x, local_pos.y * sy, local_pos.z * sy);
     return view_projection * vec4(center + basis * scaled, 1.0);
 }
