@@ -258,6 +258,52 @@ namespace hgl::scene
         return VK_FORMAT_UNDEFINED;
     }
 
+    VkFormat GetTextureFormatFromPixelFormat(const TexPixelFormat &pixel_format)
+    {
+        if (pixel_format.channels == 0)
+        {
+            const int cf = GetCompressFormat(pixel_format.compress_format);
+            if (cf >= 0 && cf < static_cast<int>(CompressFormatCount))
+                return CompressFormatList[cf];
+            return VK_FORMAT_UNDEFINED;
+        }
+
+        return GetVulkanFormat(pixel_format);
+    }
+
+    bool MakeTexturePixelFormatFromVulkan(const VkFormat format, TexPixelFormat &out_pixel_format)
+    {
+        out_pixel_format = TexPixelFormat{};
+        if (format == VK_FORMAT_UNDEFINED)
+            return false;
+
+        for (uint i = 0; i < CompressFormatCount; ++i)
+        {
+            if (CompressFormatList[i] != format)
+                continue;
+
+            out_pixel_format.channels = 0;
+            memcpy(out_pixel_format.compress_format, CompressFormatNameList[i],
+                   strlen(CompressFormatNameList[i]) + 1);
+            return true;
+        }
+
+        for (uint i = 0; i < VulkanTexturePixelFormatCount; ++i)
+        {
+            const VulkanTexturePixelFormat &entry = pf_list[i];
+            if (entry.format != format)
+                continue;
+
+            out_pixel_format.channels = entry.channels;
+            memcpy(out_pixel_format.colors, entry.colors, sizeof(entry.colors));
+            memcpy(out_pixel_format.bits, entry.bits, sizeof(entry.bits));
+            out_pixel_format.datatype = static_cast<uint8>(entry.type);
+            return true;
+        }
+
+        return false;
+    }
+
     bool DecodeTexture2DFromHeaderBytes(const TextureFileHeader &header,
                                         VkFormat &out_format,
                                         uint32 &out_mipmap_zero_bytes,

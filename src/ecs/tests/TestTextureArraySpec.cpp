@@ -15,6 +15,7 @@
 #include <hgl/filesystem/FileSystem.h>
 #include <hgl/scene/asset/TextureArraySpec.h>
 #include <hgl/scene/asset/TextureArrayAssetData.h>
+#include <hgl/scene/asset/TextureArrayLayout.h>
 #include <hgl/asset/generated/TextureArraySerialize.gen.h>
 #include <hgl/serialize/FlatCodec.h>
 #include <hgl/scene/asset/TextureURI.h>
@@ -714,6 +715,110 @@ namespace
 
         return true;
     }
+
+    bool TestArrayLayoutPolicy()
+    {
+        scene::TexPixelFormat rg8{};
+        Check(scene::ParseTexturePixelFormatName("RGBA8UN", rg8) && rg8.channels == 4,
+              "规范格式名解析到既有像素格式表");
+        Check(hgl::stricmp(scene::GetTexturePixelFormatName(rg8), "RGBA8UN") == 0,
+              "像素格式写回同一规范名");
+        scene::TexPixelFormat bc7{};
+        Check(scene::ParseTexturePixelFormatName("BC7UN", bc7) && bc7.channels == 0,
+              "BC7 规范名解析成功");
+        Check(hgl::stricmp(scene::GetTexturePixelFormatName(bc7), "BC7UN") == 0,
+              "BC7 写回同一规范名");
+        Check(!scene::ParseTexturePixelFormatName("NOT_A_FORMAT", bc7), "未知格式被拒");
+
+        const AnsiString bc7_text =
+            "schema = 2\nname = \"bc7\"\nwidth = 512\nheight = 512\nformat = \"BC7UN\"\n"
+            "mipmaps = 1\nmip_policy = \"source\"\n[[layers]]\nuri = \"pack(res):a.Tex2D\"\n";
+        scene::TextureArraySpec spec;
+        Check(Parse(bc7_text, spec) == scene::TextureArraySpecParseResult::OK, "BC7 布局规格可解析");
+        scene::TextureArrayLayout layout;
+        AnsiString err;
+        Check(scene::MakeTextureArrayLayout(spec, layout, &err), "BC7 布局建立");
+        Check(layout.format == PF_BC7UN && layout.mipmaps == 1, "布局保留格式与 mip");
+
+        scene::TextureArrayLayerPlan plan;
+        scene::TextureArrayLayerError layer_error;
+        Check(scene::PlanTextureArrayLayer(layout, 512, 512, layout.format, 7, false,
+                                           &plan, &layer_error), "长源链可截断到目标级数");
+        Check(plan.mode == scene::TextureArrayLayerMode::CopySourceMips && plan.copy_mips == 1
+              && plan.logical_bytes == 262144, "单层 BC7 512 逻辑字节正确");
+        Check(!scene::PlanTextureArrayLayer(layout, 256, 512, layout.format, 1, false,
+                                            &plan, &layer_error)
+              && layer_error == scene::TextureArrayLayerError::SizeMismatch, "尺寸不符被拒");
+        Check(!scene::PlanTextureArrayLayer(layout, 512, 512, PF_RGBA8UN, 1, false,
+                                            &plan, &layer_error)
+              && layer_error == scene::TextureArrayLayerError::FormatMismatch, "格式不符被拒");
+
+        spec.mipmaps = 7;
+        spec.mip_policy = "generate";
+        Check(scene::MakeTextureArrayLayout(spec, layout, &err), "BC7 七级布局建立");
+        const bool compressed_gen_rejected =
+            !scene::PlanTextureArrayLayer(layout, 512, 512, layout.format, 1, true,
+                                          &plan, &layer_error);
+        if (!compressed_gen_rejected || layer_error != scene::TextureArrayLayerError::CompressedGenerationUnsupported)
+            GLogError(u8"块压缩生成错误码: %s", scene::GetTextureArrayLayerErrorName(layer_error));
+        Check(compressed_gen_rejected
+              && layer_error == scene::TextureArrayLayerError::CompressedGenerationUnsupported,
+              "块压缩单级源禁止生成");
+        Check(!scene::PlanTextureArrayLayer(layout, 512, 512, layout.format, 3, true,
+                                            &plan, &layer_error)
+              && layer_error == scene::TextureArrayLayerError::SourceMipsInsufficient,
+              "源链部分不足禁止混合策略");
+
+        const AnsiString rgba_text =
+            "schema = 2\nname = \"rgba\"\nwidth = 4\nheight = 4\nformat = \"RGBA8UN\"\n"
+            "mipmaps = 3\nmip_policy = \"generate\"\n"
+            "[[layers]]\nuri = \"pack(res):a.Tex2D\"\n"
+            "[[layers]]\nuri = \"pack(res):b.Tex2D\"\n"
+            "[[layers]]\nuri = \"pack(res):c.Tex2D\"\n";
+        scene::TextureArraySpec rgba;
+        Check(Parse(rgba_text, rgba) == scene::TextureArraySpecParseResult::OK, "可生成布局规格可解析");
+        scene::TextureArrayLayout rgba_layout;
+        Check(scene::MakeTextureArrayLayout(rgba, rgba_layout, &err), "可生成布局建立");
+        Check(scene::PlanTextureArrayLayer(rgba_layout, 4, 4, rgba_layout.format, 1, true,
+                                           &plan, &layer_error)
+              && plan.mode == scene::TextureArrayLayerMode::CopyBaseThenGenerate
+              && plan.copy_mips == 1 && plan.generate_mips == 2 && plan.logical_bytes == 84,
+              "非压缩单级源可生成到目标级数");
+        Check(!scene::PlanTextureArrayLayer(rgba_layout, 4, 4, rgba_layout.format, 1, false,
+                                            &plan, &layer_error)
+              && layer_error == scene::TextureArrayLayerError::DeviceCapabilityMissing,
+              "设备不支持生成时失败");
+        Check(!scene::PlanTextureArrayLayer(rgba_layout, 4, 4, rgba_layout.format, 2, true,
+                                            &plan, &layer_error),
+              "源链 2 级不足目标 3 级时失败");
+
+        const uint64 source_sizes[3] = {100, 200, 300};
+        const uint64 staging_sizes[3] = {100, 200, 300};
+        scene::TextureArrayByteBudget budget;
+        const bool budget_ok = scene::ComputeTextureArrayBudget(rgba_layout, source_sizes, staging_sizes, 3, 2, 64,
+                                                                budget, &err);
+        if (!budget_ok)
+            GLogError(u8"预算错误: %s", err.c_str());
+        Check(budget_ok, "字节预算计算成功");
+        Check(budget.logical_bytes == 252 && budget.io_bytes == 600 && budget.upload_bytes == 600
+              && budget.staging_peak_bytes == 576, "三种字节口径与并发 staging 峰值正确");
+        Check(!scene::ComputeTextureArrayBudget(rgba_layout, source_sizes, staging_sizes, 3, 2, 64,
+                                                budget, &err)
+              || budget.logical_bytes != 0, "预算可重复计算");
+
+        const uint64 huge = ~static_cast<uint64>(0);
+        const uint64 overflow_sources[3] = {huge, huge, 1};
+        Check(!scene::ComputeTextureArrayBudget(rgba_layout, overflow_sources, staging_sizes, 3, 1, 64,
+                                                budget, &err), "IO 字节溢出被拒");
+
+        rgba.mip_policy = "source";
+        Check(scene::MakeTextureArrayLayout(rgba, rgba_layout, &err), "source 策略布局建立");
+        Check(!scene::PlanTextureArrayLayer(rgba_layout, 4, 4, rgba_layout.format, 1, true,
+                                            &plan, &layer_error),
+              "source 策略不允许生成");
+
+        return true;
+    }
 }//namespace
 
 int main()
@@ -728,6 +833,7 @@ int main()
     Check(TestProjectionPrefix(), "URI 前缀推导采样投影");
     Check(TestExampleSources(), "示例不再手工装配数组");
     Check(TestSchema2Contract(), "模式 2 契约与生成编解码");
+    Check(TestArrayLayoutPolicy(), "统一格式、mip 策略与字节预算");
 
     if (g_failed > 0)
     {
@@ -738,3 +844,5 @@ int main()
     GLogInfo(u8"TestTextureArraySpec: 全部通过");
     return 0;
 }
+
+
