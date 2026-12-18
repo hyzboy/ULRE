@@ -631,6 +631,7 @@ namespace hgl::scene
             float inner_radius = 0.25f;     // 内半径
             uint  segments = 16;            // 圆周分段数
             bool  generate_caps = true;     // 是否生成端面
+            uint  length_segments = 1;      // 沿长度方向分段数（供 SplineMesh 弯曲变形）
         };
 
         /**
