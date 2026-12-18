@@ -3,21 +3,15 @@
 #include<hgl/ecs/support/cull/GPUCullSystem.h>
 #include<hgl/ecs/support/lifecycle/PipelineUseGate.h>
 #include<hgl/ecs/support/line/LineBufferCommon.h>
+#include<hgl/ecs/support/material/MaterialRuntimePipelineTable.h>
 #include<hgl/ecs/systems/tick/CameraSystem.h>
 #include<hgl/ecs/systems/render/buffer/RenderSceneUBOSystem.h>
 #include<hgl/scene/core/GraphicsContext.h>
-#include<hgl/scene/geo/GeometryVertexFormat.h>
-#include<hgl/scene/geo/GeometryCreater.h>
-#include<hgl/scene/geo/InlineGeometry.h>
-#include<hgl/scene/geo/VKGeometry.h>
-#include<hgl/scene/geo/detail/GeometryFactoryInternal.h>
 #include<hgl/scene/module/BufferManager.h>
 #include<hgl/scene/module/GlobalSSBOBufferRegistry.h>
-#include<hgl/scene/module/ShaderProgramManager.h>
 #include<hgl/scene/RootAddressPush.h>
 #include<hgl/scene/ubo/GlobalAddresses.h>
 #include<hgl/mtl/MaterialRecipe.h>
-#include<hgl/mtl/MaterialResolver.h>
 #include<hgl/mtl/PipelineConfig.h>
 #include<hgl/mtl/ShaderBufferSources.h>
 #include<hgl/vk/CommandBuffer.h>
@@ -28,18 +22,14 @@
 #include<hgl/vk/ResourceUseIndex.h>
 #include<hgl/vk/buffer/Buffer.h>
 #include<hgl/vk/buffer/GPUBuffer.h>
-#include<hgl/vk/buffer/TypedArrayView.h>
-#include<hgl/vk/buffer/IndexBuffer.h>
-#include<hgl/vk/buffer/VertexAttribBuffer.h>
 #include<hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include<hgl/math/Vector.h>
+#include<hgl/type/MemoryUtil.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>
 #include<hgl/type/String.h>
 
 #include<cmath>
-#include<cstring>
-#include<limits>
 
 using namespace hgl::scene;
 using namespace hgl::mtl;
@@ -164,13 +154,10 @@ namespace hgl::ecs
         return nullptr;
     }
 
-    uint32_t SplineMeshRenderPipeline::CreateSourceMesh(const SplineMeshSourceDesc &desc)
+    uint32_t SplineMeshRenderPipeline::CreateSourceMesh(const EntityID source_entity_id,
+                                                        const SplineMeshSourceDesc &desc)
     {
-        if(desc.length <= 0.0f || desc.width <= 0.0f || desc.thickness <= 0.0f
-         || desc.length_segments == 0u || desc.width_segments == 0u)
-            return 0u;
-        if(desc.shape != SplineSourceShape::Ribbon2D
-         && (desc.radius <= 0.0f || desc.radial_segments == 0u))
+        if(!context_ || !context_->GetEntity(source_entity_id))
             return 0u;
 
         SourceMesh *source = sources_.Create();
@@ -179,6 +166,7 @@ namespace hgl::ecs
 
         source->id = next_id_++;
         source->desc = desc;
+        source->entity_id = source_entity_id;
         return source->id;
     }
 
@@ -189,7 +177,7 @@ namespace hgl::ecs
     {
         if(!FindSource(source_id))
             return 0u;
-        if(instanced && instance_count == 0u)
+        if(instanced && (instance_count == 0u || instance_count > kMaxMaterialInstanceRows))
             return 0u;
 
         Record *record = records_.Create();
@@ -201,6 +189,20 @@ namespace hgl::ecs
         record->source_id = source_id;
         record->instanced = instanced;
         record->instance_count = instanced ? instance_count : 1u;
+
+        SourceMesh *source = FindSource(source_id);
+        if(!source)
+        {
+            records_.Remove(record);
+            return 0u;
+        }
+        if(source->orientation_bound && source->instanced != instanced)
+        {
+            records_.Remove(record);
+            return 0u;
+        }
+        source->orientation_bound = true;
+        source->instanced = instanced;
 
         if(instanced)
         {
@@ -290,8 +292,6 @@ namespace hgl::ecs
 
         hgl::curve::SplineDeformParams params{};
         params.forward_axis = hgl::curve::SplineForwardAxis::Y;
-        params.local_axis_min = -source->desc.length * 0.5f;
-        params.local_axis_max = source->desc.length * 0.5f;
         params.range_start = 0.0f;
         params.range_end = 1.0f;
         return PublishSections(id, sections, params);
@@ -404,290 +404,103 @@ namespace hgl::ecs
                                                    math::Vector3f &out_max) const
     {
         const SourceMesh *source = FindSource(source_id);
-        if(!source || !source->position_vab)
+        if(!source || !source->snapshot.valid || !source->snapshot.has_local_bounds)
             return false;
-        out_min = source->bounds_min;
-        out_max = source->bounds_max;
+        out_min = source->snapshot.local_bounds.GetMin();
+        out_max = source->snapshot.local_bounds.GetMax();
         return true;
     }
 
-    bool SplineMeshRenderPipeline::BuildSourceCPUData(const SplineMeshSourceDesc &desc,
-                                                      hgl::ValueArray<float> &out_positions,
-                                                      hgl::ValueArray<uint32_t> &out_indices,
-                                                      math::Vector3f &out_min,
-                                                      math::Vector3f &out_max)
+    bool SplineMeshRenderPipeline::AcquireMaterialInstanceRows(
+        const uint32_t row_count,
+        uint32_t &out_base_row)
     {
-        out_positions.Clear();
-        out_indices.Clear();
-        out_min = math::Vector3f(std::numeric_limits<float>::max());
-        out_max = math::Vector3f(-std::numeric_limits<float>::max());
-
-        if(!device_)
+        out_base_row = UINT32_MAX;
+        if(row_count == 0u || row_count > kMaxMaterialInstanceRows)
             return false;
 
-        if(desc.shape == SplineSourceShape::Ribbon2D)
+        const uint32_t last_base = kMaxMaterialInstanceRows - row_count;
+        for(uint32_t base = 0u; base <= last_base; ++base)
         {
-            const uint32_t wseg = desc.width_segments;
-            const uint32_t lseg = desc.length_segments;
-            if(wseg == 0u || lseg == 0u || desc.width <= 0.0f || desc.length <= 0.0f)
-                return false;
-
-            const uint32_t cols = wseg * 2u;
-            const uint32_t rows = lseg + 1u;
-            const uint32_t vc = cols * rows;
-            out_positions.Resize(static_cast<int>(vc * 3u));
-            float *pos = out_positions.GetData();
-            for(uint32_t iy = 0u; iy < rows; ++iy)
+            bool available = true;
+            for(uint32_t i = 0u; i < row_count; ++i)
             {
-                const float v = static_cast<float>(iy) / static_cast<float>(lseg);
-                const float y = -desc.length * 0.5f + desc.length * v;
-                for(uint32_t ix = 0u; ix < wseg; ++ix)
+                if(material_instance_rows_in_use_[base + i])
                 {
-                    const float x0 = -desc.width * 0.5f + desc.width * static_cast<float>(ix) / static_cast<float>(wseg);
-                    const float x1 = -desc.width * 0.5f + desc.width * static_cast<float>(ix + 1u) / static_cast<float>(wseg);
-                    const uint32_t vi = (iy * cols + ix * 2u) * 3u;
-                    pos[vi + 0u] = x0;
-                    pos[vi + 1u] = y;
-                    pos[vi + 2u] = 0.0f;
-                    pos[vi + 3u] = x1;
-                    pos[vi + 4u] = y;
-                    pos[vi + 5u] = 0.0f;
+                    available = false;
+                    break;
                 }
             }
+            if(!available)
+                continue;
 
-            const uint32_t quad_count = wseg * lseg;
-            out_indices.Resize(static_cast<int>(quad_count * 6u));
-            uint32_t *idx = out_indices.GetData();
-            uint32_t k = 0u;
-            for(uint32_t iy = 0u; iy < lseg; ++iy)
-            {
-                for(uint32_t ix = 0u; ix < wseg; ++ix)
-                {
-                    const uint32_t i00 = iy * cols + ix * 2u;
-                    const uint32_t i10 = i00 + 1u;
-                    const uint32_t i01 = (iy + 1u) * cols + ix * 2u;
-                    const uint32_t i11 = i01 + 1u;
-                    idx[k++] = i00;
-                    idx[k++] = i10;
-                    idx[k++] = i01;
-                    idx[k++] = i10;
-                    idx[k++] = i11;
-                    idx[k++] = i01;
-                }
-            }
-
-            out_min = math::Vector3f(-desc.width * 0.5f, -desc.length * 0.5f, 0.0f);
-            out_max = math::Vector3f(desc.width * 0.5f, desc.length * 0.5f, 0.0f);
+            for(uint32_t i = 0u; i < row_count; ++i)
+                material_instance_rows_in_use_[base + i] = true;
+            out_base_row = base;
             return true;
         }
-
-        GeometryVertexFormat gvf;
-        gvf.Add(graph::VertexSemantic::Position, VK_FORMAT_R32G32B32_SFLOAT, 3u, sizeof(float) * 3u);
-
-        GeometryCreater creater(device_, gvf, nullptr);
-        creater.SetBufferPolicy(vk::BufferAllocPolicy::CPUVisible);
-        creater.SetMeshletBuildEnabled(false);
-
-        Geometry *geometry = nullptr;
-        using namespace inline_geometry;
-        switch(desc.shape)
-        {
-            case SplineSourceShape::Tube:
-            {
-                TubeCreateInfo tci;
-                tci.length = desc.length;
-                tci.outer_radius = desc.radius;
-                float inner = desc.radius - desc.thickness;
-                if(inner <= desc.radius * 0.15f)
-                    inner = desc.radius * 0.5f;
-                tci.inner_radius = inner;
-                tci.segments = desc.radial_segments;
-                tci.generate_caps = true;
-                tci.length_segments = desc.length_segments;
-                geometry = CreateTube(&creater, &tci);
-                break;
-            }
-            case SplineSourceShape::Plane:
-            {
-                RectangleCreateInfo rci;
-                rci.scope.Set(-desc.width * 0.5f, -desc.length * 0.5f, desc.width, desc.length);
-                rci.segments_x = desc.width_segments;
-                rci.segments_y = desc.length_segments;
-                rci.ntb = NTBType::None;
-                rci.tex_coord = false;
-                geometry = CreateRectangle(&creater, &rci);
-                break;
-            }
-            case SplineSourceShape::Cube:
-            default:
-            {
-                CubeCreateInfo cci(desc.width_segments, desc.length_segments, 1u);
-                cci.ntb = NTBType::None;
-                cci.tex_coord = false;
-                geometry = CreateCube(&creater, &cci);
-                break;
-            }
-        }
-
-        if(!geometry)
-            return false;
-
-        const uint32_t vc = static_cast<uint32_t>(geometry->GetVertexCount());
-        const uint32_t ic = geometry->GetIndexCount();
-        vk::VertexAttribBuffer *pos_vab = geometry->GetVertexAttribBuffer(graph::VertexSemantic::Position);
-        vk::IndexBuffer *ibo = geometry->GetIBO();
-        bool ok = pos_vab && ibo && vc > 0u && ic > 0u;
-
-        if(ok)
-        {
-            vk::TypedArrayView3f pos_view(pos_vab, 0, vc);
-            float *raw_pos = pos_view->Get();
-            vk::TypedArrayView<vk::RawDataAccess<uint32_t>> idx_view(ibo, 0, ic);
-            uint32_t *raw_idx = idx_view->Get();
-            ok = raw_pos != nullptr && raw_idx != nullptr;
-
-            if(ok)
-            {
-                out_positions.Resize(static_cast<int>(vc * 3u));
-                float *dst = out_positions.GetData();
-                for(uint32_t i = 0u; i < vc; ++i)
-                {
-                    math::Vector3f p(raw_pos[i * 3u + 0u], raw_pos[i * 3u + 1u], raw_pos[i * 3u + 2u]);
-                    if(desc.shape == SplineSourceShape::Cube)
-                    {
-                        p.x *= desc.width;
-                        p.y *= desc.length;
-                        p.z *= desc.thickness;
-                    }
-                    dst[i * 3u + 0u] = p.x;
-                    dst[i * 3u + 1u] = p.y;
-                    dst[i * 3u + 2u] = p.z;
-
-                    if(p.x < out_min.x) out_min.x = p.x;
-                    if(p.y < out_min.y) out_min.y = p.y;
-                    if(p.z < out_min.z) out_min.z = p.z;
-                    if(p.x > out_max.x) out_max.x = p.x;
-                    if(p.y > out_max.y) out_max.y = p.y;
-                    if(p.z > out_max.z) out_max.z = p.z;
-                }
-
-                out_indices.Resize(static_cast<int>(ic));
-                std::memcpy(out_indices.GetData(), raw_idx, sizeof(uint32_t) * ic);
-            }
-        }
-
-        GeometryFactoryInternal::Destroy(geometry);
-        return ok;
+        return false;
     }
 
-    bool SplineMeshRenderPipeline::EnsureSourceGPU(SourceMesh &source)
+    void SplineMeshRenderPipeline::ReturnMaterialInstanceRows(
+        const uint32_t base_row,
+        const uint32_t row_count)
     {
-        if(!device_)
-            return false;
-        if(source.position_vab && source.color_vab && source.ibo)
+        if(base_row == UINT32_MAX || row_count == 0u
+         || base_row > kMaxMaterialInstanceRows
+         || row_count > kMaxMaterialInstanceRows - base_row)
+            return;
+        for(uint32_t i = 0u; i < row_count; ++i)
+            material_instance_rows_in_use_[base_row + i] = false;
+    }
+
+    bool SplineMeshRenderPipeline::EnsureSourceSnapshot(
+        SourceMesh &source,
+        vk::RenderPass *forward_render_pass)
+    {
+        if(source.snapshot.valid)
             return true;
-
-        ValueArray<float> positions;
-        ValueArray<uint32_t> indices;
-        math::Vector3f bounds_min, bounds_max;
-        if(!BuildSourceCPUData(source.desc, positions, indices, bounds_min, bounds_max))
+        RenderCollectSystem *collect = context_
+            ? context_->GetSystem<RenderCollectSystem>().get() : nullptr;
+        if(!collect || !forward_render_pass || !source.orientation_bound)
+            return false;
+        const OrientationMode orientation = source.instanced
+            ? OrientationMode::SplineInstanced
+            : OrientationMode::SplineMesh;
+        if(!collect->PreparePrimitiveSnapshot(source.entity_id, &orientation,
+                                              forward_render_pass, nullptr,
+                                              source.snapshot))
             return false;
 
-        const uint32_t vc = static_cast<uint32_t>(positions.GetCount() / 3u);
-        const uint32_t ic = static_cast<uint32_t>(indices.GetCount());
-        if(vc == 0u || ic == 0u)
-            return false;
-
-        ValueArray<float> colors;
-        colors.Resize(static_cast<int>(vc * 4u));
-        float *cp = colors.GetData();
-        if(source.desc.shape == SplineSourceShape::Ribbon2D)
-        {
-            const uint32_t wseg = source.desc.width_segments;
-            const uint32_t lseg = source.desc.length_segments;
-            const uint32_t cols = wseg * 2u;
-            for(uint32_t i = 0u; i < vc; ++i)
-            {
-                const uint32_t cell = (cols > 0u) ? ((i % cols) / 2u) : 0u;
-                const uint32_t row = (cols > 0u) ? (i / cols) : 0u;
-                const float t = (lseg > 0u) ? static_cast<float>(row) / static_cast<float>(lseg) : 0.5f;
-
-                float r = 0.0f, g = 0.0f, b = 0.0f;
-                const bool shoulder = (cell == 0u || cell + 1u == wseg);
-                const bool center_line = (wseg >= 6u) && (cell == wseg / 2u - 1u || cell == wseg / 2u);
-                const bool lane_line = (wseg >= 8u) && !center_line && !shoulder
-                    && (cell == wseg / 4u || cell == (3u * wseg) / 4u);
-                if(shoulder)
-                {
-                    r = 0.56f; g = 0.58f; b = 0.60f;
-                }
-                else if(center_line)
-                {
-                    r = 0.90f; g = 0.72f; b = 0.12f;
-                }
-                else if(lane_line)
-                {
-                    r = 0.78f; g = 0.80f; b = 0.84f;
-                }
-                else
-                {
-                    const float shade = 0.14f + 0.05f * t;
-                    r = shade; g = shade + 0.01f; b = shade + 0.03f;
-                }
-                cp[i * 4u + 0u] = r;
-                cp[i * 4u + 1u] = g;
-                cp[i * 4u + 2u] = b;
-                cp[i * 4u + 3u] = 1.0f;
-            }
-        }
-        else
-        {
-            for(uint32_t i = 0u; i < vc; ++i)
-            {
-                const float x = positions[i * 3u + 0u];
-                const float y = positions[i * 3u + 1u];
-                const float z = positions[i * 3u + 2u];
-                const float t = (bounds_max.y > bounds_min.y)
-                    ? (y - bounds_min.y) / (bounds_max.y - bounds_min.y) : 0.5f;
-                const float lateral = (bounds_max.x > bounds_min.x)
-                    ? (x - bounds_min.x) / (bounds_max.x - bounds_min.x) : 0.5f;
-                cp[i * 4u + 0u] = 0.20f + 0.70f * t;
-                cp[i * 4u + 1u] = 0.35f + 0.45f * lateral;
-                cp[i * 4u + 2u] = 0.45f + 0.45f * (1.0f - t);
-                cp[i * 4u + 3u] = 1.0f;
-            }
-        }
-
-        const AnsiString base = AnsiString("SplineSource:") + AnsiString::numberOf(static_cast<uint32>(source.id));
-        source.position_vab = device_->CreateVertexAttribBuffer(
-            vk::ObjectNameBuilder(base + ":Position"),
-            VK_FORMAT_R32G32B32_SFLOAT, vc, positions.GetData(),
-            vk::BufferAllocPolicy::CPUVisible);
-        source.color_vab = device_->CreateVertexAttribBuffer(
-            vk::ObjectNameBuilder(base + ":Color"),
-            VK_FORMAT_R32G32B32A32_SFLOAT, vc, colors.GetData(),
-            vk::BufferAllocPolicy::CPUVisible);
-        source.ibo = device_->CreateIndexBuffer(
-            vk::ObjectNameBuilder(base + ":Index"),
-            vk::IndexType::U32, ic, indices.GetData(),
-            vk::BufferAllocPolicy::CPUVisible);
-
-        if(!source.position_vab || !source.color_vab || !source.ibo)
-        {
-            DestroySourceMesh(source);
-            return false;
-        }
-
-        DeclareIdentityCoverage(source.position_vab->GetResourceIdentity());
-        DeclareIdentityCoverage(source.color_vab->GetResourceIdentity());
-        DeclareIdentityCoverage(source.ibo->GetResourceIdentity());
-
-        source.vertex_count = vc;
-        source.index_count = ic;
-        source.draw_groups = (ic + 191u) / 192u;
-        source.bounds_min = bounds_min;
-        source.bounds_max = bounds_max;
+        source.draw_groups =
+            (source.snapshot.mesh_draw_params.data_index_count + 191u) / 192u;
         return source.draw_groups != 0u;
+    }
+
+    bool SplineMeshRenderPipeline::EnsureSourceSnapshotPass(
+        SourceMesh &source,
+        const bool shadow_pass,
+        vk::RenderPass *render_pass)
+    {
+        if(!source.snapshot.valid || !render_pass)
+            return false;
+        RenderCollectSystem *collect = context_
+            ? context_->GetSystem<RenderCollectSystem>().get() : nullptr;
+        if(!collect)
+            return false;
+        const OrientationMode orientation = source.instanced
+            ? OrientationMode::SplineInstanced
+            : OrientationMode::SplineMesh;
+        return collect->EnsurePrimitiveSnapshotPass(
+            source.snapshot, &orientation, shadow_pass, render_pass);
+    }
+
+    void SplineMeshRenderPipeline::ReleaseSourceSnapshot(SourceMesh &source)
+    {
+        if(context_)
+            if(RenderCollectSystem *collect = context_->GetSystem<RenderCollectSystem>().get())
+                collect->ReleasePrimitiveSnapshot(source.snapshot);
+        source.draw_groups = 0u;
     }
 
     bool SplineMeshRenderPipeline::DeclareIdentityCoverage(const vk::ResourceIdentity &identity)
@@ -737,43 +550,6 @@ namespace hgl::ecs
         return UseIsRetired(range.GetResourceIdentity());
     }
 
-    vk::ShaderProgram *SplineMeshRenderPipeline::CreateMaterialProgram(const OrientationMode orientation)
-    {
-        GraphicsContext *gc = context_ ? context_->Environment().GetGraphicsContext() : nullptr;
-        ShaderProgramManager *mat_mgr = gc ? gc->GetMaterialManager() : nullptr;
-        if(!mat_mgr)
-            return nullptr;
-
-        const GeometryVertexFormat gvf = CreateDynamicMeshVertexFormat();
-        if(gvf.GetCount() == 0u)
-            return nullptr;
-
-        MaterialRecipe recipe{};
-        recipe.domain = MaterialDomain::VertexColor;
-        recipe.vertex_node_config = MakeDefault3DNodeConfig();
-        recipe.vertex_node_config.orientation = orientation;
-        NormalizeRecipe(recipe);
-
-        MaterialBuildRequest request{};
-        request.recipe = recipe;
-        request.primitive_type = graph::PrimitiveType::Triangles;
-        request.geometry_vertex_format = &gvf;
-        request.shader_program_purpose = ShaderProgramPurpose::ForwardColor;
-
-        ResolvedMaterial definition{};
-        if(!ResolveMaterialFromRecipe(recipe, definition))
-        {
-            MLogErrorF(ECSRender, "[SplineMeshRenderPipeline] 无法解析 SplineMesh VertexColor 配方");
-            return nullptr;
-        }
-        if(!SelectCurrentScenePassProfileRequest(definition, request, request.render_template_request))
-        {
-            MLogErrorF(ECSRender, "[SplineMeshRenderPipeline] 无法选择前向材质模板");
-            return nullptr;
-        }
-        return mat_mgr->AcquireShaderProgram(request);
-    }
-
     bool SplineMeshRenderPipeline::Initialize()
     {
         if(initialized_)
@@ -790,17 +566,6 @@ namespace hgl::ecs
             device_ = gc->GetDevice();
         if(!device_)
             return false;
-
-        material_single_ = CreateMaterialProgram(OrientationMode::SplineMesh);
-        material_instanced_ = CreateMaterialProgram(OrientationMode::SplineInstanced);
-        if(!material_single_ || !material_instanced_)
-        {
-            Shutdown();
-            return false;
-        }
-
-        pipeline_config_ = MakeSolid3DConfig();
-        pipeline_config_.cull_mode = vk::CullModeFlagBits::eNone;
 
         const math::Matrix4f identity = math::Identity4f;
         uint32_t one_draw = 1u;
@@ -819,7 +584,7 @@ namespace hgl::ecs
             Shutdown();
             return false;
         }
-        std::memcpy(p, &identity, sizeof(math::Matrix4f));
+        hgl::mem_copy(static_cast<math::Matrix4f *>(p), &identity, 1u);
         identity_l2w_->GetGPUBuffer()->Unmap();
 
         p = MapBuffer(identity_l2w_index_, 0, sizeof(uint32_t));
@@ -835,6 +600,35 @@ namespace hgl::ecs
         DeclareIdentityCoverage(identity_l2w_->GetResourceIdentity());
         DeclareIdentityCoverage(identity_l2w_index_->GetResourceIdentity());
         DeclareIdentityCoverage(draw_count_buffer_->GetResourceIdentity());
+
+        const VkDeviceSize instance_rows_bytes =
+            sizeof(::hgl::mtl::MaterialInstanceAddresses) * static_cast<VkDeviceSize>(kMaxMaterialInstanceRows);
+        material_instance_rows_ = device_->CreateSSBO(
+            "ECS:SplineMesh:MaterialInstanceAddresses", instance_rows_bytes, nullptr,
+            vk::BufferAllocPolicy::CPUVisible, vk::SharingMode::Exclusive, vk::BufferUpdateClass::Default);
+        if(!material_instance_rows_)
+        {
+            Shutdown();
+            return false;
+        }
+
+        p = MapBuffer(material_instance_rows_, 0, instance_rows_bytes);
+        if(!p)
+        {
+            Shutdown();
+            return false;
+        }
+        auto *instance_rows = static_cast<::hgl::mtl::MaterialInstanceAddresses *>(p);
+        for(uint32_t i = 0u; i < kMaxMaterialInstanceRows; ++i)
+        {
+            instance_rows[i] = ::hgl::mtl::MaterialInstanceAddresses{};
+            instance_rows[i].payload_index = 0u;
+            instance_rows[i].texture_reference_index = 0u;
+            instance_rows[i].shadow_bias_multiplier = 1.0f;
+        }
+        material_instance_rows_->GetGPUBuffer()->Unmap();
+
+        DeclareIdentityCoverage(material_instance_rows_->GetResourceIdentity());
 
         vk::BufferRangePoolConfig pool_cfg;
         pool_cfg.initial_block_bytes = 1024ull * 1024ull;
@@ -973,6 +767,7 @@ namespace hgl::ecs
             retired_.DeleteSwap(i);
             v->range = vk::BufferRangeHandle();
             ReturnRowToFreeList(v->row_id);
+            ReturnMaterialInstanceRows(v->material_row_base, v->material_row_count);
             ReturnCommandBuffer(v->command_buffer);
             ReturnTaskBuffer(v->task_buffer);
             versions_.Remove(v);
@@ -1008,7 +803,7 @@ namespace hgl::ecs
             return false;
 
         SourceMesh *source = FindSource(record.source_id);
-        if(!source || !source->position_vab || !source->color_vab || !source->ibo)
+        if(!source || !source->snapshot.valid)
             return false;
 
         const uint32_t instance_count = record.instanced ? record.instance_count : 1u;
@@ -1046,7 +841,6 @@ namespace hgl::ecs
         SplineGPUSectionCPU *dst = gpu_sections.GetData();
         for(int i = 0; i < total_sections; ++i)
             dst[i] = PackSection(flat_sections[i]);
-
         bool written = lease.Write(0, &header, sizeof(header))
             && lease.Write(kSplineGPUHeaderBytes, dst,
                            static_cast<VkDeviceSize>(total_sections) * kSplineGPUSectionBytes);
@@ -1072,28 +866,29 @@ namespace hgl::ecs
             return false;
         }
 
-        ::hgl::mtl::MeshDrawParams row{};
-        row.is_indexed = 1u;
-        row.index_count = source->index_count;
-        row.vertex_count = source->vertex_count;
-        row.data_index_count = source->index_count;
-        row.data_vertex_count = source->vertex_count;
-        row.index_base = 0u;
-        row.vertex_base = 0u;
-        row.first_instance = 0u;
-        row.addr_position = device_->GetBufferDeviceAddressAligned16(source->position_vab->GetVkBuffer());
-        row.addr_color = device_->GetBufferDeviceAddressAligned16(source->color_vab->GetVkBuffer());
-        row.addr_index = device_->GetBufferDeviceAddressAligned16(source->ibo->GetVkBuffer());
+        ::hgl::mtl::MeshDrawParams row = source->snapshot.mesh_draw_params;
         row.addr_instance_transforms = 0u;
-        if(row.addr_position == 0u || row.addr_color == 0u || row.addr_index == 0u
-         || !row_pool->Write(row_id, row))
+        if(!row_pool->Write(row_id, row))
         {
             ReturnRowToFreeList(row_id);
             return false;
         }
 
         ::hgl::mtl::GeometryAABB aabb{};
-        aabb.center[3] = GlobalSSBOBufferRegistry::kAlwaysVisibleRadius;
+        if(source->snapshot.has_local_bounds)
+        {
+            const math::Vector3f center = source->snapshot.local_bounds.GetCenter();
+            const math::Vector3f extent = source->snapshot.local_bounds.GetExtent();
+            aabb.center[0] = center.x;
+            aabb.center[1] = center.y;
+            aabb.center[2] = center.z;
+            aabb.center[3] = source->snapshot.local_bounds.GetDiagonal() * 0.5f;
+            aabb.extents[0] = extent.x;
+            aabb.extents[1] = extent.y;
+            aabb.extents[2] = extent.z;
+        }
+        else
+            aabb.center[3] = GlobalSSBOBufferRegistry::kAlwaysVisibleRadius;
         if(!row_pool->WriteGeometryAABB(row_id, aabb))
         {
             ReturnRowToFreeList(row_id);
@@ -1137,9 +932,47 @@ namespace hgl::ecs
         task->groupCountZ = 1u;
         task_buffer->GetGPUBuffer()->Unmap();
 
+        uint32_t material_row_base = UINT32_MAX;
+        if(!AcquireMaterialInstanceRows(instance_count, material_row_base))
+        {
+            ReturnCommandBuffer(command_buffer);
+            ReturnTaskBuffer(task_buffer);
+            ReturnRowToFreeList(row_id);
+            return false;
+        }
+
+        const VkDeviceSize material_row_bytes =
+            sizeof(::hgl::mtl::MaterialInstanceAddresses);
+        const VkDeviceSize material_rows_bytes =
+            static_cast<VkDeviceSize>(instance_count) * material_row_bytes;
+        const uint64_t material_rows_offset =
+            static_cast<uint64_t>(material_row_base) * material_row_bytes;
+        auto *material_addresses = static_cast<::hgl::mtl::MaterialInstanceAddresses *>(
+            MapBuffer(material_instance_rows_, material_rows_offset, material_rows_bytes));
+        if(!material_addresses)
+        {
+            ReturnMaterialInstanceRows(material_row_base, instance_count);
+            ReturnCommandBuffer(command_buffer);
+            ReturnTaskBuffer(task_buffer);
+            ReturnRowToFreeList(row_id);
+            return false;
+        }
+        for(uint32_t i = 0u; i < instance_count; ++i)
+        {
+            material_addresses[i].payload_index =
+                source->snapshot.material_runtime_row.data_index_row;
+            material_addresses[i].texture_reference_index =
+                source->snapshot.material_runtime_row.material_texture_configuration.IsValid()
+                    ? source->snapshot.material_runtime_row.material_texture_configuration.row_index
+                    : 0u;
+            material_addresses[i].shadow_bias_multiplier = 1.0f;
+        }
+        material_instance_rows_->GetGPUBuffer()->Unmap();
+
         Version *slot = versions_.Create();
         if(!slot)
         {
+            ReturnMaterialInstanceRows(material_row_base, instance_count);
             ReturnCommandBuffer(command_buffer);
             ReturnTaskBuffer(task_buffer);
             ReturnRowToFreeList(row_id);
@@ -1155,6 +988,8 @@ namespace hgl::ecs
         slot->section_count = section_count;
         slot->instance_count = instance_count;
         slot->draw_groups = source->draw_groups;
+        slot->material_row_base = material_row_base;
+        slot->material_row_count = instance_count;
         slot->written_spline_addr = 0u;
         slot->row_params = row;
         slot->retire_requested = false;
@@ -1171,7 +1006,7 @@ namespace hgl::ecs
             return false;
 
         SourceMesh *source = FindSource(record.source_id);
-        if(!source || !source->position_vab)
+        if(!source || !source->snapshot.valid)
             return false;
 
         ValueArray<hgl::curve::SplineMeshSection> flat;
@@ -1211,10 +1046,35 @@ namespace hgl::ecs
             return true;
         }
 
+        hgl::curve::SplineDeformParams effective_params = record.pending_params;
+        if(!source->snapshot.has_local_bounds)
+            return false;
+
+        const math::Vector3f source_min = source->snapshot.local_bounds.GetMin();
+        const math::Vector3f source_max = source->snapshot.local_bounds.GetMax();
+        switch(effective_params.forward_axis)
+        {
+            case hgl::curve::SplineForwardAxis::X:
+                effective_params.local_axis_min = source_min.x;
+                effective_params.local_axis_max = source_max.x;
+                break;
+            case hgl::curve::SplineForwardAxis::Z:
+                effective_params.local_axis_min = source_min.z;
+                effective_params.local_axis_max = source_max.z;
+                break;
+            case hgl::curve::SplineForwardAxis::Y:
+            default:
+                effective_params.local_axis_min = source_min.y;
+                effective_params.local_axis_max = source_max.y;
+                break;
+        }
+        if(!(effective_params.local_axis_max > effective_params.local_axis_min))
+            return false;
+
         uint32_t section_count = 0u;
         uint32_t instance_count = 0u;
         Version *candidate = nullptr;
-        if(!CreateVersion(record, flat, record.pending_params, candidate, section_count, instance_count))
+        if(!CreateVersion(record, flat, effective_params, candidate, section_count, instance_count))
         {
             record.last_sync_ok = false;
             record.dirty = true;
@@ -1229,7 +1089,7 @@ namespace hgl::ecs
         record.last_sync_ok = true;
         record.published_revision = record.revision;
         record.latest_sections = flat;
-        record.latest_params = record.pending_params;
+        record.latest_params = effective_params;
         record.latest_section_count = section_count;
         record.latest_instance_count = instance_count;
         return true;
@@ -1278,16 +1138,15 @@ namespace hgl::ecs
             return;
         }
 
-        for(int i = 0; i < sources_.GetCount(); ++i)
-        {
-            if(sources_[i])
-                EnsureSourceGPU(*sources_[i]);
-        }
-
         for(int i = 0; i < records_.GetCount(); ++i)
         {
             Record *r = records_[i];
-            if(r && r->active && r->dirty)
+            SourceMesh *source = r ? FindSource(r->source_id) : nullptr;
+            vk::RenderPass *forward_pass = nullptr;
+            if(vk::IRenderTarget *target = context_->Environment().GetRenderTarget())
+                forward_pass = target->GetRenderPass();
+            if(r && r->active && r->dirty && source
+               && EnsureSourceSnapshot(*source, forward_pass))
                 SyncRecord(*r);
         }
 
@@ -1303,20 +1162,9 @@ namespace hgl::ecs
         vk::RenderPass *active_pass = nullptr;
         if(vk::IRenderTarget *target = context_->Environment().GetRenderTarget())
             active_pass = target->GetRenderPass();
-        if(!active_pass || active_pass->GetColorCount() == 0u)
+        if(!active_pass)
             return;
         if(context_->Runner().PassScope().IsCardShadowLayerPass())
-            return;
-
-        if(pipeline_render_pass_ != active_pass)
-        {
-            pipeline_single_ = active_pass->CreatePipeline(material_single_, pipeline_config_);
-            pipeline_instanced_ = active_pass->CreatePipeline(material_instanced_, pipeline_config_);
-            pipeline_single_handle_ = pipeline_single_ ? active_pass->HandleOfPipeline(pipeline_single_) : PipelineHandle();
-            pipeline_instanced_handle_ = pipeline_instanced_ ? active_pass->HandleOfPipeline(pipeline_instanced_) : PipelineHandle();
-            pipeline_render_pass_ = active_pass;
-        }
-        if(!pipeline_single_ || !pipeline_instanced_)
             return;
 
         GraphicsContext *gc = context_->Environment().GetGraphicsContext();
@@ -1329,6 +1177,11 @@ namespace hgl::ecs
         const uint64_t addr_global = gc->GetGlobalAddressesAddress();
         const uint64_t addr_world = context_->GPUResources().GetWorldAddressesAddress();
         const uint32_t active_cam_row = context_->GetActiveCameraRow();
+        scene::RenderPassManager *pass_manager = gc->GetRenderPassManager();
+        MaterialRuntimePipelineTable &pipeline_table =
+            context_->RenderData().GetMaterialRuntimePipelineTable();
+        if(!pass_manager)
+            return;
         vk::GPUBuffer *l2w_gpu = identity_l2w_ ? identity_l2w_->GetGPUBuffer() : nullptr;
         vk::GPUBuffer *l2w_index_gpu = identity_l2w_index_ ? identity_l2w_index_->GetGPUBuffer() : nullptr;
         vk::GPUBuffer *count_gpu = draw_count_buffer_ ? draw_count_buffer_->GetGPUBuffer() : nullptr;
@@ -1336,7 +1189,9 @@ namespace hgl::ecs
             return;
 
         vk::Pipeline *bound_pipeline = nullptr;
-        vk::ShaderProgram *bound_material = nullptr;
+        const bool shadow_pass =
+            context_->Runner().PassScope().IsShadowPass()
+            || context_->Runner().PassScope().IsShadowMapPass();
 
         for(int i = 0; i < records_.GetCount(); ++i)
         {
@@ -1346,27 +1201,42 @@ namespace hgl::ecs
 
             Version *version = record->current;
             SourceMesh *source = FindSource(record->source_id);
-            if(!source || !source->position_vab || !source->color_vab || !source->ibo)
+            if(!source || !source->snapshot.valid
+             || version->material_row_base == UINT32_MAX
+             || version->material_row_count != version->instance_count)
                 continue;
 
-            const bool instanced = record->instanced;
-            vk::Pipeline *pipeline = instanced ? pipeline_instanced_ : pipeline_single_;
-            PipelineHandle handle = instanced ? pipeline_instanced_handle_ : pipeline_single_handle_;
-            vk::ShaderProgram *material = instanced ? material_instanced_ : material_single_;
-            if(!pipeline || !handle.IsValid() || !material)
+            if(!EnsureSourceSnapshotPass(*source, shadow_pass, active_pass))
+                continue;
+
+            scene::PrimitiveAsset const *primitive_asset =
+                source->snapshot.primitive_asset.Get();
+            scene::Geometry *geometry =
+                primitive_asset ? primitive_asset->GetGeometry() : nullptr;
+            vk::Buffer *mesh_draw_params_buffer =
+                row_pool->GetMeshDrawParamsBuffer();
+            if(!geometry || !mesh_draw_params_buffer)
+                continue;
+
+            MaterialRuntimePipelineTable::PipelineBorrow pipeline_borrow =
+                pipeline_table.Borrow(source->entity_id, active_pass, pass_manager);
+            vk::ShaderProgram *material =
+                pipeline_table.GetProgram(source->entity_id, active_pass);
+            vk::Pipeline *pipeline = pipeline_borrow.Get();
+            if(!pipeline || !material)
                 continue;
 
             if(bound_pipeline != pipeline)
             {
-                if(!detail::RecordPipelineReadUse(cmd, handle, "spline-mesh-pipeline"))
+                if(!detail::RecordPipelineReadUse(
+                       cmd, pipeline_borrow.GetHandle(), "spline-mesh-pipeline"))
                     continue;
                 cmd->BindPipeline(pipeline);
-                cmd->ApplyPipelineState(pipeline_config_);
+                cmd->ApplyPipelineState(
+                    pipeline_table.GetConfig(source->entity_id, active_pass));
                 gc->BindGlobalDescriptorSets(cmd, material->GetPipelineLayout());
                 bound_pipeline = pipeline;
-                bound_material = material;
             }
-            (void)bound_material;
 
             uint64_t spline_addr = 0u;
             if(!version->range.BindBda(cmd, vk::ResourceUsage::Read, 0u, version->range_bytes, spline_addr)
@@ -1383,12 +1253,65 @@ namespace hgl::ecs
 
             vk::GPUBuffer *command_gpu = version->command_buffer ? version->command_buffer->GetGPUBuffer() : nullptr;
             vk::GPUBuffer *task_gpu = version->task_buffer ? version->task_buffer->GetGPUBuffer() : nullptr;
-            if(!command_gpu || !task_gpu)
+            if(!command_gpu || !task_gpu || !material_instance_rows_)
                 continue;
 
-            // Range 用途已由 BindBda 同时登记逻辑 Range 与物理 Block；
-            // 源几何与命令/任务缓冲的生命周期由管线持有，随版本 Range 收敛后统一回收，
-            // 不再逐缓冲占用命令单元的有限用途槽（48）。
+            const MaterialRuntimeRow &runtime_row =
+                source->snapshot.material_runtime_row;
+            vk::Buffer *material_data_buffer = nullptr;
+            const auto &material_binding =
+                runtime_row.cached_effective_recipe.material_ssbo_binding;
+            if(material_binding.IsValid())
+            {
+                scene::GlobalRowBufferInfo material_buffer{};
+                if(!row_pool->TryGetRowBuffer(
+                       material_binding.ssbo_id, material_buffer)
+                   || !material_buffer.buffer)
+                    continue;
+                material_data_buffer = material_buffer.buffer;
+            }
+
+            const bool used =
+                detail::RecordGeometryReadUses(cmd, geometry)
+             && detail::RecordBufferReadUse(
+                    cmd, mesh_draw_params_buffer->GetResourceIdentity(),
+                    "SplineMesh:mesh_draw_params")
+             && detail::RecordBufferReadUse(
+                    cmd, version->command_buffer->GetResourceIdentity(),
+                    "SplineMesh:draw-command")
+             && detail::RecordBufferReadUse(
+                    cmd, version->task_buffer->GetResourceIdentity(),
+                    "SplineMesh:task-indirect")
+             && detail::RecordBufferReadUse(
+                    cmd, draw_count_buffer_->GetResourceIdentity(),
+                    "SplineMesh:draw-count")
+             && detail::RecordBufferReadUse(
+                    cmd, identity_l2w_->GetResourceIdentity(),
+                    "SplineMesh:identity-l2w")
+             && detail::RecordBufferReadUse(
+                    cmd, identity_l2w_index_->GetResourceIdentity(),
+                    "SplineMesh:identity-l2w-index")
+             && detail::RecordBufferReadUse(
+                    cmd, material_instance_rows_->GetResourceIdentity(),
+                    "SplineMesh:material-instance-addresses")
+             && (!material_data_buffer
+              || detail::RecordBufferReadUse(
+                     cmd, material_data_buffer->GetResourceIdentity(),
+                     "SplineMesh:material-data"));
+            if(!used)
+                continue;
+
+            uint64_t texture_reference_base_addr =
+                runtime_row.material_texture_zero_row_gpu;
+            if(texture_reference_base_addr == 0u
+               && runtime_row.material_texture_configuration.IsValid())
+            {
+                texture_reference_base_addr =
+                    runtime_row.material_texture_row_gpu
+                    - uint64_t(runtime_row.material_texture_configuration.row_index)
+                    * uint64_t(runtime_row.material_texture_configuration.row_stride);
+            }
+
             scene::PushRootAddresses(cmd,
                                      device_,
                                      material->GetPipelineLayout(),
@@ -1397,37 +1320,19 @@ namespace hgl::ecs
                                      command_gpu,
                                      l2w_gpu,
                                      l2w_index_gpu,
+                                     material_instance_rows_->GetGPUBuffer(),
+                                     texture_reference_base_addr,
                                      nullptr,
+                                     nullptr,
+                                     nullptr,
+                                     active_cam_row,
                                      0u,
-                                     nullptr,
-                                     nullptr,
-                                     nullptr,
-                                     active_cam_row);
+                                     0u,
+                                     static_cast<VkDeviceSize>(version->material_row_base)
+                                         * sizeof(::hgl::mtl::MaterialInstanceAddresses));
 
             cmd->DrawMeshTasksIndirectCount(task_gpu->GetVkDeviceBuffer(), 0,
                                             count_gpu->GetVkDeviceBuffer(), 0, 1u);
-        }
-    }
-
-    void SplineMeshRenderPipeline::DestroySourceMesh(SourceMesh &source)
-    {
-        if(source.position_vab)
-        {
-            ForgetIdentity(source.position_vab->GetResourceIdentity());
-            vk::BufferLifecycleAccess::Destroy(source.position_vab);
-            source.position_vab = nullptr;
-        }
-        if(source.color_vab)
-        {
-            ForgetIdentity(source.color_vab->GetResourceIdentity());
-            vk::BufferLifecycleAccess::Destroy(source.color_vab);
-            source.color_vab = nullptr;
-        }
-        if(source.ibo)
-        {
-            ForgetIdentity(source.ibo->GetResourceIdentity());
-            vk::BufferLifecycleAccess::Destroy(source.ibo);
-            source.ibo = nullptr;
         }
     }
 
@@ -1459,8 +1364,8 @@ namespace hgl::ecs
     void SplineMeshRenderPipeline::Shutdown()
     {
         bool has_resources = initialized_
-            || material_single_ || material_instanced_
             || identity_l2w_ || identity_l2w_index_ || draw_count_buffer_
+            || material_instance_rows_
             || !sources_.IsEmpty()
             || !records_.IsEmpty()
             || !versions_.IsEmpty()
@@ -1488,29 +1393,6 @@ namespace hgl::ecs
             shutdown_deferred_ = true;
             MLogErrorF(ECSRender, "[SplineMeshRenderPipeline] Shutdown 推迟：GPU 完成未被证明");
             return;
-        }
-
-        if(!terminal_close_proof)
-        {
-            bool converged = true;
-            for(int i = 0; i < sources_.GetCount(); ++i)
-            {
-                SourceMesh *s = sources_[i];
-                if(!s)
-                    continue;
-                if(s->position_vab && !UseIsRetired(s->position_vab->GetResourceIdentity()))
-                    converged = false;
-                if(s->color_vab && !UseIsRetired(s->color_vab->GetResourceIdentity()))
-                    converged = false;
-                if(s->ibo && !UseIsRetired(s->ibo->GetResourceIdentity()))
-                    converged = false;
-            }
-            if(!converged)
-            {
-                shutdown_deferred_ = true;
-                MLogErrorF(ECSRender, "[SplineMeshRenderPipeline] Shutdown 推迟：源几何仍有录制/在途用途，资源保留");
-                return;
-            }
         }
 
         for(int i = 0; i < versions_.GetCount(); ++i)
@@ -1550,7 +1432,7 @@ namespace hgl::ecs
 
         for(int i = 0; i < sources_.GetCount(); ++i)
             if(sources_[i])
-                DestroySourceMesh(*sources_[i]);
+                ReleaseSourceSnapshot(*sources_[i]);
         sources_.ClearAndDeallocate();
         DestroyPooledBuffers();
 
@@ -1590,20 +1472,14 @@ namespace hgl::ecs
             vk::BufferLifecycleAccess::Destroy(draw_count_buffer_);
             draw_count_buffer_ = nullptr;
         }
-
-        ShaderProgramManager *mat_mgr = gc ? gc->GetMaterialManager() : nullptr;
-        if(material_single_ && mat_mgr)
-            mat_mgr->Release(material_single_);
-        if(material_instanced_ && mat_mgr)
-            mat_mgr->Release(material_instanced_);
-        material_single_ = nullptr;
-        material_instanced_ = nullptr;
-
-        pipeline_single_ = nullptr;
-        pipeline_instanced_ = nullptr;
-        pipeline_render_pass_ = nullptr;
-        pipeline_single_handle_ = PipelineHandle();
-        pipeline_instanced_handle_ = PipelineHandle();
+        if(material_instance_rows_)
+        {
+            ForgetIdentity(material_instance_rows_->GetResourceIdentity());
+            vk::BufferLifecycleAccess::Destroy(material_instance_rows_);
+            material_instance_rows_ = nullptr;
+        }
+        for(uint32_t i = 0u; i < kMaxMaterialInstanceRows; ++i)
+            material_instance_rows_in_use_[i] = false;
         device_ = nullptr;
         initialized_ = false;
         prepared_frame_ = UINT32_MAX;

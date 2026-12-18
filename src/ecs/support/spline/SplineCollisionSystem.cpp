@@ -42,10 +42,61 @@ namespace hgl::ecs
             }
         }
 
+        void GetLocalSideRange(const hgl::curve::SplineForwardAxis axis,
+                               const math::Vector3f &bounds_min,
+                               const math::Vector3f &bounds_max,
+                               float &normal_min,
+                               float &normal_max,
+                               float &binormal_min,
+                               float &binormal_max,
+                               float &axis_span)
+        {
+            switch(axis)
+            {
+                case hgl::curve::SplineForwardAxis::X:
+                    // Binormal coordinate is negated for X/Z forward to keep the mapping proper (no mirror).
+                    normal_min = bounds_min.y;
+                    normal_max = bounds_max.y;
+                    binormal_min = -bounds_max.z;
+                    binormal_max = -bounds_min.z;
+                    axis_span = bounds_max.x - bounds_min.x;
+                    break;
+                case hgl::curve::SplineForwardAxis::Z:
+                    normal_min = bounds_min.x;
+                    normal_max = bounds_max.x;
+                    binormal_min = -bounds_max.y;
+                    binormal_max = -bounds_min.y;
+                    axis_span = bounds_max.z - bounds_min.z;
+                    break;
+                case hgl::curve::SplineForwardAxis::Y:
+                default:
+                    normal_min = bounds_min.x;
+                    normal_max = bounds_max.x;
+                    binormal_min = bounds_min.z;
+                    binormal_max = bounds_max.z;
+                    axis_span = bounds_max.y - bounds_min.y;
+                    break;
+            }
+        }
+
+        void ScaleRange(float &range_min, float &range_max, const float scale)
+        {
+            range_min *= scale;
+            range_max *= scale;
+            if(range_min > range_max)
+            {
+                const float swap = range_min;
+                range_min = range_max;
+                range_max = swap;
+            }
+        }
+
         bool BuildSectionHull(const hgl::curve::SplineMeshSection &s,
                               const hgl::curve::SplineDeformParams &params,
-                              const SplineMeshSourceDesc &source,
                               const SplineCollisionBindingDesc &binding,
+                              const math::Vector3f &source_bounds_min,
+                              const math::Vector3f &source_bounds_max,
+                              const uint32_t section_count,
                               math::Vector3f &out_center,
                               math::Vector3f out_corners[8])
         {
@@ -56,7 +107,19 @@ namespace hgl::ecs
             const math::Vector3f normal = SafeNormalize(s.start_normal, math::Vector3f(1.0f, 0.0f, 0.0f));
             const math::Vector3f binormal = SafeNormalize(s.start_binormal, math::Vector3f(0.0f, 1.0f, 0.0f));
 
-            const float half_tangent = chord_len * 0.5f + source.length / (2.0f * 16.0f);
+            float normal_min = 0.0f;
+            float normal_max = 0.0f;
+            float binormal_min = 0.0f;
+            float binormal_max = 0.0f;
+            float axis_span = 0.0f;
+            GetLocalSideRange(params.forward_axis,
+                              source_bounds_min, source_bounds_max,
+                              normal_min, normal_max,
+                              binormal_min, binormal_max,
+                              axis_span);
+
+            const float half_tangent = chord_len * 0.5f
+                + axis_span / (2.0f * static_cast<float>(section_count));
             float width_factor = s.start_width;
             if(s.end_width > width_factor)
                 width_factor = s.end_width;
@@ -68,30 +131,22 @@ namespace hgl::ecs
             float bs = 1.0f;
             GetSideAxes(params.forward_axis, s.start_scale, ns, bs);
             const float lateral_scale = ns * width_factor;
-            float normal_extent = 0.5f;
-            float binormal_extent = 0.5f;
-            switch(source.shape)
+            ScaleRange(normal_min, normal_max, lateral_scale * binding.width_scale);
+            ScaleRange(binormal_min, binormal_max, bs * binding.thickness_scale);
+
+            const float min_collision_thickness = 0.1f;
+            if(binormal_max - binormal_min < min_collision_thickness)
             {
-                case SplineSourceShape::Tube:
-                    normal_extent = source.radius * lateral_scale * binding.width_scale;
-                    binormal_extent = source.radius * bs * binding.thickness_scale;
-                    break;
-                case SplineSourceShape::Ribbon2D:
-                    normal_extent = source.width * 0.5f * lateral_scale * binding.width_scale;
-                    binormal_extent = glm::max(source.thickness * 0.5f, 0.05f) * bs * binding.thickness_scale;
-                    break;
-                case SplineSourceShape::Plane:
-                    normal_extent = source.width * 0.5f * lateral_scale * binding.width_scale;
-                    binormal_extent = glm::max(source.thickness * 0.5f, 0.05f) * bs * binding.thickness_scale;
-                    break;
-                case SplineSourceShape::Cube:
-                default:
-                    normal_extent = source.width * 0.5f * lateral_scale * binding.width_scale;
-                    binormal_extent = source.thickness * 0.5f * bs * binding.thickness_scale;
-                    break;
+                const float binormal_center = (binormal_min + binormal_max) * 0.5f;
+                binormal_min = binormal_center - min_collision_thickness * 0.5f;
+                binormal_max = binormal_center + min_collision_thickness * 0.5f;
             }
 
-            out_center = mid;
+            const float normal_center = (normal_min + normal_max) * 0.5f;
+            const float binormal_center = (binormal_min + binormal_max) * 0.5f;
+            const float normal_extent = (normal_max - normal_min) * 0.5f;
+            const float binormal_extent = (binormal_max - binormal_min) * 0.5f;
+            out_center = mid + normal * normal_center + binormal * binormal_center;
             int idx = 0;
             for(int st = -1; st <= 1; st += 2)
             {
@@ -211,8 +266,9 @@ namespace hgl::ecs
             return 0u;
         }
 
-        SplineMeshSourceDesc source{};
-        if(!pipeline->GetSourceDesc(stats.source_id, source))
+        math::Vector3f source_bounds_min;
+        math::Vector3f source_bounds_max;
+        if(!pipeline->GetSourceBounds(stats.source_id, source_bounds_min, source_bounds_max))
             return 0u;
 
         ModelCollisionProxyComponent *proxy = GetModelCollisionProxy(binding->entity);
@@ -229,7 +285,9 @@ namespace hgl::ecs
         {
             math::Vector3f center;
             math::Vector3f corners[8];
-            if(!BuildSectionHull(sections[i], params, source, binding->desc, center, corners))
+            if(!BuildSectionHull(sections[i], params, binding->desc,
+                                 source_bounds_min, source_bounds_max,
+                                 section_count, center, corners))
                 continue;
             if(proxy->AddConvexHull(corners, 8u, center) != ModelCollisionProxyComponent::kInvalidBodyIndex)
                 ++added;

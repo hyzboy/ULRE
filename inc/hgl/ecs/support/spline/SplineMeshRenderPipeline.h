@@ -1,11 +1,9 @@
 #pragma once
 
 #include<hgl/ecs/support/pipeline/RenderPipelineBase.h>
+#include<hgl/ecs/systems/render/collect/RenderCollectSystem.h>
 #include<hgl/scene/render/DynamicMesh.h>
 #include<hgl/curve/CurvePath.h>
-#include<hgl/mtl/MaterialRecipe.h>
-#include<hgl/mtl/PipelineConfig.h>
-#include<hgl/mtl/ShaderBufferSources.h>
 #include<hgl/type/ManagedArray.h>
 #include<hgl/type/String.h>
 #include<hgl/type/ValueArray.h>
@@ -30,13 +28,6 @@ namespace hgl::ecs
     struct SplineMeshSourceDesc
     {
         SplineSourceShape shape = SplineSourceShape::Cube;
-        uint32_t length_segments = 16u;
-        uint32_t width_segments = 1u;
-        uint32_t radial_segments = 16u;
-        float length = 2.0f;
-        float width = 1.0f;
-        float thickness = 0.25f;
-        float radius = 0.25f;
     };
 
     struct SplineMeshRecordStats
@@ -71,7 +62,7 @@ namespace hgl::ecs
     /**
      * 实时变形 SplineMesh / InstancedSplineMesh 渲染管线。
      *
-     * 源几何（内置 Cube/Tube/Plane）的静态顶点属性缓冲与索引缓冲每源只上传一次；
+     * 源几何与材质全部来自调用方绑定的实体，Spline 只复制其渲染快照；
      * CPU 仅维护每实例的曲线分段帧（SplineMeshSection），打包写入 BufferRangePool
      * 的不可变 Range；旧 Range 必须经 ResourceUseIndex 用途证据收敛后才回收。
      * GPU 在顶点变换阶段按源几何主轴查表变形，不重建源顶点/索引。
@@ -80,6 +71,7 @@ namespace hgl::ecs
     {
     public:
         static const AnsiString kName;
+        static constexpr uint32_t kMaxMaterialInstanceRows = 1024u;
 
         explicit SplineMeshRenderPipeline(ECSContext *context);
         ~SplineMeshRenderPipeline() override;
@@ -95,8 +87,9 @@ namespace hgl::ecs
 
         bool IsShutdownDeferred() const { return shutdown_deferred_; }
 
-        /// 创建静态源几何：Cube/Tube/Plane 使用 InlineGeometry 生成；Ribbon2D 程序化生成道路带状网格。
-        uint32_t CreateSourceMesh(const SplineMeshSourceDesc &desc);
+        /// 绑定调用方拥有的几何/材质实体，Spline 只复制其渲染快照。
+        uint32_t CreateSourceMesh(EntityID source_entity_id,
+                                  const SplineMeshSourceDesc &desc);
 
         /// 创建单条 SplineMesh（instanced=false）或实例化批次（instanced=true）。
         uint32_t CreateMesh(const AnsiString &name, uint32_t source_id, bool instanced = false, uint32_t instance_count = 1u);
@@ -140,14 +133,11 @@ namespace hgl::ecs
         {
             uint32_t id = 0u;
             SplineMeshSourceDesc desc{};
-            vk::VertexAttribBuffer *position_vab = nullptr;
-            vk::VertexAttribBuffer *color_vab = nullptr;
-            vk::IndexBuffer *ibo = nullptr;
-            uint32_t vertex_count = 0u;
-            uint32_t index_count = 0u;
+            EntityID entity_id{};
+            PreparedPrimitiveRenderSnapshot snapshot{};
             uint32_t draw_groups = 0u;
-            math::Vector3f bounds_min{0.0f, 0.0f, 0.0f};
-            math::Vector3f bounds_max{0.0f, 0.0f, 0.0f};
+            bool instanced = false;
+            bool orientation_bound = false;
             SourceMesh() {}
             ~SourceMesh() {}
         };
@@ -163,6 +153,8 @@ namespace hgl::ecs
             uint32_t section_count = 0u;
             uint32_t instance_count = 0u;
             uint32_t draw_groups = 0u;
+            uint32_t material_row_base = UINT32_MAX;
+            uint32_t material_row_count = 0u;
             uint64_t written_spline_addr = 0u;
             ::hgl::mtl::MeshDrawParams row_params{};
             bool retire_requested = false;
@@ -208,20 +200,14 @@ namespace hgl::ecs
         uint32_t next_id_ = 1u;
 
         vk::Device *device_ = nullptr;
-        vk::ShaderProgram *material_single_ = nullptr;
-        vk::ShaderProgram *material_instanced_ = nullptr;
-        vk::Pipeline *pipeline_single_ = nullptr;
-        vk::Pipeline *pipeline_instanced_ = nullptr;
-        vk::RenderPass *pipeline_render_pass_ = nullptr;
-        PipelineHandle pipeline_single_handle_{};
-        PipelineHandle pipeline_instanced_handle_{};
-        ::hgl::mtl::MaterialPipelineConfig pipeline_config_{};
         vk::Buffer *identity_l2w_ = nullptr;
         vk::Buffer *identity_l2w_index_ = nullptr;
         vk::Buffer *draw_count_buffer_ = nullptr;
+        vk::Buffer *material_instance_rows_ = nullptr;
         hgl::ValueArray<vk::Buffer *> free_command_buffers_;
         hgl::ValueArray<vk::Buffer *> free_task_buffers_;
         vk::BufferRangePool range_pool_;
+        bool material_instance_rows_in_use_[kMaxMaterialInstanceRows] {};
 
         ManagedArray<SourceMesh> sources_;
         ManagedArray<Record> records_;
@@ -233,19 +219,18 @@ namespace hgl::ecs
         Record *FindRecord(uint32_t id) const;
         SourceMesh *FindSource(uint32_t id) const;
         bool Initialize();
-        vk::ShaderProgram *CreateMaterialProgram(hgl::mtl::OrientationMode orientation);
         bool AcquireRow(uint32_t &out_row_id);
         void ReturnRowToFreeList(uint32_t row_id);
+        bool AcquireMaterialInstanceRows(uint32_t row_count, uint32_t &out_base_row);
+        void ReturnMaterialInstanceRows(uint32_t base_row, uint32_t row_count);
         vk::Buffer *TakeCommandBuffer();
         vk::Buffer *TakeTaskBuffer();
         void ReturnCommandBuffer(vk::Buffer *b);
         void ReturnTaskBuffer(vk::Buffer *b);
-        bool BuildSourceCPUData(const SplineMeshSourceDesc &desc,
-                                hgl::ValueArray<float> &out_positions,
-                                hgl::ValueArray<uint32_t> &out_indices,
-                                math::Vector3f &out_min,
-                                math::Vector3f &out_max);
-        bool EnsureSourceGPU(SourceMesh &source);
+        bool EnsureSourceSnapshot(SourceMesh &source, vk::RenderPass *forward_render_pass);
+        bool EnsureSourceSnapshotPass(SourceMesh &source, bool shadow_pass,
+                                      vk::RenderPass *render_pass);
+        void ReleaseSourceSnapshot(SourceMesh &source);
         bool CreateVersion(Record &record,
                            hgl::ValueArray<hgl::curve::SplineMeshSection> &flat_sections,
                            const hgl::curve::SplineDeformParams &params,
@@ -260,7 +245,6 @@ namespace hgl::ecs
         bool RangeUseIsRetired(const vk::BufferRangeHandle &range) const;
         bool DeclareIdentityCoverage(const vk::ResourceIdentity &identity);
         void ForgetIdentity(const vk::ResourceIdentity &identity);
-        void DestroySourceMesh(SourceMesh &source);
         void DestroyPooledBuffers();
     };
 }
