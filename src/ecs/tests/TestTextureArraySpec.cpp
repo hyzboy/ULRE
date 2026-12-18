@@ -16,6 +16,7 @@
 #include <hgl/scene/asset/TextureArraySpec.h>
 #include <hgl/scene/asset/TextureArrayAssetData.h>
 #include <hgl/scene/asset/TextureArrayLayout.h>
+#include <hgl/scene/asset/TextureArrayLoad.h>
 #include <hgl/asset/generated/TextureArraySerialize.gen.h>
 #include <hgl/asset/AssetURI.h>
 #include <hgl/serialize/FlatCodec.h>
@@ -829,6 +830,55 @@ namespace
 
         return true;
     }
+
+    bool TestManagedArrayLoadState()
+    {
+        scene::TextureArrayLoadManager manager;
+        manager.SetBudget(150, 200);
+        const uint64 id = manager.Acquire("pack(res):id:aa", 2);
+        Check(id != 0 && manager.Acquire("pack(res):id:aa", 2) == id, "同身份别名合并并保留引用计数");
+        scene::TextureArrayLoadSnapshot snap;
+        Check(manager.Snapshot(id, snap) && snap.state == scene::TextureArrayLoadState::Loading
+              && snap.ready_count == 0, "新操作处于 Loading 且不可采样");
+        Check(manager.BeginIo(id, 0, 100) && manager.Snapshot(id, snap)
+              && snap.io_in_flight_bytes == 100 && snap.active_io == 1, "IO 准入记账");
+        Check(!manager.BeginIo(id, 1, 100), "超过 IO 预算暂停提交");
+        Check(manager.EndIo(id, 0, 120) && manager.Snapshot(id, snap)
+              && snap.io_in_flight_bytes == 0 && snap.upload_in_flight_bytes == 120,
+              "IO 完成转入上传并换记账口径");
+        Check(manager.CompleteGpu(id, 0) && manager.Snapshot(id, snap)
+              && snap.ready_count == 1 && snap.state == scene::TextureArrayLoadState::Loading
+              && snap.upload_in_flight_bytes == 0, "单层 GPU 完成不提前发布 Resident");
+        Check(manager.BeginIo(id, 1, 50) && manager.EndIo(id, 1, 80)
+              && manager.CompleteGpu(id, 1), "第二层完成");
+        Check(manager.Snapshot(id, snap) && snap.state == scene::TextureArrayLoadState::Resident
+              && snap.ready_count == 2, "全部层完成才发布 Resident");
+        Check(manager.Release(id) && !manager.IsRetired(id), "仍有引用时不退役");
+        Check(manager.Release(id) && manager.IsRetired(id),
+              "最终引用释放后退役");
+
+        const uint64 cancel_id = manager.Acquire("pack(res):id:bb", 2);
+        Check(manager.BeginIo(cancel_id, 0, 100), "取消前已有在途读取");
+        Check(manager.Cancel(cancel_id) && manager.Cancel(cancel_id), "重复取消幂等");
+        Check(manager.Release(cancel_id) && !manager.IsRetired(cancel_id),
+              "在途读取未收尾时不释放资源");
+        Check(manager.EndIo(cancel_id, 0, 90) && manager.IsRetired(cancel_id), "晚到读完成只收尾记账后退役");
+        Check(manager.Snapshot(cancel_id, snap) == false, "退役后句柄不可查询");
+
+        const uint64 fail_id = manager.Acquire("pack(res):id:cc", 2);
+        Check(manager.BeginIo(fail_id, 0, 40) && manager.EndIo(fail_id, 0, 60)
+              && manager.CompleteGpu(fail_id, 0), "失败前存在已就绪层");
+        Check(manager.BeginIo(fail_id, 1, 40) && manager.EndIo(fail_id, 1, 60), "第二层等待 GPU");
+        Check(manager.Fail(fail_id, 1) && manager.CompleteGpu(fail_id, 1),
+              "失败后晚到 GPU 回调只回收记账");
+        Check(manager.Snapshot(fail_id, snap) && snap.state == scene::TextureArrayLoadState::Failed
+              && snap.ready_count == 1 && snap.upload_in_flight_bytes == 0,
+              "失败保持终态且不释放已就绪层给普通材质");
+        Check(manager.Release(fail_id) && manager.IsRetired(fail_id),
+              "失败操作在引用归零后退役");
+
+        return true;
+    }
 }//namespace
 
 int main()
@@ -844,6 +894,7 @@ int main()
     Check(TestExampleSources(), "示例不再手工装配数组");
     Check(TestSchema2Contract(), "模式 2 契约与生成编解码");
     Check(TestArrayLayoutPolicy(), "统一格式、mip 策略与字节预算");
+    Check(TestManagedArrayLoadState(), "受管数组加载状态、预算与终态");
 
     if (g_failed > 0)
     {
@@ -854,5 +905,6 @@ int main()
     GLogInfo(u8"TestTextureArraySpec: 全部通过");
     return 0;
 }
+
 
 

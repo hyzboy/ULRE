@@ -271,11 +271,13 @@ set(SG_ASSET_TEXTURE_FILES  ${SG_INCLUDE_PATH}/asset/TextureAsset.h
                             ${SG_INCLUDE_PATH}/asset/TextureURI.h
                             ${SG_INCLUDE_PATH}/asset/TextureArraySpec.h
                             ${SG_INCLUDE_PATH}/asset/TextureArrayLayout.h
+                            ${SG_INCLUDE_PATH}/asset/TextureArrayLoad.h
                             ${SG_INCLUDE_PATH}/asset/RenderTargetAsset.h
                             asset/TextureAsset.cpp
                             asset/TextureURI.cpp
                             asset/TextureArraySpec.cpp
                             asset/TextureArrayLayout.cpp
+                            asset/TextureArrayLoad.cpp
                             asset/RenderTargetAsset.cpp)
 
 source_group("07.Asset\\Texture" FILES ${SG_ASSET_TEXTURE_FILES})
