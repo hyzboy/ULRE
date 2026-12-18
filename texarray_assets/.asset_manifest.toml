@@ -1,0 +1,16 @@
+# ULRE 资产清单（.asset_manifest.toml）
+# 由 AssetSourceFilesystem（挂载扫描）与 AssetManifestTool（离线校验/内容哈希）维护。
+# 手改只建议改注释：id 一旦变动，所有跨资产引用都会断链。
+
+manifest_version = 1
+pack_name = "texarray_assets"
+hash_algorithm = "XXH3-128"
+updated_at = 1797615168
+
+[[assets]]
+id = "01a28a36ac087aa4a70b865d21abc2c9"
+type = "texarray"
+path = "texarray/freepik_icons_50"
+file = "texarray/freepik_icons_50.texarray.toml"
+size = 4635
+mtime = 134420887658934949

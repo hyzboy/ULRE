@@ -1,0 +1,309 @@
+name = "freepik_icons_50"
+schema = 2
+id = "01a28a36ac087aa4a70b865d21abc2c9"
+width = 512
+height = 512
+mipmaps = 8
+format = "BC7UN"
+mip_policy = "source"
+
+[[layers]]
+name = "icon_001"
+uri = "pack(res):image/icon/freepik/001-online resume.Tex2D"
+guid = "01a1c351ff4c792f9e08bdc2ae0b059f"
+content_hash = "c2efcc5825ab8b531cb302d578a282b8"
+
+[[layers]]
+name = "icon_002"
+uri = "pack(res):image/icon/freepik/002-salary.Tex2D"
+guid = "01a1c351ff4c792f9e08bdc2ae0b05a0"
+content_hash = "c37bc1ab38532e2f876de6b49e7ce7a5"
+
+[[layers]]
+name = "icon_003"
+uri = "pack(res):image/icon/freepik/003-application.Tex2D"
+guid = "01a1c351ff4c792f9e08bdc2ae0b05a1"
+content_hash = "fdcfc800b7849f666e00863b3368c0c3"
+
+[[layers]]
+name = "icon_004"
+uri = "pack(res):image/icon/freepik/004-job interview.Tex2D"
+guid = "01a1c351ff4d7c2287118ddfd28f60b3"
+content_hash = "fc070b7f641237e27ad4b826a778d696"
+
+[[layers]]
+name = "icon_005"
+uri = "pack(res):image/icon/freepik/005-investment.Tex2D"
+guid = "01a1c351ff4d7c2287118ddfd28f60b4"
+content_hash = "617bb29e85a17d2382fefd7427cdee52"
+
+[[layers]]
+name = "icon_006"
+uri = "pack(res):image/icon/freepik/006-job seeker.Tex2D"
+guid = "01a1c351ff4d7c2287118ddfd28f60b5"
+content_hash = "f52cc6192ab5cce6a3a4ff1a04e54550"
+
+[[layers]]
+name = "icon_007"
+uri = "pack(res):image/icon/freepik/007-file.Tex2D"
+guid = "01a1c351ff4d7c2287118ddfd28f60b6"
+content_hash = "9b645fc7907f7d983ae64af78dac510a"
+
+[[layers]]
+name = "icon_008"
+uri = "pack(res):image/icon/freepik/008-Cooperation.Tex2D"
+guid = "01a1c351ff4e747499aae5116dd97ab5"
+content_hash = "661e1d54460c29af91a4346545030e06"
+
+[[layers]]
+name = "icon_009"
+uri = "pack(res):image/icon/freepik/009-CV.Tex2D"
+guid = "01a1c351ff4e747499aae5116dd97ab6"
+content_hash = "c8efd8a3f7acae4bbbd5f03a03f8ec61"
+
+[[layers]]
+name = "icon_010"
+uri = "pack(res):image/icon/freepik/010-personal data.Tex2D"
+guid = "01a1c351ff4e747499aae5116dd97ab7"
+content_hash = "d0801a7dcef4a809f747a9364b929323"
+
+[[layers]]
+name = "icon_011"
+uri = "pack(res):image/icon/freepik/011-job interview.Tex2D"
+guid = "01a1c351ff4e747499aae5116dd97ab8"
+content_hash = "7fd2a20cab1cda8a6942663db1473932"
+
+[[layers]]
+name = "icon_012"
+uri = "pack(res):image/icon/freepik/012-calendar.Tex2D"
+guid = "01a1c351ff4e747499aae5116dd97ab9"
+content_hash = "e68be135148505c79e7c0e27fb7cba5f"
+
+[[layers]]
+name = "icon_013"
+uri = "pack(res):image/icon/freepik/013-home.Tex2D"
+guid = "01a1c351ff4f71c4849e94adc78942d4"
+content_hash = "0097024220b6f388901a5bd47571412f"
+
+[[layers]]
+name = "icon_014"
+uri = "pack(res):image/icon/freepik/014-location.Tex2D"
+guid = "01a1c351ff4f71c4849e94adc78942d5"
+content_hash = "e4aa973c5311c29ca9c16afc3c56ea00"
+
+[[layers]]
+name = "icon_015"
+uri = "pack(res):image/icon/freepik/015-photo.Tex2D"
+guid = "01a1c351ff4f71c4849e94adc78942d6"
+content_hash = "844cccd124cc3213944b88cf096d2a1e"
+
+[[layers]]
+name = "icon_016"
+uri = "pack(res):image/icon/freepik/016-file.Tex2D"
+guid = "01a1c351ff4f71c4849e94adc78942d7"
+content_hash = "35f2d4070abda5c79c5cb7fa2c5ae23c"
+
+[[layers]]
+name = "icon_017"
+uri = "pack(res):image/icon/freepik/017-book.Tex2D"
+guid = "01a1c351ff4f71c4849e94adc78942d8"
+content_hash = "02370b94ab2f3a805df33638b96c3cc5"
+
+[[layers]]
+name = "icon_018"
+uri = "pack(res):image/icon/freepik/018-profile.Tex2D"
+guid = "01a1c351ff50715083a6ab33005f34f9"
+content_hash = "4786f8340103f108ea5785935d5558be"
+
+[[layers]]
+name = "icon_019"
+uri = "pack(res):image/icon/freepik/019-employee.Tex2D"
+guid = "01a1c351ff50715083a6ab33005f34fa"
+content_hash = "8e0526cf08c2d30760e454addbd84432"
+
+[[layers]]
+name = "icon_020"
+uri = "pack(res):image/icon/freepik/020-file.Tex2D"
+guid = "01a1c351ff50715083a6ab33005f34fb"
+content_hash = "03fc9eae7a0d1511905d9ea42e9ec437"
+
+[[layers]]
+name = "icon_021"
+uri = "pack(res):image/icon/freepik/021-best employee.Tex2D"
+guid = "01a1c351ff50715083a6ab33005f34fc"
+content_hash = "5af25d7a05bcf57ccf26f0b2d77b0a3c"
+
+[[layers]]
+name = "icon_022"
+uri = "pack(res):image/icon/freepik/022-achievement.Tex2D"
+guid = "01a1c351ff517b71a077f7bea32e94d1"
+content_hash = "f76cd9b20b115c687c60a90fe1ef50d4"
+
+[[layers]]
+name = "icon_023"
+uri = "pack(res):image/icon/freepik/023-badge.Tex2D"
+guid = "01a1c351ff517b71a077f7bea32e94d2"
+content_hash = "b4489aa786f302fcd5a98f8123e0cfe1"
+
+[[layers]]
+name = "icon_024"
+uri = "pack(res):image/icon/freepik/024-job opportunities.Tex2D"
+guid = "01a1c351ff517b71a077f7bea32e94d3"
+content_hash = "62d99f66e73c5eece6ab2935cae690c7"
+
+[[layers]]
+name = "icon_025"
+uri = "pack(res):image/icon/freepik/025-skill.Tex2D"
+guid = "01a1c351ff517b71a077f7bea32e94d4"
+content_hash = "7fb6649d12e790694855431955d55353"
+
+[[layers]]
+name = "icon_026"
+uri = "pack(res):image/icon/freepik/026-working.Tex2D"
+guid = "01a1c351ff517b71a077f7bea32e94d5"
+content_hash = "c50a8ebe1ba4fe8808513c2f5d6586a4"
+
+[[layers]]
+name = "icon_027"
+uri = "pack(res):image/icon/freepik/027-trophy.Tex2D"
+guid = "01a1c351ff527b2ead0f267a3f704069"
+content_hash = "490978518196dedb1a09092eeea35218"
+
+[[layers]]
+name = "icon_028"
+uri = "pack(res):image/icon/freepik/028-CV.Tex2D"
+guid = "01a1c351ff527b2ead0f267a3f70406a"
+content_hash = "84c1d754461f6cce31152a8ea0adb9b7"
+
+[[layers]]
+name = "icon_029"
+uri = "pack(res):image/icon/freepik/029-headhunter.Tex2D"
+guid = "01a1c351ff527b2ead0f267a3f70406b"
+content_hash = "5bdb5e0f346f6524c9c47c895fac7f60"
+
+[[layers]]
+name = "icon_030"
+uri = "pack(res):image/icon/freepik/030-CV.Tex2D"
+guid = "01a1c351ff5374ef95243801d3d5b777"
+content_hash = "be162b367e078b04afa043c0fe0720a0"
+
+[[layers]]
+name = "icon_031"
+uri = "pack(res):image/icon/freepik/031-best employee.Tex2D"
+guid = "01a1c351ff5374ef95243801d3d5b778"
+content_hash = "dababaaf55392b2d340ff96c2424dcf3"
+
+[[layers]]
+name = "icon_032"
+uri = "pack(res):image/icon/freepik/032-chart.Tex2D"
+guid = "01a1c351ff5374ef95243801d3d5b779"
+content_hash = "a6432d2c93fb65dfba545d0db27351d1"
+
+[[layers]]
+name = "icon_033"
+uri = "pack(res):image/icon/freepik/033-headhunter.Tex2D"
+guid = "01a1c351ff5374ef95243801d3d5b77a"
+content_hash = "3d8d8b5b2f01c9d6a8dedeac9843ae27"
+
+[[layers]]
+name = "icon_034"
+uri = "pack(res):image/icon/freepik/034-certificate.Tex2D"
+guid = "01a1c351ff547e069e2894a02abd85c1"
+content_hash = "7d79d3c4072eebc13c3428ac15d08ba0"
+
+[[layers]]
+name = "icon_035"
+uri = "pack(res):image/icon/freepik/035-job offer.Tex2D"
+guid = "01a1c351ff547e069e2894a02abd85c2"
+content_hash = "0045f6a912e2579daa879dd0334cb59f"
+
+[[layers]]
+name = "icon_036"
+uri = "pack(res):image/icon/freepik/036-check.Tex2D"
+guid = "01a1c351ff547e069e2894a02abd85c3"
+content_hash = "f1631f04942b6bf4ce755c3d1b0f61ea"
+
+[[layers]]
+name = "icon_037"
+uri = "pack(res):image/icon/freepik/037-graduated.Tex2D"
+guid = "01a1c351ff547e069e2894a02abd85c4"
+content_hash = "33b5a6610d4974aff27d7fd83c5ac6a7"
+
+[[layers]]
+name = "icon_038"
+uri = "pack(res):image/icon/freepik/038-profile.Tex2D"
+guid = "01a1c351ff55736a891cd48213224161"
+content_hash = "ec04058c32b4d254fd3a9939578c425c"
+
+[[layers]]
+name = "icon_039"
+uri = "pack(res):image/icon/freepik/039-photo.Tex2D"
+guid = "01a1c351ff55736a891cd48213224162"
+content_hash = "dcd711d26b95d205d20e86e10658a733"
+
+[[layers]]
+name = "icon_040"
+uri = "pack(res):image/icon/freepik/040-envelope.Tex2D"
+guid = "01a1c351ff55736a891cd48213224163"
+content_hash = "6bb7915584cad5f2d117e210d9eedbf4"
+
+[[layers]]
+name = "icon_041"
+uri = "pack(res):image/icon/freepik/041-curriculum vitae.Tex2D"
+guid = "01a1c351ff55736a891cd48213224164"
+content_hash = "86c687eecd32d5adbeb6cd323b1a92c7"
+
+[[layers]]
+name = "icon_042"
+uri = "pack(res):image/icon/freepik/042-headhunting.Tex2D"
+guid = "01a1c351ff5671ce8a2e84d56e48a61f"
+content_hash = "8f37b767ddf478a8a393c25c47a4243a"
+
+[[layers]]
+name = "icon_043"
+uri = "pack(res):image/icon/freepik/043-portfolio.Tex2D"
+guid = "01a1c351ff5671ce8a2e84d56e48a620"
+content_hash = "09714334c01e6d613bcb285781d5b47b"
+
+[[layers]]
+name = "icon_044"
+uri = "pack(res):image/icon/freepik/044-chart.Tex2D"
+guid = "01a1c351ff5671ce8a2e84d56e48a621"
+content_hash = "d87554e11d62d02e8ab0780a356257b8"
+
+[[layers]]
+name = "icon_045"
+uri = "pack(res):image/icon/freepik/045-email.Tex2D"
+guid = "01a1c351ff5671ce8a2e84d56e48a622"
+content_hash = "7f514ff5255d5a7105063cc172af7802"
+
+[[layers]]
+name = "icon_046"
+uri = "pack(res):image/icon/freepik/046-portfolio.Tex2D"
+guid = "01a1c351ff577a6b9b64397140ceef9d"
+content_hash = "ea5a01b0723e9bc275266832cc9f3623"
+
+[[layers]]
+name = "icon_047"
+uri = "pack(res):image/icon/freepik/047-contract.Tex2D"
+guid = "01a1c351ff577a6b9b64397140ceef9e"
+content_hash = "232cb8ffe782c80246990ea4e27d14cf"
+
+[[layers]]
+name = "icon_048"
+uri = "pack(res):image/icon/freepik/048-office chair.Tex2D"
+guid = "01a1c351ff577a6b9b64397140ceef9f"
+content_hash = "8bc7637a53cc907ed4d4b7c0843e8172"
+
+[[layers]]
+name = "icon_049"
+uri = "pack(res):image/icon/freepik/049-office building.Tex2D"
+guid = "01a1c351ff577a6b9b64397140ceefa0"
+content_hash = "5ddc4570416a847c87dd825671a02293"
+
+[[layers]]
+name = "icon_050"
+uri = "pack(res):image/icon/freepik/050-profile.Tex2D"
+guid = "01a1c351ff577a6b9b64397140ceefa1"
+content_hash = "d1d46307049c10a4791f9b68a53e0771"
+

@@ -32,3 +32,7 @@ name = "ShaderLibrary"
 root = "ShaderLibrary"
 # 着色器库是原始文件树（.slang/.toml 直读），不需要清单对拍
 load_manifest = false
+
+[[mount]]
+name = "texarray_assets"
+root = "texarray_assets"
