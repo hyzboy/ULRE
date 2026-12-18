@@ -1,4 +1,4 @@
-#include<hgl/vk/VKTexture.h>
+﻿#include<hgl/vk/VKTexture.h>
 #include<hgl/vk/VKImageView.h>
 #include<hgl/vk/buffer/DeviceMemory.h>
 #include<hgl/vk/Device.h>
@@ -46,6 +46,15 @@ Texture::~Texture()
         data->image_view = nullptr;
     }
 
+    for(int i=0;i<data->retired_array_views.GetCount();++i)
+    {
+        ImageView *old=data->retired_array_views[i];
+        if(!old) continue;
+        if(!owner || !owner->ReleaseImageView(old))
+            delete old;
+    }
+    data->retired_array_views.Clear();
+
     if(data->image && vk_dev != VK_NULL_HANDLE && data->owns_image)
         vkDestroyImage(vk_dev, data->image, nullptr);
 
@@ -63,18 +72,21 @@ VkImageView TextureCube::GetBindlessArrayView()
     if(!data||!data->image_view)
         return VK_NULL_HANDLE;
 
-    if(data->array_view)
+    if(data->array_view && data->array_view->GetBaseMipLevel()==data->published_base_mip)
         return data->array_view->GetImageView();
+    if(data->array_view)
+    {
+        data->retired_array_views.Add(data->array_view);
+        data->array_view=nullptr;
+    }
 
     VkExtent3D ext = data->image_view->GetExtent();
-    ext.depth      = 1;      // 单张 Cubemap：6 层 CUBE_ARRAY view（6*depth）
+    ext.depth      = 1;
 
-    data->array_view = CreateImageViewCubeArray(owner->GetOwnerVkDevice(),
-                                                data->image_view->GetFormat(),
-                                                ext,
-                                                data->miplevel,
-                                                data->image_view->GetAspectFlags(),
-                                                data->image);
+    data->array_view = CreateImageView(owner->GetOwnerVkDevice(),VK_IMAGE_VIEW_TYPE_CUBE_ARRAY,
+                                                data->image_view->GetFormat(),ext,
+                                                data->miplevel,data->image_view->GetAspectFlags(),
+                                                data->image,true,data->published_base_mip,data->published_mip_count);
 
     if(owner && data->array_view)
         data->array_view_handle = owner->RegisterImageView(data->array_view);   // c21-images
@@ -94,8 +106,13 @@ VkImageView Texture2D::GetBindlessArrayView()
     if(!data||!data->image_view)
         return VK_NULL_HANDLE;
 
-    if(data->array_view)
+    if(data->array_view && data->array_view->GetBaseMipLevel()==data->published_base_mip)
         return data->array_view->GetImageView();
+    if(data->array_view)
+    {
+        data->retired_array_views.Add(data->array_view);
+        data->array_view=nullptr;
+    }
 
     VkExtent3D ext = data->image_view->GetExtent();
     ext.depth      = 1;      // 单层 2D_ARRAY view（layerCount = ext.depth）
@@ -103,13 +120,11 @@ VkImageView Texture2D::GetBindlessArrayView()
     // sampled_usage=true：本视图专供 bindless 采样，深度模板格式必须只保留 DEPTH
     // aspect（VUID-VkDescriptorImageInfo-imageView-01976），否则采样行为未定义。
     // 附件视图（data->image_view）仍保持 DEPTH|STENCIL，两者互不影响。
-    data->array_view = CreateImageView2DArray(owner->GetOwnerVkDevice(),
+    data->array_view = CreateImageView(owner->GetOwnerVkDevice(),VK_IMAGE_VIEW_TYPE_2D_ARRAY,
                                               data->image_view->GetFormat(),
-                                              ext,
-                                              data->miplevel,
+                                              ext,data->miplevel,
                                               data->image_view->GetAspectFlags(),
-                                              data->image,
-                                              true);
+                                              data->image,true,data->published_base_mip,data->published_mip_count);
 
     if(owner && data->array_view)
         data->array_view_handle = owner->RegisterImageView(data->array_view);   // c21-images

@@ -1,4 +1,4 @@
-#ifndef HGL_GRAPH_VULKAN_TEXTURE_INCLUDE
+﻿#ifndef HGL_GRAPH_VULKAN_TEXTURE_INCLUDE
 #define HGL_GRAPH_VULKAN_TEXTURE_INCLUDE
 
 #include<hgl/vk/VK.h>
@@ -82,6 +82,15 @@ public:
     ImageView *                 GetImageView        ()      {return data?data->image_view:nullptr;}
 
     const uint32                GetMipLevel         ()const {return data?data->miplevel:0;}
+    const uint32 GetPublishedMipBase()const{return data?data->published_base_mip:0;}
+    const uint32 GetPublishedMipCount()const{return data?data->published_mip_count:0;}
+    void PublishMipRange(uint32 base,uint32 count)
+    {
+        if(!data||!count||base>=data->miplevel)return;
+        if(base+count>data->miplevel)count=data->miplevel-base;
+        data->published_base_mip=base;
+        data->published_mip_count=count;
+    }
     const bool                  IsOptimal           ()const {return data?data->tiling==VK_IMAGE_TILING_OPTIMAL:false;}
     const bool                  IsLinear            ()const {return data?data->tiling==VK_IMAGE_TILING_LINEAR:false;}
 

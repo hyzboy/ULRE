@@ -455,6 +455,14 @@ uint32_t BindlessTextureManager::AllocateHandle(Texture *placeholder_tex)
     return tex_handle;
 }
 
+bool BindlessTextureManager::RefreshRegisteredTexture(Texture *tex)
+{
+    if (!tex || !IsValid())
+        return false;
+    const uint32_t *cached = tex_cache_.GetValuePointer(tex->GetUniqueID());
+    return cached ? UpdateTextureHandle(*cached, tex) : false;
+}
+
 bool BindlessTextureManager::UpdateTextureHandle(uint32_t tex_handle, Texture *tex)
 {
     if (!tex || !IsValid() || tex_handle == 0 || tex_handle > slot_allocator_.GetHighWaterMark())

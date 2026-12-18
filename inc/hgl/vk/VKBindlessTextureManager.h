@@ -204,6 +204,8 @@ namespace hgl::vk
          */
         bool UpdateTextureHandle(uint32_t tex_handle, Texture *tex);
 
+        bool RefreshRegisteredTexture(Texture *tex);
+
         /**
          * 按纹理本体（`unique_id`）取它**当前占用**的 bindless 句柄（c24d）。
          *

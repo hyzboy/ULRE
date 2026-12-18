@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include<hgl/scene/SceneIncludes.h>
 
@@ -22,6 +22,7 @@
 #include<hgl/type/ValueArray.h>
 #include <hgl/vk/VkFwd.h>
 
+namespace hgl { class LoadedFileManager; }
 namespace hgl::ecs{ class TextureStreamingSystem; }//namespace hgl::ecs
 
 namespace hgl::scene{
@@ -31,12 +32,14 @@ namespace hgl::scene{
 using namespace hgl::math;
 
 class RenderTargetManager;
+class TextureMipStreamer;
 
 GRAPH_MODULE_CLASS(TextureManager), public vk::TextureOwner, public vk::UploadLaneProvider
 {
     vk::Queue *texture_queue=nullptr;
     vk::TextureCmdBuffer *texture_cmd_buf=nullptr;
     GpuUploadQueue *upload_queue=nullptr;
+    TextureMipStreamer *mip_streamer=nullptr;
 
     /// R1-a：上传队列关闭被"静默未证明"挡住（资源按残留保留，可重试）。
     bool upload_close_blocked=false;
@@ -275,6 +278,7 @@ private:
 protected:
     /// 渲染目标管理器拥有自己创建的那批纹理（独占，无外部份额）。
     friend class RenderTargetManager;
+    friend class TextureMipStreamer;
 
     friend class GraphicsContext;
     friend class SwapchainModule;
@@ -377,6 +381,22 @@ public: // Load
      */
     vk::Texture2DArray *    BuildTextureArray(const TextureArraySpec &spec);
 
+public: // Progressive Mip streaming
+    /// 创建固定分配尺寸的空图像；所有 Mip 初始未初始化，由 UploadTextureMipRange 填充。
+    vk::Texture2D *CreateStreamingTexture2D(const U8String &name,uint32 width,uint32 height,
+                                           VkFormat format,uint32 mip_count);
+    vk::TextureCube *CreateStreamingTextureCube(const U8String &name,uint32 width,uint32 height,
+                                                 VkFormat format,uint32 mip_count);
+    /// 上传一个连续完整 Mip 子集。pixels 为紧凑源数据，base_mip 为图像内的目标级。
+    uint64 UploadTextureMipRange(vk::Texture *texture,const void *pixels,uint64 bytes,
+                                 uint32 base_mip,uint32 mip_count,
+                                 UploadPriority priority=UploadPriority::Normal,
+                                 void (*callback)(GpuUploadTask *,void *)=nullptr,
+                                 void *user_data=nullptr,
+                                 uint32 source_width=0,uint32 source_height=0,
+                                 uint32 source_first_level_bytes=0,
+                                 uint32 layer_base=0,uint32 layer_count=0);
+
 public: // Async Upload Queue
 
     GpuUploadQueue *GetUploadQueue() { return upload_queue; }
@@ -476,6 +496,9 @@ public: // TextureAsset
      * **不得**把解析出的裸指针存进字段跨帧持有（要跨帧就存句柄）。
      */
     TextureHandle CreateTextureAsset(const OSString &filename,bool auto_mipmaps=false);
+    TextureHandle CreateMipStreamingTextureAsset(const OSString &filename,const TextureMipPolicy &policy);
+    TextureMipStreamer *GetMipStreamer();
+    void ShutdownMipStreamer(LoadedFileManager *load_manager);
 
     /// 把一张已就绪的纹理包装成句柄（不入文件名去重表：按一次性句柄处理，仍归本表所有）
     TextureHandle WrapTextureAsset(vk::Texture *texture);

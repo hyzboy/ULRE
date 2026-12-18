@@ -1,4 +1,4 @@
-#include<hgl/scene/asset/TextureAsset.h>
+﻿#include<hgl/scene/asset/TextureAsset.h>
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/vk/VKTexture.h>
 #include<hgl/log/Log.h>
@@ -409,7 +409,14 @@ namespace hgl::scene
                 if(!meta.source_path.IsEmpty())
                 {
                     U8String id(auto_mipmaps ? u8"texfile-mipmap:" : u8"texfile:");
-
+                    if(HasMipStreaming())
+                    {
+                        id=u8"texmip:";
+                        id+=U8String::numberOf(mip_max_dimension);
+                        id+=u8":";
+                        id+=U8String::numberOf(mip_initial_limit);
+                        id+=u8":";
+                    }
                     id+=ToU8String(meta.source_path);
                     return id;
                 }
@@ -421,7 +428,14 @@ namespace hgl::scene
                 if(!meta.source_path.IsEmpty())
                 {
                     U8String id(auto_mipmaps ? u8"texcubefile-mipmap:" : u8"texcubefile:");
-
+                    if(HasMipStreaming())
+                    {
+                        id=u8"texmip:texcubefile:";
+                        id+=U8String::numberOf(mip_max_dimension);
+                        id+=u8":";
+                        id+=U8String::numberOf(mip_initial_limit);
+                        id+=u8":";
+                    }
                     id+=ToU8String(meta.source_path);
                     return id;
                 }
@@ -434,7 +448,14 @@ namespace hgl::scene
                 {
                     // 与 File 同路径但不同身份：投影语义不同，绑定槽位不可互换。
                     U8String id(auto_mipmaps ? u8"texoctfile-mipmap:" : u8"texoctfile:");
-
+                    if(HasMipStreaming())
+                    {
+                        id=u8"texmip:texoctfile:";
+                        id+=U8String::numberOf(mip_max_dimension);
+                        id+=u8":";
+                        id+=U8String::numberOf(mip_initial_limit);
+                        id+=u8":";
+                    }
                     id+=ToU8String(meta.source_path);
                     return id;
                 }

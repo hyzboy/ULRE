@@ -21,7 +21,7 @@ protected:
 
 private:
 
-    friend ImageView *CreateImageView(VkDevice device,VkImageViewType type,VkFormat format,const VkExtent3D &ext,const uint32_t &miplevel,VkImageAspectFlags aspectMask,VkImage img,bool sampled_usage);
+    friend ImageView *CreateImageView(VkDevice device,VkImageViewType type,VkFormat format,const VkExtent3D &ext,const uint32_t &miplevel,VkImageAspectFlags aspectMask,VkImage img,bool sampled_usage,uint32_t base_mip,uint32_t level_count);
 
     /**
      * @brief 析构只对「持有视图身份的引擎侧所有者」开放。
@@ -54,6 +54,7 @@ public:
     const VkExtent3D &          GetExtent       ()const{return extent;}
     const VkImageAspectFlags    GetAspectFlags  ()const{return ivci->subresourceRange.aspectMask;}
     const uint32_t              GetLayerCount   ()const{return ivci->subresourceRange.layerCount;}
+    const uint32_t              GetBaseMipLevel ()const{return ivci->subresourceRange.baseMipLevel;}
 
     const bool                  hasColor        ()const{return ivci->subresourceRange.aspectMask&VK_IMAGE_ASPECT_COLOR_BIT;}
     const bool                  hasDepth        ()const{return ivci->subresourceRange.aspectMask&VK_IMAGE_ASPECT_DEPTH_BIT;}
@@ -72,7 +73,7 @@ public:
 ///
 /// 因此同一张深度纹理若既要作附件、又要被采样（shadow map 的典型情况），
 /// 必须创建**两个** aspect 不同的视图：附件视图用默认值，采样视图传 sampled_usage=true。
-ImageView *CreateImageView(VkDevice device,VkImageViewType type,VkFormat format,const VkExtent3D &ext,const uint32_t &miplevel,VkImageAspectFlags aspectMask,VkImage img,bool sampled_usage=false);
+ImageView *CreateImageView(VkDevice device,VkImageViewType type,VkFormat format,const VkExtent3D &ext,const uint32_t &miplevel,VkImageAspectFlags aspectMask,VkImage img,bool sampled_usage=false,uint32_t base_mip=0,uint32_t level_count=0);
 
 /**
  * 图像视图身份表（c21-images）。

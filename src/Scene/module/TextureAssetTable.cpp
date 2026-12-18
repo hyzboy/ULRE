@@ -582,6 +582,46 @@ namespace hgl::scene
         return(handle);
     }
 
+    TextureHandle TextureAssetTable::CreateMipStreamingFromFilename(const OSString &filename,const TextureMipPolicy &policy)
+    {
+        if(filename.IsEmpty()||!policy.max_dimension||!policy.initial_mip_limit)
+        {
+            MLogErrorF(SceneModule,"[TextureAssetTable] 流送纹理策略或来源非法");
+            return TextureHandle();
+        }
+        const TextureURI uri=TextureURI::Parse(ProbeTextureURI(filename));
+        if(!uri.IsValid()||uri.IsRenderTarget()||uri.IsTextureArray())
+        {
+            MLogErrorF(SceneModule,"[TextureAssetTable] 流送纹理仅接受文件类来源：{}",filename.c_str());
+            return TextureHandle();
+        }
+        const OSString key=MakeLoadedFileKey(uri.path);
+        for(int i=0;i<assets.GetCount();++i)
+        {
+            TextureAsset *exist=assets[i];
+            if(exist&&exist->HasMipStreaming()&&exist->GetSourceKind()==uri.kind
+               &&exist->GetMipMaxDimension()==policy.max_dimension
+               &&exist->GetMipInitialLimit()==policy.initial_mip_limit
+               &&MakeLoadedFileKey(exist->GetFilename())==key)
+                return handles[i];
+        }
+        TextureAsset *asset=new TextureAsset(owner);
+        asset->SetMipStreamingPolicy(policy);
+        if(!asset->SetupFromFilename(uri.raw,false))
+        {
+            delete asset;
+            return TextureHandle();
+        }
+        asset->SetMipStreamingPolicy(policy);
+        TextureHandle handle;
+        if(!RegisterAsset(asset,&handle))
+        {
+            delete asset;
+            return TextureHandle();
+        }
+        return handle;
+    }
+
     TextureHandle TextureAssetTable::GetOrCreateTextureArray(const TextureURI &uri)
     {
         const OSString uri_text=uri.ToString();

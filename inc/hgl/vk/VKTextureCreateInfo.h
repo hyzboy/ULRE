@@ -1,3 +1,4 @@
+﻿#include<hgl/type/ValueArray.h>
 #pragma once
 
 #include<hgl/vk/VK.h>
@@ -365,6 +366,9 @@ struct TextureData
     VkImageLayout       image_layout;
     ImageView *         image_view;
     ImageView *         array_view;     // bindless companion view（惰性创建）：2D=单层2D_ARRAY，Cube=6层CUBE_ARRAY
+    uint32              published_base_mip;
+    uint32              published_mip_count;
+    ValueArray<ImageView *> retired_array_views;
     uint32              miplevel;
     VkImageTiling       tiling;
     ImageUsageFlags     usage;
@@ -385,8 +389,11 @@ public:
 
     TextureData()
     {
-        mem_zero(*this);
-        owns_image = true;
+        memory=nullptr; image=VK_NULL_HANDLE; image_layout=VK_IMAGE_LAYOUT_UNDEFINED;
+        image_view=nullptr; array_view=nullptr; miplevel=0; tiling=VK_IMAGE_TILING_OPTIMAL;
+        usage=ImageUsageFlags{}; owns_image=true; published_base_mip=0; published_mip_count=0;
+        main_view_handle=ImageViewHandle(); array_view_handle=ImageViewHandle();
+        retired_array_views.Clear();
     }
 
     TextureData(const TextureCreateInfo *tci)
@@ -395,6 +402,9 @@ public:
         image       =tci->image;
         image_view  =tci->image_view;
         array_view  =nullptr;
+        published_base_mip=0;
+        published_mip_count=tci->target_mipmaps;
+        retired_array_views.Clear();
         miplevel    =tci->target_mipmaps;
         tiling      =VkImageTiling(tci->tiling);
         usage       =tci->usage;

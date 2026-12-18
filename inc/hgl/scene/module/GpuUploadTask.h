@@ -107,6 +107,18 @@ namespace hgl::scene
 
         bool                auto_mipmaps     = false;        // 是否需要 Blit 生成 Mipmap
 
+        // 渐进 Mip 上传：只处理 [target_base_mip, target_base_mip+target_mip_count)。
+        // target_mip_count==0 保持旧行为：从 0 开始上传全部 target_mipmaps。
+        // source_extent/source_bytes 描述源缓冲中本次第一级；upload_region 非零时表示
+        // 该级的完整宽度内的一段连续行/块行区域（像素已紧凑排布，无行填充）。
+        uint32_t            target_base_mip = 0;
+        uint32_t            target_mip_count = 0;
+        VkExtent2D          source_extent{0,0};
+        uint32_t            source_level_bytes = 0;
+        VkExtent2D          upload_region{0,0};
+        uint32_t            upload_offset_y = 0;
+        bool                require_submission_proof = false;
+
         // ── BufferToBuffer 支路（几何/SSBO/原始字节）──
         vk::BufferOwner *       target_buffer    = nullptr;      // Device-Local 目标缓冲（BufferOwner 及其派生类；由资产方持有，任务不销毁）
         VkDeviceSize        dst_offset       = 0;            // 单段拷贝：目标偏移（copy_regions 为空时生效）

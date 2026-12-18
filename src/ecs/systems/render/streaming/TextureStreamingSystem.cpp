@@ -1,4 +1,4 @@
-#include<hgl/log/LogModules.h>
+﻿#include<hgl/log/LogModules.h>
 #include<hgl/ecs/systems/render/streaming/TextureStreamingSystem.h>
 #include <hgl/scene/module/detail/TextureLifecycleAccess.h>
 #include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
@@ -14,6 +14,7 @@
 #include<hgl/scene/asset/TextureURI.h>
 #include<hgl/scene/asset/AssetSourceMount.h>
 #include<hgl/scene/module/TextureManager.h>
+#include<hgl/scene/module/TextureMipStreamer.h>
 #include<hgl/scene/module/GpuUploadTask.h>
 #include<hgl/scene/texture/TextureLoader.h>
 #include<hgl/scene/texture/TextureMemoryLoader.h>
@@ -480,6 +481,9 @@ namespace hgl::ecs
          * 所以这里逐个 `Cancel`，再由 `Pump` 同步派发 `OnFileCancelled`
          * （直写缓冲解映射并释放、资产退回可重试态），最后有界自旋把「刚刚好
          * 读完」的那批也派发掉——与 `GeometryStreamingSystem::Shutdown` 同款口径。 */
+        if (tex_manager && load_manager)
+            tex_manager->ShutdownMipStreamer(load_manager);
+
         if (handler && load_manager)
         {
             const int pending_before = load_manager->GetPendingJobCount();
@@ -571,7 +575,11 @@ namespace hgl::ecs
             tex_manager = gc->GetTextureManager();
 
             if (tex_manager)
+            {
                 committer.SetTextureManager(tex_manager);
+                if (auto *streamer = tex_manager->GetMipStreamer())
+                    streamer->SetBindless(gc->GetBindlessTextureManager());
+            }
         }
 
         return load_manager && tex_manager;
@@ -635,6 +643,9 @@ namespace hgl::ecs
                 ++no_payload;
                 continue;
             }
+
+            if (asset->HasMipStreaming())
+                continue; // 由独立的全局 Mip 流送驱动处理，禁止整纹理同步/异步兜底
 
             // TextureArray 由 SubmitArraySpecs/SubmitArrayLayers 走独立的规格+逐层多请求链，
             // 不进入下面的单文件 2D/Cube 读取分支。
@@ -1235,6 +1246,8 @@ namespace hgl::ecs
         if (!EnsureManagers())
             return;
 
+        if (auto *mip_streamer = tex_manager->GetMipStreamer())
+            mip_streamer->Update(load_manager);
         load_manager->Pump();       ///< ① 派发读盘完成回调（内部会提交 GPU 上传）
         AcquireOneFrame();          ///< ② 提交本帧该发起的读取
         load_manager->Collect();    ///< ③ 回收已归零的文件引用

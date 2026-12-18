@@ -1,4 +1,4 @@
-# ============================================================================
+﻿# ============================================================================
 # ULRE.SceneGraph
 #
 # 目录约定：
@@ -89,6 +89,7 @@ set(SG_MODULE_FILES ${SG_INCLUDE_PATH}/module/GraphModule.h
                     ${SG_INCLUDE_PATH}/module/UploadTaskScheduler.h
                     ${SG_INCLUDE_PATH}/module/GpuUploadQueue.h
                     ${SG_INCLUDE_PATH}/module/TextureLoadCommitter.h
+                    ${SG_INCLUDE_PATH}/module/TextureMipStreamer.h
                     ${SG_INCLUDE_PATH}/module/SamplerManager.h
                     ${SG_INCLUDE_PATH}/module/ShaderProgramManager.h
                     ${SG_INCLUDE_PATH}/module/ShaderProgramLinkCache.h
@@ -117,6 +118,7 @@ set(SG_MODULE_FILES ${SG_INCLUDE_PATH}/module/GraphModule.h
                     module/GpuUploadQueue.cpp
                     module/TextureAssetTable.cpp
                     module/TextureLoadCommitter.cpp
+                    module/TextureMipStreamer.cpp
                     module/SamplerManager.cpp
                     module/ShaderProgramManager.cpp
                     module/ShaderProgramCreatePrecheckAdapter.cpp
@@ -380,9 +382,11 @@ set(SG_ASSET_FILES  ${SG_ASSET_TEXTURE_FILES}
 # ============================================================================
 
 set(SG_TEXTURE_LOADER_FILES ${SG_INCLUDE_PATH}/texture/TextureLoader.h
+                            ${SG_INCLUDE_PATH}/texture/TextureMipStreaming.h
                             ${SG_INCLUDE_PATH}/texture/TextureMemoryLoader.h
                             ${SG_INCLUDE_PATH}/texture/Bitmap2DLoader.h
                             texture/TextureLoader.cpp
+                            texture/TextureMipStreaming.cpp
                             texture/Bitmap2DLoader.cpp)
 
 source_group("08.Texture\\Loader" FILES ${SG_TEXTURE_LOADER_FILES})

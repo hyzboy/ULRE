@@ -1,10 +1,11 @@
-#pragma once
+﻿#pragma once
 
 #include<hgl/scene/SceneIncludes.h>
 
 #include<hgl/scene/asset/TextureArraySpec.h>
 #include<hgl/scene/asset/TextureArrayLoad.h>
 #include<hgl/scene/asset/TextureURI.h>
+#include<hgl/scene/texture/TextureMipStreaming.h>
 #include<hgl/type/ValueArray.h>
 #include<hgl/object/MetaObject.h>
 #include<hgl/object/RefObject.h>
@@ -83,7 +84,9 @@ namespace hgl::scene
         OSString            rt_attachment;                  ///<RenderTarget 来源：附件名
         OSString            array_uri;                      ///<TextureArray 来源：规范化 URI（身份用）
         ValueArray<TextureArrayLayerState> array_layers;    ///<TextureArray 逐层进度（由流送系统/上传回调写）
-        bool                content_ready = false;          ///<内容就绪(RT:已按此目标画过一帧)
+        bool                content_ready = false;
+        uint32              mip_max_dimension = 0;       ///< 0=传统非流送
+        uint32              mip_initial_limit = 64;          ///<内容就绪(RT:已按此目标画过一帧)
 
     protected:  // MetaObject 双层契约
 
@@ -134,6 +137,15 @@ namespace hgl::scene
         bool             IsReady          ()const{return texture!=nullptr && content_ready;}
         bool             IsContentReady   ()const{return content_ready;}
         bool             GetAutoMipmaps   ()const{return auto_mipmaps;}
+        bool HasMipStreaming()const{return mip_max_dimension!=0;}
+        uint32 GetMipMaxDimension()const{return mip_max_dimension;}
+        uint32 GetMipInitialLimit()const{return mip_initial_limit;}
+        void SetMipStreamingPolicy(const TextureMipPolicy &policy)
+        {
+            mip_max_dimension=policy.max_dimension;
+            mip_initial_limit=policy.initial_mip_limit;
+            if(mip_max_dimension) auto_mipmaps=false;
+        }
 
         TextureURIKind   GetSourceKind    ()const{return source_kind;}
         bool             IsRenderTarget   ()const{return source_kind==TextureURIKind::RenderTarget;}

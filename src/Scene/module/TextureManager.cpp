@@ -1,3 +1,4 @@
+﻿#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/core/ResourceDomain.h>
 #include<hgl/vk/Device.h>
@@ -8,6 +9,8 @@
 #include<hgl/vk/PhysicalDevice.h>
 #include<hgl/vk/VKBindlessTextureManager.h>
 #include<hgl/scene/module/RenderPassManager.h>
+#include<hgl/scene/module/TextureMipStreamer.h>
+#include<hgl/asset/LoadedFileManager.h>
 #include<hgl/scene/module/RenderTargetManager.h>
 #include<hgl/scene/module/SSBOBufferRegistry.h>
 #include<hgl/scene/core/GraphicsContext.h>
@@ -81,11 +84,13 @@ TextureManager::~TextureManager()
             if (upload_queue->Close() == GpuUploadQueue::CloseResult::BlockedNotProven)
             {
                 MLogErrorF(SceneModule,"[TextureManager] 析构期上传队列关闭未证明静默：队列与在飞 staging 按残留保留（不释放）");
-                upload_queue = nullptr;     // 只断引用，不 delete
+                upload_queue = nullptr;
+                mip_streamer = nullptr;
             }
             else
             {
                 SAFE_CLEAR(upload_queue);
+                SAFE_CLEAR(mip_streamer);
             }
         }
 
@@ -1014,6 +1019,109 @@ vk::TextureCube *TextureManager::LoadTextureCube(const OSString &filename,bool a
     return tex;
 }
 
+vk::Texture2D *TextureManager::CreateStreamingTexture2D(const U8String &name,uint32 width,uint32 height,
+                                                           VkFormat format,uint32 mip_count)
+{
+    if(!width||!height||!mip_count||!AdmissionsAllowed("TextureManager::CreateStreamingTexture2D"))
+        return nullptr;
+    vk::TextureCreateInfo *tci=new vk::TextureCreateInfo(format,name);
+    tci->extent={width,height,1};
+    tci->target_mipmaps=mip_count;
+    tci->origin_mipmaps=mip_count;
+    tci->tiling=vk::ImageTiling::Optimal;
+    tci->image_layout=VK_IMAGE_LAYOUT_UNDEFINED;
+    tci->usage=vk::ImageUsageFlagBits::eTransferDst|vk::ImageUsageFlagBits::eSampled;
+    return CreateTexture2D(tci);
+}
+
+vk::TextureCube *TextureManager::CreateStreamingTextureCube(const U8String &name,uint32 width,uint32 height,
+                                                             VkFormat format,uint32 mip_count)
+{
+    if(!width||!height||!mip_count||!AdmissionsAllowed("TextureManager::CreateStreamingTextureCube"))
+        return nullptr;
+    vk::TextureCreateInfo *tci=new vk::TextureCreateInfo(format,name);
+    tci->extent={width,height,1};
+    tci->target_mipmaps=mip_count;
+    tci->origin_mipmaps=mip_count;
+    tci->tiling=vk::ImageTiling::Optimal;
+    tci->image_layout=VK_IMAGE_LAYOUT_UNDEFINED;
+    tci->usage=vk::ImageUsageFlagBits::eTransferDst|vk::ImageUsageFlagBits::eSampled;
+    if(!AdmissionsAllowed("TextureManager::CreateStreamingTextureCube"))
+    { delete tci; return nullptr; }
+    vk::ImageCubeCreateInfo ici(tci->usage,tci->tiling,tci->format,tci->extent,tci->target_mipmaps);
+    tci->image=CreateImage(&ici);
+    if(!tci->image){delete tci;return nullptr;}
+    tci->memory=GetDevice()->CreateMemory(tci->image,vk::MemoryPropertyFlagBits::eDeviceLocal,vk::ObjectNameBuilder("StreamingCube"));
+    tci->image_view=vk::CreateImageViewCube(GetVkDevice(),tci->format,tci->extent,tci->target_mipmaps,tci->aspect,tci->image);
+    vk::TextureCube *tex=CreateTextureCube(new vk::TextureData(tci));
+    if(!tex){Clear(tci);return nullptr;}
+    return tex;
+}
+
+TextureMipStreamer *TextureManager::GetMipStreamer()
+{
+    if(!mip_streamer)
+        mip_streamer=new TextureMipStreamer(this);
+    return mip_streamer;
+}
+
+void TextureManager::ShutdownMipStreamer(LoadedFileManager *load_manager)
+{
+    if(mip_streamer)
+        mip_streamer->Shutdown(load_manager);
+}
+
+uint64 TextureManager::UploadTextureMipRange(vk::Texture *texture,const void *pixels,uint64 bytes,
+                                             uint32 base_mip,uint32 mip_count,UploadPriority priority,
+                                             void (*callback)(GpuUploadTask *,void *),void *user_data,
+                                             uint32 source_width,uint32 source_height,
+                                             uint32 source_first_level_bytes,uint32 layer_base,uint32 layer_count)
+{
+    if(!texture||!pixels||!bytes||!upload_queue||!AdmissionsAllowed("TextureManager::UploadTextureMipRange"))
+        return 0;
+    if(base_mip+mip_count>texture->GetMipLevel())
+        return 0;
+    vk::Buffer *staging=CreateTransferSourceBuffer(static_cast<VkDeviceSize>(bytes));
+    if(!staging)
+        return 0;
+    void *dst=staging->Map();
+    if(!dst)
+    {
+        vk::BufferLifecycleAccess::Destroy(staging);
+        return 0;
+    }
+    memcpy(dst,pixels,(size_t)bytes);
+    staging->Unmap();
+    vk::TextureCreateInfo *tci=new vk::TextureCreateInfo(texture->GetFormat(),hgl::U8String((const u8char*)u8"MipRange"));
+    tci->buffer=staging;
+    tci->total_bytes=bytes;
+    tci->data_offset=0;
+    tci->extent={source_width?source_width:texture->GetExtent()->width,
+                  source_height?source_height:texture->GetExtent()->height,1};
+    tci->target_mipmaps=texture->GetMipLevel();
+    tci->origin_mipmaps=texture->GetMipLevel();
+    tci->mipmap_zero_total_bytes=source_first_level_bytes;
+    GpuUploadTask *task=new GpuUploadTask();
+    task->priority=priority;
+    task->target_texture=texture;
+    task->tci=tci;
+    task->target_base_mip=base_mip;
+    task->target_mip_count=mip_count;
+    task->source_extent={tci->extent.width,tci->extent.height};
+    task->source_level_bytes=source_first_level_bytes;
+    task->require_submission_proof=true;
+    task->target_base_layer=layer_base;
+    task->target_layer_count=layer_count;
+    task->staging_bytes=bytes;
+    task->on_complete=callback;
+    task->user_data=user_data;
+    task->staging_reclaimed_by_caller_on_reject=false;
+    const uint64 id=upload_queue->Enqueue(task);
+    if(!id)
+        delete task;
+    return id;
+}
+
 uint64_t TextureManager::CreateTexture2DAsync(vk::TextureCreateInfo *tci,
                                              UploadPriority priority,
                                              uint32_t bindless_handle,
@@ -1323,6 +1431,11 @@ void TextureManager::UpdateUploadQueue(vk::BindlessTextureManager *bindless_mgr)
 }
 
 // ── TextureAsset：材质侧统一纹理句柄 ──────────────────────────────────────────
+
+TextureHandle TextureManager::CreateMipStreamingTextureAsset(const OSString &filename,const TextureMipPolicy &policy)
+{
+    return texture_asset_table.CreateMipStreamingFromFilename(filename,policy);
+}
 
 TextureHandle TextureManager::CreateTextureAsset(const OSString &filename,bool auto_mipmaps)
 {

@@ -14,7 +14,7 @@ ImageView::~ImageView()
     vkDestroyImageView(device,image_view,nullptr);
 }
 
-ImageView *CreateImageView(VkDevice device,VkImageViewType type,VkFormat format,const VkExtent3D &ext,const uint32_t &miplevel,VkImageAspectFlags aspectMask,VkImage img,bool sampled_usage)
+ImageView *CreateImageView(VkDevice device,VkImageViewType type,VkFormat format,const VkExtent3D &ext,const uint32_t &miplevel,VkImageAspectFlags aspectMask,VkImage img,bool sampled_usage,uint32_t base_mip,uint32_t level_count)
 {
     // 采样用途（SAMPLED_IMAGE 描述符）下，depth/stencil 视图只能含其中一个 aspect
     //（VUID-VkDescriptorImageInfo-imageView-01976）。两者同时存在时采样行为未定义，
@@ -29,8 +29,9 @@ ImageView *CreateImageView(VkDevice device,VkImageViewType type,VkFormat format,
     iv_createinfo->format    =format;
     iv_createinfo->viewType  =type;
     iv_createinfo->subresourceRange.aspectMask       =aspectMask;
-    iv_createinfo->subresourceRange.baseMipLevel     =0;
-    iv_createinfo->subresourceRange.levelCount       =miplevel;
+    iv_createinfo->subresourceRange.baseMipLevel     =base_mip;
+    if(base_mip>=miplevel){delete iv_createinfo;return(nullptr);}
+    iv_createinfo->subresourceRange.levelCount       =level_count?level_count:(miplevel-base_mip);
     iv_createinfo->subresourceRange.baseArrayLayer   =0;
 
     if(type==VK_IMAGE_VIEW_TYPE_CUBE)

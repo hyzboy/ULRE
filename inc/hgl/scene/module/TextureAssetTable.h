@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include<hgl/scene/SceneIncludes.h>
 
@@ -195,6 +195,8 @@ namespace hgl::scene
         // 需要指针的消费方只能紧接着 `ResolveAsset()` 取临时借用，不得把指针存下来
         // —— 否则「注册即拿到裸指针」又把所有权边界打穿了。
         TextureHandle CreateFromFilename(const OSString &filename, bool auto_mipmaps = false);
+
+        TextureHandle CreateMipStreamingFromFilename(const OSString &filename,const TextureMipPolicy &policy);
 
         // ── 纹理数组句柄（按规范化 URI 去重；装配在创建期同步完成） ──
         TextureHandle GetOrCreateTextureArray(const TextureURI &uri);

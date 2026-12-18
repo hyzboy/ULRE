@@ -1163,6 +1163,7 @@ add_ecs_test(TestPbrGridDataBlock tests/TestPbrGridDataBlock.cpp)
 # 示例用纹理数组规约（`*.texarray.toml`）：六个文件按台账解析 + 缺省层名带父目录
 # + 坏输入整张拒绝 + `texarray:` URI 映射 + 示例不再手工装配 2D 数组。
 add_ecs_test(TestTextureArraySpec tests/TestTextureArraySpec.cpp)
+add_ecs_test(TestTextureMipStreaming tests/TestTextureMipStreaming.cpp)
 
 # 手工建实体示例的行绑定入口：`GetRowBinding` / `GetGlobalSSBOBindingAt` /
 # `WorkObject::GetMaterialDataBinding` 三层契约（失败不写 out、先上传再取行号）。
@@ -2442,6 +2443,14 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestTextureArraySpec
         PROPERTIES LABELS "ecs;texture;example" TIMEOUT 120)
+
+    add_test(
+        NAME TestTextureMipStreaming
+        COMMAND TestTextureMipStreaming
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestTextureMipStreaming
+        PROPERTIES LABELS "ecs;texture;streaming" TIMEOUT 120)
 
     add_test(
         NAME TestMaterialRuntimeTable

@@ -1,4 +1,4 @@
-#include <hgl/scene/module/GpuUploadQueue.h>
+﻿#include <hgl/scene/module/GpuUploadQueue.h>
 #include<hgl/vk/Texture/GenMipmaps.h>
 #include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include <hgl/vk/Device.h>
@@ -926,6 +926,75 @@ namespace hgl::scene
 
         VkImageSubresourceRange subresource_range{};
         subresource_range.aspectMask = tex->GetAspect();
+        if (task->target_mip_count > 0)
+        {
+            const uint32_t base_mip = task->target_base_mip;
+            const uint32_t count = task->target_mip_count;
+            if (base_mip + count > tex->GetMipLevel() || task->auto_mipmaps || count > 1 && task->upload_region.width != 0)
+            {
+                LogErrorF("[GpuUploadQueue] invalid progressive mip range task={}", static_cast<unsigned long long>(task->task_id));
+                return DispatchOutcome::Failed;
+            }
+            subresource_range.baseMipLevel = base_mip;
+            subresource_range.levelCount = count;
+            subresource_range.baseArrayLayer = upload_base_layer;
+            subresource_range.layerCount = upload_layers;
+            transfer_cmd_buf_->ImageMemoryBarrier2(image, VK_PIPELINE_STAGE_2_NONE, VK_PIPELINE_STAGE_2_COPY_BIT,
+                VK_ACCESS_2_NONE, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, subresource_range);
+            AutoDeleteArray<VkBufferImageCopy> copies(count);
+            copies.zero();
+            VkDeviceSize src_offset = task->ring_offset;
+            uint32_t w = task->source_extent.width ? task->source_extent.width : tci->extent.width;
+            uint32_t h = task->source_extent.height ? task->source_extent.height : tci->extent.height;
+            uint32_t bytes = task->source_level_bytes ? task->source_level_bytes : tci->mipmap_zero_total_bytes;
+            for (uint32_t i = 0; i < count; ++i)
+            {
+                VkBufferImageCopy &bic = copies[i];
+                bic.bufferOffset = src_offset;
+                bic.imageSubresource.aspectMask = tex->GetAspect();
+                bic.imageSubresource.mipLevel = base_mip + i;
+                bic.imageSubresource.baseArrayLayer = upload_base_layer;
+                bic.imageSubresource.layerCount = upload_layers;
+                bic.imageExtent.width = w;
+                bic.imageExtent.height = h;
+                bic.imageExtent.depth = 1;
+                if (i == 0 && task->upload_region.width != 0)
+                {
+                    bic.imageOffset.y = static_cast<int32_t>(task->upload_offset_y);
+                    bic.imageExtent.width = task->upload_region.width;
+                    bic.imageExtent.height = task->upload_region.height;
+                }
+                uint32_t level_bytes = 0;
+                VkDeviceSize stride = bytes;
+                if (vk::IsBlockCompressedFormat(tex->GetFormat()))
+                {
+                    if (!vk::GetBlockCompressedLevelBytes(tex->GetFormat(), w, h, level_bytes)) return DispatchOutcome::Failed;
+                    stride = level_bytes;
+                }
+                else
+                    stride = bytes < 8 ? 8 : bytes;
+                if (i == 0 && task->upload_region.width != 0)
+                    src_offset += (task->source_level_bytes ? task->source_level_bytes : tci->mipmap_zero_total_bytes);
+                else
+                    src_offset += cube_mip_major ? stride * 6 : stride * upload_layers;
+                const uint32 nw = w > 1 ? w >> 1 : 1;
+                const uint32 nh = h > 1 ? h >> 1 : 1;
+                if (!vk::IsBlockCompressedFormat(tex->GetFormat()))
+                {
+                    uint64 nb = bytes;
+                    if (nw != w) nb >>= 1;
+                    if (nh != h) nb >>= 1;
+                    bytes = static_cast<uint32>(nb < 8 ? 8 : nb);
+                }
+                w = nw; h = nh;
+            }
+            transfer_cmd_buf_->CopyBufferToImage(task->staging_buffer->GetBuffer(), image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, count, copies.data());
+            transfer_cmd_buf_->ImageMemoryBarrier2(image, VK_PIPELINE_STAGE_2_COPY_BIT, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_ACCESS_2_NONE,
+                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, subresource_range);
+        }
+        else {
         subresource_range.baseMipLevel = 0;
         subresource_range.levelCount = mip_levels;
         subresource_range.baseArrayLayer = upload_base_layer;
@@ -999,6 +1068,7 @@ namespace hgl::scene
             VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
             subresource_range);
 
+        }
         if(!transfer_cmd_buf_->End())
         {
             LogErrorF("[GpuUploadQueue] GpuTransferDma command buffer end failed task={}",
@@ -1012,7 +1082,31 @@ namespace hgl::scene
         // 提交成功后才落地 ⇒ 等待方看到的每个值都已真正入队，失败也不会留下永不被 signal 的值
         const uint64_t lane_signal = upload_lane_ ? upload_lane_->PeekNextValue() : 0;
         vk::SemaphoreSubmit transfer_signal = vk::SemaphoreSubmit::Signal(upload_lane_, lane_signal);
-        if(!transfer_queue_->Submit(transfer_cmd_buf_, nullptr, 0, &transfer_signal, 1))
+        if (task->require_submission_proof)
+        {
+            const vk::SubmitResult sr = transfer_queue_->SubmitDetailed(transfer_cmd_buf_, nullptr, 0, &transfer_signal, 1);
+            if (sr.IsSubmitted())
+            {
+                task->submission_token = sr.token;
+                task->submit_queue = transfer_queue_;
+                task->submit_cmd_buf = transfer_cmd_buf_;
+            }
+            else if (!sr.IsDeterministicNotSubmitted())
+            {
+                task->submit_unknown = true;
+                task->submit_queue = transfer_queue_;
+                task->submit_cmd_buf = transfer_cmd_buf_;
+                task->state = UploadTaskState::InFlight;
+                task_scheduler.MarkInFlight(task);
+                return DispatchOutcome::Submitted;
+            }
+            else
+            {
+                LogErrorF("[GpuUploadQueue] progressive transfer not submitted task={}", static_cast<unsigned long long>(task->task_id));
+                return DispatchOutcome::Failed;
+            }
+        }
+        else if(!transfer_queue_->Submit(transfer_cmd_buf_, nullptr, 0, &transfer_signal, 1))
         {
             LogErrorF("[GpuUploadQueue] GpuTransferDma submit failed task={}",
                      static_cast<unsigned long long>(task->task_id));
@@ -1027,7 +1121,7 @@ namespace hgl::scene
         task->state = UploadTaskState::InFlight;
         task_scheduler.MarkInFlight(task);
 
-        if (task->priority == UploadPriority::Immediate)
+        if (task->priority == UploadPriority::Immediate && !task->require_submission_proof)
         {
             if(!transfer_queue_->WaitLastSubmitFence()&&!transfer_queue_->WaitQueue())
             {
@@ -1153,6 +1247,35 @@ namespace hgl::scene
 
         VkImageSubresourceRange subresource_range{};
         subresource_range.aspectMask = tex->GetAspect();
+        if (task->target_mip_count > 0)
+        {
+            const uint32_t base_mip = task->target_base_mip;
+            const uint32_t count = task->target_mip_count;
+            if (base_mip + count > tex->GetMipLevel() || task->auto_mipmaps || count > 1 && task->upload_region.width != 0)
+                return DispatchOutcome::Failed;
+            subresource_range.baseMipLevel = base_mip;
+            subresource_range.levelCount = count;
+            subresource_range.baseArrayLayer = upload_base_layer;
+            subresource_range.layerCount = upload_layers;
+            graphics_cmd_buf_->ImageMemoryBarrier2(image, VK_PIPELINE_STAGE_2_NONE, VK_PIPELINE_STAGE_2_COPY_BIT,
+                VK_ACCESS_2_NONE, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, subresource_range);
+            VkBufferImageCopy bic{};
+            bic.bufferOffset = task->ring_offset;
+            bic.imageSubresource.aspectMask = tex->GetAspect();
+            bic.imageSubresource.mipLevel = base_mip;
+            bic.imageSubresource.baseArrayLayer = upload_base_layer;
+            bic.imageSubresource.layerCount = upload_layers;
+            bic.imageOffset = {0, static_cast<int32_t>(task->upload_offset_y), 0};
+            bic.imageExtent.width = task->upload_region.width ? task->upload_region.width : (task->source_extent.width ? task->source_extent.width : tci->extent.width);
+            bic.imageExtent.height = task->upload_region.height ? task->upload_region.height : (task->source_extent.height ? task->source_extent.height : tci->extent.height);
+            bic.imageExtent.depth = 1;
+            graphics_cmd_buf_->CopyBufferToImage(task->staging_buffer->GetBuffer(), image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bic);
+            graphics_cmd_buf_->ImageMemoryBarrier2(image, VK_PIPELINE_STAGE_2_COPY_BIT, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_ACCESS_2_NONE,
+                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, subresource_range);
+        }
+        else {
         subresource_range.baseMipLevel = 0;
         subresource_range.levelCount = mip_levels;
         subresource_range.baseArrayLayer = upload_base_layer;
@@ -1252,6 +1375,7 @@ namespace hgl::scene
         // 自动生成路径：GenerateMipmaps 内部已逐层把 0..mip_levels-1 转换到 SHADER_READ_ONLY，
         // 这里若再以 TRANSFER_DST 为 oldLayout 整体转换一次，会与已记录的布局冲突(VUID 01197)。
 
+        }
         if(!graphics_cmd_buf_->End())
         {
             LogErrorF("[GpuUploadQueue] GpuGraphicsDma command buffer end failed task={}",
@@ -1261,7 +1385,28 @@ namespace hgl::scene
 
         tex->SetImageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 
-        if(!graphics_queue_->Submit(graphics_cmd_buf_, nullptr, 0, nullptr, 0))
+        if (task->require_submission_proof)
+        {
+            const vk::SubmitResult sr = graphics_queue_->SubmitDetailed(graphics_cmd_buf_, nullptr, 0, nullptr, 0);
+            if (sr.IsSubmitted())
+            {
+                task->submission_token = sr.token;
+                task->submit_queue = graphics_queue_;
+                task->submit_cmd_buf = graphics_cmd_buf_;
+            }
+            else if (!sr.IsDeterministicNotSubmitted())
+            {
+                task->submit_unknown = true;
+                task->submit_queue = graphics_queue_;
+                task->submit_cmd_buf = graphics_cmd_buf_;
+                task->state = UploadTaskState::InFlight;
+                task_scheduler.MarkInFlight(task);
+                return DispatchOutcome::Submitted;
+            }
+            else
+                return DispatchOutcome::Failed;
+        }
+        else if(!graphics_queue_->Submit(graphics_cmd_buf_, nullptr, 0, nullptr, 0))
         {
             LogErrorF("[GpuUploadQueue] GpuGraphicsDma submit failed task={}",
                      static_cast<unsigned long long>(task->task_id));
@@ -1271,7 +1416,7 @@ namespace hgl::scene
         task->state = UploadTaskState::InFlight;
         task_scheduler.MarkInFlight(task);
 
-        if (task->priority == UploadPriority::Immediate)
+        if (task->priority == UploadPriority::Immediate && !task->require_submission_proof)
         {
             if(!graphics_queue_->WaitLastSubmitFence()&&!graphics_queue_->WaitQueue())
             {
@@ -1625,7 +1770,14 @@ namespace hgl::scene
 
         // 证据未闭合 ⇒ 什么都不改：staging、目标与预算继续保活，下轮重试。
         // 这就是 WaitTask/Immediate 过去忽略返回值所造成的提前回收。
-        if (!ReportBufferTaskCompletion(task))
+        if (task->kind == GpuUploadKind::BufferToImage && task->require_submission_proof)
+        {
+            if (!task->submission_token.IsValid() || !task->submit_queue ||
+                !task->submit_queue->IsSubmissionComplete(task->submission_token))
+                return false;
+            task->completion_reported = true;
+        }
+        else if (!ReportBufferTaskCompletion(task))
             return false;
 
         if (task->staging_buffer)
@@ -1740,6 +1892,11 @@ namespace hgl::scene
                         // 共用一条队列时它会把别的批次的完成算到本资源头上。
                         ReportBufferTaskCompletion(task);
                         done = task->completion_reported;
+                    }
+                    else if (task->kind == GpuUploadKind::BufferToImage && task->require_submission_proof)
+                    {
+                        done = task->submission_token.IsValid() && task->submit_queue
+                            && task->submit_queue->IsSubmissionComplete(task->submission_token);
                     }
                     else
                     {
