@@ -1,15 +1,18 @@
 // SplineMeshShowcase —— 实时变形 SplineMesh / InstancedSplineMesh 与分段物理碰撞演示。
 //
 // 覆盖点：
-//   1) 内置几何体 Cube / Tube(Pipe) / Plane(道路) 切多段后由 GPU 分段帧实时弯曲变形；
+//   1) 调用方生成 Cube / Tube(Pipe) / Plane(道路)，沿变形主轴细分 64 段后由 GPU 实时弯曲；
+//      曲线分段帧不会增加源顶点，源网格的纵向细分不能省略；
 //   2) 曲线每帧变化时只在 CPU 重算 SplineMeshSection 并写入 BufferRangePool 的不可变 Range；
 //   3) 分段复合碰撞代理同步到 ModelCollisionProxyComponent + JoltPhysicsSystem，
 //      动态小球落在实时变形的道路/管道上发生滚动与碰撞；
-//   4) [1]/[2]/[3]/[4] 切换 Pipe / Cube / Plane 道路 / 2D Ribbon 道路；Space 暂停；[ ] 调节分段数；B 重置小球。
+//   4) [1]/[2]/[3]/[4] 切换模式；Space 暂停；[ ] 调节曲线分段数；B 重置小球；
+//      鼠标左拖旋转、右拖平移、滚轮缩放。
 #include<hgl/ecs/core/Context.h>
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/components/CameraComponent.h>
 #include<hgl/ecs/components/CameraControlMode.h>
+#include<hgl/ecs/components/GeometryData.h>
 #include<hgl/ecs/components/TextComponent.h>
 #include<hgl/ecs/components/RigidBodyComponent.h>
 #include<hgl/ecs/components/ModelCollisionProxyComponent.h>
@@ -17,9 +20,21 @@
 #include<hgl/ecs/systems/tick/CameraSystem.h>
 #include<hgl/ecs/systems/tick/InputSystem.h>
 #include<hgl/ecs/systems/tick/JoltPhysicsSystem.h>
+#include<hgl/ecs/systems/render/light_shadow/LightSystem.h>
+#include<hgl/ecs/support/cull/GPUCullSystem.h>
 #include<hgl/ecs/support/dynamic/DynamicMeshRenderPipeline.h>
 #include<hgl/ecs/support/spline/SplineMeshRenderPipeline.h>
 #include<hgl/ecs/support/spline/SplineCollisionSystem.h>
+#include<hgl/mtl/MaterialRecipe.h>
+#include<hgl/scene/asset/GeometryAsset.h>
+#include<hgl/scene/asset/MaterialDataBlockRegistry.h>
+#include<hgl/scene/asset/PrimitiveAsset.h>
+#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/geo/GeometryCreater.h>
+#include<hgl/scene/geo/GeometryBuilder.h>
+#include<hgl/scene/geo/InlineGeometry.h>
+#include<hgl/scene/module/GeometryManager.h>
+#include<hgl/scene/module/GlobalSSBOBufferRegistry.h>
 #include<hgl/scene/render/DynamicMesh.h>
 #include<hgl/scene/font/FontSource.h>
 #include<hgl/scene/font/TextCharSSBO.h>
@@ -46,6 +61,20 @@ using namespace hgl::curve;
 
 namespace
 {
+    constexpr char kSplineSourceRecipe[] =
+        "rcp:pack(ShaderLibrary):asset/recipe/Examples/Environment/BasicLitSunDirection.Lit";
+    constexpr char kSplineSourceMaterialData[] =
+        "mtldata:pack(ShaderLibrary):asset/material_data/basic_lit_sun_direction";
+
+    struct SplineSourceFixture
+    {
+        Entity *entity = nullptr;
+        Geometry *geometry = nullptr;
+        ::hgl::mtl::MaterialRecipe recipe{};
+        PrimitiveAsset primitive{};
+        EntityID entity_id{};
+    };
+
     uint32_t PackColor(const uint8_t r, const uint8_t g, const uint8_t b, const uint8_t a = 255u)
     {
         return Color4ub(r, g, b, a).packUnorm4x8();
@@ -71,17 +100,56 @@ namespace
         return v;
     }
 
+    constexpr float kPi = 3.14159265358979323846f;
+
+    Geometry *CreateSplinePlane(GeometryCreater &creater, const uint segments)
+    {
+        if(!creater.Init("SplinePlane", (segments + 1u) * 3u, segments * 12u))
+            return nullptr;
+        inline_geometry::GeometryBuilder builder(&creater);
+        if(!builder.IsValid())
+            return nullptr;
+        for(uint y = 0u; y <= segments; ++y)
+        {
+            const float v = static_cast<float>(y) / static_cast<float>(segments);
+            for(uint x = 0u; x <= 2u; ++x)
+            {
+                const float u = static_cast<float>(x) * 0.5f;
+                builder.WriteVertex(u - 0.5f, v - 0.5f, 0.0f);
+                builder.WriteNTB(0.0f, 0.0f, 1.0f);
+                builder.WriteTexCoord(u, v);
+            }
+        }
+        auto indices = creater.GetIndexAccessor<uint32>();
+        uint32 *ip = indices;
+        if(!ip)
+            return nullptr;
+        for(uint y = 0u; y < segments; ++y)
+        {
+            for(uint x = 0u; x < 2u; ++x)
+            {
+                const uint32 a = y * 3u + x;
+                *ip++ = a; *ip++ = a + 1u; *ip++ = a + 3u;
+                *ip++ = a + 1u; *ip++ = a + 4u; *ip++ = a + 3u;
+            }
+        }
+        return creater.CreateWithAABB(math::Vector3f(-0.5f, -0.5f, 0.0f),
+                                     math::Vector3f(0.5f, 0.5f, 0.0f));
+    }
+
     CurveData BuildAnimatedCurve(const double t, const float amplitude)
     {
         constexpr uint32_t kNodeCount = 5u;
         math::Vector3f points[kNodeCount];
+        const float breathe = 0.85f + 0.15f * std::sin(static_cast<float>(t) * 0.55f);
         for(uint32_t i = 0u; i < kNodeCount; ++i)
         {
             const float u = static_cast<float>(i) / static_cast<float>(kNodeCount - 1u);
             const float x = -6.0f + 12.0f * u;
-            const float y = 1.35f * std::sin(static_cast<float>(t) * 0.65f + u * 3.1f);
-            const float z = 0.55f * amplitude * std::sin(static_cast<float>(t) * 1.15f + u * 5.2f)
-                          + 0.25f * amplitude * std::sin(static_cast<float>(t) * 0.5f - u * 2.4f);
+            // S 形曲线：沿 X 拉伸，Z 轴前半段上拱、后半段下凹，中点回到中轴形成拐点。
+            const float z = 2.3f * breathe * std::sin(u * 2.0f * kPi)
+                          + 0.18f * amplitude * std::sin(static_cast<float>(t) * 1.15f + u * 5.2f);
+            const float y = 0.35f * amplitude * std::sin(static_cast<float>(t) * 0.7f + u * 3.1f);
             points[i] = math::Vector3f(x, y, z);
         }
         return MakeHermiteCurve(points, kNodeCount, false);
@@ -89,15 +157,19 @@ namespace
 
     CurveData BuildAnimatedRibbon2DCurve(const double t)
     {
-        constexpr uint32_t kNodeCount = 6u;
+        constexpr uint32_t kNodeCount = 9u;
+        constexpr float kRadius = 4.5f;
         math::Vector3f points[kNodeCount];
         float widths[kNodeCount];
+        // 弧形：一段明显的圆弧，两端下垂/内收，形成清楚的弧线而非直线。
+        const float sweep = 1.22f + 0.10f * std::sin(static_cast<float>(t) * 0.6f);
         for(uint32_t i = 0u; i < kNodeCount; ++i)
         {
             const float u = static_cast<float>(i) / static_cast<float>(kNodeCount - 1u);
-            const float x = -6.0f + 12.0f * u;
-            const float y = 0.85f * std::sin(static_cast<float>(t) * 0.55f + u * 3.2f);
-            points[i] = math::Vector3f(x, y, 0.0f);
+            const float theta = (u * 2.0f - 1.0f) * sweep;
+            points[i] = math::Vector3f(kRadius * std::sin(theta),
+                                       kRadius * std::cos(theta) - kRadius + 0.4f,
+                                       0.0f);
             widths[i] = 1.0f + 0.35f * std::sin(static_cast<float>(t) * 0.9f + u * 5.0f);
         }
 
@@ -128,6 +200,7 @@ class SplineMeshShowcaseApp final : public ulre_example::ExampleAppBase
     TextComponent *hud = nullptr;
 
     uint32_t source_ids[4]{};
+    SplineSourceFixture source_fixtures[4];
     uint32_t active_mesh = 0u;
     ShowMode mode = ShowMode::PlaneRoad;
     uint32_t section_count = 48u;
@@ -170,41 +243,133 @@ class SplineMeshShowcaseApp final : public ulre_example::ExampleAppBase
 
     bool CreateSources()
     {
+        GraphicsContext *graphics = world ? world->Environment().GetGraphicsContext() : nullptr;
+        GeometryManager *geometry_manager = graphics ? graphics->GetGeometryManager() : nullptr;
+        GeometryAssetRegistry *geometry_registry = graphics ? graphics->GetGeometryAssetRegistry() : nullptr;
+        ::hgl::mtl::MaterialDataBlockRegistry *material_blocks =
+            graphics ? graphics->GetMaterialDataBlockRegistry() : nullptr;
+        GlobalSSBOBufferRegistry *global_ssbo =
+            graphics ? graphics->GetGlobalSSBOBufferRegistry() : nullptr;
+        if(!geometry_manager || !geometry_registry || !material_blocks || !global_ssbo)
+            return false;
+
+        const GeometryVertexFormat source_format{
+            {VertexSemantic::Position, VF_V3F},
+            {VertexSemantic::TexCoord, VF_V2F},
+            {VertexSemantic::Normal,   VF_V3F},
+        };
+        GeometryBufferPool *source_pool =
+            geometry_manager->CreateGeometryBufferPool(source_format);
+        if(!source_pool || !source_pool->Init(HGL_SIZE_1MB, HGL_SIZE_1MB, IndexType::U32))
+            return false;
+
+        GlobalSSBOBinding material_binding;
+        const ::hgl::mtl::MaterialRecipe *loaded_recipe =
+            graphics->FindOrLoadMaterialRecipe(kSplineSourceRecipe);
+        if(!loaded_recipe
+        || !material_blocks->GetRowBinding(global_ssbo,
+                                           ToOSString(kSplineSourceMaterialData),
+                                           0u,
+                                           material_binding))
+            return false;
+
+        // 源头几何体在这里由调用方自行生成：三种 3D 源都在拉伸主轴（局部 Y/Z）上
+        // 预留足够长的纵向切片，GPU 逐顶点变形才能贴合 S 形曲线；切片只属于调用方
+        // 的几何数据，管线本身不生成任何几何。
+        constexpr uint kLongitudinalSegments = 64u;
+
+        const char *entity_names[4] = {
+            "SplinePipeSourceEntity",
+            "SplineCubeSourceEntity",
+            "SplineRoadSourceEntity",
+            "SplineRibbonSourceEntity"
+        };
+        const U8String geometry_ids[4] = {
+            U8String(u8"runtime:SplineShowcase.PipeTube"),
+            U8String(u8"runtime:SplineShowcase.Cube"),
+            U8String(u8"runtime:SplineShowcase.Road"),
+            U8String(u8"runtime:SplineShowcase.Ribbon")
+        };
+        EntityID source_entities[4]{};
+
+        GeometryCreater creater(source_pool);
+        SharedCreaterScope scope(geometry_registry, &creater);
+
+        inline_geometry::TubeCreateInfo tube_desc{};
+        tube_desc.length = 2.0f;
+        tube_desc.outer_radius = 1.0f;
+        tube_desc.inner_radius = 0.6f;
+        tube_desc.segments = 64u;
+        tube_desc.generate_caps = true;
+        tube_desc.length_segments = kLongitudinalSegments;
+
+        inline_geometry::CubeCreateInfo cube_desc{};
+        cube_desc.segments_x = 2u;
+        cube_desc.segments_y = kLongitudinalSegments;
+        cube_desc.segments_z = 2u;
+        cube_desc.ntb = NTBType::Normal;
+        cube_desc.tex_coord = true;
+
+        for(uint32_t i = 0u; i < 4u; ++i)
+        {
+            Geometry *raw_geometry = nullptr;
+            switch(i)
+            {
+                case 0u: raw_geometry = inline_geometry::CreateTube(&creater, &tube_desc); break;
+                case 1u: raw_geometry = inline_geometry::CreateCube(&creater, &cube_desc); break;
+                case 2u:
+                case 3u: raw_geometry = CreateSplinePlane(creater, kLongitudinalSegments); break;
+                default: break;
+            }
+            Geometry *geometry = raw_geometry
+                ? geometry_registry->AdoptRuntimeGeometry(raw_geometry, geometry_ids[i], "[SplineShowcase]")
+                : nullptr;
+            Entity *entity = world->CreateEntity<Entity>(entity_names[i]);
+            if(!entity || !geometry
+            || !geometry->EnsureMeshDrawParams(global_ssbo, graphics->GetDevice()))
+                return false;
+
+            SplineSourceFixture &fixture = source_fixtures[i];
+            fixture.entity = entity;
+            fixture.entity_id = entity->GetEntityID();
+            fixture.geometry = geometry;
+            fixture.recipe = *loaded_recipe;
+            fixture.recipe.material_ssbo_binding = material_binding;
+            fixture.primitive = PrimitiveAsset(fixture.geometry,
+                                               &fixture.recipe,
+                                               PrimitiveType::Triangles);
+            if(!fixture.primitive.IsValid())
+                return false;
+
+            auto *geometry_data = world->GetOrCreateGeometryData(entity);
+            auto *material_data = world->RenderData().GetOrCreateMaterialData(entity);
+            if(!geometry_data || !material_data)
+                return false;
+            geometry_data->SetPrimitiveAsset(&fixture.primitive);
+            material_data->SetDataResource(material_binding);
+            world->Spatial().SetEntityVisible(fixture.entity_id, false);
+            source_entities[i] = fixture.entity_id;
+        }
+
         SplineMeshSourceDesc pipe{};
         pipe.shape = SplineSourceShape::Tube;
-        pipe.length = 2.4f;
-        pipe.radius = 0.28f;
-        pipe.thickness = 0.09f;
-        pipe.length_segments = 32u;
-        pipe.radial_segments = 16u;
-        source_ids[static_cast<uint32_t>(ShowMode::Pipe)] = pipeline->CreateSourceMesh(pipe);
+        source_ids[static_cast<uint32_t>(ShowMode::Pipe)] =
+            pipeline->CreateSourceMesh(source_entities[0], pipe);
 
         SplineMeshSourceDesc cube{};
         cube.shape = SplineSourceShape::Cube;
-        cube.length = 2.2f;
-        cube.width = 0.8f;
-        cube.thickness = 0.8f;
-        cube.length_segments = 28u;
-        cube.width_segments = 1u;
-        source_ids[static_cast<uint32_t>(ShowMode::Cube)] = pipeline->CreateSourceMesh(cube);
+        source_ids[static_cast<uint32_t>(ShowMode::Cube)] =
+            pipeline->CreateSourceMesh(source_entities[1], cube);
 
         SplineMeshSourceDesc road{};
         road.shape = SplineSourceShape::Plane;
-        road.length = 8.0f;
-        road.width = 2.6f;
-        road.thickness = 0.14f;
-        road.length_segments = 32u;
-        road.width_segments = 3u;
-        source_ids[static_cast<uint32_t>(ShowMode::PlaneRoad)] = pipeline->CreateSourceMesh(road);
+        source_ids[static_cast<uint32_t>(ShowMode::PlaneRoad)] =
+            pipeline->CreateSourceMesh(source_entities[2], road);
 
         SplineMeshSourceDesc ribbon{};
         ribbon.shape = SplineSourceShape::Ribbon2D;
-        ribbon.length = 8.0f;
-        ribbon.width = 2.6f;
-        ribbon.thickness = 0.14f;
-        ribbon.length_segments = 32u;
-        ribbon.width_segments = 8u;
-        source_ids[static_cast<uint32_t>(ShowMode::Ribbon2D)] = pipeline->CreateSourceMesh(ribbon);
+        source_ids[static_cast<uint32_t>(ShowMode::Ribbon2D)] =
+            pipeline->CreateSourceMesh(source_entities[3], ribbon);
 
         return source_ids[0] != 0u && source_ids[1] != 0u && source_ids[2] != 0u && source_ids[3] != 0u;
     }
@@ -245,15 +410,10 @@ class SplineMeshShowcaseApp final : public ulre_example::ExampleAppBase
         if(!pipeline || active_mesh == 0u)
             return false;
 
-        SplineMeshSourceDesc desc{};
-        const uint32_t source_id = source_ids[static_cast<uint32_t>(mode)];
-        if(!pipeline->GetSourceDesc(source_id, desc))
-            return false;
-
-        const float amplitude = paused ? 0.35f : 1.0f;
+        const float amplitude = 1.0f;
         if(mode == ShowMode::Ribbon2D)
         {
-            const CurveData ribbon_curve = BuildAnimatedRibbon2DCurve(paused ? 0.0 : elapsed);
+            const CurveData ribbon_curve = BuildAnimatedRibbon2DCurve(elapsed);
             return pipeline->PublishRibbon2D(active_mesh, ribbon_curve, section_count, math::Vector3f(0.0f, 0.0f, 1.0f));
         }
 
@@ -267,7 +427,7 @@ class SplineMeshShowcaseApp final : public ulre_example::ExampleAppBase
 
         CurveFrameOptions frame_options{};
         frame_options.initial_up = (mode == ShowMode::PlaneRoad)
-            ? math::Vector3f(0.0f, 1.0f, 0.0f)
+            ? math::Vector3f(0.0f, -1.0f, 0.0f)
             : math::Vector3f(0.0f, 0.0f, 1.0f);
 
         CurveArray<SplineMeshSection> sections;
@@ -281,9 +441,6 @@ class SplineMeshShowcaseApp final : public ulre_example::ExampleAppBase
         deform.forward_axis = (mode == ShowMode::Pipe)
             ? SplineForwardAxis::Z
             : SplineForwardAxis::Y;
-        const float half_len = desc.length * 0.5f;
-        deform.local_axis_min = -half_len;
-        deform.local_axis_max = half_len;
         deform.range_start = 0.0f;
         deform.range_end = 1.0f;
 
@@ -473,6 +630,7 @@ class SplineMeshShowcaseApp final : public ulre_example::ExampleAppBase
         }
         if(KeyPressed(input->IsKeyDown(io::KeyboardButton::B), prev_b))
             ResetBalls();
+
     }
 
     void UpdateHud()
@@ -490,7 +648,7 @@ class SplineMeshShowcaseApp final : public ulre_example::ExampleAppBase
         text += paused ? U16_TEXT("继续") : U16_TEXT("暂停");
         text += U16_TEXT("   [ / ] 段数=");
         text += U16String::numberOf(section_count);
-        text += U16_TEXT("   [B] 重置小球\nMode=");
+        text += U16_TEXT("   [B] 重置小球   [左拖] 旋转 [右拖] 平移 [滚轮] 缩放\nMode=");
         switch(mode)
         {
             case ShowMode::Pipe: text += U16_TEXT("Pipe(Tube)"); break;
@@ -548,6 +706,24 @@ public:
             GLogError(u8"[SplineShowcase] ECS 世界或相机系统不可用");
             return false;
         }
+        world->Runner().SetScenePipelineMode(ScenePipelineMode::StandardLitCSM);
+
+        // SplineMesh and DynamicMesh submit their own draws; neither consumes HZB.
+        // Keep CSM, but leave occlusion history disabled for this demo.
+        if(auto cull_system = world->GetSystem<GPUCullSystem>())
+            cull_system->SetHZBCullingEnabled(false);
+
+        auto light_system = world->GetSystem<LightSystem>();
+        if(!light_system)
+            light_system = world->RegisterSystem<LightSystem>();
+        if(!light_system)
+        {
+            GLogError(u8"[SplineShowcase] 主方向光系统不可用");
+            return false;
+        }
+        light_system->SetMainLightDirection(math::Vector3f(0.35f, -0.75f, 0.55f));
+        light_system->SetMainLightColor(Color4f(1.0f, 0.94f, 0.86f, 1.0f));
+        light_system->SetMainLightIntensity(3.0f);
 
         pipeline = dynamic_cast<SplineMeshRenderPipeline *>(
             world->PipelineRegistry().Get(SplineMeshRenderPipeline::kName));
@@ -579,18 +755,19 @@ public:
             return false;
         }
 
-        camera->control_mode = CameraControlMode::Free;
-        camera->custom_matrices = true;
+        camera->control_mode = CameraControlMode::ViewModel;
+        camera->custom_matrices = false;
+        camera->target = math::Vector3f(0.0f, 0.0f, 0.2f);
+        camera->yaw = 90.0f;
+        camera->pitch = -20.264f;
+        camera->distance = 13.858f;
+        camera->fov = 55.0f;
+        camera->near_plane = 0.1f;
+        camera->far_plane = 100.0f;
         camera->position = math::Vector3f(0.0f, -13.0f, 5.0f);
         camera->forward = math::Vector3f(0.0f, 0.95f, -0.30f);
         camera->right = math::Vector3f(1.0f, 0.0f, 0.0f);
         camera->world_up = math::Vector3f(0.0f, 0.0f, 1.0f);
-        camera->custom_view = math::LookAtMatrix(camera->position,
-                                                  math::Vector3f(0.0f, 0.0f, 0.2f),
-                                                  camera->world_up);
-        camera->custom_projection = math::PerspectiveMatrixReversedZ(55.0f,
-                                                                      1600.0f / 900.0f,
-                                                                      0.1f, 100.0f);
         camera->is_main_camera = true;
         camera->viewport_info = GetViewportInfo();
         camera->matrix_dirty = true;
@@ -615,7 +792,7 @@ public:
 
         if(!CreateSources())
         {
-            GLogError(u8"[SplineShowcase] 内置几何源创建失败");
+            GLogError(u8"[SplineShowcase] 调用方几何/材质源创建失败");
             return false;
         }
 
