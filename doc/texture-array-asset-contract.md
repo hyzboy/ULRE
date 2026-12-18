@@ -55,6 +55,12 @@
 - IO 在 `LoadedFileManager` 有效时取消/排空，之后等待上传和 GPU 完成，再等待渲染引用归零。业务不得直接销毁托管资源；管理侧凭完成和引用证据退役。重复取消与关闭幂等。
 - 同一数组身份的不同 URI 写法合并为同一操作与同一组层读取。
 
+## 5.1 工具入口
+
+- `AssetBakeTool --sync-texarray`：经权威索引补写/更新作者态 `id`、层 `guid` 和 `content_hash`，并校验尺寸、格式、mip 策略及源文件头。只修改工具字段。
+- `AssetBakeTool --check-texarray`：只检查不写盘；CI 用它检测快照漂移。
+- `AssetBakeTool`：把同步后的数组烘焙为仅含契约、数组 ID 与有序层 GUID 的 `.texarray.fb`。数组任一层的 GUID 映射或内容哈希与快照不一致时拒绝烘焙，必须先重新同步；发布产物解码后再次核对数组 ID 与层数。
+
 ## 6. 工作范围
 
 迁移目标是 `BillboardSpiralShowcase`、`TextureArrayStreaming`、`GPUInstanceTextureArray`，它们改为加载独立的 50 层 `freepik_icons_50`。`TextureRectArray` 保持引用原有四层 `freepik_icons`。`ShaderLibrary` 不进入清单烘焙流程，其规格只作开发态资产；烘焙闭环在带清单的 `res` 包验收。
