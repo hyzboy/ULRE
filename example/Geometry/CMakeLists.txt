@@ -10,6 +10,7 @@ CreateProject(LineRender                        LineRender.cpp)
 CreateProject(SimpleLineRender                  SimpleLineRender.cpp)
 CreateProject(DynamicMeshShowcase                DynamicMeshShowcase.cpp)
 CreateProject(SplineMeshShowcase                 SplineMeshShowcase.cpp)
+CreateProject(SplineCurveEditor                  SplineCurveEditor.cpp)
 
 add_subdirectory(LoadGeometry)
 add_subdirectory(LoadModel)
