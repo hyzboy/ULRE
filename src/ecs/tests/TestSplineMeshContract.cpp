@@ -41,7 +41,8 @@ namespace
     void TestSourceContracts()
     {
         AnsiString pipeline_cpp, pipeline_h, collision_cpp, collision_h, systems_cpp,
-            defaults, vertex_cfg, resolver, glsl_helper, glsl_mesh, glsl_inst, inline_h;
+            defaults, vertex_cfg, resolver, glsl_helper, glsl_mesh, glsl_inst, inline_h,
+            component_h, curve_h, curve_cpp;
         if (!ReadSource(OS_TEXT("src/ecs/support/spline/SplineMeshRenderPipeline.cpp"), pipeline_cpp)
          || !ReadSource(OS_TEXT("inc/hgl/ecs/support/spline/SplineMeshRenderPipeline.h"), pipeline_h)
          || !ReadSource(OS_TEXT("src/ecs/support/spline/SplineCollisionSystem.cpp"), collision_cpp)
@@ -53,7 +54,10 @@ namespace
          || !ReadSource(OS_TEXT("ShaderLibrary/module/vertex/helpers/spline_deform_helpers.glsl"), glsl_helper)
          || !ReadSource(OS_TEXT("ShaderLibrary/module/vertex/transform_spline_mesh.glsl"), glsl_mesh)
          || !ReadSource(OS_TEXT("ShaderLibrary/module/vertex/transform_spline_instanced.glsl"), glsl_inst)
-         || !ReadSource(OS_TEXT("inc/hgl/scene/geo/InlineGeometry.h"), inline_h))
+         || !ReadSource(OS_TEXT("inc/hgl/scene/geo/InlineGeometry.h"), inline_h)
+         || !ReadSource(OS_TEXT("inc/hgl/ecs/support/spline/SplineMeshComponent.h"), component_h)
+         || !ReadSource(OS_TEXT("CMMath/inc/hgl/curve/CurvePath.h"), curve_h)
+         || !ReadSource(OS_TEXT("CMMath/src/curve/CurvePath.cpp"), curve_cpp))
         {
             Check(false, "SMC-1 source files readable");
             return;
@@ -98,6 +102,18 @@ namespace
            && Contains(defaults, "SplineMeshBuildSystem")
            && Contains(defaults, "SplineMeshRenderSystem"), "SMC-7 registered in default ECS systems");
         Check(Contains(inline_h, "length_segments"), "SMC-8 InlineGeometry Tube axial segment parameter");
+        Check(Contains(pipeline_h, "Ribbon2D") && Contains(pipeline_cpp, "SplineSourceShape::Ribbon2D")
+           && Contains(pipeline_cpp, "PublishRibbon2D") && Contains(pipeline_cpp, "BuildSplineRibbon2DSections")
+           && Contains(component_h, "case SplineSourceShape::Ribbon2D:"),
+              "SMC-9 Ribbon2D source, PublishRibbon2D helper and Y-forward component mapping");
+        Check(Contains(collision_cpp, "case SplineSourceShape::Ribbon2D:")
+           && Contains(collision_cpp, "width_factor") && Contains(collision_cpp, "lateral_scale"),
+              "SMC-10 collision hulls cover Ribbon2D and section width scaling");
+        Check(Contains(curve_h, "BuildSplineRibbon2DSections")
+           && Contains(curve_h, "start_width") && Contains(curve_h, "end_width")
+           && Contains(curve_cpp, "ValidateCurve") && Contains(curve_cpp, "Cross(start.tangent, up)")
+           && Contains(curve_cpp, "section.start_width = a.width"),
+              "SMC-11 CMMath builds 2D ribbon sections with lateral/up frame and width propagation");
     }
 }
 

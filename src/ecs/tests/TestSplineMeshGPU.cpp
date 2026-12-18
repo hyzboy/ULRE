@@ -139,6 +139,23 @@ namespace
             return false;
         return BuildSplineMeshSections(curve, path, section_count, frame_options, out) == CurveStatus::Ok;
     }
+
+    CurveData MakeRibbon2DCurve(const float phase)
+    {
+        math::Vector3f pts[4];
+        for (uint32_t i = 0u; i < 4u; ++i)
+        {
+            const float u = static_cast<float>(i) / 3.0f;
+            const float x = -3.0f + 6.0f * u;
+            const float y = 0.45f * std::sin(phase + u * 3.0f);
+            pts[i] = math::Vector3f(x, y, 0.0f);
+        }
+        CurveData curve = MakeHermiteCurve(pts, 4u, false);
+        curve.space = CurveSpace::Curve2D;
+        for (int i = 0; i < curve.nodes.GetCount(); ++i)
+            curve.nodes[i].attributes.width = 0.8f + 0.2f * static_cast<float>(i);
+        return curve;
+    }
 }
 
 int main()
@@ -330,6 +347,105 @@ int main()
         ok = Check(pipeline->GetRecordStats(cube_id, cube_stats), "查询 Cube 统计失败") && ok;
         ok = Check(cube_stats.drawable && cube_stats.section_count == 14u, "Cube 必须成功发布") && ok;
         ok = Check(ScanPixels(target, pixels) && pixels.nonblack > 100u, "Cube 变形必须产生可见像素") && ok;
+
+        // ---- Ribbon2D：由 2D 曲线生成道路 ----
+        SplineMeshSourceDesc ribbon_desc{};
+        ribbon_desc.shape = SplineSourceShape::Ribbon2D;
+        ribbon_desc.length = 5.0f;
+        ribbon_desc.width = 2.4f;
+        ribbon_desc.thickness = 0.12f;
+        ribbon_desc.length_segments = 24u;
+        ribbon_desc.width_segments = 8u;
+        ribbon_desc.radius = 0.0f;
+        ribbon_desc.radial_segments = 0u;
+        const uint32_t ribbon_source = pipeline->CreateSourceMesh(ribbon_desc);
+        ok = Check(ribbon_source != 0u, "Ribbon2D 源不应要求未使用的 radius/radial_segments") && ok;
+        const uint32_t ribbon_id = pipeline->CreateMesh("RibbonRoad", ribbon_source, false, 1u);
+        ok = Check(ribbon_id != 0u, "创建 Ribbon2D 道路 SplineMesh 失败") && ok;
+
+        CurveData ribbon_curve = MakeRibbon2DCurve(0.0f);
+        CurveData ribbon_curve_3d = MakeSplineCurve(0.0f, 0.0f, 0.0f);
+        ok = Check(!pipeline->PublishRibbon2D(ribbon_id, ribbon_curve_3d, 16u, math::Vector3f(0.0f, 0.0f, 1.0f)),
+                   "PublishRibbon2D 必须拒绝 3D 曲线") && ok;
+        ok = Check(!pipeline->PublishRibbon2D(cube_id, ribbon_curve, 16u, math::Vector3f(0.0f, 0.0f, 1.0f)),
+                   "PublishRibbon2D 必须拒绝非 Ribbon2D 源") && ok;
+        ok = Check(!pipeline->PublishRibbon2D(ribbon_id, ribbon_curve, 16u, math::Vector3f(0.0f, 0.0f, 0.0f)),
+                   "PublishRibbon2D 必须拒绝零 up") && ok;
+        SplineMeshRecordStats ribbon_invalid_stats{};
+        ok = Check(pipeline->GetRecordStats(ribbon_id, ribbon_invalid_stats)
+                   && ribbon_invalid_stats.revision == 0u,
+                   "PublishRibbon2D 非法输入不得增加 revision") && ok;
+
+        ok = Check(pipeline->PublishRibbon2D(ribbon_id, ribbon_curve, 16u, math::Vector3f(0.0f, 0.0f, 1.0f)),
+                   "发布 Ribbon2D 道路失败") && ok;
+        if (ok)
+            ok = RenderFrame() && ok;
+        SplineMeshRecordStats ribbon_stats{};
+        ok = Check(pipeline->GetRecordStats(ribbon_id, ribbon_stats), "查询 Ribbon2D 统计失败") && ok;
+        ok = Check(ribbon_stats.drawable && ribbon_stats.published_revision >= 1u
+                   && ribbon_stats.section_count == 16u,
+                   "Ribbon2D 道路必须成功发布并可绘制") && ok;
+        ok = Check(ScanPixels(target, pixels), "Ribbon2D 道路读回失败") && ok;
+        ok = Check(pixels.nonblack > 150u && pixels.dominant_red > 5u,
+                   "Ribbon2D 道路必须产生可见像素与黄色中心线") && ok;
+
+        ValueArray<SplineMeshSection> ribbon_latest;
+        SplineDeformParams ribbon_params{};
+        uint32_t ribbon_section_count = 0u;
+        uint32_t ribbon_instance_count = 0u;
+        ok = Check(pipeline->GetLatestSections(ribbon_id, ribbon_latest, ribbon_params,
+                                               ribbon_section_count, ribbon_instance_count),
+                   "读取 Ribbon2D 最新分段帧失败") && ok;
+        ok = Check(ribbon_section_count == 16u && ribbon_instance_count == 1u
+                   && ribbon_latest.GetCount() == 16u,
+                   "Ribbon2D 分段帧数量不匹配") && ok;
+        if (ribbon_latest.GetCount() == 16u)
+        {
+            const SplineMeshSection &first = ribbon_latest[0];
+            const SplineMeshSection &last = ribbon_latest[15];
+            ok = Check(std::fabs(first.start_normal.z) < 1e-3f
+                       && std::fabs(first.end_normal.z) < 1e-3f
+                       && first.start_binormal.z > 0.99f
+                       && first.end_binormal.z > 0.99f,
+                       "Ribbon2D 分段帧应为横向水平、法线朝上") && ok;
+            ok = Check(first.start_width < last.end_width
+                       && std::fabs(first.start_width - 0.8f) < 0.05f
+                       && std::fabs(last.end_width - 1.4f) < 0.05f,
+                       "Ribbon2D 分段宽度必须来自 2D 曲线节点属性") && ok;
+        }
+
+        SplineMeshPipelineStats ribbon_pipe{};
+        pipeline->GetPipelineStats(ribbon_pipe);
+        const uint64_t ribbon_blocks_before = ribbon_pipe.range_stats.block_creations;
+        for (uint32_t i = 0u; ok && i < 8u; ++i)
+        {
+            const float phase = static_cast<float>(i + 1u) * 0.3f;
+            const CurveData animated = MakeRibbon2DCurve(phase);
+            ok = Check(pipeline->PublishRibbon2D(ribbon_id, animated, 16u, math::Vector3f(0.0f, 0.0f, 1.0f)),
+                       "更新 Ribbon2D 道路失败") && ok;
+            if (ok)
+                ok = RenderFrame() && ok;
+        }
+        pipeline->GetPipelineStats(ribbon_pipe);
+        ok = Check(ok && ribbon_pipe.range_stats.block_creations == ribbon_blocks_before,
+                   "Ribbon2D 稳态更新不得创建新的 Range Pool Block") && ok;
+        ok = Check(ScanPixels(target, pixels) && pixels.nonblack > 150u,
+                   "Ribbon2D 动态更新后必须继续可见") && ok;
+
+        SplineCollisionSystem ribbon_collision;
+        Entity *ribbon_surface = world->CreateEntity<Entity>("SplineRibbonCollisionProbe");
+        ok = Check(ribbon_surface != nullptr && ribbon_collision.Bind(ribbon_id, ribbon_surface),
+                   "绑定 Ribbon2D 碰撞代理失败") && ok;
+        ok = Check(ribbon_collision.SyncAll(pipeline, nullptr) == 16u,
+                   "Ribbon2D 必须生成与分段数一致的 16 个碰撞代理体") && ok;
+        const ModelCollisionProxyComponent *ribbon_proxy = GetModelCollisionProxy(ribbon_surface);
+        ok = Check(ribbon_proxy != nullptr && ribbon_proxy->GetBodyCount() == 16u
+                   && ribbon_proxy->GetBody(0) && ribbon_proxy->GetBody(0)->shape == ModelCollisionShape::ConvexHull
+                   && ribbon_proxy->GetBody(0)->hull_vertex_count == 8u,
+                   "Ribbon2D 分段代理应为 8 顶点定向凸包") && ok;
+        ribbon_collision.Unbind(ribbon_id);
+
+        ok = Check(pipeline->RemoveMesh(ribbon_id), "移除 Ribbon2D 道路失败") && ok;
 
         // ---- InstancedSplineMesh ----
         ok = Check(pipeline->RemoveMesh(cube_id), "移除 Cube 失败") && ok;
