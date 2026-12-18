@@ -3,6 +3,7 @@
 #include<hgl/scene/SceneIncludes.h>
 
 #include<hgl/scene/module/TextureManager.h>
+#include<hgl/scene/asset/TextureArrayLayout.h>
 
 #include<hgl/vk/VkFwd.h>
 
@@ -126,4 +127,50 @@ namespace hgl::scene
                                       const void *data,
                                       int64 size,
                                       const OSString &source_name=OSString());
+
+    /// 立方纹理异步上传（内存字节或 Direct-to-Staging 零拷贝）。
+    uint64 CreateTextureCubeFromMemoryAsync(TextureManager *tm,
+                                            const void *data,
+                                            int64 size,
+                                            bool auto_mipmaps,
+                                            UploadPriority priority,
+                                            uint32 bindless_handle,
+                                            void (*callback)(GpuUploadTask *,void *),
+                                            void *user_data,
+                                            const OSString &source_name=OSString());
+
+    uint64 CreateTextureCubeFromStagingAsync(TextureManager *tm,
+                                             const void *bytes,
+                                             int64 size,
+                                             vk::Buffer *staging,
+                                             bool auto_mipmaps,
+                                             UploadPriority priority,
+                                             uint32 bindless_handle,
+                                             void (*callback)(GpuUploadTask *,void *),
+                                             void *user_data,
+                                             const OSString &source_name=OSString());
+
+    /// 向已创建的 Texture2DArray 指定层异步提交上传（内存字节或 Direct-to-Staging）。
+    uint64 CreateTexture2DArrayLayerFromMemoryAsync(TextureManager *tm,
+                                                    vk::Texture2DArray *array,
+                                                    uint32 layer,
+                                                    const void *data,
+                                                    int64 size,
+                                                    TextureArrayMipPolicy policy,
+                                                    UploadPriority priority,
+                                                    void (*callback)(GpuUploadTask *,void *),
+                                                    void *user_data,
+                                                    const OSString &source_name=OSString());
+
+    uint64 CreateTexture2DArrayLayerFromStagingAsync(TextureManager *tm,
+                                                     vk::Texture2DArray *array,
+                                                     uint32 layer,
+                                                     const void *bytes,
+                                                     int64 size,
+                                                     vk::Buffer *staging,
+                                                     TextureArrayMipPolicy policy,
+                                                     UploadPriority priority,
+                                                     void (*callback)(GpuUploadTask *,void *),
+                                                     void *user_data,
+                                                     const OSString &source_name=OSString());
 }//namespace hgl::scene

@@ -128,4 +128,154 @@ bool LoadTexture2DLayerFromMemory(TextureManager *tm,vk::Texture2DArray *ta,cons
 
     return CommitTexture2DLayer(tm,ta,layer,loader,source_name,TextureArrayMipPolicy::Source);
 }
+
+static vk::TextureCreateInfo *MakeArrayLayerCreateInfo(TextureManager *tm,
+                                                       vk::Texture2DArray *array,
+                                                       const TextureFileHeader &header,
+                                                       const VkFormat format,
+                                                       const uint32 zero_bytes,
+                                                       const TextureArrayMipPolicy policy,
+                                                       const OSString &source_name,
+                                                       uint32 &out_upload_bytes)
+{
+    out_upload_bytes=0;
+
+    TextureArrayLayout layout;
+    layout.width=array->GetWidth();
+    layout.height=array->GetHeight();
+    layout.mipmaps=array->GetMipLevel();
+    layout.format=array->GetFormat();
+    layout.policy=policy;
+    MakeTexturePixelFormatFromVulkan(layout.format,layout.pixel_format);
+
+    TextureArrayLayerPlan plan;
+    TextureArrayLayerError plan_error=TextureArrayLayerError::None;
+    const bool can_generate=tm->CheckFormatSupport(array->GetFormat(),VK_FORMAT_FEATURE_BLIT_DST_BIT);
+    if(!PlanTextureArrayLayer(layout,header.width,header.height,format,header.mipmaps,
+                              can_generate,&plan,&plan_error))
+    {
+        MLogErrorF(SceneTexture,"[Texture2DArray] async layer rejected: {} policy={}",
+                  GetTextureArrayLayerErrorName(plan_error),GetTextureArrayMipPolicyName(policy));
+        return nullptr;
+    }
+
+    const U8String texture_name=source_name.IsEmpty()
+        ? U8String((const u8char *)u8"Texture2DArray")
+        : to_u8(source_name.c_str(),source_name.Length());
+    vk::TextureCreateInfo *tci=new vk::TextureCreateInfo(array->GetFormat(),texture_name);
+    tci->extent=VkExtent3D{layout.width,layout.height,1};
+    tci->mipmap_zero_total_bytes=zero_bytes;
+
+    if(plan.mode==TextureArrayLayerMode::CopyBaseThenGenerate)
+    {
+        tci->origin_mipmaps=1;
+        tci->target_mipmaps=layout.mipmaps;
+        tci->usage |= vk::ImageUsageFlagBits::eTransferSrc;
+        out_upload_bytes=zero_bytes;
+    }
+    else
+    {
+        tci->origin_mipmaps=plan.copy_mips;
+        tci->target_mipmaps=plan.copy_mips;
+        out_upload_bytes=static_cast<uint32>(plan.logical_bytes);
+    }
+
+    return tci;
+}
+
+uint64 CreateTexture2DArrayLayerFromStagingAsync(TextureManager *tm,
+                                                 vk::Texture2DArray *array,
+                                                 uint32 layer,
+                                                 const void *bytes,
+                                                 int64 size,
+                                                 vk::Buffer *staging,
+                                                 TextureArrayMipPolicy policy,
+                                                 UploadPriority priority,
+                                                 void (*callback)(GpuUploadTask *,void *),
+                                                 void *user_data,
+                                                 const OSString &source_name)
+{
+    if(!tm||!array||!bytes||size<=0||!staging)
+    {
+        if(staging)
+            staging->Unmap();
+        return 0;
+    }
+
+    TextureFileHeader header;
+    VkFormat format;
+    uint32 zero_bytes,total_bytes;
+    const bool decoded=DecodeTexture2DFromFileBytes(bytes,size,header,format,zero_bytes,total_bytes);
+    staging->Unmap();
+    if(!decoded)
+        return 0;
+
+    uint32 upload_bytes=0;
+    vk::TextureCreateInfo *tci=MakeArrayLayerCreateInfo(tm,array,header,format,zero_bytes,policy,
+                                                        source_name,upload_bytes);
+    if(!tci)
+        return 0;
+
+    tci->SetData(staging,VkExtent3D{header.width,header.height,1});
+    tci->total_bytes=upload_bytes;
+    tci->data_offset=TextureFileHeaderLength;
+
+    return tm->CreateTexture2DArrayLayerAsync(array,layer,tci,priority,callback,user_data,
+                                              /*staging_reclaimed_by_caller=*/true);
+}
+
+uint64 CreateTexture2DArrayLayerFromMemoryAsync(TextureManager *tm,
+                                                vk::Texture2DArray *array,
+                                                uint32 layer,
+                                                const void *data,
+                                                int64 size,
+                                                TextureArrayMipPolicy policy,
+                                                UploadPriority priority,
+                                                void (*callback)(GpuUploadTask *,void *),
+                                                void *user_data,
+                                                const OSString &source_name)
+{
+    if(!tm||!array||!data||size<=0)
+        return 0;
+
+    TextureFileHeader header;
+    VkFormat format;
+    uint32 zero_bytes,total_bytes;
+    if(!DecodeTexture2DFromFileBytes(data,size,header,format,zero_bytes,total_bytes))
+        return 0;
+
+    uint32 upload_bytes=0;
+    vk::TextureCreateInfo *tci=MakeArrayLayerCreateInfo(tm,array,header,format,zero_bytes,policy,
+                                                        source_name,upload_bytes);
+    if(!tci)
+        return 0;
+
+    if(upload_bytes==0)
+    {
+        delete tci;
+        return 0;
+    }
+
+    vk::Buffer *staging=tm->CreateTransferSourceBuffer(upload_bytes);
+    if(!staging)
+    {
+        delete tci;
+        return 0;
+    }
+
+    void *dst=staging->Map();
+    if(!dst)
+    {
+        vk::BufferLifecycleAccess::Destroy(staging);
+        delete tci;
+        return 0;
+    }
+    memcpy(dst,static_cast<const uint8 *>(data)+TextureFileHeaderLength,upload_bytes);
+    staging->Unmap();
+
+    tci->SetData(staging,VkExtent3D{header.width,header.height,1});
+    tci->total_bytes=upload_bytes;
+    tci->data_offset=0;
+    return tm->CreateTexture2DArrayLayerAsync(array,layer,tci,priority,callback,user_data);
+}
 }//namespace hgl::scene

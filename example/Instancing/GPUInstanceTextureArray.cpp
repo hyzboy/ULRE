@@ -125,11 +125,13 @@ class GPUInstanceTextureArrayApp final : public ulre_example::ExampleAppBase
             return false;
 
         TextureAsset *asset = tex_manager->ResolveTextureAsset(icon_handle);
-        icon_array = asset ? dynamic_cast<vk::Texture2DArray *>(asset->GetTexture()) : nullptr;
-        if (!icon_array || icon_array->GetLayer() < kIconCount)
+        if (!asset)
             return false;
 
-        GLogInfo(u8"[GITA] 共享数组资产已就绪：%u 层", icon_array->GetLayer());
+        // 只登记句柄；数组由 TextureStreamingSystem 自动异步装配，批次通过句柄等待整组就绪。
+        icon_array = dynamic_cast<vk::Texture2DArray *>(asset->GetTexture());
+        GLogInfo(u8"[GITA] 共享数组句柄已登记（异步加载在途，resident=%d）",
+                 asset->IsReady() ? 1 : 0);
         return true;
     }
 

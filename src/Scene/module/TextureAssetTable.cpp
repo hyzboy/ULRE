@@ -605,20 +605,9 @@ namespace hgl::scene
                 return(handles[i]);
         }
 
-        TextureArraySpec            spec;
-        TextureArraySpecParseError  spec_error;
-
-        if (!LoadTextureArraySpec(uri, spec, &spec_error))
-        {
-            MLogErrorF(SceneModule, "[TextureAssetTable] 纹理数组规约解析失败：{}（{}）",
-                       spec_path.c_str(),
-                       ToU8String(spec_error.Format()).c_str());
-            return(TextureHandle());
-        }
-
         TextureAsset *asset=new TextureAsset(owner);
 
-        if (!asset->SetupFromTextureArray(spec, uri_text))
+        if (!asset->SetupFromTextureArrayURI(uri_text))
         {
             delete asset;
             return(TextureHandle());
@@ -632,7 +621,8 @@ namespace hgl::scene
             return(TextureHandle());
         }
 
-        // 追踪用：数组句柄在**创建期**就同步读盘装配（与文件句柄的异步流送不同）
+        // 数组句柄只登记 URI 与规约路径；规约读取、建空数组和逐层读取/上传
+        // 全部由 TextureStreamingSystem 异步驱动，创建期不阻塞在磁盘/GPU 上。
         MLogDebugF(SceneModule,"[TextureAssetTable] 纹理数组句柄入表：#{}（total={}）{} spec={}",
                   assets.GetCount()-1, assets.GetCount(),
                   ToU8String(uri_text).c_str(), ToU8String(spec_path).c_str());

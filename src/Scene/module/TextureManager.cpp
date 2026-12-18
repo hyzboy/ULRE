@@ -784,6 +784,40 @@ bool TextureManager::RegisterTextureFilename(const OSString &filename,vk::Textur
     return(true);
 }
 
+vk::Texture *TextureManager::FindCubeTextureByFilename(const OSString &filename,bool auto_mipmaps)const
+{
+    if(filename.IsEmpty())
+        return(nullptr);
+
+    vk::Texture *tex=nullptr;
+    if(!texture_cube_by_filename[auto_mipmaps ? 1 : 0].Get(filename,tex))
+        return(nullptr);
+    return tex;
+}
+
+bool TextureManager::RegisterCubeTextureFilename(const OSString &filename,vk::Texture *texture,bool auto_mipmaps)
+{
+    if(filename.IsEmpty()||!texture)
+        return(false);
+
+    if(!dynamic_cast<vk::TextureCube *>(texture))
+    {
+        MLogErrorF(SceneModule,"[TextureManager] Cannot register a non-cube texture in the cube filename cache");
+        return(false);
+    }
+
+    if(!texture_set.Contains(texture))
+        return(false);
+
+    vk::Texture *existing=nullptr;
+    auto &cache=texture_cube_by_filename[auto_mipmaps ? 1 : 0];
+    if(cache.Get(filename,existing))
+        return(existing==texture);
+
+    cache.Add(filename,texture);
+    return(true);
+}
+
 vk::Texture2D *CreateTexture2DFromFile(TextureManager *tm,const OSString &filename,bool auto_mipmaps);
 uint64_t CreateTexture2DFromFileAsync(TextureManager *tm,
                                      const OSString &filename,
@@ -1053,6 +1087,126 @@ uint64_t TextureManager::CreateTexture2DAsync(vk::TextureCreateInfo *tci,
     task->target_texture = tex;
     task->tci = tci;
     task->bindless_handle = bindless_handle;
+    task->auto_mipmaps = (tci->target_mipmaps > 1 && tci->origin_mipmaps <= 1);
+    task->staging_bytes = tci->total_bytes > 0 ? tci->total_bytes : (tci->buffer ? tci->buffer->GetSize() : 0);
+    task->on_complete = callback;
+    task->user_data = user_data;
+    task->staging_reclaimed_by_caller_on_reject = staging_reclaimed_by_caller;
+
+    return upload_queue->Enqueue(task);
+}
+
+uint64_t TextureManager::CreateTextureCubeAsync(vk::TextureCreateInfo *tci,
+                                                UploadPriority priority,
+                                                uint32_t bindless_handle,
+                                                void (*callback)(GpuUploadTask *, void *),
+                                                void *user_data,
+                                                bool staging_reclaimed_by_caller)
+{
+    if (!tci)
+        return 0;
+
+    if (!AdmissionsAllowed("TextureManager::CreateTextureCubeAsync"))
+    {
+        Clear(tci);
+        return 0;
+    }
+
+    if (!upload_queue)
+    {
+        Clear(tci);
+        return 0;
+    }
+
+    if (tci->extent.width == 0 || tci->extent.height == 0)
+    {
+        Clear(tci);
+        return 0;
+    }
+
+    if (tci->target_mipmaps == 0)
+        tci->target_mipmaps = (tci->origin_mipmaps > 1 ? tci->origin_mipmaps : 1);
+
+    if (!tci->image)
+    {
+        vk::ImageCubeCreateInfo ici(tci->usage, tci->tiling, tci->format, tci->extent, tci->target_mipmaps);
+        tci->image = CreateImage(&ici);
+        if (!tci->image)
+        {
+            Clear(tci);
+            return 0;
+        }
+
+        tci->memory = GetDevice()->CreateMemory(tci->image, vk::MemoryPropertyFlagBits::eDeviceLocal,
+            vk::ObjectNameBuilder(tci->name.IsEmpty() ? "AsyncTextureCubeMemory" : (const char *)tci->name.c_str()));
+    }
+
+    if (!tci->image_view)
+        tci->image_view = vk::CreateImageViewCube(GetVkDevice(), tci->format, tci->extent, tci->target_mipmaps, tci->aspect, tci->image);
+
+    vk::TextureCube *tex = CreateTextureCube(new vk::TextureData(tci));
+    if (!tex)
+    {
+        Clear(tci);
+        return 0;
+    }
+
+    GpuUploadTask *task = new GpuUploadTask();
+    task->priority = priority;
+    task->target_texture = tex;
+    task->tci = tci;
+    task->bindless_handle = bindless_handle;
+    task->target_base_layer = 0;
+    task->target_layer_count = 6;
+    task->cube_mip_major = true;
+    task->auto_mipmaps = (tci->target_mipmaps > 1 && tci->origin_mipmaps <= 1);
+    task->staging_bytes = tci->total_bytes > 0 ? tci->total_bytes : (tci->buffer ? tci->buffer->GetSize() : 0);
+    task->on_complete = callback;
+    task->user_data = user_data;
+    task->staging_reclaimed_by_caller_on_reject = staging_reclaimed_by_caller;
+
+    return upload_queue->Enqueue(task);
+}
+
+uint64_t TextureManager::CreateTexture2DArrayLayerAsync(vk::Texture2DArray *array,
+                                                        uint32_t layer,
+                                                        vk::TextureCreateInfo *tci,
+                                                        UploadPriority priority,
+                                                        void (*callback)(GpuUploadTask *, void *),
+                                                        void *user_data,
+                                                        bool staging_reclaimed_by_caller)
+{
+    if (!array || !tci || layer >= array->GetLayer())
+        return 0;
+
+    if (!AdmissionsAllowed("TextureManager::CreateTexture2DArrayLayerAsync"))
+    {
+        Clear(tci);
+        return 0;
+    }
+
+    if (!upload_queue)
+    {
+        Clear(tci);
+        return 0;
+    }
+
+    if (tci->extent.width == 0 || tci->extent.height == 0)
+    {
+        Clear(tci);
+        return 0;
+    }
+
+    if (tci->target_mipmaps == 0)
+        tci->target_mipmaps = array->GetMipLevel();
+
+    GpuUploadTask *task = new GpuUploadTask();
+    task->priority = priority;
+    task->target_texture = array;
+    task->tci = tci;
+    task->target_base_layer = layer;
+    task->target_layer_count = 1;
+    task->cube_mip_major = false;
     task->auto_mipmaps = (tci->target_mipmaps > 1 && tci->origin_mipmaps <= 1);
     task->staging_bytes = tci->total_bytes > 0 ? tci->total_bytes : (tci->buffer ? tci->buffer->GetSize() : 0);
     task->on_complete = callback;

@@ -920,12 +920,16 @@ namespace hgl::scene
             return DispatchOutcome::Failed;
         }
 
+        const uint32_t upload_base_layer = task->target_base_layer;
+        const uint32_t upload_layers = task->target_layer_count ? task->target_layer_count : 1;
+        const bool cube_mip_major = task->cube_mip_major && upload_layers == 6;
+
         VkImageSubresourceRange subresource_range{};
         subresource_range.aspectMask = tex->GetAspect();
         subresource_range.baseMipLevel = 0;
         subresource_range.levelCount = mip_levels;
-        subresource_range.baseArrayLayer = 0;
-        subresource_range.layerCount = 1;
+        subresource_range.baseArrayLayer = upload_base_layer;
+        subresource_range.layerCount = upload_layers;
 
         transfer_cmd_buf_->ImageMemoryBarrier2(
             image,
@@ -952,8 +956,8 @@ namespace hgl::scene
             bic.bufferImageHeight = 0;
             bic.imageSubresource.aspectMask = tex->GetAspect();
             bic.imageSubresource.mipLevel = level;
-            bic.imageSubresource.baseArrayLayer = 0;
-            bic.imageSubresource.layerCount = 1;
+            bic.imageSubresource.baseArrayLayer = upload_base_layer;
+            bic.imageSubresource.layerCount = upload_layers;
             bic.imageOffset = {0, 0, 0};
             bic.imageExtent.width = width;
             bic.imageExtent.height = height;
@@ -963,21 +967,21 @@ namespace hgl::scene
             const bool can_half_height = (height > 1);
 
             uint32_t level_bytes = 0;
+            VkDeviceSize stride = 0;
             if (vk::IsBlockCompressedFormat(tex->GetFormat()))
             {
                 if (vk::GetBlockCompressedLevelBytes(tex->GetFormat(), width, height, level_bytes))
-                    offset += level_bytes;
+                    stride = level_bytes;
             }
             else
             {
-                if (rolling_level_bytes < 8)
-                    offset += 8;
-                else
-                    offset += rolling_level_bytes;
-
+                stride = rolling_level_bytes < 8 ? 8 : rolling_level_bytes;
                 if (can_half_width) rolling_level_bytes >>= 1;
                 if (can_half_height) rolling_level_bytes >>= 1;
             }
+
+            // Cube 文件按 mip-major 排列：每级连续 6 个面；数组层源仍按单面链排列。
+            offset += cube_mip_major ? (stride * 6) : (stride * upload_layers);
 
             if (can_half_width) width >>= 1;
             if (can_half_height) height >>= 1;
@@ -1143,12 +1147,16 @@ namespace hgl::scene
             return DispatchOutcome::Failed;
         }
 
+        const uint32_t upload_base_layer = task->target_base_layer;
+        const uint32_t upload_layers = task->target_layer_count ? task->target_layer_count : 1;
+        const bool cube_mip_major = task->cube_mip_major && upload_layers == 6;
+
         VkImageSubresourceRange subresource_range{};
         subresource_range.aspectMask = tex->GetAspect();
         subresource_range.baseMipLevel = 0;
         subresource_range.levelCount = mip_levels;
-        subresource_range.baseArrayLayer = 0;
-        subresource_range.layerCount = 1;
+        subresource_range.baseArrayLayer = upload_base_layer;
+        subresource_range.layerCount = upload_layers;
 
         graphics_cmd_buf_->ImageMemoryBarrier2(
             image,
@@ -1169,13 +1177,14 @@ namespace hgl::scene
             bic.bufferImageHeight = 0;
             bic.imageSubresource.aspectMask = tex->GetAspect();
             bic.imageSubresource.mipLevel = 0;
-            bic.imageSubresource.baseArrayLayer = 0;
-            bic.imageSubresource.layerCount = 1;
+            bic.imageSubresource.baseArrayLayer = upload_base_layer;
+            bic.imageSubresource.layerCount = upload_layers;
             bic.imageOffset = {0, 0, 0};
             bic.imageExtent = tci->extent;
+            bic.imageExtent.depth = 1;
 
             graphics_cmd_buf_->CopyBufferToImage(task->staging_buffer->GetBuffer(), image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bic);
-            vk::GenerateMipmaps(graphics_cmd_buf_, image, tex->GetAspect(), tci->extent, mip_levels, 0, 1);
+            vk::GenerateMipmaps(graphics_cmd_buf_, image, tex->GetAspect(), tci->extent, mip_levels, upload_base_layer, upload_layers);
         }
         else
         {
@@ -1194,8 +1203,8 @@ namespace hgl::scene
                 bic.bufferImageHeight = 0;
                 bic.imageSubresource.aspectMask = tex->GetAspect();
                 bic.imageSubresource.mipLevel = level;
-                bic.imageSubresource.baseArrayLayer = 0;
-                bic.imageSubresource.layerCount = 1;
+                bic.imageSubresource.baseArrayLayer = upload_base_layer;
+                bic.imageSubresource.layerCount = upload_layers;
                 bic.imageOffset = {0, 0, 0};
                 bic.imageExtent.width = width;
                 bic.imageExtent.height = height;
@@ -1205,21 +1214,20 @@ namespace hgl::scene
                 const bool can_half_height = (height > 1);
 
                 uint32_t level_bytes = 0;
+                VkDeviceSize stride = 0;
                 if (vk::IsBlockCompressedFormat(tex->GetFormat()))
                 {
                     if (vk::GetBlockCompressedLevelBytes(tex->GetFormat(), width, height, level_bytes))
-                        offset += level_bytes;
+                        stride = level_bytes;
                 }
                 else
                 {
-                    if (rolling_level_bytes < 8)
-                        offset += 8;
-                    else
-                        offset += rolling_level_bytes;
-
+                    stride = rolling_level_bytes < 8 ? 8 : rolling_level_bytes;
                     if (can_half_width) rolling_level_bytes >>= 1;
                     if (can_half_height) rolling_level_bytes >>= 1;
                 }
+
+                offset += cube_mip_major ? (stride * 6) : (stride * upload_layers);
 
                 if (can_half_width) width >>= 1;
                 if (can_half_height) height >>= 1;

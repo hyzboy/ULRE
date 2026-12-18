@@ -99,6 +99,12 @@ namespace hgl::scene
 
         uint32_t            bindless_handle  = 0;            // 分配的 Bindless 槽位
 
+        // 子资源上传寻址：2D=base 0/count 1；数组层=层号/count 1；Cube=0/count 6。
+        // cube_mip_major 表示源缓冲按「每个 mip 连续 6 面」排布（.TexCube 文件布局）。
+        uint32_t            target_base_layer = 0;
+        uint32_t            target_layer_count = 1;
+        bool                cube_mip_major   = false;
+
         bool                auto_mipmaps     = false;        // 是否需要 Blit 生成 Mipmap
 
         // ── BufferToBuffer 支路（几何/SSBO/原始字节）──

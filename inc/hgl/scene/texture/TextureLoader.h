@@ -94,6 +94,14 @@ namespace hgl::scene
                                       uint32 &out_mipmap_zero_bytes,
                                       uint32 &out_total_bytes);
 
+    /// 解析 .TexCube 文件字节：六面按 mip-major 连续排布（每级 6 面）。
+    bool DecodeTextureCubeFromFileBytes(const void *bytes,
+                                        int64 size,
+                                        TextureFileHeader &out_header,
+                                        VkFormat &out_format,
+                                        uint32 &out_mipmap_zero_bytes,
+                                        uint32 &out_total_bytes);
+
     /// 仅凭 32B TextureFileHeader 校验头字段并计算 2D Mip 链尺寸（不要求像素数据在内存中）。
     /// 供离线摘要索引等只读头部场景使用；校验口径与 DecodeTexture2DFromFileBytes 一致。
     bool DecodeTexture2DFromHeaderBytes(const TextureFileHeader &header,

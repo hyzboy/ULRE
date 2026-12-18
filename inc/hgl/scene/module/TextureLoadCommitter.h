@@ -123,5 +123,21 @@ namespace hgl::scene
         bool CommitTexture2DArrayLayer(const LoadedFile *file,
                                        vk::Texture2DArray *array,
                                        uint32 layer);
+
+        /// 立方纹理异步提交（普通内存 / Direct-to-Staging 零拷贝）。
+        uint64 CommitTextureCube(const LoadedFile *file,
+                                 bool auto_mipmaps,
+                                 UploadPriority priority=UploadPriority::Normal,
+                                 uint32 bindless_handle=0,
+                                 void (*callback)(GpuUploadTask *,void *)=nullptr,
+                                 void *user_data=nullptr);
+
+        uint64 CommitTextureCubeDirect(const LoadedFile *file,
+                                       vk::Buffer *staging,
+                                       bool auto_mipmaps,
+                                       UploadPriority priority=UploadPriority::Normal,
+                                       uint32 bindless_handle=0,
+                                       void (*callback)(GpuUploadTask *,void *)=nullptr,
+                                       void *user_data=nullptr);
     };//class TextureLoadCommitter
 }//namespace hgl::scene

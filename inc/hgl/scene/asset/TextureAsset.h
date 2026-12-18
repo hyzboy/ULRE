@@ -3,7 +3,9 @@
 #include<hgl/scene/SceneIncludes.h>
 
 #include<hgl/scene/asset/TextureArraySpec.h>
+#include<hgl/scene/asset/TextureArrayLoad.h>
 #include<hgl/scene/asset/TextureURI.h>
+#include<hgl/type/ValueArray.h>
 #include<hgl/object/MetaObject.h>
 #include<hgl/object/RefObject.h>
 #include<hgl/type/String.h>
@@ -80,6 +82,7 @@ namespace hgl::scene
         OSString            rt_target;                      ///<RenderTarget 来源：目标名
         OSString            rt_attachment;                  ///<RenderTarget 来源：附件名
         OSString            array_uri;                      ///<TextureArray 来源：规范化 URI（身份用）
+        ValueArray<TextureArrayLayerState> array_layers;    ///<TextureArray 逐层进度（由流送系统/上传回调写）
         bool                content_ready = false;          ///<内容就绪(RT:已按此目标画过一帧)
 
     protected:  // MetaObject 双层契约
@@ -120,6 +123,9 @@ namespace hgl::scene
          */
         bool SetupFromTextureArray(const TextureArraySpec &spec,const OSString &uri_text);
 
+        /// 仅登记数组 URI 与规约路径，停在 MetaOnly 等待 TextureStreamingSystem 异步读取规约/层。
+        bool SetupFromTextureArrayURI(const OSString &uri_text);
+
     public:     // 只读观察
 
         TextureManager * GetTextureManager()const{return tex_manager;}
@@ -137,6 +143,21 @@ namespace hgl::scene
 
         /// TextureArray 来源的规范化 URI 文本
         const OSString & GetTextureArrayURI()const{return array_uri;}
+
+        // ── TextureArray 异步逐层进度 ───────────────────────────────────────
+        void BeginTextureArrayLayers(uint32 layer_count);
+        void SetTextureArrayLayerState(uint32 layer,TextureArrayLayerState state);
+        TextureArrayLayerState GetTextureArrayLayerState(uint32 layer)const;
+        uint32 GetTextureArrayLayerCount()const{return static_cast<uint32>(array_layers.GetCount());}
+        uint32 GetTextureArrayReadyCount()const;
+        /// 显式逐层模式：数组容器建好后可见（IsReady 仍为 false，直到整组完成）。
+        void BindPendingArrayTexture(vk::Texture2DArray *array);
+        void AbandonPendingArrayTexture() { texture=nullptr; content_ready=false; }
+        bool IsTextureArrayLayerReady(uint32 layer)const
+        {
+            return layer<static_cast<uint32>(array_layers.GetCount())
+                && array_layers[layer]==TextureArrayLayerState::Ready;
+        }
 
         /**
          * @brief 资源**身份**（材质配方绑定 / bindless 去重键的唯一来源）。

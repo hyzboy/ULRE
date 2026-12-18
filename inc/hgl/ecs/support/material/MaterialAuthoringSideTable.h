@@ -74,6 +74,9 @@ namespace hgl::ecs
         MaterialTextureResourceKind kind = MaterialTextureResourceKind::Texture2D;
         uint32_t array_layer = 0;
         bool required = false;
+        /// 显式逐层模式：仅当本条目声明的数组层 Ready 即可绑定/渲染；
+        /// 默认 false 表示普通材质必须等整组 Resident。
+        bool per_layer_ready = false;
 
         /// 现场借用资产；`nullptr` = 句柄无效 / 表已释放 / 换代 / 没有管理器
         const hgl::scene::TextureAsset *Borrow(
@@ -100,7 +103,14 @@ namespace hgl::ecs
         bool IsReady(const hgl::scene::TextureManager *textures) const
         {
             const hgl::scene::TextureAsset *asset = Borrow(textures);
-            return asset && asset->IsReady();
+            if(!asset)
+                return false;
+            if(asset->IsReady())
+                return true;
+            return per_layer_ready
+                && kind == MaterialTextureResourceKind::Texture2DArray
+                && asset->IsTextureArray()
+                && asset->IsTextureArrayLayerReady(array_layer);
         }
 
         /// 是否表达了「某个纹理」（已就绪的纹理，或只有来源待加载/待绘制）
@@ -122,9 +132,15 @@ namespace hgl::ecs
         bool IsTerminallyFailed(const hgl::scene::TextureManager *textures) const
         {
             const hgl::scene::TextureAsset *asset = Borrow(textures);
-            return asset
-                && !asset->IsReady()
-                && asset->GetPayloadState() == hgl::PayloadState::LoadFailed;
+            if(!asset || IsReady(textures))
+                return false;
+            if(asset->GetPayloadState() == hgl::PayloadState::LoadFailed)
+                return true;
+            return per_layer_ready
+                && kind == MaterialTextureResourceKind::Texture2DArray
+                && asset->IsTextureArray()
+                && (asset->GetTextureArrayLayerState(array_layer)==hgl::scene::TextureArrayLayerState::Failed
+                 || asset->GetTextureArrayLayerState(array_layer)==hgl::scene::TextureArrayLayerState::Cancelled);
         }
     };
 

@@ -30,6 +30,7 @@ namespace hgl::scene
         async_requested =false;
         async_request_id=0;
         array_uri       =OSString();
+        array_layers.Clear();
     }
 
     bool TextureAsset::OnLoadPayload()
@@ -117,16 +118,8 @@ namespace hgl::scene
             meta.asset_type     =OS_TEXT("TextureCube");
             this->auto_mipmaps  =auto_mipmaps;
 
-            if(!Init())
-                return(false);
-
-            if(!tex_manager->GetDevice())
-                return(true);
-
-            // 异步链路（`TextureStreamingSystem`）只服务 2D，没有 cube 的上传任务类型；
-            // 而天空盒这类贴图数量极少、一次性用到底，所以在这里同步装完，
-            // 句柄立刻进入 Resident ⇒ 流式系统看到 `IsReady()` 会直接跳过，不会误当 2D 读。
-            return(LoadPayload());
+            // 统一异步：Cube 与 2D 一样停在 MetaOnly，由 TextureStreamingSystem 自动加载。
+            return(Init());
         }
 
         // 八面体投影：存储仍是 2D 纹理（`LoadTexture2D` + 异步流式链路），
@@ -230,6 +223,70 @@ namespace hgl::scene
         }
 
         return(CommitAsyncTexture(array));
+    }
+
+    bool TextureAsset::SetupFromTextureArrayURI(const OSString &uri_text)
+    {
+        if(uri_text.IsEmpty()||!tex_manager)
+        {
+            MLogErrorF(SceneAsset,"[TextureAsset] SetupFromTextureArrayURI 参数非法或未绑定 TextureManager");
+            return(false);
+        }
+
+        const TextureURI uri=TextureURI::Parse(uri_text);
+        const OSString spec_path=ResolveTextureArraySpecPath(uri);
+        if(!uri.IsValid()||spec_path.IsEmpty())
+        {
+            MLogErrorF(SceneAsset,"[TextureAsset] 纹理数组 URI 无法解析规约路径：{}",uri_text.c_str());
+            return(false);
+        }
+
+        if(!Init())
+            return(false);
+
+        source_kind=TextureURIKind::TextureArray;
+        array_uri  =uri_text;
+        meta.source_path=spec_path;
+        meta.asset_type =OS_TEXT("Texture2DArray");
+        array_layers.Clear();
+
+        return(true);
+    }
+
+    void TextureAsset::BeginTextureArrayLayers(const uint32 layer_count)
+    {
+        array_layers.Clear();
+        for(uint32 i=0;i<layer_count;++i)
+            array_layers.Add(TextureArrayLayerState::Queued);
+    }
+
+    void TextureAsset::SetTextureArrayLayerState(const uint32 layer,const TextureArrayLayerState state)
+    {
+        if(layer<static_cast<uint32>(array_layers.GetCount()))
+            array_layers[layer]=state;
+    }
+
+    TextureArrayLayerState TextureAsset::GetTextureArrayLayerState(const uint32 layer)const
+    {
+        if(layer>=static_cast<uint32>(array_layers.GetCount()))
+            return TextureArrayLayerState::Queued;
+
+        return array_layers[layer];
+    }
+
+    uint32 TextureAsset::GetTextureArrayReadyCount()const
+    {
+        uint32 count=0;
+        for(int i=0;i<array_layers.GetCount();++i)
+            if(array_layers[i]==TextureArrayLayerState::Ready)
+                ++count;
+        return count;
+    }
+
+    void TextureAsset::BindPendingArrayTexture(vk::Texture2DArray *array)
+    {
+        texture=array;
+        content_ready=false;
     }
 
     void TextureAsset::MarkAsyncRequested(const uint64 request_id)
@@ -400,12 +457,12 @@ namespace hgl::scene
             }
             case TextureURIKind::TextureArray:
             {
+                // 身份按权威规约路径合并：@name 与 file: 指向同一文件必须得到同一资源 ID。
                 if(!array_uri.IsEmpty())
                 {
-                    // 直接复用规范化 URI（`texarray:@name` / `texarray:file:path`）：
-                    // 同一份规约换写法（@name 与 file: 指向同一文件）会得到两个身份，
-                    // 这是有意的 —— 那是两条不同的引用，不假装等价。
-                    return ToU8String(array_uri);
+                    U8String id(u8"texarray:");
+                    id+=ToU8String(meta.source_path);
+                    return id;
                 }
 
                 break;

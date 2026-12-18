@@ -1,5 +1,8 @@
 #include <hgl/scene/asset/MaterialTextureConfigurationFile.h>
+#include <hgl/scene/asset/TextureAsset.h>
+#include <hgl/scene/asset/TextureURI.h>
 #include <hgl/scene/module/TextureManager.h>
+#include <hgl/ecs/support/material/MaterialAuthoringSideTable.h>
 #include <hgl/asset/AssetID.h>
 #include <hgl/filesystem/FileSystem.h>
 #include <hgl/log/Log.h>
@@ -8,9 +11,58 @@ using namespace hgl::vk;
 
 using namespace hgl;
 using namespace hgl::scene;
+using namespace hgl::ecs;
 
 namespace
 {
+    bool TestAsyncArrayHandleAndPerLayerReadiness()
+    {
+        TextureManager manager(nullptr);
+
+        const TextureURI named = TextureURI::Parse(OS_TEXT("texarray:@freepik_icons"));
+        const TextureURI by_file = TextureURI::Parse(
+            OS_TEXT("texarray:file:ShaderLibrary/asset/texarray/freepik_icons.texarray.toml"));
+        const TextureHandle h_named = manager.GetOrCreateTextureArrayAsset(named);
+        const TextureHandle h_file = manager.GetOrCreateTextureArrayAsset(by_file);
+        TextureAsset *asset = manager.ResolveTextureAsset(h_named);
+
+        const bool handle_ok = h_named.IsValid() && h_file.IsValid() && h_named == h_file
+            && asset && asset->IsTextureArray()
+            && asset->GetPayloadState() == PayloadState::MetaOnly
+            && asset->GetTexture() == nullptr && !asset->IsAsyncRequested();
+
+        bool readiness_ok = false;
+        if (asset)
+        {
+            asset->BeginTextureArrayLayers(2);
+            asset->SetTextureArrayLayerState(0, TextureArrayLayerState::Ready);
+
+            MaterialTextureAuthoringResource layer0;
+            layer0.texture = h_named;
+            layer0.kind = MaterialTextureResourceKind::Texture2DArray;
+            layer0.array_layer = 0;
+            layer0.required = true;
+
+            MaterialTextureAuthoringResource layer1 = layer0;
+            layer1.array_layer = 1;
+
+            // 普通材质必须等整组 IsReady；显式逐层只看声明层。
+            const bool ordinary_waits = !layer0.IsReady(&manager) && !layer1.IsReady(&manager);
+            layer0.per_layer_ready = true;
+            layer1.per_layer_ready = true;
+            readiness_ok = ordinary_waits
+                && layer0.IsReady(&manager)
+                && !layer1.IsReady(&manager)
+                && !layer1.IsTerminallyFailed(&manager);
+
+            asset->SetTextureArrayLayerState(1, TextureArrayLayerState::Failed);
+            readiness_ok = readiness_ok && layer1.IsTerminallyFailed(&manager);
+        }
+
+        manager.Release();
+        return handle_ok && readiness_ok;
+    }
+
     bool TestMipmapHandleIdentity()
     {
         // T2：入口只交句柄。同一 (文件名, mipmap) 必须命中同一句柄，
@@ -45,6 +97,11 @@ int main()
     {
         GLogError(u8"Mipmap loading options did not produce distinct texture identities");
         return 9;
+    }
+    if (!TestAsyncArrayHandleAndPerLayerReadiness())
+    {
+        GLogError(u8"Async texture-array handle or per-layer readiness contract failed");
+        return 10;
     }
     MaterialTextureConfiguration original;
     original.id = asset::AssetID::Create().ToString();

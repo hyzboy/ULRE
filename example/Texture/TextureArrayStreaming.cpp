@@ -194,11 +194,14 @@ private:
             return false;
 
         TextureAsset *asset = tex_manager->ResolveTextureAsset(icon_handle);
-        icon_array = asset ? dynamic_cast<Texture2DArray *>(asset->GetTexture()) : nullptr;
-        if (!icon_array || icon_array->GetLayer() < kIconCount)
+        if (!asset)
             return false;
 
-        GLogInfo(u8"[IconWall] 共享纹理数组资产已就绪：%u 层", icon_array->GetLayer());
+        // 只取得句柄；规格读取、逐层读取/上传和整组 Resident 由 TextureStreamingSystem
+        // 自动驱动。icon_array 可能此刻仍为空，普通材质会等整组 IsReady 后才渲染。
+        icon_array = dynamic_cast<Texture2DArray *>(asset->GetTexture());
+        GLogInfo(u8"[IconWall] 纹理数组句柄已登记（异步加载在途，resident=%d）",
+                 asset->IsReady() ? 1 : 0);
         return true;
     }
 

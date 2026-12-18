@@ -400,6 +400,23 @@ public: // Async Upload Queue
                                  void *user_data = nullptr,
                                  bool staging_reclaimed_by_caller = false);
 
+    /// 创建立方纹理并异步提交六面/多 mip 上传（tci->buffer 为完整 .TexCube 像素区起始）。
+    uint64_t CreateTextureCubeAsync(vk::TextureCreateInfo *tci,
+                                    UploadPriority priority = UploadPriority::Normal,
+                                    uint32_t bindless_handle = 0,
+                                    void (*callback)(GpuUploadTask *, void *) = nullptr,
+                                    void *user_data = nullptr,
+                                    bool staging_reclaimed_by_caller = false);
+
+    /// 向已创建的 Texture2DArray 指定层异步提交一层 2D mip 链（不重建图像）。
+    uint64_t CreateTexture2DArrayLayerAsync(vk::Texture2DArray *array,
+                                            uint32_t layer,
+                                            vk::TextureCreateInfo *tci,
+                                            UploadPriority priority = UploadPriority::Normal,
+                                            void (*callback)(GpuUploadTask *, void *) = nullptr,
+                                            void *user_data = nullptr,
+                                            bool staging_reclaimed_by_caller = false);
+
     bool CancelUpload(uint64_t task_id);
     UploadTaskState GetUploadState(uint64_t task_id);
     void WaitUpload(uint64_t task_id);
@@ -612,6 +629,10 @@ public: // TextureAsset
     /// 流式加载完成后回填「文件名 → 纹理」，让后续 `LoadTexture2D` 命中同一张（不重复创建）。
     /// 同文件名已映射到别的纹理时不覆盖（先到者优先），返回 false。
     bool RegisterTextureFilename(const OSString &filename,vk::Texture *texture,bool auto_mipmaps=false);
+
+    /// Cube 版的查找/回填（与 texture_cube_by_filename 同表，供异步流送认领/登记）。
+    vk::Texture *FindCubeTextureByFilename(const OSString &filename,bool auto_mipmaps=false)const;
+    bool RegisterCubeTextureFilename(const OSString &filename,vk::Texture *texture,bool auto_mipmaps=false);
 
 };//class TextureManager
 }//namespace hgl::scene

@@ -60,6 +60,9 @@ namespace hgl::scene
             if (op->state == TextureArrayLoadState::Loading
                 || op->state == TextureArrayLoadState::Resident)
             {
+                // 同一 key 合并必须同契约；层数不一致属于调用方错误，不能静默复用。
+                if (static_cast<uint32>(op->layers.GetCount()) != layer_count)
+                    return 0;
                 ++op->refs;
                 return op->id;
             }
@@ -196,6 +199,7 @@ namespace hgl::scene
             }
         if (all_ready)
             op->state = TextureArrayLoadState::Resident;
+        CollectRetired();
         return true;
     }
 
@@ -269,10 +273,9 @@ namespace hgl::scene
             Operation *op = operations[i];
             if (!op || op->retired || !op->key_released || op->refs != 0)
                 continue;
-            const bool terminal = op->state == TextureArrayLoadState::Resident
-                || op->state == TextureArrayLoadState::Failed
-                || op->state == TextureArrayLoadState::Cancelled;
-            if (!terminal || HasLayerInFlight(*op))
+            // 释放调用方引用后：无在途 IO/GPU 即退役（包括仍在 Loading）；
+            // 有在途层则延迟到最后一次完成/取消回调归还额度后再退役。
+            if (HasLayerInFlight(*op))
                 continue;
             op->retired = true;
             ++count;

@@ -408,6 +408,40 @@ namespace hgl::scene
         return(true);
     }
 
+    bool DecodeTextureCubeFromFileBytes(const void *bytes,
+                                        int64 size,
+                                        TextureFileHeader &out_header,
+                                        VkFormat &out_format,
+                                        uint32 &out_mipmap_zero_bytes,
+                                        uint32 &out_total_bytes)
+    {
+        out_format=VK_FORMAT_UNDEFINED;
+        out_mipmap_zero_bytes=0;
+        out_total_bytes=0;
+
+        if(!bytes||size<(int64)TextureFileHeaderLength)
+            return(false);
+
+        TextureFileHeader header;
+        memcpy(&header,bytes,sizeof(TextureFileHeader));
+
+        VkFormat format=VK_FORMAT_UNDEFINED;
+        uint32 zero_bytes=0,total_face_bytes=0;
+        if(!DecodeTexture2DFromHeaderBytes(header,format,zero_bytes,total_face_bytes))
+            return(false);
+
+        const uint64 total_bytes=static_cast<uint64>(total_face_bytes)*6u;
+        if(total_bytes>0xFFFFFFFFull
+           || size<(int64)(static_cast<uint64>(TextureFileHeaderLength)+total_bytes))
+            return(false);
+
+        out_header=header;
+        out_format=format;
+        out_mipmap_zero_bytes=zero_bytes;
+        out_total_bytes=static_cast<uint32>(total_bytes);
+        return(true);
+    }
+
     bool TextureLoader::Load(io::InputStream *is)
     {
         if(!is)return(false);

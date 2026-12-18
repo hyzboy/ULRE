@@ -9,6 +9,7 @@
 #include<hgl/scene/ubo/EnvironmentInfo.h>
 #include<hgl/vk/VK.h>
 #include<hgl/type/String.h>
+#include<hgl/core/ResourceHandle.h>
 #include<memory>
 #include <hgl/vk/VkFwd.h>
 
@@ -76,6 +77,8 @@ namespace hgl
                 uint32_t bindless  = 0;                     ///< 1-based bindless 槽；0 = 未注册
                 uint32_t mips      = 0;                     ///< mip 级数（仅预滤波图有意义）
                 VkFormat format    = VK_FORMAT_UNDEFINED;    ///< 装载期读到的格式（LDR 判据）
+                hgl::TextureHandle handle;                   ///< 异步加载中的纹理句柄（跨帧身份）
+                hgl::OSString pending_uri;                   ///< 等待就绪的来源 URI
 
                 /**
                  * 消费者份额（c24c-texture-shares）。
@@ -138,6 +141,9 @@ namespace hgl
             /// 成功时把「身份 + 槽 + mip + 格式」写进 `binding_out`（失败置默认值并返回 false）；
             /// **不再回填裸指针**：调用方需要纹理对象时当次解析、当次使用。
             bool LoadSkyTexture(const OSString &uri, SkyTextureBinding *binding_out);
+            bool BindSkyTexture(SkyTextureBinding &binding, vk::Texture *texture, const OSString &uri);
+            bool TryCompleteSkyIBL();
+            bool sky_ibl_pending = false;
 
             /// 上一次参与 SH 合成的太阳快照（方向 / 颜色 / 强度）：三者都没变就不重算、不标脏。
             math::Vector4f sky_last_sun_dir = math::Vector4f(0.0f, 0.0f, 0.0f, 0.0f);

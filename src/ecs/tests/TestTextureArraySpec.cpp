@@ -17,6 +17,7 @@
 #include <hgl/scene/asset/TextureArrayAssetData.h>
 #include <hgl/scene/asset/TextureArrayLayout.h>
 #include <hgl/scene/asset/TextureArrayLoad.h>
+#include <hgl/scene/texture/TextureLoader.h>
 #include <hgl/asset/generated/TextureArraySerialize.gen.h>
 #include <hgl/asset/AssetURI.h>
 #include <hgl/serialize/FlatCodec.h>
@@ -877,6 +878,72 @@ namespace
         Check(manager.Release(fail_id) && manager.IsRetired(fail_id),
               "失败操作在引用归零后退役");
 
+        const uint64 merge_id = manager.Acquire("pack(res):id:ee", 2);
+        const uint64 bad_merge = manager.Acquire("pack(res):id:ee", 3);
+        Check(merge_id != 0 && bad_merge == 0, "同 key 层数合同不一致拒绝合并");
+        Check(manager.Release(merge_id), "释放合并一致性测试操作");
+
+        const uint64 loading_id = manager.Acquire("pack(res):id:dd", 2);
+        Check(manager.Release(loading_id) && manager.IsRetired(loading_id),
+              "Loading 且无在途层时引用归零立即退役");
+
+        return true;
+    }
+
+    bool ReadWholeBytes(const OSString &path, ValueArray<uint8> &out)
+    {
+        io::OpenFileInputStream fis(path);
+        if (!fis || fis->GetSize() <= 0)
+            return false;
+        const int64 size = fis->GetSize();
+        out.Resize(static_cast<int>(size));
+        return fis->Read(out.GetData(), size) == size;
+    }
+
+    bool TestArraySpecBytesAndCubeDecode()
+    {
+        const scene::TextureURI uri = scene::TextureURI::Parse(OS_TEXT("texarray:@unit_test_array"));
+        const AnsiString text = MakeSpec(3);
+        scene::TextureArraySpec parsed;
+        Check(scene::ParseTextureArraySpecBytes(uri, text.c_str(), text.Length(), false, parsed),
+              "异步读回字节：TOML 规约解析成功");
+        Check(parsed.layers.GetCount() == 3 && parsed.name == "unit_test_array",
+              "异步字节解析字段一致");
+        Check(!scene::ParseTextureArraySpecBytes(uri, "schema = 1\n", 11, false, parsed),
+              "异步字节解析拒绝非法规约");
+
+        ValueArray<uint8> tex2d;
+        Check(ReadWholeBytes(OS_TEXT("res/image/lena.Tex2D"), tex2d), "读取 2D 测试纹理文件");
+
+        scene::TextureFileHeader header;
+        VkFormat format = VK_FORMAT_UNDEFINED;
+        uint32 zero_bytes = 0, total2d = 0;
+        Check(scene::DecodeTexture2DFromFileBytes(tex2d.GetData(), tex2d.GetCount(),
+                                                  header, format, zero_bytes, total2d),
+              "2D 文件字节解码成功");
+
+        const int cube_size = static_cast<int>(scene::TextureFileHeaderLength)
+                            + static_cast<int>(total2d) * 6;
+        ValueArray<uint8> cube;
+        cube.Resize(cube_size);
+        memcpy(cube.GetData(), tex2d.GetData(), scene::TextureFileHeaderLength);
+        for (int i = 0; i < 6; ++i)
+            memcpy(cube.GetData() + scene::TextureFileHeaderLength + i * static_cast<int>(total2d),
+                   tex2d.GetData() + scene::TextureFileHeaderLength,
+                   static_cast<size_t>(total2d));
+
+        scene::TextureFileHeader cube_header;
+        VkFormat cube_format = VK_FORMAT_UNDEFINED;
+        uint32 cube_zero = 0, cube_total = 0;
+        Check(scene::DecodeTextureCubeFromFileBytes(cube.GetData(), cube.GetCount(),
+                                                    cube_header, cube_format, cube_zero, cube_total),
+              "Cube 六面字节解码成功");
+        Check(cube_total == total2d * 6u && cube_zero == zero_bytes,
+              "Cube 总字节 = 单面链 * 6");
+        Check(!scene::DecodeTextureCubeFromFileBytes(cube.GetData(), cube.GetCount() - 1,
+                                                      cube_header, cube_format, cube_zero, cube_total),
+              "Cube 缺一面时解码拒绝");
+
         return true;
     }
 }//namespace
@@ -895,6 +962,7 @@ int main()
     Check(TestSchema2Contract(), "模式 2 契约与生成编解码");
     Check(TestArrayLayoutPolicy(), "统一格式、mip 策略与字节预算");
     Check(TestManagedArrayLoadState(), "受管数组加载状态、预算与终态");
+    Check(TestArraySpecBytesAndCubeDecode(), "异步规约字节与 Cube 六面解码");
 
     if (g_failed > 0)
     {
@@ -905,6 +973,7 @@ int main()
     GLogInfo(u8"TestTextureArraySpec: 全部通过");
     return 0;
 }
+
 
 
 

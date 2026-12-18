@@ -119,4 +119,62 @@ namespace hgl::scene
 
         return(task_id);
     }
+
+    uint64 TextureLoadCommitter::CommitTextureCube(const LoadedFile *file,
+                                                   bool auto_mipmaps,
+                                                   UploadPriority priority,
+                                                   uint32 bindless_handle,
+                                                   void (*callback)(GpuUploadTask *,void *),
+                                                   void *user_data)
+    {
+        if(!tex_manager||!file)
+            return(0);
+
+        const uint8 *data=file->GetData();
+        const uint64 size=file->GetSize();
+        if(!data||size==0)
+        {
+            MLogErrorF(SceneModule,"[TextureLoadCommitter] empty cube payload");
+            return(0);
+        }
+
+        return CreateTextureCubeFromMemoryAsync(tex_manager,data,static_cast<int64>(size),
+                                                auto_mipmaps,priority,bindless_handle,
+                                                callback,user_data,file->GetFilename());
+    }
+
+    uint64 TextureLoadCommitter::CommitTextureCubeDirect(const LoadedFile *file,
+                                                         vk::Buffer *staging,
+                                                         bool auto_mipmaps,
+                                                         UploadPriority priority,
+                                                         uint32 bindless_handle,
+                                                         void (*callback)(GpuUploadTask *,void *),
+                                                         void *user_data)
+    {
+        if(!tex_manager||!file||!staging)
+        {
+            if(staging)
+                staging->Unmap();
+            return(0);
+        }
+
+        if(!file->IsDirectBuffer())
+        {
+            staging->Unmap();
+            MLogErrorF(SceneModule,"[TextureLoadCommitter] cube payload is not a direct buffer");
+            return(0);
+        }
+
+        const void *data=file->GetData();
+        const uint64 size=file->GetSize();
+        if(!data||size==0)
+        {
+            staging->Unmap();
+            return(0);
+        }
+
+        return CreateTextureCubeFromStagingAsync(tex_manager,data,static_cast<int64>(size),staging,
+                                                 auto_mipmaps,priority,bindless_handle,
+                                                 callback,user_data,file->GetFilename());
+    }
 }//namespace hgl::scene

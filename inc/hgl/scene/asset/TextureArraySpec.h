@@ -131,6 +131,14 @@ namespace hgl::scene
                               TextureArraySpec &out,
                               TextureArraySpecParseError *out_error = nullptr);
 
+    /// 已异步读回的规约字节解析（开发态 TOML / 发布态 FlatBuffers）。
+    bool ParseTextureArraySpecBytes(const TextureURI &uri,
+                                    const void *data,
+                                    int64 size,
+                                    bool is_flatbuffer,
+                                    TextureArraySpec &out,
+                                    TextureArraySpecParseError *out_error = nullptr);
+
     /// 由路径推出数组名：`.../csm_pbr_baseColor_array.texarray.toml` → `csm_pbr_baseColor_array`
     AnsiString MakeTextureArrayNameFromPath(const OSString &path);
 

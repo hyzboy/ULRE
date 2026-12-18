@@ -55,6 +55,16 @@
 - IO 在 `LoadedFileManager` 有效时取消/排空，之后等待上传和 GPU 完成，再等待渲染引用归零。业务不得直接销毁托管资源；管理侧凭完成和引用证据退役。重复取消与关闭幂等。
 - 同一数组身份的不同 URI 写法合并为同一操作与同一组层读取。
 
+### 5.0 运行时自动加载实现（2026-12）
+
+- `TextureAssetTable::GetOrCreateTextureArray` 只登记 URI 与规约路径，句柄立即返回 `MetaOnly`；不再在创建期同步 `LoadTextureArraySpec` / `BuildTextureArray`。
+- `TextureStreamingSystem` 是 2D / Cube / Octa / TextureArray 的统一自动驱动者：
+  - 普通 2D / Octa 经 `LoadedFileManager` 读盘后由 `TextureLoadCommitter` 提交；Cube 六面按 mip-major 布局由 `CreateTextureCubeFromStagingAsync/FromMemoryAsync` 提交；
+  - TextureArray 先异步读规约字节（`ParseTextureArraySpecBytes`，支持开发态 TOML 与发布态 `.fb`），建立空数组容器，再逐层异步读取；每层读取回调提交 `CreateTexture2DArrayLayerFromMemoryAsync`，只寻址目标层的 mip 范围，不重建图像、不破坏已就绪层；
+  - 每数组同时在途层数上限为 2（已读待上传背压）；全部层 `Ready` 后句柄才 `Resident`，普通材质等整组就绪。
+- 显式逐层模式：`MaterialTextureAuthoringResource::per_layer_ready` 为 true 时，只以声明层 `TextureArrayLayerState::Ready` 作为就绪判据；`TextureAsset::BindPendingArrayTexture` 让数组容器在层上传期间可被显式逐层材质绑定，但 `TextureAsset::IsReady()` 仍为 false。默认 false 的普通材质绝不会采样部分数组。
+- `TextureArrayLoadManager` 保留为纯 CPU 的受管操作状态/预算模型：同 key 层数合同不一致拒绝合并；引用归零且无在途层时立即退役（含 Loading），有在途层则延迟到完成/取消回调收尾。生产 GPU 链路复用 `GpuUploadQueue` 的 staging 预算与完成结算，不另建物理上传器。
+
 ## 5.1 工具入口
 
 - `AssetBakeTool --sync-texarray`：经权威索引补写/更新作者态 `id`、层 `guid` 和 `content_hash`，并校验尺寸、格式、mip 策略及源文件头。只修改工具字段。

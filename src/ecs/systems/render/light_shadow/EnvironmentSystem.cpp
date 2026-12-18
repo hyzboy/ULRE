@@ -9,6 +9,7 @@
 #include<hgl/scene/module/EnvironmentManager.h>
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/scene/asset/TextureURI.h>
+#include<hgl/scene/asset/TextureAsset.h>
 #include<hgl/scene/asset/GeometryAsset.h>
 #include<hgl/scene/asset/GeometryAssetRegistry.h>
 #include<hgl/scene/geo/GeometryVertexFormat.h>
@@ -214,71 +215,158 @@ namespace hgl::ecs
 
         const U8String u8_uri = ToU8String(uri);
 
-        // 装载形态判定：**前缀优先，后缀兜底**（与 `ResolveMaterialTextureProjection` 同源规则）：
-        //   `texcube:`/`cubefile:` → 立方体容器 → LoadTextureCube
-        //   `texoct:`              → 八面体展开图，仍是 **2D 容器**（单层 + 完整 mip 链）→ LoadTexture2D
-        //   裸路径 / `tex2d:file:` → 按容器后缀判：`.TexCube` → 立方体；其余 → 2D
-        // 八面体绝不能走 LoadTextureCube：那会把每层当 cube face，装出来是垃圾。
-        const scene::TextureURI tex_uri = scene::TextureURI::Parse(uri);
-
-        const bool cube_route =
-               tex_uri.IsCubeFile()
-            || (tex_uri.kind == scene::TextureURIKind::File
-                && ResolveProjectionOf(u8_uri) == ::hgl::mtl::MaterialTextureProjection::CubeMap);
-
-        vk::Texture *texture = cube_route
-            ? static_cast<vk::Texture *>(texture_manager->LoadTextureCube(uri, false))
-            : static_cast<vk::Texture *>(texture_manager->LoadTexture2D(uri, false));
-
-        if (!texture)
+        // 统一走资产句柄自动异步加载（2D/Cube/Octa 由 TextureStreamingSystem 驱动），
+        // 不再在环境初始化线程同步 LoadTextureCube/LoadTexture2D 阻塞首帧。
+        const TextureHandle texture_handle = texture_manager->CreateTextureAsset(uri, false);
+        if (!texture_handle.IsValid())
         {
-            MLogErrorF(ECSRenderSystems,"[EnvironmentSystem] 天空贴图装载失败：{}", u8_uri.c_str());
+            MLogErrorF(ECSRenderSystems,"[EnvironmentSystem] 天空贴图句柄创建失败：{}", u8_uri.c_str());
             return false;
         }
+
+        binding_out->handle = texture_handle;
+        binding_out->pending_uri = uri;
+
+        scene::TextureAsset *asset = texture_manager->ResolveTextureAsset(texture_handle);
+        if (!asset)
+            return false;
+
+        if (asset->GetPayloadState() == hgl::PayloadState::LoadFailed)
+        {
+            MLogErrorF(ECSRenderSystems,"[EnvironmentSystem] 天空贴图加载失败：{}", u8_uri.c_str());
+            return false;
+        }
+
+        if (!asset->IsReady())
+            return true;    // 已提交异步加载，Update 中由 TryCompleteSkyIBL 收尾绑定
+
+        return BindSkyTexture(*binding_out, asset->GetTexture(), uri);
+    }
+
+    bool EnvironmentSystem::BindSkyTexture(SkyTextureBinding &binding, vk::Texture *texture, const OSString &uri)
+    {
+        auto *gc = ResolveGraphicsContext();
+        if (!gc || !texture)
+            return false;
+
+        auto *texture_manager = gc->GetTextureManager();
+        auto *bindless        = gc->GetBindlessTextureManager();
+        if (!texture_manager || !bindless)
+            return false;
+
+        const U8String u8_uri = ToU8String(uri);
 
         // 槽号不是身份（可被退休后重发），`unique_id` 才是。两者一起记：
         //   身份相同、槽号变了 ⇒ 说明这张图曾被注销又重注册，旧的 env_tex 数字已失效。
         const uint64 unique_id = texture->GetUniqueID();
-
-        const uint32 handle = bindless->RegisterTexture(texture);
-        if (handle == 0)
+        const uint32 bindless_handle = bindless->RegisterTexture(texture);
+        if (bindless_handle == 0)
         {
             MLogErrorF(ECSRenderSystems,"[EnvironmentSystem] 天空贴图 bindless 注册失败：{}", u8_uri.c_str());
             return false;
         }
 
-        if (SkyTextureBinding *prev = binding_out;
-            prev && IsBindingCurrent(*prev, unique_id) && prev->bindless != handle)
+        if (IsBindingCurrent(binding, unique_id) && binding.bindless != bindless_handle)
         {
             MLogWarningF(ECSRenderSystems,"[EnvironmentSystem] 天空贴图槽号已被重新分配（旧 {} → 新 {}，{}）：上一帧写进 env_tex 的槽号已失效",
-                        prev->bindless, handle, u8_uri.c_str());
+                        binding.bindless, bindless_handle, u8_uri.c_str());
         }
 
-        binding_out->unique_id = unique_id;
-        binding_out->bindless  = handle;
-        binding_out->mips      = texture->GetMipLevel();
-        binding_out->format    = texture->GetFormat();
+        binding.unique_id = unique_id;
+        binding.bindless  = bindless_handle;
+        binding.mips      = texture->GetMipLevel();
+        binding.format    = texture->GetFormat();
 
-        // c24c-texture-shares：把这张图包成资产句柄并**持有份额**。
-        //
-        // 不持份额的话，`RetireTextureAsset` 看不到「天空还在采样它」——句柄直接进
-        // env profile，既不进材质行也不进用途集合。句柄失败不中止装载（贴图仍可
-        // 用），但要明确记一条：那是本站点退回「仅所有权寿命」的信号。
+        if (binding.handle.IsValid()
+         && texture_manager->AcquireTextureShare(binding.handle, binding.share))
         {
-            const TextureHandle asset_handle = texture_manager->WrapTextureAsset(texture);
-
-            if (asset_handle.IsValid()
-             && texture_manager->AcquireTextureShare(asset_handle, binding_out->share))
-            {
-                // 份额已在手：此后退休必须等本绑定先归零。
-            }
-            else
-            {
-                MLogWarningF(ECSRenderSystems,"[EnvironmentSystem] 天空贴图份额取得失败（{}）：该贴图退回「仅所有权寿命」兜底，退休侧查不到它在被采样",
-                            u8_uri.c_str());
-            }
+            // 份额已在手：此后退休必须等本绑定先归零。
+        }
+        else
+        {
+            MLogWarningF(ECSRenderSystems,"[EnvironmentSystem] 天空贴图份额取得失败（{}）：该贴图退回「仅所有权寿命」兜底，退休侧查不到它在被采样",
+                        u8_uri.c_str());
         }
 
+        return true;
+    }
+
+    bool EnvironmentSystem::TryCompleteSkyIBL()
+    {
+        if (!sky_config.HasIBLData())
+        {
+            sky_ibl_pending = false;
+            return true;
+        }
+
+        auto *gc = ResolveGraphicsContext();
+        auto *texture_manager = gc ? gc->GetTextureManager() : nullptr;
+        if (!texture_manager)
+            return false;
+
+        SkyTextureBinding *bindings[3] = {
+            &sky_irradiance_binding,
+            &sky_prefilter_binding,
+            &sky_brdf_lut_binding,
+        };
+
+        for (int i = 0; i < 3; ++i)
+        {
+            SkyTextureBinding &binding = *bindings[i];
+            if (binding.IsBound())
+                continue;
+
+            if (!binding.handle.IsValid())
+                return false;
+
+            scene::TextureAsset *asset = texture_manager->ResolveTextureAsset(binding.handle);
+            if (!asset)
+                return false;
+
+            if (asset->GetPayloadState() == hgl::PayloadState::LoadFailed)
+            {
+                MLogErrorF(ECSRenderSystems,"[EnvironmentSystem] IBL 天光贴图加载失败，保持降级状态");
+                sky_ibl_pending = false;
+                return false;
+            }
+
+            if (!asset->IsReady())
+                return false;
+
+            if (!BindSkyTexture(binding, asset->GetTexture(), binding.pending_uri))
+                return false;
+        }
+
+        auto *ambient_env = EditAmbientEnvInfo();
+        if (!ambient_env)
+            return false;
+
+        ambient_env->env_tex = math::Vector4u(sky_irradiance_binding.bindless,
+                                              sky_prefilter_binding.bindless,
+                                              sky_brdf_lut_binding.bindless,
+                                              sky_prefilter_binding.mips);
+
+        bool ldr_enable = (sky_config.ldr == scene::SkyAmbientLDR::On);
+        if (sky_config.ldr == scene::SkyAmbientLDR::Auto)
+            ldr_enable = !IsHDRTextureFormat(sky_irradiance_binding.format);
+
+        SetLDRExposure(ldr_enable,
+                       sky_config.ldr_exposure_base,
+                       sky_config.ldr_sun_scale,
+                       sky_config.ldr_min_ambient);
+
+        const U8String u8_prefilter = ToU8String(sky_config.prefilter_texture);
+        const AnsiString provider =
+            ResolveProjectionOf(u8_prefilter) == ::hgl::mtl::MaterialTextureProjection::Octahedral
+                ? AnsiString("ambient_light_ibl_oct")
+                : AnsiString("ambient_light_ibl");
+        if (!SetAmbientProvider(provider))
+            return false;
+
+        MarkAmbientEnvDirty();
+        sky_ibl_pending = false;
+        MLogInfoF(ECSRenderSystems,"[EnvironmentSystem] IBL 天空贴图异步就绪：provider={} mips={}",
+                  provider.c_str(), sky_prefilter_binding.mips);
         return true;
     }
 
@@ -292,6 +380,7 @@ namespace hgl::ecs
         sky_irradiance_binding = SkyTextureBinding{};
         sky_prefilter_binding  = SkyTextureBinding{};
         sky_brdf_lut_binding   = SkyTextureBinding{};
+        sky_ibl_pending = false;
     }
 
     void EnvironmentSystem::SetDefaultSkyGradientSH()
@@ -608,6 +697,7 @@ namespace hgl::ecs
         {
             // 先清旧绑定：任何一张装载失败都会走 DestroySkyEnvironment，不能让上一次
             // 热切留下的绑定被当成本次的结果。
+            sky_ibl_pending = false;
             sky_irradiance_binding = SkyTextureBinding{};
             sky_prefilter_binding  = SkyTextureBinding{};
             sky_brdf_lut_binding   = SkyTextureBinding{};
@@ -628,6 +718,10 @@ namespace hgl::ecs
                 DestroySkyEnvironment();
                 return false;
             }
+
+            sky_ibl_pending = !sky_irradiance_binding.IsBound()
+                           || !sky_prefilter_binding.IsBound()
+                           || !sky_brdf_lut_binding.IsBound();
         }
 
         // 句柄槽位 x=辐照度 / y=预滤波 / z=BRDF LUT / w=预滤波 mip 级数。
@@ -751,6 +845,7 @@ namespace hgl::ecs
         sky_brdf_lut_binding   = SkyTextureBinding{};
 
         sky_managed     = false;
+        sky_ibl_pending = false;
         sky_sh_written  = false;
         sky_last_sun_dir       = math::Vector4f(0.0f, 0.0f, 0.0f, 0.0f);
         sky_last_sun_color     = math::Vector4f(0.0f, 0.0f, 0.0f, 0.0f);
@@ -784,6 +879,9 @@ namespace hgl::ecs
         if (!sky_managed || !context)
             return;
 
+        if (sky_ibl_pending)
+            TryCompleteSkyIBL();
+
         // ── 太阳耦合：天光随主光源重算 ──
         // 天空视觉（`sky_atmosphere.glsl`）与 LDR 曝光调制（`ambient_light_ibl*.glsl`）
         // 都在 GPU 侧直接读光源行 0，逐帧自动跟手；只有 SH9 系数是 CPU 侧合成，
@@ -809,3 +907,4 @@ namespace hgl::ecs
         transform.SetWorldPosition(glm::vec3(pos.x, pos.y, pos.z));
     }
 }//namespace hgl::ecs
+
