@@ -54,6 +54,20 @@ namespace hgl::mtl
 
         static const char *GetStage3ModulePath(const VertexShaderNodeConfig &cfg) noexcept
         {
+            if (cfg.orientation == OrientationMode::SplineMesh)
+            {
+                if (cfg.scale == ScaleMode::World)
+                    return "module/vertex/transform_spline_mesh.glsl";
+                return nullptr;
+            }
+
+            if (cfg.orientation == OrientationMode::SplineInstanced)
+            {
+                if (cfg.scale == ScaleMode::World)
+                    return "module/vertex/transform_spline_instanced.glsl";
+                return nullptr;
+            }
+
             // 批量实例变换：朝向策略与尺寸策略正交，所有朝向都支持世界/固定像素尺寸。
             if (cfg.orientation == OrientationMode::InstanceFaceCameraLocalY)
             {

@@ -69,8 +69,10 @@ namespace hgl::mtl
         InstanceAxisLocked,       // 批量实例：+Y 水平朝向相机，本地 +Z 锁世界 +Z
         InstanceVelocityAligned,  // 批量实例：+Y 对齐 rotation[0..2] 行进方向
         InstanceSunFacingCard,    // 阴影专用：+Y 水平朝向主方向光，+Z 锁世界 +Z
+        SplineMesh,               // 实时 SplineMesh：按顶点主轴读取分段帧表变形
+        SplineInstanced,          // 实例化 SplineMesh：每个实例使用独立的分段帧表切片
 
-        ENUM_CLASS_RANGE(World, InstanceSunFacingCard)
+        ENUM_CLASS_RANGE(World, SplineInstanced)
     };
 
     // 名字↔值的唯一真源 = 本文件末尾的 `HGL_ENUM_BEGIN` 登记块（见 `EnumNameOf` / `EnumParse`）。
@@ -211,6 +213,8 @@ HGL_ENUM_BEGIN(hgl::mtl::OrientationMode)
         HGL_ENUM_ITEM(InstanceAxisLocked, "批量实例：本地 +Y 水平面向相机、+Z 锁定世界 +Z")
         HGL_ENUM_ITEM(InstanceVelocityAligned, "批量实例：本地 +Y 对齐逐实例行进方向")
         HGL_ENUM_ITEM(InstanceSunFacingCard, "Shadow card：本地 +Y 水平面向主光、+Z 锁世界 +Z")
+        HGL_ENUM_ITEM(SplineMesh, "实时 SplineMesh：按分段帧表变形")
+        HGL_ENUM_ITEM(SplineInstanced, "实例化 SplineMesh：逐实例分段帧表切片")
 HGL_ENUM_END(hgl::mtl::OrientationMode)
 
 HGL_ENUM_BEGIN(hgl::mtl::ScaleMode)
