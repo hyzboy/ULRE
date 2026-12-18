@@ -251,10 +251,10 @@ private:
         }
 
         TextureMipPolicy policy;
-        policy.max_dimension = 64;
-        policy.initial_mip_limit = 32;
+        policy.max_dimension = 32;
+        policy.initial_mip_limit = 8;
         environment_system->SetAmbientIrradianceStreamPolicy(policy);
-        GLogInfo(u8"[IBLEnvironmentMipStream] 辐照度固定分配64，初始32；预滤波保留完整链以维持粗糙度LOD");
+        GLogInfo(u8"[IBLEnvironmentMipStream] 辐照度由原天空资产烘焙为完整链，固定分配32、初始8；预滤波保留完整链以维持粗糙度LOD");
         return environment_system->SetupSkyEnvironment(kSky34URI, AmbientTechnique());
     }
 #endif//DRAW_SKY_SPHERE
