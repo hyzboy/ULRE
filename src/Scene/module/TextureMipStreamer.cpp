@@ -3,6 +3,8 @@
 #include <hgl/scene/core/GraphicsContext.h>
 #include <hgl/scene/asset/TextureAsset.h>
 #include <hgl/scene/asset/AssetSourceMount.h>
+#include <hgl/scene/asset/TextureArraySpec.h>
+#include <hgl/scene/asset/TextureArrayLayout.h>
 #include <hgl/asset/LoadedFile.h>
 #include <hgl/asset/AssetByteSource.h>
 #include <hgl/vk/VKBindlessTextureManager.h>
@@ -17,8 +19,9 @@ namespace hgl::scene
     {
         FileLoadId id = 0;
         Op *op = nullptr;
-        uint8 kind = 0; // 0=header 1=initial tail 2=refinement mip
+        uint8 kind = 0; // 0=header 1=initial tail 2=refinement mip 3=array spec
         uint64 expected = 0;
+        uint32 layer = 0;
         uint64 reserved = 0;
     };
 
@@ -49,8 +52,35 @@ namespace hgl::scene
         uint32 upload_base_mip = 0;
         uint32 upload_mip_count = 0;
         uint64 upload_bytes = 0;
+        uint32 upload_window_y = 0;
+        uint32 upload_window_width = 0;
+        uint32 upload_window_height = 0;
+        bool upload_is_chunk = false;
+        uint32 round_target_mip = 0;
+        uint32 round_next_y = 0;
+        uint32 round_expected_chunks = 0;
+        uint32 round_completed_chunks = 0;
+        uint32 round_budget = 0;
+        bool round_active = false;
+        uint32 reading_target_mip = 0;
+        uint32 reading_y = 0;
+        uint32 reading_w = 0;
+        uint32 reading_h = 0;
+        bool reading_is_chunk = false;
         bool needs_refresh = false;
         bool lost = false;
+        bool is_array = false;
+        TextureArraySpec *array_spec = nullptr;
+        vk::Texture2DArray *array_texture = nullptr;
+        uint32 array_layers = 0;
+        uint32 array_layer = 0;
+        uint32 array_batch_base = 0;
+        uint32 array_batch_count = 0;
+        uint32 array_layers_done = 0;
+        bool array_header_done = false;
+        OSString array_spec_path;
+        OSString array_layer_file;
+        ~Op() { delete array_spec; }
     };
 
     TextureMipStreamer::TextureMipStreamer(TextureManager *tm) : manager(tm)
@@ -128,6 +158,7 @@ namespace hgl::scene
         op->policy.max_dimension = asset->GetMipMaxDimension();
         op->policy.initial_mip_limit = asset->GetMipInitialLimit();
         op->desired_dimension = op->policy.max_dimension;
+        op->is_array = asset->IsTextureArray();
         operations.Add(op);
         return op;
     }
@@ -166,17 +197,13 @@ namespace hgl::scene
         }
     }
 
-    bool TextureMipStreamer::SubmitRange(Op *op, uint64 offset, uint64 length, uint64 reserved_bytes, uint8 kind)
+    bool TextureMipStreamer::SubmitRangeForFile(Op *op, const OSString &filename, uint64 offset,
+                                                uint64 length, uint64 reserved_bytes, uint8 kind, uint32 layer)
     {
-        if (!op || !length || !manager) return false;
+        if (!op || !length || !manager || filename.IsEmpty()) return false;
         LoadedFileManager *loader = manager->GetGraphicsContext()
             ? manager->GetGraphicsContext()->GetLoadedFileManager() : nullptr;
         if (!loader) return false;
-        TextureAsset *asset = manager->ResolveTextureAsset(op->handle);
-        if (!asset) return false;
-        const OSString &filename = asset->GetFilename();
-        if (filename.IsEmpty()) return false;
-
         OSString physical;
         OSString key = filename;
         io::AsyncFileByteSource *source = nullptr;
@@ -197,16 +224,99 @@ namespace hgl::scene
                                                   source, nullptr, length);
         if (!id) return false;
         Route *route = new Route;
-        route->id = id;
-        route->op = op;
-        route->kind = kind;
-        route->expected = length;
-        route->reserved = reserved_bytes;
+        route->id = id; route->op = op; route->kind = kind; route->layer = layer;
+        route->expected = length; route->reserved = reserved_bytes;
         routes.Add(route);
         op->reserved_bytes += reserved_bytes;
         stats.reserved_bytes += reserved_bytes;
         ++stats.io_requests;
         return true;
+    }
+
+    bool TextureMipStreamer::SubmitRange(Op *op, uint64 offset, uint64 length, uint64 reserved_bytes, uint8 kind)
+    {
+        TextureAsset *asset = manager ? manager->ResolveTextureAsset(op ? op->handle : TextureHandle()) : nullptr;
+        return asset && SubmitRangeForFile(op, asset->GetFilename(), offset, length, reserved_bytes, kind, 0);
+    }
+
+    bool TextureMipStreamer::SubmitWholeForFile(Op *op, const OSString &filename, uint8 kind, uint32 layer)
+    {
+        if (!op || !manager || filename.IsEmpty()) return false;
+        LoadedFileManager *loader = manager->GetGraphicsContext()
+            ? manager->GetGraphicsContext()->GetLoadedFileManager() : nullptr;
+        if (!loader) return false;
+        OSString physical; OSString key = filename; io::AsyncFileByteSource *source = nullptr;
+        if (ResolveAssetPhysicalPath(filename, physical)) key = physical;
+        else
+        {
+            const asset::AssetURI uri = asset::AssetURI::Parse(filename);
+            if (uri.IsMounted())
+            {
+                OSString route; GetAssetMountRoot(uri.pack_name, route);
+                source = new asset::AssetURIByteSource(route, uri);
+            }
+        }
+        const FileLoadId id = loader->Submit(key, this, io::AsyncFilePriority::Normal, nullptr, source, nullptr, 0);
+        if (!id) return false;
+        Route *route = new Route;
+        route->id = id; route->op = op; route->kind = kind; route->layer = layer; route->reserved = 0;
+        routes.Add(route);
+        ++stats.io_requests;
+        return true;
+    }
+
+    bool TextureMipStreamer::ResolveLayerFile(Op *op, uint32 layer, OSString &out)
+    {
+        if (!op || !op->array_spec || layer >= op->array_layers) return false;
+        const TextureArrayLayerSpec *ls = op->array_spec->layers[(int)layer];
+        if (!ls) return false;
+        out = TextureURI::Parse(ls->uri).path;
+        return !out.IsEmpty();
+    }
+
+    void TextureMipStreamer::OnArraySpecLoaded(Op *op, const LoadedFile *file)
+    {
+        TextureAsset *asset = manager->ResolveTextureAsset(op->handle);
+        if (!asset || !file || !file->GetData() || file->GetSize() == 0)
+        { FailAsset(op, TextureMipError::InvalidHeader, "array spec read failed"); return; }
+        const TextureURI uri = TextureURI::Parse(asset->GetTextureArrayURI());
+        const bool is_flatbuffer = op->array_spec_path.EndsWithIgnoreCase(OS_TEXT(".fb"));
+        TextureArraySpec *spec = new TextureArraySpec();
+        TextureArraySpecParseError se;
+        if (!ParseTextureArraySpecBytes(uri, file->GetData(), file->GetSize(), is_flatbuffer, *spec, &se) || spec->layers.GetCount() <= 0)
+        { delete spec; FailAsset(op, TextureMipError::InvalidHeader, "array spec parse rejected"); return; }
+        TextureArrayLayout al; AnsiString le;
+        if (!MakeTextureArrayLayout(*spec, al, &le))
+        { delete spec; FailAsset(op, TextureMipError::InvalidHeader, "array contract invalid"); return; }
+        TextureFileHeader h{}; h.width = al.width; h.height = al.height; h.depth = 1; h.mipmaps = (uint8)al.mipmaps; h.pixel_format = al.pixel_format;
+        TextureMipError e = TextureMipError::None; TextureMipLayout lay{};
+        if (!BuildTextureMipLayout(h, al.format, lay, &e))
+        { delete spec; FailAsset(op, e, "array source chain must be complete"); return; }
+        if (!PlanTextureMipAllocation(lay, op->policy.max_dimension, op->policy.initial_mip_limit, 1, op->plan, &e))
+        { delete spec; FailAsset(op, e, "array allocation invalid"); return; }
+        op->layout = lay; op->array_spec = spec; op->array_layers = (uint32)spec->layers.GetCount();
+        uint64 total = 0;
+        for (int i = op->plan.base_source_mip; i < op->layout.levels.GetCount(); ++i)
+            total += op->layout.levels[i].face_bytes * op->array_layers;
+        op->plan.allocated_bytes = total;
+        op->phase = TextureMipStreamPhase::WaitingAllocation;
+    }
+
+    void TextureMipStreamer::OnArrayHeaderLoaded(Op *op, const LoadedFile *file, uint32 layer)
+    {
+        if (!file || !file->GetData() || file->GetSize() != TextureFileHeaderLength)
+        { FailAsset(op, TextureMipError::InvalidHeader, "array layer header invalid"); return; }
+        TextureFileHeader h{}; memcpy(&h, file->GetData(), sizeof(h));
+        VkFormat fmt = VK_FORMAT_UNDEFINED; uint32 z = 0, t = 0;
+        if (!DecodeTexture2DFromHeaderBytes(h, fmt, z, t))
+        { FailAsset(op, TextureMipError::InvalidHeader, "array layer header format invalid"); return; }
+        TextureMipLayout ll; TextureMipError e = TextureMipError::None;
+        if (!BuildTextureMipLayout(h, fmt, ll, &e))
+        { FailAsset(op, e, "array layer missing required full mip chain"); return; }
+        if (ll.source_width != op->layout.source_width || ll.source_height != op->layout.source_height
+            || ll.source_mipmaps != op->layout.source_mipmaps || ll.format != op->layout.format)
+        { FailAsset(op, TextureMipError::InvalidFormat, "array layer dimensions/format/mips mismatch contract"); return; }
+        op->array_header_done = true; (void)layer;
     }
 
     void TextureMipStreamer::OnHeaderLoaded(Op *op, const LoadedFile *file)
@@ -288,6 +398,7 @@ namespace hgl::scene
             return;
         Op *op = route->op;
         const uint8 kind = route->kind;
+        const uint32 route_layer = route->layer;
         const uint64 reserved = route->reserved;
         for (int ri = routes.GetCount() - 1; ri >= 0; --ri) if (routes[ri] == route) { routes.Delete(ri,1); break; }
         delete route;
@@ -297,7 +408,8 @@ namespace hgl::scene
             stats.reserved_bytes = stats.reserved_bytes > reserved ? stats.reserved_bytes - reserved : 0;
         }
         if (stopping) return;
-        if (kind == 0) OnHeaderLoaded(op, file);
+        if (kind == 3) { OnArraySpecLoaded(op, file); return; }
+        if (kind == 0) { if (op->is_array) OnArrayHeaderLoaded(op, file, route_layer); else OnHeaderLoaded(op, file); }
         else
         {
             op->io_bytes += file->GetSize();
@@ -385,7 +497,36 @@ namespace hgl::scene
         }
         self->stats.uploaded_bytes += bytes;
         op->uploaded_bytes += bytes;
-        const bool initial = !op->sampleable;
+        bool initial = !op->sampleable;
+        if (op->is_array)
+        {
+            TextureAsset *asset = self->manager->ResolveTextureAsset(op->handle);
+            if (asset) asset->SetTextureArrayLayerState(op->array_layer, TextureArrayLayerState::Ready);
+            ++op->array_layers_done;
+            if (op->array_layers_done >= op->array_layers)
+            {
+                const uint32 published = op->array_batch_base;
+                self->PublishView(op, published);
+                if (initial) { op->sampleable = true; if (asset) asset->CommitAsyncTexture(op->texture); }
+                op->array_layer = 0; op->array_layers_done = 0; op->array_header_done = false;
+                op->phase = (published == 0 && op->sampleable) ? TextureMipStreamPhase::Complete : TextureMipStreamPhase::Refining;
+            }
+            else { ++op->array_layer; op->array_header_done = false; op->phase = TextureMipStreamPhase::Refining; }
+            return;
+        }
+        if (op->upload_is_chunk)
+        {
+            ++op->round_completed_chunks;
+            if (op->round_completed_chunks < op->round_expected_chunks)
+            {
+                op->phase = TextureMipStreamPhase::Refining;
+                return;
+            }
+            op->round_active = false;
+            self->PublishView(op, base);
+            op->phase = base == 0 ? TextureMipStreamPhase::Complete : TextureMipStreamPhase::Refining;
+            return;
+        }
         self->PublishView(op, base);
         if (initial)
         {
@@ -445,6 +586,131 @@ namespace hgl::scene
         return true;
     }
 
+    void TextureMipStreamer::ScheduleArray(Op *op, uint32 &submitted_requests, uint32 &submitted_uploads)
+    {
+        auto has_route = [this](const Op *o) -> bool {
+            for (int r = 0; r < routes.GetCount(); ++r) if (routes[r]->op == o) return true;
+            return false;
+        };
+        const bool has_io = has_route(op);
+        if (!op->active)
+        {
+            if (op->payload_ready)
+            {
+                op->payload.Clear(); op->payload_ready = false;
+                stats.reserved_bytes = stats.reserved_bytes > op->pending_bytes ? stats.reserved_bytes - op->pending_bytes : 0;
+                op->reserved_bytes = op->reserved_bytes > op->pending_bytes ? op->reserved_bytes - op->pending_bytes : 0;
+                op->pending_bytes = 0;
+            }
+            if (!op->sampleable || op->resident_base > 0) op->phase = TextureMipStreamPhase::Paused;
+            return;
+        }
+        if (op->phase == TextureMipStreamPhase::Paused && !op->sampleable)
+            op->phase = op->texture ? TextureMipStreamPhase::WaitingAllocation : TextureMipStreamPhase::HeaderQueued;
+        if (op->phase == TextureMipStreamPhase::HeaderQueued)
+        {
+            if (submitted_requests >= budget.max_requests_per_frame) return;
+            TextureAsset *asset = manager->ResolveTextureAsset(op->handle);
+            if (!asset) return;
+            op->array_spec_path = asset->GetFilename();
+            if (SubmitWholeForFile(op, op->array_spec_path, 3, 0))
+            { ++submitted_requests; op->phase = TextureMipStreamPhase::HeaderReading; }
+            else FailAsset(op, TextureMipError::UnsupportedSourceRange, "array spec read rejected");
+            return;
+        }
+        if (op->phase == TextureMipStreamPhase::HeaderReading || !op->array_spec) return;
+        if (op->phase == TextureMipStreamPhase::WaitingAllocation)
+        {
+            if (!op->array_texture)
+            {
+                TextureAsset *asset = manager->ResolveTextureAsset(op->handle);
+                op->array_texture = manager->CreateTexture2DArray(op->array_spec->name,
+                    op->plan.allocated_width, op->plan.allocated_height, op->array_layers,
+                    op->layout.format, op->plan.allocated_mipmaps);
+                op->texture = op->array_texture;
+                if (!op->texture) { FailAsset(op, TextureMipError::InvalidDimensions, "array allocation failed"); return; }
+                if (asset) asset->BeginTextureArrayLayers(op->array_layers);
+                op->array_layer = 0; op->array_layers_done = 0; op->array_header_done = false;
+                op->array_batch_base = op->plan.initial_tail_mip;
+                op->array_batch_count = op->plan.allocated_mipmaps - op->array_batch_base;
+                op->phase = TextureMipStreamPhase::Refining;
+            }
+        }
+        if (op->payload_ready)
+        {
+            if (submitted_uploads >= budget.max_upload_tasks_per_frame || op->task_id) return;
+            const uint64 bytes = op->payload.GetCount();
+            if (stats.frame_upload_bytes + bytes > budget.upload_bytes_per_frame) return;
+            const uint32 base = op->array_batch_base;
+            const uint32 src = op->plan.base_source_mip + base;
+            const uint32 sw = op->layout.levels[src].width;
+            const uint32 sh = op->layout.levels[src].height;
+            const uint32 face = (uint32)op->layout.levels[src].face_bytes;
+            op->upload_base_mip = base; op->upload_mip_count = op->array_batch_count;
+            op->upload_bytes = bytes; op->upload_is_chunk = false;
+            const uint64 id = manager->UploadTextureMipRange(op->array_texture, op->payload.GetData(), bytes,
+                base, op->array_batch_count, UploadPriority::Normal, &TextureMipStreamer::OnUploadFinished, this,
+                sw, sh, face, op->array_layer, 1);
+            if (!id)
+            {
+                if (!op->sampleable) FailAsset(op, TextureMipError::InvalidChunk, "array layer upload refused");
+                else { op->active = false; op->phase = TextureMipStreamPhase::Paused; op->error = TextureMipError::InvalidChunk; }
+                op->payload.Clear(); op->payload_ready = false; return;
+            }
+            op->task_id = id; op->payload.Clear(); op->payload_ready = false;
+            stats.reserved_bytes = stats.reserved_bytes > op->pending_bytes ? stats.reserved_bytes - op->pending_bytes : 0;
+            op->reserved_bytes = op->reserved_bytes > op->pending_bytes ? op->reserved_bytes - op->pending_bytes : 0;
+            op->pending_bytes = 0;
+            stats.frame_upload_bytes += bytes; ++submitted_uploads;
+            return;
+        }
+        if (has_io || op->task_id) return;
+
+        if (op->sampleable)
+        {
+            if (op->resident_base == 0) { op->phase = TextureMipStreamPhase::Complete; return; }
+            uint32 desired_idx = 0;
+            uint32 dim = op->plan.allocated_width > op->plan.allocated_height ? op->plan.allocated_width : op->plan.allocated_height;
+            while (dim > op->desired_dimension && desired_idx + 1 < op->plan.allocated_mipmaps) { dim >>= 1; ++desired_idx; }
+            if (op->resident_base <= desired_idx) { op->phase = TextureMipStreamPhase::Sampleable; return; }
+            op->array_batch_base = op->resident_base - 1; op->array_batch_count = 1;
+        }
+        else
+        {
+            op->array_batch_base = op->plan.initial_tail_mip;
+            op->array_batch_count = op->plan.allocated_mipmaps - op->array_batch_base;
+        }
+        OSString layer_file;
+        if (!ResolveLayerFile(op, op->array_layer, layer_file))
+        { FailAsset(op, TextureMipError::InvalidHeader, "array layer URI invalid"); return; }
+        if (!op->array_header_done)
+        {
+            if (submitted_requests >= budget.max_requests_per_frame) return;
+            if (stats.frame_io_bytes + TextureFileHeaderLength > budget.io_bytes_per_frame
+                || stats.reserved_bytes + TextureFileHeaderLength > budget.max_inflight_bytes) return;
+            if (!SubmitRangeForFile(op, layer_file, 0, TextureFileHeaderLength, TextureFileHeaderLength, 0, op->array_layer))
+            { FailAsset(op, TextureMipError::UnsupportedSourceRange, "array layer header rejected"); return; }
+            stats.frame_io_bytes += TextureFileHeaderLength; ++submitted_requests;
+            return;
+        }
+        const uint32 src = op->plan.base_source_mip + op->array_batch_base;
+        uint64 bytes = 0;
+        for (uint32 l = 0; l < op->array_batch_count; ++l) bytes += op->layout.levels[src + l].face_bytes;
+        if (bytes > budget.io_bytes_per_frame || bytes > budget.max_inflight_bytes || bytes > budget.upload_bytes_per_frame)
+        {
+            op->active = false; op->phase = TextureMipStreamPhase::Paused; op->error = TextureMipError::InvalidBudget;
+            MLogWarningF(SceneModule, "[TextureMipStreaming] array layer mip batch exceeds hard budget; refinement paused");
+            return;
+        }
+        if (stats.frame_io_bytes + bytes > budget.io_bytes_per_frame
+            || stats.reserved_bytes + bytes > budget.max_inflight_bytes
+            || submitted_requests >= budget.max_requests_per_frame) return;
+        op->reading_target_mip = op->array_batch_base; op->reading_y = 0; op->reading_w = 0; op->reading_h = 0; op->reading_is_chunk = false;
+        if (SubmitRangeForFile(op, layer_file, op->layout.levels[src].file_offset, bytes, bytes, 2, op->array_layer))
+        { stats.frame_io_bytes += bytes; ++submitted_requests; op->phase = TextureMipStreamPhase::Refining; }
+        else FailAsset(op, TextureMipError::UnsupportedSourceRange, "array layer range rejected");
+    }
+
     void TextureMipStreamer::Schedule()
     {
         // 1. 仅对已证明上一帧 GPU 完成的视图发布描述符，不在录制中修改在飞视图。
@@ -481,6 +747,11 @@ namespace hgl::scene
             if (!manager->ResolveTextureAsset(op->handle))
             { op->lost = true; continue; }
             const bool has_io = has_route(op);
+            if (op->is_array)
+            {
+                ScheduleArray(op, submitted_requests, submitted_uploads);
+                continue;
+            }
 
             if (!op->active)
             {
@@ -563,6 +834,8 @@ namespace hgl::scene
                     || stats.frame_upload_bytes + bytes > budget.upload_bytes_per_frame)
                     continue;
                 uint32 base = 0, count = 0, sw = 0, sh = 0, face_bytes = 0;
+                uint32 region_y = 0, region_w = 0, region_h = 0;
+                bool chunk_upload = false;
                 if (!op->sampleable)
                 {
                     base = op->plan.initial_tail_mip;
@@ -574,21 +847,28 @@ namespace hgl::scene
                 }
                 else
                 {
-                    if (op->resident_base == 0) { op->payload.Clear(); op->payload_ready = false; continue; }
-                    base = op->resident_base - 1;
+                    base = op->reading_target_mip;
                     count = 1;
                     const uint32 src = op->plan.base_source_mip + base;
                     sw = op->layout.levels[src].width;
                     sh = op->layout.levels[src].height;
                     face_bytes = (uint32)op->layout.levels[src].face_bytes;
+                    region_y = op->reading_y;
+                    region_w = op->reading_w;
+                    region_h = op->reading_h;
+                    chunk_upload = op->reading_is_chunk;
                 }
                 op->upload_base_mip = base;
                 op->upload_mip_count = count;
                 op->upload_bytes = bytes;
+                op->upload_window_y = region_y;
+                op->upload_window_width = region_w;
+                op->upload_window_height = region_h;
+                op->upload_is_chunk = chunk_upload;
                 const uint64 id = manager->UploadTextureMipRange(op->texture, op->payload.GetData(), bytes,
                     base, count, op->priority <= 0.5f ? UploadPriority::High : UploadPriority::Normal,
                     &TextureMipStreamer::OnUploadFinished, this, sw, sh, face_bytes,
-                    0, op->layout.faces);
+                    0, op->layout.faces, region_y, region_w, region_h);
                 if (!id)
                 {
                     if (!op->sampleable) FailAsset(op, TextureMipError::InvalidChunk, "GPU mip upload refused");
@@ -596,6 +876,8 @@ namespace hgl::scene
                     op->payload.Clear(); op->payload_ready = false;
                     continue;
                 }
+                if (chunk_upload)
+                    op->round_next_y = region_y + region_h;
                 op->task_id = id;
                 op->payload.Clear();
                 op->payload_ready = false;
@@ -626,32 +908,108 @@ namespace hgl::scene
                 op->phase = op->resident_base == 0 ? TextureMipStreamPhase::Complete : TextureMipStreamPhase::Sampleable;
                 continue;
             }
-            const uint32 next = op->resident_base - 1;
-            const uint32 src = op->plan.base_source_mip + next;
-            const uint64 bytes = op->layout.levels[src].stored_bytes;
-            if (bytes > budget.io_bytes_per_frame || bytes > budget.max_inflight_bytes)
+            if (!op->round_active)
             {
-                op->active = false;
-                op->phase = TextureMipStreamPhase::Paused;
-                op->error = TextureMipError::InvalidBudget;
-                MLogWarningF(SceneModule, "[TextureMipStreaming] mip {} bytes exceeds hard budget; refinement paused at base={}", next, op->resident_base);
+                op->round_target_mip = op->resident_base - 1;
+                const uint32 src = op->plan.base_source_mip + op->round_target_mip;
+                const uint64 level_bytes = op->layout.levels[src].stored_bytes;
+                const uint64 fit = budget.io_bytes_per_frame < budget.max_inflight_bytes
+                    ? budget.io_bytes_per_frame : budget.max_inflight_bytes;
+                const uint64 cap = fit < budget.upload_bytes_per_frame ? fit : budget.upload_bytes_per_frame;
+                if (level_bytes > cap)
+                {
+                    if (op->layout.faces != 1 || cap == 0 || cap > 0x7fffffffu)
+                    {
+                        op->active = false; op->phase = TextureMipStreamPhase::Paused;
+                        op->error = TextureMipError::InvalidBudget;
+                        MLogWarningF(SceneModule, "[TextureMipStreaming] mip {} requires region chunking unsupported for this layout/budget", op->round_target_mip);
+                        continue;
+                    }
+                    op->round_budget = (uint32)cap;
+                    op->round_next_y = 0;
+                    op->round_completed_chunks = 0;
+                    op->round_expected_chunks = 0;
+                    uint32 y = 0;
+                    TextureMipChunk scan{};
+                    TextureMipError pe = TextureMipError::None;
+                    while (y < op->layout.levels[src].height)
+                    {
+                        if (!PlanTextureMipChunk(op->layout, op->plan, op->round_target_mip, y,
+                                                 op->layout.levels[src].height, op->round_budget, scan, &pe))
+                        { op->round_expected_chunks = 0; break; }
+                        y += scan.height;
+                        ++op->round_expected_chunks;
+                    }
+                    if (!op->round_expected_chunks)
+                    {
+                        op->active = false; op->phase = TextureMipStreamPhase::Paused;
+                        op->error = pe == TextureMipError::None ? TextureMipError::InvalidBudget : pe;
+                        continue;
+                    }
+                    op->round_active = true;
+                    op->reading_is_chunk = true;
+                }
+                else
+                {
+                    op->reading_target_mip = op->round_target_mip;
+                    op->reading_y = 0; op->reading_w = 0; op->reading_h = 0;
+                    op->reading_is_chunk = false;
+                    if (stats.frame_io_bytes + level_bytes > budget.io_bytes_per_frame
+                        || stats.reserved_bytes + level_bytes > budget.max_inflight_bytes
+                        || submitted_requests >= budget.max_requests_per_frame)
+                    { op->phase = TextureMipStreamPhase::Refining; continue; }
+                    ++submitted_requests;
+                    if (SubmitRange(op, op->layout.levels[src].file_offset, level_bytes, level_bytes, 2))
+                    {
+                        stats.frame_io_bytes += level_bytes;
+                        op->phase = TextureMipStreamPhase::Refining;
+                    }
+                    else
+                    {
+                        op->phase = TextureMipStreamPhase::Paused;
+                        op->error = TextureMipError::UnsupportedSourceRange;
+                        MLogWarningF(SceneModule, "[TextureMipStreaming] refinement range rejected; kept sampleable mip base={}", op->resident_base);
+                    }
+                    continue;
+                }
+            }
+
+            if (op->round_active)
+            {
+                const uint32 src = op->plan.base_source_mip + op->round_target_mip;
+                if (op->round_next_y >= op->layout.levels[src].height)
+                    continue;
+                TextureMipChunk chunk{};
+                TextureMipError ce = TextureMipError::None;
+                if (!PlanTextureMipChunk(op->layout, op->plan, op->round_target_mip, op->round_next_y,
+                                         op->layout.levels[src].height, op->round_budget, chunk, &ce))
+                {
+                    op->active = false; op->phase = TextureMipStreamPhase::Paused; op->error = ce;
+                    continue;
+                }
+                const uint64 bytes = chunk.payload_bytes;
+                if (stats.frame_io_bytes + bytes > budget.io_bytes_per_frame
+                    || stats.reserved_bytes + bytes > budget.max_inflight_bytes
+                    || submitted_requests >= budget.max_requests_per_frame)
+                { op->phase = TextureMipStreamPhase::Refining; continue; }
+                op->reading_target_mip = op->round_target_mip;
+                op->reading_y = chunk.y;
+                op->reading_w = chunk.width;
+                op->reading_h = chunk.height;
+                op->reading_is_chunk = true;
+                ++submitted_requests;
+                if (SubmitRange(op, chunk.source_offset, bytes, bytes, 2))
+                {
+                    stats.frame_io_bytes += bytes;
+                    op->phase = TextureMipStreamPhase::Refining;
+                }
+                else
+                {
+                    op->phase = TextureMipStreamPhase::Paused;
+                    op->active = false;
+                    op->error = TextureMipError::UnsupportedSourceRange;
+                }
                 continue;
-            }
-            if (stats.frame_io_bytes + bytes > budget.io_bytes_per_frame
-                || stats.reserved_bytes + bytes > budget.max_inflight_bytes
-                || submitted_requests >= budget.max_requests_per_frame)
-            { op->phase = TextureMipStreamPhase::Refining; continue; }
-            ++submitted_requests;
-            if (SubmitRange(op, op->layout.levels[src].file_offset, bytes, bytes, 2))
-            {
-                stats.frame_io_bytes += bytes;
-                op->phase = TextureMipStreamPhase::Refining;
-            }
-            else
-            {
-                op->phase = TextureMipStreamPhase::Paused;
-                op->error = TextureMipError::UnsupportedSourceRange;
-                MLogWarningF(SceneModule, "[TextureMipStreaming] refinement range rejected; kept sampleable mip base={}", op->resident_base);
             }
         }
     }

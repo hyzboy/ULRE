@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include <hgl/scene/SceneIncludes.h>
 #include <hgl/scene/texture/TextureMipStreaming.h>
@@ -90,6 +90,13 @@ namespace hgl::scene
         void ReleaseOp(Op *op);
         void FailAsset(Op *op, TextureMipError error, const char *detail);
         bool SubmitRange(Op *op, uint64 offset, uint64 length, uint64 reserved_bytes, uint8 kind);
+        bool SubmitRangeForFile(Op *op, const OSString &filename, uint64 offset, uint64 length,
+                                uint64 reserved_bytes, uint8 kind, uint32 layer);
+        bool SubmitWholeForFile(Op *op, const OSString &filename, uint8 kind, uint32 layer);
+        bool ResolveLayerFile(Op *op, uint32 layer, OSString &out);
+        void OnArraySpecLoaded(Op *op, const LoadedFile *file);
+        void OnArrayHeaderLoaded(Op *op, const LoadedFile *file, uint32 layer);
+        void ScheduleArray(Op *op, uint32 &submitted_requests, uint32 &submitted_uploads);
         void Schedule();
         void OnHeaderLoaded(Op *op, const LoadedFile *file);
         void OnPayloadLoaded(Op *op, const LoadedFile *file, uint8 kind);

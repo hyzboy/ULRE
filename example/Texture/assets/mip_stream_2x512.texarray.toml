@@ -1,0 +1,15 @@
+schema = 2
+width = 512
+height = 512
+format = "RGBA8UN"
+mipmaps = 10
+mip_policy = "source"
+name = "mip_stream_2x512"
+
+[[layers]]
+name = "layer_a"
+uri = "file:example/Texture/assets/texmip_rgba8_512.Tex2D"
+
+[[layers]]
+name = "layer_b"
+uri = "file:example/Texture/assets/texmip_rgba8_512.Tex2D"

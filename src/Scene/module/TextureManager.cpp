@@ -1075,7 +1075,8 @@ uint64 TextureManager::UploadTextureMipRange(vk::Texture *texture,const void *pi
                                              uint32 base_mip,uint32 mip_count,UploadPriority priority,
                                              void (*callback)(GpuUploadTask *,void *),void *user_data,
                                              uint32 source_width,uint32 source_height,
-                                             uint32 source_first_level_bytes,uint32 layer_base,uint32 layer_count)
+                                             uint32 source_first_level_bytes,uint32 layer_base,uint32 layer_count,
+                                             uint32 upload_offset_y,uint32 upload_width,uint32 upload_height)
 {
     if(!texture||!pixels||!bytes||!upload_queue||!AdmissionsAllowed("TextureManager::UploadTextureMipRange"))
         return 0;
@@ -1112,6 +1113,8 @@ uint64 TextureManager::UploadTextureMipRange(vk::Texture *texture,const void *pi
     task->require_submission_proof=true;
     task->target_base_layer=layer_base;
     task->target_layer_count=layer_count;
+    task->upload_offset_y=upload_offset_y;
+    task->upload_region={upload_width,upload_height};
     task->staging_bytes=bytes;
     task->on_complete=callback;
     task->user_data=user_data;

@@ -482,6 +482,12 @@ namespace hgl::scene
                 if(!array_uri.IsEmpty())
                 {
                     U8String id(u8"texarray:");
+                    if(HasMipStreaming())
+                    {
+                        id=u8"texarraymip:";
+                        id+=U8String::numberOf(mip_max_dimension); id+=u8":";
+                        id+=U8String::numberOf(mip_initial_limit); id+=u8":";
+                    }
                     id+=ToU8String(meta.source_path);
                     return id;
                 }

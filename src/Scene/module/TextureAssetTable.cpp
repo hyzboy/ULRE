@@ -590,24 +590,36 @@ namespace hgl::scene
             return TextureHandle();
         }
         const TextureURI uri=TextureURI::Parse(ProbeTextureURI(filename));
-        if(!uri.IsValid()||uri.IsRenderTarget()||uri.IsTextureArray())
+        if(!uri.IsValid()||uri.IsRenderTarget())
         {
-            MLogErrorF(SceneModule,"[TextureAssetTable] 流送纹理仅接受文件类来源：{}",filename.c_str());
+            MLogErrorF(SceneModule,"[TextureAssetTable] 流送纹理仅接受文件或数组来源：{}",filename.c_str());
             return TextureHandle();
         }
-        const OSString key=MakeLoadedFileKey(uri.path);
+        const bool is_array=uri.IsTextureArray();
+        const OSString key=is_array?ResolveTextureArraySpecPath(uri):MakeLoadedFileKey(uri.path);
+        if(key.IsEmpty())
+        {
+            MLogErrorF(SceneModule,"[TextureAssetTable] 流送数组 URI 无法解析规约路径：{}",filename.c_str());
+            return TextureHandle();
+        }
         for(int i=0;i<assets.GetCount();++i)
         {
             TextureAsset *exist=assets[i];
-            if(exist&&exist->HasMipStreaming()&&exist->GetSourceKind()==uri.kind
-               &&exist->GetMipMaxDimension()==policy.max_dimension
-               &&exist->GetMipInitialLimit()==policy.initial_mip_limit
-               &&MakeLoadedFileKey(exist->GetFilename())==key)
+            if(!exist||!exist->HasMipStreaming()||exist->GetSourceKind()!=uri.kind
+               ||exist->GetMipMaxDimension()!=policy.max_dimension
+               ||exist->GetMipInitialLimit()!=policy.initial_mip_limit) continue;
+            const OSString exist_key=is_array
+                ?ResolveTextureArraySpecPath(TextureURI::Parse(exist->GetTextureArrayURI()))
+                :MakeLoadedFileKey(exist->GetFilename());
+            if(exist_key==key)
                 return handles[i];
         }
         TextureAsset *asset=new TextureAsset(owner);
         asset->SetMipStreamingPolicy(policy);
-        if(!asset->SetupFromFilename(uri.raw,false))
+        const bool setup_ok=is_array
+            ?asset->SetupFromTextureArrayURI(uri.ToString())
+            :asset->SetupFromFilename(uri.raw,false);
+        if(!setup_ok)
         {
             delete asset;
             return TextureHandle();

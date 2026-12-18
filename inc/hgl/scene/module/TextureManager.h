@@ -395,7 +395,8 @@ public: // Progressive Mip streaming
                                  void *user_data=nullptr,
                                  uint32 source_width=0,uint32 source_height=0,
                                  uint32 source_first_level_bytes=0,
-                                 uint32 layer_base=0,uint32 layer_count=0);
+                                 uint32 layer_base=0,uint32 layer_count=0,
+                                 uint32 upload_offset_y=0,uint32 upload_width=0,uint32 upload_height=0);
 
 public: // Async Upload Queue
 

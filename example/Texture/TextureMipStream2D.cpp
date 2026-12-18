@@ -86,6 +86,13 @@ public:
         if (!stream_handle.IsValid()) return false;
         TextureMipStreamer *streamer = tex_manager->GetMipStreamer();
         if (!streamer) return false;
+        TextureMipStreamBudget budget;
+        budget.io_bytes_per_frame = 64u * 1024u;
+        budget.upload_bytes_per_frame = 64u * 1024u;
+        budget.max_inflight_bytes = 128u * 1024u;
+        budget.max_requests_per_frame = 2u;
+        budget.max_upload_tasks_per_frame = 1u;
+        streamer->SetBudget(budget);
         streamer->SetDemand(stream_handle, 64, true);
 
         quad_asset = PrimitiveAsset(geometry, &recipe, PrimitiveType::Triangles);
