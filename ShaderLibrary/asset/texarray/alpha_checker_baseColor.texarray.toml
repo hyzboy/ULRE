@@ -7,9 +7,12 @@
 # `mipmaps = 1` 是**必要**覆盖：这张纹理只作 alpha 判定，缩小采样时若走 mip 链
 # 会把黑白混成灰、镂空边缘糊掉。默认（0）会跟着第 0 层文件的 mip 数走，不行。
 
-schema = 1
+schema = 2
 name = "alpha_checker_baseColor"
+width = 256
+height = 256
+format = "RGBA8UN"
 mipmaps = 1
-
+mip_policy = "source"
 [[layers]]
 uri = "pack(res):image/pbr/AlphaChecker/baseColor.Tex2D"

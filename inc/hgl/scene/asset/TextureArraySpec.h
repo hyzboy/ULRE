@@ -31,10 +31,14 @@
  * uri  = "file:res/image/pbr/Concrete_Plain/baseColor.Tex2D"
  * ```
  *
- * ── 为什么不留 `width` / `height` / `format` ─────────────────────────────────
- * 这三样都能从**第 0 层文件**读出来，写进文件就是第二份真源，改贴图尺寸时必然不同步。
- * 只有 `mipmaps` 留了可选覆盖：数组的 mip 数影响「只写了 mip0 的层」在缩小采样时的
- * 表现，个别用法（alpha test 遮罩）需要钉死成 1 层 mip，不能跟着探针走。
+ * ── 模式 2 的显式契约 ────────────────────────────────────────────────────────
+ * `width` / `height` / `format` / `mipmaps` / `mip_policy` 是数组级必填声明。数组在
+ * 读取任何层之前就能准备缓冲和预算，不再为了取得元数据创建第 0 层 GPU 探针。
+ * 每层实际头信息必须满足该契约，不一致即整组失败。详见
+ * `doc/texture-array-asset-contract.md`。
+ *
+ * 作者态可选保存工具维护的 `id`、层 `guid` 与 `content_hash`；发布态只保留数组
+ * 契约、身份和有序层 GUID。
  */
 
 namespace hgl::scene

@@ -3,8 +3,13 @@
 # near 配方走 2D 数组（材质里按 `layer` 采样），far 配方走单张 2D 纹理
 # （同一份文件的平铺语义）。所以两张纹理都在，但只有 near 这张需要数组规约。
 
-schema = 1
+schema = 2
 name = "single_sphere_near_baseColor"
+width = 1024
+height = 1024
+format = "BC7UN"
+mipmaps = 9
+mip_policy = "source"
 
 [[layers]]
 uri = "pack(res):image/pbr/Concrete_Plain/baseColor.Tex2D"

@@ -66,7 +66,7 @@ namespace
     /// 顶层 schema/name/mipmaps + 若干层，拼成一份合法规约文本。
     AnsiString MakeSpec(int layer_count, const char *name = "unit_test_array")
     {
-        AnsiString text("schema = 1\nname = \"");
+        AnsiString text("schema = 2\nwidth = 16\nheight = 16\nformat = \"RGBA8UN\"\nmipmaps = 1\nmip_policy = \"source\"\nname = \"");
         text += name;
         text += "\"\n";
 
@@ -95,22 +95,24 @@ namespace
         const char *path;
         const char *name;
         int         layers;
-        uint32_t    mipmaps;   ///<0 = 由首层探针决定
+        uint32_t    width;
+        uint32_t    height;
+        const char *format;
+        uint32_t    mipmaps;
+        const char *mip_policy;
     };
 
     const FileLedger kLedger[] =
     {
-        // PBRSpheres + CascadeShadowMap 共用的 10x10 贴图集
-        { "ShaderLibrary/asset/texarray/pbr_10x10_baseColor.texarray.toml", "pbr_10x10_baseColor", 10, 0 },
-        { "ShaderLibrary/asset/texarray/pbr_10x10_normal.texarray.toml",    "pbr_10x10_normal",    10, 0 },
-
-        // alpha test 遮罩：必须钉死 mip=1，否则缩小采样把黑白混成灰
-        { "ShaderLibrary/asset/texarray/alpha_checker_baseColor.texarray.toml", "alpha_checker_baseColor", 1, 1 },
-        { "ShaderLibrary/asset/texarray/alpha_checker_white.texarray.toml",     "alpha_checker_white",     1, 1 },
-
-        // SingleSphereMaterialSwitch 的 near 材质
-        { "ShaderLibrary/asset/texarray/single_sphere_near_baseColor.texarray.toml", "single_sphere_near_baseColor", 1, 0 },
-        { "ShaderLibrary/asset/texarray/single_sphere_near_normal.texarray.toml",    "single_sphere_near_normal",    1, 0 },
+        { "ShaderLibrary/asset/texarray/pbr_10x10_baseColor.texarray.toml", "pbr_10x10_baseColor", 10, 1024, 1024, "BC7UN", 9, "source" },
+        { "ShaderLibrary/asset/texarray/pbr_10x10_normal.texarray.toml",    "pbr_10x10_normal",    10, 1024, 1024, "BC5UN", 9, "source" },
+        { "ShaderLibrary/asset/texarray/alpha_checker_baseColor.texarray.toml", "alpha_checker_baseColor", 1, 256, 256, "RGBA8UN", 1, "source" },
+        { "ShaderLibrary/asset/texarray/alpha_checker_white.texarray.toml",     "alpha_checker_white",     1, 256, 256, "RGBA8UN", 1, "source" },
+        { "ShaderLibrary/asset/texarray/single_sphere_near_baseColor.texarray.toml", "single_sphere_near_baseColor", 1, 1024, 1024, "BC7UN", 9, "source" },
+        { "ShaderLibrary/asset/texarray/single_sphere_near_normal.texarray.toml",    "single_sphere_near_normal",    1, 1024, 1024, "BC5UN", 9, "source" },
+        { "ShaderLibrary/asset/texarray/freepik_icons.texarray.toml", "freepik_icons", 4, 512, 512, "BC7UN", 8, "source" },
+        { "ShaderLibrary/asset/texarray/mip_levels_bc7.texarray.toml", "mip_levels_bc7", 1, 256, 256, "BC7UN", 7, "source" },
+        { "ShaderLibrary/asset/texarray/mip_levels_rgba8.texarray.toml", "mip_levels_rgba8", 1, 256, 256, "RGBA8UN", 9, "source" },
     };
 
     bool TestRealFiles()
@@ -134,7 +136,9 @@ namespace
 
             Check(spec.name == entry.name, "规约名与文件名主干一致");
             Check(spec.layers.GetCount() == entry.layers, "层数与台账一致");
-            Check(spec.mipmaps == entry.mipmaps, "mipmaps 覆盖与台账一致");
+            Check(spec.width == entry.width && spec.height == entry.height, "尺寸与台账一致");
+            Check(spec.format == entry.format, "格式与台账一致");
+            Check(spec.mipmaps == entry.mipmaps && spec.mip_policy == entry.mip_policy, "mip 契约与台账一致");
             Check(spec.schema == scene::kTextureArraySpecSchema, "schema 与引擎版本一致");
 
             // 每层都是磁盘纹理，且名字非空
@@ -157,7 +161,7 @@ namespace
     /// 2. 缺省层名带父目录，10 层同文件名也不撞车。
     bool TestDefaultLayerName()
     {
-        AnsiString text("schema = 1\nname = \"naming\"\n");
+        AnsiString text("schema = 2\nwidth = 16\nheight = 16\nformat = \"RGBA8UN\"\nmipmaps = 1\nmip_policy = \"source\"\nname = \"naming\"\n");
         text += "\n[[layers]]\nuri = \"file:res/image/pbr/Concrete_Plain/baseColor.Tex2D\"\n";
         text += "\n[[layers]]\nuri = \"file:res/image/pbr/Fresco_Decor_Wallpaper/baseColor.Tex2D\"\n";
 
@@ -172,7 +176,7 @@ namespace
         Check(spec.layers[1]->name == "Fresco_Decor_Wallpaper/baseColor", "次层名 = 父目录/主干");
 
         // 显式写的 name 优先于推导值
-        AnsiString explicit_text("schema = 1\nname = \"explicit\"\n");
+        AnsiString explicit_text("schema = 2\nwidth = 16\nheight = 16\nformat = \"RGBA8UN\"\nmipmaps = 1\nmip_policy = \"source\"\nname = \"explicit\"\n");
         explicit_text += "\n[[layers]]\nname = \"first\"\nuri = \"file:res/image/a/baseColor.Tex2D\"\n";
         explicit_text += "\n[[layers]]\nuri = \"file:res/image/a/baseColor.Tex2D\"\n";
 
@@ -204,35 +208,35 @@ namespace
             { "schema = 2\nname = \"a\"\n[[layers]]\nuri = \"file:x/baseColor.Tex2D\"\n",
               scene::TextureArraySpecParseResult::InvalidValue, "schema 版本不符被拒" },
 
-            { "schema = 1\n[[layers]]\nuri = \"file:x/baseColor.Tex2D\"\n",
+            { "schema = 2\nwidth = 16\nheight = 16\nformat = \"RGBA8UN\"\nmipmaps = 1\nmip_policy = \"source\"\n[[layers]]\nuri = \"file:x/baseColor.Tex2D\"\n",
               scene::TextureArraySpecParseResult::InvalidValue, "缺 name 被拒" },
 
-            { "schema = 1\nname = \"\"\n[[layers]]\nuri = \"file:x/baseColor.Tex2D\"\n",
+            { "schema = 2\nwidth = 16\nheight = 16\nformat = \"RGBA8UN\"\nmipmaps = 1\nmip_policy = \"source\"\nname = \"\"\n[[layers]]\nuri = \"file:x/baseColor.Tex2D\"\n",
               scene::TextureArraySpecParseResult::InvalidValue, "空 name 被拒" },
 
-            { "schema = 1\nname = \"a\"\n",
+            { "schema = 2\nwidth = 16\nheight = 16\nformat = \"RGBA8UN\"\nmipmaps = 1\nmip_policy = \"source\"\nname = \"a\"\n",
               scene::TextureArraySpecParseResult::InvalidValue, "缺 layers 被拒" },
 
-            { "schema = 1\nname = \"a\"\nlayers = []\n",
+            { "schema = 2\nwidth = 16\nheight = 16\nformat = \"RGBA8UN\"\nmipmaps = 1\nmip_policy = \"source\"\nname = \"a\"\nlayers = []\n",
               scene::TextureArraySpecParseResult::InvalidValue, "空 layers 被拒" },
 
-            { "schema = 1\nname = \"a\"\nmipmaps = 33\n[[layers]]\nuri = \"file:x/baseColor.Tex2D\"\n",
+            { "schema = 2\nwidth = 16\nheight = 16\nformat = \"RGBA8UN\"\nmipmaps = 1\nmip_policy = \"source\"\nname = \"a\"\nmipmaps = 33\n[[layers]]\nuri = \"file:x/baseColor.Tex2D\"\n",
               scene::TextureArraySpecParseResult::InvalidValue, "mipmaps 越界被拒" },
 
-            { "schema = 1\nname = \"a\"\n[[layers]]\nuri = \"rt:GBuffer:depth\"\n",
+            { "schema = 2\nwidth = 16\nheight = 16\nformat = \"RGBA8UN\"\nmipmaps = 1\nmip_policy = \"source\"\nname = \"a\"\n[[layers]]\nuri = \"rt:GBuffer:depth\"\n",
               scene::TextureArraySpecParseResult::InvalidValue, "rt: 层被拒" },
 
-            { "schema = 1\nname = \"a\"\n[[layers]]\nuri = \"texarray:@other\"\n",
+            { "schema = 2\nwidth = 16\nheight = 16\nformat = \"RGBA8UN\"\nmipmaps = 1\nmip_policy = \"source\"\nname = \"a\"\n[[layers]]\nuri = \"texarray:@other\"\n",
               scene::TextureArraySpecParseResult::InvalidValue, "嵌套数组被拒" },
 
-            { "schema = 1\nname = \"a\"\n[[layers]]\nuri = \"file:x/baseColor.Tex2D\"\n"
+            { "schema = 2\nwidth = 16\nheight = 16\nformat = \"RGBA8UN\"\nmipmaps = 1\nmip_policy = \"source\"\nname = \"a\"\n[[layers]]\nuri = \"file:x/baseColor.Tex2D\"\n"
               "\n[[layers]]\nuri = \"file:x/baseColor.Tex2D\"\n",
               scene::TextureArraySpecParseResult::InvalidValue, "层名重复被拒" },
 
-            { "schema = 1\nname = \"a\"\nunknown = 1\n[[layers]]\nuri = \"file:x/baseColor.Tex2D\"\n",
+            { "schema = 2\nwidth = 16\nheight = 16\nformat = \"RGBA8UN\"\nmipmaps = 1\nmip_policy = \"source\"\nname = \"a\"\nunknown = 1\n[[layers]]\nuri = \"file:x/baseColor.Tex2D\"\n",
               scene::TextureArraySpecParseResult::UnknownKey, "未知根键被拒" },
 
-            { "schema = 1\nname = \"a\"\n[[layers]]\nsource = \"file:x/baseColor.Tex2D\"\n",
+            { "schema = 2\nwidth = 16\nheight = 16\nformat = \"RGBA8UN\"\nmipmaps = 1\nmip_policy = \"source\"\nname = \"a\"\n[[layers]]\nsource = \"file:x/baseColor.Tex2D\"\n",
               scene::TextureArraySpecParseResult::UnknownKey, "未知层键被拒" },
         };
 

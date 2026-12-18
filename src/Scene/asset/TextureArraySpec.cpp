@@ -256,6 +256,33 @@ namespace hgl::scene
             }
         }
 
+        if (const hgl::serialize::Value *layers_node = root.FindFieldExact("layers"))
+        {
+            if (layers_node->IsArray())
+            {
+                for (int i = 0; i < layers_node->GetElementCount(); ++i)
+                {
+                    const hgl::serialize::Value *layer_node = layers_node->GetElement(i);
+                    if (!layer_node || !layer_node->IsTable())
+                        continue;
+
+                    for (int k = 0; k < layer_node->GetFieldCount(); ++k)
+                    {
+                        const char *key = layer_node->GetFieldName(k);
+                        if (!key)
+                            continue;
+                        const AnsiString key_name(key);
+                        if (!IsAllowedLayerKey(key_name))
+                        {
+                            Fail(out_error,result,TextureArraySpecParseResult::UnknownKey,
+                                 MakeField("layers",i,key_name.c_str()),"规约里没有这个键");
+                            return result;
+                        }
+                    }
+                }
+            }
+        }
+
         // ── schema ────────────────────────────────────────────────────────
         const hgl::serialize::Value *schema_node=root.FindFieldExact("schema");
         int64_t schema_value=0;
@@ -267,7 +294,7 @@ namespace hgl::scene
             return result;
         }
 
-        if(schema_value!=kTextureArraySpecSchema && schema_value!=1)
+        if(schema_value!=kTextureArraySpecSchema)
         {
             Fail(out_error,result,TextureArraySpecParseResult::InvalidValue,
                  AnsiString("schema"),
@@ -437,167 +464,7 @@ namespace hgl::scene
             return TextureArraySpecParseResult::OK;
         }
 
-        // ── name ──────────────────────────────────────────────────────────
-        const hgl::serialize::Value *name_node=root.FindFieldExact("name");
-
-        if(!name_node||!name_node->IsString()||name_node->GetString().IsEmpty())
-        {
-            Fail(out_error,result,TextureArraySpecParseResult::InvalidValue,
-                 AnsiString("name"),"必须是非空字符串");
-            return result;
-        }
-
-        out.name=ToAnsi(name_node->GetString());
-
-        // ── mipmaps（可选，0 = 由第 0 层探针决定）────────────────────────────
-        if(const hgl::serialize::Value *mip_node=root.FindFieldExact("mipmaps"))
-        {
-            int64_t mip_value=0;
-
-            if(!mip_node->GetInt(mip_value)||mip_value<0||mip_value>32)
-            {
-                Fail(out_error,result,TextureArraySpecParseResult::InvalidValue,
-                     AnsiString("mipmaps"),"必须是 0..32 的整数（0 = 由首层决定）");
-                return result;
-            }
-
-            out.mipmaps=static_cast<uint32_t>(mip_value);
-        }
-
-        // ── layers ────────────────────────────────────────────────────────
-        const hgl::serialize::Value *layers_node=root.FindFieldExact("layers");
-
-        if(!layers_node||!layers_node->IsArray())
-        {
-            Fail(out_error,result,TextureArraySpecParseResult::InvalidValue,
-                 AnsiString("layers"),"必须存在且是数组（写成 [[layers]]）");
-            return result;
-        }
-
-        const int layer_count=layers_node->GetElementCount();
-
-        if(layer_count<=0)
-        {
-            Fail(out_error,result,TextureArraySpecParseResult::InvalidValue,
-                 AnsiString("layers"),"至少要有一层");
-            return result;
-        }
-
-        if(layer_count>kTextureArrayMaxLayers)
-        {
-            Fail(out_error,result,TextureArraySpecParseResult::InvalidValue,
-                 AnsiString("layers"),
-                 AnsiString("层数超过上限 ")+AnsiString::numberOf(static_cast<uint>(kTextureArrayMaxLayers)));
-            return result;
-        }
-
-        for(int i=0;i<layer_count;i++)
-        {
-            const hgl::serialize::Value *layer_node=layers_node->GetElement(i);
-
-            if(!layer_node||!layer_node->IsTable())
-            {
-                Fail(out_error,result,TextureArraySpecParseResult::InvalidValue,
-                     MakeField("layers",i),"必须是表（写成 [[layers]]）");
-                return result;
-            }
-
-            for(int k=0;k<layer_node->GetFieldCount();k++)
-            {
-                const char *key=layer_node->GetFieldName(k);
-
-                if(!key)
-                    continue;
-
-                const AnsiString key_name(key);
-
-                if(!IsAllowedLayerKey(key_name))
-                {
-                    Fail(out_error,result,TextureArraySpecParseResult::UnknownKey,
-                         MakeField("layers",i,key_name.c_str()),
-                         "规约里没有这个键");
-                    return result;
-                }
-            }
-
-            TextureArrayLayerSpec layer;
-
-            const hgl::serialize::Value *uri_node=layer_node->FindFieldExact("uri");
-
-            if(!uri_node||!uri_node->IsString()||uri_node->GetString().IsEmpty())
-            {
-                Fail(out_error,result,TextureArraySpecParseResult::InvalidValue,
-                     MakeField("layers",i,"uri"),"必须是非空字符串");
-                return result;
-            }
-
-            layer.uri=ToOSString(uri_node->GetString());
-
-            const TextureURI parsed=TextureURI::Parse(layer.uri);
-
-            if(!parsed.IsValid())
-            {
-                Fail(out_error,result,TextureArraySpecParseResult::InvalidValue,
-                     MakeField("layers",i,"uri"),"不是可用的纹理 URI");
-                return result;
-            }
-
-            if(parsed.IsRenderTarget())
-            {
-                // 数组层是**建数组时一次性上传**的磁盘数据；RT 附件是另一张随时重建的纹理，
-                // 「把 RT 拷进数组某层」需要每帧回读，不属于层装配语义。
-                Fail(out_error,result,TextureArraySpecParseResult::InvalidValue,
-                     MakeField("layers",i,"uri"),"数组层不支持 rt: 来源（必须是磁盘纹理）");
-                return result;
-            }
-
-            if(parsed.IsTextureArray())
-            {
-                Fail(out_error,result,TextureArraySpecParseResult::InvalidValue,
-                     MakeField("layers",i,"uri"),"数组层不能又是另一个数组");
-                return result;
-            }
-
-            if(const hgl::serialize::Value *layer_name_node=layer_node->FindFieldExact("name"))
-            {
-                if(!layer_name_node->IsString()||layer_name_node->GetString().IsEmpty())
-                {
-                    Fail(out_error,result,TextureArraySpecParseResult::InvalidValue,
-                         MakeField("layers",i,"name"),"写了就必须是非空字符串");
-                    return result;
-                }
-
-                layer.name=ToAnsi(layer_name_node->GetString());
-            }
-            else
-                layer.name=MakeLayerNameFromURI(layer.uri);
-
-            if(layer.name.IsEmpty())
-            {
-                Fail(out_error,result,TextureArraySpecParseResult::InvalidValue,
-                     MakeField("layers",i,"name"),"无法从 URI 推出层名，请显式写 name");
-                return result;
-            }
-
-            for(int j=0;j<out.layers.GetCount();j++)
-            {
-                if(out.layers[j]->name==layer.name)
-                {
-                    Fail(out_error,result,TextureArraySpecParseResult::InvalidValue,
-                         MakeField("layers",i,"name"),
-                         AnsiString("层名重复（与第 ")
-                             +AnsiString::numberOf(static_cast<uint>(j))
-                             +" 层同名）："
-                             +layer.name);
-                    return result;
-                }
-            }
-
-            // `ManagedArray` 拥有指针（与 LevelSpec/MaterialRecipeSpec 同一套约定）
-            out.layers.Add(new TextureArrayLayerSpec(layer));
-        }
-
-        return TextureArraySpecParseResult::OK;
+        return TextureArraySpecParseResult::InvalidValue;
     }
 
     TextureArraySpecParseResult ParseTextureArraySpecFile(const OSString &path,

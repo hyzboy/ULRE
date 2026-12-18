@@ -4,9 +4,12 @@
 # 不能与 `alpha_checker_baseColor` 合并：棋盘那张的黑格 alpha=0，铺到地面上
 # 会连带把地面自己镂空掉。两张必须分开。
 
-schema = 1
+schema = 2
 name = "alpha_checker_white"
+width = 256
+height = 256
+format = "RGBA8UN"
 mipmaps = 1
-
+mip_policy = "source"
 [[layers]]
 uri = "pack(res):image/pbr/AlphaChecker/white.Tex2D"

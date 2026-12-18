@@ -4,8 +4,13 @@
 # 其余九个是 `normal.Tex2D`。原代码用「先试小写、不存在再试大写」兜这一点，
 # 现在这条差异直接体现在层清单里 —— 文件不存在会在装配时报错，不会静默少一层。
 
-schema = 1
+schema = 2
 name = "pbr_10x10_normal"
+width = 1024
+height = 1024
+format = "BC5UN"
+mipmaps = 9
+mip_policy = "source"
 
 [[layers]]
 uri = "pack(res):image/pbr/Concrete_Plain/normal.Tex2D"

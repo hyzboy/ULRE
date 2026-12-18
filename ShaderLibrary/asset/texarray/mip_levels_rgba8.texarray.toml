@@ -4,9 +4,12 @@
 # mip 级数显式写死 9 —— 不靠第 0 层探针推断（探针走 auto_mipmaps=true，
 # 级数是运行时生成策略的产物，不是资产事实）。
 
-schema = 1
+schema = 2
 name = "mip_levels_rgba8"
+width = 256
+height = 256
+format = "RGBA8UN"
 mipmaps = 9
-
+mip_policy = "source"
 [[layers]]
 uri = "pack(res):image/mipmaps/MipLevels.RGBA8.Tex2D"
