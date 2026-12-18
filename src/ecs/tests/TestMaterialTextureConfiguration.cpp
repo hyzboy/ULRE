@@ -63,6 +63,44 @@ namespace
         return handle_ok && readiness_ok;
     }
 
+    bool TestMipStreamingHandleIsolation()
+    {
+        TextureManager manager(nullptr);
+        TextureMipPolicy policy;
+        policy.max_dimension = 256;
+        policy.initial_mip_limit = 64;
+        TextureMipPolicy other = policy;
+        other.max_dimension = 128;
+
+        const OSString normal_first = OS_TEXT("identity-order-normal.Tex2D");
+        const TextureHandle ordinary = manager.CreateTextureAsset(normal_first, false);
+        const TextureHandle stream_after = manager.CreateMipStreamingTextureAsset(normal_first, policy);
+        const OSString stream_first = OS_TEXT("identity-order-stream.Tex2D");
+        const TextureHandle streamed = manager.CreateMipStreamingTextureAsset(stream_first, policy);
+        const TextureHandle ordinary_after = manager.CreateTextureAsset(stream_first, false);
+        const TextureHandle streamed_repeat = manager.CreateMipStreamingTextureAsset(stream_first, policy);
+        const TextureHandle streamed_other = manager.CreateMipStreamingTextureAsset(stream_first, other);
+
+        const OSString array_uri = OS_TEXT("texarray:@freepik_icons");
+        const TextureHandle array_ordinary = manager.CreateTextureAsset(array_uri, false);
+        const TextureHandle array_stream = manager.CreateMipStreamingTextureAsset(array_uri, policy);
+        TextureAsset *normal_asset = manager.ResolveTextureAsset(ordinary_after);
+        TextureAsset *stream_asset = manager.ResolveTextureAsset(stream_after);
+
+        const bool ok = ordinary.IsValid() && stream_after.IsValid() && streamed.IsValid()
+            && ordinary_after.IsValid() && streamed_repeat.IsValid() && streamed_other.IsValid()
+            && ordinary != stream_after && streamed != ordinary_after
+            && streamed == streamed_repeat && streamed != streamed_other
+            && normal_asset && !normal_asset->HasMipStreaming()
+            && stream_asset && stream_asset->HasMipStreaming()
+            && stream_asset->GetResourceId() != normal_asset->GetResourceId()
+            && array_ordinary.IsValid() && array_stream.IsValid() && array_ordinary != array_stream
+            && manager.CreateTextureAsset(array_uri, false) == array_ordinary
+            && manager.CreateMipStreamingTextureAsset(array_uri, policy) == array_stream;
+        manager.Release();
+        return ok;
+    }
+
     bool TestMipmapHandleIdentity()
     {
         // T2：入口只交句柄。同一 (文件名, mipmap) 必须命中同一句柄，
@@ -97,6 +135,11 @@ int main()
     {
         GLogError(u8"Mipmap loading options did not produce distinct texture identities");
         return 9;
+    }
+    if (!TestMipStreamingHandleIsolation())
+    {
+        GLogError(u8"Mip streaming and ordinary texture handles were not isolated in both creation orders");
+        return 11;
     }
     if (!TestAsyncArrayHandleAndPerLayerReadiness())
     {

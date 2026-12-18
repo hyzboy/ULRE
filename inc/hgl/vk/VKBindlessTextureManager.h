@@ -97,7 +97,17 @@ namespace hgl::vk
          */
         bool admission_closed_ = false;
 
+        struct RetiredDescriptorBuffer
+        {
+            VkBuffer buffer = VK_NULL_HANDLE;
+            VkDeviceMemory memory = VK_NULL_HANDLE;
+            uint64_t safe_after_serial = UINT64_MAX;
+        };
+        ValueArray<RetiredDescriptorBuffer> retired_desc_buffers_;
+
     private:
+        bool CreateDescriptorBufferStorage(VkBuffer &buffer,VkDeviceMemory &memory,uint8_t *&mapped,VkDeviceAddress &address);
+        bool PrepareDescriptorBufferVersion(uint64_t retire_after_serial);
         bool InitDescriptorBuffer();
         /// 写 binding=1 的第 index 个 sampler 描述符（不触碰句柄所有权）。
         bool WriteSamplerDescriptor(uint32_t index, VkSampler samp);
@@ -204,7 +214,8 @@ namespace hgl::vk
          */
         bool UpdateTextureHandle(uint32_t tex_handle, Texture *tex);
 
-        bool RefreshRegisteredTexture(Texture *tex);
+        bool RefreshRegisteredTexture(Texture *tex,uint64_t retire_after_serial=UINT64_MAX);
+        void ReclaimRetiredDescriptorBuffers(uint64_t proven_completed_epoch);
 
         /**
          * 按纹理本体（`unique_id`）取它**当前占用**的 bindless 句柄（c24d）。

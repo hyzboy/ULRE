@@ -545,7 +545,8 @@ namespace hgl::scene
         {
             TextureAsset *exist=assets[i];
 
-            if (exist && exist->GetSourceKind() == uri.kind
+            if (exist && !exist->HasMipStreaming()
+                && exist->GetSourceKind() == uri.kind
                 && exist->GetAutoMipmaps() == auto_mipmaps
                 && MakeLoadedFileKey(exist->GetFilename()) == key)
             {
@@ -649,7 +650,7 @@ namespace hgl::scene
         {
             TextureAsset *exist=assets[i];
 
-            if (!exist || !exist->IsTextureArray())
+            if (!exist || !exist->IsTextureArray() || exist->HasMipStreaming())
                 continue;
 
             const OSString exist_path=ResolveTextureArraySpecPath(TextureURI::Parse(exist->GetTextureArrayURI()));

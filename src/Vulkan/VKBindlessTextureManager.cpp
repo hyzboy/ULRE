@@ -378,6 +378,23 @@ void BindlessTextureManager::Destroy()
         mapped_ptr_ = nullptr;
     }
 
+    for(int i=0;i<retired_desc_buffers_.GetCount();++i)
+    {
+        const RetiredDescriptorBuffer &r=retired_desc_buffers_[i];
+        Device *owner=Device::FromDevice(device_);
+        if(r.buffer)
+        {
+            vkDestroyBuffer(device_,r.buffer,nullptr);
+            if(owner) owner->UntrackObject(VK_OBJECT_TYPE_BUFFER,(uint64_t)(uintptr_t)r.buffer);
+        }
+        if(r.memory)
+        {
+            vkFreeMemory(device_,r.memory,nullptr);
+            if(owner) owner->UntrackObject(VK_OBJECT_TYPE_DEVICE_MEMORY,(uint64_t)(uintptr_t)r.memory);
+        }
+    }
+    retired_desc_buffers_.Clear();
+
     if (desc_buffer_ != VK_NULL_HANDLE)
     {
         vkDestroyBuffer(device_, desc_buffer_, nullptr);
@@ -455,12 +472,136 @@ uint32_t BindlessTextureManager::AllocateHandle(Texture *placeholder_tex)
     return tex_handle;
 }
 
-bool BindlessTextureManager::RefreshRegisteredTexture(Texture *tex)
+bool BindlessTextureManager::CreateDescriptorBufferStorage(VkBuffer &buffer,VkDeviceMemory &memory,
+                                                           uint8_t *&mapped,VkDeviceAddress &address)
+{
+    buffer=VK_NULL_HANDLE; memory=VK_NULL_HANDLE; mapped=nullptr; address=0;
+    if(!device_||!attr_||!attr_->physical_device||!layout_size_)
+        return false;
+    const auto &props=attr_->physical_device->GetDescriptorBufferProperties();
+    VkBufferCreateInfo buf_ci{};
+    buf_ci.sType=VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+    buf_ci.size=layout_size_;
+    buf_ci.usage=VK_BUFFER_USAGE_SAMPLER_DESCRIPTOR_BUFFER_BIT_EXT
+               |VK_BUFFER_USAGE_RESOURCE_DESCRIPTOR_BUFFER_BIT_EXT
+               |VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+    buf_ci.sharingMode=VK_SHARING_MODE_EXCLUSIVE;
+    if(vkCreateBuffer(device_,&buf_ci,nullptr,&buffer)!=VK_SUCCESS)
+        return false;
+    Device *owner=Device::FromDevice(device_);
+    if(owner) owner->TrackObject(VK_OBJECT_TYPE_BUFFER,(uint64_t)(uintptr_t)buffer,"BindlessDescriptorBuffer");
+    VkMemoryRequirements req{};
+    vkGetBufferMemoryRequirements(device_,buffer,&req);
+    uint32_t props_mask=VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT
+                       |VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+    int types=attr_->physical_device->GetMemoryType(req.memoryTypeBits,props_mask);
+    if(types<0)
+    {
+        props_mask=VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+        types=attr_->physical_device->GetMemoryType(req.memoryTypeBits,props_mask);
+    }
+    if(types<0) { vkDestroyBuffer(device_,buffer,nullptr); if(owner) owner->UntrackObject(VK_OBJECT_TYPE_BUFFER,(uint64_t)(uintptr_t)buffer); buffer=VK_NULL_HANDLE; return false; }
+    VkMemoryAllocateFlagsInfo flags{};
+    flags.sType=VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO;
+    flags.flags=VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT;
+    VkMemoryAllocateInfo alloc{};
+    alloc.sType=VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+    alloc.pNext=&flags;
+    alloc.allocationSize=req.size;
+    alloc.memoryTypeIndex=(uint32_t)types;
+    if(vkAllocateMemory(device_,&alloc,nullptr,&memory)!=VK_SUCCESS)
+    {
+        vkDestroyBuffer(device_,buffer,nullptr);
+        if(owner) owner->UntrackObject(VK_OBJECT_TYPE_BUFFER,(uint64_t)(uintptr_t)buffer);
+        buffer=VK_NULL_HANDLE; return false;
+    }
+    if(owner) owner->TrackObject(VK_OBJECT_TYPE_DEVICE_MEMORY,(uint64_t)(uintptr_t)memory,"BindlessDescriptorMemory");
+    if(vkBindBufferMemory(device_,buffer,memory,0)!=VK_SUCCESS||
+       vkMapMemory(device_,memory,0,layout_size_,0,reinterpret_cast<void**>(&mapped))!=VK_SUCCESS)
+    {
+        if(memory!=VK_NULL_HANDLE) vkFreeMemory(device_,memory,nullptr);
+        if(owner) owner->UntrackObject(VK_OBJECT_TYPE_DEVICE_MEMORY,(uint64_t)(uintptr_t)memory);
+        vkDestroyBuffer(device_,buffer,nullptr);
+        if(owner) owner->UntrackObject(VK_OBJECT_TYPE_BUFFER,(uint64_t)(uintptr_t)buffer);
+        memory=VK_NULL_HANDLE; buffer=VK_NULL_HANDLE; mapped=nullptr; return false;
+    }
+    memset(mapped,0,(size_t)layout_size_);
+    VkBufferDeviceAddressInfo addr{};
+    addr.sType=VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO;
+    addr.buffer=buffer;
+    address=vkGetBufferDeviceAddress(device_,&addr);
+    if(!address)
+    {
+        vkUnmapMemory(device_,memory);
+        vkFreeMemory(device_,memory,nullptr);
+        if(owner) owner->UntrackObject(VK_OBJECT_TYPE_DEVICE_MEMORY,(uint64_t)(uintptr_t)memory);
+        vkDestroyBuffer(device_,buffer,nullptr);
+        if(owner) owner->UntrackObject(VK_OBJECT_TYPE_BUFFER,(uint64_t)(uintptr_t)buffer);
+        memory=VK_NULL_HANDLE; buffer=VK_NULL_HANDLE; mapped=nullptr; return false;
+    }
+    (void)props;
+    return true;
+}
+
+bool BindlessTextureManager::PrepareDescriptorBufferVersion(uint64_t retire_after_serial)
+{
+    if(!use_descriptor_buffer_)
+        return true;
+    if(!desc_buffer_||!mapped_ptr_||!layout_size_)
+        return false;
+    VkBuffer buffer=VK_NULL_HANDLE;
+    VkDeviceMemory memory=VK_NULL_HANDLE;
+    uint8_t *mapped=nullptr;
+    VkDeviceAddress address=0;
+    if(!CreateDescriptorBufferStorage(buffer,memory,mapped,address))
+        return false;
+    memcpy(mapped,mapped_ptr_,(size_t)layout_size_);
+    RetiredDescriptorBuffer retired{};
+    retired.buffer=desc_buffer_;
+    retired.memory=desc_memory_;
+    retired.safe_after_serial=retire_after_serial?retire_after_serial:UINT64_MAX;
+    retired_desc_buffers_.Add(retired);
+    desc_buffer_=buffer;
+    desc_memory_=memory;
+    mapped_ptr_=mapped;
+    desc_buffer_address_=address;
+    return true;
+}
+
+void BindlessTextureManager::ReclaimRetiredDescriptorBuffers(uint64_t proven_completed_epoch)
+{
+    if(!proven_completed_epoch)
+        return;
+    Device *owner=Device::FromDevice(device_);
+    for(int i=retired_desc_buffers_.GetCount()-1;i>=0;--i)
+    {
+        const RetiredDescriptorBuffer &r=retired_desc_buffers_[i];
+        if(r.safe_after_serial==UINT64_MAX||proven_completed_epoch<r.safe_after_serial)
+            continue;
+        if(r.buffer)
+        {
+            vkDestroyBuffer(device_,r.buffer,nullptr);
+            if(owner) owner->UntrackObject(VK_OBJECT_TYPE_BUFFER,(uint64_t)(uintptr_t)r.buffer);
+        }
+        if(r.memory)
+        {
+            vkFreeMemory(device_,r.memory,nullptr);
+            if(owner) owner->UntrackObject(VK_OBJECT_TYPE_DEVICE_MEMORY,(uint64_t)(uintptr_t)r.memory);
+        }
+        retired_desc_buffers_.Delete(i,1);
+    }
+}
+
+bool BindlessTextureManager::RefreshRegisteredTexture(Texture *tex,uint64_t retire_after_serial)
 {
     if (!tex || !IsValid())
         return false;
     const uint32_t *cached = tex_cache_.GetValuePointer(tex->GetUniqueID());
-    return cached ? UpdateTextureHandle(*cached, tex) : false;
+    if(!cached)
+        return false;
+    if(use_descriptor_buffer_&&!PrepareDescriptorBufferVersion(retire_after_serial))
+        return false;
+    return UpdateTextureHandle(*cached, tex);
 }
 
 bool BindlessTextureManager::UpdateTextureHandle(uint32_t tex_handle, Texture *tex)

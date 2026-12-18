@@ -218,6 +218,9 @@ namespace hgl::scene
         /** 获取任务当前状态 */
         UploadTaskState GetTaskState(uint64_t task_id);
 
+        /// 统计尚未取得终态的、指向同一纹理的本队列上传任务（用于共享图像退休）。
+        uint32 CountUnfinishedTextureUploads(const vk::Texture *texture);
+
         /** 查找任务对象指针（注意多线程生命周期） */
         GpuUploadTask *FindTask(uint64_t task_id);
 

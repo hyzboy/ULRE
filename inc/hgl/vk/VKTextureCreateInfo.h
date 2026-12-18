@@ -370,6 +370,10 @@ struct TextureData
     uint32              published_mip_count;
     ValueArray<ImageView *> retired_array_views;
     uint32              miplevel;
+    uint32              image_layers;
+    ValueArray<VkImageLayout> subresource_layouts;
+    uint32              array_view_base_mip;
+    uint32              array_view_mip_count;
     VkImageTiling       tiling;
     ImageUsageFlags     usage;
     bool                owns_image;
@@ -392,6 +396,7 @@ public:
         memory=nullptr; image=VK_NULL_HANDLE; image_layout=VK_IMAGE_LAYOUT_UNDEFINED;
         image_view=nullptr; array_view=nullptr; miplevel=0; tiling=VK_IMAGE_TILING_OPTIMAL;
         usage=ImageUsageFlags{}; owns_image=true; published_base_mip=0; published_mip_count=0;
+        image_layers=1; array_view_base_mip=0; array_view_mip_count=0;
         main_view_handle=ImageViewHandle(); array_view_handle=ImageViewHandle();
         retired_array_views.Clear();
     }
@@ -406,6 +411,13 @@ public:
         published_mip_count=tci->target_mipmaps;
         retired_array_views.Clear();
         miplevel    =tci->target_mipmaps;
+        image_layers = tci->image_view ? tci->image_view->GetLayerCount()
+            : (tci->extent.depth ? tci->extent.depth : 1);
+        array_view_base_mip=0; array_view_mip_count=0;
+        if(!image_layers) image_layers=1;
+        subresource_layouts.Resize((int)(miplevel*image_layers));
+        for(int i=0;i<subresource_layouts.GetCount();++i)
+            subresource_layouts[i]=tci->image_layout;
         tiling      =VkImageTiling(tci->tiling);
         usage       =tci->usage;
         owns_image  =tci->owns_image;

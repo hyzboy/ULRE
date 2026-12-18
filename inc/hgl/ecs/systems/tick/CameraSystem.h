@@ -189,6 +189,9 @@ namespace hgl
             /// 世界当前解析不到相机 ⇒ nullptr。
             const graph::CameraInfo* ResolveActiveCameraInfo() const;
 
+            /// 只读快照：当前世界池内的全部活跃相机，用于多相机需求聚合等派生消费。
+            std::vector<CameraComponent *> GetSceneCameras() const { return CollectCameras(); }
+
         private:
 
             /// 收集所有摄像机组件 / Collect all camera components

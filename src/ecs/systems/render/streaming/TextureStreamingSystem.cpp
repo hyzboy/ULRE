@@ -138,24 +138,26 @@ namespace hgl::ecs
             const hgl::TextureHandle handle = tm->TakeTextureUploadHandle(task->task_id);
             scene::TextureAsset *asset = handle.IsValid() ? tm->ResolveTextureAsset(handle) : nullptr;
             const uint32 layer = task->target_base_layer;
-
-            if (!asset)
+            auto cleanup_shared = [&]()
             {
-                if (task->target_texture)
-                {
-                    scene::TextureLifecycleAccess::DiscardUnpublished(*tm, task->target_texture);
+                if (!task->target_texture
+                    || tm->CountPendingUploadsForTexture(task->target_texture) != 0)
+                    return;
+                if (asset && asset->GetTexture() == task->target_texture)
+                    asset->AbandonPendingArrayTexture();
+                if (scene::TextureLifecycleAccess::DiscardUnpublished(*tm, task->target_texture))
                     task->target_texture = nullptr;
-                }
+            };
+
+            if (!asset || asset->GetPayloadState() == PayloadState::LoadFailed)
+            {
+                cleanup_shared();
                 return;
             }
-
-            if (asset->GetPayloadState() == PayloadState::LoadFailed)
-                return;
 
             if (task->state == scene::UploadTaskState::Completed && task->target_texture)
             {
                 asset->SetTextureArrayLayerState(layer, scene::TextureArrayLayerState::Ready);
-
                 if (asset->GetTextureArrayLayerCount() > 0
                  && asset->GetTextureArrayReadyCount() >= asset->GetTextureArrayLayerCount())
                 {
@@ -167,24 +169,7 @@ namespace hgl::ecs
 
             asset->SetTextureArrayLayerState(layer, scene::TextureArrayLayerState::Failed);
             asset->FailAsyncLoad("数组层 GPU 上传未完成");
-
-            if (task->target_texture)
-            {
-                bool any_uploading = false;
-                for (uint32 i = 0; i < asset->GetTextureArrayLayerCount(); ++i)
-                {
-                    if (asset->GetTextureArrayLayerState(i) == scene::TextureArrayLayerState::UploadPending)
-                    {
-                        any_uploading = true;
-                        break;
-                    }
-                }
-                if (!any_uploading)
-                {
-                    scene::TextureLifecycleAccess::DiscardUnpublished(*tm, task->target_texture);
-                    task->target_texture = nullptr;
-                }
-            }
+            cleanup_shared();
         }
 
         bool ResolveArrayLayerSource(const OSString &uri, OSString &out_key, io::AsyncFileByteSource *&out_source)
@@ -853,7 +838,8 @@ namespace hgl::ecs
         {
             const hgl::TextureHandle handle = handle_table[i];
             scene::TextureAsset *asset = tex_manager->ResolveTextureAsset(handle);
-            if (!asset || !asset->IsTextureArray() || asset->IsReady() || asset->IsAsyncRequested())
+            if (!asset || !asset->IsTextureArray() || asset->HasMipStreaming()
+                || asset->IsReady() || asset->IsAsyncRequested())
                 continue;
 
             const PayloadState state = asset->GetPayloadState();
@@ -922,7 +908,8 @@ namespace hgl::ecs
                 continue;
 
             scene::TextureAsset *asset = tex_manager->ResolveTextureAsset(op->handle);
-            if (!asset || asset->IsReady() || asset->GetPayloadState() == PayloadState::LoadFailed)
+            if (!asset || asset->HasMipStreaming() || asset->IsReady()
+                || asset->GetPayloadState() == PayloadState::LoadFailed)
                 continue;
 
             // 每数组最多同时保留少量层在「读取/待上传」中：读取回调会立刻建 staging
@@ -1090,8 +1077,9 @@ namespace hgl::ecs
                 asset->SetTextureArrayLayerState(static_cast<uint32>(route.layer),
                                                 scene::TextureArrayLayerState::Failed);
                 asset->FailAsyncLoad("数组层上传任务提交失败");
-                if (op->array)
+                if (op->array && tex_manager->CountPendingUploadsForTexture(op->array) == 0)
                 {
+                    asset->AbandonPendingArrayTexture();
                     scene::TextureLifecycleAccess::DiscardUnpublished(*tex_manager, op->array);
                     op->array = nullptr;
                 }
@@ -1143,20 +1131,13 @@ namespace hgl::ecs
                     if (scene::TextureAsset *asset = tex_manager->ResolveTextureAsset(op->handle))
                         asset->FailAsyncLoad(route.is_spec ? "数组规约读取失败" : "数组层读取失败");
 
-                    if (op->array)
+                    if (op->array && tex_manager->CountPendingUploadsForTexture(op->array) == 0)
                     {
-                        bool any_uploading = false;
-                        for (int i = 0; i < op->layer_state.GetCount(); ++i)
-                            if (op->layer_state[i] == 2)
-                            {
-                                any_uploading = true;
-                                break;
-                            }
-                        if (!any_uploading)
-                        {
-                            scene::TextureLifecycleAccess::DiscardUnpublished(*tex_manager, op->array);
-                            op->array = nullptr;
-                        }
+                        if (scene::TextureAsset *asset = tex_manager->ResolveTextureAsset(op->handle))
+                            if (asset->GetTexture() == op->array)
+                                asset->AbandonPendingArrayTexture();
+                        scene::TextureLifecycleAccess::DiscardUnpublished(*tex_manager, op->array);
+                        op->array = nullptr;
                     }
                 }
             }
@@ -1217,14 +1198,7 @@ namespace hgl::ecs
                 scene::TextureAsset *asset = tex_manager->ResolveTextureAsset(op->handle);
                 const bool published = asset && asset->IsReady() && asset->GetTexture() == op->array;
 
-                bool any_uploading = false;
-                for (int l = 0; l < op->layer_state.GetCount(); ++l)
-                    if (op->layer_state[l] == 2)
-                    {
-                        any_uploading = true;
-                        break;
-                    }
-
+                const bool any_uploading = tex_manager->CountPendingUploadsForTexture(op->array) != 0;
                 if (!published && !any_uploading)
                 {
                     if (asset && asset->GetTexture() == op->array)
@@ -1253,65 +1227,76 @@ namespace hgl::ecs
 
         if (auto *mip_streamer = tex_manager->GetMipStreamer())
         {
-            // ECS 自动需求：门禁之前遍历授权的可见候选，按包围球/缩放/相机距离估算屏幕需求。
-            // 显式 SetDemand/ClearDemand 的资产具有优先权，自动生产者不会覆盖。
+            // 自动需求先聚合到每个纹理的最大值，再统一提交；缺席候选会清除上一帧遗留的自动需求。
+            mip_streamer->BeginAutoDemand();
             if (context)
             {
                 auto camera_system = context->GetSystem<CameraSystem>();
-                CameraComponent *camera = camera_system ? camera_system->GetMainCameraComponent() : nullptr;
                 WorldRenderData &rd = context->RenderData();
                 MaterialAuthoringSideTable *authoring = rd.AuthoringMaterials();
-                if (camera && authoring)
+                if (camera_system && authoring)
                 {
-                    const float fov_deg = camera->fov > 1.0f && camera->fov < 179.0f ? camera->fov : 60.0f;
-                    const float fov_rad = fov_deg * 3.14159265358979323846f / 180.0f;
-                    const auto *vp = camera_system->GetViewportInfo();
-                    const uint32 vh = (vp && vp->GetViewportHeight() > 0) ? static_cast<uint32>(vp->GetViewportHeight()) : 720u;
-                    const glm::vec3 cam_pos(camera->position.x, camera->position.y, camera->position.z);
-                    glm::vec3 forward(camera->target.x - camera->position.x,
-                                      camera->target.y - camera->position.y,
-                                      camera->target.z - camera->position.z);
-                    const float fl = glm::length(forward);
-                    forward = fl > 1e-4f ? forward / fl : glm::vec3(0.0f, 0.0f, -1.0f);
-                    const auto &entries = authoring->GetEntries();
-                    for (const auto &entry : entries)
+                    auto cameras = camera_system->GetSceneCameras();
+                    CameraComponent *main_camera = camera_system->GetMainCameraComponent();
+                    if (main_camera)
                     {
-                        const EntityID eid = entry.first;
-                        const MaterialData &md = const_cast<MaterialData &>(entry.second);
-                        glm::vec3 center(0.0f);
-                        float radius = 0.5f;
-                        if (auto *gd = context->GetGeometryData(eid))
+                        bool has_main = false;
+                        for (CameraComponent *c : cameras)
+                            if (c == main_camera) { has_main = true; break; }
+                        if (!has_main) cameras.push_back(main_camera);
+                    }
+                    const auto &entries = authoring->GetEntries();
+                    for (CameraComponent *camera : cameras)
+                    {
+                        if (!camera) continue;
+                        const float fov_deg = camera->fov > 1.0f && camera->fov < 179.0f ? camera->fov : 60.0f;
+                        const float fov_rad = fov_deg * 3.14159265358979323846f / 180.0f;
+                        const auto *vp = camera->viewport_info ? camera->viewport_info : camera_system->GetViewportInfo();
+                        const uint32 vh = (vp && vp->GetViewportHeight() > 0) ? static_cast<uint32>(vp->GetViewportHeight()) : 720u;
+                        const glm::vec3 cam_pos(camera->position.x, camera->position.y, camera->position.z);
+                        glm::vec3 forward(camera->target.x - camera->position.x,
+                                          camera->target.y - camera->position.y,
+                                          camera->target.z - camera->position.z);
+                        const float fl = glm::length(forward);
+                        forward = fl > 1e-4f ? forward / fl : glm::vec3(0.0f, 0.0f, -1.0f);
+                        for (const auto &entry : entries)
                         {
+                            const EntityID eid = entry.first;
+                            const MaterialData &md = entry.second;
+                            glm::vec3 center(0.0f);
+                            float radius = 0.5f;
                             const glm::mat4 m = context->Spatial().GetTransformByEntity(eid).GetWorldMatrix();
                             center = glm::vec3(m[3]);
-                            radius = gd->GetBoundingRadius();
-                            float ms = 1.0f;
-                            for (int c = 0; c < 3; ++c)
+                            if (auto *gd = context->GetGeometryData(eid))
                             {
-                                const float sc = glm::length(glm::vec3(m[c]));
-                                if (sc > ms) ms = sc;
+                                radius = gd->GetBoundingRadius();
+                                float ms = 1.0f;
+                                for (int c = 0; c < 3; ++c)
+                                {
+                                    const float sc = glm::length(glm::vec3(m[c]));
+                                    if (sc > ms) ms = sc;
+                                }
+                                radius *= ms;
                             }
-                            radius *= ms;
-                        }
-                        else
-                        {
-                            const glm::mat4 m = context->Spatial().GetTransformByEntity(eid).GetWorldMatrix();
-                            center = glm::vec3(m[3]);
-                        }
-                        const glm::vec3 delta = center - cam_pos;
-                        const float dist = glm::length(delta);
-                        const bool in_front = dist < radius || glm::dot(delta, forward) >= -radius;
-                        const bool active = in_front && (camera->far_plane <= 0.0f || dist - radius <= camera->far_plane);
-                        const float demand_distance = dist > radius ? dist - radius : 0.01f;
-                        for (const auto &res : md.named_texture_resources)
-                        {
-                            if (!res.second.texture.IsValid()) continue;
-                            mip_streamer->SetScreenDemand(res.second.texture, radius * 2.0f, demand_distance,
-                                fov_rad, vh, 1.0f, active, false);
+                            const glm::vec3 delta = center - cam_pos;
+                            const float dist = glm::length(delta);
+                            const bool in_front = dist < radius || glm::dot(delta, forward) >= -radius;
+                            const bool active = in_front && (camera->far_plane <= 0.0f || dist - radius <= camera->far_plane);
+                            const float demand_distance = dist > radius ? dist - radius : 0.01f;
+                            for (const auto &res : md.named_texture_resources)
+                            {
+                                if (!res.second.texture.IsValid()) continue;
+                                const uint32 dim = active
+                                    ? scene::EstimateTextureDemandDimension(radius * 2.0f, demand_distance,
+                                        fov_rad, vh, 1.0f, UINT32_MAX)
+                                    : 0u;
+                                mip_streamer->AccumulateAutoDemand(res.second.texture, dim, active);
+                            }
                         }
                     }
                 }
             }
+            mip_streamer->CommitAutoDemand();
             mip_streamer->Update(load_manager);
         }
         load_manager->Pump();       ///< ① 派发读盘完成回调（内部会提交 GPU 上传）

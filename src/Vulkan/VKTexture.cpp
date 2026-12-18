@@ -72,7 +72,8 @@ VkImageView TextureCube::GetBindlessArrayView()
     if(!data||!data->image_view)
         return VK_NULL_HANDLE;
 
-    if(data->array_view && data->array_view->GetBaseMipLevel()==data->published_base_mip)
+    if(data->array_view && data->array_view_base_mip==data->published_base_mip
+        && data->array_view_mip_count==data->published_mip_count)
         return data->array_view->GetImageView();
     if(data->array_view)
     {
@@ -82,6 +83,8 @@ VkImageView TextureCube::GetBindlessArrayView()
 
     VkExtent3D ext = data->image_view->GetExtent();
     ext.depth      = 1;
+    data->array_view_base_mip=data->published_base_mip;
+    data->array_view_mip_count=data->published_mip_count;
 
     data->array_view = CreateImageView(owner->GetOwnerVkDevice(),VK_IMAGE_VIEW_TYPE_CUBE_ARRAY,
                                                 data->image_view->GetFormat(),ext,
@@ -106,7 +109,8 @@ VkImageView Texture2D::GetBindlessArrayView()
     if(!data||!data->image_view)
         return VK_NULL_HANDLE;
 
-    if(data->array_view && data->array_view->GetBaseMipLevel()==data->published_base_mip)
+    if(data->array_view && data->array_view_base_mip==data->published_base_mip
+        && data->array_view_mip_count==data->published_mip_count)
         return data->array_view->GetImageView();
     if(data->array_view)
     {
@@ -116,6 +120,8 @@ VkImageView Texture2D::GetBindlessArrayView()
 
     VkExtent3D ext = data->image_view->GetExtent();
     ext.depth      = 1;      // 单层 2D_ARRAY view（layerCount = ext.depth）
+    data->array_view_base_mip=data->published_base_mip;
+    data->array_view_mip_count=data->published_mip_count;
 
     // sampled_usage=true：本视图专供 bindless 采样，深度模板格式必须只保留 DEPTH
     // aspect（VUID-VkDescriptorImageInfo-imageView-01976），否则采样行为未定义。
@@ -129,6 +135,30 @@ VkImageView Texture2D::GetBindlessArrayView()
     if(owner && data->array_view)
         data->array_view_handle = owner->RegisterImageView(data->array_view);   // c21-images
 
+    return data->array_view ? data->array_view->GetImageView() : VK_NULL_HANDLE;
+}
+
+VkImageView Texture2DArray::GetBindlessArrayView()
+{
+    if(!data||!data->image_view||!owner)
+        return VK_NULL_HANDLE;
+    if(data->array_view && data->array_view_base_mip==data->published_base_mip
+        && data->array_view_mip_count==data->published_mip_count)
+        return data->array_view->GetImageView();
+    if(data->array_view)
+    {
+        data->retired_array_views.Add(data->array_view);
+        data->array_view=nullptr;
+    }
+    VkExtent3D ext=data->image_view->GetExtent();
+    ext.depth=data->image_layers;
+    data->array_view_base_mip=data->published_base_mip;
+    data->array_view_mip_count=data->published_mip_count;
+    data->array_view=CreateImageView(owner->GetOwnerVkDevice(),VK_IMAGE_VIEW_TYPE_2D_ARRAY,
+        data->image_view->GetFormat(),ext,data->miplevel,data->image_view->GetAspectFlags(),
+        data->image,true,data->published_base_mip,data->published_mip_count);
+    if(data->array_view)
+        data->array_view_handle=owner->RegisterImageView(data->array_view);
     return data->array_view ? data->array_view->GetImageView() : VK_NULL_HANDLE;
 }
 }//namespace hgl::vk

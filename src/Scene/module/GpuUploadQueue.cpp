@@ -227,6 +227,178 @@ namespace hgl::scene
         bool          IsInitialized() const { return buffer_ != nullptr; }
     };
 
+    namespace
+    {
+        uint64 EstimateTextureCopyFaceBytes(VkFormat format, uint32 width, uint32 height)
+        {
+            if (!width || !height)
+                return 0;
+            if (vk::IsBlockCompressedFormat(format))
+            {
+                uint32 level_bytes = 0;
+                return vk::GetBlockCompressedLevelBytes(format, width, height, level_bytes)
+                    ? level_bytes : 0;
+            }
+            const uint64 tight = (uint64)vk::GetStrideByFormat(format) * width * height;
+            return tight < 8 ? 8 : tight;
+        }
+
+        uint64 EstimateTextureCopyAreaBytes(VkFormat format, uint32 width, uint32 height)
+        {
+            if (!width || !height)
+                return 0;
+            if (vk::IsBlockCompressedFormat(format))
+            {
+                uint32 level_bytes = 0;
+                return vk::GetBlockCompressedLevelBytes(format, width, height, level_bytes)
+                    ? level_bytes : 0;
+            }
+            return (uint64)vk::GetStrideByFormat(format) * width * height;
+        }
+
+        bool BuildProgressiveImageCopies(const GpuUploadTask *task, vk::Texture *tex,
+                                         ValueArray<VkBufferImageCopy> &out)
+        {
+            out.Clear();
+            if (!task || !tex || !task->tci || task->target_mip_count == 0)
+                return false;
+            const uint32 base_mip = task->target_base_mip;
+            const uint32 count = task->target_mip_count;
+            const uint32 base_layer = task->target_base_layer;
+            const uint32 layers = task->target_layer_count ? task->target_layer_count : 1;
+            if (!count || base_mip + count > tex->GetMipLevel()
+                || !layers || base_layer + layers > tex->GetLayerCount()
+                || task->auto_mipmaps)
+                return false;
+            const bool has_region = task->upload_region.width != 0 || task->upload_region.height != 0;
+            if (has_region && (count != 1 || layers != 1
+                || task->upload_region.width == 0 || task->upload_region.height == 0))
+                return false;
+            const uint64 payload_bytes = task->tci->total_bytes
+                ? task->tci->total_bytes
+                : (task->staging_buffer ? task->staging_buffer->GetSize() : 0);
+            if (!payload_bytes)
+                return false;
+
+            const VkFormat format = tex->GetFormat();
+            const uint32 first_w = task->source_extent.width ? task->source_extent.width : task->tci->extent.width;
+            const uint32 first_h = task->source_extent.height ? task->source_extent.height : task->tci->extent.height;
+            uint32 w = first_w;
+            uint32 h = first_h;
+            uint64 level_offset = 0;
+            if (!out.Reserve((int)(count * layers)))
+                return false;
+
+            for (uint32 i = 0; i < count; ++i)
+            {
+                const uint64 face_bytes = (i == 0 && task->source_level_bytes)
+                    ? task->source_level_bytes : EstimateTextureCopyFaceBytes(format, w, h);
+                if (!face_bytes || face_bytes > UINT64_MAX / layers || level_offset > payload_bytes
+                    || (!has_region && face_bytes * layers > payload_bytes - level_offset))
+                    return false;
+
+                for (uint32 l = 0; l < layers; ++l)
+                {
+                    uint32 extent_w = w;
+                    uint32 extent_h = h;
+                    uint32 offset_y = 0;
+                    if (has_region)
+                    {
+                        if (i != 0) return false;
+                        extent_w = task->upload_region.width;
+                        extent_h = task->upload_region.height;
+                        offset_y = task->upload_offset_y;
+                    }
+                    if (!extent_w || !extent_h || extent_w > w || extent_h > h
+                        || offset_y > h - extent_h)
+                        return false;
+                    const uint64 area_bytes = EstimateTextureCopyAreaBytes(format, extent_w, extent_h);
+                    if (!area_bytes) return false;
+                    const uint64 source_offset = level_offset + face_bytes * l;
+                    if (source_offset > payload_bytes || area_bytes > payload_bytes - source_offset)
+                        return false;
+
+                    VkBufferImageCopy bic{};
+                    bic.bufferOffset = task->ring_offset + source_offset;
+                    bic.imageSubresource.aspectMask = tex->GetAspect();
+                    bic.imageSubresource.mipLevel = base_mip + i;
+                    bic.imageSubresource.baseArrayLayer = base_layer + l;
+                    bic.imageSubresource.layerCount = 1;
+                    bic.imageOffset = {0, static_cast<int32_t>(offset_y), 0};
+                    bic.imageExtent = {extent_w, extent_h, 1};
+                    out.Add(bic);
+                }
+
+                level_offset += face_bytes * layers;
+                if (w > 1) w >>= 1;
+                if (h > 1) h >>= 1;
+            }
+            return out.GetCount() > 0;
+        }
+
+        void TransitionProgressiveSubresources(vk::TextureCmdBuffer *cmd, vk::Texture *tex,
+                                               const GpuUploadTask *task, bool to_transfer,
+                                               bool transfer_queue)
+        {
+            const uint32 base_mip = task->target_base_mip;
+            const uint32 count = task->target_mip_count;
+            const uint32 base_layer = task->target_base_layer;
+            const uint32 layers = task->target_layer_count ? task->target_layer_count : 1;
+            for (uint32 mip = 0; mip < count; ++mip)
+            {
+                for (uint32 layer = 0; layer < layers; ++layer)
+                {
+                    VkImageSubresourceRange range{};
+                    range.aspectMask = tex->GetAspect();
+                    range.baseMipLevel = base_mip + mip;
+                    range.levelCount = 1;
+                    range.baseArrayLayer = base_layer + layer;
+                    range.layerCount = 1;
+                    const VkImageLayout old_layout = tex->GetSubresourceLayout(range.baseMipLevel, range.baseArrayLayer);
+                    if (to_transfer)
+                    {
+                        VkPipelineStageFlags2 src_stage = transfer_queue
+                            ? VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT : VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+                        VkAccessFlags2 src_access = transfer_queue
+                            ? VK_ACCESS_2_NONE : VK_ACCESS_2_MEMORY_READ_BIT;
+                        if (old_layout == VK_IMAGE_LAYOUT_UNDEFINED)
+                        {
+                            src_stage = VK_PIPELINE_STAGE_2_NONE;
+                            src_access = VK_ACCESS_2_NONE;
+                        }
+                        else if (old_layout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)
+                        {
+                            src_stage = VK_PIPELINE_STAGE_2_COPY_BIT;
+                            src_access = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+                        }
+                        cmd->ImageMemoryBarrier2(tex->GetImage(), src_stage, VK_PIPELINE_STAGE_2_COPY_BIT,
+                            src_access, VK_ACCESS_2_TRANSFER_WRITE_BIT, old_layout,
+                            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, range);
+                    }
+                    else
+                    {
+                        cmd->ImageMemoryBarrier2(tex->GetImage(), VK_PIPELINE_STAGE_2_COPY_BIT,
+                            transfer_queue ? VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT : VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                            VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                            transfer_queue ? VK_ACCESS_2_NONE : VK_ACCESS_2_SHADER_READ_BIT,
+                            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, range);
+                    }
+                }
+            }
+        }
+
+        void CommitProgressiveSubresourceLayouts(vk::Texture *tex, const GpuUploadTask *task)
+        {
+            const uint32 upload_layers = task->target_layer_count ? task->target_layer_count : 1;
+            for (uint32 mip = 0; mip < task->target_mip_count; ++mip)
+                for (uint32 layer = 0; layer < upload_layers; ++layer)
+                    tex->SetSubresourceLayout(task->target_base_mip + mip,
+                                              task->target_base_layer + layer,
+                                              VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        }
+    }
+
     GpuUploadQueue::GpuUploadQueue(vk::Device *device)
         : device_(device)
     {
@@ -627,6 +799,25 @@ namespace hgl::scene
         return task_scheduler.State(task_id);
     }
 
+    uint32 GpuUploadQueue::CountUnfinishedTextureUploads(const vk::Texture *texture)
+    {
+        if (!texture) return 0;
+        MutexLock lock(&mutex_);
+        uint32 count = 0;
+        for (size_t p = 0; p < static_cast<size_t>(UploadPriority::Count); ++p)
+        {
+            ValueArray<GpuUploadTask *> &queued = task_scheduler.QueuedTasks(p);
+            for (int i = 0; i < queued.GetCount(); ++i)
+                if (queued[i] && queued[i]->target_texture == texture && !queued[i]->settled)
+                    ++count;
+        }
+        ValueArray<GpuUploadTask *> &inflight = task_scheduler.InFlightTasks();
+        for (int i = 0; i < inflight.GetCount(); ++i)
+            if (inflight[i] && inflight[i]->target_texture == texture && !inflight[i]->settled)
+                ++count;
+        return count;
+    }
+
     GpuUploadTask *GpuUploadQueue::FindTask(uint64_t task_id)
     {
         MutexLock lock(&mutex_);
@@ -928,71 +1119,21 @@ namespace hgl::scene
         subresource_range.aspectMask = tex->GetAspect();
         if (task->target_mip_count > 0)
         {
-            const uint32_t base_mip = task->target_base_mip;
-            const uint32_t count = task->target_mip_count;
-            if (base_mip + count > tex->GetMipLevel() || task->auto_mipmaps || count > 1 && task->upload_region.width != 0)
+            ValueArray<VkBufferImageCopy> copies;
+            if (!BuildProgressiveImageCopies(task, tex, copies))
             {
-                LogErrorF("[GpuUploadQueue] invalid progressive mip range task={}", static_cast<unsigned long long>(task->task_id));
+                LogErrorF("[GpuUploadQueue] invalid progressive mip/layer/region task={} base={} count={} mips={} layers={} at={} total_layers={} region={}x{} extent={}x{} src_bytes={} payload={} auto={}",
+                          static_cast<unsigned long long>(task->task_id), task->target_base_mip, task->target_mip_count,
+                          tex->GetMipLevel(), upload_layers, upload_base_layer, tex->GetLayerCount(),
+                          task->upload_region.width, task->upload_region.height,
+                          task->source_extent.width, task->source_extent.height,
+                          task->source_level_bytes, task->tci->total_bytes, task->auto_mipmaps);
                 return DispatchOutcome::Failed;
             }
-            subresource_range.baseMipLevel = base_mip;
-            subresource_range.levelCount = count;
-            subresource_range.baseArrayLayer = upload_base_layer;
-            subresource_range.layerCount = upload_layers;
-            transfer_cmd_buf_->ImageMemoryBarrier2(image, VK_PIPELINE_STAGE_2_NONE, VK_PIPELINE_STAGE_2_COPY_BIT,
-                VK_ACCESS_2_NONE, VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, subresource_range);
-            AutoDeleteArray<VkBufferImageCopy> copies(count);
-            copies.zero();
-            VkDeviceSize src_offset = task->ring_offset;
-            uint32_t w = task->source_extent.width ? task->source_extent.width : tci->extent.width;
-            uint32_t h = task->source_extent.height ? task->source_extent.height : tci->extent.height;
-            uint32_t bytes = task->source_level_bytes ? task->source_level_bytes : tci->mipmap_zero_total_bytes;
-            for (uint32_t i = 0; i < count; ++i)
-            {
-                VkBufferImageCopy &bic = copies[i];
-                bic.bufferOffset = src_offset;
-                bic.imageSubresource.aspectMask = tex->GetAspect();
-                bic.imageSubresource.mipLevel = base_mip + i;
-                bic.imageSubresource.baseArrayLayer = upload_base_layer;
-                bic.imageSubresource.layerCount = upload_layers;
-                bic.imageExtent.width = w;
-                bic.imageExtent.height = h;
-                bic.imageExtent.depth = 1;
-                if (i == 0 && task->upload_region.width != 0)
-                {
-                    bic.imageOffset.y = static_cast<int32_t>(task->upload_offset_y);
-                    bic.imageExtent.width = task->upload_region.width;
-                    bic.imageExtent.height = task->upload_region.height;
-                }
-                uint32_t level_bytes = 0;
-                VkDeviceSize stride = bytes;
-                if (vk::IsBlockCompressedFormat(tex->GetFormat()))
-                {
-                    if (!vk::GetBlockCompressedLevelBytes(tex->GetFormat(), w, h, level_bytes)) return DispatchOutcome::Failed;
-                    stride = level_bytes;
-                }
-                else
-                    stride = bytes < 8 ? 8 : bytes;
-                if (i == 0 && task->upload_region.width != 0)
-                    src_offset += (task->source_level_bytes ? task->source_level_bytes : tci->mipmap_zero_total_bytes);
-                else
-                    src_offset += cube_mip_major ? stride * 6 : stride * upload_layers;
-                const uint32 nw = w > 1 ? w >> 1 : 1;
-                const uint32 nh = h > 1 ? h >> 1 : 1;
-                if (!vk::IsBlockCompressedFormat(tex->GetFormat()))
-                {
-                    uint64 nb = bytes;
-                    if (nw != w) nb >>= 1;
-                    if (nh != h) nb >>= 1;
-                    bytes = static_cast<uint32>(nb < 8 ? 8 : nb);
-                }
-                w = nw; h = nh;
-            }
-            transfer_cmd_buf_->CopyBufferToImage(task->staging_buffer->GetBuffer(), image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, count, copies.data());
-            transfer_cmd_buf_->ImageMemoryBarrier2(image, VK_PIPELINE_STAGE_2_COPY_BIT, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
-                VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_ACCESS_2_NONE,
-                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, subresource_range);
+            TransitionProgressiveSubresources(transfer_cmd_buf_, tex, task, true, true);
+            transfer_cmd_buf_->CopyBufferToImage(task->staging_buffer->GetBuffer(), image,
+                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, copies.GetCount(), copies.GetData());
+            TransitionProgressiveSubresources(transfer_cmd_buf_, tex, task, false, true);
         }
         else {
         subresource_range.baseMipLevel = 0;
@@ -1076,8 +1217,6 @@ namespace hgl::scene
             return DispatchOutcome::Failed;
         }
 
-        tex->SetImageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-
         // upload lane：预览 signal 值（不推进游标；sem 为 null 时提交路径自动跳过 signal 项）；
         // 提交成功后才落地 ⇒ 等待方看到的每个值都已真正入队，失败也不会留下永不被 signal 的值
         const uint64_t lane_signal = upload_lane_ ? upload_lane_->PeekNextValue() : 0;
@@ -1090,12 +1229,18 @@ namespace hgl::scene
                 task->submission_token = sr.token;
                 task->submit_queue = transfer_queue_;
                 task->submit_cmd_buf = transfer_cmd_buf_;
+                if (task->target_mip_count > 0)
+                    CommitProgressiveSubresourceLayouts(tex, task);
+                tex->SetImageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
             }
             else if (!sr.IsDeterministicNotSubmitted())
             {
                 task->submit_unknown = true;
                 task->submit_queue = transfer_queue_;
                 task->submit_cmd_buf = transfer_cmd_buf_;
+                if (task->target_mip_count > 0)
+                    CommitProgressiveSubresourceLayouts(tex, task);
+                tex->SetImageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
                 task->state = UploadTaskState::InFlight;
                 task_scheduler.MarkInFlight(task);
                 return DispatchOutcome::Submitted;
@@ -1117,6 +1262,9 @@ namespace hgl::scene
             upload_lane_->CommitSignalValue(lane_signal);
             upload_lane_value_=lane_signal;
         }
+        if (task->target_mip_count > 0)
+            CommitProgressiveSubresourceLayouts(tex, task);
+        tex->SetImageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 
         task->state = UploadTaskState::InFlight;
         task_scheduler.MarkInFlight(task);
@@ -1249,31 +1397,21 @@ namespace hgl::scene
         subresource_range.aspectMask = tex->GetAspect();
         if (task->target_mip_count > 0)
         {
-            const uint32_t base_mip = task->target_base_mip;
-            const uint32_t count = task->target_mip_count;
-            if (base_mip + count > tex->GetMipLevel() || task->auto_mipmaps || count > 1 && task->upload_region.width != 0)
+            ValueArray<VkBufferImageCopy> copies;
+            if (!BuildProgressiveImageCopies(task, tex, copies))
+            {
+                LogErrorF("[GpuUploadQueue] invalid progressive mip/layer/region task={} base={} count={} mips={} layers={} at={} total_layers={} region={}x{} extent={}x{} src_bytes={} payload={} auto={}",
+                          static_cast<unsigned long long>(task->task_id), task->target_base_mip, task->target_mip_count,
+                          tex->GetMipLevel(), upload_layers, upload_base_layer, tex->GetLayerCount(),
+                          task->upload_region.width, task->upload_region.height,
+                          task->source_extent.width, task->source_extent.height,
+                          task->source_level_bytes, task->tci->total_bytes, task->auto_mipmaps);
                 return DispatchOutcome::Failed;
-            subresource_range.baseMipLevel = base_mip;
-            subresource_range.levelCount = count;
-            subresource_range.baseArrayLayer = upload_base_layer;
-            subresource_range.layerCount = upload_layers;
-            graphics_cmd_buf_->ImageMemoryBarrier2(image, VK_PIPELINE_STAGE_2_NONE, VK_PIPELINE_STAGE_2_COPY_BIT,
-                VK_ACCESS_2_NONE, VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, subresource_range);
-            VkBufferImageCopy bic{};
-            bic.bufferOffset = task->ring_offset;
-            bic.imageSubresource.aspectMask = tex->GetAspect();
-            bic.imageSubresource.mipLevel = base_mip;
-            bic.imageSubresource.baseArrayLayer = upload_base_layer;
-            bic.imageSubresource.layerCount = upload_layers;
-            bic.imageOffset = {0, static_cast<int32_t>(task->upload_offset_y), 0};
-            bic.imageExtent.width = task->upload_region.width ? task->upload_region.width : (task->source_extent.width ? task->source_extent.width : tci->extent.width);
-            bic.imageExtent.height = task->upload_region.height ? task->upload_region.height : (task->source_extent.height ? task->source_extent.height : tci->extent.height);
-            bic.imageExtent.depth = 1;
-            graphics_cmd_buf_->CopyBufferToImage(task->staging_buffer->GetBuffer(), image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bic);
-            graphics_cmd_buf_->ImageMemoryBarrier2(image, VK_PIPELINE_STAGE_2_COPY_BIT, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
-                VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_ACCESS_2_NONE,
-                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, subresource_range);
+            }
+            TransitionProgressiveSubresources(graphics_cmd_buf_, tex, task, true, false);
+            graphics_cmd_buf_->CopyBufferToImage(task->staging_buffer->GetBuffer(), image,
+                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, copies.GetCount(), copies.GetData());
+            TransitionProgressiveSubresources(graphics_cmd_buf_, tex, task, false, false);
         }
         else {
         subresource_range.baseMipLevel = 0;
@@ -1383,8 +1521,6 @@ namespace hgl::scene
             return DispatchOutcome::Failed;
         }
 
-        tex->SetImageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-
         if (task->require_submission_proof)
         {
             const vk::SubmitResult sr = graphics_queue_->SubmitDetailed(graphics_cmd_buf_, nullptr, 0, nullptr, 0);
@@ -1393,12 +1529,18 @@ namespace hgl::scene
                 task->submission_token = sr.token;
                 task->submit_queue = graphics_queue_;
                 task->submit_cmd_buf = graphics_cmd_buf_;
+                if (task->target_mip_count > 0)
+                    CommitProgressiveSubresourceLayouts(tex, task);
+                tex->SetImageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
             }
             else if (!sr.IsDeterministicNotSubmitted())
             {
                 task->submit_unknown = true;
                 task->submit_queue = graphics_queue_;
                 task->submit_cmd_buf = graphics_cmd_buf_;
+                if (task->target_mip_count > 0)
+                    CommitProgressiveSubresourceLayouts(tex, task);
+                tex->SetImageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
                 task->state = UploadTaskState::InFlight;
                 task_scheduler.MarkInFlight(task);
                 return DispatchOutcome::Submitted;
@@ -1412,6 +1554,10 @@ namespace hgl::scene
                      static_cast<unsigned long long>(task->task_id));
             return DispatchOutcome::Failed;
         }
+
+        if (task->target_mip_count > 0)
+            CommitProgressiveSubresourceLayouts(tex, task);
+        tex->SetImageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 
         task->state = UploadTaskState::InFlight;
         task_scheduler.MarkInFlight(task);

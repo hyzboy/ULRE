@@ -82,6 +82,24 @@ public:
     ImageView *                 GetImageView        ()      {return data?data->image_view:nullptr;}
 
     const uint32                GetMipLevel         ()const {return data?data->miplevel:0;}
+    const uint32                GetLayerCount       ()const {return data?data->image_layers:0;}
+    VkImageLayout GetSubresourceLayout(uint32 mip,uint32 layer)const
+    {
+        if(!data||!data->subresource_layouts.GetCount())return data?data->image_layout:VK_IMAGE_LAYOUT_UNDEFINED;
+        if(mip>=data->miplevel||layer>=data->image_layers)return VK_IMAGE_LAYOUT_UNDEFINED;
+        return data->subresource_layouts.GetData()[(int)(mip*data->image_layers+layer)];
+    }
+    void SetSubresourceLayout(uint32 mip,uint32 layer,VkImageLayout layout)
+    {
+        if(!data||mip>=data->miplevel||layer>=data->image_layers)return;
+        const int expected=(int)(data->miplevel*data->image_layers);
+        if(data->subresource_layouts.GetCount()<expected)
+        {
+            data->subresource_layouts.Resize(expected);
+            for(int i=0;i<expected;++i) data->subresource_layouts[i]=data->image_layout;
+        }
+        data->subresource_layouts[(int)(mip*data->image_layers+layer)]=layout;
+    }
     const uint32 GetPublishedMipBase()const{return data?data->published_base_mip:0;}
     const uint32 GetPublishedMipCount()const{return data?data->published_mip_count:0;}
     void PublishMipRange(uint32 base,uint32 count)
@@ -210,6 +228,9 @@ public:
     const uint32_t GetWidth ()const{return data?data->image_view->GetExtent().width:0;}
     const uint32_t GetHeight()const{return data?data->image_view->GetExtent().height:0;}
     const uint32_t GetLayer ()const{return data?data->image_view->GetExtent().depth:0;}
+
+    /// 仅包含全部层共同完成 Mip 范围的采样视图；物理完整链主视图不得从该入口公开给流式采样。
+    VkImageView GetBindlessArrayView() override;
 };//class Texture2DArray:public Texture
 
 //class Texture3D:public Texture

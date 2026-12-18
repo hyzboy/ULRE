@@ -252,63 +252,78 @@ namespace hgl::scene
         if (rows_end <= start_y)
             return Fail(error, TextureMipError::InvalidChunk);
 
-        uint32 row_bytes = 0;
-        uint32 align_rows = 1;
+        if ((layout.faces == 6 && face >= 6) || (layout.faces != 1 && layout.faces != 6))
+            return Fail(error, TextureMipError::InvalidChunk);
+        // Cube 是 mip-major 六面连续；分块任务一次只读一个面，target layer 即 face。
+        if (layout.faces == 6 && max_y > src.height)
+            return Fail(error, TextureMipError::InvalidChunk);
+
         if (IsBCFormat(layout.format))
         {
+            const uint32 blocks_x = (src.width + 3u) / 4u;
             const uint32 blocks_y = (src.height + 3u) / 4u;
             const uint32 block_bytes = BCBlockBytes(layout.format);
-            const uint32 blocks_x = (src.width + 3u) / 4u;
             if (src.face_bytes != (uint64)blocks_x * blocks_y * block_bytes)
                 return Fail(error, TextureMipError::InvalidFormat);
-            row_bytes = blocks_x * block_bytes;
-            align_rows = 4u;
-        }
-        else
-        {
-            const uint64 straight = ((uint64)src.width * layout.pixel_bits) >> 3;
-            if (src.face_bytes == straight * src.height)
-                row_bytes = (uint32)straight;
-            else if (src.face_bytes % src.height == 0)
-                row_bytes = (uint32)(src.face_bytes / src.height);
-            else
+            if ((start_y & 3u) != 0u)
                 return Fail(error, TextureMipError::InvalidChunk);
-        }
-        if (!row_bytes || (layout.faces == 6 && face >= 6) || (layout.faces != 1 && layout.faces != 6))
-            return Fail(error, TextureMipError::InvalidChunk);
-        if (src.height == 1 || start_y < src.height)
-        {
-            if (src.height == 1 && start_y != 0)
+            const uint32 block_start = start_y / 4u;
+            if (block_start >= blocks_y)
                 return Fail(error, TextureMipError::InvalidChunk);
+            const uint32 pixel_end = src.height < max_y ? src.height : max_y;
+            const uint32 block_limit = (pixel_end + 3u) / 4u < blocks_y
+                ? (pixel_end + 3u) / 4u : blocks_y;
+            if (block_limit <= block_start)
+                return Fail(error, TextureMipError::InvalidChunk);
+            const uint32 row_bytes = blocks_x * block_bytes;
+            if (!row_bytes)
+                return Fail(error, TextureMipError::InvalidFormat);
+            const uint32 budget_blocks = max_bytes / row_bytes;
+            if (!budget_blocks)
+                return Fail(error, TextureMipError::InvalidBudget);
+            uint32 block_count = block_limit - block_start;
+            if (block_count > budget_blocks)
+                block_count = budget_blocks;
+            const uint64 packed = (uint64)row_bytes * block_count;
+            if (!packed || packed > max_bytes)
+                return Fail(error, TextureMipError::InvalidBudget);
+            const uint64 remaining_pixels = (uint64)src.height - start_y;
+            const uint64 covered_pixels = (uint64)block_count * 4u;
+            const uint32 rows = (uint32)(covered_pixels < remaining_pixels ? covered_pixels : remaining_pixels);
+            out.target_mip = target_mip;
+            out.target_width = src.width;
+            out.target_height = src.height;
+            out.face = layout.faces == 6 ? face : 0;
+            out.y = start_y;
+            out.width = src.width;
+            out.height = rows;
+            out.source_offset = src.file_offset
+                + (layout.faces == 6 ? (uint64)face * src.face_bytes : 0)
+                + (uint64)row_bytes * block_start;
+            out.payload_bytes = packed;
+            return true;
         }
 
-        uint32 best_end = start_y;
-        const uint32 height_limit = src.height < rows_end ? src.height : rows_end;
-        for (uint32 y = start_y + align_rows; y <= height_limit; y += align_rows)
-        {
-            const uint32 rows = y - start_y;
-            if (rows > src.height - start_y)
-                break;
-            const uint64 bytes = (uint64)row_bytes * rows;
-            if (bytes > max_bytes)
-                break;
-            best_end = y;
-        }
-        if (best_end == start_y)
-        {
-            // 单块/单行也超预算：不能绕过硬上限。
-            if ((uint64)row_bytes * align_rows > max_bytes)
-                return Fail(error, TextureMipError::InvalidBudget);
-            best_end = start_y + (src.height - start_y < align_rows ? src.height - start_y : align_rows);
-        }
-        const uint32 rows = best_end - start_y;
+        const uint64 straight = ((uint64)src.width * layout.pixel_bits) >> 3;
+        uint32 row_bytes = 0;
+        if (src.face_bytes == straight * src.height)
+            row_bytes = (uint32)straight;
+        else if (src.face_bytes % src.height == 0)
+            row_bytes = (uint32)(src.face_bytes / src.height);
+        else
+            return Fail(error, TextureMipError::InvalidChunk);
+        if (!row_bytes)
+            return Fail(error, TextureMipError::InvalidChunk);
+        if (src.height == 1 && start_y != 0)
+            return Fail(error, TextureMipError::InvalidChunk);
+        const uint32 available_rows = rows_end - start_y;
+        const uint32 budget_rows = max_bytes / row_bytes;
+        if (!budget_rows)
+            return Fail(error, TextureMipError::InvalidBudget);
+        const uint32 rows = available_rows < budget_rows ? available_rows : budget_rows;
         const uint64 packed = (uint64)row_bytes * rows;
         if (!packed || packed > max_bytes)
             return Fail(error, TextureMipError::InvalidBudget);
-        const uint64 face_offset = (uint64)row_bytes * start_y;
-        // Cube 是 mip-major 六面连续；分块任务一次只读一个面，target layer 即 face。
-        if (layout.faces == 6 && (start_y % 4u != 0u || max_y > src.height))
-            return Fail(error, TextureMipError::InvalidChunk);
         out.target_mip = target_mip;
         out.target_width = src.width;
         out.target_height = src.height;
@@ -316,7 +331,9 @@ namespace hgl::scene
         out.y = start_y;
         out.width = src.width;
         out.height = rows;
-        out.source_offset = src.file_offset + (layout.faces == 6 ? (uint64)face * src.face_bytes : 0) + face_offset;
+        out.source_offset = src.file_offset
+            + (layout.faces == 6 ? (uint64)face * src.face_bytes : 0)
+            + (uint64)row_bytes * start_y;
         out.payload_bytes = packed;
         return true;
     }

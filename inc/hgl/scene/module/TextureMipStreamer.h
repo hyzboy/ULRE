@@ -81,6 +81,7 @@ namespace hgl::scene
         ValueArray<Op *> operations;
         ValueArray<Route *> routes;
         TextureMipStreamStatistics stats;
+        int schedule_cursor = 0;
         bool stopping = false;
 
         Op *FindOp(const hgl::TextureHandle &handle) const;
@@ -101,6 +102,8 @@ namespace hgl::scene
         void OnHeaderLoaded(Op *op, const LoadedFile *file);
         void OnPayloadLoaded(Op *op, const LoadedFile *file, uint8 kind);
         void PublishView(Op *op, uint32 base_mip);
+        void CleanupLostOp(Op *op);
+        bool FitInitialTailToBudget(Op *op, uint64 hard_cap, uint32 layers);
 
         void OnFileLoaded(const FileLoadTicket &ticket, LoadedFile *file) override;
         void OnFileFailed(const FileLoadTicket &ticket, io::AsyncFileLoadError error) override;
@@ -124,6 +127,10 @@ namespace hgl::scene
                              float vertical_fov_radians,uint32 viewport_height,float texels_per_screen_pixel=1.0f,
                              bool active=true,bool explicit_override=true);
         bool IsDemandActive(const hgl::TextureHandle &handle) const;
+        /// 每帧自动需求聚合：恢复全部非显式目标，累加可见消费者的最大需求，再提交。
+        void BeginAutoDemand();
+        void AccumulateAutoDemand(const hgl::TextureHandle &handle, uint32 desired_dimension, bool active);
+        void CommitAutoDemand();
         bool GetStreamStatus(const hgl::TextureHandle &handle, TextureMipStreamStatus &result) const;
         const TextureMipStreamStatistics &GetStatistics() const { return stats; }
 

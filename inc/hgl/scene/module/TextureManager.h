@@ -623,6 +623,7 @@ public: // TextureAsset
 
     /// 取走（并注销）task_id 对应的句柄；未登记返回无效句柄
     TextureHandle TakeTextureUploadHandle(uint64_t task_id);
+    uint32 CountPendingUploadsForTexture(const vk::Texture *texture) const;
 
     /// 句柄槽表统计快照（P4-1 遥测消费）。
     GenerationalSlotMap<TextureAssetTag, TextureAsset>::Stats GetTextureHandleStats() const;

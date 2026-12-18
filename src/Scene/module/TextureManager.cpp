@@ -1104,6 +1104,7 @@ uint64 TextureManager::UploadTextureMipRange(vk::Texture *texture,const void *pi
     tci->mipmap_zero_total_bytes=source_first_level_bytes;
     GpuUploadTask *task=new GpuUploadTask();
     task->priority=priority;
+    task->backend=UploadBackendType::GpuGraphicsDma;
     task->target_texture=texture;
     task->tci=tci;
     task->target_base_mip=base_mip;
@@ -1360,7 +1361,10 @@ void TextureManager::UpdateUploadQueue(vk::BindlessTextureManager *bindless_mgr)
     const uint64_t proven_epoch=GetProvenCompletedEpoch();
 
     if(bindless_mgr)
+    {
+        bindless_mgr->ReclaimRetiredDescriptorBuffers(proven_epoch);
         bindless_mgr->ReclaimRetiredSlots(proven_epoch);
+    }
 
     // c24c-texture-shares：份额注册表的每次泵动都要收割「异线程析构写进交接邮箱」
     // 的责任，并清掉身份已死的待交接记录 —— 否则长时间运行后份额容量会被历史条目
@@ -1534,6 +1538,11 @@ bool TextureManager::RegisterTextureUploadTask(const uint64_t task_id, const Tex
 TextureHandle TextureManager::TakeTextureUploadHandle(const uint64_t task_id)
 {
     return texture_asset_table.TakeUploadHandle(task_id);
+}
+
+uint32 TextureManager::CountPendingUploadsForTexture(const vk::Texture *texture) const
+{
+    return upload_queue ? upload_queue->CountUnfinishedTextureUploads(texture) : 0;
 }
 
 bool TextureManager::RetireTextureAsset(const TextureHandle handle, const vk::GpuSubmissionToken &token,

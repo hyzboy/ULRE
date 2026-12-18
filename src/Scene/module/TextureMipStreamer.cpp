@@ -1,5 +1,6 @@
 ﻿#include <hgl/scene/module/TextureMipStreamer.h>
 #include <hgl/scene/module/TextureManager.h>
+#include <hgl/scene/module/detail/TextureLifecycleAccess.h>
 #include <hgl/scene/core/GraphicsContext.h>
 #include <hgl/scene/asset/TextureAsset.h>
 #include <hgl/scene/asset/AssetSourceMount.h>
@@ -37,7 +38,9 @@ namespace hgl::scene
         vk::Texture2D *texture2d = nullptr;
         vk::TextureCube *texture_cube = nullptr;
         bool discovered = false;
-        bool active = true;
+        bool active = false;
+        bool auto_active = false;
+        uint32 auto_dimension = 0;
         uint32 desired_dimension = 0;
         float priority = 1.0f;
         uint32 resident_base = 0;
@@ -304,6 +307,12 @@ namespace hgl::scene
         if (!PlanTextureMipAllocation(lay, op->policy.max_dimension, op->policy.initial_mip_limit, 1, op->plan, &e))
         { delete spec; FailAsset(op, e, "array allocation invalid"); return; }
         op->layout = lay; op->array_spec = spec; op->array_layers = (uint32)spec->layers.GetCount();
+        uint64 cap = budget.io_bytes_per_frame;
+        if (budget.max_inflight_bytes < cap) cap = budget.max_inflight_bytes;
+        if (budget.upload_bytes_per_frame < cap) cap = budget.upload_bytes_per_frame;
+        if (cap > UINT64_MAX / op->array_layers
+            || !FitInitialTailToBudget(op, cap * op->array_layers, op->array_layers))
+        { delete spec; op->array_spec=nullptr; FailAsset(op, TextureMipError::InvalidBudget, "array initial tail exceeds hard byte budget"); return; }
         uint64 total = 0;
         for (int i = op->plan.base_source_mip; i < op->layout.levels.GetCount(); ++i)
             total += op->layout.levels[i].face_bytes * op->array_layers;
@@ -380,7 +389,6 @@ namespace hgl::scene
             FailAsset(op, error, "allocation level or initial tail invalid");
             return;
         }
-        op->desired_dimension = op->policy.max_dimension;
         op->phase = TextureMipStreamPhase::WaitingAllocation;
         ++stats.header_reads;
     }
@@ -417,6 +425,7 @@ namespace hgl::scene
             stats.reserved_bytes = stats.reserved_bytes > reserved ? stats.reserved_bytes - reserved : 0;
         }
         if (stopping) return;
+        if (!manager->ResolveTextureAsset(op->handle)) { CleanupLostOp(op); return; }
         if (kind == 3) { OnArraySpecLoaded(op, file); return; }
         if (kind == 0) { if (op->is_array) OnArrayHeaderLoaded(op, file, route_layer); else OnHeaderLoaded(op, file); }
         else
@@ -440,6 +449,7 @@ namespace hgl::scene
         stats.reserved_bytes = stats.reserved_bytes > reserved ? stats.reserved_bytes - reserved : 0;
         const TextureMipError e = MapIOError(error);
         if (stopping) return;
+        if (!manager->ResolveTextureAsset(op->handle)) { CleanupLostOp(op); return; }
         if (kind == 0 || !op->sampleable)
             FailAsset(op, e, "ranged read rejected or source unsupported");
         else
@@ -463,9 +473,80 @@ namespace hgl::scene
         op->reserved_bytes = op->reserved_bytes > reserved ? op->reserved_bytes - reserved : 0;
         stats.reserved_bytes = stats.reserved_bytes > reserved ? stats.reserved_bytes - reserved : 0;
         if (stopping) return;
+        if (!manager->ResolveTextureAsset(op->handle)) { CleanupLostOp(op); return; }
         if (kind == 0) op->phase = TextureMipStreamPhase::HeaderQueued;
         else if (!op->sampleable) op->phase = TextureMipStreamPhase::WaitingAllocation;
         else op->phase = TextureMipStreamPhase::Paused;
+    }
+
+    bool TextureMipStreamer::FitInitialTailToBudget(Op *op, uint64 hard_cap, uint32 layers)
+    {
+        if (!op || !hard_cap) return false;
+        if (op->plan.initial_payload_bytes <= hard_cap) return true;
+        const uint32 tail_src = op->plan.base_source_mip + op->plan.initial_tail_mip;
+        if (tail_src >= (uint32)op->layout.levels.GetCount()) return false;
+        uint32 limit = op->layout.levels[tail_src].width > op->layout.levels[tail_src].height
+            ? op->layout.levels[tail_src].width : op->layout.levels[tail_src].height;
+        if (!limit) limit = 1;
+        TextureMipError e = TextureMipError::None;
+        for (;;)
+        {
+            TextureMipPlan trial;
+            if (PlanTextureMipAllocation(op->layout, op->policy.max_dimension, limit, layers, trial, &e)
+                && trial.initial_payload_bytes <= hard_cap)
+            {
+                op->plan = trial;
+                return true;
+            }
+            if (limit <= 1) break;
+            limit >>= 1;
+        }
+        return false;
+    }
+
+    void TextureMipStreamer::CleanupLostOp(Op *op)
+    {
+        if (!op || !manager) return;
+        if (op->task_id)
+        {
+            op->lost = true;
+            op->active = false;
+            op->payload.Clear();
+            op->payload_ready = false;
+            if (op->pending_bytes)
+            {
+                stats.reserved_bytes = stats.reserved_bytes > op->pending_bytes ? stats.reserved_bytes - op->pending_bytes : 0;
+                op->reserved_bytes = op->reserved_bytes > op->pending_bytes ? op->reserved_bytes - op->pending_bytes : 0;
+                op->pending_bytes = 0;
+            }
+            manager->CancelUpload(op->task_id);
+            return;
+        }
+        LoadedFileManager *loader = manager->GetGraphicsContext()
+            ? manager->GetGraphicsContext()->GetLoadedFileManager() : nullptr;
+        for (int i = routes.GetCount() - 1; i >= 0; --i)
+        {
+            if (routes[i]->op != op) continue;
+            const FileLoadId id = routes[i]->id;
+            const uint64 reserved = routes[i]->reserved;
+            delete routes[i];
+            routes.Delete(i, 1);
+            if (loader) loader->Cancel(id);
+            stats.reserved_bytes = stats.reserved_bytes > reserved ? stats.reserved_bytes - reserved : 0;
+            op->reserved_bytes = op->reserved_bytes > reserved ? op->reserved_bytes - reserved : 0;
+        }
+        if (op->texture)
+        {
+            TextureLifecycleAccess::DiscardUnpublished(*manager, op->texture);
+            op->texture = nullptr;
+            op->texture2d = nullptr;
+            op->texture_cube = nullptr;
+            op->array_texture = nullptr;
+        }
+        op->payload.Clear();
+        op->payload_ready = false;
+        op->pending_bytes = 0;
+        ReleaseOp(op);
     }
 
     void TextureMipStreamer::PublishView(Op *op, uint32 base_mip)
@@ -490,13 +571,25 @@ namespace hgl::scene
         ++self->stats.upload_tasks;
         if (self->stopping)
             return;
+        if (op->lost)
+        {
+            self->CleanupLostOp(op);
+            return;
+        }
         if (!ok)
         {
             TextureMipError e = TextureMipError::InvalidChunk;
+            if (op->is_array && op->upload_is_chunk)
+                op->array_chunk_next_y = op->upload_window_y;
             if (!op->sampleable)
                 self->FailAsset(op, e, "GPU mip upload failed/cancelled");
             else
             {
+                if (op->upload_is_chunk)
+                {
+                    op->round_next_y = op->upload_window_y;
+                    op->round_face = op->upload_face;
+                }
                 op->active = false;
                 op->phase = TextureMipStreamPhase::Paused;
                 op->error = e;
@@ -593,6 +686,49 @@ namespace hgl::scene
         return true;
     }
 
+    void TextureMipStreamer::BeginAutoDemand()
+    {
+        for (int i = 0; i < operations.GetCount(); ++i)
+        {
+            Op *op = operations[i];
+            if (!op) continue;
+            op->auto_active = false;
+            op->auto_dimension = 0;
+        }
+    }
+
+    void TextureMipStreamer::AccumulateAutoDemand(const hgl::TextureHandle &handle, uint32 desired_dimension, bool active)
+    {
+        Op *op = EnsureOp(handle);
+        if (!op || op->explicit_override) return;
+        if (active)
+        {
+            op->auto_active = true;
+            if (desired_dimension > op->policy.max_dimension) desired_dimension = op->policy.max_dimension;
+            if (desired_dimension && desired_dimension > op->auto_dimension)
+                op->auto_dimension = desired_dimension;
+        }
+    }
+
+    void TextureMipStreamer::CommitAutoDemand()
+    {
+        for (int i = 0; i < operations.GetCount(); ++i)
+        {
+            Op *op = operations[i];
+            if (!op || op->explicit_override) continue;
+            if (op->auto_active)
+            {
+                op->active = true;
+                if (op->auto_dimension) op->desired_dimension = op->auto_dimension;
+            }
+            else
+            {
+                op->active = false;
+                op->desired_dimension = 0;
+            }
+        }
+    }
+
     bool TextureMipStreamer::IsDemandActive(const hgl::TextureHandle &handle) const
     {
         Op *op = FindOp(handle);
@@ -613,7 +749,13 @@ namespace hgl::scene
         result.published_mip_count = op->sampleable && op->texture
             ? op->texture->GetMipLevel() - op->resident_base : 0;
         result.desired_dimension = op->desired_dimension;
-        result.desired_target_mip = 0;
+        uint32 target_mip = 0;
+        uint32 target_dim = op->plan.allocated_width > op->plan.allocated_height
+            ? op->plan.allocated_width : op->plan.allocated_height;
+        while (op->desired_dimension && target_dim > op->desired_dimension
+               && target_mip + 1 < op->plan.allocated_mipmaps)
+        { target_dim >>= 1; ++target_mip; }
+        result.desired_target_mip = target_mip;
         result.io_bytes = op->io_bytes;
         result.uploaded_bytes = op->uploaded_bytes;
         result.active = op->active;
@@ -794,17 +936,21 @@ namespace hgl::scene
     {
         // 1. 仅对已证明上一帧 GPU 完成的视图发布描述符，不在录制中修改在飞视图。
         const uint64 serial = manager->GetRetireSubmitSerial();
-        const uint64 proven = manager->GetProvenCompletedEpoch();
         for (int i = 0; i < operations.GetCount(); ++i)
         {
             Op *op = operations[i];
             if (!op->needs_refresh || !op->texture) continue;
-            if (bindless && serial != 0 && proven >= serial)
+            if (!bindless)
             {
-                bindless->RefreshRegisteredTexture(op->texture);
                 op->needs_refresh = false;
+                continue;
             }
-            else if (!bindless)
+            if (!bindless->GetTextureHandle(op->texture->GetUniqueID()))
+            {
+                op->needs_refresh = false;
+                continue;
+            }
+            if (bindless->RefreshRegisteredTexture(op->texture, serial))
                 op->needs_refresh = false;
         }
 
@@ -819,12 +965,26 @@ namespace hgl::scene
         for (int i = 0; i < operations.GetCount(); ++i)
             if (has_route(operations[i])) ++submitted_requests;
 
-        for (int i = 0; i < operations.GetCount(); ++i)
+        ValueArray<Op *> order;
+        const int op_count = operations.GetCount();
+        for (int pass = 0; pass < 3; ++pass)
         {
-            Op *op = operations[i];
-            if (op->phase == TextureMipStreamPhase::Failed) continue;
+            for (int step = 0; step < op_count; ++step)
+            {
+                const int idx = (schedule_cursor + step) % op_count;
+                Op *op = operations[idx];
+                if (!op || op->phase == TextureMipStreamPhase::Failed) continue;
+                const int prio = !op->active ? 1 : (!op->sampleable ? 0 : 2);
+                if (prio == pass) order.Add(op);
+            }
+        }
+        if (op_count > 0) schedule_cursor = (schedule_cursor + 1) % op_count;
+
+        for (int oi = 0; oi < order.GetCount(); ++oi)
+        {
+            Op *op = order[oi];
             if (!manager->ResolveTextureAsset(op->handle))
-            { op->lost = true; continue; }
+            { CleanupLostOp(op); continue; }
             const bool has_io = has_route(op);
             if (op->is_array)
             {
@@ -864,6 +1024,11 @@ namespace hgl::scene
 
             if (op->phase == TextureMipStreamPhase::WaitingAllocation)
             {
+                uint64 tail_cap = budget.io_bytes_per_frame;
+                if (budget.max_inflight_bytes < tail_cap) tail_cap = budget.max_inflight_bytes;
+                if (budget.upload_bytes_per_frame < tail_cap) tail_cap = budget.upload_bytes_per_frame;
+                if (!FitInitialTailToBudget(op, tail_cap, 1))
+                { FailAsset(op, TextureMipError::InvalidBudget, "initial tail cannot fit any legal level in hard byte budget"); continue; }
                 if (!op->texture)
                 {
                     TextureAsset *asset = manager->ResolveTextureAsset(op->handle);
@@ -895,12 +1060,16 @@ namespace hgl::scene
                     { FailAsset(op, TextureMipError::InvalidInitialTail, "tail byte sum"); continue; }
                 }
                 if (stats.frame_io_bytes + op->plan.initial_payload_bytes > budget.io_bytes_per_frame
-                    || stats.reserved_bytes + op->plan.initial_payload_bytes > budget.max_inflight_bytes)
-                { FailAsset(op, TextureMipError::InvalidBudget, "initial tail exceeds configured hard byte budget"); continue; }
-                if (++submitted_requests > budget.max_requests_per_frame)
+                    || stats.frame_upload_bytes + op->plan.initial_payload_bytes > budget.upload_bytes_per_frame
+                    || stats.reserved_bytes + op->plan.initial_payload_bytes > budget.max_inflight_bytes
+                    || submitted_requests >= budget.max_requests_per_frame)
                 { continue; }
                 if (SubmitRange(op, tail_offset, op->plan.initial_payload_bytes, op->plan.initial_payload_bytes, 1))
+                {
+                    stats.frame_io_bytes += op->plan.initial_payload_bytes;
+                    ++submitted_requests;
                     op->phase = TextureMipStreamPhase::TailReading;
+                }
                 else
                     FailAsset(op, TextureMipError::UnsupportedSourceRange, "initial range rejected");
                 continue;

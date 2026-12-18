@@ -37,12 +37,18 @@ namespace
         return header;
     }
 
+    struct RangeObservation
+    {
+        uint64 read_offset = ~0ull;
+        int64 requested_size = 0;
+        int read_calls = 0;
+    };
+
     class TrackingRangeSource final : public io::AsyncFileByteSource
     {
     public:
         ValueArray<uint8> bytes;
-        uint64 read_offset = ~0ull;
-        int read_calls = 0;
+        RangeObservation *observation = nullptr;
         bool supported = true;
         int64 GetSize() override { return bytes.GetCount(); }
         int64 Read(uint8 *buffer, int64 size) override
@@ -54,8 +60,12 @@ namespace
         bool SupportsRange() const override { return supported; }
         int64 ReadRange(uint64 offset, uint8 *buffer, int64 size) override
         {
-            read_offset = offset;
-            ++read_calls;
+            if (observation)
+            {
+                observation->read_offset = offset;
+                observation->requested_size = size;
+                ++observation->read_calls;
+            }
             if (!supported || offset >= (uint64)bytes.GetCount())
                 return -1;
             const int64 available = bytes.GetCount() - (int64)offset;
@@ -151,6 +161,76 @@ namespace
 
         const uint32 demand = scene::EstimateTextureDemandDimension(4.0f, 20.0f, 1.0f, 1080, 1.0f, 1024);
         Check(demand >= 128 && demand <= 1024, "屏幕占用估算落在分配上限内");
+
+        auto make_bc = [](uint32 w, uint32 h, VkFormat format, uint32 block_bytes)
+        {
+            scene::TextureMipLayout bl;
+            bl.source_width = w; bl.source_height = h; bl.source_mipmaps = 0;
+            bl.faces = 1; bl.format = format; bl.pixel_bits = block_bytes * 2;
+            uint32 mw = w, mh = h;
+            while (true) { ++bl.source_mipmaps; if (mw == 1 && mh == 1) break; if (mw > 1) mw >>= 1; if (mh > 1) mh >>= 1; }
+            bl.required_mipmaps = bl.source_mipmaps;
+            uint64 off = scene::TextureFileHeaderLength;
+            mw = w; mh = h;
+            for (uint32 i = 0; i < bl.source_mipmaps; ++i)
+            {
+                const uint64 face = (uint64)((mw + 3u) / 4u) * ((mh + 3u) / 4u) * block_bytes;
+                scene::TextureMipLevel ml; ml.width = mw; ml.height = mh;
+                ml.face_bytes = face; ml.stored_bytes = face; ml.file_offset = off;
+                bl.levels.Add(ml); off += face; bl.payload_bytes += face;
+                if (mw > 1) mw >>= 1; if (mh > 1) mh >>= 1;
+            }
+            return bl;
+        };
+        scene::TextureMipError bc_error = scene::TextureMipError::None;
+        const scene::TextureMipLayout bc7 = make_bc(1024, 1024, PF_BC7UN, 16);
+        Check(scene::ValidateTextureMipLayout(bc7, 0, &bc_error), "BC7 手动权威链合法");
+        scene::TextureMipPlan bc7_plan;
+        Check(scene::PlanTextureMipAllocation(bc7, 1024, 64, 1, bc7_plan, &bc_error), "BC7 固定分配 1024");
+        scene::TextureMipChunk bc7a{}, bc7b{};
+        Check(scene::PlanTextureMipChunk(bc7, bc7_plan, 0, 0, 1024, 65536, bc7a, &bc_error),
+              "BC7 1M 预算分解首块");
+        Check(bc7a.y == 0 && bc7a.height == 64 && bc7a.payload_bytes == 65536
+              && bc7a.source_offset == bc7.levels[0].file_offset, "BC7 64 像素行为 64KiB");
+        Check(scene::PlanTextureMipChunk(bc7, bc7_plan, 0, 64, 1024, 65536, bc7b, &bc_error)
+              && bc7b.y == 64 && bc7b.height == 64 && bc7b.payload_bytes == 65536
+              && bc7b.source_offset == bc7a.source_offset + 65536, "BC7 后续块按块行推进字节偏移");
+        Check(!scene::PlanTextureMipChunk(bc7, bc7_plan, 0, 1, 1024, 65536, bc7a, &bc_error)
+              && bc_error == scene::TextureMipError::InvalidChunk, "BC7 起始偏移必须按 4 像素块行对齐");
+        Check(!scene::PlanTextureMipChunk(bc7, bc7_plan, 0, 0, 1024, 4095, bc7a, &bc_error)
+              && bc_error == scene::TextureMipError::InvalidBudget, "BC7 不足一个块行预算直接报错");
+        const scene::TextureMipLayout bc5 = make_bc(13, 5, PF_BC5UN, 16);
+        scene::TextureMipPlan bc5_plan;
+        Check(scene::PlanTextureMipAllocation(bc5, 13, 13, 1, bc5_plan, &bc_error), "BC5 非方形链合法");
+        scene::TextureMipChunk bc5a{}, bc5b{};
+        Check(scene::PlanTextureMipChunk(bc5, bc5_plan, 0, 0, 5, 64, bc5a, &bc_error)
+              && bc5a.height == 4 && bc5a.payload_bytes == 64
+              && bc5a.source_offset == bc5.levels[0].file_offset, "BC5 非 4 倍数宽覆盖两个块列");
+        Check(scene::PlanTextureMipChunk(bc5, bc5_plan, 0, 4, 5, 64, bc5b, &bc_error)
+              && bc5b.y == 4 && bc5b.height == 1 && bc5b.payload_bytes == 64
+              && bc5b.source_offset == bc5a.source_offset + 64, "BC5 最后不足四行作为一个块行");
+        const scene::TextureMipLayout rgba_cube = [&]()
+        {
+            scene::TextureMipLayout cl;
+            cl.source_width = 16; cl.source_height = 16; cl.source_mipmaps = 5;
+            cl.required_mipmaps = 5; cl.faces = 6; cl.format = VK_FORMAT_R8G8B8A8_UNORM; cl.pixel_bits = 32;
+            uint64 off = scene::TextureFileHeaderLength; uint32 dim = 16;
+            for (uint32 i = 0; i < 5; ++i)
+            {
+                uint64 face = (uint64)dim * dim * 4; if (face < 8) face = 8;
+                scene::TextureMipLevel ml; ml.width = dim; ml.height = dim;
+                ml.face_bytes = face; ml.stored_bytes = face * 6; ml.file_offset = off;
+                cl.levels.Add(ml); off += face * 6; cl.payload_bytes += face * 6; dim >>= 1;
+            }
+            return cl;
+        }();
+        scene::TextureMipPlan rgba_cube_plan;
+        scene::TextureMipChunk cube_region{};
+        Check(scene::PlanTextureMipAllocation(rgba_cube, 16, 16, 1, rgba_cube_plan, &bc_error)
+              && scene::PlanTextureMipChunk(rgba_cube, rgba_cube_plan, 0, 1, 16, 64 * 2, cube_region, &bc_error, 2)
+              && cube_region.y == 1 && cube_region.height == 2 && cube_region.face == 2
+              && cube_region.source_offset == rgba_cube.levels[0].file_offset + 2 * rgba_cube.levels[0].face_bytes + 64,
+              "RGBA8 Cube 像素行分块不套用 BC 四行对齐");
     }
 
     void TestRangeIO()
@@ -161,7 +241,9 @@ namespace
         for (int i = 0; i < 4096; ++i) raw.Add((uint8)(i * 7 + 3));
 
         Capture handler;
+        RangeObservation observation;
         TrackingRangeSource *source = new TrackingRangeSource;
+        source->observation = &observation;
         for (int i = 0; i < raw.GetCount(); ++i) source->bytes.Add(raw[i]);
         const FileLoadId id = manager.SubmitRange(OS_TEXT("synthetic.tex"), 1024, 128, &handler,
                                                   io::AsyncFilePriority::Normal, source, nullptr, 128);
@@ -169,7 +251,9 @@ namespace
         PumpAll(manager, handler);
         Check(handler.loaded == 1 && handler.got_bytes == 128, "范围仅交付请求长度");
         Check(handler.first == raw[1024] && handler.last == raw[1151], "范围字节精确");
-        Check(source->read_calls == 1 && source->read_offset == 1024, "IO worker 只访问目标偏移");
+        Check(observation.read_calls == 1 && observation.read_offset == 1024
+              && observation.requested_size == 128,
+              "IO worker 只访问目标偏移、次数与请求长度精确");
 
         Capture bad;
         const FileLoadId out_of_bounds = manager.SubmitRange(OS_TEXT("synthetic.tex"), 4000, 256, &bad,
