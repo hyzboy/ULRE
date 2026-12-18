@@ -187,23 +187,18 @@ private:
         if (!tex_manager)
             return false;
 
-        // 一次性建满 50 层：后面逐个填的是"层的内容"，不是"层本身"
-        // （带名字的重载取 AnsiString ⇒ 传窄串字面量，不是 OS_TEXT）
-        icon_array = tex_manager->CreateTexture2DArray("IconWall.freepik",
-                                                      kIconSize, kIconSize,
-                                                      kIconCount,
-                                                      PF_BC7UN,
-                                                      1);        // 1 = 只用 0 级（资产自带链）
-        if (!icon_array)
-            return false;
-
-        // 数组纹理一次建满：句柄也只建一次，图层号在每格的配方里给。
-        icon_handle = tex_manager->WrapTextureAsset(icon_array);
+        const TextureURI uri = TextureURI::Parse(
+            OS_TEXT("texarray:pack(res):id:01a28a3c5817730193e43da378dd6a91"));
+        icon_handle = tex_manager->GetOrCreateTextureArrayAsset(uri);
         if (!icon_handle.IsValid())
             return false;
 
-        GLogInfo(u8"[IconWall] Texture2DArray 已建：%ux%u × %u 层 PF_BC7UN",
-                 kIconSize, kIconSize, kIconCount);
+        TextureAsset *asset = tex_manager->ResolveTextureAsset(icon_handle);
+        icon_array = asset ? dynamic_cast<Texture2DArray *>(asset->GetTexture()) : nullptr;
+        if (!icon_array || icon_array->GetLayer() < kIconCount)
+            return false;
+
+        GLogInfo(u8"[IconWall] 共享纹理数组资产已就绪：%u 层", icon_array->GetLayer());
         return true;
     }
 
@@ -311,10 +306,7 @@ public:
 
     TextureArrayStreamingApp() = default;
 
-    ~TextureArrayStreamingApp() override
-    {
-        load_manager.Stop(thread::ShutdownMode::Drain);
-    }
+    ~TextureArrayStreamingApp() override = default;
 
     /** 第二段：把一个已读出的图标写进指定层并挂到墙上(在 Pump 的线程上执行) */
     bool CommitIconLayer(LoadedFile *file,const uint32_t layer,const U8String &icon_name)
@@ -333,67 +325,30 @@ public:
 
     bool Init() override
     {
-        if (!InitIconList())
-            return false;
-
         if (!InitTextureArray())
             return false;
-
         if (!InitMaterial())
             return false;
-
         if (!InitQuadGeometry())
             return false;
-
         if (!InitECS())
             return false;
 
-        auto *tex_manager=GetManager<TextureManager>();
-        if (!tex_manager)
-            return false;
-
-        committer.SetTextureManager(tex_manager);
-
-        // 默认单线程串行读盘：同一块物理设备上的并发读会互相争道，示例不需要更快
-        if (!load_manager.Start())
+        for (uint32_t layer = 0u; layer < kIconCount; ++layer)
         {
-            GLogError(u8"[IconWall] IO 线程池启动失败");
-            return false;
+            const U8String name = U8String(u8"icon");
+            if (!AttachIcon(layer, name))
+                return false;
         }
-
-        // 开局只提交第一批，其余的由 Tick 按帧预算补投
-        SubmitMore(kPumpPerFrame*4);
-
+        finished = true;
+        reported = true;
+        GLogInfo(u8"[IconWall] 共享资产 50 层已上墙（%u×%u，单批绘制）", kGridCols, kGridRows);
         return true;
     }
 
     void Tick(double delta_time) override
     {
         WorkObject::Tick(delta_time);
-
-        if(finished)
-            return;
-
-        SubmitMore(kPumpPerFrame);                          // 补投读盘请求
-        load_manager.Pump(kPumpPerFrame);                   // 第二段：限量提交上墙
-        load_manager.Collect();                             // 帧末回收已放手的文件
-
-        if(!reported&&loaded_count+failed_count>=kIconCount)
-        {
-            reported  = true;
-            finished  = true;
-
-            const LoadedFileManagerStatistics stats=load_manager.GetStatistics();
-
-            GLogInfo(u8"[IconWall] 全部完成：成功 %u / 失败 %u（%u×%u，单批绘制）",
-                     loaded_count, failed_count, kGridCols, kGridRows);
-            GLogInfo(u8"[IconWall] 统计：submitted=%llu cache_hits=%llu loaded=%llu failed=%llu "
-                        "alive_files=%llu pending_release=%llu released=%llu bytes=%llu",
-                     stats.submitted, stats.cache_hits,
-                     stats.dispatched_loaded, stats.dispatched_failed,
-                     stats.alive_files, stats.pending_release, stats.released_files,
-                     stats.io.loaded_bytes);
-        }
     }
 
     void OnIconFailed(const uint32_t layer,const U8String &icon_name,io::AsyncFileLoadError error)
