@@ -13,6 +13,7 @@
 #include<hgl/scene/core/GraphicsContext.h>
 #include<hgl/scene/asset/RenderTargetAsset.h>
 #include<hgl/scene/asset/TextureArrayLayout.h>
+#include<hgl/scene/asset/AssetSourceMount.h>
 #include<hgl/asset/LoadedFile.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>
@@ -889,7 +890,15 @@ bool TextureManager::LoadTexture2DArray(vk::Texture2DArray *ta,const uint32_t la
             const TextureURI parsed=TextureURI::Parse(uri);
 
             if(parsed.IsValid()&&!parsed.path.IsEmpty())
+            {
+                if(parsed.IsPackURI())
+                {
+                    OSString physical;
+                    if(ResolveAssetPhysicalPath(parsed.path,hgl::asset::AssetType::Texture,physical))
+                        return physical;
+                }
                 return parsed.path;
+            }
 
             return uri;
         }

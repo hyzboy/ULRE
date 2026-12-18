@@ -219,7 +219,8 @@ namespace hgl::scene
             // 只接受 `@<name>` 或 `file:<path>`；其余形态留空 → !IsValid()
             if(!rest.IsEmpty()
              &&(rest.c_str()[0]==kTextureURIArrayNamePrefix
-                ||HasPrefixNoCase(rest,kTextureURIArrayFilePrefix)))
+                ||HasPrefixNoCase(rest,kTextureURIArrayFilePrefix)
+                ||HasPrefixNoCase(rest,kTextureURIPackPrefix)))
                 info.path=rest;
 
             return(info);
@@ -296,6 +297,15 @@ namespace hgl::scene
         if(HasPrefixNoCase(path,kTextureURIArrayFilePrefix))
             return path.SubString(5);
 
+        return OSString();
+    }
+
+    OSString TextureURI::GetArrayAssetTarget()const
+    {
+        if(kind!=TextureURIKind::TextureArray)
+            return OSString();
+        if(HasPrefixNoCase(path,kTextureURIPackPrefix))
+            return path;
         return OSString();
     }
 

@@ -1,7 +1,11 @@
 #include<hgl/scene/asset/TextureArraySpec.h>
 #include<hgl/scene/asset/TextureArrayAssetData.h>
+#include<hgl/scene/asset/AssetSourceMount.h>
+#include<hgl/scene/asset/TextureArrayLayout.h>
 #include<hgl/asset/generated/TextureArraySerialize.gen.h>
 #include<hgl/asset/AssetID.h>
+#include<hgl/asset/AssetURI.h>
+#include<hgl/serialize/FlatCodec.h>
 
 #include<hgl/filesystem/FileSystem.h>
 #include<hgl/filesystem/Path.h>
@@ -199,7 +203,130 @@ namespace hgl::scene
                   +uri.GetArrayName()
                   +kTextureArraySpecExtension;
 
+        const OSString pack_target=uri.GetArrayAssetTarget();
+        if(!pack_target.IsEmpty())
+        {
+            OSString physical;
+            if(ResolveAssetPhysicalPath(pack_target,hgl::asset::AssetType::TextureArray,physical))
+                return physical;
+            return OSString();
+        }
+
         return uri.GetArraySpecPath();
+    }
+
+    bool LoadTextureArraySpec(const TextureURI &uri,
+                              TextureArraySpec &out,
+                              TextureArraySpecParseError *out_error)
+    {
+        out=TextureArraySpec{};
+        if(out_error)
+            *out_error=TextureArraySpecParseError{};
+
+        const OSString path=ResolveTextureArraySpecPath(uri);
+        if(path.IsEmpty())
+        {
+            if(out_error) out_error->detail="数组资源无法解析到物理文件";
+            return false;
+        }
+
+        if(!path.EndsWithIgnoreCase(OS_TEXT(".fb")))
+            return ParseTextureArraySpecFile(path,out,out_error)==TextureArraySpecParseResult::OK;
+
+        AutoDeleteArray<uint8> buffer;
+        int64 size=0;
+        if(!ReadWholeFile(path,buffer,size))
+        {
+            if(out_error) out_error->detail="数组发布文件读不出来";
+            return false;
+        }
+
+        TextureArrayBakedData data;
+        AnsiString decode_error;
+        if(!hgl::serialize::fb::VerifyAndDecodeFlatBuffers(
+               buffer.data(),static_cast<size_t>(size),data,nullptr,&decode_error))
+        {
+            if(out_error) out_error->detail=decode_error.IsEmpty()?AnsiString("FlatBuffers 校验失败"):decode_error;
+            return false;
+        }
+
+        if(data.schema!=kTextureArraySpecSchema || data.id.IsEmpty())
+        {
+            if(out_error) out_error->detail="发布数组模式或身份非法";
+            return false;
+        }
+
+        hgl::asset::AssetID decoded_id;
+        if(!hgl::asset::AssetID::Parse(data.id,decoded_id))
+        {
+            if(out_error) out_error->detail="发布数组 ID 非法";
+            return false;
+        }
+
+        const OSString pack_target=uri.GetArrayAssetTarget();
+        const int id_mark=pack_target.FindString(OS_TEXT("):id:"));
+        OSString pack_segment;
+        if(id_mark>=0)
+        {
+            pack_segment=pack_target.SubString(0,id_mark+1);
+            const OSString id_text=pack_target.SubString(id_mark+5);
+            hgl::asset::AssetID requested_id;
+            if(!hgl::asset::AssetID::Parse(ToAnsi(ToU8String(id_text)),requested_id)
+               || requested_id!=decoded_id)
+            {
+                if(out_error) out_error->detail="发布数组 ID 与请求不符";
+                return false;
+            }
+        }
+
+        out.schema=data.schema;
+        out.id=data.id;
+        out.name=data.name;
+        out.width=data.width;
+        out.height=data.height;
+        out.format=data.format;
+        out.mipmaps=data.mipmaps;
+        out.mip_policy=data.mip_policy;
+
+        const int layer_count=data.layers.GetCount();
+        if(layer_count<=0 || layer_count>kTextureArrayMaxLayers)
+        {
+            if(out_error) out_error->detail="发布数组层数非法";
+            return false;
+        }
+
+        if(pack_segment.IsEmpty())
+        {
+            if(out_error) out_error->detail="发布数组必须经包身份引用，不能解析层 GUID";
+            return false;
+        }
+
+        for(int i=0;i<layer_count;++i)
+        {
+            const TextureArrayBakedLayer *src=data.layers[i];
+            hgl::asset::AssetID guid;
+            if(!src || src->name.IsEmpty() || !hgl::asset::AssetID::Parse(src->guid,guid))
+            {
+                if(out_error) out_error->detail="发布数组层身份非法";
+                return false;
+            }
+
+            TextureArrayLayerSpec layer;
+            layer.name=src->name;
+            layer.guid=src->guid;
+            const U8String guid_u8(reinterpret_cast<const u8char *>(src->guid.c_str()),src->guid.Length());
+            layer.uri=pack_segment+OS_TEXT(":id:")+ToOSString(guid_u8);
+            out.layers.Add(new TextureArrayLayerSpec(layer));
+        }
+
+        TextureArrayLayout layout;
+        AnsiString layout_error;
+        if(!MakeTextureArrayLayout(out,layout,&layout_error))
+        {
+            if(out_error) out_error->detail=layout_error;
+            return false;
+        }
+        return true;
     }
 
     TextureArraySpecParseResult ParseTextureArraySpecText(const char *content,

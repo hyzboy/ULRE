@@ -123,6 +123,9 @@ namespace hgl::scene
         /// `texarray:file:<path>` → `<path>`；按名字形态返回空
         OSString GetArraySpecPath()const;
 
+        /// `texarray:pack(...):...` → `pack(...):...`；其它形态返回空
+        OSString GetArrayAssetTarget()const;
+
         /// `pack(<name>):<target>` → `<name>`；其它形态返回空
         OSString GetPackName()const;
 

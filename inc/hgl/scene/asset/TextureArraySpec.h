@@ -123,6 +123,14 @@ namespace hgl::scene
                                                           TextureArraySpec &out,
                                                           TextureArraySpecParseError *out_error = nullptr);
 
+    /**
+     * 按 URI 加载数组契约：支持开发态 TOML 和经索引解析的发布态 FlatBuffers。
+     * 发布态解码后核对数组 ID 与层 GUID，并把层转换为同包的 ID 引用，不含路径。
+     */
+    bool LoadTextureArraySpec(const TextureURI &uri,
+                              TextureArraySpec &out,
+                              TextureArraySpecParseError *out_error = nullptr);
+
     /// 由路径推出数组名：`.../csm_pbr_baseColor_array.texarray.toml` → `csm_pbr_baseColor_array`
     AnsiString MakeTextureArrayNameFromPath(const OSString &path);
 

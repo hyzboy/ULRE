@@ -553,7 +553,6 @@ namespace
     bool IsExternalTextureReference(const AnsiString &reference)
     {
         return StartsWithNoCase(reference, "rt:")
-            || StartsWithNoCase(reference, "texarray:")
             || StartsWithNoCase(reference, "builtin:")
             || StartsWithNoCase(reference, "rtex:");
     }
@@ -701,6 +700,20 @@ namespace
                 continue;
 
             AnsiString raw_ref = texture->resource_id.value;
+            if (StartsWithNoCase(raw_ref, "texarray:"))
+            {
+                AnsiString inner = raw_ref.SubString(9);
+                if (!(StartsWithNoCase(inner, "pack(") && ContainsNoCase(inner, "):id:")))
+                {
+                    AssetID array_id;
+                    if (!ResolveAssetID(inner, AssetType::TextureArray, source_rel,
+                                        mount, mounts, array_id, error))
+                        return false;
+                    texture->resource_id.value =
+                        AnsiString("texarray:") + MakePackIDURI(mount.name, array_id);
+                }
+                continue;
+            }
             AnsiString texture_scheme;
             const char *schemes[] = { "texcube:", "cubefile:", "texoct:", "tex2d:" };
             for (const char *scheme : schemes)

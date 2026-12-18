@@ -608,7 +608,7 @@ namespace hgl::scene
         TextureArraySpec            spec;
         TextureArraySpecParseError  spec_error;
 
-        if (ParseTextureArraySpecFile(spec_path, spec, &spec_error) != TextureArraySpecParseResult::OK)
+        if (!LoadTextureArraySpec(uri, spec, &spec_error))
         {
             MLogErrorF(SceneModule, "[TextureAssetTable] 纹理数组规约解析失败：{}（{}）",
                        spec_path.c_str(),
