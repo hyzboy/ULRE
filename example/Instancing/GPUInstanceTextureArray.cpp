@@ -118,17 +118,18 @@ class GPUInstanceTextureArrayApp final : public ulre_example::ExampleAppBase
         if (!tex_manager)
             return false;
 
-        icon_array = tex_manager->CreateTexture2DArray("GITA.IconArray",
-                                                       kIconSize, kIconSize, kIconCount,
-                                                       PF_BC7UN, 1);
-        if (!icon_array)
-            return false;
-
-        icon_handle = tex_manager->WrapTextureAsset(icon_array);
+        const TextureURI uri = TextureURI::Parse(
+            OS_TEXT("texarray:pack(res):id:01a28a3c5817730193e43da378dd6a91"));
+        icon_handle = tex_manager->GetOrCreateTextureArrayAsset(uri);
         if (!icon_handle.IsValid())
             return false;
 
-        GLogInfo(u8"[GITA] Texture2DArray=%ux%u x %u layers", kIconSize, kIconSize, kIconCount);
+        TextureAsset *asset = tex_manager->ResolveTextureAsset(icon_handle);
+        icon_array = asset ? dynamic_cast<vk::Texture2DArray *>(asset->GetTexture()) : nullptr;
+        if (!icon_array || icon_array->GetLayer() < kIconCount)
+            return false;
+
+        GLogInfo(u8"[GITA] 共享数组资产已就绪：%u 层", icon_array->GetLayer());
         return true;
     }
 
@@ -201,6 +202,25 @@ class GPUInstanceTextureArrayApp final : public ulre_example::ExampleAppBase
         if (!pipeline->SetBatchTextureArray(batch_index, icon_handle))
             return false;
 
+        for (uint32_t layer = 0u; layer < kIconCount; ++layer)
+        {
+            const uint32_t col = layer % kGridCols;
+            const uint32_t row = layer / kGridCols;
+            ssbo::InstanceTransformRow instance{};
+            instance.position[0] = (static_cast<float>(col) - 4.5f) * 1.25f;
+            instance.position[1] = 0.0f;
+            instance.position[2] = (2.0f - static_cast<float>(row)) * 1.25f;
+            instance.scale[0] = 0.6f;
+            instance.scale[1] = 0.6f;
+            instance.scale[2] = 0.6f;
+            instance.rotation[3] = 1.0f;
+            instance.pixel_size[0] = 84.0f;
+            instance.pixel_size[1] = 84.0f;
+            instance.texture_layer = layer;
+            if (pipeline->AddBatchInstance(batch_index, instance) == InstanceBatch::InvalidInstanceIndex)
+                return false;
+        }
+
         GLogInfo(u8"[GITA] batch ready mode=%u capacity=%u", mode, kIconCount);
         return true;
     }
@@ -263,28 +283,15 @@ public:
             example_perf_frames = 90u;
     }
 
-    ~GPUInstanceTextureArrayApp() override
-    {
-        load_manager.Stop(thread::ShutdownMode::Drain);
-    }
+    ~GPUInstanceTextureArrayApp() override = default;
 
     bool OnInit() override
     {
-        if (!InitIconList() || !InitTextureArray() || !InitBatch())
+        if (!InitTextureArray() || !InitBatch())
             return false;
-
-        auto *tex_manager = GetManager<TextureManager>();
-        if (!tex_manager)
-            return false;
-        committer.SetTextureManager(tex_manager);
-
-        if (!load_manager.Start())
-        {
-            GLogError(u8"[GITA] IO 线程池启动失败");
-            return false;
-        }
-
-        SubmitMore(kPumpPerFrame * 4);
+        loaded_count = kIconCount;
+        reported = true;
+        finished = true;
         return true;
     }
 
@@ -342,19 +349,6 @@ public:
 
     void OnTick(double /*delta_time*/) override
     {
-        if (finished)
-            return;
-
-        SubmitMore(kPumpPerFrame);
-        load_manager.Pump(kPumpPerFrame);
-        load_manager.Collect();
-
-        if (!reported && loaded_count + failed_count >= kIconCount)
-        {
-            reported = true;
-            finished = true;
-            GLogInfo(u8"[GITA] 完成：成功 %u / 失败 %u", loaded_count, failed_count);
-        }
     }
 };
 
