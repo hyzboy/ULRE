@@ -112,6 +112,59 @@ namespace hgl::scene
     static_assert(sizeof(ModelBatchEntityDesc) == 32, "ModelBatchEntityDesc must be 32 bytes");
     static_assert(sizeof(ModelBatchExtensionDesc) == 32 && alignof(ModelBatchExtensionDesc) == 16,
                   "ModelBatchExtensionDesc must be 16B aligned and 32 bytes");
+
+    inline constexpr uint32_t kModelBatchDecisionLayoutVersion = 1u;
+    enum class ModelBatchDecisionState : uint32_t
+    {
+        Model = 0u,
+        Crossfade = 1u,
+        Impostor = 2u,
+        Hidden = 3u,
+        Rejected = 4u,
+    };
+    struct alignas(16) ModelBatchDecision
+    {
+        uint32_t state = static_cast<uint32_t>(ModelBatchDecisionState::Model);
+        uint32_t reason = 0u;
+        uint32_t primary_layer = 0u;
+        uint32_t flags = 0u;
+        float screen_ratio = 0.0f;
+        uint32_t weight_q9 = 511u;
+        uint32_t history_state = 0u;
+        uint32_t reserved = 0u;
+    };
+    static_assert(sizeof(ModelBatchDecision) == 32 && alignof(ModelBatchDecision) == 16,
+                  "ModelBatchDecision must be 16B aligned and 32 bytes");
+
+    struct alignas(16) ModelBatchClassifyParams
+    {
+        uint64_t matrix_addr = 0u;
+        uint64_t history_addr = 0u;
+        uint64_t decision_addr = 0u;
+        uint64_t row_addr = 0u;
+        uint64_t command_addr = 0u;
+        uint64_t counter_addr = 0u;
+        uint64_t ready_bitmap_addr = 0u;
+        uint64_t view_meta_addr = 0u;
+        float view_projection[16] = {};
+        float bounds_min[4] = {};
+        float bounds_max[4] = {};
+        float anchor[4] = {};
+        uint32_t instance_count = 0u;
+        uint32_t state_capacity = 0u;
+        uint32_t layout_view_count = 0u;
+        uint32_t flags = 0u;
+        float enter_ratio = 0.1f;
+        float exit_ratio = 0.14f;
+        float viewport_width = 0.0f;
+        float viewport_height = 0.0f;
+        uint32_t layout_version = kModelBatchDecisionLayoutVersion;
+        uint32_t reserved0 = 0u;
+        uint64_t topology_generation = 0u;
+        uint64_t view_identity = 0u;
+    };
+    static_assert(sizeof(ModelBatchClassifyParams) == 240 && alignof(ModelBatchClassifyParams) == 16,
+                  "ModelBatchClassifyParams ABI must remain 16B aligned and 240 bytes");
     static_assert(sizeof(ModelExpansionArena) == 144, "ModelExpansionArena must be 144 bytes");
     static_assert(offsetof(ModelExpansionArena, cluster_lod_early_addr) == 96);
     static_assert(offsetof(ModelExpansionArena, cluster_lod_late_addr) == 104);

@@ -195,6 +195,17 @@ int main()
             && GPUCullSystem::GetExpansionSlotBytesValue()
                 == GPUCullSystem::GetExpansionBatchExtensionOffsetValue()
                  + VkDeviceSize(hgl::scene::kModelExpansionBatchDescCount)*sizeof(hgl::scene::ModelBatchExtensionDesc)
+            && sizeof(hgl::scene::ModelBatchDecision)==32u
+            && alignof(hgl::scene::ModelBatchDecision)==16u
+            && hgl::scene::kModelBatchDecisionLayoutVersion==1u
+            && static_cast<uint32_t>(hgl::scene::ModelBatchDecisionState::Model)==0u
+            && static_cast<uint32_t>(hgl::scene::ModelBatchDecisionState::Impostor)==2u
+            && hgl::scene::ModelBatchClassifyParams{}.layout_version==1u
+            && sizeof(hgl::scene::ModelBatchClassifyParams)==240u
+            && alignof(hgl::scene::ModelBatchClassifyParams)==16u
+            && offsetof(hgl::scene::ModelBatchClassifyParams,view_projection)==64u
+            && offsetof(hgl::scene::ModelBatchClassifyParams,instance_count)==176u
+            && offsetof(hgl::scene::ModelBatchClassifyParams,topology_generation)==216u
             && offsetof(hgl::scene::ModelBatchEntityDesc,matrix_count)==12u
             && offsetof(hgl::scene::ModelBatchEntityDesc,flags)==28u
             && offsetof(ModelExpansionArena,part_history_read_addr)==48u
