@@ -9,8 +9,10 @@
 
 namespace hgl::scene::impostor
 {
-    inline constexpr uint32_t kImpostorAssetSchema = 2u;
+    inline constexpr uint32_t kImpostorAssetSchema = 3u;
     inline constexpr uint32_t kImpostorAssetLegacySchema = 1u;
+    inline constexpr char kImpostorAssetFileIdentifier[] = "IMPF";
+    inline constexpr uint16_t kImpostorAssetSchemaVOffset = 4u;
     inline constexpr os_char kImpostorAssetSourceExtension[] = OS_TEXT(".impostor.toml");
     inline constexpr os_char kImpostorAssetBakedExtension[] = OS_TEXT(".imp.fb");
 

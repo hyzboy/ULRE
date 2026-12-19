@@ -133,6 +133,67 @@ namespace
         return false;
     }
 
+    uint16_t ReadLe16(const uint8_t *p)
+    {
+        return static_cast<uint16_t>(p[0]) | static_cast<uint16_t>(p[1] << 8);
+    }
+
+    uint32_t ReadLe32(const uint8_t *p)
+    {
+        return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8)
+             | (static_cast<uint32_t>(p[2]) << 16) | (static_cast<uint32_t>(p[3]) << 24);
+    }
+
+    void WriteLe16(uint8_t *p, const uint16_t v)
+    {
+        p[0] = static_cast<uint8_t>(v);
+        p[1] = static_cast<uint8_t>(v >> 8);
+    }
+
+    void WriteLe32(uint8_t *p, const uint32_t v)
+    {
+        p[0] = static_cast<uint8_t>(v);
+        p[1] = static_cast<uint8_t>(v >> 8);
+        p[2] = static_cast<uint8_t>(v >> 16);
+        p[3] = static_cast<uint8_t>(v >> 24);
+    }
+
+    bool CopyBytes(const ValueArray<uint8_t> &src, ValueArray<uint8_t> &dst)
+    {
+        dst.Clear();
+        dst.Resize(src.GetCount());
+        memcpy(dst.GetData(), src.GetData(), static_cast<size_t>(src.GetCount()));
+        return true;
+    }
+
+    uint8_t *RootTable(ValueArray<uint8_t> &bytes)
+    {
+        uint8_t *base = bytes.GetData();
+        return base + ReadLe32(base);
+    }
+
+    uint8_t *RootVTable(ValueArray<uint8_t> &bytes)
+    {
+        uint8_t *root = RootTable(bytes);
+        return root - static_cast<int32_t>(ReadLe32(root));
+    }
+
+    bool MakeLegacyBakedFixture(const uint32_t schema, ValueArray<uint8_t> &out)
+    {
+        // Pre-schema-3 writer had no file identifier and placed schema at root first slot.
+        out.Clear();
+        out.Resize(20);
+        uint8_t *p = out.GetData();
+        memset(p, 0, static_cast<size_t>(out.GetCount()));
+        WriteLe32(p + 0, 12u);
+        WriteLe16(p + 4, 6u);
+        WriteLe16(p + 6, 8u);
+        WriteLe16(p + 8, 4u);
+        WriteLe32(p + 12, 8u);
+        WriteLe32(p + 16, schema);
+        return true;
+    }
+
     bool MakeTinyTex2D(const OSString &path)
     {
         TextureFileHeader header{};
@@ -255,7 +316,7 @@ namespace
     }
 #endif
 
-    const char *kAuthorSource = R"toml(schema = 1
+    const char *kAuthorSource = R"toml(schema = 3
 name = "Probe"
 mode = "fixed_color"
 depth = "none"
@@ -268,6 +329,8 @@ max_elevation_deg = 0.0
 width = 4
 height = 4
 alpha_cutoff = 0.5
+unit = "meter"
+anchor = [0.0, 0.0, 0.0]
 light_direction = [0.2, 0.7, 0.68]
 light_color = [1.0, 0.98, 0.94]
 ambient_color = [0.22, 0.24, 0.28]
@@ -322,7 +385,7 @@ uri = "pack(testimp):image/baseColor.Tex2D"
         bool ok = true;
         ImpostorSourceData source;
         AnsiString error;
-        const char *wrong_schema = R"toml(schema = 3
+        const char *wrong_schema = R"toml(schema = 4
 name = "Bad"
 mode = "fixed_color"
 view_distribution = "horizontal_ring"
@@ -340,7 +403,7 @@ array_uri = "texarray:pack(testimp):image/ChannelShaded"
                     static_cast<int>(strlen(wrong_schema)), source, &error)
                 && !error.IsEmpty(), "wrong schema rejected") && ok;
 
-        const char *schema2_atlas = R"toml(schema = 2
+        const char *schema3_atlas = R"toml(schema = 3
 name = "AtlasOak"
 mode = "fixed_color"
 view_distribution = "horizontal_ring"
@@ -369,15 +432,15 @@ atlas_rows = 2
         {
             ImpostorSourceData parsed_atlas;
             AnsiString parse_error;
-            const bool parsed = ParseImpostorAssetSourceText(schema2_atlas, static_cast<int>(strlen(schema2_atlas)),
+            const bool parsed = ParseImpostorAssetSourceText(schema3_atlas, static_cast<int>(strlen(schema3_atlas)),
                                                             parsed_atlas, &parse_error);
-            ok = Check(parsed && parsed_atlas.schema == 2u
+            ok = Check(parsed && parsed_atlas.schema == 3u
                     && parsed_atlas.unit == "meter" && parsed_atlas.anchor.z == -0.5f
                     && parsed_atlas.channels.GetCount() == 1
                     && parsed_atlas.channels[0]->storage == ImpostorStorageKind::Atlas2D
                     && parsed_atlas.channels[0]->atlas_columns == 2u
                     && parsed_atlas.channels[0]->atlas_rows == 2u,
-                       "schema 2 hand-authored atlas, bounds, unit and anchor parsed") && ok;
+                       "schema 3 hand-authored atlas, bounds, unit and anchor parsed") && ok;
             if (!parsed)
                 GLogInfo("atlas parse error: %s", parse_error.c_str());
         }
@@ -491,8 +554,68 @@ array_uri = "texarray:pack(testimp):image/ChannelShaded"
                 && decoded.channels[0]->semantic == "fixed_light_rgba8",
                 "baked metadata roundtrip") && ok;
 
+        ok = Check(encoded.GetCount() >= 8
+                && memcmp(encoded.GetData() + 4, kImpostorAssetFileIdentifier, 4) == 0,
+                "baked binary has IMPF file identifier") && ok;
         ok = Check(!DecodeImpostorBakedData(encoded.GetData(), encoded.GetCount() / 2,
                     decoded, &error), "truncated baked binary rejected") && ok;
+
+        {
+            ImpostorBakedData probe;
+            error.Clear();
+            ok = Check(!DecodeImpostorBakedData(encoded.GetData(), 4u, probe, &error)
+                    && error.Contains("invalid"), "short FB header rejected") && ok;
+
+            for (uint32_t old_schema : { 1u, 2u })
+            {
+                ValueArray<uint8_t> legacy;
+                ok = Check(MakeLegacyBakedFixture(old_schema, legacy), "legacy fixture build") && ok;
+                error.Clear();
+                ok = Check(!DecodeImpostorBakedData(legacy.GetData(), legacy.GetCount(), probe, &error)
+                        && error.Contains("rebake"), "legacy FB without IMPF rejected for rebake") && ok;
+            }
+
+            ValueArray<uint8_t> tampered;
+            CopyBytes(encoded, tampered);
+            tampered[4] = 'X';
+            error.Clear();
+            ok = Check(!DecodeImpostorBakedData(tampered.GetData(), tampered.GetCount(), probe, &error)
+                    && error.Contains("schema"), "wrong FB file identifier rejected") && ok;
+
+            CopyBytes(encoded, tampered);
+            uint8_t *root = RootTable(tampered);
+            const uint16_t schema_off = ReadLe16(RootVTable(tampered) + 4);
+            WriteLe32(root + schema_off, 4u);
+            error.Clear();
+            ok = Check(!DecodeImpostorBakedData(tampered.GetData(), tampered.GetCount(), probe, &error)
+                    && error.Contains("schema"), "unknown FB schema rejected") && ok;
+
+            CopyBytes(encoded, tampered);
+            root = RootTable(tampered);
+            WriteLe16(RootVTable(tampered) + 4, 0u);
+            error.Clear();
+            ok = Check(!DecodeImpostorBakedData(tampered.GetData(), tampered.GetCount(), probe, &error)
+                    && error.Contains("schema"), "missing FB schema slot rejected") && ok;
+
+            CopyBytes(encoded, tampered);
+            WriteLe32(tampered.GetData(), 0xFFFFFFF0u);
+            error.Clear();
+            ok = Check(!DecodeImpostorBakedData(tampered.GetData(), tampered.GetCount(), probe, &error)
+                    && error.Contains("invalid"), "invalid FB root offset rejected") && ok;
+
+            CopyBytes(encoded, tampered);
+            root = RootTable(tampered);
+            WriteLe32(root, 0x7FFFFFFFu);
+            error.Clear();
+            ok = Check(!DecodeImpostorBakedData(tampered.GetData(), tampered.GetCount(), probe, &error)
+                    && error.Contains("invalid"), "invalid FB vtable offset rejected") && ok;
+
+            uint8_t junk[12] = { 0x7F, 0x7F, 0x7F, 0x7F, 0x7F, 0x7F,
+                                 0x7F, 0x7F, 0x7F, 0x7F, 0x7F, 0x7F };
+            error.Clear();
+            ok = Check(!DecodeImpostorBakedData(junk, sizeof(junk), probe, &error),
+                       "malformed FB rejected") && ok;
+        }
 
         // Tampered source metadata.
         ImpostorSourceData bad;
@@ -553,7 +676,7 @@ array_uri = "texarray:pack(testimp):image/ChannelShaded"
                     bad_baked, &error), "decode baked for schema case") && ok;
         if (ok)
         {
-            bad_baked.schema = 3u;
+            bad_baked.schema = 2u;
             ok = Check(!ValidateImpostorBakedData(bad_baked, &error),
                        "baked wrong schema rejected") && ok;
         }

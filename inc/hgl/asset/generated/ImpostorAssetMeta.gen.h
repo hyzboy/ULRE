@@ -293,8 +293,8 @@ namespace hgl::asset::generated
     inline constexpr char kSchemaFingerprint_ImpostorSourceLayerRef[] = "14f1f90a08b546ed9ae067bb51817d0a";
     inline constexpr char kSchemaFingerprint_ImpostorSourceChannel[] = "363deee9bdaab5044cba8fa8f9e1797f";
     inline constexpr char kSchemaFingerprint_ImpostorViewRecord[] = "98d62615e48e93d901d2fa49d48aa02f";
-    inline constexpr char kSchemaFingerprint_ImpostorSourceData[] = "6256d30240be39b369f5ef3e4d0af26b";
+    inline constexpr char kSchemaFingerprint_ImpostorSourceData[] = "b2b895a48573dc5d909834e26d30f92e";
     inline constexpr char kSchemaFingerprint_ImpostorBakedLayerRef[] = "dee7bab98f5ac2330af8be15b3d74283";
     inline constexpr char kSchemaFingerprint_ImpostorBakedChannel[] = "aa06b35a4e01a7f7cc69ffa023bb84bc";
-    inline constexpr char kSchemaFingerprint_ImpostorBakedData[] = "5233c5ef977a3c65960f528d1d0d21a1";
+    inline constexpr char kSchemaFingerprint_ImpostorBakedData[] = "f265e0e5126f0580ee86e0697833be50";
 } // namespace hgl::asset::generated

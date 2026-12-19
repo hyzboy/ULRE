@@ -105,7 +105,7 @@ namespace
     // 手写 MDL4 烘焙契约版本：模型 TOML -> .model 的字段/规则变化时递增。
     constexpr const char *kModelBakeSchemaFingerprint = "model-mdl4-v1";
     // 烘焙实现整体版本：解析/写出逻辑变化时递增。
-    constexpr const char *kAssetBakeProcessorVersion = "assetbake-v2";
+    constexpr const char *kAssetBakeProcessorVersion = "assetbake-v3";
 
     AnsiString CurrentSchemaFingerprint(const AssetType type)
     {

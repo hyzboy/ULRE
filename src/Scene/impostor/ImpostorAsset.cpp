@@ -12,6 +12,8 @@
 #include<hgl/type/ValueArray.h>
 #include<hgl/util/hash/Hash.h>
 
+#include<flatbuffers/flatbuffers.h>
+
 #include<cmath>
 #include<cstdio>
 #include<cstring>
@@ -64,6 +66,46 @@ namespace hgl::scene::impostor
             code = wanted;
             SetError(out, AnsiString(where) + ": " + why);
             return false;
+        }
+
+        enum class BakedVersionProbe : uint8_t
+        {
+            Ok = 0,
+            UnsupportedSchema,
+            InvalidBuffer,
+        };
+
+        /// 只检查固定文件标识、根表和首字段；不按当前完整结构解码旧文件。
+        BakedVersionProbe ReadBakedSchema(const void *data, const size_t size, uint32_t &schema)
+        {
+            schema = 0u;
+            if (!data || size < 8u)
+                return BakedVersionProbe::InvalidBuffer;
+            const auto *bytes = static_cast<const uint8_t *>(data);
+            if (!flatbuffers::BufferHasIdentifier(bytes, kImpostorAssetFileIdentifier))
+                return BakedVersionProbe::UnsupportedSchema;
+            const flatbuffers::uoffset_t root_offset =
+                flatbuffers::ReadScalar<flatbuffers::uoffset_t>(bytes);
+            if (root_offset < sizeof(flatbuffers::uoffset_t)
+             || root_offset > size - sizeof(flatbuffers::uoffset_t))
+                return BakedVersionProbe::InvalidBuffer;
+            const auto *root = reinterpret_cast<const flatbuffers::Table *>(bytes + root_offset);
+            flatbuffers::Verifier verifier(bytes, size);
+            if (!verifier.VerifyTableStart(reinterpret_cast<const uint8_t *>(root)))
+                return BakedVersionProbe::InvalidBuffer;
+            const flatbuffers::voffset_t vo =
+                static_cast<flatbuffers::voffset_t>(kImpostorAssetSchemaVOffset);
+            const bool field_ok = root->template VerifyField<uint32_t>(verifier, vo, 4u);
+            const bool present = root->GetOptionalFieldOffset(vo) != 0u;
+            verifier.EndTable();
+            if (!field_ok)
+                return BakedVersionProbe::InvalidBuffer;
+            if (!present)
+                return BakedVersionProbe::UnsupportedSchema;
+            schema = root->GetField<uint32_t>(vo, 0u);
+            if (schema != kImpostorAssetSchema)
+                return BakedVersionProbe::UnsupportedSchema;
+            return BakedVersionProbe::Ok;
         }
 
         bool IsFinite(const float v)
@@ -496,7 +538,7 @@ namespace hgl::scene::impostor
         ImpostorAssetError code = ImpostorAssetError::Ok;
         if (source.schema < kImpostorAssetLegacySchema || source.schema > kImpostorAssetSchema)
             return Fail(code, ImpostorAssetError::InvalidSchema, out_error,
-                        "unsupported impostor asset schema (expected 1..2)");
+                        "unsupported impostor asset schema (expected 1..3)");
         if (source.unit.IsEmpty() && source.schema >= kImpostorAssetSchema)
             return Fail(code, ImpostorAssetError::InvalidSpec, out_error, "asset unit is empty");
         if (!IsFiniteVec3(source.anchor))
@@ -1016,9 +1058,9 @@ namespace hgl::scene::impostor
                                    AnsiString *out_error)
     {
         ImpostorAssetError code = ImpostorAssetError::Ok;
-        if (baked.schema < kImpostorAssetLegacySchema || baked.schema > kImpostorAssetSchema)
+        if (baked.schema != kImpostorAssetSchema)
             return Fail(code, ImpostorAssetError::InvalidSchema, out_error,
-                        "unsupported baked impostor schema (expected 1..2)");
+                        "unsupported baked impostor schema (expected 3; rebake the asset)");
         if (baked.unit.IsEmpty() && baked.schema >= kImpostorAssetSchema)
             return Fail(code, ImpostorAssetError::InvalidSpec, out_error, "baked asset unit is empty");
         if (!IsFiniteVec3(baked.anchor))
@@ -1143,7 +1185,7 @@ namespace hgl::scene::impostor
             return false;
         AnsiString encode_error;
         if (!serialize::fb::EncodeToFlatBuffers<ImpostorBakedData>(
-                out_bytes, baked, nullptr, &encode_error))
+                out_bytes, baked, kImpostorAssetFileIdentifier, &encode_error))
         {
             if (out_error)
                 *out_error = encode_error.IsEmpty() ? AnsiString("FlatBuffers encode failed") : encode_error;
@@ -1163,9 +1205,18 @@ namespace hgl::scene::impostor
             SetError(out_error, "baked impostor data is empty");
             return false;
         }
+        uint32_t encoded_schema = 0u;
+        const BakedVersionProbe probe = ReadBakedSchema(data, size, encoded_schema);
+        if (probe != BakedVersionProbe::Ok)
+        {
+            SetError(out_error, probe == BakedVersionProbe::UnsupportedSchema
+                ? AnsiString("unsupported baked impostor schema (expected 3; rebake the asset)")
+                : AnsiString("invalid baked impostor FlatBuffers header or version slot"));
+            return false;
+        }
         AnsiString decode_error;
         if (!serialize::fb::VerifyAndDecodeFlatBuffers<ImpostorBakedData>(
-                data, size, out, nullptr, &decode_error))
+                data, size, out, kImpostorAssetFileIdentifier, &decode_error))
         {
             if (out_error)
                 *out_error = decode_error.IsEmpty() ? AnsiString("FlatBuffers decode failed") : decode_error;

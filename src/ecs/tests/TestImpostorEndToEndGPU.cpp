@@ -764,7 +764,7 @@ uri = "pack(e2e):tex/shaded_v0001.Tex2D"
 
         char author_imp[2048];
         snprintf(author_imp, sizeof(author_imp),
-            "schema = 1\n"
+            "schema = 3\n"
             "name = \"FlightE2E\"\n"
             "mode = \"fixed_color\"\n"
             "depth = \"none\"\n"
@@ -776,6 +776,8 @@ uri = "pack(e2e):tex/shaded_v0001.Tex2D"
             "max_elevation_deg = 0.0\n"
             "width = 16\nheight = 16\n"
             "alpha_cutoff = 0.5\n"
+            "unit = \"meter\"\n"
+            "anchor = [0.0, 0.0, 0.0]\n"
             "light_direction = [0.2, 0.7, 0.68]\n"
             "light_color = [1.0, 0.98, 0.94]\n"
             "ambient_color = [0.22, 0.24, 0.28]\n"
