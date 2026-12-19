@@ -162,15 +162,31 @@ namespace hgl::ecs
             return false;
         bool apply_impostor = use_impostor;
         state_ = apply_impostor ? ImpostorLodState::Impostor : ImpostorLodState::Model;
+        ImpostorStatusReason failure_reason = reason;
         if (instance_enabled_ != apply_impostor)
         {
             if (!batch_->SetInstanceEnabled(instance_index_, apply_impostor))
             {
-                // 实例行更新失败时保持原模型可见，避免两边同时消失。
+                // 启用行失败时回滚实例开关，不能让失败的 Billboard 残留为启用而原模型又被恢复；
+                // 统一回到原模型显示，失败原因对外可见。
+                if (apply_impostor)
+                    batch_->SetInstanceEnabled(instance_index_, false);
+                instance_enabled_ = batch_->IsInstanceEnabled(instance_index_);
                 apply_impostor = false;
                 state_ = ImpostorLodState::Model;
+                if (failure_reason == ImpostorStatusReason::None)
+                    failure_reason = ImpostorStatusReason::ResourceNotReady;
             }
-            instance_enabled_ = apply_impostor;
+            else
+                instance_enabled_ = apply_impostor;
+        }
+        if (!apply_impostor && batch_->IsInstanceEnabled(instance_index_))
+        {
+            // Disabling failed to update the row; keep tracking the real enabled state so
+            // the next update retries instead of silently leaving a stale Billboard.
+            instance_enabled_ = true;
+            if (failure_reason == ImpostorStatusReason::None)
+                failure_reason = ImpostorStatusReason::ResourceNotReady;
         }
         world_->Spatial().SetEntityMainPassSuppressed(model_entity_, apply_impostor);
 
@@ -187,7 +203,9 @@ namespace hgl::ecs
         }
         decision_.in_hysteresis_band = in_band;
         decision_.outside_domain = outside_domain;
-        decision_.fallback_reason = reason;
+        decision_.fallback_reason = failure_reason;
+        if (failure_reason != ImpostorStatusReason::None && failure_reason != reason)
+            decision_.model_color_visible = true;
         UpdateShadowFlag();
         return true;
     }
