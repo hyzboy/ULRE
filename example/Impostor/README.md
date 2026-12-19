@@ -9,7 +9,7 @@ FlightHelmet 实时 Impostor 生成、原模型/Impostor 并排对照、显式�
 在仓库根目录启动构建出的 `ImpostorShowcase.exe`（未设置 `IMP_FRAMES` 时交互运行，设置后定帧退出并在统一关闭流程中收尾）：
 
 ```powershell
-# 默认并排对照：左原始模型 / 右实时 Impostor（PBR / 上半球 / 128px），左键拖动旋转、滚轮缩放
+# 默认并排对照：左原始模型 / 右实时 Impostor（PBR / 全球面 16 方位 × 5 俯仰环 = 50 层 / 128px），左键拖动环绕全角度旋转、滚轮缩放
 build\out\Windows_64_Release\ImpostorShowcase.exe
 
 # FixedColor + 8-bit Depth 并排对照
@@ -20,8 +20,8 @@ build\out\Windows_64_Release\ImpostorShowcase.exe
 $env:IMP_MODE="live"; $env:IMP_ANIM=1
 build\out\Windows_64_Release\ImpostorShowcase.exe
 
-# 生成后在 build/impostor_export 显式导出 PNG/TGA 与元数据
-$env:IMP_EXPORT=1; $env:IMP_SIZE=128; $env:IMP_AZ=4; $env:IMP_EL=1
+# 生成后在 build/impostor_export 显式导出 PNG/TGA 与元数据（示例用 4 层水平环加快导出）
+$env:IMP_EXPORT=1; $env:IMP_DIST=0; $env:IMP_SIZE=128; $env:IMP_AZ=4; $env:IMP_EL=1
 build\out\Windows_64_Release\ImpostorShowcase.exe
 ```
 
@@ -33,12 +33,12 @@ build\out\Windows_64_Release\ImpostorShowcase.exe
 | `IMP_MAT=0\|1` | `0` FixedColor RGBA；`1`（默认）PBRSurface 五通道（前向重光照，与左侧原模型照明一致） |
 | `IMP_DEPTH=1` | 启用可选 8-bit Unorm Depth 通道 |
 | `IMP_FMT=rgba8\|rgb5a1` | 实时快照在 GPU/VRAM 内由 compute shader 转换后的目标纹理格式（默认 `rgba8`；`rgb5a1` 要求偶数宽并自动取偶） |
-| `IMP_DIST=0..3` | `0` HorizontalRing、`1` LimitedPitchBand、`2` UpperHemisphere（默认）、`3` FullSphere |
+| `IMP_DIST=0..3` | `0` HorizontalRing、`1` LimitedPitchBand、`2` UpperHemisphere、`3` FullSphere（默认，全球面 360° 俯仰/方位） |
 | `IMP_OUTSIDE=nearest\|fallback` | 并排模式观察方向超出分布范围时：`nearest`（默认）最近边缘近似，`fallback` 隐藏右侧 Billboard 回退 |
 | `IMP_SIZE=16..256` | 捕获/纹理分辨率（默认 128，参数有界） |
-| `IMP_AZ` / `IMP_EL` | 方位/俯仰采样数，分别钳制到 `1..16` / `1..8` 且总层数不超过 64 |
+| `IMP_AZ` / `IMP_EL` | 方位/俯仰采样数（默认 `16` / `5`，全球面 50 层），分别钳制到 `1..16` / `1..8` 且总层数不超过 64 |
 | `IMP_VPS=1..8` | 每帧生成视角数（默认 4） |
-| `IMP_CAM_DIST` / `IMP_CAM_YAW` / `IMP_CAM_PITCH` | 初始相机距离/方位/俯仰（并排默认 `3.0` / `-90` / `0`，左键拖动可环绕旋转、滚轮缩放） |
+| `IMP_CAM_DIST` / `IMP_CAM_YAW` / `IMP_CAM_PITCH` | 初始相机距离/方位/俯仰（并排默认 `3.0` / `-90` / `0`，左键拖动可全角度环绕旋转至近极点、滚轮缩放） |
 | `IMP_ANIM=1` | 相机距离自动往返，用于 LOD 模式观察 `enter/exit` 迟滞不抖动 |
 | `IMP_ENTER` / `IMP_EXIT` | LOD 进入/退出屏幕占比阈值（默认 `0.18` / `0.24`，要求 `enter < exit`） |
 | `IMP_MODEL` | 源模型 URI，默认 `pack(res):FlightHelmet.ModelAsset/FlightHelmet.model` |

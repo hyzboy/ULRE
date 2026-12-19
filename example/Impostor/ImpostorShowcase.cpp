@@ -9,9 +9,9 @@
 //   IMP_MAT=0|1                  0=FixedColor RGBA，1=PBRSurface 多通道（默认 1，与左侧原模型光照一致）
 //   IMP_DEPTH=1                  启用可选 8-bit Depth 通道
 //   IMP_FMT=rgba8|rgb5a1         实时 Impostor 在 GPU/VRAM 内转换的目标格式（默认 rgba8；RGB5A1 要求偶宽）
-//   IMP_DIST=0..3                0=HorizontalRing，1=LimitedPitchBand，2=UpperHemisphere（默认），3=FullSphere
+//   IMP_DIST=0..3                0=HorizontalRing，1=LimitedPitchBand，2=UpperHemisphere，3=FullSphere（默认）
 //   IMP_SIZE=16..256             捕获分辨率（默认 128）
-//   IMP_AZ / IMP_EL              方位/俯仰采样数（1..16 / 1..8，总层数 <= 64）
+//   IMP_AZ / IMP_EL              方位/俯仰采样数（默认 16 / 5，范围 1..16 / 1..8，总层数 <= 64）
 //   IMP_VPS=1..8                 每帧生成的视角数（默认 4）
 //   IMP_OUTSIDE=fallback|nearest 并排模式超出视角范围时的策略（默认 nearest 近似；fallback 回退隐藏）
 //   IMP_CAM_DIST / IMP_CAM_YAW / IMP_CAM_PITCH  相机参数（并排默认 3.0 / -90 / 0，正对并排水平居中）
@@ -330,10 +330,10 @@ private:
         spec_.width = size;
         spec_.height = size;
 
-        const int dist_index = EnvInt("IMP_DIST", 2, 0, 3);
+        const int dist_index = EnvInt("IMP_DIST", 3, 0, 3);
         spec_.views.distribution = static_cast<ImpostorViewDistribution>(dist_index);
-        uint32_t az = static_cast<uint32_t>(EnvInt("IMP_AZ", 8, 1, 16));
-        uint32_t el = static_cast<uint32_t>(EnvInt("IMP_EL", 3, 1, 8));
+        uint32_t az = static_cast<uint32_t>(EnvInt("IMP_AZ", 16, 1, 16));
+        uint32_t el = static_cast<uint32_t>(EnvInt("IMP_EL", 5, 1, 8));
         if (spec_.views.distribution == ImpostorViewDistribution::HorizontalRing)
             el = 1u;
         else if (el < 2u)
@@ -487,7 +487,7 @@ private:
                 if (dx != 0 || dy != 0)
                 {
                     cam_yaw_ += static_cast<float>(dx) * 0.28f;
-                    cam_pitch_ = glm::clamp(cam_pitch_ - static_cast<float>(dy) * 0.28f, -80.0f, 80.0f);
+                    cam_pitch_ = glm::clamp(cam_pitch_ - static_cast<float>(dy) * 0.28f, -89.0f, 89.0f);
                 }
             }
             dragging_ = true;
@@ -780,7 +780,7 @@ public:
         const bool side_by_side = mode_ != ShowMode::Live;
         cam_dist_ = EnvFloat("IMP_CAM_DIST", side_by_side ? 3.0f : 2.2f, 0.5f, 50.0f);
         cam_yaw_ = EnvFloat("IMP_CAM_YAW", side_by_side ? -90.0f : 45.0f, -360.0f, 360.0f);
-        cam_pitch_ = EnvFloat("IMP_CAM_PITCH", side_by_side ? 0.0f : 15.0f, -80.0f, 80.0f);
+        cam_pitch_ = EnvFloat("IMP_CAM_PITCH", side_by_side ? 0.0f : 15.0f, -89.0f, 89.0f);
         const char *outside_env = getenv("IMP_OUTSIDE");
         outside_policy_ = (outside_env && strcmp(outside_env, "fallback") == 0)
             ? ImpostorOutsidePolicy::FallbackToModel : ImpostorOutsidePolicy::NearestEdge;
