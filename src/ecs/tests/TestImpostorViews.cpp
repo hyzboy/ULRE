@@ -120,6 +120,17 @@ namespace
         for (int i = 0; i < layout.views.GetCount(); ++i)
             Check(layout.views[i].direction.z >= -1.0e-5f, "octahedral hemi z >= 0");
 
+        ImpostorViewDistributionSpec oct_min;
+        oct_min.distribution = ImpostorViewDistribution::Octahedral;
+        oct_min.azimuth_count = 2u;
+        oct_min.min_elevation_deg = -90.0f;
+        Check(BuildImpostorViewLayout(oct_min, layout) && layout.views.GetCount() == 4,
+              "octahedral minimum full grid count");
+        for (int i = 0; i < layout.views.GetCount(); ++i)
+            for (int j = i + 1; j < layout.views.GetCount(); ++j)
+                Check(glm::dot(layout.views[i].direction, layout.views[j].direction) < 0.999f,
+                      "octahedral grid centers are distinct directions");
+
         // Weighted view blending with partial readiness must never pick unready views.
         ValueArray<ImpostorViewState> states;
         states.Resize(layout.views.GetCount());

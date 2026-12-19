@@ -191,10 +191,11 @@ namespace hgl::scene::impostor
             out.views.Reserve(static_cast<int>(spec.azimuth_count * spec.azimuth_count));
             for (uint32_t gy = 0u; gy < spec.azimuth_count; ++gy)
             {
-                const float v = static_cast<float>(gy) / static_cast<float>(spec.azimuth_count - 1u);
+                // 单元中心采样：边界(±1)是八面体面缝/极点，包含整条边会让多个格子解码到同一方向。
+                const float v = (static_cast<float>(gy) + 0.5f) / static_cast<float>(spec.azimuth_count);
                 for (uint32_t gx = 0u; gx < spec.azimuth_count; ++gx)
                 {
-                    const float u = static_cast<float>(gx) / static_cast<float>(spec.azimuth_count - 1u);
+                    const float u = (static_cast<float>(gx) + 0.5f) / static_cast<float>(spec.azimuth_count);
                     const bool hemi = spec.min_elevation_deg >= 0.0f;
                     const glm::vec3 dir = hemi ? OctahedralDecodeHemi(glm::vec2(u, v))
                                                : OctahedralDecodeFull(glm::vec2(u, v));
