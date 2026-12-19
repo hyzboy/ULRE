@@ -58,6 +58,10 @@ namespace hgl::ecs
                                  scene::impostor::ImpostorOutsidePolicy::FallbackToModel);
         bool SetInstanceTransform(uint32_t index, const glm::mat4 &model_to_world);
         bool SetInstancePolicy(uint32_t index, scene::impostor::ImpostorOutsidePolicy policy);
+        /// 控制该实例是否输出可见 Billboard 行（默认启用）。禁用时保留原有相机/策略状态，
+        /// 下次启用或相机更新即可恢复；用于 LOD 在模型与 Impostor 之间切换。
+        bool SetInstanceEnabled(uint32_t index, bool enabled);
+        bool IsInstanceEnabled(uint32_t index) const;
         bool UpdateForCamera(const scene::impostor::ImpostorBillboardCamera &camera);
 
         /// 为另一个观察相机建立独立行数据的视图槽（独立 InstanceRenderPipeline 批次，
@@ -90,6 +94,7 @@ namespace hgl::ecs
             glm::mat4 model_to_world{ 1.0f };
             scene::impostor::ImpostorOutsidePolicy outside_policy =
                 scene::impostor::ImpostorOutsidePolicy::FallbackToModel;
+            bool enabled = true;
         };
 
         struct ViewSlot

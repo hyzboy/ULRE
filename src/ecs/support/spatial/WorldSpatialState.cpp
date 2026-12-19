@@ -60,7 +60,10 @@ namespace hgl::ecs
         }
 
         if (VisibilityDataStorage* vis_storage = visibility_storage)
+        {
             vis_storage->SetVisible(id);
+            vis_storage->SetMainPassSuppressed(id, false);
+        }
     }
 
     void WorldSpatialState::UpdateTransforms()
@@ -315,5 +318,22 @@ namespace hgl::ecs
     {
         const VisibilityDataStorage* storage = static_cast<const VisibilityDataStorage*>(visibility_storage);
         return storage ? !storage->IsInvisible(id) : true;
+    }
+
+    void WorldSpatialState::SetEntityMainPassSuppressed(EntityID id, bool suppressed)
+    {
+        if (!visibility_storage || !core_context || !core_context->GetEntity(id))
+            return;
+
+        const bool changed = visibility_storage->IsDirectlyMainPassSuppressed(id) != suppressed;
+        visibility_storage->SetMainPassSuppressed(id, suppressed);
+        if (changed && observer)
+            observer->OnEntityMainPassVisibilityChanged(id, suppressed);
+    }
+
+    bool WorldSpatialState::IsEntityMainPassSuppressed(EntityID id) const
+    {
+        const VisibilityDataStorage* storage = static_cast<const VisibilityDataStorage*>(visibility_storage);
+        return storage ? storage->IsMainPassSuppressed(id) : false;
     }
 }

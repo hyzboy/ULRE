@@ -321,6 +321,7 @@ set(ECS_RENDER_SOURCES
     "support/instance/InstanceRenderPipeline.cpp"
     "support/instance/InstanceRenderSystem.cpp"
     "support/impostor/ImpostorBillboardBatch.cpp"
+    "support/impostor/ImpostorLod.cpp"
     "support/material/MaterialRuntimeTable.cpp"
     "support/material/ModelTemplateBuilder.cpp"
     "support/material/ModelTemplateMaterialTable.cpp"
@@ -432,6 +433,7 @@ set(ECS_RENDER_HEADERS
     "support/instance/InstanceRenderPipeline.h"
     "support/instance/InstanceRenderSystem.h"
     "support/impostor/ImpostorBillboardBatch.h"
+    "support/impostor/ImpostorLod.h"
     "support/dynamic/DynamicMeshRenderPipeline.h"
     "support/dynamic/DynamicMeshRenderSystem.h"
     "support/particle/ParticleRenderPipeline.h"
@@ -1015,6 +1017,8 @@ if(TARGET AssetBakeTool)
     add_dependencies(TestImpostorAsset AssetBakeTool)
 endif()
 add_ecs_test(TestImpostorAssetLoadGPU tests/TestImpostorAssetLoadGPU.cpp)
+add_ecs_test(TestImpostorLod tests/TestImpostorLod.cpp)
+add_ecs_test(TestImpostorLodGPU tests/TestImpostorLodGPU.cpp)
 add_ecs_test(TestMultiWindowOffscreenGPU tests/TestMultiWindowOffscreenGPU.cpp)
 add_ecs_test(TestMultiviewIsolationGPU tests/TestMultiviewIsolationGPU.cpp)
 add_ecs_test(TestInstanceTransformGPU tests/TestInstanceTransformGPU.cpp)
@@ -2070,6 +2074,22 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestImpostorAssetLoadGPU
         PROPERTIES LABELS "ecs;impostor;asset;gpu" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
+
+    add_test(
+        NAME TestImpostorLod
+        COMMAND TestImpostorLod
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestImpostorLod
+        PROPERTIES LABELS "ecs;impostor;lod;cpu" TIMEOUT 60)
+
+    add_test(
+        NAME TestImpostorLodGPU
+        COMMAND TestImpostorLodGPU
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestImpostorLodGPU
+        PROPERTIES LABELS "ecs;impostor;lod;gpu" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
 
     add_test(
         NAME TestMultiWindowOffscreenGPU

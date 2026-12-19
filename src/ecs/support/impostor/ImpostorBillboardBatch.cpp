@@ -409,6 +409,33 @@ namespace hgl::ecs
         return true;
     }
 
+    bool ImpostorBillboardBatch::SetInstanceEnabled(const uint32_t index, const bool enabled)
+    {
+        if (index >= GetInstanceCount())
+            return false;
+        InstanceDesc &desc = instances_.GetData()[index];
+        if (desc.enabled == enabled)
+            return true;
+        desc.enabled = enabled;
+
+        // 立即用已保存的观察相机重算行数据，避免切换帧残留可见 Billboard。
+        bool all_updated = true;
+        for (int v = 0; v < views_.GetCount(); ++v)
+        {
+            const ViewSlot &slot = views_.GetData()[v];
+            if (slot.has_camera && !UpdateViewInternal(static_cast<uint32_t>(v), slot.camera))
+                all_updated = false;
+        }
+        return all_updated;
+    }
+
+    bool ImpostorBillboardBatch::IsInstanceEnabled(const uint32_t index) const
+    {
+        if (index >= GetInstanceCount())
+            return false;
+        return instances_.GetData()[index].enabled;
+    }
+
     void ImpostorBillboardBatch::ResetViewRows(const uint32_t view_index)
     {
         if (view_index >= static_cast<uint32_t>(views_.GetCount()))
@@ -455,13 +482,13 @@ namespace hgl::ecs
                                                           camera, desc.outside_policy, quad, &reason);
             state.quad = quad;
             state.reason = reason;
-            state.fallback_to_model = !built || !quad.draw_billboard;
+            state.fallback_to_model = !built || !quad.draw_billboard || !desc.enabled;
             if (first_instance_reason == ImpostorStatusReason::None
              && reason != ImpostorStatusReason::None)
                 first_instance_reason = reason;
 
             ssbo::InstanceTransformRow row;
-            if (built && quad.draw_billboard && ApplyImpostorBillboardRow(quad, row))
+            if (built && quad.draw_billboard && desc.enabled && ApplyImpostorBillboardRow(quad, row))
             {
                 if (!pipeline_->SetBatchInstance(slot.batch_index, static_cast<uint32_t>(i), row))
                     all_rows_updated = false;

@@ -28,6 +28,8 @@ namespace hgl::ecs
         friend class WorldSpatialState;
     private:
         ankerl::unordered_dense::set<EntityID> invisible_entities;
+        /// 主颜色 pass 的独立抑制集（与可见性真值分离；阴影 pass 不受影响）。
+        ankerl::unordered_dense::set<EntityID> main_pass_suppressed;
         mutable hgl::Mutex mutex;
         ECSCoreContext *core_context = nullptr;
         TransformDataStorage *transform_storage = nullptr;
@@ -47,6 +49,7 @@ namespace hgl::ecs
         /// 世界空间域是唯一写入方。
         void SetInvisible(EntityID entity_id);
         void SetVisible(EntityID entity_id);
+        void SetMainPassSuppressed(EntityID entity_id, bool suppressed);
 
     public:
         /// Check if entity is invisible (O(1) lookup)
@@ -58,6 +61,11 @@ namespace hgl::ecs
 
         /// Get count of invisible entities
         size_t GetInvisibleCount() const;
+
+        /// 主颜色 pass 抑制查询（含祖先继承）；不改变 `IsInvisible`/`IsEntityVisible` 真值。
+        bool IsMainPassSuppressed(EntityID entity_id) const;
+        bool IsDirectlyMainPassSuppressed(EntityID entity_id) const;
+        size_t GetMainPassSuppressedCount() const;
 
         /// Clear all data
         void Clear();

@@ -106,6 +106,7 @@ namespace hgl
             void OnTransformMembershipChanged(TransformID id) override;
             void OnTransformChanged(TransformID id, uint32_t change_mask) override;
             void OnEntityVisibilityChanged(EntityID id, bool visible) override;
+            void OnEntityMainPassVisibilityChanged(EntityID id, bool suppressed) override;
 
         private:
             OBJECT_LOGGER

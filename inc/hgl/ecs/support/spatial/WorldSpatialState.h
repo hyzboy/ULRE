@@ -26,6 +26,11 @@ namespace hgl::ecs
         virtual void OnTransformMembershipChanged(TransformID id) {}
         virtual void OnTransformChanged(TransformID id, uint32_t change_mask) {}
         virtual void OnEntityVisibilityChanged(EntityID id, bool visible) {}
+        virtual void OnEntityMainPassVisibilityChanged(EntityID id, bool suppressed)
+        {
+            (void)id;
+            (void)suppressed;
+        }
     };
 
     /**
@@ -135,6 +140,10 @@ namespace hgl::ecs
         // ── 可见性 ──
         void SetEntityVisible(EntityID id, bool visible);
         bool IsEntityVisible(EntityID id) const;
+        /// 仅抑制主颜色 pass（收集/GPU 展开）；可见性真值与阴影 pass 不受影响。
+        /// 用于 Impostor LOD 隐藏原模型颜色但保留其阴影表示。
+        void SetEntityMainPassSuppressed(EntityID id, bool suppressed);
+        bool IsEntityMainPassSuppressed(EntityID id) const;
 
         TransformSlotTable& GetTransformSlotTable() { return transform_slots; }
         const TransformSlotTable& GetTransformSlotTable() const { return transform_slots; }

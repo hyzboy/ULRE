@@ -832,6 +832,12 @@ namespace hgl
             spatial_state.BumpStaticSceneRevision();
         }
 
+        void ECSContext::OnEntityMainPassVisibilityChanged(EntityID /*id*/, bool /*suppressed*/)
+        {
+            MarkDynamicFactChanged(DynamicFactChange::Visibility);
+            spatial_state.BumpStaticSceneRevision();
+        }
+
         void ECSContext::OnTransformMembershipChanged(TransformID)
         {
             MarkTopologyChanged(TopologyChange::EntityStructure);

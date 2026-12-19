@@ -135,14 +135,18 @@ namespace hgl::ecs
             CollectStrategy out;
 
             const bool template_carrier = IsModelTemplateCarrier(owner);
+            const bool shadow_pass = world->Runner().PassScope().IsShadowPass();
+            const bool spatial_visible = owner ? world->Spatial().IsEntityVisible(owner->GetEntityID()) : false;
+            const bool main_pass_suppressed = owner
+                ? world->Spatial().IsEntityMainPassSuppressed(owner->GetEntityID()) : false;
 
-            out.facts.entity_visible      = owner ? world->Spatial().IsEntityVisible(owner->GetEntityID()) : false;
+            out.facts.entity_visible      = spatial_visible && (shadow_pass || !main_pass_suppressed);
             out.facts.has_owner           = (owner != nullptr);
             out.facts.renderable          = template_carrier || CanRender(owner);
             out.facts.has_material_source = template_carrier || HasAnyMaterialSource(owner);
             out.facts.cast_shadow         = CanCastShadow(owner);
             out.facts.receive_shadow      = CanReceiveShadow(owner);
-            out.facts.shadow_pass         = world->Runner().PassScope().IsShadowPass();
+            out.facts.shadow_pass         = shadow_pass;
 
             if (out.facts.shadow_pass && owner)
             {
@@ -227,8 +231,11 @@ namespace hgl::ecs
             // 独立的 ParityCheckFallbackMaterial 逐帧对拍。这不是静默放水：把无来源改回
             // 剔除、或把回退规则写歪，都会在那条守卫上立刻报不一致。
             {
+                const EntityID legacy_id = entity->GetEntityID();
+                const bool legacy_visible = world->Spatial().IsEntityVisible(legacy_id)
+                    && (strategy.facts.shadow_pass || !world->Spatial().IsEntityMainPassSuppressed(legacy_id));
                 const bool legacy_collect =
-                       world->Spatial().IsEntityVisible(entity->GetEntityID())
+                       legacy_visible
                     && (CanRender(entity) || IsModelTemplateCarrier(entity))
                     && (entity != nullptr)
                     && (!strategy.facts.shadow_pass
@@ -495,8 +502,11 @@ namespace hgl::ecs
             // 独立的 ParityCheckFallbackMaterial 逐帧对拍。这不是静默放水：把无来源改回
             // 剔除、或把回退规则写歪，都会在那条守卫上立刻报不一致。
             {
+                const EntityID legacy_id = entity->GetEntityID();
+                const bool legacy_visible = world->Spatial().IsEntityVisible(legacy_id)
+                    && (strategy.facts.shadow_pass || !world->Spatial().IsEntityMainPassSuppressed(legacy_id));
                 const bool legacy_collect =
-                       world->Spatial().IsEntityVisible(entity->GetEntityID())
+                       legacy_visible
                     && (CanRender(entity) || IsModelTemplateCarrier(entity))
                     && (entity != nullptr)
                     && (!strategy.facts.shadow_pass

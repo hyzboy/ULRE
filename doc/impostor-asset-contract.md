@@ -125,8 +125,10 @@ PNG/TGA 只是作者态中间物；发布运行时只通过索引与烘焙资产
 - 预烘焙通过受管纹理数组/资产加载所有通道；缺少任一必要通道、版本不符、GUID 错配、截断或资源未就绪时整体失败并回退真实模型，不采样部分数组。`ImpostorAssetLoader` 经受管资产索引读取 `.imp.fb` 并校验发布态字段，再在每个必需通道取得 `texarray:pack(<mount>):id:<array_guid>` 的受管 `TextureAsset` 句柄，由 `TextureStreamingSystem` 逐层流送；启动前核对数组契约（ID/尺寸/格式/mip/有序层 GUID）与烘焙通道一致，`Update()` 仅在必需通道全部整组 Ready 且底层纹理数组尺寸/层数/格式/mip 一致时事务性生成借用纹理的 `ImpostorSnapshot`（`borrowed_channels=true`，析构不销毁管理器拥有的纹理）。任一通道缺失/加载失败/契约不一致、取消或重启都丢弃半成品并保持原模型回退；取消后迟到完成不复活快照，可再次 `Start` 重试；`Shutdown`/析构放弃快照引用，不使在途受管数组操作悬挂。
 - 生成与加载资源归管理器所有。业务层只持句柄/借用；取消、失败、退出和 GPU 在途按管理侧完成凭据退休，不直接销毁托管资源。`ImpostorJobManager::Shutdown`（析构自动调用）取消全部在途作业、等待设备静默并清空作业/发布表，外部仍持有的旧快照保持有效。
 - 捕获路径支持 Opaque/AlphaTest 覆盖；AlphaTest 丢弃在写入颜色/深度之前发生。固定像素 Billboard 不投射阴影；Impostor 首期阴影使用原模型或显式简化代理，不支持基于 Impostor 深度的精确阴影。
+- LOD 可见性由独立边界适配器 `ImpostorLodController` 负责，而不是复用 `ModelTemplateManager` 的模型模板 LOD 槽（后者只能绑定其它模型模板，无法表达 Billboard Impostor，不假装已接通）：控制器将 `ImpostorBillboardBatch` 的单个实例与承载原模型的实体关联，按模型局部 AABB 投影后的屏幕占比 `max(像素宽/视口宽, 像素高/视口高)` 切换；`enter_screen_ratio < exit_screen_ratio` 双阈值迟滞，切入 Impostor 需 `ratio <= enter`，回到原模型需 `ratio >= exit`，阈值带内保持原状态，距离往返不抖动。快照未就绪、变换不支持、范围外默认回退、配置无效或行更新失败时恢复原模型颜色并隐藏 Billboard。切换时 Billboard 选层/中心/尺度/朝向来自同一快照 framing，与模型包围盒中心和捕获基一致。
+- 隐藏原模型颜色只设置 `WorldSpatialState::SetEntityMainPassSuppressed`（独立于 `SetEntityVisible` 真值）：主颜色 pass 的收集事实与 `EntityGPU` 可见派生位将其视为不可见，普通实体（`GeometryData`）与 GPU 模型展开（`GPUModelRefComponent`）共用该收集/发布路径；阴影 pass 不受抑制，原模型或挂在其上的既有 `ShadowProxy`（含卡片代理）阴影表示保持可见且不重复绘制。`ImpostorLodDecision::model_shadow_visible` 如实报告原模型当前阴影配置，控制器不修改 `ShadowProxy`。
 - 图像/读回和示例必须有限帧或外部超时；无 GPU 返回 77 跳过，不算通过。
 
 ## 7. 验证基线
 
-I00 的固定夹具为 `res/FlightHelmet.ModelAsset/FlightHelmet.model`（6 个 Opaque PBR 材质）以及合成多材质/镂空模型（测试内创建）。单元测试核对视角方向、象限/极点/接缝、范围外策略和深度量化；GPU 测试核对通道、覆盖、遮挡、前向重光照、PNG/TGA 往返和发布加载。
+I00 的固定夹具为 `res/FlightHelmet.ModelAsset/FlightHelmet.model`（6 个 Opaque PBR 材质）以及合成多材质/镂空模型（测试内创建）。单元测试核对视角方向、象限/极点/接缝、范围外策略和深度量化；GPU 测试核对通道、覆盖、遮挡、前向重光照、PNG/TGA 往返和发布加载。`TestImpostorLod`（CPU）核对双阈值配置、屏幕占比投影与主 pass 抑制/祖先继承/销毁清理；`TestImpostorLodGPU` 核对阈值迟滞往返、未就绪/无效配置回退、切换前后中心/尺度/朝向匹配、模型与 Billboard 可见性切换、网格不投射阴影及原模型阴影标志保持。

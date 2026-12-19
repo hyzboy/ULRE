@@ -118,6 +118,13 @@ namespace hgl::ecs
                     break;
                 }
 
+                // 主颜色 pass 抑制切换必须回退完整收集，避免重放上一帧仍可见的旧成员。
+                if (world->Spatial().IsEntityMainPassSuppressed(entity_id))
+                {
+                    ok = false;
+                    break;
+                }
+
                 // P3 不再要求实体挂载 GeometryData；draw_geometry_id 已是快照权威绘制键。
 
                 const TransformAccessor transform = world->Spatial().GetTransformByEntity(entity_id);
