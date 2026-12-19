@@ -95,8 +95,23 @@ namespace hgl::scene
     inline constexpr uint32_t kModelExpansionBatchMatrixCapacity = 65536u;
     inline constexpr uint32_t kModelBatchDescFlagPresent = 1u << 0;  ///< This entity slot is an instance batch (including empty).
     inline constexpr uint32_t kModelBatchDescFlagExternal = 1u << 1; ///< Matrices/custom colors are read from external BDAs.
+    inline constexpr uint32_t kModelBatchDescFlagHasExtension = 1u << 2; ///< An extension row is present at the same entity index.
+    inline constexpr uint32_t kModelBatchExtensionVersionMask = 0xFFFFu;
+    inline constexpr uint32_t kModelBatchExtensionVersion = 1u;
+    inline constexpr uint32_t kModelBatchExtensionFlagValid = 1u << 16;
+
+    /// Tail table row: only consumed when kModelBatchDescFlagHasExtension is set.
+    struct alignas(16) ModelBatchExtensionDesc
+    {
+        uint64_t decision_addr = 0u;
+        uint32_t max_rows = 0u;
+        uint32_t version_flags = 0u;
+        uint64_t reserved = 0u;
+    };
 
     static_assert(sizeof(ModelBatchEntityDesc) == 32, "ModelBatchEntityDesc must be 32 bytes");
+    static_assert(sizeof(ModelBatchExtensionDesc) == 32 && alignof(ModelBatchExtensionDesc) == 16,
+                  "ModelBatchExtensionDesc must be 16B aligned and 32 bytes");
     static_assert(sizeof(ModelExpansionArena) == 144, "ModelExpansionArena must be 144 bytes");
     static_assert(offsetof(ModelExpansionArena, cluster_lod_early_addr) == 96);
     static_assert(offsetof(ModelExpansionArena, cluster_lod_late_addr) == 104);

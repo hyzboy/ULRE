@@ -354,6 +354,18 @@ namespace hgl::ecs
         bool SetModelBatchExternalMatrices(uint32_t entity_index, uint64_t matrix_addr,
                                            uint32_t count, uint64_t custom_colors_addr = 0u,
                                            const BufferHandle &managed_matrix_buffer = BufferHandle{});
+        bool SetModelBatchExtension(uint32_t entity_index, const scene::ModelBatchExtensionDesc &extension);
+        static constexpr VkDeviceSize GetExpansionBatchExtensionOffsetValue()
+        {
+            return kExpansionBatchMatrixOffset
+                 + VkDeviceSize(scene::kModelExpansionBatchMatrixCapacity) * sizeof(math::Matrix4f)
+                 + VkDeviceSize(scene::kModelExpansionBatchMatrixCapacity) * sizeof(math::Vector4f);
+        }
+        static constexpr VkDeviceSize GetExpansionSlotBytesValue()
+        {
+            return GetExpansionBatchExtensionOffsetValue()
+                 + VkDeviceSize(scene::kModelExpansionBatchDescCount) * sizeof(scene::ModelBatchExtensionDesc);
+        }
 
         /// ── 阶段 1：二级「shading_group 组基址」表 ────────────────────────────
         ///
@@ -577,13 +589,17 @@ namespace hgl::ecs
         static constexpr VkDeviceSize kExpansionBatchMatrixOffset =
             kExpansionBatchDescOffset
             + VkDeviceSize(scene::kModelExpansionBatchDescCount) * sizeof(scene::ModelBatchEntityDesc);
-        static constexpr VkDeviceSize kExpansionSlotBytes =
+        static constexpr VkDeviceSize kExpansionBatchExtensionOffset =
             kExpansionBatchMatrixOffset
             + VkDeviceSize(scene::kModelExpansionBatchMatrixCapacity) * sizeof(math::Matrix4f)
             + VkDeviceSize(scene::kModelExpansionBatchMatrixCapacity) * sizeof(math::Vector4f);
+        static constexpr VkDeviceSize kExpansionSlotBytes =
+            kExpansionBatchExtensionOffset
+            + VkDeviceSize(scene::kModelExpansionBatchDescCount) * sizeof(scene::ModelBatchExtensionDesc);
         static_assert(sizeof(math::Vector4u) == 16u, "Group routes must match GLSL uvec4");
         static_assert(kExpansionBatchDescOffset % 16u == 0u, "batch descriptors must be 16B aligned");
         static_assert(kExpansionBatchMatrixOffset % 16u == 0u, "batch matrices must be 16B aligned");
+        static_assert(kExpansionBatchExtensionOffset % 16u == 0u, "batch extension table must be 16B aligned");
 
         static_assert(kExpansionGroupBucketOffset % 16u == 0u,
                       "二级组基址表必须 16B 对齐（buffer_reference 取址承诺）");
@@ -638,6 +654,7 @@ namespace hgl::ecs
         uint64_t expansion_arena_addr_ = 0;
         bool     model_expansion_enabled_ = true;                ///< 展开分支使能（写 arena.flags）
         ValueArray<scene::ModelBatchEntityDesc> model_batch_descs_;
+        ValueArray<scene::ModelBatchExtensionDesc> model_batch_extensions_;
         /// 显式受管批次矩阵缓冲；登记到 cull 命令的 Read 用途，由 BufferManager 延迟退休。
         ValueArray<BufferHandle> model_batch_external_handles_;
         ValueArray<math::Matrix4f> model_batch_matrices_;

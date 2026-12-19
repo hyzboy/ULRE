@@ -2217,6 +2217,10 @@ namespace hgl::ecs
             std::memset(model_batch_descs_.GetData(), 0,
                         size_t(model_batch_descs_.GetCount()) * sizeof(scene::ModelBatchEntityDesc));
         model_batch_external_handles_.Clear();
+        model_batch_extensions_.Resize(static_cast<int>(scene::kModelExpansionBatchDescCount));
+        if (model_batch_extensions_.GetCount() > 0)
+            std::memset(model_batch_extensions_.GetData(), 0,
+                        size_t(model_batch_extensions_.GetCount()) * sizeof(scene::ModelBatchExtensionDesc));
         model_batch_matrices_.Clear();
         model_batch_colors_.Clear();
     }
@@ -2287,6 +2291,22 @@ namespace hgl::ecs
         }
         else if (entity_index < static_cast<uint32_t>(model_batch_external_handles_.GetCount()))
             model_batch_external_handles_[static_cast<int>(entity_index)] = BufferHandle{};
+        return true;
+    }
+
+    bool GPUCullSystem::SetModelBatchExtension(const uint32_t entity_index,
+                                               const scene::ModelBatchExtensionDesc &extension)
+    {
+        if (entity_index >= scene::kModelExpansionBatchDescCount)
+            return false;
+        if (model_batch_descs_.GetCount() != static_cast<int>(scene::kModelExpansionBatchDescCount))
+            ResetModelBatches();
+        if ((model_batch_descs_[static_cast<int>(entity_index)].flags & scene::kModelBatchDescFlagPresent) == 0u)
+            return false;
+        if ((extension.version_flags & scene::kModelBatchExtensionVersionMask) != scene::kModelBatchExtensionVersion)
+            return false;
+        model_batch_extensions_[static_cast<int>(entity_index)] = extension;
+        model_batch_descs_[static_cast<int>(entity_index)].flags |= scene::kModelBatchDescFlagHasExtension;
         return true;
     }
 
@@ -2400,6 +2420,11 @@ namespace hgl::ecs
         if (model_batch_colors_.GetCount() > 0)
             std::memcpy(base + color_offset, model_batch_colors_.GetData(),
                         size_t(model_batch_colors_.GetCount()) * sizeof(math::Vector4f));
+        std::memset(base + kExpansionBatchExtensionOffset, 0,
+                    size_t(scene::kModelExpansionBatchDescCount) * sizeof(scene::ModelBatchExtensionDesc));
+        if (model_batch_extensions_.GetCount() == static_cast<int>(scene::kModelExpansionBatchDescCount))
+            std::memcpy(base + kExpansionBatchExtensionOffset, model_batch_extensions_.GetData(),
+                        size_t(scene::kModelExpansionBatchDescCount) * sizeof(scene::ModelBatchExtensionDesc));
 
         buffer_manager_->UnmapDeviceBuffer(expansion_arena_handle_);
     }

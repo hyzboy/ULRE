@@ -182,9 +182,19 @@ int main()
             && alignof(ModelExpansionArena)==16u
             && kModelExpansionHeaderBytes==144u
             && hgl::scene::kModelBatchDescFlagPresent==1u && hgl::scene::kModelBatchDescFlagExternal==2u
+            && hgl::scene::kModelBatchDescFlagHasExtension==4u
             && (hgl::scene::kModelBatchDescFlagPresent & hgl::scene::kModelBatchDescFlagExternal)==0u
             && hgl::scene::kModelExpansionBatchMatrixCapacity==65536u
             && sizeof(hgl::scene::ModelBatchEntityDesc)==32u
+            && sizeof(hgl::scene::ModelBatchExtensionDesc)==32u
+            && alignof(hgl::scene::ModelBatchExtensionDesc)==16u
+            && hgl::scene::kModelBatchExtensionVersion==1u
+            && hgl::scene::kModelBatchExtensionVersionMask==0xFFFFu
+            && hgl::scene::kModelBatchExtensionFlagValid==0x10000u
+            && GPUCullSystem::GetExpansionBatchExtensionOffsetValue()%16u==0u
+            && GPUCullSystem::GetExpansionSlotBytesValue()
+                == GPUCullSystem::GetExpansionBatchExtensionOffsetValue()
+                 + VkDeviceSize(hgl::scene::kModelExpansionBatchDescCount)*sizeof(hgl::scene::ModelBatchExtensionDesc)
             && offsetof(hgl::scene::ModelBatchEntityDesc,matrix_count)==12u
             && offsetof(hgl::scene::ModelBatchEntityDesc,flags)==28u
             && offsetof(ModelExpansionArena,part_history_read_addr)==48u
@@ -209,9 +219,20 @@ int main()
         const bool reject_null = !cull.SetModelBatchMatrices(2u, nullptr, 1u, nullptr);
         const bool reject_ext_over = !cull.SetModelBatchExternalMatrices(3u, 0x1000u, capacity + 1u, 0u);
         const bool accept_ext = cull.SetModelBatchExternalMatrices(3u, 0x1000u, 4u, 0u);
+        hgl::scene::ModelBatchExtensionDesc extension{};
+        extension.decision_addr = 0x2000u;
+        extension.max_rows = 4u;
+        extension.version_flags = hgl::scene::kModelBatchExtensionVersion
+                                | hgl::scene::kModelBatchExtensionFlagValid;
+        const bool reject_extension_before_batch = !cull.SetModelBatchExtension(4u, extension);
+        const bool accept_extension = cull.SetModelBatchExtension(3u, extension);
+        hgl::scene::ModelBatchExtensionDesc wrong_version = extension;
+        wrong_version.version_flags = hgl::scene::kModelBatchExtensionVersion + 1u;
+        const bool reject_extension_version = !cull.SetModelBatchExtension(3u, wrong_version);
         if (!Check(filled && reject_over && accept_full && reject_second && reject_null
-                   && reject_ext_over && accept_ext,
-                   "model batch capacity must reject per-batch overflow, aggregate overflow and null matrices"))
+                   && reject_ext_over && accept_ext && reject_extension_before_batch
+                   && accept_extension && reject_extension_version,
+                   "model batch capacity must reject per-batch overflow, aggregate overflow, null matrices and invalid extension rows"))
             return 1;
         GLogInfo("[TestCullOutputStreamContract] model batch capacity checks passed (capacity=%u)", capacity);
     }
