@@ -2254,6 +2254,33 @@ if(BUILD_TESTING)
         TestTextureRetireGPU
         PROPERTIES LABELS "ecs;render;gpu;texture;retire" TIMEOUT 180 RUN_SERIAL TRUE)
 
+    # 纹理流送上传读回：多级/分块/BC7/2D/Cube/Array 的图形与传输队列真机验收
+    add_test(
+        NAME TestTextureMipUploadGPU
+        COMMAND TestTextureMipUploadGPU
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestTextureMipUploadGPU
+        PROPERTIES LABELS "ecs;render;gpu;texture;streaming;upload" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
+
+    # 纹理流送最终采样：渐进发布与常驻参考逐像素对照（逐步发布后真实渲染读回）
+    add_test(
+        NAME TestTextureMipStreamRenderGPU
+        COMMAND TestTextureMipStreamRenderGPU
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestTextureMipStreamRenderGPU
+        PROPERTIES LABELS "ecs;render;gpu;texture;streaming;render" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
+
+    # 数组生产路径：共享目标、失败/取消/晚到回调与真实 IO 线程收敛
+    add_test(
+        NAME TestTextureArrayProductionGPU
+        COMMAND TestTextureArrayProductionGPU
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestTextureArrayProductionGPU
+        PROPERTIES LABELS "ecs;render;gpu;texture;array;lifecycle" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
+
     # rh11-multiworld-close：多世界关闭期收敛真机用例（同样串行）
     add_test(
         NAME TestMultiWorldCloseGPU
