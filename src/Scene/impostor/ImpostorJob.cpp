@@ -411,6 +411,22 @@ namespace hgl::scene::impostor
             return bytes;
         }
 
+        uint64_t ReservedBytes() const
+        {
+            // Queued jobs reserve their full snapshot budget before allocation;
+            // once Capturing, InitializeSnapshotResources storage is already in
+            // ResidentBytes() and must not be counted a second time.
+            uint64_t bytes = 0u;
+            for (int i = 0; i < jobs.GetCount(); ++i)
+            {
+                const Job *job = jobs[i];
+                if (job->status == ImpostorStatus::Queued
+                 || (job->status == ImpostorStatus::Capturing && !job->building))
+                    bytes += job->estimated_bytes;
+            }
+            return bytes;
+        }
+
         static bool HasPendingViews(const Job &job)
         {
             for (int i = 0; i < job.view_states.GetCount(); ++i)
@@ -422,7 +438,8 @@ namespace hgl::scene::impostor
         static bool IsActiveJob(const Job &job)
         {
             if (job.status == ImpostorStatus::Queued)
-                return true;
+                return job.request.spec.strategy != ImpostorGenerationStrategy::OnDemand
+                    || HasPendingViews(job);
             return job.status == ImpostorStatus::Capturing
                 && (job.request.spec.strategy != ImpostorGenerationStrategy::OnDemand || HasPendingViews(job));
         }
@@ -879,8 +896,11 @@ namespace hgl::scene::impostor
                                 * GetImpostorOutputBytesPerPixel(spec.GetChannelFormat(ImpostorChannel::Depth));
             }
             estimated_bytes = per_view_bytes * static_cast<uint64_t>(layout.views.GetCount());
+            const uint64_t resident = ResidentBytes();
+            const uint64_t reserved = ReservedBytes();
             if (estimated_bytes > request.max_bytes || estimated_bytes > total_budget_bytes
-             || ResidentBytes() > total_budget_bytes - estimated_bytes)
+             || resident > total_budget_bytes - estimated_bytes
+             || reserved > total_budget_bytes - estimated_bytes - resident)
             {
                 if (reason) *reason = ImpostorStatusReason::OutOfMemory;
                 return false;
