@@ -1,0 +1,238 @@
+// TestTextureArrayProductionGPU.cpp
+// 普通纹理数组生产上传链的故障注入台架：真实 GraphicsContext、TextureManager、
+// 共享 Texture2DArray 与 GpuUploadQueue。后续失败/取消/迟到结算用例在同一夹具上扩展。
+#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/module/GpuUploadQueue.h>
+#include <hgl/scene/module/GpuUploadTask.h>
+#include <hgl/scene/module/TextureManager.h>
+#include "LifecycleTestAccess.h"
+#include <hgl/common/RenderOptions.h>
+#include <hgl/log/Log.h>
+#include <hgl/log/Logger.h>
+#include <hgl/platform/Window.h>
+#include <hgl/time/Time.h>
+#include <hgl/type/Smart.h>
+#include <hgl/vk/CommandBuffer.h>
+#include <hgl/vk/Device.h>
+#include <hgl/vk/DeviceCreator.h>
+#include <hgl/vk/Instance.h>
+#include <hgl/vk/VKTexture.h>
+#include "TestVKValidationCount.h"
+
+using namespace hgl;
+using namespace hgl::graph;
+using namespace hgl::vk;
+using namespace hgl::scene;
+
+namespace
+{
+    int g_checks = 0;
+    int g_failed = 0;
+    bool g_skipped = false;
+
+    bool Check(const bool ok, const char *what)
+    {
+        ++g_checks;
+        if (!ok)
+        {
+            ++g_failed;
+            GLogError(u8"TestTextureArrayProductionGPU: %s", what);
+        }
+        return ok;
+    }
+
+    struct Completed
+    {
+        int calls = 0;
+        UploadTaskState state = UploadTaskState::Queued;
+        UploadTaskState last = UploadTaskState::Queued;
+        Texture *target = nullptr;
+        uint64 task_id = 0;
+        uint32 base_layer = 0;
+    };
+
+    void OnCompleted(GpuUploadTask *task, void *user)
+    {
+        Completed *c = static_cast<Completed *>(user);
+        if (!task || !c)
+            return;
+        ++c->calls;
+        c->state = task->state;
+        c->last = task->state;
+        c->target = task->target_texture;
+        c->task_id = task->task_id;
+        c->base_layer = task->target_base_layer;
+    }
+
+    struct DeviceProbe
+    {
+        Window *win = nullptr;
+        Instance *inst = nullptr;
+        Device *device = nullptr;
+        vk_validation_test::ValidationCountOut *validation = nullptr;
+        uint32_t validation_errors = 0;
+        size_t residual_objects = 0;
+        bool close_terminal = false;
+
+        bool Setup()
+        {
+            InitNativeWindowSystem();
+            win = CreateRenderWindow(OS_TEXT("TextureArrayProductionProbe"));
+            if (!win || !win->Create(64, 64))
+                return false;
+
+            CreateInstanceLayerInfo cili{};
+            cili.lunarg.standard_validation = true;
+            cili.khronos.validation = true;
+            InitVulkanInstanceProperties();
+
+            validation = new vk_validation_test::ValidationCountOut;
+            inst = CreateInstance(U8_TEXT("TextureArrayProductionProbe"), validation, &cili);
+            if (!inst)
+            {
+                delete validation;
+                validation = nullptr;
+                return false;
+            }
+            device = CreateRenderDevice(inst, win, nullptr);
+            return device != nullptr;
+        }
+
+        void Teardown()
+        {
+            if (device)
+            {
+                device->WaitIdle();
+                const DeviceCloseReport report = device->Close(DeviceClosePolicy::Default());
+                close_terminal = report.IsTerminalSuccess();
+                residual_objects = device->GetTrackedObjectCount();
+                delete device;
+                device = nullptr;
+            }
+            if (validation)
+                validation_errors = validation->TotalErrors();
+            if (inst) { delete inst; inst = nullptr; }
+            if (win) { delete win; win = nullptr; }
+        }
+    };
+
+    bool CloseGraphics(DeviceProbe &probe, AutoDelete<GraphicsContext> &graphics)
+    {
+        if (probe.device)
+        {
+            DeviceCloseReport step;
+            (void)probe.device->PrepareCloseGate(DeviceClosePolicy::Default());
+            (void)probe.device->CloseStopAdmissions(step);
+            (void)probe.device->CloseResolveRecorded(step);
+            (void)probe.device->CloseDrainSubmitted(DeviceClosePolicy::Default(), step);
+            (void)probe.device->CloseQuiesce(step);
+        }
+
+        for (int attempt = 0; attempt < 3 && !graphics->IsClosed(); ++attempt)
+            graphics->Close();
+
+        if (graphics->IsClosed())
+            return true;
+
+        graphics.Discard();
+        return false;
+    }
+
+    void FillLayer(uint8 *dst, const uint32 layer)
+    {
+        for (uint32 i = 0; i < 64; ++i)
+            dst[i] = static_cast<uint8>((layer * 71u + i * 13u + 17u) & 255u);
+    }
+
+    void TestSharedTargetProductionUpload()
+    {
+        DeviceProbe probe;
+        if (!probe.Setup())
+        {
+            probe.Teardown();
+            g_skipped = true;
+            GLogWarning(u8"TestTextureArrayProductionGPU: 无可用设备，台架未验证");
+            return;
+        }
+
+        AutoDelete<GraphicsContext> graphics{ new GraphicsContext(probe.device) };
+        if (!Check(graphics->Initialize(), "真实 GraphicsContext::Initialize 成功"))
+        {
+            Check(CloseGraphics(probe, graphics), "初始化失败后的上下文关闭");
+            probe.Teardown();
+            return;
+        }
+
+        TextureManager *tm = graphics->GetTextureManager();
+        GpuUploadQueue *queue = tm ? tm->GetUploadQueue() : nullptr;
+
+        if (Check(tm && queue, "生产 TextureManager 与 GpuUploadQueue 可用"))
+        {
+            Texture2DArray *array = tm->CreateTexture2DArray(AnsiString("production-array-fixture"),
+                4, 4, 2, VK_FORMAT_R8G8B8A8_UNORM, 1);
+            if (Check(array != nullptr, "受管共享数组创建"))
+            {
+                uint8 layer0[64];
+                uint8 layer1[64];
+                FillLayer(layer0, 0);
+                FillLayer(layer1, 1);
+
+                Completed a;
+                Completed b;
+                const uint64 first = tm->UploadTextureMipRange(array, layer0, 64, 0, 1,
+                    UploadPriority::Normal, OnCompleted, &a, 4, 4, 64, 0, 1, 0, 0, 0);
+                const uint64 second = tm->UploadTextureMipRange(array, layer1, 64, 0, 1,
+                    UploadPriority::Normal, OnCompleted, &b, 4, 4, 64, 1, 1, 0, 0, 0);
+
+                if (Check(first != 0 && second != 0 && first != second, "两个层上传进入同一生产队列，ID 唯一"))
+                {
+                    for (int spin = 0; spin < 200 && (a.calls == 0 || b.calls == 0); ++spin)
+                    {
+                        probe.device->WaitIdle();
+                        tm->UpdateUploadQueue();
+                        if (a.calls == 0 || b.calls == 0)
+                            SleepSecond(0.001);
+                    }
+
+                    Check(a.calls == 1 && b.calls == 1, "每层终态回调恰好一次");
+                    Check(a.state == UploadTaskState::Completed && b.state == UploadTaskState::Completed,
+                        "两个目标共享的层任务均真实完成");
+                    Check(a.target == array && b.target == array, "回调携带同一共享数组身份");
+                    Check(a.base_layer == 0 && b.base_layer == 1 && a.task_id != b.task_id,
+                        "各任务保留独立层索引与任务身份");
+                    Check(tm->CountPendingUploadsForTexture(array) == 0,
+                        "完成后该共享目标无未结算上传");
+                }
+
+                TextureManagerTestAccess::Destroy(*tm, array);
+                probe.device->WaitIdle();
+                tm->UpdateUploadQueue();
+            }
+        }
+
+        Check(CloseGraphics(probe, graphics), "GraphicsContext 关闭到终态");
+        graphics = nullptr;
+        probe.Teardown();
+        Check(probe.close_terminal, "设备关闭到终态");
+        Check(probe.residual_objects == 0, "台架结束无设备对象泄漏");
+        Check(probe.validation_errors == 0, "台架无 Vulkan 验证错误");
+    }
+}
+
+int main()
+{
+    logger::InitLogger(OS_TEXT("TestTextureArrayProductionGPU"));
+    TestSharedTargetProductionUpload();
+    if (g_failed != 0)
+    {
+        GLogError(u8"TestTextureArrayProductionGPU: failed=%d checks=%d", g_failed, g_checks);
+        return 1;
+    }
+    if (g_skipped)
+    {
+        GLogWarning(u8"TestTextureArrayProductionGPU: 无设备，未取得证据");
+        return 77;
+    }
+    GLogInfo(u8"TestTextureArrayProductionGPU: 全部通过 checks=%d", g_checks);
+    return 0;
+}

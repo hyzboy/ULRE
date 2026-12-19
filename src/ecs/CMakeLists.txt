@@ -1060,6 +1060,7 @@ add_ecs_test(TestPipelineRetireGPU tests/TestPipelineRetireGPU.cpp)
 # 负例、在飞受理不销毁、管理器泵与帧级合泵、Destory→凭据簿→派发的生产链、关闭期收敛）。
 add_ecs_test(TestTextureRetireGPU tests/TestTextureRetireGPU.cpp)
 add_ecs_test(TestTextureMipUploadGPU tests/TestTextureMipUploadGPU.cpp)
+add_ecs_test(TestTextureArrayProductionGPU tests/TestTextureArrayProductionGPU.cpp)
 
 # rh11-multiworld-close：多世界关闭期收敛的真机验收（三世界同设备、逆序/正序关闭、
 # 关闭后宿主借用解除 fail-closed、宿主 Blocked 保留依赖树后重试、关闭后析构零 AV）。
