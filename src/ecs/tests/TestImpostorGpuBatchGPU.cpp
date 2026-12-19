@@ -413,9 +413,75 @@ int main()
                     scene::ModelBatchDecision pass1_decision{};
                     const bool pass1_ok = cull->ReadbackModelBatchDecision(
                         slot, 1u, offset, pass1_decision);
+                    scene::ModelBatchExtensionDesc shadow_ext{};
+                    const bool shadow_ext_ok = cull->GetModelBatchExtension(
+                        1u, static_cast<uint32_t>(batch_eid.index), shadow_ext);
                     ok = Check(pass1_ok && pass1_decision.weight_q9 == 0u
-                            && decision.weight_q9 == 511u,
+                            && decision.weight_q9 == 511u
+                            && (!shadow_ext_ok
+                                || ((shadow_ext.version_flags >> 16) & 1u) == 0u),
                                "pass-local clear isolates main and shadow decision regions") && ok;
+                }
+
+                // D0c3: non-zero local bounds exercise the real frustum branches
+                // through the template row read by ModelBatchBuildSystem.
+                if (ssbo_registry && batch && template_id != 0u)
+                {
+                    const auto *orig_tpl = ssbo_registry->GetTypedRow<scene::ssbo::ModelTemplateRow>(
+                        scene::GlobalSSBOType::ModelTemplatePool, template_id);
+                    ok = Check(orig_tpl != nullptr, "template row readable for bounds test") && ok;
+                    if (orig_tpl)
+                    {
+                        const scene::ssbo::ModelTemplateRow orig_copy = *orig_tpl;
+                        scene::ssbo::ModelTemplateRow tpl = orig_copy;
+                        tpl.local_bound_center_radius = math::Vector4f(0.0f, 0.0f, 0.0f, 1.0f);
+                        tpl.local_bound_extents = math::Vector4f(0.01f, 1.0f, 1.0f, 0.0f);
+                        ok = Check(ssbo_registry->Write(
+                            scene::GlobalSSBOType::ModelTemplatePool, template_id, tpl),
+                                   "template bounds write (in view)") && ok;
+                        Readback in_rb;
+                        ok = ok && RenderAndRead(world, camera, target, in_rb);
+                        if (auto *cull = world->GetSystem<GPUCullSystem>().get())
+                        {
+                            const uint32_t slot = world->Runner().GetFrameIndex() % GPUCullSystem::kCullSubmissionSlots;
+                            scene::ModelBatchExtensionDesc ext{};
+                            cull->GetModelBatchExtension(0u, static_cast<uint32_t>(batch_eid.index), ext);
+                            const uint32_t off = static_cast<uint32_t>(ext.reserved);
+                            scene::ModelBatchDecision dec{};
+                            const bool read_ok = cull->ReadbackModelBatchDecision(slot, 0u, off, dec);
+                            GLogInfo("[ImpostorGpuBatchGPU] bounds in-view pixels=%u valid=%u state=%u reason=%u weight=%u",
+                                     CountLit(in_rb), (ext.version_flags >> 16) & 1u,
+                                     dec.state, dec.reason, dec.weight_q9);
+                            ok = Check(CountLit(in_rb) > 64u
+                                    && ((ext.version_flags >> 16) & 1u) != 0u
+                                    && read_ok
+                                    && dec.state == static_cast<uint32_t>(scene::ModelBatchDecisionState::Model)
+                                    && dec.reason == 0u && dec.weight_q9 == 511u,
+                                       "in-view non-zero bounds classify as Model(reason=0)") && ok;
+
+                            tpl.local_bound_center_radius = math::Vector4f(1000.0f, 0.0f, 0.0f, 1.0f);
+                            tpl.local_bound_extents = math::Vector4f(1.0f, 1.0f, 1.0f, 0.0f);
+                            ok = Check(ssbo_registry->Write(
+                                scene::GlobalSSBOType::ModelTemplatePool, template_id, tpl),
+                                       "template bounds write (out of view)") && ok;
+                            Readback out_rb;
+                            ok = ok && RenderAndRead(world, camera, target, out_rb);
+                            cull->GetModelBatchExtension(0u, static_cast<uint32_t>(batch_eid.index), ext);
+                            const uint32_t out_off = static_cast<uint32_t>(ext.reserved);
+                            scene::ModelBatchDecision out_dec{};
+                            const bool out_ok = cull->ReadbackModelBatchDecision(slot, 0u, out_off, out_dec);
+                            GLogInfo("[ImpostorGpuBatchGPU] bounds out-of-view pixels=%u state=%u reason=%u weight=%u",
+                                     CountLit(out_rb), out_dec.state, out_dec.reason, out_dec.weight_q9);
+                            ok = Check(out_ok
+                                    && out_dec.state == static_cast<uint32_t>(scene::ModelBatchDecisionState::Hidden)
+                                    && out_dec.reason == 1u && out_dec.weight_q9 == 511u
+                                    && CountLit(out_rb) == 0u,
+                                       "out-of-view non-zero bounds classify as Hidden(reason=1)") && ok;
+                        }
+                        ok = Check(ssbo_registry->Write(
+                            scene::GlobalSSBOType::ModelTemplatePool, template_id, orig_copy),
+                                   "restore template bounds") && ok;
+                    }
                 }
 
                 if (batch && batch_system)
