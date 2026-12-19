@@ -404,6 +404,13 @@ namespace hgl::scene::impostor
             out.fallback_to_model = true;
             return true;
         }
+        if (top_dots[0] >= 1.0f - 1.0e-6f)
+        {
+            out.count = 1u;
+            out.layers[0] = top_layers[0];
+            out.weights[0] = 1.0f;
+            return true;
+        }
         float raw_weights[3] = {};
         float weight_sum = 0.0f;
         const float floor_dot = top_dots[0] - 0.35f;
