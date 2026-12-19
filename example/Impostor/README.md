@@ -75,7 +75,7 @@ build\out\Windows_64_Release\ImpostorShowcase.exe
 
 1. 用部署的 `TexConv.exe` 把颜色通道 PNG/TGA 转为 RGBA8 `.Tex2D`（`/RGBA:RGBA8`，仅 base mip）；可选 Depth 通道先由外部脚本取 R 字节写为灰度 TGA，再以 `/gray /discard_alpha /R:R8` 转为 R8 `.Tex2D`。如需语义化 mip（覆盖加权颜色、法线重新单位化、深度覆盖加权等），由外部离线工具生成并通过 `DecodeTexture2DFromFileBytes` 校验；ULRE 不提供该生成器。
 2. 按每通道逐视角图层顺序组装 `TextureArray`（`.texarray.toml` 或 `.texarray.fb`），每层与视角图层 GUID 对应。
-3. 编写作者态 `.impostor.toml`，引用源模型/材质依赖与各通道 `TextureArray`，参数与导出元数据一致。
+3. 编写作者态 `.impostor.toml`，显式声明 `schema = 3` 及单位、bounds、anchor，引用源模型/材质依赖与各通道 `TextureArray`，参数与导出元数据一致。旧 schema 1/2 TOML 需由作者明确填写这些字段后迁移；旧 `.imp.fb` 运行时拒绝并需重新烘焙，不在加载时迁移。
 4. 在仓库根目录运行烘焙流程（按需传入 `--mount asset_mount.toml`）：
 
 ```powershell
@@ -92,4 +92,4 @@ $env:IMP_MODE="baked"; $env:IMP_BAKED_URI="imp:pack(res):impostor/FlightHelmet"
 build\out\Windows_64_Release\ImpostorShowcase.exe
 ```
 
-发布态 `.imp.fb` 只包含模式、视角/通道契约与图层 GUID，不依赖作者 PNG/TGA 或源模型路径；源模型、配方、生成参数或层内容变化后需重新同步/烘焙。
+发布态 `.imp.fb` 使用 `IMPF` FlatBuffers 文件标识与根表首字段显式 `schema = 3`，只包含模式、视角/通道契约与图层 GUID，不依赖作者 PNG/TGA 或源模型路径；源模型、配方、生成参数或层内容变化以及结构/枚举契约变化后需重新同步/烘焙，AssetBake 以清单 stamp 判断失效并仅保留成功写入的记录。

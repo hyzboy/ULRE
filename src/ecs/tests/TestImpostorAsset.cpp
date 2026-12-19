@@ -178,6 +178,41 @@ namespace
         return root - static_cast<int32_t>(ReadLe32(root));
     }
 
+    bool ManifestBakedBlockHas(const AnsiString &manifest, const char *field_value)
+    {
+        const char *begin = strstr(manifest.c_str(), "file = \"Probe.imp.fb\"");
+        if (!begin)
+            return false;
+        const char *next = strstr(begin, "[[assets]]");
+        const char *found = strstr(begin, field_value);
+        return found && (!next || found < next);
+    }
+
+    AnsiString TamperManifestStamp(const AnsiString &manifest, const char *field,
+                                   const char *replacement)
+    {
+        const char *begin = strstr(manifest.c_str(), "file = \"Probe.imp.fb\"");
+        if (!begin)
+            return AnsiString();
+        const char *next = strstr(begin, "[[assets]]");
+        AnsiString pattern(field);
+        pattern += " = \"";
+        const char *fp = strstr(begin, pattern.c_str());
+        if (!fp || (next && fp >= next))
+            return AnsiString();
+        const char *value_start = fp + pattern.Length();
+        const char *value_end = strstr(value_start, "\"");
+        if (!value_end)
+            return AnsiString();
+        AnsiString out;
+        out += AnsiString(manifest.c_str(), static_cast<int>(fp - manifest.c_str()));
+        out += pattern;
+        out += replacement;
+        out += "\"";
+        out += AnsiString(value_end + 1);
+        return out;
+    }
+
     bool MakeLegacyBakedFixture(const uint32_t schema, ValueArray<uint8_t> &out)
     {
         // Pre-schema-3 writer had no file identifier and placed schema at root first slot.
@@ -807,6 +842,82 @@ array_uri = "texarray:pack(testimp):image/ChannelShaded"
                 && exit_code == 0, "resync impostor after layer change") && ok;
         ok = Check(RunAssetBakeTool("--mount build/test_impostor_asset_mount.toml --only-impostor --force", exit_code)
                 && exit_code == 0, "bake after layer resync") && ok;
+
+        // Stamp-based incremental bake: fresh skip, schema/processor invalidation, failure/dry-run no commit.
+        {
+            const OSString manifest_path = RootPath(".asset_manifest.toml");
+            AnsiString manifest = ReadTextAnsi(manifest_path);
+            ok = Check(ManifestBakedBlockHas(manifest, "schema_fingerprint")
+                    && ManifestBakedBlockHas(manifest, "processor_version = \"assetbake-v3\"")
+                    && ManifestBakedBlockHas(manifest, "bake_step = \"bake_impostor\""),
+                       "successful bake records schema/processor/step stamps") && ok;
+
+            const char *sentinel = "skip-sentinel";
+            const int sentinel_size = static_cast<int>(strlen(sentinel));
+            ok = Check(WriteBytes(baked_path, sentinel, sentinel_size),
+                       "write output sentinel for fresh skip") && ok;
+            ok = Check(RunAssetBakeTool("--mount build/test_impostor_asset_mount.toml --only-impostor", exit_code)
+                    && exit_code == 0, "fresh stamp bake succeeds") && ok;
+            ValueArray<uint8_t> after;
+            ok = Check(ReadBytes(baked_path, after) && after.GetCount() == sentinel_size
+                    && memcmp(after.GetData(), sentinel, static_cast<size_t>(sentinel_size)) == 0,
+                       "fresh stamps skip rebuilding output") && ok;
+
+            manifest = ReadTextAnsi(manifest_path);
+            AnsiString tampered = TamperManifestStamp(manifest, "schema_fingerprint", "old-stamp");
+            ok = Check(!tampered.IsEmpty() && WriteText(manifest_path, tampered.c_str()),
+                       "tamper schema fingerprint stamp") && ok;
+            ok = Check(WriteBytes(baked_path, sentinel, sentinel_size),
+                       "write output sentinel for stale schema") && ok;
+            ok = Check(RunAssetBakeTool("--mount build/test_impostor_asset_mount.toml --only-impostor", exit_code)
+                    && exit_code == 0, "stale schema fingerprint triggers bake") && ok;
+            ImpostorBakedData probe;
+            AnsiString probe_error;
+            ok = Check(ReadBytes(baked_path, after)
+                    && DecodeImpostorBakedData(after.GetData(), after.GetCount(), probe, &probe_error),
+                       "stale schema fingerprint rebuilds valid FB") && ok;
+
+            manifest = ReadTextAnsi(manifest_path);
+            tampered = TamperManifestStamp(manifest, "processor_version", "assetbake-v2");
+            ok = Check(!tampered.IsEmpty() && WriteText(manifest_path, tampered.c_str()),
+                       "tamper processor stamp") && ok;
+            ok = Check(WriteBytes(baked_path, sentinel, sentinel_size),
+                       "write output sentinel for stale processor") && ok;
+            ok = Check(RunAssetBakeTool("--mount build/test_impostor_asset_mount.toml --only-impostor", exit_code)
+                    && exit_code == 0, "stale processor version triggers bake") && ok;
+            ok = Check(ReadBytes(baked_path, after)
+                    && DecodeImpostorBakedData(after.GetData(), after.GetCount(), probe, &probe_error),
+                       "stale processor version rebuilds valid FB") && ok;
+
+            const AnsiString author_before_failure = ReadTextAnsi(RootPath("Probe.impostor.toml"));
+            manifest = ReadTextAnsi(manifest_path);
+            tampered = TamperManifestStamp(manifest, "schema_fingerprint", "old-failure-stamp");
+            ok = Check(!tampered.IsEmpty() && WriteText(manifest_path, tampered.c_str()),
+                       "tamper stamp before failed bake") && ok;
+            ok = Check(WriteBytes(baked_path, sentinel, sentinel_size)
+                    && WriteText(RootPath("Probe.impostor.toml"), "schema = 3\nunknown_key = 1\n"),
+                       "prepare failing author source") && ok;
+            ok = Check(RunAssetBakeTool("--mount build/test_impostor_asset_mount.toml --only-impostor", exit_code)
+                    && exit_code != 0, "invalid author source fails bake") && ok;
+            ok = Check(ManifestBakedBlockHas(ReadTextAnsi(manifest_path), "old-failure-stamp"),
+                       "failed bake preserves stale stamp") && ok;
+            ok = Check(ReadBytes(baked_path, after) && after.GetCount() == sentinel_size
+                    && memcmp(after.GetData(), sentinel, static_cast<size_t>(sentinel_size)) == 0,
+                       "failed bake does not replace output") && ok;
+            ok = Check(WriteText(RootPath("Probe.impostor.toml"), author_before_failure.c_str()),
+                       "restore author after failed bake") && ok;
+
+            ok = Check(RunAssetBakeTool("--mount build/test_impostor_asset_mount.toml --only-impostor --dry-run", exit_code)
+                    && exit_code == 0, "dry-run stale bake succeeds") && ok;
+            ok = Check(ManifestBakedBlockHas(ReadTextAnsi(manifest_path), "old-failure-stamp")
+                    && ReadBytes(baked_path, after) && after.GetCount() == sentinel_size,
+                       "dry-run preserves stamp and output") && ok;
+            ok = Check(RunAssetBakeTool("--mount build/test_impostor_asset_mount.toml --only-impostor", exit_code)
+                    && exit_code == 0, "retry stale bake after dry-run") && ok;
+            ok = Check(ReadBytes(baked_path, after)
+                    && DecodeImpostorBakedData(after.GetData(), after.GetCount(), probe, &probe_error),
+                       "retry after dry-run rebuilds valid FB") && ok;
+        }
 
         // Legacy/missing author versions fail before writing TOML or committing stamps.
         const AnsiString current_author = ReadTextAnsi(RootPath("Probe.impostor.toml"));
