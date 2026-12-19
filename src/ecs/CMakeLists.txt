@@ -321,6 +321,7 @@ set(ECS_RENDER_SOURCES
     "support/instance/InstanceRenderPipeline.cpp"
     "support/instance/InstanceRenderSystem.cpp"
     "support/impostor/ImpostorBillboardBatch.cpp"
+    "support/impostor/ImpostorComponentSystem.cpp"
     "support/impostor/ImpostorLod.cpp"
     "support/material/MaterialRuntimeTable.cpp"
     "support/material/ModelTemplateBuilder.cpp"

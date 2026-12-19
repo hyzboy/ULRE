@@ -66,6 +66,7 @@ namespace hgl
                                 ///<  UnlitTexture 单位矩形（像素→NDC TRS + 纹理覆盖，见 Sprite2DComponent.h）
             SkeletonAnimation,  ///< 骨骼动画播放状态（CPU-only 类型号）——SkeletalAnimationSystem 推进/采样
                                 ///<  关节世界矩阵与蒙皮矩阵，见 SkeletonAnimationComponent.h
+            Impostor,           ///< 独立 Impostor 资产引用（CPU-only 类型号），由 ImpostorComponentSystem 自动装配
             End,
         };
 
@@ -144,6 +145,7 @@ namespace hgl
             { ComponentType::Layer2D,             ComponentScope::World, "ECS:Layer2D",             0, "Layer2DComponent",             SystemGroupID::Hierarchy2D }, ///< CPU-only：2D 排序层 + 子树裁切声明；无 GPU 行
             { ComponentType::Sprite2D,            ComponentScope::World,  "ECS:Sprite2D",            0, "Sprite2DComponent",            SystemGroupID::Hierarchy2D }, ///< CPU-only：2D 精灵（桥接 UnlitTexture 场景管线）；无 GPU 行
             { ComponentType::SkeletonAnimation,   ComponentScope::World,  "ECS:SkeletonAnimation",   0, "SkeletonAnimationComponent",   SystemGroupID::None }, ///< CPU-only：骨骼动画播放态（关节矩阵）；无 GPU 行
+            { ComponentType::Impostor,            ComponentScope::World,  "ECS:Impostor",          0, "ImpostorComponent",            SystemGroupID::None }, ///< CPU-only：资产 URI 驱动的 Impostor 显示引用
         };
 
         namespace detail
@@ -236,6 +238,12 @@ namespace hgl
             /* GPUModelRef     */ 0,
             /* GPUInstancedModelBatch */ 0,
             /* ModelCollisionProxy */ 0,
+            /* RigidBody */ 0,
+            /* Transform2D */ 0,
+            /* Layer2D */ 0,
+            /* Sprite2D */ 0,
+            /* SkeletonAnimation */ 0,
+            /* Impostor */ 0,
         };
 
         /// implies 掩码的**不动点展开**：把掩码里每个槽位的蕴含并进来，反复迭代到不变。
