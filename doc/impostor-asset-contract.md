@@ -109,7 +109,11 @@ localPos = center
 - 元数据 `schema = 1`、`export_complete = true`：写出模式/深度/分布/尺寸/光照参数、逐视角 `layer` 顺序、`azimuth/elevation`、`direction/right/up`、`center/half_extent/depth_min/depth_max` 与列主序局部到裁剪矩阵 `capture_matrix`、逐通道语义/编码/颜色空间、逐文件相对路径/格式/像素布局/尺寸，以及 `[dependencies]` 中的 `model_uri`/`resolved_model_path`/来源 spec 名（可选附带 snapshot bounds）。
 - 原子性：所有图像与元数据先写同一 `.staging_*` 临时目录，全部成功后按图像→元数据顺序改名；任何路径无效、写盘失败或显式取消（`ImpostorExportOptions::should_cancel`）都会清理临时与已改名文件，绝不留下标记完成的元数据；已有目标文件默认拒绝（`AlreadyExists`），仅 `overwrite_existing=true` 时显式替换。
 
-PNG/TGA 只是作者态中间物；发布运行时只通过索引与烘焙资产读取 `.Tex2D`/`.imp.fb`。TexConv 转换按通道验证颜色空间、法线符号和 mip 语义；无压缩 mip 可通过显式降采样导出并在元数据中记录，若未启用 mip 则必须诚实声明仅 base mip（不得声称普通 `/mip` 保持了 coverage/normal 语义）。
+PNG/TGA 只是作者态中间物；发布运行时只通过索引与烘焙资产读取 `.Tex2D`/`.imp.fb`。真实转换通过 `RunImpostorTexConv` 调用部署的 `TexConv.exe`（检查同目录运行时 DLL、捕获日志、超时终止、先写临时输出并经引擎 `DecodeTexture2DFromFileBytes` 校验格式/尺寸/无额外 mip 后原子改名）：
+
+- RGBA8 通道：4 通道 PNG/TGA 使用 `/RGBA:RGBA8` 转换，当前正确性基线是仅 base mip 的未压缩 RGBA8 `.Tex2D`；不启用普通 `/mip`，元数据必须如实声明单级 mip。
+- 8-bit Depth 离线：`ConvertImpostorDepthToR8WithTexConv` 把深度 R 字节写成 8-bit 灰度 TGA，再以 `/gray /discard_alpha /R:R8` 转换，逐字节校验输出 R8 `.Tex2D` 的 level0 与深度 R 通道一致；输出同样仅 base mip。
+- 语义化 mip：`GenerateImpostorSemanticMipLevels` / `WriteImpostorSemanticMipTex2D` 对 BaseColor/ShadedColor 按 alpha 覆盖加权（alpha 记录覆盖比例，透明边界保持 0），对 Normal 仅平均有效像素并在每级重新单位化（保留负 Z），对 Material 用 BaseColor 覆盖排除透明像素，对 Emissive 保留 fresnel 加权，对 Depth 以 G 为覆盖加权 R 并重新量化为 R=深度、G=覆盖比例、B=0、A=255；写入 RGBA8/R8 `.Tex2D` 的完整 mip 链须遵循引擎每级至少 8 字节的布局，最终由 `DecodeTexture2DFromFileBytes` 验证；由于引擎 `.Tex2D` mip 布局按 2 的幂计算，非 2 的幂尺寸的语义 mip 写入返回 `InvalidInput`（生成函数本身按完整源像素盒覆盖处理任意尺寸）。普通 `/mip` 不满足 coverage/normal 语义，禁止用于上述通道。
 
 ## 6. 运行时与所有权
 

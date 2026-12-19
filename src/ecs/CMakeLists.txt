@@ -1009,6 +1009,7 @@ add_ecs_test(TestImpostorBillboardGPU tests/TestImpostorBillboardGPU.cpp)
 add_ecs_test(TestImpostorPbrForwardGPU tests/TestImpostorPbrForwardGPU.cpp)
 add_ecs_test(TestImpostorLifecycleGPU tests/TestImpostorLifecycleGPU.cpp)
 add_ecs_test(TestImpostorExport tests/TestImpostorExport.cpp)
+add_ecs_test(TestImpostorTexConv tests/TestImpostorTexConv.cpp)
 add_ecs_test(TestMultiWindowOffscreenGPU tests/TestMultiWindowOffscreenGPU.cpp)
 add_ecs_test(TestMultiviewIsolationGPU tests/TestMultiviewIsolationGPU.cpp)
 add_ecs_test(TestInstanceTransformGPU tests/TestInstanceTransformGPU.cpp)
@@ -2040,6 +2041,14 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestImpostorExport
         PROPERTIES LABELS "ecs;impostor;export;cpu" TIMEOUT 120 RUN_SERIAL TRUE)
+
+    add_test(
+        NAME TestImpostorTexConv
+        COMMAND TestImpostorTexConv
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestImpostorTexConv
+        PROPERTIES LABELS "ecs;impostor;texconv;cpu" TIMEOUT 180 RUN_SERIAL TRUE)
 
     add_test(
         NAME TestMultiWindowOffscreenGPU

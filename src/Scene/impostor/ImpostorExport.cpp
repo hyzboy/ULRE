@@ -300,6 +300,19 @@ namespace hgl::scene::impostor
             return WriteAll(os, crc_bytes, sizeof(crc_bytes));
         }
 
+        uint32_t PngZlibAdler32(const uint8_t *data, const int size)
+        {
+            // CMHash 的通用 Hash32(Adler32) 以 0 播种；zlib/PNG 要求标准初值 1。
+            // Adler-32 对初值线性，可在 HGL 结果上换算：A+1、B+len (mod 65521)。
+            const uint32_t seeded_zero = Hash32(util::hash::Algorithm::Adler32, data, size);
+            uint32_t a = (seeded_zero & 0xFFFFu) + 1u;
+            if (a >= 65521u)
+                a -= 65521u;
+            uint64_t b = static_cast<uint64_t>(seeded_zero >> 16) + static_cast<uint64_t>(size);
+            b %= 65521ull;
+            return (static_cast<uint32_t>(b) << 16) | a;
+        }
+
         bool WritePng(const OSString &path, const ImpostorChannelImage &image,
                       AnsiString &message)
         {
@@ -342,7 +355,7 @@ namespace hgl::scene::impostor
                 zstream.Add(raw.GetData() + offset, static_cast<int>(block));
                 offset += block;
             }
-            const uint32_t adler = Hash32(util::hash::Algorithm::Adler32, raw.GetData(), raw.GetCount());
+            const uint32_t adler = PngZlibAdler32(raw.GetData(), raw.GetCount());
             AppendBE32(zstream, adler);
 
             io::OpenFileOutputStream fos(path, io::FileOpenMode::CreateTrunc);

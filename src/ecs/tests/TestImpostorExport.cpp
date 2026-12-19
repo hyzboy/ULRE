@@ -246,7 +246,12 @@ namespace
             return false;
         }
         const uint32_t stored_adler = ReadBE32(idat.GetData() + zend);
-        const uint32_t actual_adler = Hash32(util::hash::Algorithm::Adler32, raw.GetData(), raw.GetCount());
+        const uint32_t seeded_zero = Hash32(util::hash::Algorithm::Adler32, raw.GetData(), raw.GetCount());
+        uint32_t a = (seeded_zero & 0xFFFFu) + 1u;
+        if (a >= 65521u)
+            a -= 65521u;
+        uint64_t b = (static_cast<uint64_t>(seeded_zero >> 16) + static_cast<uint64_t>(raw.GetCount())) % 65521ull;
+        const uint32_t actual_adler = (static_cast<uint32_t>(b) << 16) | a;
         if (stored_adler != actual_adler)
         {
             why = "zlib adler32 mismatch";
