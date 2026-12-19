@@ -380,6 +380,10 @@ namespace hgl::ecs
         /// Clears HasExtension and the extension valid bit so no stale command
         /// can be consumed after a failed reservation or submission.
         void InvalidateModelBatchExtension(uint32_t entity_index);
+        /// Queues one batch for the GPU classify pass. The decision_addr is
+        /// taken from the bound extension when params.decision_addr is zero.
+        bool SetModelBatchClassifyParams(uint32_t entity_index,
+                                         const scene::ModelBatchClassifyParams &params);
         static constexpr VkDeviceSize GetExpansionBatchExtensionOffsetValue()
         {
             return kExpansionBatchMatrixOffset
@@ -691,6 +695,21 @@ namespace hgl::ecs
         uint64_t model_batch_command_addr_ = 0;
         uint64_t model_batch_counter_addr_ = 0;
         bool model_batch_output_ready_ = false;
+        // D0a：GPU 分类 compute 管线与每帧活动批次参数。
+        struct ModelBatchClassifyRequest
+        {
+            uint32_t entity_index = 0u;
+            uint32_t pass = 0u;
+            scene::ModelBatchClassifyParams params{};
+        };
+        vk::ComputePipeline *model_batch_classify_pipeline_ = nullptr;
+        PipelineHandle model_batch_classify_pipeline_handle_;
+        vk::Buffer *model_batch_params_buffer_ = nullptr;
+        BufferHandle model_batch_params_handle_;
+        uint64_t model_batch_params_addr_ = 0;
+        ValueArray<ModelBatchClassifyRequest> model_batch_classify_requests_;
+        bool CreateModelBatchClassifyPipeline();
+        bool RecordModelBatchClassify(vk::RenderCmdBuffer *cmd, uint32_t slot, uint32_t pass);
         bool     model_expansion_enabled_ = true;                ///< 展开分支使能（写 arena.flags）
         ValueArray<scene::ModelBatchEntityDesc> model_batch_descs_;
         ValueArray<scene::ModelBatchExtensionDesc> model_batch_extensions_;

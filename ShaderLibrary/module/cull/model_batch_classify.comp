@@ -1,0 +1,73 @@
+#version 460
+#extension GL_GOOGLE_include_directive : enable
+#extension GL_EXT_buffer_reference : enable
+#extension GL_EXT_scalar_block_layout : enable
+#extension GL_ARB_gpu_shader_int64 : enable
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : enable
+
+#include "module/descriptor/ssbo/model_batch_classify.glsl"
+
+layout(local_size_x = 64) in;
+
+layout(push_constant) uniform ClassifyPush
+{
+    uint64_t params_addr;
+    uint instance_count;
+    uint reserved;
+} pc;
+
+void main()
+{
+    const uint i = gl_GlobalInvocationID.x;
+    if (i >= pc.instance_count)
+        return;
+
+    ModelBatchClassifyParamsRef pb = ModelBatchClassifyParamsRef(pc.params_addr);
+    ModelBatchDecisionWriteRef dec = ModelBatchDecisionWriteRef(pb.params.decision_addr);
+
+    const vec3 mn = vec3(pb.params.bounds_min[0], pb.params.bounds_min[1], pb.params.bounds_min[2]);
+    const vec3 mx = vec3(pb.params.bounds_max[0], pb.params.bounds_max[1], pb.params.bounds_max[2]);
+    vec4 clip[8];
+    int c = 0;
+    for (int z = 0; z < 2; ++z)
+    for (int y = 0; y < 2; ++y)
+    for (int x = 0; x < 2; ++x)
+    {
+        const vec3 p = vec3(x == 0 ? mn.x : mx.x,
+                            y == 0 ? mn.y : mx.y,
+                            z == 0 ? mn.z : mx.z);
+        const float vp0 = pb.params.view_projection[0] * p.x + pb.params.view_projection[4] * p.y
+                        + pb.params.view_projection[8] * p.z + pb.params.view_projection[12];
+        const float vp1 = pb.params.view_projection[1] * p.x + pb.params.view_projection[5] * p.y
+                        + pb.params.view_projection[9] * p.z + pb.params.view_projection[13];
+        const float vp2 = pb.params.view_projection[2] * p.x + pb.params.view_projection[6] * p.y
+                        + pb.params.view_projection[10] * p.z + pb.params.view_projection[14];
+        const float vp3 = pb.params.view_projection[3] * p.x + pb.params.view_projection[7] * p.y
+                        + pb.params.view_projection[11] * p.z + pb.params.view_projection[15];
+        clip[c++] = vec4(vp0, vp1, vp2, vp3);
+    }
+
+    bool outside = true;
+    bool left = true, right = true, bottom = true, top = true, nearp = true;
+    for (int k = 0; k < 8; ++k)
+    {
+        const vec4 v = clip[k];
+        left   = left   && (v.x < -v.w);
+        right  = right  && (v.x >  v.w);
+        bottom = bottom && (v.y < -v.w);
+        top    = top    && (v.y >  v.w);
+        nearp  = nearp  && (v.z < 0.0);
+    }
+    outside = left || right || bottom || top || nearp;
+
+    ModelBatchDecisionData d;
+    d.state = outside ? MODEL_BATCH_DECISION_HIDDEN : MODEL_BATCH_DECISION_MODEL;
+    d.reason = outside ? 1u : 0u;
+    d.primary_layer = 0u;
+    d.flags = 0u;
+    d.screen_ratio = 0.0f;
+    d.weight_q9 = 511u;
+    d.history_state = 0u;
+    d.reserved = 0u;
+    dec.rows[i] = d;
+}

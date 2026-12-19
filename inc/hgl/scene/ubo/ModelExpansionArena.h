@@ -143,6 +143,7 @@ namespace hgl::scene
     inline constexpr uint32_t kModelBatchGpuProxyRowCapacity = ULRE_MAX_VISIBLE_ENTITIES;
     inline constexpr uint32_t kModelBatchGpuMaxSegments = 4096u;
     inline constexpr uint32_t kModelBatchGpuCounterCount = 16u;
+    inline constexpr uint32_t kModelBatchGpuMaxClassifyBatches = 1024u;
 
     struct alignas(16) ModelBatchClassifyParams
     {
