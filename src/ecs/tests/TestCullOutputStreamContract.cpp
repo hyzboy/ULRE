@@ -181,6 +181,12 @@ int main()
      || !Check(sizeof(ModelExpansionArena)==144u
             && alignof(ModelExpansionArena)==16u
             && kModelExpansionHeaderBytes==144u
+            && hgl::scene::kModelBatchDescFlagPresent==1u && hgl::scene::kModelBatchDescFlagExternal==2u
+            && (hgl::scene::kModelBatchDescFlagPresent & hgl::scene::kModelBatchDescFlagExternal)==0u
+            && hgl::scene::kModelExpansionBatchMatrixCapacity==65536u
+            && sizeof(hgl::scene::ModelBatchEntityDesc)==32u
+            && offsetof(hgl::scene::ModelBatchEntityDesc,matrix_count)==12u
+            && offsetof(hgl::scene::ModelBatchEntityDesc,flags)==28u
             && offsetof(ModelExpansionArena,part_history_read_addr)==48u
             && offsetof(ModelExpansionArena,late_l2w_base_row)==80u
             && offsetof(ModelExpansionArena,late_instance_sector_offset)==88u
@@ -193,3 +199,4 @@ int main()
     GLogInfo("[TestCullOutputStreamContract] stream, phase, push-constant, and arena ABI contracts passed");
     return 0;
 }
+

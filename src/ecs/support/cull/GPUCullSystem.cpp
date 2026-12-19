@@ -2220,12 +2220,25 @@ namespace hgl::ecs
         model_batch_colors_.Clear();
     }
 
+    bool GPUCullSystem::SetModelBatchEmpty(const uint32_t entity_index)
+    {
+        if (entity_index >= scene::kModelExpansionBatchDescCount)
+            return false;
+        if (model_batch_descs_.GetCount() != static_cast<int>(scene::kModelExpansionBatchDescCount))
+            ResetModelBatches();
+        scene::ModelBatchEntityDesc &desc = model_batch_descs_[static_cast<int>(entity_index)];
+        desc = scene::ModelBatchEntityDesc{};
+        desc.flags = scene::kModelBatchDescFlagPresent;
+        return true;
+    }
+
     bool GPUCullSystem::SetModelBatchMatrices(const uint32_t entity_index,
                                               const math::Matrix4f *matrices,
                                               const uint32_t count,
                                               const math::Vector4f *custom_colors)
     {
-        if (entity_index >= scene::kModelExpansionBatchDescCount || !matrices || count == 0u)
+        if (entity_index >= scene::kModelExpansionBatchDescCount || !matrices || count == 0u
+         || count > scene::kModelExpansionBatchMatrixCapacity)
             return false;
         if (model_batch_descs_.GetCount() != static_cast<int>(scene::kModelExpansionBatchDescCount))
             ResetModelBatches();
@@ -2243,7 +2256,7 @@ namespace hgl::ecs
         desc.matrix_count = count;
         desc.custom_addr = 0u;
         desc.custom_offset = color_offset;
-        desc.flags = 0u;
+        desc.flags = scene::kModelBatchDescFlagPresent;
         return true;
     }
 
@@ -2252,7 +2265,8 @@ namespace hgl::ecs
                                                       const uint32_t count,
                                                       const uint64_t custom_colors_addr)
     {
-        if (entity_index >= scene::kModelExpansionBatchDescCount || matrix_addr == 0u || count == 0u)
+        if (entity_index >= scene::kModelExpansionBatchDescCount || matrix_addr == 0u || count == 0u
+         || count > scene::kModelExpansionBatchMatrixCapacity)
             return false;
         if (model_batch_descs_.GetCount() != static_cast<int>(scene::kModelExpansionBatchDescCount))
             ResetModelBatches();
@@ -2262,7 +2276,7 @@ namespace hgl::ecs
         desc.matrix_count = count;
         desc.custom_addr = custom_colors_addr;
         desc.custom_offset = 0u;
-        desc.flags = 1u;
+        desc.flags = scene::kModelBatchDescFlagPresent | scene::kModelBatchDescFlagExternal;
         return true;
     }
 

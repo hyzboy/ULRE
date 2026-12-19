@@ -16,6 +16,18 @@ namespace hgl::ecs
 {
     class InstanceRenderPipeline;
 
+    enum class ModelBatchUploadState : uint8_t
+    {
+        NotBatch = 0,
+        Empty,
+        StagedCpu,
+        BorrowedExternal,
+        AllImpostor,
+        InvalidTemplate,
+        InvalidDeviceBuffer,
+        CapacityExceeded,
+    };
+
     /// Stages CPU-authoritative model batch matrices (or exposes borrowed
     /// GPU-authoritative matrix buffers) for GPU template expansion, and drives
     /// per-instance hysteresis/crossfade into a shared Impostor billboard batch.
@@ -30,6 +42,7 @@ namespace hgl::ecs
         uint32_t GetImpostorInstanceCount(const EntityID entity) const;
         uint32_t GetModelInstanceCount(const EntityID entity) const;
         uint32_t GetFallbackInstanceCount(const EntityID entity) const;
+        ModelBatchUploadState GetUploadState(const EntityID entity) const;
 
     private:
         struct BatchState
@@ -44,6 +57,7 @@ namespace hgl::ecs
             uint32_t model_count = 0u;
             uint32_t impostor_count = 0u;
             uint32_t fallback_count = 0u;
+            ModelBatchUploadState upload_state = ModelBatchUploadState::NotBatch;
             bool seen = false;
         };
 

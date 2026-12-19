@@ -812,6 +812,10 @@ uint select_lod_template_id(const uint base_template_id,
     return base_template_id;
 }
 
+const uint MODEL_BATCH_DESC_FLAG_PRESENT = 1u;
+const uint MODEL_BATCH_DESC_FLAG_EXTERNAL = 2u;
+const uint MODEL_BATCH_MAX_INSTANCES = 65536u;
+
 struct ModelBatchEntityDescData
 {
     uint64_t matrix_addr;
@@ -885,7 +889,12 @@ void expand_template_entity(const uint blk,
     ModelBatchEntityDescData batch_desc = ModelBatchEntityDescData(uint64_t(0), 0u, 0u, uint64_t(0), 0u, 0u);
     if (arena.batch_entity_desc_addr != uint64_t(0))
         batch_desc = ModelBatchEntityDescRef(arena.batch_entity_desc_addr).rows[entity_slot];
-    const bool is_batch = batch_desc.matrix_count > 0u;
+    const bool is_batch = (batch_desc.flags & MODEL_BATCH_DESC_FLAG_PRESENT) != 0u;
+    if (is_batch && batch_desc.matrix_count == 0u)
+        return;
+    if (is_batch && batch_desc.matrix_count > MODEL_BATCH_MAX_INSTANCES)
+        return;
+    const bool batch_external = is_batch && (batch_desc.flags & MODEL_BATCH_DESC_FLAG_EXTERNAL) != 0u;
     const uint instance_count = is_batch ? batch_desc.matrix_count : 1u;
     const uint64_t batch_color_base = arena.batch_matrix_addr
         + uint64_t(arena.batch_matrix_capacity) * uint64_t(64);
@@ -895,8 +904,12 @@ void expand_template_entity(const uint blk,
     mat4 root_l2w = entity_root_l2w;
     if (is_batch)
     {
-        if (batch_desc.matrix_addr != uint64_t(0))
+        if (batch_external)
+        {
+            if (batch_desc.matrix_addr == uint64_t(0))
+                continue;
             root_l2w = ModelBatchMat4Ref(batch_desc.matrix_addr).rows[batch_index];
+        }
         else if (arena.batch_matrix_addr != uint64_t(0)
               && batch_desc.matrix_offset + batch_index < arena.batch_matrix_capacity)
             root_l2w = ModelBatchMat4Ref(arena.batch_matrix_addr).rows[batch_desc.matrix_offset + batch_index];
@@ -907,10 +920,13 @@ void expand_template_entity(const uint blk,
     bool has_custom_override = false;
     if (is_batch)
     {
-        if (batch_desc.custom_addr != uint64_t(0))
+        if (batch_external)
         {
-            custom_override = ModelBatchVec4Ref(batch_desc.custom_addr).rows[batch_index];
-            has_custom_override = true;
+            if (batch_desc.custom_addr != uint64_t(0))
+            {
+                custom_override = ModelBatchVec4Ref(batch_desc.custom_addr).rows[batch_index];
+                has_custom_override = true;
+            }
         }
         else if (arena.batch_matrix_addr != uint64_t(0)
               && batch_desc.custom_offset + batch_index < arena.batch_matrix_capacity)

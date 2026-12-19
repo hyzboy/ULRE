@@ -346,6 +346,9 @@ namespace hgl::ecs
 
         /// Model-instance batch CPU staging (one entry per entity slot).
         void ResetModelBatches();
+        /// Marks an entity slot as a present but empty batch so the shader never
+        /// falls back to drawing its root transform as a single model instance.
+        bool SetModelBatchEmpty(uint32_t entity_index);
         bool SetModelBatchMatrices(uint32_t entity_index, const math::Matrix4f *matrices,
                                    uint32_t count, const math::Vector4f *custom_colors = nullptr);
         bool SetModelBatchExternalMatrices(uint32_t entity_index, uint64_t matrix_addr,

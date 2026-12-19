@@ -93,6 +93,8 @@ namespace hgl::scene
     };
 
     inline constexpr uint32_t kModelExpansionBatchMatrixCapacity = 65536u;
+    inline constexpr uint32_t kModelBatchDescFlagPresent = 1u << 0;  ///< This entity slot is an instance batch (including empty).
+    inline constexpr uint32_t kModelBatchDescFlagExternal = 1u << 1; ///< Matrices/custom colors are read from external BDAs.
 
     static_assert(sizeof(ModelBatchEntityDesc) == 32, "ModelBatchEntityDesc must be 32 bytes");
     static_assert(sizeof(ModelExpansionArena) == 144, "ModelExpansionArena must be 144 bytes");

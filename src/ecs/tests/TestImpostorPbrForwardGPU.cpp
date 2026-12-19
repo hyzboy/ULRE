@@ -1223,6 +1223,20 @@ namespace
         if (!ok)
             GLogError("[ImpostorPbrForwardGPU] batch pixels single=%u batch=%u", single_pixels, batch_pixels);
 
+        ModelBatchBuildSystem *batch_system = world->GetSystem<ModelBatchBuildSystem>().get();
+        const EntityID empty_batch_id = batch_entity->GetEntityID();
+        batch_comp->ClearMatrices();
+        Readback empty_rb;
+        ok = RenderAndRead(world, camera, target, empty_rb) && ok;
+        const uint32_t empty_pixels = count_lit(empty_rb);
+        ok = Check(empty_pixels == 0u && batch_system
+                && batch_system->GetUploadState(empty_batch_id) == ModelBatchUploadState::Empty,
+                   "empty model batch renders no root singleton and reports Empty") && ok;
+        if (!ok)
+            GLogError("[ImpostorPbrForwardGPU] empty batch pixels=%u", empty_pixels);
+        batch_comp->AddMatrix(glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, -2.2f, 0.0f)));
+        batch_comp->AddMatrix(glm::translate(glm::mat4(1.0f), glm::vec3(0.0f,  2.2f, 0.0f)));
+
         // Per-instance LOD hysteresis and screen-ratio classification without per-instance entities.
         TextureManager *tm = graphics->GetTextureManager();
         SharedPtr<ImpostorSnapshot> lod_snap = MakeSolidFixedSnapshot(tm, "BatchLodFixed", 230u, 40u, 20u);
@@ -1232,7 +1246,6 @@ namespace
             batch_comp->impostor_snapshot = lod_snap;
             batch_comp->lod_enter_screen_ratio = 0.15f;
             batch_comp->lod_exit_screen_ratio = 0.30f;
-            ModelBatchBuildSystem *batch_system = world->GetSystem<ModelBatchBuildSystem>().get();
             const EntityID be = batch_entity->GetEntityID();
             auto render_at = [&](const float distance, const uint32_t expect_imp, const uint32_t expect_model,
                                  const bool expect_red, const char *label)
@@ -1243,7 +1256,10 @@ namespace
                 bool local = RenderAndRead(world, camera, target, rb);
                 local = Check(batch_system
                               && batch_system->GetImpostorInstanceCount(be) == expect_imp
-                              && batch_system->GetModelInstanceCount(be) == expect_model,
+                              && batch_system->GetModelInstanceCount(be) == expect_model
+                              && batch_system->GetUploadState(be)
+                                    == (expect_model == 0u ? ModelBatchUploadState::AllImpostor
+                                                           : ModelBatchUploadState::StagedCpu),
                               label) && local;
                 bool saw_red = false;
                 if (rb.valid)
