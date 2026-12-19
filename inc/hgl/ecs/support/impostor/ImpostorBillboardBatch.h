@@ -1,6 +1,7 @@
 #pragma once
 
 #include<hgl/ecs/support/instance/InstanceRenderPipeline.h>
+#include<hgl/core/ResourceHandle.h>
 #include<hgl/scene/impostor/ImpostorBillboard.h>
 #include<hgl/type/ValueArray.h>
 #include<hgl/type/Smart.h>
@@ -109,7 +110,8 @@ namespace hgl::ecs
         {
             TextureHandle shaded{};
             TextureHandle channels[5]{};
-            vk::Buffer *meta = nullptr;
+            BufferHandle meta_handle{};
+            uint64_t meta_addr = 0u;
             bool pbr = false;
         };
 

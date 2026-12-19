@@ -1,11 +1,11 @@
 #include<hgl/ecs/support/impostor/ImpostorBillboardBatch.h>
 
 #include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/core/CredentialRetireBook.h>
+#include<hgl/scene/module/BufferManager.h>
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/vk/Device.h>
 #include<hgl/vk/VKTexture.h>
-#include<hgl/vk/buffer/Buffer.h>
-#include<hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include<hgl/log/Log.h>
 
 DEFINE_LOGGER_MODULE(ECSImpostorBillboard)
@@ -240,12 +240,29 @@ namespace hgl::ecs
                 row.depth_range[0] = framing.depth_min; row.depth_range[1] = framing.depth_max;
                 meta.Add(row);
             }
+            BufferManager *bm = graphics_ ? graphics_->GetBufferManager() : nullptr;
+            if (!bm)
+            {
+                RetireResourceSet(out);
+                if (out_reason) *out_reason = ImpostorStatusReason::ResourceNotReady;
+                return false;
+            }
             AnsiString buffer_name = "ImpostorViewMeta_";
             buffer_name += snapshot->spec.name;
-            out.meta = device->CreateSSBO(buffer_name,
-                                          static_cast<VkDeviceSize>(meta.GetCount()) * sizeof(ImpostorViewMetaGpu),
-                                          meta.GetData());
-            if (!out.meta || meta.GetCount() != view_count)
+            const vk::BufferUsageFlags usage = vk::BufferUsageFlagBits::eStorageBuffer
+                                             | vk::BufferUsageFlagBits::eShaderDeviceAddress;
+            const vk::ObjectNameBuilder name_builder(buffer_name.c_str());
+            out.meta_handle = bm->CreateDeviceBuffer(
+                name_builder,
+                usage,
+                static_cast<VkDeviceSize>(meta.GetCount()) * sizeof(ImpostorViewMetaGpu),
+                meta.GetData(),
+                vk::BufferAllocPolicy::Auto,
+                vk::SharingMode::Exclusive);
+            out.meta_addr = out.meta_handle.IsValid()
+                ? bm->GetDeviceBufferAddressAligned16(out.meta_handle).Resolve()
+                : 0u;
+            if (!out.meta_handle.IsValid() || out.meta_addr == 0u || meta.GetCount() != view_count)
             {
                 RetireResourceSet(out);
                 if (out_reason) *out_reason = ImpostorStatusReason::GpuFailed;
@@ -275,36 +292,46 @@ namespace hgl::ecs
             return true;
         }
 
-        vk::Device *device = graphics_ ? graphics_->GetDevice() : nullptr;
-        const uint64_t meta_addr = (resources.meta && device)
-            ? device->GetBufferDeviceAddressAligned16(resources.meta->GetGPUBuffer()->GetVkDeviceBuffer())
-            : 0u;
         return pipeline_->SetBatchImpostorPBR(
             batch_index,
             resources.channels[0], resources.channels[1],
             resources.channels[2], resources.channels[3],
-            resources.channels[4], meta_addr);
+            resources.channels[4], resources.meta_addr);
     }
 
     void ImpostorBillboardBatch::RetireResourceSet(SnapshotResourceSet &resources)
     {
         TextureManager *tm = graphics_ ? graphics_->GetTextureManager() : nullptr;
+        BufferManager *bm = graphics_ ? graphics_->GetBufferManager() : nullptr;
+        vk::Device *device = graphics_ ? graphics_->GetDevice() : nullptr;
+        CredentialRetireBook *book = graphics_ ? graphics_->GetCredentialRetireBook() : nullptr;
+        const bool quiesce_proven = device && device->IsQuiesceProven();
         auto retire = [&](TextureHandle &handle)
         {
             if (!handle.IsValid())
                 return;
-            if (tm && !tm->RetireTextureAssetOnQuiesce(handle, true, "ImpostorBillboardBatch released"))
-                MLogWarningF(ECSImpostorBillboard, "Impostor Billboard 包装纹理句柄退休失败，将在管理器释放时清理");
+            if (quiesce_proven && tm)
+            {
+                if (!tm->RetireTextureAssetOnQuiesce(handle, true, "ImpostorBillboardBatch quiesced release"))
+                    MLogWarningF(ECSImpostorBillboard, "Impostor Billboard 包装纹理句柄静默退休失败，将在管理器释放时清理");
+            }
+            else if (book)
+            {
+                if (!book->ParkTextureAsset(handle))
+                    MLogWarningF(ECSImpostorBillboard, "Impostor Billboard 包装纹理句柄泊入凭据退休簿失败");
+            }
             handle = TextureHandle();
         };
         retire(resources.shaded);
         for (uint32_t k = 0u; k < 5u; ++k)
             retire(resources.channels[k]);
-        if (resources.meta)
+        if (resources.meta_handle.IsValid())
         {
-            vk::BufferLifecycleAccess::Destroy(resources.meta);
-            resources.meta = nullptr;
+            if (bm)
+                bm->ReleaseDeviceBuffer(resources.meta_handle);
+            resources.meta_handle = BufferHandle();
         }
+        resources.meta_addr = 0u;
         resources.pbr = false;
     }
 

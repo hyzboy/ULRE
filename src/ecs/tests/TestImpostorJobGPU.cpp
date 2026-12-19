@@ -189,6 +189,11 @@ int main()
         ok = Check(info.status == ImpostorStatus::Failed && info.reason == ImpostorStatusReason::IoFailed
                 && !info.has_snapshot && !manager.HasPublishedSnapshot("JobMissing"), "missing model fails without publish") && ok;
 
+        // ReleaseJob / PruneFinishedJobs / UnpublishSnapshot must release finished entries cleanly.
+        ok = Check(manager.ReleaseJob(missing_job) && !manager.GetJob(missing_job, info), "ReleaseJob removes finished job") && ok;
+        ok = Check(manager.PruneFinishedJobs() >= 1u && !manager.GetJob(dup_a, info), "PruneFinishedJobs clears finished history") && ok;
+        ok = Check(manager.HasPublishedSnapshot("JobDup") && manager.UnpublishSnapshot("JobDup") && !manager.HasPublishedSnapshot("JobDup"), "UnpublishSnapshot removes published entry") && ok;
+
         // Manager scope destruction with active work must not publish or leave dangling resources.
         {
             ImpostorJobManager scoped(gc);

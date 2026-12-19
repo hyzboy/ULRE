@@ -124,9 +124,6 @@ namespace
             {
                 const uint8_t *gpu_row = gpu_pixels.GetData() + static_cast<size_t>(y) * info.row_pitch;
                 const uint8_t *cpu_row = cpu.rgba.GetData() + static_cast<size_t>(y) * cpu.width * 4u;
-                if (gpu_row[0] == 0u && gpu_row[1] == 0u && gpu_row[2] == 0u && gpu_row[3] == 0u
-                 && cpu_row[0] == 0u && cpu_row[1] == 0u && cpu_row[2] == 0u && cpu_row[3] == 0u)
-                    continue;
                 for (uint32_t x = 0u; x < cpu.width * 4u; ++x)
                     if (gpu_row[x] != cpu_row[x])
                         return Check(false, label);

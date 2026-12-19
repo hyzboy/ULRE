@@ -380,6 +380,8 @@ namespace hgl::scene::impostor
                          "loaded channel texture array metadata mismatch");
                     return state;
                 }
+                if (!snapshot->channel_shares[c].IsValid())
+                    tm->AcquireTextureShare(handle, snapshot->channel_shares[c]);
                 snapshot->channels[c] = tex;
                 ++ready;
             }

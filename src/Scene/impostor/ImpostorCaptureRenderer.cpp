@@ -100,6 +100,7 @@ namespace hgl::scene::impostor
             VkBuffer ubo = VK_NULL_HANDLE;
             VkDeviceMemory ubo_memory = VK_NULL_HANDLE;
             void *mapped = nullptr;
+            uint32_t cull_index = 1u;
         };
 
         struct GeometryGpu
@@ -649,6 +650,7 @@ void main()
         uint32_t color_attachment_count = 1u;
 
         VkSampler sampler = VK_NULL_HANDLE;
+        VkSampler material_sampler = VK_NULL_HANDLE;
         VkDescriptorSetLayout frame_layout = VK_NULL_HANDLE;
         VkDescriptorSetLayout material_layout = VK_NULL_HANDLE;
         VkDescriptorSetLayout buffer_layout = VK_NULL_HANDLE;
@@ -657,7 +659,7 @@ void main()
         VkPipelineLayout pipeline_layout = VK_NULL_HANDLE;
         VkShaderModule vs = VK_NULL_HANDLE;
         VkShaderModule fs = VK_NULL_HANDLE;
-        VkPipeline pipeline = VK_NULL_HANDLE;
+        VkPipeline pipelines[4] = { VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE };
         VkBuffer frame_ubo = VK_NULL_HANDLE;
         VkDeviceMemory frame_ubo_memory = VK_NULL_HANDLE;
         FrameUniforms *frame_mapped = nullptr;
@@ -709,7 +711,11 @@ void main()
                 frame_ubo_memory = VK_NULL_HANDLE;
                 frame_mapped = nullptr;
                 if (descriptor_pool) vkDestroyDescriptorPool(dev, descriptor_pool, nullptr);
-                if (pipeline) vkDestroyPipeline(dev, pipeline, nullptr);
+                for (uint32_t pi = 0u; pi < 4u; ++pi)
+                {
+                    if (pipelines[pi]) vkDestroyPipeline(dev, pipelines[pi], nullptr);
+                    pipelines[pi] = VK_NULL_HANDLE;
+                }
                 if (pipeline_layout) vkDestroyPipelineLayout(dev, pipeline_layout, nullptr);
                 if (frame_layout) vkDestroyDescriptorSetLayout(dev, frame_layout, nullptr);
                 if (material_layout) vkDestroyDescriptorSetLayout(dev, material_layout, nullptr);
@@ -717,13 +723,30 @@ void main()
                 if (vs) vkDestroyShaderModule(dev, vs, nullptr);
                 if (fs) vkDestroyShaderModule(dev, fs, nullptr);
                 if (sampler) vkDestroySampler(dev, sampler, nullptr);
+                if (material_sampler) vkDestroySampler(dev, material_sampler, nullptr);
                 descriptor_pool = VK_NULL_HANDLE;
                 frame_layout = material_layout = buffer_layout = VK_NULL_HANDLE;
                 frame_set = VK_NULL_HANDLE;
                 pipeline_layout = VK_NULL_HANDLE;
-                pipeline = VK_NULL_HANDLE;
                 vs = fs = VK_NULL_HANDLE;
                 sampler = VK_NULL_HANDLE;
+                material_sampler = VK_NULL_HANDLE;
+            }
+            if (tm)
+            {
+                vk::TextureOwner *texture_owner = tm;
+                vk::Texture2D **dummies[8] = {
+                    &dummy_white, &dummy_normal, &dummy_orm, &dummy_emissive,
+                    &dummy_opacity, &dummy_roughness, &dummy_metallic, &dummy_occlusion
+                };
+                for (vk::Texture2D **d : dummies)
+                {
+                    if (*d)
+                    {
+                        texture_owner->DestroyOwnedTexture(*d);
+                        *d = nullptr;
+                    }
+                }
             }
             rt.reset();
             initialized = false;
@@ -895,6 +918,15 @@ void main()
             sci.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
             sci.maxLod = 0.0f;
             if (vkCreateSampler(dev, &sci, nullptr, &sampler) != VK_SUCCESS)
+            {
+                if (reason) *reason = ImpostorStatusReason::GpuFailed;
+                return false;
+            }
+
+            sci.addressModeU = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+            sci.addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+            sci.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+            if (vkCreateSampler(dev, &sci, nullptr, &material_sampler) != VK_SUCCESS)
             {
                 if (reason) *reason = ImpostorStatusReason::GpuFailed;
                 return false;
@@ -1172,6 +1204,26 @@ void main()
                                       0.0f);
 
                 MaterialGpu g{};
+                const VkCullModeFlags cull_flags = static_cast<VkCullModeFlags>(render_state.pipeline_config.cull_mode);
+                if (cull_flags == VK_CULL_MODE_NONE) g.cull_index = 0u;
+                else if (cull_flags == VK_CULL_MODE_FRONT_BIT) g.cull_index = 2u;
+                else if (cull_flags == VK_CULL_MODE_FRONT_AND_BACK) g.cull_index = 3u;
+                else g.cull_index = 1u;
+
+                bool use_clamp_sampler = false;
+                if (recipe.has_sampler_names && !recipe.sampler_names.empty())
+                {
+                    use_clamp_sampler = true;
+                    for (const std::string &sname : recipe.sampler_names)
+                    {
+                        if (sname.find("Clamp") == std::string::npos)
+                        {
+                            use_clamp_sampler = false;
+                            break;
+                        }
+                    }
+                }
+                const VkSampler chosen_sampler = use_clamp_sampler ? sampler : material_sampler;
                 if (!CreateHostBuffer(dev, memory_properties, sizeof(MaterialUniforms), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
                                       g.ubo, g.ubo_memory, &g.mapped))
                 {
@@ -1199,9 +1251,9 @@ void main()
                 writes[0].pBufferInfo = &mbi;
                 vk::Texture2D *textures[8] = { base, normal, orm, emissive, opacity, roughness, metallic, occlusion };
                 VkDescriptorImageInfo image_infos[8]{};
-                for (uint32_t ti = 0; ti < 8u; ++ti)
+                for (uint32_t ti = 0u; ti < 8u; ++ti)
                 {
-                    image_infos[ti].sampler = sampler;
+                    image_infos[ti].sampler = chosen_sampler;
                     image_infos[ti].imageView = textures[ti]->GetVulkanImageView();
                     image_infos[ti].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
                     writes[ti + 1u].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
@@ -1318,10 +1370,20 @@ void main()
             pci.pColorBlendState = &cb;
             pci.pDynamicState = &dy;
             pci.layout = pipeline_layout;
-            if (vkCreateGraphicsPipelines(dev, VK_NULL_HANDLE, 1u, &pci, nullptr, &pipeline) != VK_SUCCESS)
+            static const VkCullModeFlags kCullModes[4] = {
+                VK_CULL_MODE_NONE,
+                VK_CULL_MODE_BACK_BIT,
+                VK_CULL_MODE_FRONT_BIT,
+                VK_CULL_MODE_FRONT_AND_BACK,
+            };
+            for (uint32_t pi = 0u; pi < 4u; ++pi)
             {
-                if (reason) *reason = ImpostorStatusReason::GpuFailed;
-                return false;
+                rs.cullMode = kCullModes[pi];
+                if (vkCreateGraphicsPipelines(dev, VK_NULL_HANDLE, 1u, &pci, nullptr, &pipelines[pi]) != VK_SUCCESS)
+                {
+                    if (reason) *reason = ImpostorStatusReason::GpuFailed;
+                    return false;
+                }
             }
             return true;
         }
@@ -1586,7 +1648,7 @@ void main()
                 return false;
             }
 
-            vkCmdBindPipeline(*cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+            uint32_t bound_cull_index = UINT32_MAX;
             vkCmdBindDescriptorSets(*cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout, 0u, 1u, &frame_set, 0u, nullptr);
 
             for (int ni = 0; ni < nodes.GetCount(); ++ni)
@@ -1614,6 +1676,13 @@ void main()
                         if (geometry_gpu[gi].geometry == geo) { gset = geometry_gpu[gi].set; break; }
                     if (!gset)
                         continue;
+                    const uint32_t cull_idx = materials_gpu[mat_index].cull_index < 4u
+                        ? materials_gpu[mat_index].cull_index : 1u;
+                    if (bound_cull_index != cull_idx)
+                    {
+                        vkCmdBindPipeline(*cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines[cull_idx]);
+                        bound_cull_index = cull_idx;
+                    }
                     PushConstants push{};
                     const float *matrix_elements = reinterpret_cast<const float *>(&node.worldMatrix);
                     mem_copy(push.m, matrix_elements, 16u);

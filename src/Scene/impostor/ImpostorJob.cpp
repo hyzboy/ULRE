@@ -24,7 +24,10 @@ namespace hgl::scene::impostor
         if (borrowed_channels)
         {
             for (uint32_t i = 0u; i < kImpostorChannelCount; ++i)
+            {
                 channels[i] = nullptr;
+                channel_shares[i] = ResourceHolderShare<TextureAssetTag>();
+            }
             return;
         }
         if (!owner)
@@ -77,10 +80,23 @@ namespace hgl::scene::impostor
     {
         uint64_t bytes = 0u;
         for (uint32_t i = 0u; i < kImpostorChannelCount; ++i)
-            if (channels[i])
-                bytes += static_cast<uint64_t>(channels[i]->GetWidth()) * channels[i]->GetHeight()
-                       * channels[i]->GetLayer() * channels[i]->GetMipLevel()
-                       * TextureFormatBytesPerPixel(channels[i]->GetFormat());
+        {
+            if (!channels[i])
+                continue;
+            const uint32_t w = channels[i]->GetWidth();
+            const uint32_t h = channels[i]->GetHeight();
+            const uint32_t layers = channels[i]->GetLayer();
+            const uint32_t mips = channels[i]->GetMipLevel();
+            const uint64_t bpp = TextureFormatBytesPerPixel(channels[i]->GetFormat());
+            uint64_t mip_texels = 0ull;
+            for (uint32_t m = 0u; m < mips; ++m)
+            {
+                const uint32_t mw = (w >> m) > 1u ? (w >> m) : 1u;
+                const uint32_t mh = (h >> m) > 1u ? (h >> m) : 1u;
+                mip_texels += static_cast<uint64_t>(mw) * mh;
+            }
+            bytes += mip_texels * layers * bpp;
+        }
         return bytes;
     }
 
@@ -515,6 +531,60 @@ namespace hgl::scene::impostor
             return false;
         if (out_new_job_id) *out_new_job_id = new_id;
         return true;
+    }
+
+    bool ImpostorJobManager::ReleaseJob(const uint64_t job_id)
+    {
+        if (!impl_)
+            return false;
+        for (int i = 0; i < impl_->jobs.GetCount(); ++i)
+        {
+            Impl::Job *job = impl_->jobs[i];
+            if (job->id != job_id)
+                continue;
+            if (job->status == ImpostorStatus::Queued || job->status == ImpostorStatus::Capturing)
+                return false;
+            job->snapshot = SharedPtr<ImpostorSnapshot>();
+            job->building = SharedPtr<ImpostorSnapshot>();
+            job->renderer = nullptr;
+            impl_->jobs.DeleteAt(i);
+            return true;
+        }
+        return false;
+    }
+
+    uint32_t ImpostorJobManager::PruneFinishedJobs()
+    {
+        if (!impl_)
+            return 0u;
+        uint32_t removed = 0u;
+        for (int i = impl_->jobs.GetCount() - 1; i >= 0; --i)
+        {
+            Impl::Job *job = impl_->jobs[i];
+            if (job->status == ImpostorStatus::Queued || job->status == ImpostorStatus::Capturing)
+                continue;
+            job->snapshot = SharedPtr<ImpostorSnapshot>();
+            job->building = SharedPtr<ImpostorSnapshot>();
+            job->renderer = nullptr;
+            impl_->jobs.DeleteAt(i);
+            ++removed;
+        }
+        return removed;
+    }
+
+    bool ImpostorJobManager::UnpublishSnapshot(const AnsiString &name)
+    {
+        if (!impl_)
+            return false;
+        for (int i = 0; i < impl_->published.GetCount(); ++i)
+        {
+            if (impl_->published[i]->name == name)
+            {
+                impl_->published.DeleteAt(i);
+                return true;
+            }
+        }
+        return false;
     }
 
     bool ImpostorJobManager::GetJob(const uint64_t job_id, ImpostorJobInfo &out_info) const

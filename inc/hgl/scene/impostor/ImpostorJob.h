@@ -1,6 +1,8 @@
 #pragma once
 
 #include<hgl/scene/impostor/ImpostorCapture.h>
+#include<hgl/core/ResourceHandle.h>
+#include<hgl/core/ResourceHolderRights.h>
 #include<hgl/type/Smart.h>
 #include<hgl/type/String.h>
 
@@ -28,6 +30,7 @@ namespace hgl::scene::impostor
         ValueArray<ImpostorViewFraming> framings;
         AnsiString resolved_model_path;
         vk::Texture2DArray *channels[kImpostorChannelCount] = {};
+        ResourceHolderShare<TextureAssetTag> channel_shares[kImpostorChannelCount];
         scene::TextureManager *owner = nullptr;
         /// 预烘焙资产通过受管 TextureAsset 句柄持有纹理；析构不得按生成快照方式销毁底层纹理。
         bool borrowed_channels = false;
@@ -81,6 +84,13 @@ namespace hgl::scene::impostor
         bool Cancel(uint64_t job_id);
         uint32_t CancelAll();
         bool Retry(uint64_t job_id, uint64_t *out_new_job_id = nullptr, ImpostorStatusReason *out_reason = nullptr);
+        /// 释放已结束（Ready / Failed / Cancelled）的作业记录及其内部快照引用。
+        /// 进行中的作业（Queued / Capturing）返回 false；发布表中的最新快照不受影响。
+        bool ReleaseJob(uint64_t job_id);
+        /// 清理所有已结束的作业记录及其内部快照引用；返回清理的作业数。
+        uint32_t PruneFinishedJobs();
+        /// 从发布表中移除指定名称的快照引用（不直接销毁仍在被外部持有的 SharedPtr）。
+        bool UnpublishSnapshot(const AnsiString &name);
 
         bool GetJob(uint64_t job_id, ImpostorJobInfo &out_info) const;
         SharedPtr<ImpostorSnapshot> GetPublishedSnapshot(const AnsiString &name) const;
