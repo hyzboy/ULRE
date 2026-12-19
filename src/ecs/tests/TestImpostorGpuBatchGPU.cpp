@@ -1,0 +1,407 @@
+#include<hgl/app/AppFramework.h>
+#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/core/DefaultSystems.h>
+#include<hgl/ecs/core/entity/Entity.h>
+#include<hgl/ecs/components/CameraControlMode.h>
+#include<hgl/ecs/support/instance/InstanceRenderPipeline.h>
+#include<hgl/ecs/support/instance/ModelBatchSystem.h>
+#include<hgl/ecs/components/GeometryData.h>
+#include<hgl/ecs/components/GPUModelRefComponent.h>
+#include<hgl/ecs/components/GPUInstancedModelBatchComponent.h>
+#include<hgl/ecs/systems/render/light_shadow/LightSystem.h>
+#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/asset/PrimitiveAsset.h>
+#include<hgl/scene/asset/GeometryAssetRegistry.h>
+#include<hgl/scene/geo/GeometryCreater.h>
+#include<hgl/scene/module/BufferManager.h>
+#include<hgl/scene/module/GlobalSSBOBufferRegistry.h>
+#include<hgl/scene/module/EnvironmentManager.h>
+#include<hgl/scene/ssbo/MaterialDataRows.h>
+#include<hgl/scene/ubo/ModelExpansionArena.h>
+#include<hgl/mtl/MaterialRecipe.h>
+#include<hgl/vk/Device.h>
+#include<hgl/vk/VKRenderTarget.h>
+#include<hgl/vk/VKTextureReadback.h>
+#include<hgl/vk/buffer/Buffer.h>
+#include<hgl/vk/buffer/detail/BufferLifecycleAccess.h>
+#include<hgl/world/assembly/OffscreenWorld.h>
+#include<hgl/math/Projection.h>
+#include<hgl/log/Log.h>
+#include<hgl/log/Logger.h>
+#include<hgl/type/Smart.h>
+#include<glm/gtc/matrix_transform.hpp>
+#include<cmath>
+#include<cstring>
+
+using namespace hgl;
+using namespace hgl::app;
+using namespace hgl::ecs;
+using namespace hgl::scene;
+using namespace hgl::vk;
+using namespace hgl::world;
+
+namespace
+{
+    constexpr uint32_t kSize = 256u;
+
+    bool Check(const bool ok, const char *what)
+    {
+        if (!ok)
+            GLogError("[ImpostorGpuBatchGPU] %s", what);
+        return ok;
+    }
+
+    Geometry *CreateModelQuadMesh(AppFramework &app, GraphicsContext *gc, const char *name)
+    {
+        auto *device = app.GetDevice();
+        auto *buffer_manager = gc ? gc->GetBufferManager() : nullptr;
+        auto *registry = gc ? gc->GetGeometryAssetRegistry() : nullptr;
+        if (!device || !buffer_manager || !registry)
+            return nullptr;
+        const float positions[18] = {
+            0.0f, -1.0f, -1.0f, 0.0f,  1.0f, -1.0f, 0.0f,  1.0f,  1.0f,
+            0.0f, -1.0f, -1.0f, 0.0f,  1.0f,  1.0f, 0.0f, -1.0f,  1.0f
+        };
+        const float normals[18] = { 1,0,0, 1,0,0, 1,0,0, 1,0,0, 1,0,0, 1,0,0 };
+        const float uvs[12] = { 0,1, 1,1, 1,0, 0,1, 1,0, 0,0 };
+        const GeometryVertexFormat format{
+            {graph::VertexSemantic::Position, VF_V3F},
+            {graph::VertexSemantic::Normal,   VF_V3F},
+            {graph::VertexSemantic::TexCoord, VF_V2F},
+        };
+        GeometryCreater creater(device, format, buffer_manager);
+        if (!creater.Init(AnsiString(name), 6u)
+         || !creater.WriteVertexAttribBuffer(graph::VertexSemantic::Position, VF_V3F, positions)
+         || !creater.WriteVertexAttribBuffer(graph::VertexSemantic::Normal, VF_V3F, normals)
+         || !creater.WriteVertexAttribBuffer(graph::VertexSemantic::TexCoord, VF_V2F, uvs))
+            return nullptr;
+        Geometry *geometry = creater.Create();
+        return geometry ? registry->AdoptRuntimeGeometry(
+            geometry, ToU8String(AnsiString("runtime:GpuBatch.") + AnsiString(name)),
+            "[ImpostorGpuBatchGPU]") : nullptr;
+    }
+
+    struct Readback
+    {
+        ValueArray<uint8_t> color;
+        ValueArray<uint8_t> depth;
+        TextureReadbackInfo color_info;
+        TextureReadbackInfo depth_info;
+        bool valid = false;
+    };
+
+    bool ReadTargets(IRenderTarget *target, Readback &out)
+    {
+        out = Readback();
+        if (!ReadbackColorTarget(target, out.color, 0u, &out.color_info)
+         || !ReadbackDepthTarget(target, out.depth, &out.depth_info))
+            return false;
+        out.valid = out.color_info.valid && out.depth_info.valid
+                 && out.color_info.width == kSize && out.color_info.height == kSize
+                 && out.depth_info.width == kSize && out.depth_info.height == kSize
+                 && out.color_info.pixel_size >= 3u && out.depth_info.pixel_size >= 4u
+                 && out.color.GetCount() >= out.color_info.row_pitch * kSize
+                 && out.depth.GetCount() >= out.depth_info.row_pitch * kSize;
+        return out.valid;
+    }
+
+    struct Rgb { float r = 0.0f, g = 0.0f, b = 0.0f; };
+
+    Rgb PixelColor(const Readback &rb, const uint32_t x, const uint32_t y)
+    {
+        const uint8_t *p = rb.color.GetData() + size_t(y) * rb.color_info.row_pitch
+                         + size_t(x) * rb.color_info.pixel_size;
+        Rgb out;
+        if (rb.color_info.format == VK_FORMAT_A2B10G10R10_UNORM_PACK32)
+        {
+            const uint32_t v = uint32_t(p[0]) | (uint32_t(p[1]) << 8)
+                             | (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24);
+            out.r = float(v & 1023u) / 1023.0f;
+            out.g = float((v >> 10u) & 1023u) / 1023.0f;
+            out.b = float((v >> 20u) & 1023u) / 1023.0f;
+            return out;
+        }
+        if (rb.color_info.format == VK_FORMAT_B8G8R8A8_UNORM || rb.color_info.format == VK_FORMAT_B8G8R8A8_SRGB)
+        {
+            out.b = float(p[0]) / 255.0f; out.g = float(p[1]) / 255.0f; out.r = float(p[2]) / 255.0f;
+        }
+        else if (rb.color_info.format == VK_FORMAT_R8G8B8A8_UNORM || rb.color_info.format == VK_FORMAT_R8G8B8A8_SRGB)
+        {
+            out.r = float(p[0]) / 255.0f; out.g = float(p[1]) / 255.0f; out.b = float(p[2]) / 255.0f;
+        }
+        return out;
+    }
+
+    void ConfigureCamera(CameraComponent *camera, IRenderTarget *target,
+                         const glm::vec3 &position, const glm::vec3 &target_pos,
+                         const glm::vec3 &up, const glm::vec3 &forward,
+                         const glm::mat4 &projection)
+    {
+        const glm::vec3 right = glm::normalize(glm::cross(forward, up));
+        camera->control_mode = CameraControlMode::Free;
+        camera->custom_matrices = true;
+        camera->position = math::Vector3f(position.x, position.y, position.z);
+        camera->forward = math::Vector3f(forward.x, forward.y, forward.z);
+        camera->right = math::Vector3f(right.x, right.y, right.z);
+        camera->world_up = math::Vector3f(up.x, up.y, up.z);
+        camera->yaw = glm::degrees(std::atan2(forward.y, forward.x));
+        camera->pitch = glm::degrees(std::asin(glm::clamp(forward.z, -1.0f, 1.0f)));
+        camera->is_main_camera = true;
+        camera->viewport_info = target->GetViewportInfo();
+        camera->custom_view = math::LookAtMatrix(camera->position,
+            math::Vector3f(target_pos.x, target_pos.y, target_pos.z), camera->world_up);
+        camera->custom_projection = projection;
+        camera->matrix_dirty = true;
+    }
+
+    bool RenderAndRead(ECSContext *world, CameraComponent *camera, IRenderTarget *target, Readback &out)
+    {
+        TargetPassRequest req{};
+        req.target = target;
+        req.camera = camera;
+        req.delta_time = 0.016f;
+        req.use_target_clear = false;
+        req.clear = Color4f(0.0f, 0.0f, 0.0f, 1.0f);
+        for (uint32_t frame = 0u; frame < 2u; ++frame)
+        {
+            camera->matrix_dirty = true;
+            if (!Check(world->RenderTo(req), "RenderTo failed"))
+                return false;
+        }
+        return Check(ReadTargets(target, out), "color/depth readback failed");
+    }
+
+    uint32_t CountLit(const Readback &rb)
+    {
+        uint32_t count = 0u;
+        if (!rb.valid)
+            return count;
+        for (uint32_t y = 0u; y < kSize; ++y)
+            for (uint32_t x = 0u; x < kSize; ++x)
+            {
+                const Rgb c = PixelColor(rb, x, y);
+                if (c.r > 0.025f || c.g > 0.025f || c.b > 0.025f)
+                    ++count;
+            }
+        return count;
+    }
+
+    uint32_t CountValidDepth(const Readback &rb)
+    {
+        uint32_t count = 0u;
+        if (!rb.valid)
+            return count;
+        for (uint32_t y = 0u; y < kSize; ++y)
+            for (uint32_t x = 0u; x < kSize; ++x)
+            {
+                const uint8_t *p = rb.depth.GetData() + size_t(y) * rb.depth_info.row_pitch
+                                  + size_t(x) * rb.depth_info.pixel_size;
+                float d = 0.0f;
+                memcpy(&d, p, sizeof(float));
+                if (d > 0.0f && d < 1.0f)
+                    ++count;
+            }
+        return count;
+    }
+}
+
+int main()
+{
+    hgl::logger::InitLogger(OS_TEXT("TestImpostorGpuBatchGPU"));
+    AppFramework app(OS_TEXT("TestImpostorGpuBatchGPU"));
+    if (!app.Init(kSize, kSize))
+    {
+        const bool env_unavailable = app.IsInitEnvironmentUnavailable();
+        GLogWarning("[ImpostorGpuBatchGPU] no graphics session/Vulkan device; %s",
+                    env_unavailable ? "skipping" : "init failed");
+        (void)app.Close();
+        return env_unavailable ? 77 : 1;
+    }
+
+    bool ok = true;
+    GraphicsContext *graphics = app.GetECSContext()
+        ? app.GetECSContext()->Environment().GetGraphicsContext() : nullptr;
+    ok = Check(graphics != nullptr, "graphics context unavailable") && ok;
+
+    OffscreenWorldDesc desc;
+    desc.width = kSize;
+    desc.height = kSize;
+    desc.name = "ImpostorGpuBatchProbe";
+    desc.resource_prefix = "ImpostorGpuBatchProbe";
+    desc.has_depth = true;
+    AutoDelete<OffscreenWorld> host(OffscreenWorld::Create(graphics, app.GetECSContext(), desc).release());
+    ok = Check(host && host->GetWorld() && host->GetRenderTarget(), "offscreen world creation failed") && ok;
+
+    ECSContext *world = host ? host->GetWorld() : nullptr;
+    IRenderTarget *target = host ? host->GetRenderTarget() : nullptr;
+    vk::Buffer *external_matrices = nullptr;
+    if (ok && world && target)
+    {
+        EnsureCoreEcsSystems(world, target);
+        Entity *camera_entity = world->CreateEntity<Entity>("ImpostorGpuBatchCamera");
+        CameraComponent *camera = camera_entity ? world->GetOrCreateCamera(camera_entity) : nullptr;
+        InstanceRenderPipeline *pipeline = dynamic_cast<InstanceRenderPipeline *>(
+            world->PipelineRegistry().Get(InstanceRenderPipeline::kName));
+        LightSystem *light = world->GetSystem<LightSystem>().get();
+        auto *ssbo_registry = graphics->GetGlobalSSBOBufferRegistry();
+        const mtl::MaterialRecipe *loaded_recipe = graphics->FindOrLoadMaterialRecipe("DualWorldShadows.Lit");
+        Geometry *model_geo = CreateModelQuadMesh(app, graphics, "GpuBatchQuad");
+        ok = Check(camera && pipeline && light && ssbo_registry && loaded_recipe && model_geo,
+                   "GPU batch baseline fixture missing") && ok;
+        if (ok)
+        {
+            mtl::MaterialRecipe std_recipe = *loaded_recipe;
+            scene::GlobalSSBODataAccessor pbr_accessor = ssbo_registry->GetAccessor<scene::ssbo::PBRSurfaceRow>();
+            scene::ssbo::PBRSurfaceRow pbr{};
+            pbr.base_color = Color4f(1.0f, 1.0f, 1.0f, 1.0f);
+            pbr.roughness = 0.85f;
+            pbr.fresnel = 0.04f;
+            ok = Check(pbr_accessor && pbr_accessor.Write(pbr), "material row write") && ok;
+
+            Entity *proto = world->CreateEntity<Entity>("GpuBatchProto");
+            PrimitiveAsset asset(model_geo, &std_recipe, graph::PrimitiveType::Triangles);
+            ecs::GeometryData *gd = proto ? world->GetOrCreateGeometryData(proto) : nullptr;
+            MaterialData *md = proto ? world->RenderData().GetOrCreateMaterialData(proto) : nullptr;
+            ok = Check(proto && asset.IsValid() && gd && md, "prototype entity missing") && ok;
+            if (ok)
+            {
+                gd->SetPrimitiveAsset(&asset);
+                MaterialData::MaterialDataAuthoringResource rr = pbr_accessor.GetGlobalSSBOBinding();
+                ok = Check(md->SetDataResource(rr), "prototype material binding") && ok;
+                ok = Check(IsValidTransformID(world->Spatial().CreateTransform(proto->GetEntityID(), Mobility::Static)),
+                           "prototype transform") && ok;
+            }
+            if (auto *env = graphics->GetEnvironmentManager())
+                env->SetAmbientProvider(graph::kEnvProfileDefault, "ambient_light_none");
+            const scene::LightRow *current = light->GetMainLight();
+            scene::LightRow row = current ? *current : scene::LightRow{};
+            row.flags |= scene::kLightFlagEnabled;
+            row.direction_intensity = math::Vector4f(1.0f, 0.0f, 0.0f, 1.4f);
+            row.color_angle = math::Vector4f(1.0f, 1.0f, 1.0f, 8.0f);
+            light->SetMainLight(row);
+
+            const glm::mat4 projection = math::PerspectiveMatrixReversedZ(45.0f, 1.0f, 0.1f, 120.0f);
+            ConfigureCamera(camera, target, glm::vec3(20.0f, 0.0f, 0.0f), glm::vec3(0.0f),
+                            glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(-1.0f, 0.0f, 0.0f), projection);
+            Readback single_rb;
+            ok = ok && RenderAndRead(world, camera, target, single_rb);
+            const uint32_t single_pixels = CountLit(single_rb);
+            GPUModelRefComponent *proto_ref = proto ? proto->GetComponent<GPUModelRefComponent>() : nullptr;
+            GLogInfo("[ImpostorGpuBatchGPU] proto ready template=%u single_pixels=%u depth_pixels=%u rb_valid=%d",
+                     proto_ref ? proto_ref->GetTemplateID() : 0u, single_pixels, CountValidDepth(single_rb),
+                     single_rb.valid ? 1 : 0);
+            ok = Check(proto_ref && proto_ref->GetTemplateID() != 0u && single_pixels > 64u,
+                       "prototype template renders") && ok;
+            if (ok && proto_ref)
+            {
+                const uint32_t template_id = proto_ref->GetTemplateID();
+                world->Spatial().SetEntityVisible(proto->GetEntityID(), false);
+
+                const glm::mat4 matrices[2] = {
+                    glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, -2.2f, 0.0f)),
+                    glm::translate(glm::mat4(1.0f), glm::vec3(0.0f,  2.2f, 0.0f)),
+                };
+                const VkDeviceSize bytes = sizeof(matrices);
+                vk::Device *device = app.GetDevice();
+                external_matrices = device ? device->CreateBuffer(
+                    VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+                    bytes, bytes, BufferAllocPolicy::CPUVisible) : nullptr;
+                ok = Check(external_matrices != nullptr, "external matrix buffer creation") && ok;
+                if (external_matrices)
+                {
+                    void *mapped = external_matrices->Map(0u, bytes);
+                    ok = Check(mapped != nullptr, "external matrix map") && ok;
+                    if (mapped)
+                    {
+                        memcpy(mapped, matrices, sizeof(matrices));
+                        external_matrices->Unmap();
+                    }
+                }
+
+                Entity *batch_entity = world->CreateEntity<Entity>("GpuBatchEntity");
+                GPUInstancedModelBatchComponent *batch = batch_entity
+                    ? batch_entity->AddComponent<GPUInstancedModelBatchComponent>() : nullptr;
+                ok = Check(batch != nullptr, "batch component mount") && ok;
+                if (batch)
+                {
+                    batch->template_id = template_id;
+                    if (const MaterialRuntimeSlot *slot =
+                            world->RenderData().GetMaterialRuntimeSlot(proto->GetEntityID()))
+                        batch->material_runtime_row = slot->row;
+                    batch->device_matrices = external_matrices;
+                    batch->device_instance_count = 2u;
+                    ok = Check(IsValidTransformID(
+                        world->Spatial().CreateTransform(batch_entity->GetEntityID(), Mobility::Static)),
+                        "batch entity transform") && ok;
+                }
+
+                ModelBatchBuildSystem *batch_system = world->GetSystem<ModelBatchBuildSystem>().get();
+                const EntityID batch_eid = batch_entity ? batch_entity->GetEntityID() : EntityID{};
+                Readback external_rb;
+                ok = ok && RenderAndRead(world, camera, target, external_rb);
+                const uint32_t external_pixels = CountLit(external_rb);
+                const uint32_t external_depth = CountValidDepth(external_rb);
+                ok = Check(batch && batch_system
+                        && batch_system->GetUploadState(batch_eid) == ModelBatchUploadState::BorrowedExternal
+                        && external_pixels > single_pixels * 3u / 2u
+                        && external_pixels < single_pixels * 5u / 2u
+                        && external_depth > 64u,
+                           "external GPU-authoritative matrices render two real models") && ok;
+                if (!ok)
+                    GLogError("[ImpostorGpuBatchGPU] external pixels=%u single=%u depth=%u",
+                              external_pixels, single_pixels, external_depth);
+
+                if (batch && batch_system)
+                {
+                    batch->device_instance_count = 0u;
+                    Readback disabled_rb;
+                    ok = ok && RenderAndRead(world, camera, target, disabled_rb);
+                    ok = Check(CountLit(disabled_rb) == 0u
+                            && batch_system->GetUploadState(batch_eid) == ModelBatchUploadState::Empty,
+                               "disabled external batch leaves no model pixels") && ok;
+
+                    batch->device_matrices = nullptr;
+                    Readback unbound_rb;
+                    ok = ok && RenderAndRead(world, camera, target, unbound_rb);
+                    ok = Check(CountLit(unbound_rb) == 0u
+                            && batch_system->GetUploadState(batch_eid) == ModelBatchUploadState::Empty,
+                               "unbound external batch leaves no model pixels") && ok;
+
+                    batch->device_matrices = external_matrices;
+                    batch->device_instance_count = 2u;
+                    Readback rebound_rb;
+                    ok = ok && RenderAndRead(world, camera, target, rebound_rb);
+                    ok = Check(CountLit(rebound_rb) == external_pixels
+                            && batch_system->GetUploadState(batch_eid) == ModelBatchUploadState::BorrowedExternal,
+                               "rebinding same external source restores model batch") && ok;
+                }
+                GLogInfo("[ImpostorGpuBatchGPU] baseline single=%u external=%u depth=%u",
+                         single_pixels, external_pixels, external_depth);
+            }
+        }
+    }
+
+    const auto prepared = app.PrepareClose();
+    ok = Check(prepared.status == DeviceCloseStatus::GatePrepared, "prepare close failed") && ok;
+    if (host)
+    {
+        AnsiString reason;
+        if (!host->DestroyDependents(reason))
+        {
+            GLogError("[ImpostorGpuBatchGPU] DestroyDependents failed: %s", reason.c_str());
+            host.Discard();
+            ok = false;
+        }
+    }
+    if (external_matrices)
+    {
+        if (vk::Device *device = app.GetDevice())
+            device->WaitIdle();
+        BufferLifecycleAccess::Destroy(external_matrices);
+        external_matrices = nullptr;
+    }
+    ok = Check(app.Close().IsTerminalSuccess(), "close failed") && ok;
+    if (ok)
+        GLogInfo(u8"=== TestImpostorGpuBatchGPU passed ===");
+    return ok ? 0 : 1;
+}

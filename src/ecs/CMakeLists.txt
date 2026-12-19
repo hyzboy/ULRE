@@ -1013,6 +1013,7 @@ add_ecs_test(TestImpostorJobGPU tests/TestImpostorJobGPU.cpp)
 add_ecs_test(TestImpostorGpuConvertGPU tests/TestImpostorGpuConvertGPU.cpp)
 add_ecs_test(TestImpostorBillboardGPU tests/TestImpostorBillboardGPU.cpp)
 add_ecs_test(TestImpostorPbrForwardGPU tests/TestImpostorPbrForwardGPU.cpp)
+add_ecs_test(TestImpostorGpuBatchGPU tests/TestImpostorGpuBatchGPU.cpp)
 add_ecs_test(TestImpostorLifecycleGPU tests/TestImpostorLifecycleGPU.cpp)
 add_ecs_test(TestImpostorExport tests/TestImpostorExport.cpp)
 add_ecs_test(TestImpostorAsset tests/TestImpostorAsset.cpp)
@@ -2040,6 +2041,14 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestImpostorPbrForwardGPU
         PROPERTIES LABELS "ecs;render;impostor;gpu;pbr" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
+
+    add_test(
+        NAME TestImpostorGpuBatchGPU
+        COMMAND TestImpostorGpuBatchGPU
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestImpostorGpuBatchGPU
+        PROPERTIES LABELS "ecs;render;impostor;gpu;batch" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
 
     add_test(
         NAME TestImpostorLifecycleGPU
