@@ -63,11 +63,10 @@ namespace hgl::ecs
 
     private:
 
-        struct ArrayOperation;
         struct ArrayRequestRoute
         {
             uint64 request_id = 0;
-            int op_index = -1;
+            uint64 operation_id = 0;
             int layer = -1;
             bool is_spec = false;
         };
@@ -77,9 +76,7 @@ namespace hgl::ecs
         scene::TextureManager *tex_manager = nullptr;
         scene::TextureLoadCommitter committer;
 
-        /// TextureArray 受管异步操作（规格读取 → 逐层读取 → 逐层上传 → 整组发布）
-        ValueArray<ArrayOperation *> array_operations;
-        /// 数组规格/层读取请求路由（IO 请求号 → 操作与层）
+        /// 数组规格/层读取请求路由（IO 请求号 → 管理侧操作编号与层）
         ValueArray<ArrayRequestRoute> array_request_routes;
 
         /// 句柄表扫描摘要日志的开关：首次扫描必打一条，之后只在有提交时打
@@ -111,14 +108,12 @@ namespace hgl::ecs
         /// 调用方需要指针时自行 `ResolveTextureAsset()` 取临时借用。
         hgl::TextureHandle FindHandleByRequest(uint64 request_id)const;
 
-        ArrayOperation *FindArrayOperation(const hgl::TextureHandle &handle) const;
         ArrayRequestRoute *FindArrayRoute(uint64 request_id);
         void SubmitArraySpecs(int &submitted);
         void SubmitArrayLayers(int &submitted);
         bool OnArrayRequestLoaded(uint64 request_id, LoadedFile *file);
         bool OnArrayRequestFailed(uint64 request_id, io::AsyncFileLoadError error);
         bool OnArrayRequestCancelled(uint64 request_id);
-        void CleanupArrayOperations();
 
     public:
 

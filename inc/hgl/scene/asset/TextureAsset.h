@@ -196,6 +196,10 @@ namespace hgl::scene
         /// 上传完成：句柄转入 `Resident`
         bool CommitAsyncTexture(vk::Texture *tex);
 
+        /// 普通数组部分失败：整组标 LoadFailed，但保留失败前已可见层的
+        /// 共享纹理与 Ready 快照供显式逐层消费者使用。只能由管理操作调用。
+        void FailAsyncLoadPreservingTexture(const char *reason);
+
         /// 读取/上传失败：句柄转入 `LoadFailed`
         void FailAsyncLoad(const char *reason);
 

@@ -1,4 +1,4 @@
-﻿#include<hgl/log/LogModules.h>
+#include<hgl/log/LogModules.h>
 #include<hgl/ecs/systems/render/streaming/TextureStreamingSystem.h>
 #include <hgl/scene/module/detail/TextureLifecycleAccess.h>
 #include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
@@ -129,49 +129,6 @@ namespace hgl::ecs
                       reinterpret_cast<const char *>(u8_filename.c_str()),
                       static_cast<void *>(task->target_texture));
         }
-        void OnArrayLayerUploadFinished(scene::GpuUploadTask *task, void *user_data)
-        {
-            auto *tm = static_cast<scene::TextureManager *>(user_data);
-            if (!task || !tm)
-                return;
-
-            const hgl::TextureHandle handle = tm->TakeTextureUploadHandle(task->task_id);
-            scene::TextureAsset *asset = handle.IsValid() ? tm->ResolveTextureAsset(handle) : nullptr;
-            const uint32 layer = task->target_base_layer;
-            auto cleanup_shared = [&]()
-            {
-                if (!task->target_texture
-                    || tm->CountPendingUploadsForTexture(task->target_texture) != 0)
-                    return;
-                if (asset && asset->GetTexture() == task->target_texture)
-                    asset->AbandonPendingArrayTexture();
-                if (scene::TextureLifecycleAccess::DiscardUnpublished(*tm, task->target_texture))
-                    task->target_texture = nullptr;
-            };
-
-            if (!asset || asset->GetPayloadState() == PayloadState::LoadFailed)
-            {
-                cleanup_shared();
-                return;
-            }
-
-            if (task->state == scene::UploadTaskState::Completed && task->target_texture)
-            {
-                asset->SetTextureArrayLayerState(layer, scene::TextureArrayLayerState::Ready);
-                if (asset->GetTextureArrayLayerCount() > 0
-                 && asset->GetTextureArrayReadyCount() >= asset->GetTextureArrayLayerCount())
-                {
-                    if (!asset->CommitAsyncTexture(task->target_texture))
-                        asset->FailAsyncLoad("数组整组发布失败");
-                }
-                return;
-            }
-
-            asset->SetTextureArrayLayerState(layer, scene::TextureArrayLayerState::Failed);
-            asset->FailAsyncLoad("数组层 GPU 上传未完成");
-            cleanup_shared();
-        }
-
         bool ResolveArrayLayerSource(const OSString &uri, OSString &out_key, io::AsyncFileByteSource *&out_source)
         {
             out_source = nullptr;
@@ -199,20 +156,6 @@ namespace hgl::ecs
             return true;
         }
     }//namespace
-
-    struct TextureStreamingSystem::ArrayOperation
-    {
-        hgl::TextureHandle handle;
-        OSString spec_path;
-        scene::TextureArraySpec *spec = nullptr;
-        scene::TextureArrayLayout layout;
-        vk::Texture2DArray *array = nullptr;
-        ValueArray<uint8> layer_state;   // 0 queued / 1 reading / 2 upload pending / 3 ready / 4 failed / 5 cancelled
-        int next_layer = 0;
-        bool spec_loaded = false;
-        bool failed = false;
-        bool cancelled = false;
-    };
 
     /**
      * 读盘回调接收者。
@@ -473,6 +416,8 @@ namespace hgl::ecs
          * 读完」的那批也派发掉——与 `GeometryStreamingSystem::Shutdown` 同款口径。 */
         if (tex_manager && load_manager)
             tex_manager->ShutdownMipStreamer(load_manager);
+        if (tex_manager)
+            tex_manager->StopTextureArrayOperations();
 
         if (handler && load_manager)
         {
@@ -523,7 +468,8 @@ namespace hgl::ecs
             handler = nullptr;
         }
 
-        CleanupArrayOperations();
+        // 操作状态归 TextureManager 持有；GPU 收尾在解锁后的队列回调中继续。
+        array_request_routes.Clear();
 
         committer.SetTextureManager(nullptr);
 
@@ -808,15 +754,6 @@ namespace hgl::ecs
         }
     }
 
-    TextureStreamingSystem::ArrayOperation *
-        TextureStreamingSystem::FindArrayOperation(const hgl::TextureHandle &handle) const
-    {
-        for (int i = 0; i < array_operations.GetCount(); ++i)
-            if (array_operations[i] && array_operations[i]->handle == handle)
-                return array_operations[i];
-        return nullptr;
-    }
-
     TextureStreamingSystem::ArrayRequestRoute *
         TextureStreamingSystem::FindArrayRoute(const uint64 request_id)
     {
@@ -846,27 +783,20 @@ namespace hgl::ecs
             if (state == PayloadState::LoadFailed || state == PayloadState::Disposed)
                 continue;
 
-            ArrayOperation *op = FindArrayOperation(handle);
-            if (!op)
-            {
-                op = new ArrayOperation();
-                op->handle = handle;
-                op->spec_path = asset->GetFilename();
-                array_operations.Add(op);
-            }
-            else if (op->spec_loaded || op->failed || op->cancelled)
-                continue;
-
-            if (op->spec_path.IsEmpty())
+            const OSString spec_path = asset->GetFilename();
+            if (spec_path.IsEmpty())
             {
                 asset->FailAsyncLoad("数组规约路径为空");
-                op->failed = true;
                 continue;
             }
+
+            const uint64 op_id = tex_manager->StartTextureArrayOperation(handle, spec_path);
+            if (op_id == 0)
+                continue;
 
             OSString key_path;
             io::AsyncFileByteSource *source = nullptr;
-            ResolveArrayLayerSource(op->spec_path, key_path, source);
+            ResolveArrayLayerSource(spec_path, key_path, source);
 
             handler->AddRef();
             const FileLoadId id = load_manager->Submit(key_path, handler, io::AsyncFilePriority::Normal,
@@ -879,15 +809,17 @@ namespace hgl::ecs
 
             ArrayRequestRoute route;
             route.request_id = id;
-            route.op_index = array_operations.Find(op);
+            route.operation_id = op_id;
             route.layer = -1;
             route.is_spec = true;
             array_request_routes.Add(route);
+            tex_manager->BindTextureArraySpecRequest(op_id, id);
 
             if (!tex_manager->MarkTextureAssetAsyncRequested(handle, id))
             {
                 array_request_routes.Delete(array_request_routes.GetCount() - 1);
                 load_manager->Cancel(id);
+                tex_manager->OnTextureArrayRequestCancelled(op_id, id, true);
                 continue;
             }
 
@@ -901,50 +833,34 @@ namespace hgl::ecs
         if (!tex_manager || !load_manager || !handler)
             return;
 
-        for (int op_index = 0; op_index < array_operations.GetCount() && submitted < kMaxSubmitPerFrame; ++op_index)
+        const hgl::ValueArray<hgl::TextureHandle> &handle_table =
+            tex_manager->GetTextureAssetHandlesView();
+        constexpr uint32 kMaxInflightArrayLayers = 2;
+
+        for (int hi = 0; hi < handle_table.GetCount() && submitted < kMaxSubmitPerFrame; ++hi)
         {
-            ArrayOperation *op = array_operations[op_index];
-            if (!op || !op->spec_loaded || !op->spec || !op->array || op->failed || op->cancelled)
+            const hgl::TextureHandle handle = handle_table[hi];
+            scene::TextureAsset *asset = tex_manager->ResolveTextureAsset(handle);
+            if (!asset || !asset->IsTextureArray() || asset->HasMipStreaming() || asset->IsReady())
+                continue;
+            if (asset->GetPayloadState() == PayloadState::LoadFailed
+                || asset->GetPayloadState() == PayloadState::Disposed)
                 continue;
 
-            scene::TextureAsset *asset = tex_manager->ResolveTextureAsset(op->handle);
-            if (!asset || asset->HasMipStreaming() || asset->IsReady()
-                || asset->GetPayloadState() == PayloadState::LoadFailed)
+            uint64 op_id = 0;
+            if (!tex_manager->GetActiveTextureArrayOperation(handle, op_id))
                 continue;
 
-            // 每数组最多同时保留少量层在「读取/待上传」中：读取回调会立刻建 staging
-            // 并提交上传任务，限制在途层数即为已读待上传内存提供背压。
-            constexpr int kMaxInflightArrayLayers = 2;
-            int inflight_layers = 0;
-            for (int i = 0; i < op->layer_state.GetCount(); ++i)
+            for (int round = 0; round < kMaxInflightArrayLayers && submitted < kMaxSubmitPerFrame; ++round)
             {
-                // 上传完成由静态 GPU 回调写入资产逐层状态；这里同步回操作表，
-                // 释放在途名额并让失败层停止继续提交。
-                if (op->layer_state[i] == 2
-                    && asset->GetTextureArrayLayerState(static_cast<uint32>(i)) != scene::TextureArrayLayerState::UploadPending)
-                {
-                    op->layer_state[i] = (asset->GetTextureArrayLayerState(static_cast<uint32>(i)) == scene::TextureArrayLayerState::Ready)
-                        ? static_cast<uint8>(3) : static_cast<uint8>(4);
-                }
-                if (op->layer_state[i] == 1 || op->layer_state[i] == 2)
-                    ++inflight_layers;
-            }
-            if (inflight_layers >= kMaxInflightArrayLayers)
-                continue;
-
-            const int layer_count = op->spec->layers.GetCount();
-            for (int layer = 0; layer < layer_count && submitted < kMaxSubmitPerFrame; ++layer)
-            {
-                if (layer >= op->layer_state.GetCount() || op->layer_state[layer] != 0)
-                    continue;
-                if (inflight_layers >= kMaxInflightArrayLayers)
+                uint32 layer = 0;
+                OSString uri;
+                if (!tex_manager->AcquireTextureArrayLayer(op_id, kMaxInflightArrayLayers, layer, uri))
                     break;
-                if (!op->spec->layers[layer])
-                    continue;
 
                 OSString key_path;
                 io::AsyncFileByteSource *source = nullptr;
-                ResolveArrayLayerSource(op->spec->layers[layer]->uri, key_path, source);
+                ResolveArrayLayerSource(uri, key_path, source);
 
                 handler->AddRef();
                 const FileLoadId id = load_manager->Submit(key_path, handler, io::AsyncFilePriority::Normal,
@@ -952,19 +868,17 @@ namespace hgl::ecs
                 if (id == 0)
                 {
                     handler->Release();
-                    continue;
+                    tex_manager->OnTextureArrayLayerRequestRefused(op_id, layer);
+                    break;
                 }
 
                 ArrayRequestRoute route;
                 route.request_id = id;
-                route.op_index = op_index;
-                route.layer = layer;
+                route.operation_id = op_id;
+                route.layer = static_cast<int>(layer);
                 route.is_spec = false;
                 array_request_routes.Add(route);
-
-                op->layer_state[layer] = 1;
-                ++inflight_layers;
-                asset->SetTextureArrayLayerState(static_cast<uint32>(layer), scene::TextureArrayLayerState::Reading);
+                tex_manager->BindTextureArrayLayerRequest(op_id, layer, id);
                 TrackRequest(id);
                 ++submitted;
             }
@@ -980,125 +894,27 @@ namespace hgl::ecs
                 route_index = i;
                 break;
             }
-
         if (route_index < 0)
             return false;
 
         const ArrayRequestRoute route = array_request_routes[route_index];
         array_request_routes.Delete(route_index);
         ForgetRequest(request_id);
-
-        if (route.op_index < 0 || route.op_index >= array_operations.GetCount())
+        if (!tex_manager || route.operation_id == 0)
             return true;
 
-        ArrayOperation *op = array_operations[route.op_index];
-        if (!op || op->failed || op->cancelled)
-            return true;
-
-        scene::TextureAsset *asset = tex_manager ? tex_manager->ResolveTextureAsset(op->handle) : nullptr;
-        if (!file || !asset || !tex_manager)
-        {
-            if (asset)
-                asset->FailAsyncLoad("数组读取结果或句柄已失效");
-            if (op)
-                op->failed = true;
-            return true;
-        }
-
+        const void *data = file ? file->GetData() : nullptr;
+        const int64 size = file ? file->GetSize() : 0;
         if (route.is_spec)
         {
-            const scene::TextureURI uri = scene::TextureURI::Parse(asset->GetTextureArrayURI());
-            const bool is_flatbuffer = op->spec_path.EndsWithIgnoreCase(OS_TEXT(".fb"));
-            scene::TextureArraySpec *spec = new scene::TextureArraySpec();
-            scene::TextureArraySpecParseError spec_error;
-
-            if (!scene::ParseTextureArraySpecBytes(uri, file->GetData(), file->GetSize(),
-                                                   is_flatbuffer, *spec, &spec_error))
-            {
-                MLogErrorF(ECSRenderSystems, "[TextureStreaming] 数组规约解析失败：{}（{}）",
-                           ToU8String(op->spec_path).c_str(), spec_error.Format().c_str());
-                delete spec;
-                op->failed = true;
-                asset->FailAsyncLoad("数组规约解析失败");
-                return true;
-            }
-
-            scene::TextureArrayLayout layout;
-            AnsiString layout_error;
-            if (!scene::MakeTextureArrayLayout(*spec, layout, &layout_error))
-            {
-                delete spec;
-                op->failed = true;
-                asset->FailAsyncLoad("数组契约非法");
-                return true;
-            }
-
-            const int layer_count = spec->layers.GetCount();
-            vk::Texture2DArray *array = tex_manager->CreateTexture2DArray(
-                spec->name, layout.width, layout.height, static_cast<uint32>(layer_count),
-                layout.format, layout.mipmaps);
-            if (!array)
-            {
-                delete spec;
-                op->failed = true;
-                asset->FailAsyncLoad("数组空纹理创建失败");
-                return true;
-            }
-
-            op->spec = spec;
-            op->layout = layout;
-            op->array = array;
-            op->spec_loaded = true;
-            op->layer_state.Clear();
-            for (int i = 0; i < layer_count; ++i)
-                op->layer_state.Add(static_cast<uint8>(0));
-            asset->BeginTextureArrayLayers(static_cast<uint32>(layer_count));
-            // 容器先挂到句柄上供显式逐层模式绑定；IsReady 仍为 false，普通材质继续等待整组。
-            asset->BindPendingArrayTexture(array);
+            tex_manager->OnTextureArraySpecLoaded(route.operation_id, request_id, data, size);
+            return true;
         }
-        else
-        {
-            if (!op->array || route.layer < 0 || route.layer >= op->layer_state.GetCount())
-            {
-                op->failed = true;
-                asset->FailAsyncLoad("数组层状态非法");
-                return true;
-            }
-
-            const uint64 task_id = scene::CreateTexture2DArrayLayerFromMemoryAsync(
-                tex_manager, op->array, static_cast<uint32>(route.layer),
-                file->GetData(), file->GetSize(), op->layout.policy,
-                scene::UploadPriority::Normal, OnArrayLayerUploadFinished, tex_manager,
-                file->GetFilename());
-
-            if (task_id == 0)
-            {
-                op->failed = true;
-                asset->SetTextureArrayLayerState(static_cast<uint32>(route.layer),
-                                                scene::TextureArrayLayerState::Failed);
-                asset->FailAsyncLoad("数组层上传任务提交失败");
-                if (op->array && tex_manager->CountPendingUploadsForTexture(op->array) == 0)
-                {
-                    asset->AbandonPendingArrayTexture();
-                    scene::TextureLifecycleAccess::DiscardUnpublished(*tex_manager, op->array);
-                    op->array = nullptr;
-                }
-                return true;
-            }
-
-            if (!tex_manager->RegisterTextureUploadTask(task_id, op->handle))
-            {
-                tex_manager->CancelUpload(task_id);
-                op->failed = true;
-                asset->FailAsyncLoad("数组上传任务索引写入失败");
-                return true;
-            }
-
-            op->layer_state[route.layer] = static_cast<uint8>(2);
-            asset->SetTextureArrayLayerState(static_cast<uint32>(route.layer),
-                                             scene::TextureArrayLayerState::UploadPending);
-        }
-
+        if (route.layer < 0)
+            return true;
+        tex_manager->OnTextureArrayLayerLoaded(route.operation_id,
+                                                static_cast<uint32>(route.layer),
+                                                request_id, data, size);
         return true;
     }
 
@@ -1112,37 +928,15 @@ namespace hgl::ecs
                 route_index = i;
                 break;
             }
-
         if (route_index < 0)
             return false;
 
         const ArrayRequestRoute route = array_request_routes[route_index];
         array_request_routes.Delete(route_index);
         ForgetRequest(request_id);
-
-        if (route.op_index >= 0 && route.op_index < array_operations.GetCount())
-        {
-            ArrayOperation *op = array_operations[route.op_index];
-            if (op && !op->failed)
-            {
-                op->failed = true;
-                if (tex_manager)
-                {
-                    if (scene::TextureAsset *asset = tex_manager->ResolveTextureAsset(op->handle))
-                        asset->FailAsyncLoad(route.is_spec ? "数组规约读取失败" : "数组层读取失败");
-
-                    if (op->array && tex_manager->CountPendingUploadsForTexture(op->array) == 0)
-                    {
-                        if (scene::TextureAsset *asset = tex_manager->ResolveTextureAsset(op->handle))
-                            if (asset->GetTexture() == op->array)
-                                asset->AbandonPendingArrayTexture();
-                        scene::TextureLifecycleAccess::DiscardUnpublished(*tex_manager, op->array);
-                        op->array = nullptr;
-                    }
-                }
-            }
-        }
-
+        if (tex_manager && route.operation_id != 0)
+            tex_manager->OnTextureArrayRequestFailed(route.operation_id, request_id,
+                route.layer >= 0 ? static_cast<uint32>(route.layer) : 0u, route.is_spec);
         return true;
     }
 
@@ -1155,64 +949,15 @@ namespace hgl::ecs
                 route_index = i;
                 break;
             }
-
         if (route_index < 0)
             return false;
 
         const ArrayRequestRoute route = array_request_routes[route_index];
         array_request_routes.Delete(route_index);
         ForgetRequest(request_id);
-
-        if (route.op_index >= 0 && route.op_index < array_operations.GetCount())
-        {
-            ArrayOperation *op = array_operations[route.op_index];
-            if (op && tex_manager)
-            {
-                if (scene::TextureAsset *asset = tex_manager->ResolveTextureAsset(op->handle))
-                {
-                    if (!route.is_spec && route.layer >= 0 && route.layer < op->layer_state.GetCount())
-                    {
-                        op->layer_state[route.layer] = static_cast<uint8>(0);
-                        asset->SetTextureArrayLayerState(static_cast<uint32>(route.layer),
-                                                         scene::TextureArrayLayerState::Queued);
-                    }
-                    if (shutting_down || !op->spec_loaded)
-                        asset->ClearAsyncRequest();
-                }
-            }
-        }
-
+        if (tex_manager && route.operation_id != 0)
+            tex_manager->OnTextureArrayRequestCancelled(route.operation_id, request_id, route.is_spec);
         return true;
-    }
-
-    void TextureStreamingSystem::CleanupArrayOperations()
-    {
-        for (int i = 0; i < array_operations.GetCount(); ++i)
-        {
-            ArrayOperation *op = array_operations[i];
-            if (!op)
-                continue;
-
-            if (tex_manager && op->array)
-            {
-                scene::TextureAsset *asset = tex_manager->ResolveTextureAsset(op->handle);
-                const bool published = asset && asset->IsReady() && asset->GetTexture() == op->array;
-
-                const bool any_uploading = tex_manager->CountPendingUploadsForTexture(op->array) != 0;
-                if (!published && !any_uploading)
-                {
-                    if (asset && asset->GetTexture() == op->array)
-                        asset->AbandonPendingArrayTexture();
-                    scene::TextureLifecycleAccess::DiscardUnpublished(*tex_manager, op->array);
-                }
-            }
-
-            delete op->spec;
-            delete op;
-        }
-
-        array_operations.Clear();
-        array_request_routes.Clear();
     }
 
     void TextureStreamingSystem::Update(float delta_time)

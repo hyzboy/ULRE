@@ -16,6 +16,8 @@
 #include<hgl/scene/core/GraphicsContext.h>
 #include<hgl/scene/asset/RenderTargetAsset.h>
 #include<hgl/scene/asset/TextureArrayLayout.h>
+#include<hgl/scene/asset/TextureArraySpec.h>
+#include<hgl/scene/texture/TextureMemoryLoader.h>
 #include<hgl/scene/asset/AssetSourceMount.h>
 #include<hgl/asset/LoadedFile.h>
 #include<hgl/log/Log.h>
@@ -62,6 +64,513 @@ vk::ResourceUseIndexAccess TextureManager::UseIndexProviderThunk(void *user) noe
     return self->dev_attr_lifetime->AcquireUseIndexForRetirement();
 }
 
+    struct TextureManager::TextureArrayOperation
+    {
+        TextureManager *manager = nullptr;
+        uint64 id = 0;
+        TextureHandle handle;
+        OSString spec_path;
+        TextureArraySpec *spec = nullptr;
+        TextureArrayLayout layout;
+        vk::Texture2DArray *array = nullptr;
+        ValueArray<TextureArrayLayerState> layers;
+        ValueArray<uint64> layer_requests;
+        ValueArray<uint64> layer_tasks;
+        uint64 spec_request = 0;
+        uint32 active_io = 0;
+        uint32 active_gpu = 0;
+        bool spec_loaded = false;
+        bool terminating = false;
+        bool failed = false;
+        bool had_ready = false;
+    };
+
+    TextureManager::TextureArrayOperation *TextureManager::FindArrayOperation(const uint64 operation_id) const
+    {
+        if (operation_id == 0)
+            return nullptr;
+        for (int i = 0; i < array_operations_.GetCount(); ++i)
+            if (array_operations_[i] && array_operations_[i]->id == operation_id)
+                return array_operations_[i];
+        return nullptr;
+    }
+
+    TextureManager::TextureArrayOperation *TextureManager::FindActiveArrayOperation(const TextureHandle &handle) const
+    {
+        if (!handle.IsValid())
+            return nullptr;
+        for (int i = 0; i < array_operations_.GetCount(); ++i)
+        {
+            TextureArrayOperation *op = array_operations_[i];
+            if (op && !op->terminating && op->handle == handle)
+                return op;
+        }
+        return nullptr;
+    }
+
+    void TextureManager::SyncArrayAssetLayerStates(TextureArrayOperation &op)
+    {
+        TextureAsset *asset = ResolveTextureAsset(op.handle);
+        if (!asset)
+            return;
+        for (int i = 0; i < op.layers.GetCount(); ++i)
+            asset->SetTextureArrayLayerState(static_cast<uint32>(i), op.layers[i]);
+    }
+
+    void TextureManager::DestroyArrayOperation(TextureArrayOperation *op)
+    {
+        if (!op)
+            return;
+        for (int i = 0; i < array_operations_.GetCount(); ++i)
+        {
+            if (array_operations_[i] == op)
+            {
+                array_operations_.Delete(i);
+                break;
+            }
+        }
+        delete op->spec;
+        op->spec = nullptr;
+        delete op;
+    }
+
+    void TextureManager::FailArrayOperation(TextureArrayOperation &op, const char *reason)
+    {
+        if (op.terminating)
+            return;
+
+        op.terminating = true;
+        op.failed = true;
+        for (int i = 0; i < op.layers.GetCount(); ++i)
+            if (op.layers[i] != TextureArrayLayerState::Ready)
+                op.layers[i] = TextureArrayLayerState::Failed;
+
+        TextureAsset *asset = ResolveTextureAsset(op.handle);
+        if (asset)
+        {
+            SyncArrayAssetLayerStates(op);
+            if (op.had_ready)
+                asset->FailAsyncLoadPreservingTexture(reason);
+            else
+                asset->FailAsyncLoad(reason);
+        }
+        else
+        {
+            // 壳体已失效：没有显式消费者能观察任何层，全部按未发布清理。
+            op.had_ready = false;
+        }
+
+        // 停止队列中的后续层；在飞任务由队列各自收敛并回调本操作。
+        for (int i = 0; i < op.layer_tasks.GetCount(); ++i)
+        {
+            const uint64 task_id = op.layer_tasks[i];
+            if (task_id != 0)
+                CancelUpload(task_id);
+        }
+        SettleArrayFinalize(op);
+    }
+
+    void TextureManager::SettleArrayFinalize(TextureArrayOperation &op)
+    {
+        if (!op.terminating || op.active_io != 0 || op.active_gpu != 0)
+            return;
+
+        if (op.array)
+        {
+            TextureAsset *asset = ResolveTextureAsset(op.handle);
+            if (!op.had_ready)
+            {
+                if (asset && asset->GetTexture() == op.array)
+                    asset->AbandonPendingArrayTexture();
+                if (!DiscardUnpublishedTexture(op.array))
+                    MLogErrorF(SceneModule,"[TextureManager] 数组未发布图像退休被拒（仅由管理侧保留）");
+            }
+            // had_ready：本体已经交给资产壳体继续持有，等待正常消费者证据退休。
+            op.array = nullptr;
+        }
+        DestroyArrayOperation(&op);
+    }
+
+    void TextureManager::OnArrayUploadTask(GpuUploadTask *task, void *user_data)
+    {
+        TextureArrayOperation *op = static_cast<TextureArrayOperation *>(user_data);
+        if (!task || !op || !op->manager)
+            return;
+        TextureManager *self = op->manager;
+        if (self->FindArrayOperation(op->id) != op)
+            return;
+
+        int layer = -1;
+        for (int i = 0; i < op->layer_tasks.GetCount(); ++i)
+        {
+            if (op->layer_tasks[i] != 0 && op->layer_tasks[i] == task->task_id)
+            {
+                layer = i;
+                break;
+            }
+        }
+        if (layer < 0)
+            return; // 迟到、重复或未登记的拒绝回调
+
+        op->layer_tasks[layer] = 0;
+        if (op->active_gpu > 0)
+            --op->active_gpu;
+
+        if (op->terminating)
+        {
+            self->SettleArrayFinalize(*op);
+            return;
+        }
+
+        if (task->state != UploadTaskState::Completed)
+        {
+            op->layers[layer] = TextureArrayLayerState::Failed;
+            self->SyncArrayAssetLayerStates(*op);
+            self->FailArrayOperation(*op, "数组层 GPU 上传未完成");
+            return;
+        }
+
+        TextureAsset *asset = self->ResolveTextureAsset(op->handle);
+        if (!asset)
+        {
+            op->layers[layer] = TextureArrayLayerState::Failed;
+            op->had_ready = false;
+            self->FailArrayOperation(*op, "数组资产句柄已失效");
+            return;
+        }
+
+        op->layers[layer] = TextureArrayLayerState::Ready;
+        op->had_ready = true;
+        asset->SetTextureArrayLayerState(static_cast<uint32>(layer), TextureArrayLayerState::Ready);
+
+        bool all_ready = true;
+        for (int i = 0; i < op->layers.GetCount(); ++i)
+            if (op->layers[i] != TextureArrayLayerState::Ready)
+            {
+                all_ready = false;
+                break;
+            }
+        if (!all_ready)
+            return;
+
+        if (!asset->CommitAsyncTexture(op->array))
+        {
+            self->FailArrayOperation(*op, "数组整组发布失败");
+            return;
+        }
+        op->array = nullptr;
+        op->terminating = true;
+        self->DestroyArrayOperation(op);
+    }
+
+    uint64 TextureManager::StartTextureArrayOperation(const TextureHandle handle,const OSString &spec_path)
+    {
+        TextureAsset *asset = ResolveTextureAsset(handle);
+        if (!asset || !asset->IsTextureArray() || asset->HasMipStreaming())
+            return 0;
+        if (TextureArrayOperation *existing = FindActiveArrayOperation(handle))
+            return existing->id;
+
+        TextureArrayOperation *op = new TextureArrayOperation();
+        op->manager = this;
+        op->id = next_array_operation_id_++;
+        op->handle = handle;
+        op->spec_path = spec_path;
+        array_operations_.Add(op);
+        return op->id;
+    }
+
+    bool TextureManager::GetActiveTextureArrayOperation(const TextureHandle handle,uint64 &out_id) const
+    {
+        out_id = 0;
+        TextureArrayOperation *op = FindActiveArrayOperation(handle);
+        if (!op)
+            return false;
+        out_id = op->id;
+        return true;
+    }
+
+    bool TextureManager::BindTextureArraySpecRequest(const uint64 operation_id,const uint64 request_id)
+    {
+        TextureArrayOperation *op = FindArrayOperation(operation_id);
+        if (!op || op->terminating || request_id == 0 || op->spec_request != 0)
+            return false;
+        op->spec_request = request_id;
+        ++op->active_io;
+        return true;
+    }
+
+    bool TextureManager::OnTextureArraySpecLoaded(const uint64 operation_id,const uint64 request_id,
+                                                  const void *data,int64 size)
+    {
+        TextureArrayOperation *op = FindArrayOperation(operation_id);
+        if (!op || op->spec_request != request_id || request_id == 0)
+            return false;
+        op->spec_request = 0;
+        if (op->active_io > 0)
+            --op->active_io;
+        if (op->terminating)
+        {
+            SettleArrayFinalize(*op);
+            return false;
+        }
+        if (!data || size <= 0)
+        {
+            FailArrayOperation(*op, "数组规约读取结果为空");
+            return false;
+        }
+
+        TextureAsset *asset = ResolveTextureAsset(op->handle);
+        if (!asset)
+        {
+            op->had_ready = false;
+            FailArrayOperation(*op, "数组资产句柄已失效");
+            return false;
+        }
+
+        TextureArraySpec *spec = new TextureArraySpec();
+        TextureArraySpecParseError parse_error;
+        const bool flat = op->spec_path.EndsWithIgnoreCase(OS_TEXT(".fb"));
+        const TextureURI uri = TextureURI::Parse(asset->GetTextureArrayURI());
+        if (!ParseTextureArraySpecBytes(uri, data, size, flat, *spec, &parse_error))
+        {
+            delete spec;
+            FailArrayOperation(*op, "数组规约解析失败");
+            return false;
+        }
+
+        TextureArrayLayout layout;
+        AnsiString layout_error;
+        if (!MakeTextureArrayLayout(*spec, layout, &layout_error) || spec->layers.GetCount() <= 0)
+        {
+            delete spec;
+            FailArrayOperation(*op, "数组契约非法");
+            return false;
+        }
+
+        const int layer_count = spec->layers.GetCount();
+        vk::Texture2DArray *array = CreateTexture2DArray(spec->name, layout.width, layout.height,
+            static_cast<uint32>(layer_count), layout.format, layout.mipmaps);
+        if (!array)
+        {
+            delete spec;
+            FailArrayOperation(*op, "数组空纹理创建失败");
+            return false;
+        }
+
+        op->spec = spec;
+        op->layout = layout;
+        op->array = array;
+        op->spec_loaded = true;
+        op->layers.Clear();
+        op->layer_requests.Clear();
+        op->layer_tasks.Clear();
+        for (int i = 0; i < layer_count; ++i)
+        {
+            op->layers.Add(TextureArrayLayerState::Queued);
+            op->layer_requests.Add(0);
+            op->layer_tasks.Add(0);
+        }
+        asset->BeginTextureArrayLayers(static_cast<uint32>(layer_count));
+        asset->BindPendingArrayTexture(array);
+        return true;
+    }
+
+    bool TextureManager::AcquireTextureArrayLayer(const uint64 operation_id,const uint32 max_busy_layers,
+                                                  uint32 &out_layer,OSString &out_uri)
+    {
+        TextureArrayOperation *op = FindArrayOperation(operation_id);
+        if (!op || op->terminating || !op->spec_loaded || max_busy_layers == 0)
+            return false;
+        if (!ResolveTextureAsset(op->handle))
+            return false;
+
+        uint32 busy = 0;
+        for (int i = 0; i < op->layers.GetCount(); ++i)
+        {
+            const TextureArrayLayerState s = op->layers[i];
+            if (s == TextureArrayLayerState::Reading
+             || s == TextureArrayLayerState::UploadPending
+             || s == TextureArrayLayerState::GpuPending)
+                ++busy;
+        }
+        if (busy >= max_busy_layers)
+            return false;
+
+        for (int i = 0; i < op->layers.GetCount(); ++i)
+        {
+            if (op->layers[i] != TextureArrayLayerState::Queued || !op->spec->layers[i])
+                continue;
+            op->layers[i] = TextureArrayLayerState::Reading;
+            ++op->active_io;
+            out_layer = static_cast<uint32>(i);
+            out_uri = op->spec->layers[i]->uri;
+            SyncArrayAssetLayerStates(*op);
+            return true;
+        }
+        return false;
+    }
+
+    void TextureManager::BindTextureArrayLayerRequest(const uint64 operation_id,const uint32 layer,const uint64 request_id)
+    {
+        TextureArrayOperation *op = FindArrayOperation(operation_id);
+        if (!op || request_id == 0 || layer >= static_cast<uint32>(op->layers.GetCount()))
+            return;
+        if (op->layers[layer] == TextureArrayLayerState::Reading && op->layer_requests[layer] == 0)
+            op->layer_requests[layer] = request_id;
+    }
+
+    void TextureManager::OnTextureArrayLayerRequestRefused(const uint64 operation_id,const uint32 layer)
+    {
+        TextureArrayOperation *op = FindArrayOperation(operation_id);
+        if (!op || layer >= static_cast<uint32>(op->layers.GetCount()))
+            return;
+        if (op->layers[layer] != TextureArrayLayerState::Reading || op->layer_requests[layer] != 0)
+            return;
+        if (op->active_io > 0)
+            --op->active_io;
+        if (!op->terminating)
+        {
+            op->layers[layer] = TextureArrayLayerState::Queued;
+            SyncArrayAssetLayerStates(*op);
+        }
+        SettleArrayFinalize(*op);
+    }
+
+    bool TextureManager::OnTextureArrayLayerLoaded(const uint64 operation_id,const uint32 layer,
+                                                   const uint64 request_id,const void *data,int64 size)
+    {
+        TextureArrayOperation *op = FindArrayOperation(operation_id);
+        if (!op || layer >= static_cast<uint32>(op->layers.GetCount())
+            || request_id == 0 || op->layer_requests[layer] != request_id)
+            return false;
+
+        op->layer_requests[layer] = 0;
+        if (op->active_io > 0)
+            --op->active_io;
+        if (op->terminating)
+        {
+            SettleArrayFinalize(*op);
+            return false;
+        }
+        if (!data || size <= 0 || !op->array)
+        {
+            op->layers[layer] = TextureArrayLayerState::Failed;
+            SyncArrayAssetLayerStates(*op);
+            FailArrayOperation(*op, "数组层读取结果为空");
+            return false;
+        }
+
+        const uint64 task_id = CreateTexture2DArrayLayerFromMemoryAsync(this, op->array, layer,
+            data, size, op->layout.policy, UploadPriority::Normal, &TextureManager::OnArrayUploadTask,
+            op, op->spec_path);
+        if (task_id == 0)
+        {
+            op->layers[layer] = TextureArrayLayerState::Failed;
+            SyncArrayAssetLayerStates(*op);
+            FailArrayOperation(*op, "数组层上传任务提交失败");
+            return false;
+        }
+
+        op->layer_tasks[layer] = task_id;
+        ++op->active_gpu;
+        op->layers[layer] = TextureArrayLayerState::UploadPending;
+        SyncArrayAssetLayerStates(*op);
+        return true;
+    }
+
+    void TextureManager::OnTextureArrayRequestFailed(const uint64 operation_id,const uint64 request_id,
+                                                     const uint32 layer,const bool is_spec)
+    {
+        TextureArrayOperation *op = FindArrayOperation(operation_id);
+        if (!op)
+            return;
+        if (is_spec)
+        {
+            if (op->spec_request != request_id || request_id == 0)
+                return;
+            op->spec_request = 0;
+            if (op->active_io > 0)
+                --op->active_io;
+            FailArrayOperation(*op, "数组规约读取失败");
+            return;
+        }
+
+        if (layer >= static_cast<uint32>(op->layers.GetCount())
+            || op->layer_requests[layer] != request_id || request_id == 0)
+            return;
+        op->layer_requests[layer] = 0;
+        if (op->active_io > 0)
+            --op->active_io;
+        if (!op->terminating)
+        {
+            op->layers[layer] = TextureArrayLayerState::Failed;
+            SyncArrayAssetLayerStates(*op);
+            FailArrayOperation(*op, "数组层读取失败");
+            return;
+        }
+        SettleArrayFinalize(*op);
+    }
+
+    void TextureManager::OnTextureArrayRequestCancelled(const uint64 operation_id,const uint64 request_id,
+                                                        const bool is_spec)
+    {
+        TextureArrayOperation *op = FindArrayOperation(operation_id);
+        if (!op || request_id == 0)
+            return;
+        if (is_spec)
+        {
+            if (op->spec_request != request_id)
+                return;
+            op->spec_request = 0;
+            if (op->active_io > 0)
+                --op->active_io;
+            if (!op->terminating)
+            {
+                if (TextureAsset *asset = ResolveTextureAsset(op->handle))
+                    asset->ClearAsyncRequest();
+            }
+            else
+                SettleArrayFinalize(*op);
+            return;
+        }
+
+        int found = -1;
+        for (int i = 0; i < op->layer_requests.GetCount(); ++i)
+            if (op->layer_requests[i] == request_id)
+            {
+                found = i;
+                break;
+            }
+        if (found < 0)
+            return;
+        op->layer_requests[found] = 0;
+        if (op->active_io > 0)
+            --op->active_io;
+        if (!op->terminating)
+        {
+            op->layers[found] = TextureArrayLayerState::Queued;
+            SyncArrayAssetLayerStates(*op);
+        }
+        SettleArrayFinalize(*op);
+    }
+
+    void TextureManager::StopTextureArrayOperations()
+    {
+        for (int i = array_operations_.GetCount() - 1; i >= 0; --i)
+        {
+            if (i >= array_operations_.GetCount())
+                continue;
+            TextureArrayOperation *op = array_operations_[i];
+            if (!op)
+                continue;
+            if (!op->terminating)
+                FailArrayOperation(*op, "纹理数组加载因关闭中止");
+            else
+                SettleArrayFinalize(*op);
+        }
+    }
+
 TextureManager::~TextureManager()
 {
     // R2-C：析构是 `Release()` 之外的第二条销毁路径（D2 形态）。退休位未放行时
@@ -76,6 +585,7 @@ TextureManager::~TextureManager()
 
     if(RetireAllowed("TextureManager::~TextureManager"))
     {
+        StopTextureArrayOperations();
         // R1-a：析构只能**提交**关闭请求，不能在此完成不可失败的清理。
         // 静默未证明 ⇒ 保留队列、命令缓冲、传输环与在飞任务/staging，只断引用
         // （O1 = leak_and_report）。删掉它们等于在 GPU 仍引用时释放。
@@ -93,12 +603,18 @@ TextureManager::~TextureManager()
                 SAFE_CLEAR(mip_streamer);
             }
         }
+        // 队列关闭已给所有 GPU 任务终态；剩余仅有 IO 路由的操作随管理器销毁，
+        // 其图像若仍登记在 texture_set 由下方统一处理。
+        while (!array_operations_.IsEmpty())
+            DestroyArrayOperation(array_operations_[array_operations_.GetCount() - 1]);
 
         SAFE_CLEAR(texture_queue);
         SAFE_CLEAR(texture_cmd_buf);
     }
     else
     {
+        while (!array_operations_.IsEmpty())
+            DestroyArrayOperation(array_operations_[array_operations_.GetCount() - 1]);
         upload_queue    =nullptr;
         texture_queue   =nullptr;
         texture_cmd_buf =nullptr;
@@ -201,8 +717,13 @@ void TextureManager::Release()
     // R1-a：关闭是**可失败**操作。静默未证明时队列连同命令缓冲/传输环/在飞任务/
     // staging 全部保留，纹理销毁必须一起中止 —— 在飞上传仍可能引用共享 staging
     // 与目标纹理，此时继续 delete 纹理就是把在飞资源砸在 GPU 手上。
+    StopTextureArrayOperations();
     if (CloseUploadQueueForShutdown() == GpuUploadQueue::CloseResult::BlockedNotProven)
         return;
+
+    // Close 已同步派发终态；没有 IO 宿主的残留操作在这里只释放管理记录。
+    while (!array_operations_.IsEmpty())
+        DestroyArrayOperation(array_operations_[array_operations_.GetCount() - 1]);
 
     // 取消回调会在上面这一步把被取消的上传结果追加进 pending_texture_deletes_，
     // 且此时退休时钟已解绑（ready_epoch=0 ⇒ 永远“未证明”）。若不在本函数内补一次

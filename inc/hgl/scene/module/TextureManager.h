@@ -46,6 +46,23 @@ GRAPH_MODULE_CLASS(TextureManager), public vk::TextureOwner, public vk::UploadLa
 
 private:
 
+    struct TextureArrayOperation;
+
+    /// 普通 Texture2DArray 加载的唯一操作状态：规约、共享本体、逐层
+    /// IO/GPU 任务、终止与发布均归管理侧；ECS 只转发路由和驱动读取。
+    ValueArray<TextureArrayOperation *> array_operations_;
+    uint64 next_array_operation_id_ = 1;
+
+    TextureArrayOperation *FindArrayOperation(uint64 operation_id) const;
+    TextureArrayOperation *FindActiveArrayOperation(const TextureHandle &handle) const;
+    void SyncArrayAssetLayerStates(TextureArrayOperation &op);
+    void FailArrayOperation(TextureArrayOperation &op, const char *reason);
+    void SettleArrayFinalize(TextureArrayOperation &op);
+    void DestroyArrayOperation(TextureArrayOperation *op);
+    static void OnArrayUploadTask(GpuUploadTask *task, void *user_data);
+
+private:
+
     vk::TextureID texture_serial=0;
 
     const vk::TextureID AcquireID(){return texture_serial++;}                       ///<取得一个新的纹理ID
@@ -520,6 +537,30 @@ public: // TextureAsset
      * 因此返回的句柄已经是 `Resident`。装配失败返回无效句柄（不建半成品句柄）。
      */
     TextureHandle GetOrCreateTextureArrayAsset(const TextureURI &uri);
+
+    /// @name 普通 Texture2DArray 的生产异步操作（TextureStreamingSystem 驱动读取）
+    /// 操作由管理侧持有并代次化；IO/GPU 回调按 operation_id + request/task
+    /// 凭据结算。ECS 不应复制层状态或销毁共享数组。
+    /// @{
+    uint64 StartTextureArrayOperation(const TextureHandle handle,const OSString &spec_path);
+    bool BindTextureArraySpecRequest(uint64 operation_id,uint64 request_id);
+    bool OnTextureArraySpecLoaded(uint64 operation_id,uint64 request_id,
+                                  const void *data,int64 size);
+    bool AcquireTextureArrayLayer(uint64 operation_id,uint32 max_busy_layers,
+                                  uint32 &out_layer,OSString &out_uri);
+    void BindTextureArrayLayerRequest(uint64 operation_id,uint32 layer,uint64 request_id);
+    void OnTextureArrayLayerRequestRefused(uint64 operation_id,uint32 layer);
+    bool OnTextureArrayLayerLoaded(uint64 operation_id,uint32 layer,uint64 request_id,
+                                   const void *data,int64 size);
+    void OnTextureArrayRequestFailed(uint64 operation_id,uint64 request_id,
+                                     uint32 layer,bool is_spec);
+    void OnTextureArrayRequestCancelled(uint64 operation_id,uint64 request_id,
+                                        bool is_spec);
+    bool GetActiveTextureArrayOperation(const TextureHandle handle,uint64 &out_id) const;
+    uint32 CountTextureArrayOperations() const { return array_operations_.GetCount(); }
+    /// 关闭准入：终止全部未完成操作并取消除队 GPU 任务；回调仍按凭据结算。
+    void StopTextureArrayOperations();
+    /// @}
 
     /// 按 (target, attachment) 查已有句柄（不做规范化，名字与 `RenderTargetDesc::name` 一致）
     TextureHandle FindRenderTargetAsset(const OSString &target,const OSString &attachment)const;

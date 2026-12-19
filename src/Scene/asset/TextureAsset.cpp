@@ -342,6 +342,21 @@ namespace hgl::scene
         payload_state   =PayloadState::LoadFailed;
     }
 
+    void TextureAsset::FailAsyncLoadPreservingTexture(const char *reason)
+    {
+        const U8String u8_path=ToU8String(meta.source_path);
+        MLogErrorF(SceneAsset,"[TextureAsset] 数组部分失败（保留已就绪层）：{}（{}）",
+                  reinterpret_cast<const char *>(u8_path.c_str()),
+                  reason?reason:"未指明原因");
+
+        // 本体不能清空：显式逐层消费者可能已经绑定并正在采样 Ready 层。
+        // 整组仍不可 Resident，未完成层不得由迟到回调扩充。
+        content_ready   =false;
+        async_requested =false;
+        async_request_id=0;
+        payload_state   =PayloadState::LoadFailed;
+    }
+
     bool TextureAsset::BindRenderTargetTexture(vk::Texture *tex)
     {
         if(source_kind!=TextureURIKind::RenderTarget)

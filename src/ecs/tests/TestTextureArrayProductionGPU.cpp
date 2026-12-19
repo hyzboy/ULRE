@@ -9,6 +9,8 @@
 #include <hgl/common/RenderOptions.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
+#include <hgl/scene/asset/TextureArraySpec.h>
+#include <hgl/io/FileInputStream.h>
 #include <hgl/platform/Window.h>
 #include <hgl/time/Time.h>
 #include <hgl/type/Smart.h>
@@ -142,6 +144,15 @@ namespace
 
         graphics.Discard();
         return false;
+    }
+
+    bool ReadWhole(const OSString &path, ValueArray<uint8> &out)
+    {
+        io::OpenFileInputStream fis(path);
+        if (!fis || fis->GetSize() <= 0)
+            return false;
+        out.Resize(static_cast<int>(fis->GetSize()));
+        return fis->Read(out.GetData(), fis->GetSize()) == fis->GetSize();
     }
 
     void FillLayer(uint8 *dst, const uint32 layer)
@@ -278,6 +289,54 @@ namespace
                     }
                     Check(tm->CountPendingUploadsForTexture(array) == 0,
                         "普通数组层取消后无在途任务");
+
+                    // A1：从规约与层字节驱动新的管理侧生产操作，逐层经真实 GPU 上传并整组发布。
+                    {
+                        const TextureURI array_uri = TextureURI::Parse(
+                            OS_TEXT("texarray:file:ShaderLibrary/asset/texarray/mip_levels_rgba8.texarray.toml"));
+                        const TextureHandle array_handle = tm->GetOrCreateTextureArrayAsset(array_uri);
+                        const OSString spec_path = scene::ResolveTextureArraySpecPath(array_uri);
+                        ValueArray<uint8> spec_bytes;
+                        ValueArray<uint8> layer_bytes;
+                        const bool files_ok = ReadWhole(spec_path, spec_bytes)
+                            && ReadWhole(OS_TEXT("res/image/mipmaps/MipLevels.RGBA8.Tex2D"), layer_bytes);
+                        Check(array_handle.IsValid() && files_ok, "数组规约与层字节读取");
+                        if (array_handle.IsValid() && files_ok)
+                        {
+                            const uint64 op_id = tm->StartTextureArrayOperation(array_handle, spec_path);
+                            Check(op_id != 0, "管理侧创建普通数组操作");
+                            Check(tm->BindTextureArraySpecRequest(op_id, 7001), "绑定规约 IO 请求");
+                            TextureAsset *array_asset = tm->ResolveTextureAsset(array_handle);
+                            Check(tm->OnTextureArraySpecLoaded(op_id, 7001, spec_bytes.GetData(), spec_bytes.GetCount())
+                                && array_asset && array_asset->GetTexture() != nullptr && !array_asset->IsReady(),
+                                "规约加载分配未发布共享数组并绑定待发布本体");
+
+                            uint32 layer = 999;
+                            OSString layer_uri;
+                            Check(tm->AcquireTextureArrayLayer(op_id, 2, layer, layer_uri) && layer == 0,
+                                "共同操作取得下一层读取名额");
+                            tm->BindTextureArrayLayerRequest(op_id, layer, 7002);
+                            Check(tm->OnTextureArrayLayerLoaded(op_id, layer, 7002,
+                                    layer_bytes.GetData(), layer_bytes.GetCount()),
+                                "层字节提交到真实 GPU 上传队列");
+                            for (int spin = 0; spin < 300 && !array_asset->IsReady(); ++spin)
+                            {
+                                probe.device->WaitIdle();
+                                tm->UpdateUploadQueue();
+                                if (!array_asset->IsReady())
+                                    SleepSecond(0.001);
+                            }
+                            Check(array_asset->IsReady() && array_asset->GetTexture() != nullptr,
+                                "全部层完成后整组发布 Resident");
+                            Check(array_asset->IsTextureArrayLayerReady(0)
+                                && tm->CountTextureArrayOperations() == 0,
+                                "完成层快照与操作回收一致");
+                            Texture2DArray *published = static_cast<Texture2DArray *>(array_asset->GetTexture());
+                            TextureManagerTestAccess::Destroy(*tm, published);
+                            array_asset->AbandonPendingArrayTexture();
+                            tm->UpdateUploadQueue();
+                        }
+                    }
 
                     // Q1：队列已关闭时 Enqueue 拒绝并消费任务（恰好一次终态）。
                     // 生产 UploadTextureMipRange 不得在返回 0 后再次删除队列已释放的任务。
