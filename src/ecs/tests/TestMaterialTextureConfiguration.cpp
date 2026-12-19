@@ -21,7 +21,7 @@ namespace
 
         const TextureURI named = TextureURI::Parse(OS_TEXT("texarray:@freepik_icons"));
         const TextureURI by_file = TextureURI::Parse(
-            OS_TEXT("texarray:file:ShaderLibrary/asset/texarray/freepik_icons.texarray.toml"));
+            OS_TEXT("texarray:file:res/image/texarray/freepik_icons.texarray.toml"));
         const TextureHandle h_named = manager.GetOrCreateTextureArrayAsset(named);
         const TextureHandle h_file = manager.GetOrCreateTextureArrayAsset(by_file);
         TextureAsset *asset = manager.ResolveTextureAsset(h_named);

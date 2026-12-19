@@ -52,8 +52,9 @@ namespace hgl::scene
     /// 数组规约文件扩展名
     inline constexpr os_char kTextureArraySpecExtension[] = OS_TEXT(".texarray.toml");
 
-    /// `texarray:@<name>` 的默认目录（相对当前工作目录，与示例中 `mtldata:file:...` 同一套相对约定）
-    inline constexpr os_char kTextureArrayDefaultDirectory[] = OS_TEXT("ShaderLibrary/asset/texarray/");
+    /// `texarray:@<name>` 在 res 包内的默认逻辑目录（开发态落 TOML，发布态由索引选 .fb）
+    inline constexpr os_char kTextureArrayDefaultDirectory[] = OS_TEXT("res/image/texarray/");
+    inline constexpr os_char kTextureArrayDefaultPack[] = OS_TEXT("pack(res):image/texarray/");
 
     /// 一层：名字（可选，用于日志）+ 来源纹理 URI
     struct TextureArrayLayerSpec
@@ -146,10 +147,10 @@ namespace hgl::scene
      * @brief `texarray:` URI → 实际的规约文件路径。
      *
      * - `texarray:file:<path>` → `<path>` 原样返回；
-     * - `texarray:@<name>`     → `<kTextureArrayDefaultDirectory><name>.texarray.toml`；
+     * - `texarray:@<name>`     → 先经 res 索引解析 `image/texarray/<name>`（优先 .fb），
+     *   未挂载索引时退回 `<kTextureArrayDefaultDirectory><name>.texarray.toml`；
+     * - `texarray:pack(...):...` → 经挂载索引/包路径解析；
      * - 其它（含非 `texarray:` 的 URI）→ 空。
-     *
-     * 只做**路径映射**，不检查文件是否存在 —— 存在性由解析入口报 `IoError`。
      */
     OSString ResolveTextureArraySpecPath(const TextureURI &uri);
 }//namespace hgl::scene

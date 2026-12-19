@@ -83,7 +83,7 @@ tex:rt:Offscreen:color0              渲染目标附件
 rcp:@Lit                             材质配方（子配方用 parent = "rcp:@Lit" 继承）
 mtldata:file:ShaderLibrary/asset/material_data/pbr_10x10_grid.material_data.toml
 mtldata:@pbr_10x10_grid              材质数据块（批量 SSBO 行数据）
-texarray:@pbr_10x10_baseColor        纹理数组（层清单在 ShaderLibrary/asset/texarray/，见 2.6）
+texarray:@pbr_10x10_baseColor        纹理数组（层清单在 res/image/texarray/，见 2.6）
 foo:file:bar.dat                     未注册类型（type 保持 Unknown，type_name 保留原拼写）
 ```
 
@@ -126,11 +126,11 @@ OSString n = AssetURI::Normalize("geo:builtin:cube");   // Parse + ToString
 它仍然是一个 `TextureAsset` 句柄，仍然进 `CreateTextureAsset` 的统一分派。
 
 ```
-texarray:@pbr_10x10_baseColor                        ShaderLibrary/asset/texarray/<name>.texarray.toml
-texarray:file:ShaderLibrary/asset/texarray/x.texarray.toml
+texarray:@pbr_10x10_baseColor                        res/image/texarray/<name>.texarray.toml
+texarray:file:res/image/texarray/x.texarray.toml
 ```
 
-规约文件（`ShaderLibrary/asset/texarray/*.texarray.toml`）只描述**层清单**：
+规约文件（`res/image/texarray/*.texarray.toml`）只描述**层清单**：
 
 ```toml
 schema = 1

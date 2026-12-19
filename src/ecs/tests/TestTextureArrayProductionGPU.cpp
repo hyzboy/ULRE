@@ -349,7 +349,7 @@ namespace
                     // A1：从规约与层字节驱动新的管理侧生产操作，逐层经真实 GPU 上传并整组发布。
                     {
                         const TextureURI array_uri = TextureURI::Parse(
-                            OS_TEXT("texarray:file:ShaderLibrary/asset/texarray/mip_levels_rgba8.texarray.toml"));
+                            OS_TEXT("texarray:file:res/image/texarray/mip_levels_rgba8.texarray.toml"));
                         const TextureHandle array_handle = tm->GetOrCreateTextureArrayAsset(array_uri);
                         const OSString spec_path = scene::ResolveTextureArraySpecPath(array_uri);
                         ValueArray<uint8> spec_bytes;

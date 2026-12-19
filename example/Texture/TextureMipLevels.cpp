@@ -125,7 +125,7 @@ private:
     ECSContext *        ecs_world                = nullptr;
 
     /// 每行一个配方：三行是**三张不同纹理**，纹理身份是配方的固有属性
-    /// （层清单在 `ShaderLibrary/asset/texarray/mip_levels_*.texarray.toml` 里）。
+    /// （层清单在 `res/image/texarray/mip_levels_*.texarray.toml` 里）。
     ::hgl::mtl::MaterialRecipe  ruler_recipe[3];
     PrimitiveAsset              ruler_asset[3]{};
 

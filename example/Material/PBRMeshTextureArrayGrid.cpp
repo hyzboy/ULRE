@@ -67,8 +67,8 @@ static constexpr float SPHERE_SPACING = 2.5f;  // center-to-center distance
 static constexpr uint GEOMETRY_VARIANT_COUNT = GRID_SIZE;
 
 // 10 种 PBR 材质的贴图顺序（层号 → 文件夹）搬到了 texarray 规约里：
-//   ShaderLibrary/asset/texarray/pbr_10x10_baseColor.texarray.toml
-//   ShaderLibrary/asset/texarray/pbr_10x10_normal.texarray.toml
+//   res/image/texarray/pbr_10x10_baseColor.texarray.toml
+//   res/image/texarray/pbr_10x10_normal.texarray.toml
 // 与本示例共用同一份规约的还有 CascadeShadowMap（文件夹顺序完全一致）⇒ 同一张数组
 // 纹理，不重复上传。原来这里的 `PBR_FOLDER_NAME[10]` 常量表已删除。
 //

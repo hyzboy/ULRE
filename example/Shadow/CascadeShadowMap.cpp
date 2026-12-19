@@ -89,8 +89,8 @@ namespace
     constexpr float kShadowTuneStepWorld     = 0.05f;  // 运行时微调步长（两种参数共用，米）
 
     // 10 种 PBR 地面材质的贴图顺序（层号 → 文件夹）搬到了 texarray 规约里：
-    //   ShaderLibrary/asset/texarray/pbr_10x10_baseColor.texarray.toml
-    //   ShaderLibrary/asset/texarray/pbr_10x10_normal.texarray.toml
+    //   res/image/texarray/pbr_10x10_baseColor.texarray.toml
+    //   res/image/texarray/pbr_10x10_normal.texarray.toml
     // 那两张数组与 PBRMeshTextureArrayGrid 示例共用同一份规约（文件夹顺序完全一致）。
     //
     // 三张数组的 URI 现在写在配方文件里：

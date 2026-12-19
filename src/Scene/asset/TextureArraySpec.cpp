@@ -199,9 +199,17 @@ namespace hgl::scene
     OSString ResolveTextureArraySpecPath(const TextureURI &uri)
     {
         if(uri.IsArrayByName())
+        {
+            const OSString name=uri.GetArrayName();
+            OSString physical;
+            if(ResolveAssetPhysicalPath(OSString(kTextureArrayDefaultPack)+name,
+                                        hgl::asset::AssetType::TextureArray,physical))
+                return physical;
+
             return OSString(kTextureArrayDefaultDirectory)
-                  +uri.GetArrayName()
+                  +name
                   +kTextureArraySpecExtension;
+        }
 
         const OSString pack_target=uri.GetArrayAssetTarget();
         if(!pack_target.IsEmpty())

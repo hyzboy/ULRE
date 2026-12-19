@@ -1,6 +1,6 @@
 // TestTextureArraySpec.cpp —— 「示例把数组层清单搬进文件」这件事的门禁（无需图形设备）：
 //
-//   1. `ShaderLibrary/asset/texarray/` 下每个 `.texarray.toml` 都能解析，层数与真源一致；
+//   1. `res/image/texarray/` 下每个 `.texarray.toml` 都能解析，层数、ID/GUID 与真源一致；
 //   2. 层名缺省值取自「父目录/文件名主干」—— 只取主干会让 10 层 baseColor 撞车；
 //   3. 坏输入一律**整张拒绝**并给出定位（缺 schema / 空 layers / rt: 层 / 嵌套数组 /
 //      层名重复 / 未知键 / 超层数），不返回半成品；
@@ -13,6 +13,7 @@
 // 只出现在 `TextureManager::BuildTextureArray` 里。
 
 #include <hgl/filesystem/FileSystem.h>
+#include <hgl/scene/asset/AssetSourceMount.h>
 #include <hgl/scene/asset/TextureArraySpec.h>
 #include <hgl/scene/asset/TextureArrayAssetData.h>
 #include <hgl/scene/asset/TextureArrayLayout.h>
@@ -106,15 +107,15 @@ namespace
 
     const FileLedger kLedger[] =
     {
-        { "ShaderLibrary/asset/texarray/pbr_10x10_baseColor.texarray.toml", "pbr_10x10_baseColor", 10, 1024, 1024, "BC7UN", 9, "source" },
-        { "ShaderLibrary/asset/texarray/pbr_10x10_normal.texarray.toml",    "pbr_10x10_normal",    10, 1024, 1024, "BC5UN", 9, "source" },
-        { "ShaderLibrary/asset/texarray/alpha_checker_baseColor.texarray.toml", "alpha_checker_baseColor", 1, 256, 256, "RGBA8UN", 1, "source" },
-        { "ShaderLibrary/asset/texarray/alpha_checker_white.texarray.toml",     "alpha_checker_white",     1, 256, 256, "RGBA8UN", 1, "source" },
-        { "ShaderLibrary/asset/texarray/single_sphere_near_baseColor.texarray.toml", "single_sphere_near_baseColor", 1, 1024, 1024, "BC7UN", 9, "source" },
-        { "ShaderLibrary/asset/texarray/single_sphere_near_normal.texarray.toml",    "single_sphere_near_normal",    1, 1024, 1024, "BC5UN", 9, "source" },
-        { "ShaderLibrary/asset/texarray/freepik_icons.texarray.toml", "freepik_icons", 4, 512, 512, "BC7UN", 8, "source" },
-        { "ShaderLibrary/asset/texarray/mip_levels_bc7.texarray.toml", "mip_levels_bc7", 1, 256, 256, "BC7UN", 7, "source" },
-        { "ShaderLibrary/asset/texarray/mip_levels_rgba8.texarray.toml", "mip_levels_rgba8", 1, 256, 256, "RGBA8UN", 9, "source" },
+        { "res/image/texarray/pbr_10x10_baseColor.texarray.toml", "pbr_10x10_baseColor", 10, 1024, 1024, "BC7UN", 9, "source" },
+        { "res/image/texarray/pbr_10x10_normal.texarray.toml",    "pbr_10x10_normal",    10, 1024, 1024, "BC5UN", 9, "source" },
+        { "res/image/texarray/alpha_checker_baseColor.texarray.toml", "alpha_checker_baseColor", 1, 256, 256, "RGBA8UN", 1, "source" },
+        { "res/image/texarray/alpha_checker_white.texarray.toml",     "alpha_checker_white",     1, 256, 256, "RGBA8UN", 1, "source" },
+        { "res/image/texarray/single_sphere_near_baseColor.texarray.toml", "single_sphere_near_baseColor", 1, 1024, 1024, "BC7UN", 9, "source" },
+        { "res/image/texarray/single_sphere_near_normal.texarray.toml",    "single_sphere_near_normal",    1, 1024, 1024, "BC5UN", 9, "source" },
+        { "res/image/texarray/freepik_icons.texarray.toml", "freepik_icons", 4, 512, 512, "BC7UN", 8, "source" },
+        { "res/image/texarray/mip_levels_bc7.texarray.toml", "mip_levels_bc7", 1, 256, 256, "BC7UN", 7, "source" },
+        { "res/image/texarray/mip_levels_rgba8.texarray.toml", "mip_levels_rgba8", 1, 256, 256, "RGBA8UN", 9, "source" },
     };
 
     bool TestRealFiles()
@@ -142,14 +143,17 @@ namespace
             Check(spec.format == entry.format, "格式与台账一致");
             Check(spec.mipmaps == entry.mipmaps && spec.mip_policy == entry.mip_policy, "mip 契约与台账一致");
             Check(spec.schema == scene::kTextureArraySpecSchema, "schema 与引擎版本一致");
+            Check(!spec.id.IsEmpty(), "已同步数组保留权威 ID");
 
-            // 每层都是磁盘纹理，且名字非空
+            // 每层都是磁盘纹理，且名字/身份非空
             for (int k = 0; k < spec.layers.GetCount(); ++k)
             {
                 const scene::TextureArrayLayerSpec &layer = *spec.layers[k];
 
                 Check(!layer.name.IsEmpty(), "每层都有名字");
                 Check(!layer.uri.IsEmpty(), "每层都有来源 URI");
+                Check(!layer.guid.IsEmpty() && !layer.content_hash.IsEmpty(),
+                      "同步后的层 GUID 与内容哈希齐全");
 
                 const scene::TextureURI uri = scene::TextureURI::Parse(layer.uri);
                 Check(uri.IsValid() && !uri.IsRenderTarget() && !uri.IsTextureArray(),
@@ -157,6 +161,62 @@ namespace
             }
         }
 
+        return true;
+    }
+
+    bool TestFiftyLayerArrayStaysIndependent()
+    {
+        scene::TextureArraySpec spec;
+        scene::TextureArraySpecParseError err;
+        if (scene::ParseTextureArraySpecFile(
+                OS_TEXT("res/image/icon/freepik/freepik_icons_50.texarray/freepik_icons_50.texarray.toml"),
+                spec, &err) != scene::TextureArraySpecParseResult::OK)
+        {
+            GLogError(u8"TestTextureArraySpec: 50 层数组解析失败：%s", err.Format().c_str());
+            return false;
+        }
+        Check(spec.name == "freepik_icons_50", "50 层逻辑名保持");
+        Check(spec.id == "01a28a3c5817730193e43da378dd6a91", "50 层数组 ID 保持不变");
+        Check(spec.layers.GetCount() == 50, "50 层数量保持");
+        Check(spec.format == "BC7UN" && spec.width == 512 && spec.height == 512
+              && spec.mipmaps == 8 && spec.mip_policy == "source",
+              "50 层尺寸/格式/mip 契约保持");
+        const bool endpoints = spec.layers.GetCount() == 50
+            && spec.layers[0]->name == "icon_001"
+            && spec.layers[49]->name == "icon_050"
+            && spec.layers[0]->guid == "01a1c351ff4c792f9e08bdc2ae0b059f"
+            && spec.layers[49]->guid == "01a1c351ff577a6b9b64397140ceefa1";
+        Check(endpoints, "50 层首尾顺序与 GUID 保持");
+        bool unique = true;
+        for (int i = 0; i < spec.layers.GetCount() && unique; ++i)
+            for (int j = i + 1; j < spec.layers.GetCount(); ++j)
+                if (spec.layers[i]->guid == spec.layers[j]->guid)
+                    unique = false;
+        Check(unique, "50 层 GUID 唯一");
+        return true;
+    }
+
+    bool TestNamedArrayResolvesThroughResIndex()
+    {
+        AnsiString mount_error;
+        if (!scene::MountDefaultAssetSources(&mount_error))
+        {
+            GLogError(u8"TestTextureArraySpec: 默认挂载失败: %s", mount_error.c_str());
+            return false;
+        }
+        const scene::TextureURI named = scene::TextureURI::Parse(OS_TEXT("texarray:@pbr_10x10_baseColor"));
+        const OSString resolved = scene::ResolveTextureArraySpecPath(named);
+        Check(!resolved.IsEmpty() && hgl::filesystem::FileExist(resolved),
+              "@name 经 res 索引解析到真实规约文件");
+        Check(resolved.FindString(OS_TEXT("image")) >= 0
+              && resolved.FindString(OS_TEXT("texarray")) >= 0,
+              "@name 默认解析落在 res/image/texarray");
+        const scene::TextureURI by_id = scene::TextureURI::Parse(
+            OS_TEXT("texarray:pack(res):id:01a28d06a231764fb554207999b2bb4c"));
+        const OSString id_path = scene::ResolveTextureArraySpecPath(by_id);
+        Check(!id_path.IsEmpty() && hgl::filesystem::FileExist(id_path),
+              "pack(res):id: 经索引解析到开发态数组规约");
+        scene::UnmountAllAssetSources();
         return true;
     }
 
@@ -283,7 +343,7 @@ namespace
     bool TestUriResolution()
     {
         const scene::TextureURI named  = scene::TextureURI::Parse(OS_TEXT("texarray:@pbr_10x10_baseColor"));
-        const scene::TextureURI filed  = scene::TextureURI::Parse(OS_TEXT("texarray:file:ShaderLibrary/asset/texarray/x.texarray.toml"));
+        const scene::TextureURI filed  = scene::TextureURI::Parse(OS_TEXT("texarray:file:res/image/texarray/x.texarray.toml"));
         const scene::TextureURI plain  = scene::TextureURI::Parse(OS_TEXT("res/image/a/baseColor.Tex2D"));
         const scene::TextureURI rt     = scene::TextureURI::Parse(OS_TEXT("rt:GBuffer:depth"));
 
@@ -363,14 +423,14 @@ namespace
               "@name → 默认目录 + 名字 + .texarray.toml");
 
         Check(scene::ResolveTextureArraySpecPath(filed)
-                  == OS_TEXT("ShaderLibrary/asset/texarray/x.texarray.toml"),
+                  == OS_TEXT("res/image/texarray/x.texarray.toml"),
               "file: 原样返回路径");
 
         Check(scene::ResolveTextureArraySpecPath(plain).IsEmpty(), "非数组 URI 得到空路径");
         Check(scene::ResolveTextureArraySpecPath(rt).IsEmpty(), "rt: URI 得到空路径");
 
         Check(scene::MakeTextureArrayNameFromPath(
-                  OS_TEXT("ShaderLibrary/asset/texarray/pbr_10x10_baseColor.texarray.toml"))
+                  OS_TEXT("res/image/texarray/pbr_10x10_baseColor.texarray.toml"))
               == "pbr_10x10_baseColor",
               "文件名主干（去掉 .texarray.toml）推导数组名");
 
@@ -893,10 +953,12 @@ int main()
 {
     hgl::logger::InitLogger(OS_TEXT("TestTextureArraySpec"));
 
-    Check(TestRealFiles(), "六个规约文件按台账解析");
+    Check(TestRealFiles(), "九个 res 规约文件按台账解析");
+    Check(TestFiftyLayerArrayStaysIndependent(), "50 层数组保持独立");
     Check(TestDefaultLayerName(), "缺省层名带父目录");
     Check(TestRejectsBadInput(), "坏输入整张拒绝");
     Check(TestUriResolution(), "texarray: URI → 规约路径");
+    Check(TestNamedArrayResolvesThroughResIndex(), "@name 经 res 索引解析");
     Check(TestProbeTextureURI(), "无扩展名 URI 磁盘探测");
     Check(TestProjectionPrefix(), "URI 前缀推导采样投影");
     Check(TestExampleSources(), "示例不再手工装配数组");

@@ -73,7 +73,7 @@ namespace
 
 // 两套材质的纹理都在配方文件里声明：
 //   ShaderLibrary/asset/recipe/Examples/Material/06e.SingleSphereSwitch.Near.recipe.toml
-//     ⇒ texarray 数组 URI（规约：ShaderLibrary/asset/texarray/single_sphere_near_*.texarray.toml）
+//     ⇒ texarray 数组 URI（规约：res/image/texarray/single_sphere_near_*.texarray.toml）
 //   ShaderLibrary/asset/recipe/Examples/Material/06e.SingleSphereSwitch.Far.recipe.toml
 //     ⇒ 同一份文件的**单张 2D 纹理**（配方按平铺语义采样，不需要数组）
 // 原来这里的 `PBR_FOLDER` 常量、`BuildTexturePair` 探测函数与四个纹理 URI 常量已删除。

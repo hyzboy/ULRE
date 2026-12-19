@@ -39,7 +39,7 @@ namespace
     }
 }
 
-/// 四格：层清单在 `ShaderLibrary/asset/texarray/freepik_icons.texarray.toml` 里
+/// 四格：层清单在 `res/image/texarray/freepik_icons.texarray.toml` 里
 constexpr const size_t TexCount=4;
 
 constexpr const float rect_right=1.0f/float(TexCount);
