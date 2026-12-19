@@ -1285,6 +1285,28 @@ namespace
             ok = render_at(12.0f, 2u, 0u, true, "batch middle holds impostor hysteresis") && ok;
             ok = render_at(4.0f, 0u, 2u, false, "batch near exits to real models") && ok;
             ok = render_at(12.0f, 0u, 2u, false, "batch middle holds model hysteresis") && ok;
+
+            batch_comp->SetMatrixAt(0u, glm::translate(glm::mat4(1.0f), glm::vec3(4.0f, -1.5f, 0.0f)));
+            batch_comp->SetMatrixAt(1u, glm::translate(glm::mat4(1.0f), glm::vec3(-14.0f, 1.5f, 0.0f)));
+            ConfigureCamera(camera, target, glm::vec3(12.0f, 0.0f, 0.0f), glm::vec3(0.0f),
+                            glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(-1.0f, 0.0f, 0.0f), projection);
+            Readback mixed_rb;
+            ok = RenderAndRead(world, camera, target, mixed_rb) && ok;
+            uint32_t mixed_full_imp = 0u, mixed_full_model = 0u;
+            if (mixed_rb.valid)
+                for (uint32_t y = 0u; y < kSize; ++y)
+                    for (uint32_t x = 0u; x < kSize; ++x)
+                    {
+                        const Rgb c = PixelColor(mixed_rb, x, y);
+                        if (c.r > 0.08f && c.r > c.g * 2.0f && c.r > c.b * 2.0f) ++mixed_full_imp;
+                        else if (c.r > 0.02f || c.g > 0.02f || c.b > 0.02f) ++mixed_full_model;
+                    }
+            ok = Check(batch_system->GetImpostorInstanceCount(be) == 1u
+                    && batch_system->GetModelInstanceCount(be) == 1u
+                    && batch_system->GetUploadState(be) == ModelBatchUploadState::StagedCpu
+                    && mixed_full_imp > 20u && mixed_full_model > 64u,
+                       "same batch shows near model and far Impostor simultaneously") && ok;
+            GLogInfo("[ImpostorPbrForwardGPU] mixed batch model=%u impostor=%u", mixed_full_model, mixed_full_imp);
             batch_comp->impostor_snapshot = nullptr;
         }
         world->DestroyEntity(batch_entity->GetEntityID());
