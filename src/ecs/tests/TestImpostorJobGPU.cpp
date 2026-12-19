@@ -406,6 +406,17 @@ int main()
                 ok = Check(!ExportImpostorSnapshot(gc, *partial_snap, incomplete_exp, incomplete_res)
                         && incomplete_res.reason == ImpostorExportReason::InvalidInput,
                            "incomplete on-demand snapshot export rejected") && ok;
+
+                const uint64_t prealloc = partial_snap->GetTextureBytes();
+                ok = Check(manager.Cancel(od_a) && manager.ReleaseJob(od_a)
+                        && manager.PruneFinishedJobs()
+                        && manager.UnpublishSnapshot("JobOnDemand")
+                        && manager.UnpublishSnapshot("JobOnDemandAlias")
+                        && !manager.HasPublishedSnapshot("JobOnDemand"),
+                           "release/reset on-demand cache ownership") && ok;
+                ok = Check(manager.ActiveJobCount() == 0u
+                        && manager.ResidentEstimatedBytes() >= prealloc,
+                           "externally retained snapshot remains charged after cache/job release") && ok;
             }
         }
 

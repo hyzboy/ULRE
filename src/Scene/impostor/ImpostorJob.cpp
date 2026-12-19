@@ -13,6 +13,7 @@
 #include<hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include<hgl/type/ManagedArray.h>
 #include<hgl/type/RectScope.h>
+#include<hgl/sync/Mutex.h>
 #include<hgl/util/hash/FNV1a.h>
 #include<hgl/math/NumericValidity.h>
 #include<hgl/log/Log.h>
@@ -22,12 +23,120 @@ USE_MODULE_LOGGER(ImpostorJob)
 
 namespace hgl::scene::impostor
 {
+    namespace
+    {
+        struct LiveStorageEntry
+        {
+            const void *key = nullptr;
+            uint64_t bytes = 0u;
+        };
+
+        struct LiveStorageLedger
+        {
+            Mutex mutex;
+            ValueArray<LiveStorageEntry> entries;
+        };
+
+        LiveStorageLedger &GetLiveStorageLedger()
+        {
+            static LiveStorageLedger ledger;
+            return ledger;
+        }
+
+        void RegisterLiveStorage(const void *key)
+        {
+            LiveStorageLedger &ledger = GetLiveStorageLedger();
+            MutexLock lock(&ledger.mutex);
+            for (int i = 0; i < ledger.entries.GetCount(); ++i)
+                if (ledger.entries[i].key == key)
+                    return;
+            LiveStorageEntry entry;
+            entry.key = key;
+            ledger.entries.Add(entry);
+        }
+
+        void UpdateLiveStorageBytes(const void *key, const uint64_t bytes)
+        {
+            LiveStorageLedger &ledger = GetLiveStorageLedger();
+            MutexLock lock(&ledger.mutex);
+            for (int i = 0; i < ledger.entries.GetCount(); ++i)
+                if (ledger.entries[i].key == key)
+                {
+                    ledger.entries[i].bytes = bytes;
+                    return;
+                }
+        }
+
+        void UnregisterLiveStorage(const void *key)
+        {
+            LiveStorageLedger &ledger = GetLiveStorageLedger();
+            MutexLock lock(&ledger.mutex);
+            const int count = ledger.entries.GetCount();
+            for (int i = 0; i < count; ++i)
+                if (ledger.entries[i].key == key)
+                {
+                    if (i != count - 1)
+                        ledger.entries[i] = ledger.entries[count - 1];
+                    ledger.entries.Resize(count - 1);
+                    return;
+                }
+        }
+
+        uint64_t TotalLiveStorageBytes()
+        {
+            LiveStorageLedger &ledger = GetLiveStorageLedger();
+            MutexLock lock(&ledger.mutex);
+            uint64_t total = 0u;
+            for (int i = 0; i < ledger.entries.GetCount(); ++i)
+                total += ledger.entries[i].bytes;
+            return total;
+        }
+
+        uint64_t StorageFormatBytesPerPixel(const VkFormat format)
+        {
+            if (format == PF_RGB5A1) return 2ull;
+            if (format == PF_R8UN) return 1ull;
+            return 4ull;
+        }
+    }
+
     struct ImpostorSnapshotStorage
     {
         scene::TextureManager *owner = nullptr;
         vk::Texture2DArray *channels[kImpostorChannelCount] = {};
+
+        ImpostorSnapshotStorage()
+        {
+            RegisterLiveStorage(this);
+        }
+
+        void RefreshResidentBytes()
+        {
+            uint64_t bytes = 0u;
+            for (uint32_t i = 0u; i < kImpostorChannelCount; ++i)
+            {
+                if (!channels[i])
+                    continue;
+                const uint32_t w = channels[i]->GetWidth();
+                const uint32_t h = channels[i]->GetHeight();
+                const uint32_t layers = channels[i]->GetLayer();
+                const uint32_t mips = channels[i]->GetMipLevel();
+                const uint64_t bpp = StorageFormatBytesPerPixel(channels[i]->GetFormat());
+                uint64_t mip_texels = 0ull;
+                for (uint32_t m = 0u; m < mips; ++m)
+                {
+                    const uint32_t mw = (w >> m) > 1u ? (w >> m) : 1u;
+                    const uint32_t mh = (h >> m) > 1u ? (h >> m) : 1u;
+                    mip_texels += static_cast<uint64_t>(mw) * mh;
+                }
+                bytes += mip_texels * layers * bpp;
+            }
+            UpdateLiveStorageBytes(this, bytes);
+        }
+
         ~ImpostorSnapshotStorage()
         {
+            UnregisterLiveStorage(this);
             if (!owner)
                 return;
             vk::TextureOwner *texture_owner = owner;
@@ -326,27 +435,9 @@ namespace hgl::scene::impostor
 
         uint64_t ResidentBytes() const
         {
-            ValueArray<ImpostorSnapshotStorage *> seen;
-            uint64_t bytes = 0u;
-            auto include = [&](const SharedPtr<ImpostorSnapshot> &snap)
-            {
-                if (!snap || snap->borrowed_channels || !snap->storage)
-                    return;
-                ImpostorSnapshotStorage *key = static_cast<ImpostorSnapshotStorage *>(snap->storage);
-                for (int i = 0; i < seen.GetCount(); ++i)
-                    if (seen[i] == key)
-                        return;
-                seen.Add(key);
-                bytes += snap->GetTextureBytes();
-            };
-            for (int i = 0; i < jobs.GetCount(); ++i)
-            {
-                include(jobs[i]->building);
-                include(jobs[i]->snapshot);
-            }
-            for (int i = 0; i < published.GetCount(); ++i)
-                include(published[i]->snapshot);
-            return bytes;
+            // Every live generated storage version is charged once, including
+            // snapshots kept alive only by external consumers after unpublish/job release.
+            return TotalLiveStorageBytes();
         }
 
         void Fail(Job &job, const ImpostorStatusReason why)
@@ -596,6 +687,7 @@ namespace hgl::scene::impostor
                 snapshot->storage->channels[static_cast<uint32_t>(channel)] = array;
                 snapshot->channels[static_cast<uint32_t>(channel)] = array;
             }
+            snapshot->storage->RefreshResidentBytes();
             if (!snapshot->IsValid())
                 return SharedPtr<ImpostorSnapshot>();
             return snapshot;
