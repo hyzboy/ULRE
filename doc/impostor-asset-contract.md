@@ -74,11 +74,11 @@ RGBA Billboard 使用世界尺寸 `Square` 四边形，本地 X/Z 对应捕获�
 | 0 | `ShadedColor` | 固定捕获光照 RGB；A=覆盖度。用于 `FixedColor`；PBR 模式也保存，便于对照 |
 | 1 | `BaseColor` | 未受光线性 baseColor RGB；A=覆盖度 |
 | 2 | `Normal` | 模型局部空间单位法线，编码 `rgb = normal*0.5+0.5`，保留正负 Z；A=覆盖度 |
-| 3 | `Material` | R=roughness，G=metallic，B=AO，A=1 |
+| 3 | `Material` | R=roughness，G=metallic，B=AO；A=1 表示无近似 subsurface。`explicit_approximate` 下 A = 1 - clamp(max(subsurface_power, thickness), 0, 1)，供前向近似透射读取；该量化会丢失原材质的 clearcoat/sheen/anisotropy 与 subsurface 方向参数 |
 | 4 | `Emissive` | 未缩放线性 emissive RGB；A=量化 fresnel（解码 fresnel=A/255） |
 | 5 | `Depth` | R=量化深度字节（线性轴向深度，0..1 映射到 0..255，最近取整）；G=覆盖度（有效=255）；B=0；A=255 |
 
-`PBRSurface` 必须完整产生并校验通道 0..4；`FixedColor` 必须产生通道 0。两种模式的 `Depth` 均可选，启用时产生通道 5。覆盖有效性以通道内 A 或 Depth.G 为准，背景与无效像素不得写入有效 depth；Depth 为可选增益，不改变固定 RGBA 的显示语义。`StandardAdvanced` 默认采用 `material_policy = strict`：仅接受高级字段全为零（退化为标准金属度工作流）的材质；非零 clearcoat/sheen/anisotropy 或不等值的 subsurface/thickness 明确拒绝。作者可显式设置 `material_policy = explicit_approximate`，此时 B 通道 alpha 编码近似的 subsurface 强度（取 power/thickness 最大值），clearcoat/sheen/anisotropy 被忽略；这是有损近似，不得视为等价重建。schema 3 记录模型局部 bounds、单位 `unit` 和放置点 `anchor`（旧 schema 不再自动迁移，见 5.1）。纹理通道可指定 `storage = texture_array` 或 `storage = atlas_2d`；图集声明 `atlas_columns`/`atlas_rows` 且必须覆盖全部逻辑视角，具体契约见 3.2。
+`PBRSurface` 必须完整产生并校验通道 0..4；`FixedColor` 必须产生通道 0。两种模式的 `Depth` 均可选，启用时产生通道 5。覆盖有效性以通道内 A 或 Depth.G 为准，背景与无效像素不得写入有效 depth；Depth 为可选增益，不改变固定 RGBA 的显示语义。`StandardAdvanced` 默认采用 `material_policy = strict`：仅接受高级字段全为零（退化为标准金属度工作流）的材质；非零 clearcoat/sheen/anisotropy 或不等值的 subsurface/thickness 明确拒绝。作者可显式设置 `material_policy = explicit_approximate`（资产 schema 3 与烘焙后端均保留该值）：严格模式对任一非零 clearcoat、clearcoat_roughness、sheen_roughness/color、anisotropy 或 power != thickness 的高级行返回 `UnsupportedMaterial`，不做隐式近似；显式近似模式才允许继续，近似算法版本 1 把 subsurface 强度取 `clamp(max(subsurface_power, thickness), 0, 1)` 编码到 Material.A 的 `1 - strength`，clearcoat/sheen/anisotropy 被忽略。此策略是可识别的有损近似（源/发布数据均保留 `explicit_approximate`，非该策略不会产生近似通道），不等于等价重建，也不声称已实现真实 subsurface 方向散射。schema 3 记录模型局部 bounds、单位 `unit` 和放置点 `anchor`（旧 schema 不再自动迁移，见 5.1）。纹理通道可指定 `storage = texture_array` 或 `storage = atlas_2d`；图集声明 `atlas_columns`/`atlas_rows` 且必须覆盖全部逻辑视角，具体契约见 3.2。
 
 固定捕获光照由生成请求提供（默认主光方向与色温固定、环境项固定）；同一请求下重复生成一致。PBR 捕获不做前向 BRDF 光照，故运行时光源变化只影响 `PBRSurface`。
 
