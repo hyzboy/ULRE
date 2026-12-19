@@ -1,6 +1,7 @@
 add_subdirectory(MiniPack)
 add_subdirectory(GLTFConvert)
 add_subdirectory(AssetBakeTool)
+add_subdirectory(AssetMetaTool)
 
 # 内置元素（预设）资产导出工具：**开发期生成器**，产出 `ShaderLibrary/asset/` 下的
 # 预设文件。它不链运行时的任何生成器，也不被任何运行时 target 依赖 —— 发行包里

@@ -6,7 +6,7 @@
 ## 1. 三层职责
 
 1. **元信息层（authored / observed）**
-   - `authored`：作者态 TOML 中的期望配置（例如 `.model.toml`、`.texarray.toml`、`.impostor.toml`、`.recipe.toml`、`.material_data.toml`；纹理可选伴生 `.Tex2D.toml`）。
+   - `authored`：作者态 TOML 中的期望配置（例如 `.model.toml`、`.texarray.toml`、`.impostor.toml`、`.recipe.toml`、`.material_data.toml`；纹理可选伴生 `<physical_path>.texmeta.toml`，例如 `foo.Tex2D.texmeta.toml`）。
    - `observed`：从实际产物读取/提取的事实（例如 `.Tex2D` 头里的实际格式/尺寸/Mip，以及模型 `.model` pack 内的实际包围体/计数）。
    - 两者必须分开存储；不一致时报告，不允许静默互相覆盖。
    - 资产身份始终是 `AssetID`（UUIDv7），逻辑路径只用于人工寻址。
@@ -40,12 +40,12 @@
 | MaterialData | `bake_material_data` | `.material_data.toml` | `.material_data.fb` | `kSchemaFingerprint_MaterialDataBlockSpec` |
 | TextureArray | `sync_texarray` / `bake_texarray` | `.texarray.toml` | `.texarray.fb` | `kSchemaFingerprint_TextureArraySourceData` |
 | Impostor | `sync_impostor` / `bake_impostor` | `.impostor.toml` | `.imp.fb` | `kSchemaFingerprint_ImpostorSourceData` |
-| Texture | `extract_texture_meta` | `.Tex2D` + 可选 `.Tex2D.toml` | `.asset_meta_index.toml` 条目 | `TextureContract` 版本 |
+| Texture | `extract_texture_meta` | `.Tex2D` + 可选 `<physical_path>.texmeta.toml` | `.asset_meta_index.toml` 条目 | `TextureContract` 版本 |
 | Model 元信息 | `extract_model_meta` | `.model.toml` / `.model` | `.asset_meta_index.toml` 条目 | `ModelContract` 版本 |
 
 说明：
 - Meshlet、LOD 等离线导入数据仍只由 `GLTFConvert` 生成；`AssetBakeTool` 与索引工具只消费配置/实测结果，不承担运行时或烘焙期切分。
-- `TexConv` 保持零 HGL 依赖（独立发布）；纹理元信息提取由独立工具读取 `.Tex2D` 头或作者态 `.Tex2D.toml` 完成。
+- `TexConv` 保持零 HGL 依赖（独立发布）；纹理元信息提取由独立工具读取 `.Tex2D` 头或作者态 `<physical_path>.texmeta.toml` 完成。
 
 ## 4. 持久化位置
 
