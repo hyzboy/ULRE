@@ -2465,8 +2465,13 @@ void main()
                 return ImpostorCaptureRenderer::AsyncPollStatus::Ready;
             }
             vk::Queue *render_queue = rt ? rt->GetQueue() : nullptr;
-            if (!render_queue || !rt->HasValidQueueSubmission()
-             || !render_queue->IsSubmissionComplete(rt->GetLastQueueSubmission()))
+            if (!render_queue || !rt->HasValidQueueSubmission())
+            {
+                async_render_pending = false;
+                if (reason) *reason = ImpostorStatusReason::GpuFailed;
+                return ImpostorCaptureRenderer::AsyncPollStatus::Failed;
+            }
+            if (!render_queue->IsSubmissionComplete(rt->GetLastQueueSubmission()))
                 return ImpostorCaptureRenderer::AsyncPollStatus::Pending;
 
             async_render_pending = false;
