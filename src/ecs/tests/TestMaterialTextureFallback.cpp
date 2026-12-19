@@ -253,6 +253,26 @@ namespace
         EXPECT(asset->CommitAsyncTexture(kReadySentinel));
         EXPECT(EvaluateRequiredTextureReadiness(&entry, &textures) == Readiness::Ready);
     }
+
+    // 包装纹理没有 source_path：空 U8String/OSString 的 c_str() 为 nullptr，
+    // 失败日志不得把空指针交给 std::format（否则触发 CRT invalid-parameter 快速失败）。
+    void TestWrappedAssetEmptyPathFailure()
+    {
+        TextureTable textures(nullptr);
+        scene::TextureAsset *asset = textures.ResolveTextureAsset(MakeReady(textures));
+        EXPECT(asset != nullptr);
+        if (!asset)
+            return;
+
+        EXPECT(asset->GetFilename().IsEmpty());
+        asset->FailAsyncLoad("wrapped texture failure with empty source path");
+        EXPECT(!asset->IsReady() && asset->GetPayloadState() == PayloadState::LoadFailed);
+        asset->FailAsyncLoadPreservingTexture("wrapped texture partial failure with empty source path");
+        EXPECT(!asset->IsContentReady() && asset->GetPayloadState() == PayloadState::LoadFailed);
+
+        EXPECT(asset->CommitAsyncTexture(kReadySentinel));
+        EXPECT(asset->IsReady());
+    }
 }//namespace
 
 int main(int, char **)
@@ -263,6 +283,7 @@ int main(int, char **)
     TestSingleResource();
     TestMixedResources();
     TestStateTransitions();
+    TestWrappedAssetEmptyPathFailure();
 
     if (g_fail != 0)
     {

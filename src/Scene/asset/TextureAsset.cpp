@@ -9,6 +9,20 @@
 
 namespace hgl::scene
 {
+    namespace
+    {
+        // HGL 字符串在为空时 c_str() 返回 nullptr，而 std::format 的字符串格式参数不接受空指针。
+        const char *SafeUtf8Text(const U8String &text)
+        {
+            return text.IsEmpty() ? "" : reinterpret_cast<const char *>(text.c_str());
+        }
+
+        const os_char *SafeOsText(const OSString &text)
+        {
+            return text.IsEmpty() ? OS_TEXT("") : text.c_str();
+        }
+    }
+
     TextureAsset::TextureAsset(TextureManager *tm)
         :tex_manager(tm)
     {
@@ -46,14 +60,14 @@ namespace hgl::scene
             // RT 等 RenderTargetManager 绑定，数组在创建时就装配完了。
             MLogErrorF(SceneAsset,"[TextureAsset] 非文件来源的句柄不支持同步加载（kind={}, {}）",
                       static_cast<uint>(source_kind),
-                      GetMeta().source_path.c_str());
+                      SafeOsText(GetMeta().source_path));
             return(false);
         }
 
         if(!tex_manager)
         {
             MLogErrorF(SceneAsset,"[TextureAsset] 同步加载失败：未绑定 TextureManager（{}）",
-                      GetMeta().source_path.c_str());
+                      SafeOsText(GetMeta().source_path));
             return(false);
         }
 
@@ -63,7 +77,7 @@ namespace hgl::scene
 
         if(!texture)
         {
-            MLogErrorF(SceneAsset,"[TextureAsset] 纹理加载失败：{}",meta.source_path.c_str());
+            MLogErrorF(SceneAsset,"[TextureAsset] 纹理加载失败：{}",SafeOsText(meta.source_path));
             return(false);
         }
 
@@ -328,11 +342,11 @@ namespace hgl::scene
     void TextureAsset::FailAsyncLoad(const char *reason)
     {
         // source_path 是 OSString（Windows 上是 UTF-16），而 reason 是 UTF-8 —— 统一转成
-        // UTF-8 再用 %s，否则格式化参数与格式串编码不一致，日志会输出乱码甚至读越界。
+        // UTF-8 再格式化；包装纹理没有 source_path，空字符串的 c_str() 是 nullptr，不能直接传入 std::format。
         const U8String u8_path=ToU8String(meta.source_path);
 
         MLogErrorF(SceneAsset,"[TextureAsset] 异步加载失败：{}（{}）",
-                  reinterpret_cast<const char *>(u8_path.c_str()),
+                  SafeUtf8Text(u8_path),
                   reason?reason:"未指明原因");
 
         texture         =nullptr;
@@ -346,7 +360,7 @@ namespace hgl::scene
     {
         const U8String u8_path=ToU8String(meta.source_path);
         MLogErrorF(SceneAsset,"[TextureAsset] 数组部分失败（保留已就绪层）：{}（{}）",
-                  reinterpret_cast<const char *>(u8_path.c_str()),
+                  SafeUtf8Text(u8_path),
                   reason?reason:"未指明原因");
 
         // 本体不能清空：显式逐层消费者可能已经绑定并正在采样 Ready 层。
@@ -362,15 +376,15 @@ namespace hgl::scene
         if(source_kind!=TextureURIKind::RenderTarget)
         {
             MLogErrorF(SceneAsset,"[TextureAsset] BindRenderTargetTexture 用在非 RT 句柄上（{}）",
-                      meta.source_path.c_str());
+                      SafeOsText(meta.source_path));
             return(false);
         }
 
         if(!tex)
         {
             MLogErrorF(SceneAsset,"[TextureAsset] BindRenderTargetTexture 收到空纹理（rt:{}:{}）",
-                      rt_target.c_str(),
-                      rt_attachment.c_str());
+                      SafeOsText(rt_target),
+                      SafeOsText(rt_attachment));
             payload_state=PayloadState::LoadFailed;
             return(false);
         }
@@ -392,8 +406,8 @@ namespace hgl::scene
         content_ready=true;
 
         MLogDebugF(SceneAsset,"[TextureAsset] RT 内容就绪（rt:{}:{}）",
-                  rt_target.c_str(),
-                  rt_attachment.c_str());
+                  SafeOsText(rt_target),
+                  SafeOsText(rt_attachment));
     }
 
     void TextureAsset::UnbindRenderTargetTexture(const char *reason)
@@ -403,8 +417,8 @@ namespace hgl::scene
 
         if(texture)
             MLogInfoF(SceneAsset,"[TextureAsset] RT 附件解绑（rt:{}:{}，{}）",
-                     rt_target.c_str(),
-                     rt_attachment.c_str(),
+                     SafeOsText(rt_target),
+                     SafeOsText(rt_attachment),
                      reason?reason:"未指明原因");
 
         // 句柄本身必须活着：它可能已经被材质收下，重建后会自动重新绑定。
