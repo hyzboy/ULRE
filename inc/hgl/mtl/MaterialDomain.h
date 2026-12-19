@@ -111,13 +111,20 @@ namespace hgl::mtl
         // 详见 doc/debug-analysis-and-view-modes.md 与 inc/hgl/mtl/DebugViewMode.h。
         DebugAttribute,
 
-        ENUM_CLASS_RANGE(Custom, DebugAttribute)
+        // ── Impostor 前向重建（引擎内部批量管线）────────────────────────────
+        // 不是美术资产领域：片元从捕获的 BaseColor/Normal/Material/Emissive/Depth
+        // 纹理数组重建模型局部表面，法线变换到世界后复用 ForwardLit 前向光照，
+        // 并把重建世界位置经当前相机 VP 写成 gl_FragDepth。必须排在末尾以保持
+        // 既有枚举数值稳定。
+        ImpostorPBR,
+
+        ENUM_CLASS_RANGE(Custom, ImpostorPBR)
     };
 
     const char *GetMaterialDomainName(MaterialDomain domain) noexcept;
 
     // 非 Custom 的契约领域数量（用于契约表遍历与门禁穷举）。
-    constexpr int MaterialDomainContractCount = 20;
+    constexpr int MaterialDomainContractCount = 21;
 
     // 严格解析："StandardOpaque" 等；返回 false 表示未知名字（调用方报错）。
     bool ParseMaterialDomain(const char *name, MaterialDomain &out_domain) noexcept;

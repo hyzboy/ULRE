@@ -2,7 +2,10 @@
 
 #include<hgl/scene/core/GraphicsContext.h>
 #include<hgl/scene/module/TextureManager.h>
+#include<hgl/vk/Device.h>
 #include<hgl/vk/VKTexture.h>
+#include<hgl/vk/buffer/Buffer.h>
+#include<hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include<hgl/log/Log.h>
 
 DEFINE_LOGGER_MODULE(ECSImpostorBillboard)
@@ -12,6 +15,16 @@ namespace hgl::ecs
 {
     using namespace hgl::scene;
     using namespace hgl::scene::impostor;
+
+    struct ImpostorViewMetaGpu
+    {
+        float right[4];
+        float up[4];
+        float direction[4];
+        float center_half[4];
+        float depth_range[4];
+    };
+    static_assert(sizeof(ImpostorViewMetaGpu) == 80u, "ImpostorViewMetaGpu must match GLSL ImpostorViewMeta");
 
     ImpostorBillboardBatch::ImpostorBillboardBatch(GraphicsContext *graphics,
                                                    InstanceRenderPipeline *pipeline,
@@ -31,6 +44,8 @@ namespace hgl::ecs
         if (!array || !tm)
             return;
 
+        pbr_mode_ = snapshot_->spec.mode == ImpostorMaterialMode::PBRSurface;
+
         ssbo::InstanceTransformBatchConfig config;
         config.orientation = ssbo::InstanceOrientationMode::World;
         config.size = ssbo::InstanceSizeMode::World;
@@ -47,24 +62,97 @@ namespace hgl::ecs
          || !pipeline_->SetBatchCastShadow(batch_index_, false)
          || !pipeline_->SetBatchShadowReceive(batch_index_, false))
         {
-            pipeline_->SetBatchCoverage(batch_index_, InstanceRenderPipeline::InstanceCoverageMode::Opaque);
-            pipeline_->DestroyBatch(batch_index_);
-            batch_index_ = UINT32_MAX;
-            if (texture_handle_.IsValid())
-                tm->RetireTextureAssetOnQuiesce(texture_handle_, true, "ImpostorBillboardBatch bind failed");
-            texture_handle_ = TextureHandle();
+            ReleaseResources();
             return;
         }
+
+        if (pbr_mode_)
+        {
+            const ImpostorChannel channels[4] = {
+                ImpostorChannel::BaseColor, ImpostorChannel::Normal,
+                ImpostorChannel::Material, ImpostorChannel::Emissive
+            };
+            bool channels_ok = true;
+            for (uint32_t k = 0u; k < 4u && channels_ok; ++k)
+            {
+                vk::Texture2DArray *channel_array = snapshot_->GetChannelTexture(channels[k]);
+                if (!channel_array)
+                {
+                    channels_ok = false;
+                    break;
+                }
+                impostor_channel_handles_[k] = tm->WrapTextureAsset(channel_array);
+                channels_ok = impostor_channel_handles_[k].IsValid();
+            }
+            if (channels_ok && snapshot_->HasChannel(ImpostorChannel::Depth))
+            {
+                vk::Texture2DArray *depth_array = snapshot_->GetChannelTexture(ImpostorChannel::Depth);
+                if (depth_array)
+                {
+                    impostor_channel_handles_[4] = tm->WrapTextureAsset(depth_array);
+                    channels_ok = impostor_channel_handles_[4].IsValid();
+                }
+            }
+
+            if (channels_ok)
+            {
+                const int view_count = snapshot_->layout.views.GetCount();
+                ValueArray<ImpostorViewMetaGpu> meta;
+                meta.Reserve(view_count);
+                for (int i = 0; i < view_count; ++i)
+                {
+                    ImpostorViewMetaGpu row{};
+                    const ImpostorCaptureView &view = snapshot_->layout.views[i];
+                    const ImpostorViewFraming &framing = snapshot_->framings[i];
+                    row.right[0] = view.right.x; row.right[1] = view.right.y; row.right[2] = view.right.z;
+                    row.up[0] = view.up.x; row.up[1] = view.up.y; row.up[2] = view.up.z;
+                    row.direction[0] = view.direction.x; row.direction[1] = view.direction.y; row.direction[2] = view.direction.z;
+                    row.center_half[0] = framing.center.x; row.center_half[1] = framing.center.y;
+                    row.center_half[2] = framing.center.z; row.center_half[3] = framing.half_extent;
+                    row.depth_range[0] = framing.depth_min; row.depth_range[1] = framing.depth_max;
+                    meta.Add(row);
+                }
+                vk::Device *device = graphics_->GetDevice();
+                if (device && meta.GetCount() == view_count)
+                {
+                    AnsiString buffer_name = "ImpostorViewMeta_";
+                    buffer_name += debug_name ? debug_name : "Batch";
+                    view_meta_buffer_ = device->CreateSSBO(
+                        buffer_name,
+                        static_cast<VkDeviceSize>(meta.GetCount()) * sizeof(ImpostorViewMetaGpu),
+                        meta.GetData());
+                }
+                if (!view_meta_buffer_)
+                    channels_ok = false;
+            }
+
+            if (!channels_ok
+             || !pipeline_->SetBatchImpostorPBR(
+                    batch_index_,
+                    impostor_channel_handles_[0], impostor_channel_handles_[1],
+                    impostor_channel_handles_[2], impostor_channel_handles_[3],
+                    impostor_channel_handles_[4],
+                    view_meta_buffer_
+                        ? graphics_->GetDevice()->GetBufferDeviceAddressAligned16(
+                              view_meta_buffer_->GetGPUBuffer()->GetVkDeviceBuffer())
+                        : 0u))
+            {
+                ReleaseResources();
+                return;
+            }
+        }
+
         pipeline_->SetBatchEnabled(batch_index_, true);
     }
 
-    ImpostorBillboardBatch::~ImpostorBillboardBatch()
+    void ImpostorBillboardBatch::ReleaseResources()
     {
         if (pipeline_ && batch_index_ != UINT32_MAX)
         {
             pipeline_->SetBatchEnabled(batch_index_, false);
             pipeline_->SetBatchShadowReceive(batch_index_, false);
             pipeline_->SetBatchCastShadow(batch_index_, false);
+            pipeline_->ClearBatchImpostorPBR(batch_index_);
             pipeline_->SetBatchCoverage(batch_index_, InstanceRenderPipeline::InstanceCoverageMode::Opaque);
             pipeline_->ClearBatchTextureArray(batch_index_);
             if (!pipeline_->DestroyBatch(batch_index_))
@@ -72,17 +160,34 @@ namespace hgl::ecs
             batch_index_ = UINT32_MAX;
         }
 
-        if (texture_handle_.IsValid())
+        if (TextureManager *tm = graphics_ ? graphics_->GetTextureManager() : nullptr)
         {
-            if (TextureManager *tm = graphics_ ? graphics_->GetTextureManager() : nullptr)
+            auto retire = [&](TextureHandle &handle)
             {
-                if (!tm->RetireTextureAssetOnQuiesce(texture_handle_, true, "ImpostorBillboardBatch destroyed"))
+                if (!handle.IsValid())
+                    return;
+                if (!tm->RetireTextureAssetOnQuiesce(handle, true, "ImpostorBillboardBatch released"))
                     MLogWarningF(ECSImpostorBillboard, "Impostor Billboard 包装纹理句柄退休失败，将在管理器释放时清理");
-            }
-            texture_handle_ = TextureHandle();
+                handle = TextureHandle();
+            };
+            retire(texture_handle_);
+            for (uint32_t k = 0u; k < 5u; ++k)
+                retire(impostor_channel_handles_[k]);
+        }
+
+        if (view_meta_buffer_)
+        {
+            vk::BufferLifecycleAccess::Destroy(view_meta_buffer_);
+            view_meta_buffer_ = nullptr;
         }
         instances_.Clear();
         snapshot_ = nullptr;
+        pbr_mode_ = false;
+    }
+
+    ImpostorBillboardBatch::~ImpostorBillboardBatch()
+    {
+        ReleaseResources();
     }
 
     uint32_t ImpostorBillboardBatch::AddInstance(const glm::mat4 &model_to_world,

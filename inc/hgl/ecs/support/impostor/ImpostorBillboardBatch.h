@@ -8,6 +8,11 @@
 
 #include<glm/glm.hpp>
 
+namespace hgl::vk
+{
+    class Buffer;
+}
+
 namespace hgl::scene
 {
     class GraphicsContext;
@@ -59,10 +64,15 @@ namespace hgl::ecs
         const InstanceState *GetInstanceState(uint32_t index) const;
 
     private:
+        void ReleaseResources();
+
         scene::GraphicsContext *graphics_ = nullptr;
         InstanceRenderPipeline *pipeline_ = nullptr;
         SharedPtr<scene::impostor::ImpostorSnapshot> snapshot_;
         TextureHandle texture_handle_;
+        TextureHandle impostor_channel_handles_[5]{};
+        vk::Buffer *view_meta_buffer_ = nullptr;
+        bool pbr_mode_ = false;
         uint32_t batch_index_ = UINT32_MAX;
         uint32_t capacity_ = 0u;
         ValueArray<InstanceState> instances_;

@@ -36,6 +36,7 @@ namespace hgl::mtl
         case MaterialDomain::VertexPaletteLines: return "VertexPaletteLines";
         case MaterialDomain::StandardAdvanced:   return "StandardAdvanced";
         case MaterialDomain::DebugAttribute:     return "DebugAttribute";
+        case MaterialDomain::ImpostorPBR:        return "ImpostorPBR";
 
         default:                             return "Unknown";
         }
@@ -48,7 +49,7 @@ namespace hgl::mtl
 
         // 上界必须跟着枚举最后一项走；漏改会让新领域名解析不出来，
         // 表现为「TOML 里写对了却报 unknown domain」。
-        constexpr int kLastDomain = static_cast<int>(MaterialDomain::DebugAttribute);
+        constexpr int kLastDomain = static_cast<int>(MaterialDomain::ImpostorPBR);
         for (int i = 0; i <= kLastDomain; ++i)
         {
             const MaterialDomain domain = static_cast<MaterialDomain>(i);
@@ -572,6 +573,28 @@ namespace hgl::mtl
                 PbrSurfaceSamplers,
                 static_cast<int>(sizeof(PbrSurfaceSamplers)
                                  / sizeof(PbrSurfaceSamplers[0])),
+            },
+            {
+                // Impostor 前向重建：无资产纹理槽（五通道由实例批次绑定直接提供），
+                // 法线由捕获的模型局部法线变换得到，光照复用 ForwardLit 槽。
+                MaterialDomain::ImpostorPBR, "ImpostorPBR",
+                "material_source_impostor_pbr", "ntb_impostor_normal",
+                Sem(graph::VertexSemantic::Position) | Sem(graph::VertexSemantic::TexCoord),
+                nullptr,
+                0,
+                false,
+                false,
+                {},
+                ::hgl::scene::GlobalSSBOType::PBRSurface,
+                VarSem(InterStageSemantic::DataIndexID)
+                    | VarSem(InterStageSemantic::WorldPosition)
+                    | VarSem(InterStageSemantic::UV0),
+                nullptr,
+                0,
+                nullptr,
+                0,
+                {},
+                MaterialVertexNormalMode::OptionalFaceFallback,
             },
         };
 

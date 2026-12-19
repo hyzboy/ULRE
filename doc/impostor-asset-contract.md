@@ -51,6 +51,16 @@ up = cross(right, forward)
 
 RGBA Billboard 使用世界尺寸 `Square` 四边形，本地 X/Z 对应捕获图像的 `right/up`，UV 为 `u=(x+1)/2`、`v=(1-z)/2`。四边形中心为实例变换后的 `framing.center`，半宽为 `framing.half_extent` 乘实例均匀缩放；朝向与尺寸来自所选视角保存的捕获基，不按屏幕相机重新猜测 up。实例变换仅支持正缩放且线性部分为旋转×均匀缩放；反射、非均匀缩放或退化矩阵不支持并回退真实模型。透明覆盖（alpha 低于 0.5）必须在写深度前丢弃，不得让透明背景写入有效深度。未启用 `Depth` 通道时采用平面代理深度 `kImpostorPlanarLocalDepth = 0`，即穿过 `framing.center`、与所选捕获基正交的四边形平面；后续重建/片元深度也只使用该常量平面，不伪造凹凸深度。
 
+### 2.4 PBR 前向重建与片元深度
+
+`PBRSurface` Billboard 通过引擎内部前向重建域 `ImpostorPBR` 绘制（非美术材质域，不依赖资产纹理槽），直接采样该实例所选层的 `BaseColor`/`Normal`/`Material`/`Emissive` 及可选 `Depth` 纹理数组：
+
+- 世界位置：平面片上点 `planePos` 沿世界空间观察方向减去 `linearDepth * modelScale`，其中 `linearDepth = depth_min + d*(depth_max-depth_min)`，`modelScale = abs(instance.scale.z) / half_extent`；无 `Depth` 或 Depth 覆盖无效时退化为平面片位置。
+- 世界法线：`Normal` 解码为模型局部单位法线，经实例旋转乘捕获基逆变换得到世界法线，参与标准前向 BRDF；光照来自场景主光与环境 provider，不烘焙进 Impostor 纹理。材质通道 R/G/B 分别映射 roughness（下限 0.04）、metallic、AO；`Emissive` 可直接注入发射项。
+- 覆盖判定：`BaseColor.a` 与（启用 Depth 时）`Depth.g` 相乘得到覆盖度，低于阈值（alpha test）在写入颜色和 `gl_FragDepth` 前丢弃，透明背景既不写颜色也不写深度。
+- 片元深度：片上重建出的世界位置经当前相机 `viewProjection` 投影，`gl_FragDepth = clamp(clip.z / clip.w, 0, 1)`，遵循引擎 Vulkan RH ZO 深度约定并参与普通深度测试/写入，使深度重建的 Impostor 能与真实几何、其他 Impostor 按真实位置遮挡；无 `Depth` 时为平面片投影深度。该深度仅用于可见表面代理，不恢复背面、遮挡后几何或投射基于 Impostor 的精确阴影。
+- 渲染通道：`ImpostorPBR` 批次只参与颜色前向绘制，不参与 main shadow/card shadow 通道；实例变换必须为旋转×均匀正缩放，无有效视角时按实例策略保持隐藏或回退真实模型。`FixedColor` 批次直接显示保存的固定光照颜色，不受场景光照/环境影响。
+
 ## 3. 通道与编码
 
 所有颜色输出为 8-bit `RGBA8_UNORM`；未受光材质值在捕获后不再应用 sRGB 转换。固定光照 RGBA alpha 为覆盖度（0 或 255）。PBR 通道：

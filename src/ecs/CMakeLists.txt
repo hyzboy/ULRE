@@ -1006,6 +1006,7 @@ add_ecs_test(TestImpostorFixedColorGPU tests/TestImpostorFixedColorGPU.cpp)
 add_ecs_test(TestImpostorPbrCaptureGPU tests/TestImpostorPbrCaptureGPU.cpp)
 add_ecs_test(TestImpostorJobGPU tests/TestImpostorJobGPU.cpp)
 add_ecs_test(TestImpostorBillboardGPU tests/TestImpostorBillboardGPU.cpp)
+add_ecs_test(TestImpostorPbrForwardGPU tests/TestImpostorPbrForwardGPU.cpp)
 add_ecs_test(TestMultiWindowOffscreenGPU tests/TestMultiWindowOffscreenGPU.cpp)
 add_ecs_test(TestMultiviewIsolationGPU tests/TestMultiviewIsolationGPU.cpp)
 add_ecs_test(TestInstanceTransformGPU tests/TestInstanceTransformGPU.cpp)
@@ -2013,6 +2014,14 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestImpostorBillboardGPU
         PROPERTIES LABELS "ecs;render;impostor;gpu;billboard" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
+
+    add_test(
+        NAME TestImpostorPbrForwardGPU
+        COMMAND TestImpostorPbrForwardGPU
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestImpostorPbrForwardGPU
+        PROPERTIES LABELS "ecs;render;impostor;gpu;pbr" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
 
     add_test(
         NAME TestMultiWindowOffscreenGPU

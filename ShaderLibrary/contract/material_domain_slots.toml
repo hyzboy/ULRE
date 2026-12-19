@@ -310,6 +310,12 @@ description = "Filament 高级 PBR（清漆/绒面/各向异性/简易次表面�
 ref_slots = "StandardOpaque"
 
 [[domains]]
+domain = "ImpostorPBR"
+description = "Impostor 前向重建（实例批次直接绑定多通道纹理数组，不使用资产纹理槽）"
+
+# ─────────────────────────────────────────────────────────────────────────────
+
+[[domains]]
 domain = "DebugAttribute"
 description = "引擎内嵌调试视图（世界法线/基础色/表面参数/自发光/UV 通道；复用 StandardOpaque 槽契约）"
 ref_slots = "StandardOpaque"

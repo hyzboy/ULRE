@@ -162,6 +162,9 @@ namespace hgl::ecs
             uint32_t frame_slot = 0u;
             InstancePrimitiveType primitive = InstancePrimitiveType::Square;
             hgl::TextureHandle texture_array{};
+            bool impostor_pbr = false;
+            hgl::TextureHandle impostor_channels[5]{};
+            uint64_t impostor_view_meta_addr = 0u;
             uint32_t bindless_texture_handle = 0u;
             uint32_t texture_layer_count = 0u;
             uint64_t texture_unique_id = 0u;
@@ -389,6 +392,19 @@ namespace hgl::ecs
         /// Masked coverage is only valid for a bound Texture2DArray; AlphaTest uses
         /// the engine default cutoff 0.5. Returns false and leaves mode unchanged.
         bool SetBatchCoverage(uint32_t index, InstanceCoverageMode mode);
+
+        /// Impostor PBR multi-channel batch binding. `texture_array` remains the
+        /// legacy ShadedColor array used for readiness/layer validation; the four
+        /// required PBR arrays plus optional Depth array and per-view metadata
+        /// buffer address feed the ImpostorPBR forward program.
+        bool SetBatchImpostorPBR(uint32_t index,
+                                 hgl::TextureHandle base_color,
+                                 hgl::TextureHandle normal,
+                                 hgl::TextureHandle material,
+                                 hgl::TextureHandle emissive,
+                                 hgl::TextureHandle depth,
+                                 uint64_t view_meta_addr);
+        void ClearBatchImpostorPBR(uint32_t index);
 
         /// Explicit optional shadow-receiving variant for textured world-space
         /// billboards. Keeps unlit color/alpha semantics and multiplies only RGB

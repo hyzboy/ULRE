@@ -55,6 +55,8 @@ namespace hgl::mtl
             // 通道由配方的 `compile_defines`（`HGL_DEBUG_VIEW_*`）在编译期选定，
             // 因此**一个领域、一份固定主着色器**覆盖全部通道。
             { MaterialDomain::DebugAttribute,    "debug_attribute",    "debug_attribute.frag",    false },
+            // Impostor 前向重建：只用于颜色前向 pass；阴影继续由真实模型/代理负责。
+            { MaterialDomain::ImpostorPBR,       "impostor_pbr",       "forward_lit.frag",        false },
         };
 
         constexpr int kDomainDirCount =

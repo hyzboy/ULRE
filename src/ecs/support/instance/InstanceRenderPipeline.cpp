@@ -8,6 +8,7 @@
 #include<hgl/scene/render/RenderContext.h>
 #include<hgl/scene/module/BufferManager.h>
 #include<hgl/scene/module/GlobalSSBOBufferRegistry.h>
+#include<hgl/scene/module/EnvironmentManager.h>
 #include<hgl/scene/module/ShaderProgramManager.h>
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/scene/asset/TextureAsset.h>
@@ -93,11 +94,22 @@ namespace hgl::ecs
             uint32_t layer1_owner_tex_handle;
             uint32_t _pad0;
             uint64_t _pad1;
+            uint32_t base_color_handle;
+            uint32_t normal_handle;
+            uint32_t material_handle;
+            uint32_t emissive_handle;
+            uint32_t depth_handle;
+            uint32_t flags;
+            uint64_t view_meta_addr;
         };
-        static_assert(sizeof(InstanceTextureBindingGpu) == 32u,
+        static_assert(sizeof(InstanceTextureBindingGpu) == 64u,
                       "InstanceTextureBindingGpu must match GLSL scalar layout");
         static_assert(offsetof(InstanceTextureBindingGpu, layer1_owner_tex_handle) == 16u,
                       "InstanceTextureBindingGpu owner handle offset");
+        static_assert(offsetof(InstanceTextureBindingGpu, base_color_handle) == 32u,
+                      "InstanceTextureBindingGpu impostor channel offset");
+        static_assert(offsetof(InstanceTextureBindingGpu, view_meta_addr) == 56u,
+                      "InstanceTextureBindingGpu view metadata offset");
 
         constexpr uint32_t kCircleSegments = 64u;
         constexpr uint32_t kCircleVertexCount = kCircleSegments * 3u;
@@ -108,6 +120,7 @@ namespace hgl::ecs
         constexpr uint32_t kInstancePassCardLayer2 = 3u;
         constexpr uint32_t kProgramFlagShadowReceive = 1u;
         constexpr uint32_t kProgramFlagCardShadow = 2u;
+        constexpr uint32_t kProgramFlagImpostorPBR = 4u;
 
         struct InstancePassContext
         {
@@ -325,6 +338,65 @@ namespace hgl::ecs
                 graph::ShaderStage::Fragment,
                 ::hgl::mtl::MakeForwardUnlitProfile(),
                 request.render_template_request, diag);
+        }
+
+        ::hgl::mtl::MaterialRecipe MakeInstanceImpostorPBRRecipe(
+            InstanceRenderPipeline::InstanceCoverageMode coverage,
+            float alpha_cutoff)
+        {
+            ::hgl::mtl::MaterialRecipe recipe{};
+            recipe.domain = ::hgl::mtl::MaterialDomain::ImpostorPBR;
+            recipe.recipe_name = coverage == InstanceRenderPipeline::InstanceCoverageMode::AlphaTest
+                ? "Instance.ImpostorPBR.AlphaTest" : "Instance.ImpostorPBR.Opaque";
+            recipe.has_sampler_names = true;
+            recipe.sampler_names.push_back("Nearest");
+            recipe.sampler_names.push_back("Trilinear");
+            recipe.sampler_names.push_back("TrilinearAniso");
+            recipe.sampler_names.push_back("Linear");
+            recipe.sampler_names.push_back("ShadowPCF");
+            auto &overrides = recipe.render_state_overrides;
+            overrides.has_alpha_test = true;
+            overrides.alpha_test = coverage == InstanceRenderPipeline::InstanceCoverageMode::AlphaTest;
+            overrides.has_alpha_cutoff = true;
+            overrides.alpha_cutoff = alpha_cutoff;
+            overrides.has_dither = true;
+            overrides.dither = false;
+            overrides.has_pipeline_config = true;
+            overrides.pipeline_config = ::hgl::mtl::MaterialPipelineConfig{};
+            overrides.pipeline_config.cull_mode = vk::CullModeFlagBits::eNone;
+            overrides.pipeline_config.depth_test = true;
+            overrides.pipeline_config.depth_write = true;
+            overrides.pipeline_config.depth_compare_op = VK_COMPARE_OP_GREATER_OR_EQUAL;
+            overrides.pipeline_config.alpha_blend = false;
+            return recipe;
+        }
+
+        bool BuildInstanceImpostorPBRRequest(
+            InstanceRenderPipeline::InstanceCoverageMode coverage,
+            ::hgl::mtl::MaterialBuildRequest &request,
+            float alpha_cutoff,
+            const char *ambient_module_name)
+        {
+            request = {};
+            request.recipe = MakeInstanceImpostorPBRRecipe(coverage, alpha_cutoff);
+            ::hgl::mtl::NormalizeRecipe(request.recipe);
+            request.primitive_type = graph::PrimitiveType::Triangles;
+            static const scene::GeometryVertexFormat gvf = MakeInstanceQuadVertexFormat();
+            request.geometry_vertex_format = &gvf;
+            request.has_vertex_node_config_override = true;
+            request.vertex_node_config_override = MakeInstanceNodeConfig(0u);
+            request.ambient_module_name = ambient_module_name;
+
+            ::hgl::mtl::ResolvedMaterial definition{};
+            if (!::hgl::mtl::ResolveMaterialFromRecipe(request.recipe, definition))
+                return false;
+            ::hgl::mtl::PassProfileValidationDiagnostic diag{};
+            return ::hgl::mtl::SelectScenePassProfileRequest(
+                definition,
+                ::hgl::mtl::ShaderProgramPurpose::ForwardColor,
+                request.recipe,
+                request.render_template_request,
+                ambient_module_name);
         }
 
         bool BuildInstanceCoverageRequest(bool shadow,
@@ -925,6 +997,10 @@ namespace hgl::ecs
         record->primitive = primitive;
         record->enabled = enabled;
         record->active = true;
+        record->impostor_pbr = false;
+        for (int k = 0; k < 5; ++k)
+            record->impostor_channels[k] = hgl::TextureHandle{};
+        record->impostor_view_meta_addr = 0u;
         ++shadow_caster_revision_;
         return slot_index;
     }
@@ -1049,6 +1125,10 @@ namespace hgl::ecs
         record.frame_slot = 0u;
         record.primitive = InstancePrimitiveType::Square;
         record.texture_array = hgl::TextureHandle{};
+        record.impostor_pbr = false;
+        for (int k = 0; k < 5; ++k)
+            record.impostor_channels[k] = hgl::TextureHandle{};
+        record.impostor_view_meta_addr = 0u;
         record.bindless_texture_handle = 0u;
         record.texture_layer_count = 0u;
         record.texture_unique_id = 0u;
@@ -1289,6 +1369,9 @@ namespace hgl::ecs
             return false;
 
         BatchRecord &record = *batches_[index];
+        if (record.impostor_pbr
+         && mode != InstanceCoverageMode::Opaque && mode != InstanceCoverageMode::AlphaTest)
+            return false;
         if (mode != InstanceCoverageMode::Opaque && !record.texture_array.IsValid())
             return false;
         if (mode == InstanceCoverageMode::AlphaBlend
@@ -1306,6 +1389,46 @@ namespace hgl::ecs
     void InstanceRenderPipeline::ClearBatchTextureArray(uint32_t index)
     {
         SetBatchTextureArray(index, hgl::TextureHandle{});
+    }
+
+    bool InstanceRenderPipeline::SetBatchImpostorPBR(const uint32_t index,
+                                                     hgl::TextureHandle base_color,
+                                                     hgl::TextureHandle normal,
+                                                     hgl::TextureHandle material,
+                                                     hgl::TextureHandle emissive,
+                                                     hgl::TextureHandle depth,
+                                                     const uint64_t view_meta_addr)
+    {
+        if (index >= static_cast<uint32_t>(batches_.GetCount()) || !batches_[index]->active)
+            return false;
+        BatchRecord &record = *batches_[index];
+        if (!record.texture_array.IsValid()
+         || !base_color.IsValid() || !normal.IsValid() || !material.IsValid() || !emissive.IsValid()
+         || view_meta_addr == 0u
+         || (record.coverage_mode != InstanceCoverageMode::Opaque
+          && record.coverage_mode != InstanceCoverageMode::AlphaTest))
+            return false;
+        record.impostor_pbr = true;
+        record.impostor_channels[0] = base_color;
+        record.impostor_channels[1] = normal;
+        record.impostor_channels[2] = material;
+        record.impostor_channels[3] = emissive;
+        record.impostor_channels[4] = depth;
+        record.impostor_view_meta_addr = view_meta_addr;
+        record.draw_ready = false;
+        return true;
+    }
+
+    void InstanceRenderPipeline::ClearBatchImpostorPBR(const uint32_t index)
+    {
+        if (index >= static_cast<uint32_t>(batches_.GetCount()) || !batches_[index]->active)
+            return;
+        BatchRecord &record = *batches_[index];
+        record.impostor_pbr = false;
+        for (int k = 0; k < 5; ++k)
+            record.impostor_channels[k] = hgl::TextureHandle{};
+        record.impostor_view_meta_addr = 0u;
+        record.draw_ready = false;
     }
 
     void InstanceRenderPipeline::SetBatchEnabled(uint32_t index, bool enabled)
@@ -1890,6 +2013,8 @@ namespace hgl::ecs
             bindings[i] = {};
             if (!record.enabled || batch.IsEmpty())
                 continue;
+            if (record.impostor_pbr && (shadow_pass || card_layer_pass))
+                continue;
             if (record.coverage_mode == InstanceCoverageMode::AlphaBlend && (shadow_pass || card_layer_pass))
                 continue;
             if (ReadShadowState(record).shadow_only && !shadow_pass && !card_layer_pass)
@@ -1944,6 +2069,8 @@ namespace hgl::ecs
             const bool textured = active_texture_handle.IsValid();
             uint32_t texture_handle = 0u;
             uint32_t layer_count = 0u;
+            uint32_t impostor_channel_handles[5] = {};
+            uint64_t impostor_view_meta_addr = 0u;
             if (textured)
             {
                 const scene::TextureAsset *asset = tex_mgr ? tex_mgr->ResolveTextureAsset(active_texture_handle) : nullptr;
@@ -2022,6 +2149,49 @@ namespace hgl::ecs
                     record.bindless_texture_handle = texture_handle;
                     record.texture_layer_count = layer_count;
                     record.texture_unique_id = array_tex->GetUniqueID();
+                }
+
+                if (record.impostor_pbr)
+                {
+                    bool channels_ready = record.impostor_view_meta_addr != 0u;
+                    for (uint32_t k = 0u; k < 5u && channels_ready; ++k)
+                    {
+                        const hgl::TextureHandle handle = record.impostor_channels[k];
+                        if (!handle.IsValid())
+                        {
+                            if (k == 4u)
+                            {
+                                impostor_channel_handles[k] = 0u;
+                                break;
+                            }
+                            channels_ready = false;
+                            break;
+                        }
+                        const scene::TextureAsset *channel_asset = tex_mgr ? tex_mgr->ResolveTextureAsset(handle) : nullptr;
+                        vk::Texture2DArray *channel_array = (channel_asset && channel_asset->IsReady())
+                            ? dynamic_cast<vk::Texture2DArray *>(channel_asset->GetTexture()) : nullptr;
+                        if (!channel_array || channel_array->GetLayer() != layer_count)
+                        {
+                            channels_ready = false;
+                            break;
+                        }
+                        impostor_channel_handles[k] = bindless->RegisterTexture(channel_array);
+                        if (impostor_channel_handles[k] == 0u)
+                        {
+                            channels_ready = false;
+                            break;
+                        }
+                    }
+                    if (!channels_ready)
+                    {
+                        if (!record.warned_unavailable)
+                        {
+                            record.warned_unavailable = true;
+                            MLogWarningF(ECSInstance, "[InstanceRenderPipeline] 批次 {} 的 Impostor PBR 通道未就绪或层数不一致，跳过绘制", i);
+                        }
+                        continue;
+                    }
+                    impostor_view_meta_addr = record.impostor_view_meta_addr;
                 }
             }
 
@@ -2451,10 +2621,24 @@ namespace hgl::ecs
                 continue;
 
             if (textured)
-                bindings[i] = { draw_addr, texture_handle, layer_count,
-                                pass_kind == kInstancePassCardLayer2
-                                    ? card_layer_input_owner_handle_ : 0u,
-                                0u, 0ul };
+            {
+                bindings[i] = {};
+                bindings[i].instance_transforms = draw_addr;
+                bindings[i].texture_handle = texture_handle;
+                bindings[i].layer_count = layer_count;
+                bindings[i].layer1_owner_tex_handle = pass_kind == kInstancePassCardLayer2
+                    ? card_layer_input_owner_handle_ : 0u;
+                if (record.impostor_pbr)
+                {
+                    bindings[i].base_color_handle = impostor_channel_handles[0];
+                    bindings[i].normal_handle = impostor_channel_handles[1];
+                    bindings[i].material_handle = impostor_channel_handles[2];
+                    bindings[i].emissive_handle = impostor_channel_handles[3];
+                    bindings[i].depth_handle = impostor_channel_handles[4];
+                    bindings[i].flags = 0u;
+                    bindings[i].view_meta_addr = impostor_view_meta_addr;
+                }
+            }
 
             commands[i].geometry_id = record.draw_param_row_id[pass_kind];
             commands[i].first_instance = 0u;
@@ -2499,6 +2683,23 @@ namespace hgl::ecs
         auto *pool = gc->GetGlobalSSBOBufferRegistry();
         if (!pool)
             return;
+
+        AnsiString impostor_ambient_name;
+        if (auto *environment = gc->GetEnvironmentManager())
+        {
+            const AnsiString &provider = environment->GetAmbientProvider(graph::kEnvProfileDefault);
+            if (!provider.IsEmpty())
+                impostor_ambient_name = provider;
+        }
+        uint32_t impostor_ambient_bits = 0u;
+        if (!impostor_ambient_name.IsEmpty())
+        {
+            hgl::hash::FNV1aHasher64 ambient_hash;
+            ambient_hash.AppendBytes(impostor_ambient_name.c_str(), impostor_ambient_name.Length());
+            impostor_ambient_bits = (static_cast<uint32_t>(ambient_hash.Result()) & 0x00FFFFFFu) << 8u;
+        }
+        const char *impostor_ambient_ptr = impostor_ambient_name.IsEmpty()
+            ? nullptr : impostor_ambient_name.c_str();
 
         const uint32_t active_cam_row = context_->GetActiveCameraRow();
         const bool has_reference_camera = shadow_pass && scope.HasReferenceCameraSlot()
@@ -2706,6 +2907,33 @@ namespace hgl::ecs
                     }
                     continue;
                 }
+            }
+            else if (record.impostor_pbr)
+            {
+                if (!textured || shader_mode != 0u
+                 || (coverage != InstanceCoverageMode::Opaque
+                  && coverage != InstanceCoverageMode::AlphaTest))
+                    continue;
+                program_key = make_program_key(kInstancePassColor, 0u, coverage, true,
+                                               kProgramFlagImpostorPBR | impostor_ambient_bits, 0.0f);
+                mode = FindOrCreateProgram(program_key);
+                if (!mode->program && !mode->program_attempted)
+                {
+                    mode->program_attempted = true;
+                    ::hgl::mtl::MaterialBuildRequest request{};
+                    if (mat_mgr && BuildInstanceImpostorPBRRequest(
+                            coverage, request, 0.5f, impostor_ambient_ptr))
+                    {
+                        mode->recipe = request.recipe;
+                        mode->recipe_pipeline = true;
+                        mode->program = mat_mgr->AcquireShaderProgram(request);
+                    }
+                    if (!mode->program)
+                        MLogErrorF(ECSInstance,"[InstanceRenderPipeline] Impostor PBR shader program build failed batch={} coverage={}",
+                                   i, static_cast<unsigned>(coverage));
+                }
+                if (!mode->program)
+                    continue;
             }
             else if (ReadShadowState(record).shadow_receive)
             {

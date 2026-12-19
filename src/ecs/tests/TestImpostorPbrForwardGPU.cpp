@@ -1,0 +1,771 @@
+#include<hgl/app/AppFramework.h>
+#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/core/DefaultSystems.h>
+#include<hgl/ecs/core/entity/Entity.h>
+#include<hgl/ecs/components/CameraControlMode.h>
+#include<hgl/ecs/support/instance/InstanceRenderPipeline.h>
+#include<hgl/ecs/support/impostor/ImpostorBillboardBatch.h>
+#include<hgl/ecs/systems/render/light_shadow/LightSystem.h>
+#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/module/TextureManager.h>
+#include<hgl/scene/module/EnvironmentManager.h>
+#include<hgl/scene/impostor/ImpostorJob.h>
+#include<hgl/vk/VKRenderTarget.h>
+#include<hgl/vk/VKTextureReadback.h>
+#include<hgl/vk/buffer/Buffer.h>
+#include<hgl/vk/buffer/detail/BufferLifecycleAccess.h>
+#include<hgl/world/assembly/OffscreenWorld.h>
+#include<hgl/math/Projection.h>
+#include<hgl/log/Log.h>
+#include<hgl/log/Logger.h>
+#include<hgl/type/Smart.h>
+#include<hgl/type/RectScope.h>
+#include<glm/gtc/matrix_transform.hpp>
+#include<cmath>
+#include<cstring>
+
+using namespace hgl;
+using namespace hgl::app;
+using namespace hgl::ecs;
+using namespace hgl::scene;
+using namespace hgl::scene::impostor;
+using namespace hgl::vk;
+using namespace hgl::world;
+
+namespace
+{
+    constexpr uint32_t kSize = 256u;
+    constexpr uint32_t kTexSize = 64u;
+    constexpr uint32_t kMargin = 8u;
+    constexpr uint8_t kDepthQuadrantBytes[4] = { 0u, 64u, 192u, 255u };
+
+    bool Check(const bool ok, const char *what)
+    {
+        if (!ok)
+            GLogError("[ImpostorPbrForwardGPU] %s", what);
+        return ok;
+    }
+
+    bool Nearf(const float a, const float b, const float eps)
+    {
+        return std::fabs(a - b) <= eps;
+    }
+
+    vk::Texture2DArray *CreateUploadedArray(TextureManager *tm, const char *name,
+                                           const uint32_t layers, const ValueArray<uint8_t> &texels)
+    {
+        vk::Texture2DArray *array = tm->CreateTexture2DArray(
+            name, kTexSize, kTexSize, layers, PF_RGBA8UN, 1u);
+        if (!array)
+            return nullptr;
+        vk::BufferAutoDelete<vk::Buffer> staging(
+            tm->CreateTransferSourceBuffer(static_cast<VkDeviceSize>(texels.GetCount()), texels.GetData()));
+        if (!staging)
+            return nullptr;
+        RectScope2ui scope;
+        scope.Width = kTexSize;
+        scope.Height = kTexSize;
+        if (!tm->ChangeTexture2DArray(array, staging, scope, 0u, layers,
+                                      VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT |
+                                      VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT))
+            return nullptr;
+        array->SetImageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        return array;
+    }
+
+    SharedPtr<ImpostorSnapshot> MakeSyntheticPbrSnapshot(TextureManager *tm, const char *name,
+                                                         const bool with_depth,
+                                                         const uint8_t base_r, const uint8_t base_g,
+                                                         const uint8_t base_b, const uint8_t metallic)
+    {
+        ImpostorGenerateSpec spec;
+        spec.schema = kImpostorSpecSchema;
+        spec.name = name;
+        spec.mode = ImpostorMaterialMode::PBRSurface;
+        spec.depth = with_depth ? ImpostorDepthEncoding::Unorm8 : ImpostorDepthEncoding::None;
+        spec.views.distribution = ImpostorViewDistribution::HorizontalRing;
+        spec.views.azimuth_count = 4u;
+        spec.width = kTexSize;
+        spec.height = kTexSize;
+
+        ImpostorViewLayout layout;
+        if (!BuildImpostorViewLayout(spec.views, layout))
+            return SharedPtr<ImpostorSnapshot>();
+
+        ImpostorBounds bounds;
+        bounds.min = glm::vec3(-1.0f, -1.0f, -1.0f);
+        bounds.max = glm::vec3(1.0f, 1.0f, 1.0f);
+
+        SharedPtr<ImpostorSnapshot> snapshot(new ImpostorSnapshot());
+        snapshot->snapshot_id = with_depth ? 201u : 200u;
+        snapshot->job_id = snapshot->snapshot_id;
+        snapshot->spec = spec;
+        snapshot->layout = layout;
+        snapshot->bounds = bounds;
+        snapshot->resolved_model_path = "synthetic:ImpostorPbrForward";
+        snapshot->owner = tm;
+        for (int i = 0; i < layout.views.GetCount(); ++i)
+        {
+            ImpostorViewFraming framing;
+            if (!ComputeImpostorViewFraming(layout.views[i], bounds, framing))
+                return SharedPtr<ImpostorSnapshot>();
+            snapshot->framings.Add(framing);
+        }
+
+        const int layers = layout.views.GetCount();
+        const size_t layer_pixels = static_cast<size_t>(kTexSize) * kTexSize;
+        ValueArray<uint8_t> base_texels, normal_texels, material_texels, emissive_texels, depth_texels, shaded_texels;
+        base_texels.Reserve(static_cast<int>(layer_pixels * layers * 4u));
+        normal_texels.Reserve(static_cast<int>(layer_pixels * layers * 4u));
+        material_texels.Reserve(static_cast<int>(layer_pixels * layers * 4u));
+        emissive_texels.Reserve(static_cast<int>(layer_pixels * layers * 4u));
+        depth_texels.Reserve(static_cast<int>(layer_pixels * layers * 4u));
+        shaded_texels.Reserve(static_cast<int>(layer_pixels * layers * 4u));
+        for (int layer = 0; layer < layers; ++layer)
+        {
+            const glm::vec3 normal = layout.views[layer].direction;
+            const uint8_t nr = static_cast<uint8_t>(std::lround((normal.x * 0.5f + 0.5f) * 255.0f));
+            const uint8_t ng = static_cast<uint8_t>(std::lround((normal.y * 0.5f + 0.5f) * 255.0f));
+            const uint8_t nb = static_cast<uint8_t>(std::lround((normal.z * 0.5f + 0.5f) * 255.0f));
+            for (uint32_t y = 0u; y < kTexSize; ++y)
+            {
+                for (uint32_t x = 0u; x < kTexSize; ++x)
+                {
+                    const bool inside = x >= kMargin && x < kTexSize - kMargin
+                                     && y >= kMargin && y < kTexSize - kMargin;
+                    uint8_t base[4] = { 0u, 0u, 0u, 0u };
+                    uint8_t normal_px[4] = { 0u, 0u, 0u, 0u };
+                    uint8_t material[4] = { 0u, 0u, 0u, 0u };
+                    uint8_t emissive[4] = { 0u, 0u, 0u, 0u };
+                    uint8_t depth[4] = { 0u, 0u, 0u, 0u };
+                    uint8_t shaded[4] = { 0u, 0u, 0u, 0u };
+                    if (inside)
+                    {
+                        base[0] = base_r; base[1] = base_g; base[2] = base_b; base[3] = 255u;
+                        normal_px[0] = nr; normal_px[1] = ng; normal_px[2] = nb; normal_px[3] = 255u;
+                        material[0] = 128u; material[1] = metallic; material[2] = 255u; material[3] = 255u;
+                        emissive[0] = 13u; emissive[1] = 6u; emissive[2] = 0u; emissive[3] = 10u;
+                        const bool left = x < kTexSize / 2u;
+                        const bool top = y < kTexSize / 2u;
+                        const int quadrant = top ? (left ? 0 : 1) : (left ? 2 : 3);
+                        depth[0] = kDepthQuadrantBytes[quadrant];
+                        depth[1] = 255u;
+                        depth[3] = 255u;
+                        shaded[0] = base_r; shaded[1] = base_g; shaded[2] = base_b; shaded[3] = 255u;
+                    }
+                    base_texels.Add(base, 4u);
+                    normal_texels.Add(normal_px, 4u);
+                    material_texels.Add(material, 4u);
+                    emissive_texels.Add(emissive, 4u);
+                    depth_texels.Add(depth, 4u);
+                    shaded_texels.Add(shaded, 4u);
+                }
+            }
+        }
+
+        snapshot->channels[static_cast<uint32_t>(ImpostorChannel::ShadedColor)] =
+            CreateUploadedArray(tm, AnsiString(name) + "_Shaded", layers, shaded_texels);
+        snapshot->channels[static_cast<uint32_t>(ImpostorChannel::BaseColor)] =
+            CreateUploadedArray(tm, AnsiString(name) + "_Base", layers, base_texels);
+        snapshot->channels[static_cast<uint32_t>(ImpostorChannel::Normal)] =
+            CreateUploadedArray(tm, AnsiString(name) + "_Normal", layers, normal_texels);
+        snapshot->channels[static_cast<uint32_t>(ImpostorChannel::Material)] =
+            CreateUploadedArray(tm, AnsiString(name) + "_Material", layers, material_texels);
+        snapshot->channels[static_cast<uint32_t>(ImpostorChannel::Emissive)] =
+            CreateUploadedArray(tm, AnsiString(name) + "_Emissive", layers, emissive_texels);
+        if (with_depth)
+            snapshot->channels[static_cast<uint32_t>(ImpostorChannel::Depth)] =
+                CreateUploadedArray(tm, AnsiString(name) + "_Depth", layers, depth_texels);
+        if (!snapshot->IsValid())
+            return SharedPtr<ImpostorSnapshot>();
+        return snapshot;
+    }
+
+    SharedPtr<ImpostorSnapshot> MakeSolidFixedSnapshot(TextureManager *tm, const char *name,
+                                                       const uint8_t r, const uint8_t g, const uint8_t b)
+    {
+        ImpostorGenerateSpec spec;
+        spec.schema = kImpostorSpecSchema;
+        spec.name = name;
+        spec.mode = ImpostorMaterialMode::FixedColor;
+        spec.depth = ImpostorDepthEncoding::None;
+        spec.views.distribution = ImpostorViewDistribution::HorizontalRing;
+        spec.views.azimuth_count = 4u;
+        spec.width = kTexSize;
+        spec.height = kTexSize;
+        ImpostorViewLayout layout;
+        if (!BuildImpostorViewLayout(spec.views, layout))
+            return SharedPtr<ImpostorSnapshot>();
+        ImpostorBounds bounds;
+        bounds.min = glm::vec3(-1.0f, -1.0f, -1.0f);
+        bounds.max = glm::vec3(1.0f, 1.0f, 1.0f);
+
+        SharedPtr<ImpostorSnapshot> snapshot(new ImpostorSnapshot());
+        snapshot->snapshot_id = 300u;
+        snapshot->job_id = 300u;
+        snapshot->spec = spec;
+        snapshot->layout = layout;
+        snapshot->bounds = bounds;
+        snapshot->resolved_model_path = "synthetic:ImpostorOccluder";
+        snapshot->owner = tm;
+        const int layers = layout.views.GetCount();
+        for (int i = 0; i < layers; ++i)
+        {
+            ImpostorViewFraming framing;
+            if (!ComputeImpostorViewFraming(layout.views[i], bounds, framing))
+                return SharedPtr<ImpostorSnapshot>();
+            snapshot->framings.Add(framing);
+        }
+        ValueArray<uint8_t> texels;
+        texels.Reserve(static_cast<int>(kTexSize * kTexSize * layers * 4u));
+        for (int layer = 0; layer < layers; ++layer)
+        {
+            for (uint32_t y = 0u; y < kTexSize; ++y)
+            {
+                for (uint32_t x = 0u; x < kTexSize; ++x)
+                {
+                    uint8_t px[4] = { 0u, 0u, 0u, 0u };
+                    if (x >= 2u && x < kTexSize - 2u && y >= 2u && y < kTexSize - 2u)
+                    {
+                        px[0] = r; px[1] = g; px[2] = b; px[3] = 255u;
+                    }
+                    texels.Add(px, 4u);
+                }
+            }
+        }
+        snapshot->channels[static_cast<uint32_t>(ImpostorChannel::ShadedColor)] =
+            CreateUploadedArray(tm, AnsiString(name) + "_Shaded", layers, texels);
+        if (!snapshot->IsValid())
+            return SharedPtr<ImpostorSnapshot>();
+        return snapshot;
+    }
+
+    struct Rgb
+    {
+        float r = 0.0f;
+        float g = 0.0f;
+        float b = 0.0f;
+        float luma() const { return (r + g + b) / 3.0f; }
+    };
+
+    bool DecodeRgb(const TextureReadbackInfo &info, const uint8_t *p, Rgb &out)
+    {
+        if (info.format == VK_FORMAT_A2B10G10R10_UNORM_PACK32)
+        {
+            const uint32_t v = uint32_t(p[0]) | (uint32_t(p[1]) << 8)
+                             | (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24);
+            out.r = float(v & 1023u) / 1023.0f;
+            out.g = float((v >> 10u) & 1023u) / 1023.0f;
+            out.b = float((v >> 20u) & 1023u) / 1023.0f;
+            return true;
+        }
+        if (info.format == VK_FORMAT_B8G8R8A8_UNORM || info.format == VK_FORMAT_B8G8R8A8_SRGB)
+        {
+            out.b = float(p[0]) / 255.0f;
+            out.g = float(p[1]) / 255.0f;
+            out.r = float(p[2]) / 255.0f;
+            return true;
+        }
+        if (info.format == VK_FORMAT_R8G8B8A8_UNORM || info.format == VK_FORMAT_R8G8B8A8_SRGB)
+        {
+            out.r = float(p[0]) / 255.0f;
+            out.g = float(p[1]) / 255.0f;
+            out.b = float(p[2]) / 255.0f;
+            return true;
+        }
+        return false;
+    }
+
+    struct Readback
+    {
+        ValueArray<uint8_t> color;
+        ValueArray<uint8_t> depth;
+        TextureReadbackInfo color_info;
+        TextureReadbackInfo depth_info;
+        bool valid = false;
+    };
+
+    bool ReadTargets(IRenderTarget *target, Readback &out)
+    {
+        out = Readback();
+        if (!ReadbackColorTarget(target, out.color, 0u, &out.color_info)
+         || !ReadbackDepthTarget(target, out.depth, &out.depth_info))
+            return false;
+        out.valid = out.color_info.valid && out.depth_info.valid
+                 && out.color_info.width == kSize && out.color_info.height == kSize
+                 && out.depth_info.width == kSize && out.depth_info.height == kSize
+                 && out.color_info.pixel_size >= 3u && out.depth_info.pixel_size >= 4u
+                 && out.color.GetCount() >= out.color_info.row_pitch * kSize
+                 && out.depth.GetCount() >= out.depth_info.row_pitch * kSize;
+        return out.valid;
+    }
+
+    Rgb PixelColor(const Readback &rb, const uint32_t x, const uint32_t y)
+    {
+        const uint8_t *p = rb.color.GetData() + size_t(y) * rb.color_info.row_pitch
+                         + size_t(x) * rb.color_info.pixel_size;
+        Rgb out;
+        DecodeRgb(rb.color_info, p, out);
+        return out;
+    }
+
+    float PixelDepth(const Readback &rb, const uint32_t x, const uint32_t y)
+    {
+        const uint8_t *p = rb.depth.GetData() + size_t(y) * rb.depth_info.row_pitch
+                         + size_t(x) * rb.depth_info.pixel_size;
+        float depth = 0.0f;
+        std::memcpy(&depth, p, sizeof(float));
+        return depth;
+    }
+
+    bool ProjectUVToPixel(const glm::mat4 &vp, const ImpostorCaptureView &view,
+                          const ImpostorViewFraming &framing, const glm::mat4 &model,
+                          const float u, const float v, int &out_x, int &out_y)
+    {
+        const glm::vec3 local = framing.center
+            + view.right * ((u * 2.0f - 1.0f) * framing.half_extent)
+            + view.up * ((1.0f - 2.0f * v) * framing.half_extent);
+        const glm::vec4 clip = vp * (model * glm::vec4(local, 1.0f));
+        if (!(clip.w > 1.0e-6f))
+            return false;
+        const glm::vec3 ndc = glm::vec3(clip) / clip.w;
+        out_x = static_cast<int>(std::floor((ndc.x * 0.5f + 0.5f) * float(kSize)));
+        out_y = static_cast<int>(std::floor((ndc.y * 0.5f + 0.5f) * float(kSize)));
+        return out_x >= 0 && out_x < int(kSize) && out_y >= 0 && out_y < int(kSize);
+    }
+
+    void ConfigureCamera(CameraComponent *camera, IRenderTarget *target,
+                         const glm::vec3 &position, const glm::vec3 &target_pos,
+                         const glm::vec3 &up, const glm::vec3 &forward,
+                         const glm::mat4 &projection)
+    {
+        const glm::vec3 right = glm::normalize(glm::cross(forward, up));
+        camera->control_mode = CameraControlMode::Free;
+        camera->custom_matrices = true;
+        camera->position = math::Vector3f(position.x, position.y, position.z);
+        camera->forward = math::Vector3f(forward.x, forward.y, forward.z);
+        camera->right = math::Vector3f(right.x, right.y, right.z);
+        camera->world_up = math::Vector3f(up.x, up.y, up.z);
+        camera->yaw = glm::degrees(std::atan2(forward.y, forward.x));
+        camera->pitch = glm::degrees(std::asin(glm::clamp(forward.z, -1.0f, 1.0f)));
+        camera->is_main_camera = true;
+        camera->viewport_info = target->GetViewportInfo();
+        camera->custom_view = math::LookAtMatrix(camera->position,
+            math::Vector3f(target_pos.x, target_pos.y, target_pos.z), camera->world_up);
+        camera->custom_projection = projection;
+        camera->matrix_dirty = true;
+    }
+
+    bool RenderAndRead(ECSContext *world, CameraComponent *camera, IRenderTarget *target, Readback &out)
+    {
+        TargetPassRequest req{};
+        req.target = target;
+        req.camera = camera;
+        req.delta_time = 0.016f;
+        req.use_target_clear = false;
+        req.clear = Color4f(0.0f, 0.0f, 0.0f, 1.0f);
+        for (uint32_t frame = 0u; frame < 2u; ++frame)
+        {
+            camera->matrix_dirty = true;
+            if (!Check(world->RenderTo(req), "RenderTo failed"))
+                return false;
+        }
+        return Check(ReadTargets(target, out), "color/depth readback failed");
+    }
+
+    void SetMainLight(LightSystem *light, const glm::vec3 &to_light, const float intensity,
+                      const float r, const float g, const float b)
+    {
+        const scene::LightRow *current = light->GetMainLight();
+        scene::LightRow row = current ? *current : scene::LightRow{};
+        row.flags |= scene::kLightFlagEnabled;
+        row.direction_intensity = math::Vector4f(to_light.x, to_light.y, to_light.z, intensity);
+        row.color_angle = math::Vector4f(r, g, b, 8.0f);
+        light->SetMainLight(row);
+    }
+
+    bool TestLightingAndDepth(GraphicsContext *graphics, ECSContext *world, IRenderTarget *target,
+                              InstanceRenderPipeline *pipeline, CameraComponent *camera, LightSystem *light)
+    {
+        bool ok = true;
+        TextureManager *tm = graphics ? graphics->GetTextureManager() : nullptr;
+        ok = Check(tm != nullptr && light != nullptr, "texture manager or light system missing") && ok;
+        if (!ok)
+            return false;
+
+        SharedPtr<ImpostorSnapshot> planar_snapshot =
+            MakeSyntheticPbrSnapshot(tm, "PbrPlanar", false, 220u, 40u, 24u, 0u);
+        SharedPtr<ImpostorSnapshot> depth_snapshot =
+            MakeSyntheticPbrSnapshot(tm, "PbrDepth", true, 220u, 40u, 24u, 0u);
+        SharedPtr<ImpostorSnapshot> fixed_snapshot =
+            MakeSolidFixedSnapshot(tm, "FixedReference", 40u, 220u, 60u);
+        ok = Check(planar_snapshot && depth_snapshot && fixed_snapshot,
+                   "synthetic PBR/fixed snapshots creation failed") && ok;
+        if (!ok)
+            return false;
+
+        const glm::mat4 model = glm::scale(glm::mat4(1.0f), glm::vec3(1.5f));
+        const glm::vec3 cam_pos(0.0f, 8.0f, 0.0f);
+        const glm::vec3 cam_target(0.0f);
+        const glm::vec3 cam_up(0.0f, 0.0f, 1.0f);
+        const glm::vec3 cam_fwd(0.0f, -1.0f, 0.0f);
+        const glm::mat4 projection = math::PerspectiveMatrixReversedZ(45.0f, 1.0f, 0.1f, 50.0f);
+        const glm::mat4 view = math::LookAtMatrix(
+            math::Vector3f(cam_pos.x, cam_pos.y, cam_pos.z),
+            math::Vector3f(0.0f), math::Vector3f(cam_up.x, cam_up.y, cam_up.z));
+        const glm::mat4 vp = projection * view;
+        const ImpostorCaptureView &view1 = planar_snapshot->layout.views[1]; // +Y
+        const ImpostorViewFraming &framing1 = planar_snapshot->framings[1];
+        ImpostorBillboardCamera billboard_camera;
+        billboard_camera.position = cam_pos;
+        billboard_camera.forward = cam_fwd;
+        billboard_camera.orthographic = false;
+        ConfigureCamera(camera, target, cam_pos, cam_target, cam_up, cam_fwd, projection);
+
+        SetMainLight(light, glm::vec3(0.0f, 1.0f, 0.0f), 2.0f, 1.0f, 1.0f, 1.0f);
+        if (auto *env = graphics->GetEnvironmentManager())
+            env->SetAmbientProvider(graph::kEnvProfileDefault, "ambient_light_none");
+
+        // Planar path: depth = 0 proxy plane; color follows scene light.
+        ImpostorBillboardBatch planar_batch(graphics, pipeline, planar_snapshot, "PbrPlanarBatch", 1u);
+        ok = Check(planar_batch.IsValid() && planar_batch.AddInstance(model) == 0u,
+                   "planar PBR batch init failed") && ok;
+        if (!ok)
+            return false;
+        ok = Check(planar_batch.UpdateForCamera(billboard_camera), "planar update failed") && ok;
+        Readback planar_bright_rb;
+        ok = RenderAndRead(world, camera, target, planar_bright_rb) && ok;
+        if (!planar_bright_rb.valid)
+            return false;
+        int px = 0, py = 0;
+        ok = Check(ProjectUVToPixel(vp, view1, framing1, model, 0.25f, 0.25f, px, py),
+                   "planar sample projection failed") && ok;
+        const Rgb planar_lit = PixelColor(planar_bright_rb, static_cast<uint32_t>(px), static_cast<uint32_t>(py));
+        const float planar_plane_depth = PixelDepth(planar_bright_rb, static_cast<uint32_t>(px), static_cast<uint32_t>(py));
+        ok = Check(planar_lit.luma() > 0.05f && planar_lit.r > planar_lit.g * 1.5f,
+                   "planar PBR surface was not forward-lit") && ok;
+
+        // CPU reference for planar plane point depth.
+        const glm::vec3 plane_local = framing1.center
+            + view1.right * (-0.5f * framing1.half_extent)
+            + view1.up * (0.5f * framing1.half_extent);
+        const glm::vec4 plane_clip = vp * (model * glm::vec4(plane_local, 1.0f));
+        const float expected_plane_depth = plane_clip.z / plane_clip.w;
+        ok = Check(Nearf(planar_plane_depth, expected_plane_depth, 0.01f),
+                   "planar proxy depth does not match CPU projection") && ok;
+        planar_batch.SetEnabled(false);
+
+        // Depth path: each quadrant encodes a different quantized depth byte.
+        ImpostorBillboardBatch depth_batch(graphics, pipeline, depth_snapshot, "PbrDepthBatch", 1u);
+        ok = Check(depth_batch.IsValid() && depth_batch.AddInstance(model) == 0u,
+                   "depth PBR batch init failed") && ok;
+        if (!ok)
+            return false;
+        ok = Check(depth_batch.UpdateForCamera(billboard_camera), "depth update failed") && ok;
+        Readback depth_rb;
+        ok = RenderAndRead(world, camera, target, depth_rb) && ok;
+        if (!depth_rb.valid)
+            return false;
+
+        static const float quadrant_uv[4][2] = {
+            { 0.25f, 0.25f }, { 0.75f, 0.25f }, { 0.25f, 0.75f }, { 0.75f, 0.75f }
+        };
+        for (int q = 0; q < 4; ++q)
+        {
+            int qx = 0, qy = 0;
+            if (!Check(ProjectUVToPixel(vp, view1, framing1, model,
+                                        quadrant_uv[q][0], quadrant_uv[q][1], qx, qy),
+                       "depth quadrant projection failed"))
+                return false;
+            const Rgb color = PixelColor(depth_rb, static_cast<uint32_t>(qx), static_cast<uint32_t>(qy));
+            ok = Check(color.luma() > 0.05f && color.r > color.g * 1.5f,
+                       "depth-path PBR surface was not lit") && ok;
+
+            const float decoded_d = float(kDepthQuadrantBytes[q]) / 255.0f;
+            const float linear_depth = framing1.depth_min
+                + decoded_d * (framing1.depth_max - framing1.depth_min);
+            const glm::vec3 local_sample = plane_local - view1.direction * linear_depth;
+            const glm::vec4 clip = vp * (model * glm::vec4(local_sample, 1.0f));
+            const float expected_depth = clip.z / clip.w;
+            const float actual_depth = PixelDepth(depth_rb, static_cast<uint32_t>(qx), static_cast<uint32_t>(qy));
+            ok = Check(Nearf(actual_depth, expected_depth, 0.015f),
+                       "reconstructed gl_FragDepth mismatch against CPU ZO projection") && ok;
+        }
+
+        // Alpha coverage: transparent border must produce no color and no depth.
+        int bx = 0, by = 0;
+        if (Check(ProjectUVToPixel(vp, view1, framing1, model, 0.03f, 0.5f, bx, by),
+                  "coverage border projection failed"))
+        {
+            const Rgb bg = PixelColor(depth_rb, static_cast<uint32_t>(bx), static_cast<uint32_t>(by));
+            ok = Check(bg.luma() <= 0.01f
+                    && PixelDepth(depth_rb, static_cast<uint32_t>(bx), static_cast<uint32_t>(by)) <= 1.0e-5f,
+                       "transparent PBR border wrote color or depth") && ok;
+        }
+        else
+            ok = false;
+        depth_batch.SetEnabled(false);
+
+        // FixedColor RGBA display must stay independent of scene light/environment.
+        ImpostorBillboardBatch fixed_batch(graphics, pipeline, fixed_snapshot, "FixedReferenceBatch", 1u);
+        ok = Check(fixed_batch.IsValid() && fixed_batch.AddInstance(model) == 0u
+                && fixed_batch.UpdateForCamera(billboard_camera), "fixed reference batch init failed") && ok;
+        if (!ok)
+            return false;
+        Readback fixed_before;
+        ok = RenderAndRead(world, camera, target, fixed_before) && ok;
+        if (!fixed_before.valid)
+            return false;
+        Rgb fixed_lit = PixelColor(fixed_before, static_cast<uint32_t>(px), static_cast<uint32_t>(py));
+        ok = Check(fixed_lit.g > fixed_lit.r * 2.0f, "fixed reference color missing") && ok;
+        fixed_batch.SetEnabled(false);
+
+        // Reverse direct light: PBR darkens; FixedColor stays unchanged.
+        SetMainLight(light, glm::vec3(0.0f, -1.0f, 0.0f), 2.0f, 1.0f, 1.0f, 1.0f);
+        ok = Check(depth_batch.UpdateForCamera(billboard_camera), "depth update after light failed") && ok;
+        depth_batch.SetEnabled(true);
+        Readback depth_dark_rb;
+        ok = RenderAndRead(world, camera, target, depth_dark_rb) && ok;
+        depth_batch.SetEnabled(false);
+        if (depth_dark_rb.valid)
+        {
+            const Rgb dark = PixelColor(depth_dark_rb, static_cast<uint32_t>(px), static_cast<uint32_t>(py));
+            ok = Check(dark.luma() < planar_lit.luma() * 0.45f,
+                       "PBR surface did not follow main light direction") && ok;
+        }
+        // Re-render fixed reference alone under the changed light.
+        fixed_batch.SetEnabled(true);
+        Readback fixed_after;
+        ok = RenderAndRead(world, camera, target, fixed_after) && ok;
+        if (fixed_after.valid)
+        {
+            const Rgb after = PixelColor(fixed_after, static_cast<uint32_t>(px), static_cast<uint32_t>(py));
+            ok = Check(Nearf(after.r, fixed_lit.r, 0.01f) && Nearf(after.g, fixed_lit.g, 0.01f)
+                    && Nearf(after.b, fixed_lit.b, 0.01f),
+                       "FixedColor output changed with scene light") && ok;
+        }
+        fixed_batch.SetEnabled(false);
+
+        // Ambient environment change: sky ambient raises PBR, FixedColor unchanged.
+        SetMainLight(light, glm::vec3(0.0f, 1.0f, 0.0f), 2.0f, 1.0f, 1.0f, 1.0f);
+        if (auto *env = graphics->GetEnvironmentManager())
+            env->SetAmbientProvider(graph::kEnvProfileDefault, "ambient_light_sky");
+        ok = Check(depth_batch.UpdateForCamera(billboard_camera), "depth update after ambient failed") && ok;
+        depth_batch.SetEnabled(true);
+        Readback depth_ambient_rb;
+        ok = RenderAndRead(world, camera, target, depth_ambient_rb) && ok;
+        depth_batch.SetEnabled(false);
+        if (depth_ambient_rb.valid)
+        {
+            const Rgb ambient = PixelColor(depth_ambient_rb, static_cast<uint32_t>(px), static_cast<uint32_t>(py));
+            ok = Check(ambient.luma() > planar_lit.luma() * 1.02f
+                    || ambient.b > planar_lit.b + 0.01f,
+                       "PBR surface did not follow ambient environment") && ok;
+        }
+
+        // Rotated model: local normal (layer direction) must rotate to world view direction.
+        depth_batch.SetEnabled(false);
+        planar_batch.SetEnabled(false);
+        const glm::mat4 rotated = glm::rotate(glm::mat4(1.0f), glm::radians(90.0f), glm::vec3(0.0f, 0.0f, 1.0f));
+        const glm::vec3 rotated_dir = glm::vec3(glm::mat3(rotated) * glm::vec3(0.0f, 1.0f, 0.0f));
+        SetMainLight(light, rotated_dir, 2.0f, 1.0f, 1.0f, 1.0f);
+        ImpostorBillboardBatch rotated_batch(graphics, pipeline, planar_snapshot, "PbrRotatedBatch", 1u);
+        ImpostorBillboardCamera rotated_cam;
+        rotated_cam.position = rotated_dir * 8.0f;
+        rotated_cam.forward = -rotated_dir;
+        rotated_cam.orthographic = false;
+        ok = Check(rotated_batch.IsValid() && rotated_batch.AddInstance(rotated) == 0u
+                && rotated_batch.UpdateForCamera(rotated_cam), "rotated PBR batch failed") && ok;
+        ConfigureCamera(camera, target, rotated_cam.position, cam_target, cam_up, rotated_cam.forward, projection);
+        Readback rotated_rb;
+        ok = RenderAndRead(world, camera, target, rotated_rb) && ok;
+        if (rotated_rb.valid)
+        {
+            // rotated +Y direction maps to -X; camera looks +X; rotated layer selection picks
+            // the layer whose world view direction matches; sample screen center region.
+            const Rgb rot = PixelColor(rotated_rb, kSize / 2u, kSize / 2u);
+            ok = Check(rot.luma() > 0.05f && rot.r > rot.g * 1.5f,
+                       "rotated PBR model was not correctly lit") && ok;
+        }
+        rotated_batch.SetEnabled(false);
+        ConfigureCamera(camera, target, cam_pos, cam_target, cam_up, cam_fwd, projection);
+
+        return ok;
+    }
+
+    bool TestOcclusion(GraphicsContext *graphics, ECSContext *world, IRenderTarget *target,
+                       InstanceRenderPipeline *pipeline, CameraComponent *camera, LightSystem *light)
+    {
+        bool ok = true;
+        TextureManager *tm = graphics->GetTextureManager();
+        SharedPtr<ImpostorSnapshot> planar_snapshot =
+            MakeSyntheticPbrSnapshot(tm, "OccPlanar", false, 220u, 40u, 24u, 0u);
+        SharedPtr<ImpostorSnapshot> depth_snapshot =
+            MakeSyntheticPbrSnapshot(tm, "OccDepth", true, 220u, 40u, 24u, 0u);
+        SharedPtr<ImpostorSnapshot> occluder_snapshot =
+            MakeSolidFixedSnapshot(tm, "OccGreen", 16u, 230u, 24u);
+        ok = Check(planar_snapshot && depth_snapshot && occluder_snapshot,
+                   "occlusion snapshots creation failed") && ok;
+        if (!ok)
+            return false;
+
+        const glm::mat4 model = glm::scale(glm::mat4(1.0f), glm::vec3(1.5f));
+        const glm::vec3 cam_pos(0.0f, 8.0f, 0.0f);
+        const glm::vec3 cam_target(0.0f);
+        const glm::vec3 cam_up(0.0f, 0.0f, 1.0f);
+        const glm::vec3 cam_fwd(0.0f, -1.0f, 0.0f);
+        const glm::mat4 projection = math::PerspectiveMatrixReversedZ(45.0f, 1.0f, 0.1f, 50.0f);
+        const glm::mat4 view = math::LookAtMatrix(math::Vector3f(cam_pos.x, cam_pos.y, cam_pos.z),
+                                                  math::Vector3f(0.0f), math::Vector3f(cam_up.x, cam_up.y, cam_up.z));
+        const glm::mat4 vp = projection * view;
+        const ImpostorCaptureView &view1 = planar_snapshot->layout.views[1];
+        const ImpostorViewFraming &framing1 = planar_snapshot->framings[1];
+        ImpostorBillboardCamera billboard_camera;
+        billboard_camera.position = cam_pos;
+        billboard_camera.forward = cam_fwd;
+        billboard_camera.orthographic = false;
+        ConfigureCamera(camera, target, cam_pos, cam_target, cam_up, cam_fwd, projection);
+        SetMainLight(light, glm::vec3(0.0f, 1.0f, 0.0f), 2.0f, 1.0f, 1.0f, 1.0f);
+        if (auto *env = graphics->GetEnvironmentManager())
+            env->SetAmbientProvider(graph::kEnvProfileDefault, "ambient_light_none");
+
+        ImpostorBillboardBatch occluder(graphics, pipeline, occluder_snapshot, "OccluderBatch", 1u);
+        ImpostorBillboardBatch planar(graphics, pipeline, planar_snapshot, "OccPlanarBatch", 1u);
+        ImpostorBillboardBatch depth(graphics, pipeline, depth_snapshot, "OccDepthBatch", 1u);
+        ok = Check(occluder.IsValid() && planar.IsValid() && depth.IsValid(),
+                   "occlusion batches init failed") && ok;
+        if (!ok)
+            return false;
+
+        const glm::mat4 occluder_front = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.5f, 0.0f)) * model;
+        const glm::mat4 occluder_back = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, -0.5f, 0.0f)) * model;
+        ok = Check(occluder.AddInstance(occluder_front) == 0u
+                && planar.AddInstance(model) == 0u && depth.AddInstance(model) == 0u
+                && planar.UpdateForCamera(billboard_camera),
+                   "occlusion instances add failed") && ok;
+        if (!ok)
+            return false;
+
+        static const float tl_uv[2] = { 0.25f, 0.25f };
+        static const float br_uv[2] = { 0.75f, 0.75f };
+        int tl_x = 0, tl_y = 0, br_x = 0, br_y = 0;
+        ok = Check(ProjectUVToPixel(vp, view1, framing1, model, tl_uv[0], tl_uv[1], tl_x, tl_y)
+                && ProjectUVToPixel(vp, view1, framing1, model, br_uv[0], br_uv[1], br_x, br_y),
+                   "occlusion sample projection failed") && ok;
+
+        // Scenario A: occluder at y=+0.5 (distance 7.5). Depth byte 0 reconstructs
+        // toward camera (distance ~6.44) -> visible; planar proxy at y=0 -> hidden.
+        SetMainLight(light, glm::vec3(0.0f, 1.0f, 0.0f), 2.0f, 1.0f, 1.0f, 1.0f);
+        ok = Check(occluder.SetInstanceTransform(0u, occluder_front)
+                && occluder.UpdateForCamera(billboard_camera)
+                && depth.UpdateForCamera(billboard_camera), "scenario A update failed") && ok;
+        planar.SetEnabled(false);
+        Readback depth_visible;
+        ok = RenderAndRead(world, camera, target, depth_visible) && ok;
+        if (depth_visible.valid)
+        {
+            const Rgb d = PixelColor(depth_visible, static_cast<uint32_t>(tl_x), static_cast<uint32_t>(tl_y));
+            ok = Check(d.r > d.g * 1.3f, "depth-reconstructed surface should occlude front occluder") && ok;
+        }
+        depth.SetEnabled(false);
+        planar.SetEnabled(true);
+        Readback planar_hidden;
+        ok = RenderAndRead(world, camera, target, planar_hidden) && ok;
+        if (planar_hidden.valid)
+        {
+            const Rgb p = PixelColor(planar_hidden, static_cast<uint32_t>(tl_x), static_cast<uint32_t>(tl_y));
+            ok = Check(p.g > p.r * 1.3f, "planar proxy should be hidden behind front occluder") && ok;
+        }
+
+        // Scenario B: occluder at y=-0.5 behind plane (distance 8.5). Depth byte 255
+        // reconstructs farther (~9.56) -> hidden; planar proxy at y=0 -> visible.
+        planar.SetEnabled(false);
+        depth.SetEnabled(true);
+        ok = Check(occluder.SetInstanceTransform(0u, occluder_back)
+                && occluder.UpdateForCamera(billboard_camera)
+                && depth.UpdateForCamera(billboard_camera), "scenario B update failed") && ok;
+        Readback depth_hidden;
+        ok = RenderAndRead(world, camera, target, depth_hidden) && ok;
+        if (depth_hidden.valid)
+        {
+            const Rgb d = PixelColor(depth_hidden, static_cast<uint32_t>(br_x), static_cast<uint32_t>(br_y));
+            ok = Check(d.g > d.r * 1.3f, "far depth-reconstructed surface should be hidden behind occluder") && ok;
+        }
+        depth.SetEnabled(false);
+        planar.SetEnabled(true);
+        Readback planar_visible;
+        ok = RenderAndRead(world, camera, target, planar_visible) && ok;
+        if (planar_visible.valid)
+        {
+            const Rgb p = PixelColor(planar_visible, static_cast<uint32_t>(br_x), static_cast<uint32_t>(br_y));
+            ok = Check(p.r > p.g * 1.3f, "planar proxy in front of back occluder should be visible") && ok;
+        }
+        occluder.SetEnabled(false);
+        planar.SetEnabled(false);
+        depth.SetEnabled(false);
+        return ok;
+    }
+}
+
+int main()
+{
+    hgl::logger::InitLogger(OS_TEXT("TestImpostorPbrForwardGPU"));
+    AppFramework app(OS_TEXT("TestImpostorPbrForwardGPU"));
+    if (!app.Init(128, 128))
+    {
+        const bool env_unavailable = app.IsInitEnvironmentUnavailable();
+        GLogWarning("[ImpostorPbrForwardGPU] no graphics session/Vulkan device; %s",
+                    env_unavailable ? "skipping" : "init failed");
+        (void)app.Close();
+        return env_unavailable ? 77 : 1;
+    }
+
+    bool ok = true;
+    GraphicsContext *graphics = app.GetECSContext()
+        ? app.GetECSContext()->Environment().GetGraphicsContext() : nullptr;
+    ok = Check(graphics != nullptr, "graphics context unavailable") && ok;
+
+    OffscreenWorldDesc desc;
+    desc.width = kSize;
+    desc.height = kSize;
+    desc.name = "ImpostorPbrForwardProbe";
+    desc.resource_prefix = "ImpostorPbrForwardProbe";
+    desc.has_depth = true;
+    AutoDelete<OffscreenWorld> host(OffscreenWorld::Create(graphics, app.GetECSContext(), desc).release());
+    ok = Check(host && host->GetWorld() && host->GetRenderTarget(), "offscreen world creation failed") && ok;
+
+    ECSContext *world = host ? host->GetWorld() : nullptr;
+    IRenderTarget *target = host ? host->GetRenderTarget() : nullptr;
+    if (ok && world && target)
+    {
+        EnsureCoreEcsSystems(world, target);
+        Entity *camera_entity = world->CreateEntity<Entity>("ImpostorPbrCamera");
+        CameraComponent *camera = camera_entity ? world->GetOrCreateCamera(camera_entity) : nullptr;
+        InstanceRenderPipeline *pipeline = dynamic_cast<InstanceRenderPipeline *>(
+            world->PipelineRegistry().Get(InstanceRenderPipeline::kName));
+        LightSystem *light = world->GetSystem<LightSystem>().get();
+        ok = Check(camera && pipeline && light, "camera, light or instance pipeline missing") && ok;
+        if (ok)
+        {
+            ok = TestLightingAndDepth(graphics, world, target, pipeline, camera, light) && ok;
+            ok = TestOcclusion(graphics, world, target, pipeline, camera, light) && ok;
+        }
+    }
+
+    const auto prepared = app.PrepareClose();
+    ok = Check(prepared.status == DeviceCloseStatus::GatePrepared, "prepare close failed") && ok;
+    if (host)
+    {
+        AnsiString reason;
+        if (!host->DestroyDependents(reason))
+        {
+            GLogError("[ImpostorPbrForwardGPU] DestroyDependents failed: %s", reason.c_str());
+            host.Discard();
+            ok = false;
+        }
+    }
+    ok = Check(app.Close().IsTerminalSuccess(), "close failed") && ok;
+    if (ok)
+        GLogInfo(u8"=== TestImpostorPbrForwardGPU passed ===");
+    return ok ? 0 : 1;
+}
