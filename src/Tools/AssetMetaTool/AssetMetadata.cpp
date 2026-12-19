@@ -7,6 +7,7 @@
 #include <hgl/scene/texture/TextureLoader.h>
 #include <hgl/serialize/TomlCodec.h>
 #include <hgl/serialize/Value.h>
+#include <hgl/type/ValueArray.h>
 
 #include <climits>
 #include <cstring>

@@ -20,3 +20,23 @@ target_link_libraries(AssetMetadataExtract PUBLIC
 )
 
 set_target_properties(AssetMetadataExtract PROPERTIES FOLDER "ULRE/Tools")
+
+add_executable(AssetMetaTool main.cpp)
+target_link_libraries(AssetMetaTool PRIVATE
+    AssetMetadataExtract
+    AssetToolsCommon
+    ULRE.SceneGraph
+    ULRE.ShaderMaterialData
+    CMCore
+    CMAssetsManage
+    CMHash
+)
+
+set_target_properties(AssetMetaTool PROPERTIES
+    FOLDER "ULRE/Tools"
+)
+
+if(MSVC)
+    set_target_properties(AssetMetaTool PROPERTIES
+        VS_DEBUGGER_WORKING_DIRECTORY "${ULRE_RUNTIME_PATH}")
+endif()
