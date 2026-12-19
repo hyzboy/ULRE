@@ -307,6 +307,8 @@ namespace hgl::ecs
         retire_buffer(model_batch_row_buffer_, model_batch_row_handle_, "model-batch-rows");
         retire_buffer(model_batch_command_buffer_, model_batch_command_handle_, "model-batch-commands");
         retire_buffer(model_batch_counter_buffer_, model_batch_counter_handle_, "model-batch-counters");
+        retire_buffer(model_batch_history_buffer_, model_batch_history_handle_, "model-batch-history");
+        model_batch_history_addr_ = 0;
         retire_buffer(model_batch_params_buffer_, model_batch_params_handle_, "model-batch-params");
         model_batch_params_addr_ = 0;
         for (uint32_t p = 0; p < kArenaPasses; ++p)
@@ -631,6 +633,18 @@ namespace hgl::ecs
         }
         if (p.decision_addr == 0u || p.instance_count == 0u)
             return false;
+        if (p.history_addr == 0u && model_batch_extensions_[pass_index].GetCount() ==
+            static_cast<int>(scene::kModelExpansionBatchDescCount))
+        {
+            const scene::ModelBatchExtensionDesc &ext =
+                model_batch_extensions_[pass_index][static_cast<int>(entity_index)];
+            const uint32_t slot = context_
+                ? context_->Runner().GetFrameIndex() % kCullSubmissionSlots : 0u;
+            const ModelBatchGpuOutputRegion region = GetModelBatchGpuOutputRegion(slot, pass_index);
+            if (region.history_addr != 0u)
+                p.history_addr = region.history_addr
+                    + VkDeviceSize(ext.reserved) * sizeof(scene::ModelBatchHistoryEntry);
+        }
         ModelBatchClassifyRequest req{};
         req.entity_index = entity_index;
         req.pass = pass_index;
@@ -2000,6 +2014,20 @@ namespace hgl::ecs
             if (!model_batch_counter_handle_.IsValid()) { hgl::vk::BufferLifecycleAccess::Destroy(model_batch_counter_buffer_); model_batch_counter_buffer_=nullptr; return false; }
             model_batch_counter_addr_ = buffer_manager_->GetDeviceBufferAddressAligned16(model_batch_counter_handle_).Resolve();
 
+            // D2: persistent per-(slot, pass) LOD history (state + topology gen).
+            const VkDeviceSize history_stride = VkDeviceSize(scene::kModelBatchGpuDecisionCapacity)
+                                              * sizeof(scene::ModelBatchHistoryEntry);
+            const VkDeviceSize history_total = history_stride * regions;
+            std::vector<uint8_t> zero_history(size_t(history_total), 0);
+            model_batch_history_buffer_ = device_->CreateBuffer(
+                "GPUCullSystem.ModelBatchHistory", output_usage,
+                history_total, history_total, zero_history.data(),
+                vk::BufferAllocPolicy::Auto, vk::SharingMode::Exclusive);
+            if (!model_batch_history_buffer_) return false;
+            model_batch_history_handle_ = buffer_manager_->RegisterDeviceBuffer(model_batch_history_buffer_);
+            if (!model_batch_history_handle_.IsValid()) { hgl::vk::BufferLifecycleAccess::Destroy(model_batch_history_buffer_); model_batch_history_buffer_=nullptr; return false; }
+            model_batch_history_addr_ = buffer_manager_->GetDeviceBufferAddressAligned16(model_batch_history_handle_).Resolve();
+
             // D0a: per-slot classify params table (one row per active batch).
             const VkDeviceSize params_slot_bytes =
                 VkDeviceSize(scene::kModelBatchGpuMaxClassifyBatches)
@@ -2520,10 +2548,13 @@ namespace hgl::ecs
                                           * sizeof(VkDrawMeshTasksIndirectCommandEXT);
         const VkDeviceSize counter_stride = VkDeviceSize(scene::kModelBatchGpuCounterCount)
                                           * sizeof(uint32_t);
+        const VkDeviceSize history_stride = VkDeviceSize(scene::kModelBatchGpuDecisionCapacity)
+                                          * sizeof(scene::ModelBatchHistoryEntry);
         region.decision_addr = model_batch_decision_addr_ + VkDeviceSize(index) * decision_stride;
         region.row_addr = model_batch_row_addr_ + VkDeviceSize(index) * row_stride;
         region.command_addr = model_batch_command_addr_ + VkDeviceSize(index) * command_stride;
         region.counter_addr = model_batch_counter_addr_ + VkDeviceSize(index) * counter_stride;
+        region.history_addr = model_batch_history_addr_ + VkDeviceSize(index) * history_stride;
         return region;
     }
 
@@ -2870,6 +2901,7 @@ namespace hgl::ecs
         RecordComputeUse(cmd, buffer_manager_, model_batch_decision_handle_, vk::ResourceUsage::Write);
         RecordComputeUse(cmd, buffer_manager_, model_batch_command_handle_, vk::ResourceUsage::Write);
         RecordComputeUse(cmd, buffer_manager_, model_batch_counter_handle_, vk::ResourceUsage::Write);
+        RecordComputeUse(cmd, buffer_manager_, model_batch_history_handle_, vk::ResourceUsage::Write);
         for (int i = 0; i < model_batch_classify_requests_[pass].GetCount(); ++i)
         {
             const ModelBatchClassifyRequest &req = model_batch_classify_requests_[pass][i];

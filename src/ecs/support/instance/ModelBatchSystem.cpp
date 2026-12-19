@@ -548,7 +548,9 @@ namespace hgl::ecs
                         bounds_ready = (e.x > 0.0f || e.y > 0.0f || e.z > 0.0f);
                     }
                 }
-                params.flags = bounds_ready ? 0u : scene::kModelBatchClassifyFlagBoundsMissing;
+                params.flags = (bounds_ready ? 0u : scene::kModelBatchClassifyFlagBoundsMissing)
+                             | (batch->enable_dither_crossfade
+                                    ? scene::kModelBatchClassifyFlagCrossfade : 0u);
                 std::memcpy(params.view_projection, &view_projection,
                             sizeof(params.view_projection));
                 params.matrix_addr = matrix_addr;

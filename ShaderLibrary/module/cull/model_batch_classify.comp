@@ -12,6 +12,18 @@ layout(buffer_reference, scalar, buffer_reference_align=16) readonly buffer Clas
     mat4 rows[];
 };
 
+struct ClassifyHistoryEntry
+{
+    uint state;
+    uint reserved;
+    uint64_t topology_generation;
+};
+
+layout(buffer_reference, scalar, buffer_reference_align=16) buffer ClassifyHistoryRef
+{
+    ClassifyHistoryEntry rows[];
+};
+
 layout(local_size_x = 64) in;
 
 layout(push_constant) uniform ClassifyPush
@@ -47,11 +59,11 @@ void main()
 
     // Conservative local bounds: model AABB union the anchor point so an
     // anchored proxy can never be culled while the model is still visible.
-    vec3 mn = vec3(pb.params.bounds_min[0], pb.params.bounds_min[1], pb.params.bounds_min[2]);
-    vec3 mx = vec3(pb.params.bounds_max[0], pb.params.bounds_max[1], pb.params.bounds_max[2]);
+    const vec3 raw_mn = vec3(pb.params.bounds_min[0], pb.params.bounds_min[1], pb.params.bounds_min[2]);
+    const vec3 raw_mx = vec3(pb.params.bounds_max[0], pb.params.bounds_max[1], pb.params.bounds_max[2]);
     const vec3 anchor = vec3(pb.params.anchor[0], pb.params.anchor[1], pb.params.anchor[2]);
-    mn = min(mn, anchor);
-    mx = max(mx, anchor);
+    const vec3 mn = min(raw_mn, anchor);
+    const vec3 mx = max(raw_mx, anchor);
 
     mat4 inst = mat4(1.0);
     if (pb.params.matrix_addr != 0ul)
@@ -110,15 +122,155 @@ void main()
         nearp  = nearp  && (v.z < 0.0);
     }
     outside = left || right || bottom || top || nearp;
+    if (outside)
+    {
+        ModelBatchDecisionData hidden;
+        hidden.state = MODEL_BATCH_DECISION_HIDDEN;
+        hidden.reason = 1u;
+        hidden.primary_layer = 0u;
+        hidden.flags = 0u;
+        hidden.screen_ratio = 0.0f;
+        hidden.weight_q9 = 511u;
+        hidden.history_state = 0u;
+        hidden.reserved = 0u;
+        dec.rows[i] = hidden;
+        return;
+    }
+
+    // D2: screen ratio of the anchored proxy, mirroring ComputeImpostorScreenRatio.
+    bool ratio_valid = pb.params.viewport_width > 0.0f && pb.params.viewport_height > 0.0f;
+    float ratio = 0.0f;
+    if (ratio_valid)
+    {
+        float min_x = 0.0f, max_x = 0.0f, min_y = 0.0f, max_y = 0.0f;
+        for (int corner = 0; corner < 8; ++corner)
+        {
+            vec3 lp = raw_mn;
+            if ((corner & 1) != 0) lp.x = raw_mx.x;
+            if ((corner & 2) != 0) lp.y = raw_mx.y;
+            if ((corner & 4) != 0) lp.z = raw_mx.z;
+            const vec4 world = inst * vec4(lp - anchor, 1.0);
+            const float cw = pb.params.view_projection[3] * world.x
+                           + pb.params.view_projection[7] * world.y
+                           + pb.params.view_projection[11] * world.z
+                           + pb.params.view_projection[15] * world.w;
+            const float cx = pb.params.view_projection[0] * world.x
+                           + pb.params.view_projection[4] * world.y
+                           + pb.params.view_projection[8] * world.z
+                           + pb.params.view_projection[12] * world.w;
+            const float cy = pb.params.view_projection[1] * world.x
+                           + pb.params.view_projection[5] * world.y
+                           + pb.params.view_projection[9] * world.z
+                           + pb.params.view_projection[13] * world.w;
+            if (!(cw > 1.0e-6)
+             || isnan(cx) || isinf(cx) || isnan(cy) || isinf(cy))
+            {
+                ratio_valid = false;
+                break;
+            }
+            const float nx = cx / cw;
+            const float ny = cy / cw;
+            if (corner == 0)
+            {
+                min_x = max_x = nx;
+                min_y = max_y = ny;
+            }
+            else
+            {
+                min_x = min(min_x, nx);
+                max_x = max(max_x, nx);
+                min_y = min(min_y, ny);
+                max_y = max(max_y, ny);
+            }
+        }
+        if (ratio_valid)
+        {
+            const float wf = (max_x - min_x) * 0.5;
+            const float hf = (max_y - min_y) * 0.5;
+            ratio = max(wf, hf);
+            if (isnan(ratio) || isinf(ratio) || !(ratio >= 0.0))
+                ratio_valid = false;
+        }
+    }
+    if (!ratio_valid)
+    {
+        ModelBatchDecisionData invalid;
+        invalid.state = MODEL_BATCH_DECISION_MODEL;
+        invalid.reason = 4u;
+        invalid.primary_layer = 0u;
+        invalid.flags = 0u;
+        invalid.screen_ratio = 0.0f;
+        invalid.weight_q9 = 511u;
+        invalid.history_state = 0u;
+        invalid.reserved = 0u;
+        dec.rows[i] = invalid;
+        return;
+    }
+
+    bool was_impostor = false;
+    if (pb.params.history_addr != 0ul && pb.params.topology_generation != 0ul)
+    {
+        const ClassifyHistoryEntry prev = ClassifyHistoryRef(pb.params.history_addr).rows[i];
+        was_impostor = prev.topology_generation == pb.params.topology_generation
+                    && prev.state != 0u;
+    }
 
     ModelBatchDecisionData d;
-    d.state = outside ? MODEL_BATCH_DECISION_HIDDEN : MODEL_BATCH_DECISION_MODEL;
-    d.reason = outside ? 1u : 0u;
     d.primary_layer = 0u;
     d.flags = 0u;
-    d.screen_ratio = 0.0f;
-    d.weight_q9 = 511u;
-    d.history_state = 0u;
+    d.screen_ratio = ratio;
     d.reserved = 0u;
+    uint new_history = 0u;
+    const bool crossfade = (pb.params.flags & 2u) != 0u;
+    if (crossfade)
+    {
+        if (ratio <= pb.params.enter_ratio)
+        {
+            d.state = MODEL_BATCH_DECISION_IMPOSTOR;
+            d.reason = 0u;
+            d.weight_q9 = 1u;
+            new_history = 1u;
+        }
+        else if (ratio >= pb.params.exit_ratio)
+        {
+            d.state = MODEL_BATCH_DECISION_MODEL;
+            d.reason = 0u;
+            d.weight_q9 = 511u;
+            new_history = 0u;
+        }
+        else
+        {
+            const float alpha = (pb.params.exit_ratio - ratio)
+                              / (pb.params.exit_ratio - pb.params.enter_ratio);
+            const float coverage = clamp(1.0 - alpha, 0.0, 1.0);
+            uint q = uint(coverage * 511.0 + 0.5);
+            if (q == 0u)
+                q = 1u;
+            d.state = MODEL_BATCH_DECISION_CROSSFADE;
+            d.reason = 0u;
+            d.weight_q9 = q;
+            new_history = 0u;
+        }
+    }
+    else
+    {
+        const bool use_impostor = was_impostor
+            ? (ratio < pb.params.exit_ratio)
+            : (ratio <= pb.params.enter_ratio);
+        d.state = use_impostor ? MODEL_BATCH_DECISION_IMPOSTOR : MODEL_BATCH_DECISION_MODEL;
+        d.reason = 0u;
+        d.weight_q9 = use_impostor ? 1u : 511u;
+        new_history = use_impostor ? 1u : 0u;
+    }
+    d.history_state = new_history;
     dec.rows[i] = d;
+
+    if (pb.params.history_addr != 0ul)
+    {
+        ClassifyHistoryEntry entry;
+        entry.state = new_history;
+        entry.reserved = 0u;
+        entry.topology_generation = pb.params.topology_generation;
+        ClassifyHistoryRef(pb.params.history_addr).rows[i] = entry;
+    }
 }

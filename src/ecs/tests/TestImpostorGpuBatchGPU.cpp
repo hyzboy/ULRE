@@ -540,6 +540,117 @@ int main()
                     }
                 }
 
+                // D2: screen ratio, enter/exit hysteresis and crossfade quantization.
+                if (ssbo_registry && batch && template_id != 0u && external_matrices)
+                {
+                    const auto *orig_tpl2 = ssbo_registry->GetTypedRow<scene::ssbo::ModelTemplateRow>(
+                        scene::GlobalSSBOType::ModelTemplatePool, template_id);
+                    GPUCullSystem *cull = world->GetSystem<GPUCullSystem>().get();
+                    ModelBatchBuildSystem *mbs = world->GetSystem<ModelBatchBuildSystem>().get();
+                    ok = Check(orig_tpl2 != nullptr && cull && mbs, "d2 fixture") && ok;
+                    if (orig_tpl2 && cull && mbs)
+                    {
+                        const scene::ssbo::ModelTemplateRow orig_copy2 = *orig_tpl2;
+                        scene::ssbo::ModelTemplateRow tpl = orig_copy2;
+                        tpl.local_bound_center_radius = math::Vector4f(0.0f, 0.0f, 0.0f, 1.7f);
+                        tpl.local_bound_extents = math::Vector4f(1.0f, 1.0f, 1.0f, 0.0f);
+                        ok = Check(ssbo_registry->Write(
+                            scene::GlobalSSBOType::ModelTemplatePool, template_id, tpl),
+                                   "d2 template bounds write") && ok;
+
+                        auto set_matrices = [&](const glm::mat4 &ma, const glm::mat4 &mb)
+                        {
+                            const glm::mat4 mm[2] = { ma, mb };
+                            if (void *mapped = external_matrices->Map(0u, bytes))
+                            {
+                                memcpy(mapped, mm, bytes);
+                                external_matrices->Unmap();
+                            }
+                        };
+                        const uint32_t slot = world->Runner().GetFrameIndex() % GPUCullSystem::kCullSubmissionSlots;
+                        auto read_dec = [&](const uint32_t inst, scene::ModelBatchExtensionDesc &ext,
+                                            scene::ModelBatchDecision &dec) -> bool
+                        {
+                            cull->GetModelBatchExtension(0u, static_cast<uint32_t>(batch_eid.index), ext);
+                            return cull->ReadbackModelBatchDecision(slot, 0u,
+                                static_cast<uint32_t>(ext.reserved) + inst, dec);
+                        };
+
+                        batch->enable_dither_crossfade = true;
+                        set_matrices(glm::translate(glm::mat4(1.0f), glm::vec3(12.0f, 0.0f, 0.0f)),
+                                     glm::translate(glm::mat4(1.0f), glm::vec3(-20.0f, 0.0f, 0.0f)));
+                        Readback d2_nearfar_rb;
+                        ok = ok && RenderAndRead(world, camera, target, d2_nearfar_rb);
+                        scene::ModelBatchExtensionDesc d2_ext{};
+                        scene::ModelBatchDecision d2_near{};
+                        scene::ModelBatchDecision d2_far{};
+                        const bool d2_r0 = read_dec(0u, d2_ext, d2_near);
+                        const bool d2_r1 = read_dec(1u, d2_ext, d2_far);
+                        GLogInfo("[ImpostorGpuBatchGPU] d2 near(state=%u,w=%u,ratio=%.3f) far(state=%u,w=%u,ratio=%.3f)",
+                                 d2_near.state, d2_near.weight_q9, d2_near.screen_ratio,
+                                 d2_far.state, d2_far.weight_q9, d2_far.screen_ratio);
+                        ok = Check(d2_r0 && d2_r1
+                                && d2_near.state == static_cast<uint32_t>(scene::ModelBatchDecisionState::Model)
+                                && d2_near.reason == 0u && d2_near.weight_q9 == 511u
+                                && d2_near.screen_ratio > 0.14f
+                                && d2_far.state == static_cast<uint32_t>(scene::ModelBatchDecisionState::Impostor)
+                                && d2_far.reason == 0u && d2_far.weight_q9 == 1u
+                                && d2_far.screen_ratio < 0.10f,
+                                   "crossfade mode classifies near Model and far Impostor") && ok;
+
+                        set_matrices(glm::translate(glm::mat4(1.0f), glm::vec3(12.0f, 0.0f, 0.0f)),
+                                     glm::mat4(1.0f));
+                        Readback d2_band_rb;
+                        ok = ok && RenderAndRead(world, camera, target, d2_band_rb);
+                        scene::ModelBatchDecision d2_band{};
+                        const bool d2_r2 = read_dec(1u, d2_ext, d2_band);
+                        GLogInfo("[ImpostorGpuBatchGPU] d2 band(state=%u,w=%u,ratio=%.3f)",
+                                 d2_band.state, d2_band.weight_q9, d2_band.screen_ratio);
+                        ok = Check(d2_r2
+                                && d2_band.state == static_cast<uint32_t>(scene::ModelBatchDecisionState::Crossfade)
+                                && d2_band.reason == 0u
+                                && d2_band.screen_ratio > 0.10f && d2_band.screen_ratio < 0.14f
+                                && d2_band.weight_q9 > 1u && d2_band.weight_q9 < 511u,
+                                   "crossfade band yields bidirectional Crossfade weight") && ok;
+
+                        // Hysteresis with crossfade disabled.
+                        batch->enable_dither_crossfade = false;
+                        const glm::mat4 near_m = glm::translate(glm::mat4(1.0f), glm::vec3(12.0f, 0.0f, 0.0f));
+                        const glm::mat4 band_m = glm::mat4(1.0f);
+                        const glm::mat4 far_m = glm::translate(glm::mat4(1.0f), glm::vec3(-20.0f, 0.0f, 0.0f));
+                        const uint32_t expect_states[5] = {
+                            static_cast<uint32_t>(scene::ModelBatchDecisionState::Impostor),
+                            static_cast<uint32_t>(scene::ModelBatchDecisionState::Impostor),
+                            static_cast<uint32_t>(scene::ModelBatchDecisionState::Model),
+                            static_cast<uint32_t>(scene::ModelBatchDecisionState::Model),
+                            static_cast<uint32_t>(scene::ModelBatchDecisionState::Impostor)
+                        };
+                        const glm::mat4 seq[5] = { far_m, band_m, near_m, band_m, far_m };
+                        for (uint32_t s = 0; s < 5u && ok; ++s)
+                        {
+                            set_matrices(near_m, seq[s]);
+                            Readback hyst_rb;
+                            ok = ok && RenderAndRead(world, camera, target, hyst_rb);
+                            scene::ModelBatchDecision hdec{};
+                            const bool hr = read_dec(1u, d2_ext, hdec);
+                            ok = Check(hr && hdec.state == expect_states[s]
+                                    && hdec.reason == 0u
+                                    && hdec.weight_q9 == (expect_states[s] ==
+                                        static_cast<uint32_t>(scene::ModelBatchDecisionState::Impostor) ? 1u : 511u),
+                                       "enter/exit hysteresis keeps state across band") && ok;
+                            if (!hr || hdec.state != expect_states[s])
+                                GLogInfo("[ImpostorGpuBatchGPU] d2 hysteresis step=%u got state=%u ratio=%.3f",
+                                         s, hdec.state, hdec.screen_ratio);
+                        }
+
+                        batch->enable_dither_crossfade = false;
+                        set_matrices(matrices[0], matrices[1]);
+                        ok = Check(ssbo_registry->Write(
+                            scene::GlobalSSBOType::ModelTemplatePool, template_id, orig_copy2),
+                                   "d2 restore template bounds") && ok;
+                    }
+                }
+
                 if (batch && batch_system)
                 {
                     // Baseline observation: moving only the carrier entity away from the

@@ -148,6 +148,22 @@ namespace hgl::scene
     /// Classify params.flags: bounds are missing/untrusted, keep the model
     /// representation without inventing a bounding box.
     inline constexpr uint32_t kModelBatchClassifyFlagBoundsMissing = 1u;
+    /// Classify params.flags: enable bidirectional dither crossfade in the
+    /// transition band; without it enter/exit hysteresis selects pure states.
+    inline constexpr uint32_t kModelBatchClassifyFlagCrossfade = 2u;
+
+    /// Persistent GPU LOD history per decision slot (16 B). State is validated
+    /// against topology_generation before reuse so reordering/replacement starts
+    /// from Model instead of inheriting stale hysteresis.
+    struct alignas(16) ModelBatchHistoryEntry
+    {
+        uint32_t state = 0u;
+        uint32_t reserved = 0u;
+        uint64_t topology_generation = 0u;
+    };
+    static_assert(sizeof(ModelBatchHistoryEntry) == 16 &&
+                  alignof(ModelBatchHistoryEntry) == 16,
+                  "ModelBatchHistoryEntry ABI must be 16 bytes");
 
     struct alignas(16) ModelBatchClassifyParams
     {

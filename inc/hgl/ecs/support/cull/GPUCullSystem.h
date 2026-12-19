@@ -370,6 +370,7 @@ namespace hgl::ecs
             uint64_t row_addr = 0u;
             uint64_t command_addr = 0u;
             uint64_t counter_addr = 0u;
+            uint64_t history_addr = 0u;
         };
         bool IsModelBatchGpuOutputReady() const { return model_batch_output_ready_; }
         ModelBatchGpuOutputRegion GetModelBatchGpuOutputRegion(uint32_t slot, uint32_t pass) const;
@@ -719,6 +720,10 @@ namespace hgl::ecs
         uint64_t model_batch_params_addr_ = 0;
         /// Set when the last WriteModelExpansionArena failed to upload params.
         bool model_batch_params_upload_failed_[kArenaPasses] = {};
+        /// Persistent per-slot LOD history (state + topology generation).
+        vk::Buffer *model_batch_history_buffer_ = nullptr;
+        BufferHandle model_batch_history_handle_;
+        uint64_t model_batch_history_addr_ = 0;
         ValueArray<ModelBatchClassifyRequest> model_batch_classify_requests_[kArenaPasses];
         bool CreateModelBatchClassifyPipeline();
         void InvalidateModelBatchPassExtensions(uint32_t pass_index);
