@@ -196,6 +196,26 @@ int main()
                "ModelExpansionArena extended fields must fit the aligned frame-slot header"))
         return 1;
 
+    {
+        GPUCullSystem cull;
+        const uint32_t capacity = hgl::scene::kModelExpansionBatchMatrixCapacity;
+        hgl::ValueArray<hgl::math::Matrix4f> mats;
+        mats.Resize(static_cast<int>(capacity));
+        const bool filled = mats.GetCount() == static_cast<int>(capacity) && mats.GetData() != nullptr;
+        cull.ResetModelBatches();
+        const bool reject_over = !cull.SetModelBatchMatrices(0u, mats.GetData(), capacity + 1u, nullptr);
+        const bool accept_full = cull.SetModelBatchMatrices(0u, mats.GetData(), capacity, nullptr);
+        const bool reject_second = !cull.SetModelBatchMatrices(1u, mats.GetData(), 1u, nullptr);
+        const bool reject_null = !cull.SetModelBatchMatrices(2u, nullptr, 1u, nullptr);
+        const bool reject_ext_over = !cull.SetModelBatchExternalMatrices(3u, 0x1000u, capacity + 1u, 0u);
+        const bool accept_ext = cull.SetModelBatchExternalMatrices(3u, 0x1000u, 4u, 0u);
+        if (!Check(filled && reject_over && accept_full && reject_second && reject_null
+                   && reject_ext_over && accept_ext,
+                   "model batch capacity must reject per-batch overflow, aggregate overflow and null matrices"))
+            return 1;
+        GLogInfo("[TestCullOutputStreamContract] model batch capacity checks passed (capacity=%u)", capacity);
+    }
+
     GLogInfo("[TestCullOutputStreamContract] stream, phase, push-constant, and arena ABI contracts passed");
     return 0;
 }

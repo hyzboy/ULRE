@@ -52,6 +52,15 @@ namespace hgl::ecs
         uint32_t GetShadowImpostorSlotCount(const EntityID entity) const;
 
     private:
+        struct CameraLodState
+        {
+            uint64_t camera_key = 0u;
+            ValueArray<uint8_t> states;
+            UnorderedMap<uint64_t, uint8_t> id_states;
+            bool stable_id_mode = false;
+            uint32_t state_count = 0u;
+        };
+
         struct BatchState
         {
             EntityID entity{};
@@ -72,11 +81,16 @@ namespace hgl::ecs
             uint32_t fallback_count = 0u;
             ModelBatchUploadState upload_state = ModelBatchUploadState::NotBatch;
             bool seen = false;
+            /// 每相机独立迟滞状态（最多缓存 8 个相机）；工作副本在 states/id_states。
+            ManagedArray<CameraLodState> camera_lod_states;
+            uint64_t active_camera_key = 0u;
         };
 
         BatchState *FindState(const EntityID entity) const;
         BatchState &EnsureState(const EntityID entity);
         void DestroyState(BatchState &state);
+        void ClearCameraLodStates(BatchState &state);
+        void SwitchCameraLodState(BatchState &state, uint64_t camera_key);
         bool RecreateBillboard(BatchState &state, scene::GraphicsContext *graphics,
                                InstanceRenderPipeline *pipeline, uint32_t needed);
 

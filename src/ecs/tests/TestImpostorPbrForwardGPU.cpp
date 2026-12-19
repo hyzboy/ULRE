@@ -24,6 +24,7 @@
 #include<hgl/scene/impostor/ImpostorJob.h>
 #include<hgl/scene/ssbo/MaterialDataRows.h>
 #include<hgl/scene/ssbo/InstanceCustomData.h>
+#include<hgl/scene/ubo/ModelExpansionArena.h>
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/vk/Device.h>
 #include<hgl/utf.h>
@@ -1507,6 +1508,85 @@ namespace
                     && count_model_pixels(missing_rb) > 64u,
                        "unavailable Impostor asset keeps both real models visible") && ok;
             batch_comp->impostor_asset_uri.Clear();
+            batch_comp->impostor_snapshot = lod_snap;
+
+            // IX04: multi-camera independent hysteresis.
+            {
+                Entity *camera_b_entity = world->CreateEntity<Entity>("BatchSecondaryCamera");
+                CameraComponent *camera_b = camera_b_entity ? world->GetOrCreateCamera(camera_b_entity) : nullptr;
+                ok = Check(camera_b != nullptr, "secondary batch camera creation") && ok;
+                batch_comp->ClearMatrices();
+                batch_comp->AddMatrix(id_mid, 7001u);
+                ConfigureCamera(camera, target, glm::vec3(12.0f, 0.0f, 0.0f), glm::vec3(0.0f),
+                                glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(-1.0f, 0.0f, 0.0f), projection);
+                if (camera_b)
+                {
+                    ConfigureCamera(camera_b, target, glm::vec3(35.0f, 0.0f, 0.0f), glm::vec3(0.0f),
+                                    glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(-1.0f, 0.0f, 0.0f), projection);
+                    camera_b->is_main_camera = false;
+                    Readback cam_rb;
+                    ok = RenderAndRead(world, camera, target, cam_rb) && ok;
+                    ok = Check(!batch_system->IsSlotImpostor(be, 0u),
+                               "camera A holds model inside hysteresis band") && ok;
+                    ok = RenderAndRead(world, camera_b, target, cam_rb) && ok;
+                    ok = Check(batch_system->IsSlotImpostor(be, 0u),
+                               "camera B enters impostor independently of camera A") && ok;
+                    ok = RenderAndRead(world, camera, target, cam_rb) && ok;
+                    ok = Check(!batch_system->IsSlotImpostor(be, 0u),
+                               "camera A keeps its own model hysteresis after camera B") && ok;
+                    ok = RenderAndRead(world, camera_b, target, cam_rb) && ok;
+                    ok = Check(batch_system->IsSlotImpostor(be, 0u),
+                               "camera B keeps its own impostor hysteresis after camera A") && ok;
+                }
+                if (camera_b_entity)
+                    world->DestroyEntity(camera_b_entity->GetEntityID());
+            }
+
+            // IX04: non-centre anchor participates in both classification and placement.
+            {
+                batch_comp->ClearMatrices();
+                batch_comp->AddMatrix(glm::translate(glm::mat4(1.0f), glm::vec3(4.0f, 0.0f, 0.0f)), 7101u);
+                lod_snap->anchor = glm::vec3(4.0f, 0.0f, 0.0f);
+                batch_comp->lod_enter_screen_ratio = 0.25f;
+                batch_comp->lod_exit_screen_ratio = 0.35f;
+                ConfigureCamera(camera, target, glm::vec3(12.0f, 0.0f, 0.0f), glm::vec3(0.0f),
+                                glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(-1.0f, 0.0f, 0.0f), projection);
+                Readback anchor_rb;
+                ok = RenderAndRead(world, camera, target, anchor_rb) && ok;
+                uint32_t anchor_red = 0u;
+                if (anchor_rb.valid)
+                    for (uint32_t y = 0u; y < kSize; ++y)
+                        for (uint32_t x = 0u; x < kSize; ++x)
+                        {
+                            const Rgb c = PixelColor(anchor_rb, x, y);
+                            if (c.r > 0.08f && c.r > c.g * 2.0f && c.r > c.b * 2.0f) ++anchor_red;
+                        }
+                ok = Check(batch_system->IsSlotImpostor(be, 0u)
+                        && batch_system->GetImpostorInstanceCount(be) == 1u && anchor_red > 20u,
+                           "non-centre anchor is applied to batch classification and placement") && ok;
+                lod_snap->anchor = glm::vec3(0.0f);
+                batch_comp->lod_enter_screen_ratio = 0.15f;
+                batch_comp->lod_exit_screen_ratio = 0.30f;
+            }
+
+            // IX04: over-capacity CPU batch fails safely before allocating billboards.
+            {
+                batch_comp->ClearMatrices();
+                const uint32_t over = scene::kModelExpansionBatchMatrixCapacity + 1u;
+                for (uint32_t i = 0u; i < over; ++i)
+                    batch_comp->AddMatrix(glm::translate(glm::mat4(1.0f), glm::vec3(4.0f, 0.0f, 0.0f)),
+                                          100000u + i);
+                ConfigureCamera(camera, target, glm::vec3(12.0f, 0.0f, 0.0f), glm::vec3(0.0f),
+                                glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(-1.0f, 0.0f, 0.0f), projection);
+                Readback cap_rb;
+                ok = RenderAndRead(world, camera, target, cap_rb) && ok;
+                ok = Check(batch_system->GetUploadState(be) == ModelBatchUploadState::CapacityExceeded
+                        && batch_system->GetModelInstanceCount(be) == 0u
+                        && batch_system->GetImpostorInstanceCount(be) == 0u
+                        && count_model_pixels(cap_rb) == 0u,
+                           "over-capacity batch fails safely without drawing") && ok;
+                batch_comp->ClearMatrices();
+            }
 
             // Batch shadow sources: near real models and far light-direction Impostor
             // projections are mutually exclusive; crossfade keeps the real-model shadow.

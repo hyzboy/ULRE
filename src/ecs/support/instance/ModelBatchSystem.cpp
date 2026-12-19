@@ -45,7 +45,72 @@ namespace hgl::ecs
         state.next_id_states.Clear();
         state.stable_id_mode = false;
         state.state_count = 0u;
+        ClearCameraLodStates(state);
         state.upload_state = ModelBatchUploadState::NotBatch;
+    }
+
+    void ModelBatchBuildSystem::ClearCameraLodStates(BatchState &state)
+    {
+        state.camera_lod_states.Clear();
+        state.active_camera_key = 0u;
+    }
+
+    void ModelBatchBuildSystem::SwitchCameraLodState(BatchState &state, const uint64_t camera_key)
+    {
+        if (state.active_camera_key == camera_key || camera_key == 0u)
+            return;
+        auto copy_states = [](const ValueArray<uint8_t> &src, ValueArray<uint8_t> &dst)
+        {
+            dst.Clear();
+            for (int i = 0; i < src.GetCount(); ++i)
+                dst.Add(src[i]);
+        };
+        auto copy_id_map = [](const UnorderedMap<uint64_t, uint8_t> &src,
+                              UnorderedMap<uint64_t, uint8_t> &dst)
+        {
+            dst.Clear();
+            for (const auto &kv : src)
+                dst.Add(kv.first, kv.second);
+        };
+        auto find_entry = [&](const uint64_t key) -> CameraLodState *
+        {
+            for (int i = 0; i < state.camera_lod_states.GetCount(); ++i)
+                if (state.camera_lod_states[i] && state.camera_lod_states[i]->camera_key == key)
+                    return state.camera_lod_states[i];
+            return nullptr;
+        };
+        if (state.active_camera_key != 0u)
+        {
+            CameraLodState *current = find_entry(state.active_camera_key);
+            if (!current)
+            {
+                current = new CameraLodState();
+                current->camera_key = state.active_camera_key;
+                if (state.camera_lod_states.GetCount() >= 8)
+                    state.camera_lod_states.DeleteAt(0);
+                state.camera_lod_states.Add(current);
+            }
+            copy_states(state.states, current->states);
+            copy_id_map(state.id_states, current->id_states);
+            current->stable_id_mode = state.stable_id_mode;
+            current->state_count = state.state_count;
+        }
+        if (CameraLodState *next = find_entry(camera_key))
+        {
+            copy_states(next->states, state.states);
+            copy_id_map(next->id_states, state.id_states);
+            state.stable_id_mode = next->stable_id_mode;
+            state.state_count = next->state_count;
+        }
+        else
+        {
+            state.states.Clear();
+            state.id_states.Clear();
+            state.next_id_states.Clear();
+            state.stable_id_mode = false;
+            state.state_count = 0u;
+        }
+        state.active_camera_key = camera_key;
     }
 
     void ModelBatchBuildSystem::Clear()
@@ -370,6 +435,7 @@ namespace hgl::ecs
                 state.next_id_states.Clear();
                 state.stable_id_mode = false;
                 state.state_count = 0u;
+                ClearCameraLodStates(state);
             };
             auto fail_batch = [&](const ModelBatchUploadState reason)
             {
@@ -427,6 +493,11 @@ namespace hgl::ecs
                 fail_batch(ModelBatchUploadState::Empty);
                 continue;
             }
+            if (count > scene::kModelExpansionBatchMatrixCapacity)
+            {
+                fail_batch(ModelBatchUploadState::CapacityExceeded);
+                continue;
+            }
 
             if (!context->Spatial().IsEntityVisible(eid))
             {
@@ -473,6 +544,7 @@ namespace hgl::ecs
                     state.next_id_states.Clear();
                     state.stable_id_mode = false;
                     state.state_count = 0u;
+                    ClearCameraLodStates(state);
                 }
                 state.snapshot = override_snapshot;
             }
@@ -506,6 +578,7 @@ namespace hgl::ecs
                             state.next_id_states.Clear();
                             state.stable_id_mode = false;
                             state.state_count = 0u;
+                            ClearCameraLodStates(state);
                         }
                     }
                     else
@@ -549,6 +622,7 @@ namespace hgl::ecs
             }
             if (state.billboard)
                 state.billboard->SetEnabled(true);
+            SwitchCameraLodState(state, reinterpret_cast<uint64_t>(camera));
             // Hysteresis state migrates by stable instance ID when every CPU slot
             // carries a unique non-zero ID. Without IDs (or with duplicate/zero IDs)
             // it degrades to slot-positional state that resets when the count changes.
@@ -595,9 +669,10 @@ namespace hgl::ecs
             for (uint32_t k = 0u; k < count; ++k)
             {
                 const glm::mat4 m = matrices[k];
+                const glm::mat4 anchored = m * anchor_inv;
                 float ratio = 0.0f;
                 const bool ratio_valid = ComputeImpostorScreenRatio(
-                    state.snapshot->bounds, m, view_projection, viewport.width, viewport.height, ratio);
+                    state.snapshot->bounds, anchored, view_projection, viewport.width, viewport.height, ratio);
                 const bool was_impostor = state.states[static_cast<int>(k)] != 0u;
                 bool use_impostor = false;
                 const bool invalid_classification = !ratio_valid || !(ratio > 0.0f);
@@ -623,7 +698,7 @@ namespace hgl::ecs
                 }
                 const float stored_alpha = (use_impostor && config.enable_dither_crossfade
                     && alpha > 0.0f && alpha < 1.0f) ? alpha : 1.0f;
-                const bool transform_ok = state.billboard->SetInstanceTransform(k, m * anchor_inv);
+                const bool transform_ok = state.billboard->SetInstanceTransform(k, anchored);
                 const bool alpha_ok = state.billboard->SetInstanceCrossfadeAlpha(k, stored_alpha);
                 const bool enable_ok = state.billboard->SetInstanceEnabled(k, use_impostor);
                 state.states[static_cast<int>(k)] =
