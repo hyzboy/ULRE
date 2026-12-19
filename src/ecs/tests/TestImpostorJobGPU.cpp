@@ -339,6 +339,9 @@ int main()
             SharedPtr<ImpostorSnapshot> partial_snap = manager.GetPublishedSnapshot("JobOnDemand");
             ok = Check(partial_snap && partial_snap->IsValid() && partial_snap->GetReadyViewCount() == 2u,
                        "partial on-demand snapshot published safely") && ok;
+            ok = Check(manager.ActiveJobCount() == 0u
+                    && manager.ResidentEstimatedBytes() >= partial_snap->GetTextureBytes(),
+                       "idle partial cache releases active slot but remains charged as resident") && ok;
             const SharedPtr<ImpostorSnapshot> alias_snap = manager.GetPublishedSnapshot("JobOnDemandAlias");
             ok = Check(alias_snap == partial_snap, "shared alias resolves the same published snapshot") && ok;
             if (partial_snap)

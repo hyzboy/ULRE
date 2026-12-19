@@ -50,6 +50,13 @@ namespace hgl::scene::impostor
                 channel_shares[i] = ResourceHolderShare<TextureAssetTag>();
             }
         }
+        if (!borrowed_channels && !storage && owner)
+        {
+            vk::TextureOwner *texture_owner = owner;
+            for (uint32_t i = 0u; i < kImpostorChannelCount; ++i)
+                if (channels[i])
+                    texture_owner->DestroyOwnedTexture(channels[i]);
+        }
         for (uint32_t i = 0u; i < kImpostorChannelCount; ++i)
             channels[i] = nullptr;
     }
@@ -178,8 +185,6 @@ namespace hgl::scene::impostor
     {
         if (snapshot_id == 0u || job_id == 0u || !owner)
             return false;
-        if (!borrowed_channels && !storage)
-            return false;
         if (spec.schema != kImpostorSpecSchema || spec.width == 0u || spec.height == 0u
          || !ValidateSpecChannelFormats(spec))
             return false;
@@ -233,12 +238,14 @@ namespace hgl::scene::impostor
             uint32_t total_views = 0u;
             uint32_t completed_views = 0u;
             uint64_t capture_invocations = 0u;
+            uint64_t capture_attempts = 0u;
             uint64_t source_key = 0u;
             uint64_t estimated_bytes = 0u;
             ImpostorViewLayout layout;
             ValueArray<ImpostorViewState> view_states;
             ValueArray<float> view_priorities;
             ValueArray<uint32_t> view_ages;
+            ValueArray<uint8_t> view_failures;
             ManagedArray<AnsiString> published_names;
             AutoDelete<ImpostorCaptureRenderer> renderer;
             SharedPtr<ImpostorSnapshot> building;
@@ -261,6 +268,8 @@ namespace hgl::scene::impostor
         uint64_t total_budget_bytes = kDefaultTotalBudgetBytes;
         uint32_t max_active_jobs = kDefaultMaxActiveJobs;
         uint32_t max_captures_per_step = 0u;
+        uint32_t schedule_cursor = 0u;
+        static constexpr uint8_t kMaxViewCaptureFailures = 3u;
 
         Job *FindJob(const uint64_t job_id)
         {
@@ -290,16 +299,54 @@ namespace hgl::scene::impostor
             return bytes;
         }
 
+        static bool HasPendingViews(const Job &job)
+        {
+            for (int i = 0; i < job.view_states.GetCount(); ++i)
+                if (job.view_states[i] == ImpostorViewState::Queued || job.view_states[i] == ImpostorViewState::Capturing)
+                    return true;
+            return false;
+        }
+
+        static bool IsActiveJob(const Job &job)
+        {
+            if (job.status == ImpostorStatus::Queued)
+                return true;
+            return job.status == ImpostorStatus::Capturing
+                && (job.request.spec.strategy != ImpostorGenerationStrategy::OnDemand || HasPendingViews(job));
+        }
+
         uint32_t ActiveCount() const
         {
             uint32_t count = 0u;
             for (int i = 0; i < jobs.GetCount(); ++i)
-            {
-                const ImpostorStatus state = jobs[i]->status;
-                if (state == ImpostorStatus::Queued || state == ImpostorStatus::Capturing)
+                if (IsActiveJob(*jobs[i]))
                     ++count;
-            }
             return count;
+        }
+
+        uint64_t ResidentBytes() const
+        {
+            ValueArray<ImpostorSnapshotStorage *> seen;
+            uint64_t bytes = 0u;
+            auto include = [&](const SharedPtr<ImpostorSnapshot> &snap)
+            {
+                if (!snap || snap->borrowed_channels || !snap->storage)
+                    return;
+                ImpostorSnapshotStorage *key = static_cast<ImpostorSnapshotStorage *>(snap->storage);
+                for (int i = 0; i < seen.GetCount(); ++i)
+                    if (seen[i] == key)
+                        return;
+                seen.Add(key);
+                bytes += snap->GetTextureBytes();
+            };
+            for (int i = 0; i < jobs.GetCount(); ++i)
+            {
+                include(jobs[i]->building);
+                include(jobs[i]->snapshot);
+            }
+            for (int i = 0; i < published.GetCount(); ++i)
+                include(published[i]->snapshot);
+            return bytes;
         }
 
         void Fail(Job &job, const ImpostorStatusReason why)
@@ -508,6 +555,8 @@ namespace hgl::scene::impostor
 
         bool Advance(Job &job, const uint32_t max_captures_allowed, uint32_t &used_captures)
         {
+            uint32_t capture_budget = max_captures_allowed;
+            uint32_t local_used = 0u;
             if (job.status == ImpostorStatus::Queued)
             {
                 job.renderer = new ImpostorCaptureRenderer(gc, scratch_pool);
@@ -528,6 +577,12 @@ namespace hgl::scene::impostor
                 }
                 job.building = building;
                 job.status = ImpostorStatus::Capturing;
+                // 初始化本身也是本步有界 GPU 工作；不能用无限捕获预算绕过节流。
+                ++used_captures;
+                ++local_used;
+                if (capture_budget <= 1u)
+                    return true;
+                --capture_budget;
             }
             if (job.status != ImpostorStatus::Capturing || !job.building)
                 return false;
@@ -535,8 +590,8 @@ namespace hgl::scene::impostor
             if (job.request.spec.strategy == ImpostorGenerationStrategy::OnDemand)
             {
                 uint32_t budget = job.request.views_per_step > 0u ? job.request.views_per_step : 1u;
-                if (max_captures_allowed < budget)
-                    budget = max_captures_allowed;
+                if (capture_budget < budget)
+                    budget = capture_budget;
                 for (uint32_t step = 0u; step < budget; ++step)
                 {
                     int best_idx = -1;
@@ -563,11 +618,18 @@ namespace hgl::scene::impostor
                     job.view_states[best_idx] = ImpostorViewState::Capturing;
                     job.building->view_states[best_idx] = ImpostorViewState::Capturing;
                     ImpostorStatusReason reason = ImpostorStatusReason::None;
+                    ++job.capture_attempts;
+                    ++used_captures;
+                    ++local_used;
                     if (!job.renderer->CaptureViewToTextures(layer, job.building->channels, &reason))
                     {
                         job.view_states[best_idx] = ImpostorViewState::Failed;
                         job.building->view_states[best_idx] = ImpostorViewState::Failed;
+                        if (job.view_failures[best_idx] < 255u)
+                            ++job.view_failures[best_idx];
                         job.reason = reason;
+                        if (local_used >= capture_budget)
+                            break;
                         continue;
                     }
                     job.view_states[best_idx] = ImpostorViewState::Ready;
@@ -575,7 +637,6 @@ namespace hgl::scene::impostor
                     job.view_ages[best_idx] = 0u;
                     ++job.completed_views;
                     ++job.capture_invocations;
-                    ++used_captures;
 
                     SharedPtr<ImpostorSnapshot> version = SnapshotCurrentStates(job);
                     if (version && version->IsValid())
@@ -598,12 +659,15 @@ namespace hgl::scene::impostor
             uint32_t count = job.request.views_per_step;
             if (count == 0u || count > remaining)
                 count = remaining;
-            if (max_captures_allowed < count)
-                count = max_captures_allowed;
+            if (capture_budget < count)
+                count = capture_budget;
             for (uint32_t i = 0u; i < count; ++i)
             {
                 const uint32_t layer = job.completed_views;
                 ImpostorStatusReason reason = ImpostorStatusReason::None;
+                ++job.capture_attempts;
+                ++used_captures;
+                ++local_used;
                 if (!job.renderer->CaptureViewToTextures(layer, job.building->channels, &reason))
                 {
                     Fail(job, reason);
@@ -613,7 +677,6 @@ namespace hgl::scene::impostor
                 job.building->view_states[static_cast<int>(layer)] = ImpostorViewState::Ready;
                 ++job.completed_views;
                 ++job.capture_invocations;
-                ++used_captures;
             }
             if (job.completed_views >= job.total_views)
             {
@@ -673,7 +736,7 @@ namespace hgl::scene::impostor
             }
             estimated_bytes = per_view_bytes * static_cast<uint64_t>(layout.views.GetCount());
             if (estimated_bytes > request.max_bytes || estimated_bytes > total_budget_bytes
-             || ActiveBytes() > total_budget_bytes - estimated_bytes)
+             || ResidentBytes() > total_budget_bytes - estimated_bytes)
             {
                 if (reason) *reason = ImpostorStatusReason::OutOfMemory;
                 return false;
@@ -819,11 +882,13 @@ namespace hgl::scene::impostor
         job->view_states.Resize(static_cast<int>(job->total_views));
         job->view_priorities.Resize(static_cast<int>(job->total_views));
         job->view_ages.Resize(static_cast<int>(job->total_views));
+        job->view_failures.Resize(static_cast<int>(job->total_views));
         for (int i = 0; i < static_cast<int>(job->total_views); ++i)
         {
             job->view_states[i] = ImpostorViewState::Missing;
             job->view_priorities[i] = 0.0f;
             job->view_ages[i] = 0u;
+            job->view_failures[i] = 0u;
         }
         return job->id;
     }
@@ -892,6 +957,8 @@ namespace hgl::scene::impostor
                 job->view_priorities[idx] = priority;
             return true;
         }
+        if (st == ImpostorViewState::Failed && job->view_failures[idx] >= Impl::kMaxViewCaptureFailures)
+            return false;
         job->view_states[idx] = ImpostorViewState::Queued;
         job->view_priorities[idx] = priority;
         job->view_ages[idx] = 0u;
@@ -1008,17 +1075,30 @@ namespace hgl::scene::impostor
         uint32_t used_captures = 0u;
         const uint32_t global_cap = impl_->max_captures_per_step > 0u
             ? impl_->max_captures_per_step : UINT32_MAX;
-        for (int i = 0; i < impl_->jobs.GetCount(); ++i)
+        const int job_count = impl_->jobs.GetCount();
+        if (job_count <= 0)
+            return 0u;
+        const int start = static_cast<int>(impl_->schedule_cursor % static_cast<uint32_t>(job_count));
+        for (int offset = 0; offset < job_count && used_captures < global_cap; ++offset)
         {
-            Impl::Job *job = impl_->jobs[i];
+            const int index = (start + offset) % job_count;
+            Impl::Job *job = impl_->jobs[index];
             if (job->status != ImpostorStatus::Queued && job->status != ImpostorStatus::Capturing)
                 continue;
-            const uint32_t remaining_budget = used_captures < global_cap ? (global_cap - used_captures) : 0u;
-            if (remaining_budget == 0u && job->status == ImpostorStatus::Capturing)
+            if (job->status == ImpostorStatus::Capturing
+             && job->request.spec.strategy == ImpostorGenerationStrategy::OnDemand
+             && !Impl::HasPendingViews(*job))
+            {
+                ++advanced;
                 continue;
+            }
+            const uint32_t remaining_budget = global_cap - used_captures;
+            if (remaining_budget == 0u)
+                break;
             impl_->Advance(*job, remaining_budget, used_captures);
             ++advanced;
         }
+        impl_->schedule_cursor = static_cast<uint32_t>((start + 1) % job_count);
         return advanced;
     }
 
@@ -1148,6 +1228,7 @@ namespace hgl::scene::impostor
         out_info.requested_views = requested;
         out_info.ready_views = ready;
         out_info.capture_invocations = job->capture_invocations;
+        out_info.capture_attempts = job->capture_attempts;
         out_info.source_key = job->source_key;
         out_info.estimated_bytes = job->estimated_bytes;
         out_info.has_snapshot = job->snapshot && job->snapshot->IsValid();
@@ -1182,5 +1263,10 @@ namespace hgl::scene::impostor
     uint64_t ImpostorJobManager::ActiveEstimatedBytes() const
     {
         return impl_ ? impl_->ActiveBytes() : 0ull;
+    }
+
+    uint64_t ImpostorJobManager::ResidentEstimatedBytes() const
+    {
+        return impl_ ? impl_->ResidentBytes() : 0ull;
     }
 }

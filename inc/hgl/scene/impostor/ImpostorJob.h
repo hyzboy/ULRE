@@ -75,6 +75,7 @@ namespace hgl::scene::impostor
         uint32_t requested_views = 0u;
         uint32_t ready_views = 0u;
         uint64_t capture_invocations = 0u;
+        uint64_t capture_attempts = 0u;
         uint64_t source_key = 0u;
         uint64_t estimated_bytes = 0u;
         bool has_snapshot = false;
@@ -134,6 +135,8 @@ namespace hgl::scene::impostor
         bool HasPublishedSnapshot(const AnsiString &name) const;
         uint32_t ActiveJobCount() const;
         uint64_t ActiveEstimatedBytes() const;
+        /// 当前由生成/发布快照实际保活的纹理字节数（同一存储的多版本只计一次）。
+        uint64_t ResidentEstimatedBytes() const;
 
     private:
         struct Impl;
