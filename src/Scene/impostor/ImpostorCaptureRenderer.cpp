@@ -1489,7 +1489,7 @@ void main()
                         const bool has_unsupported = arow->clearcoat != 0.0f || arow->clearcoat_roughness != 0.0f
                             || arow->sheen_roughness != 0.0f || arow->sheen_color != 0u
                             || arow->anisotropy != 0.0f
-                            || (arow->subsurface_power != 0.0f && arow->subsurface_power != arow->thickness);
+                            || (arow->subsurface_power != arow->thickness);
                         if (has_unsupported
                          && spec.material_policy != ImpostorMaterialPolicy::ExplicitApproximate)
                         {

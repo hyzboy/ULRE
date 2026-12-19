@@ -10,6 +10,7 @@
 #include<hgl/io/FileInputStream.h>
 #include<hgl/io/FileOutputStream.h>
 #include<hgl/serialize/FlatCodec.h>
+#include<hgl/serialize/TomlCodec.h>
 #include<hgl/type/ValueArray.h>
 #include<hgl/util/hash/Hash.h>
 #include<hgl/vk/Format.h>
@@ -510,6 +511,26 @@ atlas_rows = 2
                        "schema 3 hand-authored atlas, bounds, unit and anchor parsed") && ok;
             if (!parsed)
                 GLogInfo("atlas parse error: %s", parse_error.c_str());
+            if (parsed)
+            {
+                AnsiString strict_hash, approx_hash, hash_error;
+                const bool strict_hash_ok = ComputeImpostorAssetContentHash(
+                    parsed_atlas, "XXH3-128", strict_hash, &hash_error);
+                parsed_atlas.material_policy = ImpostorMaterialPolicy::ExplicitApproximate;
+                const AnsiString toml = serialize::SaveToTomlText(parsed_atlas);
+                ImpostorSourceData reparsed;
+                AnsiString round_error;
+                const bool round_ok = !toml.IsEmpty()
+                    && toml.Contains("material_policy = \"explicit_approximate\"")
+                    && ParseImpostorAssetSourceText(toml.c_str(), toml.Length(), reparsed, &round_error)
+                    && reparsed.material_policy == ImpostorMaterialPolicy::ExplicitApproximate;
+                const bool hash_ok = strict_hash_ok
+                    && ComputeImpostorAssetContentHash(
+                        parsed_atlas, "XXH3-128", approx_hash, &hash_error)
+                    && !strict_hash.IsEmpty() && strict_hash != approx_hash;
+                ok = Check(round_ok, "explicit_approximate policy round-trips through schema 3 TOML") && ok;
+                ok = Check(hash_ok, "material policy participates in asset content fingerprint") && ok;
+            }
         }
 
         const char *unknown_key = R"toml(schema = 3
