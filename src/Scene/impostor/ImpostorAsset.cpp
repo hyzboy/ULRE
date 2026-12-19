@@ -536,9 +536,9 @@ namespace hgl::scene::impostor
                                     AnsiString *out_error)
     {
         ImpostorAssetError code = ImpostorAssetError::Ok;
-        if (source.schema < kImpostorAssetLegacySchema || source.schema > kImpostorAssetSchema)
+        if (source.schema != kImpostorAssetSchema)
             return Fail(code, ImpostorAssetError::InvalidSchema, out_error,
-                        "unsupported impostor asset schema (expected 1..3)");
+                        "unsupported source impostor schema (expected 3; author migration required)");
         if (source.unit.IsEmpty() && source.schema >= kImpostorAssetSchema)
             return Fail(code, ImpostorAssetError::InvalidSpec, out_error, "asset unit is empty");
         if (!IsFiniteVec3(source.anchor))
@@ -901,6 +901,29 @@ namespace hgl::scene::impostor
             SetError(out_error, "impostor source root must be a table");
             return false;
         }
+        const serialize::Value *schema_node = root.FindFieldExact("schema");
+        uint64_t declared_schema = 0u;
+        if (!schema_node)
+        {
+            SetError(out_error, "impostor source TOML is missing schema; author migration requires explicit "
+                                "schema = 3, unit, bounds and anchor");
+            return false;
+        }
+        if (!schema_node->IsInteger() || !schema_node->GetUInt(declared_schema))
+        {
+            SetError(out_error, "impostor source schema must be an unsigned integer");
+            return false;
+        }
+        if (declared_schema != kImpostorAssetSchema)
+        {
+            SetError(out_error, declared_schema < kImpostorAssetSchema
+                ? AnsiString("unsupported impostor asset schema ") + AnsiString::numberOf(declared_schema)
+                  + AnsiString("; author migration to schema 3 is required: explicitly set unit, "
+                               "bounds, anchor and verify views/channels, then rebake")
+                : AnsiString("unsupported impostor asset schema ") + AnsiString::numberOf(declared_schema)
+                  + AnsiString(" (expected 3)"));
+            return false;
+        }
         AnsiString key_error;
         if (!ValidateSourceTables(root, key_error))
         {
@@ -978,8 +1001,8 @@ namespace hgl::scene::impostor
         out.mode = source.mode;
         out.depth = source.depth;
         out.material_policy = source.material_policy;
-        out.unit = source.schema == kImpostorAssetLegacySchema ? AnsiString("legacy") : source.unit;
-        out.anchor = source.schema == kImpostorAssetLegacySchema ? hgl::math::Vector3f(0.0f) : source.anchor;
+        out.unit = source.unit;
+        out.anchor = source.anchor;
         out.view_distribution = source.view_distribution;
         out.azimuth_count = source.azimuth_count;
         out.elevation_count = source.elevation_count;

@@ -403,6 +403,27 @@ array_uri = "texarray:pack(testimp):image/ChannelShaded"
                     static_cast<int>(strlen(wrong_schema)), source, &error)
                 && !error.IsEmpty(), "wrong schema rejected") && ok;
 
+        const char *missing_schema = R"toml(name = "NoVersion"
+mode = "fixed_color"
+)toml";
+        error.Clear();
+        ok = Check(!ParseImpostorAssetSourceText(missing_schema,
+                    static_cast<int>(strlen(missing_schema)), source, &error)
+                && error.Contains("missing schema") && error.Contains("migration"),
+                   "missing TOML schema rejected with migration guidance") && ok;
+
+        for (const int legacy_schema : { 1, 2 })
+        {
+            char legacy_text[256];
+            snprintf(legacy_text, sizeof(legacy_text),
+                     "schema = %d\nname = \"Legacy\"\nunit = \"legacy\"\n", legacy_schema);
+            error.Clear();
+            ok = Check(!ParseImpostorAssetSourceText(legacy_text,
+                        static_cast<int>(strlen(legacy_text)), source, &error)
+                    && error.Contains("migration"),
+                       "legacy TOML schema requires explicit author migration") && ok;
+        }
+
         const char *schema3_atlas = R"toml(schema = 3
 name = "AtlasOak"
 mode = "fixed_color"
@@ -445,7 +466,7 @@ atlas_rows = 2
                 GLogInfo("atlas parse error: %s", parse_error.c_str());
         }
 
-        const char *unknown_key = R"toml(schema = 1
+        const char *unknown_key = R"toml(schema = 3
 name = "Bad"
 mode = "fixed_color"
 view_distribution = "horizontal_ring"
@@ -464,7 +485,7 @@ array_uri = "texarray:pack(testimp):image/ChannelShaded"
                     static_cast<int>(strlen(unknown_key)), source, &error)
                 && error.Contains("unknown root key"), "unknown root key rejected") && ok;
 
-        const char *bad_channel = R"toml(schema = 1
+        const char *bad_channel = R"toml(schema = 3
 name = "Bad"
 mode = "fixed_color"
 view_distribution = "horizontal_ring"
@@ -482,7 +503,7 @@ array_uri = "texarray:pack(testimp):image/ChannelShaded"
                     static_cast<int>(strlen(bad_channel)), source, &error),
                 "unsupported channel rejected") && ok;
 
-        const char *missing_pbr = R"toml(schema = 1
+        const char *missing_pbr = R"toml(schema = 3
 name = "Bad"
 mode = "pbr_surface"
 view_distribution = "horizontal_ring"
@@ -786,6 +807,28 @@ array_uri = "texarray:pack(testimp):image/ChannelShaded"
                 && exit_code == 0, "resync impostor after layer change") && ok;
         ok = Check(RunAssetBakeTool("--mount build/test_impostor_asset_mount.toml --only-impostor --force", exit_code)
                 && exit_code == 0, "bake after layer resync") && ok;
+
+        // Legacy/missing author versions fail before writing TOML or committing stamps.
+        const AnsiString current_author = ReadTextAnsi(RootPath("Probe.impostor.toml"));
+        const char *legacy_author = "schema = 2\nname = \"LegacyProbe\"\nunit = \"legacy\"\n";
+        ok = Check(WriteText(RootPath("Probe.impostor.toml"), legacy_author),
+                   "write legacy TOML fixture") && ok;
+        const char *legacy_checks[] = {
+            "--sync-impostor", "--check-impostor", "--only-impostor --force"
+        };
+        for (const char *check_args : legacy_checks)
+        {
+            char command[160];
+            snprintf(command, sizeof(command),
+                     "--mount build/test_impostor_asset_mount.toml %s", check_args);
+            ok = Check(RunAssetBakeTool(command, exit_code) && exit_code != 0,
+                       "legacy TOML rejected by sync/check/bake") && ok;
+            ok = Check(ReadTextAnsi(RootPath("Probe.impostor.toml")) == AnsiString(legacy_author),
+                       "rejected legacy TOML is not rewritten") && ok;
+        }
+        ok = Check(WriteText(RootPath("Probe.impostor.toml"), current_author.c_str())
+                && ReadTextAnsi(RootPath("Probe.impostor.toml")) == current_author,
+                   "restore migrated TOML fixture") && ok;
         return ok;
     }
 }
