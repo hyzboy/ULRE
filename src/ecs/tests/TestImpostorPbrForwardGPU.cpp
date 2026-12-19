@@ -5,11 +5,22 @@
 #include<hgl/ecs/components/CameraControlMode.h>
 #include<hgl/ecs/support/instance/InstanceRenderPipeline.h>
 #include<hgl/ecs/support/impostor/ImpostorBillboardBatch.h>
+#include<hgl/ecs/support/impostor/ImpostorLod.h>
+#include<hgl/ecs/components/GeometryData.h>
 #include<hgl/ecs/systems/render/light_shadow/LightSystem.h>
 #include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/asset/PrimitiveAsset.h>
+#include<hgl/scene/asset/GeometryAssetRegistry.h>
+#include<hgl/scene/geo/GeometryCreater.h>
+#include<hgl/scene/module/BufferManager.h>
+#include<hgl/scene/module/GlobalSSBOBufferRegistry.h>
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/scene/module/EnvironmentManager.h>
 #include<hgl/scene/impostor/ImpostorJob.h>
+#include<hgl/scene/ssbo/MaterialDataRows.h>
+#include<hgl/mtl/MaterialRecipe.h>
+#include<hgl/vk/Device.h>
+#include<hgl/utf.h>
 #include<hgl/vk/VKRenderTarget.h>
 #include<hgl/vk/VKTextureReadback.h>
 #include<hgl/vk/buffer/Buffer.h>
@@ -49,6 +60,44 @@ namespace
     bool Nearf(const float a, const float b, const float eps)
     {
         return std::fabs(a - b) <= eps;
+    }
+
+    Geometry *CreateModelQuadMesh(AppFramework &app, GraphicsContext *gc, const char *name)
+    {
+        auto *device = app.GetDevice();
+        auto *buffer_manager = gc ? gc->GetBufferManager() : nullptr;
+        auto *registry = gc ? gc->GetGeometryAssetRegistry() : nullptr;
+        if (!device || !buffer_manager || !registry)
+            return nullptr;
+        // YZ quad at x=0, facing +X, matching the +X Impostor view framing.
+        const float positions[18] = {
+            0.0f, -1.0f, -1.0f, 0.0f,  1.0f, -1.0f, 0.0f,  1.0f,  1.0f,
+            0.0f, -1.0f, -1.0f, 0.0f,  1.0f,  1.0f, 0.0f, -1.0f,  1.0f
+        };
+        const float normals[18] = {
+            1,0,0, 1,0,0, 1,0,0, 1,0,0, 1,0,0, 1,0,0
+        };
+        const float uvs[12] = {
+            0,1, 1,1, 1,0, 0,1, 1,0, 0,0
+        };
+        const GeometryVertexFormat format{
+            {graph::VertexSemantic::Position, VF_V3F},
+            {graph::VertexSemantic::Normal,   VF_V3F},
+            {graph::VertexSemantic::TexCoord, VF_V2F},
+        };
+        GeometryCreater creater(device, format, buffer_manager);
+        if (!creater.Init(AnsiString(name), 6u)
+         || !creater.WriteVertexAttribBuffer(graph::VertexSemantic::Position, VF_V3F, positions)
+         || !creater.WriteVertexAttribBuffer(graph::VertexSemantic::Normal, VF_V3F, normals)
+         || !creater.WriteVertexAttribBuffer(graph::VertexSemantic::TexCoord, VF_V2F, uvs))
+            return nullptr;
+        Geometry *geometry = creater.Create();
+        if (!geometry)
+            return nullptr;
+        return registry->AdoptRuntimeGeometry(
+            geometry,
+            ToU8String(AnsiString("runtime:PbrForward.") + AnsiString(name)),
+            "[ImpostorPbrForwardGPU]");
     }
 
     vk::Texture2DArray *CreateUploadedArray(TextureManager *tm, const char *name,
@@ -932,54 +981,157 @@ namespace
         return ok;
     }
 
-    bool TestCrossfadeDither(GraphicsContext *graphics, ECSContext *world, IRenderTarget *target,
-                             InstanceRenderPipeline *pipeline, CameraComponent *camera)
+    bool TestCrossfadeDither(AppFramework &app, GraphicsContext *graphics, ECSContext *world,
+                             IRenderTarget *target, InstanceRenderPipeline *pipeline,
+                             CameraComponent *camera, LightSystem *light)
     {
         bool ok = true;
         TextureManager *tm = graphics ? graphics->GetTextureManager() : nullptr;
+        auto *ssbo_registry = graphics ? graphics->GetGlobalSSBOBufferRegistry() : nullptr;
         SharedPtr<ImpostorSnapshot> snapshot = MakeSolidFixedSnapshot(tm, "CrossfadeFixed", 230u, 40u, 20u);
         ok = Check(snapshot && snapshot->IsValid(), "crossfade snapshot creation failed") && ok;
-        if (!ok)
-            return false;
+        const ::hgl::mtl::MaterialRecipe *loaded_recipe = graphics
+            ? graphics->FindOrLoadMaterialRecipe("DualWorldShadows.Lit") : nullptr;
+        Geometry *model_geo = CreateModelQuadMesh(app, graphics, "CrossfadeModelQuad");
+        ok = Check(loaded_recipe != nullptr && model_geo != nullptr && ssbo_registry != nullptr,
+                   "crossfade model fixture creation failed") && ok;
+        if (!ok) return false;
+        ::hgl::mtl::MaterialRecipe std_recipe = *loaded_recipe;
+        scene::GlobalSSBODataAccessor pbr_accessor = ssbo_registry->GetAccessor<scene::ssbo::PBRSurfaceRow>();
+        scene::ssbo::PBRSurfaceRow pbr{};
+        pbr.base_color = Color4f(1.0f, 1.0f, 1.0f, 1.0f);
+        pbr.roughness = 0.85f;
+        pbr.fresnel = 0.04f;
+        ok = Check(pbr_accessor && pbr_accessor.Write(pbr), "crossfade model material row") && ok;
+
+        Entity *model_entity = world->CreateEntity<Entity>("CrossfadeRealModel");
+        PrimitiveAsset model_asset(model_geo, &std_recipe, graph::PrimitiveType::Triangles);
+        ecs::GeometryData *geometry_data = model_entity ? world->GetOrCreateGeometryData(model_entity) : nullptr;
+        ecs::MaterialData *material_data = model_entity ? world->RenderData().GetOrCreateMaterialData(model_entity) : nullptr;
+        ok = Check(model_asset.IsValid() && geometry_data && material_data,
+                   "crossfade real model entity setup") && ok;
+        if (!ok || !model_entity) return false;
+        geometry_data->SetPrimitiveAsset(&model_asset);
+        MaterialData::MaterialDataAuthoringResource row_resource{};
+        row_resource = pbr_accessor.GetGlobalSSBOBinding();
+        ok = Check(material_data->SetDataResource(row_resource), "crossfade model material binding") && ok;
+        ok = Check(IsValidTransformID(world->Spatial().CreateTransform(model_entity->GetEntityID(), Mobility::Static)),
+                   "crossfade model transform") && ok;
+        if (auto *env = graphics->GetEnvironmentManager())
+            env->SetAmbientProvider(graph::kEnvProfileDefault, "ambient_light_none");
+        SetMainLight(light, glm::vec3(1.0f, 0.0f, 0.0f), 1.4f, 1.0f, 1.0f, 1.0f);
+
         const glm::mat4 model = glm::scale(glm::mat4(1.0f), glm::vec3(2.0f));
-        const glm::vec3 cam_pos(6.0f, 0.0f, 0.0f);
-        const glm::vec3 cam_up(0.0f, 0.0f, 1.0f);
-        const glm::mat4 projection = math::PerspectiveMatrixReversedZ(45.0f, 1.0f, 0.1f, 50.0f);
-        ConfigureCamera(camera, target, cam_pos, glm::vec3(0.0f), cam_up,
-                        glm::vec3(-1.0f, 0.0f, 0.0f), projection);
-        ImpostorBillboardCamera billboard;
-        billboard.position = cam_pos;
-        billboard.forward = glm::vec3(-1.0f, 0.0f, 0.0f);
+        const glm::mat4 projection = math::PerspectiveMatrixReversedZ(45.0f, 1.0f, 0.1f, 120.0f);
+        const ImpostorCaptureView &view0 = snapshot->layout.views[0];
         ImpostorBillboardBatch batch(graphics, pipeline, snapshot, "CrossfadeBatch", 1u);
-        ok = Check(batch.IsValid() && batch.AddInstance(model) == 0u
-                && batch.UpdateForCamera(billboard), "crossfade batch setup failed") && ok;
-        if (!ok)
-            return false;
-        auto count_covered = [&](Readback &rb) -> uint32_t
+        ok = Check(batch.IsValid() && batch.AddInstance(model) == 0u, "crossfade batch setup failed") && ok;
+        if (!ok) return false;
+
+        ImpostorLodConfig config;
+        config.enter_screen_ratio = 0.05f;
+        config.exit_screen_ratio = 0.40f;
+        config.enable_dither_crossfade = true;
+        ImpostorLodController controller(world, &batch, 0u, model_entity->GetEntityID(), config);
+        ok = Check(controller.IsValid(), "crossfade controller valid") && ok;
+        if (!ok) return false;
+
+        auto apply_distance = [&](const float distance, ImpostorBillboardCamera &out_billboard) -> bool
         {
-            uint32_t count = 0u;
-            for (uint32_t y = 0u; y < kSize; ++y)
-                for (uint32_t x = 0u; x < kSize; ++x)
+            const glm::vec3 cam_pos = view0.direction * distance;
+            const glm::vec3 cam_fwd = -view0.direction;
+            out_billboard = ImpostorBillboardCamera{};
+            out_billboard.position = cam_pos;
+            out_billboard.forward = cam_fwd;
+            ConfigureCamera(camera, target, cam_pos, glm::vec3(0.0f), view0.up, cam_fwd, projection);
+            const glm::mat4 vp = projection * math::LookAtMatrix(
+                math::Vector3f(cam_pos.x, cam_pos.y, cam_pos.z),
+                math::Vector3f(0.0f), math::Vector3f(view0.up.x, view0.up.y, view0.up.z));
+            return controller.Update(out_billboard, vp, kSize, kSize);
+        };
+        auto classify_region = [&](const Readback &rb, uint32_t &out_imp, uint32_t &out_model, uint32_t &out_empty) -> bool
+        {
+            out_imp = out_model = out_empty = 0u;
+            if (!rb.valid) return false;
+            for (uint32_t y = 124u; y < 132u; ++y)
+                for (uint32_t x = 124u; x < 132u; ++x)
                 {
                     const Rgb c = PixelColor(rb, x, y);
-                    if (c.r > 0.08f && c.r > c.g * 2.0f)
-                        ++count;
+                    if (c.r > 0.08f && c.r > c.g * 2.0f && c.r > c.b * 2.0f) ++out_imp;
+                    else if (c.r > 0.02f || c.g > 0.02f || c.b > 0.02f) ++out_model;
+                    else ++out_empty;
                 }
-            return count;
+            return true;
         };
-        Readback low_rb, high_rb;
-        ok = Check(batch.SetInstanceCrossfadeAlpha(0u, 0.25f), "set crossfade alpha 0.25") && ok;
-        ok = RenderAndRead(world, camera, target, low_rb) && ok;
-        const uint32_t low_count = low_rb.valid ? count_covered(low_rb) : 0u;
-        ok = Check(batch.SetInstanceCrossfadeAlpha(0u, 0.75f), "set crossfade alpha 0.75") && ok;
-        ok = RenderAndRead(world, camera, target, high_rb) && ok;
-        const uint32_t high_count = high_rb.valid ? count_covered(high_rb) : 0u;
-        ok = Check(low_count > 64u && high_count > low_count * 2u
-                && high_count < low_count * 4u,
-                   "Impostor dither coverage responds monotonically to crossfade weight") && ok;
+
+        ImpostorBillboardCamera billboard;
+        ok = apply_distance(4.0f, billboard) && ok;
+        Readback baseline_rb;
+        ok = RenderAndRead(world, camera, target, baseline_rb) && ok;
+        uint32_t base_imp = 0u, base_model = 0u, base_empty = 0u;
+        ok = Check(baseline_rb.valid && classify_region(baseline_rb, base_imp, base_model, base_empty)
+                && base_model > 54u && base_imp == 0u,
+                   "real model baseline renders lit interior without impostor") && ok;
+        if (!ok) { GLogError("[ImpostorPbrForwardGPU] model baseline imp=%u model=%u empty=%u", base_imp, base_model, base_empty); return false; }
+
+        float low_distance = 0.0f, high_distance = 0.0f, low_weight = 0.0f, high_weight = 0.0f;
+        for (float d = 5.0f; d <= 60.0f; d += 0.5f)
+        {
+            if (!apply_distance(d, billboard)) continue;
+            const ImpostorLodDecision &decision = controller.GetDecision();
+            if (!decision.in_hysteresis_band) continue;
+            const float a = decision.crossfade_alpha;
+            if (low_distance == 0.0f && a >= 0.18f && a <= 0.38f) { low_distance = d; low_weight = a; }
+            if (high_distance == 0.0f && a >= 0.68f && a <= 0.88f) { high_distance = d; high_weight = a; break; }
+        }
+        ok = Check(low_distance > 0.0f && high_distance > 0.0f && low_weight < high_weight,
+                   "crossfade band exposes low and high dither weights") && ok;
+        if (!ok) return false;
+
+        auto render_side = [&](const float distance, const float expected_weight, const bool measure_impostor,
+                               uint32_t &out_covered, uint32_t &out_other) -> bool
+        {
+            if (!apply_distance(distance, billboard)) return Check(false, "controller update at crossfade distance");
+            const ImpostorLodDecision &decision = controller.GetDecision();
+            if (!Check(decision.in_hysteresis_band && decision.model_color_visible
+                    && Nearf(decision.crossfade_alpha, expected_weight, 0.01f)
+                    && decision.crossfade_alpha > 0.0f && decision.crossfade_alpha < 1.0f,
+                    "controller enters bilateral crossfade weight")) return false;
+            world->Spatial().SetEntityVisible(model_entity->GetEntityID(), !measure_impostor);
+            batch.SetEnabled(measure_impostor);
+            Readback rb;
+            if (!RenderAndRead(world, camera, target, rb)) return Check(false, "crossfade render readback");
+            uint32_t imp = 0u, mdl = 0u, empty = 0u;
+            classify_region(rb, imp, mdl, empty);
+            out_covered = measure_impostor ? imp : mdl;
+            out_other = measure_impostor ? mdl : imp;
+            world->Spatial().SetEntityVisible(model_entity->GetEntityID(), true);
+            batch.SetEnabled(true);
+            return true;
+        };
+
+        uint32_t low_imp = 0u, low_imp_stray = 0u, low_model = 0u, low_model_stray = 0u;
+        uint32_t high_imp = 0u, high_imp_stray = 0u, high_model = 0u, high_model_stray = 0u;
+        ok = render_side(low_distance, low_weight, true, low_imp, low_imp_stray) && ok;
+        ok = render_side(high_distance, high_weight, true, high_imp, high_imp_stray) && ok;
+        ok = render_side(low_distance, low_weight, false, low_model, low_model_stray) && ok;
+        ok = render_side(high_distance, high_weight, false, high_model, high_model_stray) && ok;
+        ok = Check(low_imp_stray == 0u && high_imp_stray == 0u && low_model_stray == 0u && high_model_stray == 0u,
+                   "isolated render passes contain only their intended surface")
+            && Check(std::fabs(float(low_imp) - low_weight * 64.0f) <= 18.0f
+                && std::fabs(float(high_imp) - high_weight * 64.0f) <= 18.0f,
+                     "Impostor GPU dither coverage tracks controller crossfade weight")
+            && Check(std::fabs(float(low_model) - (1.0f - low_weight) * 64.0f) <= 18.0f
+                && std::fabs(float(high_model) - (1.0f - high_weight) * 64.0f) <= 18.0f,
+                     "real model GPU dither coverage is the complementary weight")
+            && Check(low_imp > 3u && high_imp > low_imp + 18u
+                && low_model > high_model + 18u && high_model > 3u
+                && low_imp + low_model >= 59u && high_imp + high_model >= 59u,
+                     "both rendered sides complement across low and high crossfade weights") && ok;
         if (!ok)
-            GLogError("[ImpostorPbrForwardGPU] dither coverage low=%u high=%u", low_count, high_count);
-        batch.SetInstanceCrossfadeAlpha(0u, 1.0f);
+            GLogError("[ImpostorPbrForwardGPU] crossfade image low(w=%.3f imp=%u model=%u) high(w=%.3f imp=%u model=%u)",
+                      low_weight, low_imp, low_model, high_weight, high_imp, high_model);
+        controller.Reset();
         return ok;
     }
 }
@@ -1028,7 +1180,7 @@ int main()
             ok = TestOcclusion(graphics, world, target, pipeline, camera, light) && ok;
             ok = TestAlphaCutoffAndSubsurface(graphics, world, target, pipeline, camera, light) && ok;
             ok = TestBlendedViews(graphics, world, target, pipeline, camera, light) && ok;
-            ok = TestCrossfadeDither(graphics, world, target, pipeline, camera) && ok;
+            ok = TestCrossfadeDither(app, graphics, world, target, pipeline, camera, light) && ok;
         }
     }
 
