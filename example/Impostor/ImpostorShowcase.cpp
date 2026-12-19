@@ -181,6 +181,8 @@ private:
     AutoDelete<ImpostorLodController> lod_;
     SharedPtr<ImpostorSnapshot> snapshot_;
     uint32_t batch_instance_ = UINT32_MAX;
+    uint32_t forest_count_ = 0u;
+    ValueArray<glm::mat4> forest_transforms_;
 
     AutoDelete<ECSContext> stream_context_;
     TextureStreamingSystem *texture_stream_ = nullptr;
@@ -463,7 +465,7 @@ private:
             GLogError(u8"[ImpostorShowcase] 快照无效，保留原模型回退");
             return false;
         }
-        batch_ = new ImpostorBillboardBatch(graphics_, pipeline_, snapshot_, "ImpostorShowcase", 1u);
+        batch_ = new ImpostorBillboardBatch(graphics_, pipeline_, snapshot_, "ImpostorShowcase", 1u + forest_count_);
         if (!batch_ || !batch_->IsValid())
         {
             GLogError(u8"[ImpostorShowcase] Billboard 批次创建失败 reason=%s，保留原模型回退",
@@ -481,6 +483,19 @@ private:
             GLogError(u8"[ImpostorShowcase] Billboard 实例创建失败 reason=%s", ReasonName(batch_->GetLastReason()));
             ReleaseDisplayObjects();
             return false;
+        }
+        forest_transforms_.Clear();
+        forest_transforms_.Add(billboard_model_);
+        for (uint32_t i = 1u; i <= forest_count_; ++i)
+        {
+            const glm::mat4 extra = glm::translate(glm::mat4(1.0f), glm::vec3(2.0f * static_cast<float>(i), 0.25f * static_cast<float>(i & 1u), 0.0f));
+            if (batch_->AddInstance(extra, outside_policy_) == UINT32_MAX)
+            {
+                GLogError(u8"[ImpostorShowcase] Forest Billboard 实例 %u 创建失败", i);
+                ReleaseDisplayObjects();
+                return false;
+            }
+            forest_transforms_.Add(extra);
         }
         if (mode_ == ShowMode::Live)
         {
@@ -617,7 +632,9 @@ private:
         if (spec_.strategy == ImpostorGenerationStrategy::OnDemand)
         {
             job_manager_->RequestViewsForScene(
-                live_job_id_, &billboard_camera_, 1u, &billboard_model_, nullptr, 1u, outside_policy_);
+                live_job_id_, &billboard_camera_, 1u,
+                forest_transforms_.IsEmpty() ? &billboard_model_ : forest_transforms_.GetData(),
+                nullptr, forest_transforms_.IsEmpty() ? 1u : static_cast<uint32_t>(forest_transforms_.GetCount()), outside_policy_);
         }
 
         job_manager_->Step();
@@ -812,8 +829,16 @@ public:
         baked_uri_ = (baked_env && baked_env[0] != '\0') ? AnsiString(baked_env) : AnsiString(kDefaultBakedURI);
 
         views_per_step_ = static_cast<uint32_t>(EnvInt("IMP_VPS", 4, 1, 8));
+        forest_count_ = static_cast<uint32_t>(EnvInt("IMP_FOREST", 0, 0, 15));
         const bool side_by_side = mode_ != ShowMode::Live;
-        cam_dist_ = EnvFloat("IMP_CAM_DIST", side_by_side ? 3.0f : 2.2f, 0.5f, 50.0f);
+        if (forest_count_ > 0u)
+        {
+            target_.x = static_cast<float>(forest_count_);
+            target_.y = 0.0f;
+        }
+        cam_dist_ = EnvFloat("IMP_CAM_DIST",
+            forest_count_ > 0u ? 4.0f + 2.2f * static_cast<float>(forest_count_)
+                               : (side_by_side ? 3.0f : 2.2f), 0.5f, 80.0f);
         cam_yaw_ = EnvFloat("IMP_CAM_YAW", side_by_side ? -90.0f : 45.0f, -360.0f, 360.0f);
         cam_pitch_ = EnvFloat("IMP_CAM_PITCH", side_by_side ? 0.0f : 15.0f, -89.0f, 89.0f);
         const char *outside_env = getenv("IMP_OUTSIDE");
@@ -865,6 +890,9 @@ public:
                  GetImpostorDistributionName(spec_.views.distribution),
                  spec_.width, layer_count_,
                  animate_ ? 1 : 0);
+        if (forest_count_ > 0u)
+            GLogInfo(u8"[ImpostorShowcase] forest batch instances=%u (1 original + %u impostor-only), shared snapshot",
+                     forest_count_ + 1u, forest_count_);
         if (side_by_side)
             GLogInfo(u8"[ImpostorShowcase] 鼠标左键拖动旋转视角，滚轮缩放；IMP_OUTSIDE=%s",
                      outside_policy_ == ImpostorOutsidePolicy::FallbackToModel ? "fallback" : "nearest");

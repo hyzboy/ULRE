@@ -25,6 +25,16 @@ $env:IMP_EXPORT=1; $env:IMP_DIST=0; $env:IMP_SIZE=128; $env:IMP_AZ=4; $env:IMP_E
 build\out\Windows_64_Release\ImpostorShowcase.exe
 ```
 
+### 森林式批量演示
+
+```powershell
+$env:IMP_MODE="live"; $env:IMP_ONDEMAND="1"; $env:IMP_FOREST="8"; $env:IMP_FRAMES="30"
+$env:IMP_SIZE="64"; $env:IMP_VPS="2"; $env:IMP_CAM_DIST="22"
+build\out\Windows_64_Release\ImpostorShowcase.exe
+```
+
+此模式验证一个模型 LOD 主体加多个共享同一快照的 Impostor-only 实例，并按所有实例变换向作业请求方向；它不等于已完成 GPU 权威实例模型渲染、由 GPU 自动分类模型/Impostor 绘制的完整森林系统。未就绪实例保持隐藏，不声称存在独立原模型回退。
+
 ### 环境变量
 
 | 变量 | 含义 |
@@ -42,6 +52,7 @@ build\out\Windows_64_Release\ImpostorShowcase.exe
 | `IMP_CAM_DIST` / `IMP_CAM_YAW` / `IMP_CAM_PITCH` | 初始相机距离/方位/俯仰（并排默认 `3.0` / `-90` / `0`，左键拖动可全角度环绕旋转至近极点、滚轮缩放） |
 | `IMP_ANIM=1` | 相机距离自动往返，用于 LOD 模式观察 `enter/exit` 迟滞不抖动 |
 | `IMP_ENTER` / `IMP_EXIT` | LOD 进入/退出屏幕占比阈值（默认 `0.18` / `0.24`，要求 `enter < exit`） |
+| `IMP_FOREST=0..15` | 额外 Impostor 实例数量（与主实例共享模型/快照纹理），用于森林式批量演示；建议配合 `IMP_MODE=live`、`IMP_ONDEMAND=1`、`IMP_FRAMES` 限定运行 |
 | `IMP_MODEL` | 源模型 URI，默认 `pack(res):FlightHelmet.ModelAsset/FlightHelmet.model` |
 | `IMP_BAKED_URI` | `baked` 模式的发布资产 URI，默认 `imp:pack(res):impostor/FlightHelmet` |
 | `IMP_EXPORT=1` / `IMP_EXPORT_DIR=dir` | 快照就绪后显式导出 PNG/TGA 和元数据 TOML |
