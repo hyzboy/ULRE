@@ -232,6 +232,7 @@ int main()
     desc.resource_prefix = "ImpostorGpuBatchProbe";
     desc.has_depth = true;
     AutoDelete<OffscreenWorld> host(OffscreenWorld::Create(graphics, app.GetECSContext(), desc).release());
+    AutoDelete<OffscreenWorld> host2;
     ok = Check(host && host->GetWorld() && host->GetRenderTarget(), "offscreen world creation failed") && ok;
 
     ECSContext *world = host ? host->GetWorld() : nullptr;
@@ -707,12 +708,156 @@ int main()
                 }
                 GLogInfo("[ImpostorGpuBatchGPU] baseline single=%u external=%u depth=%u",
                          single_pixels, external_pixels, external_depth);
+
+                // B6: second ECS context sharing the graphics device and the same
+                // external matrix source must keep its state and outputs isolated.
+                {
+                    OffscreenWorldDesc desc2;
+                    desc2.width = kSize;
+                    desc2.height = kSize;
+                    desc2.name = "ImpostorGpuBatchProbe2";
+                    desc2.resource_prefix = "ImpostorGpuBatchProbe2";
+                    desc2.has_depth = true;
+                    host2 = OffscreenWorld::Create(graphics, app.GetECSContext(), desc2).release();
+                    ECSContext *world2 = host2 ? host2->GetWorld() : nullptr;
+                    IRenderTarget *target2 = host2 ? host2->GetRenderTarget() : nullptr;
+                    ok = Check(world2 && target2, "second offscreen world creation") && ok;
+                    if (world2 && target2)
+                    {
+                        EnsureCoreEcsSystems(world2, target2);
+                        if (!world2->GetSystem<GPUCullSystem>())
+                        {
+                            auto gpu_cull2 = world2->RegisterSystem<GPUCullSystem>();
+                            if (gpu_cull2)
+                                gpu_cull2->Initialize(world2);
+                        }
+                        if (LightSystem *light2 = world2->GetSystem<LightSystem>().get())
+                        {
+                            const scene::LightRow *cur2 = light2->GetMainLight();
+                            scene::LightRow row2 = cur2 ? *cur2 : scene::LightRow{};
+                            row2.flags |= scene::kLightFlagEnabled;
+                            row2.direction_intensity = math::Vector4f(1.0f, 0.0f, 0.0f, 1.4f);
+                            row2.color_angle = math::Vector4f(1.0f, 1.0f, 1.0f, 8.0f);
+                            light2->SetMainLight(row2);
+                        }
+                        Entity *camera2_entity = world2->CreateEntity<Entity>("ImpostorGpuBatchCamera2");
+                        CameraComponent *camera2 = camera2_entity ? world2->GetOrCreateCamera(camera2_entity) : nullptr;
+                        Entity *proto2 = world2->CreateEntity<Entity>("GpuBatchProto2");
+                        PrimitiveAsset asset2(model_geo, &std_recipe, graph::PrimitiveType::Triangles);
+                        ecs::GeometryData *gd2 = proto2 ? world2->GetOrCreateGeometryData(proto2) : nullptr;
+                        MaterialData *md2 = proto2 ? world2->RenderData().GetOrCreateMaterialData(proto2) : nullptr;
+                        ok = Check(camera2 && proto2 && gd2 && md2, "second world fixture missing") && ok;
+                        if (ok)
+                        {
+                            gd2->SetPrimitiveAsset(&asset2);
+                            MaterialData::MaterialDataAuthoringResource rr2 = pbr_accessor.GetGlobalSSBOBinding();
+                            ok = Check(md2->SetDataResource(rr2), "second prototype material binding") && ok;
+                            ok = Check(IsValidTransformID(
+                                world2->Spatial().CreateTransform(proto2->GetEntityID(), Mobility::Static)),
+                                "second prototype transform") && ok;
+                            ConfigureCamera(camera2, target2, glm::vec3(20.0f, 0.0f, 0.0f), glm::vec3(0.0f),
+                                            glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(-1.0f, 0.0f, 0.0f), projection);
+                            Readback proto2_rb;
+                            ok = ok && RenderAndRead(world2, camera2, target2, proto2_rb);
+                            ok = ok && RenderAndRead(world2, camera2, target2, proto2_rb);
+                            GPUModelRefComponent *proto2_ref = proto2->GetComponent<GPUModelRefComponent>();
+                            ok = Check(proto2_ref && CountLit(proto2_rb) > 64u, "second prototype renders") && ok;
+                            if (proto2_ref)
+                            {
+                                world2->Spatial().SetEntityVisible(proto2->GetEntityID(), false);
+                                Entity *batch2_entity = world2->CreateEntity<Entity>("GpuBatchEntity2");
+                                GPUInstancedModelBatchComponent *batch2 = batch2_entity
+                                    ? batch2_entity->AddComponent<GPUInstancedModelBatchComponent>() : nullptr;
+                                ok = Check(batch2 != nullptr, "second batch component mount") && ok;
+                                if (batch2)
+                                {
+                                    batch2->template_id = proto2_ref->GetTemplateID();
+                                    if (const MaterialRuntimeSlot *slot2 =
+                                            world2->RenderData().GetMaterialRuntimeSlot(proto2->GetEntityID()))
+                                        batch2->material_runtime_row = slot2->row;
+                                    batch2->device_matrices = external_matrices;
+                                    batch2->device_instance_count = 2u;
+                                    ok = Check(IsValidTransformID(world2->Spatial().CreateTransform(
+                                        batch2_entity->GetEntityID(), Mobility::Static)),
+                                        "second batch entity transform") && ok;
+                                    Readback w2_rb;
+                                    ok = ok && RenderAndRead(world2, camera2, target2, w2_rb);
+                                    ok = ok && RenderAndRead(world2, camera2, target2, w2_rb);
+                                    GLogInfo("[ImpostorGpuBatchGPU] second world pixels=%u tpl2=%u",
+                                             CountLit(w2_rb), proto2_ref->GetTemplateID());
+                                    ok = Check(CountLit(w2_rb) > 64u, "second context renders shared source") && ok;
+
+                                    GPUCullSystem *cull1 = world->GetSystem<GPUCullSystem>().get();
+                                    GPUCullSystem *cull2 = world2->GetSystem<GPUCullSystem>().get();
+                                    ok = Check(cull1 && cull2 && cull1 != cull2
+                                            && cull1->GetModelExpansionArenaAddress(0u, 0u)
+                                               != cull2->GetModelExpansionArenaAddress(0u, 0u),
+                                               "contexts own distinct cull systems and arena regions") && ok;
+                                    if (cull1 && cull2)
+                                    {
+                                        const EntityID batch2_eid = batch2_entity->GetEntityID();
+                                        const uint32_t slot2 = world2->Runner().GetFrameIndex() % GPUCullSystem::kCullSubmissionSlots;
+                                        const uint32_t slot1 = world->Runner().GetFrameIndex() % GPUCullSystem::kCullSubmissionSlots;
+                                        scene::ModelBatchExtensionDesc e2{};
+                                        scene::ModelBatchExtensionDesc e1{};
+                                        cull2->GetModelBatchExtension(0u, static_cast<uint32_t>(batch2_eid.index), e2);
+                                        cull1->GetModelBatchExtension(0u, static_cast<uint32_t>(batch_eid.index), e1);
+                                        scene::ModelBatchDecision d2{};
+                                        scene::ModelBatchDecision d1{};
+                                        const bool r2 = cull2->ReadbackModelBatchDecision(
+                                            slot2, 0u, static_cast<uint32_t>(e2.reserved), d2);
+                                        const bool r1 = cull1->ReadbackModelBatchDecision(
+                                            slot1, 0u, static_cast<uint32_t>(e1.reserved), d1);
+                                        GLogInfo("[ImpostorGpuBatchGPU] contexts e1_valid=%u d1_weight=%u e2_valid=%u d2_weight=%u",
+                                                 (e1.version_flags >> 16) & 1u, d1.weight_q9,
+                                                 (e2.version_flags >> 16) & 1u, d2.weight_q9);
+                                        ok = Check(r1 && r2
+                                                && ((e1.version_flags >> 16) & 1u) != 0u
+                                                && ((e2.version_flags >> 16) & 1u) != 0u
+                                                && d1.weight_q9 == 511u && d2.weight_q9 == 511u,
+                                                   "two contexts classify independently without output cross-talk") && ok;
+
+                                        // Clearing world2 must not clear world1's extension/decision.
+                                        batch2->device_instance_count = 0u;
+                                        Readback w2_disabled_rb;
+                                        ok = ok && RenderAndRead(world2, camera2, target2, w2_disabled_rb);
+                                        ok = Check(CountLit(w2_disabled_rb) == 0u, "second context disabled batch clears pixels") && ok;
+                                        cull2->GetModelBatchExtension(0u, static_cast<uint32_t>(batch2_eid.index), e2);
+                                        cull1->GetModelBatchExtension(0u, static_cast<uint32_t>(batch_eid.index), e1);
+                                        scene::ModelBatchDecision d2_after{};
+                                        scene::ModelBatchDecision d1_after{};
+                                        const bool r2a = cull2->ReadbackModelBatchDecision(
+                                            slot2, 0u, static_cast<uint32_t>(e2.reserved), d2_after);
+                                        const bool r1a = cull1->ReadbackModelBatchDecision(
+                                            slot1, 0u, static_cast<uint32_t>(e1.reserved), d1_after);
+                                        ok = Check(r1a && r2a
+                                                && ((e2.version_flags >> 16) & 1u) == 0u
+                                                && d2_after.weight_q9 == 0u
+                                                && ((e1.version_flags >> 16) & 1u) != 0u
+                                                && d1_after.weight_q9 == 511u,
+                                                   "clearing one context leaves the other context output intact") && ok;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
 
     const auto prepared = app.PrepareClose();
     ok = Check(prepared.status == DeviceCloseStatus::GatePrepared, "prepare close failed") && ok;
+    if (host2)
+    {
+        AnsiString reason2;
+        if (!host2->DestroyDependents(reason2))
+        {
+            GLogError("[ImpostorGpuBatchGPU] second DestroyDependents failed: %s", reason2.c_str());
+            host2.Discard();
+            ok = false;
+        }
+    }
     if (host)
     {
         AnsiString reason;
