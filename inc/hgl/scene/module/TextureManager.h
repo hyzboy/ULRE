@@ -558,6 +558,8 @@ public: // TextureAsset
                                         bool is_spec);
     bool GetActiveTextureArrayOperation(const TextureHandle handle,uint64 &out_id) const;
     uint32 CountTextureArrayOperations() const { return array_operations_.GetCount(); }
+    /// 诊断/取消入口：查询指定层当前登记的 GPU 上传任务编号（0 表示无）。
+    uint64 GetTextureArrayLayerTask(uint64 operation_id,uint32 layer) const;
     /// 关闭准入：终止全部未完成操作并取消除队 GPU 任务；回调仍按凭据结算。
     void StopTextureArrayOperations();
     /// @}

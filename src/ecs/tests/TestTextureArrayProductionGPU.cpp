@@ -10,6 +10,9 @@
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 #include <hgl/scene/asset/TextureArraySpec.h>
+#include <hgl/scene/texture/TextureLoader.h>
+#include <hgl/ecs/support/material/MaterialAuthoringSideTable.h>
+#include <hgl/vk/VKSubmissionFaults.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/platform/Window.h>
 #include <hgl/time/Time.h>
@@ -25,6 +28,7 @@ using namespace hgl;
 using namespace hgl::graph;
 using namespace hgl::vk;
 using namespace hgl::scene;
+using namespace hgl::ecs;
 
 namespace
 {
@@ -153,6 +157,55 @@ namespace
             return false;
         out.Resize(static_cast<int>(fis->GetSize()));
         return fis->Read(out.GetData(), fis->GetSize()) == fis->GetSize();
+    }
+
+    void MakeTinyTexture(ValueArray<uint8> &out, const uint8 seed)
+    {
+        TextureFileHeader header{};
+        memcpy(header.id_str, "Texture\x1a", 7);
+        header.version = 0;
+        header.width = 4;
+        header.height = 4;
+        header.depth = 1;
+        header.mipmaps = 1;
+        header.pixel_format.channels = 4;
+        header.pixel_format.colors[0] = 'R';
+        header.pixel_format.colors[1] = 'G';
+        header.pixel_format.colors[2] = 'B';
+        header.pixel_format.colors[3] = 'A';
+        header.pixel_format.bits[0] = header.pixel_format.bits[1] = 8;
+        header.pixel_format.bits[2] = header.pixel_format.bits[3] = 8;
+        header.pixel_format.datatype = 3; // VulkanBaseType::UNORM
+        out.Resize(static_cast<int>(TextureFileHeaderLength) + 64);
+        memcpy(out.GetData(), &header, TextureFileHeaderLength);
+        uint8 *pixels = out.GetData() + TextureFileHeaderLength;
+        for (int i = 0; i < 64; ++i)
+            pixels[i] = static_cast<uint8>((seed + i * 11u) & 255u);
+    }
+
+    AnsiString MakeTwoLayerSpec(const char *name)
+    {
+        AnsiString text = "schema = 2\nname = \"";
+        text += name;
+        text += "\"\nwidth = 4\nheight = 4\nformat = \"RGBA8UN\"\nmipmaps = 1\nmip_policy = \"source\"\n"
+                "[[layers]]\nuri = \"file:a.Tex2D\"\n"
+                "[[layers]]\nuri = \"file:b.Tex2D\"\n";
+        return text;
+    }
+
+    uint64 BeginSyntheticArray(TextureManager *tm, const OSString &spec_uri,
+                               const OSString &spec_path, const AnsiString &spec_text,
+                               TextureHandle &out_handle, uint64 request_id)
+    {
+        out_handle = tm->GetOrCreateTextureArrayAsset(TextureURI::Parse(spec_uri));
+        if (!out_handle.IsValid())
+            return 0;
+        const uint64 op = tm->StartTextureArrayOperation(out_handle, spec_path);
+        if (!op || !tm->BindTextureArraySpecRequest(op, request_id))
+            return 0;
+        if (!tm->OnTextureArraySpecLoaded(op, request_id, spec_text.c_str(), spec_text.Length()))
+            return 0;
+        return op;
     }
 
     void FillLayer(uint8 *dst, const uint32 layer)
@@ -335,6 +388,165 @@ namespace
                             TextureManagerTestAccess::Destroy(*tm, published);
                             array_asset->AbandonPendingArrayTexture();
                             tm->UpdateUploadQueue();
+                        }
+                    }
+
+                    // A2-1：A 层已就绪，B 层读盘失败；保留 A 层，冻结状态，拒绝迟到 IO。
+                    {
+                        ValueArray<uint8> tex_a;
+                        ValueArray<uint8> tex_b;
+                        MakeTinyTexture(tex_a, 0x21);
+                        MakeTinyTexture(tex_b, 0x63);
+                        const AnsiString spec = MakeTwoLayerSpec("a2_partial");
+                        const OSString uri_text = OS_TEXT("texarray:file:unit_test/a2_partial.texarray.toml");
+                        TextureHandle h;
+                        const uint64 op = BeginSyntheticArray(tm, uri_text,
+                            scene::ResolveTextureArraySpecPath(TextureURI::Parse(uri_text)),
+                            spec, h, 4101);
+                        Check(op != 0, "A2 部分失败用例操作建立");
+                        if (op != 0)
+                        {
+                            uint32 la = 99, lb = 99;
+                            OSString ua, ub;
+                            Check(tm->AcquireTextureArrayLayer(op, 2, la, ua)
+                                && tm->AcquireTextureArrayLayer(op, 2, lb, ub) && la == 0 && lb == 1,
+                                "A2 两路层读取准入");
+                            tm->BindTextureArrayLayerRequest(op, la, 4111);
+                            tm->BindTextureArrayLayerRequest(op, lb, 4112);
+                            Check(tm->OnTextureArrayLayerLoaded(op, la, 4111, tex_a.GetData(), tex_a.GetCount()),
+                                "A2 第一层进入 GPU 上传");
+                            TextureAsset *asset = tm->ResolveTextureAsset(h);
+                            for (int spin = 0; spin < 250 && asset
+                                 && asset->GetTextureArrayLayerState(0) != TextureArrayLayerState::Ready; ++spin)
+                            {
+                                probe.device->WaitIdle();
+                                tm->UpdateUploadQueue();
+                                if (asset && asset->GetTextureArrayLayerState(0) != TextureArrayLayerState::Ready)
+                                    SleepSecond(0.001);
+                            }
+                            Check(asset && asset->GetTextureArrayLayerState(0) == TextureArrayLayerState::Ready,
+                                "A2 第一层真实上传并可见");
+
+                            tm->OnTextureArrayRequestFailed(op, 4112, lb, false);
+                            Check(asset && asset->GetPayloadState() == PayloadState::LoadFailed
+                                && asset->GetTexture() != nullptr && !asset->IsReady(),
+                                "A2 失败后保留已就绪层本体但整组不发布");
+                            Check(asset && asset->GetTextureArrayLayerState(0) == TextureArrayLayerState::Ready
+                                && asset->GetTextureArrayLayerState(1) == TextureArrayLayerState::Failed,
+                                "A2 层快照冻结：Ready 保留、失败层明确");
+                            if (asset)
+                            {
+                                MaterialTextureAuthoringResource res;
+                                res.texture = h;
+                                res.kind = MaterialTextureResourceKind::Texture2DArray;
+                                res.required = true;
+                                res.array_layer = 0;
+                                res.per_layer_ready = true;
+                                Check(res.IsReady(tm) && !res.IsTerminallyFailed(tm),
+                                    "A2 显式逐层消费者继续看到已就绪层");
+                                res.array_layer = 1;
+                                Check(!res.IsReady(tm) && res.IsTerminallyFailed(tm),
+                                    "A2 显式失败层报终态失败");
+                                res.per_layer_ready = false;
+                                res.array_layer = 0;
+                                Check(!res.IsReady(tm),
+                                    "A2 普通整组消费者不把部分数组当就绪");
+                            }
+                            const Texture *frozen = asset ? asset->GetTexture() : nullptr;
+                            Check(!tm->OnTextureArrayLayerLoaded(op, lb, 4112, tex_b.GetData(), tex_b.GetCount()),
+                                "A2 失败后迟到 IO 完成被拒，不提交新上传");
+                            tm->OnTextureArrayRequestFailed(op, 4112, lb, false);
+                            Check(tm->CountTextureArrayOperations() == 0 && asset
+                                && asset->GetTexture() == frozen
+                                && asset->GetTextureArrayLayerState(1) == TextureArrayLayerState::Failed,
+                                "A2 重复失败不扩展 Ready、不重复退休");
+                        }
+                    }
+
+                    // A2-2：GPU 拒绝且另一层 IO 在途；资产无就绪层，最后迟到 IO 后退休一次。
+                    {
+                        ValueArray<uint8> tex_a;
+                        ValueArray<uint8> tex_b;
+                        MakeTinyTexture(tex_a, 0x17);
+                        MakeTinyTexture(tex_b, 0x44);
+                        const AnsiString spec = MakeTwoLayerSpec("a2_gpu_fail");
+                        const OSString uri_text = OS_TEXT("texarray:file:unit_test/a2_gpu_fail.texarray.toml");
+                        TextureHandle h;
+                        const uint64 op = BeginSyntheticArray(tm, uri_text,
+                            scene::ResolveTextureArraySpecPath(TextureURI::Parse(uri_text)),
+                            spec, h, 4201);
+                        Check(op != 0, "A2 GPU 失败用例操作建立");
+                        if (op != 0)
+                        {
+                            uint32 la = 99, lb = 99;
+                            OSString ua, ub;
+                            tm->AcquireTextureArrayLayer(op, 2, la, ua);
+                            tm->AcquireTextureArrayLayer(op, 2, lb, ub);
+                            tm->BindTextureArrayLayerRequest(op, la, 4211);
+                            tm->BindTextureArrayLayerRequest(op, lb, 4212);
+                            tm->OnTextureArrayLayerLoaded(op, la, 4211, tex_a.GetData(), tex_a.GetCount());
+                            const uint64 first_task = tm->GetTextureArrayLayerTask(op, la);
+                            Check(first_task != 0 && queue->CancelUpload(first_task),
+                                "A2 撤销排队中的层上传任务");
+                            probe.device->WaitIdle();
+                            tm->UpdateUploadQueue();
+                            TextureAsset *asset = tm->ResolveTextureAsset(h);
+                            Check(asset && asset->GetPayloadState() == PayloadState::LoadFailed
+                                && asset->GetTexture() == nullptr,
+                                "A2 GPU 任务未完成且无 Ready 层时清空可见本体");
+                            Check(tm->CountTextureArrayOperations() == 1,
+                                "A2 GPU 失败后仍保留操作等待另一层 IO 结算");
+                            Check(!tm->OnTextureArrayLayerLoaded(op, lb, 4212, tex_b.GetData(), tex_b.GetCount()),
+                                "A2 已失败操作拒绝迟到层 IO");
+                            Check(tm->CountTextureArrayOperations() == 0,
+                                "A2 最后依赖结清后操作与未发布数组退休");
+                            Check(tm->CountPendingUploadsForTexture(nullptr) == 0,
+                                "A2 队列无额外上传");
+                        }
+                    }
+
+                    // A2-3：IO 拒绝可重试；未知提交不能按水位完成，关闭须先终结绑定操作。
+                    {
+                        ValueArray<uint8> tex_a;
+                        MakeTinyTexture(tex_a, 0x55);
+                        const AnsiString spec = MakeTwoLayerSpec("a2_unknown");
+                        const OSString uri_text = OS_TEXT("texarray:file:unit_test/a2_unknown.texarray.toml");
+                        TextureHandle h;
+                        const uint64 op = BeginSyntheticArray(tm, uri_text,
+                            scene::ResolveTextureArraySpecPath(TextureURI::Parse(uri_text)),
+                            spec, h, 4301);
+                        Check(op != 0, "A2 取消/未知用工操作建立");
+                        if (op != 0)
+                        {
+                            uint32 layer = 99;
+                            OSString uri;
+                            Check(tm->AcquireTextureArrayLayer(op, 2, layer, uri) && layer == 0,
+                                "A2 取得首层名额");
+                            tm->OnTextureArrayLayerRequestRefused(op, layer);
+                            Check(tm->ResolveTextureAsset(h)
+                                    ->GetTextureArrayLayerState(0) == TextureArrayLayerState::Queued,
+                                "A2 IO 提交被拒退回 Queued");
+                            Check(tm->AcquireTextureArrayLayer(op, 2, layer, uri) && layer == 0,
+                                "A2 拒绝后可重试同一层");
+                            tm->BindTextureArrayLayerRequest(op, layer, 4311);
+                            tm->OnTextureArrayLayerLoaded(op, layer, 4311, tex_a.GetData(), tex_a.GetCount());
+                            SubmissionFaults::Arm(kSubmissionFaultSubmitUnknown, 1);
+                            probe.device->WaitIdle();
+                            tm->UpdateUploadQueue();
+                            SubmissionFaults::Clear();
+                            TextureAsset *asset = tm->ResolveTextureAsset(h);
+                            Check(asset && !asset->IsReady() && tm->CountTextureArrayOperations() == 1
+                                && tm->CountPendingUploadsForTexture(asset ? asset->GetTexture() : nullptr) == 1,
+                                "A2 未知提交保活且未提前发布");
+                            tm->StopTextureArrayOperations();
+                            Check(asset && asset->GetPayloadState() == PayloadState::LoadFailed
+                                && tm->CountTextureArrayOperations() == 1,
+                                "A2 关闭停止准入、取消排队但等待在飞证明");
+                            probe.device->WaitIdle();
+                            Check(queue->Quiesce() == GpuUploadQueue::QuiesceOutcome::Quiesced,
+                                "A2 设备静默证明后终结未知提交");
+                            Check(tm->CountTextureArrayOperations() == 0,
+                                "A2 取得最后完成证明后退休操作");
                         }
                     }
 

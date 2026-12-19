@@ -555,6 +555,14 @@ vk::ResourceUseIndexAccess TextureManager::UseIndexProviderThunk(void *user) noe
         SettleArrayFinalize(*op);
     }
 
+    uint64 TextureManager::GetTextureArrayLayerTask(const uint64 operation_id,const uint32 layer) const
+    {
+        const TextureArrayOperation *op = FindArrayOperation(operation_id);
+        if (!op || layer >= static_cast<uint32>(op->layer_tasks.GetCount()))
+            return 0;
+        return op->layer_tasks[layer];
+    }
+
     void TextureManager::StopTextureArrayOperations()
     {
         for (int i = array_operations_.GetCount() - 1; i >= 0; --i)
