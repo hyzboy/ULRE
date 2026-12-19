@@ -437,6 +437,65 @@ namespace
         ok = ExpectBCRaw(f, tex, 0, 8, 8, blocks, "BC7 两个块行区域合并后完整读回") && ok;
         ok = ExpectBCRaw(f, tex, 3, 1, 1, tail + 32, "BC7 分块细化后最小级未被破坏") && ok;
         delete tex;
+
+        RawTexture *wide = CreateTexture(f, VK_IMAGE_VIEW_TYPE_2D, 16, 16, 1, 4, format);
+        if (!Check(wide != nullptr, "BC7 16x16 raw texture")) return false;
+        uint8 rows[4 * 64];
+        for (uint32 i = 0; i < sizeof(rows); ++i)
+            rows[i] = (uint8)(0x53u + i * 5u);
+        for (uint32 chunk = 0; chunk < 4; ++chunk)
+        {
+            Done c;
+            const uint64 cid = EnqueueMipRange(f, wide, rows + chunk * 64, 64, 0, 1, 16, 16,
+                256, 0, 1, chunk * 4, 16, 4, UploadBackendType::GpuGraphicsDma, c);
+            ok = Check(cid != 0 && WaitDone(f, c), "BC7 四个块行区域分次上传") && ok;
+        }
+        ok = ExpectBCRaw(f, wide, 0, 16, 16, rows, "BC7 四块行合并后逐字节一致") && ok;
+        delete wide;
+        return ok;
+    }
+
+    bool TestCubeChunked(Fixture &f, UploadBackendType backend, const char *tag)
+    {
+        RawTexture *tex = CreateTexture(f, VK_IMAGE_VIEW_TYPE_CUBE, 64, 64, 6, 2);
+        if (!Check(tex != nullptr, tag)) return false;
+        const uint32 seed = 21;
+        const uint32 face = 2;
+        bool ok = true;
+        uint8 full[64 * 64 * 4];
+        FillLevel(full, seed, 0, face, 64, 64);
+        for (uint32 chunk = 0; chunk < 4; ++chunk)
+        {
+            Done c;
+            const uint64 id = EnqueueMipRange(f, tex, full + chunk * 16 * 64 * 4,
+                16 * 64 * 4, 0, 1, 64, 64, FaceStorageBytes(64, 64), face, 1,
+                chunk * 16, 64, 16, backend, c);
+            ok = Check(id != 0 && WaitDone(f, c), tag) && ok;
+        }
+        ok = ExpectSubresource(f, tex, 0, face, seed, 64, 64, tag) && ok;
+        delete tex;
+        return ok;
+    }
+
+    bool TestArrayChunked(Fixture &f, UploadBackendType backend, const char *tag)
+    {
+        RawTexture *tex = CreateTexture(f, VK_IMAGE_VIEW_TYPE_2D_ARRAY, 64, 64, 3, 2);
+        if (!Check(tex != nullptr, tag)) return false;
+        const uint32 seed = 27;
+        const uint32 layer = 1;
+        bool ok = true;
+        uint8 full[64 * 64 * 4];
+        FillLevel(full, seed, 0, layer, 64, 64);
+        for (uint32 chunk = 0; chunk < 4; ++chunk)
+        {
+            Done c;
+            const uint64 id = EnqueueMipRange(f, tex, full + chunk * 16 * 64 * 4,
+                16 * 64 * 4, 0, 1, 64, 64, FaceStorageBytes(64, 64), layer, 1,
+                chunk * 16, 64, 16, backend, c);
+            ok = Check(id != 0 && WaitDone(f, c), tag) && ok;
+        }
+        ok = ExpectSubresource(f, tex, 0, layer, seed, 64, 64, tag) && ok;
+        delete tex;
         return ok;
     }
 
@@ -516,6 +575,13 @@ int main()
     ok = TestBC7(f) && ok;
     ok = TestCube(f) && ok;
     ok = TestArray(f) && ok;
+    ok = TestCubeChunked(f, UploadBackendType::GpuGraphicsDma, "Cube Graphics 同一面子资源四块读回") && ok;
+    ok = TestArrayChunked(f, UploadBackendType::GpuGraphicsDma, "Array Graphics 同层子资源四块读回") && ok;
+    if (f.device->GetTransferFamilyIndex() != VK_QUEUE_FAMILY_IGNORED)
+    {
+        ok = TestCubeChunked(f, UploadBackendType::GpuTransferDma, "Cube Transfer 同一面子资源四块读回") && ok;
+        ok = TestArrayChunked(f, UploadBackendType::GpuTransferDma, "Array Transfer 同层子资源四块读回") && ok;
+    }
     f.Teardown();
     if (!ok || g_failed)
     {
