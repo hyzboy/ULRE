@@ -3,6 +3,7 @@
 #include<hgl/scene/core/GraphicsContext.h>
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/scene/module/RenderTargetManager.h>
+#include<hgl/vk/Device.h>
 #include<hgl/vk/VKTexture.h>
 #include<hgl/vk/VKTextureOwner.h>
 #include<hgl/vk/buffer/Buffer.h>
@@ -389,11 +390,26 @@ namespace hgl::scene::impostor
 
     ImpostorJobManager::~ImpostorJobManager()
     {
-        if (impl_)
+        Shutdown();
+    }
+
+    void ImpostorJobManager::Shutdown()
+    {
+        if (!impl_)
+            return;
+        for (int i = 0; i < impl_->jobs.GetCount(); ++i)
         {
-            impl_->published.ClearAndDeallocate();
-            impl_->jobs.ClearAndDeallocate();
+            Impl::Job *job = impl_->jobs[i];
+            if (job->status == ImpostorStatus::Queued || job->status == ImpostorStatus::Capturing)
+                impl_->CancelJob(*job);
+            job->capture = ImpostorCaptureData();
+            job->renderer = nullptr;
         }
+        if (impl_->gc)
+            if (vk::Device *device = impl_->gc->GetDevice())
+                device->WaitIdle();
+        impl_->published.ClearAndDeallocate();
+        impl_->jobs.ClearAndDeallocate();
     }
 
     void ImpostorJobManager::SetBudget(const uint64_t max_total_bytes, const uint32_t max_active_jobs)

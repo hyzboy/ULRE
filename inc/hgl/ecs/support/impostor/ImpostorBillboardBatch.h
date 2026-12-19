@@ -48,9 +48,10 @@ namespace hgl::ecs
         ImpostorBillboardBatch(const ImpostorBillboardBatch &) = delete;
         ImpostorBillboardBatch &operator=(const ImpostorBillboardBatch &) = delete;
 
-        bool IsValid() const { return batch_index_ != UINT32_MAX && snapshot_ && texture_handle_.IsValid(); }
-        uint32_t GetBatchIndex() const { return batch_index_; }
+        bool IsValid() const;
+        uint32_t GetBatchIndex() const;
         SharedPtr<scene::impostor::ImpostorSnapshot> GetSnapshot() const { return snapshot_; }
+        scene::impostor::ImpostorStatusReason GetLastReason() const { return last_reason_; }
 
         uint32_t AddInstance(const glm::mat4 &model_to_world,
                              scene::impostor::ImpostorOutsidePolicy policy =
@@ -58,23 +59,77 @@ namespace hgl::ecs
         bool SetInstanceTransform(uint32_t index, const glm::mat4 &model_to_world);
         bool SetInstancePolicy(uint32_t index, scene::impostor::ImpostorOutsidePolicy policy);
         bool UpdateForCamera(const scene::impostor::ImpostorBillboardCamera &camera);
+
+        /// 为另一个观察相机建立独立行数据的视图槽（独立 InstanceRenderPipeline 批次，
+        /// 共享同一快照纹理）。新视图默认不启用，使用 BindView 切换当前绘制视图。
+        /// 失败返回 UINT32_MAX，旧视图保持不变。
+        uint32_t CreateView(const scene::impostor::ImpostorBillboardCamera &camera,
+                            const char *debug_name = nullptr);
+        bool UpdateView(uint32_t view_index,
+                        const scene::impostor::ImpostorBillboardCamera &camera);
+        bool BindView(uint32_t view_index);
+        uint32_t GetBoundView() const { return bound_view_; }
+        uint32_t GetViewCount() const { return static_cast<uint32_t>(views_.GetCount()); }
+        const InstanceState *GetViewInstanceState(uint32_t view_index,
+                                                  uint32_t instance_index) const;
+
+        /// 原子替换已绑定的快照：新快照校验与资源绑定全部成功后才替换，
+        /// 旧快照/句柄保持有效直到 GPU 静默退休；已保存相机的视图会立即重算。
+        /// 失败返回 false，旧快照与已绑定资源保持不变。
+        bool SetSnapshot(SharedPtr<scene::impostor::ImpostorSnapshot> snapshot,
+                         scene::impostor::ImpostorStatusReason *out_reason = nullptr);
+
         void SetEnabled(bool enabled);
 
-        uint32_t GetInstanceCount() const;
+        uint32_t GetInstanceCount() const { return static_cast<uint32_t>(instances_.GetCount()); }
         const InstanceState *GetInstanceState(uint32_t index) const;
 
     private:
+        struct InstanceDesc
+        {
+            glm::mat4 model_to_world{ 1.0f };
+            scene::impostor::ImpostorOutsidePolicy outside_policy =
+                scene::impostor::ImpostorOutsidePolicy::FallbackToModel;
+        };
+
+        struct ViewSlot
+        {
+            uint32_t batch_index = UINT32_MAX;
+            scene::impostor::ImpostorBillboardCamera camera;
+            bool has_camera = false;
+            bool enabled = true;
+        };
+
+        struct SnapshotResourceSet
+        {
+            TextureHandle shaded{};
+            TextureHandle channels[5]{};
+            vk::Buffer *meta = nullptr;
+            bool pbr = false;
+        };
+
+        bool AcquireSnapshotResources(const SharedPtr<scene::impostor::ImpostorSnapshot> &snapshot,
+                                      SnapshotResourceSet &out,
+                                      scene::impostor::ImpostorStatusReason *out_reason);
+        bool ApplyResourceSetToBatch(uint32_t batch_index, const SnapshotResourceSet &resources);
+        void RetireResourceSet(SnapshotResourceSet &resources);
+        void ResetViewRows(uint32_t view_index);
+        bool UpdateViewInternal(uint32_t view_index,
+                                const scene::impostor::ImpostorBillboardCamera &camera);
         void ReleaseResources();
 
         scene::GraphicsContext *graphics_ = nullptr;
         InstanceRenderPipeline *pipeline_ = nullptr;
         SharedPtr<scene::impostor::ImpostorSnapshot> snapshot_;
-        TextureHandle texture_handle_;
-        TextureHandle impostor_channel_handles_[5]{};
-        vk::Buffer *view_meta_buffer_ = nullptr;
-        bool pbr_mode_ = false;
-        uint32_t batch_index_ = UINT32_MAX;
+        SnapshotResourceSet resources_;
         uint32_t capacity_ = 0u;
-        ValueArray<InstanceState> instances_;
+        uint32_t bound_view_ = 0u;
+        bool enabled_ = true;
+        scene::impostor::ImpostorStatusReason last_reason_ =
+            scene::impostor::ImpostorStatusReason::None;
+        ValueArray<InstanceDesc> instances_;
+        ValueArray<ViewSlot> views_;
+        // 布局：[view_index * capacity_ + instance_index]
+        ValueArray<InstanceState> view_states_;
     };
 }

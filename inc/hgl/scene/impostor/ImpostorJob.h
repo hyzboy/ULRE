@@ -70,6 +70,9 @@ namespace hgl::scene::impostor
         ImpostorJobManager &operator=(const ImpostorJobManager &) = delete;
 
         void SetBudget(uint64_t max_total_bytes, uint32_t max_active_jobs);
+        /// 取消全部在途作业、等待 GPU 静默并释放发布表引用；可重复调用。
+        /// 调用后管理器仍可继续 Submit 新作业，但旧作业/发布项查询为空。
+        void Shutdown();
 
         uint64_t Submit(const ImpostorJobRequest &request, ImpostorStatusReason *out_reason = nullptr);
         uint32_t Step();

@@ -26,6 +26,63 @@ namespace hgl::ecs
     };
     static_assert(sizeof(ImpostorViewMetaGpu) == 80u, "ImpostorViewMetaGpu must match GLSL ImpostorViewMeta");
 
+    namespace
+    {
+        ssbo::InstanceTransformBatchConfig MakeBatchConfig()
+        {
+            ssbo::InstanceTransformBatchConfig config;
+            config.orientation = ssbo::InstanceOrientationMode::World;
+            config.size = ssbo::InstanceSizeMode::World;
+            config.mobility = ssbo::InstanceBatchMobility::Dynamic;
+            return config;
+        }
+
+        ssbo::InstanceTransformRow MakeHiddenRow(const ImpostorBillboardBatch::InstanceState &state)
+        {
+            ssbo::InstanceTransformRow row;
+            const glm::vec3 center = glm::vec3(state.model_to_world * glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));
+            row.position[0] = center.x;
+            row.position[1] = center.y;
+            row.position[2] = center.z;
+            row.scale[0] = row.scale[1] = row.scale[2] = 0.0f;
+            row.texture_layer = 0u;
+            return row;
+        }
+
+        // 与 ImpostorBillboardBatch::AddInstance 的默认 InstanceState 一致（glm 成员保持零初始化）。
+        void InitDefaultState(ImpostorBillboardBatch::InstanceState &state,
+                              const glm::mat4 &model_to_world,
+                              const ImpostorOutsidePolicy policy)
+        {
+            state = ImpostorBillboardBatch::InstanceState();
+            state.model_to_world = model_to_world;
+            state.outside_policy = policy;
+            state.fallback_to_model = true;
+            state.reason = ImpostorStatusReason::None;
+        }
+
+        bool ValidateSnapshotForConsumer(const SharedPtr<ImpostorSnapshot> &snapshot,
+                                         ImpostorStatusReason *out_reason)
+        {
+            if (!snapshot || snapshot->snapshot_id == 0u || snapshot->job_id == 0u
+             || !snapshot->owner || snapshot->spec.width == 0u || snapshot->spec.height == 0u)
+            {
+                if (out_reason) *out_reason = ImpostorStatusReason::ResourceNotReady;
+                return false;
+            }
+            if (snapshot->spec.schema != kImpostorSpecSchema
+             || (snapshot->spec.mode != ImpostorMaterialMode::FixedColor
+              && snapshot->spec.mode != ImpostorMaterialMode::PBRSurface)
+             || !snapshot->IsValid())
+            {
+                if (out_reason) *out_reason = ImpostorStatusReason::InvalidSpec;
+                return false;
+            }
+            if (out_reason) *out_reason = ImpostorStatusReason::None;
+            return true;
+        }
+    }
+
     ImpostorBillboardBatch::ImpostorBillboardBatch(GraphicsContext *graphics,
                                                    InstanceRenderPipeline *pipeline,
                                                    SharedPtr<ImpostorSnapshot> snapshot,
@@ -36,153 +93,249 @@ namespace hgl::ecs
         , snapshot_(snapshot)
         , capacity_(capacity)
     {
-        if (!graphics_ || !pipeline_ || !snapshot_ || !snapshot_->IsValid() || capacity_ == 0u)
-            return;
-
-        vk::Texture2DArray *array = snapshot_->GetChannelTexture(ImpostorChannel::ShadedColor);
-        TextureManager *tm = graphics_->GetTextureManager();
-        if (!array || !tm)
-            return;
-
-        pbr_mode_ = snapshot_->spec.mode == ImpostorMaterialMode::PBRSurface;
-
-        ssbo::InstanceTransformBatchConfig config;
-        config.orientation = ssbo::InstanceOrientationMode::World;
-        config.size = ssbo::InstanceSizeMode::World;
-        config.mobility = ssbo::InstanceBatchMobility::Dynamic;
-
-        batch_index_ = pipeline_->CreateBatch(config, capacity_, debug_name, false, InstancePrimitiveType::Square);
-        if (batch_index_ == UINT32_MAX)
-            return;
-
-        texture_handle_ = tm->WrapTextureAsset(array);
-        if (!texture_handle_.IsValid()
-         || !pipeline_->SetBatchTextureArray(batch_index_, texture_handle_)
-         || !pipeline_->SetBatchCoverage(batch_index_, InstanceRenderPipeline::InstanceCoverageMode::AlphaTest)
-         || !pipeline_->SetBatchCastShadow(batch_index_, false)
-         || !pipeline_->SetBatchShadowReceive(batch_index_, false))
+        last_reason_ = ImpostorStatusReason::None;
+        if (!graphics_ || !pipeline_ || capacity_ == 0u)
         {
-            ReleaseResources();
+            last_reason_ = ImpostorStatusReason::InvalidSpec;
+            return;
+        }
+        if (!ValidateSnapshotForConsumer(snapshot_, &last_reason_))
+        {
+            if (last_reason_ == ImpostorStatusReason::None)
+                last_reason_ = ImpostorStatusReason::ResourceNotReady;
+            return;
+        }
+        if (!AcquireSnapshotResources(snapshot_, resources_, &last_reason_))
+            return;
+
+        ViewSlot slot;
+        slot.batch_index = pipeline_->CreateBatch(MakeBatchConfig(), capacity_, debug_name, false,
+                                                  InstancePrimitiveType::Square);
+        if (slot.batch_index == UINT32_MAX)
+        {
+            RetireResourceSet(resources_);
+            last_reason_ = ImpostorStatusReason::GpuFailed;
+            return;
+        }
+        if (!ApplyResourceSetToBatch(slot.batch_index, resources_))
+        {
+            pipeline_->DestroyBatch(slot.batch_index);
+            RetireResourceSet(resources_);
+            last_reason_ = ImpostorStatusReason::GpuFailed;
             return;
         }
 
-        if (pbr_mode_)
+        views_.Add(slot);
+        view_states_.Resize(static_cast<int>(capacity_));
+        bound_view_ = 0u;
+        enabled_ = true;
+        pipeline_->SetBatchEnabled(slot.batch_index, true);
+        last_reason_ = ImpostorStatusReason::None;
+    }
+
+    bool ImpostorBillboardBatch::IsValid() const
+    {
+        if (!graphics_ || !pipeline_ || !snapshot_ || !snapshot_->IsValid()
+         || !resources_.shaded.IsValid() || views_.IsEmpty())
+            return false;
+        const int view_count = views_.GetCount();
+        for (int i = 0; i < view_count; ++i)
+            if (views_.GetData()[i].batch_index == UINT32_MAX
+             || !pipeline_->GetBatch(views_.GetData()[i].batch_index))
+                return false;
+        return true;
+    }
+
+    uint32_t ImpostorBillboardBatch::GetBatchIndex() const
+    {
+        return views_.IsEmpty() ? UINT32_MAX : views_.GetData()[0].batch_index;
+    }
+
+    bool ImpostorBillboardBatch::AcquireSnapshotResources(const SharedPtr<ImpostorSnapshot> &snapshot,
+                                                          SnapshotResourceSet &out,
+                                                          ImpostorStatusReason *out_reason)
+    {
+        out = SnapshotResourceSet();
+        if (!ValidateSnapshotForConsumer(snapshot, out_reason))
+            return false;
+
+        TextureManager *tm = graphics_ ? graphics_->GetTextureManager() : nullptr;
+        vk::Device *device = graphics_ ? graphics_->GetDevice() : nullptr;
+        if (!tm || !device)
         {
-            const ImpostorChannel channels[4] = {
-                ImpostorChannel::BaseColor, ImpostorChannel::Normal,
-                ImpostorChannel::Material, ImpostorChannel::Emissive
+            if (out_reason) *out_reason = ImpostorStatusReason::ResourceNotReady;
+            return false;
+        }
+
+        vk::Texture2DArray *shaded = snapshot->GetChannelTexture(ImpostorChannel::ShadedColor);
+        if (!shaded)
+        {
+            if (out_reason) *out_reason = ImpostorStatusReason::InvalidSpec;
+            return false;
+        }
+        out.shaded = tm->WrapTextureAsset(shaded);
+        if (!out.shaded.IsValid())
+        {
+            if (out_reason) *out_reason = ImpostorStatusReason::ResourceNotReady;
+            return false;
+        }
+
+        out.pbr = snapshot->spec.mode == ImpostorMaterialMode::PBRSurface;
+        if (out.pbr)
+        {
+            static const ImpostorChannel kPbrChannels[4] = {
+                ImpostorChannel::BaseColor,
+                ImpostorChannel::Normal,
+                ImpostorChannel::Material,
+                ImpostorChannel::Emissive,
             };
-            bool channels_ok = true;
-            for (uint32_t k = 0u; k < 4u && channels_ok; ++k)
+            for (uint32_t k = 0u; k < 4u; ++k)
             {
-                vk::Texture2DArray *channel_array = snapshot_->GetChannelTexture(channels[k]);
-                if (!channel_array)
+                vk::Texture2DArray *tex = snapshot->GetChannelTexture(kPbrChannels[k]);
+                if (!tex)
                 {
-                    channels_ok = false;
-                    break;
+                    RetireResourceSet(out);
+                    if (out_reason) *out_reason = ImpostorStatusReason::InvalidSpec;
+                    return false;
                 }
-                impostor_channel_handles_[k] = tm->WrapTextureAsset(channel_array);
-                channels_ok = impostor_channel_handles_[k].IsValid();
-            }
-            if (channels_ok && snapshot_->HasChannel(ImpostorChannel::Depth))
-            {
-                vk::Texture2DArray *depth_array = snapshot_->GetChannelTexture(ImpostorChannel::Depth);
-                if (depth_array)
+                out.channels[k] = tm->WrapTextureAsset(tex);
+                if (!out.channels[k].IsValid())
                 {
-                    impostor_channel_handles_[4] = tm->WrapTextureAsset(depth_array);
-                    channels_ok = impostor_channel_handles_[4].IsValid();
+                    RetireResourceSet(out);
+                    if (out_reason) *out_reason = ImpostorStatusReason::ResourceNotReady;
+                    return false;
                 }
             }
-
-            if (channels_ok)
+            if (snapshot->spec.depth == ImpostorDepthEncoding::Unorm8)
             {
-                const int view_count = snapshot_->layout.views.GetCount();
-                ValueArray<ImpostorViewMetaGpu> meta;
-                meta.Reserve(view_count);
-                for (int i = 0; i < view_count; ++i)
+                vk::Texture2DArray *depth_tex = snapshot->GetChannelTexture(ImpostorChannel::Depth);
+                if (!depth_tex)
                 {
-                    ImpostorViewMetaGpu row{};
-                    const ImpostorCaptureView &view = snapshot_->layout.views[i];
-                    const ImpostorViewFraming &framing = snapshot_->framings[i];
-                    row.right[0] = view.right.x; row.right[1] = view.right.y; row.right[2] = view.right.z;
-                    row.up[0] = view.up.x; row.up[1] = view.up.y; row.up[2] = view.up.z;
-                    row.direction[0] = view.direction.x; row.direction[1] = view.direction.y; row.direction[2] = view.direction.z;
-                    row.center_half[0] = framing.center.x; row.center_half[1] = framing.center.y;
-                    row.center_half[2] = framing.center.z; row.center_half[3] = framing.half_extent;
-                    row.depth_range[0] = framing.depth_min; row.depth_range[1] = framing.depth_max;
-                    meta.Add(row);
+                    RetireResourceSet(out);
+                    if (out_reason) *out_reason = ImpostorStatusReason::InvalidSpec;
+                    return false;
                 }
-                vk::Device *device = graphics_->GetDevice();
-                if (device && meta.GetCount() == view_count)
+                out.channels[4] = tm->WrapTextureAsset(depth_tex);
+                if (!out.channels[4].IsValid())
                 {
-                    AnsiString buffer_name = "ImpostorViewMeta_";
-                    buffer_name += debug_name ? debug_name : "Batch";
-                    view_meta_buffer_ = device->CreateSSBO(
-                        buffer_name,
-                        static_cast<VkDeviceSize>(meta.GetCount()) * sizeof(ImpostorViewMetaGpu),
-                        meta.GetData());
+                    RetireResourceSet(out);
+                    if (out_reason) *out_reason = ImpostorStatusReason::ResourceNotReady;
+                    return false;
                 }
-                if (!view_meta_buffer_)
-                    channels_ok = false;
             }
 
-            if (!channels_ok
-             || !pipeline_->SetBatchImpostorPBR(
-                    batch_index_,
-                    impostor_channel_handles_[0], impostor_channel_handles_[1],
-                    impostor_channel_handles_[2], impostor_channel_handles_[3],
-                    impostor_channel_handles_[4],
-                    view_meta_buffer_
-                        ? graphics_->GetDevice()->GetBufferDeviceAddressAligned16(
-                              view_meta_buffer_->GetGPUBuffer()->GetVkDeviceBuffer())
-                        : 0u))
+            const int view_count = snapshot->layout.views.GetCount();
+            ValueArray<ImpostorViewMetaGpu> meta;
+            meta.Reserve(view_count);
+            for (int i = 0; i < view_count; ++i)
             {
-                ReleaseResources();
-                return;
+                ImpostorViewMetaGpu row{};
+                const ImpostorCaptureView &view = snapshot->layout.views[i];
+                const ImpostorViewFraming &framing = snapshot->framings[i];
+                row.right[0] = view.right.x; row.right[1] = view.right.y; row.right[2] = view.right.z;
+                row.up[0] = view.up.x; row.up[1] = view.up.y; row.up[2] = view.up.z;
+                row.direction[0] = view.direction.x; row.direction[1] = view.direction.y; row.direction[2] = view.direction.z;
+                row.center_half[0] = framing.center.x; row.center_half[1] = framing.center.y;
+                row.center_half[2] = framing.center.z; row.center_half[3] = framing.half_extent;
+                row.depth_range[0] = framing.depth_min; row.depth_range[1] = framing.depth_max;
+                meta.Add(row);
+            }
+            AnsiString buffer_name = "ImpostorViewMeta_";
+            buffer_name += snapshot->spec.name;
+            out.meta = device->CreateSSBO(buffer_name,
+                                          static_cast<VkDeviceSize>(meta.GetCount()) * sizeof(ImpostorViewMetaGpu),
+                                          meta.GetData());
+            if (!out.meta || meta.GetCount() != view_count)
+            {
+                RetireResourceSet(out);
+                if (out_reason) *out_reason = ImpostorStatusReason::GpuFailed;
+                return false;
             }
         }
 
-        pipeline_->SetBatchEnabled(batch_index_, true);
+        if (out_reason) *out_reason = ImpostorStatusReason::None;
+        return true;
+    }
+
+    bool ImpostorBillboardBatch::ApplyResourceSetToBatch(const uint32_t batch_index,
+                                                         const SnapshotResourceSet &resources)
+    {
+        if (!pipeline_ || batch_index == UINT32_MAX
+         || !resources.shaded.IsValid())
+            return false;
+        if (!pipeline_->SetBatchTextureArray(batch_index, resources.shaded)
+         || !pipeline_->SetBatchCoverage(batch_index, InstanceRenderPipeline::InstanceCoverageMode::AlphaTest)
+         || !pipeline_->SetBatchCastShadow(batch_index, false)
+         || !pipeline_->SetBatchShadowReceive(batch_index, false))
+            return false;
+
+        if (!resources.pbr)
+        {
+            pipeline_->ClearBatchImpostorPBR(batch_index);
+            return true;
+        }
+
+        vk::Device *device = graphics_ ? graphics_->GetDevice() : nullptr;
+        const uint64_t meta_addr = (resources.meta && device)
+            ? device->GetBufferDeviceAddressAligned16(resources.meta->GetGPUBuffer()->GetVkDeviceBuffer())
+            : 0u;
+        return pipeline_->SetBatchImpostorPBR(
+            batch_index,
+            resources.channels[0], resources.channels[1],
+            resources.channels[2], resources.channels[3],
+            resources.channels[4], meta_addr);
+    }
+
+    void ImpostorBillboardBatch::RetireResourceSet(SnapshotResourceSet &resources)
+    {
+        TextureManager *tm = graphics_ ? graphics_->GetTextureManager() : nullptr;
+        auto retire = [&](TextureHandle &handle)
+        {
+            if (!handle.IsValid())
+                return;
+            if (tm && !tm->RetireTextureAssetOnQuiesce(handle, true, "ImpostorBillboardBatch released"))
+                MLogWarningF(ECSImpostorBillboard, "Impostor Billboard 包装纹理句柄退休失败，将在管理器释放时清理");
+            handle = TextureHandle();
+        };
+        retire(resources.shaded);
+        for (uint32_t k = 0u; k < 5u; ++k)
+            retire(resources.channels[k]);
+        if (resources.meta)
+        {
+            vk::BufferLifecycleAccess::Destroy(resources.meta);
+            resources.meta = nullptr;
+        }
+        resources.pbr = false;
     }
 
     void ImpostorBillboardBatch::ReleaseResources()
     {
-        if (pipeline_ && batch_index_ != UINT32_MAX)
+        if (pipeline_)
         {
-            pipeline_->SetBatchEnabled(batch_index_, false);
-            pipeline_->SetBatchShadowReceive(batch_index_, false);
-            pipeline_->SetBatchCastShadow(batch_index_, false);
-            pipeline_->ClearBatchImpostorPBR(batch_index_);
-            pipeline_->SetBatchCoverage(batch_index_, InstanceRenderPipeline::InstanceCoverageMode::Opaque);
-            pipeline_->ClearBatchTextureArray(batch_index_);
-            if (!pipeline_->DestroyBatch(batch_index_))
-                MLogWarningF(ECSImpostorBillboard, "Impostor Billboard 批次 %u 销毁失败", batch_index_);
-            batch_index_ = UINT32_MAX;
-        }
-
-        if (TextureManager *tm = graphics_ ? graphics_->GetTextureManager() : nullptr)
-        {
-            auto retire = [&](TextureHandle &handle)
+            for (int v = 0; v < views_.GetCount(); ++v)
             {
-                if (!handle.IsValid())
-                    return;
-                if (!tm->RetireTextureAssetOnQuiesce(handle, true, "ImpostorBillboardBatch released"))
-                    MLogWarningF(ECSImpostorBillboard, "Impostor Billboard 包装纹理句柄退休失败，将在管理器释放时清理");
-                handle = TextureHandle();
-            };
-            retire(texture_handle_);
-            for (uint32_t k = 0u; k < 5u; ++k)
-                retire(impostor_channel_handles_[k]);
+                ViewSlot &slot = views_.GetData()[v];
+                if (slot.batch_index == UINT32_MAX)
+                    continue;
+                pipeline_->SetBatchEnabled(slot.batch_index, false);
+                pipeline_->SetBatchShadowReceive(slot.batch_index, false);
+                pipeline_->SetBatchCastShadow(slot.batch_index, false);
+                pipeline_->ClearBatchImpostorPBR(slot.batch_index);
+                pipeline_->SetBatchCoverage(slot.batch_index, InstanceRenderPipeline::InstanceCoverageMode::Opaque);
+                pipeline_->ClearBatchTextureArray(slot.batch_index);
+                if (!pipeline_->DestroyBatch(slot.batch_index))
+                    MLogWarningF(ECSImpostorBillboard, "Impostor Billboard 批次 %u 销毁失败", slot.batch_index);
+                slot.batch_index = UINT32_MAX;
+            }
         }
-
-        if (view_meta_buffer_)
-        {
-            vk::BufferLifecycleAccess::Destroy(view_meta_buffer_);
-            view_meta_buffer_ = nullptr;
-        }
+        RetireResourceSet(resources_);
+        views_.Clear();
+        view_states_.Clear();
         instances_.Clear();
         snapshot_ = nullptr;
-        pbr_mode_ = false;
+        capacity_ = 0u;
+        bound_view_ = 0u;
+        enabled_ = true;
     }
 
     ImpostorBillboardBatch::~ImpostorBillboardBatch()
@@ -193,26 +346,50 @@ namespace hgl::ecs
     uint32_t ImpostorBillboardBatch::AddInstance(const glm::mat4 &model_to_world,
                                                  const ImpostorOutsidePolicy policy)
     {
-        if (!IsValid() || GetInstanceCount() >= capacity_)
+        if (!IsValid())
+        {
+            last_reason_ = ImpostorStatusReason::ResourceNotReady;
             return UINT32_MAX;
+        }
+        const uint32_t index = GetInstanceCount();
+        if (index >= capacity_)
+        {
+            last_reason_ = ImpostorStatusReason::OutOfMemory;
+            return UINT32_MAX;
+        }
+        for (int v = 0; v < views_.GetCount(); ++v)
+        {
+            const scene::InstanceBatch *batch = pipeline_->GetBatch(views_.GetData()[v].batch_index);
+            if (!batch || batch->GetInstanceCount() != index)
+            {
+                last_reason_ = ImpostorStatusReason::GpuFailed;
+                return UINT32_MAX;
+            }
+        }
 
         ssbo::InstanceTransformRow hidden;
         hidden.scale[0] = hidden.scale[1] = hidden.scale[2] = 0.0f;
-        const uint32_t pipeline_index = pipeline_->AddBatchInstance(batch_index_, hidden);
-        const uint32_t index = static_cast<uint32_t>(instances_.GetCount());
-        if (pipeline_index != index)
+        for (int v = 0; v < views_.GetCount(); ++v)
         {
-            if (pipeline_index != scene::InstanceBatch::InvalidInstanceIndex)
-                MLogErrorF(ECSImpostorBillboard, "Impostor Billboard 实例索引错位：pipeline=%u local=%u",
-                           pipeline_index, index);
-            return UINT32_MAX;
+            const uint32_t pipeline_index = pipeline_->AddBatchInstance(views_.GetData()[v].batch_index, hidden);
+            if (pipeline_index != index)
+            {
+                MLogErrorF(ECSImpostorBillboard, "Impostor Billboard 实例索引错位：view=%d pipeline=%u local=%u",
+                           v, pipeline_index, index);
+                last_reason_ = ImpostorStatusReason::GpuFailed;
+                return UINT32_MAX;
+            }
         }
 
-        InstanceState state;
-        state.model_to_world = model_to_world;
-        state.outside_policy = policy;
-        state.fallback_to_model = true;
-        instances_.Add(state);
+        InstanceDesc desc;
+        desc.model_to_world = model_to_world;
+        desc.outside_policy = policy;
+        instances_.Add(desc);
+        const int view_count = views_.GetCount();
+        for (int v = 0; v < view_count; ++v)
+            InitDefaultState(view_states_.GetData()[v * static_cast<int>(capacity_) + static_cast<int>(index)],
+                             model_to_world, policy);
+        last_reason_ = ImpostorStatusReason::None;
         return index;
     }
 
@@ -232,63 +409,269 @@ namespace hgl::ecs
         return true;
     }
 
-    bool ImpostorBillboardBatch::UpdateForCamera(const ImpostorBillboardCamera &camera)
+    void ImpostorBillboardBatch::ResetViewRows(const uint32_t view_index)
     {
-        if (!IsValid())
-            return false;
-
-        bool all_rows_updated = true;
+        if (view_index >= static_cast<uint32_t>(views_.GetCount()))
+            return;
+        const ViewSlot &slot = views_.GetData()[view_index];
         const int count = instances_.GetCount();
         for (int i = 0; i < count; ++i)
         {
-            InstanceState *state = &instances_.GetData()[i];
+            const InstanceDesc &desc = instances_.GetData()[i];
+            InstanceState &state = view_states_.GetData()[static_cast<int>(view_index * capacity_) + i];
+            InitDefaultState(state, desc.model_to_world, desc.outside_policy);
+            const ssbo::InstanceTransformRow row = MakeHiddenRow(state);
+            if (!pipeline_->SetBatchInstance(slot.batch_index, static_cast<uint32_t>(i), row))
+                MLogWarningF(ECSImpostorBillboard, "Impostor Billboard 重置视图隐藏行失败：view=%u instance=%d",
+                             view_index, i);
+        }
+    }
+
+    bool ImpostorBillboardBatch::UpdateViewInternal(const uint32_t view_index,
+                                                    const ImpostorBillboardCamera &camera)
+    {
+        if (!IsValid() || view_index >= static_cast<uint32_t>(views_.GetCount()))
+        {
+            last_reason_ = ImpostorStatusReason::ResourceNotReady;
+            return false;
+        }
+        ViewSlot &slot = views_.GetData()[view_index];
+        slot.camera = camera;
+        slot.has_camera = true;
+
+        bool all_rows_updated = true;
+        ImpostorStatusReason first_instance_reason = ImpostorStatusReason::None;
+        const int count = instances_.GetCount();
+        for (int i = 0; i < count; ++i)
+        {
+            const InstanceDesc &desc = instances_.GetData()[i];
+            InstanceState &state = view_states_.GetData()[static_cast<int>(view_index * capacity_) + i];
+            state.model_to_world = desc.model_to_world;
+            state.outside_policy = desc.outside_policy;
+
             ImpostorBillboardQuad quad;
             ImpostorStatusReason reason = ImpostorStatusReason::None;
-            const bool built = BuildImpostorBillboardQuad(*snapshot_, state->model_to_world,
-                                                          camera, state->outside_policy, quad, &reason);
-            state->quad = quad;
-            state->reason = reason;
-            state->fallback_to_model = !built || !quad.draw_billboard;
+            const bool built = BuildImpostorBillboardQuad(*snapshot_, desc.model_to_world,
+                                                          camera, desc.outside_policy, quad, &reason);
+            state.quad = quad;
+            state.reason = reason;
+            state.fallback_to_model = !built || !quad.draw_billboard;
+            if (first_instance_reason == ImpostorStatusReason::None
+             && reason != ImpostorStatusReason::None)
+                first_instance_reason = reason;
 
             ssbo::InstanceTransformRow row;
             if (built && quad.draw_billboard && ApplyImpostorBillboardRow(quad, row))
             {
-                if (!pipeline_->SetBatchInstance(batch_index_, static_cast<uint32_t>(i), row))
+                if (!pipeline_->SetBatchInstance(slot.batch_index, static_cast<uint32_t>(i), row))
                     all_rows_updated = false;
             }
             else
             {
-                // 回退原模型：该 Billboard 实例以零尺寸隐藏，调用方保留真实模型绘制。
                 row = ssbo::InstanceTransformRow();
                 const glm::vec3 fallback_center = built
                     ? quad.world_center
-                    : glm::vec3(state->model_to_world * glm::vec4(
+                    : glm::vec3(desc.model_to_world * glm::vec4(
                         (snapshot_->bounds.min + snapshot_->bounds.max) * 0.5f, 1.0f));
                 row.position[0] = fallback_center.x;
                 row.position[1] = fallback_center.y;
                 row.position[2] = fallback_center.z;
                 row.scale[0] = row.scale[1] = row.scale[2] = 0.0f;
                 row.texture_layer = 0u;
-                if (!pipeline_->SetBatchInstance(batch_index_, static_cast<uint32_t>(i), row))
+                if (!pipeline_->SetBatchInstance(slot.batch_index, static_cast<uint32_t>(i), row))
                     all_rows_updated = false;
             }
         }
+        last_reason_ = first_instance_reason;
         return all_rows_updated;
+    }
+
+    bool ImpostorBillboardBatch::UpdateForCamera(const ImpostorBillboardCamera &camera)
+    {
+        return UpdateViewInternal(0u, camera);
+    }
+
+    bool ImpostorBillboardBatch::UpdateView(const uint32_t view_index, const ImpostorBillboardCamera &camera)
+    {
+        return UpdateViewInternal(view_index, camera);
+    }
+
+    uint32_t ImpostorBillboardBatch::CreateView(const ImpostorBillboardCamera &camera, const char *debug_name)
+    {
+        if (!IsValid())
+        {
+            last_reason_ = ImpostorStatusReason::ResourceNotReady;
+            return UINT32_MAX;
+        }
+
+        AnsiString name = (debug_name && debug_name[0] != '\0')
+            ? AnsiString(debug_name)
+            : AnsiString("ImpostorView") + AnsiString::numberOf(static_cast<int>(views_.GetCount()));
+        const uint32_t batch_index = pipeline_->CreateBatch(MakeBatchConfig(), capacity_, name.c_str(), false,
+                                                            InstancePrimitiveType::Square);
+        if (batch_index == UINT32_MAX)
+        {
+            last_reason_ = ImpostorStatusReason::GpuFailed;
+            return UINT32_MAX;
+        }
+        if (!ApplyResourceSetToBatch(batch_index, resources_))
+        {
+            pipeline_->DestroyBatch(batch_index);
+            last_reason_ = ImpostorStatusReason::GpuFailed;
+            return UINT32_MAX;
+        }
+
+        const int count = instances_.GetCount();
+        ssbo::InstanceTransformRow hidden;
+        hidden.scale[0] = hidden.scale[1] = hidden.scale[2] = 0.0f;
+        for (int i = 0; i < count; ++i)
+        {
+            const uint32_t added = pipeline_->AddBatchInstance(batch_index, hidden);
+            if (added != static_cast<uint32_t>(i))
+            {
+                pipeline_->DestroyBatch(batch_index);
+                last_reason_ = ImpostorStatusReason::GpuFailed;
+                return UINT32_MAX;
+            }
+        }
+
+        ViewSlot slot;
+        slot.batch_index = batch_index;
+        slot.camera = camera;
+        slot.has_camera = false;
+        slot.enabled = true;
+        views_.Add(slot);
+        const uint32_t view_index = static_cast<uint32_t>(views_.GetCount() - 1);
+        view_states_.Resize(static_cast<int>(view_index + 1u) * static_cast<int>(capacity_));
+        for (int i = 0; i < count; ++i)
+        {
+            const InstanceDesc &desc = instances_.GetData()[i];
+            InitDefaultState(view_states_.GetData()[static_cast<int>(view_index * capacity_) + i],
+                             desc.model_to_world, desc.outside_policy);
+        }
+        if (!UpdateViewInternal(view_index, camera))
+        {
+            last_reason_ = ImpostorStatusReason::GpuFailed;
+            return UINT32_MAX;
+        }
+        last_reason_ = ImpostorStatusReason::None;
+        return view_index;
+    }
+
+    bool ImpostorBillboardBatch::BindView(const uint32_t view_index)
+    {
+        if (view_index >= static_cast<uint32_t>(views_.GetCount()) || !IsValid())
+        {
+            last_reason_ = ImpostorStatusReason::InvalidSpec;
+            return false;
+        }
+        bound_view_ = view_index;
+        for (int v = 0; v < views_.GetCount(); ++v)
+        {
+            const ViewSlot &slot = views_.GetData()[v];
+            pipeline_->SetBatchEnabled(slot.batch_index, enabled_ && static_cast<uint32_t>(v) == bound_view_);
+        }
+        last_reason_ = ImpostorStatusReason::None;
+        return true;
+    }
+
+    bool ImpostorBillboardBatch::SetSnapshot(SharedPtr<ImpostorSnapshot> snapshot,
+                                             ImpostorStatusReason *out_reason)
+    {
+        if (out_reason) *out_reason = ImpostorStatusReason::None;
+        if (snapshot == snapshot_)
+        {
+            const bool valid = IsValid();
+            if (out_reason) *out_reason = valid ? ImpostorStatusReason::None : last_reason_;
+            return valid;
+        }
+        if (!pipeline_ || !graphics_ || views_.IsEmpty() || capacity_ == 0u)
+        {
+            last_reason_ = ImpostorStatusReason::ResourceNotReady;
+            if (out_reason) *out_reason = last_reason_;
+            return false;
+        }
+
+        SnapshotResourceSet new_resources;
+        ImpostorStatusReason reason = ImpostorStatusReason::None;
+        if (!AcquireSnapshotResources(snapshot, new_resources, &reason))
+        {
+            last_reason_ = reason;
+            if (out_reason) *out_reason = reason;
+            return false;
+        }
+
+        bool applied = true;
+        for (int v = 0; v < views_.GetCount(); ++v)
+        {
+            if (!ApplyResourceSetToBatch(views_.GetData()[v].batch_index, new_resources))
+            {
+                applied = false;
+                break;
+            }
+        }
+        if (!applied)
+        {
+            for (int v = 0; v < views_.GetCount(); ++v)
+                ApplyResourceSetToBatch(views_.GetData()[v].batch_index, resources_);
+            RetireResourceSet(new_resources);
+            last_reason_ = ImpostorStatusReason::GpuFailed;
+            if (out_reason) *out_reason = last_reason_;
+            return false;
+        }
+
+        SnapshotResourceSet old_resources = resources_;
+        resources_ = new_resources;
+        snapshot_ = snapshot;
+        RetireResourceSet(old_resources);
+        last_reason_ = ImpostorStatusReason::None;
+
+        for (int v = 0; v < views_.GetCount(); ++v)
+        {
+            const uint32_t view_index = static_cast<uint32_t>(v);
+            const bool has_camera = views_.GetData()[v].has_camera;
+            const ImpostorBillboardCamera camera = views_.GetData()[v].camera;
+            ResetViewRows(view_index);
+            if (has_camera)
+            {
+                if (!UpdateViewInternal(view_index, camera))
+                {
+                    last_reason_ = ImpostorStatusReason::GpuFailed;
+                    if (out_reason) *out_reason = last_reason_;
+                    return false;
+                }
+            }
+            else
+            {
+                views_.GetData()[v].has_camera = false;
+            }
+        }
+        if (out_reason) *out_reason = last_reason_;
+        return true;
     }
 
     void ImpostorBillboardBatch::SetEnabled(const bool enabled)
     {
-        if (pipeline_ && batch_index_ != UINT32_MAX)
-            pipeline_->SetBatchEnabled(batch_index_, enabled);
-    }
-
-    uint32_t ImpostorBillboardBatch::GetInstanceCount() const
-    {
-        return static_cast<uint32_t>(instances_.GetCount());
+        enabled_ = enabled;
+        if (!pipeline_)
+            return;
+        for (int v = 0; v < views_.GetCount(); ++v)
+        {
+            const ViewSlot &slot = views_.GetData()[v];
+            pipeline_->SetBatchEnabled(slot.batch_index, enabled_ && static_cast<uint32_t>(v) == bound_view_);
+        }
     }
 
     const ImpostorBillboardBatch::InstanceState *ImpostorBillboardBatch::GetInstanceState(const uint32_t index) const
     {
-        return index < GetInstanceCount() ? &instances_.GetData()[index] : nullptr;
+        return GetViewInstanceState(0u, index);
+    }
+
+    const ImpostorBillboardBatch::InstanceState *ImpostorBillboardBatch::GetViewInstanceState(
+        const uint32_t view_index, const uint32_t instance_index) const
+    {
+        if (view_index >= static_cast<uint32_t>(views_.GetCount()) || instance_index >= GetInstanceCount())
+            return nullptr;
+        return &view_states_.GetData()[static_cast<int>(view_index * capacity_) + static_cast<int>(instance_index)];
     }
 }
