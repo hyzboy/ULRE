@@ -642,10 +642,14 @@ namespace hgl::scene
                 op->array_chunked = false;
                 op->array_chunk_done = 0; op->array_chunk_expected = 0; op->array_chunk_next_y = 0;
             }
-            if (asset) asset->SetTextureArrayLayerState(op->array_layer, TextureArrayLayerState::Ready);
             ++op->array_layers_done;
             if (op->array_layers_done >= op->array_layers)
             {
+                // 流式数组只有全部层共同完成同一批 Mip 后才可采样；
+                // 不能把先完成的单层提前标为 Ready 暴露给显式逐层查询。
+                if (asset)
+                    for (uint32 i = 0; i < op->array_layers; ++i)
+                        asset->SetTextureArrayLayerState(i, TextureArrayLayerState::Ready);
                 const uint32 published = op->array_batch_base;
                 self->PublishView(op, published);
                 if (initial) { op->sampleable = true; if (asset) asset->CommitAsyncTexture(op->texture); }
