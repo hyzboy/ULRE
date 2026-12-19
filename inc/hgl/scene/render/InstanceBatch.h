@@ -152,7 +152,10 @@ namespace hgl::scene
             if (capacity == 0u || GetInstanceCount() >= capacity)
                 return InvalidInstanceIndex;
 
-            if (row.flags != 0u)
+            // bit31=Impostor多视角混合；0..10/11..21=副视角层号，其余位保留必须为0。
+            if ((row.flags & ~0x803FFFFFu) != 0u)
+                return InvalidInstanceIndex;
+            if (row.flags != 0u && config.size == ssbo::InstanceSizeMode::FixedPixelSize)
                 return InvalidInstanceIndex;
 
             if (config.size == ssbo::InstanceSizeMode::FixedPixelSize
@@ -178,7 +181,9 @@ namespace hgl::scene
             if (index >= GetInstanceCount())
                 return false;
 
-            if (row.flags != 0u)
+            if ((row.flags & ~0x803FFFFFu) != 0u)
+                return false;
+            if (row.flags != 0u && config.size == ssbo::InstanceSizeMode::FixedPixelSize)
                 return false;
 
             if (config.size == ssbo::InstanceSizeMode::FixedPixelSize

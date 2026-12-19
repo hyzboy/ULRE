@@ -279,6 +279,16 @@ namespace hgl::scene::impostor
         row.scale[2] = quad.scale.z;
         row.texture_layer = quad.layer;
         row.flags = 0u;
+        if (quad.blend_count > 1u)
+        {
+            // 世界尺寸 Billboard 不使用 pixel_size；借其两槽携带副视角权重，flags 携带层号。
+            // bit31 标识混合；0..10 为第二层，11..21 为第三层。主层权重 = 1-w1-w2。
+            const uint32_t l1 = quad.blend_layers[1] & 0x7FFu;
+            const uint32_t l2 = (quad.blend_count > 2u ? quad.blend_layers[2] : 0u) & 0x7FFu;
+            row.pixel_size[0] = quad.blend_weights[1];
+            row.pixel_size[1] = quad.blend_count > 2u ? quad.blend_weights[2] : 0.0f;
+            row.flags = 0x80000000u | l1 | (l2 << 11u);
+        }
         return true;
     }
 

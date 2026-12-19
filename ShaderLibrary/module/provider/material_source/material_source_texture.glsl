@@ -40,8 +40,24 @@ vec4 SampleMaterialColor(MaterialSourceInput sourceInput)
     if (inst.texture_layer >= binding.layer_count)
         return vec4(1.0, 0.0, 1.0, 1.0);
 
-    return Sample2DArray(binding.texture_handle, TrilinearSampler,
-                         sourceInput.surface.uv0, float(inst.texture_layer));
+    if ((inst.flags & 0x80000000u) == 0u)
+        return Sample2DArray(binding.texture_handle, TrilinearSampler,
+                             sourceInput.surface.uv0, float(inst.texture_layer));
+
+    const uint l0 = inst.texture_layer;
+    const uint l1 = inst.flags & 0x7FFu;
+    const uint l2 = (inst.flags >> 11u) & 0x7FFu;
+    const float w1 = clamp(inst.pixel_size[0], 0.0, 1.0);
+    const float w2 = clamp(inst.pixel_size[1], 0.0, 1.0 - w1);
+    const float w0 = 1.0 - w1 - w2;
+    vec4 c0 = Sample2DArray(binding.texture_handle, TrilinearSampler, sourceInput.surface.uv0, float(l0));
+    vec4 c1 = w1 > 0.0 && l1 < binding.layer_count
+        ? Sample2DArray(binding.texture_handle, TrilinearSampler, sourceInput.surface.uv0, float(l1)) : vec4(0.0);
+    vec4 c2 = w2 > 0.0 && l2 < binding.layer_count
+        ? Sample2DArray(binding.texture_handle, TrilinearSampler, sourceInput.surface.uv0, float(l2)) : vec4(0.0);
+    vec4 sum = c0 * (w0 * c0.a) + c1 * (w1 * c1.a) + c2 * (w2 * c2.a);
+    float coverage = w0 * c0.a + w1 * c1.a + w2 * c2.a;
+    return coverage > 1.0e-4 ? vec4(sum.rgb / coverage, coverage) : vec4(0.0);
 #else
     const uvec2 texture_reference =
         MTL_TEX(sourceInput.dataIndex).tex_base_color;
