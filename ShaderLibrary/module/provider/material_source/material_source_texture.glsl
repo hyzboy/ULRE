@@ -9,6 +9,7 @@
 // @ulre uses material_source_interface
 // @ulre uses bindless_textures
 // @ulre uses instance_texture_binding
+// @ulre uses instance_impostor_binding
 // @ulre uses texture_projection_2d
 // @ulre end
 
@@ -18,6 +19,7 @@
 #include "module/descriptor/bindless_textures.glsl"
 #ifdef HGL_INSTANCE_TEXTURE_ARRAY
 #include "module/descriptor/ssbo/instance_texture_binding.glsl"
+#include "module/descriptor/ssbo/instance_impostor_binding.glsl"
 #endif
 // 投影表示（2D / cubemap / 八面体展开图）的默认实现。若 frag_options 已经按配方
 // 里的资源类型选中了另一份 `TextureProjection_*`，三者共用同一个 include guard，
@@ -50,13 +52,56 @@ vec4 SampleMaterialColor(MaterialSourceInput sourceInput)
     const float w1 = clamp(inst.pixel_size[0], 0.0, 1.0);
     const float w2 = clamp(inst.pixel_size[1], 0.0, 1.0 - w1);
     const float w0 = 1.0 - w1 - w2;
-    vec4 c0 = Sample2DArray(binding.texture_handle, TrilinearSampler, sourceInput.surface.uv0, float(l0));
-    vec4 c1 = w1 > 0.0 && l1 < binding.layer_count
-        ? Sample2DArray(binding.texture_handle, TrilinearSampler, sourceInput.surface.uv0, float(l1)) : vec4(0.0);
-    vec4 c2 = w2 > 0.0 && l2 < binding.layer_count
-        ? Sample2DArray(binding.texture_handle, TrilinearSampler, sourceInput.surface.uv0, float(l2)) : vec4(0.0);
-    vec4 sum = c0 * (w0 * c0.a) + c1 * (w1 * c1.a) + c2 * (w2 * c2.a);
-    float coverage = w0 * c0.a + w1 * c1.a + w2 * c2.a;
+    const vec2 uv0 = sourceInput.surface.uv0;
+    if (binding.view_meta_addr == 0ul)
+    {
+        // Generic textured batch without capture metadata: legacy same-UV blend.
+        vec4 c0 = Sample2DArray(binding.texture_handle, TrilinearSampler, uv0, float(l0));
+        vec4 c1 = w1 > 0.0 && l1 < binding.layer_count
+            ? Sample2DArray(binding.texture_handle, TrilinearSampler, uv0, float(l1)) : vec4(0.0);
+        vec4 c2 = w2 > 0.0 && l2 < binding.layer_count
+            ? Sample2DArray(binding.texture_handle, TrilinearSampler, uv0, float(l2)) : vec4(0.0);
+        vec4 sum = c0 * (w0 * c0.a) + c1 * (w1 * c1.a) + c2 * (w2 * c2.a);
+        float coverage = w0 * c0.a + w1 * c1.a + w2 * c2.a;
+        return coverage > 1.0e-4 ? vec4(sum.rgb / coverage, coverage) : vec4(0.0);
+    }
+
+    // Impostor views can carry different orthographic framing/basis. Reproject
+    // the primary proxy plane point into each neighbour view instead of
+    // assuming identical UV coordinates.
+    ImpostorViewMetaRef meta_ref = ImpostorViewMetaRef(binding.view_meta_addr);
+    ImpostorViewMeta primary_meta = meta_ref.views[l0];
+    const float primary_half = max(primary_meta.center_half.w, 1e-6);
+    const vec3 seed = primary_meta.center_half.xyz
+                    + primary_meta.right.xyz * ((uv0.x * 2.0 - 1.0) * primary_half)
+                    + primary_meta.up.xyz * ((1.0 - 2.0 * uv0.y) * primary_half);
+    uint layers[3] = uint[3](l0, l1, l2);
+    float weights[3] = float[3](w0, w1, w2);
+    vec4 sum = vec4(0.0);
+    float coverage = 0.0;
+    for (uint slot = 0u; slot < 3u; ++slot)
+    {
+        if (weights[slot] <= 0.0 || layers[slot] >= binding.layer_count)
+            continue;
+        vec2 uv = uv0;
+        if (slot > 0u)
+        {
+            ImpostorViewMeta meta = meta_ref.views[layers[slot]];
+            const float half_extent = max(meta.center_half.w, 1e-6);
+            const vec3 rel = seed - meta.center_half.xyz;
+            uv = vec2(0.5 + dot(rel, meta.right.xyz) / (2.0 * half_extent),
+                      0.5 - dot(rel, meta.up.xyz) / (2.0 * half_extent));
+            if (any(isnan(uv)) || any(isinf(uv))
+             || uv.x < -1.0e-4 || uv.x > 1.0 + 1.0e-4
+             || uv.y < -1.0e-4 || uv.y > 1.0 + 1.0e-4)
+                continue;
+            uv = clamp(uv, vec2(0.0), vec2(1.0));
+        }
+        const vec4 c = Sample2DArray(binding.texture_handle, TrilinearSampler, uv, float(layers[slot]));
+        const float weight = weights[slot] * clamp(c.a, 0.0, 1.0);
+        sum += c * weight;
+        coverage += weight;
+    }
     return coverage > 1.0e-4 ? vec4(sum.rgb / coverage, coverage) : vec4(0.0);
 #else
     const uvec2 texture_reference =

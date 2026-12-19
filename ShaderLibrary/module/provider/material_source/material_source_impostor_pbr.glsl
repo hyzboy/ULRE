@@ -38,63 +38,53 @@ MaterialSourceOutput EvalMaterialSource(MaterialSourceInput source_input)
     const ImpostorReconstructionContext ctx =
         LoadImpostorReconstructionContext(source_input.dataIndex);
     const vec2 uv = source_input.surface.uv0;
-    uint layers[3] = uint[3](ctx.layer, 0u, 0u);
-    float weights[3] = float[3](1.0, 0.0, 0.0);
-    if ((ctx.inst.flags & 0x80000000u) != 0u)
+    vec3 base_color = vec3(0.0);
+    vec3 emissive = vec3(0.0);
+    vec3 material_value = vec3(0.0);
+    float material_alpha = 0.0;
+    float fresnel = 0.0;
+    float coverage_sum = 0.0;
+    for (uint slot = 0u; slot < 3u; ++slot)
     {
-        layers[1] = ctx.inst.flags & 0x7FFu;
-        layers[2] = (ctx.inst.flags >> 11u) & 0x7FFu;
-        weights[1] = clamp(ctx.inst.pixel_size[0], 0.0, 1.0);
-        weights[2] = clamp(ctx.inst.pixel_size[1], 0.0, 1.0 - weights[1]);
-        weights[0] = 1.0 - weights[1] - weights[2];
-    }
-    vec4 base_sample = vec4(0.0);
-    vec4 material_sample = vec4(0.0);
-    vec4 emissive_sample = vec4(0.0);
-    float total_weight = 0.0;
-    float total_alpha = 0.0;
-    MaterialSourceOutput material_result;
-    for (uint i = 0u; i < 3u; ++i)
-    {
-        if (weights[i] <= 0.0)
+        const ImpostorBlendSample smp = ImpostorLoadBlendSample(ctx, uv, slot);
+        if (!smp.valid)
             continue;
-        const float layer = float(layers[i]);
-        const vec4 b = Sample2DArray(ctx.base_color_handle, NearestSampler, uv, layer);
-        const vec4 m = Sample2DArray(ctx.material_handle, NearestSampler, uv, layer);
-        const vec4 e = Sample2DArray(ctx.emissive_handle, NearestSampler, uv, layer);
-        float cov = b.a;
-        if (ImpostorHasDepth(ctx) && ctx.meta.depth_range.z > 0.5)
-        {
-            const vec4 d = Sample2DArray(ctx.depth_handle, NearestSampler, uv, layer);
-            cov *= d.g;
-        }
-        cov = clamp(cov, 0.0, 1.0);
-        base_sample += b * weights[i];
-        material_sample += m * weights[i];
-        emissive_sample += e * weights[i];
-        total_weight += weights[i];
-        total_alpha += cov * weights[i];
+        const float layer = float(smp.layer);
+        const vec4 b = Sample2DArray(ctx.base_color_handle, NearestSampler, smp.uv, layer);
+        const vec4 m = Sample2DArray(ctx.material_handle, NearestSampler, smp.uv, layer);
+        const vec4 e = Sample2DArray(ctx.emissive_handle, NearestSampler, smp.uv, layer);
+        const float effective_weight = smp.weight * smp.coverage;
+        base_color += b.rgb * effective_weight;
+        material_value += m.rgb * effective_weight;
+        material_alpha += m.a * effective_weight;
+        emissive += e.rgb * effective_weight;
+        fresnel += e.a * effective_weight;
+        coverage_sum += effective_weight;
     }
-    if (total_weight > 1.0e-5)
+    if (coverage_sum > 1.0e-5)
     {
-        base_sample /= total_weight;
-        material_sample /= total_weight;
-        emissive_sample /= total_weight;
+        base_color /= coverage_sum;
+        material_value /= coverage_sum;
+        material_alpha /= coverage_sum;
+        emissive /= coverage_sum;
+        fresnel /= coverage_sum;
     }
-    material_result.baseColor = base_sample.rgb;
-    material_result.metallic = clamp(material_sample.g, 0.0, 1.0);
-    material_result.roughness = clamp(material_sample.r, 0.04, 1.0);
-    material_result.fresnel = clamp(emissive_sample.a, 0.0, 1.0);
+    MaterialSourceOutput material_result;
+    material_result.baseColor = base_color;
+    material_result.metallic = clamp(material_value.g, 0.0, 1.0);
+    material_result.roughness = clamp(material_value.r, 0.04, 1.0);
+    material_result.fresnel = clamp(fresnel, 0.0, 1.0);
     material_result.normalScale = 1.0;
-    material_result.ao = clamp(material_sample.b, 0.0, 1.0);
-    material_result.emissive = emissive_sample.rgb;
-    material_result.alpha = total_weight > 1.0e-5 ? clamp(total_alpha / total_weight, 0.0, 1.0) : 0.0;
+    material_result.ao = clamp(material_value.b, 0.0, 1.0);
+    material_result.emissive = emissive;
+    material_result.alpha = clamp(coverage_sum, 0.0, 1.0);
     material_result.clearCoat = 0.0;
     material_result.clearCoatRoughness = 0.0;
     material_result.sheenColor = vec3(0.0);
     material_result.sheenRoughness = 0.0;
     material_result.anisotropy = 0.0;
-    const float subsurf = clamp(1.0 - material_sample.a, 0.0, 1.0);
+    const float subsurf = coverage_sum > 1.0e-5
+        ? clamp(1.0 - material_alpha, 0.0, 1.0) : 0.0;
     material_result.subsurfacePower = subsurf;
     material_result.thickness = subsurf;
     return material_result;
@@ -104,23 +94,14 @@ float EvalMaterialAlpha(MaterialSourceInput source_input)
 {
     const ImpostorReconstructionContext ctx =
         LoadImpostorReconstructionContext(source_input.dataIndex);
-    if ((ctx.inst.flags & 0x80000000u) == 0u)
-        return ImpostorSampleCoverage(ctx, source_input.surface.uv0);
-    const uint l1 = ctx.inst.flags & 0x7FFu;
-    const uint l2 = (ctx.inst.flags >> 11u) & 0x7FFu;
-    const float w1 = clamp(ctx.inst.pixel_size[0], 0.0, 1.0);
-    const float w2 = clamp(ctx.inst.pixel_size[1], 0.0, 1.0 - w1);
-    const float w0 = 1.0 - w1 - w2;
-    float a0 = Sample2DArray(ctx.base_color_handle, NearestSampler, source_input.surface.uv0, float(ctx.layer)).a;
-    float a1 = Sample2DArray(ctx.base_color_handle, NearestSampler, source_input.surface.uv0, float(l1)).a;
-    float a2 = Sample2DArray(ctx.base_color_handle, NearestSampler, source_input.surface.uv0, float(l2)).a;
-    if (ImpostorHasDepth(ctx) && ctx.meta.depth_range.z > 0.5)
+    float coverage = 0.0;
+    for (uint slot = 0u; slot < 3u; ++slot)
     {
-        a0 *= Sample2DArray(ctx.depth_handle, NearestSampler, source_input.surface.uv0, float(ctx.layer)).g;
-        a1 *= Sample2DArray(ctx.depth_handle, NearestSampler, source_input.surface.uv0, float(l1)).g;
-        a2 *= Sample2DArray(ctx.depth_handle, NearestSampler, source_input.surface.uv0, float(l2)).g;
+        const ImpostorBlendSample smp = ImpostorLoadBlendSample(ctx, source_input.surface.uv0, slot);
+        if (smp.valid)
+            coverage += smp.weight * smp.coverage;
     }
-    return clamp(w0 * a0 + w1 * a1 + w2 * a2, 0.0, 1.0);
+    return clamp(coverage, 0.0, 1.0);
 }
 
 #endif // HGL_MATERIAL_SOURCE_IMPOSTOR_PBR_GLSL

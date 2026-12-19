@@ -297,7 +297,7 @@ namespace hgl::ecs
         if (!resources.pbr)
         {
             pipeline_->ClearBatchImpostorPBR(batch_index);
-            return true;
+            return pipeline_->SetBatchImpostorViewMeta(batch_index, resources.meta_addr);
         }
 
         return pipeline_->SetBatchImpostorPBR(

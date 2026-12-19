@@ -21,9 +21,18 @@ struct InstanceTextureBinding
     uint layer1_owner_tex_handle;
     uint _pad0;
     uint64_t _pad1;
+    // Shared 64-byte row tail with InstanceImpostorBinding: unlit Impostor
+    // batches only use flags/view_meta_addr for multi-view UV reprojection.
+    uint base_color_handle;
+    uint normal_handle;
+    uint material_handle;
+    uint emissive_handle;
+    uint depth_handle;
+    uint flags;
+    uint64_t view_meta_addr;
 };
 
-// 32-byte stride keeps every per-batch row 16-byte aligned for buffer references.
+// 64-byte stride keeps every per-batch row 16-byte aligned for buffer references.
 layout(buffer_reference, scalar, buffer_reference_align=16) buffer InstanceTextureBindingRef
 {
     uint64_t instance_transforms;
@@ -32,6 +41,13 @@ layout(buffer_reference, scalar, buffer_reference_align=16) buffer InstanceTextu
     uint layer1_owner_tex_handle;
     uint _pad0;
     uint64_t _pad1;
+    uint base_color_handle;
+    uint normal_handle;
+    uint material_handle;
+    uint emissive_handle;
+    uint depth_handle;
+    uint flags;
+    uint64_t view_meta_addr;
 };
 
 #endif // HGL_INSTANCE_TEXTURE_BINDING_GLSL

@@ -405,6 +405,9 @@ namespace hgl::ecs
                                  hgl::TextureHandle depth,
                                  uint64_t view_meta_addr);
         void ClearBatchImpostorPBR(uint32_t index);
+        /// Per-view capture metadata for unlit Impostor batches (multi-view UV
+        /// reprojection). PBR binding sets the same address itself.
+        bool SetBatchImpostorViewMeta(uint32_t index, uint64_t view_meta_addr);
 
         /// Explicit optional shadow-receiving variant for textured world-space
         /// billboards. Keeps unlit color/alpha semantics and multiplies only RGB

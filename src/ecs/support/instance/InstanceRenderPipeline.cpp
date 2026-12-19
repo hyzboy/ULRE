@@ -1419,6 +1419,17 @@ namespace hgl::ecs
         return true;
     }
 
+    bool InstanceRenderPipeline::SetBatchImpostorViewMeta(const uint32_t index,
+                                                          const uint64_t view_meta_addr)
+    {
+        if (index >= static_cast<uint32_t>(batches_.GetCount()) || !batches_[index]->active
+         || !batches_[index]->texture_array.IsValid())
+            return false;
+        batches_[index]->impostor_view_meta_addr = view_meta_addr;
+        batches_[index]->draw_ready = false;
+        return true;
+    }
+
     void InstanceRenderPipeline::ClearBatchImpostorPBR(const uint32_t index)
     {
         if (index >= static_cast<uint32_t>(batches_.GetCount()) || !batches_[index]->active)
@@ -2636,8 +2647,8 @@ namespace hgl::ecs
                     bindings[i].emissive_handle = impostor_channel_handles[3];
                     bindings[i].depth_handle = impostor_channel_handles[4];
                     bindings[i].flags = 0u;
-                    bindings[i].view_meta_addr = impostor_view_meta_addr;
                 }
+                bindings[i].view_meta_addr = record.impostor_view_meta_addr;
             }
 
             commands[i].geometry_id = record.draw_param_row_id[pass_kind];

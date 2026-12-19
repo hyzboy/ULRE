@@ -79,7 +79,9 @@ namespace
                                                          const uint8_t base_b, const uint8_t metallic,
                                                          const uint8_t base_alpha = 255u,
                                                          const uint8_t material_alpha = 255u,
-                                                         const float alpha_cutoff = 0.5f)
+                                                         const float alpha_cutoff = 0.5f,
+                                                         const uint8_t *layer_rgb = nullptr,
+                                                         const bool split_neighbor_uv = false)
     {
         ImpostorGenerateSpec spec;
         spec.schema = kImpostorSpecSchema;
@@ -146,6 +148,21 @@ namespace
                     if (inside)
                     {
                         base[0] = base_r; base[1] = base_g; base[2] = base_b; base[3] = base_alpha;
+                        if (layer_rgb)
+                        {
+                            base[0] = layer_rgb[layer * 3 + 0];
+                            base[1] = layer_rgb[layer * 3 + 1];
+                            base[2] = layer_rgb[layer * 3 + 2];
+                        }
+                        if (split_neighbor_uv && layer == 1)
+                        {
+                            // Layer 1 colours differ by UV half so a wrong same-UV
+                            // neighbour sample is distinguishable from reprojection.
+                            const bool left = x < kTexSize / 2u;
+                            base[0] = 30u;
+                            base[1] = left ? 30u : 240u;
+                            base[2] = left ? 240u : 30u;
+                        }
                         normal_px[0] = nr; normal_px[1] = ng; normal_px[2] = nb; normal_px[3] = 255u;
                         material[0] = 128u; material[1] = metallic; material[2] = 255u; material[3] = material_alpha;
                         emissive[0] = 13u; emissive[1] = 6u; emissive[2] = 0u; emissive[3] = 10u;
@@ -186,7 +203,8 @@ namespace
     }
 
     SharedPtr<ImpostorSnapshot> MakeSolidFixedSnapshot(TextureManager *tm, const char *name,
-                                                       const uint8_t r, const uint8_t g, const uint8_t b)
+                                                       const uint8_t r, const uint8_t g, const uint8_t b,
+                                                       const bool split_neighbor_uv = false)
     {
         ImpostorGenerateSpec spec;
         spec.schema = kImpostorSpecSchema;
@@ -232,6 +250,13 @@ namespace
                     if (x >= 2u && x < kTexSize - 2u && y >= 2u && y < kTexSize - 2u)
                     {
                         px[0] = r; px[1] = g; px[2] = b; px[3] = 255u;
+                        if (split_neighbor_uv && layer == 1)
+                        {
+                            const bool left = x < kTexSize / 2u;
+                            px[0] = 20u;
+                            px[1] = left ? 20u : 240u;
+                            px[2] = left ? 240u : 20u;
+                        }
                     }
                     texels.Add(px, 4u);
                 }
@@ -801,6 +826,111 @@ namespace
         ok = Check(subsurf_g > opaque_g + 0.05f, "subsurface transmits backlight through impostor foliage") && ok;
         return ok;
     }
+
+    bool TestBlendedViews(GraphicsContext *graphics, ECSContext *world, IRenderTarget *target,
+                          InstanceRenderPipeline *pipeline, CameraComponent *camera, LightSystem *light)
+    {
+        bool ok = true;
+        TextureManager *tm = graphics ? graphics->GetTextureManager() : nullptr;
+        ok = Check(tm != nullptr && light != nullptr, "texture manager or light system missing") && ok;
+        if (!ok)
+            return false;
+
+        // Layer 0 red (+X normal), layer 1 green/blue split by UV half (+Y normal),
+        // so same-UV sampling and primary-only normals produce distinguishable pixels.
+        const uint8_t layer_rgb[12] = {
+            240u, 30u, 30u,
+            30u, 240u, 30u,
+            30u, 30u, 240u,
+            200u, 200u, 30u,
+        };
+        SharedPtr<ImpostorSnapshot> snapshot = MakeSyntheticPbrSnapshot(
+            tm, "PbrBlend", true, 240u, 30u, 30u, 0u, 255u, 255u, 0.25f,
+            layer_rgb, true);
+        ok = Check(snapshot && snapshot->IsValid(), "blend snapshot creation failed") && ok;
+        if (!ok)
+            return false;
+
+        const glm::mat4 model = glm::scale(glm::mat4(1.0f), glm::vec3(1.5f));
+        const glm::vec3 cam_pos(6.0f, 6.0f, 0.0f);
+        const glm::vec3 cam_fwd = glm::normalize(glm::vec3(-1.0f, -1.0f, 0.0f));
+        const glm::vec3 cam_up(0.0f, 0.0f, 1.0f);
+        const glm::mat4 projection = math::PerspectiveMatrixReversedZ(45.0f, 1.0f, 0.1f, 50.0f);
+        const glm::mat4 view = math::LookAtMatrix(
+            math::Vector3f(cam_pos.x, cam_pos.y, cam_pos.z),
+            math::Vector3f(0.0f), math::Vector3f(cam_up.x, cam_up.y, cam_up.z));
+        const glm::mat4 vp = projection * view;
+        ImpostorBillboardCamera billboard_camera;
+        billboard_camera.position = cam_pos;
+        billboard_camera.forward = cam_fwd;
+        billboard_camera.orthographic = false;
+        ConfigureCamera(camera, target, cam_pos, glm::vec3(0.0f), cam_up, cam_fwd, projection);
+        SetMainLight(light, glm::vec3(0.0f, 1.0f, 0.0f), 2.0f, 1.0f, 1.0f, 1.0f);
+        if (auto *env = graphics->GetEnvironmentManager())
+            env->SetAmbientProvider(graph::kEnvProfileDefault, "ambient_light_none");
+
+        ImpostorBillboardBatch batch(graphics, pipeline, snapshot, "PbrBlendBatch", 1u);
+        ok = Check(batch.IsValid() && batch.AddInstance(model) == 0u
+                && batch.UpdateForCamera(billboard_camera), "blend batch init/update failed") && ok;
+        if (!ok)
+            return false;
+        const ImpostorBillboardBatch::InstanceState *state = batch.GetInstanceState(0u);
+        ok = Check(state && state->quad.draw_billboard && !state->fallback_to_model
+                && state->quad.blend_count >= 2u
+                && state->quad.blend_layers[0] == 0u && state->quad.blend_layers[1] == 1u
+                && Nearf(state->quad.blend_weights[0], 0.5f, 0.02f)
+                && Nearf(state->quad.blend_weights[1], 0.5f, 0.02f),
+                   "bisector direction selects equal blend of +X and +Y views") && ok;
+
+        Readback rb;
+        ok = RenderAndRead(world, camera, target, rb) && ok;
+        if (!rb.valid)
+            return false;
+        int px = 0, py = 0;
+        const ImpostorCaptureView &view0 = snapshot->layout.views[0];
+        const ImpostorViewFraming &framing0 = snapshot->framings[0];
+        ok = Check(ProjectUVToPixel(vp, view0, framing0, model, 0.75f, 0.25f, px, py),
+                   "blend sample projection failed") && ok;
+        const Rgb blended = PixelColor(rb, static_cast<uint32_t>(px), static_cast<uint32_t>(py));
+        const float blended_depth = PixelDepth(rb, static_cast<uint32_t>(px), static_cast<uint32_t>(py));
+        // Reprojection sends neighbour layer 1 from primary-right to its left (blue)
+        // texels. Same-UV blending would sample green instead. Blending the local
+        // normals (+X/+Y) also makes light from +Y illuminate the pixel.
+        ok = Check(blended.b > blended.g + 0.06f && blended.b > 0.10f
+                && blended.luma() > 0.08f,
+                   "PBR blend reprojects neighbour UV and blends normals") && ok;
+        ok = Check(std::isfinite(blended_depth) && blended_depth >= 0.0f && blended_depth <= 1.0f,
+                   "blended reconstructed depth finite and in ZO range") && ok;
+        if (!ok)
+            GLogError("[ImpostorPbrForwardGPU] blend pixel=(%.3f,%.3f,%.3f) depth=%.4f",
+                      blended.r, blended.g, blended.b, blended_depth);
+        batch.SetEnabled(false);
+
+        // Unlit FixedColor receives per-view metadata through the shared batch
+        // binding and blends the second ready layer instead of only primary.
+        SharedPtr<ImpostorSnapshot> fixed = MakeSolidFixedSnapshot(
+            tm, "FixedBlend", 230u, 30u, 30u, true);
+        ok = Check(fixed && fixed->IsValid(), "fixed blend snapshot creation failed") && ok;
+        if (!ok)
+            return false;
+        {
+            ImpostorBillboardBatch fixed_batch(graphics, pipeline, fixed, "FixedBlendBatch", 1u);
+            ok = Check(fixed_batch.IsValid() && fixed_batch.AddInstance(model) == 0u
+                    && fixed_batch.UpdateForCamera(billboard_camera),
+                       "fixed blend batch init/update failed") && ok;
+            Readback fixed_rb;
+            ok = RenderAndRead(world, camera, target, fixed_rb) && ok;
+            if (!fixed_rb.valid)
+                return false;
+            const Rgb fixed_px = PixelColor(fixed_rb, static_cast<uint32_t>(px), static_cast<uint32_t>(py));
+            ok = Check(fixed_px.r > 0.20f && fixed_px.g > 0.20f && fixed_px.b < 0.20f,
+                       "unlit blend samples both ready neighbour layers") && ok;
+            if (!ok)
+                GLogError("[ImpostorPbrForwardGPU] fixed blend pixel=(%.3f,%.3f,%.3f)",
+                          fixed_px.r, fixed_px.g, fixed_px.b);
+        }
+        return ok;
+    }
 }
 
 int main()
@@ -846,6 +976,7 @@ int main()
             ok = TestLightingAndDepth(graphics, world, target, pipeline, camera, light) && ok;
             ok = TestOcclusion(graphics, world, target, pipeline, camera, light) && ok;
             ok = TestAlphaCutoffAndSubsurface(graphics, world, target, pipeline, camera, light) && ok;
+            ok = TestBlendedViews(graphics, world, target, pipeline, camera, light) && ok;
         }
     }
 

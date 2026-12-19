@@ -46,12 +46,23 @@ void main()
         LoadImpostorReconstructionContext(materialDataIndex);
 
     float linear_depth = 0.0;
-    const vec3 reconstructed_world_pos = ImpostorReconstructWorldPosition(
-        impostor_ctx, fragWorldPos, fragUV0, linear_depth);
+    vec3 reconstructed_world_pos;
+    vec3 reconstructed_world_normal;
+    if ((impostor_ctx.inst.flags & 0x80000000u) != 0u)
+    {
+        ImpostorReconstructBlendedSurface(impostor_ctx, fragUV0,
+                                          reconstructed_world_pos, reconstructed_world_normal);
+    }
+    else
+    {
+        reconstructed_world_pos = ImpostorReconstructWorldPosition(
+            impostor_ctx, fragWorldPos, fragUV0, linear_depth);
+        reconstructed_world_normal = ImpostorReconstructWorldNormal(impostor_ctx, fragUV0);
+    }
 
     SurfaceInput si;
     si.worldPos = reconstructed_world_pos;
-    si.worldNormal = ImpostorReconstructWorldNormal(impostor_ctx, fragUV0);
+    si.worldNormal = reconstructed_world_normal;
     si.uv0 = fragUV0;
     si.uv1 = vec2(0.0);
     si.vertexColor = vec4(1.0);
