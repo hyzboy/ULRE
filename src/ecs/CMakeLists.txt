@@ -998,6 +998,7 @@ add_ecs_test(TestSplineMeshContract tests/TestSplineMeshContract.cpp)
 add_ecs_test(TestSplineMeshGPU tests/TestSplineMeshGPU.cpp)
 add_ecs_test(TestParticleRenderGPU tests/TestParticleRenderGPU.cpp)
 add_ecs_test(TestOffscreenColorOnlyGPU tests/TestOffscreenColorOnlyGPU.cpp)
+add_ecs_test(TestImpostorMrtGPU tests/TestImpostorMrtGPU.cpp)
 add_ecs_test(TestMultiWindowOffscreenGPU tests/TestMultiWindowOffscreenGPU.cpp)
 add_ecs_test(TestMultiviewIsolationGPU tests/TestMultiviewIsolationGPU.cpp)
 add_ecs_test(TestInstanceTransformGPU tests/TestInstanceTransformGPU.cpp)
@@ -1965,6 +1966,14 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestOffscreenColorOnlyGPU
         PROPERTIES LABELS "ecs;render;gpu;offscreen" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
+
+    add_test(
+        NAME TestImpostorMrtGPU
+        COMMAND TestImpostorMrtGPU
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestImpostorMrtGPU
+        PROPERTIES LABELS "ecs;render;impostor;gpu;offscreen" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
 
     add_test(
         NAME TestMultiWindowOffscreenGPU
