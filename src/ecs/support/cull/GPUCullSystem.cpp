@@ -2217,6 +2217,7 @@ namespace hgl::ecs
             std::memset(model_batch_descs_.GetData(), 0,
                         size_t(model_batch_descs_.GetCount()) * sizeof(scene::ModelBatchEntityDesc));
         model_batch_external_handles_.Clear();
+        model_batch_output_usage_ = ModelBatchOutputUsage{};
         model_batch_extensions_.Resize(static_cast<int>(scene::kModelExpansionBatchDescCount));
         if (model_batch_extensions_.GetCount() > 0)
             std::memset(model_batch_extensions_.GetData(), 0,
@@ -2308,6 +2309,13 @@ namespace hgl::ecs
         model_batch_extensions_[static_cast<int>(entity_index)] = extension;
         model_batch_descs_[static_cast<int>(entity_index)].flags |= scene::kModelBatchDescFlagHasExtension;
         return true;
+    }
+
+    ModelBatchOutputReservation GPUCullSystem::ReserveModelBatchOutput(
+        const uint32_t instance_count, const uint32_t parts_per_instance,
+        const ModelBatchOutputEnvelope &limits)
+    {
+        return PlanModelBatchOutput(instance_count, parts_per_instance, limits, model_batch_output_usage_);
     }
 
     void GPUCullSystem::WriteModelExpansionArena(const uint32_t slot)    {

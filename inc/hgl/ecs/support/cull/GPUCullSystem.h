@@ -16,6 +16,7 @@
 #include <hgl/ecs/support/cull/ModelGroupRoutingTables.h>
 #include <hgl/ecs/support/cull/BatchLayoutStaging.h>
 #include <hgl/ecs/support/cull/CullDiagnosticContract.h>
+#include <hgl/ecs/support/cull/ModelBatchOutputPlanner.h>
 #include <hgl/ecs/support/cull/HistoryVisibilityBuffer.h>
 #include <hgl/ecs/support/cull/PartHistoryVisibilityBuffer.h>
 #include <hgl/ecs/support/cull/ClusterLodSelection.h>
@@ -355,6 +356,9 @@ namespace hgl::ecs
                                            uint32_t count, uint64_t custom_colors_addr = 0u,
                                            const BufferHandle &managed_matrix_buffer = BufferHandle{});
         bool SetModelBatchExtension(uint32_t entity_index, const scene::ModelBatchExtensionDesc &extension);
+        ModelBatchOutputReservation ReserveModelBatchOutput(uint32_t instance_count, uint32_t parts_per_instance,
+                                                            const ModelBatchOutputEnvelope &limits = {});
+        const ModelBatchOutputUsage &GetModelBatchOutputUsage() const { return model_batch_output_usage_; }
         static constexpr VkDeviceSize GetExpansionBatchExtensionOffsetValue()
         {
             return kExpansionBatchMatrixOffset
@@ -655,6 +659,7 @@ namespace hgl::ecs
         bool     model_expansion_enabled_ = true;                ///< 展开分支使能（写 arena.flags）
         ValueArray<scene::ModelBatchEntityDesc> model_batch_descs_;
         ValueArray<scene::ModelBatchExtensionDesc> model_batch_extensions_;
+        ModelBatchOutputUsage model_batch_output_usage_;
         /// 显式受管批次矩阵缓冲；登记到 cull 命令的 Read 用途，由 BufferManager 延迟退休。
         ValueArray<BufferHandle> model_batch_external_handles_;
         ValueArray<math::Matrix4f> model_batch_matrices_;

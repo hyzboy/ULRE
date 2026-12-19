@@ -241,9 +241,20 @@ int main()
         hgl::scene::ModelBatchExtensionDesc wrong_version = extension;
         wrong_version.version_flags = hgl::scene::kModelBatchExtensionVersion + 1u;
         const bool reject_extension_version = !cull.SetModelBatchExtension(3u, wrong_version);
+        cull.ResetModelBatches();
+        const auto reserve_first = cull.ReserveModelBatchOutput(2u, 2u);
+        const auto reserve_second = cull.ReserveModelBatchOutput(2u, 2u);
+        const bool usage_accumulated = cull.GetModelBatchOutputUsage().instance_rows == 8u
+                                    && cull.GetModelBatchOutputUsage().segments == 2u;
+        cull.ResetModelBatches();
+        const bool usage_reset = cull.GetModelBatchOutputUsage().instance_rows == 0u
+                              && cull.GetModelBatchOutputUsage().segments == 0u;
         if (!Check(filled && reject_over && accept_full && reject_second && reject_null
                    && reject_ext_over && accept_ext && reject_extension_before_batch
-                   && accept_extension && reject_extension_version,
+                   && accept_extension && reject_extension_version
+                   && reserve_first.result == hgl::ecs::ModelBatchReserveResult::Ok
+                   && reserve_second.result == hgl::ecs::ModelBatchReserveResult::Ok
+                   && usage_accumulated && usage_reset,
                    "model batch capacity must reject per-batch overflow, aggregate overflow, null matrices and invalid extension rows"))
             return 1;
         GLogInfo("[TestCullOutputStreamContract] model batch capacity checks passed (capacity=%u)", capacity);
