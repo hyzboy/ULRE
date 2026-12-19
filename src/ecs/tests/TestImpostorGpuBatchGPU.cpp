@@ -23,6 +23,7 @@
 #include<hgl/vk/Device.h>
 #include<hgl/vk/VKRenderTarget.h>
 #include<hgl/vk/VKTextureReadback.h>
+#include<cmath>
 #include<hgl/vk/buffer/Buffer.h>
 #include<hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include<hgl/world/assembly/OffscreenWorld.h>
@@ -458,6 +459,60 @@ int main()
                                     && dec.state == static_cast<uint32_t>(scene::ModelBatchDecisionState::Model)
                                     && dec.reason == 0u && dec.weight_q9 == 511u,
                                        "in-view non-zero bounds classify as Model(reason=0)") && ok;
+
+                            // D1: per-instance matrix transform classifies each slot independently.
+                            if (external_matrices && ext.reserved == 0u)
+                            {
+                                glm::mat4 moved[2] = {
+                                    matrices[0],
+                                    glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 1000.0f, 0.0f))
+                                };
+                                if (void *mapped = external_matrices->Map(0u, bytes))
+                                {
+                                    memcpy(mapped, moved, bytes);
+                                    external_matrices->Unmap();
+                                }
+                                Readback moved_rb;
+                                ok = ok && RenderAndRead(world, camera, target, moved_rb);
+                                scene::ModelBatchDecision dec0{};
+                                scene::ModelBatchDecision dec1{};
+                                const bool r0 = cull->ReadbackModelBatchDecision(slot, 0u, off, dec0);
+                                const bool r1 = cull->ReadbackModelBatchDecision(slot, 0u, off + 1u, dec1);
+                                GLogInfo("[ImpostorGpuBatchGPU] per-instance matrix dec0(state=%u,reason=%u) dec1(state=%u,reason=%u)",
+                                         dec0.state, dec0.reason, dec1.state, dec1.reason);
+                                ok = Check(r0 && r1
+                                        && dec0.state == static_cast<uint32_t>(scene::ModelBatchDecisionState::Model)
+                                        && dec0.reason == 0u
+                                        && dec1.state == static_cast<uint32_t>(scene::ModelBatchDecisionState::Hidden)
+                                        && dec1.reason == 1u,
+                                           "classifier transforms per-instance matrices for visibility") && ok;
+
+                                moved[1] = glm::mat4(glm::vec4(NAN, 0.0f, 0.0f, 0.0f),
+                                                     glm::vec4(0.0f, 1.0f, 0.0f, 0.0f),
+                                                     glm::vec4(0.0f, 0.0f, 1.0f, 0.0f),
+                                                     glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));
+                                if (void *mapped = external_matrices->Map(0u, bytes))
+                                {
+                                    memcpy(mapped, moved, bytes);
+                                    external_matrices->Unmap();
+                                }
+                                Readback nan_rb;
+                                ok = ok && RenderAndRead(world, camera, target, nan_rb);
+                                scene::ModelBatchDecision nan_dec{};
+                                const bool nan_ok = cull->ReadbackModelBatchDecision(slot, 0u, off + 1u, nan_dec);
+                                GLogInfo("[ImpostorGpuBatchGPU] non-finite matrix state=%u reason=%u",
+                                         nan_dec.state, nan_dec.reason);
+                                ok = Check(nan_ok
+                                        && nan_dec.state == static_cast<uint32_t>(scene::ModelBatchDecisionState::Model)
+                                        && nan_dec.reason == 3u,
+                                           "non-finite matrix keeps the model conservatively") && ok;
+
+                                if (void *mapped = external_matrices->Map(0u, bytes))
+                                {
+                                    memcpy(mapped, matrices, bytes);
+                                    external_matrices->Unmap();
+                                }
+                            }
 
                             tpl.local_bound_center_radius = math::Vector4f(1000.0f, 0.0f, 0.0f, 1.0f);
                             tpl.local_bound_extents = math::Vector4f(1.0f, 1.0f, 1.0f, 0.0f);

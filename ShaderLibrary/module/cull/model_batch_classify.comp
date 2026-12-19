@@ -7,6 +7,11 @@
 
 #include "module/descriptor/ssbo/model_batch_classify.glsl"
 
+layout(buffer_reference, scalar, buffer_reference_align=16) readonly buffer ClassifyMat4Ref
+{
+    mat4 rows[];
+};
+
 layout(local_size_x = 64) in;
 
 layout(push_constant) uniform ClassifyPush
@@ -40,8 +45,38 @@ void main()
         return;
     }
 
-    const vec3 mn = vec3(pb.params.bounds_min[0], pb.params.bounds_min[1], pb.params.bounds_min[2]);
-    const vec3 mx = vec3(pb.params.bounds_max[0], pb.params.bounds_max[1], pb.params.bounds_max[2]);
+    // Conservative local bounds: model AABB union the anchor point so an
+    // anchored proxy can never be culled while the model is still visible.
+    vec3 mn = vec3(pb.params.bounds_min[0], pb.params.bounds_min[1], pb.params.bounds_min[2]);
+    vec3 mx = vec3(pb.params.bounds_max[0], pb.params.bounds_max[1], pb.params.bounds_max[2]);
+    const vec3 anchor = vec3(pb.params.anchor[0], pb.params.anchor[1], pb.params.anchor[2]);
+    mn = min(mn, anchor);
+    mx = max(mx, anchor);
+
+    mat4 inst = mat4(1.0);
+    if (pb.params.matrix_addr != 0ul)
+    {
+        inst = ClassifyMat4Ref(pb.params.matrix_addr).rows[i];
+        bool finite = true;
+        for (int col = 0; col < 4; ++col)
+        for (int row = 0; row < 4; ++row)
+            finite = finite && !isnan(inst[col][row]) && !isinf(inst[col][row]);
+        if (!finite)
+        {
+            ModelBatchDecisionData bad;
+            bad.state = MODEL_BATCH_DECISION_MODEL;
+            bad.reason = 3u;
+            bad.primary_layer = 0u;
+            bad.flags = 0u;
+            bad.screen_ratio = 0.0f;
+            bad.weight_q9 = 511u;
+            bad.history_state = 0u;
+            bad.reserved = 0u;
+            dec.rows[i] = bad;
+            return;
+        }
+    }
+
     vec4 clip[8];
     int c = 0;
     for (int z = 0; z < 2; ++z)
@@ -51,14 +86,15 @@ void main()
         const vec3 p = vec3(x == 0 ? mn.x : mx.x,
                             y == 0 ? mn.y : mx.y,
                             z == 0 ? mn.z : mx.z);
-        const float vp0 = pb.params.view_projection[0] * p.x + pb.params.view_projection[4] * p.y
-                        + pb.params.view_projection[8] * p.z + pb.params.view_projection[12];
-        const float vp1 = pb.params.view_projection[1] * p.x + pb.params.view_projection[5] * p.y
-                        + pb.params.view_projection[9] * p.z + pb.params.view_projection[13];
-        const float vp2 = pb.params.view_projection[2] * p.x + pb.params.view_projection[6] * p.y
-                        + pb.params.view_projection[10] * p.z + pb.params.view_projection[14];
-        const float vp3 = pb.params.view_projection[3] * p.x + pb.params.view_projection[7] * p.y
-                        + pb.params.view_projection[11] * p.z + pb.params.view_projection[15];
+        const vec4 world = inst * vec4(p, 1.0);
+        const float vp0 = pb.params.view_projection[0] * world.x + pb.params.view_projection[4] * world.y
+                        + pb.params.view_projection[8] * world.z + pb.params.view_projection[12] * world.w;
+        const float vp1 = pb.params.view_projection[1] * world.x + pb.params.view_projection[5] * world.y
+                        + pb.params.view_projection[9] * world.z + pb.params.view_projection[13] * world.w;
+        const float vp2 = pb.params.view_projection[2] * world.x + pb.params.view_projection[6] * world.y
+                        + pb.params.view_projection[10] * world.z + pb.params.view_projection[14] * world.w;
+        const float vp3 = pb.params.view_projection[3] * world.x + pb.params.view_projection[7] * world.y
+                        + pb.params.view_projection[11] * world.z + pb.params.view_projection[15] * world.w;
         clip[c++] = vec4(vp0, vp1, vp2, vp3);
     }
 
