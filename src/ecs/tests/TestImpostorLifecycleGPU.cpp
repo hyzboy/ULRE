@@ -148,7 +148,8 @@ namespace
         scope.Height = kTexSize;
         if (!tm->ChangeTexture2DArray(array, staging, scope, 0u, static_cast<uint32_t>(layers),
                                       VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT |
-                                      VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT))
+                                      VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT)
+         || !tm->WaitTextureQueue())
             return SharedPtr<ImpostorSnapshot>();
         array->SetImageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         if (!snapshot->IsValid())

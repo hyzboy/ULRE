@@ -2404,8 +2404,11 @@ void main()
                 }
                 channel_ptrs[ci]->SetImageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
             }
+            // ChangeTexture2DArray submits asynchronous copies on the texture queue.
+            // Source buffers must stay alive until every queued copy has completed.
+            const bool queue_ok = tm->WaitTextureQueue();
             DestroyOutputBuffers(buffers);
-            if (!ok || !tm->WaitTextureQueue())
+            if (!ok || !queue_ok)
             {
                 if (reason) *reason = ImpostorStatusReason::GpuFailed;
                 return false;
