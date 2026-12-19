@@ -44,7 +44,7 @@ namespace
         spec.model_uri = kModelURI;
         spec.mode = mode;
         spec.depth = depth;
-        spec.output_format = format;
+        spec.SetAllChannelFormats(format);
         spec.width = 32u;
         spec.height = 32u;
         spec.views.distribution = ImpostorViewDistribution::HorizontalRing;
@@ -64,12 +64,22 @@ namespace
 
     VkFormat OutputVkFormat(const ImpostorOutputFormat format)
     {
-        return format == ImpostorOutputFormat::RGB5A1 ? PF_RGB5A1 : PF_RGBA8UN;
+        switch (format)
+        {
+        case ImpostorOutputFormat::RGB5A1: return PF_RGB5A1;
+        case ImpostorOutputFormat::R8UN: return PF_R8UN;
+        default: return PF_RGBA8UN;
+        }
     }
 
     uint32_t OutputBpp(const ImpostorOutputFormat format)
     {
-        return format == ImpostorOutputFormat::RGB5A1 ? 2u : 4u;
+        switch (format)
+        {
+        case ImpostorOutputFormat::RGB5A1: return 2u;
+        case ImpostorOutputFormat::R8UN: return 1u;
+        default: return 4u;
+        }
     }
 
     bool IsRequiredChannel(const ImpostorMaterialMode mode,
@@ -118,6 +128,18 @@ namespace
         const uint32_t bpp = OutputBpp(format);
         if (info.pixel_size != bpp)
             return Check(false, label);
+        if (format == ImpostorOutputFormat::R8UN)
+        {
+            for (uint32_t y = 0u; y < cpu.height; ++y)
+            {
+                const uint8_t *gpu_row = gpu_pixels.GetData() + static_cast<size_t>(y) * info.row_pitch;
+                const uint8_t *cpu_row = cpu.rgba.GetData() + static_cast<size_t>(y) * cpu.width * 4u;
+                for (uint32_t x = 0u; x < cpu.width; ++x)
+                    if (gpu_row[x] != cpu_row[x * 4u])
+                        return Check(false, label);
+            }
+            return true;
+        }
         if (format == ImpostorOutputFormat::RGBA8UN)
         {
             for (uint32_t y = 0u; y < cpu.height; ++y)
@@ -301,10 +323,102 @@ namespace
 
         ImpostorGenerateSpec bad_format = odd;
         bad_format.width = 16u;
-        bad_format.output_format = static_cast<ImpostorOutputFormat>(99u);
+        bad_format.SetChannelFormat(ImpostorChannel::ShadedColor, static_cast<ImpostorOutputFormat>(99u));
         request.spec = bad_format;
         ok = Check(jobs.Submit(request, &reason) == 0u
                 && reason == ImpostorStatusReason::InvalidSpec, "unknown output format rejected") && ok;
+
+        ImpostorGenerateSpec bad_r8_channel = odd;
+        bad_r8_channel.width = 16u;
+        bad_r8_channel.SetChannelFormat(ImpostorChannel::ShadedColor, ImpostorOutputFormat::R8UN);
+        request.spec = bad_r8_channel;
+        ok = Check(jobs.Submit(request, &reason) == 0u
+                && reason == ImpostorStatusReason::InvalidSpec, "R8UN on color channel rejected") && ok;
+        return ok;
+    }
+
+    bool TestMixedPerChannelFormats(GraphicsContext *gc)
+    {
+        bool ok = true;
+        TextureManager *tm = gc->GetTextureManager();
+        ImpostorGenerateSpec spec = MakeSpec(ImpostorMaterialMode::PBRSurface,
+                                             ImpostorDepthEncoding::Unorm8,
+                                             ImpostorOutputFormat::RGBA8UN,
+                                             "GpuConvertMixed");
+        spec.SetChannelFormat(ImpostorChannel::ShadedColor, ImpostorOutputFormat::RGB5A1);
+        spec.SetChannelFormat(ImpostorChannel::BaseColor, ImpostorOutputFormat::RGB5A1);
+        spec.SetChannelFormat(ImpostorChannel::Depth, ImpostorOutputFormat::R8UN);
+
+        ImpostorJobManager jobs(gc);
+        jobs.SetBudget(64ull * 1024ull * 1024ull, 1u);
+        ImpostorJobRequest req;
+        req.spec = spec;
+        req.model_uri = kModelURI;
+        req.views_per_step = 2u;
+        req.max_bytes = 32ull * 1024ull * 1024ull;
+
+        ImpostorStatusReason reason = ImpostorStatusReason::None;
+        const uint64_t job_id = jobs.Submit(req, &reason);
+        ok = Check(job_id != 0u && reason == ImpostorStatusReason::None, "submit mixed format job") && ok;
+        if (!ok) return false;
+        ok = Check(jobs.Step() == 1u, "advance mixed format job") && ok;
+
+        SharedPtr<ImpostorSnapshot> snapshot = jobs.GetPublishedSnapshot("GpuConvertMixed");
+        ok = Check(snapshot && snapshot->IsValid(), "mixed format snapshot valid") && ok;
+        if (snapshot)
+        {
+            ok = Check(snapshot->GetChannelTexture(ImpostorChannel::ShadedColor)->GetFormat() == PF_RGB5A1
+                    && snapshot->GetChannelTexture(ImpostorChannel::BaseColor)->GetFormat() == PF_RGB5A1
+                    && snapshot->GetChannelTexture(ImpostorChannel::Normal)->GetFormat() == PF_RGBA8UN
+                    && snapshot->GetChannelTexture(ImpostorChannel::Material)->GetFormat() == PF_RGBA8UN
+                    && snapshot->GetChannelTexture(ImpostorChannel::Emissive)->GetFormat() == PF_RGBA8UN
+                    && snapshot->GetChannelTexture(ImpostorChannel::Depth)->GetFormat() == PF_R8UN,
+                       "mixed per-channel VkFormats match") && ok;
+            // 2 layers * 32 * 32 * (2 + 2 + 4 + 4 + 4 + 1 = 17 BPP)
+            const uint64_t expected_bytes = 32ull * 32ull * 2ull * 17ull;
+            ok = Check(snapshot->GetTextureBytes() == expected_bytes, "mixed format byte accounting") && ok;
+
+            AutoDelete<ImpostorCaptureRenderer> renderer(new ImpostorCaptureRenderer(gc));
+            ImpostorCaptureData capture;
+            ok = Check(renderer->Initialize(spec, kModelURI, &reason)
+                    && renderer->CaptureAll(capture, &reason), "CPU ref capture for mixed format") && ok;
+
+            SharedPtr<ImpostorSnapshot> readback_owner(new ImpostorSnapshot());
+            readback_owner->owner = tm;
+            const ImpostorChannel channels[] = {
+                ImpostorChannel::ShadedColor, ImpostorChannel::BaseColor,
+                ImpostorChannel::Normal, ImpostorChannel::Material,
+                ImpostorChannel::Emissive, ImpostorChannel::Depth,
+            };
+            for (ImpostorChannel ch : channels)
+            {
+                const uint32_t idx = static_cast<uint32_t>(ch);
+                readback_owner->channels[idx] = CreateTestArray(
+                    tm, spec.width, spec.height, 2u,
+                    OutputVkFormat(spec.GetChannelFormat(ch)),
+                    AnsiString("MixedReadback_") + GetImpostorChannelName(ch));
+                ok = Check(readback_owner->channels[idx] != nullptr, "create mixed readback array") && ok;
+            }
+            if (ok)
+                for (uint32_t layer = 0u; layer < 2u && ok; ++layer)
+                    ok = Check(renderer->CaptureViewToTextures(layer, readback_owner->channels, &reason),
+                               "capture mixed format into GPU arrays") && ok;
+            if (ok)
+            {
+                for (ImpostorChannel ch : channels)
+                {
+                    vk::Texture2DArray *tex = readback_owner->GetChannelTexture(ch);
+                    const ImpostorChannelImage *cpu = capture.GetChannel(ch, 0u);
+                    ValueArray<uint8_t> pixels;
+                    TextureReadbackInfo rb_info;
+                    ok = Check(tex && cpu && ReadbackTexture(gc->GetDevice(), tex, pixels, &rb_info),
+                               "mixed format readback") && ok;
+                    if (ok)
+                        ok = CompareReadbackToCapture(pixels, rb_info, *cpu, spec.GetChannelFormat(ch),
+                                                      "mixed per-channel readback matches CPU") && ok;
+                }
+            }
+        }
         return ok;
     }
 }
@@ -338,6 +452,7 @@ int main()
                                   ImpostorDepthEncoding::Unorm8,
                                   ImpostorOutputFormat::RGB5A1, "GpuConvPbrRgb5a1") && ok;
         ok = TestJobPublishesGpuConvertedFormat(gc) && ok;
+        ok = TestMixedPerChannelFormats(gc) && ok;
         ok = TestInvalidSpec(gc) && ok;
     }
 

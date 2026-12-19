@@ -82,16 +82,53 @@ namespace hgl::scene::impostor
             uint32_t height = 0u;
             uint32_t color_count = 0u;
             uint32_t flags = 0u;
+            uint32_t fmt0123[4] = {};
+            uint32_t fmt45[4] = {};
         };
 
         VkFormat GetOutputVkFormat(const ImpostorOutputFormat format)
         {
-            return format == ImpostorOutputFormat::RGB5A1 ? PF_RGB5A1 : PF_RGBA8UN;
+            switch (format)
+            {
+            case ImpostorOutputFormat::RGB5A1: return PF_RGB5A1;
+            case ImpostorOutputFormat::R8UN: return PF_R8UN;
+            default: return PF_RGBA8UN;
+            }
         }
 
-        bool IsValidOutputFormat(const ImpostorOutputFormat format)
+        bool IsValidChannelOutputFormat(const ImpostorChannel channel, const ImpostorOutputFormat format, const uint32_t width)
         {
-            return format == ImpostorOutputFormat::RGBA8UN || format == ImpostorOutputFormat::RGB5A1;
+            if (format == ImpostorOutputFormat::RGBA8UN)
+                return true;
+            if (format == ImpostorOutputFormat::RGB5A1)
+                return (width & 1u) == 0u;
+            if (format == ImpostorOutputFormat::R8UN)
+                return channel == ImpostorChannel::Depth && (width & 3u) == 0u;
+            return false;
+        }
+
+        bool ValidateSpecChannelFormats(const ImpostorGenerateSpec &spec)
+        {
+            if (!IsValidChannelOutputFormat(ImpostorChannel::ShadedColor, spec.GetChannelFormat(ImpostorChannel::ShadedColor), spec.width))
+                return false;
+            if (spec.mode == ImpostorMaterialMode::PBRSurface)
+            {
+                const ImpostorChannel pbr[] = {
+                    ImpostorChannel::BaseColor,
+                    ImpostorChannel::Normal,
+                    ImpostorChannel::Material,
+                    ImpostorChannel::Emissive,
+                };
+                for (ImpostorChannel ch : pbr)
+                    if (!IsValidChannelOutputFormat(ch, spec.GetChannelFormat(ch), spec.width))
+                        return false;
+            }
+            if (spec.depth == ImpostorDepthEncoding::Unorm8)
+            {
+                if (!IsValidChannelOutputFormat(ImpostorChannel::Depth, spec.GetChannelFormat(ImpostorChannel::Depth), spec.width))
+                    return false;
+            }
+            return true;
         }
 
         struct MaterialGpu
@@ -460,7 +497,11 @@ layout(std430,set=0,binding=8) writeonly buffer Out2 { uint data[]; } out2;
 layout(std430,set=0,binding=9) writeonly buffer Out3 { uint data[]; } out3;
 layout(std430,set=0,binding=10) writeonly buffer Out4 { uint data[]; } out4;
 layout(std430,set=0,binding=11) writeonly buffer Out5 { uint data[]; } out5;
-layout(push_constant) uniform PC { uvec4 params; } pc;
+layout(push_constant) uniform PC {
+    uvec4 params;
+    uvec4 fmt0123;
+    uvec4 fmt45;
+} pc;
 
 uint PackRGBA8(vec4 c)
 {
@@ -478,6 +519,11 @@ uint PackRGB5A1(vec4 c)
     const uint b = uint(clamp(floor(c.b * 31.0 + 0.5), 0.0, 31.0));
     const uint a = c.a >= 0.5 ? 1u : 0u;
     return (r << 11u) | (g << 6u) | (b << 1u) | a;
+}
+
+uint PackR8(vec4 c)
+{
+    return uint(clamp(floor(c.r * 255.0 + 0.5), 0.0, 255.0));
 }
 
 vec4 FetchDepth(ivec2 p, vec4 shaded)
@@ -505,69 +551,62 @@ vec4 FetchChannel(uint idx, ivec2 p)
     return FetchDepth(p, texelFetch(color0, p, 0));
 }
 
+#define ENCODE_CHANNEL(CH_IDX, OUT_BUF, FMT) \
+    do { \
+        if ((FMT) == 1u) { \
+            const uint row_uints = (width + 1u) >> 1u; \
+            for (int pair = 0; pair < 2; ++pair) { \
+                const int px = x0 + pair * 2; \
+                if (px < int(width)) { \
+                    const vec4 c0 = FetchChannel((CH_IDX), ivec2(px, y)); \
+                    const vec4 c1 = (px + 1 < int(width)) ? FetchChannel((CH_IDX), ivec2(px + 1, y)) : vec4(0.0); \
+                    OUT_BUF.data[uint(y) * row_uints + gid.x * 2u + uint(pair)] = PackRGB5A1(c0) | (PackRGB5A1(c1) << 16u); \
+                } \
+            } \
+        } else if ((FMT) == 2u) { \
+            const uint row_uints = (width + 3u) >> 2u; \
+            uint packed = 0u; \
+            for (int k = 0; k < 4; ++k) { \
+                const int px = x0 + k; \
+                if (px < int(width)) { \
+                    packed |= (PackR8(FetchChannel((CH_IDX), ivec2(px, y))) << (uint(k) * 8u)); \
+                } \
+            } \
+            OUT_BUF.data[uint(y) * row_uints + gid.x] = packed; \
+        } else { \
+            for (int k = 0; k < 4; ++k) { \
+                const int px = x0 + k; \
+                if (px < int(width)) { \
+                    OUT_BUF.data[uint(y) * width + uint(px)] = PackRGBA8(FetchChannel((CH_IDX), ivec2(px, y))); \
+                } \
+            } \
+        } \
+    } while (false)
+
 void main()
 {
     const uint width = pc.params.x;
     const uint height = pc.params.y;
     const uint channel_count = pc.params.z;
     const uint flags = pc.params.w;
-    const bool rgb5a1 = (flags & 1u) != 0u;
     const bool has_depth = (flags & 2u) != 0u;
-    const ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+    const uvec2 gid = gl_GlobalInvocationID.xy;
+    const int x0 = int(gid.x) * 4;
+    const int y = int(gid.y);
+    if (x0 >= int(width) || y >= int(height))
+        return;
 
-    if (rgb5a1)
+    ENCODE_CHANNEL(0u, out0, pc.fmt0123.x);
+    if (channel_count > 1u)
     {
-        const int x0 = gid.x * 2;
-        const int y = gid.y;
-        if (x0 >= int(width) || y >= int(height))
-            return;
-        const int x1 = x0 + 1;
-        const bool has1 = x1 < int(width);
-        const uint row_uints = (width + 1u) >> 1u;
-        const uint dst = uint(y) * row_uints + uint(gid.x);
-
-        const vec4 c0 = FetchChannel(0u, ivec2(x0, y));
-        const vec4 c1 = has1 ? FetchChannel(0u, ivec2(x1, y)) : vec4(0.0);
-        out0.data[dst] = PackRGB5A1(c0) | (PackRGB5A1(c1) << 16u);
-        if (channel_count > 1u)
-        {
-            const vec4 b0 = FetchChannel(1u, ivec2(x0, y));
-            const vec4 b1 = has1 ? FetchChannel(1u, ivec2(x1, y)) : vec4(0.0);
-            out1.data[dst] = PackRGB5A1(b0) | (PackRGB5A1(b1) << 16u);
-            const vec4 n0 = FetchChannel(2u, ivec2(x0, y));
-            const vec4 n1 = has1 ? FetchChannel(2u, ivec2(x1, y)) : vec4(0.0);
-            out2.data[dst] = PackRGB5A1(n0) | (PackRGB5A1(n1) << 16u);
-            const vec4 m0 = FetchChannel(3u, ivec2(x0, y));
-            const vec4 m1 = has1 ? FetchChannel(3u, ivec2(x1, y)) : vec4(0.0);
-            out3.data[dst] = PackRGB5A1(m0) | (PackRGB5A1(m1) << 16u);
-            const vec4 e0 = FetchChannel(4u, ivec2(x0, y));
-            const vec4 e1 = has1 ? FetchChannel(4u, ivec2(x1, y)) : vec4(0.0);
-            out4.data[dst] = PackRGB5A1(e0) | (PackRGB5A1(e1) << 16u);
-        }
-        if (has_depth)
-        {
-            const vec4 d0 = FetchChannel(5u, ivec2(x0, y));
-            const vec4 d1 = has1 ? FetchChannel(5u, ivec2(x1, y)) : vec4(0.0);
-            out5.data[dst] = PackRGB5A1(d0) | (PackRGB5A1(d1) << 16u);
-        }
+        ENCODE_CHANNEL(1u, out1, pc.fmt0123.y);
+        ENCODE_CHANNEL(2u, out2, pc.fmt0123.z);
+        ENCODE_CHANNEL(3u, out3, pc.fmt0123.w);
+        ENCODE_CHANNEL(4u, out4, pc.fmt45.x);
     }
-    else
+    if (has_depth)
     {
-        const int x = gid.x;
-        const int y = gid.y;
-        if (x >= int(width) || y >= int(height))
-            return;
-        const uint dst = uint(y) * width + uint(x);
-        out0.data[dst] = PackRGBA8(FetchChannel(0u, ivec2(x, y)));
-        if (channel_count > 1u)
-        {
-            out1.data[dst] = PackRGBA8(FetchChannel(1u, ivec2(x, y)));
-            out2.data[dst] = PackRGBA8(FetchChannel(2u, ivec2(x, y)));
-            out3.data[dst] = PackRGBA8(FetchChannel(3u, ivec2(x, y)));
-            out4.data[dst] = PackRGBA8(FetchChannel(4u, ivec2(x, y)));
-        }
-        if (has_depth)
-            out5.data[dst] = PackRGBA8(FetchChannel(5u, ivec2(x, y)));
+        ENCODE_CHANNEL(5u, out5, pc.fmt45.y);
     }
 }
 )GLSL";
@@ -1532,8 +1571,7 @@ void main()
             spec = new_spec;
             if (spec.schema != kImpostorSpecSchema || spec.width == 0u || spec.height == 0u
              || spec.width > 4096u || spec.height > 4096u
-             || !IsValidOutputFormat(spec.output_format)
-             || (spec.output_format == ImpostorOutputFormat::RGB5A1 && (spec.width & 1u) != 0u)
+             || !ValidateSpecChannelFormats(spec)
              || !hgl::math::IsFiniteValue(spec.alpha_cutoff))
             {
                 if (reason) *reason = ImpostorStatusReason::InvalidSpec;
@@ -1730,8 +1768,7 @@ void main()
                 if (reason) *reason = ImpostorStatusReason::GpuFailed;
                 return false;
             }
-            if (!IsValidOutputFormat(spec.output_format)
-             || (spec.output_format == ImpostorOutputFormat::RGB5A1 && (spec.width & 1u) != 0u))
+            if (!ValidateSpecChannelFormats(spec))
             {
                 if (reason) *reason = ImpostorStatusReason::InvalidSpec;
                 return false;
@@ -1746,15 +1783,14 @@ void main()
             };
             const uint32_t required_color_count = color_attachment_count;
             const bool has_depth = spec.depth == ImpostorDepthEncoding::Unorm8;
-            const VkFormat out_format = GetOutputVkFormat(spec.output_format);
             const uint32_t view_count = static_cast<uint32_t>(layout.views.GetCount());
-            const VkDeviceSize channel_bytes = static_cast<VkDeviceSize>(spec.width) * spec.height
-                                             * GetImpostorOutputBytesPerPixel(spec.output_format);
 
             vk::Texture2DArray *channel_ptrs[6] = {};
             for (uint32_t ci = 0u; ci < required_color_count; ++ci)
             {
-                const uint32_t idx = static_cast<uint32_t>(color_channels[ci]);
+                const ImpostorChannel ch = color_channels[ci];
+                const uint32_t idx = static_cast<uint32_t>(ch);
+                const VkFormat out_format = GetOutputVkFormat(spec.GetChannelFormat(ch));
                 vk::Texture2DArray *tex = out_channels[idx];
                 if (!tex || tex->GetWidth() != spec.width || tex->GetHeight() != spec.height
                  || tex->GetLayer() != view_count || tex->GetMipLevel() == 0u
@@ -1768,10 +1804,11 @@ void main()
             if (has_depth)
             {
                 const uint32_t idx = static_cast<uint32_t>(ImpostorChannel::Depth);
+                const VkFormat depth_format = GetOutputVkFormat(spec.GetChannelFormat(ImpostorChannel::Depth));
                 vk::Texture2DArray *tex = out_channels[idx];
                 if (!tex || tex->GetWidth() != spec.width || tex->GetHeight() != spec.height
                  || tex->GetLayer() != view_count || tex->GetMipLevel() == 0u
-                 || tex->GetFormat() != out_format)
+                 || tex->GetFormat() != depth_format)
                 {
                     if (reason) *reason = ImpostorStatusReason::InvalidSpec;
                     return false;
@@ -1785,10 +1822,13 @@ void main()
                                                  | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
             for (uint32_t ci = 0u; ci < 6u; ++ci)
             {
-                const uint32_t idx = ci < 5u ? static_cast<uint32_t>(color_channels[ci]) : 5u;
+                const ImpostorChannel ch = ci < 5u ? color_channels[ci] : ImpostorChannel::Depth;
+                const uint32_t idx = static_cast<uint32_t>(ch);
                 const bool enabled = (ci < required_color_count) || (ci == 5u && has_depth);
                 if (!enabled)
                     continue;
+                const VkDeviceSize channel_bytes = static_cast<VkDeviceSize>(spec.width) * spec.height
+                                                 * GetImpostorOutputBytesPerPixel(spec.GetChannelFormat(ch));
                 buffers[idx] = device->CreateBuffer(
                     vk::ObjectNameBuilder("ImpostorConvertOut"), buffer_usage,
                     channel_bytes, channel_bytes, nullptr,
@@ -1885,13 +1925,17 @@ void main()
             push.width = spec.width;
             push.height = spec.height;
             push.color_count = required_color_count;
-            push.flags = (spec.output_format == ImpostorOutputFormat::RGB5A1 ? 1u : 0u)
-                       | (has_depth ? 2u : 0u);
+            push.flags = has_depth ? 2u : 0u;
+            push.fmt0123[0] = static_cast<uint32_t>(spec.GetChannelFormat(ImpostorChannel::ShadedColor));
+            push.fmt0123[1] = static_cast<uint32_t>(spec.GetChannelFormat(ImpostorChannel::BaseColor));
+            push.fmt0123[2] = static_cast<uint32_t>(spec.GetChannelFormat(ImpostorChannel::Normal));
+            push.fmt0123[3] = static_cast<uint32_t>(spec.GetChannelFormat(ImpostorChannel::Material));
+            push.fmt45[0] = static_cast<uint32_t>(spec.GetChannelFormat(ImpostorChannel::Emissive));
+            push.fmt45[1] = static_cast<uint32_t>(spec.GetChannelFormat(ImpostorChannel::Depth));
             vkCmdPushConstants(vk_cmd, convert_layout, VK_SHADER_STAGE_COMPUTE_BIT,
                                0u, sizeof(push), &push);
-            const uint32_t pairs_or_pixels = spec.output_format == ImpostorOutputFormat::RGB5A1
-                ? (spec.width + 1u) / 2u : spec.width;
-            const uint32_t groups_x = (pairs_or_pixels + 7u) / 8u;
+            const uint32_t quads_x = (spec.width + 3u) / 4u;
+            const uint32_t groups_x = (quads_x + 7u) / 8u;
             const uint32_t groups_y = (spec.height + 7u) / 8u;
             convert_cmd->Dispatch(groups_x, groups_y, 1u);
             for (uint32_t i = 0u; i < 6u; ++i)

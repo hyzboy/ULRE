@@ -62,17 +62,54 @@ namespace hgl::scene::impostor
 
         VkFormat SnapshotOutputFormat(const ImpostorOutputFormat format)
         {
-            return format == ImpostorOutputFormat::RGB5A1 ? PF_RGB5A1 : PF_RGBA8UN;
+            switch (format)
+            {
+            case ImpostorOutputFormat::RGB5A1: return PF_RGB5A1;
+            case ImpostorOutputFormat::R8UN: return PF_R8UN;
+            default: return PF_RGBA8UN;
+            }
         }
 
-        bool IsValidOutputFormat(const ImpostorOutputFormat format)
+        bool IsValidChannelFormat(const ImpostorChannel channel, const ImpostorOutputFormat format, const uint32_t width)
         {
-            return format == ImpostorOutputFormat::RGBA8UN || format == ImpostorOutputFormat::RGB5A1;
+            if (format == ImpostorOutputFormat::RGBA8UN)
+                return true;
+            if (format == ImpostorOutputFormat::RGB5A1)
+                return (width & 1u) == 0u;
+            if (format == ImpostorOutputFormat::R8UN)
+                return channel == ImpostorChannel::Depth && (width & 3u) == 0u;
+            return false;
+        }
+
+        bool ValidateSpecChannelFormats(const ImpostorGenerateSpec &spec)
+        {
+            if (!IsValidChannelFormat(ImpostorChannel::ShadedColor, spec.GetChannelFormat(ImpostorChannel::ShadedColor), spec.width))
+                return false;
+            if (spec.mode == ImpostorMaterialMode::PBRSurface)
+            {
+                const ImpostorChannel pbr[] = {
+                    ImpostorChannel::BaseColor,
+                    ImpostorChannel::Normal,
+                    ImpostorChannel::Material,
+                    ImpostorChannel::Emissive,
+                };
+                for (ImpostorChannel ch : pbr)
+                    if (!IsValidChannelFormat(ch, spec.GetChannelFormat(ch), spec.width))
+                        return false;
+            }
+            if (spec.depth == ImpostorDepthEncoding::Unorm8)
+            {
+                if (!IsValidChannelFormat(ImpostorChannel::Depth, spec.GetChannelFormat(ImpostorChannel::Depth), spec.width))
+                    return false;
+            }
+            return true;
         }
 
         uint64_t TextureFormatBytesPerPixel(const VkFormat format)
         {
-            return format == PF_RGB5A1 ? 2ull : 4ull;
+            if (format == PF_RGB5A1) return 2ull;
+            if (format == PF_R8UN) return 1ull;
+            return 4ull;
         }
     }
 
@@ -105,14 +142,13 @@ namespace hgl::scene::impostor
         if (snapshot_id == 0u || job_id == 0u || !owner)
             return false;
         if (spec.schema != kImpostorSpecSchema || spec.width == 0u || spec.height == 0u
-         || !IsValidOutputFormat(spec.output_format))
+         || !ValidateSpecChannelFormats(spec))
             return false;
         const int view_count = layout.views.GetCount();
         if (view_count <= 0 || framings.GetCount() != view_count)
             return false;
         if (!ValidateImpostorBounds(bounds))
             return false;
-        const VkFormat expected_format = SnapshotOutputFormat(spec.output_format);
         const bool pbr = spec.mode == ImpostorMaterialMode::PBRSurface;
         const ImpostorChannel required[] = {
             ImpostorChannel::ShadedColor,
@@ -125,17 +161,21 @@ namespace hgl::scene::impostor
         for (uint32_t i = 0u; i < required_count; ++i)
         {
             vk::Texture2DArray *tex = channels[static_cast<uint32_t>(required[i])];
+            const VkFormat expected = SnapshotOutputFormat(spec.GetChannelFormat(required[i]));
             if (!tex || tex->GetWidth() != spec.width || tex->GetHeight() != spec.height
              || tex->GetLayer() != static_cast<uint32_t>(view_count)
-             || tex->GetMipLevel() == 0u || tex->GetFormat() != expected_format)
+             || tex->GetMipLevel() == 0u
+             || (borrowed_channels ? (tex->GetFormat() == VK_FORMAT_UNDEFINED) : (tex->GetFormat() != expected)))
                 return false;
         }
         vk::Texture2DArray *depth = channels[static_cast<uint32_t>(ImpostorChannel::Depth)];
         if (spec.depth == ImpostorDepthEncoding::Unorm8)
         {
+            const VkFormat expected_depth = SnapshotOutputFormat(spec.GetChannelFormat(ImpostorChannel::Depth));
             if (!depth || depth->GetWidth() != spec.width || depth->GetHeight() != spec.height
              || depth->GetLayer() != static_cast<uint32_t>(view_count)
-             || depth->GetMipLevel() == 0u || depth->GetFormat() != expected_format)
+             || depth->GetMipLevel() == 0u
+             || (borrowed_channels ? (depth->GetFormat() == VK_FORMAT_UNDEFINED) : (depth->GetFormat() != expected_depth)))
                 return false;
         }
         else if (depth)
@@ -258,8 +298,7 @@ namespace hgl::scene::impostor
                 return SharedPtr<ImpostorSnapshot>();
             const ImpostorGenerateSpec &spec = job.request.spec;
             const int view_count = job.layout.views.GetCount();
-            if (view_count <= 0 || !IsValidOutputFormat(spec.output_format)
-             || (spec.output_format == ImpostorOutputFormat::RGB5A1 && (spec.width & 1u) != 0u))
+            if (view_count <= 0 || !ValidateSpecChannelFormats(spec))
                 return SharedPtr<ImpostorSnapshot>();
 
             SharedPtr<ImpostorSnapshot> snapshot(new ImpostorSnapshot());
@@ -291,10 +330,10 @@ namespace hgl::scene::impostor
             }
             if (spec.depth == ImpostorDepthEncoding::Unorm8)
                 channel_list[channel_count++] = ImpostorChannel::Depth;
-            const VkFormat format = SnapshotOutputFormat(spec.output_format);
             for (uint32_t i = 0u; i < channel_count; ++i)
             {
                 const ImpostorChannel channel = channel_list[i];
+                const VkFormat format = SnapshotOutputFormat(spec.GetChannelFormat(channel));
                 AnsiString array_name = "Impostor_";
                 array_name += spec.name;
                 array_name += "_" + AnsiString::numberOf(static_cast<int>(job.id));
@@ -367,8 +406,7 @@ namespace hgl::scene::impostor
             const ImpostorGenerateSpec &spec = request.spec;
             if (spec.schema != kImpostorSpecSchema || spec.name.IsEmpty() || request.model_uri.IsEmpty()
              || spec.width == 0u || spec.height == 0u || spec.width > 4096u || spec.height > 4096u
-             || !IsValidOutputFormat(spec.output_format)
-             || (spec.output_format == ImpostorOutputFormat::RGB5A1 && (spec.width & 1u) != 0u)
+             || !ValidateSpecChannelFormats(spec)
              || !hgl::math::IsFiniteValue(spec.alpha_cutoff)
              || (spec.mode != ImpostorMaterialMode::FixedColor && spec.mode != ImpostorMaterialMode::PBRSurface)
              || (spec.depth != ImpostorDepthEncoding::None && spec.depth != ImpostorDepthEncoding::Unorm8)
@@ -383,12 +421,27 @@ namespace hgl::scene::impostor
                 if (reason) *reason = ImpostorStatusReason::InvalidSpec;
                 return false;
             }
-            const uint32_t channel_count = (spec.mode == ImpostorMaterialMode::PBRSurface ? 5u : 1u)
-                                         + (spec.depth == ImpostorDepthEncoding::Unorm8 ? 1u : 0u);
-            estimated_bytes = static_cast<uint64_t>(spec.width) * spec.height
-                            * GetImpostorOutputBytesPerPixel(spec.output_format)
-                            * static_cast<uint64_t>(layout.views.GetCount())
-                            * static_cast<uint64_t>(channel_count);
+            uint64_t per_view_bytes = 0ull;
+            per_view_bytes += static_cast<uint64_t>(spec.width) * spec.height
+                            * GetImpostorOutputBytesPerPixel(spec.GetChannelFormat(ImpostorChannel::ShadedColor));
+            if (spec.mode == ImpostorMaterialMode::PBRSurface)
+            {
+                const ImpostorChannel pbr[] = {
+                    ImpostorChannel::BaseColor,
+                    ImpostorChannel::Normal,
+                    ImpostorChannel::Material,
+                    ImpostorChannel::Emissive,
+                };
+                for (ImpostorChannel ch : pbr)
+                    per_view_bytes += static_cast<uint64_t>(spec.width) * spec.height
+                                    * GetImpostorOutputBytesPerPixel(spec.GetChannelFormat(ch));
+            }
+            if (spec.depth == ImpostorDepthEncoding::Unorm8)
+            {
+                per_view_bytes += static_cast<uint64_t>(spec.width) * spec.height
+                                * GetImpostorOutputBytesPerPixel(spec.GetChannelFormat(ImpostorChannel::Depth));
+            }
+            estimated_bytes = per_view_bytes * static_cast<uint64_t>(layout.views.GetCount());
             if (estimated_bytes > request.max_bytes || estimated_bytes > total_budget_bytes
              || ActiveBytes() > total_budget_bytes - estimated_bytes)
             {

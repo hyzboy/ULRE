@@ -225,6 +225,8 @@ namespace hgl::ecs
             }
 
             const int view_count = snapshot->layout.views.GetCount();
+            vk::Texture2DArray *depth_arr = snapshot->GetChannelTexture(ImpostorChannel::Depth);
+            const bool depth_has_coverage = depth_arr && depth_arr->GetFormat() != PF_R8UN;
             ValueArray<ImpostorViewMetaGpu> meta;
             meta.Reserve(view_count);
             for (int i = 0; i < view_count; ++i)
@@ -238,6 +240,7 @@ namespace hgl::ecs
                 row.center_half[0] = framing.center.x; row.center_half[1] = framing.center.y;
                 row.center_half[2] = framing.center.z; row.center_half[3] = framing.half_extent;
                 row.depth_range[0] = framing.depth_min; row.depth_range[1] = framing.depth_max;
+                row.depth_range[2] = depth_has_coverage ? 1.0f : 0.0f;
                 meta.Add(row);
             }
             BufferManager *bm = graphics_ ? graphics_->GetBufferManager() : nullptr;

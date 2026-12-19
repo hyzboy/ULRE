@@ -24,7 +24,7 @@ float ImpostorSampleCoverage(ImpostorReconstructionContext ctx, vec2 uv)
 {
     float coverage = Sample2DArray(ctx.base_color_handle, NearestSampler,
                                    uv, float(ctx.layer)).a;
-    if (ImpostorHasDepth(ctx))
+    if (ImpostorHasDepth(ctx) && ctx.meta.depth_range.z > 0.5)
     {
         const float depth_coverage = Sample2DArray(ctx.depth_handle, NearestSampler,
                                                    uv, float(ctx.layer)).g;

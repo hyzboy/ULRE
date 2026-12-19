@@ -45,6 +45,7 @@ namespace hgl::scene::impostor
     {
         RGBA8UN = 0,
         RGB5A1 = 1,
+        R8UN = 2,
     };
 
     enum class ImpostorOutsidePolicy : uint8_t
@@ -104,13 +105,39 @@ namespace hgl::scene::impostor
         ImpostorMaterialMode mode = ImpostorMaterialMode::PBRSurface;
         ImpostorViewDistributionSpec views;
         ImpostorDepthEncoding depth = ImpostorDepthEncoding::None;
-        ImpostorOutputFormat output_format = ImpostorOutputFormat::RGBA8UN;
+        ImpostorOutputFormat channel_formats[kImpostorChannelCount] = {
+            ImpostorOutputFormat::RGBA8UN,
+            ImpostorOutputFormat::RGBA8UN,
+            ImpostorOutputFormat::RGBA8UN,
+            ImpostorOutputFormat::RGBA8UN,
+            ImpostorOutputFormat::RGBA8UN,
+            ImpostorOutputFormat::RGBA8UN,
+        };
         uint32_t width = 256u;
         uint32_t height = 256u;
         float alpha_cutoff = 0.5f;
         float light_direction[3] = { 0.2f, 0.7f, 0.68f };
         float light_color[3] = { 1.0f, 0.98f, 0.94f };
         float ambient_color[3] = { 0.22f, 0.24f, 0.28f };
+
+        constexpr ImpostorOutputFormat GetChannelFormat(const ImpostorChannel channel) const noexcept
+        {
+            const uint32_t idx = static_cast<uint32_t>(channel);
+            return idx < kImpostorChannelCount ? channel_formats[idx] : ImpostorOutputFormat::RGBA8UN;
+        }
+
+        constexpr void SetChannelFormat(const ImpostorChannel channel, const ImpostorOutputFormat format) noexcept
+        {
+            const uint32_t idx = static_cast<uint32_t>(channel);
+            if (idx < kImpostorChannelCount)
+                channel_formats[idx] = format;
+        }
+
+        constexpr void SetAllChannelFormats(const ImpostorOutputFormat format) noexcept
+        {
+            for (uint32_t i = 0u; i < kImpostorChannelCount; ++i)
+                channel_formats[i] = format;
+        }
     };
 
     constexpr bool ImpostorChannelRequired(const ImpostorMaterialMode mode, const ImpostorChannel channel) noexcept
@@ -141,12 +168,22 @@ namespace hgl::scene::impostor
 
     constexpr const char *GetImpostorOutputFormatName(const ImpostorOutputFormat format) noexcept
     {
-        return format == ImpostorOutputFormat::RGB5A1 ? "rgb5a1" : "rgba8un";
+        switch (format)
+        {
+        case ImpostorOutputFormat::RGB5A1: return "rgb5a1";
+        case ImpostorOutputFormat::R8UN: return "r8un";
+        default: return "rgba8un";
+        }
     }
 
     constexpr uint32_t GetImpostorOutputBytesPerPixel(const ImpostorOutputFormat format) noexcept
     {
-        return format == ImpostorOutputFormat::RGB5A1 ? 2u : 4u;
+        switch (format)
+        {
+        case ImpostorOutputFormat::RGB5A1: return 2u;
+        case ImpostorOutputFormat::R8UN: return 1u;
+        default: return 4u;
+        }
     }
 
     constexpr const char *GetImpostorChannelName(const ImpostorChannel channel) noexcept
@@ -207,6 +244,7 @@ HGL_ENUM_END(hgl::scene::impostor::ImpostorDepthEncoding)
 HGL_ENUM_BEGIN(hgl::scene::impostor::ImpostorOutputFormat)
     HGL_ENUM_ITEM_NAME(RGBA8UN, "rgba8un", "RGBA8 UNORM 32-bit")
     HGL_ENUM_ITEM_NAME(RGB5A1, "rgb5a1", "R5G5B5A1 UNORM 16-bit 打包")
+    HGL_ENUM_ITEM_NAME(R8UN, "r8un", "R8 UNORM 8-bit 单通道")
 HGL_ENUM_END(hgl::scene::impostor::ImpostorOutputFormat)
 
 HGL_ENUM_BEGIN(hgl::scene::impostor::ImpostorChannel)

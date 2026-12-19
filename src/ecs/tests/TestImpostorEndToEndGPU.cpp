@@ -446,7 +446,8 @@ namespace
                    "e2e render snapshot readback") && ok;
         if (non_bg <= 8u || (require_nonzero_depth && depth_px <= 8u))
             GLogError("[ImpostorE2E] %s render stats: non_bg=%u depth_px=%u format=%s mode=%s",
-                      label, non_bg, depth_px, GetImpostorOutputFormatName(snapshot->spec.output_format),
+                      label, non_bg, depth_px,
+                      GetImpostorOutputFormatName(snapshot->spec.GetChannelFormat(ImpostorChannel::ShadedColor)),
                       GetImpostorMaterialModeName(snapshot->spec.mode));
         ok = Check(non_bg > 8u, "e2e snapshot produced visible pixels") && ok;
         if (require_nonzero_depth)
@@ -485,7 +486,7 @@ namespace
                     ImpostorGenerateSpec spec = MakeSpec(modes[m], depths[d], dists[dist], "FlightMatrix");
                     if (modes[m] == ImpostorMaterialMode::PBRSurface
                      && depths[d] == ImpostorDepthEncoding::Unorm8 && dist == 0)
-                        spec.output_format = ImpostorOutputFormat::RGB5A1;
+                        spec.SetAllChannelFormats(ImpostorOutputFormat::RGB5A1);
                     ImpostorJobRequest req;
                     req.spec = spec;
                     req.model_uri = kModelURI;
@@ -524,7 +525,7 @@ namespace
                     if (depths[d] == ImpostorDepthEncoding::Unorm8)
                         ok = Check(snap->GetChannelTexture(ImpostorChannel::Depth) != nullptr,
                                    "matrix depth channel") && ok;
-                    if (spec.output_format == ImpostorOutputFormat::RGB5A1)
+                    if (spec.GetChannelFormat(ImpostorChannel::ShadedColor) == ImpostorOutputFormat::RGB5A1)
                     {
                         const ImpostorChannel all_channels[] = {
                             ImpostorChannel::ShadedColor, ImpostorChannel::BaseColor,
@@ -673,7 +674,7 @@ uri = "pack(e2e):tex/shaded_v0001.Tex2D"
         ImpostorGenerateSpec spec = MakeSpec(ImpostorMaterialMode::FixedColor,
                                              ImpostorDepthEncoding::None,
                                              ImpostorViewDistribution::HorizontalRing, "FlightE2E");
-        spec.output_format = ImpostorOutputFormat::RGB5A1;
+        spec.SetAllChannelFormats(ImpostorOutputFormat::RGB5A1);
         spec.views.azimuth_count = 2u;
 
         // 1. Real-time job snapshot for metadata/display.

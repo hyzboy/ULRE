@@ -132,7 +132,7 @@ namespace hgl::scene::impostor
                         ImpostorStatusReason *out_reason = nullptr);
 
         /// 实时快照用的纯 GPU/VRAM 路径：渲染一个视角后，由 compute shader
-        /// 一次性把该视角全部所需通道转换到 spec.output_format，并直接写入
+        /// 一次性把该视角全部所需通道按 spec.channel_formats 转换，并直接写入
         /// `channels[ImpostorChannel]` 的 `layer` 层。全程不回读或上传像素，
         /// 不产生 .Tex2D 文件；`channels` 由调用方预先创建。
         bool CaptureViewToTextures(const uint32_t layer,

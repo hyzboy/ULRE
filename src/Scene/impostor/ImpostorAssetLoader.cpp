@@ -374,7 +374,7 @@ namespace hgl::scene::impostor
                 if (tex->GetWidth() != ch->width || tex->GetHeight() != ch->height
                  || tex->GetLayer() != ch->layer_count
                  || tex->GetMipLevel() != ch->mipmaps
-                 || tex->GetFormat() != PF_RGBA8UN)
+                 || tex->GetFormat() == VK_FORMAT_UNDEFINED)
                 {
                     Fail(ImpostorStatusReason::InvalidSpec,
                          "loaded channel texture array metadata mismatch");

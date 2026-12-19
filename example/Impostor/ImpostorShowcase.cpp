@@ -322,11 +322,26 @@ private:
             ? ImpostorMaterialMode::PBRSurface : ImpostorMaterialMode::FixedColor;
         spec_.depth = EnvFlag("IMP_DEPTH") ? ImpostorDepthEncoding::Unorm8 : ImpostorDepthEncoding::None;
         const char *fmt = getenv("IMP_FMT");
-        spec_.output_format = (fmt && fmt[0] != '\0' && strcmp(fmt, "rgb5a1") == 0)
-            ? ImpostorOutputFormat::RGB5A1 : ImpostorOutputFormat::RGBA8UN;
         uint32_t size = static_cast<uint32_t>(EnvInt("IMP_SIZE", 128, 16, 256));
-        if (spec_.output_format == ImpostorOutputFormat::RGB5A1 && (size & 1u) != 0u)
-            ++size;
+        if (fmt && fmt[0] != '\0' && strcmp(fmt, "rgb5a1") == 0)
+        {
+            spec_.SetAllChannelFormats(ImpostorOutputFormat::RGB5A1);
+            if ((size & 1u) != 0u)
+                ++size;
+        }
+        else if (fmt && fmt[0] != '\0' && strcmp(fmt, "mixed") == 0)
+        {
+            spec_.SetAllChannelFormats(ImpostorOutputFormat::RGBA8UN);
+            spec_.SetChannelFormat(ImpostorChannel::ShadedColor, ImpostorOutputFormat::RGB5A1);
+            spec_.SetChannelFormat(ImpostorChannel::BaseColor, ImpostorOutputFormat::RGB5A1);
+            if (spec_.depth == ImpostorDepthEncoding::Unorm8)
+                spec_.SetChannelFormat(ImpostorChannel::Depth, ImpostorOutputFormat::R8UN);
+            size = (size + 3u) & ~3u;
+        }
+        else
+        {
+            spec_.SetAllChannelFormats(ImpostorOutputFormat::RGBA8UN);
+        }
         spec_.width = size;
         spec_.height = size;
 
@@ -403,7 +418,7 @@ private:
                  static_cast<unsigned long long>(live_job_id_),
                  GetImpostorMaterialModeName(spec_.mode),
                  spec_.depth == ImpostorDepthEncoding::Unorm8 ? "Unorm8" : "None",
-                 GetImpostorOutputFormatName(spec_.output_format),
+                 GetImpostorOutputFormatName(spec_.GetChannelFormat(ImpostorChannel::ShadedColor)),
                  GetImpostorDistributionName(spec_.views.distribution),
                  spec_.width, spec_.height, layer_count_,
                  views_per_step_);

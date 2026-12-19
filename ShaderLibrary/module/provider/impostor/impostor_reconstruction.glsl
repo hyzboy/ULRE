@@ -78,7 +78,8 @@ vec3 ImpostorReconstructWorldPosition(ImpostorReconstructionContext ctx,
 
     const vec4 depth_sample = Sample2DArray(ctx.depth_handle, NearestSampler,
                                             uv, float(ctx.layer));
-    if (depth_sample.g < 0.5)
+    const bool depth_has_coverage = ctx.meta.depth_range.z > 0.5;
+    if (depth_has_coverage && depth_sample.g < 0.5)
         return plane_world_pos;
 
     const float depth_min = ctx.meta.depth_range.x;
