@@ -63,7 +63,8 @@
   - TextureArray 先异步读规约字节（`ParseTextureArraySpecBytes`，支持开发态 TOML 与发布态 `.fb`），建立空数组容器，再逐层异步读取；每层读取回调提交 `CreateTexture2DArrayLayerFromMemoryAsync`，只寻址目标层的 mip 范围，不重建图像、不破坏已就绪层；
   - 每数组同时在途层数上限为 2（已读待上传背压）；全部层 `Ready` 后句柄才 `Resident`，普通材质等整组就绪。
 - 显式逐层模式：`MaterialTextureAuthoringResource::per_layer_ready` 为 true 时，只以声明层 `TextureArrayLayerState::Ready` 作为就绪判据；`TextureAsset::BindPendingArrayTexture` 让数组容器在层上传期间可被显式逐层材质绑定，但 `TextureAsset::IsReady()` 仍为 false。默认 false 的普通材质绝不会采样部分数组。
-- `TextureArrayLoadManager` 保留为纯 CPU 的受管操作状态/预算模型：同 key 层数合同不一致拒绝合并；引用归零且无在途层时立即退役（含 Loading），有在途层则延迟到完成/取消回调收尾。生产 GPU 链路复用 `GpuUploadQueue` 的 staging 预算与完成结算，不另建物理上传器。
+- **部分失败语义：** 任一层终态失败后停止新 IO/GPU 准入，冻结失败前已 `Ready` 的层集合；整组标 `LoadFailed` 且不发布 `Resident`，失败层与未完成层报错。没有就绪层的未发布数组在所有任务证明已结算后由管理侧回收一次；已经对显式消费者可见的数组保留本体和就绪层，直到正常消费者/GPU 证据允许退休。迟到或重复回调只能结算自身任务，不能扩充 Ready 集或复活失败操作。
+- 普通数组的操作记录、规约、共享本体、逐层 IO/GPU 任务与终止状态由 `TextureManager` 持有；`TextureStreamingSystem` 仅转发读取路由，不再保存第二份层状态。队列终态回调在释放队列锁后派发；每层上传用本次提交凭据结算，借用共享数组的任务不获得销毁目标的权限。
 
 ## 5.1 工具入口
 
