@@ -1308,6 +1308,26 @@ namespace
                        "same batch shows near model and far Impostor simultaneously") && ok;
             GLogInfo("[ImpostorPbrForwardGPU] mixed batch model=%u impostor=%u", mixed_full_model, mixed_full_imp);
 
+            const glm::mat4 spin = glm::rotate(glm::mat4(1.0f), 0.25f, glm::vec3(0.0f, 0.0f, 1.0f));
+            batch_comp->SetMatrixAt(0u, glm::translate(glm::mat4(1.0f), glm::vec3(4.0f, -1.5f, 0.0f)) * spin);
+            batch_comp->SetMatrixAt(1u, glm::translate(glm::mat4(1.0f), glm::vec3(-22.0f, 2.5f, 0.0f)) * spin);
+            Readback rotated_rb;
+            ok = RenderAndRead(world, camera, target, rotated_rb) && ok;
+            uint32_t rotated_imp = 0u, rotated_model = 0u;
+            if (rotated_rb.valid)
+                for (uint32_t y = 0u; y < kSize; ++y)
+                    for (uint32_t x = 0u; x < kSize; ++x)
+                    {
+                        const Rgb c = PixelColor(rotated_rb, x, y);
+                        if (c.r > 0.08f && c.r > c.g * 2.0f && c.r > c.b * 2.0f) ++rotated_imp;
+                        else if (c.r > 0.02f || c.g > 0.02f || c.b > 0.02f) ++rotated_model;
+                    }
+            GLogInfo("[ImpostorPbrForwardGPU] rotated batch model=%u impostor=%u full_model=%u full_imp=%u", batch_system->GetModelInstanceCount(be), batch_system->GetImpostorInstanceCount(be), rotated_model, rotated_imp);
+            ok = Check(batch_system->GetImpostorInstanceCount(be) == 1u
+                    && batch_system->GetModelInstanceCount(be) == 1u
+                    && rotated_imp > 20u && rotated_model > 64u,
+                       "uniformly rotated instances keep per-instance model/Impostor split") && ok;
+
             const glm::mat4 non_uniform = glm::translate(glm::mat4(1.0f), glm::vec3(-14.0f, 0.0f, 0.0f))
                 * glm::scale(glm::mat4(1.0f), glm::vec3(1.0f, 2.0f, 1.0f));
             auto count_model_pixels = [&](const Readback &rb) -> uint32_t
