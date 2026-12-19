@@ -20,6 +20,8 @@ namespace hgl::scene
 
 namespace hgl::scene::impostor
 {
+    struct ImpostorBillboardCamera;
+
     struct ImpostorSnapshot
     {
         uint64_t snapshot_id = 0u;
@@ -28,6 +30,7 @@ namespace hgl::scene::impostor
         ImpostorViewLayout layout;
         ImpostorBounds bounds;
         ValueArray<ImpostorViewFraming> framings;
+        ValueArray<ImpostorViewState> view_states;
         AnsiString resolved_model_path;
         vk::Texture2DArray *channels[kImpostorChannelCount] = {};
         ResourceHolderShare<TextureAssetTag> channel_shares[kImpostorChannelCount];
@@ -42,6 +45,8 @@ namespace hgl::scene::impostor
 
         bool IsValid() const;
         bool HasChannel(ImpostorChannel channel) const;
+        bool IsViewReady(uint32_t layer) const;
+        uint32_t GetReadyViewCount() const;
         vk::Texture2DArray *GetChannelTexture(ImpostorChannel channel) const;
         uint64_t GetTextureBytes() const;
     };
@@ -63,6 +68,10 @@ namespace hgl::scene::impostor
         ImpostorStatusReason reason = ImpostorStatusReason::None;
         uint32_t total_views = 0u;
         uint32_t completed_views = 0u;
+        uint32_t requested_views = 0u;
+        uint32_t ready_views = 0u;
+        uint64_t capture_invocations = 0u;
+        uint64_t source_key = 0u;
         uint64_t estimated_bytes = 0u;
         bool has_snapshot = false;
     };
@@ -77,6 +86,26 @@ namespace hgl::scene::impostor
         ImpostorJobManager &operator=(const ImpostorJobManager &) = delete;
 
         void SetBudget(uint64_t max_total_bytes, uint32_t max_active_jobs);
+        /// 限制每次 Step() 全局最多执行的捕获视角数（0 表示不额外限制）。
+        void SetMaxCapturesPerStep(uint32_t max_captures);
+        /// 计算用于按需共享去重的兼容源键（包含模型、材质模式、深度、分布、尺寸、格式、光照与版本）。
+        uint64_t ComputeSourceKey(const ImpostorGenerateSpec &spec, const AnsiString &model_uri) const;
+        /// 查找或提交一个按需生成作业：若已有同 source_key 且未取消/未失败的 OnDemand 作业则直接复用。
+        uint64_t FindOrSubmitOnDemand(const ImpostorJobRequest &request, ImpostorStatusReason *out_reason = nullptr);
+        /// 为按需作业请求指定逻辑视角（去重；就绪或已在队中不重捕，仅提升优先级）。
+        bool RequestView(uint64_t job_id, uint32_t layer, float priority = 1.0f);
+        /// 从多相机与多个实例世界变换收集所需方向（取并集、去重并按屏幕/距离权重设优先级）。
+        uint32_t RequestViewsForScene(uint64_t job_id,
+                                      const ImpostorBillboardCamera *cameras,
+                                      uint32_t camera_count,
+                                      const glm::mat4 *instance_transforms,
+                                      const float *instance_weights,
+                                      uint32_t instance_count,
+                                      ImpostorOutsidePolicy policy = ImpostorOutsidePolicy::FallbackToModel);
+        /// 取消尚未开始捕获的排队视角请求（仅保留 keep_layers 中的方向）；返回取消数量。
+        uint32_t CancelQueuedViews(uint64_t job_id, const uint32_t *keep_layers, uint32_t keep_count);
+        ImpostorViewState GetViewState(uint64_t job_id, uint32_t layer) const;
+        uint32_t GetJobCaptureCount(uint64_t job_id) const;
         /// 取消全部在途作业、等待 GPU 静默并释放发布表引用；可重复调用。
         /// 调用后管理器仍可继续 Submit 新作业，但旧作业/发布项查询为空。
         void Shutdown();

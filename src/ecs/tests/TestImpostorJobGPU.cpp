@@ -2,12 +2,14 @@
 #include<hgl/ecs/core/Context.h>
 #include<hgl/scene/core/GraphicsContext.h>
 #include<hgl/scene/impostor/ImpostorJob.h>
+#include<hgl/scene/impostor/ImpostorBillboard.h>
 #include<hgl/scene/mesh/LoadStaticMesh.h>
 #include<hgl/scene/mesh/StaticMesh.h>
 #include<hgl/scene/asset/AssetSourceMount.h>
 #include<hgl/scene/asset/GeometryAssetRegistry.h>
 #include<hgl/filesystem/FileSystem.h>
 #include<hgl/utf.h>
+#include<glm/gtc/matrix_transform.hpp>
 #include<hgl/vk/VKTexture.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/Logger.h>
@@ -244,6 +246,68 @@ int main()
                 SharedPtr<ImpostorSnapshot> proxy_snap = manager.GetPublishedSnapshot("JobProxySource");
                 ok = Check(proxy_snap && proxy_snap->IsValid(), "proxy job published valid snapshot") && ok;
             }
+        }
+
+        // I22A: On-demand view scheduling, shared deduplication, multi-camera union, cancellation, and step budget.
+        {
+            ImpostorGenerateSpec od_spec = MakeFlightSpec(ImpostorMaterialMode::FixedColor, 8u, "JobOnDemand");
+            od_spec.strategy = ImpostorGenerationStrategy::OnDemand;
+            od_spec.source_version = 1u;
+            ImpostorJobRequest od_req = MakeRequest(od_spec, 4u);
+
+            const uint64_t od_a = manager.FindOrSubmitOnDemand(od_req, &reason);
+            const uint64_t od_b = manager.FindOrSubmitOnDemand(od_req, &reason);
+            ok = Check(od_a != 0u && od_a == od_b, "compatible on-demand requests share job") && ok;
+
+            ImpostorJobRequest od_v2 = od_req;
+            od_v2.spec.source_version = 2u;
+            od_v2.spec.name = "JobOnDemandV2";
+            const uint64_t od_c = manager.FindOrSubmitOnDemand(od_v2, &reason);
+            ok = Check(od_c != 0u && od_c != od_a, "different source_version does not share job") && ok;
+            manager.Cancel(od_c);
+            manager.ReleaseJob(od_c);
+
+            // Step with no requested views must perform 0 captures.
+            ok = Check(manager.Step() >= 1u, "on-demand init step") && ok;
+            ok = Check(manager.GetJob(od_a, info) && info.ready_views == 0u && info.capture_invocations == 0u,
+                       "no captures without demand") && ok;
+
+            // Two forest instances at same orientation -> 1 deduplicated direction.
+            ImpostorBillboardCamera cam1{};
+            cam1.position = glm::vec3(10.0f, 0.0f, 0.0f);
+            const glm::mat4 forest[2] = {
+                glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 0.0f)),
+                glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 2.0f, 0.0f)),
+            };
+            const float weights[2] = { 1.0f, 2.0f };
+            ok = Check(manager.RequestViewsForScene(od_a, &cam1, 1u, forest, weights, 2u, ImpostorOutsidePolicy::NearestEdge) == 1u,
+                       "same-direction forest instances deduplicated to 1 view") && ok;
+            ok = Check(manager.Step() >= 1u && manager.GetJob(od_a, info)
+                    && info.ready_views == 1u && info.capture_invocations == 1u,
+                       "on-demand captures only requested view") && ok;
+            ok = Check(manager.GetViewState(od_a, 0u) == ImpostorViewState::Ready
+                    && manager.GetViewState(od_a, 4u) == ImpostorViewState::Missing,
+                       "unrequested views remain Missing") && ok;
+
+            // Duplicate request does not re-capture.
+            ok = Check(manager.RequestViewsForScene(od_a, &cam1, 1u, forest, weights, 2u, ImpostorOutsidePolicy::NearestEdge) == 0u,
+                       "duplicate demand does not re-queue") && ok;
+            ok = Check(manager.Step() >= 1u && manager.GetJob(od_a, info) && info.capture_invocations == 1u,
+                       "duplicate demand performs 0 extra captures") && ok;
+
+            // Opposite instance + second camera + global capture budget limit = 1 per step.
+            ImpostorBillboardCamera cams[2] = { cam1, cam1 };
+            cams[1].position = glm::vec3(-10.0f, 0.0f, 0.0f);
+            const glm::mat4 rotated = glm::rotate(glm::mat4(1.0f), 1.5707963f, glm::vec3(0.0f, 0.0f, 1.0f));
+            ok = Check(manager.RequestViewsForScene(od_a, cams, 2u, &rotated, nullptr, 1u, ImpostorOutsidePolicy::NearestEdge) >= 1u,
+                       "multi-camera rotated instance queues new views") && ok;
+            manager.SetMaxCapturesPerStep(1u);
+            ok = Check(manager.Step() >= 1u && manager.GetJob(od_a, info) && info.capture_invocations == 2u,
+                       "global capture limit per step enforced") && ok;
+            manager.SetMaxCapturesPerStep(0u);
+            const uint32_t cancelled = manager.CancelQueuedViews(od_a, nullptr, 0u);
+            ok = Check(cancelled >= 1u && manager.GetJob(od_a, info) && info.capture_invocations == 2u,
+                       "CancelQueuedViews drops stale queued views") && ok;
         }
 
         // Manager scope destruction with active work must not publish or leave dangling resources.

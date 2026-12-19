@@ -54,6 +54,21 @@ namespace hgl::scene::impostor
         NearestEdge = 1,
     };
 
+    enum class ImpostorGenerationStrategy : uint8_t
+    {
+        Full = 0,
+        OnDemand = 1,
+    };
+
+    enum class ImpostorViewState : uint8_t
+    {
+        Missing = 0,
+        Queued = 1,
+        Capturing = 2,
+        Ready = 3,
+        Failed = 4,
+    };
+
     enum class ImpostorChannel : uint8_t
     {
         ShadedColor = 0,
@@ -105,6 +120,8 @@ namespace hgl::scene::impostor
         ImpostorMaterialMode mode = ImpostorMaterialMode::PBRSurface;
         ImpostorViewDistributionSpec views;
         ImpostorDepthEncoding depth = ImpostorDepthEncoding::None;
+        ImpostorGenerationStrategy strategy = ImpostorGenerationStrategy::Full;
+        uint64_t source_version = 1u;
         ImpostorOutputFormat channel_formats[kImpostorChannelCount] = {
             ImpostorOutputFormat::RGBA8UN,
             ImpostorOutputFormat::RGBA8UN,

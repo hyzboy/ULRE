@@ -1,16 +1,19 @@
 #include<hgl/scene/impostor/ImpostorJob.h>
 
+#include<hgl/scene/impostor/ImpostorBillboard.h>
 #include<hgl/scene/core/GraphicsContext.h>
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/scene/module/RenderTargetManager.h>
 #include<hgl/vk/Device.h>
 #include<hgl/vk/VKTexture.h>
+#include<hgl/vk/VKTextureCreateInfo.h>
 #include<hgl/vk/VKTextureOwner.h>
 #include<hgl/vk/Format.h>
 #include<hgl/vk/buffer/Buffer.h>
 #include<hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include<hgl/type/ManagedArray.h>
 #include<hgl/type/RectScope.h>
+#include<hgl/util/hash/FNV1a.h>
 #include<hgl/math/NumericValidity.h>
 #include<hgl/log/Log.h>
 
@@ -46,6 +49,31 @@ namespace hgl::scene::impostor
     {
         const uint32_t index = static_cast<uint32_t>(channel);
         return index < kImpostorChannelCount && channels[index] != nullptr;
+    }
+
+    bool ImpostorSnapshot::IsViewReady(const uint32_t layer) const
+    {
+        const int view_count = layout.views.GetCount();
+        if (layer >= static_cast<uint32_t>(view_count))
+            return false;
+        if (view_states.IsEmpty())
+            return true;
+        return static_cast<int>(layer) < view_states.GetCount()
+            && view_states[static_cast<int>(layer)] == ImpostorViewState::Ready;
+    }
+
+    uint32_t ImpostorSnapshot::GetReadyViewCount() const
+    {
+        const int view_count = layout.views.GetCount();
+        if (view_count <= 0)
+            return 0u;
+        if (view_states.IsEmpty())
+            return static_cast<uint32_t>(view_count);
+        uint32_t count = 0u;
+        for (int i = 0; i < view_states.GetCount(); ++i)
+            if (view_states[i] == ImpostorViewState::Ready)
+                ++count;
+        return count;
     }
 
     vk::Texture2DArray *ImpostorSnapshot::GetChannelTexture(const ImpostorChannel channel) const
@@ -193,8 +221,13 @@ namespace hgl::scene::impostor
             ImpostorStatusReason reason = ImpostorStatusReason::None;
             uint32_t total_views = 0u;
             uint32_t completed_views = 0u;
+            uint64_t capture_invocations = 0u;
+            uint64_t source_key = 0u;
             uint64_t estimated_bytes = 0u;
             ImpostorViewLayout layout;
+            ValueArray<ImpostorViewState> view_states;
+            ValueArray<float> view_priorities;
+            ValueArray<uint32_t> view_ages;
             AutoDelete<ImpostorCaptureRenderer> renderer;
             SharedPtr<ImpostorSnapshot> building;
             SharedPtr<ImpostorSnapshot> snapshot;
@@ -215,6 +248,7 @@ namespace hgl::scene::impostor
         uint64_t next_snapshot_id = 1u;
         uint64_t total_budget_bytes = kDefaultTotalBudgetBytes;
         uint32_t max_active_jobs = kDefaultMaxActiveJobs;
+        uint32_t max_captures_per_step = 0u;
 
         Job *FindJob(const uint64_t job_id)
         {
@@ -311,12 +345,14 @@ namespace hgl::scene::impostor
             snapshot->resolved_model_path = job.renderer->GetResolvedModelPath();
             snapshot->owner = tm;
             snapshot->framings.Reserve(view_count);
+            snapshot->view_states.Reserve(view_count);
             for (int i = 0; i < view_count; ++i)
             {
                 ImpostorViewFraming framing;
                 if (!job.renderer->GetFraming(static_cast<uint32_t>(i), framing))
                     return SharedPtr<ImpostorSnapshot>();
                 snapshot->framings.Add(framing);
+                snapshot->view_states.Add(ImpostorViewState::Missing);
             }
 
             ImpostorChannel channel_list[6];
@@ -358,7 +394,7 @@ namespace hgl::scene::impostor
             return snapshot;
         }
 
-        bool Advance(Job &job)
+        bool Advance(Job &job, const uint32_t max_captures_allowed, uint32_t &used_captures)
         {
             if (job.status == ImpostorStatus::Queued)
             {
@@ -384,19 +420,102 @@ namespace hgl::scene::impostor
             if (job.status != ImpostorStatus::Capturing || !job.building)
                 return false;
 
+            if (job.request.spec.strategy == ImpostorGenerationStrategy::OnDemand)
+            {
+                uint32_t budget = job.request.views_per_step > 0u ? job.request.views_per_step : 1u;
+                if (max_captures_allowed < budget)
+                    budget = max_captures_allowed;
+                for (uint32_t step = 0u; step < budget; ++step)
+                {
+                    int best_idx = -1;
+                    float best_score = -1.0e30f;
+                    for (int vi = 0; vi < job.view_states.GetCount(); ++vi)
+                    {
+                        if (job.view_states[vi] != ImpostorViewState::Queued)
+                            continue;
+                        const float score = job.view_priorities[vi] + static_cast<float>(job.view_ages[vi]) * 0.25f;
+                        if (best_idx < 0 || score > best_score + 1.0e-6f)
+                        {
+                            best_idx = vi;
+                            best_score = score;
+                        }
+                    }
+                    if (best_idx < 0)
+                        break;
+
+                    for (int vi = 0; vi < job.view_states.GetCount(); ++vi)
+                        if (vi != best_idx && job.view_states[vi] == ImpostorViewState::Queued)
+                            ++job.view_ages[vi];
+
+                    const uint32_t layer = static_cast<uint32_t>(best_idx);
+                    job.view_states[best_idx] = ImpostorViewState::Capturing;
+                    job.building->view_states[best_idx] = ImpostorViewState::Capturing;
+                    ImpostorStatusReason reason = ImpostorStatusReason::None;
+                    if (!job.renderer->CaptureViewToTextures(layer, job.building->channels, &reason))
+                    {
+                        job.view_states[best_idx] = ImpostorViewState::Failed;
+                        job.building->view_states[best_idx] = ImpostorViewState::Failed;
+                        job.reason = reason;
+                        continue;
+                    }
+                    job.view_states[best_idx] = ImpostorViewState::Ready;
+                    job.building->view_states[best_idx] = ImpostorViewState::Ready;
+                    job.view_ages[best_idx] = 0u;
+                    ++job.completed_views;
+                    ++job.capture_invocations;
+                    ++used_captures;
+
+                    if (!job.snapshot && job.building->IsValid())
+                    {
+                        job.snapshot = job.building;
+                        bool updated = false;
+                        for (int pi = 0; pi < published.GetCount(); ++pi)
+                        {
+                            if (published[pi]->name == job.request.spec.name)
+                            {
+                                published[pi]->snapshot = job.snapshot;
+                                updated = true;
+                                break;
+                            }
+                        }
+                        if (!updated)
+                        {
+                            Published *entry = published.Create();
+                            entry->name = job.request.spec.name;
+                            entry->snapshot = job.snapshot;
+                        }
+                    }
+                }
+
+                if (job.completed_views >= job.total_views)
+                {
+                    SharedPtr<ImpostorSnapshot> snapshot = job.building;
+                    if (snapshot && snapshot->IsValid())
+                        Publish(job, snapshot);
+                }
+                return true;
+            }
+
             const uint32_t remaining = job.total_views - job.completed_views;
             uint32_t count = job.request.views_per_step;
             if (count == 0u || count > remaining)
                 count = remaining;
+            if (max_captures_allowed < count)
+                count = max_captures_allowed;
             for (uint32_t i = 0u; i < count; ++i)
             {
+                const uint32_t layer = job.completed_views;
                 ImpostorStatusReason reason = ImpostorStatusReason::None;
-                if (!job.renderer->CaptureViewToTextures(job.completed_views, job.building->channels, &reason))
+                if (!job.renderer->CaptureViewToTextures(layer, job.building->channels, &reason))
                 {
                     Fail(job, reason);
                     return false;
                 }
+                job.view_states[static_cast<int>(layer)] = ImpostorViewState::Ready;
+                job.building->view_states[static_cast<int>(layer)] = ImpostorViewState::Ready;
                 ++job.completed_views;
+                ++job.capture_invocations;
+                ++used_captures;
             }
             if (job.completed_views >= job.total_views)
             {
@@ -515,6 +634,41 @@ namespace hgl::scene::impostor
         impl_->max_active_jobs = max_active_jobs;
     }
 
+    void ImpostorJobManager::SetMaxCapturesPerStep(const uint32_t max_captures)
+    {
+        if (!impl_)
+            return;
+        impl_->max_captures_per_step = max_captures;
+    }
+
+    uint64_t ImpostorJobManager::ComputeSourceKey(const ImpostorGenerateSpec &spec, const AnsiString &model_uri) const
+    {
+        hgl::hash::FNV1aHasher64 h;
+        h << spec.schema
+          << static_cast<uint8_t>(spec.mode)
+          << static_cast<uint8_t>(spec.depth)
+          << static_cast<uint8_t>(spec.strategy)
+          << spec.source_version
+          << static_cast<uint8_t>(spec.views.distribution)
+          << spec.views.azimuth_count
+          << spec.views.elevation_count
+          << spec.views.base_elevation_deg
+          << spec.views.min_elevation_deg
+          << spec.views.max_elevation_deg
+          << spec.width
+          << spec.height
+          << spec.alpha_cutoff;
+        for (uint32_t i = 0u; i < kImpostorChannelCount; ++i)
+            h << static_cast<uint8_t>(spec.channel_formats[i]);
+        h.AppendBytes(spec.light_direction, sizeof(spec.light_direction));
+        h.AppendBytes(spec.light_color, sizeof(spec.light_color));
+        h.AppendBytes(spec.ambient_color, sizeof(spec.ambient_color));
+        const AnsiString &uri = !model_uri.IsEmpty() ? model_uri : spec.name;
+        if (!uri.IsEmpty())
+            h.AppendBytes(uri.c_str(), static_cast<size_t>(uri.Length()));
+        return h.Result();
+    }
+
     uint64_t ImpostorJobManager::Submit(const ImpostorJobRequest &request, ImpostorStatusReason *out_reason)
     {
         if (out_reason) *out_reason = ImpostorStatusReason::None;
@@ -536,8 +690,167 @@ namespace hgl::scene::impostor
         job->reason = ImpostorStatusReason::None;
         job->total_views = static_cast<uint32_t>(layout.views.GetCount());
         job->completed_views = 0u;
+        job->capture_invocations = 0u;
+        job->source_key = ComputeSourceKey(request.spec, request.model_uri);
         job->estimated_bytes = estimated_bytes;
+        job->view_states.Resize(static_cast<int>(job->total_views));
+        job->view_priorities.Resize(static_cast<int>(job->total_views));
+        job->view_ages.Resize(static_cast<int>(job->total_views));
+        for (int i = 0; i < static_cast<int>(job->total_views); ++i)
+        {
+            job->view_states[i] = ImpostorViewState::Missing;
+            job->view_priorities[i] = 0.0f;
+            job->view_ages[i] = 0u;
+        }
         return job->id;
+    }
+
+    uint64_t ImpostorJobManager::FindOrSubmitOnDemand(const ImpostorJobRequest &request, ImpostorStatusReason *out_reason)
+    {
+        if (out_reason) *out_reason = ImpostorStatusReason::None;
+        if (!impl_)
+            return 0u;
+        ImpostorJobRequest req = request;
+        req.spec.strategy = ImpostorGenerationStrategy::OnDemand;
+        const uint64_t key = ComputeSourceKey(req.spec, req.model_uri);
+        for (int i = 0; i < impl_->jobs.GetCount(); ++i)
+        {
+            const Impl::Job *job = impl_->jobs[i];
+            if (job->source_key == key
+             && job->request.spec.strategy == ImpostorGenerationStrategy::OnDemand
+             && (job->status == ImpostorStatus::Queued
+              || job->status == ImpostorStatus::Capturing
+              || job->status == ImpostorStatus::Ready))
+                return job->id;
+        }
+        return Submit(req, out_reason);
+    }
+
+    bool ImpostorJobManager::RequestView(const uint64_t job_id, const uint32_t layer, const float priority)
+    {
+        if (!impl_)
+            return false;
+        Impl::Job *job = impl_->FindJob(job_id);
+        if (!job || layer >= job->total_views)
+            return false;
+        if (job->status == ImpostorStatus::Cancelled)
+            return false;
+        const int idx = static_cast<int>(layer);
+        const ImpostorViewState st = job->view_states[idx];
+        if (st == ImpostorViewState::Ready || st == ImpostorViewState::Capturing)
+            return true;
+        if (st == ImpostorViewState::Queued)
+        {
+            if (priority > job->view_priorities[idx])
+                job->view_priorities[idx] = priority;
+            return true;
+        }
+        job->view_states[idx] = ImpostorViewState::Queued;
+        job->view_priorities[idx] = priority;
+        job->view_ages[idx] = 0u;
+        if (job->building && idx < job->building->view_states.GetCount())
+            job->building->view_states[idx] = ImpostorViewState::Queued;
+        return true;
+    }
+
+    uint32_t ImpostorJobManager::RequestViewsForScene(const uint64_t job_id,
+                                                      const ImpostorBillboardCamera *cameras,
+                                                      const uint32_t camera_count,
+                                                      const glm::mat4 *instance_transforms,
+                                                      const float *instance_weights,
+                                                      const uint32_t instance_count,
+                                                      const ImpostorOutsidePolicy policy)
+    {
+        if (!impl_ || !cameras || camera_count == 0u || !instance_transforms || instance_count == 0u)
+            return 0u;
+        Impl::Job *job = impl_->FindJob(job_id);
+        if (!job || job->status == ImpostorStatus::Cancelled || job->status == ImpostorStatus::Failed)
+            return 0u;
+        const ImpostorBounds bounds = job->renderer
+            ? job->renderer->GetBounds()
+            : (job->snapshot ? job->snapshot->bounds : ImpostorBounds{ glm::vec3(-1.0f), glm::vec3(1.0f) });
+        const glm::vec3 local_center = (bounds.min + bounds.max) * 0.5f;
+
+        uint32_t newly_queued = 0u;
+        for (uint32_t ci = 0u; ci < camera_count; ++ci)
+        {
+            const ImpostorBillboardCamera &cam = cameras[ci];
+            for (uint32_t ii = 0u; ii < instance_count; ++ii)
+            {
+                const glm::mat4 &m2w = instance_transforms[ii];
+                const glm::vec3 world_center = glm::vec3(m2w * glm::vec4(local_center, 1.0f));
+                glm::vec3 local_dir(0.0f);
+                bool in_dom = false;
+                if (!ComputeLocalViewDirection(m2w, world_center, cam.position,
+                                               cam.orthographic, cam.forward, local_dir, in_dom))
+                    continue;
+                ImpostorViewSelection sel;
+                if (!SelectImpostorView(job->layout, local_dir, policy, sel) || sel.fallback_to_model)
+                    continue;
+                const float w = (instance_weights && instance_weights[ii] > 0.0f) ? instance_weights[ii] : 1.0f;
+                const int idx = static_cast<int>(sel.layer);
+                const bool was_missing = (job->view_states[idx] == ImpostorViewState::Missing
+                                       || job->view_states[idx] == ImpostorViewState::Failed);
+                if (RequestView(job_id, sel.layer, w) && was_missing)
+                    ++newly_queued;
+            }
+        }
+        return newly_queued;
+    }
+
+    uint32_t ImpostorJobManager::CancelQueuedViews(const uint64_t job_id, const uint32_t *keep_layers, const uint32_t keep_count)
+    {
+        if (!impl_)
+            return 0u;
+        Impl::Job *job = impl_->FindJob(job_id);
+        if (!job)
+            return 0u;
+        uint32_t cancelled = 0u;
+        for (int vi = 0; vi < job->view_states.GetCount(); ++vi)
+        {
+            if (job->view_states[vi] != ImpostorViewState::Queued)
+                continue;
+            bool keep = false;
+            if (keep_layers)
+            {
+                for (uint32_t ki = 0u; ki < keep_count; ++ki)
+                {
+                    if (keep_layers[ki] == static_cast<uint32_t>(vi))
+                    {
+                        keep = true;
+                        break;
+                    }
+                }
+            }
+            if (!keep)
+            {
+                job->view_states[vi] = ImpostorViewState::Missing;
+                job->view_priorities[vi] = 0.0f;
+                job->view_ages[vi] = 0u;
+                if (job->building && vi < job->building->view_states.GetCount())
+                    job->building->view_states[vi] = ImpostorViewState::Missing;
+                ++cancelled;
+            }
+        }
+        return cancelled;
+    }
+
+    ImpostorViewState ImpostorJobManager::GetViewState(const uint64_t job_id, const uint32_t layer) const
+    {
+        if (!impl_)
+            return ImpostorViewState::Missing;
+        const Impl::Job *job = impl_->FindJob(job_id);
+        if (!job || layer >= job->total_views)
+            return ImpostorViewState::Missing;
+        return job->view_states[static_cast<int>(layer)];
+    }
+
+    uint32_t ImpostorJobManager::GetJobCaptureCount(const uint64_t job_id) const
+    {
+        if (!impl_)
+            return 0u;
+        const Impl::Job *job = impl_->FindJob(job_id);
+        return job ? static_cast<uint32_t>(job->capture_invocations) : 0u;
     }
 
     uint32_t ImpostorJobManager::Step()
@@ -545,12 +858,18 @@ namespace hgl::scene::impostor
         if (!impl_)
             return 0u;
         uint32_t advanced = 0u;
+        uint32_t used_captures = 0u;
+        const uint32_t global_cap = impl_->max_captures_per_step > 0u
+            ? impl_->max_captures_per_step : UINT32_MAX;
         for (int i = 0; i < impl_->jobs.GetCount(); ++i)
         {
             Impl::Job *job = impl_->jobs[i];
             if (job->status != ImpostorStatus::Queued && job->status != ImpostorStatus::Capturing)
                 continue;
-            impl_->Advance(*job);
+            const uint32_t remaining_budget = used_captures < global_cap ? (global_cap - used_captures) : 0u;
+            if (remaining_budget == 0u && job->status == ImpostorStatus::Capturing)
+                continue;
+            impl_->Advance(*job, remaining_budget, used_captures);
             ++advanced;
         }
         return advanced;
@@ -670,6 +989,19 @@ namespace hgl::scene::impostor
         out_info.reason = job->reason;
         out_info.total_views = job->total_views;
         out_info.completed_views = job->completed_views;
+        uint32_t requested = 0u;
+        uint32_t ready = 0u;
+        for (int vi = 0; vi < job->view_states.GetCount(); ++vi)
+        {
+            if (job->view_states[vi] != ImpostorViewState::Missing)
+                ++requested;
+            if (job->view_states[vi] == ImpostorViewState::Ready)
+                ++ready;
+        }
+        out_info.requested_views = requested;
+        out_info.ready_views = ready;
+        out_info.capture_invocations = job->capture_invocations;
+        out_info.source_key = job->source_key;
         out_info.estimated_bytes = job->estimated_bytes;
         out_info.has_snapshot = job->snapshot && job->snapshot->IsValid();
         return true;

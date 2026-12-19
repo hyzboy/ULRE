@@ -255,6 +255,7 @@ namespace hgl::scene::impostor
                 framing.depth_min = record.depth_min;
                 framing.depth_max = record.depth_max;
                 snap->framings.Add(framing);
+                snap->view_states.Add(ImpostorViewState::Ready);
             }
             snap->bounds.min = glm::vec3(data.bounds_min.x, data.bounds_min.y, data.bounds_min.z);
             snap->bounds.max = glm::vec3(data.bounds_max.x, data.bounds_max.y, data.bounds_max.z);
