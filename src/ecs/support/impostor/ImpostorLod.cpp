@@ -353,6 +353,7 @@ namespace hgl::ecs
             return 0u;
         // 同一 batch 只更新一次相机，避免 N 个实例重复更新 N 次全表。
         ValueArray<ImpostorBillboardBatch *> updated_batches;
+        ValueArray<ImpostorBillboardBatch *> failed_batches;
         uint32_t updated_count = 0u;
         for (int i = 0; i < entries_.GetCount(); ++i)
         {
@@ -363,10 +364,37 @@ namespace hgl::ecs
             for (int bi = 0; bi < updated_batches.GetCount(); ++bi)
                 if (updated_batches[bi] == e.batch) { batch_seen = true; break; }
             const uint32_t bound_view = e.batch->GetBoundView();
+            bool view_ok = true;
             if (!batch_seen)
             {
-                e.batch->UpdateView(bound_view, camera);
+                view_ok = e.batch->UpdateView(bound_view, camera);
                 updated_batches.Add(e.batch);
+                if (!view_ok)
+                    failed_batches.Add(e.batch);
+            }
+            else
+            {
+                for (int fi = 0; fi < failed_batches.GetCount(); ++fi)
+                    if (failed_batches[fi] == e.batch)
+                    { view_ok = false; break; }
+            }
+            if (!view_ok)
+            {
+                if (e.instance_enabled)
+                {
+                    e.batch->SetInstanceEnabled(e.instance_index, false);
+                    e.instance_enabled = false;
+                }
+                world_->Spatial().SetEntityMainPassSuppressed(e.model_entity, false);
+                e.state = ImpostorLodState::Model;
+                e.decision.state = e.state;
+                e.decision.use_impostor = false;
+                e.decision.model_color_visible = true;
+                e.decision.fallback_reason = e.batch->GetLastReason() != scene::impostor::ImpostorStatusReason::None
+                    ? e.batch->GetLastReason() : scene::impostor::ImpostorStatusReason::ResourceNotReady;
+                e.decision.crossfade_alpha = 0.0f;
+                ++updated_count;
+                continue;
             }
             const ImpostorBillboardBatch::InstanceState *st =
                 e.batch->GetViewInstanceState(bound_view, e.instance_index);
@@ -391,11 +419,24 @@ namespace hgl::ecs
             }
             e.state = use_impostor ? ImpostorLodState::Impostor : ImpostorLodState::Model;
             const bool crossfade_band = e.config.enable_dither_crossfade && in_band && ratio_ok && geom_ok;
-            const bool want_billboard = use_impostor || crossfade_band;
+            bool enable_failed = false;
+            bool want_billboard = use_impostor || crossfade_band;
             if (e.instance_enabled != want_billboard)
             {
-                e.batch->SetInstanceEnabled(e.instance_index, want_billboard);
-                e.instance_enabled = want_billboard;
+                if (!e.batch->SetInstanceEnabled(e.instance_index, want_billboard))
+                {
+                    enable_failed = true;
+                    // 实例行更新失败时不得同时抑制原模型，否则整棵树会暂时消失。
+                    if (want_billboard)
+                        e.batch->SetInstanceEnabled(e.instance_index, false);
+                    e.instance_enabled = false;
+                    use_impostor = false;
+                    e.state = ImpostorLodState::Model;
+                    want_billboard = false;
+                    e.decision.fallback_reason = scene::impostor::ImpostorStatusReason::ResourceNotReady;
+                }
+                else
+                    e.instance_enabled = want_billboard;
             }
             const bool suppress_model = use_impostor && !crossfade_band;
             world_->Spatial().SetEntityMainPassSuppressed(e.model_entity, suppress_model);
@@ -406,8 +447,10 @@ namespace hgl::ecs
             e.decision.screen_ratio = ratio_ok ? ratio : 0.0f;
             e.decision.in_hysteresis_band = in_band;
             e.decision.outside_domain = !st->quad.selection.in_domain;
-            e.decision.fallback_reason = (ratio_ok && geom_ok) ? ImpostorStatusReason::None
-                                                               : (st->reason != ImpostorStatusReason::None ? st->reason : ImpostorStatusReason::InvalidSpec);
+            e.decision.fallback_reason = enable_failed
+                ? ImpostorStatusReason::ResourceNotReady
+                : ((ratio_ok && geom_ok) ? ImpostorStatusReason::None
+                   : (st->reason != ImpostorStatusReason::None ? st->reason : ImpostorStatusReason::InvalidSpec));
             e.decision.quad = st->quad;
             e.decision.crossfade_alpha = crossfade_band
                 ? glm::clamp((e.config.exit_screen_ratio - ratio) / (e.config.exit_screen_ratio - e.config.enter_screen_ratio), 0.0f, 1.0f)
