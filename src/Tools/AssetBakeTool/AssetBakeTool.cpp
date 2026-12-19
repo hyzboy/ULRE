@@ -2900,19 +2900,21 @@ namespace
                 success = false;
         }
 
+        // 即便同一挂载里有别的资产失败，本轮已成功写出的资产也必须提交自己的 stamp，
+        // 否则下次会把它们无谓地重烘一遍。
+        if (!options.dry_run && summary.baked > baked_before)
+        {
+            if (!RefreshManifest(options, mount, baked_ids, error))
+                return false;
+            AssetIndexTable refreshed;
+            AssetManifestInfo manifest;
+            bool found = false;
+            if (!LoadPackManifest(mount.root, refreshed, manifest, found, &error) || !found)
+                return false;
+            mount.index.CopyFrom(refreshed);
+        }
         if (success)
         {
-            if (!options.dry_run && summary.baked > baked_before)
-            {
-                if (!RefreshManifest(options, mount, baked_ids, error))
-                    return false;
-                AssetIndexTable refreshed;
-                AssetManifestInfo manifest;
-                bool found = false;
-                if (!LoadPackManifest(mount.root, refreshed, manifest, found, &error) || !found)
-                    return false;
-                mount.index.CopyFrom(refreshed);
-            }
             if (!BuildPackSummary(options, mount, error))
                 success = false;
         }
