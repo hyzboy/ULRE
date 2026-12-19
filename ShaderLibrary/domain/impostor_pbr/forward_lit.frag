@@ -72,11 +72,12 @@ void main()
     si.styleID = 0u;
 
     const SurfaceOutput surface = EvalSurface(si, materialDataIndex);
+    const float impostor_coverage = EvalAlpha(si, materialDataIndex);
 #if defined(HGL_ALPHA_TEST)
-    if (EvalAlpha(si, materialDataIndex) < impostor_ctx.meta.depth_range.w)
+    if (impostor_coverage < impostor_ctx.meta.depth_range.w)
         discard;
 #elif defined(HGL_ALPHA_DITHER)
-    HGLApplyAlpha(EvalAlpha(si, materialDataIndex));
+    HGLApplyAlpha(clamp(impostor_coverage * InstanceCrossfadeAlpha(impostor_ctx.inst.flags), 0.0, 1.0));
 #endif
 
     // Coverage discard has completed; project reconstructed world position into

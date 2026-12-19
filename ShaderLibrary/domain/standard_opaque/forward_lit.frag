@@ -87,6 +87,15 @@ void main()
     // 会把 dither 材质的覆盖判定整个编译掉 ⇒ dither 静默失效（cutoff/blend 同理看 alpha）。
     HGLApplyAlpha(EvalAlpha(si, materialDataIndex));
 #endif
+    // Complementary LOD dither: model receives custom_color.a = 1 - impostorWeight,
+    // while the impostor pass keeps dither threshold d <= weight. The model
+    // therefore keeps d >= weight (discard d < 1 - fragVertexColor.a).
+    if (fragVertexColor.a < 0.9999)
+    {
+        const float d = HGLDitherThreshold(gl_FragCoord.xy);
+        if (d < 1.0 - fragVertexColor.a)
+            discard;
+    }
     const vec4 finalColor = EvalPassEnvironment(PassEnvironmentInput(si, surface, materialDataIndex));
 #if defined(HGL_ALPHA_OUTPUT)
     // 曲面 alpha 写进输出：`alpha_blend` 的 SRC_ALPHA 取**输出 alpha**。

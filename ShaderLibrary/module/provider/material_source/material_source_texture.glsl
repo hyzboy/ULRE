@@ -10,6 +10,7 @@
 // @ulre uses bindless_textures
 // @ulre uses instance_texture_binding
 // @ulre uses instance_impostor_binding
+// @ulre uses instance_transform_helpers
 // @ulre uses texture_projection_2d
 // @ulre end
 
@@ -20,6 +21,7 @@
 #ifdef HGL_INSTANCE_TEXTURE_ARRAY
 #include "module/descriptor/ssbo/instance_texture_binding.glsl"
 #include "module/descriptor/ssbo/instance_impostor_binding.glsl"
+#include "module/vertex/helpers/instance_transform_helpers.glsl"
 #endif
 // 投影表示（2D / cubemap / 八面体展开图）的默认实现。若 frag_options 已经按配方
 // 里的资源类型选中了另一份 `TextureProjection_*`，三者共用同一个 include guard，
@@ -135,6 +137,13 @@ MaterialSourceOutput EvalMaterialSource(MaterialSourceInput sourceInput)
 
 float EvalMaterialAlpha(MaterialSourceInput sourceInput)
 {
+#ifdef HGL_INSTANCE_TEXTURE_ARRAY
+    InstanceTextureBindingRef binding = InstanceTextureBindingRef(pc_root.addr_texture_references);
+    const InstanceTransformData inst =
+        InstanceTransformBufferRef(binding.instance_transforms).instances[sourceInput.dataIndex];
+    return SampleMaterialColor(sourceInput).a * InstanceCrossfadeAlpha(inst.flags);
+#else
     return SampleMaterialColor(sourceInput).a;
+#endif
 }
 #endif

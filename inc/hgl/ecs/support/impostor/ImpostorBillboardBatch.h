@@ -65,6 +65,11 @@ namespace hgl::ecs
         /// 下次启用或相机更新即可恢复；用于 LOD 在模型与 Impostor 之间切换。
         bool SetInstanceEnabled(uint32_t index, bool enabled);
         bool IsInstanceEnabled(uint32_t index) const;
+        /// Per-instance Impostor coverage weight for LOD dither crossfade (0..1,
+        /// default 1). Values below 1 switch the batch to AlphaDither; the caller
+        /// must provide complementary weight 1-alpha on the model side.
+        bool SetInstanceCrossfadeAlpha(uint32_t index, float alpha);
+        float GetInstanceCrossfadeAlpha(uint32_t index) const;
         bool UpdateForCamera(const scene::impostor::ImpostorBillboardCamera &camera);
 
         /// 为另一个观察相机建立独立行数据的视图槽（独立 InstanceRenderPipeline 批次，
@@ -100,6 +105,7 @@ namespace hgl::ecs
             scene::impostor::ImpostorOutsidePolicy outside_policy =
                 scene::impostor::ImpostorOutsidePolicy::FallbackToModel;
             bool enabled = true;
+            float crossfade_alpha = 1.0f;
         };
 
         struct ViewSlot
@@ -127,6 +133,7 @@ namespace hgl::ecs
         void ResetViewRows(uint32_t view_index);
         bool UpdateViewInternal(uint32_t view_index,
                                 const scene::impostor::ImpostorBillboardCamera &camera);
+        bool RefreshCoverageMode();
         void ReleaseResources();
 
         scene::GraphicsContext *graphics_ = nullptr;

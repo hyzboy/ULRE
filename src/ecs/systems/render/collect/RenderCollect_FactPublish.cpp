@@ -168,6 +168,8 @@ namespace hgl::ecs
                     // （非 0 哨兵、在容量内、仍 Active）。陈旧行号在这里被挡成 0（缺省），
                     // 否则剔除 shader 会按它读到别人的行 —— 错色而不是崩溃，最难查。
                     uint32_t custom_data_row = model_ref ? model_ref->custom_data_index : 0u;
+                    if (custom_data_row == 0u && world)
+                        custom_data_row = world->RenderData().EntityCustomDataRow(entity_id);
 
                     if (custom_data_row != 0u)
                     {

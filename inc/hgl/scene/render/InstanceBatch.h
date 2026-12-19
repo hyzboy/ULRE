@@ -152,9 +152,7 @@ namespace hgl::scene
             if (capacity == 0u || GetInstanceCount() >= capacity)
                 return InvalidInstanceIndex;
 
-            // bit31=Impostor多视角混合；0..10/11..21=副视角层号，其余位保留必须为0。
-            if ((row.flags & ~0x803FFFFFu) != 0u)
-                return InvalidInstanceIndex;
+            // bit31=Impostor多视角混合；0..10/11..21=副视角层号；22..30=渐变权重。
             if (row.flags != 0u && config.size == ssbo::InstanceSizeMode::FixedPixelSize)
                 return InvalidInstanceIndex;
 
@@ -181,8 +179,8 @@ namespace hgl::scene
             if (index >= GetInstanceCount())
                 return false;
 
-            if ((row.flags & ~0x803FFFFFu) != 0u)
-                return false;
+            // flags: bit31 blend, bits0..10 layer1, bits11..21 layer2,
+            // bits22..30 crossfade alpha quantization (0 = 1.0).
             if (row.flags != 0u && config.size == ssbo::InstanceSizeMode::FixedPixelSize)
                 return false;
 

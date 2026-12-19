@@ -2,6 +2,10 @@
 #include<hgl/ecs/core/Context.h>
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/components/ShadowProxy.h>
+#include<hgl/ecs/support/render/WorldRenderData.h>
+#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/module/GlobalSSBOBufferRegistry.h>
+#include<hgl/scene/ssbo/InstanceCustomData.h>
 
 #include<cmath>
 
@@ -18,6 +22,35 @@ namespace hgl::ecs
                     if (!std::isfinite(m[c][r]))
                         return false;
             return true;
+        }
+
+        // Model-side complementary dither weight: custom_color.a = model coverage.
+        // A row is only acquired for actual fractional weights; returning to 1
+        // restores full opacity if a row already exists.
+        bool SetModelCrossfadeAlpha(ECSContext *world, const EntityID entity, const float alpha)
+        {
+            if (!world || !entity.IsValid())
+                return false;
+            const float clamped = glm::clamp(alpha, 0.0f, 1.0f);
+            WorldRenderData &render_data = world->RenderData();
+            uint32_t row = render_data.EntityCustomDataRow(entity);
+            if (row == 0u)
+            {
+                if (clamped >= 0.9999f)
+                    return true;
+                row = render_data.AcquireEntityCustomDataRow(entity);
+                if (row == 0u)
+                    return false;
+            }
+            scene::GraphicsContext *gc = render_data.GetGraphicsContext();
+            scene::GlobalSSBOBufferRegistry *registry =
+                gc ? gc->GetGlobalSSBOBufferRegistry() : nullptr;
+            if (!registry || !registry->IsCustomDataRowUsable(row))
+                return false;
+            const scene::ssbo::InstanceCustomData data(
+                math::Vector4f(1.0f, 1.0f, 1.0f, clamped));
+            return registry->WriteRowRange(
+                scene::GlobalSSBOType::InstanceCustomDataPool, row, &data, 1u);
         }
     }
 
@@ -106,6 +139,8 @@ namespace hgl::ecs
         // 初始保持原模型颜色；禁用 Billboard 实例直到占比满足进入阈值。
         if (batch_->IsInstanceEnabled(instance_index_))
             batch_->SetInstanceEnabled(instance_index_, false);
+        (void)batch_->SetInstanceCrossfadeAlpha(instance_index_, 1.0f);
+        (void)SetModelCrossfadeAlpha(world_, model_entity_, 1.0f);
         instance_enabled_ = false;
         world_->Spatial().SetEntityMainPassSuppressed(model_entity_, false);
         decision_.state = ImpostorLodState::Model;
@@ -161,26 +196,59 @@ namespace hgl::ecs
         if (!valid_)
             return false;
         bool apply_impostor = use_impostor;
-        state_ = apply_impostor ? ImpostorLodState::Impostor : ImpostorLodState::Model;
         ImpostorStatusReason failure_reason = reason;
-        if (instance_enabled_ != apply_impostor)
+
+        bool crossfade = false;
+        float crossfade_alpha = 0.0f;
+        if (config_.enable_dither_crossfade && in_band
+         && config_.exit_screen_ratio > config_.enter_screen_ratio)
         {
-            if (!batch_->SetInstanceEnabled(instance_index_, apply_impostor))
+            const float t = glm::clamp((config_.exit_screen_ratio - screen_ratio)
+                          / (config_.exit_screen_ratio - config_.enter_screen_ratio), 0.0f, 1.0f);
+            if (SetModelCrossfadeAlpha(world_, model_entity_, 1.0f - t)
+             && batch_->SetInstanceCrossfadeAlpha(instance_index_, t))
+            {
+                crossfade = true;
+                crossfade_alpha = t;
+            }
+            else if (failure_reason == ImpostorStatusReason::None)
+                failure_reason = ImpostorStatusReason::ResourceNotReady;
+        }
+        if (!crossfade)
+        {
+            (void)SetModelCrossfadeAlpha(world_, model_entity_, 1.0f);
+            if (!batch_->SetInstanceCrossfadeAlpha(instance_index_, 1.0f))
+            {
+                if (failure_reason == ImpostorStatusReason::None)
+                    failure_reason = ImpostorStatusReason::ResourceNotReady;
+            }
+        }
+
+        bool want_billboard = apply_impostor || crossfade;
+        if (instance_enabled_ != want_billboard)
+        {
+            if (!batch_->SetInstanceEnabled(instance_index_, want_billboard))
             {
                 // 启用行失败时回滚实例开关，不能让失败的 Billboard 残留为启用而原模型又被恢复；
                 // 统一回到原模型显示，失败原因对外可见。
-                if (apply_impostor)
+                if (want_billboard)
                     batch_->SetInstanceEnabled(instance_index_, false);
                 instance_enabled_ = batch_->IsInstanceEnabled(instance_index_);
-                apply_impostor = false;
-                state_ = ImpostorLodState::Model;
+                if (want_billboard)
+                {
+                    apply_impostor = false;
+                    crossfade = false;
+                    crossfade_alpha = 0.0f;
+                    (void)SetModelCrossfadeAlpha(world_, model_entity_, 1.0f);
+                    (void)batch_->SetInstanceCrossfadeAlpha(instance_index_, 1.0f);
+                }
                 if (failure_reason == ImpostorStatusReason::None)
                     failure_reason = ImpostorStatusReason::ResourceNotReady;
             }
             else
-                instance_enabled_ = apply_impostor;
+                instance_enabled_ = want_billboard;
         }
-        if (!apply_impostor && batch_->IsInstanceEnabled(instance_index_))
+        if (!apply_impostor && !crossfade && batch_->IsInstanceEnabled(instance_index_))
         {
             // Disabling failed to update the row; keep tracking the real enabled state so
             // the next update retries instead of silently leaving a stale Billboard.
@@ -188,24 +256,18 @@ namespace hgl::ecs
             if (failure_reason == ImpostorStatusReason::None)
                 failure_reason = ImpostorStatusReason::ResourceNotReady;
         }
-        world_->Spatial().SetEntityMainPassSuppressed(model_entity_, apply_impostor);
+        state_ = apply_impostor ? ImpostorLodState::Impostor : ImpostorLodState::Model;
+        const bool suppress_model = apply_impostor && !crossfade;
+        world_->Spatial().SetEntityMainPassSuppressed(model_entity_, suppress_model);
 
         decision_.state = state_;
         decision_.use_impostor = apply_impostor;
-        decision_.model_color_visible = !apply_impostor;
+        decision_.model_color_visible = !suppress_model;
         decision_.screen_ratio = screen_ratio;
-        decision_.crossfade_alpha = apply_impostor ? 1.0f : 0.0f;
-        if (config_.enable_dither_crossfade && in_band && config_.exit_screen_ratio > config_.enter_screen_ratio)
-        {
-            const float t = (config_.exit_screen_ratio - screen_ratio)
-                          / (config_.exit_screen_ratio - config_.enter_screen_ratio);
-            decision_.crossfade_alpha = glm::clamp(t, 0.0f, 1.0f);
-        }
+        decision_.crossfade_alpha = crossfade ? crossfade_alpha : (apply_impostor ? 1.0f : 0.0f);
         decision_.in_hysteresis_band = in_band;
         decision_.outside_domain = outside_domain;
         decision_.fallback_reason = failure_reason;
-        if (failure_reason != ImpostorStatusReason::None && failure_reason != reason)
-            decision_.model_color_visible = true;
         UpdateShadowFlag();
         return true;
     }
@@ -287,11 +349,15 @@ namespace hgl::ecs
         {
             if (batch_->IsInstanceEnabled(instance_index_))
                 batch_->SetInstanceEnabled(instance_index_, false);
+            (void)batch_->SetInstanceCrossfadeAlpha(instance_index_, 1.0f);
         }
         instance_enabled_ = false;
         state_ = ImpostorLodState::Model;
         if (world_ && model_entity_.IsValid() && world_->GetEntity(model_entity_))
+        {
+            (void)SetModelCrossfadeAlpha(world_, model_entity_, 1.0f);
             world_->Spatial().SetEntityMainPassSuppressed(model_entity_, false);
+        }
         decision_.state = ImpostorLodState::Model;
         decision_.use_impostor = false;
         decision_.model_color_visible = true;
@@ -335,9 +401,15 @@ namespace hgl::ecs
             return false;
         Entry &e = entries_[static_cast<int>(binding_index)];
         if (e.batch && e.batch->IsValid() && e.instance_index < e.batch->GetInstanceCount())
+        {
             e.batch->SetInstanceEnabled(e.instance_index, false);
+            (void)e.batch->SetInstanceCrossfadeAlpha(e.instance_index, 1.0f);
+        }
         if (world_ && e.model_entity.IsValid() && world_->GetEntity(e.model_entity))
+        {
+            (void)SetModelCrossfadeAlpha(world_, e.model_entity, 1.0f);
             world_->Spatial().SetEntityMainPassSuppressed(e.model_entity, false);
+        }
         entries_.Delete(static_cast<int>(binding_index), 1);
         return true;
     }
@@ -348,9 +420,15 @@ namespace hgl::ecs
         {
             Entry &e = entries_[i];
             if (e.batch && e.batch->IsValid() && e.instance_index < e.batch->GetInstanceCount())
+            {
                 e.batch->SetInstanceEnabled(e.instance_index, false);
+                (void)e.batch->SetInstanceCrossfadeAlpha(e.instance_index, 1.0f);
+            }
             if (world_ && e.model_entity.IsValid() && world_->GetEntity(e.model_entity))
+            {
+                (void)SetModelCrossfadeAlpha(world_, e.model_entity, 1.0f);
                 world_->Spatial().SetEntityMainPassSuppressed(e.model_entity, false);
+            }
         }
         entries_.Clear();
     }
@@ -403,6 +481,8 @@ namespace hgl::ecs
                     e.batch->SetInstanceEnabled(e.instance_index, false);
                     e.instance_enabled = false;
                 }
+                (void)e.batch->SetInstanceCrossfadeAlpha(e.instance_index, 1.0f);
+                (void)SetModelCrossfadeAlpha(world_, e.model_entity, 1.0f);
                 world_->Spatial().SetEntityMainPassSuppressed(e.model_entity, false);
                 e.state = ImpostorLodState::Model;
                 e.decision.state = e.state;
@@ -418,7 +498,24 @@ namespace hgl::ecs
                 e.batch->GetViewInstanceState(bound_view, e.instance_index);
             SharedPtr<ImpostorSnapshot> snap = e.batch->GetSnapshot();
             if (!st || !snap || !snap->IsValid())
+            {
+                if (e.instance_enabled)
+                {
+                    e.batch->SetInstanceEnabled(e.instance_index, false);
+                    e.instance_enabled = false;
+                }
+                (void)e.batch->SetInstanceCrossfadeAlpha(e.instance_index, 1.0f);
+                (void)SetModelCrossfadeAlpha(world_, e.model_entity, 1.0f);
+                world_->Spatial().SetEntityMainPassSuppressed(e.model_entity, false);
+                e.state = ImpostorLodState::Model;
+                e.decision.state = e.state;
+                e.decision.use_impostor = false;
+                e.decision.model_color_visible = true;
+                e.decision.fallback_reason = ImpostorStatusReason::ResourceNotReady;
+                e.decision.crossfade_alpha = 0.0f;
+                ++updated_count;
                 continue;
+            }
 
             float ratio = 0.0f;
             const bool ratio_ok = ComputeImpostorScreenRatio(
@@ -427,6 +524,9 @@ namespace hgl::ecs
             const bool geom_ok = st->quad.draw_billboard && st->reason == ImpostorStatusReason::None;
             bool use_impostor = false;
             bool in_band = false;
+            bool crossfade_active = false;
+            float crossfade_alpha = 0.0f;
+            bool crossfade_failed = false;
             if (ratio_ok && geom_ok)
             {
                 in_band = ratio > e.config.enter_screen_ratio && ratio < e.config.exit_screen_ratio;
@@ -434,11 +534,28 @@ namespace hgl::ecs
                     use_impostor = ratio < e.config.exit_screen_ratio;
                 else
                     use_impostor = ratio <= e.config.enter_screen_ratio;
+                if (e.config.enable_dither_crossfade && in_band)
+                {
+                    const float t = glm::clamp((e.config.exit_screen_ratio - ratio)
+                        / (e.config.exit_screen_ratio - e.config.enter_screen_ratio), 0.0f, 1.0f);
+                    if (SetModelCrossfadeAlpha(world_, e.model_entity, 1.0f - t)
+                     && e.batch->SetInstanceCrossfadeAlpha(e.instance_index, t))
+                    {
+                        crossfade_active = true;
+                        crossfade_alpha = t;
+                    }
+                    else
+                        crossfade_failed = true;
+                }
             }
-            e.state = use_impostor ? ImpostorLodState::Impostor : ImpostorLodState::Model;
-            const bool crossfade_band = e.config.enable_dither_crossfade && in_band && ratio_ok && geom_ok;
-            bool enable_failed = false;
-            bool want_billboard = use_impostor || crossfade_band;
+            if (!crossfade_active)
+            {
+                (void)SetModelCrossfadeAlpha(world_, e.model_entity, 1.0f);
+                if (!e.batch->SetInstanceCrossfadeAlpha(e.instance_index, 1.0f))
+                    crossfade_failed = true;
+            }
+            bool enable_failed = crossfade_failed;
+            bool want_billboard = use_impostor || crossfade_active;
             if (e.instance_enabled != want_billboard)
             {
                 if (!e.batch->SetInstanceEnabled(e.instance_index, want_billboard))
@@ -448,15 +565,21 @@ namespace hgl::ecs
                     if (want_billboard)
                         e.batch->SetInstanceEnabled(e.instance_index, false);
                     e.instance_enabled = false;
-                    use_impostor = false;
-                    e.state = ImpostorLodState::Model;
+                    if (want_billboard)
+                    {
+                        use_impostor = false;
+                        crossfade_active = false;
+                        crossfade_alpha = 0.0f;
+                        (void)SetModelCrossfadeAlpha(world_, e.model_entity, 1.0f);
+                        (void)e.batch->SetInstanceCrossfadeAlpha(e.instance_index, 1.0f);
+                    }
                     want_billboard = false;
-                    e.decision.fallback_reason = scene::impostor::ImpostorStatusReason::ResourceNotReady;
                 }
                 else
                     e.instance_enabled = want_billboard;
             }
-            const bool suppress_model = use_impostor && !crossfade_band;
+            e.state = use_impostor ? ImpostorLodState::Impostor : ImpostorLodState::Model;
+            const bool suppress_model = use_impostor && !crossfade_active;
             world_->Spatial().SetEntityMainPassSuppressed(e.model_entity, suppress_model);
 
             e.decision.state = e.state;
@@ -470,8 +593,7 @@ namespace hgl::ecs
                 : ((ratio_ok && geom_ok) ? ImpostorStatusReason::None
                    : (st->reason != ImpostorStatusReason::None ? st->reason : ImpostorStatusReason::InvalidSpec));
             e.decision.quad = st->quad;
-            e.decision.crossfade_alpha = crossfade_band
-                ? glm::clamp((e.config.exit_screen_ratio - ratio) / (e.config.exit_screen_ratio - e.config.enter_screen_ratio), 0.0f, 1.0f)
+            e.decision.crossfade_alpha = crossfade_active ? crossfade_alpha
                 : (use_impostor ? 1.0f : 0.0f);
             ++updated_count;
         }

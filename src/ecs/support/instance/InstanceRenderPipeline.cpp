@@ -1370,7 +1370,8 @@ namespace hgl::ecs
 
         BatchRecord &record = *batches_[index];
         if (record.impostor_pbr
-         && mode != InstanceCoverageMode::Opaque && mode != InstanceCoverageMode::AlphaTest)
+         && mode != InstanceCoverageMode::Opaque && mode != InstanceCoverageMode::AlphaTest
+         && mode != InstanceCoverageMode::Dither)
             return false;
         if (mode != InstanceCoverageMode::Opaque && !record.texture_array.IsValid())
             return false;
@@ -1406,7 +1407,8 @@ namespace hgl::ecs
          || !base_color.IsValid() || !normal.IsValid() || !material.IsValid() || !emissive.IsValid()
          || view_meta_addr == 0u
          || (record.coverage_mode != InstanceCoverageMode::Opaque
-          && record.coverage_mode != InstanceCoverageMode::AlphaTest))
+          && record.coverage_mode != InstanceCoverageMode::AlphaTest
+          && record.coverage_mode != InstanceCoverageMode::Dither))
             return false;
         record.impostor_pbr = true;
         record.impostor_channels[0] = base_color;

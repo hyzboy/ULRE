@@ -931,6 +931,57 @@ namespace
         }
         return ok;
     }
+
+    bool TestCrossfadeDither(GraphicsContext *graphics, ECSContext *world, IRenderTarget *target,
+                             InstanceRenderPipeline *pipeline, CameraComponent *camera)
+    {
+        bool ok = true;
+        TextureManager *tm = graphics ? graphics->GetTextureManager() : nullptr;
+        SharedPtr<ImpostorSnapshot> snapshot = MakeSolidFixedSnapshot(tm, "CrossfadeFixed", 230u, 40u, 20u);
+        ok = Check(snapshot && snapshot->IsValid(), "crossfade snapshot creation failed") && ok;
+        if (!ok)
+            return false;
+        const glm::mat4 model = glm::scale(glm::mat4(1.0f), glm::vec3(2.0f));
+        const glm::vec3 cam_pos(6.0f, 0.0f, 0.0f);
+        const glm::vec3 cam_up(0.0f, 0.0f, 1.0f);
+        const glm::mat4 projection = math::PerspectiveMatrixReversedZ(45.0f, 1.0f, 0.1f, 50.0f);
+        ConfigureCamera(camera, target, cam_pos, glm::vec3(0.0f), cam_up,
+                        glm::vec3(-1.0f, 0.0f, 0.0f), projection);
+        ImpostorBillboardCamera billboard;
+        billboard.position = cam_pos;
+        billboard.forward = glm::vec3(-1.0f, 0.0f, 0.0f);
+        ImpostorBillboardBatch batch(graphics, pipeline, snapshot, "CrossfadeBatch", 1u);
+        ok = Check(batch.IsValid() && batch.AddInstance(model) == 0u
+                && batch.UpdateForCamera(billboard), "crossfade batch setup failed") && ok;
+        if (!ok)
+            return false;
+        auto count_covered = [&](Readback &rb) -> uint32_t
+        {
+            uint32_t count = 0u;
+            for (uint32_t y = 0u; y < kSize; ++y)
+                for (uint32_t x = 0u; x < kSize; ++x)
+                {
+                    const Rgb c = PixelColor(rb, x, y);
+                    if (c.r > 0.08f && c.r > c.g * 2.0f)
+                        ++count;
+                }
+            return count;
+        };
+        Readback low_rb, high_rb;
+        ok = Check(batch.SetInstanceCrossfadeAlpha(0u, 0.25f), "set crossfade alpha 0.25") && ok;
+        ok = RenderAndRead(world, camera, target, low_rb) && ok;
+        const uint32_t low_count = low_rb.valid ? count_covered(low_rb) : 0u;
+        ok = Check(batch.SetInstanceCrossfadeAlpha(0u, 0.75f), "set crossfade alpha 0.75") && ok;
+        ok = RenderAndRead(world, camera, target, high_rb) && ok;
+        const uint32_t high_count = high_rb.valid ? count_covered(high_rb) : 0u;
+        ok = Check(low_count > 64u && high_count > low_count * 2u
+                && high_count < low_count * 4u,
+                   "Impostor dither coverage responds monotonically to crossfade weight") && ok;
+        if (!ok)
+            GLogError("[ImpostorPbrForwardGPU] dither coverage low=%u high=%u", low_count, high_count);
+        batch.SetInstanceCrossfadeAlpha(0u, 1.0f);
+        return ok;
+    }
 }
 
 int main()
@@ -977,6 +1028,7 @@ int main()
             ok = TestOcclusion(graphics, world, target, pipeline, camera, light) && ok;
             ok = TestAlphaCutoffAndSubsurface(graphics, world, target, pipeline, camera, light) && ok;
             ok = TestBlendedViews(graphics, world, target, pipeline, camera, light) && ok;
+            ok = TestCrossfadeDither(graphics, world, target, pipeline, camera) && ok;
         }
     }
 

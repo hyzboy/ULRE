@@ -147,6 +147,13 @@ mat3 InstanceVelocityBasis(InstanceTransformData inst, vec3 center, vec3 camera_
     return mat3(X, F, U);
 }
 
+// Impostor LOD crossfade alpha stored in free flags bits 22..30 (9 bits, 0 = 1.0).
+float InstanceCrossfadeAlpha(uint flags)
+{
+    const uint quantized = (flags >> 22u) & 0x1FFu;
+    return quantized == 0u ? 1.0 : float(quantized) / 511.0;
+}
+
 vec3 InstancePosition(InstanceTransformData inst)
 {
     return vec3(inst.position[0], inst.position[1], inst.position[2]);

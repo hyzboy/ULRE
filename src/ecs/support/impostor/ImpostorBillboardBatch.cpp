@@ -11,6 +11,7 @@
 #include<hgl/vk/Device.h>
 #include<hgl/vk/VKTexture.h>
 #include<hgl/log/Log.h>
+#include<cmath>
 
 DEFINE_LOGGER_MODULE(ECSImpostorBillboard)
 USE_MODULE_LOGGER(ECSImpostorBillboard)
@@ -419,6 +420,7 @@ namespace hgl::ecs
         InstanceDesc desc;
         desc.model_to_world = model_to_world;
         desc.outside_policy = policy;
+        desc.crossfade_alpha = 1.0f;
         instances_.Add(desc);
         const int view_count = views_.GetCount();
         for (int v = 0; v < view_count; ++v)
@@ -469,6 +471,54 @@ namespace hgl::ecs
         if (index >= GetInstanceCount())
             return false;
         return instances_.GetData()[index].enabled;
+    }
+
+    bool ImpostorBillboardBatch::RefreshCoverageMode()
+    {
+        if (!pipeline_)
+            return false;
+        bool any_crossfade = false;
+        for (int i = 0; i < instances_.GetCount(); ++i)
+            if (instances_.GetData()[i].crossfade_alpha < 0.9999f)
+            { any_crossfade = true; break; }
+        const auto mode = any_crossfade
+            ? InstanceRenderPipeline::InstanceCoverageMode::Dither
+            : InstanceRenderPipeline::InstanceCoverageMode::AlphaTest;
+        bool ok = true;
+        for (int v = 0; v < views_.GetCount(); ++v)
+        {
+            const uint32_t batch_index = views_.GetData()[v].batch_index;
+            if (batch_index != UINT32_MAX
+             && !pipeline_->SetBatchCoverage(batch_index, mode))
+                ok = false;
+        }
+        return ok;
+    }
+
+    bool ImpostorBillboardBatch::SetInstanceCrossfadeAlpha(const uint32_t index, const float alpha)
+    {
+        if (index >= static_cast<uint32_t>(instances_.GetCount()) || !std::isfinite(alpha))
+            return false;
+        const float clamped = glm::clamp(alpha, 0.0f, 1.0f);
+        InstanceDesc &desc = instances_.GetData()[index];
+        if (desc.crossfade_alpha == clamped)
+            return true;
+        desc.crossfade_alpha = clamped;
+        bool ok = RefreshCoverageMode();
+        for (int v = 0; v < views_.GetCount(); ++v)
+        {
+            const ViewSlot &slot = views_.GetData()[v];
+            if (slot.has_camera && !UpdateViewInternal(static_cast<uint32_t>(v), slot.camera))
+                ok = false;
+        }
+        return ok;
+    }
+
+    float ImpostorBillboardBatch::GetInstanceCrossfadeAlpha(const uint32_t index) const
+    {
+        if (index >= static_cast<uint32_t>(instances_.GetCount()))
+            return 0.0f;
+        return instances_.GetData()[index].crossfade_alpha;
     }
 
     void ImpostorBillboardBatch::ResetViewRows(const uint32_t view_index)
@@ -527,6 +577,10 @@ namespace hgl::ecs
             ssbo::InstanceTransformRow row;
             if (built && quad.draw_billboard && desc.enabled && ApplyImpostorBillboardRow(quad, row))
             {
+                const uint32_t quantized = desc.crossfade_alpha < 0.9999f
+                    ? static_cast<uint32_t>(glm::clamp(std::lround(desc.crossfade_alpha * 511.0f), 1l, 511l))
+                    : 0u;
+                row.flags = (row.flags & ~(0x1FFu << 22u)) | (quantized << 22u);
                 if (!pipeline_->SetBatchInstance(slot.batch_index, static_cast<uint32_t>(i), row))
                     all_rows_updated = false;
             }
@@ -689,6 +743,12 @@ namespace hgl::ecs
         snapshot_ = snapshot;
         RetireResourceSet(old_resources);
         last_reason_ = ImpostorStatusReason::None;
+        if (!RefreshCoverageMode())
+        {
+            last_reason_ = ImpostorStatusReason::GpuFailed;
+            if (out_reason) *out_reason = last_reason_;
+            return false;
+        }
 
         for (int v = 0; v < views_.GetCount(); ++v)
         {
