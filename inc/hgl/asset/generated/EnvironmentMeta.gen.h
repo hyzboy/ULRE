@@ -276,14 +276,14 @@ namespace hgl::asset::generated
     inline const ClassMetaInfo *GetClassMeta(const hgl::scene::EnvironmentSpec *) { return &Class_EnvironmentSpec; }
 
     // 序列化契约指纹：字段/类型/旗标/默认值声明变化时改变，供离线工具判断是否需要重烘。
-    inline constexpr char kSchemaFingerprint_EnvironmentVisualSpec[] = "70f1cb406896504adfe9d911f923063a";
-    inline constexpr char kSchemaFingerprint_EnvironmentAmbientSpec[] = "88bffd2d812a8783089d77b36d28c781";
-    inline constexpr char kSchemaFingerprint_EnvironmentIBLSpec[] = "6ad003a5249268adf134392219013cc6";
-    inline constexpr char kSchemaFingerprint_EnvironmentLDRSpec[] = "479eb932ea5be2e17576f4b50b3e7608";
-    inline constexpr char kSchemaFingerprint_EnvironmentSH9BandSpec[] = "023ff2b31b24e09028f31a34a7a86c78";
-    inline constexpr char kSchemaFingerprint_EnvironmentSH9Spec[] = "e5b2dfe7144ddb0508bb1884adb39ab8";
-    inline constexpr char kSchemaFingerprint_EnvironmentSunSpec[] = "c6d283c467ff34c4afbe97278dc8756d";
-    inline constexpr char kSchemaFingerprint_EnvironmentBaseSpec[] = "043140281dc629014a8a9dc3e0a9e643";
-    inline constexpr char kSchemaFingerprint_EnvironmentTechniqueSpec[] = "3422301ccbd7c8bf70c1b7298cc104b2";
-    inline constexpr char kSchemaFingerprint_EnvironmentSpec[] = "b0806e1dd1ca42ea5d53b9bcd1538b16";
+    inline constexpr char kSchemaFingerprint_EnvironmentVisualSpec[] = "8b02b2afc93b21c574763e480add4150";
+    inline constexpr char kSchemaFingerprint_EnvironmentAmbientSpec[] = "d1d6e9c69e4faa86df7f3ce230104e0a";
+    inline constexpr char kSchemaFingerprint_EnvironmentIBLSpec[] = "efeaa3fd9021f0e5a52524e1379bf643";
+    inline constexpr char kSchemaFingerprint_EnvironmentLDRSpec[] = "f54b37e4e11819ba3b9082489b0534e7";
+    inline constexpr char kSchemaFingerprint_EnvironmentSH9BandSpec[] = "51ff15f0ecec648ff4ae53ed2f1fcb13";
+    inline constexpr char kSchemaFingerprint_EnvironmentSH9Spec[] = "6aee65fdc06974f8e9b9a4eae87258c8";
+    inline constexpr char kSchemaFingerprint_EnvironmentSunSpec[] = "8678c8ff18cbd3aec84d0b62c8488962";
+    inline constexpr char kSchemaFingerprint_EnvironmentBaseSpec[] = "916bb163db8d6aedd0127d24b96232e7";
+    inline constexpr char kSchemaFingerprint_EnvironmentTechniqueSpec[] = "1d071752186d3bdc0bfba7d8998d0f5e";
+    inline constexpr char kSchemaFingerprint_EnvironmentSpec[] = "26671e5b76217f5d55ac9edd6ed3e193";
 } // namespace hgl::asset::generated

@@ -262,10 +262,10 @@ namespace hgl::asset::generated
     inline const ClassMetaInfo *GetClassMeta(const hgl::mtl::MaterialRecipeSpec *) { return &Class_MaterialRecipeSpec; }
 
     // 序列化契约指纹：字段/类型/旗标/默认值声明变化时改变，供离线工具判断是否需要重烘。
-    inline constexpr char kSchemaFingerprint_RecipeTextureSpec[] = "d47918742d288e557ae9063d484c5613";
-    inline constexpr char kSchemaFingerprint_RecipePipelineSpec[] = "a492003f927b2f4fed7dd68d0471939a";
-    inline constexpr char kSchemaFingerprint_RecipeRenderStateSpec[] = "b431b6d0705b151d78279e19c537a57d";
-    inline constexpr char kSchemaFingerprint_RecipeFragmentSpec[] = "d7d44d87d798ac01b15dfdda2a191b37";
-    inline constexpr char kSchemaFingerprint_RecipeTransformSpec[] = "f92cb6fc30be143fded2c2fec0d8ba4a";
-    inline constexpr char kSchemaFingerprint_MaterialRecipeSpec[] = "e2bb7a1f8b2e1e07d59df448d1cf141d";
+    inline constexpr char kSchemaFingerprint_RecipeTextureSpec[] = "906f7c6870da2b0fc7bd195076ea78ea";
+    inline constexpr char kSchemaFingerprint_RecipePipelineSpec[] = "b5d2ee49d5c56dcfc18240bdb824440f";
+    inline constexpr char kSchemaFingerprint_RecipeRenderStateSpec[] = "ce5777717dda507bbf642c7a583c1206";
+    inline constexpr char kSchemaFingerprint_RecipeFragmentSpec[] = "80877782ca806a512dcb7748e871e732";
+    inline constexpr char kSchemaFingerprint_RecipeTransformSpec[] = "98d946c3d624a60cf369ffbb421e0448";
+    inline constexpr char kSchemaFingerprint_MaterialRecipeSpec[] = "e64af88a5714c328042c31d7b1f6adb3";
 } // namespace hgl::asset::generated

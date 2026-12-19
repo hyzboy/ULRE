@@ -107,6 +107,51 @@ class AssetGenTests(unittest.TestCase):
         self.assertNotEqual(fa, fc)
         self.assertEqual(len(fa), 32)
 
+    def test_schema_fingerprint_covers_declaration_constants(self) -> None:
+        class Registry:
+            structs = {}
+            enums = {}
+
+        info = asset_gen.AssetStruct(
+            name="TestSpec", kind="struct", header="inc/test.h",
+            ns="hgl::test", short_name="TestSpec", fq="hgl::test::TestSpec",
+            gen_name="TestSpec",
+        )
+        prop = make_property()
+        prop.declaration_digest = "0123456789abcdef0123456789abcdef"
+        prop.declaration_constants = [("kSchema", "2")]
+        info.fields.append(prop)
+        first = asset_gen.compute_schema_fingerprint(info, Registry())
+        prop.declaration_constants = [("kSchema", "3")]
+        second = asset_gen.compute_schema_fingerprint(info, Registry())
+        self.assertNotEqual(first, second)
+
+    def test_schema_fingerprint_covers_enum_meta_contract(self) -> None:
+        class Registry:
+            structs = {}
+            enums = {}
+
+        info = asset_gen.AssetStruct(
+            name="TestSpec", kind="struct", header="inc/test.h",
+            ns="hgl::test", short_name="TestSpec", fq="hgl::test::TestSpec",
+            gen_name="TestSpec",
+        )
+        prop = make_property()
+        prop.type = asset_gen.TypeDesc(category="enum", kind="Enum", cpp="TestMode",
+                                       enum="TestMode")
+        info.fields.append(prop)
+        enum = asset_gen.EnumInfo(name="TestMode", fq="hgl::test::TestMode",
+                                  values=[("A", 0)], via_enum_meta=True,
+                                  contract_text='ITEM_NAME(A, "a", "desc")')
+        Registry.enums["TestMode"] = enum
+        first = asset_gen.compute_schema_fingerprint(info, Registry())
+        enum.values = [("A", 1)]
+        second = asset_gen.compute_schema_fingerprint(info, Registry())
+        enum.contract_text = 'ITEM_NAME(A, "a_alias", "desc")'
+        third = asset_gen.compute_schema_fingerprint(info, Registry())
+        self.assertNotEqual(first, second)
+        self.assertNotEqual(second, third)
+
     def test_meta_header_emits_schema_fingerprint(self) -> None:
         info = asset_gen.AssetStruct(
             name="TestSpec", kind="struct", header="inc/test.h",

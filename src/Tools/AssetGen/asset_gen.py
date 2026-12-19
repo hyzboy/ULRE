@@ -190,6 +190,7 @@ class PropertyInfo:
     asset_ref: str | None = None
     enum_name: str | None = None
     declaration_digest: str = ""
+    declaration_constants: list[tuple[str, str]] = field(default_factory=list)
 
     @property
     def serialized(self) -> bool:
@@ -243,6 +244,8 @@ class EnumInfo:
     # `Traits.h` 的缺省 `EnumTraits<T>` 已经直达 `EnumMeta<T>`，多一层转发就是多一份
     # 「用户要手工删掉的兼容壳」。
     via_enum_meta: bool = False
+    # 登记块的规范化文本（序列化名、备用拼写和枚举项），参与契约指纹。
+    contract_text: str = ""
 
     def toml_names(self) -> list[str]:
         return [
@@ -282,7 +285,8 @@ class Clang:
             raise GenError(f"clang 记录布局失败（{header.name}）：{proc.stderr.strip()[:900]}")
         return proc.stdout
 
-    def ast_json(self, header: Path, name: str) -> dict | None:
+    def ast_json(self, header: Path, name: str,
+                 kinds: tuple[str, ...] = ("CXXRecordDecl", "EnumDecl")) -> dict | None:
         cmd = self._base(header) + [
             "-Xclang", "-ast-dump=json",
             "-Xclang", f"-ast-dump-filter={name}",
@@ -300,25 +304,104 @@ class Clang:
             if pos >= len(text):
                 break
             node, pos = decoder.raw_decode(text, pos)
-            found = _find_node(node, name, ("CXXRecordDecl", "EnumDecl"))
+            found = _find_node(node, name, kinds,
+                               require_complete=("CXXRecordDecl" in kinds or "RecordDecl" in kinds))
             if found is not None:
                 return found
         return None
 
+    def constant_value(self, header: Path, name: str) -> str:
+        """取命名常量的求值结果；无法求值时返回空串，由调用方保留名称。"""
+        cache = self.__dict__.setdefault("_constant_cache", {})
+        key = (str(header), name)
+        if key in cache:
+            return cache[key]
+        node = self.ast_json(header, name, ("VarDecl", "EnumConstantDecl"))
+        value = _find_evaluated_value(node) if node is not None else ""
+        cache[key] = value
+        return value
 
-def _find_node(node, name: str, kinds: tuple[str, ...]) -> dict | None:
+
+def _find_evaluated_value(node) -> str:
+    if not isinstance(node, dict):
+        return ""
+    if node.get("kind") in ("ConstantExpr", "IntegerLiteral", "FloatingLiteral",
+                            "CharacterLiteral", "StringLiteral", "CXXBoolLiteralExpr"):
+        if "value" in node:
+            return str(node["value"])
+    if node.get("kind") in ("VarDecl", "EnumConstantDecl"):
+        inner = node.get("inner")
+        if isinstance(inner, list):
+            for child in inner:
+                value = _find_evaluated_value(child)
+                if value:
+                    return value
+        return ""
+    inner = node.get("inner")
+    if isinstance(inner, list):
+        for child in inner:
+            value = _find_evaluated_value(child)
+            if value:
+                return value
+    return ""
+
+
+def _find_node(node, name: str, kinds: tuple[str, ...],
+               require_complete: bool = True) -> dict | None:
     if not isinstance(node, dict):
         return None
     if node.get("kind") in kinds and node.get("name") == name:
-        # EnumDecl 的 JSON 没有 `completeDefinition` 字段（枚举天然完整）；
-        # CXXRecordDecl 需要它来排除前置声明。
-        if node.get("kind") == "EnumDecl" or node.get("completeDefinition"):
+        if node.get("kind") == "EnumDecl" or not require_complete or node.get("completeDefinition"):
             return node
     for child in node.get("inner", []):
-        found = _find_node(child, name, kinds)
+        found = _find_node(child, name, kinds, require_complete)
         if found is not None:
             return found
     return None
+
+
+def collect_declared_constants(clang: Clang, header: Path, ast_field: dict) -> list[tuple[str, str]]:
+    """字段初始化表达式引用的常量及其实际取值（与字段声明文本解耦）。"""
+    refs: dict[str, str] = {}
+
+    def walk(node) -> None:
+        if not isinstance(node, dict):
+            return
+        if node.get("kind") == "DeclRefExpr":
+            declared = node.get("referencedDecl")
+            if isinstance(declared, dict):
+                name = declared.get("name") or ""
+                kind = declared.get("kind") or ""
+                if name and kind in ("VarDecl", "EnumConstantDecl"):
+                    value = str(declared["value"]) if "value" in declared else ""
+                    if not value and kind == "VarDecl":
+                        value = clang.constant_value(header, name)
+                    refs[name] = value
+        for child in node.get("inner", []):
+            walk(child)
+
+    walk(ast_field)
+    return sorted(refs.items())
+
+
+def collect_registered_enum_contract(repo_root: Path, extern_include: str, enum: EnumInfo) -> str:
+    """取 HGL_ENUM_BEGIN/FLAGS_BEGIN 登记块的规范化契约文本（名称和备用拼写）。"""
+    path = repo_root / "inc" / extern_include
+    if not path.is_file():
+        path = repo_root / extern_include
+    if not path.is_file():
+        raise GenError(f"{enum.name}: 找不到枚举登记头 {extern_include}")
+    source = path.read_text(encoding="utf-8", errors="ignore")
+    source = re.sub(r"/\*.*?\*/", " ", source, flags=re.S)
+    source = re.sub(r"//[^\n]*", " ", source)
+    names = [enum.name, enum.fq]
+    for token in names:
+        pattern = (r"HGL_(?:ENUM|FLAGS)_BEGIN\s*\(\s*" + re.escape(token) + r"\s*\)"
+                   r"(.*?)HGL_(?:ENUM|FLAGS)_END\s*\(\s*" + re.escape(token) + r"\s*\)")
+        match = re.search(pattern, source, flags=re.S)
+        if match:
+            return re.sub(r"\s+", " ", match.group(1)).strip()
+    raise GenError(f"{enum.name}: 缺少与类型匹配的 HGL_ENUM_BEGIN/END 登记块")
 
 
 RECORD_HEAD_RE = re.compile(r"^\s*\d+ \| (?:struct|class|union) (\S+)\s*$")
@@ -827,6 +910,7 @@ class RawField:
     tags: list[str] = field(default_factory=list)
     tail_doc: str = ""
     declaration_text: str = ""
+    declaration_constants: list[tuple[str, str]] = field(default_factory=list)
 
 
 def load_struct_meta(clang: Clang, repo_root: Path, group: GroupConfig,
@@ -882,6 +966,7 @@ def load_struct_meta(clang: Clang, repo_root: Path, group: GroupConfig,
                 tags=annotation[0] if annotation else [],
                 tail_doc=annotation[1] if annotation else "",
                 declaration_text=normalized_declaration(lines, field_line),
+                declaration_constants=collect_declared_constants(clang, header_path, ast_field),
             )
         )
     return raw, doc
@@ -915,6 +1000,7 @@ def finalize_struct(info: AssetStruct, raw: list[RawField], registry: TypeRegist
             prop.declaration_digest = hashlib.sha256(
                 field_info.declaration_text.encode("utf-8")
             ).hexdigest()[:32]
+        prop.declaration_constants = field_info.declaration_constants
         info.fields.append(prop)
 
 
@@ -953,6 +1039,7 @@ def compute_schema_fingerprint(info: AssetStruct, registry: "TypeRegistry",
                 entry["enum_values"] = einfo.values
                 entry["enum_aliases"] = einfo.aliases
                 entry["enum_meta"] = einfo.via_enum_meta
+                entry["enum_contract"] = einfo.contract_text
             elem_chain.append(json.dumps(entry, sort_keys=True, separators=(",", ":")))
             elem = elem.elem
             depth += 1
@@ -962,6 +1049,7 @@ def compute_schema_fingerprint(info: AssetStruct, registry: "TypeRegistry",
             "flags": prop.flags,
             "type_chain": elem_chain,
             "declaration_digest": prop.declaration_digest,
+            "declaration_constants": prop.declaration_constants,
         })
 
     payload = {
@@ -1304,12 +1392,23 @@ def main(argv: list[str]) -> int:
             if entry.get("extern_from") or entry.get("extern_to"):
                 raise GenError(f"asset_gen.toml: 枚举 {entry['name']} 同时声明了 enum_meta 与"
                                " extern_from/extern_to（只能选一种真源形态）")
-            extern_enums[entry["name"]] = EnumInfo(
+            einfo = EnumInfo(
                 name=entry["name"],
                 fq=entry["fq"],
                 extern_include=entry.get("extern_include", "hgl/serialize/EnumMeta.h"),
                 via_enum_meta=True,
             )
+            einfo.aliases = list(enum_aliases.get(einfo.name, []))
+            if einfo.extern_include:
+                ns = einfo.fq.rsplit("::", 1)[0] if "::" in einfo.fq else ""
+                collected = collect_enums(clang, repo_root / "inc", einfo.extern_include,
+                                          {einfo.name}, ns)
+                got = collected.get(einfo.name)
+                if got is not None:
+                    einfo.values = got.values
+                einfo.contract_text = collect_registered_enum_contract(
+                    repo_root, einfo.extern_include, einfo)
+            extern_enums[entry["name"]] = einfo
             continue
 
         extern_from = entry.get("extern_from", "")
@@ -1320,7 +1419,7 @@ def main(argv: list[str]) -> int:
         if not entry.get("extern_include"):
             raise GenError(f"asset_gen.toml: 枚举 {entry['name']} 声明了 extern_from 却缺 extern_include"
                            "（生成代码要直接调用转发目标，必须知道它在哪个头文件里）")
-        extern_enums[entry["name"]] = EnumInfo(
+        einfo = EnumInfo(
             name=entry["name"],
             fq=entry.get("fq") or f"::{entry['name']}",
             extern_from=extern_from,
@@ -1328,6 +1427,8 @@ def main(argv: list[str]) -> int:
             extern_include=entry["extern_include"],
             extern_mediator=entry.get("extern_mediator", ""),
         )
+        einfo.aliases = list(enum_aliases.get(einfo.name, []))
+        extern_enums[entry["name"]] = einfo
     registry.enums.update(extern_enums)
 
     report: list[str] = []
