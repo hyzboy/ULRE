@@ -124,12 +124,67 @@ namespace
         oct_min.distribution = ImpostorViewDistribution::Octahedral;
         oct_min.azimuth_count = 2u;
         oct_min.min_elevation_deg = -90.0f;
-        Check(BuildImpostorViewLayout(oct_min, layout) && layout.views.GetCount() == 4,
-              "octahedral minimum full grid count");
+        Check(!BuildImpostorViewLayout(oct_min, layout),
+              "octahedral full grid rejects degenerate 2x2 equatorial-only grid");
+        oct_min.azimuth_count = 3u;
+        Check(BuildImpostorViewLayout(oct_min, layout) && layout.views.GetCount() == 9,
+              "octahedral minimum full grid is 3x3");
+        bool has_upper = false, has_lower = false;
         for (int i = 0; i < layout.views.GetCount(); ++i)
-            for (int j = i + 1; j < layout.views.GetCount(); ++j)
-                Check(glm::dot(layout.views[i].direction, layout.views[j].direction) < 0.999f,
-                      "octahedral grid centers are distinct directions");
+        {
+            has_upper = has_upper || layout.views[i].direction.z > 0.5f;
+            has_lower = has_lower || layout.views[i].direction.z < -0.5f;
+        }
+        Check(has_upper && has_lower, "minimum full octahedral grid spans both hemispheres");
+
+        ImpostorViewDistributionSpec oct_hemi_one;
+        oct_hemi_one.distribution = ImpostorViewDistribution::Octahedral;
+        oct_hemi_one.azimuth_count = 1u;
+        oct_hemi_one.min_elevation_deg = 0.0f;
+        Check(!BuildImpostorViewLayout(oct_hemi_one, layout), "octahedral hemisphere rejects 1x1");
+
+        for (uint32_t grid = 3u; grid <= 12u; ++grid)
+        {
+            ImpostorViewDistributionSpec full_spec;
+            full_spec.distribution = ImpostorViewDistribution::Octahedral;
+            full_spec.azimuth_count = grid;
+            full_spec.min_elevation_deg = -90.0f;
+            if (!Check(BuildImpostorViewLayout(full_spec, layout)
+                    && layout.views.GetCount() == static_cast<int>(grid * grid),
+                       "octahedral full grid count"))
+                break;
+            bool distinct = true;
+            for (int i = 0; i < layout.views.GetCount() && distinct; ++i)
+                for (int j = i + 1; j < layout.views.GetCount(); ++j)
+                    if (glm::dot(layout.views[i].direction, layout.views[j].direction) >= 0.9999f)
+                    {
+                        distinct = false;
+                        break;
+                    }
+            if (!Check(distinct, "octahedral full cell centers have distinct directions (no boundary duplicates)"))
+                break;
+        }
+        for (uint32_t grid = 2u; grid <= 12u; ++grid)
+        {
+            ImpostorViewDistributionSpec hemi_spec;
+            hemi_spec.distribution = ImpostorViewDistribution::Octahedral;
+            hemi_spec.azimuth_count = grid;
+            hemi_spec.min_elevation_deg = 0.0f;
+            if (!Check(BuildImpostorViewLayout(hemi_spec, layout)
+                    && layout.views.GetCount() == static_cast<int>(grid * grid),
+                       "octahedral hemisphere grid count"))
+                break;
+            bool distinct = true;
+            for (int i = 0; i < layout.views.GetCount() && distinct; ++i)
+                for (int j = i + 1; j < layout.views.GetCount(); ++j)
+                    if (glm::dot(layout.views[i].direction, layout.views[j].direction) >= 0.9999f)
+                    {
+                        distinct = false;
+                        break;
+                    }
+            if (!Check(distinct, "octahedral hemisphere cell centers have distinct directions"))
+                break;
+        }
 
         // Weighted view blending with partial readiness must never pick unready views.
         ValueArray<ImpostorViewState> states;
@@ -154,6 +209,70 @@ namespace
             wsum += blend.weights[bi];
         }
         Check(Near(wsum, 1.0f, 1.0e-3f), "normalized blend weights sum to 1");
+
+        // Explicit fallback policy: an unready nearest view falls back to the model even if
+        // some unrelated view is ready. Approximate policy must respect its angular budget.
+        ImpostorViewLayout ring4;
+        ImpostorViewDistributionSpec ring_spec;
+        ring_spec.distribution = ImpostorViewDistribution::HorizontalRing;
+        ring_spec.azimuth_count = 4u;
+        Check(BuildImpostorViewLayout(ring_spec, ring4), "ring4 for readiness tests");
+        ValueArray<ImpostorViewState> partial;
+        partial.Resize(4);
+        partial[0] = ImpostorViewState::Missing;
+        partial[1] = ImpostorViewState::Ready;
+        partial[2] = ImpostorViewState::Queued;
+        partial[3] = ImpostorViewState::Failed;
+        Check(SelectImpostorViewWeighted(ring4, glm::vec3(1, 0, 0),
+                                         ImpostorOutsidePolicy::FallbackToModel,
+                                         partial.GetData(), 4u,
+                                         ImpostorMissingViewPolicy::FallbackToModel, 180.0f, blend)
+           && blend.fallback_to_model && blend.count == 0u,
+              "default missing policy falls back when nearest view is not ready");
+        Check(SelectImpostorViewWeighted(ring4, glm::vec3(1, 0, 0),
+                                         ImpostorOutsidePolicy::FallbackToModel,
+                                         partial.GetData(), 4u,
+                                         ImpostorMissingViewPolicy::NearestReadyWithinAngle, 30.0f, blend)
+           && blend.fallback_to_model && blend.count == 0u,
+              "nearest-ready policy falls back when no ready view is within angle budget");
+        Check(SelectImpostorViewWeighted(ring4, glm::vec3(1, 0, 0),
+                                         ImpostorOutsidePolicy::FallbackToModel,
+                                         partial.GetData(), 4u,
+                                         ImpostorMissingViewPolicy::NearestReadyWithinAngle, 100.0f, blend)
+           && !blend.fallback_to_model && blend.count == 1u
+           && blend.layers[0] == 1u && Near(blend.weights[0], 1.0f),
+              "nearest-ready policy selects only ready layer within angle budget");
+        partial[0] = ImpostorViewState::Ready;
+        partial[1] = ImpostorViewState::Ready;
+        Check(SelectImpostorViewWeighted(ring4, glm::vec3(1, 0, 0),
+                                         ImpostorOutsidePolicy::FallbackToModel,
+                                         partial.GetData(), 4u,
+                                         ImpostorMissingViewPolicy::FallbackToModel, 180.0f, blend)
+           && !blend.fallback_to_model && blend.count == 1u
+           && blend.layers[0] == 0u && Near(blend.weights[0], 1.0f),
+              "exact ready view does not blend unready neighbors");
+
+        // Weights remain normalized and continuous across a Voronoi boundary.
+        ValueArray<ImpostorViewState> all_ready;
+        all_ready.Resize(4);
+        for (int i = 0; i < 4; ++i)
+            all_ready[i] = ImpostorViewState::Ready;
+        ImpostorViewBlendSelection before, at, after;
+        const float mid = 45.0f * 3.14159265358979323846f / 180.0f;
+        Check(SelectImpostorViewWeighted(ring4, glm::vec3(std::cos(mid - 1e-3f), std::sin(mid - 1e-3f), 0), ImpostorOutsidePolicy::FallbackToModel, all_ready.GetData(), 4u, ImpostorMissingViewPolicy::FallbackToModel, 180.0f, before)
+           && SelectImpostorViewWeighted(ring4, glm::vec3(std::cos(mid), std::sin(mid), 0), ImpostorOutsidePolicy::FallbackToModel, all_ready.GetData(), 4u, ImpostorMissingViewPolicy::FallbackToModel, 180.0f, at)
+           && SelectImpostorViewWeighted(ring4, glm::vec3(std::cos(mid + 1e-3f), std::sin(mid + 1e-3f), 0), ImpostorOutsidePolicy::FallbackToModel, all_ready.GetData(), 4u, ImpostorMissingViewPolicy::FallbackToModel, 180.0f, after),
+              "weighted boundary samples succeed");
+        auto weight_for = [](const ImpostorViewBlendSelection &s, uint32_t layer) -> float
+        {
+            for (uint32_t i = 0u; i < s.count; ++i)
+                if (s.layers[i] == layer)
+                    return s.weights[i];
+            return 0.0f;
+        };
+        Check(Near(weight_for(before, 0), 0.5f, 0.01f) && Near(weight_for(before, 1), 0.5f, 0.01f)
+           && Near(weight_for(after, 0), 0.5f, 0.01f) && Near(weight_for(after, 1), 0.5f, 0.01f),
+              "ring blend is symmetric and continuous at the cell boundary");
 
         ImpostorViewDistributionSpec bad;
         bad.distribution = ImpostorViewDistribution::HorizontalRing;

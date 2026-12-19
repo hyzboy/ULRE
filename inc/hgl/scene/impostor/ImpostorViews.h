@@ -182,7 +182,14 @@ namespace hgl::scene::impostor
             break;
 
         case ImpostorViewDistribution::Octahedral:
-            if (spec.azimuth_count < 2u || spec.azimuth_count > kImpostorViewLimit)
+        {
+            if (spec.min_elevation_deg < -90.0f || spec.min_elevation_deg > 90.0f)
+                return false;
+            // 全八面体 2x2 的四个单元中心全部落在赤道（z=0），无法覆盖南北半球；
+            // 至少 3x3 才同时包含上、下半球采样。半球映射在 2x2 已覆盖四个象限。
+            const bool hemisphere = spec.min_elevation_deg >= 0.0f;
+            const uint32_t minimum_grid = hemisphere ? 2u : 3u;
+            if (spec.azimuth_count < minimum_grid || spec.azimuth_count > kImpostorViewLimit)
                 return false;
             if (static_cast<uint64_t>(spec.azimuth_count) * spec.azimuth_count > kImpostorViewLimit)
                 return false;
@@ -196,9 +203,8 @@ namespace hgl::scene::impostor
                 for (uint32_t gx = 0u; gx < spec.azimuth_count; ++gx)
                 {
                     const float u = (static_cast<float>(gx) + 0.5f) / static_cast<float>(spec.azimuth_count);
-                    const bool hemi = spec.min_elevation_deg >= 0.0f;
-                    const glm::vec3 dir = hemi ? OctahedralDecodeHemi(glm::vec2(u, v))
-                                               : OctahedralDecodeFull(glm::vec2(u, v));
+                    const glm::vec3 dir = hemisphere ? OctahedralDecodeHemi(glm::vec2(u, v))
+                                                     : OctahedralDecodeFull(glm::vec2(u, v));
                     ImpostorCaptureView view;
                     view.layer = static_cast<uint32_t>(out.views.GetCount());
                     view.azimuth_index = gx;
@@ -213,6 +219,7 @@ namespace hgl::scene::impostor
                 }
             }
             return out.views.GetCount() > 0;
+        }
 
         default:
             return false;
@@ -369,13 +376,37 @@ namespace hgl::scene::impostor
             min_dot = std::cos(clamped * 3.14159265358979323846f / 180.0f);
         }
 
+        if (has_state_table && missing_policy == ImpostorMissingViewPolicy::FallbackToModel)
+        {
+            float nearest_dot = -2.0f;
+            uint32_t nearest_layer = 0u;
+            for (int i = 0; i < layout.views.GetCount(); ++i)
+            {
+                const uint32_t layer = layout.views[i].layer;
+                const float dot = glm::dot(d, layout.views[i].direction);
+                if (dot > nearest_dot + 1.0e-7f
+                 || (std::fabs(dot - nearest_dot) <= 1.0e-7f && layer < nearest_layer))
+                {
+                    nearest_dot = dot;
+                    nearest_layer = layer;
+                }
+            }
+            if (nearest_layer >= ready_count
+             || ready_states[nearest_layer] != ImpostorViewState::Ready)
+            {
+                out.fallback_to_model = true;
+                return true;
+            }
+        }
+
         float top_dots[3] = { -2.0f, -2.0f, -2.0f };
         uint32_t top_layers[3] = { 0u, 0u, 0u };
         uint32_t found = 0u;
         for (int i = 0; i < layout.views.GetCount(); ++i)
         {
             const uint32_t layer = layout.views[i].layer;
-            if (has_state_table && ready_states[layer] != ImpostorViewState::Ready)
+            if (has_state_table
+             && (layer >= ready_count || ready_states[layer] != ImpostorViewState::Ready))
                 continue;
             const float dot = glm::dot(d, layout.views[i].direction);
             if (has_state_table && missing_policy == ImpostorMissingViewPolicy::NearestReadyWithinAngle && dot < min_dot)

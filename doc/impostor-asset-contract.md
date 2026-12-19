@@ -32,20 +32,23 @@ up = cross(right, forward)
 
 图像坐标原点左上，`u` 向右、`v` 向下；局部 +up 对应图像上方。每视角保存 `center`、`right/up/direction`、方形正交半宽 `half_extent` 及沿 `direction` 轴的有效深度区间 `[depth_min, depth_max]`。`half_extent` 必须覆盖模型投影范围；空/退化包围范围明确失败。缩放必须为正或一致反射；非均匀负缩放或退化矩阵显式拒绝，不做 world-up 猜测。
 
-### 2.1 四种分布
+### 2.1 五种分布
 
 - `HorizontalRing`：固定 `base_elevation`（默认 0），`azimuth_count >= 1` 个方位采样。
 - `LimitedPitchBand`：`elevation_count >= 2` 个俯仰环，在 `[min_elevation, max_elevation]` 上等距（含端点），每环 `azimuth_count >= 1` 个方位采样。
 - `UpperHemisphere`：`elevation_count >= 2` 个从 0° 到 +90° 的等距俯仰环；0..<90° 每环 `azimuth_count` 个，+90° 极点仅一个视角。
 - `FullSphere`：`elevation_count >= 2` 个从 -90° 到 +90° 的等距俯仰环；-90°、+90° 极点各一个，其余环 `azimuth_count` 个。
+- `Octahedral`：`azimuth_count = N` 是方形图集网格边长，总视角 `N*N`，按行优先 `layer = gy*N + gx` 记录 `azimuth_index = gx`、`elevation_index = gy`。`min_elevation_deg >= 0` 选择上半球八面体映射，最小 `N = 2`；`min_elevation_deg < 0` 选择全球八面体映射，最小 `N = 3`（`N = 2` 的四个单元中心全在赤道，只覆盖一个环，作为退化布局显式拒绝）。`min_elevation_deg` 必须在 `[-90, 90]`，在 Octahedral 中仅用于选择半球/全球，不表示实际俯仰范围。两个映射均在**单元中心** `u=(gx+0.5)/N, v=(gy+0.5)/N` 解码方向，不在网格边/角采样，因此极点/面缝不会产生重复单元中心方向；接缝处选图按角距离而非图集格号，避免跨图集边缝误选。
 
-方位角环首尾相邻（0° 与 360° 同一方向，不重复生成）；首方向为方位 0°。采样参数校验角度/NaN/极点重复、总视角数与设备上限，非法参数不截断。
+方位角环首尾相邻（0° 与 360° 同一方向，不重复生成）；首方向为方位 0°。采样参数校验角度/NaN/极点重复、总视角数与设备上限，非法参数不截断。当前新布局由资产 schema 3 固化；schema 1/2 的旧排序不再被解释或自动迁移，旧源须作者显式迁移到 schema 3 后重烘（见 5.1）。
 
 ### 2.2 运行时选图
 
 透视相机使用模型中心指向相机位置的方向；正交相机使用相机观察方向的反向（指向场景）。方向先变换到实例/模型局部空间（使用逆转置线性部分并归一化）。有效区域内选择球面最近中心方向（最大点积）；平局按较小层号，结果与烘焙顺序一致。球面边缘和极点使用同一公式，不依赖角度回绕。零/无效方向明确失败。
 
 实际观察方向落在分布合法域之外时：`FallbackToModel`（默认）保留真实模型；`NearestEdge` 只有显式开启才对最近合法采样方向做近似。两者均为资产/实例的显式策略，状态可查询。
+
+多视角权重由 CPU 就绪表决定：最多取三个球面点积最大的视角，`floor = top_dot - 0.35`，原始权重为 `max(0, dot - floor)`（最高项保证正权重），归一化到 1；精确命中（`top_dot >= 1 - 1e-6`）只返回该层权重 1，不混入邻层。平局按较小层号。状态表存在时绝不采样 `Queued/Capturing/Missing/Failed` 层：`FallbackToModel` 在最近主视角未就绪时整片回退真实模型，即使其他层就绪也不拿近似方向替代；`NearestReadyWithinAngle` 仅在 `max_angle_deg` 预算内选择已就绪层并对这些层重新归一化，预算内无就绪层时回退模型。规划中的 GPU 多视角混合须遵守同一选择结果，不能把 CPU 权重已计算等同于已实现 GPU 混合。
 
 ### 2.3 Billboard 四边形与平面深度
 
