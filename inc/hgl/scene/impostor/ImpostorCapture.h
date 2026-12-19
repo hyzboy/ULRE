@@ -7,6 +7,8 @@
 #include<hgl/type/Smart.h>
 #include<hgl/type/ManagedArray.h>
 #include<hgl/type/ValueArray.h>
+#include<hgl/core/ResourceHandle.h>
+#include<hgl/core/ResourceHolderRights.h>
 #include<glm/glm.hpp>
 
 namespace hgl::scene
@@ -106,6 +108,13 @@ namespace hgl::scene::impostor
 
     struct ImpostorCaptureProxy
     {
+        /// 可选受管来源。非空时几何经注册表份额解析，可安全跨越捕获作业的多帧生命周期。
+        PrimitiveHandle primitive_handle;
+        ResourceHolderShare<PrimitiveAssetTag> primitive_share;
+        /// 显式来源版本（材质/姿态/内容变化须更新）；相同版本才允许跨作业共享。
+        AnsiString source_identity;
+        /// 同步调用方的非拥有指针；仅适用于在捕获期间保证存活的自主构建测试或场景。
+        /// ECS 路径使用受管句柄和份额，禁止把临时 BorrowPrimitiveAsset 结果存进这里。
         scene::Geometry *geometry = nullptr;
         mtl::MaterialRecipe recipe;
         glm::mat4 world_matrix{ 1.0f };

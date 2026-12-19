@@ -90,6 +90,8 @@ namespace hgl::scene::impostor
         void SetMaxCapturesPerStep(uint32_t max_captures);
         /// 计算用于按需共享去重的兼容源键（包含模型、材质模式、深度、分布、尺寸、格式、光照与版本）。
         uint64_t ComputeSourceKey(const ImpostorGenerateSpec &spec, const AnsiString &model_uri) const;
+        /// 完整请求（含受管捕获代理身份与变换）的索引键；命中后仍须比较完整源身份。
+        uint64_t ComputeRequestSourceKey(const ImpostorJobRequest &request) const;
         /// 查找或提交一个按需生成作业：若已有同 source_key 且未取消/未失败的 OnDemand 作业则直接复用。
         uint64_t FindOrSubmitOnDemand(const ImpostorJobRequest &request, ImpostorStatusReason *out_reason = nullptr);
         /// 为按需作业请求指定逻辑视角（去重；就绪或已在队中不重捕，仅提升优先级）。

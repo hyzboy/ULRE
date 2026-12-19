@@ -259,6 +259,31 @@ int main()
             const uint64_t od_a = manager.FindOrSubmitOnDemand(od_req, &reason);
             const uint64_t od_b = manager.FindOrSubmitOnDemand(od_req, &reason);
             ok = Check(od_a != 0u && od_a == od_b, "compatible on-demand requests share job") && ok;
+            ImpostorJobRequest od_alias_req = od_req;
+            od_alias_req.spec.name = "JobOnDemandAlias";
+            const uint64_t od_alias = manager.FindOrSubmitOnDemand(od_alias_req, &reason);
+            ok = Check(od_alias == od_a, "renaming publication alias keeps shared source job") && ok;
+
+            ImpostorGenerateSpec od_proxy_spec = od_spec;
+            od_proxy_spec.name = "ProxyIdentity";
+            ImpostorJobRequest px_a = od_req;
+            px_a.spec = od_proxy_spec;
+            px_a.proxies = SharedPtr<ManagedArray<ImpostorCaptureProxy>>(new ManagedArray<ImpostorCaptureProxy>());
+            ImpostorCaptureProxy *pa = px_a.proxies->Create();
+            pa->source_identity = "material-v1";
+            ImpostorJobRequest px_b = px_a;
+            px_b.spec.name = "ProxyIdentityChanged";
+            px_b.proxies = SharedPtr<ManagedArray<ImpostorCaptureProxy>>(new ManagedArray<ImpostorCaptureProxy>());
+            ImpostorCaptureProxy *pb = px_b.proxies->Create();
+            pb->source_identity = "material-v2";
+            const uint64_t px_a_id = manager.FindOrSubmitOnDemand(px_a, &reason);
+            manager.Cancel(px_a_id);
+            manager.ReleaseJob(px_a_id);
+            const uint64_t px_b_id = manager.FindOrSubmitOnDemand(px_b, &reason);
+            ok = Check(px_a_id != 0u && px_b_id != 0u && px_a_id != px_b_id,
+                       "different proxy source identity never shares a job") && ok;
+            manager.Cancel(px_b_id);
+            manager.ReleaseJob(px_b_id);
 
             ImpostorJobRequest od_v2 = od_req;
             od_v2.spec.source_version = 2u;
@@ -314,6 +339,8 @@ int main()
             SharedPtr<ImpostorSnapshot> partial_snap = manager.GetPublishedSnapshot("JobOnDemand");
             ok = Check(partial_snap && partial_snap->IsValid() && partial_snap->GetReadyViewCount() == 2u,
                        "partial on-demand snapshot published safely") && ok;
+            const SharedPtr<ImpostorSnapshot> alias_snap = manager.GetPublishedSnapshot("JobOnDemandAlias");
+            ok = Check(alias_snap == partial_snap, "shared alias resolves the same published snapshot") && ok;
             if (partial_snap)
             {
                 const uint64_t expected_prealloc = 64ull * 64ull * 8ull * 4ull * 2ull;

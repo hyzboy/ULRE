@@ -749,17 +749,30 @@ namespace hgl::ecs
             const GeometryData *gd = world->GetGeometryData(eid);
             if (!gd)
                 continue;
-            const auto asset_view = gd->BorrowPrimitiveAsset();
+            const mtl::MaterialRecipe *recipe = gd->GetAssetMaterialRecipe();
+            if (!recipe)
+                continue;
+            scene::impostor::ImpostorCaptureProxy captured;
+            if (!gd->AcquirePrimitiveAssetShare(captured.primitive_share))
+                continue;
+            captured.primitive_handle = captured.primitive_share.GetHandle();
+            auto *registry = world->Environment().GetGraphicsContext()
+                ? world->Environment().GetGraphicsContext()->GetPrimitiveAssetRegistry() : nullptr;
+            const auto asset_view = registry
+                ? registry->BorrowPrimitiveForShare(captured.primitive_handle, captured.primitive_share)
+                : scene::PrimitiveAssetRegistry::PrimitiveBorrow();
             const scene::PrimitiveAsset *asset = asset_view.Get();
             scene::Geometry *geo = asset ? asset->GetGeometry() : nullptr;
-            const mtl::MaterialRecipe *recipe = gd->GetAssetMaterialRecipe();
-            if (!geo || !recipe)
+            if (!geo)
                 continue;
-            scene::impostor::ImpostorCaptureProxy *proxy = out_proxies.Create();
-            proxy->geometry = geo;
-            proxy->recipe = *recipe;
+            captured.geometry = geo;
+            captured.recipe = *recipe;
+            captured.source_identity = AnsiString::numberOf(static_cast<int64_t>(captured.primitive_handle.low))
+                + ":" + AnsiString::numberOf(static_cast<int64_t>(captured.primitive_handle.high));
             const TransformAccessor ta = world->Spatial().GetTransformByEntity(eid);
-            proxy->world_matrix = ta.IsValid() ? ta.GetWorldMatrix() : glm::mat4(1.0f);
+            captured.world_matrix = ta.IsValid() ? ta.GetWorldMatrix() : glm::mat4(1.0f);
+            scene::impostor::ImpostorCaptureProxy *proxy = out_proxies.Create();
+            *proxy = static_cast<scene::impostor::ImpostorCaptureProxy &&>(captured);
         }
         return out_proxies.GetCount() > 0;
     }

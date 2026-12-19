@@ -188,6 +188,9 @@ namespace hgl::ecs
          */
         PrimitiveAssetView BorrowPrimitiveAsset() const;
 
+        /// 为跨帧捕获等消费者发行一份受管份额；内联资产或注册表不可用/已关闭时失败。
+        bool AcquirePrimitiveAssetShare(hgl::ResourceHolderShare<hgl::PrimitiveAssetTag> &out_share) const;
+
         void ClearPrimitiveAsset() { SetPrimitiveAsset(nullptr); }
 
         // ── 变体选择 ──

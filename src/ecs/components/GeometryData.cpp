@@ -167,6 +167,17 @@ namespace hgl::ecs
         return PrimitiveAssetView(inline_asset);
     }
 
+    bool GeometryData::AcquirePrimitiveAssetShare(hgl::ResourceHolderShare<hgl::PrimitiveAssetTag> &out_share) const
+    {
+        if (!primitive_handle.IsValid())
+            return false;
+        Entity *owner = GetOwner();
+        ECSContext *context = owner ? owner->GetContextAs<hgl::ecs::ECSContext>() : nullptr;
+        auto *gc = context ? context->Environment().GetGraphicsContext() : nullptr;
+        auto *registry = gc ? gc->GetPrimitiveAssetRegistry() : nullptr;
+        return registry && registry->AcquireShare(primitive_handle, out_share);
+    }
+
     void GeometryData::SetPrimitiveVariantPurpose(const hgl::scene::PrimitiveVariantPurpose purpose)
     {
         if (primitiveVariantPurpose == purpose)

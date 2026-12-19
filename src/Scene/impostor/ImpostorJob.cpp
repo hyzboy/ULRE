@@ -228,6 +228,7 @@ namespace hgl::scene::impostor
             ValueArray<ImpostorViewState> view_states;
             ValueArray<float> view_priorities;
             ValueArray<uint32_t> view_ages;
+            ManagedArray<AnsiString> published_names;
             AutoDelete<ImpostorCaptureRenderer> renderer;
             SharedPtr<ImpostorSnapshot> building;
             SharedPtr<ImpostorSnapshot> snapshot;
@@ -314,17 +315,69 @@ namespace hgl::scene::impostor
             job.building = SharedPtr<ImpostorSnapshot>();
             job.renderer = nullptr;
 
-            for (int i = 0; i < published.GetCount(); ++i)
+            for (int ni = 0; ni < job.published_names.GetCount(); ++ni)
             {
-                if (published[i]->name == job.request.spec.name)
+                const AnsiString &alias = *job.published_names[ni];
+                bool updated = false;
+                for (int i = 0; i < published.GetCount(); ++i)
                 {
-                    published[i]->snapshot = snapshot;
-                    return;
+                    if (published[i]->name == alias)
+                    {
+                        published[i]->snapshot = snapshot;
+                        updated = true;
+                        break;
+                    }
+                }
+                if (!updated)
+                {
+                    Published *entry = published.Create();
+                    entry->name = alias;
+                    entry->snapshot = snapshot;
                 }
             }
-            Published *entry = published.Create();
-            entry->name = job.request.spec.name;
-            entry->snapshot = snapshot;
+        }
+
+        static bool SameProxyIdentity(const ImpostorCaptureProxy &a, const ImpostorCaptureProxy &b)
+        {
+            return a.source_identity == b.source_identity
+                && a.primitive_handle.low == b.primitive_handle.low
+                && a.primitive_handle.high == b.primitive_handle.high
+                && a.geometry == b.geometry
+                && memcmp(&a.world_matrix, &b.world_matrix, sizeof(a.world_matrix)) == 0
+                && a.recipe.domain == b.recipe.domain
+                && a.recipe.recipe_name == b.recipe.recipe_name
+                && a.recipe.material_ssbo_binding.ssbo_type == b.recipe.material_ssbo_binding.ssbo_type
+                && a.recipe.material_ssbo_binding.ssbo_id == b.recipe.material_ssbo_binding.ssbo_id
+                && a.recipe.material_ssbo_binding.data_index == b.recipe.material_ssbo_binding.data_index;
+        }
+
+        static bool SameSourceIdentity(const ImpostorJobRequest &a, const ImpostorJobRequest &b)
+        {
+            const ImpostorGenerateSpec &sa = a.spec;
+            const ImpostorGenerateSpec &sb = b.spec;
+            if (sa.source_version != sb.source_version || sa.mode != sb.mode || sa.depth != sb.depth
+             || sa.views.distribution != sb.views.distribution
+             || sa.views.azimuth_count != sb.views.azimuth_count
+             || sa.views.elevation_count != sb.views.elevation_count
+             || sa.views.base_elevation_deg != sb.views.base_elevation_deg
+             || sa.views.min_elevation_deg != sb.views.min_elevation_deg
+             || sa.views.max_elevation_deg != sb.views.max_elevation_deg
+             || sa.width != sb.width || sa.height != sb.height || sa.alpha_cutoff != sb.alpha_cutoff
+             || memcmp(sa.light_direction, sb.light_direction, sizeof(sa.light_direction)) != 0
+             || memcmp(sa.light_color, sb.light_color, sizeof(sa.light_color)) != 0
+             || memcmp(sa.ambient_color, sb.ambient_color, sizeof(sa.ambient_color)) != 0)
+                return false;
+            for (uint32_t i = 0u; i < kImpostorChannelCount; ++i)
+                if (sa.channel_formats[i] != sb.channel_formats[i])
+                    return false;
+            const int ac = a.proxies ? a.proxies->GetCount() : 0;
+            const int bc = b.proxies ? b.proxies->GetCount() : 0;
+            if (ac != bc || (ac == 0 && a.model_uri != b.model_uri))
+                return false;
+            for (int i = 0; i < ac; ++i)
+                if (!SameProxyIdentity(*a.proxies->GetData()[i], *b.proxies->GetData()[i]))
+                    return false;
+            return true;
         }
 
         SharedPtr<ImpostorSnapshot> InitializeSnapshotResources(Job &job)
@@ -468,21 +521,24 @@ namespace hgl::scene::impostor
                     if (!job.snapshot && job.building->IsValid())
                     {
                         job.snapshot = job.building;
-                        bool updated = false;
-                        for (int pi = 0; pi < published.GetCount(); ++pi)
+                        for (int ni = 0; ni < job.published_names.GetCount(); ++ni)
                         {
-                            if (published[pi]->name == job.request.spec.name)
+                            bool updated = false;
+                            for (int pi = 0; pi < published.GetCount(); ++pi)
                             {
-                                published[pi]->snapshot = job.snapshot;
-                                updated = true;
-                                break;
+                                if (published[pi]->name == *job.published_names[ni])
+                                {
+                                    published[pi]->snapshot = job.snapshot;
+                                    updated = true;
+                                    break;
+                                }
                             }
-                        }
-                        if (!updated)
-                        {
-                            Published *entry = published.Create();
-                            entry->name = job.request.spec.name;
-                            entry->snapshot = job.snapshot;
+                            if (!updated)
+                            {
+                                Published *entry = published.Create();
+                                entry->name = *job.published_names[ni];
+                                entry->snapshot = job.snapshot;
+                            }
                         }
                     }
                 }
@@ -669,6 +725,30 @@ namespace hgl::scene::impostor
         return h.Result();
     }
 
+    uint64_t ImpostorJobManager::ComputeRequestSourceKey(const ImpostorJobRequest &request) const
+    {
+        if (!request.proxies || request.proxies->GetCount() == 0)
+            return ComputeSourceKey(request.spec, request.model_uri);
+        // 代理集合的身份由后续字段决定；发布别名（spec.name）不参与来源索引。
+        const AnsiString proxy_source_token("__impostor_proxy_source__");
+        const uint64_t base = ComputeSourceKey(request.spec, proxy_source_token);
+        hgl::hash::FNV1aHasher64 h;
+        h << base << static_cast<uint32_t>(request.proxies->GetCount());
+        for (int i = 0; i < request.proxies->GetCount(); ++i)
+        {
+            const ImpostorCaptureProxy &p = *request.proxies->GetData()[i];
+            h << p.primitive_handle.low << p.primitive_handle.high;
+            if (!p.source_identity.IsEmpty())
+                h.AppendBytes(p.source_identity.c_str(), static_cast<size_t>(p.source_identity.Length()));
+            h.AppendBytes(&p.world_matrix, sizeof(p.world_matrix));
+            h << static_cast<uint8_t>(p.recipe.domain);
+            if (!p.recipe.recipe_name.empty())
+                h.AppendBytes(p.recipe.recipe_name.data(), p.recipe.recipe_name.size());
+            h << p.recipe.material_ssbo_binding.ssbo_id << p.recipe.material_ssbo_binding.data_index;
+        }
+        return h.Result();
+    }
+
     uint64_t ImpostorJobManager::Submit(const ImpostorJobRequest &request, ImpostorStatusReason *out_reason)
     {
         if (out_reason) *out_reason = ImpostorStatusReason::None;
@@ -691,7 +771,8 @@ namespace hgl::scene::impostor
         job->total_views = static_cast<uint32_t>(layout.views.GetCount());
         job->completed_views = 0u;
         job->capture_invocations = 0u;
-        job->source_key = ComputeSourceKey(request.spec, request.model_uri);
+        job->source_key = ComputeRequestSourceKey(request);
+        *job->published_names.Create() = request.spec.name;
         job->estimated_bytes = estimated_bytes;
         job->view_states.Resize(static_cast<int>(job->total_views));
         job->view_priorities.Resize(static_cast<int>(job->total_views));
@@ -712,16 +793,40 @@ namespace hgl::scene::impostor
             return 0u;
         ImpostorJobRequest req = request;
         req.spec.strategy = ImpostorGenerationStrategy::OnDemand;
-        const uint64_t key = ComputeSourceKey(req.spec, req.model_uri);
+        const uint64_t key = ComputeRequestSourceKey(req);
         for (int i = 0; i < impl_->jobs.GetCount(); ++i)
         {
-            const Impl::Job *job = impl_->jobs[i];
+            Impl::Job *job = impl_->jobs[i];
             if (job->source_key == key
              && job->request.spec.strategy == ImpostorGenerationStrategy::OnDemand
+             && Impl::SameSourceIdentity(job->request, req)
              && (job->status == ImpostorStatus::Queued
               || job->status == ImpostorStatus::Capturing
               || job->status == ImpostorStatus::Ready))
+            {
+                bool known = false;
+                for (int ni = 0; ni < job->published_names.GetCount(); ++ni)
+                    if (*job->published_names[ni] == req.spec.name)
+                    { known = true; break; }
+                if (!known)
+                {
+                    *job->published_names.Create() = req.spec.name;
+                    if (job->snapshot)
+                    {
+                        SharedPtr<ImpostorSnapshot> published_snapshot = job->snapshot;
+                        for (int pi = 0; pi < impl_->published.GetCount(); ++pi)
+                            if (impl_->published[pi]->name == req.spec.name)
+                            { impl_->published[pi]->snapshot = published_snapshot; known = true; break; }
+                        if (!known)
+                        {
+                            Impl::Published *entry = impl_->published.Create();
+                            entry->name = req.spec.name;
+                            entry->snapshot = published_snapshot;
+                        }
+                    }
+                }
                 return job->id;
+            }
         }
         return Submit(req, out_reason);
     }

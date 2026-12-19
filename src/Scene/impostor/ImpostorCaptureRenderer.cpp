@@ -1144,7 +1144,19 @@ void main()
             for (uint32_t i = 0u; i < proxy_count; ++i)
             {
                 const ImpostorCaptureProxy *p = proxies[i];
-                if (!p || !p->geometry || p->geometry->GetIndexCount() == 0u || !p->geometry->GetIBO())
+                scene::Geometry *proxy_geometry = p ? p->geometry : nullptr;
+                if (p && p->primitive_share.IsValid())
+                {
+                    auto *registry = gc->GetPrimitiveAssetRegistry();
+                    if (!registry)
+                    {
+                        if (reason) *reason = ImpostorStatusReason::ResourceNotReady;
+                        return false;
+                    }
+                    const auto borrowed = registry->BorrowPrimitiveForShare(p->primitive_handle, p->primitive_share);
+                    proxy_geometry = borrowed.Get() ? borrowed.Get()->GetGeometry() : nullptr;
+                }
+                if (!p || !proxy_geometry || proxy_geometry->GetIndexCount() == 0u || !proxy_geometry->GetIBO())
                 {
                     if (reason) *reason = ImpostorStatusReason::InvalidSpec;
                     return false;
@@ -1155,11 +1167,11 @@ void main()
                     if (reason) *reason = ImpostorStatusReason::InvalidSpec;
                     return false;
                 }
-                MergeTransformedAabb(bounds, any_bounds, p->geometry->GetBoundingVolumes().aabb, p->world_matrix);
+                MergeTransformedAabb(bounds, any_bounds, proxy_geometry->GetBoundingVolumes().aabb, p->world_matrix);
                 const int32_t mat_idx = static_cast<int32_t>(materials.recipes.size());
                 materials.recipes.push_back(p->recipe);
                 DrawItem item;
-                item.geometry = p->geometry;
+                item.geometry = proxy_geometry;
                 item.material_index = mat_idx;
                 item.world_matrix = p->world_matrix;
                 draw_items.Add(item);
