@@ -55,6 +55,7 @@ set(ECS_GROUP_DIRS
     "support/lifecycle:Support\\Lifecycle"
     "support/line:Support\\Line"
     "support/instance:Support\\Instance"
+    "support/impostor:Support\\Impostor"
     "support/dynamic:Support\\Dynamic"
     "support/particle:Support\\Particle"
     "support/spline:Support\\Spline"
@@ -319,6 +320,7 @@ set(ECS_RENDER_SOURCES
     "support/spline/SplineMeshRenderSystem.cpp"
     "support/instance/InstanceRenderPipeline.cpp"
     "support/instance/InstanceRenderSystem.cpp"
+    "support/impostor/ImpostorBillboardBatch.cpp"
     "support/material/MaterialRuntimeTable.cpp"
     "support/material/ModelTemplateBuilder.cpp"
     "support/material/ModelTemplateMaterialTable.cpp"
@@ -429,6 +431,7 @@ set(ECS_RENDER_HEADERS
     "support/line/SimpleLineRenderPipeline.h"
     "support/instance/InstanceRenderPipeline.h"
     "support/instance/InstanceRenderSystem.h"
+    "support/impostor/ImpostorBillboardBatch.h"
     "support/dynamic/DynamicMeshRenderPipeline.h"
     "support/dynamic/DynamicMeshRenderSystem.h"
     "support/particle/ParticleRenderPipeline.h"
@@ -1002,6 +1005,7 @@ add_ecs_test(TestImpostorMrtGPU tests/TestImpostorMrtGPU.cpp)
 add_ecs_test(TestImpostorFixedColorGPU tests/TestImpostorFixedColorGPU.cpp)
 add_ecs_test(TestImpostorPbrCaptureGPU tests/TestImpostorPbrCaptureGPU.cpp)
 add_ecs_test(TestImpostorJobGPU tests/TestImpostorJobGPU.cpp)
+add_ecs_test(TestImpostorBillboardGPU tests/TestImpostorBillboardGPU.cpp)
 add_ecs_test(TestMultiWindowOffscreenGPU tests/TestMultiWindowOffscreenGPU.cpp)
 add_ecs_test(TestMultiviewIsolationGPU tests/TestMultiviewIsolationGPU.cpp)
 add_ecs_test(TestInstanceTransformGPU tests/TestInstanceTransformGPU.cpp)
@@ -2001,6 +2005,14 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestImpostorJobGPU
         PROPERTIES LABELS "ecs;render;impostor;gpu;job" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
+
+    add_test(
+        NAME TestImpostorBillboardGPU
+        COMMAND TestImpostorBillboardGPU
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestImpostorBillboardGPU
+        PROPERTIES LABELS "ecs;render;impostor;gpu;billboard" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
 
     add_test(
         NAME TestMultiWindowOffscreenGPU

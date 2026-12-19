@@ -47,6 +47,10 @@ up = cross(right, forward)
 
 实际观察方向落在分布合法域之外时：`FallbackToModel`（默认）保留真实模型；`NearestEdge` 只有显式开启才对最近合法采样方向做近似。两者均为资产/实例的显式策略，状态可查询。
 
+### 2.3 Billboard 四边形与平面深度
+
+RGBA Billboard 使用世界尺寸 `Square` 四边形，本地 X/Z 对应捕获图像的 `right/up`，UV 为 `u=(x+1)/2`、`v=(1-z)/2`。四边形中心为实例变换后的 `framing.center`，半宽为 `framing.half_extent` 乘实例均匀缩放；朝向与尺寸来自所选视角保存的捕获基，不按屏幕相机重新猜测 up。实例变换仅支持正缩放且线性部分为旋转×均匀缩放；反射、非均匀缩放或退化矩阵不支持并回退真实模型。透明覆盖（alpha 低于 0.5）必须在写深度前丢弃，不得让透明背景写入有效深度。未启用 `Depth` 通道时采用平面代理深度 `kImpostorPlanarLocalDepth = 0`，即穿过 `framing.center`、与所选捕获基正交的四边形平面；后续重建/片元深度也只使用该常量平面，不伪造凹凸深度。
+
 ## 3. 通道与编码
 
 所有颜色输出为 8-bit `RGBA8_UNORM`；未受光材质值在捕获后不再应用 sRGB 转换。固定光照 RGBA alpha 为覆盖度（0 或 255）。PBR 通道：
