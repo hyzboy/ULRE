@@ -148,8 +148,8 @@ namespace
             || hgl::ecs::GPUCullSystem::kMeshletWorkItemCountSlotBytes != 16u
             || hgl::ecs::GPUCullSystem::kMeshletWorkItemCapacity
                 != hgl::ecs::GPUCullSystem::kArenaRows
-            || sizeof(GlobalAddresses) != 160
-            // 新增 DGF 块池地址后为 160B。
+            || sizeof(GlobalAddresses) != 168
+            // 新增 DGF 块池与 GPU 蒙皮矩阵池地址后为 168B。
             // 运行期口径与 GlobalAddresses.h 的字段顺序一致：任何人插字段都要在这里同步。
             || offsetof(GlobalAddresses, addr_meshlet_vertex_pool) != 80
             || offsetof(GlobalAddresses, addr_meshlet_triangle_pool) != 88
@@ -161,6 +161,7 @@ namespace
             || offsetof(GlobalAddresses, addr_cluster_dgf_block_pool) != 136
             || offsetof(GlobalAddresses, addr_cluster_geometry_base_pool) != 144
             || offsetof(GlobalAddresses, addr_viewport) != 152
+            || offsetof(GlobalAddresses, addr_bone_matrix_pool) != 160
             || sizeof(GlobalAddresses) > kGlobalAddressesSlotStride)
             return false;
 
