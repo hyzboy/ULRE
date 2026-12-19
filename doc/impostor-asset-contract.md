@@ -117,6 +117,26 @@ localPos = center
 
 作者态 `.impostor.toml` 的作者字段包括生成设置（`mode`/`depth`/分布参数/尺寸/`alpha_cutoff`/捕获光照）、源 bounds、`[[dependencies]]`（模型、材质配方、材质数据或纹理 URI）与 `[[channels]]`（通道名及 `array_uri`）；每个通道对应一个 `TextureArray`，层数必须等于视角记录的层数（当前数组上限 64），每层按视角顺序对应，格式为 `RGBA8UN`、尺寸与 Impostor 一致。`AssetBakeTool --sync-impostor` 解析依赖与数组索引后写回工具字段：资产 `id`、依赖 `guid`/`content_hash`（按 mount 算法计算实际源文件内容哈希）、逐视角 `[[views]]` 记录（层/方位/俯仰/基向量/中心/half_extent/depth_min/depth_max，与 `bounds` 和分布确定性对应）、通道数组 `array_guid`/格式/尺寸/mip/层 GUID 与内容哈希，以及覆盖参数、源依赖、通道图层哈希和视角记录的聚合 `content_hash`。任何源模型/材质文件、生成参数、bounds 或数组图层内容哈希变化都会改变该指纹；`--check-impostor` 不写盘并报告过期，`--only-impostor` 烘焙在工具字段过期时拒绝。发布态 `.imp.fb`（AssetType `imp`，逻辑路径与作者文件一致）只保存版本、身份/名称、生成参数、捕获光照摘要、bounds、逐视角记录和按必需通道有序的通道描述（数组 GUID、格式/尺寸/mip、语义/颜色空间/编码、有序层 GUID），不保存作者 URI/路径、PNG/TGA 名、内容哈希或原始层名。解码经 `DecodeImpostorBakedData`/`LoadImpostorAsset` 严格校验版本、必需通道集合、格式、尺寸、GUID 顺序、层数与视角一致性；缺层、截断、错误版本/格式/GUID 或非发布态内容明确拒绝，运行时不依赖作者源。
 
+### 5.1 格式版本与重新烘焙
+
+Impostor 资产格式版本为 **schema 3**（`kImpostorAssetSchema`），`schema` 是作者态 `.impostor.toml` 与发布态 `.imp.fb` 的必填显式字段。不兼容的字段布局、字段语义、默认值契约或视角排列变化必须升级版本，不能复用旧版本号。PNG/TGA 导出元数据的 `schema = 1` 是独立协议，与 Impostor 资产版本无关。
+
+- `.imp.fb` 是标准 FlatBuffers，文件标识固定为 `IMPF`。根表首个序列化字段（`PF_SerializedFlatBuffers` 序号 1，voffset 4）是显式写入的 `uint32 schema`，是发布格式不可变的版本前导契约。写入端由 AssetGen 的字段顺序与显式版本值保证；仅改变结构默认值不能改变这个槽的布局或依赖缺席读取来写版本。
+- 解码端先验证缓冲长度、`IMPF` 标识、根偏移、根 vtable 及首字段的宽度/对齐/存在性，再读取 schema；非法或缺失版本立即拒绝。只有版本受支持后才运行完整反射校验和解析。schema 1、2 的 FB 没有该标识和版本前导，必须拒绝并要求从源重新烘焙；未知未来版本、缺失/截断/畸形文件同样失败，不做猜测。运行时使用现有 `ImpostorAssetError::InvalidSchema` 报告版本问题，其他畸形失败保持非 schema 错误。
+- `.impostor.toml` 只接受显式 schema 3。旧版（1、2）或缺版本 TOML 必须由作者手工更新：明确填写物理单位、模型局部 bounds、放置 anchor、视角及通道布局，不自动推定米制、树根或旧八面体排序。解析、`--sync-impostor`、`--check-impostor` 和 `--only-impostor` 在版本不合格时失败且不修改源文件；没有 TOML 的发布包只能用源资产重新同步、烘焙、发布，不在运行或导入时迁移。
+- manifest 的 `schema_fingerprint`、`processor_version`、`bake_step` 只是离线增量 stamp，不代替格式版本，也不随 FB 分发。I34/IV 的版本升级采用新的 schema 3；AssetGen/AssetBake 的结构、枚举和手写实现变化应触发对应步骤重烘，成功写出后才更新 stamp。资产、工具和运行时必须来自一致版本；不可混用旧 FB。
+
+验收版本矩阵（固定样本，不依赖仓库中是否存在旧资产产物）：
+
+| 输入 | 作者态 TOML | 发布态 FB |
+|---|---|---|
+| schema 1 | 拒绝，提示作者迁移；源文件不变 | 拒绝并提示重新烘焙 |
+| schema 2 | 拒绝，提示作者迁移；源文件不变 | 拒绝并提示重新烘焙 |
+| schema 3 | 显式字段完整时同步、烘焙并加载 | round-trip 后仅发布包加载 |
+| 缺失 schema | 拒绝，不填默认版本 | 拒绝，不把默认值视为已写入 |
+| 未来版本/非 `IMPF` 标识/截断或越界字段 | 版本错误或损坏诊断 | 先安全拒绝，不进入当前布局完整解码 |
+
+
 PNG/TGA 只是作者态中间物，也是 ULRE 运行时唯一支持的离屏导出形式；ULRE 不包含 `ImpostorTexConv` 或任何 `.Tex2D`/语义 mip 生成 API，实时生成路径不创建 `.Tex2D` 文件。发布运行时只通过索引与烘焙资产读取既有的 `.Tex2D`/`.imp.fb`。离线转换由外部部署的 `TexConv.exe` 在 ULRE 之外执行（ULRE 不负责查找/启动该进程）：
 
 - RGBA8 通道：4 通道 PNG/TGA 由外部 TexConv 使用 `/RGBA:RGBA8` 转换，正确性基线是仅 base mip 的未压缩 RGBA8 `.Tex2D`；不启用普通 `/mip`，元数据必须如实声明单级 mip。

@@ -29,7 +29,7 @@
 | 手写格式（`Model` MDL4、`Texture` `.Tex2D` 头） | 各自模块维护版本常量 | 磁盘格式版本与导出规则变更 |
 | 通用编解码/烘焙实现 | `processor_version` 常量 | 解析/写出逻辑变更 |
 
-> 默认值：TOML 缺键时回退到 C++ 类内默认值，因此字段声明文本（去掉注释并折叠空白后）纳入指纹；仅改注释不改变指纹。
+> 默认值：TOML 缺键时回退到 C++ 类内默认值，因此字段声明文本（去掉注释并折叠空白后）纳入指纹；仅改注释不改变指纹。指纹是离线失效判定材料，不是发布格式版本；FB 的 `schema`、文件标识与安全路由见 `doc/impostor-asset-contract.md` 的版本契约。枚举登记表及其数值、嵌套依赖和版本常量也影响有效契约，必须随对应类型纳入契约或明确版本。
 
 ## 3. 步骤与资产矩阵
 
@@ -39,7 +39,7 @@
 | MaterialRecipe | `bake_recipe` | `.recipe.toml` | `.recipe.fb` | `kSchemaFingerprint_MaterialRecipeSpec` |
 | MaterialData | `bake_material_data` | `.material_data.toml` | `.material_data.fb` | `kSchemaFingerprint_MaterialDataBlockSpec` |
 | TextureArray | `sync_texarray` / `bake_texarray` | `.texarray.toml` | `.texarray.fb` | `kSchemaFingerprint_TextureArraySourceData` |
-| Impostor | `sync_impostor` / `bake_impostor` | `.impostor.toml` | `.imp.fb` | `kSchemaFingerprint_ImpostorSourceData` |
+| Impostor | `sync_impostor` / `bake_impostor` | `.impostor.toml`（显式 schema 3） | `.imp.fb`（`IMPF`，schema 3） | `kSchemaFingerprint_ImpostorSourceData` + `kSchemaFingerprint_ImpostorBakedData` + AssetBake processor 版本 |
 | Texture | `extract_texture_meta` | `.Tex2D` + 可选 `<physical_path>.texmeta.toml` | `.asset_meta_index.toml` 条目 | `TextureContract` 版本 |
 | Model 元信息 | `extract_model_meta` | `.model.toml` / `.model` | `.asset_meta_index.toml` 条目 | `ModelContract` 版本 |
 
@@ -49,7 +49,7 @@
 
 ## 4. 持久化位置
 
-- 烘焙状态（`schema_fingerprint`、`processor_version` 等）写入各包 `.asset_manifest.toml` 的 `[[assets]]` 条目，缺字段的旧清单视为未记录（首次触发一次重烘）。
+- 烘焙状态（`schema_fingerprint`、`processor_version` 等）写入各包 `.asset_manifest.toml` 的 `[[assets]]` 条目，缺字段的旧清单视为未记录（首次触发一次重烘）。成功状态不替代作者态版本校验：旧 TOML 先按版本契约迁移，旧 `.imp.fb` 则由运行时拒绝并重新烘焙。
 - 独立工具索引写入各包根目录 `.asset_meta_index.toml`，不进入运行时加载路径。
 
 ## 5. 非目标
