@@ -17,6 +17,9 @@
 #include <hgl/ecs/core/entity/ComponentRow.h>
 #include <hgl/math/Matrix.h>
 #include <hgl/type/ValueArray.h>
+#include <hgl/type/String.h>
+#include <hgl/scene/impostor/ImpostorJob.h>
+#include <hgl/type/Smart.h>
 
 namespace hgl
 {
@@ -33,6 +36,13 @@ namespace hgl::ecs
         // ── 核心 ──────────────────────────────────────────────────────────
         uint32_t template_id = 0;   ///< 批次统一引用的模板池行 ID(0 = 无效)
         uint32_t material_runtime_row = 0xFFFFFFFFu; ///< uses_instance_material 模板的共享材质行
+        /// 可选：批次级 Impostor 发布资产 URI；为空时全部实例保持真实模型。
+        AnsiString impostor_asset_uri;
+        /// 可选：由外部资产系统预解析的快照；设置后优先于 URI 异步加载。
+        SharedPtr<scene::impostor::ImpostorSnapshot> impostor_snapshot;
+        float lod_enter_screen_ratio = 0.10f;
+        float lod_exit_screen_ratio = 0.14f;
+        bool enable_dither_crossfade = false;
 
         // ── CPU 权威实例矩阵(连续紧凑)───────────────────────────────────
         hgl::ValueArray<math::Matrix4f> cpu_matrices;

@@ -1,16 +1,59 @@
 #pragma once
 
 #include<hgl/ecs/support/pipeline/RenderPipelineSystem.h>
+#include<hgl/type/ManagedArray.h>
+#include<hgl/type/String.h>
+#include<hgl/type/ValueArray.h>
+#include<hgl/scene/impostor/ImpostorAssetLoader.h>
+#include<hgl/scene/impostor/ImpostorJob.h>
+#include<hgl/ecs/support/impostor/ImpostorBillboardBatch.h>
+#include<hgl/ecs/support/impostor/ImpostorLod.h>
+#include<hgl/type/Smart.h>
+
+namespace hgl::scene { class GraphicsContext; }
 
 namespace hgl::ecs
 {
+    class InstanceRenderPipeline;
+
     /// Stages CPU-authoritative model batch matrices (or exposes borrowed
-    /// GPU-authoritative matrix buffers) for GPU template expansion.
+    /// GPU-authoritative matrix buffers) for GPU template expansion, and drives
+    /// per-instance hysteresis/crossfade into a shared Impostor billboard batch.
     class ModelBatchBuildSystem final : public BuildSystem
     {
     public:
         explicit ModelBatchBuildSystem(const AnsiString &name = "ModelBatchBuildSystem");
+        ~ModelBatchBuildSystem() override;
+
+        void Clear();
+        uint32_t GetBatchStateCount() const;
+        uint32_t GetImpostorInstanceCount(const EntityID entity) const;
+        uint32_t GetModelInstanceCount(const EntityID entity) const;
+        uint32_t GetFallbackInstanceCount(const EntityID entity) const;
+
     private:
+        struct BatchState
+        {
+            EntityID entity{};
+            AnsiString uri;
+            SharedPtr<scene::impostor::ImpostorAssetLoader> loader;
+            SharedPtr<scene::impostor::ImpostorSnapshot> snapshot;
+            SharedPtr<ImpostorBillboardBatch> billboard;
+            uint32_t capacity = 0u;
+            ValueArray<uint8_t> states;
+            uint32_t model_count = 0u;
+            uint32_t impostor_count = 0u;
+            uint32_t fallback_count = 0u;
+            bool seen = false;
+        };
+
+        BatchState *FindState(const EntityID entity) const;
+        BatchState &EnsureState(const EntityID entity);
+        void DestroyState(BatchState &state);
+        bool RecreateBillboard(BatchState &state, scene::GraphicsContext *graphics,
+                               InstanceRenderPipeline *pipeline, uint32_t needed);
+
+        ManagedArray<BatchState> states_;
         RenderPipelineBase *GetPipeline(ECSContext *context) override;
         void OnBuild(RenderPipelineBase *pipeline) override;
     };

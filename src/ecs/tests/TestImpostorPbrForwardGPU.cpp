@@ -4,6 +4,7 @@
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/components/CameraControlMode.h>
 #include<hgl/ecs/support/instance/InstanceRenderPipeline.h>
+#include<hgl/ecs/support/instance/ModelBatchSystem.h>
 #include<hgl/ecs/support/impostor/ImpostorBillboardBatch.h>
 #include<hgl/ecs/support/impostor/ImpostorLod.h>
 #include<hgl/ecs/components/GeometryData.h>
@@ -1221,6 +1222,46 @@ namespace
                    "model batch renders both instances without per-instance ECS entities") && ok;
         if (!ok)
             GLogError("[ImpostorPbrForwardGPU] batch pixels single=%u batch=%u", single_pixels, batch_pixels);
+
+        // Per-instance LOD hysteresis and screen-ratio classification without per-instance entities.
+        TextureManager *tm = graphics->GetTextureManager();
+        SharedPtr<ImpostorSnapshot> lod_snap = MakeSolidFixedSnapshot(tm, "BatchLodFixed", 230u, 40u, 20u);
+        ok = Check(lod_snap && lod_snap->IsValid(), "batch LOD snapshot") && ok;
+        if (ok && lod_snap)
+        {
+            batch_comp->impostor_snapshot = lod_snap;
+            batch_comp->lod_enter_screen_ratio = 0.15f;
+            batch_comp->lod_exit_screen_ratio = 0.30f;
+            ModelBatchBuildSystem *batch_system = world->GetSystem<ModelBatchBuildSystem>().get();
+            const EntityID be = batch_entity->GetEntityID();
+            auto render_at = [&](const float distance, const uint32_t expect_imp, const uint32_t expect_model,
+                                 const bool expect_red, const char *label)
+            {
+                ConfigureCamera(camera, target, glm::vec3(distance, 0.0f, 0.0f), glm::vec3(0.0f),
+                                glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(-1.0f, 0.0f, 0.0f), projection);
+                Readback rb;
+                bool local = RenderAndRead(world, camera, target, rb);
+                local = Check(batch_system
+                              && batch_system->GetImpostorInstanceCount(be) == expect_imp
+                              && batch_system->GetModelInstanceCount(be) == expect_model,
+                              label) && local;
+                bool saw_red = false;
+                if (rb.valid)
+                    for (uint32_t y = 0u; y < kSize && !saw_red; ++y)
+                        for (uint32_t x = 0u; x < kSize; ++x)
+                        {
+                            const Rgb c = PixelColor(rb, x, y);
+                            if (c.r > 0.12f && c.r > c.b * 2.0f) { saw_red = true; break; }
+                        }
+                local = Check(saw_red == expect_red, label) && local;
+                return local;
+            };
+            ok = render_at(35.0f, 2u, 0u, true, "batch far enters impostor") && ok;
+            ok = render_at(12.0f, 2u, 0u, true, "batch middle holds impostor hysteresis") && ok;
+            ok = render_at(4.0f, 0u, 2u, false, "batch near exits to real models") && ok;
+            ok = render_at(12.0f, 0u, 2u, false, "batch middle holds model hysteresis") && ok;
+            batch_comp->impostor_snapshot = nullptr;
+        }
         world->DestroyEntity(batch_entity->GetEntityID());
         return ok;
     }
