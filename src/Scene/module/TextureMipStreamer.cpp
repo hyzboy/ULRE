@@ -75,6 +75,9 @@ namespace hgl::scene
         bool reading_is_chunk = false;
         bool needs_refresh = false;
         bool lost = false;
+        /// 可重试细化失败后保持暂停，直到显式重新请求或自动需求出现一次缺席
+        /// 再回来形成新周期；避免自动采样的持续可见把失败变成逐帧重试。
+        bool refinement_failed = false;
         bool is_array = false;
         TextureArraySpec *array_spec = nullptr;
         vk::Texture2DArray *array_texture = nullptr;
@@ -485,6 +488,7 @@ namespace hgl::scene
         else
         {
             op->active = false;
+            op->refinement_failed = true;
             op->phase = TextureMipStreamPhase::Paused;
             op->error = e; // 保留此前可采样内容，细化失败不隐藏纹理，不每帧自动重试
             MLogWarningF(SceneModule, "[TextureMipStreaming] refinement read failed code={} kept published mip base={}", (int)e, op->resident_base);
@@ -622,6 +626,7 @@ namespace hgl::scene
                     op->round_face = op->upload_face;
                 }
                 op->active = false;
+                op->refinement_failed = true;
                 op->phase = TextureMipStreamPhase::Paused;
                 op->error = e;
                 MLogWarningF(SceneModule, "[TextureMipStreaming] refinement GPU upload failed base={} keeping existing sampleable mips", base);
@@ -689,6 +694,7 @@ namespace hgl::scene
     {
         Op *op = EnsureOp(handle);
         if (!op) return false;
+        if (active) op->refinement_failed = false;
         op->desired_dimension = desired_dimension ? desired_dimension : op->policy.max_dimension;
         if (op->desired_dimension > op->policy.max_dimension)
             op->desired_dimension = op->policy.max_dimension;
@@ -706,6 +712,7 @@ namespace hgl::scene
         if (!explicit_override && op->explicit_override) return false;
         const uint32 dim = EstimateTextureDemandDimension(world_size,distance_to_camera,
             vertical_fov_radians,viewport_height,texels_per_screen_pixel,op->policy.max_dimension);
+        if (active && explicit_override) op->refinement_failed = false;
         op->desired_dimension = dim;
         op->active = active;
         op->explicit_override = explicit_override;
@@ -753,11 +760,20 @@ namespace hgl::scene
             if (!op || op->explicit_override) continue;
             if (op->auto_active)
             {
+                if (op->refinement_failed)
+                {
+                    // 连续可见的自动需求不构成重试周期；保留失败暂停与错误。
+                    op->active = false;
+                    if (op->auto_dimension) op->desired_dimension = op->auto_dimension;
+                    continue;
+                }
                 op->active = true;
                 if (op->auto_dimension) op->desired_dimension = op->auto_dimension;
             }
             else
             {
+                // 观察者/需求消失一次，允许下一次重新出现时从失败单元继续。
+                op->refinement_failed = false;
                 op->active = false;
                 op->desired_dimension = 0;
             }
@@ -871,7 +887,7 @@ namespace hgl::scene
             if (!id)
             {
                 if (!op->sampleable) FailAsset(op, TextureMipError::InvalidChunk, "array layer upload refused");
-                else { op->active = false; op->phase = TextureMipStreamPhase::Paused; op->error = TextureMipError::InvalidChunk; }
+                else { op->active = false; op->refinement_failed = true; op->phase = TextureMipStreamPhase::Paused; op->error = TextureMipError::InvalidChunk; }
                 op->payload.Clear(); op->payload_ready = false; return;
             }
             op->task_id = id; op->payload.Clear(); op->payload_ready = false;
@@ -1165,7 +1181,7 @@ namespace hgl::scene
                 if (!id)
                 {
                     if (!op->sampleable) FailAsset(op, TextureMipError::InvalidChunk, "GPU mip upload refused");
-                    else { op->phase = TextureMipStreamPhase::Paused; op->error = TextureMipError::InvalidChunk; }
+                    else { op->active = false; op->refinement_failed = true; op->phase = TextureMipStreamPhase::Paused; op->error = TextureMipError::InvalidChunk; }
                     op->payload.Clear(); op->payload_ready = false;
                     continue;
                 }
