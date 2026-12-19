@@ -9,6 +9,7 @@
 #include<hgl/ecs/core/Context.h>
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/module/BufferManager.h>
 #include<hgl/vk/VKRenderTarget.h>
 #include<hgl/vk/Device.h>
 #include<hgl/vk/buffer/Buffer.h>
@@ -18,6 +19,48 @@
 
 namespace hgl::ecs
 {
+    namespace
+    {
+        bool ResolveManagedDeviceMatrixSource(scene::GraphicsContext *graphics,
+                                              const GPUModelBatchMatrixSource &source,
+                                              uint64_t &out_address,
+                                              uint32_t &out_count)
+        {
+            out_address = 0u;
+            out_count = 0u;
+            if (!graphics || !source.IsDeclared() || !source.IsLayoutSupported()
+             || !source.buffer.IsValid() || source.instance_count == 0u
+             || source.instance_count > scene::kModelExpansionBatchMatrixCapacity
+             || source.lease_id == 0u || source.lease_generation == 0u
+             || source.topology_generation == 0u || !source.producer_completion.IsValid()
+             || (source.byte_offset % 16u) != 0u)
+                return false;
+            vk::Device *device = graphics->GetDevice();
+            scene::BufferManager *manager = graphics->GetBufferManager();
+            if (!device || !manager)
+                return false;
+            vk::BufferBorrow borrow = manager->BorrowDeviceBuffer(source.buffer);
+            if (!borrow)
+                return false;
+            vk::Buffer *buffer = static_cast<vk::Buffer *>(borrow.Get());
+            if (!buffer)
+                return false;
+            const uint64_t required_bytes = static_cast<uint64_t>(source.instance_count) * 64ull;
+            const uint64_t buffer_bytes = static_cast<uint64_t>(buffer->GetBufferSize());
+            if (source.byte_offset > buffer_bytes
+             || required_bytes > buffer_bytes - source.byte_offset)
+                return false;
+            const VkBuffer vk_buffer = buffer->GetBuffer();
+            const uint64_t base_address = vk_buffer != VK_NULL_HANDLE
+                ? device->GetBufferDeviceAddressAligned16(vk_buffer) : 0u;
+            if (base_address == 0u || source.byte_offset > UINT64_MAX - base_address)
+                return false;
+            out_address = base_address + source.byte_offset;
+            out_count = source.instance_count;
+            return out_address != 0u;
+        }
+    }
+
     ModelBatchBuildSystem::ModelBatchBuildSystem(const AnsiString &name)
         : BuildSystem(name.ToStdString())
     {
@@ -294,6 +337,17 @@ namespace hgl::ecs
                     cull->SetModelBatchEmpty(entity_index);
                     continue;
                 }
+                if (batch->device_source.IsDeclared() || batch->HasConflictingMatrixSources())
+                {
+                    uint64_t addr = 0u;
+                    uint32_t count = 0u;
+                    const bool resolved = !batch->HasConflictingMatrixSources()
+                        && ResolveManagedDeviceMatrixSource(shadow_graphics, batch->device_source, addr, count);
+                    if (!resolved
+                     || !cull->SetModelBatchExternalMatrices(entity_index, addr, count))
+                        cull->SetModelBatchEmpty(entity_index);
+                    continue;
+                }
                 if (batch->device_matrices)
                 {
                     const VkBuffer buffer = batch->device_matrices->GetBuffer();
@@ -463,6 +517,25 @@ namespace hgl::ecs
                 fail_batch(ModelBatchUploadState::InvalidTemplate);
                 continue;
             }
+            if (batch->device_source.IsDeclared() || batch->HasConflictingMatrixSources())
+            {
+                DestroyState(state);
+                state.seen = true;
+                uint64_t addr = 0u;
+                uint32_t count = 0u;
+                const bool resolved = !batch->HasConflictingMatrixSources()
+                    && ResolveManagedDeviceMatrixSource(graphics, batch->device_source, addr, count);
+                if (!resolved
+                 || !cull->SetModelBatchExternalMatrices(entity_index, addr, count))
+                {
+                    fail_batch(ModelBatchUploadState::InvalidDeviceBuffer);
+                    continue;
+                }
+                state.upload_state = ModelBatchUploadState::BorrowedExternal;
+                state.model_count = count;
+                continue;
+            }
+
             if (batch->GetInstanceCount() == 0u)
             {
                 fail_batch(ModelBatchUploadState::Empty);

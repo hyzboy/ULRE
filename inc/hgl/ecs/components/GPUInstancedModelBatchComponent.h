@@ -15,11 +15,13 @@
 // 线程契约:只在主线程读写;帧内上传由收集系统消费(T3 接线)。
 
 #include <hgl/ecs/core/entity/ComponentRow.h>
+#include <hgl/core/ResourceHandle.h>
 #include <hgl/math/Matrix.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/type/String.h>
 #include <hgl/scene/impostor/ImpostorJob.h>
 #include <hgl/type/Smart.h>
+#include <hgl/vk/VKSubmissionToken.h>
 
 namespace hgl
 {
@@ -28,6 +30,37 @@ namespace hgl
 
 namespace hgl::ecs
 {
+    inline constexpr uint32_t kGPUModelBatchMatrixLayoutRowMajor4x4 = 1u;
+
+    /**
+     * GPU 权威矩阵的受管借用契约。
+     * buffer/范围/布局/拓扑/生产者完成凭据必须成套提交；lease 标识由管理侧登记，
+     * 组件保存契约，不直接释放缓冲或构造裸 BDA。
+     */
+    struct GPUModelBatchMatrixSource
+    {
+        BufferHandle buffer{};
+        uint64_t byte_offset = 0u;
+        uint32_t instance_count = 0u;
+        uint32_t layout_version = kGPUModelBatchMatrixLayoutRowMajor4x4;
+        uint64_t topology_generation = 0u;
+        uint64_t lease_id = 0u;
+        uint32_t lease_generation = 0u;
+        vk::GpuSubmissionToken producer_completion{};
+
+        bool IsDeclared() const
+        {
+            return buffer.IsValid() || instance_count != 0u || byte_offset != 0u
+                || lease_id != 0u || lease_generation != 0u
+                || topology_generation != 0u || producer_completion.IsValid();
+        }
+
+        bool IsLayoutSupported() const
+        {
+            return layout_version == kGPUModelBatchMatrixLayoutRowMajor4x4;
+        }
+    };
+
     /**
      * @brief 海量实例化批次组件(CPU-only:无 GPU 行,gpu_row_bytes = 0)。
      */
@@ -54,9 +87,12 @@ namespace hgl::ecs
         hgl::ValueArray<uint64_t> instance_ids;
         bool cpu_dirty = true;      ///< 上传节流:置位才重传 GPU(T3 消费)
 
-        // ── GPU 权威外部设备缓冲(可空;非空时优先)───────────────────────
+        // ── GPU 权威外部设备缓冲 ────────────────────────────────────────
+        /// 受管借用契约：显式声明后优先于旧裸指针来源，二者同时声明为非法。
+        GPUModelBatchMatrixSource device_source;
+        /// 旧兼容入口：调用方保证缓冲寿命，不提供代际/退休保护；新代码使用 device_source。
         vk::Buffer *device_matrices = nullptr;
-        uint32_t device_instance_count = 0;   ///< 外部缓冲内的实例数
+        uint32_t device_instance_count = 0;   ///< 旧裸指针来源的实例数
 
         // ── 预留插槽(空壳,字段即 ABI,后续阶段接消费者)───────────────────
         uint32_t custom_data_index = 0;   ///< 批次自定义数据行(逐实例颜色/材质微调,T4 接)
@@ -71,8 +107,23 @@ namespace hgl::ecs
         /// 当前生效的实例数(GPU 权威优先)。
         uint32_t GetInstanceCount() const
         {
+            if (device_source.IsDeclared())
+                return device_source.instance_count;
             return device_matrices ? device_instance_count
                                    : static_cast<uint32_t>(cpu_matrices.GetCount());
+        }
+
+        bool HasLegacyExternalMatrixSource() const
+        {
+            return device_matrices != nullptr || device_instance_count != 0u;
+        }
+
+        bool HasConflictingMatrixSources() const
+        {
+            const bool explicit_gpu = device_source.IsDeclared();
+            const bool legacy_gpu = HasLegacyExternalMatrixSource();
+            const bool cpu = cpu_matrices.GetCount() > 0;
+            return (explicit_gpu && legacy_gpu) || (explicit_gpu && cpu);
         }
 
         // ── CPU 侧批量操作 ────────────────────────────────────────────────

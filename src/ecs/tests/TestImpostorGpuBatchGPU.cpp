@@ -235,6 +235,7 @@ int main()
     ECSContext *world = host ? host->GetWorld() : nullptr;
     IRenderTarget *target = host ? host->GetRenderTarget() : nullptr;
     vk::Buffer *external_matrices = nullptr;
+    BufferHandle managed_matrix_handle;
     if (ok && world && target)
     {
         EnsureCoreEcsSystems(world, target);
@@ -307,6 +308,9 @@ int main()
                     VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
                     bytes, bytes, BufferAllocPolicy::CPUVisible) : nullptr;
                 ok = Check(external_matrices != nullptr, "external matrix buffer creation") && ok;
+                BufferManager *buffer_manager = graphics->GetBufferManager();
+                const vk::GpuSubmissionToken producer_token = (target && target->HasValidQueueSubmission())
+                    ? target->GetLastQueueSubmission() : vk::GpuSubmissionToken{};
                 if (external_matrices)
                 {
                     void *mapped = external_matrices->Map(0u, bytes);
@@ -316,6 +320,13 @@ int main()
                         memcpy(mapped, matrices, sizeof(matrices));
                         external_matrices->Unmap();
                     }
+                }
+                if (buffer_manager && producer_token.IsValid())
+                {
+                    managed_matrix_handle = buffer_manager->CreateDeviceBuffer(
+                        vk::ObjectNameBuilder("ImpostorGpuBatch.ManagedMatrices"),
+                        vk::BufferUsageFlagBits::eStorageBuffer | vk::BufferUsageFlagBits::eShaderDeviceAddress,
+                        bytes, matrices, vk::BufferAllocPolicy::Auto, vk::SharingMode::Exclusive);
                 }
 
                 Entity *batch_entity = world->CreateEntity<Entity>("GpuBatchEntity");
@@ -389,6 +400,77 @@ int main()
                                "baseline records external matrices bypassing asset LOD state") && ok;
                     batch->impostor_asset_uri.Clear();
 
+                    // B1/B2 contract: explicit managed source with a valid producer
+                    // completion token, mutually exclusive with raw/cpu inputs.
+                    GPUModelBatchMatrixSource valid_source;
+                    valid_source.buffer = managed_matrix_handle;
+                    valid_source.byte_offset = 0u;
+                    valid_source.instance_count = 2u;
+                    valid_source.layout_version = kGPUModelBatchMatrixLayoutRowMajor4x4;
+                    valid_source.topology_generation = 1u;
+                    valid_source.lease_id = 1u;
+                    valid_source.lease_generation = 1u;
+                    valid_source.producer_completion = producer_token;
+                    ok = Check(managed_matrix_handle.IsValid() && valid_source.IsDeclared()
+                            && valid_source.IsLayoutSupported(),
+                               "managed matrix source fixture") && ok;
+                    if (managed_matrix_handle.IsValid())
+                    {
+                        batch->device_matrices = nullptr;
+                        batch->device_instance_count = 0u;
+                        batch->device_source = valid_source;
+                        Readback managed_rb;
+                        ok = ok && RenderAndRead(world, camera, target, managed_rb);
+                        ok = Check(CountLit(managed_rb) == external_pixels
+                                && batch_system->GetUploadState(batch_eid) == ModelBatchUploadState::BorrowedExternal,
+                               "explicit managed source renders with offset/range contract") && ok;
+
+                        GPUModelBatchMatrixSource bad = valid_source;
+                        bad.layout_version = kGPUModelBatchMatrixLayoutRowMajor4x4 + 1u;
+                        batch->device_source = bad;
+                        Readback bad_rb;
+                        ok = ok && RenderAndRead(world, camera, target, bad_rb);
+                        ok = Check(CountLit(bad_rb) == 0u
+                                && batch_system->GetUploadState(batch_eid) == ModelBatchUploadState::InvalidDeviceBuffer,
+                               "unsupported layout version rejects explicit source") && ok;
+
+                        bad = valid_source;
+                        bad.byte_offset = 8u;
+                        batch->device_source = bad;
+                        ok = ok && RenderAndRead(world, camera, target, bad_rb);
+                        ok = Check(CountLit(bad_rb) == 0u
+                                && batch_system->GetUploadState(batch_eid) == ModelBatchUploadState::InvalidDeviceBuffer,
+                               "unaligned explicit source rejected") && ok;
+
+                        bad = valid_source;
+                        bad.instance_count = 3u;
+                        batch->device_source = bad;
+                        ok = ok && RenderAndRead(world, camera, target, bad_rb);
+                        ok = Check(CountLit(bad_rb) == 0u
+                                && batch_system->GetUploadState(batch_eid) == ModelBatchUploadState::InvalidDeviceBuffer,
+                               "short managed buffer rejected by byte range") && ok;
+
+                        bad = valid_source;
+                        bad.producer_completion = vk::GpuSubmissionToken{};
+                        batch->device_source = bad;
+                        ok = ok && RenderAndRead(world, camera, target, bad_rb);
+                        ok = Check(CountLit(bad_rb) == 0u
+                                && batch_system->GetUploadState(batch_eid) == ModelBatchUploadState::InvalidDeviceBuffer,
+                               "source without producer completion rejected") && ok;
+
+                        batch->device_source = valid_source;
+                        batch->device_matrices = external_matrices;
+                        batch->device_instance_count = 2u;
+                        ok = ok && RenderAndRead(world, camera, target, bad_rb);
+                        ok = Check(CountLit(bad_rb) == 0u
+                                && batch_system->GetUploadState(batch_eid) == ModelBatchUploadState::InvalidDeviceBuffer,
+                               "explicit and legacy GPU sources conflict") && ok;
+
+                        batch->device_source = GPUModelBatchMatrixSource{};
+                        batch->device_matrices = external_matrices;
+                        batch->device_instance_count = 2u;
+                    }
+
                     batch->device_instance_count = 0u;
                     Readback disabled_rb;
                     ok = ok && RenderAndRead(world, camera, target, disabled_rb);
@@ -429,10 +511,16 @@ int main()
             ok = false;
         }
     }
+    if (vk::Device *device = app.GetDevice())
+        device->WaitIdle();
+    if (managed_matrix_handle.IsValid())
+    {
+        if (BufferManager *manager = graphics ? graphics->GetBufferManager() : nullptr)
+            manager->ReleaseDeviceBuffer(managed_matrix_handle);
+        managed_matrix_handle = BufferHandle{};
+    }
     if (external_matrices)
     {
-        if (vk::Device *device = app.GetDevice())
-            device->WaitIdle();
         BufferLifecycleAccess::Destroy(external_matrices);
         external_matrices = nullptr;
     }
