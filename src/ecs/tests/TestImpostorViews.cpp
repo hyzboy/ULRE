@@ -1,0 +1,232 @@
+#include<hgl/scene/impostor/ImpostorViews.h>
+#include<hgl/log/Log.h>
+#include<hgl/log/Logger.h>
+#include<glm/gtc/matrix_transform.hpp>
+#include<cmath>
+
+using namespace hgl;
+using namespace hgl::scene::impostor;
+
+namespace
+{
+    int g_failed = 0;
+    int g_passed = 0;
+
+    bool Check(const bool ok, const char *what)
+    {
+        if (!ok)
+        {
+            ++g_failed;
+            GLogError(u8"TestImpostorViews 失败: %s", what);
+        }
+        else
+            ++g_passed;
+        return ok;
+    }
+
+    bool Near(const float a, const float b, const float eps = 1.0e-4f) { return std::fabs(a - b) <= eps; }
+    bool NearV3(const glm::vec3 &a, const glm::vec3 &b, const float eps = 1.0e-4f)
+    {
+        return Near(a.x, b.x, eps) && Near(a.y, b.y, eps) && Near(a.z, b.z, eps);
+    }
+
+    void CheckOrthonormal(const ImpostorCaptureView &v)
+    {
+        Check(Near(glm::length(v.direction), 1.0f), "direction unit");
+        Check(Near(glm::length(v.right), 1.0f), "right unit");
+        Check(Near(glm::length(v.up), 1.0f), "up unit");
+        Check(Near(glm::dot(v.right, v.up), 0.0f), "right/up orthogonal");
+        Check(Near(glm::dot(v.right, v.direction), 0.0f), "right/direction orthogonal");
+        Check(Near(glm::dot(v.up, v.direction), 0.0f), "up/direction orthogonal");
+        Check(NearV3(glm::cross(v.right, v.up), v.direction), "basis handedness");
+        Check(Near(glm::determinant(glm::mat3(v.right, v.up, v.direction)), 1.0f), "camera basis determinant");
+    }
+
+    void TestDistributions()
+    {
+        ImpostorViewLayout layout;
+
+        ImpostorViewDistributionSpec ring;
+        ring.distribution = ImpostorViewDistribution::HorizontalRing;
+        ring.azimuth_count = 4u;
+        Check(BuildImpostorViewLayout(ring, layout) && layout.views.GetCount() == 4, "horizontal ring count");
+        for (int i = 0; i < layout.views.GetCount(); ++i)
+        {
+            Check(Near(layout.views[i].direction.z, 0.0f), "ring elevation zero");
+            CheckOrthonormal(layout.views[i]);
+        }
+        Check(NearV3(layout.views[0].direction, glm::vec3(1, 0, 0)), "azimuth 0 is +X");
+        Check(NearV3(layout.views[1].direction, glm::vec3(0, 1, 0)), "azimuth 90 is +Y");
+
+        ImpostorViewDistributionSpec band;
+        band.distribution = ImpostorViewDistribution::LimitedPitchBand;
+        band.azimuth_count = 4u;
+        band.elevation_count = 3u;
+        band.min_elevation_deg = -20.0f;
+        band.max_elevation_deg = 20.0f;
+        Check(BuildImpostorViewLayout(band, layout) && layout.views.GetCount() == 12, "pitch band count");
+        Check(Near(ImpostorViewElevationDeg(layout.views[0]), -20.0f, 0.01f), "pitch band min");
+        Check(Near(ImpostorViewElevationDeg(layout.views[8]), 20.0f, 0.01f), "pitch band max");
+        for (int i = 0; i < layout.views.GetCount(); ++i)
+            CheckOrthonormal(layout.views[i]);
+
+        ImpostorViewDistributionSpec hemi;
+        hemi.distribution = ImpostorViewDistribution::UpperHemisphere;
+        hemi.azimuth_count = 4u;
+        hemi.elevation_count = 3u;
+        Check(BuildImpostorViewLayout(hemi, layout) && layout.views.GetCount() == 9, "hemisphere count");
+        Check(layout.views[layout.views.GetCount() - 1].pole, "hemisphere north pole");
+        Check(NearV3(layout.views[layout.views.GetCount() - 1].direction, glm::vec3(0, 0, 1)), "hemisphere pole direction");
+        CheckOrthonormal(layout.views[layout.views.GetCount() - 1]);
+
+        ImpostorViewDistributionSpec sphere;
+        sphere.distribution = ImpostorViewDistribution::FullSphere;
+        sphere.azimuth_count = 4u;
+        sphere.elevation_count = 3u;
+        Check(BuildImpostorViewLayout(sphere, layout) && layout.views.GetCount() == 6, "sphere count");
+        Check(layout.views[0].pole && NearV3(layout.views[0].direction, glm::vec3(0, 0, -1)), "sphere south pole first");
+        Check(layout.views[layout.views.GetCount() - 1].pole && NearV3(layout.views[layout.views.GetCount() - 1].direction, glm::vec3(0, 0, 1)), "sphere north pole last");
+        for (int i = 0; i < layout.views.GetCount(); ++i)
+            CheckOrthonormal(layout.views[i]);
+
+        ImpostorViewDistributionSpec bad;
+        bad.distribution = ImpostorViewDistribution::HorizontalRing;
+        bad.azimuth_count = 0u;
+        Check(!BuildImpostorViewLayout(bad, layout), "reject zero azimuth");
+        bad.azimuth_count = 4u;
+        bad.base_elevation_deg = 90.0f;
+        Check(!BuildImpostorViewLayout(bad, layout), "reject degenerate pole ring");
+        bad.azimuth_count = kImpostorViewLimit + 1u;
+        Check(!BuildImpostorViewLayout(bad, layout), "reject excessive views");
+        band.min_elevation_deg = 90.0f;
+        band.max_elevation_deg = 80.0f;
+        Check(!BuildImpostorViewLayout(band, layout), "reject inverted pitch band");
+        sphere.elevation_count = 3u;
+        sphere.azimuth_count = kImpostorViewLimit;
+        Check(!BuildImpostorViewLayout(sphere, layout), "reject excessive sphere views");
+    }
+
+    void TestSelection()
+    {
+        ImpostorViewLayout ring;
+        ImpostorViewDistributionSpec spec;
+        spec.distribution = ImpostorViewDistribution::HorizontalRing;
+        spec.azimuth_count = 4u;
+        Check(BuildImpostorViewLayout(spec, ring), "ring build");
+
+        ImpostorViewSelection sel;
+        Check(SelectImpostorView(ring, glm::vec3(1, 0, 0), ImpostorOutsidePolicy::FallbackToModel, sel), "select exact");
+        Check(sel.layer == 0u && sel.in_domain && !sel.fallback_to_model, "exact layer zero");
+
+        const float delta = 10.0f * 3.14159265358979323846f / 180.0f;
+        Check(SelectImpostorView(ring, glm::vec3(std::cos(delta), std::sin(delta), 0.0f), ImpostorOutsidePolicy::FallbackToModel, sel), "select rotated");
+        Check(sel.layer == 0u && sel.in_domain, "low tie picks lowest layer");
+
+        Check(SelectImpostorView(ring, glm::vec3(1, 0, 0.5f), ImpostorOutsidePolicy::FallbackToModel, sel), "outside evaluate");
+        Check(sel.fallback_to_model && !sel.in_domain, "outside defaults to fallback");
+        Check(SelectImpostorView(ring, glm::vec3(1, 0, 0.5f), ImpostorOutsidePolicy::NearestEdge, sel), "outside nearest evaluate");
+        Check(!sel.fallback_to_model && !sel.in_domain && sel.layer == 0u, "outside nearest picks edge");
+
+        Check(!SelectImpostorView(ring, glm::vec3(0), ImpostorOutsidePolicy::FallbackToModel, sel), "reject zero direction");
+
+        ImpostorViewLayout sphere;
+        spec.distribution = ImpostorViewDistribution::FullSphere;
+        spec.azimuth_count = 4u;
+        spec.elevation_count = 3u;
+        Check(BuildImpostorViewLayout(spec, sphere), "sphere build");
+        Check(SelectImpostorView(sphere, glm::vec3(0, 0, -1), ImpostorOutsidePolicy::FallbackToModel, sel), "select south pole");
+        Check(sel.layer == 0u && sel.in_domain, "south pole layer");
+        Check(SelectImpostorView(sphere, glm::vec3(0, 0, 1), ImpostorOutsidePolicy::FallbackToModel, sel), "select north pole");
+        Check(sel.layer == 5u && sel.in_domain, "north pole layer");
+    }
+
+    void TestLocalDirection()
+    {
+        glm::vec3 local(0.0f);
+        bool in_domain = false;
+        const glm::mat4 identity(1.0f);
+        Check(ComputeLocalViewDirection(identity, glm::vec3(0), glm::vec3(5, 0, 0), false, glm::vec3(0), local, in_domain), "perspective local dir");
+        Check(NearV3(local, glm::vec3(1, 0, 0)), "perspective direction toward camera");
+
+        Check(ComputeLocalViewDirection(identity, glm::vec3(0), glm::vec3(0), true, glm::vec3(-1, 0, 0), local, in_domain), "orthographic local dir");
+        Check(NearV3(local, glm::vec3(1, 0, 0)), "orthographic reverse view direction");
+
+        const glm::mat4 rotate = glm::rotate(glm::mat4(1.0f), glm::radians(90.0f), glm::vec3(0, 0, 1));
+        Check(ComputeLocalViewDirection(rotate, glm::vec3(0), glm::vec3(5, 0, 0), false, glm::vec3(0), local, in_domain), "rotated local dir");
+        Check(NearV3(local, glm::vec3(0, -1, 0)), "world direction transformed to local");
+
+        const glm::mat4 reflected = glm::scale(glm::mat4(1.0f), glm::vec3(-1, 1, 1));
+        Check(!ComputeLocalViewDirection(reflected, glm::vec3(0), glm::vec3(5, 0, 0), false, glm::vec3(0), local, in_domain), "reject negative scale");
+        Check(!ComputeLocalViewDirection(glm::mat4(0.0f), glm::vec3(0), glm::vec3(5, 0, 0), false, glm::vec3(0), local, in_domain), "reject degenerate matrix");
+        Check(!ComputeLocalViewDirection(identity, glm::vec3(0), glm::vec3(0), false, glm::vec3(0), local, in_domain), "reject camera at center");
+    }
+
+    void TestFramingDepthAndMatrix()
+    {
+        ImpostorViewLayout layout;
+        ImpostorViewDistributionSpec spec;
+        spec.distribution = ImpostorViewDistribution::HorizontalRing;
+        spec.azimuth_count = 4u;
+        Check(BuildImpostorViewLayout(spec, layout), "framing layout");
+        const ImpostorCaptureView &view = layout.views[1]; // +Y direction
+
+        ImpostorBounds bounds;
+        bounds.min = glm::vec3(-1.0f, -1.0f, -1.0f);
+        bounds.max = glm::vec3(1.0f, 1.0f, 1.0f);
+        ImpostorViewFraming framing;
+        Check(ComputeImpostorViewFraming(view, bounds, framing), "framing cube");
+        Check(Near(framing.center.x, 0.0f) && Near(framing.half_extent, 1.02f), "framing center and extent");
+        Check(framing.depth_min < -1.0f && framing.depth_max > 1.0f, "framing depth covers bounds");
+
+        Check(Near(QuantizeImpostorDepth(framing.depth_min, framing.depth_min, framing.depth_max), 0.0f), "depth min rounds to zero");
+        Check(Near(QuantizeImpostorDepth(framing.depth_max, framing.depth_min, framing.depth_max), 1.0f), "depth max rounds to one");
+        Check(Near(QuantizeImpostorDepth(0.0f, -1.0f, 1.0f), 128.0f / 255.0f), "depth midpoint rounds half up");
+        const float decoded = DecodeImpostorDepth(128u, -1.0f, 1.0f);
+        Check(std::fabs(decoded - 0.0039215686f) <= 0.5f / 255.0f * 2.0f + 1.0e-5f, "depth decode within half step");
+        const float quantized = QuantizeImpostorDepth(0.31f, framing.depth_min, framing.depth_max);
+        const uint8_t qbyte = static_cast<uint8_t>(std::lround(quantized * 255.0f));
+        const float quant_error = std::fabs(DecodeImpostorDepth(qbyte, framing.depth_min, framing.depth_max) - 0.31f);
+        Check(quant_error <= (framing.depth_max - framing.depth_min) * 0.5f / 255.0f + 1.0e-5f, "depth quantize error <= half LSB");
+
+        const glm::vec3 center_pos = ReconstructImpostorLocalPosition(view, 0.5f, 0.5f, DecodeImpostorDepth(128u, -1.0f, 1.0f), framing);
+        Check(NearV3(center_pos, glm::vec3(0.0f, 0.0f, 0.0f), 0.01f), "reconstruct center from midpoint byte");
+
+        const glm::mat4 clip = BuildImpostorCaptureMatrix(view, framing);
+        const glm::vec4 clipped = clip * glm::vec4(glm::vec3(0.0f), 1.0f);
+        const float expected_z = (glm::dot(framing.center, view.direction) - framing.depth_min) / (framing.depth_max - framing.depth_min);
+        Check(Near(clipped.x, 0.0f) && Near(clipped.y, 0.0f) && Near(clipped.z, expected_z) && Near(clipped.w, 1.0f), "capture matrix maps center");
+
+        const glm::vec3 test_point = framing.center + view.right * 0.5f + view.up * (-0.25f) + view.direction * 0.4f;
+        const glm::vec4 ndc = clip * glm::vec4(test_point, 1.0f);
+        const float u = (ndc.x * 0.5f + 0.5f);
+        const float v = (ndc.y * 0.5f + 0.5f);
+        const float depth = framing.depth_min + ndc.z * (framing.depth_max - framing.depth_min);
+        const glm::vec3 roundtrip = ReconstructImpostorLocalPosition(view, u, v, depth, framing);
+        Check(NearV3(roundtrip, test_point, 1.0e-4f), "capture matrix and reconstruction roundtrip");
+
+        ImpostorViewFraming bad_framing = framing;
+        ImpostorBounds flat;
+        flat.min = glm::vec3(0.0f, 0.0f, 0.0f);
+        flat.max = glm::vec3(0.0f, 0.0f, 0.0f);
+        Check(!ComputeImpostorViewFraming(view, flat, bad_framing), "reject degenerate bounds");
+        ImpostorBounds nan_bounds;
+        nan_bounds.min.x = NAN;
+        Check(!ValidateImpostorBounds(nan_bounds), "reject NaN bounds");
+    }
+}
+
+int main()
+{
+    hgl::logger::InitLogger(OS_TEXT("TestImpostorViews"));
+    TestDistributions();
+    TestSelection();
+    TestLocalDirection();
+    TestFramingDepthAndMatrix();
+    if (g_failed)
+    {
+        GLogError(u8"=== TestImpostorViews: %d passed, %d failed ===", g_passed, g_failed);
+        return 1;
+    }
+    GLogInfo(u8"=== TestImpostorViews: %d checks passed ===", g_passed);
+    return 0;
+}

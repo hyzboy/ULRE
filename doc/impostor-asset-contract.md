@@ -73,13 +73,13 @@ d = clamp((depth - depth_min) / (depth_max - depth_min), 0, 1)
 byte = round(d * 255)
 ```
 
-`depth = dot(viewCenter - localPos, direction) / (depth_max - depth_min)`；`near < far`，退化区间明确失败。解码为 `d = byte / 255`，位置：
+`depth = dot(center - localPos, direction)`，即沿相机前向的视空间距离（越靠近观察者越小）；`depth_min < depth_max`，退化区间明确失败。解码为 `d = byte / 255`，位置：
 
 ```
 localPos = center
          + right * ((u*2-1) * half_extent)
          + up * ((1-2*v) * half_extent)
-         + direction * (depth_min + d*(depth_max-depth_min))
+         - direction * (depth_min + d*(depth_max-depth_min))
 ```
 
 无压缩量化最大误差为半个步长（`0.5/255 * (far-near)`）。`coverage==0` 的像素不能用于重建或写深度；捕获深度只是可见表面的代理，不恢复背面或遮挡后的几何。

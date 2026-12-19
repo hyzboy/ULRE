@@ -612,6 +612,7 @@ endfunction()
 
 if(BUILD_TESTING AND ULRE_BUILD_ECS_TEST_TARGETS)
 add_ulre_unit_test(TestInstanceTransformContract tests/TestInstanceTransformContract.cpp)
+add_ulre_unit_test(TestImpostorViews tests/TestImpostorViews.cpp)
 add_ulre_unit_test(TestCardShadowExclusionContract tests/TestCardShadowExclusionContract.cpp)
 add_ulre_unit_test(TestCardShadowProxyContract tests/TestCardShadowProxyContract.cpp)
 add_ulre_unit_test(TestMathBounds ../../../CMMath/tests/test_math_bounds.cpp)
@@ -1526,6 +1527,14 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestTransformFlatStorage
         PROPERTIES LABELS "ecs;transform" TIMEOUT 120)
+
+    add_test(
+        NAME TestImpostorViews
+        COMMAND TestImpostorViews
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestImpostorViews
+        PROPERTIES LABELS "ecs;impostor;render" TIMEOUT 60)
 
     add_test(
         NAME TestCSMIncrementalPass
