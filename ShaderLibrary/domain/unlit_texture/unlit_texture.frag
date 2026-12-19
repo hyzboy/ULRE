@@ -53,7 +53,16 @@ void main()
 #endif
     si.uv0 = vec2(0.0);
     si.uv1 = vec2(0.0);
+#ifdef HGL_INSTANCE_TEXTURE_ARRAY
+    // 实例化纹理数组批次（Impostor/卡片/通用实例）没有逐实例自定义色行：
+    // fragVertexColor 走 ResolveInstanceCustomColor(gl_InstanceIndex)，这里的
+    // gl_InstanceIndex 是批次内实例槽位而非 L2W 行，会误读无关实体的自定义数据
+    // （例如同屏模型的 crossfade alpha），使 EvalAlpha 再乘一次 1-w 破坏互补 dither。
+    // 实例的权重与层已由 InstanceTextureBindingRef/InstanceCrossfadeAlpha 提供。
+    si.vertexColor = vec4(1.0);
+#else
     si.vertexColor = fragVertexColor;
+#endif
     si.viewDir = vec3(0.0, 0.0, 1.0);
     si.screenPos = gl_FragCoord.xy;
     si.luminance = 1.0;

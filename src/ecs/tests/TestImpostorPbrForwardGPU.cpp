@@ -21,6 +21,7 @@
 #include<hgl/scene/module/EnvironmentManager.h>
 #include<hgl/scene/impostor/ImpostorJob.h>
 #include<hgl/scene/ssbo/MaterialDataRows.h>
+#include<hgl/scene/ssbo/InstanceCustomData.h>
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/vk/Device.h>
 #include<hgl/utf.h>
@@ -1116,33 +1117,97 @@ namespace
                 }
             return true;
         };
-        auto render_both = [&](const float distance, uint32_t &out_imp, uint32_t &out_model,
-                               ValueArray<uint8_t> &out_mask) -> bool
+        const EntityID model_id = model_entity->GetEntityID();
+        const uint32_t model_custom_row = world->RenderData().EntityCustomDataRow(model_id);
+        auto write_model_alpha = [&](const float alpha) -> bool
         {
-            if (!apply_distance(distance, billboard)) return false;
-            world->Spatial().SetEntityVisible(model_entity->GetEntityID(), true);
-            batch.SetEnabled(true);
-            Readback rb;
-            return RenderAndRead(world, camera, target, rb)
-                && classify_full(rb, out_mask, out_imp, out_model);
+            if (model_custom_row == 0u || !ssbo_registry)
+                return false;
+            const scene::ssbo::InstanceCustomData data(math::Vector4f(1.0f, 1.0f, 1.0f, alpha));
+            return ssbo_registry->WriteRowRange(scene::GlobalSSBOType::InstanceCustomDataPool,
+                                                model_custom_row, &data, 1u);
         };
+        ok = Check(model_custom_row != 0u, "crossfade model custom data row available") && ok;
 
-        uint32_t both_low_imp = 0u, both_low_model = 0u, both_high_imp = 0u, both_high_model = 0u;
-        ValueArray<uint8_t> both_low_mask, both_high_mask;
-        ok = render_both(low_distance, both_low_imp, both_low_model, both_low_mask) && ok;
-        ok = render_both(high_distance, both_high_imp, both_high_model, both_high_mask) && ok;
-        ok = Check(both_low_imp > 0u && both_low_model > 0u && both_high_imp > 0u && both_high_model > 0u
-                && both_high_model < both_low_model
-                && both_low_imp + both_low_model > both_low_model
-                && both_high_imp + both_high_model > both_high_imp,
-                   "same-frame model and Impostor both cover the image across crossfade weights") && ok;
+        struct StrictStats
+        {
+            uint32_t footprint = 0u, model_kept = 0u, impostor_kept = 0u, both_kept = 0u, holes = 0u;
+            uint32_t combined_model = 0u, combined_imp = 0u, combined_empty = 0u;
+            float model_fraction = 0.0f, impostor_fraction = 0.0f;
+        };
+        auto measure_strict = [&](const float distance, const float weight, StrictStats &out,
+                                  const char *label) -> bool
+        {
+            bool local = apply_distance(distance, billboard);
+            if (!local)
+                return false;
+            const uint32_t n = kSize * kSize;
+            ValueArray<uint8_t> both_m, m_m, i_m, f_m;
+            uint32_t bi = 0, bm = 0, mi = 0, mm = 0, ii = 0, im = 0, fi = 0, fm = 0;
+            Readback rb;
+            // Same-frame combined view.
+            world->Spatial().SetEntityMainPassSuppressed(model_id, false);
+            batch.SetEnabled(true);
+            local = RenderAndRead(world, camera, target, rb) && classify_full(rb, both_m, bi, bm) && local;
+            // Model alone at the same crossfade weight.
+            batch.SetEnabled(false);
+            local = RenderAndRead(world, camera, target, rb) && classify_full(rb, m_m, mi, mm) && local;
+            // Impostor alone at the same crossfade weight (model main pass hidden).
+            batch.SetEnabled(true);
+            world->Spatial().SetEntityMainPassSuppressed(model_id, true);
+            local = RenderAndRead(world, camera, target, rb) && classify_full(rb, i_m, ii, im) && local;
+            // Full model geometric footprint (alpha 1 temporarily bypasses complementary dither).
+            world->Spatial().SetEntityMainPassSuppressed(model_id, false);
+            batch.SetEnabled(false);
+            local = write_model_alpha(1.0f) && local;
+            local = RenderAndRead(world, camera, target, rb) && classify_full(rb, f_m, fi, fm) && local;
+            local = write_model_alpha(1.0f - weight) && local;
+            if (!local || both_m.GetCount() != static_cast<int>(n) || m_m.GetCount() != static_cast<int>(n)
+                    || i_m.GetCount() != static_cast<int>(n) || f_m.GetCount() != static_cast<int>(n))
+                return false;
+            out = StrictStats{};
+            for (uint32_t k = 0u; k < n; ++k)
+            {
+                if (f_m[k] == 0u)
+                    continue;
+                ++out.footprint;
+                const bool inM = m_m[k] == 2u;
+                const bool inI = i_m[k] == 1u;
+                if (inM) ++out.model_kept;
+                if (inI) ++out.impostor_kept;
+                if (inM && inI) ++out.both_kept;
+                if (!inM && !inI) ++out.holes;
+                if (both_m[k] == 2u) ++out.combined_model;
+                else if (both_m[k] == 1u) ++out.combined_imp;
+                else ++out.combined_empty;
+            }
+            out.model_fraction = static_cast<float>(out.model_kept) / static_cast<float>(out.footprint);
+            out.impostor_fraction = static_cast<float>(out.impostor_kept) / static_cast<float>(out.footprint);
+            GLogInfo("[ImpostorPbrForwardGPU] strict %s w=%.3f footprint=%u model=%u(%.3f) imp=%u(%.3f) holes=%u overlap=%u combined(model=%u imp=%u empty=%u)",
+                     label, weight, out.footprint, out.model_kept, out.model_fraction,
+                     out.impostor_kept, out.impostor_fraction, out.holes, out.both_kept,
+                     out.combined_model, out.combined_imp, out.combined_empty);
+            local = Check(out.footprint > 200u
+                    && out.holes == 0u && out.both_kept == 0u
+                    && out.combined_empty == 0u
+                    && out.combined_model == out.model_kept
+                    && out.combined_imp == out.impostor_kept,
+                       "same-frame crossfade covers the model footprint with zero holes or double-draw") && local;
+            local = Check(std::fabs(out.model_fraction - (1.0f - weight)) < 0.06f
+                    && std::fabs(out.impostor_fraction - weight) < 0.06f,
+                       "crossfade dither fractions follow complementary weights") && local;
+            return local;
+        };
+        StrictStats low_stats, high_stats;
+        ok = measure_strict(low_distance, low_weight, low_stats, "low") && ok;
+        ok = measure_strict(high_distance, high_weight, high_stats, "high") && ok;
+        ok = Check(low_stats.model_fraction > high_stats.model_fraction
+                && low_stats.impostor_fraction < high_stats.impostor_fraction
+                && low_stats.footprint > high_stats.footprint,
+                   "higher crossfade weight shifts coverage from model to impostor") && ok;
         if (const GPUModelRefComponent *ref = model_entity->GetComponent<GPUModelRefComponent>())
-            ok = Check(!ref->crossfade_dither_active
-                    || (both_low_mask.GetCount() == static_cast<int>(kSize * kSize)
-                     && both_high_mask.GetCount() == static_cast<int>(kSize * kSize)),
+            ok = Check(ref->crossfade_dither_active,
                        "controller marks the model material for complementary dither") && ok;
-        GLogInfo("[ImpostorPbrForwardGPU] same-frame dither low(imp=%u model=%u) high(imp=%u model=%u)",
-                 both_low_imp, both_low_model, both_high_imp, both_high_model);
         controller.Reset();
         world->DestroyEntity(model_entity->GetEntityID());
         return ok;
