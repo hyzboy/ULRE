@@ -585,6 +585,40 @@ bool LoadModelAsPrimitiveAssets(
     return result;
 }
 
+bool LoadModelAsPrimitiveAssets(
+    vk::Device                     *device,
+    GeometryAssetRegistry            *geo_registry,
+    const GeometryVertexFormat       &geometry_vertex_format,
+    const ::hgl::mtl::MaterialRecipe        *recipe,
+    const OSString                   &pack_path,
+    const OSString                   &base_dir,
+    ManagedArray<PrimitiveAsset>     &out_assets,
+    ManagedArray<StaticMeshNode>     &out_nodes,
+    ValueArray<int32_t>              &out_root_nodes,
+    const ::hgl::mtl::MaterialRecipe *const *material_recipes,
+    const uint32_t                    material_recipe_count,
+    ModelMeta                       *out_meta)
+{
+    std::vector<PrimitiveAsset> parsed_assets;
+    std::vector<StaticMeshNode> parsed_nodes;
+    std::vector<int32_t> parsed_roots;
+    if (!LoadModelAsPrimitiveAssets(device, geo_registry, geometry_vertex_format, recipe,
+                                    pack_path, base_dir, parsed_assets, parsed_nodes, parsed_roots,
+                                    material_recipes, material_recipe_count, out_meta))
+        return false;
+    out_assets.ClearAndDeallocate();
+    out_nodes.ClearAndDeallocate();
+    out_root_nodes.Clear();
+    for (PrimitiveAsset &asset : parsed_assets)
+        out_assets.Create(std::move(asset));
+    for (StaticMeshNode &node : parsed_nodes)
+        out_nodes.Create(std::move(node));
+    out_root_nodes.Reserve(static_cast<int>(parsed_roots.size()));
+    for (const int32_t root : parsed_roots)
+        out_root_nodes.Add(root);
+    return true;
+}
+
 bool LoadModelFromMemory(
     vk::Device                     *device,
     GeometryAssetRegistry            *geo_registry,

@@ -56,6 +56,20 @@ namespace hgl::scene
         const uint32_t                    material_recipe_count = 0,
         ModelMeta                        *out_meta = nullptr);
 
+    bool LoadModelAsPrimitiveAssets(
+        vk::Device                     *device,
+        GeometryAssetRegistry            *geo_registry,
+        const GeometryVertexFormat       &geometry_vertex_format,
+        const ::hgl::mtl::MaterialRecipe        *recipe,
+        const OSString                   &pack_path,
+        const OSString                   &base_dir,
+        ManagedArray<PrimitiveAsset>     &out_assets,
+        ManagedArray<StaticMeshNode>     &out_nodes,
+        ValueArray<int32_t>              &out_root_nodes,
+        const ::hgl::mtl::MaterialRecipe *const *material_recipes = nullptr,
+        const uint32_t                    material_recipe_count = 0,
+        ModelMeta                        *out_meta = nullptr);
+
     /**
      * @brief 从**已读入内存**的 `.model` 字节构造场景（异步加载路径）。
      *

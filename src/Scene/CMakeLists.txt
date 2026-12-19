@@ -369,6 +369,13 @@ set(SG_ASSET_PRIMITIVE_FILES    ${SG_INCLUDE_PATH}/asset/PrimitiveAsset.h
 
 source_group("07.Asset\\Primitive" FILES ${SG_ASSET_PRIMITIVE_FILES})
 
+set(SG_IMPOSTOR_FILES     ${SG_INCLUDE_PATH}/impostor/ImpostorTypes.h
+                          ${SG_INCLUDE_PATH}/impostor/ImpostorViews.h
+                          ${SG_INCLUDE_PATH}/impostor/ImpostorCapture.h
+                          impostor/ImpostorCaptureRenderer.cpp)
+
+source_group("07.Asset\\Impostor" FILES ${SG_IMPOSTOR_FILES})
+
 set(SG_ASSET_FILES  ${SG_ASSET_TEXTURE_FILES}
                     ${SG_ASSET_MATERIAL_FILES}
                     ${SG_ASSET_ENVIRONMENT_FILES}
@@ -513,6 +520,7 @@ add_cm_library(ULRE.SceneGraph "ULRE" ${SG_INCLUDE_PATH}
     ${SG_RENDER_FILES}
     ${SG_GEOMETRY_FILES}
     ${SG_ASSET_FILES}
+    ${SG_IMPOSTOR_FILES}
     ${SG_TEXTURE_FILES}
     ${SG_TILE_FILES}
     ${SG_FONT_FILES}

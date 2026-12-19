@@ -1,0 +1,131 @@
+#pragma once
+
+#include<hgl/scene/impostor/ImpostorTypes.h>
+#include<hgl/scene/impostor/ImpostorViews.h>
+#include<hgl/type/String.h>
+#include<hgl/type/Smart.h>
+#include<hgl/type/ManagedArray.h>
+#include<hgl/type/ValueArray.h>
+
+namespace hgl::scene
+{
+    class GraphicsContext;
+}
+
+namespace hgl::scene::impostor
+{
+    struct ImpostorChannelImage
+    {
+        uint32_t width = 0u;
+        uint32_t height = 0u;
+        ValueArray<uint8_t> rgba;
+
+        bool IsValid() const { return width > 0u && height > 0u && rgba.GetCount() == static_cast<int>(width * height * 4u); }
+    };
+
+    struct ImpostorCaptureData
+    {
+        ImpostorGenerateSpec spec;
+        ImpostorViewLayout layout;
+        ValueArray<ImpostorViewFraming> framings;
+        ManagedArray<ImpostorChannelImage> channels;
+
+        int GetViewCount() const { return layout.views.GetCount(); }
+        bool HasChannel(const ImpostorChannel channel) const
+        {
+            const int idx = static_cast<int>(channel);
+            const int n = layout.views.GetCount();
+            if (n <= 0 || idx < 0 || idx >= static_cast<int>(kImpostorChannelCount) || channels.GetCount() < (idx + 1) * n)
+                return false;
+            for (int i = 0; i < n; ++i)
+                if (!channels[idx * n + i] || !channels[idx * n + i]->IsValid())
+                    return false;
+            return true;
+        }
+        ImpostorChannelImage *GetChannel(const ImpostorChannel channel, const uint32_t layer)
+        {
+            const int n = layout.views.GetCount();
+            const int idx = static_cast<int>(channel) * n + static_cast<int>(layer);
+            if (n <= 0 || layer >= static_cast<uint32_t>(n) || idx < 0 || idx >= channels.GetCount())
+                return nullptr;
+            ImpostorChannelImage *img = channels[idx];
+            return img && img->IsValid() ? img : nullptr;
+        }
+        const ImpostorChannelImage *GetChannel(const ImpostorChannel channel, const uint32_t layer) const
+        {
+            const int n = layout.views.GetCount();
+            const int idx = static_cast<int>(channel) * n + static_cast<int>(layer);
+            if (n <= 0 || layer >= static_cast<uint32_t>(n) || idx < 0 || idx >= channels.GetCount())
+                return nullptr;
+            const ImpostorChannelImage *img = channels[idx];
+            return img && img->IsValid() ? img : nullptr;
+        }
+    };
+
+    inline bool InitializeImpostorCaptureData(const ImpostorGenerateSpec &spec,
+                                              ImpostorViewLayout &layout,
+                                              ImpostorCaptureData &out)
+    {
+        out = ImpostorCaptureData();
+        out.spec = spec;
+        if (!BuildImpostorViewLayout(spec.views, layout))
+            return false;
+        out.layout = layout;
+        out.framings.Reserve(layout.views.GetCount());
+        const int n = layout.views.GetCount();
+        out.channels.Reserve(static_cast<int>(kImpostorChannelCount) * n);
+        for (int c = 0; c < static_cast<int>(kImpostorChannelCount); ++c)
+            for (int i = 0; i < n; ++i)
+            {
+                const ImpostorChannel channel = static_cast<ImpostorChannel>(c);
+                bool enabled = channel == ImpostorChannel::ShadedColor;
+                if (spec.mode == ImpostorMaterialMode::PBRSurface)
+                    enabled = true;
+                else if (channel == ImpostorChannel::Depth)
+                    enabled = spec.depth == ImpostorDepthEncoding::Unorm8;
+                ImpostorChannelImage *img = out.channels.Create();
+                if (enabled)
+                {
+                    img->width = spec.width;
+                    img->height = spec.height;
+                    img->rgba.Resize(static_cast<int>(spec.width * spec.height * 4u));
+                }
+            }
+        return true;
+    }
+
+    class ImpostorCaptureRenderer
+    {
+    public:
+        explicit ImpostorCaptureRenderer(GraphicsContext *gc);
+        ~ImpostorCaptureRenderer();
+
+        ImpostorCaptureRenderer(const ImpostorCaptureRenderer &) = delete;
+        ImpostorCaptureRenderer &operator=(const ImpostorCaptureRenderer &) = delete;
+
+        bool Initialize(const ImpostorGenerateSpec &spec,
+                        const AnsiString &model_uri,
+                        ImpostorStatusReason *out_reason = nullptr);
+
+        bool IsInitialized() const;
+        int GetViewCount() const;
+        bool GetView(const uint32_t layer, ImpostorCaptureView &out) const;
+        bool GetFraming(const uint32_t layer, ImpostorViewFraming &out) const;
+        const ImpostorBounds &GetBounds() const;
+        const AnsiString &GetResolvedModelPath() const;
+
+        /// Capture/refresh one view's channels into `data`. The caller owns `data` and
+        /// may call this incrementally from a frame-driven job. Only a complete
+        /// allocation over all views is publishable by the job layer.
+        bool CaptureView(const uint32_t layer,
+                         ImpostorCaptureData &data,
+                         ImpostorStatusReason *out_reason = nullptr);
+
+        bool CaptureAll(ImpostorCaptureData &out,
+                        ImpostorStatusReason *out_reason = nullptr);
+
+    private:
+        struct Impl;
+        mutable AutoDelete<Impl> impl_;
+    };
+}
