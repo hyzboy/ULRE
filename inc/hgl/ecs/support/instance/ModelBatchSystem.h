@@ -40,6 +40,7 @@ namespace hgl::ecs
         ~ModelBatchBuildSystem() override;
 
         void Clear();
+        void ReleasePipelineDependents() override { Clear(); }
         uint32_t GetBatchStateCount() const;
         uint32_t GetImpostorInstanceCount(const EntityID entity) const;
         uint32_t GetModelInstanceCount(const EntityID entity) const;

@@ -142,6 +142,10 @@ namespace hgl::ecs
         void ClearElementIndex() { systems_by_element_type.Clear(); }
         void ClearDependencies() { schedule.ClearDependencies(); }
 
+        /// Release system state that references render pipelines. Must run
+        /// before the pipeline registry destroys its pipelines.
+        void ReleasePipelineDependents();
+
         /// Shutdown 的 active 路径：排序 → 逐 tick 条目 Shutdown 并清列表 →
         /// 逐 render 条目 Shutdown 并清列表 → 清两映射。
         /// 不清元素索引/依赖/快照（与旧世界 Shutdown 行为一致，由 inactive 路径或成员析构释放）。

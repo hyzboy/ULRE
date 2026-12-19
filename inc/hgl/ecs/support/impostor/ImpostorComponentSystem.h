@@ -81,6 +81,7 @@ namespace hgl::ecs
     public:
         explicit ImpostorComponentBuildSystem(const AnsiString &name = "ImpostorComponentBuildSystem");
         ImpostorComponentSystem *GetComponentSystem() { return &components_; }
+        void ReleasePipelineDependents() override { components_.Clear(); }
     private:
         ImpostorComponentSystem components_;
         RenderPipelineBase *GetPipeline(ECSContext *context) override;

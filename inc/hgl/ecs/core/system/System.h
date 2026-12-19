@@ -84,6 +84,10 @@ namespace hgl
             /// Shut down the system
             virtual void Shutdown() {}
 
+            /// Release cached state that references render pipelines. Called
+            /// before the pipeline registry is cleared during context close.
+            virtual void ReleasePipelineDependents() {}
+
             /// Update the system (called once per frame)
             virtual void Update(float deltaTime) {}
 

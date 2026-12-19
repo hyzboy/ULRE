@@ -437,6 +437,10 @@ namespace hgl
             // Release all registered render pipelines
             // ── 阶段 RetireResources：证据已足，以下都是 GPU 依赖对象的销毁 ──
             report.stage = vk::DeviceCloseStage::RetireResources;
+            // Systems may cache state (Impostor billboard batches, model batch
+            // state) that dereferences pipelines. Release those before the
+            // pipeline registry destroys the pipelines themselves.
+            system_registry.ReleasePipelineDependents();
             render_pipeline_registry.Clear();
 
             // Release render-frame items first  (only clears renderItems, keeps materialBatches for reuse)
