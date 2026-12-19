@@ -91,4 +91,10 @@ namespace hgl::asset::generated
     inline const ClassMetaInfo *GetClassMeta(const hgl::scene::TextureArraySourceData *) { return &Class_TextureArraySourceData; }
     inline const ClassMetaInfo *GetClassMeta(const hgl::scene::TextureArrayBakedLayer *) { return &Class_TextureArrayBakedLayer; }
     inline const ClassMetaInfo *GetClassMeta(const hgl::scene::TextureArrayBakedData *) { return &Class_TextureArrayBakedData; }
+
+    // 序列化契约指纹：字段/类型/旗标/默认值声明变化时改变，供离线工具判断是否需要重烘。
+    inline constexpr char kSchemaFingerprint_TextureArraySourceLayer[] = "74920e2ebb3de49e20e4eeda725cea85";
+    inline constexpr char kSchemaFingerprint_TextureArraySourceData[] = "ced069c64b5157e0326397758cf74582";
+    inline constexpr char kSchemaFingerprint_TextureArrayBakedLayer[] = "752a468935138ba26bf5553abb306730";
+    inline constexpr char kSchemaFingerprint_TextureArrayBakedData[] = "fac2b2175b636aebcf334fd4c0bce491";
 } // namespace hgl::asset::generated

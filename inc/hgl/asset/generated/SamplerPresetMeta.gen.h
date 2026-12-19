@@ -52,4 +52,8 @@ namespace hgl::asset::generated
 
     inline const ClassMetaInfo *GetClassMeta(const hgl::mtl::SamplerPresetSpec *) { return &Class_SamplerPresetSpec; }
     inline const ClassMetaInfo *GetClassMeta(const hgl::mtl::SamplerPresetFileSpec *) { return &Class_SamplerPresetFileSpec; }
+
+    // 序列化契约指纹：字段/类型/旗标/默认值声明变化时改变，供离线工具判断是否需要重烘。
+    inline constexpr char kSchemaFingerprint_SamplerPresetSpec[] = "56d069b2564f991dd1e10f2a9f3dd468";
+    inline constexpr char kSchemaFingerprint_SamplerPresetFileSpec[] = "c7468027ebdeed52841473ffc327a4fa";
 } // namespace hgl::asset::generated

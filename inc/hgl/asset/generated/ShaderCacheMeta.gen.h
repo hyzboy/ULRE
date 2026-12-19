@@ -133,4 +133,13 @@ namespace hgl::asset::generated
     inline const ClassMetaInfo *GetClassMeta(const hgl::mtl::ShaderProgramManifestPayload *) { return &Class_ShaderProgramManifestPayload; }
     inline const ClassMetaInfo *GetClassMeta(const hgl::mtl::ShaderComputeProgramManifestEntry *) { return &Class_ShaderComputeProgramManifestEntry; }
     inline const ClassMetaInfo *GetClassMeta(const hgl::mtl::ShaderComputeProgramManifestPayload *) { return &Class_ShaderComputeProgramManifestPayload; }
+
+    // 序列化契约指纹：字段/类型/旗标/默认值声明变化时改变，供离线工具判断是否需要重烘。
+    inline constexpr char kSchemaFingerprint_ShaderStageKey[] = "9f5a3fb61abc66de7caa0db620d0b48a";
+    inline constexpr char kSchemaFingerprint_ShaderLinkSpec[] = "b7d3730fa4584f841425ff8cb607a02a";
+    inline constexpr char kSchemaFingerprint_ShaderProgramArtifactMetadata[] = "88ec9b78ea5350cea264bb04335ce18d";
+    inline constexpr char kSchemaFingerprint_ShaderProgramManifestEntry[] = "2e2c03f89f69d6068f795c5c401bbe5e";
+    inline constexpr char kSchemaFingerprint_ShaderProgramManifestPayload[] = "ca9f15520698c8c56f27e3f8a7d4ac68";
+    inline constexpr char kSchemaFingerprint_ShaderComputeProgramManifestEntry[] = "01eb5e2e0d681825eacd746308801cc5";
+    inline constexpr char kSchemaFingerprint_ShaderComputeProgramManifestPayload[] = "0b28911cd6fd162611b63aa835e07b3e";
 } // namespace hgl::asset::generated

@@ -26,6 +26,7 @@ Clang AST + 记录布局自动提取 —— **不需要逐字段标注**。`HGL_
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -188,6 +189,7 @@ class PropertyInfo:
     step: float = 0.0
     asset_ref: str | None = None
     enum_name: str | None = None
+    declaration_digest: str = ""
 
     @property
     def serialized(self) -> bool:
@@ -218,6 +220,7 @@ class AssetStruct:
     inline_nested: bool = False
     asset_kind: str = ""
     group: str = ""
+    schema_fingerprint: str = ""
 
 
 @dataclass
@@ -370,6 +373,84 @@ def parse_layouts(text: str) -> dict[str, dict]:
 # ── 源文本辅助（属性标签 / 文档注释）────────────────────────────────────────
 def read_lines(path: Path) -> list[str]:
     return path.read_text(encoding="utf-8", errors="ignore").splitlines()
+
+
+def normalized_declaration(lines: list[str], line_no: int) -> str:
+    """字段声明的保守文本摘要输入：含初始化表达式，去掉注释并折叠空白。
+
+    指纹只需要「默认值改变时变化」；不解析 C++ 表达式，因此对常量别名/宏的
+    修改不会追进表达式内部 —— 这是刻意保守的边界。
+    """
+    if line_no <= 0 or line_no > len(lines):
+        return ""
+
+    parts: list[str] = []
+    in_string: bool = False
+    escape: bool = False
+    block_comment: bool = False
+    paren = bracket = brace = 0
+    for idx in range(line_no - 1, min(len(lines), line_no + 40)):
+        line = lines[idx]
+        out: list[str] = []
+        i = 0
+        while i < len(line):
+            ch = line[i]
+            nxt = line[i + 1] if i + 1 < len(line) else ""
+            if block_comment:
+                if ch == "*" and nxt == "/":
+                    block_comment = False
+                    i += 2
+                else:
+                    i += 1
+                continue
+            if in_string:
+                out.append(ch)
+                if escape:
+                    escape = False
+                elif ch == "\\":
+                    escape = True
+                elif ch == '"':
+                    in_string = False
+                i += 1
+                continue
+            if ch == "/" and nxt == "/":
+                break
+            if ch == "/" and nxt == "*":
+                block_comment = True
+                i += 2
+                continue
+            if ch == '"':
+                in_string = True
+                out.append(ch)
+                i += 1
+                continue
+            if ch in " \t\r":
+                if out and out[-1] != " ":
+                    out.append(" ")
+                i += 1
+                continue
+            if ch == "(":
+                paren += 1
+            elif ch == ")" and paren > 0:
+                paren -= 1
+            elif ch == "[":
+                bracket += 1
+            elif ch == "]" and bracket > 0:
+                bracket -= 1
+            elif ch == "{":
+                brace += 1
+            elif ch == "}" and brace > 0:
+                brace -= 1
+            out.append(ch)
+            if ch == ";" and paren == 0 and bracket == 0 and brace == 0:
+                text = "".join(out).strip()
+                parts.append(text)
+                return "".join(parts)
+            i += 1
+        text = "".join(out).strip()
+        if text:
+            parts.append(text)
+    return "".join(parts)
 
 
 def balanced_parens(text: str, start: int) -> str | None:
@@ -724,6 +805,13 @@ def render_meta_header(group: GroupConfig, structs: list[AssetStruct],
             f"{{ return &Class_{info.gen_name}; }}\n"
         )
 
+    out.append("\n    // 序列化契约指纹：字段/类型/旗标/默认值声明变化时改变，供离线工具判断是否需要重烘。\n")
+    for info in structs:
+        out.append(
+            f'    inline constexpr char kSchemaFingerprint_{info.gen_name}[] = '
+            f'"{c_escape(info.schema_fingerprint)}";\n'
+        )
+
     out.append("} // namespace hgl::asset::generated\n")
     return "".join(out)
 
@@ -738,6 +826,7 @@ class RawField:
     line: int
     tags: list[str] = field(default_factory=list)
     tail_doc: str = ""
+    declaration_text: str = ""
 
 
 def load_struct_meta(clang: Clang, repo_root: Path, group: GroupConfig,
@@ -792,6 +881,7 @@ def load_struct_meta(clang: Clang, repo_root: Path, group: GroupConfig,
                 line=field_line,
                 tags=annotation[0] if annotation else [],
                 tail_doc=annotation[1] if annotation else "",
+                declaration_text=normalized_declaration(lines, field_line),
             )
         )
     return raw, doc
@@ -821,7 +911,67 @@ def finalize_struct(info: AssetStruct, raw: list[RawField], registry: TypeRegist
             prop.flags |= PF_BITS["PF_SerializedToml"]
         if prop.serialized_flatbuffers:
             prop.flags |= PF_BITS["PF_SerializedFlatBuffers"]
+        if field_info.declaration_text:
+            prop.declaration_digest = hashlib.sha256(
+                field_info.declaration_text.encode("utf-8")
+            ).hexdigest()[:32]
         info.fields.append(prop)
+
+
+def compute_schema_fingerprint(info: AssetStruct, registry: "TypeRegistry",
+                               _visiting: set[str] | None = None) -> str:
+    """资产结构的序列化契约指纹（字段、顺序、类型、旗标、默认值声明、嵌套/枚举）。"""
+    visiting = _visiting if _visiting is not None else set()
+    if info.name in visiting:
+        return "cycle:" + info.name
+    visiting.add(info.name)
+
+    enum_by_name = registry.enums
+    fields: list[dict] = []
+    for prop in info.fields:
+        elem_chain: list[str] = []
+        elem = prop.type
+        depth = 0
+        while elem is not None and depth < 16:
+            entry = {
+                "category": elem.category,
+                "kind": elem.kind,
+                "cpp": elem.cpp,
+                "fq": elem.fq,
+                "scalar_class": elem.scalar_class,
+                "components": elem.components,
+                "dim": elem.dim,
+                "enum": elem.enum,
+                "presence": elem.presence,
+            }
+            if elem.category == "struct" and elem.gen:
+                nested = registry.structs.get(elem.gen)
+                entry["nested"] = (compute_schema_fingerprint(nested, registry, set(visiting))
+                                   if nested is not None else "")
+            if elem.category == "enum" and elem.cpp in enum_by_name:
+                einfo = enum_by_name[elem.cpp]
+                entry["enum_values"] = einfo.values
+                entry["enum_aliases"] = einfo.aliases
+                entry["enum_meta"] = einfo.via_enum_meta
+            elem_chain.append(json.dumps(entry, sort_keys=True, separators=(",", ":")))
+            elem = elem.elem
+            depth += 1
+        fields.append({
+            "name": prop.name,
+            "toml_key": prop.toml_key,
+            "flags": prop.flags,
+            "type_chain": elem_chain,
+            "declaration_digest": prop.declaration_digest,
+        })
+
+    payload = {
+        "name": info.fq or info.name,
+        "kind": info.kind,
+        "asset_kind": info.asset_kind,
+        "fields": fields,
+    }
+    text = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:32]
 
 
 def candidate_type_names(raw_map: dict[str, list[RawField]],
@@ -1249,6 +1399,9 @@ def main(argv: list[str]) -> int:
 
         for info in discovered:
             finalize_struct(info, raw_map[info.name], registry)
+
+        for info in discovered:
+            info.schema_fingerprint = compute_schema_fingerprint(info, registry)
 
         # 只为本分组实际用到的外部枚举生成转发与 EnumTraits，避免跨分组重复定义。
         group_enums = list(found_enums.values())

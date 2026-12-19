@@ -229,4 +229,13 @@ namespace hgl::asset::generated
     inline const ClassMetaInfo *GetClassMeta(const hgl::scene::LevelCameraSpec *) { return &Class_LevelCameraSpec; }
     inline const ClassMetaInfo *GetClassMeta(const hgl::scene::LevelClearColorSpec *) { return &Class_LevelClearColorSpec; }
     inline const ClassMetaInfo *GetClassMeta(const hgl::scene::LevelSpec *) { return &Class_LevelSpec; }
+
+    // 序列化契约指纹：字段/类型/旗标/默认值声明变化时改变，供离线工具判断是否需要重烘。
+    inline constexpr char kSchemaFingerprint_LevelTransformSpec[] = "461d6fe2bbcff089f90fc81506c32a4a";
+    inline constexpr char kSchemaFingerprint_LevelTextureSpec[] = "bdc65aba636319f85beaefd37501dbf3";
+    inline constexpr char kSchemaFingerprint_LevelMaterialSpec[] = "f6f4c43f4e82376730a9778b7b7183a3";
+    inline constexpr char kSchemaFingerprint_LevelNodeSpec[] = "086ae209e66d304f09c5e39e785dae41";
+    inline constexpr char kSchemaFingerprint_LevelCameraSpec[] = "a42bfcac21e83cb976a6fec60f3466a8";
+    inline constexpr char kSchemaFingerprint_LevelClearColorSpec[] = "c657006070b4ee5df3d93208564f734e";
+    inline constexpr char kSchemaFingerprint_LevelSpec[] = "35ddb0bcc706f20b04e2c2cec8242cd3";
 } // namespace hgl::asset::generated

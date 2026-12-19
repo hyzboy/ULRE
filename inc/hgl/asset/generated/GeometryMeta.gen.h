@@ -379,4 +379,24 @@ namespace hgl::asset::generated
     inline const ClassMetaInfo *GetClassMeta(const hgl::scene::GeometryVertexFormatSpec *) { return &Class_GeometryVertexFormatSpec; }
     inline const ClassMetaInfo *GetClassMeta(const hgl::scene::GeometryBuiltinParamsSpec *) { return &Class_GeometryBuiltinParamsSpec; }
     inline const ClassMetaInfo *GetClassMeta(const hgl::scene::GeometryAssetSpec *) { return &Class_GeometryAssetSpec; }
+
+    // 序列化契约指纹：字段/类型/旗标/默认值声明变化时改变，供离线工具判断是否需要重烘。
+    inline constexpr char kSchemaFingerprint_BuiltinSphereParams[] = "240fa9c1c4f8106911ecdf9522f76c20";
+    inline constexpr char kSchemaFingerprint_BuiltinDomeParams[] = "87061ad4795dcdd764ca4891ed362e0a";
+    inline constexpr char kSchemaFingerprint_BuiltinCubeParams[] = "3fa6d13ed9736354e461741b58af4f0d";
+    inline constexpr char kSchemaFingerprint_BuiltinPlaneGridParams[] = "89f7b06235fb62c5b7819b7a76df3592";
+    inline constexpr char kSchemaFingerprint_BuiltinCylinderParams[] = "2fde10ae1a561b51a9473ba122092161";
+    inline constexpr char kSchemaFingerprint_BuiltinHollowCylinderParams[] = "9769b81b045d2cfb3119eade22b1223d";
+    inline constexpr char kSchemaFingerprint_BuiltinTorusParams[] = "c6dac53795295f64cc5422df2049f70e";
+    inline constexpr char kSchemaFingerprint_BuiltinConeParams[] = "d67fd1fd55a31ddd25f9384e50b6f85f";
+    inline constexpr char kSchemaFingerprint_BuiltinCapsuleParams[] = "d3d4b98df21fac92627b1f592248f91e";
+    inline constexpr char kSchemaFingerprint_BuiltinRectangleParams[] = "413c09efd0e1584b5be9735633ed9e95";
+    inline constexpr char kSchemaFingerprint_BuiltinAxisParams[] = "0e3ffd1db3677757984a4e816e51e579";
+    inline constexpr char kSchemaFingerprint_BuiltinBoundingBoxParams[] = "fdb5ee37a0d1fa41f5ef95511b5fefbc";
+    inline constexpr char kSchemaFingerprint_BuiltinHexSphereParams[] = "13ccb3a8e3f28988be61e6a999b3d267";
+    inline constexpr char kSchemaFingerprint_BuiltinTaperedCapsuleParams[] = "355184d045f346568bb2417c9c0192ee";
+    inline constexpr char kSchemaFingerprint_BuiltinFrustumParams[] = "1d104951e0168d988dc5fa80a258b775";
+    inline constexpr char kSchemaFingerprint_GeometryVertexFormatSpec[] = "75b4c6caa7a26e185fa3517701c5cfc6";
+    inline constexpr char kSchemaFingerprint_GeometryBuiltinParamsSpec[] = "af6e5a3cca8ba017f8a17ef262269d6f";
+    inline constexpr char kSchemaFingerprint_GeometryAssetSpec[] = "723726836bfd96059749deb75f2acccd";
 } // namespace hgl::asset::generated

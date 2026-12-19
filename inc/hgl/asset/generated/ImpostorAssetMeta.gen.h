@@ -287,4 +287,14 @@ namespace hgl::asset::generated
     inline const ClassMetaInfo *GetClassMeta(const hgl::scene::impostor::ImpostorBakedLayerRef *) { return &Class_ImpostorBakedLayerRef; }
     inline const ClassMetaInfo *GetClassMeta(const hgl::scene::impostor::ImpostorBakedChannel *) { return &Class_ImpostorBakedChannel; }
     inline const ClassMetaInfo *GetClassMeta(const hgl::scene::impostor::ImpostorBakedData *) { return &Class_ImpostorBakedData; }
+
+    // 序列化契约指纹：字段/类型/旗标/默认值声明变化时改变，供离线工具判断是否需要重烘。
+    inline constexpr char kSchemaFingerprint_ImpostorSourceDependency[] = "805068f701987e8c065da1968cad6b83";
+    inline constexpr char kSchemaFingerprint_ImpostorSourceLayerRef[] = "d707fc6a2062c16826e6c111fde2c48e";
+    inline constexpr char kSchemaFingerprint_ImpostorSourceChannel[] = "bff21ca8fc6424f7b371ba9e18210070";
+    inline constexpr char kSchemaFingerprint_ImpostorViewRecord[] = "efddf2319212cf101ba7ea33e0b3d4e8";
+    inline constexpr char kSchemaFingerprint_ImpostorSourceData[] = "6faac485cca388c8bd6cca519690a965";
+    inline constexpr char kSchemaFingerprint_ImpostorBakedLayerRef[] = "53be2bd3fbcc4ebfbd18e7a658cf3400";
+    inline constexpr char kSchemaFingerprint_ImpostorBakedChannel[] = "2b7731b8a07acfe0ca1d22aa74c10d2b";
+    inline constexpr char kSchemaFingerprint_ImpostorBakedData[] = "3143ebdde4aaec05db868833dcefe865";
 } // namespace hgl::asset::generated

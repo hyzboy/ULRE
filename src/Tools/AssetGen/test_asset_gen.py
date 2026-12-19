@@ -74,6 +74,55 @@ class AssetGenTests(unittest.TestCase):
             for token in ("flatbuffers", "FlatCodec", "FbType", "Offset<"):
                 self.assertNotIn(token, text, f"{header.name} 不应依赖 {token}")
 
+    def test_schema_fingerprint_is_stable_and_covers_defaults(self) -> None:
+        class Registry:
+            structs = {}
+            enums = {}
+
+        def make_struct(decl: str) -> asset_gen.AssetStruct:
+            info = asset_gen.AssetStruct(
+                name="TestSpec", kind="struct", header="inc/test.h",
+                ns="hgl::test", short_name="TestSpec", fq="hgl::test::TestSpec",
+                gen_name="TestSpec",
+            )
+            prop = make_property()
+            prop.name = "radius"
+            prop.toml_key = "radius"
+            prop.cpp_type = "float"
+            prop.type = asset_gen.TypeDesc(category="scalar", kind="Float",
+                                           cpp="float", fq="float", scalar_class="float")
+            digest = asset_gen.normalized_declaration([decl], 1)
+            import hashlib
+            prop.declaration_digest = hashlib.sha256(digest.encode()).hexdigest()[:32]
+            info.fields.append(prop)
+            return info
+
+        a = make_struct("    float radius = 0.5f;")
+        b = make_struct("    float radius = 0.5f; // comment only")
+        c = make_struct("    float radius = 0.75f;")
+        fa = asset_gen.compute_schema_fingerprint(a, Registry())  # type: ignore[arg-type]
+        fb = asset_gen.compute_schema_fingerprint(b, Registry())  # type: ignore[arg-type]
+        fc = asset_gen.compute_schema_fingerprint(c, Registry())  # type: ignore[arg-type]
+        self.assertEqual(fa, fb)
+        self.assertNotEqual(fa, fc)
+        self.assertEqual(len(fa), 32)
+
+    def test_meta_header_emits_schema_fingerprint(self) -> None:
+        info = asset_gen.AssetStruct(
+            name="TestSpec", kind="struct", header="inc/test.h",
+            ns="hgl::test", short_name="TestSpec", fq="hgl::test::TestSpec",
+            gen_name="TestSpec", schema_fingerprint="0123456789abcdef0123456789abcdef",
+        )
+        group = asset_gen.GroupConfig(
+            name="Test", namespace="hgl::test", scan=[],
+            serialize_header="inc/test/TestSerialize.gen.h",
+            meta_header="inc/test/TestMeta.gen.h",
+        )
+        text = asset_gen.render_meta_header(group, [info], [])
+        self.assertIn(
+            'inline constexpr char kSchemaFingerprint_TestSpec[] = '
+            '"0123456789abcdef0123456789abcdef";', text)
+
     def test_generated_dir_only_holds_meta_and_serialize(self) -> None:
         generated = Path(__file__).resolve().parents[3] / "inc" / "hgl" / "asset" / "generated"
         if not generated.is_dir() or not any(generated.iterdir()):

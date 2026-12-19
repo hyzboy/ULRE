@@ -72,4 +72,8 @@ namespace hgl::asset::generated
 
     inline const ClassMetaInfo *GetClassMeta(const hgl::scene::MaterialDataRowSpec *) { return &Class_MaterialDataRowSpec; }
     inline const ClassMetaInfo *GetClassMeta(const hgl::scene::MaterialDataBlockSpec *) { return &Class_MaterialDataBlockSpec; }
+
+    // 序列化契约指纹：字段/类型/旗标/默认值声明变化时改变，供离线工具判断是否需要重烘。
+    inline constexpr char kSchemaFingerprint_MaterialDataRowSpec[] = "8b62f0af765e1f61e64124849581b185";
+    inline constexpr char kSchemaFingerprint_MaterialDataBlockSpec[] = "c74098acb3f05fcdeb7bed03366dbe0d";
 } // namespace hgl::asset::generated

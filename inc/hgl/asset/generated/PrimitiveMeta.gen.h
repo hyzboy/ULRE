@@ -80,4 +80,8 @@ namespace hgl::asset::generated
 
     inline const ClassMetaInfo *GetClassMeta(const hgl::scene::PrimitiveVariantSpec *) { return &Class_PrimitiveVariantSpec; }
     inline const ClassMetaInfo *GetClassMeta(const hgl::scene::PrimitiveAssetSpec *) { return &Class_PrimitiveAssetSpec; }
+
+    // 序列化契约指纹：字段/类型/旗标/默认值声明变化时改变，供离线工具判断是否需要重烘。
+    inline constexpr char kSchemaFingerprint_PrimitiveVariantSpec[] = "14970d59edf130e15a57d8ebf30b6a35";
+    inline constexpr char kSchemaFingerprint_PrimitiveAssetSpec[] = "f5972c7650e6f403a289bd7ad5f0b3e6";
 } // namespace hgl::asset::generated
