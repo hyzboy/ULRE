@@ -1310,14 +1310,29 @@ namespace
 
             const glm::mat4 non_uniform = glm::translate(glm::mat4(1.0f), glm::vec3(-14.0f, 0.0f, 0.0f))
                 * glm::scale(glm::mat4(1.0f), glm::vec3(1.0f, 2.0f, 1.0f));
+            auto count_model_pixels = [&](const Readback &rb) -> uint32_t
+            {
+                uint32_t lit = 0u;
+                if (rb.valid)
+                    for (uint32_t y = 0u; y < kSize; ++y)
+                        for (uint32_t x = 0u; x < kSize; ++x)
+                        {
+                            const Rgb c = PixelColor(rb, x, y);
+                            if ((c.r > 0.02f || c.g > 0.02f || c.b > 0.02f)
+                             && !(c.r > 0.08f && c.r > c.g * 2.0f && c.r > c.b * 2.0f))
+                                ++lit;
+                        }
+                return lit;
+            };
             batch_comp->SetMatrixAt(0u, non_uniform);
             batch_comp->SetMatrixAt(1u, non_uniform);
             Readback fallback_rb;
             ok = RenderAndRead(world, camera, target, fallback_rb) && ok;
             ok = Check(batch_system->GetImpostorInstanceCount(be) == 0u
                     && batch_system->GetModelInstanceCount(be) == 2u
-                    && batch_system->GetUploadState(be) == ModelBatchUploadState::StagedCpu,
-                       "unsupported non-uniform transforms stay on real models") && ok;
+                    && batch_system->GetUploadState(be) == ModelBatchUploadState::StagedCpu
+                    && count_model_pixels(fallback_rb) > 64u,
+                       "unsupported non-uniform transforms draw real models") && ok;
 
             batch_comp->impostor_snapshot = nullptr;
             batch_comp->impostor_asset_uri = "missing://batch/impostor";
@@ -1325,7 +1340,8 @@ namespace
             ok = RenderAndRead(world, camera, target, missing_rb) && ok;
             ok = Check(batch_system->GetModelInstanceCount(be) == 2u
                     && batch_system->GetFallbackInstanceCount(be) == 2u
-                    && batch_system->GetUploadState(be) == ModelBatchUploadState::StagedCpu,
+                    && batch_system->GetUploadState(be) == ModelBatchUploadState::StagedCpu
+                    && count_model_pixels(missing_rb) > 64u,
                        "unavailable Impostor asset keeps both real models visible") && ok;
             batch_comp->impostor_asset_uri.Clear();
         }
