@@ -308,6 +308,8 @@ namespace hgl::scene::impostor
                     Fail(job, ImpostorStatusReason::GpuFailed);
                     return false;
                 }
+                job.capture.model_uri = job.request.model_uri;
+                job.capture.resolved_model_path = job.renderer->GetResolvedModelPath();
                 job.status = ImpostorStatus::Capturing;
             }
             if (job.status != ImpostorStatus::Capturing)

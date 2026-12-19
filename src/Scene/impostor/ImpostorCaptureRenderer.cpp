@@ -1552,6 +1552,8 @@ void main()
             if (out_reason) *out_reason = ImpostorStatusReason::InvalidSpec;
             return false;
         }
+        out.model_uri = impl_->spec.model_uri;
+        out.resolved_model_path = impl_->resolved_ansi;
         out.framings.Reserve(layout.views.GetCount());
         for (int i = 0; i < layout.views.GetCount(); ++i)
         {

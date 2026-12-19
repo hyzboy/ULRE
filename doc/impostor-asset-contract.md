@@ -102,7 +102,14 @@ localPos = center
 
 作者态 `.impostor.toml` 保存生成请求、分布参数、模式、可选深度、模型/材质源身份、视角布局与通道名；工具字段（`id`、`guid`、`content_hash`）由同步/烘焙工具维护。发布态 `.imp.fb` 保存模式、版本、几何/视角映射、捕获光照摘要、通道格式及有序图层 GUID 引用，不保存作者路径、PNG/TGA 名或原始纹理文件名。源模型、配方、生成参数或任一图层内容哈希变化时烘焙失效。
 
-离线导出为每个视角、每个所需通道写出 PNG 与 TGA 8-bit 文件及配套元数据 JSON/TOML，并记录坐标、顺序、模式与 `content_hash`。PNG/TGA 只是作者态中间物；发布运行时只通过索引与烘焙资产读取 `.Tex2D`/`.imp.fb`。TexConv 转换按通道验证颜色空间、法线符号和 mip 语义；无压缩 mip 可通过显式降采样导出并在元数据中记录，若未启用 mip 则必须诚实声明仅 base mip（不得声称普通 `/mip` 保持了 coverage/normal 语义）。
+离线导出为每个视角、每个所需通道写出 PNG 与 TGA 8-bit 文件及配套元数据 TOML，并记录坐标、顺序、模式与依赖。`ExportImpostorCapture` 从 `ImpostorCaptureData`（或附带 `ImpostorSnapshot` 元数据的重载）显式导出；不在渲染每帧触发。输出写入 `<output_directory>/<sanitized snapshot name>/` 子目录，文件名 `<channel>_vNNNN.png|.tga`，元数据 `<file_stem>.impostor_export.toml`：
+
+- PNG：8-bit RGBA（color type 6）、无隔行、filter 0、顶部先行；zlib 流使用标准 stored-deflate（无外部压缩库依赖），含有效 CRC32 与 Adler32。不声称 16-bit。
+- TGA：32-bit true-color（image type 2）、顶部先行、alpha 深度 8、无 RLE；标准 TGA 存储顺序为 B,G,R,A，对应逻辑 RGBA 通道字节与 PNG 完全一致（包含法线符号字节、深度字节与 alpha 覆盖）。不声称 16-bit。
+- 元数据 `schema = 1`、`export_complete = true`：写出模式/深度/分布/尺寸/光照参数、逐视角 `layer` 顺序、`azimuth/elevation`、`direction/right/up`、`center/half_extent/depth_min/depth_max` 与列主序局部到裁剪矩阵 `capture_matrix`、逐通道语义/编码/颜色空间、逐文件相对路径/格式/像素布局/尺寸，以及 `[dependencies]` 中的 `model_uri`/`resolved_model_path`/来源 spec 名（可选附带 snapshot bounds）。
+- 原子性：所有图像与元数据先写同一 `.staging_*` 临时目录，全部成功后按图像→元数据顺序改名；任何路径无效、写盘失败或显式取消（`ImpostorExportOptions::should_cancel`）都会清理临时与已改名文件，绝不留下标记完成的元数据；已有目标文件默认拒绝（`AlreadyExists`），仅 `overwrite_existing=true` 时显式替换。
+
+PNG/TGA 只是作者态中间物；发布运行时只通过索引与烘焙资产读取 `.Tex2D`/`.imp.fb`。TexConv 转换按通道验证颜色空间、法线符号和 mip 语义；无压缩 mip 可通过显式降采样导出并在元数据中记录，若未启用 mip 则必须诚实声明仅 base mip（不得声称普通 `/mip` 保持了 coverage/normal 语义）。
 
 ## 6. 运行时与所有权
 

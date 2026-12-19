@@ -29,6 +29,8 @@ namespace hgl::scene::impostor
         ImpostorViewLayout layout;
         ValueArray<ImpostorViewFraming> framings;
         ManagedArray<ImpostorChannelImage> channels;
+        AnsiString model_uri;
+        AnsiString resolved_model_path;
 
         int GetViewCount() const { return layout.views.GetCount(); }
         bool HasChannel(const ImpostorChannel channel) const
