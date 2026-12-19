@@ -172,7 +172,8 @@ namespace hgl
               ComponentTypeBit(ComponentType::Geometry),
               0,
               static_cast<uint32_t>(StrategyFact::HasMaterialSource),
-              0, 0 },
+              0, 0,
+              ComponentTypeBit(ComponentType::GPUInstancedModelBatch) },
 
             // 阴影 caster 是**能力位**：只要允许投射即可（是否真的进当前 pass 由上面那条决定）
             { RenderNeed::ShadowCaster,
@@ -193,7 +194,8 @@ namespace hgl
             // EarlyZ：有几何即可（预留，暂不驱动任何路径）
             { RenderNeed::EarlyZ,
               ComponentTypeBit(ComponentType::Geometry),
-              0, 0, 0, 0 },
+              0, 0, 0, 0,
+              ComponentTypeBit(ComponentType::GPUInstancedModelBatch) },
 
             // 需要材质运行期行：由组件集合推出（A2–A5 落地后由 slot 自然决定）
             { RenderNeed::NeedsMaterialRuntime,
