@@ -705,6 +705,7 @@ namespace hgl::scene::impostor
              || !ValidateSpecChannelFormats(spec)
              || !hgl::math::IsFiniteValue(spec.alpha_cutoff)
              || (spec.mode != ImpostorMaterialMode::FixedColor && spec.mode != ImpostorMaterialMode::PBRSurface)
+             || (spec.material_policy != ImpostorMaterialPolicy::Strict && spec.material_policy != ImpostorMaterialPolicy::ExplicitApproximate)
              || (spec.depth != ImpostorDepthEncoding::None && spec.depth != ImpostorDepthEncoding::Unorm8)
              || request.views_per_step == 0u || request.views_per_step > kMaxViewsPerStep
              || request.max_bytes == 0u)

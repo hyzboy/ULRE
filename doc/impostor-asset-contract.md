@@ -74,7 +74,7 @@ RGBA Billboard 使用世界尺寸 `Square` 四边形，本地 X/Z 对应捕获�
 | 4 | `Emissive` | 未缩放线性 emissive RGB；A=量化 fresnel（解码 fresnel=A/255） |
 | 5 | `Depth` | R=量化深度字节（线性轴向深度，0..1 映射到 0..255，最近取整）；G=覆盖度（有效=255）；B=0；A=255 |
 
-`PBRSurface` 必须完整产生并校验通道 0..4；`FixedColor` 必须产生通道 0。两种模式的 `Depth` 均可选，启用时产生通道 5。覆盖有效性以通道内 A 或 Depth.G 为准，背景与无效像素不得写入有效 depth；Depth 为可选增益，不改变固定 RGBA 的显示语义。`StandardAdvanced` 仅接受高级字段全为零（退化为标准金属度工作流）的材质，非零 clearcoat/sheen/anisotropy/subsurface 参数明确拒绝。
+`PBRSurface` 必须完整产生并校验通道 0..4；`FixedColor` 必须产生通道 0。两种模式的 `Depth` 均可选，启用时产生通道 5。覆盖有效性以通道内 A 或 Depth.G 为准，背景与无效像素不得写入有效 depth；Depth 为可选增益，不改变固定 RGBA 的显示语义。`StandardAdvanced` 默认采用 `material_policy = strict`：仅接受高级字段全为零（退化为标准金属度工作流）的材质；非零 clearcoat/sheen/anisotropy 或不等值的 subsurface/thickness 明确拒绝。作者可显式设置 `material_policy = explicit_approximate`，此时 B 通道 alpha 编码近似的 subsurface 强度（取 power/thickness 最大值），clearcoat/sheen/anisotropy 被忽略；这是有损近似，不得视为等价重建。schema 2 记录模型局部 bounds、单位 `unit` 和放置点 `anchor`；旧 schema 1 保持 `legacy` 单位与原点语义。纹理通道可指定 `storage = texture_array` 或 `storage = atlas_2d`（图集声明 `atlas_columns`/`atlas_rows`，覆盖全部逻辑视角）。
 
 固定捕获光照由生成请求提供（默认主光方向与色温固定、环境项固定）；同一请求下重复生成一致。PBR 捕获不做前向 BRDF 光照，故运行时光源变化只影响 `PBRSurface`。
 

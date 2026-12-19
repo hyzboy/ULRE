@@ -1486,11 +1486,14 @@ void main()
                     const auto *arow = ssbo->GetTypedRow<scene::ssbo::PBRAdvancedSurfaceRow>(binding.ssbo_type, binding.data_index);
                     if (arow)
                     {
-                        if (arow->clearcoat != 0.0f || arow->clearcoat_roughness != 0.0f ||
-                            arow->sheen_roughness != 0.0f || arow->sheen_color != 0u ||
-                            arow->anisotropy != 0.0f)
+                        const bool has_unsupported = arow->clearcoat != 0.0f || arow->clearcoat_roughness != 0.0f
+                            || arow->sheen_roughness != 0.0f || arow->sheen_color != 0u
+                            || arow->anisotropy != 0.0f
+                            || (arow->subsurface_power != 0.0f && arow->subsurface_power != arow->thickness);
+                        if (has_unsupported
+                         && spec.material_policy != ImpostorMaterialPolicy::ExplicitApproximate)
                         {
-                            FLogErrorF("[Impostor] advanced PBR parameters unsupported in material {}", mi);
+                            FLogErrorF("[Impostor] advanced PBR approximation requires explicit_approximate policy in material {}", mi);
                             if (reason) *reason = ImpostorStatusReason::UnsupportedMaterial;
                             return false;
                         }
