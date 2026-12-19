@@ -353,6 +353,42 @@ int main()
 
                 if (batch && batch_system)
                 {
+                    // Baseline observation: moving only the carrier entity away from the
+                    // instances does not suppress the visible per-instance matrices in this
+                    // external-matrix path. Record the actual pixel result rather than assuming
+                    // a single-template early rejection.
+                    TransformAccessor carrier = world->Spatial().GetTransformByEntity(batch_eid);
+                    if (carrier.IsValid())
+                    {
+                        carrier.SetLocalPosition(math::Vector3f(200.0f, 0.0f, 0.0f));
+                        Readback carrier_out_rb;
+                        ok = ok && RenderAndRead(world, camera, target, carrier_out_rb);
+                        const uint32_t carrier_out_pixels = CountLit(carrier_out_rb);
+                        GLogInfo("[ImpostorGpuBatchGPU] carrier-out/mm-in pixels=%u expected=%u",
+                                 carrier_out_pixels, external_pixels);
+                        ok = Check(carrier_out_pixels == external_pixels,
+                                   "moving carrier away does not cull in-view instance matrices") && ok;
+
+                        carrier.SetLocalPosition(math::Vector3f(0.0f));
+                        Readback carrier_back_rb;
+                        ok = ok && RenderAndRead(world, camera, target, carrier_back_rb);
+                        ok = Check(CountLit(carrier_back_rb) == external_pixels,
+                                   "carrier origin restores external batch") && ok;
+                    }
+
+                    // Baseline defect: the external-matrix branch returns before Impostor LOD,
+                    // so an unavailable asset still presents only real models.
+                    batch->impostor_asset_uri = "missing://gpu-batch-baseline";
+                    Readback missing_rb;
+                    ok = ok && RenderAndRead(world, camera, target, missing_rb);
+                    const uint32_t missing_pixels = CountLit(missing_rb);
+                    GLogInfo("[ImpostorGpuBatchGPU] missing external state=%u pixels=%u (baseline bypasses LOD)",
+                             static_cast<uint32_t>(batch_system->GetUploadState(batch_eid)), missing_pixels);
+                    ok = Check(missing_pixels == external_pixels
+                            && batch_system->GetUploadState(batch_eid) == ModelBatchUploadState::BorrowedExternal,
+                               "baseline records external matrices bypassing asset LOD state") && ok;
+                    batch->impostor_asset_uri.Clear();
+
                     batch->device_instance_count = 0u;
                     Readback disabled_rb;
                     ok = ok && RenderAndRead(world, camera, target, disabled_rb);
