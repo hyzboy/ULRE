@@ -285,6 +285,23 @@ namespace
         "name = \"base_color\"\n"
         "asset = \"tex2d:pack(impostor_test):Base\"\n";
 
+    const char *kAdvancedRecipe =
+        "schema = 1\n"
+        "name = \"ImpostorTest.Advanced\"\n"
+        "domain = \"StandardAdvanced\"\n"
+        "[[textures]]\n"
+        "name = \"base_color\"\n"
+        "asset = \"tex2d:pack(impostor_test):Base\"\n"
+        "[[textures]]\n"
+        "name = \"normal\"\n"
+        "asset = \"tex2d:pack(impostor_test):Normal\"\n"
+        "[[textures]]\n"
+        "name = \"orm\"\n"
+        "asset = \"tex2d:pack(impostor_test):ORM\"\n"
+        "[[textures]]\n"
+        "name = \"emissive\"\n"
+        "asset = \"tex2d:pack(impostor_test):Emissive\"\n";
+
     const char *kDataBlock =
         "schema = 1\n"
         "name = \"ImpostorTestData\"\n"
@@ -295,6 +312,19 @@ namespace
         "roughness = 0.8\n"
         "normal_scale = 1.0\n"
         "fresnel = 0.25\n";
+
+    const char *kAdvancedDataBlock =
+        "schema = 1\n"
+        "name = \"ImpostorTestAdvancedData\"\n"
+        "target = \"PBRAdvancedSurface\"\n"
+        "[[rows]]\n"
+        "base_color = [0.5, 1.0, 0.5, 1.0]\n"
+        "metallic = 0.5\n"
+        "roughness = 0.8\n"
+        "normal_scale = 1.0\n"
+        "fresnel = 0.25\n"
+        "clearcoat = 1.0\n"
+        "clearcoat_roughness = 0.2\n";
 
     bool CountCoverage(const ImpostorChannelImage *base, const ImpostorChannelImage *normal,
                        const ImpostorChannelImage *shaded, const ImpostorChannelImage *emissive,
@@ -365,7 +395,9 @@ int main()
         ok = Check(WriteTextFile(dir + OS_TEXT("/SyntheticOpaque.recipe.toml"), kOpaqueRecipe), "write opaque recipe") && ok;
         ok = Check(WriteTextFile(dir + OS_TEXT("/SyntheticBlend.recipe.toml"), kBlendRecipe), "write blend recipe") && ok;
         ok = Check(WriteTextFile(dir + OS_TEXT("/SyntheticDither.recipe.toml"), kDitherRecipe), "write dither recipe") && ok;
+        ok = Check(WriteTextFile(dir + OS_TEXT("/SyntheticAdvanced.recipe.toml"), kAdvancedRecipe), "write advanced recipe") && ok;
         ok = Check(WriteTextFile(dir + OS_TEXT("/Synthetic.material_data.toml"), kDataBlock), "write material data") && ok;
+        ok = Check(WriteTextFile(dir + OS_TEXT("/SyntheticAdvanced.material_data.toml"), kAdvancedDataBlock), "write advanced material data") && ok;
 
         int64 geometry_size = 0;
         void *geometry_bytes = hgl::filesystem::LoadFileToMemory(
@@ -389,12 +421,14 @@ int main()
 
         const asset::AssetSource *source = GetMountedAssetSource(kSourceName);
         const asset::AssetIndexTable *index = source ? source->GetIndexTable() : nullptr;
-        asset::AssetID recipe_alpha_id, recipe_opaque_id, recipe_blend_id, recipe_dither_id, data_id, geometry_id;
+        asset::AssetID recipe_alpha_id, recipe_opaque_id, recipe_blend_id, recipe_dither_id, recipe_advanced_id, data_id, advanced_data_id, geometry_id;
         ok = Check(FindID(index, asset::AssetType::MaterialRecipe, u8"SyntheticAlpha", recipe_alpha_id), "find alpha recipe id") && ok;
         ok = Check(FindID(index, asset::AssetType::MaterialRecipe, u8"SyntheticOpaque", recipe_opaque_id), "find opaque recipe id") && ok;
         ok = Check(FindID(index, asset::AssetType::MaterialRecipe, u8"SyntheticBlend", recipe_blend_id), "find blend recipe id") && ok;
         ok = Check(FindID(index, asset::AssetType::MaterialRecipe, u8"SyntheticDither", recipe_dither_id), "find dither recipe id") && ok;
+        ok = Check(FindID(index, asset::AssetType::MaterialRecipe, u8"SyntheticAdvanced", recipe_advanced_id), "find advanced recipe id") && ok;
         ok = Check(FindID(index, asset::AssetType::MaterialData, u8"Synthetic", data_id), "find material data id") && ok;
+        ok = Check(FindID(index, asset::AssetType::MaterialData, u8"SyntheticAdvanced", advanced_data_id), "find advanced material data id") && ok;
         ok = Check(FindID(index, asset::AssetType::Geometry, u8"Synthetic", geometry_id), "find geometry id") && ok;
 
         if (ok)
@@ -403,6 +437,7 @@ int main()
             ok = Check(WriteModelPack(OSString(OS_TEXT("build/impostor_test_fixture/SyntheticOpaque.model")), recipe_opaque_id, data_id, geometry_id), "write opaque model") && ok;
             ok = Check(WriteModelPack(OSString(OS_TEXT("build/impostor_test_fixture/SyntheticBlend.model")), recipe_blend_id, data_id, geometry_id), "write blend model") && ok;
             ok = Check(WriteModelPack(OSString(OS_TEXT("build/impostor_test_fixture/SyntheticDither.model")), recipe_dither_id, data_id, geometry_id), "write dither model") && ok;
+            ok = Check(WriteModelPack(OSString(OS_TEXT("build/impostor_test_fixture/SyntheticAdvanced.model")), recipe_advanced_id, advanced_data_id, geometry_id), "write advanced model") && ok;
         }
 
         if (ok)
@@ -612,6 +647,45 @@ int main()
                 ImpostorStatusReason dither_reason = ImpostorStatusReason::None;
                 ok = !dither_renderer->Initialize(spec, AnsiString("build/impostor_test_fixture/SyntheticDither.model"), &dither_reason) && ok;
                 ok = Check(dither_reason == ImpostorStatusReason::UnsupportedMaterial, "dither rejected with reason") && ok;
+
+                // I36: advanced PBR fields are rejected by strict policy and only accepted
+                // when explicit_approximate is selected; the published channel still encodes
+                // the base PBR scalars with valid coverage.
+                ImpostorStatusReason adv_strict_reason = ImpostorStatusReason::None;
+                AutoDelete<ImpostorCaptureRenderer> adv_strict(new ImpostorCaptureRenderer(gc));
+                ok = !adv_strict->Initialize(spec, AnsiString("build/impostor_test_fixture/SyntheticAdvanced.model"), &adv_strict_reason) && ok;
+                ok = Check(adv_strict_reason == ImpostorStatusReason::UnsupportedMaterial,
+                           "advanced PBR strict policy rejects approximation") && ok;
+
+                ImpostorGenerateSpec adv_spec = spec;
+                adv_spec.material_policy = ImpostorMaterialPolicy::ExplicitApproximate;
+                ImpostorStatusReason adv_reason = ImpostorStatusReason::None;
+                AutoDelete<ImpostorCaptureRenderer> adv_renderer(new ImpostorCaptureRenderer(gc));
+                ok = Check(adv_renderer->Initialize(adv_spec, AnsiString("build/impostor_test_fixture/SyntheticAdvanced.model"), &adv_reason),
+                           "advanced PBR explicit_approximate initializes") && ok;
+                if (ok)
+                {
+                    ImpostorCaptureData adv_data;
+                    ok = Check(adv_renderer->CaptureAll(adv_data, &adv_reason), "advanced PBR capture completes") && ok;
+                    uint32_t adv_covered = 0u;
+                    const auto *ab = adv_data.GetChannel(ImpostorChannel::BaseColor, 0);
+                    const auto *am = adv_data.GetChannel(ImpostorChannel::Material, 0);
+                    if (ab && am)
+                    {
+                        for (int i = 0; i < ab->rgba.GetCount(); i += 4)
+                        {
+                            if (ab->rgba[i + 3] == 0u)
+                                continue;
+                            ++adv_covered;
+                            if (am->rgba[i + 3] != 255u)
+                            {
+                                ok = Check(false, "advanced approximates material alpha constant") && ok;
+                                break;
+                            }
+                        }
+                    }
+                    ok = Check(adv_covered > 64u, "advanced PBR explicit_approximate keeps coverage") && ok;
+                }
             }
 
             if (ok)
