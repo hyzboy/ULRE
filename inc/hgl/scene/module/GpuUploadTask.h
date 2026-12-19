@@ -95,6 +95,10 @@ namespace hgl::scene
 
         // ── BufferToImage 支路（纹理）──
         vk::Texture *           target_texture   = nullptr;
+        /// true：任务拥有为本次上传新建的目标，取消/失败后的通用提取可走销毁；
+        /// false：借用已共享的目标（Mip 细化、普通数组层），只能由管理侧在
+        /// 全部消费者与任务结清后退休，队列/单任务不得销毁。
+        bool                    owns_target_texture = true;
         vk::TextureCreateInfo * tci              = nullptr;      // 纹理创建参数与原始像素
 
         uint32_t            bindless_handle  = 0;            // 分配的 Bindless 槽位

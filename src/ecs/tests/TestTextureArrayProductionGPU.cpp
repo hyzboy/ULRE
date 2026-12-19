@@ -49,6 +49,9 @@ namespace
         Texture *target = nullptr;
         uint64 task_id = 0;
         uint32 base_layer = 0;
+        bool owns_target = true;
+        bool proof_required = false;
+        bool proof_valid = false;
     };
 
     void OnCompleted(GpuUploadTask *task, void *user)
@@ -62,6 +65,9 @@ namespace
         c->target = task->target_texture;
         c->task_id = task->task_id;
         c->base_layer = task->target_base_layer;
+        c->owns_target = task->owns_target_texture;
+        c->proof_required = task->require_submission_proof;
+        c->proof_valid = task->submission_token.IsValid();
     }
 
     struct DeviceProbe
@@ -202,6 +208,76 @@ namespace
                         "各任务保留独立层索引与任务身份");
                     Check(tm->CountPendingUploadsForTexture(array) == 0,
                         "完成后该共享目标无未结算上传");
+                    Check(!a.owns_target && !b.owns_target,
+                        "范围上传任务是共享目标的借用者，不得拥有数组");
+                    Check(a.proof_required && b.proof_required && a.proof_valid && b.proof_valid,
+                        "范围上传以本次提交凭据证明完成");
+
+                    // Q3：在飞 Discarded/排队 Cancelled 不得销毁被借用的共享数组。
+                    Completed c1;
+                    Completed c2;
+                    const uint64 cut1 = tm->UploadTextureMipRange(array, layer0, 64, 0, 1,
+                        UploadPriority::Normal, OnCompleted, &c1, 4, 4, 64, 0, 1, 0, 0, 0);
+                    const uint64 cut2 = tm->UploadTextureMipRange(array, layer1, 64, 0, 1,
+                        UploadPriority::Normal, OnCompleted, &c2, 4, 4, 64, 1, 1, 0, 0, 0);
+                    Check(cut1 != 0 && cut2 != 0, "共享目标双任务入队");
+                    queue->Update();
+                    Check(queue->CancelUpload(cut1) && queue->CancelUpload(cut2),
+                        "撤销在飞与排队的共享目标任务");
+                    for (int spin = 0; spin < 200 && (c1.calls == 0 || c2.calls == 0); ++spin)
+                    {
+                        probe.device->WaitIdle();
+                        tm->UpdateUploadQueue();
+                        if (c1.calls == 0 || c2.calls == 0)
+                            SleepSecond(0.001);
+                    }
+                    Check(c1.calls == 1 && c2.calls == 1,
+                        "两个被撤销任务各通知恰好一次");
+                    if (!Check((c1.state == UploadTaskState::Discarded || c1.state == UploadTaskState::Cancelled)
+                       && (c2.state == UploadTaskState::Cancelled || c2.state == UploadTaskState::Discarded),
+                        "取消终态不冒充 Completed"))
+                        GLogError(u8"Q3 cancel states first=%d second=%d", static_cast<int>(c1.state), static_cast<int>(c2.state));
+                    Check(tm->CountPendingUploadsForTexture(array) == 0,
+                        "撤销任务结清后共享目标仍有唯一管理侧所有权");
+
+                    Completed after_cut;
+                    const uint64 again = tm->UploadTextureMipRange(array, layer0, 64, 0, 1,
+                        UploadPriority::Normal, OnCompleted, &after_cut, 4, 4, 64, 0, 1, 0, 0, 0);
+                    for (int spin = 0; spin < 200 && again != 0 && after_cut.calls == 0; ++spin)
+                    {
+                        probe.device->WaitIdle();
+                        tm->UpdateUploadQueue();
+                        if (after_cut.calls == 0)
+                            SleepSecond(0.001);
+                    }
+                    Check(again != 0 && after_cut.calls == 1 && after_cut.state == UploadTaskState::Completed,
+                        "共享数组在任务撤销后仍可继续上传（未被单任务提前销毁）");
+
+                    // 普通数组层的生产提交必须自带逐任务凭据且不拥有共享目标。
+                    uint8 layer2[64];
+                    FillLayer(layer2, 0);
+                    TextureCreateInfo *layer_tci = new TextureCreateInfo(VK_FORMAT_R8G8B8A8_UNORM,
+                        U8String(U8_TEXT("array-production-layer")));
+                    layer_tci->extent = {4, 4, 1};
+                    layer_tci->origin_mipmaps = 1;
+                    layer_tci->target_mipmaps = 1;
+                    layer_tci->pixels = layer2;
+                    layer_tci->total_bytes = 64;
+                    Completed queued;
+                    const uint64 layer_task = tm->CreateTexture2DArrayLayerAsync(array, 0, layer_tci,
+                        UploadPriority::Normal, OnCompleted, &queued);
+                    GpuUploadTask *raw = layer_task ? queue->FindTask(layer_task) : nullptr;
+                    Check(raw != nullptr && raw->require_submission_proof && !raw->owns_target_texture,
+                        "普通数组层任务要求提交凭据且借用共享数组");
+                    if (layer_task != 0)
+                    {
+                        Check(queue->CancelUpload(layer_task), "普通数组层的排队测试任务可撤销");
+                        tm->UpdateUploadQueue();
+                        Check(queued.calls == 1 && queued.state == UploadTaskState::Cancelled,
+                            "普通数组层撤销不破坏共享数组");
+                    }
+                    Check(tm->CountPendingUploadsForTexture(array) == 0,
+                        "普通数组层取消后无在途任务");
 
                     // Q1：队列已关闭时 Enqueue 拒绝并消费任务（恰好一次终态）。
                     // 生产 UploadTextureMipRange 不得在返回 0 后再次删除队列已释放的任务。

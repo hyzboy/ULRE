@@ -1106,6 +1106,7 @@ uint64 TextureManager::UploadTextureMipRange(vk::Texture *texture,const void *pi
     task->priority=priority;
     task->backend=UploadBackendType::GpuGraphicsDma;
     task->target_texture=texture;
+    task->owns_target_texture=false;
     task->tci=tci;
     task->target_base_mip=base_mip;
     task->target_mip_count=mip_count;
@@ -1314,6 +1315,8 @@ uint64_t TextureManager::CreateTexture2DArrayLayerAsync(vk::Texture2DArray *arra
     GpuUploadTask *task = new GpuUploadTask();
     task->priority = priority;
     task->target_texture = array;
+    task->owns_target_texture = false;
+    task->require_submission_proof = true;
     task->tci = tci;
     task->target_base_layer = layer;
     task->target_layer_count = 1;
@@ -1426,11 +1429,12 @@ void TextureManager::UpdateUploadQueue(vk::BindlessTextureManager *bindless_mgr)
         }
         else if (task->state == UploadTaskState::Discarded)
         {
-            if (task->target_texture)
-            {
+            // 只有拥有新建目标的独占任务可在这里走宽限销毁。借用共享数组/
+            // 流式目标的 Discarded 由数组/流式协调器在所有引用结清后处理，
+            // 单个任务的取消不能砸掉其他层或仍在采样中的图像。
+            if (task->target_texture && task->owns_target_texture)
                 Destory(task->target_texture);
-                task->target_texture = nullptr;
-            }
+            task->target_texture = nullptr;
         }
         delete task;
     }
