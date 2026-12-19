@@ -1444,6 +1444,13 @@ namespace hgl::ecs
         return true;
     }
 
+    InstanceRenderPipeline::InstanceCoverageMode InstanceRenderPipeline::GetBatchCoverage(uint32_t index) const
+    {
+        if (index >= static_cast<uint32_t>(batches_.GetCount()) || !batches_[index]->active)
+            return InstanceCoverageMode::Opaque;
+        return batches_[index]->coverage_mode;
+    }
+
     void InstanceRenderPipeline::ClearBatchTextureArray(uint32_t index)
     {
         SetBatchTextureArray(index, hgl::TextureHandle{});

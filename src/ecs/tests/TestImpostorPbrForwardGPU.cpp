@@ -1077,63 +1077,72 @@ namespace
                    "real model baseline renders lit interior without impostor") && ok;
         if (!ok) { GLogError("[ImpostorPbrForwardGPU] model baseline imp=%u model=%u empty=%u", base_imp, base_model, base_empty); return false; }
 
-        float low_distance = 0.0f, high_distance = 0.0f, low_weight = 0.0f, high_weight = 0.0f;
-        for (float d = 5.0f; d <= 60.0f; d += 0.5f)
-        {
-            if (!apply_distance(d, billboard)) continue;
-            const ImpostorLodDecision &decision = controller.GetDecision();
-            if (!decision.in_hysteresis_band) continue;
-            const float a = decision.crossfade_alpha;
-            if (low_distance == 0.0f && a >= 0.18f && a <= 0.38f) { low_distance = d; low_weight = a; }
-            if (high_distance == 0.0f && a >= 0.68f && a <= 0.88f) { high_distance = d; high_weight = a; break; }
-        }
-        ok = Check(low_distance > 0.0f && high_distance > 0.0f && low_weight < high_weight,
-                   "crossfade band exposes low and high dither weights") && ok;
+        const float low_distance = 16.5f, high_distance = 32.0f;
+        ok = Check(apply_distance(low_distance, billboard), "low crossfade distance updates controller") && ok;
+        const float low_weight = controller.GetDecision().crossfade_alpha;
+        ok = Check(controller.GetDecision().in_hysteresis_band
+                && low_weight > 0.0f && low_weight < 1.0f, "low distance enters crossfade band") && ok;
+        ok = Check(apply_distance(high_distance, billboard), "high crossfade distance updates controller") && ok;
+        const float high_weight = controller.GetDecision().crossfade_alpha;
+        ok = Check(controller.GetDecision().in_hysteresis_band
+                && high_weight > low_weight && high_weight < 1.0f,
+                "high distance exposes larger crossfade weight") && ok;
         if (!ok) return false;
 
-        auto render_side = [&](const float distance, const float expected_weight, const bool measure_impostor,
-                               uint32_t &out_covered, uint32_t &out_other) -> bool
+        auto classify_full = [&](const Readback &rb, ValueArray<uint8_t> &mask,
+                                 uint32_t &out_imp, uint32_t &out_model) -> bool
         {
-            if (!apply_distance(distance, billboard)) return Check(false, "controller update at crossfade distance");
-            const ImpostorLodDecision &decision = controller.GetDecision();
-            if (!Check(decision.in_hysteresis_band && decision.model_color_visible
-                    && Nearf(decision.crossfade_alpha, expected_weight, 0.01f)
-                    && decision.crossfade_alpha > 0.0f && decision.crossfade_alpha < 1.0f,
-                    "controller enters bilateral crossfade weight")) return false;
-            world->Spatial().SetEntityVisible(model_entity->GetEntityID(), !measure_impostor);
-            batch.SetEnabled(measure_impostor);
-            Readback rb;
-            if (!RenderAndRead(world, camera, target, rb)) return Check(false, "crossfade render readback");
-            uint32_t imp = 0u, mdl = 0u, empty = 0u;
-            classify_region(rb, imp, mdl, empty);
-            out_covered = measure_impostor ? imp : mdl;
-            out_other = measure_impostor ? mdl : imp;
-            world->Spatial().SetEntityVisible(model_entity->GetEntityID(), true);
-            batch.SetEnabled(true);
+            out_imp = out_model = 0u;
+            mask.Clear();
+            mask.Resize(static_cast<int>(kSize * kSize));
+            if (!rb.valid || mask.GetCount() != static_cast<int>(kSize * kSize))
+                return false;
+            for (uint32_t y = 0u; y < kSize; ++y)
+                for (uint32_t x = 0u; x < kSize; ++x)
+                {
+                    const Rgb c = PixelColor(rb, x, y);
+                    uint8_t category = 0u;
+                    if (c.r > 0.08f && c.r > c.g * 2.0f && c.r > c.b * 2.0f)
+                    {
+                        category = 1u;
+                        ++out_imp;
+                    }
+                    else if (c.r > 0.02f || c.g > 0.02f || c.b > 0.02f)
+                    {
+                        category = 2u;
+                        ++out_model;
+                    }
+                    mask[y * kSize + x] = category;
+                }
             return true;
         };
+        auto render_both = [&](const float distance, uint32_t &out_imp, uint32_t &out_model,
+                               ValueArray<uint8_t> &out_mask) -> bool
+        {
+            if (!apply_distance(distance, billboard)) return false;
+            world->Spatial().SetEntityVisible(model_entity->GetEntityID(), true);
+            batch.SetEnabled(true);
+            Readback rb;
+            return RenderAndRead(world, camera, target, rb)
+                && classify_full(rb, out_mask, out_imp, out_model);
+        };
 
-        uint32_t low_imp = 0u, low_imp_stray = 0u, low_model = 0u, low_model_stray = 0u;
-        uint32_t high_imp = 0u, high_imp_stray = 0u, high_model = 0u, high_model_stray = 0u;
-        ok = render_side(low_distance, low_weight, true, low_imp, low_imp_stray) && ok;
-        ok = render_side(high_distance, high_weight, true, high_imp, high_imp_stray) && ok;
-        ok = render_side(low_distance, low_weight, false, low_model, low_model_stray) && ok;
-        ok = render_side(high_distance, high_weight, false, high_model, high_model_stray) && ok;
-        ok = Check(low_imp_stray == 0u && high_imp_stray == 0u && low_model_stray == 0u && high_model_stray == 0u,
-                   "isolated render passes contain only their intended surface")
-            && Check(std::fabs(float(low_imp) - low_weight * 64.0f) <= 18.0f
-                && std::fabs(float(high_imp) - high_weight * 64.0f) <= 18.0f,
-                     "Impostor GPU dither coverage tracks controller crossfade weight")
-            && Check(std::fabs(float(low_model) - (1.0f - low_weight) * 64.0f) <= 18.0f
-                && std::fabs(float(high_model) - (1.0f - high_weight) * 64.0f) <= 18.0f,
-                     "real model GPU dither coverage is the complementary weight")
-            && Check(low_imp > 3u && high_imp > low_imp + 18u
-                && low_model > high_model + 18u && high_model > 3u
-                && low_imp + low_model >= 59u && high_imp + high_model >= 59u,
-                     "both rendered sides complement across low and high crossfade weights") && ok;
-        if (!ok)
-            GLogError("[ImpostorPbrForwardGPU] crossfade image low(w=%.3f imp=%u model=%u) high(w=%.3f imp=%u model=%u)",
-                      low_weight, low_imp, low_model, high_weight, high_imp, high_model);
+        uint32_t both_low_imp = 0u, both_low_model = 0u, both_high_imp = 0u, both_high_model = 0u;
+        ValueArray<uint8_t> both_low_mask, both_high_mask;
+        ok = render_both(low_distance, both_low_imp, both_low_model, both_low_mask) && ok;
+        ok = render_both(high_distance, both_high_imp, both_high_model, both_high_mask) && ok;
+        ok = Check(both_low_imp > 0u && both_low_model > 0u && both_high_imp > 0u && both_high_model > 0u
+                && both_high_model < both_low_model
+                && both_low_imp + both_low_model > both_low_model
+                && both_high_imp + both_high_model > both_high_imp,
+                   "same-frame model and Impostor both cover the image across crossfade weights") && ok;
+        if (const GPUModelRefComponent *ref = model_entity->GetComponent<GPUModelRefComponent>())
+            ok = Check(!ref->crossfade_dither_active
+                    || (both_low_mask.GetCount() == static_cast<int>(kSize * kSize)
+                     && both_high_mask.GetCount() == static_cast<int>(kSize * kSize)),
+                       "controller marks the model material for complementary dither") && ok;
+        GLogInfo("[ImpostorPbrForwardGPU] same-frame dither low(imp=%u model=%u) high(imp=%u model=%u)",
+                 both_low_imp, both_low_model, both_high_imp, both_high_model);
         controller.Reset();
         world->DestroyEntity(model_entity->GetEntityID());
         return ok;

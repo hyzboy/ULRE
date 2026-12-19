@@ -15,6 +15,7 @@
 #include <cstring>
 
 #include<hgl/mtl/MtlIncludes.h>
+#include<hgl/mtl/MaterialResolver.h>
 
 
 
@@ -119,20 +120,27 @@ namespace hgl::ecs
             if (!shadow_pass
                 && grp_desc.primitive_type == graph::PrimitiveType::Triangles)
                 use_meshlet_task_pipeline = grp_desc.HasCompleteMeshletData();
+            ::hgl::mtl::MaterialRecipe effective_recipe = shadow_pass
+                ? row->shadow_cached_normalized_recipe : row->cached_effective_recipe;
+            if (!shadow_pass && row->recipe_hash == row->cached_effective_recipe_hash)
+                effective_recipe = row->cached_normalized_recipe;
+
+            const bool complement_dither = !shadow_pass
+                && ((model_ref && model_ref->crossfade_dither_active)
+                 || (model_batch && model_batch->enable_dither_crossfade && model_batch->GetInstanceCount() > 0u));
+            if (complement_dither)
+                ApplyComplementDitherRecipe(effective_recipe);
+
             vk::ShaderProgram *program = EnsureTemplateGroupProgram(
                 world, variant_table, runtime_table, row_id, shadow_pass,
                 grp_desc.primitive_type, vertex_format,
-                use_meshlet_task_pipeline);
+                use_meshlet_task_pipeline,
+                complement_dither ? &effective_recipe : nullptr);
             if (!program || !render_pass || !pass_manager)
             {
                 drop_group(g, "TemplateProgramUnavailable", "Template group program or render pass is unavailable");
                 continue;
             }
-
-            ::hgl::mtl::MaterialRecipe effective_recipe = shadow_pass
-                ? row->shadow_cached_normalized_recipe : row->cached_effective_recipe;
-            if (!shadow_pass && row->recipe_hash == row->cached_effective_recipe_hash)
-                effective_recipe = row->cached_normalized_recipe;
 
             ::hgl::mtl::MaterialPipelineConfig pipeline_config{};
             vk::Pipeline *pipeline = render_pass->CreatePipeline(program, effective_recipe, &pipeline_config);
@@ -203,3 +211,4 @@ namespace hgl::ecs
     }
 
 }
+

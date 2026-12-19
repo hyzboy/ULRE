@@ -2,6 +2,7 @@
 #include<hgl/ecs/core/Context.h>
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/components/ShadowProxy.h>
+#include<hgl/ecs/components/GPUModelRefComponent.h>
 #include<hgl/ecs/support/render/WorldRenderData.h>
 #include<hgl/scene/core/GraphicsContext.h>
 #include<hgl/scene/module/GlobalSSBOBufferRegistry.h>
@@ -31,26 +32,45 @@ namespace hgl::ecs
         {
             if (!world || !entity.IsValid())
                 return false;
+            Entity *owner = world->GetEntity(entity);
+            GPUModelRefComponent *model_ref = owner ? owner->GetComponent<GPUModelRefComponent>() : nullptr;
+            auto set_active = [&](const bool active)
+            {
+                if (model_ref)
+                    model_ref->crossfade_dither_active = active;
+            };
             const float clamped = glm::clamp(alpha, 0.0f, 1.0f);
+            const bool fractional = clamped < 0.9999f;
             WorldRenderData &render_data = world->RenderData();
             uint32_t row = render_data.EntityCustomDataRow(entity);
             if (row == 0u)
             {
-                if (clamped >= 0.9999f)
+                if (!fractional)
+                {
+                    set_active(false);
                     return true;
+                }
                 row = render_data.AcquireEntityCustomDataRow(entity);
                 if (row == 0u)
+                {
+                    set_active(false);
                     return false;
+                }
             }
             scene::GraphicsContext *gc = render_data.GetGraphicsContext();
             scene::GlobalSSBOBufferRegistry *registry =
                 gc ? gc->GetGlobalSSBOBufferRegistry() : nullptr;
             if (!registry || !registry->IsCustomDataRowUsable(row))
+            {
+                set_active(false);
                 return false;
+            }
             const scene::ssbo::InstanceCustomData data(
                 math::Vector4f(1.0f, 1.0f, 1.0f, clamped));
-            return registry->WriteRowRange(
+            const bool ok = registry->WriteRowRange(
                 scene::GlobalSSBOType::InstanceCustomDataPool, row, &data, 1u);
+            set_active(ok && fractional);
+            return ok;
         }
     }
 

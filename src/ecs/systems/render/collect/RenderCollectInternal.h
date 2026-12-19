@@ -69,8 +69,10 @@ namespace hgl::ecs
                 MaterialRuntimeTable *runtime_table, MaterialRuntimeRowID row_id,
                 bool shadow_pass, graph::PrimitiveType primitive_type,
                 const scene::GeometryVertexFormat *vertex_format,
-                bool use_meshlet_task_pipeline);
+                bool use_meshlet_task_pipeline,
+                const ::hgl::mtl::MaterialRecipe *recipe_override = nullptr);
 
+            bool ApplyComplementDitherRecipe(::hgl::mtl::MaterialRecipe &recipe);
             bool ResolveResolvedMaterial(const ::hgl::mtl::MaterialRecipe &recipe,
                                          ::hgl::mtl::ResolvedMaterial &definition);
             bool ValidateMaterialRecipeForRuntime(const ::hgl::mtl::MaterialRecipe &recipe,

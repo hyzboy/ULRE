@@ -102,6 +102,9 @@ namespace hgl::ecs
         /// 非 0 时按行号索引到自定义数据池，由着色器与本实体的展开实例对齐读取。
         uint32_t custom_data_index  = 0;
         uint32_t prev_transform_id  = 0;  ///< TAA motion vector 前帧变换行（T4 接）
+        /// Runtime LOD crossfade state: selects the complementary dither model
+        /// variant when custom_color.a carries the model coverage weight.
+        bool crossfade_dither_active = false;
 
         GPUModelRefComponent() = default;
         GPUModelRefComponent(const GPUModelRefComponent &) = delete;

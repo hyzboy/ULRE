@@ -61,4 +61,10 @@ void main()
     si.styleID = 0u;
     const float alpha = EvalAlpha(si, materialDataIndex);
     HGLApplyAlpha(alpha);
+    // Depth prepass uses the same complementary LOD coverage as forward color.
+    if (fragVertexColor.a < 0.9999)
+    {
+        if (HGLDitherThreshold(gl_FragCoord.xy) < 1.0 - fragVertexColor.a)
+            discard;
+    }
 }

@@ -663,7 +663,8 @@ namespace hgl::ecs
         bool shadow_pass,
         graph::PrimitiveType primitive_type,
         const scene::GeometryVertexFormat *vertex_format,
-        bool use_meshlet_task_pipeline)
+        bool use_meshlet_task_pipeline,
+        const ::hgl::mtl::MaterialRecipe *recipe_override)
     {
         if (!world || !variant_table || !runtime_table || row_id == INVALID_MATERIAL_RUNTIME_ROW_ID)
             return nullptr;
@@ -672,7 +673,8 @@ namespace hgl::ecs
         if (!row)
             return nullptr;
 
-        const ::hgl::mtl::MaterialRecipe &effective_recipe = row->cached_effective_recipe;
+        const ::hgl::mtl::MaterialRecipe &effective_recipe =
+            recipe_override ? *recipe_override : row->cached_effective_recipe;
 
         if (effective_recipe.recipe_name.empty())
             return nullptr;
@@ -716,7 +718,7 @@ namespace hgl::ecs
             row->shadow_variant = variant_id;
             row->shadow_cached_normalized_recipe = effective_recipe;
         }
-        else
+        else if (!recipe_override)
         {
             row->forward_variant = variant_id;
         }
@@ -972,9 +974,13 @@ namespace hgl::ecs
         MaterialRuntimeRow *row = runtime_table->GetMutable(slot.row);
         const MaterialVariantRecord *forward_record = variant_table->Get(
             row ? row->forward_variant : INVALID_MATERIAL_VARIANT_ID);
+        const GPUModelRefComponent *model_ref =
+            primitive_comp->GetComponent<GPUModelRefComponent>();
+        const bool complement_dither = model_ref && model_ref->crossfade_dither_active;
 
         // P3: Fast-path — if nothing has changed since last resolve, skip all work.
-        if (!slot.program_dirty
+        if (!complement_dither
+            && !slot.program_dirty
             && forward_record
             && forward_record->program
             && slot.tracked_material_data_generation
@@ -989,6 +995,8 @@ namespace hgl::ecs
                         GetOwnerName(primitive_comp));
             return false;
         }
+        if (complement_dither)
+            detail::render_collect::ApplyComplementDitherRecipe(effective_recipe);
 
         const uint64_t recipe_hash = ::hgl::mtl::HashMaterialRecipe(effective_recipe);
         scene::GraphicsContext *graphics = nullptr;
@@ -1121,8 +1129,11 @@ namespace hgl::ecs
                 primitive_comp,
                 resolved_program,
                 material_binding_recipe,
-                orientation_override)
-         || !ValidateMaterialRecipeForRuntime(
+                orientation_override))
+            return false;
+        if (complement_dither)
+            detail::render_collect::ApplyComplementDitherRecipe(material_binding_recipe);
+        if (!ValidateMaterialRecipeForRuntime(
                 material_binding_recipe,
                 resolved_program,
                 template_definition,

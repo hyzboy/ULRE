@@ -394,6 +394,7 @@ namespace hgl::ecs
         /// Masked coverage is only valid for a bound Texture2DArray; AlphaTest uses
         /// the engine default cutoff 0.5. Returns false and leaves mode unchanged.
         bool SetBatchCoverage(uint32_t index, InstanceCoverageMode mode);
+        InstanceCoverageMode GetBatchCoverage(uint32_t index) const;
 
         /// Impostor PBR multi-channel batch binding. `texture_array` remains the
         /// legacy ShadedColor array used for readiness/layer validation; the four

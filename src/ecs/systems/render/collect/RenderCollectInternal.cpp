@@ -177,6 +177,32 @@ namespace hgl::ecs
                 return true;
             }
 
+            bool ApplyComplementDitherRecipe(::hgl::mtl::MaterialRecipe &recipe)
+            {
+                if (!recipe.has_compile_defines)
+                {
+                    recipe.compile_defines.clear();
+                    int define_count = 0;
+                    const char *const *defines = ::hgl::mtl::GetMaterialDomainCompileDefines(
+                        recipe.domain, define_count);
+                    for (int di = 0; di < define_count; ++di)
+                        if (defines && defines[di])
+                            recipe.compile_defines.emplace_back(defines[di]);
+                    recipe.has_compile_defines = true;
+                }
+                bool has_complement = false;
+                for (const std::string &define : recipe.compile_defines)
+                    if (define == "HGL_ALPHA_DITHER_COMPLEMENT_V1")
+                    {
+                        has_complement = true;
+                        break;
+                    }
+                if (!has_complement)
+                    recipe.compile_defines.emplace_back("HGL_ALPHA_DITHER_COMPLEMENT_V1");
+                ::hgl::mtl::NormalizeRecipe(recipe);
+                return true;
+            }
+
             bool ResolveDepthPrepassPipeline(
                 ECSContext *world,
                 const ::hgl::mtl::MaterialRecipe &recipe,

@@ -427,6 +427,12 @@ bool ResolveMaterialFromRecipe(const MaterialRecipe &recipe,
             // production shadow provider at the interpolated world position.
             out_definition.vertex_varying.emit_world_pos = true;
         }
+        else if (define == "HGL_ALPHA_DITHER_COMPLEMENT_V1")
+        {
+            // Crossfade model coverage is carried by InstanceCustomData.a;
+            // forward color must interpolate vertex color to reach HGLApplyAlpha.
+            out_definition.vertex_varying.emit_vertex_color = true;
+        }
     }
 
     // 渲染状态默认值来自契约；配方的覆盖项由 NormalizeRecipe 落定，这里不预合并。
@@ -492,3 +498,4 @@ void NormalizeRecipe(MaterialRecipe &recipe)
 }
 
 }//namespace hgl::mtl
+
