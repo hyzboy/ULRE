@@ -1120,10 +1120,9 @@ uint64 TextureManager::UploadTextureMipRange(vk::Texture *texture,const void *pi
     task->on_complete=callback;
     task->user_data=user_data;
     task->staging_reclaimed_by_caller_on_reject=false;
-    const uint64 id=upload_queue->Enqueue(task);
-    if(!id)
-        delete task;
-    return id;
+    // Enqueue consumes the non-null task even when it rejects it (returns 0).
+    // The queue owns its staging/tci cleanup on that path; never delete it here again.
+    return upload_queue->Enqueue(task);
 }
 
 uint64_t TextureManager::CreateTexture2DAsync(vk::TextureCreateInfo *tci,

@@ -202,6 +202,17 @@ namespace
                         "各任务保留独立层索引与任务身份");
                     Check(tm->CountPendingUploadsForTexture(array) == 0,
                         "完成后该共享目标无未结算上传");
+
+                    // Q1：队列已关闭时 Enqueue 拒绝并消费任务（恰好一次终态）。
+                    // 生产 UploadTextureMipRange 不得在返回 0 后再次删除队列已释放的任务。
+                    Check(queue->Close() == GpuUploadQueue::CloseResult::Closed,
+                        "空队列关闭成功，准备拒绝路径");
+                    Completed rejected;
+                    const uint64 refused = tm->UploadTextureMipRange(array, layer0, 64, 0, 1,
+                        UploadPriority::Normal, OnCompleted, &rejected, 4, 4, 64, 0, 1, 0, 0, 0);
+                    Check(refused == 0, "关闭后的生产范围上传明确返回 0");
+                    Check(rejected.calls == 1 && rejected.state == UploadTaskState::Cancelled,
+                        "排队前拒绝恰好派发一次 Cancelled 回调");
                 }
 
                 TextureManagerTestAccess::Destroy(*tm, array);

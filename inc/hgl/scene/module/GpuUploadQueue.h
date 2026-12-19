@@ -102,7 +102,8 @@ namespace hgl::scene
         DispatchOutcome DispatchGpuGraphicsDma(GpuUploadTask *task);
         DispatchOutcome DispatchBufferToBuffer(GpuUploadTask *task);
 
-        /** 致命失败终态：退还 staging 记账、回调 on_complete、摘出任务表并销毁 */
+        /** 致命失败终态：退还 staging、标记 Cancelled 并摘出任务表。
+         *  回调与销毁由调用方在释放 mutex_ 后执行。 */
         void FailTask(GpuUploadTask *task, const char8_t *reason);
         /** 暂时不可派发：放回对应优先级队列头部，下一轮 Update 重试 */
         void DeferTask(GpuUploadTask *task);
@@ -176,7 +177,14 @@ namespace hgl::scene
         VkDeviceSize GetMaxStagingMemory() const { return task_scheduler.GetMaxStagingBytes(); }
         VkDeviceSize GetCurrentStagingMemory() const { return task_scheduler.GetCurrentStagingBytes(); }
 
-        /** 入队一个新上传任务，返回唯一任务ID */
+        /**
+         * 入队一个新上传任务，返回唯一任务ID。
+         *
+         * 非空 `task` 的使用权总是转移给队列：成功返回 ID；关机拒绝或空指针以外的
+         * 失败返回 0 时，队列已派发 Cancelled 终态（如有回调）并释放任务（包括其
+         * staging/tci）。调用方不得在返回 0 后再次删除任务；direct-to-staging
+         * 由 `staging_reclaimed_by_caller_on_reject` 单独约定由发起方回收原缓冲。
+         */
         uint64_t Enqueue(GpuUploadTask *task);
 
         /**
