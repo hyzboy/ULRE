@@ -669,6 +669,7 @@ void main()
             uint32_t width = 0u;
             uint32_t height = 0u;
             uint32_t color_count = 0u;
+            void *lease_owner = nullptr;
             scene::RenderTargetOwnership rt;
         };
 
@@ -713,9 +714,17 @@ void main()
 
         ManagedArray<TargetSlot> targets;
         ValueArray<PipelineSlot> pipelines;
+        uint32_t active_leases = 0u;
+        bool clear_pending = false;
 
         void Clear()
         {
+            if (active_leases > 0u)
+            {
+                clear_pending = true;
+                return;
+            }
+            clear_pending = false;
             if (dev != VK_NULL_HANDLE)
             {
                 vkDeviceWaitIdle(dev);
@@ -862,6 +871,8 @@ void main()
         FrameUniforms *frame_mapped = nullptr;
         scene::RenderTargetOwnership owned_rt;
         vk::IRenderTarget *rt = nullptr;
+        ImpostorCaptureScratchPool::Impl::TargetSlot *leased_target = nullptr;
+        bool pool_context_mismatch = false;
 
         VkPipeline convert_pipeline = VK_NULL_HANDLE;
         VkPipelineLayout convert_layout = VK_NULL_HANDLE;
@@ -879,19 +890,16 @@ void main()
             if (dev != VK_NULL_HANDLE)
             {
                 vkDeviceWaitIdle(dev);
-                if (!pool)
+                if (owned_convert_queue)
                 {
-                    if (owned_convert_queue)
-                    {
-                        owned_convert_queue->WaitLastSubmitFence();
-                        owned_convert_queue = nullptr;
-                    }
-                    owned_convert_cmd = nullptr;
-                    if (convert_pipeline) vkDestroyPipeline(dev, convert_pipeline, nullptr);
-                    if (convert_layout) vkDestroyPipelineLayout(dev, convert_layout, nullptr);
-                    if (convert_set_layout) vkDestroyDescriptorSetLayout(dev, convert_set_layout, nullptr);
-                    if (convert_pool) vkDestroyDescriptorPool(dev, convert_pool, nullptr);
+                    owned_convert_queue->WaitLastSubmitFence();
+                    owned_convert_queue = nullptr;
                 }
+                owned_convert_cmd = nullptr;
+                if (convert_pipeline) vkDestroyPipeline(dev, convert_pipeline, nullptr);
+                if (convert_layout) vkDestroyPipelineLayout(dev, convert_layout, nullptr);
+                if (convert_set_layout) vkDestroyDescriptorSetLayout(dev, convert_set_layout, nullptr);
+                if (convert_pool) vkDestroyDescriptorPool(dev, convert_pool, nullptr);
                 convert_cmd = nullptr;
                 convert_queue = nullptr;
                 convert_pipeline = VK_NULL_HANDLE;
@@ -963,6 +971,18 @@ void main()
             }
             rt = nullptr;
             owned_rt.reset();
+            if (leased_target)
+            {
+                if (leased_target->lease_owner == this)
+                    leased_target->lease_owner = nullptr;
+                leased_target = nullptr;
+                if (pool && pool->impl_ && pool->impl_->active_leases > 0u)
+                {
+                    --pool->impl_->active_leases;
+                    if (pool->impl_->active_leases == 0u && pool->impl_->clear_pending)
+                        pool->impl_->Clear();
+                }
+            }
             initialized = false;
         }
 
@@ -1751,8 +1771,12 @@ void main()
                 for (int i = 0; i < p->targets.GetCount(); ++i)
                 {
                     auto *slot = p->targets[i];
-                    if (slot->width == spec.width && slot->height == spec.height && slot->color_count == color_attachment_count)
+                    if (slot->lease_owner == nullptr
+                     && slot->width == spec.width && slot->height == spec.height && slot->color_count == color_attachment_count)
                     {
+                        slot->lease_owner = this;
+                        leased_target = slot;
+                        ++p->active_leases;
                         rt = slot->rt.get();
                         return rt != nullptr;
                     }
@@ -1783,7 +1807,10 @@ void main()
                 slot->width = spec.width;
                 slot->height = spec.height;
                 slot->color_count = color_attachment_count;
+                slot->lease_owner = this;
                 slot->rt = static_cast<scene::RenderTargetOwnership &&>(created);
+                leased_target = slot;
+                ++pool->impl_->active_leases;
                 rt = slot->rt.get();
             }
             else
@@ -1801,18 +1828,7 @@ void main()
                 if (reason) *reason = ImpostorStatusReason::GpuFailed;
                 return false;
             }
-            if (pool && pool->impl_ && pool->impl_->convert_ready)
-            {
-                ImpostorCaptureScratchPool::Impl *p = pool->impl_;
-                convert_set_layout = p->convert_set_layout;
-                convert_pool = p->convert_pool;
-                convert_set = p->convert_set;
-                convert_layout = p->convert_layout;
-                convert_pipeline = p->convert_pipeline;
-                convert_cmd = p->convert_cmd;
-                convert_queue = p->convert_queue;
-                return true;
-            }
+            // 转换描述符集与命令缓冲是可变的逐次执行状态，不能由多个活跃捕获器共享。
 
             VkDescriptorSetLayoutBinding bindings[12]{};
             for (uint32_t i = 0u; i < 6u; ++i)
@@ -1913,30 +1929,18 @@ void main()
                 if (reason) *reason = ImpostorStatusReason::GpuFailed;
                 return false;
             }
-            if (pool && pool->impl_)
-            {
-                ImpostorCaptureScratchPool::Impl *p = pool->impl_;
-                p->convert_set_layout = convert_set_layout;
-                p->convert_pool = convert_pool;
-                p->convert_set = convert_set;
-                p->convert_layout = convert_layout;
-                p->convert_pipeline = convert_pipeline;
-                p->convert_cmd = owned_convert_cmd.Finish();
-                p->convert_queue = owned_convert_queue.Finish();
-                p->convert_ready = true;
-                convert_cmd = p->convert_cmd;
-                convert_queue = p->convert_queue;
-            }
-            else
-            {
-                convert_cmd = owned_convert_cmd;
-                convert_queue = owned_convert_queue;
-            }
+            convert_cmd = owned_convert_cmd;
+            convert_queue = owned_convert_queue;
             return true;
         }
 
         bool Initialize(const ImpostorGenerateSpec &new_spec, const AnsiString &model_uri, ImpostorStatusReason *reason)
         {
+            if (pool_context_mismatch)
+            {
+                if (reason) *reason = ImpostorStatusReason::InvalidSpec;
+                return false;
+            }
             if (!gc || !device || !rtm || !tm || !dev)
             {
                 if (reason) *reason = ImpostorStatusReason::GpuFailed;
@@ -1980,6 +1984,11 @@ void main()
                                    const uint32_t proxy_count,
                                    ImpostorStatusReason *reason)
         {
+            if (pool_context_mismatch)
+            {
+                if (reason) *reason = ImpostorStatusReason::InvalidSpec;
+                return false;
+            }
             if (!gc || !device || !rtm || !tm || !dev)
             {
                 if (reason) *reason = ImpostorStatusReason::GpuFailed;
@@ -2393,7 +2402,7 @@ void main()
                 channel_ptrs[ci]->SetImageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
             }
             DestroyOutputBuffers(buffers);
-            if (!ok)
+            if (!ok || !tm->WaitTextureQueue())
             {
                 if (reason) *reason = ImpostorStatusReason::GpuFailed;
                 return false;
@@ -2550,7 +2559,14 @@ void main()
         : impl_(new Impl())
     {
         impl_->gc = gc;
-        impl_->pool = pool;
+        impl_->pool = nullptr;
+        if (pool)
+        {
+            if (pool->impl_ && pool->impl_->gc == gc)
+                impl_->pool = pool;
+            else
+                impl_->pool_context_mismatch = true;
+        }
         if (gc)
         {
             impl_->device = gc->GetDevice();

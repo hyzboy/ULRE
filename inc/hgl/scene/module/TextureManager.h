@@ -252,6 +252,9 @@ public: //Format
 
 public: //Create/Chagne
 
+    /// 等待纹理队列上已提交的命令全部完成；用于采样前确认写入已对 GPU 可见。
+    bool WaitTextureQueue();
+
     vk::Texture2D *CreateTexture2D(vk::TextureData *);
     vk::Texture2D *CreateTexture2D(vk::TextureCreateInfo *ci);
 

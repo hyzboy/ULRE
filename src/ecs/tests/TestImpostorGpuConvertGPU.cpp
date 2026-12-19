@@ -453,9 +453,14 @@ namespace
                 AutoDelete<ImpostorCaptureRenderer> r2(new ImpostorCaptureRenderer(gc, &scratch_pool));
                 ok = Check(r1->Initialize(spec, kModelURI, &reason)
                         && r2->Initialize(spec, kModelURI, &reason)
-                        && scratch_pool.GetCachedTargetCount() == 1u
+                        && scratch_pool.GetCachedTargetCount() == 2u
                         && scratch_pool.GetCachedPipelineCount() == 1u,
-                           "ImpostorCaptureScratchPool reuses RT and pipelines") && ok;
+                           "ImpostorCaptureScratchPool shares immutable pipelines but leases exclusive RTs") && ok;
+                r1 = nullptr;
+                AutoDelete<ImpostorCaptureRenderer> r3(new ImpostorCaptureRenderer(gc, &scratch_pool));
+                ok = Check(r3->Initialize(spec, kModelURI, &reason)
+                        && scratch_pool.GetCachedTargetCount() == 2u,
+                           "ImpostorCaptureScratchPool reuses released RT lease") && ok;
             }
         }
         return ok;

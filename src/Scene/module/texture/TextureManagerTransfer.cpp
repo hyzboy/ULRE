@@ -94,6 +94,11 @@ bool TextureManager::CopyBufferToImage(vk::Texture *tex,VkBuffer buf,const VkBuf
     return CopyBufferToImage(&info,destinationStage);
 }
 
+bool TextureManager::WaitTextureQueue()
+{
+    return !texture_queue || texture_queue->WaitLastSubmitFence();
+}
+
 bool TextureManager::SubmitTexture(vk::TextureCmdBuffer *cmd_buf)
 {
     if(!cmd_buf||!texture_queue)

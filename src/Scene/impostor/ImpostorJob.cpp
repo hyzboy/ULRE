@@ -22,6 +22,24 @@ USE_MODULE_LOGGER(ImpostorJob)
 
 namespace hgl::scene::impostor
 {
+    struct ImpostorSnapshotStorage
+    {
+        scene::TextureManager *owner = nullptr;
+        vk::Texture2DArray *channels[kImpostorChannelCount] = {};
+        ~ImpostorSnapshotStorage()
+        {
+            if (!owner)
+                return;
+            vk::TextureOwner *texture_owner = owner;
+            for (uint32_t i = 0u; i < kImpostorChannelCount; ++i)
+                if (channels[i])
+                {
+                    texture_owner->DestroyOwnedTexture(channels[i]);
+                    channels[i] = nullptr;
+                }
+        }
+    };
+
     ImpostorSnapshot::~ImpostorSnapshot()
     {
         if (borrowed_channels)
@@ -31,18 +49,9 @@ namespace hgl::scene::impostor
                 channels[i] = nullptr;
                 channel_shares[i] = ResourceHolderShare<TextureAssetTag>();
             }
-            return;
         }
-        if (!owner)
-            return;
-        vk::TextureOwner *texture_owner = owner;
         for (uint32_t i = 0u; i < kImpostorChannelCount; ++i)
-        {
-            if (!channels[i])
-                continue;
-            texture_owner->DestroyOwnedTexture(channels[i]);
             channels[i] = nullptr;
-        }
     }
 
     bool ImpostorSnapshot::HasChannel(const ImpostorChannel channel) const
@@ -168,6 +177,8 @@ namespace hgl::scene::impostor
     bool ImpostorSnapshot::IsValid() const
     {
         if (snapshot_id == 0u || job_id == 0u || !owner)
+            return false;
+        if (!borrowed_channels && !storage)
             return false;
         if (spec.schema != kImpostorSpecSchema || spec.width == 0u || spec.height == 0u
          || !ValidateSpecChannelFormats(spec))
@@ -380,6 +391,51 @@ namespace hgl::scene::impostor
             return true;
         }
 
+        SharedPtr<ImpostorSnapshot> SnapshotCurrentStates(const Job &job)
+        {
+            const SharedPtr<ImpostorSnapshot> &building = job.building;
+            if (!building || !building->storage)
+                return SharedPtr<ImpostorSnapshot>();
+            SharedPtr<ImpostorSnapshot> version(new ImpostorSnapshot());
+            version->snapshot_id = next_snapshot_id++;
+            version->job_id = building->job_id;
+            version->spec = building->spec;
+            version->layout = building->layout;
+            version->bounds = building->bounds;
+            version->framings = building->framings;
+            version->resolved_model_path = building->resolved_model_path;
+            version->owner = building->owner;
+            version->storage = building->storage;
+            for (uint32_t i = 0u; i < kImpostorChannelCount; ++i)
+                version->channels[i] = building->channels[i];
+            version->view_states.Reserve(building->view_states.GetCount());
+            for (int i = 0; i < building->view_states.GetCount(); ++i)
+                version->view_states.Add(building->view_states[i]);
+            return version;
+        }
+
+        void PublishAliases(const Job &job, const SharedPtr<ImpostorSnapshot> &snapshot)
+        {
+            for (int ni = 0; ni < job.published_names.GetCount(); ++ni)
+            {
+                const AnsiString &alias = *job.published_names[ni];
+                bool updated = false;
+                for (int pi = 0; pi < published.GetCount(); ++pi)
+                    if (published[pi]->name == alias)
+                    {
+                        published[pi]->snapshot = snapshot;
+                        updated = true;
+                        break;
+                    }
+                if (!updated)
+                {
+                    Published *entry = published.Create();
+                    entry->name = alias;
+                    entry->snapshot = snapshot;
+                }
+            }
+        }
+
         SharedPtr<ImpostorSnapshot> InitializeSnapshotResources(Job &job)
         {
             if (!tm || !job.renderer)
@@ -397,6 +453,8 @@ namespace hgl::scene::impostor
             snapshot->bounds = job.renderer->GetBounds();
             snapshot->resolved_model_path = job.renderer->GetResolvedModelPath();
             snapshot->owner = tm;
+            snapshot->storage = SharedPtr<ImpostorSnapshotStorage>(new ImpostorSnapshotStorage());
+            snapshot->storage->owner = tm;
             snapshot->framings.Reserve(view_count);
             snapshot->view_states.Reserve(view_count);
             for (int i = 0; i < view_count; ++i)
@@ -440,6 +498,7 @@ namespace hgl::scene::impostor
                 vk::Texture2DArray *array = tm->CreateTexture2DArray(tci.Finish());
                 if (!array)
                     return SharedPtr<ImpostorSnapshot>();
+                snapshot->storage->channels[static_cast<uint32_t>(channel)] = array;
                 snapshot->channels[static_cast<uint32_t>(channel)] = array;
             }
             if (!snapshot->IsValid())
@@ -518,34 +577,17 @@ namespace hgl::scene::impostor
                     ++job.capture_invocations;
                     ++used_captures;
 
-                    if (!job.snapshot && job.building->IsValid())
+                    SharedPtr<ImpostorSnapshot> version = SnapshotCurrentStates(job);
+                    if (version && version->IsValid())
                     {
-                        job.snapshot = job.building;
-                        for (int ni = 0; ni < job.published_names.GetCount(); ++ni)
-                        {
-                            bool updated = false;
-                            for (int pi = 0; pi < published.GetCount(); ++pi)
-                            {
-                                if (published[pi]->name == *job.published_names[ni])
-                                {
-                                    published[pi]->snapshot = job.snapshot;
-                                    updated = true;
-                                    break;
-                                }
-                            }
-                            if (!updated)
-                            {
-                                Published *entry = published.Create();
-                                entry->name = *job.published_names[ni];
-                                entry->snapshot = job.snapshot;
-                            }
-                        }
+                        job.snapshot = version;
+                        PublishAliases(job, version);
                     }
                 }
 
                 if (job.completed_views >= job.total_views)
                 {
-                    SharedPtr<ImpostorSnapshot> snapshot = job.building;
+                    SharedPtr<ImpostorSnapshot> snapshot = SnapshotCurrentStates(job);
                     if (snapshot && snapshot->IsValid())
                         Publish(job, snapshot);
                 }
@@ -575,7 +617,7 @@ namespace hgl::scene::impostor
             }
             if (job.completed_views >= job.total_views)
             {
-                SharedPtr<ImpostorSnapshot> snapshot = job.building;
+                SharedPtr<ImpostorSnapshot> snapshot = SnapshotCurrentStates(job);
                 if (!snapshot || !snapshot->IsValid())
                 {
                     Fail(job, ImpostorStatusReason::GpuFailed);

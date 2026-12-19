@@ -22,8 +22,12 @@ namespace hgl::scene::impostor
 {
     struct ImpostorBillboardCamera;
 
+    struct ImpostorSnapshotStorage;
+
     struct ImpostorSnapshot
     {
+        /// 生成通道的共享所有权；同一源的多个已发布版本共享它，旧版本继续保活纹理。
+        SharedPtr<ImpostorSnapshotStorage> storage;
         uint64_t snapshot_id = 0u;
         uint64_t job_id = 0u;
         ImpostorGenerateSpec spec;
