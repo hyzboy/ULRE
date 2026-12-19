@@ -362,6 +362,8 @@ namespace hgl::scene::impostor
             AutoDelete<ImpostorCaptureRenderer> renderer;
             SharedPtr<ImpostorSnapshot> building;
             SharedPtr<ImpostorSnapshot> snapshot;
+            bool async_pending = false;
+            uint32_t async_layer = 0u;
         };
 
         struct Published
@@ -380,8 +382,91 @@ namespace hgl::scene::impostor
         uint64_t total_budget_bytes = kDefaultTotalBudgetBytes;
         uint32_t max_active_jobs = kDefaultMaxActiveJobs;
         uint32_t max_captures_per_step = 0u;
+        uint32_t max_in_flight_captures = 4u;
         uint32_t schedule_cursor = 0u;
         static constexpr uint8_t kMaxViewCaptureFailures = 3u;
+
+        uint32_t InFlightCaptureCount() const
+        {
+            uint32_t count = 0u;
+            for (int i = 0; i < jobs.GetCount(); ++i)
+                if (jobs[i]->async_pending)
+                    ++count;
+            return count;
+        }
+
+        void MarkViewFailed(Job &job, const int view_index, const ImpostorStatusReason why)
+        {
+            job.async_pending = false;
+            if (view_index >= 0 && view_index < job.view_states.GetCount())
+            {
+                job.view_states[view_index] = ImpostorViewState::Failed;
+                if (job.building && view_index < job.building->view_states.GetCount())
+                    job.building->view_states[view_index] = ImpostorViewState::Failed;
+                if (job.view_failures[view_index] < 255u)
+                    ++job.view_failures[view_index];
+            }
+            job.reason = why;
+        }
+
+        int PickNextQueuedView(Job &job)
+        {
+            int best_idx = -1;
+            float best_score = -1.0e30f;
+            for (int vi = 0; vi < job.view_states.GetCount(); ++vi)
+            {
+                if (job.view_states[vi] != ImpostorViewState::Queued)
+                    continue;
+                const float score = job.view_priorities[vi] + static_cast<float>(job.view_ages[vi]) * 0.25f;
+                if (best_idx < 0 || score > best_score + 1.0e-6f)
+                {
+                    best_idx = vi;
+                    best_score = score;
+                }
+            }
+            if (best_idx >= 0)
+                for (int vi = 0; vi < job.view_states.GetCount(); ++vi)
+                    if (vi != best_idx && job.view_states[vi] == ImpostorViewState::Queued)
+                        ++job.view_ages[vi];
+            return best_idx;
+        }
+
+        bool CompleteAsyncView(Job &job, const ImpostorCaptureRenderer::AsyncPollStatus result,
+                               const ImpostorStatusReason why)
+        {
+            const int layer_index = static_cast<int>(job.async_layer);
+            job.async_pending = false;
+            if (result == ImpostorCaptureRenderer::AsyncPollStatus::Pending)
+            {
+                job.async_pending = true;
+                return false;
+            }
+            if (result == ImpostorCaptureRenderer::AsyncPollStatus::Failed)
+            {
+                MarkViewFailed(job, layer_index, why);
+                return false;
+            }
+            job.view_states[layer_index] = ImpostorViewState::Ready;
+            if (job.building && layer_index < job.building->view_states.GetCount())
+                job.building->view_states[layer_index] = ImpostorViewState::Ready;
+            job.async_layer = 0u;
+            job.view_ages[layer_index] = 0u;
+            ++job.completed_views;
+            ++job.capture_invocations;
+            SharedPtr<ImpostorSnapshot> version = SnapshotCurrentStates(job);
+            if (version && version->IsValid())
+            {
+                job.snapshot = version;
+                PublishAliases(job, version);
+            }
+            if (job.completed_views >= job.total_views)
+            {
+                SharedPtr<ImpostorSnapshot> snapshot = SnapshotCurrentStates(job);
+                if (snapshot && snapshot->IsValid())
+                    Publish(job, snapshot);
+            }
+            return true;
+        }
 
         Job *FindJob(const uint64_t job_id)
         {
@@ -464,6 +549,7 @@ namespace hgl::scene::impostor
         {
             job.status = ImpostorStatus::Failed;
             job.reason = why;
+            job.async_pending = false;
             job.building = SharedPtr<ImpostorSnapshot>();
             job.renderer = nullptr;
         }
@@ -1282,6 +1368,120 @@ namespace hgl::scene::impostor
         return advanced;
     }
 
+    void ImpostorJobManager::SetMaxInFlightCaptures(const uint32_t max_in_flight)
+    {
+        if (impl_)
+            impl_->max_in_flight_captures = max_in_flight == 0u ? 4u : max_in_flight;
+    }
+
+    uint32_t ImpostorJobManager::GetInFlightCaptureCount() const
+    {
+        return impl_ ? impl_->InFlightCaptureCount() : 0u;
+    }
+
+    uint32_t ImpostorJobManager::StepIncremental()
+    {
+        if (!impl_)
+            return 0u;
+        uint32_t advanced = 0u;
+        uint32_t used_captures = 0u;
+        const uint32_t global_cap = impl_->max_captures_per_step > 0u
+            ? impl_->max_captures_per_step : UINT32_MAX;
+        const uint32_t in_flight_cap = impl_->max_in_flight_captures > 0u
+            ? impl_->max_in_flight_captures : 4u;
+
+        // Stage 1: poll already submitted GPU render work. No queue wait occurs here:
+        // only submissions whose render fence is already proven complete convert/publish.
+        for (int i = 0; i < impl_->jobs.GetCount(); ++i)
+        {
+            Impl::Job &job = *impl_->jobs[i];
+            if (!job.async_pending)
+                continue;
+            ImpostorStatusReason why = ImpostorStatusReason::None;
+            const ImpostorCaptureRenderer::AsyncPollStatus poll = job.renderer
+                ? job.renderer->PollCaptureViewToTextures(&why)
+                : ImpostorCaptureRenderer::AsyncPollStatus::Failed;
+            if (poll == ImpostorCaptureRenderer::AsyncPollStatus::Pending)
+                continue;
+            impl_->CompleteAsyncView(job, poll, why);
+            ++advanced;
+        }
+
+        const int job_count = impl_->jobs.GetCount();
+        if (job_count <= 0)
+            return advanced;
+        const int start = static_cast<int>(impl_->schedule_cursor % static_cast<uint32_t>(job_count));
+        for (int offset = 0; offset < job_count; ++offset)
+        {
+            if (used_captures >= global_cap
+             || impl_->InFlightCaptureCount() >= in_flight_cap)
+                break;
+            const int index = (start + offset) % job_count;
+            Impl::Job &job = *impl_->jobs[index];
+            if (job.status != ImpostorStatus::Queued && job.status != ImpostorStatus::Capturing)
+                continue;
+            if (job.async_pending)
+                continue;
+
+            if (job.request.spec.strategy != ImpostorGenerationStrategy::OnDemand)
+            {
+                uint32_t local_used = 0u;
+                impl_->Advance(job, global_cap - used_captures, local_used);
+                used_captures += local_used;
+                ++advanced;
+                continue;
+            }
+
+            if (job.status == ImpostorStatus::Queued)
+            {
+                job.renderer = new ImpostorCaptureRenderer(impl_->gc, impl_->scratch_pool);
+                ImpostorStatusReason reason = ImpostorStatusReason::None;
+                const bool init_ok = (job.request.proxies && job.request.proxies->GetCount() > 0)
+                    ? job.renderer->InitializeFromProxies(job.request.spec, *job.request.proxies, &reason)
+                    : job.renderer->Initialize(job.request.spec, job.request.model_uri, &reason);
+                if (!init_ok)
+                {
+                    impl_->Fail(job, reason);
+                    ++advanced;
+                    continue;
+                }
+                SharedPtr<ImpostorSnapshot> building = impl_->InitializeSnapshotResources(job);
+                if (!building)
+                {
+                    impl_->Fail(job, ImpostorStatusReason::GpuFailed);
+                    ++advanced;
+                    continue;
+                }
+                job.building = building;
+                job.status = ImpostorStatus::Capturing;
+                ++used_captures;
+                ++advanced;
+                if (used_captures >= global_cap || impl_->InFlightCaptureCount() >= in_flight_cap)
+                    continue;
+            }
+
+            const int best_idx = impl_->PickNextQueuedView(job);
+            if (best_idx < 0)
+                continue;
+            const uint32_t layer = static_cast<uint32_t>(best_idx);
+            job.view_states[best_idx] = ImpostorViewState::Capturing;
+            job.building->view_states[best_idx] = ImpostorViewState::Capturing;
+            ImpostorStatusReason reason = ImpostorStatusReason::None;
+            ++job.capture_attempts;
+            ++used_captures;
+            ++advanced;
+            if (!job.renderer->StartCaptureViewToTextures(layer, job.building->channels, &reason))
+            {
+                impl_->MarkViewFailed(job, best_idx, reason);
+                continue;
+            }
+            job.async_pending = true;
+            job.async_layer = layer;
+        }
+        impl_->schedule_cursor = static_cast<uint32_t>((start + 1) % job_count);
+        return advanced;
+    }
+
     bool ImpostorJobManager::Cancel(const uint64_t job_id)
     {
         if (!impl_)
@@ -1291,6 +1491,19 @@ namespace hgl::scene::impostor
             return false;
         if (job->status != ImpostorStatus::Queued && job->status != ImpostorStatus::Capturing)
             return false;
+        // Cancel is an explicit synchronous boundary: finish any already submitted
+        // render before tearing down the renderer/scratch target.
+        if (job->async_pending && job->renderer)
+        {
+            while (job->renderer->HasPendingCaptureView())
+            {
+                ImpostorStatusReason ignored = ImpostorStatusReason::None;
+                const auto poll = job->renderer->PollCaptureViewToTextures(&ignored);
+                if (poll != ImpostorCaptureRenderer::AsyncPollStatus::Pending)
+                    break;
+            }
+            job->async_pending = false;
+        }
         impl_->CancelJob(*job);
         return true;
     }
@@ -1299,15 +1512,17 @@ namespace hgl::scene::impostor
     {
         if (!impl_)
             return 0u;
-        uint32_t count = 0u;
+        ValueArray<uint64_t> active_ids;
         for (int i = 0; i < impl_->jobs.GetCount(); ++i)
         {
             Impl::Job *job = impl_->jobs[i];
-            if (job->status != ImpostorStatus::Queued && job->status != ImpostorStatus::Capturing)
-                continue;
-            impl_->CancelJob(*job);
-            ++count;
+            if (job->status == ImpostorStatus::Queued || job->status == ImpostorStatus::Capturing)
+                active_ids.Add(job->id);
         }
+        uint32_t count = 0u;
+        for (int i = 0; i < active_ids.GetCount(); ++i)
+            if (Cancel(active_ids[i]))
+                ++count;
         return count;
     }
 

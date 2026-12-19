@@ -884,6 +884,9 @@ void main()
         vk::ComputeCmdBuffer *convert_cmd = nullptr;
         vk::Queue *convert_queue = nullptr;
         bool initialized = false;
+        bool async_render_pending = false;
+        uint32_t async_render_layer = 0u;
+        vk::Texture2DArray *async_render_channels[6] = {};
 
         void DestroyGpu()
         {
@@ -2037,7 +2040,8 @@ void main()
             return true;
         }
 
-        bool RenderView(const uint32_t layer, const ImpostorViewFraming &f, ImpostorStatusReason *reason)
+        bool RenderView(const uint32_t layer, const ImpostorViewFraming &f, ImpostorStatusReason *reason,
+                        const bool wait_for_render = true)
         {
             if (!initialized || !rt || layer >= static_cast<uint32_t>(layout.views.GetCount()))
             {
@@ -2168,7 +2172,7 @@ void main()
             cmd->EndRenderingPresent(rt);
             rt->EndRender();
             const vk::SubmitResult sub = rt->SubmitDetailed();
-            if (!sub.IsSubmitted() || !rt->WaitQueue())
+            if (!sub.IsSubmitted() || (wait_for_render && !rt->WaitQueue()))
             {
                 if (reason) *reason = ImpostorStatusReason::GpuFailed;
                 return false;
@@ -2422,6 +2426,55 @@ void main()
                 return false;
             }
             return true;
+        }
+
+        bool StartCaptureViewToTextures(const uint32_t layer,
+                                        vk::Texture2DArray *const *out_channels,
+                                        ImpostorStatusReason *reason)
+        {
+            if (async_render_pending)
+            {
+                if (reason) *reason = ImpostorStatusReason::ResourceNotReady;
+                return false;
+            }
+            if (!initialized || !out_channels || layer >= static_cast<uint32_t>(layout.views.GetCount()))
+            {
+                if (reason) *reason = ImpostorStatusReason::InvalidSpec;
+                return false;
+            }
+            ImpostorViewFraming f;
+            if (!ComputeImpostorViewFraming(layout.views[layer], bounds, f))
+            {
+                if (reason) *reason = ImpostorStatusReason::InvalidSpec;
+                return false;
+            }
+            if (!RenderView(layer, f, reason, false))
+                return false;
+            async_render_layer = layer;
+            for (uint32_t i = 0u; i < 6u; ++i)
+                async_render_channels[i] = out_channels[i];
+            async_render_pending = true;
+            return true;
+        }
+
+        ImpostorCaptureRenderer::AsyncPollStatus PollCaptureViewToTextures(ImpostorStatusReason *reason)
+        {
+            if (!async_render_pending)
+            {
+                if (reason) *reason = ImpostorStatusReason::None;
+                return ImpostorCaptureRenderer::AsyncPollStatus::Ready;
+            }
+            vk::Queue *render_queue = rt ? rt->GetQueue() : nullptr;
+            if (!render_queue || !rt->HasValidQueueSubmission()
+             || !render_queue->IsSubmissionComplete(rt->GetLastQueueSubmission()))
+                return ImpostorCaptureRenderer::AsyncPollStatus::Pending;
+
+            async_render_pending = false;
+            // Texture-array publication still uses TextureManager's synchronously
+            // fenced transfer path; report it as the explicit conversion fallback.
+            if (!GpuConvertAndPublish(async_render_layer, async_render_channels, reason))
+                return ImpostorCaptureRenderer::AsyncPollStatus::Failed;
+            return ImpostorCaptureRenderer::AsyncPollStatus::Ready;
         }
 
         bool CaptureViewToTextures(const uint32_t layer,
@@ -2718,6 +2771,27 @@ void main()
     {
         if (out_reason) *out_reason = ImpostorStatusReason::None;
         return impl_ && impl_->CaptureViewToTextures(layer, channels, out_reason);
+    }
+
+    bool ImpostorCaptureRenderer::StartCaptureViewToTextures(const uint32_t layer,
+                                                             vk::Texture2DArray *const *channels,
+                                                             ImpostorStatusReason *out_reason)
+    {
+        if (out_reason) *out_reason = ImpostorStatusReason::None;
+        return impl_ && impl_->StartCaptureViewToTextures(layer, channels, out_reason);
+    }
+
+    ImpostorCaptureRenderer::AsyncPollStatus ImpostorCaptureRenderer::PollCaptureViewToTextures(
+        ImpostorStatusReason *out_reason)
+    {
+        if (out_reason) *out_reason = ImpostorStatusReason::None;
+        return impl_ ? impl_->PollCaptureViewToTextures(out_reason)
+                     : AsyncPollStatus::Failed;
+    }
+
+    bool ImpostorCaptureRenderer::HasPendingCaptureView() const
+    {
+        return impl_ && impl_->async_render_pending;
     }
 }
 

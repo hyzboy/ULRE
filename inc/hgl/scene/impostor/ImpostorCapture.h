@@ -188,6 +188,22 @@ namespace hgl::scene::impostor
                                    vk::Texture2DArray *const *channels,
                                    ImpostorStatusReason *out_reason = nullptr);
 
+        enum class AsyncPollStatus : uint8_t
+        {
+            Pending = 0,
+            Ready = 1,
+            Failed = 2,
+        };
+
+        /// Submit one view's render without waiting for its queue fence.
+        /// Completion is polled via PollCaptureViewToTextures; the GPU convert and
+        /// texture-queue publish remain a synchronous fallback at completion time.
+        bool StartCaptureViewToTextures(const uint32_t layer,
+                                        vk::Texture2DArray *const *channels,
+                                        ImpostorStatusReason *out_reason = nullptr);
+        AsyncPollStatus PollCaptureViewToTextures(ImpostorStatusReason *out_reason = nullptr);
+        bool HasPendingCaptureView() const;
+
     private:
         struct Impl;
         mutable AutoDelete<Impl> impl_;

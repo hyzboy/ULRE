@@ -123,6 +123,15 @@ namespace hgl::scene::impostor
 
         uint64_t Submit(const ImpostorJobRequest &request, ImpostorStatusReason *out_reason = nullptr);
         uint32_t Step();
+        /// Non-blocking capture step: submits per-view render work without waiting
+        /// for its queue fence, then polls ready submissions and publishes them.
+        /// On-demand views advance through this path; full-bake jobs keep the
+        /// synchronous fallback. Texture conversion/publication is still fenced
+        /// by TextureManager when a ready view is completed.
+        uint32_t StepIncremental();
+        /// Maximum concurrently submitted render captures across jobs (0 resets default 4).
+        void SetMaxInFlightCaptures(uint32_t max_in_flight);
+        uint32_t GetInFlightCaptureCount() const;
         bool Cancel(uint64_t job_id);
         uint32_t CancelAll();
         bool Retry(uint64_t job_id, uint64_t *out_new_job_id = nullptr, ImpostorStatusReason *out_reason = nullptr);

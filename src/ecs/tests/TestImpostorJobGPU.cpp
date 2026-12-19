@@ -420,6 +420,57 @@ int main()
             }
         }
 
+        // I33: incremental submit/poll advances two busy on-demand jobs fairly with a bounded in-flight cap.
+        {
+            ImpostorJobManager incremental(gc);
+            incremental.SetBudget(128ull * 1024ull * 1024ull, 4u);
+            incremental.SetMaxInFlightCaptures(1u);
+            ImpostorGenerateSpec inc_spec = fixed_spec;
+            inc_spec.views.distribution = ImpostorViewDistribution::HorizontalRing;
+            inc_spec.views.azimuth_count = 4u;
+            inc_spec.views.elevation_count = 1u;
+            inc_spec.width = 32u;
+            inc_spec.height = 32u;
+            inc_spec.strategy = ImpostorGenerationStrategy::OnDemand;
+            inc_spec.name = "IncrementalA";
+            ImpostorJobRequest inc_req = MakeRequest(inc_spec, 2u);
+            const uint64_t inc_a = incremental.Submit(inc_req, &reason);
+            inc_spec.name = "IncrementalB";
+            inc_req.spec = inc_spec;
+            const uint64_t inc_b = incremental.Submit(inc_req, &reason);
+            ok = Check(inc_a != 0u && inc_b != 0u, "submit incremental on-demand jobs") && ok;
+            ok = Check(incremental.RequestView(inc_a, 0u, 1.0f)
+                    && incremental.RequestView(inc_a, 1u, 1.0f)
+                    && incremental.RequestView(inc_b, 0u, 1.0f),
+                       "queue incremental directions") && ok;
+            uint32_t ticks = 0u;
+            ImpostorJobInfo inc_info_a, inc_info_b;
+            bool saw_pending_before_ready = false;
+            while (ticks < 20000u && ok)
+            {
+                ++ticks;
+                incremental.StepIncremental();
+                ok = Check(incremental.GetInFlightCaptureCount() <= 1u,
+                           "in-flight capture cap respected") && ok;
+                if (incremental.GetInFlightCaptureCount() == 1u)
+                {
+                    incremental.GetJob(inc_a, inc_info_a);
+                    if (inc_info_a.ready_views == 0u)
+                        saw_pending_before_ready = true;
+                }
+                const bool done_a = incremental.GetJob(inc_a, inc_info_a) && inc_info_a.ready_views == 2u;
+                const bool done_b = incremental.GetJob(inc_b, inc_info_b) && inc_info_b.ready_views == 1u;
+                if (done_a && done_b)
+                    break;
+            }
+            ok = Check(saw_pending_before_ready && ticks < 20000u
+                    && inc_info_a.ready_views == 2u && inc_info_b.ready_views == 1u
+                    && incremental.GetInFlightCaptureCount() == 0u,
+                       "incremental captures complete with pending state and no starvation") && ok;
+            incremental.Cancel(inc_a);
+            incremental.Cancel(inc_b);
+        }
+
         // Manager scope destruction with active work must not publish or leave dangling resources.
         {
             ImpostorJobManager scoped(gc);
