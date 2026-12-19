@@ -1,5 +1,9 @@
 #include<hgl/ecs/support/impostor/ImpostorBillboardBatch.h>
 
+#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/components/GeometryData.h>
+#include<hgl/ecs/support/transform/TransformAccessor.h>
+#include<hgl/scene/asset/PrimitiveAsset.h>
 #include<hgl/scene/core/GraphicsContext.h>
 #include<hgl/scene/core/CredentialRetireBook.h>
 #include<hgl/scene/module/BufferManager.h>
@@ -241,6 +245,7 @@ namespace hgl::ecs
                 row.center_half[2] = framing.center.z; row.center_half[3] = framing.half_extent;
                 row.depth_range[0] = framing.depth_min; row.depth_range[1] = framing.depth_max;
                 row.depth_range[2] = depth_has_coverage ? 1.0f : 0.0f;
+                row.depth_range[3] = snapshot->spec.alpha_cutoff;
                 meta.Add(row);
             }
             BufferManager *bm = graphics_ ? graphics_->GetBufferManager() : nullptr;
@@ -717,6 +722,37 @@ namespace hgl::ecs
             const ViewSlot &slot = views_.GetData()[v];
             pipeline_->SetBatchEnabled(slot.batch_index, enabled_ && static_cast<uint32_t>(v) == bound_view_);
         }
+    }
+
+    bool CollectImpostorCaptureProxies(ECSContext *world,
+                                       const EntityID *entities,
+                                       const uint32_t entity_count,
+                                       ManagedArray<scene::impostor::ImpostorCaptureProxy> &out_proxies)
+    {
+        out_proxies.Clear();
+        if (!world || !entities || entity_count == 0u)
+            return false;
+        for (uint32_t i = 0u; i < entity_count; ++i)
+        {
+            const EntityID eid = entities[i];
+            if (!eid.IsValid() || !world->GetEntity(eid))
+                continue;
+            const GeometryData *gd = world->GetGeometryData(eid);
+            if (!gd)
+                continue;
+            const auto asset_view = gd->BorrowPrimitiveAsset();
+            const scene::PrimitiveAsset *asset = asset_view.Get();
+            scene::Geometry *geo = asset ? asset->GetGeometry() : nullptr;
+            const mtl::MaterialRecipe *recipe = gd->GetAssetMaterialRecipe();
+            if (!geo || !recipe)
+                continue;
+            scene::impostor::ImpostorCaptureProxy *proxy = out_proxies.Create();
+            proxy->geometry = geo;
+            proxy->recipe = *recipe;
+            const TransformAccessor ta = world->Spatial().GetTransformByEntity(eid);
+            proxy->world_matrix = ta.IsValid() ? ta.GetWorldMatrix() : glm::mat4(1.0f);
+        }
+        return out_proxies.GetCount() > 0;
     }
 
     const ImpostorBillboardBatch::InstanceState *ImpostorBillboardBatch::GetInstanceState(const uint32_t index) const

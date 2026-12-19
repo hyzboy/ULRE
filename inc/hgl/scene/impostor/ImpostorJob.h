@@ -50,6 +50,8 @@ namespace hgl::scene::impostor
     {
         ImpostorGenerateSpec spec;
         AnsiString model_uri;
+        /// 可选的代理列表捕获源（非空且非零时优先于 model_uri，支持多实体 Prefab 与静态姿态）。
+        SharedPtr<ManagedArray<ImpostorCaptureProxy>> proxies;
         uint32_t views_per_step = 1u;
         uint64_t max_bytes = 128ull * 1024ull * 1024ull;
     };

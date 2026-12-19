@@ -364,7 +364,10 @@ namespace hgl::scene::impostor
             {
                 job.renderer = new ImpostorCaptureRenderer(gc, scratch_pool);
                 ImpostorStatusReason reason = ImpostorStatusReason::None;
-                if (!job.renderer->Initialize(job.request.spec, job.request.model_uri, &reason))
+                const bool init_ok = (job.request.proxies && job.request.proxies->GetCount() > 0)
+                    ? job.renderer->InitializeFromProxies(job.request.spec, *job.request.proxies, &reason)
+                    : job.renderer->Initialize(job.request.spec, job.request.model_uri, &reason);
+                if (!init_ok)
                 {
                     Fail(job, reason);
                     return false;
@@ -412,7 +415,9 @@ namespace hgl::scene::impostor
                              ImpostorStatusReason *reason) const
         {
             const ImpostorGenerateSpec &spec = request.spec;
-            if (spec.schema != kImpostorSpecSchema || spec.name.IsEmpty() || request.model_uri.IsEmpty()
+            const bool has_proxies = request.proxies && request.proxies->GetCount() > 0;
+            if (spec.schema != kImpostorSpecSchema || spec.name.IsEmpty()
+             || (!has_proxies && request.model_uri.IsEmpty())
              || spec.width == 0u || spec.height == 0u || spec.width > 4096u || spec.height > 4096u
              || !ValidateSpecChannelFormats(spec)
              || !hgl::math::IsFiniteValue(spec.alpha_cutoff)

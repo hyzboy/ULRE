@@ -2,6 +2,12 @@
 #include<hgl/ecs/core/Context.h>
 #include<hgl/scene/core/GraphicsContext.h>
 #include<hgl/scene/impostor/ImpostorJob.h>
+#include<hgl/scene/mesh/LoadStaticMesh.h>
+#include<hgl/scene/mesh/StaticMesh.h>
+#include<hgl/scene/asset/AssetSourceMount.h>
+#include<hgl/scene/asset/GeometryAssetRegistry.h>
+#include<hgl/filesystem/FileSystem.h>
+#include<hgl/utf.h>
 #include<hgl/vk/VKTexture.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/Logger.h>
@@ -193,6 +199,52 @@ int main()
         ok = Check(manager.ReleaseJob(missing_job) && !manager.GetJob(missing_job, info), "ReleaseJob removes finished job") && ok;
         ok = Check(manager.PruneFinishedJobs() >= 1u && !manager.GetJob(dup_a, info), "PruneFinishedJobs clears finished history") && ok;
         ok = Check(manager.HasPublishedSnapshot("JobDup") && manager.UnpublishSnapshot("JobDup") && !manager.HasPublishedSnapshot("JobDup"), "UnpublishSnapshot removes published entry") && ok;
+
+        // Multi-proxy capture source without model_uri (Prefab / posed proxy composition).
+        {
+            OSString resolved = ToOSString("pack(res):FlightHelmet.ModelAsset/FlightHelmet.model");
+            OSString physical;
+            if (scene::ResolveAssetPhysicalPath(resolved, physical) && !physical.IsEmpty())
+                resolved = physical;
+            const OSString model_dir = filesystem::GetParentPath(resolved, false);
+            scene::SelfContainedModelMaterials mats;
+            ManagedArray<scene::PrimitiveAsset> prims;
+            ManagedArray<scene::StaticMeshNode> mesh_nodes;
+            ValueArray<int32_t> mesh_roots;
+            scene::GeometryVertexFormat gvf{
+                { graph::VertexSemantic::Position, VF_V3F },
+                { graph::VertexSemantic::TexCoord, VF_V2HF },
+                { graph::VertexSemantic::Normal, VF_V2UN8 },
+            };
+            const bool loaded = scene::BuildSelfContainedModelMaterials(*gc, resolved, mats)
+                             && !mats.HasErrors()
+                             && gc->GetGeometryAssetRegistry()
+                             && mats.fallback
+                             && scene::LoadModelAsPrimitiveAssets(gc->GetDevice(), gc->GetGeometryAssetRegistry(),
+                                                                  gvf, mats.fallback, resolved, model_dir,
+                                                                  prims, mesh_nodes, mesh_roots,
+                                                                  mats.table.data(), static_cast<uint32_t>(mats.table.size()));
+            ok = Check(loaded && prims.GetCount() > 0 && !mats.recipes.empty(), "load proxies source") && ok;
+            if (loaded && prims.GetCount() > 0 && !mats.recipes.empty())
+            {
+                SharedPtr<ManagedArray<ImpostorCaptureProxy>> proxies(new ManagedArray<ImpostorCaptureProxy>());
+                ImpostorCaptureProxy *p0 = proxies->Create();
+                p0->geometry = prims[0]->GetGeometry();
+                const int32_t m0 = prims[0]->GetMaterialIndex();
+                p0->recipe = mats.recipes[(m0 >= 0 && static_cast<size_t>(m0) < mats.recipes.size()) ? m0 : 0];
+                p0->world_matrix = glm::mat4(1.0f);
+
+                ImpostorJobRequest proxy_req;
+                proxy_req.spec = fixed_spec;
+                proxy_req.spec.name = "JobProxySource";
+                proxy_req.proxies = proxies;
+                proxy_req.views_per_step = 4u;
+                const uint64_t proxy_job = manager.Submit(proxy_req, &reason);
+                ok = Check(proxy_job != 0u && manager.Step() >= 1u, "proxy job submit & step") && ok;
+                SharedPtr<ImpostorSnapshot> proxy_snap = manager.GetPublishedSnapshot("JobProxySource");
+                ok = Check(proxy_snap && proxy_snap->IsValid(), "proxy job published valid snapshot") && ok;
+            }
+        }
 
         // Manager scope destruction with active work must not publish or leave dangling resources.
         {

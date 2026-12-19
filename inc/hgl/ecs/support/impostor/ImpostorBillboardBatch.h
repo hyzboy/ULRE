@@ -1,8 +1,10 @@
 #pragma once
 
 #include<hgl/ecs/support/instance/InstanceRenderPipeline.h>
+#include<hgl/ecs/core/entity/EntityHandle.h>
 #include<hgl/core/ResourceHandle.h>
 #include<hgl/scene/impostor/ImpostorBillboard.h>
+#include<hgl/scene/impostor/ImpostorCapture.h>
 #include<hgl/type/ValueArray.h>
 #include<hgl/type/Smart.h>
 #include<hgl/type/String.h>
@@ -139,4 +141,10 @@ namespace hgl::ecs
         // 布局：[view_index * capacity_ + instance_index]
         ValueArray<InstanceState> view_states_;
     };
+
+    /// 从一组 ECS 实体（如 Prefab 组合体或静态姿态实体）收集静态 Impostor 捕获代理。
+    bool CollectImpostorCaptureProxies(ECSContext *world,
+                                       const EntityID *entities,
+                                       uint32_t entity_count,
+                                       ManagedArray<scene::impostor::ImpostorCaptureProxy> &out_proxies);
 }

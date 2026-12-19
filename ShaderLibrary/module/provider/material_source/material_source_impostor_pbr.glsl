@@ -61,8 +61,9 @@ MaterialSourceOutput EvalMaterialSource(MaterialSourceInput source_input)
     material_result.sheenColor = vec3(0.0);
     material_result.sheenRoughness = 0.0;
     material_result.anisotropy = 0.0;
-    material_result.subsurfacePower = 0.0;
-    material_result.thickness = 0.0;
+    const float subsurf = clamp(1.0 - material_sample.a, 0.0, 1.0);
+    material_result.subsurfacePower = subsurf;
+    material_result.thickness = subsurf;
     return material_result;
 }
 

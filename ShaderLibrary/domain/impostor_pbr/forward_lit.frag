@@ -19,7 +19,7 @@
 #include "module/provider/specular_light/specular_light_cook_torrance.glsl"
 #include "module/provider/clearcoat_light/clearcoat_light_none.glsl"
 #include "module/provider/sheen_light/sheen_light_none.glsl"
-#include "module/provider/subsurface_light/subsurface_light_none.glsl"
+#include "module/provider/subsurface_light/subsurface_light_wrap.glsl"
 #include "module/provider/shadow/shadow_pcf.glsl"
 #include "module/provider/ambient_occlusion/ambient_occlusion_identity.glsl"
 #include "module/provider/lighting_model/lighting_model_pbr.glsl"
@@ -61,7 +61,10 @@ void main()
     si.styleID = 0u;
 
     const SurfaceOutput surface = EvalSurface(si, materialDataIndex);
-#if defined(HGL_ALPHA_TEST) || defined(HGL_ALPHA_DITHER)
+#if defined(HGL_ALPHA_TEST)
+    if (EvalAlpha(si, materialDataIndex) < impostor_ctx.meta.depth_range.w)
+        discard;
+#elif defined(HGL_ALPHA_DITHER)
     HGLApplyAlpha(EvalAlpha(si, materialDataIndex));
 #endif
 
@@ -75,5 +78,5 @@ void main()
 
     const vec4 finalColor =
         EvalPassEnvironment(PassEnvironmentInput(si, surface, materialDataIndex));
-    WriteMaterialOutput(HGLComposeColor(finalColor));
+    WriteMaterialOutput(finalColor);
 }

@@ -2,13 +2,16 @@
 
 #include<hgl/scene/impostor/ImpostorTypes.h>
 #include<hgl/scene/impostor/ImpostorViews.h>
+#include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/type/String.h>
 #include<hgl/type/Smart.h>
 #include<hgl/type/ManagedArray.h>
 #include<hgl/type/ValueArray.h>
+#include<glm/glm.hpp>
 
 namespace hgl::scene
 {
+    class Geometry;
     class GraphicsContext;
 }
 
@@ -101,6 +104,13 @@ namespace hgl::scene::impostor
         return true;
     }
 
+    struct ImpostorCaptureProxy
+    {
+        scene::Geometry *geometry = nullptr;
+        mtl::MaterialRecipe recipe;
+        glm::mat4 world_matrix{ 1.0f };
+    };
+
     class ImpostorCaptureScratchPool final
     {
     public:
@@ -133,6 +143,16 @@ namespace hgl::scene::impostor
         bool Initialize(const ImpostorGenerateSpec &spec,
                         const AnsiString &model_uri,
                         ImpostorStatusReason *out_reason = nullptr);
+
+        /// 直接从调用方提供的静态渲染代理列表初始化捕获（支持 ECS 实体子树 / Prefab
+        /// 组合体及指定静态姿态网格，不强制要求外部 `.model` 文件）。
+        bool InitializeFromProxies(const ImpostorGenerateSpec &spec,
+                                   const ImpostorCaptureProxy *proxies,
+                                   uint32_t proxy_count,
+                                   ImpostorStatusReason *out_reason = nullptr);
+        bool InitializeFromProxies(const ImpostorGenerateSpec &spec,
+                                   const ManagedArray<ImpostorCaptureProxy> &proxies,
+                                   ImpostorStatusReason *out_reason = nullptr);
 
         bool IsInitialized() const;
         int GetViewCount() const;

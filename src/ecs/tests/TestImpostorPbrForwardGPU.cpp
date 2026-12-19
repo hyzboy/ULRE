@@ -76,7 +76,10 @@ namespace
     SharedPtr<ImpostorSnapshot> MakeSyntheticPbrSnapshot(TextureManager *tm, const char *name,
                                                          const bool with_depth,
                                                          const uint8_t base_r, const uint8_t base_g,
-                                                         const uint8_t base_b, const uint8_t metallic)
+                                                         const uint8_t base_b, const uint8_t metallic,
+                                                         const uint8_t base_alpha = 255u,
+                                                         const uint8_t material_alpha = 255u,
+                                                         const float alpha_cutoff = 0.5f)
     {
         ImpostorGenerateSpec spec;
         spec.schema = kImpostorSpecSchema;
@@ -87,6 +90,7 @@ namespace
         spec.views.azimuth_count = 4u;
         spec.width = kTexSize;
         spec.height = kTexSize;
+        spec.alpha_cutoff = alpha_cutoff;
 
         ImpostorViewLayout layout;
         if (!BuildImpostorViewLayout(spec.views, layout))
@@ -141,9 +145,9 @@ namespace
                     uint8_t shaded[4] = { 0u, 0u, 0u, 0u };
                     if (inside)
                     {
-                        base[0] = base_r; base[1] = base_g; base[2] = base_b; base[3] = 255u;
+                        base[0] = base_r; base[1] = base_g; base[2] = base_b; base[3] = base_alpha;
                         normal_px[0] = nr; normal_px[1] = ng; normal_px[2] = nb; normal_px[3] = 255u;
-                        material[0] = 128u; material[1] = metallic; material[2] = 255u; material[3] = 255u;
+                        material[0] = 128u; material[1] = metallic; material[2] = 255u; material[3] = material_alpha;
                         emissive[0] = 13u; emissive[1] = 6u; emissive[2] = 0u; emissive[3] = 10u;
                         const bool left = x < kTexSize / 2u;
                         const bool top = y < kTexSize / 2u;
@@ -705,6 +709,98 @@ namespace
         depth.SetEnabled(false);
         return ok;
     }
+
+    bool TestAlphaCutoffAndSubsurface(GraphicsContext *graphics, ECSContext *world, IRenderTarget *target,
+                                      InstanceRenderPipeline *pipeline, CameraComponent *camera, LightSystem *light)
+    {
+        bool ok = true;
+        TextureManager *tm = graphics->GetTextureManager();
+        // base_alpha=102 (~0.40): kept with cutoff=0.25, discarded with cutoff=0.75.
+        SharedPtr<ImpostorSnapshot> pass_snap =
+            MakeSyntheticPbrSnapshot(tm, "PbrCutoffPass", false, 200u, 220u, 180u, 0u, 102u, 255u, 0.25f);
+        SharedPtr<ImpostorSnapshot> cull_snap =
+            MakeSyntheticPbrSnapshot(tm, "PbrCutoffCull", false, 200u, 220u, 180u, 0u, 102u, 255u, 0.75f);
+        // Subsurface foliage test: material_alpha=0 -> subsurface=1.0, backlit by main light.
+        SharedPtr<ImpostorSnapshot> subsurf_snap =
+            MakeSyntheticPbrSnapshot(tm, "PbrSubsurf", false, 80u, 220u, 80u, 0u, 255u, 0u, 0.5f);
+        SharedPtr<ImpostorSnapshot> opaque_leaf_snap =
+            MakeSyntheticPbrSnapshot(tm, "PbrOpaqueLeaf", false, 80u, 220u, 80u, 0u, 255u, 255u, 0.5f);
+        ok = Check(pass_snap && cull_snap && subsurf_snap && opaque_leaf_snap, "cutoff/subsurface snapshots") && ok;
+        if (!ok)
+            return false;
+
+        const glm::vec3 cam_pos(0.0f, 8.0f, 0.0f);
+        const glm::vec3 cam_target(0.0f, 0.0f, 0.0f);
+        const glm::vec3 cam_up(0.0f, 0.0f, 1.0f);
+        const glm::mat4 proj = math::PerspectiveMatrixReversedZ(45.0f, 1.0f, 0.1f, 50.0f);
+        const glm::mat4 view = math::LookAtMatrix(
+            math::Vector3f(cam_pos.x, cam_pos.y, cam_pos.z),
+            math::Vector3f(0.0f), math::Vector3f(cam_up.x, cam_up.y, cam_up.z));
+        ConfigureCamera(camera, target, cam_pos, cam_target, cam_up, glm::vec3(0.0f, -1.0f, 0.0f), proj);
+        const glm::mat4 vp = proj * view;
+
+        ImpostorBillboardCamera bb{};
+        bb.position = cam_pos;
+        bb.forward = glm::vec3(0.0f, -1.0f, 0.0f);
+        const glm::mat4 model(1.0f);
+
+        int px = 0, py = 0;
+        ok = Check(ProjectUVToPixel(vp, pass_snap->layout.views[1], pass_snap->framings[1], model, 0.5f, 0.5f, px, py),
+                   "center pixel projection") && ok;
+
+        if (EnvironmentManager *env = graphics->GetEnvironmentManager())
+            env->SetAmbientProvider(graph::kEnvProfileDefault, "ambient_light_none");
+        SetMainLight(light, glm::vec3(0.0f, 1.0f, 0.0f), 2.5f, 1.0f, 1.0f, 1.0f);
+        {
+            ImpostorBillboardBatch pass_batch(graphics, pipeline, pass_snap, "CutoffPassBatch", 1u);
+            ok = Check(pass_batch.IsValid() && pass_batch.AddInstance(model) == 0u
+                    && pass_batch.UpdateForCamera(bb), "cutoff pass batch") && ok;
+            Readback rb;
+            ok = RenderAndRead(world, camera, target, rb) && ok;
+            if (rb.valid)
+            {
+                const Rgb c = PixelColor(rb, static_cast<uint32_t>(px), static_cast<uint32_t>(py));
+                ok = Check(c.r > 0.1f || c.g > 0.1f, "alpha=0.40 kept when alpha_cutoff=0.25") && ok;
+            }
+        }
+        {
+            ImpostorBillboardBatch cull_batch(graphics, pipeline, cull_snap, "CutoffCullBatch", 1u);
+            ok = Check(cull_batch.IsValid() && cull_batch.AddInstance(model) == 0u
+                    && cull_batch.UpdateForCamera(bb), "cutoff cull batch") && ok;
+            Readback rb;
+            ok = RenderAndRead(world, camera, target, rb) && ok;
+            if (rb.valid)
+            {
+                const Rgb c = PixelColor(rb, static_cast<uint32_t>(px), static_cast<uint32_t>(py));
+                ok = Check(c.r < 0.02f && c.g < 0.02f && c.b < 0.02f, "alpha=0.40 discarded when alpha_cutoff=0.75") && ok;
+            }
+        }
+
+        // Backlight along -Y (light shining from behind model toward camera at +Y) with zero ambient.
+        SetMainLight(light, glm::vec3(0.0f, -1.0f, 0.0f), 3.0f, 1.0f, 1.0f, 1.0f);
+        float opaque_g = 0.0f;
+        float subsurf_g = 0.0f;
+        {
+            ImpostorBillboardBatch leaf_opaque(graphics, pipeline, opaque_leaf_snap, "LeafOpaqueBatch", 1u);
+            ok = Check(leaf_opaque.IsValid() && leaf_opaque.AddInstance(model) == 0u
+                    && leaf_opaque.UpdateForCamera(bb), "opaque leaf batch") && ok;
+            Readback rb;
+            ok = RenderAndRead(world, camera, target, rb) && ok;
+            if (rb.valid)
+                opaque_g = PixelColor(rb, static_cast<uint32_t>(px), static_cast<uint32_t>(py)).g;
+        }
+        {
+            ImpostorBillboardBatch leaf_sub(graphics, pipeline, subsurf_snap, "LeafSubsurfBatch", 1u);
+            ok = Check(leaf_sub.IsValid() && leaf_sub.AddInstance(model) == 0u
+                    && leaf_sub.UpdateForCamera(bb), "subsurf leaf batch") && ok;
+            Readback rb;
+            ok = RenderAndRead(world, camera, target, rb) && ok;
+            if (rb.valid)
+                subsurf_g = PixelColor(rb, static_cast<uint32_t>(px), static_cast<uint32_t>(py)).g;
+        }
+        ok = Check(subsurf_g > opaque_g + 0.05f, "subsurface transmits backlight through impostor foliage") && ok;
+        return ok;
+    }
 }
 
 int main()
@@ -749,6 +845,7 @@ int main()
         {
             ok = TestLightingAndDepth(graphics, world, target, pipeline, camera, light) && ok;
             ok = TestOcclusion(graphics, world, target, pipeline, camera, light) && ok;
+            ok = TestAlphaCutoffAndSubsurface(graphics, world, target, pipeline, camera, light) && ok;
         }
     }
 

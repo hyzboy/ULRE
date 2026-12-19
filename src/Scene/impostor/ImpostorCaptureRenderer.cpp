@@ -146,6 +146,13 @@ namespace hgl::scene::impostor
             VkDescriptorSet set = VK_NULL_HANDLE;
         };
 
+        struct DrawItem
+        {
+            scene::Geometry *geometry = nullptr;
+            int32_t material_index = 0;
+            glm::mat4 world_matrix{ 1.0f };
+        };
+
         bool CompileModule(const VkDevice dev, const VkShaderStageFlagBits stage, const char *src, VkShaderModule &out)
         {
             AnsiString diag;
@@ -477,7 +484,7 @@ void main()
     outShaded = vec4(clamp(color, 0.0, 1.0), 1.0);
     outBase = vec4(clamp(base, 0.0, 1.0), 1.0);
     outNormal = vec4(clamp(N * 0.5 + 0.5, 0.0, 1.0), 1.0);
-    outMaterial = vec4(clamp(roughness, 0.0, 1.0), metallic, ao, 1.0);
+    outMaterial = vec4(clamp(roughness, 0.0, 1.0), metallic, ao, 1.0 - clamp(mat.extra2.w, 0.0, 1.0));
     outEmissive = vec4(clamp(emissive, 0.0, 1.0), clamp(mat.pbr.w, 0.0, 1.0));
 }
 )GLSL";
@@ -827,6 +834,7 @@ void main()
 
         ValueArray<MaterialGpu> materials_gpu;
         ValueArray<GeometryGpu> geometry_gpu;
+        ValueArray<DrawItem> draw_items;
         ValueArray<scene::Geometry *> geometries_unique;
         vk::Texture2D *dummy_white = nullptr;
         vk::Texture2D *dummy_normal = nullptr;
@@ -900,6 +908,7 @@ void main()
                 }
                 materials_gpu.Clear();
                 geometry_gpu.Clear();
+                draw_items.Clear();
                 geometries_unique.Clear();
                 if (frame_mapped && frame_ubo_memory) vkUnmapMemory(dev, frame_ubo_memory);
                 if (frame_ubo) vkDestroyBuffer(dev, frame_ubo, nullptr);
@@ -1091,10 +1100,75 @@ void main()
                     return false;
                 }
             }
+            draw_items.Clear();
+            for (int ni = 0; ni < nodes.GetCount(); ++ni)
+            {
+                const scene::StaticMeshNode &node = *nodes[ni];
+                for (const int32_t pi : node.primitiveIndices)
+                {
+                    if (pi < 0 || pi >= assets.GetCount())
+                        continue;
+                    const scene::PrimitiveAsset &asset = *assets[pi];
+                    scene::Geometry *geo = asset.GetGeometry();
+                    if (!geo)
+                        continue;
+                    DrawItem item;
+                    item.geometry = geo;
+                    item.material_index = asset.GetMaterialIndex();
+                    item.world_matrix = node.worldMatrix;
+                    draw_items.Add(item);
+                }
+            }
             FLogDebugF("[Impostor] loaded {} nodes, {} assets, {} materials, bounds=({},{},{})-({},{},{})",
                        static_cast<uint32_t>(nodes.GetCount()), static_cast<uint32_t>(assets.GetCount()),
                        static_cast<uint32_t>(materials.recipes.size()),
                        bounds.min.x, bounds.min.y, bounds.min.z, bounds.max.x, bounds.max.y, bounds.max.z);
+            return true;
+        }
+
+        bool SetupFromProxies(const ImpostorCaptureProxy * const *proxies, const uint32_t proxy_count, ImpostorStatusReason *reason)
+        {
+            if (!proxies || proxy_count == 0u)
+            {
+                if (reason) *reason = ImpostorStatusReason::InvalidSpec;
+                return false;
+            }
+            resolved_os.Clear();
+            model_dir.Clear();
+            resolved_ansi.Clear();
+            materials.recipes.clear();
+            draw_items.Clear();
+            bounds = ImpostorBounds();
+            bool any_bounds = false;
+
+            for (uint32_t i = 0u; i < proxy_count; ++i)
+            {
+                const ImpostorCaptureProxy *p = proxies[i];
+                if (!p || !p->geometry || p->geometry->GetIndexCount() == 0u || !p->geometry->GetIBO())
+                {
+                    if (reason) *reason = ImpostorStatusReason::InvalidSpec;
+                    return false;
+                }
+                if (!hgl::math::IsFiniteValue(p->world_matrix)
+                 || glm::abs(glm::determinant(glm::mat3(p->world_matrix))) <= 1.0e-12f)
+                {
+                    if (reason) *reason = ImpostorStatusReason::InvalidSpec;
+                    return false;
+                }
+                MergeTransformedAabb(bounds, any_bounds, p->geometry->GetBoundingVolumes().aabb, p->world_matrix);
+                const int32_t mat_idx = static_cast<int32_t>(materials.recipes.size());
+                materials.recipes.push_back(p->recipe);
+                DrawItem item;
+                item.geometry = p->geometry;
+                item.material_index = mat_idx;
+                item.world_matrix = p->world_matrix;
+                draw_items.Add(item);
+            }
+            if (!any_bounds || !ValidateImpostorBounds(bounds))
+            {
+                if (reason) *reason = ImpostorStatusReason::InvalidSpec;
+                return false;
+            }
             return true;
         }
 
@@ -1232,20 +1306,15 @@ void main()
             }
 
             geometries_unique.Clear();
-            for (int ni = 0; ni < nodes.GetCount(); ++ni)
+            for (int di = 0; di < draw_items.GetCount(); ++di)
             {
-                const scene::StaticMeshNode &node = *nodes[ni];
-                for (const int32_t pi : node.primitiveIndices)
-                {
-                    if (pi < 0 || pi >= assets.GetCount()) continue;
-                    scene::Geometry *geo = assets[pi]->GetGeometry();
-                    if (!geo) continue;
-                    bool exists = false;
-                    for (int gi = 0; gi < geometries_unique.GetCount(); ++gi)
-                        if (geometries_unique[gi] == geo) { exists = true; break; }
-                    if (!exists)
-                        geometries_unique.Add(geo);
-                }
+                scene::Geometry *geo = draw_items[di].geometry;
+                if (!geo) continue;
+                bool exists = false;
+                for (int gi = 0; gi < geometries_unique.GetCount(); ++gi)
+                    if (geometries_unique[gi] == geo) { exists = true; break; }
+                if (!exists)
+                    geometries_unique.Add(geo);
             }
 
             const uint32_t geom_count = static_cast<uint32_t>(geometries_unique.GetCount());
@@ -1377,6 +1446,7 @@ void main()
                 }
                 const scene::GlobalSSBOBinding &binding = recipe.material_ssbo_binding;
                 const scene::ssbo::PBRSurfaceRow *row = nullptr;
+                float subsurface_strength = 0.0f;
                 if (binding.ssbo_type == scene::GlobalSSBOType::PBRSurface)
                     row = ssbo->GetTypedRow<scene::ssbo::PBRSurfaceRow>(binding.ssbo_type, binding.data_index);
                 else if (binding.ssbo_type == scene::GlobalSSBOType::PBRAdvancedSurface)
@@ -1386,12 +1456,14 @@ void main()
                     {
                         if (arow->clearcoat != 0.0f || arow->clearcoat_roughness != 0.0f ||
                             arow->sheen_roughness != 0.0f || arow->sheen_color != 0u ||
-                            arow->anisotropy != 0.0f || arow->subsurface_power != 0.0f || arow->thickness != 0.0f)
+                            arow->anisotropy != 0.0f)
                         {
                             FLogErrorF("[Impostor] advanced PBR parameters unsupported in material {}", mi);
                             if (reason) *reason = ImpostorStatusReason::UnsupportedMaterial;
                             return false;
                         }
+                        const float raw_sub = arow->subsurface_power > arow->thickness ? arow->subsurface_power : arow->thickness;
+                        subsurface_strength = glm::clamp(raw_sub, 0.0f, 1.0f);
                         row = reinterpret_cast<const scene::ssbo::PBRSurfaceRow *>(arow);
                     }
                 }
@@ -1445,7 +1517,7 @@ void main()
                 mu.extra2 = glm::vec4(has_roughness ? 1.0f : 0.0f,
                                       has_metallic ? 1.0f : 0.0f,
                                       has_occlusion ? 1.0f : 0.0f,
-                                      0.0f);
+                                      subsurface_strength);
 
                 MaterialGpu g{};
                 const VkCullModeFlags cull_flags = static_cast<VkCullModeFlags>(render_state.pipeline_config.cull_mode);
@@ -1891,6 +1963,48 @@ void main()
             return true;
         }
 
+        bool InitializeFromProxies(const ImpostorGenerateSpec &new_spec,
+                                   const ImpostorCaptureProxy * const *proxies,
+                                   const uint32_t proxy_count,
+                                   ImpostorStatusReason *reason)
+        {
+            if (!gc || !device || !rtm || !tm || !dev)
+            {
+                if (reason) *reason = ImpostorStatusReason::GpuFailed;
+                return false;
+            }
+            spec = new_spec;
+            if (spec.schema != kImpostorSpecSchema || spec.width == 0u || spec.height == 0u
+             || spec.width > 4096u || spec.height > 4096u
+             || !ValidateSpecChannelFormats(spec)
+             || !hgl::math::IsFiniteValue(spec.alpha_cutoff))
+            {
+                if (reason) *reason = ImpostorStatusReason::InvalidSpec;
+                return false;
+            }
+            if (spec.mode != ImpostorMaterialMode::FixedColor && spec.mode != ImpostorMaterialMode::PBRSurface)
+            {
+                if (reason) *reason = ImpostorStatusReason::UnsupportedMaterial;
+                return false;
+            }
+            color_attachment_count = spec.mode == ImpostorMaterialMode::PBRSurface ? 5u : 1u;
+            if (!BuildImpostorViewLayout(spec.views, layout))
+            {
+                if (reason) *reason = ImpostorStatusReason::InvalidSpec;
+                return false;
+            }
+            if (!SetupFromProxies(proxies, proxy_count, reason))
+                return false;
+            if (!CreateMaterialResources(reason) || !CreatePipeline(reason) || !CreateTarget(reason)
+             || !CreateGpuConvertResources(reason))
+            {
+                DestroyGpu();
+                return false;
+            }
+            initialized = true;
+            return true;
+        }
+
         bool RenderView(const uint32_t layer, const ImpostorViewFraming &f, ImpostorStatusReason *reason)
         {
             if (!initialized || !rt || layer >= static_cast<uint32_t>(layout.views.GetCount()))
@@ -1979,50 +2093,44 @@ void main()
             uint32_t bound_cull_index = UINT32_MAX;
             vkCmdBindDescriptorSets(*cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout, 0u, 1u, &frame_set, 0u, nullptr);
 
-            for (int ni = 0; ni < nodes.GetCount(); ++ni)
+            for (int di = 0; di < draw_items.GetCount(); ++di)
             {
-                const scene::StaticMeshNode &node = *nodes[ni];
-                for (const int32_t pi : node.primitiveIndices)
-                {
-                    if (pi < 0 || pi >= assets.GetCount())
-                        continue;
-                    const scene::PrimitiveAsset &asset = *assets[pi];
-                    scene::Geometry *geo = asset.GetGeometry();
-                    if (!geo || geo->GetIndexCount() == 0u || !geo->GetIBO())
-                        continue;
-                    int32_t mat_index = asset.GetMaterialIndex();
-                    if (mat_index < 0 || mat_index >= materials_gpu.GetCount())
-                        mat_index = 0;
-                    if (mat_index >= materials_gpu.GetCount())
-                        continue;
+                const DrawItem &item = draw_items[di];
+                scene::Geometry *geo = item.geometry;
+                if (!geo || geo->GetIndexCount() == 0u || !geo->GetIBO())
+                    continue;
+                int32_t mat_index = item.material_index;
+                if (mat_index < 0 || mat_index >= materials_gpu.GetCount())
+                    mat_index = 0;
+                if (mat_index >= materials_gpu.GetCount())
+                    continue;
 
-                    const vk::IndexBuffer *ibo = geo->GetIBO();
-                    if (!ibo || ibo->GetStride() == 0u)
-                        continue;
-                    VkDescriptorSet gset = VK_NULL_HANDLE;
-                    for (int gi = 0; gi < geometry_gpu.GetCount(); ++gi)
-                        if (geometry_gpu[gi].geometry == geo) { gset = geometry_gpu[gi].set; break; }
-                    if (!gset)
-                        continue;
-                    const uint32_t cull_idx = materials_gpu[mat_index].cull_index < 4u
-                        ? materials_gpu[mat_index].cull_index : 1u;
-                    if (bound_cull_index != cull_idx)
-                    {
-                        vkCmdBindPipeline(*cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines[cull_idx]);
-                        bound_cull_index = cull_idx;
-                    }
-                    PushConstants push{};
-                    const float *matrix_elements = reinterpret_cast<const float *>(&node.worldMatrix);
-                    mem_copy(push.m, matrix_elements, 16u);
-                    push.first_index = geo->GetFirstIndex();
-                    push.vertex_offset = static_cast<uint32_t>(geo->GetVertexOffset());
-                    push.index_stride = ibo->GetStride();
-                    vkCmdPushConstants(*cmd, pipeline_layout, VK_SHADER_STAGE_VERTEX_BIT, 0u, sizeof(push), &push);
-                    const VkDescriptorSet mset = materials_gpu[mat_index].set;
-                    vkCmdBindDescriptorSets(*cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout, 1u, 1u, &mset, 0u, nullptr);
-                    vkCmdBindDescriptorSets(*cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout, 2u, 1u, &gset, 0u, nullptr);
-                    vkCmdDraw(*cmd, geo->GetIndexCount(), 1u, 0u, 0u);
+                const vk::IndexBuffer *ibo = geo->GetIBO();
+                if (!ibo || ibo->GetStride() == 0u)
+                    continue;
+                VkDescriptorSet gset = VK_NULL_HANDLE;
+                for (int gi = 0; gi < geometry_gpu.GetCount(); ++gi)
+                    if (geometry_gpu[gi].geometry == geo) { gset = geometry_gpu[gi].set; break; }
+                if (!gset)
+                    continue;
+                const uint32_t cull_idx = materials_gpu[mat_index].cull_index < 4u
+                    ? materials_gpu[mat_index].cull_index : 1u;
+                if (bound_cull_index != cull_idx)
+                {
+                    vkCmdBindPipeline(*cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines[cull_idx]);
+                    bound_cull_index = cull_idx;
                 }
+                PushConstants push{};
+                const float *matrix_elements = reinterpret_cast<const float *>(&item.world_matrix);
+                mem_copy(push.m, matrix_elements, 16u);
+                push.first_index = geo->GetFirstIndex();
+                push.vertex_offset = static_cast<uint32_t>(geo->GetVertexOffset());
+                push.index_stride = ibo->GetStride();
+                vkCmdPushConstants(*cmd, pipeline_layout, VK_SHADER_STAGE_VERTEX_BIT, 0u, sizeof(push), &push);
+                const VkDescriptorSet mset = materials_gpu[mat_index].set;
+                vkCmdBindDescriptorSets(*cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout, 1u, 1u, &mset, 0u, nullptr);
+                vkCmdBindDescriptorSets(*cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout, 2u, 1u, &gset, 0u, nullptr);
+                vkCmdDraw(*cmd, geo->GetIndexCount(), 1u, 0u, 0u);
             }
 
             cmd->EndRenderingPresent(rt);
@@ -2454,6 +2562,38 @@ void main()
     {
         if (out_reason) *out_reason = ImpostorStatusReason::None;
         return impl_ && impl_->Initialize(spec, model_uri, out_reason);
+    }
+
+    bool ImpostorCaptureRenderer::InitializeFromProxies(const ImpostorGenerateSpec &spec,
+                                                        const ImpostorCaptureProxy *proxies,
+                                                        const uint32_t proxy_count,
+                                                        ImpostorStatusReason *out_reason)
+    {
+        if (out_reason) *out_reason = ImpostorStatusReason::None;
+        if (!impl_ || !proxies || proxy_count == 0u)
+        {
+            if (out_reason) *out_reason = ImpostorStatusReason::InvalidSpec;
+            return false;
+        }
+        ValueArray<const ImpostorCaptureProxy *> ptrs;
+        ptrs.Reserve(static_cast<int>(proxy_count));
+        for (uint32_t i = 0u; i < proxy_count; ++i)
+            ptrs.Add(&proxies[i]);
+        return impl_->InitializeFromProxies(spec, ptrs.GetData(), proxy_count, out_reason);
+    }
+
+    bool ImpostorCaptureRenderer::InitializeFromProxies(const ImpostorGenerateSpec &spec,
+                                                        const ManagedArray<ImpostorCaptureProxy> &proxies,
+                                                        ImpostorStatusReason *out_reason)
+    {
+        if (out_reason) *out_reason = ImpostorStatusReason::None;
+        if (!impl_ || proxies.GetCount() <= 0)
+        {
+            if (out_reason) *out_reason = ImpostorStatusReason::InvalidSpec;
+            return false;
+        }
+        return impl_->InitializeFromProxies(spec, proxies.GetData(),
+                                            static_cast<uint32_t>(proxies.GetCount()), out_reason);
     }
 
     bool ImpostorCaptureRenderer::IsInitialized() const
