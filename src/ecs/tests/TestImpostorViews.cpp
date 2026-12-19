@@ -89,6 +89,61 @@ namespace
         for (int i = 0; i < layout.views.GetCount(); ++i)
             CheckOrthonormal(layout.views[i]);
 
+        // I20: Octahedral full-sphere & upper-hemisphere distributions, seams, poles, and weighted blending.
+        ImpostorViewDistributionSpec oct_full;
+        oct_full.distribution = ImpostorViewDistribution::Octahedral;
+        oct_full.azimuth_count = 8u;
+        oct_full.min_elevation_deg = -90.0f;
+        Check(BuildImpostorViewLayout(oct_full, layout)
+           && layout.atlas_grid_size == 8u && layout.views.GetCount() == 64, "octahedral full 8x8 count");
+        for (int i = 0; i < layout.views.GetCount(); ++i)
+            CheckOrthonormal(layout.views[i]);
+        // Round-trip encode/decode across poles and seams.
+        const glm::vec3 probe_dirs[] = {
+            glm::vec3(0, 0, 1), glm::vec3(0, 0, -1),
+            glm::vec3(1, 0, 0), glm::vec3(-1, 0, 0),
+            glm::vec3(0, 1, 0), glm::vec3(0, -1, 0),
+            glm::normalize(glm::vec3(0.4f, -0.7f, -0.3f)),
+        };
+        for (const glm::vec3 &pd : probe_dirs)
+        {
+            const glm::vec3 dec = OctahedralDecodeFull(OctahedralEncodeFull(pd));
+            Check(NearV3(dec, pd, 1.0e-3f), "octahedral full encode/decode round-trip");
+        }
+
+        ImpostorViewDistributionSpec oct_hemi;
+        oct_hemi.distribution = ImpostorViewDistribution::Octahedral;
+        oct_hemi.azimuth_count = 6u;
+        oct_hemi.min_elevation_deg = 0.0f;
+        Check(BuildImpostorViewLayout(oct_hemi, layout)
+           && layout.atlas_grid_size == 6u && layout.views.GetCount() == 36, "octahedral hemi 6x6 count");
+        for (int i = 0; i < layout.views.GetCount(); ++i)
+            Check(layout.views[i].direction.z >= -1.0e-5f, "octahedral hemi z >= 0");
+
+        // Weighted view blending with partial readiness must never pick unready views.
+        ValueArray<ImpostorViewState> states;
+        states.Resize(layout.views.GetCount());
+        for (int i = 0; i < states.GetCount(); ++i)
+            states[i] = ImpostorViewState::Missing;
+        states[0] = ImpostorViewState::Ready;
+        states[5] = ImpostorViewState::Ready;
+        ImpostorViewBlendSelection blend;
+        Check(SelectImpostorViewWeighted(layout, glm::normalize(glm::vec3(0.2f, 0.3f, 0.9f)),
+                                         ImpostorOutsidePolicy::NearestEdge,
+                                         states.GetData(), static_cast<uint32_t>(states.GetCount()),
+                                         ImpostorMissingViewPolicy::NearestReadyWithinAngle, 180.0f,
+                                         blend)
+           && !blend.fallback_to_model && blend.count >= 1u && blend.count <= 2u,
+              "weighted blending respects partial readiness");
+        float wsum = 0.0f;
+        for (uint32_t bi = 0u; bi < blend.count; ++bi)
+        {
+            Check(states[static_cast<int>(blend.layers[bi])] == ImpostorViewState::Ready,
+                  "blended layer must be Ready");
+            wsum += blend.weights[bi];
+        }
+        Check(Near(wsum, 1.0f, 1.0e-3f), "normalized blend weights sum to 1");
+
         ImpostorViewDistributionSpec bad;
         bad.distribution = ImpostorViewDistribution::HorizontalRing;
         bad.azimuth_count = 0u;

@@ -23,6 +23,7 @@ namespace hgl::scene::impostor
         LimitedPitchBand = 1,
         UpperHemisphere = 2,
         FullSphere = 3,
+        Octahedral = 4,
     };
 
     enum class ImpostorCoverageMode : uint8_t
@@ -185,6 +186,7 @@ namespace hgl::scene::impostor
         case ImpostorViewDistribution::LimitedPitchBand: return "limited_pitch_band";
         case ImpostorViewDistribution::UpperHemisphere: return "upper_hemisphere";
         case ImpostorViewDistribution::FullSphere: return "full_sphere";
+        case ImpostorViewDistribution::Octahedral: return "octahedral";
         default: return "unknown";
         }
     }
@@ -257,6 +259,7 @@ HGL_ENUM_BEGIN(hgl::scene::impostor::ImpostorViewDistribution)
     HGL_ENUM_ITEM_NAME(LimitedPitchBand, "limited_pitch_band", "有限俯仰带")
     HGL_ENUM_ITEM_NAME(UpperHemisphere, "upper_hemisphere", "上半球")
     HGL_ENUM_ITEM_NAME(FullSphere, "full_sphere", "全方向球面")
+    HGL_ENUM_ITEM_NAME(Octahedral, "octahedral", "八面体分布")
 HGL_ENUM_END(hgl::scene::impostor::ImpostorViewDistribution)
 
 HGL_ENUM_BEGIN(hgl::scene::impostor::ImpostorDepthEncoding)

@@ -27,6 +27,8 @@ namespace hgl::scene::impostor
     {
         ImpostorViewDistributionSpec spec;
         uint32_t ring_count = 0u;
+        /// 当 distribution == Octahedral 时为网格边长 N（总视角 N*N，支持单 2D Atlas）。
+        uint32_t atlas_grid_size = 0u;
         ValueArray<ImpostorCaptureView> views;
     };
 
@@ -50,6 +52,58 @@ namespace hgl::scene::impostor
         bool in_domain = false;
         bool fallback_to_model = false;
     };
+
+    struct ImpostorViewBlendSelection
+    {
+        uint32_t count = 0u;
+        uint32_t layers[3] = { 0u, 0u, 0u };
+        float weights[3] = { 1.0f, 0.0f, 0.0f };
+        bool in_domain = false;
+        bool fallback_to_model = false;
+    };
+
+    inline glm::vec2 OctahedralEncodeFull(const glm::vec3 &dir) noexcept
+    {
+        const glm::vec3 d = glm::normalize(dir);
+        const float sum = std::fabs(d.x) + std::fabs(d.y) + std::fabs(d.z);
+        glm::vec2 p = sum > 1.0e-12f ? glm::vec2(d.x, d.y) / sum : glm::vec2(0.0f);
+        if (d.z < 0.0f)
+        {
+            const glm::vec2 sign_not_zero(p.x >= 0.0f ? 1.0f : -1.0f, p.y >= 0.0f ? 1.0f : -1.0f);
+            p = glm::vec2(1.0f - std::fabs(p.y), 1.0f - std::fabs(p.x)) * sign_not_zero;
+        }
+        return p * 0.5f + 0.5f;
+    }
+
+    inline glm::vec3 OctahedralDecodeFull(const glm::vec2 &uv) noexcept
+    {
+        glm::vec2 f = uv * 2.0f - 1.0f;
+        glm::vec3 n(f.x, f.y, 1.0f - std::fabs(f.x) - std::fabs(f.y));
+        if (n.z < 0.0f)
+        {
+            const glm::vec2 sign_not_zero(n.x >= 0.0f ? 1.0f : -1.0f, n.y >= 0.0f ? 1.0f : -1.0f);
+            n.x = (1.0f - std::fabs(f.y)) * sign_not_zero.x;
+            n.y = (1.0f - std::fabs(f.x)) * sign_not_zero.y;
+        }
+        return glm::normalize(n);
+    }
+
+    inline glm::vec2 OctahedralEncodeHemi(const glm::vec3 &dir) noexcept
+    {
+        glm::vec3 d = glm::normalize(dir);
+        if (d.z < 0.0f) d.z = 0.0f;
+        const float sum = std::fabs(d.x) + std::fabs(d.y) + std::fabs(d.z);
+        const glm::vec2 p = sum > 1.0e-12f ? glm::vec2(d.x, d.y) / sum : glm::vec2(0.0f);
+        return glm::vec2(p.x + p.y, p.x - p.y) * 0.5f + 0.5f;
+    }
+
+    inline glm::vec3 OctahedralDecodeHemi(const glm::vec2 &uv) noexcept
+    {
+        const glm::vec2 f = uv * 2.0f - 1.0f;
+        const glm::vec2 p((f.x + f.y) * 0.5f, (f.x - f.y) * 0.5f);
+        const float z = std::max(0.0f, 1.0f - std::fabs(p.x) - std::fabs(p.y));
+        return glm::normalize(glm::vec3(p.x, p.y, z));
+    }
 
     inline bool IsFiniteVec3(const glm::vec3 &v) noexcept
     {
@@ -126,6 +180,38 @@ namespace hgl::scene::impostor
             elev_min = -90.0f;
             elev_max = 90.0f;
             break;
+
+        case ImpostorViewDistribution::Octahedral:
+            if (spec.azimuth_count < 2u || spec.azimuth_count > kImpostorViewLimit)
+                return false;
+            if (static_cast<uint64_t>(spec.azimuth_count) * spec.azimuth_count > kImpostorViewLimit)
+                return false;
+            out.atlas_grid_size = spec.azimuth_count;
+            out.ring_count = spec.azimuth_count;
+            out.views.Reserve(static_cast<int>(spec.azimuth_count * spec.azimuth_count));
+            for (uint32_t gy = 0u; gy < spec.azimuth_count; ++gy)
+            {
+                const float v = static_cast<float>(gy) / static_cast<float>(spec.azimuth_count - 1u);
+                for (uint32_t gx = 0u; gx < spec.azimuth_count; ++gx)
+                {
+                    const float u = static_cast<float>(gx) / static_cast<float>(spec.azimuth_count - 1u);
+                    const bool hemi = spec.min_elevation_deg >= 0.0f;
+                    const glm::vec3 dir = hemi ? OctahedralDecodeHemi(glm::vec2(u, v))
+                                               : OctahedralDecodeFull(glm::vec2(u, v));
+                    ImpostorCaptureView view;
+                    view.layer = static_cast<uint32_t>(out.views.GetCount());
+                    view.azimuth_index = gx;
+                    view.elevation_index = gy;
+                    view.pole = std::fabs(std::fabs(dir.z) - 1.0f) < 1.0e-4f;
+                    view.azimuth_rad = std::atan2(dir.y, dir.x);
+                    view.elevation_rad = std::asin(glm::clamp(dir.z, -1.0f, 1.0f));
+                    view.direction = dir;
+                    glm::vec3 forward;
+                    BuildImpostorViewBasis(view.direction, view.right, view.up, forward);
+                    out.views.Add(view);
+                }
+            }
+            return out.views.GetCount() > 0;
 
         default:
             return false;
@@ -210,6 +296,8 @@ namespace hgl::scene::impostor
             return elevation >= -tolerance_deg;
         case ImpostorViewDistribution::FullSphere:
             return true;
+        case ImpostorViewDistribution::Octahedral:
+            return spec.min_elevation_deg >= 0.0f ? (elevation >= -tolerance_deg) : true;
         default:
             return false;
         }
@@ -247,6 +335,90 @@ namespace hgl::scene::impostor
         out.layer = best_layer;
         out.in_domain = in_domain;
         out.fallback_to_model = false;
+        return true;
+    }
+
+    inline bool SelectImpostorViewWeighted(const ImpostorViewLayout &layout,
+                                           const glm::vec3 &local_dir,
+                                           const ImpostorOutsidePolicy policy,
+                                           const ImpostorViewState *ready_states,
+                                           const uint32_t ready_count,
+                                           const ImpostorMissingViewPolicy missing_policy,
+                                           const float max_angle_deg,
+                                           ImpostorViewBlendSelection &out,
+                                           const float tolerance_deg = 0.05f) noexcept
+    {
+        out = ImpostorViewBlendSelection();
+        if (layout.views.GetCount() == 0 || !IsFiniteVec3(local_dir) || glm::length(local_dir) < 1.0e-12f)
+            return false;
+        const glm::vec3 d = glm::normalize(local_dir);
+        const bool in_domain = ImpostorDirectionInDomain(layout.spec, d, tolerance_deg);
+        out.in_domain = in_domain;
+        if (!in_domain && policy == ImpostorOutsidePolicy::FallbackToModel)
+        {
+            out.fallback_to_model = true;
+            return true;
+        }
+
+        const bool has_state_table = (ready_states != nullptr && ready_count >= static_cast<uint32_t>(layout.views.GetCount()));
+        float min_dot = -2.0f;
+        if (missing_policy == ImpostorMissingViewPolicy::NearestReadyWithinAngle && std::isfinite(max_angle_deg))
+        {
+            const float clamped = glm::clamp(max_angle_deg, 0.0f, 180.0f);
+            min_dot = std::cos(clamped * 3.14159265358979323846f / 180.0f);
+        }
+
+        float top_dots[3] = { -2.0f, -2.0f, -2.0f };
+        uint32_t top_layers[3] = { 0u, 0u, 0u };
+        uint32_t found = 0u;
+        for (int i = 0; i < layout.views.GetCount(); ++i)
+        {
+            const uint32_t layer = layout.views[i].layer;
+            if (has_state_table && ready_states[layer] != ImpostorViewState::Ready)
+                continue;
+            const float dot = glm::dot(d, layout.views[i].direction);
+            if (has_state_table && missing_policy == ImpostorMissingViewPolicy::NearestReadyWithinAngle && dot < min_dot)
+                continue;
+            for (uint32_t slot = 0u; slot < 3u; ++slot)
+            {
+                if (slot >= found || dot > top_dots[slot] + 1.0e-7f
+                 || (std::fabs(dot - top_dots[slot]) <= 1.0e-7f && layer < top_layers[slot]))
+                {
+                    for (uint32_t shift = (found < 3u ? found : 2u); shift > slot; --shift)
+                    {
+                        top_dots[shift] = top_dots[shift - 1u];
+                        top_layers[shift] = top_layers[shift - 1u];
+                    }
+                    top_dots[slot] = dot;
+                    top_layers[slot] = layer;
+                    if (found < 3u)
+                        ++found;
+                    break;
+                }
+            }
+        }
+
+        if (found == 0u)
+        {
+            out.fallback_to_model = true;
+            return true;
+        }
+        float raw_weights[3] = {};
+        float weight_sum = 0.0f;
+        const float floor_dot = top_dots[0] - 0.35f;
+        for (uint32_t i = 0u; i < found; ++i)
+        {
+            const float w = (i == 0u) ? std::max(1.0e-4f, top_dots[i] - floor_dot)
+                                      : std::max(0.0f, top_dots[i] - floor_dot);
+            raw_weights[i] = w;
+            weight_sum += w;
+        }
+        out.count = found;
+        for (uint32_t i = 0u; i < found; ++i)
+        {
+            out.layers[i] = top_layers[i];
+            out.weights[i] = weight_sum > 0.0f ? (raw_weights[i] / weight_sum) : (i == 0u ? 1.0f : 0.0f);
+        }
         return true;
     }
 

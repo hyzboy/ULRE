@@ -197,6 +197,25 @@ namespace hgl::scene::impostor
         }
 
         out.layer = selection.layer;
+        ImpostorViewBlendSelection blend;
+        if (SelectImpostorViewWeighted(snapshot.layout, local_direction, policy,
+                                       snapshot.view_states.GetData(),
+                                       static_cast<uint32_t>(snapshot.view_states.GetCount()),
+                                       missing_policy, max_angle_deg, blend) && !blend.fallback_to_model)
+        {
+            out.blend_count = blend.count;
+            for (uint32_t bi = 0u; bi < 3u; ++bi)
+            {
+                out.blend_layers[bi] = blend.layers[bi];
+                out.blend_weights[bi] = blend.weights[bi];
+            }
+        }
+        else
+        {
+            out.blend_count = 1u;
+            out.blend_layers[0] = selection.layer;
+            out.blend_weights[0] = 1.0f;
+        }
         out.local_center = framing.center;
         out.local_right = view.right;
         out.local_up = view.up;

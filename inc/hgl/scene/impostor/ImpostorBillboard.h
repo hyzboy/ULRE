@@ -25,6 +25,9 @@ namespace hgl::scene::impostor
         ImpostorViewSelection selection;
 
         uint32_t layer = 0u;
+        uint32_t blend_count = 0u;
+        uint32_t blend_layers[3] = { 0u, 0u, 0u };
+        float blend_weights[3] = { 1.0f, 0.0f, 0.0f };
         /// 为 false 时表示范围外默认回退真实模型，调用方不得绘制该 Billboard。
         bool draw_billboard = false;
 
