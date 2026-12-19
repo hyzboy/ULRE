@@ -321,6 +321,8 @@ private:
         spec_.mode = EnvInt("IMP_MAT", 1, 0, 1) != 0
             ? ImpostorMaterialMode::PBRSurface : ImpostorMaterialMode::FixedColor;
         spec_.depth = EnvFlag("IMP_DEPTH") ? ImpostorDepthEncoding::Unorm8 : ImpostorDepthEncoding::None;
+        spec_.strategy = EnvFlag("IMP_ONDEMAND")
+            ? ImpostorGenerationStrategy::OnDemand : ImpostorGenerationStrategy::Full;
         const char *fmt = getenv("IMP_FMT");
         uint32_t size = static_cast<uint32_t>(EnvInt("IMP_SIZE", 128, 16, 256));
         if (fmt && fmt[0] != '\0' && strcmp(fmt, "rgb5a1") == 0)
@@ -345,12 +347,18 @@ private:
         spec_.width = size;
         spec_.height = size;
 
-        const int dist_index = EnvInt("IMP_DIST", 3, 0, 3);
+        const int dist_index = EnvInt("IMP_DIST", 3, 0, 4);
         spec_.views.distribution = static_cast<ImpostorViewDistribution>(dist_index);
         uint32_t az = static_cast<uint32_t>(EnvInt("IMP_AZ", 16, 1, 16));
         uint32_t el = static_cast<uint32_t>(EnvInt("IMP_EL", 5, 1, 8));
         if (spec_.views.distribution == ImpostorViewDistribution::HorizontalRing)
             el = 1u;
+        else if (spec_.views.distribution == ImpostorViewDistribution::Octahedral)
+        {
+            if (az < 2u) az = 2u;
+            if (az > 8u) az = 8u;
+            el = az;
+        }
         else if (el < 2u)
             el = 2u;
 
@@ -361,6 +369,7 @@ private:
             case ImpostorViewDistribution::HorizontalRing: return a;
             case ImpostorViewDistribution::LimitedPitchBand: return a * e;
             case ImpostorViewDistribution::UpperHemisphere: return a * (e - 1u) + 1u;
+            case ImpostorViewDistribution::Octahedral: return a * a;
             default: return a * (e - 2u) + 2u;
             }
         };
@@ -408,7 +417,9 @@ private:
         request.views_per_step = views_per_step_;
         request.max_bytes = 128ull * 1024ull * 1024ull;
         ImpostorStatusReason reason = ImpostorStatusReason::None;
-        live_job_id_ = job_manager_->Submit(request, &reason);
+        live_job_id_ = (spec_.strategy == ImpostorGenerationStrategy::OnDemand)
+            ? job_manager_->FindOrSubmitOnDemand(request, &reason)
+            : job_manager_->Submit(request, &reason);
         if (live_job_id_ == 0u)
         {
             GLogError(u8"[ImpostorShowcase] 实时生成提交失败 reason=%s，保留原模型回退", ReasonName(reason));
@@ -603,6 +614,12 @@ private:
         if (!job_manager_ || live_job_id_ == 0u)
             return;
 
+        if (spec_.strategy == ImpostorGenerationStrategy::OnDemand)
+        {
+            job_manager_->RequestViewsForScene(
+                live_job_id_, &billboard_camera_, 1u, &billboard_model_, nullptr, 1u, outside_policy_);
+        }
+
         job_manager_->Step();
         ImpostorJobInfo info;
         if (!job_manager_->GetJob(live_job_id_, info))
@@ -610,11 +627,14 @@ private:
         if (info.status != last_job_status_)
         {
             last_job_status_ = info.status;
-            GLogInfo(u8"[ImpostorShowcase] 生成状态 %s progress=%u/%u reason=%s",
-                     GetImpostorStatusName(info.status), info.completed_views, info.total_views,
+            GLogInfo(u8"[ImpostorShowcase] 生成状态 %s req=%u ready=%u/%u captures=%llu reason=%s",
+                     GetImpostorStatusName(info.status),
+                     info.requested_views, info.ready_views, info.total_views,
+                     static_cast<unsigned long long>(info.capture_invocations),
                      ReasonName(info.reason));
         }
-        if (info.status == ImpostorStatus::Ready && info.has_snapshot)
+        if (info.has_snapshot && (info.status == ImpostorStatus::Ready
+                               || spec_.strategy == ImpostorGenerationStrategy::OnDemand))
         {
             const SharedPtr<ImpostorSnapshot> published = job_manager_->GetPublishedSnapshot(spec_.name);
             if (published && published != snapshot_)

@@ -32,8 +32,9 @@ build\out\Windows_64_Release\ImpostorShowcase.exe
 | `IMP_MODE=compare\|live\|baked` | `compare`（默认）左原始模型/右实时 Impostor 并排；`live` 单对象 LOD 切换；`baked` 并排对照且右侧加载预烘焙 Impostor |
 | `IMP_MAT=0\|1` | `0` FixedColor RGBA；`1`（默认）PBRSurface 五通道（前向重光照，与左侧原模型照明一致） |
 | `IMP_DEPTH=1` | 启用可选 8-bit Unorm Depth 通道 |
-| `IMP_FMT=rgba8\|rgb5a1` | 实时快照在 GPU/VRAM 内由 compute shader 转换后的目标纹理格式（默认 `rgba8`；`rgb5a1` 要求偶数宽并自动取偶） |
-| `IMP_DIST=0..3` | `0` HorizontalRing、`1` LimitedPitchBand、`2` UpperHemisphere、`3` FullSphere（默认，全球面 360° 俯仰/方位） |
+| `IMP_FMT=rgba8\|rgb5a1\|mixed` | 实时快照 GPU 通道格式（`rgba8` 默认；`rgb5a1` 全 16-bit；`mixed` 为颜色 `RGB5A1` + 法线/材质 `RGBA8UN` + 深度 `R8UN`） |
+| `IMP_ONDEMAND=1` | 开启按观察方向增量生成（仅捕获可见实例当前需要的方向，旋转后再补齐） |
+| `IMP_DIST=0..4` | `0` HorizontalRing、`1` LimitedPitchBand、`2` UpperHemisphere、`3` FullSphere（默认）、`4` Octahedral（八面体分布） |
 | `IMP_OUTSIDE=nearest\|fallback` | 并排模式观察方向超出分布范围时：`nearest`（默认）最近边缘近似，`fallback` 隐藏右侧 Billboard 回退 |
 | `IMP_SIZE=16..256` | 捕获/纹理分辨率（默认 128，参数有界） |
 | `IMP_AZ` / `IMP_EL` | 方位/俯仰采样数（默认 `16` / `5`，全球面 50 层），分别钳制到 `1..16` / `1..8` 且总层数不超过 64 |

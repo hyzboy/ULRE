@@ -1128,6 +1128,15 @@ namespace hgl::scene::impostor
         const uint32_t w = snapshot.spec.width;
         const uint32_t h = snapshot.spec.height;
         const uint32_t view_count = static_cast<uint32_t>(snapshot.layout.views.GetCount());
+        const uint32_t ready_count = snapshot.GetReadyViewCount();
+        if (ready_count < view_count)
+        {
+            out.reason = ImpostorExportReason::InvalidInput;
+            out.message = AnsiString("impostor snapshot incomplete for full export: ready=")
+                        + AnsiString::numberOf(ready_count)
+                        + "/" + AnsiString::numberOf(view_count);
+            return false;
+        }
         const VkDeviceSize max_layer_bytes = static_cast<VkDeviceSize>(w) * h * 4ull;
         vk::BufferAutoDelete<vk::Buffer> staging(device->CreateBuffer(
             vk::ObjectNameBuilder("ImpostorSnapshotExportStaging"),

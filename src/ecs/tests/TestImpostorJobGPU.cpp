@@ -3,6 +3,7 @@
 #include<hgl/scene/core/GraphicsContext.h>
 #include<hgl/scene/impostor/ImpostorJob.h>
 #include<hgl/scene/impostor/ImpostorBillboard.h>
+#include<hgl/scene/impostor/ImpostorExport.h>
 #include<hgl/scene/mesh/LoadStaticMesh.h>
 #include<hgl/scene/mesh/StaticMesh.h>
 #include<hgl/scene/asset/AssetSourceMount.h>
@@ -353,6 +354,14 @@ int main()
                                                       quad, &qreason)
                         && !quad.draw_billboard && qreason == ImpostorStatusReason::ResourceNotReady,
                            "NearestReadyWithinAngle falls back outside max angle") && ok;
+
+                // I22C: Partial snapshot export must explicitly fail instead of masquerading as complete.
+                ImpostorExportOptions incomplete_exp;
+                incomplete_exp.output_directory = OS_TEXT("build/TestImpostorIncompleteTmp");
+                ImpostorExportResult incomplete_res;
+                ok = Check(!ExportImpostorSnapshot(gc, *partial_snap, incomplete_exp, incomplete_res)
+                        && incomplete_res.reason == ImpostorExportReason::InvalidInput,
+                           "incomplete on-demand snapshot export rejected") && ok;
             }
         }
 

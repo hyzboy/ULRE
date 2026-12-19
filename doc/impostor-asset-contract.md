@@ -80,9 +80,9 @@ RGBA Billboard 使用世界尺寸 `Square` 四边形，本地 X/Z 对应捕获�
 
 ### 3.1 运行时纹理格式与 GPU/VRAM 转换
 
-`ImpostorGenerateSpec::output_format` 选择实时快照纹理的存储格式，默认 `RGBA8UN`（`PF_RGBA8UN`，4 字节/像素），可选 `RGB5A1`（`PF_RGB5A1`，即 `VK_FORMAT_R5G5B5A1_UNORM_PACK16`，2 字节/像素，位序 R[15:11]、G[10:6]、B[5:1]、A[0]）。`RGB5A1` 要求纹理宽度为偶数。
+`ImpostorGenerateSpec::channel_formats[kImpostorChannelCount]` 支持**按通道独立配置**实时快照纹理的 GPU 输出格式（默认全 `RGBA8UN`，提供 `SetAllChannelFormats` / `SetChannelFormat` 便捷接口），可选 `RGBA8UN`（`PF_RGBA8UN`，4 字节/像素）、`RGB5A1`（`PF_RGB5A1`，即 `VK_FORMAT_R5G5B5A1_UNORM_PACK16`，2 字节/像素，要求偶数宽）以及单通道 `R8UN`（`PF_R8UN`，1 字节/像素，用于 `Depth` 通道，要求 4 的倍数宽）。
 
-实时生成线程全程在 GPU/VRAM：每个视角渲染到离屏目标后，由一个 compute shader 一次性读取全部所需颜色/深度附件，按目标格式编码并写入设备本地 SSBO，再由 GPU DMA 直接写入目标 `Texture2DArray` 的对应层；不把像素读回 CPU、不经过 CPU staging 上传，也不创建任何 `.Tex2D` 文件。`RGB5A1` 是 5/5/5/1 量化：alpha 覆盖仅 1 bit，PBR 辅助通道与 8-bit Depth 也会损失精度（Depth 的有效值/覆盖度落在 5 bit）；需要原始精度时保持默认 `RGBA8UN`。预烘焙资产的通道格式契约仍固定为 `RGBA8UN`，与实时快照的 `output_format` 无关。
+实时生成线程全程在 GPU/VRAM：每个视角渲染到离屏目标后，由单个 compute shader 一次性读取全部所需颜色/深度附件，按各通道目标格式编码并写入设备本地 SSBO，再由 GPU DMA 直接写入对应 `Texture2DArray` 层；不把像素读回 CPU、不经过 CPU staging 上传，也不创建任何 `.Tex2D` 文件。按需模式（`ImpostorGenerationStrategy::OnDemand`）仅捕获可见实例与相机当前请求的方向，逐视角原子发布就绪状态，未就绪方向默认回退原模型或按 `NearestReadyWithinAngle` 近似；显式 `ExportImpostorSnapshot` 对实时快照导出 PNG/TGA 时，若全部方向未就绪则明确报错拒绝。预烘焙资产经 `ImpostorAssetLoader` 通过长期纹理份额持有受管纹理数组，格式不再硬编码限制为 `RGBA8UN`。
 
 ## 4. 8-bit Depth
 
