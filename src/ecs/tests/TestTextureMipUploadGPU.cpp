@@ -157,13 +157,14 @@ namespace
     };
 
     RawTexture *CreateTexture(Fixture &f, VkImageViewType view_type, uint32 w, uint32 h,
-                              uint32 layers, uint32 mips)
+                              uint32 layers, uint32 mips,
+                              VkFormat format = VK_FORMAT_R8G8B8A8_UNORM)
     {
         const VkDevice dev = f.device->GetDevice();
         VkImageCreateInfo ici{};
         ici.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
         ici.imageType = VK_IMAGE_TYPE_2D;
-        ici.format = VK_FORMAT_R8G8B8A8_UNORM;
+        ici.format = format;
         ici.extent = {w, h, 1};
         ici.mipLevels = mips;
         ici.arrayLayers = layers;
@@ -194,7 +195,6 @@ namespace
             return nullptr;
         }
         VkExtent3D ext = {w, h, layers};
-        const VkFormat format = VK_FORMAT_R8G8B8A8_UNORM;
         ImageView *view = nullptr;
         if (view_type == VK_IMAGE_VIEW_TYPE_CUBE)
             view = CreateImageViewCube(dev, format, VkExtent3D{w, h, 1}, mips, VK_IMAGE_ASPECT_COLOR_BIT, image);
@@ -281,10 +281,17 @@ namespace
         return ok;
     }
 
+    uint64 TightBytes(VkFormat format, uint32 w, uint32 h)
+    {
+        if (format == VK_FORMAT_BC7_UNORM_BLOCK || format == VK_FORMAT_BC7_SRGB_BLOCK)
+            return (uint64)((w + 3u) / 4u) * ((h + 3u) / 4u) * 16u;
+        return (uint64)w * h * 4;
+    }
+
     bool ReadSubresource(Fixture &f, RawTexture *tex, uint32 mip, uint32 layer,
                          uint32 w, uint32 h, ValueArray<uint8> &out)
     {
-        const uint64 bytes = (uint64)w * h * 4;
+        const uint64 bytes = TightBytes(tex->GetFormat(), w, h);
         out.Resize((int)bytes);
         Buffer *read = static_cast<Buffer *>(f.device->CreateBuffer(
             ObjectNameBuilder("TextureMipUploadRead"), VK_BUFFER_USAGE_TRANSFER_DST_BIT,
@@ -394,6 +401,45 @@ namespace
         return ok;
     }
 
+    bool ExpectBCRaw(Fixture &f, RawTexture *tex, uint32 mip, uint32 w, uint32 h,
+                     const uint8 *expected, const char *label)
+    {
+        ValueArray<uint8> got;
+        const uint32 bytes = (uint32)TightBytes(tex->GetFormat(), w, h);
+        if (!Check(ReadSubresource(f, tex, mip, 0, w, h, got), label)) return false;
+        return Check(memcmp(got.GetData(), expected, bytes) == 0, label);
+    }
+
+    bool TestBC7(Fixture &f)
+    {
+        const VkFormat format = VK_FORMAT_BC7_UNORM_BLOCK;
+        RawTexture *tex = CreateTexture(f, VK_IMAGE_VIEW_TYPE_2D, 8, 8, 1, 4, format);
+        if (!Check(tex != nullptr, "BC7 raw texture")) return false;
+        uint8 tail[3 * 16];
+        for (uint32 i = 0; i < sizeof(tail); ++i) tail[i] = (uint8)(0x31u + i * 7u);
+        Done d;
+        uint64 id = EnqueueMipRange(f, tex, tail, sizeof(tail), 1, 3, 4, 4, 16, 0, 1, 0, 0, 0,
+                                    UploadBackendType::GpuGraphicsDma, d);
+        bool ok = Check(id != 0 && WaitDone(f, d), "BC7 多级低清尾部上传");
+        ok = ExpectBCRaw(f, tex, 1, 4, 4, tail, "BC7 mip1 原始块内容") && ok;
+        ok = ExpectBCRaw(f, tex, 2, 2, 2, tail + 16, "BC7 mip2 原始块内容") && ok;
+        ok = ExpectBCRaw(f, tex, 3, 1, 1, tail + 32, "BC7 mip3 原始块内容") && ok;
+
+        uint8 blocks[64];
+        for (uint32 i = 0; i < sizeof(blocks); ++i) blocks[i] = (uint8)(0x91u + i * 3u);
+        for (uint32 chunk = 0; chunk < 2; ++chunk)
+        {
+            Done c;
+            id = EnqueueMipRange(f, tex, blocks + chunk * 32, 32, 0, 1, 8, 8, 64, 0, 1,
+                                 chunk * 4, 8, 4, UploadBackendType::GpuGraphicsDma, c);
+            ok = Check(id != 0 && WaitDone(f, c), "BC7 按块行分块上传") && ok;
+        }
+        ok = ExpectBCRaw(f, tex, 0, 8, 8, blocks, "BC7 两个块行区域合并后完整读回") && ok;
+        ok = ExpectBCRaw(f, tex, 3, 1, 1, tail + 32, "BC7 分块细化后最小级未被破坏") && ok;
+        delete tex;
+        return ok;
+    }
+
     bool TestCube(Fixture &f)
     {
         RawTexture *tex = CreateTexture(f, VK_IMAGE_VIEW_TYPE_CUBE, 16, 16, 6, 5);
@@ -467,6 +513,7 @@ int main()
         ok = Test2D(f, UploadBackendType::GpuTransferDma, "Transfer 多 Mip 与分块读回") && ok;
     else
         GLogWarning(u8"TestTextureMipUploadGPU: 当前设备无专用 Transfer 队列，Transfer 路径未验证");
+    ok = TestBC7(f) && ok;
     ok = TestCube(f) && ok;
     ok = TestArray(f) && ok;
     f.Teardown();

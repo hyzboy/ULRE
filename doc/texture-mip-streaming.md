@@ -3,36 +3,51 @@
 ## 两层独立策略
 
 - **分配上限**在创建句柄时确定，由离线源尺寸和画质/输出策略映射到真实源 Mip。目标图像一次创建，之后不缩容、不重建。
-- **当前需求**只控制继续读取/上传到哪个级别。需求消失暂停后续细化，已有可采样内容继续使用，不标记失败。重新进入只补齐缺失级别。
+- **当前需求**只控制继续读取/上传到哪个级别。需求消失暂停后续细化，已有可采样内容继续使用，不标记失败；重新进入只补齐缺失范围。
 - 例如 4K 完整链按上限 1K 创建 1K 图像（11 级），4K/2K 两级绝不读取或上传；高速经过时可停在 512 或更小级别。
 - 非 Sparse 图像仍为分配上限的完整链保留显存；流送节省的是暂未需要的读取、上传与首显延迟，不是随驻留级别浮动分配显存。
+- 初始低清尾部以 `initial_mip_limit` 为上限，不是硬性必须一次读完的分辨率。当更小的合法尾部能装入本帧 IO、上传和在途预算时，先读取并发布该更小尾部，再按需求继续补齐。
 
 ## 严格资产错误
 
 分类要求 Mip 时，源资产必须提供覆盖到 1x1 的完整链，并由 `BuildTextureMipLayout` / `PlanTextureMipAllocation` 校验。分配 1K 而资产只有单级 2K、只有部分链、尺寸/偏移非法或来源不支持真实范围读取，均直接报错并使该流送资产失败。
 
-运行时**不**自动生成 Mip、不缩放、不改用较大源级别、不整读后丢弃高 Mip、不静默切到非流送模式。错误由后续资产 Bake 工具修复；合法的非流送分类沿用原加载语义。
+运行时**不**自动生成 Mip、不缩放、不改用较大源级别、不整读后丢弃高 Mip、不静默切到非流送模式。预算配置连最小合法拷贝单元都无法容纳时属于预算错误；本帧额度或临时在途额度不足只等待下一帧，不把合法资产标记为坏资产。
 
-## 链路
+## 加载与发布链路
 
-1. `BuildTextureMipLayout` 给出每级尺寸、面和文件偏移、存储字节；兼容小级别最少 8 字节、BC 格式与 Cube mip-major 六面。
-2. `PlanTextureMipAllocation` 固定分配尺寸与初始低清尾部。默认展示将 <=64 的小级别尾部合并首读。
+1. `BuildTextureMipLayout` 给出每级尺寸、面和文件偏移、存储字节；兼容小级别最少 8 字节、BC 格式与 Cube mip-major 六面。`PlanTextureMipChunk` 对 BC 使用块行数、块行字节和 4 像素对齐偏移，最后一组不足四行按实际块行处理；非 BC 不套用块对齐。
+2. 流式与普通加载使用互斥入口和不同资产身份。同一来源的普通、流式、不同策略句柄分开；普通数组异步加载跳过流式资产，避免同一图像被两条通道重复分配和发布。
 3. `LoadedFileManager::SubmitRange/SubmitRangeDirect` 只读取精确 `[offset,offset+length)`。缓存/合并键包含范围；`AsyncFileByteSource` 必须显式支持 `ReadRange`，否则返回 `UnsupportedRange`。
-4. `TextureManager::CreateStreamingTexture2D/CreateStreamingTextureCube` 固定分配空图像；`UploadTextureMipRange` 用子资源范围只初始化新 Mip，不重置已发布内容。渐进任务记录真实提交 token，且仅有原件完成才结算（`require_submission_proof`）。
-5. `TextureMipStreamer` 复用 `LoadedFileManager` 和 `GpuUploadQueue`。它在 `TextureStreamingSystem` 的帧驱动器内准入范围 IO/上传，并安全地移动连续可采样尾部。视图 `baseMipLevel` 随发布尾部变化，旧伴生视图保留至纹理管理侧销毁，不直接由业务释放。
-6. 只有上一渲染提交前缀已被证明完成时，才刷新已注册纹理的 Bindless 描述符；未证明时延迟到下一可证明帧边界，不在录制中改写视图。未注册纹理在首次绑定时直接取得当前已发布范围。
+4. `GpuUploadQueue` 的两条图像路径共用同一份渐进范围和拷贝区域规划。每条拷贝显式描述 Mip、层/面和区域，Cube 最小面按文件面步进跳过存储填充；Graphics 路径一次处理全部请求级别，而非只拷贝首个 Mip。
+5. 渐进上传按「图像子资源（Mip × 层）」跟踪布局。第一次写入允许 `UNDEFINED`；后续同一子资源的区域分块从实际旧布局转换，保留旁块、相邻层和已完成 Mip。流式细化固定走 Graphics 队列，与渲染提交同队有序；普通整图上传保持既有路径。完成证明来自真实提交 token，不靠队列入队或最后提交水位猜测。
+6. 只有所有目标层/面的完整区域和全部级别完成后才推进可采样范围。2D 的视图 `baseMipLevel` 随已发布连续尾部移动；Cube 与 `Texture2DArray` 也创建限制到共同完成 Mip 范围的采样伴生视图，Array 覆盖全部有效层。旧视图只由纹理管理侧在寿命结束时释放。
+7. 已注册纹理的描述符发布与 GPU 完成和渲染在飞使用分离：Descriptor Buffer 模式为每次刷新复制出新的完整版本并在安全边界切换，旧版本按抓取时提交序号对应的完成水位回收；Descriptor Pool 模式利用 UPDATE_AFTER_BIND 更新，新旧视图都保持存活。刷新失败保持旧绑定并继续待处理，不当作成功。
 
-## 状态
+## 状态、预算与需求
 
-`TextureAsset::IsReady()` 仍表示内容可采样；首次低清尾部六面/整链完成时进入 Resident。`TextureMipStreamStatus` 额外报告固定分配尺寸、`published_base_mip/count`、实际读取/上传字节和需求状态。细化失败只暂停并保留已经发布的内容；首次覆盖失败或严格资产错误进入失败。
+`TextureAsset::IsReady()` 只表示已有首个可采样连续尾部；材料在首次覆盖完成后即可绑定低清内容。`TextureMipStreamStatus` 报告固定分配尺寸、共同完成的 `published_base_mip/count`、按当前 `desired_dimension` 计算的目标 Mip、实际 IO/上传字节与阶段。首次覆盖失败或严格资产错误进入失败；细化失败保留此前可采样内容并可随后续需求重试，失败块不会因已入队而永久跳过。
 
-## 展示与验证
+预算分别约束每帧 IO、每帧上传、在途 IO/已读待上传、每帧请求数和上传任务数；预留按 IO → 待上传 → 上传完成/拒绝结算。超过硬上限的单级才分块；单块也超过硬上限时是配置错误。每帧剩余额度不足只延期。
 
-- `TextureMipStream2D`：512 源 RGBA8 完整链，固定分配 256；先采样 64，发布 128 后撤销需求验证暂停/不缩容，随后重入补齐 256。
-- `TextureMipStreamCube`：128 六面完整链，固定分配 128；32 低清六面整级发布后细化到 128，按面完整进度发布。
-- `TextureMipStreamOcta`：2D 完整链保持 Octa 投影身份，固定分配 128；32 → 64 → 128。
-- `TextureMipStreamArray`：两层 512 RGBA8 完整链按完整规约异步加载；固定分配 256，全部层共同 64 尾部完成后才首次可采样，再共同到 128 / 256。任意层 32/格式/Mip 链不合契约即整组失败；逐层状态只作进度，不作为共同尾部提前公开依据。
-- `IBLEnvironmentMipStream`：仅辐照度（漫反射低频）按固定 32 / 初始 8 流送，32 尾部先绑定到环境 provider，再细化到 32；预滤波 cubemap 携带粗糙度→LOD 语义，继续完整加载，BRDF LUT 不流送。环境系统在 Setup 前接受显式策略，流送失败不切换整读兜底。
-- 运行时大 Mip：细化级别超过 IO/上传/在途硬预算时由 `PlanTextureMipChunk` 拆成紧凑行区域，逐块读取并上传到目标偏移；全部区域真实完成后才推进可采样 baseMip。2D、Cube（一次一个面并保持面内行区域，六面全部完成后发布）以及 Array（逐层拆区域，全部层整级完成后发布共同尾部）均已接入。纯规划函数覆盖布局边界，运行时仍要求不可分块的单块本身不超预算。
+自动需求在纹理就绪门禁之前收集，按实际场景相机集合与材质消费者的包围球、世界变换、距离/视口估算，逐纹理取所有可见消费者的最大需求；缺席或不可见消费者清除上一帧自动需求。显式 `SetDemand/ClearDemand/SetScreenDemand(explicit_override=true)` 不受自动聚合覆盖，文件头/数组规约读取完成不会重置显式目标。调度按「未可采样的可见首显 → 暂停/空闲清理 → 已可采样细化」分桶并轮转，优先完成首显覆盖，再对细化公平推进。
 
-运行时的视图刷新依赖已绑定的渲染提交完成证明时钟；未绑定时保守地不刷新已注册描述符。`TestTextureMipStreaming` 覆盖布局/预算规划/严格错误及范围 IO。四个有界展示均已完成渐进发布并干净关闭。`SetScreenDemand` 接受可见候选世界尺寸、相机距离、视场和目标高度，经 `EstimateTextureDemandDimension` 计算 2 的幂需求并裁剪到固定上限；调用方撤销活动需求即可停止细化。TextureStreamingSystem 在门禁前遍历材质授权资源与几何包围球/世界矩阵，使用主相机位置、朝向、远裁面和视口高度自动调用该入口；显式 SetDemand/ClearDemand 优先且不会被自动生产者覆盖。`TextureMipStreamAuto` 展示不调用显式需求，仍自动完成 64→128→256 并干净关闭。尚未执行真实画面截图/读回与双描述符后端完整验收。
+## 展示与验证矩阵
+
+六个有界展示均使用默认 Descriptor Buffer 后端运行通过，其中 2D 与 Array 另以 `HGL_FORCE_DESCRIPTOR_POOL=1` 验证 Descriptor Pool 后端；日志与完成退出只作冒烟，不作为像素正确性的替代。
+
+- `TextureMipStream2D`：512 RGBA8 源固定分配 256；64 → 128 → 撤销需求暂停 → 重入补齐 256。截取低清与全量帧转储解码后，两帧四象限均为预期金/绯棋盘柔和色域，且约 26.5% 像素因细化产生差异，证明渲染实际采样到更新的 Mip 内容。
+- `TextureMipStreamCube`：128 六面 RGBA8，32 → 64 → 128。
+- `TextureMipStreamOcta`：保持 Octa 身份，32 → 64 → 128。
+- `TextureMipStreamArray`：两层不同层内容共同 64 → 128 → 暂停 → 256；只创建一张 256×256 目标图像，不再产生额外 512 整图分配。
+- `TextureMipStreamAuto`：无显式 `SetDemand`，由 ECS 可见候选聚合需求完成 64 → 128 → 256，目标 `desired=256`。
+- `IBLEnvironmentMipStream`：仅漫反射辐照度 32 固定分配、8 → 16 → 32 渐进；预滤波与 BRDF LUT 保持全常驻，粗糙度→LOD 语义不变。
+
+`TestTextureMipStreaming` 覆盖纯布局/分配/分块/严格错误和范围 IO（Debug 也用外部统计对象复验，无 UAF 断言失败）。`TestTextureMipUploadGPU` 在真机用独立参考字节逐字节读回验证：
+
+- RGBA8 2D 多 Mip 尾部与 4 个区域分块，Graphics 与专用 Transfer 路径都覆盖；
+- BC7 多级尾部、8×8 按两个块行分块，后续上传不丢失前块，已完成最小级保持正确；
+- RGBA8 Cube 六面多 Mip，包含 1×1 每面文件 8 字节填充到 GPU 4 字节的隔离；
+- RGBA8 2D Array 不同层多 Mip 内容独立读回。
+
+未将正常退出、无验证错误或日志中的发布进度宣称为未覆盖项的证明；本轮 IBL 未做逐像素参考图比对，IBL 像素验证以既有着色与资源链路回归为准，后续仍需在目标平台做最终画质对照。
