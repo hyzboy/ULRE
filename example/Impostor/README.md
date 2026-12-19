@@ -1,0 +1,78 @@
+# ImpostorShowcase
+
+FlightHelmet 实时 Impostor 生成、原模型/Impostor 对照、显式导出及预烘焙资产加载示例。
+
+## 运行
+
+在仓库根目录启动构建出的 `ImpostorShowcase.exe`（未设置 `IMP_FRAMES` 时交互运行，设置后定帧退出并在统一关闭流程中收尾）：
+
+```powershell
+# 实时生成 + 原模型/Impostor LOD 切换（默认 FixedColor / 上半球 / 128px）
+build\out\Windows_64_Release\ImpostorShowcase.exe
+
+# 拉远相机查看 Impostor Billboard（屏幕占比 <= enter 时切换）
+$env:IMP_CAM_DIST=6
+build\out\Windows_64_Release\ImpostorShowcase.exe
+
+# PBR 多通道 + 8-bit Depth + 半球分布，并自动推拉相机观察 LOD 阈值迟滞
+$env:IMP_MAT=1; $env:IMP_DEPTH=1; $env:IMP_DIST=2; $env:IMP_ANIM=1
+build\out\Windows_64_Release\ImpostorShowcase.exe
+
+# 原模型与 Billboard 并排对照
+$env:IMP_MODE="compare"
+build\out\Windows_64_Release\ImpostorShowcase.exe
+
+# 生成后在 build/impostor_export 显式导出 PNG/TGA 与元数据
+$env:IMP_EXPORT=1; $env:IMP_SIZE=128; $env:IMP_AZ=4; $env:IMP_EL=1
+build\out\Windows_64_Release\ImpostorShowcase.exe
+```
+
+### 环境变量
+
+| 变量 | 含义 |
+|---|---|
+| `IMP_MODE=live\|compare\|baked` | `live`（默认）原模型/Billboard LOD 切换；`compare` 并排对照；`baked` 从发布资产加载预烘焙 Impostor |
+| `IMP_MAT=0\|1` | `0` FixedColor RGBA；`1` PBRSurface 五通道（前向重光照） |
+| `IMP_DEPTH=1` | 启用可选 8-bit Unorm Depth 通道 |
+| `IMP_DIST=0..3` | `0` HorizontalRing、`1` LimitedPitchBand、`2` UpperHemisphere（默认）、`3` FullSphere |
+| `IMP_SIZE=16..256` | 捕获/纹理分辨率（默认 128，参数有界） |
+| `IMP_AZ` / `IMP_EL` | 方位/俯仰采样数，分别钳制到 `1..16` / `1..8` 且总层数不超过 64 |
+| `IMP_VPS=1..8` | 每帧生成视角数（默认 4） |
+| `IMP_CAM_DIST` / `IMP_CAM_YAW` / `IMP_CAM_PITCH` | 相机距离/方位/俯仰 |
+| `IMP_ANIM=1` | 相机距离自动往返，用于观察 `enter/exit` 迟滞不抖动 |
+| `IMP_ENTER` / `IMP_EXIT` | LOD 进入/退出屏幕占比阈值（默认 `0.18` / `0.24`，要求 `enter < exit`） |
+| `IMP_MODEL` | 源模型 URI，默认 `pack(res):FlightHelmet.ModelAsset/FlightHelmet.model` |
+| `IMP_BAKED_URI` | `baked` 模式的发布资产 URI，默认 `imp:pack(res):impostor/FlightHelmet` |
+| `IMP_EXPORT=1` / `IMP_EXPORT_DIR=dir` | 快照就绪后显式导出 PNG/TGA 和元数据 TOML |
+| `IMP_FRAMES=N` / `IMP_SELFCHECK=1` / `IMP_DUMP=tag` | 公共有界运行、自检与回读落盘钩子 |
+
+## 状态与回退
+
+- 原模型通过 `ModelStreamingSystem` 流送并走 GPU 模型模板展开；Billboard 由 `ImpostorBillboardBatch`/`ImpostorLodController` 接入，独立于模型模板 LOD 槽。
+- 快照未就绪、生成失败/取消、预烘焙缺层或契约不符、观察方向越出采样范围（默认 `FallbackToModel`）或 LOD 配置无效时，日志打印原因并保持原模型可见。
+- 固定像素 Billboard 不投射阴影；原模型及其 `ShadowProxy` 阴影保持原配置。
+
+## 离线转换、烘焙与加载
+
+导出目录包含每个视角/通道的 8-bit RGBA PNG 与 32-bit TGA，以及 `*.impostor_export.toml` 元数据。按元数据执行：
+
+1. 用部署的 `TexConv.exe` 把颜色通道 PNG/TGA 转为 RGBA8 `.Tex2D`（`/RGBA:RGBA8`）；可选 Depth 通道先写为灰度 TGA，再以 `/gray /discard_alpha /R:R8` 转为 R8 `.Tex2D`。语义化 mip 使用 `GenerateImpostorSemanticMipLevels`/`WriteImpostorSemanticMipTex2D` 生成并校验。
+2. 按每通道逐视角图层顺序组装 `TextureArray`（`.texarray.toml` 或 `.texarray.fb`），每层与视角图层 GUID 对应。
+3. 编写作者态 `.impostor.toml`，引用源模型/材质依赖与各通道 `TextureArray`，参数与导出元数据一致。
+4. 在仓库根目录运行烘焙流程（按需传入 `--mount asset_mount.toml`）：
+
+```powershell
+build\out\Windows_64_Release\AssetBakeTool.exe --mount asset_mount.toml --sync-texarray
+build\out\Windows_64_Release\AssetBakeTool.exe --mount asset_mount.toml --sync-impostor
+build\out\Windows_64_Release\AssetBakeTool.exe --mount asset_mount.toml --check-impostor
+build\out\Windows_64_Release\AssetBakeTool.exe --mount asset_mount.toml --only-impostor --force
+```
+
+5. 确认索引已挂载后以预烘焙资产运行：
+
+```powershell
+$env:IMP_MODE="baked"; $env:IMP_BAKED_URI="imp:pack(res):impostor/FlightHelmet"
+build\out\Windows_64_Release\ImpostorShowcase.exe
+```
+
+发布态 `.imp.fb` 只包含模式、视角/通道契约与图层 GUID，不依赖作者 PNG/TGA 或源模型路径；源模型、配方、生成参数或层内容变化后需重新同步/烘焙。
