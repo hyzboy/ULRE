@@ -36,6 +36,9 @@ recognized author sources; `--dry-run` reports the work without writing output
 files or manifests. Mounts with `build_index = false` or `load_manifest = false`
 are intentionally skipped.
 
+`--check-texarray` validates array tool fields against the enabled mount indexes
+and source content without writing author files or pack manifests.
+
 The `[import]` block in `.model.toml` is authoring metadata only. It is not
 stored in the runtime package and does not create a runtime dependency on the
 original glTF file.

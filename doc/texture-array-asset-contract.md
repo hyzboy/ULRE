@@ -41,6 +41,7 @@
 - 纹理数组是独立资产类型，与单张纹理分开；层仍是普通 `Texture` 依赖。
 - 数组 ID 与层 GUID 使用既有 `AssetID`。身份不按路径临时哈希生成，也不能由作者手改来掩盖错误映射。
 - 开发态可按名称或文件加载 TOML；发布态按数组 ID 经索引与资产流读取 `.texarray.fb`，并核对解码出的 ID。读取失败不得静默回退到 TOML。
+- 烘焙纹理依赖时先查 URI 的逻辑路径；若直接查找失败，只按解析出的 URI 类型补 `.Tex2D`、`.TexCube` 或 `.TexOct`。不得跨类型猜测后缀。
 - 烘焙把材质配方中的 `texarray:` 引用解析为数组 ID；发行验收必须从最终配方入口打开数组，再按有序层 GUID 解析所有层，且发布包内不存在作者 TOML 和层文件名。
 - 烘焙失效判断包含数组的模式版本、策略，以及所有层的身份、物理来源、大小、时间与内容哈希。子层替换但数组 TOML 未变也必须失败或重烘。
 
@@ -69,12 +70,13 @@
 ## 5.1 工具入口
 
 - `AssetBakeTool --sync-texarray`：经权威索引补写/更新作者态 `id`、层 `guid` 和 `content_hash`，并校验尺寸、格式、mip 策略及源文件头。只修改工具字段。
-- `AssetBakeTool --check-texarray`：只检查不写盘；CI 用它检测快照漂移。
+- `AssetBakeTool --check-texarray`：只检查不写盘，包括不回写资产清单；CI 用它检测快照漂移。
 - `AssetBakeTool`：把同步后的数组烘焙为仅含契约、数组 ID 与有序层 GUID 的 `.texarray.fb`。数组任一层的 GUID 映射或内容哈希与快照不一致时拒绝烘焙，必须先重新同步；发布产物解码后再次核对数组 ID 与层数。
+- 发行验收在隔离包中烘焙配方和数组，再移除 `.recipe.toml` / `.texarray.toml`，保留 `.recipe.fb`、`.texarray.fb`、纹理文件及清单；从实际示例入口验证全部数组层就绪。
 
 ## 6. 工作范围
 
-迁移目标是 `BillboardSpiralShowcase`、`TextureArrayStreaming`、`GPUInstanceTextureArray`，它们改为加载独立的 50 层 `freepik_icons_50`。`TextureRectArray` 保持引用原有四层 `freepik_icons`。`ShaderLibrary` 不进入清单烘焙流程，其规格只作开发态资产；烘焙闭环在带清单的 `res` 包验收。
+迁移目标是 `BillboardSpiralShowcase`、`TextureArrayStreaming`、`GPUInstanceTextureArray`，它们改为加载独立的 50 层 `freepik_icons_50`。`TextureRectArray` 保持引用原有四层 `freepik_icons`。数组规约与示例配方位于带清单的 `res` 资产包；`ShaderLibrary` 不进入清单烘焙流程，仍作为独立的原始文本挂载。
 
 不在本契约内：数组转码/重压缩、跨进程显存共享、发布资产热重载、把 Vulkan 数字写进资产。
 

@@ -7,6 +7,7 @@
 #include <hgl/asset/generated/TextureArraySerialize.gen.h>
 #include <hgl/scene/asset/TextureArraySpec.h>
 #include <hgl/scene/asset/TextureArrayLayout.h>
+#include <hgl/scene/asset/TextureURI.h>
 #include <hgl/filesystem/FileSystem.h>
 #include <hgl/filesystem/Path.h>
 #include <hgl/io/FileInputStream.h>
@@ -391,7 +392,7 @@ namespace
             update.root = entry.root;
             update.compute_hash = options.verify_hash;
             update.write_id = false;
-            update.check_only = options.dry_run;
+            update.check_only = options.dry_run || options.check_texarray;
 
             UpdatePackResult result;
             AnsiString update_error;
@@ -461,6 +462,38 @@ namespace
         const U8String base = DirectoryOf(owner_file);
         out = base.IsEmpty() ? reference : base + U8String(u8"/") + reference;
         return true;
+    }
+
+    bool FindAssetByLogicalPath(MountWork &mount, const AssetType type,
+                                const U8String &logical_path,
+                                const AnsiString &reference,
+                                AssetIndexEntry &out)
+    {
+        if (mount.index.FindByPath(type, logical_path, out))
+            return true;
+
+        if (type != AssetType::Texture)
+            return false;
+
+        const TextureURI texture_uri = TextureURI::Parse(ToOSString(reference.c_str()));
+        OSString suffix;
+        switch (texture_uri.kind)
+        {
+            case TextureURIKind::CubeFile:
+                suffix = OS_TEXT(".TexCube");
+                break;
+            case TextureURIKind::OctaFile:
+                suffix = OS_TEXT(".TexOct");
+                break;
+            case TextureURIKind::File:
+                suffix = OS_TEXT(".Tex2D");
+                break;
+            default:
+                return false;
+        }
+
+        const U8String candidate = logical_path + ToU8String(suffix);
+        return mount.index.FindByPath(type, candidate, out);
     }
 
     bool ResolveAssetID(const AnsiString &reference, const AssetType expected_type,
@@ -575,7 +608,8 @@ namespace
             return false;
         }
         AssetIndexEntry entry;
-        if (!target_mount->index.FindByPath(expected_type, logical_path, entry))
+        if (!FindAssetByLogicalPath(*target_mount, expected_type, logical_path,
+                                    reference, entry))
         {
             error = AnsiString("asset is missing from mount index: ") + reference;
             return false;
