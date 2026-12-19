@@ -1,0 +1,68 @@
+// Batch classification shared ABI, matching inc/hgl/scene/ubo/ModelExpansionArena.h.
+// This module defines layouts only; consumers are added by the GPU classification pass.
+#ifndef HGL_SHADERLIB_MODULE_DESCRIPTOR_SSBO_MODEL_BATCH_CLASSIFY_GLSL
+#define HGL_SHADERLIB_MODULE_DESCRIPTOR_SSBO_MODEL_BATCH_CLASSIFY_GLSL
+
+const uint MODEL_BATCH_DECISION_LAYOUT_VERSION = 1u;
+const uint MODEL_BATCH_DECISION_MODEL = 0u;
+const uint MODEL_BATCH_DECISION_CROSSFADE = 1u;
+const uint MODEL_BATCH_DECISION_IMPOSTOR = 2u;
+const uint MODEL_BATCH_DECISION_HIDDEN = 3u;
+const uint MODEL_BATCH_DECISION_REJECTED = 4u;
+
+struct ModelBatchDecisionData
+{
+    uint state;
+    uint reason;
+    uint primary_layer;
+    uint flags;
+    float screen_ratio;
+    uint weight_q9;
+    uint history_state;
+    uint reserved;
+};
+
+struct ModelBatchClassifyParamsData
+{
+    uint64_t matrix_addr;
+    uint64_t history_addr;
+    uint64_t decision_addr;
+    uint64_t row_addr;
+    uint64_t command_addr;
+    uint64_t counter_addr;
+    uint64_t ready_bitmap_addr;
+    uint64_t view_meta_addr;
+    float view_projection[16];
+    float bounds_min[4];
+    float bounds_max[4];
+    float anchor[4];
+    uint instance_count;
+    uint state_capacity;
+    uint layout_view_count;
+    uint flags;
+    float enter_ratio;
+    float exit_ratio;
+    float viewport_width;
+    float viewport_height;
+    uint layout_version;
+    uint reserved0;
+    uint64_t topology_generation;
+    uint64_t view_identity;
+};
+
+layout(buffer_reference, scalar, buffer_reference_align=16) buffer ModelBatchDecisionRef
+{
+    ModelBatchDecisionData rows[];
+};
+
+layout(buffer_reference, scalar, buffer_reference_align=16) buffer ModelBatchDecisionWriteRef
+{
+    ModelBatchDecisionData rows[];
+};
+
+layout(buffer_reference, scalar, buffer_reference_align=16) readonly buffer ModelBatchClassifyParamsRef
+{
+    ModelBatchClassifyParamsData params;
+};
+
+#endif // HGL_SHADERLIB_MODULE_DESCRIPTOR_SSBO_MODEL_BATCH_CLASSIFY_GLSL

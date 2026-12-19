@@ -1,5 +1,6 @@
 #include<hgl/ecs/support/pipeline/RenderPassSlot.h>
 #include<hgl/ecs/support/cull/GPUCullSystem.h>
+#include<hgl/ecs/support/cull/ModelBatchOutputPlanner.h>
 #include<hgl/ecs/support/pipeline/PipelineMaterialRenderer.h>
 #include<hgl/ecs/support/material/MaterialRuntimePipelineTable.h>
 #include<hgl/ecs/support/instance/InstanceRenderPipeline.h>
@@ -246,6 +247,34 @@ int main()
                    "model batch capacity must reject per-batch overflow, aggregate overflow, null matrices and invalid extension rows"))
             return 1;
         GLogInfo("[TestCullOutputStreamContract] model batch capacity checks passed (capacity=%u)", capacity);
+    }
+
+    {
+        hgl::ecs::ModelBatchOutputEnvelope envelope{};
+        hgl::ecs::ModelBatchOutputUsage usage{};
+        const auto reject_zero = hgl::ecs::PlanModelBatchOutput(2u, 0u, envelope, usage);
+        const auto reject_over = hgl::ecs::PlanModelBatchOutput(
+            hgl::scene::kModelExpansionBatchMatrixCapacity + 1u, 1u, envelope, usage);
+        const auto ok = hgl::ecs::PlanModelBatchOutput(2u, 3u, envelope, usage);
+        hgl::ecs::ModelBatchOutputUsage snapshot = usage;
+        envelope.max_indirect_rows_per_segment = 2u;
+        const auto segmented = hgl::ecs::PlanModelBatchOutput(5u, 1u, envelope, usage);
+        envelope.max_l2w_rows = 8u;
+        const auto rejected = hgl::ecs::PlanModelBatchOutput(1u, 4u, envelope, usage);
+        if (!Check(reject_zero.result == hgl::ecs::ModelBatchReserveResult::CapacityExceeded
+                && reject_over.result == hgl::ecs::ModelBatchReserveResult::CapacityExceeded
+                && ok.result == hgl::ecs::ModelBatchReserveResult::Ok
+                && ok.model_row_count == 6u && ok.proxy_row_count == 2u && ok.segment_count == 1u
+                && ok.model_drawable && ok.proxy_drawable
+                && snapshot.instance_rows == 6u && snapshot.l2w_rows == 6u
+                && segmented.result == hgl::ecs::ModelBatchReserveResult::Ok
+                && segmented.segment_count == 3u && segmented.rows_per_segment == 2u
+                && usage.instance_rows == 11u && usage.segments == 4u
+                && rejected.result == hgl::ecs::ModelBatchReserveResult::CapacityExceeded
+                && !rejected.model_drawable && usage.instance_rows == 11u && usage.segments == 4u,
+                   "model batch output planning enforces 64-bit capacity, segment splitting and no truncation"))
+            return 1;
+        GLogInfo("[TestCullOutputStreamContract] model batch output planner checks passed");
     }
 
     GLogInfo("[TestCullOutputStreamContract] stream, phase, push-constant, and arena ABI contracts passed");
