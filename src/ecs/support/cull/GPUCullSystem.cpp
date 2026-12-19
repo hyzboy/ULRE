@@ -20,6 +20,7 @@
 #include <hgl/ecs/support/transform/TransformAssignmentBuffer.h>
 #include <hgl/scene/ubo/ModelExpansionArena.h>
 #include <hgl/scene/ssbo/MeshletWorkItem.h>
+#include <hgl/scene/ssbo/InstanceTransform.h>
 #include <hgl/scene/geo/ClusterReferenceCut.h>
 #include <hgl/type/MemoryUtil.h>
 #include <hgl/scene/module/GlobalSSBOBufferRegistry.h>
@@ -301,6 +302,15 @@ namespace hgl::ecs
         retire_buffer(batch_counter_buffer_, batch_counter_handle_, "batch-counters");
         retire_buffer(expansion_arena_buffer_, expansion_arena_handle_, "expansion-arena");
         expansion_arena_addr_ = 0;
+        model_batch_output_ready_ = false;
+        retire_buffer(model_batch_decision_buffer_, model_batch_decision_handle_, "model-batch-decisions");
+        retire_buffer(model_batch_row_buffer_, model_batch_row_handle_, "model-batch-rows");
+        retire_buffer(model_batch_command_buffer_, model_batch_command_handle_, "model-batch-commands");
+        retire_buffer(model_batch_counter_buffer_, model_batch_counter_handle_, "model-batch-counters");
+        model_batch_decision_addr_ = 0;
+        model_batch_row_addr_ = 0;
+        model_batch_command_addr_ = 0;
+        model_batch_counter_addr_ = 0;
         model_group_routes.Release();
 
         // 映射指针随 buffer 一起失效，必须同时复位（否则重建后仍指向旧映射）
@@ -1854,6 +1864,73 @@ namespace hgl::ecs
                      scene::kModelExpansionMaxGroupBucketSlots);
         }
 
+        // ── C3a：GPU 批次分类输出区（按帧槽 × pass 分份）──
+        // decisions = 32 B × kModelBatchGpuDecisionCapacity
+        // rows      = 64 B × kModelBatchGpuProxyRowCapacity
+        // commands  = 12 B × kModelBatchGpuMaxSegments（INDIRECT_BUFFER）
+        // counters  = 4 B × kModelBatchGpuCounterCount
+        {
+            const VkDeviceSize per_pass_decision = VkDeviceSize(scene::kModelBatchGpuDecisionCapacity)
+                                                 * sizeof(scene::ModelBatchDecision);
+            const VkDeviceSize per_pass_row = VkDeviceSize(scene::kModelBatchGpuProxyRowCapacity)
+                                            * sizeof(scene::ssbo::InstanceTransformRow);
+            const VkDeviceSize per_pass_command = VkDeviceSize(scene::kModelBatchGpuMaxSegments)
+                                                * sizeof(VkDrawMeshTasksIndirectCommandEXT);
+            const VkDeviceSize per_pass_counter = VkDeviceSize(scene::kModelBatchGpuCounterCount)
+                                                * sizeof(uint32_t);
+            const VkDeviceSize regions = VkDeviceSize(kCullSubmissionSlots) * VkDeviceSize(kArenaPasses);
+            const vk::BufferUsageFlags output_usage =
+                batch_usage | vk::BufferUsageFlagBits::eTransferDst;
+            const vk::BufferUsageFlags command_usage =
+                output_usage | vk::BufferUsageFlagBits::eIndirectBuffer;
+            std::vector<uint8_t> zero_decision(size_t(per_pass_decision * regions), 0);
+            std::vector<uint8_t> zero_row(size_t(per_pass_row * regions), 0);
+            std::vector<uint8_t> zero_command(size_t(per_pass_command * regions), 0);
+            std::vector<uint8_t> zero_counter(size_t(per_pass_counter * regions), 0);
+
+            model_batch_decision_buffer_ = device_->CreateBuffer(
+                "GPUCullSystem.ModelBatchDecisions", output_usage,
+                per_pass_decision * regions, per_pass_decision * regions, zero_decision.data(),
+                vk::BufferAllocPolicy::Auto, vk::SharingMode::Exclusive);
+            if (!model_batch_decision_buffer_) return false;
+            model_batch_decision_handle_ = buffer_manager_->RegisterDeviceBuffer(model_batch_decision_buffer_);
+            if (!model_batch_decision_handle_.IsValid()) { hgl::vk::BufferLifecycleAccess::Destroy(model_batch_decision_buffer_); model_batch_decision_buffer_=nullptr; return false; }
+            model_batch_decision_addr_ = buffer_manager_->GetDeviceBufferAddressAligned16(model_batch_decision_handle_).Resolve();
+
+            model_batch_row_buffer_ = device_->CreateBuffer(
+                "GPUCullSystem.ModelBatchRows", output_usage,
+                per_pass_row * regions, per_pass_row * regions, zero_row.data(),
+                vk::BufferAllocPolicy::Auto, vk::SharingMode::Exclusive);
+            if (!model_batch_row_buffer_) return false;
+            model_batch_row_handle_ = buffer_manager_->RegisterDeviceBuffer(model_batch_row_buffer_);
+            if (!model_batch_row_handle_.IsValid()) { hgl::vk::BufferLifecycleAccess::Destroy(model_batch_row_buffer_); model_batch_row_buffer_=nullptr; return false; }
+            model_batch_row_addr_ = buffer_manager_->GetDeviceBufferAddressAligned16(model_batch_row_handle_).Resolve();
+
+            model_batch_command_buffer_ = device_->CreateBuffer(
+                "GPUCullSystem.ModelBatchCommands", command_usage,
+                per_pass_command * regions, per_pass_command * regions, zero_command.data(),
+                vk::BufferAllocPolicy::Auto, vk::SharingMode::Exclusive);
+            if (!model_batch_command_buffer_) return false;
+            model_batch_command_handle_ = buffer_manager_->RegisterDeviceBuffer(model_batch_command_buffer_);
+            if (!model_batch_command_handle_.IsValid()) { hgl::vk::BufferLifecycleAccess::Destroy(model_batch_command_buffer_); model_batch_command_buffer_=nullptr; return false; }
+            model_batch_command_addr_ = buffer_manager_->GetDeviceBufferAddressAligned16(model_batch_command_handle_).Resolve();
+
+            model_batch_counter_buffer_ = device_->CreateBuffer(
+                "GPUCullSystem.ModelBatchCounters", output_usage,
+                per_pass_counter * regions, per_pass_counter * regions, zero_counter.data(),
+                vk::BufferAllocPolicy::Auto, vk::SharingMode::Exclusive);
+            if (!model_batch_counter_buffer_) return false;
+            model_batch_counter_handle_ = buffer_manager_->RegisterDeviceBuffer(model_batch_counter_buffer_);
+            if (!model_batch_counter_handle_.IsValid()) { hgl::vk::BufferLifecycleAccess::Destroy(model_batch_counter_buffer_); model_batch_counter_buffer_=nullptr; return false; }
+            model_batch_counter_addr_ = buffer_manager_->GetDeviceBufferAddressAligned16(model_batch_counter_handle_).Resolve();
+
+            model_batch_output_ready_ = true;
+            MLogInfoF(ECSCull,"[GPUCullSystem] C3a model batch output ready: decision={:p} row={:p} command={:p} counter={:p}（slots={}, passes={}）",
+                     (void*)model_batch_decision_addr_, (void*)model_batch_row_addr_,
+                     (void*)model_batch_command_addr_, (void*)model_batch_counter_addr_,
+                     uint32_t(kCullSubmissionSlots), uint32_t(kArenaPasses));
+        }
+
         auto *graphics_context = context_
                                ? context_->Environment().GetGraphicsContext()
                                : nullptr;
@@ -2316,6 +2393,94 @@ namespace hgl::ecs
         const ModelBatchOutputEnvelope &limits)
     {
         return PlanModelBatchOutput(instance_count, parts_per_instance, limits, model_batch_output_usage_);
+    }
+
+    GPUCullSystem::ModelBatchGpuOutputRegion GPUCullSystem::GetModelBatchGpuOutputRegion(
+        const uint32_t slot, const uint32_t pass) const
+    {
+        ModelBatchGpuOutputRegion region{};
+        if (!model_batch_output_ready_ || slot >= kCullSubmissionSlots || pass >= kArenaPasses)
+            return region;
+        const uint32_t index = slot * kArenaPasses + pass;
+        const VkDeviceSize decision_stride = VkDeviceSize(scene::kModelBatchGpuDecisionCapacity)
+                                           * sizeof(scene::ModelBatchDecision);
+        const VkDeviceSize row_stride = VkDeviceSize(scene::kModelBatchGpuProxyRowCapacity)
+                                      * sizeof(scene::ssbo::InstanceTransformRow);
+        const VkDeviceSize command_stride = VkDeviceSize(scene::kModelBatchGpuMaxSegments)
+                                          * sizeof(VkDrawMeshTasksIndirectCommandEXT);
+        const VkDeviceSize counter_stride = VkDeviceSize(scene::kModelBatchGpuCounterCount)
+                                          * sizeof(uint32_t);
+        region.decision_addr = model_batch_decision_addr_ + VkDeviceSize(index) * decision_stride;
+        region.row_addr = model_batch_row_addr_ + VkDeviceSize(index) * row_stride;
+        region.command_addr = model_batch_command_addr_ + VkDeviceSize(index) * command_stride;
+        region.counter_addr = model_batch_counter_addr_ + VkDeviceSize(index) * counter_stride;
+        return region;
+    }
+
+    bool GPUCullSystem::BindModelBatchGpuOutput(const uint32_t entity_index, const uint32_t pass,
+                                                const ModelBatchOutputReservation &reservation)
+    {
+        if (!model_batch_output_ready_ || pass >= kArenaPasses
+         || entity_index >= scene::kModelExpansionBatchDescCount)
+            return false;
+        if (model_batch_descs_.GetCount() != static_cast<int>(scene::kModelExpansionBatchDescCount)
+         || model_batch_extensions_.GetCount() != static_cast<int>(scene::kModelExpansionBatchDescCount))
+            return false;
+        const uint32_t desc_flags = model_batch_descs_[static_cast<int>(entity_index)].flags;
+        if ((desc_flags & scene::kModelBatchDescFlagPresent) == 0u)
+            return false;
+        if (reservation.result != ModelBatchReserveResult::Ok
+         || reservation.decision_offset >= scene::kModelBatchGpuDecisionCapacity
+         || reservation.proxy_row_offset >= scene::kModelBatchGpuProxyRowCapacity
+         || reservation.command_offset >= scene::kModelBatchGpuMaxSegments
+         || reservation.segment_count == 0u
+         || reservation.segment_count > scene::kModelBatchGpuMaxSegments - reservation.command_offset
+         || reservation.proxy_row_count > scene::kModelBatchGpuProxyRowCapacity - reservation.proxy_row_offset)
+        {
+            InvalidateModelBatchExtension(entity_index);
+            return false;
+        }
+        const uint32_t slot = context_
+            ? context_->Runner().GetFrameIndex() % kCullSubmissionSlots : 0u;
+        const ModelBatchGpuOutputRegion region = GetModelBatchGpuOutputRegion(slot, pass);
+        if (region.decision_addr == 0u)
+        {
+            InvalidateModelBatchExtension(entity_index);
+            return false;
+        }
+        scene::ModelBatchExtensionDesc &extension =
+            model_batch_extensions_[static_cast<int>(entity_index)];
+        extension.decision_addr = region.decision_addr
+            + VkDeviceSize(reservation.decision_offset) * sizeof(scene::ModelBatchDecision);
+        extension.max_rows = reservation.rows_per_segment;
+        extension.version_flags = scene::kModelBatchExtensionVersion
+            | scene::kModelBatchExtensionFlagValid;
+        extension.reserved = reservation.decision_offset;
+        model_batch_descs_[static_cast<int>(entity_index)].flags
+            |= scene::kModelBatchDescFlagHasExtension;
+        return true;
+    }
+
+    void GPUCullSystem::InvalidateModelBatchExtension(const uint32_t entity_index)
+    {
+        if (entity_index >= scene::kModelExpansionBatchDescCount)
+            return;
+        if (model_batch_descs_.GetCount() == static_cast<int>(scene::kModelExpansionBatchDescCount))
+        {
+            model_batch_descs_[static_cast<int>(entity_index)].flags
+                &= ~scene::kModelBatchDescFlagHasExtension;
+            model_batch_descs_[static_cast<int>(entity_index)].flags
+                |= scene::kModelBatchDescFlagPresent;
+        }
+        if (model_batch_extensions_.GetCount() == static_cast<int>(scene::kModelExpansionBatchDescCount))
+        {
+            scene::ModelBatchExtensionDesc &extension =
+                model_batch_extensions_[static_cast<int>(entity_index)];
+            extension.version_flags &= ~scene::kModelBatchExtensionFlagValid;
+            extension.decision_addr = 0u;
+            extension.max_rows = 0u;
+            extension.reserved = 0u;
+        }
     }
 
     void GPUCullSystem::WriteModelExpansionArena(const uint32_t slot)    {
@@ -2871,6 +3036,10 @@ namespace hgl::ecs
         RecordComputeUse(cmd,buffer_manager_,mtl_out_handle_,vk::ResourceUsage::Write);
         RecordComputeUse(cmd,buffer_manager_,bone_offset_out_handle_,vk::ResourceUsage::Write);
         RecordComputeUse(cmd,buffer_manager_,batch_counter_handle_,vk::ResourceUsage::Write);
+        RecordComputeUse(cmd,buffer_manager_,model_batch_decision_handle_,vk::ResourceUsage::Write);
+        RecordComputeUse(cmd,buffer_manager_,model_batch_row_handle_,vk::ResourceUsage::Write);
+        RecordComputeUse(cmd,buffer_manager_,model_batch_command_handle_,vk::ResourceUsage::Write);
+        RecordComputeUse(cmd,buffer_manager_,model_batch_counter_handle_,vk::ResourceUsage::Write);
 
         // Cluster meshlet 展开的输出表（§83.2/§83.4）：工作项与计数由 meshlet 展开核写入。
         // 句柄无效（未启用 meshlet）时 RecordComputeUse 自动跳过。

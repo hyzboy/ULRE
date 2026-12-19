@@ -23,6 +23,9 @@ namespace hgl::ecs
         uint32_t max_material_rows = ULRE_MAX_VISIBLE_ENTITIES;
         uint32_t max_custom_rows = ULRE_MAX_VISIBLE_ENTITIES;
         uint32_t max_indirect_rows_per_segment = 65535u;
+        uint32_t max_decision_rows = hgl::scene::kModelBatchGpuDecisionCapacity;
+        uint32_t max_proxy_rows = hgl::scene::kModelBatchGpuProxyRowCapacity;
+        uint32_t max_segments = hgl::scene::kModelBatchGpuMaxSegments;
     };
 
     struct ModelBatchOutputUsage
@@ -31,6 +34,8 @@ namespace hgl::ecs
         uint64_t l2w_rows = 0u;
         uint64_t material_rows = 0u;
         uint64_t custom_rows = 0u;
+        uint64_t decision_rows = 0u;
+        uint64_t proxy_rows = 0u;
         uint32_t segments = 0u;
     };
 
@@ -41,6 +46,9 @@ namespace hgl::ecs
         uint64_t proxy_row_count = 0u;
         uint32_t segment_count = 0u;
         uint32_t rows_per_segment = 0u;
+        uint32_t decision_offset = 0u;
+        uint32_t proxy_row_offset = 0u;
+        uint32_t command_offset = 0u;
         bool model_drawable = false;
         bool proxy_drawable = false;
     };
@@ -95,22 +103,34 @@ namespace hgl::ecs
             out.result = ModelBatchReserveResult::CapacityExceeded;
             return out;
         }
-        inout_usage.instance_rows += rows;
         // Worst-case expanded model consumes one L2W/material/custom row per
-        // instance×part; reject if any output stream cannot hold the model.
-        if (rows > limits.max_l2w_rows - (inout_usage.l2w_rows < limits.max_l2w_rows ? inout_usage.l2w_rows : limits.max_l2w_rows)
-         || rows > limits.max_material_rows - (inout_usage.material_rows < limits.max_material_rows ? inout_usage.material_rows : limits.max_material_rows)
-         || rows > limits.max_custom_rows - (inout_usage.custom_rows < limits.max_custom_rows ? inout_usage.custom_rows : limits.max_custom_rows))
+        // instance×part; reject if any output stream, the GPU decision table,
+        // the proxy row table or the indirect command table cannot hold it.
+        const auto room = [](const uint64_t limit, const uint64_t used) -> uint64_t
         {
-            inout_usage.instance_rows -= rows;
+            return used < limit ? limit - used : 0u;
+        };
+        if (rows > room(limits.max_l2w_rows, inout_usage.l2w_rows)
+         || rows > room(limits.max_material_rows, inout_usage.material_rows)
+         || rows > room(limits.max_custom_rows, inout_usage.custom_rows)
+         || instance_count > room(limits.max_decision_rows, inout_usage.decision_rows)
+         || proxy_rows > room(limits.max_proxy_rows, inout_usage.proxy_rows)
+         || segments > room(limits.max_segments, inout_usage.segments))
+        {
             out.model_row_count = rows;
             out.proxy_row_count = proxy_rows;
             out.result = ModelBatchReserveResult::CapacityExceeded;
             return out;
         }
+        out.decision_offset = static_cast<uint32_t>(inout_usage.decision_rows);
+        out.proxy_row_offset = static_cast<uint32_t>(inout_usage.proxy_rows);
+        out.command_offset = inout_usage.segments;
+        inout_usage.instance_rows += rows;
         inout_usage.l2w_rows += rows;
         inout_usage.material_rows += rows;
         inout_usage.custom_rows += rows;
+        inout_usage.decision_rows += instance_count;
+        inout_usage.proxy_rows += proxy_rows;
         inout_usage.segments += segments;
         out.model_row_count = rows;
         out.proxy_row_count = proxy_rows;

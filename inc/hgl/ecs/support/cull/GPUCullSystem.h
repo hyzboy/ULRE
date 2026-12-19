@@ -359,6 +359,27 @@ namespace hgl::ecs
         ModelBatchOutputReservation ReserveModelBatchOutput(uint32_t instance_count, uint32_t parts_per_instance,
                                                             const ModelBatchOutputEnvelope &limits = {});
         const ModelBatchOutputUsage &GetModelBatchOutputUsage() const { return model_batch_output_usage_; }
+
+        /// Per-slot, per-pass GPU output regions. Addresses are stable for the
+        /// lifetime of the device buffer; slot regions are only reused after the
+        /// cull submission that last wrote them has completed (fence wait).
+        struct ModelBatchGpuOutputRegion
+        {
+            uint64_t decision_addr = 0u;
+            uint64_t row_addr = 0u;
+            uint64_t command_addr = 0u;
+            uint64_t counter_addr = 0u;
+        };
+        bool IsModelBatchGpuOutputReady() const { return model_batch_output_ready_; }
+        ModelBatchGpuOutputRegion GetModelBatchGpuOutputRegion(uint32_t slot, uint32_t pass) const;
+        /// Writes the reservation's GPU addresses into the extension row for
+        /// entity_index and sets the HasExtension flag. Rejects invalid pass,
+        /// absent batch, or an unprepared output region (fail-closed).
+        bool BindModelBatchGpuOutput(uint32_t entity_index, uint32_t pass,
+                                     const ModelBatchOutputReservation &reservation);
+        /// Clears HasExtension and the extension valid bit so no stale command
+        /// can be consumed after a failed reservation or submission.
+        void InvalidateModelBatchExtension(uint32_t entity_index);
         static constexpr VkDeviceSize GetExpansionBatchExtensionOffsetValue()
         {
             return kExpansionBatchMatrixOffset
@@ -656,6 +677,20 @@ namespace hgl::ecs
         //   `l2w_base_row` 逐帧变 ⇒ 必须按槽分份（单份会被下一帧覆写在途矩阵段指针）。
         vk::Buffer *expansion_arena_buffer_ = nullptr;  // kSlots × kExpansionSlotBytes
         uint64_t expansion_arena_addr_ = 0;
+        // ── C3a：GPU 批次分类输出区（按帧槽 × pass 分份）──
+        vk::Buffer *model_batch_decision_buffer_ = nullptr;
+        vk::Buffer *model_batch_row_buffer_ = nullptr;
+        vk::Buffer *model_batch_command_buffer_ = nullptr;
+        vk::Buffer *model_batch_counter_buffer_ = nullptr;
+        BufferHandle model_batch_decision_handle_;
+        BufferHandle model_batch_row_handle_;
+        BufferHandle model_batch_command_handle_;
+        BufferHandle model_batch_counter_handle_;
+        uint64_t model_batch_decision_addr_ = 0;
+        uint64_t model_batch_row_addr_ = 0;
+        uint64_t model_batch_command_addr_ = 0;
+        uint64_t model_batch_counter_addr_ = 0;
+        bool model_batch_output_ready_ = false;
         bool     model_expansion_enabled_ = true;                ///< 展开分支使能（写 arena.flags）
         ValueArray<scene::ModelBatchEntityDesc> model_batch_descs_;
         ValueArray<scene::ModelBatchExtensionDesc> model_batch_extensions_;

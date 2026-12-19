@@ -285,6 +285,31 @@ int main()
                 && !rejected.model_drawable && usage.instance_rows == 11u && usage.segments == 4u,
                    "model batch output planning enforces 64-bit capacity, segment splitting and no truncation"))
             return 1;
+        if (!Check(ok.decision_offset == 0u && ok.proxy_row_offset == 0u && ok.command_offset == 0u
+                && segmented.decision_offset == 2u && segmented.proxy_row_offset == 2u
+                && segmented.command_offset == 1u && usage.decision_rows == 7u
+                && usage.proxy_rows == 7u,
+                   "model batch reservations must expose non-overlapping decision/proxy/command offsets"))
+            return 1;
+        hgl::ecs::ModelBatchOutputEnvelope limited{};
+        hgl::ecs::ModelBatchOutputUsage limited_usage{};
+        limited.max_decision_rows = 3u;
+        const auto fits = hgl::ecs::PlanModelBatchOutput(3u, 1u, limited, limited_usage);
+        const auto decision_reject = hgl::ecs::PlanModelBatchOutput(1u, 1u, limited, limited_usage);
+        limited.max_proxy_rows = 4u;
+        limited.max_decision_rows = 8u;
+        const auto proxy_reject = hgl::ecs::PlanModelBatchOutput(2u, 1u, limited, limited_usage);
+        limited.max_proxy_rows = 8u;
+        limited.max_segments = 1u;
+        const auto segment_reject = hgl::ecs::PlanModelBatchOutput(1u, 1u, limited, limited_usage);
+        if (!Check(fits.result == hgl::ecs::ModelBatchReserveResult::Ok
+                && decision_reject.result == hgl::ecs::ModelBatchReserveResult::CapacityExceeded
+                && proxy_reject.result == hgl::ecs::ModelBatchReserveResult::CapacityExceeded
+                && segment_reject.result == hgl::ecs::ModelBatchReserveResult::CapacityExceeded
+                && limited_usage.decision_rows == 3u && limited_usage.proxy_rows == 3u
+                && limited_usage.segments == 1u,
+                   "decision, proxy and segment regions must reject overflow without mutating usage"))
+            return 1;
         GLogInfo("[TestCullOutputStreamContract] model batch output planner checks passed");
     }
 

@@ -136,6 +136,14 @@ namespace hgl::scene
     static_assert(sizeof(ModelBatchDecision) == 32 && alignof(ModelBatchDecision) == 16,
                   "ModelBatchDecision must be 16B aligned and 32 bytes");
 
+    /// Per-pass GPU model-batch output capacities. All regions are sized from
+    /// these constants at device-buffer creation time; the CPU planner uses
+    /// the same limits so a reservation can never address beyond a region.
+    inline constexpr uint32_t kModelBatchGpuDecisionCapacity = ULRE_MAX_VISIBLE_ENTITIES;
+    inline constexpr uint32_t kModelBatchGpuProxyRowCapacity = ULRE_MAX_VISIBLE_ENTITIES;
+    inline constexpr uint32_t kModelBatchGpuMaxSegments = 4096u;
+    inline constexpr uint32_t kModelBatchGpuCounterCount = 16u;
+
     struct alignas(16) ModelBatchClassifyParams
     {
         uint64_t matrix_addr = 0u;
