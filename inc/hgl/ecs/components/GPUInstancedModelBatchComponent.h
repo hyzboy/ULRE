@@ -48,6 +48,10 @@ namespace hgl::ecs
 
         // ── CPU 权威实例矩阵(连续紧凑)───────────────────────────────────
         hgl::ValueArray<math::Matrix4f> cpu_matrices;
+        /// 可选稳定实例 ID（与 cpu_matrices 一一对应，0 = 未提供/未分配）。
+        /// 提供且唯一非零时，批次 LOD 迟滞状态按 ID 迁移，重排/删改不会串用；
+        /// 未提供或重复时退化为按槽位，数量变化即重新从真实模型开始。
+        hgl::ValueArray<uint64_t> instance_ids;
         bool cpu_dirty = true;      ///< 上传节流:置位才重传 GPU(T3 消费)
 
         // ── GPU 权威外部设备缓冲(可空;非空时优先)───────────────────────
@@ -81,15 +85,39 @@ namespace hgl::ecs
             }
         }
 
-        void AddMatrix(const math::Matrix4f &m)
+        /// stable_id 为 0 表示该槽位没有稳定身份（批次按无 ID 退化规则处理）。
+        void AddMatrix(const math::Matrix4f &m, uint64_t stable_id = 0u)
         {
             cpu_matrices.Add(m);
+            while (instance_ids.GetCount() < cpu_matrices.GetCount())
+                instance_ids.Add(0u);
+            instance_ids[cpu_matrices.GetCount() - 1] = stable_id;
+            cpu_dirty = true;
+        }
+
+        void SetInstanceId(uint32_t index, uint64_t stable_id)
+        {
+            if (index >= static_cast<uint32_t>(cpu_matrices.GetCount()))
+                return;
+            while (instance_ids.GetCount() < cpu_matrices.GetCount())
+                instance_ids.Add(0u);
+            instance_ids[index] = stable_id;
+        }
+
+        void RemoveMatrixAt(uint32_t index)
+        {
+            if (index >= static_cast<uint32_t>(cpu_matrices.GetCount()))
+                return;
+            cpu_matrices.Delete(index);
+            if (index < static_cast<uint32_t>(instance_ids.GetCount()))
+                instance_ids.Delete(index);
             cpu_dirty = true;
         }
 
         void ClearMatrices()
         {
             cpu_matrices.Clear();
+            instance_ids.Clear();
             cpu_dirty = true;
         }
     };

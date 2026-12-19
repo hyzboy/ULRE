@@ -4,6 +4,7 @@
 #include<hgl/type/ManagedArray.h>
 #include<hgl/type/String.h>
 #include<hgl/type/ValueArray.h>
+#include<hgl/type/UnorderedMap.h>
 #include<hgl/scene/impostor/ImpostorAssetLoader.h>
 #include<hgl/scene/impostor/ImpostorJob.h>
 #include<hgl/ecs/support/impostor/ImpostorBillboardBatch.h>
@@ -44,6 +45,8 @@ namespace hgl::ecs
         uint32_t GetModelInstanceCount(const EntityID entity) const;
         uint32_t GetFallbackInstanceCount(const EntityID entity) const;
         ModelBatchUploadState GetUploadState(const EntityID entity) const;
+        /// 诊断：当前帧该槽位是否处于 Impostor 状态（迟滞按稳定 ID 迁移）。
+        bool IsSlotImpostor(const EntityID entity, uint32_t slot) const;
 
     private:
         struct BatchState
@@ -56,7 +59,9 @@ namespace hgl::ecs
             uint32_t capacity = 0u;
             uint32_t state_count = 0u;
             ValueArray<uint8_t> states;
-            ValueArray<math::Matrix4f> previous_matrices;
+            UnorderedMap<uint64_t, uint8_t> id_states;
+            UnorderedMap<uint64_t, uint8_t> next_id_states;
+            bool stable_id_mode = false;
             uint32_t model_count = 0u;
             uint32_t impostor_count = 0u;
             uint32_t fallback_count = 0u;

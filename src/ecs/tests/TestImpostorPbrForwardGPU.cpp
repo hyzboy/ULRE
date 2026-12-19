@@ -1328,6 +1328,82 @@ namespace
                     && rotated_imp > 20u && rotated_model > 64u,
                        "uniformly rotated instances keep per-instance model/Impostor split") && ok;
 
+            // Stable instance IDs: hysteresis follows identity across reorder,
+            // replacement, movement and deletion; duplicate IDs degrade safely.
+            const glm::mat4 id_mid = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 0.0f));
+            auto set_camera_distance = [&](float distance)
+            {
+                ConfigureCamera(camera, target, glm::vec3(distance, 0.0f, 0.0f), glm::vec3(0.0f),
+                                glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(-1.0f, 0.0f, 0.0f), projection);
+            };
+            auto render_idle = [&]() -> bool
+            {
+                Readback rb;
+                return RenderAndRead(world, camera, target, rb);
+            };
+            batch_comp->ClearMatrices();
+            batch_comp->AddMatrix(id_mid, 101u);
+            batch_comp->AddMatrix(id_mid, 202u);
+            set_camera_distance(12.0f);
+            ok = render_idle() && ok;
+            ok = Check(!batch_system->IsSlotImpostor(be, 0u) && !batch_system->IsSlotImpostor(be, 1u),
+                       "stable id batch starts from real models") && ok;
+            set_camera_distance(35.0f);
+            ok = render_idle() && ok;
+            ok = Check(batch_system->IsSlotImpostor(be, 0u) && batch_system->IsSlotImpostor(be, 1u),
+                       "stable id batch enters impostor when far") && ok;
+            set_camera_distance(12.0f);
+            ok = render_idle() && ok;
+            ok = Check(batch_system->IsSlotImpostor(be, 0u) && batch_system->IsSlotImpostor(be, 1u),
+                       "stable ids hold impostor hysteresis in middle band") && ok;
+
+            // Same matrix in slot 1, different ID: the new instance must start from Model.
+            batch_comp->SetInstanceId(1u, 303u);
+            ok = render_idle() && ok;
+            ok = Check(batch_system->IsSlotImpostor(be, 0u) && !batch_system->IsSlotImpostor(be, 1u),
+                       "replaced stable id starts from model while sibling keeps state") && ok;
+
+            // Reorder slots while preserving IDs: states follow IDs, not indices.
+            batch_comp->SetInstanceId(0u, 303u);
+            batch_comp->SetInstanceId(1u, 101u);
+            ok = render_idle() && ok;
+            ok = Check(!batch_system->IsSlotImpostor(be, 0u) && batch_system->IsSlotImpostor(be, 1u),
+                       "stable id hysteresis follows reordered slots") && ok;
+
+            // Pure transform update with the same ID keeps hysteresis.
+            batch_comp->SetMatrixAt(1u, glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 1.0f, 0.0f)));
+            ok = render_idle() && ok;
+            ok = Check(batch_system->IsSlotImpostor(be, 1u),
+                       "moving instance with stable id keeps impostor hysteresis") && ok;
+
+            // Add a third instance, reorder so the impostor is first, then delete the middle one.
+            batch_comp->AddMatrix(id_mid, 404u);
+            batch_comp->SetInstanceId(0u, 101u);
+            batch_comp->SetInstanceId(1u, 303u);
+            ok = render_idle() && ok;
+            ok = Check(batch_system->IsSlotImpostor(be, 0u) && !batch_system->IsSlotImpostor(be, 1u)
+                    && !batch_system->IsSlotImpostor(be, 2u),
+                       "third stable id starts from model without disturbing siblings") && ok;
+            batch_comp->RemoveMatrixAt(1u);
+            ok = render_idle() && ok;
+            ok = Check(batch_comp->GetInstanceCount() == 2u
+                    && batch_system->IsSlotImpostor(be, 0u) && !batch_system->IsSlotImpostor(be, 1u),
+                       "deleting a middle instance keeps surviving stable id states") && ok;
+
+            // Duplicate IDs degrade to count-positional hysteresis (reset on count change).
+            batch_comp->ClearMatrices();
+            batch_comp->AddMatrix(id_mid, 505u);
+            batch_comp->AddMatrix(id_mid, 505u);
+            ok = render_idle() && ok;
+            ok = Check(!batch_system->IsSlotImpostor(be, 0u) && !batch_system->IsSlotImpostor(be, 1u),
+                       "duplicate stable ids start from real models") && ok;
+            set_camera_distance(35.0f);
+            ok = render_idle() && ok;
+            set_camera_distance(12.0f);
+            ok = render_idle() && ok;
+            ok = Check(batch_system->IsSlotImpostor(be, 0u) && batch_system->IsSlotImpostor(be, 1u),
+                       "duplicate stable ids fall back to slot hysteresis") && ok;
+
             const glm::mat4 non_uniform = glm::translate(glm::mat4(1.0f), glm::vec3(-14.0f, 0.0f, 0.0f))
                 * glm::scale(glm::mat4(1.0f), glm::vec3(1.0f, 2.0f, 1.0f));
             auto count_model_pixels = [&](const Readback &rb) -> uint32_t

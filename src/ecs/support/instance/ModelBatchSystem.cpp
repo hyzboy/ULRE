@@ -40,7 +40,9 @@ namespace hgl::ecs
         state.snapshot = nullptr;
         state.capacity = 0u;
         state.states.Clear();
-        state.previous_matrices.Clear();
+        state.id_states.Clear();
+        state.next_id_states.Clear();
+        state.stable_id_mode = false;
         state.state_count = 0u;
         state.upload_state = ModelBatchUploadState::NotBatch;
     }
@@ -105,6 +107,14 @@ namespace hgl::ecs
     {
         const BatchState *state = FindState(entity);
         return state ? state->upload_state : ModelBatchUploadState::NotBatch;
+    }
+
+    bool ModelBatchBuildSystem::IsSlotImpostor(const EntityID entity, const uint32_t slot) const
+    {
+        const BatchState *state = FindState(entity);
+        if (!state || slot >= static_cast<uint32_t>(state->states.GetCount()))
+            return false;
+        return state->states[static_cast<int>(slot)] != 0u;
     }
 
     bool ModelBatchBuildSystem::RecreateBillboard(BatchState &state, scene::GraphicsContext *graphics,
@@ -200,7 +210,9 @@ namespace hgl::ecs
                         state.billboard->SetInstanceEnabled(k, false);
                 }
                 state.states.Clear();
-                state.previous_matrices.Clear();
+                state.id_states.Clear();
+                state.next_id_states.Clear();
+                state.stable_id_mode = false;
                 state.state_count = 0u;
             };
             auto fail_batch = [&](const ModelBatchUploadState reason)
@@ -300,7 +312,9 @@ namespace hgl::ecs
                     state.billboard = nullptr;
                     state.capacity = 0u;
                     state.states.Clear();
-                    state.previous_matrices.Clear();
+                    state.id_states.Clear();
+                    state.next_id_states.Clear();
+                    state.stable_id_mode = false;
                     state.state_count = 0u;
                 }
                 state.snapshot = override_snapshot;
@@ -330,7 +344,9 @@ namespace hgl::ecs
                             state.billboard = nullptr;
                             state.capacity = 0u;
                             state.states.Clear();
-                            state.previous_matrices.Clear();
+                            state.id_states.Clear();
+                            state.next_id_states.Clear();
+                            state.stable_id_mode = false;
                             state.state_count = 0u;
                         }
                     }
@@ -375,37 +391,44 @@ namespace hgl::ecs
             }
             if (state.billboard)
                 state.billboard->SetEnabled(true);
-            // Hysteresis state is positional. Removing instances or resetting the
-            // batch starts from Model; appending keeps existing instance states.
-            if (count < state.state_count)
+            // Hysteresis state migrates by stable instance ID when every CPU slot
+            // carries a unique non-zero ID. Without IDs (or with duplicate/zero IDs)
+            // it degrades to slot-positional state that resets when the count changes.
+            const bool has_ids = static_cast<uint32_t>(batch->instance_ids.GetCount()) == count;
+            bool use_stable_ids = has_ids;
+            state.next_id_states.Clear();
+            if (use_stable_ids)
+            {
+                for (uint32_t k = 0u; k < count; ++k)
+                {
+                    const uint64_t id = batch->instance_ids[static_cast<int>(k)];
+                    if (id == 0u || !state.next_id_states.Add(id, 0u))
+                    {
+                        use_stable_ids = false;
+                        state.next_id_states.Clear();
+                        break;
+                    }
+                }
+            }
+            if (use_stable_ids != state.stable_id_mode)
             {
                 state.states.Clear();
-                state.previous_matrices.Clear();
+                state.id_states.Clear();
+                state.state_count = 0u;
+                state.stable_id_mode = use_stable_ids;
             }
+            if (!use_stable_ids && count != state.state_count)
+                state.states.Clear();
             state.state_count = count;
             while (state.states.GetCount() < static_cast<int>(count))
                 state.states.Add(0u);
-            const int previous_count = state.previous_matrices.GetCount();
-            for (uint32_t k = 0u; k < count; ++k)
+            if (use_stable_ids)
             {
-                const math::Matrix4f &m = matrices[k];
-                if (static_cast<int>(k) < previous_count)
+                for (uint32_t k = 0u; k < count; ++k)
                 {
-                    const math::Matrix4f &prev = state.previous_matrices[static_cast<int>(k)];
-                    bool same = true;
-                    for (int c = 0; c < 4 && same; ++c)
-                        for (int r = 0; r < 4; ++r)
-                            if (m[c][r] != prev[c][r])
-                            {
-                                same = false;
-                                break;
-                            }
-                    if (!same)
-                        state.states[static_cast<int>(k)] = 0u;
-                }
-                else
-                {
-                    state.previous_matrices.Add(m);
+                    const uint8_t *prev = state.id_states.GetValuePointer(
+                        batch->instance_ids[static_cast<int>(k)]);
+                    state.states[static_cast<int>(k)] = prev ? *prev : 0u;
                 }
             }
 
@@ -508,6 +531,15 @@ namespace hgl::ecs
                 }
                 else
                     ++state.impostor_count;
+            }
+            if (use_stable_ids)
+            {
+                for (uint32_t k = 0u; k < count; ++k)
+                    state.next_id_states.Update(batch->instance_ids[static_cast<int>(k)],
+                                               state.states[static_cast<int>(k)]);
+                state.id_states.Clear();
+                for (const auto &kv : state.next_id_states)
+                    state.id_states.Add(kv.first, kv.second);
             }
             const bool want_impostor_shadow = batch->impostor_cast_shadow
                 && state.impostor_count > 0u && !any_crossfade;
