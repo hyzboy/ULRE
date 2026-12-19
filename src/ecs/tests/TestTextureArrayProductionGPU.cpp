@@ -358,6 +358,8 @@ namespace
                         {
                             const uint64 op_id = tm->StartTextureArrayOperation(array_handle, spec_path);
                             Check(op_id != 0, "管理侧创建普通数组操作");
+                            Check(tm->StartTextureArrayOperation(array_handle, spec_path) == op_id,
+                                "同一资产的活跃数组操作合并为同一操作编号");
                             Check(tm->BindTextureArraySpecRequest(op_id, 7001), "绑定规约 IO 请求");
                             TextureAsset *array_asset = tm->ResolveTextureAsset(array_handle);
                             Check(tm->OnTextureArraySpecLoaded(op_id, 7001, spec_bytes.GetData(), spec_bytes.GetCount())
