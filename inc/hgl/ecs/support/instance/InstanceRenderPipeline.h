@@ -134,6 +134,8 @@ namespace hgl::ecs
             bool shadow_receive = false;
             bool shadow_exclude_self = false;
             bool shadow_only = false;
+            /// 仅普通阴影 pass 绘制的投影批次（光源方向 Impostor 视图），颜色/卡片层跳过。
+            bool shadow_projection_only = false;
             bool impostor_shadow = false;
             bool impostor_shadow_managed = false;
             ShadowCasterSnapshot shadow_snapshot{};
@@ -434,6 +436,9 @@ namespace hgl::ecs
         /// PBR Impostor batches cast from their ShadedColor coverage.
         bool SetBatchImpostorShadow(uint32_t index, bool enabled);
         bool GetBatchImpostorShadow(uint32_t index) const;
+        /// 标记批次仅在普通阴影 pass 绘制（颜色 pass 与卡片层 pass 跳过）。
+        bool SetBatchShadowProjectionOnly(uint32_t index, bool enabled);
+        bool GetBatchShadowProjectionOnly(uint32_t index) const;
 
         void SetBatchEnabled(uint32_t index, bool enabled);
         /// Configure the scene element's shadow representation. Invalid configs

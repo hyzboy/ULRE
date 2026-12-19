@@ -47,6 +47,9 @@ namespace hgl::ecs
         ModelBatchUploadState GetUploadState(const EntityID entity) const;
         /// 诊断：当前帧该槽位是否处于 Impostor 状态（迟滞按稳定 ID 迁移）。
         bool IsSlotImpostor(const EntityID entity, uint32_t slot) const;
+        /// 诊断：主相机分类后，该槽位的阴影来源是否为光源方向 Impostor（false = 真实模型）。
+        bool IsShadowImpostorSlot(const EntityID entity, uint32_t slot) const;
+        uint32_t GetShadowImpostorSlotCount(const EntityID entity) const;
 
     private:
         struct BatchState
@@ -59,6 +62,8 @@ namespace hgl::ecs
             uint32_t capacity = 0u;
             uint32_t state_count = 0u;
             ValueArray<uint8_t> states;
+            /// 主相机分类结果中仅由阴影方向 Impostor 投影的槽位(1)；0 = 真实模型阴影。
+            ValueArray<uint8_t> shadow_impostor_slots;
             UnorderedMap<uint64_t, uint8_t> id_states;
             UnorderedMap<uint64_t, uint8_t> next_id_states;
             bool stable_id_mode = false;

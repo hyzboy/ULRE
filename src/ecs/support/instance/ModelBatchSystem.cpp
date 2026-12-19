@@ -40,6 +40,7 @@ namespace hgl::ecs
         state.snapshot = nullptr;
         state.capacity = 0u;
         state.states.Clear();
+        state.shadow_impostor_slots.Clear();
         state.id_states.Clear();
         state.next_id_states.Clear();
         state.stable_id_mode = false;
@@ -117,6 +118,26 @@ namespace hgl::ecs
         return state->states[static_cast<int>(slot)] != 0u;
     }
 
+    bool ModelBatchBuildSystem::IsShadowImpostorSlot(const EntityID entity, const uint32_t slot) const
+    {
+        const BatchState *state = FindState(entity);
+        if (!state || slot >= static_cast<uint32_t>(state->shadow_impostor_slots.GetCount()))
+            return false;
+        return state->shadow_impostor_slots[static_cast<int>(slot)] != 0u;
+    }
+
+    uint32_t ModelBatchBuildSystem::GetShadowImpostorSlotCount(const EntityID entity) const
+    {
+        const BatchState *state = FindState(entity);
+        if (!state)
+            return 0u;
+        uint32_t n = 0u;
+        for (int i = 0; i < state->shadow_impostor_slots.GetCount(); ++i)
+            if (state->shadow_impostor_slots[i] != 0u)
+                ++n;
+        return n;
+    }
+
     bool ModelBatchBuildSystem::RecreateBillboard(BatchState &state, scene::GraphicsContext *graphics,
                                                   InstanceRenderPipeline *pipeline, const uint32_t needed)
     {
@@ -157,6 +178,140 @@ namespace hgl::ecs
         for (int i = 0; i < states_.GetCount(); ++i)
             if (states_[i])
                 states_[i]->seen = false;
+
+        auto &pass_scope = context->Runner().PassScope();
+        if (pass_scope.IsShadowPass())
+        {
+            // 阴影 pass 不修改主相机的 LOD/迟滞状态。普通 CSM 阴影 pass 中，主相机
+            // 分类为远 Impostor 的槽位由光源方向的 shadow-only 视图投影；光源方向
+            // 缺视角或资源失败时该实例回退真实模型阴影。近处模型/渐变/回退实例直接
+            // 使用真实模型矩阵投影，二者互斥。
+            scene::GraphicsContext *shadow_graphics = context->Environment().GetGraphicsContext();
+            vk::Device *shadow_device = shadow_graphics ? shadow_graphics->GetDevice() : nullptr;
+            const CameraSystem *shadow_camera_system = context->GetSystem<CameraSystem>().get();
+            const CameraComponent *shadow_cam = shadow_camera_system
+                ? shadow_camera_system->ResolveActiveCamera() : nullptr;
+            scene::impostor::ImpostorBillboardCamera light_camera;
+            bool has_light_camera = shadow_cam != nullptr;
+            if (shadow_cam)
+            {
+                // CSM 光源相机的 Component 字段不随 custom_view 更新，方向必须从
+                // 实际视图矩阵提取（第三行取负 = 相机世界空间前向）。
+                const glm::mat4 &light_view = shadow_cam->custom_matrices
+                    ? shadow_cam->custom_view : shadow_cam->camera_info.view;
+                const glm::mat4 &light_proj = shadow_cam->custom_matrices
+                    ? shadow_cam->custom_projection : shadow_cam->camera_info.projection;
+                const glm::vec3 forward = -glm::vec3(light_view[0][2], light_view[1][2], light_view[2][2]);
+                light_camera.position = glm::vec3(shadow_cam->position.x, shadow_cam->position.y, shadow_cam->position.z);
+                if (glm::length(forward) > 1.0e-6f)
+                    light_camera.forward = glm::normalize(forward);
+                else
+                    has_light_camera = false;
+                light_camera.orthographic = light_proj[3][3] > 0.5f;
+            }
+            const bool ordinary_shadow = pass_scope.IsOrdinaryShadowPass();
+
+            ValueArray<GPUInstancedModelBatchComponent *> shadow_batches;
+            context->GetComponents<GPUInstancedModelBatchComponent>(shadow_batches);
+            for (int i = 0; i < shadow_batches.GetCount(); ++i)
+            {
+                GPUInstancedModelBatchComponent *batch = shadow_batches[i];
+                Entity *entity = batch ? context->GetEntity(batch->GetOwnerID()) : nullptr;
+                if (!batch || !entity)
+                    continue;
+                const EntityID eid = entity->GetEntityID();
+                const uint32_t entity_index = static_cast<uint32_t>(eid.index);
+                if (entity_index >= scene::kModelExpansionBatchDescCount)
+                    continue;
+                BatchState *state = FindState(eid);
+                if (batch->template_id == 0u)
+                {
+                    cull->SetModelBatchEmpty(entity_index);
+                    continue;
+                }
+                if (batch->device_matrices)
+                {
+                    const VkBuffer buffer = batch->device_matrices->GetBuffer();
+                    const uint64_t addr = shadow_device && buffer != VK_NULL_HANDLE
+                        ? shadow_device->GetBufferDeviceAddressAligned16(buffer) : 0u;
+                    if (addr == 0u
+                     || !cull->SetModelBatchExternalMatrices(entity_index, addr, batch->device_instance_count))
+                        cull->SetModelBatchEmpty(entity_index);
+                    continue;
+                }
+                const uint32_t count = static_cast<uint32_t>(batch->cpu_matrices.GetCount());
+                const math::Matrix4f *matrices = reinterpret_cast<const math::Matrix4f *>(batch->cpu_matrices.GetData());
+                if (!matrices || count == 0u)
+                {
+                    cull->SetModelBatchEmpty(entity_index);
+                    continue;
+                }
+                ValueArray<math::Matrix4f> shadow_models;
+                const bool use_impostor_shadow = ordinary_shadow && has_light_camera
+                    && batch->impostor_cast_shadow && state && state->billboard && state->snapshot
+                    && state->shadow_impostor_slots.GetCount() == static_cast<int>(count);
+                if (use_impostor_shadow)
+                {
+                    bool any_impostor_slot = false;
+                    for (uint32_t k = 0u; k < count; ++k)
+                    {
+                        const bool imp = state->shadow_impostor_slots[static_cast<int>(k)] != 0u;
+                        state->billboard->SetInstanceShadowEnabled(k, imp);
+                        any_impostor_slot = any_impostor_slot || imp;
+                    }
+                    bool shadow_rows_ok = any_impostor_slot;
+                    if (any_impostor_slot)
+                    {
+                        if (!state->billboard->GetCastShadow())
+                            shadow_rows_ok = state->billboard->SetCastShadow(true);
+                        shadow_rows_ok = shadow_rows_ok && state->billboard->UpdateShadowForCamera(light_camera);
+                    }
+                    if (!shadow_rows_ok)
+                    {
+                        state->billboard->SetCastShadow(false);
+                        for (uint32_t k = 0u; k < count; ++k)
+                            shadow_models.Add(matrices[k]);
+                    }
+                    else
+                    {
+                        for (uint32_t k = 0u; k < count; ++k)
+                        {
+                            if (state->shadow_impostor_slots[static_cast<int>(k)] == 0u)
+                            {
+                                shadow_models.Add(matrices[k]);
+                                continue;
+                            }
+                            const ImpostorBillboardBatch::InstanceState *si =
+                                state->billboard->GetShadowInstanceState(k);
+                            if (!si || si->fallback_to_model)
+                                shadow_models.Add(matrices[k]);
+                        }
+                    }
+                }
+                else
+                {
+                    if (ordinary_shadow && state && state->billboard)
+                    {
+                        const uint32_t n = static_cast<uint32_t>(state->billboard->GetInstanceCount());
+                        for (uint32_t k = 0u; k < n; ++k)
+                            state->billboard->SetInstanceShadowEnabled(k, false);
+                        if (state->billboard->GetCastShadow() && has_light_camera)
+                            state->billboard->UpdateShadowForCamera(light_camera);
+                    }
+                    for (uint32_t k = 0u; k < count; ++k)
+                        shadow_models.Add(matrices[k]);
+                }
+                if (shadow_models.GetCount() > 0u)
+                {
+                    if (!cull->SetModelBatchMatrices(entity_index, shadow_models.GetData(),
+                                                     static_cast<uint32_t>(shadow_models.GetCount()), nullptr))
+                        cull->SetModelBatchEmpty(entity_index);
+                }
+                else
+                    cull->SetModelBatchEmpty(entity_index);
+            }
+            return;
+        }
 
         scene::GraphicsContext *graphics = context->Environment().GetGraphicsContext();
         vk::Device *device = graphics ? graphics->GetDevice() : nullptr;
@@ -210,6 +365,7 @@ namespace hgl::ecs
                         state.billboard->SetInstanceEnabled(k, false);
                 }
                 state.states.Clear();
+                state.shadow_impostor_slots.Clear();
                 state.id_states.Clear();
                 state.next_id_states.Clear();
                 state.stable_id_mode = false;
@@ -312,6 +468,7 @@ namespace hgl::ecs
                     state.billboard = nullptr;
                     state.capacity = 0u;
                     state.states.Clear();
+                    state.shadow_impostor_slots.Clear();
                     state.id_states.Clear();
                     state.next_id_states.Clear();
                     state.stable_id_mode = false;
@@ -344,6 +501,7 @@ namespace hgl::ecs
                             state.billboard = nullptr;
                             state.capacity = 0u;
                             state.states.Clear();
+                            state.shadow_impostor_slots.Clear();
                             state.id_states.Clear();
                             state.next_id_states.Clear();
                             state.stable_id_mode = false;
@@ -552,6 +710,13 @@ namespace hgl::ecs
                     state.model_count = count;
                 state.upload_state = ModelBatchUploadState::ShadowUnsupported;
                 continue;
+            }
+            state.shadow_impostor_slots.Clear();
+            if (want_impostor_shadow)
+            {
+                for (uint32_t k = 0u; k < count; ++k)
+                    state.shadow_impostor_slots.Add(
+                        state.states[static_cast<int>(k)] != 0u ? 1u : 0u);
             }
             if (state.model_count > 0u)
                 stage_models(model_matrices.GetData(), state.model_count, model_colors.GetData());

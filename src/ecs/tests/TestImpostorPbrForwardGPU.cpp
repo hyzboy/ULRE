@@ -11,6 +11,8 @@
 #include<hgl/ecs/components/GPUModelRefComponent.h>
 #include<hgl/ecs/components/GPUInstancedModelBatchComponent.h>
 #include<hgl/ecs/systems/render/light_shadow/LightSystem.h>
+#include<hgl/ecs/systems/render/light_shadow/MainLightShadowSystem.h>
+#include<hgl/scene/render/shadow/CascadedShadowController.h>
 #include<hgl/scene/core/GraphicsContext.h>
 #include<hgl/scene/asset/PrimitiveAsset.h>
 #include<hgl/scene/asset/GeometryAssetRegistry.h>
@@ -1505,6 +1507,94 @@ namespace
                     && count_model_pixels(missing_rb) > 64u,
                        "unavailable Impostor asset keeps both real models visible") && ok;
             batch_comp->impostor_asset_uri.Clear();
+
+            // Batch shadow sources: near real models and far light-direction Impostor
+            // projections are mutually exclusive; crossfade keeps the real-model shadow.
+            batch_comp->impostor_snapshot = lod_snap;
+            batch_comp->enable_dither_crossfade = false;
+            batch_comp->impostor_cast_shadow = true;
+            MainLightShadowSystem *shadow_sys = world->GetSystem<MainLightShadowSystem>().get();
+            world->Runner().SetScenePipelineMode(ScenePipelineMode::StandardLitCSM);
+            scene::CascadedShadowConfig scfg;
+            scfg.cascade_count = 1u;
+            scfg.shadow_map_size = 256.0f;
+            ok = Check(shadow_sys && shadow_sys->EnableMainLightShadow(scfg, 256u),
+                       "batch shadow enable") && ok;
+            IRenderTarget *cascade = shadow_sys ? shadow_sys->GetCascadeRenderTarget(0) : nullptr;
+            ok = Check(cascade != nullptr, "batch shadow cascade target") && ok;
+            SetMainLight(light, glm::vec3(-1.0f, 0.0f, 0.0f), 1.4f, 1.0f, 1.0f, 1.0f);
+            auto count_depth_px = [&](uint32_t &out) -> bool
+            {
+                out = 0u;
+                ValueArray<uint8_t> pixels;
+                vk::TextureReadbackInfo info;
+                if (!cascade || !ReadbackDepthTarget(cascade, pixels, &info) || !info.valid)
+                    return false;
+                for (uint32_t y = 0u; y < info.height; ++y)
+                    for (uint32_t x = 0u; x < info.width; ++x)
+                    {
+                        const uint8_t *src = pixels.GetData() + size_t(y) * info.row_pitch
+                                           + size_t(x) * info.pixel_size;
+                        float depth = 0.0f;
+                        std::memcpy(&depth, src, sizeof(float));
+                        if (depth > 1.0e-5f)
+                            ++out;
+                    }
+                return true;
+            };
+            auto shadow_frames = [&]()
+            {
+                for (uint32_t i = 0u; i < 4u; ++i)
+                {
+                    world->Tick(0.016f);
+                    world->Render(0.016f, std::function<void(float)>());
+                }
+            };
+            ConfigureCamera(camera, target, glm::vec3(12.0f, 0.0f, 0.0f), glm::vec3(0.0f),
+                            glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(-1.0f, 0.0f, 0.0f), projection);
+            batch_comp->ClearMatrices();
+            batch_comp->AddMatrix(glm::translate(glm::mat4(1.0f), glm::vec3(4.0f, -1.5f, 0.0f)), 901u);
+            batch_comp->AddMatrix(glm::translate(glm::mat4(1.0f), glm::vec3(-14.0f, 1.5f, 0.0f)), 902u);
+            shadow_frames();
+            uint32_t d_mixed = 0u;
+            ok = Check(batch_system->GetModelInstanceCount(be) == 1u
+                    && batch_system->GetImpostorInstanceCount(be) == 1u
+                    && !batch_system->IsShadowImpostorSlot(be, 0u)
+                    && batch_system->IsShadowImpostorSlot(be, 1u)
+                    && count_depth_px(d_mixed) && d_mixed > 16u,
+                       "mixed batch assigns near model and far light-direction impostor shadow sources") && ok;
+            batch_comp->SetMatrixAt(0u, glm::translate(glm::mat4(1.0f), glm::vec3(4.0f, -1.5f, 0.0f)));
+            batch_comp->SetMatrixAt(1u, glm::translate(glm::mat4(1.0f), glm::vec3(4.0f, 1.5f, 0.0f)));
+            shadow_frames();
+            uint32_t d_models = 0u;
+            ok = Check(batch_system->GetImpostorInstanceCount(be) == 0u
+                    && batch_system->GetShadowImpostorSlotCount(be) == 0u
+                    && count_depth_px(d_models) && d_models > 16u,
+                       "all-near batch casts real model shadows") && ok;
+            batch_comp->SetMatrixAt(0u, glm::translate(glm::mat4(1.0f), glm::vec3(-14.0f, -1.5f, 0.0f)));
+            batch_comp->SetMatrixAt(1u, glm::translate(glm::mat4(1.0f), glm::vec3(-14.0f, 1.5f, 0.0f)));
+            shadow_frames();
+            uint32_t d_impostors = 0u;
+            ok = Check(batch_system->GetImpostorInstanceCount(be) == 2u
+                    && batch_system->GetShadowImpostorSlotCount(be) == 2u
+                    && count_depth_px(d_impostors) && d_impostors > 16u
+                    && d_impostors != d_models,
+                       "all-far batch projects light-direction impostor shadows instead of models") && ok;
+            GLogInfo("[ImpostorPbrForwardGPU] batch shadow depth mixed=%u models=%u impostors=%u",
+                     d_mixed, d_models, d_impostors);
+
+            // Crossfade: impostor projection is disabled and the model alone shadows.
+            batch_comp->ClearMatrices();
+            batch_comp->enable_dither_crossfade = true;
+            batch_comp->AddMatrix(glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 0.0f)), 903u);
+            shadow_frames();
+            uint32_t d_crossfade = 0u;
+            ok = Check(batch_system->GetShadowImpostorSlotCount(be) == 0u
+                    && count_depth_px(d_crossfade) && d_crossfade > 16u,
+                       "crossfade disables impostor shadow projection and keeps model shadow") && ok;
+            batch_comp->enable_dither_crossfade = false;
+            if (shadow_sys)
+                shadow_sys->DisableMainLightShadow();
         }
         world->DestroyEntity(batch_entity->GetEntityID());
         return ok;

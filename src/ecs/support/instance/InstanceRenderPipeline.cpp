@@ -1409,6 +1409,28 @@ namespace hgl::ecs
         return ReadShadowState(*batches_[index]).impostor_shadow;
     }
 
+    bool InstanceRenderPipeline::SetBatchShadowProjectionOnly(uint32_t index, bool enabled)
+    {
+        if (index >= static_cast<uint32_t>(batches_.GetCount()) || !batches_[index]->active)
+            return false;
+        BatchRecord &record = *batches_[index];
+        if (enabled && ReadShadowState(record).shadow_only)
+            return false;
+        if (ReadShadowState(record).shadow_projection_only != enabled)
+        {
+            EnsureShadowState(record).shadow_projection_only = enabled;
+            record.draw_ready = false;
+        }
+        return true;
+    }
+
+    bool InstanceRenderPipeline::GetBatchShadowProjectionOnly(uint32_t index) const
+    {
+        if (index >= static_cast<uint32_t>(batches_.GetCount()) || !batches_[index]->active)
+            return false;
+        return ReadShadowState(*batches_[index]).shadow_projection_only;
+    }
+
     bool InstanceRenderPipeline::SetBatchCoverage(uint32_t index, InstanceCoverageMode mode)
     {
         if (index >= static_cast<uint32_t>(batches_.GetCount()) || !batches_[index]->active)
@@ -2095,6 +2117,8 @@ namespace hgl::ecs
             if (record.coverage_mode == InstanceCoverageMode::AlphaBlend && (shadow_pass || card_layer_pass))
                 continue;
             if (ReadShadowState(record).shadow_only && !shadow_pass && !card_layer_pass)
+                continue;
+            if (ReadShadowState(record).shadow_projection_only && !shadow_pass)
                 continue;
             if (card_layer_pass
              && ReadShadowState(record).card_shadow_proxy.selection != scene::render::CardShadowSelection::SunFacingCard)
@@ -2807,6 +2831,8 @@ namespace hgl::ecs
             if (alpha_blend_group && shadow_like_pass)
                 continue;
             if (ReadShadowState(record).shadow_only && !shadow_like_pass)
+                continue;
+            if (ReadShadowState(record).shadow_projection_only && !shadow_pass)
                 continue;
             if (!record.enabled || !record.draw_ready || record.batch.IsEmpty() || record.draw_param_row_id[pass_kind] == 0u)
                 continue;

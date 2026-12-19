@@ -94,8 +94,21 @@ namespace hgl::ecs
         void SetEnabled(bool enabled);
         /// World-size Impostor batches can explicitly project their ShadedColor
         /// coverage through the ordinary shadow program. Default is off.
+        /// Enabling creates a dedicated shadow-only pipeline batch whose rows are
+        /// built from the light direction via UpdateShadowForCamera; the colour
+        /// view rows built from the main camera are never reused for shadows.
         bool SetCastShadow(bool enabled);
         bool GetCastShadow() const;
+        /// Select whether an instance contributes to the light-direction shadow view.
+        bool SetInstanceShadowEnabled(uint32_t index, bool enabled);
+        bool IsInstanceShadowEnabled(uint32_t index) const;
+        /// Rebuild the shadow-only rows for a light/cascade camera direction.
+        /// Instances whose light-direction view is missing hide their shadow row and
+        /// expose fallback_to_model in GetShadowInstanceState(); no stale row remains.
+        bool UpdateShadowForCamera(const scene::impostor::ImpostorBillboardCamera &light_camera);
+        const InstanceState *GetShadowInstanceState(uint32_t index) const;
+        uint32_t GetShadowBatchIndex() const;
+        void SetShadowViewEnabled(bool enabled);
         void SetMissingViewPolicy(scene::impostor::ImpostorMissingViewPolicy policy,
                                   float max_angle_deg = 35.0f);
 
@@ -110,6 +123,7 @@ namespace hgl::ecs
                 scene::impostor::ImpostorOutsidePolicy::FallbackToModel;
             bool enabled = true;
             float crossfade_alpha = 1.0f;
+            bool shadow_enabled = false;
         };
 
         struct ViewSlot
@@ -138,6 +152,9 @@ namespace hgl::ecs
         bool UpdateViewInternal(uint32_t view_index,
                                 const scene::impostor::ImpostorBillboardCamera &camera);
         bool RefreshCoverageMode();
+        bool EnsureShadowView();
+        bool BindShadowResources(const SnapshotResourceSet &resources);
+        void DestroyShadowView();
         void ReleaseResources();
 
         scene::GraphicsContext *graphics_ = nullptr;
@@ -154,6 +171,10 @@ namespace hgl::ecs
             scene::impostor::ImpostorStatusReason::None;
         ValueArray<InstanceDesc> instances_;
         ValueArray<ViewSlot> views_;
+        ViewSlot shadow_view_;
+        bool has_shadow_view_ = false;
+        ValueArray<InstanceState> shadow_states_;
+        AnsiString debug_name_;
         // 布局：[view_index * capacity_ + instance_index]
         ValueArray<InstanceState> view_states_;
     };

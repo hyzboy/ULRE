@@ -99,6 +99,7 @@ namespace
             snapshot->framings.Add(framing);
         }
 
+        // 每层使用不同的不透明轮廓，使选层差异可以直接反映到阴影深度像素数。
         ValueArray<uint8_t> texels;
         const int layers = layout.views.GetCount();
         texels.Reserve(static_cast<int>(kTexSize * kTexSize * static_cast<uint32_t>(layers) * 4u));
@@ -106,8 +107,16 @@ namespace
             for (uint32_t y = 0u; y < kTexSize; ++y)
                 for (uint32_t x = 0u; x < kTexSize; ++x)
                 {
+                    bool opaque = false;
+                    switch (layer % 4)
+                    {
+                    case 0: opaque = x >= 2u && x < 14u && y >= 2u && y < 14u; break;   // 大方形
+                    case 1: opaque = x >= 2u && x < 8u && y >= 2u && y < 14u; break;    // 左半条
+                    case 2: opaque = x >= 5u && x < 11u && y >= 5u && y < 11u; break;   // 中心小方块
+                    default: opaque = x >= 2u && x < 14u && y >= 2u && y < 6u; break;   // 顶部横条
+                    }
                     uint8_t rgba[4] = { 0u, 0u, 0u, 0u };
-                    if (x >= 2u && x < kTexSize - 2u && y >= 2u && y < kTexSize - 2u)
+                    if (opaque)
                     {
                         rgba[0] = 255u; rgba[1] = 80u; rgba[2] = 40u; rgba[3] = 255u;
                     }
@@ -198,37 +207,125 @@ int main()
         ok = Check(billboard.UpdateForCamera(billboard_camera), "billboard camera update") && ok;
         ok = Check(!billboard.GetInstanceState(0u) || !billboard.GetInstanceState(0u)->fallback_to_model,
                    "billboard built from supplied observation direction") && ok;
+        uint32_t shadow_batch = billboard.GetShadowBatchIndex();
         ok = Check(billboard.SetCastShadow(true) && billboard.GetCastShadow()
-                && pipeline->GetBatchCastShadow(billboard.GetBatchIndex()),
-                   "world-size impostor accepts explicit shadow projection") && ok;
+                && (shadow_batch = billboard.GetShadowBatchIndex()) != UINT32_MAX
+                && shadow_batch != billboard.GetBatchIndex()
+                && pipeline->GetBatchImpostorShadow(shadow_batch)
+                && pipeline->GetBatchShadowProjectionOnly(shadow_batch)
+                && !pipeline->GetBatchCastShadow(billboard.GetBatchIndex()),
+                   "world-size impostor accepts explicit shadow projection through a shadow-only batch") && ok;
 
         IRenderTarget *cascade = shadow ? shadow->GetCascadeRenderTarget(0) : nullptr;
         ok = Check(cascade != nullptr, "cascade target missing") && ok;
+        auto make_light_camera = [&](const glm::vec3 &to_light) -> ImpostorBillboardCamera
+        {
+            ImpostorBillboardCamera cam;
+            const glm::vec3 n = glm::normalize(to_light);
+            cam.position = n * 10.0f;
+            cam.forward = -n;
+            cam.orthographic = true;
+            return cam;
+        };
+        auto set_light_direction = [&](const glm::vec3 &to_light)
+        {
+            row.direction_intensity = math::Vector4f(to_light.x, to_light.y, to_light.z, 1.0f);
+            light->SetMainLight(row);
+        };
+        auto count_depth = [&](uint32_t &out) -> bool
+        {
+            return ReadDepthCount(cascade, 256u, 256u, out);
+        };
+
         uint32_t depth_a = 0u, depth_b = 0u;
         if (ok)
         {
+            const glm::vec3 light_dir_a = snapshot->layout.views[1].direction;
+            const glm::vec3 light_dir_b = snapshot->layout.views[3].direction;
+            ImpostorBillboardCamera light_camera_a = make_light_camera(light_dir_a);
+            ImpostorBillboardCamera light_camera_b = make_light_camera(light_dir_b);
+            set_light_direction(light_dir_a);
+            billboard.SetInstanceShadowEnabled(0u, true);
+
             auto frame = [&]()
             {
                 world->Tick(0.016f);
                 billboard.UpdateForCamera(billboard_camera);
                 world->Render(0.016f, std::function<void(float)>());
             };
+
+            // 光源方向 A：选择 views[1]；主相机颜色视图保持自己的选层。
+            const ImpostorBillboardBatch::InstanceState *before_color = billboard.GetInstanceState(0u);
+            const uint32_t color_layer_before = before_color ? before_color->quad.selection.layer : UINT32_MAX;
             for (uint32_t i = 0u; i < 4u; ++i)
+            {
+                billboard.UpdateShadowForCamera(light_camera_a);
                 frame();
-            ok = Check(ReadDepthCount(cascade, 256u, 256u, depth_a) && depth_a > 16u,
-                       "impostor shadow pass wrote real depth") && ok;
-            row.direction_intensity = math::Vector4f(-0.5f, 0.4f, 1.0f, 1.0f);
-            light->SetMainLight(row);
+            }
+            const ImpostorBillboardBatch::InstanceState *shadow_a = billboard.GetShadowInstanceState(0u);
+            const ImpostorBillboardBatch::InstanceState *color_after_a = billboard.GetInstanceState(0u);
+            ok = Check(shadow_a && !shadow_a->fallback_to_model
+                    && shadow_a->quad.selection.layer == 1u,
+                       "shadow view selects the layer matching the light direction") && ok;
+            ok = Check(color_after_a && color_after_a->quad.selection.layer == color_layer_before,
+                       "shadow view update does not overwrite the main-camera colour view") && ok;
+            ok = Check(count_depth(depth_a) && depth_a > 16u,
+                       "impostor shadow pass wrote real light-direction depth") && ok;
+
+            // 光源方向 B：选择 views[3]（顶部横条轮廓），深度像素数应变化。
+            set_light_direction(light_dir_b);
             for (uint32_t i = 0u; i < 4u; ++i)
+            {
+                billboard.UpdateShadowForCamera(light_camera_b);
                 frame();
-            ok = Check(ReadDepthCount(cascade, 256u, 256u, depth_b) && depth_b > 16u && depth_b != depth_a,
-                       "light rotation changed impostor shadow depth") && ok;
+            }
+            const ImpostorBillboardBatch::InstanceState *shadow_b = billboard.GetShadowInstanceState(0u);
+            ok = Check(shadow_b && !shadow_b->fallback_to_model
+                    && shadow_b->quad.selection.layer == 3u,
+                       "rotated light selects the opposite ring view") && ok;
+            ok = Check(count_depth(depth_b) && depth_b > 16u && depth_b != depth_a,
+                       "light rotation changed the projected impostor silhouette") && ok;
             GLogInfo("[ImpostorShadowGPU] depth pixels a=%u b=%u", depth_a, depth_b);
-            billboard.SetCastShadow(false);
+
+            // 旋转主相机：颜色选层改变，但阴影仍由光源方向决定（层与深度不变）。
+            camera->yaw += 90.0f;
+            camera->matrix_dirty = true;
+            billboard_camera.position = snapshot->layout.views[2].direction * 8.0f;
+            billboard_camera.forward = -snapshot->layout.views[2].direction;
             for (uint32_t i = 0u; i < 4u; ++i)
+            {
+                billboard.UpdateShadowForCamera(light_camera_b);
+                frame();
+            }
+            const ImpostorBillboardBatch::InstanceState *color_after_yaw = billboard.GetInstanceState(0u);
+            const ImpostorBillboardBatch::InstanceState *shadow_after_yaw = billboard.GetShadowInstanceState(0u);
+            uint32_t depth_after_yaw = 0u;
+            ok = Check(color_after_yaw && color_after_yaw->quad.selection.layer != color_layer_before,
+                       "main camera rotation changed the colour view selection") && ok;
+            ok = Check(shadow_after_yaw && shadow_after_yaw->quad.selection.layer == 3u
+                    && count_depth(depth_after_yaw) && depth_after_yaw == depth_b,
+                       "light-direction shadow is independent of the main camera direction") && ok;
+
+            // 光源方向不在快照视角域内（水平环 + 垂直向下）：安全隐藏阴影行并标记回退。
+            set_light_direction(glm::vec3(0.0f, 0.0f, 1.0f));
+            const ImpostorBillboardCamera light_down = make_light_camera(glm::vec3(0.0f, 0.0f, 1.0f));
+            for (uint32_t i = 0u; i < 4u; ++i)
+            {
+                billboard.UpdateShadowForCamera(light_down);
+                frame();
+            }
+            const ImpostorBillboardBatch::InstanceState *missing = billboard.GetShadowInstanceState(0u);
+            uint32_t depth_missing = 0u;
+            ok = Check(missing && missing->fallback_to_model
+                    && count_depth(depth_missing) && depth_missing == 0u,
+                       "missing light-direction view hides the shadow row without stale depth") && ok;
+
+            // 关闭后无残留。
+            billboard.SetCastShadow(false);
+            for (uint32_t i = 0u; i < 3u; ++i)
                 frame();
             uint32_t depth_off = 0u;
-            ok = Check(ReadDepthCount(cascade, 256u, 256u, depth_off) && depth_off == 0u,
+            ok = Check(count_depth(depth_off) && depth_off == 0u,
                        "disabled impostor shadow leaves no stale depth") && ok;
         }
     }
