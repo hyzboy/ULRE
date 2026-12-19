@@ -101,10 +101,30 @@ namespace hgl::scene::impostor
         return true;
     }
 
+    class ImpostorCaptureScratchPool final
+    {
+    public:
+        explicit ImpostorCaptureScratchPool(GraphicsContext *gc);
+        ~ImpostorCaptureScratchPool();
+
+        ImpostorCaptureScratchPool(const ImpostorCaptureScratchPool &) = delete;
+        ImpostorCaptureScratchPool &operator=(const ImpostorCaptureScratchPool &) = delete;
+
+        void Clear();
+        uint32_t GetCachedTargetCount() const;
+        uint32_t GetCachedPipelineCount() const;
+
+    private:
+        friend class ImpostorCaptureRenderer;
+        struct Impl;
+        mutable AutoDelete<Impl> impl_;
+    };
+
     class ImpostorCaptureRenderer
     {
     public:
-        explicit ImpostorCaptureRenderer(GraphicsContext *gc);
+        explicit ImpostorCaptureRenderer(GraphicsContext *gc,
+                                         ImpostorCaptureScratchPool *pool = nullptr);
         ~ImpostorCaptureRenderer();
 
         ImpostorCaptureRenderer(const ImpostorCaptureRenderer &) = delete;

@@ -655,9 +655,159 @@ void main()
         }
     }
 
+    struct ImpostorCaptureScratchPool::Impl
+    {
+        struct TargetSlot
+        {
+            uint32_t width = 0u;
+            uint32_t height = 0u;
+            uint32_t color_count = 0u;
+            scene::RenderTargetOwnership rt;
+        };
+
+        struct PipelineSlot
+        {
+            ImpostorMaterialMode mode = ImpostorMaterialMode::FixedColor;
+            VkPipelineLayout layout = VK_NULL_HANDLE;
+            VkShaderModule vs = VK_NULL_HANDLE;
+            VkShaderModule fs = VK_NULL_HANDLE;
+            VkPipeline pipelines[4] = { VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE };
+        };
+
+        GraphicsContext *gc = nullptr;
+        vk::Device *device = nullptr;
+        scene::RenderTargetManager *rtm = nullptr;
+        scene::TextureManager *tm = nullptr;
+        VkDevice dev = VK_NULL_HANDLE;
+
+        bool shared_ready = false;
+        vk::Texture2D *dummy_white = nullptr;
+        vk::Texture2D *dummy_normal = nullptr;
+        vk::Texture2D *dummy_orm = nullptr;
+        vk::Texture2D *dummy_emissive = nullptr;
+        vk::Texture2D *dummy_opacity = nullptr;
+        vk::Texture2D *dummy_roughness = nullptr;
+        vk::Texture2D *dummy_metallic = nullptr;
+        vk::Texture2D *dummy_occlusion = nullptr;
+        VkSampler sampler = VK_NULL_HANDLE;
+        VkSampler material_sampler = VK_NULL_HANDLE;
+        VkDescriptorSetLayout frame_layout = VK_NULL_HANDLE;
+        VkDescriptorSetLayout material_layout = VK_NULL_HANDLE;
+        VkDescriptorSetLayout buffer_layout = VK_NULL_HANDLE;
+
+        bool convert_ready = false;
+        VkPipeline convert_pipeline = VK_NULL_HANDLE;
+        VkPipelineLayout convert_layout = VK_NULL_HANDLE;
+        VkDescriptorSetLayout convert_set_layout = VK_NULL_HANDLE;
+        VkDescriptorPool convert_pool = VK_NULL_HANDLE;
+        VkDescriptorSet convert_set = VK_NULL_HANDLE;
+        AutoDelete<vk::ComputeCmdBuffer> convert_cmd;
+        AutoDelete<vk::Queue> convert_queue;
+
+        ManagedArray<TargetSlot> targets;
+        ValueArray<PipelineSlot> pipelines;
+
+        void Clear()
+        {
+            if (dev != VK_NULL_HANDLE)
+            {
+                vkDeviceWaitIdle(dev);
+                if (convert_queue)
+                {
+                    convert_queue->WaitLastSubmitFence();
+                    convert_queue = nullptr;
+                }
+                convert_cmd = nullptr;
+                if (convert_pipeline) vkDestroyPipeline(dev, convert_pipeline, nullptr);
+                if (convert_layout) vkDestroyPipelineLayout(dev, convert_layout, nullptr);
+                if (convert_set_layout) vkDestroyDescriptorSetLayout(dev, convert_set_layout, nullptr);
+                if (convert_pool) vkDestroyDescriptorPool(dev, convert_pool, nullptr);
+                convert_pipeline = VK_NULL_HANDLE;
+                convert_layout = VK_NULL_HANDLE;
+                convert_set_layout = VK_NULL_HANDLE;
+                convert_pool = VK_NULL_HANDLE;
+                convert_set = VK_NULL_HANDLE;
+                convert_ready = false;
+
+                for (int i = 0; i < pipelines.GetCount(); ++i)
+                {
+                    PipelineSlot &slot = pipelines[i];
+                    for (uint32_t pi = 0u; pi < 4u; ++pi)
+                        if (slot.pipelines[pi]) vkDestroyPipeline(dev, slot.pipelines[pi], nullptr);
+                    if (slot.layout) vkDestroyPipelineLayout(dev, slot.layout, nullptr);
+                    if (slot.vs) vkDestroyShaderModule(dev, slot.vs, nullptr);
+                    if (slot.fs) vkDestroyShaderModule(dev, slot.fs, nullptr);
+                }
+                pipelines.Clear();
+
+                if (frame_layout) vkDestroyDescriptorSetLayout(dev, frame_layout, nullptr);
+                if (material_layout) vkDestroyDescriptorSetLayout(dev, material_layout, nullptr);
+                if (buffer_layout) vkDestroyDescriptorSetLayout(dev, buffer_layout, nullptr);
+                if (sampler) vkDestroySampler(dev, sampler, nullptr);
+                if (material_sampler) vkDestroySampler(dev, material_sampler, nullptr);
+                frame_layout = material_layout = buffer_layout = VK_NULL_HANDLE;
+                sampler = material_sampler = VK_NULL_HANDLE;
+                shared_ready = false;
+            }
+            if (tm)
+            {
+                vk::TextureOwner *texture_owner = tm;
+                vk::Texture2D **dummies[8] = {
+                    &dummy_white, &dummy_normal, &dummy_orm, &dummy_emissive,
+                    &dummy_opacity, &dummy_roughness, &dummy_metallic, &dummy_occlusion
+                };
+                for (vk::Texture2D **d : dummies)
+                {
+                    if (*d)
+                    {
+                        texture_owner->DestroyOwnedTexture(*d);
+                        *d = nullptr;
+                    }
+                }
+            }
+            targets.ClearAndDeallocate();
+        }
+    };
+
+    ImpostorCaptureScratchPool::ImpostorCaptureScratchPool(GraphicsContext *gc)
+        : impl_(new Impl())
+    {
+        impl_->gc = gc;
+        if (gc)
+        {
+            impl_->device = gc->GetDevice();
+            impl_->rtm = gc->GetRenderTargetManager();
+            impl_->tm = gc->GetTextureManager();
+        }
+        if (impl_->device)
+            impl_->dev = impl_->device->GetDevice();
+    }
+
+    ImpostorCaptureScratchPool::~ImpostorCaptureScratchPool()
+    {
+        Clear();
+    }
+
+    void ImpostorCaptureScratchPool::Clear()
+    {
+        if (impl_)
+            impl_->Clear();
+    }
+
+    uint32_t ImpostorCaptureScratchPool::GetCachedTargetCount() const
+    {
+        return impl_ ? static_cast<uint32_t>(impl_->targets.GetCount()) : 0u;
+    }
+
+    uint32_t ImpostorCaptureScratchPool::GetCachedPipelineCount() const
+    {
+        return impl_ ? static_cast<uint32_t>(impl_->pipelines.GetCount()) : 0u;
+    }
+
     struct ImpostorCaptureRenderer::Impl
     {
         GraphicsContext *gc = nullptr;
+        ImpostorCaptureScratchPool *pool = nullptr;
         vk::Device *device = nullptr;
         scene::RenderTargetManager *rtm = nullptr;
         scene::TextureManager *tm = nullptr;
@@ -702,15 +852,18 @@ void main()
         VkBuffer frame_ubo = VK_NULL_HANDLE;
         VkDeviceMemory frame_ubo_memory = VK_NULL_HANDLE;
         FrameUniforms *frame_mapped = nullptr;
-        scene::RenderTargetOwnership rt;
+        scene::RenderTargetOwnership owned_rt;
+        vk::IRenderTarget *rt = nullptr;
 
         VkPipeline convert_pipeline = VK_NULL_HANDLE;
         VkPipelineLayout convert_layout = VK_NULL_HANDLE;
         VkDescriptorSetLayout convert_set_layout = VK_NULL_HANDLE;
         VkDescriptorPool convert_pool = VK_NULL_HANDLE;
         VkDescriptorSet convert_set = VK_NULL_HANDLE;
-        AutoDelete<vk::ComputeCmdBuffer> convert_cmd;
-        AutoDelete<vk::Queue> convert_queue;
+        AutoDelete<vk::ComputeCmdBuffer> owned_convert_cmd;
+        AutoDelete<vk::Queue> owned_convert_queue;
+        vk::ComputeCmdBuffer *convert_cmd = nullptr;
+        vk::Queue *convert_queue = nullptr;
         bool initialized = false;
 
         void DestroyGpu()
@@ -718,16 +871,21 @@ void main()
             if (dev != VK_NULL_HANDLE)
             {
                 vkDeviceWaitIdle(dev);
-                if (convert_queue)
+                if (!pool)
                 {
-                    convert_queue->WaitLastSubmitFence();
-                    convert_queue = nullptr;
+                    if (owned_convert_queue)
+                    {
+                        owned_convert_queue->WaitLastSubmitFence();
+                        owned_convert_queue = nullptr;
+                    }
+                    owned_convert_cmd = nullptr;
+                    if (convert_pipeline) vkDestroyPipeline(dev, convert_pipeline, nullptr);
+                    if (convert_layout) vkDestroyPipelineLayout(dev, convert_layout, nullptr);
+                    if (convert_set_layout) vkDestroyDescriptorSetLayout(dev, convert_set_layout, nullptr);
+                    if (convert_pool) vkDestroyDescriptorPool(dev, convert_pool, nullptr);
                 }
                 convert_cmd = nullptr;
-                if (convert_pipeline) vkDestroyPipeline(dev, convert_pipeline, nullptr);
-                if (convert_layout) vkDestroyPipelineLayout(dev, convert_layout, nullptr);
-                if (convert_set_layout) vkDestroyDescriptorSetLayout(dev, convert_set_layout, nullptr);
-                if (convert_pool) vkDestroyDescriptorPool(dev, convert_pool, nullptr);
+                convert_queue = nullptr;
                 convert_pipeline = VK_NULL_HANDLE;
                 convert_layout = VK_NULL_HANDLE;
                 convert_set_layout = VK_NULL_HANDLE;
@@ -750,19 +908,21 @@ void main()
                 frame_ubo_memory = VK_NULL_HANDLE;
                 frame_mapped = nullptr;
                 if (descriptor_pool) vkDestroyDescriptorPool(dev, descriptor_pool, nullptr);
-                for (uint32_t pi = 0u; pi < 4u; ++pi)
+                if (!pool)
                 {
-                    if (pipelines[pi]) vkDestroyPipeline(dev, pipelines[pi], nullptr);
-                    pipelines[pi] = VK_NULL_HANDLE;
+                    for (uint32_t pi = 0u; pi < 4u; ++pi)
+                        if (pipelines[pi]) vkDestroyPipeline(dev, pipelines[pi], nullptr);
+                    if (pipeline_layout) vkDestroyPipelineLayout(dev, pipeline_layout, nullptr);
+                    if (frame_layout) vkDestroyDescriptorSetLayout(dev, frame_layout, nullptr);
+                    if (material_layout) vkDestroyDescriptorSetLayout(dev, material_layout, nullptr);
+                    if (buffer_layout) vkDestroyDescriptorSetLayout(dev, buffer_layout, nullptr);
+                    if (vs) vkDestroyShaderModule(dev, vs, nullptr);
+                    if (fs) vkDestroyShaderModule(dev, fs, nullptr);
+                    if (sampler) vkDestroySampler(dev, sampler, nullptr);
+                    if (material_sampler) vkDestroySampler(dev, material_sampler, nullptr);
                 }
-                if (pipeline_layout) vkDestroyPipelineLayout(dev, pipeline_layout, nullptr);
-                if (frame_layout) vkDestroyDescriptorSetLayout(dev, frame_layout, nullptr);
-                if (material_layout) vkDestroyDescriptorSetLayout(dev, material_layout, nullptr);
-                if (buffer_layout) vkDestroyDescriptorSetLayout(dev, buffer_layout, nullptr);
-                if (vs) vkDestroyShaderModule(dev, vs, nullptr);
-                if (fs) vkDestroyShaderModule(dev, fs, nullptr);
-                if (sampler) vkDestroySampler(dev, sampler, nullptr);
-                if (material_sampler) vkDestroySampler(dev, material_sampler, nullptr);
+                for (uint32_t pi = 0u; pi < 4u; ++pi)
+                    pipelines[pi] = VK_NULL_HANDLE;
                 descriptor_pool = VK_NULL_HANDLE;
                 frame_layout = material_layout = buffer_layout = VK_NULL_HANDLE;
                 frame_set = VK_NULL_HANDLE;
@@ -771,7 +931,7 @@ void main()
                 sampler = VK_NULL_HANDLE;
                 material_sampler = VK_NULL_HANDLE;
             }
-            if (tm)
+            if (tm && !pool)
             {
                 vk::TextureOwner *texture_owner = tm;
                 vk::Texture2D **dummies[8] = {
@@ -787,7 +947,13 @@ void main()
                     }
                 }
             }
-            rt.reset();
+            else
+            {
+                dummy_white = dummy_normal = dummy_orm = dummy_emissive = nullptr;
+                dummy_opacity = dummy_roughness = dummy_metallic = dummy_occlusion = nullptr;
+            }
+            rt = nullptr;
+            owned_rt.reset();
             initialized = false;
         }
 
@@ -934,96 +1100,135 @@ void main()
 
         bool CreateMaterialResources(ImpostorStatusReason *reason)
         {
-            if (!CreateDummyTexture(PF_RGBA8UN, 0xFFFFFFFFu, "ImpostorWhite", dummy_white)
-             || !CreateDummyTexture(PF_RGBA8UN, 0xFFFF8080u, "ImpostorNormal", dummy_normal)
-             || !CreateDummyTexture(PF_RGBA8UN, 0xFFFFFFFFu, "ImpostorORM", dummy_orm)
-             || !CreateDummyTexture(PF_RGBA8UN, 0xFF000000u, "ImpostorEmissive", dummy_emissive)
-             || !CreateDummyTexture(PF_RGBA8UN, 0xFFFFFFFFu, "ImpostorOpacity", dummy_opacity)
-             || !CreateDummyTexture(PF_RGBA8UN, 0xFFFFFFFFu, "ImpostorRoughness", dummy_roughness)
-             || !CreateDummyTexture(PF_RGBA8UN, 0xFFFFFFFFu, "ImpostorMetallic", dummy_metallic)
-             || !CreateDummyTexture(PF_RGBA8UN, 0xFFFFFFFFu, "ImpostorOcclusion", dummy_occlusion))
+            if (pool && pool->impl_ && pool->impl_->shared_ready)
             {
-                if (reason) *reason = ImpostorStatusReason::ResourceNotReady;
-                return false;
+                ImpostorCaptureScratchPool::Impl *p = pool->impl_;
+                dummy_white = p->dummy_white;
+                dummy_normal = p->dummy_normal;
+                dummy_orm = p->dummy_orm;
+                dummy_emissive = p->dummy_emissive;
+                dummy_opacity = p->dummy_opacity;
+                dummy_roughness = p->dummy_roughness;
+                dummy_metallic = p->dummy_metallic;
+                dummy_occlusion = p->dummy_occlusion;
+                sampler = p->sampler;
+                material_sampler = p->material_sampler;
+                frame_layout = p->frame_layout;
+                material_layout = p->material_layout;
+                buffer_layout = p->buffer_layout;
             }
+            else
+            {
+                if (!CreateDummyTexture(PF_RGBA8UN, 0xFFFFFFFFu, "ImpostorWhite", dummy_white)
+                 || !CreateDummyTexture(PF_RGBA8UN, 0xFFFF8080u, "ImpostorNormal", dummy_normal)
+                 || !CreateDummyTexture(PF_RGBA8UN, 0xFFFFFFFFu, "ImpostorORM", dummy_orm)
+                 || !CreateDummyTexture(PF_RGBA8UN, 0xFF000000u, "ImpostorEmissive", dummy_emissive)
+                 || !CreateDummyTexture(PF_RGBA8UN, 0xFFFFFFFFu, "ImpostorOpacity", dummy_opacity)
+                 || !CreateDummyTexture(PF_RGBA8UN, 0xFFFFFFFFu, "ImpostorRoughness", dummy_roughness)
+                 || !CreateDummyTexture(PF_RGBA8UN, 0xFFFFFFFFu, "ImpostorMetallic", dummy_metallic)
+                 || !CreateDummyTexture(PF_RGBA8UN, 0xFFFFFFFFu, "ImpostorOcclusion", dummy_occlusion))
+                {
+                    if (reason) *reason = ImpostorStatusReason::ResourceNotReady;
+                    return false;
+                }
 
-            VkSamplerCreateInfo sci{};
-            sci.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
-            sci.magFilter = VK_FILTER_LINEAR;
-            sci.minFilter = VK_FILTER_LINEAR;
-            sci.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
-            sci.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-            sci.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-            sci.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-            sci.maxLod = 0.0f;
-            if (vkCreateSampler(dev, &sci, nullptr, &sampler) != VK_SUCCESS)
-            {
-                if (reason) *reason = ImpostorStatusReason::GpuFailed;
-                return false;
-            }
+                VkSamplerCreateInfo sci{};
+                sci.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+                sci.magFilter = VK_FILTER_LINEAR;
+                sci.minFilter = VK_FILTER_LINEAR;
+                sci.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+                sci.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+                sci.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+                sci.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+                sci.maxLod = 0.0f;
+                if (vkCreateSampler(dev, &sci, nullptr, &sampler) != VK_SUCCESS)
+                {
+                    if (reason) *reason = ImpostorStatusReason::GpuFailed;
+                    return false;
+                }
 
-            sci.addressModeU = VK_SAMPLER_ADDRESS_MODE_REPEAT;
-            sci.addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT;
-            sci.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
-            if (vkCreateSampler(dev, &sci, nullptr, &material_sampler) != VK_SUCCESS)
-            {
-                if (reason) *reason = ImpostorStatusReason::GpuFailed;
-                return false;
-            }
+                sci.addressModeU = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+                sci.addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+                sci.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+                if (vkCreateSampler(dev, &sci, nullptr, &material_sampler) != VK_SUCCESS)
+                {
+                    if (reason) *reason = ImpostorStatusReason::GpuFailed;
+                    return false;
+                }
 
-            VkDescriptorSetLayoutBinding fb{};
-            fb.binding = 0u;
-            fb.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-            fb.descriptorCount = 1u;
-            fb.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
-            VkDescriptorSetLayoutCreateInfo flci{};
-            flci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-            flci.bindingCount = 1u;
-            flci.pBindings = &fb;
-            if (vkCreateDescriptorSetLayout(dev, &flci, nullptr, &frame_layout) != VK_SUCCESS)
-            {
-                if (reason) *reason = ImpostorStatusReason::GpuFailed;
-                return false;
-            }
+                VkDescriptorSetLayoutBinding fb{};
+                fb.binding = 0u;
+                fb.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+                fb.descriptorCount = 1u;
+                fb.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+                VkDescriptorSetLayoutCreateInfo flci{};
+                flci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+                flci.bindingCount = 1u;
+                flci.pBindings = &fb;
+                if (vkCreateDescriptorSetLayout(dev, &flci, nullptr, &frame_layout) != VK_SUCCESS)
+                {
+                    if (reason) *reason = ImpostorStatusReason::GpuFailed;
+                    return false;
+                }
 
-            VkDescriptorSetLayoutBinding mb[9]{};
-            mb[0].binding = 0u;
-            mb[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-            mb[0].descriptorCount = 1u;
-            mb[0].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
-            for (uint32_t i = 1u; i < 9u; ++i)
-            {
-                mb[i].binding = i;
-                mb[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-                mb[i].descriptorCount = 1u;
-                mb[i].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
-            }
-            VkDescriptorSetLayoutCreateInfo mlci{};
-            mlci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-            mlci.bindingCount = 9u;
-            mlci.pBindings = mb;
-            if (vkCreateDescriptorSetLayout(dev, &mlci, nullptr, &material_layout) != VK_SUCCESS)
-            {
-                if (reason) *reason = ImpostorStatusReason::GpuFailed;
-                return false;
-            }
+                VkDescriptorSetLayoutBinding mb[9]{};
+                mb[0].binding = 0u;
+                mb[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+                mb[0].descriptorCount = 1u;
+                mb[0].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+                for (uint32_t i = 1u; i < 9u; ++i)
+                {
+                    mb[i].binding = i;
+                    mb[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+                    mb[i].descriptorCount = 1u;
+                    mb[i].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+                }
+                VkDescriptorSetLayoutCreateInfo mlci{};
+                mlci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+                mlci.bindingCount = 9u;
+                mlci.pBindings = mb;
+                if (vkCreateDescriptorSetLayout(dev, &mlci, nullptr, &material_layout) != VK_SUCCESS)
+                {
+                    if (reason) *reason = ImpostorStatusReason::GpuFailed;
+                    return false;
+                }
 
-            VkDescriptorSetLayoutBinding bb[4]{};
-            for (uint32_t i = 0u; i < 4u; ++i)
-            {
-                bb[i].binding = i;
-                bb[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-                bb[i].descriptorCount = 1u;
-                bb[i].stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
-            }
-            VkDescriptorSetLayoutCreateInfo blci{};
-            blci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-            blci.bindingCount = 4u;
-            blci.pBindings = bb;
-            if (vkCreateDescriptorSetLayout(dev, &blci, nullptr, &buffer_layout) != VK_SUCCESS)
-            {
-                if (reason) *reason = ImpostorStatusReason::GpuFailed;
-                return false;
+                VkDescriptorSetLayoutBinding bb[4]{};
+                for (uint32_t i = 0u; i < 4u; ++i)
+                {
+                    bb[i].binding = i;
+                    bb[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+                    bb[i].descriptorCount = 1u;
+                    bb[i].stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
+                }
+                VkDescriptorSetLayoutCreateInfo blci{};
+                blci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+                blci.bindingCount = 4u;
+                blci.pBindings = bb;
+                if (vkCreateDescriptorSetLayout(dev, &blci, nullptr, &buffer_layout) != VK_SUCCESS)
+                {
+                    if (reason) *reason = ImpostorStatusReason::GpuFailed;
+                    return false;
+                }
+
+                if (pool && pool->impl_)
+                {
+                    ImpostorCaptureScratchPool::Impl *p = pool->impl_;
+                    p->dummy_white = dummy_white;
+                    p->dummy_normal = dummy_normal;
+                    p->dummy_orm = dummy_orm;
+                    p->dummy_emissive = dummy_emissive;
+                    p->dummy_opacity = dummy_opacity;
+                    p->dummy_roughness = dummy_roughness;
+                    p->dummy_metallic = dummy_metallic;
+                    p->dummy_occlusion = dummy_occlusion;
+                    p->sampler = sampler;
+                    p->material_sampler = material_sampler;
+                    p->frame_layout = frame_layout;
+                    p->material_layout = material_layout;
+                    p->buffer_layout = buffer_layout;
+                    p->shared_ready = true;
+                }
             }
 
             geometries_unique.Clear();
@@ -1310,6 +1515,22 @@ void main()
 
         bool CreatePipeline(ImpostorStatusReason *reason)
         {
+            if (pool && pool->impl_)
+            {
+                ImpostorCaptureScratchPool::Impl *p = pool->impl_;
+                for (int i = 0; i < p->pipelines.GetCount(); ++i)
+                {
+                    if (p->pipelines[i].mode == spec.mode)
+                    {
+                        pipeline_layout = p->pipelines[i].layout;
+                        vs = p->pipelines[i].vs;
+                        fs = p->pipelines[i].fs;
+                        for (uint32_t pi = 0u; pi < 4u; ++pi)
+                            pipelines[pi] = p->pipelines[i].pipelines[pi];
+                        return true;
+                    }
+                }
+            }
             const char *fragment_source = spec.mode == ImpostorMaterialMode::PBRSurface ? kPbrSurfaceFs : kFixedColorFs;
             if (!CompileModule(dev, VK_SHADER_STAGE_VERTEX_BIT, kFixedColorVs, vs)
              || !CompileModule(dev, VK_SHADER_STAGE_FRAGMENT_BIT, fragment_source, fs))
@@ -1424,11 +1645,35 @@ void main()
                     return false;
                 }
             }
+            if (pool && pool->impl_)
+            {
+                ImpostorCaptureScratchPool::Impl::PipelineSlot slot{};
+                slot.mode = spec.mode;
+                slot.layout = pipeline_layout;
+                slot.vs = vs;
+                slot.fs = fs;
+                for (uint32_t pi = 0u; pi < 4u; ++pi)
+                    slot.pipelines[pi] = pipelines[pi];
+                pool->impl_->pipelines.Add(slot);
+            }
             return true;
         }
 
         bool CreateTarget(ImpostorStatusReason *reason)
         {
+            if (pool && pool->impl_)
+            {
+                ImpostorCaptureScratchPool::Impl *p = pool->impl_;
+                for (int i = 0; i < p->targets.GetCount(); ++i)
+                {
+                    auto *slot = p->targets[i];
+                    if (slot->width == spec.width && slot->height == spec.height && slot->color_count == color_attachment_count)
+                    {
+                        rt = slot->rt.get();
+                        return rt != nullptr;
+                    }
+                }
+            }
             scene::RenderTargetDesc desc;
             desc.kind = scene::RenderTargetKind::Offscreen;
             desc.name = AnsiString("ImpostorCapture_") + AnsiString::numberOf(++g_target_counter);
@@ -1442,11 +1687,25 @@ void main()
                 desc.color_formats.Add(PF_RGBA8UN);
             desc.slot_count = 1u;
             desc.clear_color = Color4f(0.0f, 0.0f, 0.0f, 0.0f);
-            rt = rtm->Create(desc);
-            if (!rt.get() || rt->GetColorCount() != color_attachment_count || !rt->hasDepth() || !rt->GetDepthTexture())
+            scene::RenderTargetOwnership created = rtm->Create(desc);
+            if (!created.get() || created->GetColorCount() != color_attachment_count || !created->hasDepth() || !created->GetDepthTexture())
             {
                 if (reason) *reason = ImpostorStatusReason::GpuFailed;
                 return false;
+            }
+            if (pool && pool->impl_)
+            {
+                auto *slot = pool->impl_->targets.Create();
+                slot->width = spec.width;
+                slot->height = spec.height;
+                slot->color_count = color_attachment_count;
+                slot->rt = static_cast<scene::RenderTargetOwnership &&>(created);
+                rt = slot->rt.get();
+            }
+            else
+            {
+                owned_rt = static_cast<scene::RenderTargetOwnership &&>(created);
+                rt = owned_rt.get();
             }
             return true;
         }
@@ -1457,6 +1716,18 @@ void main()
             {
                 if (reason) *reason = ImpostorStatusReason::GpuFailed;
                 return false;
+            }
+            if (pool && pool->impl_ && pool->impl_->convert_ready)
+            {
+                ImpostorCaptureScratchPool::Impl *p = pool->impl_;
+                convert_set_layout = p->convert_set_layout;
+                convert_pool = p->convert_pool;
+                convert_set = p->convert_set;
+                convert_layout = p->convert_layout;
+                convert_pipeline = p->convert_pipeline;
+                convert_cmd = p->convert_cmd;
+                convert_queue = p->convert_queue;
+                return true;
             }
 
             VkDescriptorSetLayoutBinding bindings[12]{};
@@ -1549,14 +1820,33 @@ void main()
                 return false;
             }
 
-            convert_cmd = device->CreateComputeCommandBuffer(
+            owned_convert_cmd = device->CreateComputeCommandBuffer(
                 vk::ObjectNameBuilder("ImpostorCaptureConvert"));
-            convert_queue = device->CreateQueue(
+            owned_convert_queue = device->CreateQueue(
                 vk::ObjectNameBuilder("ImpostorCaptureConvertQueue"), 1u);
-            if (!convert_cmd || !convert_queue)
+            if (!owned_convert_cmd || !owned_convert_queue)
             {
                 if (reason) *reason = ImpostorStatusReason::GpuFailed;
                 return false;
+            }
+            if (pool && pool->impl_)
+            {
+                ImpostorCaptureScratchPool::Impl *p = pool->impl_;
+                p->convert_set_layout = convert_set_layout;
+                p->convert_pool = convert_pool;
+                p->convert_set = convert_set;
+                p->convert_layout = convert_layout;
+                p->convert_pipeline = convert_pipeline;
+                p->convert_cmd = owned_convert_cmd.Finish();
+                p->convert_queue = owned_convert_queue.Finish();
+                p->convert_ready = true;
+                convert_cmd = p->convert_cmd;
+                convert_queue = p->convert_queue;
+            }
+            else
+            {
+                convert_cmd = owned_convert_cmd;
+                convert_queue = owned_convert_queue;
             }
             return true;
         }
@@ -1680,7 +1970,7 @@ void main()
             opts.load_color = false;
             opts.load_depth = false;
             opts.clear_depth_value = 1.0f;
-            if (!cmd->BeginRendering(rt.get(), &opts))
+            if (!cmd->BeginRendering(rt, &opts))
             {
                 if (reason) *reason = ImpostorStatusReason::GpuFailed;
                 return false;
@@ -1735,7 +2025,7 @@ void main()
                 }
             }
 
-            cmd->EndRenderingPresent(rt.get());
+            cmd->EndRenderingPresent(rt);
             rt->EndRender();
             const vk::SubmitResult sub = rt->SubmitDetailed();
             if (!sub.IsSubmitted() || !rt->WaitQueue())
@@ -2080,7 +2370,7 @@ void main()
                 }
                 ValueArray<uint8_t> pixels;
                 vk::TextureReadbackInfo info;
-                if (!vk::ReadbackColorTarget(rt.get(), pixels, ci, &info) || !info.valid
+                if (!vk::ReadbackColorTarget(rt, pixels, ci, &info) || !info.valid
                  || info.width != spec.width || info.height != spec.height || info.pixel_size != 4u
                  || pixels.GetCount() < static_cast<int>(info.row_pitch * info.height))
                 {
@@ -2099,7 +2389,7 @@ void main()
             {
                 ValueArray<uint8_t> depth_pixels;
                 vk::TextureReadbackInfo dinfo;
-                if (!vk::ReadbackDepthTarget(rt.get(), depth_pixels, &dinfo) || !dinfo.valid
+                if (!vk::ReadbackDepthTarget(rt, depth_pixels, &dinfo) || !dinfo.valid
                  || dinfo.width != spec.width || dinfo.height != spec.height || dinfo.pixel_size != 4u
                  || depth_pixels.GetCount() < static_cast<int>(dinfo.row_pitch * dinfo.height))
                 {
@@ -2136,10 +2426,11 @@ void main()
         }
     };
 
-    ImpostorCaptureRenderer::ImpostorCaptureRenderer(GraphicsContext *gc)
+    ImpostorCaptureRenderer::ImpostorCaptureRenderer(GraphicsContext *gc, ImpostorCaptureScratchPool *pool)
         : impl_(new Impl())
     {
         impl_->gc = gc;
+        impl_->pool = pool;
         if (gc)
         {
             impl_->device = gc->GetDevice();

@@ -1,5 +1,13 @@
 #include<hgl/scene/impostor/ImpostorExport.h>
 
+#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/vk/Device.h>
+#include<hgl/vk/CommandBuffer.h>
+#include<hgl/vk/VKTexture.h>
+#include<hgl/vk/Format.h>
+#include<hgl/vk/buffer/Buffer.h>
+#include<hgl/vk/buffer/detail/BufferLifecycleAccess.h>
+#include<hgl/vk/Queue.h>
 #include<hgl/filesystem/FileSystem.h>
 #include<hgl/filesystem/Filename.h>
 #include<hgl/io/FileOutputStream.h>
@@ -1071,5 +1079,210 @@ namespace hgl::scene::impostor
                                ImpostorExportResult &out)
     {
         return ExportImpostorCaptureInternal(&metadata, capture, options, out);
+    }
+
+    bool ExportImpostorSnapshot(GraphicsContext *gc,
+                                const ImpostorSnapshot &snapshot,
+                                const ImpostorExportOptions &options,
+                                ImpostorExportResult &out)
+    {
+        out = ImpostorExportResult();
+        if (!gc || !gc->GetDevice() || !snapshot.IsValid())
+        {
+            out.reason = ImpostorExportReason::InvalidInput;
+            out.message = "invalid graphics context or impostor snapshot";
+            return false;
+        }
+        if (options.should_cancel && options.should_cancel(options.cancel_context))
+        {
+            out.reason = ImpostorExportReason::Cancelled;
+            out.message = "export cancelled";
+            return false;
+        }
+
+        ImpostorViewLayout layout_copy;
+        ImpostorCaptureData capture;
+        if (!InitializeImpostorCaptureData(snapshot.spec, layout_copy, capture))
+        {
+            out.reason = ImpostorExportReason::InvalidInput;
+            out.message = "cannot initialize capture data from snapshot spec";
+            return false;
+        }
+        capture.layout = snapshot.layout;
+        capture.framings = snapshot.framings;
+        capture.model_uri = snapshot.spec.model_uri;
+        capture.resolved_model_path = snapshot.resolved_model_path;
+
+        vk::Device *device = gc->GetDevice();
+        AutoDelete<vk::ComputeCmdBuffer> cmd(
+            device->CreateComputeCommandBuffer(vk::ObjectNameBuilder("ImpostorSnapshotExportCmd")));
+        AutoDelete<vk::Queue> queue(
+            device->CreateQueue(vk::ObjectNameBuilder("ImpostorSnapshotExportQueue"), 1u));
+        if (!cmd || !queue)
+        {
+            out.reason = ImpostorExportReason::IoFailed;
+            out.message = "cannot create GPU readback command buffer or queue";
+            return false;
+        }
+
+        const uint32_t w = snapshot.spec.width;
+        const uint32_t h = snapshot.spec.height;
+        const uint32_t view_count = static_cast<uint32_t>(snapshot.layout.views.GetCount());
+        const VkDeviceSize max_layer_bytes = static_cast<VkDeviceSize>(w) * h * 4ull;
+        vk::BufferAutoDelete<vk::Buffer> staging(device->CreateBuffer(
+            vk::ObjectNameBuilder("ImpostorSnapshotExportStaging"),
+            VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+            max_layer_bytes,
+            max_layer_bytes,
+            nullptr,
+            vk::BufferAllocPolicy::Readback));
+        if (!staging)
+        {
+            out.reason = ImpostorExportReason::IoFailed;
+            out.message = "cannot allocate GPU readback staging buffer";
+            return false;
+        }
+
+        const ImpostorChannel channels[] = {
+            ImpostorChannel::ShadedColor,
+            ImpostorChannel::BaseColor,
+            ImpostorChannel::Normal,
+            ImpostorChannel::Material,
+            ImpostorChannel::Emissive,
+            ImpostorChannel::Depth,
+        };
+
+        for (ImpostorChannel ch : channels)
+        {
+            if (!snapshot.HasChannel(ch))
+                continue;
+            vk::Texture2DArray *tex = snapshot.GetChannelTexture(ch);
+            if (!tex || (tex->GetUsage() & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) == 0u)
+            {
+                out.reason = ImpostorExportReason::InvalidInput;
+                out.message = "snapshot texture lacks TRANSFER_SRC usage for readback";
+                return false;
+            }
+            const VkFormat fmt = tex->GetFormat();
+            const uint32_t bpp = (fmt == PF_RGB5A1) ? 2u : (fmt == PF_R8UN ? 1u : 4u);
+            const VkDeviceSize layer_bytes = static_cast<VkDeviceSize>(w) * h * bpp;
+
+            for (uint32_t layer = 0u; layer < view_count; ++layer)
+            {
+                if (options.should_cancel && options.should_cancel(options.cancel_context))
+                {
+                    out.reason = ImpostorExportReason::Cancelled;
+                    out.message = "export cancelled";
+                    return false;
+                }
+                ImpostorChannelImage *dst_img = capture.GetChannel(ch, layer);
+                if (!dst_img)
+                {
+                    out.reason = ImpostorExportReason::InvalidInput;
+                    out.message = "capture channel image missing";
+                    return false;
+                }
+
+                if (!cmd->Begin())
+                {
+                    out.reason = ImpostorExportReason::IoFailed;
+                    out.message = "failed to begin readback command buffer";
+                    return false;
+                }
+                const VkImageLayout old_layout = tex->GetImageLayout();
+                const VkImageSubresourceRange range{ tex->GetAspect(), 0u, 1u, layer, 1u };
+                cmd->ImageMemoryBarrier2(
+                    tex->GetImage(),
+                    VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                    VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                    VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT,
+                    VK_ACCESS_2_TRANSFER_READ_BIT,
+                    old_layout,
+                    VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                    range);
+
+                VkBufferImageCopy region{};
+                region.bufferOffset = 0u;
+                region.bufferRowLength = 0u;
+                region.bufferImageHeight = 0u;
+                region.imageSubresource.aspectMask = tex->GetAspect();
+                region.imageSubresource.mipLevel = 0u;
+                region.imageSubresource.baseArrayLayer = layer;
+                region.imageSubresource.layerCount = 1u;
+                region.imageExtent = VkExtent3D{ w, h, 1u };
+                vkCmdCopyImageToBuffer(static_cast<VkCommandBuffer>(*cmd),
+                                       tex->GetImage(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                                       staging->GetBuffer(), 1u, &region);
+
+                cmd->ImageMemoryBarrier2(
+                    tex->GetImage(),
+                    VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                    VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                    VK_ACCESS_2_TRANSFER_READ_BIT,
+                    VK_ACCESS_2_MEMORY_READ_BIT,
+                    VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                    old_layout,
+                    range);
+
+                if (!cmd->End())
+                {
+                    out.reason = ImpostorExportReason::IoFailed;
+                    out.message = "failed to end readback command buffer";
+                    return false;
+                }
+                vk::GpuSubmissionToken token{};
+                if (!queue->Submit(cmd, nullptr, 0, nullptr, 0, &token)
+                 || !queue->WaitLastSubmitFence())
+                {
+                    out.reason = ImpostorExportReason::IoFailed;
+                    out.message = "GPU readback submission failed";
+                    return false;
+                }
+
+                const void *mapped = staging->Map(0u, layer_bytes);
+                if (!mapped)
+                {
+                    out.reason = ImpostorExportReason::IoFailed;
+                    out.message = "failed to map readback staging buffer";
+                    return false;
+                }
+                const uint8_t *src = static_cast<const uint8_t *>(mapped);
+                uint8_t *dst = dst_img->rgba.GetData();
+                const uint32_t pixel_count = w * h;
+                if (fmt == PF_RGB5A1)
+                {
+                    for (uint32_t p = 0u; p < pixel_count; ++p)
+                    {
+                        const uint16_t packed = static_cast<uint16_t>(src[p * 2u])
+                                              | (static_cast<uint16_t>(src[p * 2u + 1u]) << 8u);
+                        const uint32_t r5 = (packed >> 11u) & 31u;
+                        const uint32_t g5 = (packed >> 6u) & 31u;
+                        const uint32_t b5 = (packed >> 1u) & 31u;
+                        const uint32_t a1 = packed & 1u;
+                        dst[p * 4u + 0u] = static_cast<uint8_t>((r5 * 255u + 15u) / 31u);
+                        dst[p * 4u + 1u] = static_cast<uint8_t>((g5 * 255u + 15u) / 31u);
+                        dst[p * 4u + 2u] = static_cast<uint8_t>((b5 * 255u + 15u) / 31u);
+                        dst[p * 4u + 3u] = a1 ? 255u : 0u;
+                    }
+                }
+                else if (fmt == PF_R8UN)
+                {
+                    for (uint32_t p = 0u; p < pixel_count; ++p)
+                    {
+                        dst[p * 4u + 0u] = src[p];
+                        dst[p * 4u + 1u] = 255u;
+                        dst[p * 4u + 2u] = 0u;
+                        dst[p * 4u + 3u] = 255u;
+                    }
+                }
+                else
+                {
+                    memcpy(dst, src, static_cast<size_t>(layer_bytes));
+                }
+                staging->Unmap();
+            }
+        }
+
+        return ExportImpostorCaptureInternal(&snapshot, capture, options, out);
     }
 }

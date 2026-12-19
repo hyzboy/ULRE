@@ -2,7 +2,10 @@
 #include<hgl/ecs/core/Context.h>
 #include<hgl/scene/core/GraphicsContext.h>
 #include<hgl/scene/impostor/ImpostorCapture.h>
+#include<hgl/scene/impostor/ImpostorExport.h>
 #include<hgl/scene/impostor/ImpostorJob.h>
+#include<hgl/filesystem/FileSystem.h>
+#include<hgl/filesystem/Filename.h>
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/vk/Device.h>
 #include<hgl/vk/Format.h>
@@ -417,6 +420,42 @@ namespace
                         ok = CompareReadbackToCapture(pixels, rb_info, *cpu, spec.GetChannelFormat(ch),
                                                       "mixed per-channel readback matches CPU") && ok;
                 }
+            }
+
+            // Verify ExportImpostorSnapshot reads back live snapshot directly to PNG/TGA.
+            const OSString temp_dir = OS_TEXT("build/TestImpostorSnapshotExportTmp");
+            filesystem::MakePath(temp_dir);
+            ImpostorExportOptions exp_opts;
+            exp_opts.output_directory = temp_dir;
+            exp_opts.write_png = true;
+            exp_opts.write_tga = true;
+            exp_opts.overwrite_existing = true;
+            ImpostorExportResult exp_res;
+            ok = Check(ExportImpostorSnapshot(gc, *snapshot, exp_opts, exp_res) && exp_res.IsOk()
+                    && exp_res.png_count == 12u && exp_res.tga_count == 12u
+                    && filesystem::FileExist(ToOSString(exp_res.metadata_path.c_str())),
+                       "ExportImpostorSnapshot writes PNG/TGA and metadata") && ok;
+            {
+                const OSString sub_dir = ToOSString(exp_res.output_directory.c_str());
+                ValueArray<filesystem::FileInfo> files;
+                filesystem::GetFileInfoList(files, sub_dir, true, true, true);
+                for (int fi = 0; fi < files.GetCount(); ++fi)
+                    if (files[fi].is_file)
+                        filesystem::FileDelete(OSString(files[fi].fullname));
+                filesystem::DeletePath(sub_dir);
+                filesystem::DeletePath(temp_dir);
+            }
+
+            // Verify ImpostorCaptureScratchPool reuses offscreen RT and pipelines across renderers.
+            ImpostorCaptureScratchPool scratch_pool(gc);
+            {
+                AutoDelete<ImpostorCaptureRenderer> r1(new ImpostorCaptureRenderer(gc, &scratch_pool));
+                AutoDelete<ImpostorCaptureRenderer> r2(new ImpostorCaptureRenderer(gc, &scratch_pool));
+                ok = Check(r1->Initialize(spec, kModelURI, &reason)
+                        && r2->Initialize(spec, kModelURI, &reason)
+                        && scratch_pool.GetCachedTargetCount() == 1u
+                        && scratch_pool.GetCachedPipelineCount() == 1u,
+                           "ImpostorCaptureScratchPool reuses RT and pipelines") && ok;
             }
         }
         return ok;

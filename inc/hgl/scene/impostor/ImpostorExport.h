@@ -60,4 +60,11 @@ namespace hgl::scene::impostor
                                const ImpostorCaptureData &capture,
                                const ImpostorExportOptions &options,
                                ImpostorExportResult &out);
+
+    /// 从实时 GPU 快照显式按需读回全部通道与视角，解码为 8-bit RGBA 并导出
+    /// PNG/TGA 与元数据 TOML（供外部 TexConv 离线处理，运行时不做 Tex2D 转换）。
+    bool ExportImpostorSnapshot(GraphicsContext *gc,
+                                const ImpostorSnapshot &snapshot,
+                                const ImpostorExportOptions &options,
+                                ImpostorExportResult &out);
 }

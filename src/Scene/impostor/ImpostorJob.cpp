@@ -208,6 +208,7 @@ namespace hgl::scene::impostor
 
         GraphicsContext *gc = nullptr;
         scene::TextureManager *tm = nullptr;
+        AutoDelete<ImpostorCaptureScratchPool> scratch_pool;
         ManagedArray<Job> jobs;
         ManagedArray<Published> published;
         uint64_t next_job_id = 1u;
@@ -338,9 +339,16 @@ namespace hgl::scene::impostor
                 array_name += spec.name;
                 array_name += "_" + AnsiString::numberOf(static_cast<int>(job.id));
                 array_name += "_" + AnsiString(GetImpostorChannelName(channel));
-                vk::Texture2DArray *array = tm->CreateTexture2DArray(
-                    array_name, spec.width, spec.height,
-                    static_cast<uint32_t>(view_count), format, 1u);
+                AutoDelete<vk::TextureCreateInfo> tci(new vk::TextureCreateInfo(format));
+                if (!tci)
+                    return SharedPtr<ImpostorSnapshot>();
+                tci->extent.width = spec.width;
+                tci->extent.height = spec.height;
+                tci->extent.depth = static_cast<uint32_t>(view_count);
+                tci->origin_mipmaps = 1u;
+                tci->target_mipmaps = 1u;
+                tci->usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+                vk::Texture2DArray *array = tm->CreateTexture2DArray(tci.Finish());
                 if (!array)
                     return SharedPtr<ImpostorSnapshot>();
                 snapshot->channels[static_cast<uint32_t>(channel)] = array;
@@ -354,7 +362,7 @@ namespace hgl::scene::impostor
         {
             if (job.status == ImpostorStatus::Queued)
             {
-                job.renderer = new ImpostorCaptureRenderer(gc);
+                job.renderer = new ImpostorCaptureRenderer(gc, scratch_pool);
                 ImpostorStatusReason reason = ImpostorStatusReason::None;
                 if (!job.renderer->Initialize(job.request.spec, job.request.model_uri, &reason))
                 {
@@ -462,7 +470,10 @@ namespace hgl::scene::impostor
     {
         impl_->gc = gc;
         if (gc)
+        {
             impl_->tm = gc->GetTextureManager();
+            impl_->scratch_pool = new ImpostorCaptureScratchPool(gc);
+        }
     }
 
     ImpostorJobManager::~ImpostorJobManager()
@@ -485,6 +496,8 @@ namespace hgl::scene::impostor
         if (impl_->gc)
             if (vk::Device *device = impl_->gc->GetDevice())
                 device->WaitIdle();
+        if (impl_->scratch_pool)
+            impl_->scratch_pool->Clear();
         impl_->published.ClearAndDeallocate();
         impl_->jobs.ClearAndDeallocate();
     }
