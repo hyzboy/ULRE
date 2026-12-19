@@ -43,6 +43,8 @@ namespace hgl::ecs
         float lod_enter_screen_ratio = 0.10f;
         float lod_exit_screen_ratio = 0.14f;
         bool enable_dither_crossfade = false;
+        /// 远处世界尺寸 Impostor 独立投影；不支持或失败时整个批次回退真实模型。
+        bool impostor_cast_shadow = true;
 
         // ── CPU 权威实例矩阵(连续紧凑)───────────────────────────────────
         hgl::ValueArray<math::Matrix4f> cpu_matrices;

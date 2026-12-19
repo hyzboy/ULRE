@@ -1022,6 +1022,7 @@ endif()
 add_ecs_test(TestImpostorAssetLoadGPU tests/TestImpostorAssetLoadGPU.cpp)
 add_ecs_test(TestImpostorLod tests/TestImpostorLod.cpp)
 add_ecs_test(TestImpostorLodGPU tests/TestImpostorLodGPU.cpp)
+add_ecs_test(TestImpostorShadowGPU tests/TestImpostorShadowGPU.cpp)
 add_ecs_test(TestImpostorEndToEndGPU tests/TestImpostorEndToEndGPU.cpp)
 add_dependencies(TestImpostorEndToEndGPU AssetBakeTool)
 add_ecs_test(TestMultiWindowOffscreenGPU tests/TestMultiWindowOffscreenGPU.cpp)
@@ -2095,6 +2096,14 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestImpostorLodGPU
         PROPERTIES LABELS "ecs;impostor;lod;gpu" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
+
+    add_test(
+        NAME TestImpostorShadowGPU
+        COMMAND TestImpostorShadowGPU
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestImpostorShadowGPU
+        PROPERTIES LABELS "ecs;impostor;shadow;gpu" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
 
     add_test(
         NAME TestImpostorEndToEndGPU

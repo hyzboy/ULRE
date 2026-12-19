@@ -291,7 +291,7 @@ namespace hgl::ecs
             return false;
         if (!pipeline_->SetBatchTextureArray(batch_index, resources.shaded)
          || !pipeline_->SetBatchCoverage(batch_index, InstanceRenderPipeline::InstanceCoverageMode::AlphaTest)
-         || !pipeline_->SetBatchCastShadow(batch_index, false)
+         || !pipeline_->SetBatchImpostorShadow(batch_index, false)
          || !pipeline_->SetBatchShadowReceive(batch_index, false))
             return false;
 
@@ -355,7 +355,7 @@ namespace hgl::ecs
                     continue;
                 pipeline_->SetBatchEnabled(slot.batch_index, false);
                 pipeline_->SetBatchShadowReceive(slot.batch_index, false);
-                pipeline_->SetBatchCastShadow(slot.batch_index, false);
+                pipeline_->SetBatchImpostorShadow(slot.batch_index, false);
                 pipeline_->ClearBatchImpostorPBR(slot.batch_index);
                 pipeline_->SetBatchCoverage(slot.batch_index, InstanceRenderPipeline::InstanceCoverageMode::Opaque);
                 pipeline_->ClearBatchTextureArray(slot.batch_index);
@@ -784,6 +784,29 @@ namespace hgl::ecs
             const ViewSlot &slot = views_.GetData()[v];
             pipeline_->SetBatchEnabled(slot.batch_index, enabled_ && static_cast<uint32_t>(v) == bound_view_);
         }
+    }
+
+    bool ImpostorBillboardBatch::SetCastShadow(const bool enabled)
+    {
+        if (!pipeline_ || views_.IsEmpty())
+            return !enabled;
+        bool ok = true;
+        for (int v = 0; v < views_.GetCount(); ++v)
+        {
+            const uint32_t batch_index = views_.GetData()[v].batch_index;
+            if (batch_index == UINT32_MAX)
+                continue;
+            if (!pipeline_->SetBatchImpostorShadow(batch_index, enabled))
+                ok = false;
+        }
+        return ok;
+    }
+
+    bool ImpostorBillboardBatch::GetCastShadow() const
+    {
+        if (!pipeline_ || views_.IsEmpty() || views_.GetData()[0].batch_index == UINT32_MAX)
+            return false;
+        return pipeline_->GetBatchImpostorShadow(views_.GetData()[0].batch_index);
     }
 
     void ImpostorBillboardBatch::SetMissingViewPolicy(const ImpostorMissingViewPolicy policy,

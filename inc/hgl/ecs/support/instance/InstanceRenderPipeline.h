@@ -134,6 +134,8 @@ namespace hgl::ecs
             bool shadow_receive = false;
             bool shadow_exclude_self = false;
             bool shadow_only = false;
+            bool impostor_shadow = false;
+            bool impostor_shadow_managed = false;
             ShadowCasterSnapshot shadow_snapshot{};
             scene::render::CardShadowProxyConfig card_shadow_proxy{};
             scene::render::ShadowOwnerId entity_card_owner = scene::render::kInvalidShadowOwnerId;
@@ -424,6 +426,13 @@ namespace hgl::ecs
         /// always accepted for a valid batch.
         bool SetBatchCastShadow(uint32_t index, bool enabled);
         bool GetBatchCastShadow(uint32_t index) const;
+
+        /// Explicit opt-in for World-size textured Impostor batches to project
+        /// their bound ShadedColor array through the ordinary shadow program.
+        /// FixedPixelSize, untextured, AlphaBlend and Dither batches reject it;
+        /// PBR Impostor batches cast from their ShadedColor coverage.
+        bool SetBatchImpostorShadow(uint32_t index, bool enabled);
+        bool GetBatchImpostorShadow(uint32_t index) const;
 
         void SetBatchEnabled(uint32_t index, bool enabled);
         /// Configure the scene element's shadow representation. Invalid configs

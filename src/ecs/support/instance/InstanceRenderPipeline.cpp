@@ -448,6 +448,10 @@ namespace hgl::ecs
             if (ShadowStateOf(record).card_shadow_proxy.selection == scene::render::CardShadowSelection::Disabled
              || ShadowStateOf(record).card_shadow_proxy.selection == scene::render::CardShadowSelection::SunFacingCard)
                 return false;
+            if (ShadowStateOf(record).impostor_shadow_managed)
+                return ShadowStateOf(record).cast_shadow
+                    && ShadowStateOf(record).impostor_shadow
+                    && InstanceRenderPipeline::SupportsShadowCasting(cfg);
             if (InstanceRenderPipeline::SupportsShadowCasting(cfg))
                 return true;
             return ShadowStateOf(record).cast_shadow
@@ -1329,6 +1333,7 @@ namespace hgl::ecs
             if (ReadShadowState(record).cast_shadow)
             {
                 EnsureShadowState(record).cast_shadow = false;
+                EnsureShadowState(record).impostor_shadow = false;
                 record.warned_reference_camera = false;
                 record.warned_shadow_unsupported = false;
                 ++shadow_caster_revision_;
@@ -1346,6 +1351,7 @@ namespace hgl::ecs
         if (!ReadShadowState(record).cast_shadow)
         {
             EnsureShadowState(record).cast_shadow = true;
+            EnsureShadowState(record).impostor_shadow = false;
             record.warned_reference_camera = false;
             record.warned_shadow_unsupported = false;
             ++shadow_caster_revision_;
@@ -1358,6 +1364,49 @@ namespace hgl::ecs
         if (index >= static_cast<uint32_t>(batches_.GetCount()) || !batches_[index]->active)
             return false;
         return ReadShadowState(*batches_[index]).cast_shadow;
+    }
+
+    bool InstanceRenderPipeline::SetBatchImpostorShadow(uint32_t index, bool enabled)
+    {
+        if (index >= static_cast<uint32_t>(batches_.GetCount()) || !batches_[index]->active)
+            return false;
+        BatchRecord &record = *batches_[index];
+        if (!enabled)
+        {
+            if (ReadShadowState(record).cast_shadow || !ReadShadowState(record).impostor_shadow_managed)
+            {
+                EnsureShadowState(record).cast_shadow = false;
+                EnsureShadowState(record).impostor_shadow = false;
+                EnsureShadowState(record).impostor_shadow_managed = true;
+                record.warned_shadow_unsupported = false;
+                ++shadow_caster_revision_;
+            }
+            return true;
+        }
+        const auto &cfg = record.batch.GetConfig();
+        if (cfg.size != scene::ssbo::InstanceSizeMode::World
+         || record.primitive != InstancePrimitiveType::Square
+         || !record.texture_array.IsValid()
+         || (record.coverage_mode != InstanceCoverageMode::Opaque
+          && record.coverage_mode != InstanceCoverageMode::AlphaTest))
+            return false;
+        if (!ReadShadowState(record).cast_shadow || !ReadShadowState(record).impostor_shadow
+         || !ReadShadowState(record).impostor_shadow_managed)
+        {
+            EnsureShadowState(record).cast_shadow = true;
+            EnsureShadowState(record).impostor_shadow = true;
+            EnsureShadowState(record).impostor_shadow_managed = true;
+            record.warned_shadow_unsupported = false;
+            ++shadow_caster_revision_;
+        }
+        return true;
+    }
+
+    bool InstanceRenderPipeline::GetBatchImpostorShadow(uint32_t index) const
+    {
+        if (index >= static_cast<uint32_t>(batches_.GetCount()) || !batches_[index]->active)
+            return false;
+        return ReadShadowState(*batches_[index]).impostor_shadow;
     }
 
     bool InstanceRenderPipeline::SetBatchCoverage(uint32_t index, InstanceCoverageMode mode)
@@ -1382,6 +1431,14 @@ namespace hgl::ecs
             return false;
         if (record.coverage_mode == mode)
             return true;
+        if (ReadShadowState(record).impostor_shadow && mode != InstanceCoverageMode::Opaque
+         && mode != InstanceCoverageMode::AlphaTest)
+        {
+            EnsureShadowState(record).cast_shadow = false;
+            EnsureShadowState(record).impostor_shadow = false;
+            EnsureShadowState(record).impostor_shadow_managed = true;
+            ++shadow_caster_revision_;
+        }
         record.coverage_mode = mode;
         record.draw_ready = false;
         return true;
@@ -2026,7 +2083,7 @@ namespace hgl::ecs
             bindings[i] = {};
             if (!record.enabled || batch.IsEmpty())
                 continue;
-            if (record.impostor_pbr && (shadow_pass || card_layer_pass))
+            if (record.impostor_pbr && card_layer_pass)
                 continue;
             if (record.coverage_mode == InstanceCoverageMode::AlphaBlend && (shadow_pass || card_layer_pass))
                 continue;
@@ -2164,7 +2221,7 @@ namespace hgl::ecs
                     record.texture_unique_id = array_tex->GetUniqueID();
                 }
 
-                if (record.impostor_pbr)
+                if (record.impostor_pbr && !shadow_pass)
                 {
                     bool channels_ready = record.impostor_view_meta_addr != 0u;
                     for (uint32_t k = 0u; k < 5u && channels_ready; ++k)
@@ -2641,7 +2698,7 @@ namespace hgl::ecs
                 bindings[i].layer_count = layer_count;
                 bindings[i].layer1_owner_tex_handle = pass_kind == kInstancePassCardLayer2
                     ? card_layer_input_owner_handle_ : 0u;
-                if (record.impostor_pbr)
+                if (record.impostor_pbr && !shadow_pass)
                 {
                     bindings[i].base_color_handle = impostor_channel_handles[0];
                     bindings[i].normal_handle = impostor_channel_handles[1];
@@ -2649,8 +2706,8 @@ namespace hgl::ecs
                     bindings[i].emissive_handle = impostor_channel_handles[3];
                     bindings[i].depth_handle = impostor_channel_handles[4];
                     bindings[i].flags = 0u;
+                    bindings[i].view_meta_addr = record.impostor_view_meta_addr;
                 }
-                bindings[i].view_meta_addr = record.impostor_view_meta_addr;
             }
 
             commands[i].geometry_id = record.draw_param_row_id[pass_kind];

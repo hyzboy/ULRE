@@ -406,8 +406,10 @@ namespace hgl::ecs
                         }
                     }
                 }
+                const float stored_alpha = (use_impostor && config.enable_dither_crossfade
+                    && alpha > 0.0f && alpha < 1.0f) ? alpha : 1.0f;
                 const bool transform_ok = state.billboard->SetInstanceTransform(k, m * anchor_inv);
-                const bool alpha_ok = state.billboard->SetInstanceCrossfadeAlpha(k, use_impostor ? alpha : 0.0f);
+                const bool alpha_ok = state.billboard->SetInstanceCrossfadeAlpha(k, stored_alpha);
                 const bool enable_ok = state.billboard->SetInstanceEnabled(k, use_impostor);
                 state.states[static_cast<int>(k)] =
                     (use_impostor && transform_ok && alpha_ok && enable_ok) ? 1u : 0u;
@@ -434,6 +436,7 @@ namespace hgl::ecs
 
             ValueArray<math::Matrix4f> model_matrices;
             ValueArray<math::Vector4f> model_colors;
+            bool any_crossfade = false;
             for (uint32_t k = 0u; k < count; ++k)
             {
                 const bool candidate = state.states[static_cast<int>(k)] != 0u;
@@ -446,6 +449,7 @@ namespace hgl::ecs
                     {
                         use_impostor = false;
                         state.states[static_cast<int>(k)] = 0u;
+                        state.billboard->SetInstanceCrossfadeAlpha(k, 1.0f);
                         state.billboard->SetInstanceEnabled(k, false);
                         ++state.fallback_count;
                     }
@@ -464,9 +468,22 @@ namespace hgl::ecs
                     model_colors.Add(math::Vector4f(1.0f, 1.0f, 1.0f, 1.0f - effective_alpha));
                     ++state.model_count;
                     ++state.impostor_count;
+                    any_crossfade = true;
                 }
                 else
                     ++state.impostor_count;
+            }
+            const bool want_impostor_shadow = batch->impostor_cast_shadow
+                && state.impostor_count > 0u && !any_crossfade;
+            if (!state.billboard->SetCastShadow(want_impostor_shadow) && batch->impostor_cast_shadow)
+            {
+                state.model_count = 0u;
+                state.impostor_count = 0u;
+                state.fallback_count = count;
+                if (stage_models(matrices, count, nullptr))
+                    state.model_count = count;
+                state.upload_state = ModelBatchUploadState::ShadowUnsupported;
+                continue;
             }
             if (state.model_count > 0u)
                 stage_models(model_matrices.GetData(), state.model_count, model_colors.GetData());

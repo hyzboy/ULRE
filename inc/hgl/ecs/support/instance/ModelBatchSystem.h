@@ -26,6 +26,7 @@ namespace hgl::ecs
         InvalidTemplate,
         InvalidDeviceBuffer,
         CapacityExceeded,
+        ShadowUnsupported,
     };
 
     /// Stages CPU-authoritative model batch matrices (or exposes borrowed

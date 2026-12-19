@@ -92,6 +92,10 @@ namespace hgl::ecs
                          scene::impostor::ImpostorStatusReason *out_reason = nullptr);
 
         void SetEnabled(bool enabled);
+        /// World-size Impostor batches can explicitly project their ShadedColor
+        /// coverage through the ordinary shadow program. Default is off.
+        bool SetCastShadow(bool enabled);
+        bool GetCastShadow() const;
         void SetMissingViewPolicy(scene::impostor::ImpostorMissingViewPolicy policy,
                                   float max_angle_deg = 35.0f);
 
