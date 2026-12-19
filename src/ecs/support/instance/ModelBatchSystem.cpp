@@ -386,8 +386,9 @@ namespace hgl::ecs
                     state.snapshot->bounds, m, view_projection, viewport.width, viewport.height, ratio);
                 const bool was_impostor = state.states[static_cast<int>(k)] != 0u;
                 bool use_impostor = false;
+                const bool invalid_classification = !ratio_valid || !(ratio > 0.0f);
                 float alpha = 0.0f;
-                if (ratio_valid && ratio > 0.0f)
+                if (!invalid_classification)
                 {
                     if (was_impostor)
                         use_impostor = ratio < config.exit_screen_ratio;
@@ -413,6 +414,8 @@ namespace hgl::ecs
                 const bool enable_ok = state.billboard->SetInstanceEnabled(k, use_impostor);
                 state.states[static_cast<int>(k)] =
                     (use_impostor && transform_ok && alpha_ok && enable_ok) ? 1u : 0u;
+                if (invalid_classification)
+                    ++state.fallback_count;
             }
             for (uint32_t k = count; k < state.capacity; ++k)
                 state.billboard->SetInstanceEnabled(k, false);
