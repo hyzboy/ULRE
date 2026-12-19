@@ -193,8 +193,21 @@ layout(buffer_reference, scalar, buffer_reference_align=16) readonly buffer Mesh
 #define model_templates ModelTemplateRowBufferRef(global_addresses.addr_model_template_pool).templates
 #define model_parts     ModelPartRowBufferRef(global_addresses.addr_model_part_pool).parts
 
-// 展开竞技场（T3.1）：每帧槽一份，CPU 写、GPU 读。
-#define model_expansion_arena ModelExpansionArenaRef(world_addresses.addr_model_expansion).arena
+// 展开竞技场（T3.1/C3c）：每帧槽 × pass 一份独立 slice。
+// world.addr_model_expansion 指向 frame slot 的 pass-0 起点，其 batch_padding
+// 保存 pass 切片步长；pass N 的 header 位于 base + N * stride。
+uint64_t model_expansion_arena_addr(const uint pass_index)
+{
+    uint64_t base = world_addresses.addr_model_expansion;
+    if (base == 0ul || pass_index == 0u)
+        return base;
+    ModelExpansionArenaData base_arena = ModelExpansionArenaRef(base).arena;
+    uint64_t stride = uint64_t(base_arena.batch_padding);
+    if (stride == 0ul)
+        return base;
+    return base + uint64_t(pass_index) * stride;
+}
+#define model_expansion_arena_for(pass_index) ModelExpansionArenaRef(model_expansion_arena_addr(pass_index)).arena
 
 struct PartHistoryVisibilityHeaderData
 {
@@ -344,7 +357,7 @@ layout(buffer_reference, scalar, buffer_reference_align=4) readonly buffer Model
 {
     uint values[];
 };
-#define model_bucket_bases ModelBucketBaseRef(model_expansion_arena.bucket_base_addr).values
+#define model_bucket_bases_for(pass_index) ModelBucketBaseRef(model_expansion_arena_for(pass_index).bucket_base_addr).values
 #define MODEL_BUCKET_BASE_INVALID 0xFFFFFFFFu
 
 // 二级「shading_group 组基址表」（阶段 1）：下标 = 组表偏移 + part.shading_group，
@@ -627,7 +640,7 @@ uint emit_bucket_instance(const uint blk,
            &&world_addresses.addr_model_expansion!=0ul)
         {
             const ModelExpansionArenaData late_arena =
-                ModelExpansionArenaRef(world_addresses.addr_model_expansion).arena;
+               model_expansion_arena_for(blk);
             work_item_address = late_arena.late_meshlet_work_items_addr;
             work_item_count_address = late_arena.late_meshlet_work_item_count_addr;
             work_item_row = inst_row-late_arena.late_instance_sector_offset;
@@ -658,7 +671,7 @@ uint emit_bucket_instance(const uint blk,
                         ~MESHLET_FLAG_ALLOW_BACKFACE_CONE_CULLING;
                 work_items.rows[work_item_row].entity_index = entity_index;
                 atomicAdd(work_item_counts.values[0],1u);
-                const ModelExpansionArenaData lod_arena = model_expansion_arena;
+                const ModelExpansionArenaData lod_arena = model_expansion_arena_for(blk);
                 const uint64_t selection_address = output_stream == CULL_OUTPUT_STREAM_MAIN_LATE
                     ? lod_arena.cluster_lod_late_addr : lod_arena.cluster_lod_early_addr;
                 const ClusterGeometryBaseData geometry =
@@ -699,18 +712,19 @@ uint emit_bucket_instance(const uint blk,
     {
         const uint local_instance_row =
             output_stream==CULL_OUTPUT_STREAM_MAIN_LATE
-                ? inst_row-model_expansion_arena.late_instance_sector_offset
+                ? inst_row-model_expansion_arena_for(blk).late_instance_sector_offset
                 : inst_row-output_sector_base;
         const uint l2w_row = l2w_base_row + local_instance_row;
 
         L2WIndexOutRef(pc.l2w_out_addr).values[inst_row] = l2w_row;
         l2w_world_write.mats[l2w_row] = part_l2w;
 
+        const ModelExpansionArenaData prev_arena = model_expansion_arena_for(blk);
         if (output_stream != CULL_OUTPUT_STREAM_SHADOW
-            && model_expansion_arena.prev_l2w_base_row != uint64_t(0))
+            && prev_arena.prev_l2w_base_row != uint64_t(0))
         {
             const uint prev_l2w_row =
-                uint(model_expansion_arena.prev_l2w_base_row)+local_instance_row;
+                uint(prev_arena.prev_l2w_base_row)+local_instance_row;
             l2w_world_write.mats[prev_l2w_row] = prev_part_l2w;
         }
     }
@@ -857,7 +871,7 @@ void expand_template_entity(const uint blk,
                             const uint entity_evaluated_stage_mask,
                             const uint entity_rejected_stage_mask)
 {
-    const ModelExpansionArenaData arena = model_expansion_arena;
+    const ModelExpansionArenaData arena = model_expansion_arena_for(blk);
     const bool history_valid =
         (arena.history_flags & MODEL_EXPANSION_HISTORY_FLAG_VALID) != 0u;
     const bool two_phase_early =
@@ -876,7 +890,7 @@ void expand_template_entity(const uint blk,
                 : arena.l2w_base_row);
 
     // 一级表保存的是包含 pass 分区起点的二级组表绝对偏移。
-    const uint tag_bucket_base = model_bucket_bases[blk * pc.max_visible_count + entity_slot];
+    const uint tag_bucket_base = model_bucket_bases_for(blk)[blk * pc.max_visible_count + entity_slot];
 
     if (tag_bucket_base == MODEL_BUCKET_BASE_INVALID)
         return;    // 本批没给该实体分配桶组（CPU 未接管 / 模板未打包）⇒ 不画，不猜默认值
@@ -1299,7 +1313,8 @@ void main()
     // 三个条件全真才展开：实体是模板实例、竞技场地址已发布、竞技场 flags 位 0 置位。
     // 任一不满足 ⇒ 走 legacy 单实例路径（与改造前逐字节一致）。
     // 地址为 0 时必须**先判空再解引用**（BDA 0 = 空指针）。
-    const uint64_t expansion_addr = world_addresses.addr_model_expansion;
+    const uint pass_index = (pc.active_output_stream == CULL_OUTPUT_STREAM_SHADOW) ? 1u : 0u;
+    const uint64_t expansion_addr = model_expansion_arena_addr(pass_index);
     // ⚠ 竞技场地址未发布（0）时**不得**解引用 `model_expansion_arena`：BDA 空指针读在 AMD
     //   驱动上是立即 `VK_ERROR_DEVICE_LOST`，且编译器会把这类 load 提到 `&&` 判空之前。
     //   ⇒ 只在判空之后一次性解出本帧要用的字段，之后全部走这两个局部量。
@@ -1311,12 +1326,13 @@ void main()
     uint part_history_flags = 0u;
     if (expansion_addr != uint64_t(0))
     {
-        arena_flags = model_expansion_arena.flags;
-        custom_data_addr = model_expansion_arena.custom_data_addr;
-        group_bucket_base_addr = model_expansion_arena.group_bucket_base_addr;
-        part_history_read_addr = model_expansion_arena.part_history_read_addr;
-        part_history_write_addr = model_expansion_arena.part_history_write_addr;
-        part_history_flags = model_expansion_arena.history_flags;
+        const ModelExpansionArenaData main_arena = model_expansion_arena_for(pass_index);
+        arena_flags = main_arena.flags;
+        custom_data_addr = main_arena.custom_data_addr;
+        group_bucket_base_addr = main_arena.group_bucket_base_addr;
+        part_history_read_addr = main_arena.part_history_read_addr;
+        part_history_write_addr = main_arena.part_history_write_addr;
+        part_history_flags = main_arena.history_flags;
     }
     const bool expansion_on = (entity.model_template_id != 0u)
                            && ((arena_flags & MODEL_EXPANSION_FLAG_ENABLED) != 0u);
@@ -1475,8 +1491,8 @@ void main()
 
     if (expansion_on)
     {
-        tpl_group_off0 = model_bucket_bases[0u * pc.max_visible_count + entity_index];
-        tpl_group_off1 = model_bucket_bases[1u * pc.max_visible_count + entity_index];
+        tpl_group_off0 = model_bucket_bases_for(0u)[0u * pc.max_visible_count + entity_index];
+        tpl_group_off1 = model_bucket_bases_for(1u)[1u * pc.max_visible_count + entity_index];
 
         taken0 = (tpl_group_off0 != MODEL_BUCKET_BASE_INVALID);
         taken1 = (tpl_group_off1 != MODEL_BUCKET_BASE_INVALID);

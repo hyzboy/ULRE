@@ -284,12 +284,13 @@ namespace hgl::ecs
         GPUCullSystem *cull = context->GetSystem<GPUCullSystem>().get();
         if (!cull)
             return;
-        cull->ResetModelBatches();
         for (int i = 0; i < states_.GetCount(); ++i)
             if (states_[i])
                 states_[i]->seen = false;
 
         auto &pass_scope = context->Runner().PassScope();
+        const uint32_t pass_index = pass_scope.IsShadowPass() ? 1u : 0u;
+        cull->ResetModelBatches(pass_index);
         if (pass_scope.IsShadowPass())
         {
             // 阴影 pass 不修改主相机的 LOD/迟滞状态。普通 CSM 阴影 pass 中，主相机
@@ -336,7 +337,7 @@ namespace hgl::ecs
                 BatchState *state = FindState(eid);
                 if (batch->template_id == 0u)
                 {
-                    cull->SetModelBatchEmpty(entity_index);
+                    cull->SetModelBatchEmpty(pass_index, entity_index);
                     continue;
                 }
                 if (batch->device_source.IsDeclared() || batch->HasConflictingMatrixSources())
@@ -346,9 +347,9 @@ namespace hgl::ecs
                     const bool resolved = !batch->HasConflictingMatrixSources()
                         && ResolveManagedDeviceMatrixSource(shadow_graphics, batch->device_source, addr, count);
                     if (!resolved
-                     || !cull->SetModelBatchExternalMatrices(entity_index, addr, count, 0u,
+                     || !cull->SetModelBatchExternalMatrices(pass_index, entity_index, addr, count, 0u,
                                                              batch->device_source.buffer))
-                        cull->SetModelBatchEmpty(entity_index);
+                        cull->SetModelBatchEmpty(pass_index, entity_index);
                     continue;
                 }
                 if (batch->device_matrices)
@@ -357,15 +358,15 @@ namespace hgl::ecs
                     const uint64_t addr = shadow_device && buffer != VK_NULL_HANDLE
                         ? shadow_device->GetBufferDeviceAddressAligned16(buffer) : 0u;
                     if (addr == 0u
-                     || !cull->SetModelBatchExternalMatrices(entity_index, addr, batch->device_instance_count))
-                        cull->SetModelBatchEmpty(entity_index);
+                     || !cull->SetModelBatchExternalMatrices(pass_index, entity_index, addr, batch->device_instance_count))
+                        cull->SetModelBatchEmpty(pass_index, entity_index);
                     continue;
                 }
                 const uint32_t count = static_cast<uint32_t>(batch->cpu_matrices.GetCount());
                 const math::Matrix4f *matrices = reinterpret_cast<const math::Matrix4f *>(batch->cpu_matrices.GetData());
                 if (!matrices || count == 0u)
                 {
-                    cull->SetModelBatchEmpty(entity_index);
+                    cull->SetModelBatchEmpty(pass_index, entity_index);
                     continue;
                 }
                 ValueArray<math::Matrix4f> shadow_models;
@@ -425,12 +426,12 @@ namespace hgl::ecs
                 }
                 if (shadow_models.GetCount() > 0u)
                 {
-                    if (!cull->SetModelBatchMatrices(entity_index, shadow_models.GetData(),
+                    if (!cull->SetModelBatchMatrices(pass_index, entity_index, shadow_models.GetData(),
                                                      static_cast<uint32_t>(shadow_models.GetCount()), nullptr))
-                        cull->SetModelBatchEmpty(entity_index);
+                        cull->SetModelBatchEmpty(pass_index, entity_index);
                 }
                 else
-                    cull->SetModelBatchEmpty(entity_index);
+                    cull->SetModelBatchEmpty(pass_index, entity_index);
             }
             return;
         }
@@ -496,7 +497,7 @@ namespace hgl::ecs
             };
             auto fail_batch = [&](const ModelBatchUploadState reason)
             {
-                cull->SetModelBatchEmpty(entity_index);
+                cull->SetModelBatchEmpty(pass_index, entity_index);
                 clear_billboards();
                 state.upload_state = reason;
                 state.fallback_count = batch->GetInstanceCount();
@@ -504,7 +505,7 @@ namespace hgl::ecs
             auto stage_models = [&](const math::Matrix4f *src, const uint32_t n,
                                     const math::Vector4f *colors) -> bool
             {
-                if (!cull->SetModelBatchMatrices(entity_index, src, n, colors))
+                if (!cull->SetModelBatchMatrices(pass_index, entity_index, src, n, colors))
                 {
                     fail_batch(ModelBatchUploadState::CapacityExceeded);
                     state.model_count = 0u;
@@ -514,40 +515,15 @@ namespace hgl::ecs
                 state.upload_state = ModelBatchUploadState::StagedCpu;
                 return true;
             };
-
-            if (batch->template_id == 0u)
+            auto setup_external_output = [&](const uint64_t matrix_addr, const uint32_t count)
             {
-                fail_batch(ModelBatchUploadState::InvalidTemplate);
-                continue;
-            }
-            if (batch->device_source.IsDeclared() || batch->HasConflictingMatrixSources())
-            {
-                DestroyState(state);
-                state.seen = true;
-                uint64_t addr = 0u;
-                uint32_t count = 0u;
-                const bool resolved = !batch->HasConflictingMatrixSources()
-                    && ResolveManagedDeviceMatrixSource(graphics, batch->device_source, addr, count);
-                if (!resolved
-                 || !cull->SetModelBatchExternalMatrices(entity_index, addr, count, 0u,
-                                                         batch->device_source.buffer))
-                {
-                    fail_batch(ModelBatchUploadState::InvalidDeviceBuffer);
-                    continue;
-                }
-                state.upload_state = ModelBatchUploadState::BorrowedExternal;
-                state.model_count = count;
-                // C3b: reserve GPU output for this batch and publish its decision
-                // range in the extension row; fail-closed if capacity is short.
-                const auto gpu_reservation = cull->ReserveModelBatchOutput(count, 1u);
+                const auto gpu_reservation = cull->ReserveModelBatchOutput(pass_index, count, 1u);
                 if (gpu_reservation.result != ModelBatchReserveResult::Ok
-                 || !cull->BindModelBatchGpuOutput(entity_index, 0u, gpu_reservation))
+                 || !cull->BindModelBatchGpuOutput(pass_index, entity_index, gpu_reservation))
                 {
-                    cull->InvalidateModelBatchExtension(entity_index);
-                    continue;
+                    cull->InvalidateModelBatchExtension(pass_index, entity_index);
+                    return;
                 }
-                // D0c: fill GPU classify params from template bounds, camera
-                // projection viewport and the batch's LOD thresholds.
                 scene::ModelBatchClassifyParams params{};
                 bool bounds_ready = false;
                 if (auto *registry = graphics ? graphics->GetGlobalSSBOBufferRegistry() : nullptr)
@@ -572,30 +548,51 @@ namespace hgl::ecs
                         bounds_ready = (e.x > 0.0f || e.y > 0.0f || e.z > 0.0f);
                     }
                 }
-                if (bounds_ready)
+                params.flags = bounds_ready ? 0u : scene::kModelBatchClassifyFlagBoundsMissing;
+                std::memcpy(params.view_projection, &view_projection,
+                            sizeof(params.view_projection));
+                params.matrix_addr = matrix_addr;
+                params.instance_count = count;
+                params.state_capacity = count;
+                params.enter_ratio = batch->lod_enter_screen_ratio;
+                params.exit_ratio = batch->lod_exit_screen_ratio;
+                params.viewport_width = static_cast<float>(viewport.width);
+                params.viewport_height = static_cast<float>(viewport.height);
+                params.layout_version = scene::kModelBatchDecisionLayoutVersion;
+                params.topology_generation = batch->topology_generation;
+                if (camera)
                 {
-                    std::memcpy(params.view_projection, &view_projection,
-                                sizeof(params.view_projection));
-                    params.matrix_addr = addr;
-                    params.instance_count = count;
-                    params.state_capacity = count;
-                    params.enter_ratio = batch->lod_enter_screen_ratio;
-                    params.exit_ratio = batch->lod_exit_screen_ratio;
-                    params.viewport_width = static_cast<float>(viewport.width);
-                    params.viewport_height = static_cast<float>(viewport.height);
-                    params.layout_version = scene::kModelBatchDecisionLayoutVersion;
-                    params.topology_generation = batch->topology_generation;
-                    if (camera)
-                    {
-                        const EntityID cam_id = camera->GetOwnerID();
-                        params.view_identity = static_cast<uint64_t>(cam_id.index)
-                                             | (static_cast<uint64_t>(cam_id.generation) << 32);
-                    }
-                    if (!cull->SetModelBatchClassifyParams(entity_index, params))
-                        cull->InvalidateModelBatchExtension(entity_index);
+                    const EntityID cam_id = camera->GetOwnerID();
+                    params.view_identity = static_cast<uint64_t>(cam_id.index)
+                                         | (static_cast<uint64_t>(cam_id.generation) << 32);
                 }
-                else
-                    cull->InvalidateModelBatchExtension(entity_index);
+                if (!cull->SetModelBatchClassifyParams(pass_index, entity_index, params))
+                    cull->InvalidateModelBatchExtension(pass_index, entity_index);
+            };
+
+            if (batch->template_id == 0u)
+            {
+                fail_batch(ModelBatchUploadState::InvalidTemplate);
+                continue;
+            }
+            if (batch->device_source.IsDeclared() || batch->HasConflictingMatrixSources())
+            {
+                DestroyState(state);
+                state.seen = true;
+                uint64_t addr = 0u;
+                uint32_t count = 0u;
+                const bool resolved = !batch->HasConflictingMatrixSources()
+                    && ResolveManagedDeviceMatrixSource(graphics, batch->device_source, addr, count);
+                if (!resolved
+                 || !cull->SetModelBatchExternalMatrices(pass_index, entity_index, addr, count, 0u,
+                                                         batch->device_source.buffer))
+                {
+                    fail_batch(ModelBatchUploadState::InvalidDeviceBuffer);
+                    continue;
+                }
+                state.upload_state = ModelBatchUploadState::BorrowedExternal;
+                state.model_count = count;
+                setup_external_output(addr, count);
                 continue;
             }
 
@@ -613,13 +610,14 @@ namespace hgl::ecs
                 const uint64_t addr = device && buffer != VK_NULL_HANDLE
                     ? device->GetBufferDeviceAddressAligned16(buffer) : 0u;
                 if (addr == 0u
-                 || !cull->SetModelBatchExternalMatrices(entity_index, addr, batch->device_instance_count))
+                 || !cull->SetModelBatchExternalMatrices(pass_index, entity_index, addr, batch->device_instance_count))
                 {
                     fail_batch(ModelBatchUploadState::InvalidDeviceBuffer);
                     continue;
                 }
                 state.upload_state = ModelBatchUploadState::BorrowedExternal;
                 state.model_count = batch->device_instance_count;
+                setup_external_output(addr, batch->device_instance_count);
                 continue;
             }
             const uint32_t count = static_cast<uint32_t>(batch->cpu_matrices.GetCount());
@@ -931,7 +929,7 @@ namespace hgl::ecs
             }
             if (state.model_count > 0u)
                 stage_models(model_matrices.GetData(), state.model_count, model_colors.GetData());
-            else if (cull->SetModelBatchEmpty(entity_index))
+            else if (cull->SetModelBatchEmpty(pass_index, entity_index))
                 state.upload_state = ModelBatchUploadState::AllImpostor;
             else
                 fail_batch(ModelBatchUploadState::CapacityExceeded);

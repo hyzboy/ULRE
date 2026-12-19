@@ -345,20 +345,21 @@ namespace hgl::ecs
         void ResetModelBucketBases(uint32_t pass_index)
         { model_group_routes.ResetPassEntityBases(pass_index); }
 
-        /// Model-instance batch CPU staging (one entry per entity slot).
-        void ResetModelBatches();
+        /// Model-instance batch CPU staging, isolated per arena pass. Passing
+        /// UINT32_MAX resets every pass (frame start / tests).
+        void ResetModelBatches(uint32_t pass_index = UINT32_MAX);
         /// Marks an entity slot as a present but empty batch so the shader never
         /// falls back to drawing its root transform as a single model instance.
-        bool SetModelBatchEmpty(uint32_t entity_index);
-        bool SetModelBatchMatrices(uint32_t entity_index, const math::Matrix4f *matrices,
+        bool SetModelBatchEmpty(uint32_t pass_index, uint32_t entity_index);
+        bool SetModelBatchMatrices(uint32_t pass_index, uint32_t entity_index, const math::Matrix4f *matrices,
                                    uint32_t count, const math::Vector4f *custom_colors = nullptr);
-        bool SetModelBatchExternalMatrices(uint32_t entity_index, uint64_t matrix_addr,
+        bool SetModelBatchExternalMatrices(uint32_t pass_index, uint32_t entity_index, uint64_t matrix_addr,
                                            uint32_t count, uint64_t custom_colors_addr = 0u,
                                            const BufferHandle &managed_matrix_buffer = BufferHandle{});
-        bool SetModelBatchExtension(uint32_t entity_index, const scene::ModelBatchExtensionDesc &extension);
-        ModelBatchOutputReservation ReserveModelBatchOutput(uint32_t instance_count, uint32_t parts_per_instance,
+        bool SetModelBatchExtension(uint32_t pass_index, uint32_t entity_index, const scene::ModelBatchExtensionDesc &extension);
+        ModelBatchOutputReservation ReserveModelBatchOutput(uint32_t pass_index, uint32_t instance_count, uint32_t parts_per_instance,
                                                             const ModelBatchOutputEnvelope &limits = {});
-        const ModelBatchOutputUsage &GetModelBatchOutputUsage() const { return model_batch_output_usage_; }
+        const ModelBatchOutputUsage &GetModelBatchOutputUsage(uint32_t pass_index = 0u) const { return model_batch_output_usage_[pass_index < kArenaPasses ? pass_index : 0u]; }
 
         /// Per-slot, per-pass GPU output regions. Addresses are stable for the
         /// lifetime of the device buffer; slot regions are only reused after the
@@ -375,20 +376,24 @@ namespace hgl::ecs
         /// Writes the reservation's GPU addresses into the extension row for
         /// entity_index and sets the HasExtension flag. Rejects invalid pass,
         /// absent batch, or an unprepared output region (fail-closed).
-        bool BindModelBatchGpuOutput(uint32_t entity_index, uint32_t pass,
+        bool BindModelBatchGpuOutput(uint32_t pass_index, uint32_t entity_index,
                                      const ModelBatchOutputReservation &reservation);
         /// Clears HasExtension and the extension valid bit so no stale command
         /// can be consumed after a failed reservation or submission.
-        void InvalidateModelBatchExtension(uint32_t entity_index);
+        void InvalidateModelBatchExtension(uint32_t pass_index, uint32_t entity_index);
         /// Queues one batch for the GPU classify pass. The decision_addr is
         /// taken from the bound extension when params.decision_addr is zero.
-        bool SetModelBatchClassifyParams(uint32_t entity_index,
+        bool SetModelBatchClassifyParams(uint32_t pass_index, uint32_t entity_index,
                                          const scene::ModelBatchClassifyParams &params);
         /// Diagnostic readback of one classify decision written by the GPU.
         bool ReadbackModelBatchDecision(uint32_t slot, uint32_t pass, uint32_t index,
                                         scene::ModelBatchDecision &out) const;
-        bool GetModelBatchExtension(uint32_t entity_index,
+        bool GetModelBatchExtension(uint32_t pass_index, uint32_t entity_index,
                                     scene::ModelBatchExtensionDesc &out) const;
+        /// Per-pass arena slice stride in bytes (stored in the pass-0 header padding).
+        static constexpr uint32_t GetExpansionArenaPassStrideValue() { return static_cast<uint32_t>(GetExpansionSlotBytesValue()); }
+        /// Arena address for one (frame slot, pass) slice.
+        uint64_t GetModelExpansionArenaAddress(uint32_t slot, uint32_t pass_index) const;
         static constexpr VkDeviceSize GetExpansionBatchExtensionOffsetValue()
         {
             return kExpansionBatchMatrixOffset
@@ -608,7 +613,7 @@ namespace hgl::ecs
 
         /// T3.1：写**当前帧槽**的展开竞技场（flags + L2W 展开段基址/容量 + 实体桶组基址表）。
         /// 只写本帧槽那一份；调用点在 Update 的 `WaitForCullSlot` 之后（此时该槽不在飞）。
-        void WriteModelExpansionArena(uint32_t slot);
+        void WriteModelExpansionArena(uint32_t slot, uint32_t pass_index);
 
         /// T3.1：展开竞技场每帧槽字节数 = 16B 对齐头部（含模型展开与 Early/Late 地址契约）
         /// + 实体桶组基址表（`u32 × kModelExpansionMaxBucketBaseRows`）
@@ -684,7 +689,7 @@ namespace hgl::ecs
 
         // ── T3.1：GPU 模型展开竞技场（按帧槽分份；内容由本系统在 Update 期写当前槽）──
         //   `l2w_base_row` 逐帧变 ⇒ 必须按槽分份（单份会被下一帧覆写在途矩阵段指针）。
-        vk::Buffer *expansion_arena_buffer_ = nullptr;  // kSlots × kExpansionSlotBytes
+        vk::Buffer *expansion_arena_buffer_ = nullptr;  // kSlots × kArenaPasses × kExpansionSlotBytes
         uint64_t expansion_arena_addr_ = 0;
         // ── C3a：GPU 批次分类输出区（按帧槽 × pass 分份）──
         vk::Buffer *model_batch_decision_buffer_ = nullptr;
@@ -712,17 +717,17 @@ namespace hgl::ecs
         vk::Buffer *model_batch_params_buffer_ = nullptr;
         BufferHandle model_batch_params_handle_;
         uint64_t model_batch_params_addr_ = 0;
-        ValueArray<ModelBatchClassifyRequest> model_batch_classify_requests_;
+        ValueArray<ModelBatchClassifyRequest> model_batch_classify_requests_[kArenaPasses];
         bool CreateModelBatchClassifyPipeline();
         bool RecordModelBatchClassify(vk::RenderCmdBuffer *cmd, uint32_t slot, uint32_t pass);
         bool     model_expansion_enabled_ = true;                ///< 展开分支使能（写 arena.flags）
-        ValueArray<scene::ModelBatchEntityDesc> model_batch_descs_;
-        ValueArray<scene::ModelBatchExtensionDesc> model_batch_extensions_;
-        ModelBatchOutputUsage model_batch_output_usage_;
+        ValueArray<scene::ModelBatchEntityDesc> model_batch_descs_[kArenaPasses];
+        ValueArray<scene::ModelBatchExtensionDesc> model_batch_extensions_[kArenaPasses];
+        ModelBatchOutputUsage model_batch_output_usage_[kArenaPasses];
         /// 显式受管批次矩阵缓冲；登记到 cull 命令的 Read 用途，由 BufferManager 延迟退休。
-        ValueArray<BufferHandle> model_batch_external_handles_;
-        ValueArray<math::Matrix4f> model_batch_matrices_;
-        ValueArray<math::Vector4f> model_batch_colors_;
+        ValueArray<BufferHandle> model_batch_external_handles_[kArenaPasses];
+        ValueArray<math::Matrix4f> model_batch_matrices_[kArenaPasses];
+        ValueArray<math::Vector4f> model_batch_colors_[kArenaPasses];
 
         /// 实体 → 模板素材桶组基址（一级表）+ 二级 shading_group 组路由表。
         /// 下标/偏移规则**只**在 `ModelGroupRoutingTables` 内存在（分区唯一权威来源）。

@@ -25,6 +25,21 @@ void main()
     ModelBatchClassifyParamsRef pb = ModelBatchClassifyParamsRef(pc.params_addr);
     ModelBatchDecisionWriteRef dec = ModelBatchDecisionWriteRef(pb.params.decision_addr);
 
+    if ((pb.params.flags & 1u) != 0u)
+    {
+        ModelBatchDecisionData d;
+        d.state = MODEL_BATCH_DECISION_MODEL;
+        d.reason = 2u;
+        d.primary_layer = 0u;
+        d.flags = 0u;
+        d.screen_ratio = 0.0f;
+        d.weight_q9 = 511u;
+        d.history_state = 0u;
+        d.reserved = 0u;
+        dec.rows[i] = d;
+        return;
+    }
+
     const vec3 mn = vec3(pb.params.bounds_min[0], pb.params.bounds_min[1], pb.params.bounds_min[2]);
     const vec3 mx = vec3(pb.params.bounds_max[0], pb.params.bounds_max[1], pb.params.bounds_max[2]);
     vec4 clip[8];

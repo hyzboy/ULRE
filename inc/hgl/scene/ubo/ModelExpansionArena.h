@@ -145,6 +145,10 @@ namespace hgl::scene
     inline constexpr uint32_t kModelBatchGpuCounterCount = 16u;
     inline constexpr uint32_t kModelBatchGpuMaxClassifyBatches = 1024u;
 
+    /// Classify params.flags: bounds are missing/untrusted, keep the model
+    /// representation without inventing a bounding box.
+    inline constexpr uint32_t kModelBatchClassifyFlagBoundsMissing = 1u;
+
     struct alignas(16) ModelBatchClassifyParams
     {
         uint64_t matrix_addr = 0u;

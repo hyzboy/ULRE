@@ -225,25 +225,25 @@ int main()
         mats.Resize(static_cast<int>(capacity));
         const bool filled = mats.GetCount() == static_cast<int>(capacity) && mats.GetData() != nullptr;
         cull.ResetModelBatches();
-        const bool reject_over = !cull.SetModelBatchMatrices(0u, mats.GetData(), capacity + 1u, nullptr);
-        const bool accept_full = cull.SetModelBatchMatrices(0u, mats.GetData(), capacity, nullptr);
-        const bool reject_second = !cull.SetModelBatchMatrices(1u, mats.GetData(), 1u, nullptr);
-        const bool reject_null = !cull.SetModelBatchMatrices(2u, nullptr, 1u, nullptr);
-        const bool reject_ext_over = !cull.SetModelBatchExternalMatrices(3u, 0x1000u, capacity + 1u, 0u);
-        const bool accept_ext = cull.SetModelBatchExternalMatrices(3u, 0x1000u, 4u, 0u);
+        const bool reject_over = !cull.SetModelBatchMatrices(0u, 0u, mats.GetData(), capacity + 1u, nullptr);
+        const bool accept_full = cull.SetModelBatchMatrices(0u, 0u, mats.GetData(), capacity, nullptr);
+        const bool reject_second = !cull.SetModelBatchMatrices(0u, 1u, mats.GetData(), 1u, nullptr);
+        const bool reject_null = !cull.SetModelBatchMatrices(0u, 2u, nullptr, 1u, nullptr);
+        const bool reject_ext_over = !cull.SetModelBatchExternalMatrices(0u, 3u, 0x1000u, capacity + 1u, 0u);
+        const bool accept_ext = cull.SetModelBatchExternalMatrices(0u, 3u, 0x1000u, 4u, 0u);
         hgl::scene::ModelBatchExtensionDesc extension{};
         extension.decision_addr = 0x2000u;
         extension.max_rows = 4u;
         extension.version_flags = hgl::scene::kModelBatchExtensionVersion
                                 | hgl::scene::kModelBatchExtensionFlagValid;
-        const bool reject_extension_before_batch = !cull.SetModelBatchExtension(4u, extension);
-        const bool accept_extension = cull.SetModelBatchExtension(3u, extension);
+        const bool reject_extension_before_batch = !cull.SetModelBatchExtension(0u, 4u, extension);
+        const bool accept_extension = cull.SetModelBatchExtension(0u, 3u, extension);
         hgl::scene::ModelBatchExtensionDesc wrong_version = extension;
         wrong_version.version_flags = hgl::scene::kModelBatchExtensionVersion + 1u;
-        const bool reject_extension_version = !cull.SetModelBatchExtension(3u, wrong_version);
+        const bool reject_extension_version = !cull.SetModelBatchExtension(0u, 3u, wrong_version);
         cull.ResetModelBatches();
-        const auto reserve_first = cull.ReserveModelBatchOutput(2u, 2u);
-        const auto reserve_second = cull.ReserveModelBatchOutput(2u, 2u);
+        const auto reserve_first = cull.ReserveModelBatchOutput(0u, 2u, 2u);
+        const auto reserve_second = cull.ReserveModelBatchOutput(0u, 2u, 2u);
         const bool usage_accumulated = cull.GetModelBatchOutputUsage().instance_rows == 8u
                                     && cull.GetModelBatchOutputUsage().segments == 2u;
         cull.ResetModelBatches();
@@ -258,6 +258,43 @@ int main()
                    "model batch capacity must reject per-batch overflow, aggregate overflow, null matrices and invalid extension rows"))
             return 1;
         GLogInfo("[TestCullOutputStreamContract] model batch capacity checks passed (capacity=%u)", capacity);
+    }
+
+    {
+        GPUCullSystem cull;
+        cull.ResetModelBatches();
+        hgl::scene::ModelBatchExtensionDesc ext0{};
+        ext0.decision_addr = 0x3000u;
+        ext0.max_rows = 2u;
+        ext0.version_flags = hgl::scene::kModelBatchExtensionVersion
+                           | hgl::scene::kModelBatchExtensionFlagValid;
+        hgl::scene::ModelBatchExtensionDesc ext1 = ext0;
+        ext1.decision_addr = 0x4000u;
+        ext1.max_rows = 3u;
+        const bool sep0 = cull.SetModelBatchExternalMatrices(0u, 3u, 0x1000u, 2u, 0u)
+                       && cull.SetModelBatchExtension(0u, 3u, ext0);
+        const bool sep1 = cull.SetModelBatchExternalMatrices(1u, 3u, 0x2000u, 4u, 0u)
+                       && cull.SetModelBatchExtension(1u, 3u, ext1);
+        const auto reserve0 = cull.ReserveModelBatchOutput(0u, 2u, 2u);
+        const auto reserve1 = cull.ReserveModelBatchOutput(1u, 1u, 2u);
+        cull.ResetModelBatches(1u);
+        hgl::scene::ModelBatchExtensionDesc got0{};
+        hgl::scene::ModelBatchExtensionDesc got1{};
+        const bool p0_preserved = cull.GetModelBatchExtension(0u, 3u, got0)
+                               && got0.decision_addr == 0x3000u && got0.max_rows == 2u
+                               && (got0.version_flags & hgl::scene::kModelBatchExtensionFlagValid) != 0u
+                               && cull.GetModelBatchOutputUsage(0u).instance_rows == 4u;
+        const bool p1_cleared = cull.GetModelBatchExtension(1u, 3u, got1)
+                             && (got1.version_flags & hgl::scene::kModelBatchExtensionFlagValid) == 0u
+                             && cull.GetModelBatchOutputUsage(1u).instance_rows == 0u;
+        cull.ResetModelBatches();
+        if (!Check(sep0 && sep1
+                && reserve0.result == hgl::ecs::ModelBatchReserveResult::Ok
+                && reserve1.result == hgl::ecs::ModelBatchReserveResult::Ok
+                && p0_preserved && p1_cleared,
+                   "per-pass model batch staging must isolate descriptors, extensions and usage"))
+            return 1;
+        GLogInfo("[TestCullOutputStreamContract] per-pass model batch staging checks passed");
     }
 
     {

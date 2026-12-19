@@ -382,6 +382,33 @@ int main()
                     GLogError("[ImpostorGpuBatchGPU] external pixels=%u single=%u depth=%u",
                               external_pixels, single_pixels, external_depth);
 
+                if (auto *cull = world->GetSystem<GPUCullSystem>().get())
+                {
+                    const uint32_t slot = world->Runner().GetFrameIndex() % GPUCullSystem::kCullSubmissionSlots;
+                    const uint64_t arena_p0 = cull->GetModelExpansionArenaAddress(slot, 0u);
+                    const uint64_t arena_p1 = cull->GetModelExpansionArenaAddress(slot, 1u);
+                    GLogInfo("[ImpostorGpuBatchGPU] arena pass0=0x%llx pass1=0x%llx stride=%u",
+                             (unsigned long long)arena_p0, (unsigned long long)arena_p1,
+                             GPUCullSystem::GetExpansionArenaPassStrideValue());
+                    ok = Check(arena_p0 != 0u && arena_p1 != 0u
+                            && arena_p1 == arena_p0 + GPUCullSystem::GetExpansionArenaPassStrideValue(),
+                               "model expansion arena has independent per-pass slices") && ok;
+                    scene::ModelBatchExtensionDesc ext{};
+                    const bool ext_ok = cull->GetModelBatchExtension(
+                        0u, static_cast<uint32_t>(batch_eid.index), ext);
+                    const uint32_t offset = ext_ok ? static_cast<uint32_t>(ext.reserved) : 0u;
+                    scene::ModelBatchDecision decision{};
+                    const bool read_ok = ext_ok && cull->ReadbackModelBatchDecision(
+                        slot, 0u, offset, decision);
+                    GLogInfo("[ImpostorGpuBatchGPU] classify ext=%d valid=%u off=%u read=%d state=%u reason=%u weight=%u",
+                             ext_ok ? 1 : 0, (ext.version_flags >> 16) & 1u, offset,
+                             read_ok ? 1 : 0, decision.state, decision.reason, decision.weight_q9);
+                    ok = Check(read_ok
+                            && (((ext.version_flags >> 16) & 1u) != 0u)
+                            && decision.state == static_cast<uint32_t>(scene::ModelBatchDecisionState::Model)
+                            && decision.weight_q9 == 511u,
+                               "GPU classify writes a Model decision for the in-view external batch") && ok;
+                }
 
                 if (batch && batch_system)
                 {
