@@ -19,6 +19,8 @@ namespace hgl::ecs
         float enter_screen_ratio = 0.10f;
         /// 屏幕占比 >= exit 时从 Impostor 切回原模型；必须 > enter 以形成迟滞。
         float exit_screen_ratio = 0.14f;
+        /// 为 true 时在 [enter, exit] 过渡带内计算 crossfade_alpha（0..1）并允许双侧过渡。
+        bool enable_dither_crossfade = false;
 
         bool IsValid() const
         {
@@ -42,6 +44,7 @@ namespace hgl::ecs
         bool model_color_visible = true;
         bool model_shadow_visible = true;
         float screen_ratio = 0.0f;
+        float crossfade_alpha = 0.0f;
         bool in_hysteresis_band = false;
         bool outside_domain = false;
         scene::impostor::ImpostorStatusReason fallback_reason =
@@ -111,5 +114,47 @@ namespace hgl::ecs
         ImpostorLodDecision decision_;
         bool valid_ = false;
         bool instance_enabled_ = false;
+    };
+
+    /// 面向数据的批量 Impostor LOD 调度器：集中管理大量实例的屏幕占比判定、
+    /// 迟滞切换与过渡带 Crossfade 权重。
+    class ImpostorLodSystem final
+    {
+    public:
+        struct Entry
+        {
+            ImpostorBillboardBatch *batch = nullptr;
+            uint32_t instance_index = UINT32_MAX;
+            EntityID model_entity{};
+            ImpostorLodConfig config;
+            ImpostorLodState state = ImpostorLodState::Model;
+            ImpostorLodDecision decision;
+            bool instance_enabled = false;
+        };
+
+        explicit ImpostorLodSystem(ECSContext *world);
+        ~ImpostorLodSystem();
+
+        ImpostorLodSystem(const ImpostorLodSystem &) = delete;
+        ImpostorLodSystem &operator=(const ImpostorLodSystem &) = delete;
+
+        uint32_t AddBinding(ImpostorBillboardBatch *batch,
+                            uint32_t instance_index,
+                            EntityID model_entity,
+                            const ImpostorLodConfig &config = ImpostorLodConfig());
+        bool RemoveBinding(uint32_t binding_index);
+        void Clear();
+        uint32_t GetBindingCount() const { return static_cast<uint32_t>(entries_.GetCount()); }
+        const ImpostorLodDecision *GetDecision(uint32_t binding_index) const;
+
+        /// 批量更新所有有效绑定的 LOD 决策；返回成功更新的条目数。
+        uint32_t UpdateAll(const scene::impostor::ImpostorBillboardCamera &camera,
+                           const glm::mat4 &view_projection,
+                           uint32_t viewport_width,
+                           uint32_t viewport_height);
+
+    private:
+        ECSContext *world_ = nullptr;
+        ValueArray<Entry> entries_;
     };
 }// namespace hgl::ecs

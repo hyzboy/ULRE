@@ -399,6 +399,72 @@ namespace
         }
         return ok;
     }
+
+    bool TestLodSystemBatch(GraphicsContext *graphics, ECSContext *world, InstanceRenderPipeline *pipeline)
+    {
+        bool ok = true;
+        TextureManager *tm = graphics->GetTextureManager();
+        ImpostorViewLayout layout;
+        SharedPtr<ImpostorSnapshot> snap = MakeSyntheticSnapshot(tm, layout);
+        ok = Check(snap && snap->IsValid(), "LodSystem snapshot valid") && ok;
+        if (!snap)
+            return false;
+
+        constexpr uint32_t kCount = 8u;
+        ImpostorBillboardBatch batch(graphics, pipeline, snap, "LodSystemBatch", kCount);
+        ok = Check(batch.IsValid(), "LodSystem batch valid") && ok;
+        ImpostorLodSystem sys(world);
+        ImpostorLodConfig cfg;
+        cfg.enter_screen_ratio = 0.15f;
+        cfg.exit_screen_ratio = 0.30f;
+        cfg.enable_dither_crossfade = true;
+
+        ValueArray<EntityID> entities;
+        for (uint32_t i = 0u; i < kCount; ++i)
+        {
+            Entity *ent = world->CreateEntity<Entity>(AnsiString("LodSysEnt_") + AnsiString::numberOf(static_cast<int>(i)));
+            ok = Check(ent != nullptr, "create LodSystem entity") && ok;
+            if (!ent) return false;
+            entities.Add(ent->GetEntityID());
+            const glm::mat4 m2w = (i == kCount - 1u)
+                ? glm::scale(glm::mat4(1.0f), glm::vec3(1.0f, 2.5f, 1.0f)) // non-uniform fallback case
+                : glm::mat4(1.0f);
+            const uint32_t inst = batch.AddInstance(m2w, ImpostorOutsidePolicy::NearestEdge);
+            ok = Check(inst == i && sys.AddBinding(&batch, inst, ent->GetEntityID(), cfg) == i,
+                       "add LodSystem binding") && ok;
+        }
+
+        const glm::mat4 proj = math::PerspectiveMatrixReversedZ(45.0f, 1.0f, 0.1f, 200.0f);
+        const glm::vec3 cam_up(0.0f, 0.0f, 1.0f);
+        // Far distance -> small ratio <= enter (0.15) -> Impostor active (except non-uniform last).
+        const glm::vec3 far_pos(0.0f, 40.0f, 0.0f);
+        const glm::mat4 far_vp = proj * math::LookAtMatrix(math::Vector3f(far_pos.x, far_pos.y, far_pos.z),
+                                                            math::Vector3f(0.0f), math::Vector3f(cam_up.x, cam_up.y, cam_up.z));
+        ImpostorBillboardCamera bb{};
+        bb.position = far_pos;
+        ok = Check(sys.UpdateAll(bb, far_vp, kSize, kSize) == kCount, "LodSystem UpdateAll far") && ok;
+        const ImpostorLodDecision *d0 = sys.GetDecision(0u);
+        const ImpostorLodDecision *d_nonuniform = sys.GetDecision(kCount - 1u);
+        ok = Check(d0 && d0->use_impostor && d0->crossfade_alpha >= 0.99f, "far instance switched to impostor") && ok;
+        ok = Check(d_nonuniform && !d_nonuniform->use_impostor && d_nonuniform->model_color_visible,
+                   "non-uniform instance safely falls back to model") && ok;
+
+        // Mid distance -> ratio in (0.15, 0.30) -> crossfade band!
+        const glm::vec3 mid_pos(0.0f, 11.0f, 0.0f);
+        const glm::mat4 mid_vp = proj * math::LookAtMatrix(math::Vector3f(mid_pos.x, mid_pos.y, mid_pos.z),
+                                                            math::Vector3f(0.0f), math::Vector3f(cam_up.x, cam_up.y, cam_up.z));
+        bb.position = mid_pos;
+        ok = Check(sys.UpdateAll(bb, mid_vp, kSize, kSize) == kCount, "LodSystem UpdateAll mid") && ok;
+        d0 = sys.GetDecision(0u);
+        ok = Check(d0 && d0->in_hysteresis_band && d0->crossfade_alpha > 0.0f && d0->crossfade_alpha < 1.0f
+                && d0->model_color_visible && batch.IsInstanceEnabled(0u),
+                   "crossfade band computes fractional alpha and keeps both visible") && ok;
+
+        sys.Clear();
+        for (int i = 0; i < entities.GetCount(); ++i)
+            world->DestroyEntity(entities[i]);
+        return ok;
+    }
 }
 
 int main()
@@ -439,7 +505,10 @@ int main()
             world->PipelineRegistry().Get(InstanceRenderPipeline::kName));
         ok = Check(camera && pipeline, "camera or instance pipeline missing") && ok;
         if (ok)
+        {
             ok = TestLodController(graphics, world, target, pipeline, camera) && ok;
+            ok = TestLodSystemBatch(graphics, world, pipeline) && ok;
+        }
     }
 
     const auto prepared = app.PrepareClose();

@@ -179,6 +179,40 @@ namespace
                    "clear removes suppression") && ok;
         return ok;
     }
+
+    bool TestBatchLodSystemAndTransforms()
+    {
+        bool ok = true;
+        ECSContext world("TestImpostorLodSystem");
+        ImpostorLodSystem sys(&world);
+        ok = Check(sys.GetBindingCount() == 0u
+                && sys.AddBinding(nullptr, 0u, EntityID()) == UINT32_MAX,
+                   "LodSystem rejects null batch/entity") && ok;
+        ImpostorBillboardCamera cam{};
+        ok = Check(sys.UpdateAll(cam, glm::mat4(1.0f), 1280u, 720u) == 0u,
+                   "empty LodSystem updates 0 entries") && ok;
+
+        // Crossfade config validation & non-uniform/mirrored fallback verification on screen ratio.
+        ImpostorLodConfig cf;
+        cf.enter_screen_ratio = 0.10f;
+        cf.exit_screen_ratio = 0.20f;
+        cf.enable_dither_crossfade = true;
+        ok = Check(cf.IsValid(), "crossfade config valid") && ok;
+
+        ImpostorSnapshot snap;
+        snap.bounds.min = glm::vec3(-1.0f);
+        snap.bounds.max = glm::vec3(1.0f);
+        ImpostorBillboardQuad q;
+        ImpostorStatusReason r = ImpostorStatusReason::None;
+        const glm::mat4 non_uniform = glm::scale(glm::mat4(1.0f), glm::vec3(1.0f, 2.0f, 1.0f));
+        const glm::mat4 mirrored = glm::scale(glm::mat4(1.0f), glm::vec3(-1.0f, 1.0f, 1.0f));
+        // Unready snapshot / invalid transforms must fail-closed safely.
+        ok = Check(!BuildImpostorBillboardQuad(snap, non_uniform, cam, ImpostorOutsidePolicy::FallbackToModel, q, &r)
+                && !q.draw_billboard, "non-uniform transform rejected") && ok;
+        ok = Check(!BuildImpostorBillboardQuad(snap, mirrored, cam, ImpostorOutsidePolicy::FallbackToModel, q, &r)
+                && !q.draw_billboard, "mirrored transform rejected") && ok;
+        return ok;
+    }
 }
 
 int main()
@@ -188,6 +222,7 @@ int main()
     ok = TestConfigValidation() && ok;
     ok = TestScreenRatio() && ok;
     ok = TestMainPassSuppression() && ok;
+    ok = TestBatchLodSystemAndTransforms() && ok;
     if (ok && g_failed == 0)
         GLogInfo(u8"=== TestImpostorLod passed ===");
     return ok && g_failed == 0 ? 0 : 1;

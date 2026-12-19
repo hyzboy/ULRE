@@ -178,6 +178,13 @@ namespace hgl::ecs
         decision_.use_impostor = apply_impostor;
         decision_.model_color_visible = !apply_impostor;
         decision_.screen_ratio = screen_ratio;
+        decision_.crossfade_alpha = apply_impostor ? 1.0f : 0.0f;
+        if (config_.enable_dither_crossfade && in_band && config_.exit_screen_ratio > config_.enter_screen_ratio)
+        {
+            const float t = (config_.exit_screen_ratio - screen_ratio)
+                          / (config_.exit_screen_ratio - config_.enter_screen_ratio);
+            decision_.crossfade_alpha = glm::clamp(t, 0.0f, 1.0f);
+        }
         decision_.in_hysteresis_band = in_band;
         decision_.outside_domain = outside_domain;
         decision_.fallback_reason = reason;
@@ -270,5 +277,143 @@ namespace hgl::ecs
         decision_.state = ImpostorLodState::Model;
         decision_.use_impostor = false;
         decision_.model_color_visible = true;
+    }
+
+    ImpostorLodSystem::ImpostorLodSystem(ECSContext *world)
+        : world_(world)
+    {
+    }
+
+    ImpostorLodSystem::~ImpostorLodSystem()
+    {
+        Clear();
+    }
+
+    uint32_t ImpostorLodSystem::AddBinding(ImpostorBillboardBatch *batch,
+                                           const uint32_t instance_index,
+                                           const EntityID model_entity,
+                                           const ImpostorLodConfig &config)
+    {
+        if (!world_ || !batch || !batch->IsValid() || instance_index >= batch->GetInstanceCount()
+         || !model_entity.IsValid() || !world_->GetEntity(model_entity) || !config.IsValid())
+            return UINT32_MAX;
+        Entry entry;
+        entry.batch = batch;
+        entry.instance_index = instance_index;
+        entry.model_entity = model_entity;
+        entry.config = config;
+        entry.state = ImpostorLodState::Model;
+        entry.instance_enabled = false;
+        if (batch->IsInstanceEnabled(instance_index))
+            batch->SetInstanceEnabled(instance_index, false);
+        world_->Spatial().SetEntityMainPassSuppressed(model_entity, false);
+        entries_.Add(entry);
+        return static_cast<uint32_t>(entries_.GetCount() - 1);
+    }
+
+    bool ImpostorLodSystem::RemoveBinding(const uint32_t binding_index)
+    {
+        if (binding_index >= static_cast<uint32_t>(entries_.GetCount()))
+            return false;
+        Entry &e = entries_[static_cast<int>(binding_index)];
+        if (e.batch && e.batch->IsValid() && e.instance_index < e.batch->GetInstanceCount())
+            e.batch->SetInstanceEnabled(e.instance_index, false);
+        if (world_ && e.model_entity.IsValid() && world_->GetEntity(e.model_entity))
+            world_->Spatial().SetEntityMainPassSuppressed(e.model_entity, false);
+        entries_.Delete(static_cast<int>(binding_index), 1);
+        return true;
+    }
+
+    void ImpostorLodSystem::Clear()
+    {
+        for (int i = 0; i < entries_.GetCount(); ++i)
+        {
+            Entry &e = entries_[i];
+            if (e.batch && e.batch->IsValid() && e.instance_index < e.batch->GetInstanceCount())
+                e.batch->SetInstanceEnabled(e.instance_index, false);
+            if (world_ && e.model_entity.IsValid() && world_->GetEntity(e.model_entity))
+                world_->Spatial().SetEntityMainPassSuppressed(e.model_entity, false);
+        }
+        entries_.Clear();
+    }
+
+    const ImpostorLodDecision *ImpostorLodSystem::GetDecision(const uint32_t binding_index) const
+    {
+        if (binding_index >= static_cast<uint32_t>(entries_.GetCount()))
+            return nullptr;
+        return &entries_[static_cast<int>(binding_index)].decision;
+    }
+
+    uint32_t ImpostorLodSystem::UpdateAll(const ImpostorBillboardCamera &camera,
+                                          const glm::mat4 &view_projection,
+                                          const uint32_t viewport_width,
+                                          const uint32_t viewport_height)
+    {
+        if (!world_ || viewport_width == 0u || viewport_height == 0u)
+            return 0u;
+        // 同一 batch 只更新一次相机，避免 N 个实例重复更新 N 次全表。
+        ValueArray<ImpostorBillboardBatch *> updated_batches;
+        uint32_t updated_count = 0u;
+        for (int i = 0; i < entries_.GetCount(); ++i)
+        {
+            Entry &e = entries_[i];
+            if (!e.batch || !e.batch->IsValid() || !e.model_entity.IsValid() || !world_->GetEntity(e.model_entity))
+                continue;
+            bool batch_seen = false;
+            for (int bi = 0; bi < updated_batches.GetCount(); ++bi)
+                if (updated_batches[bi] == e.batch) { batch_seen = true; break; }
+            const uint32_t bound_view = e.batch->GetBoundView();
+            if (!batch_seen)
+            {
+                e.batch->UpdateView(bound_view, camera);
+                updated_batches.Add(e.batch);
+            }
+            const ImpostorBillboardBatch::InstanceState *st =
+                e.batch->GetViewInstanceState(bound_view, e.instance_index);
+            SharedPtr<ImpostorSnapshot> snap = e.batch->GetSnapshot();
+            if (!st || !snap || !snap->IsValid())
+                continue;
+
+            float ratio = 0.0f;
+            const bool ratio_ok = ComputeImpostorScreenRatio(
+                snap->bounds, st->model_to_world, view_projection,
+                viewport_width, viewport_height, ratio);
+            const bool geom_ok = st->quad.draw_billboard && st->reason == ImpostorStatusReason::None;
+            bool use_impostor = false;
+            bool in_band = false;
+            if (ratio_ok && geom_ok)
+            {
+                in_band = ratio > e.config.enter_screen_ratio && ratio < e.config.exit_screen_ratio;
+                if (e.state == ImpostorLodState::Impostor)
+                    use_impostor = ratio < e.config.exit_screen_ratio;
+                else
+                    use_impostor = ratio <= e.config.enter_screen_ratio;
+            }
+            e.state = use_impostor ? ImpostorLodState::Impostor : ImpostorLodState::Model;
+            const bool crossfade_band = e.config.enable_dither_crossfade && in_band && ratio_ok && geom_ok;
+            const bool want_billboard = use_impostor || crossfade_band;
+            if (e.instance_enabled != want_billboard)
+            {
+                e.batch->SetInstanceEnabled(e.instance_index, want_billboard);
+                e.instance_enabled = want_billboard;
+            }
+            const bool suppress_model = use_impostor && !crossfade_band;
+            world_->Spatial().SetEntityMainPassSuppressed(e.model_entity, suppress_model);
+
+            e.decision.state = e.state;
+            e.decision.use_impostor = use_impostor;
+            e.decision.model_color_visible = !suppress_model;
+            e.decision.screen_ratio = ratio_ok ? ratio : 0.0f;
+            e.decision.in_hysteresis_band = in_band;
+            e.decision.outside_domain = !st->quad.selection.in_domain;
+            e.decision.fallback_reason = (ratio_ok && geom_ok) ? ImpostorStatusReason::None
+                                                               : (st->reason != ImpostorStatusReason::None ? st->reason : ImpostorStatusReason::InvalidSpec);
+            e.decision.quad = st->quad;
+            e.decision.crossfade_alpha = crossfade_band
+                ? glm::clamp((e.config.exit_screen_ratio - ratio) / (e.config.exit_screen_ratio - e.config.enter_screen_ratio), 0.0f, 1.0f)
+                : (use_impostor ? 1.0f : 0.0f);
+            ++updated_count;
+        }
+        return updated_count;
     }
 }// namespace hgl::ecs
