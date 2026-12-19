@@ -1,25 +1,23 @@
 # ImpostorShowcase
 
-FlightHelmet 实时 Impostor 生成、原模型/Impostor 对照、显式导出及预烘焙资产加载示例。
+FlightHelmet 实时 Impostor 生成、原模型/Impostor 并排对照、显式导出及预烘焙资产加载示例。
+
+默认布局：左侧为真正的原始 FlightHelmet 模型（GPU 模型模板展开），右侧为实时生成的 Impostor Billboard；按住鼠标左键拖动环绕旋转相机，滚轮缩放。
 
 ## 运行
 
 在仓库根目录启动构建出的 `ImpostorShowcase.exe`（未设置 `IMP_FRAMES` 时交互运行，设置后定帧退出并在统一关闭流程中收尾）：
 
 ```powershell
-# 实时生成 + 原模型/Impostor LOD 切换（默认 FixedColor / 上半球 / 128px）
+# 默认并排对照：左原始模型 / 右实时 Impostor（PBR / 上半球 / 128px），左键拖动旋转、滚轮缩放
 build\out\Windows_64_Release\ImpostorShowcase.exe
 
-# 拉远相机查看 Impostor Billboard（屏幕占比 <= enter 时切换）
-$env:IMP_CAM_DIST=6
+# FixedColor + 8-bit Depth 并排对照
+$env:IMP_MAT=0; $env:IMP_DEPTH=1
 build\out\Windows_64_Release\ImpostorShowcase.exe
 
-# PBR 多通道 + 8-bit Depth + 半球分布，并自动推拉相机观察 LOD 阈值迟滞
-$env:IMP_MAT=1; $env:IMP_DEPTH=1; $env:IMP_DIST=2; $env:IMP_ANIM=1
-build\out\Windows_64_Release\ImpostorShowcase.exe
-
-# 原模型与 Billboard 并排对照
-$env:IMP_MODE="compare"
+# 可选 LOD 演示：原模型/Impostor 按屏幕占比切换
+$env:IMP_MODE="live"; $env:IMP_ANIM=1
 build\out\Windows_64_Release\ImpostorShowcase.exe
 
 # 生成后在 build/impostor_export 显式导出 PNG/TGA 与元数据
@@ -31,15 +29,16 @@ build\out\Windows_64_Release\ImpostorShowcase.exe
 
 | 变量 | 含义 |
 |---|---|
-| `IMP_MODE=live\|compare\|baked` | `live`（默认）原模型/Billboard LOD 切换；`compare` 并排对照；`baked` 从发布资产加载预烘焙 Impostor |
-| `IMP_MAT=0\|1` | `0` FixedColor RGBA；`1` PBRSurface 五通道（前向重光照） |
+| `IMP_MODE=compare\|live\|baked` | `compare`（默认）左原始模型/右实时 Impostor 并排；`live` 单对象 LOD 切换；`baked` 并排对照且右侧加载预烘焙 Impostor |
+| `IMP_MAT=0\|1` | `0` FixedColor RGBA；`1`（默认）PBRSurface 五通道（前向重光照，与左侧原模型照明一致） |
 | `IMP_DEPTH=1` | 启用可选 8-bit Unorm Depth 通道 |
 | `IMP_DIST=0..3` | `0` HorizontalRing、`1` LimitedPitchBand、`2` UpperHemisphere（默认）、`3` FullSphere |
+| `IMP_OUTSIDE=nearest\|fallback` | 并排模式观察方向超出分布范围时：`nearest`（默认）最近边缘近似，`fallback` 隐藏右侧 Billboard 回退 |
 | `IMP_SIZE=16..256` | 捕获/纹理分辨率（默认 128，参数有界） |
 | `IMP_AZ` / `IMP_EL` | 方位/俯仰采样数，分别钳制到 `1..16` / `1..8` 且总层数不超过 64 |
 | `IMP_VPS=1..8` | 每帧生成视角数（默认 4） |
-| `IMP_CAM_DIST` / `IMP_CAM_YAW` / `IMP_CAM_PITCH` | 相机距离/方位/俯仰 |
-| `IMP_ANIM=1` | 相机距离自动往返，用于观察 `enter/exit` 迟滞不抖动 |
+| `IMP_CAM_DIST` / `IMP_CAM_YAW` / `IMP_CAM_PITCH` | 初始相机距离/方位/俯仰（并排默认 `3.0` / `-90` / `0`，左键拖动可环绕旋转、滚轮缩放） |
+| `IMP_ANIM=1` | 相机距离自动往返，用于 LOD 模式观察 `enter/exit` 迟滞不抖动 |
 | `IMP_ENTER` / `IMP_EXIT` | LOD 进入/退出屏幕占比阈值（默认 `0.18` / `0.24`，要求 `enter < exit`） |
 | `IMP_MODEL` | 源模型 URI，默认 `pack(res):FlightHelmet.ModelAsset/FlightHelmet.model` |
 | `IMP_BAKED_URI` | `baked` 模式的发布资产 URI，默认 `imp:pack(res):impostor/FlightHelmet` |
@@ -48,8 +47,8 @@ build\out\Windows_64_Release\ImpostorShowcase.exe
 
 ## 状态与回退
 
-- 原模型通过 `ModelStreamingSystem` 流送并走 GPU 模型模板展开；Billboard 由 `ImpostorBillboardBatch`/`ImpostorLodController` 接入，独立于模型模板 LOD 槽。
-- 快照未就绪、生成失败/取消、预烘焙缺层或契约不符、观察方向越出采样范围（默认 `FallbackToModel`）或 LOD 配置无效时，日志打印原因并保持原模型可见。
+- 原模型通过 `ModelStreamingSystem` 流送并走 GPU 模型模板展开；Billboard 由 `ImpostorBillboardBatch`/`ImpostorLodController` 接入，独立于模型模板 LOD 槽。并排模式下左侧原模型始终显示，右侧 Billboard 随相机实时选层并保持朝向/尺寸匹配；`live` 模式才启用 LOD 控制器切换。
+- 快照未就绪、生成失败/取消、预烘焙缺层或契约不符、观察方向越出采样范围（`IMP_OUTSIDE=fallback`）或 LOD 配置无效时，日志打印原因并保持原模型可见。
 - 固定像素 Billboard 不投射阴影；原模型及其 `ShadowProxy` 阴影保持原配置。
 
 ## 离线转换、烘焙与加载

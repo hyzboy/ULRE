@@ -1,15 +1,19 @@
 // ImpostorShowcase —— FlightHelmet 实时 Impostor 生成、PBR/RGBA 对照、导出与预烘焙加载示例。
 //
+// 默认并排展示：左侧为真正的原始 FlightHelmet 模型（GPU 模型模板展开），右侧为 Impostor Billboard；
+// 按住鼠标左键拖动可环绕旋转相机，滚轮缩放。
+//
 // 环境变量（均有界，非法值回落到默认值）：
-//   IMP_MODE=live|compare|baked   live=原模型/Impostor LOD 切换（默认）；compare=原模型+Billboard 并排；
-//                                baked=从受管发布资产加载预烘焙 Impostor
-//   IMP_MAT=0|1                  0=FixedColor RGBA，1=PBRSurface 多通道（默认 0）
+//   IMP_MODE=compare|live|baked   compare=原模型+Impostor 并排（默认）；live=原模型/Impostor LOD 切换；
+//                                baked=从受管发布资产加载预烘焙 Impostor（并排对照）
+//   IMP_MAT=0|1                  0=FixedColor RGBA，1=PBRSurface 多通道（默认 1，与左侧原模型光照一致）
 //   IMP_DEPTH=1                  启用可选 8-bit Depth 通道
 //   IMP_DIST=0..3                0=HorizontalRing，1=LimitedPitchBand，2=UpperHemisphere（默认），3=FullSphere
 //   IMP_SIZE=16..256             捕获分辨率（默认 128）
 //   IMP_AZ / IMP_EL              方位/俯仰采样数（1..16 / 1..8，总层数 <= 64）
 //   IMP_VPS=1..8                 每帧生成的视角数（默认 4）
-//   IMP_CAM_DIST / IMP_CAM_YAW / IMP_CAM_PITCH  相机参数（默认 2.2 / 45 / 15）
+//   IMP_OUTSIDE=fallback|nearest 并排模式超出视角范围时的策略（默认 nearest 近似；fallback 回退隐藏）
+//   IMP_CAM_DIST / IMP_CAM_YAW / IMP_CAM_PITCH  相机参数（并排默认 3.0 / -90 / 0，正对并排水平居中）
 //   IMP_ANIM=1                   自动推拉相机展示 LOD 阈值迟滞
 //   IMP_ENTER / IMP_EXIT         LOD 进入/退出屏幕占比阈值（默认 0.18 / 0.24）
 //   IMP_MODEL=<URI>              源模型，默认 FlightHelmet
@@ -31,6 +35,7 @@
 #include<hgl/ecs/systems/render/streaming/TextureStreamingSystem.h>
 #include<hgl/ecs/systems/render/light_shadow/EnvironmentSystem.h>
 #include<hgl/ecs/systems/render/light_shadow/LightSystem.h>
+#include<hgl/ecs/systems/tick/InputSystem.h>
 #include<hgl/scene/core/GraphicsContext.h>
 #include<hgl/scene/asset/ModelAsset.h>
 #include<hgl/scene/geo/GeometryVertexFormat.h>
@@ -158,7 +163,8 @@ private:
     bool model_ready_logged_ = false;
     bool model_failed_logged_ = false;
 
-    ShowMode mode_ = ShowMode::Live;
+    ShowMode mode_ = ShowMode::Compare;
+    ImpostorOutsidePolicy outside_policy_ = ImpostorOutsidePolicy::NearestEdge;
     AnsiString model_uri_;
     AnsiString baked_uri_;
     ImpostorGenerateSpec spec_;
@@ -181,10 +187,13 @@ private:
     ImpostorAssetLoadState last_load_state_ = ImpostorAssetLoadState::Idle;
     bool load_failed_logged_ = false;
 
-    float cam_dist_ = 2.2f;
-    float cam_yaw_ = 45.0f;
-    float cam_pitch_ = 15.0f;
+    float cam_dist_ = 3.0f;
+    float cam_yaw_ = -90.0f;
+    float cam_pitch_ = 0.0f;
     bool animate_ = false;
+    bool dragging_ = false;
+    int last_mouse_x_ = 0;
+    int last_mouse_y_ = 0;
     glm::vec3 target_{ 0.0f, 0.0f, 0.36f };
     glm::mat4 camera_view_{ 1.0f };
     glm::mat4 camera_projection_{ 1.0f };
@@ -308,7 +317,7 @@ private:
         spec_.schema = kImpostorSpecSchema;
         spec_.name = "ImpostorShowcase";
         spec_.model_uri = model_uri_;
-        spec_.mode = EnvInt("IMP_MAT", 0, 0, 1) != 0
+        spec_.mode = EnvInt("IMP_MAT", 1, 0, 1) != 0
             ? ImpostorMaterialMode::PBRSurface : ImpostorMaterialMode::FixedColor;
         spec_.depth = EnvFlag("IMP_DEPTH") ? ImpostorDepthEncoding::Unorm8 : ImpostorDepthEncoding::None;
         const uint32_t size = static_cast<uint32_t>(EnvInt("IMP_SIZE", 128, 16, 256));
@@ -429,17 +438,18 @@ private:
             ReleaseDisplayObjects();
             return false;
         }
-        billboard_model_ = (mode_ == ShowMode::Compare)
-            ? glm::translate(glm::mat4(1.0f), glm::vec3(0.72f, 0.0f, 0.0f))
+        const bool side_by_side = mode_ != ShowMode::Live;
+        billboard_model_ = side_by_side
+            ? glm::translate(glm::mat4(1.0f), glm::vec3(0.78f, 0.0f, 0.0f))
             : glm::mat4(1.0f);
-        batch_instance_ = batch_->AddInstance(billboard_model_, ImpostorOutsidePolicy::FallbackToModel);
+        batch_instance_ = batch_->AddInstance(billboard_model_, outside_policy_);
         if (batch_instance_ == UINT32_MAX)
         {
             GLogError(u8"[ImpostorShowcase] Billboard 实例创建失败 reason=%s", ReasonName(batch_->GetLastReason()));
             ReleaseDisplayObjects();
             return false;
         }
-        if (mode_ != ShowMode::Compare)
+        if (mode_ == ShowMode::Live)
         {
             lod_ = new ImpostorLodController(ecs_context_, batch_, batch_instance_, model_entity_id_, lod_config_);
             if (!lod_ || !lod_->IsValid())
@@ -450,6 +460,41 @@ private:
                  snapshot_->bounds.min.x, snapshot_->bounds.min.y, snapshot_->bounds.min.z,
                  snapshot_->bounds.max.x, snapshot_->bounds.max.y, snapshot_->bounds.max.z);
         return true;
+    }
+
+    void UpdateMouseOrbit()
+    {
+        auto input_holder = ecs_context_ ? ecs_context_->GetSystem<InputSystem>() : decltype(ecs_context_->GetSystem<InputSystem>())();
+        InputSystem *input = input_holder.get();
+        if (!input)
+            return;
+
+        const math::Vector2i &mouse = input->GetMouseCoord();
+        const bool left_down = input->IsMouseButtonDown(io::MouseButton::Left);
+        if (left_down)
+        {
+            if (dragging_)
+            {
+                const int dx = mouse.x - last_mouse_x_;
+                const int dy = mouse.y - last_mouse_y_;
+                if (dx != 0 || dy != 0)
+                {
+                    cam_yaw_ += static_cast<float>(dx) * 0.28f;
+                    cam_pitch_ = glm::clamp(cam_pitch_ - static_cast<float>(dy) * 0.28f, -80.0f, 80.0f);
+                }
+            }
+            dragging_ = true;
+            last_mouse_x_ = mouse.x;
+            last_mouse_y_ = mouse.y;
+        }
+        else
+        {
+            dragging_ = false;
+        }
+
+        const int wheel = input->GetWheelDelta();
+        if (wheel != 0)
+            cam_dist_ = glm::clamp(cam_dist_ * std::pow(0.9f, static_cast<float>(wheel)), 0.6f, 20.0f);
     }
 
     void UpdateCamera(const double delta_time, const float frame)
@@ -504,7 +549,7 @@ private:
             transform.IsValid() && !model_offset_applied_)
         {
             transform.SetLocalPosition(
-                mode_ == ShowMode::Compare ? glm::vec3(-0.72f, 0.0f, 0.0f) : glm::vec3(0.0f));
+                mode_ != ShowMode::Live ? glm::vec3(-0.78f, 0.0f, 0.0f) : glm::vec3(0.0f));
             model_offset_applied_ = true;
         }
 
@@ -590,9 +635,51 @@ private:
         }
     }
 
+    void UpdateSideBySideBillboard()
+    {
+        if (!batch_ || !batch_->IsValid() || batch_instance_ == UINT32_MAX)
+            return;
+        if (!batch_->UpdateForCamera(billboard_camera_))
+        {
+            if (!outside_logged_)
+            {
+                outside_logged_ = true;
+                GLogWarning(u8"[ImpostorShowcase] Impostor Billboard 相机更新失败 reason=%s，保持左/右对照布局",
+                            ReasonName(batch_->GetLastReason()));
+            }
+            return;
+        }
+        const ImpostorBillboardBatch::InstanceState *state = batch_->GetInstanceState(batch_instance_);
+        if (!state)
+            return;
+        if (state->quad.draw_billboard)
+        {
+            if (!state->quad.selection.in_domain && !outside_logged_)
+            {
+                outside_logged_ = true;
+                GLogWarning(u8"[ImpostorShowcase] 观察方向超出采样范围：使用最近边缘视角近似（IMP_OUTSIDE=nearest）");
+            }
+            else if (state->quad.selection.in_domain)
+            {
+                outside_logged_ = false;
+            }
+        }
+        else if (!outside_logged_)
+        {
+            outside_logged_ = true;
+            GLogWarning(u8"[ImpostorShowcase] 观察方向超出采样范围且策略为 FallbackToModel，右侧 Billboard 暂时隐藏；"
+                        u8"左侧原始模型保持显示");
+        }
+    }
+
     void UpdateLod()
     {
-        if (mode_ == ShowMode::Compare || !lod_ || !lod_->IsValid())
+        if (mode_ != ShowMode::Live)
+        {
+            UpdateSideBySideBillboard();
+            return;
+        }
+        if (!lod_ || !lod_->IsValid())
             return;
         lod_->Update(billboard_camera_, camera_projection_ * camera_view_, 1280u, 720u);
         const ImpostorLodDecision &decision = lod_->GetDecision();
@@ -670,12 +757,12 @@ public:
         }
 
         const char *mode_env = getenv("IMP_MODE");
-        if (mode_env && strcmp(mode_env, "compare") == 0)
-            mode_ = ShowMode::Compare;
+        if (mode_env && strcmp(mode_env, "live") == 0)
+            mode_ = ShowMode::Live;
         else if (mode_env && strcmp(mode_env, "baked") == 0)
             mode_ = ShowMode::Baked;
         else
-            mode_ = ShowMode::Live;
+            mode_ = ShowMode::Compare;
 
         const char *model_env = getenv("IMP_MODEL");
         model_uri_ = (model_env && model_env[0] != '\0') ? AnsiString(model_env) : AnsiString(kDefaultModelURI);
@@ -683,9 +770,15 @@ public:
         baked_uri_ = (baked_env && baked_env[0] != '\0') ? AnsiString(baked_env) : AnsiString(kDefaultBakedURI);
 
         views_per_step_ = static_cast<uint32_t>(EnvInt("IMP_VPS", 4, 1, 8));
-        cam_dist_ = EnvFloat("IMP_CAM_DIST", 2.2f, 0.5f, 50.0f);
-        cam_yaw_ = EnvFloat("IMP_CAM_YAW", 45.0f, -360.0f, 360.0f);
-        cam_pitch_ = EnvFloat("IMP_CAM_PITCH", 15.0f, -80.0f, 80.0f);
+        const bool side_by_side = mode_ != ShowMode::Live;
+        cam_dist_ = EnvFloat("IMP_CAM_DIST", side_by_side ? 3.0f : 2.2f, 0.5f, 50.0f);
+        cam_yaw_ = EnvFloat("IMP_CAM_YAW", side_by_side ? -90.0f : 45.0f, -360.0f, 360.0f);
+        cam_pitch_ = EnvFloat("IMP_CAM_PITCH", side_by_side ? 0.0f : 15.0f, -80.0f, 80.0f);
+        const char *outside_env = getenv("IMP_OUTSIDE");
+        outside_policy_ = (outside_env && strcmp(outside_env, "fallback") == 0)
+            ? ImpostorOutsidePolicy::FallbackToModel : ImpostorOutsidePolicy::NearestEdge;
+        if (mode_ == ShowMode::Live)
+            outside_policy_ = ImpostorOutsidePolicy::FallbackToModel;
         animate_ = EnvFlag("IMP_ANIM");
         export_requested_ = EnvFlag("IMP_EXPORT") || (getenv("IMP_EXPORT_DIR") && getenv("IMP_EXPORT_DIR")[0] != '\0');
 
@@ -722,19 +815,24 @@ public:
         else
             SubmitLiveJob();
 
-        GLogInfo(u8"[ImpostorShowcase] mode=%s mat=%s depth=%s dist=%s size=%u layers=%u animate=%d compare=%d",
+        GLogInfo(u8"[ImpostorShowcase] mode=%s layout=%s mat=%s depth=%s dist=%s size=%u layers=%u animate=%d",
                  mode_ == ShowMode::Baked ? "baked" : (mode_ == ShowMode::Compare ? "compare" : "live"),
+                 side_by_side ? "left=OriginalModel right=Impostor" : "single=LOD",
                  GetImpostorMaterialModeName(spec_.mode),
                  spec_.depth == ImpostorDepthEncoding::Unorm8 ? "Unorm8" : "None",
                  GetImpostorDistributionName(spec_.views.distribution),
                  spec_.width, layer_count_,
-                 animate_ ? 1 : 0, mode_ == ShowMode::Compare ? 1 : 0);
+                 animate_ ? 1 : 0);
+        if (side_by_side)
+            GLogInfo(u8"[ImpostorShowcase] 鼠标左键拖动旋转视角，滚轮缩放；IMP_OUTSIDE=%s",
+                     outside_policy_ == ImpostorOutsidePolicy::FallbackToModel ? "fallback" : "nearest");
         return true;
     }
 
     void OnPreTick(double delta_time) override
     {
         UpdateModelEntity();
+        UpdateMouseOrbit();
         UpdateCamera(delta_time, static_cast<float>(example_frame_seen));
         if (mode_ == ShowMode::Baked)
             UpdateBakedLoad(delta_time);
