@@ -308,6 +308,52 @@ int main()
             const uint32_t cancelled = manager.CancelQueuedViews(od_a, nullptr, 0u);
             ok = Check(cancelled >= 1u && manager.GetJob(od_a, info) && info.capture_invocations == 2u,
                        "CancelQueuedViews drops stale queued views") && ok;
+
+            // I22B: Partial-view publication, fallback policies, and honest preallocated byte accounting.
+            SharedPtr<ImpostorSnapshot> partial_snap = manager.GetPublishedSnapshot("JobOnDemand");
+            ok = Check(partial_snap && partial_snap->IsValid() && partial_snap->GetReadyViewCount() == 2u,
+                       "partial on-demand snapshot published safely") && ok;
+            if (partial_snap)
+            {
+                const uint64_t expected_prealloc = 64ull * 64ull * 8ull * 4ull * 2ull;
+                ok = Check(partial_snap->GetTextureBytes() == expected_prealloc,
+                           "on-demand reports full preallocated texture bytes") && ok;
+
+                ImpostorBillboardQuad quad;
+                ImpostorStatusReason qreason = ImpostorStatusReason::None;
+                ImpostorBillboardCamera ready_cam{};
+                ready_cam.position = glm::vec3(10.0f, 0.0f, 0.0f);
+                ok = Check(BuildImpostorBillboardQuad(*partial_snap, glm::mat4(1.0f), ready_cam,
+                                                      ImpostorOutsidePolicy::NearestEdge,
+                                                      ImpostorMissingViewPolicy::FallbackToModel, 0.0f,
+                                                      quad, &qreason)
+                        && quad.draw_billboard && quad.layer == 0u,
+                           "ready view renders billboard") && ok;
+
+                ImpostorBillboardCamera missing_cam{};
+                missing_cam.position = glm::vec3(0.0f, -10.0f, 0.0f); // layer 6 (unready)
+                ok = Check(BuildImpostorBillboardQuad(*partial_snap, glm::mat4(1.0f), missing_cam,
+                                                      ImpostorOutsidePolicy::NearestEdge,
+                                                      ImpostorMissingViewPolicy::FallbackToModel, 0.0f,
+                                                      quad, &qreason)
+                        && !quad.draw_billboard && qreason == ImpostorStatusReason::ResourceNotReady,
+                           "missing view defaults to model fallback") && ok;
+
+                ImpostorBillboardCamera near_cam{};
+                near_cam.position = glm::vec3(10.0f, 8.0f, 0.0f); // ~38.7 deg from layer 0 -> selects layer 1 (45 deg, unready)
+                ok = Check(BuildImpostorBillboardQuad(*partial_snap, glm::mat4(1.0f), near_cam,
+                                                      ImpostorOutsidePolicy::NearestEdge,
+                                                      ImpostorMissingViewPolicy::NearestReadyWithinAngle, 45.0f,
+                                                      quad, &qreason)
+                        && quad.draw_billboard && quad.layer == 0u,
+                           "NearestReadyWithinAngle uses bounded nearest ready view") && ok;
+                ok = Check(BuildImpostorBillboardQuad(*partial_snap, glm::mat4(1.0f), near_cam,
+                                                      ImpostorOutsidePolicy::NearestEdge,
+                                                      ImpostorMissingViewPolicy::NearestReadyWithinAngle, 10.0f,
+                                                      quad, &qreason)
+                        && !quad.draw_billboard && qreason == ImpostorStatusReason::ResourceNotReady,
+                           "NearestReadyWithinAngle falls back outside max angle") && ok;
+            }
         }
 
         // Manager scope destruction with active work must not publish or leave dangling resources.

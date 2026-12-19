@@ -87,6 +87,8 @@ namespace hgl::ecs
                          scene::impostor::ImpostorStatusReason *out_reason = nullptr);
 
         void SetEnabled(bool enabled);
+        void SetMissingViewPolicy(scene::impostor::ImpostorMissingViewPolicy policy,
+                                  float max_angle_deg = 35.0f);
 
         uint32_t GetInstanceCount() const { return static_cast<uint32_t>(instances_.GetCount()); }
         const InstanceState *GetInstanceState(uint32_t index) const;
@@ -134,6 +136,9 @@ namespace hgl::ecs
         uint32_t capacity_ = 0u;
         uint32_t bound_view_ = 0u;
         bool enabled_ = true;
+        scene::impostor::ImpostorMissingViewPolicy missing_policy_ =
+            scene::impostor::ImpostorMissingViewPolicy::FallbackToModel;
+        float missing_max_angle_deg_ = 35.0f;
         scene::impostor::ImpostorStatusReason last_reason_ =
             scene::impostor::ImpostorStatusReason::None;
         ValueArray<InstanceDesc> instances_;

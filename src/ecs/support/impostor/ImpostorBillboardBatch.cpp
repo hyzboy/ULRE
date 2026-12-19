@@ -514,7 +514,9 @@ namespace hgl::ecs
             ImpostorBillboardQuad quad;
             ImpostorStatusReason reason = ImpostorStatusReason::None;
             const bool built = BuildImpostorBillboardQuad(*snapshot_, desc.model_to_world,
-                                                          camera, desc.outside_policy, quad, &reason);
+                                                          camera, desc.outside_policy,
+                                                          missing_policy_, missing_max_angle_deg_,
+                                                          quad, &reason);
             state.quad = quad;
             state.reason = reason;
             state.fallback_to_model = !built || !quad.draw_billboard || !desc.enabled;
@@ -722,6 +724,13 @@ namespace hgl::ecs
             const ViewSlot &slot = views_.GetData()[v];
             pipeline_->SetBatchEnabled(slot.batch_index, enabled_ && static_cast<uint32_t>(v) == bound_view_);
         }
+    }
+
+    void ImpostorBillboardBatch::SetMissingViewPolicy(const ImpostorMissingViewPolicy policy,
+                                                      const float max_angle_deg)
+    {
+        missing_policy_ = policy;
+        missing_max_angle_deg_ = max_angle_deg;
     }
 
     bool CollectImpostorCaptureProxies(ECSContext *world,

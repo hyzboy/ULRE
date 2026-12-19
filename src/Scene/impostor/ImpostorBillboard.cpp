@@ -49,6 +49,20 @@ namespace hgl::scene::impostor
                                    ImpostorBillboardQuad &out,
                                    ImpostorStatusReason *out_reason)
     {
+        return BuildImpostorBillboardQuad(snapshot, model_to_world, camera, policy,
+                                          ImpostorMissingViewPolicy::FallbackToModel, 0.0f,
+                                          out, out_reason);
+    }
+
+    bool BuildImpostorBillboardQuad(const ImpostorSnapshot &snapshot,
+                                   const glm::mat4 &model_to_world,
+                                   const ImpostorBillboardCamera &camera,
+                                   const ImpostorOutsidePolicy policy,
+                                   const ImpostorMissingViewPolicy missing_policy,
+                                   const float max_angle_deg,
+                                   ImpostorBillboardQuad &out,
+                                   ImpostorStatusReason *out_reason)
+    {
         out = ImpostorBillboardQuad();
         if (out_reason)
             *out_reason = ImpostorStatusReason::None;
@@ -128,6 +142,41 @@ namespace hgl::scene::impostor
         {
             out.draw_billboard = false;
             return true;
+        }
+
+        if (!snapshot.IsViewReady(selection.layer))
+        {
+            bool found_ready = false;
+            uint32_t ready_layer = 0u;
+            if (missing_policy == ImpostorMissingViewPolicy::NearestReadyWithinAngle
+             && std::isfinite(max_angle_deg) && max_angle_deg >= 0.0f)
+            {
+                const float clamped_deg = max_angle_deg > 180.0f ? 180.0f : max_angle_deg;
+                const float min_dot = std::cos(clamped_deg * 3.14159265358979323846f / 180.0f);
+                float best_dot = min_dot - 1.0e-5f;
+                for (int vi = 0; vi < snapshot.layout.views.GetCount(); ++vi)
+                {
+                    if (!snapshot.IsViewReady(static_cast<uint32_t>(vi)))
+                        continue;
+                    const float d = glm::dot(local_direction, snapshot.layout.views[vi].direction);
+                    if (d >= min_dot && d > best_dot)
+                    {
+                        best_dot = d;
+                        ready_layer = static_cast<uint32_t>(vi);
+                        found_ready = true;
+                    }
+                }
+            }
+            if (!found_ready)
+            {
+                out.selection.fallback_to_model = true;
+                out.draw_billboard = false;
+                if (out_reason)
+                    *out_reason = ImpostorStatusReason::ResourceNotReady;
+                return true;
+            }
+            selection.layer = ready_layer;
+            out.selection.layer = ready_layer;
         }
 
         const int layer_count = snapshot.layout.views.GetCount();

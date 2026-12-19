@@ -69,6 +69,12 @@ namespace hgl::scene::impostor
         Failed = 4,
     };
 
+    enum class ImpostorMissingViewPolicy : uint8_t
+    {
+        FallbackToModel = 0,
+        NearestReadyWithinAngle = 1,
+    };
+
     enum class ImpostorChannel : uint8_t
     {
         ShadedColor = 0,

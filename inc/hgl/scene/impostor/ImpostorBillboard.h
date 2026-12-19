@@ -58,6 +58,17 @@ namespace hgl::scene::impostor
                                    ImpostorBillboardQuad &out,
                                    ImpostorStatusReason *out_reason = nullptr);
 
+    /// 支持按需生成下未就绪视角的回退策略：默认 FallbackToModel；显式指定
+    /// NearestReadyWithinAngle 时在最大角度误差内选用最近已就绪视角。
+    bool BuildImpostorBillboardQuad(const ImpostorSnapshot &snapshot,
+                                   const glm::mat4 &model_to_world,
+                                   const ImpostorBillboardCamera &camera,
+                                   ImpostorOutsidePolicy policy,
+                                   ImpostorMissingViewPolicy missing_policy,
+                                   float max_angle_deg,
+                                   ImpostorBillboardQuad &out,
+                                   ImpostorStatusReason *out_reason = nullptr);
+
     /// draw_billboard=false 时返回 false，且不修改 row。
     bool ApplyImpostorBillboardRow(const ImpostorBillboardQuad &quad,
                                   ssbo::InstanceTransformRow &row) noexcept;
