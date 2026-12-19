@@ -20,6 +20,12 @@ namespace hgl::scene::impostor
 {
     ImpostorSnapshot::~ImpostorSnapshot()
     {
+        if (borrowed_channels)
+        {
+            for (uint32_t i = 0u; i < kImpostorChannelCount; ++i)
+                channels[i] = nullptr;
+            return;
+        }
         if (!owner)
             return;
         vk::TextureOwner *texture_owner = owner;
@@ -78,14 +84,16 @@ namespace hgl::scene::impostor
         {
             vk::Texture2DArray *tex = channels[static_cast<uint32_t>(required[i])];
             if (!tex || tex->GetWidth() != spec.width || tex->GetHeight() != spec.height
-             || tex->GetLayer() != static_cast<uint32_t>(view_count) || tex->GetMipLevel() != 1u)
+             || tex->GetLayer() != static_cast<uint32_t>(view_count)
+             || tex->GetMipLevel() == 0u || tex->GetFormat() != PF_RGBA8UN)
                 return false;
         }
         vk::Texture2DArray *depth = channels[static_cast<uint32_t>(ImpostorChannel::Depth)];
         if (spec.depth == ImpostorDepthEncoding::Unorm8)
         {
             if (!depth || depth->GetWidth() != spec.width || depth->GetHeight() != spec.height
-             || depth->GetLayer() != static_cast<uint32_t>(view_count) || depth->GetMipLevel() != 1u)
+             || depth->GetLayer() != static_cast<uint32_t>(view_count)
+             || depth->GetMipLevel() == 0u || depth->GetFormat() != PF_RGBA8UN)
                 return false;
         }
         else if (depth)

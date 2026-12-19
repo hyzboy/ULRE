@@ -1014,6 +1014,7 @@ add_ecs_test(TestImpostorAsset tests/TestImpostorAsset.cpp)
 if(TARGET AssetBakeTool)
     add_dependencies(TestImpostorAsset AssetBakeTool)
 endif()
+add_ecs_test(TestImpostorAssetLoadGPU tests/TestImpostorAssetLoadGPU.cpp)
 add_ecs_test(TestMultiWindowOffscreenGPU tests/TestMultiWindowOffscreenGPU.cpp)
 add_ecs_test(TestMultiviewIsolationGPU tests/TestMultiviewIsolationGPU.cpp)
 add_ecs_test(TestInstanceTransformGPU tests/TestInstanceTransformGPU.cpp)
@@ -2061,6 +2062,14 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestImpostorAsset
         PROPERTIES LABELS "ecs;impostor;asset;cpu" TIMEOUT 180 RUN_SERIAL TRUE)
+
+    add_test(
+        NAME TestImpostorAssetLoadGPU
+        COMMAND TestImpostorAssetLoadGPU
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestImpostorAssetLoadGPU
+        PROPERTIES LABELS "ecs;impostor;asset;gpu" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
 
     add_test(
         NAME TestMultiWindowOffscreenGPU

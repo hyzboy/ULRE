@@ -29,6 +29,8 @@ namespace hgl::scene::impostor
         AnsiString resolved_model_path;
         vk::Texture2DArray *channels[kImpostorChannelCount] = {};
         scene::TextureManager *owner = nullptr;
+        /// 预烘焙资产通过受管 TextureAsset 句柄持有纹理；析构不得按生成快照方式销毁底层纹理。
+        bool borrowed_channels = false;
 
         ImpostorSnapshot() = default;
         ~ImpostorSnapshot();
