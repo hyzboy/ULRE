@@ -12,6 +12,9 @@
 #include <hgl/scene/asset/TextureArraySpec.h>
 #include <hgl/scene/texture/TextureLoader.h>
 #include <hgl/ecs/support/material/MaterialAuthoringSideTable.h>
+#include <hgl/ecs/core/Context.h>
+#include <hgl/ecs/systems/render/streaming/TextureStreamingSystem.h>
+#include <hgl/filesystem/FileSystem.h>
 #include <hgl/vk/VKSubmissionFaults.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/platform/Window.h>
@@ -550,6 +553,97 @@ namespace
                             Check(tm->CountTextureArrayOperations() == 0,
                                 "A2 取得最后完成证明后退休操作");
                         }
+                    }
+
+                    // W20：真实 LoadedFileManager 线程 -> TextureStreamingSystem 回调 -> 管理侧数组操作。
+                    // 成功规约整组 Resident；坏层规约经真实 IO 失败并结清操作，不使用直接回调桩。
+                    {
+                        const OSString io_dir = OS_TEXT("ulre_test_array_realio");
+                        auto cleanup_io_dir = [&]()
+                        {
+                            filesystem::FileDelete(OS_TEXT("ulre_test_array_realio/a.Tex2D"));
+                            filesystem::FileDelete(OS_TEXT("ulre_test_array_realio/b.Tex2D"));
+                            filesystem::FileDelete(OS_TEXT("ulre_test_array_realio/good.texarray.toml"));
+                            filesystem::FileDelete(OS_TEXT("ulre_test_array_realio/bad.texarray.toml"));
+                            filesystem::DeletePath(io_dir);
+                        };
+                        if (filesystem::IsDirectory(io_dir))
+                            cleanup_io_dir();
+                        Check(filesystem::MakePath(io_dir), "真实 IO 用例临时目录建立");
+                        ValueArray<uint8> tiny_a;
+                        ValueArray<uint8> tiny_b;
+                        MakeTinyTexture(tiny_a, 0x2Au);
+                        MakeTinyTexture(tiny_b, 0x7Cu);
+                        bool io_files_ok = filesystem::SaveMemoryToFile(OS_TEXT("ulre_test_array_realio/a.Tex2D"),
+                            tiny_a.GetData(), tiny_a.GetCount()) == tiny_a.GetCount()
+                            && filesystem::SaveMemoryToFile(OS_TEXT("ulre_test_array_realio/b.Tex2D"),
+                            tiny_b.GetData(), tiny_b.GetCount()) == tiny_b.GetCount();
+                        auto save_spec = [&](const OSString &path, const char *layer_b_uri)
+                        {
+                            AnsiString spec = "schema = 2\nname = \"realio\"\nwidth = 4\nheight = 4\n"
+                                "format = \"RGBA8UN\"\nmipmaps = 1\nmip_policy = \"source\"\n"
+                                "[[layers]]\nuri = \"file:ulre_test_array_realio/a.Tex2D\"\n"
+                                "[[layers]]\nuri = \"";
+                            spec += layer_b_uri;
+                            spec += "\"\n";
+                            return filesystem::SaveMemoryToFile(path, spec.c_str(), spec.Length()) == spec.Length();
+                        };
+                        io_files_ok = io_files_ok
+                            && save_spec(OS_TEXT("ulre_test_array_realio/good.texarray.toml"), "file:ulre_test_array_realio/b.Tex2D")
+                            && save_spec(OS_TEXT("ulre_test_array_realio/bad.texarray.toml"), "file:ulre_test_array_realio/missing.Tex2D");
+                        Check(io_files_ok, "真实 IO 规约与层临时文件写入");
+
+                        if (io_files_ok)
+                        {
+                            const TextureHandle good = tm->GetOrCreateTextureArrayAsset(
+                                TextureURI::Parse(OS_TEXT("texarray:file:ulre_test_array_realio/good.texarray.toml")));
+                            const TextureHandle bad = tm->GetOrCreateTextureArrayAsset(
+                                TextureURI::Parse(OS_TEXT("texarray:file:ulre_test_array_realio/bad.texarray.toml")));
+                            Check(good.IsValid() && bad.IsValid(), "真实 IO 两数组句柄注册");
+
+                            {
+                                ECSContext io_ctx("ArrayRealIOTest");
+                                io_ctx.Environment().SetGraphicsContext(graphics);
+                                auto io_system = io_ctx.RegisterSystem<ecs::TextureStreamingSystem>();
+                                Check(io_system != nullptr, "真实 IO 驱动系统注册");
+                                TextureAsset *good_asset = tm->ResolveTextureAsset(good);
+                                TextureAsset *bad_asset = tm->ResolveTextureAsset(bad);
+                                bool converged = false;
+                                if (io_system && good_asset && bad_asset)
+                                {
+                                    for (int spin = 0; spin < 1200; ++spin)
+                                    {
+                                        io_system->Update(1.0f / 120.0f);
+                                        probe.device->WaitIdle();
+                                        tm->UpdateUploadQueue();
+                                        if (good_asset->IsReady()
+                                            && bad_asset->GetPayloadState() == PayloadState::LoadFailed
+                                            && tm->CountTextureArrayOperations() == 0)
+                                        {
+                                            converged = true;
+                                            break;
+                                        }
+                                        SleepSecond(0.001);
+                                    }
+                                }
+                                Check(converged, "真实异步 IO 数组成功/失败路径均有界收敛");
+                                Check(good_asset && good_asset->IsReady()
+                                    && good_asset->GetTexture() != nullptr
+                                    && good_asset->IsTextureArrayLayerReady(0)
+                                    && good_asset->IsTextureArrayLayerReady(1),
+                                    "真实 IO 成功数组整组发布且层快照就绪");
+                                Check(bad_asset && bad_asset->GetPayloadState() == PayloadState::LoadFailed
+                                    && !bad_asset->IsReady(),
+                                    "真实 IO 缺层数组终态失败且不发布");
+                                Check(tm->CountTextureArrayOperations() == 0,
+                                    "真实 IO 成功与失败操作全部结清");
+                                if (io_system)
+                                    io_system->Shutdown();
+                                Check(tm->CountTextureArrayOperations() == 0,
+                                    "真实 IO 关闭后无残留数组操作");
+                            }
+                        }
+                        cleanup_io_dir();
                     }
 
                     // Q1：队列已关闭时 Enqueue 拒绝并消费任务（恰好一次终态）。

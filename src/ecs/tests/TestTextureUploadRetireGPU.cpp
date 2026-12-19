@@ -41,6 +41,7 @@
 #include <hgl/vk/Format.h>
 #include <hgl/vk/Instance.h>
 #include <hgl/vk/VKObjectNameBuilder.h>
+#include <hgl/vk/buffer/DeviceMemoryPool.h>
 #include <hgl/vk/Queue.h>
 #include <hgl/vk/VKSubmissionFaults.h>
 #include <hgl/vk/VKSubmitResult.h>
@@ -336,6 +337,7 @@ namespace
             const uint64_t   lane0     = queue->GetUploadLaneValue();
             const VkDeviceSize stg0    = queue->GetCurrentStagingMemory();
             const size_t     tracked0  = device->GetTrackedObjectCount();
+            const DeviceMemoryPoolStats pool0 = device->GetMemoryPool()->GetStats();
 
             static uint32_t px1[16 * 16];
             FillPattern(px1, 16 * 16, 0x1111u);
@@ -378,8 +380,13 @@ namespace
             // 退休：消费方显式 Destory ⇒ 提交凭据到期后 UpdateUploadQueue 真删；追踪对象回基线。
             if (rec1.texture) TextureManagerTestAccess::Destroy(*tm, rec1.texture);
             pump_retire(2);
-            Check(device->GetTrackedObjectCount() == tracked0,
-                  "R1 凭据泵后设备追踪对象数必须回到轮次基线（纹理及其 Vk 对象已回收）");
+            const DeviceMemoryPoolStats pool1 = device->GetMemoryPool()->GetStats();
+            const size_t idle_chunk_delta = pool1.idle_chunks > pool0.idle_chunks
+                ? static_cast<size_t>(pool1.idle_chunks - pool0.idle_chunks) : 0u;
+            Check(pool1.live_sub_allocations == pool0.live_sub_allocations,
+                  "R1 设备内存池活子分配数必须回到轮次基线（纹理与读回 staging 已释放）");
+            Check(device->GetTrackedObjectCount() == tracked0 + idle_chunk_delta,
+                  "R1 设备追踪对象数增量只能等于内存池新保留的空闲 Chunk（无纹理/VkBuffer 泄漏）");
         }
 
         // ── R2 Queued 取消：一次 Cancelled 回调、lane 不推进、消费方负责 Destory ──
