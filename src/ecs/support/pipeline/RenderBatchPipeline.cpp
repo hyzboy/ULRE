@@ -14,6 +14,7 @@
 #include<hgl/ecs/components/GeometryData.h>
 #include<hgl/ecs/components/ShadowProxy.h>
 #include<hgl/ecs/components/GPUModelRefComponent.h>
+#include<hgl/ecs/components/GPUInstancedModelBatchComponent.h>
 #include<hgl/scene/ssbo/ModelTemplateRows.h>
 #include<hgl/ecs/support/pipeline/PrimitiveState.h>
 #include<hgl/ecs/support/cull/GPUCullSystem.h>
@@ -166,6 +167,12 @@ namespace hgl::ecs
 
                 if (ref && ref->GetTemplateID() != scene::ssbo::kInvalidModelTemplateID)
                     return true;
+                const GPUInstancedModelBatchComponent *model_batch =
+                    (!ref && owner) ? owner->GetComponent<GPUInstancedModelBatchComponent>() : nullptr;
+                if (model_batch && model_batch->template_id != 0u
+                 && model_batch->template_id != scene::ssbo::kInvalidModelTemplateID
+                 && model_batch->GetInstanceCount() > 0u)
+                    return true;
             }
 
             return false;
@@ -200,9 +207,16 @@ namespace hgl::ecs
                 Entity *owner = tpl_item ? tpl_item->GetEntity() : nullptr;
                 const GPUModelRefComponent *ref =
                     owner ? owner->GetComponent<GPUModelRefComponent>() : nullptr;
-
-                if (!ref || ref->GetTemplateID() == scene::ssbo::kInvalidModelTemplateID
-                    || ref->GetTemplateID() != tpl_item->GetTemplateID())
+                const GPUInstancedModelBatchComponent *batch_comp =
+                    owner ? owner->GetComponent<GPUInstancedModelBatchComponent>() : nullptr;
+                const uint32_t owner_template = ref ? ref->GetTemplateID()
+                    : (batch_comp ? batch_comp->template_id : 0u);
+                const uint32_t owner_instances = (!ref && batch_comp)
+                    ? batch_comp->GetInstanceCount() : 1u;
+                if (owner_template == 0u
+                 || owner_template == scene::ssbo::kInvalidModelTemplateID
+                 || owner_template != tpl_item->GetTemplateID()
+                 || owner_instances == 0u)
                 {
                     why = "批内项缺少有效模型模板";
                     return false;
@@ -211,7 +225,7 @@ namespace hgl::ecs
                 TemplateFactCache::Result fact_result = TemplateFactCache::Result::Ok;
                 uint32_t fact_vram_reads = 0;
                 const TemplateFactCache::Facts *facts =
-                    template_facts.Resolve(pool, ref->GetTemplateID(), fact_result, &fact_vram_reads);
+                    template_facts.Resolve(pool, owner_template, fact_result, &fact_vram_reads);
                 if (fact_vram_reads > 0)
                 {
                     auto& frame_cache = world->Runner().FrameCache();
@@ -236,12 +250,12 @@ namespace hgl::ecs
 
                 const ModelTemplateMaterialTable *template_mat_table = world->RenderData().TemplateMaterials();
                 const TemplateRenderBinding *binding = template_mat_table
-                    ? template_mat_table->FindBinding(ref->GetTemplateID()) : nullptr;
+                    ? template_mat_table->FindBinding(owner_template) : nullptr;
 
                 uint32_t group_table_offset = scene::kModelExpansionInvalidBucketBase;
                 if (!route_cache.Resolve(gpu_cull,
                                          pass_index,
-                                         ref->GetTemplateID(),
+                                         owner_template,
                                          binding && binding->uses_instance_material,
                                          geometry_batch,
                                          facts->shading_group_count,
@@ -278,7 +292,7 @@ namespace hgl::ecs
                 for (uint32_t g = 0; g < static_cast<uint32_t>(draft.template_groups.GetCount()); ++g)
                 {
                     const TemplateGroupDraft &group = draft.template_groups[static_cast<int>(g)];
-                    if (group.template_id == ref->GetTemplateID()
+                    if (group.template_id == owner_template
                      && group.shading_group == target_group
                      && group.group_table_offset == group_table_offset)
                     {
@@ -293,7 +307,7 @@ namespace hgl::ecs
                     draft.template_groups.Add(TemplateGroupDraft{});
 
                     TemplateGroupDraft &group = draft.template_groups[static_cast<int>(group_index)];
-                    group.template_id = ref->GetTemplateID();
+                    group.template_id = owner_template;
                     group.shading_group = target_group;
                     group.group_bucket = static_cast<uint32_t>(draft.buckets.GetCount());
                     group.bucket_count = grp_bucket_count;
@@ -312,7 +326,8 @@ namespace hgl::ecs
                 for (uint32_t slot = 0; slot < group.bucket_count; ++slot)
                 {
                     if (slot_cnt_data)
-                        draft.buckets[static_cast<int>(group.group_bucket + slot)].capacity += slot_cnt_data[slot];
+                        draft.buckets[static_cast<int>(group.group_bucket + slot)].capacity
+                            += slot_cnt_data[slot] * owner_instances;
                 }
 
                 draft.item_groups[static_cast<int>(i)] = group_index;

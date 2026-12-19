@@ -73,11 +73,34 @@ namespace hgl::scene
         uint32_t shadow_l2w_base_row = 0;       ///< Shadow 独立展开矩阵段起点。
         uint64_t cluster_lod_early_addr = 0;   ///< Compact Cluster IDs, main early frame slot.
         uint64_t cluster_lod_late_addr = 0;    ///< Independent main late selection.
+        uint64_t batch_entity_desc_addr = 0;   ///< CPU-staged per-entity batch descriptor table (BDA).
+        uint64_t batch_matrix_addr = 0;        ///< CPU-staged per-instance L2W matrix array (BDA).
+        uint32_t batch_matrix_capacity = 0;    ///< Number of mat4 rows at batch_matrix_addr.
+        uint32_t batch_padding = 0;
     };
 
-    static_assert(sizeof(ModelExpansionArena) == 112, "ModelExpansionArena must be 112 bytes");
+    /// Per-entity model instance batch descriptor consumed by GPU template expansion.
+    /// External GPU-authoritative matrices use matrix_addr/custom_addr directly;
+    /// CPU-authoritative batches use arena-relative row offsets.
+    struct alignas(16) ModelBatchEntityDesc
+    {
+        uint64_t matrix_addr = 0;
+        uint32_t matrix_offset = 0;
+        uint32_t matrix_count = 0;
+        uint64_t custom_addr = 0;
+        uint32_t custom_offset = 0;
+        uint32_t flags = 0;
+    };
+
+    inline constexpr uint32_t kModelExpansionBatchMatrixCapacity = 65536u;
+
+    static_assert(sizeof(ModelBatchEntityDesc) == 32, "ModelBatchEntityDesc must be 32 bytes");
+    static_assert(sizeof(ModelExpansionArena) == 144, "ModelExpansionArena must be 144 bytes");
     static_assert(offsetof(ModelExpansionArena, cluster_lod_early_addr) == 96);
     static_assert(offsetof(ModelExpansionArena, cluster_lod_late_addr) == 104);
+    static_assert(offsetof(ModelExpansionArena, batch_entity_desc_addr) == 112);
+    static_assert(offsetof(ModelExpansionArena, batch_matrix_addr) == 120);
+    static_assert(offsetof(ModelExpansionArena, batch_matrix_capacity) == 128);
     static_assert(offsetof(ModelExpansionArena, part_history_read_addr) == 48);
     static_assert(offsetof(ModelExpansionArena, part_history_write_addr) == 56);
     static_assert(offsetof(ModelExpansionArena, late_meshlet_work_items_addr) == 64);
@@ -133,6 +156,7 @@ namespace hgl::scene
     inline constexpr uint32_t kModelExpansionMaxBucketBaseRows =
         static_cast<uint32_t>(hgl::shader::contract::ArenaPassCount::Passes)
         * kModelExpansionBucketBaseRowsPerPass;
+    inline constexpr uint32_t kModelExpansionBatchDescCount = kModelExpansionMaxBucketBaseRows;
 
     /// 实体未分配模板素材桶组时的哨兵值（表初值 / CPU 允许显式写入）
     inline constexpr uint32_t kModelExpansionInvalidBucketBase = 0xFFFFFFFFu;

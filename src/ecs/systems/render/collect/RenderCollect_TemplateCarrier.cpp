@@ -3,6 +3,7 @@
 #include "RenderCollectInternal.h"
 #include <hgl/scene/core/GraphicsContext.h>
 #include <hgl/ecs/components/GPUModelRefComponent.h>
+#include <hgl/ecs/components/GPUInstancedModelBatchComponent.h>
 #include <hgl/ecs/core/render/ModelTemplateRenderItem.h>
 #include <hgl/ecs/support/material/MaterialRuntimePipelineTable.h>
 #include <hgl/ecs/support/material/MaterialVariantTable.h>
@@ -28,7 +29,12 @@ namespace hgl::ecs
                                                       uint64_t &shadow_pass_idsum)
     {
         const auto *model_ref = entity->GetComponent<GPUModelRefComponent>();
-        if (!model_ref || model_ref->GetTemplateID() == scene::ssbo::kInvalidModelTemplateID)
+        const auto *model_batch = model_ref ? nullptr
+            : entity->GetComponent<GPUInstancedModelBatchComponent>();
+        const uint32_t carrier_template_id = model_ref ? model_ref->GetTemplateID()
+            : (model_batch && model_batch->GetInstanceCount() > 0u ? model_batch->template_id : 0u);
+        if (carrier_template_id == 0u
+         || carrier_template_id == scene::ssbo::kInvalidModelTemplateID)
             return false;
 
         auto &cache = world->Runner().FrameCache();
@@ -36,7 +42,7 @@ namespace hgl::ecs
         const char *entity_name = GetOwnerName(entity);
         auto *trace = cache.GetOrCreateTrace(entity_name, entity_id.index, entity_id.generation);
         const auto *template_table = world->RenderData().TemplateMaterials();
-        const auto *binding = template_table ? template_table->FindBinding(model_ref->GetTemplateID()) : nullptr;
+        const auto *binding = template_table ? template_table->FindBinding(carrier_template_id) : nullptr;
         if (!binding || binding->groups.IsEmpty())
         {
             any_material_work = true;
@@ -54,14 +60,17 @@ namespace hgl::ecs
         MaterialVariantTable *variant_table = world->RenderData().Variants();
         const uint32_t pass_index = shadow_pass ? 1u : 0u;
 
-        const MaterialRuntimeSlot *instance_slot = model_ref->IsAutomaticallyNormalized()
+        const bool auto_normalized = model_ref && model_ref->IsAutomaticallyNormalized();
+        const MaterialRuntimeSlot *instance_slot = auto_normalized
             ? world->RenderData().GetMaterialRuntimeSlot(entity_id) : nullptr;
         MaterialRuntimeRowID active_row_id = INVALID_MATERIAL_RUNTIME_ROW_ID;
-        if (model_ref->IsAutomaticallyNormalized())
+        if (auto_normalized)
         {
             if (instance_slot && instance_slot->valid)
                 active_row_id = instance_slot->row;
         }
+        else if (model_batch && model_batch->material_runtime_row != 0xFFFFFFFFu)
+            active_row_id = model_batch->material_runtime_row;
         else
             active_row_id = binding->groups[0].runtime_row;
 
@@ -80,7 +89,7 @@ namespace hgl::ecs
             ++cache.dropped_other;
             cache.RecordDrop(entity_name, entity_id.index, "RenderCollect", reason, message);
             LogWarningF("Model template group skipped: owner={} template={} group={} reason={}",
-                       entity_name, model_ref->GetTemplateID(), group, reason);
+                       entity_name, carrier_template_id, group, reason);
             if (trace)
                 ::strncpy(trace->collect_reason, reason, sizeof(trace->collect_reason) - 1);
         };
@@ -91,7 +100,8 @@ namespace hgl::ecs
             if (shadow_pass && !grp_desc.casts_shadow)
                 continue;
 
-            const MaterialRuntimeRowID row_id = model_ref->IsAutomaticallyNormalized()
+            const MaterialRuntimeRowID row_id = (auto_normalized
+                || (model_batch && model_batch->material_runtime_row != 0xFFFFFFFFu))
                 ? active_row_id : grp_desc.runtime_row;
             const MaterialRuntimeRow *row = runtime_table ? runtime_table->Get(row_id) : nullptr;
             if (!row)
@@ -173,7 +183,7 @@ namespace hgl::ecs
                 depth_prepass.pipeline,depth_prepass.program,
                 depth_prepass.config,g);
             auto item = std::make_unique<ModelTemplateRenderItem>(
-                entity_id, transform, row_id, g, model_ref->GetTemplateID(),
+                entity_id, transform, row_id, g, carrier_template_id,
                 render_pass, world);
             item->UpdateWorldMatrix();
             cache.renderItems.push_back(std::move(item));

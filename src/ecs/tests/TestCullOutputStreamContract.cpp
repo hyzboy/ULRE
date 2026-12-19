@@ -178,9 +178,9 @@ int main()
             && offsetof(RootAddresses,draw_pass_flags)==84u
             && offsetof(RootAddresses,reference_camera_row)==88u,
                "RootAddresses must preserve its 92-byte push-constant layout")
-     || !Check(sizeof(ModelExpansionArena)==112u
+     || !Check(sizeof(ModelExpansionArena)==144u
             && alignof(ModelExpansionArena)==16u
-            && kModelExpansionHeaderBytes==112u
+            && kModelExpansionHeaderBytes==144u
             && offsetof(ModelExpansionArena,part_history_read_addr)==48u
             && offsetof(ModelExpansionArena,late_l2w_base_row)==80u
             && offsetof(ModelExpansionArena,late_instance_sector_offset)==88u

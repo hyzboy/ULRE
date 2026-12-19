@@ -29,6 +29,10 @@ struct ModelExpansionArenaData
     uint shadow_l2w_base_row;
     uint64_t cluster_lod_early_addr;
     uint64_t cluster_lod_late_addr;
+    uint64_t batch_entity_desc_addr;
+    uint64_t batch_matrix_addr;
+    uint batch_matrix_capacity;
+    uint batch_padding;
 };
 
 layout(buffer_reference, scalar, buffer_reference_align=16) buffer ModelExpansionArenaRef

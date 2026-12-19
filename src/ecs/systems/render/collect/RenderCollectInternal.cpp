@@ -4,6 +4,7 @@
 #include <hgl/ecs/core/Context.h>
 #include <hgl/ecs/components/GeometryData.h>
 #include <hgl/ecs/components/GPUModelRefComponent.h>
+#include <hgl/ecs/components/GPUInstancedModelBatchComponent.h>
 #include <hgl/scene/asset/PrimitiveAsset.h>
 #include <hgl/scene/geo/VKGeometry.h>
 #include <hgl/scene/core/GraphicsContext.h>
@@ -66,7 +67,8 @@ namespace hgl::ecs
                 world->ForEachAliveEntity([&carrier_ids](const Entity *alive)
                 {
                     if (alive && !alive->GetComponent<GeometryData>()
-                     && alive->GetComponent<GPUModelRefComponent>())
+                     && (alive->GetComponent<GPUModelRefComponent>()
+                         || alive->GetComponent<GPUInstancedModelBatchComponent>()))
                         carrier_ids.Add(alive->GetEntityID());
                 });
                 for (EntityID id : carrier_ids)

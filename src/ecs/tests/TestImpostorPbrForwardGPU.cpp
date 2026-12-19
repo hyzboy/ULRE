@@ -7,6 +7,8 @@
 #include<hgl/ecs/support/impostor/ImpostorBillboardBatch.h>
 #include<hgl/ecs/support/impostor/ImpostorLod.h>
 #include<hgl/ecs/components/GeometryData.h>
+#include<hgl/ecs/components/GPUModelRefComponent.h>
+#include<hgl/ecs/components/GPUInstancedModelBatchComponent.h>
 #include<hgl/ecs/systems/render/light_shadow/LightSystem.h>
 #include<hgl/scene/core/GraphicsContext.h>
 #include<hgl/scene/asset/PrimitiveAsset.h>
@@ -1132,6 +1134,94 @@ namespace
             GLogError("[ImpostorPbrForwardGPU] crossfade image low(w=%.3f imp=%u model=%u) high(w=%.3f imp=%u model=%u)",
                       low_weight, low_imp, low_model, high_weight, high_imp, high_model);
         controller.Reset();
+        world->DestroyEntity(model_entity->GetEntityID());
+        return ok;
+    }
+
+    bool TestBatchModelRendering(AppFramework &app, GraphicsContext *graphics, ECSContext *world,
+                                 IRenderTarget *target, CameraComponent *camera, LightSystem *light)
+    {
+        bool ok = true;
+        auto *ssbo_registry = graphics ? graphics->GetGlobalSSBOBufferRegistry() : nullptr;
+        const ::hgl::mtl::MaterialRecipe *loaded_recipe = graphics
+            ? graphics->FindOrLoadMaterialRecipe("DualWorldShadows.Lit") : nullptr;
+        Geometry *model_geo = CreateModelQuadMesh(app, graphics, "BatchModelQuad");
+        ok = Check(loaded_recipe && model_geo && ssbo_registry, "batch model fixture") && ok;
+        if (!ok) return false;
+        ::hgl::mtl::MaterialRecipe std_recipe = *loaded_recipe;
+        scene::GlobalSSBODataAccessor pbr_accessor = ssbo_registry->GetAccessor<scene::ssbo::PBRSurfaceRow>();
+        scene::ssbo::PBRSurfaceRow pbr{};
+        pbr.base_color = Color4f(1.0f, 1.0f, 1.0f, 1.0f);
+        pbr.roughness = 0.85f;
+        pbr.fresnel = 0.04f;
+        ok = Check(pbr_accessor && pbr_accessor.Write(pbr), "batch model material row") && ok;
+
+        // Build the GPU template/binding through the existing single-primitive path.
+        Entity *proto = world->CreateEntity<Entity>("BatchModelProto");
+        PrimitiveAsset asset(model_geo, &std_recipe, graph::PrimitiveType::Triangles);
+        ecs::GeometryData *gd = proto ? world->GetOrCreateGeometryData(proto) : nullptr;
+        ecs::MaterialData *md = proto ? world->RenderData().GetOrCreateMaterialData(proto) : nullptr;
+        ok = Check(proto && asset.IsValid() && gd && md, "batch prototype entity") && ok;
+        if (!ok) return false;
+        gd->SetPrimitiveAsset(&asset);
+        MaterialData::MaterialDataAuthoringResource rr{};
+        rr = pbr_accessor.GetGlobalSSBOBinding();
+        ok = Check(md->SetDataResource(rr), "batch prototype material") && ok;
+        ok = Check(IsValidTransformID(world->Spatial().CreateTransform(proto->GetEntityID(), Mobility::Static)),
+                   "batch prototype transform") && ok;
+        if (auto *env = graphics->GetEnvironmentManager())
+            env->SetAmbientProvider(graph::kEnvProfileDefault, "ambient_light_none");
+        SetMainLight(light, glm::vec3(1.0f, 0.0f, 0.0f), 1.4f, 1.0f, 1.0f, 1.0f);
+
+        const glm::mat4 projection = math::PerspectiveMatrixReversedZ(45.0f, 1.0f, 0.1f, 120.0f);
+        const glm::vec3 cam_pos(20.0f, 0.0f, 0.0f);
+        ConfigureCamera(camera, target, cam_pos, glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, 1.0f),
+                        glm::vec3(-1.0f, 0.0f, 0.0f), projection);
+        auto count_lit = [&](const Readback &rb) -> uint32_t
+        {
+            uint32_t n = 0u;
+            if (!rb.valid) return n;
+            for (uint32_t y = 0u; y < kSize; ++y)
+                for (uint32_t x = 0u; x < kSize; ++x)
+                {
+                    const Rgb c = PixelColor(rb, x, y);
+                    if (c.r > 0.02f || c.g > 0.02f || c.b > 0.02f)
+                        ++n;
+                }
+            return n;
+        };
+        Readback single_rb;
+        ok = RenderAndRead(world, camera, target, single_rb) && ok;
+        const uint32_t single_pixels = count_lit(single_rb);
+        GPUModelRefComponent *proto_ref = proto->GetComponent<GPUModelRefComponent>();
+        ok = Check(proto_ref && proto_ref->GetTemplateID() != 0u && single_pixels > 64u,
+                   "batch prototype builds template and renders") && ok;
+        if (!ok || !proto_ref) return false;
+        const uint32_t template_id = proto_ref->GetTemplateID();
+        world->Spatial().SetEntityVisible(proto->GetEntityID(), false);
+
+        Entity *batch_entity = world->CreateEntity<Entity>("BatchModelEntity");
+        GPUInstancedModelBatchComponent *batch_comp = batch_entity
+            ? batch_entity->AddComponent<GPUInstancedModelBatchComponent>() : nullptr;
+        ok = Check(batch_comp != nullptr, "batch component mount") && ok;
+        if (!ok || !batch_comp) return false;
+        batch_comp->template_id = template_id;
+        if (const MaterialRuntimeSlot *proto_slot =
+                world->RenderData().GetMaterialRuntimeSlot(proto->GetEntityID()))
+            batch_comp->material_runtime_row = proto_slot->row;
+        batch_comp->AddMatrix(glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, -2.2f, 0.0f)));
+        batch_comp->AddMatrix(glm::translate(glm::mat4(1.0f), glm::vec3(0.0f,  2.2f, 0.0f)));
+        ok = Check(IsValidTransformID(world->Spatial().CreateTransform(batch_entity->GetEntityID(), Mobility::Static)),
+                   "batch entity transform") && ok;
+
+        Readback batch_rb;
+        ok = RenderAndRead(world, camera, target, batch_rb) && ok;
+        const uint32_t batch_pixels = count_lit(batch_rb);
+        ok = Check(batch_pixels > single_pixels * 3u / 2u && batch_pixels < single_pixels * 5u / 2u,
+                   "model batch renders both instances without per-instance ECS entities") && ok;
+        if (!ok)
+            GLogError("[ImpostorPbrForwardGPU] batch pixels single=%u batch=%u", single_pixels, batch_pixels);
+        world->DestroyEntity(batch_entity->GetEntityID());
         return ok;
     }
 }
@@ -1181,6 +1271,7 @@ int main()
             ok = TestAlphaCutoffAndSubsurface(graphics, world, target, pipeline, camera, light) && ok;
             ok = TestBlendedViews(graphics, world, target, pipeline, camera, light) && ok;
             ok = TestCrossfadeDither(app, graphics, world, target, pipeline, camera, light) && ok;
+            ok = TestBatchModelRendering(app, graphics, world, target, camera, light) && ok;
         }
     }
 

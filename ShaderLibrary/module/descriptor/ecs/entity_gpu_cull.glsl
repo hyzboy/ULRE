@@ -559,7 +559,9 @@ uint emit_bucket_instance(const uint blk,
                           const uint meshlet_count,
                           const uint part_row,
                           const uint meshlet_first,
-                          const uint entity_index)
+                          const uint entity_index,
+                          const bool has_custom_override,
+                          const vec4 custom_override)
 {
     const uint input_block_base = blk * pc.batch_block_stride;
     const uint output_block_base = output_stream * pc.batch_block_stride;
@@ -748,8 +750,9 @@ uint emit_bucket_instance(const uint blk,
     //   `stage_common_head.glsl` 的 `ResolveInstanceCustomColor` 同一口径）。
     if (custom_data_addr != uint64_t(0))
     {
-        vec4 custom_color = vec4(1.0, 1.0, 1.0, 1.0);
-        if (entity.custom_data_index != 0u && global_addresses.addr_instance_custom_data != uint64_t(0))
+        vec4 custom_color = has_custom_override ? custom_override : vec4(1.0, 1.0, 1.0, 1.0);
+        if (!has_custom_override && entity.custom_data_index != 0u
+            && global_addresses.addr_instance_custom_data != uint64_t(0))
         {
             custom_color = instance_custom_data_pool[entity.custom_data_index].custom_color;
         }
@@ -809,6 +812,28 @@ uint select_lod_template_id(const uint base_template_id,
     return base_template_id;
 }
 
+struct ModelBatchEntityDescData
+{
+    uint64_t matrix_addr;
+    uint matrix_offset;
+    uint matrix_count;
+    uint64_t custom_addr;
+    uint custom_offset;
+    uint flags;
+};
+layout(buffer_reference, scalar, buffer_reference_align=16) buffer ModelBatchEntityDescRef
+{
+    ModelBatchEntityDescData rows[];
+};
+layout(buffer_reference, scalar, buffer_reference_align=16) buffer ModelBatchMat4Ref
+{
+    mat4 rows[];
+};
+layout(buffer_reference, scalar, buffer_reference_align=16) buffer ModelBatchVec4Ref
+{
+    vec4 rows[];
+};
+
 // ── T3.1：模板实体逐部件展开 ────────────────────────────────────────────────
 // 一个实体 = 一个模板实例；模板下的每个部件各自落**一个实例**（不产生新命令 ⇒
 // 绘制侧命令数仍由 CPU 决定，唯一变化是 `groupCountY` 变大）。
@@ -821,7 +846,7 @@ void expand_template_entity(const uint blk,
                             const uint entity_slot,
                             const EntityGPUData entity,
                             const RenderItemDescriptor ids_blk,
-                            const mat4 root_l2w,
+                            const mat4 entity_root_l2w,
                             const uint transform_id,
                             const uint64_t group_bucket_addr,
                             const uint arena_flags,
@@ -857,10 +882,47 @@ void expand_template_entity(const uint blk,
     if (tpl.part_count == 0u || tpl.part_offset == 0u)
         return;
 
+    ModelBatchEntityDescData batch_desc = ModelBatchEntityDescData(uint64_t(0), 0u, 0u, uint64_t(0), 0u, 0u);
+    if (arena.batch_entity_desc_addr != uint64_t(0))
+        batch_desc = ModelBatchEntityDescRef(arena.batch_entity_desc_addr).rows[entity_slot];
+    const bool is_batch = batch_desc.matrix_count > 0u;
+    const uint instance_count = is_batch ? batch_desc.matrix_count : 1u;
+    const uint64_t batch_color_base = arena.batch_matrix_addr
+        + uint64_t(arena.batch_matrix_capacity) * uint64_t(64);
+
+    for (uint batch_index = 0u; batch_index < instance_count; ++batch_index)
+    {
+    mat4 root_l2w = entity_root_l2w;
+    if (is_batch)
+    {
+        if (batch_desc.matrix_addr != uint64_t(0))
+            root_l2w = ModelBatchMat4Ref(batch_desc.matrix_addr).rows[batch_index];
+        else if (arena.batch_matrix_addr != uint64_t(0)
+              && batch_desc.matrix_offset + batch_index < arena.batch_matrix_capacity)
+            root_l2w = ModelBatchMat4Ref(arena.batch_matrix_addr).rows[batch_desc.matrix_offset + batch_index];
+        else
+            continue;
+    }
+    vec4 custom_override = vec4(1.0);
+    bool has_custom_override = false;
+    if (is_batch)
+    {
+        if (batch_desc.custom_addr != uint64_t(0))
+        {
+            custom_override = ModelBatchVec4Ref(batch_desc.custom_addr).rows[batch_index];
+            has_custom_override = true;
+        }
+        else if (arena.batch_matrix_addr != uint64_t(0)
+              && batch_desc.custom_offset + batch_index < arena.batch_matrix_capacity)
+        {
+            custom_override = ModelBatchVec4Ref(batch_color_base).rows[batch_desc.custom_offset + batch_index];
+            has_custom_override = true;
+        }
+    }
     const uint prev_transform_id = (entity.prev_transform_id != 0u)
                                        ? entity.prev_transform_id
                                        : transform_id;
-    const mat4 prev_root_l2w = l2w_world.mats[prev_transform_id];
+    const mat4 prev_root_l2w = is_batch ? root_l2w : l2w_world.mats[prev_transform_id];
 
     // ── 粗包围球（世界空间）：LOD 选级 / 粗剔除共用 ──────────────────────
     // `local_bound_center_radius.w < 0` = 模板未填包围体 ⇒ 不做距离判断。
@@ -956,7 +1018,7 @@ void expand_template_entity(const uint blk,
         const uint part_row = tpl.part_offset + p;
         const ModelPartRowData part = model_parts[part_row];
         const bool was_visible =
-            (two_phase_early || two_phase_late)
+            (!is_batch && (two_phase_early || two_phase_late))
                 ? part_history_was_visible(arena.part_history_read_addr,
                                            arena.history_flags,
                                            entity_slot,
@@ -1110,12 +1172,13 @@ void expand_template_entity(const uint blk,
         }
 
         if (two_phase_early
-            && (!history_valid || !was_visible || !depth_eligible))
+            && (is_batch || !history_valid || !was_visible || !depth_eligible))
             continue;
 
         if (two_phase_late && depth_eligible)
         {
-            part_history_mark_visible(arena.part_history_write_addr,
+            if (!is_batch)
+                part_history_mark_visible(arena.part_history_write_addr,
                                       entity_slot,
                                       entity.entity_generation,
                                       p,
@@ -1163,7 +1226,10 @@ void expand_template_entity(const uint blk,
                              part.meshlet_count,
                              part_row,
                              part.meshlet_offset,
-                             entity_slot);
+                             entity_slot,
+                             has_custom_override,
+                             custom_override);
+    }
     }
 }
 
@@ -1523,5 +1589,5 @@ void main()
     emit_bucket_instance(blk, output_stream, batch, cur_batch_count, geometry_id, transform_id,
                          entity, ids_blk.material_id, ids_blk.texture_id,
                          false, mat4(1.0), mat4(1.0), 0u, 0u, custom_data_addr,
-                         0u, 0u, 0u, entity_index);
+                         0u, 0u, 0u, entity_index, false, vec4(1.0));
 }

@@ -162,7 +162,8 @@ namespace hgl
               static_cast<uint32_t>(StrategyFact::ShadowPass),
               static_cast<uint32_t>(StrategyFact::CastShadow)
             | static_cast<uint32_t>(StrategyFact::InShadowRange),
-              ComponentTypeBit(ComponentType::GPUModelRef) },
+              ComponentTypeBit(ComponentType::GPUModelRef)
+            | ComponentTypeBit(ComponentType::GPUInstancedModelBatch) },
 
             // 「材质缺失 ⇒ 取保底（错误）材质」：用 **forbidden_facts 表达“缺失”**，
             // 于是它仍是表可查的需求位而不是特例 if。种类与根颜色由 mtl 侧
@@ -178,14 +179,16 @@ namespace hgl
               ComponentTypeBit(ComponentType::Geometry),
               static_cast<uint32_t>(StrategyFact::CastShadow),
               0, 0, 0,
-              ComponentTypeBit(ComponentType::GPUModelRef) },
+              ComponentTypeBit(ComponentType::GPUModelRef)
+            | ComponentTypeBit(ComponentType::GPUInstancedModelBatch) },
 
             // 接收阴影也是能力位
             { RenderNeed::ShadowReceiver,
               ComponentTypeBit(ComponentType::Geometry),
               static_cast<uint32_t>(StrategyFact::ReceiveShadow),
               0, 0, 0,
-              ComponentTypeBit(ComponentType::GPUModelRef) },
+              ComponentTypeBit(ComponentType::GPUModelRef)
+            | ComponentTypeBit(ComponentType::GPUInstancedModelBatch) },
 
             // EarlyZ：有几何即可（预留，暂不驱动任何路径）
             { RenderNeed::EarlyZ,

@@ -6,6 +6,7 @@
 #include<hgl/ecs/components/GeometryData.h>
 #include<hgl/ecs/components/ShadowProxy.h>
 #include<hgl/ecs/components/GPUModelRefComponent.h>
+#include<hgl/ecs/components/GPUInstancedModelBatchComponent.h>
 #include<hgl/ecs/support/pipeline/PrimitiveState.h>
 #include<hgl/ecs/support/storage/FrameProfiler.h>
 #include<cmath>
@@ -125,8 +126,11 @@ namespace hgl::ecs
                 return false;
 
             const GPUModelRefComponent *ref = entity->GetComponent<GPUModelRefComponent>();
-
-            return ref && ref->GetTemplateID() != scene::ssbo::kInvalidModelTemplateID;
+            if (ref && ref->GetTemplateID() != scene::ssbo::kInvalidModelTemplateID)
+                return true;
+            const GPUInstancedModelBatchComponent *batch =
+                entity->GetComponent<GPUInstancedModelBatchComponent>();
+            return batch && batch->template_id != 0u && batch->GetInstanceCount() > 0u;
         }
 
         /// 实体 + 世界 ⇒ 收集策略（表是唯一判据）
@@ -268,19 +272,28 @@ namespace hgl::ecs
                     continue;
             }
 
+            const GPUInstancedModelBatchComponent *scan_batch =
+                entity->GetComponent<GPUInstancedModelBatchComponent>();
+            const bool is_batch_carrier = scan_batch && scan_batch->template_id != 0u
+                && scan_batch->GetInstanceCount() > 0u;
             // 阶段 1：在进入收集主循环之前，确保所有有效渲染几何实体已绑定单图元模型模板
-            if (ambient_provider_changed)
+            if (!is_batch_carrier)
             {
-                const auto *ref = entity->GetComponent<GPUModelRefComponent>();
-                if (!ref || ref->IsAutomaticallyNormalized())
-                    world->RenderData().GetOrCreateMaterialRuntimeSlot(entity->GetEntityID()).program_dirty = true;
+                if (ambient_provider_changed)
+                {
+                    const auto *ref = entity->GetComponent<GPUModelRefComponent>();
+                    if (!ref || ref->IsAutomaticallyNormalized())
+                        world->RenderData().GetOrCreateMaterialRuntimeSlot(entity->GetEntityID()).program_dirty = true;
+                }
+                if (!EnsurePrimitiveModelTemplate(entity))
+                {
+                    state.any_material_work = true;
+                    state.any_pending_resources = true;
+                    state.failed_template_preparations.Add(entity);
+                }
             }
-            if (!EnsurePrimitiveModelTemplate(entity))
-            {
-                state.any_material_work = true;
-                state.any_pending_resources = true;
-                state.failed_template_preparations.Add(entity);
-            }
+            if (is_batch_carrier)
+                continue;
 
             // 阶段 1/2：模板载体实体（挂有效 GPUModelRefComponent）
             // 若在 ModelTemplateMaterialTable 中已注册绑定（自包含 Shading Groups），或无 GeometryData，

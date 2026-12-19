@@ -344,6 +344,13 @@ namespace hgl::ecs
         void ResetModelBucketBases(uint32_t pass_index)
         { model_group_routes.ResetPassEntityBases(pass_index); }
 
+        /// Model-instance batch CPU staging (one entry per entity slot).
+        void ResetModelBatches();
+        bool SetModelBatchMatrices(uint32_t entity_index, const math::Matrix4f *matrices,
+                                   uint32_t count, const math::Vector4f *custom_colors = nullptr);
+        bool SetModelBatchExternalMatrices(uint32_t entity_index, uint64_t matrix_addr,
+                                           uint32_t count, uint64_t custom_colors_addr = 0u);
+
         /// ── 阶段 1：二级「shading_group 组基址」表 ────────────────────────────
         ///
         /// 一级表（`SetModelBucketBase`）只给实体**一个**组基址，无法表达"同一实体的部件
@@ -561,9 +568,18 @@ namespace hgl::ecs
         static constexpr VkDeviceSize kExpansionHeaderBytes = scene::kModelExpansionHeaderBytes;
         static constexpr VkDeviceSize kExpansionGroupBucketOffset =
             kExpansionHeaderBytes + VkDeviceSize(scene::kModelExpansionMaxBucketBaseRows) * 4;
-        static constexpr VkDeviceSize kExpansionSlotBytes =
+        static constexpr VkDeviceSize kExpansionBatchDescOffset =
             kExpansionGroupBucketOffset + VkDeviceSize(scene::kModelExpansionMaxGroupBucketSlots) * sizeof(math::Vector4u);
+        static constexpr VkDeviceSize kExpansionBatchMatrixOffset =
+            kExpansionBatchDescOffset
+            + VkDeviceSize(scene::kModelExpansionBatchDescCount) * sizeof(scene::ModelBatchEntityDesc);
+        static constexpr VkDeviceSize kExpansionSlotBytes =
+            kExpansionBatchMatrixOffset
+            + VkDeviceSize(scene::kModelExpansionBatchMatrixCapacity) * sizeof(math::Matrix4f)
+            + VkDeviceSize(scene::kModelExpansionBatchMatrixCapacity) * sizeof(math::Vector4f);
         static_assert(sizeof(math::Vector4u) == 16u, "Group routes must match GLSL uvec4");
+        static_assert(kExpansionBatchDescOffset % 16u == 0u, "batch descriptors must be 16B aligned");
+        static_assert(kExpansionBatchMatrixOffset % 16u == 0u, "batch matrices must be 16B aligned");
 
         static_assert(kExpansionGroupBucketOffset % 16u == 0u,
                       "二级组基址表必须 16B 对齐（buffer_reference 取址承诺）");
@@ -617,6 +633,9 @@ namespace hgl::ecs
         vk::Buffer *expansion_arena_buffer_ = nullptr;  // kSlots × kExpansionSlotBytes
         uint64_t expansion_arena_addr_ = 0;
         bool     model_expansion_enabled_ = true;                ///< 展开分支使能（写 arena.flags）
+        ValueArray<scene::ModelBatchEntityDesc> model_batch_descs_;
+        ValueArray<math::Matrix4f> model_batch_matrices_;
+        ValueArray<math::Vector4f> model_batch_colors_;
 
         /// 实体 → 模板素材桶组基址（一级表）+ 二级 shading_group 组路由表。
         /// 下标/偏移规则**只**在 `ModelGroupRoutingTables` 内存在（分区唯一权威来源）。

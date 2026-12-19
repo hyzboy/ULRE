@@ -1,6 +1,7 @@
 #include <hgl/ecs/systems/render/collect/RenderCollectSystem.h>
 #include <hgl/ecs/core/Context.h>
 #include <hgl/ecs/components/GPUModelRefComponent.h>
+#include <hgl/ecs/components/GPUInstancedModelBatchComponent.h>
 #include <hgl/ecs/components/SkeletonAnimationComponent.h>
 #include <hgl/ecs/components/ShadowProxy.h>
 #include <hgl/ecs/support/pipeline/RenderStrategyParity.h>
@@ -39,6 +40,14 @@ namespace hgl::ecs
 
             is_template_carrier = (model_ref
                 && model_ref->GetTemplateID() != scene::ssbo::kInvalidModelTemplateID);
+            if (!is_template_carrier)
+            {
+                const GPUInstancedModelBatchComponent *model_batch =
+                    carrier_owner->GetComponent<GPUInstancedModelBatchComponent>();
+                is_template_carrier = (model_batch
+                    && model_batch->template_id != 0u
+                    && model_batch->GetInstanceCount() > 0u);
+            }
         }
 
         if (item)
@@ -163,6 +172,9 @@ namespace hgl::ecs
                 {
                     const GPUModelRefComponent *model_ref =
                         shadow_owner ? shadow_owner->GetComponent<GPUModelRefComponent>() : nullptr;
+                    const GPUInstancedModelBatchComponent *model_batch =
+                        (!model_ref && shadow_owner)
+                            ? shadow_owner->GetComponent<GPUInstancedModelBatchComponent>() : nullptr;
 
                     // T6.3：`custom_data_index` 是**裸行号**，发布前必须证明该行当前可用
                     // （非 0 哨兵、在容量内、仍 Active）。陈旧行号在这里被挡成 0（缺省），
@@ -189,8 +201,9 @@ namespace hgl::ecs
 
                     world->EntityRenderState().EntityGPU().SetModelFacts(
                         entity_id,
-                        model_ref ? model_ref->GetTemplateID() : 0u,
-                        model_ref ? model_ref->part_visibility_mask : 0ull,
+                        model_ref ? model_ref->GetTemplateID()
+                                  : (model_batch ? model_batch->template_id : 0u),
+                        model_ref ? model_ref->part_visibility_mask : ~0ull,
                         custom_data_row,
                         model_ref ? model_ref->prev_transform_id : 0u,
                         skel ? skel->bone_palette_offset : 0u);

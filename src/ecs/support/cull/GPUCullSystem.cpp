@@ -2210,6 +2210,62 @@ namespace hgl::ecs
 #endif
     }
 
+    void GPUCullSystem::ResetModelBatches()
+    {
+        model_batch_descs_.Resize(static_cast<int>(scene::kModelExpansionBatchDescCount));
+        if (model_batch_descs_.GetCount() > 0)
+            std::memset(model_batch_descs_.GetData(), 0,
+                        size_t(model_batch_descs_.GetCount()) * sizeof(scene::ModelBatchEntityDesc));
+        model_batch_matrices_.Clear();
+        model_batch_colors_.Clear();
+    }
+
+    bool GPUCullSystem::SetModelBatchMatrices(const uint32_t entity_index,
+                                              const math::Matrix4f *matrices,
+                                              const uint32_t count,
+                                              const math::Vector4f *custom_colors)
+    {
+        if (entity_index >= scene::kModelExpansionBatchDescCount || !matrices || count == 0u)
+            return false;
+        if (model_batch_descs_.GetCount() != static_cast<int>(scene::kModelExpansionBatchDescCount))
+            ResetModelBatches();
+        const uint32_t offset = static_cast<uint32_t>(model_batch_matrices_.GetCount());
+        if (static_cast<uint64_t>(offset) + count > scene::kModelExpansionBatchMatrixCapacity)
+            return false;
+        for (uint32_t i = 0u; i < count; ++i)
+            model_batch_matrices_.Add(matrices[i]);
+        const uint32_t color_offset = static_cast<uint32_t>(model_batch_colors_.GetCount());
+        for (uint32_t i = 0u; i < count; ++i)
+            model_batch_colors_.Add(custom_colors ? custom_colors[i] : math::Vector4f(1.0f, 1.0f, 1.0f, 1.0f));
+        scene::ModelBatchEntityDesc &desc = model_batch_descs_[static_cast<int>(entity_index)];
+        desc.matrix_addr = 0u;
+        desc.matrix_offset = offset;
+        desc.matrix_count = count;
+        desc.custom_addr = 0u;
+        desc.custom_offset = color_offset;
+        desc.flags = 0u;
+        return true;
+    }
+
+    bool GPUCullSystem::SetModelBatchExternalMatrices(const uint32_t entity_index,
+                                                      const uint64_t matrix_addr,
+                                                      const uint32_t count,
+                                                      const uint64_t custom_colors_addr)
+    {
+        if (entity_index >= scene::kModelExpansionBatchDescCount || matrix_addr == 0u || count == 0u)
+            return false;
+        if (model_batch_descs_.GetCount() != static_cast<int>(scene::kModelExpansionBatchDescCount))
+            ResetModelBatches();
+        scene::ModelBatchEntityDesc &desc = model_batch_descs_[static_cast<int>(entity_index)];
+        desc.matrix_addr = matrix_addr;
+        desc.matrix_offset = 0u;
+        desc.matrix_count = count;
+        desc.custom_addr = custom_colors_addr;
+        desc.custom_offset = 0u;
+        desc.flags = 1u;
+        return true;
+    }
+
     void GPUCullSystem::WriteModelExpansionArena(const uint32_t slot)    {
         constexpr VkDeviceSize kArenaSlotBytes = kExpansionSlotBytes;
         static bool s_map_warned = false;
@@ -2279,6 +2335,10 @@ namespace hgl::ecs
         arena.late_instance_sector_offset = kLateInstanceSectorOffset;
         arena.cluster_lod_early_addr = cluster_lod_.Address(slot, false);
         arena.cluster_lod_late_addr = cluster_lod_.Address(slot, true);
+        const uint64_t slot_addr = expansion_arena_addr_ + uint64_t(slot) * uint64_t(kExpansionSlotBytes);
+        arena.batch_entity_desc_addr = slot_addr + uint64_t(kExpansionBatchDescOffset);
+        arena.batch_matrix_addr = slot_addr + uint64_t(kExpansionBatchMatrixOffset);
+        arena.batch_matrix_capacity = scene::kModelExpansionBatchMatrixCapacity;
         if(late_meshlet_work_item_addr_)
         {
             arena.late_meshlet_work_items_addr =
@@ -2304,6 +2364,18 @@ namespace hgl::ecs
         if (const auto *src = model_group_routes.GroupRouteData())
             std::memcpy(base + kExpansionGroupBucketOffset, src,
                         size_t(scene::kModelExpansionMaxGroupBucketSlots) * sizeof(math::Vector4u));
+
+        if (model_batch_descs_.GetCount() == static_cast<int>(scene::kModelExpansionBatchDescCount))
+            std::memcpy(base + kExpansionBatchDescOffset, model_batch_descs_.GetData(),
+                        size_t(scene::kModelExpansionBatchDescCount) * sizeof(scene::ModelBatchEntityDesc));
+        if (model_batch_matrices_.GetCount() > 0)
+            std::memcpy(base + kExpansionBatchMatrixOffset, model_batch_matrices_.GetData(),
+                        size_t(model_batch_matrices_.GetCount()) * sizeof(math::Matrix4f));
+        const VkDeviceSize color_offset = kExpansionBatchMatrixOffset
+            + VkDeviceSize(scene::kModelExpansionBatchMatrixCapacity) * sizeof(math::Matrix4f);
+        if (model_batch_colors_.GetCount() > 0)
+            std::memcpy(base + color_offset, model_batch_colors_.GetData(),
+                        size_t(model_batch_colors_.GetCount()) * sizeof(math::Vector4f));
 
         buffer_manager_->UnmapDeviceBuffer(expansion_arena_handle_);
     }

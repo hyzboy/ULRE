@@ -282,6 +282,10 @@ table ModelExpansionArena
   shadow_l2w_base_row: uint;
   cluster_lod_early_addr: ulong;
   cluster_lod_late_addr: ulong;
+  batch_entity_desc_addr: ulong;
+  batch_matrix_addr: ulong;
+  batch_matrix_capacity: uint;
+  batch_padding: uint;
 }
 
 // inc/hgl/scene/ssbo/InstanceCustomData.h → InstanceCustomData

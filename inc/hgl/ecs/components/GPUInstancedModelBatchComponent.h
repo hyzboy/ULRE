@@ -32,6 +32,7 @@ namespace hgl::ecs
     {
         // ── 核心 ──────────────────────────────────────────────────────────
         uint32_t template_id = 0;   ///< 批次统一引用的模板池行 ID(0 = 无效)
+        uint32_t material_runtime_row = 0xFFFFFFFFu; ///< uses_instance_material 模板的共享材质行
 
         // ── CPU 权威实例矩阵(连续紧凑)───────────────────────────────────
         hgl::ValueArray<math::Matrix4f> cpu_matrices;

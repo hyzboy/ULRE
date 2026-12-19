@@ -908,6 +908,22 @@ namespace hgl::scene::generated
         {
             if (!detail::AsUnsigned(*v, out.cluster_lod_late_addr)) return false;
         }
+        if (const toml::value *v = detail::Find(table, "batch_entity_desc_addr"))
+        {
+            if (!detail::AsUnsigned(*v, out.batch_entity_desc_addr)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "batch_matrix_addr"))
+        {
+            if (!detail::AsUnsigned(*v, out.batch_matrix_addr)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "batch_matrix_capacity"))
+        {
+            if (!detail::AsUnsigned(*v, out.batch_matrix_capacity)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "batch_padding"))
+        {
+            if (!detail::AsUnsigned(*v, out.batch_padding)) return false;
+        }
         return true;
     }
 
@@ -1627,6 +1643,10 @@ namespace hgl::scene::generated
         t["shadow_l2w_base_row"] = detail::FromInteger(in.shadow_l2w_base_row);
         t["cluster_lod_early_addr"] = detail::FromInteger(in.cluster_lod_early_addr);
         t["cluster_lod_late_addr"] = detail::FromInteger(in.cluster_lod_late_addr);
+        t["batch_entity_desc_addr"] = detail::FromInteger(in.batch_entity_desc_addr);
+        t["batch_matrix_addr"] = detail::FromInteger(in.batch_matrix_addr);
+        t["batch_matrix_capacity"] = detail::FromInteger(in.batch_matrix_capacity);
+        t["batch_padding"] = detail::FromInteger(in.batch_padding);
         return toml::value(std::move(t));
     }
 
