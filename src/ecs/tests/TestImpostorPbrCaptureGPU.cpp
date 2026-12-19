@@ -575,9 +575,29 @@ int main()
                     ImpostorCaptureData lit_data;
                     ok = Check(lit_renderer->CaptureAll(lit_data, &lit_reason), "capture lit PBR") && ok;
                     ok = Check(!lit_data.HasChannel(ImpostorChannel::Depth), "PBR depth optional off") && ok;
-                    ok = Check(DiffImageBytes(data.GetChannel(ImpostorChannel::ShadedColor, 0), lit_data.GetChannel(ImpostorChannel::ShadedColor, 0)) > 16, "PBR shaded responds to light") && ok;
-                    ok = Check(DiffImageBytes(data.GetChannel(ImpostorChannel::BaseColor, 0), lit_data.GetChannel(ImpostorChannel::BaseColor, 0)) == 0, "PBR base unaffected by capture light") && ok;
-                    ok = Check(DiffImageBytes(data.GetChannel(ImpostorChannel::Normal, 0), lit_data.GetChannel(ImpostorChannel::Normal, 0)) == 0, "PBR normal unaffected by capture light") && ok;
+                    uint64_t shaded_diff = 0u;
+                    bool base_same = true;
+                    bool normal_same = true;
+                    const int lit_views = data.GetViewCount() < lit_data.GetViewCount()
+                                        ? data.GetViewCount() : lit_data.GetViewCount();
+                    for (int l = 0; l < lit_views; ++l)
+                    {
+                        const uint64_t layer_diff = DiffImageBytes(
+                            data.GetChannel(ImpostorChannel::ShadedColor, l),
+                            lit_data.GetChannel(ImpostorChannel::ShadedColor, l));
+                        shaded_diff += layer_diff;
+                        if (DiffImageBytes(data.GetChannel(ImpostorChannel::BaseColor, l),
+                                           lit_data.GetChannel(ImpostorChannel::BaseColor, l)) != 0)
+                            base_same = false;
+                        if (DiffImageBytes(data.GetChannel(ImpostorChannel::Normal, l),
+                                           lit_data.GetChannel(ImpostorChannel::Normal, l)) != 0)
+                            normal_same = false;
+                    }
+                    GLogInfo("[ImpostorPbrCaptureGPU] lit shaded diff across %d views = %llu",
+                             lit_views, static_cast<unsigned long long>(shaded_diff));
+                    ok = Check(shaded_diff > 16u, "PBR shaded responds to light") && ok;
+                    ok = Check(base_same, "PBR base unaffected by capture light") && ok;
+                    ok = Check(normal_same, "PBR normal unaffected by capture light") && ok;
                 }
             }
 
