@@ -537,6 +537,12 @@ namespace hgl::ecs
                 }
                 state.upload_state = ModelBatchUploadState::BorrowedExternal;
                 state.model_count = count;
+                // C3b: reserve GPU output for this batch and publish its decision
+                // range in the extension row; fail-closed if capacity is short.
+                const auto gpu_reservation = cull->ReserveModelBatchOutput(count, 1u);
+                if (gpu_reservation.result != ModelBatchReserveResult::Ok
+                 || !cull->BindModelBatchGpuOutput(entity_index, 0u, gpu_reservation))
+                    cull->InvalidateModelBatchExtension(entity_index);
                 continue;
             }
 
