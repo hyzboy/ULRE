@@ -197,6 +197,81 @@ namespace
         return true;
     }
 
+    bool WriteAtlasTex2D(const char *relative, const AnsiString &id,
+                         const uint32_t cell_w, const uint32_t cell_h,
+                         const uint32_t cols, const uint32_t rows,
+                         const uint8_t (*colors)[4], ManifestWriter &manifest)
+    {
+        TextureFileHeader header{};
+        mem_copy(header.id_str, reinterpret_cast<const uint8_t *>("Texture"), 7u);
+        header.version = 0u;
+        header.type = static_cast<uint8_t>(VK_IMAGE_VIEW_TYPE_2D);
+        header.width = cell_w * cols;
+        header.height = cell_h * rows;
+        header.layers = 1u;
+        header.mipmaps = 1u;
+        header.pixel_format.channels = 4u;
+        header.pixel_format.colors[0] = 'R';
+        header.pixel_format.colors[1] = 'G';
+        header.pixel_format.colors[2] = 'B';
+        header.pixel_format.colors[3] = 'A';
+        header.pixel_format.bits[0] = 8u;
+        header.pixel_format.bits[1] = 8u;
+        header.pixel_format.bits[2] = 8u;
+        header.pixel_format.bits[3] = 8u;
+        header.pixel_format.datatype = static_cast<uint8_t>(hgl::vk::VulkanBaseType::UNORM);
+        ValueArray<uint8_t> pixels;
+        pixels.Resize(static_cast<int>(header.width * header.height * 4u));
+        uint8_t *dst = pixels.GetData();
+        for (uint32_t y = 0u; y < header.height; ++y)
+        {
+            for (uint32_t x = 0u; x < header.width; ++x)
+            {
+                const uint32_t cell = (y / cell_h) * cols + (x / cell_w);
+                const uint8_t *src = colors[cell];
+                const size_t offset = (static_cast<size_t>(y) * header.width + x) * 4u;
+                dst[offset + 0u] = src[0];
+                dst[offset + 1u] = src[1];
+                dst[offset + 2u] = src[2];
+                dst[offset + 3u] = src[3];
+            }
+        }
+        io::OpenFileOutputStream os(RootPath(relative), io::FileOpenMode::CreateTrunc);
+        if (!os || os->Write(&header, sizeof(header)) != sizeof(header)
+         || os->Write(pixels.GetData(), pixels.GetCount()) != pixels.GetCount())
+            return false;
+        AnsiString logical = relative;
+        manifest.Add("tex", logical, relative, id);
+        return true;
+    }
+
+    void AddAtlasSourceChannel(ImpostorSourceData &source, const ImpostorChannel channel,
+                               const AnsiString &atlas_uri, const AnsiString &atlas_id,
+                               const char *content_hash, const uint32_t width, const uint32_t height,
+                               const uint32_t cols, const uint32_t rows, const uint32_t views)
+    {
+        ImpostorSourceChannel *ch = source.channels.Create();
+        ch->channel = channel;
+        ch->storage = ImpostorStorageKind::Atlas2D;
+        ch->array_uri = atlas_uri;
+        ch->array_guid = atlas_id;
+        ch->format = "RGBA8UN";
+        ch->width = width;
+        ch->height = height;
+        ch->mipmaps = 1u;
+        ch->mip_policy = "source";
+        ch->layer_count = views;
+        ch->atlas_columns = cols;
+        ch->atlas_rows = rows;
+        ch->content_hash = content_hash;
+        for (uint32_t v = 0u; v < views; ++v)
+        {
+            ImpostorSourceLayerRef *layer = ch->layers.Create();
+            layer->guid = atlas_id;
+            layer->content_hash = content_hash;
+        }
+    }
+
     bool WriteArray(const char *relative, const AnsiString &array_id, const char *layer_name,
                     const AnsiString &layer_guid, ManifestWriter &manifest)
     {
@@ -426,6 +501,41 @@ namespace
                 return false;
         }
 
+        // Hand-authored-style 2D atlas: 4 views packed row-major in a 2x2 RGBA8 atlas.
+        const AnsiString atlas_tex = MakeId(0x180u, 0u);
+        const AnsiString atlas_asset = MakeId(0x180u, 2u);
+        const uint8_t atlas_colors[4][4] = {
+            { 210u, 40u, 20u, 255u }, { 30u, 200u, 40u, 255u },
+            { 20u, 50u, 210u, 255u }, { 200u, 180u, 20u, 255u },
+        };
+        if (!WriteAtlasTex2D("tex/views.Tex2D", atlas_tex, kTexSize, kTexSize,
+                             2u, 2u, atlas_colors, manifest))
+            return false;
+        {
+            ImpostorSourceData source;
+            InitSourceBase(source, atlas_asset, "AtlasHelmet", ImpostorMaterialMode::FixedColor,
+                           ImpostorDepthEncoding::None);
+            source.azimuth_count = 4u;
+            AddAtlasSourceChannel(source, ImpostorChannel::ShadedColor,
+                "tex2d:pack(impgpu):tex/views", atlas_tex, "a7a7", kTexSize, kTexSize,
+                2u, 2u, 4u);
+            if (!WriteImpostorAsset(source, "imp/atlas.imp.fb", manifest, atlas_asset, "imp/atlas"))
+                return false;
+        }
+        // Atlas whose decoded texture dimensions do not match columns*cells.
+        {
+            ImpostorSourceData source;
+            InitSourceBase(source, MakeId(0x181u, 2u), "BadAtlas", ImpostorMaterialMode::FixedColor,
+                           ImpostorDepthEncoding::None);
+            source.azimuth_count = 4u;
+            AddAtlasSourceChannel(source, ImpostorChannel::ShadedColor,
+                "tex2d:pack(impgpu):tex/views", atlas_tex, "a7a7", kTexSize, kTexSize,
+                4u, 1u, 4u);
+            if (!WriteImpostorAsset(source, "imp/badatlas.imp.fb", manifest,
+                                    MakeId(0x181u, 2u), "imp/badatlas"))
+                return false;
+        }
+
         // PBR + 8-bit depth asset: six required channels.
         const ImpostorChannel required[kImpostorChannelCount] = {
             ImpostorChannel::ShadedColor, ImpostorChannel::BaseColor, ImpostorChannel::Normal,
@@ -547,17 +657,20 @@ namespace
                               IRenderTarget *target, const SharedPtr<ImpostorSnapshot> &snapshot,
                               const uint8_t expected_r, const uint8_t expected_g, const uint8_t expected_b,
                               LightSystem *light, const float tolerance, const bool require_red_dominant,
-                              const char *label)
+                              const char *label, const int view_index = 0)
     {
         bool ok = Check(snapshot && snapshot->IsValid(), "snapshot invalid before render");
         if (!ok)
+            return false;
+        if (!Check(view_index >= 0 && view_index < snapshot->layout.views.GetCount(),
+                   "requested snapshot view missing"))
             return false;
         ImpostorBillboardBatch batch(graphics, pipeline, snapshot, label, 1u);
         const glm::mat4 model = glm::scale(glm::mat4(1.0f), glm::vec3(2.0f));
         ok = Check(batch.IsValid() && batch.AddInstance(model) == 0u, "batch create/add failed") && ok;
         if (!ok)
             return false;
-        const ImpostorCaptureView &view = snapshot->layout.views[0];
+        const ImpostorCaptureView &view = snapshot->layout.views[view_index];
         ImpostorBillboardCamera billboard;
         billboard.position = view.direction * 8.0f;
         billboard.forward = -view.direction;
@@ -626,6 +739,30 @@ namespace
         ok = RenderLoaderSnapshot(graphics, world, pipeline, camera, target, fixed_snapshot,
                                   220u, 40u, 20u, nullptr, 30.0f, false, "BakedFixed") && ok;
 
+        // Atlas2D: synchronously repacked into a runtime array for GPU sampling; every view cell
+        // is read from its row-major atlas slot, including the last row/column.
+        ok = Check(loader.Start("imp:pack(impgpu):imp/atlas"), "start atlas loader") && ok;
+        ok = Check(loader.GetState() == ImpostorAssetLoadState::Loading && !loader.GetSnapshot()
+                && loader.GetReadyChannelCount() == 0u,
+                   "atlas loader starts without partial channels") && ok;
+        ok = Check(loader.Update() == ImpostorAssetLoadState::Ready
+                && loader.GetSnapshot() && loader.GetSnapshot()->IsValid()
+                && loader.GetSnapshot()->borrowed_channels
+                && loader.GetSnapshot()->owned_channels[static_cast<uint32_t>(ImpostorChannel::ShadedColor)],
+                   "atlas loader publishes owned repacked array") && ok;
+        SharedPtr<ImpostorSnapshot> atlas_snapshot = loader.GetSnapshot();
+        ok = RenderLoaderSnapshot(graphics, world, pipeline, camera, target, atlas_snapshot,
+                                  210u, 40u, 20u, nullptr, 30.0f, false, "AtlasCell0", 0) && ok;
+        ok = RenderLoaderSnapshot(graphics, world, pipeline, camera, target, atlas_snapshot,
+                                  30u, 200u, 40u, nullptr, 30.0f, false, "AtlasCell1", 1) && ok;
+        ok = RenderLoaderSnapshot(graphics, world, pipeline, camera, target, atlas_snapshot,
+                                  200u, 180u, 20u, nullptr, 30.0f, false, "AtlasCell3", 3) && ok;
+        // Dropping the loader's snapshot must destroy the owned repacked array and reset to Idle.
+        atlas_snapshot = nullptr;
+        loader.Shutdown();
+        ok = Check(loader.GetState() == ImpostorAssetLoadState::Idle
+                && loader.GetSnapshot() == nullptr, "atlas loader shutdown retires owned array") && ok;
+
         // PBR + depth mode: loader publishes all six channels together and renders forward-lit.
         ok = Check(loader.Start("imp:pack(impgpu):imp/pbr"), "start pbr loader") && ok;
         ok = Check(loader.GetState() == ImpostorAssetLoadState::Loading && !loader.GetSnapshot(),
@@ -663,6 +800,12 @@ namespace
                 && loader.GetReason() != ImpostorStatusReason::None
                 && loader.GetSnapshot() == nullptr && !loader.GetError().IsEmpty(),
                    "missing baked asset fails with fallback state") && ok;
+
+        ok = Check(!loader.Start("imp:pack(impgpu):imp/badatlas")
+                && loader.GetState() == ImpostorAssetLoadState::Failed
+                && loader.GetReason() == ImpostorStatusReason::InvalidSpec
+                && loader.GetSnapshot() == nullptr,
+                   "atlas dimensions/grid mismatch fails without snapshot") && ok;
 
         ok = Check(!loader.Start("imp:pack(impgpu):imp/badwidth")
                 && loader.GetState() == ImpostorAssetLoadState::Failed

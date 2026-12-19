@@ -1885,6 +1885,9 @@ namespace
     {
         AnsiString text;
         AppendCanonicalString(text, "array_guid", channel.array_guid);
+        AppendCanonicalInt(text, "storage", static_cast<int64_t>(channel.storage));
+        AppendCanonicalInt(text, "atlas_columns", channel.atlas_columns);
+        AppendCanonicalInt(text, "atlas_rows", channel.atlas_rows);
         AppendCanonicalString(text, "format", channel.format);
         AppendCanonicalInt(text, "width", channel.width);
         AppendCanonicalInt(text, "height", channel.height);
@@ -2114,116 +2117,214 @@ namespace
                 error = "impostor channel entry is invalid";
                 return false;
             }
-            AnsiString ref = ch->array_uri;
-            if (StartsWithNoCase(ref, "texarray:"))
-                ref = ref.SubString(9);
-            AssetID array_id;
-            AnsiString array_owner_name;
-            if (!ResolveAssetID(ref, AssetType::TextureArray, source_rel, mount, mounts,
-                                array_id, error, &array_owner_name))
+            if (ch->storage == ImpostorStorageKind::Atlas2D)
             {
-                error = AnsiString("impostor channel[") + AnsiString::numberOf(static_cast<uint>(i))
-                      + "] array cannot resolve: " + error;
-                return false;
-            }
-            MountWork *array_mount = FindMount(mounts, array_owner_name);
-            if (!array_mount)
-            {
-                error = "impostor channel array owner mount is absent";
-                return false;
-            }
-            AssetIndexEntry array_entry;
-            if (!array_mount->index.FindByID(array_id, array_entry)
-                || array_entry.type != AssetType::TextureArray)
-            {
-                error = "impostor channel array is absent from index";
-                return false;
-            }
-            TextureArraySpec array_spec;
-            if (!LoadImpostorArraySpec(*array_mount, array_entry, array_spec, error))
-                return false;
-            const AnsiString array_guid = array_entry.id.ToString();
-            const AnsiString expected_format = GetImpostorChannelAssetFormat(ch->channel);
-            if (array_spec.width != out.source.width || array_spec.height != out.source.height)
-            {
-                error = "impostor channel array dimensions do not match asset dimensions";
-                return false;
-            }
-            if (array_spec.format != expected_format)
-            {
-                error = AnsiString("impostor channel array format mismatch: expected ")
-                      + expected_format + ", got " + array_spec.format;
-                return false;
-            }
-            if (array_spec.layers.GetCount() != view_count)
-            {
-                error = "impostor channel array layer count does not match view count";
-                return false;
-            }
-
-            const bool metadata_changed = ch->array_guid != array_guid
-                || ch->format != array_spec.format
-                || ch->width != array_spec.width || ch->height != array_spec.height
-                || ch->mipmaps != array_spec.mipmaps
-                || ch->mip_policy != array_spec.mip_policy
-                || ch->layer_count != static_cast<uint32_t>(view_count)
-                || ch->layers.GetCount() != view_count;
-            if (metadata_changed)
-                out.changed = true;
-            ch->array_guid = array_guid;
-            ch->format = array_spec.format;
-            ch->width = array_spec.width;
-            ch->height = array_spec.height;
-            ch->mipmaps = array_spec.mipmaps;
-            ch->mip_policy = array_spec.mip_policy;
-            ch->layer_count = static_cast<uint32_t>(view_count);
-
-            ManagedArray<ImpostorSourceLayerRef> new_layers;
-            for (int l = 0; l < array_spec.layers.GetCount(); ++l)
-            {
-                const TextureArrayLayerSpec *layer = array_spec.layers[l];
-                AssetID layer_id;
-                if (!layer || layer->guid.IsEmpty()
-                 || !hgl::asset::AssetID::Parse(layer->guid, layer_id))
+                if (ch->atlas_columns == 0u || ch->atlas_rows == 0u
+                 || static_cast<uint64_t>(ch->atlas_columns) * ch->atlas_rows
+                        < static_cast<uint64_t>(view_count))
                 {
-                    error = "impostor channel array layer GUID is missing/invalid; run AssetBakeTool --sync-texarray first";
+                    error = "impostor atlas grid does not cover all views";
                     return false;
                 }
-                AssetIndexEntry texture_entry;
-                MountWork *texture_mount = nullptr;
-                if (!FindAssetEntryByID(mounts, layer_id, AssetType::Texture,
-                                        texture_entry, texture_mount))
+                AnsiString ref = ch->array_uri;
+                if (StartsWithNoCase(ref, "tex2d:"))
+                    ref = ref.SubString(6);
+                AssetID atlas_id;
+                AnsiString atlas_owner_name;
+                if (!ResolveAssetID(ref, AssetType::Texture, source_rel, mount, mounts,
+                                    atlas_id, error, &atlas_owner_name))
                 {
-                    error = "impostor channel array layer texture is absent from index";
+                    error = AnsiString("impostor channel[") + AnsiString::numberOf(static_cast<uint>(i))
+                          + "] atlas texture cannot resolve: " + error;
                     return false;
                 }
-                const OSString texture_path = hgl::filesystem::JoinPathWithFilename(
-                    texture_mount->root, ToOS(texture_entry.physical_path));
-                AnsiString layer_digest;
-                if (!ComputeFileContentHash(texture_path, algorithm, layer_digest, &error))
+                MountWork *atlas_mount = FindMount(mounts, atlas_owner_name);
+                if (!atlas_mount)
                 {
-                    error = AnsiString("impostor channel array layer hash failed: ") + error;
+                    error = "impostor atlas texture owner mount is absent";
                     return false;
                 }
-                if (!layer->content_hash.IsEmpty() && layer->content_hash != layer_digest)
+                AssetIndexEntry atlas_entry;
+                if (!atlas_mount->index.FindByID(atlas_id, atlas_entry)
+                 || atlas_entry.type != AssetType::Texture)
                 {
-                    error = "texture array layer content hash is stale; run AssetBakeTool --sync-texarray first";
+                    error = "impostor atlas texture is absent from index";
                     return false;
                 }
-                if (l < ch->layers.GetCount()
-                 && (ch->layers[l]->guid != layer->guid
-                  || ch->layers[l]->content_hash != layer_digest))
+                const OSString atlas_path = hgl::filesystem::JoinPathWithFilename(
+                    atlas_mount->root, ToOS(atlas_entry.physical_path));
+                ValueArray<uint8_t> atlas_bytes;
+                if (!ReadWholeFile(atlas_path, atlas_bytes, error))
+                    return false;
+                TextureFileHeader atlas_header{};
+                VkFormat atlas_format = VK_FORMAT_UNDEFINED;
+                uint32 atlas_zero = 0u, atlas_total = 0u;
+                const uint64_t expected_atlas_width = static_cast<uint64_t>(out.source.width)
+                    * ch->atlas_columns;
+                const uint64_t expected_atlas_height = static_cast<uint64_t>(out.source.height)
+                    * ch->atlas_rows;
+                if (!DecodeTexture2DFromFileBytes(atlas_bytes.GetData(), atlas_bytes.GetCount(),
+                        atlas_header, atlas_format, atlas_zero, atlas_total)
+                 || atlas_header.layers != 1u || atlas_header.mipmaps != 1u
+                 || atlas_header.width != expected_atlas_width
+                 || atlas_header.height != expected_atlas_height
+                 || atlas_format != PF_RGBA8UN
+                 || atlas_zero < expected_atlas_width * expected_atlas_height * 4u
+                 || static_cast<uint64_t>(atlas_bytes.GetCount()) <
+                    static_cast<uint64_t>(TextureFileHeaderLength) + atlas_zero)
+                {
+                    error = "impostor atlas texture must be single-layer single-mip RGBA8UN with "
+                            "complete grid dimensions cell size * atlas_columns/rows";
+                    return false;
+                }
+                AnsiString atlas_digest;
+                if (!ComputeFileContentHash(atlas_path, algorithm, atlas_digest, &error))
+                {
+                    error = AnsiString("impostor atlas texture hash failed: ") + error;
+                    return false;
+                }
+                const AnsiString atlas_guid = atlas_entry.id.ToString();
+                const bool metadata_changed = ch->array_guid != atlas_guid
+                    || ch->format != "RGBA8UN"
+                    || ch->width != out.source.width || ch->height != out.source.height
+                    || ch->mipmaps != 1u || ch->mip_policy != "source"
+                    || ch->layer_count != static_cast<uint32_t>(view_count)
+                    || ch->layers.GetCount() != view_count;
+                if (metadata_changed)
                     out.changed = true;
-                ImpostorSourceLayerRef *dst = new_layers.Create();
-                dst->guid = layer->guid;
-                dst->content_hash = layer_digest;
+                ch->array_guid = atlas_guid;
+                ch->format = "RGBA8UN";
+                ch->width = out.source.width;
+                ch->height = out.source.height;
+                ch->mipmaps = 1u;
+                ch->mip_policy = "source";
+                ch->layer_count = static_cast<uint32_t>(view_count);
+                for (int l = 0; l < ch->layers.GetCount(); ++l)
+                    if (ch->layers[l]
+                     && (ch->layers[l]->guid != atlas_guid
+                      || ch->layers[l]->content_hash != atlas_digest))
+                        out.changed = true;
+                ch->layers.Clear();
+                for (int l = 0; l < view_count; ++l)
+                {
+                    ImpostorSourceLayerRef *dst = ch->layers.Create();
+                    dst->guid = atlas_guid;
+                    dst->content_hash = atlas_digest;
+                }
             }
-            ch->layers.Clear();
-            for (int l = 0; l < new_layers.GetCount(); ++l)
+            else
             {
-                ImpostorSourceLayerRef *dst = ch->layers.Create();
-                dst->guid = new_layers[l]->guid;
-                dst->content_hash = new_layers[l]->content_hash;
+                AnsiString ref = ch->array_uri;
+                if (StartsWithNoCase(ref, "texarray:"))
+                    ref = ref.SubString(9);
+                AssetID array_id;
+                AnsiString array_owner_name;
+                if (!ResolveAssetID(ref, AssetType::TextureArray, source_rel, mount, mounts,
+                                    array_id, error, &array_owner_name))
+                {
+                    error = AnsiString("impostor channel[") + AnsiString::numberOf(static_cast<uint>(i))
+                          + "] array cannot resolve: " + error;
+                    return false;
+                }
+                MountWork *array_mount = FindMount(mounts, array_owner_name);
+                if (!array_mount)
+                {
+                    error = "impostor channel array owner mount is absent";
+                    return false;
+                }
+                AssetIndexEntry array_entry;
+                if (!array_mount->index.FindByID(array_id, array_entry)
+                    || array_entry.type != AssetType::TextureArray)
+                {
+                    error = "impostor channel array is absent from index";
+                    return false;
+                }
+                TextureArraySpec array_spec;
+                if (!LoadImpostorArraySpec(*array_mount, array_entry, array_spec, error))
+                    return false;
+                const AnsiString array_guid = array_entry.id.ToString();
+                const AnsiString expected_format = GetImpostorChannelAssetFormat(ch->channel);
+                if (array_spec.width != out.source.width || array_spec.height != out.source.height)
+                {
+                    error = "impostor channel array dimensions do not match asset dimensions";
+                    return false;
+                }
+                if (array_spec.format != expected_format)
+                {
+                    error = AnsiString("impostor channel array format mismatch: expected ")
+                          + expected_format + ", got " + array_spec.format;
+                    return false;
+                }
+                if (array_spec.layers.GetCount() != view_count)
+                {
+                    error = "impostor channel array layer count does not match view count";
+                    return false;
+                }
+
+                const bool metadata_changed = ch->array_guid != array_guid
+                    || ch->format != array_spec.format
+                    || ch->width != array_spec.width || ch->height != array_spec.height
+                    || ch->mipmaps != array_spec.mipmaps
+                    || ch->mip_policy != array_spec.mip_policy
+                    || ch->layer_count != static_cast<uint32_t>(view_count)
+                    || ch->layers.GetCount() != view_count;
+                if (metadata_changed)
+                    out.changed = true;
+                ch->array_guid = array_guid;
+                ch->format = array_spec.format;
+                ch->width = array_spec.width;
+                ch->height = array_spec.height;
+                ch->mipmaps = array_spec.mipmaps;
+                ch->mip_policy = array_spec.mip_policy;
+                ch->layer_count = static_cast<uint32_t>(view_count);
+
+                ManagedArray<ImpostorSourceLayerRef> new_layers;
+                for (int l = 0; l < array_spec.layers.GetCount(); ++l)
+                {
+                    const TextureArrayLayerSpec *layer = array_spec.layers[l];
+                    AssetID layer_id;
+                    if (!layer || layer->guid.IsEmpty()
+                     || !hgl::asset::AssetID::Parse(layer->guid, layer_id))
+                    {
+                        error = "impostor channel array layer GUID is missing/invalid; run AssetBakeTool --sync-texarray first";
+                        return false;
+                    }
+                    AssetIndexEntry texture_entry;
+                    MountWork *texture_mount = nullptr;
+                    if (!FindAssetEntryByID(mounts, layer_id, AssetType::Texture,
+                                            texture_entry, texture_mount))
+                    {
+                        error = "impostor channel array layer texture is absent from index";
+                        return false;
+                    }
+                    const OSString texture_path = hgl::filesystem::JoinPathWithFilename(
+                        texture_mount->root, ToOS(texture_entry.physical_path));
+                    AnsiString layer_digest;
+                    if (!ComputeFileContentHash(texture_path, algorithm, layer_digest, &error))
+                    {
+                        error = AnsiString("impostor channel array layer hash failed: ") + error;
+                        return false;
+                    }
+                    if (!layer->content_hash.IsEmpty() && layer->content_hash != layer_digest)
+                    {
+                        error = "texture array layer content hash is stale; run AssetBakeTool --sync-texarray first";
+                        return false;
+                    }
+                    if (l < ch->layers.GetCount()
+                     && (ch->layers[l]->guid != layer->guid
+                      || ch->layers[l]->content_hash != layer_digest))
+                        out.changed = true;
+                    ImpostorSourceLayerRef *dst = new_layers.Create();
+                    dst->guid = layer->guid;
+                    dst->content_hash = layer_digest;
+                }
+                ch->layers.Clear();
+                for (int l = 0; l < new_layers.GetCount(); ++l)
+                {
+                    ImpostorSourceLayerRef *dst = ch->layers.Create();
+                    dst->guid = new_layers[l]->guid;
+                    dst->content_hash = new_layers[l]->content_hash;
+                }
             }
             AnsiString channel_hash;
             if (!ComputeImpostorChannelHash(*ch, algorithm, channel_hash, error))

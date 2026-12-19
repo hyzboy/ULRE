@@ -43,6 +43,8 @@ namespace hgl::scene::impostor
         scene::TextureManager *owner = nullptr;
         /// 预烘焙资产通过受管 TextureAsset 句柄持有纹理；析构不得按生成快照方式销毁底层纹理。
         bool borrowed_channels = false;
+        /// 图集加载时由 TextureManager 创建并转置为纹理数组的通道，由快照负责归还管理器。
+        bool owned_channels[kImpostorChannelCount] = {};
 
         ImpostorSnapshot() = default;
         ~ImpostorSnapshot();

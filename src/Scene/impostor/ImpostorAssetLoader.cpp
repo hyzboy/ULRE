@@ -8,6 +8,8 @@
 #include<hgl/scene/asset/TextureURI.h>
 #include<hgl/scene/core/GraphicsContext.h>
 #include<hgl/scene/module/TextureManager.h>
+#include<hgl/scene/texture/TextureLoader.h>
+#include<hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include<hgl/sync/Atomic.h>
 #include<hgl/type/ValueArray.h>
 #include<hgl/vk/VKTexture.h>
@@ -17,14 +19,16 @@ namespace hgl::scene::impostor
     namespace
     {
         hgl::atom<uint64_t> g_next_snapshot_serial{ 1u };
+        hgl::atom<uint64_t> g_next_atlas_serial{ 1u };
 
-        bool ReadMetadataBytes(const AnsiString &uri, ValueArray<uint8_t> &out,
-                               ImpostorStatusReason &reason, AnsiString &error)
+        bool ReadAssetBytes(const AnsiString &uri, const hgl::asset::AssetType type,
+                            ValueArray<uint8_t> &out,
+                            ImpostorStatusReason &reason, AnsiString &error)
         {
             out.Clear();
             AnsiString io_error;
             io::InputStream *stream = OpenAssetInputStream(
-                ToOSString(uri.c_str()), hgl::asset::AssetType::Impostor, &io_error);
+                ToOSString(uri.c_str()), type, &io_error);
             if (!stream)
             {
                 reason = ImpostorStatusReason::ResourceNotReady;
@@ -65,7 +69,7 @@ namespace hgl::scene::impostor
             if (!read_ok || out.GetCount() == 0)
             {
                 reason = ImpostorStatusReason::ResourceNotReady;
-                error = "cannot read baked impostor metadata";
+                error = "cannot read asset bytes";
                 return false;
             }
             return true;
@@ -294,6 +298,8 @@ namespace hgl::scene::impostor
                     error = "required baked channel descriptor missing";
                     return false;
                 }
+                if (ch->storage == ImpostorStorageKind::Atlas2D)
+                    continue;
                 AnsiString uri_text = "texarray:pack(";
                 uri_text += pack_name;
                 uri_text += "):id:";
@@ -334,6 +340,129 @@ namespace hgl::scene::impostor
             return true;
         }
 
+        bool BuildAtlasChannels(const AnsiString &pack_name)
+        {
+            for (uint32_t r = 0u; r < required_count; ++r)
+            {
+                const ImpostorChannel channel = required[r];
+                const ImpostorBakedChannel *ch = nullptr;
+                if (!FindBakedChannel(baked, channel, ch) || !ch)
+                {
+                    reason = ImpostorStatusReason::InvalidSpec;
+                    error = "required baked atlas channel missing";
+                    return false;
+                }
+                if (ch->storage != ImpostorStorageKind::Atlas2D)
+                    continue;
+                const uint32_t view_count = ch->layer_count;
+                if (view_count == 0u || ch->atlas_columns == 0u || ch->atlas_rows == 0u
+                 || static_cast<uint64_t>(ch->atlas_columns) * ch->atlas_rows < view_count
+                 || ch->width == 0u || ch->height == 0u || ch->format != "RGBA8UN")
+                {
+                    reason = ImpostorStatusReason::InvalidSpec;
+                    error = "baked atlas channel descriptor invalid";
+                    return false;
+                }
+                AnsiString uri_text = "tex2d:pack(";
+                uri_text += pack_name;
+                uri_text += "):id:";
+                uri_text += ch->array_guid;
+                ValueArray<uint8_t> atlas_bytes;
+                ImpostorStatusReason read_reason = ImpostorStatusReason::None;
+                AnsiString read_error;
+                if (!ReadAssetBytes(uri_text, hgl::asset::AssetType::Texture,
+                                    atlas_bytes, read_reason, read_error))
+                {
+                    reason = read_reason;
+                    error = AnsiString("atlas texture unavailable: ") + read_error;
+                    return false;
+                }
+                TextureFileHeader header{};
+                VkFormat format = VK_FORMAT_UNDEFINED;
+                uint32 zero_bytes = 0u, total_bytes = 0u;
+                const uint64_t full_width = static_cast<uint64_t>(ch->width) * ch->atlas_columns;
+                const uint64_t full_height = static_cast<uint64_t>(ch->height) * ch->atlas_rows;
+                if (!DecodeTexture2DFromFileBytes(atlas_bytes.GetData(), atlas_bytes.GetCount(),
+                        header, format, zero_bytes, total_bytes)
+                 || header.layers != 1u || header.mipmaps < 1u
+                 || header.width != full_width || header.height != full_height
+                 || format != PF_RGBA8UN)
+                {
+                    reason = ImpostorStatusReason::InvalidSpec;
+                    error = "atlas texture dimensions/format/layers do not match baked contract";
+                    return false;
+                }
+                const int cell_w = static_cast<int>(ch->width);
+                const int cell_h = static_cast<int>(ch->height);
+                const int layers = static_cast<int>(view_count);
+                ValueArray<uint8_t> repacked;
+                repacked.Resize(layers * cell_w * cell_h * 4);
+                if (!repacked.GetData()
+                 || static_cast<uint64_t>(zero_bytes) < full_width * full_height * 4u
+                 || static_cast<uint64_t>(atlas_bytes.GetCount())
+                    < static_cast<uint64_t>(TextureFileHeaderLength) + zero_bytes)
+                {
+                    reason = ImpostorStatusReason::InvalidSpec;
+                    error = "atlas texture base mip is incomplete";
+                    return false;
+                }
+                const uint8_t *src = atlas_bytes.GetData() + TextureFileHeaderLength;
+                const size_t src_stride = static_cast<size_t>(full_width) * 4u;
+                uint8_t *dst = repacked.GetData();
+                for (int layer = 0; layer < layers; ++layer)
+                {
+                    const int col = layer % static_cast<int>(ch->atlas_columns);
+                    const int row = layer / static_cast<int>(ch->atlas_columns);
+                    for (int y = 0; y < cell_h; ++y)
+                    {
+                        const uint8_t *src_row = src
+                            + static_cast<size_t>(row * cell_h + y) * src_stride
+                            + static_cast<size_t>(col * cell_w) * 4u;
+                        memcpy(dst + (static_cast<size_t>(layer) * cell_h + y) * cell_w * 4u,
+                               src_row, static_cast<size_t>(cell_w) * 4u);
+                    }
+                }
+                AnsiString array_name = "ImpostorAtlas_";
+                array_name += baked.name;
+                array_name += "_";
+                array_name += AnsiString::numberOf(static_cast<int>(channel));
+                array_name += "_";
+                array_name += AnsiString::numberOf(static_cast<int>(g_next_atlas_serial.fetch_add(1u)));
+                vk::Texture2DArray *array = tm->CreateTexture2DArray(
+                    array_name, ch->width, ch->height, view_count, PF_RGBA8UN, 1u);
+                if (!array)
+                {
+                    reason = ImpostorStatusReason::ResourceNotReady;
+                    error = "cannot create repacked atlas texture array";
+                    return false;
+                }
+                vk::TextureOwner *texture_owner = tm;
+                vk::BufferAutoDelete<vk::Buffer> staging(
+                    tm->CreateTransferSourceBuffer(repacked.GetCount(), repacked.GetData()));
+                RectScope2ui scope;
+                scope.Width = ch->width;
+                scope.Height = ch->height;
+                const bool submitted = staging
+                    && tm->ChangeTexture2DArray(array, staging, scope, 0u, view_count,
+                        VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT |
+                        VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT |
+                        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT);
+                const bool uploaded = submitted && tm->WaitTextureQueue();
+                if (!uploaded)
+                {
+                    texture_owner->DestroyOwnedTexture(array);
+                    reason = ImpostorStatusReason::GpuFailed;
+                    error = "atlas texture array upload failed";
+                    return false;
+                }
+                array->SetImageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                const uint32_t c = static_cast<uint32_t>(channel);
+                snapshot->channels[c] = array;
+                snapshot->owned_channels[c] = true;
+            }
+            return true;
+        }
+
         ImpostorAssetLoadState Poll()
         {
             if (state != ImpostorAssetLoadState::Loading)
@@ -348,6 +477,16 @@ namespace hgl::scene::impostor
             {
                 const ImpostorChannel channel = required[r];
                 const uint32_t c = static_cast<uint32_t>(channel);
+                if (snapshot->owned_channels[c])
+                {
+                    if (!snapshot->channels[c])
+                    {
+                        Fail(ImpostorStatusReason::ResourceNotReady, "owned atlas channel texture missing");
+                        return state;
+                    }
+                    ++ready;
+                    continue;
+                }
                 const TextureHandle handle = handles[c];
                 if (!handle.IsValid())
                 {
@@ -462,7 +601,8 @@ namespace hgl::scene::impostor
         ValueArray<uint8_t> bytes;
         ImpostorStatusReason read_reason = ImpostorStatusReason::None;
         AnsiString read_error;
-        if (!ReadMetadataBytes(asset_uri, bytes, read_reason, read_error))
+        if (!ReadAssetBytes(asset_uri, hgl::asset::AssetType::Impostor,
+                            bytes, read_reason, read_error))
             return impl_->Fail(read_reason, read_error);
 
         ImpostorBakedData data;
@@ -483,6 +623,10 @@ namespace hgl::scene::impostor
         if (!impl_->BuildSnapshotMetadata(impl_->baked))
             return impl_->Fail(ImpostorStatusReason::InvalidSpec,
                                "cannot build impostor snapshot metadata");
+        if (!impl_->BuildAtlasChannels(parsed.pack_name))
+            return impl_->Fail(impl_->reason == ImpostorStatusReason::None
+                             ? ImpostorStatusReason::ResourceNotReady : impl_->reason,
+                               impl_->error);
         return true;
     }
 

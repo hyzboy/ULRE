@@ -670,6 +670,12 @@ namespace hgl::scene::impostor
                 if (ch->format == "r8un")
                     return FailAt(code, ImpostorAssetError::UnsupportedChannel, out_error,
                                   where.c_str(), "atlas_2d requires RGBA8 UNORM cells");
+                if (ch->mipmaps > 1u)
+                    return FailAt(code, ImpostorAssetError::InvalidSpec, out_error,
+                                  where.c_str(), "atlas_2d cells must not use multiple mip levels");
+                if (!ch->mip_policy.IsEmpty() && ch->mip_policy != "source")
+                    return FailAt(code, ImpostorAssetError::InvalidSpec, out_error,
+                                  where.c_str(), "atlas_2d cells must use source mip policy");
             }
             else if (ch->atlas_columns != 0u || ch->atlas_rows != 0u)
                 return FailAt(code, ImpostorAssetError::InvalidSpec, out_error,
@@ -707,6 +713,11 @@ namespace hgl::scene::impostor
                 if (!layer || !layer->guid.IsEmpty() && !IsValidGuidText(layer->guid))
                     return FailAt(code, ImpostorAssetError::InvalidSpec, out_error,
                                   where.c_str(), "layer guid is not a valid AssetID");
+                if (ch->storage == ImpostorStorageKind::Atlas2D && layer
+                 && !layer->guid.IsEmpty() && !ch->array_guid.IsEmpty()
+                 && layer->guid != ch->array_guid)
+                    return FailAt(code, ImpostorAssetError::MetadataMismatch, out_error,
+                                  where.c_str(), "atlas layer must reference the channel atlas");
             }
             if (require_synced)
             {
@@ -722,6 +733,10 @@ namespace hgl::scene::impostor
                 if (ch->mipmaps < 1u || !IsValidMipPolicy(ch->mip_policy))
                     return FailAt(code, ImpostorAssetError::MetadataMismatch, out_error,
                                   where.c_str(), "invalid channel mip contract");
+                if (ch->storage == ImpostorStorageKind::Atlas2D
+                 && (ch->mipmaps != 1u || ch->mip_policy != "source"))
+                    return FailAt(code, ImpostorAssetError::MetadataMismatch, out_error,
+                                  where.c_str(), "atlas_2d must be single-mip source cells");
                 if (ch->layer_count != static_cast<uint32_t>(view_count)
                  || ch->layers.GetCount() != view_count)
                     return FailAt(code, ImpostorAssetError::MetadataMismatch, out_error,
@@ -733,10 +748,15 @@ namespace hgl::scene::impostor
                      || layer->content_hash.IsEmpty())
                         return FailAt(code, ImpostorAssetError::MetadataMismatch, out_error,
                                       where.c_str(), "channel layer GUID/hash is not synchronized");
-                    for (int p = 0; p < l; ++p)
-                        if (ch->layers[p] && ch->layers[p]->guid == layer->guid)
-                            return FailAt(code, ImpostorAssetError::MetadataMismatch, out_error,
-                                          where.c_str(), "duplicate layer GUID within channel");
+                    if (ch->storage == ImpostorStorageKind::Atlas2D
+                     && layer->guid != ch->array_guid)
+                        return FailAt(code, ImpostorAssetError::MetadataMismatch, out_error,
+                                      where.c_str(), "atlas layer must reference the channel atlas");
+                    if (ch->storage != ImpostorStorageKind::Atlas2D)
+                        for (int p = 0; p < l; ++p)
+                            if (ch->layers[p] && ch->layers[p]->guid == layer->guid)
+                                return FailAt(code, ImpostorAssetError::MetadataMismatch, out_error,
+                                              where.c_str(), "duplicate layer GUID within channel");
                 }
             }
         }
@@ -797,6 +817,9 @@ namespace hgl::scene::impostor
         AppendKeyUInt(text, "width", source.width);
         AppendKeyUInt(text, "height", source.height);
         AppendKeyFloat(text, "alpha_cutoff", source.alpha_cutoff);
+        AppendKeyInt(text, "material_policy", static_cast<int>(source.material_policy));
+        AppendKeyString(text, "unit", source.unit);
+        AppendVector3(text, "anchor", source.anchor);
         AppendVector3(text, "light_direction", source.light_direction);
         AppendVector3(text, "light_color", source.light_color);
         AppendVector3(text, "ambient_color", source.ambient_color);
@@ -821,6 +844,9 @@ namespace hgl::scene::impostor
             if (!ch)
                 continue;
             AppendKeyInt(text, "ch.channel", static_cast<int>(ch->channel));
+            AppendKeyInt(text, "ch.storage", static_cast<int>(ch->storage));
+            AppendKeyUInt(text, "ch.atlas_columns", ch->atlas_columns);
+            AppendKeyUInt(text, "ch.atlas_rows", ch->atlas_rows);
             AppendKeyString(text, "ch.array_uri", ch->array_uri);
             AppendKeyString(text, "ch.array_guid", ch->array_guid);
             AppendKeyString(text, "ch.format", ch->format);
@@ -1165,10 +1191,13 @@ namespace hgl::scene::impostor
             {
                 if (ch->atlas_columns == 0u || ch->atlas_rows == 0u
                  || static_cast<uint64_t>(ch->atlas_columns) * ch->atlas_rows < static_cast<uint64_t>(view_count)
-                 || ch->format == "r8un")
+                 || ch->mipmaps != 1u || ch->mip_policy != "source")
                     return FailAt(code, ImpostorAssetError::InvalidSpec, out_error,
-                                  where.c_str(), "invalid atlas grid or channel format");
+                                  where.c_str(), "invalid atlas cell grid/mip contract");
             }
+            else if (ch->atlas_columns != 0u || ch->atlas_rows != 0u)
+                return FailAt(code, ImpostorAssetError::InvalidSpec, out_error,
+                              where.c_str(), "texture_array must not declare atlas grid");
             if (ch->mipmaps < 1u || !IsValidMipPolicy(ch->mip_policy))
                 return FailAt(code, ImpostorAssetError::MetadataMismatch, out_error,
                               where.c_str(), "invalid mip contract");
@@ -1188,6 +1217,13 @@ namespace hgl::scene::impostor
                 if (!layer || layer->guid.IsEmpty() || !IsValidGuidText(layer->guid))
                     return FailAt(code, ImpostorAssetError::MetadataMismatch, out_error,
                                   where.c_str(), "invalid layer GUID");
+                if (ch->storage == ImpostorStorageKind::Atlas2D)
+                {
+                    if (layer->guid != ch->array_guid)
+                        return FailAt(code, ImpostorAssetError::MetadataMismatch, out_error,
+                                      where.c_str(), "atlas layer GUID must reference its atlas texture");
+                    continue;
+                }
                 for (int p = 0; p < l; ++p)
                     if (ch->layers[p] && ch->layers[p]->guid == layer->guid)
                         return FailAt(code, ImpostorAssetError::MetadataMismatch, out_error,

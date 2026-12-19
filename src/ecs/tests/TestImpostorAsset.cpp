@@ -229,16 +229,17 @@ namespace
         return true;
     }
 
-    bool MakeTinyTex2D(const OSString &path)
+    bool MakeTinyTex2D(const OSString &path, const uint32_t width = 4u,
+                       const uint32_t height = 4u, const uint32_t mipmaps = 1u)
     {
         TextureFileHeader header{};
         mem_copy(header.id_str, reinterpret_cast<const uint8_t *>("Texture"), 7u);
         header.version = 0u;
         header.type = static_cast<uint8_t>(VK_IMAGE_VIEW_TYPE_2D);
-        header.width = 4u;
-        header.height = 4u;
+        header.width = width;
+        header.height = height;
         header.layers = 1u;
-        header.mipmaps = 1u;
+        header.mipmaps = mipmaps;
         header.pixel_format.channels = 4u;
         header.pixel_format.colors[0] = 'R';
         header.pixel_format.colors[1] = 'G';
@@ -249,19 +250,29 @@ namespace
         header.pixel_format.bits[2] = 8u;
         header.pixel_format.bits[3] = 8u;
         header.pixel_format.datatype = static_cast<uint8_t>(hgl::vk::VulkanBaseType::UNORM);
-        uint8_t pixels[4u * 4u * 4u];
-        for (int i = 0; i < 4 * 4; ++i)
+        uint64_t total_pixels = 0u;
+        uint32_t mw = width, mh = height;
+        for (uint32_t level = 0u; level < mipmaps; ++level)
         {
-            pixels[i * 4 + 0] = static_cast<uint8_t>(i * 7 + 1);
-            pixels[i * 4 + 1] = static_cast<uint8_t>(i * 3 + 2);
-            pixels[i * 4 + 2] = static_cast<uint8_t>(i * 5 + 3);
-            pixels[i * 4 + 3] = 255u;
+            total_pixels += static_cast<uint64_t>(mw) * mh;
+            if (mw > 1u) mw >>= 1;
+            if (mh > 1u) mh >>= 1;
+        }
+        ValueArray<uint8_t> pixels;
+        pixels.Resize(static_cast<int>(total_pixels * 4u));
+        uint8_t *dst = pixels.GetData();
+        for (uint64_t i = 0u; i < total_pixels; ++i)
+        {
+            dst[i * 4u + 0u] = static_cast<uint8_t>(i * 7u + 1u);
+            dst[i * 4u + 1u] = static_cast<uint8_t>(i * 3u + 2u);
+            dst[i * 4u + 2u] = static_cast<uint8_t>(i * 5u + 3u);
+            dst[i * 4u + 3u] = 255u;
         }
         io::OpenFileOutputStream os(path, io::FileOpenMode::CreateTrunc);
         if (!os)
             return false;
         return os->Write(&header, sizeof(header)) == sizeof(header)
-            && os->Write(pixels, sizeof(pixels)) == sizeof(pixels);
+            && os->Write(pixels.GetData(), pixels.GetCount()) == pixels.GetCount();
     }
 
 #if defined(_WIN32)
@@ -942,6 +953,239 @@ array_uri = "texarray:pack(testimp):image/ChannelShaded"
                    "restore migrated TOML fixture") && ok;
         return ok;
     }
+
+    const char *kAtlasAuthor = R"toml(schema = 3
+name = "AtlasProbe"
+mode = "fixed_color"
+depth = "none"
+view_distribution = "horizontal_ring"
+azimuth_count = 4
+elevation_count = 1
+base_elevation_deg = 0.0
+min_elevation_deg = 0.0
+max_elevation_deg = 0.0
+width = 4
+height = 4
+alpha_cutoff = 0.5
+unit = "meter"
+anchor = [0.0, 0.0, 0.0]
+light_direction = [0.2, 0.7, 0.68]
+light_color = [1.0, 0.98, 0.94]
+ambient_color = [0.22, 0.24, 0.28]
+bounds_min = [-1.0, -1.0, -1.0]
+bounds_max = [1.0, 1.0, 1.0]
+
+[[dependencies]]
+kind = "model"
+uri = "model:pack(testimp):Dummy"
+
+[[channels]]
+channel = "shaded_color"
+storage = "atlas_2d"
+array_uri = "tex2d:pack(testimp):image/atlas"
+atlas_columns = 2
+atlas_rows = 2
+)toml";
+
+    const char *kAtlasBadGridAuthor = R"toml(schema = 3
+name = "AtlasProbe"
+mode = "fixed_color"
+depth = "none"
+view_distribution = "horizontal_ring"
+azimuth_count = 4
+elevation_count = 1
+base_elevation_deg = 0.0
+min_elevation_deg = 0.0
+max_elevation_deg = 0.0
+width = 4
+height = 4
+alpha_cutoff = 0.5
+unit = "meter"
+anchor = [0.0, 0.0, 0.0]
+light_direction = [0.2, 0.7, 0.68]
+light_color = [1.0, 0.98, 0.94]
+ambient_color = [0.22, 0.24, 0.28]
+bounds_min = [-1.0, -1.0, -1.0]
+bounds_max = [1.0, 1.0, 1.0]
+
+[[dependencies]]
+kind = "model"
+uri = "model:pack(testimp):Dummy"
+
+[[channels]]
+channel = "shaded_color"
+storage = "atlas_2d"
+array_uri = "tex2d:pack(testimp):image/atlas"
+atlas_columns = 1
+atlas_rows = 4
+)toml";
+
+    const char *kAtlasMultiMipAuthor = R"toml(schema = 3
+name = "AtlasProbe"
+mode = "fixed_color"
+depth = "none"
+view_distribution = "horizontal_ring"
+azimuth_count = 4
+elevation_count = 1
+base_elevation_deg = 0.0
+min_elevation_deg = 0.0
+max_elevation_deg = 0.0
+width = 4
+height = 4
+alpha_cutoff = 0.5
+unit = "meter"
+anchor = [0.0, 0.0, 0.0]
+light_direction = [0.2, 0.7, 0.68]
+light_color = [1.0, 0.98, 0.94]
+ambient_color = [0.22, 0.24, 0.28]
+bounds_min = [-1.0, -1.0, -1.0]
+bounds_max = [1.0, 1.0, 1.0]
+
+[[dependencies]]
+kind = "model"
+uri = "model:pack(testimp):Dummy"
+
+[[channels]]
+channel = "shaded_color"
+storage = "atlas_2d"
+array_uri = "tex2d:pack(testimp):image/atlas_mips"
+atlas_columns = 2
+atlas_rows = 2
+)toml";
+
+    bool TestAtlasToolChain()
+    {
+        bool ok = true;
+        const OSString author_path = RootPath("AtlasProbe.impostor.toml");
+        const OSString baked_path = RootPath("AtlasProbe.imp.fb");
+        const OSString atlas_path = RootPath("image/atlas.Tex2D");
+        int exit_code = 0;
+
+        ok = Check(MakeTinyTex2D(atlas_path, 8u, 8u, 1u)
+                && WriteText(author_path, kAtlasAuthor), "prepare hand-authored atlas fixture") && ok;
+
+        ok = Check(RunAssetBakeTool("--mount build/test_impostor_asset_mount.toml --sync-impostor", exit_code)
+                && exit_code == 0, "sync hand-authored atlas source") && ok;
+        const AnsiString synced = ReadTextAnsi(author_path);
+        ImpostorSourceData synced_source;
+        AnsiString error;
+        ok = Check(!synced.IsEmpty() && synced.Contains("atlas_2d")
+                && synced.Contains("atlas_columns = 2") && synced.Contains("atlas_rows = 2")
+                && ParseImpostorAssetSourceFile(author_path, synced_source, &error)
+                && ValidateImpostorSourceData(synced_source, true, &error)
+                && synced_source.channels.GetCount() == 1,
+                   "synced atlas TOML retains authored grid and validates") && ok;
+        if (ok)
+        {
+            const ImpostorSourceChannel *ch = synced_source.channels[0];
+            bool same_guid = ch->storage == ImpostorStorageKind::Atlas2D
+                          && ch->atlas_columns == 2u && ch->atlas_rows == 2u
+                          && ch->layer_count == 4u && ch->layers.GetCount() == 4
+                          && !ch->array_guid.IsEmpty() && ch->format == "RGBA8UN"
+                          && ch->mipmaps == 1u && ch->mip_policy == "source"
+                          && !ch->content_hash.IsEmpty();
+            for (int l = 0; l < ch->layers.GetCount() && same_guid; ++l)
+                same_guid = ch->layers[l] && ch->layers[l]->guid == ch->array_guid
+                         && !ch->layers[l]->content_hash.IsEmpty();
+            ok = Check(same_guid, "synced atlas records shared atlas GUID and per-view layer refs") && ok;
+        }
+        ok = Check(RunAssetBakeTool("--mount build/test_impostor_asset_mount.toml --check-impostor", exit_code)
+                && exit_code == 0, "fresh atlas source passes check") && ok;
+
+        ok = Check(RunAssetBakeTool("--mount build/test_impostor_asset_mount.toml --only-impostor --force", exit_code)
+                && exit_code == 0 && filesystem::FileExist(baked_path), "bake atlas impostor") && ok;
+        ValueArray<uint8_t> baked_bytes;
+        ImpostorBakedData atlas_baked;
+        ok = Check(ReadBytes(baked_path, baked_bytes)
+                && DecodeImpostorBakedData(baked_bytes.GetData(), baked_bytes.GetCount(),
+                                           atlas_baked, &error)
+                && atlas_baked.name == "AtlasProbe" && atlas_baked.views.GetCount() == 4
+                && atlas_baked.channels.GetCount() == 1,
+                   "decode baked atlas impostor") && ok;
+        if (ok)
+        {
+            const ImpostorBakedChannel *ch = atlas_baked.channels[0];
+            bool valid = ch->storage == ImpostorStorageKind::Atlas2D
+                      && ch->atlas_columns == 2u && ch->atlas_rows == 2u
+                      && ch->layer_count == 4u && ch->layers.GetCount() == 4
+                      && ch->format == "RGBA8UN" && ch->mipmaps == 1u && ch->mip_policy == "source";
+            for (int l = 0; l < ch->layers.GetCount() && valid; ++l)
+                valid = ch->layers[l] && ch->layers[l]->guid == ch->array_guid;
+            ok = Check(valid, "baked atlas keeps single-mip grid and shared texture reference") && ok;
+
+            ImpostorBakedData bad_atlas;
+            ok = Check(DecodeImpostorBakedData(baked_bytes.GetData(), baked_bytes.GetCount(),
+                        bad_atlas, &error), "decode atlas for negative mip case") && ok;
+            if (ok)
+            {
+                bad_atlas.channels[0]->mipmaps = 2u;
+                ok = Check(!ValidateImpostorBakedData(bad_atlas, &error),
+                           "baked multi-mip atlas rejected") && ok;
+            }
+            ok = Check(DecodeImpostorBakedData(baked_bytes.GetData(), baked_bytes.GetCount(),
+                        bad_atlas, &error), "decode atlas for negative ref case") && ok;
+            if (ok)
+            {
+                bad_atlas.channels[0]->layers[1]->guid = "00000000000000000000beef00000000";
+                ok = Check(!ValidateImpostorBakedData(bad_atlas, &error),
+                           "baked atlas layer referencing another texture rejected") && ok;
+            }
+        }
+
+        // Atlas bytes change: check/bake reject stale source, sync refreshes hashes, bake succeeds.
+        ValueArray<uint8_t> atlas_bytes;
+        ok = Check(ReadBytes(atlas_path, atlas_bytes) && atlas_bytes.GetCount() > 40,
+                   "read atlas fixture") && ok;
+        if (ok)
+        {
+            atlas_bytes[40] = static_cast<uint8_t>(atlas_bytes[40] ^ 0x3Cu);
+            ok = Check(WriteBytes(atlas_path, atlas_bytes.GetData(), atlas_bytes.GetCount()),
+                       "modify atlas pixel bytes") && ok;
+        }
+        ValueArray<uint8_t> baked_before;
+        ok = Check(ReadBytes(baked_path, baked_before), "save atlas baked baseline") && ok;
+        ok = Check(RunAssetBakeTool("--mount build/test_impostor_asset_mount.toml --check-impostor", exit_code)
+                && exit_code != 0, "changed atlas pixels fail check before sync") && ok;
+        ok = Check(RunAssetBakeTool("--mount build/test_impostor_asset_mount.toml --only-impostor", exit_code)
+                && exit_code != 0, "changed atlas pixels block non-forced bake as stale") && ok;
+        ValueArray<uint8_t> baked_after_stale;
+        ok = Check(ReadBytes(baked_path, baked_after_stale)
+                && baked_after_stale.GetCount() == baked_before.GetCount()
+                && memcmp(baked_after_stale.GetData(), baked_before.GetData(),
+                          static_cast<size_t>(baked_before.GetCount())) == 0,
+                   "stale atlas bake leaves existing output untouched") && ok;
+        ok = Check(RunAssetBakeTool("--mount build/test_impostor_asset_mount.toml --sync-impostor", exit_code)
+                && exit_code == 0, "sync atlas after pixel change") && ok;
+        ImpostorSourceData changed_source;
+        ok = Check(ParseImpostorAssetSourceFile(author_path, changed_source, &error)
+                && changed_source.channels[0]->content_hash != synced_source.channels[0]->content_hash
+                && changed_source.channels[0]->layers[0]->content_hash
+                    != synced_source.channels[0]->layers[0]->content_hash,
+                   "atlas pixel change refreshes channel and layer hashes") && ok;
+        ok = Check(RunAssetBakeTool("--mount build/test_impostor_asset_mount.toml --check-impostor", exit_code)
+                && exit_code == 0, "re-synced atlas passes check") && ok;
+        ok = Check(RunAssetBakeTool("--mount build/test_impostor_asset_mount.toml --only-impostor --force", exit_code)
+                && exit_code == 0, "rebake atlas after sync") && ok;
+
+        // Invalid grid dimensions: sync fails and must not rewrite the authored TOML.
+        const AnsiString valid_author = ReadTextAnsi(author_path);
+        ok = Check(WriteText(author_path, kAtlasBadGridAuthor)
+                && RunAssetBakeTool("--mount build/test_impostor_asset_mount.toml --sync-impostor", exit_code)
+                && exit_code != 0 && ReadTextAnsi(author_path) == AnsiString(kAtlasBadGridAuthor),
+                   "mismatched atlas grid fails sync without rewriting TOML") && ok;
+
+        // Multi-mip atlas violates the single-cell-base-mip contract.
+        ok = Check(MakeTinyTex2D(RootPath("image/atlas_mips.Tex2D"), 8u, 8u, 2u)
+                && WriteText(author_path, kAtlasMultiMipAuthor)
+                && RunAssetBakeTool("--mount build/test_impostor_asset_mount.toml --sync-impostor", exit_code)
+                && exit_code != 0 && ReadTextAnsi(author_path) == AnsiString(kAtlasMultiMipAuthor),
+                   "multi-mip atlas fails sync without rewriting TOML") && ok;
+
+        ok = Check(WriteText(author_path, valid_author.c_str())
+                && RunAssetBakeTool("--mount build/test_impostor_asset_mount.toml --check-impostor", exit_code)
+                && exit_code == 0, "restore valid synced atlas source") && ok;
+        return ok;
+    }
 }
 
 int main()
@@ -950,6 +1194,7 @@ int main()
     bool ok = true;
     ok = TestParseNegatives() && ok;
     ok = TestToolChain() && ok;
+    ok = TestAtlasToolChain() && ok;
     ok = TestBakeNegativesAndMetadata() && ok;
     RemoveTree(RootPath());
     RemoveTree(ToOSString(kMountFile));

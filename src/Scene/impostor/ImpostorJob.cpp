@@ -153,8 +153,11 @@ namespace hgl::scene::impostor
     {
         if (borrowed_channels)
         {
+            vk::TextureOwner *texture_owner = owner;
             for (uint32_t i = 0u; i < kImpostorChannelCount; ++i)
             {
+                if (owned_channels[i] && channels[i] && texture_owner)
+                    texture_owner->DestroyOwnedTexture(channels[i]);
                 channels[i] = nullptr;
                 channel_shares[i] = ResourceHolderShare<TextureAssetTag>();
             }
