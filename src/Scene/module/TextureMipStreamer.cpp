@@ -186,16 +186,41 @@ namespace hgl::scene
 
     void TextureMipStreamer::FailAsset(Op *op, TextureMipError error, const char *detail)
     {
-        if (!op) return;
+        if (!op || op->phase == TextureMipStreamPhase::Failed) return;
         op->phase = TextureMipStreamPhase::Failed;
         op->error = error;
         op->active = false;
         ++stats.strict_errors;
-        if (op->task_id)
+
+        // 取消尚未完成的 IO 并回收其预留；路由先摘再取消，迟到取消回调不再处理。
+        LoadedFileManager *loader = manager->GetGraphicsContext()
+            ? manager->GetGraphicsContext()->GetLoadedFileManager() : nullptr;
+        for (int i = routes.GetCount() - 1; i >= 0; --i)
         {
-            manager->CancelUpload(op->task_id);
-            op->task_id = 0;
+            Route *route = routes[i];
+            if (!route || route->op != op) continue;
+            const FileLoadId id = route->id;
+            const uint64 reserved = route->reserved;
+            delete route;
+            routes.Delete(i, 1);
+            if (loader) loader->Cancel(id);
+            stats.reserved_bytes = stats.reserved_bytes > reserved ? stats.reserved_bytes - reserved : 0;
+            op->reserved_bytes = op->reserved_bytes > reserved ? op->reserved_bytes - reserved : 0;
         }
+        op->payload.Clear();
+        op->payload_ready = false;
+        if (op->pending_bytes)
+        {
+            stats.reserved_bytes = stats.reserved_bytes > op->pending_bytes ? stats.reserved_bytes - op->pending_bytes : 0;
+            op->reserved_bytes = op->reserved_bytes > op->pending_bytes ? op->reserved_bytes - op->pending_bytes : 0;
+            op->pending_bytes = 0;
+        }
+
+        // 已提交的 GPU 任务可能仍引用目标图像：保留失败操作直到它的终态回调，
+        // 届时再 DiscardUnpublished 并释放 op；不能清零 task_id 后遗忘回调。
+        if (op->task_id && !manager->CancelUpload(op->task_id))
+            op->task_id = 0;
+
         TextureAsset *asset = manager->ResolveTextureAsset(op->handle);
         const U8String path = asset ? ToU8String(asset->GetFilename()) : U8String();
         MLogErrorF(SceneModule, "[TextureMipStreaming] {} source={} detail={}",
@@ -204,6 +229,9 @@ namespace hgl::scene
                   detail ? detail : "");
         if (asset)
         {
+            if (op->is_array)
+                for (uint32 i = 0; i < op->array_layers; ++i)
+                    asset->SetTextureArrayLayerState(i, TextureArrayLayerState::Failed);
             AnsiString reason = ErrorDetail("Mip streaming strict asset error", error);
             asset->FailAsyncLoad(reason.c_str());
         }
@@ -425,6 +453,7 @@ namespace hgl::scene
             stats.reserved_bytes = stats.reserved_bytes > reserved ? stats.reserved_bytes - reserved : 0;
         }
         if (stopping) return;
+        if (op->phase == TextureMipStreamPhase::Failed) return;
         if (!manager->ResolveTextureAsset(op->handle)) { CleanupLostOp(op); return; }
         if (kind == 3) { OnArraySpecLoaded(op, file); return; }
         if (kind == 0) { if (op->is_array) OnArrayHeaderLoaded(op, file, route_layer); else OnHeaderLoaded(op, file); }
@@ -449,6 +478,7 @@ namespace hgl::scene
         stats.reserved_bytes = stats.reserved_bytes > reserved ? stats.reserved_bytes - reserved : 0;
         const TextureMipError e = MapIOError(error);
         if (stopping) return;
+        if (op->phase == TextureMipStreamPhase::Failed) return;
         if (!manager->ResolveTextureAsset(op->handle)) { CleanupLostOp(op); return; }
         if (kind == 0 || !op->sampleable)
             FailAsset(op, e, "ranged read rejected or source unsupported");
@@ -473,6 +503,7 @@ namespace hgl::scene
         op->reserved_bytes = op->reserved_bytes > reserved ? op->reserved_bytes - reserved : 0;
         stats.reserved_bytes = stats.reserved_bytes > reserved ? stats.reserved_bytes - reserved : 0;
         if (stopping) return;
+        if (op->phase == TextureMipStreamPhase::Failed) return;
         if (!manager->ResolveTextureAsset(op->handle)) { CleanupLostOp(op); return; }
         if (kind == 0) op->phase = TextureMipStreamPhase::HeaderQueued;
         else if (!op->sampleable) op->phase = TextureMipStreamPhase::WaitingAllocation;
@@ -571,7 +602,7 @@ namespace hgl::scene
         ++self->stats.upload_tasks;
         if (self->stopping)
             return;
-        if (op->lost)
+        if (op->lost || op->phase == TextureMipStreamPhase::Failed)
         {
             self->CleanupLostOp(op);
             return;
@@ -954,6 +985,14 @@ namespace hgl::scene
                 op->needs_refresh = false;
         }
 
+        // 失败且已无在飞 GPU 的任务在这里统一回收图像与预留（不持删除中的 op 指针）。
+        for (int i = operations.GetCount() - 1; i >= 0; --i)
+        {
+            Op *failed = operations[i];
+            if (failed && failed->phase == TextureMipStreamPhase::Failed && failed->task_id == 0)
+                CleanupLostOp(failed);
+        }
+
         auto has_route = [this](const Op *op) -> bool
         {
             for (int r = 0; r < routes.GetCount(); ++r)
@@ -1302,11 +1341,19 @@ namespace hgl::scene
             for (int i = 0; i < ids.GetCount(); ++i)
                 load_manager->Cancel(ids[i]);
         }
-        for (int i = 0; i < operations.GetCount(); ++i)
+        for (int i = operations.GetCount() - 1; i >= 0; --i)
         {
-            operations[i]->payload.Clear();
-            operations[i]->payload_ready = false;
-            operations[i]->needs_refresh = false;
+            Op *op = operations[i];
+            if (!op) continue;
+            if (op->phase == TextureMipStreamPhase::Failed && op->task_id == 0)
+            {
+                CleanupLostOp(op);
+                continue;
+            }
+            op->payload.Clear();
+            op->payload_ready = false;
+            op->pending_bytes = 0;
+            op->needs_refresh = false;
         }
         stats.reserved_bytes = 0;
     }
