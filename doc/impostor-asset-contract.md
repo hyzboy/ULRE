@@ -1,0 +1,103 @@
+# Impostor 生成与资产契约
+
+本文是 Impostor 生成器、导出/转换链、预烘焙资产与前向运行时的公共语义。实现可以扩展字段，但不得改变下列已发布含义。
+
+## 1. 范围与两种模式
+
+Impostor 只用于生成纹理，不引入延迟渲染。
+
+| 模式 | 捕获内容 | 运行时 |
+|---|---|---|
+| `FixedColor` | 固定捕获光照的 RGBA 颜色与覆盖 | 直接采样显示，不重新受光 |
+| `PBRSurface` | 未受光 baseColor、局部空间法线、PBR 标量、自发光 | 重建表面并走现有前向光照 |
+
+首期支持静态模型、`StandardOpaque` / `StandardAdvanced` 领域中的金属度工作流 PBR 材质，覆盖模式 Opaque 与 AlphaTest。AlphaBlend、Dither、蒙皮动画、非 PBR 材质明确拒绝，不静默回退为另一种语义。模型命名单位与局部轴直接进入资产。
+
+## 2. 坐标系与视角
+
+局部坐标采用引擎约定：右手、Z-up，Vulkan NDC ZO。`direction` 是**从模型局部中心指向观察者**的单位方向。方位角从 +X 逆时针（从 +Z 看）量向 +Y；俯仰角从局部 XY 平面量起，+Z 为正：
+
+```
+direction = (cos(el)*cos(az), cos(el)*sin(az), sin(el))
+```
+
+每个视角使用正交捕获相机，方向为 `-direction`。基向量：
+
+```
+forward = -direction
+referenceUp = |dot(direction, +Z)| > 0.999 ? +Y : +Z
+right = normalize(cross(forward, referenceUp))
+up = cross(right, forward)
+```
+
+图像坐标原点左上，`u` 向右、`v` 向下；局部 +up 对应图像上方。每视角保存 `center`、`right/up/direction`、方形正交半宽 `half_extent` 及沿 `direction` 轴的有效深度区间 `[depth_min, depth_max]`。`half_extent` 必须覆盖模型投影范围；空/退化包围范围明确失败。缩放必须为正或一致反射；非均匀负缩放或退化矩阵显式拒绝，不做 world-up 猜测。
+
+### 2.1 四种分布
+
+- `HorizontalRing`：固定 `base_elevation`（默认 0），`azimuth_count >= 1` 个方位采样。
+- `LimitedPitchBand`：`elevation_count >= 2` 个俯仰环，在 `[min_elevation, max_elevation]` 上等距（含端点），每环 `azimuth_count >= 1` 个方位采样。
+- `UpperHemisphere`：`elevation_count >= 2` 个从 0° 到 +90° 的等距俯仰环；0..<90° 每环 `azimuth_count` 个，+90° 极点仅一个视角。
+- `FullSphere`：`elevation_count >= 2` 个从 -90° 到 +90° 的等距俯仰环；-90°、+90° 极点各一个，其余环 `azimuth_count` 个。
+
+方位角环首尾相邻（0° 与 360° 同一方向，不重复生成）；首方向为方位 0°。采样参数校验角度/NaN/极点重复、总视角数与设备上限，非法参数不截断。
+
+### 2.2 运行时选图
+
+透视相机使用模型中心指向相机位置的方向；正交相机使用相机观察方向的反向（指向场景）。方向先变换到实例/模型局部空间（使用逆转置线性部分并归一化）。有效区域内选择球面最近中心方向（最大点积）；平局按较小层号，结果与烘焙顺序一致。球面边缘和极点使用同一公式，不依赖角度回绕。零/无效方向明确失败。
+
+实际观察方向落在分布合法域之外时：`FallbackToModel`（默认）保留真实模型；`NearestEdge` 只有显式开启才对最近合法采样方向做近似。两者均为资产/实例的显式策略，状态可查询。
+
+## 3. 通道与编码
+
+所有颜色输出为 8-bit `RGBA8_UNORM`；未受光材质值在捕获后不再应用 sRGB 转换。固定光照 RGBA alpha 为覆盖度（0 或 255）。PBR 通道：
+
+| 层 | 通道 | 含义 |
+|---|---|---|
+| 0 | `ShadedColor` | 固定捕获光照 RGB；A=覆盖度。用于 `FixedColor`；PBR 模式也保存，便于对照 |
+| 1 | `BaseColor` | 未受光线性 baseColor RGB；A=覆盖度 |
+| 2 | `Normal` | 模型局部空间单位法线，编码 `rgb = normal*0.5+0.5`，保留正负 Z；A=覆盖度 |
+| 3 | `Material` | R=roughness，G=metallic，B=AO，A=1 |
+| 4 | `Emissive` | 未缩放线性 emissive RGB；A=fresnel/255（首期记录 fresnel） |
+| 5 | `Depth` | R=量化深度字节（线性轴向深度，0..1 映射到 0..255，最近取整）；G=覆盖度（有效=255）；B=0；A=255 |
+
+`PBRSurface` 必须完整产生并校验通道 0..5。`FixedColor` 必须产生通道 0；`Depth` 可选，可选时产生通道 5。覆盖有效性以通道内 A 或 Depth.G 为准，背景与无效像素不得写入有效 depth；Depth 为可选增益，不改变固定 RGBA 的显示语义。
+
+固定捕获光照由生成请求提供（默认主光方向与色温固定、环境项固定）；同一请求下重复生成一致。PBR 捕获不做前向 BRDF 光照，故运行时光源变化只影响 `PBRSurface`。
+
+## 4. 8-bit Depth
+
+只有可选的 `Unorm8` 深度；16-bit 和自动 GPU 块压缩留待后续（BC4 等只能在实测设备/转换链后作为可选，不作为正确性前提）。正交捕获中：
+
+```
+d = clamp((depth - depth_min) / (depth_max - depth_min), 0, 1)
+byte = round(d * 255)
+```
+
+`depth = dot(viewCenter - localPos, direction) / (depth_max - depth_min)`；`near < far`，退化区间明确失败。解码为 `d = byte / 255`，位置：
+
+```
+localPos = center
+         + right * ((u*2-1) * half_extent)
+         + up * ((1-2*v) * half_extent)
+         + direction * (depth_min + d*(depth_max-depth_min))
+```
+
+无压缩量化最大误差为半个步长（`0.5/255 * (far-near)`）。`coverage==0` 的像素不能用于重建或写深度；捕获深度只是可见表面的代理，不恢复背面或遮挡后的几何。
+
+## 5. 资产与转换
+
+作者态 `.impostor.toml` 保存生成请求、分布参数、模式、可选深度、模型/材质源身份、视角布局与通道名；工具字段（`id`、`guid`、`content_hash`）由同步/烘焙工具维护。发布态 `.imp.fb` 保存模式、版本、几何/视角映射、捕获光照摘要、通道格式及有序图层 GUID 引用，不保存作者路径、PNG/TGA 名或原始纹理文件名。源模型、配方、生成参数或任一图层内容哈希变化时烘焙失效。
+
+离线导出为每个视角、每个所需通道写出 PNG 与 TGA 8-bit 文件及配套元数据 JSON/TOML，并记录坐标、顺序、模式与 `content_hash`。PNG/TGA 只是作者态中间物；发布运行时只通过索引与烘焙资产读取 `.Tex2D`/`.imp.fb`。TexConv 转换按通道验证颜色空间、法线符号和 mip 语义；无压缩 mip 可通过显式降采样导出并在元数据中记录，若未启用 mip 则必须诚实声明仅 base mip（不得声称普通 `/mip` 保持了 coverage/normal 语义）。
+
+## 6. 运行时与所有权
+
+- 实时生成按请求在运行时执行，结果在当前场景经同一版本化 `ImpostorSnapshot` 立即使用；分帧执行不算失败。只有全部所需视角/通道 GPU 完成且读回/上传可见后才原子发布新快照；旧快照继续有效，直到引用释放。
+- 预烘焙通过受管纹理数组/资产加载所有通道；缺少任一必要通道、版本不符、GUID 错配、截断或资源未就绪时整体失败并回退真实模型，不采样部分数组。
+- 生成与加载资源归管理器所有。业务层只持句柄/借用；取消、失败、退出和 GPU 在途按管理侧完成凭据退休，不直接销毁托管资源。
+- 捕获路径支持 Opaque/AlphaTest 覆盖；AlphaTest 丢弃在写入颜色/深度之前发生。固定像素 Billboard 不投射阴影；Impostor 首期阴影使用原模型或显式简化代理，不支持基于 Impostor 深度的精确阴影。
+- 图像/读回和示例必须有限帧或外部超时；无 GPU 返回 77 跳过，不算通过。
+
+## 7. 验证基线
+
+I00 的固定夹具为 `res/FlightHelmet.ModelAsset/FlightHelmet.model`（6 个 Opaque PBR 材质）以及合成多材质/镂空模型（测试内创建）。单元测试核对视角方向、象限/极点/接缝、范围外策略和深度量化；GPU 测试核对通道、覆盖、遮挡、前向重光照、PNG/TGA 往返和发布加载。

@@ -1,0 +1,168 @@
+#pragma once
+
+#include<hgl/CoreType.h>
+#include<hgl/type/String.h>
+#include<hgl/type/ValueArray.h>
+
+namespace hgl::scene::impostor
+{
+    inline constexpr uint32_t kImpostorSpecSchema = 1u;
+    inline constexpr uint32_t kImpostorViewLimit = 2048u;
+    inline constexpr uint32_t kImpostorChannelCount = 6u;
+
+    enum class ImpostorMaterialMode : uint8_t
+    {
+        FixedColor = 0,
+        PBRSurface = 1,
+    };
+
+    enum class ImpostorViewDistribution : uint8_t
+    {
+        HorizontalRing = 0,
+        LimitedPitchBand = 1,
+        UpperHemisphere = 2,
+        FullSphere = 3,
+    };
+
+    enum class ImpostorCoverageMode : uint8_t
+    {
+        Opaque = 0,
+        AlphaTest = 1,
+        AlphaBlendRejected = 2,
+        DitherRejected = 3,
+    };
+
+    enum class ImpostorDepthEncoding : uint8_t
+    {
+        None = 0,
+        Unorm8 = 1,
+    };
+
+    enum class ImpostorOutsidePolicy : uint8_t
+    {
+        FallbackToModel = 0,
+        NearestEdge = 1,
+    };
+
+    enum class ImpostorChannel : uint8_t
+    {
+        ShadedColor = 0,
+        BaseColor = 1,
+        Normal = 2,
+        Material = 3,
+        Emissive = 4,
+        Depth = 5,
+    };
+
+    enum class ImpostorStatus : uint8_t
+    {
+        Idle = 0,
+        Queued,
+        Capturing,
+        Ready,
+        Cancelled,
+        Failed,
+    };
+
+    enum class ImpostorStatusReason : uint8_t
+    {
+        None = 0,
+        InvalidSpec,
+        UnsupportedMaterial,
+        ResourceNotReady,
+        GpuFailed,
+        Cancelled,
+        DeviceLost,
+        IoFailed,
+        OutOfMemory,
+    };
+
+    struct ImpostorViewDistributionSpec
+    {
+        ImpostorViewDistribution distribution = ImpostorViewDistribution::UpperHemisphere;
+        uint32_t azimuth_count = 8u;
+        uint32_t elevation_count = 4u;
+        float base_elevation_deg = 0.0f;
+        float min_elevation_deg = 0.0f;
+        float max_elevation_deg = 0.0f;
+    };
+
+    struct ImpostorGenerateSpec
+    {
+        uint32_t schema = kImpostorSpecSchema;
+        AnsiString name;
+        AnsiString model_uri;
+        ImpostorMaterialMode mode = ImpostorMaterialMode::PBRSurface;
+        ImpostorViewDistributionSpec views;
+        ImpostorDepthEncoding depth = ImpostorDepthEncoding::None;
+        uint32_t width = 256u;
+        uint32_t height = 256u;
+        float alpha_cutoff = 0.5f;
+        float light_direction[3] = { 0.2f, 0.7f, 0.68f };
+        float light_color[3] = { 1.0f, 0.98f, 0.94f };
+        float ambient_color[3] = { 0.22f, 0.24f, 0.28f };
+    };
+
+    constexpr bool ImpostorChannelRequired(const ImpostorMaterialMode mode, const ImpostorChannel channel) noexcept
+    {
+        if (channel < ImpostorChannel::ShadedColor || channel >= ImpostorChannel::Depth)
+            return false;
+        if (channel == ImpostorChannel::ShadedColor)
+            return true;
+        return mode == ImpostorMaterialMode::PBRSurface;
+    }
+
+    constexpr const char *GetImpostorMaterialModeName(const ImpostorMaterialMode mode) noexcept
+    {
+        return mode == ImpostorMaterialMode::FixedColor ? "fixed_color" : "pbr_surface";
+    }
+
+    constexpr const char *GetImpostorDistributionName(const ImpostorViewDistribution distribution) noexcept
+    {
+        switch (distribution)
+        {
+        case ImpostorViewDistribution::HorizontalRing: return "horizontal_ring";
+        case ImpostorViewDistribution::LimitedPitchBand: return "limited_pitch_band";
+        case ImpostorViewDistribution::UpperHemisphere: return "upper_hemisphere";
+        case ImpostorViewDistribution::FullSphere: return "full_sphere";
+        default: return "unknown";
+        }
+    }
+
+    constexpr const char *GetImpostorChannelName(const ImpostorChannel channel) noexcept
+    {
+        switch (channel)
+        {
+        case ImpostorChannel::ShadedColor: return "shaded_color";
+        case ImpostorChannel::BaseColor: return "base_color";
+        case ImpostorChannel::Normal: return "normal";
+        case ImpostorChannel::Material: return "material";
+        case ImpostorChannel::Emissive: return "emissive";
+        case ImpostorChannel::Depth: return "depth";
+        default: return "unknown";
+        }
+    }
+
+    constexpr const char *GetImpostorStatusName(const ImpostorStatus status) noexcept
+    {
+        switch (status)
+        {
+        case ImpostorStatus::Idle: return "idle";
+        case ImpostorStatus::Queued: return "queued";
+        case ImpostorStatus::Capturing: return "capturing";
+        case ImpostorStatus::Ready: return "ready";
+        case ImpostorStatus::Cancelled: return "cancelled";
+        case ImpostorStatus::Failed: return "failed";
+        default: return "unknown";
+        }
+    }
+
+    inline constexpr ImpostorChannel ImpostorViewChannels[] = {
+        ImpostorChannel::ShadedColor,
+        ImpostorChannel::BaseColor,
+        ImpostorChannel::Normal,
+        ImpostorChannel::Material,
+        ImpostorChannel::Emissive,
+        ImpostorChannel::Depth,
+    };
+}
