@@ -250,12 +250,25 @@ private:
             s_dir_loaded = true;
         }
 
+        OSString sky_uri = kSky34URI;
+        if (const char *override_uri = getenv("IBLMIP_ENV_URI"))
+            if (override_uri[0] != '\0')
+                sky_uri = ToOSString(override_uri);
+        const bool reference_mode = getenv("IBLMIP_REF") != nullptr;
         TextureMipPolicy policy;
-        policy.max_dimension = 32;
-        policy.initial_mip_limit = 8;
-        environment_system->SetAmbientIrradianceStreamPolicy(policy);
-        GLogInfo(u8"[IBLEnvironmentMipStream] 辐照度由原天空资产烘焙为完整链，固定分配32、初始8；预滤波保留完整链以维持粗糙度LOD");
-        return environment_system->SetupSkyEnvironment(kSky34URI, AmbientTechnique());
+        if (!reference_mode)
+        {
+            policy.max_dimension = 32;
+            policy.initial_mip_limit = 8;
+            environment_system->SetAmbientIrradianceStreamPolicy(policy);
+            GLogInfo(u8"[IBLEnvironmentMipStream] 辐照度由原天空资产烘焙为完整链，固定分配32、初始8；预滤波保留完整链以维持粗糙度LOD");
+        }
+        else
+        {
+            environment_system->SetAmbientIrradianceStreamPolicy(TextureMipPolicy{});
+            GLogInfo(u8"[IBLEnvironmentMipStream] 参考模式：辐照度使用整载资产，不启用流式分配");
+        }
+        return environment_system->SetupSkyEnvironment(sky_uri, AmbientTechnique());
     }
 #endif//DRAW_SKY_SPHERE
 
