@@ -102,6 +102,47 @@ namespace
         int failed = 0;
     };
 
+    // 手写 MDL4 烘焙契约版本：模型 TOML -> .model 的字段/规则变化时递增。
+    constexpr const char *kModelBakeSchemaFingerprint = "model-mdl4-v1";
+    // 烘焙实现整体版本：解析/写出逻辑变化时递增。
+    constexpr const char *kAssetBakeProcessorVersion = "assetbake-v2";
+
+    AnsiString CurrentSchemaFingerprint(const AssetType type)
+    {
+        switch (type)
+        {
+            case AssetType::Model:
+                return AnsiString(kModelBakeSchemaFingerprint);
+            case AssetType::MaterialRecipe:
+                return AnsiString(hgl::asset::generated::kSchemaFingerprint_MaterialRecipeSpec);
+            case AssetType::MaterialData:
+                return AnsiString(hgl::asset::generated::kSchemaFingerprint_MaterialDataBlockSpec);
+            case AssetType::TextureArray:
+                return AnsiString(hgl::asset::generated::kSchemaFingerprint_TextureArraySourceData)
+                     + AnsiString(":")
+                     + AnsiString(hgl::asset::generated::kSchemaFingerprint_TextureArrayBakedData);
+            case AssetType::Impostor:
+                return AnsiString(hgl::asset::generated::kSchemaFingerprint_ImpostorSourceData)
+                     + AnsiString(":")
+                     + AnsiString(hgl::asset::generated::kSchemaFingerprint_ImpostorBakedData);
+            default:
+                return AnsiString();
+        }
+    }
+
+    const char *CurrentBakeStep(const AssetType type)
+    {
+        switch (type)
+        {
+            case AssetType::Model: return "bake_model";
+            case AssetType::MaterialRecipe: return "bake_recipe";
+            case AssetType::MaterialData: return "bake_material_data";
+            case AssetType::TextureArray: return "bake_texarray";
+            case AssetType::Impostor: return "bake_impostor";
+            default: return "";
+        }
+    }
+
     using MountWorkArray = ManagedArray<MountWork>;
 
     bool StartsWithNoCase(const AnsiString &text, const char *prefix)
@@ -2272,7 +2313,8 @@ namespace
 
     bool BakeOne(const Options &options, MountWork &mount, MountWorkArray &mounts,
                  UnorderedMap<AnsiString, AnsiString> &recipe_names,
-                 const AssetIndexEntry &entry, BakeSummary &summary)
+                 const AssetIndexEntry &entry, BakeSummary &summary,
+                 ValueArray<AssetID> &baked_ids)
     {
         OSString source_rel;
         OSString output_rel;
@@ -2298,11 +2340,20 @@ namespace
             ? entry.observed_source_mtime : entry.mtime;
 
         AnsiString error;
+        const AnsiString current_fingerprint = CurrentSchemaFingerprint(type);
+        const AnsiString current_step(CurrentBakeStep(type));
+        const AnsiString current_version(kAssetBakeProcessorVersion);
         bool stale = options.force || !entry.is_baked || !entry.HasSourceFile()
                   || !hgl::filesystem::FileExist(output_path)
                   || entry.source_size != source_size
                   || entry.source_mtime != source_mtime
-                  || entry.bake_time < source_mtime;
+                  || entry.bake_time < source_mtime
+                  || !entry.HasSchemaFingerprint()
+                  || entry.schema_fingerprint != current_fingerprint
+                  || !entry.HasProcessorVersion()
+                  || entry.processor_version != current_version
+                  || !entry.HasBakeStep()
+                  || entry.bake_step != current_step;
 
         AnsiString source_hash;
         if (options.verify_hash)
@@ -2444,11 +2495,13 @@ namespace
         }
 
         ++summary.baked;
+        baked_ids.Add(entry.id);
         GLogInfo(u8"已烘焙: %ls -> %ls", source_path.c_str(), output_path.c_str());
         return true;
     }
 
-    bool RefreshManifest(const Options &options, MountWork &mount, AnsiString &error)
+    bool RefreshManifest(const Options &options, MountWork &mount,
+                         const ValueArray<AssetID> &baked_ids, AnsiString &error)
     {
         UpdatePackOptions update;
         update.root = mount.root;
@@ -2467,6 +2520,21 @@ namespace
                 AssetIndexEntry entry = *entries[i];
                 if (!entry.is_baked || !entry.HasSourceFile())
                     continue;
+
+                // 只有本轮真正成功写出产物的资产才能提交 stamp；
+                // 失败、--dry-run 或被 --only-* 排除的条目保持原状。
+                bool succeeded = false;
+                for (int k = 0; k < baked_ids.GetCount(); ++k)
+                {
+                    if (entry.id == baked_ids[k])
+                    {
+                        succeeded = true;
+                        break;
+                    }
+                }
+                if (!succeeded)
+                    continue;
+
                 const OSString source_path =
                     hgl::filesystem::JoinPathWithFilename(mount.root, ToOS(entry.source_file));
                 if (!hgl::filesystem::FileCanRead(source_path))
@@ -2477,6 +2545,9 @@ namespace
                 entry.source_size = entry.observed_source_size;
                 entry.source_mtime = entry.observed_source_mtime;
                 entry.bake_time = entry.mtime;
+                entry.schema_fingerprint = CurrentSchemaFingerprint(entry.type);
+                entry.processor_version = kAssetBakeProcessorVersion;
+                entry.bake_step = CurrentBakeStep(entry.type);
                 if (options.verify_hash)
                 {
                     util::hash::Algorithm algorithm;
@@ -2817,6 +2888,7 @@ namespace
         ManagedArray<AssetIndexEntry> entries;
         mount.index.GetAllEntries(entries);
         const int baked_before = summary.baked;
+        ValueArray<AssetID> baked_ids;
         bool success = true;
         for (int i = 0; i < entries.GetCount(); ++i)
         {
@@ -2824,7 +2896,7 @@ namespace
                 continue;
             if (options.only_impostor && entries[i]->type != AssetType::Impostor)
                 continue;
-            if (!BakeOne(options, mount, mounts, recipe_names, *entries[i], summary))
+            if (!BakeOne(options, mount, mounts, recipe_names, *entries[i], summary, baked_ids))
                 success = false;
         }
 
@@ -2832,7 +2904,7 @@ namespace
         {
             if (!options.dry_run && summary.baked > baked_before)
             {
-                if (!RefreshManifest(options, mount, error))
+                if (!RefreshManifest(options, mount, baked_ids, error))
                     return false;
                 AssetIndexTable refreshed;
                 AssetManifestInfo manifest;
