@@ -264,6 +264,7 @@ int main()
             const uint64_t od_alias = manager.FindOrSubmitOnDemand(od_alias_req, &reason);
             ok = Check(od_alias == od_a, "renaming publication alias keeps shared source job") && ok;
 
+            manager.SetBudget(256ull * 1024ull * 1024ull, 4u);
             ImpostorGenerateSpec od_proxy_spec = od_spec;
             od_proxy_spec.name = "ProxyIdentity";
             ImpostorJobRequest px_a = od_req;
@@ -277,6 +278,18 @@ int main()
             ImpostorCaptureProxy *pb = px_b.proxies->Create();
             pb->source_identity = "material-v2";
             const uint64_t px_a_id = manager.FindOrSubmitOnDemand(px_a, &reason);
+            ImpostorJobRequest px_diff = px_a;
+            px_diff.spec.name = "ProxyIdentityRecipeChanged";
+            px_diff.proxies = SharedPtr<ManagedArray<ImpostorCaptureProxy>>(new ManagedArray<ImpostorCaptureProxy>());
+            ImpostorCaptureProxy *pd = px_diff.proxies->Create();
+            pd->source_identity = "material-v1";
+            pd->recipe.render_state_overrides.has_alpha_cutoff = true;
+            pd->recipe.render_state_overrides.alpha_cutoff = 0.25f;
+            const uint64_t px_diff_id = manager.FindOrSubmitOnDemand(px_diff, &reason);
+            ok = Check(px_a_id != 0u && px_diff_id != 0u && px_diff_id != px_a_id,
+                       "same proxy handle and name with different render state never shares a job") && ok;
+            manager.Cancel(px_diff_id);
+            manager.ReleaseJob(px_diff_id);
             manager.Cancel(px_a_id);
             manager.ReleaseJob(px_a_id);
             const uint64_t px_b_id = manager.FindOrSubmitOnDemand(px_b, &reason);
@@ -284,6 +297,7 @@ int main()
                        "different proxy source identity never shares a job") && ok;
             manager.Cancel(px_b_id);
             manager.ReleaseJob(px_b_id);
+            manager.SetBudget(256ull * 1024ull * 1024ull, 2u);
 
             ImpostorJobRequest od_v2 = od_req;
             od_v2.spec.source_version = 2u;

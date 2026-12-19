@@ -395,6 +395,55 @@ namespace hgl::scene::impostor
             }
         }
 
+        static bool SameStringVector(const auto &a, const auto &b)
+        {
+            if (a.size() != b.size())
+                return false;
+            for (size_t i = 0u; i < a.size(); ++i)
+                if (a[i] != b[i])
+                    return false;
+            return true;
+        }
+
+        static bool SameMaterialRecipe(const mtl::MaterialRecipe &a, const mtl::MaterialRecipe &b)
+        {
+            if (a.recipe_name != b.recipe_name || a.domain != b.domain
+             || a.surface_module_name != b.surface_module_name
+             || a.has_sampler_names != b.has_sampler_names
+             || !SameStringVector(a.sampler_names, b.sampler_names)
+             || a.has_compile_defines != b.has_compile_defines
+             || !SameStringVector(a.compile_defines, b.compile_defines)
+             || !mtl::IsSameVertexNodeConfig(a.vertex_node_config, b.vertex_node_config)
+             || a.mesh_shader_mode != b.mesh_shader_mode)
+                return false;
+            const mtl::MaterialRenderStateOverrides &sa = a.render_state_overrides;
+            const mtl::MaterialRenderStateOverrides &sb = b.render_state_overrides;
+            if (sa.has_alpha_test != sb.has_alpha_test || sa.alpha_test != sb.alpha_test
+             || sa.has_alpha_cutoff != sb.has_alpha_cutoff || sa.alpha_cutoff != sb.alpha_cutoff
+             || sa.has_dither != sb.has_dither || sa.dither != sb.dither
+             || sa.has_pipeline_config != sb.has_pipeline_config
+             || !(sa.pipeline_config == sb.pipeline_config)
+             || sa.pipeline_config_mask != sb.pipeline_config_mask)
+                return false;
+            if (a.textures.size() != b.textures.size())
+                return false;
+            for (size_t i = 0u; i < a.textures.size(); ++i)
+            {
+                const mtl::RecipeTextureBinding &ta = a.textures[i];
+                const mtl::RecipeTextureBinding &tb = b.textures[i];
+                if (ta.texture_name != tb.texture_name || ta.resource_id != tb.resource_id
+                 || !(ta.texture == tb.texture) || ta.required != tb.required
+                 || ta.array_layer != tb.array_layer || ta.auto_mipmaps != tb.auto_mipmaps)
+                    return false;
+            }
+            return a.material_ssbo_binding.ssbo_type == b.material_ssbo_binding.ssbo_type
+                && a.material_ssbo_binding.ssbo_id == b.material_ssbo_binding.ssbo_id
+                && a.material_ssbo_binding.data_index == b.material_ssbo_binding.data_index
+                && a.fallback_error_kind == b.fallback_error_kind
+                && memcmp(a.fallback_marker_color, b.fallback_marker_color,
+                          sizeof(a.fallback_marker_color)) == 0;
+        }
+
         static bool SameProxyIdentity(const ImpostorCaptureProxy &a, const ImpostorCaptureProxy &b)
         {
             return a.source_identity == b.source_identity
@@ -402,11 +451,7 @@ namespace hgl::scene::impostor
                 && a.primitive_handle.high == b.primitive_handle.high
                 && a.geometry == b.geometry
                 && memcmp(&a.world_matrix, &b.world_matrix, sizeof(a.world_matrix)) == 0
-                && a.recipe.domain == b.recipe.domain
-                && a.recipe.recipe_name == b.recipe.recipe_name
-                && a.recipe.material_ssbo_binding.ssbo_type == b.recipe.material_ssbo_binding.ssbo_type
-                && a.recipe.material_ssbo_binding.ssbo_id == b.recipe.material_ssbo_binding.ssbo_id
-                && a.recipe.material_ssbo_binding.data_index == b.recipe.material_ssbo_binding.data_index;
+                && SameMaterialRecipe(a.recipe, b.recipe);
         }
 
         static bool SameSourceIdentity(const ImpostorJobRequest &a, const ImpostorJobRequest &b)
@@ -851,9 +896,24 @@ namespace hgl::scene::impostor
             if (!p.source_identity.IsEmpty())
                 h.AppendBytes(p.source_identity.c_str(), static_cast<size_t>(p.source_identity.Length()));
             h.AppendBytes(&p.world_matrix, sizeof(p.world_matrix));
-            h << static_cast<uint8_t>(p.recipe.domain);
+            h << static_cast<uint8_t>(p.recipe.domain)
+              << p.recipe.render_state_overrides.has_alpha_test
+              << p.recipe.render_state_overrides.alpha_test
+              << p.recipe.render_state_overrides.has_alpha_cutoff
+              << p.recipe.render_state_overrides.alpha_cutoff
+              << p.recipe.render_state_overrides.has_dither
+              << p.recipe.render_state_overrides.dither
+              << p.recipe.render_state_overrides.has_pipeline_config;
             if (!p.recipe.recipe_name.empty())
                 h.AppendBytes(p.recipe.recipe_name.data(), p.recipe.recipe_name.size());
+            for (const auto &texture : p.recipe.textures)
+            {
+                if (!texture.texture_name.empty())
+                    h.AppendBytes(texture.texture_name.data(), texture.texture_name.size());
+                if (!texture.resource_id.empty())
+                    h.AppendBytes(texture.resource_id.data(), texture.resource_id.size());
+                h << texture.array_layer << texture.required << texture.auto_mipmaps;
+            }
             h << p.recipe.material_ssbo_binding.ssbo_id << p.recipe.material_ssbo_binding.data_index;
         }
         return h.Result();
