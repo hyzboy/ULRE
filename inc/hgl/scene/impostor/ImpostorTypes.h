@@ -8,6 +8,8 @@
 namespace hgl::scene::impostor
 {
     inline constexpr uint32_t kImpostorSpecSchema = 1u;
+    /// explicit_approximate 的 Material.A 编码算法版本；发布资产通过 material_policy 识别该语义。
+    inline constexpr uint32_t kImpostorMaterialApproximationVersion = 1u;
 
     enum class ImpostorStorageKind : uint8_t
     {

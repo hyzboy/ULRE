@@ -1497,6 +1497,14 @@ void main()
                             if (reason) *reason = ImpostorStatusReason::UnsupportedMaterial;
                             return false;
                         }
+                        if (has_unsupported)
+                        {
+                            FLogWarningF("[Impostor] explicit approximate material encoding: version={} material={} clearcoat={} clearcoat_roughness={} sheen_roughness={} sheen_color={} anisotropy={} subsurface_power={} thickness={}",
+                                         kImpostorMaterialApproximationVersion, mi,
+                                         arow->clearcoat, arow->clearcoat_roughness,
+                                         arow->sheen_roughness, arow->sheen_color,
+                                         arow->anisotropy, arow->subsurface_power, arow->thickness);
+                        }
                         const float raw_sub = arow->subsurface_power > arow->thickness ? arow->subsurface_power : arow->thickness;
                         subsurface_strength = glm::clamp(raw_sub, 0.0f, 1.0f);
                         row = reinterpret_cast<const scene::ssbo::PBRSurfaceRow *>(arow);
