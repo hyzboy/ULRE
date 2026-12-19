@@ -1540,6 +1540,24 @@ namespace
                 }
                 if (camera_b_entity)
                     world->DestroyEntity(camera_b_entity->GetEntityID());
+
+                // A replacement camera at the same far position must not inherit the
+                // destroyed camera's Impostor hysteresis through a reused address.
+                Entity *camera_c_entity = world->CreateEntity<Entity>("BatchReplacementCamera");
+                CameraComponent *camera_c = camera_c_entity ? world->GetOrCreateCamera(camera_c_entity) : nullptr;
+                ok = Check(camera_c != nullptr, "replacement batch camera creation") && ok;
+                if (camera_c)
+                {
+                    ConfigureCamera(camera_c, target, glm::vec3(12.0f, 0.0f, 0.0f), glm::vec3(0.0f),
+                                    glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(-1.0f, 0.0f, 0.0f), projection);
+                    camera_c->is_main_camera = false;
+                    Readback replacement_rb;
+                    ok = RenderAndRead(world, camera_c, target, replacement_rb) && ok;
+                    ok = Check(!batch_system->IsSlotImpostor(be, 0u),
+                               "recreated camera starts from model instead of inheriting stale hysteresis") && ok;
+                }
+                if (camera_c_entity)
+                    world->DestroyEntity(camera_c_entity->GetEntityID());
             }
 
             // IX04: non-centre anchor participates in both classification and placement.

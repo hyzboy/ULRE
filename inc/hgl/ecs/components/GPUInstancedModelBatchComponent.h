@@ -81,6 +81,8 @@ namespace hgl::ecs
 
         // ── CPU 权威实例矩阵(连续紧凑)───────────────────────────────────
         hgl::ValueArray<math::Matrix4f> cpu_matrices;
+        /// CPU 数组拓扑代际：增删槽位、换 ID 或清空时递增；纯矩阵内容更新不递增。
+        uint64_t topology_generation = 1u;
         /// 可选稳定实例 ID（与 cpu_matrices 一一对应，0 = 未提供/未分配）。
         /// 提供且唯一非零时，批次 LOD 迟滞状态按 ID 迁移，重排/删改不会串用；
         /// 未提供或重复时退化为按槽位，数量变化即重新从真实模型开始。
@@ -143,6 +145,9 @@ namespace hgl::ecs
             while (instance_ids.GetCount() < cpu_matrices.GetCount())
                 instance_ids.Add(0u);
             instance_ids[cpu_matrices.GetCount() - 1] = stable_id;
+            ++topology_generation;
+            if (topology_generation == 0u)
+                topology_generation = 1u;
             cpu_dirty = true;
         }
 
@@ -152,7 +157,12 @@ namespace hgl::ecs
                 return;
             while (instance_ids.GetCount() < cpu_matrices.GetCount())
                 instance_ids.Add(0u);
+            if (instance_ids[index] == stable_id)
+                return;
             instance_ids[index] = stable_id;
+            ++topology_generation;
+            if (topology_generation == 0u)
+                topology_generation = 1u;
         }
 
         void RemoveMatrixAt(uint32_t index)
@@ -162,6 +172,9 @@ namespace hgl::ecs
             cpu_matrices.Delete(index);
             if (index < static_cast<uint32_t>(instance_ids.GetCount()))
                 instance_ids.Delete(index);
+            ++topology_generation;
+            if (topology_generation == 0u)
+                topology_generation = 1u;
             cpu_dirty = true;
         }
 
@@ -169,6 +182,9 @@ namespace hgl::ecs
         {
             cpu_matrices.Clear();
             instance_ids.Clear();
+            ++topology_generation;
+            if (topology_generation == 0u)
+                topology_generation = 1u;
             cpu_dirty = true;
         }
     };

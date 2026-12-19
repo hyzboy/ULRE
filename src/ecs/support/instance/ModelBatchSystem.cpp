@@ -95,12 +95,14 @@ namespace hgl::ecs
     void ModelBatchBuildSystem::ClearCameraLodStates(BatchState &state)
     {
         state.camera_lod_states.Clear();
-        state.active_camera_key = 0u;
+        state.active_camera_entity = EntityID::Invalid();
     }
 
-    void ModelBatchBuildSystem::SwitchCameraLodState(BatchState &state, const uint64_t camera_key)
+    void ModelBatchBuildSystem::SwitchCameraLodState(BatchState &state, const EntityID camera_entity)
     {
-        if (state.active_camera_key == camera_key || camera_key == 0u)
+        if (!camera_entity.IsValid())
+            return;
+        if (state.active_camera_entity == camera_entity)
             return;
         auto copy_states = [](const ValueArray<uint8_t> &src, ValueArray<uint8_t> &dst)
         {
@@ -115,20 +117,20 @@ namespace hgl::ecs
             for (const auto &kv : src)
                 dst.Add(kv.first, kv.second);
         };
-        auto find_entry = [&](const uint64_t key) -> CameraLodState *
+        auto find_entry = [&](const EntityID key) -> CameraLodState *
         {
             for (int i = 0; i < state.camera_lod_states.GetCount(); ++i)
-                if (state.camera_lod_states[i] && state.camera_lod_states[i]->camera_key == key)
+                if (state.camera_lod_states[i] && state.camera_lod_states[i]->camera_entity == key)
                     return state.camera_lod_states[i];
             return nullptr;
         };
-        if (state.active_camera_key != 0u)
+        if (state.active_camera_entity.IsValid())
         {
-            CameraLodState *current = find_entry(state.active_camera_key);
+            CameraLodState *current = find_entry(state.active_camera_entity);
             if (!current)
             {
                 current = new CameraLodState();
-                current->camera_key = state.active_camera_key;
+                current->camera_entity = state.active_camera_entity;
                 if (state.camera_lod_states.GetCount() >= 8)
                     state.camera_lod_states.DeleteAt(0);
                 state.camera_lod_states.Add(current);
@@ -138,7 +140,7 @@ namespace hgl::ecs
             current->stable_id_mode = state.stable_id_mode;
             current->state_count = state.state_count;
         }
-        if (CameraLodState *next = find_entry(camera_key))
+        if (CameraLodState *next = find_entry(camera_entity))
         {
             copy_states(next->states, state.states);
             copy_id_map(next->id_states, state.id_states);
@@ -153,7 +155,7 @@ namespace hgl::ecs
             state.stable_id_mode = false;
             state.state_count = 0u;
         }
-        state.active_camera_key = camera_key;
+        state.active_camera_entity = camera_entity;
     }
 
     void ModelBatchBuildSystem::Clear()
@@ -344,7 +346,8 @@ namespace hgl::ecs
                     const bool resolved = !batch->HasConflictingMatrixSources()
                         && ResolveManagedDeviceMatrixSource(shadow_graphics, batch->device_source, addr, count);
                     if (!resolved
-                     || !cull->SetModelBatchExternalMatrices(entity_index, addr, count))
+                     || !cull->SetModelBatchExternalMatrices(entity_index, addr, count, 0u,
+                                                             batch->device_source.buffer))
                         cull->SetModelBatchEmpty(entity_index);
                     continue;
                 }
@@ -526,7 +529,8 @@ namespace hgl::ecs
                 const bool resolved = !batch->HasConflictingMatrixSources()
                     && ResolveManagedDeviceMatrixSource(graphics, batch->device_source, addr, count);
                 if (!resolved
-                 || !cull->SetModelBatchExternalMatrices(entity_index, addr, count))
+                 || !cull->SetModelBatchExternalMatrices(entity_index, addr, count, 0u,
+                                                         batch->device_source.buffer))
                 {
                     fail_batch(ModelBatchUploadState::InvalidDeviceBuffer);
                     continue;
@@ -695,7 +699,7 @@ namespace hgl::ecs
             }
             if (state.billboard)
                 state.billboard->SetEnabled(true);
-            SwitchCameraLodState(state, reinterpret_cast<uint64_t>(camera));
+            SwitchCameraLodState(state, camera->GetOwnerID());
             // Hysteresis state migrates by stable instance ID when every CPU slot
             // carries a unique non-zero ID. Without IDs (or with duplicate/zero IDs)
             // it degrades to slot-positional state that resets when the count changes.

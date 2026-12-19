@@ -352,7 +352,8 @@ namespace hgl::ecs
         bool SetModelBatchMatrices(uint32_t entity_index, const math::Matrix4f *matrices,
                                    uint32_t count, const math::Vector4f *custom_colors = nullptr);
         bool SetModelBatchExternalMatrices(uint32_t entity_index, uint64_t matrix_addr,
-                                           uint32_t count, uint64_t custom_colors_addr = 0u);
+                                           uint32_t count, uint64_t custom_colors_addr = 0u,
+                                           const BufferHandle &managed_matrix_buffer = BufferHandle{});
 
         /// ── 阶段 1：二级「shading_group 组基址」表 ────────────────────────────
         ///
@@ -637,6 +638,8 @@ namespace hgl::ecs
         uint64_t expansion_arena_addr_ = 0;
         bool     model_expansion_enabled_ = true;                ///< 展开分支使能（写 arena.flags）
         ValueArray<scene::ModelBatchEntityDesc> model_batch_descs_;
+        /// 显式受管批次矩阵缓冲；登记到 cull 命令的 Read 用途，由 BufferManager 延迟退休。
+        ValueArray<BufferHandle> model_batch_external_handles_;
         ValueArray<math::Matrix4f> model_batch_matrices_;
         ValueArray<math::Vector4f> model_batch_colors_;
 

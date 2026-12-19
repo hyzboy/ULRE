@@ -281,6 +281,25 @@ int main()
             row.color_angle = math::Vector4f(1.0f, 1.0f, 1.0f, 8.0f);
             light->SetMainLight(row);
 
+            // B4 contract: structural edits advance topology generation; pure
+            // matrix content updates keep it stable.
+            {
+                GPUInstancedModelBatchComponent topology_probe;
+                const uint64_t g0 = topology_probe.topology_generation;
+                topology_probe.AddMatrix(glm::mat4(1.0f), 11u);
+                const uint64_t g1 = topology_probe.topology_generation;
+                topology_probe.SetMatrixAt(0u, glm::translate(glm::mat4(1.0f), glm::vec3(1.0f, 0.0f, 0.0f)));
+                const uint64_t g2 = topology_probe.topology_generation;
+                topology_probe.SetInstanceId(0u, 22u);
+                const uint64_t g3 = topology_probe.topology_generation;
+                topology_probe.RemoveMatrixAt(0u);
+                const uint64_t g4 = topology_probe.topology_generation;
+                topology_probe.ClearMatrices();
+                const uint64_t g5 = topology_probe.topology_generation;
+                ok = Check(g1 > g0 && g2 == g1 && g3 > g2 && g4 > g3 && g5 > g4,
+                           "topology generation tracks structural edits only") && ok;
+            }
+
             const glm::mat4 projection = math::PerspectiveMatrixReversedZ(45.0f, 1.0f, 0.1f, 120.0f);
             ConfigureCamera(camera, target, glm::vec3(20.0f, 0.0f, 0.0f), glm::vec3(0.0f),
                             glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(-1.0f, 0.0f, 0.0f), projection);
@@ -465,6 +484,26 @@ int main()
                         ok = Check(CountLit(bad_rb) == 0u
                                 && batch_system->GetUploadState(batch_eid) == ModelBatchUploadState::InvalidDeviceBuffer,
                                "explicit and legacy GPU sources conflict") && ok;
+
+                        batch->device_source = valid_source;
+                        batch->device_matrices = nullptr;
+                        batch->device_instance_count = 0u;
+                        TargetPassRequest release_req{};
+                        release_req.target = target;
+                        release_req.camera = camera;
+                        release_req.delta_time = 0.016f;
+                        release_req.use_target_clear = false;
+                        release_req.clear = Color4f(0.0f, 0.0f, 0.0f, 1.0f);
+                        camera->matrix_dirty = true;
+                        const bool submitted = world->RenderTo(release_req);
+                        const BufferReleaseStatus release_status = submitted
+                            ? buffer_manager->ReleaseDeviceBuffer(managed_matrix_handle)
+                            : BufferReleaseStatus::Failed;
+                        GLogInfo("[ImpostorGpuBatchGPU] managed buffer immediate release status=%u submitted=%d",
+                                 static_cast<uint32_t>(release_status), submitted ? 1 : 0);
+                        ok = Check(submitted && release_status != BufferReleaseStatus::Failed,
+                                   "managed source release accepted after use-set registration") && ok;
+                        managed_matrix_handle = BufferHandle{};
 
                         batch->device_source = GPUModelBatchMatrixSource{};
                         batch->device_matrices = external_matrices;

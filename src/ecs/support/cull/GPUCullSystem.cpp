@@ -2216,6 +2216,7 @@ namespace hgl::ecs
         if (model_batch_descs_.GetCount() > 0)
             std::memset(model_batch_descs_.GetData(), 0,
                         size_t(model_batch_descs_.GetCount()) * sizeof(scene::ModelBatchEntityDesc));
+        model_batch_external_handles_.Clear();
         model_batch_matrices_.Clear();
         model_batch_colors_.Clear();
     }
@@ -2263,7 +2264,8 @@ namespace hgl::ecs
     bool GPUCullSystem::SetModelBatchExternalMatrices(const uint32_t entity_index,
                                                       const uint64_t matrix_addr,
                                                       const uint32_t count,
-                                                      const uint64_t custom_colors_addr)
+                                                      const uint64_t custom_colors_addr,
+                                                      const BufferHandle &managed_matrix_buffer)
     {
         if (entity_index >= scene::kModelExpansionBatchDescCount || matrix_addr == 0u || count == 0u
          || count > scene::kModelExpansionBatchMatrixCapacity)
@@ -2277,6 +2279,14 @@ namespace hgl::ecs
         desc.custom_addr = custom_colors_addr;
         desc.custom_offset = 0u;
         desc.flags = scene::kModelBatchDescFlagPresent | scene::kModelBatchDescFlagExternal;
+        if (managed_matrix_buffer.IsValid())
+        {
+            if (model_batch_external_handles_.GetCount() < model_batch_descs_.GetCount())
+                model_batch_external_handles_.Resize(model_batch_descs_.GetCount());
+            model_batch_external_handles_[static_cast<int>(entity_index)] = managed_matrix_buffer;
+        }
+        else if (entity_index < static_cast<uint32_t>(model_batch_external_handles_.GetCount()))
+            model_batch_external_handles_[static_cast<int>(entity_index)] = BufferHandle{};
         return true;
     }
 
@@ -2841,6 +2851,10 @@ namespace hgl::ecs
         RecordComputeUse(cmd,buffer_manager_,batch_info_handle_,vk::ResourceUsage::Read);
         RecordComputeUse(cmd,buffer_manager_,custom_data_out_handle_,vk::ResourceUsage::Read);
         RecordComputeUse(cmd,buffer_manager_,expansion_arena_handle_,vk::ResourceUsage::Read);
+        // 显式受管批次矩阵缓冲由 shader 经 BDA 读取；登记 Read 用途，换绑后旧缓冲
+        // 只能在最后读取该缓冲的 cull 提交完成后由管理侧退休。
+        for (int i = 0; i < model_batch_external_handles_.GetCount(); ++i)
+            RecordComputeUse(cmd, buffer_manager_, model_batch_external_handles_[i], vk::ResourceUsage::Read);
         // 深度遮挡测试按帧读 HZB Mip 链；该表的 Write 由 HZB 压缩站点自行登记。
         RecordComputeUse(cmd,buffer_manager_,hzb_depth_handle_,vk::ResourceUsage::Read);
     }
