@@ -1062,6 +1062,7 @@ add_ecs_test(TestTextureRetireGPU tests/TestTextureRetireGPU.cpp)
 add_ecs_test(TestTextureMipUploadGPU tests/TestTextureMipUploadGPU.cpp)
 add_ecs_test(TestTextureMipStreamRenderGPU tests/TestTextureMipStreamRenderGPU.cpp)
 add_ecs_test(TestTextureArrayProductionGPU tests/TestTextureArrayProductionGPU.cpp)
+add_ecs_test(TestTextureArrayReleasePackageGPU tests/TestTextureArrayReleasePackageGPU.cpp)
 
 # rh11-multiworld-close：多世界关闭期收敛的真机验收（三世界同设备、逆序/正序关闭、
 # 关闭后宿主借用解除 fail-closed、宿主 Blocked 保留依赖树后重试、关闭后析构零 AV）。
@@ -2280,6 +2281,19 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestTextureArrayProductionGPU
         PROPERTIES LABELS "ecs;render;gpu;texture;array;lifecycle" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
+
+    if(WIN32)
+        # 隔离发布包验收：临时烘焙最终配方/数组，去除作者 TOML 与层文件名，验证 50 层就绪及失败负例
+        add_test(
+            NAME TestTextureArrayReleasePackageGate
+            COMMAND powershell -NoProfile -ExecutionPolicy Bypass
+                    -File "${CMAKE_SOURCE_DIR}/scripts/ci/verify_texture_array_release_package.ps1"
+                    -Config "$<CONFIG>"
+            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+        set_tests_properties(
+            TestTextureArrayReleasePackageGate
+            PROPERTIES LABELS "ecs;render;gpu;texture;array;release" TIMEOUT 300 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
+    endif()
 
     # rh11-multiworld-close：多世界关闭期收敛真机用例（同样串行）
     add_test(

@@ -73,6 +73,7 @@
 - `AssetBakeTool --check-texarray`：只检查不写盘，包括不回写资产清单；CI 用它检测快照漂移。
 - `AssetBakeTool`：把同步后的数组烘焙为仅含契约、数组 ID 与有序层 GUID 的 `.texarray.fb`。数组任一层的 GUID 映射或内容哈希与快照不一致时拒绝烘焙，必须先重新同步；发布产物解码后再次核对数组 ID 与层数。
 - 发行验收在隔离包中烘焙配方和数组，再移除 `.recipe.toml` / `.texarray.toml`，保留 `.recipe.fb`、`.texarray.fb`、纹理文件及清单；从实际示例入口验证全部数组层就绪。
+- Windows 自动验收入口：`scripts/ci/verify_texture_array_release_package.ps1 -Config Release`（CTest 名称 `TestTextureArrayReleasePackageGate`）。脚本只在系统临时目录生成和清理隔离包，验证实际 `TextureAsyncArray.UnlitTexture` 配方入口解析到 50 层 GUID、全部 Ready、最终 512×512/BC7UN/8 mip 契约，并覆盖错误数组 GUID、截断 `.texarray.fb`、缺一层的明确失败；无设备时返回 77 由 CTest 标为跳过。
 
 ## 6. 工作范围
 
