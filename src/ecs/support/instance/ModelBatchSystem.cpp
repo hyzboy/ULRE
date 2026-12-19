@@ -188,9 +188,22 @@ namespace hgl::ecs
             state.fallback_count = 0u;
             state.upload_state = ModelBatchUploadState::NotBatch;
 
+            auto clear_billboards = [&]()
+            {
+                if (state.billboard)
+                {
+                    state.billboard->SetEnabled(false);
+                    const uint32_t n = static_cast<uint32_t>(state.billboard->GetInstanceCount());
+                    for (uint32_t k = 0u; k < n; ++k)
+                        state.billboard->SetInstanceEnabled(k, false);
+                }
+                state.states.Clear();
+                state.state_count = 0u;
+            };
             auto fail_batch = [&](const ModelBatchUploadState reason)
             {
                 cull->SetModelBatchEmpty(entity_index);
+                clear_billboards();
                 state.upload_state = reason;
                 state.fallback_count = batch->GetInstanceCount();
             };
@@ -199,8 +212,6 @@ namespace hgl::ecs
             {
                 if (!cull->SetModelBatchMatrices(entity_index, src, n, colors))
                 {
-                    if (state.billboard)
-                        state.billboard->SetEnabled(false);
                     fail_batch(ModelBatchUploadState::CapacityExceeded);
                     state.model_count = 0u;
                     state.impostor_count = 0u;
@@ -223,6 +234,8 @@ namespace hgl::ecs
 
             if (batch->device_matrices)
             {
+                DestroyState(state);
+                state.seen = true;
                 const VkBuffer buffer = batch->device_matrices->GetBuffer();
                 const uint64_t addr = device && buffer != VK_NULL_HANDLE
                     ? device->GetBufferDeviceAddressAligned16(buffer) : 0u;
@@ -241,6 +254,22 @@ namespace hgl::ecs
             if (!matrices || count == 0u)
             {
                 fail_batch(ModelBatchUploadState::Empty);
+                continue;
+            }
+
+            if (!context->Spatial().IsEntityVisible(eid))
+            {
+                if (state.loader || state.billboard || state.snapshot)
+                {
+                    clear_billboards();
+                    state.loader = nullptr;
+                    state.snapshot = nullptr;
+                    state.billboard = nullptr;
+                    state.capacity = 0u;
+                }
+                state.uri.Clear();
+                if (stage_models(matrices, count, nullptr))
+                    state.model_count = count;
                 continue;
             }
 
@@ -321,6 +350,7 @@ namespace hgl::ecs
                 && state.snapshot && config.IsValid();
             if (!can_classify)
             {
+                clear_billboards();
                 if (stage_models(matrices, count, nullptr))
                     state.model_count = count;
                 state.fallback_count = count;
@@ -338,11 +368,15 @@ namespace hgl::ecs
             }
             if (state.billboard)
                 state.billboard->SetEnabled(true);
+            // Hysteresis state is positional. Removing instances or resetting the
+            // batch starts from Model; appending keeps existing instance states.
+            if (count < state.state_count)
+                state.states.Clear();
+            state.state_count = count;
             while (state.states.GetCount() < static_cast<int>(count))
                 state.states.Add(0u);
 
-            ValueArray<math::Matrix4f> model_matrices;
-            ValueArray<math::Vector4f> model_colors;
+            state.billboard->SetEnabled(true);
             const glm::mat4 anchor_inv = glm::translate(glm::mat4(1.0f), -state.snapshot->anchor);
             for (uint32_t k = 0u; k < count; ++k)
             {
@@ -372,31 +406,68 @@ namespace hgl::ecs
                         }
                     }
                 }
-                state.states[static_cast<int>(k)] = use_impostor ? 1u : 0u;
-                state.billboard->SetInstanceTransform(k, m * anchor_inv);
-                state.billboard->SetInstanceEnabled(k, use_impostor);
-                state.billboard->SetInstanceCrossfadeAlpha(k, use_impostor ? alpha : 0.0f);
+                const bool transform_ok = state.billboard->SetInstanceTransform(k, m * anchor_inv);
+                const bool alpha_ok = state.billboard->SetInstanceCrossfadeAlpha(k, use_impostor ? alpha : 0.0f);
+                const bool enable_ok = state.billboard->SetInstanceEnabled(k, use_impostor);
+                state.states[static_cast<int>(k)] =
+                    (use_impostor && transform_ok && alpha_ok && enable_ok) ? 1u : 0u;
+            }
+            for (uint32_t k = count; k < state.capacity; ++k)
+                state.billboard->SetInstanceEnabled(k, false);
+
+            const bool billboard_updated = state.billboard->UpdateForCamera(billboard_camera);
+            if (!billboard_updated)
+            {
+                uint32_t candidates = 0u;
+                for (uint32_t k = 0u; k < count; ++k)
+                    if (state.states[static_cast<int>(k)] != 0u)
+                    {
+                        ++candidates;
+                        state.states[static_cast<int>(k)] = 0u;
+                    }
+                clear_billboards();
+                state.fallback_count = candidates;
+                if (stage_models(matrices, count, nullptr))
+                    state.model_count = count;
+                continue;
+            }
+
+            ValueArray<math::Matrix4f> model_matrices;
+            ValueArray<math::Vector4f> model_colors;
+            for (uint32_t k = 0u; k < count; ++k)
+            {
+                const bool candidate = state.states[static_cast<int>(k)] != 0u;
+                bool use_impostor = candidate;
+                if (candidate)
+                {
+                    const ImpostorBillboardBatch::InstanceState *billboard_state =
+                        state.billboard->GetInstanceState(k);
+                    if (!billboard_state || billboard_state->fallback_to_model)
+                    {
+                        use_impostor = false;
+                        state.states[static_cast<int>(k)] = 0u;
+                        state.billboard->SetInstanceEnabled(k, false);
+                        ++state.fallback_count;
+                    }
+                }
                 if (!use_impostor)
                 {
-                    model_matrices.Add(m);
+                    model_matrices.Add(matrices[k]);
                     model_colors.Add(math::Vector4f(1.0f, 1.0f, 1.0f, 1.0f));
                     ++state.model_count;
+                    continue;
                 }
-                else if (config.enable_dither_crossfade && alpha < 1.0f && alpha > 0.0f)
+                const float effective_alpha = state.billboard->GetInstanceCrossfadeAlpha(k);
+                if (config.enable_dither_crossfade && effective_alpha < 1.0f && effective_alpha > 0.0f)
                 {
-                    model_matrices.Add(m);
-                    model_colors.Add(math::Vector4f(1.0f, 1.0f, 1.0f, 1.0f - alpha));
+                    model_matrices.Add(matrices[k]);
+                    model_colors.Add(math::Vector4f(1.0f, 1.0f, 1.0f, 1.0f - effective_alpha));
                     ++state.model_count;
                     ++state.impostor_count;
                 }
                 else
-                {
                     ++state.impostor_count;
-                }
             }
-            for (uint32_t k = count; k < state.capacity; ++k)
-                state.billboard->SetInstanceEnabled(k, false);
-            state.billboard->UpdateForCamera(billboard_camera);
             if (state.model_count > 0u)
                 stage_models(model_matrices.GetData(), state.model_count, model_colors.GetData());
             else if (cull->SetModelBatchEmpty(entity_index))

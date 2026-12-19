@@ -53,6 +53,7 @@ namespace hgl::ecs
             SharedPtr<scene::impostor::ImpostorSnapshot> snapshot;
             SharedPtr<ImpostorBillboardBatch> billboard;
             uint32_t capacity = 0u;
+            uint32_t state_count = 0u;
             ValueArray<uint8_t> states;
             uint32_t model_count = 0u;
             uint32_t impostor_count = 0u;
