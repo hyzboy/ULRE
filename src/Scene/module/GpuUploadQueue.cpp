@@ -475,17 +475,20 @@ namespace hgl::scene
                 task->settled          = true;
 
                 task_scheduler.RemoveInFlight(i);
-                task_scheduler.PushCompleted(task);
-
+                task_scheduler.Unregister(task);
                 notify.Add(task);
             }
         }
 
-        // 回调在锁外执行：它可能重建/入队任务或访问队列统计。任务对象仍归队列所有
-        // （只在完成表提取或析构时销毁），所以快照指针在回调期间有效。
+        // 回调在锁外执行：它可能重建/入队任务或查询队列统计。完成表在回调
+        // 之后登记，避免回调中触发提取销毁仍要通知的任务对象。
         for (int i = 0; i < notify.GetCount(); ++i)
+        {
             if (notify[i]->on_complete)
                 notify[i]->on_complete(notify[i], notify[i]->user_data);
+            MutexLock lock(&mutex_);
+            task_scheduler.PushCompleted(notify[i]);
+        }
 
         return wait == VK_ERROR_DEVICE_LOST ? QuiesceOutcome::DeviceLostFinalized
                                             : QuiesceOutcome::Quiesced;
@@ -544,28 +547,46 @@ namespace hgl::scene
             return CloseResult::BlockedNotProven;
         }
 
-        // ① 先上报取消。析构路径原本直接 delete 任务而不走完成分支 ⇒ 上层的在途作业
-        //    （几何 staging 缓冲、handler 引用、流送计数）永远收不到终态：既泄漏又让
-        //    调用方状态永久停在 Loading。这里统一以 Cancelled 通知一次。
-        //    完成表不再通知 —— 它们的 on_complete 在完成时已调用过。
-        for (int p = 0; p < static_cast<int>(UploadPriority::Count); ++p)
+        // ① 先摘出全部就绪任务并结算，再在锁外通知一次。回调执行时任务已不在
+        //    就绪表/任务表，重入 Update 或 Enqueue 不会看到仍在排队的同一对象。
+        ValueArray<GpuUploadTask *> queued_notify;
         {
-            for (int i = 0; i < task_scheduler.QueuedTasks(size_t(p)).GetCount(); ++i)
+            MutexLock lock(&mutex_);
+            int total = 0;
+            for (int p = 0; p < static_cast<int>(UploadPriority::Count); ++p)
+                total += task_scheduler.QueuedTasks(size_t(p)).GetCount();
+            if (total > 0 && !queued_notify.Reserve(total))
             {
-                GpuUploadTask *task = task_scheduler.QueuedTasks(size_t(p))[i];
-                if (!task)
-                    continue;
-
-                task->state = UploadTaskState::Cancelled;
-
-                // 与 FailTask 同口径：从未派发的任务绝不会把新字节写进目标，
-                // 调用方为此捕获的镜像必须撤销。
-                if (task->target_buffer)
-                    task->target_buffer->InvalidateContent();
-
-                if (task->on_complete)
-                    task->on_complete(task, task->user_data);
+                ++retained_not_proven_count_;
+                LogErrorF("[GpuUploadQueue] Close could not reserve queued notifications; retaining tasks");
+                return CloseResult::BlockedNotProven;
             }
+
+            for (int p = 0; p < static_cast<int>(UploadPriority::Count); ++p)
+            {
+                ValueArray<GpuUploadTask *> &queued = task_scheduler.QueuedTasks(size_t(p));
+                for (int i = 0; i < queued.GetCount(); ++i)
+                {
+                    GpuUploadTask *task = queued[i];
+                    if (!task)
+                        continue;
+                    task->state = UploadTaskState::Cancelled;
+                    task->settled = true;
+                    if (task->target_buffer)
+                        task->target_buffer->InvalidateContent();
+                    task_scheduler.Unregister(task);
+                    queued_notify.Add(task);
+                }
+                queued.Clear();
+            }
+        }
+
+        for (int i = 0; i < queued_notify.GetCount(); ++i)
+        {
+            GpuUploadTask *task = queued_notify[i];
+            if (task->on_complete)
+                task->on_complete(task, task->user_data);
+            delete task;
         }
 
         // 在飞任务已由 Quiesce 通知（含不可判定提交），此处不再重复派发。
@@ -705,17 +726,17 @@ namespace hgl::scene
         if (!task)
             return 0;
 
+        uint64_t task_id = 0;
+        bool rejected = false;
+        bool failed = false;
+        bool wait_immediate = false;
+
         {
             MutexLock lock(&mutex_);
 
-            // 关机中：拒绝新任务，但仍以 Cancelled 回调通知调用方（否则上层拿不到终态）。
-            // 拒绝 = 所有权**从未转移**：任务还攥着调用方交给它的 staging（纹理缓冲、
-            // 几何 staging、tci 内的源缓冲）。只回调不销毁 ⇒ 这些设备对象既不在队列
-            // 也不在调用方手里，随进程退出无人释放（实测 LoadGeometry/LoadModel 残留
-            // 2×VkBuffer + 2×VkDeviceMemory）。~GpuUploadTask 是它们唯一的释放点。
             if (!task_scheduler.IsShuttingDown())
             {
-                const uint64_t task_id = task_scheduler.NextTaskID();
+                task_id = task_scheduler.NextTaskID();
                 task->task_id = task_id;
                 task->state = UploadTaskState::Queued;
 
@@ -724,7 +745,6 @@ namespace hgl::scene
                 {
                     if (task->kind == GpuUploadKind::BufferToBuffer)
                     {
-                        // 纯字节拷贝无需 Blit：有专用 Transfer 队列就走 DMA，否则回落 Graphics 队列
                         task->backend = (device_ && device_->GetTransferFamilyIndex() != VK_QUEUE_FAMILY_IGNORED)
                             ? UploadBackendType::GpuTransferDma : UploadBackendType::GpuGraphicsDma;
                     }
@@ -741,50 +761,54 @@ namespace hgl::scene
 
                 task_scheduler.Register(task);
 
-                // Immediate 任务直接同步派发并等待完成
                 if (task->priority == UploadPriority::Immediate)
                 {
-                    // 派发结论必须处理：旧实现忽略返回值，失败时任务既不在队列也不在在飞表，
-                    // 调用方的 on_complete 永不到达 ⇒ 永久停在 Loading。
-                    switch (DispatchTask(task))
+                    const DispatchOutcome outcome = DispatchTask(task);
+                    if (outcome == DispatchOutcome::Submitted)
+                        wait_immediate = true;
+                    else if (outcome == DispatchOutcome::Deferred)
+                        DeferTask(task);
+                    else
                     {
-                        case DispatchOutcome::Submitted:
-                            break;
-                        case DispatchOutcome::Deferred:
-                            DeferTask(task);
-                            break;
-                        case DispatchOutcome::Failed:
-                            FailTask(task, u8"immediate dispatch failed");
-                            break;
+                        FailTask(task, u8"immediate dispatch failed");
+                        failed = true;
                     }
-                    return task_id;
                 }
-
-                task_scheduler.PushQueued(task);
-                return task_id;
+                else
+                    task_scheduler.PushQueued(task);
             }
+            else
+                rejected = true;
         }
 
-        // 关机拒绝分支：在锁外派发回调并销毁
-        if (task->on_complete)
+        if (rejected)
         {
             task->state = UploadTaskState::Cancelled;
-            task->on_complete(task, task->user_data);
+            task->settled = true;
+            if (task->staging_reclaimed_by_caller_on_reject)
+            {
+                task->staging_buffer = nullptr;
+                if (task->tci)
+                    task->tci->buffer = nullptr;
+            }
+            if (task->on_complete)
+                task->on_complete(task, task->user_data);
+            LogWarningF("[GpuUploadQueue] Enqueue rejected during shutdown（任务与其 staging 一并销毁）");
+            delete task;
+            return 0;
         }
-        LogWarningF("[GpuUploadQueue] Enqueue rejected during shutdown（任务与其 staging 一并销毁）");
 
-        // 调用方仍持有 staging（Direct-to-Staging）时先摘链，避免双重释放：
-        // 它会在收到 0 之后自己 delete 那副缓冲。
-        if (task->staging_reclaimed_by_caller_on_reject)
+        if (failed)
         {
-            task->staging_buffer = nullptr;
-
-            if (task->tci)
-                task->tci->buffer = nullptr;
+            if (task->on_complete)
+                task->on_complete(task, task->user_data);
+            delete task;
+            return task_id;
         }
 
-        delete task;
-        return 0;
+        if (wait_immediate)
+            WaitTask(task_id);
+        return task_id;
     }
 
     bool GpuUploadQueue::CancelUpload(uint64_t task_id)
@@ -849,56 +873,75 @@ namespace hgl::scene
 
         if (task->state == UploadTaskState::Queued)
         {
-            MutexLock lock(&mutex_);
-            task_scheduler.RemoveFromQueues(task);
-
-            // 同步派发：队列暂时忙时自旋等待（有界），致命错误走终态失败回调。
-            // 旧实现忽略返回值 ⇒ 失败后任务既不在队列也不在在飞表，调用方永久等待。
             bool submitted = false;
-            for (int spin = 0; spin < 5000; ++spin)
+            bool failed = false;
+
             {
-                const DispatchOutcome outcome = DispatchTask(task);
-
-                if (outcome == DispatchOutcome::Submitted)
-                {
-                    submitted = true;
-                    break;
-                }
-                if (outcome == DispatchOutcome::Failed)
-                {
-                    FailTask(task, u8"sync dispatch failed");
+                MutexLock lock(&mutex_);
+                task = task_scheduler.Find(task_id);
+                if (!task)
                     return;
-                }
-
-                // Deferred 的典型原因是「同一命令单元的上一条提交还没回报完成」。
-                // 空等只会把自己等成超时：这里同步推进在飞任务的证据回报，
-                // 让被等待的前置条件真的能成立。
-                for (int i = 0; i < task_scheduler.InFlightTasks().GetCount(); ++i)
+                if (task->state == UploadTaskState::Queued)
                 {
-                    GpuUploadTask *const other = task_scheduler.InFlightTasks()[i];
-                    if (other && other != task && other->uses_recorded)
-                        ReportBufferTaskCompletion(other);
-                }
+                    task_scheduler.RemoveFromQueues(task);
 
-                hgl::SleepSecond(0.001);
+                    for (int spin = 0; spin < 5000; ++spin)
+                    {
+                        const DispatchOutcome outcome = DispatchTask(task);
+
+                        if (outcome == DispatchOutcome::Submitted)
+                        {
+                            submitted = true;
+                            break;
+                        }
+                        if (outcome == DispatchOutcome::Failed)
+                        {
+                            FailTask(task, u8"sync dispatch failed");
+                            failed = true;
+                            break;
+                        }
+
+                        for (int i = 0; i < task_scheduler.InFlightTasks().GetCount(); ++i)
+                        {
+                            GpuUploadTask *const other = task_scheduler.InFlightTasks()[i];
+                            if (other && other != task && other->uses_recorded)
+                                ReportBufferTaskCompletion(other);
+                        }
+
+                        hgl::SleepSecond(0.001);
+                    }
+
+                    if (!submitted && !failed)
+                    {
+                        LogWarningF("[GpuUploadQueue] WaitTask could not dispatch task={} synchronously; deferring",
+                                   static_cast<unsigned long long>(task->task_id));
+                        DeferTask(task);
+                        return;
+                    }
+                }
+                else if (task->state == UploadTaskState::InFlight)
+                    submitted = true;
             }
 
-            if (!submitted)
+            if (failed)
             {
-                // 自旋超限仍未派出：放回队列，交给下一轮 Update 继续，绝不丢任务。
-                LogWarningF("[GpuUploadQueue] WaitTask could not dispatch task={} synchronously; deferring",
-                           static_cast<unsigned long long>(task->task_id));
-                DeferTask(task);
+                if (task->on_complete)
+                    task->on_complete(task, task->user_data);
+                delete task;
                 return;
             }
+            if (!submitted)
+                return;
         }
+
+        task = FindTask(task_id);
+        if (!task)
+            return;
 
         if (task->state == UploadTaskState::InFlight)
         {
             if (task->submit_unknown)
             {
-                // 结果不可判定：队列排空也不构成「本批次完成」的证明，staging 可能
-                // 仍被 GPU 读取。保守保活，交给 Update 的不可判定分支收敛。
                 LogErrorF("[GpuUploadQueue] WaitTask refuses to complete undeterminable task={}",
                          static_cast<unsigned long long>(task->task_id));
                 return;
@@ -935,15 +978,29 @@ namespace hgl::scene
                 return;
             }
 
-            // 同步等待只证明「队列空了」，不证明「本批次完成了」。证据未闭合时
-            // 一律留在在飞表，由后续 Update 或关闭期的 Quiesce 收敛 —— 过去忽略
-            // 回报结果会退预算、销毁 staging 并回调 Completed，属于提前回收。
-            MutexLock lock(&mutex_);
-            if (SettleTask(task))
-                task_scheduler.RemoveFromInFlight(task);
-            else
-                LogWarningF("[GpuUploadQueue] WaitTask evidence not proven task={}; leaving it in flight",
-                           static_cast<unsigned long long>(task->task_id));
+            bool settled = false;
+            {
+                MutexLock lock(&mutex_);
+                task = task_scheduler.Find(task_id);
+                if (!task)
+                    return;
+                if (SettleTask(task))
+                {
+                    task_scheduler.RemoveFromInFlight(task);
+                    settled = true;
+                }
+                else
+                    LogWarningF("[GpuUploadQueue] WaitTask evidence not proven task={}; leaving it in flight",
+                               static_cast<unsigned long long>(task->task_id));
+            }
+
+            if (settled)
+            {
+                if (task->on_complete)
+                    task->on_complete(task, task->user_data);
+                MutexLock lock(&mutex_);
+                task_scheduler.PushCompleted(task);
+            }
         }
     }
 
@@ -1002,12 +1059,9 @@ namespace hgl::scene
         }
 
         task->state = UploadTaskState::Cancelled;
+        task->settled = true;
         task_scheduler.Unregister(task);
-
-        if (task->on_complete)
-            task->on_complete(task, task->user_data);
-
-        delete task;
+        // 回调与销毁由调用方释放 mutex_ 后执行。
     }
 
     void GpuUploadQueue::DeferTask(GpuUploadTask *task)
@@ -1269,37 +1323,7 @@ namespace hgl::scene
         task->state = UploadTaskState::InFlight;
         task_scheduler.MarkInFlight(task);
 
-        if (task->priority == UploadPriority::Immediate && !task->require_submission_proof)
-        {
-            if(!transfer_queue_->WaitLastSubmitFence()&&!transfer_queue_->WaitQueue())
-            {
-                // 同步等待失败不是派发失败：任务已在在飞表，Update() 会按完成状态收尾。
-                // 绝不能在这里丢弃任务（旧实现直接 return false ⇒ 任务永久滞留在在飞表
-                // 且调用方以为失败）。
-                LogWarningF("[GpuUploadQueue] Immediate transfer completion wait failed task={}; leaving it in flight",
-                           static_cast<unsigned long long>(task->task_id));
-                return DispatchOutcome::Submitted;
-            }
-            task_scheduler.ReleaseStagingBytes(task->staging_bytes);
-            if (!task->is_ring_staging && task->owns_staging && task->staging_buffer)
-            {
-                vk::BufferLifecycleAccess::Destroy(task->staging_buffer);
-            }
-            task->staging_buffer = nullptr;
-
-            if (task->is_ring_staging && transfer_ring_)
-            {
-                transfer_ring_->Free(task->task_id);
-            }
-
-            task->state = UploadTaskState::Completed;
-            if (task->on_complete)
-                task->on_complete(task, task->user_data);
-
-            task_scheduler.RemoveFromInFlight(task);
-            task_scheduler.PushCompleted(task);
-        }
-
+        // Immediate 的等待与结算归 WaitTask，锁外才会通知完成。
         return DispatchOutcome::Submitted;
     }
 
@@ -1562,34 +1586,7 @@ namespace hgl::scene
         task->state = UploadTaskState::InFlight;
         task_scheduler.MarkInFlight(task);
 
-        if (task->priority == UploadPriority::Immediate && !task->require_submission_proof)
-        {
-            if(!graphics_queue_->WaitLastSubmitFence()&&!graphics_queue_->WaitQueue())
-            {
-                LogWarningF("[GpuUploadQueue] Immediate graphics completion wait failed task={}; leaving it in flight",
-                           static_cast<unsigned long long>(task->task_id));
-                return DispatchOutcome::Submitted;
-            }
-            task_scheduler.ReleaseStagingBytes(task->staging_bytes);
-            if (!task->is_ring_staging && task->owns_staging && task->staging_buffer)
-            {
-                vk::BufferLifecycleAccess::Destroy(task->staging_buffer);
-            }
-            task->staging_buffer = nullptr;
-
-            if (task->is_ring_staging && graphics_ring_)
-            {
-                graphics_ring_->Free(task->task_id);
-            }
-
-            task->state = UploadTaskState::Completed;
-            if (task->on_complete)
-                task->on_complete(task, task->user_data);
-
-            task_scheduler.RemoveFromInFlight(task);
-            task_scheduler.PushCompleted(task);
-        }
-
+        // Immediate 的等待与结算归 WaitTask，锁外才会通知完成。
         return DispatchOutcome::Submitted;
     }
 
@@ -1884,24 +1881,8 @@ namespace hgl::scene
         task->state = UploadTaskState::InFlight;
         task_scheduler.MarkInFlight(task);
 
-        if (task->priority == UploadPriority::Immediate)
-        {
-            if (!queue->WaitLastSubmitFence() && !queue->WaitQueue())
-            {
-                LogWarningF("[GpuUploadQueue] BufferToBuffer immediate wait failed task={}; leaving it in flight",
-                           static_cast<unsigned long long>(task->task_id));
-                return DispatchOutcome::Submitted;
-            }
-
-            // 同步等待只证明「队列空了」，不证明「本批次完成了」。必须等证据闭合
-            // 才结算；否则退预算、销毁 staging、回调 Completed 全部是提前回收。
-            if (SettleTask(task))
-                task_scheduler.RemoveFromInFlight(task);
-            else
-                LogWarningF("[GpuUploadQueue] BufferToBuffer immediate evidence not proven task={}; leaving it in flight",
-                           static_cast<unsigned long long>(task->task_id));
-        }
-
+        // Immediate 的同步等待与完成结算统一由 WaitTask 在锁外等待后完成，
+        // Dispatch 只提交并登记在飞，不能持锁回调或提前销毁 staging。
         return DispatchOutcome::Submitted;
     }
 
@@ -1954,11 +1935,10 @@ namespace hgl::scene
         }
 
         task->settled = true;
-
-        if (task->on_complete)
-            task->on_complete(task, task->user_data);
-
-        task_scheduler.PushCompleted(task);
+        if (task->state == UploadTaskState::Completed)
+            task_scheduler.RecordCompletedId(task->task_id);
+        task_scheduler.Unregister(task);
+        // 完成表登记与回调由调用方在解锁后执行。
         return true;
     }
 
@@ -2004,6 +1984,8 @@ namespace hgl::scene
     void GpuUploadQueue::Update()
     {
         ValueArray<GpuUploadTask *> cancelled_notify;
+        ValueArray<GpuUploadTask *> completed_notify;
+        ValueArray<GpuUploadTask *> failed_notify;
 
         {
             MutexLock lock(&mutex_);
@@ -2052,6 +2034,7 @@ namespace hgl::scene
                     if (done && SettleTask(task))
                     {
                         task_scheduler.RemoveInFlight(i);
+                        completed_notify.Add(task);
                     }
                 }
             }
@@ -2089,9 +2072,8 @@ namespace hgl::scene
                             break;
 
                         case DispatchOutcome::Failed:
-                            // 终态失败：退还 staging 记账、回调 on_complete、注销并销毁任务。
-                            // 旧实现直接丢弃 ⇒ 上层永不知情且任务句柄悬空。
                             FailTask(task, u8"dispatch failed");
+                            failed_notify.Add(task);
                             break;
 
                         case DispatchOutcome::Deferred:
@@ -2107,7 +2089,25 @@ namespace hgl::scene
             }
         }
 
-        // 3. 锁外安全派发就绪 Cancelled 回调并销毁任务
+        // 3. 终态回调一律在 mutex_ 外派发；此时任务已离开就绪/在飞/任务表，
+        //    回调可安全重入查询、取消或入队。完成任务要等回调结束才登记完成表。
+        for (int i = 0; i < completed_notify.GetCount(); ++i)
+        {
+            GpuUploadTask *task = completed_notify[i];
+            if (task->on_complete)
+                task->on_complete(task, task->user_data);
+            MutexLock lock(&mutex_);
+            task_scheduler.PushCompleted(task);
+        }
+
+        for (int i = 0; i < failed_notify.GetCount(); ++i)
+        {
+            GpuUploadTask *task = failed_notify[i];
+            if (task->on_complete)
+                task->on_complete(task, task->user_data);
+            delete task;
+        }
+
         for (int i = 0; i < cancelled_notify.GetCount(); ++i)
         {
             GpuUploadTask *task = cancelled_notify[i];

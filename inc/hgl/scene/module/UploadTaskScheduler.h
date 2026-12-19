@@ -129,6 +129,14 @@ namespace hgl::scene
                 completed_tasks.Add(task);
         }
 
+        /// Settle 在解锁前登记真实成功历史；回调内查询状态不因任务尚未
+        /// 暴露到完成表而误报 Cancelled，完成表本身在回调结束后再发布。
+        void RecordCompletedId(const uint64_t task_id)
+        {
+            if (task_id != 0)
+                completed_task_ids.Add(task_id);
+        }
+
         /// 从在飞表摘掉该任务（按对象查找，保序）；未找到 ⇒ false
         bool RemoveFromInFlight(GpuUploadTask *task)
         {

@@ -684,18 +684,8 @@ namespace
         Check(completed.GetCount() == 1 && completed[0]->task_id == id,
               "T4 撤销任务必须先发回调、再进完成表");
         delete completed[0];
-
-        // 源码契约保留为顺序护栏：回调必须早于 PushCompleted。
-        AnsiString src;
-
-        if (!Check(ReadSource(OS_TEXT("src/Scene/module/GpuUploadQueue.cpp"), src),
-                   "T4 源码契约：必须能读到 GpuUploadQueue 实现"))
-            return;
-
-        Check(OrderAfter(src, "else if (task->state == UploadTaskState::Discarded)",
-                         "task->on_complete(task, task->user_data)",
-                         "task_scheduler.PushCompleted(task)"),
-              "T4 在飞任务被撤销完成后必须先发终态回调，再进完成表");
+        Check(queue.GetTaskState(id) == UploadTaskState::Cancelled,
+              "T4 撤销终态查询不因成功历史而变成 Completed");
     }
 
     // ── C01 缺陷用例：就绪任务取消出队时序与持锁回调并发互斥检测 ───────────────
@@ -859,6 +849,137 @@ namespace
               "C01 锁边界契约：on_complete 终态回调执行期间不得持有内部互斥锁（外部线程必须能并发 Enqueue）");
 
         worker.Join();
+    }
+
+    void TestFailureNotificationRunsWithoutQueueLock()
+    {
+        // Update 派发失败：没有设备时 Normal 纹理任务进入失败终态。回调中工作线程
+        // 必须能并发 Enqueue；若 Update 持锁回调，工作线程会被 mutex_ 挡住而超时。
+        {
+            GpuUploadQueue queue(nullptr);
+            CallbackConcurrencyTracker tracker;
+            tracker.queue = &queue;
+            ConcurrentEnqueueWorker worker(&tracker);
+            worker.Start();
+
+            GpuUploadTask *task = new GpuUploadTask();
+            task->priority = UploadPriority::Normal;
+            task->on_complete = ConcurrencyCallback;
+            task->user_data = &tracker;
+            const uint64_t id = queue.Enqueue(task);
+            if (Check(id != 0, "Q2 Update 失败回调前提：入队成功"))
+            {
+                queue.Update();
+                Check(tracker.enqueued_during_callback.load(),
+                      "Q2 Update 失败终态回调不得持队列锁（并发线程可入队）");
+                Check(nullptr == queue.FindTask(id),
+                      "Q2 失败回调前任务必须已从任务表摘除");
+                Check(queue.GetTaskState(id) == UploadTaskState::Cancelled,
+                      "Q2 失败终态查询返回 Cancelled");
+            }
+            worker.Join();
+            queue.Close();
+        }
+
+        // WaitTask 同步派发失败：同一边界，回调不得持锁。
+        {
+            GpuUploadQueue queue(nullptr);
+            CallbackConcurrencyTracker tracker;
+            tracker.queue = &queue;
+            ConcurrentEnqueueWorker worker(&tracker);
+            worker.Start();
+
+            GpuUploadTask *task = new GpuUploadTask();
+            task->priority = UploadPriority::Normal;
+            task->on_complete = ConcurrencyCallback;
+            task->user_data = &tracker;
+            const uint64_t id = queue.Enqueue(task);
+            if (Check(id != 0, "Q2 WaitTask 失败回调前提：入队成功"))
+            {
+                queue.WaitTask(id);
+                Check(tracker.enqueued_during_callback.load(),
+                      "Q2 WaitTask 派发失败回调不得持队列锁");
+                Check(nullptr == queue.FindTask(id),
+                      "Q2 WaitTask 失败后任务不得再可查");
+            }
+            worker.Join();
+            queue.Close();
+        }
+
+        // Immediate 入队同步派发失败：Enqueue 在锁外通知后返回任务 ID。
+        {
+            GpuUploadQueue queue(nullptr);
+            CallbackConcurrencyTracker tracker;
+            tracker.queue = &queue;
+            ConcurrentEnqueueWorker worker(&tracker);
+            worker.Start();
+
+            GpuUploadTask *task = new GpuUploadTask();
+            task->priority = UploadPriority::Immediate;
+            task->on_complete = ConcurrencyCallback;
+            task->user_data = &tracker;
+            const uint64_t id = queue.Enqueue(task);
+            Check(id != 0 && tracker.enqueued_during_callback.load(),
+                  "Q2 Immediate 派发失败回调不得持队列锁");
+            Check(queue.GetTaskState(id) == UploadTaskState::Cancelled,
+                  "Q2 Immediate 失败终态可从历史查询");
+            worker.Join();
+            queue.Close();
+        }
+    }
+
+    struct CloseCallbackProbe
+    {
+        GpuUploadQueue *queue = nullptr;
+        uint64_t id = 0;
+        int calls = 0;
+        bool still_found = false;
+        bool rejected_reentry = false;
+        int rejected_calls = 0;
+    };
+
+    void OnRejectedDuringClose(GpuUploadTask *task, void *user)
+    {
+        auto *p = static_cast<CloseCallbackProbe *>(user);
+        if (p && task)
+            ++p->rejected_calls;
+    }
+
+    void OnCloseQueued(GpuUploadTask *task, void *user)
+    {
+        auto *p = static_cast<CloseCallbackProbe *>(user);
+        if (!p || !task || !p->queue)
+            return;
+        ++p->calls;
+        p->still_found = p->queue->FindTask(p->id) != nullptr;
+        GpuUploadTask *again = new GpuUploadTask();
+        again->priority = UploadPriority::Low;
+        again->on_complete = OnRejectedDuringClose;
+        again->user_data = p;
+        p->rejected_reentry = (p->queue->Enqueue(again) == 0);
+    }
+
+    void TestCloseQueuedCallbackRunsAfterRemoval()
+    {
+        GpuUploadQueue queue(nullptr);
+        CloseCallbackProbe probe;
+        probe.queue = &queue;
+
+        GpuUploadTask *task = new GpuUploadTask();
+        task->priority = UploadPriority::Normal;
+        task->on_complete = OnCloseQueued;
+        task->user_data = &probe;
+        const uint64_t id = queue.Enqueue(task);
+        probe.id = id;
+        if (!Check(id != 0, "Q2 Close 回调前提：入队成功"))
+            return;
+
+        Check(queue.Close() == GpuUploadQueue::CloseResult::Closed,
+              "Q2 空设备队列正常关闭");
+        Check(probe.calls == 1, "Q2 就绪任务在 Close 时恰好通知一次");
+        Check(!probe.still_found, "Q2 Close 回调前任务已从任务表摘除");
+        Check(probe.rejected_reentry && probe.rejected_calls == 1,
+              "Q2 Close 回调中的新入队明确拒绝且只通知一次");
     }
 
     void TestQuiesceExtractCompletedLifecycleContract()
@@ -1287,6 +1408,8 @@ int main()
     TestDiscardedUploadNotifies();
     TestCancelledQueuedUploadReentrancyContract();
     TestCallbackLockBoundaryAndConcurrency();
+    TestFailureNotificationRunsWithoutQueueLock();
+    TestCloseQueuedCallbackRunsAfterRemoval();
     TestQuiesceExtractCompletedLifecycleContract();
     TestUploadQueueCloseAdmission();
     TestWaitTaskLockBoundaryContract();
