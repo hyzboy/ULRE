@@ -132,3 +132,5 @@ PNG/TGA 只是作者态中间物；发布运行时只通过索引与烘焙资产
 ## 7. 验证基线
 
 I00 的固定夹具为 `res/FlightHelmet.ModelAsset/FlightHelmet.model`（6 个 Opaque PBR 材质）以及合成多材质/镂空模型（测试内创建）。单元测试核对视角方向、象限/极点/接缝、范围外策略和深度量化；GPU 测试核对通道、覆盖、遮挡、前向重光照、PNG/TGA 往返和发布加载。`TestImpostorLod`（CPU）核对双阈值配置、屏幕占比投影与主 pass 抑制/祖先继承/销毁清理；`TestImpostorLodGPU` 核对阈值迟滞往返、未就绪/无效配置回退、切换前后中心/尺度/朝向匹配、模型与 Billboard 可见性切换、网格不投射阴影及原模型阴影标志保持。
+
+`TestImpostorEndToEndGPU` 为阶段门禁：对 FlightHelmet 实测 2 种材质模式 × 4 种视角分布 × Depth 开/关的实时作业生成与通道/选层/可见渲染；并执行单条完整链路：实时生成并显示 → `ExportImpostorCapture` 输出 PNG/TGA+元数据 → 真实 `RunImpostorTexConv` 转 RGBA8 `.Tex2D` → 生成 `.texarray.toml`/`.impostor.toml` → 真实 `AssetBakeTool --sync-texarray/--sync-impostor/--check-impostor/--only-texarray/--only-impostor` 烘焙 → 仅复制运行态 `.Tex2D/.texarray.fb/.imp.fb` 与精简清单到隔离 release 根（无作者 TOML/PNG/TGA）→ `ImpostorAssetLoader` 经受管流送加载并渲染显示。缺层/损坏/错误契约、材料不支持、越界回退与取消由 `TestImpostorAsset`、`TestImpostorTexConv`、`TestImpostorAssetLoadGPU`、`TestImpostorFixedColorGPU`、`TestImpostorPbrCaptureGPU`、`TestImpostorBillboardGPU`、`TestImpostorLodGPU` 等同套件覆盖；回归命令：`ctest --test-dir build -C Release -R "^TestImpostor" --output-on-failure --timeout 300`。示例与离线流程见 `example/Impostor/README.md`。
