@@ -169,7 +169,7 @@ int main()
         }
 
         ImpostorGenerateSpec bad = spec;
-        bad.mode = ImpostorMaterialMode::PBRSurface;
+        bad.mode = static_cast<ImpostorMaterialMode>(200);
         AutoDelete<ImpostorCaptureRenderer> bad_renderer(new ImpostorCaptureRenderer(gc));
         ImpostorStatusReason bad_reason = ImpostorStatusReason::None;
         ok = !bad_renderer->Initialize(bad, "pack(res):FlightHelmet.ModelAsset/FlightHelmet.model", &bad_reason) && ok;

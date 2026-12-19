@@ -60,6 +60,7 @@ namespace hgl::scene::impostor
             glm::vec4 emissive;
             glm::vec4 flags;
             glm::vec4 extra;
+            glm::vec4 extra2;
         };
 
         struct PushConstants
@@ -225,18 +226,23 @@ layout(set=1,binding=0) uniform Material {
     vec4 emissive;
     vec4 flags;
     vec4 extra;
+    vec4 extra2;
 } mat;
 layout(set=1,binding=1) uniform sampler2D baseTex;
 layout(set=1,binding=2) uniform sampler2D normalTex;
 layout(set=1,binding=3) uniform sampler2D ormTex;
 layout(set=1,binding=4) uniform sampler2D emissiveTex;
 layout(set=1,binding=5) uniform sampler2D opacityMaskTex;
+layout(set=1,binding=6) uniform sampler2D roughnessTex;
+layout(set=1,binding=7) uniform sampler2D metallicTex;
+layout(set=1,binding=8) uniform sampler2D occlusionTex;
 layout(location=0) out vec4 outColor;
 void main()
 {
-    vec4 base = texture(baseTex, vUV) * mat.base_color_factor;
+    const vec4 baseSample = texture(baseTex, vUV);
+    const vec3 base = baseSample.rgb * mat.base_color_factor.rgb;
     const float opacity = mat.extra.x > 0.5 ? texture(opacityMaskTex, vUV).r : 1.0;
-    if (mat.flags.y > 0.5 && base.a * opacity < mat.flags.x)
+    if (mat.flags.y > 0.5 && mat.base_color_factor.a * opacity < mat.flags.x)
         discard;
     vec3 N = normalize(vLocalNormal);
     if (mat.flags.z > 0.5)
@@ -273,6 +279,12 @@ void main()
         roughness = clamp(mat.pbr.x * orm.g, 0.04, 1.0);
         metallic = clamp(mat.pbr.y * orm.b, 0.0, 1.0);
     }
+    else
+    {
+        if (mat.extra2.x > 0.5) roughness = clamp(roughness * texture(roughnessTex, vUV).r, 0.04, 1.0);
+        if (mat.extra2.y > 0.5) metallic = clamp(metallic * texture(metallicTex, vUV).r, 0.0, 1.0);
+        if (mat.extra2.z > 0.5) ao = clamp(texture(occlusionTex, vUV).r, 0.0, 1.0);
+    }
     const vec3 L = normalize(frame.light_dir.xyz);
     const vec3 V = normalize(frame.dir_max.xyz);
     const float ndl = max(dot(N, L), 0.0);
@@ -286,15 +298,127 @@ void main()
     const float D = a2 / max(3.14159265 * denom * denom, 1e-6);
     const float k = alpha * 0.5;
     const float G = (ndl / max(ndl * (1.0 - k) + k, 1e-6)) * (ndv / max(ndv * (1.0 - k) + k, 1e-6));
-    const vec3 F0 = mix(vec3(mat.pbr.w), base.rgb, metallic);
+    const vec3 F0 = mix(vec3(mat.pbr.w), base, metallic);
     const vec3 F = F0 + (1.0 - F0) * pow(1.0 - clamp(vdh, 0.0, 1.0), 5.0);
-    const vec3 diffuse = base.rgb * (1.0 - metallic) / 3.14159265;
+    const vec3 diffuse = base * (1.0 - metallic) / 3.14159265;
     const vec3 specular = (D * G / max(4.0 * ndl * ndv, 1e-4)) * F;
     const vec3 direct = (diffuse + specular) * frame.light_color.rgb * ndl;
-    const vec3 ambient = base.rgb * (1.0 - metallic) * ao * frame.ambient.rgb;
+    const vec3 ambient = base * (1.0 - metallic) * ao * frame.ambient.rgb;
     const vec3 emissive = mat.extra.y > 0.5 ? texture(emissiveTex, vUV).rgb : vec3(0.0);
     const vec3 color = ambient + direct + emissive;
     outColor = vec4(clamp(color, 0.0, 1.0), 1.0);
+}
+)GLSL";
+
+        const char *kPbrSurfaceFs = R"GLSL(
+#version 450
+layout(location=0) in vec3 vLocalPos;
+layout(location=1) in vec3 vLocalNormal;
+layout(location=2) in vec2 vUV;
+layout(set=0,binding=0) uniform Frame {
+    vec4 center;
+    vec4 right_half;
+    vec4 up_min;
+    vec4 dir_max;
+    vec4 light_dir;
+    vec4 light_color;
+    vec4 ambient;
+} frame;
+layout(set=1,binding=0) uniform Material {
+    vec4 base_color_factor;
+    vec4 pbr;
+    vec4 emissive;
+    vec4 flags;
+    vec4 extra;
+    vec4 extra2;
+} mat;
+layout(set=1,binding=1) uniform sampler2D baseTex;
+layout(set=1,binding=2) uniform sampler2D normalTex;
+layout(set=1,binding=3) uniform sampler2D ormTex;
+layout(set=1,binding=4) uniform sampler2D emissiveTex;
+layout(set=1,binding=5) uniform sampler2D opacityMaskTex;
+layout(set=1,binding=6) uniform sampler2D roughnessTex;
+layout(set=1,binding=7) uniform sampler2D metallicTex;
+layout(set=1,binding=8) uniform sampler2D occlusionTex;
+layout(location=0) out vec4 outShaded;
+layout(location=1) out vec4 outBase;
+layout(location=2) out vec4 outNormal;
+layout(location=3) out vec4 outMaterial;
+layout(location=4) out vec4 outEmissive;
+void main()
+{
+    const vec4 baseSample = texture(baseTex, vUV);
+    const vec3 base = baseSample.rgb * mat.base_color_factor.rgb;
+    const float opacity = mat.extra.x > 0.5 ? texture(opacityMaskTex, vUV).r : 1.0;
+    if (mat.flags.y > 0.5 && mat.base_color_factor.a * opacity < mat.flags.x)
+        discard;
+    vec3 N = normalize(vLocalNormal);
+    if (mat.flags.z > 0.5)
+    {
+        const vec3 dp1 = dFdx(vLocalPos);
+        const vec3 dp2 = -dFdy(vLocalPos);
+        const vec2 duv1 = dFdx(vUV);
+        const vec2 duv2 = -dFdy(vUV);
+        const vec3 dp2perp = cross(dp2, N);
+        const vec3 dp1perp = cross(N, dp1);
+        const vec3 T = dp2perp * duv1.x + dp1perp * duv2.x;
+        const vec3 B = dp2perp * duv1.y + dp1perp * duv2.y;
+        const float max_len_sq = max(dot(T, T), dot(B, B));
+        vec3 nm = texture(normalTex, vUV).rgb * 2.0 - 1.0;
+        nm.y = -nm.y;
+        if (max_len_sq > 1e-24)
+        {
+            const float invmax = inversesqrt(max_len_sq);
+            vec3 tangentNormal;
+            if (mat.extra.z > 0.5)
+                tangentNormal = normalize(vec3(nm.xy * mat.pbr.z, sqrt(max(0.0, 1.0 - dot(nm.xy, nm.xy)))));
+            else
+                tangentNormal = normalize(vec3(nm.xy * mat.pbr.z, nm.z));
+            N = normalize((T * invmax) * tangentNormal.x + (B * invmax) * tangentNormal.y + N * tangentNormal.z);
+        }
+    }
+    float ao = 1.0;
+    float roughness = clamp(mat.pbr.x, 0.04, 1.0);
+    float metallic = clamp(mat.pbr.y, 0.0, 1.0);
+    if (mat.flags.w > 0.5)
+    {
+        const vec3 orm = texture(ormTex, vUV).rgb;
+        ao = clamp(orm.r, 0.0, 1.0);
+        roughness = clamp(mat.pbr.x * orm.g, 0.04, 1.0);
+        metallic = clamp(mat.pbr.y * orm.b, 0.0, 1.0);
+    }
+    else
+    {
+        if (mat.extra2.x > 0.5) roughness = clamp(roughness * texture(roughnessTex, vUV).r, 0.04, 1.0);
+        if (mat.extra2.y > 0.5) metallic = clamp(metallic * texture(metallicTex, vUV).r, 0.0, 1.0);
+        if (mat.extra2.z > 0.5) ao = clamp(texture(occlusionTex, vUV).r, 0.0, 1.0);
+    }
+    const vec3 emissive = mat.extra.y > 0.5 ? texture(emissiveTex, vUV).rgb : vec3(0.0);
+    const vec3 L = normalize(frame.light_dir.xyz);
+    const vec3 V = normalize(frame.dir_max.xyz);
+    const float ndl = max(dot(N, L), 0.0);
+    const float ndv = max(dot(N, V), 0.0);
+    const vec3 H = normalize(L + V);
+    const float ndh = max(dot(N, H), 0.0);
+    const float vdh = max(dot(V, H), 0.0);
+    const float alpha = roughness * roughness;
+    const float a2 = alpha * alpha;
+    const float denom = ndh * ndh * (a2 - 1.0) + 1.0;
+    const float D = a2 / max(3.14159265 * denom * denom, 1e-6);
+    const float k = alpha * 0.5;
+    const float G = (ndl / max(ndl * (1.0 - k) + k, 1e-6)) * (ndv / max(ndv * (1.0 - k) + k, 1e-6));
+    const vec3 F0 = mix(vec3(mat.pbr.w), base, metallic);
+    const vec3 F = F0 + (1.0 - F0) * pow(1.0 - clamp(vdh, 0.0, 1.0), 5.0);
+    const vec3 diffuse = base * (1.0 - metallic) / 3.14159265;
+    const vec3 specular = (D * G / max(4.0 * ndl * ndv, 1e-4)) * F;
+    const vec3 direct = (diffuse + specular) * frame.light_color.rgb * ndl;
+    const vec3 ambient = base * (1.0 - metallic) * ao * frame.ambient.rgb;
+    const vec3 color = ambient + direct + emissive;
+    outShaded = vec4(clamp(color, 0.0, 1.0), 1.0);
+    outBase = vec4(clamp(base, 0.0, 1.0), 1.0);
+    outNormal = vec4(clamp(N * 0.5 + 0.5, 0.0, 1.0), 1.0);
+    outMaterial = vec4(clamp(roughness, 0.0, 1.0), metallic, ao, 1.0);
+    outEmissive = vec4(clamp(emissive, 0.0, 1.0), clamp(mat.pbr.w, 0.0, 1.0));
 }
 )GLSL";
 
@@ -370,6 +494,10 @@ void main()
         vk::Texture2D *dummy_orm = nullptr;
         vk::Texture2D *dummy_emissive = nullptr;
         vk::Texture2D *dummy_opacity = nullptr;
+        vk::Texture2D *dummy_roughness = nullptr;
+        vk::Texture2D *dummy_metallic = nullptr;
+        vk::Texture2D *dummy_occlusion = nullptr;
+        uint32_t color_attachment_count = 1u;
 
         VkSampler sampler = VK_NULL_HANDLE;
         VkDescriptorSetLayout frame_layout = VK_NULL_HANDLE;
@@ -576,7 +704,10 @@ void main()
              || !CreateDummyTexture(PF_RGBA8UN, 0xFFFF8080u, "ImpostorNormal", dummy_normal)
              || !CreateDummyTexture(PF_RGBA8UN, 0xFFFFFFFFu, "ImpostorORM", dummy_orm)
              || !CreateDummyTexture(PF_RGBA8UN, 0xFF000000u, "ImpostorEmissive", dummy_emissive)
-             || !CreateDummyTexture(PF_RGBA8UN, 0xFFFFFFFFu, "ImpostorOpacity", dummy_opacity))
+             || !CreateDummyTexture(PF_RGBA8UN, 0xFFFFFFFFu, "ImpostorOpacity", dummy_opacity)
+             || !CreateDummyTexture(PF_RGBA8UN, 0xFFFFFFFFu, "ImpostorRoughness", dummy_roughness)
+             || !CreateDummyTexture(PF_RGBA8UN, 0xFFFFFFFFu, "ImpostorMetallic", dummy_metallic)
+             || !CreateDummyTexture(PF_RGBA8UN, 0xFFFFFFFFu, "ImpostorOcclusion", dummy_occlusion))
             {
                 if (reason) *reason = ImpostorStatusReason::ResourceNotReady;
                 return false;
@@ -612,12 +743,12 @@ void main()
                 return false;
             }
 
-            VkDescriptorSetLayoutBinding mb[6]{};
+            VkDescriptorSetLayoutBinding mb[9]{};
             mb[0].binding = 0u;
             mb[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
             mb[0].descriptorCount = 1u;
             mb[0].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
-            for (uint32_t i = 1u; i < 6u; ++i)
+            for (uint32_t i = 1u; i < 9u; ++i)
             {
                 mb[i].binding = i;
                 mb[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
@@ -626,7 +757,7 @@ void main()
             }
             VkDescriptorSetLayoutCreateInfo mlci{};
             mlci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-            mlci.bindingCount = 6u;
+            mlci.bindingCount = 9u;
             mlci.pBindings = mb;
             if (vkCreateDescriptorSetLayout(dev, &mlci, nullptr, &material_layout) != VK_SUCCESS)
             {
@@ -675,7 +806,7 @@ void main()
             sizes[0].type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
             sizes[0].descriptorCount = static_cast<uint32_t>(materials.recipes.size()) + 1u;
             sizes[1].type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-            sizes[1].descriptorCount = static_cast<uint32_t>(materials.recipes.size()) * 5u;
+            sizes[1].descriptorCount = static_cast<uint32_t>(materials.recipes.size()) * 8u;
             sizes[2].type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
             sizes[2].descriptorCount = geom_count * 4u;
             VkDescriptorPoolCreateInfo pci{};
@@ -832,23 +963,30 @@ void main()
                 vk::Texture2D *orm = FindTexture(recipe, "orm", texture_failed, found);
                 vk::Texture2D *emissive = FindTexture(recipe, "emissive", texture_failed, found);
                 vk::Texture2D *opacity = FindTexture(recipe, "opacity_mask", texture_failed, found);
+                vk::Texture2D *roughness = FindTexture(recipe, "roughness", texture_failed, found);
+                vk::Texture2D *metallic = FindTexture(recipe, "metallic", texture_failed, found);
+                vk::Texture2D *occlusion = FindTexture(recipe, "occlusion", texture_failed, found);
                 if (texture_failed)
                 {
                     FLogErrorF("[Impostor] material texture unavailable or pending in material {}", mi);
                     if (reason) *reason = ImpostorStatusReason::ResourceNotReady;
                     return false;
                 }
-                const bool has_base = base != nullptr;
                 const bool has_normal = normal != nullptr;
                 const bool has_orm = orm != nullptr;
                 const bool has_emissive = emissive != nullptr;
                 const bool has_opacity = opacity != nullptr;
+                const bool has_roughness = roughness != nullptr;
+                const bool has_metallic = metallic != nullptr;
+                const bool has_occlusion = occlusion != nullptr;
                 if (!base) base = dummy_white;
                 if (!normal) normal = dummy_normal;
                 if (!orm) orm = dummy_orm;
                 if (!emissive) emissive = dummy_emissive;
                 if (!opacity) opacity = dummy_opacity;
-                (void)has_base;
+                if (!roughness) roughness = dummy_roughness;
+                if (!metallic) metallic = dummy_metallic;
+                if (!occlusion) occlusion = dummy_occlusion;
                 const bool alpha_test = render_state.alpha_test;
                 const float cutoff = render_state.alpha_cutoff;
                 mu.flags = glm::vec4(cutoff, alpha_test ? 1.0f : 0.0f, has_normal ? 1.0f : 0.0f, has_orm ? 1.0f : 0.0f);
@@ -856,6 +994,10 @@ void main()
                                      has_emissive ? 1.0f : 0.0f,
                                      has_normal && IsTwoChannelNormalFormat(normal->GetFormat()) ? 1.0f : 0.0f,
                                      0.0f);
+                mu.extra2 = glm::vec4(has_roughness ? 1.0f : 0.0f,
+                                      has_metallic ? 1.0f : 0.0f,
+                                      has_occlusion ? 1.0f : 0.0f,
+                                      0.0f);
 
                 MaterialGpu g{};
                 if (!CreateHostBuffer(dev, memory_properties, sizeof(MaterialUniforms), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
@@ -876,16 +1018,16 @@ void main()
                     return false;
                 }
                 VkDescriptorBufferInfo mbi{ g.ubo, 0u, sizeof(MaterialUniforms) };
-                VkWriteDescriptorSet writes[6]{};
+                VkWriteDescriptorSet writes[9]{};
                 writes[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
                 writes[0].dstSet = g.set;
                 writes[0].dstBinding = 0u;
                 writes[0].descriptorCount = 1u;
                 writes[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
                 writes[0].pBufferInfo = &mbi;
-                vk::Texture2D *textures[5] = { base, normal, orm, emissive, opacity };
-                VkDescriptorImageInfo image_infos[5]{};
-                for (uint32_t ti = 0; ti < 5u; ++ti)
+                vk::Texture2D *textures[8] = { base, normal, orm, emissive, opacity, roughness, metallic, occlusion };
+                VkDescriptorImageInfo image_infos[8]{};
+                for (uint32_t ti = 0; ti < 8u; ++ti)
                 {
                     image_infos[ti].sampler = sampler;
                     image_infos[ti].imageView = textures[ti]->GetVulkanImageView();
@@ -897,7 +1039,7 @@ void main()
                     writes[ti + 1u].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
                     writes[ti + 1u].pImageInfo = &image_infos[ti];
                 }
-                vkUpdateDescriptorSets(dev, 6u, writes, 0u, nullptr);
+                vkUpdateDescriptorSets(dev, 9u, writes, 0u, nullptr);
                 materials_gpu.Add(g);
             }
             return true;
@@ -905,8 +1047,9 @@ void main()
 
         bool CreatePipeline(ImpostorStatusReason *reason)
         {
+            const char *fragment_source = spec.mode == ImpostorMaterialMode::PBRSurface ? kPbrSurfaceFs : kFixedColorFs;
             if (!CompileModule(dev, VK_SHADER_STAGE_VERTEX_BIT, kFixedColorVs, vs)
-             || !CompileModule(dev, VK_SHADER_STAGE_FRAGMENT_BIT, kFixedColorFs, fs))
+             || !CompileModule(dev, VK_SHADER_STAGE_FRAGMENT_BIT, fragment_source, fs))
             {
                 if (reason) *reason = ImpostorStatusReason::GpuFailed;
                 return false;
@@ -964,13 +1107,16 @@ void main()
             ds.depthWriteEnable = VK_TRUE;
             ds.depthCompareOp = VK_COMPARE_OP_LESS;
 
-            VkPipelineColorBlendAttachmentState cba[1]{};
-            cba[0].blendEnable = VK_FALSE;
-            cba[0].colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
-                                    VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+            VkPipelineColorBlendAttachmentState cba[5]{};
+            for (uint32_t i = 0u; i < color_attachment_count; ++i)
+            {
+                cba[i].blendEnable = VK_FALSE;
+                cba[i].colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
+                                        VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+            }
             VkPipelineColorBlendStateCreateInfo cb{};
             cb.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-            cb.attachmentCount = 1u;
+            cb.attachmentCount = color_attachment_count;
             cb.pAttachments = cba;
 
             const VkDynamicState dyn[] = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR };
@@ -979,11 +1125,11 @@ void main()
             dy.dynamicStateCount = 2u;
             dy.pDynamicStates = dyn;
 
-            const VkFormat color_format = PF_RGBA8UN;
+            const VkFormat color_formats[5] = { PF_RGBA8UN, PF_RGBA8UN, PF_RGBA8UN, PF_RGBA8UN, PF_RGBA8UN };
             VkPipelineRenderingCreateInfo rci{};
             rci.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
-            rci.colorAttachmentCount = 1u;
-            rci.pColorAttachmentFormats = &color_format;
+            rci.colorAttachmentCount = color_attachment_count;
+            rci.pColorAttachmentFormats = color_formats;
             rci.depthAttachmentFormat = VK_FORMAT_D32_SFLOAT;
 
             VkGraphicsPipelineCreateInfo pci{};
@@ -1018,11 +1164,13 @@ void main()
             desc.has_color = true;
             desc.has_depth = true;
             desc.depth_format = VK_FORMAT_D32_SFLOAT;
-            desc.color_formats.Add(PF_RGBA8UN);
+            desc.color_formats.Reserve(static_cast<int>(color_attachment_count));
+            for (uint32_t i = 0u; i < color_attachment_count; ++i)
+                desc.color_formats.Add(PF_RGBA8UN);
             desc.slot_count = 1u;
             desc.clear_color = Color4f(0.0f, 0.0f, 0.0f, 0.0f);
             rt = rtm->Create(desc);
-            if (!rt.get() || !rt->GetColorTexture(0) || rt->GetColorCount() != 1u || !rt->hasDepth() || !rt->GetDepthTexture())
+            if (!rt.get() || rt->GetColorCount() != color_attachment_count || !rt->hasDepth() || !rt->GetDepthTexture())
             {
                 if (reason) *reason = ImpostorStatusReason::GpuFailed;
                 return false;
@@ -1045,11 +1193,12 @@ void main()
                 if (reason) *reason = ImpostorStatusReason::InvalidSpec;
                 return false;
             }
-            if (spec.mode != ImpostorMaterialMode::FixedColor)
+            if (spec.mode != ImpostorMaterialMode::FixedColor && spec.mode != ImpostorMaterialMode::PBRSurface)
             {
                 if (reason) *reason = ImpostorStatusReason::UnsupportedMaterial;
                 return false;
             }
+            color_attachment_count = spec.mode == ImpostorMaterialMode::PBRSurface ? 5u : 1u;
             if (!BuildImpostorViewLayout(spec.views, layout))
             {
                 if (reason) *reason = ImpostorStatusReason::InvalidSpec;
@@ -1104,6 +1253,22 @@ void main()
             {
                 if (reason) *reason = ImpostorStatusReason::InvalidSpec;
                 return false;
+            }
+            const ImpostorChannel color_channels[5] = {
+                ImpostorChannel::ShadedColor,
+                ImpostorChannel::BaseColor,
+                ImpostorChannel::Normal,
+                ImpostorChannel::Material,
+                ImpostorChannel::Emissive,
+            };
+            for (uint32_t ci = 1u; ci < color_attachment_count; ++ci)
+            {
+                ImpostorChannelImage *img = data.GetChannel(color_channels[ci], layer);
+                if (!img || !img->IsValid() || img->width != spec.width || img->height != spec.height)
+                {
+                    if (reason) *reason = ImpostorStatusReason::InvalidSpec;
+                    return false;
+                }
             }
             const ImpostorCaptureView &view = layout.views[layer];
             const ImpostorViewFraming &f = data.framings[layer];
@@ -1167,7 +1332,11 @@ void main()
                 dep.pBufferMemoryBarriers = barriers.GetData();
                 vkCmdPipelineBarrier2(*cmd, &dep);
             }
-            cmd->SetClearColor(0u, Color4f(0.0f, 0.0f, 0.0f, 0.0f));
+            for (uint32_t ci = 0u; ci < color_attachment_count; ++ci)
+            {
+                const bool material_target = spec.mode == ImpostorMaterialMode::PBRSurface && ci == 3u;
+                cmd->SetClearColor(ci, Color4f(0.0f, 0.0f, 0.0f, material_target ? 1.0f : 0.0f));
+            }
             vk::RenderPassOptions opts;
             opts.bind_color = true;
             opts.bind_depth = true;
@@ -1231,16 +1400,32 @@ void main()
                 return false;
             }
 
-            ValueArray<uint8_t> pixels;
-            vk::TextureReadbackInfo info;
-            if (!vk::ReadbackColorTarget(rt.get(), pixels, 0u, &info) || !info.valid
-             || info.width != spec.width || info.height != spec.height || info.pixel_size != 4u
-             || pixels.GetCount() < static_cast<int>(info.row_pitch * info.height))
+            ValueArray<uint8_t> shaded_pixels;
+            vk::TextureReadbackInfo shaded_info;
+            for (uint32_t ci = 0u; ci < color_attachment_count; ++ci)
             {
-                if (reason) *reason = ImpostorStatusReason::GpuFailed;
-                return false;
+                ImpostorChannelImage *target = data.GetChannel(color_channels[ci], layer);
+                if (!target)
+                {
+                    if (reason) *reason = ImpostorStatusReason::InvalidSpec;
+                    return false;
+                }
+                ValueArray<uint8_t> pixels;
+                vk::TextureReadbackInfo info;
+                if (!vk::ReadbackColorTarget(rt.get(), pixels, ci, &info) || !info.valid
+                 || info.width != spec.width || info.height != spec.height || info.pixel_size != 4u
+                 || pixels.GetCount() < static_cast<int>(info.row_pitch * info.height))
+                {
+                    if (reason) *reason = ImpostorStatusReason::GpuFailed;
+                    return false;
+                }
+                mem_copy<uint8_t>(target->rgba.GetData(), pixels.GetData(), static_cast<size_t>(info.row_pitch) * info.height);
+                if (ci == 0u)
+                {
+                    shaded_pixels = pixels;
+                    shaded_info = info;
+                }
             }
-            mem_copy<uint8_t>(shaded->rgba.GetData(), pixels.GetData(), static_cast<size_t>(info.row_pitch) * info.height);
 
             if (depth_img)
             {
@@ -1257,7 +1442,7 @@ void main()
                 const uint32_t h = spec.height;
                 for (uint32_t y = 0u; y < h; ++y)
                 {
-                    const uint8_t *color_row = pixels.GetData() + static_cast<size_t>(y) * info.row_pitch;
+                    const uint8_t *color_row = shaded_pixels.GetData() + static_cast<size_t>(y) * shaded_info.row_pitch;
                     const uint8_t *depth_row = depth_pixels.GetData() + static_cast<size_t>(y) * dinfo.row_pitch;
                     uint8_t *dst_row = depth_img->rgba.GetData() + static_cast<size_t>(y) * w * 4u;
                     for (uint32_t x = 0u; x < w; ++x)

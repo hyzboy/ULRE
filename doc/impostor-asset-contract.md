@@ -57,10 +57,10 @@ up = cross(right, forward)
 | 1 | `BaseColor` | 未受光线性 baseColor RGB；A=覆盖度 |
 | 2 | `Normal` | 模型局部空间单位法线，编码 `rgb = normal*0.5+0.5`，保留正负 Z；A=覆盖度 |
 | 3 | `Material` | R=roughness，G=metallic，B=AO，A=1 |
-| 4 | `Emissive` | 未缩放线性 emissive RGB；A=fresnel/255（首期记录 fresnel） |
+| 4 | `Emissive` | 未缩放线性 emissive RGB；A=量化 fresnel（解码 fresnel=A/255） |
 | 5 | `Depth` | R=量化深度字节（线性轴向深度，0..1 映射到 0..255，最近取整）；G=覆盖度（有效=255）；B=0；A=255 |
 
-`PBRSurface` 必须完整产生并校验通道 0..5。`FixedColor` 必须产生通道 0；`Depth` 可选，可选时产生通道 5。覆盖有效性以通道内 A 或 Depth.G 为准，背景与无效像素不得写入有效 depth；Depth 为可选增益，不改变固定 RGBA 的显示语义。
+`PBRSurface` 必须完整产生并校验通道 0..4；`FixedColor` 必须产生通道 0。两种模式的 `Depth` 均可选，启用时产生通道 5。覆盖有效性以通道内 A 或 Depth.G 为准，背景与无效像素不得写入有效 depth；Depth 为可选增益，不改变固定 RGBA 的显示语义。`StandardAdvanced` 仅接受高级字段全为零（退化为标准金属度工作流）的材质，非零 clearcoat/sheen/anisotropy/subsurface 参数明确拒绝。
 
 固定捕获光照由生成请求提供（默认主光方向与色温固定、环境项固定）；同一请求下重复生成一致。PBR 捕获不做前向 BRDF 光照，故运行时光源变化只影响 `PBRSurface`。
 

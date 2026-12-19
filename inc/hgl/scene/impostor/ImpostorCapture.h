@@ -78,10 +78,10 @@ namespace hgl::scene::impostor
             for (int i = 0; i < n; ++i)
             {
                 const ImpostorChannel channel = static_cast<ImpostorChannel>(c);
-                bool enabled = channel == ImpostorChannel::ShadedColor;
-                if (spec.mode == ImpostorMaterialMode::PBRSurface)
+                bool enabled = channel == ImpostorChannel::ShadedColor || channel == ImpostorChannel::Depth;
+                if (spec.mode == ImpostorMaterialMode::PBRSurface && channel != ImpostorChannel::Depth)
                     enabled = true;
-                else if (channel == ImpostorChannel::Depth)
+                if (channel == ImpostorChannel::Depth)
                     enabled = spec.depth == ImpostorDepthEncoding::Unorm8;
                 ImpostorChannelImage *img = out.channels.Create();
                 if (enabled)
