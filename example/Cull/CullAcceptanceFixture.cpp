@@ -68,9 +68,9 @@ namespace
     constexpr char kCubeRecipeURI[] =
         "rcp:pack(ShaderLibrary):asset/recipe/Examples/Cull/GPUDrivenCull.CubeOpaque";
     constexpr char kAlphaTestRecipeURI[] =
-        "rcp:pack(ShaderLibrary):asset/recipe/Examples/Material/AlphaModes.LitAlphaTest";
+        "rcp:pack(res):asset/recipe/Examples/Material/AlphaModes.LitAlphaTest";
     constexpr char kAlphaBlendRecipeURI[] =
-        "rcp:pack(ShaderLibrary):asset/recipe/Examples/Material/AlphaModes.LitAlphaBlend";
+        "rcp:pack(res):asset/recipe/Examples/Material/AlphaModes.LitAlphaBlend";
     constexpr char kCubeMaterialURI[] =
         "mtldata:pack(ShaderLibrary):asset/material_data/cull_identity_pbr";
     constexpr char kAlphaMaterialURI[] =

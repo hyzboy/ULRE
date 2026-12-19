@@ -465,12 +465,39 @@ namespace
 
     bool ResolveAssetID(const AnsiString &reference, const AssetType expected_type,
                        const U8String &owner_file, MountWork &default_mount,
-                       MountWorkArray &mounts, AssetID &out_id, AnsiString &error)
+                       MountWorkArray &mounts, AssetID &out_id, AnsiString &error,
+                       AnsiString *out_mount_name = nullptr)
     {
         out_id.Clear();
+        if (out_mount_name)
+            out_mount_name->Clear();
         if (reference.IsEmpty())
         {
             error = "asset reference is empty";
+            return false;
+        }
+
+        if (expected_type == AssetType::TextureArray && reference[0] == '@')
+        {
+            const U8String logical = U8String(u8"image/texarray/")
+                + U8String(reinterpret_cast<const u8char *>(reference.c_str() + 1),
+                           reference.Length() - 1);
+            for (int m = 0; m < mounts.GetCount(); ++m)
+            {
+                MountWork *candidate = mounts[m];
+                if (!candidate)
+                    continue;
+                AssetIndexEntry entry;
+                if (candidate->index.FindByPath(AssetType::TextureArray, logical, entry))
+                {
+                    out_id = entry.id;
+                    if (out_mount_name)
+                        *out_mount_name = candidate->name;
+                    return !out_id.IsZero();
+                }
+            }
+            error = AnsiString("named texture array is absent from enabled mount indexes: ")
+                  + reference;
             return false;
         }
 
@@ -492,7 +519,11 @@ namespace
                 AssetIndexEntry indexed;
                 if (target_mount->index.FindByID(out_id, indexed)
                     && indexed.type == expected_type)
+                {
+                    if (out_mount_name)
+                        *out_mount_name = target_mount->name;
                     return true;
+                }
                 error = AnsiString("AssetID is not present in referenced mount: ") + reference;
                 return false;
             }
@@ -505,7 +536,11 @@ namespace
                 AssetIndexEntry indexed;
                 if (default_mount.index.FindByID(out_id, indexed)
                     && indexed.type == expected_type)
+                {
+                    if (out_mount_name)
+                        *out_mount_name = default_mount.name;
                     return true;
+                }
                 error = AnsiString("AssetID is not present in mount: ") + reference;
                 return false;
             }
@@ -546,6 +581,8 @@ namespace
             return false;
         }
         out_id = entry.id;
+        if (!out_id.IsZero() && out_mount_name)
+            *out_mount_name = target_mount->name;
         return !out_id.IsZero();
     }
 
@@ -672,10 +709,12 @@ namespace
                 if (path_ref)
                 {
                     AssetID parent_id;
+                    AnsiString parent_owner;
                     if (!ResolveAssetID(parent_name, AssetType::MaterialRecipe,
-                                        source_rel, mount, mounts, parent_id, error))
+                                        source_rel, mount, mounts, parent_id, error,
+                                        &parent_owner))
                         return false;
-                    parent_uri = MakePackIDURI(mount.name, parent_id);
+                    parent_uri = MakePackIDURI(parent_owner, parent_id);
                 }
                 else
                 {
@@ -710,11 +749,12 @@ namespace
                 if (!(StartsWithNoCase(inner, "pack(") && ContainsNoCase(inner, "):id:")))
                 {
                     AssetID array_id;
+                    AnsiString array_owner;
                     if (!ResolveAssetID(inner, AssetType::TextureArray, source_rel,
-                                        mount, mounts, array_id, error))
+                                        mount, mounts, array_id, error, &array_owner))
                         return false;
                     texture->resource_id.value =
-                        AnsiString("texarray:") + MakePackIDURI(mount.name, array_id);
+                        AnsiString("texarray:") + MakePackIDURI(array_owner, array_id);
                 }
                 continue;
             }
@@ -734,11 +774,12 @@ namespace
                 continue;
 
             AssetID texture_id;
+            AnsiString texture_owner;
             if (!ResolveAssetID(raw_ref, AssetType::Texture, source_rel,
-                                mount, mounts, texture_id, error))
+                                mount, mounts, texture_id, error, &texture_owner))
                 return false;
             texture->resource_id.value =
-                texture_scheme + MakePackIDURI(mount.name, texture_id);
+                texture_scheme + MakePackIDURI(texture_owner, texture_id);
         }
 
         ValueArray<uint8_t> encoded;

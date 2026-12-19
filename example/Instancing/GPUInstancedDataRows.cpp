@@ -83,7 +83,7 @@ private:
     bool InitRecipe()
     {
         const ::hgl::mtl::MaterialRecipe *loaded =
-            GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Material/PBRMatrix.Lit");
+            GetRecipe("rcp:pack(res):asset/recipe/Examples/Material/PBRMatrix.Lit");
         if (!loaded)
         {
             GLogError(u8"GPUInstancedDataRows: PBRMatrix.Lit load failed");

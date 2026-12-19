@@ -72,9 +72,9 @@ namespace
 }
 
 // 两套材质的纹理都在配方文件里声明：
-//   ShaderLibrary/asset/recipe/Examples/Material/06e.SingleSphereSwitch.Near.recipe.toml
+//   res/asset/recipe/Examples/Material/06e.SingleSphereSwitch.Near.recipe.toml
 //     ⇒ texarray 数组 URI（规约：res/image/texarray/single_sphere_near_*.texarray.toml）
-//   ShaderLibrary/asset/recipe/Examples/Material/06e.SingleSphereSwitch.Far.recipe.toml
+//   res/asset/recipe/Examples/Material/06e.SingleSphereSwitch.Far.recipe.toml
 //     ⇒ 同一份文件的**单张 2D 纹理**（配方按平铺语义采样，不需要数组）
 // 原来这里的 `PBR_FOLDER` 常量、`BuildTexturePair` 探测函数与四个纹理 URI 常量已删除。
 
@@ -150,9 +150,9 @@ private:
             return LogFail("InitMaterials", "material data block binding failed");
 
         const ::hgl::mtl::MaterialRecipe *near_loaded_recipe =
-            GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Material/06e.SingleSphereSwitch.Near");
+            GetRecipe("rcp:pack(res):asset/recipe/Examples/Material/06e.SingleSphereSwitch.Near");
         const ::hgl::mtl::MaterialRecipe *far_loaded_recipe =
-            GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Material/06e.SingleSphereSwitch.Far");
+            GetRecipe("rcp:pack(res):asset/recipe/Examples/Material/06e.SingleSphereSwitch.Far");
         if (!near_loaded_recipe || !far_loaded_recipe)
             return LogFail("InitMaterials", "material recipe not found");
         near_recipe = *near_loaded_recipe;

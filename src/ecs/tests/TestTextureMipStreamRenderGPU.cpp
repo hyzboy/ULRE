@@ -209,7 +209,7 @@ namespace
             if (!gc || !tm)
                 return false;
 
-            gc->LoadMaterialRecipeDirectory(OS_TEXT("ShaderLibrary/asset/recipe/Examples/Texture"));
+            gc->LoadMaterialRecipeDirectory(OS_TEXT("res/asset/recipe/Examples/Texture"));
             gc->LoadMaterialRecipeDirectory(OS_TEXT("ShaderLibrary/asset/recipe/Examples/Environment"));
 
             OffscreenWorldDesc desc;

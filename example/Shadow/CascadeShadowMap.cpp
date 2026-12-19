@@ -830,8 +830,8 @@ private:
 
     bool InitMaterial()
     {
-        const ::hgl::mtl::MaterialRecipe *lit_loaded = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Shadow/CascadeShadowMap.Lit");
-        const ::hgl::mtl::MaterialRecipe *alpha_loaded = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Shadow/CascadeShadowMap.AlphaTest");
+        const ::hgl::mtl::MaterialRecipe *lit_loaded = GetRecipe("rcp:pack(res):asset/recipe/Examples/Shadow/CascadeShadowMap.Lit");
+        const ::hgl::mtl::MaterialRecipe *alpha_loaded = GetRecipe("rcp:pack(res):asset/recipe/Examples/Shadow/CascadeShadowMap.AlphaTest");
         if (!lit_loaded || !alpha_loaded)
             return false;
         lit_recipe = *lit_loaded;

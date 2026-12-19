@@ -101,7 +101,7 @@ private:
 private:
     bool InitMaterial()
     {
-        const ::hgl::mtl::MaterialRecipe *loaded_recipe = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Material/PBRMatrix.Lit");
+        const ::hgl::mtl::MaterialRecipe *loaded_recipe = GetRecipe("rcp:pack(res):asset/recipe/Examples/Material/PBRMatrix.Lit");
         if (!loaded_recipe)
         {
             GLogError(u8"PBRMatrix: 配方 PBRMatrix.Lit 加载失败");

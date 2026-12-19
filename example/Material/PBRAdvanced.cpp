@@ -103,7 +103,7 @@ private:
 private:
     bool InitMaterial()
     {
-        const ::hgl::mtl::MaterialRecipe *loaded_recipe = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Material/PBRAdvanced.Lit");
+        const ::hgl::mtl::MaterialRecipe *loaded_recipe = GetRecipe("rcp:pack(res):asset/recipe/Examples/Material/PBRAdvanced.Lit");
         if (!loaded_recipe)
         {
             GLogError(u8"PBRAdvanced: 配方 PBRAdvanced.Lit 加载失败");

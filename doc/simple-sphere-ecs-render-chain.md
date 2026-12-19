@@ -155,7 +155,7 @@ RenderSubmit             SwapchainSubmitSystem
 
 ### 3.4 材质定义 → program → pipeline
 
-- 当前对应配方为 `ShaderLibrary/asset/recipe/PBRSpheres.recipe.toml`：直接声明 `domain = "StandardOpaque"`；顶点语义需求（`Position/UV0/Normal`）、表面来源模块、法线标架模块、槽形态（`Sampler2DArray`、是否必绑、`channels=2`）**全部由领域契约给出**。本文件其余旧 Definition 链路段落应按历史口径阅读。
+- 当前对应配方为 `res/asset/recipe/PBRSpheres.recipe.toml`：直接声明 `domain = "StandardOpaque"`；顶点语义需求（`Position/UV0/Normal`）、表面来源模块、法线标架模块、槽形态（`Sampler2DArray`、是否必绑、`channels=2`）**全部由领域契约给出**。本文件其余旧 Definition 链路段落应按历史口径阅读。
 - ShaderGen 编译成 `program-<hash>`；`RenderPrimitiveCollectSystem::ResolveRuntimePipelineForPrimitive`（`src/ecs/systems/render/collect/RenderPrimitiveCollectSystem.cpp:610`）取到 program 后 `render_pass->CreatePipeline(program, effective_recipe)`，key = shader stages + 附件格式；**每个 RenderPass 各自持有一份解析结果**（`PrimitiveComponent::resolvedRuntimePipelineMap`，`inc/hgl/ecs/components/PrimitiveComponent.h:130`、:188-202）——同一世界渲到多个 RT（shadow map 等离屏 pass）时各 RT 用各自格式匹配的管线，互不驱逐。
 
 ### 3.5 纹理 → bindless 句柄 + 引用池

@@ -23,6 +23,7 @@
 #include <hgl/serialize/FlatCodec.h>
 #include <hgl/scene/asset/TextureURI.h>
 #include <hgl/mtl/MaterialTextureProjection.h>
+#include <hgl/mtl/MaterialRecipeFile.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
@@ -216,6 +217,78 @@ namespace
         const OSString id_path = scene::ResolveTextureArraySpecPath(by_id);
         Check(!id_path.IsEmpty() && hgl::filesystem::FileExist(id_path),
               "pack(res):id: 经索引解析到开发态数组规约");
+        scene::UnmountAllAssetSources();
+        return true;
+    }
+
+    bool TestMigratedRecipesResolveArrayChains()
+    {
+        const char *recipes[] = {
+            "res/asset/recipe/Examples/Texture/TextureAsyncArray.UnlitTexture.recipe.toml",
+            "res/asset/recipe/Examples/Texture/TextureMipLevels.ArrayBc7.recipe.toml",
+            "res/asset/recipe/Examples/Texture/TextureMipLevels.ArrayRgba8.recipe.toml",
+            "res/asset/recipe/Examples/Texture/TextureRectArray.UnlitTexture.recipe.toml",
+            "res/asset/recipe/Examples/Material/06e.SingleSphereSwitch.Near.recipe.toml",
+            "res/asset/recipe/Examples/Material/PBRSpheres.LitBillboard.recipe.toml",
+            "res/asset/recipe/Examples/Shadow/AlphaTestShadow.Ground.recipe.toml",
+            "res/asset/recipe/Examples/Shadow/AlphaTestShadow.Lit.recipe.toml",
+            "res/asset/recipe/Examples/Shadow/AlphaTestShadow.LitMasked.recipe.toml",
+            "res/asset/recipe/Examples/Shadow/CascadeShadowMap.Lit.recipe.toml",
+            "res/asset/recipe/Examples/Shadow/CascadeShadowMap.AlphaTest.recipe.toml",
+            "res/asset/recipe/PBRSpheres.recipe.toml"
+        };
+        AnsiString mount_error;
+        if (!scene::MountDefaultAssetSources(&mount_error))
+        {
+            GLogError(u8"TestTextureArraySpec: 配方迁移挂载失败: %s", mount_error.c_str());
+            return false;
+        }
+
+        int total_refs = 0;
+        for (const char *recipe_path : recipes)
+        {
+            AnsiString text;
+            Check(ReadText(ToOSString(recipe_path), text), "迁走的配方文件可读");
+            Check(text.FindString("ShaderLibrary") < 0, "配方源码不再引用 ShaderLibrary");
+            hgl::mtl::MaterialRecipeFileData data;
+            hgl::mtl::MaterialRecipeSpec spec_in;
+            const bool parsed = hgl::mtl::ParseMaterialRecipeFile(
+                text.c_str(), text.Length(), data, &spec_in) == hgl::mtl::MaterialRecipeFileParseResult::OK;
+            Check(parsed, "迁移配方可解析");
+            int refs = 0;
+            for (const auto &tex : spec_in.textures)
+            {
+                const auto &rid = tex->resource_id.value;
+                if (!rid.StartsWith("texarray:"))
+                    continue;
+                ++refs;
+                ++total_refs;
+                const AnsiString rid_text(rid.c_str());
+                const scene::TextureURI uri = scene::TextureURI::Parse(ToOSString(rid_text.c_str()));
+                const OSString spec_path = scene::ResolveTextureArraySpecPath(uri);
+                Check(!spec_path.IsEmpty() && hgl::filesystem::FileExist(spec_path),
+                      "配方数组引用解析到真实 res 规约");
+                scene::TextureArraySpec spec;
+                scene::TextureArraySpecParseError err;
+                const bool loaded = scene::LoadTextureArraySpec(uri, spec, &err);
+                if (!loaded)
+                    GLogError(u8"TestTextureArraySpec: 配方 %s 数组 %s 解析失败: %s",
+                              recipe_path, rid_text.c_str(), err.Format().c_str());
+                Check(loaded && !spec.id.IsEmpty() && spec.layers.GetCount() > 0,
+                      "配方数组规约含权威 ID 与有序层");
+                bool layers_ok = loaded && spec.layers.GetCount() > 0;
+                for (int i = 0; layers_ok && i < spec.layers.GetCount(); ++i)
+                {
+                    const auto &layer = *spec.layers[i];
+                    layers_ok = !layer.guid.IsEmpty() && !layer.uri.IsEmpty()
+                        && (layer.uri.FindString(OS_TEXT("pack(res):id:")) >= 0
+                            || layer.uri.FindString(OS_TEXT("pack(res):")) >= 0);
+                }
+                Check(layers_ok, "配方数组层身份/来源有序且属于 res");
+            }
+            Check(refs > 0, "每个迁移的数组配方至少解析一个数组引用");
+        }
+        Check(total_refs >= 15, "迁移配方数组引用链总数覆盖全部迁移项");
         scene::UnmountAllAssetSources();
         return true;
     }
@@ -489,8 +562,8 @@ namespace
                   == OS_TEXT("res/image/mipmaps/MipLevels.BC7.Tex2D"),
               "词干含点必须补出 .Tex2D（MipLevels.BC7）");
         // 原文本身就能命名时不改写：`.toml` 不在容器后缀表里，但文件真实存在。
-        Check(scene::ProbeTextureURI(OS_TEXT("ShaderLibrary/asset/recipe/TextureQuad.recipe.toml"))
-                  == OS_TEXT("ShaderLibrary/asset/recipe/TextureQuad.recipe.toml"),
+        Check(scene::ProbeTextureURI(OS_TEXT("res/asset/recipe/TextureQuad.recipe.toml"))
+                  == OS_TEXT("res/asset/recipe/TextureQuad.recipe.toml"),
               "原文命中的含点路径不许被补成 .Tex2D");
         Check(scene::ProbeTextureURI(OS_TEXT("rt:GBuffer:depth")) == OS_TEXT("rt:GBuffer:depth"),
               "rt: 非磁盘形态不探测");
@@ -541,8 +614,8 @@ namespace
             {
                 "example/Shadow/CascadeShadowMap.cpp",
                 {
-                    "ShaderLibrary/asset/recipe/Examples/Shadow/CascadeShadowMap.Lit.recipe.toml",
-                    "ShaderLibrary/asset/recipe/Examples/Shadow/CascadeShadowMap.AlphaTest.recipe.toml",
+                    "res/asset/recipe/Examples/Shadow/CascadeShadowMap.Lit.recipe.toml",
+                    "res/asset/recipe/Examples/Shadow/CascadeShadowMap.AlphaTest.recipe.toml",
                     nullptr
                 }
             },
@@ -552,15 +625,15 @@ namespace
                 // `PBRMeshTextureArrayGrid`。判据意图不变：该示例不得自己拼数组层。
                 "example/Material/PBRMeshTextureArrayGrid.cpp",
                 {
-                    "ShaderLibrary/asset/recipe/PBRSpheres.recipe.toml",
-                    "ShaderLibrary/asset/recipe/Examples/Material/PBRSpheres.LitBillboard.recipe.toml",
+                    "res/asset/recipe/PBRSpheres.recipe.toml",
+                    "res/asset/recipe/Examples/Material/PBRSpheres.LitBillboard.recipe.toml",
                     nullptr
                 }
             },
             {
                 "example/Material/SingleSphereMaterialSwitch.cpp",
                 {
-                    "ShaderLibrary/asset/recipe/Examples/Material/06e.SingleSphereSwitch.Near.recipe.toml",
+                    "res/asset/recipe/Examples/Material/06e.SingleSphereSwitch.Near.recipe.toml",
                     nullptr,
                     nullptr
                 }
@@ -568,8 +641,8 @@ namespace
             {
                 "example/Shadow/AlphaTestShadow.cpp",
                 {
-                    "ShaderLibrary/asset/recipe/Examples/Shadow/AlphaTestShadow.Lit.recipe.toml",
-                    "ShaderLibrary/asset/recipe/Examples/Shadow/AlphaTestShadow.Ground.recipe.toml",
+                    "res/asset/recipe/Examples/Shadow/AlphaTestShadow.Lit.recipe.toml",
+                    "res/asset/recipe/Examples/Shadow/AlphaTestShadow.Ground.recipe.toml",
                     nullptr
                 }
             },
@@ -959,6 +1032,7 @@ int main()
     Check(TestRejectsBadInput(), "坏输入整张拒绝");
     Check(TestUriResolution(), "texarray: URI → 规约路径");
     Check(TestNamedArrayResolvesThroughResIndex(), "@name 经 res 索引解析");
+    Check(TestMigratedRecipesResolveArrayChains(), "迁移配方→数组规约→有序层链");
     Check(TestProbeTextureURI(), "无扩展名 URI 磁盘探测");
     Check(TestProjectionPrefix(), "URI 前缀推导采样投影");
     Check(TestExampleSources(), "示例不再手工装配数组");

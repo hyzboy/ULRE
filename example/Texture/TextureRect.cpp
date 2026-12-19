@@ -89,7 +89,7 @@ private:
             return false;
         geometry = geometry_registry->AdoptRuntimeGeometry(geometry, U8String(u8"runtime:TextureRect"), "[TextureRect]");
         if (!geometry) return false;
-        const ::hgl::mtl::MaterialRecipe *loaded_recipe = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Texture/TextureRect.UnlitTexture");
+        const ::hgl::mtl::MaterialRecipe *loaded_recipe = GetRecipe("rcp:pack(res):asset/recipe/Examples/Texture/TextureRect.UnlitTexture");
         if (!loaded_recipe)
             return false;
         rect_recipe = *loaded_recipe;

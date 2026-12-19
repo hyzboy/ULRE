@@ -260,7 +260,7 @@ private:
         geometry = geometry_registry->AdoptRuntimeGeometry(geometry, U8String(u8"runtime:AsyncTextureUpload.Quad"), "[AsyncTextureUpload]");
         if (!geometry) return false;
 
-        const ::hgl::mtl::MaterialRecipe *loaded_recipe = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/TextureQuad");
+        const ::hgl::mtl::MaterialRecipe *loaded_recipe = GetRecipe("rcp:pack(res):asset/recipe/TextureQuad");
         if (!loaded_recipe)
             return false;
         quad_recipe = *loaded_recipe;

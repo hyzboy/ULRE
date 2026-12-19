@@ -83,7 +83,7 @@ public:
             return false;
 
         const MaterialRecipe *loaded = GetRecipe(
-            "rcp:pack(ShaderLibrary):asset/recipe/Examples/Texture/TextureRect.UnlitTexture");
+            "rcp:pack(res):asset/recipe/Examples/Texture/TextureRect.UnlitTexture");
         if (!loaded)
             return false;
         recipe = *loaded;

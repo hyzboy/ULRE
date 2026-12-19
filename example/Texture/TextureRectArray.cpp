@@ -84,7 +84,7 @@ private:
     bool InitMaterial()
     {
         const ::hgl::mtl::MaterialRecipe *loaded_recipe =
-            GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Texture/TextureRectArray.UnlitTexture");
+            GetRecipe("rcp:pack(res):asset/recipe/Examples/Texture/TextureRectArray.UnlitTexture");
         if (!loaded_recipe)
             return false;
 

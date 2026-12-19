@@ -171,10 +171,10 @@ private:
     {
         // 基础配方：Lit，实心（Opaque 就是它）。五种模式的纹理都来自 Opaque 配方，
         // 变体只声明 parent 与自己的 render_state ⇒ 这里不再 AddTexture。
-        const ::hgl::mtl::MaterialRecipe *opaque_loaded = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Material/AlphaModes.LitOpaque");
-        const ::hgl::mtl::MaterialRecipe *blend_loaded = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Material/AlphaModes.LitAlphaBlend");
-        const ::hgl::mtl::MaterialRecipe *alpha_test_loaded = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Material/AlphaModes.LitAlphaTest");
-        const ::hgl::mtl::MaterialRecipe *dither_loaded = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Material/AlphaModes.LitAlphaDither");
+        const ::hgl::mtl::MaterialRecipe *opaque_loaded = GetRecipe("rcp:pack(res):asset/recipe/Examples/Material/AlphaModes.LitOpaque");
+        const ::hgl::mtl::MaterialRecipe *blend_loaded = GetRecipe("rcp:pack(res):asset/recipe/Examples/Material/AlphaModes.LitAlphaBlend");
+        const ::hgl::mtl::MaterialRecipe *alpha_test_loaded = GetRecipe("rcp:pack(res):asset/recipe/Examples/Material/AlphaModes.LitAlphaTest");
+        const ::hgl::mtl::MaterialRecipe *dither_loaded = GetRecipe("rcp:pack(res):asset/recipe/Examples/Material/AlphaModes.LitAlphaDither");
         if (!opaque_loaded || !blend_loaded || !alpha_test_loaded || !dither_loaded)
             return false;
         opaque_recipe = *opaque_loaded;
@@ -189,7 +189,7 @@ private:
         if (partial_enabled)
         {
             const ::hgl::mtl::MaterialRecipe *partial_loaded =
-                GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Material/AlphaModes.LitOpaqueBillboard");
+                GetRecipe("rcp:pack(res):asset/recipe/Examples/Material/AlphaModes.LitOpaqueBillboard");
             if (!partial_loaded)
                 return false;
             partial_recipe = *partial_loaded;

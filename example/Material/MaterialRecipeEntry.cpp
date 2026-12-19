@@ -131,7 +131,7 @@ private:
         auto primitive_comp = cube_entity->GetContextAs<hgl::ecs::ECSContext>()->GetOrCreateGeometryData(cube_entity);
         hgl::ecs::MaterialData *material_data_comp = cube_entity->GetContextAs<hgl::ecs::ECSContext>()->RenderData().GetOrCreateMaterialData(cube_entity);
         const ::hgl::mtl::MaterialRecipe *loaded_recipe =
-            GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Material/Phase2.MaterialRecipeEntry.Cube");
+            GetRecipe("rcp:pack(res):asset/recipe/Examples/Material/Phase2.MaterialRecipeEntry.Cube");
         if (!loaded_recipe)
             return false;
         cube_recipe = *loaded_recipe;

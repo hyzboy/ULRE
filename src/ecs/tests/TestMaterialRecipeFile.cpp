@@ -501,7 +501,7 @@ namespace
     {
         MaterialRecipeFileData texture_quad;
         if (!ParseFile(
-                OS_TEXT("ShaderLibrary/asset/recipe/TextureQuad.recipe.toml"),
+                OS_TEXT("res/asset/recipe/TextureQuad.recipe.toml"),
                 texture_quad)
          || texture_quad.recipe.recipe_name != "TextureQuad.UnlitTexture"
          || texture_quad.recipe.textures.size() != 1
@@ -521,11 +521,22 @@ namespace
          || quad_pipeline.alpha_blend)
             return false;
 
+        if (!hgl::scene::MountAssetSourcesFromToml(OS_TEXT("asset_mount.toml")))
+            return false;
+
+        struct AssetMountScope
+        {
+            ~AssetMountScope()
+            {
+                hgl::scene::UnmountAllAssetSources();
+            }
+        } asset_mount_scope;
+
         // PBRSpheres 与契约/结构体默认完全一致 ⇒ 整块 `[render_state.pipeline]` 已删掉。
         // 两张 PBR 数组纹理（base_color / normal）在配方内声明（走 texarray 规约）。
         MaterialRecipeFileData pbr_spheres;
         if (!ParseFile(
-                OS_TEXT("ShaderLibrary/asset/recipe/PBRSpheres.recipe.toml"),
+                OS_TEXT("res/asset/recipe/PBRSpheres.recipe.toml"),
                 pbr_spheres)
          || pbr_spheres.recipe.recipe_name != "PBRSpheres.Lit"
          || pbr_spheres.recipe.textures.size() != 2
@@ -535,10 +546,10 @@ namespace
         hgl::scene::TextureManager texture_manager(nullptr);
         MaterialRecipeRegistry example_registry;
         if (!example_registry.LoadFile(
-                OS_TEXT("ShaderLibrary/asset/recipe/PBRSpheres.recipe.toml"), &texture_manager)
+                OS_TEXT("res/asset/recipe/PBRSpheres.recipe.toml"), &texture_manager)
          || !example_registry.FindByName("PBRSpheres.Lit")
          || !example_registry.LoadFile(
-                OS_TEXT("ShaderLibrary/asset/recipe/TextureQuad.recipe.toml"), &texture_manager)
+                OS_TEXT("res/asset/recipe/TextureQuad.recipe.toml"), &texture_manager)
          || !example_registry.FindByName("TextureQuad.UnlitTexture"))
         {
             example_registry.Clear();
@@ -549,7 +560,7 @@ namespace
         int registered_file_count = 0;
         int error_count = 0;
         const bool loaded = example_registry.LoadDirectory(
-                   OS_TEXT("ShaderLibrary/asset/recipe/Examples"),
+                   OS_TEXT("res/asset/recipe/Examples"),
                    &texture_manager,
                    &registered_file_count,
                    &error_count);
@@ -570,7 +581,7 @@ namespace
     {
         hgl::scene::GraphicsContext graphics(nullptr);
         if (graphics.LoadMaterialRecipeDirectory(
-                OS_TEXT("ShaderLibrary/asset/recipe/__missing_recipe_directory__")))
+                OS_TEXT("res/asset/recipe/__missing_recipe_directory__")))
             return false;
         if (graphics.FindOrLoadMaterialRecipe("") != nullptr)
             return false;

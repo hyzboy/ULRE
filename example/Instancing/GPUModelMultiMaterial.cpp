@@ -964,8 +964,8 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
         if (!cube || !sphere) return false;
         cube->EnsureMeshDrawParams(registry, GetDevice());
         sphere->EnsureMeshDrawParams(registry, GetDevice());
-        const auto *solid = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Instancing/GPUModelMultiMaterial.Solid");
-        const auto *double_sided = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Instancing/GPUModelMultiMaterial.DoubleSided");
+        const auto *solid = GetRecipe("rcp:pack(res):asset/recipe/Examples/Instancing/GPUModelMultiMaterial.Solid");
+        const auto *double_sided = GetRecipe("rcp:pack(res):asset/recipe/Examples/Instancing/GPUModelMultiMaterial.DoubleSided");
         if (!solid || !double_sided) return false;
         for (uint32_t i = 0; i < 3; ++i)
         {
@@ -988,8 +988,8 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
         if (!GetMaterialDataBinding("mtldata:pack(ShaderLibrary):asset/material_data/dual_world_shadows", 0u, lit_data))
             return false;
         const char *lit_uris[]{
-            "rcp:pack(ShaderLibrary):asset/recipe/Examples/Instancing/GPUModelMultiMaterial.LitBrick",
-            "rcp:pack(ShaderLibrary):asset/recipe/Examples/Instancing/GPUModelMultiMaterial.LitConcrete"};
+            "rcp:pack(res):asset/recipe/Examples/Instancing/GPUModelMultiMaterial.LitBrick",
+            "rcp:pack(res):asset/recipe/Examples/Instancing/GPUModelMultiMaterial.LitConcrete"};
         for (uint32_t i = 0; i < 2; ++i)
         {
             const auto *recipe = GetRecipe(lit_uris[i]);
@@ -1002,7 +1002,7 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
             lit_assets[i] = PrimitiveAsset(cube, &lit_recipes[i], PrimitiveType::Triangles);
             lit_seeds[i] = CreatePrimitive("LitPreparation", {1100.0f + float(i) * 2.0f, 0.0f, 0.0f}, &lit_assets[i]);
         }
-        const auto *ground_source = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Shadow/DualWorldShadows.Lit");
+        const auto *ground_source = GetRecipe("rcp:pack(res):asset/recipe/Examples/Shadow/DualWorldShadows.Lit");
         if (!ground_source) return false;
         ground_recipe = *ground_source;
         ground_recipe.material_ssbo_binding = lit_data;

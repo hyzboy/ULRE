@@ -80,7 +80,7 @@ private:
 
     bool InitMaterial()
     {
-        quad_recipe = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/TextureQuad");
+        quad_recipe = GetRecipe("rcp:pack(res):asset/recipe/TextureQuad");
         return quad_recipe != nullptr;
     }
 

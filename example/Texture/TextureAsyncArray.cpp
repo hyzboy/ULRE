@@ -96,7 +96,7 @@ public:
             return false;
 
         const MaterialRecipe *loaded = GetRecipe(
-            "rcp:pack(ShaderLibrary):asset/recipe/Examples/Texture/TextureAsyncArray.UnlitTexture");
+            "rcp:pack(res):asset/recipe/Examples/Texture/TextureAsyncArray.UnlitTexture");
         if (!loaded)
             return false;
         recipe = *loaded;

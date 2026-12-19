@@ -102,7 +102,7 @@ namespace
     constexpr os_char kEnvAssetDirectory[] = OS_TEXT("ShaderLibrary/asset/environment");
 
     /// 统一天空资产：五种技术并列配全，画质档位在**资产外面**选。
-    constexpr os_char kSky34URI[] = OS_TEXT("env:@TexMipIrr");
+    constexpr os_char kSky34URI[] = OS_TEXT("env:file:res/asset/environment/texmip_irr.env.toml");
 }
 
 #define DRAW_SKY_SPHERE

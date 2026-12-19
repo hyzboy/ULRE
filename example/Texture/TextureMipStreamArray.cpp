@@ -74,7 +74,7 @@ public:
         Geometry *geometry = geometry_registry->AdoptRuntimeGeometry(pc.Create(), U8String(u8"runtime:TextureMipStreamArray"), "[TextureMipStreamArray]");
         if (!geometry) return false;
 
-        const MaterialRecipe *loaded = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Texture/TextureAsyncArray.UnlitTexture");
+        const MaterialRecipe *loaded = GetRecipe("rcp:pack(res):asset/recipe/Examples/Texture/TextureAsyncArray.UnlitTexture");
         if (!loaded) return false;
         recipe = *loaded;
 

@@ -250,7 +250,7 @@ class InstanceShadowShowcaseApp final : public ulre_example::ExampleAppBase
             return false;
 
         const ::hgl::mtl::MaterialRecipe *loaded =
-            GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Shadow/AlphaTestShadow.Ground");
+            GetRecipe("rcp:pack(res):asset/recipe/Examples/Shadow/AlphaTestShadow.Ground");
         if (!loaded || !GetMaterialDataBinding(kGroundMaterialURI, 0u, material_accessor))
             return false;
         ground_recipe = *loaded;

@@ -211,7 +211,7 @@ base_color = "res/image/checker.png"
 
 ```toml
 [assets]
-recipes  = ["ShaderLibrary/asset/recipe/Examples/Material/06b.BasicLit.Lit.recipe.toml"]
+recipes  = ["res/asset/recipe/Examples/Material/06b.BasicLit.Lit.recipe.toml"]
 primitive_dirs = ["res/primitive"]
 ```
 
