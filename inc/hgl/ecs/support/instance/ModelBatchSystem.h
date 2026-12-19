@@ -56,6 +56,7 @@ namespace hgl::ecs
             uint32_t capacity = 0u;
             uint32_t state_count = 0u;
             ValueArray<uint8_t> states;
+            ValueArray<math::Matrix4f> previous_matrices;
             uint32_t model_count = 0u;
             uint32_t impostor_count = 0u;
             uint32_t fallback_count = 0u;

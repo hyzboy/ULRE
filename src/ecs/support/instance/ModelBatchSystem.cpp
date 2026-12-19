@@ -40,6 +40,8 @@ namespace hgl::ecs
         state.snapshot = nullptr;
         state.capacity = 0u;
         state.states.Clear();
+        state.previous_matrices.Clear();
+        state.state_count = 0u;
         state.upload_state = ModelBatchUploadState::NotBatch;
     }
 
@@ -198,6 +200,7 @@ namespace hgl::ecs
                         state.billboard->SetInstanceEnabled(k, false);
                 }
                 state.states.Clear();
+                state.previous_matrices.Clear();
                 state.state_count = 0u;
             };
             auto fail_batch = [&](const ModelBatchUploadState reason)
@@ -297,6 +300,8 @@ namespace hgl::ecs
                     state.billboard = nullptr;
                     state.capacity = 0u;
                     state.states.Clear();
+                    state.previous_matrices.Clear();
+                    state.state_count = 0u;
                 }
                 state.snapshot = override_snapshot;
             }
@@ -325,6 +330,8 @@ namespace hgl::ecs
                             state.billboard = nullptr;
                             state.capacity = 0u;
                             state.states.Clear();
+                            state.previous_matrices.Clear();
+                            state.state_count = 0u;
                         }
                     }
                     else
@@ -371,10 +378,36 @@ namespace hgl::ecs
             // Hysteresis state is positional. Removing instances or resetting the
             // batch starts from Model; appending keeps existing instance states.
             if (count < state.state_count)
+            {
                 state.states.Clear();
+                state.previous_matrices.Clear();
+            }
             state.state_count = count;
             while (state.states.GetCount() < static_cast<int>(count))
                 state.states.Add(0u);
+            const int previous_count = state.previous_matrices.GetCount();
+            for (uint32_t k = 0u; k < count; ++k)
+            {
+                const math::Matrix4f &m = matrices[k];
+                if (static_cast<int>(k) < previous_count)
+                {
+                    const math::Matrix4f &prev = state.previous_matrices[static_cast<int>(k)];
+                    bool same = true;
+                    for (int c = 0; c < 4 && same; ++c)
+                        for (int r = 0; r < 4; ++r)
+                            if (m[c][r] != prev[c][r])
+                            {
+                                same = false;
+                                break;
+                            }
+                    if (!same)
+                        state.states[static_cast<int>(k)] = 0u;
+                }
+                else
+                {
+                    state.previous_matrices.Add(m);
+                }
+            }
 
             state.billboard->SetEnabled(true);
             const glm::mat4 anchor_inv = glm::translate(glm::mat4(1.0f), -state.snapshot->anchor);
