@@ -140,6 +140,30 @@ fq             = "hgl::scene::NTBType"
 enum_meta      = true
 extern_include = "hgl/scene/geo/InlineGeometry.h"
 
+[[enum]]
+name           = "ImpostorMaterialMode"
+fq             = "hgl::scene::impostor::ImpostorMaterialMode"
+enum_meta      = true
+extern_include = "hgl/scene/impostor/ImpostorTypes.h"
+
+[[enum]]
+name           = "ImpostorViewDistribution"
+fq             = "hgl::scene::impostor::ImpostorViewDistribution"
+enum_meta      = true
+extern_include = "hgl/scene/impostor/ImpostorTypes.h"
+
+[[enum]]
+name           = "ImpostorDepthEncoding"
+fq             = "hgl::scene::impostor::ImpostorDepthEncoding"
+enum_meta      = true
+extern_include = "hgl/scene/impostor/ImpostorTypes.h"
+
+[[enum]]
+name           = "ImpostorChannel"
+fq             = "hgl::scene::impostor::ImpostorChannel"
+enum_meta      = true
+extern_include = "hgl/scene/impostor/ImpostorTypes.h"
+
 # 全局 SSBO 池类型：名字表在 `GlobalSSBOTypes.h` 末尾的登记块，
 # 与末尾的项数 `static_assert` 共用同一份真源。
 [[enum]]
@@ -256,3 +280,10 @@ namespace     = "hgl::scene"
 scan          = ["inc/hgl/scene/asset/TextureArrayAssetData.h"]
 serialize     = "inc/hgl/asset/generated/TextureArraySerialize.gen.h"
 meta          = "inc/hgl/asset/generated/TextureArrayMeta.gen.h"
+
+# ── Impostor 作者态/发布态契约 ─────────────────────────────────────────────
+[group.ImpostorAsset]
+namespace     = "hgl::scene::impostor"
+scan          = ["inc/hgl/scene/impostor/ImpostorAssetData.h"]
+serialize     = "inc/hgl/asset/generated/ImpostorAssetSerialize.gen.h"
+meta          = "inc/hgl/asset/generated/ImpostorAssetMeta.gen.h"

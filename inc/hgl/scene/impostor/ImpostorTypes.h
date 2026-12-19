@@ -1,6 +1,7 @@
 #pragma once
 
 #include<hgl/CoreType.h>
+#include<hgl/serialize/EnumMeta.h>
 #include<hgl/type/String.h>
 #include<hgl/type/ValueArray.h>
 
@@ -166,3 +167,29 @@ namespace hgl::scene::impostor
         ImpostorChannel::Depth,
     };
 }
+
+HGL_ENUM_BEGIN(hgl::scene::impostor::ImpostorMaterialMode)
+    HGL_ENUM_ITEM_NAME(FixedColor, "fixed_color", "固定捕获光照 RGBA")
+    HGL_ENUM_ITEM_NAME(PBRSurface, "pbr_surface", "多通道 PBR 前向重建")
+HGL_ENUM_END(hgl::scene::impostor::ImpostorMaterialMode)
+
+HGL_ENUM_BEGIN(hgl::scene::impostor::ImpostorViewDistribution)
+    HGL_ENUM_ITEM_NAME(HorizontalRing, "horizontal_ring", "水平环")
+    HGL_ENUM_ITEM_NAME(LimitedPitchBand, "limited_pitch_band", "有限俯仰带")
+    HGL_ENUM_ITEM_NAME(UpperHemisphere, "upper_hemisphere", "上半球")
+    HGL_ENUM_ITEM_NAME(FullSphere, "full_sphere", "全方向球面")
+HGL_ENUM_END(hgl::scene::impostor::ImpostorViewDistribution)
+
+HGL_ENUM_BEGIN(hgl::scene::impostor::ImpostorDepthEncoding)
+    HGL_ENUM_ITEM_NAME(None, "none", "无深度")
+    HGL_ENUM_ITEM_NAME(Unorm8, "unorm8", "8-bit UNORM 量化深度")
+HGL_ENUM_END(hgl::scene::impostor::ImpostorDepthEncoding)
+
+HGL_ENUM_BEGIN(hgl::scene::impostor::ImpostorChannel)
+    HGL_ENUM_ITEM_NAME(ShadedColor, "shaded_color", "固定光照颜色")
+    HGL_ENUM_ITEM_NAME(BaseColor, "base_color", "线性基础色")
+    HGL_ENUM_ITEM_NAME(Normal, "normal", "模型空间法线")
+    HGL_ENUM_ITEM_NAME(Material, "material", "粗糙度/金属度/AO")
+    HGL_ENUM_ITEM_NAME(Emissive, "emissive", "自发光/Fresnel")
+    HGL_ENUM_ITEM_NAME(Depth, "depth", "量化深度")
+HGL_ENUM_END(hgl::scene::impostor::ImpostorChannel)

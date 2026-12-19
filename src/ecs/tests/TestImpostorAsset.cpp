@@ -1,0 +1,640 @@
+#include<hgl/scene/impostor/ImpostorAsset.h>
+#include<hgl/scene/impostor/ImpostorAssetData.h>
+#include<hgl/scene/asset/AssetSourceMount.h>
+#include<hgl/scene/asset/TextureArraySpec.h>
+#include<hgl/scene/texture/TextureLoader.h>
+#include<hgl/asset/AssetURI.h>
+#include<hgl/asset/generated/ImpostorAssetSerialize.gen.h>
+#include<hgl/filesystem/FileSystem.h>
+#include<hgl/filesystem/Filename.h>
+#include<hgl/io/FileInputStream.h>
+#include<hgl/io/FileOutputStream.h>
+#include<hgl/serialize/FlatCodec.h>
+#include<hgl/type/ValueArray.h>
+#include<hgl/util/hash/Hash.h>
+#include<hgl/vk/Format.h>
+#include<hgl/log/Log.h>
+#include<hgl/log/Logger.h>
+#include<cstdio>
+#include<cstring>
+
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include<windows.h>
+#endif
+
+using namespace hgl;
+using namespace hgl::scene;
+using namespace hgl::scene::impostor;
+
+namespace
+{
+    constexpr const char *kRoot = "build/test_impostor_asset";
+    constexpr const char *kMountFile = "build/test_impostor_asset_mount.toml";
+
+    int g_failed = 0;
+
+    bool Check(const bool ok, const char *what)
+    {
+        if (!ok)
+        {
+            ++g_failed;
+            GLogError("[ImpostorAssetTest] %s", what);
+        }
+        return ok;
+    }
+
+    void RemoveTree(const OSString &dir)
+    {
+        if (filesystem::FileExist(dir) && !filesystem::IsDirectory(dir))
+        {
+            filesystem::FileDelete(dir);
+            return;
+        }
+        if (!filesystem::IsDirectory(dir))
+            return;
+        ValueArray<filesystem::FileInfo> infos;
+        const int count = filesystem::GetFileInfoList(infos, dir, true, true, true);
+        for (int i = 0; i < count; ++i)
+            if (infos[i].is_file)
+                filesystem::FileDelete(OSString(infos[i].fullname));
+        for (int pass = 0; pass < 32; ++pass)
+        {
+            bool removed = false;
+            for (int i = 0; i < count; ++i)
+            {
+                if (!infos[i].is_directory)
+                    continue;
+                const OSString path(infos[i].fullname);
+                if (filesystem::IsDirectory(path) && filesystem::DeletePath(path))
+                    removed = true;
+            }
+            if (!removed)
+                break;
+        }
+        filesystem::DeletePath(dir);
+    }
+
+    OSString RootPath(const char *rel = nullptr)
+    {
+        OSString path = ToOSString(kRoot);
+        if (rel && rel[0])
+        {
+            path += OS_TEXT("/");
+            path += ToOSString(rel);
+        }
+        return path;
+    }
+
+    bool WriteBytes(const OSString &path, const void *data, const int size)
+    {
+        io::OpenFileOutputStream os(path, io::FileOpenMode::CreateTrunc);
+        if (!os)
+            return false;
+        return size == 0 || os->Write(data, size) == size;
+    }
+
+    bool WriteText(const OSString &path, const char *text)
+    {
+        return WriteBytes(path, text, static_cast<int>(strlen(text)));
+    }
+
+    bool ReadBytes(const OSString &path, ValueArray<uint8_t> &out)
+    {
+        out.Clear();
+        io::OpenFileInputStream fis(path);
+        if (!fis)
+            return false;
+        const int64 size = fis->GetSize();
+        if (size <= 0 || size > 32ll * 1024ll * 1024ll)
+            return false;
+        out.Resize(static_cast<int>(size));
+        return fis->Read(out.GetData(), size) == size;
+    }
+
+    AnsiString ReadTextAnsi(const OSString &path)
+    {
+        ValueArray<uint8_t> bytes;
+        if (!ReadBytes(path, bytes))
+            return AnsiString();
+        return AnsiString(reinterpret_cast<const char *>(bytes.GetData()), bytes.GetCount());
+    }
+
+    bool ContainsBytes(const ValueArray<uint8_t> &bytes, const char *needle)
+    {
+        const int nlen = static_cast<int>(strlen(needle));
+        if (nlen <= 0 || bytes.GetCount() < nlen)
+            return false;
+        for (int i = 0; i <= bytes.GetCount() - nlen; ++i)
+            if (memcmp(bytes.GetData() + i, needle, static_cast<size_t>(nlen)) == 0)
+                return true;
+        return false;
+    }
+
+    bool MakeTinyTex2D(const OSString &path)
+    {
+        TextureFileHeader header{};
+        mem_copy(header.id_str, reinterpret_cast<const uint8_t *>("Texture"), 7u);
+        header.version = 0u;
+        header.type = static_cast<uint8_t>(VK_IMAGE_VIEW_TYPE_2D);
+        header.width = 4u;
+        header.height = 4u;
+        header.layers = 1u;
+        header.mipmaps = 1u;
+        header.pixel_format.channels = 4u;
+        header.pixel_format.colors[0] = 'R';
+        header.pixel_format.colors[1] = 'G';
+        header.pixel_format.colors[2] = 'B';
+        header.pixel_format.colors[3] = 'A';
+        header.pixel_format.bits[0] = 8u;
+        header.pixel_format.bits[1] = 8u;
+        header.pixel_format.bits[2] = 8u;
+        header.pixel_format.bits[3] = 8u;
+        header.pixel_format.datatype = static_cast<uint8_t>(hgl::vk::VulkanBaseType::UNORM);
+        uint8_t pixels[4u * 4u * 4u];
+        for (int i = 0; i < 4 * 4; ++i)
+        {
+            pixels[i * 4 + 0] = static_cast<uint8_t>(i * 7 + 1);
+            pixels[i * 4 + 1] = static_cast<uint8_t>(i * 3 + 2);
+            pixels[i * 4 + 2] = static_cast<uint8_t>(i * 5 + 3);
+            pixels[i * 4 + 3] = 255u;
+        }
+        io::OpenFileOutputStream os(path, io::FileOpenMode::CreateTrunc);
+        if (!os)
+            return false;
+        return os->Write(&header, sizeof(header)) == sizeof(header)
+            && os->Write(pixels, sizeof(pixels)) == sizeof(pixels);
+    }
+
+#if defined(_WIN32)
+    OSString QuoteArg(const OSString &arg)
+    {
+        OSString out;
+        out += OSString(OS_TEXT("\""));
+        for (int i = 0; i < arg.Length(); ++i)
+        {
+            const os_char ch = arg.c_str()[i];
+            if (ch == OS_TEXT('"'))
+                out += OSString(OS_TEXT("\\\""));
+            else
+            {
+                const os_char piece[2] = { ch, 0 };
+                out += OSString(piece);
+            }
+        }
+        out += OSString(OS_TEXT("\""));
+        return out;
+    }
+
+    bool RunAssetBakeTool(const char *args, int &exit_code)
+    {
+        exit_code = -1;
+        OSString program_dir;
+        if (!filesystem::GetCurrentProgramPath(program_dir))
+            return false;
+        const OSString exe = filesystem::JoinPathWithFilename(
+            program_dir, OS_TEXT("AssetBakeTool.exe"));
+        if (!filesystem::FileExist(exe))
+        {
+            GLogError("[ImpostorAssetTest] AssetBakeTool.exe not found: %ls", exe.c_str());
+            return false;
+        }
+        OSString command = QuoteArg(exe);
+        command += OSString(OS_TEXT(" "));
+        command += ToOSString(args);
+        ValueArray<os_char> command_line;
+        command_line.Resize(command.Length() + 1);
+        mem_copy(command_line.GetData(), command.c_str(), static_cast<size_t>(command.Length()));
+        command_line[command.Length()] = 0;
+
+        SECURITY_ATTRIBUTES sa{};
+        sa.nLength = sizeof(sa);
+        sa.bInheritHandle = TRUE;
+        const HANDLE nul = CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                       &sa, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        STARTUPINFOW si{};
+        si.cb = sizeof(si);
+        si.dwFlags = STARTF_USESTDHANDLES;
+        si.hStdOutput = nul;
+        si.hStdError = nul;
+        si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+        PROCESS_INFORMATION pi{};
+        const BOOL created = CreateProcessW(exe.c_str(), command_line.GetData(),
+                                            nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr,
+                                            nullptr, &si, &pi);
+        if (nul != INVALID_HANDLE_VALUE)
+            CloseHandle(nul);
+        if (!created)
+        {
+            GLogError("[ImpostorAssetTest] CreateProcessW failed: %lu",
+                      static_cast<unsigned long>(GetLastError()));
+            return false;
+        }
+        CloseHandle(pi.hThread);
+        const DWORD wait = WaitForSingleObject(pi.hProcess, 60000u);
+        if (wait == WAIT_TIMEOUT)
+        {
+            TerminateProcess(pi.hProcess, 124u);
+            WaitForSingleObject(pi.hProcess, 2000u);
+            GLogError("[ImpostorAssetTest] AssetBakeTool timed out");
+        }
+        DWORD code = 1u;
+        if (wait == WAIT_OBJECT_0)
+            GetExitCodeProcess(pi.hProcess, &code);
+        CloseHandle(pi.hProcess);
+        exit_code = static_cast<int>(code);
+        return wait == WAIT_OBJECT_0;
+    }
+#else
+    bool RunAssetBakeTool(const char *, int &exit_code)
+    {
+        exit_code = 127;
+        return false;
+    }
+#endif
+
+    const char *kAuthorSource = R"toml(schema = 1
+name = "Probe"
+mode = "fixed_color"
+depth = "none"
+view_distribution = "horizontal_ring"
+azimuth_count = 1
+elevation_count = 4
+base_elevation_deg = 0.0
+min_elevation_deg = 0.0
+max_elevation_deg = 0.0
+width = 4
+height = 4
+alpha_cutoff = 0.5
+light_direction = [0.2, 0.7, 0.68]
+light_color = [1.0, 0.98, 0.94]
+ambient_color = [0.22, 0.24, 0.28]
+bounds_min = [-1.0, -1.0, -1.0]
+bounds_max = [1.0, 1.0, 1.0]
+
+[[dependencies]]
+kind = "model"
+uri = "model:pack(testimp):Dummy"
+
+[[channels]]
+channel = "shaded_color"
+array_uri = "texarray:pack(testimp):image/ChannelShaded"
+)toml";
+
+    const char *kArraySource = R"toml(name = "ChannelShaded"
+schema = 2
+width = 4
+height = 4
+mipmaps = 1
+format = "RGBA8UN"
+mip_policy = "source"
+
+[[layers]]
+name = "view_0000"
+uri = "pack(testimp):image/baseColor.Tex2D"
+)toml";
+
+    bool PreparePackage()
+    {
+        RemoveTree(RootPath());
+        RemoveTree(ToOSString(kMountFile));
+        if (!filesystem::MakePath(RootPath()))
+            return false;
+        if (!filesystem::MakePath(RootPath("image")))
+            return false;
+        if (!MakeTinyTex2D(RootPath("image/baseColor.Tex2D")))
+            return false;
+        if (!WriteText(RootPath("Dummy.model.toml"), "schema = 1\nname = \"Dummy\"\n"))
+            return false;
+        if (!WriteText(RootPath("image/ChannelShaded.texarray.toml"), kArraySource))
+            return false;
+        if (!WriteText(RootPath("Probe.impostor.toml"), kAuthorSource))
+            return false;
+        const char *mount_text =
+            "[[mount]]\nname = \"testimp\"\nroot = \"build/test_impostor_asset\"\n";
+        return WriteText(ToOSString(kMountFile), mount_text);
+    }
+
+    bool TestParseNegatives()
+    {
+        bool ok = true;
+        ImpostorSourceData source;
+        AnsiString error;
+        const char *wrong_schema = R"toml(schema = 2
+name = "Bad"
+mode = "fixed_color"
+view_distribution = "horizontal_ring"
+azimuth_count = 1
+width = 4
+height = 4
+[[dependencies]]
+kind = "model"
+uri = "model:pack(testimp):Dummy"
+[[channels]]
+channel = "shaded_color"
+array_uri = "texarray:pack(testimp):image/ChannelShaded"
+)toml";
+        ok = Check(!ParseImpostorAssetSourceText(wrong_schema,
+                    static_cast<int>(strlen(wrong_schema)), source, &error)
+                && !error.IsEmpty(), "wrong schema rejected") && ok;
+
+        const char *unknown_key = R"toml(schema = 1
+name = "Bad"
+mode = "fixed_color"
+view_distribution = "horizontal_ring"
+azimuth_count = 1
+width = 4
+height = 4
+bogus_key = 1
+[[dependencies]]
+kind = "model"
+uri = "model:pack(testimp):Dummy"
+[[channels]]
+channel = "shaded_color"
+array_uri = "texarray:pack(testimp):image/ChannelShaded"
+)toml";
+        ok = Check(!ParseImpostorAssetSourceText(unknown_key,
+                    static_cast<int>(strlen(unknown_key)), source, &error)
+                && error.Contains("unknown root key"), "unknown root key rejected") && ok;
+
+        const char *bad_channel = R"toml(schema = 1
+name = "Bad"
+mode = "fixed_color"
+view_distribution = "horizontal_ring"
+azimuth_count = 1
+width = 4
+height = 4
+[[dependencies]]
+kind = "model"
+uri = "model:pack(testimp):Dummy"
+[[channels]]
+channel = "not_a_channel"
+array_uri = "texarray:pack(testimp):image/ChannelShaded"
+)toml";
+        ok = Check(!ParseImpostorAssetSourceText(bad_channel,
+                    static_cast<int>(strlen(bad_channel)), source, &error),
+                "unsupported channel rejected") && ok;
+
+        const char *missing_pbr = R"toml(schema = 1
+name = "Bad"
+mode = "pbr_surface"
+view_distribution = "horizontal_ring"
+azimuth_count = 1
+width = 4
+height = 4
+[[dependencies]]
+kind = "model"
+uri = "model:pack(testimp):Dummy"
+[[channels]]
+channel = "shaded_color"
+array_uri = "texarray:pack(testimp):image/ChannelShaded"
+)toml";
+        ok = Check(!ParseImpostorAssetSourceText(missing_pbr,
+                    static_cast<int>(strlen(missing_pbr)), source, &error)
+                && error.Contains("channel count"), "missing required PBR channels rejected") && ok;
+
+        ImpostorChannel required[kImpostorChannelCount] = {};
+        ok = Check(GetRequiredImpostorChannels(ImpostorMaterialMode::FixedColor,
+                    ImpostorDepthEncoding::None, required) == 1
+                && required[0] == ImpostorChannel::ShadedColor,
+                "FixedColor required channel set") && ok;
+        ok = Check(GetRequiredImpostorChannels(ImpostorMaterialMode::PBRSurface,
+                    ImpostorDepthEncoding::Unorm8, required) == 6
+                && required[5] == ImpostorChannel::Depth,
+                "PBR+depth required channel set") && ok;
+        return ok;
+    }
+
+    bool TestBakeNegativesAndMetadata()
+    {
+        bool ok = true;
+        ImpostorSourceData source;
+        AnsiString error;
+        ok = Check(ParseImpostorAssetSourceFile(RootPath("Probe.impostor.toml"), source, &error),
+                   "parse synced author source") && ok;
+        if (!ok)
+            return false;
+
+        const AnsiString original_hash = source.content_hash;
+        ok = Check(!original_hash.IsEmpty() && ValidateImpostorSourceData(source, true, &error),
+                   "synced source validates") && ok;
+
+        ImpostorBakedData baked;
+        ok = Check(BuildImpostorBakedData(source, baked, &error), "build baked data") && ok;
+        ValueArray<uint8_t> encoded;
+        ok = Check(EncodeImpostorBakedData(baked, encoded, &error), "encode baked data") && ok;
+        ok = Check(encoded.GetCount() > 0
+                && !ContainsBytes(encoded, "Probe.impostor.toml")
+                && !ContainsBytes(encoded, "pack(testimp)")
+                && !ContainsBytes(encoded, "image/ChannelShaded")
+                && !ContainsBytes(encoded, "Dummy.model")
+                && !ContainsBytes(encoded, "view_0000")
+                && !ContainsBytes(encoded, "texarray:"),
+                "release binary carries no author path/URI/layer name") && ok;
+
+        ImpostorBakedData decoded;
+        ok = Check(DecodeImpostorBakedData(encoded.GetData(), encoded.GetCount(), decoded, &error),
+                   "decode baked data") && ok;
+        ok = Check(decoded.id == source.id && decoded.name == "Probe"
+                && decoded.mode == ImpostorMaterialMode::FixedColor
+                && decoded.depth == ImpostorDepthEncoding::None
+                && decoded.width == 4u && decoded.height == 4u
+                && decoded.views.GetCount() == 1 && decoded.channels.GetCount() == 1
+                && decoded.channels[0] && decoded.channels[0]->channel == ImpostorChannel::ShadedColor
+                && decoded.channels[0]->format == "RGBA8UN"
+                && decoded.channels[0]->layer_count == 1u
+                && decoded.channels[0]->layers.GetCount() == 1
+                && decoded.channels[0]->semantic == "fixed_light_rgba8",
+                "baked metadata roundtrip") && ok;
+
+        ok = Check(!DecodeImpostorBakedData(encoded.GetData(), encoded.GetCount() / 2,
+                    decoded, &error), "truncated baked binary rejected") && ok;
+
+        // Tampered source metadata.
+        ImpostorSourceData bad;
+        ok = Check(ParseImpostorAssetSourceFile(RootPath("Probe.impostor.toml"), bad, &error),
+                   "parse source for negative case") && ok;
+        if (ok)
+        {
+            bad.channels[0]->format = "BC7UN";
+            ok = Check(!ValidateImpostorSourceData(bad, true, &error),
+                       "unsupported channel format rejected") && ok;
+        }
+        ok = Check(ParseImpostorAssetSourceFile(RootPath("Probe.impostor.toml"), bad, &error)
+                && ValidateImpostorSourceData(bad, true, &error), "reparse source for negative case") && ok;
+        if (ok)
+        {
+            bad.channels[0]->array_guid = "not-a-guid";
+            ok = Check(!ValidateImpostorSourceData(bad, true, &error),
+                       "invalid array GUID rejected") && ok;
+        }
+        ok = Check(ParseImpostorAssetSourceFile(RootPath("Probe.impostor.toml"), bad, &error)
+                && ValidateImpostorSourceData(bad, true, &error), "reparse source for layer case") && ok;
+        if (ok)
+        {
+            bad.channels[0]->layers.Clear();
+            ok = Check(!ValidateImpostorSourceData(bad, true, &error),
+                       "missing channel layers rejected") && ok;
+        }
+        ok = Check(ParseImpostorAssetSourceFile(RootPath("Probe.impostor.toml"), bad, &error)
+                && ValidateImpostorSourceData(bad, true, &error), "reparse source for stale hash") && ok;
+        if (ok)
+        {
+            bad.channels[0]->layers[0]->content_hash = "deadbeef";
+            AnsiString changed_hash;
+            ok = Check(ComputeImpostorAssetContentHash(bad, "XXH3-128", changed_hash, &error)
+                    && changed_hash != original_hash,
+                       "layer content hash invalidates source fingerprint") && ok;
+        }
+
+        // Baked-data validation negatives.
+        ImpostorBakedData bad_baked;
+        ok = Check(DecodeImpostorBakedData(encoded.GetData(), encoded.GetCount(),
+                    bad_baked, &error), "decode baked for negative cases") && ok;
+        if (ok)
+        {
+            bad_baked.channels[0]->format = "BC7UN";
+            ok = Check(!ValidateImpostorBakedData(bad_baked, &error),
+                       "baked unsupported format rejected") && ok;
+        }
+        ok = Check(DecodeImpostorBakedData(encoded.GetData(), encoded.GetCount(),
+                    bad_baked, &error), "decode baked for GUID case") && ok;
+        if (ok)
+        {
+            bad_baked.channels[0]->layers[0]->guid = "missing-guid";
+            ok = Check(!ValidateImpostorBakedData(bad_baked, &error),
+                       "baked invalid layer GUID rejected") && ok;
+        }
+        ok = Check(DecodeImpostorBakedData(encoded.GetData(), encoded.GetCount(),
+                    bad_baked, &error), "decode baked for schema case") && ok;
+        if (ok)
+        {
+            bad_baked.schema = 2u;
+            ok = Check(!ValidateImpostorBakedData(bad_baked, &error),
+                       "baked wrong schema rejected") && ok;
+        }
+        ok = Check(DecodeImpostorBakedData(encoded.GetData(), encoded.GetCount(),
+                    bad_baked, &error), "decode baked for channel case") && ok;
+        if (ok)
+        {
+            bad_baked.channels.Clear();
+            ok = Check(!ValidateImpostorBakedData(bad_baked, &error),
+                       "baked missing channel rejected") && ok;
+        }
+        return ok;
+    }
+
+    bool TestToolChain()
+    {
+        bool ok = PreparePackage();
+        if (!ok)
+            return false;
+
+        int exit_code = 0;
+        ok = Check(RunAssetBakeTool("--mount build/test_impostor_asset_mount.toml --sync-texarray", exit_code)
+                && exit_code == 0, "sync texture array") && ok;
+
+        ok = Check(RunAssetBakeTool("--mount build/test_impostor_asset_mount.toml --check-impostor", exit_code)
+                && exit_code != 0, "unsynced impostor check fails") && ok;
+
+        ok = Check(RunAssetBakeTool("--mount build/test_impostor_asset_mount.toml --sync-impostor", exit_code)
+                && exit_code == 0, "sync impostor source") && ok;
+        const AnsiString synced = ReadTextAnsi(RootPath("Probe.impostor.toml"));
+        ok = Check(synced.Contains("id = \"") && synced.Contains("array_guid = \"")
+                && synced.Contains("content_hash = \"") && synced.Contains("[[views]]")
+                && synced.Contains("[[channels.layers]]")
+                && synced.Contains("content_hash = "),
+                "synced author TOML carries tool fields, views and layers") && ok;
+
+        ok = Check(RunAssetBakeTool("--mount build/test_impostor_asset_mount.toml --check-impostor", exit_code)
+                && exit_code == 0, "synced impostor check passes") && ok;
+
+        ok = Check(RunAssetBakeTool("--mount build/test_impostor_asset_mount.toml --only-impostor --force", exit_code)
+                && exit_code == 0, "bake impostor") && ok;
+        const OSString baked_path = RootPath("Probe.imp.fb");
+        ok = Check(filesystem::FileExist(baked_path), "baked .imp.fb exists") && ok;
+
+        ImpostorBakedData baked;
+        AnsiString error;
+        ValueArray<uint8_t> built_bytes;
+        ok = Check(ReadBytes(baked_path, built_bytes), "read baked binary") && ok;
+        ok = Check(DecodeImpostorBakedData(built_bytes.GetData(), built_bytes.GetCount(),
+                    baked, &error), "decode baked .imp.fb") && ok;
+        if (ok)
+            ok = Check(baked.name == "Probe" && baked.views.GetCount() == 1
+                    && baked.channels.GetCount() == 1
+                    && baked.channels[0]->channel == ImpostorChannel::ShadedColor
+                    && baked.channels[0]->format == "RGBA8UN"
+                    && baked.channels[0]->layer_count == 1u,
+                       "baked .imp.fb contract fields") && ok;
+
+        // Load through the real mounted asset index (not a direct file read).
+        AssetSourceMountConfig mount_cfg;
+        mount_cfg.name = "testimp";
+        mount_cfg.root = RootPath();
+        mount_cfg.build_index = true;
+        mount_cfg.load_manifest = true;
+        ok = Check(MountAssetSource(mount_cfg, &error), "mount test asset source") && ok;
+        if (ok)
+        {
+            ImpostorBakedData loaded;
+            ok = Check(LoadImpostorAsset("imp:pack(testimp):Probe", loaded, &error),
+                       "load baked impostor via asset index") && ok;
+            if (ok)
+                ok = Check(loaded.id == baked.id && loaded.name == baked.name
+                        && loaded.channels.GetCount() == baked.channels.GetCount(),
+                           "loaded impostor identity/metadata") && ok;
+            UnmountAssetSource("testimp");
+        }
+
+        // Source dependency change invalidates tool fields and blocks bake until resynced.
+        ok = Check(WriteText(RootPath("Dummy.model.toml"), "schema = 1\nname = \"DummyV2\"\n"),
+                   "modify model dependency") && ok;
+        ok = Check(RunAssetBakeTool("--mount build/test_impostor_asset_mount.toml --check-impostor", exit_code)
+                && exit_code != 0, "dependency change fails check") && ok;
+        ok = Check(RunAssetBakeTool("--mount build/test_impostor_asset_mount.toml --only-impostor --force", exit_code)
+                && exit_code != 0, "dependency change blocks bake as stale") && ok;
+        ok = Check(RunAssetBakeTool("--mount build/test_impostor_asset_mount.toml --sync-impostor", exit_code)
+                && exit_code == 0, "resync after dependency change") && ok;
+        ok = Check(RunAssetBakeTool("--mount build/test_impostor_asset_mount.toml --only-impostor --force", exit_code)
+                && exit_code == 0, "bake after dependency resync") && ok;
+
+        // Layer content hash change invalidates array/impostor fingerprints.
+        {
+            ValueArray<uint8_t> tex;
+            ok = Check(ReadBytes(RootPath("image/baseColor.Tex2D"), tex)
+                    && tex.GetCount() > 40, "read tiny texture") && ok;
+            if (ok)
+            {
+                tex[40] = static_cast<uint8_t>(tex[40] ^ 0x5Au);
+                ok = Check(WriteBytes(RootPath("image/baseColor.Tex2D"),
+                            tex.GetData(), tex.GetCount()), "modify layer content") && ok;
+            }
+        }
+        ok = Check(RunAssetBakeTool("--mount build/test_impostor_asset_mount.toml --sync-impostor", exit_code)
+                && exit_code != 0, "stale texture array layer hash fails impostor sync") && ok;
+        ok = Check(RunAssetBakeTool("--mount build/test_impostor_asset_mount.toml --sync-texarray", exit_code)
+                && exit_code == 0, "resync texture array layer hash") && ok;
+        ok = Check(RunAssetBakeTool("--mount build/test_impostor_asset_mount.toml --sync-impostor", exit_code)
+                && exit_code == 0, "resync impostor after layer change") && ok;
+        ok = Check(RunAssetBakeTool("--mount build/test_impostor_asset_mount.toml --only-impostor --force", exit_code)
+                && exit_code == 0, "bake after layer resync") && ok;
+        return ok;
+    }
+}
+
+int main()
+{
+    hgl::logger::InitLogger(OS_TEXT("TestImpostorAsset"));
+    bool ok = true;
+    ok = TestParseNegatives() && ok;
+    ok = TestToolChain() && ok;
+    ok = TestBakeNegativesAndMetadata() && ok;
+    RemoveTree(RootPath());
+    RemoveTree(ToOSString(kMountFile));
+    if (ok)
+        GLogInfo(u8"=== TestImpostorAsset passed ===");
+    return ok && g_failed == 0 ? 0 : 1;
+}

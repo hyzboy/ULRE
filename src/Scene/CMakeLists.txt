@@ -376,11 +376,14 @@ set(SG_IMPOSTOR_FILES     ${SG_INCLUDE_PATH}/impostor/ImpostorTypes.h
                           ${SG_INCLUDE_PATH}/impostor/ImpostorBillboard.h
                           ${SG_INCLUDE_PATH}/impostor/ImpostorExport.h
                           ${SG_INCLUDE_PATH}/impostor/ImpostorTexConv.h
+                          ${SG_INCLUDE_PATH}/impostor/ImpostorAssetData.h
+                          ${SG_INCLUDE_PATH}/impostor/ImpostorAsset.h
                           impostor/ImpostorCaptureRenderer.cpp
                           impostor/ImpostorJob.cpp
                           impostor/ImpostorBillboard.cpp
                           impostor/ImpostorExport.cpp
-                          impostor/ImpostorTexConv.cpp)
+                          impostor/ImpostorTexConv.cpp
+                          impostor/ImpostorAsset.cpp)
 
 source_group("07.Asset\\Impostor" FILES ${SG_IMPOSTOR_FILES})
 

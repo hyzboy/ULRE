@@ -7,6 +7,9 @@
 #include <hgl/asset/generated/TextureArraySerialize.gen.h>
 #include <hgl/scene/asset/TextureArraySpec.h>
 #include <hgl/scene/asset/TextureArrayLayout.h>
+#include <hgl/scene/impostor/ImpostorAsset.h>
+#include <hgl/scene/impostor/ImpostorAssetData.h>
+#include <hgl/asset/generated/ImpostorAssetSerialize.gen.h>
 #include <hgl/scene/asset/TextureURI.h>
 #include <hgl/filesystem/FileSystem.h>
 #include <hgl/filesystem/Path.h>
@@ -33,6 +36,7 @@
 #include <hgl/utf.h>
 
 #include <hgl/util/hash/FNV1a.h>
+#include <hgl/util/hash/Hash.h>
 
 #include <climits>
 #include <cmath>
@@ -51,6 +55,7 @@ namespace
     using namespace hgl::asset::tools;
     using namespace hgl::mtl;
     using namespace hgl::scene;
+    using namespace hgl::scene::impostor;
     using namespace hgl::scene::modelpack;
     using namespace hgl::scene::pack_summary;
 
@@ -76,6 +81,9 @@ namespace
         bool sync_texarray = false;
         bool check_texarray = false;
         bool only_texarray = false;
+        bool sync_impostor = false;
+        bool check_impostor = false;
+        bool only_impostor = false;
     };
 
     struct MountWork
@@ -328,6 +336,12 @@ namespace
                 out.check_texarray = true;
             else if (arg == "--only-texarray")
                 out.only_texarray = true;
+            else if (arg == "--sync-impostor")
+                out.sync_impostor = true;
+            else if (arg == "--check-impostor")
+                out.check_impostor = true;
+            else if (arg == "--only-impostor")
+                out.only_impostor = true;
             else if (arg == "--mount")
             {
                 if (++i >= argc)
@@ -351,6 +365,9 @@ namespace
         GLogInfo(u8"  --sync-texarray  仅校验数组契约并写回工具维护的 id/guid/content_hash");
         GLogInfo(u8"  --check-texarray 仅检查作者态数组工具字段是否与权威索引和内容一致，不写盘");
         GLogInfo(u8"  --only-texarray  仅烘焙纹理数组资产，用于局部验收");
+        GLogInfo(u8"  --sync-impostor  校验 Impostor 依赖/数组并写回工具维护字段");
+        GLogInfo(u8"  --check-impostor 仅检查 Impostor 工具字段是否与权威索引和内容一致，不写盘");
+        GLogInfo(u8"  --only-impostor  仅烘焙 Impostor 资产，用于局部验收");
     }
 
     MountWork *FindMount(MountWorkArray &mounts, const AnsiString &name)
@@ -1567,6 +1584,9 @@ namespace
         if (type == AssetType::TextureArray)
             return ReplaceSuffix(ToU8String(source_rel), ".texarray.toml",
                                  OS_TEXT(".texarray.fb"), output_rel);
+        if (type == AssetType::Impostor)
+            return ReplaceSuffix(ToU8String(source_rel), ".impostor.toml",
+                                 OS_TEXT(".imp.fb"), output_rel);
         return false;
     }
 
@@ -1772,6 +1792,484 @@ namespace
         return failed == 0;
     }
 
+    struct PreparedImpostor
+    {
+        ImpostorSourceData source;
+        bool changed = false;
+    };
+
+    bool HashTextHex(const util::hash::Algorithm algorithm, const AnsiString &text,
+                     AnsiString &out_hex, AnsiString &error)
+    {
+        const size_t digest_size = util::hash::GetDigestSize(algorithm);
+        if (digest_size == 0u)
+        {
+            error = "hash algorithm has zero digest size";
+            return false;
+        }
+        ValueArray<uint8_t> digest;
+        digest.Resize(static_cast<int>(digest_size));
+        if (!util::hash::Hash(algorithm, text.c_str(), static_cast<size_t>(text.Length()),
+                              digest.GetData()))
+        {
+            error = "hash computation failed";
+            return false;
+        }
+        ValueArray<char> hex;
+        hex.Resize(static_cast<int>(digest_size * 2u + 1u));
+        util::hash::DigestToLowerHex(digest.GetData(), digest_size, hex.GetData());
+        hex[static_cast<int>(digest_size * 2u)] = 0;
+        out_hex = AnsiString(hex.GetData(), static_cast<int>(digest_size * 2u));
+        return true;
+    }
+
+    void AppendCanonicalInt(AnsiString &text, const char *key, const int64_t value)
+    {
+        char buf[32];
+        snprintf(buf, sizeof(buf), "%lld", static_cast<long long>(value));
+        text += key; text += "="; text += AnsiString(buf); text += "\n";
+    }
+
+    void AppendCanonicalString(AnsiString &text, const char *key, const AnsiString &value)
+    {
+        text += key; text += "=";
+        char len[32];
+        snprintf(len, sizeof(len), "%d", value.Length());
+        text += AnsiString(len); text += ":"; text += value; text += "\n";
+    }
+
+    bool ComputeImpostorChannelHash(const ImpostorSourceChannel &channel,
+                                    const util::hash::Algorithm algorithm,
+                                    AnsiString &out_hash, AnsiString &error)
+    {
+        AnsiString text;
+        AppendCanonicalString(text, "array_guid", channel.array_guid);
+        AppendCanonicalString(text, "format", channel.format);
+        AppendCanonicalInt(text, "width", channel.width);
+        AppendCanonicalInt(text, "height", channel.height);
+        AppendCanonicalInt(text, "mipmaps", channel.mipmaps);
+        AppendCanonicalString(text, "mip_policy", channel.mip_policy);
+        AppendCanonicalInt(text, "layer_count", channel.layer_count);
+        for (int l = 0; l < channel.layers.GetCount(); ++l)
+        {
+            const ImpostorSourceLayerRef *layer = channel.layers[l];
+            if (!layer)
+                continue;
+            AppendCanonicalString(text, "layer.guid", layer->guid);
+            AppendCanonicalString(text, "layer.content_hash", layer->content_hash);
+        }
+        return HashTextHex(algorithm, text, out_hash, error);
+    }
+
+    bool FindAssetEntryByID(MountWorkArray &mounts, const AssetID &id,
+                            const AssetType expected, AssetIndexEntry &out_entry,
+                            MountWork *&out_mount)
+    {
+        for (int m = 0; m < mounts.GetCount(); ++m)
+        {
+            MountWork *candidate = mounts[m];
+            if (!candidate)
+                continue;
+            if (candidate->index.FindByID(id, out_entry) && out_entry.type == expected)
+            {
+                out_mount = candidate;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool LoadImpostorArraySpec(MountWork &owner_mount, const AssetIndexEntry &array_entry,
+                               TextureArraySpec &out_spec, AnsiString &error)
+    {
+        const U8String rel = array_entry.HasSourceFile()
+            ? array_entry.source_file : array_entry.physical_path;
+        const OSString path = hgl::filesystem::JoinPathWithFilename(
+            owner_mount.root, ToOS(rel));
+        if (ToAnsi(rel).EndsWith(".texarray.toml"))
+        {
+            TextureArraySpecParseError parse_error;
+            if (ParseTextureArraySpecFile(path, out_spec, &parse_error)
+                != TextureArraySpecParseResult::OK)
+            {
+                error = AnsiString("impostor channel array parse failed: ") + parse_error.Format();
+                return false;
+            }
+        }
+        else
+        {
+            ValueArray<uint8_t> bytes;
+            if (!ReadWholeFile(path, bytes, error))
+                return false;
+            TextureArrayBakedData baked;
+            AnsiString decode_error;
+            if (!serialize::fb::VerifyAndDecodeFlatBuffers(
+                    bytes.GetData(), static_cast<size_t>(bytes.GetCount()),
+                    baked, nullptr, &decode_error))
+            {
+                error = AnsiString("impostor channel array decode failed: ") + decode_error;
+                return false;
+            }
+            out_spec = TextureArraySpec{};
+            out_spec.schema = static_cast<int>(baked.schema);
+            out_spec.id = baked.id;
+            out_spec.name = baked.name;
+            out_spec.width = baked.width;
+            out_spec.height = baked.height;
+            out_spec.format = baked.format;
+            out_spec.mipmaps = baked.mipmaps;
+            out_spec.mip_policy = baked.mip_policy;
+            for (int i = 0; i < baked.layers.GetCount(); ++i)
+            {
+                const TextureArrayBakedLayer *src = baked.layers[i];
+                if (!src)
+                    continue;
+                TextureArrayLayerSpec *dst = new TextureArrayLayerSpec;
+                dst->name = src->name;
+                dst->guid = src->guid;
+                out_spec.layers.Add(dst);
+            }
+        }
+        const AnsiString array_id_text = array_entry.id.ToString();
+        if (out_spec.id.IsEmpty() || out_spec.id != array_id_text)
+        {
+            error = "impostor channel array id is not synchronized or mismatched; run AssetBakeTool --sync-texarray first";
+            return false;
+        }
+        TextureArrayLayout layout;
+        if (!MakeTextureArrayLayout(out_spec, layout, &error))
+        {
+            error = AnsiString("impostor channel array contract invalid: ") + error;
+            return false;
+        }
+        return true;
+    }
+
+    bool PrepareImpostorAsset(MountWork &mount, MountWorkArray &mounts,
+                              const AssetIndexEntry &entry, const U8String &source_rel,
+                              PreparedImpostor &out, AnsiString &error)
+    {
+        out = PreparedImpostor{};
+        const OSString spec_path =
+            hgl::filesystem::JoinPathWithFilename(mount.root, ToOS(source_rel));
+        if (!ParseImpostorAssetSourceFile(spec_path, out.source, &error))
+            return false;
+
+        const AnsiString authoritative_id = entry.id.ToString();
+        if (!out.source.id.IsEmpty() && out.source.id != authoritative_id)
+        {
+            error = AnsiString("impostor id does not match authoritative index: ") + out.source.id;
+            return false;
+        }
+        if (out.source.id != authoritative_id)
+        {
+            out.source.id = authoritative_id;
+            out.changed = true;
+        }
+
+        util::hash::Algorithm algorithm;
+        if (!ResolveHashAlgorithm(mount.hash_algorithm, algorithm, error))
+            return false;
+
+        ValueArray<ImpostorViewRecord> computed_views;
+        uint32_t computed_ring_count = 0u;
+        if (!BuildImpostorViewRecords(out.source, computed_views, computed_ring_count, &error))
+            return false;
+        if (out.source.ring_count != computed_ring_count
+         || out.source.views.GetCount() != computed_views.GetCount())
+            out.changed = true;
+        else
+        {
+            for (int i = 0; i < computed_views.GetCount(); ++i)
+            {
+                const ImpostorViewRecord &a = out.source.views[i];
+                const ImpostorViewRecord &b = computed_views[i];
+                const bool same = a.layer == b.layer && a.azimuth_index == b.azimuth_index
+                    && a.elevation_index == b.elevation_index && a.pole == b.pole
+                    && std::fabs(a.azimuth_rad - b.azimuth_rad) <= 2.0e-4f
+                    && std::fabs(a.elevation_rad - b.elevation_rad) <= 2.0e-4f
+                    && std::fabs(a.half_extent - b.half_extent) <= 2.0e-4f
+                    && std::fabs(a.depth_min - b.depth_min) <= 2.0e-4f
+                    && std::fabs(a.depth_max - b.depth_max) <= 2.0e-4f
+                    && glm::length(a.direction - b.direction) <= 2.0e-4f
+                    && glm::length(a.right - b.right) <= 2.0e-4f
+                    && glm::length(a.up - b.up) <= 2.0e-4f
+                    && glm::length(a.center - b.center) <= 2.0e-4f;
+                if (!same)
+                {
+                    out.changed = true;
+                    break;
+                }
+            }
+        }
+        out.source.ring_count = computed_ring_count;
+        out.source.views.Clear();
+        out.source.views.Reserve(computed_views.GetCount());
+        for (int i = 0; i < computed_views.GetCount(); ++i)
+            out.source.views.Add(computed_views[i]);
+        const int view_count = computed_views.GetCount();
+
+        for (int i = 0; i < out.source.dependencies.GetCount(); ++i)
+        {
+            ImpostorSourceDependency *dep = out.source.dependencies[i];
+            if (!dep)
+                continue;
+            AssetType dep_type = AssetType::Unknown;
+            if (dep->kind == "model") dep_type = AssetType::Model;
+            else if (dep->kind == "material_recipe") dep_type = AssetType::MaterialRecipe;
+            else if (dep->kind == "material_data") dep_type = AssetType::MaterialData;
+            else if (dep->kind == "texture") dep_type = AssetType::Texture;
+            if (dep_type == AssetType::Unknown)
+            {
+                error = AnsiString("unsupported impostor dependency kind: ") + dep->kind;
+                return false;
+            }
+            AssetID dep_id;
+            AnsiString dep_owner_name;
+            if (!ResolveAssetID(dep->uri, dep_type, source_rel, mount, mounts, dep_id,
+                                error, &dep_owner_name))
+            {
+                error = AnsiString("impostor dependency[") + AnsiString::numberOf(static_cast<uint>(i))
+                      + "] cannot resolve: " + error;
+                return false;
+            }
+            MountWork *dep_mount = FindMount(mounts, dep_owner_name);
+            if (!dep_mount)
+                dep_mount = &mount;
+            AssetIndexEntry dep_entry;
+            if (!dep_mount->index.FindByID(dep_id, dep_entry) || dep_entry.type != dep_type)
+            {
+                error = AnsiString("impostor dependency is absent from index: ") + dep->uri;
+                return false;
+            }
+            const U8String dep_rel = dep_entry.HasSourceFile()
+                ? dep_entry.source_file : dep_entry.physical_path;
+            const OSString dep_path = hgl::filesystem::JoinPathWithFilename(
+                dep_mount->root, ToOS(dep_rel));
+            AnsiString digest;
+            if (!ComputeFileContentHash(dep_path, algorithm, digest, &error))
+                return false;
+            const AnsiString guid = dep_id.ToString();
+            if (dep->guid != guid || dep->content_hash != digest)
+                out.changed = true;
+            dep->guid = guid;
+            dep->content_hash = digest;
+        }
+
+        ImpostorChannel required[kImpostorChannelCount];
+        const int required_count = GetRequiredImpostorChannels(out.source.mode, out.source.depth, required);
+        if (out.source.channels.GetCount() != required_count)
+        {
+            error = "impostor channel count does not match mode/depth";
+            return false;
+        }
+        for (int i = 0; i < out.source.channels.GetCount(); ++i)
+        {
+            ImpostorSourceChannel *ch = out.source.channels[i];
+            if (!ch || !ImpostorChannelRequired(out.source.mode, ch->channel)
+                && !(ch->channel == ImpostorChannel::Depth
+                     && out.source.depth == ImpostorDepthEncoding::Unorm8))
+            {
+                error = "impostor channel entry is invalid";
+                return false;
+            }
+            AnsiString ref = ch->array_uri;
+            if (StartsWithNoCase(ref, "texarray:"))
+                ref = ref.SubString(9);
+            AssetID array_id;
+            AnsiString array_owner_name;
+            if (!ResolveAssetID(ref, AssetType::TextureArray, source_rel, mount, mounts,
+                                array_id, error, &array_owner_name))
+            {
+                error = AnsiString("impostor channel[") + AnsiString::numberOf(static_cast<uint>(i))
+                      + "] array cannot resolve: " + error;
+                return false;
+            }
+            MountWork *array_mount = FindMount(mounts, array_owner_name);
+            if (!array_mount)
+            {
+                error = "impostor channel array owner mount is absent";
+                return false;
+            }
+            AssetIndexEntry array_entry;
+            if (!array_mount->index.FindByID(array_id, array_entry)
+                || array_entry.type != AssetType::TextureArray)
+            {
+                error = "impostor channel array is absent from index";
+                return false;
+            }
+            TextureArraySpec array_spec;
+            if (!LoadImpostorArraySpec(*array_mount, array_entry, array_spec, error))
+                return false;
+            const AnsiString array_guid = array_entry.id.ToString();
+            const AnsiString expected_format = GetImpostorChannelAssetFormat(ch->channel);
+            if (array_spec.width != out.source.width || array_spec.height != out.source.height)
+            {
+                error = "impostor channel array dimensions do not match asset dimensions";
+                return false;
+            }
+            if (array_spec.format != expected_format)
+            {
+                error = AnsiString("impostor channel array format mismatch: expected ")
+                      + expected_format + ", got " + array_spec.format;
+                return false;
+            }
+            if (array_spec.layers.GetCount() != view_count)
+            {
+                error = "impostor channel array layer count does not match view count";
+                return false;
+            }
+
+            const bool metadata_changed = ch->array_guid != array_guid
+                || ch->format != array_spec.format
+                || ch->width != array_spec.width || ch->height != array_spec.height
+                || ch->mipmaps != array_spec.mipmaps
+                || ch->mip_policy != array_spec.mip_policy
+                || ch->layer_count != static_cast<uint32_t>(view_count)
+                || ch->layers.GetCount() != view_count;
+            if (metadata_changed)
+                out.changed = true;
+            ch->array_guid = array_guid;
+            ch->format = array_spec.format;
+            ch->width = array_spec.width;
+            ch->height = array_spec.height;
+            ch->mipmaps = array_spec.mipmaps;
+            ch->mip_policy = array_spec.mip_policy;
+            ch->layer_count = static_cast<uint32_t>(view_count);
+
+            ManagedArray<ImpostorSourceLayerRef> new_layers;
+            for (int l = 0; l < array_spec.layers.GetCount(); ++l)
+            {
+                const TextureArrayLayerSpec *layer = array_spec.layers[l];
+                AssetID layer_id;
+                if (!layer || layer->guid.IsEmpty()
+                 || !hgl::asset::AssetID::Parse(layer->guid, layer_id))
+                {
+                    error = "impostor channel array layer GUID is missing/invalid; run AssetBakeTool --sync-texarray first";
+                    return false;
+                }
+                AssetIndexEntry texture_entry;
+                MountWork *texture_mount = nullptr;
+                if (!FindAssetEntryByID(mounts, layer_id, AssetType::Texture,
+                                        texture_entry, texture_mount))
+                {
+                    error = "impostor channel array layer texture is absent from index";
+                    return false;
+                }
+                const OSString texture_path = hgl::filesystem::JoinPathWithFilename(
+                    texture_mount->root, ToOS(texture_entry.physical_path));
+                AnsiString layer_digest;
+                if (!ComputeFileContentHash(texture_path, algorithm, layer_digest, &error))
+                {
+                    error = AnsiString("impostor channel array layer hash failed: ") + error;
+                    return false;
+                }
+                if (!layer->content_hash.IsEmpty() && layer->content_hash != layer_digest)
+                {
+                    error = "texture array layer content hash is stale; run AssetBakeTool --sync-texarray first";
+                    return false;
+                }
+                if (l < ch->layers.GetCount()
+                 && (ch->layers[l]->guid != layer->guid
+                  || ch->layers[l]->content_hash != layer_digest))
+                    out.changed = true;
+                ImpostorSourceLayerRef *dst = new_layers.Create();
+                dst->guid = layer->guid;
+                dst->content_hash = layer_digest;
+            }
+            ch->layers.Clear();
+            for (int l = 0; l < new_layers.GetCount(); ++l)
+            {
+                ImpostorSourceLayerRef *dst = ch->layers.Create();
+                dst->guid = new_layers[l]->guid;
+                dst->content_hash = new_layers[l]->content_hash;
+            }
+            AnsiString channel_hash;
+            if (!ComputeImpostorChannelHash(*ch, algorithm, channel_hash, error))
+                return false;
+            if (ch->content_hash != channel_hash)
+                out.changed = true;
+            ch->content_hash = channel_hash;
+        }
+
+        const AnsiString old_source_hash = out.source.content_hash;
+        AnsiString computed_hash;
+        if (!hgl::scene::impostor::ComputeImpostorAssetContentHash(
+                out.source, mount.hash_algorithm, computed_hash, &error))
+            return false;
+        out.source.content_hash = computed_hash;
+        if (old_source_hash != computed_hash)
+            out.changed = true;
+        AnsiString validate_error;
+        if (!ValidateImpostorSourceData(out.source, true, &validate_error))
+        {
+            error = AnsiString("impostor source validation failed: ") + validate_error;
+            return false;
+        }
+        return true;
+    }
+
+    bool SyncImpostorAssets(const Options &options, MountWorkArray &mounts, AnsiString &error)
+    {
+        int checked = 0, written = 0, failed = 0;
+        for (int m = 0; m < mounts.GetCount(); ++m)
+        {
+            MountWork *mount = mounts[m];
+            if (!mount)
+                continue;
+            ManagedArray<AssetIndexEntry> entries;
+            mount->index.GetEntriesByType(AssetType::Impostor, entries);
+            for (int i = 0; i < entries.GetCount(); ++i)
+            {
+                const AssetIndexEntry &entry = *entries[i];
+                const U8String source_rel = entry.is_baked && entry.HasSourceFile()
+                    ? entry.source_file : entry.physical_path;
+                if (!ToAnsi(source_rel).EndsWith(".impostor.toml"))
+                    continue;
+                ++checked;
+                PreparedImpostor prepared;
+                AnsiString item_error;
+                if (!PrepareImpostorAsset(*mount, mounts, entry, source_rel, prepared, item_error))
+                {
+                    GLogError(u8"Impostor 同步失败 [%s/%s]: %s",
+                              mount->name.c_str(), ToAnsi(source_rel).c_str(), item_error.c_str());
+                    ++failed;
+                    continue;
+                }
+                if (!prepared.changed)
+                    continue;
+                if (options.check_impostor)
+                {
+                    GLogError(u8"Impostor 工具字段过期 [%s]: %s",
+                              mount->name.c_str(), ToAnsi(source_rel).c_str());
+                    ++failed;
+                    continue;
+                }
+                if (options.dry_run)
+                {
+                    GLogInfo(u8"[dry-run] 将同步 Impostor 工具字段: %s", ToAnsi(source_rel).c_str());
+                    ++written;
+                    continue;
+                }
+                const AnsiString text = serialize::SaveToTomlText(prepared.source);
+                if (text.IsEmpty() || !WriteWholeFile(
+                        hgl::filesystem::JoinPathWithFilename(mount->root, ToOS(source_rel)),
+                        text.c_str(), static_cast<uint32_t>(text.Length()), item_error))
+                {
+                    GLogError(u8"Impostor 规约写回失败: %s (%s)", ToAnsi(source_rel).c_str(), item_error.c_str());
+                    ++failed;
+                    continue;
+                }
+                ++written;
+            }
+        }
+        GLogInfo(u8"Impostor 同步完成: checked=%d written=%d failed=%d check_only=%d",
+                 checked, written, failed, options.check_impostor ? 1 : 0);
+        if (failed > 0)
+            error = "impostor asset synchronization failed";
+        return failed == 0;
+    }
+
     bool BakeOne(const Options &options, MountWork &mount, MountWorkArray &mounts,
                  UnorderedMap<AnsiString, AnsiString> &recipe_names,
                  const AssetIndexEntry &entry, BakeSummary &summary)
@@ -1839,6 +2337,25 @@ namespace
                 return false;
             }
         }
+        PreparedImpostor impostor_prepared;
+        if (type == AssetType::Impostor)
+        {
+            const U8String impostor_source_rel = ToU8String(source_rel);
+            if (!PrepareImpostorAsset(mount, mounts, entry, impostor_source_rel,
+                                      impostor_prepared, error))
+            {
+                GLogError(u8"Impostor 依赖校验失败: %ls (%s)", source_path.c_str(), error.c_str());
+                ++summary.failed;
+                return false;
+            }
+            if (impostor_prepared.changed)
+            {
+                error = "impostor asset tool fields are stale; run AssetBakeTool --sync-impostor first";
+                GLogError(u8"Impostor 烘焙源过期: %ls (%s)", source_path.c_str(), error.c_str());
+                ++summary.failed;
+                return false;
+            }
+        }
 
         if (!stale)
         {
@@ -1896,6 +2413,21 @@ namespace
                 || decoded.layers.GetCount() != array_prepared.baked.layers.GetCount())
             {
                 error = "texture array FlatBuffers verification failed";
+            }
+            else if (WriteWholeFile(output_path, bytes.GetData(),
+                                    static_cast<uint32_t>(bytes.GetCount()), error))
+            {
+                ok = true;
+            }
+        }
+        else if (type == AssetType::Impostor)
+        {
+            ImpostorBakedData baked;
+            ValueArray<uint8_t> bytes;
+            if (!BuildImpostorBakedData(impostor_prepared.source, baked, &error)
+                || !EncodeImpostorBakedData(baked, bytes, &error))
+            {
+                error = AnsiString("impostor bake failed: ") + error;
             }
             else if (WriteWholeFile(output_path, bytes.GetData(),
                                     static_cast<uint32_t>(bytes.GetCount()), error))
@@ -2290,6 +2822,8 @@ namespace
         {
             if (options.only_texarray && entries[i]->type != AssetType::TextureArray)
                 continue;
+            if (options.only_impostor && entries[i]->type != AssetType::Impostor)
+                continue;
             if (!BakeOne(options, mount, mounts, recipe_names, *entries[i], summary))
                 success = false;
         }
@@ -2338,6 +2872,13 @@ int main(int argc, char **argv)
         const bool synced = SyncTextureArrays(options, mounts, error);
         if (!synced)
             GLogError(u8"纹理数组同步失败: %s", error.c_str());
+        return synced ? 0 : 1;
+    }
+    if (options.sync_impostor || options.check_impostor)
+    {
+        const bool synced = SyncImpostorAssets(options, mounts, error);
+        if (!synced)
+            GLogError(u8"Impostor 同步失败: %s", error.c_str());
         return synced ? 0 : 1;
     }
 

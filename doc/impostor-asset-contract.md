@@ -109,6 +109,8 @@ localPos = center
 - 元数据 `schema = 1`、`export_complete = true`：写出模式/深度/分布/尺寸/光照参数、逐视角 `layer` 顺序、`azimuth/elevation`、`direction/right/up`、`center/half_extent/depth_min/depth_max` 与列主序局部到裁剪矩阵 `capture_matrix`、逐通道语义/编码/颜色空间、逐文件相对路径/格式/像素布局/尺寸，以及 `[dependencies]` 中的 `model_uri`/`resolved_model_path`/来源 spec 名（可选附带 snapshot bounds）。
 - 原子性：所有图像与元数据先写同一 `.staging_*` 临时目录，全部成功后按图像→元数据顺序改名；任何路径无效、写盘失败或显式取消（`ImpostorExportOptions::should_cancel`）都会清理临时与已改名文件，绝不留下标记完成的元数据；已有目标文件默认拒绝（`AlreadyExists`），仅 `overwrite_existing=true` 时显式替换。
 
+作者态 `.impostor.toml` 的作者字段包括生成设置（`mode`/`depth`/分布参数/尺寸/`alpha_cutoff`/捕获光照）、源 bounds、`[[dependencies]]`（模型、材质配方、材质数据或纹理 URI）与 `[[channels]]`（通道名及 `array_uri`）；每个通道对应一个 `TextureArray`，层数必须等于视角记录的层数（当前数组上限 64），每层按视角顺序对应，格式为 `RGBA8UN`、尺寸与 Impostor 一致。`AssetBakeTool --sync-impostor` 解析依赖与数组索引后写回工具字段：资产 `id`、依赖 `guid`/`content_hash`（按 mount 算法计算实际源文件内容哈希）、逐视角 `[[views]]` 记录（层/方位/俯仰/基向量/中心/half_extent/depth_min/depth_max，与 `bounds` 和分布确定性对应）、通道数组 `array_guid`/格式/尺寸/mip/层 GUID 与内容哈希，以及覆盖参数、源依赖、通道图层哈希和视角记录的聚合 `content_hash`。任何源模型/材质文件、生成参数、bounds 或数组图层内容哈希变化都会改变该指纹；`--check-impostor` 不写盘并报告过期，`--only-impostor` 烘焙在工具字段过期时拒绝。发布态 `.imp.fb`（AssetType `imp`，逻辑路径与作者文件一致）只保存版本、身份/名称、生成参数、捕获光照摘要、bounds、逐视角记录和按必需通道有序的通道描述（数组 GUID、格式/尺寸/mip、语义/颜色空间/编码、有序层 GUID），不保存作者 URI/路径、PNG/TGA 名、内容哈希或原始层名。解码经 `DecodeImpostorBakedData`/`LoadImpostorAsset` 严格校验版本、必需通道集合、格式、尺寸、GUID 顺序、层数与视角一致性；缺层、截断、错误版本/格式/GUID 或非发布态内容明确拒绝，运行时不依赖作者源。
+
 PNG/TGA 只是作者态中间物；发布运行时只通过索引与烘焙资产读取 `.Tex2D`/`.imp.fb`。真实转换通过 `RunImpostorTexConv` 调用部署的 `TexConv.exe`（检查同目录运行时 DLL、捕获日志、超时终止、先写临时输出并经引擎 `DecodeTexture2DFromFileBytes` 校验格式/尺寸/无额外 mip 后原子改名）：
 
 - RGBA8 通道：4 通道 PNG/TGA 使用 `/RGBA:RGBA8` 转换，当前正确性基线是仅 base mip 的未压缩 RGBA8 `.Tex2D`；不启用普通 `/mip`，元数据必须如实声明单级 mip。

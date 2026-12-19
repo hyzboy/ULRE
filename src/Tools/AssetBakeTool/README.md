@@ -28,6 +28,7 @@ existing `AssetID`s by logical asset identity. It then bakes:
 | `.model.toml` | `.model` (MDL4, GUID references) |
 | `.recipe.toml` | `.recipe.fb` (recipe, parent and texture references use pack `AssetID`s) |
 | `.material_data.toml` | `.material_data.fb` |
+| `.impostor.toml` | `.imp.fb`（Impostor 发布态，AssetType `imp`） |
 
 Unchanged sources are skipped using source size/mtime recorded at the previous
 bake. `--verify-hash` additionally computes the manifest-selected content hash
@@ -38,6 +39,14 @@ are intentionally skipped.
 
 `--check-texarray` validates array tool fields against the enabled mount indexes
 and source content without writing author files or pack manifests.
+
+`--sync-impostor` resolves each Impostor's source model/material/recipe dependencies
+and channel `TextureArray` contracts, then writes back the tool-maintained `id`,
+dependency GUID/content hashes, deterministic `[[views]]` records, channel array
+metadata/layer GUIDs and aggregate `content_hash`. `--check-impostor` performs the
+same validation without writing and fails on stale fields; `--only-impostor` bakes
+only Impostor assets and refuses to bake stale ones (run `--sync-texarray` before
+`--sync-impostor` when array layers changed).
 
 The `[import]` block in `.model.toml` is authoring metadata only. It is not
 stored in the runtime package and does not create a runtime dependency on the
