@@ -26,6 +26,7 @@
 #include <hgl/ecs/support/spline/SplineMeshRenderSystem.h>
 #include <hgl/ecs/support/instance/InstanceRenderPipeline.h>
 #include <hgl/ecs/support/instance/InstanceRenderSystem.h>
+#include <hgl/ecs/support/impostor/ImpostorComponentSystem.h>
 #include <hgl/ecs/support/dynamic/DynamicMeshRenderPipeline.h>
 #include <hgl/ecs/support/dynamic/DynamicMeshRenderSystem.h>
 #include <hgl/ecs/support/particle/ParticleRenderPipeline.h>
@@ -318,6 +319,7 @@ namespace hgl::ecs
             AutoDelete<ecs::InstanceRenderPipeline> pipeline(new ecs::InstanceRenderPipeline(ctx));
             ctx->PipelineRegistry().Register(ecs::InstanceRenderPipeline::kName, pipeline.Finish());
         }
+        EnsureSystem<ecs::ImpostorComponentBuildSystem>(ctx);
         EnsureSystem<ecs::InstanceBuildSystem>(ctx);
         EnsureSystem<ecs::InstanceRenderSystem>(ctx);
 

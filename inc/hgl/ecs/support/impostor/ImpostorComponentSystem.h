@@ -1,6 +1,7 @@
 #pragma once
 
 #include<hgl/ecs/support/impostor/ImpostorBillboardBatch.h>
+#include<hgl/ecs/support/pipeline/RenderPipelineSystem.h>
 #include<hgl/scene/impostor/ImpostorAssetLoader.h>
 #include<hgl/type/ManagedArray.h>
 #include<hgl/type/Smart.h>
@@ -16,9 +17,14 @@ namespace hgl::ecs
     class ImpostorComponentSystem final
     {
     public:
+        ImpostorComponentSystem();
         ImpostorComponentSystem(ECSContext *world, scene::GraphicsContext *graphics,
                                 InstanceRenderPipeline *pipeline);
         ~ImpostorComponentSystem();
+
+        /// 绑定世界/图形/管线；须在首次 Refresh/Update 前调用。不得在存在绑定期间切换。
+        void Initialize(ECSContext *world, scene::GraphicsContext *graphics,
+                        InstanceRenderPipeline *pipeline);
 
         ImpostorComponentSystem(const ImpostorComponentSystem &) = delete;
         ImpostorComponentSystem &operator=(const ImpostorComponentSystem &) = delete;
@@ -31,21 +37,53 @@ namespace hgl::ecs
         void Clear();
         uint32_t GetBindingCount() const;
         ImpostorBillboardBatch *GetBatch(const EntityID entity) const;
+        /// 同一资产的实体共享一个 loader/snapshot/batch 组。
+        uint32_t GetSharedAssetGroupCount() const { return static_cast<uint32_t>(groups_.GetCount()); }
 
     private:
+        struct AssetGroup
+        {
+            AnsiString uri;
+            SharedPtr<scene::impostor::ImpostorAssetLoader> loader;
+            SharedPtr<scene::impostor::ImpostorSnapshot> snapshot;
+            SharedPtr<ImpostorBillboardBatch> batch;
+            uint32_t capacity = 0u;
+            uint32_t next_slot = 0u;
+            ValueArray<uint32_t> free_slots;
+        };
         struct Binding
         {
             EntityID entity{};
             ImpostorComponent *component = nullptr;
             AnsiString uri;
-            SharedPtr<scene::impostor::ImpostorAssetLoader> loader;
-            SharedPtr<scene::impostor::ImpostorSnapshot> bound_snapshot;
-            SharedPtr<ImpostorBillboardBatch> batch;
+            AssetGroup *group = nullptr;
             uint32_t instance = UINT32_MAX;
+            bool active = false;
         };
+
+        AssetGroup *FindGroup(const AnsiString &uri) const;
+        AssetGroup *EnsureGroup(const AnsiString &uri);
+        void RemoveEmptyGroups();
+        bool EnsureBatchCapacity(AssetGroup &group, uint32_t needed);
+        void ReleaseBindingSlot(Binding &binding);
+
         ECSContext *world_ = nullptr;
         scene::GraphicsContext *graphics_ = nullptr;
         InstanceRenderPipeline *pipeline_ = nullptr;
+        ManagedArray<AssetGroup> groups_;
         ManagedArray<Binding> bindings_;
+    };
+
+    /// 注册在 InstanceBuildSystem 之前的 RenderBatch 系统：每帧自动以当前渲染
+    /// 相机刷新 ImpostorComponent 实体，无需应用手写 loader/batch 生命周期。
+    class ImpostorComponentBuildSystem final : public BuildSystem
+    {
+    public:
+        explicit ImpostorComponentBuildSystem(const AnsiString &name = "ImpostorComponentBuildSystem");
+        ImpostorComponentSystem *GetComponentSystem() { return &components_; }
+    private:
+        ImpostorComponentSystem components_;
+        RenderPipelineBase *GetPipeline(ECSContext *context) override;
+        void OnBuild(RenderPipelineBase *pipeline) override;
     };
 }

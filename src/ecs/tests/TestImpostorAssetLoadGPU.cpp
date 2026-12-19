@@ -2,6 +2,9 @@
 #include<hgl/ecs/core/Context.h>
 #include<hgl/ecs/core/DefaultSystems.h>
 #include<hgl/ecs/core/entity/Entity.h>
+#include<hgl/ecs/components/ImpostorComponent.h>
+#include<hgl/ecs/support/impostor/ImpostorComponentSystem.h>
+#include<hgl/ecs/support/transform/TransformAccessor.h>
 #include<hgl/ecs/components/CameraControlMode.h>
 #include<hgl/ecs/support/instance/InstanceRenderPipeline.h>
 #include<hgl/ecs/support/impostor/ImpostorBillboardBatch.h>
@@ -501,6 +504,20 @@ namespace
                 return false;
         }
 
+        // Non-centre anchor FixedColor asset for automatic ImpostorComponent placement.
+        {
+            const AnsiString anchor_asset = MakeId(0x190u, 2u);
+            ImpostorSourceData source;
+            InitSourceBase(source, anchor_asset, "AnchorHelmet", ImpostorMaterialMode::FixedColor,
+                           ImpostorDepthEncoding::None);
+            source.anchor = hgl::math::Vector3f(0.0f, 1.2f, 0.0f);
+            AddSourceChannel(source, ImpostorChannel::ShadedColor,
+                             "texarray:pack(impgpu):arrays/fixed", fixed_array, "fixed", fixed_tex,
+                             kTexSize, kTexSize);
+            if (!WriteImpostorAsset(source, "imp/anchor.imp.fb", manifest, anchor_asset, "imp/anchor"))
+                return false;
+        }
+
         // Hand-authored-style 2D atlas: 4 views packed row-major in a 2x2 RGBA8 atlas.
         const AnsiString atlas_tex = MakeId(0x180u, 0u);
         const AnsiString atlas_asset = MakeId(0x180u, 2u);
@@ -878,6 +895,176 @@ namespace
                    "loader shutdown resets published state") && ok;
         return ok;
     }
+
+    bool TestComponentAutoDisplay(GraphicsContext *graphics, ECSContext *world,
+                                  CameraComponent *camera, IRenderTarget *target,
+                                  TextureStreamingSystem *stream, Device *device)
+    {
+        bool ok = true;
+        TextureManager *tm = graphics->GetTextureManager();
+        const glm::vec3 cam_up(0.0f, 0.0f, 1.0f);
+        const glm::mat4 projection = math::PerspectiveMatrixReversedZ(45.0f, 1.0f, 0.1f, 50.0f);
+        ConfigureCamera(camera, target, glm::vec3(8.0f, 0.0f, 0.0f), cam_up,
+                        glm::vec3(-1.0f, 0.0f, 0.0f), projection);
+        auto step = [&]() -> bool
+        {
+            stream->Update(1.0f / 120.0f);
+            device->WaitIdle();
+            tm->UpdateUploadQueue();
+            TargetPassRequest req{};
+            req.target = target;
+            req.camera = camera;
+            req.delta_time = 1.0f / 60.0f;
+            req.use_target_clear = false;
+            req.clear = Color4f(0.0f, 0.0f, 0.0f, 1.0f);
+            camera->matrix_dirty = true;
+            return world->RenderTo(req);
+        };
+        auto tick_until = [&](const ImpostorComponent *a, const ImpostorComponent *b) -> bool
+        {
+            for (int spin = 0; spin < 8000; ++spin)
+            {
+                if (!step())
+                    return false;
+                if (a && a->visible && a->load_state == ImpostorAssetLoadState::Ready
+                 && (!b || (b->visible && b->load_state == ImpostorAssetLoadState::Ready)))
+                    return true;
+                SleepSecond(0.001);
+            }
+            return false;
+        };
+        auto project = [&](const glm::vec3 &p, uint32_t &out_x, uint32_t &out_y) -> bool
+        {
+            const glm::mat4 vp = camera->custom_projection * camera->custom_view;
+            const glm::vec4 clip = vp * glm::vec4(p, 1.0f);
+            if (!(clip.w > 1.0e-6f))
+                return false;
+            const glm::vec3 ndc = glm::vec3(clip) / clip.w;
+            const int x = static_cast<int>(std::floor((ndc.x * 0.5f + 0.5f) * float(kSize)));
+            const int y = static_cast<int>(std::floor((ndc.y * 0.5f + 0.5f) * float(kSize)));
+            if (x < 0 || x >= int(kSize) || y < 0 || y >= int(kSize))
+                return false;
+            out_x = static_cast<uint32_t>(x);
+            out_y = static_cast<uint32_t>(y);
+            return true;
+        };
+
+        Entity *e1 = world->CreateEntity<Entity>("ImpostorCompA");
+        Entity *e2 = world->CreateEntity<Entity>("ImpostorCompB");
+        ok = Check(e1 && e2, "create component entities") && ok;
+        if (!ok)
+            return false;
+        const EntityID e1id = e1->GetEntityID();
+        const EntityID e2id = e2->GetEntityID();
+        world->Spatial().CreateTransform(e1id, Mobility::Static);
+        world->Spatial().CreateTransform(e2id, Mobility::Static);
+        TransformAccessor ta1 = world->Spatial().GetTransformByEntity(e1id);
+        TransformAccessor ta2 = world->Spatial().GetTransformByEntity(e2id);
+        ok = Check(ta1.IsValid() && ta2.IsValid(), "create entity transforms") && ok;
+        if (!ok)
+            return false;
+        ta1.SetLocalTRS(glm::vec3(0.0f, -1.6f, 0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.2f));
+        ta2.SetLocalTRS(glm::vec3(0.0f, 1.6f, 0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.2f));
+        ImpostorComponent *c1 = e1->AddComponent<ImpostorComponent>();
+        ImpostorComponent *c2 = e2->AddComponent<ImpostorComponent>();
+        ok = Check(c1 && c2, "add ImpostorComponent rows") && ok;
+        if (!ok)
+            return false;
+        c1->SetAsset("imp:pack(impgpu):imp/fixed");
+        c2->SetAsset("imp:pack(impgpu):imp/fixed");
+        ok = Check(tick_until(c1, c2), "component auto loader converges and displays") && ok;
+
+        ImpostorComponentBuildSystem *build = world->GetSystem<ImpostorComponentBuildSystem>().get();
+        ImpostorComponentSystem *shared = build ? build->GetComponentSystem() : nullptr;
+        ok = Check(shared && shared->GetBindingCount() == 2u
+                && shared->GetSharedAssetGroupCount() == 1u
+                && shared->GetBatch(e1id) && shared->GetBatch(e1id) == shared->GetBatch(e2id)
+                && shared->GetBatch(e1id)->GetInstanceCount() >= 2u,
+                   "entities sharing URI share one loader/snapshot/batch group") && ok;
+        if (!ok)
+            return false;
+
+        Readback comp_rb;
+        ok = Check(RenderRead(world, camera, target, comp_rb), "component display readback") && ok;
+        if (comp_rb.valid)
+        {
+            for (int i = 0; i < 2; ++i)
+            {
+                uint32_t px = 0u, py = 0u;
+                const glm::vec3 center(0.0f, i == 0 ? -1.6f : 1.6f, 0.0f);
+                ok = Check(project(center, px, py), "component center projects on screen") && ok;
+                if (ok)
+                {
+                    uint8_t r = 0u, g = 0u, b = 0u;
+                    DecodeColor(comp_rb, px, py, r, g, b);
+                    ok = Check(std::fabs(float(r) - 220.0f) <= 35.0f
+                            && std::fabs(float(g) - 40.0f) <= 35.0f
+                            && std::fabs(float(b) - 20.0f) <= 35.0f,
+                               "both shared components render the baked FixedColor") && ok;
+                }
+            }
+        }
+
+        // URI rebind to non-centre anchor asset: new shared group + anchor placement.
+        if (ta2.IsValid())
+            ta2.SetLocalTRS(glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+        c2->SetAsset("imp:pack(impgpu):imp/anchor");
+        c2->visible = false;
+        ok = Check(tick_until(c2, nullptr), "rebound anchor component converges") && ok;
+        ImpostorBillboardBatch *anchor_batch = shared->GetBatch(e2id);
+        const auto *anchor_state = anchor_batch ? anchor_batch->GetViewInstanceState(0u, 0u) : nullptr;
+        ok = Check(shared->GetSharedAssetGroupCount() == 2u
+                && anchor_batch && anchor_batch != shared->GetBatch(e1id)
+                && anchor_state && anchor_state->quad.draw_billboard
+                && std::fabs(anchor_state->quad.world_center.x) <= 1.0e-3f
+                && std::fabs(anchor_state->quad.world_center.y + 1.2f) <= 1.0e-3f
+                && std::fabs(anchor_state->quad.world_center.z) <= 1.0e-3f,
+                   "URI rebind selects anchor asset and applies non-centre anchor") && ok;
+        if (ok)
+        {
+            Readback anchor_rb;
+            ok = Check(RenderRead(world, camera, target, anchor_rb), "anchor display readback") && ok;
+            if (anchor_rb.valid)
+            {
+                uint32_t ax = 0u, ay = 0u, ox = 0u, oy = 0u;
+                ok = Check(project(glm::vec3(0.0f, -1.2f, 0.0f), ax, ay)
+                        && project(glm::vec3(0.0f), ox, oy),
+                           "anchor and origin project on screen") && ok;
+                if (ok)
+                {
+                    uint8_t r = 0u, g = 0u, b = 0u;
+                    DecodeColor(anchor_rb, ax, ay, r, g, b);
+                    ok = Check(std::fabs(float(r) - 220.0f) <= 35.0f
+                            && std::fabs(float(g) - 40.0f) <= 35.0f
+                            && std::fabs(float(b) - 20.0f) <= 35.0f,
+                               "anchor-shifted billboard renders at transformed local anchor") && ok;
+                    DecodeColor(anchor_rb, ox, oy, r, g, b);
+                    ok = Check(r < 30u && g < 30u && b < 30u,
+                               "entity origin outside anchor-shifted billboard is background") && ok;
+                }
+            }
+        }
+
+        // Removing the rebound entity retires its slot/group; its peer stays visible.
+        world->DestroyEntity(e2id);
+        ok = Check(step(), "render after removing component entity") && ok;
+        ok = Check(shared->GetBindingCount() == 1u
+                && shared->GetSharedAssetGroupCount() == 1u
+                && shared->GetBatch(e2id) == nullptr
+                && shared->GetBatch(e1id) != nullptr
+                && c1->visible && c1->load_state == ImpostorAssetLoadState::Ready,
+                   "entity removal retires unshared asset group and keeps peer display") && ok;
+        world->DestroyEntity(e1id);
+        (void)step();
+        ok = Check(shared->GetBindingCount() == 0u
+                && shared->GetSharedAssetGroupCount() == 0u,
+                   "removing last entity releases shared batch/loader") && ok;
+        // Let deferred buffer retirement retire across normal frame boundaries.
+        for (int warm = 0; warm < 3; ++warm)
+            (void)step();
+        device->WaitIdle();
+        return ok;
+    }
 }
 
 int main()
@@ -975,6 +1162,7 @@ int main()
                                               light, stream, device) && ok;
                 ok = TestFailuresCancelRetryAndExit(graphics, world, pipeline, camera, target,
                                                     light, stream, device) && ok;
+                ok = TestComponentAutoDisplay(graphics, world, camera, target, stream, device) && ok;
             }
             if (stream)
                 stream->Shutdown();
