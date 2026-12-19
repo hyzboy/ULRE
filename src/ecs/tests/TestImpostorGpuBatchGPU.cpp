@@ -408,6 +408,14 @@ int main()
                             && decision.state == static_cast<uint32_t>(scene::ModelBatchDecisionState::Model)
                             && decision.weight_q9 == 511u,
                                "GPU classify writes a Model decision for the in-view external batch") && ok;
+
+                    // C4: the same frame clears the shadow pass region independently.
+                    scene::ModelBatchDecision pass1_decision{};
+                    const bool pass1_ok = cull->ReadbackModelBatchDecision(
+                        slot, 1u, offset, pass1_decision);
+                    ok = Check(pass1_ok && pass1_decision.weight_q9 == 0u
+                            && decision.weight_q9 == 511u,
+                               "pass-local clear isolates main and shadow decision regions") && ok;
                 }
 
                 if (batch && batch_system)
@@ -545,6 +553,21 @@ int main()
                     ok = Check(CountLit(disabled_rb) == 0u
                             && batch_system->GetUploadState(batch_eid) == ModelBatchUploadState::Empty,
                                "disabled external batch leaves no model pixels") && ok;
+                    if (auto *cull = world->GetSystem<GPUCullSystem>().get())
+                    {
+                        const uint32_t slot = world->Runner().GetFrameIndex() % GPUCullSystem::kCullSubmissionSlots;
+                        scene::ModelBatchExtensionDesc disabled_ext{};
+                        const bool ext_ok = cull->GetModelBatchExtension(
+                            0u, static_cast<uint32_t>(batch_eid.index), disabled_ext);
+                        const uint32_t clear_offset = static_cast<uint32_t>(disabled_ext.reserved);
+                        scene::ModelBatchDecision cleared{};
+                        const bool cleared_ok = ext_ok && cull->ReadbackModelBatchDecision(
+                            slot, 0u, clear_offset, cleared);
+                        ok = Check(ext_ok
+                                && (((disabled_ext.version_flags >> 16) & 1u) == 0u)
+                                && cleared_ok && cleared.weight_q9 == 0u && cleared.state == 0u,
+                                   "disabling a batch clears its extension and decision region") && ok;
+                    }
 
                     batch->device_matrices = nullptr;
                     Readback unbound_rb;

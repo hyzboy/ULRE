@@ -2412,6 +2412,10 @@ namespace hgl::ecs
         scene::ModelBatchEntityDesc &desc = model_batch_descs_[pass_index][static_cast<int>(entity_index)];
         desc = scene::ModelBatchEntityDesc{};
         desc.flags = scene::kModelBatchDescFlagPresent;
+        if (model_batch_extensions_[pass_index].GetCount() ==
+            static_cast<int>(scene::kModelExpansionBatchDescCount))
+            model_batch_extensions_[pass_index][static_cast<int>(entity_index)] =
+                scene::ModelBatchExtensionDesc{};
         return true;
     }
 
@@ -2599,6 +2603,39 @@ namespace hgl::ecs
         const uint32_t slice_index = slot * kArenaPasses + pass_index;
         const VkDeviceSize slice_offset = VkDeviceSize(slice_index) * kArenaSlotBytes;
 
+        // D0c/D0c2: upload this pass's classify params before publishing the
+        // extension table. If the upload fails, extensions for this pass are
+        // invalidated so stale command/decision ranges cannot be consumed.
+        model_batch_params_upload_failed_[pass_index] = false;
+        if (model_batch_classify_requests_[pass_index].GetCount() > 0)
+        {
+            bool uploaded = false;
+            if (model_batch_params_buffer_)
+            {
+                const VkDeviceSize params_slot_bytes =
+                    VkDeviceSize(scene::kModelBatchGpuMaxClassifyBatches)
+                    * sizeof(scene::ModelBatchClassifyParams);
+                void *pdst = buffer_manager_->MapDeviceBuffer(model_batch_params_handle_,
+                                                              VkDeviceSize(slice_index) * params_slot_bytes,
+                                                              params_slot_bytes).Resolve();
+                if (pdst)
+                {
+                    for (int i = 0; i < model_batch_classify_requests_[pass_index].GetCount(); ++i)
+                        std::memcpy(static_cast<uint8_t *>(pdst)
+                                        + size_t(i) * sizeof(scene::ModelBatchClassifyParams),
+                                    &model_batch_classify_requests_[pass_index][i].params,
+                                    sizeof(scene::ModelBatchClassifyParams));
+                    buffer_manager_->UnmapDeviceBuffer(model_batch_params_handle_);
+                    uploaded = true;
+                }
+            }
+            if (!uploaded)
+            {
+                model_batch_params_upload_failed_[pass_index] = true;
+                InvalidateModelBatchPassExtensions(pass_index);
+            }
+        }
+
         void *dst = buffer_manager_->MapDeviceBuffer(expansion_arena_handle_, slice_offset, kArenaSlotBytes).Resolve();
         if (!dst)
         {
@@ -2607,6 +2644,7 @@ namespace hgl::ecs
                 s_map_warned = true;
                 MLogErrorF(ECSCull,"[GPUCullSystem] T3.1 展开竞技场 map 失败（slot={}）——本帧不展开", slot);
             }
+            InvalidateModelBatchPassExtensions(pass_index);
             return;
         }
 
@@ -2712,26 +2750,6 @@ namespace hgl::ecs
                         size_t(scene::kModelExpansionBatchDescCount) * sizeof(scene::ModelBatchExtensionDesc));
 
         buffer_manager_->UnmapDeviceBuffer(expansion_arena_handle_);
-
-        // D0c: upload the per-(slot, pass) classify params.
-        if (model_batch_params_buffer_ && model_batch_classify_requests_[pass_index].GetCount() > 0)
-        {
-            const VkDeviceSize params_slot_bytes =
-                VkDeviceSize(scene::kModelBatchGpuMaxClassifyBatches)
-                * sizeof(scene::ModelBatchClassifyParams);
-            void *pdst = buffer_manager_->MapDeviceBuffer(model_batch_params_handle_,
-                                                          VkDeviceSize(slice_index) * params_slot_bytes,
-                                                          params_slot_bytes).Resolve();
-            if (pdst)
-            {
-                for (int i = 0; i < model_batch_classify_requests_[pass_index].GetCount(); ++i)
-                    std::memcpy(static_cast<uint8_t *>(pdst)
-                                    + size_t(i) * sizeof(scene::ModelBatchClassifyParams),
-                                &model_batch_classify_requests_[pass_index][i].params,
-                                sizeof(scene::ModelBatchClassifyParams));
-                buffer_manager_->UnmapDeviceBuffer(model_batch_params_handle_);
-            }
-        }
     }
 
     bool GPUCullSystem::GetModelBatchExtension(const uint32_t pass_index, const uint32_t entity_index,
@@ -2768,6 +2786,15 @@ namespace hgl::ecs
                                   sizeof(scene::ModelBatchDecision), &out);
     }
 
+    void GPUCullSystem::InvalidateModelBatchPassExtensions(const uint32_t pass_index)
+    {
+        if (pass_index >= kArenaPasses)
+            return;
+        for (int i = 0; i < model_batch_classify_requests_[pass_index].GetCount(); ++i)
+            InvalidateModelBatchExtension(pass_index,
+                                          model_batch_classify_requests_[pass_index][i].entity_index);
+    }
+
     bool GPUCullSystem::RecordModelBatchClassify(vk::RenderCmdBuffer *cmd,
                                                  const uint32_t slot, const uint32_t pass)
     {
@@ -2775,13 +2802,23 @@ namespace hgl::ecs
          || slot >= kCullSubmissionSlots || pass >= kArenaPasses)
             return false;
 
+        if (model_batch_params_upload_failed_[pass])
+        {
+            InvalidateModelBatchPassExtensions(pass);
+            return false;
+        }
         const ModelBatchGpuOutputRegion region = GetModelBatchGpuOutputRegion(slot, pass);
         if (region.decision_addr == 0u || model_batch_params_addr_ == 0u)
+        {
+            InvalidateModelBatchPassExtensions(pass);
             return false;
+        }
 
         // C4: clear this pass's decisions, commands and counters before classify.
         const VkDeviceSize decision_stride = VkDeviceSize(scene::kModelBatchGpuDecisionCapacity)
                                            * sizeof(scene::ModelBatchDecision);
+        const VkDeviceSize row_stride = VkDeviceSize(scene::kModelBatchGpuProxyRowCapacity)
+                                      * sizeof(scene::ssbo::InstanceTransformRow);
         const VkDeviceSize command_stride = VkDeviceSize(scene::kModelBatchGpuMaxSegments)
                                           * sizeof(VkDrawMeshTasksIndirectCommandEXT);
         const VkDeviceSize counter_stride = VkDeviceSize(scene::kModelBatchGpuCounterCount)
@@ -2789,6 +2826,8 @@ namespace hgl::ecs
         const uint32_t index = slot * kArenaPasses + pass;
         cmd->FillBuffer(buffer_manager_->GetDeviceVkBuffer(model_batch_decision_handle_),
                         VkDeviceSize(index) * decision_stride, decision_stride, 0u);
+        cmd->FillBuffer(buffer_manager_->GetDeviceVkBuffer(model_batch_row_handle_),
+                        VkDeviceSize(index) * row_stride, row_stride, 0u);
         cmd->FillBuffer(buffer_manager_->GetDeviceVkBuffer(model_batch_command_handle_),
                         VkDeviceSize(index) * command_stride, command_stride, 0u);
         cmd->FillBuffer(buffer_manager_->GetDeviceVkBuffer(model_batch_counter_handle_),
@@ -2799,8 +2838,11 @@ namespace hgl::ecs
                             VK_ACCESS_2_TRANSFER_WRITE_BIT | VK_ACCESS_2_HOST_WRITE_BIT,
                             VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
 
-        if (!model_batch_classify_pipeline_ || model_batch_classify_requests_[pass].GetCount() == 0)
+        const bool has_requests = model_batch_classify_requests_[pass].GetCount() > 0;
+        if (!model_batch_classify_pipeline_ || !has_requests)
         {
+            if (has_requests)
+                InvalidateModelBatchPassExtensions(pass);
             // C4: even an empty pass publishes a zeroed decision/command region.
             cmd->MemoryBarrier2(VK_PIPELINE_STAGE_2_TRANSFER_BIT,
                                 VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT
@@ -2808,12 +2850,15 @@ namespace hgl::ecs
                                 VK_ACCESS_2_TRANSFER_WRITE_BIT,
                                 VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT
                                     | VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT);
-            return true;
+            return !has_requests;
         }
 
         if (!detail::RecordPipelineReadUse(cmd, model_batch_classify_pipeline_handle_,
                                            "model-batch-classify"))
+        {
+            InvalidateModelBatchPassExtensions(pass);
             return false;
+        }
 
         const VkDeviceSize params_slot_bytes =
             VkDeviceSize(scene::kModelBatchGpuMaxClassifyBatches)

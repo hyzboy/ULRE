@@ -717,8 +717,11 @@ namespace hgl::ecs
         vk::Buffer *model_batch_params_buffer_ = nullptr;
         BufferHandle model_batch_params_handle_;
         uint64_t model_batch_params_addr_ = 0;
+        /// Set when the last WriteModelExpansionArena failed to upload params.
+        bool model_batch_params_upload_failed_[kArenaPasses] = {};
         ValueArray<ModelBatchClassifyRequest> model_batch_classify_requests_[kArenaPasses];
         bool CreateModelBatchClassifyPipeline();
+        void InvalidateModelBatchPassExtensions(uint32_t pass_index);
         bool RecordModelBatchClassify(vk::RenderCmdBuffer *cmd, uint32_t slot, uint32_t pass);
         bool     model_expansion_enabled_ = true;                ///< 展开分支使能（写 arena.flags）
         ValueArray<scene::ModelBatchEntityDesc> model_batch_descs_[kArenaPasses];
