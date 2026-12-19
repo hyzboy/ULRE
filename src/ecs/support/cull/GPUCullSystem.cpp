@@ -1958,7 +1958,8 @@ namespace hgl::ecs
             std::vector<uint8_t> zero_counter(size_t(per_pass_counter * regions), 0);
 
             model_batch_decision_buffer_ = device_->CreateBuffer(
-                "GPUCullSystem.ModelBatchDecisions", output_usage,
+                "GPUCullSystem.ModelBatchDecisions",
+                output_usage | vk::BufferUsageFlagBits::eTransferSrc,
                 per_pass_decision * regions, per_pass_decision * regions, zero_decision.data(),
                 vk::BufferAllocPolicy::Auto, vk::SharingMode::Exclusive);
             if (!model_batch_decision_buffer_) return false;
@@ -2705,6 +2706,32 @@ namespace hgl::ecs
                 buffer_manager_->UnmapDeviceBuffer(model_batch_params_handle_);
             }
         }
+    }
+
+    bool GPUCullSystem::GetModelBatchExtension(const uint32_t entity_index,
+                                               scene::ModelBatchExtensionDesc &out) const
+    {
+        if (entity_index >= scene::kModelExpansionBatchDescCount
+         || model_batch_extensions_.GetCount() != static_cast<int>(scene::kModelExpansionBatchDescCount))
+            return false;
+        out = model_batch_extensions_[static_cast<int>(entity_index)];
+        return true;
+    }
+
+    bool GPUCullSystem::ReadbackModelBatchDecision(const uint32_t slot, const uint32_t pass,
+                                                   const uint32_t index,
+                                                   scene::ModelBatchDecision &out) const
+    {
+        if (!model_batch_output_ready_ || !model_batch_decision_buffer_
+         || slot >= kCullSubmissionSlots || pass >= kArenaPasses
+         || index >= scene::kModelBatchGpuDecisionCapacity)
+            return false;
+        const VkDeviceSize stride = VkDeviceSize(scene::kModelBatchGpuDecisionCapacity)
+                                  * sizeof(scene::ModelBatchDecision);
+        const VkDeviceSize offset = (VkDeviceSize(slot) * kArenaPasses + pass) * stride
+                                  + VkDeviceSize(index) * sizeof(scene::ModelBatchDecision);
+        return vk::ReadbackBuffer(model_batch_decision_buffer_, offset,
+                                  sizeof(scene::ModelBatchDecision), &out);
     }
 
     bool GPUCullSystem::RecordModelBatchClassify(vk::RenderCmdBuffer *cmd,

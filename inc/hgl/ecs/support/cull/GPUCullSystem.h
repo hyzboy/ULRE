@@ -384,6 +384,11 @@ namespace hgl::ecs
         /// taken from the bound extension when params.decision_addr is zero.
         bool SetModelBatchClassifyParams(uint32_t entity_index,
                                          const scene::ModelBatchClassifyParams &params);
+        /// Diagnostic readback of one classify decision written by the GPU.
+        bool ReadbackModelBatchDecision(uint32_t slot, uint32_t pass, uint32_t index,
+                                        scene::ModelBatchDecision &out) const;
+        bool GetModelBatchExtension(uint32_t entity_index,
+                                    scene::ModelBatchExtensionDesc &out) const;
         static constexpr VkDeviceSize GetExpansionBatchExtensionOffsetValue()
         {
             return kExpansionBatchMatrixOffset

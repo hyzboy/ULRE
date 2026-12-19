@@ -542,6 +542,59 @@ namespace hgl::ecs
                 const auto gpu_reservation = cull->ReserveModelBatchOutput(count, 1u);
                 if (gpu_reservation.result != ModelBatchReserveResult::Ok
                  || !cull->BindModelBatchGpuOutput(entity_index, 0u, gpu_reservation))
+                {
+                    cull->InvalidateModelBatchExtension(entity_index);
+                    continue;
+                }
+                // D0c: fill GPU classify params from template bounds, camera
+                // projection viewport and the batch's LOD thresholds.
+                scene::ModelBatchClassifyParams params{};
+                bool bounds_ready = false;
+                if (auto *registry = graphics ? graphics->GetGlobalSSBOBufferRegistry() : nullptr)
+                {
+                    if (const auto *tpl = registry->GetTypedRow<scene::ssbo::ModelTemplateRow>(
+                            scene::GlobalSSBOType::ModelTemplatePool, batch->template_id))
+                    {
+                        const math::Vector4f &c = tpl->local_bound_center_radius;
+                        const math::Vector4f &e = tpl->local_bound_extents;
+                        params.bounds_min[0] = c.x - e.x;
+                        params.bounds_min[1] = c.y - e.y;
+                        params.bounds_min[2] = c.z - e.z;
+                        params.bounds_min[3] = 1.0f;
+                        params.bounds_max[0] = c.x + e.x;
+                        params.bounds_max[1] = c.y + e.y;
+                        params.bounds_max[2] = c.z + e.z;
+                        params.bounds_max[3] = 1.0f;
+                        params.anchor[0] = c.x;
+                        params.anchor[1] = c.y;
+                        params.anchor[2] = c.z;
+                        params.anchor[3] = 1.0f;
+                        bounds_ready = (e.x > 0.0f || e.y > 0.0f || e.z > 0.0f);
+                    }
+                }
+                if (bounds_ready)
+                {
+                    std::memcpy(params.view_projection, &view_projection,
+                                sizeof(params.view_projection));
+                    params.matrix_addr = addr;
+                    params.instance_count = count;
+                    params.state_capacity = count;
+                    params.enter_ratio = batch->lod_enter_screen_ratio;
+                    params.exit_ratio = batch->lod_exit_screen_ratio;
+                    params.viewport_width = static_cast<float>(viewport.width);
+                    params.viewport_height = static_cast<float>(viewport.height);
+                    params.layout_version = scene::kModelBatchDecisionLayoutVersion;
+                    params.topology_generation = batch->topology_generation;
+                    if (camera)
+                    {
+                        const EntityID cam_id = camera->GetOwnerID();
+                        params.view_identity = static_cast<uint64_t>(cam_id.index)
+                                             | (static_cast<uint64_t>(cam_id.generation) << 32);
+                    }
+                    if (!cull->SetModelBatchClassifyParams(entity_index, params))
+                        cull->InvalidateModelBatchExtension(entity_index);
+                }
+                else
                     cull->InvalidateModelBatchExtension(entity_index);
                 continue;
             }

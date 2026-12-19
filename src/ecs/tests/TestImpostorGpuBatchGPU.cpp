@@ -5,6 +5,7 @@
 #include<hgl/ecs/components/CameraControlMode.h>
 #include<hgl/ecs/support/instance/InstanceRenderPipeline.h>
 #include<hgl/ecs/support/instance/ModelBatchSystem.h>
+#include<hgl/ecs/support/cull/GPUCullSystem.h>
 #include<hgl/ecs/components/GeometryData.h>
 #include<hgl/ecs/components/GPUModelRefComponent.h>
 #include<hgl/ecs/components/GPUInstancedModelBatchComponent.h>
@@ -380,6 +381,7 @@ int main()
                 if (!ok)
                     GLogError("[ImpostorGpuBatchGPU] external pixels=%u single=%u depth=%u",
                               external_pixels, single_pixels, external_depth);
+
 
                 if (batch && batch_system)
                 {
