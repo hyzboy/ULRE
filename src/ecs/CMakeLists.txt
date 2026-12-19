@@ -1007,11 +1007,11 @@ add_ecs_test(TestImpostorMrtGPU tests/TestImpostorMrtGPU.cpp)
 add_ecs_test(TestImpostorFixedColorGPU tests/TestImpostorFixedColorGPU.cpp)
 add_ecs_test(TestImpostorPbrCaptureGPU tests/TestImpostorPbrCaptureGPU.cpp)
 add_ecs_test(TestImpostorJobGPU tests/TestImpostorJobGPU.cpp)
+add_ecs_test(TestImpostorGpuConvertGPU tests/TestImpostorGpuConvertGPU.cpp)
 add_ecs_test(TestImpostorBillboardGPU tests/TestImpostorBillboardGPU.cpp)
 add_ecs_test(TestImpostorPbrForwardGPU tests/TestImpostorPbrForwardGPU.cpp)
 add_ecs_test(TestImpostorLifecycleGPU tests/TestImpostorLifecycleGPU.cpp)
 add_ecs_test(TestImpostorExport tests/TestImpostorExport.cpp)
-add_ecs_test(TestImpostorTexConv tests/TestImpostorTexConv.cpp)
 add_ecs_test(TestImpostorAsset tests/TestImpostorAsset.cpp)
 if(TARGET AssetBakeTool)
     add_dependencies(TestImpostorAsset AssetBakeTool)
@@ -2046,20 +2046,20 @@ if(BUILD_TESTING)
         PROPERTIES LABELS "ecs;render;impostor;gpu;lifecycle" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
 
     add_test(
+        NAME TestImpostorGpuConvertGPU
+        COMMAND TestImpostorGpuConvertGPU
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestImpostorGpuConvertGPU
+        PROPERTIES LABELS "ecs;render;impostor;gpu;convert" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
+
+    add_test(
         NAME TestImpostorExport
         COMMAND TestImpostorExport
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(
         TestImpostorExport
         PROPERTIES LABELS "ecs;impostor;export;cpu" TIMEOUT 120 RUN_SERIAL TRUE)
-
-    add_test(
-        NAME TestImpostorTexConv
-        COMMAND TestImpostorTexConv
-        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-    set_tests_properties(
-        TestImpostorTexConv
-        PROPERTIES LABELS "ecs;impostor;texconv;cpu" TIMEOUT 180 RUN_SERIAL TRUE)
 
     add_test(
         NAME TestImpostorAsset

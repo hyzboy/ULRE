@@ -18,8 +18,11 @@
 #include<hgl/vk/VKTextureCreateInfo.h>
 #include<hgl/vk/VKTextureReadback.h>
 #include<hgl/vk/CommandBuffer.h>
+#include<hgl/vk/Queue.h>
+#include<hgl/vk/buffer/Buffer.h>
 #include<hgl/vk/buffer/VertexAttribBuffer.h>
 #include<hgl/vk/buffer/GPUBuffer.h>
+#include<hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include<hgl/vk/Format.h>
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/mtl/PipelineConfig.h>
@@ -30,6 +33,7 @@
 #include<hgl/filesystem/FileSystem.h>
 #include<hgl/filesystem/Path.h>
 #include<hgl/type/Smart.h>
+#include<hgl/type/RectScope.h>
 #include<hgl/type/MemoryUtil.h>
 #include<hgl/math/NumericValidity.h>
 #include<glm/glm.hpp>
@@ -71,6 +75,24 @@ namespace hgl::scene::impostor
             uint32_t index_stride = 4u;
             uint32_t reserved = 0u;
         };
+
+        struct GpuConvertPush
+        {
+            uint32_t width = 0u;
+            uint32_t height = 0u;
+            uint32_t color_count = 0u;
+            uint32_t flags = 0u;
+        };
+
+        VkFormat GetOutputVkFormat(const ImpostorOutputFormat format)
+        {
+            return format == ImpostorOutputFormat::RGB5A1 ? PF_RGB5A1 : PF_RGBA8UN;
+        }
+
+        bool IsValidOutputFormat(const ImpostorOutputFormat format)
+        {
+            return format == ImpostorOutputFormat::RGBA8UN || format == ImpostorOutputFormat::RGB5A1;
+        }
 
         struct MaterialGpu
         {
@@ -422,6 +444,133 @@ void main()
 }
 )GLSL";
 
+        const char *kGpuConvertCs = R"GLSL(
+#version 450
+layout(local_size_x=8, local_size_y=8) in;
+layout(set=0,binding=0) uniform sampler2D color0;
+layout(set=0,binding=1) uniform sampler2D color1;
+layout(set=0,binding=2) uniform sampler2D color2;
+layout(set=0,binding=3) uniform sampler2D color3;
+layout(set=0,binding=4) uniform sampler2D color4;
+layout(set=0,binding=5) uniform sampler2D depth_tex;
+layout(std430,set=0,binding=6) writeonly buffer Out0 { uint data[]; } out0;
+layout(std430,set=0,binding=7) writeonly buffer Out1 { uint data[]; } out1;
+layout(std430,set=0,binding=8) writeonly buffer Out2 { uint data[]; } out2;
+layout(std430,set=0,binding=9) writeonly buffer Out3 { uint data[]; } out3;
+layout(std430,set=0,binding=10) writeonly buffer Out4 { uint data[]; } out4;
+layout(std430,set=0,binding=11) writeonly buffer Out5 { uint data[]; } out5;
+layout(push_constant) uniform PC { uvec4 params; } pc;
+
+uint PackRGBA8(vec4 c)
+{
+    const uint r = uint(clamp(floor(c.r * 255.0 + 0.5), 0.0, 255.0));
+    const uint g = uint(clamp(floor(c.g * 255.0 + 0.5), 0.0, 255.0));
+    const uint b = uint(clamp(floor(c.b * 255.0 + 0.5), 0.0, 255.0));
+    const uint a = uint(clamp(floor(c.a * 255.0 + 0.5), 0.0, 255.0));
+    return r | (g << 8u) | (b << 16u) | (a << 24u);
+}
+
+uint PackRGB5A1(vec4 c)
+{
+    const uint r = uint(clamp(floor(c.r * 31.0 + 0.5), 0.0, 31.0));
+    const uint g = uint(clamp(floor(c.g * 31.0 + 0.5), 0.0, 31.0));
+    const uint b = uint(clamp(floor(c.b * 31.0 + 0.5), 0.0, 31.0));
+    const uint a = c.a >= 0.5 ? 1u : 0u;
+    return (r << 11u) | (g << 6u) | (b << 1u) | a;
+}
+
+vec4 FetchDepth(ivec2 p, vec4 shaded)
+{
+    vec4 result = vec4(0.0, 0.0, 0.0, 1.0);
+    if (shaded.a <= 0.0)
+        return result;
+    float d = texelFetch(depth_tex, p, 0).r;
+    if (!(d > 0.0))
+        d = 0.0;
+    if (d > 1.0)
+        d = 1.0;
+    result.r = d;
+    result.g = 1.0;
+    return result;
+}
+
+vec4 FetchChannel(uint idx, ivec2 p)
+{
+    if (idx == 0u) return texelFetch(color0, p, 0);
+    if (idx == 1u) return texelFetch(color1, p, 0);
+    if (idx == 2u) return texelFetch(color2, p, 0);
+    if (idx == 3u) return texelFetch(color3, p, 0);
+    if (idx == 4u) return texelFetch(color4, p, 0);
+    return FetchDepth(p, texelFetch(color0, p, 0));
+}
+
+void main()
+{
+    const uint width = pc.params.x;
+    const uint height = pc.params.y;
+    const uint channel_count = pc.params.z;
+    const uint flags = pc.params.w;
+    const bool rgb5a1 = (flags & 1u) != 0u;
+    const bool has_depth = (flags & 2u) != 0u;
+    const ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+
+    if (rgb5a1)
+    {
+        const int x0 = gid.x * 2;
+        const int y = gid.y;
+        if (x0 >= int(width) || y >= int(height))
+            return;
+        const int x1 = x0 + 1;
+        const bool has1 = x1 < int(width);
+        const uint row_uints = (width + 1u) >> 1u;
+        const uint dst = uint(y) * row_uints + uint(gid.x);
+
+        const vec4 c0 = FetchChannel(0u, ivec2(x0, y));
+        const vec4 c1 = has1 ? FetchChannel(0u, ivec2(x1, y)) : vec4(0.0);
+        out0.data[dst] = PackRGB5A1(c0) | (PackRGB5A1(c1) << 16u);
+        if (channel_count > 1u)
+        {
+            const vec4 b0 = FetchChannel(1u, ivec2(x0, y));
+            const vec4 b1 = has1 ? FetchChannel(1u, ivec2(x1, y)) : vec4(0.0);
+            out1.data[dst] = PackRGB5A1(b0) | (PackRGB5A1(b1) << 16u);
+            const vec4 n0 = FetchChannel(2u, ivec2(x0, y));
+            const vec4 n1 = has1 ? FetchChannel(2u, ivec2(x1, y)) : vec4(0.0);
+            out2.data[dst] = PackRGB5A1(n0) | (PackRGB5A1(n1) << 16u);
+            const vec4 m0 = FetchChannel(3u, ivec2(x0, y));
+            const vec4 m1 = has1 ? FetchChannel(3u, ivec2(x1, y)) : vec4(0.0);
+            out3.data[dst] = PackRGB5A1(m0) | (PackRGB5A1(m1) << 16u);
+            const vec4 e0 = FetchChannel(4u, ivec2(x0, y));
+            const vec4 e1 = has1 ? FetchChannel(4u, ivec2(x1, y)) : vec4(0.0);
+            out4.data[dst] = PackRGB5A1(e0) | (PackRGB5A1(e1) << 16u);
+        }
+        if (has_depth)
+        {
+            const vec4 d0 = FetchChannel(5u, ivec2(x0, y));
+            const vec4 d1 = has1 ? FetchChannel(5u, ivec2(x1, y)) : vec4(0.0);
+            out5.data[dst] = PackRGB5A1(d0) | (PackRGB5A1(d1) << 16u);
+        }
+    }
+    else
+    {
+        const int x = gid.x;
+        const int y = gid.y;
+        if (x >= int(width) || y >= int(height))
+            return;
+        const uint dst = uint(y) * width + uint(x);
+        out0.data[dst] = PackRGBA8(FetchChannel(0u, ivec2(x, y)));
+        if (channel_count > 1u)
+        {
+            out1.data[dst] = PackRGBA8(FetchChannel(1u, ivec2(x, y)));
+            out2.data[dst] = PackRGBA8(FetchChannel(2u, ivec2(x, y)));
+            out3.data[dst] = PackRGBA8(FetchChannel(3u, ivec2(x, y)));
+            out4.data[dst] = PackRGBA8(FetchChannel(4u, ivec2(x, y)));
+        }
+        if (has_depth)
+            out5.data[dst] = PackRGBA8(FetchChannel(5u, ivec2(x, y)));
+    }
+}
+)GLSL";
+
         uint32_t g_target_counter = 0u;
 
         bool IsRelativeTextureResource(const char *rid)
@@ -513,6 +662,14 @@ void main()
         VkDeviceMemory frame_ubo_memory = VK_NULL_HANDLE;
         FrameUniforms *frame_mapped = nullptr;
         scene::RenderTargetOwnership rt;
+
+        VkPipeline convert_pipeline = VK_NULL_HANDLE;
+        VkPipelineLayout convert_layout = VK_NULL_HANDLE;
+        VkDescriptorSetLayout convert_set_layout = VK_NULL_HANDLE;
+        VkDescriptorPool convert_pool = VK_NULL_HANDLE;
+        VkDescriptorSet convert_set = VK_NULL_HANDLE;
+        AutoDelete<vk::ComputeCmdBuffer> convert_cmd;
+        AutoDelete<vk::Queue> convert_queue;
         bool initialized = false;
 
         void DestroyGpu()
@@ -520,6 +677,21 @@ void main()
             if (dev != VK_NULL_HANDLE)
             {
                 vkDeviceWaitIdle(dev);
+                if (convert_queue)
+                {
+                    convert_queue->WaitLastSubmitFence();
+                    convert_queue = nullptr;
+                }
+                convert_cmd = nullptr;
+                if (convert_pipeline) vkDestroyPipeline(dev, convert_pipeline, nullptr);
+                if (convert_layout) vkDestroyPipelineLayout(dev, convert_layout, nullptr);
+                if (convert_set_layout) vkDestroyDescriptorSetLayout(dev, convert_set_layout, nullptr);
+                if (convert_pool) vkDestroyDescriptorPool(dev, convert_pool, nullptr);
+                convert_pipeline = VK_NULL_HANDLE;
+                convert_layout = VK_NULL_HANDLE;
+                convert_set_layout = VK_NULL_HANDLE;
+                convert_pool = VK_NULL_HANDLE;
+                convert_set = VK_NULL_HANDLE;
                 for (int i = 0; i < materials_gpu.GetCount(); ++i)
                 {
                     MaterialGpu &m = materials_gpu[i];
@@ -1178,6 +1350,116 @@ void main()
             return true;
         }
 
+        bool CreateGpuConvertResources(ImpostorStatusReason *reason)
+        {
+            if (!device || !dev || !rt)
+            {
+                if (reason) *reason = ImpostorStatusReason::GpuFailed;
+                return false;
+            }
+
+            VkDescriptorSetLayoutBinding bindings[12]{};
+            for (uint32_t i = 0u; i < 6u; ++i)
+            {
+                bindings[i].binding = i;
+                bindings[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+                bindings[i].descriptorCount = 1u;
+                bindings[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+            }
+            for (uint32_t i = 0u; i < 6u; ++i)
+            {
+                bindings[6u + i].binding = 6u + i;
+                bindings[6u + i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+                bindings[6u + i].descriptorCount = 1u;
+                bindings[6u + i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+            }
+            VkDescriptorSetLayoutCreateInfo slci{};
+            slci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+            slci.bindingCount = 12u;
+            slci.pBindings = bindings;
+            if (vkCreateDescriptorSetLayout(dev, &slci, nullptr, &convert_set_layout) != VK_SUCCESS)
+            {
+                if (reason) *reason = ImpostorStatusReason::GpuFailed;
+                return false;
+            }
+
+            VkDescriptorPoolSize sizes[2]{};
+            sizes[0].type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+            sizes[0].descriptorCount = 6u;
+            sizes[1].type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            sizes[1].descriptorCount = 6u;
+            VkDescriptorPoolCreateInfo pool_ci{};
+            pool_ci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+            pool_ci.maxSets = 1u;
+            pool_ci.poolSizeCount = 2u;
+            pool_ci.pPoolSizes = sizes;
+            if (vkCreateDescriptorPool(dev, &pool_ci, nullptr, &convert_pool) != VK_SUCCESS)
+            {
+                if (reason) *reason = ImpostorStatusReason::GpuFailed;
+                return false;
+            }
+            VkDescriptorSetAllocateInfo set_ai{};
+            set_ai.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+            set_ai.descriptorPool = convert_pool;
+            set_ai.descriptorSetCount = 1u;
+            set_ai.pSetLayouts = &convert_set_layout;
+            if (vkAllocateDescriptorSets(dev, &set_ai, &convert_set) != VK_SUCCESS)
+            {
+                if (reason) *reason = ImpostorStatusReason::GpuFailed;
+                return false;
+            }
+
+            VkShaderModule convert_cs = VK_NULL_HANDLE;
+            if (!CompileModule(dev, VK_SHADER_STAGE_COMPUTE_BIT, kGpuConvertCs, convert_cs))
+            {
+                if (reason) *reason = ImpostorStatusReason::GpuFailed;
+                return false;
+            }
+            const VkPushConstantRange pc_range{ VK_SHADER_STAGE_COMPUTE_BIT, 0u, sizeof(GpuConvertPush) };
+            VkPipelineLayoutCreateInfo plci{};
+            plci.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+            plci.setLayoutCount = 1u;
+            plci.pSetLayouts = &convert_set_layout;
+            plci.pushConstantRangeCount = 1u;
+            plci.pPushConstantRanges = &pc_range;
+            const VkResult layout_result = vkCreatePipelineLayout(dev, &plci, nullptr, &convert_layout);
+            if (layout_result != VK_SUCCESS)
+            {
+                vkDestroyShaderModule(dev, convert_cs, nullptr);
+                if (reason) *reason = ImpostorStatusReason::GpuFailed;
+                return false;
+            }
+
+            VkPipelineShaderStageCreateInfo stage{};
+            stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+            stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+            stage.module = convert_cs;
+            stage.pName = "main";
+            VkComputePipelineCreateInfo pipeline_ci{};
+            pipeline_ci.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
+            pipeline_ci.stage = stage;
+            pipeline_ci.layout = convert_layout;
+            const VkResult pipeline_result = vkCreateComputePipelines(
+                dev, VK_NULL_HANDLE, 1u, &pipeline_ci, nullptr, &convert_pipeline);
+            vkDestroyShaderModule(dev, convert_cs, nullptr);
+            if (pipeline_result != VK_SUCCESS)
+            {
+                if (reason) *reason = ImpostorStatusReason::GpuFailed;
+                return false;
+            }
+
+            convert_cmd = device->CreateComputeCommandBuffer(
+                vk::ObjectNameBuilder("ImpostorCaptureConvert"));
+            convert_queue = device->CreateQueue(
+                vk::ObjectNameBuilder("ImpostorCaptureConvertQueue"), 1u);
+            if (!convert_cmd || !convert_queue)
+            {
+                if (reason) *reason = ImpostorStatusReason::GpuFailed;
+                return false;
+            }
+            return true;
+        }
+
         bool Initialize(const ImpostorGenerateSpec &new_spec, const AnsiString &model_uri, ImpostorStatusReason *reason)
         {
             if (!gc || !device || !rtm || !tm || !dev)
@@ -1188,6 +1470,8 @@ void main()
             spec = new_spec;
             if (spec.schema != kImpostorSpecSchema || spec.width == 0u || spec.height == 0u
              || spec.width > 4096u || spec.height > 4096u
+             || !IsValidOutputFormat(spec.output_format)
+             || (spec.output_format == ImpostorOutputFormat::RGB5A1 && (spec.width & 1u) != 0u)
              || !hgl::math::IsFiniteValue(spec.alpha_cutoff))
             {
                 if (reason) *reason = ImpostorStatusReason::InvalidSpec;
@@ -1207,7 +1491,8 @@ void main()
             spec.model_uri = model_uri;
             if (!LoadModelAndMaterials(reason))
                 return false;
-            if (!CreateMaterialResources(reason) || !CreatePipeline(reason) || !CreateTarget(reason))
+            if (!CreateMaterialResources(reason) || !CreatePipeline(reason) || !CreateTarget(reason)
+             || !CreateGpuConvertResources(reason))
             {
                 DestroyGpu();
                 return false;
@@ -1216,62 +1501,14 @@ void main()
             return true;
         }
 
-        bool CaptureView(const uint32_t layer, ImpostorCaptureData &data, ImpostorStatusReason *reason)
+        bool RenderView(const uint32_t layer, const ImpostorViewFraming &f, ImpostorStatusReason *reason)
         {
-            if (!initialized || layer >= static_cast<uint32_t>(layout.views.GetCount())
-             || data.layout.views.GetCount() != layout.views.GetCount()
-             || data.spec.mode != spec.mode || data.spec.depth != spec.depth
-             || data.spec.width != spec.width || data.spec.height != spec.height)
+            if (!initialized || !rt || layer >= static_cast<uint32_t>(layout.views.GetCount()))
             {
                 if (reason) *reason = ImpostorStatusReason::InvalidSpec;
                 return false;
-            }
-            if (data.framings.GetCount() != layout.views.GetCount())
-            {
-                data.framings.Clear();
-                data.framings.Reserve(layout.views.GetCount());
-                for (int i = 0; i < layout.views.GetCount(); ++i)
-                {
-                    ImpostorViewFraming f;
-                    if (!ComputeImpostorViewFraming(layout.views[i], bounds, f))
-                    {
-                        if (reason) *reason = ImpostorStatusReason::InvalidSpec;
-                        return false;
-                    }
-                    data.framings.Add(f);
-                }
-            }
-            ImpostorChannelImage *shaded = data.GetChannel(ImpostorChannel::ShadedColor, layer);
-            if (!shaded || !shaded->IsValid() || shaded->width != spec.width || shaded->height != spec.height)
-            {
-                if (reason) *reason = ImpostorStatusReason::InvalidSpec;
-                return false;
-            }
-            ImpostorChannelImage *depth_img = data.GetChannel(ImpostorChannel::Depth, layer);
-            if (spec.depth == ImpostorDepthEncoding::Unorm8 &&
-                (!depth_img || !depth_img->IsValid() || depth_img->width != spec.width || depth_img->height != spec.height))
-            {
-                if (reason) *reason = ImpostorStatusReason::InvalidSpec;
-                return false;
-            }
-            const ImpostorChannel color_channels[5] = {
-                ImpostorChannel::ShadedColor,
-                ImpostorChannel::BaseColor,
-                ImpostorChannel::Normal,
-                ImpostorChannel::Material,
-                ImpostorChannel::Emissive,
-            };
-            for (uint32_t ci = 1u; ci < color_attachment_count; ++ci)
-            {
-                ImpostorChannelImage *img = data.GetChannel(color_channels[ci], layer);
-                if (!img || !img->IsValid() || img->width != spec.width || img->height != spec.height)
-                {
-                    if (reason) *reason = ImpostorStatusReason::InvalidSpec;
-                    return false;
-                }
             }
             const ImpostorCaptureView &view = layout.views[layer];
-            const ImpostorViewFraming &f = data.framings[layer];
             FrameUniforms fu{};
             fu.center = glm::vec4(f.center, 0.0f);
             fu.right_half = glm::vec4(view.right, f.half_extent);
@@ -1399,6 +1636,324 @@ void main()
                 if (reason) *reason = ImpostorStatusReason::GpuFailed;
                 return false;
             }
+            return true;
+        }
+
+        void DestroyOutputBuffers(vk::Buffer *buffers[6])
+        {
+            for (uint32_t i = 0u; i < 6u; ++i)
+            {
+                if (buffers[i])
+                {
+                    vk::BufferLifecycleAccess::Destroy(buffers[i]);
+                    buffers[i] = nullptr;
+                }
+            }
+        }
+
+        bool GpuConvertAndPublish(const uint32_t layer,
+                                  vk::Texture2DArray *const *out_channels,
+                                  ImpostorStatusReason *reason)
+        {
+            if (!initialized || !out_channels || !convert_cmd || !convert_queue
+             || !convert_pipeline || !convert_set || !rt || !sampler)
+            {
+                if (reason) *reason = ImpostorStatusReason::GpuFailed;
+                return false;
+            }
+            if (!IsValidOutputFormat(spec.output_format)
+             || (spec.output_format == ImpostorOutputFormat::RGB5A1 && (spec.width & 1u) != 0u))
+            {
+                if (reason) *reason = ImpostorStatusReason::InvalidSpec;
+                return false;
+            }
+
+            const ImpostorChannel color_channels[5] = {
+                ImpostorChannel::ShadedColor,
+                ImpostorChannel::BaseColor,
+                ImpostorChannel::Normal,
+                ImpostorChannel::Material,
+                ImpostorChannel::Emissive,
+            };
+            const uint32_t required_color_count = color_attachment_count;
+            const bool has_depth = spec.depth == ImpostorDepthEncoding::Unorm8;
+            const VkFormat out_format = GetOutputVkFormat(spec.output_format);
+            const uint32_t view_count = static_cast<uint32_t>(layout.views.GetCount());
+            const VkDeviceSize channel_bytes = static_cast<VkDeviceSize>(spec.width) * spec.height
+                                             * GetImpostorOutputBytesPerPixel(spec.output_format);
+
+            vk::Texture2DArray *channel_ptrs[6] = {};
+            for (uint32_t ci = 0u; ci < required_color_count; ++ci)
+            {
+                const uint32_t idx = static_cast<uint32_t>(color_channels[ci]);
+                vk::Texture2DArray *tex = out_channels[idx];
+                if (!tex || tex->GetWidth() != spec.width || tex->GetHeight() != spec.height
+                 || tex->GetLayer() != view_count || tex->GetMipLevel() == 0u
+                 || tex->GetFormat() != out_format)
+                {
+                    if (reason) *reason = ImpostorStatusReason::InvalidSpec;
+                    return false;
+                }
+                channel_ptrs[idx] = tex;
+            }
+            if (has_depth)
+            {
+                const uint32_t idx = static_cast<uint32_t>(ImpostorChannel::Depth);
+                vk::Texture2DArray *tex = out_channels[idx];
+                if (!tex || tex->GetWidth() != spec.width || tex->GetHeight() != spec.height
+                 || tex->GetLayer() != view_count || tex->GetMipLevel() == 0u
+                 || tex->GetFormat() != out_format)
+                {
+                    if (reason) *reason = ImpostorStatusReason::InvalidSpec;
+                    return false;
+                }
+                channel_ptrs[idx] = tex;
+            }
+
+            vk::Buffer *buffers[6] = {};
+            const VkBufferUsageFlags buffer_usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
+                                                 | VK_BUFFER_USAGE_TRANSFER_SRC_BIT
+                                                 | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+            for (uint32_t ci = 0u; ci < 6u; ++ci)
+            {
+                const uint32_t idx = ci < 5u ? static_cast<uint32_t>(color_channels[ci]) : 5u;
+                const bool enabled = (ci < required_color_count) || (ci == 5u && has_depth);
+                if (!enabled)
+                    continue;
+                buffers[idx] = device->CreateBuffer(
+                    vk::ObjectNameBuilder("ImpostorConvertOut"), buffer_usage,
+                    channel_bytes, channel_bytes, nullptr,
+                    vk::BufferAllocPolicy::GPUOnly);
+                if (!buffers[idx])
+                {
+                    DestroyOutputBuffers(buffers);
+                    if (reason) *reason = ImpostorStatusReason::GpuFailed;
+                    return false;
+                }
+            }
+
+            vk::Texture2D *rt_color0 = rt->GetColorTexture(0);
+            vk::Texture2D *rt_depth = rt->GetDepthTexture();
+            if (!rt_color0 || !buffers[0])
+            {
+                DestroyOutputBuffers(buffers);
+                if (reason) *reason = ImpostorStatusReason::GpuFailed;
+                return false;
+            }
+
+            VkDescriptorImageInfo image_infos[6]{};
+            for (uint32_t i = 0u; i < 5u; ++i)
+            {
+                vk::Texture2D *tex = i < color_attachment_count ? rt->GetColorTexture(static_cast<int>(i)) : rt_color0;
+                if (!tex)
+                    tex = rt_color0;
+                image_infos[i].sampler = sampler;
+                image_infos[i].imageView = tex->GetVulkanImageView();
+                image_infos[i].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            }
+            image_infos[5].sampler = sampler;
+            image_infos[5].imageView = rt_depth ? rt_depth->GetVulkanImageView() : rt_color0->GetVulkanImageView();
+            image_infos[5].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+
+            VkDescriptorBufferInfo buffer_infos[6]{};
+            for (uint32_t i = 0u; i < 6u; ++i)
+            {
+                vk::Buffer *buf = buffers[i] ? buffers[i] : buffers[0];
+                buffer_infos[i].buffer = buf->GetBuffer();
+                buffer_infos[i].offset = 0u;
+                buffer_infos[i].range = buf->GetBufferSize();
+            }
+            VkWriteDescriptorSet writes[12]{};
+            for (uint32_t i = 0u; i < 6u; ++i)
+            {
+                writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+                writes[i].dstSet = convert_set;
+                writes[i].dstBinding = i;
+                writes[i].descriptorCount = 1u;
+                writes[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+                writes[i].pImageInfo = &image_infos[i];
+            }
+            for (uint32_t i = 0u; i < 6u; ++i)
+            {
+                writes[6u + i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+                writes[6u + i].dstSet = convert_set;
+                writes[6u + i].dstBinding = 6u + i;
+                writes[6u + i].descriptorCount = 1u;
+                writes[6u + i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+                writes[6u + i].pBufferInfo = &buffer_infos[i];
+            }
+            vkUpdateDescriptorSets(dev, 12u, writes, 0u, nullptr);
+
+            if (!convert_cmd->Begin())
+            {
+                DestroyOutputBuffers(buffers);
+                if (reason) *reason = ImpostorStatusReason::GpuFailed;
+                return false;
+            }
+            auto barrier_rt_texture = [&](vk::Texture2D *tex)
+            {
+                if (!tex) return;
+                VkImageSubresourceRange range{ tex->GetAspect(), 0u, 1u, 0u, 1u };
+                convert_cmd->ImageMemoryBarrier2(
+                    tex->GetImage(),
+                    VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                    VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                    VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT,
+                    VK_ACCESS_2_SHADER_READ_BIT,
+                    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                    range);
+            };
+            for (uint32_t ci = 0u; ci < color_attachment_count; ++ci)
+                barrier_rt_texture(rt->GetColorTexture(static_cast<int>(ci)));
+            barrier_rt_texture(rt_depth);
+
+            const VkCommandBuffer vk_cmd = static_cast<VkCommandBuffer>(*convert_cmd);
+            vkCmdBindPipeline(vk_cmd, VK_PIPELINE_BIND_POINT_COMPUTE, convert_pipeline);
+            vkCmdBindDescriptorSets(vk_cmd, VK_PIPELINE_BIND_POINT_COMPUTE, convert_layout,
+                                    0u, 1u, &convert_set, 0u, nullptr);
+            GpuConvertPush push{};
+            push.width = spec.width;
+            push.height = spec.height;
+            push.color_count = required_color_count;
+            push.flags = (spec.output_format == ImpostorOutputFormat::RGB5A1 ? 1u : 0u)
+                       | (has_depth ? 2u : 0u);
+            vkCmdPushConstants(vk_cmd, convert_layout, VK_SHADER_STAGE_COMPUTE_BIT,
+                               0u, sizeof(push), &push);
+            const uint32_t pairs_or_pixels = spec.output_format == ImpostorOutputFormat::RGB5A1
+                ? (spec.width + 1u) / 2u : spec.width;
+            const uint32_t groups_x = (pairs_or_pixels + 7u) / 8u;
+            const uint32_t groups_y = (spec.height + 7u) / 8u;
+            convert_cmd->Dispatch(groups_x, groups_y, 1u);
+            for (uint32_t i = 0u; i < 6u; ++i)
+            {
+                if (!buffers[i])
+                    continue;
+                convert_cmd->BufferMemoryBarrier2(
+                    buffers[i]->GetBuffer(),
+                    VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                    VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                    VK_ACCESS_2_SHADER_WRITE_BIT,
+                    VK_ACCESS_2_TRANSFER_READ_BIT);
+            }
+            if (!convert_cmd->End())
+            {
+                DestroyOutputBuffers(buffers);
+                if (reason) *reason = ImpostorStatusReason::GpuFailed;
+                return false;
+            }
+            vk::GpuSubmissionToken token{};
+            if (!convert_queue->Submit(convert_cmd, nullptr, 0, nullptr, 0, &token)
+             || !convert_queue->WaitLastSubmitFence())
+            {
+                DestroyOutputBuffers(buffers);
+                if (reason) *reason = ImpostorStatusReason::GpuFailed;
+                return false;
+            }
+
+            RectScope2ui scope;
+            scope.Width = spec.width;
+            scope.Height = spec.height;
+            bool ok = true;
+            for (uint32_t ci = 0u; ci < 6u; ++ci)
+            {
+                if (!buffers[ci] || !channel_ptrs[ci])
+                    continue;
+                if (!tm->ChangeTexture2DArray(channel_ptrs[ci], buffers[ci], scope, layer, 1u,
+                        VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT |
+                        VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT |
+                        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT))
+                {
+                    ok = false;
+                    break;
+                }
+                channel_ptrs[ci]->SetImageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            }
+            DestroyOutputBuffers(buffers);
+            if (!ok)
+            {
+                if (reason) *reason = ImpostorStatusReason::GpuFailed;
+                return false;
+            }
+            return true;
+        }
+
+        bool CaptureViewToTextures(const uint32_t layer,
+                                   vk::Texture2DArray *const *out_channels,
+                                   ImpostorStatusReason *reason)
+        {
+            if (!initialized || !out_channels || layer >= static_cast<uint32_t>(layout.views.GetCount()))
+            {
+                if (reason) *reason = ImpostorStatusReason::InvalidSpec;
+                return false;
+            }
+            ImpostorViewFraming f;
+            if (!ComputeImpostorViewFraming(layout.views[layer], bounds, f))
+            {
+                if (reason) *reason = ImpostorStatusReason::InvalidSpec;
+                return false;
+            }
+            if (!RenderView(layer, f, reason))
+                return false;
+            return GpuConvertAndPublish(layer, out_channels, reason);
+        }
+
+        bool CaptureView(const uint32_t layer, ImpostorCaptureData &data, ImpostorStatusReason *reason)
+        {
+            if (!initialized || layer >= static_cast<uint32_t>(layout.views.GetCount())
+             || data.layout.views.GetCount() != layout.views.GetCount()
+             || data.spec.mode != spec.mode || data.spec.depth != spec.depth
+             || data.spec.width != spec.width || data.spec.height != spec.height)
+            {
+                if (reason) *reason = ImpostorStatusReason::InvalidSpec;
+                return false;
+            }
+            if (data.framings.GetCount() != layout.views.GetCount())
+            {
+                data.framings.Clear();
+                data.framings.Reserve(layout.views.GetCount());
+                for (int i = 0; i < layout.views.GetCount(); ++i)
+                {
+                    ImpostorViewFraming f;
+                    if (!ComputeImpostorViewFraming(layout.views[i], bounds, f))
+                    {
+                        if (reason) *reason = ImpostorStatusReason::InvalidSpec;
+                        return false;
+                    }
+                    data.framings.Add(f);
+                }
+            }
+            ImpostorChannelImage *shaded = data.GetChannel(ImpostorChannel::ShadedColor, layer);
+            if (!shaded || !shaded->IsValid() || shaded->width != spec.width || shaded->height != spec.height)
+            {
+                if (reason) *reason = ImpostorStatusReason::InvalidSpec;
+                return false;
+            }
+            ImpostorChannelImage *depth_img = data.GetChannel(ImpostorChannel::Depth, layer);
+            if (spec.depth == ImpostorDepthEncoding::Unorm8 &&
+                (!depth_img || !depth_img->IsValid() || depth_img->width != spec.width || depth_img->height != spec.height))
+            {
+                if (reason) *reason = ImpostorStatusReason::InvalidSpec;
+                return false;
+            }
+            const ImpostorChannel color_channels[5] = {
+                ImpostorChannel::ShadedColor,
+                ImpostorChannel::BaseColor,
+                ImpostorChannel::Normal,
+                ImpostorChannel::Material,
+                ImpostorChannel::Emissive,
+            };
+            for (uint32_t ci = 1u; ci < color_attachment_count; ++ci)
+            {
+                ImpostorChannelImage *img = data.GetChannel(color_channels[ci], layer);
+                if (!img || !img->IsValid() || img->width != spec.width || img->height != spec.height)
+                {
+                    if (reason) *reason = ImpostorStatusReason::InvalidSpec;
+                    return false;
+                }
+            }
+            if (!RenderView(layer, data.framings[layer], reason))
+                return false;
 
             ValueArray<uint8_t> shaded_pixels;
             vk::TextureReadbackInfo shaded_info;
@@ -1569,6 +2124,14 @@ void main()
             if (!impl_->CaptureView(static_cast<uint32_t>(i), out, out_reason))
                 return false;
         return true;
+    }
+
+    bool ImpostorCaptureRenderer::CaptureViewToTextures(const uint32_t layer,
+                                                         vk::Texture2DArray *const *channels,
+                                                         ImpostorStatusReason *out_reason)
+    {
+        if (out_reason) *out_reason = ImpostorStatusReason::None;
+        return impl_ && impl_->CaptureViewToTextures(layer, channels, out_reason);
     }
 }
 

@@ -8,6 +8,7 @@
 //                                baked=从受管发布资产加载预烘焙 Impostor（并排对照）
 //   IMP_MAT=0|1                  0=FixedColor RGBA，1=PBRSurface 多通道（默认 1，与左侧原模型光照一致）
 //   IMP_DEPTH=1                  启用可选 8-bit Depth 通道
+//   IMP_FMT=rgba8|rgb5a1         实时 Impostor 在 GPU/VRAM 内转换的目标格式（默认 rgba8；RGB5A1 要求偶宽）
 //   IMP_DIST=0..3                0=HorizontalRing，1=LimitedPitchBand，2=UpperHemisphere（默认），3=FullSphere
 //   IMP_SIZE=16..256             捕获分辨率（默认 128）
 //   IMP_AZ / IMP_EL              方位/俯仰采样数（1..16 / 1..8，总层数 <= 64）
@@ -320,7 +321,12 @@ private:
         spec_.mode = EnvInt("IMP_MAT", 1, 0, 1) != 0
             ? ImpostorMaterialMode::PBRSurface : ImpostorMaterialMode::FixedColor;
         spec_.depth = EnvFlag("IMP_DEPTH") ? ImpostorDepthEncoding::Unorm8 : ImpostorDepthEncoding::None;
-        const uint32_t size = static_cast<uint32_t>(EnvInt("IMP_SIZE", 128, 16, 256));
+        const char *fmt = getenv("IMP_FMT");
+        spec_.output_format = (fmt && fmt[0] != '\0' && strcmp(fmt, "rgb5a1") == 0)
+            ? ImpostorOutputFormat::RGB5A1 : ImpostorOutputFormat::RGBA8UN;
+        uint32_t size = static_cast<uint32_t>(EnvInt("IMP_SIZE", 128, 16, 256));
+        if (spec_.output_format == ImpostorOutputFormat::RGB5A1 && (size & 1u) != 0u)
+            ++size;
         spec_.width = size;
         spec_.height = size;
 
@@ -393,10 +399,11 @@ private:
             GLogError(u8"[ImpostorShowcase] 实时生成提交失败 reason=%s，保留原模型回退", ReasonName(reason));
             return false;
         }
-        GLogInfo(u8"[ImpostorShowcase] 实时生成提交 job=%llu mode=%s depth=%s dist=%s size=%ux%u layers=%u vps=%u",
+        GLogInfo(u8"[ImpostorShowcase] 实时生成提交 job=%llu mode=%s depth=%s format=%s dist=%s size=%ux%u layers=%u vps=%u",
                  static_cast<unsigned long long>(live_job_id_),
                  GetImpostorMaterialModeName(spec_.mode),
                  spec_.depth == ImpostorDepthEncoding::Unorm8 ? "Unorm8" : "None",
+                 GetImpostorOutputFormatName(spec_.output_format),
                  GetImpostorDistributionName(spec_.views.distribution),
                  spec_.width, spec_.height, layer_count_,
                  views_per_step_);
@@ -738,9 +745,9 @@ private:
         GLogInfo(u8"[ImpostorShowcase] 导出完成 images=%u png=%u tga=%u dir=%s meta=%s",
                  result.image_count, result.png_count, result.tga_count,
                  result.output_directory.c_str(), result.metadata_path.c_str());
-        GLogInfo(u8"[ImpostorShowcase] 转换/烘焙说明：用 TexConv 将导出 PNG/TGA 转为 RGBA8/R8 Tex2D，"
-                 u8"按元数据组装各通道 TextureArray，编写 .impostor.toml 后运行 "
-                 u8"AssetBakeTool --sync-texarray、--sync-impostor、--check-impostor、--only-impostor；"
+        GLogInfo(u8"[ImpostorShowcase] 导出仅保存 PNG/TGA；运行时不做 Tex2D 转换，实时格式已在 GPU/VRAM 内完成。"
+                 u8"离线转换请用外部 TexConv 将导出 PNG/TGA 转为 RGBA8/R8 Tex2D，按元数据组装各通道 TextureArray，"
+                 u8"编写 .impostor.toml 后运行 AssetBakeTool --sync-texarray、--sync-impostor、--check-impostor、--only-impostor；"
                  u8"详见 example/Impostor/README.md");
     }
 

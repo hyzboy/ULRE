@@ -6,6 +6,7 @@
 #include<hgl/vk/Device.h>
 #include<hgl/vk/VKTexture.h>
 #include<hgl/vk/VKTextureOwner.h>
+#include<hgl/vk/Format.h>
 #include<hgl/vk/buffer/Buffer.h>
 #include<hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include<hgl/type/ManagedArray.h>
@@ -50,13 +51,36 @@ namespace hgl::scene::impostor
         return index < kImpostorChannelCount ? channels[index] : nullptr;
     }
 
+    namespace
+    {
+        constexpr uint64_t kDefaultTotalBudgetBytes = 256ull * 1024ull * 1024ull;
+        constexpr uint32_t kDefaultMaxActiveJobs = 4u;
+        constexpr uint32_t kMaxViewsPerStep = 64u;
+
+        VkFormat SnapshotOutputFormat(const ImpostorOutputFormat format)
+        {
+            return format == ImpostorOutputFormat::RGB5A1 ? PF_RGB5A1 : PF_RGBA8UN;
+        }
+
+        bool IsValidOutputFormat(const ImpostorOutputFormat format)
+        {
+            return format == ImpostorOutputFormat::RGBA8UN || format == ImpostorOutputFormat::RGB5A1;
+        }
+
+        uint64_t TextureFormatBytesPerPixel(const VkFormat format)
+        {
+            return format == PF_RGB5A1 ? 2ull : 4ull;
+        }
+    }
+
     uint64_t ImpostorSnapshot::GetTextureBytes() const
     {
         uint64_t bytes = 0u;
         for (uint32_t i = 0u; i < kImpostorChannelCount; ++i)
             if (channels[i])
                 bytes += static_cast<uint64_t>(channels[i]->GetWidth()) * channels[i]->GetHeight()
-                       * channels[i]->GetLayer() * channels[i]->GetMipLevel() * 4ull;
+                       * channels[i]->GetLayer() * channels[i]->GetMipLevel()
+                       * TextureFormatBytesPerPixel(channels[i]->GetFormat());
         return bytes;
     }
 
@@ -64,13 +88,15 @@ namespace hgl::scene::impostor
     {
         if (snapshot_id == 0u || job_id == 0u || !owner)
             return false;
-        if (spec.schema != kImpostorSpecSchema || spec.width == 0u || spec.height == 0u)
+        if (spec.schema != kImpostorSpecSchema || spec.width == 0u || spec.height == 0u
+         || !IsValidOutputFormat(spec.output_format))
             return false;
         const int view_count = layout.views.GetCount();
         if (view_count <= 0 || framings.GetCount() != view_count)
             return false;
         if (!ValidateImpostorBounds(bounds))
             return false;
+        const VkFormat expected_format = SnapshotOutputFormat(spec.output_format);
         const bool pbr = spec.mode == ImpostorMaterialMode::PBRSurface;
         const ImpostorChannel required[] = {
             ImpostorChannel::ShadedColor,
@@ -85,7 +111,7 @@ namespace hgl::scene::impostor
             vk::Texture2DArray *tex = channels[static_cast<uint32_t>(required[i])];
             if (!tex || tex->GetWidth() != spec.width || tex->GetHeight() != spec.height
              || tex->GetLayer() != static_cast<uint32_t>(view_count)
-             || tex->GetMipLevel() == 0u || tex->GetFormat() != PF_RGBA8UN)
+             || tex->GetMipLevel() == 0u || tex->GetFormat() != expected_format)
                 return false;
         }
         vk::Texture2DArray *depth = channels[static_cast<uint32_t>(ImpostorChannel::Depth)];
@@ -93,19 +119,12 @@ namespace hgl::scene::impostor
         {
             if (!depth || depth->GetWidth() != spec.width || depth->GetHeight() != spec.height
              || depth->GetLayer() != static_cast<uint32_t>(view_count)
-             || depth->GetMipLevel() == 0u || depth->GetFormat() != PF_RGBA8UN)
+             || depth->GetMipLevel() == 0u || depth->GetFormat() != expected_format)
                 return false;
         }
         else if (depth)
             return false;
         return true;
-    }
-
-    namespace
-    {
-        constexpr uint64_t kDefaultTotalBudgetBytes = 256ull * 1024ull * 1024ull;
-        constexpr uint32_t kDefaultMaxActiveJobs = 4u;
-        constexpr uint32_t kMaxViewsPerStep = 64u;
     }
 
     struct ImpostorJobManager::Impl
@@ -121,7 +140,7 @@ namespace hgl::scene::impostor
             uint64_t estimated_bytes = 0u;
             ImpostorViewLayout layout;
             AutoDelete<ImpostorCaptureRenderer> renderer;
-            ImpostorCaptureData capture;
+            SharedPtr<ImpostorSnapshot> building;
             SharedPtr<ImpostorSnapshot> snapshot;
         };
 
@@ -184,7 +203,7 @@ namespace hgl::scene::impostor
         {
             job.status = ImpostorStatus::Failed;
             job.reason = why;
-            job.capture = ImpostorCaptureData();
+            job.building = SharedPtr<ImpostorSnapshot>();
             job.renderer = nullptr;
         }
 
@@ -192,7 +211,7 @@ namespace hgl::scene::impostor
         {
             job.status = ImpostorStatus::Cancelled;
             job.reason = ImpostorStatusReason::Cancelled;
-            job.capture = ImpostorCaptureData();
+            job.building = SharedPtr<ImpostorSnapshot>();
             job.renderer = nullptr;
         }
 
@@ -201,7 +220,7 @@ namespace hgl::scene::impostor
             job.snapshot = snapshot;
             job.status = ImpostorStatus::Ready;
             job.reason = ImpostorStatusReason::None;
-            job.capture = ImpostorCaptureData();
+            job.building = SharedPtr<ImpostorSnapshot>();
             job.renderer = nullptr;
 
             for (int i = 0; i < published.GetCount(); ++i)
@@ -217,83 +236,59 @@ namespace hgl::scene::impostor
             entry->snapshot = snapshot;
         }
 
-        SharedPtr<ImpostorSnapshot> UploadSnapshot(Job &job)
+        SharedPtr<ImpostorSnapshot> InitializeSnapshotResources(Job &job)
         {
             if (!tm || !job.renderer)
                 return SharedPtr<ImpostorSnapshot>();
-
-            ImpostorCaptureData &data = job.capture;
-            const int view_count = data.layout.views.GetCount();
-            if (view_count <= 0)
+            const ImpostorGenerateSpec &spec = job.request.spec;
+            const int view_count = job.layout.views.GetCount();
+            if (view_count <= 0 || !IsValidOutputFormat(spec.output_format)
+             || (spec.output_format == ImpostorOutputFormat::RGB5A1 && (spec.width & 1u) != 0u))
                 return SharedPtr<ImpostorSnapshot>();
-            const ImpostorChannel channels[] = {
-                ImpostorChannel::ShadedColor,
-                ImpostorChannel::BaseColor,
-                ImpostorChannel::Normal,
-                ImpostorChannel::Material,
-                ImpostorChannel::Emissive,
-            };
-            const uint32_t channel_count = data.spec.mode == ImpostorMaterialMode::PBRSurface ? 5u : 1u;
 
             SharedPtr<ImpostorSnapshot> snapshot(new ImpostorSnapshot());
             snapshot->snapshot_id = next_snapshot_id++;
             snapshot->job_id = job.id;
-            snapshot->spec = job.request.spec;
-            snapshot->layout = data.layout;
-            snapshot->framings = data.framings;
+            snapshot->spec = spec;
+            snapshot->layout = job.layout;
             snapshot->bounds = job.renderer->GetBounds();
             snapshot->resolved_model_path = job.renderer->GetResolvedModelPath();
             snapshot->owner = tm;
-
-            auto upload = [&](const ImpostorChannel channel, const uint32_t channel_index) -> bool
+            snapshot->framings.Reserve(view_count);
+            for (int i = 0; i < view_count; ++i)
             {
-                const ImpostorChannelImage *first = data.GetChannel(channel, 0u);
-                if (!first || !first->IsValid())
-                    return false;
+                ImpostorViewFraming framing;
+                if (!job.renderer->GetFraming(static_cast<uint32_t>(i), framing))
+                    return SharedPtr<ImpostorSnapshot>();
+                snapshot->framings.Add(framing);
+            }
+
+            ImpostorChannel channel_list[6];
+            uint32_t channel_count = 0u;
+            channel_list[channel_count++] = ImpostorChannel::ShadedColor;
+            if (spec.mode == ImpostorMaterialMode::PBRSurface)
+            {
+                channel_list[channel_count++] = ImpostorChannel::BaseColor;
+                channel_list[channel_count++] = ImpostorChannel::Normal;
+                channel_list[channel_count++] = ImpostorChannel::Material;
+                channel_list[channel_count++] = ImpostorChannel::Emissive;
+            }
+            if (spec.depth == ImpostorDepthEncoding::Unorm8)
+                channel_list[channel_count++] = ImpostorChannel::Depth;
+            const VkFormat format = SnapshotOutputFormat(spec.output_format);
+            for (uint32_t i = 0u; i < channel_count; ++i)
+            {
+                const ImpostorChannel channel = channel_list[i];
                 AnsiString array_name = "Impostor_";
-                array_name += job.request.spec.name;
+                array_name += spec.name;
                 array_name += "_" + AnsiString::numberOf(static_cast<int>(job.id));
                 array_name += "_" + AnsiString(GetImpostorChannelName(channel));
                 vk::Texture2DArray *array = tm->CreateTexture2DArray(
-                    array_name, data.spec.width, data.spec.height,
-                    static_cast<uint32_t>(view_count), PF_RGBA8UN, 1u);
+                    array_name, spec.width, spec.height,
+                    static_cast<uint32_t>(view_count), format, 1u);
                 if (!array)
-                    return false;
+                    return SharedPtr<ImpostorSnapshot>();
                 snapshot->channels[static_cast<uint32_t>(channel)] = array;
-
-                RectScope2ui scope;
-                scope.Width = data.spec.width;
-                scope.Height = data.spec.height;
-                const VkDeviceSize layer_bytes = static_cast<VkDeviceSize>(data.spec.width) * data.spec.height * 4ull;
-                for (int layer = 0; layer < view_count; ++layer)
-                {
-                    const ImpostorChannelImage *image = data.GetChannel(channel, static_cast<uint32_t>(layer));
-                    if (!image || !image->IsValid())
-                        return false;
-                    vk::BufferAutoDelete<vk::Buffer> staging(
-                        tm->CreateTransferSourceBuffer(layer_bytes, image->rgba.GetData()));
-                    if (!staging)
-                        return false;
-                    if (!tm->ChangeTexture2DArray(array, staging, scope, static_cast<uint32_t>(layer), 1u,
-                                                  VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT |
-                                                  VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT |
-                                                  VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT))
-                        return false;
-                }
-                array->SetImageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-                (void)channel_index;
-                return true;
-            };
-
-            for (uint32_t i = 0u; i < channel_count; ++i)
-            {
-                if (!upload(channels[i], i))
-                    return SharedPtr<ImpostorSnapshot>();
-            }
-            if (data.spec.depth == ImpostorDepthEncoding::Unorm8)
-            {
-                if (!upload(ImpostorChannel::Depth, 5u))
-                    return SharedPtr<ImpostorSnapshot>();
             }
             if (!snapshot->IsValid())
                 return SharedPtr<ImpostorSnapshot>();
@@ -311,16 +306,16 @@ namespace hgl::scene::impostor
                     Fail(job, reason);
                     return false;
                 }
-                if (!InitializeImpostorCaptureData(job.request.spec, job.layout, job.capture))
+                SharedPtr<ImpostorSnapshot> building = InitializeSnapshotResources(job);
+                if (!building)
                 {
                     Fail(job, ImpostorStatusReason::GpuFailed);
                     return false;
                 }
-                job.capture.model_uri = job.request.model_uri;
-                job.capture.resolved_model_path = job.renderer->GetResolvedModelPath();
+                job.building = building;
                 job.status = ImpostorStatus::Capturing;
             }
-            if (job.status != ImpostorStatus::Capturing)
+            if (job.status != ImpostorStatus::Capturing || !job.building)
                 return false;
 
             const uint32_t remaining = job.total_views - job.completed_views;
@@ -330,7 +325,7 @@ namespace hgl::scene::impostor
             for (uint32_t i = 0u; i < count; ++i)
             {
                 ImpostorStatusReason reason = ImpostorStatusReason::None;
-                if (!job.renderer->CaptureView(job.completed_views, job.capture, &reason))
+                if (!job.renderer->CaptureViewToTextures(job.completed_views, job.building->channels, &reason))
                 {
                     Fail(job, reason);
                     return false;
@@ -339,8 +334,8 @@ namespace hgl::scene::impostor
             }
             if (job.completed_views >= job.total_views)
             {
-                SharedPtr<ImpostorSnapshot> snapshot = UploadSnapshot(job);
-                if (!snapshot)
+                SharedPtr<ImpostorSnapshot> snapshot = job.building;
+                if (!snapshot || !snapshot->IsValid())
                 {
                     Fail(job, ImpostorStatusReason::GpuFailed);
                     return false;
@@ -356,6 +351,8 @@ namespace hgl::scene::impostor
             const ImpostorGenerateSpec &spec = request.spec;
             if (spec.schema != kImpostorSpecSchema || spec.name.IsEmpty() || request.model_uri.IsEmpty()
              || spec.width == 0u || spec.height == 0u || spec.width > 4096u || spec.height > 4096u
+             || !IsValidOutputFormat(spec.output_format)
+             || (spec.output_format == ImpostorOutputFormat::RGB5A1 && (spec.width & 1u) != 0u)
              || !hgl::math::IsFiniteValue(spec.alpha_cutoff)
              || (spec.mode != ImpostorMaterialMode::FixedColor && spec.mode != ImpostorMaterialMode::PBRSurface)
              || (spec.depth != ImpostorDepthEncoding::None && spec.depth != ImpostorDepthEncoding::Unorm8)
@@ -372,7 +369,8 @@ namespace hgl::scene::impostor
             }
             const uint32_t channel_count = (spec.mode == ImpostorMaterialMode::PBRSurface ? 5u : 1u)
                                          + (spec.depth == ImpostorDepthEncoding::Unorm8 ? 1u : 0u);
-            estimated_bytes = static_cast<uint64_t>(spec.width) * spec.height * 4ull
+            estimated_bytes = static_cast<uint64_t>(spec.width) * spec.height
+                            * GetImpostorOutputBytesPerPixel(spec.output_format)
                             * static_cast<uint64_t>(layout.views.GetCount())
                             * static_cast<uint64_t>(channel_count);
             if (estimated_bytes > request.max_bytes || estimated_bytes > total_budget_bytes
@@ -412,7 +410,7 @@ namespace hgl::scene::impostor
             Impl::Job *job = impl_->jobs[i];
             if (job->status == ImpostorStatus::Queued || job->status == ImpostorStatus::Capturing)
                 impl_->CancelJob(*job);
-            job->capture = ImpostorCaptureData();
+            job->building = SharedPtr<ImpostorSnapshot>();
             job->renderer = nullptr;
         }
         if (impl_->gc)

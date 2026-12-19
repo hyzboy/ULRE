@@ -14,11 +14,12 @@
 #include<hgl/scene/impostor/ImpostorCapture.h>
 #include<hgl/scene/impostor/ImpostorExport.h>
 #include<hgl/scene/impostor/ImpostorJob.h>
-#include<hgl/scene/impostor/ImpostorTexConv.h>
 #include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/texture/TextureLoader.h>
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/scene/module/EnvironmentManager.h>
 #include<hgl/scene/impostor/ImpostorTypes.h>
+#include<hgl/vk/Format.h>
 #include<hgl/vk/VKRenderTarget.h>
 #include<hgl/vk/VKTextureReadback.h>
 #include<hgl/world/assembly/OffscreenWorld.h>
@@ -142,6 +143,36 @@ namespace
     {
         ValueArray<uint8_t> bytes;
         return ReadBytes(src, bytes) && WriteBytes(dst, bytes.GetData(), bytes.GetCount());
+    }
+
+    bool WriteTex2DFixture(const OSString &path, const ImpostorChannelImage &image)
+    {
+        if (!image.IsValid())
+            return false;
+        TextureFileHeader header{};
+        mem_copy(header.id_str, reinterpret_cast<const uint8_t *>("Texture"), 7u);
+        header.version = 0u;
+        header.type = static_cast<uint8_t>(VK_IMAGE_VIEW_TYPE_2D);
+        header.width = image.width;
+        header.height = image.height;
+        header.layers = 1u;
+        header.mipmaps = 1u;
+        header.pixel_format.channels = 4u;
+        header.pixel_format.colors[0] = 'R';
+        header.pixel_format.colors[1] = 'G';
+        header.pixel_format.colors[2] = 'B';
+        header.pixel_format.colors[3] = 'A';
+        header.pixel_format.bits[0] = 8u;
+        header.pixel_format.bits[1] = 8u;
+        header.pixel_format.bits[2] = 8u;
+        header.pixel_format.bits[3] = 8u;
+        header.pixel_format.datatype = static_cast<uint8_t>(hgl::vk::VulkanBaseType::UNORM);
+        io::OpenFileOutputStream os(path, io::FileOpenMode::CreateTrunc);
+        if (!os)
+            return false;
+        if (os->Write(&header, sizeof(header)) != sizeof(header))
+            return false;
+        return os->Write(image.rgba.GetData(), image.rgba.GetCount()) == image.rgba.GetCount();
     }
 
 #if defined(_WIN32)
@@ -413,6 +444,10 @@ namespace
         uint32_t non_bg = 0u, depth_px = 0u;
         ok = Check(RenderCount(world, camera, target, vp, non_bg, depth_px),
                    "e2e render snapshot readback") && ok;
+        if (non_bg <= 8u || (require_nonzero_depth && depth_px <= 8u))
+            GLogError("[ImpostorE2E] %s render stats: non_bg=%u depth_px=%u format=%s mode=%s",
+                      label, non_bg, depth_px, GetImpostorOutputFormatName(snapshot->spec.output_format),
+                      GetImpostorMaterialModeName(snapshot->spec.mode));
         ok = Check(non_bg > 8u, "e2e snapshot produced visible pixels") && ok;
         if (require_nonzero_depth)
             ok = Check(depth_px > 8u, "e2e snapshot wrote visible depth") && ok;
@@ -448,6 +483,9 @@ namespace
                 for (int dist = 0; dist < 4 && ok; ++dist)
                 {
                     ImpostorGenerateSpec spec = MakeSpec(modes[m], depths[d], dists[dist], "FlightMatrix");
+                    if (modes[m] == ImpostorMaterialMode::PBRSurface
+                     && depths[d] == ImpostorDepthEncoding::Unorm8 && dist == 0)
+                        spec.output_format = ImpostorOutputFormat::RGB5A1;
                     ImpostorJobRequest req;
                     req.spec = spec;
                     req.model_uri = kModelURI;
@@ -486,6 +524,18 @@ namespace
                     if (depths[d] == ImpostorDepthEncoding::Unorm8)
                         ok = Check(snap->GetChannelTexture(ImpostorChannel::Depth) != nullptr,
                                    "matrix depth channel") && ok;
+                    if (spec.output_format == ImpostorOutputFormat::RGB5A1)
+                    {
+                        const ImpostorChannel all_channels[] = {
+                            ImpostorChannel::ShadedColor, ImpostorChannel::BaseColor,
+                            ImpostorChannel::Normal, ImpostorChannel::Material,
+                            ImpostorChannel::Emissive, ImpostorChannel::Depth,
+                        };
+                        for (uint32_t ci = 0u; ci < 6u; ++ci)
+                            ok = Check(snap->GetChannelTexture(all_channels[ci])
+                                    && snap->GetChannelTexture(all_channels[ci])->GetFormat() == PF_RGB5A1,
+                                       "matrix RGB5A1 channel format") && ok;
+                    }
                     // Render a representative snapshot for every distribution/mode combination;
                     // full channel assertion runs for every combo.
                     if (dist == 0 || combo == 7 || combo == 15)
@@ -623,6 +673,7 @@ uri = "pack(e2e):tex/shaded_v0001.Tex2D"
         ImpostorGenerateSpec spec = MakeSpec(ImpostorMaterialMode::FixedColor,
                                              ImpostorDepthEncoding::None,
                                              ImpostorViewDistribution::HorizontalRing, "FlightE2E");
+        spec.output_format = ImpostorOutputFormat::RGB5A1;
         spec.views.azimuth_count = 2u;
 
         // 1. Real-time job snapshot for metadata/display.
@@ -648,6 +699,9 @@ uri = "pack(e2e):tex/shaded_v0001.Tex2D"
         ok = Check(snapshot && snapshot->IsValid(), "artifact snapshot valid") && ok;
         if (!ok)
             return false;
+        ok = Check(snapshot->GetChannelTexture(ImpostorChannel::ShadedColor)
+                && snapshot->GetChannelTexture(ImpostorChannel::ShadedColor)->GetFormat() == PF_RGB5A1,
+                   "artifact live snapshot uses GPU-converted RGB5A1") && ok;
         ok = RenderSnapshot(tm, world, target, pipeline, camera, light, snapshot, "ArtifactLive", true) && ok;
 
         // 2. Explicit CPU capture + PNG/TGA export.
@@ -682,38 +736,20 @@ uri = "pack(e2e):tex/shaded_v0001.Tex2D"
         ok = Check(export_result.image_count == 4u && export_result.png_count == 2u
                 && export_result.tga_count == 2u, "artifact export counts") && ok;
 
-        // 3. Real TexConv conversion of exported PNGs -> RGBA8 Tex2D.
+        // 3. Offline authoring fixture: exported PNG/TGA stays as-is; ULRE runtime has no
+        //    TexConv conversion API and never writes .Tex2D during live generation. The
+        //    bake/release chain below uses a local test-only Tex2D fixture built from the
+        //    explicit CPU capture; production offline conversion is an external tool step.
+        ok = Check(!filesystem::FileExist(RootPath("export/FlightE2E/shaded_color_v0000.Tex2D")),
+                   "runtime export must not write Tex2D") && ok;
         for (uint32_t layer = 0u; layer < 2u; ++layer)
         {
-            char png_rel[128];
-            snprintf(png_rel, sizeof(png_rel),
-                     "export/FlightE2E/shaded_color_v%04u.png", layer);
-            char base_rel[128];
-            snprintf(base_rel, sizeof(base_rel), "author/tex/shaded_v%04u", layer);
-            ImpostorTexConvRequest conv;
-            conv.input_image = RootPath(png_rel);
-            conv.format = ImpostorTexConvFormat::RGBA8;
-            conv.output_base_path = RootPath(base_rel);
-            conv.expected_width = kImpSize;
-            conv.expected_height = kImpSize;
-            ImpostorTexConvOptions conv_opt;
-            ImpostorTexConvResult conv_result;
-            ok = Check(RunImpostorTexConv(conv, conv_opt, conv_result)
-                    && conv_result.width == kImpSize && conv_result.height == kImpSize
-                    && conv_result.level0_bytes.GetCount() == static_cast<int>(kImpSize * kImpSize * 4u),
-                       "artifact TexConv rgba8") && ok;
-            if (ok && capture.GetChannel(ImpostorChannel::ShadedColor, layer))
-            {
-                const ImpostorChannelImage *img = capture.GetChannel(ImpostorChannel::ShadedColor, layer);
-                int covered_capture = 0, covered_tex = 0;
-                for (int i = 0; i < img->rgba.GetCount(); i += 4)
-                {
-                    if (img->rgba[i + 3] != 0u) ++covered_capture;
-                    if (conv_result.level0_bytes[i + 3] != 0u) ++covered_tex;
-                }
-                ok = Check(covered_capture == covered_tex && covered_capture > 0,
-                           "artifact converted coverage matches capture") && ok;
-            }
+            char tex_rel[128];
+            snprintf(tex_rel, sizeof(tex_rel), "author/tex/shaded_v%04u.Tex2D", layer);
+            const ImpostorChannelImage *img = capture.GetChannel(ImpostorChannel::ShadedColor, layer);
+            ok = Check(img && img->width == kImpSize && img->height == kImpSize
+                    && WriteTex2DFixture(RootPath(tex_rel), *img),
+                       "artifact local Tex2D fixture") && ok;
         }
         if (!ok)
             return false;

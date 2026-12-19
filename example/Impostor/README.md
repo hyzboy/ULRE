@@ -32,6 +32,7 @@ build\out\Windows_64_Release\ImpostorShowcase.exe
 | `IMP_MODE=compare\|live\|baked` | `compare`（默认）左原始模型/右实时 Impostor 并排；`live` 单对象 LOD 切换；`baked` 并排对照且右侧加载预烘焙 Impostor |
 | `IMP_MAT=0\|1` | `0` FixedColor RGBA；`1`（默认）PBRSurface 五通道（前向重光照，与左侧原模型照明一致） |
 | `IMP_DEPTH=1` | 启用可选 8-bit Unorm Depth 通道 |
+| `IMP_FMT=rgba8\|rgb5a1` | 实时快照在 GPU/VRAM 内由 compute shader 转换后的目标纹理格式（默认 `rgba8`；`rgb5a1` 要求偶数宽并自动取偶） |
 | `IMP_DIST=0..3` | `0` HorizontalRing、`1` LimitedPitchBand、`2` UpperHemisphere（默认）、`3` FullSphere |
 | `IMP_OUTSIDE=nearest\|fallback` | 并排模式观察方向超出分布范围时：`nearest`（默认）最近边缘近似，`fallback` 隐藏右侧 Billboard 回退 |
 | `IMP_SIZE=16..256` | 捕获/纹理分辨率（默认 128，参数有界） |
@@ -51,11 +52,16 @@ build\out\Windows_64_Release\ImpostorShowcase.exe
 - 快照未就绪、生成失败/取消、预烘焙缺层或契约不符、观察方向越出采样范围（`IMP_OUTSIDE=fallback`）或 LOD 配置无效时，日志打印原因并保持原模型可见。
 - 固定像素 Billboard 不投射阴影；原模型及其 `ShadowProxy` 阴影保持原配置。
 
+## 实时 GPU 转换与离线导出
+
+- 实时生成全程在 GPU/VRAM 完成：离屏渲染后由 compute shader 一次性转换全部所需通道并打包为目标格式，再直接拷贝到 `Texture2DArray` 层；不回读 CPU、不生成 `.Tex2D`。`IMP_FMT=rgb5a1` 使用 `R5G5B5A1_UNORM_PACK16`（16-bit，覆盖 alpha 仅 1-bit，PBR/深度精度相应降低；默认 `rgba8` 保持完整精度）。
+- CPU 侧只保留显式 PNG/TGA 导出：`IMP_EXPORT=1` 调用 `ExportImpostorCapture` 输出每视角/通道 8-bit RGBA PNG、32-bit TGA 与元数据 TOML；ULRE 不再内置 `ImpostorTexConv` 或 `.Tex2D` 写入 API。
+
 ## 离线转换、烘焙与加载
 
-导出目录包含每个视角/通道的 8-bit RGBA PNG 与 32-bit TGA，以及 `*.impostor_export.toml` 元数据。按元数据执行：
+导出目录包含每个视角/通道的 8-bit RGBA PNG 与 32-bit TGA，以及 `*.impostor_export.toml` 元数据。按元数据执行（转换在 ULRE 之外的离线阶段用外部 `TexConv.exe` 完成）：
 
-1. 用部署的 `TexConv.exe` 把颜色通道 PNG/TGA 转为 RGBA8 `.Tex2D`（`/RGBA:RGBA8`）；可选 Depth 通道先写为灰度 TGA，再以 `/gray /discard_alpha /R:R8` 转为 R8 `.Tex2D`。语义化 mip 使用 `GenerateImpostorSemanticMipLevels`/`WriteImpostorSemanticMipTex2D` 生成并校验。
+1. 用部署的 `TexConv.exe` 把颜色通道 PNG/TGA 转为 RGBA8 `.Tex2D`（`/RGBA:RGBA8`，仅 base mip）；可选 Depth 通道先由外部脚本取 R 字节写为灰度 TGA，再以 `/gray /discard_alpha /R:R8` 转为 R8 `.Tex2D`。如需语义化 mip（覆盖加权颜色、法线重新单位化、深度覆盖加权等），由外部离线工具生成并通过 `DecodeTexture2DFromFileBytes` 校验；ULRE 不提供该生成器。
 2. 按每通道逐视角图层顺序组装 `TextureArray`（`.texarray.toml` 或 `.texarray.fb`），每层与视角图层 GUID 对应。
 3. 编写作者态 `.impostor.toml`，引用源模型/材质依赖与各通道 `TextureArray`，参数与导出元数据一致。
 4. 在仓库根目录运行烘焙流程（按需传入 `--mount asset_mount.toml`）：

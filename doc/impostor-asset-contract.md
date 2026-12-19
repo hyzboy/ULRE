@@ -78,6 +78,12 @@ RGBA Billboard 使用世界尺寸 `Square` 四边形，本地 X/Z 对应捕获�
 
 固定捕获光照由生成请求提供（默认主光方向与色温固定、环境项固定）；同一请求下重复生成一致。PBR 捕获不做前向 BRDF 光照，故运行时光源变化只影响 `PBRSurface`。
 
+### 3.1 运行时纹理格式与 GPU/VRAM 转换
+
+`ImpostorGenerateSpec::output_format` 选择实时快照纹理的存储格式，默认 `RGBA8UN`（`PF_RGBA8UN`，4 字节/像素），可选 `RGB5A1`（`PF_RGB5A1`，即 `VK_FORMAT_R5G5B5A1_UNORM_PACK16`，2 字节/像素，位序 R[15:11]、G[10:6]、B[5:1]、A[0]）。`RGB5A1` 要求纹理宽度为偶数。
+
+实时生成线程全程在 GPU/VRAM：每个视角渲染到离屏目标后，由一个 compute shader 一次性读取全部所需颜色/深度附件，按目标格式编码并写入设备本地 SSBO，再由 GPU DMA 直接写入目标 `Texture2DArray` 的对应层；不把像素读回 CPU、不经过 CPU staging 上传，也不创建任何 `.Tex2D` 文件。`RGB5A1` 是 5/5/5/1 量化：alpha 覆盖仅 1 bit，PBR 辅助通道与 8-bit Depth 也会损失精度（Depth 的有效值/覆盖度落在 5 bit）；需要原始精度时保持默认 `RGBA8UN`。预烘焙资产的通道格式契约仍固定为 `RGBA8UN`，与实时快照的 `output_format` 无关。
+
 ## 4. 8-bit Depth
 
 只有可选的 `Unorm8` 深度；16-bit 和自动 GPU 块压缩留待后续（BC4 等只能在实测设备/转换链后作为可选，不作为正确性前提）。正交捕获中：
@@ -111,15 +117,15 @@ localPos = center
 
 作者态 `.impostor.toml` 的作者字段包括生成设置（`mode`/`depth`/分布参数/尺寸/`alpha_cutoff`/捕获光照）、源 bounds、`[[dependencies]]`（模型、材质配方、材质数据或纹理 URI）与 `[[channels]]`（通道名及 `array_uri`）；每个通道对应一个 `TextureArray`，层数必须等于视角记录的层数（当前数组上限 64），每层按视角顺序对应，格式为 `RGBA8UN`、尺寸与 Impostor 一致。`AssetBakeTool --sync-impostor` 解析依赖与数组索引后写回工具字段：资产 `id`、依赖 `guid`/`content_hash`（按 mount 算法计算实际源文件内容哈希）、逐视角 `[[views]]` 记录（层/方位/俯仰/基向量/中心/half_extent/depth_min/depth_max，与 `bounds` 和分布确定性对应）、通道数组 `array_guid`/格式/尺寸/mip/层 GUID 与内容哈希，以及覆盖参数、源依赖、通道图层哈希和视角记录的聚合 `content_hash`。任何源模型/材质文件、生成参数、bounds 或数组图层内容哈希变化都会改变该指纹；`--check-impostor` 不写盘并报告过期，`--only-impostor` 烘焙在工具字段过期时拒绝。发布态 `.imp.fb`（AssetType `imp`，逻辑路径与作者文件一致）只保存版本、身份/名称、生成参数、捕获光照摘要、bounds、逐视角记录和按必需通道有序的通道描述（数组 GUID、格式/尺寸/mip、语义/颜色空间/编码、有序层 GUID），不保存作者 URI/路径、PNG/TGA 名、内容哈希或原始层名。解码经 `DecodeImpostorBakedData`/`LoadImpostorAsset` 严格校验版本、必需通道集合、格式、尺寸、GUID 顺序、层数与视角一致性；缺层、截断、错误版本/格式/GUID 或非发布态内容明确拒绝，运行时不依赖作者源。
 
-PNG/TGA 只是作者态中间物；发布运行时只通过索引与烘焙资产读取 `.Tex2D`/`.imp.fb`。真实转换通过 `RunImpostorTexConv` 调用部署的 `TexConv.exe`（检查同目录运行时 DLL、捕获日志、超时终止、先写临时输出并经引擎 `DecodeTexture2DFromFileBytes` 校验格式/尺寸/无额外 mip 后原子改名）：
+PNG/TGA 只是作者态中间物，也是 ULRE 运行时唯一支持的离屏导出形式；ULRE 不包含 `ImpostorTexConv` 或任何 `.Tex2D`/语义 mip 生成 API，实时生成路径不创建 `.Tex2D` 文件。发布运行时只通过索引与烘焙资产读取既有的 `.Tex2D`/`.imp.fb`。离线转换由外部部署的 `TexConv.exe` 在 ULRE 之外执行（ULRE 不负责查找/启动该进程）：
 
-- RGBA8 通道：4 通道 PNG/TGA 使用 `/RGBA:RGBA8` 转换，当前正确性基线是仅 base mip 的未压缩 RGBA8 `.Tex2D`；不启用普通 `/mip`，元数据必须如实声明单级 mip。
-- 8-bit Depth 离线：`ConvertImpostorDepthToR8WithTexConv` 把深度 R 字节写成 8-bit 灰度 TGA，再以 `/gray /discard_alpha /R:R8` 转换，逐字节校验输出 R8 `.Tex2D` 的 level0 与深度 R 通道一致；输出同样仅 base mip。
-- 语义化 mip：`GenerateImpostorSemanticMipLevels` / `WriteImpostorSemanticMipTex2D` 对 BaseColor/ShadedColor 按 alpha 覆盖加权（alpha 记录覆盖比例，透明边界保持 0），对 Normal 仅平均有效像素并在每级重新单位化（保留负 Z），对 Material 用 BaseColor 覆盖排除透明像素，对 Emissive 保留 fresnel 加权，对 Depth 以 G 为覆盖加权 R 并重新量化为 R=深度、G=覆盖比例、B=0、A=255；写入 RGBA8/R8 `.Tex2D` 的完整 mip 链须遵循引擎每级至少 8 字节的布局，最终由 `DecodeTexture2DFromFileBytes` 验证；由于引擎 `.Tex2D` mip 布局按 2 的幂计算，非 2 的幂尺寸的语义 mip 写入返回 `InvalidInput`（生成函数本身按完整源像素盒覆盖处理任意尺寸）。普通 `/mip` 不满足 coverage/normal 语义，禁止用于上述通道。
+- RGBA8 通道：4 通道 PNG/TGA 由外部 TexConv 使用 `/RGBA:RGBA8` 转换，正确性基线是仅 base mip 的未压缩 RGBA8 `.Tex2D`；不启用普通 `/mip`，元数据必须如实声明单级 mip。
+- 8-bit Depth 离线：外部工具从深度通道 RGBA PNG/TGA 取 R 字节，写成单通道 8-bit 灰度 TGA，再以 `/gray /discard_alpha /R:R8` 转换；输出 R8 `.Tex2D` 仅 base mip，level0 必须与深度 R 通道一致（覆盖度 G 仅供捕获/元数据参考）。
+- 语义化 mip（如需）：ULRE 不再内置生成器；外部离线工具必须自行完成覆盖加权降采样：BaseColor/ShadedColor 只对有效覆盖像素平均 RGB、alpha 记录覆盖比例；Normal 只平均有效覆盖像素并在每级重新单位化（保留负 Z）；Material 用 BaseColor 覆盖排除透明像素；Emissive 保留 fresnel 加权；Depth 以 G 为覆盖加权 R 并重新量化为 R=深度、G=覆盖比例、B=0、A=255。写入 `.Tex2D` 的完整 mip 链须遵循引擎每级至少 8 字节的布局并通过 `DecodeTexture2DFromFileBytes` 验证；由于引擎 `.Tex2D` mip 布局按 2 的幂计算，非 2 的幂尺寸无法安全写入完整链。普通 `/mip` 不满足 coverage/normal 语义，禁止用于上述通道。
 
 ## 6. 运行时与所有权
 
-- 实时生成按请求在运行时执行，结果在当前场景经同一版本化 `ImpostorSnapshot` 立即使用；分帧执行不算失败。只有全部所需视角/通道 GPU 完成且读回/上传可见后才原子发布新快照；旧快照继续有效，直到引用释放。
+- 实时生成按请求在运行时执行，结果在当前场景经同一版本化 `ImpostorSnapshot` 立即使用；分帧执行不算失败。只有全部所需视角/通道在 GPU 完成渲染、compute shader 格式转换并直接写入目标 `Texture2DArray` 层后才原子发布新快照；旧快照继续有效，直到引用释放。实时路径不读回 CPU、不使用 CPU staging 上传、不写 `.Tex2D` 文件；`ImpostorCaptureRenderer::CaptureAll` 的 CPU 读回仅用于显式 PNG/TGA 导出与离线作者态捕获，不在生成作业热路径中调用。
 - 多观察视图通过 `ImpostorBillboardBatch::CreateView` 建立独立视图槽（独立实例行批次，共享同一快照纹理与 PBR 视图元数据），`BindView` 只启用当前绘制视图；同一对象在不同相机/RT 间交替绘制时各自行数据不互相覆盖。新视图默认未绑定，切换视图不重建纹理。
 - 运行时 `SetSnapshot` 仅在快照校验、句柄包装和全部视图批次绑定全部成功后替换；失败保留旧快照与绑定并返回原因（`ResourceNotReady`/`InvalidSpec`/`GpuFailed`）。替换成功后旧纹理句柄按 GPU 静默退休，已有相机的视图立即按新布局重选图层；未支持实例变换或资源未就绪的实例隐藏 Billboard 并标记 `fallback_to_model`，由调用方保留真实模型。范围外默认回退，`NearestEdge` 仅显式设置时近似。
 - 预烘焙通过受管纹理数组/资产加载所有通道；缺少任一必要通道、版本不符、GUID 错配、截断或资源未就绪时整体失败并回退真实模型，不采样部分数组。`ImpostorAssetLoader` 经受管资产索引读取 `.imp.fb` 并校验发布态字段，再在每个必需通道取得 `texarray:pack(<mount>):id:<array_guid>` 的受管 `TextureAsset` 句柄，由 `TextureStreamingSystem` 逐层流送；启动前核对数组契约（ID/尺寸/格式/mip/有序层 GUID）与烘焙通道一致，`Update()` 仅在必需通道全部整组 Ready 且底层纹理数组尺寸/层数/格式/mip 一致时事务性生成借用纹理的 `ImpostorSnapshot`（`borrowed_channels=true`，析构不销毁管理器拥有的纹理）。任一通道缺失/加载失败/契约不一致、取消或重启都丢弃半成品并保持原模型回退；取消后迟到完成不复活快照，可再次 `Start` 重试；`Shutdown`/析构放弃快照引用，不使在途受管数组操作悬挂。
@@ -133,4 +139,4 @@ PNG/TGA 只是作者态中间物；发布运行时只通过索引与烘焙资产
 
 I00 的固定夹具为 `res/FlightHelmet.ModelAsset/FlightHelmet.model`（6 个 Opaque PBR 材质）以及合成多材质/镂空模型（测试内创建）。单元测试核对视角方向、象限/极点/接缝、范围外策略和深度量化；GPU 测试核对通道、覆盖、遮挡、前向重光照、PNG/TGA 往返和发布加载。`TestImpostorLod`（CPU）核对双阈值配置、屏幕占比投影与主 pass 抑制/祖先继承/销毁清理；`TestImpostorLodGPU` 核对阈值迟滞往返、未就绪/无效配置回退、切换前后中心/尺度/朝向匹配、模型与 Billboard 可见性切换、网格不投射阴影及原模型阴影标志保持。
 
-`TestImpostorEndToEndGPU` 为阶段门禁：对 FlightHelmet 实测 2 种材质模式 × 4 种视角分布 × Depth 开/关的实时作业生成与通道/选层/可见渲染；并执行单条完整链路：实时生成并显示 → `ExportImpostorCapture` 输出 PNG/TGA+元数据 → 真实 `RunImpostorTexConv` 转 RGBA8 `.Tex2D` → 生成 `.texarray.toml`/`.impostor.toml` → 真实 `AssetBakeTool --sync-texarray/--sync-impostor/--check-impostor/--only-texarray/--only-impostor` 烘焙 → 仅复制运行态 `.Tex2D/.texarray.fb/.imp.fb` 与精简清单到隔离 release 根（无作者 TOML/PNG/TGA）→ `ImpostorAssetLoader` 经受管流送加载并渲染显示。缺层/损坏/错误契约、材料不支持、越界回退与取消由 `TestImpostorAsset`、`TestImpostorTexConv`、`TestImpostorAssetLoadGPU`、`TestImpostorFixedColorGPU`、`TestImpostorPbrCaptureGPU`、`TestImpostorBillboardGPU`、`TestImpostorLodGPU` 等同套件覆盖；回归命令：`ctest --test-dir build -C Release -R "^TestImpostor" --output-on-failure --timeout 300`。示例与离线流程见 `example/Impostor/README.md`。
+`TestImpostorGpuConvertGPU` 核对 `CaptureViewToTextures` 的纯 GPU/VRAM 转换：默认 RGBA8 与 RGB5A1（FixedColor、PBR+Depth）逐通道读回与 CPU 渲染参考对拍（RGB5A1 按硬件位序解码，5-bit 通道允许 ±1 量化误差），并验证作业层 RGB5A1 格式、字节预算（16-bit texel）及奇数宽度/未知格式拒绝。`TestImpostorEndToEndGPU` 为阶段门禁：对 FlightHelmet 实测 2 种材质模式 × 4 种视角分布 × Depth 开/关的实时作业生成与通道/选层/可见渲染（含一个 PBR+Depth 的 RGB5A1 快照渲染）；并执行单条链路：实时生成并显示（RGB5A1 固定色快照，确认无 `.Tex2D` 运行时输出）→ `ExportImpostorCapture` 输出 PNG/TGA+元数据 → 测试内本地 `.Tex2D` 夹具（真实离线 TexConv 转换属于 ULRE 外部工具链，不在运行时测试中）→ 生成 `.texarray.toml`/`.impostor.toml` → 真实 `AssetBakeTool --sync-texarray/--sync-impostor/--check-impostor/--only-texarray/--only-impostor` 烘焙 → 仅复制运行态 `.Tex2D/.texarray.fb/.imp.fb` 与精简清单到隔离 release 根（无作者 TOML/PNG/TGA）→ `ImpostorAssetLoader` 经受管流送加载并渲染显示。缺层/损坏/错误契约、材料不支持、越界回退与取消由 `TestImpostorAsset`、`TestImpostorAssetLoadGPU`、`TestImpostorFixedColorGPU`、`TestImpostorPbrCaptureGPU`、`TestImpostorBillboardGPU`、`TestImpostorLodGPU`、`TestImpostorLifecycleGPU` 等同套件覆盖；回归命令：`ctest --test-dir build -C Release -R "^TestImpostor" --output-on-failure --timeout 300`。示例与离线流程见 `example/Impostor/README.md`。

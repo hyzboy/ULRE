@@ -39,6 +39,14 @@ namespace hgl::scene::impostor
         Unorm8 = 1,
     };
 
+    /// 运行时快照纹理的 GPU 输出格式。生成路径在 VRAM 内由 compute shader
+    /// 直接转换到目标格式，不回读 CPU，也不写任何 .Tex2D 文件。
+    enum class ImpostorOutputFormat : uint8_t
+    {
+        RGBA8UN = 0,
+        RGB5A1 = 1,
+    };
+
     enum class ImpostorOutsidePolicy : uint8_t
     {
         FallbackToModel = 0,
@@ -96,6 +104,7 @@ namespace hgl::scene::impostor
         ImpostorMaterialMode mode = ImpostorMaterialMode::PBRSurface;
         ImpostorViewDistributionSpec views;
         ImpostorDepthEncoding depth = ImpostorDepthEncoding::None;
+        ImpostorOutputFormat output_format = ImpostorOutputFormat::RGBA8UN;
         uint32_t width = 256u;
         uint32_t height = 256u;
         float alpha_cutoff = 0.5f;
@@ -128,6 +137,16 @@ namespace hgl::scene::impostor
         case ImpostorViewDistribution::FullSphere: return "full_sphere";
         default: return "unknown";
         }
+    }
+
+    constexpr const char *GetImpostorOutputFormatName(const ImpostorOutputFormat format) noexcept
+    {
+        return format == ImpostorOutputFormat::RGB5A1 ? "rgb5a1" : "rgba8un";
+    }
+
+    constexpr uint32_t GetImpostorOutputBytesPerPixel(const ImpostorOutputFormat format) noexcept
+    {
+        return format == ImpostorOutputFormat::RGB5A1 ? 2u : 4u;
     }
 
     constexpr const char *GetImpostorChannelName(const ImpostorChannel channel) noexcept
@@ -184,6 +203,11 @@ HGL_ENUM_BEGIN(hgl::scene::impostor::ImpostorDepthEncoding)
     HGL_ENUM_ITEM_NAME(None, "none", "无深度")
     HGL_ENUM_ITEM_NAME(Unorm8, "unorm8", "8-bit UNORM 量化深度")
 HGL_ENUM_END(hgl::scene::impostor::ImpostorDepthEncoding)
+
+HGL_ENUM_BEGIN(hgl::scene::impostor::ImpostorOutputFormat)
+    HGL_ENUM_ITEM_NAME(RGBA8UN, "rgba8un", "RGBA8 UNORM 32-bit")
+    HGL_ENUM_ITEM_NAME(RGB5A1, "rgb5a1", "R5G5B5A1 UNORM 16-bit 打包")
+HGL_ENUM_END(hgl::scene::impostor::ImpostorOutputFormat)
 
 HGL_ENUM_BEGIN(hgl::scene::impostor::ImpostorChannel)
     HGL_ENUM_ITEM_NAME(ShadedColor, "shaded_color", "固定光照颜色")
