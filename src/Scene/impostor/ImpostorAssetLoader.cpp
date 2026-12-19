@@ -210,6 +210,7 @@ namespace hgl::scene::impostor
             spec.name = data.name;
             spec.mode = data.mode;
             spec.depth = data.depth;
+            spec.material_policy = data.material_policy;
             spec.views.distribution = data.view_distribution;
             spec.views.azimuth_count = data.azimuth_count;
             spec.views.elevation_count = data.elevation_count;
@@ -230,6 +231,9 @@ namespace hgl::scene::impostor
             spec.ambient_color[2] = data.ambient_color.z;
 
             snap->spec = spec;
+            snap->unit = data.schema == kImpostorAssetLegacySchema ? AnsiString("legacy") : data.unit;
+            snap->anchor = data.schema == kImpostorAssetLegacySchema
+                ? glm::vec3(0.0f) : glm::vec3(data.anchor.x, data.anchor.y, data.anchor.z);
             snap->layout.spec = spec.views;
             snap->layout.ring_count = data.ring_count;
             snap->layout.views.Reserve(data.views.GetCount());

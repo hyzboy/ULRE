@@ -164,6 +164,18 @@ fq             = "hgl::scene::impostor::ImpostorChannel"
 enum_meta      = true
 extern_include = "hgl/scene/impostor/ImpostorTypes.h"
 
+[[enum]]
+name           = "ImpostorStorageKind"
+fq             = "hgl::scene::impostor::ImpostorStorageKind"
+enum_meta      = true
+extern_include = "hgl/scene/impostor/ImpostorTypes.h"
+
+[[enum]]
+name           = "ImpostorMaterialPolicy"
+fq             = "hgl::scene::impostor::ImpostorMaterialPolicy"
+enum_meta      = true
+extern_include = "hgl/scene/impostor/ImpostorTypes.h"
+
 # 全局 SSBO 池类型：名字表在 `GlobalSSBOTypes.h` 末尾的登记块，
 # 与末尾的项数 `static_assert` 共用同一份真源。
 [[enum]]

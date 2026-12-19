@@ -322,7 +322,7 @@ uri = "pack(testimp):image/baseColor.Tex2D"
         bool ok = true;
         ImpostorSourceData source;
         AnsiString error;
-        const char *wrong_schema = R"toml(schema = 2
+        const char *wrong_schema = R"toml(schema = 3
 name = "Bad"
 mode = "fixed_color"
 view_distribution = "horizontal_ring"
@@ -339,6 +339,48 @@ array_uri = "texarray:pack(testimp):image/ChannelShaded"
         ok = Check(!ParseImpostorAssetSourceText(wrong_schema,
                     static_cast<int>(strlen(wrong_schema)), source, &error)
                 && !error.IsEmpty(), "wrong schema rejected") && ok;
+
+        const char *schema2_atlas = R"toml(schema = 2
+name = "AtlasOak"
+mode = "fixed_color"
+view_distribution = "horizontal_ring"
+azimuth_count = 4
+elevation_count = 1
+base_elevation_deg = 0.0
+width = 32
+height = 32
+alpha_cutoff = 0.5
+unit = "meter"
+anchor = [0.0, 0.0, -0.5]
+bounds_min = [-1.0, -1.0, -0.5]
+bounds_max = [1.0, 1.0, 3.5]
+
+[[dependencies]]
+kind = "model"
+uri = "res/oak.model"
+
+[[channels]]
+channel = "shaded_color"
+storage = "atlas_2d"
+array_uri = "tex2d:res/oak_atlas"
+atlas_columns = 2
+atlas_rows = 2
+)toml";
+        {
+            ImpostorSourceData parsed_atlas;
+            AnsiString parse_error;
+            const bool parsed = ParseImpostorAssetSourceText(schema2_atlas, static_cast<int>(strlen(schema2_atlas)),
+                                                            parsed_atlas, &parse_error);
+            ok = Check(parsed && parsed_atlas.schema == 2u
+                    && parsed_atlas.unit == "meter" && parsed_atlas.anchor.z == -0.5f
+                    && parsed_atlas.channels.GetCount() == 1
+                    && parsed_atlas.channels[0]->storage == ImpostorStorageKind::Atlas2D
+                    && parsed_atlas.channels[0]->atlas_columns == 2u
+                    && parsed_atlas.channels[0]->atlas_rows == 2u,
+                       "schema 2 hand-authored atlas, bounds, unit and anchor parsed") && ok;
+            if (!parsed)
+                GLogInfo("atlas parse error: %s", parse_error.c_str());
+        }
 
         const char *unknown_key = R"toml(schema = 1
 name = "Bad"
@@ -511,7 +553,7 @@ array_uri = "texarray:pack(testimp):image/ChannelShaded"
                     bad_baked, &error), "decode baked for schema case") && ok;
         if (ok)
         {
-            bad_baked.schema = 2u;
+            bad_baked.schema = 3u;
             ok = Check(!ValidateImpostorBakedData(bad_baked, &error),
                        "baked wrong schema rejected") && ok;
         }

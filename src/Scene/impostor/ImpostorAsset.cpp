@@ -298,9 +298,9 @@ namespace hgl::scene::impostor
                 "schema", "id", "name", "mode", "depth", "view_distribution",
                 "azimuth_count", "elevation_count", "base_elevation_deg",
                 "min_elevation_deg", "max_elevation_deg", "ring_count",
-                "width", "height", "alpha_cutoff", "light_direction", "light_color",
-                "ambient_color", "bounds_min", "bounds_max", "content_hash",
-                "dependencies", "views", "channels"
+                "width", "height", "alpha_cutoff", "material_policy", "unit", "anchor",
+                "light_direction", "light_color", "ambient_color", "bounds_min", "bounds_max",
+                "content_hash", "dependencies", "views", "channels"
             };
             for (int i = 0; i < root.GetFieldCount(); ++i)
             {
@@ -331,10 +331,11 @@ namespace hgl::scene::impostor
             if (!ParseTomlArrayKeys(&root, "views", kViewKeys, 13, error))
                 return false;
             static const char *kChannelKeys[] = {
-                "channel", "array_uri", "array_guid", "format", "width", "height",
-                "mipmaps", "mip_policy", "layer_count", "content_hash", "layers"
+                "channel", "storage", "array_uri", "atlas_columns", "atlas_rows", "array_guid",
+                "format", "width", "height", "mipmaps", "mip_policy", "layer_count",
+                "content_hash", "layers"
             };
-            if (!ParseTomlArrayKeys(&root, "channels", kChannelKeys, 11, error))
+            if (!ParseTomlArrayKeys(&root, "channels", kChannelKeys, 14, error))
                 return false;
             return true;
         }
@@ -493,9 +494,16 @@ namespace hgl::scene::impostor
                                     AnsiString *out_error)
     {
         ImpostorAssetError code = ImpostorAssetError::Ok;
-        if (source.schema != kImpostorAssetSchema)
+        if (source.schema < kImpostorAssetLegacySchema || source.schema > kImpostorAssetSchema)
             return Fail(code, ImpostorAssetError::InvalidSchema, out_error,
-                        "unsupported impostor asset schema (expected 1)");
+                        "unsupported impostor asset schema (expected 1..2)");
+        if (source.unit.IsEmpty() && source.schema >= kImpostorAssetSchema)
+            return Fail(code, ImpostorAssetError::InvalidSpec, out_error, "asset unit is empty");
+        if (!IsFiniteVec3(source.anchor))
+            return Fail(code, ImpostorAssetError::InvalidSpec, out_error, "asset anchor must be finite");
+        if (source.material_policy != ImpostorMaterialPolicy::Strict
+         && source.material_policy != ImpostorMaterialPolicy::ExplicitApproximate)
+            return Fail(code, ImpostorAssetError::InvalidSpec, out_error, "unsupported material policy");
         if (source.name.IsEmpty())
             return Fail(code, ImpostorAssetError::InvalidSpec, out_error, "impostor name is empty");
         if (source.mode != ImpostorMaterialMode::FixedColor
@@ -608,6 +616,22 @@ namespace hgl::scene::impostor
             if (ch->array_uri.IsEmpty())
                 return FailAt(code, ImpostorAssetError::InvalidSpec, out_error,
                               where.c_str(), "array_uri is empty");
+            if (ch->storage != ImpostorStorageKind::TextureArray && ch->storage != ImpostorStorageKind::Atlas2D)
+                return FailAt(code, ImpostorAssetError::InvalidSpec, out_error,
+                              where.c_str(), "unsupported texture storage kind");
+            if (ch->storage == ImpostorStorageKind::Atlas2D)
+            {
+                if (ch->atlas_columns == 0u || ch->atlas_rows == 0u
+                 || static_cast<uint64_t>(ch->atlas_columns) * ch->atlas_rows < static_cast<uint64_t>(view_count))
+                    return FailAt(code, ImpostorAssetError::InvalidSpec, out_error,
+                                  where.c_str(), "atlas grid does not cover all views");
+                if (ch->format == "r8un")
+                    return FailAt(code, ImpostorAssetError::UnsupportedChannel, out_error,
+                                  where.c_str(), "atlas_2d requires RGBA8 UNORM cells");
+            }
+            else if (ch->atlas_columns != 0u || ch->atlas_rows != 0u)
+                return FailAt(code, ImpostorAssetError::InvalidSpec, out_error,
+                              where.c_str(), "texture_array must not declare atlas grid");
             if (!ch->format.IsEmpty() && ch->format != GetImpostorChannelAssetFormat(ch->channel))
                 return FailAt(code, ImpostorAssetError::UnsupportedChannel, out_error,
                               where.c_str(), AnsiString("unsupported channel format: ") + ch->format);
@@ -911,6 +935,9 @@ namespace hgl::scene::impostor
         out.name = source.name;
         out.mode = source.mode;
         out.depth = source.depth;
+        out.material_policy = source.material_policy;
+        out.unit = source.schema == kImpostorAssetLegacySchema ? AnsiString("legacy") : source.unit;
+        out.anchor = source.schema == kImpostorAssetLegacySchema ? hgl::math::Vector3f(0.0f) : source.anchor;
         out.view_distribution = source.view_distribution;
         out.azimuth_count = source.azimuth_count;
         out.elevation_count = source.elevation_count;
@@ -958,6 +985,9 @@ namespace hgl::scene::impostor
             }
             ImpostorBakedChannel *dst = out.channels.Create();
             dst->channel = required[r];
+            dst->storage = src->storage;
+            dst->atlas_columns = src->atlas_columns;
+            dst->atlas_rows = src->atlas_rows;
             dst->array_guid = src->array_guid;
             dst->format = src->format;
             dst->width = src->width;
@@ -986,9 +1016,13 @@ namespace hgl::scene::impostor
                                    AnsiString *out_error)
     {
         ImpostorAssetError code = ImpostorAssetError::Ok;
-        if (baked.schema != kImpostorAssetSchema)
+        if (baked.schema < kImpostorAssetLegacySchema || baked.schema > kImpostorAssetSchema)
             return Fail(code, ImpostorAssetError::InvalidSchema, out_error,
-                        "unsupported baked impostor schema (expected 1)");
+                        "unsupported baked impostor schema (expected 1..2)");
+        if (baked.unit.IsEmpty() && baked.schema >= kImpostorAssetSchema)
+            return Fail(code, ImpostorAssetError::InvalidSpec, out_error, "baked asset unit is empty");
+        if (!IsFiniteVec3(baked.anchor))
+            return Fail(code, ImpostorAssetError::InvalidSpec, out_error, "invalid baked anchor");
         if (baked.id.IsEmpty() || !IsValidGuidText(baked.id))
             return Fail(code, ImpostorAssetError::InvalidSpec, out_error,
                         "baked impostor id is not a valid AssetID");
@@ -1059,6 +1093,17 @@ namespace hgl::scene::impostor
             if (ch->width != baked.width || ch->height != baked.height)
                 return FailAt(code, ImpostorAssetError::MetadataMismatch, out_error,
                               where.c_str(), "channel dimensions do not match asset");
+            if (ch->storage != ImpostorStorageKind::TextureArray && ch->storage != ImpostorStorageKind::Atlas2D)
+                return FailAt(code, ImpostorAssetError::InvalidSpec, out_error,
+                              where.c_str(), "unsupported texture storage kind");
+            if (ch->storage == ImpostorStorageKind::Atlas2D)
+            {
+                if (ch->atlas_columns == 0u || ch->atlas_rows == 0u
+                 || static_cast<uint64_t>(ch->atlas_columns) * ch->atlas_rows < static_cast<uint64_t>(view_count)
+                 || ch->format == "r8un")
+                    return FailAt(code, ImpostorAssetError::InvalidSpec, out_error,
+                                  where.c_str(), "invalid atlas grid or channel format");
+            }
             if (ch->mipmaps < 1u || !IsValidMipPolicy(ch->mip_policy))
                 return FailAt(code, ImpostorAssetError::MetadataMismatch, out_error,
                               where.c_str(), "invalid mip contract");

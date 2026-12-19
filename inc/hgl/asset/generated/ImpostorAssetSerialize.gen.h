@@ -51,16 +51,19 @@ namespace hgl::serialize
         static void Do(Archive &ar, Self &v)
         {
             ar.Field(1, "channel", v.channel);
-            ar.Field(2, "array_uri", v.array_uri);
-            ar.Field(3, "array_guid", v.array_guid);
-            ar.Field(4, "format", v.format);
-            ar.Field(5, "width", v.width);
-            ar.Field(6, "height", v.height);
-            ar.Field(7, "mipmaps", v.mipmaps);
-            ar.Field(8, "mip_policy", v.mip_policy);
-            ar.Field(9, "layer_count", v.layer_count);
-            ar.Field(10, "content_hash", v.content_hash);
-            ar.Field(11, "layers", v.layers);
+            ar.Field(2, "storage", v.storage);
+            ar.Field(3, "array_uri", v.array_uri);
+            ar.Field(4, "atlas_columns", v.atlas_columns);
+            ar.Field(5, "atlas_rows", v.atlas_rows);
+            ar.Field(6, "array_guid", v.array_guid);
+            ar.Field(7, "format", v.format);
+            ar.Field(8, "width", v.width);
+            ar.Field(9, "height", v.height);
+            ar.Field(10, "mipmaps", v.mipmaps);
+            ar.Field(11, "mip_policy", v.mip_policy);
+            ar.Field(12, "layer_count", v.layer_count);
+            ar.Field(13, "content_hash", v.content_hash);
+            ar.Field(14, "layers", v.layers);
         }
         static const hgl::asset::ClassMetaInfo *Meta()
         { return &hgl::asset::generated::Class_ImpostorSourceChannel; }
@@ -113,15 +116,18 @@ namespace hgl::serialize
             ar.Field(13, "width", v.width);
             ar.Field(14, "height", v.height);
             ar.Field(15, "alpha_cutoff", v.alpha_cutoff);
-            ar.Field(16, "light_direction", v.light_direction);
-            ar.Field(17, "light_color", v.light_color);
-            ar.Field(18, "ambient_color", v.ambient_color);
-            ar.Field(19, "bounds_min", v.bounds_min);
-            ar.Field(20, "bounds_max", v.bounds_max);
-            ar.Field(21, "content_hash", v.content_hash);
-            ar.Field(22, "dependencies", v.dependencies);
-            ar.Field(23, "views", v.views);
-            ar.Field(24, "channels", v.channels);
+            ar.Field(16, "material_policy", v.material_policy);
+            ar.Field(17, "unit", v.unit);
+            ar.Field(18, "anchor", v.anchor);
+            ar.Field(19, "light_direction", v.light_direction);
+            ar.Field(20, "light_color", v.light_color);
+            ar.Field(21, "ambient_color", v.ambient_color);
+            ar.Field(22, "bounds_min", v.bounds_min);
+            ar.Field(23, "bounds_max", v.bounds_max);
+            ar.Field(24, "content_hash", v.content_hash);
+            ar.Field(25, "dependencies", v.dependencies);
+            ar.Field(26, "views", v.views);
+            ar.Field(27, "channels", v.channels);
         }
         static const hgl::asset::ClassMetaInfo *Meta()
         { return &hgl::asset::generated::Class_ImpostorSourceData; }
@@ -148,17 +154,20 @@ namespace hgl::serialize
         static void Do(Archive &ar, Self &v)
         {
             ar.Field(1, "channel", v.channel);
-            ar.Field(2, "array_guid", v.array_guid);
-            ar.Field(3, "format", v.format);
-            ar.Field(4, "width", v.width);
-            ar.Field(5, "height", v.height);
-            ar.Field(6, "mipmaps", v.mipmaps);
-            ar.Field(7, "mip_policy", v.mip_policy);
-            ar.Field(8, "semantic", v.semantic);
-            ar.Field(9, "color_space", v.color_space);
-            ar.Field(10, "encoding", v.encoding);
-            ar.Field(11, "layer_count", v.layer_count);
-            ar.Field(12, "layers", v.layers);
+            ar.Field(2, "storage", v.storage);
+            ar.Field(3, "atlas_columns", v.atlas_columns);
+            ar.Field(4, "atlas_rows", v.atlas_rows);
+            ar.Field(5, "array_guid", v.array_guid);
+            ar.Field(6, "format", v.format);
+            ar.Field(7, "width", v.width);
+            ar.Field(8, "height", v.height);
+            ar.Field(9, "mipmaps", v.mipmaps);
+            ar.Field(10, "mip_policy", v.mip_policy);
+            ar.Field(11, "semantic", v.semantic);
+            ar.Field(12, "color_space", v.color_space);
+            ar.Field(13, "encoding", v.encoding);
+            ar.Field(14, "layer_count", v.layer_count);
+            ar.Field(15, "layers", v.layers);
         }
         static const hgl::asset::ClassMetaInfo *Meta()
         { return &hgl::asset::generated::Class_ImpostorBakedChannel; }
@@ -186,13 +195,16 @@ namespace hgl::serialize
             ar.Field(13, "width", v.width);
             ar.Field(14, "height", v.height);
             ar.Field(15, "alpha_cutoff", v.alpha_cutoff);
-            ar.Field(16, "light_direction", v.light_direction);
-            ar.Field(17, "light_color", v.light_color);
-            ar.Field(18, "ambient_color", v.ambient_color);
-            ar.Field(19, "bounds_min", v.bounds_min);
-            ar.Field(20, "bounds_max", v.bounds_max);
-            ar.Field(21, "views", v.views);
-            ar.Field(22, "channels", v.channels);
+            ar.Field(16, "material_policy", v.material_policy);
+            ar.Field(17, "unit", v.unit);
+            ar.Field(18, "anchor", v.anchor);
+            ar.Field(19, "light_direction", v.light_direction);
+            ar.Field(20, "light_color", v.light_color);
+            ar.Field(21, "ambient_color", v.ambient_color);
+            ar.Field(22, "bounds_min", v.bounds_min);
+            ar.Field(23, "bounds_max", v.bounds_max);
+            ar.Field(24, "views", v.views);
+            ar.Field(25, "channels", v.channels);
         }
         static const hgl::asset::ClassMetaInfo *Meta()
         { return &hgl::asset::generated::Class_ImpostorBakedData; }

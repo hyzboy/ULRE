@@ -8,6 +8,28 @@
 namespace hgl::scene::impostor
 {
     inline constexpr uint32_t kImpostorSpecSchema = 1u;
+
+    enum class ImpostorStorageKind : uint8_t
+    {
+        TextureArray = 0,
+        Atlas2D = 1,
+    };
+
+    enum class ImpostorMaterialPolicy : uint8_t
+    {
+        Strict = 0,
+        ExplicitApproximate = 1,
+    };
+
+    inline constexpr const char *GetImpostorStorageKindName(ImpostorStorageKind kind) noexcept
+    {
+        return kind == ImpostorStorageKind::Atlas2D ? "atlas_2d" : "texture_array";
+    }
+
+    inline constexpr const char *GetImpostorMaterialPolicyName(ImpostorMaterialPolicy policy) noexcept
+    {
+        return policy == ImpostorMaterialPolicy::ExplicitApproximate ? "explicit_approximate" : "strict";
+    }
     inline constexpr uint32_t kImpostorViewLimit = 2048u;
     inline constexpr uint32_t kImpostorChannelCount = 6u;
 
@@ -129,6 +151,7 @@ namespace hgl::scene::impostor
         ImpostorDepthEncoding depth = ImpostorDepthEncoding::None;
         ImpostorGenerationStrategy strategy = ImpostorGenerationStrategy::Full;
         uint64_t source_version = 1u;
+        ImpostorMaterialPolicy material_policy = ImpostorMaterialPolicy::Strict;
         ImpostorOutputFormat channel_formats[kImpostorChannelCount] = {
             ImpostorOutputFormat::RGBA8UN,
             ImpostorOutputFormat::RGBA8UN,
@@ -272,6 +295,16 @@ HGL_ENUM_BEGIN(hgl::scene::impostor::ImpostorOutputFormat)
     HGL_ENUM_ITEM_NAME(RGB5A1, "rgb5a1", "R5G5B5A1 UNORM 16-bit 打包")
     HGL_ENUM_ITEM_NAME(R8UN, "r8un", "R8 UNORM 8-bit 单通道")
 HGL_ENUM_END(hgl::scene::impostor::ImpostorOutputFormat)
+
+HGL_ENUM_BEGIN(hgl::scene::impostor::ImpostorStorageKind)
+    HGL_ENUM_ITEM_NAME(TextureArray, "texture_array", "纹理数组逐层存储")
+    HGL_ENUM_ITEM_NAME(Atlas2D, "atlas_2d", "二维纹理图集")
+HGL_ENUM_END(hgl::scene::impostor::ImpostorStorageKind)
+
+HGL_ENUM_BEGIN(hgl::scene::impostor::ImpostorMaterialPolicy)
+    HGL_ENUM_ITEM_NAME(Strict, "strict", "不支持的高级材质字段明确拒绝")
+    HGL_ENUM_ITEM_NAME(ExplicitApproximate, "explicit_approximate", "显式允许有损近似")
+HGL_ENUM_END(hgl::scene::impostor::ImpostorMaterialPolicy)
 
 HGL_ENUM_BEGIN(hgl::scene::impostor::ImpostorChannel)
     HGL_ENUM_ITEM_NAME(ShadedColor, "shaded_color", "固定光照颜色")

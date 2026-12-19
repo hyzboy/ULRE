@@ -9,7 +9,8 @@
 
 namespace hgl::scene::impostor
 {
-    inline constexpr uint32_t kImpostorAssetSchema = 1u;
+    inline constexpr uint32_t kImpostorAssetSchema = 2u;
+    inline constexpr uint32_t kImpostorAssetLegacySchema = 1u;
     inline constexpr os_char kImpostorAssetSourceExtension[] = OS_TEXT(".impostor.toml");
     inline constexpr os_char kImpostorAssetBakedExtension[] = OS_TEXT(".imp.fb");
 
@@ -40,7 +41,13 @@ namespace hgl::scene::impostor
         HGL_PROPERTY(EditAnywhere, Category = "Impostor")
         ImpostorChannel channel = ImpostorChannel::ShadedColor;
         HGL_PROPERTY(EditAnywhere, Category = "Impostor")
+        ImpostorStorageKind storage = ImpostorStorageKind::TextureArray;
+        HGL_PROPERTY(EditAnywhere, Category = "Impostor")
         AnsiString array_uri;
+        HGL_PROPERTY(EditAnywhere, Category = "Impostor")
+        uint32_t atlas_columns = 0u;
+        HGL_PROPERTY(EditAnywhere, Category = "Impostor")
+        uint32_t atlas_rows = 0u;
         HGL_PROPERTY(ReadOnly, Category = "Generated")
         AnsiString array_guid;
         HGL_PROPERTY(ReadOnly, Category = "Generated")
@@ -113,6 +120,12 @@ namespace hgl::scene::impostor
         HGL_PROPERTY(EditAnywhere, Category = "Impostor")
         float alpha_cutoff = 0.5f;
         HGL_PROPERTY(EditAnywhere, Category = "Impostor")
+        ImpostorMaterialPolicy material_policy = ImpostorMaterialPolicy::Strict;
+        HGL_PROPERTY(EditAnywhere, Category = "Impostor")
+        AnsiString unit = "meter";
+        HGL_PROPERTY(EditAnywhere, Category = "Impostor")
+        hgl::math::Vector3f anchor = { 0.0f, 0.0f, 0.0f };
+        HGL_PROPERTY(EditAnywhere, Category = "Impostor")
         hgl::math::Vector3f light_direction = { 0.2f, 0.7f, 0.68f };
         HGL_PROPERTY(EditAnywhere, Category = "Impostor")
         hgl::math::Vector3f light_color = { 1.0f, 0.98f, 0.94f };
@@ -140,6 +153,9 @@ namespace hgl::scene::impostor
     struct HGL_ASSET_STRUCT ImpostorBakedChannel
     {
         ImpostorChannel channel = ImpostorChannel::ShadedColor;
+        ImpostorStorageKind storage = ImpostorStorageKind::TextureArray;
+        uint32_t atlas_columns = 0u;
+        uint32_t atlas_rows = 0u;
         AnsiString array_guid;
         AnsiString format;
         uint32_t width = 0u;
@@ -171,6 +187,9 @@ namespace hgl::scene::impostor
         uint32_t width = 0u;
         uint32_t height = 0u;
         float alpha_cutoff = 0.0f;
+        ImpostorMaterialPolicy material_policy = ImpostorMaterialPolicy::Strict;
+        AnsiString unit;
+        hgl::math::Vector3f anchor = {};
         hgl::math::Vector3f light_direction = {};
         hgl::math::Vector3f light_color = {};
         hgl::math::Vector3f ambient_color = {};

@@ -33,6 +33,8 @@ namespace hgl::scene::impostor
         ImpostorGenerateSpec spec;
         ImpostorViewLayout layout;
         ImpostorBounds bounds;
+        AnsiString unit = "model_unit";
+        glm::vec3 anchor{ 0.0f };
         ValueArray<ImpostorViewFraming> framings;
         ValueArray<ImpostorViewState> view_states;
         AnsiString resolved_model_path;

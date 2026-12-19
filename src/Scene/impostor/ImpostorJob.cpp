@@ -414,6 +414,7 @@ namespace hgl::scene::impostor
             const ImpostorGenerateSpec &sa = a.spec;
             const ImpostorGenerateSpec &sb = b.spec;
             if (sa.source_version != sb.source_version || sa.mode != sb.mode || sa.depth != sb.depth
+             || sa.material_policy != sb.material_policy || sa.strategy != sb.strategy
              || sa.views.distribution != sb.views.distribution
              || sa.views.azimuth_count != sb.views.azimuth_count
              || sa.views.elevation_count != sb.views.elevation_count
@@ -449,6 +450,8 @@ namespace hgl::scene::impostor
             version->spec = building->spec;
             version->layout = building->layout;
             version->bounds = building->bounds;
+            version->unit = building->unit;
+            version->anchor = building->anchor;
             version->framings = building->framings;
             version->resolved_model_path = building->resolved_model_path;
             version->owner = building->owner;
@@ -809,6 +812,7 @@ namespace hgl::scene::impostor
           << static_cast<uint8_t>(spec.mode)
           << static_cast<uint8_t>(spec.depth)
           << static_cast<uint8_t>(spec.strategy)
+          << static_cast<uint8_t>(spec.material_policy)
           << spec.source_version
           << static_cast<uint8_t>(spec.views.distribution)
           << spec.views.azimuth_count
