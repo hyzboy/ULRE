@@ -1,0 +1,207 @@
+#include<hgl/app/AppFramework.h>
+#include<hgl/ecs/core/Context.h>
+#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/impostor/ImpostorJob.h>
+#include<hgl/vk/VKTexture.h>
+#include<hgl/log/Log.h>
+#include<hgl/log/Logger.h>
+#include<hgl/type/Smart.h>
+
+using namespace hgl;
+using namespace hgl::app;
+using namespace hgl::scene;
+using namespace hgl::scene::impostor;
+
+namespace
+{
+    bool Check(const bool ok, const char *what)
+    {
+        if (!ok) GLogError("[ImpostorJobGPU] %s", what);
+        return ok;
+    }
+
+    ImpostorGenerateSpec MakeFlightSpec(const ImpostorMaterialMode mode, const uint32_t views, const char *name)
+    {
+        ImpostorGenerateSpec spec;
+        spec.schema = kImpostorSpecSchema;
+        spec.name = name;
+        spec.mode = mode;
+        spec.depth = ImpostorDepthEncoding::Unorm8;
+        spec.views.distribution = ImpostorViewDistribution::HorizontalRing;
+        spec.views.azimuth_count = views;
+        spec.width = 64u;
+        spec.height = 64u;
+        spec.light_direction[0] = 0.2f;
+        spec.light_direction[1] = 0.7f;
+        spec.light_direction[2] = 0.68f;
+        spec.light_color[0] = 1.0f; spec.light_color[1] = 0.98f; spec.light_color[2] = 0.94f;
+        spec.ambient_color[0] = 0.22f; spec.ambient_color[1] = 0.24f; spec.ambient_color[2] = 0.28f;
+        return spec;
+    }
+
+    ImpostorJobRequest MakeRequest(const ImpostorGenerateSpec &spec, const uint32_t views_per_step = 1u)
+    {
+        ImpostorJobRequest request;
+        request.spec = spec;
+        request.model_uri = "pack(res):FlightHelmet.ModelAsset/FlightHelmet.model";
+        request.views_per_step = views_per_step;
+        request.max_bytes = 64ull * 1024ull * 1024ull;
+        return request;
+    }
+}
+
+int main()
+{
+    hgl::logger::InitLogger(OS_TEXT("TestImpostorJobGPU"));
+    AppFramework app(OS_TEXT("TestImpostorJobGPU"));
+    if (!app.Init(64, 64))
+    {
+        GLogWarning("[ImpostorJobGPU] no Vulkan device; skipping");
+        (void)app.Close();
+        return 77;
+    }
+
+    bool ok = true;
+    GraphicsContext *gc = app.GetECSContext() ? app.GetECSContext()->Environment().GetGraphicsContext() : nullptr;
+    ok = Check(gc != nullptr, "graphics context") && ok;
+
+    if (ok)
+    {
+        ImpostorJobManager manager(gc);
+        manager.SetBudget(128ull * 1024ull * 1024ull, 2u);
+
+        const ImpostorGenerateSpec fixed_spec = MakeFlightSpec(ImpostorMaterialMode::FixedColor, 4u, "JobFixed");
+        ImpostorJobRequest fixed_request = MakeRequest(fixed_spec, 1u);
+        ImpostorStatusReason reason = ImpostorStatusReason::None;
+        const uint64_t job = manager.Submit(fixed_request, &reason);
+        ok = Check(job != 0u && reason == ImpostorStatusReason::None, "submit fixed-color job") && ok;
+        ImpostorJobInfo info;
+        ok = Check(manager.GetJob(job, info), "query submitted job") && ok;
+        ok = Check(info.status == ImpostorStatus::Queued && info.total_views == 4u && info.completed_views == 0u, "job starts queued") && ok;
+        ok = Check(!info.has_snapshot && !manager.HasPublishedSnapshot("JobFixed"), "no early snapshot") && ok;
+
+        ok = Check(manager.Step() == 1u, "step advances active job") && ok;
+        ok = Check(manager.GetJob(job, info), "query capturing job") && ok;
+        ok = Check(info.status == ImpostorStatus::Capturing && info.completed_views == 1u, "progress after first step") && ok;
+        ok = Check(!info.has_snapshot && !manager.HasPublishedSnapshot("JobFixed"), "no partial snapshot") && ok;
+
+        ok = Check(manager.Cancel(job), "cancel active job") && ok;
+        ok = Check(manager.GetJob(job, info), "query cancelled job") && ok;
+        ok = Check(info.status == ImpostorStatus::Cancelled && info.reason == ImpostorStatusReason::Cancelled, "cancelled state") && ok;
+        ok = Check(!info.has_snapshot && !manager.HasPublishedSnapshot("JobFixed"), "cancel does not publish") && ok;
+        ok = Check(manager.Step() == 0u && manager.ActiveJobCount() == 0u, "cancelled job inactive") && ok;
+        ok = Check(!manager.Cancel(job), "cannot cancel terminal job") && ok;
+
+        uint64_t retry_job = 0u;
+        ImpostorStatusReason retry_reason = ImpostorStatusReason::None;
+        ok = Check(manager.Retry(job, &retry_job, &retry_reason) && retry_job != 0u, "retry cancelled job") && ok;
+        for (int i = 0; i < 4 && ok; ++i)
+            ok = Check(manager.Step() == 1u, "step retry job") && ok;
+        ok = Check(manager.GetJob(retry_job, info), "query ready retry job") && ok;
+        ok = Check(info.status == ImpostorStatus::Ready && info.reason == ImpostorStatusReason::None
+                && info.completed_views == 4u && info.has_snapshot, "ready after all views") && ok;
+        ok = Check(manager.ActiveJobCount() == 0u && manager.ActiveEstimatedBytes() == 0u, "budget released after completion") && ok;
+
+        SharedPtr<ImpostorSnapshot> snapshot = manager.GetPublishedSnapshot("JobFixed");
+        ok = Check(snapshot && snapshot->IsValid(), "published snapshot valid") && ok;
+        if (snapshot)
+        {
+            ok = Check(snapshot->job_id == retry_job && snapshot->layout.views.GetCount() == 4, "snapshot identity") && ok;
+            ok = Check(snapshot->HasChannel(ImpostorChannel::ShadedColor)
+                    && snapshot->HasChannel(ImpostorChannel::Depth)
+                    && !snapshot->HasChannel(ImpostorChannel::BaseColor), "fixed snapshot channels") && ok;
+            vk::Texture2DArray *shaded = snapshot->GetChannelTexture(ImpostorChannel::ShadedColor);
+            vk::Texture2DArray *depth = snapshot->GetChannelTexture(ImpostorChannel::Depth);
+            ok = Check(shaded && depth, "snapshot channel textures") && ok;
+            if (shaded)
+                ok = Check(shaded->GetWidth() == 64u && shaded->GetHeight() == 64u && shaded->GetLayer() == 4u
+                        && shaded->GetFormat() == PF_RGBA8UN, "shaded array metadata") && ok;
+            if (depth)
+                ok = Check(depth->GetLayer() == 4u && depth->GetFormat() == PF_RGBA8UN, "depth array metadata") && ok;
+            ok = Check(snapshot->GetTextureBytes() == 64ull * 64ull * 4ull * 4ull * 2ull, "snapshot texture byte accounting") && ok;
+        }
+
+        // Replacing a published snapshot keeps old held snapshot valid.
+        ImpostorGenerateSpec lit_spec = fixed_spec;
+        lit_spec.light_color[0] = 0.2f; lit_spec.light_color[1] = 0.4f; lit_spec.light_color[2] = 1.0f;
+        ImpostorJobRequest lit_request = MakeRequest(lit_spec, 2u);
+        const uint64_t replace_job = manager.Submit(lit_request, &reason);
+        ok = Check(replace_job != 0u, "submit replacement job") && ok;
+        ok = Check(manager.GetPublishedSnapshot("JobFixed") == snapshot, "old snapshot remains published while capturing") && ok;
+        ok = Check(manager.Step() == 1u, "replacement step 1") && ok;
+        ok = Check(manager.GetPublishedSnapshot("JobFixed") == snapshot, "old snapshot remains during in-flight") && ok;
+        ok = Check(manager.Step() == 1u, "replacement step 2") && ok;
+        SharedPtr<ImpostorSnapshot> replacement = manager.GetPublishedSnapshot("JobFixed");
+        ok = Check(replacement && replacement->IsValid() && replacement->snapshot_id != snapshot->snapshot_id, "replacement published atomically") && ok;
+        ok = Check(snapshot->IsValid() && snapshot->GetChannelTexture(ImpostorChannel::ShadedColor) != nullptr, "old snapshot remains usable") && ok;
+
+        // PBR job and two concurrent duplicate jobs with bounded active count.
+        manager.SetBudget(256ull * 1024ull * 1024ull, 2u);
+        const ImpostorGenerateSpec pbr_spec = MakeFlightSpec(ImpostorMaterialMode::PBRSurface, 2u, "JobPbr");
+        ImpostorJobRequest pbr_request = MakeRequest(pbr_spec, 1u);
+        pbr_request.spec.width = 32u; pbr_request.spec.height = 32u;
+        const uint64_t pbr_job = manager.Submit(pbr_request, &reason);
+        ok = Check(pbr_job != 0u, "submit PBR job") && ok;
+        ok = Check(manager.Step() == 1u, "PBR step 1") && ok;
+        ok = Check(manager.GetJob(pbr_job, info) && info.completed_views == 1u && !info.has_snapshot, "PBR partial") && ok;
+        ok = Check(manager.Step() == 1u, "PBR step 2") && ok;
+        ok = Check(manager.GetJob(pbr_job, info) && info.status == ImpostorStatus::Ready && info.has_snapshot, "PBR ready") && ok;
+        SharedPtr<ImpostorSnapshot> pbr_snap = manager.GetPublishedSnapshot("JobPbr");
+        ok = Check(pbr_snap && pbr_snap->IsValid()
+                && pbr_snap->HasChannel(ImpostorChannel::BaseColor)
+                && pbr_snap->HasChannel(ImpostorChannel::Normal)
+                && pbr_snap->HasChannel(ImpostorChannel::Material)
+                && pbr_snap->HasChannel(ImpostorChannel::Emissive)
+                && pbr_snap->HasChannel(ImpostorChannel::Depth), "PBR snapshot channels") && ok;
+
+        // Duplicate requests with independent identities and bounded active jobs.
+        manager.SetBudget(256ull * 1024ull * 1024ull, 2u);
+        ImpostorGenerateSpec dup_spec = pbr_spec;
+        dup_spec.name = "JobDup";
+        ImpostorJobRequest dup_request = MakeRequest(dup_spec, 2u);
+        dup_request.spec.width = 32u; dup_request.spec.height = 32u;
+        const uint64_t dup_a = manager.Submit(dup_request, &reason);
+        const uint64_t dup_b = manager.Submit(dup_request, &reason);
+        ok = Check(dup_a != 0u && dup_b != 0u && dup_a != dup_b, "duplicate requests get distinct jobs") && ok;
+        const uint64_t dup_c = manager.Submit(dup_request, &reason);
+        ok = Check(dup_c == 0u && reason == ImpostorStatusReason::OutOfMemory, "active job budget enforced") && ok;
+        ok = Check(manager.Step() == 2u, "step advances both duplicate jobs") && ok;
+        ok = Check(manager.GetJob(dup_a, info) && info.status == ImpostorStatus::Ready && info.has_snapshot, "duplicate A ready") && ok;
+        ok = Check(manager.GetJob(dup_b, info) && info.status == ImpostorStatus::Ready && info.has_snapshot, "duplicate B ready") && ok;
+        SharedPtr<ImpostorSnapshot> dup_snap = manager.GetPublishedSnapshot("JobDup");
+        ok = Check(dup_snap && dup_snap->IsValid(), "duplicate latest snapshot valid") && ok;
+
+        // Request validation and failure diagnostics.
+        ImpostorJobRequest zero_step = MakeRequest(fixed_spec, 0u);
+        ok = Check(manager.Submit(zero_step, &reason) == 0u && reason == ImpostorStatusReason::InvalidSpec, "zero views_per_step rejected") && ok;
+        ImpostorJobRequest too_big = MakeRequest(fixed_spec, 1u);
+        too_big.max_bytes = 16u;
+        ok = Check(manager.Submit(too_big, &reason) == 0u && reason == ImpostorStatusReason::OutOfMemory, "per-job memory budget enforced") && ok;
+
+        ImpostorGenerateSpec missing_spec = fixed_spec;
+        missing_spec.name = "JobMissing";
+        ImpostorJobRequest missing_request = MakeRequest(missing_spec, 1u);
+        missing_request.model_uri = "pack(res):NoSuchModel.model";
+        const uint64_t missing_job = manager.Submit(missing_request, &reason);
+        ok = Check(missing_job != 0u, "submit missing-model job") && ok;
+        ok = Check(manager.Step() == 1u, "advance missing-model job") && ok;
+        ok = Check(manager.GetJob(missing_job, info), "query failed job") && ok;
+        ok = Check(info.status == ImpostorStatus::Failed && info.reason == ImpostorStatusReason::IoFailed
+                && !info.has_snapshot && !manager.HasPublishedSnapshot("JobMissing"), "missing model fails without publish") && ok;
+
+        // Manager scope destruction with active work must not publish or leave dangling resources.
+        {
+            ImpostorJobManager scoped(gc);
+            ImpostorGenerateSpec live_spec = fixed_spec;
+            live_spec.name = "JobShutdown";
+            ImpostorJobRequest live_request = MakeRequest(live_spec, 1u);
+            const uint64_t live_job = scoped.Submit(live_request, &reason);
+            ok = Check(live_job != 0u && scoped.Step() == 1u, "scoped job active") && ok;
+            ok = Check(scoped.ActiveJobCount() == 1u, "scoped job still active") && ok;
+        }
+    }
+
+    ok = Check(app.Close().IsTerminalSuccess(), "application close") && ok;
+    GLogInfo(u8"[ImpostorJobGPU] %s", ok ? u8"PASSED" : u8"FAILED");
+    return ok ? 0 : 1;
+}
