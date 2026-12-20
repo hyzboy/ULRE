@@ -688,6 +688,32 @@ namespace hgl::ecs
         }
     }
 
+    uint32_t GPUCullSystem::ReconcileModelBatchDemandBindings(
+        const uint32_t pass_index, const uint32_t *active_entity_indices,
+        const uint32_t active_count)
+    {
+        uint32_t released = 0u;
+        for (int i = model_batch_demand_bindings_.GetCount() - 1; i >= 0; --i)
+        {
+            const ModelBatchDemandBinding &binding = model_batch_demand_bindings_[i];
+            if (binding.pass != pass_index)
+                continue;
+            bool active = false;
+            for (uint32_t a = 0u; a < active_count; ++a)
+                if (active_entity_indices && active_entity_indices[a] == binding.entity)
+                {
+                    active = true;
+                    break;
+                }
+            if (active)
+                continue;
+            model_batch_demand_tickets_.Release(binding.ticket);
+            model_batch_demand_bindings_.Delete(i, 1);
+            ++released;
+        }
+        return released;
+    }
+
     bool GPUCullSystem::ReleaseModelBatchDemandTicket(const uint64_t ticket)
     {
         if (ticket == 0u || !model_batch_demand_tickets_.Release(ticket))
@@ -723,7 +749,10 @@ namespace hgl::ecs
         }
         const uint64_t ticket = model_batch_demand_tickets_.GetOrCreate(key);
         if (ticket == 0u)
+        {
+            ++model_batch_demand_ticket_refusals_;
             return false;
+        }
         ModelBatchDemandBinding binding{};
         binding.pass = pass_index;
         binding.entity = entity_index;

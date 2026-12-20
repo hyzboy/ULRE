@@ -1525,6 +1525,24 @@ int main()
                                             && full_packet.header.requested_count == 0u
                                             && full_packet.header.flags == (scene::impostor::kImpostorDemandWireVersion << scene::impostor::kImpostorDemandWireVersionShift),
                                                "G3 fully ready layers request nothing") && ok;
+
+                                    // R4 ticket reconciliation: slots absent from the active
+                                    // entity set release their bindings; a later render reacquires.
+                                    const uint32_t tickets_before = g3_full_cull
+                                        ? g3_full_cull->GetActiveModelBatchDemandTicketCount() : 0u;
+                                    const uint32_t reconciled = g3_full_cull
+                                        ? g3_full_cull->ReconcileModelBatchDemandBindings(
+                                              0u, nullptr, 0u)
+                                        : 0u;
+                                    const uint32_t tickets_after = g3_full_cull
+                                        ? g3_full_cull->GetActiveModelBatchDemandTicketCount() : 0u;
+                                    GLogInfo("[ImpostorGpuBatchGPU] r4 tickets before=%u released=%u after=%u refusals=%llu",
+                                             tickets_before, reconciled, tickets_after,
+                                             (unsigned long long)(g3_full_cull
+                                                ? g3_full_cull->GetModelBatchDemandTicketRefusalCount() : 0u));
+                                    ok = Check(tickets_before > 0u && reconciled == tickets_before
+                                            && tickets_after == 0u,
+                                               "R4 absent entities reconcile and release demand bindings") && ok;
                                 }
 
                                 // E1: diagnostic consumer submits the managed GPU proxy rows and

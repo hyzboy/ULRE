@@ -467,6 +467,15 @@ namespace hgl::ecs
         {
             return model_batch_demand_tickets_.GetActiveCount();
         }
+        /// Releases demand bindings for slots not present in the current active
+        /// entity index set. Returns the number of released bindings.
+        uint32_t ReconcileModelBatchDemandBindings(uint32_t pass_index,
+                                                   const uint32_t *active_entity_indices,
+                                                   uint32_t active_count);
+        uint64_t GetModelBatchDemandTicketRefusalCount() const
+        {
+            return model_batch_demand_ticket_refusals_;
+        }
         /// Diagnostic readback of one bounded demand packet (<=16 per frame, 320B each).
         bool ReadbackModelBatchDemandPacket(uint32_t slot, uint32_t packet_index,
                                             scene::impostor::ImpostorDemandPacket &out) const;
@@ -920,6 +929,7 @@ namespace hgl::ecs
         uint64_t model_batch_shadow_observation_sequence_ = 0u;
         ValueArray<ModelBatchDemandBinding> model_batch_demand_bindings_;
         scene::impostor::ImpostorDemandTicketRegistry model_batch_demand_tickets_;
+        uint64_t model_batch_demand_ticket_refusals_ = 0u;
         bool AcquireModelBatchDemandTicket(
             uint32_t pass_index, uint32_t entity_index,
             const scene::impostor::ImpostorDemandSubscriptionKey &key,

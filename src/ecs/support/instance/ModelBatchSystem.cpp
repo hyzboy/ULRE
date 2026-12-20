@@ -537,6 +537,7 @@ namespace hgl::ecs
 
         ValueArray<GPUInstancedModelBatchComponent *> batches;
         context->GetComponents<GPUInstancedModelBatchComponent>(batches);
+        ValueArray<uint32_t> active_demand_entities;
         for (int i = 0; i < batches.GetCount(); ++i)
         {
             GPUInstancedModelBatchComponent *batch = batches[i];
@@ -547,6 +548,7 @@ namespace hgl::ecs
             const uint32_t entity_index = static_cast<uint32_t>(eid.index);
             if (entity_index >= scene::kModelExpansionBatchDescCount)
                 continue;
+            active_demand_entities.Add(entity_index);
             BatchState &state = EnsureState(eid);
             state.seen = true;
             state.model_count = 0u;
@@ -1341,5 +1343,12 @@ namespace hgl::ecs
                 states_.DeleteAt(i);
             }
         }
+        // Release demand tickets for entity slots that disappeared from this
+        // pass. Reconcile by active index set (not by old state cleanup) so a
+        // recycled entity index does not accidentally drop the new owner's ticket.
+        cull->ReconcileModelBatchDemandBindings(
+            pass_index,
+            active_demand_entities.GetCount() > 0 ? active_demand_entities.GetData() : nullptr,
+            static_cast<uint32_t>(active_demand_entities.GetCount()));
     }
 }
