@@ -41,6 +41,19 @@ void ClassifyWriteHistory(uint64_t addr, uint64_t key, uint index, uint state)
     ClassifyHistoryRef(addr).rows[index] = entry;
 }
 
+void ClassifyWriteObservation(uint64_t addr, uint index, uint intent, uint weight_q9,
+                              uint flags, uint reason)
+{
+    if (addr == 0ul)
+        return;
+    ModelBatchObservationData observation;
+    observation.intent = intent;
+    observation.weight_q9 = weight_q9;
+    observation.flags = flags;
+    observation.reason = reason;
+    ModelBatchObservationWriteRef(addr).rows[index] = observation;
+}
+
 bool ClassifyLayerReady(uint64_t addr, uint layer, uint layer_count)
 {
     if (addr == 0ul)
@@ -165,6 +178,8 @@ void main()
         d.history_state = ClassifyDecisionHistoryState(0u, pb.params.submission_version);
         d.reserved = 0u;
         dec.rows[i] = d;
+        ClassifyWriteObservation(pb.params.observation_addr, i,
+                                 MODEL_BATCH_OBSERVATION_INTENT_INVALID, 511u, 0u, 2u);
         ClassifyWriteHistory(history_write_addr, pb.params.history_key, i, 0u);
         return;
     }
@@ -204,6 +219,8 @@ void main()
             bad.history_state = ClassifyDecisionHistoryState(0u, pb.params.submission_version);
             bad.reserved = 0u;
             dec.rows[i] = bad;
+            ClassifyWriteObservation(pb.params.observation_addr, i,
+                                     MODEL_BATCH_OBSERVATION_INTENT_INVALID, 511u, 0u, 3u);
             ClassifyWriteHistory(history_write_addr, pb.params.history_key, i, 0u);
             return;
         }
@@ -240,6 +257,9 @@ void main()
         rejected.history_state = ClassifyDecisionHistoryState(0u, pb.params.submission_version);
         rejected.reserved = 0u;
         dec.rows[i] = rejected;
+        ClassifyWriteObservation(pb.params.observation_addr, i,
+                                 MODEL_BATCH_OBSERVATION_INTENT_INVALID, 511u, 0u,
+                                 MODEL_BATCH_REASON_UNSUPPORTED_TRANSFORM);
         ClassifyWriteHistory(history_write_addr, pb.params.history_key, i, 0u);
         return;
     }
@@ -285,21 +305,9 @@ void main()
     // row validation decide. Both ZO orientations use the same clip region [0,w].
     const bool outside = all_back
         || (all_front && (left || right || bottom || top || below || above));
-    if (outside)
-    {
-        ModelBatchDecisionData hidden;
-        hidden.state = MODEL_BATCH_DECISION_HIDDEN;
-        hidden.reason = 1u;
-        hidden.primary_layer = 0u;
-        hidden.flags = 0u;
-        hidden.screen_ratio = 0.0f;
-        hidden.weight_q9 = 511u;
-        hidden.history_state = ClassifyDecisionHistoryState(0u, pb.params.submission_version);
-        hidden.reserved = 0u;
-        dec.rows[i] = hidden;
-        ClassifyWriteHistory(history_write_addr, pb.params.history_key, i, 0u);
-        return;
-    }
+    // F1: color visibility is recorded separately from observation LOD intent.
+    // Projection-solvable offscreen casters still get an observation record.
+    const bool color_visible = !outside;
 
     // D2: screen ratio of the anchored proxy, mirroring ComputeImpostorScreenRatio.
     bool ratio_valid = pb.params.viewport_width > 0.0f && pb.params.viewport_height > 0.0f;
@@ -359,8 +367,16 @@ void main()
     if (!ratio_valid)
     {
         ModelBatchDecisionData invalid;
-        invalid.state = MODEL_BATCH_DECISION_MODEL;
-        invalid.reason = 4u;
+        if (!color_visible)
+        {
+            invalid.state = MODEL_BATCH_DECISION_HIDDEN;
+            invalid.reason = 1u;
+        }
+        else
+        {
+            invalid.state = MODEL_BATCH_DECISION_MODEL;
+            invalid.reason = 4u;
+        }
         invalid.primary_layer = 0u;
         invalid.flags = 0u;
         invalid.screen_ratio = 0.0f;
@@ -368,6 +384,8 @@ void main()
         invalid.history_state = ClassifyDecisionHistoryState(0u, pb.params.submission_version);
         invalid.reserved = 0u;
         dec.rows[i] = invalid;
+        ClassifyWriteObservation(pb.params.observation_addr, i,
+                                 MODEL_BATCH_OBSERVATION_INTENT_INVALID, 511u, 0u, 4u);
         ClassifyWriteHistory(history_write_addr, pb.params.history_key, i, 0u);
         return;
     }
@@ -615,15 +633,30 @@ void main()
     if (selection_failed)
     {
         ModelBatchDecisionData fallback;
-        fallback.state = MODEL_BATCH_DECISION_MODEL;
-        fallback.reason = selection_reason;
-        fallback.primary_layer = 0u;
-        fallback.flags = ideal_flags;
-        fallback.screen_ratio = ratio;
-        fallback.weight_q9 = 511u;
+        if (!color_visible)
+        {
+            fallback.state = MODEL_BATCH_DECISION_HIDDEN;
+            fallback.reason = 1u;
+            fallback.primary_layer = 0u;
+            fallback.flags = 0u;
+            fallback.screen_ratio = 0.0f;
+            fallback.weight_q9 = 511u;
+            fallback.reserved = 0u;
+        }
+        else
+        {
+            fallback.state = MODEL_BATCH_DECISION_MODEL;
+            fallback.reason = selection_reason;
+            fallback.primary_layer = 0u;
+            fallback.flags = ideal_flags;
+            fallback.screen_ratio = ratio;
+            fallback.weight_q9 = 511u;
+            fallback.reserved = ideal_primary_layer;
+        }
         fallback.history_state = ClassifyDecisionHistoryState(0u, pb.params.submission_version);
-        fallback.reserved = ideal_primary_layer;
         dec.rows[i] = fallback;
+        ClassifyWriteObservation(pb.params.observation_addr, i,
+                                 MODEL_BATCH_OBSERVATION_INTENT_INVALID, 511u, 0u, selection_reason);
         ClassifyWriteHistory(history_write_addr, pb.params.history_key, i, 0u);
         return;
     }
@@ -675,10 +708,24 @@ void main()
         new_history = use_impostor ? 1u : 0u;
     }
 
+    // F1: observation intent is computed once from the same ratio/hysteresis
+    // decision; visibility is carried independently and offscreen casters do
+    // not consume proxy row capacity.
+    const uint observation_intent = d.state == MODEL_BATCH_DECISION_IMPOSTOR
+        ? MODEL_BATCH_OBSERVATION_INTENT_FAR
+        : (d.state == MODEL_BATCH_DECISION_CROSSFADE
+            ? MODEL_BATCH_OBSERVATION_INTENT_TRANSITION
+            : MODEL_BATCH_OBSERVATION_INTENT_MODEL);
+    ClassifyWriteObservation(pb.params.observation_addr, i, observation_intent,
+                             d.weight_q9,
+                             MODEL_BATCH_OBSERVATION_FLAG_VALID
+                                 | (color_visible ? MODEL_BATCH_OBSERVATION_FLAG_VISIBLE : 0u),
+                             0u);
+
     // D4: encode a compact proxy row and reserve a bounded slot before
     // committing the Impostor/Crossfade decision. A failed reservation keeps
     // the model with full coverage; finalize clamps the published row count.
-    if (has_layout_selection
+    if (color_visible && has_layout_selection
      && (d.state == MODEL_BATCH_DECISION_IMPOSTOR
       || d.state == MODEL_BATCH_DECISION_CROSSFADE))
     {
@@ -794,6 +841,17 @@ void main()
             d.weight_q9 = 511u;
             new_history = 0u;
         }
+    }
+    if (!color_visible)
+    {
+        d.state = MODEL_BATCH_DECISION_HIDDEN;
+        d.reason = 1u;
+        d.primary_layer = 0u;
+        d.flags = 0u;
+        d.screen_ratio = 0.0f;
+        d.weight_q9 = 511u;
+        d.reserved = 0u;
+        new_history = 0u;
     }
     d.history_state = ClassifyDecisionHistoryState(new_history, pb.params.submission_version);
     dec.rows[i] = d;

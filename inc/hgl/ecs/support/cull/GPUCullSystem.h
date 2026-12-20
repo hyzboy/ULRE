@@ -374,6 +374,24 @@ namespace hgl::ecs
             uint64_t command_addr = 0u;
             uint64_t counter_addr = 0u;
             uint64_t history_addr = 0u;
+            uint64_t observation_addr = 0u;
+        };
+        /// F1: CPU-side lease describing the exact observation view/batch/source
+        /// identity that produced a GPU observation record.
+        struct ModelBatchObservationLease
+        {
+            bool valid = false;
+            uint64_t world_identity = 0u;
+            uint64_t observer_identity = 0u;
+            uint64_t logical_view_identity = 0u;
+            uint64_t outer_epoch = 0u;
+            uint64_t entity_identity = 0u;
+            uint64_t topology_generation = 0u;
+            uint64_t binding_generation = 0u;
+            uint64_t layout_identity = 0u;
+            uint64_t source_generation = 0u;
+            uint32_t draw_version = 0u;
+            uint64_t frame_serial = 0u;
         };
         /// Managed frame/pass-scoped indirect draw source for one classified batch.
         /// Rows are compacted proxy rows; commands are finalized by the GPU pass.
@@ -464,6 +482,10 @@ namespace hgl::ecs
         /// Diagnostic readback of one classify decision written by the GPU.
         bool ReadbackModelBatchDecision(uint32_t slot, uint32_t pass, uint32_t index,
                                         scene::ModelBatchDecision &out) const;
+        bool ReadbackModelBatchObservation(uint32_t slot, uint32_t index,
+                                           scene::ModelBatchObservationRecord &out) const;
+        bool GetModelBatchObservationLease(uint32_t pass_index, uint32_t entity_index,
+                                           ModelBatchObservationLease &out) const;
         /// Diagnostic readback of one compact proxy row written by classify (D4).
         bool ReadbackModelBatchRow(uint32_t slot, uint32_t pass, uint32_t index,
                                    scene::ssbo::InstanceTransformRow &out) const;
@@ -830,6 +852,13 @@ namespace hgl::ecs
             uint64_t view_identity = 0u;
             uint64_t history_key = 0u;
             uint64_t frame_serial = 0u;
+            uint64_t world_identity = 0u;
+            uint64_t observer_identity = 0u;
+            uint64_t logical_view_identity = 0u;
+            uint64_t outer_epoch = 0u;
+            uint64_t entity_identity = 0u;
+            uint64_t binding_generation = 0u;
+            uint64_t layout_identity = 0u;
         };
         ValueArray<ModelBatchGpuBinding> model_batch_gpu_bindings_[kArenaPasses];
         uint64_t model_batch_gpu_binding_serial_ = 0u;
@@ -864,6 +893,9 @@ namespace hgl::ecs
         BufferHandle model_batch_ready_bitmap_handle_;
         uint64_t model_batch_ready_bitmap_addr_ = 0;
         vk::Buffer *model_batch_demand_buffer_ = nullptr;
+        vk::Buffer *model_batch_observation_buffer_ = nullptr;
+        BufferHandle model_batch_observation_handle_;
+        uint64_t model_batch_observation_addr_ = 0;
         BufferHandle model_batch_demand_handle_;
         uint64_t model_batch_demand_addr_ = 0;
         uint32_t model_batch_demand_selected_[kCullSubmissionSlots] = {};

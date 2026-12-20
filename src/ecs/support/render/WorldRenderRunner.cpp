@@ -51,6 +51,7 @@
 #include<hgl/log/LogModules.h>
 #include <hgl/log/LogMessage.h>
 #include <hgl/sync/Mutex.h>
+#include <hgl/util/hash/FNV1a.h>
 
 
 
@@ -647,6 +648,84 @@ namespace hgl::ecs
         return false;
     }
 
+    void WorldRenderRunner::FreezeObserverViewSnapshot()
+    {
+        observer_view_snapshot_ = ObserverViewSnapshot{};
+        observer_snapshot_viewport_changed_ = false;
+        ++observer_epoch_counter_;
+        if (observer_epoch_counter_ == 0u)
+            ++observer_epoch_counter_;
+
+        if (!context || !context->IsActive())
+            return;
+        auto *camera_system = context->GetSystem<CameraSystem>().get();
+        const CameraComponent *camera = camera_system ? camera_system->ResolveActiveCamera() : nullptr;
+        vk::IRenderTarget *target = context->Environment().GetRenderTarget();
+        if (!camera || !target)
+            return;
+
+        const EntityID observer_id = camera->GetOwnerID();
+        const uint64_t observer_identity = static_cast<uint64_t>(observer_id.index)
+            | (static_cast<uint64_t>(observer_id.generation) << 32u);
+        const VkExtent2D extent = target->GetExtent();
+        if (observer_identity == 0u || extent.width == 0u || extent.height == 0u)
+            return;
+
+        const uint64_t target_identity = static_cast<uint64_t>(
+            reinterpret_cast<uintptr_t>(target));
+        hgl::hash::FNV1aHasher64 logical_view_hasher;
+        logical_view_hasher << observer_identity << target_identity
+                            << static_cast<uint64_t>(extent.width)
+                            << static_cast<uint64_t>(extent.height);
+        const uint64_t logical_view_identity = static_cast<uint64_t>(logical_view_hasher);
+        if (logical_view_identity == 0u)
+            return;
+
+        ObserverViewSnapshot snapshot{};
+        snapshot.valid = true;
+        snapshot.world_identity = render_diagnostic_world_id != 0u
+            ? render_diagnostic_world_id
+            : static_cast<uint64_t>(reinterpret_cast<uintptr_t>(context));
+        snapshot.observer_identity = observer_identity;
+        snapshot.logical_view_identity = logical_view_identity;
+        snapshot.outer_epoch = observer_epoch_counter_;
+        snapshot.frame_serial = render_frame_cache.frame_serial;
+        snapshot.target_identity = target_identity;
+        snapshot.view = camera->camera_info.view;
+        snapshot.projection = camera->camera_info.projection;
+        snapshot.view_projection = camera->camera_info.projection * camera->camera_info.view;
+        snapshot.position = glm::vec4(camera->position.x, camera->position.y,
+                                      camera->position.z, 1.0f);
+        snapshot.forward = glm::vec4(camera->forward.x, camera->forward.y,
+                                     camera->forward.z, 0.0f);
+        snapshot.projection_type =
+            std::fabs(camera->camera_info.projection[3][2]) < 1.0e-6f ? 1u : 0u;
+        snapshot.viewport_width = extent.width;
+        snapshot.viewport_height = extent.height;
+        observer_view_snapshot_ = snapshot;
+    }
+
+    void WorldRenderRunner::ValidateObserverViewSnapshot()
+    {
+        observer_snapshot_viewport_changed_ = false;
+        if (!observer_view_snapshot_.valid)
+            return;
+        vk::IRenderTarget *target = context ? context->Environment().GetRenderTarget() : nullptr;
+        const VkExtent2D extent = target ? target->GetExtent() : VkExtent2D{0u, 0u};
+        const uint64_t target_identity = target
+            ? static_cast<uint64_t>(reinterpret_cast<uintptr_t>(target)) : 0u;
+        if (!target || extent.width != observer_view_snapshot_.viewport_width
+         || extent.height != observer_view_snapshot_.viewport_height
+         || target_identity != observer_view_snapshot_.target_identity)
+        {
+            observer_snapshot_viewport_changed_ = true;
+            observer_view_snapshot_.valid = false;
+            pass_scope.SetObserverViewSnapshot(observer_view_snapshot_);
+            MLogWarningF(ECSRender,
+                         "[WorldRenderRunner] observer snapshot viewport/target changed after freeze; shared observation disabled and model fallback retained for this frame");
+        }
+    }
+
     void WorldRenderRunner::ExecuteScenePrePassWorkflow(float deltaTime)
     {
         if (!context)
@@ -733,6 +812,12 @@ namespace hgl::ecs
 #endif
 
         const bool outermost = (managed_frame_depth == 1);
+        if (outermost)
+        {
+            observer_view_snapshot_ = ObserverViewSnapshot{};
+            pass_scope.SetObserverViewSnapshot(observer_view_snapshot_);
+            pass_scope.ClearShadowObservationOwner();
+        }
         if (managed_frame_depth > 0)
             --managed_frame_depth;
 
@@ -772,6 +857,12 @@ namespace hgl::ecs
 #endif
         ++managed_frame_depth;
         managed_record_failure_stack_.Add(0u);
+        if (managed_frame_depth == 1u)
+        {
+            FreezeObserverViewSnapshot();
+            pass_scope.ClearShadowObservationOwner();
+            pass_scope.SetObserverViewSnapshot(observer_view_snapshot_);
+        }
 
         // R2 安全网：上一帧若未走到发布点（异常提前退出），残留 pending 视同
         // 未提交——丢弃并作废被触及的跨帧状态，绝不把它当前提带进新帧。
@@ -827,6 +918,7 @@ namespace hgl::ecs
             FrameProfileSpan prebegin_span(FrameProfileSlot::PreBeginFrame);
             RenderPreBeginFrame(deltaTime);
             SyncRenderTargetViewportToExtent();
+            ValidateObserverViewSnapshot();
 
             if (auto *gc = context->Environment().GetGraphicsContext())
             {
@@ -1831,6 +1923,7 @@ namespace hgl::ecs
             vk::IRenderTarget* rts_saved;
             CameraSystem* cs;
             bool use_override;
+            RenderPassScopeState saved_scope;
 
             ~RenderToStateGuard()
             {
@@ -1848,9 +1941,7 @@ namespace hgl::ecs
                     if (use_override && cs)
                         cs->RestoreMainCamera();
 
-                    runner->PassScope().SetCameraSlot(CameraInfoStorage::kDefaultCameraSlot);
-                    runner->PassScope().SetMobilityFilter(-1);
-                    runner->PassScope().ClearShadow();
+                    runner->PassScope() = saved_scope;
                 }
             }
         } state_guard{
@@ -1863,7 +1954,8 @@ namespace hgl::ecs
             rts.get(),
             rts_saved,
             camera_system.get(),
-            use_camera_override
+            use_camera_override,
+            pass_scope
         };
 
         if (use_camera_override)
@@ -1898,10 +1990,23 @@ namespace hgl::ecs
                 : (foreign_target ? RenderPassRoute::GenericShadow : RenderPassRoute::Color);
         }
         pass_scope.BeginRoute(route);
+        if (observer_view_snapshot_.valid)
+            pass_scope.SetObserverViewSnapshot(observer_view_snapshot_);
         const bool shadow_route = pass_scope.IsShadowPass();
 
         if (shadow_route)
         {
+            if (req.shadow_owner.explicit_owner)
+            {
+                const ShadowObservationOwner &owner = req.shadow_owner;
+                const bool matches_outer =
+                    IsShadowObservationOwnerCompatible(observer_view_snapshot_, owner);
+                if (matches_outer)
+                    pass_scope.SetShadowObservationOwner(owner);
+                else
+                    MLogWarningF(ECSRender,
+                                 "[WorldRenderRunner::RenderTo] shadow observation owner rejected (owner/epoch/view/cascade mismatch); consumer stays fail-closed");
+            }
             if (req.shadow_reference_camera)
             {
                 pass_scope.SetShadowOrigin(glm::vec3(req.shadow_reference_camera->position));

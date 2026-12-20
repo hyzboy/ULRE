@@ -242,6 +242,15 @@ int main()
             && hgl::scene::impostor::PlanImpostorDemandSlots(20u,16u).next_rotation==12u
             && hgl::scene::impostor::PlanImpostorDemandSlots(20u,12u).count==16u
             && offsetof(hgl::scene::ModelBatchClassifyParams,submission_version)==308u
+            && offsetof(hgl::scene::ModelBatchClassifyParams,observation_addr)==312u
+            && sizeof(hgl::scene::ModelBatchObservationRecord)==16u
+            && alignof(hgl::scene::ModelBatchObservationRecord)==16u
+            && static_cast<uint32_t>(hgl::scene::ModelBatchObservationIntent::Invalid)==0u
+            && static_cast<uint32_t>(hgl::scene::ModelBatchObservationIntent::Model)==1u
+            && static_cast<uint32_t>(hgl::scene::ModelBatchObservationIntent::Transition)==2u
+            && static_cast<uint32_t>(hgl::scene::ModelBatchObservationIntent::Far)==3u
+            && hgl::scene::kModelBatchObservationFlagValid==1u
+            && hgl::scene::kModelBatchObservationFlagVisible==2u
             && hgl::scene::kModelBatchExtensionTableOffsetFromDesc==7864320u
             && hgl::scene::kModelBatchExtensionFlagDrawable==(1u<<17)
             && hgl::scene::kModelBatchDecisionVersionShift==2u
@@ -606,6 +615,53 @@ int main()
         if (!Check(demand_ok, "demand consumer transaction contract"))
             return 1;
         GLogInfo("[TestCullOutputStreamContract] demand consumer round/invalidation checks passed");
+    }
+
+    {
+        using namespace hgl::ecs;
+        ObserverViewSnapshot snapshot{};
+        snapshot.valid = true;
+        snapshot.world_identity = 3u;
+        snapshot.observer_identity = 41u;
+        snapshot.logical_view_identity = 0x12345678ull;
+        snapshot.outer_epoch = 9u;
+        ShadowObservationOwner owner{};
+        owner.explicit_owner = true;
+        owner.valid = true;
+        owner.owner_identity = 77u;
+        owner.outer_epoch = 9u;
+        owner.observer_view_identity = snapshot.logical_view_identity;
+        owner.cascade_index = 2u;
+        owner.cascade_count = 4u;
+        owner.pass_kind = 0u;
+        ShadowObservationOwner wrong_epoch = owner;
+        wrong_epoch.outer_epoch = 8u;
+        ShadowObservationOwner wrong_view = owner;
+        wrong_view.observer_view_identity = 0x9999u;
+        ShadowObservationOwner wrong_cascade = owner;
+        wrong_cascade.cascade_index = 4u;
+        ShadowObservationOwner no_owner = owner;
+        no_owner.explicit_owner = false;
+        RenderPassScopeState scope;
+        scope.SetObserverViewSnapshot(snapshot);
+        scope.BeginRoute(RenderPassRoute::ShadowMap);
+        scope.SetShadowObservationOwner(owner);
+        const bool owner_ok = IsShadowObservationOwnerCompatible(snapshot, owner)
+            && !IsShadowObservationOwnerCompatible(snapshot, wrong_epoch)
+            && !IsShadowObservationOwnerCompatible(snapshot, wrong_view)
+            && !IsShadowObservationOwnerCompatible(snapshot, wrong_cascade)
+            && !IsShadowObservationOwnerCompatible(snapshot, no_owner)
+            && scope.HasShadowObservationOwner()
+            && scope.GetShadowObservationOwner().cascade_index == 2u
+            && scope.GetObserverViewSnapshot().outer_epoch == 9u;
+        scope.BeginRoute(RenderPassRoute::CardShadowLayer1);
+        const bool layer_reset_ok = !scope.HasShadowObservationOwner()
+            && scope.GetObserverViewSnapshot().logical_view_identity
+                == snapshot.logical_view_identity;
+        if (!Check(owner_ok && layer_reset_ok,
+                "shadow observation owner requires matching outer epoch/view/owner/cascade; nested route keeps inherited observer snapshot and clears owner"))
+            return 1;
+        GLogInfo("[TestCullOutputStreamContract] F1 observer authority and shadow owner validation passed");
     }
 
     GLogInfo("[TestCullOutputStreamContract] stream, phase, push-constant, and arena ABI contracts passed");

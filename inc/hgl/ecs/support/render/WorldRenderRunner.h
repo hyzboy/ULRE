@@ -91,6 +91,13 @@ namespace hgl::ecs
         ValueArray<uint64_t> snapshot_token_stack;
         /// 上一次冻结失败的稳定原因；只在原因变化时告警，避免逐帧刷屏。
         FixedPathValidation last_fixed_path_invalid_status = FixedPathValidation::Ok;
+        /// Production outer-frame observation authority (independent of debug
+        /// capture switches). Inherited by nested CSM/card/offscreen passes.
+        ObserverViewSnapshot observer_view_snapshot_{};
+        uint64_t observer_epoch_counter_ = 0u;
+        bool observer_snapshot_viewport_changed_ = false;
+        void FreezeObserverViewSnapshot();
+        void ValidateObserverViewSnapshot();
 
         /// Begin 提前退出收口：最外层中止已 PrepareFrame 的外层帧上下文；递减嵌套深度。
         void AbortPreparedFrame();
@@ -116,6 +123,8 @@ namespace hgl::ecs
         uint64_t GetRenderDiagnosticWorldID() const { return render_diagnostic_world_id; }
         /// P3：本帧捕获代次（独立 ShadowCull 等嵌套作用域复用同一 epoch 关联）。
         uint64_t GetCaptureEpochID() const { return capture_epoch_id; }
+        const ObserverViewSnapshot &GetObserverViewSnapshot() const { return observer_view_snapshot_; }
+        bool WasObserverViewportChanged() const { return observer_snapshot_viewport_changed_; }
 
         void SetSubmitWaits(const vk::SemaphoreSubmit *waits, uint32_t count)
         { lane_waits.SetSubmitWaits(waits, count); }

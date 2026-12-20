@@ -1307,6 +1307,81 @@ int main()
                                            "all layers ready transitions auto external far instance to Impostor") && ok;
                                 {
                                     GPUCullSystem *g3_full_cull = world->GetSystem<GPUCullSystem>().get();
+                                    const uint32_t obs_slot = world->Runner().GetFrameIndex()
+                                        % GPUCullSystem::kCullSubmissionSlots;
+                                    scene::ModelBatchObservationRecord observation{};
+                                    GPUCullSystem::ModelBatchObservationLease lease{};
+                                    const bool obs_lease = g3_full_cull
+                                        && g3_full_cull->GetModelBatchObservationLease(
+                                            0u, static_cast<uint32_t>(batch_eid.index), lease);
+                                    const bool obs_read = obs_lease
+                                        && g3_full_cull->ReadbackModelBatchObservation(
+                                            obs_slot, ready_ext.GetDecisionOffset(), observation);
+                                    GLogInfo("[ImpostorGpuBatchGPU] f1 observation lease=%d read=%d intent=%u weight=%u flags=0x%x world=%llu observer=%llu epoch=%llu",
+                                             obs_lease ? 1 : 0, obs_read ? 1 : 0,
+                                             observation.intent, observation.weight_q9, observation.flags,
+                                             (unsigned long long)lease.world_identity,
+                                             (unsigned long long)lease.observer_identity,
+                                             (unsigned long long)lease.outer_epoch);
+                                    ok = Check(obs_lease && obs_read && lease.valid
+                                            && lease.world_identity != 0u
+                                            && lease.observer_identity != 0u
+                                            && lease.logical_view_identity != 0u
+                                            && lease.outer_epoch != 0u
+                                            && lease.topology_generation == batch->topology_generation
+                                            && lease.binding_generation != 0u
+                                            && lease.source_generation != 0u
+                                            && lease.draw_version != 0u
+                                            && (observation.flags & scene::kModelBatchObservationFlagValid) != 0u
+                                            && (observation.flags & scene::kModelBatchObservationFlagVisible) != 0u
+                                            && observation.intent == static_cast<uint32_t>(
+                                                scene::ModelBatchObservationIntent::Far)
+                                            && observation.weight_q9 == 1u,
+                                               "F1 shared observation record carries qualified outer identity and Far intent") && ok;
+
+                                    // F1 offscreen caster: rotate the color view so the instance is
+                                    // outside the color frustum but still in front. Color decision
+                                    // becomes Hidden while observation intent stays valid/invisible.
+                                    const float yaw = glm::radians(50.0f);
+                                    const glm::vec3 off_forward(-std::cos(yaw), -std::sin(yaw), 0.0f);
+                                    const glm::vec3 off_target = glm::vec3(20.0f, 0.0f, 0.0f)
+                                        + off_forward * 10.0f;
+                                    ConfigureCamera(camera, target, glm::vec3(20.0f, 0.0f, 0.0f),
+                                        off_target, glm::vec3(0.0f, 0.0f, 1.0f), off_forward, projection);
+                                    Readback offscreen_rb;
+                                    const bool offscreen_frame = RenderOnceAndRead(world, camera, target, offscreen_rb);
+                                    scene::ModelBatchDecision offscreen_dec{};
+                                    const bool offscreen_dec_read = g3_full_cull
+                                        && g3_full_cull->ReadbackModelBatchDecision(
+                                            obs_slot, 0u, ready_ext.GetDecisionOffset(), offscreen_dec);
+                                    scene::ModelBatchObservationRecord offscreen_obs{};
+                                    const bool offscreen_obs_read = g3_full_cull
+                                        && g3_full_cull->ReadbackModelBatchObservation(
+                                            obs_slot, ready_ext.GetDecisionOffset(), offscreen_obs);
+                                    GLogInfo("[ImpostorGpuBatchGPU] f1 offscreen frame=%d dec_state=%u dec_reason=%u obs_valid=%u obs_visible=%u intent=%u flags=0x%x",
+                                             offscreen_frame ? 1 : 0, offscreen_dec.state, offscreen_dec.reason,
+                                             (offscreen_obs.flags & scene::kModelBatchObservationFlagValid) ? 1u : 0u,
+                                             (offscreen_obs.flags & scene::kModelBatchObservationFlagVisible) ? 1u : 0u,
+                                             offscreen_obs.intent, offscreen_obs.flags);
+                                    ok = Check(offscreen_frame && offscreen_dec_read && offscreen_obs_read
+                                            && offscreen_dec.state == static_cast<uint32_t>(
+                                                scene::ModelBatchDecisionState::Hidden)
+                                            && (offscreen_obs.flags & scene::kModelBatchObservationFlagValid) != 0u
+                                            && (offscreen_obs.flags & scene::kModelBatchObservationFlagVisible) == 0u
+                                            && offscreen_obs.intent != static_cast<uint32_t>(
+                                                scene::ModelBatchObservationIntent::Invalid),
+                                               "F1 offscreen caster keeps valid observation intent while color visibility is Hidden") && ok;
+
+                                    ConfigureCamera(camera, target, glm::vec3(20.0f, 0.0f, 0.0f),
+                                        glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, 1.0f),
+                                        glm::vec3(-1.0f, 0.0f, 0.0f), projection);
+                                    Readback offscreen_restore_rb;
+                                    const bool offscreen_restore = RenderAndRead(world, camera, target, offscreen_restore_rb);
+                                    ok = Check(offscreen_restore && CountLit(offscreen_restore_rb) > 0u,
+                                               "F1 offscreen probe restores color camera") && ok;
+                                }
+                                {
+                                    GPUCullSystem *g3_full_cull = world->GetSystem<GPUCullSystem>().get();
                                     const uint32_t full_slot = world->Runner().GetFrameIndex()
                                         % GPUCullSystem::kCullSubmissionSlots;
                                     scene::impostor::ImpostorDemandPacket full_packet{};

@@ -153,6 +153,26 @@ namespace hgl::scene
     inline constexpr uint32_t kModelBatchDecisionVersionShift = 2u;
     inline constexpr uint32_t kModelBatchDecisionVersionMask = 0x3FFFFFFFu;
 
+    /// F1: per-instance observation intent, independent from color visibility.
+    enum class ModelBatchObservationIntent : uint32_t
+    {
+        Invalid = 0u,
+        Model = 1u,
+        Transition = 2u,
+        Far = 3u,
+    };
+    inline constexpr uint32_t kModelBatchObservationFlagValid = 1u << 0u;
+    inline constexpr uint32_t kModelBatchObservationFlagVisible = 1u << 1u;
+    struct alignas(16) ModelBatchObservationRecord
+    {
+        uint32_t intent = static_cast<uint32_t>(ModelBatchObservationIntent::Invalid);
+        uint32_t weight_q9 = 511u;
+        uint32_t flags = 0u;
+        uint32_t reason = 0u;
+    };
+    static_assert(sizeof(ModelBatchObservationRecord) == 16 && alignof(ModelBatchObservationRecord) == 16,
+                  "ModelBatchObservationRecord must be 16B aligned and 16 bytes");
+
     /// Per-pass GPU model-batch output capacities. All regions are sized from
     /// these constants at device-buffer creation time; the CPU planner uses
     /// the same limits so a reservation can never address beyond a region.
@@ -263,8 +283,8 @@ namespace hgl::scene
         float view_forward[4] = {};
         uint32_t view_projection_type = 0u; ///< 0 perspective, 1 orthographic
         uint32_t submission_version = 0u;   ///< nonzero stamp matching drawable qualification
-        uint32_t reserved5 = 0u;
-        uint32_t reserved6 = 0u;
+        /// F1 sidecar observation records for this batch's reserved range.
+        uint64_t observation_addr = 0u;
     };
     static_assert(sizeof(ModelBatchClassifyParams) == 320 && alignof(ModelBatchClassifyParams) == 16,
                   "ModelBatchClassifyParams ABI must remain 16B aligned and 320 bytes");
@@ -274,6 +294,7 @@ namespace hgl::scene
     static_assert(offsetof(ModelBatchClassifyParams, view_forward) == 288u);
     static_assert(offsetof(ModelBatchClassifyParams, view_projection_type) == 304u);
     static_assert(offsetof(ModelBatchClassifyParams, submission_version) == 308u);
+    static_assert(offsetof(ModelBatchClassifyParams, observation_addr) == 312u);
     static_assert(sizeof(ModelExpansionArena) == 144, "ModelExpansionArena must be 144 bytes");
     static_assert(offsetof(ModelExpansionArena, cluster_lod_early_addr) == 96);
     static_assert(offsetof(ModelExpansionArena, cluster_lod_late_addr) == 104);

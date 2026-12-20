@@ -60,6 +60,27 @@ struct ModelBatchDecisionData
     uint reserved;
 };
 
+// F1 observation intent is independent from color visibility.
+const uint MODEL_BATCH_OBSERVATION_INTENT_INVALID = 0u;
+const uint MODEL_BATCH_OBSERVATION_INTENT_MODEL = 1u;
+const uint MODEL_BATCH_OBSERVATION_INTENT_TRANSITION = 2u;
+const uint MODEL_BATCH_OBSERVATION_INTENT_FAR = 3u;
+const uint MODEL_BATCH_OBSERVATION_FLAG_VALID = 1u << 0u;
+const uint MODEL_BATCH_OBSERVATION_FLAG_VISIBLE = 1u << 1u;
+
+struct ModelBatchObservationData
+{
+    uint intent;
+    uint weight_q9;
+    uint flags;
+    uint reason;
+};
+
+layout(buffer_reference, scalar, buffer_reference_align=16) buffer ModelBatchObservationWriteRef
+{
+    ModelBatchObservationData rows[];
+};
+
 struct ModelBatchClassifyParamsData
 {
     uint64_t matrix_addr;
@@ -98,8 +119,7 @@ struct ModelBatchClassifyParamsData
     float view_forward[4];
     uint view_projection_type;
     uint submission_version;
-    uint reserved5;
-    uint reserved6;
+    uint64_t observation_addr;
 };
 
 const uint MODEL_BATCH_DECISION_HISTORY_STATE_MASK = 3u;

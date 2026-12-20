@@ -16,6 +16,43 @@ namespace hgl::ecs
         GenericShadow = 4  ///< Foreign-target compatibility (historical IsShadowPass-only)
     };
 
+    /// Outer managed-frame observation authority. Frozen once before scene
+    /// prepasses and inherited by nested CSM/card/offscreen passes.
+    struct ObserverViewSnapshot
+    {
+        bool valid = false;
+        uint64_t world_identity = 0u;
+        uint64_t observer_identity = 0u;
+        uint64_t logical_view_identity = 0u;
+        uint64_t outer_epoch = 0u;
+        uint64_t frame_serial = 0u;
+        uint64_t target_identity = 0u;
+        glm::mat4 view{1.0f};
+        glm::mat4 projection{1.0f};
+        glm::mat4 view_projection{1.0f};
+        glm::vec4 position{0.0f};
+        glm::vec4 forward{0.0f, 0.0f, -1.0f, 0.0f};
+        uint32_t projection_type = 0u; ///< 0 perspective, 1 orthographic
+        uint32_t viewport_width = 0u;
+        uint32_t viewport_height = 0u;
+        uint32_t reserved = 0u;
+    };
+
+    /// Explicit shadow consumer ownership. Never inferred from camera slots,
+    /// light camera pointers or GenericShadow fallbacks.
+    struct ShadowObservationOwner
+    {
+        bool explicit_owner = false;
+        bool valid = false;
+        uint64_t owner_identity = 0u;
+        uint64_t outer_epoch = 0u;
+        uint64_t observer_view_identity = 0u;
+        uint32_t cascade_index = 0u;
+        uint32_t cascade_count = 0u;
+        uint32_t pass_kind = 0u; ///< 0 ordinary cascade, 1/2 card layers, 3 generic
+        uint32_t reserved = 0u;
+    };
+
     /**
      * 当前渲染 Pass 的作用域状态（世界私有）。
      *
@@ -26,6 +63,18 @@ namespace hgl::ecs
      * 原点只能经 `SetShadowOrigin()` 在已知参考相机后设置 ⇒ `HasShadowOrigin()` 为假时
      * `ShadowOrigin()` 无意义，消费方必须先用 `HasShadowOrigin()` 判定。
      */
+    inline bool IsShadowObservationOwnerCompatible(
+        const ObserverViewSnapshot &snapshot,
+        const ShadowObservationOwner &owner)
+    {
+        return snapshot.valid && owner.explicit_owner && owner.valid
+            && owner.owner_identity != 0u
+            && owner.outer_epoch == snapshot.outer_epoch
+            && owner.observer_view_identity == snapshot.logical_view_identity
+            && owner.cascade_count > 0u && owner.cascade_index < owner.cascade_count
+            && owner.pass_kind <= 3u;
+    }
+
     class RenderPassScopeState
     {
     private:
@@ -39,6 +88,8 @@ namespace hgl::ecs
         glm::vec3 shadow_origin{0.0f};
         static constexpr uint32_t kInvalidReferenceCameraSlot = UINT32_MAX;
         uint32_t reference_camera_slot = kInvalidReferenceCameraSlot;
+        ObserverViewSnapshot observer_snapshot{};
+        ShadowObservationOwner shadow_owner{};
 
     public:
         void SetCameraSlot(uint32_t slot) { active_camera_slot = slot; }
@@ -57,6 +108,7 @@ namespace hgl::ecs
                               || in_route == RenderPassRoute::CardShadowLayer2;
             has_shadow_origin = false;
             reference_camera_slot = kInvalidReferenceCameraSlot;
+            shadow_owner = ShadowObservationOwner{};
         }
 
         /// 进入 pass：兼容旧调用，转换为显式 route。
@@ -75,6 +127,32 @@ namespace hgl::ecs
             is_shadow_map_pass = false;
             has_shadow_origin = false;
             reference_camera_slot = kInvalidReferenceCameraSlot;
+            shadow_owner = ShadowObservationOwner{};
+        }
+
+        void SetObserverViewSnapshot(const ObserverViewSnapshot &snapshot)
+        {
+            observer_snapshot = snapshot;
+        }
+        const ObserverViewSnapshot &GetObserverViewSnapshot() const
+        {
+            return observer_snapshot;
+        }
+        void SetShadowObservationOwner(const ShadowObservationOwner &owner)
+        {
+            shadow_owner = owner;
+        }
+        void ClearShadowObservationOwner()
+        {
+            shadow_owner = ShadowObservationOwner{};
+        }
+        bool HasShadowObservationOwner() const
+        {
+            return shadow_owner.explicit_owner && shadow_owner.valid;
+        }
+        const ShadowObservationOwner &GetShadowObservationOwner() const
+        {
+            return shadow_owner;
         }
 
         RenderPassRoute GetRoute() const { return route; }

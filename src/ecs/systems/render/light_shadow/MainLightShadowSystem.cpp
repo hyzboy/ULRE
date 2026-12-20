@@ -15,6 +15,7 @@
 #include<hgl/debug/DebugChannel.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>
+#include<hgl/util/hash/FNV1a.h>
 
 namespace hgl::ecs
 {
@@ -340,6 +341,31 @@ namespace hgl::ecs
         if (!shadow_enabled || !shadow_controller || !context || !main_camera || !light_camera)
             return;
 
+        uint64_t observation_owner_identity = 0u;
+        {
+            const EntityID camera_id = main_camera->GetOwnerID();
+            hgl::hash::FNV1aHasher64 hasher;
+            hasher << uint64_t(0x534841444F42534Full)
+                   << static_cast<uint64_t>(camera_id.index)
+                   << static_cast<uint64_t>(camera_id.generation);
+            observation_owner_identity = static_cast<uint64_t>(hasher);
+            if (observation_owner_identity == 0u)
+                observation_owner_identity = 1u;
+        }
+        auto tag_shadow_owner = [&](TargetPassRequest &req, uint32_t cascade, uint32_t pass_kind)
+        {
+            const ObserverViewSnapshot &snapshot = context->Runner().GetObserverViewSnapshot();
+            req.shadow_owner = ShadowObservationOwner{};
+            req.shadow_owner.explicit_owner = true;
+            req.shadow_owner.valid = snapshot.valid;
+            req.shadow_owner.owner_identity = observation_owner_identity;
+            req.shadow_owner.outer_epoch = snapshot.outer_epoch;
+            req.shadow_owner.observer_view_identity = snapshot.logical_view_identity;
+            req.shadow_owner.cascade_index = cascade;
+            req.shadow_owner.cascade_count = scene::kMaxShadowCascades;
+            req.shadow_owner.pass_kind = pass_kind;
+        };
+
         auto *shadow_info = context->RenderData().EditShadow();
         if (!shadow_info)
             return;
@@ -572,6 +598,7 @@ namespace hgl::ecs
                     req.shadow_reference_camera = main_camera;
                     req.mobility_filter = mobility_filter;
                     req.pass_name = "pass:shadow_csm";
+                    tag_shadow_owner(req, c, 0u);
                     return req;
                 };
 
@@ -677,6 +704,7 @@ namespace hgl::ecs
                                 req.pass_name = (layer == 1u)
                                     ? "pass:shadow_card_layer1"
                                     : "pass:shadow_card_layer2";
+                                tag_shadow_owner(req, c, layer);
                                 return req;
                             };
                             if (full_update)
@@ -807,6 +835,7 @@ namespace hgl::ecs
                 req.mobility_filter = c == 0
                     ? (shadow_controller->GetConfig().c0_dynamic_overlay ? static_cast<int>(Mobility::Movable) : -1)
                     : static_cast<int>(Mobility::Static);
+                tag_shadow_owner(req, c, 0u);
 
                 context->RenderTo(req);
 
@@ -839,6 +868,7 @@ namespace hgl::ecs
                     req.shadow_reference_camera = main_camera;
                     req.pass_name = "pass:shadow_csm";
                     req.mobility_filter = static_cast<int>(Mobility::Static);
+                    tag_shadow_owner(req, c, 0u);
 
                     context->RenderTo(req);
 

@@ -97,6 +97,11 @@ namespace hgl
             /// 可选：阴影距离剔除的参考相机。若为空则优先采用场景主相机，无主相机时回退至当前相机。
             const CameraComponent *shadow_reference_camera = nullptr;
 
+            /// Explicit outer observation owner for shadow/card consumers. CSM
+            /// sets owner, outer epoch, observer view and cascade identity here;
+            /// RenderTo validates against the frozen outer snapshot before use.
+            ShadowObservationOwner shadow_owner{};
+
             /// 可选：pass 名称（供 GPU query profiler / 调试抓取标识本 pass）。
             const char *pass_name = nullptr;
         };

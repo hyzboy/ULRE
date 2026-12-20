@@ -316,6 +316,9 @@ namespace hgl::ecs
         model_batch_ready_bitmap_addr_ = 0;
         retire_buffer(model_batch_demand_buffer_, model_batch_demand_handle_, "model-batch-demand");
         model_batch_demand_addr_ = 0;
+        retire_buffer(model_batch_observation_buffer_, model_batch_observation_handle_,
+                      "model-batch-observation");
+        model_batch_observation_addr_ = 0;
         for (uint32_t s = 0u; s < kCullSubmissionSlots; ++s)
             model_batch_demand_selected_[s] = 0u;
         retire_buffer(model_batch_demand_feedback_buffer_,
@@ -809,6 +812,13 @@ namespace hgl::ecs
             if (p.row_addr == 0u || region.counter_addr == 0u || p.segment_count == 0u
              || p.rows_per_segment == 0u || p.row_capacity == 0u)
                 return false;
+            const ObserverViewSnapshot &observation_snapshot = context_
+                ? context_->Runner().GetObserverViewSnapshot() : ObserverViewSnapshot{};
+            if (pass_index == 0u && observation_snapshot.valid
+             && region.observation_addr != 0u)
+                p.observation_addr = region.observation_addr
+                    + VkDeviceSize(reservation.decision_offset)
+                        * sizeof(scene::ModelBatchObservationRecord);
         }
         else if (region.row_addr != 0u && model_batch_extensions_[pass_index].GetCount() ==
                  static_cast<int>(scene::kModelExpansionBatchDescCount))
@@ -883,6 +893,15 @@ namespace hgl::ecs
                 binding.topology_generation = p.topology_generation;
                 binding.view_identity = p.view_identity;
                 binding.history_key = p.history_key;
+                const ObserverViewSnapshot &observation_snapshot = context_
+                    ? context_->Runner().GetObserverViewSnapshot() : ObserverViewSnapshot{};
+                binding.world_identity = observation_snapshot.world_identity;
+                binding.observer_identity = observation_snapshot.observer_identity;
+                binding.logical_view_identity = observation_snapshot.logical_view_identity;
+                binding.outer_epoch = observation_snapshot.outer_epoch;
+                binding.entity_identity = demand ? demand->entity_identity : 0u;
+                binding.binding_generation = demand ? demand->binding_generation : 0u;
+                binding.layout_identity = demand ? demand->layout_identity : 0u;
             }
         }
         return true;
@@ -2281,6 +2300,30 @@ namespace hgl::ecs
             if (!model_batch_ready_bitmap_handle_.IsValid()) { hgl::vk::BufferLifecycleAccess::Destroy(model_batch_ready_bitmap_buffer_); model_batch_ready_bitmap_buffer_=nullptr; return false; }
             model_batch_ready_bitmap_addr_ = buffer_manager_->GetDeviceBufferAddressAligned16(model_batch_ready_bitmap_handle_).Resolve();
 
+            // F1: sidecar observation intent records, independent from color visibility.
+            const VkDeviceSize observation_stride =
+                VkDeviceSize(scene::kModelBatchGpuDecisionCapacity)
+                * sizeof(scene::ModelBatchObservationRecord);
+            const VkDeviceSize observation_total =
+                VkDeviceSize(kCullSubmissionSlots) * observation_stride;
+            hgl::ValueArray<uint8_t> zero_observation;
+            zero_observation.Resize(static_cast<int>(observation_total));
+            model_batch_observation_buffer_ = device_->CreateBuffer(
+                "GPUCullSystem.ModelBatchObservation", output_usage,
+                observation_total, observation_total, zero_observation.GetData(),
+                vk::BufferAllocPolicy::Auto, vk::SharingMode::Exclusive);
+            if (!model_batch_observation_buffer_) return false;
+            model_batch_observation_handle_ =
+                buffer_manager_->RegisterDeviceBuffer(model_batch_observation_buffer_);
+            if (!model_batch_observation_handle_.IsValid())
+            {
+                vk::BufferLifecycleAccess::Destroy(model_batch_observation_buffer_);
+                model_batch_observation_buffer_ = nullptr;
+                return false;
+            }
+            model_batch_observation_addr_ = buffer_manager_->GetDeviceBufferAddressAligned16(
+                model_batch_observation_handle_).Resolve();
+
             // G3: bounded per-frame demand feedback packets (header + 2048-bit bitmap).
             const VkDeviceSize demand_total =
                 VkDeviceSize(kCullSubmissionSlots) * VkDeviceSize(scene::impostor::kImpostorDemandFrameBytes);
@@ -2869,6 +2912,10 @@ namespace hgl::ecs
         region.counter_addr = model_batch_counter_addr_ + VkDeviceSize(index) * counter_stride;
         region.history_addr = model_batch_history_addr_
             + VkDeviceSize(pass) * 2u * VkDeviceSize(kModelBatchHistoryViewSlots) * history_stride;
+        const VkDeviceSize observation_stride = VkDeviceSize(scene::kModelBatchGpuDecisionCapacity)
+            * sizeof(scene::ModelBatchObservationRecord);
+        region.observation_addr = model_batch_observation_addr_ != 0u
+            ? model_batch_observation_addr_ + VkDeviceSize(slot) * observation_stride : 0u;
         return region;
     }
 
@@ -3478,6 +3525,53 @@ namespace hgl::ecs
                                   sizeof(scene::ModelBatchDecision), &out);
     }
 
+    bool GPUCullSystem::ReadbackModelBatchObservation(
+        const uint32_t slot, const uint32_t index,
+        scene::ModelBatchObservationRecord &out) const
+    {
+        out = scene::ModelBatchObservationRecord{};
+        if (!model_batch_output_ready_ || !model_batch_observation_buffer_
+         || slot >= kCullSubmissionSlots
+         || index >= scene::kModelBatchGpuDecisionCapacity)
+            return false;
+        const VkDeviceSize stride = VkDeviceSize(scene::kModelBatchGpuDecisionCapacity)
+                                  * sizeof(scene::ModelBatchObservationRecord);
+        const VkDeviceSize offset = VkDeviceSize(slot) * stride
+                                  + VkDeviceSize(index) * sizeof(scene::ModelBatchObservationRecord);
+        return vk::ReadbackBuffer(model_batch_observation_buffer_, offset,
+                                  sizeof(scene::ModelBatchObservationRecord), &out);
+    }
+
+    bool GPUCullSystem::GetModelBatchObservationLease(
+        const uint32_t pass_index, const uint32_t entity_index,
+        ModelBatchObservationLease &out) const
+    {
+        out = ModelBatchObservationLease{};
+        if (pass_index >= kArenaPasses || entity_index >= scene::kModelExpansionBatchDescCount
+         || model_batch_gpu_bindings_[pass_index].GetCount() !=
+                static_cast<int>(scene::kModelExpansionBatchDescCount))
+            return false;
+        const ModelBatchGpuBinding &binding =
+            model_batch_gpu_bindings_[pass_index][static_cast<int>(entity_index)];
+        if (!binding.valid || binding.world_identity == 0u || binding.observer_identity == 0u
+         || binding.logical_view_identity == 0u || binding.outer_epoch == 0u
+         || binding.topology_generation == 0u)
+            return false;
+        out.valid = true;
+        out.world_identity = binding.world_identity;
+        out.observer_identity = binding.observer_identity;
+        out.logical_view_identity = binding.logical_view_identity;
+        out.outer_epoch = binding.outer_epoch;
+        out.entity_identity = binding.entity_identity;
+        out.topology_generation = binding.topology_generation;
+        out.binding_generation = binding.binding_generation;
+        out.layout_identity = binding.layout_identity;
+        out.source_generation = binding.source_generation;
+        out.draw_version = binding.draw_version;
+        out.frame_serial = binding.frame_serial;
+        return true;
+    }
+
     bool GPUCullSystem::ReadbackModelBatchRow(const uint32_t slot, const uint32_t pass,
                                               const uint32_t index,
                                               scene::ssbo::InstanceTransformRow &out) const
@@ -3706,6 +3800,18 @@ namespace hgl::ecs
         RecordComputeUse(cmd, buffer_manager_, model_batch_row_handle_, vk::ResourceUsage::Write);
         RecordComputeUse(cmd, buffer_manager_, model_batch_command_handle_, vk::ResourceUsage::Write);
         RecordComputeUse(cmd, buffer_manager_, model_batch_counter_handle_, vk::ResourceUsage::Write);
+        if (pass == 0u && model_batch_observation_buffer_
+         && model_batch_observation_handle_.IsValid())
+        {
+            const VkDeviceSize observation_stride =
+                VkDeviceSize(scene::kModelBatchGpuDecisionCapacity)
+                * sizeof(scene::ModelBatchObservationRecord);
+            RecordComputeUse(cmd, buffer_manager_, model_batch_observation_handle_,
+                             vk::ResourceUsage::Write);
+            cmd->FillBuffer(model_batch_observation_buffer_->GetBuffer(),
+                            VkDeviceSize(slot) * observation_stride,
+                            observation_stride, 0u);
+        }
         cmd->FillBuffer(buffer_manager_->GetDeviceVkBuffer(model_batch_decision_handle_),
                         VkDeviceSize(index) * decision_stride, decision_stride, 0u);
         cmd->FillBuffer(buffer_manager_->GetDeviceVkBuffer(model_batch_row_handle_),
