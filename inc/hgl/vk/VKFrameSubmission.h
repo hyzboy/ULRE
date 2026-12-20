@@ -38,8 +38,8 @@ namespace hgl::vk{
  * 以免出现「两套各自递增提交序号的来源」（§5 R3 红线）。
  */
 
-constexpr uint32_t kFrameSubmissionDefaultMaxRefs = 48u;   ///< 单事务默认资源引用上限
-constexpr uint32_t kFrameSubmissionMaxRefs        = 48u;   ///< 编译期硬上限（内联数组）
+constexpr uint32_t kFrameSubmissionDefaultMaxRefs = 128u;  ///< 单事务默认资源引用上限
+constexpr uint32_t kFrameSubmissionMaxRefs        = 128u;  ///< 编译期硬上限（内联数组）
 constexpr uint32_t kFrameSubmissionMaxDeps        = 4u;    ///< 单资源最多绑定的提交数
 constexpr uint32_t kFrameSubmissionMaxConsumers   = 4u;    ///< 单资源最多消费者（物理队列）数
 

@@ -43,15 +43,16 @@ struct UseSetUseEvidence
  * 刻意保持**设备无关**：不调用任何 `vk*` 函数、不触碰 `VkDevice`/`VkQueue`，
  * 因此全部语义可在纯 CPU 台架判定（`TestFrameSubmission` 的 R3 场景组）。
  *
- * 容量纪律（A1/48 项附件数组）：用途槽硬上限与 `kFrameSubmissionMaxRefs` 同为 48，
+ * 容量纪律：用途槽硬上限与 `kFrameSubmissionMaxRefs` 同为 128，
  * 全部为内联数组。**任何可能超限的请求都在改动任何状态之前整体拒绝**（`Blocked`），
  * 调用方因此不会走到驱动调用；不存在「先塞进去再截断」的路径。
+ * 容量必须覆盖真实场景一帧内的全部管线/缓冲用途（4 批实例 + 主剔除 + HZB 已超过旧的 48 槽）。
  *
  * 锁顺序：本类 `state_lock` → `FrameSubmission::state_lock`。
  * `FrameSubmission` 从不持锁回调外部代码，故两把锁之间不存在反向嵌套。
  */
 
-constexpr uint32_t kResourceUseSetMaxUses      = kFrameSubmissionMaxRefs;  ///< 用途槽硬上限（48）
+constexpr uint32_t kResourceUseSetMaxUses      = kFrameSubmissionMaxRefs;  ///< 用途槽硬上限（128）
 constexpr uint32_t kResourceUseSetDefaultUses  = kFrameSubmissionDefaultMaxRefs;
 constexpr uint32_t kResourceUseSetMaxDeps      = 4u;   ///< 单用途直接依赖键上限
 constexpr uint32_t kResourceUseSetMaxSubmits   = 4u;   ///< 单命令单元同时在飞提交上限
@@ -361,7 +362,7 @@ public:
     /* ── 命令单元生命周期 ─────────────────────────────────────────── */
 
     /**
-     * 建立使用集合并一次性备好容量。`max_resources` 超过 48 会被截断到 48。
+     * 建立使用集合并一次性备好容量。`max_resources` 超过编译期硬上限会被截断。
      * `resubmit`=true 表示该命令缓冲可重复提交（未设 ONE_TIME_SUBMIT）。
      * 仅 `Invalid`/`Reset`/`DiscardConfirmed`/`Retired` 可重开；冻结后必须整体丢弃。
      */

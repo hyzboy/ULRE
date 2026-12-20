@@ -28,7 +28,7 @@
 //  21  useset_repeat_submit        —— 重复提交逐次计数；完成一条不释放其余；跨队列不互认
 //  22  useset_secondary_primary    —— secondary 按值并入、幂等、代际校验、整体容量预检
 //  23  useset_closing_rejects      —— Closing 拒绝新重提交/新用途，仍可回报已绑定提交
-//  24  useset_capacity_driver      —— 48 项硬上限驱动前 Blocked，不塞爆附件数组；两层一致
+//  24  useset_capacity_driver      —— 编译期硬上限驱动前 Blocked，不塞爆附件数组；两层一致
 //  25  useset_tx_binding           —— 与既有 FrameSubmission 录制/丢弃/预留/落地逐层同步
 //  26  useset_undecidable          —— Invalid 不释放、DeviceLost 终态、契约违反冻结
 
@@ -1927,24 +1927,34 @@ static int ScenarioUseSetClosingRejects()
     return 0;
 }
 
-// 25 容量超限在驱动前拒绝：48 项硬上限，绝不塞爆附件数组；绑定事务两层一致。
+// 25 容量超限在驱动前拒绝：编译期硬上限，绝不塞爆附件数组；绑定事务两层一致。
 static int ScenarioUseSetCapacityBeforeDriver()
 {
     ResourceLease l;
 
+    ResourceUseSet real_scene;
+    real_scene.Open(MakeOwner(9304,1),0u,true,"uses-real-scene");
+    real_scene.BeginRecording();
+    uint32_t scene_accepted=0;
+    for(uint32_t i=0;i<64u;++i)
+        if(real_scene.AddUse(MakeKey(3000ull+i,1),ResourceUsage::Read,l).Ok())
+            ++scene_accepted;
+    expect(scene_accepted==64u,"默认容量覆盖多实例批次 + 剔除 + HZB 的 64 项用途");
+    expect(real_scene.EndRecording().Ok(),"真实多用途场景可收口");
+
     ResourceUseSet s;
-    s.Open(MakeOwner(9301,1),kResourceUseSetMaxUses,true,"uses-cap48");
+    s.Open(MakeOwner(9301,1),kResourceUseSetMaxUses,true,"uses-cap");
     s.BeginRecording();
     uint32_t accepted=0;
     for(uint32_t i=0;i<kResourceUseSetMaxUses;++i)
         if(s.AddUse(MakeKey(800ull+i,1),ResourceUsage::Read,l).Ok())
             ++accepted;
-    expect(accepted==kResourceUseSetMaxUses,"48 项全部登记");
+    expect(accepted==kResourceUseSetMaxUses,"上限项全部登记");
     expect(s.GetActiveUseCount()==kResourceUseSetMaxUses,"恰好用满");
 
-    const FrameDiag over=s.AddUse(MakeKey(900,1),ResourceUsage::Read,l);
-    expect(over.status==FrameSubmitStatus::Blocked,"第 49 项驱动前 Blocked");
-    expect(s.GetActiveUseCount()==kResourceUseSetMaxUses,"不塞爆 48 项数组");
+    const FrameDiag over=s.AddUse(MakeKey(800ull+kResourceUseSetMaxUses,1),ResourceUsage::Read,l);
+    expect(over.status==FrameSubmitStatus::Blocked,"超上限项驱动前 Blocked");
+    expect(s.GetActiveUseCount()==kResourceUseSetMaxUses,"不塞爆用途数组");
     expect(s.EndRecording().Ok(),"满容量仍可收口");
     expect(UseSubmitOnce(s,kQueueWrite,8101,0),"满容量仍可提交");
     expect(s.GetBoundSubmitCount()==1u,"提交成功绑定");
@@ -1952,9 +1962,11 @@ static int ScenarioUseSetCapacityBeforeDriver()
     ResourceUseSet clamp;
     expect(clamp.Open(MakeOwner(9302,1),1000,true,"uses-clamp"),"超上限请求 Open 成功");
     clamp.BeginRecording();
-    for(uint32_t i=0;i<60u;++i)
+    for(uint32_t i=0;i<kResourceUseSetMaxUses;++i)
         clamp.AddUse(MakeKey(1000ull+i,1),ResourceUsage::Read,l);
     expect(clamp.GetActiveUseCount()==kResourceUseSetMaxUses,"截断到编译期上限");
+    expect(clamp.AddUse(MakeKey(1000ull+kResourceUseSetMaxUses,1),ResourceUsage::Read,l).status==FrameSubmitStatus::Blocked,
+           "截断后超上限仍 Blocked");
 
     FrameSubmission fs;
     fs.Open(8801,1,kFrameSubmissionMaxRefs,"tx-cap");
@@ -1964,10 +1976,10 @@ static int ScenarioUseSetCapacityBeforeDriver()
     bound.BeginRecording();
     for(uint32_t i=0;i<kResourceUseSetMaxUses;++i)
         bound.AddUse(MakeKey(2000ull+i,1),ResourceUsage::Read,l);
-    expect(bound.GetActiveUseCount()==kResourceUseSetMaxUses,"绑定侧 48 项");
-    expect(ReportOf(fs).refs_active==kFrameSubmissionMaxRefs,"事务侧同步 48 项");
-    expect(bound.AddUse(MakeKey(2999,1),ResourceUsage::Read,l).status==FrameSubmitStatus::Blocked,
-           "绑定侧第 49 项 Blocked");
+    expect(bound.GetActiveUseCount()==kResourceUseSetMaxUses,"绑定侧上限项");
+    expect(ReportOf(fs).refs_active==kFrameSubmissionMaxRefs,"事务侧同步上限");
+    expect(bound.AddUse(MakeKey(2000ull+kResourceUseSetMaxUses,1),ResourceUsage::Read,l).status==FrameSubmitStatus::Blocked,
+           "绑定侧超上限 Blocked");
     expect(ReportOf(fs).refs_active==kFrameSubmissionMaxRefs,"事务侧未被塞爆");
     return 0;
 }

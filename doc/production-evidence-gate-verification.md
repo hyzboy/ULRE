@@ -259,9 +259,9 @@ bool，无需迁移）。生产侧跨帧持有必须改持 `MaterialDataHandle`�
 把它判成阻塞，所有材质贴图与天空贴图都会永久滞留。真正的完整性判据是 §8.3 的
 TUC-2/TUC-3：**任何资产背书的采样站点都必须在三个来源之一里**。
 
-另外还有一个硬约束：`ResourceUseSet` 的用途槽是编译期内联数组，硬上限 48（§8.5），
-纹理这种一帧可能上百的类别根本装不下 —— 所以「全都登记进用途集合」这条路从一开始
-就不通。
+另外还有一个硬约束：`ResourceUseSet` 的用途槽是编译期内联数组，硬上限 128（§8.5），
+纹理这种一帧可能上百的类别仍不适合逐个登记 —— 所以「全都登记进用途集合」这条路从
+一开始就不通。
 
 ### 8.2 全部 bindless 消费者与其证据来源
 
@@ -305,10 +305,11 @@ TUC-2/TUC-3：**任何资产背书的采样站点都必须在三个来源之一�
 ### 8.5 顺带发现的架构事实（记录以便复用）
 
 `ResourceUseSet` 的用途槽是编译期内联数组 `Use uses[kResourceUseSetMaxUses]`，
-`kResourceUseSetMaxUses = kFrameSubmissionMaxRefs = 48`，**硬上限、不可配置**
-（`SetUseSetCapacity` 只影响 `max_uses` 检查）。因此凡是「一帧内可能上百个实例」的
-资源类别（纹理采样就是），都不适合走逐次用途登记 —— 这是 c24d 改走行可达性的直接
-原因，也是本节不能照抄 Buffer 判据的根本约束。
+`kResourceUseSetMaxUses = kFrameSubmissionMaxRefs = 128`，**硬上限、不可配置**
+（`SetUseSetCapacity` 只影响 `max_uses` 检查；旧的 48 槽会令 4 批实例 + 主剔除 +
+HZB 的 BillboardShowcase 在 `hzb-reduce` 处 `use-capacity-exhausted`）。因此凡是
+「一帧内可能上百个实例/纹理」的资源类别（纹理采样就是），仍不适合走逐次用途登记
+—— 这是 c24d 改走行可达性的直接原因，也是本节不能照抄 Buffer 判据的根本约束。
 
 **异步加载不另设份额**：`RetireTextureAsset` 已用 `IsAsyncRequested()` 拒绝「上传回调
 尚未回来」的壳体，再叠一份份额只会是第二套同义机制。份额补的是「回调已回来、消费者

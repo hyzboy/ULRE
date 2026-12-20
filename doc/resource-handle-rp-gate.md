@@ -130,7 +130,7 @@ R3 试点四步（`rhp-buffer-owner`、`rhp-buffer-transfer-cap`、`rhp-buffer-u
 | 2 | 未提交与可重提交命令单元保活直到 owner 确认 reset/discard | met | `src/Vulkan/VKResourceUseSet.cpp；src/Vulkan/VKCommandBuffer.cpp；VulkanCmdBuffer::Begin；RequestDiscard；ConfirmDiscard` |
 | 3 | 重复提交与 secondary/primary 关联各自准确 | met | `src/Vulkan/VKResourceUseSet.cpp；PrepareSubmit；CommitSubmit` |
 | 4 | Closing 拒绝新重提交 | met | `src/Vulkan/VKResourceUseSet.cpp；src/Vulkan/VKQueue.cpp；SubmitResult::NotSubmitted；BeginClosing；PrepareSubmit` |
-| 5 | 容量超限在驱动前拒绝，不塞爆 48 项附件数组 | met | `inc/hgl/vk/VKResourceUseSet.h；src/Vulkan/VKQueue.cpp；PrecheckUseLocked；ActiveUseCount` |
+| 5 | 容量超限在驱动前拒绝，不塞爆用途槽附件数组 | met | `inc/hgl/vk/VKResourceUseSet.h；src/Vulkan/VKQueue.cpp；PrecheckUseLocked；ActiveUseCount` |
 
 ### 4.6 `rh3-evidence-reserve`
 

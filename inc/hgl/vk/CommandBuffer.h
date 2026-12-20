@@ -90,7 +90,7 @@ public:
     const ResourceUseSet &GetUseSet()const{return use_set;}
     const CommandOwner &GetUseOwner()const{return use_owner;}
 
-    /// 容量上限（编译期硬上限 48，超出截断）；须在下一次 Begin 前设置。
+    /// 容量上限（编译期硬上限 128，超出截断）；须在下一次 Begin 前设置。
     void SetUseSetCapacity(uint32_t max_resources){use_max_resources=max_resources;}
 
     /// 一次性命令缓冲置 false：全部提交证明完成后自动收敛，不再保活。
