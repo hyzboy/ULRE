@@ -93,7 +93,7 @@ public:
     const ResourceUseSet &GetUseSet()const{return use_set;}
     const CommandOwner &GetUseOwner()const{return use_owner;}
 
-    /// 兼容入口：设置显式并发活跃用途硬预算（0 表示默认 128）；须在下一次 Begin 前设置。
+    /// 兼容入口：设置显式并发活跃用途硬预算（0 保留旧默认 128 硬预算语义）；默认走 SetUseSetOptions() 动态增长。须在下一次 Begin 前设置。
     void SetUseSetCapacity(uint32_t max_resources)
     {
         use_options.hard_budget = max_resources == 0u ? kResourceUseSetDefaultUses : max_resources;
