@@ -77,6 +77,12 @@ F1 后的回归固定为：
 旧代际凭据重放拒绝。**F6 DynamicMesh 生产接线、F7 端到端测量/回归与 F8 交付
 尚未实施；生产仍全部走逐项登记，未开放复合模式。**
 
+F6 首批接线（`320fe550f`）：DynamicMesh 已加入发布前 `VersionUseMode`（默认
+`PerItem`，已初始化/已有版本后拒绝切换）及复合版本的创建、认证读取、关闭/回收
+分支；默认逐项模式的 `TestDynamicMeshGPU` 仍为 396 项检查/2 项既有 `RenderTo`
+失败，与接线前一致。复合模式的 CPU/GPU 专用验证、回池/关闭故障场景与 F7/F8
+尚未完成，不能据此宣称试点通过。
+
 ## 6. DynamicMesh 五成员所有权审计（f2-ownership）
 
 审计对象：`src/ecs/support/dynamic/DynamicMeshRenderPipeline.cpp` 中
