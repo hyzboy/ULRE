@@ -476,6 +476,11 @@ namespace hgl::ecs
         {
             return model_batch_demand_ticket_refusals_;
         }
+        /// Drains ready host-visible demand feedback packets and merges the
+        /// requested layer bitmap per (pass, entity) for live producer wiring.
+        void PollModelBatchDemandRequests();
+        bool GetModelBatchDemandRequested(uint32_t pass_index, uint32_t entity_index,
+                                          uint32_t *out_words, uint32_t &out_layer_count) const;
         /// Diagnostic readback of one bounded demand packet (<=16 per frame, 320B each).
         bool ReadbackModelBatchDemandPacket(uint32_t slot, uint32_t packet_index,
                                             scene::impostor::ImpostorDemandPacket &out) const;
@@ -927,9 +932,18 @@ namespace hgl::ecs
         };
         ValueArray<ModelBatchShadowObservationSlice> model_batch_shadow_observations_;
         uint64_t model_batch_shadow_observation_sequence_ = 0u;
+        struct ModelBatchDemandRequested
+        {
+            uint32_t pass = 0u;
+            uint32_t entity = 0u;
+            uint32_t layer_count = 0u;
+            uint32_t words[scene::impostor::kImpostorDemandWordCount] = {};
+        };
         ValueArray<ModelBatchDemandBinding> model_batch_demand_bindings_;
         scene::impostor::ImpostorDemandTicketRegistry model_batch_demand_tickets_;
+        ValueArray<ModelBatchDemandRequested> model_batch_demand_requests_;
         uint64_t model_batch_demand_ticket_refusals_ = 0u;
+        void ClearModelBatchDemandRequested(uint32_t pass_index, uint32_t entity_index);
         bool AcquireModelBatchDemandTicket(
             uint32_t pass_index, uint32_t entity_index,
             const scene::impostor::ImpostorDemandSubscriptionKey &key,

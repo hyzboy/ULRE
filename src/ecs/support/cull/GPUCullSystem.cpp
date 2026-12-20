@@ -353,6 +353,7 @@ namespace hgl::ecs
             }
         model_batch_demand_bindings_.Clear();
         model_batch_demand_tickets_.Clear();
+        model_batch_demand_requests_.Clear();
         model_batch_decision_addr_ = 0;
         model_batch_row_addr_ = 0;
         model_batch_command_addr_ = 0;
@@ -688,9 +689,86 @@ namespace hgl::ecs
         return true;
     }
 
+    void GPUCullSystem::ClearModelBatchDemandRequested(const uint32_t pass_index,
+                                                       const uint32_t entity_index)
+    {
+        for (int i = model_batch_demand_requests_.GetCount() - 1; i >= 0; --i)
+            if (model_batch_demand_requests_[i].pass == pass_index
+             && model_batch_demand_requests_[i].entity == entity_index)
+                model_batch_demand_requests_.Delete(i, 1);
+    }
+
+    void GPUCullSystem::PollModelBatchDemandRequests()
+    {
+        uint32_t ring_slot = UINT32_MAX;
+        uint32_t packet_count = 0u;
+        uint32_t drained = 0u;
+        while (drained < scene::impostor::kImpostorDemandFeedbackRingSlots
+            && PollModelBatchDemandFeedback(ring_slot, packet_count))
+        {
+            ++drained;
+            for (uint32_t p = 0u; p < packet_count; ++p)
+            {
+                scene::impostor::ImpostorDemandPacket packet{};
+                if (!ReadModelBatchDemandFeedback(ring_slot, p, packet))
+                    continue;
+                const ModelBatchDemandBinding *binding = nullptr;
+                for (int i = 0; i < model_batch_demand_bindings_.GetCount(); ++i)
+                    if (model_batch_demand_bindings_[i].ticket
+                            == packet.header.subscription_ticket)
+                    {
+                        binding = &model_batch_demand_bindings_[i];
+                        break;
+                    }
+                if (!binding)
+                    continue;
+                ModelBatchDemandRequested *entry = nullptr;
+                for (int i = 0; i < model_batch_demand_requests_.GetCount(); ++i)
+                    if (model_batch_demand_requests_[i].pass == binding->pass
+                     && model_batch_demand_requests_[i].entity == binding->entity)
+                    {
+                        entry = &model_batch_demand_requests_[i];
+                        break;
+                    }
+                if (!entry)
+                {
+                    entry = model_batch_demand_requests_.Add();
+                    entry->pass = binding->pass;
+                    entry->entity = binding->entity;
+                }
+                entry->layer_count = packet.header.layer_count;
+                for (uint32_t w = 0u; w < scene::impostor::kImpostorDemandWordCount; ++w)
+                    entry->words[w] = packet.words[w];
+            }
+            ReleaseModelBatchDemandFeedback(ring_slot);
+        }
+    }
+
+    bool GPUCullSystem::GetModelBatchDemandRequested(const uint32_t pass_index,
+                                                     const uint32_t entity_index,
+                                                     uint32_t *out_words,
+                                                     uint32_t &out_layer_count) const
+    {
+        out_layer_count = 0u;
+        if (!out_words)
+            return false;
+        for (int i = 0; i < model_batch_demand_requests_.GetCount(); ++i)
+        {
+            const ModelBatchDemandRequested &entry = model_batch_demand_requests_[i];
+            if (entry.pass != pass_index || entry.entity != entity_index)
+                continue;
+            out_layer_count = entry.layer_count;
+            for (uint32_t w = 0u; w < scene::impostor::kImpostorDemandWordCount; ++w)
+                out_words[w] = entry.words[w];
+            return true;
+        }
+        return false;
+    }
+
     void GPUCullSystem::ReleaseModelBatchDemandBinding(const uint32_t pass_index,
                                                        const uint32_t entity_index)
     {
+        ClearModelBatchDemandRequested(pass_index, entity_index);
         for (int i = model_batch_demand_bindings_.GetCount() - 1; i >= 0; --i)
         {
             ModelBatchDemandBinding &binding = model_batch_demand_bindings_[i];
@@ -727,6 +805,7 @@ namespace hgl::ecs
                 }
             if (active)
                 continue;
+            ClearModelBatchDemandRequested(pass_index, binding.entity);
             if (context_)
                 if (auto *gc = context_->Environment().GetGraphicsContext())
                 {

@@ -912,6 +912,13 @@ namespace hgl::ecs
             return false;
         }
 
+        if (entering_outer && impostor_demand_live_enabled_)
+        {
+            if (auto *gc = context->Environment().GetGraphicsContext())
+                if (auto *coord = gc->PeekImpostorDemandCoordinator())
+                    coord->PumpImpostorFrame(outer_frame_epoch_);
+        }
+
         if (context->Environment().GetRenderTarget() && need_swapchain_acquire)
         {
             FrameProfileSpan acquire_span(FrameProfileSlot::AcquireSwapchain);

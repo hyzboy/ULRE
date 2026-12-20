@@ -131,6 +131,11 @@ namespace hgl::ecs
             uint64_t auto_view_meta_layout_version = 0u;
             scene::impostor::ImpostorBounds auto_view_meta_bounds{};
             bool auto_view_meta_valid = false;
+            uint64_t demand_producer_domain = 0u;
+            uint64_t demand_subscription_ticket = 0u;
+            uint64_t demand_shared_id = 0u;
+            uint64_t demand_source_key = 0u;
+            uint32_t demand_layer_count = 0u;
             /// 每相机独立迟滞状态（最多缓存 8 个相机）；工作副本在 states/id_states。
             ManagedArray<CameraLodState> camera_lod_states;
             EntityID active_camera_entity{};
@@ -139,6 +144,7 @@ namespace hgl::ecs
         BatchState *FindState(const EntityID entity) const;
         BatchState &EnsureState(const EntityID entity);
         void DestroyState(BatchState &state);
+        void UnsubscribeAutoDemand(BatchState &state);
         void ReleaseAutoViewMeta(BatchState &state);
         void ClearCameraLodStates(BatchState &state);
         void SwitchCameraLodState(BatchState &state, EntityID camera_entity);

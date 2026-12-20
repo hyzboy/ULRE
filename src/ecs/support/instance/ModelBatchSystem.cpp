@@ -73,6 +73,20 @@ namespace hgl::ecs
         Clear();
     }
 
+    void ModelBatchBuildSystem::UnsubscribeAutoDemand(BatchState &state)
+    {
+        if (state.demand_subscription_ticket != 0u && context)
+            if (auto *gc = context->Environment().GetGraphicsContext())
+                if (auto *coord = gc->PeekImpostorDemandCoordinator())
+                    coord->Unsubscribe(state.demand_producer_domain,
+                                      state.demand_subscription_ticket);
+        state.demand_producer_domain = 0u;
+        state.demand_subscription_ticket = 0u;
+        state.demand_shared_id = 0u;
+        state.demand_source_key = 0u;
+        state.demand_layer_count = 0u;
+    }
+
     void ModelBatchBuildSystem::DestroyState(BatchState &state)
     {
         if (state.billboard)
@@ -227,6 +241,7 @@ namespace hgl::ecs
         for (int i = 0; i < states_.GetCount(); ++i)
             if (states_[i])
             {
+                UnsubscribeAutoDemand(*states_[i]);
                 ReleaseAutoViewMeta(*states_[i]);
                 DestroyState(*states_[i]);
             }
@@ -357,6 +372,8 @@ namespace hgl::ecs
 
         auto &pass_scope = context->Runner().PassScope();
         const uint32_t pass_index = pass_scope.IsShadowPass() ? 1u : 0u;
+        if (pass_index == 0u && context->Runner().IsImpostorDemandLiveEnabled())
+            cull->PollModelBatchDemandRequests();
         cull->ResetModelBatches(pass_index);
         if (pass_scope.IsShadowPass())
         {
@@ -655,6 +672,10 @@ namespace hgl::ecs
                     ++state.snapshot_generation;
                 }
             };
+            if ((!impostor_source.IsAutoGenerate()
+                    || !context->Runner().IsImpostorDemandLiveEnabled())
+             && state.demand_subscription_ticket != 0u)
+                UnsubscribeAutoDemand(state);
             auto fail_batch = [&](const ModelBatchUploadState reason)
             {
                 cull->SetModelBatchEmpty(pass_index, entity_index);
@@ -858,6 +879,7 @@ namespace hgl::ecs
                     if (!state.auto_direction_state.HasLayout()
                      || state.auto_direction_spec_key != direction_spec_key)
                     {
+                        UnsubscribeAutoDemand(state);
                         if (state.auto_direction_state.BuildCold(state.auto_source_input.spec))
                             state.auto_direction_spec_key = direction_spec_key;
                         else
@@ -871,6 +893,7 @@ namespace hgl::ecs
                 if (!state.auto_source_input.IsReadyForClassification()
                  || !state.auto_direction_state.HasLayout())
                 {
+                    UnsubscribeAutoDemand(state);
                     ReleaseAutoViewMeta(state);
                 }
                 else
@@ -960,10 +983,77 @@ namespace hgl::ecs
                             }
                         }
                     }
+
+                    // Live opt-in producer wiring: register this batch's auto
+                    // source with the context coordinator, feed the requested
+                    // layer bitmap from GPU feedback, and bind the published
+                    // snapshot. Failure/no feedback leaves the original model.
+                    if (context->Runner().IsImpostorDemandLiveEnabled() && graphics)
+                    {
+                        if (auto *coord = graphics->GetImpostorDemandCoordinator())
+                        {
+                            const uint64_t producer_domain = 0x4D425C4F4C4F52ull;
+                            const uint32_t layout_layers = state.auto_direction_state.GetLayerCount();
+                            if (state.demand_subscription_ticket == 0u
+                             || state.demand_source_key != state.auto_direction_spec_key
+                             || state.demand_layer_count != layout_layers)
+                            {
+                                UnsubscribeAutoDemand(state);
+                                scene::impostor::ImpostorSharedSourceRequest source{};
+                                source.kind = scene::impostor::ImpostorSharedSourceKind::AutoGenerate;
+                                source.generate.model_uri = batch->impostor_generate_model_uri;
+                                source.generate.spec = state.auto_source_input.spec;
+                                uint64_t ticket = static_cast<uint64_t>(eid.index)
+                                    | (static_cast<uint64_t>(eid.generation) << 32u);
+                                if (ticket == 0u)
+                                    ticket = 1u;
+                                scene::impostor::ImpostorSharedSourceReason why =
+                                    scene::impostor::ImpostorSharedSourceReason::None;
+                                const uint64_t shared = coord->Subscribe(
+                                    producer_domain, ticket, source, layout_layers, &why);
+                                if (shared != 0u)
+                                {
+                                    state.demand_producer_domain = producer_domain;
+                                    state.demand_subscription_ticket = ticket;
+                                    state.demand_shared_id = shared;
+                                    state.demand_source_key = state.auto_direction_spec_key;
+                                    state.demand_layer_count = layout_layers;
+                                }
+                            }
+                            if (state.demand_subscription_ticket != 0u)
+                            {
+                                uint32_t requested[scene::impostor::kImpostorDemandWordCount] = {};
+                                uint32_t requested_layers = 0u;
+                                const bool live_has_request = cull->GetModelBatchDemandRequested(
+                                    0u, entity_index, requested, requested_layers);
+                                if (live_has_request)
+                                {
+                                    coord->SetSubscriptionDemand(
+                                        state.demand_producer_domain,
+                                        state.demand_subscription_ticket,
+                                        requested, state.demand_layer_count);
+                                }
+                                SharedPtr<scene::impostor::ImpostorSnapshot> published =
+                                    coord->GetSourceRegistry().AcquireSnapshot(state.demand_shared_id);
+                                if (published && published->IsValid())
+                                {
+                                    if (state.auto_direction_state.PublishSnapshot(published))
+                                        apply_bound_snapshot(published);
+                                    else
+                                    {
+                                        state.snapshot = nullptr;
+                                        state.billboard = nullptr;
+                                        state.capacity = 0u;
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
             else
             {
+                UnsubscribeAutoDemand(state);
                 state.auto_source_input = scene::impostor::ImpostorAutoSourceInput{};
                 state.has_auto_source_input = false;
                 state.auto_direction_state = scene::impostor::ImpostorDirectionState{};
@@ -972,7 +1062,8 @@ namespace hgl::ecs
             }
             if (batch->device_source.IsDeclared() || batch->HasConflictingMatrixSources())
             {
-                DestroyState(state);
+                if (!(impostor_source.IsAutoGenerate() && state.demand_subscription_ticket != 0u))
+                    DestroyState(state);
                 state.seen = true;
                 uint64_t addr = 0u;
                 uint32_t count = 0u;
@@ -999,7 +1090,8 @@ namespace hgl::ecs
 
             if (batch->device_matrices)
             {
-                DestroyState(state);
+                if (!(impostor_source.IsAutoGenerate() && state.demand_subscription_ticket != 0u))
+                    DestroyState(state);
                 state.seen = true;
                 const VkBuffer buffer = batch->device_matrices->GetBuffer();
                 const uint64_t addr = device && buffer != VK_NULL_HANDLE
@@ -1047,7 +1139,11 @@ namespace hgl::ecs
             const SharedPtr<scene::impostor::ImpostorSnapshot> override_snapshot =
                 impostor_source.UsesSnapshot() ? batch->impostor_snapshot
                                                : SharedPtr<scene::impostor::ImpostorSnapshot>();
-            const bool want_impostor = impostor_source.UsesSnapshot() || impostor_source.UsesBakedAssetUri();
+            const bool live_auto_snapshot = impostor_source.IsAutoGenerate()
+                && state.auto_direction_state.HasLayout()
+                && state.snapshot && state.snapshot->IsValid();
+            const bool want_impostor = impostor_source.UsesSnapshot()
+                || impostor_source.UsesBakedAssetUri() || live_auto_snapshot;
             if (!want_impostor)
             {
                 if (state.loader || state.billboard || state.snapshot)
@@ -1091,6 +1187,12 @@ namespace hgl::ecs
                     state.loader = nullptr;
                 state.uri.Clear();
                 apply_bound_snapshot(override_snapshot);
+            }
+            else if (live_auto_snapshot)
+            {
+                if (state.loader)
+                    state.loader = nullptr;
+                state.uri.Clear();
             }
             else
             {
@@ -1338,6 +1440,7 @@ namespace hgl::ecs
             BatchState *state = states_[i];
             if (state && !state->seen)
             {
+                UnsubscribeAutoDemand(*state);
                 ReleaseAutoViewMeta(*state);
                 DestroyState(*state);
                 states_.DeleteAt(i);

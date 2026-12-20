@@ -2975,6 +2975,124 @@ int main()
                                         && restored_dec.weight_q9 == 511u
                                         && CountLit(restored_auto_rb) == external_pixels,
                                            "restoring legacy external source returns to Model decision") && ok;
+
+                                // R7 live opt-in producer wiring: real host tick drives
+                                // on-demand generation from all-model to published proxy.
+                                {
+                                    const bool old_live = world->Runner().IsImpostorDemandLiveEnabled();
+                                    world->Runner().SetImpostorDemandLiveEnabled(true);
+                                    batch->impostor_source_mode = ModelBatchImpostorSourceMode::AutoGenerate;
+                                    batch->impostor_asset_uri.Clear();
+                                    batch->impostor_generate_model_uri =
+                                        "pack(res):FlightHelmet.ModelAsset/FlightHelmet.model";
+                                    batch->impostor_generate_spec = old_gen_spec;
+                                    batch->impostor_generate_spec.name = "LiveAutoExternal";
+                                    batch->impostor_generate_spec.strategy =
+                                        scene::impostor::ImpostorGenerationStrategy::OnDemand;
+                                    batch->lod_enter_screen_ratio = 0.5f;
+                                    batch->lod_exit_screen_ratio = 0.7f;
+                                    ok = Check(ssbo_registry->Write(
+                                        scene::GlobalSSBOType::ModelTemplatePool,
+                                        template_id, auto_tpl_mod),
+                                               "template bounds re-apply (live auto)") && ok;
+                                    const uint64_t live_domain = 0x4D425C4F4C4F52ull;
+                                    const uint64_t live_ticket =
+                                        static_cast<uint64_t>(batch_eid.index)
+                                        | (static_cast<uint64_t>(batch_eid.generation) << 32u);
+                                    bool first_model = false;
+                                    bool published_ready = false;
+                                    bool decision_impostor = false;
+                                    uint64_t live_shared = 0u;
+                                    uint64_t live_job = 0u;
+                                    for (uint32_t lf = 0u; lf < 240u; ++lf)
+                                    {
+                                        Readback live_rb;
+                                        if (!RenderAndRead(world, camera, target, live_rb))
+                                            break;
+                                        if (lf == 0u)
+                                            first_model = CountLit(live_rb) > 64u;
+                                        if (scene::impostor::ImpostorDemandCoordinator *coord =
+                                                graphics->PeekImpostorDemandCoordinator())
+                                        {
+                                            live_shared = coord->FindSubscriptionSharedSource(
+                                                live_domain, live_ticket);
+                                            live_job = coord->FindSubscriptionJob(
+                                                live_domain, live_ticket);
+                                            if (live_shared != 0u && live_job != 0u)
+                                            {
+                                                scene::impostor::ImpostorJobInfo job_info{};
+                                                SharedPtr<scene::impostor::ImpostorSnapshot> snap =
+                                                    coord->GetSourceRegistry()
+                                                        .AcquireSnapshot(live_shared);
+                                                if (snap && snap->IsValid()
+                                                 && coord->GetJobManager().GetJob(
+                                                        live_job, job_info)
+                                                 && job_info.ready_views > 0u)
+                                                {
+                                                    published_ready = true;
+                                                    scene::ModelBatchDecision live_dec{};
+                                                    scene::ModelBatchExtensionDesc live_ext{};
+                                                    if (read_auto_decision(live_dec, live_ext))
+                                                        decision_impostor =
+                                                            live_dec.state == static_cast<uint32_t>(
+                                                                scene::ModelBatchDecisionState::Impostor);
+                                                    if (decision_impostor)
+                                                        break;
+                                                }
+                                            }
+                                        }
+                                    }
+                                    scene::impostor::ImpostorAutoSourceInput live_input{};
+                                    const bool live_input_ok = batch_system->GetAutoSourceInput(
+                                        batch_eid, live_input);
+                                    scene::impostor::ImpostorJobInfo live_info{};
+                                    bool live_job_info = false;
+                                    uint32_t live_req = 0u, live_adv = 0u;
+                                    if (scene::impostor::ImpostorDemandCoordinator *coord =
+                                            graphics->PeekImpostorDemandCoordinator())
+                                    {
+                                        live_job_info = live_job != 0u
+                                            && coord->GetJobManager().GetJob(live_job, live_info);
+                                        live_req = coord->GetLastRequestedViewCount();
+                                        live_adv = coord->GetLastAdvancedWork();
+                                    }
+                                    GLogInfo("[ImpostorGpuBatchGPU] r7 live first_model=%d shared=%llu job=%llu ready=%d impostor=%d upload=%u input_ok=%d input_status=%u spec_valid=%d job_info=%d status=%u reason=%u ready_views=%u/%u req=%u adv=%u",
+                                             first_model ? 1 : 0,
+                                             (unsigned long long)live_shared,
+                                             (unsigned long long)live_job,
+                                             published_ready ? 1 : 0, decision_impostor ? 1 : 0,
+                                             static_cast<uint32_t>(batch_system->GetUploadState(batch_eid)),
+                                             live_input_ok ? 1 : 0,
+                                             static_cast<uint32_t>(live_input.status),
+                                             live_input.spec_valid ? 1 : 0,
+                                             live_job_info ? 1 : 0,
+                                             static_cast<uint32_t>(live_info.status),
+                                             static_cast<uint32_t>(live_info.reason),
+                                             live_info.ready_views, live_info.total_views,
+                                             live_req, live_adv);
+                                    ok = Check(first_model && live_shared != 0u && live_job != 0u
+                                            && published_ready && decision_impostor
+                                            && live_job_info
+                                            && live_info.ready_views > 0u
+                                            && live_info.ready_views < live_info.total_views,
+                                               "R7 live host tick generates only needed layers and publishes proxy") && ok;
+                                    if (scene::impostor::ImpostorDemandCoordinator *coord =
+                                            graphics->PeekImpostorDemandCoordinator())
+                                        coord->Unsubscribe(live_domain, live_ticket);
+                                    world->Runner().SetImpostorDemandLiveEnabled(old_live);
+                                    batch->impostor_source_mode = old_source_mode;
+                                    batch->impostor_asset_uri = old_asset_uri;
+                                    batch->impostor_generate_model_uri = old_gen_uri;
+                                    batch->impostor_generate_spec = old_gen_spec;
+                                    batch->lod_enter_screen_ratio = old_enter;
+                                    batch->lod_exit_screen_ratio = old_exit;
+                                    ok = Check(ssbo_registry->Write(
+                                        scene::GlobalSSBOType::ModelTemplatePool,
+                                        template_id, auto_orig),
+                                               "template bounds restore (live auto)") && ok;
+                                    Readback live_restore_rb;
+                                    ok = ok && RenderAndRead(world, camera, target, live_restore_rb);
+                                }
                             }
                         }
                     }
@@ -3157,4 +3275,5 @@ int main()
         GLogInfo(u8"=== TestImpostorGpuBatchGPU passed ===");
     return ok ? 0 : 1;
 }
+
 

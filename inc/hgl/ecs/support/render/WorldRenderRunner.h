@@ -100,6 +100,7 @@ namespace hgl::ecs
         /// same outer frame identity.
         uint64_t outer_frame_epoch_ = 0u;
         bool observer_snapshot_viewport_changed_ = false;
+        bool impostor_demand_live_enabled_ = false;
         void FreezeObserverViewSnapshot();
         void ValidateObserverViewSnapshot();
 
@@ -130,6 +131,9 @@ namespace hgl::ecs
         const ObserverViewSnapshot &GetObserverViewSnapshot() const { return observer_view_snapshot_; }
         bool WasObserverViewportChanged() const { return observer_snapshot_viewport_changed_; }
         uint64_t GetOuterFrameEpoch() const { return outer_frame_epoch_; }
+        /// Opt-in live on-demand producer wiring. Default off (diagnostic only).
+        void SetImpostorDemandLiveEnabled(bool enabled) { impostor_demand_live_enabled_ = enabled; }
+        bool IsImpostorDemandLiveEnabled() const { return impostor_demand_live_enabled_; }
 
         void SetSubmitWaits(const vk::SemaphoreSubmit *waits, uint32_t count)
         { lane_waits.SetSubmitWaits(waits, count); }
