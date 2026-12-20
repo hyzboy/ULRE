@@ -42,6 +42,8 @@ namespace hgl::scene::impostor
         SharedPtr<ImpostorSnapshot> snapshot;
         AnsiString asset_uri;
         ImpostorJobRequest generate;
+        uint64_t snapshot_generation = 0u;
+        SharedPtr<ImpostorSnapshot> published_snapshot;
     };
 
     /// Per-GraphicsContext shared-source identity table. The hash is only an
@@ -60,6 +62,12 @@ namespace hgl::scene::impostor
         uint64_t FindOrRegister(const ImpostorSharedSourceRequest &request,
                                 ImpostorSharedSourceReason *out_reason = nullptr);
         const ImpostorSharedSourceRecord *Find(uint64_t shared_id) const;
+        /// 为烘焙 URI/自动源发布新快照版本；同一快照幂等，不改变共享源身份。
+        /// 替换记录引用不会立即释放旧快照：已有消费者持有的 SharedPtr 继续保活。
+        bool PublishSnapshot(uint64_t shared_id, const SharedPtr<ImpostorSnapshot> &snapshot);
+        SharedPtr<ImpostorSnapshot> AcquireSnapshot(uint64_t shared_id,
+                                                   uint64_t *out_generation = nullptr) const;
+        bool IsSnapshotGenerationCurrent(uint64_t shared_id, uint64_t generation) const;
         uint32_t GetSourceCount() const;
         const GraphicsContext *GetOwner() const;
 

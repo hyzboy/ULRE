@@ -33,6 +33,12 @@ namespace hgl::ecs
         ImpostorAutoGenerationPending,
     };
 
+    struct ModelBatchSourceGenerations
+    {
+        uint64_t binding_generation = 0u;
+        uint64_t snapshot_generation = 0u;
+    };
+
     /// Stages CPU-authoritative model batch matrices (or exposes borrowed
     /// GPU-authoritative matrix buffers) for GPU template expansion, and drives
     /// per-instance hysteresis/crossfade into a shared Impostor billboard batch.
@@ -54,6 +60,8 @@ namespace hgl::ecs
         /// 诊断：主相机分类后，该槽位的阴影来源是否为光源方向 Impostor（false = 真实模型）。
         bool IsShadowImpostorSlot(const EntityID entity, uint32_t slot) const;
         uint32_t GetShadowImpostorSlotCount(const EntityID entity) const;
+        /// 诊断：源绑定变化与发布快照版本变化分别计代。
+        ModelBatchSourceGenerations GetSourceGenerations(const EntityID entity) const;
 
     private:
         struct CameraLodState
@@ -85,6 +93,17 @@ namespace hgl::ecs
             uint32_t fallback_count = 0u;
             ModelBatchUploadState upload_state = ModelBatchUploadState::NotBatch;
             bool seen = false;
+            bool binding_initialized = false;
+            uint8_t binding_mode = 0u;
+            AnsiString binding_uri;
+            const scene::impostor::ImpostorSnapshot *binding_snapshot = nullptr;
+            uint64_t binding_snapshot_id = 0u;
+            uint64_t binding_snapshot_job_id = 0u;
+            uint64_t binding_generation = 0u;
+            const scene::impostor::ImpostorSnapshot *published_snapshot = nullptr;
+            uint64_t published_snapshot_id = 0u;
+            uint64_t published_snapshot_job_id = 0u;
+            uint64_t snapshot_generation = 0u;
             /// 每相机独立迟滞状态（最多缓存 8 个相机）；工作副本在 states/id_states。
             ManagedArray<CameraLodState> camera_lod_states;
             EntityID active_camera_entity{};

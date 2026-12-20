@@ -158,6 +158,18 @@ namespace hgl::ecs
         state.active_camera_entity = camera_entity;
     }
 
+    ModelBatchSourceGenerations ModelBatchBuildSystem::GetSourceGenerations(const EntityID entity) const
+    {
+        const BatchState *state = FindState(entity);
+        ModelBatchSourceGenerations out;
+        if (state)
+        {
+            out.binding_generation = state->binding_generation;
+            out.snapshot_generation = state->snapshot_generation;
+        }
+        return out;
+    }
+
     void ModelBatchBuildSystem::Clear()
     {
         for (int i = 0; i < states_.GetCount(); ++i)
@@ -478,6 +490,45 @@ namespace hgl::ecs
             state.fallback_count = 0u;
             state.upload_state = ModelBatchUploadState::NotBatch;
 
+            const ModelBatchImpostorSourceSelection impostor_source =
+                ResolveModelBatchImpostorSource(*batch);
+            uint8_t desired_binding_mode = 0u;
+            if (impostor_source.UsesSnapshot())
+                desired_binding_mode = static_cast<uint8_t>(ModelBatchImpostorSourceMode::PreResolvedSnapshot);
+            else if (impostor_source.UsesBakedAssetUri())
+                desired_binding_mode = static_cast<uint8_t>(ModelBatchImpostorSourceMode::BakedAssetUri);
+            else if (impostor_source.IsAutoGenerate())
+                desired_binding_mode = static_cast<uint8_t>(ModelBatchImpostorSourceMode::AutoGenerate);
+            const AnsiString desired_binding_uri = impostor_source.UsesBakedAssetUri()
+                ? batch->impostor_asset_uri : AnsiString();
+            const scene::impostor::ImpostorSnapshot *desired_binding_snapshot =
+                impostor_source.UsesSnapshot() ? batch->impostor_snapshot.get() : nullptr;
+            const uint64_t desired_binding_snapshot_id = desired_binding_snapshot
+                ? desired_binding_snapshot->snapshot_id : 0u;
+            const uint64_t desired_binding_snapshot_job_id = desired_binding_snapshot
+                ? desired_binding_snapshot->job_id : 0u;
+            const bool same_binding = state.binding_initialized
+                && state.binding_mode == desired_binding_mode
+                && state.binding_uri == desired_binding_uri
+                && state.binding_snapshot == desired_binding_snapshot
+                && state.binding_snapshot_id == desired_binding_snapshot_id
+                && state.binding_snapshot_job_id == desired_binding_snapshot_job_id;
+            if (!state.binding_initialized)
+            {
+                state.binding_initialized = true;
+                state.binding_generation = desired_binding_mode != 0u ? 1u : 0u;
+            }
+            else if (!same_binding)
+            {
+                state.binding_generation = state.binding_generation != 0u
+                    ? state.binding_generation + 1u : 1u;
+            }
+            state.binding_mode = desired_binding_mode;
+            state.binding_uri = desired_binding_uri;
+            state.binding_snapshot = desired_binding_snapshot;
+            state.binding_snapshot_id = desired_binding_snapshot_id;
+            state.binding_snapshot_job_id = desired_binding_snapshot_job_id;
+
             auto clear_billboards = [&]()
             {
                 if (state.billboard)
@@ -494,6 +545,37 @@ namespace hgl::ecs
                 state.stable_id_mode = false;
                 state.state_count = 0u;
                 ClearCameraLodStates(state);
+            };
+            auto apply_bound_snapshot = [&](const SharedPtr<scene::impostor::ImpostorSnapshot> &snap)
+            {
+                if (state.snapshot == snap)
+                    return;
+                bool switched = false;
+                if (state.billboard && state.capacity > 0u && snap && snap->IsValid())
+                    switched = state.billboard->SetSnapshot(snap);
+                if (!switched)
+                {
+                    state.billboard = nullptr;
+                    state.capacity = 0u;
+                }
+                state.snapshot = snap;
+                state.states.Clear();
+                state.shadow_impostor_slots.Clear();
+                state.id_states.Clear();
+                state.next_id_states.Clear();
+                state.stable_id_mode = false;
+                state.state_count = 0u;
+                ClearCameraLodStates(state);
+                if (snap && snap->IsValid()
+                 && (state.published_snapshot != snap.get()
+                  || state.published_snapshot_id != snap->snapshot_id
+                  || state.published_snapshot_job_id != snap->job_id))
+                {
+                    state.published_snapshot = snap.get();
+                    state.published_snapshot_id = snap->snapshot_id;
+                    state.published_snapshot_job_id = snap->job_id;
+                    ++state.snapshot_generation;
+                }
             };
             auto fail_batch = [&](const ModelBatchUploadState reason)
             {
@@ -651,8 +733,6 @@ namespace hgl::ecs
                 continue;
             }
 
-            const ModelBatchImpostorSourceSelection impostor_source =
-                ResolveModelBatchImpostorSource(*batch);
             const SharedPtr<scene::impostor::ImpostorSnapshot> override_snapshot =
                 impostor_source.UsesSnapshot() ? batch->impostor_snapshot
                                                : SharedPtr<scene::impostor::ImpostorSnapshot>();
@@ -680,19 +760,7 @@ namespace hgl::ecs
                 if (state.loader)
                     state.loader = nullptr;
                 state.uri.Clear();
-                if (state.snapshot != override_snapshot)
-                {
-                    state.billboard = nullptr;
-                    state.capacity = 0u;
-                    state.states.Clear();
-                    state.shadow_impostor_slots.Clear();
-                    state.id_states.Clear();
-                    state.next_id_states.Clear();
-                    state.stable_id_mode = false;
-                    state.state_count = 0u;
-                    ClearCameraLodStates(state);
-                }
-                state.snapshot = override_snapshot;
+                apply_bound_snapshot(override_snapshot);
             }
             else
             {
@@ -713,19 +781,7 @@ namespace hgl::ecs
                     const auto snap = state.loader->GetSnapshot();
                     if (snap && snap->IsValid())
                     {
-                        if (state.snapshot != snap)
-                        {
-                            state.snapshot = snap;
-                            state.billboard = nullptr;
-                            state.capacity = 0u;
-                            state.states.Clear();
-                            state.shadow_impostor_slots.Clear();
-                            state.id_states.Clear();
-                            state.next_id_states.Clear();
-                            state.stable_id_mode = false;
-                            state.state_count = 0u;
-                            ClearCameraLodStates(state);
-                        }
+                        apply_bound_snapshot(snap);
                     }
                     else
                     {
@@ -747,7 +803,7 @@ namespace hgl::ecs
             config.exit_screen_ratio = batch->lod_exit_screen_ratio;
             config.enable_dither_crossfade = batch->enable_dither_crossfade;
             const bool can_classify = camera && viewport.width > 0u && viewport.height > 0u
-                && state.snapshot && config.IsValid();
+                && state.snapshot && state.snapshot->IsValid() && config.IsValid();
             if (!can_classify)
             {
                 clear_billboards();

@@ -852,6 +852,12 @@ int main()
                                    == ModelBatchUploadState::ImpostorSourceConflict,
                                    "explicit auto/URI conflict rejects Impostor and keeps model") && ok;
 
+                        ModelBatchSourceGenerations source_gens =
+                            batch_system->GetSourceGenerations(source_probe_eid);
+                        ok = Check(source_gens.binding_generation == 0u
+                                && source_gens.snapshot_generation == 0u,
+                                   "conflicting source binding is inactive") && ok;
+
                         source_probe->impostor_asset_uri.Clear();
                         Readback auto_pending_rb;
                         ok = ok && RenderAndRead(world, camera, target, auto_pending_rb);
@@ -859,6 +865,34 @@ int main()
                                 && batch_system->GetUploadState(source_probe_eid)
                                    == ModelBatchUploadState::ImpostorAutoGenerationPending,
                                    "auto source without explicit source stays on model until G2") && ok;
+                        source_gens = batch_system->GetSourceGenerations(source_probe_eid);
+                        ok = Check(source_gens.binding_generation == 1u
+                                && source_gens.snapshot_generation == 0u,
+                                   "auto binding advances binding generation only") && ok;
+
+                        source_probe->impostor_source_mode = ModelBatchImpostorSourceMode::BakedAssetUri;
+                        source_probe->impostor_asset_uri = "missing://gpu-batch-source-a";
+                        Readback baked_a_rb;
+                        ok = ok && RenderAndRead(world, camera, target, baked_a_rb);
+                        source_gens = batch_system->GetSourceGenerations(source_probe_eid);
+                        ok = Check(source_gens.binding_generation == 2u
+                                && source_gens.snapshot_generation == 0u,
+                                   "rebinding to baked URI advances binding generation") && ok;
+                        source_probe->impostor_asset_uri = "missing://gpu-batch-source-b";
+                        Readback baked_b_rb;
+                        ok = ok && RenderAndRead(world, camera, target, baked_b_rb);
+                        source_gens = batch_system->GetSourceGenerations(source_probe_eid);
+                        ok = Check(source_gens.binding_generation == 3u
+                                && source_gens.snapshot_generation == 0u,
+                                   "same mode with different URI is a new binding") && ok;
+                        source_probe->impostor_source_mode = ModelBatchImpostorSourceMode::Legacy;
+                        source_probe->impostor_asset_uri.Clear();
+                        Readback unbound_source_rb;
+                        ok = ok && RenderAndRead(world, camera, target, unbound_source_rb);
+                        source_gens = batch_system->GetSourceGenerations(source_probe_eid);
+                        ok = Check(source_gens.binding_generation == 4u
+                                && source_gens.snapshot_generation == 0u,
+                                   "unbinding source advances binding generation") && ok;
 
                         source_probe->ClearMatrices();
                         batch->device_instance_count = 2u;

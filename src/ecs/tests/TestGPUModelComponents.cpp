@@ -311,6 +311,38 @@ namespace
         EXPECT(registry_a.FindOrRegister(bad_kind, &reason) == 0u);
         EXPECT(reason == ImpostorSharedSourceReason::UnsupportedKind);
 
+        uint64_t acquired_gen = 999u;
+        EXPECT(registry_a.AcquireSnapshot(auto_id_a, &acquired_gen) == nullptr);
+        EXPECT(acquired_gen == 0u);
+        SharedPtr<ImpostorSnapshot> snap_v1(new ImpostorSnapshot());
+        snap_v1->snapshot_id = 21u;
+        snap_v1->job_id = 21u;
+        EXPECT(!registry_a.PublishSnapshot(0u, snap_v1));
+        EXPECT(!registry_a.PublishSnapshot(baked_a1, nullptr));
+        EXPECT(registry_a.PublishSnapshot(baked_a1, snap_v1));
+        EXPECT(registry_a.PublishSnapshot(baked_a1, snap_v1));
+        EXPECT(registry_a.AcquireSnapshot(baked_a1, &acquired_gen).get() == snap_v1.get());
+        EXPECT(acquired_gen == 1u);
+        const SharedPtr<ImpostorSnapshot> old_consumer =
+            registry_a.AcquireSnapshot(baked_a1, &acquired_gen);
+        const uint64_t old_generation = acquired_gen;
+        EXPECT(old_consumer.get() == snap_v1.get());
+        SharedPtr<ImpostorSnapshot> snap_v2(new ImpostorSnapshot());
+        snap_v2->snapshot_id = 22u;
+        snap_v2->job_id = 22u;
+        EXPECT(registry_a.PublishSnapshot(baked_a1, snap_v2));
+        EXPECT(registry_a.AcquireSnapshot(baked_a1, &acquired_gen).get() == snap_v2.get());
+        EXPECT(acquired_gen == 2u);
+        EXPECT(old_consumer.get() == snap_v1.get() && old_consumer->snapshot_id == 21u);
+        EXPECT(!registry_a.IsSnapshotGenerationCurrent(baked_a1, old_generation));
+        EXPECT(registry_a.IsSnapshotGenerationCurrent(baked_a1, acquired_gen));
+        EXPECT(registry_a.GetSourceCount() == 7u);
+        EXPECT(!registry_a.PublishSnapshot(snap_id, snap_v2));
+        EXPECT(registry_a.PublishSnapshot(auto_id_a, snap_v2));
+        uint64_t auto_gen = 0u;
+        EXPECT(registry_a.AcquireSnapshot(auto_id_a, &auto_gen).get() == snap_v2.get());
+        EXPECT(auto_gen == 1u);
+
         const uint64_t auto_id_b = registry_b.FindOrRegister(auto_a, &reason);
         EXPECT(auto_id_b != 0u);
         const ImpostorSharedSourceRecord *auto_rec_b = registry_b.Find(auto_id_b);

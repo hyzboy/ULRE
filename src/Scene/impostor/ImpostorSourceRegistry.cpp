@@ -187,6 +187,77 @@ namespace hgl::scene::impostor
         return nullptr;
     }
 
+    namespace
+    {
+        ImpostorSharedSourceRecord *FindMutable(ManagedArray<ImpostorSharedSourceRecord> &records,
+                                                const uint64_t shared_id)
+        {
+            if (shared_id == 0u)
+                return nullptr;
+            for (int i = 0; i < records.GetCount(); ++i)
+            {
+                ImpostorSharedSourceRecord *record = records[i];
+                if (record && record->shared_id == shared_id)
+                    return record;
+            }
+            return nullptr;
+        }
+    }
+
+    bool ImpostorSourceRegistry::PublishSnapshot(const uint64_t shared_id,
+                                                 const SharedPtr<ImpostorSnapshot> &snapshot)
+    {
+        if (!impl_ || !snapshot || snapshot->snapshot_id == 0u || snapshot->job_id == 0u)
+            return false;
+        ImpostorSharedSourceRecord *record = FindMutable(impl_->records, shared_id);
+        if (!record)
+            return false;
+        if (record->kind == ImpostorSharedSourceKind::PreResolvedSnapshot)
+            return false;
+        if (record->published_snapshot.get() == snapshot.get()
+         && record->published_snapshot->snapshot_id == snapshot->snapshot_id
+         && record->published_snapshot->job_id == snapshot->job_id)
+            return true;
+        record->published_snapshot = snapshot;
+        ++record->snapshot_generation;
+        return true;
+    }
+
+    SharedPtr<ImpostorSnapshot> ImpostorSourceRegistry::AcquireSnapshot(
+        const uint64_t shared_id, uint64_t *out_generation) const
+    {
+        if (out_generation)
+            *out_generation = 0u;
+        if (!impl_ || shared_id == 0u)
+            return SharedPtr<ImpostorSnapshot>();
+        for (int i = 0; i < impl_->records.GetCount(); ++i)
+        {
+            const ImpostorSharedSourceRecord *record = impl_->records[i];
+            if (!record || record->shared_id != shared_id)
+                continue;
+            if (out_generation)
+                *out_generation = record->snapshot_generation;
+            return record->published_snapshot;
+        }
+        return SharedPtr<ImpostorSnapshot>();
+    }
+
+    bool ImpostorSourceRegistry::IsSnapshotGenerationCurrent(const uint64_t shared_id,
+                                                             const uint64_t generation) const
+    {
+        if (generation == 0u || !impl_)
+            return false;
+        for (int i = 0; i < impl_->records.GetCount(); ++i)
+        {
+            const ImpostorSharedSourceRecord *record = impl_->records[i];
+            if (!record || record->shared_id != shared_id)
+                continue;
+            return record->snapshot_generation == generation
+                && record->published_snapshot.get() != nullptr;
+        }
+        return false;
+    }
+
     uint32_t ImpostorSourceRegistry::GetSourceCount() const
     {
         return impl_ ? static_cast<uint32_t>(impl_->records.GetCount()) : 0u;
