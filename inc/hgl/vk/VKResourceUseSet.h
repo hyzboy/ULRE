@@ -473,7 +473,6 @@ private:
     bool      AllocateUseSlotLocked(uint32_t &out_slot);
     void      DeactivateUseLocked(uint32_t slot);
     void      ResetUseStorageLocked();
-    void      RestoreUseBackupLocked(const hgl::ValueArray<Use> &backup);
     UseReserveResult ReserveOperationLocked(uint32_t new_count,uint32_t modified_bound,UseUndoJournal &journal);
     void      RecordModificationLocked(UseUndoJournal &journal,uint32_t slot);
     void      RecordAdditionLocked(UseUndoJournal &journal,uint32_t slot,const ResourceIdentity &key);
@@ -489,24 +488,29 @@ private:
     uint32_t  LiveSubmitCountLocked() const;
     void      ReleaseAllUsesLocked();
     void      FreezeLocked(const char *reason);
-    void      RecomputeClosureLocked();
     /// 把当前全部活动用途同步到索引。
     /// `rollback_on_failure=true`：调用方会整体回滚本次操作，登记失败不得留下
     /// 永久 `unproven`（命令不会发出，未登记的用途不存在）；false：无法回滚的
     /// 路径（重绑定）必须把身份标成不可证明。
     UseSetIndexSyncResult SyncIndexLocked(bool rollback_on_failure);
-    /// 撤销本次操作新引入、但不在快照里的索引登记（整体回滚用，调用方须持锁）。
-    void      DropUnbackedIndexEntriesLocked(const hgl::ValueArray<Use> *backup);
     void      SettleCompletionLocked();
     void      SyncDispatchCensusLocked();
     void      DropDispatchCensusLocked();
     FrameDiag RejectLocked(FrameSubmitStatus status,const char *reason,uint64_t identity);
     FrameDiag CheckResetLocked(const CommandOwner &command_owner) const;
+    struct SecondaryUseSnapshot
+    {
+        ResourceIdentity key;
+        ResourceUsage     usage       = ResourceUsage::Read;
+        uint8_t           access_mask = 0u;
+        ResourceIdentity  deps[kResourceUseSetMaxDeps];
+        uint32_t          dep_count   = 0u;
+    };
     FrameDiag MergeUseLocked(const ResourceIdentity &key,ResourceUsage usage,bool from_dep,bool from_sec,
                              const ResourceIdentity *deps,uint32_t dep_count,int &out_index,
                              UseUndoJournal *journal);
+    bool      HasSecondaryMergeCycleLocked(const hgl::ValueArray<SecondaryUseSnapshot> &snapshot) const;
     bool      IsActiveKeyLocked(const ResourceIdentity &key) const;
-    bool      HasCycleLocked() const;
     bool      HasAnySubmitRecordLocked() const;
     FrameSubmitStatus PrecheckUseLocked(const ResourceIdentity &key,ResourceUsage usage,
                                         const ResourceIdentity *deps,uint32_t dep_count,
