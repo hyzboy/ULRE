@@ -22,7 +22,7 @@
  *   Complete   保留：本次收紧后，仍持有用途一律判 Pending；只有所有者完成
  *              reset/discard（用途槽消失）才会得到 Empty。该值不再由受限用途
  *              路径产生，读侧仍按「可退休」兼容处理
- *   Unknown    状态不可判定（冻结/隔离/索引快照溢出/漏账）⇒ 保留资源
+ *   Unknown    状态不可判定（冻结/隔离/查询快照引用分配失败/漏账）⇒ 保留资源
  *
  * 线程契约：与 `ResourceUseSet` 一致——集合侧在持有自身 `state_lock` 时登记；
  * 查询侧**先释放索引锁再询问集合**，因此锁序恒为「集合锁 → 索引锁」，不存在
@@ -93,7 +93,7 @@ namespace hgl::vk
         uint32          recording        = 0;   ///< 命中该身份且仍在录制/已录制的集合数
         uint32          resubmittable    = 0;   ///< 命中该身份且仍可能再次提交的集合数
         uint32          held             = 0;   ///< 命中该身份且用途槽仍由所有者持有的集合数
-        uint32          snapshot_overflow= 0;   ///< 命中集合数超过快照上限（⇒ Unknown）
+        uint32          snapshot_ref_failed = 0;   ///< 查询快照或集合引用分配失败时未能纳入的命中集合数（⇒ Unknown）
         bool            fully_covered    = false; ///< 该身份是否声明为「全部用途都登记」
         bool            coverage_lost    = false; ///< 该身份存在漏账（登记失败）⇒ 永不判 Empty/Complete
     };
@@ -104,6 +104,16 @@ namespace hgl::vk
 
         static constexpr int      kDefaultCapacity = 0;  ///< 生产默认动态；>0仅用于测试显式预算
         static constexpr int      kClosedLimit     = 0;  ///< 生产默认动态；>0仅用于测试显式预算
+
+        /// 测试注入：模拟查询快照预分配失败，或第二个集合追加/引用登记失败。
+        /// 后者用于证明部分成功后的已取引用会被完整归还并回收引用表条目。
+        enum QuerySnapshotFaultForTesting : uint32
+        {
+            kQuerySnapshotFaultNone          = 0,
+            kQuerySnapshotFaultReserve       = 1u << 0,
+            kQuerySnapshotFaultSecondAdd     = 1u << 1,
+            kQuerySnapshotFaultSecondSetRef  = 1u << 2,
+        };
 
         struct Stats
         {
@@ -121,7 +131,7 @@ namespace hgl::vk
             uint64 pending_queries    = 0;
             uint64 complete_queries   = 0;
             uint64 unknown_queries    = 0;
-            uint64 overflow_queries   = 0;
+            uint64 snapshot_ref_failed_queries = 0;
             uint64 coverage_lost_queries = 0;
             uint64 closed_identities    = 0;   ///< 当前已闭入的身份数
             uint64 closed_registrations = 0;   ///< 闭入后被拒绝的用途登记数
@@ -214,6 +224,9 @@ namespace hgl::vk
         /// 生产恒为 false；不得用容量上限冒充分配失败（两者是不同分支）。
         bool inject_allocation_failure = false;
 
+        /// 测试注入位掩码；生产恒为 None，不改变任何判定路径。
+        uint32 inject_query_snapshot_fault = kQuerySnapshotFaultNone;
+
         mutable hgl::Mutex lock;
         mutable Stats      stats;
 
@@ -232,6 +245,7 @@ namespace hgl::vk
         /// @return false = 引用表无法扩容 ⇒ 调用方不得把该集合放进快照。
         bool AddSetRefLocked(const ResourceUseSet *set) const noexcept;
         void RemoveSetRefLocked(const ResourceUseSet *set) const noexcept;
+        void DropSetRefLocked(const ResourceUseSet *set) const noexcept;
         void DropSetRef(const ResourceUseSet *set) const noexcept;
 
         /// 记录一条漏账身份。上限耗尽 ⇒ 置全局保守位（宁可不回收，不可误放行）。
@@ -406,6 +420,18 @@ namespace hgl::vk
         {
             hgl::MutexLock guard(&lock);
             inject_allocation_failure = on;
+        }
+
+        /**
+         * 测试注入：让后续查询在快照分配/引用登记的指定阶段失败。
+         *
+         * 与容量上限无关；用于证明所有失败分支 fail-closed、释放已取引用且
+         * 不向引用表残留条目。传 kQuerySnapshotFaultNone 清除注入。生产不得开启。
+         */
+        void SetQuerySnapshotFaultForTesting(const uint32 fault_mask) noexcept
+        {
+            hgl::MutexLock guard(&lock);
+            inject_query_snapshot_fault = fault_mask;
         }
     };//class ResourceUseIndex
 

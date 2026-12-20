@@ -70,7 +70,7 @@ namespace hgl::vk
 
         try
         {
-            identities.Reserve(identities.GetCount() + 1);
+            // 交给容器自然几何增长；逐次 Reserve(count+1) 会在大规模登记时触发近二次重排。
             IdentityRecord &record = identities[key];
             if (!record.closed)
             {
@@ -148,6 +148,10 @@ namespace hgl::vk
             return true;
         }
 
+        if ((inject_query_snapshot_fault & kQuerySnapshotFaultSecondSetRef) &&
+            set_refs.GetCount() > 0)
+            return false;
+
         try
         {
             set_refs.Reserve(set_refs.GetCount() + 1);
@@ -181,9 +185,8 @@ namespace hgl::vk
             ref_cond.Broadcast();
     }
 
-    void ResourceUseIndex::DropSetRef(const ResourceUseSet *set) const noexcept
+    void ResourceUseIndex::DropSetRefLocked(const ResourceUseSet *set) const noexcept
     {
-        hgl::MutexLock guard(&lock);
         RemoveSetRefLocked(set);
 
         // refs 归零的条目不再有用。保留它会让 `set_refs` 随进程寿命无界增长
@@ -194,6 +197,12 @@ namespace hgl::vk
             set_refs.Delete(index, 1);
     }
 
+    void ResourceUseIndex::DropSetRef(const ResourceUseSet *set) const noexcept
+    {
+        hgl::MutexLock guard(&lock);
+        DropSetRefLocked(set);
+    }
+
     void ResourceUseIndex::MarkUnprovenLocked(const ResourceIdentity &key) noexcept
     {
         if (FindUnproven(key) >= 0)
@@ -201,7 +210,6 @@ namespace hgl::vk
 
         try
         {
-            identities.Reserve(identities.GetCount() + 1);
             IdentityRecord &record = identities[key];
             if (!record.unproven)
             {
@@ -259,9 +267,8 @@ namespace hgl::vk
             if (inject_allocation_failure)
                 throw 0;
 
-            identities.Reserve(identities.GetCount() + 1);
-            IdentityRecord &record = identities[key];
-            record.holders.Reserve(record.holders.GetCount() + 1);
+            // 只确保身份记录存在；map/ValueArray 自行几何扩容，避免每次登记全表重排。
+            identities[key];
         }
         catch (...)
         {
@@ -287,6 +294,12 @@ namespace hgl::vk
         {
             if (mark_unproven)
                 MarkUnprovenLocked(key);
+
+            IdentityRecord *const record = identities.GetValuePointer(key);
+            if (record && record->holders.GetCount() == 0 &&
+                !record->closed && !record->coverage && !record->unproven)
+                identities.DeleteByKey(key);
+
             ++stats.rejected_capacity;
             return false;
         }
@@ -427,7 +440,6 @@ namespace hgl::vk
 
         try
         {
-            identities.Reserve(identities.GetCount() + 1);
             IdentityRecord &record = identities[key];
             if (!record.coverage)
             {
@@ -511,6 +523,7 @@ namespace hgl::vk
         }
 
         hgl::ValueArray<ResourceUseSet *> snapshot;
+        int total_holders   = 0;
         int total_matched   = 0;
 
         {
@@ -520,7 +533,7 @@ namespace hgl::vk
 
             out.fully_covered = FindCoverage(key) >= 0;
 
-            // 漏账（登记失败）或漏账键表本身溢出 ⇒ 该身份的覆盖不完整。
+            // 漏账（登记失败）或漏账记录本身无法登记（分配失败）⇒ 该身份的覆盖不完整。
             // 声明过完整覆盖也不能把「没记上」当成「没有用途」。
             if (coverage_incomplete || FindUnproven(key) >= 0)
             {
@@ -531,21 +544,26 @@ namespace hgl::vk
                 return out.verdict;
             }
 
-            bool ref_failed = false;
+            bool snapshot_ref_failed = false;
 
             const IdentityRecord *const record = identities.GetValuePointer(key);
             if (record)
             {
+                total_holders = record->holders.GetCount();
+
                 try
                 {
-                    snapshot.Reserve(record->holders.GetCount());
+                    if (inject_query_snapshot_fault & kQuerySnapshotFaultReserve)
+                        throw 0;
+
+                    snapshot.Reserve(total_holders);
                 }
                 catch (...)
                 {
-                    ref_failed = true;
+                    snapshot_ref_failed = true;
                 }
 
-                if (!ref_failed)
+                if (!snapshot_ref_failed)
                 {
                     for (int i = 0; i < record->holders.GetCount(); ++i)
                     {
@@ -555,25 +573,38 @@ namespace hgl::vk
                         // 因此释放索引锁后解引用快照是安全的。
                         if (!AddSetRefLocked(record->holders[i].set))
                         {
-                            ref_failed = true;
+                            snapshot_ref_failed = true;
                             break;
                         }
 
-                        snapshot.Add(record->holders[i].set);
+                        try
+                        {
+                            if ((inject_query_snapshot_fault & kQuerySnapshotFaultSecondAdd) &&
+                                snapshot.GetCount() > 0)
+                                throw 0;
+
+                            snapshot.Add(record->holders[i].set);
+                        }
+                        catch (...)
+                        {
+                            DropSetRefLocked(record->holders[i].set);
+                            snapshot_ref_failed = true;
+                            break;
+                        }
                     }
                 }
             }
 
-            if (ref_failed)
+            if (snapshot_ref_failed)
             {
                 for (int i = 0; i < snapshot.GetCount(); ++i)
-                    RemoveSetRefLocked(snapshot[i]);
+                    DropSetRefLocked(snapshot[i]);
 
-                ++stats.overflow_queries;
+                ++stats.snapshot_ref_failed_queries;
                 ++stats.unknown_queries;
-                out.indexed_sets      = static_cast<uint32>(total_matched);
-                out.snapshot_overflow = static_cast<uint32>(total_matched);
-                out.verdict           = UseIndexVerdict::Unknown;
+                out.indexed_sets        = static_cast<uint32>(total_matched);
+                out.snapshot_ref_failed = static_cast<uint32>(total_holders - snapshot.GetCount());
+                out.verdict             = UseIndexVerdict::Unknown;
                 return out.verdict;
             }
         }
@@ -718,7 +749,7 @@ namespace hgl::vk
         }
 
         hgl::ValueArray<ResourceUseSet *> snapshot;
-        int total_matched  = 0;
+        bool snapshot_ref_failed = false;
 
         {
             hgl::MutexLock guard(&lock);
@@ -728,23 +759,52 @@ namespace hgl::vk
             {
                 try
                 {
+                    if (inject_query_snapshot_fault & kQuerySnapshotFaultReserve)
+                        throw 0;
+
                     snapshot.Reserve(record->holders.GetCount());
                 }
                 catch (...)
                 {
-                    return;
+                    snapshot_ref_failed = true;
                 }
 
-                for (int i = 0; i < record->holders.GetCount(); ++i)
+                if (!snapshot_ref_failed)
                 {
-                    ++total_matched;
+                    for (int i = 0; i < record->holders.GetCount(); ++i)
+                    {
+                        if (!AddSetRefLocked(record->holders[i].set))
+                        {
+                            snapshot_ref_failed = true;
+                            break;
+                        }
 
-                    if (!AddSetRefLocked(record->holders[i].set))
-                        continue;
+                        try
+                        {
+                            if ((inject_query_snapshot_fault & kQuerySnapshotFaultSecondAdd) &&
+                                snapshot.GetCount() > 0)
+                                throw 0;
 
-                    snapshot.Add(record->holders[i].set);
+                            snapshot.Add(record->holders[i].set);
+                        }
+                        catch (...)
+                        {
+                            DropSetRefLocked(record->holders[i].set);
+                            snapshot_ref_failed = true;
+                            break;
+                        }
+                    }
                 }
             }
+        }
+
+        if (snapshot_ref_failed)
+        {
+            for (int i = 0; i < snapshot.GetCount(); ++i)
+                DropSetRef(snapshot[i]);
+
+            out += " snapshot-ref-failed";
+            return;
         }
 
         const int snapshot_count = snapshot.GetCount();
@@ -789,13 +849,6 @@ namespace hgl::vk
 
         for (int i = 0; i < snapshot_count; ++i)
             DropSetRef(snapshot[i]);
-
-        if (total_matched > snapshot_count)
-        {
-            out += " (+";
-            out += AnsiString::numberOf(total_matched - snapshot_count);
-            out += " truncated)";
-        }
     }
 
     ResourceUseIndex::Stats ResourceUseIndex::GetStats() const

@@ -762,6 +762,10 @@ int main()
                   "R3 查询快照不得恢复固定上限");
             Check(!source.Contains("kCoverageLimit"),
                   "R3 全覆盖表不得恢复固定上限");
+            Check(!source.Contains("snapshot_overflow"),
+                  "R3 查询快照失败不得沿用固定的溢出语义");
+            Check(!source.Contains("overflow_queries"),
+                  "R3 查询快照失败统计不得沿用固定的溢出语义");
         }
     }
 
@@ -914,6 +918,513 @@ int main()
 
         index_a.SetQueryBarrierForTesting(nullptr, nullptr);
         use.set.SetPreDetachBarrierForTesting(nullptr, nullptr);
+    }
+
+    // ── R3-F1：查询快照各分配阶段失败必须 fail-closed、归还引用且不留引用表项 ──
+    {
+        ResourceUseIndex index;
+        UseSet first;
+        UseSet second;
+
+        Check(first.Open(&index, 9950u), "R3-F1 首个集合必须打开");
+        Check(second.Open(&index, 9951u), "R3-F1 第二个集合必须打开");
+
+        const ResourceIdentity key = MakeKey(200u);
+
+        Check(index.Register(&first.set, key, 1u, nullptr, false),
+              "R3-F1 首个集合必须登记成功");
+        Check(index.Register(&second.set, key, 2u, nullptr, false),
+              "R3-F1 第二个集合必须登记成功");
+        Check(index.EntryCount() == 2u, "R3-F1 同一身份必须聚合两个持有集合");
+
+        const struct
+        {
+            uint32 fault;
+            uint32 expected_failed;
+        } cases[] =
+        {
+            { ResourceUseIndex::kQuerySnapshotFaultReserve,      2u },
+            { ResourceUseIndex::kQuerySnapshotFaultSecondAdd,    1u },
+            { ResourceUseIndex::kQuerySnapshotFaultSecondSetRef, 1u },
+        };
+
+        uint32 expected_stats = 0;
+
+        for (const auto &item : cases)
+        {
+            index.SetQuerySnapshotFaultForTesting(item.fault);
+
+            UseIndexReport report;
+            Check(index.Query(key, report) == UseIndexVerdict::Unknown,
+                  "R3-F1 查询快照分配失败必须保守返回 Unknown");
+            Check(report.snapshot_ref_failed == item.expected_failed,
+                  "R3-F1 snapshot_ref_failed 必须准确报告未纳入的集合数");
+            Check(index.SetRefCount() == 0u,
+                  "R3-F1 查询失败必须归还全部快照引用并回收引用表项");
+
+            ++expected_stats;
+            Check(index.GetStats().snapshot_ref_failed_queries == expected_stats,
+                  "R3-F1 快照失败统计必须按失败查询累计");
+
+            AnsiString description;
+            index.DescribeHolders(key, description);
+            Check(description.Contains("snapshot-ref-failed"),
+                  "R3-F1 诊断输出必须标明快照引用失败");
+            Check(index.SetRefCount() == 0u,
+                  "R3-F1 诊断快照失败也必须回收引用表项");
+        }
+
+        index.SetQuerySnapshotFaultForTesting(ResourceUseIndex::kQuerySnapshotFaultNone);
+
+        UseIndexReport recovered;
+        Check(index.Query(key, recovered) != UseIndexVerdict::Unknown,
+              "R3-F1 清除注入后同一身份必须恢复正常查询");
+        Check(recovered.snapshot_ref_failed == 0u,
+              "R3-F1 正常查询不得报告快照引用失败");
+        Check(index.SetRefCount() == 0u,
+              "R3-F1 正常查询结束后引用表不得残留条目");
+    }
+
+    // ── R3-S1：1024/10000 身份动态规模、交错闭入/注销/回收与身份复用 ─────────
+    {
+        ResourceUseIndex index;
+        UseSet primary;
+        UseSet secondary;
+
+        Check(primary.Open(&index, 9952u), "R3-S1 主集合必须打开");
+        Check(secondary.Open(&index, 9953u), "R3-S1 次集合必须打开");
+
+        constexpr uint32 dynamic_count = 10000u;
+
+        for (uint32 i = 0; i < 1024u; ++i)
+            Check(index.Register(&primary.set, MakeKey(1000u + i), i + 1u, nullptr, false),
+                  "R3-S1 1024 身份登记必须成功");
+
+        Check(index.EntryCount() == 1024u, "R3-S1 1024 身份必须全部计入");
+
+        for (uint32 i = 1024u; i < dynamic_count; ++i)
+            Check(index.Register(&primary.set, MakeKey(1000u + i), i + 1u, nullptr, false),
+                  "R3-S1 10000 身份登记必须成功");
+
+        Check(index.EntryCount() == dynamic_count,
+              "R3-S1 单集合跨 10000 身份必须动态增长");
+
+        uint32 coverage_count = 0;
+        uint32 closed_count   = 0;
+
+        for (uint32 i = 0; i < dynamic_count; ++i)
+        {
+            const ResourceIdentity key = MakeKey(1000u + i);
+
+            if ((i & 1u) == 0u)
+            {
+                Check(index.DeclareFullCoverage(key), "R3-S1 动态覆盖声明必须成功");
+                ++coverage_count;
+            }
+
+            if ((i % 3u) == 0u)
+            {
+                Check(index.CloseIdentity(key), "R3-S1 动态闭入必须成功");
+                ++closed_count;
+            }
+        }
+
+        Check(index.GetStats().coverage_entries == coverage_count,
+              "R3-S1 覆盖计数必须随身份线性增长");
+        Check(index.ClosedCount() == closed_count,
+              "R3-S1 闭入计数必须随身份线性增长");
+
+        // 同一身份由两个集合共享：注销一方不得抹掉另一方的持有记录。
+        UseIndexReport shared_report;
+
+        for (uint32 i = 0; i < 128u; ++i)
+        {
+            const ResourceIdentity key = MakeKey(1000u + i);
+            Check(index.Register(&secondary.set, key, i + 50001u, nullptr, false),
+                  "R3-S1 多集合共享身份登记必须成功");
+            Check(index.Query(key, shared_report) != UseIndexVerdict::Unknown,
+                  "R3-S1 共享身份正常查询必须非 Unknown");
+        }
+
+        Check(index.EntryCount() == dynamic_count + 128u,
+              "R3-S1 共享身份必须按持有集合分别计数");
+
+        // 有持有者时 Forget 必须拒绝回收；注销后重复 Forget 必须幂等。
+        const ResourceIdentity held = MakeKey(1000u);
+        index.Forget(held);
+        Check(index.IsIdentityClosed(held), "R3-S1 仍有持有者时 Forget 不得清除闭入");
+        Check(index.IsFullCoverage(held), "R3-S1 仍有持有者时 Forget 不得清除覆盖");
+
+        index.Unregister(&secondary.set, held);
+        Check(index.Query(held, shared_report) != UseIndexVerdict::Unknown,
+              "R3-S1 仅注销次集合后主集合仍须守住身份");
+
+        index.Unregister(&primary.set, held);
+        index.Forget(held);
+        index.Forget(held);
+        index.Forget(held);
+        Check(!index.IsIdentityClosed(held), "R3-S1 无持有者后 Forget 必须清除闭入");
+        Check(!index.IsFullCoverage(held), "R3-S1 无持有者后 Forget 必须清除覆盖");
+
+        // 闭入与注销交错后，再以同身份登记必须重新可见且不继承旧覆盖。
+        Check(index.Register(&primary.set, held, 90001u, nullptr, false),
+              "R3-S1 回收后同身份必须可重新登记");
+        Check(!index.IsFullCoverage(held),
+              "R3-S1 Forget 后重新登记不得继承旧覆盖声明");
+
+        index.Unregister(&secondary.set, held);
+        index.Forget(held);
+        index.Unregister(&primary.set, held);
+        index.Forget(held);
+
+        index.UnregisterSet(&primary.set);
+        Check(index.EntryCount() == 127u,
+              "R3-S1 注销主集合后只应保留次集合剩余的共享记录");
+
+        index.UnregisterSet(&secondary.set);
+        Check(index.EntryCount() == 0u,
+              "R3-S1 注销全部集合后不得残留持有记录");
+
+        for (uint32 i = 0; i < dynamic_count; ++i)
+            index.Forget(MakeKey(1000u + i));
+
+        Check(index.ClosedCount() == 0u, "R3-S1 全部身份回收后闭入计数必须归零");
+        Check(index.GetStats().coverage_entries == 0u,
+              "R3-S1 全部身份回收后覆盖计数必须归零");
+
+        // 回收后复用第二批身份必须重新动态增长并再次完全回收。
+        for (uint32 i = 0; i < 2048u; ++i)
+            Check(index.Register(&primary.set, MakeKey(20000u + i), i + 1u, nullptr, false),
+                  "R3-S1 回收后第二批身份登记必须成功");
+
+        Check(index.EntryCount() == 2048u,
+              "R3-S1 第二批身份必须独立计数");
+        index.UnregisterSet(&primary.set);
+        Check(index.EntryCount() == 0u,
+              "R3-S1 第二批集合注销后必须完全回收");
+    }
+
+    // ── R3-A1：稳定运行周期内所有账目必须回到零基线 ─────────────────────────
+    {
+        ResourceUseIndex index;
+        UseSet use;
+
+        Check(use.Open(&index, 9968u), "R3-A1 审计集合必须打开");
+
+        constexpr uint32 cycle_count = 32u;
+        constexpr uint32 cycle_identities = 1024u;
+
+        for (uint32 cycle = 0; cycle < cycle_count; ++cycle)
+        {
+            for (uint32 i = 0; i < cycle_identities; ++i)
+            {
+                const ResourceIdentity key = MakeKey(5000u + i);
+
+                Check(index.Register(&use.set, key, cycle + i + 1u, nullptr, false),
+                      "R3-A1 周期登记必须成功");
+                Check(index.DeclareFullCoverage(key),
+                      "R3-A1 周期覆盖声明必须成功");
+                Check(index.CloseIdentity(key),
+                      "R3-A1 周期闭入必须成功");
+            }
+
+            for (uint32 i = 0; i < cycle_identities; ++i)
+            {
+                UseIndexReport report;
+                if (index.Query(MakeKey(5000u + i), report) == UseIndexVerdict::Unknown)
+                {
+                    Check(false, "R3-A1 周期查询不得返回 Unknown");
+                    break;
+                }
+            }
+
+            for (uint32 i = 0; i < cycle_identities; ++i)
+                index.Unregister(&use.set, MakeKey(5000u + i));
+
+            for (uint32 i = 0; i < cycle_identities; ++i)
+                index.Forget(MakeKey(5000u + i));
+
+            // 漏账记录的分配失败与回收也必须回到零基线。
+            const ResourceIdentity failed_key = MakeKey(7777u);
+
+            index.SetAllocationFailureForTesting(true);
+            Check(!index.Register(&use.set, failed_key, 1u, nullptr, true),
+                  "R3-A1 注入登记分配失败必须拒绝");
+            index.SetAllocationFailureForTesting(false);
+            Check(index.GetStats().unproven_entries == 1u,
+                  "R3-A1 漏账记录必须先真实计入");
+            index.Forget(failed_key);
+            Check(index.GetStats().unproven_entries == 0u,
+                  "R3-A1 无持有者后漏账记录必须可回收");
+
+            const ResourceUseIndex::Stats stats = index.GetStats();
+
+            Check(index.EntryCount() == 0u,
+                  "R3-A1 每周期结束 live_entries 必须归零");
+            Check(index.ClosedCount() == 0u,
+                  "R3-A1 每周期结束 closed 必须归零");
+            Check(stats.coverage_entries == 0u,
+                  "R3-A1 每周期结束 coverage 必须归零");
+            Check(stats.unproven_entries == 0u,
+                  "R3-A1 每周期结束 unproven 必须归零");
+            Check(index.SetRefCount() == 0u,
+                  "R3-A1 每周期结束 set_refs 必须归零");
+        }
+    }
+
+    // ── R3-C1：并发查询/诊断与注销、闭入、Forget、Detach 交错 ────────────────
+    {
+        const ResourceIdentity shared_key    = MakeKey(300u);
+        const ResourceIdentity ephemeral_key = MakeKey(301u);
+        const ResourceIdentity detach_key    = MakeKey(302u);
+
+        ResourceUseIndex index;
+
+        UseSet holders[4];
+
+        for (int i = 0; i < 4; ++i)
+            Check(holders[i].Open(&index, 9960u + static_cast<uint64>(i)),
+                  "R3-C1 持有集合必须打开");
+
+        Check(index.CloseIdentity(ephemeral_key),
+              "R3-C1 瞬时身份前置闭入必须成功");
+        Check(index.DeclareFullCoverage(ephemeral_key),
+              "R3-C1 瞬时身份前置覆盖声明必须成功");
+
+        for (int i = 0; i < 4; ++i)
+            Check(index.Register(&holders[i].set, shared_key,
+                                 static_cast<uint32>(1000 + i), nullptr, false),
+                  "R3-C1 共享身份前置登记必须成功");
+
+        struct StressState
+        {
+            ResourceUseIndex *index = nullptr;
+            ResourceIdentity shared_key;
+            ResourceIdentity ephemeral_key;
+            ResourceIdentity detach_key;
+
+            hgl::atom_bool stop{false};
+            hgl::atom_int  query_cycles{0};
+            hgl::atom_int  mutator_cycles{0};
+            hgl::atom_int  ready_queries{0};
+            hgl::atom_bool mutator_ready{false};
+            hgl::atom_bool unexpected_unknown{false};
+        };
+
+        StressState state;
+        state.index         = &index;
+        state.shared_key    = shared_key;
+        state.ephemeral_key = ephemeral_key;
+        state.detach_key    = detach_key;
+
+        struct QueryWorker : public hgl::Thread
+        {
+            StressState *state = nullptr;
+            bool announced = false;
+
+            bool Execute() override
+            {
+                while (!state->stop.load())
+                {
+                    const ResourceIdentity keys[3] =
+                    {
+                        state->shared_key,
+                        state->ephemeral_key,
+                        state->detach_key,
+                    };
+
+                    for (int i = 0; i < 3; ++i)
+                    {
+                        UseIndexReport report;
+
+                        if (state->index->Query(keys[i], report) == UseIndexVerdict::Unknown)
+                            state->unexpected_unknown = true;
+
+                        AnsiString description;
+                        state->index->DescribeHolders(keys[i], description);
+                    }
+
+                    state->query_cycles.fetch_add(1);
+
+                    if (!announced)
+                    {
+                        state->ready_queries.fetch_add(1);
+                        announced = true;
+                    }
+                }
+
+                return false;
+            }
+        };
+
+        struct MutatorWorker : public hgl::Thread
+        {
+            StressState *state = nullptr;
+            UseSet *holders = nullptr;
+
+            bool Execute() override
+            {
+                int cycles = 0;
+
+                while (!state->stop.load())
+                {
+                    for (int i = 0; i < 4; ++i)
+                    {
+                        if (((cycles + i) & 1) == 0)
+                            state->index->Unregister(&holders[i].set, state->shared_key);
+                        else
+                            state->index->Register(&holders[i].set, state->shared_key,
+                                                   static_cast<uint32>(10000 + cycles + i),
+                                                   nullptr, false);
+                    }
+
+                    if ((cycles & 7) == 0)
+                    {
+                        const int target = (cycles >> 3) & 3;
+
+                        state->index->UnregisterSet(&holders[target].set);
+
+                        for (int i = 0; i < 4; ++i)
+                            state->index->Register(&holders[i].set, state->shared_key,
+                                                   static_cast<uint32>(20000 + cycles + i),
+                                                   nullptr, false);
+                    }
+
+                    if ((cycles & 3) == 0)
+                    {
+                        state->index->CloseIdentity(state->ephemeral_key);
+                        state->index->DeclareFullCoverage(state->ephemeral_key);
+                        state->index->Forget(state->ephemeral_key);
+                    }
+
+                    state->mutator_cycles.fetch_add(1);
+
+                    if (!state->mutator_ready.load())
+                        state->mutator_ready = true;
+
+                    ++cycles;
+                }
+
+                return false;
+            }
+        };
+
+        struct DetachWorker : public hgl::Thread
+        {
+            ResourceUseIndex *index = nullptr;
+            ResourceUseSet *set = nullptr;
+            hgl::atom_bool done{false};
+
+            bool Execute() override
+            {
+                index->DetachSetAndWait(set);
+                done = true;
+                return false;
+            }
+        };
+
+        QueryWorker queries[3];
+        MutatorWorker mutator;
+        DetachWorker detach_worker;
+
+        for (int i = 0; i < 3; ++i)
+            queries[i].state = &state;
+
+        mutator.state   = &state;
+        mutator.holders = holders;
+        detach_worker.index = &index;
+
+        bool workers_started = true;
+
+        for (int i = 0; i < 3; ++i)
+            workers_started = queries[i].Start() && workers_started;
+
+        workers_started = mutator.Start() && workers_started;
+
+        Check(workers_started, "R3-C1 查询与变更线程必须全部启动");
+
+        if (workers_started)
+        {
+            const double ready_deadline = GetTimeSec() + 10.0;
+
+            while ((state.ready_queries.load() < 3 || !state.mutator_ready.load()) &&
+                   GetTimeSec() < ready_deadline)
+                hgl::SleepSecond(0.002);
+
+            Check(state.ready_queries.load() >= 3, "R3-C1 三个查询线程必须完成首轮");
+            Check(state.mutator_ready.load(), "R3-C1 变更线程必须完成首轮");
+
+            bool detached = false;
+
+            {
+                UseSet detach_holder;
+
+                if (Check(detach_holder.Open(&index, 9965u),
+                          "R3-C1 待分离集合必须打开") &&
+                    Check(index.Register(&detach_holder.set, detach_key, 30001u, nullptr, false),
+                          "R3-C1 待分离集合必须登记成功"))
+                {
+                    detach_worker.set = &detach_holder.set;
+
+                    if (Check(detach_worker.Start(), "R3-C1 分离线程必须启动"))
+                    {
+                        const double detach_deadline = GetTimeSec() + 10.0;
+
+                        while (!detach_worker.done.load() && GetTimeSec() < detach_deadline)
+                            hgl::SleepSecond(0.002);
+
+                        detached = detach_worker.done.load();
+                        Check(detached, "R3-C1 查询持续运行时 DetachSetAndWait 必须收敛");
+
+                        WaitThreadOrExit(detach_worker, "R3-C1 分离线程收尾");
+                    }
+                }
+
+                // 集合析构后查询线程继续运行：若 Detach 没有排空全部快照引用，
+                // 后续解引用会访问已销毁集合。线程继续完成至少一轮即可覆盖该窗口。
+                if (detached)
+                {
+                    const int before = state.query_cycles.load();
+                    const double progress_deadline = GetTimeSec() + 5.0;
+
+                    while (state.query_cycles.load() <= before &&
+                           GetTimeSec() < progress_deadline)
+                        hgl::SleepSecond(0.002);
+
+                    Check(state.query_cycles.load() > before,
+                          "R3-C1 待分离集合销毁后查询线程必须仍可继续运行");
+                }
+            }
+
+            state.stop = true;
+
+            for (int i = 0; i < 3; ++i)
+                WaitThreadOrExit(queries[i], "R3-C1 查询线程收尾");
+
+            WaitThreadOrExit(mutator, "R3-C1 变更线程收尾");
+
+            Check(state.query_cycles.load() > 0 && state.mutator_cycles.load() > 0,
+                  "R3-C1 查询与变更线程必须实际完成并发工作");
+            Check(!state.unexpected_unknown.load(),
+                  "R3-C1 并发交错期间正常身份不得出现意外 Unknown");
+        }
+
+        for (int i = 0; i < 4; ++i)
+        {
+            index.UnregisterSet(&holders[i].set);
+            index.Forget(shared_key);
+        }
+
+        index.Forget(ephemeral_key);
+        index.Forget(detach_key);
+
+        Check(index.EntryCount() == 0u, "R3-C1 并发收敛后不得残留持有记录");
+        Check(index.ClosedCount() == 0u, "R3-C1 并发收敛后闭入计数必须归零");
+        Check(index.GetStats().coverage_entries == 0u,
+              "R3-C1 并发收敛后覆盖计数必须归零");
+        Check(index.SetRefCount() == 0u, "R3-C1 并发收敛后引用表必须为空");
+        Check(index.CloseQueryAdmissionAndWait(0.5),
+              "R3-C1 查询退出后关闭准入与排空必须成功");
     }
 
     if (g_failed != 0)
