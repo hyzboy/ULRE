@@ -210,6 +210,9 @@ namespace hgl::vk
         }
 
         /// 合组持有：只登记组键，成员进入用途集合的组保护表。
+        ///
+        /// R6-F1 起此旧入口仅保留用于兼容调用编译：未经认证器签发凭据的
+        /// 组清单一律由 AddGroupUse 在任何副作用前拒绝（version-group-unauthenticated）。
         FrameDiag Hold(ResourceUseSet &set, const ResourceUsage usage, ResourceLease &out_lease) const
         {
             if (!sealed_)

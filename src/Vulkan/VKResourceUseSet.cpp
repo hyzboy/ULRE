@@ -1544,16 +1544,15 @@ FrameDiag ResourceUseSet::AddGroupUse(const ResourceIdentity &group_key,Resource
 {
     out_lease.Clear();
 
-    if(!members || member_count==0u)
-    {
-        hgl::MutexLock lock(&state_lock);
-        ++stat_rejected;
-        ++stat_rejected_invalid;
-        TraceLocked("AddGroupUse",group_key,usage,FrameSubmitStatus::Invalid,"group-members-empty",kUseTraceRejected);
-        return RejectLocked(FrameSubmitStatus::Invalid,"group-members-empty",group_key.LowWord());
-    }
-
-    return AddUseInternal(group_key,usage,nullptr,0u,members,member_count,out_lease);
+    // R6-F1：无管理器认证的合组入口一律拒绝。仅 Seal 成功、同一集合、
+    // 无索引或未登记成员都不能替代「独占·不可覆写·发布后代际唯一」证明；
+    // 在申请槽位/事务/索引前失败，调用方据此阻断对应录制。
+    hgl::MutexLock lock(&state_lock);
+    ++stat_rejected;
+    ++stat_rejected_state;
+    TraceLocked("AddGroupUse",group_key,usage,FrameSubmitStatus::Rejected,
+                "version-group-unauthenticated",kUseTraceRejected);
+    return RejectLocked(FrameSubmitStatus::Rejected,"version-group-unauthenticated",group_key.LowWord());
 }
 
 FrameDiag ResourceUseSet::AddUseWithDeps(const ResourceIdentity &key,ResourceUsage usage,

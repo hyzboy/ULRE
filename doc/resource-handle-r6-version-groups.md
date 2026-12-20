@@ -1,56 +1,36 @@
-# R6 版本组登记粒度优化与 Range/Block 证明
+# R6-F 版本组登记准入与候选资格矩阵
 
-状态：**通过（CPU 契约 + 真机 Range/Block）**。本节点完成 `r6-group-contract`、
-`r6-group-holds`、`r6-range-block`、`r6-version-groups` 四项证据。
+状态：**旧未认证合组入口已封堵；复合资源版本试点尚未放行**。本文件记录
+`r6-group-contract`、`r6-group-holds`、`r6-range-block`、`r6-version-groups`
+与 F0/F1/F2 修订后的边界；旧「合组已可用于生产」的结论不再成立。
 
-## 1. 可分组资源契约（r6-group-contract）
+## 1. 已确认的安全边界
 
-新增纯 CPU 生产契约 `inc/hgl/vk/ResourceVersionGroup.h`：
+- `ResourceVersionGroup::Seal` 只校验本地清单（非空、无重复、无自引用），
+  不能证明所有权、全局唯一或成员独占。
+- `ResourceUseSet::AddGroupUse` 与 `ResourceVersionGroup::Hold` 已改为在任何
+  槽位/事务/索引副作用之前返回 `Rejected / version-group-unauthenticated`，
+  并清空输出租约。Seal 成功、同一集合、无索引、成员无索引均不是豁免。
+- 普通 `AddUse` 仍逐项登记、逐项闭入与查询；Range/Block 保持双身份双登记。
+- 运行时失败禁止从复合模式降级为逐项模式；模式只能在版本发布前确定。
 
-- `GetVersionGroupContract(VersionGroupKind)` 数据化固定三类可分组资源的属性：
-  `same_lifetime=true`、`members_independently_releasable=false`、
-  `members_independently_rebindable=false`、`members_overwritable_while_held=false`，
-  并附带各自生产证明锚点。
-- `ResourceVersionGroup::Seal` 密封组身份 + 成员身份/角色清单：空组、空成员、
-  无效成员、自引用（成员==组）、重复成员、成员数为 0、重复 Seal 一律拒绝；
-  密封后清单不可修改/换绑。
+## 2. 候选资格矩阵（f2-matrix）
 
-| 分组 | 成员/同生共退生产锚点 | 不可独立释放/换绑证明 |
-| :-- | :-- | :-- |
-| `CullOutput` | `GPUCullSystem::CreateOutputBuffers()` 统一创建全部剔除输出；`GPUCullSystem::Shutdown()` 通过同一 `retire_buffer` 循环整体退休（无逐成员释放 API） | 成员句柄不暴露独立退休入口；载荷绑定为一次性 |
-| `ImmutableGeometry` | `DynamicMeshRenderPipeline::Version` 同持 `position_vab/color_vab/ibo/command_buffer/task_buffer`；`CloseVersionUseAdmission` / `ForgetVersionIdentities` / `DestroyVersionResources` 全部成员整体迭代 | 版本对象独占成员，整体关闭/遗忘/销毁；`BufferOwner::BindHandle` / `BindObjectHandle` 拒绝换值重绑 |
-| `FrameInstanceMaterialPage` | `InstanceRenderPipeline` 按帧绑定代际持有 `material_rows_slots` 等实例/材质页；R5 `PassRequiresMaterialRows` 只决定是否需要生成/登记材质行 | 页按帧来源整体替换/退休；成员无独立释放/换绑入口 |
+「一起销毁」不等于「同生共退」：前者只说明 Close/Shutdown 会遍历同一批资源，
+后者还要求成员在发布后不可独立释放、重绑、覆写或换绑所有者，且非托管内存
+没有逃逸到其他所有者。
 
-## 2. 活动持有阻止成员释放/换绑（r6-group-holds）
+| 候选 | 是否一起销毁 | 是否满足同生共退 | 关键 blocker / 边界 | 结论 |
+| :-- | :-- | :-- | :-- | :-- |
+| `DynamicMeshRenderPipeline::Version` | 是：五成员由版本共同 Close/Forget/Destroy | **待证明（f2-ownership）** | 版本含 `position_vab/color_vab/ibo/command_buffer/task_buffer`；共享 `draw_count_buffer_` 与行号不得并入。需证明 BufferOwner 独占、上传完成、无裸地址/业务层独立管理权逃逸、`*slot = version` 不发生浅复制双回收、回池换代不发旧凭据 | 唯一试点候选，未通过证明不得接入 |
+| `GPUCullSystem` 输出（`CullOutput`） | 是：`Shutdown()` 统一 `retire_buffer` 循环 | 否（按阶段/帧槽复用） | 输出按 Early/Late、主/阴影、历史与帧槽划分；同一物理/逻辑输出在帧槽间复用，版本边界不是单一线性寿命。R5 又使空结果按代际发布、meshlet 链按需跳过 | 不迁移；仅评估 |
+| `InstanceRenderPipeline` 材质/实例页（`FrameInstanceMaterialPage`） | 是：批次重建/关闭遍历释放 | 否（按需页与帧槽） | `material_rows_slots` 按 pass kind 按需生成并复用；存在 `WriteDeviceBuffer` 按需写入、批次纹理份额与帧槽重绑定；R5 `PassRequiresMaterialRows` 只决定是否生成 | 不迁移；仅评估 |
+| `BufferRangePool` Range/Block | 底层 Block 最后销毁 | 否（Range 可独立退休） | 同一 Block 可被多个 Range 复用；RangeA 释放后 RangeB 仍可独立绑定，Block 必须等全部 Range 收敛后才销毁；每次绑定同时登记 Range 与 Block 两个身份 | 保持双身份双登记，不可合组 |
 
-生产变更：
-
-- `ResourceUseSet::AddGroupUse(group_key, usage, members[], count, out_lease)`：
-  仅组键生成**一个**用途槽与**一条**索引登记；成员身份进入集合内组保护表。
-- `ResourceUseSet::ReleaseUse` 在成员仍受活动组保护时返回
-  `Rejected / group-held`，不改动成员用途或活跃计数；组释放 / reset / discard
-  时保护随槽位清除，成员恢复可释放。
-- 组键冲突/参数错误均显式拒绝且不留状态：`group-members-empty`、
-  `group-member-self`、`group-member-duplicate`、`group-members-mismatch`、
-  `group-key-conflict`、`version-group-not-sealed`。
-- 换绑阻止由两层共同证明：组持有期间 `ResourceVersionGroup::CanRebindMember`
-  返回 false；生产载荷 `BufferOwner::BindHandle` / `BindObjectHandle` 对异值重绑
-  直接拒绝（BO-17/BO-22，`TestBufferHandleLifecycle` 既有覆盖）。
-
-执行测试 `TestResourceVersionGroup`（133 项全部通过）覆盖：
-
-- 契约表三类属性与生产源码锚点可读；
-- 密封负例与密封后不可变；
-- 独立成员用途 + 活动组持有：成员释放返回 `group-held`、成员/换绑阻止生效、
-  重复同清单持有幂等 `Already` 且返回同一租约、异清单/非组持有冲突拒绝；
-- 组释放后成员恢复可释放/可换绑；discard 清除组保护；
-- 索引查询：持有期间 `Pending`（录制中持有者可见），discard 后 `Empty`。
-
-## 3. Range / Block 独立证明（r6-range-block）
+## 3. Range / Block 独立证明（保留）
 
 `BufferRangePool` 保持 Range 逻辑身份 + Block 物理身份双登记（见
-`src/Vulkan/buffer/BufferRangePool.cpp`），`TestBufferRangePoolGPU`（真机 Release
-硬件运行，通过）在既有用例上新增/强化：
+`src/Vulkan/buffer/BufferRangePool.cpp`），`TestBufferRangePoolGPU` 覆盖：
 
 - 同 Block 两个 Range 共享同一物理身份、但逻辑 Range 身份不同；
 - 非对齐子范围、零长度、越界起点、超长尺寸的 BDA/描述符绑定全部拒绝且不写出地址；
@@ -60,42 +40,30 @@
 - 全部子范围关闭且用途收敛后范围表清空；随后 `Shutdown(false)` 在**不依赖
   `proof_all=true`** 的情况下按用途证据成功关闭并销毁底层 Block。
 
-结论：Range 子范围可独立闭入/释放，底层存储仅在全部子范围用途证明收敛后释放；
-由于每次绑定同时登记 Range 与 Block 两个身份，该设施不能靠简单合组自动减少槽位，
-需按上述独立证明处理。
+## 4. F0/F1 反例与回归
 
-## 4. 收益数据（r6-version-groups，数据驱动）
+F0 在当前旧入口上实测并记录了以下问题：
 
-`TestResourceVersionGroup` 实测输出（`members=16`，同一 CPU/Release 构建）：
+- 成员已声明完整覆盖、仅由组持有：`Query(成员)` 为 `Empty`，真实
+  `BufferManager` 静默泵动销毁成员 A（`TestBufferC03Evidence` F0 断言失败）；
+- 同组键不同成员清单可在两个集合分别登记成功；成员已有完整覆盖或独立用途时
+  仍可建立组持有；组持有阻止成员独立释放但身份查询看不到组；
+- 同事务不同 holder 下，组键 G 写与成员 A 读双向均未被判冲突
+  （`TestFrameSubmission` F0 断言失败）。
 
-```
-[R6-BENEFIT] members=16
-  independent{slots=16, entries=16, register_calls=16, retire_query_ops=48}
-  grouped    {slots=1,  entries=1,  register_calls=1,  retire_query_ops=3}
-  slot_reduction=15
-[R6-BENEFIT] timing iterations=512 members=16
-  independent_us=1944 grouped_us=385 saved_us=1559
-```
+F1 后的回归固定为：
 
-- 用途槽：16 → 1（-93.75%）；设备索引项：16 → 1；索引登记调用：16 → 1；
-  闭入/查询退休操作：48 → 3。
-- CPU 计时（512 轮、16 成员、单进程 Release）1944 µs → 385 µs（约 5.0×），
-  仅作量级参考，不作为脆弱断言；所有计数收益有严格断言。
+- `TestResourceVersionGroup`：未认证 `Hold`/`AddGroupUse` 在无索引、有索引/事务、
+  参数不完整时均拒绝，租约/槽位/组保护/索引/事务引用零残留；普通 `AddUse`、
+  闭入拒绝、独立释放、覆盖回收与普通 secondary 合并保持原语义；
+- `TestBufferC03Evidence`：旧组拒绝后，普通缓冲按既有证据规则退休且恰好销毁一次；
+- `TestFrameSubmission`：未认证合组拒绝且普通同键 Read∩Read/读写拒绝对照不变。
 
-## 5. 复跑命令与结果
+旧的「16 成员合组收益」断言已移除：入口被拒后不存在可计入的生产收益，
+100% 安全性来自未开放该路径，而不是性能门槛。
 
-```powershell
-cmake --build .\build --config Release --target TestResourceVersionGroup TestUseEvidenceCore TestBufferRangePoolGPU TestFrameSubmission TestProductionTokenContract TestCrossResourceFaultInjection TestBufferLifecycleAdmission TestBufferC03Evidence -- /m:4 /nr:false /v:minimal
-ctest --test-dir .\build -C Release -R "^(TestResourceVersionGroup|TestUseEvidenceCore|TestFrameSubmission|TestProductionTokenContract|TestCrossResourceFaultInjection|TestBufferLifecycleAdmission|TestBufferC03Evidence|TestBufferRangePoolGPU)$" --timeout 180 --no-tests=error --output-on-failure
-```
+## 5. 后续准入条件
 
-实际结果：8/8 通过（Release；`TestBufferRangePoolGPU` 真机通过，未跳过）。
-
-## 6. 限制与后续
-
-- `ResourceVersionGroup` / `ResourceUseSet::AddGroupUse` 已作为生产契约提供并有可执行
-  证据，但本次未把现有生产调用点（`GPUCullSystem` / `DynamicMeshRenderPipeline` /
-  `InstanceRenderPipeline` 的逐成员 `AddUse`）迁移到合组入口；迁移须逐个调用点确认
-  消费/覆盖/闭入语义后单独实施，避免把不满足同生共退条件的成员误合组。
-- 本次收益数据来自契约层直接测量，不代表已迁移生产路径的帧时间。
-- 未运行 R7 全链路验收；未改动 `src/Tools/TexConv` 或 SQL。
+只有 F2 所有权证明、F3 管理侧真实版本身份与权限、F4 生命周期核心、F5 状态/
+故障/并发验证全部通过，才允许在 F6 为 DynamicMesh 接入唯一受控试点。试点需在
+发布前选定模式，Proof 不足时保持逐项默认并记录阻塞，不得放宽标准。

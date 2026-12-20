@@ -18,6 +18,7 @@
 #include <hgl/vk/ResourceRetirementRing.h>
 #include <hgl/vk/ResourceUseIndex.h>
 #include <hgl/vk/VKResourceUseSet.h>
+#include <hgl/vk/ResourceVersionGroup.h>
 #include <hgl/vk/DeviceRuntimeState.h>
 #include <hgl/vk/VKSubmissionTracker.h>
 #include <hgl/vk/Device.h>
@@ -3027,6 +3028,75 @@ namespace
                   "C32-c 用途结束后静默必须能收敛（这正是收紧会打断的正常路径）");
         }
     }
+
+    // ── F1-GATE：未认证版本组在管理侧退休前被拒，不得影响普通退休语义 ──
+    void TestVersionGroupGateBeforeRetirement()
+    {
+        C03Fixture f;
+        if (!Check(f.Init(), "F1-GATE 夹具必须初始化成功"))
+            return;
+
+        f.manager->SetQuiesceProvenForTesting(true);
+
+        int destroyed_a = 0;
+        int destroyed_b = 0;
+        C03FakeBuffer *const payload_a = NewPayload(&destroyed_a);
+        C03FakeBuffer *const payload_b = NewPayload(&destroyed_b);
+        const BufferHandle handle_a = f.Register(payload_a);
+        const BufferHandle handle_b = f.Register(payload_b);
+        const ResourceIdentity id_a = payload_a->GetResourceIdentity();
+
+        ResourceVersionGroup group(VersionGroupKind::ImmutableGeometry);
+        ResourceIdentity members[2] = { id_a, payload_b->GetResourceIdentity() };
+        VersionGroupMemberDesc descs[2] = { {members[0], "position_vab"}, {members[1], "ibo"} };
+        const uint64 domain = GetResourceDomainRegistry().Allocate(
+            ResourceDomainDesc::CpuOnly(ResourceKind::Buffer));
+        const BufferObjectHandle group_handle = BufferObjectHandle::Make(
+            domain, BufferObjectHandle::SlotRef{ 880001u, 1u });
+        const ResourceIdentity group_key = MakeResourceIdentity(group_handle);
+        Check(group.Seal(group_key, "f1-gate-retire", descs, 2u),
+              "F1-GATE 组清单可密封（不授予准入）");
+
+        ResourceUseSet set;
+        CommandOwner owner{};
+        owner.id = 8801u;
+        owner.generation = 1u;
+        ResourceUseSetOptions opts;
+        opts.initial_reserve = 4u;
+        opts.hard_budget = 0u;
+        Check(set.Open(owner, opts, true, "f1-gate-retire-set"),
+              "F1-GATE 用途集合必须打开");
+        set.BindUseIndex(&f.index);
+        Check(set.BeginRecording().Ok(), "F1-GATE 用途集合必须进入录制");
+
+        ResourceLease lease;
+        const FrameDiag hold = group.Hold(set, ResourceUsage::Read, lease);
+        Check(hold.status == FrameSubmitStatus::Rejected
+              && AnsiString(hold.reason) == AnsiString("version-group-unauthenticated")
+              && !lease.IsValid(),
+              "F1-GATE 未认证合组持有必须拒绝并清空租约");
+        Check(set.GetActiveUseCount() == 0u
+              && set.GetActiveGroupHoldCount() == 0u
+              && !set.IsGroupHeldMember(id_a),
+              "F1-GATE 拒绝后不得占用用途或留下成员保护");
+
+        // 没有组持有后，成员身份保持正常普通缓冲语义：无用途 + 覆盖完整 ⇒ Empty。
+        UseIndexReport before;
+        const UseIndexVerdict verdict_before = f.index.Query(id_a, before);
+        Check(verdict_before == UseIndexVerdict::Empty && before.fully_covered,
+              "F1-GATE 普通缓冲无用途且覆盖完整时判 Empty");
+
+        Check(f.manager->ReleaseIBO(handle_a) != BufferReleaseStatus::Failed,
+              "F1-GATE 普通缓冲退休请求必须受理");
+        f.manager->PumpBufferRetirement(nullptr, nullptr);
+        Check(!f.slots.IsAlive(handle_a) && destroyed_a == 1,
+              "F1-GATE 未被任何组登记的普通缓冲可按证据退休且恰好销毁一次");
+        Check(f.slots.IsAlive(handle_b) && destroyed_b == 0,
+              "F1-GATE 无关成员 B 必须保持存活");
+
+        set.RequestDiscard("f1-gate-retire-cleanup");
+        set.ConfirmDiscard(owner, "f1-gate-retire-cleanup");
+    }
 }
 
 int main()
@@ -3054,6 +3124,7 @@ int main()
     TestClosedIdentityReleasedByForget();
     TestClosedCapacityIsRecoverable();
     TestUnindexedQuietRetirementPolicy();
+    TestVersionGroupGateBeforeRetirement();
     TestSecondaryMergeRejectsClosedIdentity();
     TestDependencyClosedRollsBackWholeUse();
     TestQueryReferenceIsReclaimed();

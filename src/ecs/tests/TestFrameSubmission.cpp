@@ -3412,6 +3412,109 @@ static int ScenarioUseSetSecondaryAtomicity()
     return 0;
 }
 
+// F0-TX：同事务不同 holder 下，组键 G 写与成员 A 读必须互相冲突；
+// 未认证的合组入口应在产生任何用途前拒绝。同键读写/读读作为对照。
+static int ScenarioVersionGroupTransactionConflict_F0()
+{
+    const ResourceIdentity G=MakeKey(7101,1);
+    const ResourceIdentity A=MakeKey(7102,1);
+    const ResourceIdentity B=MakeKey(7103,1);
+    const ResourceIdentity members[2]={A,B};
+
+    // 1) 组写先、成员读后。
+    {
+        FrameSubmission fs;
+        expect(fs.Open(9701,1,0u,"f0-tx-group-write"),"F0-TX 组写事务 Open");
+        ResourceUseSet writer,reader;
+        writer.Open(MakeOwner(9702,1),16,true,"f0-tx-group-writer");
+        writer.BindTransaction(&fs);
+        writer.BeginRecording();
+        ResourceLease gl;
+        const FrameDiag gd=writer.AddGroupUse(G,ResourceUsage::Write,members,2u,gl);
+        expect(!gd.Ok() && gd.status==FrameSubmitStatus::Rejected
+                   && StrEq(gd.reason,"version-group-unauthenticated")
+                   && !gl.IsValid() && writer.GetActiveUseCount()==0u
+                   && fs.GetActiveRefCount()==0u,
+               "F0-TX 未认证合组写必须在任何副作用前拒绝");
+
+        reader.Open(MakeOwner(9703,1),16,true,"f0-tx-member-reader");
+        reader.BindTransaction(&fs);
+        reader.BeginRecording();
+        ResourceLease al;
+        const FrameDiag rd=reader.AddUse(A,ResourceUsage::Read,al);
+        if(gd.Ok())
+        {
+            // 旧路径：G 已写入事务，但 A 读按精确键判冲突 ⇒ 漏检。
+            expect(rd.status==FrameSubmitStatus::Rejected,
+                   "F0-TX 组写 G 后成员读 A 必须被判冲突（同事务跨 holder）");
+        }
+        else
+        {
+            expect(rd.Ok(),"F0-TX 组写已被拒时普通成员读可正常登记");
+        }
+
+        GroupConverge(writer,9702);
+        GroupConverge(reader,9703);
+        fs.Close();
+    }
+
+    // 2) 成员读先、组写后。
+    {
+        FrameSubmission fs;
+        expect(fs.Open(9711,1,0u,"f0-tx-member-first"),"F0-TX 成员先事务 Open");
+        ResourceUseSet reader,writer;
+        reader.Open(MakeOwner(9712,1),16,true,"f0-tx-read-first");
+        reader.BindTransaction(&fs);
+        reader.BeginRecording();
+        ResourceLease al;
+        expect(reader.AddUse(A,ResourceUsage::Read,al).Ok(),"F0-TX 先登记成员 A 读");
+
+        writer.Open(MakeOwner(9713,1),16,true,"f0-tx-write-later");
+        writer.BindTransaction(&fs);
+        writer.BeginRecording();
+        ResourceLease gl;
+        const FrameDiag gd=writer.AddGroupUse(G,ResourceUsage::Write,members,2u,gl);
+        expect(!gd.Ok() && gd.status==FrameSubmitStatus::Rejected
+                   && StrEq(gd.reason,"version-group-unauthenticated")
+                   && !gl.IsValid() && writer.GetActiveUseCount()==0u
+                   && ReportOf(fs).refs_active==1u,
+               "F0-TX 成员读已登记时未认证合组写必须在副作用前拒绝");
+
+        GroupConverge(reader,9712);
+        GroupConverge(writer,9713);
+        fs.Close();
+    }
+
+    // 3) 对照：普通同键 Read∩Read 复用，Write 与 Read 冲突双向拒绝。
+    {
+        FrameSubmission fs;
+        expect(fs.Open(9721,1,0u,"f0-tx-control"),"F0-TX 对照事务 Open");
+        ResourceUseSet holder_a,holder_b;
+        holder_a.Open(MakeOwner(9722,1),16,true,"f0-tx-control-a");
+        holder_a.BindTransaction(&fs);
+        holder_a.BeginRecording();
+        ResourceLease a1;
+        expect(holder_a.AddUse(A,ResourceUsage::Read,a1).Ok(),"F0-TX 对照首个 Read");
+
+        holder_b.Open(MakeOwner(9723,1),16,true,"f0-tx-control-b");
+        holder_b.BindTransaction(&fs);
+        holder_b.BeginRecording();
+        ResourceLease a2;
+        expect(holder_b.AddUse(A,ResourceUsage::Read,a2).Ok(),"F0-TX 对照同键 Read∩Read 可复用");
+        ResourceLease w;
+        expect(holder_b.AddUse(A,ResourceUsage::Write,w).status==FrameSubmitStatus::Rejected,
+               "F0-TX 对照同键已持有读时 Write 必须拒绝");
+        ResourceLease b_read;
+        expect(holder_b.AddUse(B,ResourceUsage::Read,b_read).Ok(),"F0-TX 对照无关键 Read 可登记");
+
+        GroupConverge(holder_a,9722);
+        GroupConverge(holder_b,9723);
+        fs.Close();
+    }
+
+    return 0;
+}
+
 int main()
 {
     // 独立台架：自行初始化日志（Console+File 输出器），否则断言失败信息无处可见。
@@ -3462,6 +3565,7 @@ int main()
         { "useset_group_single_parity", ScenarioUseSetGroupSingleParity },
         { "shared_tx_first_taker",      ScenarioSharedTxFirstTakerAuthorization },
         { "useset_settled_overflow",    ScenarioUseSetSettledReceiptOverflow },
+        { "r6_group_tx_conflict_f0",    ScenarioVersionGroupTransactionConflict_F0 },
     };
 
     for(auto &c:cases)
