@@ -68,6 +68,12 @@ F1 后的回归固定为：
 故障/并发验证全部通过，才允许在 F6 为 DynamicMesh 接入唯一受控试点。试点需在
 发布前选定模式，Proof 不足时保持逐项默认并记录阻塞，不得放宽标准。
 
+当前进度：F3 的管理侧核心（`ResourceVersionAuthority`：槽位代际身份、不可伪造
+凭据、成员封存、认证读取、关闭/收敛回收）与 F4 的发布/撤回/事务绑定/Secondary/
+重试回收核心已实现并通过 `TestResourceVersionGroup`（161 项）；DynamicMesh 的
+`Version` 已改为 move-only，消除 `*slot = version` 浅复制。**F5 独立状态/故障/
+并发验证与 F6 生产接线尚未实施，生产仍全部走逐项登记，未开放复合模式。**
+
 ## 6. DynamicMesh 五成员所有权审计（f2-ownership）
 
 审计对象：`src/ecs/support/dynamic/DynamicMeshRenderPipeline.cpp` 中
