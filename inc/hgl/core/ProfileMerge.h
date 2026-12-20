@@ -60,6 +60,7 @@ namespace hgl::profile
         }
 
         out.key = key;
+        out.status = {SampleState::Complete, SampleReason::None};
         out.spans.Reserve(static_cast<int>(max_spans));
         out.values.Reserve(static_cast<int>(max_values));
         uint64 next_span = 1;

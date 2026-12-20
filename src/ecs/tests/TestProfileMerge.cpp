@@ -105,9 +105,64 @@ namespace
                     "unsealed frame and empty lane set are rejected");
         return ok;
     }
+
+    bool TestPartialErrorsAndRecovery()
+    {
+        ProfileRegistry registry(4);
+        const MetricID total = registry.Register({"Partial.Total", MetricKind::Counter, MetricUnit::Count, MetricAggregate::Sum}).id;
+        const MetricID peak = registry.Register({"Partial.Peak", MetricKind::Peak, MetricUnit::Bytes, MetricAggregate::Max}).id;
+        registry.Freeze();
+        ProfilePolicy policy = MakePolicy();
+        ProfileFrameRecorder first, second;
+        if (!first.BeginFrame({2, 6}, policy, registry, 10) || !second.BeginFrame({2, 6}, policy, registry, 11))
+            return Check(false, "partial lanes begin");
+        SpanContext context;
+        first.RecordValue(total, 2, context);
+        first.RecordValue(total, 3, context, {SampleState::Dropped, SampleReason::Capacity});
+        second.RecordValue(total, 4, context);
+        second.RecordValue(peak, 8, context);
+        second.RecordValue(peak, 13, context, {SampleState::Error, SampleReason::BackendError});
+        first.Seal();
+        second.Seal();
+        const ProfileFrameRecorder *lanes[] = {&first, &second};
+        ProfileMergedFrame merged;
+        bool ok = Check(MergeProfileLanes(registry, lanes, 2, merged, 8, 8), "partial inputs are retained");
+        const ProfileAggregate *sum = merged.FindAggregate(total);
+        ok &= Check(sum && sum->value == 6 && sum->status.state == SampleState::Dropped &&
+                    sum->contributors == 3 && merged.status.state == SampleState::Partial,
+                    "partial contributor state cannot become Complete or silently lose samples");
+        const ProfileAggregate *max = merged.FindAggregate(peak);
+        ok &= Check(max && max->value == 13 && max->status.state == SampleState::Error &&
+                    max->status.reason == SampleReason::BackendError,
+                    "peak retains max while propagating a contributor error");
+        ProfileMergedFrame bounded;
+        ok &= Check(MergeProfileLanes(registry, lanes, 2, bounded, 8, 1) &&
+                    bounded.values.GetCount() == 1 && bounded.status.state == SampleState::Partial &&
+                    bounded.status.reason == SampleReason::Capacity,
+                    "merge budgets report explicit capacity loss");
+        ProfileFrameRecorder other_frame;
+        if (!other_frame.BeginFrame({2, 7}, policy, registry, 12))
+            return Check(false, "second frame begins");
+        other_frame.Seal();
+        const ProfileFrameRecorder *mismatch[] = {&first, &other_frame};
+        ProfileMergedFrame rejected;
+        ok &= Check(!MergeProfileLanes(registry, mismatch, 2, rejected, 8, 8) &&
+                    rejected.status.reason == SampleReason::Conflict,
+                    "lanes from different frames cannot merge");
+
+        ProfileRegistry unfrozen(2);
+        (void)unfrozen.Register({"Recovery.Metric", MetricKind::Counter, MetricUnit::Count, MetricAggregate::Sum});
+        ProfileFrameRecorder recovering;
+        ok &= Check(!recovering.BeginFrame({2, 8}, policy, unfrozen, 1),
+                    "unfrozen dictionary rejects the frame");
+        unfrozen.Freeze();
+        ok &= Check(recovering.BeginFrame({2, 8}, policy, unfrozen, 1) && recovering.IsActive(),
+                    "failed frame start leaves recorder reusable");
+        return ok;
+    }
 }
 
 int main()
 {
-    return TestLaneMerge() ? 0 : 1;
+    return TestLaneMerge() && TestPartialErrorsAndRecovery() ? 0 : 1;
 }

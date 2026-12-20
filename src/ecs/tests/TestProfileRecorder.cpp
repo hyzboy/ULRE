@@ -122,6 +122,33 @@ namespace
         ProfileFrameRecorder filtered;
         ok &= Check(!filtered.BeginFrame({3, 101}, policy, registry, 1),
                     "frame range rejects new frames outside the policy");
+
+        ProfilePolicy exact = policy;
+        exact.filter.frame_end = 10;
+        exact.budget.max_cpu_spans_per_frame = 1;
+        exact.budget.max_values_per_frame = 1;
+        const MetricID count = registry.Register({"Bound.Count", MetricKind::Counter, MetricUnit::Count, MetricAggregate::Sum}).id;
+        ProfileRegistry exact_registry(2);
+        exact_registry.Register({"Bound.Duration", MetricKind::Duration, MetricUnit::Nanoseconds, MetricAggregate::Sum});
+        exact_registry.Register({"Bound.Count", MetricKind::Counter, MetricUnit::Count, MetricAggregate::Sum});
+        (void)count;
+        (void)registry;
+        exact_registry.Freeze();
+        ProfileFrameRecorder bounded;
+        SpanContext root_context;
+        root_context.module_id = 1;
+        if (!bounded.BeginFrame({4, 5}, exact, exact_registry, 2))
+            return Check(false, "exact budget frame begins");
+        const SpanHandle only = bounded.BeginSpan(1, root_context, 5);
+        const SpanHandle over = bounded.BeginSpan(1, root_context, 6);
+        ok &= Check(only.IsValid() && !over.IsValid() && bounded.GetSpanCount() == 1 &&
+                    bounded.BudgetDropped() == 1,
+                    "exact span capacity accepts one record then reports the overflow");
+        bounded.EndSpan(only, 8);
+        ok &= Check(bounded.RecordValue(2, 0, root_context) && !bounded.RecordValue(2, 1, root_context) &&
+                    bounded.GetValueCount() == 1 && bounded.GetValue(0)->value == 0 &&
+                    bounded.BudgetDropped() == 2,
+                    "exact value capacity keeps real zero and drops only beyond the bound");
         return ok;
     }
     uint64 FakeClock(void *context)
