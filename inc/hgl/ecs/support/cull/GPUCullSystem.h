@@ -415,6 +415,20 @@ namespace hgl::ecs
             uint64_t history_key = 0u;
             uint64_t frame_serial = 0u;
         };
+        /// Verifiable model-batch classification result for one slot/pass.
+        /// Empty results are real results with a new generation and cleared
+        /// counters/command header; old decision/command/observation rows are
+        /// not consumable through the draw-source, lease or readback APIs.
+        struct ModelBatchResultInfo
+        {
+            uint64_t generation = 0u;
+            uint32_t request_count = 0u;
+            bool valid = false;
+            bool empty = true;
+            bool Consumable() const { return valid && !empty && request_count != 0u; }
+        };
+        bool GetModelBatchResultInfo(uint32_t slot, uint32_t pass,
+                                     ModelBatchResultInfo &out) const;
         bool IsModelBatchGpuOutputReady() const { return model_batch_output_ready_; }
         ModelBatchGpuOutputRegion GetModelBatchGpuOutputRegion(uint32_t slot, uint32_t pass) const;
         /// Resolves the current frame/pass binding for indirect draw consumption.
@@ -977,6 +991,16 @@ namespace hgl::ecs
         };
         ValueArray<ModelBatchGpuBinding> model_batch_gpu_bindings_[kArenaPasses];
         uint64_t model_batch_gpu_binding_serial_ = 0u;
+        ModelBatchResultState model_batch_results_[kCullSubmissionSlots][kArenaPasses];
+        uint64_t model_batch_result_serial_ = 0u;
+        void InvalidateModelBatchOutputs(uint32_t pass_index);
+        void InvalidateModelBatchResult(uint32_t slot, uint32_t pass);
+        const ModelBatchResultState &GetModelBatchResultState(uint32_t slot, uint32_t pass) const
+        {
+            static const ModelBatchResultState invalid{};
+            return slot < kCullSubmissionSlots && pass < kArenaPasses
+                ? model_batch_results_[slot][pass] : invalid;
+        }
         vk::ComputePipeline *model_batch_classify_pipeline_ = nullptr;
         PipelineHandle model_batch_classify_pipeline_handle_;
         vk::ComputePipeline *model_batch_finalize_pipeline_ = nullptr;

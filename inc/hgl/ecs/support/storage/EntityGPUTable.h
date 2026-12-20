@@ -52,6 +52,9 @@ namespace hgl
             /// 容量（单源真值：`RenderOptions.h` §1b `ULRE_MAX_VISIBLE_ENTITIES`；
             /// 与 GPUCullSystem::kMaxVisibleEntities / Transform 行预算同口径随动）
             static constexpr uint32_t kCapacity = ULRE_MAX_VISIBLE_ENTITIES;
+            static constexpr uint32_t kActivePageSize = 64u;
+            static constexpr uint32_t kActivePageCount =
+                (kCapacity + kActivePageSize - 1u) / kActivePageSize;
 
         private:
 
@@ -59,6 +62,31 @@ namespace hgl
             /// 行脏位 + 「超容量只报一次」闩：与 `EntityRenderIDTable` / `LightRowTable` 共用
             /// `DirtyRowSet`（此前三张表各复制一份逐字相同的机制）
             DirtyRowSet            dirty;
+            uint8_t                active_page_counts[kActivePageCount] = {};
+            uint32_t               active_high_water = 0u;
+
+        private:
+
+            uint32_t FindActiveHighWater() const
+            {
+                if (rows.empty())
+                    return 0u;
+                for (uint32_t page = kActivePageCount; page-- > 0u;)
+                {
+                    if (active_page_counts[page] == 0u)
+                        continue;
+                    const uint32_t begin = page * kActivePageSize;
+                    uint32_t end = begin + kActivePageSize;
+                    if (end > kCapacity)
+                        end = kCapacity;
+                    if (end > rows.size())
+                        end = static_cast<uint32_t>(rows.size());
+                    for (uint32_t i = end; i > begin; --i)
+                        if (IsActive(rows[i - 1u]))
+                            return i;
+                }
+                return 0u;
+            }
 
         private:
 
@@ -121,6 +149,17 @@ namespace hgl
                 return count;
             }
 
+            /// 当前活动行的高水位 = 最大 Active 索引 + 1（0 = 无活动实体）。
+            /// 稀疏高索引保留原索引语义，不压缩活跃集；主剔除按该上界派发。
+            uint32_t GetActiveHighWater() const { return active_high_water; }
+
+            static constexpr uint32_t ComputeWorkGroupCount(const uint32_t high_water,
+                                                            const uint32_t group_size)
+            {
+                return group_size == 0u || high_water == 0u
+                    ? 0u : (high_water + group_size - 1u) / group_size;
+            }
+
         public: // ── 写入路径（唯一写者 = 世界；三处：实体生死 / 组件挂卸 / 可见性）──
 
             /// 实体建立：置 `Active` + `Visible`（`type[]/row[]` 由 `Refresh` 填）。
@@ -145,9 +184,18 @@ namespace hgl
                     return;
                 }
 
+                const bool was_active = IsActive(*row);
                 row->flags |= uint32_t(EntityGPUFlags::Active)
                             | uint32_t(EntityGPUFlags::Visible);
                 row->entity_generation = id.generation != 0u ? id.generation : 1u;
+                if (!was_active)
+                {
+                    const uint32_t page = id.index / kActivePageSize;
+                    if (page < kActivePageCount && active_page_counts[page] < 255u)
+                        ++active_page_counts[page];
+                    if (id.index + 1u > active_high_water)
+                        active_high_water = id.index + 1u;
+                }
 
                 // 槽位复用（T2-a 块池 + generation）：本行可能还留着**上一个占用者**的
                 // `type[]/row[]`（`Deactivate` 按诊断口径刻意不清）。新实体在挂第一个组件之前
@@ -173,8 +221,17 @@ namespace hgl
 
                 if (row)
                 {
+                    const bool was_active = IsActive(*row);
                     row->flags &= ~uint32_t(EntityGPUFlags::Active);
                     dirty.MarkDirty(id.index, rows.size());
+                    if (was_active)
+                    {
+                        const uint32_t page = id.index / kActivePageSize;
+                        if (page < kActivePageCount && active_page_counts[page] > 0u)
+                            --active_page_counts[page];
+                        if (id.index + 1u == active_high_water)
+                            active_high_water = FindActiveHighWater();
+                    }
                 }
             }
 

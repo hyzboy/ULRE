@@ -884,6 +884,7 @@ int main()
                     ok = Check(CountLit(disabled_rb) == 0u
                             && batch_system->GetUploadState(batch_eid) == ModelBatchUploadState::Empty,
                                "disabled external batch leaves no model pixels") && ok;
+                    uint64_t disabled_result_generation = 0u;
                     if (auto *cull = world->GetSystem<GPUCullSystem>().get())
                     {
                         const uint32_t slot = world->Runner().GetFrameIndex() % GPUCullSystem::kCullSubmissionSlots;
@@ -894,10 +895,35 @@ int main()
                         scene::ModelBatchDecision cleared{};
                         const bool cleared_ok = ext_ok && cull->ReadbackModelBatchDecision(
                             slot, 0u, clear_offset, cleared);
+                        VkDrawMeshTasksIndirectCommandEXT cleared_cmd{};
+                        const bool cleared_cmd_ok = cull->ReadbackModelBatchIndirectCommand(
+                            slot, 0u, 0u, cleared_cmd);
+                        uint32_t cleared_count = UINT32_MAX;
+                        uint32_t cleared_overflow = UINT32_MAX;
+                        const bool cleared_counter_ok = cull->ReadbackModelBatchCounter(
+                            slot, 0u, 0u, cleared_count, cleared_overflow);
+                        scene::ModelBatchObservationRecord cleared_obs{};
+                        const bool cleared_obs_ok = cull->ReadbackModelBatchObservation(
+                            slot, clear_offset, cleared_obs);
+                        GPUCullSystem::ModelBatchObservationLease cleared_lease{};
+                        const bool cleared_lease_ok = cull->GetModelBatchObservationLease(
+                            0u, static_cast<uint32_t>(batch_eid.index), cleared_lease);
+                        GPUCullSystem::ModelBatchResultInfo empty_result{};
+                        const bool empty_result_ok = cull->GetModelBatchResultInfo(slot, 0u, empty_result);
+                        disabled_result_generation = empty_result.generation;
                         ok = Check(ext_ok
                                 && (((disabled_ext.version_flags >> 16) & 1u) == 0u)
-                                && cleared_ok && cleared.weight_q9 == 0u && cleared.state == 0u,
-                                   "disabling a batch clears its extension and decision region") && ok;
+                                && cleared_ok && cleared.weight_q9 == 0u && cleared.state == 0u
+                                && cleared_cmd_ok && cleared_cmd.groupCountX == 0u
+                                && cleared_cmd.groupCountY == 0u && cleared_cmd.groupCountZ == 0u
+                                && cleared_counter_ok && cleared_count == 0u
+                                && cleared_overflow == 0u
+                                && cleared_obs_ok && cleared_obs.weight_q9 == 0u
+                                && !cleared_lease_ok
+                                && empty_result_ok && empty_result.valid && empty_result.empty
+                                && empty_result.request_count == 0u && empty_result.generation != 0u
+                                && !empty_result.Consumable(),
+                                   "disabling a batch publishes a verifiable empty result and blocks stale outputs") && ok;
                     }
 
                     batch->device_matrices = nullptr;
@@ -914,6 +940,16 @@ int main()
                     ok = Check(CountLit(rebound_rb) == external_pixels
                             && batch_system->GetUploadState(batch_eid) == ModelBatchUploadState::BorrowedExternal,
                                "rebinding same external source restores model batch") && ok;
+                    if (auto *cull = world->GetSystem<GPUCullSystem>().get())
+                    {
+                        const uint32_t slot = world->Runner().GetFrameIndex() % GPUCullSystem::kCullSubmissionSlots;
+                        GPUCullSystem::ModelBatchResultInfo rebound_result{};
+                        ok = Check(cull->GetModelBatchResultInfo(slot, 0u, rebound_result)
+                                && rebound_result.valid && rebound_result.Consumable()
+                                && rebound_result.request_count != 0u
+                                && rebound_result.generation > disabled_result_generation,
+                                   "rebinding publishes a new consumable result generation") && ok;
+                    }
                 }
                 GLogInfo("[ImpostorGpuBatchGPU] baseline single=%u external=%u depth=%u",
                          single_pixels, external_pixels, external_depth);

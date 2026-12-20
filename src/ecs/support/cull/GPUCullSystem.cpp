@@ -1698,6 +1698,9 @@ namespace hgl::ecs
                 return false;
         }
 
+        if (!batch_layout.HasMeshletBatch(0u))
+            return true;
+
         return cluster_lod_.Declare(scheduler, batch_slot,
                                     output_stream == CullOutputStream::MainLate);
     }
@@ -2954,6 +2957,8 @@ namespace hgl::ecs
             for (uint32_t s = 0u; s < kModelBatchHistoryViewSlots; ++s)
                 model_batch_history_slot_used_[p][s] = false;
             model_batch_history_commit_ready_[p] = false;
+            for (uint32_t slot = 0u; slot < kCullSubmissionSlots; ++slot)
+                model_batch_results_[slot][p].Invalidate();
             model_batch_gpu_bindings_[p].Resize(static_cast<int>(scene::kModelExpansionBatchDescCount));
             if (model_batch_gpu_bindings_[p].GetCount() > 0)
                 std::memset(model_batch_gpu_bindings_[p].GetData(), 0,
@@ -3235,6 +3240,8 @@ namespace hgl::ecs
             model_batch_history_commit_ready_[p] = false;
             if (not_submitted)
             {
+                for (uint32_t slot = 0u; slot < kCullSubmissionSlots; ++slot)
+                    model_batch_results_[slot][p].Invalidate();
                 if (model_batch_gpu_bindings_[p].GetCount() ==
                     static_cast<int>(scene::kModelExpansionBatchDescCount))
                 {
@@ -3722,6 +3729,12 @@ namespace hgl::ecs
                 + VkDeviceSize(slot) * VkDeviceSize(kMeshletWorkItemCountSlotBytes);
         }
 
+        // No classify request means no extension can be consumed this pass;
+        // invalidate CPU extension/binding rows before publishing the arena so
+        // stale decisions/commands never reach the GPU.
+        if (model_batch_classify_requests_[pass_index].GetCount() == 0)
+            InvalidateModelBatchOutputs(pass_index);
+
         std::memcpy(base, &arena, sizeof(arena));
 
         // 实体桶组基址表（整表上传：32 KB/槽，且内容逐帧重写 ⇒ 不做脏区间跟踪）
@@ -3776,10 +3789,14 @@ namespace hgl::ecs
                                                    const uint32_t index,
                                                    scene::ModelBatchDecision &out) const
     {
+        std::memset(&out, 0, sizeof(out));
         if (!model_batch_output_ready_ || !model_batch_decision_buffer_
          || slot >= kCullSubmissionSlots || pass >= kArenaPasses
          || index >= scene::kModelBatchGpuDecisionCapacity)
             return false;
+        // Empty/invalid generations never expose stale decision rows.
+        if (!model_batch_results_[slot][pass].IsConsumable())
+            return true;
         const VkDeviceSize stride = VkDeviceSize(scene::kModelBatchGpuDecisionCapacity)
                                   * sizeof(scene::ModelBatchDecision);
         const VkDeviceSize offset = (VkDeviceSize(slot) * kArenaPasses + pass) * stride
@@ -3792,11 +3809,13 @@ namespace hgl::ecs
         const uint32_t slot, const uint32_t index,
         scene::ModelBatchObservationRecord &out) const
     {
-        out = scene::ModelBatchObservationRecord{};
+        std::memset(&out, 0, sizeof(out));
         if (!model_batch_output_ready_ || !model_batch_observation_buffer_
          || slot >= kCullSubmissionSlots
          || index >= scene::kModelBatchGpuDecisionCapacity)
             return false;
+        if (!model_batch_results_[slot][0u].IsConsumable())
+            return true;
         const VkDeviceSize stride = VkDeviceSize(scene::kModelBatchGpuDecisionCapacity)
                                   * sizeof(scene::ModelBatchObservationRecord);
         const VkDeviceSize offset = VkDeviceSize(slot) * stride
@@ -3821,6 +3840,8 @@ namespace hgl::ecs
          || binding.entity_identity == 0u || binding.topology_generation == 0u
          || binding.binding_generation == 0u || binding.source_generation == 0u
          || binding.draw_version == 0u || binding.frame_serial == 0u)
+            return false;
+        if (!GetModelBatchResultState(binding.frame_slot, pass_index).IsConsumable())
             return false;
         out.valid = true;
         out.world_identity = binding.world_identity;
@@ -3992,10 +4013,13 @@ namespace hgl::ecs
                                               const uint32_t index,
                                               scene::ssbo::InstanceTransformRow &out) const
     {
+        std::memset(&out, 0, sizeof(out));
         if (!model_batch_output_ready_ || !model_batch_row_buffer_
          || slot >= kCullSubmissionSlots || pass >= kArenaPasses
          || index >= scene::kModelBatchGpuProxyRowCapacity)
             return false;
+        if (!model_batch_results_[slot][pass].IsConsumable())
+            return true;
         const VkDeviceSize stride = VkDeviceSize(scene::kModelBatchGpuProxyRowCapacity)
                                   * sizeof(scene::ssbo::InstanceTransformRow);
         const VkDeviceSize offset = (VkDeviceSize(slot) * kArenaPasses + pass) * stride
@@ -4017,10 +4041,13 @@ namespace hgl::ecs
                                                            const uint32_t index,
                                                            VkDrawMeshTasksIndirectCommandEXT &out) const
     {
+        std::memset(&out, 0, sizeof(out));
         if (!model_batch_output_ready_ || !model_batch_command_buffer_
          || slot >= kCullSubmissionSlots || pass >= kArenaPasses
          || index >= scene::kModelBatchGpuMaxSegments)
             return false;
+        if (!model_batch_results_[slot][pass].IsConsumable())
+            return true;
         const VkDeviceSize stride = VkDeviceSize(scene::kModelBatchGpuMaxSegments)
                                   * sizeof(VkDrawMeshTasksIndirectCommandEXT);
         const VkDeviceSize offset = (VkDeviceSize(slot) * kArenaPasses + pass) * stride
@@ -4033,10 +4060,14 @@ namespace hgl::ecs
                                                    const uint32_t request_index,
                                                    uint32_t &out_count, uint32_t &out_overflow) const
     {
+        out_count = 0u;
+        out_overflow = 0u;
         if (!model_batch_output_ready_ || !model_batch_counter_buffer_
          || slot >= kCullSubmissionSlots || pass >= kArenaPasses
          || request_index >= scene::kModelBatchGpuMaxClassifyBatches)
             return false;
+        if (!model_batch_results_[slot][pass].IsConsumable())
+            return true;
         const VkDeviceSize stride = VkDeviceSize(scene::kModelBatchGpuCounterCount) * sizeof(uint32_t);
         const VkDeviceSize offset = (VkDeviceSize(slot) * kArenaPasses + pass) * stride
             + VkDeviceSize(request_index) * scene::kModelBatchGpuCountersPerRequest * sizeof(uint32_t);
@@ -4194,13 +4225,57 @@ namespace hgl::ecs
         }
     }
 
+    void GPUCullSystem::InvalidateModelBatchOutputs(const uint32_t pass_index)
+    {
+        if (pass_index >= kArenaPasses)
+            return;
+        if (model_batch_descs_[pass_index].GetCount() ==
+            static_cast<int>(scene::kModelExpansionBatchDescCount))
+        {
+            for (int i = 0; i < model_batch_descs_[pass_index].GetCount(); ++i)
+                model_batch_descs_[pass_index][i].flags &=
+                    ~scene::kModelBatchDescFlagHasExtension;
+        }
+        if (model_batch_extensions_[pass_index].GetCount() ==
+            static_cast<int>(scene::kModelExpansionBatchDescCount))
+            std::memset(model_batch_extensions_[pass_index].GetData(), 0,
+                        size_t(model_batch_extensions_[pass_index].GetCount())
+                            * sizeof(scene::ModelBatchExtensionDesc));
+        if (model_batch_gpu_bindings_[pass_index].GetCount() ==
+            static_cast<int>(scene::kModelExpansionBatchDescCount))
+            std::memset(model_batch_gpu_bindings_[pass_index].GetData(), 0,
+                        size_t(model_batch_gpu_bindings_[pass_index].GetCount())
+                            * sizeof(ModelBatchGpuBinding));
+    }
+
+    void GPUCullSystem::InvalidateModelBatchResult(const uint32_t slot, const uint32_t pass)
+    {
+        if (slot >= kCullSubmissionSlots || pass >= kArenaPasses)
+            return;
+        model_batch_results_[slot][pass].Invalidate();
+    }
+
     void GPUCullSystem::InvalidateModelBatchPassExtensions(const uint32_t pass_index)
     {
         if (pass_index >= kArenaPasses)
             return;
-        for (int i = 0; i < model_batch_classify_requests_[pass_index].GetCount(); ++i)
-            InvalidateModelBatchExtension(pass_index,
-                                          model_batch_classify_requests_[pass_index][i].entity_index);
+        InvalidateModelBatchOutputs(pass_index);
+        for (uint32_t slot = 0u; slot < kCullSubmissionSlots; ++slot)
+            InvalidateModelBatchResult(slot, pass_index);
+    }
+
+    bool GPUCullSystem::GetModelBatchResultInfo(const uint32_t slot, const uint32_t pass,
+                                                ModelBatchResultInfo &out) const
+    {
+        out = ModelBatchResultInfo{};
+        if (!model_batch_output_ready_ || slot >= kCullSubmissionSlots || pass >= kArenaPasses)
+            return false;
+        const ModelBatchResultState &state = model_batch_results_[slot][pass];
+        out.generation = state.generation;
+        out.request_count = state.request_count;
+        out.valid = state.valid;
+        out.empty = state.empty;
+        return true;
     }
 
     bool GPUCullSystem::RecordModelBatchClassify(vk::RenderCmdBuffer *cmd,
@@ -4228,7 +4303,7 @@ namespace hgl::ecs
             return false;
         }
 
-        // C4: clear this pass's decisions, commands and counters before classify.
+        const bool has_requests = model_batch_classify_requests_[pass].GetCount() > 0;
         const VkDeviceSize decision_stride = VkDeviceSize(scene::kModelBatchGpuDecisionCapacity)
                                            * sizeof(scene::ModelBatchDecision);
         const VkDeviceSize row_stride = VkDeviceSize(scene::kModelBatchGpuProxyRowCapacity)
@@ -4238,6 +4313,44 @@ namespace hgl::ecs
         const VkDeviceSize counter_stride = VkDeviceSize(scene::kModelBatchGpuCounterCount)
                                           * sizeof(uint32_t);
         const uint32_t index = slot * kArenaPasses + pass;
+
+        if (!has_requests || !model_batch_classify_pipeline_ || !model_batch_finalize_pipeline_)
+        {
+            if (has_requests)
+            {
+                InvalidateModelBatchPassExtensions(pass);
+                return false;
+            }
+
+            // No classify request: publish a verifiable empty result. Only the
+            // small counter and command header ranges are cleared; expensive
+            // decision/proxy/observation rows are invalidated by generation and
+            // binding removal instead of being rewritten every empty pass.
+            InvalidateModelBatchOutputs(pass);
+            if (!RequireComputeUse(cmd, buffer_manager_, model_batch_command_handle_, vk::ResourceUsage::Write).Ok()
+             || !RequireComputeUse(cmd, buffer_manager_, model_batch_counter_handle_, vk::ResourceUsage::Write).Ok())
+            {
+                InvalidateModelBatchPassExtensions(pass);
+                return false;
+            }
+            cmd->FillBuffer(buffer_manager_->GetDeviceVkBuffer(model_batch_command_handle_),
+                            VkDeviceSize(index) * command_stride, command_stride, 0u);
+            cmd->FillBuffer(buffer_manager_->GetDeviceVkBuffer(model_batch_counter_handle_),
+                            VkDeviceSize(index) * counter_stride, counter_stride, 0u);
+            cmd->MemoryBarrier2(VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                                VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT
+                                    | VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT,
+                                VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                                VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT
+                                    | VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT);
+            ++model_batch_result_serial_;
+            if (model_batch_result_serial_ == 0u)
+                model_batch_result_serial_ = 1u;
+            model_batch_results_[slot][pass].Publish(model_batch_result_serial_, 0u);
+            return true;
+        }
+
+        // C4: clear this pass's decisions, commands and counters before classify.
         // R1-F: 全部必需输出表必须在清零/派发之前成功取得持有。
         if (!RequireComputeUse(cmd, buffer_manager_, model_batch_decision_handle_, vk::ResourceUsage::Write).Ok()
          || !RequireComputeUse(cmd, buffer_manager_, model_batch_row_handle_, vk::ResourceUsage::Write).Ok()
@@ -4276,21 +4389,6 @@ namespace hgl::ecs
                             VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                             VK_ACCESS_2_TRANSFER_WRITE_BIT | VK_ACCESS_2_HOST_WRITE_BIT,
                             VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
-
-        const bool has_requests = model_batch_classify_requests_[pass].GetCount() > 0;
-        if (!model_batch_classify_pipeline_ || !model_batch_finalize_pipeline_ || !has_requests)
-        {
-            if (has_requests)
-                InvalidateModelBatchPassExtensions(pass);
-            // C4: even an empty pass publishes a zeroed decision/command region.
-            cmd->MemoryBarrier2(VK_PIPELINE_STAGE_2_TRANSFER_BIT,
-                                VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT
-                                    | VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT,
-                                VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                                VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT
-                                    | VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT);
-            return !has_requests;
-        }
 
         if (!detail::RecordPipelineReadUse(cmd, model_batch_classify_pipeline_handle_,
                                            "model-batch-classify"))
@@ -4478,6 +4576,12 @@ namespace hgl::ecs
             }
         }
         model_batch_history_commit_ready_[pass] = true;
+        ++model_batch_result_serial_;
+        if (model_batch_result_serial_ == 0u)
+            model_batch_result_serial_ = 1u;
+        model_batch_results_[slot][pass].Publish(
+            model_batch_result_serial_,
+            static_cast<uint32_t>(model_batch_classify_requests_[pass].GetCount()));
         return true;
     }
 
@@ -4925,11 +5029,17 @@ namespace hgl::ecs
          || !req(cmds_out_handle_,vk::ResourceUsage::Write)
          || !req(mtl_out_handle_,vk::ResourceUsage::Write)
          || !req(bone_offset_out_handle_,vk::ResourceUsage::Write)
-         || !req(batch_counter_handle_,vk::ResourceUsage::Write)
-         || !req(model_batch_decision_handle_,vk::ResourceUsage::Write)
-         || !req(model_batch_row_handle_,vk::ResourceUsage::Write)
-         || !req(model_batch_command_handle_,vk::ResourceUsage::Write)
-         || !req(model_batch_counter_handle_,vk::ResourceUsage::Write))
+         || !req(batch_counter_handle_,vk::ResourceUsage::Write))
+            return false;
+
+        // Model-batch command/counter headers are always written (including a
+        // verifiable empty result); full decision/proxy tables are on-demand.
+        if (!req(model_batch_command_handle_, vk::ResourceUsage::Write)
+         || !req(model_batch_counter_handle_, vk::ResourceUsage::Write))
+            return false;
+        if (model_batch_classify_requests_[0].GetCount() > 0
+         && (!req(model_batch_decision_handle_, vk::ResourceUsage::Write)
+          || !req(model_batch_row_handle_, vk::ResourceUsage::Write)))
             return false;
 
         // Cluster meshlet 输出仅在对应缓冲启用时必需；未启用时光荣跳过。
@@ -4946,11 +5056,15 @@ namespace hgl::ecs
          || !req(expansion_arena_handle_,vk::ResourceUsage::Read))
             return false;
 
-        // 显式受管批次矩阵缓冲由 shader 经 BDA 读取；登记 Read 用途...
+        // 显式受管批次矩阵缓冲由 shader 经 BDA 读取；数组按实体稀疏存放，
+        // 未绑定实体的空句柄不构成必需缺失。
         for (uint32_t p = 0; p < kArenaPasses; ++p)
             for (int i = 0; i < model_batch_external_handles_[p].GetCount(); ++i)
-                if(!req(model_batch_external_handles_[p][i],vk::ResourceUsage::Read))
+            {
+                const BufferHandle &external = model_batch_external_handles_[p][i];
+                if (external.IsValid() && !req(external, vk::ResourceUsage::Read))
                     return false;
+            }
 
         // 深度遮挡测试按帧读 HZB Mip 链；HZB 缓冲未初始化（功能关闭）时才允许跳过。
         if(!optional(hzb_depth_handle_,hzb_depth_buffer_!=nullptr,vk::ResourceUsage::Read))
@@ -4985,8 +5099,8 @@ namespace hgl::ecs
         }
 
         const auto &entity_table = context_->EntityRenderState().EntityGPU();
-        const uint32_t entity_count = entity_table.kCapacity;
-        if(entity_count == 0)
+        const uint32_t entity_count = entity_table.GetActiveHighWater();
+        if (entity_table.kCapacity == 0u)
             return true;
 
         const uint32_t frame_slot = context_->Runner().GetFrameIndex();
@@ -5202,7 +5316,12 @@ namespace hgl::ecs
         }
 
         const bool late_lod = output_stream == CullOutputStream::MainLate;
-        if (!cluster_lod_.Prepare(cmd, batch_slot, late_lod))
+        // No meshlet-dispatched bucket means no consumer for the Cluster LOD /
+        // Meshlet chain: skip its clear, select dispatch, finalize and stats
+        // copy. Indirect command counts and meshlet work-item counts were
+        // already cleared above, so the empty chain still publishes zero counts.
+        const bool has_meshlet_batches = batch_layout.HasMeshletBatch(0u);
+        if (has_meshlet_batches && !cluster_lod_.Prepare(cmd, batch_slot, late_lod))
             return false;
 
         // D0b：主视图模型展开前运行逐实例分类（同命令缓冲、同队列）。
@@ -5218,28 +5337,32 @@ namespace hgl::ecs
         cmd->PushConstants(compute_pipeline_->GetPipelineLayout(),
                           VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
         const uint32_t group_count =
-            (entity_count + kWorkGroupSize - 1) / kWorkGroupSize;
-        cmd->Dispatch(group_count, 1, 1);
-        ClusterLodPush lod{};
-        lod.world = world_addr;
-        lod.global = global_addr;
-        lod.scratch = cluster_lod_.Address(batch_slot, late_lod);
-        lod.work_items = late_lod
-            ? late_meshlet_work_item_addr_ + VkDeviceSize(batch_slot)
-                * kLateMeshletWorkItemCapacity * sizeof(scene::ssbo::MeshletWorkItem)
-            : meshlet_work_item_addr_ + VkDeviceSize(batch_slot)
-                * kMeshletWorkItemCapacity * sizeof(scene::ssbo::MeshletWorkItem);
-        lod.draw_commands = cmds_out_addr_;
-        lod.indirect = indirect_commands_addr_;
-        lod.batch_info = pc.batch_info_addr;
-        lod.l2w_indices = l2w_out_addr_;
-        lod.camera_row = pc.camera_row;
-        lod.batch_count = pc.batch_count;
-        lod.command_base = static_cast<uint32_t>(output_stream) * kBatchBlockStride;
-        lod.instance_offset = late_lod ? kLateInstanceSectorOffset : 0u;
-        lod.pixel_threshold = cluster_lod_.PixelThreshold();
-        if (!cluster_lod_.Record(cmd, lod))
-            return false;
+            EntityGPUTable::ComputeWorkGroupCount(entity_count, kWorkGroupSize);
+        if (group_count > 0u)
+            cmd->Dispatch(group_count, 1, 1);
+        if (has_meshlet_batches)
+        {
+            ClusterLodPush lod{};
+            lod.world = world_addr;
+            lod.global = global_addr;
+            lod.scratch = cluster_lod_.Address(batch_slot, late_lod);
+            lod.work_items = late_lod
+                ? late_meshlet_work_item_addr_ + VkDeviceSize(batch_slot)
+                    * kLateMeshletWorkItemCapacity * sizeof(scene::ssbo::MeshletWorkItem)
+                : meshlet_work_item_addr_ + VkDeviceSize(batch_slot)
+                    * kMeshletWorkItemCapacity * sizeof(scene::ssbo::MeshletWorkItem);
+            lod.draw_commands = cmds_out_addr_;
+            lod.indirect = indirect_commands_addr_;
+            lod.batch_info = pc.batch_info_addr;
+            lod.l2w_indices = l2w_out_addr_;
+            lod.camera_row = pc.camera_row;
+            lod.batch_count = pc.batch_count;
+            lod.command_base = static_cast<uint32_t>(output_stream) * kBatchBlockStride;
+            lod.instance_offset = late_lod ? kLateInstanceSectorOffset : 0u;
+            lod.pixel_threshold = cluster_lod_.PixelThreshold();
+            if (!cluster_lod_.Record(cmd, lod))
+                return false;
+        }
         cmd->MemoryBarrier2(
             VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
             VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT,
@@ -5338,8 +5461,8 @@ namespace hgl::ecs
 
         // 获取实体表（返回引用）
         const auto& entity_table = context_->EntityRenderState().EntityGPU();
-        uint32_t entity_count = entity_table.kCapacity;
-        if (entity_count == 0) return;
+        const uint32_t entity_count = entity_table.GetActiveHighWater();
+        if (entity_table.kCapacity == 0u) return;
 
         // 获取世界地址和全局地址的设备地址
         uint32_t frame_slot = context_->Runner().GetFrameIndex();
@@ -5747,12 +5870,14 @@ namespace hgl::ecs
         cmd->BindPipeline(compute_pipeline_);
         cmd->PushConstants(compute_pipeline_->GetPipelineLayout(), &pc, sizeof(pc));
 
-        uint32_t group_count = (entity_count + kWorkGroupSize - 1) / kWorkGroupSize;
+        const uint32_t group_count =
+            EntityGPUTable::ComputeWorkGroupCount(entity_count, kWorkGroupSize);
         // P3：independent before_dispatch 边界——明确标记的 dispatch 前（清零/准备可能已执行）。
 #if ULRE_ENABLE_DEBUG_BRIDGE
         vk::DebugSnapshotGPU::RecordIndependentBefore(cmd,"ShadowCull",0);
 #endif
-        cmd->Dispatch(group_count, 1, 1);
+        if (group_count > 0u)
+            cmd->Dispatch(group_count, 1, 1);
 
         // Draw commands consume both indirect commands and BDA tables in mesh shaders.
         cmd->MemoryBarrier2(
@@ -6070,12 +6195,31 @@ namespace hgl::ecs
         if (batch_info_buffer_)
         {
             const VkDeviceSize slot_info_bytes = VkDeviceSize(kArenaPasses * kBatchBlockStride) * sizeof(BatchLayoutStaging::Row);
-            // 裸 vector：ValueArray<T> 实例化 Find() 隐式要求 operator==，
-            // 而 BatchLayoutStaging::Row 必须与 GLSL 逐字段同序同型（字段数受门对拍）⇒ 不加成员函数
-            std::vector<BatchLayoutStaging::Row> infos(size_t(kArenaPasses) * kBatchBlockStride);
+            const VkDeviceSize slot_info_offset = VkDeviceSize(current_slot) * slot_info_bytes;
+            const VkDeviceSize info_buffer_size = batch_info_buffer_->GetSize();
 
-            if (vk::ReadbackBuffer(batch_info_buffer_, VkDeviceSize(current_slot) * slot_info_bytes,
-                                      slot_info_bytes, infos.data()))
+            if (slot_info_offset > info_buffer_size
+                || slot_info_bytes > info_buffer_size - slot_info_offset)
+            {
+                MLogWarningF(ECSCull,
+                             "[GPUCullSystem] BatchInfo dump range invalid: offset={} bytes={} buffer={}",
+                             slot_info_offset, slot_info_bytes, info_buffer_size);
+                return;
+            }
+
+            ValueArray<BatchLayoutStaging::Row> infos;
+            if (!infos.Resize(static_cast<int>(kArenaPasses * kBatchBlockStride)))
+            {
+                MLogErrorF(ECSCull,"[GPUCullSystem] BatchInfo dump allocation failed");
+                return;
+            }
+
+            MLogInfoF(ECSCull,"[GPUCullSystem] BatchInfo readback begin: offset={} bytes={}",
+                      slot_info_offset, slot_info_bytes);
+            const bool info_readback_ok =
+                vk::ReadbackBuffer(batch_info_buffer_, slot_info_offset, slot_info_bytes, infos.GetData());
+
+            if (info_readback_ok)
             {
                 for (uint32_t p = 0; p < kArenaPasses; ++p)
                 {
@@ -6089,6 +6233,10 @@ namespace hgl::ecs
                     }
                 }
             }
+            else
+            {
+                MLogErrorF(ECSCull,"[GPUCullSystem] BatchInfo dump readback failed");
+            }
         }
 
         // 4. 当前槽的批标签 batch_tag_buffer_
@@ -6098,8 +6246,21 @@ namespace hgl::ecs
             ValueArray<uint32_t> tags;
             tags.Resize(kArenaPasses * kMaxVisibleEntities);
 
-            if (vk::ReadbackBuffer(batch_tag_buffer_, VkDeviceSize(current_slot) * slot_tag_bytes,
-                                      slot_tag_bytes, tags.GetData()))
+            const VkDeviceSize slot_tag_offset = VkDeviceSize(current_slot) * slot_tag_bytes;
+            const VkDeviceSize tag_buffer_size = batch_tag_buffer_->GetSize();
+            if (slot_tag_offset > tag_buffer_size
+                || slot_tag_bytes > tag_buffer_size - slot_tag_offset)
+            {
+                MLogWarningF(ECSCull,
+                             "[GPUCullSystem] BatchTag dump range invalid: offset={} bytes={} buffer={}",
+                             slot_tag_offset, slot_tag_bytes, tag_buffer_size);
+                return;
+            }
+
+            const bool tag_readback_ok =
+                vk::ReadbackBuffer(batch_tag_buffer_, slot_tag_offset, slot_tag_bytes, tags.GetData());
+
+            if (tag_readback_ok)
             {
                 for (uint32_t p = 0; p < kArenaPasses; ++p)
                 {
@@ -6109,6 +6270,12 @@ namespace hgl::ecs
 
                     for (uint32_t e = 0; e < kMaxVisibleEntities; ++e)
                     {
+                        if (blk_off + e >= static_cast<uint32_t>(tags.GetCount()))
+                        {
+                            MLogErrorF(ECSCull,"[GPUCullSystem] BatchTag index out of range: index={} count={}",
+                                       blk_off + e, tags.GetCount());
+                            break;
+                        }
                         const uint32_t tag = tags[blk_off + e];
                         if (tag != kInvalidBatchTag)
                         {
@@ -6118,15 +6285,17 @@ namespace hgl::ecs
                         }
                     }
 
-                    AnsiString hist_str;
+                    MLogInfoF(ECSCull,"  [BatchTag] Slot {} Pass {}: 有效标签实体数={}",
+                                 current_slot, p, valid_tags);
                     for (uint32_t b = 0; b < 16 && b < batch_layout.BatchCount(p); ++b)
                     {
-                        hist_str += "b" + AnsiString::numberOf(b) + ":" + AnsiString::numberOf(batch_histogram[b]) + " ";
+                        MLogInfoF(ECSCull,"    [BatchTag] batch {} count={}", b, batch_histogram[b]);
                     }
-
-                    MLogInfoF(ECSCull,"  [BatchTag] Slot {} Pass {}: 有效标签实体数={} ({})",
-                             current_slot, p, valid_tags, hist_str.c_str());
                 }
+            }
+            else
+            {
+                MLogErrorF(ECSCull,"[GPUCullSystem] BatchTag dump readback failed");
             }
         }
 

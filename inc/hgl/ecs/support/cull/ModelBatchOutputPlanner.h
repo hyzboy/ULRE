@@ -39,6 +39,37 @@ namespace hgl::ecs
         uint32_t segments = 0u;
     };
 
+    /// Per-pass model-batch result generation. An empty result (no classify
+    /// requests) is a real, verifiable result: it advances the generation,
+    /// clears the small counter/command header ranges and refuses all stale
+    /// decision/command/observation consumption until a new non-empty result
+    /// is published.
+    struct ModelBatchResultState
+    {
+        uint64_t generation = 0u;
+        uint32_t request_count = 0u;
+        bool     valid = false;
+        bool     empty = true;
+
+        void Publish(const uint64_t new_generation, const uint32_t requests)
+        {
+            generation = new_generation;
+            request_count = requests;
+            valid = true;
+            empty = requests == 0u;
+        }
+
+        void Invalidate()
+        {
+            request_count = 0u;
+            valid = false;
+            empty = true;
+        }
+
+        bool IsConsumable() const { return valid && !empty && request_count != 0u; }
+        bool IsVerifiableEmpty() const { return valid && empty && request_count == 0u; }
+    };
+
     struct ModelBatchOutputReservation
     {
         ModelBatchReserveResult result = ModelBatchReserveResult::CapacityExceeded;

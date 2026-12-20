@@ -108,6 +108,20 @@ namespace hgl::ecs
 
         uint32_t BatchCount(uint32_t pass_index) const { return counts[pass_index]; }
 
+        /// True when the pass has at least one meshlet-dispatched bucket. Batch
+        /// layout is the CPU authority for whether the cluster LOD/Meshlet
+        /// chain has any consumer in this pass.
+        bool HasMeshletBatch(uint32_t pass_index) const
+        {
+            if (pass_index >= kPasses)
+                return false;
+            const Row *base = &rows[BlockBase(pass_index)];
+            for (uint32_t i = 0; i < counts[pass_index] && i < kMaxBatches; ++i)
+                if (base[i].dispatch_mode == kDispatchMeshlet)
+                    return true;
+            return false;
+        }
+
         /// 只读行视图（越界 ⇒ nullptr；调用方不得假定容量）
         const Row *RowAt(uint32_t pass_index, uint32_t batch_index) const
         {

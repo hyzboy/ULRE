@@ -734,6 +734,52 @@ int main()
         GLogInfo("[TestCullOutputStreamContract] F3 shadow acceptance matrix passed");
     }
 
+    // R5: on-demand work contracts.
+    {
+        using hgl::ecs::ModelBatchResultState;
+        ModelBatchResultState result;
+        const bool initial_empty = !result.IsConsumable() && !result.IsVerifiableEmpty();
+        result.Publish(1u, 2u);
+        const bool have = result.IsConsumable() && !result.IsVerifiableEmpty()
+            && result.generation == 1u && result.request_count == 2u;
+        result.Publish(2u, 0u);
+        const bool none = result.IsVerifiableEmpty() && !result.IsConsumable()
+            && result.generation == 2u && result.request_count == 0u && result.empty;
+        result.Publish(3u, 1u);
+        const bool have_again = result.IsConsumable() && !result.IsVerifiableEmpty()
+            && result.generation == 3u && result.request_count == 1u;
+        result.Invalidate();
+        const bool invalidated = !result.IsConsumable() && !result.IsVerifiableEmpty()
+            && result.request_count == 0u;
+        if (!Check(initial_empty && have && none && have_again && invalidated,
+                   "model batch result must support have -> none -> have with advancing generation"))
+            return 1;
+
+        hgl::ecs::BatchLayoutStaging layout;
+        layout.ResetPass(0u);
+        layout.SetLayout(0u, 0u, 0u, 4u, hgl::ecs::BatchLayoutStaging::kTopologyTriangles,
+                         192u, hgl::ecs::BatchLayoutStaging::kDispatchDirect);
+        const bool direct_no_meshlet = layout.Commit(0u, 1u) && !layout.HasMeshletBatch(0u);
+        layout.ResetPass(0u);
+        layout.SetLayout(0u, 0u, 0u, 4u, hgl::ecs::BatchLayoutStaging::kTopologyTriangles,
+                         32u, hgl::ecs::BatchLayoutStaging::kDispatchMeshlet);
+        const bool meshlet_detected = layout.Commit(0u, 1u) && layout.HasMeshletBatch(0u);
+        if (!Check(direct_no_meshlet && meshlet_detected,
+                   "cluster LOD/Meshlet chain must be gated by meshlet batch layout"))
+            return 1;
+
+        const bool material_rows_matrix =
+            !hgl::ecs::InstanceRenderPipeline::PassRequiresMaterialRows(false, false, false)
+         && hgl::ecs::InstanceRenderPipeline::PassRequiresMaterialRows(false, false, true)
+         && !hgl::ecs::InstanceRenderPipeline::PassRequiresMaterialRows(false, false, true, true)
+         && !hgl::ecs::InstanceRenderPipeline::PassRequiresMaterialRows(false, true, true)
+         && hgl::ecs::InstanceRenderPipeline::PassRequiresMaterialRows(true, false, false)
+         && hgl::ecs::InstanceRenderPipeline::PassRequiresMaterialRows(true, true, false);
+        if (!Check(material_rows_matrix,
+                   "material rows are required only for shadow-receive color and card layer passes"))
+            return 1;
+    }
+
     GLogInfo("[TestCullOutputStreamContract] stream, phase, push-constant, and arena ABI contracts passed");
     return 0;
 }

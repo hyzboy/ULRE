@@ -669,6 +669,53 @@ namespace
         EXPECT(EntityGPUTable::IsActive(*row));
     }
 
+    void TestEntityGPUTableActiveHighWater()
+    {
+        EntityGPUTable table;
+        EXPECT(table.GetActiveHighWater() == 0u);
+
+        const EntityID low{10u, 1u};
+        const EntityID sparse{40000u, 1u};
+        const EntityID next_page{66u, 1u};
+
+        table.Activate(low);
+        EXPECT(table.GetActiveHighWater() == 11u);
+
+        // Sparse high index must remain addressable and extend the dispatch bound.
+        table.Activate(sparse);
+        EXPECT(table.GetActiveHighWater() == 40001u);
+        EXPECT(table.Row(sparse) != nullptr);
+        EXPECT(table.Row(sparse) && EntityGPUTable::IsActive(*table.Row(sparse)));
+
+        // Removing the tail lowers the active high-water to the previous active row.
+        table.Deactivate(sparse);
+        EXPECT(table.GetActiveHighWater() == 11u);
+
+        table.Activate(next_page);
+        EXPECT(table.GetActiveHighWater() == 67u);
+        table.Deactivate(low);
+        EXPECT(table.GetActiveHighWater() == 67u);
+        table.Deactivate(next_page);
+        EXPECT(table.GetActiveHighWater() == 0u);
+
+        // Double deactivate must not underflow page counts or resurrect rows.
+        const EntityID reuse{65u, 2u};
+        table.Activate(low);
+        table.Activate(reuse);
+        EXPECT(table.GetActiveHighWater() == 66u);
+        table.Deactivate(reuse);
+        table.Deactivate(reuse);
+        EXPECT(table.GetActiveHighWater() == 11u);
+        table.Deactivate(low);
+        EXPECT(table.GetActiveHighWater() == 0u);
+
+        EXPECT(EntityGPUTable::ComputeWorkGroupCount(0u, 64u) == 0u);
+        EXPECT(EntityGPUTable::ComputeWorkGroupCount(1u, 64u) == 1u);
+        EXPECT(EntityGPUTable::ComputeWorkGroupCount(64u, 64u) == 1u);
+        EXPECT(EntityGPUTable::ComputeWorkGroupCount(65u, 64u) == 2u);
+        EXPECT(EntityGPUTable::ComputeWorkGroupCount(40001u, 64u) == 626u);
+    }
+
     void TestEntityGPUTableZeroGenerationSentinel()
     {
         EntityGPUTable table;
@@ -814,6 +861,7 @@ int main(int argc, char **argv)
     TestStaticDynamicTransformConvention();
     TestRingLayoutPrevBase();
     TestEntityGPUTablePrevTransform();
+    TestEntityGPUTableActiveHighWater();
     TestEntityGPUTableZeroGenerationSentinel();
     TestComponentRefreshPreservesTransformRow();
     TestWorldEntityRenderStateLifecycle();

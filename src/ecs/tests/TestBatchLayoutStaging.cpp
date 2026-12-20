@@ -124,6 +124,45 @@ int main()
 
     {
         BatchLayoutStaging s;
+        if (s.HasMeshletBatch(0) || s.HasMeshletBatch(1))
+        {
+            GLogError(u8"BatchLayoutStaging: 无批时不得声明存在 meshlet 批");
+            return 19;
+        }
+
+        s.ResetPass(0);
+        s.SetLayout(0, 0, 0u, 4u, BatchLayoutStaging::kTopologyTriangles, 192u,
+                    BatchLayoutStaging::kDispatchDirect);
+        s.SetLayout(0, 1, 4u, 8u, BatchLayoutStaging::kTopologyTriangles, 32u,
+                    BatchLayoutStaging::kDispatchMeshlet);
+        s.SetLayout(1, 0, 0u, 3u, BatchLayoutStaging::kTopologyTriangles, 192u,
+                    BatchLayoutStaging::kDispatchDirect);
+        if (!s.Commit(0, 2u) || !s.Commit(1, 1u))
+            return 20;
+
+        if (!s.HasMeshletBatch(0) || s.HasMeshletBatch(1))
+        {
+            GLogError(u8"BatchLayoutStaging: meshlet 批检测必须按 pass 隔离");
+            return 21;
+        }
+
+        s.ResetPass(0);
+        s.SetLayout(0, 0, 0u, 4u, BatchLayoutStaging::kTopologyTriangles, 192u,
+                    BatchLayoutStaging::kDispatchDirect);
+        if (!s.Commit(0, 1u) || s.HasMeshletBatch(0))
+        {
+            GLogError(u8"BatchLayoutStaging: 只有 direct 批时不得触发 meshlet 链");
+            return 22;
+        }
+
+        if (s.HasMeshletBatch(BatchLayoutStaging::kPasses))
+            return 23;
+
+        GLogInfo(u8"BatchLayoutStaging: meshlet 批按 pass 检测通过");
+    }
+
+    {
+        BatchLayoutStaging s;
 
         // 容量边界：恰好 kMaxBatches 成功，多一个必须拒绝并把批数清零
         s.ResetPass(0);
