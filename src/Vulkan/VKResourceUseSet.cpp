@@ -314,6 +314,240 @@ void ResourceUseSet::RestoreUseBackupLocked(const hgl::ValueArray<Use> &backup)
     }
 }
 
+ResourceUseSet::UseReserveResult ResourceUseSet::ReserveOperationLocked(
+    uint32_t new_count,uint32_t modified_bound,UseUndoJournal &journal)
+{
+    journal.Clear();
+
+    const uint32_t active_count=ActiveUseCountLocked();
+    const uint32_t slot_count=uint32_t(uses.GetCount());
+    if(new_count>kResourceUseSetMaxAddressableUses-slot_count
+       || new_count>kResourceUseSetMaxAddressableUses-active_count)
+        return UseReserveResult::Capacity;
+    if(active_count+new_count>EffectiveHardBudgetLocked())
+        return UseReserveResult::Capacity;
+
+    const uint32_t active_after=active_count+new_count;
+    const uint32_t slot_bound=slot_count+new_count;
+
+    try
+    {
+        if(fail_array_reserve_for_testing)
+            throw 0;
+
+        uses.Reserve(int(slot_bound));
+        slot_epoch.Reserve(int(slot_bound));
+        active_slots.Reserve(int(active_after));
+        closure_marks.Reserve(int(slot_bound));
+        closure_queue.Reserve(int(active_after));
+        closure_affected.Reserve(int(active_after));
+        journal.modified.Reserve(int(modified_bound));
+        journal.added.Reserve(int(new_count));
+        journal.closure.Reserve(int(active_after));
+        journal.roots.Reserve(int(active_after));
+
+        if(fail_map_reserve_for_testing)
+            throw 0;
+
+        key_index.Reserve(size_t(key_index.GetCount())+size_t(new_count));
+
+        if(closure_marks.GetCount()<int(slot_bound))
+            closure_marks.Resize(int(slot_bound));
+    }
+    catch(...)
+    {
+        return UseReserveResult::AllocationFailed;
+    }
+
+    journal.acquired_before=stat_acquired;
+    journal.deps_before=stat_deps;
+    journal.closure_max_before=stat_closure_max;
+    return UseReserveResult::Ok;
+}
+
+void ResourceUseSet::RecordModificationLocked(UseUndoJournal &journal,uint32_t slot)
+{
+    for(int i=0;i<journal.modified.GetCount();++i)
+        if(journal.modified[i].slot==slot)
+            return;
+    journal.modified.Add(UseModificationUndo{slot,uses[int(slot)]});
+}
+
+void ResourceUseSet::RecordAdditionLocked(UseUndoJournal &journal,uint32_t slot,const ResourceIdentity &key)
+{
+    journal.added.Add(UseAdditionUndo{slot,key});
+}
+
+void ResourceUseSet::RollbackJournalLocked(UseUndoJournal &journal,bool drop_index)
+{
+    if(drop_index && use_index)
+    {
+        for(int i=0;i<journal.added.GetCount();++i)
+            use_index->Unregister(this,journal.added[i].key);
+    }
+
+    for(int i=journal.added.GetCount()-1;i>=0;--i)
+    {
+        const uint32_t slot=journal.added[i].slot;
+        if(slot<uint32_t(uses.GetCount()) && uses[int(slot)].active)
+            DeactivateUseLocked(slot);
+    }
+
+    for(int i=journal.modified.GetCount()-1;i>=0;--i)
+    {
+        const uint32_t slot=journal.modified[i].slot;
+        if(slot<uint32_t(uses.GetCount()))
+            uses[int(slot)]=journal.modified[i].before;
+    }
+
+    for(int i=journal.closure.GetCount()-1;i>=0;--i)
+    {
+        const uint32_t slot=journal.closure[i].slot;
+        if(slot<uint32_t(uses.GetCount()) && uses[int(slot)].active)
+            uses[int(slot)].closure_count=journal.closure[i].before;
+    }
+
+    stat_acquired=journal.acquired_before;
+    stat_deps=journal.deps_before;
+    stat_closure_max=journal.closure_max_before;
+    journal.Clear();
+}
+
+uint32_t ResourceUseSet::NextClosureToken()
+{
+    if(closure_token>=0xfffffffdu)
+    {
+        for(int i=0;i<closure_marks.GetCount();++i)
+            closure_marks[i]=0u;
+        closure_token=0u;
+    }
+    return ++closure_token;
+}
+
+void ResourceUseSet::UpdateClosuresLocked(UseUndoJournal &journal)
+{
+    if(journal.roots.IsEmpty())
+        return;
+
+    const int slot_count=uses.GetCount();
+    if(closure_marks.GetCount()<slot_count)
+        closure_marks.Resize(slot_count);
+
+    const uint32_t affected_token=NextClosureToken();
+    closure_affected.Clear();
+    for(int i=0;i<journal.roots.GetCount();++i)
+    {
+        const uint32_t root=journal.roots[i];
+        if(root>=uint32_t(slot_count) || !uses[int(root)].active)
+            continue;
+        if(closure_marks[int(root)]==affected_token)
+            continue;
+        closure_marks[int(root)]=affected_token;
+        closure_affected.Add(root);
+    }
+
+    // 新增/扩充出边只会改变这些节点及其反向可达祖先的闭包规模。
+    const int active_count=active_slots.GetCount();
+    for(int ai=0;ai<closure_affected.GetCount();++ai)
+    {
+        const ResourceIdentity node_key=uses[int(closure_affected[ai])].key;
+        for(int j=0;j<active_count;++j)
+        {
+            const uint32_t slot=active_slots[j];
+            if(closure_marks[int(slot)]==affected_token)
+                continue;
+            const Use &candidate=uses[int(slot)];
+            bool depends=false;
+            for(uint32_t k=0u;k<candidate.dep_count;++k)
+            {
+                if(SameKey(candidate.deps[k],node_key))
+                {
+                    depends=true;
+                    break;
+                }
+            }
+            if(depends)
+            {
+                closure_marks[int(slot)]=affected_token;
+                closure_affected.Add(slot);
+            }
+        }
+    }
+
+    for(int ai=0;ai<closure_affected.GetCount();++ai)
+    {
+        const uint32_t start=closure_affected[ai];
+        const uint32_t seen_token=NextClosureToken();
+        closure_queue.Clear();
+        closure_marks[int(start)]=seen_token;
+        closure_queue.Add(start);
+        uint32_t count=0u;
+        for(int qhead=0;qhead<closure_queue.GetCount();++qhead)
+        {
+            const uint32_t slot=closure_queue[qhead];
+            ++count;
+            const Use &u=uses[int(slot)];
+            for(uint32_t k=0u;k<u.dep_count;++k)
+            {
+                const int dep=FindUseLocked(u.deps[k]);
+                if(dep<0 || closure_marks[dep]==seen_token)
+                    continue;
+                closure_marks[dep]=seen_token;
+                closure_queue.Add(uint32_t(dep));
+            }
+        }
+        journal.closure.Add(UseClosureUndo{start,uses[int(start)].closure_count});
+        uses[int(start)].closure_count=count;
+        if(count>stat_closure_max)
+            stat_closure_max=count;
+    }
+}
+
+UseSetIndexSyncResult ResourceUseSet::SyncIndexForClosureLocked(uint32_t main_slot,bool rollback_on_failure)
+{
+    if(!use_index)
+        return UseSetIndexSyncResult::Ok;
+    if(main_slot>=uint32_t(uses.GetCount()) || !uses[int(main_slot)].active)
+        return UseSetIndexSyncResult::Ok;
+
+    const uint32_t seen_token=NextClosureToken();
+    closure_queue.Clear();
+    closure_marks[int(main_slot)]=seen_token;
+    closure_queue.Add(main_slot);
+
+    bool any_closed=false;
+    bool any_failed=false;
+    for(int qhead=0;qhead<closure_queue.GetCount();++qhead)
+    {
+        const uint32_t slot=closure_queue[qhead];
+        const Use &u=uses[int(slot)];
+        bool closed=false;
+        ++stat_index_calls;
+        const bool registered=use_index->Register(this,u.key,u.epoch,&closed,!rollback_on_failure);
+        if(!registered)
+            ++stat_index_failed;
+        if(closed)
+            any_closed=true;
+        if(!registered)
+            any_failed=true;
+
+        for(uint32_t k=0u;k<u.dep_count;++k)
+        {
+            const int dep=FindUseLocked(u.deps[k]);
+            if(dep<0 || closure_marks[dep]==seen_token)
+                continue;
+            closure_marks[dep]=seen_token;
+            closure_queue.Add(uint32_t(dep));
+        }
+    }
+
+    if(any_closed)
+        return UseSetIndexSyncResult::IdentityClosed;
+    if(any_failed)
+        return UseSetIndexSyncResult::RegistrationFailed;
+    return UseSetIndexSyncResult::Ok;
+}
+
 int ResourceUseSet::FindSubmitLocked(uint64_t queue_instance,uint64_t submit_serial) const
 {
     for(uint32_t i=0u;i<kResourceUseSetMaxSubmits;++i)
@@ -945,7 +1179,8 @@ FrameSubmitStatus ResourceUseSet::PrecheckUseLocked(const ResourceIdentity &key,
 
 FrameDiag ResourceUseSet::MergeUseLocked(const ResourceIdentity &key,ResourceUsage usage,
                                          bool from_dep,bool from_sec,
-                                         const ResourceIdentity *deps,uint32_t dep_count,int &out_index)
+                                         const ResourceIdentity *deps,uint32_t dep_count,int &out_index,
+                                         UseUndoJournal *journal)
 {
     out_index=-1;
 
@@ -958,6 +1193,9 @@ FrameDiag ResourceUseSet::MergeUseLocked(const ResourceIdentity &key,ResourceUsa
             return RejectLocked(FrameSubmitStatus::Rejected,
                                 Exclusive(u.usage)?"exclusive-usage-held":"exclusive-usage-requested",
                                 LeaseIdentity(uint32_t(idx)+1u,u.epoch));
+
+        if(journal)
+            RecordModificationLocked(*journal,uint32_t(idx));
 
         const bool read_only_repeat=(usage==ResourceUsage::Read && u.usage==ResourceUsage::Read);
         u.access_mask=uint8_t(u.access_mask|AccessBit(usage));
@@ -995,9 +1233,15 @@ FrameDiag ResourceUseSet::MergeUseLocked(const ResourceIdentity &key,ResourceUsa
         return RejectLocked(FrameSubmitStatus::Blocked,"use-capacity-exhausted",key.LowWord());
     }
 
-    uint32_t next_epoch=slot_epoch[int(free_idx)]+1u;
-    if(next_epoch==0u)
-        next_epoch=0xffffffffu;
+    if(!key_index.Add(key,free_idx))
+    {
+        uses[int(free_idx)].free_next=free_head;
+        free_head=free_idx;
+        ++stat_blocked;
+        return RejectLocked(FrameSubmitStatus::Blocked,"use-capacity-exhausted",key.LowWord());
+    }
+
+    const uint32_t next_epoch=slot_epoch[int(free_idx)]+1u;
     slot_epoch[int(free_idx)]=next_epoch;
 
     Use fresh;
@@ -1008,18 +1252,16 @@ FrameDiag ResourceUseSet::MergeUseLocked(const ResourceIdentity &key,ResourceUsa
     fresh.active        =true;
     fresh.from_dependency=from_dep;
     fresh.from_secondary =from_sec;
+    fresh.closure_count =1u;
     for(uint32_t i=0u;i<dep_count && i<kResourceUseSetMaxDeps;++i)
         fresh.deps[fresh.dep_count++]=deps[i];
-
-    if(!key_index.Add(key,free_idx))
-    {
-        ++stat_blocked;
-        return RejectLocked(FrameSubmitStatus::Blocked,"use-capacity-exhausted",key.LowWord());
-    }
 
     fresh.active_pos=uint32_t(active_slots.GetCount());
     uses[int(free_idx)]=fresh;
     active_slots.Add(free_idx);
+
+    if(journal)
+        RecordAdditionLocked(*journal,free_idx,key);
 
     out_index=int(free_idx);
     ++stat_acquired;
@@ -1183,6 +1425,24 @@ FrameSubmission * ResourceUseSet::GetTransaction() const
 {
     hgl::MutexLock lock(&state_lock);
     return tx;
+}
+
+void ResourceUseSet::SetAllocationFailureForTesting(bool array_reserve,bool map_reserve)
+{
+    hgl::MutexLock lock(&state_lock);
+    fail_array_reserve_for_testing=array_reserve;
+    fail_map_reserve_for_testing=map_reserve;
+}
+
+bool ResourceUseSet::SetUseSlotEpochForTesting(uint32_t zero_based_slot,uint32_t epoch)
+{
+    hgl::MutexLock lock(&state_lock);
+    if(zero_based_slot>=uint32_t(uses.GetCount()) || zero_based_slot>=uint32_t(slot_epoch.GetCount()))
+        return false;
+    if(slot_epoch[int(zero_based_slot)]==0xffffffffu)
+        return false;
+    slot_epoch[int(zero_based_slot)]=epoch;
+    return true;
 }
 
 void ResourceUseSet::SetPreRegisterBarrierForTesting(void (*fn)(void *),void *user)
@@ -1426,7 +1686,18 @@ FrameDiag ResourceUseSet::AddUseWithDeps(const ResourceIdentity &key,ResourceUsa
 
     uint32_t new_count=0u;
     const char *pre_reason="precheck-failed";
-    const FrameSubmitStatus pre=PrecheckUseLocked(key,usage,deps,dep_count,new_count,pre_reason);
+    FrameSubmitStatus pre=FrameSubmitStatus::Invalid;
+    try
+    {
+        pre=PrecheckUseLocked(key,usage,deps,dep_count,new_count,pre_reason);
+    }
+    catch(...)
+    {
+        ++stat_blocked;
+        ++stat_blocked_alloc;
+        TraceLocked("AddUse",key,usage,FrameSubmitStatus::Blocked,"use-alloc-failed",kUseTraceBlocked);
+        return RejectLocked(FrameSubmitStatus::Blocked,"use-alloc-failed",key.LowWord());
+    }
     if(pre==FrameSubmitStatus::Blocked)
     {
         ++stat_blocked;
@@ -1456,9 +1727,45 @@ FrameDiag ResourceUseSet::AddUseWithDeps(const ResourceIdentity &key,ResourceUsa
         return RejectLocked(FrameSubmitStatus::Rejected,"identity-closing-no-new-use",key.LowWord());
     }
 
+    const int existing_idx=FindUseLocked(key);
+    bool adds_dependency_edges=false;
+    if(dep_count>0u)
+    {
+        if(existing_idx<0)
+            adds_dependency_edges=true;
+        else
+        {
+            const Use &existing_use=uses[existing_idx];
+            for(uint32_t i=0u;i<dep_count;++i)
+            {
+                if(!ContainsKey(existing_use.deps,existing_use.dep_count,deps[i]))
+                {
+                    adds_dependency_edges=true;
+                    break;
+                }
+            }
+        }
+    }
+
+    UseUndoJournal journal;
+    const UseReserveResult reserve=ReserveOperationLocked(new_count,(existing_idx>=0)?1u:0u,journal);
+    if(reserve==UseReserveResult::Capacity)
+    {
+        ++stat_blocked;
+        ++stat_blocked_capacity;
+        TraceLocked("AddUse",key,usage,FrameSubmitStatus::Blocked,"use-capacity-exhausted",kUseTraceBlocked);
+        return RejectLocked(FrameSubmitStatus::Blocked,"use-capacity-exhausted",key.LowWord());
+    }
+    if(reserve==UseReserveResult::AllocationFailed)
+    {
+        ++stat_blocked;
+        ++stat_blocked_alloc;
+        TraceLocked("AddUse",key,usage,FrameSubmitStatus::Blocked,"use-alloc-failed",kUseTraceBlocked);
+        return RejectLocked(FrameSubmitStatus::Blocked,"use-alloc-failed",key.LowWord());
+    }
+
     // 先取得/升级帧事务持有：只有真正新增持有或同一 holder 的唯一 Read→Write
     // 升级才触达事务；合法重复访问不重复申请，更不释放既有租约。
-    const int existing_idx=FindUseLocked(key);
     ResourceLease tx_lease;
     bool tx_primary_new=false;
     bool tx_primary_upgraded=false;
@@ -1495,15 +1802,6 @@ FrameDiag ResourceUseSet::AddUseWithDeps(const ResourceIdentity &key,ResourceUsa
         }
     }
 
-    // 一次操作共用一份快照：本地用途、依赖闭包、事务新增/升级与索引登记
-    // 任何一个失败都恢复到操作之前，复用/已升级的旧租约绝不能被误释放。
-    hgl::ValueArray<Use> backup;
-    backup.Resize(uses.GetCount());
-    for(int i=0;i<uses.GetCount();++i)
-        backup[i]=uses[i];
-    const uint32_t backup_acquired=stat_acquired;
-    const uint32_t backup_deps    =stat_deps;
-
     ResourceLease dep_tx_leases[kResourceUseSetMaxDeps];
     uint32_t dep_tx_count=0u;
 
@@ -1519,94 +1817,104 @@ FrameDiag ResourceUseSet::AddUseWithDeps(const ResourceIdentity &key,ResourceUsa
                 if(dep_tx_leases[k].IsValid())
                     tx->ReleaseHeldResource(dep_tx_leases[k],holder_token);
         }
-        if(drop_index)
-            DropUnbackedIndexEntriesLocked(&backup);
-        RestoreUseBackupLocked(backup);
-        stat_acquired=backup_acquired;
-        stat_deps    =backup_deps;
-        RecomputeClosureLocked();
+        RollbackJournalLocked(journal,drop_index);
         ++stat_rollbacks;
     };
 
     int idx=-1;
-    FrameDiag d=MergeUseLocked(key,usage,false,false,deps,dep_count,idx);
-    if(!d.Ok())
+    FrameDiag d;
+    bool added_here=false;
+    try
     {
-        if(d.status==FrameSubmitStatus::Blocked)
+        d=MergeUseLocked(key,usage,false,false,deps,dep_count,idx,&journal);
+        if(!d.Ok())
         {
-            ++stat_blocked;
-            ++stat_blocked_capacity;
-        }
-        else
-        {
-            ++stat_rejected;
-            ++stat_rejected_conflict;
-        }
-        rollback_all(false);
-        TraceLocked("AddUse:rollback",key,usage,d.status,d.reason,
-                    kUseTraceRollback,0u,0u,0u);
-        return d;
-    }
-    const bool added_here=(d.status==FrameSubmitStatus::Ok);
-    if(tx && tx_lease.IsValid())
-        uses[idx].tx_lease=tx_lease;
-
-    // 依赖闭包内尚未记录的键以 Read 用途引入（保活传递依赖）；事务申请失败
-    // 不得静默跳过，必须连同主键一起整体回滚。
-    for(uint32_t i=0u;i<dep_count;++i)
-    {
-        if(IsActiveKeyLocked(deps[i]))
-            continue;
-
-        ResourceLease dep_tx_lease;
-        if(tx)
-        {
-            const FrameDiag dd=tx->AcquireHeldResource(deps[i],owner,holder_token,ResourceUsage::Read,dep_tx_lease);
-            if(!dd.Ok())
+            if(d.status==FrameSubmitStatus::Blocked)
             {
-                if(dd.status==FrameSubmitStatus::Blocked)
-                {
-                    ++stat_blocked;
-                    ++stat_blocked_capacity;
-                }
-                else
-                {
-                    ++stat_rejected;
-                    ++stat_rejected_conflict;
-                }
-                rollback_all(false);
-                TraceLocked("AddUse:rollback",deps[i],ResourceUsage::Read,dd.status,dd.reason,
-                            kUseTraceRollback);
-                return RejectLocked(dd.status,dd.reason,deps[i].LowWord());
+                ++stat_blocked;
+                ++stat_blocked_capacity;
             }
-            dep_tx_leases[dep_tx_count++]=dep_tx_lease;
+            else
+            {
+                ++stat_rejected;
+                ++stat_rejected_conflict;
+            }
+            rollback_all(false);
+            TraceLocked("AddUse:rollback",key,usage,d.status,d.reason,
+                        kUseTraceRollback,0u,0u,0u);
+            return d;
+        }
+        added_here=(d.status==FrameSubmitStatus::Ok);
+        if(tx && tx_lease.IsValid())
+            uses[idx].tx_lease=tx_lease;
+
+        // 依赖闭包内尚未记录的键以 Read 用途引入（保活传递依赖）；事务申请失败
+        // 不得静默跳过，必须连同主键一起整体回滚。
+        for(uint32_t i=0u;i<dep_count;++i)
+        {
+            if(IsActiveKeyLocked(deps[i]))
+                continue;
+
+            ResourceLease dep_tx_lease;
+            if(tx)
+            {
+                const FrameDiag dd=tx->AcquireHeldResource(deps[i],owner,holder_token,ResourceUsage::Read,dep_tx_lease);
+                if(!dd.Ok())
+                {
+                    if(dd.status==FrameSubmitStatus::Blocked)
+                    {
+                        ++stat_blocked;
+                        ++stat_blocked_capacity;
+                    }
+                    else
+                    {
+                        ++stat_rejected;
+                        ++stat_rejected_conflict;
+                    }
+                    rollback_all(false);
+                    TraceLocked("AddUse:rollback",deps[i],ResourceUsage::Read,dd.status,dd.reason,
+                                kUseTraceRollback);
+                    return RejectLocked(dd.status,dd.reason,deps[i].LowWord());
+                }
+                dep_tx_leases[dep_tx_count++]=dep_tx_lease;
+            }
+
+            int dep_idx=-1;
+            FrameDiag dep_diag=MergeUseLocked(deps[i],ResourceUsage::Read,true,false,nullptr,0u,dep_idx,&journal);
+            if(!dep_diag.Ok())
+            {
+                rollback_all(false);
+                ++stat_rejected;
+                ++stat_rejected_conflict;
+                TraceLocked("AddUse:rollback",deps[i],ResourceUsage::Read,dep_diag.status,dep_diag.reason,
+                            kUseTraceRollback);
+                return dep_diag;
+            }
+            if(dep_idx>=0 && dep_tx_lease.IsValid())
+                uses[dep_idx].tx_lease=dep_tx_lease;
         }
 
-        int dep_idx=-1;
-        FrameDiag dep_diag=MergeUseLocked(deps[i],ResourceUsage::Read,true,false,nullptr,0u,dep_idx);
-        if(!dep_diag.Ok())
-        {
-            rollback_all(false);
-            ++stat_rejected;
-            ++stat_rejected_conflict;
-            TraceLocked("AddUse:rollback",deps[i],ResourceUsage::Read,dep_diag.status,dep_diag.reason,
-                        kUseTraceRollback);
-            return dep_diag;
-        }
-        if(dep_idx>=0 && dep_tx_lease.IsValid())
-            uses[dep_idx].tx_lease=dep_tx_lease;
+        if(adds_dependency_edges)
+            journal.roots.Add(uint32_t(idx));
+        UpdateClosuresLocked(journal);
+    }
+    catch(...)
+    {
+        rollback_all(false);
+        ++stat_blocked;
+        ++stat_blocked_alloc;
+        TraceLocked("AddUse:rollback",key,usage,FrameSubmitStatus::Blocked,"use-alloc-failed",
+                    kUseTraceRollback,0u,0u,0u);
+        out_lease.Clear();
+        return RejectLocked(FrameSubmitStatus::Blocked,"use-alloc-failed",key.LowWord());
     }
 
-    RecomputeClosureLocked();
-
-    // 索引登记是闭入的线性化点：`SyncIndexLocked()` 在索引锁内读到「已闭入」
-    // 或登记失败 ⇒ 本次登记与退休受理/证据覆盖的先后已被确定，必须放弃这次
-    // 用途（包括刚建立的槽与依赖闭包），而不是留下一条「已受理之后才出现」的
-    // 用途让退休无限等待。
+    // 索引登记是闭入的线性化点：新增键逐项登记；本次请求闭包内的复用键仍经
+    // 索引锁检查闭入（Register 去重不改条目），失败整体回滚。
     if(void (*const barrier)(void *)=pre_register_barrier)
         barrier(pre_register_barrier_user);
 
-    const UseSetIndexSyncResult index_sync=SyncIndexLocked(true);
+    const UseSetIndexSyncResult index_sync=SyncIndexForClosureLocked(uint32_t(idx),true);
 
     if(index_sync!=UseSetIndexSyncResult::Ok)
     {
@@ -1960,7 +2268,7 @@ FrameDiag ResourceUseSet::ExecuteSecondary(const ResourceUseSet &secondary_set)
         const bool was_active=IsActiveKeyLocked(snapshot[i].key);
         int idx=-1;
         MergeUseLocked(snapshot[i].key,snapshot[i].usage,false,true,
-                       snapshot[i].deps,snapshot[i].dep_count,idx);
+                       snapshot[i].deps,snapshot[i].dep_count,idx,nullptr);
         if(idx>=0)
         {
             uses[idx].access_mask=uint8_t(uses[idx].access_mask|snapshot[i].access_mask);
@@ -1978,7 +2286,7 @@ FrameDiag ResourceUseSet::ExecuteSecondary(const ResourceUseSet &secondary_set)
             if(IsActiveKeyLocked(snapshot[i].deps[k]))
                 continue;
             int dep_idx=-1;
-            MergeUseLocked(snapshot[i].deps[k],ResourceUsage::Read,true,true,nullptr,0u,dep_idx);
+            MergeUseLocked(snapshot[i].deps[k],ResourceUsage::Read,true,true,nullptr,0u,dep_idx,nullptr);
             if(dep_idx>=0)
             {
                 if(tx)
@@ -2077,6 +2385,9 @@ FrameDiag ResourceUseSet::ReleaseUse(const ResourceLease &lease)
         if(!d.Ok())
             return RejectLocked(d.status,d.reason,u.key.LowWord());
     }
+
+    if(use_index)
+        use_index->Unregister(this,u.key);
 
     DeactivateUseLocked(idx);
     ++stat_released;

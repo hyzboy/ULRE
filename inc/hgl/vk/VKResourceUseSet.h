@@ -343,6 +343,53 @@ private:
     /// 只在重绑定（生产恒为同一指针，提前返回）上争用，查询/登记不受影响。
     mutable hgl::Mutex rebind_lock;
 
+    struct UseModificationUndo
+    {
+        uint32_t slot = 0u;
+        Use      before;
+    };
+    struct UseAdditionUndo
+    {
+        uint32_t         slot = 0u;
+        ResourceIdentity key;
+    };
+    struct UseClosureUndo
+    {
+        uint32_t slot = 0u;
+        uint32_t before = 0u;
+    };
+    struct UseUndoJournal
+    {
+        hgl::ValueArray<UseModificationUndo> modified;
+        hgl::ValueArray<UseAdditionUndo>     added;
+        hgl::ValueArray<UseClosureUndo>      closure;
+        hgl::ValueArray<uint32_t>            roots;
+        uint32_t acquired_before    = 0u;
+        uint32_t deps_before        = 0u;
+        uint32_t closure_max_before = 0u;
+        void Clear()
+        {
+            modified.Clear();
+            added.Clear();
+            closure.Clear();
+            roots.Clear();
+            acquired_before=deps_before=closure_max_before=0u;
+        }
+    };
+    enum class UseReserveResult : uint8_t
+    {
+        Ok = 0,
+        Capacity,
+        AllocationFailed,
+    };
+
+    mutable hgl::ValueArray<uint32_t> closure_marks;
+    mutable hgl::ValueArray<uint32_t> closure_queue;
+    mutable hgl::ValueArray<uint32_t> closure_affected;
+    mutable uint32_t                  closure_token = 0u;
+    bool fail_array_reserve_for_testing = false;
+    bool fail_map_reserve_for_testing   = false;
+
     ResourceUseSetState state = ResourceUseSetState::Invalid;
     CommandOwner  owner;
     bool          has_owner       = false;
@@ -427,6 +474,13 @@ private:
     void      DeactivateUseLocked(uint32_t slot);
     void      ResetUseStorageLocked();
     void      RestoreUseBackupLocked(const hgl::ValueArray<Use> &backup);
+    UseReserveResult ReserveOperationLocked(uint32_t new_count,uint32_t modified_bound,UseUndoJournal &journal);
+    void      RecordModificationLocked(UseUndoJournal &journal,uint32_t slot);
+    void      RecordAdditionLocked(UseUndoJournal &journal,uint32_t slot,const ResourceIdentity &key);
+    void      RollbackJournalLocked(UseUndoJournal &journal,bool drop_index);
+    uint32_t  NextClosureToken();
+    void      UpdateClosuresLocked(UseUndoJournal &journal);
+    UseSetIndexSyncResult SyncIndexForClosureLocked(uint32_t main_slot,bool rollback_on_failure);
     int       FindSubmitLocked(uint64_t queue_instance,uint64_t submit_serial) const;
     int       FindFreeSubmitLocked() const;
     int       FindSecondaryLocked(uint64_t owner_id) const;
@@ -449,7 +503,8 @@ private:
     FrameDiag RejectLocked(FrameSubmitStatus status,const char *reason,uint64_t identity);
     FrameDiag CheckResetLocked(const CommandOwner &command_owner) const;
     FrameDiag MergeUseLocked(const ResourceIdentity &key,ResourceUsage usage,bool from_dep,bool from_sec,
-                             const ResourceIdentity *deps,uint32_t dep_count,int &out_index);
+                             const ResourceIdentity *deps,uint32_t dep_count,int &out_index,
+                             UseUndoJournal *journal);
     bool      IsActiveKeyLocked(const ResourceIdentity &key) const;
     bool      HasCycleLocked() const;
     bool      HasAnySubmitRecordLocked() const;
@@ -506,6 +561,12 @@ public:
      * 侧能按本体身份汇合全部在飞用途。索引只是查询入口，不改变本集合语义。
      */
     void BindUseIndex(ResourceUseIndex *index);
+
+    /// 测试注入：让预检/预留阶段的数组或身份表预留走与真实分配失败相同的失败路径。
+    void SetAllocationFailureForTesting(bool array_reserve,bool map_reserve);
+
+    /// 测试注入：设置指定逻辑槽当前的代际值（1..UINT32_MAX），用于验证代际耗尽。
+    bool SetUseSlotEpochForTesting(uint32_t zero_based_slot,uint32_t epoch);
 
     /// 测试同步点（见成员注释）：在用途合并后、索引登记前调用；生产不设置。
     void SetPreRegisterBarrierForTesting(void (*fn)(void *),void *user);
