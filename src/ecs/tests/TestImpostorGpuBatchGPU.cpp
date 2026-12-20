@@ -1379,6 +1379,106 @@ int main()
                                     const bool offscreen_restore = RenderAndRead(world, camera, target, offscreen_restore_rb);
                                     ok = Check(offscreen_restore && CountLit(offscreen_restore_rb) > 0u,
                                                "F1 offscreen probe restores color camera") && ok;
+
+                                    // F2a: independent diagnostic slices per explicit cascade
+                                    // owner/pass kind; original model suppression stays off.
+                                    const RenderPassScopeState saved_scope =
+                                        world->Runner().PassScope();
+                                    GPUCullSystem::ModelBatchObservationLease f2_lease{};
+                                    const bool f2_lease_ok = g3_full_cull
+                                        && g3_full_cull->GetModelBatchObservationLease(
+                                            0u, static_cast<uint32_t>(batch_eid.index), f2_lease)
+                                        && f2_lease.valid;
+                                    ObserverViewSnapshot shadow_snap{};
+                                    shadow_snap.valid = true;
+                                    shadow_snap.world_identity = f2_lease.world_identity;
+                                    shadow_snap.observer_identity = f2_lease.observer_identity;
+                                    shadow_snap.logical_view_identity = f2_lease.logical_view_identity;
+                                    shadow_snap.outer_epoch = f2_lease.outer_epoch;
+                                    shadow_snap.frame_serial = f2_lease.frame_serial;
+                                    ShadowObservationOwner shadow_owner{};
+                                    shadow_owner.explicit_owner = true;
+                                    shadow_owner.valid = true;
+                                    shadow_owner.owner_identity = f2_lease.observer_identity ^ 0x53480001ull;
+                                    if (shadow_owner.owner_identity == 0u)
+                                        shadow_owner.owner_identity = 1u;
+                                    shadow_owner.outer_epoch = f2_lease.outer_epoch;
+                                    shadow_owner.observer_view_identity = f2_lease.logical_view_identity;
+                                    shadow_owner.cascade_count = 4u;
+                                    shadow_owner.pass_kind = 0u;
+                                    RenderPassScopeState &probe_scope = world->Runner().PassScope();
+                                    probe_scope.SetObserverViewSnapshot(shadow_snap);
+                                    probe_scope.BeginRoute(RenderPassRoute::ShadowMap);
+                                    shadow_owner.cascade_index = 1u;
+                                    probe_scope.SetShadowObservationOwner(shadow_owner);
+                                    const math::Matrix4f light_identity{1.0f};
+                                    g3_full_cull->BeginModelBatchShadowObservationPass(
+                                        light_identity, light_identity);
+                                    GPUCullSystem::ModelBatchShadowObservationSlice slice1{};
+                                    bool slice_ok = false;
+                                    uint64_t slice1_seq = 0u;
+                                    for (uint32_t si = 0u;
+                                         si < g3_full_cull->GetModelBatchShadowObservationCount(); ++si)
+                                    {
+                                        GPUCullSystem::ModelBatchShadowObservationSlice candidate{};
+                                        if (!g3_full_cull->GetModelBatchShadowObservation(si, candidate))
+                                            continue;
+                                        if (candidate.entity_identity != f2_lease.entity_identity)
+                                            continue;
+                                        slice1 = candidate;
+                                        slice1_seq = candidate.render_sequence;
+                                        slice_ok = candidate.valid && candidate.diagnostic_only
+                                            && !candidate.suppress_model && candidate.orthographic
+                                            && candidate.cascade_index == 1u
+                                            && candidate.cascade_count == 4u
+                                            && candidate.observation_owner_identity == shadow_owner.owner_identity
+                                            && candidate.outer_epoch == shadow_snap.outer_epoch
+                                            && candidate.observer_view_identity == shadow_snap.logical_view_identity
+                                            && candidate.source_generation == f2_lease.source_generation
+                                            && candidate.draw_version == f2_lease.draw_version
+                                            && candidate.command_count > 0u
+                                            && candidate.rows_per_segment > 0u
+                                            && candidate.light_forward.z < -0.99f;
+                                        break;
+                                    }
+                                    shadow_owner.cascade_index = 2u;
+                                    probe_scope.SetShadowObservationOwner(shadow_owner);
+                                    g3_full_cull->BeginModelBatchShadowObservationPass(
+                                        light_identity, light_identity);
+                                    bool cascade2_ok = false;
+                                    for (uint32_t si = 0u;
+                                         si < g3_full_cull->GetModelBatchShadowObservationCount(); ++si)
+                                    {
+                                        GPUCullSystem::ModelBatchShadowObservationSlice candidate{};
+                                        if (g3_full_cull->GetModelBatchShadowObservation(si, candidate)
+                                         && candidate.entity_identity == f2_lease.entity_identity
+                                         && candidate.cascade_index == 2u
+                                         && candidate.render_sequence > slice1_seq)
+                                        {
+                                            cascade2_ok = true;
+                                            break;
+                                        }
+                                    }
+                                    ShadowObservationOwner stale_owner = shadow_owner;
+                                    stale_owner.cascade_index = 0u;
+                                    stale_owner.outer_epoch = shadow_snap.outer_epoch + 1u;
+                                    probe_scope.SetShadowObservationOwner(stale_owner);
+                                    g3_full_cull->BeginModelBatchShadowObservationPass(
+                                        light_identity, light_identity);
+                                    const bool stale_owner_cleared =
+                                        g3_full_cull->GetModelBatchShadowObservationCount() == 0u;
+                                    world->Runner().PassScope() = saved_scope;
+                                    GLogInfo("[ImpostorGpuBatchGPU] f2a slice=%d cascade2=%d stale_cleared=%d suppress=%u light_fwd_z=%.2f seq=%llu cmd=%u rows=%u ortho=%u cascade=%u",
+                                             slice_ok ? 1 : 0, cascade2_ok ? 1 : 0,
+                                             stale_owner_cleared ? 1 : 0,
+                                             slice1.suppress_model ? 1u : 0u,
+                                             slice1.light_forward.z,
+                                             (unsigned long long)slice1_seq,
+                                             slice1.command_count, slice1.rows_per_segment,
+                                             slice1.orthographic ? 1u : 0u,
+                                             slice1.cascade_index);
+                                    ok = Check(f2_lease_ok && slice_ok && cascade2_ok && stale_owner_cleared,
+                                               "F2a diagnostic shadow slices isolate owner/epoch/cascade and never suppress original model") && ok;
                                 }
                                 {
                                     GPUCullSystem *g3_full_cull = world->GetSystem<GPUCullSystem>().get();

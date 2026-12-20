@@ -486,6 +486,42 @@ namespace hgl::ecs
                                            scene::ModelBatchObservationRecord &out) const;
         bool GetModelBatchObservationLease(uint32_t pass_index, uint32_t entity_index,
                                            ModelBatchObservationLease &out) const;
+        /// F2a diagnostic: shadow consumer slices bound per explicit owner,
+        /// cascade and pass kind. These slices never suppress original models.
+        struct ModelBatchShadowObservationSlice
+        {
+            bool valid = false;
+            bool diagnostic_only = true;
+            bool suppress_model = false;
+            bool orthographic = false;
+            uint64_t observation_owner_identity = 0u;
+            uint64_t outer_epoch = 0u;
+            uint64_t observer_view_identity = 0u;
+            uint64_t entity_identity = 0u;
+            uint64_t topology_generation = 0u;
+            uint64_t binding_generation = 0u;
+            uint64_t layout_identity = 0u;
+            uint64_t source_generation = 0u;
+            uint32_t draw_version = 0u;
+            uint32_t cascade_index = 0u;
+            uint32_t cascade_count = 0u;
+            uint32_t pass_kind = 0u;
+            uint32_t command_slot = 0u;
+            uint32_t command_count = 0u;
+            uint32_t rows_per_segment = 0u;
+            uint32_t row_capacity = 0u;
+            uint64_t render_sequence = 0u;
+            math::Vector4f light_forward{0.0f, 0.0f, -1.0f, 0.0f};
+        };
+        void BeginModelBatchShadowObservationPass(const math::Matrix4f &light_view,
+                                                  const math::Matrix4f &light_proj);
+        void ClearModelBatchShadowObservationPass();
+        uint32_t GetModelBatchShadowObservationCount() const
+        {
+            return static_cast<uint32_t>(model_batch_shadow_observations_.GetCount());
+        }
+        bool GetModelBatchShadowObservation(uint32_t index,
+                                            ModelBatchShadowObservationSlice &out) const;
         /// Diagnostic readback of one compact proxy row written by classify (D4).
         bool ReadbackModelBatchRow(uint32_t slot, uint32_t pass, uint32_t index,
                                    scene::ssbo::InstanceTransformRow &out) const;
@@ -834,6 +870,8 @@ namespace hgl::ecs
             scene::impostor::ImpostorDemandSubscriptionKey key{};
             uint64_t ticket = 0u;
         };
+        ValueArray<ModelBatchShadowObservationSlice> model_batch_shadow_observations_;
+        uint64_t model_batch_shadow_observation_sequence_ = 0u;
         ValueArray<ModelBatchDemandBinding> model_batch_demand_bindings_;
         scene::impostor::ImpostorDemandTicketRegistry model_batch_demand_tickets_;
         bool AcquireModelBatchDemandTicket(

@@ -3572,6 +3572,96 @@ namespace hgl::ecs
         return true;
     }
 
+    void GPUCullSystem::ClearModelBatchShadowObservationPass()
+    {
+        model_batch_shadow_observations_.Clear();
+    }
+
+    void GPUCullSystem::BeginModelBatchShadowObservationPass(
+        const math::Matrix4f &light_view, const math::Matrix4f &light_proj)
+    {
+        model_batch_shadow_observations_.Clear();
+        if (!context_)
+            return;
+        RenderPassScopeState &scope = context_->Runner().PassScope();
+        if (!scope.HasShadowObservationOwner())
+            return;
+        const ShadowObservationOwner &owner = scope.GetShadowObservationOwner();
+        const ObserverViewSnapshot &snapshot = scope.GetObserverViewSnapshot();
+        if (!snapshot.valid || snapshot.outer_epoch != owner.outer_epoch
+         || snapshot.logical_view_identity != owner.observer_view_identity
+         || !IsShadowObservationOwnerCompatible(snapshot, owner))
+            return;
+        if (model_batch_gpu_bindings_[0].GetCount() !=
+            static_cast<int>(scene::kModelExpansionBatchDescCount))
+            return;
+
+        math::Vector4f light_forward(
+            -light_view[0][2], -light_view[1][2], -light_view[2][2], 0.0f);
+        const float len2 = light_forward.x * light_forward.x
+                         + light_forward.y * light_forward.y
+                         + light_forward.z * light_forward.z;
+        if (!(len2 > 1.0e-12f))
+            return;
+        const float inv_len = 1.0f / std::sqrt(len2);
+        light_forward.x *= inv_len;
+        light_forward.y *= inv_len;
+        light_forward.z *= inv_len;
+        const bool orthographic = light_proj[3][3] > 0.5f;
+        ++model_batch_shadow_observation_sequence_;
+        if (model_batch_shadow_observation_sequence_ == 0u)
+            ++model_batch_shadow_observation_sequence_;
+
+        for (uint32_t entity = 0u; entity < scene::kModelExpansionBatchDescCount; ++entity)
+        {
+            if (model_batch_shadow_observations_.GetCount()
+                    >= static_cast<int>(scene::impostor::kImpostorDemandMaxActiveTickets))
+                break;
+            ModelBatchObservationLease lease{};
+            if (!GetModelBatchObservationLease(0u, entity, lease))
+                continue;
+            const ModelBatchGpuBinding &binding =
+                model_batch_gpu_bindings_[0][static_cast<int>(entity)];
+            if (!binding.valid)
+                continue;
+            ModelBatchShadowObservationSlice slice{};
+            slice.valid = true;
+            slice.diagnostic_only = true;
+            slice.suppress_model = false;
+            slice.orthographic = orthographic;
+            slice.observation_owner_identity = owner.owner_identity;
+            slice.outer_epoch = owner.outer_epoch;
+            slice.observer_view_identity = owner.observer_view_identity;
+            slice.entity_identity = lease.entity_identity != 0u
+                ? lease.entity_identity : binding.entity_identity;
+            slice.topology_generation = lease.topology_generation;
+            slice.binding_generation = lease.binding_generation;
+            slice.layout_identity = lease.layout_identity;
+            slice.source_generation = lease.source_generation;
+            slice.draw_version = lease.draw_version;
+            slice.cascade_index = owner.cascade_index;
+            slice.cascade_count = owner.cascade_count;
+            slice.pass_kind = owner.pass_kind;
+            slice.command_slot = binding.reservation.command_offset;
+            slice.command_count = binding.reservation.segment_count;
+            slice.rows_per_segment = binding.reservation.rows_per_segment;
+            slice.row_capacity = binding.reservation.proxy_row_count;
+            slice.render_sequence = model_batch_shadow_observation_sequence_;
+            slice.light_forward = light_forward;
+            model_batch_shadow_observations_.Add(slice);
+        }
+    }
+
+    bool GPUCullSystem::GetModelBatchShadowObservation(
+        const uint32_t index, ModelBatchShadowObservationSlice &out) const
+    {
+        out = ModelBatchShadowObservationSlice{};
+        if (index >= static_cast<uint32_t>(model_batch_shadow_observations_.GetCount()))
+            return false;
+        out = model_batch_shadow_observations_[static_cast<int>(index)];
+        return out.valid;
+    }
+
     bool GPUCullSystem::ReadbackModelBatchRow(const uint32_t slot, const uint32_t pass,
                                               const uint32_t index,
                                               scene::ssbo::InstanceTransformRow &out) const

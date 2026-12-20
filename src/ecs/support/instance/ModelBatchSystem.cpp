@@ -371,6 +371,8 @@ namespace hgl::ecs
                 ? shadow_camera_system->ResolveActiveCamera() : nullptr;
             scene::impostor::ImpostorBillboardCamera light_camera;
             bool has_light_camera = shadow_cam != nullptr;
+            math::Matrix4f light_view_matrix{1.0f};
+            math::Matrix4f light_proj_matrix{1.0f};
             if (shadow_cam)
             {
                 // CSM 光源相机的 Component 字段不随 custom_view 更新，方向必须从
@@ -379,6 +381,8 @@ namespace hgl::ecs
                     ? shadow_cam->custom_view : shadow_cam->camera_info.view;
                 const glm::mat4 &light_proj = shadow_cam->custom_matrices
                     ? shadow_cam->custom_projection : shadow_cam->camera_info.projection;
+                light_view_matrix = light_view;
+                light_proj_matrix = light_proj;
                 const glm::vec3 forward = -glm::vec3(light_view[0][2], light_view[1][2], light_view[2][2]);
                 light_camera.position = glm::vec3(shadow_cam->position.x, shadow_cam->position.y, shadow_cam->position.z);
                 if (glm::length(forward) > 1.0e-6f)
@@ -388,6 +392,11 @@ namespace hgl::ecs
                 light_camera.orthographic = light_proj[3][3] > 0.5f;
             }
             const bool ordinary_shadow = pass_scope.IsOrdinaryShadowPass();
+
+            if (pass_scope.HasShadowObservationOwner())
+                cull->BeginModelBatchShadowObservationPass(light_view_matrix, light_proj_matrix);
+            else
+                cull->ClearModelBatchShadowObservationPass();
 
             ValueArray<GPUInstancedModelBatchComponent *> shadow_batches;
             context->GetComponents<GPUInstancedModelBatchComponent>(shadow_batches);
