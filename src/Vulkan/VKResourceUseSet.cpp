@@ -1121,6 +1121,46 @@ FrameDiag ResourceUseSet::AddUseWithDeps(const ResourceIdentity &key,ResourceUsa
     return d;
 }
 
+FrameDiag ResourceUseSet::AddConsumerReadUse(const ResourceIdentity &key,ResourceLease &out_lease)
+{
+    out_lease.Clear();
+    hgl::MutexLock lock(&state_lock);
+
+    if(frozen)
+        return RejectLocked(FrameSubmitStatus::Rejected,"frozen",key.LowWord());
+    if(closing)
+    {
+        ++stat_rejected;
+        return RejectLocked(FrameSubmitStatus::Rejected,"closing-no-new-use",key.LowWord());
+    }
+    if(state!=ResourceUseSetState::Recording)
+    {
+        ++stat_rejected;
+        return RejectLocked(FrameSubmitStatus::Rejected,"not-recording",key.LowWord());
+    }
+    const ResourceIdentityStatus id_status = ValidateResourceIdentity(key);
+    if(id_status!=ResourceIdentityStatus::Ok)
+    {
+        ++stat_rejected;
+        return RejectLocked(FrameSubmitStatus::Invalid,GetResourceIdentityStatusName(id_status),key.LowWord());
+    }
+    const int idx=FindUseLocked(key);
+    if(idx<0 || !uses[idx].active || uses[idx].usage!=ResourceUsage::Write)
+    {
+        ++stat_rejected;
+        return RejectLocked(FrameSubmitStatus::Rejected,"consumer-read-requires-write",key.LowWord());
+    }
+    Use &u=uses[idx];
+    ++u.reuse_count;
+    ++u.consumer_reads;
+    FrameDiag diag;
+    diag.status  =FrameSubmitStatus::Already;
+    diag.reason  ="write-consumer-read";
+    diag.identity=LeaseIdentity(uint32_t(idx)+1u,u.epoch);
+    last_diag=diag;
+    return diag;
+}
+
 FrameDiag ResourceUseSet::ExecuteSecondary(const ResourceUseSet &secondary_set)
 {
     // 两个使用集合按对象地址定序加锁：A 链 B 与 B 链 A 并发时不会互锁。

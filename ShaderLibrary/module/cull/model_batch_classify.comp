@@ -24,6 +24,12 @@ layout(buffer_reference, scalar, buffer_reference_align=16) buffer ClassifyHisto
     ClassifyHistoryEntry rows[];
 };
 
+uint ClassifyDecisionHistoryState(uint history, uint version)
+{
+    return (history & MODEL_BATCH_DECISION_HISTORY_STATE_MASK)
+         | ((version & 0x3FFFFFFFu) << MODEL_BATCH_DECISION_VERSION_SHIFT);
+}
+
 void ClassifyWriteHistory(uint64_t addr, uint64_t key, uint index, uint state)
 {
     if (addr == 0ul)
@@ -106,9 +112,34 @@ layout(local_size_x = 64) in;
 layout(push_constant) uniform ClassifyPush
 {
     uint64_t params_addr;
+    uint64_t demand_addr;
     uint instance_count;
     uint reserved;
 } pc;
+
+void ClassifyRequestDemand(uint64_t demand_addr, uint ideal_count,
+                           uint l0, uint l1, uint l2, uint64_t ready_addr, uint layer_count)
+{
+    if (demand_addr == 0ul || ideal_count == 0u)
+        return;
+    ModelBatchDemandPacketRef packet = ModelBatchDemandPacketRef(demand_addr);
+    const uint count = min(ideal_count, 3u);
+    for (uint k = 0u; k < count; ++k)
+    {
+        const uint layer = k == 0u ? l0 : (k == 1u ? l1 : l2);
+        if (layer >= MODEL_BATCH_DEMAND_MAX_LAYERS)
+            continue;
+        if (ClassifyLayerReady(ready_addr, layer, layer_count))
+            continue;
+        const uint mask = 1u << (layer & 31u);
+        const uint old = atomicOr(packet.words[layer >> 5u], mask);
+        if ((old & mask) == 0u)
+        {
+            atomicAdd(packet.requested_count, 1u);
+            atomicOr(packet.flags, MODEL_BATCH_DEMAND_FLAG_REQUESTED);
+        }
+    }
+}
 
 void main()
 {
@@ -131,7 +162,7 @@ void main()
         d.flags = 0u;
         d.screen_ratio = 0.0f;
         d.weight_q9 = 511u;
-        d.history_state = 0u;
+        d.history_state = ClassifyDecisionHistoryState(0u, pb.params.submission_version);
         d.reserved = 0u;
         dec.rows[i] = d;
         ClassifyWriteHistory(history_write_addr, pb.params.history_key, i, 0u);
@@ -170,7 +201,7 @@ void main()
             bad.flags = 0u;
             bad.screen_ratio = 0.0f;
             bad.weight_q9 = 511u;
-            bad.history_state = 0u;
+            bad.history_state = ClassifyDecisionHistoryState(0u, pb.params.submission_version);
             bad.reserved = 0u;
             dec.rows[i] = bad;
             ClassifyWriteHistory(history_write_addr, pb.params.history_key, i, 0u);
@@ -206,7 +237,7 @@ void main()
         rejected.flags = 0u;
         rejected.screen_ratio = 0.0f;
         rejected.weight_q9 = 511u;
-        rejected.history_state = 0u;
+        rejected.history_state = ClassifyDecisionHistoryState(0u, pb.params.submission_version);
         rejected.reserved = 0u;
         dec.rows[i] = rejected;
         ClassifyWriteHistory(history_write_addr, pb.params.history_key, i, 0u);
@@ -263,7 +294,7 @@ void main()
         hidden.flags = 0u;
         hidden.screen_ratio = 0.0f;
         hidden.weight_q9 = 511u;
-        hidden.history_state = 0u;
+        hidden.history_state = ClassifyDecisionHistoryState(0u, pb.params.submission_version);
         hidden.reserved = 0u;
         dec.rows[i] = hidden;
         ClassifyWriteHistory(history_write_addr, pb.params.history_key, i, 0u);
@@ -334,12 +365,25 @@ void main()
         invalid.flags = 0u;
         invalid.screen_ratio = 0.0f;
         invalid.weight_q9 = 511u;
-        invalid.history_state = 0u;
+        invalid.history_state = ClassifyDecisionHistoryState(0u, pb.params.submission_version);
         invalid.reserved = 0u;
         dec.rows[i] = invalid;
         ClassifyWriteHistory(history_write_addr, pb.params.history_key, i, 0u);
         return;
     }
+
+    bool was_impostor = false;
+    if (history_read_addr != 0ul && pb.params.topology_generation != 0ul
+     && pb.params.history_key != 0ul)
+    {
+        const ClassifyHistoryEntry prev = ClassifyHistoryRef(history_read_addr).rows[i];
+        was_impostor = prev.history_key == pb.params.history_key && prev.state != 0u;
+    }
+    const bool crossfade = (pb.params.flags & 2u) != 0u;
+    const bool logical_proxy = crossfade
+        ? (ratio < pb.params.exit_ratio)
+        : (was_impostor ? (ratio < pb.params.exit_ratio)
+                        : (ratio <= pb.params.enter_ratio));
 
     // G3a: the complete layout produces an ideal layer set independent of the
     // ready bitmap. Display selection is a separate branch using ready state,
@@ -463,6 +507,13 @@ void main()
                             | (ideal_l2 << MODEL_BATCH_DECISION_IDEAL_L2_SHIFT)
                             | (ideal_count << MODEL_BATCH_DECISION_IDEAL_COUNT_SHIFT);
                     }
+                    // G3: request missing ideal layers for logical proxy demand,
+                    // independent of display readiness/fallback and before any
+                    // selection_failed early return.
+                    if (logical_proxy)
+                        ClassifyRequestDemand(pc.demand_addr, ideal_count,
+                                              ideal_layers[0], ideal_layers[1], ideal_layers[2],
+                                              pb.params.ready_bitmap_addr, layer_count);
 
                     // Display layer set: ready-aware and policy-specific.
                     const bool nearest_ready = (pb.params.flags & 4u) != 0u;
@@ -570,19 +621,11 @@ void main()
         fallback.flags = ideal_flags;
         fallback.screen_ratio = ratio;
         fallback.weight_q9 = 511u;
-        fallback.history_state = 0u;
+        fallback.history_state = ClassifyDecisionHistoryState(0u, pb.params.submission_version);
         fallback.reserved = ideal_primary_layer;
         dec.rows[i] = fallback;
         ClassifyWriteHistory(history_write_addr, pb.params.history_key, i, 0u);
         return;
-    }
-
-    bool was_impostor = false;
-    if (history_read_addr != 0ul && pb.params.topology_generation != 0ul
-     && pb.params.history_key != 0ul)
-    {
-        const ClassifyHistoryEntry prev = ClassifyHistoryRef(history_read_addr).rows[i];
-        was_impostor = prev.history_key == pb.params.history_key && prev.state != 0u;
     }
 
     ModelBatchDecisionData d;
@@ -591,7 +634,6 @@ void main()
     d.screen_ratio = ratio;
     d.reserved = ideal_primary_layer;
     uint new_history = 0u;
-    const bool crossfade = (pb.params.flags & 2u) != 0u;
     if (crossfade)
     {
         if (ratio <= pb.params.enter_ratio)
@@ -753,7 +795,7 @@ void main()
             new_history = 0u;
         }
     }
-    d.history_state = new_history;
+    d.history_state = ClassifyDecisionHistoryState(new_history, pb.params.submission_version);
     dec.rows[i] = d;
     ClassifyWriteHistory(history_write_addr, pb.params.history_key, i, new_history);
 }

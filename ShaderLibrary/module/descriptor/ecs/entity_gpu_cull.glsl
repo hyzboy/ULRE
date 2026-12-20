@@ -39,6 +39,7 @@
 #include "module/descriptor/ubo/scene_ubo.glsl"
 #include "module/descriptor/ecs/entity_gpu.glsl"
 #include "module/descriptor/ssbo/meshlet_work_item.glsl"
+#include "module/descriptor/ssbo/model_batch_classify.glsl"
 #include "module/descriptor/ssbo/cluster_geometry_base_row.glsl"
 #include "module/cluster/cluster_lod_selection.glsl"
 #include "module/cull/hzb_cull.glsl"
@@ -826,8 +827,6 @@ uint select_lod_template_id(const uint base_template_id,
     return base_template_id;
 }
 
-const uint MODEL_BATCH_DESC_FLAG_PRESENT = 1u;
-const uint MODEL_BATCH_DESC_FLAG_EXTERNAL = 2u;
 const uint MODEL_BATCH_MAX_INSTANCES = 65536u;
 
 struct ModelBatchEntityDescData
@@ -912,6 +911,15 @@ void expand_template_entity(const uint blk,
     const uint instance_count = is_batch ? batch_desc.matrix_count : 1u;
     const uint64_t batch_color_base = arena.batch_matrix_addr
         + uint64_t(arena.batch_matrix_capacity) * uint64_t(64);
+    // E2: graphics qualification is independent of classification's diagnostic
+    // Valid bit. The extension table address is a fixed ABI distance from the
+    // descriptor table (asserted by C++ kModelBatchExtensionTableOffsetFromDesc).
+    const uint64_t batch_extension_addr =
+        (is_batch && arena.batch_entity_desc_addr != uint64_t(0)
+         && (batch_desc.flags & MODEL_BATCH_DESC_FLAG_HAS_EXTENSION) != 0u)
+            ? arena.batch_entity_desc_addr
+                + uint64_t(MODEL_BATCH_EXTENSION_TABLE_OFFSET_FROM_DESC)
+            : uint64_t(0);
 
     for (uint batch_index = 0u; batch_index < instance_count; ++batch_index)
     {
@@ -947,6 +955,37 @@ void expand_template_entity(const uint blk,
         {
             custom_override = ModelBatchVec4Ref(batch_color_base).rows[batch_desc.custom_offset + batch_index];
             has_custom_override = true;
+        }
+    }
+    if (batch_extension_addr != uint64_t(0) && batch_index < batch_desc.matrix_count)
+    {
+        const ModelBatchExtensionDescData extension =
+            ModelBatchExtensionRef(batch_extension_addr).rows[entity_slot];
+        if ((extension.version_flags & MODEL_BATCH_EXTENSION_VERSION_MASK)
+                == MODEL_BATCH_EXTENSION_VERSION
+         && (extension.version_flags & MODEL_BATCH_EXTENSION_FLAG_DRAWABLE) != 0u
+         && extension.decision_addr != uint64_t(0))
+        {
+            const uint expected_version = uint(extension.reserved >> 32u);
+            const ModelBatchDecisionData decision =
+                ModelBatchDecisionRef(extension.decision_addr).rows[batch_index];
+            const uint decision_version =
+                decision.history_state >> MODEL_BATCH_DECISION_VERSION_SHIFT;
+            if (expected_version != 0u && decision_version == expected_version)
+            {
+                if (decision.state == MODEL_BATCH_DECISION_IMPOSTOR
+                 || decision.state == MODEL_BATCH_DECISION_HIDDEN)
+                    continue;
+                if (decision.state == MODEL_BATCH_DECISION_CROSSFADE)
+                {
+                    // Complementary model coverage: preserve unrelated custom
+                    // RGB and existing alpha, applying only the model alpha.
+                    const float model_alpha = clamp(float(decision.weight_q9 & 0x1FFu) / 511.0,
+                                                    0.0, 1.0);
+                    custom_override.a *= model_alpha;
+                    has_custom_override = true;
+                }
+            }
         }
     }
     const uint prev_transform_id = (entity.prev_transform_id != 0u)

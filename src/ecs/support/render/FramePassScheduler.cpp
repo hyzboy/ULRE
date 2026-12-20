@@ -238,6 +238,7 @@ namespace hgl::ecs
         case FrameTransactionAbortReason::SetupNotClosed:          return "setup_not_closed";
         case FrameTransactionAbortReason::ReentryWithoutReset:     return "reentry_without_reset";
         case FrameTransactionAbortReason::ApplyResourcesFailed:    return "apply_resources_failed";
+        case FrameTransactionAbortReason::BeforeGraphicsRecordFailed: return "before_graphics_record_failed";
         case FrameTransactionAbortReason::BeginRenderingFailed:    return "begin_rendering_failed";
         case FrameTransactionAbortReason::GraphicsRecordFailed:    return "graphics_record_failed";
         case FrameTransactionAbortReason::ComputeRecordFailed:     return "compute_record_failed";
@@ -958,7 +959,9 @@ namespace hgl::ecs
                                              const vk::RenderPassOptions &options,
                                              PassSetupFn setup,
                                              GraphicsRecordFn record,
-                                             void *user_data)
+                                             void *user_data,
+                                             GraphicsBeforeRenderingFn before_rendering,
+                                             void *before_rendering_user_data)
     {
         if(!name || !render_target || !record)
         {
@@ -975,6 +978,8 @@ namespace hgl::ecs
         pass.setup = setup;
         pass.graphics_record = record;
         pass.user_data = user_data;
+        pass.before_rendering = before_rendering;
+        pass.before_rendering_user_data = before_rendering_user_data;
         return AddPass(pass);
     }
 
@@ -1289,6 +1294,17 @@ namespace hgl::ecs
             vk::SyncTrace::ClearPassIdentity();
 #endif
             return record_ok;
+        }
+
+        if(pass.before_rendering
+         && !pass.before_rendering(cmd,pass.before_rendering_user_data))
+        {
+            MLogErrorF(ECSRender,"[FramePassScheduler] Graphics before-rendering failed for pass '{}'",pass.name);
+            last_pass_abort_reason = FrameTransactionAbortReason::BeforeGraphicsRecordFailed;
+#if ULRE_ENABLE_DEBUG_BRIDGE
+            vk::SyncTrace::ClearPassIdentity();
+#endif
+            return false;
         }
 
         vk::RenderPassOptions options = pass.render_options;

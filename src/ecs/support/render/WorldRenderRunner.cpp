@@ -13,6 +13,7 @@
 #include <hgl/ecs/systems/tick/TransformSystem.h>
 #include <hgl/ecs/support/cull/GPUCullSystem.h>
 #include <hgl/ecs/support/primitive/PrimitiveRenderSystem.h>
+#include <hgl/ecs/support/instance/InstanceRenderPipeline.h>
 #include <hgl/ecs/support/storage/CameraInfoStorage.h>
 #include <hgl/ecs/support/storage/FrameProfiler.h>
 #include <hgl/ecs/support/pipeline/PrimitiveState.h>
@@ -218,6 +219,16 @@ namespace hgl::ecs
         {
             auto *setup = static_cast<ScheduledTargetSetup *>(user_data);
             return setup && setup->record && setup->record(cmd,setup->record_user_data);
+        }
+
+        bool RecordInstanceGpuIndirectBeforeRendering(vk::RenderCmdBuffer *cmd, void *user_data)
+        {
+            auto *context = static_cast<ECSContext *>(user_data);
+            if (!context || !context->IsActive() || !cmd)
+                return true;
+            auto *pipeline = dynamic_cast<InstanceRenderPipeline *>(
+                context->PipelineRegistry().Get(InstanceRenderPipeline::kName));
+            return !pipeline || pipeline->RecordGpuIndirectBeforeRendering(cmd);
         }
 
         bool RecordDrawOnlyPass(vk::RenderCmdBuffer *,void *user_data)
@@ -867,6 +878,14 @@ namespace hgl::ecs
 
         if (!ended)
         {
+            // Recording aborted before submit: revoke every GPU-consumable
+            // qualification published during this frame so no stale proxy
+            // combination can survive into the next submission.
+            if (auto cull_system = context->GetSystem<GPUCullSystem>())
+            {
+                cull_system->CancelModelBatchDemandFeedbackSubmission();
+                cull_system->NotifyMainCullSubmitted(false);
+            }
             // 录制阶段就被中止，根本没走到提交——不能记成 Failed。
 #if ULRE_ENABLE_DEBUG_BRIDGE
             vk::SyncTrace::MarkRecordAborted();
@@ -900,6 +919,12 @@ namespace hgl::ecs
             }
             if (auto cull_system = context->GetSystem<GPUCullSystem>())
             {
+                if (queue_submit == vk::SyncSubmitStatus::Submitted && context->Environment().GetRenderTarget()
+                 && context->Environment().GetRenderTarget()->GetLastQueueSubmission().IsValid())
+                    cull_system->CommitModelBatchDemandFeedbackSubmitted(
+                        context->Environment().GetRenderTarget()->GetLastQueueSubmission());
+                else
+                    cull_system->CancelModelBatchDemandFeedbackSubmission();
                 cull_system->NotifyMainCullSubmitted(submitted);
                 if(submitted)
                     cull_system->NotifyDepthRendered();
@@ -1303,7 +1328,9 @@ namespace hgl::ecs
                                                            frame_render_options,
                                                            SetupScheduledTarget,
                                                            RecordScheduledTarget,
-                                                           &setup);
+                                                           &setup,
+                                                           RecordInstanceGpuIndirectBeforeRendering,
+                                                           context);
 
             if(pass_ok && !PassScope().IsShadowPass() && target->IsSwapchain())
             {

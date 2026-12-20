@@ -21,6 +21,7 @@
 namespace hgl::ecs
 {
     class ECSContext;
+    class GPUCullSystem;
 
     /// Built-in 2D instance primitive shapes sharing the same transform/data path.
     enum class InstancePrimitiveType : uint8_t
@@ -156,6 +157,13 @@ namespace hgl::ecs
             }
         };
 
+        struct GpuIndirectSourceBinding
+        {
+            GPUCullSystem *cull = nullptr;
+            uint32_t cull_pass = 0u;
+            uint32_t entity_index = 0u;
+        };
+
         struct BatchRecord
         {
             scene::InstanceBatch batch;
@@ -180,6 +188,12 @@ namespace hgl::ecs
             bool enabled = true;
             BufferHandle compact_slots[scene::InstanceBatch::kGPURingSlotCount]{};
             scene::InstanceDrawSourceView draw_source{};
+            GpuIndirectSourceBinding gpu_indirect_binding{};
+            uint32_t gpu_command_slot[kPassKindCount]{};
+            uint32_t gpu_command_count[kPassKindCount]{};
+            uint64_t gpu_source_generation[kPassKindCount]{};
+            uint64_t gpu_source_topology_generation[kPassKindCount]{};
+            uint64_t gpu_source_frame_serial[kPassKindCount]{};
             /// Per-instance MaterialInstanceAddresses rows carrying receiver ShadowOwnerId.
             BufferHandle material_rows_slots[kPassKindCount]{};
             uint64_t material_rows_addr[kPassKindCount]{};
@@ -284,6 +298,8 @@ namespace hgl::ecs
         bool shutdown_deferred_ = false;
 
         ::hgl::mtl::MaterialPipelineConfig pipeline_config_{};
+        static constexpr uint32_t kMaxGpuSegmentCommands = kMaxInstanceBatches;
+        vk::Buffer *gpu_segment_commands_ = nullptr;
         static constexpr uint32_t kTransformModeCount = 10u;
         UnorderedMap<InstanceProgramKey, ModeResources, InstanceProgramKeyHash> programs_;
         UnorderedMap<InstancePipelineKey, PipelineEntry, InstancePipelineKeyHash> pipelines_;
@@ -439,6 +455,17 @@ namespace hgl::ecs
         /// 标记批次仅在普通阴影 pass 绘制（颜色 pass 与卡片层 pass 跳过）。
         bool SetBatchShadowProjectionOnly(uint32_t index, bool enabled);
         bool GetBatchShadowProjectionOnly(uint32_t index) const;
+
+        /// Bind a frame/pass-scoped managed GPU indirect draw source. The source
+        /// is resolved live during build/render; invalidation, frame mismatch,
+        /// pass mismatch or a generation change makes the batch fail closed.
+        bool BindBatchGpuIndirectSource(uint32_t index, GPUCullSystem *cull,
+                                        uint32_t cull_pass, uint32_t entity_index);
+        void ClearBatchGpuIndirectSource(uint32_t index);
+        bool HasBatchGpuIndirectSource(uint32_t index) const;
+        /// Records compute→indirect/shader-read barriers outside the dynamic
+        /// rendering scope for live managed GPU indirect batches of the current pass.
+        bool RecordGpuIndirectBeforeRendering(vk::RenderCmdBuffer *cmd);
 
         void SetBatchEnabled(uint32_t index, bool enabled);
         /// Configure the scene element's shadow representation. Invalid configs

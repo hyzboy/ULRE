@@ -29,6 +29,13 @@ namespace hgl::scene
         BufferHandle indirect_buffer{};
         uint64_t indirect_address = 0u;
         uint64_t indirect_offset = 0u;
+        uint32_t indirect_command_count = 0u;
+        uint32_t indirect_rows_per_segment = 0u;
+        uint32_t row_capacity = 0u;
+        uint64_t source_generation = 0u;
+        uint32_t draw_version = 0u;
+        uint64_t topology_generation = 0u;
+        uint64_t frame_serial = 0u;
 
         bool IsDirectValid() const
         {
@@ -37,6 +44,15 @@ namespace hgl::scene
         bool HasIndirect() const
         {
             return indirect_buffer.IsValid() && indirect_address != 0u;
+        }
+        bool IsIndirectValid() const
+        {
+            return HasIndirect() && buffer.IsValid() && device_address != 0u
+                && indirect_offset <= indirect_address
+                && indirect_command_count > 0u
+                && indirect_rows_per_segment > 0u
+                && row_capacity > 0u
+                && source_generation != 0u;
         }
     };
 

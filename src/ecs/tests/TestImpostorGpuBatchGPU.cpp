@@ -17,9 +17,11 @@
 #include<hgl/scene/module/BufferManager.h>
 #include<hgl/scene/module/GlobalSSBOBufferRegistry.h>
 #include<hgl/scene/module/EnvironmentManager.h>
+#include<hgl/scene/module/TextureManager.h>
 #include<hgl/scene/ssbo/MaterialDataRows.h>
 #include<hgl/scene/ubo/ModelExpansionArena.h>
 #include<hgl/scene/impostor/ImpostorBillboard.h>
+#include<hgl/scene/impostor/ImpostorDemandConsumer.h>
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/vk/Device.h>
 #include<hgl/vk/VKRenderTarget.h>
@@ -27,6 +29,8 @@
 #include<cmath>
 #include<hgl/vk/buffer/Buffer.h>
 #include<hgl/vk/buffer/detail/BufferLifecycleAccess.h>
+#include<hgl/vk/VKTexture.h>
+#include<hgl/type/RectScope.h>
 #include<hgl/world/assembly/OffscreenWorld.h>
 #include<hgl/math/Projection.h>
 #include<hgl/log/Log.h>
@@ -201,6 +205,44 @@ namespace
                     ++count;
             }
         return count;
+    }
+
+    void AddExpectedMissingIdeal(const scene::ModelBatchDecision &decision,
+                                 const scene::impostor::ImpostorReadyBitmap &ready,
+                                 scene::impostor::ImpostorDemandPacket &out)
+    {
+        const uint32_t count = (decision.flags >> scene::kModelBatchDecisionIdealCountShift)
+                             & scene::kModelBatchDecisionIdealCountMask;
+        const uint32_t layers[3] = {
+            decision.reserved,
+            decision.flags & scene::kModelBatchDecisionIdeaLayerMask,
+            (decision.flags >> scene::kModelBatchDecisionIdeaLayer2Shift)
+                & scene::kModelBatchDecisionIdeaLayerMask };
+        for (uint32_t k = 0u; k < count && k < 3u; ++k)
+        {
+            const uint32_t layer = layers[k];
+            if (layer >= scene::impostor::kImpostorDemandMaxLayers
+             || ready.IsReady(layer))
+                continue;
+            const uint32_t mask = 1u << (layer & 31u);
+            if ((out.words[layer >> 5u] & mask) == 0u)
+            {
+                out.words[layer >> 5u] |= mask;
+                ++out.header.requested_count;
+            }
+        }
+        out.header.flags = out.header.requested_count > 0u
+            ? scene::impostor::kImpostorDemandFlagRequested : 0u;
+    }
+
+    bool DemandWordsEqual(const scene::impostor::ImpostorDemandPacket &a,
+                          const scene::impostor::ImpostorDemandPacket &b)
+    {
+        for (uint32_t w = 0u; w < scene::impostor::kImpostorDemandWordCount; ++w)
+            if (a.words[w] != b.words[w])
+                return false;
+        return a.header.requested_count == b.header.requested_count
+            && a.header.flags == b.header.flags;
     }
 
     uint32_t CountValidDepth(const Readback &rb)
@@ -1069,6 +1111,133 @@ int main()
                                         && cold_dec.reason == 5u && cold_dec.weight_q9 == 511u
                                         && CountLit(cold_auto_rb) == external_pixels,
                                            "cold auto external keeps Model(reason=5) with zero ready bitmap") && ok;
+                                {
+                                    GPUCullSystem *g3_cull = world->GetSystem<GPUCullSystem>().get();
+                                    scene::ModelBatchDecision cold_dec1{};
+                                    const bool cold_read1 = g3_cull
+                                        && g3_cull->ReadbackModelBatchDecision(
+                                            world->Runner().GetFrameIndex() % GPUCullSystem::kCullSubmissionSlots,
+                                            0u, static_cast<uint32_t>(cold_ext.reserved) + 1u, cold_dec1);
+                                    scene::impostor::ImpostorReadyBitmap none_ready;
+                                    scene::impostor::ImpostorDemandPacket expected{};
+                                    AddExpectedMissingIdeal(cold_dec, none_ready, expected);
+                                    AddExpectedMissingIdeal(cold_dec1, none_ready, expected);
+                                    scene::impostor::ImpostorDemandPacket packet{};
+                                    const uint32_t dslot = world->Runner().GetFrameIndex()
+                                        % GPUCullSystem::kCullSubmissionSlots;
+                                    const bool packet_read = g3_cull
+                                        && g3_cull->GetModelBatchDemandSelectedCount(dslot) == 1u
+                                        && g3_cull->ReadbackModelBatchDemandPacket(dslot, 0u, packet);
+                                    GLogInfo("[ImpostorGpuBatchGPU] g3 cold packet read=%d req=%u/%u src=%llu topo=%llu bind=%llu seq=%llu words0=0x%x",
+                                             packet_read ? 1 : 0, packet.header.requested_count,
+                                             expected.header.requested_count,
+                                             (unsigned long long)packet.header.source_key,
+                                             (unsigned long long)packet.header.topology_generation,
+                                             (unsigned long long)packet.header.binding_generation,
+                                             (unsigned long long)packet.header.sequence_generation,
+                                             packet.words[0]);
+                                    ok = Check(cold_read1 && packet_read
+                                            && packet.header.source_key != 0u
+                                            && packet.header.topology_generation == batch->topology_generation
+                                            && packet.header.binding_generation != 0u
+                                            && packet.header.view_identity != 0u
+                                            && packet.header.sequence_generation != 0u
+                                            && packet.header.layer_count > 0u
+                                            && packet.header.layer_count <= scene::impostor::kImpostorDemandMaxLayers
+                                            && expected.header.requested_count > 0u
+                                            && DemandWordsEqual(packet, expected),
+                                               "G3 cold all-missing bitmap requests ideal layers within one bounded packet") && ok;
+
+                                    uint32_t ring_slot = UINT32_MAX;
+                                    uint32_t ring_count = 0u;
+                                    const bool polled = g3_cull
+                                        && g3_cull->PollModelBatchDemandFeedback(ring_slot, ring_count);
+                                    scene::impostor::ImpostorDemandPacket ring_packet{};
+                                    const bool ring_read = polled && ring_count == 1u
+                                        && g3_cull->ReadModelBatchDemandFeedback(ring_slot, 0u, ring_packet);
+                                    GLogInfo("[ImpostorGpuBatchGPU] c5c2 feedback polled=%d slot=%u count=%u seq=%llu req=%u",
+                                             polled ? 1 : 0, ring_slot, ring_count,
+                                             (unsigned long long)ring_packet.header.sequence_generation,
+                                             ring_packet.header.requested_count);
+                                    scene::impostor::ImpostorDemandConsumer consumer;
+                                    const bool consumer_ok = ring_read
+                                        && consumer.ApplyRound(&ring_packet, ring_count);
+                                    const scene::impostor::ImpostorDemandState *consumed = consumer_ok
+                                        ? consumer.Find(ring_packet.header.source_key,
+                                                        ring_packet.header.view_identity) : nullptr;
+                                    bool consumed_match = consumed != nullptr;
+                                    if (consumed)
+                                    {
+                                        for (uint32_t w = 0u; w < scene::impostor::kImpostorDemandWordCount; ++w)
+                                            if (consumed->words[w] != ring_packet.words[w])
+                                                consumed_match = false;
+                                    }
+                                    ok = Check(ring_read
+                                            && ring_packet.header.source_key == packet.header.source_key
+                                            && ring_packet.header.topology_generation == packet.header.topology_generation
+                                            && ring_packet.header.binding_generation == packet.header.binding_generation
+                                            && ring_packet.header.view_identity == packet.header.view_identity
+                                            && ring_packet.header.sequence_generation != 0u
+                                            && DemandWordsEqual(ring_packet, expected)
+                                            && consumed_match
+                                            && g3_cull->ReleaseModelBatchDemandFeedback(ring_slot)
+                                            && !g3_cull->ReleaseModelBatchDemandFeedback(ring_slot),
+                                               "C5c2/G4 completed feedback ring carries bounded demand into consumer") && ok;
+
+                                    // C6b: fill all four ring slots without releasing; a busy ring must
+                                    // skip only the feedback copy, never the GPU model/demand work.
+                                    if (ring_read && g3_cull)
+                                    {
+                                        Readback ring_busy_rb;
+                                        bool ring_frames_ok = true;
+                                        for (uint32_t f = 0u; f < 4u; ++f)
+                                            ring_frames_ok = RenderOnceAndRead(world, camera, target, ring_busy_rb)
+                                                && ring_frames_ok;
+                                        const uint32_t busy_dslot = world->Runner().GetFrameIndex()
+                                            % GPUCullSystem::kCullSubmissionSlots;
+                                        scene::ModelBatchDecision busy_dec{};
+                                        scene::ModelBatchExtensionDesc busy_ext{};
+                                        const bool busy_dec_ok = read_auto_decision(busy_dec, busy_ext);
+                                        scene::impostor::ImpostorDemandPacket busy_packet{};
+                                        const bool busy_demand_ok = g3_cull->GetModelBatchDemandSelectedCount(busy_dslot) == 1u
+                                            && g3_cull->ReadbackModelBatchDemandPacket(busy_dslot, 0u, busy_packet)
+                                            && busy_packet.header.sequence_generation > packet.header.sequence_generation
+                                            && DemandWordsEqual(busy_packet, expected);
+                                        bool all_slots_ready = true;
+                                        uint32_t ready_mask = 0u;
+                                        for (uint32_t k = 0u; k < 4u; ++k)
+                                        {
+                                            uint32_t slot = UINT32_MAX, count = 0u;
+                                            if (!g3_cull->PollModelBatchDemandFeedback(slot, count)
+                                             || slot >= 4u || count != 1u
+                                             || (ready_mask & (1u << slot)) != 0u)
+                                            {
+                                                all_slots_ready = false;
+                                                break;
+                                            }
+                                            ready_mask |= 1u << slot;
+                                            if (!g3_cull->ReleaseModelBatchDemandFeedback(slot))
+                                                all_slots_ready = false;
+                                        }
+                                        GLogInfo("[ImpostorGpuBatchGPU] c6b ring busy skip frames=%d demand=%d dec=%u mask=0x%x",
+                                                 ring_frames_ok ? 1 : 0, busy_demand_ok ? 1 : 0,
+                                                 busy_dec.state, ready_mask);
+                                        ok = Check(ring_frames_ok && busy_demand_ok && busy_dec_ok
+                                                && busy_dec.state == static_cast<uint32_t>(scene::ModelBatchDecisionState::Model)
+                                                && busy_dec.reason == 5u
+                                                && all_slots_ready && ready_mask == 0xFu
+                                                && !g3_cull->PollModelBatchDemandFeedback(ring_slot, ring_count),
+                                                   "C6b busy feedback ring skips copy without skipping model or demand") && ok;
+                                        Readback ring_resume_rb;
+                                        const bool ring_resume_frame = RenderAndRead(world, camera, target, ring_resume_rb);
+                                        uint32_t resume_slot = UINT32_MAX, resume_count = 0u;
+                                        const bool ring_resumed = ring_resume_frame && g3_cull
+                                            && g3_cull->PollModelBatchDemandFeedback(resume_slot, resume_count)
+                                            && resume_count == 1u
+                                            && g3_cull->ReleaseModelBatchDemandFeedback(resume_slot);
+                                        ok = Check(ring_resumed, "C6b released ring slots are reused after completion") && ok;
+                                    }
+                                }
 
                                 scene::impostor::ImpostorGenerateSpec auto_spec =
                                     batch->impostor_generate_spec;
@@ -1115,6 +1284,295 @@ int main()
                                         && ready_dec.weight_q9 == 1u
                                         && CountLit(ready_auto_rb) == external_pixels,
                                            "all layers ready transitions auto external far instance to Impostor") && ok;
+                                {
+                                    GPUCullSystem *g3_full_cull = world->GetSystem<GPUCullSystem>().get();
+                                    const uint32_t full_slot = world->Runner().GetFrameIndex()
+                                        % GPUCullSystem::kCullSubmissionSlots;
+                                    scene::impostor::ImpostorDemandPacket full_packet{};
+                                    const bool full_read = g3_full_cull
+                                        && g3_full_cull->GetModelBatchDemandSelectedCount(full_slot) == 1u
+                                        && g3_full_cull->ReadbackModelBatchDemandPacket(full_slot, 0u, full_packet);
+                                    scene::impostor::ImpostorReadyBitmap all_ready_bits;
+                                    all_ready_bits.words[0] = 0xFFFFFFFFu;
+                                    for (uint32_t w = 1u; w < scene::impostor::kImpostorReadyBitmapWordCount; ++w)
+                                        all_ready_bits.words[w] = 0xFFFFFFFFu;
+                                    scene::impostor::ImpostorDemandPacket full_expected{};
+                                    AddExpectedMissingIdeal(ready_dec, all_ready_bits, full_expected);
+                                    GLogInfo("[ImpostorGpuBatchGPU] g3 full packet read=%d req=%u flags=0x%x",
+                                             full_read ? 1 : 0, full_packet.header.requested_count,
+                                             full_packet.header.flags);
+                                    ok = Check(full_read
+                                            && full_packet.header.layer_count == static_cast<uint32_t>(auto_layer_count)
+                                            && DemandWordsEqual(full_packet, full_expected)
+                                            && full_packet.header.requested_count == 0u
+                                            && full_packet.header.flags == 0u,
+                                               "G3 fully ready layers request nothing") && ok;
+                                }
+
+                                // E1: diagnostic consumer submits the managed GPU proxy rows and
+                                // finalized indirect commands through InstanceRenderPipeline.
+                                if (ok)
+                                {
+                                    GPUCullSystem *e1_cull = world->GetSystem<GPUCullSystem>().get();
+                                    TextureManager *e1_tm = graphics ? graphics->GetTextureManager() : nullptr;
+                                    const uint32_t e1_layers = static_cast<uint32_t>(auto_layer_count);
+                                    vk::Texture2DArray *e1_array = (e1_tm && e1_layers > 0u)
+                                        ? e1_tm->CreateTexture2DArray("E1ProxyIndirectArray",
+                                                                     4u, 4u, e1_layers, PF_RGBA8UN, 1u)
+                                        : nullptr;
+                                    TextureHandle e1_handle = (e1_tm && e1_array)
+                                        ? e1_tm->WrapTextureAsset(e1_array) : TextureHandle{};
+                                    ValueArray<uint8_t> e1_texels;
+                                    if (e1_array)
+                                    {
+                                        for (uint32_t layer = 0u; layer < e1_layers; ++layer)
+                                            for (uint32_t p = 0u; p < 16u; ++p)
+                                            {
+                                                const uint8_t red[4] = { 255u, 0u, 0u, 255u };
+                                                e1_texels.Add(red, 4);
+                                            }
+                                        vk::Buffer *e1_upload = app.GetDevice()->CreateSSBO(
+                                            AnsiString("E1ProxyIndirectUpload"),
+                                            static_cast<VkDeviceSize>(e1_texels.GetCount()),
+                                            e1_texels.GetData(), vk::BufferAllocPolicy::Auto,
+                                            vk::SharingMode::Exclusive, vk::BufferUpdateClass::Default);
+                                        RectScope2ui e1_scope;
+                                        e1_scope.Width = 4u;
+                                        e1_scope.Height = 4u;
+                                        ok = Check(e1_upload && e1_tm->ChangeTexture2DArray(
+                                                e1_array, e1_upload, e1_scope, 0u, e1_layers,
+                                                VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT
+                                                    | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT),
+                                                "E1 proxy texture array upload") && ok;
+                                        if (e1_upload)
+                                            vk::BufferLifecycleAccess::Destroy(e1_upload);
+                                        e1_array->SetImageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                                    }
+                                    scene::ssbo::InstanceTransformBatchConfig e1_cfg{};
+                                    e1_cfg.orientation = scene::ssbo::InstanceOrientationMode::World;
+                                    e1_cfg.size = scene::ssbo::InstanceSizeMode::World;
+                                    const uint32_t e1_batch = (ok && pipeline && e1_handle.IsValid() && e1_cull)
+                                        ? pipeline->CreateBatch(e1_cfg, 1u, "E1ProxyIndirectDiagnostic",
+                                                                true, InstancePrimitiveType::Square)
+                                        : UINT32_MAX;
+                                    ok = Check(e1_batch != UINT32_MAX
+                                            && pipeline->SetBatchTextureArray(e1_batch, e1_handle)
+                                            && pipeline->SetBatchCoverage(
+                                                e1_batch, InstanceRenderPipeline::InstanceCoverageMode::AlphaTest)
+                                            && pipeline->BindBatchGpuIndirectSource(
+                                                e1_batch, e1_cull, 0u,
+                                                static_cast<uint32_t>(batch_eid.index)),
+                                               "E1 managed GPU indirect source bind") && ok;
+                                    if (e1_batch != UINT32_MAX)
+                                    {
+                                        Readback e1_rb;
+                                        ok = ok && RenderAndRead(world, camera, target, e1_rb);
+                                        uint32_t red_pixels = 0u;
+                                        if (e1_rb.valid)
+                                            for (uint32_t y = 0u; y < kSize; ++y)
+                                                for (uint32_t x = 0u; x < kSize; ++x)
+                                                {
+                                                    const Rgb c = PixelColor(e1_rb, x, y);
+                                                    if (c.r > 0.75f && c.g < 0.2f && c.b < 0.2f)
+                                                        ++red_pixels;
+                                                }
+                                        GLogInfo("[ImpostorGpuBatchGPU] e1 indirect draw red_pixels=%u valid=%d",
+                                                 red_pixels, e1_rb.valid ? 1 : 0);
+                                        ok = Check(red_pixels > 64u,
+                                                   "E1 managed proxy rows draw through DrawMeshTasksIndirect") && ok;
+                                        auto count_red = [&](const Readback &rb) -> uint32_t
+                                        {
+                                            uint32_t red = 0u;
+                                            if (rb.valid)
+                                                for (uint32_t y = 0u; y < kSize; ++y)
+                                                    for (uint32_t x = 0u; x < kSize; ++x)
+                                                    {
+                                                        const Rgb c = PixelColor(rb, x, y);
+                                                        if (c.r > 0.75f && c.g < 0.2f && c.b < 0.2f)
+                                                            ++red;
+                                                    }
+                                            return red;
+                                        };
+
+                                        // E2: controlled takeover via independent drawable qualification;
+                                        // transition applies complementary alpha without touching RGB.
+                                        {
+                                            const bool saved_cf = batch->enable_dither_crossfade;
+                                            const float saved_enter = batch->lod_enter_screen_ratio;
+                                            const float saved_exit = batch->lod_exit_screen_ratio;
+                                            batch->enable_dither_crossfade = true;
+                                            batch->lod_enter_screen_ratio = 0.001f;
+                                            batch->lod_exit_screen_ratio = 0.999f;
+                                            Readback cf_rb;
+                                            ok = ok && RenderAndRead(world, camera, target, cf_rb);
+                                            scene::ModelBatchDecision cf_dec{};
+                                            scene::ModelBatchExtensionDesc cf_ext{};
+                                            const bool cf_read = read_auto_decision(cf_dec, cf_ext);
+                                            const uint32_t cf_weight = cf_dec.weight_q9 & 0x1FFu;
+                                            const float cf_alpha = float(cf_weight) / 511.0f;
+                                            bool cf_custom_ok = false;
+                                            for (uint32_t row = 0u; row < 64u && !cf_custom_ok; ++row)
+                                            {
+                                                math::Vector4f c{};
+                                                if (!e1_cull->ReadbackModelBatchCustomColor(row, c))
+                                                    continue;
+                                                if (cf_weight > 1u && cf_weight < 511u
+                                                 && std::fabs(c.x - 1.0f) < 1e-3f
+                                                 && std::fabs(c.y - 1.0f) < 1e-3f
+                                                 && std::fabs(c.z - 1.0f) < 1e-3f
+                                                 && std::fabs(c.w - cf_alpha) < 0.01f)
+                                                    cf_custom_ok = true;
+                                            }
+                                            const uint32_t cf_version =
+                                                cf_dec.history_state >> scene::kModelBatchDecisionVersionShift;
+                                            GLogInfo("[ImpostorGpuBatchGPU] e2 crossfade state=%u weight=%u ver=%u/%u drawable=%u custom=%d red=%u",
+                                                     cf_dec.state, cf_weight, cf_version,
+                                                     cf_ext.GetSubmissionVersion(),
+                                                     (cf_ext.version_flags & scene::kModelBatchExtensionFlagDrawable) ? 1u : 0u,
+                                                     cf_custom_ok ? 1 : 0, count_red(cf_rb));
+                                            ok = Check(cf_read
+                                                    && cf_dec.state == static_cast<uint32_t>(scene::ModelBatchDecisionState::Crossfade)
+                                                    && cf_weight > 1u && cf_weight < 511u
+                                                    && cf_version != 0u
+                                                    && cf_version == cf_ext.GetSubmissionVersion()
+                                                    && (cf_ext.version_flags & scene::kModelBatchExtensionFlagDrawable) != 0u
+                                                    && cf_custom_ok,
+                                                       "E2 same-version crossfade forwards complementary alpha and preserves RGB") && ok;
+                                            batch->enable_dither_crossfade = saved_cf;
+                                            batch->lod_enter_screen_ratio = saved_enter;
+                                            batch->lod_exit_screen_ratio = saved_exit;
+                                            Readback cf_restore_rb;
+                                            ok = ok && RenderOnceAndRead(world, camera, target, cf_restore_rb);
+
+                                            // E4 pure model side: decision stays Model while drawable
+                                            // graphics qualification exists; proxy must not draw.
+                                            batch->enable_dither_crossfade = false;
+                                            batch->lod_enter_screen_ratio = 0.001f;
+                                            batch->lod_exit_screen_ratio = 0.001f;
+                                            Readback near_rb;
+                                            ok = ok && RenderOnceAndRead(world, camera, target, near_rb);
+                                            scene::ModelBatchDecision near_dec{};
+                                            scene::ModelBatchExtensionDesc near_ext{};
+                                            const bool near_read = read_auto_decision(near_dec, near_ext);
+                                            const uint32_t near_red = count_red(near_rb);
+                                            const uint32_t near_lit = CountLit(near_rb);
+                                            const uint32_t near_depth = CountValidDepth(near_rb);
+                                            GLogInfo("[ImpostorGpuBatchGPU] e4 model-side state=%u red=%u lit=%u depth=%u drawable=%u",
+                                                     near_dec.state, near_red, near_lit, near_depth,
+                                                     (near_ext.version_flags & scene::kModelBatchExtensionFlagDrawable) ? 1u : 0u);
+                                            ok = Check(near_read
+                                                    && near_dec.state == static_cast<uint32_t>(scene::ModelBatchDecisionState::Model)
+                                                    && near_dec.weight_q9 == 511u
+                                                    && (near_ext.version_flags & scene::kModelBatchExtensionFlagDrawable) != 0u
+                                                    && near_red == 0u && near_lit > 0u && near_depth > 0u,
+                                                       "E4 model side keeps model color/depth and suppresses proxy draw") && ok;
+                                            batch->enable_dither_crossfade = saved_cf;
+                                            batch->lod_enter_screen_ratio = saved_enter;
+                                            batch->lod_exit_screen_ratio = saved_exit;
+                                            Readback near_restore_rb;
+                                            ok = ok && RenderOnceAndRead(world, camera, target, near_restore_rb);
+                                        }
+
+                                        // E3: graphics preparation failure (disabled batch) must
+                                        // withhold drawable qualification and keep the real model.
+                                        pipeline->SetBatchEnabled(e1_batch, false);
+                                        Readback prep_fail_rb;
+                                        ok = ok && RenderOnceAndRead(world, camera, target, prep_fail_rb);
+                                        const uint32_t prep_fail_red = count_red(prep_fail_rb);
+                                        const uint32_t prep_fail_lit = CountLit(prep_fail_rb);
+                                        ok = Check(prep_fail_red == 0u && prep_fail_lit > 0u,
+                                               "E3 graphics preparation failure preserves real model") && ok;
+                                        pipeline->SetBatchEnabled(e1_batch, true);
+                                        Readback prep_ok_rb;
+                                        ok = ok && RenderOnceAndRead(world, camera, target, prep_ok_rb);
+                                        GLogInfo("[ImpostorGpuBatchGPU] e3 prep fail red=%u lit=%u restore_red=%u",
+                                                 prep_fail_red, prep_fail_lit, count_red(prep_ok_rb));
+                                        ok = Check(count_red(prep_ok_rb) > 64u,
+                                               "E3 restored graphics preparation republishes indirect takeover") && ok;
+
+                                        ok = Check(!pipeline->BindBatchGpuIndirectSource(
+                                                e1_batch, e1_cull, GPUCullSystem::kArenaPasses + 1u,
+                                                static_cast<uint32_t>(batch_eid.index))
+                                                && !pipeline->BindBatchGpuIndirectSource(
+                                                e1_batch, e1_cull, 0u, scene::kModelExpansionBatchDescCount)
+                                                && !pipeline->BindBatchGpuIndirectSource(
+                                                1000000u, e1_cull, 0u,
+                                                static_cast<uint32_t>(batch_eid.index)),
+                                               "C6a invalid pass/entity/batch GPU binds rejected") && ok;
+                                        GPUCullSystem::ModelBatchGpuDrawSource stale_source{};
+                                        const bool live_source_ok = e1_cull->GetModelBatchGpuDrawSource(
+                                            0u, static_cast<uint32_t>(batch_eid.index), stale_source);
+                                        Readback advance_rb;
+                                        ok = ok && RenderOnceAndRead(world, camera, target, advance_rb);
+                                        GPUCullSystem::ModelBatchGpuDrawSource fresh_source{};
+                                        const bool fresh_source_ok = e1_cull->GetModelBatchGpuDrawSource(
+                                            0u, static_cast<uint32_t>(batch_eid.index), fresh_source);
+                                        const bool generation_rejected = live_source_ok && fresh_source_ok
+                                            && fresh_source.source_generation != stale_source.source_generation
+                                            && fresh_source.frame_serial != stale_source.frame_serial;
+
+                                        // Old binding generation: clear/rebind must produce a new
+                                        // source generation before another diagnostic frame.
+                                        pipeline->ClearBatchGpuIndirectSource(e1_batch);
+                                        Readback cleared_rb;
+                                        ok = ok && RenderOnceAndRead(world, camera, target, cleared_rb);
+                                        const uint32_t cleared_red = count_red(cleared_rb);
+                                        const uint32_t e1_lit = CountLit(e1_rb);
+                                        const uint32_t cleared_lit = CountLit(cleared_rb);
+                                        GLogInfo("[ImpostorGpuBatchGPU] c6a stale live=%d/%d gens=%llu/%llu cleared_red=%u lit=%u/%u",
+                                                 live_source_ok ? 1 : 0, fresh_source_ok ? 1 : 0,
+                                                 (unsigned long long)stale_source.source_generation,
+                                                 (unsigned long long)fresh_source.source_generation, cleared_red,
+                                                 e1_lit, cleared_lit);
+                                        ok = Check(generation_rejected && cleared_red == 0u
+                                                && e1_lit > 0u && e1_lit == red_pixels
+                                                && cleared_lit > 0u,
+                                               "E2 far proxy skips real model; E2/C6a cleared qualification restores model") && ok;
+
+                                        ok = Check(pipeline->BindBatchGpuIndirectSource(
+                                                e1_batch, e1_cull, 1u,
+                                                static_cast<uint32_t>(batch_eid.index)),
+                                               "C6a bind alternate pass source") && ok;
+                                        Readback wrong_pass_rb;
+                                        ok = ok && RenderOnceAndRead(world, camera, target, wrong_pass_rb);
+                                        const uint32_t wrong_pass_red = count_red(wrong_pass_rb);
+                                        GLogInfo("[ImpostorGpuBatchGPU] c6a wrong_pass_red=%u", wrong_pass_red);
+                                        ok = Check(wrong_pass_red == 0u,
+                                               "C6a color pass rejects shadow-pass GPU source") && ok;
+
+                                        ok = Check(pipeline->BindBatchGpuIndirectSource(
+                                                e1_batch, e1_cull, 0u,
+                                                static_cast<uint32_t>(batch_eid.index)),
+                                               "C6a rebind color GPU source") && ok;
+                                        Readback rebound_rb;
+                                        ok = ok && RenderAndRead(world, camera, target, rebound_rb);
+                                        const uint32_t rebound_red = count_red(rebound_rb);
+                                        GLogInfo("[ImpostorGpuBatchGPU] c6a rebound_red=%u", rebound_red);
+                                        ok = Check(rebound_red > 64u,
+                                               "C6a rebinding restores indirect drawing under a fresh generation") && ok;
+
+                                        e1_cull->NotifyMainCullSubmitted(false);
+                                        const bool failed_submit_rejected = !e1_cull->GetModelBatchGpuDrawSource(
+                                            0u, static_cast<uint32_t>(batch_eid.index), stale_source)
+                                            && !e1_cull->PublishModelBatchGpuDrawable(
+                                                0u, static_cast<uint32_t>(batch_eid.index),
+                                                fresh_source.source_generation, fresh_source.draw_version)
+                                            && !e1_cull->PublishModelBatchGpuDrawable(
+                                                0u, static_cast<uint32_t>(batch_eid.index),
+                                                fresh_source.source_generation + 1u, fresh_source.draw_version);
+                                        Readback recovered_rb;
+                                        ok = ok && RenderAndRead(world, camera, target, recovered_rb);
+                                        const uint32_t recovered_red = count_red(recovered_rb);
+                                        GLogInfo("[ImpostorGpuBatchGPU] c6a failed_submit_rejected=%d recovered_red=%u",
+                                                 failed_submit_rejected ? 1 : 0, recovered_red);
+                                        ok = Check(failed_submit_rejected && recovered_red > 64u,
+                                               "C6a failed submission revokes current GPU source and next frame rebuilds") && ok;
+
+                                        pipeline->ClearBatchGpuIndirectSource(e1_batch);
+                                        ok = Check(pipeline->DestroyBatch(e1_batch),
+                                                   "E1 diagnostic batch cleanup") && ok;
+                                    }
+                                }
 
                                 // D3/D4: compare GPU selection, compact proxy rows,
                                 // counters and finalized indirect commands with CPU reference.
@@ -1342,6 +1800,27 @@ int main()
                                                 && ideal_matches(g3a_target_dec, expected0)
                                                 && single_ready_row,
                                                    "G3a ready target displays alone while ideal layers stay complete") && ok;
+                                        {
+                                            scene::ModelBatchDecision target_dec1{};
+                                            const bool target_read1 = probe_cull->ReadbackModelBatchDecision(
+                                                pslot, 0u, static_cast<uint32_t>(g3a_target_ext.reserved) + 1u,
+                                                target_dec1);
+                                            scene::impostor::ImpostorReadyBitmap target_ready;
+                                            target_ready.SetReady(g3a_target_layer);
+                                            scene::impostor::ImpostorDemandPacket expected{};
+                                            AddExpectedMissingIdeal(g3a_target_dec, target_ready, expected);
+                                            AddExpectedMissingIdeal(target_dec1, target_ready, expected);
+                                            scene::impostor::ImpostorDemandPacket packet{};
+                                            const bool packet_read = probe_cull->GetModelBatchDemandSelectedCount(pslot) == 1u
+                                                && probe_cull->ReadbackModelBatchDemandPacket(pslot, 0u, packet);
+                                            GLogInfo("[ImpostorGpuBatchGPU] g3 target-only packet read=%d req=%u/%u words=0x%x/0x%x",
+                                                     packet_read ? 1 : 0, packet.header.requested_count,
+                                                     expected.header.requested_count, packet.words[0], packet.words[1]);
+                                            ok = Check(target_read1 && packet_read
+                                                    && expected.header.requested_count > 0u
+                                                    && DemandWordsEqual(packet, expected),
+                                                       "G3 ready target still requests missing ideal blend neighbors") && ok;
+                                        }
 
                                         ok = Check(batch_system->PublishAutoSourceViews(
                                                 batch_eid, auto_spec, auto_layout, other_only.GetData(),
@@ -1358,6 +1837,27 @@ int main()
                                                 && g3a_missing_dec.reason == 5u
                                                 && ideal_matches(g3a_missing_dec, expected0),
                                                    "G3a default policy falls back while keeping ideal layers") && ok;
+                                        {
+                                            scene::ModelBatchDecision missing_dec1{};
+                                            const bool missing_read1 = probe_cull->ReadbackModelBatchDecision(
+                                                pslot, 0u, static_cast<uint32_t>(g3a_missing_ext.reserved) + 1u,
+                                                missing_dec1);
+                                            scene::impostor::ImpostorReadyBitmap other_ready;
+                                            other_ready.SetReady(other);
+                                            scene::impostor::ImpostorDemandPacket expected{};
+                                            AddExpectedMissingIdeal(g3a_missing_dec, other_ready, expected);
+                                            AddExpectedMissingIdeal(missing_dec1, other_ready, expected);
+                                            scene::impostor::ImpostorDemandPacket packet{};
+                                            const bool packet_read = probe_cull->GetModelBatchDemandSelectedCount(pslot) == 1u
+                                                && probe_cull->ReadbackModelBatchDemandPacket(pslot, 0u, packet);
+                                            GLogInfo("[ImpostorGpuBatchGPU] g3 other-only packet read=%d req=%u/%u words=0x%x/0x%x",
+                                                     packet_read ? 1 : 0, packet.header.requested_count,
+                                                     expected.header.requested_count, packet.words[0], packet.words[1]);
+                                            ok = Check(missing_read1 && packet_read
+                                                    && expected.header.requested_count > 0u
+                                                    && DemandWordsEqual(packet, expected),
+                                                       "G3 display fallback still requests every missing ideal layer") && ok;
+                                        }
 
                                         glm::vec3 g3a_local_dir(0.0f);
                                         bool g3a_in_domain = false;
@@ -1445,6 +1945,14 @@ int main()
                                                 && g3a_angle_dec.primary_layer == cpu_angle.layers[0]
                                                 && ideal_matches(g3a_angle_dec, expected0),
                                                    "G3a nearest-ready angle applies even when target is ready") && ok;
+                                        {
+                                            scene::impostor::ImpostorDemandPacket packet{};
+                                            const bool packet_read = probe_cull->GetModelBatchDemandSelectedCount(pslot) == 1u
+                                                && probe_cull->ReadbackModelBatchDemandPacket(pslot, 0u, packet);
+                                            ok = Check(packet_read && packet.header.requested_count == 0u
+                                                    && packet.header.flags == 0u,
+                                                       "G3 nearest-ready all-ready frame emits no demand") && ok;
+                                        }
                                         batch->impostor_allow_approximate_views = false;
                                         batch->impostor_missing_view_max_angle_deg = 35.0f;
 
@@ -1922,6 +2430,15 @@ int main()
                                                     ok = Check(near_read
                                                             && near_dec.state != static_cast<uint32_t>(scene::ModelBatchDecisionState::Hidden),
                                                                "D5a near-plane straddling instance stays conservative") && ok;
+                                                    {
+                                                        scene::impostor::ImpostorDemandPacket near_packet{};
+                                                        const bool near_packet_read = probe_cull
+                                                            ->ReadbackModelBatchDemandPacket(pslot, 0u, near_packet);
+                                                        ok = Check(near_packet_read
+                                                                && near_packet.header.requested_count == 0u
+                                                                && near_packet.header.flags == 0u,
+                                                                   "G3 near model needs no direction demand") && ok;
+                                                    }
                                                     device->WaitIdle();
                                                     BufferLifecycleAccess::Destroy(near_buffer);
                                                     near_buffer = nullptr;

@@ -678,8 +678,11 @@ namespace hgl::ecs
                     return;
                 }
                 const auto gpu_reservation = cull->ReserveModelBatchOutput(pass_index, count, 1u);
+                uint32_t gpu_submission_version = 0u;
                 if (gpu_reservation.result != ModelBatchReserveResult::Ok
-                 || !cull->BindModelBatchGpuOutput(pass_index, entity_index, gpu_reservation))
+                 || !cull->BindModelBatchGpuOutput(pass_index, entity_index, gpu_reservation,
+                                                   &gpu_submission_version)
+                 || gpu_submission_version == 0u)
                 {
                     cull->InvalidateModelBatchExtension(pass_index, entity_index);
                     return;
@@ -751,6 +754,7 @@ namespace hgl::ecs
                 params.layout_version = scene::kModelBatchDecisionLayoutVersion;
                 params.topology_generation = batch->topology_generation;
                 params.command_groups_x = scene::kModelBatchProxyMeshGroupsX;
+                params.submission_version = gpu_submission_version;
                 const uint32_t *ready_words = nullptr;
                 if (auto_source)
                 {
@@ -783,8 +787,20 @@ namespace hgl::ecs
                     if (params.history_key == 0u)
                         params.history_key = 1u;
                 }
+                scene::impostor::ImpostorDemandSource demand{};
+                const scene::impostor::ImpostorDemandSource *demand_ptr = nullptr;
+                if (auto_source && state.auto_direction_spec_key != 0u
+                 && params.layout_view_count > 0u)
+                {
+                    demand.source_key = state.auto_direction_spec_key;
+                    demand.binding_generation = static_cast<uint64_t>(state.binding_generation)
+                        | (static_cast<uint64_t>(state.snapshot_generation) << 32u);
+                    demand.layer_count = params.layout_view_count;
+                    demand_ptr = &demand;
+                }
                 if (!cull->SetModelBatchClassifyParams(pass_index, entity_index, params, ready_words,
-                                                       auto_source ? state.auto_view_meta_handle : BufferHandle{}))
+                                                       auto_source ? state.auto_view_meta_handle : BufferHandle{},
+                                                       demand_ptr))
                     cull->InvalidateModelBatchExtension(pass_index, entity_index);
             };
 

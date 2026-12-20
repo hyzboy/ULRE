@@ -24,6 +24,25 @@ const uint MODEL_BATCH_DECISION_IDEAL_LAYER_MASK = 0x7FFu;
 const uint MODEL_BATCH_DECISION_IDEAL_COUNT_MASK = 3u;
 
 const uint MODEL_BATCH_LAYOUT_HEADER_BYTES = 48u;
+const uint MODEL_BATCH_DEMAND_MAX_LAYERS = 2048u;
+const uint MODEL_BATCH_DEMAND_WORD_COUNT = 64u;
+const uint MODEL_BATCH_DEMAND_FLAG_REQUESTED = 1u;
+
+layout(buffer_reference, scalar, buffer_reference_align=16) buffer ModelBatchDemandPacketRef
+{
+    uint64_t source_key;
+    uint64_t topology_generation;
+    uint64_t binding_generation;
+    uint64_t sequence_generation;
+    uint64_t view_identity;
+    uint layer_count;
+    uint requested_count;
+    uint flags;
+    uint reserved0;
+    uint reserved1;
+    uint reserved2;
+    uint words[64];
+};
 
 struct ModelBatchDecisionData
 {
@@ -33,7 +52,7 @@ struct ModelBatchDecisionData
     uint flags;
     float screen_ratio;
     uint weight_q9;
-    uint history_state;
+    uint history_state; // low 2 bits history state, high 30 bits submission version
     uint reserved;
 };
 
@@ -74,9 +93,37 @@ struct ModelBatchClassifyParamsData
     float view_position[4];
     float view_forward[4];
     uint view_projection_type;
-    uint reserved4;
+    uint submission_version;
     uint reserved5;
     uint reserved6;
+};
+
+const uint MODEL_BATCH_DECISION_HISTORY_STATE_MASK = 3u;
+const uint MODEL_BATCH_DECISION_VERSION_SHIFT = 2u;
+
+const uint MODEL_BATCH_DESC_FLAG_PRESENT = 1u;
+const uint MODEL_BATCH_DESC_FLAG_EXTERNAL = 2u;
+const uint MODEL_BATCH_DESC_FLAG_HAS_EXTENSION = 4u;
+const uint MODEL_BATCH_EXTENSION_VERSION_MASK = 0xFFFFu;
+const uint MODEL_BATCH_EXTENSION_VERSION = 1u;
+const uint MODEL_BATCH_EXTENSION_FLAG_VALID = 1u << 16u;
+const uint MODEL_BATCH_EXTENSION_FLAG_DRAWABLE = 1u << 17u;
+// Mirrors kModelBatchExtensionTableOffsetFromDesc == 7864320.
+const uint MODEL_BATCH_EXTENSION_TABLE_OFFSET_FROM_DESC =
+    81920u * 32u + 65536u * (64u + 16u);
+
+struct ModelBatchExtensionDescData
+{
+    uint64_t decision_addr;
+    uint max_rows;
+    uint version_flags;
+    uint64_t reserved;
+    uint64_t padding; // matches C++ alignas(16) tail padding (row stride 32 bytes)
+};
+
+layout(buffer_reference, scalar, buffer_reference_align=16) buffer ModelBatchExtensionRef
+{
+    ModelBatchExtensionDescData rows[];
 };
 
 layout(buffer_reference, scalar, buffer_reference_align=16) buffer ModelBatchDecisionRef

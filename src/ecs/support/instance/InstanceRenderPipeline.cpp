@@ -1,4 +1,5 @@
 #include<hgl/ecs/support/instance/InstanceRenderPipeline.h>
+#include<hgl/ecs/support/cull/GPUCullSystem.h>
 #include<hgl/ecs/core/Context.h>
 #include<hgl/ecs/support/storage/CameraInfoStorage.h>
 #include<hgl/ecs/support/lifecycle/PipelineUseGate.h>
@@ -121,6 +122,51 @@ namespace hgl::ecs
         constexpr uint32_t kProgramFlagShadowReceive = 1u;
         constexpr uint32_t kProgramFlagCardShadow = 2u;
         constexpr uint32_t kProgramFlagImpostorPBR = 4u;
+
+        bool ResolveGpuIndirectSource(const InstanceRenderPipeline::BatchRecord &record,
+                                      const uint32_t pass_kind, const uint32_t frame_serial,
+                                      scene::InstanceDrawSourceView &out)
+        {
+            out = scene::InstanceDrawSourceView{};
+            const InstanceRenderPipeline::GpuIndirectSourceBinding &binding = record.gpu_indirect_binding;
+            if (!binding.cull)
+                return false;
+            if (pass_kind == kInstancePassColor)
+            {
+                if (binding.cull_pass != 0u)
+                    return false;
+            }
+            else if (pass_kind == kInstancePassShadow)
+            {
+                if (binding.cull_pass != 1u)
+                    return false;
+            }
+            else
+                return false;
+            GPUCullSystem::ModelBatchGpuDrawSource source{};
+            if (!binding.cull->GetModelBatchGpuDrawSource(
+                    binding.cull_pass, binding.entity_index, source))
+                return false;
+            if (source.frame_serial != static_cast<uint64_t>(frame_serial)
+             || source.pass_index != binding.cull_pass
+             || source.source_generation == 0u
+             || source.topology_generation == 0u)
+                return false;
+            out.buffer = source.row_buffer;
+            out.device_address = source.row_address;
+            out.instance_count = 0u;
+            out.indirect_buffer = source.command_buffer;
+            out.indirect_address = source.command_address;
+            out.indirect_offset = source.indirect_offset;
+            out.indirect_command_count = source.command_count;
+            out.indirect_rows_per_segment = source.rows_per_segment;
+            out.row_capacity = source.row_capacity;
+            out.source_generation = source.source_generation;
+            out.draw_version = source.draw_version;
+            out.topology_generation = source.topology_generation;
+            out.frame_serial = source.frame_serial;
+            return out.IsIndirectValid();
+        }
 
         struct InstancePassContext
         {
@@ -869,6 +915,17 @@ namespace hgl::ecs
             return false;
         }
 
+        const VkDeviceSize gpu_segment_command_bytes =
+            static_cast<VkDeviceSize>(kMaxGpuSegmentCommands) * ring_slots * kPassKindCount
+            * sizeof(::hgl::mtl::MeshDrawCommand);
+        gpu_segment_commands_ = device_->CreateSSBO(
+            "ECS:Instance:GpuSegmentCommands", gpu_segment_command_bytes);
+        if (!gpu_segment_commands_)
+        {
+            Shutdown();
+            return false;
+        }
+
         texture_bindings_ = device_->CreateSSBO("ECS:Instance:TextureBindings", binding_table_bytes);
         if (!texture_bindings_)
         {
@@ -1001,6 +1058,9 @@ namespace hgl::ecs
         record->primitive = primitive;
         record->enabled = enabled;
         record->active = true;
+        record->gpu_indirect_binding = GpuIndirectSourceBinding{};
+        for (uint32_t k = 0u; k < kPassKindCount; ++k)
+            record->gpu_command_slot[k] = UINT32_MAX;
         record->impostor_pbr = false;
         for (int k = 0; k < 5; ++k)
             record->impostor_channels[k] = hgl::TextureHandle{};
@@ -1143,6 +1203,15 @@ namespace hgl::ecs
         record.draw_ready = false;
         record.enabled = false;
         record.draw_source = scene::InstanceDrawSourceView{};
+        record.gpu_indirect_binding = GpuIndirectSourceBinding{};
+        for (uint32_t k = 0u; k < kPassKindCount; ++k)
+        {
+            record.gpu_command_slot[k] = UINT32_MAX;
+            record.gpu_command_count[k] = 0u;
+            record.gpu_source_generation[k] = 0u;
+            record.gpu_source_topology_generation[k] = 0u;
+            record.gpu_source_frame_serial[k] = 0u;
+        }
         record.coverage_mode = InstanceCoverageMode::Opaque;
         record.batch.Reset();
         record.active = false;
@@ -1528,6 +1597,107 @@ namespace hgl::ecs
             record.impostor_channels[k] = hgl::TextureHandle{};
         record.impostor_view_meta_addr = 0u;
         record.draw_ready = false;
+    }
+
+    bool InstanceRenderPipeline::BindBatchGpuIndirectSource(const uint32_t index,
+                                                            GPUCullSystem *cull,
+                                                            const uint32_t cull_pass,
+                                                            const uint32_t entity_index)
+    {
+        if (!cull || index >= static_cast<uint32_t>(batches_.GetCount())
+         || !batches_[index]->active
+         || cull_pass >= GPUCullSystem::kArenaPasses
+         || entity_index >= scene::kModelExpansionBatchDescCount)
+            return false;
+        BatchRecord &record = *batches_[index];
+        record.gpu_indirect_binding.cull = cull;
+        record.gpu_indirect_binding.cull_pass = cull_pass;
+        record.gpu_indirect_binding.entity_index = entity_index;
+        record.draw_ready = false;
+        return true;
+    }
+
+    void InstanceRenderPipeline::ClearBatchGpuIndirectSource(const uint32_t index)
+    {
+        if (index >= static_cast<uint32_t>(batches_.GetCount()) || !batches_[index]->active)
+            return;
+        BatchRecord &record = *batches_[index];
+        record.gpu_indirect_binding = GpuIndirectSourceBinding{};
+        for (uint32_t k = 0u; k < kPassKindCount; ++k)
+        {
+            record.gpu_source_generation[k] = 0u;
+            record.gpu_source_topology_generation[k] = 0u;
+            record.gpu_source_frame_serial[k] = 0u;
+            record.gpu_command_count[k] = 0u;
+            record.gpu_command_slot[k] = UINT32_MAX;
+        }
+        record.draw_ready = false;
+    }
+
+    bool InstanceRenderPipeline::HasBatchGpuIndirectSource(const uint32_t index) const
+    {
+        return index < static_cast<uint32_t>(batches_.GetCount())
+            && batches_[index]->active
+            && batches_[index]->gpu_indirect_binding.cull != nullptr;
+    }
+
+    bool InstanceRenderPipeline::RecordGpuIndirectBeforeRendering(vk::RenderCmdBuffer *cmd)
+    {
+        if (!cmd || !context_)
+            return true;
+        const InstancePassContext pass = ResolveInstancePassContext(context_->Runner().PassScope());
+        if (pass.pass_kind != kInstancePassColor)
+            return true;
+        const uint32_t render_frame_serial = context_->Runner().FrameCache().frame_serial;
+        for (int i = 0; i < batches_.GetCount(); ++i)
+        {
+            BatchRecord &record = *batches_[i];
+            if (!record.active || !record.enabled || !record.draw_ready
+             || record.gpu_indirect_binding.cull == nullptr
+             || record.gpu_source_frame_serial[pass.pass_kind] != render_frame_serial
+             || record.gpu_source_generation[pass.pass_kind] == 0u
+             || record.gpu_source_topology_generation[pass.pass_kind] == 0u
+             || record.gpu_command_slot[pass.pass_kind] == UINT32_MAX)
+                continue;
+            const scene::InstanceDrawSourceView &draw_source = record.draw_source;
+            if (!draw_source.IsIndirectValid()
+             || record.gpu_command_count[pass.pass_kind] != draw_source.indirect_command_count)
+                continue;
+            scene::InstanceDrawSourceView live_source{};
+            if (!ResolveGpuIndirectSource(record, pass.pass_kind, render_frame_serial, live_source)
+             || live_source.source_generation != draw_source.source_generation
+             || live_source.topology_generation != draw_source.topology_generation
+             || live_source.device_address != draw_source.device_address
+             || live_source.indirect_address != draw_source.indirect_address
+             || live_source.indirect_offset != draw_source.indirect_offset
+             || live_source.indirect_command_count != draw_source.indirect_command_count
+             || live_source.row_capacity != draw_source.row_capacity)
+                continue;
+            const VkBuffer indirect_vk = buffer_manager_->GetDeviceVkBuffer(draw_source.indirect_buffer);
+            const VkBuffer row_vk = buffer_manager_->GetDeviceVkBuffer(draw_source.buffer);
+            if (indirect_vk == VK_NULL_HANDLE || row_vk == VK_NULL_HANDLE)
+                continue;
+            const VkDeviceSize command_span =
+                VkDeviceSize(draw_source.indirect_command_count)
+                * sizeof(VkDrawMeshTasksIndirectCommandEXT);
+            cmd->BufferMemoryBarrier2(
+                indirect_vk,
+                VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT,
+                VK_ACCESS_2_SHADER_WRITE_BIT,
+                VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT,
+                draw_source.indirect_offset, command_span);
+            cmd->BufferMemoryBarrier2(
+                row_vk,
+                VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                VK_PIPELINE_STAGE_2_MESH_SHADER_BIT_EXT
+                    | VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT
+                    | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                VK_ACCESS_2_SHADER_WRITE_BIT,
+                VK_ACCESS_2_SHADER_READ_BIT,
+                0u, VK_WHOLE_SIZE);
+        }
+        return true;
     }
 
     void InstanceRenderPipeline::SetBatchEnabled(uint32_t index, bool enabled)
@@ -2040,7 +2210,9 @@ namespace hgl::ecs
         ::hgl::mtl::MeshDrawCommand *commands = nullptr;
         vk::GPUBuffer *command_gpu = mesh_draw_commands_ ? mesh_draw_commands_->GetGPUBuffer() : nullptr;
         vk::GPUBuffer *binding_gpu = texture_bindings_ ? texture_bindings_->GetGPUBuffer() : nullptr;
-        if (!command_gpu || !binding_gpu)
+        vk::GPUBuffer *gpu_segment_command_gpu =
+            gpu_segment_commands_ ? gpu_segment_commands_->GetGPUBuffer() : nullptr;
+        if (!command_gpu || !binding_gpu || !gpu_segment_command_gpu)
             return;
 
         auto *rt = context_->Environment().GetRenderTarget();
@@ -2071,10 +2243,14 @@ namespace hgl::ecs
             static_cast<VkDeviceSize>(kMaxInstanceBatches) * sizeof(::hgl::mtl::MeshDrawCommand);
         const VkDeviceSize binding_slice_bytes =
             static_cast<VkDeviceSize>(kMaxInstanceBatches) * sizeof(InstanceTextureBindingGpu);
+        const VkDeviceSize gpu_segment_command_slice_bytes =
+            static_cast<VkDeviceSize>(kMaxGpuSegmentCommands) * sizeof(::hgl::mtl::MeshDrawCommand);
         const VkDeviceSize command_slot_offset =
             static_cast<VkDeviceSize>(ring_slot_base) * command_slice_bytes;
         const VkDeviceSize binding_slot_offset =
             static_cast<VkDeviceSize>(ring_slot_base) * binding_slice_bytes;
+        const VkDeviceSize gpu_segment_command_slot_offset =
+            static_cast<VkDeviceSize>(ring_slot_base) * gpu_segment_command_slice_bytes;
 
         commands = static_cast<::hgl::mtl::MeshDrawCommand *>(
             command_gpu->Map(command_slot_offset, command_slice_bytes));
@@ -2087,6 +2263,18 @@ namespace hgl::ecs
             command_gpu->Unmap();
             return;
         }
+        ::hgl::mtl::MeshDrawCommand *gpu_segment_commands =
+            static_cast<::hgl::mtl::MeshDrawCommand *>(
+                gpu_segment_command_gpu->Map(gpu_segment_command_slot_offset,
+                                             gpu_segment_command_slice_bytes));
+        if (!gpu_segment_commands)
+        {
+            command_gpu->Unmap();
+            binding_gpu->Unmap();
+            return;
+        }
+        uint32_t gpu_command_cursor = 0u;
+        const uint32_t build_frame_serial = context_->Runner().FrameCache().frame_serial;
 
         scene::TextureManager *tex_mgr = gc->GetTextureManager();
         vk::BindlessTextureManager *bindless = gc->GetBindlessTextureManager();
@@ -2109,8 +2297,14 @@ namespace hgl::ecs
             record.draw_ready = false;
             record.frame_slot = frame_slot;
             record.material_rows_addr[pass_kind] = 0u;
+            record.gpu_command_slot[pass_kind] = UINT32_MAX;
+            record.gpu_command_count[pass_kind] = 0u;
+            record.gpu_source_generation[pass_kind] = 0u;
+            record.gpu_source_topology_generation[pass_kind] = 0u;
+            record.gpu_source_frame_serial[pass_kind] = 0u;
             bindings[i] = {};
-            if (!record.enabled || batch.IsEmpty())
+            const bool gpu_indirect = record.gpu_indirect_binding.cull != nullptr;
+            if (!record.enabled || (!gpu_indirect && batch.IsEmpty()))
                 continue;
             if (record.impostor_pbr && card_layer_pass)
                 continue;
@@ -2140,6 +2334,21 @@ namespace hgl::ecs
             if (shadow_pass && use_card_shadow && card_shadow_partition_enabled_)
                 continue;
             const scene::ssbo::InstanceTransformBatchConfig &cfg = batch.GetConfig();
+            scene::InstanceDrawSourceView gpu_draw_source{};
+            if (gpu_indirect)
+            {
+                if (pass_kind != kInstancePassColor
+                 || shadow_pass || card_layer_pass
+                 || record.impostor_pbr
+                 || record.coverage_mode == InstanceCoverageMode::AlphaBlend
+                 || ReadShadowState(record).shadow_receive
+                 || ReadShadowState(record).shadow_only
+                 || cfg.orientation != scene::ssbo::InstanceOrientationMode::World
+                 || cfg.size != scene::ssbo::InstanceSizeMode::World
+                 || !ResolveGpuIndirectSource(record, pass_kind, build_frame_serial,
+                                               gpu_draw_source))
+                    continue;
+            }
             if (shadow_pass && !use_card_shadow
              && RequiresReferenceObservationCamera(record, cfg)
              && !has_reference_camera)
@@ -2227,7 +2436,7 @@ namespace hgl::ecs
                         continue;
                     }
                 }
-                else
+                else if (!gpu_indirect)
                 {
                     const uint32_t invalid_index = batch.FindInvalidTextureLayer(layer_count);
                     if (invalid_index != scene::InstanceBatch::InvalidInstanceIndex)
@@ -2296,12 +2505,18 @@ namespace hgl::ecs
                 }
             }
 
-            if (!batch.UploadToGPU(buffer_manager_, record.name.c_str(), frame_slot))
-                continue;
-
             scene::InstanceDrawSourceView draw_source{};
-            if (!batch.GetDrawSource(buffer_manager_, frame_slot, draw_source))
-                continue;
+            if (gpu_indirect)
+            {
+                draw_source = gpu_draw_source;
+            }
+            else
+            {
+                if (!batch.UploadToGPU(buffer_manager_, record.name.c_str(), frame_slot))
+                    continue;
+                if (!batch.GetDrawSource(buffer_manager_, frame_slot, draw_source))
+                    continue;
+            }
 
             uint64_t draw_addr = draw_source.device_address;
             BufferHandle draw_handle = draw_source.buffer;
@@ -2310,6 +2525,8 @@ namespace hgl::ecs
             bool owner_rows_compacted = false;
             const bool alpha_blend = !shadow_pass && !card_layer_pass
                                   && record.coverage_mode == InstanceCoverageMode::AlphaBlend;
+            if (!gpu_indirect)
+            {
             if (use_card_shadow)
             {
                 const auto validation = scene::render::ValidateCardShadowProxyConfig(EnsureShadowState(record).card_shadow_proxy);
@@ -2628,14 +2845,23 @@ namespace hgl::ecs
                 draw_count = source_count;
                 EnsureAlphaSortState(record).warned_alpha_sort = false;
             }
-            record.draw_source.buffer = draw_handle;
-            record.draw_source.device_address = draw_addr;
-            record.draw_source.instance_count = draw_count;
+            } // !gpu_indirect
+            if (gpu_indirect)
+                record.draw_source = draw_source;
+            else
+            {
+                record.draw_source.buffer = draw_handle;
+                record.draw_source.device_address = draw_addr;
+                record.draw_source.instance_count = draw_count;
+            }
+            record.gpu_source_generation[pass_kind] = draw_source.source_generation;
+            record.gpu_source_topology_generation[pass_kind] = draw_source.topology_generation;
+            record.gpu_source_frame_serial[pass_kind] = draw_source.frame_serial;
 
             // Build per-instance material rows carrying stable receiver owners.
             // Rows follow the final draw order (compacted rows keep their
             // source instance identities); card proxy rows preserve batch order.
-            if (draw_count != 0u)
+            if (!gpu_indirect && draw_count != 0u)
             {
                 const uint32_t owner_count = draw_count;
                 const bool use_compact_owners = owner_rows_compacted
@@ -2721,6 +2947,26 @@ namespace hgl::ecs
             if (record.draw_param_row_id[pass_kind] == 0u)
                 continue;
 
+            if (gpu_indirect)
+            {
+                const uint32_t segment_count = draw_source.indirect_command_count;
+                if (segment_count == 0u
+                 || gpu_command_cursor > kMaxGpuSegmentCommands - segment_count)
+                {
+                    continue;
+                }
+                record.gpu_command_slot[pass_kind] = gpu_command_cursor;
+                record.gpu_command_count[pass_kind] = segment_count;
+                for (uint32_t seg = 0u; seg < segment_count; ++seg)
+                {
+                    const uint32_t slot = gpu_command_cursor + seg;
+                    gpu_segment_commands[slot].geometry_id = record.draw_param_row_id[pass_kind];
+                    gpu_segment_commands[slot].first_instance =
+                        seg * draw_source.indirect_rows_per_segment;
+                }
+                gpu_command_cursor += segment_count;
+            }
+
             if (textured)
             {
                 bindings[i] = {};
@@ -2743,11 +2989,20 @@ namespace hgl::ecs
 
             commands[i].geometry_id = record.draw_param_row_id[pass_kind];
             commands[i].first_instance = 0u;
+            if (gpu_indirect
+             && (!record.gpu_indirect_binding.cull->PublishModelBatchGpuDrawable(
+                    pass_kind,
+                    record.gpu_indirect_binding.entity_index,
+                    gpu_draw_source.source_generation,
+                    gpu_draw_source.draw_version)
+              || gpu_draw_source.draw_version == 0u))
+                continue;
             record.draw_ready = true;
             any_visible = true;
         }
         command_gpu->Unmap();
         binding_gpu->Unmap();
+        gpu_segment_command_gpu->Unmap();
 
         if (!any_visible)
             return;
@@ -2813,9 +3068,12 @@ namespace hgl::ecs
         const uint64_t addr_world = context_->GPUResources().GetWorldAddressesAddress();
         vk::GPUBuffer *command_gpu = mesh_draw_commands_ ? mesh_draw_commands_->GetGPUBuffer() : nullptr;
         vk::GPUBuffer *binding_gpu = texture_bindings_ ? texture_bindings_->GetGPUBuffer() : nullptr;
-        if (!command_gpu || !binding_gpu)
+        vk::GPUBuffer *gpu_segment_command_gpu =
+            gpu_segment_commands_ ? gpu_segment_commands_->GetGPUBuffer() : nullptr;
+        if (!command_gpu || !binding_gpu || !gpu_segment_command_gpu)
             return;
         const uint64_t binding_gpu_addr = device_->GetBufferDeviceAddressAligned16(binding_gpu->GetVkDeviceBuffer());
+        const uint32_t render_frame_serial = context_->Runner().FrameCache().frame_serial;
 
         const uint32_t ring_slots = scene::InstanceBatch::kGPURingSlotCount;
         const uint32_t batch_slots = static_cast<uint32_t>(batches_.GetCount());
@@ -2834,7 +3092,11 @@ namespace hgl::ecs
                 continue;
             if (ReadShadowState(record).shadow_projection_only && !shadow_pass)
                 continue;
-            if (!record.enabled || !record.draw_ready || record.batch.IsEmpty() || record.draw_param_row_id[pass_kind] == 0u)
+            if (!record.enabled || !record.draw_ready || record.draw_param_row_id[pass_kind] == 0u)
+                continue;
+            const bool indirect_draw = record.draw_source.IsIndirectValid()
+                && record.gpu_indirect_binding.cull != nullptr;
+            if (!indirect_draw && (record.batch.IsEmpty() || !record.draw_source.IsDirectValid()))
                 continue;
 
             const uint32_t frame_slot = record.frame_slot;
@@ -2845,8 +3107,25 @@ namespace hgl::ecs
             // (or the full raw buffer when no instances were removed).
             const scene::InstanceDrawSourceView &draw_source = record.draw_source;
             const BufferHandle instance_handle = draw_source.buffer;
-            if (!draw_source.IsDirectValid())
-                continue;
+            if (indirect_draw)
+            {
+                scene::InstanceDrawSourceView live_source{};
+                if (pass_kind != kInstancePassColor
+                 || record.gpu_source_frame_serial[pass_kind] != render_frame_serial
+                 || record.gpu_source_generation[pass_kind] != draw_source.source_generation
+                 || record.gpu_source_topology_generation[pass_kind] != draw_source.topology_generation
+                 || record.gpu_command_slot[pass_kind] == UINT32_MAX
+                 || record.gpu_command_count[pass_kind] != draw_source.indirect_command_count
+                 || !ResolveGpuIndirectSource(record, pass_kind, render_frame_serial, live_source)
+                 || live_source.source_generation != draw_source.source_generation
+                 || live_source.topology_generation != draw_source.topology_generation
+                 || live_source.device_address != draw_source.device_address
+                 || live_source.indirect_address != draw_source.indirect_address
+                 || live_source.indirect_offset != draw_source.indirect_offset
+                 || live_source.indirect_command_count != draw_source.indirect_command_count
+                 || live_source.row_capacity != draw_source.row_capacity)
+                    continue;
+            }
 
             const scene::ssbo::InstanceTransformBatchConfig &cfg = record.batch.GetConfig();
             bool card_shadow = false;
@@ -3137,8 +3416,14 @@ namespace hgl::ecs
                 continue;
             if (!detail::RecordGeometryReadUses(cmd, geometry))
                 continue;
-            if (!detail::RecordBufferReadUse(cmd, mesh_draw_commands_->GetResourceIdentity(),
-                                             "Instance:mesh_draw_commands"))
+            if (indirect_draw)
+            {
+                if (!detail::RecordBufferReadUse(cmd, gpu_segment_commands_->GetResourceIdentity(),
+                                                 "Instance:gpu_segment_commands"))
+                    continue;
+            }
+            else if (!detail::RecordBufferReadUse(cmd, mesh_draw_commands_->GetResourceIdentity(),
+                                                  "Instance:mesh_draw_commands"))
                 continue;
             if (textured && !detail::RecordBufferReadUse(cmd, texture_bindings_->GetResourceIdentity(),
                                                          "Instance:texture_binding"))
@@ -3147,12 +3432,44 @@ namespace hgl::ecs
             vk::BufferBorrow instance_borrow = buffer_manager_->BorrowDeviceBuffer(instance_handle);
             if (!instance_borrow)
                 continue;
-            if (!detail::RecordBufferReadUse(cmd, instance_borrow->GetResourceIdentity(),
-                                             "Instance:transform_buffer"))
+            auto record_consumer_read = [cmd](const vk::ResourceIdentity &identity,
+                                               const char *what) -> bool
+            {
+                if (!vk::IsUsableResourceIdentity(identity))
+                    return false;
+                vk::ResourceLease lease;
+                const vk::FrameDiag diag = cmd->RecordConsumerReadUse(identity, lease);
+                if (!diag.Ok() && diag.status != vk::FrameSubmitStatus::Already)
+                {
+                    MLogErrorF(ECSInstance,"[InstanceRenderPipeline] {} 消费者用途登记被拒({})",
+                               what ? what : "buffer", diag.reason ? diag.reason : "unknown");
+                    return false;
+                }
+                return true;
+            };
+            vk::BufferBorrow indirect_borrow;
+            if (indirect_draw)
+            {
+                indirect_borrow = buffer_manager_->BorrowDeviceBuffer(draw_source.indirect_buffer);
+                if (!indirect_borrow
+                 || !record_consumer_read(indirect_borrow->GetResourceIdentity(),
+                                          "Instance:gpu_indirect_commands"))
+                    continue;
+            }
+            if (indirect_draw)
+            {
+                if (!record_consumer_read(instance_borrow->GetResourceIdentity(),
+                                          "Instance:gpu_proxy_rows"))
+                    continue;
+            }
+            else if (!detail::RecordBufferReadUse(cmd, instance_borrow->GetResourceIdentity(),
+                                                  "Instance:transform_buffer"))
                 continue;
 
             const bool requires_material_rows = card_layer_pass
                 || (!shadow_pass && ReadShadowState(record).shadow_receive);
+            if (indirect_draw && requires_material_rows)
+                continue;
             if (requires_material_rows
              && (record.material_rows_addr[pass_kind] == 0u
               || !record.material_rows_slots[pass_kind].IsValid()))
@@ -3179,6 +3496,14 @@ namespace hgl::ecs
                                            vk::ResourceUsage::Read).Ok())
                 continue;
 
+            VkBuffer indirect_vk = VK_NULL_HANDLE;
+            if (indirect_draw)
+            {
+                indirect_vk = buffer_manager_->GetDeviceVkBuffer(draw_source.indirect_buffer);
+                if (indirect_vk == VK_NULL_HANDLE)
+                    continue;
+            }
+
             cmd->BindPipeline(draw_pipeline);
             cmd->ApplyPipelineState(*draw_config);
             gc->BindGlobalDescriptorSets(cmd, draw_program->GetPipelineLayout());
@@ -3187,17 +3512,39 @@ namespace hgl::ecs
             const uint64_t texture_binding_addr = textured
                 ? binding_gpu_addr + ring_row * sizeof(InstanceTextureBindingGpu)
                 : 0ul;
+            vk::GPUBuffer *draw_command_pool = command_gpu;
+            VkDeviceSize draw_command_offset = ring_row * sizeof(::hgl::mtl::MeshDrawCommand);
+            if (indirect_draw)
+            {
+                const uint64_t gpu_slot_base =
+                    static_cast<uint64_t>(frame_slot * kPassKindCount + pass_kind)
+                    * kMaxGpuSegmentCommands;
+                draw_command_pool = gpu_segment_command_gpu;
+                draw_command_offset =
+                    (gpu_slot_base + record.gpu_command_slot[pass_kind])
+                    * sizeof(::hgl::mtl::MeshDrawCommand);
+            }
 
             scene::PushRootAddresses(
                 cmd, device_, draw_program->GetPipelineLayout(),
                 addr_global, addr_world,
-                command_gpu, nullptr, nullptr, nullptr, texture_binding_addr,
+                draw_command_pool, nullptr, nullptr, nullptr, texture_binding_addr,
                 nullptr, nullptr, nullptr, active_cam_row,
-                ring_row * sizeof(::hgl::mtl::MeshDrawCommand),
+                draw_command_offset,
                 0, 0,
                 static_cast<uint32_t>(::hgl::shader::contract::DrawPassFlag::EnableMeshletHiz),
                 record.material_rows_addr[pass_kind],
                 reference_cam_row);
+
+            if (indirect_draw)
+            {
+                cmd->DrawMeshTasksIndirect(
+                    indirect_vk,
+                    draw_source.indirect_offset,
+                    draw_source.indirect_command_count,
+                    sizeof(VkDrawMeshTasksIndirectCommandEXT));
+                continue;
+            }
 
             const uint32_t instance_count = draw_source.instance_count;
             if (instance_count == 0u)
@@ -3291,6 +3638,12 @@ namespace hgl::ecs
         {
             vk::BufferLifecycleAccess::Destroy(mesh_draw_commands_);
             mesh_draw_commands_ = nullptr;
+        }
+
+        if (gpu_segment_commands_)
+        {
+            vk::BufferLifecycleAccess::Destroy(gpu_segment_commands_);
+            gpu_segment_commands_ = nullptr;
         }
 
         if (texture_bindings_)

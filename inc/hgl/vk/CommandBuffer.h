@@ -124,6 +124,11 @@ public:
         return use_set.AddUseWithDeps(key,usage,deps,dep_count,out_lease);
     }
 
+    FrameDiag RecordConsumerReadUse(const ResourceIdentity &key,ResourceLease &out_lease)
+    {
+        return use_set.AddConsumerReadUse(key,out_lease);
+    }
+
     /**
      * rh6-compute：dispatch 前登记本命令单元在 compute 阶段读写的资源用途（状态门版）。
      *

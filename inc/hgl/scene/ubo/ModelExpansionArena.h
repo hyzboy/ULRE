@@ -99,14 +99,28 @@ namespace hgl::scene
     inline constexpr uint32_t kModelBatchExtensionVersionMask = 0xFFFFu;
     inline constexpr uint32_t kModelBatchExtensionVersion = 1u;
     inline constexpr uint32_t kModelBatchExtensionFlagValid = 1u << 16;
+    /// Independent graphics-consumable qualification for the same submission
+    /// version. Only published after material/pipeline/texture/row/command
+    /// preparation succeeds; expansion never infers takeover from Valid alone.
+    inline constexpr uint32_t kModelBatchExtensionFlagDrawable = 1u << 17;
 
     /// Tail table row: only consumed when kModelBatchDescFlagHasExtension is set.
+    /// `reserved` stores decision_offset in the low 32 bits and the nonzero
+    /// submission version stamp in the high 32 bits.
     struct alignas(16) ModelBatchExtensionDesc
     {
         uint64_t decision_addr = 0u;
         uint32_t max_rows = 0u;
         uint32_t version_flags = 0u;
         uint64_t reserved = 0u;
+
+        uint32_t GetDecisionOffset() const { return static_cast<uint32_t>(reserved); }
+        uint32_t GetSubmissionVersion() const { return static_cast<uint32_t>(reserved >> 32u); }
+        void SetQualification(uint32_t decision_offset, uint32_t submission_version)
+        {
+            reserved = static_cast<uint64_t>(decision_offset)
+                     | (static_cast<uint64_t>(submission_version) << 32u);
+        }
     };
 
     static_assert(sizeof(ModelBatchEntityDesc) == 32, "ModelBatchEntityDesc must be 32 bytes");
@@ -130,11 +144,14 @@ namespace hgl::scene
         uint32_t flags = 0u;
         float screen_ratio = 0.0f;
         uint32_t weight_q9 = 511u;
-        uint32_t history_state = 0u;
+        uint32_t history_state = 0u; ///< low 2 bits history state, high 30 bits submission version
         uint32_t reserved = 0u;
     };
     static_assert(sizeof(ModelBatchDecision) == 32 && alignof(ModelBatchDecision) == 16,
                   "ModelBatchDecision must be 16B aligned and 32 bytes");
+    inline constexpr uint32_t kModelBatchDecisionHistoryStateMask = 0x3u;
+    inline constexpr uint32_t kModelBatchDecisionVersionShift = 2u;
+    inline constexpr uint32_t kModelBatchDecisionVersionMask = 0x3FFFFFFFu;
 
     /// Per-pass GPU model-batch output capacities. All regions are sized from
     /// these constants at device-buffer creation time; the CPU planner uses
@@ -245,7 +262,7 @@ namespace hgl::scene
         float view_position[4] = {};
         float view_forward[4] = {};
         uint32_t view_projection_type = 0u; ///< 0 perspective, 1 orthographic
-        uint32_t reserved4 = 0u;
+        uint32_t submission_version = 0u;   ///< nonzero stamp matching drawable qualification
         uint32_t reserved5 = 0u;
         uint32_t reserved6 = 0u;
     };
@@ -256,6 +273,7 @@ namespace hgl::scene
     static_assert(offsetof(ModelBatchClassifyParams, view_position) == 272u);
     static_assert(offsetof(ModelBatchClassifyParams, view_forward) == 288u);
     static_assert(offsetof(ModelBatchClassifyParams, view_projection_type) == 304u);
+    static_assert(offsetof(ModelBatchClassifyParams, submission_version) == 308u);
     static_assert(sizeof(ModelExpansionArena) == 144, "ModelExpansionArena must be 144 bytes");
     static_assert(offsetof(ModelExpansionArena, cluster_lod_early_addr) == 96);
     static_assert(offsetof(ModelExpansionArena, cluster_lod_late_addr) == 104);
@@ -318,6 +336,14 @@ namespace hgl::scene
         static_cast<uint32_t>(hgl::shader::contract::ArenaPassCount::Passes)
         * kModelExpansionBucketBaseRowsPerPass;
     inline constexpr uint32_t kModelExpansionBatchDescCount = kModelExpansionMaxBucketBaseRows;
+
+    /// Shader derives the extension table address from batch_entity_desc_addr.
+    /// Keep this ABI distance in sync with MODEL_BATCH_EXTENSION_TABLE_OFFSET_FROM_DESC.
+    inline constexpr uint64_t kModelBatchExtensionTableOffsetFromDesc =
+        static_cast<uint64_t>(kModelExpansionBatchDescCount) * 32u
+        + static_cast<uint64_t>(kModelExpansionBatchMatrixCapacity) * (64u + 16u);
+    static_assert(kModelBatchExtensionTableOffsetFromDesc == 7864320u,
+                  "extension table distance ABI changed; update GLSL constant");
 
     /// 实体未分配模板素材桶组时的哨兵值（表初值 / CPU 允许显式写入）
     inline constexpr uint32_t kModelExpansionInvalidBucketBase = 0xFFFFFFFFu;

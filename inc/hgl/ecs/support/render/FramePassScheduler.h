@@ -37,6 +37,7 @@ namespace hgl::ecs
         using PassSetupFn = bool (*)(FramePassScheduler &, void *);
         using ComputeRecordFn = bool (*)(vk::RenderCmdBuffer *, void *);
         using GraphicsRecordFn = bool (*)(vk::RenderCmdBuffer *, void *);
+        using GraphicsBeforeRenderingFn = bool (*)(vk::RenderCmdBuffer *, void *);
 
     public:
         /**
@@ -88,6 +89,7 @@ namespace hgl::ecs
             SetupNotClosed,           ///< 仍在收集 setup
             ReentryWithoutReset,      ///< 未 ResetFrame 就再次 Execute
             ApplyResourcesFailed,     ///< 资源转换/屏障发射失败
+            BeforeGraphicsRecordFailed, ///< 图形前置记录失败（render scope 之外）
             BeginRenderingFailed,     ///< 无法进入 rendering scope
             GraphicsRecordFailed,     ///< 图形录制回调失败
             ComputeRecordFailed,      ///< compute 录制回调失败
@@ -178,6 +180,8 @@ namespace hgl::ecs
             ComputeRecordFn compute_record = nullptr;
             GraphicsRecordFn graphics_record = nullptr;
             void *user_data = nullptr;
+            GraphicsBeforeRenderingFn before_rendering = nullptr;
+            void *before_rendering_user_data = nullptr;
             uint32_t texture_use_begin = 0;
             uint32_t texture_use_count = 0;
             uint32_t buffer_use_begin = 0;
@@ -555,7 +559,9 @@ namespace hgl::ecs
                              const vk::RenderPassOptions &options,
                              PassSetupFn setup,
                              GraphicsRecordFn record,
-                             void *user_data = nullptr);
+                             void *user_data = nullptr,
+                             GraphicsBeforeRenderingFn before_rendering = nullptr,
+                             void *before_rendering_user_data = nullptr);
 
         bool Execute(vk::RenderCmdBuffer *cmd);
 

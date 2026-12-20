@@ -7,6 +7,7 @@
 #include<hgl/ecs/core/render/ShaderProgramPipelineKey.h>
 #include<hgl/mtl/ShaderBufferSources.h>
 #include<hgl/scene/ubo/ModelExpansionArena.h>
+#include<hgl/scene/impostor/ImpostorDemandConsumer.h>
 #include<hgl/shader/contract/GpuCullContract.h>
 #include<hgl/log/Log.h>
 
@@ -215,6 +216,27 @@ int main()
             && offsetof(hgl::scene::ModelBatchClassifyParams,row_capacity)==240u
             && offsetof(hgl::scene::ModelBatchClassifyParams,command_groups_x)==256u
             && hgl::scene::ModelBatchClassifyParams{}.command_groups_x==1u
+            && sizeof(hgl::scene::impostor::ImpostorDemandHeader)==64u
+            && sizeof(hgl::scene::impostor::ImpostorDemandPacket)==320u
+            && alignof(hgl::scene::impostor::ImpostorDemandPacket)==16u
+            && offsetof(hgl::scene::impostor::ImpostorDemandPacket,words)==64u
+            && hgl::scene::impostor::kImpostorDemandMaxPackets==16u
+            && hgl::scene::impostor::kImpostorDemandMaxLayers==2048u
+            && hgl::scene::impostor::kImpostorDemandFrameBytes==5120u
+            && hgl::scene::impostor::PlanImpostorDemandSlots(0u,99u).count==0u
+            && hgl::scene::impostor::PlanImpostorDemandSlots(3u,99u).count==3u
+            && hgl::scene::impostor::PlanImpostorDemandSlots(3u,99u).next_rotation==0u
+            && hgl::scene::impostor::PlanImpostorDemandSlots(20u,0u).count==16u
+            && hgl::scene::impostor::PlanImpostorDemandSlots(20u,0u).start==0u
+            && hgl::scene::impostor::PlanImpostorDemandSlots(20u,0u).next_rotation==16u
+            && hgl::scene::impostor::PlanImpostorDemandSlots(20u,16u).start==16u
+            && hgl::scene::impostor::PlanImpostorDemandSlots(20u,16u).next_rotation==12u
+            && hgl::scene::impostor::PlanImpostorDemandSlots(20u,12u).count==16u
+            && offsetof(hgl::scene::ModelBatchClassifyParams,submission_version)==308u
+            && hgl::scene::kModelBatchExtensionTableOffsetFromDesc==7864320u
+            && hgl::scene::kModelBatchExtensionFlagDrawable==(1u<<17)
+            && hgl::scene::kModelBatchDecisionVersionShift==2u
+            && hgl::scene::kModelBatchDecisionHistoryStateMask==3u
             && hgl::scene::kModelBatchGpuCounterCount
                 == hgl::scene::kModelBatchGpuMaxClassifyBatches * hgl::scene::kModelBatchGpuCountersPerRequest
             && hgl::scene::kModelBatchGpuCountersPerRequest==2u
@@ -360,7 +382,130 @@ int main()
                 && limited_usage.segments == 1u,
                    "decision, proxy and segment regions must reject overflow without mutating usage"))
             return 1;
+        // C6a: every bounded output stream rejects short buffers without
+        // consuming budget or truncating the batch.
+        const auto rejects_short = [](uint32_t instance_count, uint32_t parts,
+                                      auto adjust) -> bool
+        {
+            hgl::ecs::ModelBatchOutputEnvelope env{};
+            hgl::ecs::ModelBatchOutputUsage usage{};
+            adjust(env);
+            const auto result = hgl::ecs::PlanModelBatchOutput(instance_count, parts, env, usage);
+            return result.result == hgl::ecs::ModelBatchReserveResult::CapacityExceeded
+                && !result.model_drawable && !result.proxy_drawable
+                && usage.instance_rows == 0u && usage.decision_rows == 0u
+                && usage.proxy_rows == 0u && usage.segments == 0u;
+        };
+        const bool short_streams =
+            rejects_short(2u, 3u, [](hgl::ecs::ModelBatchOutputEnvelope &e) { e.max_instance_rows = 5u; })
+         && rejects_short(2u, 3u, [](hgl::ecs::ModelBatchOutputEnvelope &e) { e.max_l2w_rows = 5u; })
+         && rejects_short(2u, 3u, [](hgl::ecs::ModelBatchOutputEnvelope &e) { e.max_material_rows = 5u; })
+         && rejects_short(2u, 3u, [](hgl::ecs::ModelBatchOutputEnvelope &e) { e.max_custom_rows = 5u; })
+         && rejects_short(2u, 3u, [](hgl::ecs::ModelBatchOutputEnvelope &e) { e.max_decision_rows = 1u; })
+         && rejects_short(2u, 3u, [](hgl::ecs::ModelBatchOutputEnvelope &e) { e.max_proxy_rows = 1u; })
+         && rejects_short(6u, 1u, [](hgl::ecs::ModelBatchOutputEnvelope &e)
+                             { e.max_indirect_rows_per_segment = 2u; e.max_segments = 2u; })
+         && rejects_short(2u, 1u, [](hgl::ecs::ModelBatchOutputEnvelope &e) { e.max_indirect_rows_per_segment = 0u; })
+         && rejects_short(2u, 1u, [](hgl::ecs::ModelBatchOutputEnvelope &e) { e.max_proxy_rows = 0u; });
+        if (!Check(short_streams,
+                "model batch output planner rejects each short output stream without partial reservation"))
+            return 1;
         GLogInfo("[TestCullOutputStreamContract] model batch output planner checks passed");
+    }
+
+    {
+        using namespace hgl::scene::impostor;
+        auto make_packet = [](uint64_t source, uint64_t view, uint64_t topology,
+                              uint64_t binding, uint64_t sequence, uint32_t layer,
+                              bool requested) -> ImpostorDemandPacket
+        {
+            ImpostorDemandPacket packet{};
+            packet.header.source_key = source;
+            packet.header.view_identity = view;
+            packet.header.topology_generation = topology;
+            packet.header.binding_generation = binding;
+            packet.header.sequence_generation = sequence;
+            packet.header.layer_count = 64u;
+            if (requested)
+            {
+                packet.words[layer >> 5u] |= 1u << (layer & 31u);
+                packet.header.requested_count = 1u;
+                packet.header.flags = kImpostorDemandFlagRequested;
+            }
+            return packet;
+        };
+
+        ImpostorDemandConsumer consumer;
+        ImpostorDemandPacket first[2] = {
+            make_packet(11u, 101u, 1u, 1u, 10u, 3u, true),
+            make_packet(22u, 102u, 1u, 1u, 11u, 5u, true) };
+        bool demand_ok = Check(consumer.ApplyRound(first, 2u)
+                && consumer.GetEntryCount() == 2u
+                && consumer.Find(11u, 101u) && consumer.Find(11u, 101u)->IsRequested(3u)
+                && consumer.Find(22u, 102u) && consumer.Find(22u, 102u)->IsRequested(5u),
+                "demand consumer commits a complete first round");
+        ImpostorDemandPacket update[1] = {
+            make_packet(11u, 101u, 1u, 1u, 12u, 4u, true) };
+        demand_ok = Check(consumer.ApplyRound(update, 1u)
+                && consumer.Find(11u, 101u)->header.sequence_generation == 12u
+                && consumer.Find(11u, 101u)->IsRequested(4u)
+                && !consumer.Find(11u, 101u)->IsRequested(3u)
+                && consumer.Find(22u, 102u)->IsRequested(5u),
+                "missing packets preserve older per-source/view demand") && demand_ok;
+        ImpostorDemandPacket empty[1] = {
+            make_packet(11u, 101u, 1u, 1u, 13u, 0u, false) };
+        demand_ok = Check(consumer.ApplyRound(empty, 1u)
+                && consumer.Find(11u, 101u)->header.sequence_generation == 13u
+                && !consumer.Find(11u, 101u)->IsRequested(4u)
+                && consumer.Find(22u, 102u)->IsRequested(5u),
+                "explicit empty packet replaces only its own demand") && demand_ok;
+        ImpostorDemandPacket mixed_bad[2] = {
+            make_packet(11u, 101u, 1u, 1u, 14u, 7u, true),
+            make_packet(22u, 102u, 1u, 1u, 9u, 6u, true) };
+        demand_ok = Check(!consumer.ApplyRound(mixed_bad, 2u)
+                && consumer.Find(11u, 101u)->header.sequence_generation == 13u
+                && consumer.Find(22u, 102u)->header.sequence_generation == 11u,
+                "stale packet rejects the whole round without partial update") && demand_ok;
+        ImpostorDemandPacket duplicate = make_packet(11u, 101u, 1u, 1u, 13u, 8u, true);
+        demand_ok = Check(!consumer.ApplyRound(&duplicate, 1u),
+                "duplicate/out-of-order sequence is rejected") && demand_ok;
+        ImpostorDemandPacket corrupt = make_packet(11u, 101u, 1u, 1u, 20u, 8u, true);
+        corrupt.header.requested_count = 2u;
+        demand_ok = Check(!consumer.ApplyRound(&corrupt, 1u)
+                && consumer.Find(11u, 101u)->header.sequence_generation == 13u,
+                "corrupt bitmap/header rejects the round") && demand_ok;
+        demand_ok = Check(consumer.InvalidateSource(11u)
+                && consumer.Find(11u, 101u) == nullptr
+                && consumer.Find(22u, 102u) != nullptr,
+                "source invalidation removes only that source") && demand_ok;
+        ImpostorDemandPacket old_after_invalidate =
+            make_packet(11u, 101u, 1u, 1u, 13u, 3u, true);
+        demand_ok = Check(!consumer.ApplyRound(&old_after_invalidate, 1u)
+                && consumer.Find(11u, 101u) == nullptr,
+                "invalidated old sequence cannot resurrect demand") && demand_ok;
+        ImpostorDemandPacket newer_after_invalidate =
+            make_packet(11u, 101u, 1u, 1u, 14u, 3u, true);
+        demand_ok = Check(consumer.ApplyRound(&newer_after_invalidate, 1u)
+                && consumer.Find(11u, 101u) != nullptr,
+                "new sequence after invalidation is accepted") && demand_ok;
+
+        ImpostorDemandPacket multi_view[3] = {
+            make_packet(11u, 101u, 1u, 1u, 20u, 1u, true),
+            make_packet(11u, 201u, 1u, 1u, 21u, 2u, true),
+            make_packet(22u, 102u, 1u, 1u, 22u, 5u, true) };
+        ImpostorDemandPacket moved_source =
+            make_packet(11u, 101u, 1u, 2u, 23u, 9u, true);
+        demand_ok = Check(consumer.ApplyRound(multi_view, 3u)
+                && consumer.ApplyRound(&moved_source, 1u)
+                && consumer.Find(11u, 101u)->header.binding_generation == 2u
+                && consumer.Find(11u, 101u)->IsRequested(9u)
+                && consumer.Find(11u, 201u) == nullptr
+                && consumer.Find(22u, 102u) != nullptr
+                && consumer.Find(22u, 102u)->header.binding_generation == 1u,
+                "content move invalidates only that source's old version") && demand_ok;
+        if (!Check(demand_ok, "demand consumer transaction contract"))
+            return 1;
+        GLogInfo("[TestCullOutputStreamContract] demand consumer round/invalidation checks passed");
     }
 
     GLogInfo("[TestCullOutputStreamContract] stream, phase, push-constant, and arena ABI contracts passed");

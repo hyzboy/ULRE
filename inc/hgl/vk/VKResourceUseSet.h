@@ -179,6 +179,7 @@ public:
         ResourceUsage usage          = ResourceUsage::Read;
         uint32_t      epoch          = 0;      ///< 槽代际（防 ABA）
         uint32_t      reuse_count    = 0;      ///< Read 复用次数
+        uint32_t      consumer_reads = 0;      ///< 同命令单元向既有 Write 追加的后续消费者读
         uint32_t      dep_count      = 0;      ///< deps[] 已用项
         uint32_t      closure_count  = 0;      ///< 依赖闭包规模（含自身）
         uint32_t      submit_count   = 0;      ///< 已绑定提交次数
@@ -426,6 +427,14 @@ public:
     FrameDiag AddUseWithDeps(const ResourceIdentity &key,ResourceUsage usage,
                              const ResourceIdentity *deps,uint32_t dep_count,
                              ResourceLease &out_lease);
+
+    /**
+     * 在同命令单元已登记的 Write 用途之后追加一个显式同步的消费者 Read。
+     * 用于 compute 写入后由后续 draw-indirect / shader 消费的同一命令缓冲：
+     * 写租约已保活该资源，调用方必须已在命令流中建立内存依赖。未找到既有
+     * Write 时拒绝（不创建新槽、不隐式修改事务租约）。
+     */
+    FrameDiag AddConsumerReadUse(const ResourceIdentity &key,ResourceLease &out_lease);
 
     /**
      * primary 执行 secondary（`vkCmdExecuteCommands`）：把 secondary 已录制的用途

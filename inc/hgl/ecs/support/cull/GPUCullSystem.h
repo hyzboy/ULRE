@@ -21,11 +21,13 @@
 #include <hgl/ecs/support/cull/PartHistoryVisibilityBuffer.h>
 #include <hgl/ecs/support/cull/ClusterLodSelection.h>
 #include <hgl/scene/ubo/ModelExpansionArena.h>
+#include <hgl/scene/impostor/ImpostorDemand.h>
 #include<hgl/scene/ssbo/InstanceTransform.h>
 #include <hgl/mtl/DebugViewMode.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/ecs/support/cull/HZBDiagnosticHistoryGate.h>
 #include <hgl/vk/VkFwd.h>
+#include <hgl/vk/VKSubmissionToken.h>
 
 namespace hgl::scene
 {
@@ -373,8 +375,33 @@ namespace hgl::ecs
             uint64_t counter_addr = 0u;
             uint64_t history_addr = 0u;
         };
+        /// Managed frame/pass-scoped indirect draw source for one classified batch.
+        /// Rows are compacted proxy rows; commands are finalized by the GPU pass.
+        struct ModelBatchGpuDrawSource
+        {
+            BufferHandle row_buffer{};
+            BufferHandle command_buffer{};
+            uint64_t row_address = 0u;
+            uint64_t command_address = 0u;
+            uint64_t indirect_offset = 0u;
+            uint32_t row_capacity = 0u;
+            uint32_t command_count = 0u;
+            uint32_t rows_per_segment = 0u;
+            uint32_t pass_index = 0u;
+            uint32_t frame_slot = 0u;
+            uint64_t source_generation = 0u;
+            uint32_t draw_version = 0u;
+            uint64_t topology_generation = 0u;
+            uint64_t view_identity = 0u;
+            uint64_t history_key = 0u;
+            uint64_t frame_serial = 0u;
+        };
         bool IsModelBatchGpuOutputReady() const { return model_batch_output_ready_; }
         ModelBatchGpuOutputRegion GetModelBatchGpuOutputRegion(uint32_t slot, uint32_t pass) const;
+        /// Resolves the current frame/pass binding for indirect draw consumption.
+        /// Returns false on invalidation, frame/pass mismatch or an unprepared region.
+        bool GetModelBatchGpuDrawSource(uint32_t pass_index, uint32_t entity_index,
+                                        ModelBatchGpuDrawSource &out) const;
         /// Commit or discard the read/write history swap after the main cull
         /// command buffer's real queue submission result is known.
         void NotifyMainCullSubmitted(bool submission_succeeded);
@@ -382,7 +409,13 @@ namespace hgl::ecs
         /// entity_index and sets the HasExtension flag. Rejects invalid pass,
         /// absent batch, or an unprepared output region (fail-closed).
         bool BindModelBatchGpuOutput(uint32_t pass_index, uint32_t entity_index,
-                                     const ModelBatchOutputReservation &reservation);
+                                     const ModelBatchOutputReservation &reservation,
+                                     uint32_t *out_submission_version = nullptr);
+        /// Publishes the independent graphics-consumable qualification for the
+        /// exact live binding generation. Expansion may consume decisions only
+        /// after this succeeds for the same submission version.
+        bool PublishModelBatchGpuDrawable(uint32_t pass_index, uint32_t entity_index,
+                                          uint64_t source_generation, uint32_t draw_version);
         /// Retrieves the latest bound reservation for one batch slot (D4 diagnostics).
         bool GetModelBatchGpuReservation(uint32_t pass_index, uint32_t entity_index,
                                          ModelBatchOutputReservation &out) const;
@@ -394,13 +427,33 @@ namespace hgl::ecs
         bool SetModelBatchClassifyParams(uint32_t pass_index, uint32_t entity_index,
                                          const scene::ModelBatchClassifyParams &params,
                                          const uint32_t *ready_bitmap_words = nullptr,
-                                         BufferHandle view_meta_handle = {});
+                                         BufferHandle view_meta_handle = {},
+                                         const scene::impostor::ImpostorDemandSource *demand = nullptr);
+        /// Number of demand packet slots assigned in the latest classified frame.
+        uint32_t GetModelBatchDemandSelectedCount(uint32_t slot = 0u) const
+        {
+            return slot < kCullSubmissionSlots ? model_batch_demand_selected_[slot] : 0u;
+        }
+        /// Diagnostic readback of one bounded demand packet (<=16 per frame, 320B each).
+        bool ReadbackModelBatchDemandPacket(uint32_t slot, uint32_t packet_index,
+                                            scene::impostor::ImpostorDemandPacket &out) const;
+        /// Non-blocking completion poll of the managed host-visible demand ring.
+        /// Returns one Ready slot without waiting; caller must release it after use.
+        bool PollModelBatchDemandFeedback(uint32_t &out_ring_slot, uint32_t &out_packet_count);
+        bool ReadModelBatchDemandFeedback(uint32_t ring_slot, uint32_t packet_index,
+                                          scene::impostor::ImpostorDemandPacket &out) const;
+        bool ReleaseModelBatchDemandFeedback(uint32_t ring_slot);
+        /// Submission result hook from the main frame submit path.
+        void CommitModelBatchDemandFeedbackSubmitted(const vk::GpuSubmissionToken &token);
+        void CancelModelBatchDemandFeedbackSubmission();
         /// Diagnostic readback of one classify decision written by the GPU.
         bool ReadbackModelBatchDecision(uint32_t slot, uint32_t pass, uint32_t index,
                                         scene::ModelBatchDecision &out) const;
         /// Diagnostic readback of one compact proxy row written by classify (D4).
         bool ReadbackModelBatchRow(uint32_t slot, uint32_t pass, uint32_t index,
                                    scene::ssbo::InstanceTransformRow &out) const;
+        /// Diagnostic readback of one expanded instance custom color row.
+        bool ReadbackModelBatchCustomColor(uint32_t index, math::Vector4f &out) const;
         /// Diagnostic readback of one finalized indirect command (D4).
         bool ReadbackModelBatchIndirectCommand(uint32_t slot, uint32_t pass, uint32_t index,
                                                VkDrawMeshTasksIndirectCommandEXT &out) const;
@@ -732,13 +785,24 @@ namespace hgl::ecs
             scene::ModelBatchClassifyParams params{};
             uint32_t ready_bitmap_words[64] = {};
             BufferHandle view_meta_handle{};
+            scene::impostor::ImpostorDemandSource demand{};
+            bool demand_enabled = false;
+            uint64_t demand_addr = 0u;
         };
         struct ModelBatchGpuBinding
         {
             ModelBatchOutputReservation reservation{};
             bool valid = false;
+            uint32_t frame_slot = 0u;
+            uint64_t source_generation = 0u;
+            uint32_t draw_version = 0u;
+            uint64_t topology_generation = 0u;
+            uint64_t view_identity = 0u;
+            uint64_t history_key = 0u;
+            uint64_t frame_serial = 0u;
         };
         ValueArray<ModelBatchGpuBinding> model_batch_gpu_bindings_[kArenaPasses];
+        uint64_t model_batch_gpu_binding_serial_ = 0u;
         vk::ComputePipeline *model_batch_classify_pipeline_ = nullptr;
         PipelineHandle model_batch_classify_pipeline_handle_;
         vk::ComputePipeline *model_batch_finalize_pipeline_ = nullptr;
@@ -769,6 +833,31 @@ namespace hgl::ecs
         vk::Buffer *model_batch_ready_bitmap_buffer_ = nullptr;
         BufferHandle model_batch_ready_bitmap_handle_;
         uint64_t model_batch_ready_bitmap_addr_ = 0;
+        vk::Buffer *model_batch_demand_buffer_ = nullptr;
+        BufferHandle model_batch_demand_handle_;
+        uint64_t model_batch_demand_addr_ = 0;
+        uint32_t model_batch_demand_selected_[kCullSubmissionSlots] = {};
+        uint32_t model_batch_demand_rotation_ = 0u;
+        uint64_t model_batch_demand_sequence_ = 0u;
+        enum class DemandFeedbackSlotState : uint8_t
+        {
+            Free = 0,
+            Recording = 1,
+            InFlight = 2,
+            Ready = 3,
+        };
+        struct ModelBatchDemandFeedbackSlot
+        {
+            DemandFeedbackSlotState state = DemandFeedbackSlotState::Free;
+            uint32_t packet_count = 0u;
+            vk::GpuSubmissionToken token{};
+        };
+        vk::Buffer *model_batch_demand_feedback_buffer_ = nullptr;
+        ModelBatchDemandFeedbackSlot model_batch_demand_feedback_slots_[
+            scene::impostor::kImpostorDemandFeedbackRingSlots]{};
+        uint32_t model_batch_demand_feedback_recording_slot_ = UINT32_MAX;
+        void PollModelBatchDemandFeedbackSlots();
+        bool PrepareModelBatchDemand(uint32_t slot, uint32_t pass_index);
         ValueArray<ModelBatchClassifyRequest> model_batch_classify_requests_[kArenaPasses];
         bool CreateModelBatchClassifyPipeline();
         void InvalidateModelBatchPassExtensions(uint32_t pass_index);

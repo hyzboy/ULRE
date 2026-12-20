@@ -1715,6 +1715,41 @@ static int ScenarioUseSetRepeatSubmit()
     return 0;
 }
 
+// 22b 同命令单元 Write 后的显式消费者 Read：仅新入口可追加，普通 Read 仍拒绝。
+static int ScenarioUseSetConsumerReadAfterWrite()
+{
+    ResourceUseSet s;
+    s.Open(MakeOwner(9401,1),8,true,"uses-consumer-read");
+    s.BeginRecording();
+    const ResourceIdentity written=MakeKey(9410,1);
+    const ResourceIdentity read_only=MakeKey(9411,1);
+    ResourceLease write_lease,read_lease,consumer_lease,rejected;
+
+    expect(s.AddUse(written,ResourceUsage::Write,write_lease).Ok(),"producer Write");
+    expect(s.AddUse(read_only,ResourceUsage::Read,read_lease).Ok(),"independent Read");
+    expect(s.AddUse(written,ResourceUsage::Read,rejected).status==FrameSubmitStatus::Rejected,
+           "normal Read after Write remains rejected");
+
+    const FrameDiag consumed=s.AddConsumerReadUse(written,consumer_lease);
+    expect(consumed.status==FrameSubmitStatus::Already && consumed.reason
+               && strcmp(consumed.reason,"write-consumer-read")==0,
+           "explicit consumer Read attaches to producer Write");
+    expect(s.GetActiveUseCount()==2u,"consumer Read reuses producer slot");
+    const ResourceUseSet::Use *use=s.PeekUse(0);
+    expect(use && use->usage==ResourceUsage::Write && use->consumer_reads==1u
+               && use->reuse_count==1u && write_lease.slot==1u,
+           "consumer Read keeps producer lease and is auditable");
+    expect(s.AddConsumerReadUse(MakeKey(9412,1),rejected).status==FrameSubmitStatus::Rejected,
+           "consumer Read requires an existing Write");
+    expect(s.AddConsumerReadUse(read_only,rejected).status==FrameSubmitStatus::Rejected,
+           "consumer Read does not upgrade Read-only use");
+    s.EndRecording();
+    expect(UseSubmitOnce(s,kQueueWrite,9401,0),"consumer-read submit");
+    expect(s.ReportCompletion(kQueueWrite,9401,DependencyCompletion::Complete).Ok(),
+           "consumer-read completion");
+    return 0;
+}
+
 // 23 secondary/primary 关联：按值合并、幂等、代际校验、整体容量预检与执行计数。
 static int ScenarioUseSetPollCompletions()
 {
@@ -2629,6 +2664,7 @@ int main()
         { "useset_dedup_closure",       ScenarioUseSetDedupClosure },
         { "useset_keepalive_unsubmitted", ScenarioUseSetKeepAliveUnsubmitted },
         { "useset_keepalive_resubmit",  ScenarioUseSetKeepAliveResubmit },
+        { "useset_consumer_read_after_write", ScenarioUseSetConsumerReadAfterWrite },
         { "useset_repeat_submit",       ScenarioUseSetRepeatSubmit },
         { "useset_poll_completions",    ScenarioUseSetPollCompletions },
         { "useset_secondary_primary",   ScenarioUseSetSecondaryPrimary },
