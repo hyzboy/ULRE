@@ -2,6 +2,7 @@
 #include <hgl/ecs/components/GPUInstancedModelBatchComponent.h>
 #include <hgl/scene/impostor/ImpostorSourceRegistry.h>
 #include <hgl/scene/impostor/ImpostorSourceInput.h>
+#include <hgl/scene/impostor/ImpostorDirectionState.h>
 #include <cmath>
 #include <hgl/ecs/components/GeometryData.h>
 #include <hgl/ecs/components/ShadowProxy.h>
@@ -411,6 +412,88 @@ namespace
         EXPECT(!input.IsReadyForClassification());
     }
 
+    void TestImpostorDirectionLayoutAndReadyBitmap()
+    {
+        using namespace hgl::scene::impostor;
+        ImpostorReadyBitmap bitmap;
+        EXPECT(bitmap.IsEmpty() && bitmap.Count() == 0u);
+        bitmap.SetReady(0u);
+        bitmap.SetReady(2047u);
+        bitmap.SetReady(2048u);
+        EXPECT(bitmap.IsReady(0u) && bitmap.IsReady(2047u) && !bitmap.IsReady(2048u));
+        EXPECT(bitmap.Count() == 2u);
+        bitmap.SetReady(0u, false);
+        EXPECT(!bitmap.IsReady(0u) && bitmap.Count() == 1u);
+        bitmap.Clear();
+        EXPECT(bitmap.IsEmpty());
+
+        ImpostorGenerateSpec spec;
+        spec.name = "DirectionState";
+        spec.views.distribution = ImpostorViewDistribution::UpperHemisphere;
+        spec.views.azimuth_count = 8u;
+        spec.views.elevation_count = 4u;
+        ImpostorDirectionState state;
+        EXPECT(!state.HasLayout());
+        EXPECT(!state.PublishSnapshot(nullptr));
+        EXPECT(state.GetLayoutVersion() == 0u && state.GetReadyVersion() == 0u);
+
+        EXPECT(state.BuildCold(spec));
+        const uint64_t layout_v1 = state.GetLayoutVersion();
+        const uint64_t ready_v1 = state.GetReadyVersion();
+        const uint32_t layer_count = state.GetLayerCount();
+        EXPECT(state.HasLayout() && layout_v1 == 1u && ready_v1 == 1u);
+        EXPECT(layer_count > 0u && layer_count <= kImpostorReadyBitmapBitCount);
+        EXPECT(state.GetReadyCount() == 0u && state.GetReadyBitmap().IsEmpty());
+        EXPECT(!state.IsReady(0u));
+
+        ImpostorGenerateSpec invalid = spec;
+        invalid.views.azimuth_count = 0u;
+        EXPECT(!state.BuildCold(invalid));
+        EXPECT(state.GetLayoutVersion() == layout_v1 && state.GetReadyVersion() == ready_v1);
+        EXPECT(state.GetLayerCount() == layer_count);
+
+        ImpostorViewLayout layout;
+        EXPECT(BuildImpostorViewLayout(spec.views, layout));
+        EXPECT(!state.PublishSnapshotViews(spec, layout, nullptr, 0u, false));
+        EXPECT(state.GetLayoutVersion() == layout_v1 && state.GetReadyVersion() == ready_v1);
+
+        ImpostorGenerateSpec wrong_spec = spec;
+        wrong_spec.views.azimuth_count = 6u;
+        ImpostorViewLayout wrong_layout;
+        EXPECT(BuildImpostorViewLayout(wrong_spec.views, wrong_layout));
+        EXPECT(!state.PublishSnapshotViews(spec, wrong_layout, nullptr, 0u, true));
+        EXPECT(!state.PublishSnapshotViews(wrong_spec, layout, nullptr, 0u, true));
+        EXPECT(state.GetLayoutVersion() == layout_v1 && state.GetReadyVersion() == ready_v1);
+
+        ValueArray<ImpostorViewState> partial;
+        for (uint32_t i = 0u; i < layer_count; ++i)
+            partial.Add(i == 0u ? ImpostorViewState::Ready : ImpostorViewState::Missing);
+        EXPECT(state.PublishSnapshotViews(spec, layout, partial.GetData(),
+                                          static_cast<uint32_t>(partial.GetCount()), true));
+        EXPECT(state.GetLayoutVersion() == layout_v1
+            && state.GetReadyVersion() == ready_v1 + 1u);
+        EXPECT(state.GetReadyCount() == 1u && state.IsReady(0u) && !state.IsReady(1u));
+
+        EXPECT(state.PublishSnapshotViews(spec, layout, nullptr, 0u, true));
+        EXPECT(state.GetLayoutVersion() == layout_v1
+            && state.GetReadyVersion() == ready_v1 + 2u);
+        EXPECT(state.GetReadyCount() == layer_count);
+        for (uint32_t i = 0u; i < layer_count; ++i)
+            EXPECT(state.IsReady(i));
+
+        SharedPtr<ImpostorSnapshot> invalid_snapshot(new ImpostorSnapshot());
+        EXPECT(!state.PublishSnapshot(invalid_snapshot));
+        EXPECT(state.GetReadyVersion() == ready_v1 + 2u
+            && state.GetReadyCount() == layer_count);
+
+        ImpostorGenerateSpec next_spec = spec;
+        next_spec.views.azimuth_count = 6u;
+        EXPECT(state.BuildCold(next_spec));
+        EXPECT(state.GetLayoutVersion() == layout_v1 + 1u
+            && state.GetReadyVersion() == ready_v1 + 3u);
+        EXPECT(state.GetLayerCount() > 0u && state.GetReadyCount() == 0u);
+    }
+
     // ── 判据 3：组件挂载与枚举（类型表登记生效）────────────────────────────
 
     void TestComponentMountAndEnumeration()
@@ -726,6 +809,7 @@ int main(int argc, char **argv)
     TestImpostorSourceResolutionContract();
     TestImpostorSharedSourceIdentity();
     TestImpostorAutoSourceInputResolution();
+    TestImpostorDirectionLayoutAndReadyBitmap();
     TestComponentMountAndEnumeration();
     TestStaticDynamicTransformConvention();
     TestRingLayoutPrevBase();
