@@ -3652,6 +3652,51 @@ namespace hgl::ecs
         }
     }
 
+    GPUCullSystem::ShadowProxyEligibilityResult GPUCullSystem::EvaluateShadowProxyEligibility(
+        const ShadowProxyEligibilityInputs &inputs)
+    {
+        ShadowProxyEligibilityResult result{};
+        auto reject = [&](ShadowProxyEligibilityReason reason) -> ShadowProxyEligibilityResult
+        {
+            result.replace_model = false;
+            result.diagnostic_only = true;
+            result.reason = reason;
+            return result;
+        };
+        if (!inputs.ordinary_shadow_pass)
+            return reject(ShadowProxyEligibilityReason::NotOrdinaryShadowPass);
+        if (inputs.card_or_generic_route)
+            return reject(ShadowProxyEligibilityReason::CardOrGenericRoute);
+        if (!inputs.world_size)
+            return reject(ShadowProxyEligibilityReason::NotWorldSize);
+        if (inputs.fixed_pixel_size_proxy)
+            return reject(ShadowProxyEligibilityReason::FixedPixelSizeProxy);
+        if (!inputs.pure_far)
+            return reject(ShadowProxyEligibilityReason::NotPureFar);
+        if (!inputs.observation_valid)
+            return reject(ShadowProxyEligibilityReason::ObservationInvalid);
+        if (!inputs.ready_light_layer)
+            return reject(ShadowProxyEligibilityReason::MissingReadyLightLayer);
+        if (!inputs.light_direction_matches)
+            return reject(ShadowProxyEligibilityReason::LightDirectionMismatch);
+        if (!inputs.transform_supported)
+            return reject(ShadowProxyEligibilityReason::UnsupportedTransform);
+        if (!inputs.original_caster_filter_passed)
+            return reject(ShadowProxyEligibilityReason::OriginalCasterFilterFailed);
+        if (!inputs.capacity_ok)
+            return reject(ShadowProxyEligibilityReason::CapacityExceeded);
+        if (!inputs.proxy_row_committed)
+            return reject(ShadowProxyEligibilityReason::ProxyRowNotCommitted);
+        if (!inputs.command_range_recorded)
+            return reject(ShadowProxyEligibilityReason::IndirectCommandNotRecorded);
+        if (!inputs.barrier_ready)
+            return reject(ShadowProxyEligibilityReason::BarrierNotReady);
+        result.replace_model = true;
+        result.diagnostic_only = false;
+        result.reason = ShadowProxyEligibilityReason::Ok;
+        return result;
+    }
+
     bool GPUCullSystem::GetModelBatchShadowObservation(
         const uint32_t index, ModelBatchShadowObservationSlice &out) const
     {

@@ -522,6 +522,52 @@ namespace hgl::ecs
         }
         bool GetModelBatchShadowObservation(uint32_t index,
                                             ModelBatchShadowObservationSlice &out) const;
+        /// F2 fail-closed eligibility contract for replacing an original model
+        /// in an ordinary shadow pass. Production callers currently keep
+        /// suppress_model=false until F3 end-to-end acceptance.
+        enum class ShadowProxyEligibilityReason : uint32_t
+        {
+            Ok = 0u,
+            NotOrdinaryShadowPass,
+            CardOrGenericRoute,
+            NotWorldSize,
+            FixedPixelSizeProxy,
+            NotPureFar,
+            ObservationInvalid,
+            MissingReadyLightLayer,
+            LightDirectionMismatch,
+            UnsupportedTransform,
+            OriginalCasterFilterFailed,
+            CapacityExceeded,
+            ProxyRowNotCommitted,
+            IndirectCommandNotRecorded,
+            BarrierNotReady,
+        };
+        struct ShadowProxyEligibilityInputs
+        {
+            bool ordinary_shadow_pass = false;
+            bool card_or_generic_route = false;
+            bool world_size = false;
+            bool fixed_pixel_size_proxy = false;
+            bool pure_far = false;
+            bool observation_valid = false;
+            bool ready_light_layer = false;
+            bool light_direction_matches = false;
+            bool transform_supported = false;
+            bool original_caster_filter_passed = false;
+            bool capacity_ok = false;
+            bool proxy_row_committed = false;
+            bool command_range_recorded = false;
+            bool barrier_ready = false;
+        };
+        struct ShadowProxyEligibilityResult
+        {
+            bool replace_model = false;
+            bool diagnostic_only = true;
+            ShadowProxyEligibilityReason reason = ShadowProxyEligibilityReason::NotOrdinaryShadowPass;
+        };
+        static ShadowProxyEligibilityResult EvaluateShadowProxyEligibility(
+            const ShadowProxyEligibilityInputs &inputs);
         /// Diagnostic readback of one compact proxy row written by classify (D4).
         bool ReadbackModelBatchRow(uint32_t slot, uint32_t pass, uint32_t index,
                                    scene::ssbo::InstanceTransformRow &out) const;

@@ -664,6 +664,50 @@ int main()
         GLogInfo("[TestCullOutputStreamContract] F1 observer authority and shadow owner validation passed");
     }
 
+    {
+        using namespace hgl::ecs;
+        GPUCullSystem::ShadowProxyEligibilityInputs base{};
+        base.ordinary_shadow_pass = true;
+        base.world_size = true;
+        base.pure_far = true;
+        base.observation_valid = true;
+        base.ready_light_layer = true;
+        base.light_direction_matches = true;
+        base.transform_supported = true;
+        base.original_caster_filter_passed = true;
+        base.capacity_ok = true;
+        base.proxy_row_committed = true;
+        base.command_range_recorded = true;
+        base.barrier_ready = true;
+        const auto accepted = GPUCullSystem::EvaluateShadowProxyEligibility(base);
+        auto rejects = [&](auto mutate)
+        {
+            auto input = base;
+            mutate(input);
+            return !GPUCullSystem::EvaluateShadowProxyEligibility(input).replace_model;
+        };
+        const bool eligibility_ok = accepted.replace_model && !accepted.diagnostic_only
+            && accepted.reason == GPUCullSystem::ShadowProxyEligibilityReason::Ok
+            && rejects([](auto &v) { v.ordinary_shadow_pass = false; })
+            && rejects([](auto &v) { v.card_or_generic_route = true; })
+            && rejects([](auto &v) { v.world_size = false; })
+            && rejects([](auto &v) { v.fixed_pixel_size_proxy = true; })
+            && rejects([](auto &v) { v.pure_far = false; })
+            && rejects([](auto &v) { v.observation_valid = false; })
+            && rejects([](auto &v) { v.ready_light_layer = false; })
+            && rejects([](auto &v) { v.light_direction_matches = false; })
+            && rejects([](auto &v) { v.transform_supported = false; })
+            && rejects([](auto &v) { v.original_caster_filter_passed = false; })
+            && rejects([](auto &v) { v.capacity_ok = false; })
+            && rejects([](auto &v) { v.proxy_row_committed = false; })
+            && rejects([](auto &v) { v.command_range_recorded = false; })
+            && rejects([](auto &v) { v.barrier_ready = false; });
+        if (!Check(eligibility_ok,
+                "F2 shadow proxy eligibility requires ordinary shadow, World size, pure Far, ready light layer and complete recorded row/command/barrier closure"))
+            return 1;
+        GLogInfo("[TestCullOutputStreamContract] F2 fail-closed shadow proxy eligibility passed");
+    }
+
     GLogInfo("[TestCullOutputStreamContract] stream, phase, push-constant, and arena ABI contracts passed");
     return 0;
 }
