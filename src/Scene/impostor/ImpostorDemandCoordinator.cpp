@@ -11,6 +11,8 @@ namespace hgl::scene::impostor
 
     ImpostorDemandCoordinator::~ImpostorDemandCoordinator()
     {
+        // If StopProducers+ReleaseAfterGpuQuiesce already ran, released_ is
+        // true and this is a no-op (no second WaitIdle).
         Shutdown();
     }
 
@@ -294,12 +296,38 @@ namespace hgl::scene::impostor
         return true;
     }
 
-    void ImpostorDemandCoordinator::Shutdown()
+    void ImpostorDemandCoordinator::StopProducers()
     {
-        if (shutdown_)
+        if (producer_stopped_)
             return;
+        producer_stopped_ = true;
         shutdown_ = true;
         subscriptions_.Clear();
+        jobs_.StopProducers();
+    }
+
+    void ImpostorDemandCoordinator::ReleaseAfterGpuQuiesce()
+    {
+        if (released_)
+            return;
+        producer_stopped_ = true;
+        shutdown_ = true;
+        subscriptions_.Clear();
+        jobs_.ReleaseAfterGpuQuiesce();
+        registry_.Clear();
+        released_ = true;
+    }
+
+    void ImpostorDemandCoordinator::Shutdown()
+    {
+        if (released_)
+            return;
+        // Standalone path: stop, wait once through the job manager, then release.
+        shutdown_ = true;
+        producer_stopped_ = true;
+        subscriptions_.Clear();
         jobs_.Shutdown();
+        registry_.Clear();
+        released_ = true;
     }
 }

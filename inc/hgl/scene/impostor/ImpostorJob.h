@@ -124,6 +124,13 @@ namespace hgl::scene::impostor
         /// 取消全部在途作业、等待 GPU 静默并释放发布表引用；可重复调用。
         /// 调用后管理器仍可继续 Submit 新作业，但旧作业/发布项查询为空。
         void Shutdown();
+        /// 非阻塞停止：拒绝新作业、取消排队/在途作业，但保留 GPU 资源直到
+        /// ReleaseAfterGpuQuiesce()。关闭的 StopProducers 阶段只调用本接口。
+        void StopProducers();
+        /// 在设备静默已被证明后释放渲染器、scratch 与发布表引用；不等待 GPU。
+        /// 调用后管理器保持停止状态。
+        void ReleaseAfterGpuQuiesce();
+        bool IsProducerStopped() const;
 
         uint64_t Submit(const ImpostorJobRequest &request, ImpostorStatusReason *out_reason = nullptr);
         uint32_t Step();

@@ -384,6 +384,9 @@ namespace hgl::scene::impostor
         uint32_t max_captures_per_step = 0u;
         uint32_t max_in_flight_captures = 4u;
         uint32_t schedule_cursor = 0u;
+        bool producer_stopped = false;
+        bool gpu_resources_released = false;
+        bool gpu_wait_required = false;
         static constexpr uint8_t kMaxViewCaptureFailures = 3u;
 
         uint32_t InFlightCaptureCount() const
@@ -560,6 +563,49 @@ namespace hgl::scene::impostor
             job.reason = ImpostorStatusReason::Cancelled;
             job.building = SharedPtr<ImpostorSnapshot>();
             job.renderer = nullptr;
+        }
+
+        void StopJobsNonBlocking()
+        {
+            if (producer_stopped)
+                return;
+            producer_stopped = true;
+            for (int i = 0; i < jobs.GetCount(); ++i)
+            {
+                Job *job = jobs[i];
+                if (!job)
+                    continue;
+                if (job->status == ImpostorStatus::Queued
+                 || job->status == ImpostorStatus::Capturing)
+                    job->status = ImpostorStatus::Cancelled;
+                job->reason = ImpostorStatusReason::Cancelled;
+                job->async_pending = false;
+                job->building = SharedPtr<ImpostorSnapshot>();
+                // Keep renderer alive until GPU quiescence is proven; destroying
+                // it here could free in-flight targets before WaitIdle/quiesce.
+            }
+            if (jobs.GetCount() > 0 || published.GetCount() > 0)
+                gpu_wait_required = true;
+        }
+
+        void ReleaseGpuResourcesNoWait()
+        {
+            for (int i = 0; i < jobs.GetCount(); ++i)
+            {
+                Job *job = jobs[i];
+                if (!job)
+                    continue;
+                job->renderer = nullptr;
+                job->building = SharedPtr<ImpostorSnapshot>();
+                job->snapshot = SharedPtr<ImpostorSnapshot>();
+                job->async_pending = false;
+            }
+            if (scratch_pool)
+                scratch_pool->Clear();
+            published.ClearAndDeallocate();
+            jobs.ClearAndDeallocate();
+            gpu_resources_released = true;
+            gpu_wait_required = false;
         }
 
         void Publish(Job &job, SharedPtr<ImpostorSnapshot> snapshot)
@@ -1017,25 +1063,54 @@ namespace hgl::scene::impostor
         Shutdown();
     }
 
+    void ImpostorJobManager::StopProducers()
+    {
+        if (!impl_)
+            return;
+        impl_->StopJobsNonBlocking();
+    }
+
+    void ImpostorJobManager::ReleaseAfterGpuQuiesce()
+    {
+        if (!impl_)
+            return;
+        if (!impl_->producer_stopped)
+            impl_->StopJobsNonBlocking();
+        if (impl_->gpu_resources_released)
+            return;
+        // Caller has proven device quiescence (or device is empty/lost).
+        impl_->gpu_wait_required = false;
+        impl_->ReleaseGpuResourcesNoWait();
+    }
+
+    bool ImpostorJobManager::IsProducerStopped() const
+    {
+        return impl_ && impl_->producer_stopped;
+    }
+
     void ImpostorJobManager::Shutdown()
     {
         if (!impl_)
             return;
-        for (int i = 0; i < impl_->jobs.GetCount(); ++i)
+        // Context close already stopped and released after proving GPU quiesce:
+        // destructor must neither wait again nor release twice.
+        if (impl_->producer_stopped && impl_->gpu_resources_released)
         {
-            Impl::Job *job = impl_->jobs[i];
-            if (job->status == ImpostorStatus::Queued || job->status == ImpostorStatus::Capturing)
-                impl_->CancelJob(*job);
-            job->building = SharedPtr<ImpostorSnapshot>();
-            job->renderer = nullptr;
+            impl_->producer_stopped = false;
+            return;
         }
-        if (impl_->gc)
-            if (vk::Device *device = impl_->gc->GetDevice())
-                device->WaitIdle();
-        if (impl_->scratch_pool)
-            impl_->scratch_pool->Clear();
-        impl_->published.ClearAndDeallocate();
-        impl_->jobs.ClearAndDeallocate();
+        impl_->StopJobsNonBlocking();
+        if (!impl_->gpu_resources_released)
+        {
+            if (impl_->gpu_wait_required && impl_->gc)
+                if (vk::Device *device = impl_->gc->GetDevice())
+                    device->WaitIdle();
+            impl_->gpu_wait_required = false;
+            impl_->ReleaseGpuResourcesNoWait();
+        }
+        // Standalone Shutdown remains reusable (existing lifecycle contract).
+        impl_->producer_stopped = false;
+        impl_->gpu_resources_released = false;
     }
 
     void ImpostorJobManager::SetBudget(const uint64_t max_total_bytes, const uint32_t max_active_jobs)
@@ -1141,6 +1216,11 @@ namespace hgl::scene::impostor
     uint64_t ImpostorJobManager::Submit(const ImpostorJobRequest &request, ImpostorStatusReason *out_reason)
     {
         if (out_reason) *out_reason = ImpostorStatusReason::None;
+        if (impl_ && impl_->producer_stopped)
+        {
+            if (out_reason) *out_reason = ImpostorStatusReason::Cancelled;
+            return 0u;
+        }
         if (!impl_ || !impl_->gc || !impl_->tm)
         {
             if (out_reason) *out_reason = ImpostorStatusReason::GpuFailed;
@@ -1182,6 +1262,11 @@ namespace hgl::scene::impostor
         if (out_reason) *out_reason = ImpostorStatusReason::None;
         if (!impl_)
             return 0u;
+        if (impl_->producer_stopped)
+        {
+            if (out_reason) *out_reason = ImpostorStatusReason::Cancelled;
+            return 0u;
+        }
         ImpostorJobRequest req = request;
         req.spec.strategy = ImpostorGenerationStrategy::OnDemand;
         const uint64_t key = ComputeRequestSourceKey(req);
@@ -1353,7 +1438,7 @@ namespace hgl::scene::impostor
 
     uint32_t ImpostorJobManager::Step()
     {
-        if (!impl_)
+        if (!impl_ || impl_->producer_stopped)
             return 0u;
         uint32_t advanced = 0u;
         uint32_t used_captures = 0u;
@@ -1399,7 +1484,7 @@ namespace hgl::scene::impostor
 
     uint32_t ImpostorJobManager::StepIncremental()
     {
-        if (!impl_)
+        if (!impl_ || impl_->producer_stopped)
             return 0u;
         uint32_t advanced = 0u;
         uint32_t used_captures = 0u;

@@ -552,6 +552,24 @@ int main()
                        "G5/G6 removing last tickets cancels only their queued demand") && ok;
             ok = Check(!coordinator->SetSubscriptionDemand(1u, 9999u, words, 4u),
                        "G5 unknown subscription demand rejected") && ok;
+
+            // R3 lifecycle: producer stop is non-blocking and rejects new
+            // subscriptions/pumps; release clears registry-held references while
+            // an external snapshot holder stays valid.
+            SharedPtr<ImpostorSnapshot> external_hold = coord_snapshot;
+            coordinator->StopProducers();
+            ok = Check(coordinator->IsShutdown()
+                    && !coordinator->SetSubscriptionDemand(1u, 1002u, words, 4u)
+                    && !coordinator->PumpImpostorFrame(777u)
+                    && coordinator->Subscribe(1u, 1003u, coord_source, 4u, &source_reason) == 0u
+                    && coordinator->GetSubscriptionCount() == 0u
+                    && external_hold && external_hold->IsValid(),
+                       "R3 stop stops producers without invalidating external snapshot hold") && ok;
+            coordinator->ReleaseAfterGpuQuiesce();
+            ok = Check(!coordinator->GetSourceRegistry().AcquireSnapshot(shared_a)
+                    && coordinator->GetSourceRegistry().GetSourceCount() == 0u
+                    && external_hold && external_hold->IsValid(),
+                       "R3 release clears registry references after GPU quiesce") && ok;
         }
 
         // Manager scope destruction with active work must not publish or leave dangling resources.

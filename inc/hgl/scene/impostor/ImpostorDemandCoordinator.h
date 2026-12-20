@@ -69,8 +69,14 @@ namespace hgl::scene::impostor
         uint32_t GetLastUnionMissingCount() const { return last_union_missing_; }
         uint32_t GetLastShadowFeedbackSubscriptionCount() const { return last_shadow_feedback_; }
 
-        /// Stops new subscriptions/jobs and releases context-owned jobs and
-        /// published references. Must be called before module destruction.
+        /// Stops new subscriptions/jobs without waiting for the GPU and keeps
+        /// GPU-backed references until ReleaseAfterGpuQuiesce().
+        void StopProducers();
+        /// Releases registry/job GPU resources after the device has proven
+        /// quiescence. Does not call WaitIdle.
+        void ReleaseAfterGpuQuiesce();
+        /// Standalone blocking shutdown: stop, wait once for GPU idle, then
+        /// release. Idempotent and safe when StopProducers was already called.
         void Shutdown();
         bool IsShutdown() const { return shutdown_; }
 
@@ -105,6 +111,8 @@ namespace hgl::scene::impostor
         uint32_t last_union_missing_ = 0u;
         uint32_t last_shadow_feedback_ = 0u;
         bool shutdown_ = false;
+        bool producer_stopped_ = false;
+        bool released_ = false;
 
         Subscription *Find(uint64_t producer_domain, uint64_t subscription_ticket);
         const Subscription *Find(uint64_t producer_domain, uint64_t subscription_ticket) const;

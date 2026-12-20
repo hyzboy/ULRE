@@ -129,6 +129,23 @@ namespace hgl::scene::impostor
     {
     }
 
+    void ImpostorSourceRegistry::Clear()
+    {
+        if (!impl_)
+            return;
+        for (int i = 0; i < impl_->records.GetCount(); ++i)
+        {
+            ImpostorSharedSourceRecord *record = impl_->records[i];
+            if (!record)
+                continue;
+            record->published_snapshot = nullptr;
+            record->snapshot = nullptr;
+            record->asset_uri.Clear();
+            record->generate = ImpostorJobRequest{};
+        }
+        impl_->records.ClearAndDeallocate();
+    }
+
     uint64_t ImpostorSourceRegistry::FindOrRegister(const ImpostorSharedSourceRequest &request,
                                                     ImpostorSharedSourceReason *out_reason)
     {

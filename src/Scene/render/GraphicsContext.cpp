@@ -749,13 +749,11 @@ namespace hgl::scene
 
         async_producers_stopped_=true;
 
-        // On-demand capture/job work is a graphics producer; stop and release
-        // its context-owned jobs before the shared texture/module teardown.
+        // On-demand capture/job work is a graphics producer: stop admitting new
+        // work and cancel in-flight jobs without waiting. GPU-backed resources
+        // are released later, only after the close path proves device quiescence.
         if (impostor_coordinator_)
-        {
-            impostor_coordinator_->Shutdown();
-            impostor_coordinator_ = nullptr;
-        }
+            impostor_coordinator_->StopProducers();
 
         if (loaded_file_manager_)
         {
@@ -1321,6 +1319,13 @@ namespace hgl::scene
         material_data_block_registry_.SetGPURetireOpen(true);
         if (material_async_lane_)
             material_async_lane_->SetGPURetireOpen(true);
+        // Quiescence is proven above: release impostor job/scratch/published
+        // GPU references once, before any texture/module teardown.
+        if (impostor_coordinator_)
+        {
+            impostor_coordinator_->ReleaseAfterGpuQuiesce();
+            impostor_coordinator_ = nullptr;
+        }
 
         // 能走到这里说明上面的 Quiesce 已经证明了设备级静默（解析已记录 → 已提交排空 →
         // 唯一静默点），这是比「主队列已成功提交计数」更强的证据 ⇒ 此刻收关闭期间被 pin

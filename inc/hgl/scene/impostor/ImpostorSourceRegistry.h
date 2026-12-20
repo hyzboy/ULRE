@@ -70,6 +70,9 @@ namespace hgl::scene::impostor
         bool IsSnapshotGenerationCurrent(uint64_t shared_id, uint64_t generation) const;
         uint32_t GetSourceCount() const;
         const GraphicsContext *GetOwner() const;
+        /// Releases all registry-held snapshot/generate references. External
+        /// SharedPtr holders keep their snapshots alive. Used during close.
+        void Clear();
 
     private:
         struct Impl;

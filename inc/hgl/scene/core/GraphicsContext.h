@@ -415,12 +415,16 @@ namespace hgl::scene
 
         impostor::ImpostorDemandCoordinator *GetImpostorDemandCoordinator()
         {
-            if (!impostor_coordinator_ && device)
+            if (async_producers_stopped_ || shutdown_started_ || !device)
+                return nullptr;
+            if (!impostor_coordinator_)
                 impostor_coordinator_ = new impostor::ImpostorDemandCoordinator(this);
             return impostor_coordinator_;
         }
         const impostor::ImpostorDemandCoordinator *GetImpostorDemandCoordinator() const
         {
+            if (async_producers_stopped_ || shutdown_started_ || !device)
+                return nullptr;
             return impostor_coordinator_;
         }
 
