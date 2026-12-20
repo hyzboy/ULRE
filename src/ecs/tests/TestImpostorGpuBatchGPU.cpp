@@ -174,6 +174,20 @@ namespace
         return Check(ReadTargets(target, out), "color/depth readback failed");
     }
 
+    bool RenderOnceAndRead(ECSContext *world, CameraComponent *camera, IRenderTarget *target, Readback &out)
+    {
+        TargetPassRequest req{};
+        req.target = target;
+        req.camera = camera;
+        req.delta_time = 0.016f;
+        req.use_target_clear = false;
+        req.clear = Color4f(0.0f, 0.0f, 0.0f, 1.0f);
+        camera->matrix_dirty = true;
+        if (!Check(world->RenderTo(req), "RenderTo(once) failed"))
+            return false;
+        return Check(ReadTargets(target, out), "color/depth readback(once) failed");
+    }
+
     uint32_t CountLit(const Readback &rb)
     {
         uint32_t count = 0u;
@@ -642,6 +656,37 @@ int main()
                             if (!hr || hdec.state != expect_states[s])
                                 GLogInfo("[ImpostorGpuBatchGPU] d2 hysteresis step=%u got state=%u ratio=%.3f",
                                          s, hdec.state, hdec.screen_ratio);
+                        }
+
+                        // D5: exact threshold equality. Cold enter uses <= and
+                        // warm exit uses strict <, matching CPU hysteresis.
+                        {
+                            const float saved_enter = batch->lod_enter_screen_ratio;
+                            const float saved_exit = batch->lod_exit_screen_ratio;
+                            const uint64_t saved_topology = batch->topology_generation;
+                            batch->enable_dither_crossfade = false;
+                            batch->topology_generation = saved_topology + 1u;
+                            batch->lod_enter_screen_ratio = d2_far.screen_ratio;
+                            batch->lod_exit_screen_ratio = d2_far.screen_ratio;
+                            set_matrices(near_m, far_m);
+                            Readback eq_enter_rb;
+                            ok = ok && RenderOnceAndRead(world, camera, target, eq_enter_rb);
+                            scene::ModelBatchDecision eq_enter_dec{};
+                            const bool eq_enter_read = read_dec(1u, d2_ext, eq_enter_dec);
+                            Readback eq_exit_rb;
+                            ok = ok && RenderOnceAndRead(world, camera, target, eq_exit_rb);
+                            scene::ModelBatchDecision eq_exit_dec{};
+                            const bool eq_exit_read = read_dec(1u, d2_ext, eq_exit_dec);
+                            GLogInfo("[ImpostorGpuBatchGPU] d5 threshold enter(state=%u ratio=%.5f) exit(state=%u ratio=%.5f)",
+                                     eq_enter_dec.state, eq_enter_dec.screen_ratio,
+                                     eq_exit_dec.state, eq_exit_dec.screen_ratio);
+                            ok = Check(eq_enter_read && eq_exit_read
+                                    && eq_enter_dec.state == static_cast<uint32_t>(scene::ModelBatchDecisionState::Impostor)
+                                    && eq_exit_dec.state == static_cast<uint32_t>(scene::ModelBatchDecisionState::Model),
+                                       "D5 exact enter/exit threshold equality matches CPU hysteresis") && ok;
+                            batch->lod_enter_screen_ratio = saved_enter;
+                            batch->lod_exit_screen_ratio = saved_exit;
+                            batch->topology_generation = saved_topology;
                         }
 
                         batch->enable_dither_crossfade = false;
@@ -1484,7 +1529,10 @@ int main()
                                         const glm::mat4 bad_matrix = glm::translate(glm::mat4(1.0f),
                                             glm::vec3(0.0f, -2.2f, 0.0f))
                                             * glm::scale(glm::mat4(1.0f), glm::vec3(1.0f, 2.0f, 1.0f));
-                                        const glm::mat4 bad_matrices[2] = { bad_matrix, bad_matrix };
+                                        const glm::mat4 mirror_matrix = glm::translate(glm::mat4(1.0f),
+                                            glm::vec3(0.0f, 2.2f, 0.0f))
+                                            * glm::scale(glm::mat4(1.0f), glm::vec3(-1.0f, 1.0f, 1.0f));
+                                        const glm::mat4 bad_matrices[2] = { bad_matrix, mirror_matrix };
                                         vk::Buffer *reject_buffer = device ? device->CreateBuffer(
                                             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
                                                 | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
