@@ -76,6 +76,7 @@ namespace
         GpuSubmissionToken   token;
         bool                 uses_recorded      = false;
         bool                 completion_reported = false;
+        bool                 settled            = false;
         bool                 submit_unknown     = false;
         ResourceIdentity    src_key;
         ResourceIdentity    dst_key;
@@ -103,6 +104,7 @@ namespace
         c->token               = task->submission_token;
         c->uses_recorded       = task->uses_recorded;
         c->completion_reported = task->completion_reported;
+        c->settled             = task->settled;
         c->submit_unknown      = task->submit_unknown;
         c->src_key             = task->src_key;
         c->dst_key             = task->dst_key;
@@ -610,7 +612,8 @@ namespace
     /**
      * 「结果不可判定」分支：驱动可能已发出。
      * 用途集合被冻结为 Quarantined，staging 可能仍被 GPU 读取 ⇒ 绝不提前销毁；
-     * 终态回调照发（上层不能永久停在 Loading），任务留在在飞表保守保活；
+     * 设备静默前任务留在在飞表保守保活，静默后从活动表注销、进入完成表，并发出
+     * 唯一 Cancelled 终态（上层不能永久停在 Loading）；
      * 此后该命令单元拒绝「无证据上传」，诚实终态失败而不是静默无限重试。
      */
     bool RunUnknownRound(Fixture &f, GpuUploadQueue &upload, DeferredBuffers &deferred,
@@ -631,6 +634,7 @@ namespace
             return false;
 
         const uint64_t lane_before = upload.GetUploadLaneValue();
+        const VkDeviceSize baseline = upload.GetCurrentStagingMemory();
 
         SubmissionFaults::Arm(kSubmissionFaultSubmitDriverFail, 1);
 
@@ -652,6 +656,8 @@ namespace
               "注入必须真的命中生产驱动失败分支");
         Check(upload.GetUploadLaneValue() == lane_before,
               "不可判定绝不推进 lane 信号值");
+        Check(upload.GetCurrentStagingMemory() == baseline + kBytes,
+              "不可判定任务的 staging 预算必须继续占用到设备空闲证明");
 
         // 保守保活：任务仍在在飞表，staging 未被销毁，预算仍被占用。
         GpuUploadTask *kept = upload.FindTask(id);
@@ -666,22 +672,32 @@ namespace
         for (int i = 0; i < 20; ++i)
             upload.Update();
         Check(c.calls == 0, "不可判定任务不得被后续 Update 悄悄完成或通知");
-        Check(upload.FindTask(id) != nullptr, "不可判定任务不得被后续 Update 悄悄完成");
+        Check(upload.FindTask(id) != nullptr, "不可判定任务在静默前必须继续留在活动任务表");
 
         // 设备级完成证明（WaitIdle）之后，队列才给出唯一业务终态。
-        upload.Quiesce();
+        const auto outcome = upload.Quiesce();
+        Check(outcome == GpuUploadQueue::QuiesceOutcome::Quiesced,
+              "不可判定任务在设备空闲证明后静默必须返回 Quiesced");
 
         Check(c.calls == 1, "Quiesce 后不可判定任务的终态回调必须恰好一次");
         Check(c.submit_unknown, "驱动可能已发出必须标成不可判定");
         Check(c.state == UploadTaskState::Cancelled, "不可判定必须给上层一个终态");
+        Check(c.settled, "不可判定任务的终态回调必须看到已结算");
         Check(!c.token.IsValid(), "不可判定不得交出有效 token");
         Check(c.report_valid && c.report.state == ResourceUseSetState::Quarantined,
               "不可判定必须把用途集合冻结为 Quarantined，绝不回滚成未提交");
+        Check(upload.GetTaskState(id) == UploadTaskState::Cancelled,
+              "静默后的不可判定任务不得凭成功历史误报 Completed");
+        Check(upload.FindTask(id) == nullptr,
+              "静默结算后任务必须从活动任务表注销");
+        Check(upload.GetCurrentStagingMemory() == baseline,
+              "静默结算必须退还不可判定任务的 staging 预算且只退一次");
 
         for (int i = 0; i < 5; ++i)
             upload.Update();
         Check(c.calls == 1, "不可判定任务的终态回调不得重复");
-        Check(upload.FindTask(id) != nullptr, "不可判定任务不得被后续 Update 悄悄完成");
+        Check(upload.GetCurrentStagingMemory() == baseline,
+              "后续 Update 不得再次退还不可判定任务的 staging 预算");
 
         SubmissionFaults::Clear();
 
@@ -703,9 +719,9 @@ namespace
             Check(!c2.token.IsValid(), "隔离后不得交出任何 token");
         }
 
-        // 不可判定任务会一直留在在飞表，直到队列析构才被释放：它引用的目标缓冲
-        // 只能交给回收槽，等队列析构之后再销毁。就地 delete 会让队列析构期
-        // 仍存活的 task->target_buffer 变成悬空指针。
+        // 静默后的不可判定任务留在完成表，直到队列析构才随任务销毁 staging。
+        // 它引用的目标缓冲只能交给回收槽，等队列析构之后再销毁，避免任务存活
+        // 期间 task->target_buffer 悬空。
         return true;
     }
     /**
@@ -1307,20 +1323,23 @@ namespace
 
         Check(b.calls == 1, "WaitTask 必须让 B 真的完成，而不是超时退回队列");
         Check(b.state == UploadTaskState::Completed, "B 的终态必须是 Completed");
+        Check(b.token.IsValid(), "B 的完成回调必须携带真实提交凭据");
         Check(b.completion_reported, "B 的完成证据必须已回报");
+        Check(b.settled, "B 的完成回调必须看到已结算");
 
         // A 的证据被同步推进过，但终态由下一次 Update 结算。
         upload.Update();
 
         Check(a.calls == 1, "被推进的 A 必须恰好结算一次");
         Check(a.state == UploadTaskState::Completed, "A 的终态必须是 Completed");
-
-        GpuUploadTask *task_a = upload.FindTask(id_a);
-        GpuUploadTask *task_b = upload.FindTask(id_b);
-        Check(task_a && task_a->state == UploadTaskState::Completed && task_a->settled,
-              "A 必须进入完成态且标记已结算");
-        Check(task_b && task_b->state == UploadTaskState::Completed && task_b->settled,
-              "B 必须进入完成态且标记已结算");
+        Check(a.token.IsValid(), "A 的完成回调必须携带真实提交凭据");
+        Check(a.completion_reported, "A 的完成证据必须已回报");
+        Check(a.settled, "A 的完成回调必须看到已结算");
+        Check(upload.GetTaskState(id_a) == UploadTaskState::Completed &&
+              upload.GetTaskState(id_b) == UploadTaskState::Completed,
+              "A/B 结算后的公开状态必须是 Completed");
+        Check(upload.FindTask(id_a) == nullptr && upload.FindTask(id_b) == nullptr,
+              "A/B 结算后必须从活动任务表注销");
 
         // 再次 Update 不得重复结算：预算与终态各只结算一次。
         upload.Update();
@@ -1445,8 +1464,8 @@ int main()
         return 77;   // 环境缺失：CTest SKIP，绝不计通过
     }
 
-    // 失败保留资源与回调上下文都必须活过队列析构：不可判定任务会留在在飞表里，
-    // 直到 GpuUploadQueue 析构才回调一次。放在队列作用域之前声明即可保证这一点。
+    // 失败保留资源与回调上下文都必须活过队列析构：未静默的不可判定任务会留在
+    // 在飞表里，直到 GpuUploadQueue 析构才回调一次。放在队列作用域之前声明即可保证这一点。
     DeferredBuffers deferred;
     UploadProbes    probes;
 
