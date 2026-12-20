@@ -166,12 +166,21 @@ namespace hgl::scene::impostor
         const uint64_t producer_domain, const uint64_t subscription_ticket,
         const uint32_t *words, const uint32_t layer_count)
     {
+        return SetSubscriptionChannelDemand(producer_domain, subscription_ticket,
+                                            ImpostorFeedbackChannel::Color, words, layer_count);
+    }
+
+    bool ImpostorDemandCoordinator::SetSubscriptionChannelDemand(
+        const uint64_t producer_domain, const uint64_t subscription_ticket,
+        const ImpostorFeedbackChannel channel, const uint32_t *words, const uint32_t layer_count)
+    {
         if (shutdown_ || !words || layer_count == 0u
          || layer_count > kImpostorDemandMaxLayers)
             return false;
         Subscription *subscription = Find(producer_domain, subscription_ticket);
         if (!subscription)
             return false;
+        subscription->channel = channel;
         if (layer_count < subscription->layer_count)
             subscription->layer_count = layer_count;
         const uint32_t valid_count = subscription->layer_count;
@@ -207,6 +216,7 @@ namespace hgl::scene::impostor
         last_requested_views_ = 0u;
         last_advanced_work_ = 0u;
         last_union_missing_ = 0u;
+        last_shadow_feedback_ = 0u;
         if (shutdown_ || !owner_ || host_epoch == 0u || host_epoch == last_pumped_epoch_)
             return false;
         last_pumped_epoch_ = host_epoch;
@@ -215,6 +225,14 @@ namespace hgl::scene::impostor
         for (int i = 0; i < subscriptions_.GetCount(); ++i)
         {
             const Subscription &subscription = subscriptions_[i];
+            if (subscription.channel == ImpostorFeedbackChannel::ShadowDirection)
+            {
+                bool any = false;
+                for (uint32_t w = 0u; w < kImpostorDemandWordCount; ++w)
+                    any = any || subscription.words[w] != 0u;
+                if (any)
+                    ++last_shadow_feedback_;
+            }
             int union_index = -1;
             for (int u = 0; u < unions.GetCount(); ++u)
                 if (unions[u].shared_id == subscription.shared_id

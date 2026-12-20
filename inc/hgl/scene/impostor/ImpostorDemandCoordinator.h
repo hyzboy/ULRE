@@ -16,6 +16,12 @@ namespace hgl::scene::impostor
     /// and one job manager per GraphicsContext, aggregates all active ticket
     /// subscriptions into a per-shared-source demand union and advances work
     /// once per explicit host epoch (never from a render pass frame serial).
+    enum class ImpostorFeedbackChannel : uint8_t
+    {
+        Color = 0,
+        ShadowDirection = 1,
+    };
+
     class ImpostorDemandCoordinator final
     {
     public:
@@ -46,6 +52,11 @@ namespace hgl::scene::impostor
         /// computed only at PumpImpostorFrame. Invalid tickets are rejected.
         bool SetSubscriptionDemand(uint64_t producer_domain, uint64_t subscription_ticket,
                                    const uint32_t *words, uint32_t layer_count);
+        /// Shadow-direction feedback joins the same ticket registry and union as
+        /// color demand; it gets no independent packet or work quota.
+        bool SetSubscriptionChannelDemand(uint64_t producer_domain, uint64_t subscription_ticket,
+                                          ImpostorFeedbackChannel channel,
+                                          const uint32_t *words, uint32_t layer_count);
         bool ClearSubscriptionDemand(uint64_t producer_domain, uint64_t subscription_ticket);
 
         /// Explicit host tick. Same epoch is idempotent; each context is pumped
@@ -56,6 +67,7 @@ namespace hgl::scene::impostor
         uint32_t GetLastRequestedViewCount() const { return last_requested_views_; }
         uint32_t GetLastAdvancedWork() const { return last_advanced_work_; }
         uint32_t GetLastUnionMissingCount() const { return last_union_missing_; }
+        uint32_t GetLastShadowFeedbackSubscriptionCount() const { return last_shadow_feedback_; }
 
         /// Stops new subscriptions/jobs and releases context-owned jobs and
         /// published references. Must be called before module destruction.
@@ -70,6 +82,7 @@ namespace hgl::scene::impostor
             uint64_t shared_id = 0u;
             uint64_t job_id = 0u;
             uint32_t layer_count = 0u;
+            ImpostorFeedbackChannel channel = ImpostorFeedbackChannel::Color;
             uint32_t words[kImpostorDemandWordCount] = {};
         };
 
@@ -90,6 +103,7 @@ namespace hgl::scene::impostor
         uint32_t last_requested_views_ = 0u;
         uint32_t last_advanced_work_ = 0u;
         uint32_t last_union_missing_ = 0u;
+        uint32_t last_shadow_feedback_ = 0u;
         bool shutdown_ = false;
 
         Subscription *Find(uint64_t producer_domain, uint64_t subscription_ticket);

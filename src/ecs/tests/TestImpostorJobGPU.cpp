@@ -489,10 +489,16 @@ int main()
                 1u, 1002u, coord_source, 4u, &source_reason);
             const uint64_t job_a = coordinator->FindSubscriptionJob(1u, 1001u);
             const uint64_t job_b = coordinator->FindSubscriptionJob(1u, 1002u);
+            // G6 shadow feedback: light-direction producer joins the same
+            // ticket registry/job union and consumes the same single work budget.
+            const uint64_t shared_shadow = coordinator->Subscribe(
+                2u, 3001u, coord_source, 4u, &source_reason);
+            const uint64_t job_shadow = coordinator->FindSubscriptionJob(2u, 3001u);
             ok = Check(shared_a != 0u && shared_a == shared_b
-                    && job_a != 0u && job_a == job_b
-                    && coordinator->GetSubscriptionCount() == 2u,
-                       "G5 two subscriptions share one registry source and context job") && ok;
+                    && shared_a == shared_shadow
+                    && job_a != 0u && job_a == job_b && job_a == job_shadow
+                    && coordinator->GetSubscriptionCount() == 3u,
+                       "G5/G6 color and shadow subscriptions share one registry source and context job") && ok;
 
             uint32_t words[kImpostorDemandWordCount] = {};
             words[0] = (1u << 0u) | (1u << 1u);
@@ -501,12 +507,17 @@ int main()
             words[0] = (1u << 2u) | (1u << 3u);
             ok = Check(coordinator->SetSubscriptionDemand(1u, 1002u, words, 4u),
                        "G5 subscription B demand update") && ok;
+            words[0] = (1u << 1u);
+            ok = Check(coordinator->SetSubscriptionChannelDemand(
+                    2u, 3001u, ImpostorFeedbackChannel::ShadowDirection, words, 4u),
+                       "G6 shadow-direction demand uses the same ticket") && ok;
             ok = Check(coordinator->PumpImpostorFrame(1u)
                     && coordinator->GetLastPumpedEpoch() == 1u
                     && coordinator->GetLastRequestedViewCount() == 4u
                     && coordinator->GetLastUnionMissingCount() == 4u
+                    && coordinator->GetLastShadowFeedbackSubscriptionCount() == 1u
                     && coordinator->GetLastAdvancedWork() > 0u,
-                       "G5 host epoch aggregates ticket union and advances bounded work") && ok;
+                       "G5/G6 host epoch aggregates color+shadow union and one bounded work budget") && ok;
             ok = Check(!coordinator->PumpImpostorFrame(1u)
                     && coordinator->GetLastRequestedViewCount() == 0u
                     && coordinator->GetLastAdvancedWork() == 0u,
@@ -528,14 +539,17 @@ int main()
                     && coord_snapshot->job_id == job_a,
                        "G5 pumped job publishes snapshot through shared source registry") && ok;
             ok = Check(coordinator->Unsubscribe(1u, 1001u)
-                    && coordinator->GetSubscriptionCount() == 1u
+                    && coordinator->GetSubscriptionCount() == 2u
                     && coordinator->FindSubscriptionJob(1u, 1001u) == 0u
-                    && coordinator->FindSubscriptionJob(1u, 1002u) == job_b,
-                       "G5 removing one ticket keeps sibling subscription alive") && ok;
+                    && coordinator->FindSubscriptionJob(1u, 1002u) == job_b
+                    && coordinator->FindSubscriptionJob(2u, 3001u) == job_shadow,
+                       "G5 removing one ticket keeps sibling and shadow subscriptions alive") && ok;
             ok = Check(coordinator->Unsubscribe(1u, 1002u)
+                    && coordinator->Unsubscribe(2u, 3001u)
                     && coordinator->GetSubscriptionCount() == 0u
-                    && !coordinator->ClearSubscriptionDemand(1u, 1002u),
-                       "G5 removing last ticket cancels only its queued demand") && ok;
+                    && !coordinator->ClearSubscriptionDemand(1u, 1002u)
+                    && !coordinator->ClearSubscriptionDemand(2u, 3001u),
+                       "G5/G6 removing last tickets cancels only their queued demand") && ok;
             ok = Check(!coordinator->SetSubscriptionDemand(1u, 9999u, words, 4u),
                        "G5 unknown subscription demand rejected") && ok;
         }
