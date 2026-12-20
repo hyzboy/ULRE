@@ -209,7 +209,8 @@ namespace
               "D4 在世身份的责任不得被清掉");
         Check(ctx.calls == 0, "D4 未接管的身份不得被退休");
 
-        Check(book.SetCapacityLimitForTesting(Book::kDefaultCapacity), "D4 前置：恢复容量");
+        book.ClearCapacityLimitForTesting();
+        Check(!book.HasCapacityLimit(), "D4 前置：恢复生产动态预算");
 
         const ResourceDrainReport retry = Drains::Pump(holders, domain, book, &ctx, Execute);
         Check(retry.handed_off == 1 && retry.handoff_rejected == 0 && retry.retired == 1,

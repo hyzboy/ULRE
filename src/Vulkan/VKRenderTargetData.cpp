@@ -213,9 +213,10 @@ bool RenderTargetData::TxEnsure()
 
 bool RenderTargetData::TxRetireActiveRefs(FrameSubmission &tx,const char *why)
 {
-    for(int i=0;i<(int)kFrameSubmissionMaxRefs;i++)
+    const uint32_t slot_count = tx.GetSlotCount();
+    for(uint32_t i=0;i<slot_count;i++)
     {
-        const FrameSubmission::ResourceRef *ref = tx.PeekSlot(i);
+        const FrameSubmission::ResourceRef *ref = tx.PeekSlot(static_cast<int>(i));
         if(!ref||!ref->active)
             continue;
 
@@ -231,7 +232,7 @@ bool RenderTargetData::TxRetireActiveRefs(FrameSubmission &tx,const char *why)
         }
 
         ResourceLease lease;
-        lease.slot  = (uint32_t)i+1u;
+        lease.slot  = i+1u;
         lease.epoch = ref->epoch;
 
         const RetireGateResult gate = tx.QueryRetireGate(lease);
@@ -453,7 +454,7 @@ void RenderTargetData::TxOpen(uint32_t slot)
 
     // world_id 暂用 0：离屏目标与 world 的归属关系在 R3-D 由 WorldRenderRunner 传入。
     tx_frame_refs = 0u;
-    if(!tx.Open(tx_frame_serial,0u,kFrameSubmissionDefaultMaxRefs,"offscreen-rt"))
+    if(!tx.Open(tx_frame_serial,0u,0u,"offscreen-rt"))
     {
         LogErrorF("[RenderTargetData] TxOpen 失败 slot={} state={} frame={}",
                  slot,FrameSubmissionStateName(tx.GetState()),(unsigned long long)tx_frame_serial);

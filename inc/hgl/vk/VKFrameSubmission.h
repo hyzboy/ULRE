@@ -38,8 +38,8 @@ namespace hgl::vk{
  * 以免出现「两套各自递增提交序号的来源」（§5 R3 红线）。
  */
 
-constexpr uint32_t kFrameSubmissionDefaultMaxRefs = 128u;  ///< 单事务默认资源引用上限
-constexpr uint32_t kFrameSubmissionMaxRefs        = 128u;  ///< 编译期硬上限（内联数组）
+constexpr uint32_t kFrameSubmissionDefaultMaxRefs = 128u;  ///< 历史默认参考值；默认事务已改为按需增长，不是硬上限
+constexpr uint32_t kFrameSubmissionMaxRefs        = 0x7fffffffu;  ///< 可寻址槽上限（不是默认预算）
 constexpr uint32_t kFrameSubmissionMaxDeps        = 4u;    ///< 单资源最多绑定的提交数
 constexpr uint32_t kFrameSubmissionMaxConsumers   = 4u;    ///< 单资源最多消费者（物理队列）数
 
@@ -329,6 +329,7 @@ private:
     };
 
     hgl::ValueArray<ResourceRef> refs;
+    hgl::ValueArray<uint32_t>    slot_epochs;   ///< 跨 Open 保留的槽位代际，独立于当前事务的 refs
     hgl::ValueArray<BoundHolder> bound_holders;
 
     int      FindBoundHolderLocked(const ResourceRef &ref,int slot_idx,uint64_t token) const;
@@ -347,7 +348,7 @@ private:
     bool         has_recorded_owner = false;
     bool         has_build_owner    = false;
 
-    uint32_t max_refs = kFrameSubmissionDefaultMaxRefs;
+    uint32_t max_refs = 0u;   ///< 0 = 默认可扩展；>0 = 显式硬预算（仅测试/调用方显式设定）
 
     // 预留槽：同一时刻只允许一个未落地的预留（强制「预留⇒提交/取消」成对）。
     SubmitReservation pending_reservation;
@@ -374,6 +375,8 @@ private:
 public:
     /// 只读访问第 `index` 个引用槽（越界返回 nullptr）。用于台架与关闭报告核对。
     const ResourceRef * PeekSlot(int index) const;
+    /// 当前事务已分配的引用槽数（动态扩容后必须按实际槽数迭代）。
+    uint32_t GetSlotCount() const;
 
 private:
     // ── 内部：调用方必须已持锁 ──
@@ -392,8 +395,9 @@ public:
     /* ── 事务生命周期 ─────────────────────────────────────────────── */
 
     /**
-     * 建立事务并一次性备好引用容量。`max_resources` 超过编译期上限会被截断。
-     * 之后不得重建容器（提交期零分配的前提）。
+     * 建立事务。`max_resources == 0` 表示默认可扩展（按需分配，无硬预算）；
+     * `max_resources > 0` 表示显式并发引用硬预算，仅用于调用方显式小预算场景。
+     * 提交前不得重建容器（PrepareSubmit 后提交期零分配）。
      *
      * 仅 `Invalid`/`Retired`/`DiscardConfirmed` 可重开；冻结事务必须整体丢弃。
      * 槽位代际（epoch）跨事务保留：上一帧的旧租约在新事务中永远判为 `stale-lease`。

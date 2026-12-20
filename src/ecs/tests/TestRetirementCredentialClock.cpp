@@ -295,7 +295,7 @@ namespace
         if (!Check(SegmentContains(table.text,
                      "ModelTemplateMaterialTable::Clear",
                      "CollectRetiredTemplates();",
-                     "GLogError"),
+                     "MLogErrorF"),
                    "Clear() 非静默时必须拒绝而不是带病退休"))
             ok = false;
 
@@ -455,11 +455,11 @@ namespace
                      "IsUsableResourceIdentity(key)"),
                    "结构无效身份必须被排除，防其它来源冒充 buffer 引用"))
             ok = false;
-        if (!Check(SegmentContains(swap.text,
+        if (!Check(!SegmentContains(swap.text,
                      "int SwapchainRenderTarget::MergeAdvisoryBufferLeases",
                      "void SwapchainRenderTarget::TxYieldImageHolders()",
                      "kAdvisoryBufferRefHeadroom"),
-                   "必须给主车道留引用头寸，覆盖记账不能挤爆 PrepareSubmit"))
+                   "建议性覆盖不得再按旧 128 头寸硬截断（默认事务应动态增长）"))
             ok = false;
         if (!Check(SegmentContains(swap.text,
                      "int SwapchainRenderTarget::MergeAdvisoryBufferLeases",

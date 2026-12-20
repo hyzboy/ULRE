@@ -88,36 +88,14 @@ bool FrameSubmission::Open(uint64_t in_frame_serial,uint64_t in_world_id,uint32_
         return false;
     }
 
-    if(max_resources==0u) max_resources=kFrameSubmissionDefaultMaxRefs;
     if(max_resources>kFrameSubmissionMaxRefs)
-    {
-        // 内联数组上限是编译期常量；超限不静默扩容器，直接截断并告警。
-        MLogWarningF(Vulkan,"[FrameSubmission] max_resources={} 超编译期上限 {},已截断",
-                    max_resources,kFrameSubmissionMaxRefs);
-        max_resources=kFrameSubmissionMaxRefs;
-    }
+        return false;
 
-    // 槽位代际跨事务保留：旧帧租约不可能命中新事务（防 ABA）。
-    uint32_t prev_epoch[kFrameSubmissionMaxRefs];
-    {
-        const int          pre_count = refs.GetCount();
-        const ResourceRef *pre_data  = refs.GetData();
-        for(int i=0;i<int(kFrameSubmissionMaxRefs);++i)
-            prev_epoch[i] = (i<pre_count)?pre_data[i].epoch:0u;
-    }
-
-    const ResourceRef blank{};
+    // 槽位代际跨事务保留在独立的 slot_epochs 中；refs 按本次实际使用槽按需增长。
     refs.Clear();
     bound_holders.Clear();
-    refs.Reserve(int(max_resources));
-    for(uint32_t i=0;i<max_resources;++i)
-    {
-        ResourceRef slot = blank;
-        slot.epoch       = prev_epoch[i];
-        refs.Add(slot);
-    }
 
-    max_refs    = max_resources;
+    max_refs    = max_resources;   ///< 0 = 默认可扩展；>0 = 显式硬预算
     frame_serial= in_frame_serial;
     world_id    = in_world_id;
     label       = in_label;
@@ -247,13 +225,10 @@ FrameDiag FrameSubmission::AcquireResource(const ResourceIdentity &key,const Com
     if(state!=FrameSubmissionState::Open && state!=FrameSubmissionState::Recording)
         return RejectLocked(FrameSubmitStatus::Rejected,"state-not-acquirable",key.LowWord());
 
-    ResourceRef *data = refs.GetData();
-    const int      n  = refs.GetCount();
-
     const int idx = FindSlotLocked(key);
     if(idx>=0)
     {
-        ResourceRef &ref=data[idx];
+        ResourceRef &ref=refs.GetData()[idx];
 
         if(ref.closing)
         {
@@ -286,22 +261,42 @@ FrameDiag FrameSubmission::AcquireResource(const ResourceIdentity &key,const Com
         return reuse;
     }
 
-    const int free_idx = FindFreeSlotLocked();
+    int free_idx = FindFreeSlotLocked();
+
     if(free_idx<0)
     {
-        // 硬阻塞：池满时不分配、不替换、不静默丢引用；调用方因此不会走到 vkQueueSubmit*。
-        ++stat_rejected;
-        ++stat_blocked;
-        return RejectLocked(FrameSubmitStatus::Blocked,"ref-capacity-exhausted",key.LowWord());
+        if(refs.GetCount()>=static_cast<int>(kFrameSubmissionMaxRefs) ||
+           (max_refs>0u && refs.GetCount()>=static_cast<int>(max_refs)))
+        {
+            // 显式预算或可寻址上限耗尽：硬阻塞，调用方因此不会走到 vkQueueSubmit*。
+            ++stat_rejected;
+            ++stat_blocked;
+            return RejectLocked(FrameSubmitStatus::Blocked,"ref-capacity-exhausted",key.LowWord());
+        }
+
+        try
+        {
+            free_idx=refs.GetCount();
+            while(slot_epochs.GetCount()<=free_idx)
+                slot_epochs.Add(0u);
+            refs.Add(ResourceRef{});
+        }
+        catch(...)
+        {
+            ++stat_rejected;
+            ++stat_blocked;
+            return RejectLocked(FrameSubmitStatus::Blocked,"ref-allocation-failed",key.LowWord());
+        }
     }
 
-    ResourceRef &ref = data[free_idx];
-    const uint32_t next_epoch = ref.epoch+1u;   // 槽位复用保号 + 代际递增，防 ABA
+    ResourceRef &ref = refs.GetData()[free_idx];
+    const uint32_t next_epoch = slot_epochs[free_idx]+1u;   // 槽位复用保号 + 代际递增，防 ABA
+    slot_epochs[free_idx] = (next_epoch==0u)?1u:next_epoch;
     ref = ResourceRef{};
     ref.key      = key;
     ref.acquirer = acquirer;
     ref.usage    = usage;
-    ref.epoch    = (next_epoch==0u)?1u:next_epoch;
+    ref.epoch    = slot_epochs[free_idx];
     ref.active   = true;
     ref.untagged_holders = 1u;
 
@@ -411,11 +406,10 @@ FrameDiag FrameSubmission::AcquireHeldResource(const ResourceIdentity &key,const
     if(discard_requested)
         return RejectLocked(FrameSubmitStatus::Rejected,"discard-pending",key.LowWord());
 
-    ResourceRef *data=refs.GetData();
     const int idx=FindSlotLocked(key);
     if(idx>=0)
     {
-        ResourceRef &ref=data[idx];
+        ResourceRef &ref=refs.GetData()[idx];
         if(ref.closing)
         {
             ++stat_rejected;
@@ -465,7 +459,15 @@ FrameDiag FrameSubmission::AcquireHeldResource(const ResourceIdentity &key,const
         joined.epoch=ref.epoch;
         joined.token=holder_token;
         joined.usage_mask=usage_bit;
-        if(bound_holders.Add(joined)<0)
+        try
+        {
+            if(bound_holders.Add(joined)<0)
+            {
+                ++stat_blocked;
+                return RejectLocked(FrameSubmitStatus::Blocked,"holder-allocation-failed",LeaseIdentity(ref));
+            }
+        }
+        catch(...)
         {
             ++stat_blocked;
             return RejectLocked(FrameSubmitStatus::Blocked,"holder-allocation-failed",LeaseIdentity(ref));
@@ -478,12 +480,30 @@ FrameDiag FrameSubmission::AcquireHeldResource(const ResourceIdentity &key,const
         return FrameDiag{FrameSubmitStatus::Already,"read-reused",LeaseIdentity(ref)};
     }
 
-    const int free_idx=FindFreeSlotLocked();
+    int free_idx=FindFreeSlotLocked();
     if(free_idx<0)
     {
-        ++stat_rejected;
-        ++stat_blocked;
-        return RejectLocked(FrameSubmitStatus::Blocked,"ref-capacity-exhausted",key.LowWord());
+        if(refs.GetCount()>=static_cast<int>(kFrameSubmissionMaxRefs) ||
+           (max_refs>0u && refs.GetCount()>=static_cast<int>(max_refs)))
+        {
+            ++stat_rejected;
+            ++stat_blocked;
+            return RejectLocked(FrameSubmitStatus::Blocked,"ref-capacity-exhausted",key.LowWord());
+        }
+
+        try
+        {
+            free_idx=refs.GetCount();
+            while(slot_epochs.GetCount()<=free_idx)
+                slot_epochs.Add(0u);
+            refs.Add(ResourceRef{});
+        }
+        catch(...)
+        {
+            ++stat_rejected;
+            ++stat_blocked;
+            return RejectLocked(FrameSubmitStatus::Blocked,"ref-allocation-failed",key.LowWord());
+        }
     }
 
     BoundHolder holder;
@@ -491,19 +511,33 @@ FrameDiag FrameSubmission::AcquireHeldResource(const ResourceIdentity &key,const
     holder.token=holder_token;
     holder.usage_mask=usage_bit;
 
-    ResourceRef &ref=data[free_idx];
-    const uint32_t next_epoch=ref.epoch+1u;
-    const uint32_t saved_epoch=ref.epoch;
+    ResourceRef &ref=refs.GetData()[free_idx];
+    const uint32_t saved_epoch=slot_epochs[free_idx];
+    const uint32_t next_epoch=saved_epoch+1u;
+    slot_epochs[free_idx]=(next_epoch==0u)?1u:next_epoch;
     ref=ResourceRef{};
     ref.key=key;
     ref.acquirer=acquirer;
     ref.usage=usage;
-    ref.epoch=(next_epoch==0u)?1u:next_epoch;
+    ref.epoch=slot_epochs[free_idx];
     ref.active=true;
     holder.epoch=ref.epoch;
-    if(bound_holders.Add(holder)<0)
+    try
     {
+        if(bound_holders.Add(holder)<0)
+        {
+            ref=ResourceRef{};
+            ref.epoch=saved_epoch;
+            slot_epochs[free_idx]=saved_epoch;
+            ++stat_blocked;
+            return RejectLocked(FrameSubmitStatus::Blocked,"holder-allocation-failed",key.LowWord());
+        }
+    }
+    catch(...)
+    {
+        ref=ResourceRef{};
         ref.epoch=saved_epoch;
+        slot_epochs[free_idx]=saved_epoch;
         ++stat_blocked;
         return RejectLocked(FrameSubmitStatus::Blocked,"holder-allocation-failed",key.LowWord());
     }
@@ -1268,6 +1302,12 @@ const FrameSubmission::ResourceRef * FrameSubmission::PeekSlot(int index) const
     hgl::MutexLock lock(&state_lock);
     if(index<0 || index>=refs.GetCount()) return nullptr;
     return &refs.GetData()[index];
+}
+
+uint32_t FrameSubmission::GetSlotCount() const
+{
+    hgl::MutexLock lock(&state_lock);
+    return static_cast<uint32_t>(refs.GetCount());
 }
 
 void FrameSubmission::GetReport(FrameSubmissionReport &out) const

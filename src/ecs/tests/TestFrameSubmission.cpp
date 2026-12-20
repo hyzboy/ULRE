@@ -961,9 +961,10 @@ static bool ConvergeSubmitted(FrameSubmission &fs,const uint64_t queue)
             return false;
     }
 
-    for(int i=0;i<(int)kFrameSubmissionMaxRefs;i++)
+    const uint32_t slot_count=fs.GetSlotCount();
+    for(uint32_t i=0;i<slot_count;i++)
     {
-        const FrameSubmission::ResourceRef *ref=fs.PeekSlot(i);
+        const FrameSubmission::ResourceRef *ref=fs.PeekSlot(int(i));
         if(!ref||!ref->active)
             continue;
 
@@ -2034,18 +2035,35 @@ static int ScenarioUseSetCapacityBeforeDriver()
     expect(rejected.GetState()==ResourceUseSetState::Invalid,"拒绝配置不得改变状态");
 
     FrameSubmission fs;
-    fs.Open(8801,1,kFrameSubmissionMaxRefs,"tx-cap");
+    expect(fs.Open(8801,1,0u,"tx-cap-default-grow"),"默认可扩展事务 Open 成功");
+    ResourceUseSetOptions grow_opts;
+    grow_opts.initial_reserve=2u;
+    grow_opts.hard_budget=0u;
     ResourceUseSet bound;
-    bound.Open(MakeOwner(9303,1),kResourceUseSetMaxUses,true,"uses-bound");
+    expect(bound.Open(MakeOwner(9303,1),grow_opts,true,"uses-bound-dynamic"),"绑定动态用途集 Open 成功");
     bound.BindTransaction(&fs);
     bound.BeginRecording();
-    for(uint32_t i=0;i<kResourceUseSetMaxUses;++i)
-        bound.AddUse(MakeKey(2000ull+i,1),ResourceUsage::Read,l);
-    expect(bound.GetActiveUseCount()==kResourceUseSetMaxUses,"绑定侧上限项");
-    expect(ReportOf(fs).refs_active==kFrameSubmissionMaxRefs,"事务侧同步上限");
-    expect(bound.AddUse(MakeKey(2000ull+kResourceUseSetMaxUses,1),ResourceUsage::Read,l).status==FrameSubmitStatus::Blocked,
-           "绑定侧超上限 Blocked");
-    expect(ReportOf(fs).refs_active==kFrameSubmissionMaxRefs,"事务侧未被塞爆");
+    for(uint32_t i=0;i<kResourceUseSetMaxUses+1u;++i)
+        expect(bound.AddUse(MakeKey(2000ull+i,1),ResourceUsage::Read,l).Ok(),"绑定后默认按需增长越过旧 128");
+    expect(bound.GetActiveUseCount()==kResourceUseSetMaxUses+1u,"绑定侧动态用途数");
+    expect(ReportOf(fs).refs_active==kResourceUseSetMaxUses+1u,"事务侧同步动态引用数");
+
+    ResourceUseSetOptions small_opts;
+    small_opts.initial_reserve=0u;
+    small_opts.hard_budget=0u;
+    FrameSubmission fs_small;
+    expect(fs_small.Open(8802,1,2u,"tx-cap-explicit-budget"),"显式小预算事务 Open 成功");
+    ResourceUseSet bound_small;
+    expect(bound_small.Open(MakeOwner(9305,1),small_opts,true,"uses-bound-small"),"小预算绑定集合 Open 成功");
+    bound_small.BindTransaction(&fs_small);
+    bound_small.BeginRecording();
+    expect(bound_small.AddUse(MakeKey(2100ull,1),ResourceUsage::Read,l).Ok(),"小预算第 1 项成功");
+    expect(bound_small.AddUse(MakeKey(2101ull,1),ResourceUsage::Read,l).Ok(),"小预算第 2 项成功");
+    expect(ReportOf(fs_small).refs_active==2u,"小预算事务侧同步 2 项");
+    expect(bound_small.AddUse(MakeKey(2102ull,1),ResourceUsage::Read,l).status==FrameSubmitStatus::Blocked,
+           "显式小预算超限必须在驱动前 Blocked");
+    expect(bound_small.GetActiveUseCount()==2u,"小预算 Blocked 不改变活跃用途");
+    expect(ReportOf(fs_small).refs_active==2u,"事务侧未被塞爆");
     return 0;
 }
 

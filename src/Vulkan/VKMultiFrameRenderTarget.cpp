@@ -54,9 +54,10 @@ bool MultiFrameRenderTarget::TxEnsure()
 
 bool MultiFrameRenderTarget::TxRetireActiveRefs(FrameSubmission &tx,const char *why)
 {
-    for(int i=0;i<static_cast<int>(kFrameSubmissionMaxRefs);++i)
+    const uint32_t slot_count = tx.GetSlotCount();
+    for(uint32_t i=0;i<slot_count;++i)
     {
-        const FrameSubmission::ResourceRef *ref = tx.PeekSlot(i);
+        const FrameSubmission::ResourceRef *ref = tx.PeekSlot(static_cast<int>(i));
         if(!ref || !ref->active)
             continue;
 
@@ -73,7 +74,7 @@ bool MultiFrameRenderTarget::TxRetireActiveRefs(FrameSubmission &tx,const char *
         }
 
         ResourceLease lease;
-        lease.slot  = static_cast<uint32_t>(i)+1u;
+        lease.slot  = i+1u;
         lease.epoch = ref->epoch;
 
         const RetireGateResult gate = tx.QueryRetireGate(lease);
@@ -234,7 +235,7 @@ void MultiFrameRenderTarget::TxOpenFrame(const uint32_t slot,const char *label,
     ++tx_frame_serial;
     tx_frame_refs = 0u;
 
-    if(!tx.Open(tx_frame_serial,0u,kFrameSubmissionDefaultMaxRefs,label))
+    if(!tx.Open(tx_frame_serial,0u,0u,label))
     {
         MLogErrorF(Vulkan,"[{}] TxOpen 失败 slot={} state={} frame={}",
                  GetTxLogTag(),slot,FrameSubmissionStateName(tx.GetState()),

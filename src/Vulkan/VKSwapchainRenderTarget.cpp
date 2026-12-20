@@ -152,7 +152,7 @@ void SwapchainRenderTarget::TxOpen(uint32_t slot)
     // world_id 暂用 0：交换链与 world 的归属在 R3-E 的故障注入/审计里再补，
     // 事务本身不依赖它做任何判定（与离屏 R3-C 同一处理）。
     tx_frame_refs = 0u;
-    if(!tx.Open(tx_frame_serial,0u,kFrameSubmissionDefaultMaxRefs,"swapchain-rt"))
+    if(!tx.Open(tx_frame_serial,0u,0u,"swapchain-rt"))
     {
         LogErrorF("[WSI] TxOpen 失败 slot={} state={} frame={}",
                  slot,FrameSubmissionStateName(tx.GetState()),(unsigned long long)tx_frame_serial);
@@ -289,10 +289,8 @@ int SwapchainRenderTarget::MergeAdvisoryLeases(Texture2D *const *textures,int co
     return merged;
 }
 
-// 留给交换链自己（附件引用 + Present 引用 + 少量余量）的引用槽。buffer 覆盖是「多多益善」
-// 的记账，绝不能把主车道挤到 PrepareSubmit 耗尽 —— 那才是 owner 决策②里唯一该硬阻塞的事。
-static const uint32_t kAdvisoryBufferRefHeadroom = 12u;
-
+// 建议性 buffer 覆盖只走公开 AcquireResource；默认事务动态增长，
+// 必需附件先取得，建议性请求被拒不得改动既有引用或阻塞出帧。
 int SwapchainRenderTarget::MergeAdvisoryBufferLeases(const SwapchainAdvisoryBufferLease *leases,
                                                      int count)
 {
@@ -330,13 +328,6 @@ int SwapchainRenderTarget::MergeAdvisoryBufferLeases(const SwapchainAdvisoryBuff
         ResourceUsage held_usage;
         if(tx.QueryReferenceUsage(key,held_usage) && held_usage!=ResourceUsage::Read)
             continue;
-
-        if(tx.GetActiveRefCount()+1u+kAdvisoryBufferRefHeadroom>kFrameSubmissionMaxRefs)
-        {
-            ++refused;
-            ++refused_capacity;
-            continue;
-        }
 
         ResourceLease lease;
         const FrameDiag d = tx.AcquireResource(key,owner,leases[i].usage,lease);
@@ -393,9 +384,10 @@ void SwapchainRenderTarget::TxYieldImageHolders()
             continue;
 
         bool holds = false;
-        for(int i=0;i<(int)kFrameSubmissionMaxRefs;i++)
+        const uint32_t slot_count = tx.GetSlotCount();
+        for(uint32_t i=0;i<slot_count;++i)
         {
-            const FrameSubmission::ResourceRef *ref = tx.PeekSlot(i);
+            const FrameSubmission::ResourceRef *ref = tx.PeekSlot(static_cast<int>(i));
             if(!ref||!ref->active)
                 continue;
 

@@ -240,9 +240,8 @@ public:
      * 与纹理版的两点刻意差异：
      * - 键取自 `SyncResourceRegistry` 身份（`generation>=1`），而附件键的 `generation`
      *   恒为 0 ⇒ 两套键天然不相交，buffer 引用不可能冒充某个附件（不满足的项直接丢弃）。
-     * - 预留 `kAdvisoryBufferRefHeadroom` 个引用槽给交换链自己的附件与 Present 引用：
-     *   buffer 数量可以远大于纹理，不能让它把主车道挤到 `PrepareSubmit` 耗尽（owner 决策②
-     *   里那才是该硬阻塞的事）。超出预留的部分只计数，出帧不受影响。
+     * - 默认事务引用槽按需增长，不再按旧 128 头寸硬截断；必需附件先取得，
+     *   建议性 buffer 覆盖只通过公开 AcquireResource 追加，被拒只计数、不影响出帧。
      * - 已被本事务**独占**持有的键直接跳过（`FrameSubmission::QueryReferenceUsage`）：同一帧内
      *   本函数会被多次调用，而声明表是整帧累积的，写意图的 buffer 会被重复请求并必然判
      *   `exclusive-usage-requested`。跳过 = 已覆盖，既不丢覆盖也不会把正常帧计入 refused。

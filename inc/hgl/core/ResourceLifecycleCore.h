@@ -174,8 +174,9 @@ namespace hgl
         using Driver     = LifecycleDriver<Tag>;
         using ExecuteFn  = typename Driver::ExecuteFn;
 
+        /// 历史兼容常量：默认生产不启用硬预算；显式设置时它仍是有限预算。
         static constexpr uint32 kDefaultCapacity = 1024;
-        static constexpr int    kClosingRefLimit = 256;
+        static constexpr int    kMaxRecordCount = 0x7fffffff;
 
     public:
 
@@ -229,8 +230,8 @@ namespace hgl
          *
          * 探针运行在 `graph.serial` 内，而 entries 的同步边界是 `entries_lock`
          * （锁序 `entries_lock → graph.serial`）。让探针遍历 entries 既会反向嵌套
-         * 锁，也会读一块会扩容搬家的内存。快照容量耗尽时置 overflow，探针对任何
-         * 引用都答「已闭入」—— 宁可拒绝新依赖，也不放过一个可能已受理的身份。
+         * 锁，也会读一块会扩容搬家的内存。容量在登记/直接受理前按总记录数预配，
+         * 正常路径不因闭入数量增长而分配；只有不变量异常才置 overflow 保守拒绝。
          */
         mutable hgl::Mutex closing_lock;
         ValueArray<ResourceRef> closing_refs;
@@ -239,7 +240,10 @@ namespace hgl
         ResourceUnloadAdmission admission;
         SharedPtr<ResourceDependencyGraphCookie> lifetime;
 
+        bool   capacity_limit_enabled = false;  ///< 默认无测试硬预算
         uint32 capacity_limit = kDefaultCapacity;
+        bool   inject_record_growth_failure = false;
+        bool   inject_closing_growth_failure = false;
         uint64 bound_domain   = 0;
 
         mutable LifecycleStats stats;
@@ -262,7 +266,68 @@ namespace hgl
             return lifetime ? lifetime->graph.load(std::memory_order_acquire) : nullptr;
         }
 
-        void MarkClosingRef(const Handle handle) noexcept
+        static int GrowCapacityTarget(const int current, const int needed) noexcept
+        {
+            int target = current > 0 ? current : 8;
+
+            if (target < 8)
+                target = 8;
+
+            while (target < needed)
+            {
+                if (target > kMaxRecordCount / 2)
+                {
+                    target = needed;
+                    break;
+                }
+
+                target *= 2;
+            }
+
+            return target;
+        }
+
+        /// 调用者必须持 `entries_lock`。记录与闭入快照都按总记录数预配。
+        bool EnsureCapacityLocked(const int needed) noexcept
+        {
+            if (needed <= 0 || needed > kMaxRecordCount)
+                return false;
+
+            if (inject_record_growth_failure)
+                return false;
+
+            try
+            {
+                if (entries.GetAllocCount() < needed)
+                    entries.Reserve(GrowCapacityTarget(entries.GetAllocCount(), needed));
+            }
+            catch (...)
+            {
+                return false;
+            }
+
+            {
+                // ProbeClosing 只持 closing_lock 读取快照；扩容必须同锁，避免悬垂读。
+                hgl::MutexLock closing_guard(&closing_lock);
+
+                if (inject_closing_growth_failure)
+                    return false;
+
+                try
+                {
+                    if (closing_refs.GetAllocCount() < needed)
+                        closing_refs.Reserve(GrowCapacityTarget(closing_refs.GetAllocCount(), needed));
+                }
+                catch (...)
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        bool MarkClosingRef(const Handle handle) noexcept
         {
             hgl::MutexLock guard(&closing_lock);
 
@@ -270,21 +335,23 @@ namespace hgl
 
             for (int i = 0; i < closing_refs.GetCount(); ++i)
                 if (closing_refs[i] == ref)
-                    return;
+                    return true;
 
-            if (closing_refs.GetCount() >= kClosingRefLimit)
+            if (closing_refs.GetCount() >= closing_refs.GetAllocCount())
             {
                 closing_overflow = true;
-                return;
+                return false;
             }
 
             try
             {
                 closing_refs.Add(ref);
+                return true;
             }
             catch (...)
             {
                 closing_overflow = true;
+                return false;
             }
         }
 
@@ -320,6 +387,16 @@ namespace hgl
             // 让该身份换代后的新记录永远被探针判为「已闭入」。
             UnmarkClosingRef(entries[index].handle);
             ReleaseRecordReservation(entries[index]);
+            entries.Delete(index, 1);
+        }
+
+        /// 回撤未被图票据确认的直接请求：凭据仍属调用方，不得释放。
+        void RollbackProvisionalLocked(const int index) noexcept
+        {
+            if (index < 0 || index >= entries.GetCount())
+                return;
+
+            UnmarkClosingRef(entries[index].handle);
             entries.Delete(index, 1);
         }
 
@@ -521,20 +598,15 @@ namespace hgl
 
         // ── 登记（发布前）──────────────────────────────────────────────
 
-        /// 发布前预留一条记录的容量：这是「受理时不再分配」的前提。
+        /// 发布前预留一条记录及闭入快照容量：这是「受理时不再分配」的前提。
         bool Reserve() noexcept
         {
             hgl::MutexLock guard(&entries_lock);
 
-            try
-            {
-                entries.Reserve(entries.GetCount() + 1);
-                return true;
-            }
-            catch (...)
-            {
+            if (entries.GetCount() >= kMaxRecordCount)
                 return false;
-            }
+
+            return EnsureCapacityLocked(entries.GetCount() + 1);
         }
 
         /**
@@ -557,6 +629,12 @@ namespace hgl
 
             if (FindLocked(handle) >= 0)
                 return LifecycleAccept::RejectedDuplicate;
+
+            if (entries.GetCount() >= kMaxRecordCount)
+                return LifecycleAccept::RejectedCapacity;
+
+            if (!EnsureCapacityLocked(entries.GetCount() + 1))
+                return LifecycleAccept::RejectedCapacity;
 
             Entry entry;
             entry.handle = handle;
@@ -642,9 +720,10 @@ namespace hgl
         /**
          * 直接受理一条退休请求（自主分配记录；字体等使用这条）。
          *
-         * `reservation` 表示调用方随责任转入一份台账容量凭据；记录被真正移除时
-         * 归还，簿先析构时由台账消费。重复受理时若已有记录持有**不同**凭据，
-         * 说明同一责任出现两个承接者，按冲突处理，不静默丢弃任何一份。
+         * `reservation` 表示调用方随责任转入一份台账容量凭据；受理成功后才随
+         * 记录接管，记录被真正移除时归还，簿先析构时由台账消费。重复受理时若
+         * 已有记录持有**不同**凭据，说明同一责任出现两个承接者，按冲突处理，
+         * 不静默丢弃任何一份。预配或图票据失败时责任未移交，不得释放该凭据。
          */
         LifecycleAccept Request(const Handle handle, void *user = nullptr,
                                 const uint64 owner_id = 0,
@@ -700,17 +779,15 @@ namespace hgl
             if (!live_graph)
                 return LifecycleAccept::RejectedUnavailable;
 
-            if (static_cast<uint32>(entries.GetCount()) >= capacity_limit)
+            if (capacity_limit_enabled &&
+                static_cast<uint32>(entries.GetCount()) >= capacity_limit)
             {
                 ++stats.rejected_capacity;
                 return LifecycleAccept::RejectedCapacity;
             }
 
-            try
-            {
-                entries.Reserve(entries.GetCount() + 1);
-            }
-            catch (...)
+            if (entries.GetCount() >= kMaxRecordCount ||
+                !EnsureCapacityLocked(entries.GetCount() + 1))
             {
                 ++stats.rejected_capacity;
                 return LifecycleAccept::RejectedCapacity;
@@ -738,14 +815,20 @@ namespace hgl
 
             Entry &added = entries[entries.GetCount() - 1];
             added.closing = true;
-            MarkClosingRef(handle);
+
+            if (!MarkClosingRef(handle))
+            {
+                RollbackProvisionalLocked(entries.GetCount() - 1);
+                ++stats.rejected_capacity;
+                return LifecycleAccept::RejectedCapacity;
+            }
 
             const ResourceDependencyGraph::ClosingClaim claim = TryClaimClosing(added);
 
             if (claim != ResourceDependencyGraph::ClosingClaim::Accepted)
             {
-                // 受理失败不改变任何状态：记录与快照都撤回。
-                RemoveLocked(entries.GetCount() - 1);
+                // 受理失败不改变任何状态：记录与快照都撤回，孤儿凭据仍归调用方。
+                RollbackProvisionalLocked(entries.GetCount() - 1);
 
                 switch (claim)
                 {
@@ -861,14 +944,38 @@ namespace hgl
             if (limit < static_cast<uint32>(entries.GetCount()))
                 return false;
 
-            capacity_limit = limit;
+            capacity_limit         = limit;
+            capacity_limit_enabled = true;
             return true;
+        }
+
+        /// 独立清除测试硬预算；与显式 `SetCapacityLimitForTesting(0)` 区分。
+        void ClearCapacityLimitForTesting() noexcept
+        {
+            hgl::MutexLock guard(&entries_lock);
+            capacity_limit         = kDefaultCapacity;
+            capacity_limit_enabled = false;
+        }
+
+        bool HasCapacityLimit() const noexcept
+        {
+            hgl::MutexLock guard(&entries_lock);
+            return capacity_limit_enabled;
         }
 
         uint32 CapacityLimit() const noexcept
         {
             hgl::MutexLock guard(&entries_lock);
-            return capacity_limit;
+            return capacity_limit_enabled ? capacity_limit : 0;
+        }
+
+        /// 测试注入：在记录/闭入预配入口模拟本次预配失败（保持到显式清除）。
+        void SetPreallocationFailureForTesting(const bool record_growth,
+                                               const bool closing_growth) noexcept
+        {
+            hgl::MutexLock guard(&entries_lock);
+            inject_record_growth_failure  = record_growth;
+            inject_closing_growth_failure = closing_growth;
         }
 
         LifecycleStats GetCoreStats() const noexcept
