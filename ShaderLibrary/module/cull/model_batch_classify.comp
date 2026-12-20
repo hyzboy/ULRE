@@ -24,6 +24,72 @@ layout(buffer_reference, scalar, buffer_reference_align=16) buffer ClassifyHisto
     ClassifyHistoryEntry rows[];
 };
 
+bool ClassifyLayerReady(uint64_t addr, uint layer, uint layer_count)
+{
+    if (addr == 0ul)
+        return true;
+    if (layer >= layer_count)
+        return false;
+    const uint word = ModelBatchReadyBitmapRef(addr).words[layer >> 5u];
+    return ((word >> (layer & 31u)) & 1u) != 0u;
+}
+
+bool ClassifyInDomain(ModelBatchLayoutHeaderData h, vec3 d, float tol_deg)
+{
+    const float elevation = degrees(asin(clamp(d.z, -1.0, 1.0)));
+    if (h.distribution == 0u) // HorizontalRing
+        return abs(elevation - h.base_elevation_deg) <= tol_deg;
+    if (h.distribution == 1u) // LimitedPitchBand
+        return elevation >= h.min_elevation_deg - tol_deg
+            && elevation <= h.max_elevation_deg + tol_deg;
+    if (h.distribution == 2u) // UpperHemisphere
+        return elevation >= -tol_deg;
+    if (h.distribution == 3u) // FullSphere
+        return true;
+    if (h.distribution == 4u) // Octahedral
+        return h.min_elevation_deg >= 0.0 ? (elevation >= -tol_deg) : true;
+    return false;
+}
+
+vec4 ClassifyMat3ToQuat(mat3 m)
+{
+    float trace = m[0][0] + m[1][1] + m[2][2];
+    vec4 q;
+    if (trace > 0.0)
+    {
+        float s = sqrt(trace + 1.0) * 2.0;
+        q.w = 0.25 * s;
+        q.x = (m[1][2] - m[2][1]) / s;
+        q.y = (m[2][0] - m[0][2]) / s;
+        q.z = (m[0][1] - m[1][0]) / s;
+    }
+    else if (m[0][0] > m[1][1] && m[0][0] > m[2][2])
+    {
+        float s = sqrt(max(1.0 + m[0][0] - m[1][1] - m[2][2], 0.0)) * 2.0;
+        q.w = (m[1][2] - m[2][1]) / s;
+        q.x = 0.25 * s;
+        q.y = (m[0][1] + m[1][0]) / s;
+        q.z = (m[0][2] + m[2][0]) / s;
+    }
+    else if (m[1][1] > m[2][2])
+    {
+        float s = sqrt(max(1.0 + m[1][1] - m[0][0] - m[2][2], 0.0)) * 2.0;
+        q.w = (m[2][0] - m[0][2]) / s;
+        q.x = (m[0][1] + m[1][0]) / s;
+        q.y = 0.25 * s;
+        q.z = (m[1][2] + m[2][1]) / s;
+    }
+    else
+    {
+        float s = sqrt(max(1.0 + m[2][2] - m[0][0] - m[1][1], 0.0)) * 2.0;
+        q.w = (m[0][1] - m[1][0]) / s;
+        q.x = (m[0][2] + m[2][0]) / s;
+        q.y = (m[1][2] + m[2][1]) / s;
+        q.z = 0.25 * s;
+    }
+    return normalize(q);
+}
+
 layout(local_size_x = 64) in;
 
 layout(push_constant) uniform ClassifyPush
@@ -88,6 +154,49 @@ void main()
             return;
         }
     }
+
+    // D3: proxy rows can only represent rotation * uniform positive scale.
+    // Non-uniform, mirrored or degenerate transforms keep a drawable model.
+    const mat3 linear = mat3(inst);
+    const vec3 axis_x = linear[0];
+    const vec3 axis_y = linear[1];
+    const vec3 axis_z = linear[2];
+    const float len_x = length(axis_x);
+    const float len_y = length(axis_y);
+    const float len_z = length(axis_z);
+    const float max_len = max(len_x, max(len_y, len_z));
+    const float det = determinant(linear);
+    bool uniform_transform = max_len > 1.0e-8 && !isnan(len_x) && !isnan(len_y) && !isnan(len_z)
+        && !isinf(len_x) && !isinf(len_y) && !isinf(len_z)
+        && abs(len_x - len_y) <= 1.0e-4 * max_len
+        && abs(len_y - len_z) <= 1.0e-4 * max_len
+        && abs(dot(axis_x, axis_y)) <= 1.0e-4 * len_x * len_y
+        && abs(dot(axis_x, axis_z)) <= 1.0e-4 * len_x * len_z
+        && abs(dot(axis_y, axis_z)) <= 1.0e-4 * len_y * len_z
+        && det > 1.0e-12;
+    if (!uniform_transform || isnan(det) || isinf(det))
+    {
+        ModelBatchDecisionData rejected;
+        rejected.state = MODEL_BATCH_DECISION_MODEL;
+        rejected.reason = MODEL_BATCH_REASON_UNSUPPORTED_TRANSFORM;
+        rejected.primary_layer = 0u;
+        rejected.flags = 0u;
+        rejected.screen_ratio = 0.0f;
+        rejected.weight_q9 = 511u;
+        rejected.history_state = 0u;
+        rejected.reserved = 0u;
+        dec.rows[i] = rejected;
+        if (pb.params.history_addr != 0ul)
+        {
+            ClassifyHistoryEntry entry;
+            entry.state = 0u;
+            entry.reserved = 0u;
+            entry.topology_generation = pb.params.topology_generation;
+            ClassifyHistoryRef(pb.params.history_addr).rows[i] = entry;
+        }
+        return;
+    }
+    const float uniform_scale = (len_x + len_y + len_z) / 3.0;
 
     vec4 clip[8];
     int c = 0;
@@ -207,45 +316,217 @@ void main()
         return;
     }
 
-    // G2c: cold-start classification keeps the real model until every layer in
-    // the bound direction layout has a ready bitmap bit. D3 narrows this guard
-    // to the selected target layer(s) once layer selection is implemented.
-    if (pb.params.ready_bitmap_addr != 0ul && pb.params.layout_view_count > 0u)
+    // D3: select the target layer from the complete direction layout, then
+    // choose a display layer from the ready bitmap. Default missing-layer policy
+    // falls back to the real model; nearest-ready approximation is opt-in.
+    bool selection_failed = false;
+    uint selection_reason = MODEL_BATCH_REASON_LAYER_NOT_READY;
+    uint primary_layer = 0u;
+    uint blend_count = 1u;
+    uint blend_layers[3] = uint[3](0u, 0u, 0u);
+    float blend_weights[3] = float[3](1.0, 0.0, 0.0);
+    const bool has_layout_selection = pb.params.view_meta_addr != 0ul
+        && pb.params.layout_view_count > 0u;
+    if (has_layout_selection)
     {
-        uint ready_count = 0u;
         const uint layer_count = min(pb.params.layout_view_count, 2048u);
-        const uint word_count = (layer_count + 31u) / 32u;
-        for (uint w = 0u; w < word_count; ++w)
+        const uint64_t header_addr = pb.params.view_meta_addr;
+        const ModelBatchLayoutHeaderData header = ModelBatchLayoutHeaderRef(header_addr).header;
+        ModelBatchViewMetaRef meta_ref = ModelBatchViewMetaRef(header_addr + 48ul);
+        const mat4 vp = mat4(pb.params.view_projection[0], pb.params.view_projection[1],
+                             pb.params.view_projection[2], pb.params.view_projection[3],
+                             pb.params.view_projection[4], pb.params.view_projection[5],
+                             pb.params.view_projection[6], pb.params.view_projection[7],
+                             pb.params.view_projection[8], pb.params.view_projection[9],
+                             pb.params.view_projection[10], pb.params.view_projection[11],
+                             pb.params.view_projection[12], pb.params.view_projection[13],
+                             pb.params.view_projection[14], pb.params.view_projection[15]);
+        const mat4 inv_vp = inverse(vp);
+        const vec3 bounds_center = (raw_mn + raw_mx) * 0.5;
+        const vec3 world_center = vec3(inst * vec4(bounds_center, 1.0));
+        const bool orthographic = abs(pb.params.view_projection[14]) < 1.0e-6;
+        vec3 world_dir = vec3(0.0);
+        bool dir_ok = false;
+        if (orthographic)
         {
-            uint bits = ModelBatchReadyBitmapRef(pb.params.ready_bitmap_addr).words[w];
-            while (bits != 0u)
+            const vec3 ortho_dir = vec3(inv_vp * vec4(0.0, 0.0, 1.0, 0.0));
+            const float ortho_len = length(ortho_dir);
+            if (ortho_len > 1.0e-8 && !isnan(ortho_len) && !isinf(ortho_len))
             {
-                ready_count += bits & 1u;
-                bits >>= 1u;
+                world_dir = ortho_dir / ortho_len;
+                dir_ok = true;
             }
         }
-        if (ready_count < layer_count)
+        else
         {
-            ModelBatchDecisionData waiting;
-            waiting.state = MODEL_BATCH_DECISION_MODEL;
-            waiting.reason = 5u;
-            waiting.primary_layer = 0u;
-            waiting.flags = 0u;
-            waiting.screen_ratio = ratio;
-            waiting.weight_q9 = 511u;
-            waiting.history_state = 0u;
-            waiting.reserved = 0u;
-            dec.rows[i] = waiting;
-            if (pb.params.history_addr != 0ul)
+            const vec4 cam_h = inv_vp * vec4(0.0, 0.0, 1.0, 0.0);
+            if (abs(cam_h.w) > 1.0e-8)
             {
-                ClassifyHistoryEntry entry;
-                entry.state = 0u;
-                entry.reserved = 0u;
-                entry.topology_generation = pb.params.topology_generation;
-                ClassifyHistoryRef(pb.params.history_addr).rows[i] = entry;
+                const vec3 cam_pos = cam_h.xyz / cam_h.w;
+                const vec3 delta = cam_pos - world_center;
+                const float delta_len = length(delta);
+                if (delta_len > 1.0e-8 && !isnan(delta_len) && !isinf(delta_len))
+                {
+                    world_dir = delta / delta_len;
+                    dir_ok = true;
+                }
             }
-            return;
         }
+        if (!dir_ok)
+        {
+            selection_failed = true;
+            selection_reason = MODEL_BATCH_REASON_UNSUPPORTED_TRANSFORM;
+        }
+        else
+        {
+            const vec3 local_raw = inverse(linear) * world_dir;
+            const float local_len = length(local_raw);
+            if (!(local_len > 1.0e-8) || isnan(local_len) || isinf(local_len))
+            {
+                selection_failed = true;
+                selection_reason = MODEL_BATCH_REASON_UNSUPPORTED_TRANSFORM;
+            }
+            else
+            {
+                const vec3 local_dir = local_raw / local_len;
+                if (!ClassifyInDomain(header, local_dir, 0.05))
+                {
+                    selection_failed = true;
+                    selection_reason = MODEL_BATCH_REASON_OUTSIDE_DOMAIN;
+                }
+                else
+                {
+                    float target_dot = -2.0;
+                    uint target_layer = 0u;
+                    for (uint vi = 0u; vi < layer_count; ++vi)
+                    {
+                        const vec3 view_dir = meta_ref.views[vi].direction.xyz;
+                        const float dd = dot(local_dir, view_dir);
+                        if (dd > target_dot + 1.0e-7
+                         || (abs(dd - target_dot) <= 1.0e-7 && vi < target_layer))
+                        {
+                            target_dot = dd;
+                            target_layer = vi;
+                        }
+                    }
+                    const bool target_ready = ClassifyLayerReady(
+                        pb.params.ready_bitmap_addr, target_layer, layer_count);
+                    const bool approximate = !target_ready
+                        && (pb.params.flags & 4u) != 0u;
+                    float approx_min_dot = -2.0;
+                    if (approximate)
+                    {
+                        const float max_angle = clamp(header.max_angle_deg, 0.0, 180.0);
+                        approx_min_dot = cos(radians(max_angle));
+                    }
+                    if (!target_ready && !approximate)
+                    {
+                        selection_failed = true;
+                        selection_reason = MODEL_BATCH_REASON_LAYER_NOT_READY;
+                    }
+                    else
+                    {
+                        float top_dots[3] = float[3](-2.0, -2.0, -2.0);
+                        uint top_layers[3] = uint[3](0u, 0u, 0u);
+                        uint found = 0u;
+                        for (uint vi = 0u; vi < layer_count; ++vi)
+                        {
+                            if (!ClassifyLayerReady(pb.params.ready_bitmap_addr, vi, layer_count))
+                                continue;
+                            const float dd = dot(local_dir, meta_ref.views[vi].direction.xyz);
+                            if (approximate && dd < approx_min_dot)
+                                continue;
+                            for (uint slot = 0u; slot < 3u; ++slot)
+                            {
+                                if (slot >= found || dd > top_dots[slot] + 1.0e-7
+                                 || (abs(dd - top_dots[slot]) <= 1.0e-7 && vi < top_layers[slot]))
+                                {
+                                    const uint last_slot = found < 3u ? found : 2u;
+                                    for (uint shift = last_slot; shift > slot; --shift)
+                                    {
+                                        top_dots[shift] = top_dots[shift - 1u];
+                                        top_layers[shift] = top_layers[shift - 1u];
+                                    }
+                                    top_dots[slot] = dd;
+                                    top_layers[slot] = vi;
+                                    if (found < 3u)
+                                        ++found;
+                                    break;
+                                }
+                            }
+                        }
+                        if (found == 0u)
+                        {
+                            selection_failed = true;
+                            selection_reason = MODEL_BATCH_REASON_LAYER_NOT_READY;
+                        }
+                        else if (top_dots[0] >= 1.0 - 1.0e-6)
+                        {
+                            primary_layer = top_layers[0];
+                            blend_count = 1u;
+                            blend_layers[0] = primary_layer;
+                            blend_weights[0] = 1.0;
+                            blend_layers[1] = 0u;
+                            blend_layers[2] = 0u;
+                            blend_weights[1] = 0.0;
+                            blend_weights[2] = 0.0;
+                        }
+                        else
+                        {
+                            const float floor_dot = top_dots[0] - 0.35;
+                            float raw_weights[3] = float[3](0.0, 0.0, 0.0);
+                            float weight_sum = 0.0;
+                            for (uint wi = 0u; wi < found; ++wi)
+                            {
+                                raw_weights[wi] = wi == 0u
+                                    ? max(1.0e-4, top_dots[wi] - floor_dot)
+                                    : max(0.0, top_dots[wi] - floor_dot);
+                                weight_sum += raw_weights[wi];
+                            }
+                            blend_count = found;
+                            for (uint li = 0u; li < 3u; ++li)
+                            {
+                                if (li < found)
+                                {
+                                    blend_layers[li] = top_layers[li];
+                                    blend_weights[li] = weight_sum > 0.0
+                                        ? raw_weights[li] / weight_sum
+                                        : (li == 0u ? 1.0 : 0.0);
+                                }
+                                else
+                                {
+                                    blend_layers[li] = 0u;
+                                    blend_weights[li] = 0.0;
+                                }
+                            }
+                            primary_layer = blend_layers[0];
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (selection_failed)
+    {
+        ModelBatchDecisionData fallback;
+        fallback.state = MODEL_BATCH_DECISION_MODEL;
+        fallback.reason = selection_reason;
+        fallback.primary_layer = 0u;
+        fallback.flags = 0u;
+        fallback.screen_ratio = ratio;
+        fallback.weight_q9 = 511u;
+        fallback.history_state = 0u;
+        fallback.reserved = 0u;
+        dec.rows[i] = fallback;
+        if (pb.params.history_addr != 0ul)
+        {
+            ClassifyHistoryEntry entry;
+            entry.state = 0u;
+            entry.reserved = 0u;
+            entry.topology_generation = pb.params.topology_generation;
+            ClassifyHistoryRef(pb.params.history_addr).rows[i] = entry;
+        }
+        return;
     }
 
     bool was_impostor = false;
@@ -257,7 +538,7 @@ void main()
     }
 
     ModelBatchDecisionData d;
-    d.primary_layer = 0u;
+    d.primary_layer = primary_layer;
     d.flags = 0u;
     d.screen_ratio = ratio;
     d.reserved = 0u;
@@ -302,6 +583,92 @@ void main()
         d.reason = 0u;
         d.weight_q9 = use_impostor ? 1u : 511u;
         new_history = use_impostor ? 1u : 0u;
+    }
+
+    // D3: encode the anchor-preserving billboard row for Impostor/Crossfade.
+    // D4 will compact rows and emit indirect commands; this stage writes the
+    // reserved raw slot so CPU/GPU row encoding can be compared directly.
+    if (has_layout_selection && pb.params.row_addr != 0ul
+     && (d.state == MODEL_BATCH_DECISION_IMPOSTOR
+      || d.state == MODEL_BATCH_DECISION_CROSSFADE))
+    {
+        ModelBatchViewMetaRef row_meta_ref =
+            ModelBatchViewMetaRef(pb.params.view_meta_addr + 48ul);
+        const ModelBatchViewMetaData pm = row_meta_ref.views[primary_layer];
+        const vec3 world_center = vec3(inst * vec4(pm.center_half.xyz, 1.0));
+        const vec3 wr_raw = linear * pm.right.xyz;
+        const vec3 wu_raw = linear * pm.up.xyz;
+        const vec3 wd_raw = linear * pm.direction.xyz;
+        const float lr = length(wr_raw);
+        const float lu = length(wu_raw);
+        const float ld = length(wd_raw);
+        const float half_extent = pm.center_half.w * uniform_scale;
+        bool row_ok = half_extent > 0.0 && half_extent < 1.0e+30
+            && lr > 1.0e-8 && lu > 1.0e-8 && ld > 1.0e-8;
+        if (row_ok)
+        {
+            const vec3 world_right = wr_raw / lr;
+            const vec3 world_up = wu_raw / lu;
+            const vec3 world_direction = wd_raw / ld;
+            row_ok = abs(dot(world_right, world_up)) <= 1.0e-4
+                && abs(dot(world_right, world_direction)) <= 1.0e-4
+                && abs(dot(world_up, world_direction)) <= 1.0e-4
+                && dot(cross(world_right, world_up), world_direction) > 1.0 - 1.0e-4
+                && !isnan(world_center.x) && !isnan(world_center.y) && !isnan(world_center.z);
+            if (row_ok)
+            {
+                const mat3 basis = mat3(-world_right, world_direction, world_up);
+                const vec4 rotation = ClassifyMat3ToQuat(basis);
+                ClassifyInstanceRowData row;
+                row.position[0] = world_center.x;
+                row.position[1] = world_center.y;
+                row.position[2] = world_center.z;
+                row.pad_pos = 0.0;
+                row.rotation[0] = rotation.x;
+                row.rotation[1] = rotation.y;
+                row.rotation[2] = rotation.z;
+                row.rotation[3] = rotation.w;
+                row.scale[0] = -half_extent;
+                row.scale[1] = 1.0;
+                row.scale[2] = half_extent;
+                row.pad_scale = 0.0;
+                row.pixel_size[0] = 32.0;
+                row.pixel_size[1] = 32.0;
+                row.texture_layer = primary_layer;
+                row.flags = 0u;
+                if (blend_count > 1u)
+                {
+                    const uint l1 = blend_layers[1] & 0x7FFu;
+                    const uint l2 = (blend_count > 2u ? blend_layers[2] : 0u) & 0x7FFu;
+                    row.pixel_size[0] = blend_weights[1];
+                    row.pixel_size[1] = blend_count > 2u ? blend_weights[2] : 0.0;
+                    row.flags = 0x80000000u | l1 | (l2 << 11u);
+                }
+                // Row alpha quantizes the coverage complement directly from ratio,
+                // matching ImpostorBillboardBatch's CPU crossfade quantization.
+                uint crossfade_q = 0u;
+                if (d.state == MODEL_BATCH_DECISION_CROSSFADE)
+                {
+                    const float cf_alpha = (pb.params.exit_ratio - ratio)
+                                         / (pb.params.exit_ratio - pb.params.enter_ratio);
+                    if (cf_alpha < 0.9999)
+                    {
+                        const uint q = uint(cf_alpha * 511.0 + 0.5);
+                        crossfade_q = min(max(q, 1u), 511u);
+                    }
+                }
+                row.flags = (row.flags & ~(0x1FFu << 22u)) | (crossfade_q << 22u);
+                ClassifyInstanceRowRef(pb.params.row_addr).rows[i] = row;
+            }
+        }
+        if (!row_ok)
+        {
+            d.state = MODEL_BATCH_DECISION_MODEL;
+            d.reason = MODEL_BATCH_REASON_UNSUPPORTED_TRANSFORM;
+            d.primary_layer = 0u;
+            d.weight_q9 = 511u;
+            new_history = 0u;
+        }
     }
     d.history_state = new_history;
     dec.rows[i] = d;

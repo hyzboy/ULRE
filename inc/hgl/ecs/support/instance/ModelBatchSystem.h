@@ -12,6 +12,7 @@
 #include<hgl/ecs/support/impostor/ImpostorBillboardBatch.h>
 #include<hgl/ecs/support/impostor/ImpostorLod.h>
 #include<hgl/type/Smart.h>
+#include<hgl/core/ResourceHandle.h>
 
 namespace hgl::scene { class GraphicsContext; }
 
@@ -125,6 +126,11 @@ namespace hgl::ecs
             scene::impostor::ImpostorAutoSourceInput auto_source_input;
             scene::impostor::ImpostorDirectionState auto_direction_state;
             uint64_t auto_direction_spec_key = 0u;
+            BufferHandle auto_view_meta_handle{};
+            uint64_t auto_view_meta_addr = 0u;
+            uint64_t auto_view_meta_layout_version = 0u;
+            scene::impostor::ImpostorBounds auto_view_meta_bounds{};
+            bool auto_view_meta_valid = false;
             /// 每相机独立迟滞状态（最多缓存 8 个相机）；工作副本在 states/id_states。
             ManagedArray<CameraLodState> camera_lod_states;
             EntityID active_camera_entity{};
@@ -133,6 +139,7 @@ namespace hgl::ecs
         BatchState *FindState(const EntityID entity) const;
         BatchState &EnsureState(const EntityID entity);
         void DestroyState(BatchState &state);
+        void ReleaseAutoViewMeta(BatchState &state);
         void ClearCameraLodStates(BatchState &state);
         void SwitchCameraLodState(BatchState &state, EntityID camera_entity);
         bool RecreateBillboard(BatchState &state, scene::GraphicsContext *graphics,

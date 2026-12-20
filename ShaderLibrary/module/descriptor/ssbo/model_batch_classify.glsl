@@ -10,6 +10,12 @@ const uint MODEL_BATCH_DECISION_IMPOSTOR = 2u;
 const uint MODEL_BATCH_DECISION_HIDDEN = 3u;
 const uint MODEL_BATCH_DECISION_REJECTED = 4u;
 
+const uint MODEL_BATCH_REASON_LAYER_NOT_READY = 5u;
+const uint MODEL_BATCH_REASON_UNSUPPORTED_TRANSFORM = 6u;
+const uint MODEL_BATCH_REASON_OUTSIDE_DOMAIN = 7u;
+
+const uint MODEL_BATCH_LAYOUT_HEADER_BYTES = 48u;
+
 struct ModelBatchDecisionData
 {
     uint state;
@@ -68,6 +74,56 @@ layout(buffer_reference, scalar, buffer_reference_align=16) readonly buffer Mode
 layout(buffer_reference, scalar, buffer_reference_align=16) readonly buffer ModelBatchReadyBitmapRef
 {
     uint words[];
+};
+
+struct ModelBatchLayoutHeaderData
+{
+    uint distribution;
+    uint azimuth_count;
+    uint elevation_count;
+    uint flags;
+    float base_elevation_deg;
+    float min_elevation_deg;
+    float max_elevation_deg;
+    float max_angle_deg;
+    float alpha_cutoff;
+    uint reserved[3];
+};
+
+struct ModelBatchViewMetaData
+{
+    vec4 right;
+    vec4 up;
+    vec4 direction;
+    vec4 center_half;
+    vec4 depth_range;
+};
+
+layout(buffer_reference, scalar, buffer_reference_align=16) readonly buffer ModelBatchLayoutHeaderRef
+{
+    ModelBatchLayoutHeaderData header;
+};
+
+layout(buffer_reference, scalar, buffer_reference_align=16) readonly buffer ModelBatchViewMetaRef
+{
+    ModelBatchViewMetaData views[];
+};
+
+struct ClassifyInstanceRowData
+{
+    float position[3];
+    float pad_pos;
+    float rotation[4];
+    float scale[3];
+    float pad_scale;
+    float pixel_size[2];
+    uint texture_layer;
+    uint flags;
+};
+
+layout(buffer_reference, scalar, buffer_reference_align=16) buffer ClassifyInstanceRowRef
+{
+    ClassifyInstanceRowData rows[];
 };
 
 #endif // HGL_SHADERLIB_MODULE_DESCRIPTOR_SSBO_MODEL_BATCH_CLASSIFY_GLSL

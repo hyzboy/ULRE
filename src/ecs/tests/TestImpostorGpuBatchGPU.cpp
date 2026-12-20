@@ -19,6 +19,7 @@
 #include<hgl/scene/module/EnvironmentManager.h>
 #include<hgl/scene/ssbo/MaterialDataRows.h>
 #include<hgl/scene/ubo/ModelExpansionArena.h>
+#include<hgl/scene/impostor/ImpostorBillboard.h>
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/vk/Device.h>
 #include<hgl/vk/VKRenderTarget.h>
@@ -1033,7 +1034,7 @@ int main()
                                 ValueArray<scene::impostor::ImpostorViewState> partial_views;
                                 const int auto_layer_count = auto_layout.views.GetCount();
                                 for (int li = 0; li < auto_layer_count; ++li)
-                                    partial_views.Add(li == 0
+                                    partial_views.Add(li == auto_layer_count - 1
                                         ? scene::impostor::ImpostorViewState::Ready
                                         : scene::impostor::ImpostorViewState::Missing);
                                 ok = Check(batch_system->PublishAutoSourceViews(
@@ -1045,6 +1046,9 @@ int main()
                                 scene::ModelBatchDecision partial_dec{};
                                 scene::ModelBatchExtensionDesc partial_ext{};
                                 const bool partial_read = read_auto_decision(partial_dec, partial_ext);
+                                GLogInfo("[ImpostorGpuBatchGPU] g2c partial read=%d state=%u reason=%u weight=%u layer=%u",
+                                         partial_read ? 1 : 0, partial_dec.state, partial_dec.reason,
+                                         partial_dec.weight_q9, partial_dec.primary_layer);
                                 ok = Check(partial_read
                                         && partial_dec.state == static_cast<uint32_t>(scene::ModelBatchDecisionState::Model)
                                         && partial_dec.reason == 5u && partial_dec.weight_q9 == 511u,
@@ -1066,6 +1070,195 @@ int main()
                                         && ready_dec.weight_q9 == 1u
                                         && CountLit(ready_auto_rb) == external_pixels,
                                            "all layers ready transitions auto external far instance to Impostor") && ok;
+
+                                // D3: compare GPU layer selection + proxy row encoding with
+                                // the CPU reference selection/framing/row packing contract.
+                                {
+                                    const glm::vec3 cam_world(camera->position.x, camera->position.y, camera->position.z);
+                                    const glm::vec3 bounds_center_world = glm::vec3(
+                                        matrices[0] * glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));
+                                    const glm::vec3 local_dir = glm::normalize(cam_world - bounds_center_world);
+                                    scene::impostor::ImpostorViewSelection cpu_sel{};
+                                    const bool cpu_sel_ok = scene::impostor::SelectImpostorView(
+                                        auto_layout, local_dir, scene::impostor::ImpostorOutsidePolicy::FallbackToModel,
+                                        cpu_sel);
+                                    scene::impostor::ImpostorViewBlendSelection cpu_blend{};
+                                    const bool cpu_blend_ok = scene::impostor::SelectImpostorViewWeighted(
+                                        auto_layout, local_dir, scene::impostor::ImpostorOutsidePolicy::FallbackToModel,
+                                        nullptr, 0u, scene::impostor::ImpostorMissingViewPolicy::FallbackToModel,
+                                        35.0f, cpu_blend);
+                                    ok = Check(cpu_sel_ok && !cpu_sel.fallback_to_model && cpu_blend_ok
+                                            && !cpu_blend.fallback_to_model,
+                                               "CPU layer selection reference available") && ok;
+                                    const auto &cv = auto_layout.views[static_cast<int>(cpu_sel.layer)];
+                                    scene::impostor::ImpostorViewFraming cf{};
+                                    ok = Check(scene::impostor::ComputeImpostorViewFraming(
+                                        cv, scene::impostor::ImpostorBounds{
+                                            glm::vec3(-1.0f), glm::vec3(1.0f) }, cf),
+                                               "CPU framing reference available") && ok;
+                                    scene::impostor::ImpostorBillboardQuad quad{};
+                                    quad.selection = cpu_sel;
+                                    quad.layer = cpu_sel.layer;
+                                    quad.blend_count = cpu_blend.count;
+                                    for (uint32_t bi = 0u; bi < 3u; ++bi)
+                                    {
+                                        quad.blend_layers[bi] = cpu_blend.layers[bi];
+                                        quad.blend_weights[bi] = cpu_blend.weights[bi];
+                                    }
+                                    quad.draw_billboard = true;
+                                    const glm::mat3 model_linear = glm::mat3(matrices[0]);
+                                    const float model_uniform = (glm::length(model_linear[0])
+                                        + glm::length(model_linear[1]) + glm::length(model_linear[2])) / 3.0f;
+                                    quad.world_center = glm::vec3(matrices[0] * glm::vec4(cf.center, 1.0f));
+                                    quad.world_right = glm::normalize(model_linear * cv.right);
+                                    quad.world_up = glm::normalize(model_linear * cv.up);
+                                    quad.world_direction = glm::normalize(model_linear * cv.direction);
+                                    quad.world_half_extent = cf.half_extent * model_uniform;
+                                    const glm::mat3 basis(-quad.world_right, quad.world_direction, quad.world_up);
+                                    quad.rotation = glm::normalize(glm::quat_cast(basis));
+                                    quad.scale = glm::vec3(-cf.half_extent, 1.0f, cf.half_extent);
+                                    scene::ssbo::InstanceTransformRow expected_row{};
+                                    ok = Check(scene::impostor::ApplyImpostorBillboardRow(quad, expected_row),
+                                               "CPU row encoding reference available") && ok;
+
+                                    GPUCullSystem *probe_cull = world->GetSystem<GPUCullSystem>().get();
+                                    const uint32_t pslot = world->Runner().GetFrameIndex()
+                                        % GPUCullSystem::kCullSubmissionSlots;
+                                    scene::ssbo::InstanceTransformRow gpu_row{};
+                                    const bool row_read = probe_cull && probe_cull->ReadbackModelBatchRow(
+                                        pslot, 0u, static_cast<uint32_t>(ready_ext.reserved), gpu_row);
+                                    const float qdot = fabsf(gpu_row.rotation[0] * expected_row.rotation[0]
+                                        + gpu_row.rotation[1] * expected_row.rotation[1]
+                                        + gpu_row.rotation[2] * expected_row.rotation[2]
+                                        + gpu_row.rotation[3] * expected_row.rotation[3]);
+                                    GLogInfo("[ImpostorGpuBatchGPU] d3 select cpu_layer=%u gpu_layer=%u row_read=%d flags=0x%x/0x%x qdot=%.5f blend=%u/%u",
+                                             cpu_sel.layer, ready_dec.primary_layer, row_read ? 1 : 0,
+                                             gpu_row.flags, expected_row.flags, qdot,
+                                             gpu_row.texture_layer, expected_row.texture_layer, cpu_blend.count);
+                                    ok = Check(row_read
+                                            && ready_dec.primary_layer == cpu_sel.layer
+                                            && gpu_row.texture_layer == expected_row.texture_layer
+                                            && gpu_row.flags == expected_row.flags
+                                            && fabsf(gpu_row.position[0] - expected_row.position[0]) < 1.0e-3f
+                                            && fabsf(gpu_row.position[1] - expected_row.position[1]) < 1.0e-3f
+                                            && fabsf(gpu_row.position[2] - expected_row.position[2]) < 1.0e-3f
+                                            && fabsf(gpu_row.scale[0] - expected_row.scale[0]) < 1.0e-3f
+                                            && fabsf(gpu_row.scale[1] - expected_row.scale[1]) < 1.0e-3f
+                                            && fabsf(gpu_row.scale[2] - expected_row.scale[2]) < 1.0e-3f
+                                            && qdot > 0.9999f
+                                            && fabsf(gpu_row.pixel_size[0] - expected_row.pixel_size[0]) < 1.0e-4f
+                                            && fabsf(gpu_row.pixel_size[1] - expected_row.pixel_size[1]) < 1.0e-4f,
+                                               "GPU layer selection and proxy row match CPU reference") && ok;
+
+                                    // D3: crossfade row carries the quantized alpha in flags bits 22..30.
+                                    if (ok && probe_cull)
+                                    {
+                                        const float cf_enter = ready_dec.screen_ratio * 0.8f;
+                                        const float cf_exit = ready_dec.screen_ratio * 1.25f;
+                                        batch->enable_dither_crossfade = true;
+                                        batch->lod_enter_screen_ratio = cf_enter;
+                                        batch->lod_exit_screen_ratio = cf_exit;
+                                        Readback cross_rb;
+                                        ok = ok && RenderAndRead(world, camera, target, cross_rb);
+                                        scene::ModelBatchDecision cross_dec{};
+                                        scene::ModelBatchExtensionDesc cross_ext{};
+                                        const bool cross_read = probe_cull->GetModelBatchExtension(
+                                            0u, static_cast<uint32_t>(batch_eid.index), cross_ext)
+                                            && probe_cull->ReadbackModelBatchDecision(
+                                                world->Runner().GetFrameIndex() % GPUCullSystem::kCullSubmissionSlots,
+                                                0u, static_cast<uint32_t>(cross_ext.reserved), cross_dec);
+                                        scene::ssbo::InstanceTransformRow cross_row{};
+                                        const bool cross_row_read = probe_cull->ReadbackModelBatchRow(
+                                            world->Runner().GetFrameIndex() % GPUCullSystem::kCullSubmissionSlots,
+                                            0u, static_cast<uint32_t>(cross_ext.reserved), cross_row);
+                                        const float cross_alpha = (cf_exit - cross_dec.screen_ratio)
+                                                                  / (cf_exit - cf_enter);
+                                        const uint32_t expected_cf = cross_alpha < 0.9999f
+                                            ? static_cast<uint32_t>(glm::clamp(
+                                                static_cast<int>(std::lround(cross_alpha * 511.0f)), 1, 511))
+                                            : 0u;
+                                        const uint32_t expected_flags = (expected_row.flags & ~(0x1FFu << 22u))
+                                            | (expected_cf << 22u);
+                                        const uint32_t actual_cf = (cross_row.flags >> 22u) & 0x1FFu;
+                                        GLogInfo("[ImpostorGpuBatchGPU] d3 crossfade state=%u weight=%u ratio=%.5f cf=%u/%u flags=0x%x/0x%x",
+                                                 cross_dec.state, cross_dec.weight_q9, cross_dec.screen_ratio,
+                                                 actual_cf, expected_cf, cross_row.flags, expected_flags);
+                                        ok = Check(cross_read && cross_row_read
+                                                && cross_dec.state == static_cast<uint32_t>(scene::ModelBatchDecisionState::Crossfade)
+                                                && cross_dec.reason == 0u
+                                                && actual_cf > 0u && actual_cf < 511u
+                                                && actual_cf == expected_cf
+                                                && cross_row.flags == expected_flags
+                                                && cross_row.texture_layer == expected_row.texture_layer,
+                                                   "crossfade proxy row encodes quantized alpha in flags") && ok;
+                                        batch->enable_dither_crossfade = false;
+                                        batch->lod_enter_screen_ratio = 0.5f;
+                                        batch->lod_exit_screen_ratio = 0.7f;
+                                    }
+
+                                    // D3: non-uniform transform rejects proxy row and keeps Model.
+                                    if (external_matrices)
+                                    {
+                                        const glm::mat4 bad_matrix = glm::translate(glm::mat4(1.0f),
+                                            glm::vec3(0.0f, -2.2f, 0.0f))
+                                            * glm::scale(glm::mat4(1.0f), glm::vec3(1.0f, 2.0f, 1.0f));
+                                        const glm::mat4 bad_matrices[2] = { bad_matrix, bad_matrix };
+                                        vk::Buffer *reject_buffer = device ? device->CreateBuffer(
+                                            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
+                                                | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+                                            bytes, bytes, bad_matrices, BufferAllocPolicy::CPUVisible) : nullptr;
+                                        ok = Check(reject_buffer != nullptr, "create D3 rejection matrix buffer") && ok;
+                                        if (reject_buffer)
+                                        {
+                                            batch->device_matrices = reject_buffer;
+                                            batch->device_instance_count = 2u;
+                                            Readback rejected_auto_rb;
+                                            ok = ok && RenderAndRead(world, camera, target, rejected_auto_rb);
+                                            scene::ModelBatchDecision reject0{};
+                                            scene::ModelBatchExtensionDesc reject_ext{};
+                                            const bool reject_ok = probe_cull && probe_cull->GetModelBatchExtension(
+                                                0u, static_cast<uint32_t>(batch_eid.index), reject_ext)
+                                                && probe_cull->ReadbackModelBatchDecision(
+                                                    world->Runner().GetFrameIndex() % GPUCullSystem::kCullSubmissionSlots,
+                                                    0u, static_cast<uint32_t>(reject_ext.reserved), reject0);
+                                            scene::ssbo::InstanceTransformRow rejected_row{};
+                                            const bool reject_row_read = probe_cull
+                                                && probe_cull->ReadbackModelBatchRow(
+                                                    world->Runner().GetFrameIndex() % GPUCullSystem::kCullSubmissionSlots,
+                                                    0u, static_cast<uint32_t>(reject_ext.reserved), rejected_row);
+                                            GLogInfo("[ImpostorGpuBatchGPU] d3 reject ok=%d row_read=%d state=%u reason=%u w=%u row_scale=%.3f pixels=%u expected=%u",
+                                                     reject_ok ? 1 : 0, reject_row_read ? 1 : 0,
+                                                     reject0.state, reject0.reason, reject0.weight_q9,
+                                                     rejected_row.scale[0], CountLit(rejected_auto_rb), external_pixels);
+                                            ok = Check(reject_ok
+                                                    && reject0.state == static_cast<uint32_t>(scene::ModelBatchDecisionState::Model)
+                                                    && reject0.reason == 6u && reject0.weight_q9 == 511u
+                                                    && reject_row_read && rejected_row.scale[0] == 0.0f
+                                                    && rejected_row.scale[2] == 0.0f
+                                                    && CountLit(rejected_auto_rb) > external_pixels,
+                                                       "non-uniform transform rejects GPU proxy row and keeps model") && ok;
+
+                                            batch->device_matrices = external_matrices;
+                                            batch->device_instance_count = 2u;
+                                            device->WaitIdle();
+                                            BufferLifecycleAccess::Destroy(reject_buffer);
+                                            reject_buffer = nullptr;
+                                            Readback after_reject_rb;
+                                            ok = ok && RenderAndRead(world, camera, target, after_reject_rb);
+                                            scene::ModelBatchDecision after_reject{};
+                                            scene::ModelBatchExtensionDesc after_ext{};
+                                            const bool after_ok = probe_cull && probe_cull->GetModelBatchExtension(
+                                                0u, static_cast<uint32_t>(batch_eid.index), after_ext)
+                                                && probe_cull->ReadbackModelBatchDecision(
+                                                    world->Runner().GetFrameIndex() % GPUCullSystem::kCullSubmissionSlots,
+                                                    0u, static_cast<uint32_t>(after_ext.reserved), after_reject);
+                                            ok = Check(after_ok
+                                                    && after_reject.state == static_cast<uint32_t>(scene::ModelBatchDecisionState::Impostor)
+                                                    && CountLit(after_reject_rb) == external_pixels,
+                                                       "restoring uniform matrices restores Impostor decision") && ok;
+                                        }
+                                    }
+                                }
 
                                 batch->impostor_source_mode = old_source_mode;
                                 batch->impostor_asset_uri = old_asset_uri;

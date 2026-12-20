@@ -151,6 +151,36 @@ namespace hgl::scene
     /// Classify params.flags: enable bidirectional dither crossfade in the
     /// transition band; without it enter/exit hysteresis selects pure states.
     inline constexpr uint32_t kModelBatchClassifyFlagCrossfade = 2u;
+    /// Classify params.flags: allow nearest-ready approximation for a missing
+    /// target layer within the layout header's max_angle_deg.
+    inline constexpr uint32_t kModelBatchClassifyFlagNearestReady = 4u;
+
+    /// GPU selection layout header: direction-domain spec plus policy limits.
+    struct alignas(16) ModelBatchLayoutHeader
+    {
+        uint32_t distribution = 0u;
+        uint32_t azimuth_count = 0u;
+        uint32_t elevation_count = 0u;
+        uint32_t flags = 0u;
+        float base_elevation_deg = 0.0f;
+        float min_elevation_deg = 0.0f;
+        float max_elevation_deg = 0.0f;
+        float max_angle_deg = 35.0f;
+        float alpha_cutoff = 0.5f;
+        uint32_t reserved[3] = {};
+    };
+    static_assert(sizeof(ModelBatchLayoutHeader) == 48u, "ModelBatchLayoutHeader must be 48 bytes");
+
+    /// Per-layer framing/basis metadata (80 B, matches ImpostorViewMeta in GLSL).
+    struct alignas(16) ModelBatchViewMeta
+    {
+        float right[4] = {};
+        float up[4] = {};
+        float direction[4] = {};
+        float center_half[4] = {};
+        float depth_range[4] = {};
+    };
+    static_assert(sizeof(ModelBatchViewMeta) == 80u, "ModelBatchViewMeta must be 80 bytes");
 
     /// Persistent GPU LOD history per decision slot (16 B). State is validated
     /// against topology_generation before reuse so reordering/replacement starts

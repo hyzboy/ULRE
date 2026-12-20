@@ -92,6 +92,25 @@ namespace hgl::ecs
         state.upload_state = ModelBatchUploadState::NotBatch;
     }
 
+    void ModelBatchBuildSystem::ReleaseAutoViewMeta(BatchState &state)
+    {
+        if (state.auto_view_meta_handle.IsValid())
+        {
+            if (context)
+            {
+                if (scene::GraphicsContext *gc = context->Environment().GetGraphicsContext())
+                {
+                    if (scene::BufferManager *bm = gc->GetBufferManager())
+                        bm->ReleaseDeviceBuffer(state.auto_view_meta_handle);
+                }
+            }
+            state.auto_view_meta_handle = BufferHandle{};
+        }
+        state.auto_view_meta_addr = 0u;
+        state.auto_view_meta_layout_version = 0u;
+        state.auto_view_meta_valid = false;
+    }
+
     void ModelBatchBuildSystem::ClearCameraLodStates(BatchState &state)
     {
         state.camera_lod_states.Clear();
@@ -206,7 +225,10 @@ namespace hgl::ecs
     {
         for (int i = 0; i < states_.GetCount(); ++i)
             if (states_[i])
+            {
+                ReleaseAutoViewMeta(*states_[i]);
                 DestroyState(*states_[i]);
+            }
         states_.Clear();
     }
 
@@ -647,7 +669,9 @@ namespace hgl::ecs
                 if (auto_source
                  && (!state.has_auto_source_input
                   || !state.auto_source_input.IsReadyForClassification()
-                  || !state.auto_direction_state.HasLayout()))
+                  || !state.auto_direction_state.HasLayout()
+                  || !state.auto_view_meta_valid
+                  || state.auto_view_meta_addr == 0u))
                 {
                     cull->InvalidateModelBatchExtension(pass_index, entity_index);
                     return;
@@ -702,7 +726,9 @@ namespace hgl::ecs
                 }
                 params.flags = (bounds_ready ? 0u : scene::kModelBatchClassifyFlagBoundsMissing)
                              | (batch->enable_dither_crossfade
-                                    ? scene::kModelBatchClassifyFlagCrossfade : 0u);
+                                    ? scene::kModelBatchClassifyFlagCrossfade : 0u)
+                             | (auto_source && batch->impostor_allow_approximate_views
+                                    ? scene::kModelBatchClassifyFlagNearestReady : 0u);
                 std::memcpy(params.view_projection, &view_projection,
                             sizeof(params.view_projection));
                 params.matrix_addr = matrix_addr;
@@ -718,6 +744,7 @@ namespace hgl::ecs
                 if (auto_source)
                 {
                     params.layout_view_count = state.auto_direction_state.GetLayerCount();
+                    params.view_meta_addr = state.auto_view_meta_addr;
                     ready_words = state.auto_direction_state.GetReadyBitmap().words;
                 }
                 if (camera)
@@ -726,7 +753,8 @@ namespace hgl::ecs
                     params.view_identity = static_cast<uint64_t>(cam_id.index)
                                          | (static_cast<uint64_t>(cam_id.generation) << 32);
                 }
-                if (!cull->SetModelBatchClassifyParams(pass_index, entity_index, params, ready_words))
+                if (!cull->SetModelBatchClassifyParams(pass_index, entity_index, params, ready_words,
+                                                       auto_source ? state.auto_view_meta_handle : BufferHandle{}))
                     cull->InvalidateModelBatchExtension(pass_index, entity_index);
             };
 
@@ -758,6 +786,7 @@ namespace hgl::ecs
                 {
                     state.auto_direction_state = scene::impostor::ImpostorDirectionState{};
                     state.auto_direction_spec_key = 0u;
+                    ReleaseAutoViewMeta(state);
                 }
                 else
                 {
@@ -778,6 +807,100 @@ namespace hgl::ecs
                         }
                     }
                 }
+
+                if (!state.auto_source_input.IsReadyForClassification()
+                 || !state.auto_direction_state.HasLayout())
+                {
+                    ReleaseAutoViewMeta(state);
+                }
+                else
+                {
+                    const scene::impostor::ImpostorBounds &b = state.auto_source_input.bounds;
+                    const uint64_t layout_version = state.auto_direction_state.GetLayoutVersion();
+                    const bool same_bounds = state.auto_view_meta_valid
+                        && state.auto_view_meta_bounds.min.x == b.min.x
+                        && state.auto_view_meta_bounds.min.y == b.min.y
+                        && state.auto_view_meta_bounds.min.z == b.min.z
+                        && state.auto_view_meta_bounds.max.x == b.max.x
+                        && state.auto_view_meta_bounds.max.y == b.max.y
+                        && state.auto_view_meta_bounds.max.z == b.max.z;
+                    const bool need_meta = !state.auto_view_meta_valid
+                        || state.auto_view_meta_layout_version != layout_version
+                        || !same_bounds;
+                    if (need_meta)
+                    {
+                        ReleaseAutoViewMeta(state);
+                        scene::BufferManager *buffer_manager = graphics ? graphics->GetBufferManager() : nullptr;
+                        const scene::impostor::ImpostorViewLayout &layout =
+                            state.auto_direction_state.GetLayout();
+                        const int view_count = layout.views.GetCount();
+                        if (buffer_manager && view_count > 0
+                         && view_count <= static_cast<int>(scene::impostor::kImpostorReadyBitmapBitCount))
+                        {
+                            const size_t total_bytes = sizeof(scene::ModelBatchLayoutHeader)
+                                + size_t(view_count) * sizeof(scene::ModelBatchViewMeta);
+                            ValueArray<uint8_t> meta_bytes;
+                            meta_bytes.Resize(static_cast<int>(total_bytes));
+                            std::memset(meta_bytes.GetData(), 0, total_bytes);
+                            scene::ModelBatchLayoutHeader header{};
+                            header.distribution = static_cast<uint32_t>(layout.spec.distribution);
+                            header.azimuth_count = layout.spec.azimuth_count;
+                            header.elevation_count = layout.spec.elevation_count;
+                            header.base_elevation_deg = layout.spec.base_elevation_deg;
+                            header.min_elevation_deg = layout.spec.min_elevation_deg;
+                            header.max_elevation_deg = layout.spec.max_elevation_deg;
+                            header.max_angle_deg = batch->impostor_missing_view_max_angle_deg;
+                            header.alpha_cutoff = state.auto_source_input.spec.alpha_cutoff;
+                            std::memcpy(meta_bytes.GetData(), &header, sizeof(header));
+                            bool framing_ok = true;
+                            for (int vi = 0; vi < view_count; ++vi)
+                            {
+                                scene::impostor::ImpostorViewFraming framing{};
+                                if (!scene::impostor::ComputeImpostorViewFraming(
+                                        layout.views[vi], b, framing))
+                                {
+                                    framing_ok = false;
+                                    break;
+                                }
+                                scene::ModelBatchViewMeta row_meta{};
+                                const scene::impostor::ImpostorCaptureView &v = layout.views[vi];
+                                row_meta.right[0] = v.right.x; row_meta.right[1] = v.right.y; row_meta.right[2] = v.right.z;
+                                row_meta.up[0] = v.up.x; row_meta.up[1] = v.up.y; row_meta.up[2] = v.up.z;
+                                row_meta.direction[0] = v.direction.x; row_meta.direction[1] = v.direction.y; row_meta.direction[2] = v.direction.z;
+                                row_meta.center_half[0] = framing.center.x; row_meta.center_half[1] = framing.center.y;
+                                row_meta.center_half[2] = framing.center.z; row_meta.center_half[3] = framing.half_extent;
+                                row_meta.depth_range[0] = framing.depth_min; row_meta.depth_range[1] = framing.depth_max;
+                                row_meta.depth_range[2] = 0.0f;
+                                row_meta.depth_range[3] = state.auto_source_input.spec.alpha_cutoff;
+                                std::memcpy(meta_bytes.GetData() + sizeof(header)
+                                                + size_t(vi) * sizeof(scene::ModelBatchViewMeta),
+                                            &row_meta, sizeof(row_meta));
+                            }
+                            if (framing_ok)
+                            {
+                                const vk::BufferUsageFlags usage =
+                                    vk::BufferUsageFlagBits::eStorageBuffer
+                                    | vk::BufferUsageFlagBits::eShaderDeviceAddress;
+                                vk::ObjectNameBuilder name_builder("ModelBatchAutoViewMeta");
+                                BufferHandle handle = buffer_manager->CreateDeviceBuffer(
+                                    name_builder, usage, VkDeviceSize(total_bytes), meta_bytes.GetData(),
+                                    vk::BufferAllocPolicy::Auto, vk::SharingMode::Exclusive);
+                                const uint64_t addr = handle.IsValid()
+                                    ? buffer_manager->GetDeviceBufferAddressAligned16(handle).Resolve() : 0u;
+                                if (handle.IsValid() && addr != 0u)
+                                {
+                                    state.auto_view_meta_handle = handle;
+                                    state.auto_view_meta_addr = addr;
+                                    state.auto_view_meta_layout_version = layout_version;
+                                    state.auto_view_meta_bounds = b;
+                                    state.auto_view_meta_valid = true;
+                                }
+                                else if (handle.IsValid())
+                                    buffer_manager->ReleaseDeviceBuffer(handle);
+                            }
+                        }
+                    }
+                }
             }
             else
             {
@@ -785,6 +908,7 @@ namespace hgl::ecs
                 state.has_auto_source_input = false;
                 state.auto_direction_state = scene::impostor::ImpostorDirectionState{};
                 state.auto_direction_spec_key = 0u;
+                ReleaseAutoViewMeta(state);
             }
             if (batch->device_source.IsDeclared() || batch->HasConflictingMatrixSources())
             {
@@ -1154,6 +1278,7 @@ namespace hgl::ecs
             BatchState *state = states_[i];
             if (state && !state->seen)
             {
+                ReleaseAutoViewMeta(*state);
                 DestroyState(*state);
                 states_.DeleteAt(i);
             }

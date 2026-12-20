@@ -617,7 +617,8 @@ namespace hgl::ecs
 
     bool GPUCullSystem::SetModelBatchClassifyParams(const uint32_t pass_index, const uint32_t entity_index,
                                                     const scene::ModelBatchClassifyParams &params,
-                                                    const uint32_t *ready_bitmap_words)
+                                                    const uint32_t *ready_bitmap_words,
+                                                    BufferHandle view_meta_handle)
     {
         if (!model_batch_output_ready_ || !model_batch_classify_pipeline_
          || pass_index >= kArenaPasses || entity_index >= scene::kModelExpansionBatchDescCount)
@@ -648,8 +649,16 @@ namespace hgl::ecs
             if (region.history_addr != 0u)
                 p.history_addr = region.history_addr
                     + VkDeviceSize(ext.reserved) * sizeof(scene::ModelBatchHistoryEntry);
+            if (p.row_addr == 0u)
+                p.row_addr = region.row_addr
+                    + VkDeviceSize(ext.reserved) * sizeof(scene::ssbo::InstanceTransformRow);
+            if (p.command_addr == 0u)
+                p.command_addr = region.command_addr;
+            if (p.counter_addr == 0u)
+                p.counter_addr = region.counter_addr;
         }
         ModelBatchClassifyRequest req{};
+        req.view_meta_handle = view_meta_handle;
         req.entity_index = entity_index;
         req.pass = pass_index;
         if (ready_bitmap_words)
@@ -2887,6 +2896,22 @@ namespace hgl::ecs
                                   sizeof(scene::ModelBatchDecision), &out);
     }
 
+    bool GPUCullSystem::ReadbackModelBatchRow(const uint32_t slot, const uint32_t pass,
+                                              const uint32_t index,
+                                              scene::ssbo::InstanceTransformRow &out) const
+    {
+        if (!model_batch_output_ready_ || !model_batch_row_buffer_
+         || slot >= kCullSubmissionSlots || pass >= kArenaPasses
+         || index >= scene::kModelBatchGpuProxyRowCapacity)
+            return false;
+        const VkDeviceSize stride = VkDeviceSize(scene::kModelBatchGpuProxyRowCapacity)
+                                  * sizeof(scene::ssbo::InstanceTransformRow);
+        const VkDeviceSize offset = (VkDeviceSize(slot) * kArenaPasses + pass) * stride
+                                  + VkDeviceSize(index) * sizeof(scene::ssbo::InstanceTransformRow);
+        return vk::ReadbackBuffer(model_batch_row_buffer_, offset,
+                                  sizeof(scene::ssbo::InstanceTransformRow), &out);
+    }
+
     void GPUCullSystem::InvalidateModelBatchPassExtensions(const uint32_t pass_index)
     {
         if (pass_index >= kArenaPasses)
@@ -2977,6 +3002,8 @@ namespace hgl::ecs
         for (int i = 0; i < model_batch_classify_requests_[pass].GetCount(); ++i)
         {
             const ModelBatchClassifyRequest &req = model_batch_classify_requests_[pass][i];
+            if (req.view_meta_handle.IsValid())
+                RecordComputeUse(cmd, buffer_manager_, req.view_meta_handle, vk::ResourceUsage::Read);
             struct ClassifyPush { uint64_t params_addr; uint32_t instance_count; uint32_t reserved; };
             ClassifyPush push{};
             push.params_addr = model_batch_params_addr_

@@ -21,6 +21,7 @@
 #include <hgl/ecs/support/cull/PartHistoryVisibilityBuffer.h>
 #include <hgl/ecs/support/cull/ClusterLodSelection.h>
 #include <hgl/scene/ubo/ModelExpansionArena.h>
+#include<hgl/scene/ssbo/InstanceTransform.h>
 #include <hgl/mtl/DebugViewMode.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/ecs/support/cull/HZBDiagnosticHistoryGate.h>
@@ -386,10 +387,14 @@ namespace hgl::ecs
         /// taken from the bound extension when params.decision_addr is zero.
         bool SetModelBatchClassifyParams(uint32_t pass_index, uint32_t entity_index,
                                          const scene::ModelBatchClassifyParams &params,
-                                         const uint32_t *ready_bitmap_words = nullptr);
+                                         const uint32_t *ready_bitmap_words = nullptr,
+                                         BufferHandle view_meta_handle = {});
         /// Diagnostic readback of one classify decision written by the GPU.
         bool ReadbackModelBatchDecision(uint32_t slot, uint32_t pass, uint32_t index,
                                         scene::ModelBatchDecision &out) const;
+        /// Diagnostic readback of one raw proxy row written by classify (D3).
+        bool ReadbackModelBatchRow(uint32_t slot, uint32_t pass, uint32_t index,
+                                   scene::ssbo::InstanceTransformRow &out) const;
         bool GetModelBatchExtension(uint32_t pass_index, uint32_t entity_index,
                                     scene::ModelBatchExtensionDesc &out) const;
         /// Per-pass arena slice stride in bytes (stored in the pass-0 header padding).
@@ -714,6 +719,7 @@ namespace hgl::ecs
             uint32_t pass = 0u;
             scene::ModelBatchClassifyParams params{};
             uint32_t ready_bitmap_words[64] = {};
+            BufferHandle view_meta_handle{};
         };
         vk::ComputePipeline *model_batch_classify_pipeline_ = nullptr;
         PipelineHandle model_batch_classify_pipeline_handle_;
