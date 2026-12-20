@@ -1164,6 +1164,7 @@ add_ecs_test(TestWireContractGPU tests/TestWireContractGPU.cpp)
 # 资源遥测账本（P4-1）：纯 CPU 聚合语义。
 add_ulre_unit_test(TestResourceTelemetryLedger tests/TestResourceTelemetryLedger.cpp LIBS ULRE.Debug)
 add_ulre_unit_test(TestProfileContract tests/TestProfileContract.cpp LIBS ULRE.Debug)
+add_ulre_unit_test(TestProfileRecorder tests/TestProfileRecorder.cpp LIBS ULRE.Debug)
 
 # 资源遥测协议（P4-3）：字段契约。实现编在 ULRE_ENABLE_DEBUG_BRIDGE 门控内，
 # 关闭时不注册目标（与 TestSyncShadowContrast 同一口径，避免基线构建 LNK2019）。
@@ -2610,6 +2611,9 @@ if(BUILD_TESTING)
 
     add_test(NAME TestProfileContract COMMAND TestProfileContract)
     set_tests_properties(TestProfileContract PROPERTIES LABELS "profiling;fast" TIMEOUT 60)
+
+    add_test(NAME TestProfileRecorder COMMAND TestProfileRecorder)
+    set_tests_properties(TestProfileRecorder PROPERTIES LABELS "profiling;fast" TIMEOUT 60)
 
     # 资源遥测协议（P4-3）：仅在开启 DebugBridge 时存在
     if(ULRE_ENABLE_DEBUG_BRIDGE)

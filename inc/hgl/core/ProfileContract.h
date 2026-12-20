@@ -199,6 +199,7 @@ namespace hgl::profile
         MetricID metric = 0;
         uint64 begin_ns = 0;  ///< In the recording lane's clock domain.
         uint64 end_ns = 0;
+        bool open = false;
         SampleStatus status;
     };
 
