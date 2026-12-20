@@ -43,10 +43,22 @@ GpuQueryProfiler::GpuQueryProfiler(Device *device)
     const VkPhysicalDeviceProperties &props = phy->GetProperties();
 
     timestamp_period_ns = props.limits.timestampPeriod;
+    host_query_reset = phy->GetFeatures12().hostQueryReset != VK_FALSE;
+    pipeline_statistics_supported = phy->GetFeatures10().pipelineStatisticsQuery != VK_FALSE;
+    timestamp_valid_bits = 0;
+    const VkQueueFamilyPropertiesList &families = phy->GetQueueFamilyProperties();
+    for (int i = 0; i < families.GetCount(); ++i)
+    {
+        const VkQueueFamilyProperties &family = families[i];
+        if (QueueFamilyTimestampUsable(family.timestampValidBits, family.queueFlags) &&
+            family.timestampValidBits > timestamp_valid_bits)
+            timestamp_valid_bits = family.timestampValidBits;
+    }
     CopyName(device_name,sizeof(device_name),props.deviceName);
 
-    LogInfoF("GpuQueryProfiler: device=\"{}\" timestampPeriod={:.3f} ns",
-            props.deviceName, timestamp_period_ns);
+    LogInfoF("GpuQueryProfiler: device=\"{}\" timestampPeriod={:.3f} ns timestampValidBits={} hostQueryReset={} pipelineStatistics={}",
+            props.deviceName, timestamp_period_ns, timestamp_valid_bits,
+            host_query_reset, pipeline_statistics_supported);
 }
 
 GpuQueryProfiler::~GpuQueryProfiler()
@@ -255,7 +267,7 @@ void GpuQueryProfiler::DestroyActive()
 
 void GpuQueryProfiler::PassBegin(VkCommandBuffer cb,const char *name,uint32_t width,uint32_t height)
 {
-    if(!enabled) return;
+    if(!enabled || !IsTimestampSupported()) return;
 
     FrameSlot &fs = slots[write_slot];
     if(fs.submitted || fs.awaiting_retirement) return; // 已提交或待退休：本帧丢弃记录（不覆盖 GPU 仍在用的查询）

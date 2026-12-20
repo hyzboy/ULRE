@@ -48,6 +48,8 @@ P2 策略入口位于 `inc\hgl\core\ProfilePolicy.h`：由显式策略或调试 
 
 P2 纯 CPU 验收覆盖：可控时钟下的嵌套/重叠独占时间、真实零值、过滤/拒绝/预算/迟到分离、未封存与非匹配帧拒绝、计数求和溢出饱和、峰值与确定性末值、部分贡献和错误传播、预算截断、失败后复用，以及旧窗口与观察者互不清表。
 
+P3 能力核对入口为 `inc\hgl\vk\VKQueryCapabilities.h`：`GpuQueryProfiler` 记录物理设备队列族的 `timestampValidBits`、`timestampPeriod`、host reset 与管线统计特性；不支持有效时间戳的队列不写入查询，时间差换算显式处理有限位回绕、零长度和单位溢出。实际启用的特性以 `VKDeviceCreator.cpp` 为准。
+
 ## 扩展与交付
 
 | 接入对象 | CPU 归因 | GPU 与业务计数 |

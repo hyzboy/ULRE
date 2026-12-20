@@ -37,6 +37,7 @@
 #include<hgl/sync/Mutex.h>
 #include<hgl/log/Log.h>
 #include<hgl/vk/VkContractAliases.h>
+#include<hgl/vk/VKQueryCapabilities.h>
 
 namespace hgl::vk
 {
@@ -133,6 +134,10 @@ public: // 生命周期（单活动实例：一个渲染设备一份）
 
     bool IsStatsSupported()const{return stats_pool!=VK_NULL_HANDLE;}
     double GetTimestampPeriodNs()const{return timestamp_period_ns;}
+    uint32_t GetTimestampValidBits()const{return timestamp_valid_bits;}
+    bool IsTimestampSupported()const{return timestamp_valid_bits!=0 && timestamp_period_ns>0.0;}
+    bool HasHostQueryReset()const{return host_query_reset;}
+    bool HasPipelineStatistics()const{return pipeline_statistics_supported;}
     uint64_t GetSubmittedFrameCount()const{return frame_counter;}
     const char *GetDeviceName()const{return device_name;}
 
@@ -235,6 +240,9 @@ private:
     VkQueryPool stats_pool = VK_NULL_HANDLE;
 
     double timestamp_period_ns = 0.0;
+    uint32_t timestamp_valid_bits = 0;
+    bool host_query_reset = false;
+    bool pipeline_statistics_supported = false;
     uint32_t stats_result_count = 0;              ///<单查询返回的 u64 个数
     uint32_t stats_result_map[StatCount];         ///<StatType → 结果数组下标（-1 无）
     char   device_name[128] = {0};
