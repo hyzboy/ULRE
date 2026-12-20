@@ -706,6 +706,32 @@ int main()
                 "F2 shadow proxy eligibility requires ordinary shadow, World size, pure Far, ready light layer and complete recorded row/command/barrier closure"))
             return 1;
         GLogInfo("[TestCullOutputStreamContract] F2 fail-closed shadow proxy eligibility passed");
+
+        auto evaluate_intent = [&](hgl::scene::ModelBatchObservationIntent intent,
+                                   bool fixed_pixel_proxy,
+                                   bool ordinary_shadow,
+                                   bool ready_light_layer)
+        {
+            auto input = base;
+            input.ordinary_shadow_pass = ordinary_shadow;
+            input.fixed_pixel_size_proxy = fixed_pixel_proxy;
+            input.pure_far = intent == hgl::scene::ModelBatchObservationIntent::Far;
+            input.observation_valid = intent != hgl::scene::ModelBatchObservationIntent::Invalid;
+            input.ready_light_layer = ready_light_layer;
+            return GPUCullSystem::EvaluateShadowProxyEligibility(input);
+        };
+        const bool f3_matrix =
+            !evaluate_intent(hgl::scene::ModelBatchObservationIntent::Model, false, true, true).replace_model
+         && !evaluate_intent(hgl::scene::ModelBatchObservationIntent::Transition, false, true, true).replace_model
+         && !evaluate_intent(hgl::scene::ModelBatchObservationIntent::Invalid, false, true, true).replace_model
+         && !evaluate_intent(hgl::scene::ModelBatchObservationIntent::Far, true, true, true).replace_model
+         && !evaluate_intent(hgl::scene::ModelBatchObservationIntent::Far, false, false, true).replace_model
+         && !evaluate_intent(hgl::scene::ModelBatchObservationIntent::Far, false, true, false).replace_model
+         && evaluate_intent(hgl::scene::ModelBatchObservationIntent::Far, false, true, true).replace_model;
+        if (!Check(f3_matrix,
+                "F3 near/transition/invalid/fixed-size/missing-light-layer/card cases retain model; only World pure-Far ordinary shadow may replace"))
+            return 1;
+        GLogInfo("[TestCullOutputStreamContract] F3 shadow acceptance matrix passed");
     }
 
     GLogInfo("[TestCullOutputStreamContract] stream, phase, push-constant, and arena ABI contracts passed");
