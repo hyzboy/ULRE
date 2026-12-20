@@ -67,3 +67,57 @@ F1 后的回归固定为：
 只有 F2 所有权证明、F3 管理侧真实版本身份与权限、F4 生命周期核心、F5 状态/
 故障/并发验证全部通过，才允许在 F6 为 DynamicMesh 接入唯一受控试点。试点需在
 发布前选定模式，Proof 不足时保持逐项默认并记录阻塞，不得放宽标准。
+
+## 6. DynamicMesh 五成员所有权审计（f2-ownership）
+
+审计对象：`src/ecs/support/dynamic/DynamicMeshRenderPipeline.cpp` 中
+`Version` 的 `position_vab`、`color_vab`、`ibo`、`command_buffer`、`task_buffer`。
+
+| 检查项 | 结论 | 代码证据 / 边界 |
+| :-- | :-- | :-- |
+| 成员创建归属 | 通过（受控） | `CreateVersion` 内由 `device_->CreateVertexAttribBuffer`、`CreateIndexBuffer`、`CreateSSBO`、`CreateINBO` 独占创建；策略均为 `CPUVisible`、共享模式 `Exclusive`，不进入业务侧句柄表 |
+| 上传/写入完成 | 通过 | VAB/IBO 通过 `TypedArrayView::Write/WriteData` 同步写入；command/task 通过 `Map` 直接写入后 `Unmap`；不存在异步上传队列完成窗口。创建期间 `DeclareVersionUseCoverage` 最后一步才声明覆盖，失败路径 `discard()` 回收池与行号 |
+| 载荷不可换绑 | 通过 | `BufferOwner::BindObjectHandle` 仅允许一次绑定；`BufferObjectRegistry::RegisterBufferObjectIdentity` 绑定失败会撤销登记，拒绝异值重绑 |
+| 生命周期别名 | 通过（受约束） | 业务层不暴露五个指针；`GlobalSSBOBufferRegistry` 的 `row_id` 只保存参数/BDA/包围盒，行号不并入版本，且只在版本全部成员用途收敛后归还；共享 `draw_count_buffer_` 是管线级资源，不并入版本 |
+| 回池边界 | 通过（需新身份） | `RecycleVersionResources` 仅在 `PumpRetiredVersions` 确认 `VersionUseIsRetired` 后执行；池上限 8，超限直接销毁；同一 `BufferOwner` 从池复用时会保持旧载荷身份，因此复合版本身份必须按版本新签发且旧凭据不可重放 |
+| 所有权转移纪律 | 待 F4 修正 | `CreateVersion` 末段存在 `*slot = version` 浅复制；当前局部 `Version` 析构为空，无即时双重回收，但必须在 F4 改为明确移动/移交，避免后续加析构后双重回收 |
+| 共享资源排除 | 通过 | `draw_count_buffer_`、`identity_l2w_*`、`row_id` 行号与命令中的 `geometry_id` 不并入版本；版本内读取仅覆盖五个成员 |
+
+资格结论：**五项可作为试点候选，但 F3 必须签发真实版本键与凭据，F4 必须消除浅复制并实现
+模式在发布前固定、失败不降级的生命周期核心；未通过 F3/F4/F5 前不得接入生产。**
+
+## 7. 逐项基线（f0-baseline）
+
+- `TestDynamicMeshContract`（Release，纯 CPU）：41 项全部通过；当前只覆盖
+  `DynamicMeshData` 的格式、校验、原子发布与合并，不覆盖管线版本生命周期。
+- `TestDynamicMeshGPU`（Release，真机）：396 项检查，**2 项既有失败**
+  （`[DynamicMeshGPU] RenderTo 失败`），在启用试点前按基线债务单独跟踪，不作为
+  新路径通过的证据。
+- 版本构造与回收路径：`CreateVersion` → `DeclareVersionUseCoverage` → `Render`
+  逐成员登记读取 → `ScheduleVersionRetirement` → `PumpRetiredVersions`
+  (`VersionUseIsRetired`) → `RecycleVersionResources`；`Shutdown` 存在终态
+  `terminal_close_proof` 豁免路径，F6 必须保持普通关闭仍走用途证据检查。
+
+## 8. 试点性能对照方法（f7-method，冻结）
+
+在 F6 接线完成前冻结以下 A/B 协议，不得在看到结果后改负载或口径：
+
+- **构建与设备**：同一 Release 构建、同一设备/驱动、同一分辨率与帧率上限；
+  两模式由同一受控开关在发布前选择，交替按 ABBA 顺序运行，避免温升/缓存偏置。
+- **固定负载**：
+  1. 稳定绘制：16 个动态网格，每个 3072 索引（16 组），连续 300 帧；
+  2. 频繁重建：每帧重建 1/16 的网格，连续 300 帧；
+  3. 回池复用：固定容量循环替换，覆盖池满与对象复用，连续 300 帧；
+  4. 多帧在飞：3 帧提交在飞时执行替换、删除、关闭重试。
+- **预热与样本**：每轮 30 帧预热丢弃，取 30 轮×300 帧原始样本；失败或验证层
+  报错即整轮作废并记录原因。
+- **统计口径**：每轮先算帧级耗时，再报告所有轮次原始样本、样本量、中位数、
+  P95、P99 与最小值/最大值；同时报告均值的 95% 置信区间。
+- **分项计时**（不可合并掩盖回退）：构建（CreateVersion/覆盖声明）、录制
+  （Render 用途登记/事务冲突检查）、退休泵动（含闭入/查询/回收）、内存峰值、
+  实际用途槽、事务引用数、索引登记/查询/Forget 次数、GPU timestamp；
+  `draw_count_buffer_` 等共享资源单列，不折算为版本身节省。
+- **判据**：仅当正确性/并发/故障全部通过，且目标负载的中位数与 P95 均较逐项
+  基线改善至少 2%、P99 不回退超过 1%、两模式置信区间不重叠时，才在 F8 建议
+  启用；任一项不满足或出现回退，保留逐项默认，不扩大范围。GPU 时间不可用、
+  样本不足或设备异常一律记为阻塞，不以 CPU 微基准替代。
