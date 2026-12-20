@@ -8,6 +8,7 @@
 #include<hgl/type/String.h>
 #include<hgl/type/ValueArray.h>
 #include<hgl/vk/VkFwd.h>
+#include<hgl/vk/ResourceVersionAuthority.h>
 
 #include<cstdint>
 
@@ -83,6 +84,13 @@ namespace hgl::ecs
             CoverageDeclaration
         };
 
+        /// 版本用途模式：在版本发布前确定，存续期间不可切换；生产默认逐项。
+        enum class VersionUseMode : uint8_t
+        {
+            PerItem = 0,
+            Composite
+        };
+
         explicit DynamicMeshRenderPipeline(ECSContext *context);
         ~DynamicMeshRenderPipeline() override;
 
@@ -114,6 +122,17 @@ namespace hgl::ecs
         /// 测试专用：下一次版本准备在指定阶段失败一次，用于验证旧版本保留与重试。
         void InjectNextVersionFaultForTesting(FaultInjection fault) { next_fault_ = fault; }
 
+        /// 受控试点入口：仅在尚未初始化、尚未创建任何版本/记录时设置发布前模式。
+        bool SetVersionUseMode(VersionUseMode mode)
+        {
+            if (initialized_ || !versions_.IsEmpty() || !records_.IsEmpty())
+                return false;
+            version_use_mode_ = mode;
+            return true;
+        }
+
+        VersionUseMode GetVersionUseMode() const noexcept { return version_use_mode_; }
+
     private:
         friend struct DynamicMeshTestAccess;
         FaultInjection next_fault_ = FaultInjection::None;
@@ -135,6 +154,8 @@ namespace hgl::ecs
             uint32_t draw_groups = 0u;
             uint64_t revision = 0u;
             bool identity_closed = false;
+            bool composite = false;
+            vk::ResourceVersionCredential version_credential;
 
             Version() = default;
             ~Version() {}
@@ -167,6 +188,8 @@ namespace hgl::ecs
                 draw_groups = other.draw_groups;
                 revision = other.revision;
                 identity_closed = other.identity_closed;
+                composite = other.composite;
+                version_credential = other.version_credential;
 
                 other.owner_record_id = 0u;
                 other.row_id = 0u;
@@ -176,6 +199,8 @@ namespace hgl::ecs
                 other.command_buffer = nullptr;
                 other.task_buffer = nullptr;
                 other.identity_closed = false;
+                other.composite = false;
+                other.version_credential = vk::ResourceVersionCredential();
                 return *this;
             }
         };
@@ -204,6 +229,8 @@ namespace hgl::ecs
         ECSContext *context_ = nullptr;
         bool initialized_ = false;
         bool shutdown_deferred_ = false;
+        VersionUseMode version_use_mode_ = VersionUseMode::PerItem;
+        vk::ResourceVersionAuthority version_authority_;
         uint32_t prepared_frame_ = UINT32_MAX;
         uint32_t next_id_ = 1u;
 

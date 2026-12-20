@@ -490,6 +490,31 @@ namespace hgl::vk
         void SetPublishCoverageFailureForTesting(const bool on) { hgl::MutexLock guard(&lock_); fail_publish_coverage_ = on; }
         void SetCloseFailureForTesting(const bool on) { hgl::MutexLock guard(&lock_); fail_close_ = on; }
 
+        /// 仅用于设备终态仲裁（quiesce/device-lost 已证明）下的整体回收；
+        /// 普通关闭不得调用，必须走 TryReclaim 的证据收敛检查。
+        FrameDiag ForceReclaimForTerminalClose(const ResourceVersionCredential &credential,
+                                               ResourceUseIndex &index)
+        {
+            hgl::MutexLock guard(&lock_);
+            for (int i = 0; i < slots_.GetCount(); ++i)
+            {
+                Record &record = slots_[i];
+                if (record.token != credential.token_ || record.generation != credential.generation_)
+                    continue;
+                if (record.state == State::Reclaimed)
+                    return MakeDiag(FrameSubmitStatus::Already, "version-already-reclaimed", record.version_key);
+                if (record.state == State::Free || record.state == State::Building)
+                    return MakeDiag(FrameSubmitStatus::Rejected, "version-not-published", record.version_key);
+                index.CloseIdentity(record.version_key);
+                index.Forget(record.version_key);
+                UnsealLocked(record);
+                record.state = State::Reclaimed;
+                record.closed_recorded = false;
+                return MakeDiag(FrameSubmitStatus::Ok, "version-terminal-reclaimed", record.version_key);
+            }
+            return MakeDiag(FrameSubmitStatus::Invalid, "version-credential-invalid");
+        }
+
         /// 仅用于测试核对版本键是否按槽位代际生成；拿到键本身不等于授权。
         bool GetVersionIdentityForTesting(const ResourceVersionCredential &credential,
                                           ResourceIdentity &out_key) const

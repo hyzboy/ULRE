@@ -414,6 +414,37 @@ namespace hgl::ecs
         if(!index)
             return false;
 
+        if(version_use_mode_ == VersionUseMode::Composite)
+        {
+            if(!version.position_vab || !version.color_vab || !version.ibo
+             || !version.command_buffer || !version.task_buffer)
+                return false;
+
+            const vk::ResourceIdentity members[5] = {
+                version.position_vab->GetResourceIdentity(),
+                version.color_vab->GetResourceIdentity(),
+                version.ibo->GetResourceIdentity(),
+                version.command_buffer->GetResourceIdentity(),
+                version.task_buffer->GetResourceIdentity()
+            };
+            vk::ResourceVersionCredential credential;
+            const vk::FrameDiag build = version_authority_.BeginBuild(members, 5u, *index, credential);
+            if(!build.Ok())
+                return false;
+
+            const vk::FrameDiag published = version_authority_.Publish(credential, *index);
+            if(!published.Ok())
+            {
+                version_authority_.AbortBuild(credential);
+                return false;
+            }
+
+            version.version_credential = credential;
+            version.composite = true;
+            return true;
+        }
+
+        version.composite = false;
         return version.position_vab && index->DeclareFullCoverage(version.position_vab->GetResourceIdentity())
             && version.color_vab && index->DeclareFullCoverage(version.color_vab->GetResourceIdentity())
             && version.ibo && index->DeclareFullCoverage(version.ibo->GetResourceIdentity())
@@ -437,6 +468,13 @@ namespace hgl::ecs
         if(!index)
             return false;
 
+        if(version.composite)
+        {
+            const vk::FrameDiag retired = version_authority_.BeginRetire(version.version_credential, *index);
+            version.identity_closed = retired.Ok();
+            return version.identity_closed;
+        }
+
         const bool closed = version.position_vab && index->CloseIdentity(version.position_vab->GetResourceIdentity())
             && version.color_vab && index->CloseIdentity(version.color_vab->GetResourceIdentity())
             && version.ibo && index->CloseIdentity(version.ibo->GetResourceIdentity())
@@ -459,6 +497,9 @@ namespace hgl::ecs
         vk::ResourceUseIndex *index = access.Get();
         if(!index)
             return false;
+
+        if(version.composite)
+            return version_authority_.TryReclaim(version.version_credential, *index).Ok();
 
         const auto is_empty = [index](const vk::BufferOwner *owner)
         {
@@ -484,6 +525,8 @@ namespace hgl::ecs
 
     void DynamicMeshRenderPipeline::ForgetVersionIdentities(Version &version)
     {
+        if(version.composite)
+            return;
         if(!device_)
             return;
 
@@ -508,6 +551,13 @@ namespace hgl::ecs
 
     void DynamicMeshRenderPipeline::DestroyVersionResources(Version &version, const bool forget_identities)
     {
+        if(version.composite && device_)
+        {
+            vk::DeviceRuntimeState *attr = device_->GetDevAttr();
+            vk::ResourceUseIndexAccess access = attr ? attr->AcquireUseIndexForRetirement() : vk::ResourceUseIndexAccess();
+            if(vk::ResourceUseIndex *index = access.Get())
+                version_authority_.ForceReclaimForTerminalClose(version.version_credential, *index);
+        }
         if(forget_identities)
             ForgetVersionIdentities(version);
 
@@ -920,15 +970,16 @@ namespace hgl::ecs
             return false;
         }
 
-        if(!DeclareVersionUseCoverage(version))
+        Version *slot = versions_.Create();
+        if(!slot)
         {
             discard();
             return false;
         }
 
-        Version *slot = versions_.Create();
-        if(!slot)
+        if(!DeclareVersionUseCoverage(version))
         {
+            versions_.Remove(slot);
             discard();
             return false;
         }
@@ -1202,13 +1253,30 @@ namespace hgl::ecs
              || !task_gpu || !command_gpu || version->draw_groups == 0u)
                 continue;
 
-            const bool used =
-                detail::RecordBufferReadUse(cmd, version->position_vab->GetResourceIdentity(), "DynamicMesh:position")
-             && detail::RecordBufferReadUse(cmd, version->color_vab->GetResourceIdentity(), "DynamicMesh:color")
-             && detail::RecordBufferReadUse(cmd, version->ibo->GetResourceIdentity(), "DynamicMesh:index")
-             && detail::RecordBufferReadUse(cmd, version->command_buffer->GetResourceIdentity(), "DynamicMesh:draw-command")
-             && detail::RecordBufferReadUse(cmd, version->task_buffer->GetResourceIdentity(), "DynamicMesh:task-indirect")
-             && detail::RecordBufferReadUse(cmd, draw_count_buffer_->GetResourceIdentity(), "DynamicMesh:draw-count");
+            bool used = false;
+            if(version->composite)
+            {
+                ResourceLease version_lease;
+                const FrameDiag admitted = version_authority_.AcquireUse(
+                    version->version_credential, cmd->GetUseSet(), ResourceUsage::Read, version_lease);
+                if(!admitted.Ok() || !version_lease.IsValid())
+                {
+                    cmd->GetUseSet().PoisonUse("DynamicMesh:version", admitted.reason);
+                    continue;
+                }
+                used = detail::RecordBufferReadUse(cmd, draw_count_buffer_->GetResourceIdentity(),
+                                                   "DynamicMesh:draw-count");
+            }
+            else
+            {
+                used =
+                    detail::RecordBufferReadUse(cmd, version->position_vab->GetResourceIdentity(), "DynamicMesh:position")
+                 && detail::RecordBufferReadUse(cmd, version->color_vab->GetResourceIdentity(), "DynamicMesh:color")
+                 && detail::RecordBufferReadUse(cmd, version->ibo->GetResourceIdentity(), "DynamicMesh:index")
+                 && detail::RecordBufferReadUse(cmd, version->command_buffer->GetResourceIdentity(), "DynamicMesh:draw-command")
+                 && detail::RecordBufferReadUse(cmd, version->task_buffer->GetResourceIdentity(), "DynamicMesh:task-indirect")
+                 && detail::RecordBufferReadUse(cmd, draw_count_buffer_->GetResourceIdentity(), "DynamicMesh:draw-count");
+            }
             if(!used)
                 continue;
 
