@@ -477,6 +477,36 @@ void ResourceUseSet::TraceLocked(const char *site,const ResourceIdentity &key,Re
     e.flags           =flags;
 }
 
+void ResourceUseSet::PoisonUse(const char *site,const char *reason)
+{
+    hgl::MutexLock lock(&state_lock);
+    if(use_poisoned)
+        return;
+    use_poisoned=true;
+    poison_site=site?site:"";
+    poison_reason=reason?reason:"required-use-failed";
+}
+
+bool ResourceUseSet::IsUsePoisoned() const
+{
+    hgl::MutexLock lock(&state_lock);
+    return use_poisoned || registration_refused;
+}
+
+const char * ResourceUseSet::GetUsePoisonSite() const
+{
+    hgl::MutexLock lock(&state_lock);
+    return poison_site?poison_site:"";
+}
+
+const char * ResourceUseSet::GetUsePoisonReason() const
+{
+    hgl::MutexLock lock(&state_lock);
+    if(use_poisoned)
+        return poison_reason?poison_reason:"";
+    return registration_refused?"use-registration-refused":"";
+}
+
 void ResourceUseSet::NoteExternalUseFailure(const char *site,const char *reason,bool required,
                                             const ResourceIdentity &key,bool identity_resolved,
                                             uint64_t handle_bits,ResourceUsage usage,FrameSubmitStatus status)
@@ -484,7 +514,15 @@ void ResourceUseSet::NoteExternalUseFailure(const char *site,const char *reason,
     hgl::MutexLock lock(&state_lock);
     ++stat_external_failures;
     if(required)
+    {
         ++stat_external_required;
+        if(!use_poisoned)
+        {
+            use_poisoned=true;
+            poison_site=site?site:"";
+            poison_reason=reason?reason:"required-use-failed";
+        }
+    }
     uint8_t flags=kUseTraceExternal|kUseTraceRejected;
     if(identity_resolved)
         flags|=kUseTraceResolved;
@@ -959,6 +997,9 @@ bool ResourceUseSet::Open(const CommandOwner &command_owner,uint32_t max_resourc
     discard_requested  =false;
     registration_refused       =false;
     registration_refusal_logged=false;
+    use_poisoned=false;
+    poison_site="";
+    poison_reason="";
     pending_reservation.Clear();
     tx_reservation.Clear();
 
@@ -1151,6 +1192,8 @@ FrameDiag ResourceUseSet::EndRecording()
         return RejectLocked(FrameSubmitStatus::Already,"already-recorded",owner.id);
     if(state!=ResourceUseSetState::Recording)
         return RejectLocked(FrameSubmitStatus::Rejected,"not-recording",owner.id);
+    if(use_poisoned || registration_refused)
+        return RejectLocked(FrameSubmitStatus::Rejected,"recording-poisoned",owner.id);
 
     if(tx)
     {
@@ -1523,6 +1566,11 @@ FrameDiag ResourceUseSet::ExecuteSecondary(const ResourceUseSet &secondary_set)
         ++stat_rejected;
         return RejectLocked(FrameSubmitStatus::Rejected,"not-recording",owner.id);
     }
+    if(use_poisoned || registration_refused)
+    {
+        ++stat_rejected;
+        return RejectLocked(FrameSubmitStatus::Rejected,"recording-poisoned",owner.id);
+    }
 
     // 只读快照 secondary 的身份与用途（不持有对方指针 ⇒ 无寿命耦合）。
     const CommandOwner sec_owner=secondary_set.owner;
@@ -1530,6 +1578,8 @@ FrameDiag ResourceUseSet::ExecuteSecondary(const ResourceUseSet &secondary_set)
         return RejectLocked(FrameSubmitStatus::Invalid,"secondary-no-owner",0u);
     if(secondary_set.frozen)
         return RejectLocked(FrameSubmitStatus::Rejected,"secondary-frozen",sec_owner.id);
+    if(secondary_set.use_poisoned || secondary_set.registration_refused)
+        return RejectLocked(FrameSubmitStatus::Rejected,"secondary-recording-poisoned",sec_owner.id);
     if(secondary_set.state!=ResourceUseSetState::Recorded
        && secondary_set.state!=ResourceUseSetState::Submitted)
     {
@@ -1892,6 +1942,11 @@ FrameDiag ResourceUseSet::PrepareSubmitShared(UseSetReservation &out_reservation
     {
         ++stat_submit_blocked;
         return RejectLocked(FrameSubmitStatus::Rejected,"frozen",owner.id);
+    }
+    if(use_poisoned || registration_refused)
+    {
+        ++stat_submit_blocked;
+        return RejectLocked(FrameSubmitStatus::Rejected,"recording-poisoned",owner.id);
     }
     if(closing)
     {

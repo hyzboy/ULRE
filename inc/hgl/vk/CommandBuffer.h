@@ -21,6 +21,9 @@
 namespace hgl::vk{
 class IRenderTarget;
 
+/// R1-D：查询受管 CommandBuffer 的当前录制是否失效；裸 VkCommandBuffer 也不能绕过提交门。
+bool IsManagedCommandBufferPoisoned(VkCommandBuffer cb,const char **out_reason=nullptr);
+
 class CommandBuffer
 {
 public:
@@ -114,20 +117,31 @@ public:
 
     FrameDiag RecordResourceUse(const ResourceIdentity &key,ResourceUsage usage,ResourceLease &out_lease)
     {
-        return use_set.AddUse(key,usage,out_lease);
+        const FrameDiag d=use_set.AddUse(key,usage,out_lease);
+        if(!d.Ok())
+            use_set.PoisonUse("RecordResourceUse",d.reason);
+        return d;
     }
 
     FrameDiag RecordResourceUseWithDeps(const ResourceIdentity &key,ResourceUsage usage,
                                         const ResourceIdentity *deps,uint32_t dep_count,
                                         ResourceLease &out_lease)
     {
-        return use_set.AddUseWithDeps(key,usage,deps,dep_count,out_lease);
+        const FrameDiag d=use_set.AddUseWithDeps(key,usage,deps,dep_count,out_lease);
+        if(!d.Ok())
+            use_set.PoisonUse("RecordResourceUseWithDeps",d.reason);
+        return d;
     }
 
     FrameDiag RecordConsumerReadUse(const ResourceIdentity &key,ResourceLease &out_lease)
     {
-        return use_set.AddConsumerReadUse(key,out_lease);
+        const FrameDiag d=use_set.AddConsumerReadUse(key,out_lease);
+        if(!d.Ok())
+            use_set.PoisonUse("RecordConsumerReadUse",d.reason);
+        return d;
     }
+
+    bool IsRecordingPoisoned() const { return use_set.IsUsePoisoned(); }
 
     /// R0：集合外失败回灌到同一诊断报告（不改变控制流）。
     void NoteUseFailure(const char *site,const char *reason,bool required,
@@ -168,7 +182,10 @@ public:
             return FrameDiag{FrameSubmitStatus::Rejected,ResourceUseSetStateName(use_set.GetState()),0};
 
         ResourceLease lease;
-        return use_set.AddUse(key,usage,lease);
+        const FrameDiag d=use_set.AddUse(key,usage,lease);
+        if(!d.Ok())
+            use_set.PoisonUse("RecordDispatchUse",d.reason);
+        return d;
     }
 
     /// 把已录制完成的 secondary 命令单元用途并入本 primary（按值合并，无寿命耦合）。
@@ -215,6 +232,19 @@ public:
             return(false);
         }
 
+        if(use_set.IsUsePoisoned())
+        {
+            const char *const site=use_set.GetUsePoisonSite();
+            const char *const reason=use_set.GetUsePoisonReason();
+            LogErrorF("[CMD] recording poisoned at End cmd={:p} site={} reason={}",
+                     (void*)cmd_buf,site?site:"",reason?reason:"");
+            use_set.LogUseTraceSummary("cmd-end-poisoned",true);
+#if ULRE_ENABLE_DEBUG_BRIDGE
+            SyncTrace::OnCommandBufferEnd(false);
+#endif
+            return(false);
+        }
+
 #if ULRE_ENABLE_DEBUG_BRIDGE
         SyncTrace::OnCommandBufferEnd(true);
 #endif
@@ -224,8 +254,11 @@ public:
         {
             const FrameDiag use_diag=use_set.EndRecording();
             if(!use_diag.Ok())
+            {
                 LogErrorF("[CMD] use-set EndRecording failed cmd={:p} reason={}",
                          (void*)cmd_buf,use_diag.reason);
+                return(false);
+            }
             use_set.LogUseTraceSummary("cmd-end",true);
         }
         return(true);

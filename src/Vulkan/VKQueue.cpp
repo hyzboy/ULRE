@@ -390,6 +390,17 @@ SubmitResult Queue::SubmitDetailed(const VkCommandBuffer *cmd_buf,const uint32_t
                                          const SemaphoreSubmit *waits,const uint32_t wait_count,
                                          const SemaphoreSubmit *signals,const uint32_t signal_count)
 {
+    // R1-D：裸 VkCommandBuffer 入口仍须检查受管命令缓冲的录制失效状态。
+    for(uint32_t i=0;i<cb_count;++i)
+    {
+        const char *reason=nullptr;
+        if(IsManagedCommandBufferPoisoned(cmd_buf?cmd_buf[i]:VK_NULL_HANDLE,&reason))
+        {
+            LogErrorF("[QUEUE] Submit aborted: managed raw command buffer poisoned index={}/{} reason={}",
+                     i,cb_count,reason?reason:"");
+            return SubmitResult::NotSubmitted(instance_id,"recording-poisoned");
+        }
+    }
     const bool sync_trace_enabled=ULRE_DEBUG_ON(VkSync);
 
     if(device_lost)
@@ -783,18 +794,37 @@ SubmitResult Queue::SubmitDetailed(CommandBuffer *const *cmd_bufs,const uint32_t
         }
     } submit_transaction_guard{dev_attr};
 
-    // ── 驱动前：收口录制 ────────────────────────────────────────────────
+    // ── 驱动前：录制失效门（整批先检，含零用途命令单元）─────────────────
     for(uint32_t i=0;i<cb_count;i++)
     {
         if(!cmd_bufs[i])
             return SubmitResult::NotSubmitted(instance_id,"null-command-buffer-object");
 
-        if(cmd_bufs[i]->IsBegin()&&!cmd_bufs[i]->End())
+        if(cmd_bufs[i]->IsRecordingPoisoned())
         {
-            LogErrorF("[QUEUE] Submit aborted: vkEndCommandBuffer failed index={}/{} cmd={:p} queue={:p}",
-                     i,cb_count,(void*)(VkCommandBuffer)*cmd_bufs[i],(void*)queue);
-            return SubmitResult::NotSubmitted(instance_id,"end-command-buffer-failed");
+            const char *const reason=cmd_bufs[i]->GetUseSet().GetUsePoisonReason();
+            LogErrorF("[QUEUE] Submit aborted: recording poisoned index={}/{} cmd={:p} reason={}",
+                     i,cb_count,(void*)(VkCommandBuffer)*cmd_bufs[i],reason?reason:"");
+            return SubmitResult::NotSubmitted(instance_id,"recording-poisoned");
         }
+    }
+
+    // ── 驱动前：收口录制 ────────────────────────────────────────────────
+    for(uint32_t i=0;i<cb_count;i++)
+    {
+        if(cmd_bufs[i]->IsBegin())
+        {
+            if(!cmd_bufs[i]->End())
+            {
+                LogErrorF("[QUEUE] Submit aborted: command buffer end failed index={}/{} cmd={:p} queue={:p}",
+                         i,cb_count,(void*)(VkCommandBuffer)*cmd_bufs[i],(void*)queue);
+                return SubmitResult::NotSubmitted(instance_id,"end-command-buffer-failed");
+            }
+            if(cmd_bufs[i]->IsRecordingPoisoned())
+                return SubmitResult::NotSubmitted(instance_id,"recording-poisoned");
+        }
+        else if(cmd_bufs[i]->IsRecordingPoisoned())
+            return SubmitResult::NotSubmitted(instance_id,"recording-poisoned");
     }
 
     // ── 驱动前：共享证据预留（全有或全无）────────────────────────────────

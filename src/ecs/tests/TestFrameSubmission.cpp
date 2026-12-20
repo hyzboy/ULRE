@@ -2857,9 +2857,30 @@ static int ScenarioUseSetBoundAtomic()
         expect(fs.QueryReferenceUsage(key,tx_u) && tx_u==ResourceUsage::Read,
                "索引失败：事务升级必须恢复 Read");
         expect(ReportOf(fs).refs_active==1u,"索引失败：既有事务持有仍在");
-        expect(s.EndRecording().Ok() && s.ConfirmReset(MakeOwner(9415,1),"index-fail-reset").Ok(),
-               "索引失败：收口干净");
+        expect(s.IsUsePoisoned(),"索引失败：录制必须标记失效");
+        expect(s.RequestDiscard("index-fail-poisoned").Ok()
+                   && s.ConfirmDiscard(MakeOwner(9415,1),"index-fail-poisoned").Ok(),
+               "索引失败：失效录制按丢弃协议收口");
         fs.Close();
+    }
+
+    // 6) R1-D：失效 secondary 不得并入有效 primary。
+    {
+        ResourceUseSet sec;
+        sec.Open(MakeOwner(9420,1),8,true,"poisoned-secondary");
+        sec.BeginRecording();
+        ResourceLease l;
+        expect(sec.AddUse(MakeKey(7051,1),ResourceUsage::Write,l).Ok(),"失效 secondary：登记用途");
+        expect(sec.EndRecording().Ok(),"失效 secondary：先正常收口");
+        sec.PoisonUse("test","secondary-required-use-failed");
+        ResourceUseSet pri;
+        pri.Open(MakeOwner(9421,1),8,true,"poisoned-primary");
+        pri.BeginRecording();
+        expect(pri.ExecuteSecondary(sec).status==FrameSubmitStatus::Rejected
+                   && StrEq(pri.GetLastDiag().reason,"secondary-recording-poisoned"),
+               "失效 secondary 必须被总体拒绝");
+        expect(0u==pri.GetActiveUseCount() && 0u==pri.GetSecondaryCount(),
+               "失效 secondary 拒绝后 primary 不残留来源或用途");
     }
 
     return g_failures==0?0:1;

@@ -8,12 +8,37 @@
 #include<assert.h>
 #include<cstdio>
 #include<hgl/sync/Atomic.h>
+#include<hgl/sync/Mutex.h>
+#include<hgl/type/UnorderedMap.h>
 #include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk{
 
 // 命令单元所有者身份：进程内单调递增，绝不复用（防 ABA）。
 static hgl::atom<uint64_t> g_cmd_owner_seq{0u};
+
+// R1-D：受管命令缓冲的裸句柄 → 对象映射，使 Queue 的 VkCommandBuffer 重载
+// 也不能绕过录制失效门；析构最先摘除映射，不把裸句柄当作所有权证明。
+static hgl::UnorderedMap<uint64_t,CommandBuffer *> g_managed_cmd_buffers;
+static hgl::Mutex g_managed_cmd_buffers_lock;
+
+bool IsManagedCommandBufferPoisoned(VkCommandBuffer cb,const char **out_reason)
+{
+    if(out_reason)
+        *out_reason=nullptr;
+    if(cb==VK_NULL_HANDLE)
+        return false;
+
+    hgl::MutexLock lock(&g_managed_cmd_buffers_lock);
+    CommandBuffer *obj=nullptr;
+    if(!g_managed_cmd_buffers.Get(uint64_t(reinterpret_cast<uintptr_t>(cb)),obj) || !obj)
+        return false;
+    if(!obj->IsRecordingPoisoned())
+        return false;
+    if(out_reason)
+        *out_reason=obj->GetUseSet().GetUsePoisonReason();
+    return true;
+}
 
 CommandBuffer::CommandBuffer(const DeviceRuntimeState *attr,VkCommandBuffer cb,VkCommandPool pool)
     : attr_lifetime(attr)
@@ -26,10 +51,22 @@ CommandBuffer::CommandBuffer(const DeviceRuntimeState *attr,VkCommandBuffer cb,V
 
     use_owner.id        =g_cmd_owner_seq.fetch_add(1)+1u;
     use_owner.generation=0u;
+
+    if(cmd_buf!=VK_NULL_HANDLE)
+    {
+        hgl::MutexLock lock(&g_managed_cmd_buffers_lock);
+        g_managed_cmd_buffers.Add(uint64_t(reinterpret_cast<uintptr_t>(cmd_buf)),this);
+    }
 }
 
 CommandBuffer::~CommandBuffer()
 {
+    if(cmd_buf!=VK_NULL_HANDLE)
+    {
+        hgl::MutexLock lock(&g_managed_cmd_buffers_lock);
+        g_managed_cmd_buffers.DeleteByKey(uint64_t(reinterpret_cast<uintptr_t>(cmd_buf)));
+    }
+
     // 设备已关闭/已拆除时不能再用 Vk 句柄：属性对象由令牌保活，但 `device`
     // 已被清空。此时释放命令缓冲只会制造无效 Vk 调用；如实记录而不是静默。
     if (!dev_attr || dev_attr->device == VK_NULL_HANDLE)

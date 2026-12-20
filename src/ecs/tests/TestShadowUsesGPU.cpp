@@ -318,9 +318,11 @@ namespace
             ok = true;
         } while (false);
 
-        Check(cmd->End(), "形状相位命令缓冲必须可结束录制");
-        Check(cmd->ConfirmUseReset("bench-shadow-shape-done").Ok(),
-              "形状相位收尾必须确认 reset（只登记不提交不得留残余用途）");
+        Check(!cmd->End(), "R1-D 容量失败毒化录制后 End 必须返回失败");
+        Check(cmd->GetUseSet().IsUsePoisoned(), "R1-D 容量失败必须标记录制失效");
+        Check(cmd->RequestUseDiscard("bench-shadow-capacity-poisoned").Ok()
+                  && cmd->ConfirmUseDiscard("bench-shadow-shape-done").Ok(),
+              "R1-D 失效录制按丢弃协议收尾（不得发布 Recorded）");
         Check(0u == cmd->GetUseSet().GetActiveUseCount(), "形状相位收尾后不得残留活跃用途");
         Check(ok, "SH-4 形状与容量相位必须全部走通");
 

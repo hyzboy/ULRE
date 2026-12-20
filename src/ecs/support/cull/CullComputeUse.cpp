@@ -79,7 +79,14 @@ namespace hgl::ecs
                 return vk::FrameDiag{vk::FrameSubmitStatus::Invalid,reason,0};
             }
 
-            return RecordComputeUse(cmd,borrow.Get(),usage);
+            const vk::FrameDiag diag=RecordComputeUse(cmd,borrow.Get(),usage);
+            if(!diag.Ok() && required)
+            {
+                const vk::ResourceIdentity identity=borrow->GetResourceIdentity();
+                cmd->NoteUseFailure(site,diag.reason?diag.reason:"required-use-failed",
+                                    true,identity,true,handle.LowWord(),usage,diag.status);
+            }
+            return diag;
         }
     }
 

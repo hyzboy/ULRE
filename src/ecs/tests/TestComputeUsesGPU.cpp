@@ -315,14 +315,23 @@ namespace
               "R0-B General 入口必须拒绝 Indirect 并报 kind-mismatch");
         Check(1u == us.GetActiveUseCount(), "R0-B 被拒错误入口不得占用用途槽");
 
+        ComputeCmdBuffer *neg_cmd =
+            f.device->CreateComputeCommandBuffer(ObjectNameBuilder("R0B.NegativeCmd"));
+        if (!Check(neg_cmd != nullptr, "R0-B 必需失败反例命令缓冲必须创建成功"))
+        {
+            if (general) BufferLifecycleAccess::Destroy(general);
+            BufferLifecycleAccess::Destroy(indirect);
+            return;
+        }
+
         const FrameDiag reverse_mismatch = ecs::RequireComputeIndirectUse(
-            f.cmd, mf.manager, gh, ResourceUsage::Write);
+            neg_cmd, mf.manager, gh, ResourceUsage::Write);
         Check(FrameSubmitStatus::Invalid == reverse_mismatch.status
                   && ReasonIs(reverse_mismatch, "compute-use-buffer-kind-mismatch"),
               "R0-B Indirect 入口必须拒绝 General 并报 kind-mismatch");
 
         const FrameDiag required_missing = ecs::RequireComputeIndirectUse(
-            f.cmd, mf.manager, BufferHandle(), ResourceUsage::Write);
+            neg_cmd, mf.manager, BufferHandle(), ResourceUsage::Write);
         Check(FrameSubmitStatus::Invalid == required_missing.status
                   && ReasonIs(required_missing, "compute-use-required-missing"),
               "R0-B 必需入口的空句柄必须报 required-missing");
@@ -333,17 +342,18 @@ namespace
               "R0-B 明确可选的空句柄保持 Ok/handle-empty");
 
         const FrameDiag null_manager = ecs::RequireComputeIndirectUse(
-            f.cmd, nullptr, ih, ResourceUsage::Write);
+            neg_cmd, nullptr, ih, ResourceUsage::Write);
         Check(FrameSubmitStatus::Invalid == null_manager.status
                   && ReasonIs(null_manager, "compute-use-buffer-manager-null"),
               "R0-B 必需入口缺 manager 必须报 manager-null");
 
         const BufferHandle stale = BufferHandle::Make(ih.Domain(), BufferHandle::SlotRef{ih.Index(), uint64_t(ih.Generation()) + 1u});
         const FrameDiag stale_diag = ecs::RequireComputeIndirectUse(
-            f.cmd, mf.manager, stale, ResourceUsage::Write);
+            neg_cmd, mf.manager, stale, ResourceUsage::Write);
         Check(FrameSubmitStatus::Invalid == stale_diag.status
                   && ReasonIs(stale_diag, "compute-use-buffer-borrow-failed"),
               "R0-B 失效代际必须被拒绝且不得占槽");
+        delete neg_cmd;
         Check(1u == us.GetActiveUseCount(), "R0-B 类型/缺失/失效反例均不得新增用途槽");
 
         const FrameDiag indirect_diag = ecs::RequireComputeIndirectUse(f.cmd, mf.manager, ih, ResourceUsage::Write);
@@ -359,6 +369,99 @@ namespace
 
         Check(f.cmd->End(), "R0-B 相位录制必须可结束");
         Check(f.cmd->ConfirmUseReset("r0b-managed-indirect").Ok(), "R0-B 用途必须可由所有者确认 reset");
+
+        // R1-D：首项必需失败、已有槽中途失败、混批与裸句柄提交都必须在驱动前被拒。
+        ComputeCmdBuffer *poison_cmd =
+            f.device->CreateComputeCommandBuffer(ObjectNameBuilder("R1D.PoisonCmd"));
+        ComputeCmdBuffer *good_cmd =
+            f.device->CreateComputeCommandBuffer(ObjectNameBuilder("R1D.GoodCmd"));
+        ComputeCmdBuffer *bad_cmd =
+            f.device->CreateComputeCommandBuffer(ObjectNameBuilder("R1D.BadCmd"));
+        if (Check(poison_cmd && good_cmd && bad_cmd, "R1-D 测试命令缓冲必须创建成功"))
+        {
+            const uint64_t submits_before = f.queue->GetSubmitCount();
+            ResourceUseSet &pu = poison_cmd->GetUseSet();
+
+            Check(poison_cmd->Begin(), "R1-D 首项失败命令缓冲必须可开始录制");
+            const FrameDiag missing = ecs::RequireComputeUse(poison_cmd, mf.manager, BufferHandle(), ResourceUsage::Write);
+            Check(FrameSubmitStatus::Invalid == missing.status
+                      && ReasonIs(missing, "compute-use-required-missing"),
+                  "R1-D 首项必需失败返回 required-missing");
+            Check(pu.IsUsePoisoned(), "R1-D 首项必需失败必须毒化录制");
+            Check(0u == pu.GetActiveUseCount(), "R1-D 首项失败时零用途槽");
+            Check(!poison_cmd->End(), "R1-D 毒化录制 End 必须返回失败");
+            Check(ResourceUseSetState::Recording == pu.GetState(), "R1-D 毒化 End 不得发布 Recorded");
+
+            const SubmitResult rejected = f.queue->SubmitDetailed(poison_cmd, nullptr, 0, nullptr, 0);
+            Check(!rejected.IsSubmitted() && rejected.IsDeterministicNotSubmitted()
+                      && ReasonIs(FrameDiag{FrameSubmitStatus::Rejected,rejected.reason,0}, "recording-poisoned"),
+                  "R1-D 忽略 End 返回值仍不得提交");
+            Check(f.queue->GetSubmitCount() == submits_before, "R1-D 被拒提交不得触碰驱动");
+
+            const VkCommandBuffer poison_raw = VkCommandBuffer(*poison_cmd);
+            const SubmitResult raw_rejected = f.queue->SubmitDetailed(&poison_raw, 1, nullptr, 0, nullptr, 0);
+            Check(!raw_rejected.IsSubmitted() && ReasonIs(FrameDiag{FrameSubmitStatus::Rejected,raw_rejected.reason,0}, "recording-poisoned"),
+                  "R1-D 裸 VkCommandBuffer 入口不得绕过录制失效门");
+            Check(f.queue->GetSubmitCount() == submits_before, "R1-D 裸句柄被拒同样零驱动");
+
+            Check(poison_cmd->RequestUseDiscard("r1d-first-poison").Ok()
+                      && poison_cmd->ConfirmUseDiscard("r1d-first-poison").Ok(),
+                  "R1-D 首项失败录制必须可按所有者丢弃协议收口");
+            Check(0u == pu.GetActiveUseCount(), "R1-D 确认丢弃后零残留用途");
+
+            Check(poison_cmd->Begin(), "R1-D 丢弃后合法新录制必须可重新 Begin");
+            Check(!pu.IsUsePoisoned(), "R1-D 合法新录制必须清除失效状态");
+            Check(ecs::RequireComputeUse(poison_cmd, mf.manager, gh, ResourceUsage::Write).Ok(),
+                  "R1-D 新录制必需用途可正常登记");
+            Check(1u == pu.GetActiveUseCount(), "R1-D 新录制持有一份用途");
+            Check(poison_cmd->End(), "R1-D 合法重录必须可正常结束");
+            Check(poison_cmd->ConfirmUseReset("r1d-recovered").Ok(), "R1-D 合法重录可收口");
+            Check(0u == pu.GetActiveUseCount(), "R1-D 合法重录收口后零残留");
+
+            Check(poison_cmd->Begin(), "R1-D 中途失败形态重新 Begin");
+            Check(ecs::RequireComputeUse(poison_cmd, mf.manager, gh, ResourceUsage::Write).Ok(),
+                  "R1-D 中途失败：先登记已有用途");
+            Check(1u == pu.GetActiveUseCount(), "R1-D 中途失败：已有 1 槽");
+            const FrameDiag mid_fail = ecs::RequireComputeUse(poison_cmd, mf.manager, BufferHandle(), ResourceUsage::Write);
+            Check(FrameSubmitStatus::Invalid == mid_fail.status && pu.IsUsePoisoned(),
+                  "R1-D 中途必需失败必须毒化且保留已有持有");
+            Check(1u == pu.GetActiveUseCount(), "R1-D 中途失败不得抹掉已有用途");
+            const vk::BufferBorrow gh_borrow = mf.manager->BorrowDeviceBuffer(gh);
+            vk::UseSetUseEvidence mid_ev{};
+            pu.QueryUseEvidence(gh_borrow.Get()->GetResourceIdentity(), mid_ev);
+            Check(gh_borrow.IsValid() && mid_ev.present, "R1-D 中途失败后原持有仍可查证");
+            Check(!poison_cmd->End(), "R1-D 中途失败 End 同样返回失败");
+            const SubmitResult mid_rejected = f.queue->SubmitDetailed(poison_cmd, nullptr, 0, nullptr, 0);
+            Check(!mid_rejected.IsSubmitted() && ReasonIs(FrameDiag{FrameSubmitStatus::Rejected,mid_rejected.reason,0}, "recording-poisoned"),
+                  "R1-D 中途失败不得提交半套结果");
+            Check(f.queue->GetSubmitCount() == submits_before, "R1-D 中途失败零驱动提交");
+            Check(poison_cmd->RequestUseDiscard("r1d-mid-cleanup").Ok()
+                      && poison_cmd->ConfirmUseDiscard("r1d-mid-cleanup").Ok()
+                      && 0u == pu.GetActiveUseCount(),
+                  "R1-D 中途失败确认丢弃后才释放旧持有");
+
+            // 混批：一条正常空录制 + 一条毒化录制，整批 NotSubmitted，正常一条也不得提交。
+            Check(good_cmd->Begin(), "R1-D 正常空录制 Begin");
+            Check(bad_cmd->Begin(), "R1-D 混批坏录制 Begin");
+            Check(ecs::RequireComputeUse(bad_cmd, mf.manager, BufferHandle(), ResourceUsage::Write).status
+                      == FrameSubmitStatus::Invalid, "R1-D 混批坏录制必需失败");
+            CommandBuffer *batch[2]={good_cmd,bad_cmd};
+            const SubmitResult batch_result = f.queue->SubmitDetailed(batch, 2, nullptr, 0, nullptr, 0);
+            Check(!batch_result.IsSubmitted() && batch_result.IsDeterministicNotSubmitted()
+                      && ReasonIs(FrameDiag{FrameSubmitStatus::Rejected,batch_result.reason,0}, "recording-poisoned"),
+                  "R1-D 好坏混批必须整批拒绝");
+            Check(f.queue->GetSubmitCount() == submits_before, "R1-D 混批拒绝零驱动调用");
+            Check(ResourceUseSetState::Recording == good_cmd->GetUseSet().GetState(),
+                  "R1-D 混批中被拒的正常命令仍保持 Recording");
+
+            Check(good_cmd->End(), "R1-D 正常空录制仍可结束");
+            Check(good_cmd->ConfirmUseReset("r1d-good-cleanup").Ok(), "R1-D 正常空录制可收口");
+            Check(bad_cmd->RequestUseDiscard("r1d-bad-cleanup").Ok()
+                      && bad_cmd->ConfirmUseDiscard("r1d-bad-cleanup").Ok(), "R1-D 混批坏录制可丢弃");
+        }
+        delete bad_cmd;
+        delete good_cmd;
+        delete poison_cmd;
 
         vk::DeviceRuntimeLease lifetime(f.device->GetDevAttr());
         const vk::ResourceUseIndex *device_index = us.GetUseIndex();

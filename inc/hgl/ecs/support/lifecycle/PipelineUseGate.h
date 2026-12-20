@@ -56,6 +56,8 @@ namespace hgl::ecs::detail
 
         if (!diag.Ok() && diag.status != vk::FrameSubmitStatus::Already)
         {
+            cmd->NoteUseFailure("RecordPipelineReadUse",diag.reason?diag.reason:"pipeline-use-rejected",
+                                true,identity,true,0u,vk::ResourceUsage::Read,diag.status);
             MLogErrorF(ECSCore,"[PipelineUse] {} 用途登记被拒({})，放弃本次绘制",
                       what ? what : "pipeline",
                       diag.reason ? diag.reason : "unknown");

@@ -328,6 +328,11 @@ private:
     bool registration_refused        = false;
     bool registration_refusal_logged  = false;
 
+    /// R1-D：本次录制首次必需失败（粘性，仅合法新录制 Open 清除）。
+    bool          use_poisoned      = false;
+    const char   *poison_site       = "";
+    const char   *poison_reason     = "";
+
     FrameSubmission * tx = nullptr;   ///< 绑定的帧事务（可为空：纯命令单元台架）
 
     uint64_t holder_token = 0;   ///< R1-C：绑定事务内唯一持有来源标识（进程内单调，不复用）
@@ -470,6 +475,12 @@ public:
      * 由 `Open` 清零。
      */
     bool HasRegistrationRefusal() const;
+
+    /// R1-D：标记本次录制首次必需失败。仅首条原因保留；由 Open 清除。
+    void PoisonUse(const char *site,const char *reason);
+    bool IsUsePoisoned() const;
+    const char * GetUsePoisonSite() const;
+    const char * GetUsePoisonReason() const;
 
     /// 第一次观察到拒绝时返回 true（用于只记录一次诊断）。
     bool ShouldLogRegistrationRefusal();
