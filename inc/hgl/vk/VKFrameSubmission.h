@@ -304,6 +304,7 @@ public:
         ResourceUsage      usage       = ResourceUsage::Read;
         uint32_t           epoch       = 0;             ///< 槽位代际（lease 校验）
         uint32_t           reuse_count = 0;             ///< 同槽复用次数（Read 复用 Write）
+        uint32_t           untagged_holders = 0;        ///< R1-C：经旧 AcquireResource 取得的直接持有者
         uint32_t           bound_count = 0;             ///< 已绑定提交数（A6）
         uint32_t           dep_count   = 0;             ///< deps[] 已用项
         uint32_t           consumer_count = 0;
@@ -319,7 +320,20 @@ public:
     };
 
 private:
+    struct BoundHolder
+    {
+        ResourceIdentity key;
+        uint32_t           epoch = 0;
+        uint64_t           token = 0;
+        uint8_t            usage_mask = 0;
+    };
+
     hgl::ValueArray<ResourceRef> refs;
+    hgl::ValueArray<BoundHolder> bound_holders;
+
+    int      FindBoundHolderLocked(const ResourceRef &ref,int slot_idx,uint64_t token) const;
+    uint32_t CountBoundHoldersLocked(const ResourceRef &ref,int slot_idx) const;
+    int      IndexOfKeyLocked(const ResourceIdentity &key) const;
 
     mutable hgl::Mutex state_lock;
 
@@ -408,6 +422,16 @@ public:
      */
     FrameDiag AcquireResource(const ResourceIdentity &key,const CommandOwner &acquirer,
                               ResourceUsage usage,ResourceLease &out_lease);
+
+    /// R1-C：绑定命令单元按唯一 holder_token 取得/共享/原位升级持有。
+    /// 只有同一 holder 已唯一持有 Read 时才允许原地升级为 Write；共享或归属不明则拒绝，
+    /// 保留其他持有与既有租约。跨持有者的旧 AcquireResource 独占契约不变。
+    FrameDiag AcquireHeldResource(const ResourceIdentity &key,const CommandOwner &acquirer,
+                                  uint64_t holder_token,ResourceUsage usage,ResourceLease &out_lease);
+    /// R1-C：仅移除该 holder 的来源；最后一份来源离开时才释放底层槽位。
+    FrameDiag ReleaseHeldResource(const ResourceLease &lease,uint64_t holder_token);
+    /// R1-C：撤销一次原位升级，把该唯一 holder 的用途恢复为 Read（回滚用）。
+    FrameDiag RestoreHeldRead(const ResourceLease &lease,uint64_t holder_token);
 
     /// 提交前主动释放引用（尚未进入提交路径才允许）。已绑定提交的引用只能由完成证明释放；
     /// 丢弃协议期间的引用由 `ConfirmDiscard` 释放，此处返回 `Rejected`。

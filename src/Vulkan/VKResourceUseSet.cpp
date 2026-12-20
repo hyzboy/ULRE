@@ -96,6 +96,7 @@ uint64_t LeaseIdentity(uint32_t slot,uint32_t epoch)
  */
 static hgl::atom<int64_t> g_use_set_recording{0};
 static hgl::atom<int64_t> g_use_set_recorded{0};
+static hgl::atom<uint64_t> g_use_set_holder_token{1};
 
 void    UseSetAuditAddRecording(int64_t delta){ g_use_set_recording.fetch_add(delta); }
 void    UseSetAuditAddRecorded(int64_t delta) { g_use_set_recorded.fetch_add(delta); }
@@ -137,6 +138,8 @@ AnsiString ResourceUseSetReport::ToString() const
 
 ResourceUseSet::ResourceUseSet()
 {
+    holder_token=g_use_set_holder_token.fetch_add(1);
+    if(holder_token==0u) holder_token=g_use_set_holder_token.fetch_add(1);
     for(uint32_t i=0u;i<kResourceUseSetMaxUses;++i)
         slot_epoch[i]=0u;
     for(uint32_t i=0u;i<kMaxSettledQueues;++i)
@@ -749,9 +752,7 @@ FrameSubmitStatus ResourceUseSet::PrecheckUseLocked(const ResourceIdentity &key,
     if(existing>=0)
     {
         const Use &u=uses[existing];
-        const bool exclusive_conflict=tx
-            ? (Exclusive(usage) || Exclusive(u.usage))
-            : (!ReadWriteUsage(usage) || !ReadWriteUsage(u.usage));
+        const bool exclusive_conflict=!ReadWriteUsage(usage) || !ReadWriteUsage(u.usage);
         if(exclusive_conflict)
         {
             out_reason="exclusive-usage-conflict";
@@ -836,9 +837,7 @@ FrameDiag ResourceUseSet::MergeUseLocked(const ResourceIdentity &key,ResourceUsa
     if(idx>=0)
     {
         Use &u=uses[idx];
-        const bool exclusive_conflict=tx
-            ? (Exclusive(usage) || Exclusive(u.usage))
-            : (!ReadWriteUsage(usage) || !ReadWriteUsage(u.usage));
+        const bool exclusive_conflict=!ReadWriteUsage(usage) || !ReadWriteUsage(u.usage);
         if(exclusive_conflict)
             return RejectLocked(FrameSubmitStatus::Rejected,
                                 Exclusive(u.usage)?"exclusive-usage-held":"exclusive-usage-requested",
@@ -1248,50 +1247,88 @@ FrameDiag ResourceUseSet::AddUseWithDeps(const ResourceIdentity &key,ResourceUsa
         return RejectLocked(pre,pre_reason,key.LowWord());
     }
 
-    // 先取得帧事务租约：事务拒绝则本类同样拒绝，绝不出现两层各自宣称成功。
-    ResourceLease tx_lease;
-    if(tx)
-    {
-        const FrameDiag d=tx->AcquireResource(key,owner,usage,tx_lease);
-        if(!d.Ok())
-        {
-            if(d.status==FrameSubmitStatus::Blocked)
-            {
-                ++stat_blocked;
-                ++stat_blocked_capacity;
-            }
-            else
-            {
-                ++stat_rejected;
-                ++stat_rejected_conflict;
-            }
-            TraceLocked("AddUse",key,usage,d.status,d.reason,
-                        d.status==FrameSubmitStatus::Blocked?kUseTraceBlocked:kUseTraceRejected);
-            return RejectLocked(d.status,d.reason,key.LowWord());
-        }
-    }
-
     // 闭入后的新用途必须在**登记之前**就被拒绝：此时还没有产生任何命令，放弃不
     // 需要回滚已发出的 GPU 工作。
     if(use_index && use_index->IsIdentityClosed(key))
     {
         registration_refused = true;
-
-        if(tx && tx_lease.IsValid())
-            tx->ReleaseResource(tx_lease);
         ++stat_rejected;
         ++stat_rejected_closed;
         TraceLocked("AddUse",key,usage,FrameSubmitStatus::Rejected,"identity-closing-no-new-use",kUseTraceRejected);
         return RejectLocked(FrameSubmitStatus::Rejected,"identity-closing-no-new-use",key.LowWord());
     }
 
-    // 闭入回滚必须恢复到本次操作之前：主键、依赖闭包和事务租约共用一次快照。
-    // 只回滚主键会留下依赖项与已取得的租约，形成「报告拒绝却仍占用资源」。
+    // 先取得/升级帧事务持有：只有真正新增持有或同一 holder 的唯一 Read→Write
+    // 升级才触达事务；合法重复访问不重复申请，更不释放既有租约。
+    const int existing_idx=FindUseLocked(key);
+    ResourceLease tx_lease;
+    bool tx_primary_new=false;
+    bool tx_primary_upgraded=false;
+    if(tx)
+    {
+        bool need_tx=false;
+        if(existing_idx<0)
+            need_tx=true;
+        else if(usage==ResourceUsage::Write
+                && (uses[existing_idx].access_mask & AccessBit(ResourceUsage::Write))==0u)
+            need_tx=true;
+
+        if(need_tx)
+        {
+            const FrameDiag td=tx->AcquireHeldResource(key,owner,holder_token,usage,tx_lease);
+            if(!td.Ok())
+            {
+                if(td.status==FrameSubmitStatus::Blocked)
+                {
+                    ++stat_blocked;
+                    ++stat_blocked_capacity;
+                }
+                else
+                {
+                    ++stat_rejected;
+                    ++stat_rejected_conflict;
+                }
+                TraceLocked("AddUse",key,usage,td.status,td.reason,
+                            td.status==FrameSubmitStatus::Blocked?kUseTraceBlocked:kUseTraceRejected);
+                return RejectLocked(td.status,td.reason,key.LowWord());
+            }
+            tx_primary_new=(existing_idx<0);
+            tx_primary_upgraded=(existing_idx>=0 && usage==ResourceUsage::Write);
+        }
+    }
+
+    // 一次操作共用一份快照：本地用途、依赖闭包、事务新增/升级与索引登记
+    // 任何一个失败都恢复到操作之前，复用/已升级的旧租约绝不能被误释放。
     Use backup[kResourceUseSetMaxUses];
     for(uint32_t i=0u;i<kResourceUseSetMaxUses;++i)
         backup[i]=uses[i];
     const uint32_t backup_acquired=stat_acquired;
     const uint32_t backup_deps    =stat_deps;
+
+    ResourceLease dep_tx_leases[kResourceUseSetMaxDeps];
+    uint32_t dep_tx_count=0u;
+
+    auto rollback_all=[&](const bool drop_index)
+    {
+        if(tx)
+        {
+            if(tx_primary_new && tx_lease.IsValid())
+                tx->ReleaseHeldResource(tx_lease,holder_token);
+            else if(tx_primary_upgraded && tx_lease.IsValid())
+                tx->RestoreHeldRead(tx_lease,holder_token);
+            for(uint32_t k=0u;k<dep_tx_count;++k)
+                if(dep_tx_leases[k].IsValid())
+                    tx->ReleaseHeldResource(dep_tx_leases[k],holder_token);
+        }
+        if(drop_index)
+            DropUnbackedIndexEntriesLocked(backup);
+        for(uint32_t i=0u;i<kResourceUseSetMaxUses;++i)
+            uses[i]=backup[i];
+        stat_acquired=backup_acquired;
+        stat_deps    =backup_deps;
+        RecomputeClosureLocked();
+        ++stat_rollbacks;
+    };
 
     int idx=-1;
     FrameDiag d=MergeUseLocked(key,usage,false,false,deps,dep_count,idx);
@@ -1307,39 +1344,61 @@ FrameDiag ResourceUseSet::AddUseWithDeps(const ResourceIdentity &key,ResourceUsa
             ++stat_rejected;
             ++stat_rejected_conflict;
         }
-        if(tx && tx_lease.IsValid())
-            tx->ReleaseResource(tx_lease);
-        TraceLocked("AddUse",key,usage,d.status,d.reason,
-                    d.status==FrameSubmitStatus::Blocked?kUseTraceBlocked:kUseTraceRejected,
-                    0u,0u,0u);
+        rollback_all(false);
+        TraceLocked("AddUse:rollback",key,usage,d.status,d.reason,
+                    kUseTraceRollback,0u,0u,0u);
         return d;
     }
     const bool added_here=(d.status==FrameSubmitStatus::Ok);
+    if(tx && tx_lease.IsValid())
+        uses[idx].tx_lease=tx_lease;
 
-    // 依赖闭包内尚未记录的键以 Read 用途引入（保活传递依赖）。
-    ResourceLease dep_tx_leases[kResourceUseSetMaxDeps];
-    uint32_t dep_tx_count=0u;
-
+    // 依赖闭包内尚未记录的键以 Read 用途引入（保活传递依赖）；事务申请失败
+    // 不得静默跳过，必须连同主键一起整体回滚。
     for(uint32_t i=0u;i<dep_count;++i)
     {
         if(IsActiveKeyLocked(deps[i]))
             continue;
+
         ResourceLease dep_tx_lease;
         if(tx)
         {
-            const FrameDiag dd=tx->AcquireResource(deps[i],owner,ResourceUsage::Read,dep_tx_lease);
+            const FrameDiag dd=tx->AcquireHeldResource(deps[i],owner,holder_token,ResourceUsage::Read,dep_tx_lease);
             if(!dd.Ok())
-                continue;   // 事务已持有该键的独占用途：保活由事务侧保证
-            if(dep_tx_count<kResourceUseSetMaxDeps)
-                dep_tx_leases[dep_tx_count++]=dep_tx_lease;
+            {
+                if(dd.status==FrameSubmitStatus::Blocked)
+                {
+                    ++stat_blocked;
+                    ++stat_blocked_capacity;
+                }
+                else
+                {
+                    ++stat_rejected;
+                    ++stat_rejected_conflict;
+                }
+                rollback_all(false);
+                TraceLocked("AddUse:rollback",deps[i],ResourceUsage::Read,dd.status,dd.reason,
+                            kUseTraceRollback);
+                return RejectLocked(dd.status,dd.reason,deps[i].LowWord());
+            }
+            dep_tx_leases[dep_tx_count++]=dep_tx_lease;
         }
+
         int dep_idx=-1;
-        MergeUseLocked(deps[i],ResourceUsage::Read,true,false,nullptr,0u,dep_idx);
-        if(dep_idx>=0)
+        FrameDiag dep_diag=MergeUseLocked(deps[i],ResourceUsage::Read,true,false,nullptr,0u,dep_idx);
+        if(!dep_diag.Ok())
+        {
+            rollback_all(false);
+            ++stat_rejected;
+            ++stat_rejected_conflict;
+            TraceLocked("AddUse:rollback",deps[i],ResourceUsage::Read,dep_diag.status,dep_diag.reason,
+                        kUseTraceRollback);
+            return dep_diag;
+        }
+        if(dep_idx>=0 && dep_tx_lease.IsValid())
             uses[dep_idx].tx_lease=dep_tx_lease;
     }
 
-    uses[idx].tx_lease=tx_lease;
     RecomputeClosureLocked();
 
     // 索引登记是闭入的线性化点：`SyncIndexLocked()` 在索引锁内读到「已闭入」
@@ -1354,25 +1413,7 @@ FrameDiag ResourceUseSet::AddUseWithDeps(const ResourceIdentity &key,ResourceUsa
     if(index_sync!=UseSetIndexSyncResult::Ok)
     {
         registration_refused = true;
-        ++stat_rollbacks;
-
-        if(tx)
-        {
-            if(tx_lease.IsValid())
-                tx->ReleaseResource(tx_lease);
-            for(uint32_t i=0u;i<dep_tx_count;++i)
-                if(dep_tx_leases[i].IsValid())
-                    tx->ReleaseResource(dep_tx_leases[i]);
-        }
-
-        DropUnbackedIndexEntriesLocked(backup);
-
-        for(uint32_t i=0u;i<kResourceUseSetMaxUses;++i)
-            uses[i]=backup[i];
-
-        stat_acquired=backup_acquired;
-        stat_deps    =backup_deps;
-        RecomputeClosureLocked();
+        rollback_all(true);
 
         ++stat_rejected;
         if(index_sync==UseSetIndexSyncResult::IdentityClosed)
@@ -1547,9 +1588,7 @@ FrameDiag ResourceUseSet::ExecuteSecondary(const ResourceUseSet &secondary_set)
         if(ex>=0)
         {
             const Use &u=uses[ex];
-            const bool exclusive_conflict=tx
-                ? (Exclusive(s.usage) || Exclusive(u.usage))
-                : (!ReadWriteUsage(s.usage) || !ReadWriteUsage(u.usage));
+            const bool exclusive_conflict=!ReadWriteUsage(s.usage) || !ReadWriteUsage(u.usage);
             if(exclusive_conflict)
             {
                 ++stat_rejected;
@@ -1580,29 +1619,124 @@ FrameDiag ResourceUseSet::ExecuteSecondary(const ResourceUseSet &secondary_set)
         return RejectLocked(FrameSubmitStatus::Blocked,"use-capacity-exhausted",sec_owner.id);
     }
 
-    // 事务侧逐键取得租约；任一失败则回滚本次已取得的全部租约，本类不留半个关联。
-    ResourceLease tx_leases[kResourceUseSetMaxUses];
-    uint32_t tx_acquired=0u;
+    // 事务侧先汇总本次 secondary 需要新增或升级的完整键集合，任一失败都把已
+    // 新增/升级的持有逆序撤销；复用/既有持有绝不释放。
+    ResourceIdentity tx_keys[kMaxClosureKeys];
+    ResourceUsage tx_usage[kMaxClosureKeys];
+    uint8_t tx_mode[kMaxClosureKeys];          // 1=新增，2=原位升级
+    ResourceLease tx_leases[kMaxClosureKeys];
+    uint32_t tx_count=0u;
+
+    auto find_tx_index=[&](const ResourceIdentity &key)->int
+    {
+        for(uint32_t i=0u;i<tx_count;++i)
+            if(SameKey(tx_keys[i],key))
+                return int(i);
+        return -1;
+    };
+
+    auto add_tx_key=[&](const ResourceIdentity &key,const ResourceUsage usage)->bool
+    {
+        const int found=find_tx_index(key);
+        if(found>=0)
+        {
+            if(usage==ResourceUsage::Write)
+                tx_usage[found]=ResourceUsage::Write;
+            return true;
+        }
+        if(tx_count>=kMaxClosureKeys)
+            return false;
+        tx_keys[tx_count]=key;
+        tx_usage[tx_count]=usage;
+        tx_mode[tx_count]=IsActiveKeyLocked(key)?uint8_t(2u):uint8_t(1u);
+        tx_leases[tx_count].Clear();
+        ++tx_count;
+        return true;
+    };
+
     if(tx)
     {
         for(uint32_t i=0u;i<snap_count;++i)
         {
+            const int local_idx=FindUseLocked(snapshot[i].key);
+            if(local_idx<0)
+            {
+                if(!add_tx_key(snapshot[i].key,snapshot[i].usage))
+                {
+                    ++stat_blocked;
+                    return RejectLocked(FrameSubmitStatus::Blocked,"secondary-dependency-capacity",sec_owner.id);
+                }
+            }
+            else if(snapshot[i].usage==ResourceUsage::Write
+                    && (uses[local_idx].access_mask&AccessBit(ResourceUsage::Write))==0u)
+            {
+                if(!add_tx_key(snapshot[i].key,ResourceUsage::Write))
+                {
+                    ++stat_blocked;
+                    return RejectLocked(FrameSubmitStatus::Blocked,"secondary-dependency-capacity",sec_owner.id);
+                }
+            }
+
+            for(uint32_t k=0u;k<snapshot[i].dep_count;++k)
+            {
+                if(IsActiveKeyLocked(snapshot[i].deps[k]))
+                    continue;
+                if(!add_tx_key(snapshot[i].deps[k],ResourceUsage::Read))
+                {
+                    ++stat_blocked;
+                    return RejectLocked(FrameSubmitStatus::Blocked,"secondary-dependency-capacity",sec_owner.id);
+                }
+            }
+        }
+
+        uint32_t acquired=0u;
+        for(;acquired<tx_count;++acquired)
+        {
             ResourceLease lease;
-            const FrameDiag d=tx->AcquireResource(snapshot[i].key,owner,snapshot[i].usage,lease);
+            const FrameDiag d=tx->AcquireHeldResource(tx_keys[acquired],owner,holder_token,tx_usage[acquired],lease);
             if(!d.Ok())
             {
-                for(uint32_t k=0u;k<tx_acquired;++k)
-                    if(tx_leases[k].IsValid())
-                        tx->ReleaseResource(tx_leases[k]);
+                for(uint32_t k=0u;k<acquired;++k)
+                {
+                    if(!tx_leases[k].IsValid())
+                        continue;
+                    if(tx_mode[k]==1u)
+                        tx->ReleaseHeldResource(tx_leases[k],holder_token);
+                    else
+                        tx->RestoreHeldRead(tx_leases[k],holder_token);
+                }
                 if(d.status==FrameSubmitStatus::Blocked)
+                {
                     ++stat_blocked;
+                    ++stat_blocked_capacity;
+                }
                 else
+                {
                     ++stat_rejected;
+                    ++stat_rejected_conflict;
+                }
                 return RejectLocked(d.status,d.reason,sec_owner.id);
             }
-            tx_leases[tx_acquired++]=lease;
+            tx_leases[acquired]=lease;
         }
     }
+
+    auto rollback_tx_holders=[&]()
+    {
+        if(!tx)
+            return;
+        for(uint32_t k=tx_count;k>0u;--k)
+        {
+            const uint32_t i=k-1u;
+            if(!tx_leases[i].IsValid())
+                continue;
+            if(tx_mode[i]==1u)
+                tx->ReleaseHeldResource(tx_leases[i],holder_token);
+            else
+                tx->RestoreHeldRead(tx_leases[i],holder_token);
+            tx_leases[i].Clear();
+        }
+    };
 
     // 合并前留存用途表：跨集合合并可能引入新环，发现即整体回滚（不留半个闭包）。
     Use backup[kResourceUseSetMaxUses];
@@ -1621,8 +1755,12 @@ FrameDiag ResourceUseSet::ExecuteSecondary(const ResourceUseSet &secondary_set)
         if(idx>=0)
         {
             uses[idx].access_mask=uint8_t(uses[idx].access_mask|snapshot[i].access_mask);
-            if(tx && i<tx_acquired)
-                uses[idx].tx_lease=tx_leases[i];
+            if(tx)
+            {
+                const int ti=find_tx_index(snapshot[i].key);
+                if(ti>=0 && tx_leases[ti].IsValid())
+                    uses[idx].tx_lease=tx_leases[ti];
+            }
             if(!was_active)
                 ++merged;
         }
@@ -1633,20 +1771,26 @@ FrameDiag ResourceUseSet::ExecuteSecondary(const ResourceUseSet &secondary_set)
             int dep_idx=-1;
             MergeUseLocked(snapshot[i].deps[k],ResourceUsage::Read,true,true,nullptr,0u,dep_idx);
             if(dep_idx>=0)
+            {
+                if(tx)
+                {
+                    const int ti=find_tx_index(snapshot[i].deps[k]);
+                    if(ti>=0 && tx_leases[ti].IsValid())
+                        uses[dep_idx].tx_lease=tx_leases[ti];
+                }
                 ++merged;
+            }
         }
     }
 
     if(HasCycleLocked())
     {
+        rollback_tx_holders();
         for(uint32_t i=0u;i<kResourceUseSetMaxUses;++i)
             uses[i]=backup[i];
         stat_acquired=backup_acquired;
         stat_deps    =backup_deps;
-        if(tx)
-            for(uint32_t k=0u;k<tx_acquired;++k)
-                if(tx_leases[k].IsValid())
-                    tx->ReleaseResource(tx_leases[k]);
+        ++stat_rollbacks;
         ++stat_rejected;
         return RejectLocked(FrameSubmitStatus::Rejected,"secondary-dependency-cycle",sec_owner.id);
     }
@@ -1668,12 +1812,7 @@ FrameDiag ResourceUseSet::ExecuteSecondary(const ResourceUseSet &secondary_set)
     if(index_sync!=UseSetIndexSyncResult::Ok)
     {
         registration_refused = true;
-
-        if(tx)
-            for(uint32_t k=0u;k<tx_acquired;++k)
-                if(tx_leases[k].IsValid())
-                    tx->ReleaseResource(tx_leases[k]);
-
+        rollback_tx_holders();
         DropUnbackedIndexEntriesLocked(backup);
 
         for(uint32_t i=0u;i<kResourceUseSetMaxUses;++i)
@@ -1687,6 +1826,7 @@ FrameDiag ResourceUseSet::ExecuteSecondary(const ResourceUseSet &secondary_set)
         stat_secondary_uses-=merged;
         RecomputeClosureLocked();
 
+        ++stat_rollbacks;
         ++stat_rejected;
         return RejectLocked(FrameSubmitStatus::Rejected,
                             index_sync==UseSetIndexSyncResult::IdentityClosed
@@ -1696,7 +1836,8 @@ FrameDiag ResourceUseSet::ExecuteSecondary(const ResourceUseSet &secondary_set)
     }
 
     return FrameDiag{};
-}FrameDiag ResourceUseSet::ReleaseUse(const ResourceLease &lease)
+}
+FrameDiag ResourceUseSet::ReleaseUse(const ResourceLease &lease)
 {
     hgl::MutexLock lock(&state_lock);
 
@@ -1723,7 +1864,7 @@ FrameDiag ResourceUseSet::ExecuteSecondary(const ResourceUseSet &secondary_set)
 
     if(tx && u.tx_lease.IsValid())
     {
-        const FrameDiag d=tx->ReleaseResource(u.tx_lease);
+        const FrameDiag d=tx->ReleaseHeldResource(u.tx_lease,holder_token);
         if(!d.Ok())
             return RejectLocked(d.status,d.reason,u.key.LowWord());
     }

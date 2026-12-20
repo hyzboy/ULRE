@@ -34,6 +34,7 @@
 
 #include<hgl/vk/VKFrameSubmission.h>
 #include<hgl/vk/VKResourceUseSet.h>
+#include<hgl/vk/ResourceUseIndex.h>
 #include<hgl/vk/VKSubmitResult.h>
 #include<hgl/vk/VKSubmissionTracker.h>
 #include<hgl/vk/VKSubmissionFaults.h>
@@ -2679,6 +2680,191 @@ static int ScenarioUseSetSettledReceiptOverflow()
     return 0;
 }
 
+struct CloseIdentityOnBarrier
+{
+    ResourceUseIndex *index = nullptr;
+    ResourceIdentity key;
+};
+
+static void CloseIdentityBarrierThunk(void *user)
+{
+    CloseIdentityOnBarrier *ctx=static_cast<CloseIdentityOnBarrier *>(user);
+    if(ctx && ctx->index)
+        ctx->index->CloseIdentity(ctx->key);
+}
+
+// R1-C：绑定事务内只允许唯一持有者原位 Read→Write；复用/升级/依赖失败必须原子回滚。
+static int ScenarioUseSetBoundAtomic()
+{
+    // 1) 唯一持有者可原位升级，槽/epoch/租约不变，访问掩码合并；复用不重复占引用。
+    {
+        FrameSubmission fs;
+        fs.Open(8903,1,16,"bound-unique");
+        ResourceUseSet s;
+        s.Open(MakeOwner(9410,1),16,true,"bound-unique-set");
+        s.BindTransaction(&fs);
+        s.BeginRecording();
+
+        const ResourceIdentity a=MakeKey(7001,1);
+        ResourceLease read_lease;
+        expect(s.AddUse(a,ResourceUsage::Read,read_lease).Ok(),"绑定：首次 Read 成功");
+        expect(ReportOf(fs).refs_active==1u,"绑定：首次持有进入事务");
+        ResourceLease write_lease;
+        const FrameDiag up=s.AddUse(a,ResourceUsage::Write,write_lease);
+        expect(up.Ok() && StrEq(up.reason,"hold-reused"),"绑定：唯一持有者原位升级");
+        expect(write_lease.slot==read_lease.slot && write_lease.epoch==read_lease.epoch,
+               "绑定：升级保持槽位与 epoch");
+        ResourceUsage tx_usage=ResourceUsage::Read;
+        expect(fs.QueryReferenceUsage(a,tx_usage) && tx_usage==ResourceUsage::Write,
+               "绑定：事务用途升级为 Write");
+        expect(ReportOf(fs).refs_active==1u,"绑定：升级不新增事务引用");
+        expect(s.GetActiveUseCount()==1u,"绑定：本地仍只有一份持有");
+        const ResourceUseSet::Use *loc=s.PeekUse(int(read_lease.slot)-1);
+        expect(loc && loc->usage==ResourceUsage::Write && loc->access_mask==0x3u,
+               "绑定：本地用途与访问掩码同步");
+        expect(s.AddUse(a,ResourceUsage::Read,write_lease).Ok(),"绑定：升级后重复 Read 复用");
+        expect(ReportOf(fs).refs_active==1u,"绑定：复用不重复占用事务引用");
+
+        expect(s.EndRecording().Ok(),"绑定唯一：收口");
+        expect(s.ConfirmReset(MakeOwner(9410,1),"bound-unique-reset").Ok(),"绑定唯一：重置");
+        expect(ReportOf(fs).refs_active==0u,"绑定唯一：事务引用随丢弃释放");
+        fs.Close();
+    }
+
+    // 2) 复用已有 Read 后新增依赖失败：原持有与本地掩码不得丢失，也不得残留依赖。
+    {
+        FrameSubmission fs;
+        fs.Open(8904,1,1,"bound-dep-fail");
+        ResourceUseSet s;
+        s.Open(MakeOwner(9411,1),16,true,"bound-dep-set");
+        s.BindTransaction(&fs);
+        s.BeginRecording();
+
+        const ResourceIdentity a=MakeKey(7011,1);
+        const ResourceIdentity b=MakeKey(7012,1);
+        ResourceLease a_lease;
+        expect(s.AddUse(a,ResourceUsage::Write,a_lease).Ok(),"依赖失败：先持有 A");
+        expect(ReportOf(fs).refs_active==1u,"依赖失败：事务持有 A");
+        const ResourceIdentity deps[1]={b};
+        ResourceLease rejected;
+        const FrameDiag d=s.AddUseWithDeps(a,ResourceUsage::Read,deps,1,rejected);
+        expect(d.status==FrameSubmitStatus::Blocked && StrEq(d.reason,"ref-capacity-exhausted"),
+               "依赖失败：事务依赖容量不足必须返回错误而非跳过");
+        expect(s.GetActiveUseCount()==1u,"依赖失败：本地不得残留 B");
+        const ResourceUseSet::Use *loc=s.PeekUse(int(a_lease.slot)-1);
+        expect(loc && loc->active && loc->usage==ResourceUsage::Write && loc->access_mask==0x2u,
+               "依赖失败：A 的既有用途/掩码恢复原状");
+        ResourceUsage tx_u=ResourceUsage::Read;
+        expect(fs.QueryReferenceUsage(a,tx_u) && tx_u==ResourceUsage::Write,"依赖失败：事务仍持有 A Write");
+        expect(!fs.QueryReferenceUsage(b,tx_u),"依赖失败：事务不得登记 B");
+        expect(ReportOf(fs).refs_active==1u,"依赖失败：事务引用数仍为 1");
+        expect(s.EndRecording().Ok() && s.ConfirmReset(MakeOwner(9411,1),"dep-fail-reset").Ok(),
+               "依赖失败：所有者可正常收口重置");
+        fs.Close();
+    }
+
+    // 3) 共享读持有者的升级必须拒绝，保留另一持有；前者退出后剩余唯一持有者仍可升级。
+    {
+        FrameSubmission fs;
+        fs.Open(8905,1,16,"bound-shared");
+        ResourceUseSet a,b;
+        a.Open(MakeOwner(9412,1),8,true,"bound-shared-a"); a.BindTransaction(&fs);
+        b.Open(MakeOwner(9413,1),8,true,"bound-shared-b"); b.BindTransaction(&fs);
+        a.BeginRecording(); b.BeginRecording();
+        const ResourceIdentity key=MakeKey(7021,1);
+        ResourceLease la,lb;
+        expect(a.AddUse(key,ResourceUsage::Read,la).Ok(),"共享：A Read");
+        expect(b.AddUse(key,ResourceUsage::Read,lb).Ok(),"共享：B 共享 Read");
+        expect(ReportOf(fs).refs_active==1u,"共享：事务只有一份资源引用");
+        ResourceLease lx;
+        const FrameDiag refused=b.AddUse(key,ResourceUsage::Write,lx);
+        expect(refused.status==FrameSubmitStatus::Rejected && StrEq(refused.reason,"exclusive-holder-upgrade-refused"),
+               "共享：非唯一持有者升级必须拒绝");
+        const ResourceUseSet::Use *bl=b.PeekUse(int(lb.slot)-1);
+        expect(bl && bl->usage==ResourceUsage::Read && bl->access_mask==0x1u,"共享：B 本地用途不变");
+        ResourceUsage tx_u=ResourceUsage::Write;
+        expect(fs.QueryReferenceUsage(key,tx_u) && tx_u==ResourceUsage::Read,"共享：事务用途仍为 Read");
+        expect(a.ReleaseUse(la).Ok(),"共享：A 退出自己的来源");
+        expect(ReportOf(fs).refs_active==1u,"共享：A 退出后仍有 B 持有，底层槽不得释放");
+        const FrameDiag up=b.AddUse(key,ResourceUsage::Write,lb);
+        expect(up.Ok() && StrEq(up.reason,"hold-reused"),"共享：剩余唯一持有者 B 可原位升级");
+        expect(fs.QueryReferenceUsage(key,tx_u) && tx_u==ResourceUsage::Write,"共享：B 升级后事务用途为 Write");
+        expect(b.EndRecording().Ok(),"共享：B 收口");
+        expect(b.ConfirmReset(MakeOwner(9413,1),"shared-reset").Ok(),"共享：B 重置触发丢弃");
+        expect(ReportOf(fs).refs_active==0u,"共享：最终引用归零");
+        fs.Close();
+        expect(a.ConfirmReset(MakeOwner(9412,1),"shared-a-reset").Ok(),"共享：A 本地也能收口");
+    }
+
+    // 4) 未知/旧入口来源阻止升级；被拒后所有既有租约仍有效。
+    {
+        FrameSubmission fs;
+        fs.Open(8906,1,16,"bound-untagged");
+        const CommandOwner legacy_owner=MakeOwner(9419,1);
+        const ResourceIdentity key=MakeKey(7031,1);
+        ResourceLease legacy;
+        expect(fs.AcquireResource(key,legacy_owner,ResourceUsage::Read,legacy).Ok(),
+               "未知来源：旧入口持有 Read");
+        ResourceUseSet s;
+        s.Open(MakeOwner(9414,1),8,true,"bound-untagged-set");
+        s.BindTransaction(&fs);
+        s.BeginRecording();
+        ResourceLease bound_read;
+        expect(s.AddUse(key,ResourceUsage::Read,bound_read).Ok(),"未知来源：绑定集合共享 Read");
+        ResourceLease lx;
+        const FrameDiag refused=s.AddUse(key,ResourceUsage::Write,lx);
+        expect(refused.status==FrameSubmitStatus::Rejected && StrEq(refused.reason,"exclusive-holder-upgrade-refused"),
+               "未知来源：共享/不明归属拒绝升级");
+        ResourceUsage tx_u=ResourceUsage::Write;
+        expect(fs.QueryReferenceUsage(key,tx_u) && tx_u==ResourceUsage::Read,"未知来源：事务用途保持 Read");
+        expect(fs.ReleaseResource(legacy).status==FrameSubmitStatus::Rejected
+                   && StrEq(fs.GetLastDiag().reason,"shared-holders-held"),
+               "未知来源：旧入口释放不得蒸发共享引用");
+        const ResourceUseSet::Use *loc=s.PeekUse(int(bound_read.slot)-1);
+        expect(loc && loc->usage==ResourceUsage::Read && loc->access_mask==0x1u,"未知来源：绑定期本地用途不变");
+        expect(s.EndRecording().Ok() && s.ConfirmReset(MakeOwner(9414,1),"untagged-reset").Ok(),
+               "未知来源：收口与丢弃");
+        fs.Close();
+    }
+
+    // 5) 升级后索引闭入拒绝：必须撤销本地升级并恢复事务 Read，旧持有仍有效。
+    {
+        ResourceUseIndex index;
+        FrameSubmission fs;
+        fs.Open(8907,1,16,"bound-index-fail");
+        ResourceUseSet s;
+        s.Open(MakeOwner(9415,1),8,true,"bound-index-set");
+        s.BindUseIndex(&index);
+        s.BindTransaction(&fs);
+        s.BeginRecording();
+        const ResourceIdentity key=MakeKey(7041,1);
+        ResourceLease read_lease;
+        expect(s.AddUse(key,ResourceUsage::Read,read_lease).Ok(),"索引失败：先 Read");
+        CloseIdentityOnBarrier ctx;
+        ctx.index=&index;
+        ctx.key=key;
+        s.SetPreRegisterBarrierForTesting(CloseIdentityBarrierThunk,&ctx);
+        ResourceLease lx;
+        const FrameDiag refused=s.AddUse(key,ResourceUsage::Write,lx);
+        s.SetPreRegisterBarrierForTesting(nullptr,nullptr);
+        expect(refused.status==FrameSubmitStatus::Rejected
+                   && StrEq(refused.reason,"identity-closing-no-new-use"),
+               "索引失败：升级后闭入必须拒绝");
+        const ResourceUseSet::Use *loc=s.PeekUse(int(read_lease.slot)-1);
+        expect(loc && loc->active && loc->usage==ResourceUsage::Read && loc->access_mask==0x1u,
+               "索引失败：本地升级必须回滚");
+        ResourceUsage tx_u=ResourceUsage::Write;
+        expect(fs.QueryReferenceUsage(key,tx_u) && tx_u==ResourceUsage::Read,
+               "索引失败：事务升级必须恢复 Read");
+        expect(ReportOf(fs).refs_active==1u,"索引失败：既有事务持有仍在");
+        expect(s.EndRecording().Ok() && s.ConfirmReset(MakeOwner(9415,1),"index-fail-reset").Ok(),
+               "索引失败：收口干净");
+        fs.Close();
+    }
+
+    return g_failures==0?0:1;
+}
+
 int main()
 {
     // 独立台架：自行初始化日志（Console+File 输出器），否则断言失败信息无处可见。
@@ -2714,6 +2900,7 @@ int main()
         { "useset_closing_rejects",     ScenarioUseSetClosingRejects },
         { "useset_capacity_driver",     ScenarioUseSetCapacityBeforeDriver },
         { "useset_tx_binding",          ScenarioUseSetTransactionBinding },
+        { "useset_bound_atomic",        ScenarioUseSetBoundAtomic },
         { "useset_undecidable",         ScenarioUseSetUndecidable },
         { "useset_dispatch_census",     ScenarioUseSetDispatchCensus },
         { "useset_group_shared_tx",     ScenarioUseSetGroupSharedTransaction },

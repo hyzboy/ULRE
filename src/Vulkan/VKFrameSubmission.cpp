@@ -108,6 +108,7 @@ bool FrameSubmission::Open(uint64_t in_frame_serial,uint64_t in_world_id,uint32_
 
     const ResourceRef blank{};
     refs.Clear();
+    bound_holders.Clear();
     refs.Reserve(int(max_resources));
     for(uint32_t i=0;i<max_resources;++i)
     {
@@ -270,6 +271,8 @@ FrameDiag FrameSubmission::AcquireResource(const ResourceIdentity &key,const Com
 
         ++ref.reuse_count;
         if(ref.reuse_count>stat_reuse_max) stat_reuse_max=ref.reuse_count;
+        if(ref.untagged_holders==0u)
+            ref.untagged_holders=1u;   // 旧入口直接共享：归属按未标记持有者计，阻止后续唯一升级
 
         // 同一资源键只有一份引用：重复取得返回同一租约（Already），不额外增加引用数。
         out_lease.slot = uint32_t(idx)+1u;
@@ -300,6 +303,7 @@ FrameDiag FrameSubmission::AcquireResource(const ResourceIdentity &key,const Com
     ref.usage    = usage;
     ref.epoch    = (next_epoch==0u)?1u:next_epoch;
     ref.active   = true;
+    ref.untagged_holders = 1u;
 
     if(!has_build_owner)
     {
@@ -339,8 +343,236 @@ FrameDiag FrameSubmission::ReleaseResource(const ResourceLease &lease)
         return RejectLocked(FrameSubmitStatus::Rejected,"discard-pending",LeaseIdentity(ref));
     }
 
+    if(CountBoundHoldersLocked(ref,idx)>0u)
+        return RejectLocked(FrameSubmitStatus::Rejected,"shared-holders-held",LeaseIdentity(ref));
+
     ReleaseSlotLocked(ref);
     ++stat_released;
+    return FrameDiag{};
+}
+
+int FrameSubmission::FindBoundHolderLocked(const ResourceRef &ref,int slot_idx,uint64_t token) const
+{
+    const int n=bound_holders.GetCount();
+    for(int i=0;i<n;++i)
+    {
+        const BoundHolder &h=bound_holders[i];
+        if(h.token==token && h.epoch==ref.epoch && SameIdentity(h.key,ref.key) && slot_idx>=0)
+            return i;
+    }
+    return -1;
+}
+
+uint32_t FrameSubmission::CountBoundHoldersLocked(const ResourceRef &ref,int) const
+{
+    uint32_t count=0u;
+    const int n=bound_holders.GetCount();
+    for(int i=0;i<n;++i)
+    {
+        const BoundHolder &h=bound_holders[i];
+        if(h.epoch==ref.epoch && SameIdentity(h.key,ref.key))
+            ++count;
+    }
+    return count;
+}
+
+int FrameSubmission::IndexOfKeyLocked(const ResourceIdentity &key) const
+{
+    for(int i=0;i<bound_holders.GetCount();++i)
+        if(SameIdentity(bound_holders[i].key,key))
+            return i;
+    return -1;
+}
+
+FrameDiag FrameSubmission::AcquireHeldResource(const ResourceIdentity &key,const CommandOwner &acquirer,
+                                               uint64_t holder_token,ResourceUsage usage,
+                                               ResourceLease &out_lease)
+{
+    out_lease.Clear();
+    if(holder_token==0u)
+        return RejectLocked(FrameSubmitStatus::Invalid,"holder-token-invalid",key.LowWord());
+
+    const uint8_t usage_bit=uint8_t(1u<<uint32_t(usage));
+    if(usage!=ResourceUsage::Read && usage!=ResourceUsage::Write)
+        return RejectLocked(FrameSubmitStatus::Invalid,"exclusive-usage-unsupported",key.LowWord());
+
+    hgl::MutexLock lock(&state_lock);
+
+    const ResourceIdentityStatus id_status=ValidateResourceIdentity(key);
+    if(id_status!=ResourceIdentityStatus::Ok)
+    {
+        ++stat_rejected;
+        return RejectLocked(FrameSubmitStatus::Invalid,GetResourceIdentityStatusName(id_status),key.LowWord());
+    }
+    if(frozen)
+        return RejectLocked(FrameSubmitStatus::Rejected,"frozen",key.LowWord());
+    if(state!=FrameSubmissionState::Open && state!=FrameSubmissionState::Recording)
+        return RejectLocked(FrameSubmitStatus::Rejected,"state-not-acquirable",key.LowWord());
+    if(discard_requested)
+        return RejectLocked(FrameSubmitStatus::Rejected,"discard-pending",key.LowWord());
+
+    ResourceRef *data=refs.GetData();
+    const int idx=FindSlotLocked(key);
+    if(idx>=0)
+    {
+        ResourceRef &ref=data[idx];
+        if(ref.closing)
+        {
+            ++stat_rejected;
+            return RejectLocked(FrameSubmitStatus::Rejected,"generation-closing",LeaseIdentity(ref));
+        }
+
+        const int holder_idx=FindBoundHolderLocked(ref,idx,holder_token);
+        if(holder_idx>=0)
+        {
+            BoundHolder &holder=bound_holders[holder_idx];
+            if((holder.usage_mask & usage_bit)!=0u)
+            {
+                ++ref.reuse_count;
+                out_lease.slot=uint32_t(idx)+1u;
+                out_lease.epoch=ref.epoch;
+                return FrameDiag{FrameSubmitStatus::Already,"hold-reused",LeaseIdentity(ref)};
+            }
+
+            // 只有唯一且可证明的本持有者可把 Read 原位升级为 Write。
+            if(usage!=ResourceUsage::Write || ref.usage!=ResourceUsage::Read
+               || holder.usage_mask!=uint8_t(1u<<uint32_t(ResourceUsage::Read))
+               || ref.untagged_holders!=0u
+               || CountBoundHoldersLocked(ref,idx)!=1u)
+            {
+                ++stat_rejected;
+                return RejectLocked(FrameSubmitStatus::Rejected,"exclusive-holder-upgrade-refused",LeaseIdentity(ref));
+            }
+
+            holder.usage_mask=uint8_t(holder.usage_mask|usage_bit);
+            ref.usage=ResourceUsage::Write;
+            ++ref.reuse_count;
+            out_lease.slot=uint32_t(idx)+1u;
+            out_lease.epoch=ref.epoch;
+            return FrameDiag{FrameSubmitStatus::Already,"hold-upgraded",LeaseIdentity(ref)};
+        }
+
+        if(usage!=ResourceUsage::Read || ref.usage!=ResourceUsage::Read)
+        {
+            ++stat_rejected;
+            return RejectLocked(FrameSubmitStatus::Rejected,
+                                ref.usage!=ResourceUsage::Read?"exclusive-usage-held":"exclusive-usage-requested",
+                                LeaseIdentity(ref));
+        }
+
+        BoundHolder joined;
+        joined.key=ref.key;
+        joined.epoch=ref.epoch;
+        joined.token=holder_token;
+        joined.usage_mask=usage_bit;
+        if(bound_holders.Add(joined)<0)
+        {
+            ++stat_blocked;
+            return RejectLocked(FrameSubmitStatus::Blocked,"holder-allocation-failed",LeaseIdentity(ref));
+        }
+
+        ++ref.reuse_count;
+        if(ref.reuse_count>stat_reuse_max) stat_reuse_max=ref.reuse_count;
+        out_lease.slot=uint32_t(idx)+1u;
+        out_lease.epoch=ref.epoch;
+        return FrameDiag{FrameSubmitStatus::Already,"read-reused",LeaseIdentity(ref)};
+    }
+
+    const int free_idx=FindFreeSlotLocked();
+    if(free_idx<0)
+    {
+        ++stat_rejected;
+        ++stat_blocked;
+        return RejectLocked(FrameSubmitStatus::Blocked,"ref-capacity-exhausted",key.LowWord());
+    }
+
+    BoundHolder holder;
+    holder.key=key;
+    holder.token=holder_token;
+    holder.usage_mask=usage_bit;
+
+    ResourceRef &ref=data[free_idx];
+    const uint32_t next_epoch=ref.epoch+1u;
+    const uint32_t saved_epoch=ref.epoch;
+    ref=ResourceRef{};
+    ref.key=key;
+    ref.acquirer=acquirer;
+    ref.usage=usage;
+    ref.epoch=(next_epoch==0u)?1u:next_epoch;
+    ref.active=true;
+    holder.epoch=ref.epoch;
+    if(bound_holders.Add(holder)<0)
+    {
+        ref.epoch=saved_epoch;
+        ++stat_blocked;
+        return RejectLocked(FrameSubmitStatus::Blocked,"holder-allocation-failed",key.LowWord());
+    }
+
+    if(!has_build_owner)
+    {
+        build_owner=acquirer;
+        has_build_owner=true;
+    }
+    if(state==FrameSubmissionState::Open) state=FrameSubmissionState::Recording;
+
+    ++stat_acquired;
+    out_lease.slot=uint32_t(free_idx)+1u;
+    out_lease.epoch=ref.epoch;
+    return FrameDiag{};
+}
+
+FrameDiag FrameSubmission::ReleaseHeldResource(const ResourceLease &lease,uint64_t holder_token)
+{
+    hgl::MutexLock lock(&state_lock);
+    const int idx=int(lease.slot)-1;
+    if(idx<0 || idx>=refs.GetCount())
+        return RejectLocked(FrameSubmitStatus::Invalid,"bad-lease",0u);
+
+    ResourceRef &ref=refs.GetData()[idx];
+    if(!ref.active || ref.epoch!=lease.epoch)
+        return RejectLocked(FrameSubmitStatus::Invalid,"stale-lease",lease.epoch);
+
+    if(ref.bound_count>0u || ref.dep_count>0u)
+        return RejectLocked(FrameSubmitStatus::Rejected,"gpu-reference-held",LeaseIdentity(ref));
+    if(ref.discard_pending || ref.discarded)
+        return RejectLocked(FrameSubmitStatus::Rejected,"discard-pending",LeaseIdentity(ref));
+
+    const int holder_idx=FindBoundHolderLocked(ref,idx,holder_token);
+    if(holder_idx<0)
+        return RejectLocked(FrameSubmitStatus::Invalid,"holder-not-found",LeaseIdentity(ref));
+
+    bound_holders.Delete(holder_idx,1);
+    if(CountBoundHoldersLocked(ref,idx)==0u && ref.untagged_holders==0u)
+    {
+        ReleaseSlotLocked(ref);
+        ++stat_released;
+    }
+    return FrameDiag{};
+}
+
+FrameDiag FrameSubmission::RestoreHeldRead(const ResourceLease &lease,uint64_t holder_token)
+{
+    hgl::MutexLock lock(&state_lock);
+    const int idx=int(lease.slot)-1;
+    if(idx<0 || idx>=refs.GetCount())
+        return RejectLocked(FrameSubmitStatus::Invalid,"bad-lease",0u);
+
+    ResourceRef &ref=refs.GetData()[idx];
+    if(!ref.active || ref.epoch!=lease.epoch)
+        return RejectLocked(FrameSubmitStatus::Invalid,"stale-lease",lease.epoch);
+
+    const int holder_idx=FindBoundHolderLocked(ref,idx,holder_token);
+    if(holder_idx<0)
+        return RejectLocked(FrameSubmitStatus::Invalid,"holder-not-found",LeaseIdentity(ref));
+
+    const uint8_t read_bit=uint8_t(1u<<uint32_t(ResourceUsage::Read));
+    const uint8_t write_bit=uint8_t(1u<<uint32_t(ResourceUsage::Write));
+    BoundHolder &holder=bound_holders[holder_idx];
+    if((holder.usage_mask&write_bit)==0u || (holder.usage_mask&read_bit)==0u || ref.usage!=ResourceUsage::Write)
+        return RejectLocked(FrameSubmitStatus::Rejected,"upgrade-restore-invalid",LeaseIdentity(ref));
+
+    holder.usage_mask=uint8_t(holder.usage_mask&~write_bit);
+    ref.usage=ResourceUsage::Read;
     return FrameDiag{};
 }
 
@@ -1104,6 +1336,17 @@ int FrameSubmission::FindFreeSlotLocked() const
 
 void FrameSubmission::ReleaseSlotLocked(ResourceRef &ref)
 {
+    const ResourceIdentity old_key=ref.key;
+    const uint32_t old_epoch=ref.epoch;
+    if(old_epoch!=0u)
+    {
+        for(int i=bound_holders.GetCount()-1;i>=0;--i)
+        {
+            const BoundHolder &h=bound_holders[i];
+            if(h.epoch==old_epoch && SameIdentity(h.key,old_key))
+                bound_holders.Delete(i,1);
+        }
+    }
     const uint32_t next_epoch=ref.epoch+1u;
     ref=ResourceRef{};
     ref.epoch=(next_epoch==0u)?1u:next_epoch;

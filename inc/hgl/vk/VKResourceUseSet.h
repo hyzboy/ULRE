@@ -330,6 +330,8 @@ private:
 
     FrameSubmission * tx = nullptr;   ///< 绑定的帧事务（可为空：纯命令单元台架）
 
+    uint64_t holder_token = 0;   ///< R1-C：绑定事务内唯一持有来源标识（进程内单调，不复用）
+
     /// 按本体身份聚合的用途索引（**非拥有**，可为空：台架/未接线路径）。
     /// 集合只在登记成功后写入索引；索引不持有 token，也不推进本集合状态。
     ResourceUseIndex * use_index = nullptr;
