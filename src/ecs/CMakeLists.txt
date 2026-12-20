@@ -1166,6 +1166,9 @@ add_ulre_unit_test(TestResourceTelemetryLedger tests/TestResourceTelemetryLedger
 add_ulre_unit_test(TestProfileContract tests/TestProfileContract.cpp LIBS ULRE.Debug)
 add_ulre_unit_test(TestProfileRecorder tests/TestProfileRecorder.cpp LIBS ULRE.Debug)
 add_ulre_unit_test(TestProfileMerge tests/TestProfileMerge.cpp LIBS ULRE.Debug)
+if(ULRE_ENABLE_PROFILING)
+    add_ulre_unit_test(TestProfileCompat tests/TestProfileCompat.cpp LIBS ULRE.ECS.Core)
+endif()
 
 # 资源遥测协议（P4-3）：字段契约。实现编在 ULRE_ENABLE_DEBUG_BRIDGE 门控内，
 # 关闭时不注册目标（与 TestSyncShadowContrast 同一口径，避免基线构建 LNK2019）。
@@ -2618,6 +2621,11 @@ if(BUILD_TESTING)
 
     add_test(NAME TestProfileMerge COMMAND TestProfileMerge)
     set_tests_properties(TestProfileMerge PROPERTIES LABELS "profiling;fast" TIMEOUT 60)
+
+    if(ULRE_ENABLE_PROFILING)
+        add_test(NAME TestProfileCompat COMMAND TestProfileCompat)
+        set_tests_properties(TestProfileCompat PROPERTIES LABELS "profiling;fast" TIMEOUT 60)
+    endif()
 
     # 资源遥测协议（P4-3）：仅在开启 DebugBridge 时存在
     if(ULRE_ENABLE_DEBUG_BRIDGE)

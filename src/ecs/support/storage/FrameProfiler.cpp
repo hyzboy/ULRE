@@ -1,4 +1,5 @@
 #include<hgl/ecs/support/storage/FrameProfiler.h>
+#include<hgl/core/ProfileSink.h>
 #include<hgl/sync/Mutex.h>
 
 namespace hgl::ecs
@@ -121,6 +122,11 @@ namespace hgl::ecs
         return ForceState() ? ForceValue() : ChannelDefault();
     }
 
+    static uint64_t ProfileUsToNs(const uint64_t us)
+    {
+        return us > UINT64_MAX / 1000 ? UINT64_MAX : us * 1000;
+    }
+
     void FrameProfiler::Add(FrameProfileSlot slot, uint64_t us)
     {
         if (!IsEnabled())
@@ -130,8 +136,12 @@ namespace hgl::ecs
 
         if (index < kFrameProfileSlotCount)
         {
-            hgl::MutexLock lock(&ProfileMutex());
-            UsTable()[index] += us;
+            {
+                hgl::MutexLock lock(&ProfileMutex());
+                UsTable()[index] += us;
+            }
+            if (profile::ProfileThreadSink *sink = profile::GetProfileThreadSink())
+                sink->OnSlotDuration(index, ProfileUsToNs(us));
         }
     }
 
@@ -144,8 +154,12 @@ namespace hgl::ecs
 
         if (index < kFrameProfileCountCount)
         {
-            hgl::MutexLock lock(&ProfileMutex());
-            CountTable()[index] += n;
+            {
+                hgl::MutexLock lock(&ProfileMutex());
+                CountTable()[index] += n;
+            }
+            if (profile::ProfileThreadSink *sink = profile::GetProfileThreadSink())
+                sink->OnSlotCount(index, n);
         }
     }
 
@@ -308,6 +322,9 @@ namespace hgl::ecs
             e->module = module;
 
         e->phase = phase;
+
+        if (profile::ProfileThreadSink *sink = profile::GetProfileThreadSink())
+            sink->OnSystem(name, module, phase, ProfileUsToNs(us));
     }
 
     void SystemProfiler::Snapshot(std::vector<SystemProfileEntry> & out)

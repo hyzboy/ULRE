@@ -44,6 +44,8 @@ P2 策略入口位于 `inc\hgl\core\ProfilePolicy.h`：由显式策略或调试 
 
 指标字典支持冻结后按 ID 描述、冷路径按名解析和容量查询；ID 与定义只能属于同一注册表，导出流时必须携带同一版本的字典。
 
+旧 `FrameProfiler`/`SystemProfiler` 的写入边界可绑定线程级 `ProfileThreadSink` 观察者（`inc\hgl\core\ProfileSink.h`）：旧窗口继续累加并按原口径读取、清空，观察者收到另一份独立事件，清空旧窗口不会清掉观察者数据。同一旧写入只通知一次；关闭采样时不取时也不通知；回调在旧窗口锁外执行。
+
 ## 扩展与交付
 
 | 接入对象 | CPU 归因 | GPU 与业务计数 |
