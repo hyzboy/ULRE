@@ -120,16 +120,16 @@ namespace
             c->usage_query_ok = src_ok && dst_ok;
             c->dst_closure    = dst_closure;
 
-            for (int i = 0; i < static_cast<int>(kResourceUseSetMaxUses); ++i)
+            for (uint32_t i = 0; i < us.GetUseSlotCount(); ++i)
             {
-                const ResourceUseSet::Use *u = us.PeekUse(i);
-                if (!u || !u->active || !SameResourceIdentity(u->key,c->dst_key))
+                ResourceUseSet::Use u{};
+                if (!us.GetUseSnapshot(static_cast<int>(i),u) || !u.active || !SameResourceIdentity(u.key,c->dst_key))
                     continue;
 
-                c->dst_dep_count = u->dep_count;
-                for (uint32_t d = 0; d < u->dep_count; ++d)
+                c->dst_dep_count = u.dep_count;
+                for (uint32_t d = 0; d < u.dep_count; ++d)
                 {
-                    if (SameResourceIdentity(u->deps[d],c->src_key))
+                    if (SameResourceIdentity(u.deps[d],c->src_key))
                         c->dst_dep_has_src = true;
                 }
                 break;

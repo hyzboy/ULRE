@@ -26,8 +26,6 @@ bool ReadUseTraceEnv()
 #endif
 }
 
-constexpr uint32_t kMaxClosureKeys = kResourceUseSetMaxUses + kResourceUseSetMaxDeps + 1u;
-
 bool SameKey(const ResourceIdentity &a,const ResourceIdentity &b)
 {
     return SameResourceIdentity(a,b);
@@ -68,13 +66,11 @@ bool ContainsKey(const ResourceIdentity *list,uint32_t count,const ResourceIdent
     return false;
 }
 
-void PushKey(ResourceIdentity *list,uint32_t &count,const ResourceIdentity &key)
+void PushKeyUnique(hgl::ValueArray<ResourceIdentity> &list,const ResourceIdentity &key)
 {
-    if(count>=kMaxClosureKeys)
+    if(ContainsKey(list.GetData(),uint32_t(list.GetCount()),key))
         return;
-    if(ContainsKey(list,count,key))
-        return;
-    list[count++]=key;
+    list.Add(key);
 }
 
 uint64_t LeaseIdentity(uint32_t slot,uint32_t epoch)
@@ -140,8 +136,6 @@ ResourceUseSet::ResourceUseSet()
 {
     holder_token=g_use_set_holder_token.fetch_add(1);
     if(holder_token==0u) holder_token=g_use_set_holder_token.fetch_add(1);
-    for(uint32_t i=0u;i<kResourceUseSetMaxUses;++i)
-        slot_epoch[i]=0u;
     for(uint32_t i=0u;i<kMaxSettledQueues;++i)
         queue_watermarks[i]=QueueSettledWatermark{};
 }
@@ -206,18 +200,118 @@ void ResourceUseSet::DropDispatchCensusLocked()
 
 int ResourceUseSet::FindUseLocked(const ResourceIdentity &key) const
 {
-    for(uint32_t i=0u;i<kResourceUseSetMaxUses;++i)
-        if(uses[i].active && SameKey(uses[i].key,key))
-            return int(i);
-    return -1;
+    const uint32_t *slot=key_index.GetValuePointer(key);
+    if(!slot || *slot>=uint32_t(uses.GetCount()))
+        return -1;
+    const Use &u=uses[int(*slot)];
+    return u.active && SameKey(u.key,key) ? int(*slot) : -1;
 }
 
-int ResourceUseSet::FindFreeUseLocked() const
+uint32_t ResourceUseSet::EffectiveHardBudgetLocked() const
 {
-    for(uint32_t i=0u;i<max_uses;++i)
-        if(!uses[i].active)
-            return int(i);
-    return -1;
+    return hard_budget!=0u?hard_budget:kResourceUseSetMaxAddressableUses;
+}
+
+bool ResourceUseSet::AllocateUseSlotLocked(uint32_t &out_slot)
+{
+    out_slot=kResourceUseSetInvalidSlot;
+
+    while(free_head!=kResourceUseSetInvalidSlot)
+    {
+        const uint32_t slot=free_head;
+        if(slot>=uint32_t(uses.GetCount()))
+        {
+            free_head=kResourceUseSetInvalidSlot;
+            break;
+        }
+        Use &free_use=uses[int(slot)];
+        free_head=free_use.free_next;
+        free_use.free_next=kResourceUseSetInvalidSlot;
+        if(slot_epoch[int(slot)]==0xffffffffu)
+            continue;   // 槽代际耗尽：永久退役，不回绕
+
+        out_slot=slot;
+        return true;
+    }
+
+    if(uint32_t(uses.GetCount())>=kResourceUseSetMaxAddressableUses
+       || uint32_t(slot_epoch.GetCount())!=uint32_t(uses.GetCount()))
+        return false;
+
+    const int slot=uses.GetCount();
+    uses.Resize(slot+1);
+    slot_epoch.Resize(slot+1);
+    slot_epoch[slot]=0u;
+    out_slot=uint32_t(slot);
+    return true;
+}
+
+void ResourceUseSet::DeactivateUseLocked(uint32_t slot)
+{
+    if(slot>=uint32_t(uses.GetCount()) || !uses[int(slot)].active)
+        return;
+
+    Use &u=uses[int(slot)];
+    key_index.DeleteByKey(u.key);
+
+    const uint32_t pos=u.active_pos;
+    if(pos<uint32_t(active_slots.GetCount()))
+    {
+        active_slots.DeleteSwap(int(pos));
+        if(pos<uint32_t(active_slots.GetCount()))
+            uses[int(active_slots[int(pos)])].active_pos=pos;
+    }
+
+    u.active=false;
+    u.tx_lease.Clear();
+    u.free_next=free_head;
+    free_head=slot;
+}
+
+void ResourceUseSet::ResetUseStorageLocked()
+{
+    const int count=uses.GetCount();
+    active_slots.Clear();
+    key_index.Clear();
+    free_head=kResourceUseSetInvalidSlot;
+    for(int i=count-1;i>=0;--i)
+    {
+        uses[i]=Use{};
+        uses[i].free_next=free_head;
+        free_head=uint32_t(i);
+    }
+}
+
+void ResourceUseSet::RestoreUseBackupLocked(const hgl::ValueArray<Use> &backup)
+{
+    const int total=uses.GetCount();
+    const int backup_count=backup.GetCount();
+    active_slots.Clear();
+    key_index.Clear();
+    for(int i=0;i<total;++i)
+    {
+        uses[i]=i<backup_count?backup[i]:Use{};
+        Use &u=uses[i];
+        if(u.active)
+        {
+            u.active_pos=uint32_t(active_slots.GetCount());
+            active_slots.Add(uint32_t(i));
+            key_index.Add(u.key,uint32_t(i));
+            u.free_next=kResourceUseSetInvalidSlot;
+        }
+    }
+    free_head=kResourceUseSetInvalidSlot;
+    for(int i=total-1;i>=0;--i)
+    {
+        Use &u=uses[i];
+        if(!u.active)
+        {
+            u.free_next=free_head;
+            free_head=uint32_t(i);
+        }
+        else
+            u.free_next=kResourceUseSetInvalidSlot;
+    }
 }
 
 int ResourceUseSet::FindSubmitLocked(uint64_t queue_instance,uint64_t submit_serial) const
@@ -344,11 +438,7 @@ int ResourceUseSet::FindFreeSecondaryLocked() const
 
 uint32_t ResourceUseSet::ActiveUseCountLocked() const
 {
-    uint32_t n=0u;
-    for(uint32_t i=0u;i<kResourceUseSetMaxUses;++i)
-        if(uses[i].active)
-            ++n;
-    return n;
+    return uint32_t(active_slots.GetCount());
 }
 
 uint32_t ResourceUseSet::LiveSubmitCountLocked() const
@@ -373,39 +463,47 @@ bool ResourceUseSet::HasAnySubmitRecordLocked() const
     return false;
 }
 
-// 迭代 DFS 找环（0=未访问 1=在栈 2=完成）。深度不超过用途槽上限。
+// 迭代 DFS 找环（0=未访问 1=在栈 2=完成）。临时栈按实际槽数动态分配。
 bool ResourceUseSet::HasCycleLocked() const
 {
-    uint8_t color[kResourceUseSetMaxUses];
-    for(uint32_t i=0u;i<kResourceUseSetMaxUses;++i)
+    const int slot_count=uses.GetCount();
+    if(slot_count<=0)
+        return false;
+
+    hgl::ValueArray<uint8_t> color;
+    color.Resize(slot_count);
+    for(int i=0;i<slot_count;++i)
         color[i]=uses[i].active?uint8_t(0):uint8_t(2);
 
-    uint32_t stack[kMaxClosureKeys];
-    uint32_t edge[kMaxClosureKeys];
+    hgl::ValueArray<uint32_t> stack,edge;
+    const int active_count=active_slots.GetCount();
+    stack.Reserve(active_count);
+    edge.Reserve(active_count);
 
-    for(uint32_t start=0u;start<kResourceUseSetMaxUses;++start)
+    for(int start=0;start<slot_count;++start)
     {
         if(color[start]!=0u)
             continue;
 
-        uint32_t sp=0u;
-        stack[sp]=start;
-        edge[sp]=0u;
+        stack.Clear();
+        edge.Clear();
+        stack.Add(uint32_t(start));
+        edge.Add(0u);
         color[start]=1u;
-        ++sp;
 
-        while(sp>0u)
+        while(!stack.IsEmpty())
         {
-            const uint32_t top=stack[sp-1u];
-            const Use &u=uses[top];
-            if(edge[sp-1u]>=u.dep_count)
+            const uint32_t top=stack[stack.GetCount()-1];
+            const Use &u=uses[int(top)];
+            if(edge[edge.GetCount()-1]>=u.dep_count)
             {
-                color[top]=2u;
-                --sp;
+                color[int(top)]=2u;
+                stack.DeleteSwap(stack.GetCount()-1);
+                edge.DeleteSwap(edge.GetCount()-1);
                 continue;
             }
 
-            const ResourceIdentity dk=u.deps[edge[sp-1u]++];
+            const ResourceIdentity dk=u.deps[edge[edge.GetCount()-1]++];
             const int di=FindUseLocked(dk);
             if(di<0)
                 continue;
@@ -415,9 +513,8 @@ bool ResourceUseSet::HasCycleLocked() const
                 continue;
 
             color[di]=1u;
-            stack[sp]=uint32_t(di);
-            edge[sp]=0u;
-            ++sp;
+            stack.Add(uint32_t(di));
+            edge.Add(0u);
         }
     }
     return false;
@@ -624,14 +721,17 @@ void ResourceUseSet::FreezeLocked(const char *reason)
 
 void ResourceUseSet::ReleaseAllUsesLocked()
 {
-    for(uint32_t i=0u;i<kResourceUseSetMaxUses;++i)
+    const int active_count=active_slots.GetCount();
+    for(int i=0;i<active_count;++i)
     {
-        if(!uses[i].active)
+        const uint32_t slot=active_slots[i];
+        if(!uses[int(slot)].active)
             continue;
-        uses[i].active=false;
-        uses[i].tx_lease.Clear();
+        uses[int(slot)].active=false;
+        uses[int(slot)].tx_lease.Clear();
         ++stat_released;
     }
+    ResetUseStorageLocked();
     for(uint32_t i=0u;i<kResourceUseSetMaxSecondary;++i)
         secondary[i].active=false;
 
@@ -640,30 +740,20 @@ void ResourceUseSet::ReleaseAllUsesLocked()
         use_index->UnregisterSet(this);
 }
 
-void ResourceUseSet::DropUnbackedIndexEntriesLocked(const Use *backup)
+void ResourceUseSet::DropUnbackedIndexEntriesLocked(const hgl::ValueArray<Use> *backup)
 {
     if(!use_index||!backup)
         return;
 
-    for(uint32_t i=0u;i<kResourceUseSetMaxUses;++i)
+    const int active_count=active_slots.GetCount();
+    for(int i=0;i<active_count;++i)
     {
-        if(!uses[i].active)
-            continue;
-
-        bool existed=false;
-
-        for(uint32_t k=0u;k<kResourceUseSetMaxUses;++k)
-        {
-            if(backup[k].active&&backup[k].key==uses[i].key)
-            {
-                existed=true;
-                break;
-            }
-        }
-
-        // 快照里没有 ⇒ 这条登记是本次操作引入的，回滚后不得留在索引里。
+        const uint32_t slot=active_slots[i];
+        const Use &u=uses[int(slot)];
+        const bool existed=(slot<uint32_t(backup->GetCount()) && (*backup)[int(slot)].active
+                            && SameKey((*backup)[int(slot)].key,u.key));
         if(!existed)
-            use_index->Unregister(this,uses[i].key);
+            use_index->Unregister(this,u.key);
     }
 }
 
@@ -675,78 +765,73 @@ UseSetIndexSyncResult ResourceUseSet::SyncIndexLocked(const bool rollback_on_fai
     bool any_closed=false;
     bool any_failed=false;
 
-    for(uint32_t i=0u;i<kResourceUseSetMaxUses;++i)
+    const int active_count=active_slots.GetCount();
+    for(int j=0;j<active_count;++j)
     {
-        if(!uses[i].active)
-            continue;
-
+        const Use &u=uses[int(active_slots[j])];
         // 闭入与登记失败是不同原因，但都意味着这条命令**不能发出**：
         //  · 身份已闭入 ⇒ 发出就是 use-after-free；
         //  · 登记失败   ⇒ 这次用途无法被退休侧看见，只能放弃命令。
-        // 回滚路径（rollback_on_failure=true）不会留永久漏账：命令不发出，
-        // 未登记的用途根本不存在；留下 unproven 只会让该身份永远无法退休。
         bool closed=false;
         ++stat_index_calls;
-        const bool registered=use_index->Register(this,uses[i].key,uses[i].epoch,
+        const bool registered=use_index->Register(this,u.key,u.epoch,
                                                  &closed,!rollback_on_failure);
-
         if(!registered)
             ++stat_index_failed;
-
         if(closed)
             any_closed=true;
-
         if(!registered)
             any_failed=true;
     }
 
     if(any_closed)
         return UseSetIndexSyncResult::IdentityClosed;
-
     if(any_failed)
         return UseSetIndexSyncResult::RegistrationFailed;
-
     return UseSetIndexSyncResult::Ok;
 }
 
 void ResourceUseSet::RecomputeClosureLocked()
 {
     stat_closure_max=0u;
-    for(uint32_t i=0u;i<kResourceUseSetMaxUses;++i)
+    const int slot_count=uses.GetCount();
+    if(slot_count<=0)
+        return;
+
+    hgl::ValueArray<uint32_t> seen;
+    seen.Resize(slot_count);
+    for(int i=0;i<slot_count;++i)
+        seen[i]=0u;
+    hgl::ValueArray<uint32_t> queue;
+    queue.Reserve(active_slots.GetCount());
+    uint32_t token=0u;
+
+    const int active_count=active_slots.GetCount();
+    for(int ai=0;ai<active_count;++ai)
     {
-        Use &u=uses[i];
-        if(!u.active)
+        const uint32_t start=active_slots[ai];
+        ++token;
+        queue.Clear();
+        queue.Add(start);
+        seen[int(start)]=token;
+        uint32_t count=0u;
+        for(int qhead=0;qhead<queue.GetCount();++qhead)
         {
-            u.closure_count=0u;
-            continue;
+            const uint32_t slot=queue[qhead];
+            ++count;
+            const Use &u=uses[int(slot)];
+            for(uint32_t k=0u;k<u.dep_count;++k)
+            {
+                const int dep=FindUseLocked(u.deps[k]);
+                if(dep<0 || seen[dep]==token)
+                    continue;
+                seen[dep]=token;
+                queue.Add(uint32_t(dep));
+            }
         }
-
-        ResourceIdentity seen[kMaxClosureKeys];
-        uint32_t seen_count=0u;
-        ResourceIdentity queue[kMaxClosureKeys];
-        uint32_t qcount=0u,qhead=0u;
-
-        PushKey(queue,qcount,u.key);
-        while(qhead<qcount)
-        {
-            const ResourceIdentity cur=queue[qhead++];
-            if(ContainsKey(seen,seen_count,cur))
-                continue;
-            if(seen_count>=kMaxClosureKeys)
-                break;
-            seen[seen_count++]=cur;
-
-            const int idx=FindUseLocked(cur);
-            if(idx<0)
-                continue;
-            const Use &d=uses[idx];
-            for(uint32_t k=0u;k<d.dep_count;++k)
-                PushKey(queue,qcount,d.deps[k]);
-        }
-
-        u.closure_count=seen_count;
-        if(seen_count>stat_closure_max)
-            stat_closure_max=seen_count;
+        uses[int(start)].closure_count=count;
+        if(count>stat_closure_max)
+            stat_closure_max=count;
     }
 }
 
@@ -815,26 +900,18 @@ FrameSubmitStatus ResourceUseSet::PrecheckUseLocked(const ResourceIdentity &key,
         }
     }
 
-    // 从直接依赖出发传递展开闭包；回到 key 自身即成环。
-    ResourceIdentity seen[kMaxClosureKeys];
-    uint32_t seen_count=0u;
-    ResourceIdentity queue[kMaxClosureKeys];
-    uint32_t qcount=0u,qhead=0u;
-
+    // 从直接依赖出发传递展开闭包；回到 key 自身即成环。临时集合按实际闭包增长。
+    hgl::ValueArray<ResourceIdentity> seen;
+    hgl::ValueArray<ResourceIdentity> queue;
     for(uint32_t i=0u;i<dep_count;++i)
-        PushKey(queue,qcount,deps[i]);
+        PushKeyUnique(queue,deps[i]);
 
-    while(qhead<qcount)
+    for(int qhead=0;qhead<queue.GetCount();++qhead)
     {
-        const ResourceIdentity cur=queue[qhead++];
-        if(ContainsKey(seen,seen_count,cur))
+        const ResourceIdentity cur=queue[qhead];
+        if(ContainsKey(seen.GetData(),uint32_t(seen.GetCount()),cur))
             continue;
-        if(seen_count>=kMaxClosureKeys)
-        {
-            out_reason="use-capacity-exhausted";
-            return FrameSubmitStatus::Blocked;
-        }
-        seen[seen_count++]=cur;
+        seen.Add(cur);
 
         if(SameKey(cur,key))
         {
@@ -847,16 +924,17 @@ FrameSubmitStatus ResourceUseSet::PrecheckUseLocked(const ResourceIdentity &key,
             continue;
         const Use &u=uses[idx];
         for(uint32_t k=0u;k<u.dep_count;++k)
-            PushKey(queue,qcount,u.deps[k]);
+            PushKeyUnique(queue,u.deps[k]);
     }
 
     uint32_t new_count=IsActiveKeyLocked(key)?0u:1u;
-    for(uint32_t i=0u;i<seen_count;++i)
+    const int seen_count=seen.GetCount();
+    for(int i=0;i<seen_count;++i)
         if(!IsActiveKeyLocked(seen[i]))
             ++new_count;
 
     out_new_count=new_count;
-    if(ActiveUseCountLocked()+new_count>max_uses)
+    if(ActiveUseCountLocked()+new_count>EffectiveHardBudgetLocked())
     {
         out_reason="use-capacity-exhausted";
         return FrameSubmitStatus::Blocked;
@@ -904,34 +982,55 @@ FrameDiag ResourceUseSet::MergeUseLocked(const ResourceIdentity &key,ResourceUsa
         return diag;
     }
 
-    const int free_idx=FindFreeUseLocked();
-    if(free_idx<0)
+    if(ActiveUseCountLocked()>=EffectiveHardBudgetLocked())
     {
         ++stat_blocked;
         return RejectLocked(FrameSubmitStatus::Blocked,"use-capacity-exhausted",key.LowWord());
     }
 
-    Use &u=uses[free_idx];
-    u=Use{};
-    u.key           =key;
-    u.usage         =usage;
-    u.access_mask   =AccessBit(usage);
-    u.epoch         =++slot_epoch[free_idx];
-    u.active        =true;
-    u.from_dependency=from_dep;
-    u.from_secondary =from_sec;
-    for(uint32_t i=0u;i<dep_count && i<kResourceUseSetMaxDeps;++i)
-        u.deps[u.dep_count++]=deps[i];
+    uint32_t free_idx=kResourceUseSetInvalidSlot;
+    if(!AllocateUseSlotLocked(free_idx))
+    {
+        ++stat_blocked;
+        return RejectLocked(FrameSubmitStatus::Blocked,"use-capacity-exhausted",key.LowWord());
+    }
 
-    out_index=free_idx;
+    uint32_t next_epoch=slot_epoch[int(free_idx)]+1u;
+    if(next_epoch==0u)
+        next_epoch=0xffffffffu;
+    slot_epoch[int(free_idx)]=next_epoch;
+
+    Use fresh;
+    fresh.key           =key;
+    fresh.usage         =usage;
+    fresh.access_mask   =AccessBit(usage);
+    fresh.epoch         =next_epoch;
+    fresh.active        =true;
+    fresh.from_dependency=from_dep;
+    fresh.from_secondary =from_sec;
+    for(uint32_t i=0u;i<dep_count && i<kResourceUseSetMaxDeps;++i)
+        fresh.deps[fresh.dep_count++]=deps[i];
+
+    if(!key_index.Add(key,free_idx))
+    {
+        ++stat_blocked;
+        return RejectLocked(FrameSubmitStatus::Blocked,"use-capacity-exhausted",key.LowWord());
+    }
+
+    fresh.active_pos=uint32_t(active_slots.GetCount());
+    uses[int(free_idx)]=fresh;
+    active_slots.Add(free_idx);
+
+    out_index=int(free_idx);
     ++stat_acquired;
     if(from_dep)
         ++stat_deps;
 
+    Use &u=uses[int(free_idx)];
     FrameDiag diag;
     diag.status  =FrameSubmitStatus::Ok;
     diag.reason  ="ok";
-    diag.identity=LeaseIdentity(uint32_t(free_idx)+1u,u.epoch);
+    diag.identity=LeaseIdentity(free_idx+1u,u.epoch);
     last_diag=diag;
     return diag;
 }
@@ -989,8 +1088,35 @@ bool ResourceUseSet::Open(const CommandOwner &command_owner,const ResourceUseSet
     if(options.hard_budget!=0u && effective_initial>options.hard_budget)
         effective_initial=options.hard_budget;
 
-    for(uint32_t i=0u;i<kResourceUseSetMaxUses;++i)
-        uses[i]=Use{};
+    // 先完成全部可能失败的存储预留；失败时保持原集合状态不变。
+    try
+    {
+        const int current_count=uses.GetCount();
+        if(uint32_t(current_count)<effective_initial)
+        {
+            uses.Reserve(int(effective_initial));
+            slot_epoch.Reserve(int(effective_initial));
+            active_slots.Reserve(int(effective_initial));
+            key_index.Reserve(size_t(effective_initial));
+            uses.Resize(int(effective_initial));
+            slot_epoch.Resize(int(effective_initial));
+            for(uint32_t i=uint32_t(current_count);i<effective_initial;++i)
+                slot_epoch[int(i)]=0u;
+        }
+        else if(slot_epoch.GetCount()!=uses.GetCount())
+        {
+            LogErrorF("使用集合槽代际表与用途槽不一致:uses={} epochs={}",
+                      uses.GetCount(),slot_epoch.GetCount());
+            return false;
+        }
+    }
+    catch(...)
+    {
+        LogErrorF("使用集合初始预留分配失败:reserve={} label={}",
+                  effective_initial,use_label?use_label:"");
+        return false;
+    }
+
     for(uint32_t i=0u;i<kResourceUseSetMaxSubmits;++i)
         submits[i]=SubmitRecord{};
     for(uint32_t i=0u;i<kResourceUseSetMaxSecondary;++i)
@@ -1017,9 +1143,7 @@ bool ResourceUseSet::Open(const CommandOwner &command_owner,const ResourceUseSet
     label          =use_label?use_label:"";
     initial_reserve=effective_initial;
     hard_budget    =options.hard_budget;
-    max_uses       =hard_budget==0u?kResourceUseSetMaxUses:hard_budget;
-    if(max_uses>kResourceUseSetMaxUses)
-        max_uses=kResourceUseSetMaxUses;
+    ResetUseStorageLocked();
 
     state              =ResourceUseSetState::Open;
     closing            =false;
@@ -1112,12 +1236,14 @@ void ResourceUseSet::BindUseIndex(ResourceUseIndex *index)
             // 本命令单元的证据已不完整，后续 dispatch/draw 必须放弃发出。
             registration_refused = true;
 
-            for(uint32_t i=0u;i<kResourceUseSetMaxUses;++i)
+            const int active_count=active_slots.GetCount();
+            for(int j=0;j<active_count;++j)
             {
-                if(!uses[i].active)
+                Use &u=uses[int(active_slots[j])];
+                if(!u.active)
                     continue;
 
-                uses[i].unproven=true;
+                u.unproven=true;
                 ++stat_unproven;
             }
 
@@ -1371,8 +1497,9 @@ FrameDiag ResourceUseSet::AddUseWithDeps(const ResourceIdentity &key,ResourceUsa
 
     // 一次操作共用一份快照：本地用途、依赖闭包、事务新增/升级与索引登记
     // 任何一个失败都恢复到操作之前，复用/已升级的旧租约绝不能被误释放。
-    Use backup[kResourceUseSetMaxUses];
-    for(uint32_t i=0u;i<kResourceUseSetMaxUses;++i)
+    hgl::ValueArray<Use> backup;
+    backup.Resize(uses.GetCount());
+    for(int i=0;i<uses.GetCount();++i)
         backup[i]=uses[i];
     const uint32_t backup_acquired=stat_acquired;
     const uint32_t backup_deps    =stat_deps;
@@ -1393,9 +1520,8 @@ FrameDiag ResourceUseSet::AddUseWithDeps(const ResourceIdentity &key,ResourceUsa
                     tx->ReleaseHeldResource(dep_tx_leases[k],holder_token);
         }
         if(drop_index)
-            DropUnbackedIndexEntriesLocked(backup);
-        for(uint32_t i=0u;i<kResourceUseSetMaxUses;++i)
-            uses[i]=backup[i];
+            DropUnbackedIndexEntriesLocked(&backup);
+        RestoreUseBackupLocked(backup);
         stat_acquired=backup_acquired;
         stat_deps    =backup_deps;
         RecomputeClosureLocked();
@@ -1641,26 +1767,28 @@ FrameDiag ResourceUseSet::ExecuteSecondary(const ResourceUseSet &secondary_set)
         ResourceIdentity   deps[kResourceUseSetMaxDeps];
         uint32_t      dep_count;
     };
-    SecUse snapshot[kResourceUseSetMaxUses];
-    uint32_t snap_count=0u;
-    for(uint32_t i=0u;i<kResourceUseSetMaxUses;++i)
+    hgl::ValueArray<SecUse> snapshot;
     {
-        const Use &u=secondary_set.uses[i];
-        if(!u.active)
-            continue;
-        SecUse &s=snapshot[snap_count++];
-        s.key        =u.key;
-        s.usage      =u.usage;
-        s.access_mask=u.access_mask?u.access_mask:AccessBit(u.usage);
-        s.dep_count  =u.dep_count;
-        for(uint32_t k=0u;k<u.dep_count;++k)
-            s.deps[k]=u.deps[k];
+        const int sec_active=secondary_set.active_slots.GetCount();
+        snapshot.Resize(sec_active);
+        for(int i=0;i<sec_active;++i)
+        {
+            const Use &u=secondary_set.uses[int(secondary_set.active_slots[i])];
+            SecUse &s=snapshot[i];
+            s=SecUse{};
+            s.key        =u.key;
+            s.usage      =u.usage;
+            s.access_mask=u.access_mask?u.access_mask:AccessBit(u.usage);
+            s.dep_count  =u.dep_count;
+            for(uint32_t k=0u;k<u.dep_count;++k)
+                s.deps[k]=u.deps[k];
+        }
     }
+    const int snap_count=snapshot.GetCount();
 
     // 整体预检：用途键与依赖键并成去重集合后一次核算容量，任何超限都在改动前拒绝。
-    ResourceIdentity incoming[kMaxClosureKeys];
-    uint32_t incoming_count=0u;
-    for(uint32_t i=0u;i<snap_count;++i)
+    hgl::ValueArray<ResourceIdentity> incoming;
+    for(int i=0;i<snap_count;++i)
     {
         const SecUse &s=snapshot[i];
         const int ex=FindUseLocked(s.key);
@@ -1683,16 +1811,17 @@ FrameDiag ResourceUseSet::ExecuteSecondary(const ResourceUseSet &secondary_set)
                 return RejectLocked(FrameSubmitStatus::Blocked,"secondary-dep-capacity",sec_owner.id);
             }
         }
-        PushKey(incoming,incoming_count,s.key);
+        PushKeyUnique(incoming,s.key);
         for(uint32_t k=0u;k<s.dep_count;++k)
-            PushKey(incoming,incoming_count,s.deps[k]);
+            PushKeyUnique(incoming,s.deps[k]);
     }
 
     uint32_t new_count=0u;
-    for(uint32_t i=0u;i<incoming_count;++i)
+    const int incoming_count=incoming.GetCount();
+    for(int i=0;i<incoming_count;++i)
         if(!IsActiveKeyLocked(incoming[i]))
             ++new_count;
-    if(ActiveUseCountLocked()+new_count>max_uses)
+    if(ActiveUseCountLocked()+new_count>EffectiveHardBudgetLocked())
     {
         ++stat_blocked;
         return RejectLocked(FrameSubmitStatus::Blocked,"use-capacity-exhausted",sec_owner.id);
@@ -1700,17 +1829,17 @@ FrameDiag ResourceUseSet::ExecuteSecondary(const ResourceUseSet &secondary_set)
 
     // 事务侧先汇总本次 secondary 需要新增或升级的完整键集合，任一失败都把已
     // 新增/升级的持有逆序撤销；复用/既有持有绝不释放。
-    ResourceIdentity tx_keys[kMaxClosureKeys];
-    ResourceUsage tx_usage[kMaxClosureKeys];
-    uint8_t tx_mode[kMaxClosureKeys];          // 1=新增，2=原位升级
-    ResourceLease tx_leases[kMaxClosureKeys];
+    hgl::ValueArray<ResourceIdentity> tx_keys;
+    hgl::ValueArray<ResourceUsage> tx_usage;
+    hgl::ValueArray<uint8_t> tx_mode;          // 1=新增，2=原位升级
+    hgl::ValueArray<ResourceLease> tx_leases;
     uint32_t tx_count=0u;
 
     auto find_tx_index=[&](const ResourceIdentity &key)->int
     {
-        for(uint32_t i=0u;i<tx_count;++i)
+        for(int i=0;i<tx_keys.GetCount();++i)
             if(SameKey(tx_keys[i],key))
-                return int(i);
+                return i;
         return -1;
     };
 
@@ -1723,19 +1852,19 @@ FrameDiag ResourceUseSet::ExecuteSecondary(const ResourceUseSet &secondary_set)
                 tx_usage[found]=ResourceUsage::Write;
             return true;
         }
-        if(tx_count>=kMaxClosureKeys)
+        if(uint32_t(tx_count)>=kResourceUseSetMaxAddressableUses)
             return false;
-        tx_keys[tx_count]=key;
-        tx_usage[tx_count]=usage;
-        tx_mode[tx_count]=IsActiveKeyLocked(key)?uint8_t(2u):uint8_t(1u);
-        tx_leases[tx_count].Clear();
+        tx_keys.Add(key);
+        tx_usage.Add(usage);
+        tx_mode.Add(IsActiveKeyLocked(key)?uint8_t(2u):uint8_t(1u));
+        tx_leases.Add(ResourceLease{});
         ++tx_count;
         return true;
     };
 
     if(tx)
     {
-        for(uint32_t i=0u;i<snap_count;++i)
+        for(int i=0;i<snap_count;++i)
         {
             const int local_idx=FindUseLocked(snapshot[i].key);
             if(local_idx<0)
@@ -1772,17 +1901,17 @@ FrameDiag ResourceUseSet::ExecuteSecondary(const ResourceUseSet &secondary_set)
         for(;acquired<tx_count;++acquired)
         {
             ResourceLease lease;
-            const FrameDiag d=tx->AcquireHeldResource(tx_keys[acquired],owner,holder_token,tx_usage[acquired],lease);
+            const FrameDiag d=tx->AcquireHeldResource(tx_keys[int(acquired)],owner,holder_token,tx_usage[int(acquired)],lease);
             if(!d.Ok())
             {
                 for(uint32_t k=0u;k<acquired;++k)
                 {
-                    if(!tx_leases[k].IsValid())
+                    if(!tx_leases[int(k)].IsValid())
                         continue;
-                    if(tx_mode[k]==1u)
-                        tx->ReleaseHeldResource(tx_leases[k],holder_token);
+                    if(tx_mode[int(k)]==1u)
+                        tx->ReleaseHeldResource(tx_leases[int(k)],holder_token);
                     else
-                        tx->RestoreHeldRead(tx_leases[k],holder_token);
+                        tx->RestoreHeldRead(tx_leases[int(k)],holder_token);
                 }
                 if(d.status==FrameSubmitStatus::Blocked)
                 {
@@ -1796,7 +1925,7 @@ FrameDiag ResourceUseSet::ExecuteSecondary(const ResourceUseSet &secondary_set)
                 }
                 return RejectLocked(d.status,d.reason,sec_owner.id);
             }
-            tx_leases[acquired]=lease;
+            tx_leases[int(acquired)]=lease;
         }
     }
 
@@ -1807,25 +1936,26 @@ FrameDiag ResourceUseSet::ExecuteSecondary(const ResourceUseSet &secondary_set)
         for(uint32_t k=tx_count;k>0u;--k)
         {
             const uint32_t i=k-1u;
-            if(!tx_leases[i].IsValid())
+            if(!tx_leases[int(i)].IsValid())
                 continue;
-            if(tx_mode[i]==1u)
-                tx->ReleaseHeldResource(tx_leases[i],holder_token);
+            if(tx_mode[int(i)]==1u)
+                tx->ReleaseHeldResource(tx_leases[int(i)],holder_token);
             else
-                tx->RestoreHeldRead(tx_leases[i],holder_token);
-            tx_leases[i].Clear();
+                tx->RestoreHeldRead(tx_leases[int(i)],holder_token);
+            tx_leases[int(i)].Clear();
         }
     };
 
     // 合并前留存用途表：跨集合合并可能引入新环，发现即整体回滚（不留半个闭包）。
-    Use backup[kResourceUseSetMaxUses];
-    for(uint32_t i=0u;i<kResourceUseSetMaxUses;++i)
+    hgl::ValueArray<Use> backup;
+    backup.Resize(uses.GetCount());
+    for(int i=0;i<uses.GetCount();++i)
         backup[i]=uses[i];
     const uint32_t backup_acquired=stat_acquired;
     const uint32_t backup_deps=stat_deps;
 
     uint32_t merged=0u;
-    for(uint32_t i=0u;i<snap_count;++i)
+    for(int i=0;i<snap_count;++i)
     {
         const bool was_active=IsActiveKeyLocked(snapshot[i].key);
         int idx=-1;
@@ -1865,8 +1995,7 @@ FrameDiag ResourceUseSet::ExecuteSecondary(const ResourceUseSet &secondary_set)
     if(HasCycleLocked())
     {
         rollback_tx_holders();
-        for(uint32_t i=0u;i<kResourceUseSetMaxUses;++i)
-            uses[i]=backup[i];
+        RestoreUseBackupLocked(backup);
         stat_acquired=backup_acquired;
         stat_deps    =backup_deps;
         ++stat_rollbacks;
@@ -1892,10 +2021,8 @@ FrameDiag ResourceUseSet::ExecuteSecondary(const ResourceUseSet &secondary_set)
     {
         registration_refused = true;
         rollback_tx_holders();
-        DropUnbackedIndexEntriesLocked(backup);
-
-        for(uint32_t i=0u;i<kResourceUseSetMaxUses;++i)
-            uses[i]=backup[i];
+        DropUnbackedIndexEntriesLocked(&backup);
+        RestoreUseBackupLocked(backup);
 
         stat_acquired=backup_acquired;
         stat_deps    =backup_deps;
@@ -1923,21 +2050,24 @@ FrameDiag ResourceUseSet::ReleaseUse(const ResourceLease &lease)
     if(!lease.IsValid())
         return RejectLocked(FrameSubmitStatus::Invalid,"invalid-lease",0u);
     const uint32_t idx=lease.slot-1u;
-    if(idx>=kResourceUseSetMaxUses)
+    if(idx>=uint32_t(uses.GetCount()))
         return RejectLocked(FrameSubmitStatus::Invalid,"invalid-lease",lease.slot);
 
-    const Use &u=uses[idx];
+    const Use &u=uses[int(idx)];
     if(!u.active || u.epoch!=lease.epoch)
         return RejectLocked(FrameSubmitStatus::Invalid,"stale-lease",LeaseIdentity(lease.slot,lease.epoch));
     if(u.submit_count>0u)
         return RejectLocked(FrameSubmitStatus::Rejected,"bound-submission",LeaseIdentity(lease.slot,lease.epoch));
 
     // 仍被其它用途依赖的键不得提前释放（闭包完整性）。
-    for(uint32_t i=0u;i<kResourceUseSetMaxUses;++i)
+    const int active_count=active_slots.GetCount();
+    for(int i=0;i<active_count;++i)
     {
-        if(!uses[i].active || i==idx)
+        const uint32_t slot=active_slots[i];
+        if(slot==idx)
             continue;
-        if(ContainsKey(uses[i].deps,uses[i].dep_count,u.key))
+        const Use &other=uses[int(slot)];
+        if(other.active && ContainsKey(other.deps,other.dep_count,u.key))
             return RejectLocked(FrameSubmitStatus::Rejected,"dependency-held",u.key.LowWord());
     }
 
@@ -1948,8 +2078,7 @@ FrameDiag ResourceUseSet::ReleaseUse(const ResourceLease &lease)
             return RejectLocked(d.status,d.reason,u.key.LowWord());
     }
 
-    uses[idx].active=false;
-    uses[idx].tx_lease.Clear();
+    DeactivateUseLocked(idx);
     ++stat_released;
     RecomputeClosureLocked();
     return FrameDiag{};
@@ -2058,9 +2187,9 @@ void ResourceUseSet::CommitSubmitShared(const UseSetReservation &reservation,con
     submits[idx].proven =false;
     submits[idx].invalid=false;
 
-    for(uint32_t i=0u;i<kResourceUseSetMaxUses;++i)
-        if(uses[i].active)
-            ++uses[i].submit_count;
+    const int active_count=active_slots.GetCount();
+    for(int i=0;i<active_count;++i)
+        ++uses[int(active_slots[i])].submit_count;
     for(uint32_t i=0u;i<kResourceUseSetMaxSecondary;++i)
         if(secondary[i].active)
             ++secondary[i].exec_count;
@@ -2185,11 +2314,13 @@ FrameDiag ResourceUseSet::ReportCompletion(uint64_t queue_instance,uint64_t subm
     if(result==DependencyCompletion::Invalid)
     {
         s.invalid=true;
-        for(uint32_t i=0u;i<kResourceUseSetMaxUses;++i)
+        const int active_count=active_slots.GetCount();
+        for(int i=0;i<active_count;++i)
         {
-            if(uses[i].active && uses[i].submit_count>0u && !uses[i].unproven)
+            Use &u=uses[int(active_slots[i])];
+            if(u.active && u.submit_count>0u && !u.unproven)
             {
-                uses[i].unproven=true;
+                u.unproven=true;
                 ++stat_unproven;
             }
         }
@@ -2400,11 +2531,13 @@ void ResourceUseSet::MarkDeviceLost(const char *reason)
 
 /* ── 查询与审计 ───────────────────────────────────────────────────────── */
 
-const ResourceUseSet::Use * ResourceUseSet::PeekUse(int index) const
+bool ResourceUseSet::GetUseSnapshot(int index, Use &out) const
 {
-    if(index<0 || uint32_t(index)>=kResourceUseSetMaxUses)
-        return nullptr;
-    return &uses[index];
+    hgl::MutexLock lock(&state_lock);
+    if(index<0 || index>=uses.GetCount())
+        return false;
+    out=uses[index];
+    return true;
 }
 
 const ResourceUseSet::SubmitRecord * ResourceUseSet::PeekSubmit(int index) const
@@ -2476,13 +2609,13 @@ uint32_t ResourceUseSet::GetHardBudget() const
 uint32_t ResourceUseSet::GetUseStorageCapacity() const
 {
     hgl::MutexLock lock(&state_lock);
-    return uint32_t(max_uses);
+    return uint32_t(uses.GetAllocCount());
 }
 
 uint32_t ResourceUseSet::GetUseSlotCount() const
 {
     hgl::MutexLock lock(&state_lock);
-    return max_uses;
+    return uint32_t(uses.GetCount());
 }
 
 uint32_t ResourceUseSet::GetLiveSubmitCount() const
@@ -2511,8 +2644,9 @@ uint32_t ResourceUseSet::GetUnprovenUseCount() const
 {
     hgl::MutexLock lock(&state_lock);
     uint32_t n=0u;
-    for(uint32_t i=0u;i<kResourceUseSetMaxUses;++i)
-        if(uses[i].active && uses[i].unproven)
+    const int active_count=active_slots.GetCount();
+    for(int i=0;i<active_count;++i)
+        if(uses[int(active_slots[i])].unproven)
             ++n;
     return n;
 }
@@ -2545,9 +2679,9 @@ bool ResourceUseSet::HasBoundSubmission(const ResourceLease &lease) const
     if(!lease.IsValid())
         return false;
     const uint32_t idx=lease.slot-1u;
-    if(idx>=kResourceUseSetMaxUses)
+    if(idx>=uint32_t(uses.GetCount()))
         return false;
-    const Use &u=uses[idx];
+    const Use &u=uses[int(idx)];
     if(!u.active || u.epoch!=lease.epoch)
         return false;
     return u.submit_count>0u;
@@ -2595,8 +2729,9 @@ void ResourceUseSet::BuildReportLocked(ResourceUseSetReport &out) const
         ++links;
         execs+=secondary[i].exec_count;
     }
-    for(uint32_t i=0u;i<kResourceUseSetMaxUses;++i)
-        if(uses[i].active && uses[i].unproven)
+    const int active_count=active_slots.GetCount();
+    for(int i=0;i<active_count;++i)
+        if(uses[int(active_slots[i])].unproven)
             ++unproven;
 
     out.submits_proven =proven;

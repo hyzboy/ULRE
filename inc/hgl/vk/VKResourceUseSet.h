@@ -5,6 +5,9 @@
 #include<hgl/sync/Mutex.h>
 #include<hgl/log/Log.h>
 #include<hgl/vk/VkContractAliases.h>
+#include<hgl/type/ValueArray.h>
+#include<hgl/type/UnorderedMap.h>
+#include<hgl/util/hash/FNV1a.h>
 
 namespace hgl::vk{
 
@@ -55,6 +58,18 @@ struct UseSetUseEvidence
 constexpr uint32_t kResourceUseSetMaxUses      = kFrameSubmissionMaxRefs;  ///< 旧固定存储时代的兼容上限常量（128）；动态存储不再以此为硬上限
 constexpr uint32_t kResourceUseSetDefaultUses  = kFrameSubmissionDefaultMaxRefs;
 constexpr uint32_t kResourceUseSetMaxAddressableUses = 0x7fffffffu;  ///< HGL ValueArray int 计数 / 1-based 租约槽可寻址的最大用途数
+constexpr uint32_t kResourceUseSetInvalidSlot = 0xffffffffu;
+
+/// 用途身份哈希：覆盖完整 128 位，使用 HGL FNV1a。
+struct ResourceUseSetIdentityHash
+{
+    size_t operator()(const ResourceIdentity &identity) const noexcept
+    {
+        hgl::hash::FNV1aHasher64 hasher;
+        hasher << identity.HighWord() << identity.LowWord();
+        return static_cast<size_t>(hasher.Result());
+    }
+};
 constexpr uint32_t kResourceUseSetMaxDeps      = 4u;   ///< 单用途直接依赖键上限
 constexpr uint32_t kResourceUseSetMaxSubmits   = 4u;   ///< 单命令单元同时在飞提交上限
 constexpr uint32_t kResourceUseSetSettledReceipts = 32u; ///< 已结算凭据环形表容量（扩充支持有界并发迟到回报）
@@ -253,6 +268,8 @@ public:
         bool          from_dependency= false;  ///< 由依赖闭包引入
         bool          from_secondary = false;  ///< 由 secondary 关联并入
         bool          unproven       = false;  ///< 存在不可证明的提交 ⇒ 永不放行
+        uint32_t      active_pos     = 0u;     ///< 在稠密 active_slots 中的位置（active 时有效）
+        uint32_t      free_next      = kResourceUseSetInvalidSlot; ///< 空闲链下一槽（inactive 时有效）
         ResourceIdentity deps[kResourceUseSetMaxDeps];
         ResourceLease tx_lease;                ///< 绑定事务时对应的帧事务租约（未绑定则无效）
     };
@@ -306,10 +323,13 @@ public:
     static constexpr uint32_t kMaxSettledQueues = 4u;
 
 private:
-    Use           uses[kResourceUseSetMaxUses];
+    hgl::ValueArray<Use>                               uses;         ///< 稳定逻辑槽号；按需增长，不随 Open 收缩
+    hgl::ValueArray<uint32_t>                          slot_epoch;   ///< 跨 Open 保留，旧租约永远判 stale
+    hgl::ValueArray<uint32_t>                          active_slots; ///< 稠密活跃槽列表，O(1) swap-remove
+    uint32_t                                           free_head = kResourceUseSetInvalidSlot; ///< 空闲槽链头（链节点在 Use::free_next）
+    hgl::UnorderedMap<ResourceIdentity,uint32_t,ResourceUseSetIdentityHash> key_index; ///< 身份 → 槽号
     SubmitRecord  submits[kResourceUseSetMaxSubmits];
     SecondaryLink secondary[kResourceUseSetMaxSecondary];
-    uint32_t      slot_epoch[kResourceUseSetMaxUses];   ///< 跨 Open 保留，旧租约永远判 stale
 
     /// 已结算凭据环形表（见 `SettledReceipt`）。
     SettledReceipt        settled_receipts[kResourceUseSetSettledReceipts];
@@ -327,7 +347,6 @@ private:
     CommandOwner  owner;
     bool          has_owner       = false;
     bool          resubmittable   = false;
-    uint32_t      max_uses        = kResourceUseSetDefaultUses;
     uint32_t      initial_reserve = kResourceUseSetDefaultUses;
     uint32_t      hard_budget     = 0u;
     const char *  label           = "";
@@ -403,7 +422,11 @@ private:
 
     // ── 内部：调用方必须已持锁 ──
     int       FindUseLocked(const ResourceIdentity &key) const;
-    int       FindFreeUseLocked() const;
+    uint32_t  EffectiveHardBudgetLocked() const;
+    bool      AllocateUseSlotLocked(uint32_t &out_slot);
+    void      DeactivateUseLocked(uint32_t slot);
+    void      ResetUseStorageLocked();
+    void      RestoreUseBackupLocked(const hgl::ValueArray<Use> &backup);
     int       FindSubmitLocked(uint64_t queue_instance,uint64_t submit_serial) const;
     int       FindFreeSubmitLocked() const;
     int       FindSecondaryLocked(uint64_t owner_id) const;
@@ -419,7 +442,7 @@ private:
     /// 路径（重绑定）必须把身份标成不可证明。
     UseSetIndexSyncResult SyncIndexLocked(bool rollback_on_failure);
     /// 撤销本次操作新引入、但不在快照里的索引登记（整体回滚用，调用方须持锁）。
-    void      DropUnbackedIndexEntriesLocked(const Use *backup);
+    void      DropUnbackedIndexEntriesLocked(const hgl::ValueArray<Use> *backup);
     void      SettleCompletionLocked();
     void      SyncDispatchCensusLocked();
     void      DropDispatchCensusLocked();
@@ -449,8 +472,8 @@ public:
     ResourceUseSet();
     ~ResourceUseSet();
 
-    /// 只读访问第 `index` 个用途槽（越界返回 nullptr）。台架与关闭报告核对用。
-    const Use * PeekUse(int index) const;
+    /// 复制第 `index` 个逻辑用途槽的快照（越界返回 false）。不得保存底层指针：扩容会使其失效。
+    bool GetUseSnapshot(int index, Use &out) const;
     const SubmitRecord * PeekSubmit(int index) const;
     const SecondaryLink * PeekSecondary(int index) const;
 

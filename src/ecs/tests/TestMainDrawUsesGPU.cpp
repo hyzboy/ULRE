@@ -195,16 +195,19 @@ namespace
     }
 
     /// 按登记身份找回用途槽（取 reuse_count 等细节；查不到返回 nullptr）。
-    const ResourceUseSet::Use *FindUse(Fixture &f, const ResourceIdentity &key)
+    bool FindUse(Fixture &f, const ResourceIdentity &key, ResourceUseSet::Use &out)
     {
         ResourceUseSet &us = Uses(f);
-        for (int i = 0; i < int(kResourceUseSetMaxUses); ++i)
+        for (uint32 i = 0; i < us.GetUseSlotCount(); ++i)
         {
-            const ResourceUseSet::Use *u = us.PeekUse(i);
-            if (u && SameResourceIdentity(u->key,key))
-                return u;
+            ResourceUseSet::Use u{};
+            if (us.GetUseSnapshot(static_cast<int>(i),u) && SameResourceIdentity(u.key,key))
+            {
+                out = u;
+                return true;
+            }
         }
-        return nullptr;
+        return false;
     }
 
     /// 同队列内「先写后读」的转移屏障：TRANSFER_WRITE → TRANSFER_READ。
@@ -284,10 +287,11 @@ namespace
         Check(FrameSubmitStatus::Already == second.status, "同键重复登记必须 Already");
         Check(1u == us.GetActiveUseCount(), "重复登记不得增加活跃用途数");
 
-        const ResourceUseSet::Use *u = FindUse(f, key);
-        Check(nullptr != u, "用途槽必须可按登记身份找回");
-        Check(nullptr == u || u->reuse_count >= 1u, "重复登记必须累加复用计数");
-        Check(nullptr == u || u->active, "Recording 期间的用途必须标记为活跃");
+        ResourceUseSet::Use u{};
+        const bool has_u = FindUse(f, key, u);
+        Check(has_u, "用途槽必须可按登记身份找回");
+        Check(!has_u || u.reuse_count >= 1u, "重复登记必须累加复用计数");
+        Check(!has_u || u.active, "Recording 期间的用途必须标记为活跃");
 
         ResourceUseSetReport rep{};
         us.GetReport(rep);

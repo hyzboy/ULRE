@@ -237,16 +237,19 @@ namespace
         return Uses(f).QueryUse(key, usage, closure);
     }
 
-    const ResourceUseSet::Use *FindUse(Fixture &f, const ResourceIdentity &key)
+    bool FindUse(Fixture &f, const ResourceIdentity &key, ResourceUseSet::Use &out)
     {
         ResourceUseSet &us = Uses(f);
-        for (uint32 i = 0; i < kResourceUseSetMaxUses; ++i)
+        for (uint32 i = 0; i < us.GetUseSlotCount(); ++i)
         {
-            const ResourceUseSet::Use *u = us.PeekUse(i);
-            if (u && SameResourceIdentity(u->key,key))
-                return u;
+            ResourceUseSet::Use u{};
+            if (us.GetUseSnapshot(static_cast<int>(i),u) && SameResourceIdentity(u.key,key))
+            {
+                out = u;
+                return true;
+            }
         }
-        return nullptr;
+        return false;
     }
 
     void TransferWriteBarrier(VkCommandBuffer cb, VkBuffer buffer)
@@ -599,10 +602,11 @@ namespace
               "写后再登记读必须 Already/hold-reused");
         Check(1u == us.GetActiveUseCount(), "写读合并不得额外占槽");
 
-        const ResourceUseSet::Use *w = FindUse(f, key);
-        Check(nullptr != w, "用途槽必须可按登记身份找回");
-        Check(nullptr == w || ResourceUsage::Write == w->usage, "槽内保留最强用途 Write");
-        Check(nullptr == w || (w->access_mask & 0x3u) == 0x3u, "写读合并后访问掩码必须同时含 Read/Write");
+        ResourceUseSet::Use w{};
+        const bool has_w = FindUse(f, key, w);
+        Check(has_w, "用途槽必须可按登记身份找回");
+        Check(!has_w || ResourceUsage::Write == w.usage, "槽内保留最强用途 Write");
+        Check(!has_w || (w.access_mask & 0x3u) == 0x3u, "写读合并后访问掩码必须同时含 Read/Write");
 
         // 另一块缓冲独立成槽（输入表与输出表不得互相顶替）。
         const FrameDiag other_read = ecs::RecordComputeUse(f.cmd, other, ResourceUsage::Read);
@@ -619,8 +623,8 @@ namespace
         Check(ReasonIs(other_again, "read-reused"), "读复用的 reason 必须是 read-reused");
         Check(2u == us.GetActiveUseCount(), "读复用不得增加活跃用途数");
 
-        const ResourceUseSet::Use *r = FindUse(f, other->GetResourceIdentity());
-        Check(nullptr != r && r->reuse_count >= 1u, "读复用必须累加复用计数");
+        ResourceUseSet::Use r{};
+        Check(FindUse(f, other->GetResourceIdentity(), r) && r.reuse_count >= 1u, "读复用必须累加复用计数");
 
         // 未登记的键不得命中。
         ResourceUsage probe = ResourceUsage::Read;

@@ -1569,8 +1569,8 @@ static int ScenarioUseSetDedupClosure()
         uint32_t merged_closure=0u;
         expect(s.QueryUse(a,merged_usage,merged_closure) && merged_usage==ResourceUsage::Write,
                "Read+Write 的查询用途为 Write");
-        const ResourceUseSet::Use *merged_use=s.PeekUse(l1.slot-1u);
-        expect(merged_use && merged_use->access_mask==0x3u,"访问掩码同时含 Read 与 Write");
+        ResourceUseSet::Use merged_use{};
+        expect(s.GetUseSnapshot(int(l1.slot-1u),merged_use) && merged_use.access_mask==0x3u,"访问掩码同时含 Read 与 Write");
         expect(s.AddUse(a,ResourceUsage::Read,lx).status==FrameSubmitStatus::Already,
                "写后读同样允许并返回 Already");
     }
@@ -1703,8 +1703,8 @@ static int ScenarioUseSetRepeatSubmit()
 
     expect(s.GetBoundSubmitCount()==kResourceUseSetMaxSubmits,"逐次计数");
     expect(s.GetLiveSubmitCount()==kResourceUseSetMaxSubmits,"全部在飞");
-    const ResourceUseSet::Use *u=s.PeekUse(0);
-    expect(u && u->submit_count==kResourceUseSetMaxSubmits,"用途按提交次数计数");
+    ResourceUseSet::Use u{};
+    expect(s.GetUseSnapshot(0,u) && u.submit_count==kResourceUseSetMaxSubmits,"用途按提交次数计数");
 
     UseSetReservation r;
     expect(s.PrepareSubmit(r).status==FrameSubmitStatus::Blocked,"提交槽耗尽驱动前 Blocked");
@@ -1747,9 +1747,9 @@ static int ScenarioUseSetConsumerReadAfterWrite()
         expect(normal.status==FrameSubmitStatus::Already && normal.reason
                    && strcmp(normal.reason,"hold-reused")==0,
                "R1 normal Read after Write joins access mask with Already");
-        const ResourceUseSet::Use *after_normal=s.PeekUse(0);
-        expect(after_normal && after_normal->usage==ResourceUsage::Write
-                   && after_normal->consumer_reads==0u,
+        ResourceUseSet::Use after_normal{};
+        expect(s.GetUseSnapshot(0,after_normal) && after_normal.usage==ResourceUsage::Write
+                   && after_normal.consumer_reads==0u,
                "normal Read does not masquerade as explicit consumer Read");
     }
 
@@ -1758,9 +1758,9 @@ static int ScenarioUseSetConsumerReadAfterWrite()
                && strcmp(consumed.reason,"write-consumer-read")==0,
            "explicit consumer Read attaches to producer Write");
     expect(s.GetActiveUseCount()==2u,"consumer Read reuses producer slot");
-    const ResourceUseSet::Use *use=s.PeekUse(0);
-    expect(use && use->usage==ResourceUsage::Write && use->consumer_reads==1u
-               && use->reuse_count==2u && write_lease.slot==1u,
+    ResourceUseSet::Use use{};
+    expect(s.GetUseSnapshot(0,use) && use.usage==ResourceUsage::Write && use.consumer_reads==1u
+               && use.reuse_count==2u && write_lease.slot==1u,
            "consumer Read keeps producer lease and is auditable");
     {
         ResourceLease snap_lease;
@@ -1768,7 +1768,8 @@ static int ScenarioUseSetConsumerReadAfterWrite()
         expect(snap.status==FrameSubmitStatus::Rejected
                    && snap.reason && strcmp(snap.reason,"exclusive-usage-conflict")==0,
                "Snapshot still conflicts with an existing hold");
-        expect(s.PeekUse(0)->usage==ResourceUsage::Write && s.GetActiveUseCount()==2u,
+        ResourceUseSet::Use after_conflict{};
+        expect(s.GetUseSnapshot(0,after_conflict) && after_conflict.usage==ResourceUsage::Write && s.GetActiveUseCount()==2u,
                "exclusive conflict must not alter access or capacity");
     }
     expect(s.AddConsumerReadUse(MakeKey(9412,1),rejected).status==FrameSubmitStatus::Rejected,
@@ -1904,14 +1905,14 @@ static int ScenarioUseSetSecondaryPrimary()
     expect(link && link->exec_count==1u,"secondary 执行计数");
 
     uint32_t bound=0,from_sec=0;
-    for(int i=0;i<(int)kResourceUseSetMaxUses;++i)
+    for(uint32_t i=0;i<pri.GetUseSlotCount();++i)
     {
-        const ResourceUseSet::Use *pu=pri.PeekUse(i);
-        if(!pu || !pu->active)
+        ResourceUseSet::Use pu{};
+        if(!pri.GetUseSnapshot(int(i),pu) || !pu.active)
             continue;
-        if(pu->submit_count==1u)
+        if(pu.submit_count==1u)
             ++bound;
-        if(pu->from_secondary)
+        if(pu.from_secondary)
             ++from_sec;
     }
     expect(bound==3u,"primary 提交覆盖全部并入用途");
@@ -1991,14 +1992,25 @@ static int ScenarioUseSetCapacityBeforeDriver()
     expect(UseSubmitOnce(s,kQueueWrite,8101,0),"满容量仍可提交");
     expect(s.GetBoundSubmitCount()==1u,"提交成功绑定");
 
-    ResourceUseSet clamp;
-    expect(clamp.Open(MakeOwner(9302,1),1000,true,"uses-clamp"),"超上限请求 Open 成功");
-    clamp.BeginRecording();
-    for(uint32_t i=0;i<kResourceUseSetMaxUses;++i)
-        clamp.AddUse(MakeKey(1000ull+i,1),ResourceUsage::Read,l);
-    expect(clamp.GetActiveUseCount()==kResourceUseSetMaxUses,"截断到编译期上限");
-    expect(clamp.AddUse(MakeKey(1000ull+kResourceUseSetMaxUses,1),ResourceUsage::Read,l).status==FrameSubmitStatus::Blocked,
-           "截断后超上限仍 Blocked");
+    ResourceUseSet legacy_budget;
+    expect(legacy_budget.Open(MakeOwner(9302,1),1000,true,"uses-legacy-budget"),"legacy 硬预算 Open 成功");
+    expect(legacy_budget.GetHardBudget()==1000u,"legacy 参数保留硬预算语义");
+    legacy_budget.BeginRecording();
+    for(uint32_t i=0;i<kResourceUseSetMaxUses+1u;++i)
+        expect(legacy_budget.AddUse(MakeKey(1000ull+i,1),ResourceUsage::Read,l).Ok(),"legacy 硬预算不截断到 128");
+    expect(legacy_budget.GetActiveUseCount()==kResourceUseSetMaxUses+1u,"动态存储越过旧 128 常量");
+    expect(legacy_budget.GetUseSlotCount()>=kResourceUseSetMaxUses+1u,"槽数随用途增长");
+
+    ResourceUseSetOptions grow;
+    grow.initial_reserve=2u;
+    grow.hard_budget=0u;
+    ResourceUseSet dynamic_set;
+    expect(dynamic_set.Open(MakeOwner(9307,1),grow,true,"uses-dynamic"),"无预算 options Open");
+    expect(dynamic_set.GetHardBudget()==0u && dynamic_set.GetInitialReserve()==2u,"无预算契约可查询");
+    dynamic_set.BeginRecording();
+    for(uint32_t i=0;i<129u;++i)
+        expect(dynamic_set.AddUse(MakeKey(1300ull+i,1),ResourceUsage::Read,l).Ok(),"按需增长越过 128");
+    expect(dynamic_set.GetActiveUseCount()==129u,"无硬预算按需增长");
 
     ResourceUseSetOptions opt;
     opt.initial_reserve=4u;
@@ -2737,8 +2749,8 @@ static int ScenarioUseSetBoundAtomic()
                "绑定：事务用途升级为 Write");
         expect(ReportOf(fs).refs_active==1u,"绑定：升级不新增事务引用");
         expect(s.GetActiveUseCount()==1u,"绑定：本地仍只有一份持有");
-        const ResourceUseSet::Use *loc=s.PeekUse(int(read_lease.slot)-1);
-        expect(loc && loc->usage==ResourceUsage::Write && loc->access_mask==0x3u,
+        ResourceUseSet::Use loc{};
+        expect(s.GetUseSnapshot(int(read_lease.slot)-1,loc) && loc.usage==ResourceUsage::Write && loc.access_mask==0x3u,
                "绑定：本地用途与访问掩码同步");
         expect(s.AddUse(a,ResourceUsage::Read,write_lease).Ok(),"绑定：升级后重复 Read 复用");
         expect(ReportOf(fs).refs_active==1u,"绑定：复用不重复占用事务引用");
@@ -2769,8 +2781,8 @@ static int ScenarioUseSetBoundAtomic()
         expect(d.status==FrameSubmitStatus::Blocked && StrEq(d.reason,"ref-capacity-exhausted"),
                "依赖失败：事务依赖容量不足必须返回错误而非跳过");
         expect(s.GetActiveUseCount()==1u,"依赖失败：本地不得残留 B");
-        const ResourceUseSet::Use *loc=s.PeekUse(int(a_lease.slot)-1);
-        expect(loc && loc->active && loc->usage==ResourceUsage::Write && loc->access_mask==0x2u,
+        ResourceUseSet::Use loc{};
+        expect(s.GetUseSnapshot(int(a_lease.slot)-1,loc) && loc.active && loc.usage==ResourceUsage::Write && loc.access_mask==0x2u,
                "依赖失败：A 的既有用途/掩码恢复原状");
         ResourceUsage tx_u=ResourceUsage::Read;
         expect(fs.QueryReferenceUsage(a,tx_u) && tx_u==ResourceUsage::Write,"依赖失败：事务仍持有 A Write");
@@ -2798,8 +2810,8 @@ static int ScenarioUseSetBoundAtomic()
         const FrameDiag refused=b.AddUse(key,ResourceUsage::Write,lx);
         expect(refused.status==FrameSubmitStatus::Rejected && StrEq(refused.reason,"exclusive-holder-upgrade-refused"),
                "共享：非唯一持有者升级必须拒绝");
-        const ResourceUseSet::Use *bl=b.PeekUse(int(lb.slot)-1);
-        expect(bl && bl->usage==ResourceUsage::Read && bl->access_mask==0x1u,"共享：B 本地用途不变");
+        ResourceUseSet::Use bl{};
+        expect(b.GetUseSnapshot(int(lb.slot)-1,bl) && bl.usage==ResourceUsage::Read && bl.access_mask==0x1u,"共享：B 本地用途不变");
         ResourceUsage tx_u=ResourceUsage::Write;
         expect(fs.QueryReferenceUsage(key,tx_u) && tx_u==ResourceUsage::Read,"共享：事务用途仍为 Read");
         expect(a.ReleaseUse(la).Ok(),"共享：A 退出自己的来源");
@@ -2838,8 +2850,8 @@ static int ScenarioUseSetBoundAtomic()
         expect(fs.ReleaseResource(legacy).status==FrameSubmitStatus::Rejected
                    && StrEq(fs.GetLastDiag().reason,"shared-holders-held"),
                "未知来源：旧入口释放不得蒸发共享引用");
-        const ResourceUseSet::Use *loc=s.PeekUse(int(bound_read.slot)-1);
-        expect(loc && loc->usage==ResourceUsage::Read && loc->access_mask==0x1u,"未知来源：绑定期本地用途不变");
+        ResourceUseSet::Use loc{};
+        expect(s.GetUseSnapshot(int(bound_read.slot)-1,loc) && loc.usage==ResourceUsage::Read && loc.access_mask==0x1u,"未知来源：绑定期本地用途不变");
         expect(s.EndRecording().Ok() && s.ConfirmReset(MakeOwner(9414,1),"untagged-reset").Ok(),
                "未知来源：收口与丢弃");
         fs.Close();
@@ -2868,8 +2880,8 @@ static int ScenarioUseSetBoundAtomic()
         expect(refused.status==FrameSubmitStatus::Rejected
                    && StrEq(refused.reason,"identity-closing-no-new-use"),
                "索引失败：升级后闭入必须拒绝");
-        const ResourceUseSet::Use *loc=s.PeekUse(int(read_lease.slot)-1);
-        expect(loc && loc->active && loc->usage==ResourceUsage::Read && loc->access_mask==0x1u,
+        ResourceUseSet::Use loc{};
+        expect(s.GetUseSnapshot(int(read_lease.slot)-1,loc) && loc.active && loc.usage==ResourceUsage::Read && loc.access_mask==0x1u,
                "索引失败：本地升级必须回滚");
         ResourceUsage tx_u=ResourceUsage::Write;
         expect(fs.QueryReferenceUsage(key,tx_u) && tx_u==ResourceUsage::Read,
