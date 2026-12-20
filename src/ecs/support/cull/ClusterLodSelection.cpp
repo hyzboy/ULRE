@@ -130,9 +130,14 @@ namespace hgl::ecs
             select_handle_ = finalize_handle_ = PipelineHandle();
             graphics_ = nullptr;
             buffers_ = nullptr;
-            for (auto &phase : recorded_)
-                for (bool &slot : phase)
-                    slot = false;
+            for (uint32_t phase = 0; phase < 2; ++phase)
+                for (uint32_t slot = 0; slot < 1; ++slot)
+                {
+                    recorded_[phase][slot] = false;
+                    recorded_pending_[phase][slot] = false;
+                    unknown_[phase][slot] = false;
+                }
+            frozen_ = false;
         }
         return retired;
     }
@@ -164,6 +169,12 @@ namespace hgl::ecs
     {
         if (!cmd || !Address(slot, late))
             return false;
+        if (frozen_ || unknown_[late][slot])
+        {
+            MLogErrorF(ECSCull,"[ClusterLOD] Selection frozen after unknown submission late={} slot={}",
+                       late, slot);
+            return false;
+        }
         // The frame owner has already waited for this frame slot, just as for its CPU arena.
         // Only 64 bytes of host-visible diagnostics are read; no queue submit or wait is added.
         if (recorded_[late][slot])
@@ -223,6 +234,8 @@ namespace hgl::ecs
     {
         if (!cmd || !select_ || !finalize_ || !push.scratch || !push.l2w_indices)
             return false;
+        if (frozen_)
+            return false;
         const bool late = push.instance_offset != 0;
         const uint64_t offset = push.scratch - address_[late];
         if (offset >= kSlotBytes * 1u || offset % kSlotBytes != 0)
@@ -259,8 +272,35 @@ namespace hgl::ecs
                         buffers_->GetDeviceVkBuffer(stats_handle_[late]), 1, &copy);
         cmd->MemoryBarrier2(VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_PIPELINE_STAGE_2_HOST_BIT,
                            VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_ACCESS_2_HOST_READ_BIT);
-        recorded_[late][slot] = true;
+        if (unknown_[late][slot])
+            return false;
+        recorded_pending_[late][slot] = true;
         return true;
+    }
+
+    void ClusterLodSelection::CommitSubmission(const vk::SyncSubmitStatus status)
+    {
+        if (frozen_)
+            return;
+        if (status != vk::SyncSubmitStatus::Submitted
+            && status != vk::SyncSubmitStatus::NotSubmitted)
+            frozen_ = true;
+        for (uint32_t phase = 0; phase < 2u; ++phase)
+            for (uint32_t slot = 0; slot < 1u; ++slot)
+            {
+                if (!recorded_pending_[phase][slot])
+                    continue;
+                recorded_pending_[phase][slot] = false;
+                if (status == vk::SyncSubmitStatus::Submitted)
+                    recorded_[phase][slot] = true;
+                else if (status == vk::SyncSubmitStatus::NotSubmitted)
+                    continue;
+                else
+                {
+                    unknown_[phase][slot] = true;
+                    frozen_ = true;
+                }
+            }
     }
 
     bool ClusterLodSelection::Declare(FramePassScheduler &scheduler, const uint32_t slot, const bool late)

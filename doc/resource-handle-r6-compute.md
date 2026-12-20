@@ -61,17 +61,26 @@
 
 ### 2.3 生产接线（`GPUCullSystem`）
 
-- `RecordCullDispatchUses(cmd)`：唯一的统一登记函数，写表 7 条（`visible_indices` /
-  `indirect_commands` / `draw_count` / `l2w_out` / `cmds_out` / `mtl_out` / `batch_counter`）、
-  读表 5 条（`batch_tag` / `batch_info` / `custom_data_out` / `expansion_arena` / `hzb_depth`）。
-  主 cull 与 shadow cull 两处 `Dispatch` 前各调用一次。
-- HZB 压缩站点：`hzb_depth_handle_` 只登记 **Write**（见 §3.2）。
-- `cull_submit_tokens_[HGL_FRAME_SLOT_TOTAL]`：提交成功保存凭据；提交失败清零。
-- `WaitForCullSlot(slot)`：`WaitFenceAt` 已证明完成，故以**非阻塞**模式收敛；收敛失败即拒绝复用槽位。
+- `RecordCullDispatchUses(cmd)`（R1-F 起返回 `bool`）：主 cull 与 shadow cull 的首条 GPU 命令
+  （含全局屏障、清零、拷贝）**之前**调用；必需资源经 `RequireComputeUse` 登记，`IndirectCommands`
+  经 `RequireComputeIndirectUse`（显式 Indirect 类型），Meshlet 工作项按缓冲启用、HZB 按深度缓冲
+  建成分可选。任一必需登记失败返回 false 并毒化所在录制，End/Queue 拒绝提交半套结果。
+  写表 12 条（`visible_indices` / `indirect_commands` / `draw_count` / `l2w_out` / `cmds_out` /
+  `mtl_out` / `bone_offset_out` / `batch_counter` + ModelBatch 4 张表），另按启用登记 4 条 Meshlet
+  输出；读表 4 条（`batch_tag` / `batch_info` / `custom_data_out` / `expansion_arena`）与外部批次矩阵。
+- HZB 归约：`hzb_depth_handle_` 在逐 mip 循环前一次登记 **Read+Write**（同一持有合并访问掩码，
+  见 §3.2）。
+- `custom_data_out_seeded_` / `bone_offset_out_seeded_`（R1-G）：录制期只记 pending；只有真实提交
+  `Submitted` 才置 seeded，`NotSubmitted` 撤销重录，`Failed/Unknown` 冻结不猜。
+- `cull_submit_tokens_[HGL_FRAME_SLOT_TOTAL]`：提交成功保存凭据；`SubmitDetailed` 确定未提交时
+  丢弃用途并清零；Failed/Unknown 保留用途、将槽标记为占用且凭据无效以拒绝复用（冻结）。
+- `WaitForCullSlot(slot)`：按精确凭据收敛；无有效凭据/未知结果拒绝复用槽位。
 - `Shutdown`：以**阻塞**模式逐槽收敛（必须在释放 `cull_queue_` 之前，回报完成需要队列的证明链），
   失败只告警不静默；收尾清零全部凭据。
 - `End` / `Submit` 失败：`RequestUseDiscard` + `ConfirmUseDiscard`，reason 分别为
-  `cull-end-failed` / `cull-submit-failed`，不留悬挂用途。
+  `cull-end-failed` / `cull-submit-failed`，不留悬挂用途。主帧历史/相位/票据由
+  `NotifyMainCullSubmitStatus` / `CommitModelBatchDemandFeedbackSubmitted` 等按真实三态收口：
+  Present 失败但队列 `Submitted` 仍提交状态一次；`Failed/Unknown` 冻结不撤销。
 
 ## 3. 关键语义（真机钉住，非缺陷）
 
@@ -86,12 +95,12 @@
 - `Snapshot`/`Present` 与其他用途混用仍拒绝为 `exclusive-usage-conflict`；真实依赖环为
   `dependency-cycle`。绑定事务的独占/升级规则另行由 R1-C 约束。
 
-### 3.2 HZB 的写读同键
+### 3.2 HZB 的写读同键（R1-F）
 
-HZB 压缩在一个 dispatch 内既写目标 mip 又读上一级 mip，键相同。
-只登记 Write 即可：**写独占本身已覆盖同资源的读保活**，再记一条 Read 只会每帧
-产生一次被拒登记。M3 已移除该冗余调用，并在源码钉里固定「HZB 读用途只在 cull
-dispatch 登记一次」。
+HZB 压缩既写目标 mip 又读上一级 mip（同一键）。R1-F 在逐 mip 循环前一次性登记
+`RequireComputeUse(..., Write)` 与 `RequireComputeUse(..., Read)`：R1-B 的访问掩码合并让
+两者共用一份持有并保留读写掩码；循环内只保留真实的逐 mip dispatch 与屏障，不再重复登记，
+不再忽略登记失败。
 
 ### 3.3 保活与收敛的分工
 

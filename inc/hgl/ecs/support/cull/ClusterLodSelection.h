@@ -3,6 +3,7 @@
 #include<hgl/common/RenderOptions.h>
 #include<hgl/core/ResourceHandle.h>
 #include<hgl/vk/VK.h>
+#include<hgl/vk/VKSyncTrace.h>
 #include<hgl/vk/VkFwd.h>
 #include<hgl/type/ValueArray.h>
 
@@ -63,6 +64,10 @@ namespace hgl::ecs
         bool Prepare(vk::CommandBuffer *cmd, uint32_t frame_slot, bool late);
         bool Record(vk::CommandBuffer *cmd, const ClusterLodPush &push);
         bool Declare(FramePassScheduler &scheduler, uint32_t frame_slot, bool late);
+        /// 用真实队列提交结果收敛录制期标记：Submitted 提交已录制槽；NotSubmitted 撤销；
+        /// Failed/Unknown 冻结，不猜成功也不回滚。
+        void CommitSubmission(vk::SyncSubmitStatus status);
+        bool IsFrozen() const { return frozen_; }
         uint64_t Address(uint32_t frame_slot, bool late) const;
         bool ReadStats(uint32_t frame_slot, bool late, ClusterLodStats &stats) const;
         bool ReadSelection(uint32_t frame_slot, bool late, ValueArray<uint32_t> &words) const;
@@ -76,6 +81,9 @@ namespace hgl::ecs
         BufferHandle scratch_handle_[2], stats_handle_[2];
         uint64_t address_[2]{};
         bool recorded_[2][1]{};
+        bool recorded_pending_[2][1]{};
+        bool unknown_[2][1]{};
+        bool frozen_ = false;
         vk::ComputePipeline *select_ = nullptr, *finalize_ = nullptr;
         PipelineHandle select_handle_, finalize_handle_;
         float pixel_threshold_ = 1.0f;

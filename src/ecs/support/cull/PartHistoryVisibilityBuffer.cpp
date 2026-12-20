@@ -189,6 +189,7 @@ namespace hgl::ecs
         initialized_ = true;
         write_buffer_cleared_ = false;
         write_contents_produced_ = false;
+        frozen_ = false;
         MLogInfoF(ECSCull,"[PartHistoryVisibilityBuffer] Ready: entities={} part_rows={} bytes={}",
                  layout_.entity_capacity,layout_.part_row_capacity,layout_.total_bytes);
         return true;
@@ -243,11 +244,17 @@ namespace hgl::ecs
         device_ = nullptr;
         buffer_manager_ = nullptr;
         layout_ = {};
+        frozen_ = false;
         return true;
     }
 
     bool PartHistoryVisibilityBuffer::RecordClearWriteBuffer(vk::RenderCmdBuffer *cmd)
     {
+        if(frozen_)
+        {
+            MLogErrorF(ECSCull,"[PartHistoryVisibilityBuffer] Refusing to reuse history frozen by unknown submission");
+            return false;
+        }
         if(!initialized_ || !cmd || !cmd->IsBegin())
         {
             MLogErrorF(ECSCull,"[PartHistoryVisibilityBuffer] Clear requires initialized buffers and an active command buffer");
@@ -272,7 +279,7 @@ namespace hgl::ecs
 
     bool PartHistoryVisibilityBuffer::MarkWriteContentsProduced()
     {
-        if(!initialized_ || !write_buffer_cleared_)
+        if(!initialized_ || frozen_ || !write_buffer_cleared_)
         {
             MLogErrorF(ECSCull,"[PartHistoryVisibilityBuffer] Cannot publish history before clearing the write buffer");
             return false;
@@ -302,6 +309,17 @@ namespace hgl::ecs
         write_buffer_cleared_ = false;
         write_contents_produced_ = false;
         return committed;
+    }
+
+    bool PartHistoryVisibilityBuffer::CommitFrameStatus(const vk::SyncSubmitStatus status)
+    {
+        if(status==vk::SyncSubmitStatus::Submitted)
+            return CommitFrame(true);
+        if(status==vk::SyncSubmitStatus::NotSubmitted)
+            return CommitFrame(false);
+        // Failed/Unknown：驱动可能已执行；既不提交相位也不撤销录制状态，冻结复用。
+        frozen_ = true;
+        return true;
     }
 
     void PartHistoryVisibilityBuffer::Invalidate()

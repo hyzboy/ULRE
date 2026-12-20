@@ -1053,28 +1053,39 @@ namespace hgl::ecs
             {
                 MLogErrorF(ECSRender,"[WorldRenderRunner] SubmitFrameToRenderTarget FAILED");
             }
-            // 队列接受与 present 成功分离：present 失败不能否定 GPU 已提交事实。
-            const bool queue_accepted =
-                queue_submit == vk::SyncSubmitStatus::Submitted ? true :
-                (queue_submit == vk::SyncSubmitStatus::Failed
-                 || queue_submit == vk::SyncSubmitStatus::NotSubmitted) ? false : submitted;
+            // 队列接受与 present 成功分离：present 失败不能否定 GPU 已提交事实；
+            // 只有确定未提交才能撤销录制期临时状态，Failed/Unknown 冻结不猜。
+            const bool queue_accepted = (queue_submit == vk::SyncSubmitStatus::Submitted);
             if (auto cull_system = context->GetSystem<GPUCullSystem>())
             {
-                if (queue_accepted && context->Environment().GetRenderTarget()
-                 && context->Environment().GetRenderTarget()->GetLastQueueSubmission().IsValid())
-                    cull_system->CommitModelBatchDemandFeedbackSubmitted(
-                        context->Environment().GetRenderTarget()->GetLastQueueSubmission());
-                else
-                    cull_system->CancelModelBatchDemandFeedbackSubmission();
-                cull_system->NotifyMainCullSubmitted(queue_accepted);
-                if(queue_accepted)
+                if (queue_submit == vk::SyncSubmitStatus::Submitted)
+                {
+                    if (context->Environment().GetRenderTarget()
+                     && context->Environment().GetRenderTarget()->GetLastQueueSubmission().IsValid())
+                        cull_system->CommitModelBatchDemandFeedbackSubmitted(
+                            context->Environment().GetRenderTarget()->GetLastQueueSubmission());
+                    else
+                        cull_system->FreezeModelBatchDemandFeedbackSubmission();
+                    cull_system->NotifyMainCullSubmitStatus(vk::SyncSubmitStatus::Submitted);
                     cull_system->NotifyDepthRendered();
+                }
+                else if (queue_submit == vk::SyncSubmitStatus::NotSubmitted)
+                {
+                    cull_system->CancelModelBatchDemandFeedbackSubmission();
+                    cull_system->NotifyMainCullSubmitStatus(vk::SyncSubmitStatus::NotSubmitted);
+                }
+                else
+                {
+                    // Failed / Unknown：驱动可能已执行，不取消未明预留、不提交历史相位。
+                    cull_system->FreezeModelBatchDemandFeedbackSubmission();
+                    cull_system->NotifyMainCullSubmitStatus(queue_submit);
+                }
 #if ULRE_ENABLE_DEBUG_BRIDGE
                 cull_system->ProcessCullDiagnosticCapture(
                     render_frame_cache.frame_serial,
                     GetRenderDiagnosticWorldID(),
                     queue_accepted);
-                // P4：主视图 inline 剔除读回在真实提交后发布，flag 取队列提交结果。
+                // P4：主视图 inline 剔除读回只在真实提交成功后发布。
                 cull_system->PublishMainCullDiagnostics(queue_accepted);
 #endif
             }
@@ -2511,18 +2522,11 @@ namespace hgl::ecs
         {
             if(auto cull_system = context->GetSystem<GPUCullSystem>())
             {
-                // R3：历史提交以队列提交真实结果为准 —— present 失败不否定
-                // "GPU 已接收本帧工作"这一事实（旧实现把队列+present 合成 bool，
-                // present 失败会错误回退双缓冲，下一帧可能与在飞 GPU 写撞车）。
-                // 状态 Unknown（无跟踪路径）时退回旧合成 bool 语义，避免行为漂移。
-                const bool history_submitted =
-                    queue_status == vk::SyncSubmitStatus::Submitted ? true :
-                    (queue_status == vk::SyncSubmitStatus::Failed ||
-                     queue_status == vk::SyncSubmitStatus::NotSubmitted) ? false
-                                                                          : submit_ok;
+                // R1-G：历史相位按真实队列提交三态收敛 —— Submitted 提交；
+                // NotSubmitted 撤销本录制；Failed/Unknown 冻结不猜、不回退。
                 const bool history_commit_ok =
-                    cull_system->CommitPartHistoryFrame(history_submitted);
-                if(history_submitted && !history_commit_ok)
+                    cull_system->CommitPartHistoryFrameStatus(queue_status);
+                if(queue_status == vk::SyncSubmitStatus::Submitted && !history_commit_ok)
                     MLogErrorF(ECSRender,"[WorldRenderRunner] Failed to commit part-history buffers");
             }
         }

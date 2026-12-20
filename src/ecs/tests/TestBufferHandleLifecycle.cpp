@@ -3200,8 +3200,32 @@ namespace
               "BO-33 槽位复用不得以 fence 槽替代命令的提交凭据");
         Check(CountOccurrences(cull, "cull_submit_tokens_[i] = vk::GpuSubmissionToken{};") == 1,
               "BO-33 关闭收尾必须清零全部槽位凭据");
-        Check(CountOccurrences(cull, "cull_submit_tokens_[batch_slot] = vk::GpuSubmissionToken{};") == 1,
-              "BO-33 提交失败必须清零该槽位凭据");
+        Check(CountOccurrences(cull, "cull_submit_tokens_[batch_slot] = vk::GpuSubmissionToken{};") == 2,
+              "BO-33 确定未提交/未知冻结都必须以无效凭据阻止槽位复用");
+
+        // 33g：R1-G 录制期 CPU 状态只能按真实提交事实收敛。
+        Check(SegmentContains(cull, "void GPUCullSystem::NotifyMainCullSubmitStatus(",
+                              "bool GPUCullSystem::BindModelBatchGpuOutput(",
+                              "if (status == vk::SyncSubmitStatus::Failed || status == vk::SyncSubmitStatus::Unknown)")
+              && SegmentContains(cull, "void GPUCullSystem::NotifyMainCullSubmitStatus(",
+                              "bool GPUCullSystem::BindModelBatchGpuOutput(",
+                              "cluster_lod_.CommitSubmission(status);")
+              && SegmentContains(cull, "void GPUCullSystem::NotifyMainCullSubmitStatus(",
+                              "bool GPUCullSystem::BindModelBatchGpuOutput(",
+                              "if (model_batch_history_backup_valid_)"),
+              "BO-33 主 cull 三态回调必须提交/撤销历史并冻结未知");
+        Check(CountOccurrences(cull, "custom_data_out_seed_pending_ = true;") == 2
+              && CountOccurrences(cull, "bone_offset_out_seed_pending_ = true;") == 2,
+              "BO-33 主/阴影一次性种子录制期只记 pending");
+        Check(CountOccurrences(cull, "cull_queue_->SubmitDetailed(cmd, nullptr, 0, nullptr, 0)") == 1
+              && SegmentContains(cull, "const vk::SubmitResult submit_result =",
+                                 "cull_cmd_fence_slots_[batch_slot]=submit_fence_slot;",
+                                 "if(submit_result.IsDeterministicNotSubmitted())"),
+              "BO-33 阴影提交必须区分确定未提交与未知/失败");
+        Check(SegmentContains(cull, "if (!custom_data_out_seeded_ && !custom_data_out_seed_pending_ && custom_data_out_buffer_)",
+                              "if (!bone_offset_out_seeded_ && !bone_offset_out_seed_pending_ && bone_offset_out_buffer_)",
+                              "custom_data_out_seed_pending_ = true;"),
+              "BO-33 种子重录必须防止重复充填并在提交后提交标记");
 
         // 33f：End / Submit 失败必须走丢弃协议并点名原因（不留悬挂用途）。
         Check(CountOccurrences(cull, "cmd->RequestUseDiscard(\"cull-end-failed\");") == 1,
@@ -3636,6 +3660,10 @@ namespace
               "CG-2 剔除两条派发路径都必须登记用途");
         Check(CountOccurrences(cull_sys, "bool GPUCullSystem::RecordCullDispatchUses(") == 1,
               "CG-2 剔除用途登记必须只有一份实现");
+        Check(CountOccurrences(wr, "CommitPartHistoryFrameStatus(queue_status)") == 1
+              && CountOccurrences(wr, "NotifyMainCullSubmitStatus(vk::SyncSubmitStatus::Submitted)") == 1
+              && CountOccurrences(wr, "FreezeModelBatchDemandFeedbackSubmission()") == 2,
+              "CG-2 主帧三态队列结果必须驱动历史/反馈票据/主 cull 提交状态");
 
         // CG-3：渲染目标家族走事务引用取得（不是 RecordResourceUse），计数同样钉死。
         Check(CountOccurrences(rtd, "tx.AcquireResource(MakeAttachmentResourceIdentity(") == 2,

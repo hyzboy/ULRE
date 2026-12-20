@@ -28,6 +28,7 @@
 #include <hgl/ecs/support/cull/HZBDiagnosticHistoryGate.h>
 #include <hgl/vk/VkFwd.h>
 #include <hgl/vk/VKSubmissionToken.h>
+#include <hgl/vk/VKSyncTrace.h>
 
 namespace hgl::scene
 {
@@ -420,8 +421,12 @@ namespace hgl::ecs
         /// Returns false on invalidation, frame/pass mismatch or an unprepared region.
         bool GetModelBatchGpuDrawSource(uint32_t pass_index, uint32_t entity_index,
                                         ModelBatchGpuDrawSource &out) const;
-        /// Commit or discard the read/write history swap after the main cull
-        /// command buffer's real queue submission result is known.
+        /// 主 cull 的真实队列提交三态：Submitted 提交历史相位/一次性种子；
+        /// NotSubmitted 撤销录制期临时状态；Failed/Unknown 冻结不猜、不取消未明预留。
+        void NotifyMainCullSubmitStatus(vk::SyncSubmitStatus status);
+        bool IsCullCpuStateFrozen() const { return cull_submission_unknown_; }
+        bool IsModelBatchHistoryFrozen() const { return model_batch_history_frozen_; }
+        /// 兼容旧调用：true=Submitted；false=确定未提交（用于显式回滚/测试注入）。
         void NotifyMainCullSubmitted(bool submission_succeeded);
         /// Writes the reservation's GPU addresses into the extension row for
         /// entity_index and sets the HasExtension flag. Rejects invalid pass,
@@ -493,6 +498,7 @@ namespace hgl::ecs
         /// Submission result hook from the main frame submit path.
         void CommitModelBatchDemandFeedbackSubmitted(const vk::GpuSubmissionToken &token);
         void CancelModelBatchDemandFeedbackSubmission();
+        void FreezeModelBatchDemandFeedbackSubmission();
         /// Diagnostic readback of one classify decision written by the GPU.
         bool ReadbackModelBatchDecision(uint32_t slot, uint32_t pass, uint32_t index,
                                         scene::ModelBatchDecision &out) const;
@@ -682,6 +688,7 @@ namespace hgl::ecs
         /// ⇒ 旁路帧只失效历史、不发布新历史。
         static bool ShouldPublishPartHistory(::hgl::mtl::DebugViewMode mode);
         bool CommitPartHistoryFrame(bool submission_succeeded);
+        bool CommitPartHistoryFrameStatus(vk::SyncSubmitStatus status);
         bool MarkPartHistoryWriteContentsProduced();
         bool IsPartHistoryValid() const { return part_history_buffer_.IsHistoryValid(); }
         uint32_t GetPartHistoryReadIndex() const { return part_history_buffer_.GetReadIndex(); }
@@ -989,9 +996,13 @@ namespace hgl::ecs
             bool valid = false;
         };
         ModelBatchHistoryView model_batch_history_views_[kArenaPasses][kModelBatchHistoryViewSlots];
+        ModelBatchHistoryView model_batch_history_views_backup_[kArenaPasses][kModelBatchHistoryViewSlots];
+        bool model_batch_history_backup_valid_ = false;
+        bool model_batch_history_frozen_ = false;
         bool model_batch_history_slot_used_[kArenaPasses][kModelBatchHistoryViewSlots] = {};
         bool model_batch_history_commit_ready_[kArenaPasses] = {};
         uint64_t model_batch_history_use_serial_ = 0u;
+        uint64_t model_batch_history_backup_serial_ = 0u;
         uint32_t AcquireModelBatchHistoryView(uint32_t pass, uint64_t view_identity);
         void ClearModelBatchHistoryState();
         vk::Buffer *model_batch_history_buffer_ = nullptr;
@@ -1014,6 +1025,7 @@ namespace hgl::ecs
             Recording = 1,
             InFlight = 2,
             Ready = 3,
+            Unknown = 4,   ///< 提交结果不明确：冻结槽位，不回收也不交付
         };
         struct ModelBatchDemandFeedbackSlot
         {
@@ -1101,6 +1113,9 @@ namespace hgl::ecs
         /// 所以首帧派发时把整表充填成 1.0，使「没写过」= 中性色而不是黑色。
         bool custom_data_out_seeded_ = false;
         bool bone_offset_out_seeded_ = false;
+        bool custom_data_out_seed_pending_ = false;
+        bool bone_offset_out_seed_pending_ = false;
+        bool cull_submission_unknown_ = false;
 
         // ── 派发资源（T3g：生命周期一次化，修每帧 new 队列/命令缓冲的泄漏）──
         // 队列一份：fence 环深度 = 帧槽数（Queue::Submit 自动轮转 fence）；

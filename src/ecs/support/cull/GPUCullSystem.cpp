@@ -299,8 +299,14 @@ namespace hgl::ecs
         history_visibility_buffer_.Invalidate();
         custom_data_out_addr_ = 0;
         custom_data_out_seeded_ = false;
+        custom_data_out_seed_pending_ = false;
         bone_offset_out_addr_ = 0;
         bone_offset_out_seeded_ = false;
+        bone_offset_out_seed_pending_ = false;
+        cull_submission_unknown_ = false;
+        model_batch_history_frozen_ = false;
+        model_batch_history_backup_valid_ = false;
+        model_batch_history_backup_serial_ = 0u;
         retire_buffer(batch_tag_buffer_, batch_tag_handle_, "batch-tags");
         retire_buffer(batch_info_buffer_, batch_info_handle_, "batch-info");
         retire_buffer(batch_counter_buffer_, batch_counter_handle_, "batch-counters");
@@ -1189,6 +1195,13 @@ namespace hgl::ecs
 
     bool GPUCullSystem::CommitPartHistoryFrame(const bool submission_succeeded)
     {
+        return CommitPartHistoryFrameStatus(submission_succeeded
+            ? vk::SyncSubmitStatus::Submitted
+            : vk::SyncSubmitStatus::NotSubmitted);
+    }
+
+    bool GPUCullSystem::CommitPartHistoryFrameStatus(const vk::SyncSubmitStatus status)
+    {
 #if ULRE_ENABLE_DEBUG_VIEW
         if(!ShouldPublishPartHistory(vk::DebugViewState::GetRequestedMode()))
         {
@@ -1196,8 +1209,7 @@ namespace hgl::ecs
             return true;
         }
 #endif
-
-        return part_history_buffer_.CommitFrame(submission_succeeded);
+        return part_history_buffer_.CommitFrameStatus(status);
     }
 
     bool GPUCullSystem::MarkPartHistoryWriteContentsProduced()
@@ -2910,6 +2922,15 @@ namespace hgl::ecs
         const uint32_t last = (pass_index == UINT32_MAX) ? kArenaPasses - 1u : pass_index;
         if (first >= kArenaPasses)
             return;
+        if (!model_batch_history_frozen_ && !model_batch_history_backup_valid_)
+        {
+            // 在首帧参数装配改动历史视图之前保存事务快照；确定未提交时完整还原。
+            for (uint32_t p = 0u; p < kArenaPasses; ++p)
+                for (uint32_t s = 0u; s < kModelBatchHistoryViewSlots; ++s)
+                    model_batch_history_views_backup_[p][s] = model_batch_history_views_[p][s];
+            model_batch_history_backup_serial_ = model_batch_history_use_serial_;
+            model_batch_history_backup_valid_ = true;
+        }
         for (uint32_t p = first; p <= last && p < kArenaPasses; ++p)
         {
             model_batch_descs_[p].Resize(static_cast<int>(scene::kModelExpansionBatchDescCount));
@@ -3085,7 +3106,8 @@ namespace hgl::ecs
 
     uint32_t GPUCullSystem::AcquireModelBatchHistoryView(const uint32_t pass, const uint64_t view_identity)
     {
-        if (pass >= kArenaPasses || view_identity == 0u)
+        if (pass >= kArenaPasses || view_identity == 0u
+         || model_batch_history_frozen_ || cull_submission_unknown_)
             return UINT32_MAX;
         ++model_batch_history_use_serial_;
         if (model_batch_history_use_serial_ == 0u)
@@ -3127,18 +3149,81 @@ namespace hgl::ecs
             for (uint32_t s = 0u; s < kModelBatchHistoryViewSlots; ++s)
             {
                 model_batch_history_views_[p][s] = ModelBatchHistoryView{};
+                model_batch_history_views_backup_[p][s] = ModelBatchHistoryView{};
                 model_batch_history_slot_used_[p][s] = false;
             }
             model_batch_history_commit_ready_[p] = false;
         }
         model_batch_history_use_serial_ = 0u;
+        model_batch_history_backup_serial_ = 0u;
+        model_batch_history_backup_valid_ = false;
+        model_batch_history_frozen_ = false;
     }
 
     void GPUCullSystem::NotifyMainCullSubmitted(const bool submission_succeeded)
     {
+        NotifyMainCullSubmitStatus(submission_succeeded
+            ? vk::SyncSubmitStatus::Submitted
+            : vk::SyncSubmitStatus::NotSubmitted);
+    }
+
+    void GPUCullSystem::NotifyMainCullSubmitStatus(const vk::SyncSubmitStatus status)
+    {
+        if (cull_submission_unknown_ || model_batch_history_frozen_)
+            return;
+
+        if (status == vk::SyncSubmitStatus::Failed || status == vk::SyncSubmitStatus::Unknown)
+        {
+            // Failed/Unknown：驱动可能已执行。冻结所有 CPU 侧“下一帧复用”状态：
+            // 不提交相位、不撤销预留、不清种子/绑定；后续录制必须拒绝，直到关闭重建。
+            cull_submission_unknown_ = true;
+            model_batch_history_frozen_ = true;
+            cluster_lod_.CommitSubmission(status);
+            return;
+        }
+
+        const bool submitted = (status == vk::SyncSubmitStatus::Submitted);
+        const bool not_submitted = (status == vk::SyncSubmitStatus::NotSubmitted);
+        if (!submitted && !not_submitted)
+            return;
+
+        if (submitted)
+        {
+            if (custom_data_out_seed_pending_)
+            {
+                custom_data_out_seeded_ = true;
+                custom_data_out_seed_pending_ = false;
+            }
+            if (bone_offset_out_seed_pending_)
+            {
+                bone_offset_out_seeded_ = true;
+                bone_offset_out_seed_pending_ = false;
+            }
+        }
+        else
+        {
+            // 确定未提交：本次录制从未在 GPU 执行，撤销一次性种子 pending。
+            custom_data_out_seed_pending_ = false;
+            bone_offset_out_seed_pending_ = false;
+        }
+
+        cluster_lod_.CommitSubmission(status);
+
+        if (model_batch_history_backup_valid_)
+        {
+            if (not_submitted)
+            {
+                for (uint32_t p = 0u; p < kArenaPasses; ++p)
+                    for (uint32_t s = 0u; s < kModelBatchHistoryViewSlots; ++s)
+                        model_batch_history_views_[p][s] = model_batch_history_views_backup_[p][s];
+                model_batch_history_use_serial_ = model_batch_history_backup_serial_;
+            }
+            model_batch_history_backup_valid_ = false;
+        }
+
         for (uint32_t p = 0u; p < kArenaPasses; ++p)
         {
-            const bool commit = submission_succeeded && model_batch_history_commit_ready_[p];
+            const bool commit = submitted && model_batch_history_commit_ready_[p];
             if (commit)
             {
                 for (uint32_t s = 0u; s < kModelBatchHistoryViewSlots; ++s)
@@ -3148,7 +3233,7 @@ namespace hgl::ecs
             for (uint32_t s = 0u; s < kModelBatchHistoryViewSlots; ++s)
                 model_batch_history_slot_used_[p][s] = false;
             model_batch_history_commit_ready_[p] = false;
-            if (!submission_succeeded)
+            if (not_submitted)
             {
                 if (model_batch_gpu_bindings_[p].GetCount() ==
                     static_cast<int>(scene::kModelExpansionBatchDescCount))
@@ -4068,7 +4153,17 @@ namespace hgl::ecs
         if (ring_slot >= scene::impostor::kImpostorDemandFeedbackRingSlots)
             return;
         ModelBatchDemandFeedbackSlot &slot = model_batch_demand_feedback_slots_[ring_slot];
-        if (!token.IsValid() || slot.state != DemandFeedbackSlotState::Recording)
+        if (!token.IsValid())
+        {
+            // 没有真实凭据就无法证明提交事实：保留槽位并冻结，不猜成功也不回滚。
+            if (slot.state == DemandFeedbackSlotState::Recording)
+            {
+                slot.state = DemandFeedbackSlotState::Unknown;
+                slot.token.Reset();
+            }
+            return;
+        }
+        if (slot.state != DemandFeedbackSlotState::Recording)
         {
             slot = ModelBatchDemandFeedbackSlot{};
             return;
@@ -4086,6 +4181,19 @@ namespace hgl::ecs
             model_batch_demand_feedback_slots_[ring_slot] = ModelBatchDemandFeedbackSlot{};
     }
 
+    void GPUCullSystem::FreezeModelBatchDemandFeedbackSubmission()
+    {
+        const uint32_t ring_slot = model_batch_demand_feedback_recording_slot_;
+        model_batch_demand_feedback_recording_slot_ = UINT32_MAX;
+        if (ring_slot < scene::impostor::kImpostorDemandFeedbackRingSlots
+         && model_batch_demand_feedback_slots_[ring_slot].state == DemandFeedbackSlotState::Recording)
+        {
+            ModelBatchDemandFeedbackSlot &slot = model_batch_demand_feedback_slots_[ring_slot];
+            slot.state = DemandFeedbackSlotState::Unknown;
+            slot.token.Reset();
+        }
+    }
+
     void GPUCullSystem::InvalidateModelBatchPassExtensions(const uint32_t pass_index)
     {
         if (pass_index >= kArenaPasses)
@@ -4101,6 +4209,11 @@ namespace hgl::ecs
         if (!cmd || !model_batch_output_ready_
          || slot >= kCullSubmissionSlots || pass >= kArenaPasses)
             return false;
+        if (cull_submission_unknown_ || model_batch_history_frozen_)
+        {
+            InvalidateModelBatchPassExtensions(pass);
+            return false;
+        }
         model_batch_history_commit_ready_[pass] = false;
 
         if (model_batch_params_upload_failed_[pass])
@@ -4854,6 +4967,11 @@ namespace hgl::ecs
             MLogErrorF(ECSCull,"[GPUCullSystem] inline cull requires an active RenderCmdBuffer");
             return false;
         }
+        if(cull_submission_unknown_ || model_batch_history_frozen_)
+        {
+            MLogErrorF(ECSCull,"[GPUCullSystem] refusing main cull recording: previous submission outcome unknown");
+            return false;
+        }
 
         if(!EnsureInitialized() || !context_ || !device_ || !compute_pipeline_)
             return false;
@@ -5010,7 +5128,7 @@ namespace hgl::ecs
                                       work_item_count_offset, sizeof(uint32_t) * 2u);
         }
 
-        if(!custom_data_out_seeded_ && custom_data_out_buffer_)
+        if(!custom_data_out_seeded_ && !custom_data_out_seed_pending_ && custom_data_out_buffer_)
         {
             const VkDeviceSize custom_rows_bytes = CullCustomRowsBytes();
             cmd->FillBuffer(buffer_manager_->GetDeviceVkBuffer(custom_data_out_handle_), 0, custom_rows_bytes,
@@ -5022,10 +5140,11 @@ namespace hgl::ecs
                                       VK_ACCESS_2_TRANSFER_WRITE_BIT,
                                       VK_ACCESS_2_SHADER_READ_BIT,
                                       0, custom_rows_bytes);
-            custom_data_out_seeded_ = true;
+            // R1-G：录制期只记 pending；真实提交后才置 seeded，未提交则撤销重做。
+            custom_data_out_seed_pending_ = true;
         }
 
-        if(!bone_offset_out_seeded_ && bone_offset_out_buffer_)
+        if(!bone_offset_out_seeded_ && !bone_offset_out_seed_pending_ && bone_offset_out_buffer_)
         {
             const VkDeviceSize bone_rows_bytes = CullBoneOffsetRowsBytes();
             cmd->FillBuffer(buffer_manager_->GetDeviceVkBuffer(bone_offset_out_handle_), 0, bone_rows_bytes, 0u);
@@ -5036,7 +5155,7 @@ namespace hgl::ecs
                                       VK_ACCESS_2_TRANSFER_WRITE_BIT,
                                       VK_ACCESS_2_SHADER_READ_BIT,
                                       0, bone_rows_bytes);
-            bone_offset_out_seeded_ = true;
+            bone_offset_out_seed_pending_ = true;
         }
 
         const uint32_t diagnostic_capacity = GetCullDiagnosticRecordCapacity();
@@ -5211,6 +5330,11 @@ namespace hgl::ecs
             return;
 
         if (!context_ || !device_ || !compute_pipeline_) return;
+        if (cull_submission_unknown_)
+        {
+            MLogErrorF(ECSCull,"[GPUCullSystem] refusing shadow cull recording: previous submission outcome unknown");
+            return;
+        }
 
         // 获取实体表（返回引用）
         const auto& entity_table = context_->EntityRenderState().EntityGPU();
@@ -5538,23 +5662,29 @@ namespace hgl::ecs
         // 未写过行的实例是常态：CPU 驱动绘制的管线（线条 / 文字 / 天空盒 / 精灵）
         // 都是 `first_instance = 0` ⇒ `gl_InstanceIndex` 恒 0 ⇒ 一律读第 0 行。
         // 所以只充填一次，之后各行由剔除着色器按实体覆盖，未覆盖的保持中性色。
-        if (!custom_data_out_seeded_ && custom_data_out_buffer_)
+        if (!custom_data_out_seeded_ && !custom_data_out_seed_pending_ && custom_data_out_buffer_)
         {
             const VkDeviceSize custom_rows_bytes = CullCustomRowsBytes();
             if(!RequireComputeUse(cmd,buffer_manager_,custom_data_out_handle_,vk::ResourceUsage::Write).Ok())
+            {
                 MLogErrorF(ECSCull,"[GPUCullSystem] shadow custom-data seed use rejected");
-            // 0x3F800000 = float 1.0f 的位模式；FillBuffer 按 4B 重复 ⇒ 每行 (1,1,1,1)。
-            cmd->FillBuffer(buffer_manager_->GetDeviceVkBuffer(custom_data_out_handle_), 0, custom_rows_bytes, 0x3F800000u);
-            cmd->BufferMemoryBarrier2(buffer_manager_->GetDeviceVkBuffer(custom_data_out_handle_),
-                                      VK_PIPELINE_STAGE_2_TRANSFER_BIT,
-                                      VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT
-                                          | VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT,
-                                      VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                                      VK_ACCESS_2_SHADER_READ_BIT);
-            custom_data_out_seeded_ = true;
+            }
+            else
+            {
+                // 0x3F800000 = float 1.0f 的位模式；FillBuffer 按 4B 重复 ⇒ 每行 (1,1,1,1)。
+                cmd->FillBuffer(buffer_manager_->GetDeviceVkBuffer(custom_data_out_handle_), 0, custom_rows_bytes, 0x3F800000u);
+                cmd->BufferMemoryBarrier2(buffer_manager_->GetDeviceVkBuffer(custom_data_out_handle_),
+                                          VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                                          VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT
+                                              | VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT,
+                                          VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                                          VK_ACCESS_2_SHADER_READ_BIT);
+                // R1-G：录制期只记 pending；独立 ShadowCull 提交成功后由提交路径置 seeded。
+                custom_data_out_seed_pending_ = true;
+            }
         }
 
-        if (!bone_offset_out_seeded_ && bone_offset_out_buffer_)
+        if (!bone_offset_out_seeded_ && !bone_offset_out_seed_pending_ && bone_offset_out_buffer_)
         {
             const VkDeviceSize bone_rows_bytes = CullBoneOffsetRowsBytes();
             cmd->FillBuffer(buffer_manager_->GetDeviceVkBuffer(bone_offset_out_handle_), 0, bone_rows_bytes, 0u);
@@ -5564,7 +5694,7 @@ namespace hgl::ecs
                                           | VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT,
                                       VK_ACCESS_2_TRANSFER_WRITE_BIT,
                                       VK_ACCESS_2_SHADER_READ_BIT);
-            bone_offset_out_seeded_ = true;
+            bone_offset_out_seed_pending_ = true;
         }
 
 #if ULRE_ENABLE_DEBUG_BRIDGE
@@ -5690,6 +5820,9 @@ namespace hgl::ecs
             // 永久悬挂，下次 WaitForCullSlot 会拒绝重录（与 GpuUploadQueue 同一口径）。
             cmd->RequestUseDiscard("cull-end-failed");
             cmd->ConfirmUseDiscard("cull-end-failed");
+            // 确定未提交/录制失败：撤销本次录制期一次性种子 pending。
+            custom_data_out_seed_pending_ = false;
+            bone_offset_out_seed_pending_ = false;
 #if ULRE_ENABLE_DEBUG_BRIDGE
             if(draw_count_capture_id_)
                 vk::DebugCaptureQueue::FailQueued(draw_count_capture_id_,"submission_failed");
@@ -5701,10 +5834,13 @@ namespace hgl::ecs
         // 提交即返回（T3g：删 WaitLastSubmitFence——旧版每帧同步等待 = 流水线自杀；
         // 生产路径不需要 CPU 侧知道结果，接管 guard 用 dispatch_count_ 纯 CPU 判据）
         const uint32_t submit_fence_slot=cull_queue_->GetCurrentFenceIndex();
-        vk::GpuSubmissionToken cull_token;
-        if(!cull_queue_->Submit(cmd, nullptr, 0, nullptr, 0, &cull_token))
+        const vk::SubmitResult submit_result =
+            cull_queue_->SubmitDetailed(cmd, nullptr, 0, nullptr, 0);
+        if(!submit_result.IsSubmitted())
         {
-            MLogErrorF(ECSCull,"[GPUCullSystem] command buffer submit failed frame={} slot={} cmd={:p} dispatch_count={}",
+            MLogErrorF(ECSCull,"[GPUCullSystem] command buffer submit not accepted status={} reason={} frame={} slot={} cmd={:p} dispatch_count={}",
+                      vk::SubmitStatusName(submit_result.status),
+                      submit_result.reason ? submit_result.reason : "-",
                       frame_slot,batch_slot,(void*)(VkCommandBuffer)*cmd,
                       static_cast<unsigned long long>(dispatch_count_));
 #if ULRE_ENABLE_DEBUG_BRIDGE
@@ -5713,19 +5849,46 @@ namespace hgl::ecs
             vk::DebugSnapshotGPU::OnSubmit(cmd,cull_queue_,false);
             vk::DebugSnapshotGPU::EndFrame(snapshot_token);
 #endif
-            // 未提交成功 ⇒ 用途没有对应的在飞提交，丢弃以免阻塞后续重录。
-            cmd->RequestUseDiscard("cull-submit-failed");
-            cmd->ConfirmUseDiscard("cull-submit-failed");
-            cull_submit_tokens_[batch_slot] = vk::GpuSubmissionToken{};
-            cull_cmd_submitted_[batch_slot] = false;
+            if(submit_result.IsDeterministicNotSubmitted())
+            {
+                // 驱动调用确定未发生：用途没有对应的在飞提交，丢弃以免阻塞后续重录；
+                // 本次一次性种子 pending 撤销，下一帧重做。
+                cmd->RequestUseDiscard("cull-submit-failed");
+                cmd->ConfirmUseDiscard("cull-submit-failed");
+                cull_submit_tokens_[batch_slot] = vk::GpuSubmissionToken{};
+                cull_cmd_submitted_[batch_slot] = false;
+                custom_data_out_seed_pending_ = false;
+                bone_offset_out_seed_pending_ = false;
+            }
+            else
+            {
+                // Failed/Unknown：驱动可能已执行。不丢弃用途、不撤销种子、不猜提交结果；
+                // 槽保持占用（无效 token ⇒ WaitForCullSlot 必拒绝复用），并冻结后续录制。
+                cull_submission_unknown_ = true;
+                cull_cmd_submitted_[batch_slot] = true;
+                cull_cmd_fence_slots_[batch_slot] = submit_fence_slot;
+                cull_submit_tokens_[batch_slot] = vk::GpuSubmissionToken{};
+            }
             return;
         }
+        const vk::GpuSubmissionToken cull_token = submit_result.token;
         cull_cmd_fence_slots_[batch_slot]=submit_fence_slot;
         cull_cmd_submitted_[batch_slot]=true;
         // rh6-compute：保存提交凭据。槽位复用（WaitForCullSlot）时用它向 use set
         // 回报完成，使被保活的缓冲随轮转自然释放——旧代码把 token 丢在局部变量里，
         // 用途因此永不收敛。
         cull_submit_tokens_[batch_slot]=cull_token;
+        // R1-G：只有真实提交成功才提交一次性种子标记。
+        if(custom_data_out_seed_pending_)
+        {
+            custom_data_out_seeded_ = true;
+            custom_data_out_seed_pending_ = false;
+        }
+        if(bone_offset_out_seed_pending_)
+        {
+            bone_offset_out_seeded_ = true;
+            bone_offset_out_seed_pending_ = false;
+        }
         // P3：独立 ShadowCull 提交证据绑定 + 嵌套作用域收口（外层帧上下文由 runner 统一收口）。
 #if ULRE_ENABLE_DEBUG_BRIDGE
         vk::DebugSnapshotGPU::OnSubmit(cmd,cull_queue_,true,&cull_token);

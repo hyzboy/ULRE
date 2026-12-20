@@ -1,6 +1,7 @@
 #pragma once
 
 #include <hgl/vk/VK.h>
+#include <hgl/vk/VKSyncTrace.h>
 #include <hgl/core/ResourceHandle.h>
 #include <cstddef>
 #include <cstdint>
@@ -81,6 +82,9 @@ namespace hgl::ecs
         bool RecordClearWriteBuffer(vk::RenderCmdBuffer *cmd);
         bool MarkWriteContentsProduced();
         bool CommitFrame(bool submission_succeeded);
+        /// 三态提交：Submitted 提交相位；NotSubmitted 撤销本录制；Failed/Unknown 冻结不猜。
+        bool CommitFrameStatus(vk::SyncSubmitStatus status);
+        bool IsFrozen() const { return frozen_; }
         void Invalidate();
 
         bool IsInitialized() const { return initialized_; }
@@ -152,5 +156,6 @@ namespace hgl::ecs
         bool initialized_ = false;
         bool write_buffer_cleared_ = false;
         bool write_contents_produced_ = false;
+        bool frozen_ = false;
     };
 }

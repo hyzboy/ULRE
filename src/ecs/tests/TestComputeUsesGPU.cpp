@@ -49,6 +49,9 @@
 #include <hgl/core/ResourceDomain.h>
 #include <hgl/vk/buffer/IndirectCommandBuffer.h>
 #include <hgl/ecs/support/cull/CullComputeUse.h>
+#include <hgl/ecs/support/cull/GPUCullSystem.h>
+#include <hgl/ecs/support/cull/ClusterLodSelection.h>
+#include <hgl/ecs/support/cull/PartHistoryVisibilityBuffer.h>
 #include <hgl/platform/Window.h>
 #include <hgl/time/Time.h>
 #include <hgl/type/Smart.h>
@@ -96,6 +99,46 @@ namespace
     bool ReasonIs(const FrameDiag &diag, const char *expect)
     {
         return diag.reason == expect || AnsiString(diag.reason) == AnsiString(expect);
+    }
+
+    // R1-G：录制期 CPU 状态的三态收敛（无需设备的纯状态检查）。
+    void PhaseCullCpuSubmissionStateContract()
+    {
+        {
+            hgl::ecs::GPUCullSystem cull;
+            Check(!cull.IsCullCpuStateFrozen() && !cull.IsModelBatchHistoryFrozen(),
+                  "R1-G 初始 cull CPU 状态不得冻结");
+            cull.NotifyMainCullSubmitStatus(vk::SyncSubmitStatus::Submitted);
+            Check(!cull.IsCullCpuStateFrozen() && !cull.IsModelBatchHistoryFrozen(),
+                  "R1-G 提交成功回调不得冻结状态");
+            cull.NotifyMainCullSubmitStatus(vk::SyncSubmitStatus::Unknown);
+            Check(cull.IsCullCpuStateFrozen() && cull.IsModelBatchHistoryFrozen(),
+                  "R1-G 未知提交必须冻结 cull/历史 CPU 状态");
+            cull.NotifyMainCullSubmitted(false);
+            Check(cull.IsCullCpuStateFrozen() && cull.IsModelBatchHistoryFrozen(),
+                  "R1-G 冻结后的迟到/重复回调不得解冻或回滚");
+        }
+        {
+            hgl::ecs::ClusterLodSelection selection;
+            selection.CommitSubmission(vk::SyncSubmitStatus::NotSubmitted);
+            Check(!selection.IsFrozen(), "R1-G ClusterLOD 确定未提交可重录且不冻结");
+            selection.CommitSubmission(vk::SyncSubmitStatus::Submitted);
+            Check(!selection.IsFrozen(), "R1-G ClusterLOD 提交成功不冻结");
+            selection.CommitSubmission(vk::SyncSubmitStatus::Unknown);
+            Check(selection.IsFrozen() && !selection.Prepare(nullptr, 0u, false),
+                  "R1-G ClusterLOD 未知提交冻结并拒绝下次复用");
+        }
+        {
+            hgl::ecs::PartHistoryVisibilityBuffer history;
+            (void)history.CommitFrameStatus(vk::SyncSubmitStatus::NotSubmitted);
+            Check(!history.IsFrozen(), "R1-G PartHistory 确定未提交可重录且不冻结");
+            Check(history.CommitFrameStatus(vk::SyncSubmitStatus::Submitted) && !history.IsFrozen(),
+                  "R1-G PartHistory 提交成功保持可用");
+            Check(history.CommitFrameStatus(vk::SyncSubmitStatus::Unknown) && history.IsFrozen(),
+                  "R1-G PartHistory 未知提交必须冻结");
+            Check(!history.RecordClearWriteBuffer(nullptr) && !history.MarkWriteContentsProduced(),
+                  "R1-G 冻结后的 PartHistory 必须拒绝清除/发布");
+        }
     }
 
     constexpr uint32_t kBytes = 256u;
@@ -940,6 +983,8 @@ namespace
 int main()
 {
     hgl::logger::InitLogger(OS_TEXT("TestComputeUsesGPU"));
+
+    PhaseCullCpuSubmissionStateContract();
 
     Fixture f;
     if (!f.Setup())
