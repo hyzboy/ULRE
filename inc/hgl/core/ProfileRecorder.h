@@ -23,6 +23,7 @@ namespace hgl::profile
         bool active = false;
         bool sealed = false;
         uint64 next_span_id = 1;
+        uint64 next_value_sequence = 1;
 
         ValueArray<ProfileSpan> spans;
         ValueArray<ProfileValue> values;
@@ -74,6 +75,7 @@ namespace hgl::profile
             active = true;
             sealed = false;
             next_span_id = 1;
+            next_value_sequence = 1;
             spans.Clear();
             values.Clear();
             spans.Reserve(static_cast<int>(policy.budget.max_cpu_spans_per_frame));
@@ -196,6 +198,7 @@ namespace hgl::profile
             record.context = context;
             record.metric = metric;
             record.value = value;
+            record.sequence = next_value_sequence++;
             record.status = status;
             values.Add(record);
             return true;

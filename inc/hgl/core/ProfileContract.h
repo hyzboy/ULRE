@@ -165,7 +165,7 @@ namespace hgl::profile
     enum class SampleReason : uint8
     {
         None, Capacity, Unavailable, UnsupportedSource, MissingSubmission,
-        Cancelled, InvalidTiming, BackendError
+        Cancelled, InvalidTiming, BackendError, Overflow, Conflict
     };
 
     struct SampleStatus
@@ -208,6 +208,7 @@ namespace hgl::profile
         SpanContext context;
         MetricID metric = 0;
         uint64 value = 0;
+        uint64 sequence = 0;  ///< Per-producer write sequence; ties between lanes break by lane.
         SampleStatus status;
     };
 
