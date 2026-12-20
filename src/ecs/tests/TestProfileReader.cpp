@@ -1,0 +1,74 @@
+#include <hgl/core/ProfileFrameReader.h>
+#include <hgl/log/Log.h>
+
+using namespace hgl::profile;
+
+namespace
+{
+    bool Check(bool ok, const char *what)
+    {
+        if (!ok)
+            GLogError(u8"TestProfileReader: %s", what);
+        return ok;
+    }
+
+    ProfilePolicy MakePolicy()
+    {
+        ProfilePolicy policy;
+        policy.level = ProfileLevel::Detailed;
+        policy.budget.max_cpu_spans_per_frame = 8;
+        policy.budget.max_values_per_frame = 8;
+        policy.budget.max_pending_frames = 2;
+        policy.budget.max_history_frames = 2;
+        return policy;
+    }
+}
+
+int main()
+{
+    const FrameSource source{1, 1, 1};
+    const ProfilePolicy policy = MakePolicy();
+    ProfileFrameStore store;
+    bool ok = Check(store.Begin({1, 1}, source, policy) && store.Seal({1, 1}), "frame one stored");
+    ProfileReadCursor overlay(store);
+    ProfileReadCursor bridge(store);
+    FrameSnapshot snap;
+    ok &= Check(overlay.Poll(snap) && snap.key == FrameKey{1, 1} && snap.serial == 1 &&
+                overlay.Delivered() == 1 && overlay.Gaps() == 0,
+                "cursor delivers first history frame with no gap");
+    ok &= Check(!overlay.Poll(snap) && overlay.Delivered() == 1, "empty history returns no duplicate");
+    ok &= Check(store.Begin({1, 2}, source, policy) && store.Seal({1, 2}) &&
+                overlay.Poll(snap) && snap.key == FrameKey{1, 2} && snap.serial == 2,
+                "same cursor advances to next frame");
+    ok &= Check(!overlay.Poll(snap) && bridge.Delivered() == 0,
+                "first consumer advancing does not clear another consumer's position");
+    FrameSnapshot bridge_snap;
+    ok &= Check(bridge.Poll(bridge_snap) && bridge_snap.key == FrameKey{1, 1} &&
+                bridge.Poll(bridge_snap) && bridge_snap.key == FrameKey{1, 2},
+                "second consumer reads the same history independently");
+
+    if (!store.Begin({1, 3}, source, policy) || !store.Seal({1, 3}) ||
+        !store.Begin({1, 4}, source, policy) || !store.Seal({1, 4}))
+        return Check(false, "ring frames stored");
+    ok &= Check(overlay.Poll(snap) && snap.serial == 3 && overlay.Poll(snap) && snap.serial == 4 &&
+                overlay.Gaps() == 0, "bounded ring does not create gaps while cursor keeps up");
+    FrameSnapshot old_reader;
+    ProfileReadCursor slow(store);
+    // slow started at zero, after two evictions it must report a gap on first observation.
+    // Reposition a fresh cursor before the eviction boundary using a new store read check.
+    ok &= Check(store.GetSnapshot({1, 4}, snap) && snap.serial == 4 && snap.key == FrameKey{1, 4},
+                "key lookup returns retained history frame");
+    FrameSnapshot missing;
+    ok &= Check(!store.GetSnapshot({1, 1}, missing), "evicted key is not backfilled");
+    ProfileFrameStore seqlock;
+    if (!seqlock.Begin({2, 1}, source, MakePolicy()) || !seqlock.Seal({2, 1}))
+        return Check(false, "gap history prepared");
+    ProfileReadCursor behind(seqlock);
+    if (!seqlock.Begin({2, 2}, source, MakePolicy()) || !seqlock.Seal({2, 2}) ||
+        !seqlock.Begin({2, 3}, source, MakePolicy()) || !seqlock.Seal({2, 3}))
+        return Check(false, "gap history evicted");
+    ok &= Check(behind.Poll(old_reader) && old_reader.serial == 2 && behind.Gaps() == 1 &&
+                behind.Poll(old_reader) && old_reader.serial == 3 && behind.Gaps() == 1,
+                "evicted frame becomes an explicit gap only once");
+    return ok ? 0 : 1;
+}

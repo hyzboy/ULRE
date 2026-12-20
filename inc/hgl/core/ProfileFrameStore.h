@@ -14,6 +14,7 @@ namespace hgl::profile
         FrameKey key;
         FrameSource source;
         ProfilePolicy policy;
+        uint64 serial = 0;
         uint64 revision = 0;
         SampleStatus overall;
         SampleStatus source_status[kProfileSourceCount];
@@ -108,6 +109,7 @@ namespace hgl::profile
             out.key = frame.key;
             out.source = frame.source;
             out.policy = frame.policy;
+            out.serial = frame.serial;
             out.revision = frame.revision;
             out.overall = Overall(frame);
             for (uint32 i = 0; i < kProfileSourceCount; ++i)
@@ -259,6 +261,49 @@ namespace hgl::profile
             return false;
         }
 
+        bool GetHistorySnapshot(int index, FrameSnapshot &out) const
+        {
+            MutexLock lock(&mutex);
+            if (index < 0 || index >= history.GetCount())
+                return false;
+            CopySnapshot(*history[index], out);
+            return true;
+        }
+
+        bool ReadHistoryAfterSerial(uint64 after_serial, FrameSnapshot &out, bool &gap) const
+        {
+            gap = false;
+            MutexLock lock(&mutex);
+            for (int i = 0; i < history.GetCount(); ++i)
+            {
+                const StoredProfileFrame &frame = *history[i];
+                if (frame.serial <= after_serial)
+                    continue;
+                if (frame.serial != after_serial + 1)
+                    gap = true;
+                CopySnapshot(frame, out);
+                return true;
+            }
+            if (next_serial > after_serial + 1)
+                gap = true;
+            return false;
+        }
+
+        bool ReadByKeyAndRevision(const FrameKey &key, uint64 revision, FrameSnapshot &out) const
+        {
+            MutexLock lock(&mutex);
+            const StoredProfileFrame *frame = FindLocked(key);
+            if (!frame || revision == 0 || revision > frame->revision)
+                return false;
+            CopySnapshot(*frame, out);
+            return true;
+        }
+
+        uint64 LatestSerial() const
+        {
+            MutexLock lock(&mutex);
+            return history.GetCount() ? history[history.GetCount() - 1]->serial : (next_serial > 1 ? next_serial - 1 : 0);
+        }
         int PendingCount() const { MutexLock lock(&mutex); return pending.GetCount(); }
         int HistoryCount() const { MutexLock lock(&mutex); return history.GetCount(); }
         uint64 Evicted() const { MutexLock lock(&mutex); return evicted; }
