@@ -820,6 +820,57 @@ int main()
                 GLogInfo("[ImpostorGpuBatchGPU] baseline single=%u external=%u depth=%u",
                          single_pixels, external_pixels, external_depth);
 
+                // G1a: explicit source conflicts reject Impostor while preserving
+                // the real CPU-authored model; auto mode without explicit sources is
+                // reserved for G2 and still presents the real model in this step.
+                if (batch && batch_system && template_id != 0u)
+                {
+                    Entity *source_probe_entity = world->CreateEntity<Entity>("GpuBatchSourceProbe");
+                    GPUInstancedModelBatchComponent *source_probe = source_probe_entity
+                        ? source_probe_entity->AddComponent<GPUInstancedModelBatchComponent>() : nullptr;
+                    ok = Check(source_probe != nullptr, "source contract probe mount") && ok;
+                    if (source_probe)
+                    {
+                        source_probe->template_id = template_id;
+                        source_probe->material_runtime_row = batch->material_runtime_row;
+                        source_probe->AddMatrix(glm::mat4(1.0f));
+                        source_probe->impostor_source_mode = ModelBatchImpostorSourceMode::AutoGenerate;
+                        source_probe->impostor_asset_uri = "missing://gpu-batch-source-conflict";
+                        ok = Check(IsValidTransformID(world->Spatial().CreateTransform(
+                            source_probe_entity->GetEntityID(), Mobility::Static)),
+                            "source contract probe transform") && ok;
+                        const EntityID source_probe_eid = source_probe_entity->GetEntityID();
+                        batch->device_instance_count = 0u;
+                        Readback conflict_rb;
+                        ok = ok && RenderAndRead(world, camera, target, conflict_rb);
+                        const uint32_t conflict_pixels = CountLit(conflict_rb);
+                        GLogInfo("[ImpostorGpuBatchGPU] source conflict state=%u pixels=%u",
+                                 static_cast<uint32_t>(batch_system->GetUploadState(source_probe_eid)),
+                                 conflict_pixels);
+                        ok = Check(conflict_pixels > 64u
+                                && batch_system->GetUploadState(source_probe_eid)
+                                   == ModelBatchUploadState::ImpostorSourceConflict,
+                                   "explicit auto/URI conflict rejects Impostor and keeps model") && ok;
+
+                        source_probe->impostor_asset_uri.Clear();
+                        Readback auto_pending_rb;
+                        ok = ok && RenderAndRead(world, camera, target, auto_pending_rb);
+                        ok = Check(CountLit(auto_pending_rb) > 64u
+                                && batch_system->GetUploadState(source_probe_eid)
+                                   == ModelBatchUploadState::ImpostorAutoGenerationPending,
+                                   "auto source without explicit source stays on model until G2") && ok;
+
+                        source_probe->ClearMatrices();
+                        batch->device_instance_count = 2u;
+                        Readback restored_rb;
+                        ok = ok && RenderAndRead(world, camera, target, restored_rb);
+                        ok = Check(CountLit(restored_rb) == external_pixels
+                                && batch_system->GetUploadState(batch_eid)
+                                   == ModelBatchUploadState::BorrowedExternal,
+                                   "restoring external batch after source contract probe") && ok;
+                    }
+                }
+
                 // B6: second ECS context sharing the graphics device and the same
                 // external matrix source must keep its state and outputs isolated.
                 {

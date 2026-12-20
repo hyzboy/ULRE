@@ -651,17 +651,27 @@ namespace hgl::ecs
                 continue;
             }
 
+            const ModelBatchImpostorSourceSelection impostor_source =
+                ResolveModelBatchImpostorSource(*batch);
             const SharedPtr<scene::impostor::ImpostorSnapshot> override_snapshot =
-                batch->impostor_snapshot && batch->impostor_snapshot->IsValid()
-                    ? batch->impostor_snapshot : SharedPtr<scene::impostor::ImpostorSnapshot>();
-            const bool want_impostor = override_snapshot || !batch->impostor_asset_uri.IsEmpty();
+                impostor_source.UsesSnapshot() ? batch->impostor_snapshot
+                                               : SharedPtr<scene::impostor::ImpostorSnapshot>();
+            const bool want_impostor = impostor_source.UsesSnapshot() || impostor_source.UsesBakedAssetUri();
             if (!want_impostor)
             {
                 if (state.loader || state.billboard || state.snapshot)
                     DestroyState(state);
                 state.uri.Clear();
                 if (stage_models(matrices, count, nullptr))
+                {
                     state.model_count = count;
+                    if (impostor_source.IsConflict())
+                        state.upload_state = ModelBatchUploadState::ImpostorSourceConflict;
+                    else if (impostor_source.IsAutoGenerate())
+                        state.upload_state = ModelBatchUploadState::ImpostorAutoGenerationPending;
+                    else if (impostor_source.reason != ModelBatchImpostorSourceReason::None)
+                        state.upload_state = ModelBatchUploadState::ImpostorSourceUnavailable;
+                }
                 continue;
             }
 

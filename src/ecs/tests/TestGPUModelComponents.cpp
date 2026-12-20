@@ -166,6 +166,65 @@ namespace
         EXPECT(batch.cpu_dirty);
     }
 
+    void TestImpostorSourceResolutionContract()
+    {
+        using hgl::scene::impostor::ImpostorSnapshot;
+        auto invalid_snapshot = SharedPtr<ImpostorSnapshot>(new ImpostorSnapshot());
+        EXPECT(!invalid_snapshot->IsValid());
+
+        GPUInstancedModelBatchComponent batch;
+        EXPECT(batch.impostor_source_mode == ModelBatchImpostorSourceMode::Legacy);
+        auto selection = ResolveModelBatchImpostorSource(batch);
+        EXPECT(selection.reason == ModelBatchImpostorSourceReason::None);
+        EXPECT(!selection.UsesSnapshot() && !selection.UsesBakedAssetUri()
+            && !selection.IsAutoGenerate() && !selection.IsConflict());
+
+        batch.impostor_asset_uri = "imp:pack(test):batch";
+        selection = ResolveModelBatchImpostorSource(batch);
+        EXPECT(selection.UsesBakedAssetUri());
+
+        batch.impostor_snapshot = invalid_snapshot;
+        selection = ResolveModelBatchImpostorSource(batch);
+        EXPECT(selection.reason == ModelBatchImpostorSourceReason::BakedAssetUri);
+        batch.impostor_asset_uri.Clear();
+        selection = ResolveModelBatchImpostorSource(batch);
+        EXPECT(selection.reason == ModelBatchImpostorSourceReason::InvalidSnapshot);
+
+        batch.impostor_snapshot = nullptr;
+        batch.impostor_source_mode = ModelBatchImpostorSourceMode::PreResolvedSnapshot;
+        selection = ResolveModelBatchImpostorSource(batch);
+        EXPECT(selection.reason == ModelBatchImpostorSourceReason::InvalidSnapshot);
+        batch.impostor_snapshot = invalid_snapshot;
+        batch.impostor_asset_uri = "imp:pack(test):batch";
+        selection = ResolveModelBatchImpostorSource(batch);
+        EXPECT(selection.IsConflict());
+        batch.impostor_source_mode = ModelBatchImpostorSourceMode::BakedAssetUri;
+        batch.impostor_snapshot = nullptr;
+        batch.impostor_asset_uri.Clear();
+        selection = ResolveModelBatchImpostorSource(batch);
+        EXPECT(selection.reason == ModelBatchImpostorSourceReason::MissingAssetUri);
+        batch.impostor_snapshot = invalid_snapshot;
+        selection = ResolveModelBatchImpostorSource(batch);
+        EXPECT(selection.IsConflict());
+
+        batch.impostor_source_mode = ModelBatchImpostorSourceMode::AutoGenerate;
+        batch.impostor_asset_uri.Clear();
+        batch.impostor_snapshot = nullptr;
+        selection = ResolveModelBatchImpostorSource(batch);
+        EXPECT(selection.IsAutoGenerate());
+        batch.impostor_asset_uri = "imp:pack(test):batch";
+        selection = ResolveModelBatchImpostorSource(batch);
+        EXPECT(selection.IsConflict());
+        batch.impostor_asset_uri.Clear();
+        batch.impostor_snapshot = invalid_snapshot;
+        selection = ResolveModelBatchImpostorSource(batch);
+        EXPECT(selection.IsConflict());
+
+        batch.impostor_source_mode = static_cast<ModelBatchImpostorSourceMode>(255u);
+        selection = ResolveModelBatchImpostorSource(batch);
+        EXPECT(selection.reason == ModelBatchImpostorSourceReason::UnsupportedMode);
+    }
+
     // ── 判据 3：组件挂载与枚举（类型表登记生效）────────────────────────────
 
     void TestComponentMountAndEnumeration()
@@ -478,6 +537,7 @@ int main(int argc, char **argv)
 
     TestModelRefDefaultsAndMask();
     TestBatchInstanceAccounting();
+    TestImpostorSourceResolutionContract();
     TestComponentMountAndEnumeration();
     TestStaticDynamicTransformConvention();
     TestRingLayoutPrevBase();

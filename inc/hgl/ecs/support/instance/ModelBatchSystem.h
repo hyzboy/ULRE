@@ -28,6 +28,9 @@ namespace hgl::ecs
         InvalidDeviceBuffer,
         CapacityExceeded,
         ShadowUnsupported,
+        ImpostorSourceConflict,
+        ImpostorSourceUnavailable,
+        ImpostorAutoGenerationPending,
     };
 
     /// Stages CPU-authoritative model batch matrices (or exposes borrowed

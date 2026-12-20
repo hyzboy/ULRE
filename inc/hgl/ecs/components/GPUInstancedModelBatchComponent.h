@@ -32,6 +32,52 @@ namespace hgl::ecs
 {
     inline constexpr uint32_t kGPUModelBatchMatrixLayoutRowMajor4x4 = 1u;
 
+    enum class ModelBatchImpostorSourceMode : uint8_t
+    {
+        Legacy = 0,
+        PreResolvedSnapshot,
+        BakedAssetUri,
+        AutoGenerate,
+    };
+
+    enum class ModelBatchImpostorSourceReason : uint8_t
+    {
+        None = 0,
+        PreResolvedSnapshot,
+        BakedAssetUri,
+        AutoGenerate,
+        Conflict,
+        InvalidSnapshot,
+        MissingAssetUri,
+        UnsupportedMode,
+    };
+
+    struct ModelBatchImpostorSourceSelection
+    {
+        ModelBatchImpostorSourceMode declared_mode = ModelBatchImpostorSourceMode::Legacy;
+        ModelBatchImpostorSourceReason reason = ModelBatchImpostorSourceReason::None;
+
+        bool UsesSnapshot() const
+        {
+            return reason == ModelBatchImpostorSourceReason::PreResolvedSnapshot;
+        }
+
+        bool UsesBakedAssetUri() const
+        {
+            return reason == ModelBatchImpostorSourceReason::BakedAssetUri;
+        }
+
+        bool IsAutoGenerate() const
+        {
+            return reason == ModelBatchImpostorSourceReason::AutoGenerate;
+        }
+
+        bool IsConflict() const
+        {
+            return reason == ModelBatchImpostorSourceReason::Conflict;
+        }
+    };
+
     /**
      * GPU 权威矩阵的受管借用契约。
      * buffer/范围/布局/拓扑/生产者完成凭据必须成套提交；lease 标识由管理侧登记，
@@ -71,8 +117,10 @@ namespace hgl::ecs
         uint32_t material_runtime_row = 0xFFFFFFFFu; ///< uses_instance_material 模板的共享材质行
         /// 可选：批次级 Impostor 发布资产 URI；为空时全部实例保持真实模型。
         AnsiString impostor_asset_uri;
-        /// 可选：由外部资产系统预解析的快照；设置后优先于 URI 异步加载。
+        /// 可选：由外部资产系统预解析的快照；Legacy 模式下有效快照优先于 URI。
         SharedPtr<scene::impostor::ImpostorSnapshot> impostor_snapshot;
+        /// Legacy 保持旧兼容语义；显式模式拒绝同时声明多个 Impostor 来源。
+        ModelBatchImpostorSourceMode impostor_source_mode = ModelBatchImpostorSourceMode::Legacy;
         float lod_enter_screen_ratio = 0.10f;
         float lod_exit_screen_ratio = 0.14f;
         bool enable_dither_crossfade = false;
@@ -188,6 +236,60 @@ namespace hgl::ecs
             cpu_dirty = true;
         }
     };
+
+    inline ModelBatchImpostorSourceSelection ResolveModelBatchImpostorSource(
+        const GPUInstancedModelBatchComponent &batch)
+    {
+        ModelBatchImpostorSourceSelection result;
+        result.declared_mode = batch.impostor_source_mode;
+        const bool has_snapshot = batch.impostor_snapshot.get() != nullptr;
+        const bool has_uri = !batch.impostor_asset_uri.IsEmpty();
+        const bool valid_snapshot = has_snapshot && batch.impostor_snapshot->IsValid();
+
+
+        switch (batch.impostor_source_mode)
+        {
+        case ModelBatchImpostorSourceMode::Legacy:
+            if (valid_snapshot)
+                result.reason = ModelBatchImpostorSourceReason::PreResolvedSnapshot;
+            else if (has_uri)
+                result.reason = ModelBatchImpostorSourceReason::BakedAssetUri;
+            else if (has_snapshot)
+                result.reason = ModelBatchImpostorSourceReason::InvalidSnapshot;
+            else
+                result.reason = ModelBatchImpostorSourceReason::None;
+            break;
+
+        case ModelBatchImpostorSourceMode::PreResolvedSnapshot:
+            if (has_snapshot && has_uri)
+                result.reason = ModelBatchImpostorSourceReason::Conflict;
+            else if (!valid_snapshot)
+                result.reason = ModelBatchImpostorSourceReason::InvalidSnapshot;
+            else
+                result.reason = ModelBatchImpostorSourceReason::PreResolvedSnapshot;
+            break;
+
+        case ModelBatchImpostorSourceMode::BakedAssetUri:
+            if (has_snapshot)
+                result.reason = ModelBatchImpostorSourceReason::Conflict;
+            else if (!has_uri)
+                result.reason = ModelBatchImpostorSourceReason::MissingAssetUri;
+            else
+                result.reason = ModelBatchImpostorSourceReason::BakedAssetUri;
+            break;
+
+        case ModelBatchImpostorSourceMode::AutoGenerate:
+            result.reason = (has_snapshot || has_uri)
+                ? ModelBatchImpostorSourceReason::Conflict
+                : ModelBatchImpostorSourceReason::AutoGenerate;
+            break;
+
+        default:
+            result.reason = ModelBatchImpostorSourceReason::UnsupportedMode;
+            break;
+        }
+        return result;
+    }
 
     /// T2-c:登记类型号(**CPU-only**:无 GPU 行、不写 `EntityGPU.row[]`)。
     template<> struct ComponentTypeOf<GPUInstancedModelBatchComponent> { static constexpr ComponentType value = ComponentType::GPUInstancedModelBatch; };
