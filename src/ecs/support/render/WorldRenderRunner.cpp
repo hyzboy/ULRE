@@ -707,6 +707,11 @@ namespace hgl::ecs
 
     void WorldRenderRunner::ValidateObserverViewSnapshot()
     {
+        // Only the outermost managed frame owns the observation authority.
+        // Nested CSM/card RenderTo deliberately switches the environment render
+        // target; it must neither validate nor mutate the outer snapshot.
+        if (managed_frame_depth != 1u)
+            return;
         observer_snapshot_viewport_changed_ = false;
         if (!observer_view_snapshot_.valid)
             return;
@@ -855,10 +860,14 @@ namespace hgl::ecs
         if (managed_frame_depth == 0)
             capture_epoch_id = NextCaptureEpochID();
 #endif
+        const bool entering_outer = (managed_frame_depth == 0u);
         ++managed_frame_depth;
         managed_record_failure_stack_.Add(0u);
-        if (managed_frame_depth == 1u)
+        if (entering_outer)
         {
+            ++outer_frame_epoch_;
+            if (outer_frame_epoch_ == 0u)
+                ++outer_frame_epoch_;
             FreezeObserverViewSnapshot();
             pass_scope.ClearShadowObservationOwner();
             pass_scope.SetObserverViewSnapshot(observer_view_snapshot_);

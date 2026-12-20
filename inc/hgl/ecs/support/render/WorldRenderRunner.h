@@ -95,6 +95,10 @@ namespace hgl::ecs
         /// capture switches). Inherited by nested CSM/card/offscreen passes.
         ObserverViewSnapshot observer_view_snapshot_{};
         uint64_t observer_epoch_counter_ = 0u;
+        /// Monotonic logical outer-frame identity. Incremented only on 0->1
+        /// managed-frame entry so nested CSM/offscreen RenderTo passes keep the
+        /// same outer frame identity.
+        uint64_t outer_frame_epoch_ = 0u;
         bool observer_snapshot_viewport_changed_ = false;
         void FreezeObserverViewSnapshot();
         void ValidateObserverViewSnapshot();
@@ -125,6 +129,7 @@ namespace hgl::ecs
         uint64_t GetCaptureEpochID() const { return capture_epoch_id; }
         const ObserverViewSnapshot &GetObserverViewSnapshot() const { return observer_view_snapshot_; }
         bool WasObserverViewportChanged() const { return observer_snapshot_viewport_changed_; }
+        uint64_t GetOuterFrameEpoch() const { return outer_frame_epoch_; }
 
         void SetSubmitWaits(const vk::SemaphoreSubmit *waits, uint32_t count)
         { lane_waits.SetSubmitWaits(waits, count); }

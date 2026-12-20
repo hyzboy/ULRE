@@ -257,11 +257,16 @@ int main()
             // 光源方向 A：选择 views[1]；主相机颜色视图保持自己的选层。
             const ImpostorBillboardBatch::InstanceState *before_color = billboard.GetInstanceState(0u);
             const uint32_t color_layer_before = before_color ? before_color->quad.selection.layer : UINT32_MAX;
+            const uint64_t outer_epoch_before = world->Runner().GetOuterFrameEpoch();
             for (uint32_t i = 0u; i < 4u; ++i)
             {
                 billboard.UpdateShadowForCamera(light_camera_a);
                 frame();
             }
+            const uint64_t outer_epoch_after = world->Runner().GetOuterFrameEpoch();
+            ok = Check(outer_epoch_after == outer_epoch_before + 4u
+                    && !world->Runner().WasObserverViewportChanged(),
+                       "nested CSM passes do not invalidate or advance the outer observer frame") && ok;
             const ImpostorBillboardBatch::InstanceState *shadow_a = billboard.GetShadowInstanceState(0u);
             const ImpostorBillboardBatch::InstanceState *color_after_a = billboard.GetInstanceState(0u);
             ok = Check(shadow_a && !shadow_a->fallback_to_model

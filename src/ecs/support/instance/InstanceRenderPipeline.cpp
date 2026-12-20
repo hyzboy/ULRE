@@ -1664,7 +1664,15 @@ namespace hgl::ecs
             record.gpu_proxy_qualified[pass_kind] = false;
             record.prepared_proxy_draw[pass_kind] = PreparedProxyDraw{};
         }
-        record.gpu_fallback_hold_serial = frame_serial + 1u;
+        // E5 hold is one logical outer frame, not one RenderFrameCache pass
+        // serial: nested CSM/card RenderTo advances frame_serial several times
+        // per outer frame, which would expire the fallback before the next
+        // main-frame build.
+        const uint64_t outer_epoch = context_ ? context_->Runner().GetOuterFrameEpoch() : 0u;
+        (void)frame_serial;
+        record.gpu_fallback_hold_serial = outer_epoch != 0u
+            ? outer_epoch + 1u
+            : (context_ ? context_->Runner().FrameCache().frame_serial + 1u : 1u);
         record.draw_ready = false;
         MLogErrorF(ECSInstance,
                    "[InstanceRenderPipeline] 代理录制闭合失败：{}；本帧不提交，下一帧回退纯模型",
@@ -2384,8 +2392,11 @@ namespace hgl::ecs
             record.gpu_proxy_qualified[pass_kind] = false;
             record.prepared_proxy_draw[pass_kind] = PreparedProxyDraw{};
             bindings[i] = {};
+            const uint64_t outer_epoch = context_->Runner().GetOuterFrameEpoch();
             const bool fallback_hold = record.gpu_fallback_hold_serial != 0u
-                && build_frame_serial <= record.gpu_fallback_hold_serial;
+                && (outer_epoch != 0u
+                    ? outer_epoch <= record.gpu_fallback_hold_serial
+                    : build_frame_serial <= record.gpu_fallback_hold_serial);
             if (record.gpu_fallback_hold_serial != 0u && !fallback_hold)
                 record.gpu_fallback_hold_serial = 0u;
             const bool gpu_indirect = !fallback_hold
