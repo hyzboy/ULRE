@@ -191,7 +191,8 @@ namespace hgl::profile
         bool Publish(const FrameKey &key, ProfileSource source, const ProfileMergedFrame &data,
                      SampleStatus status, uint64 source_revision = 1)
         {
-            if (static_cast<uint32>(source) >= kProfileSourceCount || source_revision == 0)
+            if (static_cast<uint32>(source) >= kProfileSourceCount || source_revision == 0 ||
+                (data.key.IsValid() && !(data.key == key)))
                 return false;
             MutexLock lock(&mutex);
             StoredProfileFrame *found = FindLocked(key);
@@ -212,6 +213,7 @@ namespace hgl::profile
             slot.revision = source_revision;
             slot.status = status;
             slot.data = data;
+            slot.data.key = key;
             ++found->revision;
             return true;
         }

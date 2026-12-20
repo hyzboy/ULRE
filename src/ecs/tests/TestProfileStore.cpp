@@ -44,6 +44,10 @@ namespace
         ProfileMergedFrame data;
         data.key = {1, 1};
         data.status = {SampleState::Complete, SampleReason::None};
+        ProfileMergedFrame wrong_key = data;
+        wrong_key.key = {1, 2};
+        ok &= Check(!store.Publish({1, 1}, ProfileSource::Cpu, wrong_key, {SampleState::Complete, SampleReason::None}, 1),
+                    "result carrying another frame key cannot attach to this frame");
         ok &= Check(store.Publish({1, 1}, ProfileSource::Cpu, data, {SampleState::Pending, SampleReason::None}, 1),
                     "CPU publishes a Pending result");
         ok &= Check(store.GetSnapshot({1, 1}, snap) && snap.overall.state == SampleState::Pending,
@@ -76,7 +80,9 @@ namespace
             return Check(false, "history frames begin");
         ok &= Check(history_store.Seal(f1) && history_store.Seal(f2) && history_store.HistoryCount() == 2,
                     "seal moves frames into history");
-        ok &= Check(history_store.Publish(f1, ProfileSource::Cpu, data, {SampleState::Complete, SampleReason::None}, 1) &&
+        ProfileMergedFrame history_data = data;
+        history_data.key = f1;
+        ok &= Check(history_store.Publish(f1, ProfileSource::Cpu, history_data, {SampleState::Complete, SampleReason::None}, 1) &&
                     history_store.GetSnapshot(f1, snap) && snap.revision == 2,
                     "late GPU/resource publication can update a history frame under a new revision");
         FrameSnapshot held;
@@ -94,6 +100,11 @@ namespace
             return Check(false, "history evicts oldest frame at budget");
         ok &= Check(held.key == f1 && ring.GetSnapshot(f2, snap) && !ring.GetSnapshot(f1, snap),
                     "retained reader value survives eviction while store reports the missing key");
+        ProfileMergedFrame late = data;
+        late.key = f1;
+        ok &= Check(!ring.Publish(f1, ProfileSource::Gpu, late, {SampleState::Complete, SampleReason::None}, 1) &&
+                    !ring.GetSnapshot(f1, snap) && ring.GetSnapshot(f2, snap),
+                    "late result for an evicted frame cannot attach to the newer frame");
         return ok;
     }
 }
