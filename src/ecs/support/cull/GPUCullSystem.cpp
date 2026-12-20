@@ -1855,6 +1855,9 @@ namespace hgl::ecs
         static_assert(sizeof(HZBPushConstants)==48u,
                       "HZB reduction push constant layout mismatch");
 
+        // R0：HZB 归约前输出一次用途登记摘要（仅 ULRE_USE_TRACE 启用时有效）。
+        cmd->GetUseSet().LogUseTraceSummary("hzb-reduce",false);
+
         // C03：登记管线本体 Read 用途，失败即放弃本次派发。
         if (!detail::RecordPipelineReadUse(cmd, hzb_compute_pipeline_handle_, "hzb-reduce"))
             return false;

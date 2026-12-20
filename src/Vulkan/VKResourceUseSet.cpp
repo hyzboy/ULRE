@@ -4,10 +4,27 @@
 #include<hgl/vk/ResourceUseIndex.h>
 #include<hgl/sync/Atomic.h>
 #include<hgl/vk/VkContractAliases.h>
+#if HGL_OS == HGL_OS_Windows
+#include <windows.h>
+#else
+#include <stdlib.h>
+#endif
 
 namespace hgl::vk{
 
 namespace{
+
+bool ReadUseTraceEnv()
+{
+    const char *const env_name="ULRE_USE_TRACE";
+#if HGL_OS == HGL_OS_Windows
+    char buf[16];
+    return ::GetEnvironmentVariableA(env_name,buf,sizeof(buf))>0 && buf[0]!='\0' && buf[0]!='0';
+#else
+    const char *v=::getenv(env_name);
+    return v && v[0]!='\0' && v[0]!='0';
+#endif
+}
 
 constexpr uint32_t kMaxClosureKeys = kResourceUseSetMaxUses + kResourceUseSetMaxDeps + 1u;
 
@@ -396,6 +413,146 @@ FrameDiag ResourceUseSet::RejectLocked(FrameSubmitStatus status,const char *reas
     return diag;
 }
 
+void ResourceUseSet::UpdatePeakActiveLocked()
+{
+    const uint32_t active=ActiveUseCountLocked();
+    if(active>stat_peak_active)
+        stat_peak_active=active;
+}
+
+void ResourceUseSet::TraceLocked(const char *site,const ResourceIdentity &key,ResourceUsage usage,
+                                 FrameSubmitStatus status,const char *reason,uint8_t flags,
+                                 uint32_t lease_slot,uint32_t lease_epoch,uint64_t handle_bits)
+{
+    if(!trace_enabled)
+        return;
+
+    ++trace_pending_events;
+
+    const uint32_t idx=(trace_head+trace_count)&(kResourceUseSetTraceCapacity-1u);
+    if(trace_count>=kResourceUseSetTraceCapacity)
+    {
+        // 有界环形覆盖最旧记录；溢出只影响诊断事件，不改变任何准入/状态判定。
+        ++trace_dropped;
+        trace_head=(trace_head+1u)&(kResourceUseSetTraceCapacity-1u);
+    }
+    else
+    {
+        ++trace_count;
+    }
+
+    UseSetTraceEvent &e=trace_events[idx];
+    e=UseSetTraceEvent{};
+    e.label           =label?label:"";
+    e.owner_id        =owner.id;
+    e.owner_generation=owner.generation;
+    e.site            =site?site:"";
+    e.identity        =key;
+    e.handle_bits     =handle_bits;
+    e.lease_slot      =lease_slot;
+    e.lease_epoch     =lease_epoch;
+    e.usage           =usage;
+    e.status          =status;
+    e.reason          =reason?reason:"";
+    e.flags           =flags;
+}
+
+void ResourceUseSet::NoteExternalUseFailure(const char *site,const char *reason,bool required,
+                                            const ResourceIdentity &key,bool identity_resolved,
+                                            uint64_t handle_bits,ResourceUsage usage,FrameSubmitStatus status)
+{
+    hgl::MutexLock lock(&state_lock);
+    ++stat_external_failures;
+    if(required)
+        ++stat_external_required;
+    uint8_t flags=kUseTraceExternal|kUseTraceRejected;
+    if(identity_resolved)
+        flags|=kUseTraceResolved;
+    TraceLocked(site?site:"external",key,usage,status,reason?reason:"external-use-failure",flags,0u,0u,handle_bits);
+}
+
+void ResourceUseSet::NoteExternalUseDisabled(const char *site,const char *reason,
+                                             const ResourceIdentity &key,bool identity_resolved,
+                                             uint64_t handle_bits,ResourceUsage usage)
+{
+    hgl::MutexLock lock(&state_lock);
+    ++stat_external_disabled;
+    uint8_t flags=kUseTraceDisabled;
+    if(identity_resolved)
+        flags|=kUseTraceResolved;
+    TraceLocked(site?site:"external",key,usage,FrameSubmitStatus::Ok,reason?reason:"use-disabled",flags,0u,0u,handle_bits);
+}
+
+bool ResourceUseSet::IsUseTraceEnabled() const
+{
+    hgl::MutexLock lock(&state_lock);
+    return trace_enabled;
+}
+
+uint32_t ResourceUseSet::GetUseTraceCount() const
+{
+    hgl::MutexLock lock(&state_lock);
+    return trace_count;
+}
+
+uint32_t ResourceUseSet::GetUseTraceDropped() const
+{
+    hgl::MutexLock lock(&state_lock);
+    return trace_dropped;
+}
+
+bool ResourceUseSet::GetUseTraceEvent(uint32_t index,UseSetTraceEvent &out) const
+{
+    hgl::MutexLock lock(&state_lock);
+    if(index>=trace_count)
+        return false;
+    out=trace_events[(trace_head+index)&(kResourceUseSetTraceCapacity-1u)];
+    return true;
+}
+
+void ResourceUseSet::LogUseTraceSummary(const char *site,bool dump_events) const
+{
+    ResourceUseSetReport rep;
+    GetReport(rep);
+    if(!trace_enabled && rep.external_failures==0u && rep.external_disabled==0u)
+        return;
+
+    MLogInfoF(Vulkan,"[USE_TRACE] site={} label={} owner={} gen={} req={} add={} reuse={} rej[cycle={},closed={},state={},invalid={},conflict={}] blk[cap={},alloc={}] idx[calls={},fail={}] rollback={} ext[fail={},required={},disabled={}] active={} peak={} trace[{} dropped={}] | {}",
+             site?site:"",label?label:"",static_cast<unsigned long long>(owner.id),owner.generation,
+             rep.requests,rep.uses_added,rep.hold_reused,
+             rep.rejected_cycle,rep.rejected_closed,rep.rejected_state,
+             rep.rejected_invalid,rep.rejected_conflict,
+             rep.blocked_capacity,rep.blocked_alloc,
+             rep.index_register_calls,rep.index_register_failed,rep.rollbacks,
+             rep.external_failures,rep.external_required,rep.external_disabled,
+             rep.uses_active,rep.peak_active,trace_count,trace_dropped,rep.ToString().c_str());
+
+    if(!dump_events)
+        return;
+
+    UseSetTraceEvent ev;
+    for(uint32_t i=0u;i<trace_count;++i)
+    {
+        if(!GetUseTraceEvent(i,ev))
+            continue;
+        const char *tag=(ev.flags&kUseTraceRollback)?"ROLLBACK":
+                        (ev.flags&kUseTraceDisabled)?"DISABLED":
+                        (ev.flags&kUseTraceExternal)?"EXTERNAL":
+                        (ev.flags&kUseTraceAdded)?"ADD":
+                        (ev.flags&kUseTraceReused)?"REUSE":
+                        (ev.flags&kUseTraceBlocked)?"BLOCK":
+                        (ev.flags&kUseTraceRejected)?"REJECT":"EVENT";
+        MLogInfoF(Vulkan,"[USE_TRACE_EVT] seq={} label={} owner={} gen={} site={} tag={} handle={:#x} resolved={} domain={:#x} low={:#x} slot={} epoch={} access={} result={} reason={}",
+                 i,ev.label,static_cast<unsigned long long>(ev.owner_id),ev.owner_generation,
+                 ev.site,tag,static_cast<unsigned long long>(ev.handle_bits),
+                 (ev.flags&kUseTraceResolved)?1:0,
+                 static_cast<unsigned long long>(ev.identity.HighWord()),
+                 static_cast<unsigned long long>(ev.identity.LowWord()),
+                 ev.lease_slot,ev.lease_epoch,ResourceUsageName(ev.usage),
+                 FrameSubmitStatusName(ev.status),ev.reason);
+    }
+}
+
 void ResourceUseSet::FreezeLocked(const char *reason)
 {
     frozen=true;
@@ -471,8 +628,12 @@ UseSetIndexSyncResult ResourceUseSet::SyncIndexLocked(const bool rollback_on_fai
         // 回滚路径（rollback_on_failure=true）不会留永久漏账：命令不发出，
         // 未登记的用途根本不存在；留下 unproven 只会让该身份永远无法退休。
         bool closed=false;
+        ++stat_index_calls;
         const bool registered=use_index->Register(this,uses[i].key,uses[i].epoch,
                                                  &closed,!rollback_on_failure);
+
+        if(!registered)
+            ++stat_index_failed;
 
         if(closed)
             any_closed=true;
@@ -753,6 +914,15 @@ bool ResourceUseSet::Open(const CommandOwner &command_owner,uint32_t max_resourc
     stat_acquired=stat_rejected=stat_blocked=stat_released=0u;
     stat_unproven=stat_deps=stat_closure_max=0u;
     stat_bound=stat_submit_blocked=stat_secondary_uses=0u;
+    stat_requests=stat_added=stat_hold_reused=0u;
+    stat_rejected_cycle=stat_rejected_closed=stat_rejected_state=0u;
+    stat_rejected_invalid=stat_rejected_conflict=0u;
+    stat_blocked_capacity=stat_blocked_alloc=0u;
+    stat_index_calls=stat_index_failed=0u;
+    stat_rollbacks=stat_peak_active=0u;
+    stat_external_failures=stat_external_required=stat_external_disabled=0u;
+    trace_enabled=ReadUseTraceEnv();
+    trace_head=trace_count=trace_dropped=trace_pending_events=0u;
     last_diag=FrameDiag{};
     SyncDispatchCensusLocked();
     return true;
@@ -957,17 +1127,26 @@ FrameDiag ResourceUseSet::AddUseWithDeps(const ResourceIdentity &key,ResourceUsa
 {
     out_lease.Clear();
     hgl::MutexLock lock(&state_lock);
+    ++stat_requests;
 
     if(frozen)
+    {
+        ++stat_rejected_state;
+        TraceLocked("AddUse",key,usage,FrameSubmitStatus::Rejected,"frozen",kUseTraceRejected);
         return RejectLocked(FrameSubmitStatus::Rejected,"frozen",key.LowWord());
+    }
     if(closing)
     {
         ++stat_rejected;
+        ++stat_rejected_state;
+        TraceLocked("AddUse",key,usage,FrameSubmitStatus::Rejected,"closing-no-new-use",kUseTraceRejected);
         return RejectLocked(FrameSubmitStatus::Rejected,"closing-no-new-use",key.LowWord());
     }
     if(state!=ResourceUseSetState::Recording)
     {
         ++stat_rejected;
+        ++stat_rejected_state;
+        TraceLocked("AddUse",key,usage,FrameSubmitStatus::Rejected,"not-recording",kUseTraceRejected);
         return RejectLocked(FrameSubmitStatus::Rejected,"not-recording",key.LowWord());
     }
 
@@ -978,6 +1157,8 @@ FrameDiag ResourceUseSet::AddUseWithDeps(const ResourceIdentity &key,ResourceUsa
         if(id_status!=ResourceIdentityStatus::Ok)
         {
             ++stat_rejected;
+            ++stat_rejected_invalid;
+            TraceLocked("AddUse",key,usage,FrameSubmitStatus::Invalid,GetResourceIdentityStatusName(id_status),kUseTraceRejected);
             return RejectLocked(FrameSubmitStatus::Invalid,GetResourceIdentityStatusName(id_status),key.LowWord());
         }
 
@@ -987,6 +1168,8 @@ FrameDiag ResourceUseSet::AddUseWithDeps(const ResourceIdentity &key,ResourceUsa
             if(dep_status!=ResourceIdentityStatus::Ok)
             {
                 ++stat_rejected;
+                ++stat_rejected_invalid;
+                TraceLocked("AddUse",deps[i],usage,FrameSubmitStatus::Invalid,GetResourceIdentityStatusName(dep_status),kUseTraceRejected);
                 return RejectLocked(FrameSubmitStatus::Invalid,GetResourceIdentityStatusName(dep_status),deps[i].LowWord());
             }
         }
@@ -997,13 +1180,17 @@ FrameDiag ResourceUseSet::AddUseWithDeps(const ResourceIdentity &key,ResourceUsa
     if(pre==FrameSubmitStatus::Blocked)
     {
         ++stat_blocked;
+        ++stat_blocked_capacity;
+        TraceLocked("AddUse",key,usage,FrameSubmitStatus::Blocked,"use-capacity-exhausted",kUseTraceBlocked);
         return RejectLocked(FrameSubmitStatus::Blocked,"use-capacity-exhausted",key.LowWord());
     }
     if(pre!=FrameSubmitStatus::Ok)
     {
         ++stat_rejected;
-        return RejectLocked(pre,pre==FrameSubmitStatus::Rejected?"dependency-cycle-or-conflict":"precheck-failed",
-                            key.LowWord());
+        ++stat_rejected_cycle;
+        const char *const reason=pre==FrameSubmitStatus::Rejected?"dependency-cycle-or-conflict":"precheck-failed";
+        TraceLocked("AddUse",key,usage,pre,reason,kUseTraceRejected);
+        return RejectLocked(pre,reason,key.LowWord());
     }
 
     // 先取得帧事务租约：事务拒绝则本类同样拒绝，绝不出现两层各自宣称成功。
@@ -1014,9 +1201,17 @@ FrameDiag ResourceUseSet::AddUseWithDeps(const ResourceIdentity &key,ResourceUsa
         if(!d.Ok())
         {
             if(d.status==FrameSubmitStatus::Blocked)
+            {
                 ++stat_blocked;
+                ++stat_blocked_capacity;
+            }
             else
+            {
                 ++stat_rejected;
+                ++stat_rejected_conflict;
+            }
+            TraceLocked("AddUse",key,usage,d.status,d.reason,
+                        d.status==FrameSubmitStatus::Blocked?kUseTraceBlocked:kUseTraceRejected);
             return RejectLocked(d.status,d.reason,key.LowWord());
         }
     }
@@ -1030,6 +1225,8 @@ FrameDiag ResourceUseSet::AddUseWithDeps(const ResourceIdentity &key,ResourceUsa
         if(tx && tx_lease.IsValid())
             tx->ReleaseResource(tx_lease);
         ++stat_rejected;
+        ++stat_rejected_closed;
+        TraceLocked("AddUse",key,usage,FrameSubmitStatus::Rejected,"identity-closing-no-new-use",kUseTraceRejected);
         return RejectLocked(FrameSubmitStatus::Rejected,"identity-closing-no-new-use",key.LowWord());
     }
 
@@ -1045,10 +1242,24 @@ FrameDiag ResourceUseSet::AddUseWithDeps(const ResourceIdentity &key,ResourceUsa
     FrameDiag d=MergeUseLocked(key,usage,false,false,deps,dep_count,idx);
     if(!d.Ok())
     {
+        if(d.status==FrameSubmitStatus::Blocked)
+        {
+            ++stat_blocked;
+            ++stat_blocked_capacity;
+        }
+        else
+        {
+            ++stat_rejected;
+            ++stat_rejected_conflict;
+        }
         if(tx && tx_lease.IsValid())
             tx->ReleaseResource(tx_lease);
+        TraceLocked("AddUse",key,usage,d.status,d.reason,
+                    d.status==FrameSubmitStatus::Blocked?kUseTraceBlocked:kUseTraceRejected,
+                    0u,0u,0u);
         return d;
     }
+    const bool added_here=(d.status==FrameSubmitStatus::Ok);
 
     // 依赖闭包内尚未记录的键以 Read 用途引入（保活传递依赖）。
     ResourceLease dep_tx_leases[kResourceUseSetMaxDeps];
@@ -1088,6 +1299,7 @@ FrameDiag ResourceUseSet::AddUseWithDeps(const ResourceIdentity &key,ResourceUsa
     if(index_sync!=UseSetIndexSyncResult::Ok)
     {
         registration_refused = true;
+        ++stat_rollbacks;
 
         if(tx)
         {
@@ -1108,6 +1320,14 @@ FrameDiag ResourceUseSet::AddUseWithDeps(const ResourceIdentity &key,ResourceUsa
         RecomputeClosureLocked();
 
         ++stat_rejected;
+        if(index_sync==UseSetIndexSyncResult::IdentityClosed)
+            ++stat_rejected_closed;
+        else
+            ++stat_rejected_conflict;
+        TraceLocked("AddUse:rollback",key,usage,FrameSubmitStatus::Rejected,
+                    index_sync==UseSetIndexSyncResult::IdentityClosed
+                        ? "identity-closing-no-new-use": "index-registration-failed",
+                    kUseTraceRollback);
         out_lease.Clear();
         return RejectLocked(FrameSubmitStatus::Rejected,
                             index_sync==UseSetIndexSyncResult::IdentityClosed
@@ -1118,6 +1338,14 @@ FrameDiag ResourceUseSet::AddUseWithDeps(const ResourceIdentity &key,ResourceUsa
 
     out_lease.slot =uint32_t(idx)+1u;
     out_lease.epoch=uses[idx].epoch;
+    if(added_here)
+        ++stat_added;
+    else
+        ++stat_hold_reused;
+    UpdatePeakActiveLocked();
+    TraceLocked("AddUse",key,usage,d.status,d.reason,
+                added_here?kUseTraceAdded:kUseTraceReused,
+                out_lease.slot,out_lease.epoch,0u);
     return d;
 }
 
@@ -1125,39 +1353,55 @@ FrameDiag ResourceUseSet::AddConsumerReadUse(const ResourceIdentity &key,Resourc
 {
     out_lease.Clear();
     hgl::MutexLock lock(&state_lock);
+    ++stat_requests;
 
     if(frozen)
+    {
+        ++stat_rejected_state;
+        TraceLocked("ConsumerRead",key,ResourceUsage::Read,FrameSubmitStatus::Rejected,"frozen",kUseTraceRejected);
         return RejectLocked(FrameSubmitStatus::Rejected,"frozen",key.LowWord());
+    }
     if(closing)
     {
         ++stat_rejected;
+        ++stat_rejected_state;
+        TraceLocked("ConsumerRead",key,ResourceUsage::Read,FrameSubmitStatus::Rejected,"closing-no-new-use",kUseTraceRejected);
         return RejectLocked(FrameSubmitStatus::Rejected,"closing-no-new-use",key.LowWord());
     }
     if(state!=ResourceUseSetState::Recording)
     {
         ++stat_rejected;
+        ++stat_rejected_state;
+        TraceLocked("ConsumerRead",key,ResourceUsage::Read,FrameSubmitStatus::Rejected,"not-recording",kUseTraceRejected);
         return RejectLocked(FrameSubmitStatus::Rejected,"not-recording",key.LowWord());
     }
     const ResourceIdentityStatus id_status = ValidateResourceIdentity(key);
     if(id_status!=ResourceIdentityStatus::Ok)
     {
         ++stat_rejected;
+        ++stat_rejected_invalid;
+        TraceLocked("ConsumerRead",key,ResourceUsage::Read,FrameSubmitStatus::Invalid,GetResourceIdentityStatusName(id_status),kUseTraceRejected);
         return RejectLocked(FrameSubmitStatus::Invalid,GetResourceIdentityStatusName(id_status),key.LowWord());
     }
     const int idx=FindUseLocked(key);
     if(idx<0 || !uses[idx].active || uses[idx].usage!=ResourceUsage::Write)
     {
         ++stat_rejected;
+        ++stat_rejected_conflict;
+        TraceLocked("ConsumerRead",key,ResourceUsage::Read,FrameSubmitStatus::Rejected,"consumer-read-requires-write",kUseTraceRejected);
         return RejectLocked(FrameSubmitStatus::Rejected,"consumer-read-requires-write",key.LowWord());
     }
     Use &u=uses[idx];
     ++u.reuse_count;
     ++u.consumer_reads;
+    ++stat_hold_reused;
     FrameDiag diag;
     diag.status  =FrameSubmitStatus::Already;
     diag.reason  ="write-consumer-read";
     diag.identity=LeaseIdentity(uint32_t(idx)+1u,u.epoch);
     last_diag=diag;
+    TraceLocked("ConsumerRead",key,ResourceUsage::Read,diag.status,diag.reason,kUseTraceReused,
+                uint32_t(idx)+1u,u.epoch,0u);
     return diag;
 }
 
@@ -2049,6 +2293,24 @@ void ResourceUseSet::BuildReportLocked(ResourceUseSetReport &out) const
     out.secondary_links=links;
     out.secondary_execs=execs;
     out.uses_unproven  =unproven;
+
+    out.requests             =stat_requests;
+    out.uses_added           =stat_added;
+    out.hold_reused          =stat_hold_reused;
+    out.rejected_cycle       =stat_rejected_cycle;
+    out.rejected_closed      =stat_rejected_closed;
+    out.rejected_state       =stat_rejected_state;
+    out.rejected_invalid     =stat_rejected_invalid;
+    out.rejected_conflict    =stat_rejected_conflict;
+    out.blocked_capacity     =stat_blocked_capacity;
+    out.blocked_alloc        =stat_blocked_alloc;
+    out.index_register_calls =stat_index_calls;
+    out.index_register_failed=stat_index_failed;
+    out.rollbacks            =stat_rollbacks;
+    out.peak_active          =stat_peak_active;
+    out.external_failures    =stat_external_failures;
+    out.external_required    =stat_external_required;
+    out.external_disabled    =stat_external_disabled;
 }
 
 void ResourceUseSet::GetReport(ResourceUseSetReport &out) const

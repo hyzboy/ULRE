@@ -129,6 +129,23 @@ public:
         return use_set.AddConsumerReadUse(key,out_lease);
     }
 
+    /// R0：集合外失败回灌到同一诊断报告（不改变控制流）。
+    void NoteUseFailure(const char *site,const char *reason,bool required,
+                        const ResourceIdentity &key=ResourceIdentity(),bool identity_resolved=false,
+                        uint64_t handle_bits=0u,ResourceUsage usage=ResourceUsage::Read,
+                        FrameSubmitStatus status=FrameSubmitStatus::Invalid)
+    {
+        use_set.NoteExternalUseFailure(site,reason,required,key,identity_resolved,handle_bits,usage,status);
+    }
+
+    /// R0：功能明确未启用而跳过（单列，不算失败）。
+    void NoteUseDisabled(const char *site,const char *reason,
+                         const ResourceIdentity &key=ResourceIdentity(),bool identity_resolved=false,
+                         uint64_t handle_bits=0u,ResourceUsage usage=ResourceUsage::Read)
+    {
+        use_set.NoteExternalUseDisabled(site,reason,key,identity_resolved,handle_bits,usage);
+    }
+
     /**
      * rh6-compute：dispatch 前登记本命令单元在 compute 阶段读写的资源用途（状态门版）。
      *
@@ -209,6 +226,7 @@ public:
             if(!use_diag.Ok())
                 LogErrorF("[CMD] use-set EndRecording failed cmd={:p} reason={}",
                          (void*)cmd_buf,use_diag.reason);
+            use_set.LogUseTraceSummary("cmd-end",true);
         }
         return(true);
     }

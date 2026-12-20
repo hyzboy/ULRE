@@ -34,6 +34,7 @@ namespace hgl::ecs::detail
 
         if (!handle.IsValid())
         {
+            cmd->NoteUseFailure("RecordPipelineReadUse","pipeline-use-handle-empty",true);
             MLogErrorF(ECSCore,"[PipelineUse] {} 无可用本体身份，放弃本次绘制",
                       what ? what : "pipeline");
             return false;
@@ -43,6 +44,7 @@ namespace hgl::ecs::detail
 
         if (!vk::IsUsableResourceIdentity(identity))
         {
+            cmd->NoteUseFailure("RecordPipelineReadUse","pipeline-use-identity-invalid",true,identity,true);
             MLogErrorF(ECSCore,"[PipelineUse] {} 本体身份不可用，放弃本次绘制",
                       what ? what : "pipeline");
             return false;

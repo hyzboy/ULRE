@@ -59,6 +59,36 @@ constexpr uint32_t kResourceUseSetMaxSubmits   = 4u;   ///< 单命令单元同�
 constexpr uint32_t kResourceUseSetSettledReceipts = 32u; ///< 已结算凭据环形表容量（扩充支持有界并发迟到回报）
 constexpr uint32_t kResourceUseSetMaxSecondary = 4u;   ///< 单 primary 关联的 secondary 上限
 constexpr uint32_t kResourceUseSetMaxGroup     = 8u;   ///< 一次驱动提交并入的命令单元上限（共享证据组定长）
+constexpr uint32_t kResourceUseSetTraceCapacity = 256u; ///< R0 可选追踪的有界环形缓冲容量
+
+/// R0：一次用途请求/事件的可选追踪记录（仅在 ULRE_USE_TRACE 启用时写入）。
+enum UseSetTraceFlag : uint8_t
+{
+    kUseTraceAdded      = 1u << 0,
+    kUseTraceReused     = 1u << 1,
+    kUseTraceRejected   = 1u << 2,
+    kUseTraceBlocked    = 1u << 3,
+    kUseTraceRollback   = 1u << 4,
+    kUseTraceExternal   = 1u << 5,
+    kUseTraceDisabled   = 1u << 6,
+    kUseTraceResolved   = 1u << 7,
+};
+
+struct UseSetTraceEvent
+{
+    const char*        label            = "";
+    uint64_t           owner_id         = 0;
+    uint32_t           owner_generation = 0;
+    const char*        site             = "";
+    ResourceIdentity   identity;
+    uint64_t           handle_bits      = 0;
+    uint32_t           lease_slot       = 0;
+    uint32_t           lease_epoch      = 0;
+    ResourceUsage      usage            = ResourceUsage::Read;
+    FrameSubmitStatus  status           = FrameSubmitStatus::Ok;
+    const char*        reason           = "";
+    uint8_t            flags            = 0;
+};
 
 /// 命令单元使用集合的状态链。
 enum class ResourceUseSetState:uint8_t
@@ -149,6 +179,25 @@ struct ResourceUseSetReport
     uint32_t secondary_links  = 0;   ///< 已关联的 secondary 数
     uint32_t secondary_execs  = 0;   ///< secondary 被执行的累计次数
     uint32_t secondary_uses   = 0;   ///< 由 secondary 关联并入的用途槽数
+
+    // R0：请求 / 实际结果分类（按本次 Open 代际清零；不等于最终持有）。
+    uint32_t requests             = 0;  ///< 顶层用途请求总数（含被拒/阻塞）
+    uint32_t uses_added           = 0;  ///< 顶层请求新增的用途槽数（依赖单独计入 deps）
+    uint32_t hold_reused          = 0;  ///< 顶层请求复用既有持有的次数
+    uint32_t rejected_cycle       = 0;  ///< 依赖环/预检冲突拒绝
+    uint32_t rejected_closed      = 0;  ///< 身份已闭入导致拒绝
+    uint32_t rejected_state       = 0;  ///< 冻结/关闭/非录制态拒绝
+    uint32_t rejected_invalid     = 0;  ///< 身份结构无效拒绝
+    uint32_t rejected_conflict    = 0;  ///< 读写独占/事务/索引注册拒绝
+    uint32_t blocked_capacity     = 0;  ///< 容量不足阻塞
+    uint32_t blocked_alloc        = 0;  ///< 分配失败阻塞
+    uint32_t index_register_calls = 0;  ///< 实际调用过 Register 的次数
+    uint32_t index_register_failed= 0;  ///< Register 返回失败的次数
+    uint32_t rollbacks            = 0;  ///< 事务/索引/依赖失败触发的整体回滚次数
+    uint32_t peak_active          = 0;  ///< 活跃用途峰值
+    uint32_t external_failures    = 0;  ///< 集合外登记失败（借用/类型/必需缺失）
+    uint32_t external_required    = 0;  ///< 其中必需资源的失败
+    uint32_t external_disabled    = 0;  ///< 功能明确未启用而跳过（单列，不算失败）
 
     bool Clean() const { return uses_active==0u && submits_live==0u; }
 
@@ -302,6 +351,22 @@ private:
     uint32_t stat_bound=0, stat_submit_blocked=0;
     uint32_t stat_secondary_uses=0;
 
+    // R0 诊断计数（均按本次 Open 代际清零）。
+    uint32_t stat_requests=0, stat_added=0, stat_hold_reused=0;
+    uint32_t stat_rejected_cycle=0, stat_rejected_closed=0, stat_rejected_state=0;
+    uint32_t stat_rejected_invalid=0, stat_rejected_conflict=0;
+    uint32_t stat_blocked_capacity=0, stat_blocked_alloc=0;
+    uint32_t stat_index_calls=0, stat_index_failed=0;
+    uint32_t stat_rollbacks=0, stat_peak_active=0;
+    uint32_t stat_external_failures=0, stat_external_required=0, stat_external_disabled=0;
+
+    bool     trace_enabled=false;
+    UseSetTraceEvent trace_events[kResourceUseSetTraceCapacity];
+    uint32_t trace_head=0;
+    uint32_t trace_count=0;
+    uint32_t trace_dropped=0;
+    uint32_t trace_pending_events=0;
+
     FrameDiag last_diag;
 
     /// 派发窗普查位：bit0=已计入 Recording，bit1=已计入 Recorded。
@@ -344,6 +409,11 @@ private:
                                         const ResourceIdentity *deps,uint32_t dep_count,
                                         uint32_t &out_new_count) const;
     void      BuildReportLocked(ResourceUseSetReport &out) const;
+    void      UpdatePeakActiveLocked();
+    void      TraceLocked(const char *site,const ResourceIdentity &key,ResourceUsage usage,
+                          FrameSubmitStatus status,const char *reason,uint8_t flags,
+                          uint32_t lease_slot=0u,uint32_t lease_epoch=0u,
+                          uint64_t handle_bits=0u);
 
     /// 把一条即将被 reset 清掉的提交记入已结算环（供迟到回报做幂等判断）。
     void      RecordSettledLocked(const GpuSubmissionToken &token);
@@ -539,6 +609,24 @@ public:
 
     void GetReport(ResourceUseSetReport &out) const;
     void AppendReportLine(AnsiString &out) const;
+
+    /* ── R0 诊断与可选追踪 ─────────────────────────────────────────── */
+
+    /// 集合外登记失败回灌（借用失败、类型不符、必需缺失等）；不改变任何控制流。
+    void NoteExternalUseFailure(const char *site,const char *reason,bool required,
+                                const ResourceIdentity &key=ResourceIdentity(),bool identity_resolved=false,
+                                uint64_t handle_bits=0u,ResourceUsage usage=ResourceUsage::Read,
+                                FrameSubmitStatus status=FrameSubmitStatus::Invalid);
+    /// 功能明确未启用而跳过（单列，不算失败）。
+    void NoteExternalUseDisabled(const char *site,const char *reason,
+                                 const ResourceIdentity &key=ResourceIdentity(),bool identity_resolved=false,
+                                 uint64_t handle_bits=0u,ResourceUsage usage=ResourceUsage::Read);
+    bool IsUseTraceEnabled() const;
+    uint32_t GetUseTraceCount() const;
+    uint32_t GetUseTraceDropped() const;
+    bool GetUseTraceEvent(uint32_t index,UseSetTraceEvent &out) const;
+    /// 输出摘要（计数口径）；`dump_events` 时逐条输出环形缓冲记录。
+    void LogUseTraceSummary(const char *site,bool dump_events=false) const;
 };//class ResourceUseSet
 
 /**

@@ -21,7 +21,11 @@ namespace hgl::ecs
             return vk::FrameDiag{vk::FrameSubmitStatus::Invalid,"compute-use-cmd-null",0};
 
         if(nullptr == owner)
+        {
+            cmd->NoteUseFailure("RecordComputeUse","compute-use-owner-null",true,
+                                vk::ResourceIdentity(),false,0u,usage,vk::FrameSubmitStatus::Invalid);
             return vk::FrameDiag{vk::FrameSubmitStatus::Invalid,"compute-use-owner-null",0};
+        }
 
         return cmd->RecordDispatchUse(owner->GetResourceIdentity(),usage);
     }
@@ -37,16 +41,28 @@ namespace hgl::ecs
         // 句柄未创建（该用途本帧不存在）是正常形态，静默跳过：调用点不必为
         // 「可选缓冲」逐个加判空，否则接线处必然漏掉某一条。
         if(!handle.IsValid())
+        {
+            cmd->NoteUseDisabled("RecordComputeUse","compute-use-handle-empty",
+                                 vk::ResourceIdentity(),false,0u,usage);
             return vk::FrameDiag{vk::FrameSubmitStatus::Ok,"compute-use-handle-empty",0};
+        }
 
         if(nullptr == buffer_manager)
+        {
+            cmd->NoteUseFailure("RecordComputeUse","compute-use-buffer-manager-null",true,
+                                vk::ResourceIdentity(),false,handle.LowWord(),usage,vk::FrameSubmitStatus::Invalid);
             return vk::FrameDiag{vk::FrameSubmitStatus::Invalid,"compute-use-buffer-manager-null",0};
+        }
 
         // 借用只用于解析 owner，不跨调用持有：用途登记进命令单元后，
         // 生命周期由 use set 的用途保活接管（与借用租约无关）。
         vk::BufferBorrow borrow = buffer_manager->BorrowDeviceBuffer(handle);
         if(!borrow.IsValid())
+        {
+            cmd->NoteUseFailure("RecordComputeUse","compute-use-buffer-borrow-failed",true,
+                                vk::ResourceIdentity(),false,handle.LowWord(),usage,vk::FrameSubmitStatus::Invalid);
             return vk::FrameDiag{vk::FrameSubmitStatus::Invalid,"compute-use-buffer-borrow-failed",0};
+        }
 
         return RecordComputeUse(cmd,borrow.Get(),usage);
     }
@@ -60,12 +76,20 @@ namespace hgl::ecs
 
         // 该用途本帧不存在（可选纹理）是正常形态，静默跳过：调用点不必逐个判空。
         if(nullptr == texture)
+        {
+            cmd->NoteUseDisabled("RecordComputeTextureUse","compute-use-texture-empty",
+                                 vk::ResourceIdentity(),false,0u,usage);
             return vk::FrameDiag{vk::FrameSubmitStatus::Ok,"compute-use-texture-empty",0};
+        }
 
         const vk::ResourceIdentity identity = vk::MakeAttachmentResourceIdentity(texture);
 
         if(!vk::IsUsableResourceIdentity(identity))
+        {
+            cmd->NoteUseFailure("RecordComputeTextureUse","compute-use-texture-unregistered",true,
+                                identity,true,0u,usage,vk::FrameSubmitStatus::Invalid);
             return vk::FrameDiag{vk::FrameSubmitStatus::Invalid,"compute-use-texture-unregistered",0};
+        }
 
         return cmd->RecordDispatchUse(identity,usage);
     }
