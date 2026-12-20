@@ -1467,6 +1467,24 @@ int main()
                                         light_identity, light_identity);
                                     const bool stale_owner_cleared =
                                         g3_full_cull->GetModelBatchShadowObservationCount() == 0u;
+                                    // Same owner/cascade view but a newer outer epoch:
+                                    // the old binding lease must not be relabeled as current.
+                                    ShadowObservationOwner newer_owner = shadow_owner;
+                                    newer_owner.cascade_index = 3u;
+                                    newer_owner.outer_epoch = shadow_snap.outer_epoch + 1u;
+                                    ObserverViewSnapshot newer_snap = shadow_snap;
+                                    newer_snap.outer_epoch = newer_owner.outer_epoch;
+                                    probe_scope.SetObserverViewSnapshot(newer_snap);
+                                    probe_scope.SetShadowObservationOwner(newer_owner);
+                                    g3_full_cull->BeginModelBatchShadowObservationPass(
+                                        light_identity, light_identity);
+                                    const bool stale_lease_cleared =
+                                        g3_full_cull->GetModelBatchShadowObservationCount() == 0u;
+                                    GPUCullSystem::ModelBatchObservationLease missing_lease{};
+                                    const bool missing_lease_rejected = !g3_full_cull
+                                        ->GetModelBatchObservationLease(
+                                            0u, scene::kModelExpansionBatchDescCount - 1u,
+                                            missing_lease);
                                     world->Runner().PassScope() = saved_scope;
                                     GLogInfo("[ImpostorGpuBatchGPU] f2a slice=%d cascade2=%d stale_cleared=%d suppress=%u light_fwd_z=%.2f seq=%llu cmd=%u rows=%u ortho=%u cascade=%u",
                                              slice_ok ? 1 : 0, cascade2_ok ? 1 : 0,
@@ -1477,7 +1495,11 @@ int main()
                                              slice1.command_count, slice1.rows_per_segment,
                                              slice1.orthographic ? 1u : 0u,
                                              slice1.cascade_index);
-                                    ok = Check(f2_lease_ok && slice_ok && cascade2_ok && stale_owner_cleared,
+                                    GLogInfo("[ImpostorGpuBatchGPU] f2a stale_lease_cleared=%d missing_lease_rejected=%d",
+                                             stale_lease_cleared ? 1 : 0,
+                                             missing_lease_rejected ? 1 : 0);
+                                    ok = Check(f2_lease_ok && slice_ok && cascade2_ok && stale_owner_cleared
+                                            && stale_lease_cleared && missing_lease_rejected,
                                                "F2a diagnostic shadow slices isolate owner/epoch/cascade and never suppress original model") && ok;
                                 }
                                 {

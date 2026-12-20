@@ -3555,7 +3555,9 @@ namespace hgl::ecs
             model_batch_gpu_bindings_[pass_index][static_cast<int>(entity_index)];
         if (!binding.valid || binding.world_identity == 0u || binding.observer_identity == 0u
          || binding.logical_view_identity == 0u || binding.outer_epoch == 0u
-         || binding.topology_generation == 0u)
+         || binding.entity_identity == 0u || binding.topology_generation == 0u
+         || binding.binding_generation == 0u || binding.source_generation == 0u
+         || binding.draw_version == 0u || binding.frame_serial == 0u)
             return false;
         out.valid = true;
         out.world_identity = binding.world_identity;
@@ -3624,16 +3626,32 @@ namespace hgl::ecs
                 model_batch_gpu_bindings_[0][static_cast<int>(entity)];
             if (!binding.valid)
                 continue;
+            // F2a: a slice describes the exact observation that produced it.
+            // Never relabel a previous-frame/foreign view binding with the
+            // current owner identity. On the real CSM prepass the pass-0
+            // bindings belong to the previous frame, so this rejects them and
+            // leaves the slice list empty (original model shadow stays intact).
+            if (lease.world_identity != snapshot.world_identity
+             || lease.observer_identity != snapshot.observer_identity
+             || lease.logical_view_identity != snapshot.logical_view_identity
+             || lease.logical_view_identity != owner.observer_view_identity
+             || lease.outer_epoch != snapshot.outer_epoch
+             || lease.outer_epoch != owner.outer_epoch
+             || lease.entity_identity == 0u
+             || lease.topology_generation == 0u
+             || lease.binding_generation == 0u
+             || lease.source_generation == 0u
+             || lease.draw_version == 0u)
+                continue;
             ModelBatchShadowObservationSlice slice{};
             slice.valid = true;
             slice.diagnostic_only = true;
             slice.suppress_model = false;
             slice.orthographic = orthographic;
             slice.observation_owner_identity = owner.owner_identity;
-            slice.outer_epoch = owner.outer_epoch;
-            slice.observer_view_identity = owner.observer_view_identity;
-            slice.entity_identity = lease.entity_identity != 0u
-                ? lease.entity_identity : binding.entity_identity;
+            slice.outer_epoch = lease.outer_epoch;
+            slice.observer_view_identity = lease.logical_view_identity;
+            slice.entity_identity = lease.entity_identity;
             slice.topology_generation = lease.topology_generation;
             slice.binding_generation = lease.binding_generation;
             slice.layout_identity = lease.layout_identity;
