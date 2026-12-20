@@ -1,7 +1,9 @@
+#include <hgl/core/ProfileClock.h>
 #include <hgl/core/ProfileRecorder.h>
 #include <hgl/log/Log.h>
 
 using namespace hgl::profile;
+using hgl::uint64;
 
 namespace
 {
@@ -122,11 +124,74 @@ namespace
                     "frame range rejects new frames outside the policy");
         return ok;
     }
+    uint64 FakeClock(void *context)
+    {
+        return (*static_cast<uint64 *>(context))++;
+    }
+
+    bool TestClockAndExclusiveTime()
+    {
+        ProfileRegistry registry(6);
+        const MetricID root = registry.Register({"Scope.Root", MetricKind::Duration, MetricUnit::Nanoseconds, MetricAggregate::Sum}).id;
+        const MetricID child = registry.Register({"Scope.Child", MetricKind::Duration, MetricUnit::Nanoseconds, MetricAggregate::Sum}).id;
+        registry.Freeze();
+        ProfilePolicy policy = MakePolicy();
+        ProfileFrameRecorder recorder;
+        if (!recorder.BeginFrame({1, 2}, policy, registry, 9))
+            return Check(false, "clock frame begins");
+        uint64 tick = 10;
+        SpanContext context;
+        context.module_id = 1;
+        context.element_type = 0;
+        context.stage_id = 0;
+        {
+            CpuSpanScope outer(recorder, root, context, FakeClock, &tick);
+            context.parent = outer.Id();
+            {
+                CpuSpanScope first(recorder, child, context, FakeClock, &tick);
+            }
+            {
+                CpuSpanScope second(recorder, child, context, FakeClock, &tick);
+            }
+        }
+        bool ok = Check(recorder.GetSpanCount() == 3 && tick == 16, "enabled scopes read the clock only at boundaries");
+        const ProfileSpan *root_span = recorder.GetSpan(0);
+        ok &= Check(root_span && root_span->begin_ns == 10 && root_span->end_ns == 15,
+                    "outer scope preserves its wall-clock inclusive interval");
+        const SpanExclusiveResult result = ComputeExclusiveNs(recorder.GetSpan(0), recorder.GetSpanCount(), 0);
+        ok &= Check(result.valid && result.ns == 3, "exclusive time subtracts direct child intervals");
+
+        // Overlapping children must be merged, not counted twice.
+        ProfileFrameRecorder overlap;
+        if (!overlap.BeginFrame({2, 2}, policy, registry, 10))
+            return Check(false, "overlap frame begins");
+        SpanContext a;
+        a.module_id = 1;
+        const SpanHandle parent = overlap.BeginSpan(root, a, 100);
+        a.parent = parent.id;
+        const SpanHandle c1 = overlap.BeginSpan(child, a, 110);
+        const SpanHandle c2 = overlap.BeginSpan(child, a, 120);
+        overlap.EndSpan(c1, 140);
+        overlap.EndSpan(c2, 150);
+        overlap.EndSpan(parent, 160);
+        const SpanExclusiveResult overlap_result = ComputeExclusiveNs(overlap.GetSpan(0), overlap.GetSpanCount(), 0);
+        ok &= Check(overlap_result.valid && overlap_result.ns == 20, "overlapping children are counted once");
+
+        ProfileFrameRecorder off;
+        policy.level = ProfileLevel::Off;
+        uint64 untouched = 77;
+        ok &= Check(!off.BeginFrame({1, 2}, policy, registry, 1), "disabled policy does not begin a frame");
+        CpuSpanScope no_scope(off, root, a, FakeClock, &untouched);
+        ok &= Check(!no_scope.IsValid() && untouched == 77 && off.GetSpanCount() == 0,
+                    "disabled sampling never reads the clock");
+        return ok;
+    }
 }
 
 int main()
 {
     const bool first = TestRecordValidation();
     const bool second = TestOpenSpanAndBounds();
-    return first && second ? 0 : 1;
+    const bool third = TestClockAndExclusiveTime();
+    return first && second && third ? 0 : 1;
 }
