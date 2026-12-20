@@ -704,6 +704,67 @@ int main()
         index.SetQueryBarrierForTesting(nullptr, nullptr);
     }
 
+    // ── R3：生产索引按资源身份动态增长，不保留固定覆盖/闭入快照上限 ─────────
+    {
+        ResourceUseIndex index;
+        UseSet use;
+
+        Check(use.Open(&index, 9951u), "R3 集合必须打开");
+        Check(index.GetCapacity() == 0, "R3 生产登记容量必须为动态模式");
+        Check(index.GetClosedCapacity() == 0, "R3 生产闭入容量必须为动态模式");
+
+        const uint32 identity_count = 128u;
+
+        for (uint32 i = 0; i < identity_count; ++i)
+        {
+            const ResourceIdentity key = MakeKey(100u + i);
+
+            Check(index.Register(&use.set, key, i + 1u),
+                  "R3 生产动态登记必须接受超过旧固定项数");
+            Check(index.DeclareFullCoverage(key),
+                  "R3 每个身份都必须能声明动态覆盖");
+            Check(index.CloseIdentity(key),
+                  "R3 每个身份都必须能动态闭入");
+        }
+
+        Check(index.EntryCount() == identity_count,
+              "R3 EntryCount 必须汇总全部身份的持有记录");
+        Check(index.ClosedCount() == identity_count,
+              "R3 ClosedCount 必须汇总全部闭入身份");
+
+        ResourceUseIndex::Stats stats = index.GetStats();
+        Check(stats.coverage_entries == identity_count,
+              "R3 coverage_entries 必须按身份动态增长");
+        Check(stats.closed_identities == identity_count,
+              "R3 closed_identities 必须按身份动态增长");
+
+        for (uint32 i = 0; i < identity_count; ++i)
+        {
+            const ResourceIdentity key = MakeKey(100u + i);
+            index.Unregister(&use.set, key);
+            index.Forget(key);
+        }
+
+        Check(index.EntryCount() == 0u, "R3 注销后不得残留持有记录");
+        Check(index.ClosedCount() == 0u, "R3 无持有者后闭入记录必须可回收");
+        Check(index.GetStats().coverage_entries == 0u,
+              "R3 无持有者后覆盖记录必须可回收");
+    }
+
+    // ── R3：源码契约不得恢复固定快照和固定覆盖数组上限 ─────────────────────
+    {
+        AnsiString source;
+
+        if (Check(ReadSourceFile(OS_TEXT("src/Vulkan/ResourceUseIndex.cpp"), source),
+                  "R3 ResourceUseIndex.cpp 必须可读"))
+        {
+            Check(!source.Contains("kSnapshotLimit"),
+                  "R3 查询快照不得恢复固定上限");
+            Check(!source.Contains("kCoverageLimit"),
+                  "R3 全覆盖表不得恢复固定上限");
+        }
+    }
+
     // ── I5：解绑后两侧不得残留条目，重绑必须重新登记 ────────────────────────
     {
         ResourceUseIndex index(8);

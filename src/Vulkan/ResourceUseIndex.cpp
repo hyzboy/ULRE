@@ -14,45 +14,39 @@ namespace hgl::vk
 
     int ResourceUseIndex::FindEntry(const ResourceUseSet *set, const ResourceIdentity &key) const noexcept
     {
-        for (int i = 0; i < entries.GetCount(); ++i)
+        const IdentityRecord *const record = identities.GetValuePointer(key);
+        if (!record)
+            return -1;
+
+        for (int i = 0; i < record->holders.GetCount(); ++i)
         {
-            if (entries[i].set == set && entries[i].key == key)
+            if (record->holders[i].set == set)
                 return i;
         }
-
         return -1;
     }
 
     int ResourceUseIndex::FindCoverage(const ResourceIdentity &key) const noexcept
     {
-        for (int i = 0; i < coverage.GetCount(); ++i)
-        {
-            if (coverage[i].key == key)
-                return i;
-        }
-
+        const IdentityRecord *const record = identities.GetValuePointer(key);
+        if (record && record->coverage)
+            return 0;
         return -1;
     }
 
     int ResourceUseIndex::FindUnproven(const ResourceIdentity &key) const noexcept
     {
-        for (int i = 0; i < unproven.GetCount(); ++i)
-        {
-            if (unproven[i].key == key)
-                return i;
-        }
-
+        const IdentityRecord *const record = identities.GetValuePointer(key);
+        if (record && record->unproven)
+            return 0;
         return -1;
     }
 
     int ResourceUseIndex::FindClosed(const ResourceIdentity &key) const noexcept
     {
-        for (int i = 0; i < closed.GetCount(); ++i)
-        {
-            if (closed[i].key == key)
-                return i;
-        }
-
+        const IdentityRecord *const record = identities.GetValuePointer(key);
+        if (record && record->closed)
+            return 0;
         return -1;
     }
 
@@ -66,7 +60,7 @@ namespace hgl::vk
         if (FindClosed(key) >= 0)
             return true;
 
-        if (closed.GetCount() >= closed_limit)
+        if (closed_limit > 0 && closed_entries >= static_cast<uint32>(closed_limit))
         {
             // 记不住「哪个身份已闭入」⇒ 只能拒绝这次关闭。绝不能置全局位：
             // 那会让无关身份的新用途也被判已关闭，一次容量不足即停摆整条管线。
@@ -76,11 +70,13 @@ namespace hgl::vk
 
         try
         {
-            closed.Reserve(closed.GetCount() + 1);
-
-            Closed entry;
-            entry.key = key;
-            closed.Add(entry);
+            identities.Reserve(identities.GetCount() + 1);
+            IdentityRecord &record = identities[key];
+            if (!record.closed)
+            {
+                record.closed = true;
+                ++closed_entries;
+            }
         }
         catch (...)
         {
@@ -88,7 +84,7 @@ namespace hgl::vk
             return false;
         }
 
-        stats.closed_identities = static_cast<uint64>(closed.GetCount());
+        stats.closed_identities = static_cast<uint64>(closed_entries);
         return true;
     }
 
@@ -101,14 +97,21 @@ namespace hgl::vk
         if (index < 0)
             return true;    // 未关闭：目标状态已满足
 
-        // 已有人登记了该身份的用途 ⇒ 这份关闭已经产生了可观察后果，撤销会让
-        // 「已登记但被要求放弃」的用途失去唯一解释，保持关闭（保守）。
-        for (int i = 0; i < entries.GetCount(); ++i)
-            if (entries[i].key == key)
-                return false;
+        IdentityRecord *const record = identities.GetValuePointer(key);
+        if (!record)
+            return true;
 
-        closed.Delete(index, 1);
-        stats.closed_identities = static_cast<uint64>(closed.GetCount());
+        if (record->holders.GetCount() > 0)
+            return false;
+
+        record->closed = false;
+        if (closed_entries > 0)
+            --closed_entries;
+
+        if (record->holders.GetCount() == 0 && !record->coverage && !record->unproven)
+            identities.DeleteByKey(key);
+
+        stats.closed_identities = static_cast<uint64>(closed_entries);
         return true;
     }
 
@@ -196,20 +199,15 @@ namespace hgl::vk
         if (FindUnproven(key) >= 0)
             return;
 
-        if (static_cast<int>(unproven.GetCount()) >= kUnprovenLimit)
-        {
-            // 连漏账键都记不住 ⇒ 无法判断哪个身份不完整，只能对所有身份保守。
-            coverage_incomplete = true;
-            return;
-        }
-
         try
         {
-            unproven.Reserve(unproven.GetCount() + 1);
-
-            Unproven entry;
-            entry.key = key;
-            unproven.Add(entry);
+            identities.Reserve(identities.GetCount() + 1);
+            IdentityRecord &record = identities[key];
+            if (!record.unproven)
+            {
+                record.unproven = true;
+                ++unproven_entries;
+            }
         }
         catch (...)
         {
@@ -245,7 +243,7 @@ namespace hgl::vk
             return true;
         }
 
-        if (static_cast<int>(entries.GetCount()) >= capacity_limit)
+        if (capacity_limit > 0 && live_entries >= static_cast<uint32>(capacity_limit))
         {
             // 登记失败 ≠ 没有用途：把这个身份永久标成「覆盖不完整」，
             // 否则已声明完整覆盖时会被误判成 Empty/Complete。
@@ -261,7 +259,9 @@ namespace hgl::vk
             if (inject_allocation_failure)
                 throw 0;
 
-            entries.Reserve(entries.GetCount() + 1);
+            identities.Reserve(identities.GetCount() + 1);
+            IdentityRecord &record = identities[key];
+            record.holders.Reserve(record.holders.GetCount() + 1);
         }
         catch (...)
         {
@@ -278,7 +278,10 @@ namespace hgl::vk
 
         try
         {
-            entries.Add(entry);
+            IdentityRecord *const record = identities.GetValuePointer(key);
+            if (!record)
+                throw 0;
+            record->holders.Add(entry);
         }
         catch (...)
         {
@@ -289,7 +292,8 @@ namespace hgl::vk
         }
 
         ++stats.registered;
-        stats.live_entries = static_cast<uint32>(entries.GetCount());
+        ++live_entries;
+        stats.live_entries = live_entries;
 
         if (is_closed)
             ++stats.closed_registrations;
@@ -304,16 +308,31 @@ namespace hgl::vk
 
         hgl::MutexLock guard(&lock);
 
-        for (int i = entries.GetCount() - 1; i >= 0; --i)
+        hgl::ValueArray<ResourceIdentity> keys;
+        identities.GetKeyArray(keys);
+
+        for (int k = 0; k < keys.GetCount(); ++k)
         {
-            if (entries[i].set != set)
+            IdentityRecord *const record = identities.GetValuePointer(keys[k]);
+            if (!record)
                 continue;
 
-            entries.Delete(i, 1);
-            ++stats.unregistered;
+            for (int i = record->holders.GetCount() - 1; i >= 0; --i)
+            {
+                if (record->holders[i].set != set)
+                    continue;
+
+                record->holders.Delete(i, 1);
+                if (live_entries > 0)
+                    --live_entries;
+                ++stats.unregistered;
+            }
+
+            if (record->holders.GetCount() == 0 && !record->closed && !record->coverage && !record->unproven)
+                identities.DeleteByKey(keys[k]);
         }
 
-        stats.live_entries = static_cast<uint32>(entries.GetCount());
+        stats.live_entries = live_entries;
     }
 
     void ResourceUseIndex::Unregister(const ResourceUseSet *set, const ResourceIdentity &key)
@@ -323,14 +342,23 @@ namespace hgl::vk
 
         hgl::MutexLock guard(&lock);
 
-        const int index = FindEntry(set, key);
+        IdentityRecord *const record = identities.GetValuePointer(key);
+        if (!record)
+            return;
 
+        const int index = FindEntry(set, key);
         if (index < 0)
             return;
 
-        entries.Delete(index, 1);
+        record->holders.Delete(index, 1);
+        if (live_entries > 0)
+            --live_entries;
         ++stats.unregistered;
-        stats.live_entries = static_cast<uint32>(entries.GetCount());
+
+        if (record->holders.GetCount() == 0 && !record->closed && !record->coverage && !record->unproven)
+            identities.DeleteByKey(key);
+
+        stats.live_entries = live_entries;
     }
 
     void ResourceUseIndex::DetachSetAndWait(const ResourceUseSet *set)
@@ -340,16 +368,31 @@ namespace hgl::vk
 
         hgl::MutexLock guard(&lock);
 
-        for (int i = entries.GetCount() - 1; i >= 0; --i)
+        hgl::ValueArray<ResourceIdentity> keys;
+        identities.GetKeyArray(keys);
+
+        for (int k = 0; k < keys.GetCount(); ++k)
         {
-            if (entries[i].set != set)
+            IdentityRecord *const record = identities.GetValuePointer(keys[k]);
+            if (!record)
                 continue;
 
-            entries.Delete(i, 1);
-            ++stats.unregistered;
+            for (int i = record->holders.GetCount() - 1; i >= 0; --i)
+            {
+                if (record->holders[i].set != set)
+                    continue;
+
+                record->holders.Delete(i, 1);
+                if (live_entries > 0)
+                    --live_entries;
+                ++stats.unregistered;
+            }
+
+            if (record->holders.GetCount() == 0 && !record->closed && !record->coverage && !record->unproven)
+                identities.DeleteByKey(keys[k]);
         }
 
-        stats.live_entries = static_cast<uint32>(entries.GetCount());
+        stats.live_entries = live_entries;
 
         // 等待所有在飞查询退出。查询释放引用时会通知；等待期间本锁被原子释放。
         for (;;)
@@ -382,23 +425,22 @@ namespace hgl::vk
         if (FindUnproven(key) >= 0)
             return false;
 
-        if (static_cast<int>(coverage.GetCount()) >= kCoverageLimit)
-            return false;
-
         try
         {
-            coverage.Reserve(coverage.GetCount() + 1);
-
-            Coverage entry;
-            entry.key = key;
-            coverage.Add(entry);
+            identities.Reserve(identities.GetCount() + 1);
+            IdentityRecord &record = identities[key];
+            if (!record.coverage)
+            {
+                record.coverage = true;
+                ++coverage_entries;
+            }
         }
         catch (...)
         {
             return false;
         }
 
-        stats.coverage_entries = static_cast<uint32>(coverage.GetCount());
+        stats.coverage_entries = coverage_entries;
         return true;
     }
 
@@ -415,34 +457,26 @@ namespace hgl::vk
         // 身份「已死」的前提是没有任何集合仍登记该用途。若还有登记项，说明
         // 某个命令单元仍持有它：此时抹掉登记 + 覆盖会让退休侧看到 Unindexed，
         // 从而在静默下放行一个仍被引用的资源。这里直接放弃回收（保守）。
-        for (int i = 0; i < entries.GetCount(); ++i)
-        {
-            if (entries[i].key == key)
-                return;
-        }
+        IdentityRecord *const record = identities.GetValuePointer(key);
+        if (!record)
+            return;
 
-        const int cov = FindCoverage(key);
+        if (record->holders.GetCount() > 0)
+            return;
 
-        if (cov >= 0)
-            coverage.Delete(cov, 1);
+        if (record->coverage && coverage_entries > 0)
+            --coverage_entries;
+        if (record->unproven && unproven_entries > 0)
+            --unproven_entries;
+        if (record->closed && closed_entries > 0)
+            --closed_entries;
 
-        for (int i = unproven.GetCount() - 1; i >= 0; --i)
-        {
-            if (unproven[i].key == key)
-                unproven.Delete(i, 1);
-        }
+        identities.DeleteByKey(key);
 
-        // 身份已死：闭入标记一并回收。否则闭入表只增不减，累计到上限会置
-        // `closed_overflow`，届时所有身份的新用途都被判「已关闭」，整条管线停摆。
-        const int cls = FindClosed(key);
-
-        if (cls >= 0)
-            closed.Delete(cls, 1);
-
-        stats.live_entries   = static_cast<uint32>(entries.GetCount());
-        stats.coverage_entries = static_cast<uint32>(coverage.GetCount());
-        stats.unproven_entries = static_cast<uint32>(unproven.GetCount());
-        stats.closed_identities = static_cast<uint64>(closed.GetCount());
+        stats.live_entries       = live_entries;
+        stats.coverage_entries   = coverage_entries;
+        stats.unproven_entries   = unproven_entries;
+        stats.closed_identities  = static_cast<uint64>(closed_entries);
     }
 
     UseIndexVerdict ResourceUseIndex::Query(const ResourceIdentity &key, UseIndexReport &out) const
@@ -476,8 +510,7 @@ namespace hgl::vk
             return out.verdict;
         }
 
-        ResourceUseSet *snapshot[kSnapshotLimit];
-        int snapshot_count = 0;
+        hgl::ValueArray<ResourceUseSet *> snapshot;
         int total_matched   = 0;
 
         {
@@ -500,42 +533,53 @@ namespace hgl::vk
 
             bool ref_failed = false;
 
-            for (int i = 0; i < entries.GetCount(); ++i)
+            const IdentityRecord *const record = identities.GetValuePointer(key);
+            if (record)
             {
-                if (!(entries[i].key == key))
-                    continue;
-
-                ++total_matched;
-
-                if (snapshot_count < kSnapshotLimit)
+                try
                 {
-                    // 引用在锁内取得：集合析构会先摘登记、再等这些引用归零，
-                    // 因此释放索引锁后解引用快照是安全的。
-                    if (!AddSetRefLocked(entries[i].set))
-                    {
-                        ref_failed = true;
-                        break;
-                    }
+                    snapshot.Reserve(record->holders.GetCount());
+                }
+                catch (...)
+                {
+                    ref_failed = true;
+                }
 
-                    snapshot[snapshot_count++] = entries[i].set;
+                if (!ref_failed)
+                {
+                    for (int i = 0; i < record->holders.GetCount(); ++i)
+                    {
+                        ++total_matched;
+
+                        // 引用在锁内取得：集合析构会先摘登记、再等这些引用归零，
+                        // 因此释放索引锁后解引用快照是安全的。
+                        if (!AddSetRefLocked(record->holders[i].set))
+                        {
+                            ref_failed = true;
+                            break;
+                        }
+
+                        snapshot.Add(record->holders[i].set);
+                    }
                 }
             }
 
-            if (ref_failed || total_matched > kSnapshotLimit)
+            if (ref_failed)
             {
-                for (int i = 0; i < snapshot_count; ++i)
+                for (int i = 0; i < snapshot.GetCount(); ++i)
                     RemoveSetRefLocked(snapshot[i]);
 
                 ++stats.overflow_queries;
                 ++stats.unknown_queries;
                 out.indexed_sets      = static_cast<uint32>(total_matched);
-                out.snapshot_overflow = static_cast<uint32>(total_matched - snapshot_count);
+                out.snapshot_overflow = static_cast<uint32>(total_matched);
                 out.verdict           = UseIndexVerdict::Unknown;
                 return out.verdict;
             }
         }
 
         out.indexed_sets = static_cast<uint32>(total_matched);
+        const int snapshot_count = snapshot.GetCount();
 
         if (snapshot_count == 0)
         {
@@ -673,29 +717,37 @@ namespace hgl::vk
             return;
         }
 
-        ResourceUseSet *snapshot[kSnapshotLimit];
-        int snapshot_count = 0;
+        hgl::ValueArray<ResourceUseSet *> snapshot;
         int total_matched  = 0;
 
         {
             hgl::MutexLock guard(&lock);
 
-            for (int i = 0; i < entries.GetCount(); ++i)
+            const IdentityRecord *const record = identities.GetValuePointer(key);
+            if (record)
             {
-                if (!(entries[i].key == key))
-                    continue;
+                try
+                {
+                    snapshot.Reserve(record->holders.GetCount());
+                }
+                catch (...)
+                {
+                    return;
+                }
 
-                ++total_matched;
+                for (int i = 0; i < record->holders.GetCount(); ++i)
+                {
+                    ++total_matched;
 
-                if (snapshot_count >= kSnapshotLimit)
-                    continue;
+                    if (!AddSetRefLocked(record->holders[i].set))
+                        continue;
 
-                if (!AddSetRefLocked(entries[i].set))
-                    continue;
-
-                snapshot[snapshot_count++] = entries[i].set;
+                    snapshot.Add(record->holders[i].set);
+                }
             }
         }
+
+        const int snapshot_count = snapshot.GetCount();
 
         for (int i = 0; i < snapshot_count; ++i)
         {
@@ -750,23 +802,24 @@ namespace hgl::vk
     {
         hgl::MutexLock guard(&lock);
         Stats snapshot = stats;
-        snapshot.live_entries     = static_cast<uint32>(entries.GetCount());
+        snapshot.live_entries     = live_entries;
         snapshot.capacity         = static_cast<uint32>(capacity_limit);
-        snapshot.coverage_entries = static_cast<uint32>(coverage.GetCount());
-        snapshot.unproven_entries = static_cast<uint32>(unproven.GetCount());
+        snapshot.coverage_entries = coverage_entries;
+        snapshot.unproven_entries = unproven_entries;
+        snapshot.closed_identities = static_cast<uint64>(closed_entries);
         return snapshot;
     }
 
     uint32 ResourceUseIndex::EntryCount() const
     {
         hgl::MutexLock guard(&lock);
-        return static_cast<uint32>(entries.GetCount());
+        return live_entries;
     }
 
     uint32 ResourceUseIndex::ClosedCount() const
     {
         hgl::MutexLock guard(&lock);
-        return static_cast<uint32>(closed.GetCount());
+        return closed_entries;
     }
 
     uint32 ResourceUseIndex::SetRefCount() const

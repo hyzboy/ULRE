@@ -34,10 +34,12 @@
 #include <hgl/vk/ResourceIdentity.h>
 #include <hgl/type/String.h>
 #include <hgl/type/ValueArray.h>
+#include <hgl/type/UnorderedMap.h>
 #include <hgl/sync/Mutex.h>
 #include <hgl/sync/CondVar.h>
 #include <hgl/sync/Atomic.h>
 #include <hgl/time/Time.h>
+#include <hgl/util/hash/FNV1a.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>
 #include<hgl/vk/VkContractAliases.h>
@@ -71,6 +73,16 @@ namespace hgl::vk
         return "Unknown";
     }
 
+    struct ResourceUseIndexIdentityHash
+    {
+        size_t operator()(const ResourceIdentity &identity) const noexcept
+        {
+            hgl::hash::FNV1aHasher64 hasher;
+            hasher << identity.HighWord() << identity.LowWord();
+            return static_cast<size_t>(uint64(hasher));
+        }
+    };
+
     /// 一次查询的归因（诊断与测试核对用）。
     struct UseIndexReport
     {
@@ -90,11 +102,8 @@ namespace hgl::vk
     {
     public:
 
-        static constexpr int      kDefaultCapacity = 1024;  ///< 索引项上限
-        static constexpr int      kSnapshotLimit   = 32;    ///< 单次查询最多询问的集合数
-        static constexpr int      kCoverageLimit   = 1024;  ///< 覆盖声明上限
-        static constexpr int      kUnprovenLimit   = 1024;  ///< 漏账身份上限
-        static constexpr int      kClosedLimit     = 1024;  ///< 闭入身份上限
+        static constexpr int      kDefaultCapacity = 0;  ///< 生产默认动态；>0仅用于测试显式预算
+        static constexpr int      kClosedLimit     = 0;  ///< 生产默认动态；>0仅用于测试显式预算
 
         struct Stats
         {
@@ -128,39 +137,22 @@ namespace hgl::vk
             uint32            slot_epoch = 0;
         };
 
-        struct Coverage
+        struct IdentityRecord
         {
-            ResourceIdentity key;
+            ValueArray<Entry> holders;
+            bool              closed    = false;
+            bool              coverage  = false;
+            bool              unproven  = false;
         };
 
-        /// 登记失败（容量/分配）留下的漏账身份：这些身份永远不得被判 Empty/Complete。
-        struct Unproven
-        {
-            ResourceIdentity key;
-        };
+        hgl::UnorderedMap<ResourceIdentity, IdentityRecord, ResourceUseIndexIdentityHash> identities;
 
-        /**
-         * 已闭入身份：新用途准入已关闭。
-         *
-         * 由受理退休在索引锁内写入，`Register` 在同一把锁内读取 ⇒「登记用途」与
-         * 「关闭准入」有唯一先后，`Query` 的结论在关闭之后不再被新用途推翻。
-         *
-         * 容量耗尽时**只拒绝这一次关闭**，不置任何全局位：关闭记不下来就无法
-         * 证明新用途不会插进来，因此该身份的退休必须保持等待，而无关身份照常
-         * 登记/退休。等待期间其他身份退休触发的 `Forget` 会释放槽位，恢复到
-         * 可关闭状态；若改成「全索引永久拒绝」，一次容量不足就会让整条管线停摆。
-         */
-        struct Closed
-        {
-            ResourceIdentity key;
-        };
+        uint32 live_entries = 0;
+        uint32 coverage_entries = 0;
+        uint32 unproven_entries = 0;
+        uint32 closed_entries = 0;
 
-        ValueArray<Entry>    entries;
-        ValueArray<Coverage> coverage;
-        ValueArray<Unproven> unproven;
-        ValueArray<Closed>   closed;
-
-        /// 闭入表容量。与索引容量分开：4096 项登记可能只有少数身份正在退休。
+        /// 闭入身份的显式测试预算。生产默认0表示动态，不设固定上限。
         int closed_limit = kClosedLimit;
 
         /// 连漏账身份都记不下来（上限耗尽）⇒ 全局保守：任何查询都返回 Unknown。
