@@ -50,6 +50,8 @@ P2 纯 CPU 验收覆盖：可控时钟下的嵌套/重叠独占时间、真实�
 
 P3 能力核对入口为 `inc\hgl\vk\VKQueryCapabilities.h`：`GpuQueryProfiler` 记录物理设备队列族的 `timestampValidBits`、`timestampPeriod`、host reset 与管线统计特性；不支持有效时间戳的队列不写入查询，时间差换算显式处理有限位回绕、零长度和单位溢出。实际启用的特性以 `VKDeviceCreator.cpp` 为准。
 
+P5 逻辑帧入口为 `ProfileFrameCoordinator`（显式 Begin/Seal/Abort、单会话串行发号、世界/设备仅作归因）。`ProfileFrameStore` 分离 pending 与 history 预算、逐源保存状态与不可变值快照；最新修订拒绝重复和过期回填，缺失/未执行不以零值编码。读取方持有的是独立快照副本，历史淘汰不会使已有副本失效。
+
 ## 扩展与交付
 
 | 接入对象 | CPU 归因 | GPU 与业务计数 |
