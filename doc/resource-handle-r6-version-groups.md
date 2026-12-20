@@ -70,9 +70,12 @@ F1 后的回归固定为：
 
 当前进度：F3 的管理侧核心（`ResourceVersionAuthority`：槽位代际身份、不可伪造
 凭据、成员封存、认证读取、关闭/收敛回收）与 F4 的发布/撤回/事务绑定/Secondary/
-重试回收核心已实现并通过 `TestResourceVersionGroup`（161 项）；DynamicMesh 的
-`Version` 已改为 move-only，消除 `*slot = version` 浅复制。**F5 独立状态/故障/
-并发验证与 F6 生产接线尚未实施，生产仍全部走逐项登记，未开放复合模式。**
+重试回收核心已实现；DynamicMesh 的 `Version` 已改为 move-only，消除
+`*slot = version` 浅复制。F5 核心验证已加入 `TestResourceVersionGroup`
+（192 项通过）：多集合共享读取、非法写/成员独立访问拒绝、未提交/持有阻止回收、
+发布覆盖失败重试、关闭失败重试、索引登记失败回滚、并发登记与关闭线性化、
+旧代际凭据重放拒绝。**F6 DynamicMesh 生产接线、F7 端到端测量/回归与 F8 交付
+尚未实施；生产仍全部走逐项登记，未开放复合模式。**
 
 ## 6. DynamicMesh 五成员所有权审计（f2-ownership）
 

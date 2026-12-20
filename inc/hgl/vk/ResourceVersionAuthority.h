@@ -105,6 +105,8 @@ namespace hgl::vk
         hgl::ValueArray<uint32_t> member_marks_;
         uint64_t version_domain_ = 0u;
         uint64_t next_token_ = 1u;
+        bool fail_publish_coverage_ = false;
+        bool fail_close_ = false;
 
         static FrameDiag MakeDiag(const FrameSubmitStatus status, const char *reason,
                                   const ResourceIdentity &identity = ResourceIdentity())
@@ -315,6 +317,9 @@ namespace hgl::vk
                 if (MemberHasLiveUse(index, record.members[i]))
                     return MakeDiag(FrameSubmitStatus::Rejected, "version-member-in-use", record.members[i]);
 
+            if (fail_publish_coverage_)
+                return MakeDiag(FrameSubmitStatus::Blocked, "version-coverage-declare-failed", record.version_key);
+
             if (!index.DeclareFullCoverage(record.version_key))
                 return MakeDiag(FrameSubmitStatus::Blocked, "version-coverage-declare-failed", record.version_key);
 
@@ -394,7 +399,7 @@ namespace hgl::vk
                 if (record.state != State::Published && record.state != State::Closing)
                     return MakeDiag(FrameSubmitStatus::Rejected, "version-not-published", record.version_key);
                 record.state = State::Closing;
-                record.closed_recorded = index.CloseIdentity(record.version_key);
+                record.closed_recorded = !fail_close_ && index.CloseIdentity(record.version_key);
                 if (!record.closed_recorded)
                     return MakeDiag(FrameSubmitStatus::Blocked, "version-close-not-recorded", record.version_key);
                 return MakeDiag(FrameSubmitStatus::Ok, "version-closing", record.version_key);
@@ -417,7 +422,7 @@ namespace hgl::vk
                     return MakeDiag(FrameSubmitStatus::Rejected, "version-not-closing", record.version_key);
                 if (!record.closed_recorded)
                 {
-                    record.closed_recorded = index.CloseIdentity(record.version_key);
+                    record.closed_recorded = !fail_close_ && index.CloseIdentity(record.version_key);
                     if (!record.closed_recorded)
                         return MakeDiag(FrameSubmitStatus::Blocked, "version-close-not-recorded", record.version_key);
                 }
@@ -481,6 +486,9 @@ namespace hgl::vk
             next_generations_[slot] = next_generation;
             return true;
         }
+
+        void SetPublishCoverageFailureForTesting(const bool on) { hgl::MutexLock guard(&lock_); fail_publish_coverage_ = on; }
+        void SetCloseFailureForTesting(const bool on) { hgl::MutexLock guard(&lock_); fail_close_ = on; }
 
         /// 仅用于测试核对版本键是否按槽位代际生成；拿到键本身不等于授权。
         bool GetVersionIdentityForTesting(const ResourceVersionCredential &credential,

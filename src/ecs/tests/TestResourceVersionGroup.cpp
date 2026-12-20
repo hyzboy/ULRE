@@ -21,6 +21,9 @@
 #include <hgl/io/FileInputStream.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
+#include <hgl/thread/Thread.h>
+#include <hgl/sync/Atomic.h>
+#include "TestThreadTeardown.h"
 
 using namespace hgl;
 using namespace hgl::graph;
@@ -635,6 +638,193 @@ int main()
         Check(authority.TryReclaim(va, index).Ok()
               && authority.TryReclaim(va, index).status == FrameSubmitStatus::Already,
               "F4 证据收敛后可回收且重复回收幂等");
+    }
+
+    // ── F5：状态机、故障注入与并发登记/关闭线性化 ──
+    {
+        ResourceVersionAuthority authority;
+        ResourceUseIndex index;
+        ResourceIdentity members[2] = { MakeKey(15010u, 1u), MakeKey(15011u, 1u) };
+        Check(index.DeclareFullCoverage(members[0]) && index.DeclareFullCoverage(members[1]),
+              "F5 成员覆盖声明必须成功");
+
+        // 多集合共享读取；非法写与成员独立访问拒绝。
+        ResourceVersionCredential build;
+        Check(authority.BeginBuild(members, 2u, index, build).Ok()
+              && authority.Publish(build, index).Ok(),
+              "F5 版本必须发布");
+        UseSetFixture share_a, share_b;
+        Check(share_a.Open(&index, 15000u, "f5-share-a")
+              && share_b.Open(&index, 15001u, "f5-share-b"),
+              "F5 两个共享读取集合必须打开");
+        ResourceLease la, lb;
+        Check(authority.AcquireUse(build, share_a.set, ResourceUsage::Read, la).Ok()
+              && authority.AcquireUse(build, share_b.set, ResourceUsage::Read, lb).Ok(),
+              "F5 多集合读取共享必须成功");
+        ResourceIdentity version_key;
+        Check(authority.GetVersionIdentityForTesting(build, version_key), "F5 版本键诊断可读取");
+        UseIndexReport shared_report;
+        Check(index.Query(version_key, shared_report) == UseIndexVerdict::Pending
+              && shared_report.recording == 2u,
+              "F5 两个录制中集合持有必须被索引汇总并判 Pending");
+        ResourceLease write_lease, member_lease;
+        Check(authority.AcquireUse(build, share_a.set, ResourceUsage::Write, write_lease).status
+                  == FrameSubmitStatus::Rejected
+              && !write_lease.IsValid()
+              && share_a.set.AddUse(members[0], ResourceUsage::Read, member_lease).status
+                  == FrameSubmitStatus::Rejected
+              && !member_lease.IsValid(),
+              "F5 非法写与成员独立访问均拒绝且无租约");
+        Check(share_a.set.GetActiveUseCount() == 1u && share_b.set.GetActiveUseCount() == 1u,
+              "F5 非法请求不得改变既有读取用途");
+
+        // 录制未提交/仍在持有：关闭后不可回收；丢弃收敛后才可回收。
+        Check(authority.BeginRetire(build, index).Ok(), "F5 关闭准入必须成功");
+        Check(authority.TryReclaim(build, index).status == FrameSubmitStatus::Blocked
+              && index.IsIdentityClosed(version_key),
+              "F5 录制/持有未收敛前不得回收版本");
+        Check(share_a.Discard() && share_b.Discard(), "F5 共享集合必须收敛");
+        Check(authority.TryReclaim(build, index).Ok(), "F5 全部集合收敛后必须可回收");
+
+        // 故障注入：发布覆盖失败保持 Building，重试成功且不泄漏覆盖。
+        UseSetFixture fault_set, closed_set;
+        Check(fault_set.Open(&index, 15003u, "f5-fault-set")
+              && closed_set.Open(&index, 15004u, "f5-closed-set"),
+              "F5 故障/关闭测试集合必须打开");
+        ResourceVersionCredential fault_build;
+        Check(authority.BeginBuild(members, 2u, index, fault_build).Ok(),
+              "F5 故障版本构建必须成功");
+        authority.SetPublishCoverageFailureForTesting(true);
+        Check(authority.Publish(fault_build, index).status == FrameSubmitStatus::Blocked
+              && authority.Publish(fault_build, index).reason
+                     && AnsiString(authority.Publish(fault_build, index).reason)
+                         == AnsiString("version-coverage-declare-failed")
+              && authority.AcquireUse(fault_build, fault_set.set, ResourceUsage::Read, write_lease).status
+                  == FrameSubmitStatus::Rejected,
+              "F5 发布覆盖失败必须保持未发布且不可使用");
+        authority.SetPublishCoverageFailureForTesting(false);
+        Check(authority.Publish(fault_build, index).Ok()
+              && authority.AcquireUse(fault_build, fault_set.set, ResourceUsage::Read, la).Ok(),
+              "F5 发布故障清除后必须可重试成功");
+        Check(fault_set.set.ReleaseUse(la).Ok(), "F5 故障重试后用途可释放");
+
+        // 关闭故障保留责任可重试，不丢失凭据也不放开新用途。
+        authority.SetCloseFailureForTesting(true);
+        Check(authority.BeginRetire(fault_build, index).status == FrameSubmitStatus::Blocked
+              && authority.AcquireUse(fault_build, closed_set.set, ResourceUsage::Read, write_lease).status
+                  == FrameSubmitStatus::Rejected
+              && authority.TryReclaim(fault_build, index).status == FrameSubmitStatus::Blocked,
+              "F5 关闭失败保留关闭责任且拒绝新用途");
+        authority.SetCloseFailureForTesting(false);
+        Check(authority.BeginRetire(fault_build, index).Ok()
+              && authority.TryReclaim(fault_build, index).Ok(),
+              "F5 关闭故障清除后必须可重试并回收");
+        fault_set.Discard();
+        closed_set.Discard();
+
+        // 索引登记失败必须回滚用途且不破坏版本可重试性。
+        ResourceVersionCredential index_fault_build;
+        Check(authority.BeginBuild(members, 2u, index, index_fault_build).Ok()
+              && authority.Publish(index_fault_build, index).Ok(),
+              "F5 索引故障版本必须发布");
+        UseSetFixture index_fault_set;
+        Check(index_fault_set.Open(&index, 15002u, "f5-index-fault"),
+              "F5 索引故障集合必须打开");
+        index.SetAllocationFailureForTesting(true);
+        const FrameDiag index_failed = authority.AcquireUse(
+            index_fault_build, index_fault_set.set, ResourceUsage::Read, la);
+        index.SetAllocationFailureForTesting(false);
+        Check(!index_failed.Ok() && !la.IsValid()
+              && index_fault_set.set.GetActiveUseCount() == 0u,
+              "F5 索引登记失败必须回滚用途并保持零残留");
+        index_fault_set.Discard();
+        Check(authority.BeginRetire(index_fault_build, index).Ok()
+              && authority.TryReclaim(index_fault_build, index).Ok(),
+              "F5 索引故障后版本仍可正常关闭回收");
+
+        // 并发：工作线程已取得的读取必须阻止回收，释放后回收成功，关闭后新线程被拒。
+        struct AcquireWorker : hgl::Thread
+        {
+            ResourceVersionAuthority *authority = nullptr;
+            ResourceVersionCredential credential;
+            ResourceUseIndex *index = nullptr;
+            hgl::atom_int acquired{0};
+            hgl::atom_int rejected{0};
+            hgl::atom_int errors{0};
+
+            bool Execute() override
+            {
+                ResourceUseSet set;
+                CommandOwner owner{};
+                owner.id = 15100u;
+                owner.generation = 1u;
+                ResourceUseSetOptions opts;
+                opts.initial_reserve = 4u;
+                opts.hard_budget = 0u;
+                if (!set.Open(owner, opts, true, "f5-race-worker")
+                 || !set.BeginRecording().Ok())
+                {
+                    errors.fetch_add(1);
+                    return false;
+                }
+                set.BindUseIndex(index);
+                for (int i = 0; i < 5000; ++i)
+                {
+                    ResourceLease lease;
+                    const FrameDiag diag = authority->AcquireUse(credential, set, ResourceUsage::Read, lease);
+                    if (diag.Ok() && lease.IsValid())
+                    {
+                        acquired.fetch_add(1);
+                        if (!set.ReleaseUse(lease).Ok())
+                            errors.fetch_add(1);
+                        hgl::SleepSecond(0.0002);
+                    }
+                    else if (!lease.IsValid()
+                          && (diag.status == FrameSubmitStatus::Rejected
+                           || diag.status == FrameSubmitStatus::Invalid))
+                    {
+                        rejected.fetch_add(1);
+                        break;
+                    }
+                    else
+                    {
+                        errors.fetch_add(1);
+                        break;
+                    }
+                }
+                set.RequestDiscard("f5-race-cleanup");
+                set.ConfirmDiscard(owner, "f5-race-cleanup");
+                return false;
+            }
+        };
+
+        ResourceVersionCredential race_build;
+        Check(authority.BeginBuild(members, 2u, index, race_build).Ok()
+              && authority.Publish(race_build, index).Ok(),
+              "F5 并发版本必须发布");
+        AcquireWorker worker;
+        worker.authority = &authority;
+        worker.credential = race_build;
+        worker.index = &index;
+        Check(worker.Start(), "F5 并发登记线程必须启动");
+        for (int wait = 0; wait < 2000 && worker.acquired.load() == 0; ++wait)
+            hgl::SleepSecond(0.001);
+        Check(worker.acquired.load() > 0, "F5 并发线程必须已取得读取用途");
+        Check(authority.BeginRetire(race_build, index).Ok(),
+              "F5 并发登记期间必须可关闭准入");
+        UseSetFixture race_closed_set;
+        Check(race_closed_set.Open(&index, 15005u, "f5-race-closed"),
+              "F5 关闭后测试集合必须打开");
+        Check(authority.AcquireUse(race_build, race_closed_set.set, ResourceUsage::Read, la).status
+                  == FrameSubmitStatus::Rejected
+              && !la.IsValid() && race_closed_set.set.GetActiveUseCount() == 0u,
+              "F5 关闭后并发新用途必须拒绝");
+        hgl::test::WaitThreadOrExit(worker, "F5 并发登记线程必须退出");
+        Check(worker.errors.load() == 0 && worker.rejected.load() > 0,
+              "F5 并发线程不得出现租约/状态错误且关闭后必须观察到拒绝");
+        Check(authority.TryReclaim(race_build, index).Ok(),
+              "F5 并发线程退出后版本必须可回收");
+        race_closed_set.Discard();
     }
 
     // ── R6-S1 生产锚点：契约描述必须能在实际代码中找到承载点 ──
