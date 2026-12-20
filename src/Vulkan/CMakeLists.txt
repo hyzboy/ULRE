@@ -246,6 +246,7 @@ SET(VK_SYNC_FILES               ${VK_INCLUDE_PATH}/VKSemaphore.h
                                 ${VK_INCLUDE_PATH}/VKFrameSubmission.h
                                 ${VK_INCLUDE_PATH}/VKResourceUseSet.h
                                 ${VK_INCLUDE_PATH}/ResourceVersionGroup.h
+                                ${VK_INCLUDE_PATH}/ResourceVersionAuthority.h
                                 ${VK_INCLUDE_PATH}/VKSubmissionFaults.h
                                 ${VK_INCLUDE_PATH}/VKDeviceClose.h
                                 VKSemaphore.cpp

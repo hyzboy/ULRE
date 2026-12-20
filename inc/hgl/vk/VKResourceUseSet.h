@@ -252,6 +252,8 @@ struct ResourceUseSetReport
  * 不可判定：MarkSubmitUnknown / MarkDeviceLost ⇒ Quarantined
  * ```
  */
+class ResourceVersionAuthority;
+
 class ResourceUseSet
 {
     OBJECT_LOGGER
@@ -535,7 +537,11 @@ private:
     FrameDiag AddUseInternal(const ResourceIdentity &key,ResourceUsage usage,
                              const ResourceIdentity *deps,uint32_t dep_count,
                              const ResourceIdentity *group_members,uint32_t group_member_count,
-                             ResourceLease &out_lease);
+                             ResourceLease &out_lease,bool authorized_version=false);
+    /// 仅管理侧 ResourceVersionAuthority 可签发版本键用途；公开 AddUse 无法冒充。
+    FrameDiag AddAuthorizedVersionUse(const ResourceIdentity &version_key,ResourceUsage usage,
+                                      ResourceLease &out_lease);
+    friend class ResourceVersionAuthority;
     int  FindGroupHoldLocked(uint32_t slot,uint32_t epoch) const;
     void RemoveGroupHoldLocked(uint32_t slot,uint32_t epoch);
     bool GroupProtectsMemberLocked(const ResourceIdentity &key,uint32_t exclude_slot) const;

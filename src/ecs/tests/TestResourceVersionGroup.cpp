@@ -12,6 +12,7 @@
 // 仅链接 ULRE.Vulkan.UseEvidenceCore + CMCore：不建设备、不链 ECS/Vulkan 全链。
 
 #include <hgl/vk/ResourceVersionGroup.h>
+#include <hgl/vk/ResourceVersionAuthority.h>
 #include <hgl/vk/ResourceUseIndex.h>
 #include <hgl/vk/VKResourceUseSet.h>
 #include <hgl/core/ResourceDomain.h>
@@ -385,6 +386,160 @@ int main()
         primary.Discard();
         secondary.Discard();
     }
+    // ── F3-IDENTITY/AUTHORITY：真实版本身份、凭据与成员封存 ──
+    {
+        ResourceVersionAuthority authority;
+        Check(authority.IsReady(), "F3 权威版本域必须可分配");
+        ResourceUseIndex index;
+        UseSetFixture use;
+        Check(use.Open(&index, 13000u, "f3-authority"), "F3 集合必须打开");
+
+        ResourceIdentity members[2] = { MakeKey(13010u, 1u), MakeKey(13011u, 1u) };
+        Check(index.DeclareFullCoverage(members[0]) && index.DeclareFullCoverage(members[1]),
+              "F3 成员覆盖声明必须成功");
+        const uint32_t entries_before_forged = index.EntryCount();
+
+        // 伪造/默认凭据均在产生任何副作用前失败。
+        ResourceVersionCredential forged;
+        ResourceLease lease;
+        Check(authority.Publish(forged, index).status == FrameSubmitStatus::Invalid
+              && authority.BeginRetire(forged, index).status == FrameSubmitStatus::Invalid
+              && authority.TryReclaim(forged, index).status == FrameSubmitStatus::Invalid
+              && authority.AcquireUse(forged, use.set, ResourceUsage::Read, lease).status == FrameSubmitStatus::Invalid
+              && !lease.IsValid() && use.set.GetActiveUseCount() == 0u
+              && index.EntryCount() == entries_before_forged,
+              "F3 伪造/默认凭据不得发布、使用、关闭或回收");
+
+        ResourceVersionCredential build;
+        Check(authority.BeginBuild(nullptr, 0u, index, build).status == FrameSubmitStatus::Invalid
+              && !build.IsValid(),
+              "F3 空成员清单必须拒绝签发");
+        ResourceIdentity dup[2] = { members[0], members[0] };
+        Check(authority.BeginBuild(dup, 2u, index, build).status == FrameSubmitStatus::Rejected
+              && !build.IsValid(),
+              "F3 重复成员必须拒绝签发");
+        const ResourceIdentity bad_members[2] = { members[0], ResourceIdentity() };
+        Check(authority.BeginBuild(bad_members, 2u, index, build).status == FrameSubmitStatus::Invalid
+              && !build.IsValid(),
+              "F3 无效成员身份必须拒绝签发");
+
+        Check(authority.BeginBuild(members, 2u, index, build).Ok() && build.IsValid(),
+              "F3 合法成员必须签发构建期凭据");
+        Check(authority.IsMemberSealed(members[0]) && authority.IsMemberSealed(members[1]),
+              "F3 构建期即封存成员身份");
+        ResourceIdentity version_key;
+        Check(authority.GetVersionIdentityForTesting(build, version_key)
+              && IsUsableResourceIdentity(version_key)
+              && !SameResourceIdentity(version_key, members[0])
+              && !SameResourceIdentity(version_key, members[1]),
+              "F3 版本键必须为真实有效且与成员不同的身份");
+
+        ResourceLease direct_member, direct_version;
+        Check(use.set.AddUse(members[0], ResourceUsage::Read, direct_member).status == FrameSubmitStatus::Rejected
+              && AnsiString(use.set.GetLastDiag().reason) == AnsiString("version-member-owned")
+              && !direct_member.IsValid() && use.set.GetActiveUseCount() == 0u,
+              "F3 封存成员不得被裸 AddUse 独立访问");
+        Check(use.set.AddUse(version_key, ResourceUsage::Read, direct_version).status == FrameSubmitStatus::Rejected
+              && AnsiString(use.set.GetLastDiag().reason) == AnsiString("version-key-requires-authority")
+              && !direct_version.IsValid() && use.set.GetActiveUseCount() == 0u,
+              "F3 裸版本键不得冒充管理侧授权");
+
+        // 双所有者：另一版本不得再次封存同一成员。
+        ResourceVersionCredential other_build;
+        Check(authority.BeginBuild(members, 2u, index, other_build).status == FrameSubmitStatus::Rejected
+              && !other_build.IsValid(),
+              "F3 同一成员不得被两个版本同时封存");
+
+        // 构建期凭据不可用、不可发布两次。
+        Check(authority.AcquireUse(build, use.set, ResourceUsage::Read, lease).status == FrameSubmitStatus::Rejected
+              && !lease.IsValid() && use.set.GetActiveUseCount() == 0u,
+              "F3 未发布版本不得取得用途");
+        Check(authority.Publish(build, index).Ok(), "F3 合法版本必须可发布");
+        Check(authority.Publish(build, index).status == FrameSubmitStatus::Rejected
+              && AnsiString(authority.Publish(build, index).reason) == AnsiString("version-not-building"),
+              "F3 重复发布必须拒绝");
+        Check(authority.AcquireUse(build, use.set, ResourceUsage::Write, lease).status == FrameSubmitStatus::Rejected
+              && AnsiString(authority.AcquireUse(build, use.set, ResourceUsage::Write, lease).reason)
+                     == AnsiString("version-write-forbidden")
+              && !lease.IsValid() && use.set.GetActiveUseCount() == 0u,
+              "F3 已发布不可变版本禁止写入");
+        Check(authority.AcquireUse(build, use.set, ResourceUsage::Read, lease).Ok() && lease.IsValid(),
+              "F3 已发布版本经认证读取必须登记成功");
+        Check(use.set.GetActiveUseCount() == 1u, "F3 认证读取只占一个版本用途槽");
+        Check(use.set.AddUse(members[1], ResourceUsage::Read, direct_member).status == FrameSubmitStatus::Rejected
+              && AnsiString(use.set.GetLastDiag().reason) == AnsiString("version-member-owned"),
+              "F3 发布后被封存成员仍不得独立访问");
+        UseIndexReport report;
+        Check(index.Query(version_key, report) == UseIndexVerdict::Pending,
+              "F3 版本键必须对索引可见且在用途持有期间为 Pending");
+
+        // 关闭与证据收敛：未收敛前不得 Forget/解封/回收。
+        Check(authority.BeginRetire(build, index).Ok(), "F3 版本关闭准入必须成功");
+        Check(authority.AcquireUse(build, use.set, ResourceUsage::Read, lease).status == FrameSubmitStatus::Rejected
+              && AnsiString(authority.AcquireUse(build, use.set, ResourceUsage::Read, lease).reason)
+                     == AnsiString("version-not-published")
+              && use.set.GetActiveUseCount() == 1u,
+              "F3 关闭后新用途必须被拒且不改变既有用途");
+        Check(authority.TryReclaim(build, index).status == FrameSubmitStatus::Blocked
+              && AnsiString(authority.TryReclaim(build, index).reason) == AnsiString("version-use-not-converged")
+              && authority.IsMemberSealed(members[0]) && index.IsIdentityClosed(version_key),
+              "F3 用途未没收前不得回收/解封");
+        Check(use.Discard(), "F3 用途集合必须可丢弃收敛");
+        Check(authority.TryReclaim(build, index).Ok(), "F3 证据收敛后必须可回收");
+        Check(!authority.IsMemberSealed(members[0]) && !authority.IsMemberSealed(members[1]),
+              "F3 回收后成员封存必须解除");
+        Check(authority.TryReclaim(build, index).status == FrameSubmitStatus::Already
+              && AnsiString(authority.TryReclaim(build, index).reason) == AnsiString("version-already-reclaimed"),
+              "F3 重复回收必须幂等返回 Already");
+        ResourceVersionCredential old_credential = build;
+        Check(!old_credential.IsValid() || authority.AcquireUse(old_credential, use.set, ResourceUsage::Read, lease).status
+                  == FrameSubmitStatus::Invalid,
+              "F3 旧凭据在回收后必须失效");
+        Check(authority.IsMemberSealed(members[0]) == false
+              && index.Query(version_key, report) == UseIndexVerdict::Unindexed,
+              "F3 回收必须 Forget 版本键并允许成员重新归属");
+
+        // 同槽复用新代际：旧凭据不能命中新版本。
+        uint32_t old_slot = 0u, old_gen = 0u, new_slot = 0u, new_gen = 0u;
+        Check(authority.GetSlotForTesting(old_credential, old_slot, old_gen),
+              "F3 回收后旧凭据槽位可诊断读取");
+        ResourceVersionCredential next_build;
+        Check(authority.BeginBuild(members, 2u, index, next_build).Ok() && next_build.IsValid(),
+              "F3 回收后成员可再次签发新版本");
+        Check(authority.GetSlotForTesting(next_build, new_slot, new_gen)
+              && new_slot == old_slot && new_gen > old_gen,
+              "F3 回池复用必须取得同槽新代际");
+        ResourceLease stale_fake;
+        Check(authority.AcquireUse(old_credential, use.set, ResourceUsage::Read, stale_fake).status
+                  == FrameSubmitStatus::Invalid
+              && !stale_fake.IsValid(),
+              "F3 同槽复用后旧代际凭据必须被拒");
+
+        // 代际耗尽：槽位封存不回绕，下一次使用新槽。
+        Check(authority.AbortBuild(next_build).Ok(), "F3 新版本构建可中止并解除封存");
+        Check(authority.SetNextGenerationForTesting(new_slot, 0xffffffffull),
+              "F3 测试钩子必须可设代际到达耗尽边界");
+        ResourceVersionCredential max_build;
+        Check(authority.BeginBuild(members, 2u, index, max_build).Ok(), "F3 边界代际必须可签发");
+        uint32_t max_slot = 0u, max_gen = 0u;
+        Check(authority.GetSlotForTesting(max_build, max_slot, max_gen)
+              && max_slot == new_slot && max_gen == 0xffffffffu,
+              "F3 最大合法代际必须按槽位签发");
+        Check(authority.AbortBuild(max_build).Ok(), "F3 边界版本构建可中止");
+        ResourceVersionCredential fresh_build;
+        Check(authority.BeginBuild(members, 2u, index, fresh_build).Ok(), "F3 耗尽槽后新版本必须仍可签发");
+        uint32_t fresh_slot = 0u, fresh_gen = 0u;
+        Check(authority.GetSlotForTesting(fresh_build, fresh_slot, fresh_gen)
+              && fresh_slot != new_slot && fresh_gen == 1u,
+              "F3 耗尽槽位不得回绕，必须改用新槽代际 1");
+        Check(authority.AcquireUse(old_credential, use.set, ResourceUsage::Read, stale_fake).status
+                  == FrameSubmitStatus::Invalid
+              && authority.AbortBuild(fresh_build).Ok(),
+              "F3 代际耗尽后旧凭据仍失效且测试版本可清理");
+
+        use.Discard();
+    }
+
     // ── R6-S1 生产锚点：契约描述必须能在实际代码中找到承载点 ──
     {
         AnsiString source;

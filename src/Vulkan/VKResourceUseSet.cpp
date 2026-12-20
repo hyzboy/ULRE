@@ -2,6 +2,7 @@
 #include<hgl/vk/VKResourceUseSet.h>
 #include<hgl/vk/DeferredRetirementQueue.h>
 #include<hgl/vk/ResourceUseIndex.h>
+#include<hgl/vk/ResourceVersionAuthority.h>
 #include<hgl/sync/Atomic.h>
 #include<hgl/vk/VkContractAliases.h>
 #if HGL_OS == HGL_OS_Windows
@@ -1562,10 +1563,16 @@ FrameDiag ResourceUseSet::AddUseWithDeps(const ResourceIdentity &key,ResourceUsa
     return AddUseInternal(key,usage,deps,dep_count,nullptr,0u,out_lease);
 }
 
+FrameDiag ResourceUseSet::AddAuthorizedVersionUse(const ResourceIdentity &version_key,ResourceUsage usage,
+                                                  ResourceLease &out_lease)
+{
+    return AddUseInternal(version_key,usage,nullptr,0u,nullptr,0u,out_lease,true);
+}
+
 FrameDiag ResourceUseSet::AddUseInternal(const ResourceIdentity &key,ResourceUsage usage,
                                          const ResourceIdentity *deps,uint32_t dep_count,
                                          const ResourceIdentity *group_members,uint32_t group_member_count,
-                                         ResourceLease &out_lease)
+                                         ResourceLease &out_lease,const bool authorized_version)
 {
     out_lease.Clear();
     hgl::MutexLock lock(&state_lock);
@@ -1602,6 +1609,31 @@ FrameDiag ResourceUseSet::AddUseInternal(const ResourceIdentity &key,ResourceUsa
             ++stat_rejected_invalid;
             TraceLocked("AddUse",key,usage,FrameSubmitStatus::Invalid,GetResourceIdentityStatusName(id_status),kUseTraceRejected);
             return RejectLocked(FrameSubmitStatus::Invalid,GetResourceIdentityStatusName(id_status),key.LowWord());
+        }
+
+        // R6-F3：已由管理侧认证的复合版本成员/版本键只能经权威入口使用。
+        // 成员身份禁止任何独立登记；版本键禁止裸 AddUse 冒充授权。
+        const uint32_t seal_kind=detail::GetVersionSealRegistry().KindOf(key);
+        if(seal_kind==1u)
+        {
+            ++stat_rejected;
+            ++stat_rejected_conflict;
+            TraceLocked("AddUse",key,usage,FrameSubmitStatus::Rejected,"version-member-owned",kUseTraceRejected);
+            return RejectLocked(FrameSubmitStatus::Rejected,"version-member-owned",key.LowWord());
+        }
+        if(seal_kind==2u && !authorized_version)
+        {
+            ++stat_rejected;
+            ++stat_rejected_conflict;
+            TraceLocked("AddUse",key,usage,FrameSubmitStatus::Rejected,"version-key-requires-authority",kUseTraceRejected);
+            return RejectLocked(FrameSubmitStatus::Rejected,"version-key-requires-authority",key.LowWord());
+        }
+        if(authorized_version && seal_kind!=2u)
+        {
+            ++stat_rejected;
+            ++stat_rejected_invalid;
+            TraceLocked("AddUse",key,usage,FrameSubmitStatus::Rejected,"version-key-not-sealed",kUseTraceRejected);
+            return RejectLocked(FrameSubmitStatus::Rejected,"version-key-not-sealed",key.LowWord());
         }
 
         for(uint32_t i=0u;i<dep_count;++i)
