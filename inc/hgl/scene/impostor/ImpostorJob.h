@@ -101,6 +101,10 @@ namespace hgl::scene::impostor
         uint64_t ComputeSourceKey(const ImpostorGenerateSpec &spec, const AnsiString &model_uri) const;
         /// 完整请求（含受管捕获代理身份与变换）的索引键；命中后仍须比较完整源身份。
         uint64_t ComputeRequestSourceKey(const ImpostorJobRequest &request) const;
+        /// 与实例/上下文无关的规范请求索引键；发布别名 spec.name 不参与身份。
+        static uint64_t ComputeRequestSourceIndexKey(const ImpostorJobRequest &request);
+        /// 比较完整请求源身份（不含发布别名）；哈希索引命中后必须调用。
+        static bool IsSameSourceRequest(const ImpostorJobRequest &a, const ImpostorJobRequest &b);
         /// 查找或提交一个按需生成作业：若已有同 source_key 且未取消/未失败的 OnDemand 作业则直接复用。
         uint64_t FindOrSubmitOnDemand(const ImpostorJobRequest &request, ImpostorStatusReason *out_reason = nullptr);
         /// 为按需作业请求指定逻辑视角（去重；就绪或已在队中不重捕，仅提升优先级）。

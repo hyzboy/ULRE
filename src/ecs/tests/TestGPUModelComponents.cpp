@@ -1,5 +1,6 @@
 #include <hgl/ecs/components/GPUModelRefComponent.h>
 #include <hgl/ecs/components/GPUInstancedModelBatchComponent.h>
+#include <hgl/scene/impostor/ImpostorSourceRegistry.h>
 #include <hgl/ecs/components/GeometryData.h>
 #include <hgl/ecs/components/ShadowProxy.h>
 #include <hgl/ecs/core/Context.h>
@@ -223,6 +224,101 @@ namespace
         batch.impostor_source_mode = static_cast<ModelBatchImpostorSourceMode>(255u);
         selection = ResolveModelBatchImpostorSource(batch);
         EXPECT(selection.reason == ModelBatchImpostorSourceReason::UnsupportedMode);
+    }
+
+    void TestImpostorSharedSourceIdentity()
+    {
+        using namespace hgl::scene::impostor;
+        const scene::GraphicsContext *owner_a = reinterpret_cast<const scene::GraphicsContext *>(0x1000);
+        const scene::GraphicsContext *owner_b = reinterpret_cast<const scene::GraphicsContext *>(0x2000);
+
+        ImpostorSharedSourceReason reason = ImpostorSharedSourceReason::None;
+        ImpostorSourceRegistry no_owner(nullptr);
+        ImpostorSharedSourceRequest baked;
+        baked.kind = ImpostorSharedSourceKind::BakedAssetUri;
+        baked.asset_uri = "imp:pack(test):shared";
+        EXPECT(no_owner.FindOrRegister(baked, &reason) == 0u);
+        EXPECT(reason == ImpostorSharedSourceReason::InvalidOwner);
+
+        ImpostorSourceRegistry registry_a(owner_a);
+        ImpostorSourceRegistry registry_b(owner_b);
+        const uint64_t baked_a1 = registry_a.FindOrRegister(baked, &reason);
+        const uint64_t baked_a2 = registry_a.FindOrRegister(baked, &reason);
+        EXPECT(baked_a1 != 0u && baked_a1 == baked_a2);
+        EXPECT(registry_a.GetSourceCount() == 1u);
+        ImpostorSharedSourceRequest other_baked = baked;
+        other_baked.asset_uri = "imp:pack(test):other";
+        const uint64_t baked_other = registry_a.FindOrRegister(other_baked, &reason);
+        EXPECT(baked_other != 0u && baked_other != baked_a1);
+        EXPECT(registry_a.GetSourceCount() == 2u);
+        other_baked.asset_uri.Clear();
+        EXPECT(registry_a.FindOrRegister(other_baked, &reason) == 0u);
+        EXPECT(reason == ImpostorSharedSourceReason::MissingAssetUri);
+
+        ImpostorSharedSourceRequest auto_a;
+        auto_a.kind = ImpostorSharedSourceKind::AutoGenerate;
+        auto_a.generate.model_uri = "model://forest";
+        auto_a.generate.spec.name = "ForestAliasA";
+        auto_a.generate.spec.strategy = ImpostorGenerationStrategy::Full;
+        auto_a.generate.spec.source_version = 1u;
+        const uint64_t auto_id_a = registry_a.FindOrRegister(auto_a, &reason);
+        EXPECT(auto_id_a != 0u);
+        const ImpostorSharedSourceRecord *auto_rec = registry_a.Find(auto_id_a);
+        EXPECT(auto_rec && auto_rec->kind == ImpostorSharedSourceKind::AutoGenerate
+            && auto_rec->generate.spec.strategy == ImpostorGenerationStrategy::OnDemand
+            && auto_rec->owner == owner_a);
+
+        ImpostorSharedSourceRequest auto_alias = auto_a;
+        auto_alias.generate.spec.name = "ForestAliasB";
+        auto_alias.generate.spec.strategy = ImpostorGenerationStrategy::OnDemand;
+        EXPECT(registry_a.FindOrRegister(auto_alias, &reason) == auto_id_a);
+
+        ImpostorSharedSourceRequest auto_diff = auto_a;
+        auto_diff.generate.spec.name = "ForestAliasA";
+        auto_diff.generate.spec.width += 16u;
+        const uint64_t auto_diff_id = registry_a.FindOrRegister(auto_diff, &reason);
+        EXPECT(auto_diff_id != 0u && auto_diff_id != auto_id_a);
+        auto_diff = auto_a;
+        auto_diff.generate.spec.name = "SameAlias";
+        auto_diff.generate.model_uri = "model://other";
+        const uint64_t auto_uri_id = registry_a.FindOrRegister(auto_diff, &reason);
+        EXPECT(auto_uri_id != 0u && auto_uri_id != auto_id_a);
+        auto_diff = auto_a;
+        auto_diff.generate.model_uri.Clear();
+        EXPECT(registry_a.FindOrRegister(auto_diff, &reason) == 0u);
+        EXPECT(reason == ImpostorSharedSourceReason::InvalidGenerateRequest);
+
+        ImpostorSharedSourceRequest snapshot_req;
+        snapshot_req.kind = ImpostorSharedSourceKind::PreResolvedSnapshot;
+        snapshot_req.snapshot = SharedPtr<ImpostorSnapshot>(new ImpostorSnapshot());
+        snapshot_req.snapshot->snapshot_id = 7u;
+        snapshot_req.snapshot->job_id = 11u;
+        const uint64_t snap_id = registry_a.FindOrRegister(snapshot_req, &reason);
+        EXPECT(snap_id != 0u);
+        EXPECT(registry_a.FindOrRegister(snapshot_req, &reason) == snap_id);
+        ImpostorSharedSourceRequest snap_twin = snapshot_req;
+        snap_twin.snapshot = SharedPtr<ImpostorSnapshot>(new ImpostorSnapshot());
+        snap_twin.snapshot->snapshot_id = 7u;
+        snap_twin.snapshot->job_id = 11u;
+        const uint64_t snap_twin_id = registry_a.FindOrRegister(snap_twin, &reason);
+        EXPECT(snap_twin_id != 0u && snap_twin_id != snap_id);
+        snap_twin.snapshot->snapshot_id = 0u;
+        EXPECT(registry_a.FindOrRegister(snap_twin, &reason) == 0u);
+        EXPECT(reason == ImpostorSharedSourceReason::InvalidSnapshot);
+
+        ImpostorSharedSourceRequest bad_kind = baked;
+        bad_kind.kind = static_cast<ImpostorSharedSourceKind>(250u);
+        EXPECT(registry_a.FindOrRegister(bad_kind, &reason) == 0u);
+        EXPECT(reason == ImpostorSharedSourceReason::UnsupportedKind);
+
+        const uint64_t auto_id_b = registry_b.FindOrRegister(auto_a, &reason);
+        EXPECT(auto_id_b != 0u);
+        const ImpostorSharedSourceRecord *auto_rec_b = registry_b.Find(auto_id_b);
+        EXPECT(auto_rec_b && auto_rec_b->owner == owner_b);
+        EXPECT(registry_a.Find(auto_id_a) && registry_a.Find(auto_id_a)->owner == owner_a);
+        EXPECT(registry_b.GetSourceCount() == 1u);
+        EXPECT(registry_b.GetOwner() == owner_b);
+        EXPECT(registry_a.GetOwner() == owner_a);
     }
 
     // ── 判据 3：组件挂载与枚举（类型表登记生效）────────────────────────────
@@ -538,6 +634,7 @@ int main(int argc, char **argv)
     TestModelRefDefaultsAndMask();
     TestBatchInstanceAccounting();
     TestImpostorSourceResolutionContract();
+    TestImpostorSharedSourceIdentity();
     TestComponentMountAndEnumeration();
     TestStaticDynamicTransformConvention();
     TestRingLayoutPrevBase();

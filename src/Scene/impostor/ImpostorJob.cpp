@@ -655,7 +655,8 @@ namespace hgl::scene::impostor
         {
             const ImpostorGenerateSpec &sa = a.spec;
             const ImpostorGenerateSpec &sb = b.spec;
-            if (sa.source_version != sb.source_version || sa.mode != sb.mode || sa.depth != sb.depth
+            if (sa.schema != sb.schema || sa.source_version != sb.source_version
+             || sa.mode != sb.mode || sa.depth != sb.depth
              || sa.material_policy != sb.material_policy || sa.strategy != sb.strategy
              || sa.views.distribution != sb.views.distribution
              || sa.views.azimuth_count != sb.views.azimuth_count
@@ -1052,42 +1053,49 @@ namespace hgl::scene::impostor
         impl_->max_captures_per_step = max_captures;
     }
 
-    uint64_t ImpostorJobManager::ComputeSourceKey(const ImpostorGenerateSpec &spec, const AnsiString &model_uri) const
+    namespace
     {
-        hgl::hash::FNV1aHasher64 h;
-        h << spec.schema
-          << static_cast<uint8_t>(spec.mode)
-          << static_cast<uint8_t>(spec.depth)
-          << static_cast<uint8_t>(spec.strategy)
-          << static_cast<uint8_t>(spec.material_policy)
-          << spec.source_version
-          << static_cast<uint8_t>(spec.views.distribution)
-          << spec.views.azimuth_count
-          << spec.views.elevation_count
-          << spec.views.base_elevation_deg
-          << spec.views.min_elevation_deg
-          << spec.views.max_elevation_deg
-          << spec.width
-          << spec.height
-          << spec.alpha_cutoff;
-        for (uint32_t i = 0u; i < kImpostorChannelCount; ++i)
-            h << static_cast<uint8_t>(spec.channel_formats[i]);
-        h.AppendBytes(spec.light_direction, sizeof(spec.light_direction));
-        h.AppendBytes(spec.light_color, sizeof(spec.light_color));
-        h.AppendBytes(spec.ambient_color, sizeof(spec.ambient_color));
-        const AnsiString &uri = !model_uri.IsEmpty() ? model_uri : spec.name;
-        if (!uri.IsEmpty())
-            h.AppendBytes(uri.c_str(), static_cast<size_t>(uri.Length()));
-        return h.Result();
+        uint64_t ComputeSourceKeyCanonical(const ImpostorGenerateSpec &spec, const AnsiString &model_uri)
+        {
+            hgl::hash::FNV1aHasher64 h;
+            h << spec.schema
+              << static_cast<uint8_t>(spec.mode)
+              << static_cast<uint8_t>(spec.depth)
+              << static_cast<uint8_t>(spec.strategy)
+              << static_cast<uint8_t>(spec.material_policy)
+              << spec.source_version
+              << static_cast<uint8_t>(spec.views.distribution)
+              << spec.views.azimuth_count
+              << spec.views.elevation_count
+              << spec.views.base_elevation_deg
+              << spec.views.min_elevation_deg
+              << spec.views.max_elevation_deg
+              << spec.width
+              << spec.height
+              << spec.alpha_cutoff;
+            for (uint32_t i = 0u; i < kImpostorChannelCount; ++i)
+                h << static_cast<uint8_t>(spec.channel_formats[i]);
+            h.AppendBytes(spec.light_direction, sizeof(spec.light_direction));
+            h.AppendBytes(spec.light_color, sizeof(spec.light_color));
+            h.AppendBytes(spec.ambient_color, sizeof(spec.ambient_color));
+            if (!model_uri.IsEmpty())
+                h.AppendBytes(model_uri.c_str(), static_cast<size_t>(model_uri.Length()));
+            return h.Result();
+        }
     }
 
-    uint64_t ImpostorJobManager::ComputeRequestSourceKey(const ImpostorJobRequest &request) const
+    uint64_t ImpostorJobManager::ComputeSourceKey(const ImpostorGenerateSpec &spec, const AnsiString &model_uri) const
+    {
+        return ComputeSourceKeyCanonical(spec, model_uri);
+    }
+
+    uint64_t ImpostorJobManager::ComputeRequestSourceIndexKey(const ImpostorJobRequest &request)
     {
         if (!request.proxies || request.proxies->GetCount() == 0)
-            return ComputeSourceKey(request.spec, request.model_uri);
+            return ComputeSourceKeyCanonical(request.spec, request.model_uri);
         // 代理集合的身份由后续字段决定；发布别名（spec.name）不参与来源索引。
         const AnsiString proxy_source_token("__impostor_proxy_source__");
-        const uint64_t base = ComputeSourceKey(request.spec, proxy_source_token);
+        const uint64_t base = ComputeSourceKeyCanonical(request.spec, proxy_source_token);
         hgl::hash::FNV1aHasher64 h;
         h << base << static_cast<uint32_t>(request.proxies->GetCount());
         for (int i = 0; i < request.proxies->GetCount(); ++i)
@@ -1118,6 +1126,16 @@ namespace hgl::scene::impostor
             h << p.recipe.material_ssbo_binding.ssbo_id << p.recipe.material_ssbo_binding.data_index;
         }
         return h.Result();
+    }
+
+    uint64_t ImpostorJobManager::ComputeRequestSourceKey(const ImpostorJobRequest &request) const
+    {
+        return ComputeRequestSourceIndexKey(request);
+    }
+
+    bool ImpostorJobManager::IsSameSourceRequest(const ImpostorJobRequest &a, const ImpostorJobRequest &b)
+    {
+        return Impl::SameSourceIdentity(a, b);
     }
 
     uint64_t ImpostorJobManager::Submit(const ImpostorJobRequest &request, ImpostorStatusReason *out_reason)

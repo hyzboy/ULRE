@@ -373,6 +373,7 @@ set(SG_IMPOSTOR_FILES     ${SG_INCLUDE_PATH}/impostor/ImpostorTypes.h
                           ${SG_INCLUDE_PATH}/impostor/ImpostorViews.h
                           ${SG_INCLUDE_PATH}/impostor/ImpostorCapture.h
                           ${SG_INCLUDE_PATH}/impostor/ImpostorJob.h
+                          ${SG_INCLUDE_PATH}/impostor/ImpostorSourceRegistry.h
                           ${SG_INCLUDE_PATH}/impostor/ImpostorBillboard.h
                           ${SG_INCLUDE_PATH}/impostor/ImpostorExport.h
                           ${SG_INCLUDE_PATH}/impostor/ImpostorAssetData.h
@@ -380,6 +381,7 @@ set(SG_IMPOSTOR_FILES     ${SG_INCLUDE_PATH}/impostor/ImpostorTypes.h
                           ${SG_INCLUDE_PATH}/impostor/ImpostorAssetLoader.h
                           impostor/ImpostorCaptureRenderer.cpp
                           impostor/ImpostorJob.cpp
+                          impostor/ImpostorSourceRegistry.cpp
                           impostor/ImpostorBillboard.cpp
                           impostor/ImpostorExport.cpp
                           impostor/ImpostorAsset.cpp
