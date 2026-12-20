@@ -75,7 +75,7 @@ namespace hgl::scene::impostor
 
     void ImpostorFeedbackLedger::BeginHostFrame(const uint64_t host_frame_token)
     {
-        if (host_frame_token != 0u && host_frame_token == current_frame_token_)
+        if (host_frame_token == 0u || host_frame_token == current_frame_token_)
             return;
         current_frame_token_ = host_frame_token;
         ++frame_index_;
@@ -91,8 +91,12 @@ namespace hgl::scene::impostor
     {
         if (requested_packets == 0u)
             return 0u;
-        if (host_frame_token != 0u && host_frame_token != current_frame_token_)
-            BeginHostFrame(host_frame_token);
+        if (host_frame_token == 0u || host_frame_token != current_frame_token_)
+        {
+            ++backpressure_events_;
+            denied_packets_ += requested_packets;
+            return 0u;
+        }
 
         Producer *producer = Find(producer_domain, subscription_ticket);
         if (!producer)

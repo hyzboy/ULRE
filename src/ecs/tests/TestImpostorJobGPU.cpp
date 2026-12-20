@@ -569,30 +569,53 @@ int main()
                 ledger.Clear();
                 const bool reg = ledger.RegisterProducer(11u, 201u)
                     && ledger.RegisterProducer(22u, 202u);
+                ledger.BeginHostFrame(9001u);
+                const uint32_t stale = ledger.Reserve(8999u, 11u, 201u, 1u);
+                const bool stale_rejected_without_reset = stale == 0u
+                    && ledger.GetHostFrameToken() == 9001u
+                    && ledger.GetUsedPackets() == 0u;
                 const uint32_t g1 = ledger.Reserve(9001u, 11u, 201u, 16u);
                 const uint32_t g2 = ledger.Reserve(9001u, 22u, 202u, 16u);
                 ledger.BeginHostFrame(9001u);
                 const bool idempotent = ledger.GetUsedPackets() == 16u;
+                ledger.BeginHostFrame(9002u);
                 const uint32_t n1 = ledger.Reserve(9002u, 11u, 201u, 16u);
                 const uint32_t n2 = ledger.Reserve(9002u, 22u, 202u, 16u);
                 ledger.UnregisterProducer(22u, 202u);
+                ledger.BeginHostFrame(9003u);
                 const uint32_t solo = ledger.Reserve(9003u, 11u, 201u, 16u);
                 const uint32_t solo_bytes = ledger.GetUsedBytes();
                 ledger.UnregisterProducer(11u, 201u);
+                ledger.BeginHostFrame(9004u);
                 const uint32_t denied = ledger.Reserve(9004u, 11u, 201u, 1u);
                 ImpostorFeedbackLedger second;
                 const bool second_reg = second.RegisterProducer(11u, 201u);
+                second.BeginHostFrame(9001u);
                 const uint32_t second_grant = second.Reserve(9001u, 11u, 201u, 16u);
-                GLogInfo("[ImpostorJobGPU] r6 ledger g1=%u g2=%u used=%u bytes=%u bp=%llu denied=%llu next=%u/%u solo=%u second=%u",
-                         g1, g2, ledger.GetUsedPackets(), ledger.GetUsedBytes(),
+                GLogInfo("[ImpostorJobGPU] r6 ledger stale=%u g1=%u g2=%u used=%u bytes=%u bp=%llu denied=%llu next=%u/%u solo=%u second=%u",
+                         stale, g1, g2, ledger.GetUsedPackets(), ledger.GetUsedBytes(),
                          (unsigned long long)ledger.GetBackpressureCount(),
                          (unsigned long long)ledger.GetDeniedPackets(),
                          n1, n2, solo, second_grant);
-                ok = Check(reg && g1 == 8u && g2 == 8u && idempotent
+                ok = Check(reg && stale_rejected_without_reset
+                        && g1 == 8u && g2 == 8u && idempotent
                         && n1 == 8u && n2 == 8u && solo == 16u && solo_bytes == 5120u
                         && denied == 0u && second_reg && second_grant == 16u,
                            "R6 feedback ledger enforces shared 16-packet quota and fair rotation") && ok;
                 second.Clear();
+                ledger.Clear();
+
+                const uint64_t host_token_a = gc->BeginImpostorHostFrame();
+                const bool host_token_a_synced = host_token_a != 0u
+                    && gc->GetImpostorHostFrameToken() == host_token_a
+                    && coordinator->GetFeedbackLedger().GetHostFrameToken() == host_token_a;
+                const uint64_t host_token_b = gc->BeginImpostorHostFrame();
+                const bool host_token_b_synced = host_token_b != 0u
+                    && host_token_b != host_token_a
+                    && gc->GetImpostorHostFrameToken() == host_token_b
+                    && coordinator->GetFeedbackLedger().GetHostFrameToken() == host_token_b;
+                ok = Check(host_token_a_synced && host_token_b_synced,
+                           "R8 GraphicsContext host frame token advances once and syncs coordinator ledger") && ok;
                 ledger.Clear();
             }
 

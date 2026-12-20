@@ -3,6 +3,7 @@
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>
 #include<hgl/time/Time.h>
+#include<hgl/scene/core/GraphicsContext.h>
 
 namespace hgl::app
 {
@@ -69,11 +70,15 @@ namespace hgl::app
         {
             last_frame_time = cur_time;
 
+            auto *context = wo->GetECSContext();
+            if (auto *graphics = context ? context->Environment().GetGraphicsContext() : nullptr)
+                graphics->BeginImpostorHostFrame();
+
             // wo->Tick 默认转发 ECSContext::Tick；子类覆写后须尾调基类。
             wo->Tick(delta_time);
 
-            wo->GetECSContext()->Render(static_cast<float>(delta_time),
-                                        [wo](float dt){ wo->OnRenderPass(static_cast<double>(dt)); });
+            context->Render(static_cast<float>(delta_time),
+                            [wo](float dt){ wo->OnRenderPass(static_cast<double>(dt)); });
         }
     }
 

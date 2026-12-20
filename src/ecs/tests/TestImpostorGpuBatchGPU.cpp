@@ -161,6 +161,12 @@ namespace
         camera->matrix_dirty = true;
     }
 
+    bool BeginHostFrame(ECSContext *world)
+    {
+        GraphicsContext *gc = world ? world->Environment().GetGraphicsContext() : nullptr;
+        return Check(gc && gc->BeginImpostorHostFrame() != 0u, "BeginImpostorHostFrame failed");
+    }
+
     bool RenderAndRead(ECSContext *world, CameraComponent *camera, IRenderTarget *target, Readback &out)
     {
         TargetPassRequest req{};
@@ -172,7 +178,7 @@ namespace
         for (uint32_t frame = 0u; frame < 2u; ++frame)
         {
             camera->matrix_dirty = true;
-            if (!Check(world->RenderTo(req), "RenderTo failed"))
+            if (!BeginHostFrame(world) || !Check(world->RenderTo(req), "RenderTo failed"))
                 return false;
         }
         return Check(ReadTargets(target, out), "color/depth readback failed");
@@ -187,7 +193,7 @@ namespace
         req.use_target_clear = false;
         req.clear = Color4f(0.0f, 0.0f, 0.0f, 1.0f);
         camera->matrix_dirty = true;
-        if (!Check(world->RenderTo(req), "RenderTo(once) failed"))
+        if (!BeginHostFrame(world) || !Check(world->RenderTo(req), "RenderTo(once) failed"))
             return false;
         return Check(ReadTargets(target, out), "color/depth readback(once) failed");
     }
@@ -856,7 +862,7 @@ int main()
                         release_req.use_target_clear = false;
                         release_req.clear = Color4f(0.0f, 0.0f, 0.0f, 1.0f);
                         camera->matrix_dirty = true;
-                        const bool submitted = world->RenderTo(release_req);
+                        const bool submitted = BeginHostFrame(world) && world->RenderTo(release_req);
                         const BufferReleaseStatus release_status = submitted
                             ? buffer_manager->ReleaseDeviceBuffer(managed_matrix_handle)
                             : BufferReleaseStatus::Failed;
@@ -1753,7 +1759,7 @@ int main()
                                                 e5_req.clear = Color4f(0.0f, 0.0f, 0.0f, 1.0f);
                                                 camera->matrix_dirty = true;
                                                 pipeline->InjectNextGpuIndirectRecordFault(fault);
-                                                const bool failed_frame_ok = world->RenderTo(e5_req);
+                                                const bool failed_frame_ok = BeginHostFrame(world) && world->RenderTo(e5_req);
                                                 GPUCullSystem::ModelBatchGpuDrawSource source_after{};
                                                 InstanceRenderPipeline::PreparedProxyDraw cleared{};
                                                 const bool revoked =

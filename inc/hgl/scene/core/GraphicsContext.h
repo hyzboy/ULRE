@@ -261,6 +261,10 @@ namespace hgl::scene
         /// G5: lazily created after managers exist; one on-demand coordination
         /// service per GraphicsContext (registry + job manager), never per pass/world.
         AutoDelete<impostor::ImpostorDemandCoordinator> impostor_coordinator_;
+        /// Context-owned host-frame identity shared by every ECSContext/Runner.
+        /// Advanced only by the host loop (explicit BeginImpostorHostFrame), never
+        /// inferred from an individual Runner or nested render pass.
+        uint64_t impostor_host_frame_token_ = 0u;
 
         /// 凭据退休请求簿（rh7-production-retire-wiring）。只存句柄、不存 token，
         /// 也不持任何载荷指针 ⇒ 与模块寿命无关，但必须在 `Close()` 里对账清空，
@@ -413,12 +417,37 @@ namespace hgl::scene
         template<typename T> T *GetManager();
         template<typename T> T *Get() { return GetManager<T>(); }
 
+        /// Advances the GraphicsContext host-frame identity. Must be called once
+        /// per real host frame (WorkManager::RunFrame or an explicit test host).
+        /// Every Runner/world sharing this context uses the returned token.
+        uint64_t BeginImpostorHostFrame()
+        {
+            if (async_producers_stopped_ || shutdown_started_ || !device)
+                return 0u;
+            ++impostor_host_frame_token_;
+            if (impostor_host_frame_token_ == 0u)
+                ++impostor_host_frame_token_;
+            if (impostor_coordinator_)
+                impostor_coordinator_->BeginFeedbackHostFrame(impostor_host_frame_token_);
+            return impostor_host_frame_token_;
+        }
+        uint64_t GetImpostorHostFrameToken() const
+        {
+            if (async_producers_stopped_ || shutdown_started_ || !device)
+                return 0u;
+            return impostor_host_frame_token_;
+        }
+
         impostor::ImpostorDemandCoordinator *GetImpostorDemandCoordinator()
         {
             if (async_producers_stopped_ || shutdown_started_ || !device)
                 return nullptr;
             if (!impostor_coordinator_)
+            {
                 impostor_coordinator_ = new impostor::ImpostorDemandCoordinator(this);
+                if (impostor_host_frame_token_ != 0u)
+                    impostor_coordinator_->BeginFeedbackHostFrame(impostor_host_frame_token_);
+            }
             return impostor_coordinator_;
         }
         const impostor::ImpostorDemandCoordinator *GetImpostorDemandCoordinator() const

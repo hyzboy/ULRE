@@ -915,8 +915,12 @@ namespace hgl::ecs
         if (entering_outer && impostor_demand_live_enabled_)
         {
             if (auto *gc = context->Environment().GetGraphicsContext())
-                if (auto *coord = gc->PeekImpostorDemandCoordinator())
-                    coord->PumpImpostorFrame(outer_frame_epoch_);
+            {
+                const uint64_t host_token = gc->GetImpostorHostFrameToken();
+                if (host_token != 0u)
+                    if (auto *coord = gc->PeekImpostorDemandCoordinator())
+                        coord->PumpImpostorFrame(host_token);
+            }
         }
 
         if (context->Environment().GetRenderTarget() && need_swapchain_acquire)

@@ -21,7 +21,6 @@
 #include <hgl/scene/ubo/ModelExpansionArena.h>
 #include<hgl/scene/impostor/ImpostorDirectionState.h>
 #include <hgl/scene/impostor/ImpostorFeedbackLedger.h>
-#include <hgl/util/hash/FNV1a.h>
 #include <hgl/scene/ssbo/MeshletWorkItem.h>
 #include <hgl/scene/ssbo/InstanceTransform.h>
 #include <hgl/scene/geo/ClusterReferenceCut.h>
@@ -3419,25 +3418,19 @@ namespace hgl::ecs
         if (context_)
             if (auto *gc = context_->Environment().GetGraphicsContext())
             {
-                if (auto *coord = gc->PeekImpostorDemandCoordinator())
-                {
-                    ledger = &coord->GetFeedbackLedger();
-                    hgl::hash::FNV1aHasher64 h;
-                    h << static_cast<uint64_t>(reinterpret_cast<uintptr_t>(context_))
-                      << context_->Runner().GetOuterFrameEpoch();
-                    host_frame_token = static_cast<uint64_t>(h);
-                    if (host_frame_token == 0u)
-                        host_frame_token = 1u;
-                    host_frame_token = coord->ResolveFeedbackHostFrameToken(host_frame_token);
-                }
+                host_frame_token = gc->GetImpostorHostFrameToken();
+                if (host_frame_token != 0u)
+                    if (auto *coord = gc->PeekImpostorDemandCoordinator())
+                        ledger = &coord->GetFeedbackLedger();
             }
         uint32_t selected = 0u;
         for (uint32_t k = 0u; k < plan.count; ++k)
         {
             ModelBatchClassifyRequest &req =
                 requests[static_cast<int>(eligible[static_cast<int>((plan.start + k) % eligible_count)])];
-            if (ledger && ledger->Reserve(host_frame_token, producer_domain,
-                                          req.demand_ticket, 1u) == 0u)
+            if (ledger && (ledger->GetHostFrameToken() != host_frame_token
+                        || ledger->Reserve(host_frame_token, producer_domain,
+                                           req.demand_ticket, 1u) == 0u))
                 continue;
             uint64_t sequence = 0u;
             if (!model_batch_demand_tickets_.NextSequence(req.demand_ticket, sequence))

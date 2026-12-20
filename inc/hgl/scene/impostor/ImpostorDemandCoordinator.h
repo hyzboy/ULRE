@@ -41,16 +41,7 @@ namespace hgl::scene::impostor
         const ImpostorFeedbackLedger &GetFeedbackLedger() const { return feedback_ledger_; }
         void BeginFeedbackHostFrame(uint64_t host_frame_token)
         {
-            if (host_frame_token != 0u)
-            {
-                explicit_feedback_host_token_ = host_frame_token;
-                feedback_host_frame_explicit_ = true;
-            }
             feedback_ledger_.BeginHostFrame(host_frame_token);
-        }
-        uint64_t ResolveFeedbackHostFrameToken(uint64_t fallback_token) const
-        {
-            return feedback_host_frame_explicit_ ? explicit_feedback_host_token_ : fallback_token;
         }
 
         /// Registers/reuses the normalized shared source and, for AutoGenerate,
@@ -126,8 +117,6 @@ namespace hgl::scene::impostor
         ImpostorSourceRegistry registry_;
         ImpostorJobManager jobs_;
         ImpostorFeedbackLedger feedback_ledger_;
-        uint64_t explicit_feedback_host_token_ = 0u;
-        bool feedback_host_frame_explicit_ = false;
         ValueArray<Subscription> subscriptions_;
         uint64_t last_pumped_epoch_ = 0u;
         uint32_t last_requested_views_ = 0u;

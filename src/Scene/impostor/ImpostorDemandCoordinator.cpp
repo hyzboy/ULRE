@@ -238,8 +238,6 @@ namespace hgl::scene::impostor
             return false;
         last_pumped_epoch_ = host_epoch;
         // The explicit host epoch is also the context's feedback host frame.
-        explicit_feedback_host_token_ = host_epoch;
-        feedback_host_frame_explicit_ = true;
         feedback_ledger_.BeginHostFrame(host_epoch);
 
         ValueArray<JobUnion> unions;
@@ -335,8 +333,6 @@ namespace hgl::scene::impostor
         jobs_.ReleaseAfterGpuQuiesce();
         registry_.Clear();
         feedback_ledger_.Clear();
-        explicit_feedback_host_token_ = 0u;
-        feedback_host_frame_explicit_ = false;
         released_ = true;
     }
 
@@ -351,8 +347,6 @@ namespace hgl::scene::impostor
         jobs_.Shutdown();
         registry_.Clear();
         feedback_ledger_.Clear();
-        explicit_feedback_host_token_ = 0u;
-        feedback_host_frame_explicit_ = false;
         released_ = true;
     }
 }

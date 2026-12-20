@@ -28,13 +28,14 @@ namespace hgl::scene::impostor
         uint32_t GetProducerCount() const;
 
         /// Starts a new host frame. Same token is idempotent and does not reset
-        /// grants already made in that frame.
+        /// grants already made in that frame. Zero is ignored.
         void BeginHostFrame(uint64_t host_frame_token);
         uint64_t GetHostFrameToken() const { return current_frame_token_; }
 
         /// Reserves up to requested packets for one registered producer/ticket.
-        /// Returns granted count (0..requested). A non-zero token different from
-        /// the current frame begins a new frame first.
+        /// Returns granted count (0..requested). The caller must have begun the
+        /// exact host frame via BeginHostFrame; a mismatched token is denied and
+        /// never advances/resets the ledger implicitly.
         uint32_t Reserve(uint64_t host_frame_token,
                          uint64_t producer_domain, uint64_t subscription_ticket,
                          uint32_t requested_packets);
