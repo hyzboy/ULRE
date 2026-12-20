@@ -1410,8 +1410,11 @@ namespace hgl::scene::impostor
 
         // Stage 1: poll already submitted GPU render work. No queue wait occurs here:
         // only submissions whose render fence is already proven complete convert/publish.
+        // Each completed conversion/upload consumes the same bounded work budget as capture.
         for (int i = 0; i < impl_->jobs.GetCount(); ++i)
         {
+            if (used_captures >= global_cap)
+                break;
             Impl::Job &job = *impl_->jobs[i];
             if (!job.async_pending)
                 continue;
@@ -1421,6 +1424,7 @@ namespace hgl::scene::impostor
                 : ImpostorCaptureRenderer::AsyncPollStatus::Failed;
             if (poll == ImpostorCaptureRenderer::AsyncPollStatus::Pending)
                 continue;
+            ++used_captures;
             impl_->CompleteAsyncView(job, poll, why);
             ++advanced;
         }
@@ -1459,6 +1463,8 @@ namespace hgl::scene::impostor
                     : job.renderer->Initialize(job.request.spec, job.request.model_uri, &reason);
                 if (!init_ok)
                 {
+                    // Failed initialization still consumed the bounded work budget.
+                    ++used_captures;
                     impl_->Fail(job, reason);
                     ++advanced;
                     continue;
@@ -1466,6 +1472,7 @@ namespace hgl::scene::impostor
                 SharedPtr<ImpostorSnapshot> building = impl_->InitializeSnapshotResources(job);
                 if (!building)
                 {
+                    ++used_captures;
                     impl_->Fail(job, ImpostorStatusReason::GpuFailed);
                     ++advanced;
                     continue;
@@ -1482,6 +1489,13 @@ namespace hgl::scene::impostor
             if (best_idx < 0)
                 continue;
             const uint32_t layer = static_cast<uint32_t>(best_idx);
+            // G6 safe publication policy: captures may only append layers that
+            // were never published Ready. Never overwrite a published layer in place.
+            if (job.building->view_states[best_idx] == ImpostorViewState::Ready)
+            {
+                job.view_states[best_idx] = ImpostorViewState::Ready;
+                continue;
+            }
             job.view_states[best_idx] = ImpostorViewState::Capturing;
             job.building->view_states[best_idx] = ImpostorViewState::Capturing;
             ImpostorStatusReason reason = ImpostorStatusReason::None;
