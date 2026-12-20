@@ -41,6 +41,7 @@
 #include <hgl/scene/core/BufferLifecycleBook.h>
 #include <hgl/scene/core/CredentialRetireBook.h>
 #include <hgl/vk/VkFwd.h>
+#include <hgl/scene/impostor/ImpostorDemandCoordinator.h>
 
 namespace hgl::mtl::contract
 {
@@ -257,6 +258,9 @@ namespace hgl::scene
          */
         vk::DeferredRetirementQueue buffer_retirement_;
         vk::ResourceRetirementRing<BufferTag, vk::BufferOwner> buffer_retire_ring_;
+        /// G5: lazily created after managers exist; one on-demand coordination
+        /// service per GraphicsContext (registry + job manager), never per pass/world.
+        AutoDelete<impostor::ImpostorDemandCoordinator> impostor_coordinator_;
 
         /// 凭据退休请求簿（rh7-production-retire-wiring）。只存句柄、不存 token，
         /// 也不持任何载荷指针 ⇒ 与模块寿命无关，但必须在 `Close()` 里对账清空，
@@ -408,6 +412,17 @@ namespace hgl::scene
     public:
         template<typename T> T *GetManager();
         template<typename T> T *Get() { return GetManager<T>(); }
+
+        impostor::ImpostorDemandCoordinator *GetImpostorDemandCoordinator()
+        {
+            if (!impostor_coordinator_ && device)
+                impostor_coordinator_ = new impostor::ImpostorDemandCoordinator(this);
+            return impostor_coordinator_;
+        }
+        const impostor::ImpostorDemandCoordinator *GetImpostorDemandCoordinator() const
+        {
+            return impostor_coordinator_;
+        }
 
         // Device访问
         vk::Device *GetDevice() const { return device; }

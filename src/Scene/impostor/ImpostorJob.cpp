@@ -1648,6 +1648,16 @@ namespace hgl::scene::impostor
         return true;
     }
 
+    SharedPtr<ImpostorSnapshot> ImpostorJobManager::AcquireJobSnapshot(const uint64_t job_id) const
+    {
+        if (!impl_)
+            return SharedPtr<ImpostorSnapshot>();
+        const Impl::Job *job = impl_->FindJob(job_id);
+        if (!job || !job->snapshot || !job->snapshot->IsValid())
+            return SharedPtr<ImpostorSnapshot>();
+        return job->snapshot;
+    }
+
     SharedPtr<ImpostorSnapshot> ImpostorJobManager::GetPublishedSnapshot(const AnsiString &name) const
     {
         if (!impl_)

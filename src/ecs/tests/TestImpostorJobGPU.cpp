@@ -2,6 +2,7 @@
 #include<hgl/ecs/core/Context.h>
 #include<hgl/scene/core/GraphicsContext.h>
 #include<hgl/scene/impostor/ImpostorJob.h>
+#include<hgl/scene/impostor/ImpostorDemandCoordinator.h>
 #include<hgl/scene/impostor/ImpostorBillboard.h>
 #include<hgl/scene/impostor/ImpostorExport.h>
 #include<hgl/scene/mesh/LoadStaticMesh.h>
@@ -469,6 +470,74 @@ int main()
                        "incremental captures complete with pending state and no starvation") && ok;
             incremental.Cancel(inc_a);
             incremental.Cancel(inc_b);
+        }
+
+        // G5: one context-level coordinator aggregates multiple ticket
+        // subscriptions to the same shared source/job and pumps once per host epoch.
+        {
+            ImpostorDemandCoordinator *coordinator = gc->GetImpostorDemandCoordinator();
+            ImpostorGenerateSpec coord_spec = MakeFlightSpec(ImpostorMaterialMode::FixedColor, 4u, "CoordDemand");
+            coord_spec.strategy = ImpostorGenerationStrategy::OnDemand;
+            ImpostorJobRequest coord_request = MakeRequest(coord_spec, 1u);
+            ImpostorSharedSourceRequest coord_source{};
+            coord_source.kind = ImpostorSharedSourceKind::AutoGenerate;
+            coord_source.generate = coord_request;
+            ImpostorSharedSourceReason source_reason = ImpostorSharedSourceReason::None;
+            const uint64_t shared_a = coordinator->Subscribe(
+                1u, 1001u, coord_source, 4u, &source_reason);
+            const uint64_t shared_b = coordinator->Subscribe(
+                1u, 1002u, coord_source, 4u, &source_reason);
+            const uint64_t job_a = coordinator->FindSubscriptionJob(1u, 1001u);
+            const uint64_t job_b = coordinator->FindSubscriptionJob(1u, 1002u);
+            ok = Check(shared_a != 0u && shared_a == shared_b
+                    && job_a != 0u && job_a == job_b
+                    && coordinator->GetSubscriptionCount() == 2u,
+                       "G5 two subscriptions share one registry source and context job") && ok;
+
+            uint32_t words[kImpostorDemandWordCount] = {};
+            words[0] = (1u << 0u) | (1u << 1u);
+            ok = Check(coordinator->SetSubscriptionDemand(1u, 1001u, words, 4u),
+                       "G5 subscription A demand update") && ok;
+            words[0] = (1u << 2u) | (1u << 3u);
+            ok = Check(coordinator->SetSubscriptionDemand(1u, 1002u, words, 4u),
+                       "G5 subscription B demand update") && ok;
+            ok = Check(coordinator->PumpImpostorFrame(1u)
+                    && coordinator->GetLastPumpedEpoch() == 1u
+                    && coordinator->GetLastRequestedViewCount() == 4u
+                    && coordinator->GetLastUnionMissingCount() == 4u
+                    && coordinator->GetLastAdvancedWork() > 0u,
+                       "G5 host epoch aggregates ticket union and advances bounded work") && ok;
+            ok = Check(!coordinator->PumpImpostorFrame(1u)
+                    && coordinator->GetLastRequestedViewCount() == 0u
+                    && coordinator->GetLastAdvancedWork() == 0u,
+                       "G5 same host epoch is idempotent") && ok;
+
+            ImpostorJobInfo coord_info{};
+            bool coord_ready = false;
+            for (uint64_t epoch = 2u; epoch < 20000u && !coord_ready; ++epoch)
+            {
+                coordinator->PumpImpostorFrame(epoch);
+                coord_ready = coordinator->GetJobManager().GetJob(job_a, coord_info)
+                    && coord_info.status == ImpostorStatus::Ready
+                    && coord_info.ready_views == 4u;
+            }
+            SharedPtr<ImpostorSnapshot> coord_snapshot =
+                coordinator->GetSourceRegistry().AcquireSnapshot(shared_a);
+            ok = Check(coord_ready && coord_info.has_snapshot
+                    && coord_snapshot && coord_snapshot->IsValid()
+                    && coord_snapshot->job_id == job_a,
+                       "G5 pumped job publishes snapshot through shared source registry") && ok;
+            ok = Check(coordinator->Unsubscribe(1u, 1001u)
+                    && coordinator->GetSubscriptionCount() == 1u
+                    && coordinator->FindSubscriptionJob(1u, 1001u) == 0u
+                    && coordinator->FindSubscriptionJob(1u, 1002u) == job_b,
+                       "G5 removing one ticket keeps sibling subscription alive") && ok;
+            ok = Check(coordinator->Unsubscribe(1u, 1002u)
+                    && coordinator->GetSubscriptionCount() == 0u
+                    && !coordinator->ClearSubscriptionDemand(1u, 1002u),
+                       "G5 removing last ticket cancels only its queued demand") && ok;
+            ok = Check(!coordinator->SetSubscriptionDemand(1u, 9999u, words, 4u),
+                       "G5 unknown subscription demand rejected") && ok;
         }
 
         // Manager scope destruction with active work must not publish or leave dangling resources.

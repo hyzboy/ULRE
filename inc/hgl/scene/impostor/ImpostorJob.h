@@ -149,6 +149,9 @@ namespace hgl::scene::impostor
 
         bool GetJob(uint64_t job_id, ImpostorJobInfo &out_info) const;
         SharedPtr<ImpostorSnapshot> GetPublishedSnapshot(const AnsiString &name) const;
+        /// Context-internal identity lookup: returns the currently published job
+        /// snapshot without reverse lookup by display/publication alias.
+        SharedPtr<ImpostorSnapshot> AcquireJobSnapshot(uint64_t job_id) const;
         bool HasPublishedSnapshot(const AnsiString &name) const;
         uint32_t ActiveJobCount() const;
         uint64_t ActiveEstimatedBytes() const;

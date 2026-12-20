@@ -749,6 +749,14 @@ namespace hgl::scene
 
         async_producers_stopped_=true;
 
+        // On-demand capture/job work is a graphics producer; stop and release
+        // its context-owned jobs before the shared texture/module teardown.
+        if (impostor_coordinator_)
+        {
+            impostor_coordinator_->Shutdown();
+            impostor_coordinator_ = nullptr;
+        }
+
         if (loaded_file_manager_)
         {
             loaded_file_manager_->Stop(thread::ShutdownMode::Drain);

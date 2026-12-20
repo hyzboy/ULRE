@@ -1,0 +1,98 @@
+#pragma once
+
+#include<hgl/scene/impostor/ImpostorDemand.h>
+#include<hgl/scene/impostor/ImpostorSourceRegistry.h>
+#include<hgl/type/Smart.h>
+#include<hgl/type/ValueArray.h>
+
+namespace hgl::scene
+{
+    class GraphicsContext;
+}
+
+namespace hgl::scene::impostor
+{
+    /// G5 context-level on-demand coordinator. Owns one shared-source registry
+    /// and one job manager per GraphicsContext, aggregates all active ticket
+    /// subscriptions into a per-shared-source demand union and advances work
+    /// once per explicit host epoch (never from a render pass frame serial).
+    class ImpostorDemandCoordinator final
+    {
+    public:
+        explicit ImpostorDemandCoordinator(GraphicsContext *gc);
+        ~ImpostorDemandCoordinator();
+
+        ImpostorDemandCoordinator(const ImpostorDemandCoordinator &) = delete;
+        ImpostorDemandCoordinator &operator=(const ImpostorDemandCoordinator &) = delete;
+
+        ImpostorJobManager &GetJobManager() { return jobs_; }
+        const ImpostorJobManager &GetJobManager() const { return jobs_; }
+        ImpostorSourceRegistry &GetSourceRegistry() { return registry_; }
+        const ImpostorSourceRegistry &GetSourceRegistry() const { return registry_; }
+        const GraphicsContext *GetContext() const { return owner_; }
+
+        /// Registers/reuses the normalized shared source and, for AutoGenerate,
+        /// creates or reuses one context-owned on-demand job.
+        uint64_t Subscribe(uint64_t producer_domain, uint64_t subscription_ticket,
+                           const ImpostorSharedSourceRequest &source,
+                           uint32_t layer_count,
+                           ImpostorSharedSourceReason *out_reason = nullptr);
+        bool Unsubscribe(uint64_t producer_domain, uint64_t subscription_ticket);
+        uint32_t GetSubscriptionCount() const;
+        uint64_t FindSubscriptionJob(uint64_t producer_domain, uint64_t subscription_ticket) const;
+        uint64_t FindSubscriptionSharedSource(uint64_t producer_domain, uint64_t subscription_ticket) const;
+
+        /// Applies the consumer's bounded bitmap for one ticket; the union is
+        /// computed only at PumpImpostorFrame. Invalid tickets are rejected.
+        bool SetSubscriptionDemand(uint64_t producer_domain, uint64_t subscription_ticket,
+                                   const uint32_t *words, uint32_t layer_count);
+        bool ClearSubscriptionDemand(uint64_t producer_domain, uint64_t subscription_ticket);
+
+        /// Explicit host tick. Same epoch is idempotent; each context is pumped
+        /// at most once per epoch. Order: aggregate -> request missing ready
+        /// views -> advance work budget -> expose published snapshots.
+        bool PumpImpostorFrame(uint64_t host_epoch);
+        uint64_t GetLastPumpedEpoch() const { return last_pumped_epoch_; }
+        uint32_t GetLastRequestedViewCount() const { return last_requested_views_; }
+        uint32_t GetLastAdvancedWork() const { return last_advanced_work_; }
+        uint32_t GetLastUnionMissingCount() const { return last_union_missing_; }
+
+        /// Stops new subscriptions/jobs and releases context-owned jobs and
+        /// published references. Must be called before module destruction.
+        void Shutdown();
+        bool IsShutdown() const { return shutdown_; }
+
+    private:
+        struct Subscription
+        {
+            uint64_t producer_domain = 0u;
+            uint64_t ticket = 0u;
+            uint64_t shared_id = 0u;
+            uint64_t job_id = 0u;
+            uint32_t layer_count = 0u;
+            uint32_t words[kImpostorDemandWordCount] = {};
+        };
+
+        struct JobUnion
+        {
+            uint64_t shared_id = 0u;
+            uint64_t job_id = 0u;
+            uint32_t layer_count = 0u;
+            uint32_t words[kImpostorDemandWordCount] = {};
+            uint32_t subscription_count = 0u;
+        };
+
+        GraphicsContext *owner_ = nullptr;
+        ImpostorSourceRegistry registry_;
+        ImpostorJobManager jobs_;
+        ValueArray<Subscription> subscriptions_;
+        uint64_t last_pumped_epoch_ = 0u;
+        uint32_t last_requested_views_ = 0u;
+        uint32_t last_advanced_work_ = 0u;
+        uint32_t last_union_missing_ = 0u;
+        bool shutdown_ = false;
+
+        Subscription *Find(uint64_t producer_domain, uint64_t subscription_ticket);
+        const Subscription *Find(uint64_t producer_domain, uint64_t subscription_ticket) const;
+    };
+}
