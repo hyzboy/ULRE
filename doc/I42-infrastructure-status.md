@@ -30,6 +30,14 @@ Result: 21/21 passed (Release, Windows x64), including:
 - G6: completion-rate and failed-init work budget accounting; append-only publication guard for already `Ready` layers.
 - G6 shadow feedback: shadow-direction demand joins the same ticket registry and union; no independent shadow quota.
 
+## H1 full build and regression audit
+
+- Full Release build (`cmake --build E:\ULRE\build --config Release -- /m /v:minimal`): ULRE engine, ECS, render, scene, shader tooling and the test/example targets built; the only build failure was `src/Tools/TexConv/cli/TexConv.vcxproj` (MSB3073 custom step). `src/Tools/TexConv` is the pre-existing unrelated STL-only tool subtree and was not modified.
+- Full CTest (`ctest --test-dir E:\ULRE\build -C Release --output-on-failure --timeout 300 -j 4`): 475 registered; 437 passed, 38 reported failed, of which 8 were `Not Run` because their executables were not built after the build failure.
+- Executed failures are outside the I42 gate surface or pre-existing content/source-contract assertions, including `TestCSMIncrementalPass` (missing `MaterialFallback` log text in `MaterialResolver.cpp`), `TestGPUModelExpansionAggregation` (source/shader contract assertion), `TestBufferHandleLifecycle` (source-scan BO count assertions), shader-schema baseline gates, and several resource-retirement/telemetry contract tests. They were not modified by I42.
+- I42 acceptance subset rerun sequentially: 21/21 passed (see G7).
+- Resource retirement: `TestImpostorLifecycleGPU` passed manager scope teardown, shutdown with active work (`ActiveJobCount==0`, `ActiveEstimatedBytes==0`), external snapshot hold after replacement/cancel, manager reuse after shutdown, and `DestroyDependents`/close ordering. `TestImpostorGpuBatchGPU` passed dual-context isolation and world teardown. `TestImpostorJobGPU` passed scoped manager destruction with active work.
+
 ## Known boundaries / follow-up
 
 - Host-wide 16 packets x 320 B feedback quota and bounded async convert/upload queues with retry backoff are not yet fully enforced as one context-owned ledger.
