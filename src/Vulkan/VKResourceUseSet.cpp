@@ -246,12 +246,65 @@ bool ResourceUseSet::AllocateUseSlotLocked(uint32_t &out_slot)
     return true;
 }
 
+int ResourceUseSet::FindGroupHoldLocked(uint32_t slot,uint32_t epoch) const
+{
+    for(int i=0;i<group_holds.GetCount();++i)
+        if(group_holds[i].slot==slot && group_holds[i].epoch==epoch)
+            return i;
+    return -1;
+}
+
+void ResourceUseSet::RemoveGroupHoldLocked(uint32_t slot,uint32_t epoch)
+{
+    const int index=FindGroupHoldLocked(slot,epoch);
+    if(index<0)
+        return;
+
+    const GroupHold hold=group_holds[index];
+    if(hold.member_count>0u
+       && hold.member_offset+hold.member_count<=uint32_t(group_member_keys.GetCount()))
+    {
+        group_member_keys.Delete(int(hold.member_offset),int(hold.member_count));
+        for(int i=0;i<group_holds.GetCount();++i)
+        {
+            if(i==index || group_holds[i].member_count==0u)
+                continue;
+            if(group_holds[i].member_offset>hold.member_offset)
+                group_holds[i].member_offset-=hold.member_count;
+        }
+    }
+
+    group_holds.Delete(index,1);
+}
+
+bool ResourceUseSet::GroupProtectsMemberLocked(const ResourceIdentity &key,uint32_t exclude_slot) const
+{
+    for(int i=0;i<group_holds.GetCount();++i)
+    {
+        const GroupHold &hold=group_holds[i];
+        if(hold.slot==kResourceUseSetInvalidSlot || hold.slot==exclude_slot || hold.member_count==0u)
+            continue;
+        if(hold.slot>=uint32_t(uses.GetCount()))
+            continue;
+
+        const Use &group=uses[int(hold.slot)];
+        if(!group.active || group.epoch!=hold.epoch)
+            continue;
+        if(hold.member_offset+hold.member_count>uint32_t(group_member_keys.GetCount()))
+            continue;
+        if(ContainsKey(group_member_keys.GetData()+hold.member_offset,hold.member_count,key))
+            return true;
+    }
+    return false;
+}
+
 void ResourceUseSet::DeactivateUseLocked(uint32_t slot)
 {
     if(slot>=uint32_t(uses.GetCount()) || !uses[int(slot)].active)
         return;
 
     Use &u=uses[int(slot)];
+    RemoveGroupHoldLocked(slot,u.epoch);
     key_index.DeleteByKey(u.key);
 
     const uint32_t pos=u.active_pos;
@@ -273,6 +326,8 @@ void ResourceUseSet::ResetUseStorageLocked()
     const int count=uses.GetCount();
     active_slots.Clear();
     key_index.Clear();
+    group_holds.Clear();
+    group_member_keys.Clear();
     free_head=kResourceUseSetInvalidSlot;
     for(int i=count-1;i>=0;--i)
     {
@@ -1483,8 +1538,34 @@ FrameDiag ResourceUseSet::AddUse(const ResourceIdentity &key,ResourceUsage usage
     return AddUseWithDeps(key,usage,nullptr,0u,out_lease);
 }
 
+FrameDiag ResourceUseSet::AddGroupUse(const ResourceIdentity &group_key,ResourceUsage usage,
+                                      const ResourceIdentity *members,uint32_t member_count,
+                                      ResourceLease &out_lease)
+{
+    out_lease.Clear();
+
+    if(!members || member_count==0u)
+    {
+        hgl::MutexLock lock(&state_lock);
+        ++stat_rejected;
+        ++stat_rejected_invalid;
+        TraceLocked("AddGroupUse",group_key,usage,FrameSubmitStatus::Invalid,"group-members-empty",kUseTraceRejected);
+        return RejectLocked(FrameSubmitStatus::Invalid,"group-members-empty",group_key.LowWord());
+    }
+
+    return AddUseInternal(group_key,usage,nullptr,0u,members,member_count,out_lease);
+}
+
 FrameDiag ResourceUseSet::AddUseWithDeps(const ResourceIdentity &key,ResourceUsage usage,
                                          const ResourceIdentity *deps,uint32_t dep_count,
+                                         ResourceLease &out_lease)
+{
+    return AddUseInternal(key,usage,deps,dep_count,nullptr,0u,out_lease);
+}
+
+FrameDiag ResourceUseSet::AddUseInternal(const ResourceIdentity &key,ResourceUsage usage,
+                                         const ResourceIdentity *deps,uint32_t dep_count,
+                                         const ResourceIdentity *group_members,uint32_t group_member_count,
                                          ResourceLease &out_lease)
 {
     out_lease.Clear();
@@ -1535,6 +1616,53 @@ FrameDiag ResourceUseSet::AddUseWithDeps(const ResourceIdentity &key,ResourceUsa
                 return RejectLocked(FrameSubmitStatus::Invalid,GetResourceIdentityStatusName(dep_status),deps[i].LowWord());
             }
         }
+
+        if(group_member_count>0u)
+        {
+            if(!group_members)
+            {
+                ++stat_rejected;
+                ++stat_rejected_invalid;
+                TraceLocked("AddGroupUse",key,usage,FrameSubmitStatus::Invalid,"group-members-missing",kUseTraceRejected);
+                return RejectLocked(FrameSubmitStatus::Invalid,"group-members-missing",key.LowWord());
+            }
+
+            for(uint32_t i=0u;i<group_member_count;++i)
+            {
+                const ResourceIdentityStatus member_status = ValidateResourceIdentity(group_members[i]);
+                if(member_status!=ResourceIdentityStatus::Ok)
+                {
+                    ++stat_rejected;
+                    ++stat_rejected_invalid;
+                    TraceLocked("AddGroupUse",group_members[i],usage,FrameSubmitStatus::Invalid,
+                                GetResourceIdentityStatusName(member_status),kUseTraceRejected);
+                    return RejectLocked(FrameSubmitStatus::Invalid,
+                                        GetResourceIdentityStatusName(member_status),
+                                        group_members[i].LowWord());
+                }
+                if(SameKey(group_members[i],key))
+                {
+                    ++stat_rejected;
+                    ++stat_rejected_conflict;
+                    TraceLocked("AddGroupUse",group_members[i],usage,FrameSubmitStatus::Rejected,
+                                "group-member-self",kUseTraceRejected);
+                    return RejectLocked(FrameSubmitStatus::Rejected,"group-member-self",group_members[i].LowWord());
+                }
+                for(uint32_t j=0u;j<i;++j)
+                {
+                    if(SameKey(group_members[j],group_members[i]))
+                    {
+                        ++stat_rejected;
+                        ++stat_rejected_conflict;
+                        TraceLocked("AddGroupUse",group_members[i],usage,FrameSubmitStatus::Rejected,
+                                    "group-member-duplicate",kUseTraceRejected);
+                        return RejectLocked(FrameSubmitStatus::Rejected,
+                                            "group-member-duplicate",
+                                            group_members[i].LowWord());
+                    }
+                }
+            }
+        }
     }
 
     uint32_t new_count=0u;
@@ -1581,6 +1709,55 @@ FrameDiag ResourceUseSet::AddUseWithDeps(const ResourceIdentity &key,ResourceUsa
     }
 
     const int existing_idx=FindUseLocked(key);
+    if(group_member_count>0u && existing_idx>=0)
+    {
+        const Use &existing=uses[existing_idx];
+        const int hold_idx=FindGroupHoldLocked(uint32_t(existing_idx),existing.epoch);
+        if(hold_idx<0)
+        {
+            ++stat_rejected;
+            ++stat_rejected_conflict;
+            TraceLocked("AddGroupUse",key,usage,FrameSubmitStatus::Rejected,"group-key-conflict",kUseTraceRejected);
+            return RejectLocked(FrameSubmitStatus::Rejected,"group-key-conflict",key.LowWord());
+        }
+
+        const GroupHold &hold=group_holds[hold_idx];
+        bool same_members=(hold.member_count==group_member_count
+                           && hold.member_offset+hold.member_count<=uint32_t(group_member_keys.GetCount()));
+        if(same_members)
+        {
+            for(uint32_t i=0u;i<group_member_count;++i)
+                if(!SameKey(group_member_keys[int(hold.member_offset+i)],group_members[i]))
+                {
+                    same_members=false;
+                    break;
+                }
+        }
+        if(!same_members)
+        {
+            ++stat_rejected;
+            ++stat_rejected_conflict;
+            TraceLocked("AddGroupUse",key,usage,FrameSubmitStatus::Rejected,"group-members-mismatch",kUseTraceRejected);
+            return RejectLocked(FrameSubmitStatus::Rejected,"group-members-mismatch",key.LowWord());
+        }
+    }
+
+    if(group_member_count>0u && existing_idx<0)
+    {
+        try
+        {
+            group_holds.Reserve(group_holds.GetCount()+1);
+            group_member_keys.Reserve(group_member_keys.GetCount()+int(group_member_count));
+        }
+        catch(...)
+        {
+            ++stat_blocked;
+            ++stat_blocked_alloc;
+            TraceLocked("AddGroupUse",key,usage,FrameSubmitStatus::Blocked,"use-alloc-failed",kUseTraceBlocked);
+            return RejectLocked(FrameSubmitStatus::Blocked,"use-alloc-failed",key.LowWord());
+        }
+    }
+
     bool adds_dependency_edges=false;
     if(dep_count>0u)
     {
@@ -1700,6 +1877,18 @@ FrameDiag ResourceUseSet::AddUseWithDeps(const ResourceIdentity &key,ResourceUsa
         added_here=(d.status==FrameSubmitStatus::Ok);
         if(tx && tx_lease.IsValid())
             uses[idx].tx_lease=tx_lease;
+
+        if(group_member_count>0u && added_here)
+        {
+            GroupHold hold;
+            hold.slot          =uint32_t(idx);
+            hold.epoch         =uses[idx].epoch;
+            hold.member_offset =uint32_t(group_member_keys.GetCount());
+            hold.member_count  =group_member_count;
+            group_holds.Add(hold);
+            for(uint32_t i=0u;i<group_member_count;++i)
+                group_member_keys.Add(group_members[i]);
+        }
 
         // 依赖闭包内尚未记录的键以 Read 用途引入（保活传递依赖）；事务申请失败
         // 不得静默跳过，必须连同主键一起整体回滚。
@@ -2012,6 +2201,12 @@ FrameDiag ResourceUseSet::ExecuteSecondary(const ResourceUseSet &secondary_set)
     }
     if(SameOwner(sec_owner,owner))
         return RejectLocked(FrameSubmitStatus::Rejected,"secondary-is-self",sec_owner.id);
+    if(secondary_set.group_holds.GetCount()>0)
+    {
+        // 版本组成员保护尚未支持跨集合转移；fail-closed 防止成员在合并后失去 group-held 保护。
+        ++stat_rejected;
+        return RejectLocked(FrameSubmitStatus::Rejected,"secondary-group-held-unsupported",sec_owner.id);
+    }
 
     const int link_idx=FindSecondaryLocked(sec_owner.id);
     if(link_idx>=0)
@@ -2416,6 +2611,10 @@ FrameDiag ResourceUseSet::ReleaseUse(const ResourceLease &lease)
         return RejectLocked(FrameSubmitStatus::Invalid,"stale-lease",LeaseIdentity(lease.slot,lease.epoch));
     if(u.submit_count>0u)
         return RejectLocked(FrameSubmitStatus::Rejected,"bound-submission",LeaseIdentity(lease.slot,lease.epoch));
+
+    // R6：活动版本组持有期间，成员资源的独立释放/换绑被阻止。
+    if(GroupProtectsMemberLocked(u.key,idx))
+        return RejectLocked(FrameSubmitStatus::Rejected,"group-held",u.key.LowWord());
 
     // 仍被其它用途依赖的键不得提前释放（闭包完整性）。
     const int active_count=active_slots.GetCount();
@@ -3009,6 +3208,28 @@ uint32_t ResourceUseSet::GetUnprovenUseCount() const
         if(uses[int(active_slots[i])].unproven)
             ++n;
     return n;
+}
+
+uint32_t ResourceUseSet::GetActiveGroupHoldCount() const
+{
+    hgl::MutexLock lock(&state_lock);
+    uint32_t n=0u;
+    for(int i=0;i<group_holds.GetCount();++i)
+    {
+        const GroupHold &hold=group_holds[i];
+        if(hold.slot==kResourceUseSetInvalidSlot || hold.slot>=uint32_t(uses.GetCount()))
+            continue;
+        const Use &group=uses[int(hold.slot)];
+        if(group.active && group.epoch==hold.epoch)
+            ++n;
+    }
+    return n;
+}
+
+bool ResourceUseSet::IsGroupHeldMember(const ResourceIdentity &member) const
+{
+    hgl::MutexLock lock(&state_lock);
+    return GroupProtectsMemberLocked(member,kResourceUseSetInvalidSlot);
 }
 
 FrameDiag ResourceUseSet::GetLastDiag() const

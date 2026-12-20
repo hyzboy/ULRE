@@ -80,6 +80,7 @@ int main()
     BufferRangePool pool;
     Check(pool.Init(device, cfg, "TestRangePool"), "Pool Init 成功");
     Check(pool.IsReady() && pool.GetAlignment() >= 16, "Pool 就绪且对齐已确定");
+    const VkDeviceSize align = pool.GetAlignment();
 
     uint32_t data_a[256];
     uint32_t data_b[256];
@@ -112,6 +113,9 @@ int main()
     Check(handle_a.GetResourceIdentity().high != handle_a.GetPhysicalIdentity().high
           || handle_a.GetResourceIdentity().low != handle_a.GetPhysicalIdentity().low,
           "逻辑 Range 身份不同于物理 Block 身份");
+    Check(handle_a.GetPhysicalIdentity().high == handle_b.GetPhysicalIdentity().high
+          && handle_a.GetPhysicalIdentity().low == handle_b.GetPhysicalIdentity().low,
+          "同 Block 内多个 Range 必须共享同一物理身份");
 
     BufferRangePoolStats stats = pool.GetStats();
     Check(stats.block_count == 1u && stats.block_creations == 1u
@@ -122,14 +126,31 @@ int main()
     Check(cmd->Begin(), "命令缓冲 Begin 成功");
     uint64_t addr_a = 0;
     VkDescriptorBufferInfo desc_a{};
+    uint64_t probe_addr = 0;
+    VkDescriptorBufferInfo probe_desc{};
+    Check(!handle_a.BindBda(cmd, ResourceUsage::Read, 1, align, probe_addr)
+          && probe_addr == 0,
+          "非对齐子范围绑定必须被拒且不写出地址");
+    Check(!handle_a.BindBda(cmd, ResourceUsage::Read, 0, 0, probe_addr),
+          "零长度子范围绑定必须被拒");
+    Check(!handle_a.BindBda(cmd, ResourceUsage::Read, handle_a.GetSize(), 16, probe_addr),
+          "越界起点子范围绑定必须被拒");
+    Check(!handle_a.BindBda(cmd, ResourceUsage::Read, 0, handle_a.GetSize() + 1, probe_addr),
+          "超长尺寸子范围绑定必须被拒");
+    Check(!handle_a.BindDescriptor(cmd, ResourceUsage::Read, 1, align, probe_desc),
+          "非对齐子范围描述符绑定必须被拒");
     Check(handle_a.BindBda(cmd, ResourceUsage::Read, 0, sizeof(data_a), addr_a) && addr_a != 0,
           "RangeA BDA 绑定并登记用途成功");
     Check(handle_a.BindDescriptor(cmd, ResourceUsage::Read, 0, sizeof(data_a), desc_a)
           && desc_a.buffer != VK_NULL_HANDLE && desc_a.range == sizeof(data_a),
           "RangeA 描述符绑定并登记用途成功");
     Check(desc_a.offset == handle_a.GetOffset(), "描述符偏移等于 Range 偏移");
-    Check(cmd->End(), "命令缓冲 End 成功（不提交）");
     Check(handle_a.Retire(), "RangeA 关闭准入成功");
+    Check(!handle_a.BindBda(cmd, ResourceUsage::Read, 0, sizeof(data_a), probe_addr),
+          "已关闭 Range 必须立即拒绝新 BDA 绑定");
+    Check(!handle_a.BindDescriptor(cmd, ResourceUsage::Read, 0, sizeof(data_a), probe_desc),
+          "已关闭 Range 必须立即拒绝新描述符绑定");
+    Check(cmd->End(), "命令缓冲 End 成功（不提交）");
     handle_a = BufferRangeHandle();
     pool.Collect();
 
@@ -145,6 +166,28 @@ int main()
     stats = pool.GetStats();
     Check(stats.recycled_ranges >= 1u && stats.block_creations == 1u,
           "丢弃用途后 RangeA 被回收且仍复用同一 Block");
+
+    // 子范围 A 释放后，同 Block 的 RangeB 仍可独立绑定；Range+Block 双登记
+    // 让同一 Block 物理身份在多个 Range 间复用（不会新增 Block）。
+    Check(cmd->Begin(), "RangeA 回收后重新 Begin 成功");
+    uint64_t addr_b = 0;
+    VkDescriptorBufferInfo desc_b{};
+    Check(handle_b.BindBda(cmd, ResourceUsage::Read, 0, sizeof(data_b), addr_b) && addr_b != 0,
+          "RangeA 释放后同 Block 内 RangeB 仍可 BDA 绑定");
+    Check(handle_b.BindDescriptor(cmd, ResourceUsage::Read, 0, sizeof(data_b), desc_b)
+          && desc_b.offset == handle_b.GetOffset() && desc_b.range == sizeof(data_b),
+          "RangeA 释放后同 Block 内 RangeB 描述符仍指向自身偏移");
+    Check(addr_b != addr_a, "不同 Range 的切片地址必须落在各自区间");
+    Check(cmd->End(), "RangeB 绑定后 End 成功");
+    Check(cmd->RequestUseDiscard("range-pool-test-range-b").Ok()
+          && cmd->ConfirmUseDiscard("range-pool-test-range-b").Ok(),
+          "丢弃 RangeB 用途");
+    pool.Collect();
+    stats = pool.GetStats();
+    Check(stats.block_creations == 1u && stats.block_count == 1u,
+          "RangeA 释放与 RangeB 复用不得重建底层 Block");
+    Check(handle_b.IsValid() && !handle_b.IsRetiring(),
+          "RangeB 未关闭前其子范围仍保持有效");
 
     // 已提交命令：完成后仍需所有者 reset 才能释放用途。
     BufferRangeHandle handle_c;
@@ -183,11 +226,17 @@ int main()
     stats = pool.GetStats();
     Check(stats.allocation_failures >= 1u, "预算拒绝计入 allocation_failures");
 
-    // 关闭所有句柄并做关闭期安全销毁。
-    handle_b.Retire();
+    // 关闭所有子范围；底层 Block 物理身份只有在全部 Range 用途收敛后才允许销毁。
+    Check(handle_b.Retire(), "RangeB 关闭准入成功");
     handle_b = BufferRangeHandle();
+    pool.Collect();
+    stats = pool.GetStats();
+    Check(stats.active_ranges == 0u && stats.retiring_ranges == 0u,
+          "全部 Range 关闭且用途收敛后范围表必须清空");
+
     pool.BeginClose();
-    Check(pool.Shutdown(true), "Pool Shutdown(proof_all=true) 成功销毁全部 Block");
+    Check(pool.Shutdown(false),
+          "全部子范围与底层 Block 用途证明收敛后 Shutdown(false) 必须成功");
     stats = pool.GetStats();
     Check(stats.block_count == 0u, "关闭后 Block 数为 0");
 

@@ -52,16 +52,16 @@ struct UseSetUseEvidence
  * `hard_budget` 是可选显式并发活跃用途预算。旧 `Open(owner,max_resources,...)`
  * 与 `SetUseSetCapacity` 继续保留“硬上限”兼容语义。**任何超限、溢出或分配失败
  * 都在改动状态之前整体拒绝**（`Blocked`），分配失败在预留阶段返回
- * `use-alloc-failed`；不存在先塞入再截断的路径。绑定 `FrameSubmission` 时仍受
- * 其 128 refs 上限约束（待 R4 解耦），设备级索引容量仍属 R3。
+ * `use-alloc-failed`；不存在先塞入再截断的路径。绑定 `FrameSubmission` 后默认事务
+ * 按需增长（显式小预算仍可在事务侧拒绝）；设备级索引容量仍属 R3。
  * 查询/诊断使用 `GetUseSnapshot()` 复制槽快照，不得保存底层扩容可失效的指针。
  *
  * 锁顺序：本类 `state_lock` → `FrameSubmission::state_lock`。
  * `FrameSubmission` 从不持锁回调外部代码，故两把锁之间不存在反向嵌套。
  */
 
-constexpr uint32_t kResourceUseSetMaxUses      = kFrameSubmissionMaxRefs;  ///< 旧固定存储时代的兼容上限常量（128）；动态存储不再以此为硬上限
-constexpr uint32_t kResourceUseSetDefaultUses  = kFrameSubmissionDefaultMaxRefs;
+constexpr uint32_t kResourceUseSetMaxUses      = 128u;  ///< 旧固定存储时代的兼容上限常量；与 FrameSubmission 容量解耦
+constexpr uint32_t kResourceUseSetDefaultUses  = 128u;  ///< 旧默认参考值；默认 options 仍按需增长
 constexpr uint32_t kResourceUseSetMaxAddressableUses = 0x7fffffffu;  ///< HGL ValueArray int 计数 / 1-based 租约槽可寻址的最大用途数
 constexpr uint32_t kResourceUseSetInvalidSlot = 0xffffffffu;
 
@@ -328,9 +328,27 @@ public:
     static constexpr uint32_t kMaxSettledQueues = 4u;
 
 private:
+    /**
+     * 版本组成员保护记录（R6）。
+     *
+     * 组持有只占一个用途槽与一条索引登记，成员身份记录在这里而不生成独立
+     * 用途槽。活动组持有期间，成员的独立 `ReleaseUse` 被 `group-held` 阻止，
+     * 从而与一次性载荷绑定（`BindHandle`/`BindObjectHandle` 拒绝换绑）一起
+     * 构成「成员不可独立释放/换绑」的证据。槽位释放/reset/discard 时随槽清除。
+     */
+    struct GroupHold
+    {
+        uint32_t slot          = kResourceUseSetInvalidSlot;
+        uint32_t epoch         = 0;
+        uint32_t member_offset = 0;
+        uint32_t member_count  = 0;
+    };
+
     hgl::ValueArray<Use>                               uses;         ///< 稳定逻辑槽号；按需增长，不随 Open 收缩
     hgl::ValueArray<uint32_t>                          slot_epoch;   ///< 跨 Open 保留，旧租约永远判 stale
     hgl::ValueArray<uint32_t>                          active_slots; ///< 稠密活跃槽列表，O(1) swap-remove
+    hgl::ValueArray<GroupHold>                         group_holds;  ///< 活动版本组保护记录
+    hgl::ValueArray<ResourceIdentity>                  group_member_keys; ///< 组保护成员身份的扁平存储
     uint32_t                                           free_head = kResourceUseSetInvalidSlot; ///< 空闲槽链头（链节点在 Use::free_next）
     hgl::UnorderedMap<ResourceIdentity,uint32_t,ResourceUseSetIdentityHash> key_index; ///< 身份 → 槽号
     SubmitRecord  submits[kResourceUseSetMaxSubmits];
@@ -514,6 +532,13 @@ private:
     FrameDiag MergeUseLocked(const ResourceIdentity &key,ResourceUsage usage,bool from_dep,bool from_sec,
                              const ResourceIdentity *deps,uint32_t dep_count,int &out_index,
                              UseUndoJournal *journal);
+    FrameDiag AddUseInternal(const ResourceIdentity &key,ResourceUsage usage,
+                             const ResourceIdentity *deps,uint32_t dep_count,
+                             const ResourceIdentity *group_members,uint32_t group_member_count,
+                             ResourceLease &out_lease);
+    int  FindGroupHoldLocked(uint32_t slot,uint32_t epoch) const;
+    void RemoveGroupHoldLocked(uint32_t slot,uint32_t epoch);
+    bool GroupProtectsMemberLocked(const ResourceIdentity &key,uint32_t exclude_slot) const;
     bool      HasSecondaryMergeCycleLocked(const hgl::ValueArray<SecondaryUseSnapshot> &snapshot) const;
     bool      IsActiveKeyLocked(const ResourceIdentity &key) const;
     bool      HasAnySubmitRecordLocked() const;
@@ -633,6 +658,20 @@ public:
                              ResourceLease &out_lease);
 
     /**
+     * R6 版本组合组持有：仅组键生成用途槽与索引登记；成员身份进入组保护表。
+     *
+     * 适用前提（必须由契约证明，否则仍逐项 `AddUse`）：成员同生共退，不会在
+     * 组持有期间被独立释放/换绑/覆写。效果：
+     *   - 与逐项持有 N 个成员相比，用途槽和索引登记从 N 降到 1；
+     *   - 活动组持有期间成员 `ReleaseUse` 返回 `group-held`；
+     *   - 组键重复请求必须携带相同成员清单，否则 `group-members-mismatch`
+     *     （未以组方式持有的既有用途 ⇒ `group-key-conflict`）。
+     */
+    FrameDiag AddGroupUse(const ResourceIdentity &group_key,ResourceUsage usage,
+                          const ResourceIdentity *members,uint32_t member_count,
+                          ResourceLease &out_lease);
+
+    /**
      * 在同命令单元已登记的 Write 用途之后追加一个显式同步的消费者 Read。
      * 用于 compute 写入后由后续 draw-indirect / shader 消费的同一命令缓冲：
      * 写租约已保活该资源，调用方必须已在命令流中建立内存依赖。未找到既有
@@ -733,6 +772,8 @@ public:
     uint32_t GetBoundSubmitCount() const;
     uint32_t GetSecondaryCount() const;
     uint32_t GetUnprovenUseCount() const;
+    uint32_t GetActiveGroupHoldCount() const;
+    bool IsGroupHeldMember(const ResourceIdentity &member) const;
     FrameDiag GetLastDiag() const;
 
     /// 是否仍保活任何资源用途（未提交录制、在飞提交、可重提交命令单元都为 true）。
