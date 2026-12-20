@@ -183,9 +183,9 @@ namespace hgl::ecs
             }
         }
         const vk::FrameDiag use =
-            RecordComputeUse(cmd, buffers_, scratch_handle_[late], vk::ResourceUsage::Write);
+            RequireComputeUse(cmd, buffers_, scratch_handle_[late], vk::ResourceUsage::Write);
         const vk::FrameDiag stats_use =
-            RecordComputeUse(cmd, buffers_, stats_handle_[late], vk::ResourceUsage::Write);
+            RequireComputeUse(cmd, buffers_, stats_handle_[late], vk::ResourceUsage::Write);
         if ((use.status != vk::FrameSubmitStatus::Ok && use.status != vk::FrameSubmitStatus::Already)
             || (stats_use.status != vk::FrameSubmitStatus::Ok
                 && stats_use.status != vk::FrameSubmitStatus::Already))

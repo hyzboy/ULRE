@@ -350,10 +350,16 @@ bool ClusterWorkItemGen::Run(const ClusterWorkItemGenInput &in, ClusterWorkItemG
         cb->BindPipeline(pipeline_);
         vkCmdPushConstants(static_cast<VkCommandBuffer>(*cb), pipeline_->GetPipelineLayout(),
                            VK_SHADER_STAGE_COMPUTE_BIT, 0, kGenPushBytes, &pc);
-        // §83.4：候选表 Read / 发射表 Write / 计数表 Write 登记进用途集，提交后保活。
-        RecordComputeUse(cb, buffer_manager_, h_candidate, vk::ResourceUsage::Read);
-        RecordComputeUse(cb, buffer_manager_, h_emitted, vk::ResourceUsage::Write);
-        RecordComputeUse(cb, buffer_manager_, h_count, vk::ResourceUsage::Write);
+        // §83.4：候选表 Read / 发射表 Write / 计数表 Write 必须成功登记后才派发。
+        if (!RequireComputeUse(cb, buffer_manager_, h_candidate, vk::ResourceUsage::Read).Ok()
+            || !RequireComputeUse(cb, buffer_manager_, h_emitted, vk::ResourceUsage::Write).Ok()
+            || !RequireComputeUse(cb, buffer_manager_, h_count, vk::ResourceUsage::Write).Ok())
+        {
+            cb->End();
+            delete queue;
+            cleanup();
+            return reject("资源用途登记失败");
+        }
         cb->Dispatch((in.candidate_count + kGenLocalSize - 1) / kGenLocalSize, 1, 1);
 
         if (!cb->End())
@@ -776,10 +782,11 @@ bool ClusterWorkItemGen::StreamRecord(uint32_t slot, vk::CommandBuffer *cmd)
     cmd->BindPipeline(pipeline_);
     vkCmdPushConstants(static_cast<VkCommandBuffer>(*cmd), pipeline_->GetPipelineLayout(),
                        VK_SHADER_STAGE_COMPUTE_BIT, 0, kGenPushBytes, &pc);
-    // §83.4：候选表 Read / 发射表 Write / 计数表 Write 登记进 cmd 用途集（含 BDA 访问）。
-    RecordComputeUse(cmd, buffer_manager_, s.candidate_handle, vk::ResourceUsage::Read);
-    RecordComputeUse(cmd, buffer_manager_, s.emitted_handle, vk::ResourceUsage::Write);
-    RecordComputeUse(cmd, buffer_manager_, s.count_handle, vk::ResourceUsage::Write);
+    // §83.4：候选表 Read / 发射表 Write / 计数表 Write 必须成功登记后才派发。
+    if (!RequireComputeUse(cmd, buffer_manager_, s.candidate_handle, vk::ResourceUsage::Read).Ok()
+        || !RequireComputeUse(cmd, buffer_manager_, s.emitted_handle, vk::ResourceUsage::Write).Ok()
+        || !RequireComputeUse(cmd, buffer_manager_, s.count_handle, vk::ResourceUsage::Write).Ok())
+        return false;
     cmd->Dispatch((desc.candidate_count + kGenLocalSize - 1) / kGenLocalSize, 1, 1);
     s.recorded_cmd = cmd;
     s.state = StreamSlot::State::Recording;

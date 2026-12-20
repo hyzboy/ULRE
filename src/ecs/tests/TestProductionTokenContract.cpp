@@ -167,13 +167,16 @@ namespace
         Check(SegmentContains(use_set_src, B_ADD, E_ADD, "PrecheckUseLocked(key,usage,deps,dep_count,new_count,pre_reason)"),
               "PT-1m 预检先于任何登记");
         Check(OrderedAfter(use_set_src, B_ADD,
-                           "tx->AcquireResource(key,owner,usage,tx_lease)",
-                           "uses[idx].tx_lease=tx_lease;"),
-              "PT-1n 帧事务先取得租约，本地集合后登记");
-        Check(OrderedAfter(use_set_src, B_ADD,
-                           "tx->ReleaseResource(tx_lease);",
-                           "uses[idx].tx_lease=tx_lease;"),
-              "PT-1o 本地登记失败必须归还事务租约");
+                           "tx->AcquireHeldResource(key,owner,holder_token,usage,tx_lease)",
+                           "FrameDiag d=MergeUseLocked(key,usage,false,false,deps,dep_count,idx);"),
+              "PT-1n 帧事务先取得持有/升级租约，本地集合后登记");
+        Check(SegmentContains(use_set_src, B_ADD, E_ADD,
+                              "if(tx_primary_new && tx_lease.IsValid())")
+              && SegmentContains(use_set_src, B_ADD, E_ADD,
+                                 "tx->ReleaseHeldResource(tx_lease,holder_token);")
+              && SegmentContains(use_set_src, B_ADD, E_ADD,
+                                 "tx->RestoreHeldRead(tx_lease,holder_token);"),
+              "PT-1o 本地登记失败必须按新增/升级分别归还或还原事务持有");
         Check(SegmentContains(use_set_src, B_ADD, E_ADD, "RecomputeClosureLocked();"),
               "PT-1p 用途登记后重算闭包");
 

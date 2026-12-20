@@ -652,6 +652,32 @@ bool ClusterCutProbe::Dispatch(const ClusterCutProbeItem *items,
                                VK_ACCESS_2_SHADER_READ_BIT);
         };
 
+        // R1-F：探针私有缓冲必须在任何管线/派发（含链式生成核）之前取得必需持有；
+        // 任一失败则终止本命令缓冲，不提交半套结果。
+        auto record_probe_use = [&](const BufferHandle &handle, vk::ResourceUsage usage) -> bool
+        {
+            if (RequireComputeUse(cb, buffer_manager_, handle, usage).Ok())
+                return true;
+            cb->End();
+            delete queue;
+            cleanup();
+            return false;
+        };
+        if (!record_probe_use(h_selected, vk::ResourceUsage::Write)
+            || !record_probe_use(h_header, vk::ResourceUsage::Write)
+            || !record_probe_use(h_nf, vk::ResourceUsage::Write)
+            || !record_probe_use(h_diag, vk::ResourceUsage::Write)
+            || !record_probe_use(h_params, vk::ResourceUsage::Read)
+            || !record_probe_use(h_l2w, vk::ResourceUsage::Read)
+            || !record_probe_use(h_meta, vk::ResourceUsage::Read)
+            || !record_probe_use(h_group, vk::ResourceUsage::Read))
+            return fail("探针资源用途登记失败");
+        if (!chain_mode && h_work_item.IsValid()
+            && !record_probe_use(h_work_item, vk::ResourceUsage::Read))
+            return fail("探针资源用途登记失败");
+        if (!chain_mode && !h_work_item.IsValid())
+            (void)RecordComputeUse(cb, buffer_manager_, h_work_item, vk::ResourceUsage::Read);
+
         // 网格 x 维取批内最大 group / cluster 数；各项靠自己的 group_count/cluster_count 收敛
         // §4.2h：链式模式下先录生成核派发，再一道 compute 屏障，消费者才允许读发射表；
         //        y 维（work item 行）按容量开，活行靠 addr_wi_count 门控收敛。
@@ -666,19 +692,6 @@ bool ClusterCutProbe::Dispatch(const ClusterCutProbeItem *items,
             }
             compute_barrier();
         }
-
-        // §83.4：登记探针私有缓冲用途集（写独占按整次提交计；nf 写后读统一记 Write；
-        // 链式 work item 表归生成核登记，此处 h_work_item 无效自动跳过；池模式 meta/group 同理）。
-        RecordComputeUse(cb, buffer_manager_, h_selected, vk::ResourceUsage::Write);
-        RecordComputeUse(cb, buffer_manager_, h_header, vk::ResourceUsage::Write);
-        RecordComputeUse(cb, buffer_manager_, h_nf, vk::ResourceUsage::Write);
-        RecordComputeUse(cb, buffer_manager_, h_diag, vk::ResourceUsage::Write);
-        RecordComputeUse(cb, buffer_manager_, h_params, vk::ResourceUsage::Read);
-        RecordComputeUse(cb, buffer_manager_, h_l2w, vk::ResourceUsage::Read);
-        RecordComputeUse(cb, buffer_manager_, h_meta, vk::ResourceUsage::Read);
-        RecordComputeUse(cb, buffer_manager_, h_group, vk::ResourceUsage::Read);
-        if (!chain_mode)
-            RecordComputeUse(cb, buffer_manager_, h_work_item, vk::ResourceUsage::Read);
 
         // C03：登记要派发的核的管线本体 Read 用途；失败必须放弃本次提交。
         auto record_pipeline = [&](const PipelineHandle &handle, const char *what) -> bool

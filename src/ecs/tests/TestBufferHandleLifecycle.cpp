@@ -3094,30 +3094,35 @@ namespace
               "BO-33 必须声明唯一的提交收敛入口");
         Check(CountOccurrences(src, "return cmd->RecordDispatchUse(owner->GetResourceIdentity(),usage);") == 1,
               "BO-33 身份→用途登记必须只有一处（compute 走 RecordDispatchUse）");
-        Check(CountOccurrences(src, "return RecordComputeUse(cmd,borrow.Get(),usage);") == 1,
-              "BO-33 句柄入口必须委托身份入口（不得存在两套登记语义）");
-        Check(CountOccurrences(src, "buffer_manager->BorrowDeviceBuffer(handle)") == 1,
-              "BO-33 句柄解析必须经 BufferManager 借用（不得裸取载荷）");
+        Check(CountOccurrences(src, "const vk::FrameDiag diag=RecordComputeUse(cmd,borrow.Get(),usage);") == 1,
+              "BO-33 类型化句柄入口必须委托身份入口（不得存在两套登记语义）");
+        Check(CountOccurrences(src, "buffer_manager->BorrowIndirectBuffer(handle)") == 1
+              && CountOccurrences(src, "buffer_manager->BorrowDeviceBuffer(handle)") == 1,
+              "BO-33 句柄解析必须按显式 General/Indirect 类型经 BufferManager 借用");
+        Check(CountOccurrences(src, "NoteUseFailure(site,reason,required,") == 1,
+              "BO-33 类型化登记失败必须按必需/可选回灌诊断");
 
-        // 33b：参数门口径与次序——空句柄是正常形态（Ok 静默跳过），且先于 manager 判空。
-        // c24a-texture-use-reg 之后入口变为三个（缓冲·owner / 缓冲·句柄 / 纹理），
-        // 三者共用同一条「cmd 为空」点名，计数随之变为 3。
+        // 33b：参数门口径与次序——空句柄是正常形态（可选 Ok 静默跳过），且先于 manager 判空。
+        // 入口为：缓冲·owner / 类型化句柄内部 helper / 纹理；各自点名 cmd-null。
         Check(CountOccurrences(src, "\"compute-use-cmd-null\"") == 3,
               "BO-33 三个登记入口都必须点名 compute-use-cmd-null");
         Check(CountOccurrences(src, "\"compute-use-owner-null\"") == 1,
               "BO-33 身份入口必须点名 compute-use-owner-null");
         Check(SegmentContains(src, "const BufferHandle &handle,",
-                              "return RecordComputeUse(cmd,borrow.Get(),usage);",
+                              "const vk::FrameDiag diag=RecordComputeUse(cmd,borrow.Get(),usage);",
                               "\"compute-use-handle-empty\""),
-              "BO-33 空句柄必须静默跳过并点名 compute-use-handle-empty");
+              "BO-33 可选空句柄必须静默跳过并点名 compute-use-handle-empty");
         Check(SegmentContains(src, "\"compute-use-handle-empty\"",
-                              "return RecordComputeUse(cmd,borrow.Get(),usage);",
+                              "const vk::FrameDiag diag=RecordComputeUse(cmd,borrow.Get(),usage);",
                               "\"compute-use-buffer-manager-null\""),
               "BO-33 空句柄门必须先于 buffer_manager 判空");
         Check(SegmentContains(src, "\"compute-use-handle-empty\"",
-                              "return RecordComputeUse(cmd,borrow.Get(),usage);",
-                              "\"compute-use-buffer-borrow-failed\""),
-              "BO-33 借用失败必须如实点名 compute-use-buffer-borrow-failed");
+                              "const vk::FrameDiag diag=RecordComputeUse(cmd,borrow.Get(),usage);",
+                              "\"compute-use-buffer-kind-mismatch\""),
+              "BO-33 借用失败必须区分类型不匹配与 compute-use-buffer-borrow-failed");
+        Check(CountOccurrences(src, "\"compute-use-required-missing\"") == 2
+              && CountOccurrences(src, "\"compute-use-buffer-kind-mismatch\"") == 1,
+              "BO-33 必需空句柄与类型不匹配必须有独立诊断");
 
         // 33c：收敛入口的拒绝口径齐备，且身份门先于完成查询（不得跨队列比序号）。
         Check(CountOccurrences(src, "\"settle-cmd-null\"") == 1, "BO-33 收敛必须点名 settle-cmd-null");
@@ -3145,23 +3150,36 @@ namespace
         Check(CountOccurrences(src, "token = vk::GpuSubmissionToken{};") == 1,
               "BO-33 收敛成功必须恰好一处作废凭据（拒绝路径不得作废）");
 
-        // 33d：生产侧统一登记函数——写表 11 条（7 输出 + 4 meshlet）、读表 4 条 + HZB 读 1 条，全部经 helper。
-        Check(CountOccurrences(cull, "void GPUCullSystem::RecordCullDispatchUses(vk::CommandBuffer *cmd)") == 1,
+        // 33d：R1-F 生产侧统一登记函数返回 bool，必需用途走 Require* 并在任何 GPU 命令前
+        // 消费失败；Indirect 命令表必须走显式 Indirect 类型入口；HZB 归约循环前一次登记读+写。
+        Check(CountOccurrences(cull, "bool GPUCullSystem::RecordCullDispatchUses(vk::CommandBuffer *cmd)") == 1,
               "BO-33 cull 必须有唯一的统一登记函数定义");
-        Check(CountOccurrences(cull, "RecordCullDispatchUses(cmd);") == 2,
-              "BO-33 主 cull 与 shadow cull 两处 dispatch 都必须经统一登记函数");
-        Check(SegmentContains(cull, "void GPUCullSystem::RecordCullDispatchUses(vk::CommandBuffer *cmd)",
+        Check(CountOccurrences(cull, "if(!RecordCullDispatchUses(cmd))") == 2,
+              "BO-33 主 cull 与 shadow cull 两处 dispatch 都必须经统一登记函数并消费结果");
+        Check(SegmentContains(cull, "bool GPUCullSystem::RecordCullDispatchUses(vk::CommandBuffer *cmd)",
                               "bool GPUCullSystem::RecordInlineMainCull(",
                               "if (!cmd || !buffer_manager_)"),
               "BO-33 统一登记函数必须先过 cmd / buffer_manager 门");
-        Check(CountOccurrences(cull, "RecordComputeUse(cmd,buffer_manager_,") == 17,
-              "BO-33 cull 全部用途必须经 RecordComputeUse 句柄入口（17 条）");
-        Check(CountOccurrences(cull, "vk::ResourceUsage::Write);") == 12,
-              "BO-33 写用途必须是 7 条输出表 + 4 条 meshlet + 1 条 HZB");
-        Check(CountOccurrences(cull, "hzb_depth_handle_,vk::ResourceUsage::Write);") == 1,
-              "BO-33 HZB 压缩站点必须登记写用途");
-        Check(CountOccurrences(cull, "hzb_depth_handle_,vk::ResourceUsage::Read);") == 1,
-              "BO-33 HZB 读用途只在 cull dispatch 登记一次（写独占已覆盖压缩站点的读）");
+        Check(SegmentContains(cull, "bool GPUCullSystem::RecordCullDispatchUses(vk::CommandBuffer *cmd)",
+                              "bool GPUCullSystem::RecordInlineMainCull(",
+                              "return RequireComputeUse(cmd,buffer_manager_,handle,usage).Ok();"),
+              "BO-33 已启用必需用途必须经 RequireComputeUse 并消费结果");
+        Check(CountOccurrences(cull, "RequireComputeIndirectUse(cmd,buffer_manager_,indirect_commands_handle_,vk::ResourceUsage::Write)") == 1,
+              "BO-33 IndirectCommands 必须经显式 Indirect 类型必需入口登记");
+        Check(CountOccurrences(cull, "RecordComputeUse(cmd,buffer_manager_,") == 1,
+              "BO-33 普通可选句柄入口只保留 optional 分支一处");
+        Check(CountOccurrences(cull, "hzb_depth_handle_,vk::ResourceUsage::Write)") == 1,
+              "BO-33 HZB 归约必须在循环前登记一次写用途");
+        Check(CountOccurrences(cull, "hzb_depth_handle_,vk::ResourceUsage::Read)") == 1,
+              "BO-33 HZB 归约必须在循环前登记一次读用途");
+        Check(SegmentContains(cull, "if(!RequireComputeUse(cmd,buffer_manager_,hzb_depth_handle_,vk::ResourceUsage::Write).Ok()",
+                              "for (uint32_t mip = 0; mip < hzb_mip_count_; ++mip)",
+                              "hzb_depth_handle_,vk::ResourceUsage::Read).Ok()"),
+              "BO-33 HZB 读写登记都必须先于首个归约 dispatch");
+        Check(SegmentContains(cull, "if (!RequireComputeUse(cmd, buffer_manager_, model_batch_decision_handle_, vk::ResourceUsage::Write).Ok()",
+                              "cmd->BindPipeline(model_batch_classify_pipeline_);",
+                              "InvalidateModelBatchPassExtensions(pass);"),
+              "BO-33 ModelBatch 输出/输入登记失败必须使该 pass 失效");
 
         // 33e：提交凭据必须被保存，且两条槽位复用路径都按精确 token 收敛。
         Check(CountOccurrences(cull, "cull_submit_tokens_[batch_slot]=cull_token;") == 1,
@@ -3614,9 +3632,9 @@ namespace
               "CG-2 模型间接必须有且只有一处生产调用点");
         Check(CountOccurrences(wr, "RecordShadowTargetUses(") == 1,
               "CG-2 阴影用途必须由 WorldRenderRunner 实际调用一次");
-        Check(CountOccurrences(cull_sys, "RecordCullDispatchUses(cmd);") == 2,
+        Check(CountOccurrences(cull_sys, "RecordCullDispatchUses(cmd)") == 2,
               "CG-2 剔除两条派发路径都必须登记用途");
-        Check(CountOccurrences(cull_sys, "void GPUCullSystem::RecordCullDispatchUses(") == 1,
+        Check(CountOccurrences(cull_sys, "bool GPUCullSystem::RecordCullDispatchUses(") == 1,
               "CG-2 剔除用途登记必须只有一份实现");
 
         // CG-3：渲染目标家族走事务引用取得（不是 RecordResourceUse），计数同样钉死。

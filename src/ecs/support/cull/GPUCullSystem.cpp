@@ -1888,6 +1888,15 @@ namespace hgl::ecs
         const uint32_t hzb_reversed_z =
             (hzb_camera && hzb_camera->use_reversed_z) ? 1u : 0u;
 
+        // R1-F：归约缓冲在循环前一次性登记真实的读写持有（HZB 逐 mip 写目标/读上级）；
+        // 不再每个 mip 重复登记，也不因写后读冲突而依赖忽略返回值。
+        if(!RequireComputeUse(cmd,buffer_manager_,hzb_depth_handle_,vk::ResourceUsage::Write).Ok()
+         || !RequireComputeUse(cmd,buffer_manager_,hzb_depth_handle_,vk::ResourceUsage::Read).Ok())
+        {
+            MLogErrorF(ECSCull,"[GPUCullSystem] HZB buffer use rejected; abort reduction");
+            return false;
+        }
+
         cmd->BufferMemoryBarrier2(buffer_manager_->GetDeviceVkBuffer(hzb_depth_handle_),
                                   VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
                                   VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
@@ -1929,10 +1938,8 @@ namespace hgl::ecs
                                0,
                                sizeof(pc),
                                &pc);
-            // R1-B：同一录制同键只保留一份持有；重复写/后续剔除读合并访问掩码并返回
-            // Already/hold-reused，不再因写后读被拒。真实访问与屏障仍由本循环逐次发出。
-            // 深度纹理是纹理资源而非 BufferHandle，其生命周期由渲染目标自己保证。
-            RecordComputeUse(cmd,buffer_manager_,hzb_depth_handle_,vk::ResourceUsage::Write);
+            // R1-F：持有与读写掩码已在归约循环前建立；这里只保留真实逐 mip
+            // dispatch 与屏障，不再重复登记。深度纹理是纹理资源而非 BufferHandle。
             cmd->Dispatch((dst_width + 7u) >> 3,
                           (dst_height + 7u) >> 3, 1);
 
@@ -4118,20 +4125,27 @@ namespace hgl::ecs
         const VkDeviceSize counter_stride = VkDeviceSize(scene::kModelBatchGpuCounterCount)
                                           * sizeof(uint32_t);
         const uint32_t index = slot * kArenaPasses + pass;
-        // C5b: register the managed output buffers before the transfer clear so
-        // both the empty-pass and dispatch paths pin the same resources.
-        RecordComputeUse(cmd, buffer_manager_, model_batch_decision_handle_, vk::ResourceUsage::Write);
-        RecordComputeUse(cmd, buffer_manager_, model_batch_row_handle_, vk::ResourceUsage::Write);
-        RecordComputeUse(cmd, buffer_manager_, model_batch_command_handle_, vk::ResourceUsage::Write);
-        RecordComputeUse(cmd, buffer_manager_, model_batch_counter_handle_, vk::ResourceUsage::Write);
-        if (pass == 0u && model_batch_observation_buffer_
-         && model_batch_observation_handle_.IsValid())
+        // R1-F: 全部必需输出表必须在清零/派发之前成功取得持有。
+        if (!RequireComputeUse(cmd, buffer_manager_, model_batch_decision_handle_, vk::ResourceUsage::Write).Ok()
+         || !RequireComputeUse(cmd, buffer_manager_, model_batch_row_handle_, vk::ResourceUsage::Write).Ok()
+         || !RequireComputeUse(cmd, buffer_manager_, model_batch_command_handle_, vk::ResourceUsage::Write).Ok()
+         || !RequireComputeUse(cmd, buffer_manager_, model_batch_counter_handle_, vk::ResourceUsage::Write).Ok())
         {
+            InvalidateModelBatchPassExtensions(pass);
+            return false;
+        }
+        if (pass == 0u && model_batch_observation_buffer_)
+        {
+            if (!model_batch_observation_handle_.IsValid()
+             || !RequireComputeUse(cmd, buffer_manager_, model_batch_observation_handle_,
+                                   vk::ResourceUsage::Write).Ok())
+            {
+                InvalidateModelBatchPassExtensions(pass);
+                return false;
+            }
             const VkDeviceSize observation_stride =
                 VkDeviceSize(scene::kModelBatchGpuDecisionCapacity)
                 * sizeof(scene::ModelBatchObservationRecord);
-            RecordComputeUse(cmd, buffer_manager_, model_batch_observation_handle_,
-                             vk::ResourceUsage::Write);
             cmd->FillBuffer(model_batch_observation_buffer_->GetBuffer(),
                             VkDeviceSize(slot) * observation_stride,
                             observation_stride, 0u);
@@ -4172,11 +4186,15 @@ namespace hgl::ecs
             return false;
         }
         bool demand_write_recorded = false;
-        if (model_batch_demand_selected_[slot] > 0u && model_batch_demand_handle_.IsValid())
+        if (model_batch_demand_selected_[slot] > 0u)
         {
-            const vk::FrameDiag demand_write_diag =
-                RecordComputeUse(cmd, buffer_manager_, model_batch_demand_handle_, vk::ResourceUsage::Write);
-            demand_write_recorded = demand_write_diag.Ok();
+            if (!model_batch_demand_handle_.IsValid()
+             || !RequireComputeUse(cmd, buffer_manager_, model_batch_demand_handle_, vk::ResourceUsage::Write).Ok())
+            {
+                InvalidateModelBatchPassExtensions(pass);
+                return false;
+            }
+            demand_write_recorded = true;
         }
 
         const VkDeviceSize params_slot_bytes =
@@ -4184,16 +4202,35 @@ namespace hgl::ecs
             * sizeof(scene::ModelBatchClassifyParams);
         const VkDeviceSize params_slice_base =
             VkDeviceSize(slot * kArenaPasses + pass) * params_slot_bytes;
-        cmd->BindPipeline(model_batch_classify_pipeline_);
-        RecordComputeUse(cmd, buffer_manager_, model_batch_params_handle_, vk::ResourceUsage::Read);
-        RecordComputeUse(cmd, buffer_manager_, model_batch_history_handle_, vk::ResourceUsage::Write);
-        if (model_batch_ready_bitmap_handle_.IsValid())
-            RecordComputeUse(cmd, buffer_manager_, model_batch_ready_bitmap_handle_, vk::ResourceUsage::Read);
+
+        // R1-F：params/history/ready/view-meta 在首条绑定/派发前一次性登记。
+        if (!RequireComputeUse(cmd, buffer_manager_, model_batch_params_handle_, vk::ResourceUsage::Read).Ok()
+         || !RequireComputeUse(cmd, buffer_manager_, model_batch_history_handle_, vk::ResourceUsage::Write).Ok())
+        {
+            InvalidateModelBatchPassExtensions(pass);
+            return false;
+        }
+        if (model_batch_ready_bitmap_handle_.IsValid()
+         && !RequireComputeUse(cmd, buffer_manager_, model_batch_ready_bitmap_handle_, vk::ResourceUsage::Read).Ok())
+        {
+            InvalidateModelBatchPassExtensions(pass);
+            return false;
+        }
         for (int i = 0; i < model_batch_classify_requests_[pass].GetCount(); ++i)
         {
             const ModelBatchClassifyRequest &req = model_batch_classify_requests_[pass][i];
-            if (req.view_meta_handle.IsValid())
-                RecordComputeUse(cmd, buffer_manager_, req.view_meta_handle, vk::ResourceUsage::Read);
+            if (req.view_meta_handle.IsValid()
+             && !RequireComputeUse(cmd, buffer_manager_, req.view_meta_handle, vk::ResourceUsage::Read).Ok())
+            {
+                InvalidateModelBatchPassExtensions(pass);
+                return false;
+            }
+        }
+
+        cmd->BindPipeline(model_batch_classify_pipeline_);
+        for (int i = 0; i < model_batch_classify_requests_[pass].GetCount(); ++i)
+        {
+            const ModelBatchClassifyRequest &req = model_batch_classify_requests_[pass][i];
             struct ClassifyPush { uint64_t params_addr; uint64_t demand_addr; uint32_t instance_count; uint32_t reserved; };
             ClassifyPush push{};
             push.params_addr = model_batch_params_addr_
@@ -4751,44 +4788,62 @@ namespace hgl::ecs
         return true;
     }
 
-    void GPUCullSystem::RecordCullDispatchUses(vk::CommandBuffer *cmd)
+    bool GPUCullSystem::RecordCullDispatchUses(vk::CommandBuffer *cmd)
     {
         if (!cmd || !buffer_manager_)
-            return;
+            return false;
 
-        // cull 写入的输出表。
-        RecordComputeUse(cmd,buffer_manager_,visible_indices_handle_,vk::ResourceUsage::Write);
-        RecordComputeUse(cmd,buffer_manager_,indirect_commands_handle_,vk::ResourceUsage::Write);
-        RecordComputeUse(cmd,buffer_manager_,draw_count_handle_,vk::ResourceUsage::Write);
-        RecordComputeUse(cmd,buffer_manager_,l2w_out_handle_,vk::ResourceUsage::Write);
-        RecordComputeUse(cmd,buffer_manager_,cmds_out_handle_,vk::ResourceUsage::Write);
-        RecordComputeUse(cmd,buffer_manager_,mtl_out_handle_,vk::ResourceUsage::Write);
-        RecordComputeUse(cmd,buffer_manager_,bone_offset_out_handle_,vk::ResourceUsage::Write);
-        RecordComputeUse(cmd,buffer_manager_,batch_counter_handle_,vk::ResourceUsage::Write);
-        RecordComputeUse(cmd,buffer_manager_,model_batch_decision_handle_,vk::ResourceUsage::Write);
-        RecordComputeUse(cmd,buffer_manager_,model_batch_row_handle_,vk::ResourceUsage::Write);
-        RecordComputeUse(cmd,buffer_manager_,model_batch_command_handle_,vk::ResourceUsage::Write);
-        RecordComputeUse(cmd,buffer_manager_,model_batch_counter_handle_,vk::ResourceUsage::Write);
+        const auto req=[&](const BufferHandle &handle,vk::ResourceUsage usage)->bool
+        {
+            return RequireComputeUse(cmd,buffer_manager_,handle,usage).Ok();
+        };
+        const auto optional=[&](const BufferHandle &handle,const bool enabled,vk::ResourceUsage usage)->bool
+        {
+            if(enabled)
+                return RequireComputeUse(cmd,buffer_manager_,handle,usage).Ok();
+            return RecordComputeUse(cmd,buffer_manager_,handle,usage).Ok();
+        };
 
-        // Cluster meshlet 展开的输出表（§83.2/§83.4）：工作项与计数由 meshlet 展开核写入。
-        // 句柄无效（未启用 meshlet）时 RecordComputeUse 自动跳过。
-        RecordComputeUse(cmd,buffer_manager_,meshlet_work_item_handle_,vk::ResourceUsage::Write);
-        RecordComputeUse(cmd,buffer_manager_,meshlet_work_item_count_handle_,vk::ResourceUsage::Write);
-        RecordComputeUse(cmd,buffer_manager_,late_meshlet_work_item_handle_,vk::ResourceUsage::Write);
-        RecordComputeUse(cmd,buffer_manager_,late_meshlet_work_item_count_handle_,vk::ResourceUsage::Write);
+        // cull 写入的输出表（必需）；Indirect 命令表必须经显式 Indirect 类型入口。
+        if(!req(visible_indices_handle_,vk::ResourceUsage::Write)
+         || !RequireComputeIndirectUse(cmd,buffer_manager_,indirect_commands_handle_,vk::ResourceUsage::Write).Ok()
+         || !req(draw_count_handle_,vk::ResourceUsage::Write)
+         || !req(l2w_out_handle_,vk::ResourceUsage::Write)
+         || !req(cmds_out_handle_,vk::ResourceUsage::Write)
+         || !req(mtl_out_handle_,vk::ResourceUsage::Write)
+         || !req(bone_offset_out_handle_,vk::ResourceUsage::Write)
+         || !req(batch_counter_handle_,vk::ResourceUsage::Write)
+         || !req(model_batch_decision_handle_,vk::ResourceUsage::Write)
+         || !req(model_batch_row_handle_,vk::ResourceUsage::Write)
+         || !req(model_batch_command_handle_,vk::ResourceUsage::Write)
+         || !req(model_batch_counter_handle_,vk::ResourceUsage::Write))
+            return false;
 
-        // cull 读取的输入表（CPU 侧 arena / staging 产出，dispatch 只消费）。
-        RecordComputeUse(cmd,buffer_manager_,batch_tag_handle_,vk::ResourceUsage::Read);
-        RecordComputeUse(cmd,buffer_manager_,batch_info_handle_,vk::ResourceUsage::Read);
-        RecordComputeUse(cmd,buffer_manager_,custom_data_out_handle_,vk::ResourceUsage::Read);
-        RecordComputeUse(cmd,buffer_manager_,expansion_arena_handle_,vk::ResourceUsage::Read);
-        // 显式受管批次矩阵缓冲由 shader 经 BDA 读取；登记 Read 用途，换绑后旧缓冲
-        // 只能在最后读取该缓冲的 cull 提交完成后由管理侧退休。
+        // Cluster meshlet 输出仅在对应缓冲启用时必需；未启用时光荣跳过。
+        if(!optional(meshlet_work_item_handle_,meshlet_work_item_buffer_!=nullptr,vk::ResourceUsage::Write)
+         || !optional(meshlet_work_item_count_handle_,meshlet_work_item_count_buffer_!=nullptr,vk::ResourceUsage::Write)
+         || !optional(late_meshlet_work_item_handle_,late_meshlet_work_item_buffer_!=nullptr,vk::ResourceUsage::Write)
+         || !optional(late_meshlet_work_item_count_handle_,late_meshlet_work_item_count_buffer_!=nullptr,vk::ResourceUsage::Write))
+            return false;
+
+        // cull 读取的输入表（必需）。
+        if(!req(batch_tag_handle_,vk::ResourceUsage::Read)
+         || !req(batch_info_handle_,vk::ResourceUsage::Read)
+         || !req(custom_data_out_handle_,vk::ResourceUsage::Read)
+         || !req(expansion_arena_handle_,vk::ResourceUsage::Read))
+            return false;
+
+        // 显式受管批次矩阵缓冲由 shader 经 BDA 读取；登记 Read 用途...
         for (uint32_t p = 0; p < kArenaPasses; ++p)
             for (int i = 0; i < model_batch_external_handles_[p].GetCount(); ++i)
-                RecordComputeUse(cmd, buffer_manager_, model_batch_external_handles_[p][i], vk::ResourceUsage::Read);
-        // 深度遮挡测试按帧读 HZB Mip 链；该表的 Write 由 HZB 压缩站点自行登记。
-        RecordComputeUse(cmd,buffer_manager_,hzb_depth_handle_,vk::ResourceUsage::Read);
+                if(!req(model_batch_external_handles_[p][i],vk::ResourceUsage::Read))
+                    return false;
+
+        // 深度遮挡测试按帧读 HZB Mip 链；HZB 缓冲未初始化（功能关闭）时才允许跳过。
+        if(!optional(hzb_depth_handle_,hzb_depth_buffer_!=nullptr,vk::ResourceUsage::Read))
+            return false;
+
+        return true;
     }
 
     bool GPUCullSystem::RecordInlineMainCull(vk::RenderCmdBuffer *cmd,
@@ -4836,6 +4891,19 @@ namespace hgl::ecs
             phase_mode == CullPhaseMode::TwoPhaseLate
                 ? CullOutputStream::MainLate
                 : CullOutputStream::MainEarly;
+
+        // R1-F：所有写出/读入表在第一条 GPU 命令之前取得持有；必需登记失败即放弃本帧录制。
+        if(!RecordCullDispatchUses(cmd))
+        {
+            MLogErrorF(ECSCull,"[GPUCullSystem] main cull resource uses rejected; abort recording");
+            return false;
+        }
+        if(!custom_data_out_seeded_ && custom_data_out_buffer_
+           && !RequireComputeUse(cmd,buffer_manager_,custom_data_out_handle_,vk::ResourceUsage::Write).Ok())
+            return false;
+        if(cull_diagnostic_buffer_
+           && !RequireComputeUse(cmd,buffer_manager_,cull_diagnostic_handle_,vk::ResourceUsage::Write).Ok())
+            return false;
 
         // 诊断 flags 由 RenderFrameSync 的 `Update()` 每帧先清零并按活动 run 设置；
         // 主 cull 在之后录制 ⇒ 此处保留 flags，让主 dispatch 的 arena 看到诊断/故障位。
@@ -5032,7 +5100,6 @@ namespace hgl::ecs
                           VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
         const uint32_t group_count =
             (entity_count + kWorkGroupSize - 1) / kWorkGroupSize;
-        RecordCullDispatchUses(cmd);
         cmd->Dispatch(group_count, 1, 1);
         ClusterLodPush lod{};
         lod.world = world_addr;
@@ -5356,6 +5423,13 @@ namespace hgl::ecs
             return;
         }
 
+        // R1-F：阴影路径同样在第一条 GPU 命令（含全局屏障）之前取得全部必需持有；
+        // 登记失败会毒化命令缓冲，后续 End/提交必须拒绝。
+        if(!RecordCullDispatchUses(cmd))
+        {
+            MLogErrorF(ECSCull,"[GPUCullSystem] shadow path resource uses rejected; recording poisoned");
+        }
+
         // The output arena is shared by frame slots. CreateQueue uses the graphics
         // queue, so this dependency also covers earlier draw and cull submissions.
         cmd->MemoryBarrier2(
@@ -5467,6 +5541,8 @@ namespace hgl::ecs
         if (!custom_data_out_seeded_ && custom_data_out_buffer_)
         {
             const VkDeviceSize custom_rows_bytes = CullCustomRowsBytes();
+            if(!RequireComputeUse(cmd,buffer_manager_,custom_data_out_handle_,vk::ResourceUsage::Write).Ok())
+                MLogErrorF(ECSCull,"[GPUCullSystem] shadow custom-data seed use rejected");
             // 0x3F800000 = float 1.0f 的位模式；FillBuffer 按 4B 重复 ⇒ 每行 (1,1,1,1)。
             cmd->FillBuffer(buffer_manager_->GetDeviceVkBuffer(custom_data_out_handle_), 0, custom_rows_bytes, 0x3F800000u);
             cmd->BufferMemoryBarrier2(buffer_manager_->GetDeviceVkBuffer(custom_data_out_handle_),
@@ -5526,7 +5602,7 @@ namespace hgl::ecs
             query_profiler->PassBegin(*cmd,"ShadowCull",0,0);
 #endif
 
-        // C03：登记管线本体 Read 用途；失败即放弃本次派发（不放弃本帧命令缓冲）。
+        // C03：登记管线本体 Read 用途；失败会毒化录制，后续 End/Queue 拒绝提交。
         if (!detail::RecordPipelineReadUse(cmd, compute_pipeline_handle_, "shadow-cull"))
         {
             cmd->MemoryBarrier2(
@@ -5546,7 +5622,6 @@ namespace hgl::ecs
 #if ULRE_ENABLE_DEBUG_BRIDGE
         vk::DebugSnapshotGPU::RecordIndependentBefore(cmd,"ShadowCull",0);
 #endif
-        RecordCullDispatchUses(cmd);
         cmd->Dispatch(group_count, 1, 1);
 
         // Draw commands consume both indirect commands and BDA tables in mesh shaders.
