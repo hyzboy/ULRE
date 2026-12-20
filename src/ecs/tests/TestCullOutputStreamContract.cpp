@@ -202,11 +202,20 @@ int main()
             && static_cast<uint32_t>(hgl::scene::ModelBatchDecisionState::Model)==0u
             && static_cast<uint32_t>(hgl::scene::ModelBatchDecisionState::Impostor)==2u
             && hgl::scene::ModelBatchClassifyParams{}.layout_version==1u
-            && sizeof(hgl::scene::ModelBatchClassifyParams)==240u
+            && sizeof(hgl::scene::ModelBatchClassifyParams)==272u
             && alignof(hgl::scene::ModelBatchClassifyParams)==16u
             && offsetof(hgl::scene::ModelBatchClassifyParams,view_projection)==64u
             && offsetof(hgl::scene::ModelBatchClassifyParams,instance_count)==176u
             && offsetof(hgl::scene::ModelBatchClassifyParams,topology_generation)==216u
+            && offsetof(hgl::scene::ModelBatchClassifyParams,reserved_abi0)==232u
+            && offsetof(hgl::scene::ModelBatchClassifyParams,row_capacity)==240u
+            && offsetof(hgl::scene::ModelBatchClassifyParams,command_groups_x)==256u
+            && hgl::scene::ModelBatchClassifyParams{}.command_groups_x==1u
+            && hgl::scene::kModelBatchGpuCounterCount
+                == hgl::scene::kModelBatchGpuMaxClassifyBatches * hgl::scene::kModelBatchGpuCountersPerRequest
+            && hgl::scene::kModelBatchGpuCountersPerRequest==2u
+            && hgl::scene::kModelBatchProxyMeshGroupsX==1u
+            && hgl::scene::kModelBatchReasonProxyRowFailed==8u
             && offsetof(hgl::scene::ModelBatchEntityDesc,matrix_count)==12u
             && offsetof(hgl::scene::ModelBatchEntityDesc,flags)==28u
             && offsetof(ModelExpansionArena,part_history_read_addr)==48u

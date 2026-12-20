@@ -380,6 +380,9 @@ namespace hgl::ecs
         /// absent batch, or an unprepared output region (fail-closed).
         bool BindModelBatchGpuOutput(uint32_t pass_index, uint32_t entity_index,
                                      const ModelBatchOutputReservation &reservation);
+        /// Retrieves the latest bound reservation for one batch slot (D4 diagnostics).
+        bool GetModelBatchGpuReservation(uint32_t pass_index, uint32_t entity_index,
+                                         ModelBatchOutputReservation &out) const;
         /// Clears HasExtension and the extension valid bit so no stale command
         /// can be consumed after a failed reservation or submission.
         void InvalidateModelBatchExtension(uint32_t pass_index, uint32_t entity_index);
@@ -392,9 +395,15 @@ namespace hgl::ecs
         /// Diagnostic readback of one classify decision written by the GPU.
         bool ReadbackModelBatchDecision(uint32_t slot, uint32_t pass, uint32_t index,
                                         scene::ModelBatchDecision &out) const;
-        /// Diagnostic readback of one raw proxy row written by classify (D3).
+        /// Diagnostic readback of one compact proxy row written by classify (D4).
         bool ReadbackModelBatchRow(uint32_t slot, uint32_t pass, uint32_t index,
                                    scene::ssbo::InstanceTransformRow &out) const;
+        /// Diagnostic readback of one finalized indirect command (D4).
+        bool ReadbackModelBatchIndirectCommand(uint32_t slot, uint32_t pass, uint32_t index,
+                                               VkDrawMeshTasksIndirectCommandEXT &out) const;
+        /// Diagnostic readback of per-request compact count and overflow count (D4).
+        bool ReadbackModelBatchCounter(uint32_t slot, uint32_t pass, uint32_t request_index,
+                                       uint32_t &out_count, uint32_t &out_overflow) const;
         bool GetModelBatchExtension(uint32_t pass_index, uint32_t entity_index,
                                     scene::ModelBatchExtensionDesc &out) const;
         /// Per-pass arena slice stride in bytes (stored in the pass-0 header padding).
@@ -721,8 +730,16 @@ namespace hgl::ecs
             uint32_t ready_bitmap_words[64] = {};
             BufferHandle view_meta_handle{};
         };
+        struct ModelBatchGpuBinding
+        {
+            ModelBatchOutputReservation reservation{};
+            bool valid = false;
+        };
+        ValueArray<ModelBatchGpuBinding> model_batch_gpu_bindings_[kArenaPasses];
         vk::ComputePipeline *model_batch_classify_pipeline_ = nullptr;
         PipelineHandle model_batch_classify_pipeline_handle_;
+        vk::ComputePipeline *model_batch_finalize_pipeline_ = nullptr;
+        PipelineHandle model_batch_finalize_pipeline_handle_;
         vk::Buffer *model_batch_params_buffer_ = nullptr;
         BufferHandle model_batch_params_handle_;
         uint64_t model_batch_params_addr_ = 0;

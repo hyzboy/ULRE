@@ -585,10 +585,10 @@ void main()
         new_history = use_impostor ? 1u : 0u;
     }
 
-    // D3: encode the anchor-preserving billboard row for Impostor/Crossfade.
-    // D4 will compact rows and emit indirect commands; this stage writes the
-    // reserved raw slot so CPU/GPU row encoding can be compared directly.
-    if (has_layout_selection && pb.params.row_addr != 0ul
+    // D4: encode a compact proxy row and reserve a bounded slot before
+    // committing the Impostor/Crossfade decision. A failed reservation keeps
+    // the model with full coverage; finalize clamps the published row count.
+    if (has_layout_selection
      && (d.state == MODEL_BATCH_DECISION_IMPOSTOR
       || d.state == MODEL_BATCH_DECISION_CROSSFADE))
     {
@@ -658,10 +658,47 @@ void main()
                     }
                 }
                 row.flags = (row.flags & ~(0x1FFu << 22u)) | (crossfade_q << 22u);
-                ClassifyInstanceRowRef(pb.params.row_addr).rows[i] = row;
+
+                bool row_committed = false;
+                if (pb.params.row_addr != 0ul && pb.params.counter_addr != 0ul
+                 && pb.params.row_capacity > 0u)
+                {
+                    ModelBatchCounterRef counters = ModelBatchCounterRef(pb.params.counter_addr);
+                    const uint compact = atomicAdd(counters.words[0], 1u);
+                    if (compact < pb.params.row_capacity)
+                    {
+                        ClassifyInstanceRowRef(pb.params.row_addr).rows[compact] = row;
+                        row_committed = true;
+                    }
+                    else
+                    {
+                        atomicAdd(counters.words[1], 1u);
+                    }
+                }
+                if (row_committed)
+                {
+                    d.flags = 0u;
+                }
+                else
+                {
+                    d.state = MODEL_BATCH_DECISION_MODEL;
+                    d.reason = MODEL_BATCH_REASON_PROXY_ROW_FAILED;
+                    d.primary_layer = 0u;
+                    d.flags = 0u;
+                    d.weight_q9 = 511u;
+                    new_history = 0u;
+                }
+            }
+            else
+            {
+                d.state = MODEL_BATCH_DECISION_MODEL;
+                d.reason = MODEL_BATCH_REASON_UNSUPPORTED_TRANSFORM;
+                d.primary_layer = 0u;
+                d.weight_q9 = 511u;
+                new_history = 0u;
             }
         }
-        if (!row_ok)
+        else
         {
             d.state = MODEL_BATCH_DECISION_MODEL;
             d.reason = MODEL_BATCH_REASON_UNSUPPORTED_TRANSFORM;

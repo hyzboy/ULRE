@@ -1071,86 +1071,138 @@ int main()
                                         && CountLit(ready_auto_rb) == external_pixels,
                                            "all layers ready transitions auto external far instance to Impostor") && ok;
 
-                                // D3: compare GPU layer selection + proxy row encoding with
-                                // the CPU reference selection/framing/row packing contract.
+                                // D3/D4: compare GPU selection, compact proxy rows,
+                                // counters and finalized indirect commands with CPU reference.
                                 {
                                     const glm::vec3 cam_world(camera->position.x, camera->position.y, camera->position.z);
-                                    const glm::vec3 bounds_center_world = glm::vec3(
-                                        matrices[0] * glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));
-                                    const glm::vec3 local_dir = glm::normalize(cam_world - bounds_center_world);
-                                    scene::impostor::ImpostorViewSelection cpu_sel{};
-                                    const bool cpu_sel_ok = scene::impostor::SelectImpostorView(
-                                        auto_layout, local_dir, scene::impostor::ImpostorOutsidePolicy::FallbackToModel,
-                                        cpu_sel);
-                                    scene::impostor::ImpostorViewBlendSelection cpu_blend{};
-                                    const bool cpu_blend_ok = scene::impostor::SelectImpostorViewWeighted(
-                                        auto_layout, local_dir, scene::impostor::ImpostorOutsidePolicy::FallbackToModel,
-                                        nullptr, 0u, scene::impostor::ImpostorMissingViewPolicy::FallbackToModel,
-                                        35.0f, cpu_blend);
-                                    ok = Check(cpu_sel_ok && !cpu_sel.fallback_to_model && cpu_blend_ok
-                                            && !cpu_blend.fallback_to_model,
-                                               "CPU layer selection reference available") && ok;
-                                    const auto &cv = auto_layout.views[static_cast<int>(cpu_sel.layer)];
-                                    scene::impostor::ImpostorViewFraming cf{};
-                                    ok = Check(scene::impostor::ComputeImpostorViewFraming(
-                                        cv, scene::impostor::ImpostorBounds{
-                                            glm::vec3(-1.0f), glm::vec3(1.0f) }, cf),
-                                               "CPU framing reference available") && ok;
-                                    scene::impostor::ImpostorBillboardQuad quad{};
-                                    quad.selection = cpu_sel;
-                                    quad.layer = cpu_sel.layer;
-                                    quad.blend_count = cpu_blend.count;
-                                    for (uint32_t bi = 0u; bi < 3u; ++bi)
+                                    struct CpuRowRef
                                     {
-                                        quad.blend_layers[bi] = cpu_blend.layers[bi];
-                                        quad.blend_weights[bi] = cpu_blend.weights[bi];
-                                    }
-                                    quad.draw_billboard = true;
-                                    const glm::mat3 model_linear = glm::mat3(matrices[0]);
-                                    const float model_uniform = (glm::length(model_linear[0])
-                                        + glm::length(model_linear[1]) + glm::length(model_linear[2])) / 3.0f;
-                                    quad.world_center = glm::vec3(matrices[0] * glm::vec4(cf.center, 1.0f));
-                                    quad.world_right = glm::normalize(model_linear * cv.right);
-                                    quad.world_up = glm::normalize(model_linear * cv.up);
-                                    quad.world_direction = glm::normalize(model_linear * cv.direction);
-                                    quad.world_half_extent = cf.half_extent * model_uniform;
-                                    const glm::mat3 basis(-quad.world_right, quad.world_direction, quad.world_up);
-                                    quad.rotation = glm::normalize(glm::quat_cast(basis));
-                                    quad.scale = glm::vec3(-cf.half_extent, 1.0f, cf.half_extent);
-                                    scene::ssbo::InstanceTransformRow expected_row{};
-                                    ok = Check(scene::impostor::ApplyImpostorBillboardRow(quad, expected_row),
-                                               "CPU row encoding reference available") && ok;
+                                        scene::impostor::ImpostorBillboardQuad quad{};
+                                        scene::ssbo::InstanceTransformRow row{};
+                                        uint32_t layer = 0u;
+                                        uint32_t blend_count = 0u;
+                                    };
+                                    auto build_cpu_row = [&](const glm::mat4 &model_matrix,
+                                                             CpuRowRef &out) -> bool
+                                    {
+                                        const glm::vec3 center_world = glm::vec3(
+                                            model_matrix * glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));
+                                        const glm::vec3 local_dir = glm::normalize(cam_world - center_world);
+                                        scene::impostor::ImpostorViewSelection cpu_sel{};
+                                        scene::impostor::ImpostorViewBlendSelection cpu_blend{};
+                                        if (!scene::impostor::SelectImpostorView(
+                                                auto_layout, local_dir,
+                                                scene::impostor::ImpostorOutsidePolicy::FallbackToModel, cpu_sel)
+                                         || cpu_sel.fallback_to_model
+                                         || !scene::impostor::SelectImpostorViewWeighted(
+                                                auto_layout, local_dir,
+                                                scene::impostor::ImpostorOutsidePolicy::FallbackToModel,
+                                                nullptr, 0u,
+                                                scene::impostor::ImpostorMissingViewPolicy::FallbackToModel,
+                                                35.0f, cpu_blend)
+                                         || cpu_blend.fallback_to_model)
+                                            return false;
+                                        const auto &cv = auto_layout.views[static_cast<int>(cpu_sel.layer)];
+                                        scene::impostor::ImpostorViewFraming cf{};
+                                        if (!scene::impostor::ComputeImpostorViewFraming(
+                                                cv, scene::impostor::ImpostorBounds{
+                                                    glm::vec3(-1.0f), glm::vec3(1.0f) }, cf))
+                                            return false;
+                                        scene::impostor::ImpostorBillboardQuad &quad = out.quad;
+                                        quad.selection = cpu_sel;
+                                        quad.layer = cpu_sel.layer;
+                                        quad.blend_count = cpu_blend.count;
+                                        for (uint32_t bi = 0u; bi < 3u; ++bi)
+                                        {
+                                            quad.blend_layers[bi] = cpu_blend.layers[bi];
+                                            quad.blend_weights[bi] = cpu_blend.weights[bi];
+                                        }
+                                        quad.draw_billboard = true;
+                                        const glm::mat3 model_linear = glm::mat3(model_matrix);
+                                        const float model_uniform = (glm::length(model_linear[0])
+                                            + glm::length(model_linear[1])
+                                            + glm::length(model_linear[2])) / 3.0f;
+                                        quad.world_center = glm::vec3(model_matrix * glm::vec4(cf.center, 1.0f));
+                                        quad.world_right = glm::normalize(model_linear * cv.right);
+                                        quad.world_up = glm::normalize(model_linear * cv.up);
+                                        quad.world_direction = glm::normalize(model_linear * cv.direction);
+                                        quad.world_half_extent = cf.half_extent * model_uniform;
+                                        const glm::mat3 basis(-quad.world_right, quad.world_direction, quad.world_up);
+                                        quad.rotation = glm::normalize(glm::quat_cast(basis));
+                                        quad.scale = glm::vec3(-quad.world_half_extent, 1.0f, quad.world_half_extent);
+                                        out.layer = cpu_sel.layer;
+                                        out.blend_count = cpu_blend.count;
+                                        return scene::impostor::ApplyImpostorBillboardRow(quad, out.row);
+                                    };
+                                    auto rows_match = [](const scene::ssbo::InstanceTransformRow &a,
+                                                         const scene::ssbo::InstanceTransformRow &b) -> bool
+                                    {
+                                        const float qdot = fabsf(a.rotation[0] * b.rotation[0]
+                                            + a.rotation[1] * b.rotation[1]
+                                            + a.rotation[2] * b.rotation[2]
+                                            + a.rotation[3] * b.rotation[3]);
+                                        return a.texture_layer == b.texture_layer
+                                            && a.flags == b.flags
+                                            && fabsf(a.position[0] - b.position[0]) < 1.0e-3f
+                                            && fabsf(a.position[1] - b.position[1]) < 1.0e-3f
+                                            && fabsf(a.position[2] - b.position[2]) < 1.0e-3f
+                                            && fabsf(a.scale[0] - b.scale[0]) < 1.0e-3f
+                                            && fabsf(a.scale[1] - b.scale[1]) < 1.0e-3f
+                                            && fabsf(a.scale[2] - b.scale[2]) < 1.0e-3f
+                                            && qdot > 0.9999f
+                                            && fabsf(a.pixel_size[0] - b.pixel_size[0]) < 1.0e-4f
+                                            && fabsf(a.pixel_size[1] - b.pixel_size[1]) < 1.0e-4f;
+                                    };
+
+                                    CpuRowRef expected0{};
+                                    CpuRowRef expected1{};
+                                    ok = Check(build_cpu_row(matrices[0], expected0)
+                                            && build_cpu_row(matrices[1], expected1),
+                                               "CPU layer selection/framing/row reference available") && ok;
 
                                     GPUCullSystem *probe_cull = world->GetSystem<GPUCullSystem>().get();
                                     const uint32_t pslot = world->Runner().GetFrameIndex()
                                         % GPUCullSystem::kCullSubmissionSlots;
-                                    scene::ssbo::InstanceTransformRow gpu_row{};
-                                    const bool row_read = probe_cull && probe_cull->ReadbackModelBatchRow(
-                                        pslot, 0u, static_cast<uint32_t>(ready_ext.reserved), gpu_row);
-                                    const float qdot = fabsf(gpu_row.rotation[0] * expected_row.rotation[0]
-                                        + gpu_row.rotation[1] * expected_row.rotation[1]
-                                        + gpu_row.rotation[2] * expected_row.rotation[2]
-                                        + gpu_row.rotation[3] * expected_row.rotation[3]);
-                                    GLogInfo("[ImpostorGpuBatchGPU] d3 select cpu_layer=%u gpu_layer=%u row_read=%d flags=0x%x/0x%x qdot=%.5f blend=%u/%u",
-                                             cpu_sel.layer, ready_dec.primary_layer, row_read ? 1 : 0,
-                                             gpu_row.flags, expected_row.flags, qdot,
-                                             gpu_row.texture_layer, expected_row.texture_layer, cpu_blend.count);
-                                    ok = Check(row_read
-                                            && ready_dec.primary_layer == cpu_sel.layer
-                                            && gpu_row.texture_layer == expected_row.texture_layer
-                                            && gpu_row.flags == expected_row.flags
-                                            && fabsf(gpu_row.position[0] - expected_row.position[0]) < 1.0e-3f
-                                            && fabsf(gpu_row.position[1] - expected_row.position[1]) < 1.0e-3f
-                                            && fabsf(gpu_row.position[2] - expected_row.position[2]) < 1.0e-3f
-                                            && fabsf(gpu_row.scale[0] - expected_row.scale[0]) < 1.0e-3f
-                                            && fabsf(gpu_row.scale[1] - expected_row.scale[1]) < 1.0e-3f
-                                            && fabsf(gpu_row.scale[2] - expected_row.scale[2]) < 1.0e-3f
-                                            && qdot > 0.9999f
-                                            && fabsf(gpu_row.pixel_size[0] - expected_row.pixel_size[0]) < 1.0e-4f
-                                            && fabsf(gpu_row.pixel_size[1] - expected_row.pixel_size[1]) < 1.0e-4f,
-                                               "GPU layer selection and proxy row match CPU reference") && ok;
+                                    scene::ModelBatchDecision ready_dec1{};
+                                    const uint32_t ready_base = static_cast<uint32_t>(ready_ext.reserved);
+                                    const bool ready_read1 = probe_cull && probe_cull->ReadbackModelBatchDecision(
+                                        pslot, 0u, ready_base + 1u, ready_dec1);
+                                    hgl::ecs::ModelBatchOutputReservation base_res{};
+                                    const bool base_res_ok = probe_cull && probe_cull->GetModelBatchGpuReservation(
+                                        0u, static_cast<uint32_t>(batch_eid.index), base_res);
+                                    uint32_t base_count = UINT32_MAX;
+                                    uint32_t base_overflow = UINT32_MAX;
+                                    VkDrawMeshTasksIndirectCommandEXT base_cmd{};
+                                    const bool base_cmd_ok = probe_cull && probe_cull->ReadbackModelBatchIndirectCommand(
+                                        pslot, 0u, base_res.command_offset, base_cmd);
+                                    const bool base_counter_ok = probe_cull && probe_cull->ReadbackModelBatchCounter(
+                                        pslot, 0u, 0u, base_count, base_overflow);
+                                    scene::ssbo::InstanceTransformRow compact0{};
+                                    scene::ssbo::InstanceTransformRow compact1{};
+                                    const bool compact_read = probe_cull
+                                        && probe_cull->ReadbackModelBatchRow(
+                                            pslot, 0u, base_res.proxy_row_offset, compact0)
+                                        && probe_cull->ReadbackModelBatchRow(
+                                            pslot, 0u, base_res.proxy_row_offset + 1u, compact1);
+                                    const bool compact_match = compact_read
+                                        && ((rows_match(compact0, expected0.row) && rows_match(compact1, expected1.row))
+                                         || (rows_match(compact0, expected1.row) && rows_match(compact1, expected0.row)));
+                                    GLogInfo("[ImpostorGpuBatchGPU] d4 pack res=%d cnt=%u ovf=%u cmd=(%u,%u,%u) layers=%u/%u/%u",
+                                             base_res_ok ? 1 : 0, base_count, base_overflow,
+                                             base_cmd.groupCountX, base_cmd.groupCountY, base_cmd.groupCountZ,
+                                             ready_dec.primary_layer, ready_dec1.primary_layer, expected0.layer);
+                                    ok = Check(base_res_ok && base_res.result == hgl::ecs::ModelBatchReserveResult::Ok
+                                            && base_res.proxy_row_count == 2u && base_res.segment_count == 1u
+                                            && base_res.rows_per_segment == 2u
+                                            && ready_dec.primary_layer == expected0.layer
+                                            && ready_dec1.primary_layer == expected1.layer
+                                            && base_counter_ok && base_count == 2u && base_overflow == 0u
+                                            && base_cmd_ok && base_cmd.groupCountX == 1u
+                                            && base_cmd.groupCountY == 2u && base_cmd.groupCountZ == 1u
+                                            && compact_match,
+                                               "D4 compact rows/counter/finalize command match CPU reference") && ok;
 
-                                    // D3: crossfade row carries the quantized alpha in flags bits 22..30.
+                                    // D4: crossfade keeps compact packing and finalized Y=2.
                                     if (ok && probe_cull)
                                     {
                                         const float cf_enter = ready_dec.screen_ratio * 0.8f;
@@ -1160,43 +1212,68 @@ int main()
                                         batch->lod_exit_screen_ratio = cf_exit;
                                         Readback cross_rb;
                                         ok = ok && RenderAndRead(world, camera, target, cross_rb);
-                                        scene::ModelBatchDecision cross_dec{};
+                                        scene::ModelBatchDecision cross_dec0{};
+                                        scene::ModelBatchDecision cross_dec1{};
                                         scene::ModelBatchExtensionDesc cross_ext{};
+                                        const uint32_t cross_slot = world->Runner().GetFrameIndex()
+                                            % GPUCullSystem::kCullSubmissionSlots;
                                         const bool cross_read = probe_cull->GetModelBatchExtension(
                                             0u, static_cast<uint32_t>(batch_eid.index), cross_ext)
                                             && probe_cull->ReadbackModelBatchDecision(
-                                                world->Runner().GetFrameIndex() % GPUCullSystem::kCullSubmissionSlots,
-                                                0u, static_cast<uint32_t>(cross_ext.reserved), cross_dec);
-                                        scene::ssbo::InstanceTransformRow cross_row{};
-                                        const bool cross_row_read = probe_cull->ReadbackModelBatchRow(
-                                            world->Runner().GetFrameIndex() % GPUCullSystem::kCullSubmissionSlots,
-                                            0u, static_cast<uint32_t>(cross_ext.reserved), cross_row);
-                                        const float cross_alpha = (cf_exit - cross_dec.screen_ratio)
-                                                                  / (cf_exit - cf_enter);
-                                        const uint32_t expected_cf = cross_alpha < 0.9999f
+                                                cross_slot, 0u, static_cast<uint32_t>(cross_ext.reserved), cross_dec0)
+                                            && probe_cull->ReadbackModelBatchDecision(
+                                                cross_slot, 0u, static_cast<uint32_t>(cross_ext.reserved) + 1u, cross_dec1);
+                                        hgl::ecs::ModelBatchOutputReservation cross_res{};
+                                        const bool cross_res_ok = probe_cull->GetModelBatchGpuReservation(
+                                            0u, static_cast<uint32_t>(batch_eid.index), cross_res);
+                                        uint32_t cross_count = 0u, cross_overflow = 0u;
+                                        const bool cross_counter_ok = probe_cull->ReadbackModelBatchCounter(
+                                            cross_slot, 0u, 0u, cross_count, cross_overflow);
+                                        VkDrawMeshTasksIndirectCommandEXT cross_cmd{};
+                                        const bool cross_cmd_ok = probe_cull->ReadbackModelBatchIndirectCommand(
+                                            cross_slot, 0u, cross_res.command_offset, cross_cmd);
+                                        const float cross_alpha0 = (cf_exit - cross_dec0.screen_ratio)
+                                                                   / (cf_exit - cf_enter);
+                                        const uint32_t expected_cf0 = cross_alpha0 < 0.9999f
                                             ? static_cast<uint32_t>(glm::clamp(
-                                                static_cast<int>(std::lround(cross_alpha * 511.0f)), 1, 511))
+                                                static_cast<int>(std::lround(cross_alpha0 * 511.0f)), 1, 511))
                                             : 0u;
-                                        const uint32_t expected_flags = (expected_row.flags & ~(0x1FFu << 22u))
-                                            | (expected_cf << 22u);
-                                        const uint32_t actual_cf = (cross_row.flags >> 22u) & 0x1FFu;
-                                        GLogInfo("[ImpostorGpuBatchGPU] d3 crossfade state=%u weight=%u ratio=%.5f cf=%u/%u flags=0x%x/0x%x",
-                                                 cross_dec.state, cross_dec.weight_q9, cross_dec.screen_ratio,
-                                                 actual_cf, expected_cf, cross_row.flags, expected_flags);
-                                        ok = Check(cross_read && cross_row_read
-                                                && cross_dec.state == static_cast<uint32_t>(scene::ModelBatchDecisionState::Crossfade)
-                                                && cross_dec.reason == 0u
-                                                && actual_cf > 0u && actual_cf < 511u
-                                                && actual_cf == expected_cf
-                                                && cross_row.flags == expected_flags
-                                                && cross_row.texture_layer == expected_row.texture_layer,
-                                                   "crossfade proxy row encodes quantized alpha in flags") && ok;
+                                        scene::ssbo::InstanceTransformRow cross_expected0 = expected0.row;
+                                        scene::ssbo::InstanceTransformRow cross_expected1 = expected1.row;
+                                        cross_expected0.flags = (cross_expected0.flags & ~(0x1FFu << 22u))
+                                            | (expected_cf0 << 22u);
+                                        cross_expected1.flags = (cross_expected1.flags & ~(0x1FFu << 22u))
+                                            | (expected_cf0 << 22u);
+                                        scene::ssbo::InstanceTransformRow cross_row0{};
+                                        scene::ssbo::InstanceTransformRow cross_row1{};
+                                        const bool cross_rows_ok = probe_cull->ReadbackModelBatchRow(
+                                                cross_slot, 0u, cross_res.proxy_row_offset, cross_row0)
+                                            && probe_cull->ReadbackModelBatchRow(
+                                                cross_slot, 0u, cross_res.proxy_row_offset + 1u, cross_row1);
+                                        const uint32_t actual_cf0 = (cross_row0.flags >> 22u) & 0x1FFu;
+                                        GLogInfo("[ImpostorGpuBatchGPU] d4 crossfade cf=%u/%u flags=0x%x/0x%x cnt=%u cmdY=%u",
+                                                 actual_cf0, expected_cf0, cross_row0.flags, cross_expected0.flags,
+                                                 cross_count, cross_cmd.groupCountY);
+                                        ok = Check(cross_read && cross_res_ok && cross_counter_ok && cross_cmd_ok
+                                                && cross_dec0.state == static_cast<uint32_t>(scene::ModelBatchDecisionState::Crossfade)
+                                                && cross_dec1.state == static_cast<uint32_t>(scene::ModelBatchDecisionState::Crossfade)
+                                                && cross_count == 2u && cross_overflow == 0u
+                                                && cross_cmd.groupCountX == 1u && cross_cmd.groupCountY == 2u
+                                                && cross_cmd.groupCountZ == 1u
+                                                && expected_cf0 > 0u && expected_cf0 < 511u
+                                                && actual_cf0 == expected_cf0
+                                                && cross_rows_ok
+                                                && ((rows_match(cross_row0, cross_expected0)
+                                                        && rows_match(cross_row1, cross_expected1))
+                                                 || (rows_match(cross_row0, cross_expected1)
+                                                        && rows_match(cross_row1, cross_expected0))),
+                                                   "D4 crossfade rows and finalize command remain compact") && ok;
                                         batch->enable_dither_crossfade = false;
                                         batch->lod_enter_screen_ratio = 0.5f;
                                         batch->lod_exit_screen_ratio = 0.7f;
                                     }
 
-                                    // D3: non-uniform transform rejects proxy row and keeps Model.
+                                    // D4: non-uniform transforms keep Model, publish zero rows/empty command.
                                     if (external_matrices)
                                     {
                                         const glm::mat4 bad_matrix = glm::translate(glm::mat4(1.0f),
@@ -1207,36 +1284,116 @@ int main()
                                             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
                                                 | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
                                             bytes, bytes, bad_matrices, BufferAllocPolicy::CPUVisible) : nullptr;
-                                        ok = Check(reject_buffer != nullptr, "create D3 rejection matrix buffer") && ok;
+                                        ok = Check(reject_buffer != nullptr, "create D4 rejection matrix buffer") && ok;
                                         if (reject_buffer)
                                         {
                                             batch->device_matrices = reject_buffer;
                                             batch->device_instance_count = 2u;
                                             Readback rejected_auto_rb;
                                             ok = ok && RenderAndRead(world, camera, target, rejected_auto_rb);
+                                            const uint32_t rej_slot = world->Runner().GetFrameIndex()
+                                                % GPUCullSystem::kCullSubmissionSlots;
                                             scene::ModelBatchDecision reject0{};
+                                            scene::ModelBatchDecision reject1{};
                                             scene::ModelBatchExtensionDesc reject_ext{};
                                             const bool reject_ok = probe_cull && probe_cull->GetModelBatchExtension(
                                                 0u, static_cast<uint32_t>(batch_eid.index), reject_ext)
                                                 && probe_cull->ReadbackModelBatchDecision(
-                                                    world->Runner().GetFrameIndex() % GPUCullSystem::kCullSubmissionSlots,
-                                                    0u, static_cast<uint32_t>(reject_ext.reserved), reject0);
-                                            scene::ssbo::InstanceTransformRow rejected_row{};
+                                                    rej_slot, 0u, static_cast<uint32_t>(reject_ext.reserved), reject0)
+                                                && probe_cull->ReadbackModelBatchDecision(
+                                                    rej_slot, 0u, static_cast<uint32_t>(reject_ext.reserved) + 1u, reject1);
+                                            hgl::ecs::ModelBatchOutputReservation reject_res{};
+                                            const bool reject_res_ok = probe_cull && probe_cull->GetModelBatchGpuReservation(
+                                                0u, static_cast<uint32_t>(batch_eid.index), reject_res);
+                                            uint32_t reject_count = UINT32_MAX, reject_overflow = UINT32_MAX;
+                                            const bool reject_counter_ok = probe_cull && probe_cull->ReadbackModelBatchCounter(
+                                                rej_slot, 0u, 0u, reject_count, reject_overflow);
+                                            VkDrawMeshTasksIndirectCommandEXT reject_cmd{};
+                                            const bool reject_cmd_ok = probe_cull
+                                                && probe_cull->ReadbackModelBatchIndirectCommand(
+                                                    rej_slot, 0u, reject_res.command_offset, reject_cmd);
+                                            scene::ssbo::InstanceTransformRow rejected_row0{};
                                             const bool reject_row_read = probe_cull
                                                 && probe_cull->ReadbackModelBatchRow(
-                                                    world->Runner().GetFrameIndex() % GPUCullSystem::kCullSubmissionSlots,
-                                                    0u, static_cast<uint32_t>(reject_ext.reserved), rejected_row);
-                                            GLogInfo("[ImpostorGpuBatchGPU] d3 reject ok=%d row_read=%d state=%u reason=%u w=%u row_scale=%.3f pixels=%u expected=%u",
-                                                     reject_ok ? 1 : 0, reject_row_read ? 1 : 0,
-                                                     reject0.state, reject0.reason, reject0.weight_q9,
-                                                     rejected_row.scale[0], CountLit(rejected_auto_rb), external_pixels);
-                                            ok = Check(reject_ok
+                                                    rej_slot, 0u, reject_res.proxy_row_offset, rejected_row0);
+                                            GLogInfo("[ImpostorGpuBatchGPU] d4 reject cnt=%u ovf=%u cmd=(%u,%u,%u) row0_scale=%.3f pixels=%u",
+                                                     reject_count, reject_overflow, reject_cmd.groupCountX,
+                                                     reject_cmd.groupCountY, reject_cmd.groupCountZ,
+                                                     rejected_row0.scale[0], CountLit(rejected_auto_rb));
+                                            ok = Check(reject_ok && reject_res_ok && reject_counter_ok
+                                                    && reject_cmd_ok && reject_row_read
                                                     && reject0.state == static_cast<uint32_t>(scene::ModelBatchDecisionState::Model)
                                                     && reject0.reason == 6u && reject0.weight_q9 == 511u
-                                                    && reject_row_read && rejected_row.scale[0] == 0.0f
-                                                    && rejected_row.scale[2] == 0.0f
+                                                    && reject1.state == static_cast<uint32_t>(scene::ModelBatchDecisionState::Model)
+                                                    && reject1.reason == 6u && reject1.weight_q9 == 511u
+                                                    && reject_count == 0u && reject_overflow == 0u
+                                                    && reject_cmd.groupCountX == 1u && reject_cmd.groupCountY == 0u
+                                                    && reject_cmd.groupCountZ == 1u
+                                                    && rejected_row0.scale[0] == 0.0f
+                                                    && rejected_row0.scale[2] == 0.0f
                                                     && CountLit(rejected_auto_rb) > external_pixels,
-                                                       "non-uniform transform rejects GPU proxy row and keeps model") && ok;
+                                                       "D4 non-uniform transform keeps Model and emits empty command") && ok;
+
+                                            // Mixed valid + invalid: only valid row is compacted, Y=1.
+                                            const glm::mat4 mixed_matrices[2] = { matrices[0], bad_matrix };
+                                            vk::Buffer *mixed_buffer = device ? device->CreateBuffer(
+                                                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
+                                                    | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+                                                bytes, bytes, mixed_matrices, BufferAllocPolicy::CPUVisible) : nullptr;
+                                            ok = Check(mixed_buffer != nullptr, "create D4 mixed matrix buffer") && ok;
+                                            if (mixed_buffer)
+                                            {
+                                                batch->device_matrices = mixed_buffer;
+                                                batch->device_instance_count = 2u;
+                                                Readback mixed_rb;
+                                                ok = ok && RenderAndRead(world, camera, target, mixed_rb);
+                                                const uint32_t mix_slot = world->Runner().GetFrameIndex()
+                                                    % GPUCullSystem::kCullSubmissionSlots;
+                                                scene::ModelBatchDecision mix0{};
+                                                scene::ModelBatchDecision mix1{};
+                                                scene::ModelBatchExtensionDesc mix_ext{};
+                                                const bool mix_dec_ok = probe_cull && probe_cull->GetModelBatchExtension(
+                                                    0u, static_cast<uint32_t>(batch_eid.index), mix_ext)
+                                                    && probe_cull->ReadbackModelBatchDecision(
+                                                        mix_slot, 0u, static_cast<uint32_t>(mix_ext.reserved), mix0)
+                                                    && probe_cull->ReadbackModelBatchDecision(
+                                                        mix_slot, 0u, static_cast<uint32_t>(mix_ext.reserved) + 1u, mix1);
+                                                hgl::ecs::ModelBatchOutputReservation mix_res{};
+                                                const bool mix_res_ok = probe_cull && probe_cull->GetModelBatchGpuReservation(
+                                                    0u, static_cast<uint32_t>(batch_eid.index), mix_res);
+                                                uint32_t mix_count = UINT32_MAX, mix_overflow = UINT32_MAX;
+                                                const bool mix_counter_ok = probe_cull && probe_cull->ReadbackModelBatchCounter(
+                                                    mix_slot, 0u, 0u, mix_count, mix_overflow);
+                                                VkDrawMeshTasksIndirectCommandEXT mix_cmd{};
+                                                const bool mix_cmd_ok = probe_cull
+                                                    && probe_cull->ReadbackModelBatchIndirectCommand(
+                                                        mix_slot, 0u, mix_res.command_offset, mix_cmd);
+                                                scene::ssbo::InstanceTransformRow mix_row0{};
+                                                scene::ssbo::InstanceTransformRow mix_row1{};
+                                                const bool mix_rows_ok = probe_cull
+                                                    && probe_cull->ReadbackModelBatchRow(
+                                                        mix_slot, 0u, mix_res.proxy_row_offset, mix_row0)
+                                                    && probe_cull->ReadbackModelBatchRow(
+                                                        mix_slot, 0u, mix_res.proxy_row_offset + 1u, mix_row1);
+                                                GLogInfo("[ImpostorGpuBatchGPU] d4 mixed cnt=%u cmdY=%u states=%u/%u rows_ok=%d match0=%d",
+                                                         mix_count, mix_cmd.groupCountY, mix0.state, mix1.state,
+                                                         mix_rows_ok ? 1 : 0,
+                                                         rows_match(mix_row0, expected0.row) ? 1 : 0);
+                                                ok = Check(mix_dec_ok && mix_res_ok && mix_counter_ok && mix_cmd_ok
+                                                        && mix_rows_ok && mix_count == 1u && mix_overflow == 0u
+                                                        && mix_cmd.groupCountX == 1u && mix_cmd.groupCountY == 1u
+                                                        && mix_cmd.groupCountZ == 1u
+                                                        && mix0.state == static_cast<uint32_t>(scene::ModelBatchDecisionState::Impostor)
+                                                        && mix0.reason == 0u && mix0.weight_q9 == 1u
+                                                        && mix1.state == static_cast<uint32_t>(scene::ModelBatchDecisionState::Model)
+                                                        && mix1.reason == 6u && mix1.weight_q9 == 511u
+                                                        && rows_match(mix_row0, expected0.row)
+                                                        && mix_row1.scale[0] == 0.0f && mix_row1.scale[2] == 0.0f,
+                                                           "D4 mixed valid/invalid compacts only valid proxy row") && ok;
+                                                device->WaitIdle();
+                                                BufferLifecycleAccess::Destroy(mixed_buffer);
+                                                mixed_buffer = nullptr;
+                                            }
 
                                             batch->device_matrices = external_matrices;
                                             batch->device_instance_count = 2u;
@@ -1245,17 +1402,109 @@ int main()
                                             reject_buffer = nullptr;
                                             Readback after_reject_rb;
                                             ok = ok && RenderAndRead(world, camera, target, after_reject_rb);
+                                            const uint32_t after_slot = world->Runner().GetFrameIndex()
+                                                % GPUCullSystem::kCullSubmissionSlots;
                                             scene::ModelBatchDecision after_reject{};
                                             scene::ModelBatchExtensionDesc after_ext{};
+                                            hgl::ecs::ModelBatchOutputReservation after_res{};
                                             const bool after_ok = probe_cull && probe_cull->GetModelBatchExtension(
                                                 0u, static_cast<uint32_t>(batch_eid.index), after_ext)
                                                 && probe_cull->ReadbackModelBatchDecision(
-                                                    world->Runner().GetFrameIndex() % GPUCullSystem::kCullSubmissionSlots,
-                                                    0u, static_cast<uint32_t>(after_ext.reserved), after_reject);
-                                            ok = Check(after_ok
+                                                    after_slot, 0u, static_cast<uint32_t>(after_ext.reserved), after_reject)
+                                                && probe_cull->GetModelBatchGpuReservation(
+                                                    0u, static_cast<uint32_t>(batch_eid.index), after_res);
+                                            VkDrawMeshTasksIndirectCommandEXT after_cmd{};
+                                            const bool after_cmd_ok = probe_cull
+                                                && probe_cull->ReadbackModelBatchIndirectCommand(
+                                                    after_slot, 0u, after_res.command_offset, after_cmd);
+                                            ok = Check(after_ok && after_cmd_ok
                                                     && after_reject.state == static_cast<uint32_t>(scene::ModelBatchDecisionState::Impostor)
+                                                    && after_cmd.groupCountY == 2u
                                                     && CountLit(after_reject_rb) == external_pixels,
-                                                       "restoring uniform matrices restores Impostor decision") && ok;
+                                                       "restoring uniform matrices restores Impostor command and rows") && ok;
+
+                                            // D4: two requests in one pass must finalize independently
+                                            // (verifies per-request params/counter/command slices).
+                                            Entity *multi_entity = world->CreateEntity<Entity>("GpuBatchEntityD4Multi");
+                                            GPUInstancedModelBatchComponent *multi_batch = multi_entity
+                                                ? multi_entity->AddComponent<GPUInstancedModelBatchComponent>() : nullptr;
+                                            ok = Check(multi_batch != nullptr, "D4 second batch mount") && ok;
+                                            if (multi_batch)
+                                            {
+                                                multi_batch->template_id = template_id;
+                                                multi_batch->material_runtime_row = batch->material_runtime_row;
+                                                multi_batch->device_matrices = external_matrices;
+                                                multi_batch->device_instance_count = 2u;
+                                                multi_batch->impostor_source_mode = ModelBatchImpostorSourceMode::AutoGenerate;
+                                                multi_batch->impostor_generate_model_uri = "model://gpu-batch-auto-multi";
+                                                multi_batch->impostor_generate_spec = auto_spec;
+                                                multi_batch->impostor_generate_spec.name = "GpuBatchAutoMulti";
+                                                multi_batch->lod_enter_screen_ratio = 0.5f;
+                                                multi_batch->lod_exit_screen_ratio = 0.7f;
+                                                const EntityID multi_eid = multi_entity->GetEntityID();
+                                                ok = Check(IsValidTransformID(
+                                                    world->Spatial().CreateTransform(multi_eid, Mobility::Static)),
+                                                           "D4 second batch transform") && ok;
+                                                world->Spatial().SetEntityVisible(multi_eid, false);
+                                                Readback multi_warm_rb;
+                                                ok = ok && RenderAndRead(world, camera, target, multi_warm_rb);
+                                                ok = Check(batch_system->PublishAutoSourceViews(
+                                                    multi_eid, auto_spec, auto_layout, nullptr, 0u, true),
+                                                           "D4 second batch ready publish") && ok;
+                                                Readback multi_rb;
+                                                ok = ok && RenderAndRead(world, camera, target, multi_rb);
+                                                const uint32_t multi_slot = world->Runner().GetFrameIndex()
+                                                    % GPUCullSystem::kCullSubmissionSlots;
+                                                hgl::ecs::ModelBatchOutputReservation res0{};
+                                                hgl::ecs::ModelBatchOutputReservation res1{};
+                                                const bool multi_res_ok = probe_cull
+                                                    && probe_cull->GetModelBatchGpuReservation(
+                                                        0u, static_cast<uint32_t>(batch_eid.index), res0)
+                                                    && probe_cull->GetModelBatchGpuReservation(
+                                                        0u, static_cast<uint32_t>(multi_eid.index), res1);
+                                                uint32_t count0 = 0u, ovf0 = 0u, count1 = 0u, ovf1 = 0u;
+                                                const bool multi_counter_ok = probe_cull
+                                                    && probe_cull->ReadbackModelBatchCounter(
+                                                        multi_slot, 0u, 0u, count0, ovf0)
+                                                    && probe_cull->ReadbackModelBatchCounter(
+                                                        multi_slot, 0u, 1u, count1, ovf1);
+                                                VkDrawMeshTasksIndirectCommandEXT cmd0{};
+                                                VkDrawMeshTasksIndirectCommandEXT cmd1{};
+                                                const bool multi_cmd_ok = probe_cull
+                                                    && probe_cull->ReadbackModelBatchIndirectCommand(
+                                                        multi_slot, 0u, res0.command_offset, cmd0)
+                                                    && probe_cull->ReadbackModelBatchIndirectCommand(
+                                                        multi_slot, 0u, res1.command_offset, cmd1);
+                                                scene::ModelBatchDecision dec0{};
+                                                scene::ModelBatchDecision dec1{};
+                                                const bool multi_dec_ok = probe_cull
+                                                    && probe_cull->ReadbackModelBatchDecision(
+                                                        multi_slot, 0u, res0.decision_offset, dec0)
+                                                    && probe_cull->ReadbackModelBatchDecision(
+                                                        multi_slot, 0u, res1.decision_offset, dec1);
+                                                GLogInfo("[ImpostorGpuBatchGPU] d4 multi req cnt=%u/%u ovf=%u/%u cmd=(%u,%u,%u)/(%u,%u,%u) dec=%u/%u ranges=%u,%u,%u",
+                                                         count0, count1, ovf0, ovf1,
+                                                         cmd0.groupCountX, cmd0.groupCountY, cmd0.groupCountZ,
+                                                         cmd1.groupCountX, cmd1.groupCountY, cmd1.groupCountZ,
+                                                         dec0.state, dec1.state,
+                                                         res0.command_offset, res0.decision_offset, res0.proxy_row_offset);
+                                                ok = Check(multi_res_ok && multi_counter_ok && multi_cmd_ok
+                                                        && multi_dec_ok
+                                                        && res0.command_offset != res1.command_offset
+                                                        && res0.decision_offset != res1.decision_offset
+                                                        && res0.proxy_row_offset != res1.proxy_row_offset
+                                                        && count0 == 2u && count1 == 2u
+                                                        && ovf0 == 0u && ovf1 == 0u
+                                                        && cmd0.groupCountX == 1u && cmd0.groupCountY == 2u
+                                                        && cmd0.groupCountZ == 1u
+                                                        && cmd1.groupCountX == 1u && cmd1.groupCountY == 2u
+                                                        && cmd1.groupCountZ == 1u
+                                                        && dec0.state == static_cast<uint32_t>(scene::ModelBatchDecisionState::Impostor)
+                                                        && dec1.state == static_cast<uint32_t>(scene::ModelBatchDecisionState::Impostor),
+                                                           "D4 finalize publishes independent commands for two requests") && ok;
+                                            }
+                                            if (multi_entity)
+                                                world->DestroyEntity(multi_entity->GetEntityID());
                                         }
                                     }
                                 }
@@ -1461,3 +1710,4 @@ int main()
         GLogInfo(u8"=== TestImpostorGpuBatchGPU passed ===");
     return ok ? 0 : 1;
 }
+

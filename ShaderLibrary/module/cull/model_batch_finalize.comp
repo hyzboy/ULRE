@@ -1,0 +1,53 @@
+#version 460
+#extension GL_GOOGLE_include_directive : enable
+#extension GL_EXT_buffer_reference : enable
+#extension GL_EXT_scalar_block_layout : enable
+#extension GL_ARB_gpu_shader_int64 : enable
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : enable
+
+#include "module/descriptor/ssbo/model_batch_classify.glsl"
+
+layout(buffer_reference, scalar, buffer_reference_align=16) readonly buffer ModelBatchClassifyParamsArrayRef
+{
+    ModelBatchClassifyParamsData rows[];
+};
+
+layout(local_size_x = 64) in;
+
+layout(push_constant) uniform FinalizePush
+{
+    uint64_t params_addr;
+    uint request_count;
+    uint reserved;
+} pc;
+
+void main()
+{
+    const uint r = gl_GlobalInvocationID.x;
+    if (r >= pc.request_count)
+        return;
+
+    const ModelBatchClassifyParamsData p =
+        ModelBatchClassifyParamsArrayRef(pc.params_addr).rows[r];
+    if (p.command_addr == 0ul || p.rows_per_segment == 0u || p.segment_count == 0u)
+        return;
+
+    uint total = 0u;
+    if (p.counter_addr != 0ul)
+    {
+        const uint raw = ModelBatchCounterRef(p.counter_addr).words[0];
+        total = min(raw, p.row_capacity);
+    }
+    const uint groups_x = max(p.command_groups_x, 1u);
+    ModelBatchIndirectCommandRef cmd = ModelBatchIndirectCommandRef(p.command_addr);
+    for (uint seg = 0u; seg < p.segment_count; ++seg)
+    {
+        const uint seg_start = seg * p.rows_per_segment;
+        uint rows = 0u;
+        if (total > seg_start)
+            rows = min(total - seg_start, p.rows_per_segment);
+        cmd.commands[seg].group_count_x = groups_x;
+        cmd.commands[seg].group_count_y = rows;
+        cmd.commands[seg].group_count_z = 1u;
+    }
+}

@@ -314,8 +314,15 @@ namespace hgl::ecs
         model_batch_ready_bitmap_addr_ = 0;
         retire_buffer(model_batch_params_buffer_, model_batch_params_handle_, "model-batch-params");
         model_batch_params_addr_ = 0;
+        model_batch_classify_pipeline_ = nullptr;
+        model_batch_classify_pipeline_handle_ = PipelineHandle();
+        model_batch_finalize_pipeline_ = nullptr;
+        model_batch_finalize_pipeline_handle_ = PipelineHandle();
         for (uint32_t p = 0; p < kArenaPasses; ++p)
+        {
             model_batch_classify_requests_[p].Clear();
+            model_batch_gpu_bindings_[p].Clear();
+        }
         model_batch_decision_addr_ = 0;
         model_batch_row_addr_ = 0;
         model_batch_command_addr_ = 0;
@@ -589,29 +596,64 @@ namespace hgl::ecs
         auto *shader_manager = gc ? gc->GetMaterialManager() : nullptr;
         if (!shader_manager)
             return false;
-        if (model_batch_classify_pipeline_)
+        if (model_batch_classify_pipeline_ && model_batch_finalize_pipeline_)
             return true;
 
-        const AnsiString kProgramName("GPUCullSystem.ModelBatchClassify");
         constexpr uint32_t kClassifyPushBytes = 16u;
     #if ULRE_ENABLE_SHADER_PROGRAM_BUILD
-        const OSString shader_rel(OS_TEXT("module/cull/model_batch_classify.comp"));
-        AnsiString shader_source;
-        if (!::hgl::mtl::ReadShaderLibraryText(shader_rel, shader_source) || shader_source.IsEmpty())
+        auto create_from_source = [&](vk::ComputePipeline *&pipeline,
+                                      PipelineHandle &handle,
+                                      const char *program_name,
+                                      const OSString &shader_rel,
+                                      uint32_t push_bytes) -> bool
         {
-            MLogErrorF(ECSCull,"[GPUCullSystem] Failed to load classify shader: {}", shader_rel.c_str());
+            AnsiString shader_source;
+            if (!::hgl::mtl::ReadShaderLibraryText(shader_rel, shader_source) || shader_source.IsEmpty())
+            {
+                MLogErrorF(ECSCull,"[GPUCullSystem] Failed to load shader: {}", shader_rel.c_str());
+                return false;
+            }
+            pipeline = shader_manager->CreateComputePipeline(
+                AnsiString(program_name), shader_source, push_bytes);
+            if (!pipeline)
+                return false;
+            handle = shader_manager->HandleOfComputePipeline(pipeline);
+            return true;
+        };
+        if (!model_batch_classify_pipeline_
+         && !create_from_source(model_batch_classify_pipeline_,
+                                model_batch_classify_pipeline_handle_,
+                                "GPUCullSystem.ModelBatchClassify",
+                                OS_TEXT("module/cull/model_batch_classify.comp"),
+                                kClassifyPushBytes))
             return false;
-        }
-        model_batch_classify_pipeline_ = shader_manager->CreateComputePipeline(
-            kProgramName, shader_source, kClassifyPushBytes);
+        if (!model_batch_finalize_pipeline_
+         && !create_from_source(model_batch_finalize_pipeline_,
+                                model_batch_finalize_pipeline_handle_,
+                                "GPUCullSystem.ModelBatchFinalize",
+                                OS_TEXT("module/cull/model_batch_finalize.comp"),
+                                kClassifyPushBytes))
+            return false;
     #else
-        model_batch_classify_pipeline_ = shader_manager->CreateComputePipelineFromCache(
-            kProgramName, kClassifyPushBytes);
-    #endif
         if (!model_batch_classify_pipeline_)
-            return false;
-        model_batch_classify_pipeline_handle_ =
-            shader_manager->HandleOfComputePipeline(model_batch_classify_pipeline_);
+        {
+            model_batch_classify_pipeline_ = shader_manager->CreateComputePipelineFromCache(
+                "GPUCullSystem.ModelBatchClassify", kClassifyPushBytes);
+            if (!model_batch_classify_pipeline_)
+                return false;
+            model_batch_classify_pipeline_handle_ =
+                shader_manager->HandleOfComputePipeline(model_batch_classify_pipeline_);
+        }
+        if (!model_batch_finalize_pipeline_)
+        {
+            model_batch_finalize_pipeline_ = shader_manager->CreateComputePipelineFromCache(
+                "GPUCullSystem.ModelBatchFinalize", kClassifyPushBytes);
+            if (!model_batch_finalize_pipeline_)
+                return false;
+            model_batch_finalize_pipeline_handle_ =
+                shader_manager->HandleOfComputePipeline(model_batch_finalize_pipeline_);
+        }
+    #endif
         return true;
     }
 
@@ -638,17 +680,49 @@ namespace hgl::ecs
         }
         if (p.decision_addr == 0u || p.instance_count == 0u)
             return false;
+        const uint32_t request_index =
+            static_cast<uint32_t>(model_batch_classify_requests_[pass_index].GetCount());
+        const uint32_t slot = context_
+            ? context_->Runner().GetFrameIndex() % kCullSubmissionSlots : 0u;
+        const ModelBatchGpuOutputRegion region = GetModelBatchGpuOutputRegion(slot, pass_index);
         if (p.history_addr == 0u && model_batch_extensions_[pass_index].GetCount() ==
             static_cast<int>(scene::kModelExpansionBatchDescCount))
         {
             const scene::ModelBatchExtensionDesc &ext =
                 model_batch_extensions_[pass_index][static_cast<int>(entity_index)];
-            const uint32_t slot = context_
-                ? context_->Runner().GetFrameIndex() % kCullSubmissionSlots : 0u;
-            const ModelBatchGpuOutputRegion region = GetModelBatchGpuOutputRegion(slot, pass_index);
             if (region.history_addr != 0u)
                 p.history_addr = region.history_addr
                     + VkDeviceSize(ext.reserved) * sizeof(scene::ModelBatchHistoryEntry);
+        }
+        const bool have_reservation =
+            model_batch_gpu_bindings_[pass_index].GetCount() ==
+                static_cast<int>(scene::kModelExpansionBatchDescCount)
+            && model_batch_gpu_bindings_[pass_index][static_cast<int>(entity_index)].valid;
+        if (have_reservation)
+        {
+            const ModelBatchOutputReservation &reservation =
+                model_batch_gpu_bindings_[pass_index][static_cast<int>(entity_index)].reservation;
+            p.row_addr = region.row_addr
+                + VkDeviceSize(reservation.proxy_row_offset) * sizeof(scene::ssbo::InstanceTransformRow);
+            p.command_addr = region.command_addr
+                + VkDeviceSize(reservation.command_offset) * sizeof(VkDrawMeshTasksIndirectCommandEXT);
+            p.counter_addr = region.counter_addr
+                + VkDeviceSize(request_index) * scene::kModelBatchGpuCountersPerRequest * sizeof(uint32_t);
+            p.row_capacity = reservation.proxy_row_count;
+            p.segment_offset = reservation.command_offset;
+            p.segment_count = reservation.segment_count;
+            p.rows_per_segment = reservation.rows_per_segment;
+            if (p.command_groups_x == 0u)
+                p.command_groups_x = scene::kModelBatchProxyMeshGroupsX;
+            if (p.row_addr == 0u || region.counter_addr == 0u || p.segment_count == 0u
+             || p.rows_per_segment == 0u || p.row_capacity == 0u)
+                return false;
+        }
+        else if (region.row_addr != 0u && model_batch_extensions_[pass_index].GetCount() ==
+                 static_cast<int>(scene::kModelExpansionBatchDescCount))
+        {
+            const scene::ModelBatchExtensionDesc &ext =
+                model_batch_extensions_[pass_index][static_cast<int>(entity_index)];
             if (p.row_addr == 0u)
                 p.row_addr = region.row_addr
                     + VkDeviceSize(ext.reserved) * sizeof(scene::ssbo::InstanceTransformRow);
@@ -666,10 +740,6 @@ namespace hgl::ecs
             if (p.layout_view_count == 0u || p.layout_view_count > scene::impostor::kImpostorReadyBitmapBitCount
              || model_batch_ready_bitmap_addr_ == 0u)
                 return false;
-            const uint32_t request_index =
-                static_cast<uint32_t>(model_batch_classify_requests_[pass_index].GetCount());
-            const uint32_t slot = context_
-                ? context_->Runner().GetFrameIndex() % kCullSubmissionSlots : 0u;
             const VkDeviceSize ready_slot_bytes =
                 VkDeviceSize(scene::kModelBatchGpuMaxClassifyBatches)
                 * sizeof(scene::impostor::ImpostorReadyBitmap);
@@ -2474,6 +2544,10 @@ namespace hgl::ecs
                             size_t(model_batch_extensions_[p].GetCount()) * sizeof(scene::ModelBatchExtensionDesc));
             model_batch_matrices_[p].Clear();
             model_batch_colors_[p].Clear();
+            model_batch_gpu_bindings_[p].Resize(static_cast<int>(scene::kModelExpansionBatchDescCount));
+            if (model_batch_gpu_bindings_[p].GetCount() > 0)
+                std::memset(model_batch_gpu_bindings_[p].GetData(), 0,
+                            size_t(model_batch_gpu_bindings_[p].GetCount()) * sizeof(ModelBatchGpuBinding));
         }
     }
 
@@ -2490,6 +2564,10 @@ namespace hgl::ecs
             static_cast<int>(scene::kModelExpansionBatchDescCount))
             model_batch_extensions_[pass_index][static_cast<int>(entity_index)] =
                 scene::ModelBatchExtensionDesc{};
+        if (model_batch_gpu_bindings_[pass_index].GetCount() ==
+            static_cast<int>(scene::kModelExpansionBatchDescCount))
+            model_batch_gpu_bindings_[pass_index][static_cast<int>(entity_index)] =
+                ModelBatchGpuBinding{};
         return true;
     }
 
@@ -2620,7 +2698,8 @@ namespace hgl::ecs
          || reservation.decision_offset >= scene::kModelBatchGpuDecisionCapacity
          || reservation.proxy_row_offset >= scene::kModelBatchGpuProxyRowCapacity
          || reservation.command_offset >= scene::kModelBatchGpuMaxSegments
-         || reservation.segment_count == 0u
+         || reservation.segment_count == 0u || reservation.rows_per_segment == 0u
+         || reservation.proxy_row_count == 0u
          || reservation.segment_count > scene::kModelBatchGpuMaxSegments - reservation.command_offset
          || reservation.proxy_row_count > scene::kModelBatchGpuProxyRowCapacity - reservation.proxy_row_offset)
         {
@@ -2645,6 +2724,29 @@ namespace hgl::ecs
         extension.reserved = reservation.decision_offset;
         model_batch_descs_[pass_index][static_cast<int>(entity_index)].flags
             |= scene::kModelBatchDescFlagHasExtension;
+        if (model_batch_gpu_bindings_[pass_index].GetCount() ==
+            static_cast<int>(scene::kModelExpansionBatchDescCount))
+        {
+            ModelBatchGpuBinding &binding =
+                model_batch_gpu_bindings_[pass_index][static_cast<int>(entity_index)];
+            binding.reservation = reservation;
+            binding.valid = true;
+        }
+        return true;
+    }
+
+    bool GPUCullSystem::GetModelBatchGpuReservation(const uint32_t pass_index, const uint32_t entity_index,
+                                                    ModelBatchOutputReservation &out) const
+    {
+        if (pass_index >= kArenaPasses || entity_index >= scene::kModelExpansionBatchDescCount
+         || model_batch_gpu_bindings_[pass_index].GetCount() !=
+                static_cast<int>(scene::kModelExpansionBatchDescCount))
+            return false;
+        const ModelBatchGpuBinding &binding =
+            model_batch_gpu_bindings_[pass_index][static_cast<int>(entity_index)];
+        if (!binding.valid)
+            return false;
+        out = binding.reservation;
         return true;
     }
 
@@ -2668,6 +2770,8 @@ namespace hgl::ecs
             extension.max_rows = 0u;
             extension.reserved = 0u;
         }
+        if (model_batch_gpu_bindings_[pass_index].GetCount() == static_cast<int>(scene::kModelExpansionBatchDescCount))
+            model_batch_gpu_bindings_[pass_index][static_cast<int>(entity_index)] = ModelBatchGpuBinding{};
     }
 
     void GPUCullSystem::WriteModelExpansionArena(const uint32_t slot, const uint32_t pass_index)
@@ -2912,6 +3016,41 @@ namespace hgl::ecs
                                   sizeof(scene::ssbo::InstanceTransformRow), &out);
     }
 
+    bool GPUCullSystem::ReadbackModelBatchIndirectCommand(const uint32_t slot, const uint32_t pass,
+                                                           const uint32_t index,
+                                                           VkDrawMeshTasksIndirectCommandEXT &out) const
+    {
+        if (!model_batch_output_ready_ || !model_batch_command_buffer_
+         || slot >= kCullSubmissionSlots || pass >= kArenaPasses
+         || index >= scene::kModelBatchGpuMaxSegments)
+            return false;
+        const VkDeviceSize stride = VkDeviceSize(scene::kModelBatchGpuMaxSegments)
+                                  * sizeof(VkDrawMeshTasksIndirectCommandEXT);
+        const VkDeviceSize offset = (VkDeviceSize(slot) * kArenaPasses + pass) * stride
+                                  + VkDeviceSize(index) * sizeof(VkDrawMeshTasksIndirectCommandEXT);
+        return vk::ReadbackBuffer(model_batch_command_buffer_, offset,
+                                  sizeof(VkDrawMeshTasksIndirectCommandEXT), &out);
+    }
+
+    bool GPUCullSystem::ReadbackModelBatchCounter(const uint32_t slot, const uint32_t pass,
+                                                   const uint32_t request_index,
+                                                   uint32_t &out_count, uint32_t &out_overflow) const
+    {
+        if (!model_batch_output_ready_ || !model_batch_counter_buffer_
+         || slot >= kCullSubmissionSlots || pass >= kArenaPasses
+         || request_index >= scene::kModelBatchGpuMaxClassifyBatches)
+            return false;
+        const VkDeviceSize stride = VkDeviceSize(scene::kModelBatchGpuCounterCount) * sizeof(uint32_t);
+        const VkDeviceSize offset = (VkDeviceSize(slot) * kArenaPasses + pass) * stride
+            + VkDeviceSize(request_index) * scene::kModelBatchGpuCountersPerRequest * sizeof(uint32_t);
+        uint32_t words[scene::kModelBatchGpuCountersPerRequest] = {};
+        if (!vk::ReadbackBuffer(model_batch_counter_buffer_, offset, sizeof(words), words))
+            return false;
+        out_count = words[0];
+        out_overflow = words[1];
+        return true;
+    }
+
     void GPUCullSystem::InvalidateModelBatchPassExtensions(const uint32_t pass_index)
     {
         if (pass_index >= kArenaPasses)
@@ -2965,7 +3104,7 @@ namespace hgl::ecs
                             VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
 
         const bool has_requests = model_batch_classify_requests_[pass].GetCount() > 0;
-        if (!model_batch_classify_pipeline_ || !has_requests)
+        if (!model_batch_classify_pipeline_ || !model_batch_finalize_pipeline_ || !has_requests)
         {
             if (has_requests)
                 InvalidateModelBatchPassExtensions(pass);
@@ -3015,11 +3154,35 @@ namespace hgl::ecs
                                0u, sizeof(push), &push);
             cmd->Dispatch((req.params.instance_count + 63u) / 64u, 1u, 1u);
         }
-        // Decisions must be visible to the model expansion that follows.
+        // Classify counters/rows must be visible to the independent finalize pass.
         cmd->MemoryBarrier2(VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                             VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                             VK_ACCESS_2_SHADER_WRITE_BIT,
                             VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
+
+        if (!detail::RecordPipelineReadUse(cmd, model_batch_finalize_pipeline_handle_,
+                                           "model-batch-finalize"))
+        {
+            InvalidateModelBatchPassExtensions(pass);
+            return false;
+        }
+        cmd->BindPipeline(model_batch_finalize_pipeline_);
+        struct FinalizePush { uint64_t params_addr; uint32_t request_count; uint32_t reserved; };
+        FinalizePush finalize_push{};
+        finalize_push.params_addr = model_batch_params_addr_ + params_slice_base;
+        finalize_push.request_count = static_cast<uint32_t>(model_batch_classify_requests_[pass].GetCount());
+        cmd->PushConstants(model_batch_finalize_pipeline_->GetPipelineLayout(),
+                           vk::ShaderStageFlags(VK_SHADER_STAGE_COMPUTE_BIT),
+                           0u, sizeof(finalize_push), &finalize_push);
+        cmd->Dispatch((finalize_push.request_count + 63u) / 64u, 1u, 1u);
+
+        // Decisions/commands must be visible to model expansion and indirect consumers.
+        cmd->MemoryBarrier2(VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT
+                                | VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT,
+                            VK_ACCESS_2_SHADER_WRITE_BIT,
+                            VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT
+                                | VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT);
         return true;
     }
 

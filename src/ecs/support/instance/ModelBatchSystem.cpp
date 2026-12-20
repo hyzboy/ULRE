@@ -740,6 +740,7 @@ namespace hgl::ecs
                 params.viewport_height = static_cast<float>(viewport.height);
                 params.layout_version = scene::kModelBatchDecisionLayoutVersion;
                 params.topology_generation = batch->topology_generation;
+                params.command_groups_x = scene::kModelBatchProxyMeshGroupsX;
                 const uint32_t *ready_words = nullptr;
                 if (auto_source)
                 {

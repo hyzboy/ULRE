@@ -142,8 +142,13 @@ namespace hgl::scene
     inline constexpr uint32_t kModelBatchGpuDecisionCapacity = ULRE_MAX_VISIBLE_ENTITIES;
     inline constexpr uint32_t kModelBatchGpuProxyRowCapacity = ULRE_MAX_VISIBLE_ENTITIES;
     inline constexpr uint32_t kModelBatchGpuMaxSegments = 4096u;
-    inline constexpr uint32_t kModelBatchGpuCounterCount = 16u;
     inline constexpr uint32_t kModelBatchGpuMaxClassifyBatches = 1024u;
+    inline constexpr uint32_t kModelBatchGpuCountersPerRequest = 2u; // compact count + overflow count
+    inline constexpr uint32_t kModelBatchGpuCounterCount =
+        kModelBatchGpuMaxClassifyBatches * kModelBatchGpuCountersPerRequest;
+    /// Proxy rows are billboard quads (6 vertices, <=192 per workgroup) => 1 mesh group.
+    inline constexpr uint32_t kModelBatchProxyMeshGroupsX = 1u;
+    inline constexpr uint32_t kModelBatchReasonProxyRowFailed = 8u;
 
     /// Classify params.flags: bounds are missing/untrusted, keep the model
     /// representation without inventing a bounding box.
@@ -221,9 +226,20 @@ namespace hgl::scene
         uint32_t reserved0 = 0u;
         uint64_t topology_generation = 0u;
         uint64_t view_identity = 0u;
+        uint32_t reserved_abi0 = 0u;
+        uint32_t reserved_abi1 = 0u;
+        /// D4 reservation: compact proxy row capacity and indirect segment range.
+        uint32_t row_capacity = 0u;
+        uint32_t segment_offset = 0u;
+        uint32_t segment_count = 0u;
+        uint32_t rows_per_segment = 0u;
+        uint32_t command_groups_x = kModelBatchProxyMeshGroupsX;
+        uint32_t reserved1 = 0u;
+        uint32_t reserved2 = 0u;
+        uint32_t reserved3 = 0u;
     };
-    static_assert(sizeof(ModelBatchClassifyParams) == 240 && alignof(ModelBatchClassifyParams) == 16,
-                  "ModelBatchClassifyParams ABI must remain 16B aligned and 240 bytes");
+    static_assert(sizeof(ModelBatchClassifyParams) == 272 && alignof(ModelBatchClassifyParams) == 16,
+                  "ModelBatchClassifyParams ABI must remain 16B aligned and 272 bytes");
     static_assert(sizeof(ModelExpansionArena) == 144, "ModelExpansionArena must be 144 bytes");
     static_assert(offsetof(ModelExpansionArena, cluster_lod_early_addr) == 96);
     static_assert(offsetof(ModelExpansionArena, cluster_lod_late_addr) == 104);
