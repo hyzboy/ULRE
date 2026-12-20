@@ -434,6 +434,21 @@ namespace hgl::ecs
         {
             return slot < kCullSubmissionSlots ? model_batch_demand_selected_[slot] : 0u;
         }
+        uint64_t GetModelBatchDemandProducerDomain() const
+        {
+            return model_batch_demand_tickets_.GetProducerDomain();
+        }
+        bool GetModelBatchDemandSubscription(
+            uint64_t ticket,
+            scene::impostor::ImpostorDemandSubscription &out) const
+        {
+            return model_batch_demand_tickets_.MakeSubscription(ticket, out);
+        }
+        bool ReleaseModelBatchDemandTicket(uint64_t ticket);
+        uint32_t GetActiveModelBatchDemandTicketCount() const
+        {
+            return model_batch_demand_tickets_.GetActiveCount();
+        }
         /// Diagnostic readback of one bounded demand packet (<=16 per frame, 320B each).
         bool ReadbackModelBatchDemandPacket(uint32_t slot, uint32_t packet_index,
                                             scene::impostor::ImpostorDemandPacket &out) const;
@@ -786,9 +801,24 @@ namespace hgl::ecs
             uint32_t ready_bitmap_words[64] = {};
             BufferHandle view_meta_handle{};
             scene::impostor::ImpostorDemandSource demand{};
+            uint64_t demand_ticket = 0u;
             bool demand_enabled = false;
             uint64_t demand_addr = 0u;
         };
+        struct ModelBatchDemandBinding
+        {
+            uint32_t pass = 0u;
+            uint32_t entity = 0u;
+            scene::impostor::ImpostorDemandSubscriptionKey key{};
+            uint64_t ticket = 0u;
+        };
+        ValueArray<ModelBatchDemandBinding> model_batch_demand_bindings_;
+        scene::impostor::ImpostorDemandTicketRegistry model_batch_demand_tickets_;
+        bool AcquireModelBatchDemandTicket(
+            uint32_t pass_index, uint32_t entity_index,
+            const scene::impostor::ImpostorDemandSubscriptionKey &key,
+            uint64_t &out_ticket);
+        void ReleaseModelBatchDemandBinding(uint32_t pass_index, uint32_t entity_index);
         struct ModelBatchGpuBinding
         {
             ModelBatchOutputReservation reservation{};
@@ -838,7 +868,6 @@ namespace hgl::ecs
         uint64_t model_batch_demand_addr_ = 0;
         uint32_t model_batch_demand_selected_[kCullSubmissionSlots] = {};
         uint32_t model_batch_demand_rotation_ = 0u;
-        uint64_t model_batch_demand_sequence_ = 0u;
         enum class DemandFeedbackSlotState : uint8_t
         {
             Free = 0,
@@ -853,6 +882,7 @@ namespace hgl::ecs
             vk::GpuSubmissionToken token{};
         };
         vk::Buffer *model_batch_demand_feedback_buffer_ = nullptr;
+        BufferHandle model_batch_demand_feedback_handle_{};
         ModelBatchDemandFeedbackSlot model_batch_demand_feedback_slots_[
             scene::impostor::kImpostorDemandFeedbackRingSlots]{};
         uint32_t model_batch_demand_feedback_recording_slot_ = UINT32_MAX;

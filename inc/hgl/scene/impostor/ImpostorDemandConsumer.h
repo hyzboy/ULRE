@@ -19,68 +19,108 @@ namespace hgl::scene::impostor
     };
 
     /// Per-consumer transactional view of completed demand feedback rounds.
-    /// A valid received packet replaces only its own (source,view) state;
-    /// absent packets never clear older demand. Invalid or stale rounds are
-    /// rejected as a whole and leave the previous state untouched.
+    /// Subscriptions are keyed by (producer_domain, subscription_ticket).
+    /// Missing packets preserve the active subscription's old bitmap; explicit
+    /// zero packets clear only that ticket. Unknown, canceled or mismatched
+    /// tickets reject the entire round without partial updates.
     class ImpostorDemandConsumer final
     {
     public:
         static constexpr uint32_t kMaxEntries = 128u;
+        static constexpr uint32_t kMaxRetired = 256u;
 
         void Reset()
         {
             entries_.Clear();
-            tombstones_.Clear();
+            retired_.Clear();
         }
 
         uint32_t GetEntryCount() const { return static_cast<uint32_t>(entries_.GetCount()); }
+        uint32_t GetRetiredCount() const { return static_cast<uint32_t>(retired_.GetCount()); }
 
         const ImpostorDemandState *GetEntry(uint32_t index) const
         {
-            return index < static_cast<uint32_t>(entries_.GetCount()) ? &entries_[static_cast<int>(index)].state : nullptr;
+            return index < static_cast<uint32_t>(entries_.GetCount())
+                ? &entries_[static_cast<int>(index)].state : nullptr;
         }
 
-        const ImpostorDemandState *Find(uint64_t source_key, uint64_t view_identity) const
+        bool RegisterSubscription(const ImpostorDemandSubscription &subscription)
         {
-            for (int i = 0; i < entries_.GetCount(); ++i)
+            if (subscription.producer_domain == 0u || subscription.subscription_ticket == 0u
+             || subscription.source_id == 0u || subscription.topology_generation == 0u
+             || subscription.binding_generation == 0u || subscription.view_identity == 0u
+             || subscription.layer_count == 0u
+             || subscription.layer_count > kImpostorDemandMaxLayers)
+                return false;
+            if (FindEntry(subscription.producer_domain, subscription.subscription_ticket)
+             || IsRetired(subscription.producer_domain, subscription.subscription_ticket))
+                return false;
+            if (static_cast<uint32_t>(entries_.GetCount()) >= kMaxEntries)
+                return false;
+            Entry entry{};
+            entry.subscription = subscription;
+            entry.state.header.subscription_ticket = subscription.subscription_ticket;
+            entry.state.header.producer_domain = subscription.producer_domain;
+            entry.state.header.topology_generation = subscription.topology_generation;
+            entry.state.header.binding_generation = subscription.binding_generation;
+            entry.state.header.view_identity = subscription.view_identity;
+            entry.state.header.layer_count = subscription.layer_count;
+            entry.state.header.flags =
+                kImpostorDemandWireVersion << kImpostorDemandWireVersionShift;
+            entries_.Add(entry);
+            return true;
+        }
+
+        bool UnregisterSubscription(uint64_t producer_domain, uint64_t subscription_ticket)
+        {
+            for (int i = entries_.GetCount() - 1; i >= 0; --i)
             {
                 const Entry &entry = entries_[i];
-                if (entry.source_key == source_key && entry.view_identity == view_identity)
-                    return &entry.state;
+                if (entry.subscription.producer_domain != producer_domain
+                 || entry.subscription.subscription_ticket != subscription_ticket)
+                    continue;
+                AddRetired(producer_domain, subscription_ticket);
+                entries_.Delete(i, 1);
+                return true;
             }
-            return nullptr;
+            return false;
         }
 
-        bool InvalidateView(uint64_t source_key, uint64_t view_identity)
+        uint32_t UnregisterSource(uint64_t producer_domain, uint64_t source_id)
         {
-            bool removed = false;
+            uint32_t removed = 0u;
             for (int i = entries_.GetCount() - 1; i >= 0; --i)
             {
-                Entry &entry = entries_[i];
-                if (entry.source_key != source_key || entry.view_identity != view_identity)
+                const Entry &entry = entries_[i];
+                if (entry.subscription.producer_domain != producer_domain
+                 || entry.subscription.source_id != source_id)
                     continue;
-                AddTombstone(entry.source_key, entry.view_identity,
-                             entry.state.header.sequence_generation + 1u);
+                AddRetired(producer_domain, entry.subscription.subscription_ticket);
                 entries_.Delete(i, 1);
-                removed = true;
+                ++removed;
             }
             return removed;
         }
 
-        bool InvalidateSource(uint64_t source_key)
+        bool IsActive(uint64_t producer_domain, uint64_t subscription_ticket) const
         {
-            bool removed = false;
-            for (int i = entries_.GetCount() - 1; i >= 0; --i)
-            {
-                Entry &entry = entries_[i];
-                if (entry.source_key != source_key)
-                    continue;
-                AddTombstone(entry.source_key, entry.view_identity,
-                             entry.state.header.sequence_generation + 1u);
-                entries_.Delete(i, 1);
-                removed = true;
-            }
-            return removed;
+            return FindEntry(producer_domain, subscription_ticket) != nullptr;
+        }
+
+        bool IsRetired(uint64_t producer_domain, uint64_t subscription_ticket) const
+        {
+            for (int i = 0; i < retired_.GetCount(); ++i)
+                if (retired_[i].producer_domain == producer_domain
+                 && retired_[i].subscription_ticket == subscription_ticket)
+                    return true;
+            return false;
+        }
+
+        const ImpostorDemandState *Find(uint64_t producer_domain,
+                                        uint64_t subscription_ticket) const
+        {
+            const Entry *entry = FindEntry(producer_domain, subscription_ticket);
+            return entry ? &entry->state : nullptr;
         }
 
         bool ApplyRound(const ImpostorDemandPacket *packets, uint32_t packet_count)
@@ -90,148 +130,82 @@ namespace hgl::scene::impostor
             if (!packets || packet_count > kImpostorDemandMaxPackets)
                 return false;
 
-            uint32_t new_entry_count = 0u;
             for (uint32_t i = 0u; i < packet_count; ++i)
             {
                 const ImpostorDemandPacket &packet = packets[i];
                 if (!ValidatePacket(packet))
                     return false;
                 for (uint32_t j = 0u; j < i; ++j)
-                    if (packets[j].header.source_key == packet.header.source_key
-                     && packets[j].header.view_identity == packet.header.view_identity)
+                    if (packets[j].header.producer_domain == packet.header.producer_domain
+                     && packets[j].header.subscription_ticket == packet.header.subscription_ticket)
                         return false;
 
-                const Entry *existing = FindEntry(packet.header.source_key,
-                                                  packet.header.view_identity);
-                if (existing)
-                {
-                    if (packet.header.sequence_generation
-                            <= existing->state.header.sequence_generation)
-                        return false;
-                }
-                else
-                    ++new_entry_count;
-
-                const Tombstone *tombstone = FindTombstone(packet.header.source_key,
-                                                           packet.header.view_identity);
-                if (tombstone
-                 && packet.header.sequence_generation < tombstone->min_sequence)
+                const Entry *entry = FindEntry(packet.header.producer_domain,
+                                               packet.header.subscription_ticket);
+                if (!entry)
+                    return false;
+                const ImpostorDemandSubscription &subscription = entry->subscription;
+                if (packet.header.topology_generation != subscription.topology_generation
+                 || packet.header.binding_generation != subscription.binding_generation
+                 || packet.header.view_identity != subscription.view_identity
+                 || packet.header.layer_count != subscription.layer_count)
+                    return false;
+                if (packet.header.sequence_generation <= entry->last_sequence)
                     return false;
             }
-            if (static_cast<uint32_t>(entries_.GetCount()) + new_entry_count > kMaxEntries)
-                return false;
-
-            ValueArray<Entry> staged;
-            staged.Reserve(entries_.GetCount() + static_cast<int>(new_entry_count));
-            for (int i = 0; i < entries_.GetCount(); ++i)
-                staged.Add(entries_[i]);
-
-            ValueArray<Tombstone> staged_tombstones;
-            staged_tombstones.Reserve(tombstones_.GetCount());
-            for (int i = 0; i < tombstones_.GetCount(); ++i)
-                staged_tombstones.Add(tombstones_[i]);
 
             for (uint32_t i = 0u; i < packet_count; ++i)
             {
                 const ImpostorDemandPacket &packet = packets[i];
-                Entry *entry = FindEntry(staged, packet.header.source_key,
-                                         packet.header.view_identity);
-                if (entry)
-                {
-                    if (entry->state.header.topology_generation != packet.header.topology_generation
-                     || entry->state.header.binding_generation != packet.header.binding_generation)
-                    {
-                        // A moved/rebuilt source invalidates that source's older views only.
-                        for (int k = staged.GetCount() - 1; k >= 0; --k)
-                        {
-                            Entry &other = staged[k];
-                            if (other.source_key != packet.header.source_key
-                             || other.view_identity == packet.header.view_identity)
-                                continue;
-                            if (other.state.header.topology_generation == packet.header.topology_generation
-                             && other.state.header.binding_generation == packet.header.binding_generation)
-                                continue;
-                            AddTombstone(staged_tombstones, other.source_key,
-                                         other.view_identity,
-                                         other.state.header.sequence_generation + 1u);
-                            staged.Delete(k, 1);
-                        }
-                    }
-                    entry = FindEntry(staged, packet.header.source_key,
-                                      packet.header.view_identity);
-                    if (entry)
-                        Assign(*entry, packet);
-                }
-                else
-                {
-                    for (int k = staged.GetCount() - 1; k >= 0; --k)
-                    {
-                        Entry &other = staged[k];
-                        if (other.source_key != packet.header.source_key)
-                            continue;
-                        if (other.state.header.topology_generation == packet.header.topology_generation
-                         && other.state.header.binding_generation == packet.header.binding_generation)
-                            continue;
-                        AddTombstone(staged_tombstones, other.source_key,
-                                     other.view_identity,
-                                     other.state.header.sequence_generation + 1u);
-                        staged.Delete(k, 1);
-                    }
-                    Entry added{};
-                    added.source_key = packet.header.source_key;
-                    added.view_identity = packet.header.view_identity;
-                    Assign(added, packet);
-                    staged.Add(added);
-                }
-                for (int t = staged_tombstones.GetCount() - 1; t >= 0; --t)
-                    if (staged_tombstones[t].source_key == packet.header.source_key
-                     && staged_tombstones[t].view_identity == packet.header.view_identity
-                     && packet.header.sequence_generation >= staged_tombstones[t].min_sequence)
-                        staged_tombstones.Delete(t, 1);
+                Entry *entry = FindEntry(packet.header.producer_domain,
+                                         packet.header.subscription_ticket);
+                if (!entry)
+                    return false;
+                entry->state.header = packet.header;
+                for (uint32_t w = 0u; w < kImpostorDemandWordCount; ++w)
+                    entry->state.words[w] = packet.words[w];
+                entry->last_sequence = packet.header.sequence_generation;
             }
-
-            entries_.Clear();
-            for (int i = 0; i < staged.GetCount(); ++i)
-                entries_.Add(staged[i]);
-            tombstones_.Clear();
-            for (int i = 0; i < staged_tombstones.GetCount(); ++i)
-                tombstones_.Add(staged_tombstones[i]);
             return true;
         }
 
     private:
         struct Entry
         {
-            uint64_t source_key = 0u;
-            uint64_t view_identity = 0u;
+            ImpostorDemandSubscription subscription{};
             ImpostorDemandState state{};
+            uint64_t last_sequence = 0u;
         };
-        struct Tombstone
+        struct Retired
         {
-            uint64_t source_key = 0u;
-            uint64_t view_identity = 0u;
-            uint64_t min_sequence = 1u;
+            uint64_t producer_domain = 0u;
+            uint64_t subscription_ticket = 0u;
         };
 
         ValueArray<Entry> entries_;
-        ValueArray<Tombstone> tombstones_;
+        ValueArray<Retired> retired_;
 
         static bool ValidatePacket(const ImpostorDemandPacket &packet)
         {
             const ImpostorDemandHeader &h = packet.header;
-            if (h.source_key == 0u || h.topology_generation == 0u
-             || h.binding_generation == 0u || h.sequence_generation == 0u
-             || h.view_identity == 0u || h.layer_count == 0u
-             || h.layer_count > kImpostorDemandMaxLayers
+            if (h.subscription_ticket == 0u || h.producer_domain == 0u
+             || h.topology_generation == 0u || h.binding_generation == 0u
+             || h.sequence_generation == 0u || h.view_identity == 0u
+             || h.layer_count == 0u || h.layer_count > kImpostorDemandMaxLayers
              || h.requested_count > h.layer_count)
                 return false;
-            if (h.flags & ~kImpostorDemandFlagRequested)
+            if ((h.flags & ~kImpostorDemandFlagAllowedMask) != 0u)
+                return false;
+            if (((h.flags >> kImpostorDemandWireVersionShift)
+                    & kImpostorDemandWireVersionMask) != kImpostorDemandWireVersion)
+                return false;
+            if (h.reserved != 0u)
                 return false;
             if ((h.flags & kImpostorDemandFlagRequested) != 0u
-                && h.requested_count == 0u)
+             && h.requested_count == 0u)
                 return false;
             if ((h.flags & kImpostorDemandFlagRequested) == 0u
-                && h.requested_count != 0u)
+             && h.requested_count != 0u)
                 return false;
             uint32_t bits = 0u;
             for (uint32_t w = 0u; w < kImpostorDemandWordCount; ++w)
@@ -255,76 +229,32 @@ namespace hgl::scene::impostor
             return bits == h.requested_count;
         }
 
-        static void Assign(Entry &entry, const ImpostorDemandPacket &packet)
-        {
-            entry.source_key = packet.header.source_key;
-            entry.view_identity = packet.header.view_identity;
-            entry.state.header = packet.header;
-            for (uint32_t w = 0u; w < kImpostorDemandWordCount; ++w)
-                entry.state.words[w] = packet.words[w];
-        }
-
-        Entry *FindEntry(uint64_t source_key, uint64_t view_identity)
+        Entry *FindEntry(uint64_t producer_domain, uint64_t subscription_ticket)
         {
             for (int i = 0; i < entries_.GetCount(); ++i)
-                if (entries_[i].source_key == source_key
-                 && entries_[i].view_identity == view_identity)
+                if (entries_[i].subscription.producer_domain == producer_domain
+                 && entries_[i].subscription.subscription_ticket == subscription_ticket)
                     return &entries_[i];
             return nullptr;
         }
 
-        const Entry *FindEntry(uint64_t source_key, uint64_t view_identity) const
+        const Entry *FindEntry(uint64_t producer_domain, uint64_t subscription_ticket) const
         {
             for (int i = 0; i < entries_.GetCount(); ++i)
-                if (entries_[i].source_key == source_key
-                 && entries_[i].view_identity == view_identity)
+                if (entries_[i].subscription.producer_domain == producer_domain
+                 && entries_[i].subscription.subscription_ticket == subscription_ticket)
                     return &entries_[i];
             return nullptr;
         }
 
-        static Entry *FindEntry(ValueArray<Entry> &entries,
-                                uint64_t source_key, uint64_t view_identity)
+        void AddRetired(uint64_t producer_domain, uint64_t subscription_ticket)
         {
-            for (int i = 0; i < entries.GetCount(); ++i)
-                if (entries[i].source_key == source_key
-                 && entries[i].view_identity == view_identity)
-                    return &entries[i];
-            return nullptr;
-        }
-
-        const Tombstone *FindTombstone(uint64_t source_key, uint64_t view_identity) const
-        {
-            for (int i = 0; i < tombstones_.GetCount(); ++i)
-                if (tombstones_[i].source_key == source_key
-                 && tombstones_[i].view_identity == view_identity)
-                    return &tombstones_[i];
-            return nullptr;
-        }
-
-        void AddTombstone(uint64_t source_key, uint64_t view_identity, uint64_t min_sequence)
-        {
-            AddTombstone(tombstones_, source_key, view_identity, min_sequence);
-        }
-
-        static void AddTombstone(ValueArray<Tombstone> &tombstones,
-                                 uint64_t source_key, uint64_t view_identity,
-                                 uint64_t min_sequence)
-        {
-            for (int i = 0; i < tombstones.GetCount(); ++i)
-            {
-                Tombstone &existing = tombstones[i];
-                if (existing.source_key == source_key && existing.view_identity == view_identity)
-                {
-                    if (min_sequence > existing.min_sequence)
-                        existing.min_sequence = min_sequence;
-                    return;
-                }
-            }
-            Tombstone tombstone{};
-            tombstone.source_key = source_key;
-            tombstone.view_identity = view_identity;
-            tombstone.min_sequence = min_sequence;
-            tombstones.Add(tombstone);
+            if (retired_.GetCount() >= static_cast<int>(kMaxRetired))
+                retired_.Delete(0, 1);
+            Retired r{};
+            r.producer_domain = producer_domain;
+            r.subscription_ticket = subscription_ticket;
+            retired_.Add(r);
         }
     };
 }

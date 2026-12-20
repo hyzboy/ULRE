@@ -231,8 +231,11 @@ namespace
                 ++out.header.requested_count;
             }
         }
-        out.header.flags = out.header.requested_count > 0u
-            ? scene::impostor::kImpostorDemandFlagRequested : 0u;
+        out.header.flags =
+            (scene::impostor::kImpostorDemandWireVersion
+                << scene::impostor::kImpostorDemandWireVersionShift)
+            | (out.header.requested_count > 0u
+                ? scene::impostor::kImpostorDemandFlagRequested : 0u);
     }
 
     bool DemandWordsEqual(const scene::impostor::ImpostorDemandPacket &a,
@@ -1128,25 +1131,33 @@ int main()
                                     const bool packet_read = g3_cull
                                         && g3_cull->GetModelBatchDemandSelectedCount(dslot) == 1u
                                         && g3_cull->ReadbackModelBatchDemandPacket(dslot, 0u, packet);
-                                    GLogInfo("[ImpostorGpuBatchGPU] g3 cold packet read=%d req=%u/%u src=%llu topo=%llu bind=%llu seq=%llu words0=0x%x",
+                                    GLogInfo("[ImpostorGpuBatchGPU] g3 cold packet read=%d req=%u/%u ticket=%llu domain=%llu topo=%llu bind=%llu seq=%llu words0=0x%x",
                                              packet_read ? 1 : 0, packet.header.requested_count,
                                              expected.header.requested_count,
-                                             (unsigned long long)packet.header.source_key,
+                                             (unsigned long long)packet.header.subscription_ticket,
+                                             (unsigned long long)packet.header.producer_domain,
                                              (unsigned long long)packet.header.topology_generation,
                                              (unsigned long long)packet.header.binding_generation,
                                              (unsigned long long)packet.header.sequence_generation,
                                              packet.words[0]);
-                                    ok = Check(cold_read1 && packet_read
-                                            && packet.header.source_key != 0u
+                                    scene::impostor::ImpostorDemandSubscription cold_sub{};
+                                    const bool cold_ticket_ok = g3_cull && packet.header.subscription_ticket != 0u
+                                        && g3_cull->GetModelBatchDemandSubscription(
+                                            packet.header.subscription_ticket, cold_sub);
+                                    ok = Check(cold_read1 && packet_read && cold_ticket_ok
+                                            && cold_sub.producer_domain == packet.header.producer_domain
+                                            && cold_sub.source_id != 0u
+                                            && cold_sub.view_identity == packet.header.view_identity
                                             && packet.header.topology_generation == batch->topology_generation
                                             && packet.header.binding_generation != 0u
+                                            && packet.header.producer_domain != 0u
                                             && packet.header.view_identity != 0u
                                             && packet.header.sequence_generation != 0u
                                             && packet.header.layer_count > 0u
                                             && packet.header.layer_count <= scene::impostor::kImpostorDemandMaxLayers
                                             && expected.header.requested_count > 0u
                                             && DemandWordsEqual(packet, expected),
-                                               "G3 cold all-missing bitmap requests ideal layers within one bounded packet") && ok;
+                                               "G3 cold all-missing bitmap requests ideal layers within one bounded ticket packet") && ok;
 
                                     uint32_t ring_slot = UINT32_MAX;
                                     uint32_t ring_count = 0u;
@@ -1160,11 +1171,20 @@ int main()
                                              (unsigned long long)ring_packet.header.sequence_generation,
                                              ring_packet.header.requested_count);
                                     scene::impostor::ImpostorDemandConsumer consumer;
+                                    scene::impostor::ImpostorDemandSubscription ring_sub{};
+                                    ring_sub.producer_domain = ring_packet.header.producer_domain;
+                                    ring_sub.subscription_ticket = ring_packet.header.subscription_ticket;
+                                    ring_sub.source_id = cold_sub.source_id != 0u ? cold_sub.source_id : 1u;
+                                    ring_sub.topology_generation = ring_packet.header.topology_generation;
+                                    ring_sub.binding_generation = ring_packet.header.binding_generation;
+                                    ring_sub.view_identity = ring_packet.header.view_identity;
+                                    ring_sub.layer_count = ring_packet.header.layer_count;
                                     const bool consumer_ok = ring_read
+                                        && consumer.RegisterSubscription(ring_sub)
                                         && consumer.ApplyRound(&ring_packet, ring_count);
                                     const scene::impostor::ImpostorDemandState *consumed = consumer_ok
-                                        ? consumer.Find(ring_packet.header.source_key,
-                                                        ring_packet.header.view_identity) : nullptr;
+                                        ? consumer.Find(ring_packet.header.producer_domain,
+                                                        ring_packet.header.subscription_ticket) : nullptr;
                                     bool consumed_match = consumed != nullptr;
                                     if (consumed)
                                     {
@@ -1173,7 +1193,8 @@ int main()
                                                 consumed_match = false;
                                     }
                                     ok = Check(ring_read
-                                            && ring_packet.header.source_key == packet.header.source_key
+                                            && ring_packet.header.subscription_ticket == packet.header.subscription_ticket
+                                            && ring_packet.header.producer_domain == packet.header.producer_domain
                                             && ring_packet.header.topology_generation == packet.header.topology_generation
                                             && ring_packet.header.binding_generation == packet.header.binding_generation
                                             && ring_packet.header.view_identity == packet.header.view_identity
@@ -1305,7 +1326,7 @@ int main()
                                             && full_packet.header.layer_count == static_cast<uint32_t>(auto_layer_count)
                                             && DemandWordsEqual(full_packet, full_expected)
                                             && full_packet.header.requested_count == 0u
-                                            && full_packet.header.flags == 0u,
+                                            && full_packet.header.flags == (scene::impostor::kImpostorDemandWireVersion << scene::impostor::kImpostorDemandWireVersionShift),
                                                "G3 fully ready layers request nothing") && ok;
                                 }
 
@@ -2017,7 +2038,7 @@ int main()
                                             const bool packet_read = probe_cull->GetModelBatchDemandSelectedCount(pslot) == 1u
                                                 && probe_cull->ReadbackModelBatchDemandPacket(pslot, 0u, packet);
                                             ok = Check(packet_read && packet.header.requested_count == 0u
-                                                    && packet.header.flags == 0u,
+                                                    && packet.header.flags == (scene::impostor::kImpostorDemandWireVersion << scene::impostor::kImpostorDemandWireVersionShift),
                                                        "G3 nearest-ready all-ready frame emits no demand") && ok;
                                         }
                                         batch->impostor_allow_approximate_views = false;
@@ -2503,7 +2524,7 @@ int main()
                                                             ->ReadbackModelBatchDemandPacket(pslot, 0u, near_packet);
                                                         ok = Check(near_packet_read
                                                                 && near_packet.header.requested_count == 0u
-                                                                && near_packet.header.flags == 0u,
+                                                                && near_packet.header.flags == (scene::impostor::kImpostorDemandWireVersion << scene::impostor::kImpostorDemandWireVersionShift),
                                                                    "G3 near model needs no direction demand") && ok;
                                                     }
                                                     device->WaitIdle();

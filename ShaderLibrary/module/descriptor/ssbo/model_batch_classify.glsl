@@ -28,9 +28,15 @@ const uint MODEL_BATCH_DEMAND_MAX_LAYERS = 2048u;
 const uint MODEL_BATCH_DEMAND_WORD_COUNT = 64u;
 const uint MODEL_BATCH_DEMAND_FLAG_REQUESTED = 1u;
 
+// Wire version 2: the first field is a non-reusable subscription ticket,
+// not a source hash. producer_domain separates independent producers.
+const uint MODEL_BATCH_DEMAND_WIRE_VERSION = 2u;
+const uint MODEL_BATCH_DEMAND_WIRE_VERSION_SHIFT = 16u;
+
 layout(buffer_reference, scalar, buffer_reference_align=16) buffer ModelBatchDemandPacketRef
 {
-    uint64_t source_key;
+    uint64_t subscription_ticket;
+    uint64_t producer_domain;
     uint64_t topology_generation;
     uint64_t binding_generation;
     uint64_t sequence_generation;
@@ -38,9 +44,7 @@ layout(buffer_reference, scalar, buffer_reference_align=16) buffer ModelBatchDem
     uint layer_count;
     uint requested_count;
     uint flags;
-    uint reserved0;
-    uint reserved1;
-    uint reserved2;
+    uint reserved;
     uint words[64];
 };
 

@@ -217,6 +217,15 @@ int main()
             && offsetof(hgl::scene::ModelBatchClassifyParams,command_groups_x)==256u
             && hgl::scene::ModelBatchClassifyParams{}.command_groups_x==1u
             && sizeof(hgl::scene::impostor::ImpostorDemandHeader)==64u
+            && offsetof(hgl::scene::impostor::ImpostorDemandHeader,subscription_ticket)==0u
+            && offsetof(hgl::scene::impostor::ImpostorDemandHeader,producer_domain)==8u
+            && offsetof(hgl::scene::impostor::ImpostorDemandHeader,topology_generation)==16u
+            && offsetof(hgl::scene::impostor::ImpostorDemandHeader,binding_generation)==24u
+            && offsetof(hgl::scene::impostor::ImpostorDemandHeader,sequence_generation)==32u
+            && offsetof(hgl::scene::impostor::ImpostorDemandHeader,view_identity)==40u
+            && offsetof(hgl::scene::impostor::ImpostorDemandHeader,layer_count)==48u
+            && offsetof(hgl::scene::impostor::ImpostorDemandHeader,flags)==56u
+            && hgl::scene::impostor::kImpostorDemandWireVersion==2u
             && sizeof(hgl::scene::impostor::ImpostorDemandPacket)==320u
             && alignof(hgl::scene::impostor::ImpostorDemandPacket)==16u
             && offsetof(hgl::scene::impostor::ImpostorDemandPacket,words)==64u
@@ -415,94 +424,185 @@ int main()
 
     {
         using namespace hgl::scene::impostor;
-        auto make_packet = [](uint64_t source, uint64_t view, uint64_t topology,
-                              uint64_t binding, uint64_t sequence, uint32_t layer,
-                              bool requested) -> ImpostorDemandPacket
+        bool demand_ok = true;
+        auto make_packet = [](uint64_t ticket, uint64_t domain, uint64_t view,
+                              uint64_t topology, uint64_t binding, uint64_t sequence,
+                              uint32_t layer, bool requested) -> ImpostorDemandPacket
         {
             ImpostorDemandPacket packet{};
-            packet.header.source_key = source;
+            packet.header.subscription_ticket = ticket;
+            packet.header.producer_domain = domain;
             packet.header.view_identity = view;
             packet.header.topology_generation = topology;
             packet.header.binding_generation = binding;
             packet.header.sequence_generation = sequence;
             packet.header.layer_count = 64u;
+            packet.header.flags =
+                kImpostorDemandWireVersion << kImpostorDemandWireVersionShift;
             if (requested)
             {
                 packet.words[layer >> 5u] |= 1u << (layer & 31u);
                 packet.header.requested_count = 1u;
-                packet.header.flags = kImpostorDemandFlagRequested;
+                packet.header.flags |= kImpostorDemandFlagRequested;
             }
             return packet;
         };
+        auto make_subscription = [](uint64_t domain, uint64_t ticket, uint64_t source,
+                                    uint64_t view, uint64_t topology, uint64_t binding)
+            -> ImpostorDemandSubscription
+        {
+            ImpostorDemandSubscription sub{};
+            sub.producer_domain = domain;
+            sub.subscription_ticket = ticket;
+            sub.source_id = source;
+            sub.view_identity = view;
+            sub.topology_generation = topology;
+            sub.binding_generation = binding;
+            sub.layer_count = 64u;
+            return sub;
+        };
+
+        ImpostorDemandTicketRegistry registry_a;
+        ImpostorDemandTicketRegistry registry_b;
+        const uint64_t domain_a = registry_a.GetProducerDomain();
+        const uint64_t domain_b = registry_b.GetProducerDomain();
+        ImpostorDemandSubscriptionKey key_a{};
+        key_a.source_id = 900u;
+        key_a.world_identity = 1u;
+        key_a.entity_identity = 10u;
+        key_a.observer_identity = 101u;
+        key_a.topology_generation = 1u;
+        key_a.binding_generation = 1u;
+        key_a.layout_identity = 1u;
+        key_a.layer_count = 64u;
+        ImpostorDemandSubscriptionKey key_b = key_a;
+        key_b.entity_identity = 11u;
+        key_b.binding_generation = 2u;
+        const uint64_t ticket_a = registry_a.GetOrCreate(key_a);
+        const uint64_t ticket_b = registry_a.GetOrCreate(key_b);
+        const uint64_t ticket_a_again = registry_a.GetOrCreate(key_a);
+        ImpostorDemandSubscriptionKey key_c = key_a;
+        key_c.world_identity = 2u;
+        const uint64_t ticket_c = registry_a.GetOrCreate(key_c);
+        demand_ok = Check(domain_a != 0u && domain_b != 0u && domain_a != domain_b
+                && ticket_a != 0u && ticket_b != 0u && ticket_c != 0u
+                && ticket_a != ticket_b && ticket_a != ticket_c && ticket_b != ticket_c
+                && ticket_a_again == ticket_a && registry_a.GetActiveCount() == 3u
+                && registry_a.GetOrCreate(ImpostorDemandSubscriptionKey{}) == 0u,
+                "ticket registry assigns unique stable tickets per full subscription key and producer domain") && demand_ok;
+        uint64_t seq_a1 = 0u, seq_a2 = 0u, seq_b1 = 0u, seq_b2 = 0u;
+        demand_ok = Check(registry_a.NextSequence(ticket_a, seq_a1) && seq_a1 == 1u
+                && registry_a.NextSequence(ticket_a, seq_a2) && seq_a2 == 2u
+                && registry_a.NextSequence(ticket_b, seq_b1) && seq_b1 == 1u
+                && registry_a.NextSequence(ticket_b, seq_b2) && seq_b2 == 2u,
+                "packet sequences advance independently per ticket") && demand_ok;
+        ImpostorDemandSubscription ticket_b_sub{};
+        demand_ok = Check(registry_a.MakeSubscription(ticket_b, ticket_b_sub)
+                && ticket_b_sub.producer_domain == domain_a
+                && ticket_b_sub.subscription_ticket == ticket_b
+                && ticket_b_sub.source_id == key_b.source_id
+                && ticket_b_sub.view_identity == key_b.observer_identity
+                && ticket_b_sub.binding_generation == key_b.binding_generation,
+                "producer ticket resolves to full subscription identity") && demand_ok;
+        demand_ok = Check(registry_a.Release(ticket_a)
+                && !registry_a.Release(ticket_a)
+                && !registry_a.MakeSubscription(ticket_a, ticket_b_sub)
+                && registry_a.MakeSubscription(ticket_b, ticket_b_sub)
+                && registry_a.GetActiveCount() == 2u,
+                "releasing one ticket leaves sibling subscriptions active") && demand_ok;
+        const uint64_t ticket_a_reborn = registry_a.GetOrCreate(key_a);
+        demand_ok = Check(ticket_a_reborn != 0u && ticket_a_reborn != ticket_a
+                && ticket_a_reborn != ticket_b && ticket_a_reborn != ticket_c,
+                "released subscription IDs are never reissued") && demand_ok;
 
         ImpostorDemandConsumer consumer;
-        ImpostorDemandPacket first[2] = {
-            make_packet(11u, 101u, 1u, 1u, 10u, 3u, true),
-            make_packet(22u, 102u, 1u, 1u, 11u, 5u, true) };
-        bool demand_ok = Check(consumer.ApplyRound(first, 2u)
-                && consumer.GetEntryCount() == 2u
-                && consumer.Find(11u, 101u) && consumer.Find(11u, 101u)->IsRequested(3u)
-                && consumer.Find(22u, 102u) && consumer.Find(22u, 102u)->IsRequested(5u),
-                "demand consumer commits a complete first round");
-        ImpostorDemandPacket update[1] = {
-            make_packet(11u, 101u, 1u, 1u, 12u, 4u, true) };
-        demand_ok = Check(consumer.ApplyRound(update, 1u)
-                && consumer.Find(11u, 101u)->header.sequence_generation == 12u
-                && consumer.Find(11u, 101u)->IsRequested(4u)
-                && !consumer.Find(11u, 101u)->IsRequested(3u)
-                && consumer.Find(22u, 102u)->IsRequested(5u),
-                "missing packets preserve older per-source/view demand") && demand_ok;
-        ImpostorDemandPacket empty[1] = {
-            make_packet(11u, 101u, 1u, 1u, 13u, 0u, false) };
-        demand_ok = Check(consumer.ApplyRound(empty, 1u)
-                && consumer.Find(11u, 101u)->header.sequence_generation == 13u
-                && !consumer.Find(11u, 101u)->IsRequested(4u)
-                && consumer.Find(22u, 102u)->IsRequested(5u),
-                "explicit empty packet replaces only its own demand") && demand_ok;
-        ImpostorDemandPacket mixed_bad[2] = {
-            make_packet(11u, 101u, 1u, 1u, 14u, 7u, true),
-            make_packet(22u, 102u, 1u, 1u, 9u, 6u, true) };
-        demand_ok = Check(!consumer.ApplyRound(mixed_bad, 2u)
-                && consumer.Find(11u, 101u)->header.sequence_generation == 13u
-                && consumer.Find(22u, 102u)->header.sequence_generation == 11u,
-                "stale packet rejects the whole round without partial update") && demand_ok;
-        ImpostorDemandPacket duplicate = make_packet(11u, 101u, 1u, 1u, 13u, 8u, true);
-        demand_ok = Check(!consumer.ApplyRound(&duplicate, 1u),
-                "duplicate/out-of-order sequence is rejected") && demand_ok;
-        ImpostorDemandPacket corrupt = make_packet(11u, 101u, 1u, 1u, 20u, 8u, true);
-        corrupt.header.requested_count = 2u;
-        demand_ok = Check(!consumer.ApplyRound(&corrupt, 1u)
-                && consumer.Find(11u, 101u)->header.sequence_generation == 13u,
-                "corrupt bitmap/header rejects the round") && demand_ok;
-        demand_ok = Check(consumer.InvalidateSource(11u)
-                && consumer.Find(11u, 101u) == nullptr
-                && consumer.Find(22u, 102u) != nullptr,
-                "source invalidation removes only that source") && demand_ok;
-        ImpostorDemandPacket old_after_invalidate =
-            make_packet(11u, 101u, 1u, 1u, 13u, 3u, true);
-        demand_ok = Check(!consumer.ApplyRound(&old_after_invalidate, 1u)
-                && consumer.Find(11u, 101u) == nullptr,
-                "invalidated old sequence cannot resurrect demand") && demand_ok;
-        ImpostorDemandPacket newer_after_invalidate =
-            make_packet(11u, 101u, 1u, 1u, 14u, 3u, true);
-        demand_ok = Check(consumer.ApplyRound(&newer_after_invalidate, 1u)
-                && consumer.Find(11u, 101u) != nullptr,
-                "new sequence after invalidation is accepted") && demand_ok;
+        const uint64_t domain_d = domain_b + 1000u;
+        demand_ok = Check(consumer.RegisterSubscription(make_subscription(
+                        domain_a, ticket_b, 900u, 101u, 1u, 2u))
+                && consumer.RegisterSubscription(make_subscription(
+                        domain_a, ticket_c, 900u, 101u, 1u, 1u))
+                && consumer.RegisterSubscription(make_subscription(
+                        domain_d, ticket_b, 900u, 101u, 1u, 2u))
+                && consumer.GetEntryCount() == 3u
+                && !consumer.RegisterSubscription(make_subscription(
+                        domain_a, ticket_b, 900u, 101u, 1u, 2u)),
+                "consumer registers same source/view under distinct tickets and producer domains") && demand_ok;
 
-        ImpostorDemandPacket multi_view[3] = {
-            make_packet(11u, 101u, 1u, 1u, 20u, 1u, true),
-            make_packet(11u, 201u, 1u, 1u, 21u, 2u, true),
-            make_packet(22u, 102u, 1u, 1u, 22u, 5u, true) };
-        ImpostorDemandPacket moved_source =
-            make_packet(11u, 101u, 1u, 2u, 23u, 9u, true);
-        demand_ok = Check(consumer.ApplyRound(multi_view, 3u)
-                && consumer.ApplyRound(&moved_source, 1u)
-                && consumer.Find(11u, 101u)->header.binding_generation == 2u
-                && consumer.Find(11u, 101u)->IsRequested(9u)
-                && consumer.Find(11u, 201u) == nullptr
-                && consumer.Find(22u, 102u) != nullptr
-                && consumer.Find(22u, 102u)->header.binding_generation == 1u,
-                "content move invalidates only that source's old version") && demand_ok;
+        ImpostorDemandPacket first[3] = {
+            make_packet(ticket_b, domain_a, 101u, 1u, 2u, 1u, 3u, true),
+            make_packet(ticket_c, domain_a, 101u, 1u, 1u, 1u, 5u, true),
+            make_packet(ticket_b, domain_d, 101u, 1u, 2u, 1u, 7u, true) };
+        demand_ok = Check(consumer.ApplyRound(first, 3u)
+                && consumer.Find(domain_a, ticket_b)->IsRequested(3u)
+                && consumer.Find(domain_a, ticket_c)->IsRequested(5u)
+                && consumer.Find(domain_d, ticket_b)->IsRequested(7u),
+                "same-source/view batches and same numeric ticket in another domain update independently") && demand_ok;
+        ImpostorDemandPacket update[1] = {
+            make_packet(ticket_b, domain_a, 101u, 1u, 2u, 2u, 4u, true) };
+        demand_ok = Check(consumer.ApplyRound(update, 1u)
+                && consumer.Find(domain_a, ticket_b)->header.sequence_generation == 2u
+                && consumer.Find(domain_a, ticket_b)->IsRequested(4u)
+                && !consumer.Find(domain_a, ticket_b)->IsRequested(3u)
+                && consumer.Find(domain_a, ticket_c)->IsRequested(5u)
+                && consumer.Find(domain_d, ticket_b)->IsRequested(7u),
+                "missing packets preserve older per-ticket demand") && demand_ok;
+        ImpostorDemandPacket empty[1] = {
+            make_packet(ticket_b, domain_a, 101u, 1u, 2u, 3u, 0u, false) };
+        demand_ok = Check(consumer.ApplyRound(empty, 1u)
+                && consumer.Find(domain_a, ticket_b)->header.sequence_generation == 3u
+                && !consumer.Find(domain_a, ticket_b)->IsRequested(4u)
+                && consumer.Find(domain_a, ticket_c)->IsRequested(5u)
+                && consumer.Find(domain_d, ticket_b)->IsRequested(7u),
+                "explicit empty packet clears only its own ticket demand") && demand_ok;
+        ImpostorDemandPacket mixed_bad[2] = {
+            make_packet(ticket_b, domain_a, 101u, 1u, 2u, 5u, 9u, true),
+            make_packet(ticket_c, domain_a, 101u, 99u, 1u, 2u, 6u, true) };
+        demand_ok = Check(!consumer.ApplyRound(mixed_bad, 2u)
+                && consumer.Find(domain_a, ticket_b)->header.sequence_generation == 3u
+                && consumer.Find(domain_a, ticket_c)->header.sequence_generation == 1u,
+                "identity mismatch rejects the whole round without partial update") && demand_ok;
+        ImpostorDemandPacket duplicate[2] = {
+            make_packet(ticket_b, domain_a, 101u, 1u, 2u, 4u, 8u, true),
+            make_packet(ticket_b, domain_a, 101u, 1u, 2u, 5u, 7u, true) };
+        demand_ok = Check(!consumer.ApplyRound(duplicate, 2u)
+                && consumer.Find(domain_a, ticket_b)->header.sequence_generation == 3u,
+                "duplicate ticket packets reject the round") && demand_ok;
+        ImpostorDemandPacket stale = make_packet(ticket_b, domain_a, 101u, 1u, 2u, 3u, 8u, true);
+        demand_ok = Check(!consumer.ApplyRound(&stale, 1u),
+                "duplicate/out-of-order sequence per ticket is rejected") && demand_ok;
+        ImpostorDemandPacket old_wire = make_packet(ticket_b, domain_a, 101u, 1u, 2u, 7u, 8u, true);
+        old_wire.header.flags = kImpostorDemandFlagRequested;
+        ImpostorDemandPacket corrupt = make_packet(ticket_b, domain_a, 101u, 1u, 2u, 7u, 8u, true);
+        corrupt.header.requested_count = 2u;
+        ImpostorDemandPacket unknown_ticket = make_packet(ticket_a, domain_a, 101u, 1u, 1u, 1u, 8u, true);
+        demand_ok = Check(!consumer.ApplyRound(&old_wire, 1u)
+                && !consumer.ApplyRound(&corrupt, 1u)
+                && !consumer.ApplyRound(&unknown_ticket, 1u)
+                && consumer.Find(domain_a, ticket_b)->header.sequence_generation == 3u,
+                "unversioned wire, corrupt bitmap and unknown tickets are rejected") && demand_ok;
+        demand_ok = Check(consumer.UnregisterSubscription(domain_a, ticket_b)
+                && consumer.Find(domain_a, ticket_b) == nullptr
+                && consumer.Find(domain_a, ticket_c) != nullptr
+                && consumer.Find(domain_d, ticket_b) != nullptr,
+                "ticket cancellation removes only that subscription") && demand_ok;
+        ImpostorDemandPacket late_canceled =
+            make_packet(ticket_b, domain_a, 101u, 1u, 2u, 100u, 3u, true);
+        demand_ok = Check(!consumer.ApplyRound(&late_canceled, 1u)
+                && consumer.Find(domain_a, ticket_b) == nullptr
+                && !consumer.RegisterSubscription(make_subscription(
+                        domain_a, ticket_b, 900u, 101u, 1u, 2u)),
+                "late higher-sequence packet or re-registration cannot resurrect a canceled ticket") && demand_ok;
+        ImpostorDemandPacket fresh_ticket = make_packet(ticket_a_reborn, domain_a, 101u, 1u, 1u, 1u, 2u, true);
+        demand_ok = Check(consumer.RegisterSubscription(make_subscription(
+                        domain_a, ticket_a_reborn, 900u, 101u, 1u, 1u))
+                && consumer.ApplyRound(&fresh_ticket, 1u)
+                && consumer.Find(domain_a, ticket_a_reborn)->IsRequested(2u),
+                "new ticket for the same source/view starts with its own sequence domain") && demand_ok;
+        demand_ok = Check(consumer.UnregisterSource(domain_a, 900u) == 2u
+                && consumer.Find(domain_a, ticket_c) == nullptr
+                && consumer.Find(domain_a, ticket_a_reborn) == nullptr
+                && consumer.Find(domain_d, ticket_b) != nullptr,
+                "source cancellation removes only that domain/source tickets") && demand_ok;
         if (!Check(demand_ok, "demand consumer transaction contract"))
             return 1;
         GLogInfo("[TestCullOutputStreamContract] demand consumer round/invalidation checks passed");

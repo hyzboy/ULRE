@@ -792,9 +792,12 @@ namespace hgl::ecs
                 if (auto_source && state.auto_direction_spec_key != 0u
                  && params.layout_view_count > 0u)
                 {
-                    demand.source_key = state.auto_direction_spec_key;
-                    demand.binding_generation = static_cast<uint64_t>(state.binding_generation)
-                        | (static_cast<uint64_t>(state.snapshot_generation) << 32u);
+                    demand.source_id = state.auto_direction_spec_key;
+                    demand.binding_generation = static_cast<uint64_t>(state.binding_generation);
+                    demand.entity_identity = static_cast<uint64_t>(eid.index)
+                        | (static_cast<uint64_t>(eid.generation) << 32u);
+                    demand.layout_identity = static_cast<uint64_t>(
+                        state.auto_direction_state.GetLayoutVersion());
                     demand.layer_count = params.layout_view_count;
                     demand_ptr = &demand;
                 }

@@ -33,6 +33,7 @@
 #include <hgl/vk/CommandBuffer.h>
 #include <hgl/vk/Device.h>
 #include <hgl/vk/buffer/BufferPolicy.h>
+#include <hgl/vk/buffer/DeviceMemory.h>
 #include <hgl/vk/VKBufferReadback.h>
 #include <hgl/vk/VKBindlessTextureManager.h>
 #include <hgl/vk/VKTexture.h>
@@ -317,11 +318,9 @@ namespace hgl::ecs
         model_batch_demand_addr_ = 0;
         for (uint32_t s = 0u; s < kCullSubmissionSlots; ++s)
             model_batch_demand_selected_[s] = 0u;
-        if (model_batch_demand_feedback_buffer_)
-        {
-            vk::BufferLifecycleAccess::Destroy(model_batch_demand_feedback_buffer_);
-            model_batch_demand_feedback_buffer_ = nullptr;
-        }
+        retire_buffer(model_batch_demand_feedback_buffer_,
+                      model_batch_demand_feedback_handle_,
+                      "model-batch-demand-feedback");
         for (ModelBatchDemandFeedbackSlot &slot : model_batch_demand_feedback_slots_)
             slot = ModelBatchDemandFeedbackSlot{};
         model_batch_demand_feedback_recording_slot_ = UINT32_MAX;
@@ -336,6 +335,8 @@ namespace hgl::ecs
             model_batch_classify_requests_[p].Clear();
             model_batch_gpu_bindings_[p].Clear();
         }
+        model_batch_demand_bindings_.Clear();
+        model_batch_demand_tickets_.Clear();
         model_batch_decision_addr_ = 0;
         model_batch_row_addr_ = 0;
         model_batch_command_addr_ = 0;
@@ -671,6 +672,65 @@ namespace hgl::ecs
         return true;
     }
 
+    void GPUCullSystem::ReleaseModelBatchDemandBinding(const uint32_t pass_index,
+                                                       const uint32_t entity_index)
+    {
+        for (int i = model_batch_demand_bindings_.GetCount() - 1; i >= 0; --i)
+        {
+            ModelBatchDemandBinding &binding = model_batch_demand_bindings_[i];
+            if (binding.pass != pass_index || binding.entity != entity_index)
+                continue;
+            model_batch_demand_tickets_.Release(binding.ticket);
+            model_batch_demand_bindings_.Delete(i, 1);
+        }
+    }
+
+    bool GPUCullSystem::ReleaseModelBatchDemandTicket(const uint64_t ticket)
+    {
+        if (ticket == 0u || !model_batch_demand_tickets_.Release(ticket))
+            return false;
+        for (int i = model_batch_demand_bindings_.GetCount() - 1; i >= 0; --i)
+            if (model_batch_demand_bindings_[i].ticket == ticket)
+                model_batch_demand_bindings_.Delete(i, 1);
+        return true;
+    }
+
+    bool GPUCullSystem::AcquireModelBatchDemandTicket(
+        const uint32_t pass_index, const uint32_t entity_index,
+        const scene::impostor::ImpostorDemandSubscriptionKey &key,
+        uint64_t &out_ticket)
+    {
+        out_ticket = 0u;
+        for (int i = 0; i < model_batch_demand_bindings_.GetCount(); ++i)
+        {
+            const ModelBatchDemandBinding &binding = model_batch_demand_bindings_[i];
+            if (binding.pass != pass_index || binding.entity != entity_index)
+                continue;
+            if (binding.key == key)
+            {
+                scene::impostor::ImpostorDemandSubscriptionKey live{};
+                if (model_batch_demand_tickets_.Find(binding.ticket, live))
+                {
+                    out_ticket = binding.ticket;
+                    return true;
+                }
+            }
+            ReleaseModelBatchDemandBinding(pass_index, entity_index);
+            break;
+        }
+        const uint64_t ticket = model_batch_demand_tickets_.GetOrCreate(key);
+        if (ticket == 0u)
+            return false;
+        ModelBatchDemandBinding binding{};
+        binding.pass = pass_index;
+        binding.entity = entity_index;
+        binding.key = key;
+        binding.ticket = ticket;
+        model_batch_demand_bindings_.Add(binding);
+        out_ticket = ticket;
+        return true;
+    }
+
     bool GPUCullSystem::SetModelBatchClassifyParams(const uint32_t pass_index, const uint32_t entity_index,
                                                     const scene::ModelBatchClassifyParams &params,
                                                     const uint32_t *ready_bitmap_words,
@@ -767,13 +827,35 @@ namespace hgl::ecs
         req.view_meta_handle = view_meta_handle;
         req.entity_index = entity_index;
         req.pass = pass_index;
-        if (demand && demand->source_key != 0u && demand->layer_count > 0u
-         && p.layout_view_count > 0u && p.view_identity != 0u
-         && p.topology_generation != 0u && pass_index == 0u)
+        if (demand && demand->source_id != 0u && demand->binding_generation != 0u
+         && demand->layer_count > 0u && p.layout_view_count > 0u
+         && p.view_identity != 0u && p.topology_generation != 0u && pass_index == 0u)
         {
-            req.demand = *demand;
-            req.demand_enabled = true;
+            scene::impostor::ImpostorDemandSubscriptionKey key{};
+            key.source_id = demand->source_id;
+            key.world_identity = context_
+                ? static_cast<uint64_t>(reinterpret_cast<uintptr_t>(context_)) : 1u;
+            key.entity_identity = demand->entity_identity != 0u
+                ? demand->entity_identity : static_cast<uint64_t>(entity_index) + 1u;
+            key.observer_identity = p.view_identity;
+            key.topology_generation = p.topology_generation;
+            key.binding_generation = demand->binding_generation;
+            key.layout_identity = demand->layout_identity;
+            key.layer_count = demand->layer_count < p.layout_view_count
+                ? demand->layer_count : p.layout_view_count;
+            if (key.layer_count > scene::impostor::kImpostorDemandMaxLayers)
+                key.layer_count = scene::impostor::kImpostorDemandMaxLayers;
+            key.route_subset = pass_index;
+            uint64_t ticket = 0u;
+            if (AcquireModelBatchDemandTicket(pass_index, entity_index, key, ticket))
+            {
+                req.demand = *demand;
+                req.demand_ticket = ticket;
+                req.demand_enabled = true;
+            }
         }
+        else if (pass_index == 0u)
+            ReleaseModelBatchDemandBinding(pass_index, entity_index);
         if (ready_bitmap_words)
         {
             if (p.layout_view_count == 0u || p.layout_view_count > scene::impostor::kImpostorReadyBitmapBitCount
@@ -2224,6 +2306,14 @@ namespace hgl::ecs
                 vk::BufferAllocPolicy::CPUVisible, vk::SharingMode::Exclusive,
                 vk::BufferUpdateClass::Default);
             if (!model_batch_demand_feedback_buffer_) return false;
+            model_batch_demand_feedback_handle_ =
+                buffer_manager_->RegisterDeviceBuffer(model_batch_demand_feedback_buffer_);
+            if (!model_batch_demand_feedback_handle_.IsValid())
+            {
+                vk::BufferLifecycleAccess::Destroy(model_batch_demand_feedback_buffer_);
+                model_batch_demand_feedback_buffer_ = nullptr;
+                return false;
+            }
             for (ModelBatchDemandFeedbackSlot &feedback_slot : model_batch_demand_feedback_slots_)
                 feedback_slot = ModelBatchDemandFeedbackSlot{};
             model_batch_demand_feedback_recording_slot_ = UINT32_MAX;
@@ -2660,6 +2750,8 @@ namespace hgl::ecs
             static_cast<int>(scene::kModelExpansionBatchDescCount))
             model_batch_gpu_bindings_[pass_index][static_cast<int>(entity_index)] =
                 ModelBatchGpuBinding{};
+        if (pass_index == 0u)
+            ReleaseModelBatchDemandBinding(pass_index, entity_index);
         return true;
     }
 
@@ -3104,100 +3196,54 @@ namespace hgl::ecs
             return false;
         std::memset(dst, 0, size_t(slot_bytes));
 
-        struct DemandGroupKey
-        {
-            uint64_t source_key = 0u;
-            uint64_t topology_generation = 0u;
-            uint64_t binding_generation = 0u;
-            uint64_t view_identity = 0u;
-            uint32_t layer_count = 0u;
-        };
-        ValueArray<DemandGroupKey> groups;
-        ValueArray<uint32_t> request_group;
+        ValueArray<uint32_t> eligible;
         for (int i = 0; i < requests.GetCount(); ++i)
         {
-            ModelBatchClassifyRequest &req = requests[i];
-            if (!req.demand_enabled || req.demand.source_key == 0u
-             || req.demand.layer_count == 0u)
-                continue;
-            DemandGroupKey key{};
-            key.source_key = req.demand.source_key;
-            key.topology_generation = req.params.topology_generation;
-            key.binding_generation = req.demand.binding_generation;
-            key.view_identity = req.params.view_identity;
-            key.layer_count = req.params.layout_view_count;
-            if (req.demand.layer_count < key.layer_count)
-                key.layer_count = req.demand.layer_count;
-            if (key.layer_count > scene::impostor::kImpostorDemandMaxLayers)
-                key.layer_count = scene::impostor::kImpostorDemandMaxLayers;
-            uint32_t group = UINT32_MAX;
-            for (int g = 0; g < groups.GetCount(); ++g)
-            {
-                const DemandGroupKey &candidate = groups[g];
-                if (candidate.source_key == key.source_key
-                 && candidate.topology_generation == key.topology_generation
-                 && candidate.binding_generation == key.binding_generation
-                 && candidate.view_identity == key.view_identity
-                 && candidate.layer_count == key.layer_count)
-                {
-                    group = static_cast<uint32_t>(g);
-                    break;
-                }
-            }
-            if (group == UINT32_MAX)
-            {
-                group = static_cast<uint32_t>(groups.GetCount());
-                groups.Add(key);
-            }
-            request_group.Add(group);
+            const ModelBatchClassifyRequest &req = requests[i];
+            if (req.demand_enabled && req.demand_ticket != 0u)
+                eligible.Add(static_cast<uint32_t>(i));
         }
 
-        const uint32_t group_count = static_cast<uint32_t>(groups.GetCount());
+        const uint32_t eligible_count = static_cast<uint32_t>(eligible.GetCount());
         const scene::impostor::ImpostorDemandSlotPlan plan =
-            scene::impostor::PlanImpostorDemandSlots(group_count, model_batch_demand_rotation_);
-        const uint32_t selected = plan.count;
-        const uint32_t start = plan.start;
+            scene::impostor::PlanImpostorDemandSlots(eligible_count, model_batch_demand_rotation_);
         model_batch_demand_rotation_ = plan.next_rotation;
 
-        const uint32_t slot_bytes_u32 = scene::impostor::kImpostorDemandPacketBytes;
-        uint32_t slot_group[scene::impostor::kImpostorDemandMaxPackets] = {};
-        for (uint32_t k = 0u; k < selected; ++k)
+        const uint32_t packet_bytes = scene::impostor::kImpostorDemandPacketBytes;
+        const uint64_t producer_domain = model_batch_demand_tickets_.GetProducerDomain();
+        uint32_t selected = 0u;
+        for (uint32_t k = 0u; k < plan.count; ++k)
         {
-            const uint32_t group_index = (start + k) % group_count;
-            slot_group[k] = group_index;
-            const DemandGroupKey &key = groups[static_cast<int>(group_index)];
-            const uint64_t packet_addr = model_batch_demand_addr_
-                + VkDeviceSize(slot) * slot_bytes + VkDeviceSize(k) * slot_bytes_u32;
-            scene::impostor::ImpostorDemandPacket packet{};
-            packet.header.source_key = key.source_key;
-            packet.header.topology_generation = key.topology_generation;
-            packet.header.binding_generation = key.binding_generation;
-            ++model_batch_demand_sequence_;
-            if (model_batch_demand_sequence_ == 0u)
-                model_batch_demand_sequence_ = 1u;
-            packet.header.sequence_generation = model_batch_demand_sequence_;
-            packet.header.view_identity = key.view_identity;
-            packet.header.layer_count = key.layer_count;
-            std::memcpy(static_cast<uint8_t *>(dst) + VkDeviceSize(k) * slot_bytes_u32,
-                        &packet, sizeof(packet));
-        }
-        uint32_t eligible_cursor = 0u;
-        for (int i = 0; i < requests.GetCount(); ++i)
-        {
-            ModelBatchClassifyRequest &req = requests[i];
-            if (!req.demand_enabled || req.demand.source_key == 0u
-             || req.demand.layer_count == 0u)
+            ModelBatchClassifyRequest &req =
+                requests[static_cast<int>(eligible[static_cast<int>((plan.start + k) % eligible_count)])];
+            uint64_t sequence = 0u;
+            if (!model_batch_demand_tickets_.NextSequence(req.demand_ticket, sequence))
                 continue;
-            const uint32_t group_index = request_group[static_cast<int>(eligible_cursor++)];
-            for (uint32_t k = 0u; k < selected; ++k)
-            {
-                if (slot_group[k] != group_index)
-                    continue;
-                req.demand_addr = model_batch_demand_addr_
-                    + VkDeviceSize(slot) * slot_bytes
-                    + VkDeviceSize(k) * slot_bytes_u32;
-                break;
-            }
+            uint32_t layer_count = req.demand.layer_count < req.params.layout_view_count
+                ? req.demand.layer_count : req.params.layout_view_count;
+            if (layer_count > scene::impostor::kImpostorDemandMaxLayers)
+                layer_count = scene::impostor::kImpostorDemandMaxLayers;
+            if (layer_count == 0u)
+                continue;
+            scene::impostor::ImpostorDemandPacket packet{};
+            packet.header.subscription_ticket = req.demand_ticket;
+            packet.header.producer_domain = producer_domain;
+            packet.header.topology_generation = req.params.topology_generation;
+            packet.header.binding_generation = req.demand.binding_generation;
+            packet.header.sequence_generation = sequence;
+            packet.header.view_identity = req.params.view_identity;
+            packet.header.layer_count = layer_count;
+            packet.header.requested_count = 0u;
+            packet.header.flags =
+                scene::impostor::kImpostorDemandWireVersion
+                << scene::impostor::kImpostorDemandWireVersionShift;
+            packet.header.reserved = 0u;
+            const uint64_t packet_addr = model_batch_demand_addr_
+                + VkDeviceSize(slot) * slot_bytes + VkDeviceSize(selected) * packet_bytes;
+            std::memcpy(static_cast<uint8_t *>(dst) + VkDeviceSize(selected) * packet_bytes,
+                        &packet, sizeof(packet));
+            req.demand_addr = packet_addr;
+            ++selected;
         }
         buffer_manager_->UnmapDeviceBuffer(model_batch_demand_handle_);
         model_batch_demand_selected_[slot] = selected;
@@ -3565,6 +3611,16 @@ namespace hgl::ecs
         void *mapped = gpu->Map(offset, sizeof(out));
         if (!mapped)
             return false;
+        // CPUVisible is allocated HOST_COHERENT; still request an explicit
+        // invalidate so non-coherent implementations remain covered.
+        if (auto *memory = model_batch_demand_feedback_buffer_->GetMemory())
+        {
+            if (!memory->InvalidateMapped())
+            {
+                gpu->Unmap();
+                return false;
+            }
+        }
         std::memcpy(&out, mapped, sizeof(out));
         gpu->Unmap();
         return true;
@@ -3685,8 +3741,13 @@ namespace hgl::ecs
             InvalidateModelBatchPassExtensions(pass);
             return false;
         }
+        bool demand_write_recorded = false;
         if (model_batch_demand_selected_[slot] > 0u && model_batch_demand_handle_.IsValid())
-            RecordComputeUse(cmd, buffer_manager_, model_batch_demand_handle_, vk::ResourceUsage::Write);
+        {
+            const vk::FrameDiag demand_write_diag =
+                RecordComputeUse(cmd, buffer_manager_, model_batch_demand_handle_, vk::ResourceUsage::Write);
+            demand_write_recorded = demand_write_diag.Ok();
+        }
 
         const VkDeviceSize params_slot_bytes =
             VkDeviceSize(scene::kModelBatchGpuMaxClassifyBatches)
@@ -3748,8 +3809,10 @@ namespace hgl::ecs
         // C5c2/G3: copy only the bounded demand header+bitmap into a host-visible
         // ring slot, with explicit compute→transfer and transfer→host visibility.
         if (pass == 0u && model_batch_demand_selected_[slot] > 0u
+         && demand_write_recorded
          && model_batch_demand_buffer_ && model_batch_demand_handle_.IsValid()
-         && model_batch_demand_feedback_buffer_)
+         && model_batch_demand_feedback_buffer_
+         && model_batch_demand_feedback_handle_.IsValid())
         {
             if (model_batch_demand_feedback_recording_slot_ != UINT32_MAX)
                 CancelModelBatchDemandFeedbackSubmission();
@@ -3768,20 +3831,50 @@ namespace hgl::ecs
                 ModelBatchDemandFeedbackSlot &feedback =
                     model_batch_demand_feedback_slots_[ring_slot];
                 feedback = ModelBatchDemandFeedbackSlot{};
-                feedback.state = DemandFeedbackSlotState::Recording;
-                feedback.packet_count = model_batch_demand_selected_[slot];
-                model_batch_demand_feedback_recording_slot_ = ring_slot;
-
-                const VkBuffer demand_vk = buffer_manager_->GetDeviceVkBuffer(model_batch_demand_handle_);
-                const VkBuffer ring_vk = model_batch_demand_feedback_buffer_->GetBuffer();
-                const VkDeviceSize bytes = VkDeviceSize(feedback.packet_count)
+                const uint32_t packet_count = model_batch_demand_selected_[slot];
+                const VkDeviceSize bytes = VkDeviceSize(packet_count)
                     * sizeof(scene::impostor::ImpostorDemandPacket);
                 const VkDeviceSize src_offset =
                     VkDeviceSize(slot) * VkDeviceSize(scene::impostor::kImpostorDemandFrameBytes);
                 const VkDeviceSize dst_offset =
                     VkDeviceSize(ring_slot) * VkDeviceSize(scene::impostor::kImpostorDemandFrameBytes);
-                if (demand_vk != VK_NULL_HANDLE && ring_vk != VK_NULL_HANDLE)
+                const VkBuffer demand_vk = buffer_manager_->GetDeviceVkBuffer(model_batch_demand_handle_);
+                const VkBuffer ring_vk = buffer_manager_->GetDeviceVkBuffer(model_batch_demand_feedback_handle_);
+                vk::BufferBorrow demand_borrow =
+                    buffer_manager_->BorrowDeviceBuffer(model_batch_demand_handle_);
+                vk::BufferBorrow ring_borrow =
+                    buffer_manager_->BorrowDeviceBuffer(model_batch_demand_feedback_handle_);
+                bool uses_ok = demand_vk != VK_NULL_HANDLE && ring_vk != VK_NULL_HANDLE
+                    && static_cast<bool>(demand_borrow) && static_cast<bool>(ring_borrow);
+                if (uses_ok)
                 {
+                    vk::ResourceLease source_read_lease;
+                    const vk::FrameDiag read_diag = cmd->RecordConsumerReadUse(
+                        demand_borrow->GetResourceIdentity(), source_read_lease);
+                    if (!read_diag.Ok() && read_diag.status != vk::FrameSubmitStatus::Already)
+                        uses_ok = false;
+                }
+                if (uses_ok)
+                {
+                    vk::ResourceLease ring_write_lease;
+                    const vk::FrameDiag write_diag = cmd->RecordResourceUse(
+                        ring_borrow->GetResourceIdentity(),
+                        vk::ResourceUsage::Write, ring_write_lease);
+                    if (!write_diag.Ok())
+                        uses_ok = false;
+                }
+                if (!uses_ok)
+                {
+                    feedback = ModelBatchDemandFeedbackSlot{};
+                    if (model_batch_demand_feedback_recording_slot_ == ring_slot)
+                        model_batch_demand_feedback_recording_slot_ = UINT32_MAX;
+                    MLogWarningF(ECSCull, "[GPUCullSystem] demand feedback use registration refused; feedback canceled without affecting classify");
+                }
+                else
+                {
+                    feedback.state = DemandFeedbackSlotState::Recording;
+                    feedback.packet_count = packet_count;
+                    model_batch_demand_feedback_recording_slot_ = ring_slot;
                     cmd->BufferMemoryBarrier2(
                         demand_vk,
                         VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
@@ -3802,8 +3895,6 @@ namespace hgl::ecs
                         VK_ACCESS_2_HOST_READ_BIT,
                         dst_offset, bytes);
                 }
-                else
-                    CancelModelBatchDemandFeedbackSubmission();
             }
         }
         model_batch_history_commit_ready_[pass] = true;
