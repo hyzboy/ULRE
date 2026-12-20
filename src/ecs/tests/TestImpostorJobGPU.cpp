@@ -500,6 +500,27 @@ int main()
                     && coordinator->GetSubscriptionCount() == 3u,
                        "G5/G6 color and shadow subscriptions share one registry source and context job") && ok;
 
+            ImpostorSharedSourceReason duplicate_reason = ImpostorSharedSourceReason::InvalidOwner;
+            const uint64_t duplicate_shared = coordinator->Subscribe(
+                1u, 1001u, coord_source, 4u, &duplicate_reason);
+            ImpostorSharedSourceRequest conflicting_source = coord_source;
+            conflicting_source.generate.model_uri =
+                "pack(res):FlightHelmet.ModelAsset/Other.model";
+            ImpostorSharedSourceReason source_conflict_reason = ImpostorSharedSourceReason::None;
+            const uint64_t source_conflict = coordinator->Subscribe(
+                1u, 1001u, conflicting_source, 4u, &source_conflict_reason);
+            ImpostorSharedSourceReason layer_conflict_reason = ImpostorSharedSourceReason::None;
+            const uint64_t layer_conflict = coordinator->Subscribe(
+                1u, 1001u, coord_source, 2u, &layer_conflict_reason);
+            ok = Check(duplicate_shared == shared_a
+                    && duplicate_reason == ImpostorSharedSourceReason::None
+                    && source_conflict == 0u
+                    && source_conflict_reason == ImpostorSharedSourceReason::SubscriptionConflict
+                    && layer_conflict == 0u
+                    && layer_conflict_reason == ImpostorSharedSourceReason::SubscriptionConflict
+                    && coordinator->GetSubscriptionCount() == 3u,
+                       "R9 duplicate ticket accepts only identical normalized source and layer count") && ok;
+
             uint32_t words[kImpostorDemandWordCount] = {};
             words[0] = (1u << 0u) | (1u << 1u);
             ok = Check(coordinator->SetSubscriptionDemand(1u, 1001u, words, 4u),

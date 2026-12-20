@@ -23,6 +23,7 @@ namespace hgl::scene::impostor
         InvalidSnapshot,
         MissingAssetUri,
         InvalidGenerateRequest,
+        SubscriptionConflict,
     };
 
     struct ImpostorSharedSourceRequest
@@ -62,6 +63,10 @@ namespace hgl::scene::impostor
         uint64_t FindOrRegister(const ImpostorSharedSourceRequest &request,
                                 ImpostorSharedSourceReason *out_reason = nullptr);
         const ImpostorSharedSourceRecord *Find(uint64_t shared_id) const;
+        /// True when the request (after normalization) has the same source
+        /// identity as the existing record; used to reject conflicting reuse of
+        /// a producer's subscription ticket.
+        bool MatchesRequest(uint64_t shared_id, const ImpostorSharedSourceRequest &request) const;
         /// 为烘焙 URI/自动源发布新快照版本；同一快照幂等，不改变共享源身份。
         /// 替换记录引用不会立即释放旧快照：已有消费者持有的 SharedPtr 继续保活。
         bool PublishSnapshot(uint64_t shared_id, const SharedPtr<ImpostorSnapshot> &snapshot);

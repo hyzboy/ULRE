@@ -72,6 +72,13 @@ namespace hgl::ecs
         bool GetAutoSourceInput(const EntityID entity,
                                 scene::impostor::ImpostorAutoSourceInput &out_input) const;
         const scene::impostor::ImpostorDirectionState *GetAutoDirectionState(const EntityID entity) const;
+        /// Per-build-system producer domain used for live demand subscriptions.
+        uint64_t GetDemandProducerDomain() const { return demand_producer_domain_; }
+        /// Diagnostic: current live demand binding for one entity, if any.
+        bool GetDemandSubscription(const EntityID entity,
+                                   uint64_t &out_domain,
+                                   uint64_t &out_ticket,
+                                   uint64_t &out_shared_id) const;
         /// 接入已完成的视图就绪集合：冷启动/部分就绪/全部就绪按版本原子切换。
         bool PublishAutoSourceViews(const EntityID entity,
                                     const scene::impostor::ImpostorGenerateSpec &spec,
@@ -152,6 +159,7 @@ namespace hgl::ecs
                                InstanceRenderPipeline *pipeline, uint32_t needed);
 
         ManagedArray<BatchState> states_;
+        uint64_t demand_producer_domain_ = 0u;
         RenderPipelineBase *GetPipeline(ECSContext *context) override;
         void OnBuild(RenderPipelineBase *pipeline) override;
     };

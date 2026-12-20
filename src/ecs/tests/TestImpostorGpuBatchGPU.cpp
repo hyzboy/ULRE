@@ -3001,10 +3001,13 @@ int main()
                                         scene::GlobalSSBOType::ModelTemplatePool,
                                         template_id, auto_tpl_mod),
                                                "template bounds re-apply (live auto)") && ok;
-                                    const uint64_t live_domain = 0x4D425C4F4C4F52ull;
-                                    const uint64_t live_ticket =
-                                        static_cast<uint64_t>(batch_eid.index)
-                                        | (static_cast<uint64_t>(batch_eid.generation) << 32u);
+                                    const uint64_t live_domain = batch_system->GetDemandProducerDomain();
+                                    ModelBatchBuildSystem other_domain_probe("I42DemandDomainProbe");
+                                    ok = Check(live_domain != 0u
+                                            && other_domain_probe.GetDemandProducerDomain() != 0u
+                                            && other_domain_probe.GetDemandProducerDomain() != live_domain,
+                                               "R9 each ModelBatchBuildSystem owns a distinct demand producer domain") && ok;
+                                    uint64_t live_ticket = 0u;
                                     bool first_model = false;
                                     bool published_ready = false;
                                     bool decision_impostor = false;
@@ -3020,10 +3023,18 @@ int main()
                                         if (scene::impostor::ImpostorDemandCoordinator *coord =
                                                 graphics->PeekImpostorDemandCoordinator())
                                         {
-                                            live_shared = coord->FindSubscriptionSharedSource(
-                                                live_domain, live_ticket);
-                                            live_job = coord->FindSubscriptionJob(
-                                                live_domain, live_ticket);
+                                            uint64_t subscription_domain = 0u;
+                                            uint64_t subscription_ticket = 0u;
+                                            uint64_t subscription_shared = 0u;
+                                            if (batch_system->GetDemandSubscription(
+                                                    batch_eid, subscription_domain,
+                                                    subscription_ticket, subscription_shared))
+                                            {
+                                                live_ticket = subscription_ticket;
+                                                live_shared = subscription_shared;
+                                                live_job = coord->FindSubscriptionJob(
+                                                    subscription_domain, subscription_ticket);
+                                            }
                                             if (live_shared != 0u && live_job != 0u)
                                             {
                                                 scene::impostor::ImpostorJobInfo job_info{};
@@ -3082,9 +3093,10 @@ int main()
                                             && live_info.ready_views > 0u
                                             && live_info.ready_views < live_info.total_views,
                                                "R7 live host tick generates only needed layers and publishes proxy") && ok;
-                                    if (scene::impostor::ImpostorDemandCoordinator *coord =
-                                            graphics->PeekImpostorDemandCoordinator())
-                                        coord->Unsubscribe(live_domain, live_ticket);
+                                    if (live_ticket != 0u)
+                                        if (scene::impostor::ImpostorDemandCoordinator *coord =
+                                                graphics->PeekImpostorDemandCoordinator())
+                                            coord->Unsubscribe(live_domain, live_ticket);
                                     world->Runner().SetImpostorDemandLiveEnabled(old_live);
                                     batch->impostor_source_mode = old_source_mode;
                                     batch->impostor_asset_uri = old_asset_uri;

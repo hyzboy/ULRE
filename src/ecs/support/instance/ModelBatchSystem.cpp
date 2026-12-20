@@ -65,12 +65,30 @@ namespace hgl::ecs
     ModelBatchBuildSystem::ModelBatchBuildSystem(const AnsiString &name)
         : BuildSystem(name.ToStdString())
     {
+        demand_producer_domain_ = scene::impostor::AllocateImpostorDemandProducerDomain();
         SetExecutionPhase(ExecutionPhase::RenderBatch);
     }
 
     ModelBatchBuildSystem::~ModelBatchBuildSystem()
     {
         Clear();
+    }
+
+    bool ModelBatchBuildSystem::GetDemandSubscription(const EntityID entity,
+                                                       uint64_t &out_domain,
+                                                       uint64_t &out_ticket,
+                                                       uint64_t &out_shared_id) const
+    {
+        out_domain = 0u;
+        out_ticket = 0u;
+        out_shared_id = 0u;
+        const BatchState *state = FindState(entity);
+        if (!state || state->demand_subscription_ticket == 0u)
+            return false;
+        out_domain = state->demand_producer_domain;
+        out_ticket = state->demand_subscription_ticket;
+        out_shared_id = state->demand_shared_id;
+        return true;
     }
 
     void ModelBatchBuildSystem::UnsubscribeAutoDemand(BatchState &state)
@@ -992,7 +1010,7 @@ namespace hgl::ecs
                     {
                         if (auto *coord = graphics->GetImpostorDemandCoordinator())
                         {
-                            const uint64_t producer_domain = 0x4D425C4F4C4F52ull;
+                            const uint64_t producer_domain = demand_producer_domain_;
                             const uint32_t layout_layers = state.auto_direction_state.GetLayerCount();
                             if (state.demand_subscription_ticket == 0u
                              || state.demand_source_key != state.auto_direction_spec_key
@@ -1003,14 +1021,14 @@ namespace hgl::ecs
                                 source.kind = scene::impostor::ImpostorSharedSourceKind::AutoGenerate;
                                 source.generate.model_uri = batch->impostor_generate_model_uri;
                                 source.generate.spec = state.auto_source_input.spec;
-                                uint64_t ticket = static_cast<uint64_t>(eid.index)
-                                    | (static_cast<uint64_t>(eid.generation) << 32u);
-                                if (ticket == 0u)
-                                    ticket = 1u;
+                                const uint64_t ticket =
+                                    scene::impostor::AllocateImpostorDemandSubscriptionTicket();
                                 scene::impostor::ImpostorSharedSourceReason why =
                                     scene::impostor::ImpostorSharedSourceReason::None;
-                                const uint64_t shared = coord->Subscribe(
-                                    producer_domain, ticket, source, layout_layers, &why);
+                                const uint64_t shared = ticket != 0u
+                                    ? coord->Subscribe(producer_domain, ticket, source,
+                                                       layout_layers, &why)
+                                    : 0u;
                                 if (shared != 0u)
                                 {
                                     state.demand_producer_domain = producer_domain;

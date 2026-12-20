@@ -55,11 +55,22 @@ namespace hgl::scene::impostor
                 *out_reason = ImpostorSharedSourceReason::InvalidOwner;
             return 0u;
         }
-        if (Find(producer_domain, subscription_ticket))
+        if (Subscription *existing = Find(producer_domain, subscription_ticket))
         {
+            // Reusing an existing ticket is allowed only for the exact same
+            // normalized source and layer count. A conflicting source/layer
+            // request must be refused instead of silently aliasing another
+            // producer's shared source/job.
+            if (existing->layer_count != layer_count
+             || !registry_.MatchesRequest(existing->shared_id, source))
+            {
+                if (out_reason)
+                    *out_reason = ImpostorSharedSourceReason::SubscriptionConflict;
+                return 0u;
+            }
             if (out_reason)
                 *out_reason = ImpostorSharedSourceReason::None;
-            return Find(producer_domain, subscription_ticket)->shared_id;
+            return existing->shared_id;
         }
         if (static_cast<uint32_t>(subscriptions_.GetCount()) >= kImpostorDemandMaxActiveTickets)
         {

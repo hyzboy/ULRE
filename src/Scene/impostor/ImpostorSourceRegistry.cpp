@@ -204,6 +204,22 @@ namespace hgl::scene::impostor
         return nullptr;
     }
 
+    bool ImpostorSourceRegistry::MatchesRequest(const uint64_t shared_id,
+                                                const ImpostorSharedSourceRequest &request) const
+    {
+        const ImpostorSharedSourceRecord *record = Find(shared_id);
+        if (!record)
+            return false;
+        ImpostorSharedSourceKind kind = ImpostorSharedSourceKind::AutoGenerate;
+        SharedPtr<ImpostorSnapshot> snapshot;
+        AnsiString uri;
+        ImpostorJobRequest generate;
+        ImpostorSharedSourceReason reason = ImpostorSharedSourceReason::None;
+        if (!NormalizeRequest(request, kind, snapshot, uri, generate, reason))
+            return false;
+        return SameIdentity(*record, kind, snapshot, uri, generate);
+    }
+
     namespace
     {
         ImpostorSharedSourceRecord *FindMutable(ManagedArray<ImpostorSharedSourceRecord> &records,
