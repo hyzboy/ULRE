@@ -3314,6 +3314,62 @@ static int ScenarioUseSetSecondaryAtomicity()
     expect(idx.GetStats().live_entries==1u,"R2 secondary 闭入回滚索引镜像");
     expect(pri4.IsUsePoisoned(),"R2 secondary 索引失败使录制失效");
 
+    // 依赖先新增、后作为主用途重遇：回滚移除新增槽后，不得再恢复其活跃快照。
+    ResourceUseIndex idx_deps;
+    FrameSubmission fs_deps;
+    fs_deps.Open(9653,1,16,"sec-dep-index-tx");
+    ResourceUseSet pri_deps;
+    expect(pri_deps.Open(MakeOwner(9654,1),opt,true,"pri-dep-index-fail"),"R2 dep-overlap primary Open");
+    pri_deps.BindUseIndex(&idx_deps);
+    pri_deps.BindTransaction(&fs_deps);
+    expect(pri_deps.BeginRecording().Ok(),"R2 dep-overlap primary begin");
+
+    ResourceUseSet sec_deps;
+    expect(sec_deps.Open(MakeOwner(9655,1),opt,true,"sec-dep-index-fail"),"R2 dep-overlap secondary Open");
+    expect(sec_deps.BeginRecording().Ok(),"R2 dep-overlap secondary begin");
+    const ResourceIdentity DA=MakeKey(24600,1);
+    const ResourceIdentity DB=MakeKey(24601,1);
+    const ResourceIdentity da_deps[1]={DB};
+    ResourceLease lda;
+    expect(sec_deps.AddUseWithDeps(DA,ResourceUsage::Read,da_deps,1u,lda).Ok(),
+           "R2 dep-overlap secondary A 依赖 B");
+    ResourceLease ldb;
+    expect(sec_deps.AddUse(DB,ResourceUsage::Read,ldb).status==FrameSubmitStatus::Already,
+           "R2 dep-overlap secondary 主用途重遇 B");
+    expect(sec_deps.EndRecording().Ok(),"R2 dep-overlap secondary end");
+    expect(idx_deps.CloseIdentity(DB),"R2 dep-overlap 闭入 B");
+
+    d=pri_deps.ExecuteSecondary(sec_deps);
+    expect(d.status==FrameSubmitStatus::Rejected && StrEq(d.reason,"secondary-identity-closing"),
+           "R2 dep-overlap 闭入拒绝");
+    expect(pri_deps.GetActiveUseCount()==0u && pri_deps.GetSecondaryCount()==0u,
+           "R2 dep-overlap 回滚活跃用途与关联");
+    expect(!pri_deps.QueryUse(DA,u,cl) && !pri_deps.QueryUse(DB,u,cl),
+           "R2 dep-overlap 回滚后 A/B 均不可查");
+    bool dep_snapshots_inactive=true;
+    for(int i=0;i<int(pri_deps.GetUseSlotCount());++i)
+    {
+        ResourceUseSet::Use snap{};
+        if(!pri_deps.GetUseSnapshot(i,snap) || snap.active)
+            dep_snapshots_inactive=false;
+    }
+    expect(dep_snapshots_inactive,"R2 dep-overlap 回滚后所有用途槽快照均 inactive");
+    expect(ReportOf(fs_deps).refs_active==0u,"R2 dep-overlap 回滚无事务租约残留");
+    expect(idx_deps.GetStats().live_entries==0u,"R2 dep-overlap 回滚无索引条目残留");
+    expect(pri_deps.IsUsePoisoned(),"R2 dep-overlap 索引失败使录制失效");
+
+    ResourceUseSet healthy;
+    expect(healthy.Open(MakeOwner(9656,1),opt,true,"dep-index-healthy"),"R2 dep-overlap healthy Open");
+    healthy.BindUseIndex(&idx_deps);
+    expect(healthy.BeginRecording().Ok(),"R2 dep-overlap healthy begin");
+    ResourceLease lhealthy;
+    expect(healthy.AddUse(MakeKey(24602,1),ResourceUsage::Read,lhealthy).Ok(),
+           "R2 dep-overlap 失败后共享索引仍可登记健康用途");
+    expect(idx_deps.GetStats().live_entries==1u,"R2 dep-overlap 健康登记进入共享索引");
+    healthy.RequestDiscard("r2-dep-index-healthy-cleanup");
+    healthy.ConfirmDiscard(MakeOwner(9656,1),"r2-dep-index-healthy-cleanup");
+    expect(idx_deps.GetStats().live_entries==0u,"R2 dep-overlap 健康集合清理后索引为空");
+
     // 正常合并的闭包：新键闭包含既有依赖，既有闭包保持不变。
     ResourceUseSet chain_pri;
     expect(chain_pri.Open(MakeOwner(9651,1),opt,true,"chain-pri"),"R2 secondary closure primary Open");

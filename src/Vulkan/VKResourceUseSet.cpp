@@ -335,6 +335,10 @@ ResourceUseSet::UseReserveResult ResourceUseSet::ReserveOperationLocked(
 
 void ResourceUseSet::RecordModificationLocked(UseUndoJournal &journal,uint32_t slot)
 {
+    // 本次事务新增的槽由 added 撤销项整体移除，不得再保存快照供回滚恢复。
+    for(int i=0;i<journal.added.GetCount();++i)
+        if(journal.added[i].slot==slot)
+            return;
     for(int i=0;i<journal.modified.GetCount();++i)
         if(journal.modified[i].slot==slot)
             return;
