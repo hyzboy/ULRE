@@ -259,7 +259,7 @@ bool，无需迁移）。生产侧跨帧持有必须改持 `MaterialDataHandle`�
 把它判成阻塞，所有材质贴图与天空贴图都会永久滞留。真正的完整性判据是 §8.3 的
 TUC-2/TUC-3：**任何资产背书的采样站点都必须在三个来源之一里**。
 
-另外还有一个历史约束：本次审计当时 `ResourceUseSet` 的用途槽是编译期内联数组，硬上限 128（§8.5），
+另外还有一个历史约束：本次审计当时 `ResourceUseSet` 的用途槽（以及事务 refs）是编译期内联数组，硬上限 128（§8.5），
 纹理这种一帧可能上百的类别仍不适合逐个登记 —— 所以「全都登记进用途集合」这条路从
 一开始就不通。R2 后集合本身已改为按需增长（详见 §8.5 更新注记）；本节保留当时选择
 行可达性而非逐次用途登记的证据链，不把旧容量上限当作当前 API 契约。
@@ -277,6 +277,9 @@ TUC-2/TUC-3：**任何资产背书的采样站点都必须在三个来源之一�
 | `src/ecs/support/text/TextRenderPipeline.cpp` | 文本图集 | **用途集合**（c24a 的 `RecordTextResourceUse`） |
 | `src/ecs/systems/render/light_shadow/EnvironmentSystem.cpp` | 天空/IBL 贴图（env profile 直送） | **消费者份额**（c24c，`AcquireTextureShare`） |
 | `src/ecs/systems/render/light_shadow/MainLightShadowSystem.cpp` | 级联阴影深度图（push constant 直送） | **`non-asset`**：该纹理由 `RenderTarget` 拥有、**不进纹理资产表**，寿命由 RT 身份 + 借用门 + 逐槽 fence 等待管（§6） |
+| `inc/hgl/scene/render/CardShadowLayerTargets.h` | 双卡片阴影层 owner/depth 附件 | **`non-asset`**：RT 附件由 `RenderTargetManager` 拥有、不进纹理资产表 |
+| `src/ecs/support/instance/InstanceRenderPipeline.cpp` | 实例批次 `Texture2DArray` bindless 采样（Impostor / 卡片代理） | **消费者份额**：Impostor 预烘焙通道由 `ImpostorAssetLoader` 的 `channel_shares` 持份额；管线只把已解析资产注册成 bindless 句柄 |
+| `src/ecs/tests/TestCardShadowGpuPcf.cpp`、`src/ecs/tests/TestCardShadowProductionPcf.cpp` | PCF 用例自建纹理数组 | **`test-bench`**：用例专用，不参与生产判据 |
 
 ### 8.3 门禁怎么钉住它
 
@@ -312,12 +315,13 @@ HZB 的 BillboardShowcase 在 `hzb-reduce` 处 `use-capacity-exhausted`）。因
 「一帧内可能上百个实例/纹理」的资源类别（纹理采样就是），仍不适合走逐次用途登记
 —— 这是 c24d 改走行可达性的直接原因。
 
-> **R2 更新注记**：`ResourceUseSet` 已改为动态 HGL 存储（稳定逻辑槽 + free list +
+> **R2/R4 更新注记**：`ResourceUseSet` 已改为动态 HGL 存储（稳定逻辑槽 + free list +
 > 身份哈希索引）。默认 options 无硬预算、按需增长；`initial_reserve` 是预留提示，
 > `hard_budget` 是可选显式预算；旧 `Open(max_resources)` / `SetUseSetCapacity()`
-> 保留硬上限兼容语义，超过可表示范围时拒绝而不截断。绑定 `FrameSubmission` 仍受
-> 其 128 refs 约束（R4 解耦），设备级 `ResourceUseIndex` 容量仍待 R3；因此历史
-> 容量结论只代表审计时的实现，不再代表当前集合上限。
+> 保留硬上限兼容语义，超过可表示范围时拒绝而不截断。`FrameSubmission` 的 refs 也已
+> 改为按需增长，与 `kResourceUseSetMaxUses` 解耦；显式正预算仍作为测试/调用方硬预算
+> 保留，默认事务无 128 硬上限。设备级 `ResourceUseIndex` 容量已由 R3 动态化；因此
+> 历史容量结论只代表审计时的实现，不再代表当前集合或事务上限。
 
 **异步加载不另设份额**：`RetireTextureAsset` 已用 `IsAsyncRequested()` 拒绝「上传回调
 尚未回来」的壳体，再叠一份份额只会是第二套同义机制。份额补的是「回调已回来、消费者

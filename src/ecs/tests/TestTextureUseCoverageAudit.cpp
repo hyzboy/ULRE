@@ -136,8 +136,22 @@ namespace
         { OS_TEXT("src/ecs/systems/render/light_shadow/EnvironmentSystem.cpp"), "share",
           "AcquireTextureShare(" },
 
+        // 双卡片阴影层目标附件（RGBA32F owner / D32F depth）：RT 附件由
+        // RenderTargetManager 拥有，不进纹理资产表；这里只保存 bindless 视图句柄。
+        { OS_TEXT("inc/hgl/scene/render/CardShadowLayerTargets.h"), "non-asset",
+          "btm->RegisterTexture(" },
+
+        // 实例批次纹理数组：Impostor 预烘焙通道由 ImpostorAssetLoader 的
+        // channel_shares 持份额；管线只把已解析的资产注册成 bindless 句柄。
+        { OS_TEXT("src/ecs/support/instance/InstanceRenderPipeline.cpp"), "share",
+          "AcquireTextureShare(" },
+
         // ── 用例 ────────────────────────────────────────────────────────────────
         { OS_TEXT("src/ecs/tests/TestTextureRetireGPU.cpp"), "test-bench",
+          "bindless->RegisterTexture(" },
+        { OS_TEXT("src/ecs/tests/TestCardShadowGpuPcf.cpp"), "test-bench",
+          "bindless->RegisterTexture(" },
+        { OS_TEXT("src/ecs/tests/TestCardShadowProductionPcf.cpp"), "test-bench",
           "bindless->RegisterTexture(" },
 
         // 清单本体（本文件提到这两个令牌，因此也会被扫描命中）。

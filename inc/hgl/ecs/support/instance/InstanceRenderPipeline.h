@@ -6,6 +6,7 @@
 #include<hgl/type/ValueArray.h>
 #include<hgl/util/hash/FNV1a.h>
 #include<hgl/core/ResourceHandle.h>
+#include<hgl/core/ResourceHolderRights.h>
 #include<hgl/ecs/support/pipeline/RenderPipelineBase.h>
 #include<hgl/scene/render/InstanceBatch.h>
 #include<hgl/scene/render/InstanceStaticHierarchy.h>
@@ -73,6 +74,19 @@ namespace hgl::ecs
         static const AnsiString kName;
         static constexpr uint32_t kMaxInstanceBatches = 256u;
         static constexpr uint32_t kPassKindCount = 4u;
+
+        /// Per-instance material rows are read only by the shadow-receive
+        /// fragment path (shadow_pcf.glsl) and by card shadow owner layers
+        /// (HGL_CARD_SHADOW_LAYER_WRITE). Other passes must neither generate
+        /// nor register them.
+        static constexpr bool PassRequiresMaterialRows(const bool card_layer_pass,
+                                                       const bool shadow_pass,
+                                                       const bool shadow_receive,
+                                                       const bool impostor_pbr = false)
+        {
+            return card_layer_pass
+                || (!shadow_pass && shadow_receive && !impostor_pbr);
+        }
 
         enum class InstanceCoverageMode : uint8_t
         {
@@ -202,8 +216,11 @@ namespace hgl::ecs
             uint32_t frame_slot = 0u;
             InstancePrimitiveType primitive = InstancePrimitiveType::Square;
             hgl::TextureHandle texture_array{};
+            hgl::ResourceHolderShare<TextureAssetTag> texture_array_share;
+            hgl::ResourceHolderShare<TextureAssetTag> card_shadow_texture_share;
             bool impostor_pbr = false;
             hgl::TextureHandle impostor_channels[5]{};
+            hgl::ResourceHolderShare<TextureAssetTag> impostor_channel_shares[5];
             uint64_t impostor_view_meta_addr = 0u;
             uint32_t bindless_texture_handle = 0u;
             uint32_t texture_layer_count = 0u;
@@ -383,6 +400,8 @@ namespace hgl::ecs
                                            vk::RenderPass *active_pass);
         void ReleaseModeResources();
         static uint32_t ResolveShaderMode(const scene::ssbo::InstanceTransformBatchConfig &config);
+        bool AcquireBatchTextureShare(hgl::TextureHandle handle,
+                                      hgl::ResourceHolderShare<TextureAssetTag> &out_share);
         void InvalidateBatchDerivedState(BatchRecord &record);
 
     public:

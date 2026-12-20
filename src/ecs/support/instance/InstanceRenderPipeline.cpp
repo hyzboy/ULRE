@@ -1062,8 +1062,13 @@ namespace hgl::ecs
         for (uint32_t k = 0u; k < kPassKindCount; ++k)
             record->gpu_command_slot[k] = UINT32_MAX;
         record->impostor_pbr = false;
+        record->texture_array_share = hgl::ResourceHolderShare<TextureAssetTag>();
+        record->card_shadow_texture_share = hgl::ResourceHolderShare<TextureAssetTag>();
         for (int k = 0; k < 5; ++k)
+        {
             record->impostor_channels[k] = hgl::TextureHandle{};
+            record->impostor_channel_shares[k] = hgl::ResourceHolderShare<TextureAssetTag>();
+        }
         record->impostor_view_meta_addr = 0u;
         ++shadow_caster_revision_;
         return slot_index;
@@ -1189,9 +1194,14 @@ namespace hgl::ecs
         record.frame_slot = 0u;
         record.primitive = InstancePrimitiveType::Square;
         record.texture_array = hgl::TextureHandle{};
+        record.texture_array_share = hgl::ResourceHolderShare<TextureAssetTag>();
+        record.card_shadow_texture_share = hgl::ResourceHolderShare<TextureAssetTag>();
         record.impostor_pbr = false;
         for (int k = 0; k < 5; ++k)
+        {
             record.impostor_channels[k] = hgl::TextureHandle{};
+            record.impostor_channel_shares[k] = hgl::ResourceHolderShare<TextureAssetTag>();
+        }
         record.impostor_view_meta_addr = 0u;
         record.bindless_texture_handle = 0u;
         record.texture_layer_count = 0u;
@@ -1348,6 +1358,26 @@ namespace hgl::ecs
              ? batches_[index]->primitive : InstancePrimitiveType::Square;
     }
 
+    bool InstanceRenderPipeline::AcquireBatchTextureShare(hgl::TextureHandle handle,
+                                                          hgl::ResourceHolderShare<TextureAssetTag> &out_share)
+    {
+        out_share = hgl::ResourceHolderShare<TextureAssetTag>();
+        if (!handle.IsValid())
+            return true;
+
+        auto *gc = context_ ? context_->Environment().GetGraphicsContext() : nullptr;
+        auto *tex_mgr = gc ? gc->GetTextureManager() : nullptr;
+        if (!tex_mgr)
+            return true; // 无纹理管理上下文（纯 CPU/未接线）沿用接线前行为
+
+        if (tex_mgr->AcquireTextureShare(handle, out_share))
+            return true;
+
+        MLogErrorF(ECSInstance,"[InstanceRenderPipeline] 纹理份额获取失败 handle={}（批次纹理生命周期证据缺失，拒绝绑定）",
+                  handle.Index());
+        return false;
+    }
+
     bool InstanceRenderPipeline::SetBatchTextureArray(uint32_t index, hgl::TextureHandle texture)
     {
         if (index >= static_cast<uint32_t>(batches_.GetCount()) || !batches_[index]->active)
@@ -1362,7 +1392,13 @@ namespace hgl::ecs
                         ReadShadowState(record).shadow_receive ? 1 : 0);
             return false;
         }
+
+        hgl::ResourceHolderShare<TextureAssetTag> next_share;
+        if (!AcquireBatchTextureShare(texture, next_share))
+            return false;
+
         record.texture_array = texture;
+        record.texture_array_share = static_cast<hgl::ResourceHolderShare<TextureAssetTag> &&>(next_share);
         record.bindless_texture_handle = 0u;
         record.texture_layer_count = 0u;
         record.texture_unique_id = 0u;
@@ -1565,12 +1601,20 @@ namespace hgl::ecs
           && record.coverage_mode != InstanceCoverageMode::AlphaTest
           && record.coverage_mode != InstanceCoverageMode::Dither))
             return false;
+
+        const hgl::TextureHandle channel_handles[5] = {base_color, normal, material, emissive, depth};
+        hgl::ResourceHolderShare<TextureAssetTag> channel_shares[5];
+        for (int k = 0; k < 5; ++k)
+            if (!AcquireBatchTextureShare(channel_handles[k], channel_shares[k]))
+                return false;
+
         record.impostor_pbr = true;
-        record.impostor_channels[0] = base_color;
-        record.impostor_channels[1] = normal;
-        record.impostor_channels[2] = material;
-        record.impostor_channels[3] = emissive;
-        record.impostor_channels[4] = depth;
+        for (int k = 0; k < 5; ++k)
+        {
+            record.impostor_channels[k] = channel_handles[k];
+            record.impostor_channel_shares[k] =
+                static_cast<hgl::ResourceHolderShare<TextureAssetTag> &&>(channel_shares[k]);
+        }
         record.impostor_view_meta_addr = view_meta_addr;
         record.draw_ready = false;
         return true;
@@ -1594,7 +1638,10 @@ namespace hgl::ecs
         BatchRecord &record = *batches_[index];
         record.impostor_pbr = false;
         for (int k = 0; k < 5; ++k)
+        {
             record.impostor_channels[k] = hgl::TextureHandle{};
+            record.impostor_channel_shares[k] = hgl::ResourceHolderShare<TextureAssetTag>();
+        }
         record.impostor_view_meta_addr = 0u;
         record.draw_ready = false;
     }
@@ -1833,8 +1880,14 @@ namespace hgl::ecs
                 MLogWarningF(ECSInstance,"[InstanceRenderPipeline] 批次 {} exclude_self=true 的卡片纹理尚未就绪；将在资源可用或失败回退时显式报告", index);
             }
         }
+        hgl::ResourceHolderShare<TextureAssetTag> card_share;
+        if (!AcquireBatchTextureShare(config.texture, card_share))
+            return false;
+
         BatchRecord &record = *batches_[index];
         EnsureShadowState(record).card_shadow_proxy = config;
+        record.card_shadow_texture_share =
+            static_cast<hgl::ResourceHolderShare<TextureAssetTag> &&>(card_share);
         record.warned_shadow_unsupported = false;
         if (record.batch.GetConfig().mobility == scene::ssbo::InstanceBatchMobility::Static)
             ++shadow_caster_revision_;
@@ -2958,7 +3011,11 @@ namespace hgl::ecs
             // Build per-instance material rows carrying stable receiver owners.
             // Rows follow the final draw order (compacted rows keep their
             // source instance identities); card proxy rows preserve batch order.
-            if (!gpu_indirect && draw_count != 0u)
+            // Only shadow-receive color draws and card layers read these rows.
+            const bool requires_material_rows = PassRequiresMaterialRows(
+                card_layer_pass, shadow_pass, ReadShadowState(record).shadow_receive,
+                record.impostor_pbr);
+            if (requires_material_rows && !gpu_indirect && draw_count != 0u)
             {
                 const uint32_t owner_count = draw_count;
                 const bool use_compact_owners = owner_rows_compacted
@@ -3622,8 +3679,9 @@ namespace hgl::ecs
                                                   "Instance:transform_buffer"))
                 return false;
 
-            const bool requires_material_rows = card_layer_pass
-                || (!shadow_pass && ReadShadowState(record).shadow_receive);
+            const bool requires_material_rows = PassRequiresMaterialRows(
+                card_layer_pass, shadow_pass, ReadShadowState(record).shadow_receive,
+                record.impostor_pbr);
             if (indirect_draw && requires_material_rows)
                 return false;
             if (requires_material_rows
@@ -3638,7 +3696,7 @@ namespace hgl::ecs
                 return false;
             }
             vk::BufferBorrow material_rows_borrow;
-            if (record.material_rows_slots[pass_kind].IsValid())
+            if (requires_material_rows && record.material_rows_slots[pass_kind].IsValid())
             {
                 material_rows_borrow = buffer_manager_->BorrowDeviceBuffer(
                     record.material_rows_slots[pass_kind]);
