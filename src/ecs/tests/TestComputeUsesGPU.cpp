@@ -42,6 +42,12 @@
 #include <hgl/vk/buffer/Buffer.h>
 #include <hgl/vk/buffer/DeviceMemory.h>
 #include <hgl/scene/module/BufferManager.h>
+#include <hgl/scene/core/BufferLifecycleBook.h>
+#include <hgl/vk/DeferredRetirementQueue.h>
+#include <hgl/vk/ResourceRetirementRing.h>
+#include <hgl/vk/ResourceUseIndex.h>
+#include <hgl/core/ResourceDomain.h>
+#include <hgl/vk/buffer/IndirectCommandBuffer.h>
 #include <hgl/ecs/support/cull/CullComputeUse.h>
 #include <hgl/platform/Window.h>
 #include <hgl/time/Time.h>
@@ -61,6 +67,15 @@ using namespace hgl::vk;
 
 using namespace hgl;
 using namespace hgl::scene;
+
+namespace hgl::scene
+{
+    struct BufferManagerTestAccess
+    {
+        static BufferManager *Create(GraphicsContext *gc) { return new BufferManager(gc); }
+        static void Destroy(BufferManager *manager) { delete manager; }
+    };
+}
 
 namespace
 {
@@ -206,6 +221,118 @@ namespace
         vkCmdPipelineBarrier(cb,
                              VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
                              0, 0, nullptr, 1, &barrier, 0, nullptr);
+    }
+
+    // R0-B：真实受管 IndirectMeshTaskBuffer 经生产句柄入口登记；旧机制下必须失败。
+    struct ManagedBufferFixture
+    {
+        BufferSlotMap slots;
+        DeferredRetirementQueue retirement;
+        BufferRetireRing ring;
+        ResourceDependencyGraph graph;
+        BufferLifecycleBook book;
+        BufferManager *manager = nullptr;
+
+        ManagedBufferFixture() : ring(slots, retirement, false) {}
+
+        ~ManagedBufferFixture()
+        {
+            if (manager)
+                BufferManagerTestAccess::Destroy(manager);
+            manager = nullptr;
+        }
+
+        bool Init(Device *device)
+        {
+            const DeviceRuntimeState *attr = device ? device->GetDevAttr() : nullptr;
+            const uint64_t generation = attr ? attr->device_generation : 0u;
+            if (generation == 0u)
+                return false;
+
+            const uint64_t domain = GetResourceDomainRegistry().Allocate(
+                ResourceDomainDesc::Device(ResourceKind::Buffer, 0x53B00001u, generation));
+            if (domain == 0u || !slots.BindDomain(domain) || !slots.BindDeviceGeneration(generation))
+                return false;
+            if (!book.Bind(graph, domain))
+                return false;
+
+            manager = BufferManagerTestAccess::Create(nullptr);
+            if (!manager)
+                return false;
+
+            manager->SetBufferSlots(&slots);
+            manager->SetBufferRetireRing(&ring);
+            manager->SetBufferLifecycle(&book);
+            return true;
+        }
+    };
+
+    void PhaseR0RealManagedIndirect(Fixture &f)
+    {
+        ManagedBufferFixture mf;
+        if (!Check(mf.Init(f.device), "R0-B 真实 BufferManager 夹具必须可初始化"))
+            return;
+
+        IndirectMeshTaskBuffer *indirect =
+            f.device->CreateIndirectMeshTaskBuffer(2u, ObjectNameBuilder("R0B.IndirectMeshTask"));
+        if (!Check(indirect != nullptr, "R0-B IndirectMeshTaskBuffer 必须创建成功"))
+            return;
+
+        const BufferHandle ih = mf.manager->RegisterDeviceBuffer(indirect);
+        if (!Check(ih.IsValid(), "R0-B Indirect 缓冲必须经 BufferManager 受管登记"))
+        {
+            BufferLifecycleAccess::Destroy(indirect);
+            return;
+        }
+
+        const vk::BufferBorrow expected = mf.manager->BorrowIndirectBuffer(ih);
+        Check(expected.IsValid(), "R0-B 正向借用必须接受 Indirect 缓冲");
+        const ResourceIdentity indirect_key = expected.IsValid() ? expected->GetResourceIdentity() : ResourceIdentity();
+        Check(IsUsableResourceIdentity(indirect_key), "R0-B 身份必须由当次有效借用解析");
+
+        Buffer *general = f.device->CreateBuffer(ObjectNameBuilder("R0B.General"),
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+            kBytes, kBytes, nullptr, BufferAllocPolicy::CPUVisible);
+        const BufferHandle gh = general ? mf.manager->RegisterDeviceBuffer(general) : BufferHandle();
+        if (!Check(gh.IsValid(), "R0-B General 缓冲必须经 BufferManager 受管登记"))
+        {
+            if (general) BufferLifecycleAccess::Destroy(general);
+            BufferLifecycleAccess::Destroy(indirect);
+            return;
+        }
+
+        Check(f.cmd->Begin(), "R0-B 命令缓冲必须可开始录制");
+        ResourceUseSet &us = Uses(f);
+
+        const FrameDiag general_diag = ecs::RecordComputeUse(f.cmd, mf.manager, gh, ResourceUsage::Write);
+        Check(general_diag.Ok(), "R0-B General 正对照必须登记成功");
+        Check(us.GetActiveUseCount() >= 1u, "R0-B General 正对照必须占有用途槽");
+
+        const FrameDiag indirect_diag = ecs::RecordComputeUse(f.cmd, mf.manager, ih, ResourceUsage::Write);
+        Check(indirect_diag.Ok(), "R0-B 真实受管 IndirectMeshTaskBuffer 必须登记成功");
+
+        vk::UseSetUseEvidence ev;
+        if (IsUsableResourceIdentity(indirect_key))
+        {
+            us.QueryUseEvidence(indirect_key, ev);
+            Check(ev.present, "R0-B Indirect 完整身份必须出现在用途证据中");
+        }
+
+        Check(f.cmd->End(), "R0-B 相位录制必须可结束");
+        Check(f.cmd->ConfirmUseReset("r0b-managed-indirect").Ok(), "R0-B 用途必须可由所有者确认 reset");
+
+        vk::DeviceRuntimeLease lifetime(f.device->GetDevAttr());
+        const vk::ResourceUseIndex *device_index = us.GetUseIndex();
+        if (device_index && IsUsableResourceIdentity(indirect_key))
+        {
+            vk::UseIndexReport report{};
+            const vk::UseIndexVerdict verdict = device_index->Query(indirect_key, report);
+            Check(verdict != vk::UseIndexVerdict::Pending, "R0-B 设备索引不得记录失效的 Indirect 用途");
+        }
+
+        Check(f.device->WaitIdleResult() == VK_SUCCESS, "R0-B 清理前设备必须可等待空闲");
+        BufferLifecycleAccess::Destroy(indirect);
+        BufferLifecycleAccess::Destroy(general);
     }
 
     // ── CU-1 参数门与状态门（Begin 之前，集合非 Recording）────────────────────
@@ -708,6 +835,8 @@ int main()
 
     Check(!SameResourceIdentity(ssbo->GetResourceIdentity(), input->GetResourceIdentity()),
           "两块缓冲的资源身份必须互不相同");
+
+    PhaseR0RealManagedIndirect(f);
 
     PhaseArgAndStateGate(f, ssbo);
     PhaseRegisterAndDedupe(f, ssbo, input);
