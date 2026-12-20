@@ -705,8 +705,14 @@ namespace
               "PT-6d5 渲染目标走静默期收割");
         Check(ContainsToken(target_hdr, "RenderTargetBorrow BorrowRenderTarget(const RenderTargetHandle handle)"),
               "PT-6d6 借用计数是在用判据");
-        Check(!ContainsToken(target_hdr, "GpuSubmissionToken"),
-              "PT-6d7 渲染目标管理器刻意不以未验证的每目标凭据替换全设备静默");
+        // 754a066c 起允许调用方提供覆盖其他目标命令缓冲使用的真实凭据；
+        // 默认路径仍只认目标自身最近提交或设备静默证明，不持有第二份每目标凭据。
+        const char *target_token = strstr(target_hdr.c_str(), "GpuSubmissionToken");
+        Check(target_token != nullptr
+                  && strstr(target_token + strlen("GpuSubmissionToken"), "GpuSubmissionToken") == nullptr
+                  && ContainsToken(target_hdr, "bool Destroy(vk::IRenderTarget *rt, const vk::GpuSubmissionToken *usage_token = nullptr);")
+                  && ContainsToken(target_hdr, "int PumpRenderTargetRetirement(const vk::SubmissionCompletionOracle *oracle);"),
+              "PT-6d7 渲染目标管理器保留可选外部真实凭据，退休只走完成证明或设备静默");
 
         Check(ContainsToken(font_hdr, "void DrainFontSourceDestroy();"),
               "PT-6d8 字形数据走 CPU 侧收割");

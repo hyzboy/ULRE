@@ -4,12 +4,15 @@
 //   BBS_SCENE=0..5   0=2D/3D 朝向与尺寸对照，1=Opaque/AlphaTest/Dither，2=ScreenParallel/AxisLocked/VelocityAligned，3=Cube 对照，4=AlphaBlend 与相机运动重排，5=批量 Billboard 粒子综合展示
 //   BBS_ORTHO=1      使用正交相机；默认透视
 //   BBS_FRAMES=N     有界运行帧数（建议 6）；未设置时交互运行
+//   BBS_INJECT_USE_FAIL_FRAME=N  验收用：在第 N 个渲染帧注入一次必需用途失败（默认关闭）
 
 #include<hgl/app/WorkManager.h>
 #include<hgl/ecs/core/Context.h>
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/support/instance/InstanceRenderPipeline.h>
+#include<hgl/ecs/systems/render/RenderSystem.h>
 #include<hgl/ecs/components/CameraControlMode.h>
+#include<hgl/vk/CommandBuffer.h>
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/scene/ssbo/InstanceTransform.h>
 #include<hgl/scene/render/InstanceBatch.h>
@@ -31,6 +34,39 @@ using namespace hgl::graph;
 using namespace hgl::vk;
 using namespace hgl::scene;
 using namespace hgl::ecs;
+
+namespace
+{
+    // 验收用：在指定帧的录制动命令缓冲上注入一次必需用途失败，
+    // 验证该帧不提交、无泄漏持有且后续帧恢复正常；未设置环境变量时不注册。
+    class BillboardUseFailureInjectionSystem final : public RenderSystem
+    {
+        const uint32_t *frame_counter = nullptr;
+        uint32_t target_frame = 0u;
+        bool injected = false;
+
+    public:
+        BillboardUseFailureInjectionSystem(const uint32_t *counter, const uint32_t target)
+            : RenderSystem("BillboardUseFailureInjectionSystem")
+            , frame_counter(counter)
+            , target_frame(target)
+        {
+            SetExecutionPhase(ExecutionPhase::RenderDrawSubmit);
+        }
+
+        void Render(hgl::vk::RenderCmdBuffer *cmd, float /*delta_time*/) override
+        {
+            if (!cmd || injected || !frame_counter)
+                return;
+            if (*frame_counter != target_frame)
+                return;
+
+            injected = true;
+            cmd->NoteUseFailure("BillboardShowcase", "injected-required-use-failure", true);
+            GLogInfo(u8"[BBS-INJECT] required use failure injected frame=%u", *frame_counter);
+        }
+    };
+}
 
 class BillboardShowcaseApp final : public ulre_example::ExampleAppBase
 {
@@ -344,6 +380,15 @@ public:
         {
             GLogError(u8"[BBS] InstanceRenderPipeline 未注册");
             return false;
+        }
+        if (const char *inject_env = getenv("BBS_INJECT_USE_FAIL_FRAME"))
+        {
+            const uint32_t inject_frame = static_cast<uint32_t>(atoi(inject_env));
+            if (inject_frame > 0u)
+            {
+                ecs_context->RegisterSystem<BillboardUseFailureInjectionSystem>(&example_frame_seen, inject_frame);
+                GLogInfo(u8"[BBS-INJECT] armed frame=%u", inject_frame);
+            }
         }
         if (const char *scene_env = getenv("BBS_SCENE"))
             scene = static_cast<uint32_t>(atoi(scene_env));

@@ -776,8 +776,10 @@ namespace
               "BO-12 完成回报必须是队列的正式成员，并能报告是否真的回报成功");
         Check(strstr(upload_hdr.c_str(), "bool SettleTask(GpuUploadTask *task);") != nullptr,
               "BO-12 三条同步路径必须共用唯一终态结算入口");
-        Check(CountOccurrences(upload_src, "SettleTask(task)") == 3,
-              "BO-12 Update / WaitTask / Immediate 三条同步路径都必须走统一结算");
+        Check(CountOccurrences(upload_src, "if (SettleTask(task))") == 1
+                  && CountOccurrences(upload_src, "if (done && SettleTask(task))") == 1
+                  && CountOccurrences(upload_src, "WaitTask(task_id);") == 1,
+              "BO-12 Update / WaitTask 共用统一结算，Immediate 经 WaitTask 进入同一结算");
         Check(CountOccurrences(upload_src, "ReportBufferTaskCompletion(task);") == 1,
               "BO-12 完成回报必须只收口在统一结算入口（不得各路径各写一份）");
         Check(SegmentContains(upload_src, "bool GpuUploadQueue::SettleTask(",
@@ -2554,7 +2556,7 @@ namespace
         Check(CountInSegment(cull_src,
                              "bool GPUCullSystem::EnsureInitialized()",
                              "bool GPUCullSystem::CreateComputePipeline()",
-                             "cleanup_failed_initialization();") == 3,
+                             "cleanup_failed_initialization();") == 4,
               "BO-42 partial GPUCull initialization must retire any resources already registered");
 
         Check(SegmentContains(part_hdr,
@@ -2991,7 +2993,8 @@ namespace
               "BO-31 ActiveRowPool 的设备地址必须取自自持缓冲");
         Check(CountOccurrences(sbr, "GetBufferDeviceAddress(null_row_buffer->GetBuffer())") == 1,
               "BO-31 SSBOBufferRegistry 空行地址必须取自自持缓冲");
-        Check(CountOccurrences(btm, "vkGetBufferDeviceAddress(device_") == 1,
+        Check(CountOccurrences(btm, "desc_buffer_address_ = vkGetBufferDeviceAddress(device_, &addr_info)") == 1
+                  && CountOccurrences(btm, "address=vkGetBufferDeviceAddress(device_,&addr)") == 1,
               "BO-31 Bindless 描述缓冲地址必须取自自持缓冲");
     }
 
@@ -3452,9 +3455,15 @@ namespace
         // 登记失败放弃本 pass 绘制，不得只告警继续）。
         Check(CountOccurrences(runner, "RecordShadowTargetUses(render_core->GetRenderCmd(), current_target, &shadow_use_refused)") == 1,
               "BO-35 生产下发点必须经目标聚合入口登记");
-        Check(SegmentContains(runner, "if (req.is_shadow_pass)",
-                              "if (shadow_uses_ok)",
-                              "RecordShadowTargetUses("),
+        Check(SegmentContains(runner, "route = req.is_shadow_pass",
+                              "pass_scope.BeginRoute(route);",
+                              "RenderPassRoute::ShadowMap")
+                  && SegmentContains(runner, "bool shadow_uses_ok = true;",
+                                     "const uint64_t probe_draw_start",
+                                     "if (shadow_route)")
+                  && SegmentContains(runner, "bool shadow_uses_ok = true;",
+                                     "const uint64_t probe_draw_start",
+                                     "RecordShadowTargetUses("),
               "BO-35 登记必须只在阴影 pass 且先于绘制下发");
         Check(CountOccurrences(runner, "if (!shadow_use_diag.Ok())") == 1,
               "BO-35 登记失败必须被消费（不得只告警）");
@@ -3520,7 +3529,7 @@ namespace
               "BO-36 无在飞的放行必须先于队列身份门");
 
         // 36d：有在飞时缺队列身份必须硬失败，不得伪造完成。
-        Check(CountOccurrences(rtd, "\"[RenderTargetData] 用途收敛缺少队列身份 slot=%u (%s)\"") == 1,
+        Check(CountOccurrences(rtd, "\"[RenderTargetData] 用途收敛缺少队列身份 slot={} ({})\"") == 1,
               "BO-36 缺队列身份必须如实报错");
         Check(SegmentContains(rtd, "if(qid==0u)",
                               "bool RenderTargetData::TxConvergeForReuse(uint32_t slot)",
@@ -3532,9 +3541,9 @@ namespace
                               "bool RenderTargetData::TxConvergeForReuse(uint32_t slot)",
                               "us.ReportCompletion(qid,deps[i].token.submit_serial,"),
               "BO-36 必须用事务凭据的 submit_serial 回报用途完成");
-        Check(CountOccurrences(rtd, "\"[RenderTargetData] 用途完成回报被拒 slot=%u serial=%llu status=%s reason=%s (%s)\"") == 1,
+        Check(CountOccurrences(rtd, "\"[RenderTargetData] 用途完成回报被拒 slot={} serial={} status={} reason={} ({})\"") == 1,
               "BO-36 回报被拒必须如实报出状态与原因");
-        Check(CountOccurrences(rtd, "\"[RenderTargetData] 用途仍有未证明提交 slot=%u live=%u deps=%d (%s)\"") == 1,
+        Check(CountOccurrences(rtd, "\"[RenderTargetData] 用途仍有未证明提交 slot={} live={} deps={} ({})\"") == 1,
               "BO-36 两套账不一致必须如实报出");
         Check(SegmentContains(rtd, "// 事务已证明完成，用途集合却还挂着未证明的提交",
                               "bool RenderTargetData::TxConvergeForReuse(uint32_t slot)",
@@ -3544,7 +3553,7 @@ namespace
         // 36f：关闭路径由所有者确认重置；被拒不阻断销毁但必须报出来。
         Check(CountOccurrences(rtd, "cmd->ConfirmUseReset(\"rt-clear\")") == 1,
               "BO-36 关闭路径必须确认用途重置且只确认一次");
-        Check(CountOccurrences(rtd, "\"[RenderTargetData] Clear 用途重置被拒 slot=%u status=%s reason=%s (%s)\"") == 1,
+        Check(CountOccurrences(rtd, "\"[RenderTargetData] Clear 用途重置被拒 slot={} status={} reason={} ({})\"") == 1,
               "BO-36 关闭重置被拒必须告警（不静默销账）");
         Check(SegmentContains(rtd, "proven = TxRetireActiveRefs(tx,why);",
                               "// 未提交：设备已静默",
