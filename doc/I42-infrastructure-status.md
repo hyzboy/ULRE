@@ -61,6 +61,35 @@ Contract capacities (compile-time asserted constants):
 - Color and shadow-direction subscriptions share one ticket union and one per-epoch `StepIncremental` budget (no separate shadow quota).
 - Existing waits vs added waits: no new blocking wait was added in cancellation/retirement paths; G6 charges completion work at poll time instead of waiting. Full timeline instrumentation (capture/texture read-write timestamps, peak residency ledger, exact multi-segment draw counts) is not yet wired as a context-owned telemetry surface and is listed as follow-up.
 
+## H3 contract update and support scope
+
+Verified opt-in paths:
+
+- Color on-demand generation through the context-owned `ImpostorDemandCoordinator` with explicit host `PumpImpostorFrame(epoch)` ticks; same-epoch replay is idempotent.
+- Shadow-direction demand only as an additional ticket/channel on the same coordinator union and work budget.
+- GPU proxy record failure fallback (E5), observer view snapshot ownership (F1), diagnostic shadow observation slices (F2a), and fail-closed shadow proxy eligibility (F2) are contract/GPU-probed.
+- Shadow proxy eligibility currently evaluates only; production shadow suppression remains opt-in disabled and falls back to drawing the original shadow casters.
+- Diagnostic incremental generation (`StepIncremental`) is bounded by per-step capture count and in-flight capture cap; ready published layers are append-only and never overwritten in place.
+
+Fallback policy:
+
+- Any late proxy record failure aborts the managed frame without submit and falls back to the model path on the next frame.
+- Invalid/expired demand tickets, mismatched producer domains, and unknown subscriptions are rejected without mutating published snapshots.
+- Failed init or failed snapshot resource initialization consumes the same per-step capture budget as successful work.
+
+Deliberately not claimed as complete in I42:
+
+- Single context-owned ledger enforcing the full 16-packet x 320 B host-frame feedback quota across all producers and all async convert/upload queues with retry/backoff.
+- Live production registration/ticket consumption wiring and automatic host tick in the render frame loop.
+- Full texture capture/convert residency and synchronization timeline instrumentation.
+
+## Handoff to I43 (not I44)
+
+1. Wire the live frame host to call `PumpImpostorFrame` once per host epoch and register/unregister `ModelBatchSystem` demand tickets in production, keeping the existing opt-in boundary.
+2. Add the single context-owned feedback ledger enforcing the 16 x 320 B frame quota, bounded async convert/upload queues, retry/backoff, and peak residency/bytes telemetry.
+3. Add end-to-end cold-start lifecycle coverage for cancellation during convert/upload, ring exhaustion rotation, and external snapshot hold during in-flight sampling on the live path.
+4. Keep shadow proxy suppression disabled until eligibility is validated under real cascade/light-direction scenes; do not start I44 work in this handoff.
+
 ## Known boundaries / follow-up
 
 - Host-wide 16 packets x 320 B feedback quota and bounded async convert/upload queues with retry backoff are not yet fully enforced as one context-owned ledger.
