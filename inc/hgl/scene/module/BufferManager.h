@@ -486,6 +486,9 @@ public: // Buffer（UBO/SSBO/INBO）句柄入口（与 IBO/VertexAttribBuffer �
     /// 取带租约的 Buffer 借用（RAII）。句柄失效 / 载荷不是 Device ⇒ 空借用。
     vk::BufferBorrow BorrowDeviceBuffer(BufferHandle handle);
 
+    /// R1：只读诊断当前受管载荷的 BufferKind（不产生借用/租约）。失效或非受管返回 false。
+    bool QueryBufferKind(BufferHandle handle, vk::BufferKind &out_kind) const;
+
     /// 释放 Buffer（语义同 ReleaseIBO：受理意图优先，证据不足时保持 Accepted）。
     BufferReleaseStatus ReleaseDeviceBuffer(BufferHandle handle);
 

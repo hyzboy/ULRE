@@ -304,12 +304,51 @@ namespace
         Check(f.cmd->Begin(), "R0-B 命令缓冲必须可开始录制");
         ResourceUseSet &us = Uses(f);
 
-        const FrameDiag general_diag = ecs::RecordComputeUse(f.cmd, mf.manager, gh, ResourceUsage::Write);
+        const FrameDiag general_diag = ecs::RequireComputeUse(f.cmd, mf.manager, gh, ResourceUsage::Write);
         Check(general_diag.Ok(), "R0-B General 正对照必须登记成功");
         Check(us.GetActiveUseCount() >= 1u, "R0-B General 正对照必须占有用途槽");
 
-        const FrameDiag indirect_diag = ecs::RecordComputeUse(f.cmd, mf.manager, ih, ResourceUsage::Write);
+        // 旧 General 入口必须拒绝 Indirect，且按受管载荷类型如实细分原因。
+        const FrameDiag wrong_entry = ecs::RecordComputeUse(f.cmd, mf.manager, ih, ResourceUsage::Write);
+        Check(FrameSubmitStatus::Invalid == wrong_entry.status
+                  && ReasonIs(wrong_entry, "compute-use-buffer-kind-mismatch"),
+              "R0-B General 入口必须拒绝 Indirect 并报 kind-mismatch");
+        Check(1u == us.GetActiveUseCount(), "R0-B 被拒错误入口不得占用用途槽");
+
+        const FrameDiag reverse_mismatch = ecs::RequireComputeIndirectUse(
+            f.cmd, mf.manager, gh, ResourceUsage::Write);
+        Check(FrameSubmitStatus::Invalid == reverse_mismatch.status
+                  && ReasonIs(reverse_mismatch, "compute-use-buffer-kind-mismatch"),
+              "R0-B Indirect 入口必须拒绝 General 并报 kind-mismatch");
+
+        const FrameDiag required_missing = ecs::RequireComputeIndirectUse(
+            f.cmd, mf.manager, BufferHandle(), ResourceUsage::Write);
+        Check(FrameSubmitStatus::Invalid == required_missing.status
+                  && ReasonIs(required_missing, "compute-use-required-missing"),
+              "R0-B 必需入口的空句柄必须报 required-missing");
+
+        const FrameDiag optional_empty = ecs::RecordComputeIndirectUse(
+            f.cmd, mf.manager, BufferHandle(), ResourceUsage::Read);
+        Check(optional_empty.Ok() && ReasonIs(optional_empty, "compute-use-handle-empty"),
+              "R0-B 明确可选的空句柄保持 Ok/handle-empty");
+
+        const FrameDiag null_manager = ecs::RequireComputeIndirectUse(
+            f.cmd, nullptr, ih, ResourceUsage::Write);
+        Check(FrameSubmitStatus::Invalid == null_manager.status
+                  && ReasonIs(null_manager, "compute-use-buffer-manager-null"),
+              "R0-B 必需入口缺 manager 必须报 manager-null");
+
+        const BufferHandle stale = BufferHandle::Make(ih.Domain(), BufferHandle::SlotRef{ih.Index(), uint64_t(ih.Generation()) + 1u});
+        const FrameDiag stale_diag = ecs::RequireComputeIndirectUse(
+            f.cmd, mf.manager, stale, ResourceUsage::Write);
+        Check(FrameSubmitStatus::Invalid == stale_diag.status
+                  && ReasonIs(stale_diag, "compute-use-buffer-borrow-failed"),
+              "R0-B 失效代际必须被拒绝且不得占槽");
+        Check(1u == us.GetActiveUseCount(), "R0-B 类型/缺失/失效反例均不得新增用途槽");
+
+        const FrameDiag indirect_diag = ecs::RequireComputeIndirectUse(f.cmd, mf.manager, ih, ResourceUsage::Write);
         Check(indirect_diag.Ok(), "R0-B 真实受管 IndirectMeshTaskBuffer 必须登记成功");
+        Check(2u == us.GetActiveUseCount(), "R0-B Indirect 必须独立占用一个用途槽");
 
         vk::UseSetUseEvidence ev;
         if (IsUsableResourceIdentity(indirect_key))

@@ -22,12 +22,65 @@ namespace hgl::ecs
 
         if(nullptr == owner)
         {
-            cmd->NoteUseFailure("RecordComputeUse","compute-use-owner-null",true,
+            const char *const reason="compute-use-owner-null";
+            cmd->NoteUseFailure("RecordComputeUse",reason,true,
                                 vk::ResourceIdentity(),false,0u,usage,vk::FrameSubmitStatus::Invalid);
-            return vk::FrameDiag{vk::FrameSubmitStatus::Invalid,"compute-use-owner-null",0};
+            return vk::FrameDiag{vk::FrameSubmitStatus::Invalid,reason,0};
         }
 
         return cmd->RecordDispatchUse(owner->GetResourceIdentity(),usage);
+    }
+
+    namespace
+    {
+        vk::FrameDiag RecordTypedComputeUse(vk::CommandBuffer *cmd,
+                                            scene::BufferManager *buffer_manager,
+                                            const BufferHandle &handle,
+                                            vk::ResourceUsage usage,
+                                            vk::BufferKind expected_kind,
+                                            bool required,
+                                            const char *site)
+        {
+            if(nullptr == cmd)
+                return vk::FrameDiag{vk::FrameSubmitStatus::Invalid,"compute-use-cmd-null",0};
+
+            if(!handle.IsValid())
+            {
+                if(!required)
+                {
+                    cmd->NoteUseDisabled(site,"compute-use-handle-empty",
+                                         vk::ResourceIdentity(),false,0u,usage);
+                    return vk::FrameDiag{vk::FrameSubmitStatus::Ok,"compute-use-handle-empty",0};
+                }
+                cmd->NoteUseFailure(site,"compute-use-required-missing",true,
+                                    vk::ResourceIdentity(),false,0u,usage,vk::FrameSubmitStatus::Invalid);
+                return vk::FrameDiag{vk::FrameSubmitStatus::Invalid,"compute-use-required-missing",0};
+            }
+
+            if(nullptr == buffer_manager)
+            {
+                cmd->NoteUseFailure(site,"compute-use-buffer-manager-null",required,
+                                    vk::ResourceIdentity(),false,handle.LowWord(),usage,vk::FrameSubmitStatus::Invalid);
+                return vk::FrameDiag{vk::FrameSubmitStatus::Invalid,"compute-use-buffer-manager-null",0};
+            }
+
+            vk::BufferBorrow borrow = expected_kind==vk::BufferKind::Indirect
+                                          ? buffer_manager->BorrowIndirectBuffer(handle)
+                                          : buffer_manager->BorrowDeviceBuffer(handle);
+            if(!borrow.IsValid())
+            {
+                vk::BufferKind actual_kind=vk::BufferKind::Unknown;
+                const bool kind_known=buffer_manager->QueryBufferKind(handle,actual_kind);
+                const char *reason=(kind_known && actual_kind!=expected_kind)
+                                       ? "compute-use-buffer-kind-mismatch"
+                                       : "compute-use-buffer-borrow-failed";
+                cmd->NoteUseFailure(site,reason,required,
+                                    vk::ResourceIdentity(),false,handle.LowWord(),usage,vk::FrameSubmitStatus::Invalid);
+                return vk::FrameDiag{vk::FrameSubmitStatus::Invalid,reason,0};
+            }
+
+            return RecordComputeUse(cmd,borrow.Get(),usage);
+        }
     }
 
     vk::FrameDiag RecordComputeUse(vk::CommandBuffer *cmd,
@@ -35,36 +88,35 @@ namespace hgl::ecs
                                       const BufferHandle &handle,
                                       vk::ResourceUsage usage)
     {
-        if(nullptr == cmd)
-            return vk::FrameDiag{vk::FrameSubmitStatus::Invalid,"compute-use-cmd-null",0};
+        return RecordTypedComputeUse(cmd,buffer_manager,handle,usage,
+                                     vk::BufferKind::General,false,"RecordComputeUse");
+    }
 
-        // 句柄未创建（该用途本帧不存在）是正常形态，静默跳过：调用点不必为
-        // 「可选缓冲」逐个加判空，否则接线处必然漏掉某一条。
-        if(!handle.IsValid())
-        {
-            cmd->NoteUseDisabled("RecordComputeUse","compute-use-handle-empty",
-                                 vk::ResourceIdentity(),false,0u,usage);
-            return vk::FrameDiag{vk::FrameSubmitStatus::Ok,"compute-use-handle-empty",0};
-        }
+    vk::FrameDiag RecordComputeIndirectUse(vk::CommandBuffer *cmd,
+                                           scene::BufferManager *buffer_manager,
+                                           const BufferHandle &handle,
+                                           vk::ResourceUsage usage)
+    {
+        return RecordTypedComputeUse(cmd,buffer_manager,handle,usage,
+                                     vk::BufferKind::Indirect,false,"RecordComputeIndirectUse");
+    }
 
-        if(nullptr == buffer_manager)
-        {
-            cmd->NoteUseFailure("RecordComputeUse","compute-use-buffer-manager-null",true,
-                                vk::ResourceIdentity(),false,handle.LowWord(),usage,vk::FrameSubmitStatus::Invalid);
-            return vk::FrameDiag{vk::FrameSubmitStatus::Invalid,"compute-use-buffer-manager-null",0};
-        }
+    vk::FrameDiag RequireComputeUse(vk::CommandBuffer *cmd,
+                                    scene::BufferManager *buffer_manager,
+                                    const BufferHandle &handle,
+                                    vk::ResourceUsage usage)
+    {
+        return RecordTypedComputeUse(cmd,buffer_manager,handle,usage,
+                                     vk::BufferKind::General,true,"RequireComputeUse");
+    }
 
-        // 借用只用于解析 owner，不跨调用持有：用途登记进命令单元后，
-        // 生命周期由 use set 的用途保活接管（与借用租约无关）。
-        vk::BufferBorrow borrow = buffer_manager->BorrowDeviceBuffer(handle);
-        if(!borrow.IsValid())
-        {
-            cmd->NoteUseFailure("RecordComputeUse","compute-use-buffer-borrow-failed",true,
-                                vk::ResourceIdentity(),false,handle.LowWord(),usage,vk::FrameSubmitStatus::Invalid);
-            return vk::FrameDiag{vk::FrameSubmitStatus::Invalid,"compute-use-buffer-borrow-failed",0};
-        }
-
-        return RecordComputeUse(cmd,borrow.Get(),usage);
+    vk::FrameDiag RequireComputeIndirectUse(vk::CommandBuffer *cmd,
+                                            scene::BufferManager *buffer_manager,
+                                            const BufferHandle &handle,
+                                            vk::ResourceUsage usage)
+    {
+        return RecordTypedComputeUse(cmd,buffer_manager,handle,usage,
+                                     vk::BufferKind::Indirect,true,"RequireComputeIndirectUse");
     }
 
     vk::FrameDiag RecordComputeTextureUse(vk::CommandBuffer *cmd,

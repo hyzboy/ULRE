@@ -46,11 +46,29 @@ namespace hgl::ecs
                                       const vk::BufferOwner *owner,
                                       vk::ResourceUsage usage);
 
-    /// 消费方主用入口：句柄 → BufferManager 解析 → 登记用途。
+    /// 消费方主用入口：GENERAL 句柄 → BufferManager 解析 → 登记用途。
+    /// 空句柄仍视为可选缓冲未创建（兼容旧调用点）；新调用点应使用 RequireComputeUse
+    /// 表达“功能已启用则必需”。
     vk::FrameDiag RecordComputeUse(vk::CommandBuffer *cmd,
                                       scene::BufferManager *buffer_manager,
                                       const BufferHandle &handle,
                                       vk::ResourceUsage usage);
+
+    /// R1：显式 Indirect 类型入口（仅接受 BufferKind::Indirect）。
+    vk::FrameDiag RecordComputeIndirectUse(vk::CommandBuffer *cmd,
+                                           scene::BufferManager *buffer_manager,
+                                           const BufferHandle &handle,
+                                           vk::ResourceUsage usage);
+
+    /// R1：必需 General / Indirect 入口。空句柄、失效代际、类型不符或借用失败均返回错误。
+    vk::FrameDiag RequireComputeUse(vk::CommandBuffer *cmd,
+                                    scene::BufferManager *buffer_manager,
+                                    const BufferHandle &handle,
+                                    vk::ResourceUsage usage);
+    vk::FrameDiag RequireComputeIndirectUse(vk::CommandBuffer *cmd,
+                                            scene::BufferManager *buffer_manager,
+                                            const BufferHandle &handle,
+                                            vk::ResourceUsage usage);
 
     /**
      * c24a-texture-use-reg：登记「本 compute 命令单元采样了这张纹理」。

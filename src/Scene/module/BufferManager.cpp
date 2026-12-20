@@ -961,6 +961,20 @@ BufferRetireRing::RetireResult BufferManager::RetireVertexAttribBuffer(BufferHan
 
 // ── Buffer（UBO/SSBO/INBO）句柄入口（与 IBO/VertexAttribBuffer 共用同一张表和同一个退休环）──
 
+bool BufferManager::QueryBufferKind(BufferHandle handle, vk::BufferKind &out_kind) const
+{
+    out_kind = vk::BufferKind::Unknown;
+    if (!buffer_slots || !handle.IsValid())
+        return false;
+
+    vk::BufferOwner *payload = nullptr;
+    if (InspectPayload(handle, vk::BufferKind::Unknown, &payload) != PayloadCheck::Ok || !payload)
+        return false;
+
+    out_kind = payload->GetBufferKind();
+    return out_kind != vk::BufferKind::Unknown;
+}
+
 vk::BufferBorrow BufferManager::BorrowDeviceBuffer(BufferHandle handle)
 {
     if (!buffer_slots || !handle.IsValid())
