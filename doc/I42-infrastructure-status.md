@@ -1,97 +1,59 @@
-# I42 infrastructure status
+# I42 infrastructure status and repair record
 
 Branch: `feature/asset-metadata-freshness`
 
-## G7 acceptance evidence
+This document records the I42 gate implementation followed by the review-driven repair pass. Claims below are limited to what was actually built and tested; unverified items are listed explicitly.
 
-Command:
+## Review-driven repair commits
 
-```
+| Area | Commit | Result |
+|---|---|---|
+| Outer frame authority / E5 hold | `6555bc4ce` | Observer snapshot and outer-frame epoch are owner-only at `managed_frame_depth == 1`; nested CSM/card `RenderTo` no longer validates or mutates outer authority. E5 model fallback hold uses the outer frame epoch, not per-pass `frame_serial`. `TestImpostorShadowGPU` emits zero nested snapshot-invalidation warnings and asserts outer epoch advances once per outer frame. |
+| Shadow observation freshness | `36f936260` | Leases require non-zero world/observer/view/entity/topology/binding/source/draw/frame identities. Shadow slices require exact owner/snapshot world, observer, logical view and outer epoch match; stale or missing leases produce no slice and are never relabeled with current owner identity. Real CSM prepass leaves slices empty (fail-closed) until same-generation observation exists. |
+| Coordinator close lifecycle | `e29c14c10` | `StopProducers` closes admission/cancels without waiting; `ReleaseAfterGpuQuiesce` releases renderers, scratch, published and registry references only after the close path proves quiescence. `Shutdown`/destructor wait at most once and remain idempotent. `GetImpostorDemandCoordinator`/peek reject after stop, preventing resurrection. External snapshot holders remain valid. |
+| Demand ticket reconciliation | `33233f3c0` | ModelBatch pass-0 reconciles demand bindings against active entity indices and releases tickets for absent slots. Ledger producers are unregistered on release/reconcile/destruction. Ticket refusal count is observable. |
+| Work budget and channel semantics | `593dd5da2` | Coordinator configures a non-zero default per-step work budget (default 1); initialization success/failure and capture submit/completion consume the same budget; failed views have bounded exponential retry backoff. Ticket channel is immutable; color/shadow use separate tickets joining the same union and budget. |
+| Context feedback ledger | `ce0e5e8b4` | Context-owned `ImpostorFeedbackLedger` enforces 16 x 320 B = 5120 B per host frame across registered producers with per-ticket fair rotation, backpressure/denied counters, and independent ledgers per context. GPUCull registers/releases producers and reserves packets. |
+| Live opt-in wiring | `726f609e8` | `WorldRenderRunner::SetImpostorDemandLiveEnabled(true)` (default off) pumps the coordinator once per outer host epoch. `ModelBatchBuildSystem` registers/unregisters auto-source tickets, polls GPU feedback requested bitmap through GPUCull, updates subscription demand, and binds the published partial snapshot while retaining model fallback when absent/invalid. GPU cold-start probe: first frame model=1, subscription and job created, only needed layer generated (ready 1/25), GPU decision reaches `Impostor`. |
+
+## Verified tests
+
+Repair verification commands:
+
+```powershell
+cmake --build E:\ULRE\build --config Release --target TestImpostorGpuBatchGPU TestImpostorJobGPU TestImpostorLifecycleGPU TestImpostorShadowGPU -- /m /v:minimal
+ctest --test-dir E:\ULRE\build -C Release -R '^(TestImpostorGpuBatchGPU|TestImpostorJobGPU|TestImpostorLifecycleGPU|TestImpostorShadowGPU)$' --output-on-failure --timeout 300
 ctest --test-dir E:\ULRE\build -C Release -R '^(TestImpostor.*|TestCullOutputStreamContract|TestFrameSubmission|TestInstanceShadowGPU|TestCardShadowCsmPartitionGPU)$' --output-on-failure --timeout 300
+ctest --test-dir E:\ULRE\build -C Release --output-on-failure --timeout 300 -j 4
 ```
 
-Result: 21/21 passed (Release, Windows x64), including:
+Results on Windows x64 Release:
 
-- `TestImpostorJobGPU`: bounded incremental work, failed-init budget charge, shared color/shadow ticket union, one work budget per host epoch, idempotent pump, shared snapshot registry.
-- `TestImpostorLifecycleGPU`: replacement/cancel/retry, old snapshot external hold after replacement, batch view replacement, shutdown with active work, manager reuse, scoped manager teardown and device close ordering.
-- `TestImpostorGpuBatchGPU`: proxy record failure contracts (E5), dual-context isolation, fallback to model, D5b camera create/destroy/recreate topology, world teardown.
-- `TestImpostorShadowGPU`, `TestInstanceShadowGPU`, `TestCardShadowCsmPartitionGPU`, `TestImpostorEndToEndGPU`: shadow observation slices, shadow fallback matrix, CSM partition, end-to-end path.
-- `TestCullOutputStreamContract`, `TestFrameSubmission`: CPU wire/record contracts.
+- Modified GPU tests: 4/4 passed (`TestImpostorGpuBatchGPU`, `TestImpostorJobGPU`, `TestImpostorLifecycleGPU`, `TestImpostorShadowGPU`).
+- I42 acceptance subset: 21/21 passed (16.72 s).
+- Full CTest: 475 registered; 437 passed; 38 failed/not-run (8 not-run because executables missing). The failure list is identical to the pre-repair in-session full run. The original pre-session baseline commit was not independently rebuilt/re-run in this pass, so these failures are recorded as unresolved pre-existing failures rather than proven unrelated.
+- Full Release build was not repeated after the repair commits; affected targets built successfully. Earlier full build failed only in the unrelated pre-existing `src/Tools/TexConv/cli/TexConv.vcxproj` custom step (MSB3073), which was not modified.
 
-## Implemented gates
+## Evidence details
 
-- E5: fail-closed late proxy record failure; sealed draw list, one-shot fault injection, frame abort without submit, model fallback.
-- G5a: versioned demand wire (ticket + producer domain), registry, consumer tombstones/atomic validation, copy use-set and ring retirement.
-- F1: frozen outer `ObserverViewSnapshot`, explicit shadow observation owner scope, observation records decoupled from color visibility.
-- F2a: diagnostic per-owner/cascade shadow slices from the actual light view; original model never suppressed.
-- F2: fail-closed `EvaluateShadowProxyEligibility`; production shadow suppression remains disabled.
-- F3: shadow fallback matrix coverage.
-- G5: context-owned `ImpostorDemandCoordinator` (registry + job manager), `AcquireJobSnapshot`, idempotent host epoch pump, lazy creation, shutdown.
-- G6: completion-rate and failed-init work budget accounting; append-only publication guard for already `Ready` layers.
-- G6 shadow feedback: shadow-direction demand joins the same ticket registry and union; no independent shadow quota.
+- `TestImpostorGpuBatchGPU` logs `r7 live first_model=1 shared=1 job=1 ready=1 impostor=1 ... job_info=1 status=2 reason=0 ready_views=1/25` and exits 0. This proves opt-in host tick + GPU feedback + partial snapshot publication + proxy decision on one layer while 24 unneeded layers remain ungenerated.
+- `TestImpostorGpuBatchGPU` R4 probe verifies absent-entity reconciliation releases demand bindings; R6 ledger probe verifies two producers each receive 8 packets (total 16, 5120 B), rotation across frames, solo producer 16, denied unregistered producer 0, and an independent second ledger 16.
+- `TestImpostorJobGPU` verifies same-epoch pump idempotence, budget bounded per epoch, immutable ticket channel conflict rejection, stop rejects new work, release clears registry references while external snapshot remains valid.
+- `TestImpostorLifecycleGPU` verifies replacement/cancel/retry, external snapshot hold, shutdown with active work, manager reuse and close ordering.
+- `TestImpostorShadowGPU` verifies real multi-cascade frames without observer snapshot invalidation warnings.
 
-## H1 full build and regression audit
+## Implemented earlier I42 gates (retained)
 
-- Full Release build (`cmake --build E:\ULRE\build --config Release -- /m /v:minimal`): ULRE engine, ECS, render, scene, shader tooling and the test/example targets built; the only build failure was `src/Tools/TexConv/cli/TexConv.vcxproj` (MSB3073 custom step). `src/Tools/TexConv` is the pre-existing unrelated STL-only tool subtree and was not modified.
-- Full CTest (`ctest --test-dir E:\ULRE\build -C Release --output-on-failure --timeout 300 -j 4`): 475 registered; 437 passed, 38 reported failed, of which 8 were `Not Run` because their executables were not built after the build failure.
-- Executed failures are outside the I42 gate surface or pre-existing content/source-contract assertions, including `TestCSMIncrementalPass` (missing `MaterialFallback` log text in `MaterialResolver.cpp`), `TestGPUModelExpansionAggregation` (source/shader contract assertion), `TestBufferHandleLifecycle` (source-scan BO count assertions), shader-schema baseline gates, and several resource-retirement/telemetry contract tests. They were not modified by I42.
-- I42 acceptance subset rerun sequentially: 21/21 passed (see G7).
-- Resource retirement: `TestImpostorLifecycleGPU` passed manager scope teardown, shutdown with active work (`ActiveJobCount==0`, `ActiveEstimatedBytes==0`), external snapshot hold after replacement/cancel, manager reuse after shutdown, and `DestroyDependents`/close ordering. `TestImpostorGpuBatchGPU` passed dual-context isolation and world teardown. `TestImpostorJobGPU` passed scoped manager destruction with active work.
+- E5 fail-closed late proxy recording failure; frame abort without submit and model fallback.
+- G5a versioned demand wire v2 (64 B header, 320 B packet, 16-packet/5120 B frame), ticket registry, consumer validation, ring retirement.
+- F1 frozen observer snapshot + explicit shadow owner scope + observation records separate from color visibility.
+- F2a diagnostic shadow slices; F2 fail-closed eligibility contract with production shadow suppression still disabled; F3 fallback matrix.
+- G5 context-owned coordinator; G6 bounded completion/failed-init accounting and append-only ready layer publication; G6 shadow-direction demand union.
 
-## H2 capacity and synchronization evidence
+## Remaining boundaries / not fully verified
 
-Measured on Release Windows x64 (this run):
-
-| Gate / probe | Result | Time |
-|---|---:|---:|
-| `TestImpostorJobGPU` | passed | 0.75 s |
-| `TestImpostorLifecycleGPU` | passed | 0.78 s |
-| `TestImpostorGpuBatchGPU` | passed | 1.35 s |
-| `TestImpostorGpuConvertGPU` | passed | 0.84 s |
-| `TestImpostorShadowGPU` | passed | 1.07 s |
-| `TestInstanceShadowGPU` | passed | 2.70 s |
-| `TestCardShadowCsmPartitionGPU` | passed | 0.94 s |
-| `TestImpostorEndToEndGPU` | passed | 1.32 s |
-| 21-test I42 acceptance subset | 21/21 passed | 16.50 s |
-
-Contract capacities (compile-time asserted constants):
-
-- Demand wire v2: 64 B header + 64 x 4 B layer bitmap = 320 B packet; 16 packets per host frame = 5120 B (`kImpostorDemandFrameBytes`); feedback ring = 4 slots; max 128 active tickets; max 2048 layers per ticket.
-- Work budget: `SetMaxInFlightCaptures` default 4 in-flight captures; `StepIncremental` caps completions and captures per step by `max_captures_per_step`; failed init and failed `InitializeSnapshotResources` consume the same per-step capture budget; ready published layers are never re-captured in place.
-- Color and shadow-direction subscriptions share one ticket union and one per-epoch `StepIncremental` budget (no separate shadow quota).
-- Existing waits vs added waits: no new blocking wait was added in cancellation/retirement paths; G6 charges completion work at poll time instead of waiting. Full timeline instrumentation (capture/texture read-write timestamps, peak residency ledger, exact multi-segment draw counts) is not yet wired as a context-owned telemetry surface and is listed as follow-up.
-
-## H3 contract update and support scope
-
-Verified opt-in paths:
-
-- Color on-demand generation through the context-owned `ImpostorDemandCoordinator` with explicit host `PumpImpostorFrame(epoch)` ticks; same-epoch replay is idempotent.
-- Shadow-direction demand only as an additional ticket/channel on the same coordinator union and work budget.
-- GPU proxy record failure fallback (E5), observer view snapshot ownership (F1), diagnostic shadow observation slices (F2a), and fail-closed shadow proxy eligibility (F2) are contract/GPU-probed.
-- Shadow proxy eligibility currently evaluates only; production shadow suppression remains opt-in disabled and falls back to drawing the original shadow casters.
-- Diagnostic incremental generation (`StepIncremental`) is bounded by per-step capture count and in-flight capture cap; ready published layers are append-only and never overwritten in place.
-
-Fallback policy:
-
-- Any late proxy record failure aborts the managed frame without submit and falls back to the model path on the next frame.
-- Invalid/expired demand tickets, mismatched producer domains, and unknown subscriptions are rejected without mutating published snapshots.
-- Failed init or failed snapshot resource initialization consumes the same per-step capture budget as successful work.
-
-Deliberately not claimed as complete in I42:
-
-- Single context-owned ledger enforcing the full 16-packet x 320 B host-frame feedback quota across all producers and all async convert/upload queues with retry/backoff.
-- Live production registration/ticket consumption wiring and automatic host tick in the render frame loop.
-- Full texture capture/convert residency and synchronization timeline instrumentation.
-
-## Handoff to I43 (not I44)
-
-1. Wire the live frame host to call `PumpImpostorFrame` once per host epoch and register/unregister `ModelBatchSystem` demand tickets in production, keeping the existing opt-in boundary.
-2. Add the single context-owned feedback ledger enforcing the 16 x 320 B frame quota, bounded async convert/upload queues, retry/backoff, and peak residency/bytes telemetry.
-3. Add end-to-end cold-start lifecycle coverage for cancellation during convert/upload, ring exhaustion rotation, and external snapshot hold during in-flight sampling on the live path.
-4. Keep shadow proxy suppression disabled until eligibility is validated under real cascade/light-direction scenes; do not start I44 work in this handoff.
-
-## Known boundaries / follow-up
-
-- Host-wide 16 packets x 320 B feedback quota and bounded async convert/upload queues with retry backoff are not yet fully enforced as one context-owned ledger.
-- Live frame host tick and production registration/consumption wiring remain diagnostic-gated.
-- `TestCSMIncrementalPass` has a pre-existing unrelated content assertion failure (`MaterialFallback` log text absent from `MaterialResolver.cpp`).
+- Live dual-context isolation uses separate context-owned coordinators/ledgers; the new R7 live cold-start probe exercised one live world. Existing B6 tests dual ECS worlds sharing one graphics context, not two independent live contexts.
+- End-to-end live-path cancellation during convert/upload, ring exhaustion rotation under full live load, and external snapshot hold during in-flight sampling are covered only by component/lifecycle probes, not one combined live cold-start scenario.
+- Full texture/capture residency and synchronization timeline instrumentation and peak-byte telemetry are not wired as a context telemetry surface.
+- Shadow proxy suppression remains opt-in disabled (original models cast shadows).
+- I43 follow-up remains as previously listed; I44 not started.
