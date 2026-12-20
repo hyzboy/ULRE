@@ -3428,18 +3428,18 @@ namespace hgl::ecs
         {
             ModelBatchClassifyRequest &req =
                 requests[static_cast<int>(eligible[static_cast<int>((plan.start + k) % eligible_count)])];
+            uint32_t layer_count = req.demand.layer_count < req.params.layout_view_count
+                ? req.demand.layer_count : req.params.layout_view_count;
+            if (layer_count > scene::impostor::kImpostorDemandMaxLayers)
+                layer_count = scene::impostor::kImpostorDemandMaxLayers;
+            if (layer_count == 0u)
+                continue;
             if (ledger && (ledger->GetHostFrameToken() != host_frame_token
                         || ledger->Reserve(host_frame_token, producer_domain,
                                            req.demand_ticket, 1u) == 0u))
                 continue;
             uint64_t sequence = 0u;
             if (!model_batch_demand_tickets_.NextSequence(req.demand_ticket, sequence))
-                continue;
-            uint32_t layer_count = req.demand.layer_count < req.params.layout_view_count
-                ? req.demand.layer_count : req.params.layout_view_count;
-            if (layer_count > scene::impostor::kImpostorDemandMaxLayers)
-                layer_count = scene::impostor::kImpostorDemandMaxLayers;
-            if (layer_count == 0u)
                 continue;
             scene::impostor::ImpostorDemandPacket packet{};
             packet.header.subscription_ticket = req.demand_ticket;

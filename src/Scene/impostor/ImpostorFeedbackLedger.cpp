@@ -55,7 +55,10 @@ namespace hgl::scene::impostor
             if (producers_[i].producer_domain != producer_domain
              || producers_[i].subscription_ticket != subscription_ticket)
                 continue;
-            used_packets_ -= producers_[i].granted_packets;
+            // Packets already reserved for this ticket in the current host frame
+            // may already be staged in the feedback buffer. Unregister removes
+            // future eligibility only; it must never return granted budget to
+            // other producers within the same frame.
             producers_.Delete(i, 1);
             return true;
         }

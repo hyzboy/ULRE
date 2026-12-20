@@ -626,6 +626,32 @@ int main()
                 second.Clear();
                 ledger.Clear();
 
+                // R10: unregistering a producer must not refund budget already
+                // granted in the same host frame.
+                {
+                    ImpostorFeedbackLedger no_refund;
+                    const bool no_refund_reg = no_refund.RegisterProducer(11u, 201u)
+                        && no_refund.RegisterProducer(22u, 202u);
+                    no_refund.BeginHostFrame(9101u);
+                    const uint32_t a_grant = no_refund.Reserve(9101u, 11u, 201u, 16u);
+                    const uint32_t b_grant = no_refund.Reserve(9101u, 22u, 202u, 16u);
+                    const bool unregistered = no_refund.UnregisterProducer(22u, 202u);
+                    const bool used_retained = no_refund.GetUsedPackets() == 16u
+                        && no_refund.GetUsedBytes() == 5120u;
+                    const bool reregistered = no_refund.RegisterProducer(22u, 202u)
+                        && no_refund.RegisterProducer(33u, 203u);
+                    const uint32_t b_again = no_refund.Reserve(9101u, 22u, 202u, 16u);
+                    const uint32_t c_grant = no_refund.Reserve(9101u, 33u, 203u, 16u);
+                    GLogInfo("[ImpostorJobGPU] r10 no_refund a=%u b=%u used=%u a_again=%u c=%u",
+                             a_grant, b_grant, no_refund.GetUsedPackets(), b_again, c_grant);
+                    ok = Check(no_refund_reg && a_grant == 8u && b_grant == 8u
+                            && unregistered && used_retained && reregistered
+                            && b_again == 0u && c_grant == 0u
+                            && no_refund.GetUsedPackets() == 16u,
+                               "R10 unregister keeps granted frame budget charged") && ok;
+                    no_refund.Clear();
+                }
+
                 const uint64_t host_token_a = gc->BeginImpostorHostFrame();
                 const bool host_token_a_synced = host_token_a != 0u
                     && gc->GetImpostorHostFrameToken() == host_token_a
