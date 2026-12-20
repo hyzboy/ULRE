@@ -57,6 +57,7 @@ class SwapchainRenderTarget : public MultiFrameRenderTarget
 
     uint32_t            acquired_image      = 0;        ///< Image index from vkAcquireNextImageKHR
     bool                fatal_sync_error    = false;    ///< Stop WSI reuse after device loss / failed submit
+    bool                render_recording_valid = false; ///< R1-E：本轮录制收口与事务录得均成功
 
     SwapchainFrameSync* sync_slots          = nullptr;  ///< [slot_count] - owned
     Queue**             images_in_flight    = nullptr;  ///< [image_count] - which slot owns each image
@@ -277,6 +278,7 @@ public:
     const SubmitResult& LastSubmitResult() const { return last_submit_result; }
     /// 最近一次 present 是否成功（与队列提交分离，A3）
     bool                LastPresentOk() const override { return last_present_ok; }
+    bool                IsRenderRecordingValid() const override { return render_recording_valid; }
 
     bool                WaitQueue()                          override;
     bool                WaitFence()                          override;

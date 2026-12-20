@@ -47,6 +47,8 @@
 #include <hgl/scene/core/GraphicsContext.h>
 #include <hgl/scene/module/GraphModuleManager.h>
 #include <hgl/scene/module/RenderTargetManager.h>
+#include <hgl/scene/module/SwapchainModule.h>
+#include <hgl/vk/VKRenderTargetSwapchain.h>
 #include <hgl/scene/render/RenderTargetDesc.h>
 #include <hgl/scene/render/RenderTargetObserver.h>
 #include <hgl/ecs/support/render/ShadowPassUse.h>
@@ -544,6 +546,94 @@ int main()
         if (!Check(PhaseSubmitAndConverge(shadow_rt.get(), shadow_depth, color_depth),
                    "SH-3/SH-5 阴影目标登记-提交-证明-收敛与多 strip 必须闭环"))
             break;
+
+        // R1-E：交换链录制失效必须上报 RenderSystemCore/WorldRenderRunner，立即废弃
+        // acquire 并请求重建；重建后的下一帧必须可正常 acquire/record/submit/present。
+        {
+            SwapchainModule *sc = new SwapchainModule(gc,&observer,gc->GetTextureManager(),rtm,gc->GetRenderPassManager());
+            if (!Check(sc != nullptr && gc->GetModuleManager()->Register(sc),
+                       "R1-E SwapchainModule 必须可注册"))
+                break;
+            SwapchainRenderTarget *sc_rt = sc->GetRenderTarget();
+            if (!Check(sc_rt != nullptr, "R1-E 交换链目标必须创建成功"))
+                break;
+
+            // 正常帧基线。
+            if (!Check(sc_rt->NextFrame(), "R1-E 正常下一帧必须可 acquire"))
+                break;
+            RenderCmdBuffer *sc_cmd = sc_rt->BeginRender();
+            if (!Check(sc_cmd != nullptr && sc_rt->IsRenderRecordingValid(),
+                       "R1-E 正常帧 BeginRender 后录制有效"))
+                break;
+            sc_rt->EndRender();
+            if (!Check(sc_rt->IsRenderRecordingValid(), "R1-E 正常帧 EndRender 后录制仍有效"))
+                break;
+            SubmitResult sc_res = sc_rt->SubmitDetailed(nullptr, 0);
+            if (!Check(sc_res.IsSubmitted(), "R1-E 正常交换链帧必须可提交"))
+                break;
+            Check(sc_rt->LastPresentOk(), "R1-E 正常交换链帧必须可 present");
+            (void)sc_rt->WaitFence();
+
+            // 注入一：acquire 后首项必需失败（零用途槽），不得提交/呈现。
+            if (!Check(sc_rt->NextFrame(), "R1-E 注入首项失败前必须可 acquire"))
+                break;
+            const uint64_t script_submits_before = sc_rt->GetQueue()
+                ? sc_rt->GetQueue()->GetSubmitCount() : 0u;
+            sc_cmd = sc_rt->BeginRender();
+            if (!Check(sc_cmd != nullptr, "R1-E 注入首项失败 BeginRender"))
+                break;
+            sc_cmd->NoteUseFailure("TestWSI","injected-first-required-failure",true);
+            sc_rt->EndRender();
+            Check(!sc_rt->IsRenderRecordingValid(), "R1-E 首项失败后 IsRenderRecordingValid 必须为 false");
+            Check(sc_rt->NeedsResize(), "R1-E 首项失败必须立即请求重建/废弃 acquire");
+            Check(sc_rt->GetQueue() && sc_rt->GetQueue()->GetSubmitCount() == script_submits_before,
+                  "R1-E 失败帧不得进入队列提交");
+            Check(!sc_rt->NextFrame(), "R1-E 未消费 acquire 必须拒绝下一次 NextFrame 直到重建");
+            Check(sc_cmd->GetUseSet().GetState()==ResourceUseSetState::DiscardConfirmed
+                      && 0u==sc_cmd->GetUseSet().GetActiveUseCount(),
+                  "R1-E 首项失败由所有者确认丢弃后才释放用途");
+
+            // 重建后下一帧必须真实完成 acquire/record/submit/present。
+            sc->OnResize(sc_rt->GetExtent());
+            sc_rt = sc->GetRenderTarget();
+            if (!Check(sc_rt != nullptr && sc_rt->NextFrame(),
+                       "R1-E 首项失败重建后必须可正常 acquire"))
+                break;
+            sc_cmd = sc_rt->BeginRender();
+            if (!Check(sc_cmd != nullptr && sc_rt->IsRenderRecordingValid(),
+                       "R1-E 首项失败重建后下一帧必须可录制"))
+                break;
+            // 已有用途后中途失败：保持旧持有直到确认丢弃，拒绝提交。
+            uint32_t refused_sc = 0u;
+            const FrameDiag reg = RecordShadowTargetUses(sc_cmd, shadow_rt.get(), &refused_sc);
+            Check(reg.Ok() && 0u == refused_sc, "R1-E 重建后正常登记阴影用途");
+            sc_cmd->NoteUseFailure("TestWSI","injected-mid-required-failure",true);
+            const uint32_t before_discard = sc_cmd->GetUseSet().GetActiveUseCount();
+            Check(before_discard >= 1u, "R1-E 中途失败前已有持有");
+            sc_rt->EndRender();
+            Check(!sc_rt->IsRenderRecordingValid(), "R1-E 中途失败后录制无效");
+            Check(sc_cmd->GetUseSet().GetActiveUseCount() == 0u
+                      && sc_cmd->GetUseSet().GetState()==ResourceUseSetState::DiscardConfirmed,
+                  "R1-E 中途失败确认丢弃后旧持有释放");
+            Check(sc_rt->NeedsResize(), "R1-E 中途失败同样请求重建");
+
+            sc->OnResize(sc_rt->GetExtent());
+            sc_rt = sc->GetRenderTarget();
+            if (!Check(sc_rt != nullptr && sc_rt->NextFrame(),
+                       "R1-E 中途失败重建后必须可正常 acquire"))
+                break;
+            sc_cmd = sc_rt->BeginRender();
+            if (!Check(sc_cmd != nullptr && sc_rt->IsRenderRecordingValid(),
+                       "R1-E 中途失败重建后下一帧必须可录制"))
+                break;
+            sc_rt->EndRender();
+            if (!Check(sc_rt->IsRenderRecordingValid(), "R1-E 恢复帧录制必须有效"))
+                break;
+            sc_res = sc_rt->SubmitDetailed(nullptr, 0);
+            Check(sc_res.IsSubmitted() && sc_rt->LastPresentOk(),
+                  "R1-E 恢复后的下一帧必须真实提交并 present");
+            (void)sc_rt->WaitFence();
+        }
 
         GLogInfo(u8"[rh6-shadow] 阴影附件写用途登记：门控 / 聚合 / 容量 / 真实提交闭环全部通过");
         exit_code = 0;

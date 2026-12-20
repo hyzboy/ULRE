@@ -1106,6 +1106,8 @@ RenderCmdBuffer* SwapchainRenderTarget::GetRenderCmdBuffer()
 
 RenderCmdBuffer* SwapchainRenderTarget::BeginRender()
 {
+    render_recording_valid=false;
+
     const auto fail_acquired_frame=[this](const char *reason)->RenderCmdBuffer*
     {
         acquire_window_open=false;
@@ -1169,6 +1171,9 @@ RenderCmdBuffer* SwapchainRenderTarget::BeginRender()
     // vkBeginCommandBuffer 成功 = 上一段录制内容已重置且从未提交 ⇒ 待确认的丢弃成立
     TxConfirmPendingDiscard(current_slot);
     TxOpen(current_slot);
+
+    // R1-E：只有命令缓冲与事务都进入有效录制态，本轮才可被上报为有效。
+    render_recording_valid = true;
     // Dynamic Rendering：不再 BindFramebuffer——附件由 RenderSystemCore::BeginRenderPass
     // 经 IRenderTarget::GetColorAttachment/GetDepthAttachment 提供（见 VKCommandBuffer.h）
     return cb;
@@ -1176,14 +1181,49 @@ RenderCmdBuffer* SwapchainRenderTarget::BeginRender()
 
 void SwapchainRenderTarget::EndRender()
 {
-    RenderCmdBuffer* cb = swapchain->sc_image[acquired_image].cmd_buf;
+    render_recording_valid=false;
+
+    RenderCmdBuffer* cb = swapchain && swapchain->sc_image
+        ? swapchain->sc_image[acquired_image].cmd_buf : nullptr;
     if (!cb)
+    {
+        acquire_window_open=false;
+        if(acquire_wait_pending)
+            resize_required=true;
         return;
+    }
 
     /* R3-D：录制结束的结果要进事务。成功 ⇒ MarkRecorded（Submit 才允许 PrepareSubmit）；
      * 失败 ⇒ 请求丢弃（命令缓冲状态不可信，绝不能当作「已录制」提交出去）。 */
     const bool ended = cb->End();
     TxMarkEnd(current_slot,ended,ended ? nullptr : "end-failed");
+
+    bool tx_ok=true;
+    if(txs && current_slot<tx_slot_cap)
+    {
+        const FrameSubmissionState st=txs[current_slot].GetState();
+        tx_ok=(st==FrameSubmissionState::Recorded || st==FrameSubmissionState::Submitted);
+    }
+    render_recording_valid=ended && tx_ok;
+    if(render_recording_valid)
+        return;
+
+    // R1-E：录制收口或事务录得失败 ⇒ 本帧不可提交/呈现，由所有者立即废弃
+    // 未消费的 acquire 并要求重建；确认命令用途不可执行后才释放持有。
+    if(cb->RequestUseDiscard("wsi-end-failed").Ok())
+        (void)cb->ConfirmUseDiscard("wsi-end-failed");
+    if(txs && current_slot<tx_slot_cap && txs[current_slot].GetState()==FrameSubmissionState::DiscardPending)
+        TxConfirmPendingDiscard(current_slot);
+
+    acquire_window_open=false;
+    if(acquire_wait_pending)
+        resize_required=true;
+#if ULRE_ENABLE_DEBUG_BRIDGE
+    if(debug_capture_target)
+        DebugCaptureQueue::FailQueued(debug_capture_target,"recording_failed");
+#endif
+    if(frame_submission_failed)
+        frame_submission_failed(this,debug_capture_frame);
 }
 
 }//namespace hgl::vk
