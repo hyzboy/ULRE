@@ -540,6 +540,103 @@ int main()
         use.Discard();
     }
 
+    // ── F4：原子发布/失败撤回/事务绑定/二级合并/重试回收 ──
+    {
+        ResourceVersionAuthority authority;
+        ResourceUseIndex index;
+        UseSetFixture use;
+        Check(use.Open(&index, 14000u, "f4-lifecycle"), "F4 集合必须打开");
+
+        ResourceIdentity members_a[2] = { MakeKey(14010u, 1u), MakeKey(14011u, 1u) };
+        ResourceIdentity members_b[2] = { MakeKey(14020u, 1u), MakeKey(14021u, 1u) };
+        for (uint32 i = 0u; i < 2u; ++i)
+            Check(index.DeclareFullCoverage(members_a[i]) && index.DeclareFullCoverage(members_b[i]),
+                  "F4 成员覆盖声明必须成功");
+
+        // 失败构建只撤回临时封存与槽位，不产生覆盖或凭据。
+        ResourceVersionCredential aborted;
+        Check(authority.BeginBuild(members_a, 2u, index, aborted).Ok()
+              && authority.AbortBuild(aborted).Ok(),
+              "F4 构建失败必须可撤回临时责任");
+        Check(!authority.IsMemberSealed(members_a[0]) && !authority.IsMemberSealed(members_a[1])
+              && authority.GetLiveVersionCount() == 0u,
+              "F4 撤回后成员解封且无存活版本");
+        ResourceLease aborted_lease;
+        Check(authority.AcquireUse(aborted, use.set, ResourceUsage::Read, aborted_lease).status
+                  == FrameSubmitStatus::Invalid
+              && !aborted_lease.IsValid() && use.set.GetActiveUseCount() == 0u
+              && authority.GetLiveVersionCount() == 0u,
+              "F4 撤回后凭据不得可用且无状态残留");
+
+        // 新版本构建/发布失败不得破坏已发布旧版本的读取。
+        ResourceVersionCredential va, vb;
+        Check(authority.BeginBuild(members_a, 2u, index, va).Ok() && authority.Publish(va, index).Ok(),
+              "F4 旧版本必须可发布");
+        Check(authority.BeginBuild(members_b, 2u, index, vb).Ok() && authority.AbortBuild(vb).Ok(),
+              "F4 新版本构建失败可独立撤回");
+        Check(!authority.IsMemberSealed(members_b[0]) && authority.IsMemberSealed(members_a[0]),
+              "F4 新版本撤回只解除自身成员封存");
+        ResourceLease old_lease;
+        Check(authority.AcquireUse(va, use.set, ResourceUsage::Read, old_lease).Ok() && old_lease.IsValid(),
+              "F4 新版本失败后旧版本仍可读取");
+        Check(use.set.ReleaseUse(old_lease).Ok() && use.set.GetActiveUseCount() == 0u,
+              "F4 旧版本读取租约必须可释放");
+
+        // 未处于录制态时登记失败不得留下用途或破坏版本已发布状态。
+        ResourceUseSet unopened;
+        ResourceLease failed_lease;
+        Check(authority.AcquireUse(va, unopened, ResourceUsage::Read, failed_lease).status
+                  == FrameSubmitStatus::Rejected
+              && !failed_lease.IsValid() && unopened.GetActiveUseCount() == 0u,
+              "F4 用途登记失败必须回滚且版本仍可用");
+
+        // 绑定事务：认证版本读只占一个事务引用，成员仍不可独立登记。
+        FrameSubmission tx;
+        Check(tx.Open(14001u, 14002u, 0u, "f4-tx"), "F4 事务必须打开");
+        use.set.BindTransaction(&tx);
+        ResourceLease tx_lease;
+        Check(authority.AcquireUse(va, use.set, ResourceUsage::Read, tx_lease).Ok()
+              && tx_lease.IsValid() && tx.GetActiveRefCount() == 1u,
+              "F4 认证版本读必须同步绑定事务引用");
+        ResourceLease member_after_tx;
+        Check(use.set.AddUse(members_a[0], ResourceUsage::Read, member_after_tx).status
+                  == FrameSubmitStatus::Rejected
+              && !member_after_tx.IsValid() && tx.GetActiveRefCount() == 1u,
+              "F4 事务绑定后成员独立用途仍拒绝且事务无残留");
+        Check(use.set.ReleaseUse(tx_lease).Ok() && tx.GetActiveRefCount() == 0u,
+              "F4 事务内版本用途释放必须归还引用");
+        tx.Close();
+        Check(use.Discard(), "F4 主集合必须可收敛");
+
+        // Secondary 合并普通携带认证版本用途。
+        UseSetFixture primary, secondary;
+        Check(primary.Open(&index, 14003u, "f4-secondary-primary")
+              && secondary.Open(&index, 14004u, "f4-secondary-secondary"),
+              "F4 Secondary 两集合必须打开");
+        ResourceLease sec_lease;
+        Check(authority.AcquireUse(va, secondary.set, ResourceUsage::Read, sec_lease).Ok()
+              && secondary.set.EndRecording().Ok(),
+              "F4 Secondary 版本读必须登记成功");
+        Check(primary.set.ExecuteSecondary(secondary.set).Ok()
+              && primary.set.GetActiveUseCount() == 1u,
+              "F4 Secondary 合并必须保留版本用途");
+        Check(primary.Discard() && secondary.Discard(),
+              "F4 Secondary 集合必须可收敛");
+
+        // 关闭重试与回收：关闭后新用途拒绝，证据收敛后才可回收。
+        Check(authority.BeginRetire(va, index).Ok()
+              && authority.BeginRetire(va, index).status == FrameSubmitStatus::Already,
+              "F4 重复关闭必须幂等 Already");
+        ResourceLease closing_lease;
+        Check(authority.AcquireUse(va, primary.set, ResourceUsage::Read, closing_lease).status
+                  == FrameSubmitStatus::Rejected
+              && !closing_lease.IsValid(),
+              "F4 关闭后重试前新用途仍必须拒绝");
+        Check(authority.TryReclaim(va, index).Ok()
+              && authority.TryReclaim(va, index).status == FrameSubmitStatus::Already,
+              "F4 证据收敛后可回收且重复回收幂等");
+    }
+
     // ── R6-S1 生产锚点：契约描述必须能在实际代码中找到承载点 ──
     {
         AnsiString source;

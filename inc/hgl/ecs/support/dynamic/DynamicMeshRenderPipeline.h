@@ -136,8 +136,48 @@ namespace hgl::ecs
             uint64_t revision = 0u;
             bool identity_closed = false;
 
-            Version() {}
+            Version() = default;
             ~Version() {}
+            Version(const Version &) = delete;
+            Version &operator=(const Version &) = delete;
+
+            /// 唯一移交：载荷指针从源对象转移到目标，源对象归零，禁止浅复制双回收。
+            Version(Version &&other) noexcept
+            {
+                *this = static_cast<Version &&>(other);
+            }
+
+            Version &operator=(Version &&other) noexcept
+            {
+                if (this == &other)
+                    return *this;
+
+                owner_record_id = other.owner_record_id;
+                row_id = other.row_id;
+                position_vab = other.position_vab;
+                color_vab = other.color_vab;
+                ibo = other.ibo;
+                command_buffer = other.command_buffer;
+                task_buffer = other.task_buffer;
+                bounds = other.bounds;
+                vertex_capacity = other.vertex_capacity;
+                index_capacity = other.index_capacity;
+                vertex_count = other.vertex_count;
+                index_count = other.index_count;
+                draw_groups = other.draw_groups;
+                revision = other.revision;
+                identity_closed = other.identity_closed;
+
+                other.owner_record_id = 0u;
+                other.row_id = 0u;
+                other.position_vab = nullptr;
+                other.color_vab = nullptr;
+                other.ibo = nullptr;
+                other.command_buffer = nullptr;
+                other.task_buffer = nullptr;
+                other.identity_closed = false;
+                return *this;
+            }
         };
 
         struct Record

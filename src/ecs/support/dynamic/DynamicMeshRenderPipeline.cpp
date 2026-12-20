@@ -932,7 +932,7 @@ namespace hgl::ecs
             discard();
             return false;
         }
-        *slot = version;
+        *slot = static_cast<Version &&>(version);
         out_version = slot;
         return true;
     }
