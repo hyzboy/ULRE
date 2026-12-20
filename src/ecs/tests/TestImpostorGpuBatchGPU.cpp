@@ -1706,6 +1706,131 @@ int main()
                                                     glm::vec3(-1.0f, 0.0f, 0.0f), projection);
                                                 Readback d5_restore_rb;
                                                 ok = ok && RenderAndRead(world, camera, target, d5_restore_rb);
+
+                                                // D5b: per-view history retention, isolation, recreation and topology reset.
+                                                {
+                                                    batch->lod_enter_screen_ratio = 0.5f;
+                                                    batch->lod_exit_screen_ratio = 0.7f;
+                                                    batch->enable_dither_crossfade = false;
+                                                    batch->impostor_local_anchor = math::Vector3f(0.0f, 0.0f, 0.0f);
+                                                    const glm::mat4 identity_pair[2] = {
+                                                        glm::mat4(1.0f), glm::mat4(1.0f) };
+                                                    if (void *mapped = external_matrices->Map(0u, bytes))
+                                                    {
+                                                        memcpy(mapped, identity_pair, sizeof(identity_pair));
+                                                        external_matrices->Unmap();
+                                                    }
+                                                    auto read_cur = [&](scene::ModelBatchDecision &d) -> bool
+                                                    {
+                                                        scene::ModelBatchExtensionDesc e{};
+                                                        return read_auto_decision(d, e);
+                                                    };
+                                                    Readback h_rb;
+                                                    scene::ModelBatchDecision h_dec{};
+                                                    ok = ok && RenderAndRead(world, camera, target, h_rb);
+                                                    const bool h_far = read_cur(h_dec);
+                                                    GLogInfo("[ImpostorGpuBatchGPU] d5b A-far state=%u ratio=%.4f hist=%u",
+                                                             h_dec.state, h_dec.screen_ratio, h_dec.history_state);
+                                                    ok = Check(h_far
+                                                            && h_dec.state == static_cast<uint32_t>(scene::ModelBatchDecisionState::Impostor),
+                                                               "D5b far camera establishes Impostor history") && ok;
+
+                                                    ConfigureCamera(camera, target, glm::vec3(5.0f, 0.0f, 0.0f),
+                                                        glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, 1.0f),
+                                                        glm::vec3(-1.0f, 0.0f, 0.0f), projection);
+                                                    ok = ok && RenderAndRead(world, camera, target, h_rb);
+                                                    const bool h_aband = read_cur(h_dec);
+                                                    GLogInfo("[ImpostorGpuBatchGPU] d5b A-band state=%u ratio=%.4f hist=%u",
+                                                             h_dec.state, h_dec.screen_ratio, h_dec.history_state);
+                                                    ok = Check(h_aband
+                                                            && h_dec.state == static_cast<uint32_t>(scene::ModelBatchDecisionState::Impostor),
+                                                               "D5b warm camera retains hysteresis in band") && ok;
+
+                                                    Entity *cam_b_entity = world->CreateEntity<Entity>("ImpostorGpuBatchD5bCamB");
+                                                    CameraComponent *cam_b = cam_b_entity
+                                                        ? world->GetOrCreateCamera(cam_b_entity) : nullptr;
+                                                    ok = Check(cam_b != nullptr, "D5b second camera create") && ok;
+                                                    if (cam_b)
+                                                    {
+                                                        ConfigureCamera(cam_b, target, glm::vec3(5.0f, 0.0f, 0.0f),
+                                                            glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, 1.0f),
+                                                            glm::vec3(-1.0f, 0.0f, 0.0f), projection);
+                                                        Readback hb_rb;
+                                                        ok = ok && RenderAndRead(world, cam_b, target, hb_rb);
+                                                        scene::ModelBatchDecision hb_dec{};
+                                                        const bool hb_ok = read_cur(hb_dec);
+                                                        GLogInfo("[ImpostorGpuBatchGPU] d5b B-cold state=%u ratio=%.4f hist=%u",
+                                                                 hb_dec.state, hb_dec.screen_ratio, hb_dec.history_state);
+                                                        ok = Check(hb_ok
+                                                                && hb_dec.state == static_cast<uint32_t>(scene::ModelBatchDecisionState::Model),
+                                                                   "D5b second camera starts cold without inheriting first camera history") && ok;
+
+                                                        Readback ha2_rb;
+                                                        ok = ok && RenderAndRead(world, camera, target, ha2_rb);
+                                                        scene::ModelBatchDecision ha2_dec{};
+                                                        const bool ha2_ok = read_cur(ha2_dec);
+                                                        GLogInfo("[ImpostorGpuBatchGPU] d5b A-again state=%u ratio=%.4f hist=%u",
+                                                                 ha2_dec.state, ha2_dec.screen_ratio, ha2_dec.history_state);
+                                                        ok = Check(ha2_ok
+                                                                && ha2_dec.state == static_cast<uint32_t>(scene::ModelBatchDecisionState::Impostor),
+                                                                   "D5b first camera retains history after interleaved second camera") && ok;
+
+                                                        ConfigureCamera(cam_b, target, glm::vec3(20.0f, 0.0f, 0.0f),
+                                                            glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, 1.0f),
+                                                            glm::vec3(-1.0f, 0.0f, 0.0f), projection);
+                                                        Readback hfb_rb;
+                                                        ok = ok && RenderAndRead(world, cam_b, target, hfb_rb);
+                                                        scene::ModelBatchDecision hfb_dec{};
+                                                        const bool hfb_ok = read_cur(hfb_dec);
+                                                        ok = Check(hfb_ok
+                                                                && hfb_dec.state == static_cast<uint32_t>(scene::ModelBatchDecisionState::Impostor),
+                                                                   "D5b second camera builds its own Impostor history") && ok;
+
+                                                        const EntityID old_b_id = cam_b_entity->GetEntityID();
+                                                        world->DestroyEntity(old_b_id);
+                                                        cam_b_entity = world->CreateEntity<Entity>("ImpostorGpuBatchD5bCamB2");
+                                                        cam_b = cam_b_entity ? world->GetOrCreateCamera(cam_b_entity) : nullptr;
+                                                        ok = Check(cam_b != nullptr, "D5b recreated camera create") && ok;
+                                                        if (cam_b)
+                                                        {
+                                                            ConfigureCamera(cam_b, target, glm::vec3(5.0f, 0.0f, 0.0f),
+                                                                glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, 1.0f),
+                                                                glm::vec3(-1.0f, 0.0f, 0.0f), projection);
+                                                            Readback hnew_rb;
+                                                            ok = ok && RenderAndRead(world, cam_b, target, hnew_rb);
+                                                            scene::ModelBatchDecision hnew_dec{};
+                                                            const bool hnew_ok = read_cur(hnew_dec);
+                                                            GLogInfo("[ImpostorGpuBatchGPU] d5b B-recreated state=%u ratio=%.4f hist=%u",
+                                                                     hnew_dec.state, hnew_dec.screen_ratio, hnew_dec.history_state);
+                                                            ok = Check(hnew_ok
+                                                                    && hnew_dec.state == static_cast<uint32_t>(scene::ModelBatchDecisionState::Model),
+                                                                       "D5b recreated camera cold-starts without stale history") && ok;
+                                                        }
+                                                        if (cam_b_entity)
+                                                            world->DestroyEntity(cam_b_entity->GetEntityID());
+                                                    }
+
+                                                    // Topology/binding change invalidates this batch entry's history.
+                                                    ok = ok && RenderAndRead(world, camera, target, h_rb);
+                                                    const uint64_t old_topology = batch->topology_generation;
+                                                    batch->topology_generation = old_topology + 1u;
+                                                    ok = ok && RenderAndRead(world, camera, target, h_rb);
+                                                    scene::ModelBatchDecision htopo_dec{};
+                                                    const bool htopo_ok = read_cur(htopo_dec);
+                                                    GLogInfo("[ImpostorGpuBatchGPU] d5b topology state=%u ratio=%.4f hist=%u",
+                                                             htopo_dec.state, htopo_dec.screen_ratio, htopo_dec.history_state);
+                                                    ok = Check(htopo_ok
+                                                            && htopo_dec.state == static_cast<uint32_t>(scene::ModelBatchDecisionState::Model),
+                                                               "D5b topology change cold-starts history") && ok;
+                                                    batch->topology_generation = old_topology;
+                                                }
+
+                                                reset_matrices();
+                                                ConfigureCamera(camera, target, glm::vec3(20.0f, 0.0f, 0.0f),
+                                                    glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, 1.0f),
+                                                    glm::vec3(-1.0f, 0.0f, 0.0f), projection);
+                                                Readback d5b_restore_rb;
+                                                ok = ok && RenderAndRead(world, camera, target, d5b_restore_rb);
                                             }
                                         }
                                     }

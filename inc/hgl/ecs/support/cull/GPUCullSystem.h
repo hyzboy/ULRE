@@ -375,6 +375,9 @@ namespace hgl::ecs
         };
         bool IsModelBatchGpuOutputReady() const { return model_batch_output_ready_; }
         ModelBatchGpuOutputRegion GetModelBatchGpuOutputRegion(uint32_t slot, uint32_t pass) const;
+        /// Commit or discard the read/write history swap after the main cull
+        /// command buffer's real queue submission result is known.
+        void NotifyMainCullSubmitted(bool submission_succeeded);
         /// Writes the reservation's GPU addresses into the extension row for
         /// entity_index and sets the HasExtension flag. Rejects invalid pass,
         /// absent batch, or an unprepared output region (fail-closed).
@@ -745,7 +748,21 @@ namespace hgl::ecs
         uint64_t model_batch_params_addr_ = 0;
         /// Set when the last WriteModelExpansionArena failed to upload params.
         bool model_batch_params_upload_failed_[kArenaPasses] = {};
-        /// Persistent per-slot LOD history (state + topology generation).
+        /// Per-view, read/write separated LOD history (history_key validated per entry).
+        static constexpr uint32_t kModelBatchHistoryViewSlots = 8u;
+        struct ModelBatchHistoryView
+        {
+            uint64_t view_identity = 0u;
+            uint64_t last_use_serial = 0u;
+            uint32_t read_phase = 0u;
+            bool valid = false;
+        };
+        ModelBatchHistoryView model_batch_history_views_[kArenaPasses][kModelBatchHistoryViewSlots];
+        bool model_batch_history_slot_used_[kArenaPasses][kModelBatchHistoryViewSlots] = {};
+        bool model_batch_history_commit_ready_[kArenaPasses] = {};
+        uint64_t model_batch_history_use_serial_ = 0u;
+        uint32_t AcquireModelBatchHistoryView(uint32_t pass, uint64_t view_identity);
+        void ClearModelBatchHistoryState();
         vk::Buffer *model_batch_history_buffer_ = nullptr;
         BufferHandle model_batch_history_handle_;
         uint64_t model_batch_history_addr_ = 0;

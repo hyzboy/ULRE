@@ -55,16 +55,14 @@ struct ModelBatchClassifyParamsData
     uint reserved0;
     uint64_t topology_generation;
     uint64_t view_identity;
-    uint reserved_abi0;
-    uint reserved_abi1;
+    uint64_t history_key;
     uint row_capacity;
     uint segment_offset;
     uint segment_count;
     uint rows_per_segment;
     uint command_groups_x;
     uint reserved1;
-    uint reserved2;
-    uint reserved3;
+    uint64_t history_write_addr;
     float view_position[4];
     float view_forward[4];
     uint view_projection_type;

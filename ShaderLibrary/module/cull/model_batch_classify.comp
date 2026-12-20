@@ -16,13 +16,24 @@ struct ClassifyHistoryEntry
 {
     uint state;
     uint reserved;
-    uint64_t topology_generation;
+    uint64_t history_key;
 };
 
 layout(buffer_reference, scalar, buffer_reference_align=16) buffer ClassifyHistoryRef
 {
     ClassifyHistoryEntry rows[];
 };
+
+void ClassifyWriteHistory(uint64_t addr, uint64_t key, uint index, uint state)
+{
+    if (addr == 0ul)
+        return;
+    ClassifyHistoryEntry entry;
+    entry.state = state;
+    entry.reserved = 0u;
+    entry.history_key = key;
+    ClassifyHistoryRef(addr).rows[index] = entry;
+}
 
 bool ClassifyLayerReady(uint64_t addr, uint layer, uint layer_count)
 {
@@ -107,6 +118,9 @@ void main()
 
     ModelBatchClassifyParamsRef pb = ModelBatchClassifyParamsRef(pc.params_addr);
     ModelBatchDecisionWriteRef dec = ModelBatchDecisionWriteRef(pb.params.decision_addr);
+    const uint64_t history_read_addr = pb.params.history_addr;
+    const uint64_t history_write_addr = pb.params.history_write_addr != 0ul
+        ? pb.params.history_write_addr : pb.params.history_addr;
 
     if ((pb.params.flags & 1u) != 0u)
     {
@@ -120,6 +134,7 @@ void main()
         d.history_state = 0u;
         d.reserved = 0u;
         dec.rows[i] = d;
+        ClassifyWriteHistory(history_write_addr, pb.params.history_key, i, 0u);
         return;
     }
 
@@ -158,6 +173,7 @@ void main()
             bad.history_state = 0u;
             bad.reserved = 0u;
             dec.rows[i] = bad;
+            ClassifyWriteHistory(history_write_addr, pb.params.history_key, i, 0u);
             return;
         }
     }
@@ -193,14 +209,7 @@ void main()
         rejected.history_state = 0u;
         rejected.reserved = 0u;
         dec.rows[i] = rejected;
-        if (pb.params.history_addr != 0ul)
-        {
-            ClassifyHistoryEntry entry;
-            entry.state = 0u;
-            entry.reserved = 0u;
-            entry.topology_generation = pb.params.topology_generation;
-            ClassifyHistoryRef(pb.params.history_addr).rows[i] = entry;
-        }
+        ClassifyWriteHistory(history_write_addr, pb.params.history_key, i, 0u);
         return;
     }
     const float uniform_scale = (len_x + len_y + len_z) / 3.0;
@@ -257,6 +266,7 @@ void main()
         hidden.history_state = 0u;
         hidden.reserved = 0u;
         dec.rows[i] = hidden;
+        ClassifyWriteHistory(history_write_addr, pb.params.history_key, i, 0u);
         return;
     }
 
@@ -327,6 +337,7 @@ void main()
         invalid.history_state = 0u;
         invalid.reserved = 0u;
         dec.rows[i] = invalid;
+        ClassifyWriteHistory(history_write_addr, pb.params.history_key, i, 0u);
         return;
     }
 
@@ -534,23 +545,16 @@ void main()
         fallback.history_state = 0u;
         fallback.reserved = 0u;
         dec.rows[i] = fallback;
-        if (pb.params.history_addr != 0ul)
-        {
-            ClassifyHistoryEntry entry;
-            entry.state = 0u;
-            entry.reserved = 0u;
-            entry.topology_generation = pb.params.topology_generation;
-            ClassifyHistoryRef(pb.params.history_addr).rows[i] = entry;
-        }
+        ClassifyWriteHistory(history_write_addr, pb.params.history_key, i, 0u);
         return;
     }
 
     bool was_impostor = false;
-    if (pb.params.history_addr != 0ul && pb.params.topology_generation != 0ul)
+    if (history_read_addr != 0ul && pb.params.topology_generation != 0ul
+     && pb.params.history_key != 0ul)
     {
-        const ClassifyHistoryEntry prev = ClassifyHistoryRef(pb.params.history_addr).rows[i];
-        was_impostor = prev.topology_generation == pb.params.topology_generation
-                    && prev.state != 0u;
+        const ClassifyHistoryEntry prev = ClassifyHistoryRef(history_read_addr).rows[i];
+        was_impostor = prev.history_key == pb.params.history_key && prev.state != 0u;
     }
 
     ModelBatchDecisionData d;
@@ -725,13 +729,5 @@ void main()
     }
     d.history_state = new_history;
     dec.rows[i] = d;
-
-    if (pb.params.history_addr != 0ul)
-    {
-        ClassifyHistoryEntry entry;
-        entry.state = new_history;
-        entry.reserved = 0u;
-        entry.topology_generation = pb.params.topology_generation;
-        ClassifyHistoryRef(pb.params.history_addr).rows[i] = entry;
-    }
+    ClassifyWriteHistory(history_write_addr, pb.params.history_key, i, new_history);
 }

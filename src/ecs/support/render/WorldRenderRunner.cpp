@@ -900,6 +900,7 @@ namespace hgl::ecs
             }
             if (auto cull_system = context->GetSystem<GPUCullSystem>())
             {
+                cull_system->NotifyMainCullSubmitted(submitted);
                 if(submitted)
                     cull_system->NotifyDepthRendered();
 #if ULRE_ENABLE_DEBUG_BRIDGE

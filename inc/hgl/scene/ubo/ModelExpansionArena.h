@@ -187,14 +187,14 @@ namespace hgl::scene
     };
     static_assert(sizeof(ModelBatchViewMeta) == 80u, "ModelBatchViewMeta must be 80 bytes");
 
-    /// Persistent GPU LOD history per decision slot (16 B). State is validated
-    /// against topology_generation before reuse so reordering/replacement starts
-    /// from Model instead of inheriting stale hysteresis.
+    /// Persistent GPU LOD history per decision slot (16 B). history_key binds
+    /// entity, view identity, topology, binding/layout and bounds; mismatches
+    /// cold-start from Model instead of inheriting stale hysteresis.
     struct alignas(16) ModelBatchHistoryEntry
     {
         uint32_t state = 0u;
         uint32_t reserved = 0u;
-        uint64_t topology_generation = 0u;
+        uint64_t history_key = 0u;
     };
     static_assert(sizeof(ModelBatchHistoryEntry) == 16 &&
                   alignof(ModelBatchHistoryEntry) == 16,
@@ -226,8 +226,7 @@ namespace hgl::scene
         uint32_t reserved0 = 0u;
         uint64_t topology_generation = 0u;
         uint64_t view_identity = 0u;
-        uint32_t reserved_abi0 = 0u;
-        uint32_t reserved_abi1 = 0u;
+        uint64_t history_key = 0u;
         /// D4 reservation: compact proxy row capacity and indirect segment range.
         uint32_t row_capacity = 0u;
         uint32_t segment_offset = 0u;
@@ -235,8 +234,7 @@ namespace hgl::scene
         uint32_t rows_per_segment = 0u;
         uint32_t command_groups_x = kModelBatchProxyMeshGroupsX;
         uint32_t reserved1 = 0u;
-        uint32_t reserved2 = 0u;
-        uint32_t reserved3 = 0u;
+        uint64_t history_write_addr = 0u;
         /// Explicit observer input for classification: never reverse a combined VP.
         float view_position[4] = {};
         float view_forward[4] = {};
@@ -247,6 +245,8 @@ namespace hgl::scene
     };
     static_assert(sizeof(ModelBatchClassifyParams) == 320 && alignof(ModelBatchClassifyParams) == 16,
                   "ModelBatchClassifyParams ABI must remain 16B aligned and 320 bytes");
+    static_assert(offsetof(ModelBatchClassifyParams, history_key) == 232u);
+    static_assert(offsetof(ModelBatchClassifyParams, history_write_addr) == 264u);
     static_assert(offsetof(ModelBatchClassifyParams, view_position) == 272u);
     static_assert(offsetof(ModelBatchClassifyParams, view_forward) == 288u);
     static_assert(offsetof(ModelBatchClassifyParams, view_projection_type) == 304u);

@@ -13,6 +13,7 @@
 #include<hgl/vk/VKRenderTarget.h>
 #include<hgl/vk/Device.h>
 #include<hgl/vk/buffer/Buffer.h>
+#include<hgl/util/hash/FNV1a.h>
 
 #include<glm/gtc/matrix_transform.hpp>
 #include<cmath>
@@ -761,6 +762,25 @@ namespace hgl::ecs
                     const EntityID cam_id = camera->GetOwnerID();
                     params.view_identity = static_cast<uint64_t>(cam_id.index)
                                          | (static_cast<uint64_t>(cam_id.generation) << 32);
+                }
+                {
+                    hgl::hash::FNV1aHasher64 history_hasher;
+                    history_hasher << uint64_t(0x4D42484953544F52ull)
+                                   << uint64_t(eid.index) << uint64_t(eid.generation)
+                                   << params.view_identity << params.topology_generation
+                                   << static_cast<uint64_t>(state.binding_generation)
+                                   << static_cast<uint64_t>(state.snapshot_generation)
+                                   << static_cast<uint64_t>(state.auto_direction_spec_key)
+                                   << static_cast<uint64_t>(auto_source
+                                          ? state.auto_direction_state.GetLayoutVersion() : 0u)
+                                   << static_cast<uint64_t>(batch->template_id)
+                                   << static_cast<uint64_t>(params.layout_view_count);
+                    history_hasher.AppendBytes(params.bounds_min, sizeof(params.bounds_min));
+                    history_hasher.AppendBytes(params.bounds_max, sizeof(params.bounds_max));
+                    history_hasher.AppendBytes(params.anchor, sizeof(params.anchor));
+                    params.history_key = static_cast<uint64_t>(history_hasher);
+                    if (params.history_key == 0u)
+                        params.history_key = 1u;
                 }
                 if (!cull->SetModelBatchClassifyParams(pass_index, entity_index, params, ready_words,
                                                        auto_source ? state.auto_view_meta_handle : BufferHandle{}))

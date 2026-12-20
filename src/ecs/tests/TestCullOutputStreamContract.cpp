@@ -210,7 +210,8 @@ int main()
             && offsetof(hgl::scene::ModelBatchClassifyParams,view_projection)==64u
             && offsetof(hgl::scene::ModelBatchClassifyParams,instance_count)==176u
             && offsetof(hgl::scene::ModelBatchClassifyParams,topology_generation)==216u
-            && offsetof(hgl::scene::ModelBatchClassifyParams,reserved_abi0)==232u
+            && offsetof(hgl::scene::ModelBatchClassifyParams,history_key)==232u
+            && offsetof(hgl::scene::ModelBatchClassifyParams,history_write_addr)==264u
             && offsetof(hgl::scene::ModelBatchClassifyParams,row_capacity)==240u
             && offsetof(hgl::scene::ModelBatchClassifyParams,command_groups_x)==256u
             && hgl::scene::ModelBatchClassifyParams{}.command_groups_x==1u

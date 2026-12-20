@@ -685,14 +685,31 @@ namespace hgl::ecs
         const uint32_t slot = context_
             ? context_->Runner().GetFrameIndex() % kCullSubmissionSlots : 0u;
         const ModelBatchGpuOutputRegion region = GetModelBatchGpuOutputRegion(slot, pass_index);
-        if (p.history_addr == 0u && model_batch_extensions_[pass_index].GetCount() ==
-            static_cast<int>(scene::kModelExpansionBatchDescCount))
+        if (p.history_addr == 0u && p.history_write_addr == 0u
+         && model_batch_history_addr_ != 0u && p.view_identity != 0u
+         && model_batch_extensions_[pass_index].GetCount() ==
+                static_cast<int>(scene::kModelExpansionBatchDescCount))
         {
             const scene::ModelBatchExtensionDesc &ext =
                 model_batch_extensions_[pass_index][static_cast<int>(entity_index)];
-            if (region.history_addr != 0u)
-                p.history_addr = region.history_addr
-                    + VkDeviceSize(ext.reserved) * sizeof(scene::ModelBatchHistoryEntry);
+            const uint32_t history_view = AcquireModelBatchHistoryView(pass_index, p.view_identity);
+            if (history_view < kModelBatchHistoryViewSlots)
+            {
+                const VkDeviceSize history_region_bytes =
+                    VkDeviceSize(scene::kModelBatchGpuDecisionCapacity)
+                    * sizeof(scene::ModelBatchHistoryEntry);
+                const VkDeviceSize history_view_base = VkDeviceSize(pass_index * kModelBatchHistoryViewSlots
+                                                                    + history_view)
+                                                     * 2u * history_region_bytes;
+                const VkDeviceSize entry_offset =
+                    VkDeviceSize(ext.reserved) * sizeof(scene::ModelBatchHistoryEntry);
+                const uint32_t read_phase =
+                    model_batch_history_views_[pass_index][history_view].read_phase;
+                p.history_addr = model_batch_history_addr_ + history_view_base
+                               + VkDeviceSize(read_phase) * history_region_bytes + entry_offset;
+                p.history_write_addr = model_batch_history_addr_ + history_view_base
+                                     + VkDeviceSize(read_phase ^ 1u) * history_region_bytes + entry_offset;
+            }
         }
         const bool have_reservation =
             model_batch_gpu_bindings_[pass_index].GetCount() ==
@@ -2115,10 +2132,13 @@ namespace hgl::ecs
             if (!model_batch_counter_handle_.IsValid()) { hgl::vk::BufferLifecycleAccess::Destroy(model_batch_counter_buffer_); model_batch_counter_buffer_=nullptr; return false; }
             model_batch_counter_addr_ = buffer_manager_->GetDeviceBufferAddressAligned16(model_batch_counter_handle_).Resolve();
 
-            // D2: persistent per-(slot, pass) LOD history (state + topology gen).
+            // D5b: per-view, read/write separated history (history_key validated).
             const VkDeviceSize history_stride = VkDeviceSize(scene::kModelBatchGpuDecisionCapacity)
                                               * sizeof(scene::ModelBatchHistoryEntry);
-            const VkDeviceSize history_total = history_stride * regions;
+            const VkDeviceSize history_total = history_stride * 2u
+                                            * VkDeviceSize(kModelBatchHistoryViewSlots)
+                                            * VkDeviceSize(kArenaPasses);
+            ClearModelBatchHistoryState();
             std::vector<uint8_t> zero_history(size_t(history_total), 0);
             model_batch_history_buffer_ = device_->CreateBuffer(
                 "GPUCullSystem.ModelBatchHistory", output_usage,
@@ -2544,6 +2564,9 @@ namespace hgl::ecs
                             size_t(model_batch_extensions_[p].GetCount()) * sizeof(scene::ModelBatchExtensionDesc));
             model_batch_matrices_[p].Clear();
             model_batch_colors_[p].Clear();
+            for (uint32_t s = 0u; s < kModelBatchHistoryViewSlots; ++s)
+                model_batch_history_slot_used_[p][s] = false;
+            model_batch_history_commit_ready_[p] = false;
             model_batch_gpu_bindings_[p].Resize(static_cast<int>(scene::kModelExpansionBatchDescCount));
             if (model_batch_gpu_bindings_[p].GetCount() > 0)
                 std::memset(model_batch_gpu_bindings_[p].GetData(), 0,
@@ -2678,8 +2701,77 @@ namespace hgl::ecs
         region.row_addr = model_batch_row_addr_ + VkDeviceSize(index) * row_stride;
         region.command_addr = model_batch_command_addr_ + VkDeviceSize(index) * command_stride;
         region.counter_addr = model_batch_counter_addr_ + VkDeviceSize(index) * counter_stride;
-        region.history_addr = model_batch_history_addr_ + VkDeviceSize(index) * history_stride;
+        region.history_addr = model_batch_history_addr_
+            + VkDeviceSize(pass) * 2u * VkDeviceSize(kModelBatchHistoryViewSlots) * history_stride;
         return region;
+    }
+
+    uint32_t GPUCullSystem::AcquireModelBatchHistoryView(const uint32_t pass, const uint64_t view_identity)
+    {
+        if (pass >= kArenaPasses || view_identity == 0u)
+            return UINT32_MAX;
+        ++model_batch_history_use_serial_;
+        if (model_batch_history_use_serial_ == 0u)
+            model_batch_history_use_serial_ = 1u;
+        uint32_t free_slot = UINT32_MAX;
+        uint32_t oldest_slot = 0u;
+        uint64_t oldest_serial = UINT64_MAX;
+        for (uint32_t s = 0u; s < kModelBatchHistoryViewSlots; ++s)
+        {
+            ModelBatchHistoryView &view = model_batch_history_views_[pass][s];
+            if (view.valid && view.view_identity == view_identity)
+            {
+                view.last_use_serial = model_batch_history_use_serial_;
+                model_batch_history_slot_used_[pass][s] = true;
+                return s;
+            }
+            if (!view.valid && free_slot == UINT32_MAX)
+                free_slot = s;
+            if (view.valid && view.last_use_serial < oldest_serial)
+            {
+                oldest_serial = view.last_use_serial;
+                oldest_slot = s;
+            }
+        }
+        const uint32_t slot = free_slot != UINT32_MAX ? free_slot : oldest_slot;
+        ModelBatchHistoryView &view = model_batch_history_views_[pass][slot];
+        view.view_identity = view_identity;
+        view.last_use_serial = model_batch_history_use_serial_;
+        view.read_phase = 0u;
+        view.valid = true;
+        model_batch_history_slot_used_[pass][slot] = true;
+        return slot;
+    }
+
+    void GPUCullSystem::ClearModelBatchHistoryState()
+    {
+        for (uint32_t p = 0u; p < kArenaPasses; ++p)
+        {
+            for (uint32_t s = 0u; s < kModelBatchHistoryViewSlots; ++s)
+            {
+                model_batch_history_views_[p][s] = ModelBatchHistoryView{};
+                model_batch_history_slot_used_[p][s] = false;
+            }
+            model_batch_history_commit_ready_[p] = false;
+        }
+        model_batch_history_use_serial_ = 0u;
+    }
+
+    void GPUCullSystem::NotifyMainCullSubmitted(const bool submission_succeeded)
+    {
+        for (uint32_t p = 0u; p < kArenaPasses; ++p)
+        {
+            const bool commit = submission_succeeded && model_batch_history_commit_ready_[p];
+            if (commit)
+            {
+                for (uint32_t s = 0u; s < kModelBatchHistoryViewSlots; ++s)
+                    if (model_batch_history_slot_used_[p][s])
+                        model_batch_history_views_[p][s].read_phase ^= 1u;
+            }
+            for (uint32_t s = 0u; s < kModelBatchHistoryViewSlots; ++s)
+                model_batch_history_slot_used_[p][s] = false;
+            model_batch_history_commit_ready_[p] = false;
+        }
     }
 
     bool GPUCullSystem::BindModelBatchGpuOutput(const uint32_t pass_index, const uint32_t entity_index,
@@ -3066,6 +3158,7 @@ namespace hgl::ecs
         if (!cmd || !model_batch_output_ready_
          || slot >= kCullSubmissionSlots || pass >= kArenaPasses)
             return false;
+        model_batch_history_commit_ready_[pass] = false;
 
         if (model_batch_params_upload_failed_[pass])
         {
@@ -3183,6 +3276,7 @@ namespace hgl::ecs
                             VK_ACCESS_2_SHADER_WRITE_BIT,
                             VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT
                                 | VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT);
+        model_batch_history_commit_ready_[pass] = true;
         return true;
     }
 
