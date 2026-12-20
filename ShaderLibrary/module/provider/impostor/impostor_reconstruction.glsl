@@ -5,6 +5,8 @@
 // @ulre uses instance_transform_helpers
 // @ulre uses instance_impostor_binding
 // @ulre uses bindless_textures
+// @ulre sampler_reference Nearest
+// @ulre sampler_reference Linear
 // @ulre end
 // Impostor local surface reconstruction shared by the PBR material source and
 // NTB provider. World positions are reconstructed by removing the encoded
@@ -125,6 +127,8 @@ bool ImpostorDecodeViewDepth(ImpostorReconstructionContext ctx,
 
 float ImpostorBlendWeight(ImpostorReconstructionContext ctx, uint slot)
 {
+    if (!ImpostorHasDepth(ctx))
+        return slot == 0u ? 1.0 : 0.0;
     if ((ctx.inst.flags & 0x80000000u) == 0u)
         return slot == 0u ? 1.0 : 0.0;
     const float w1 = clamp(ctx.inst.pixel_size[0], 0.0, 1.0);
@@ -219,7 +223,7 @@ vec3 ImpostorReconstructWorldPosition(ImpostorReconstructionContext ctx,
 
 vec3 ImpostorReconstructWorldNormal(ImpostorReconstructionContext ctx, vec2 uv)
 {
-    const vec4 normal_sample = Sample2DArray(ctx.normal_handle, NearestSampler,
+    const vec4 normal_sample = Sample2DArray(ctx.normal_handle, LinearSampler,
                                              uv, float(ctx.layer));
     const vec3 local_normal = normal_sample.xyz * 2.0 - 1.0;
     const mat3 model_rotation = ImpostorModelRotation(ctx);
@@ -248,7 +252,7 @@ void ImpostorReconstructBlendedSurface(ImpostorReconstructionContext ctx,
             meta = ImpostorLoadViewMeta(ctx, smp.layer);
         const vec3 local_pos = ImpostorLocalPlanePoint(meta, smp.uv)
                              - meta.direction.xyz * smp.linear_depth;
-        const vec4 normal_sample = Sample2DArray(ctx.normal_handle, NearestSampler,
+        const vec4 normal_sample = Sample2DArray(ctx.normal_handle, LinearSampler,
                                                  smp.uv, float(smp.layer));
         const vec3 local_normal = normal_sample.xyz * 2.0 - 1.0;
         const float effective_weight = smp.weight * smp.coverage;
@@ -267,7 +271,7 @@ void ImpostorReconstructBlendedSurface(ImpostorReconstructionContext ctx,
         ImpostorDecodeViewDepth(ctx, meta, ctx.layer, primary_uv, linear_depth);
         const vec3 local_pos = ImpostorLocalPlanePoint(meta, primary_uv)
                              - meta.direction.xyz * linear_depth;
-        const vec4 normal_sample = Sample2DArray(ctx.normal_handle, NearestSampler,
+        const vec4 normal_sample = Sample2DArray(ctx.normal_handle, LinearSampler,
                                                  primary_uv, float(ctx.layer));
         world_pos = InstancePosition(ctx.inst)
                   + model_rotation * ((local_pos - ctx.meta.center_half.xyz) * ImpostorModelScale(ctx));

@@ -12,8 +12,8 @@ FlightHelmet 实时 Impostor 生成、原模型/Impostor 并排对照、显式�
 # 默认并排对照：左原始模型 / 右实时 Impostor（PBR / 全球面 16 方位 × 5 俯仰环 = 50 层 / 128px），左键拖动环绕全角度旋转、滚轮缩放
 build\out\Windows_64_Release\ImpostorShowcase.exe
 
-# FixedColor + 8-bit Depth 并排对照
-$env:IMP_MAT=0; $env:IMP_DEPTH=1
+# FixedColor + 禁用 8-bit Depth 并排对照
+$env:IMP_MAT=0; $env:IMP_DEPTH=0
 build\out\Windows_64_Release\ImpostorShowcase.exe
 
 # 可选 LOD 演示：原模型/Impostor 按屏幕占比切换
@@ -41,7 +41,7 @@ build\out\Windows_64_Release\ImpostorShowcase.exe
 |---|---|
 | `IMP_MODE=compare\|live\|baked` | `compare`（默认）左原始模型/右实时 Impostor 并排；`live` 单对象 LOD 切换；`baked` 并排对照且右侧加载预烘焙 Impostor |
 | `IMP_MAT=0\|1` | `0` FixedColor RGBA；`1`（默认）PBRSurface 五通道（前向重光照，与左侧原模型照明一致） |
-| `IMP_DEPTH=1` | 启用可选 8-bit Unorm Depth 通道 |
+| `IMP_DEPTH=0\|1` | 禁用/启用 8-bit Unorm Depth 通道（默认启用；无深度时 PBR 只显示主视角，不做邻视角重投影混合） |
 | `IMP_FMT=rgba8\|rgb5a1\|mixed` | 实时快照 GPU 通道格式（`rgba8` 默认；`rgb5a1` 全 16-bit；`mixed` 为颜色 `RGB5A1` + 法线/材质 `RGBA8UN` + 深度 `R8UN`） |
 | `IMP_ONDEMAND=1` | 开启按观察方向增量生成（仅捕获可见实例当前需要的方向，旋转后再补齐） |
 | `IMP_DIST=0..4` | `0` HorizontalRing、`1` LimitedPitchBand、`2` UpperHemisphere、`3` FullSphere（默认）、`4` Octahedral（八面体分布） |

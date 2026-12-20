@@ -444,7 +444,10 @@ namespace hgl::scene::impostor
         }
         float raw_weights[3] = {};
         float weight_sum = 0.0f;
-        const float floor_dot = top_dots[0] - 0.35f;
+        // Only blend views close enough to the nearest cell; a 0.35 dot window
+        // pulled a third view 22.5~30 degrees away into substantial weight and
+        // caused ghosted mosaic on curved surfaces.
+        const float floor_dot = top_dots[0] - 0.10f;
         for (uint32_t i = 0u; i < found; ++i)
         {
             const float w = (i == 0u) ? std::max(1.0e-4f, top_dots[i] - floor_dot)

@@ -5,6 +5,7 @@
 // @ulre slot material_source_provider
 // @ulre require ProducedSemantic UV0
 // @ulre sampler_reference Nearest
+// @ulre sampler_reference Linear
 // @ulre uses material_source_interface
 // @ulre uses bindless_textures
 // @ulre uses instance_impostor_binding
@@ -12,8 +13,9 @@
 // @ulre end
 // PBR surface source for captured Impostor channels.
 // BaseColor: linear RGB + coverage A; Material: R=roughness,G=metallic,B=AO;
-// Emissive: RGB + fresnel A. Sampling is nearest texel to keep coverage and
-// decoded depth consistent at silhouette boundaries.
+// Emissive: RGB + fresnel A. Coverage and depth stay nearest texel to keep
+// silhouette/depth consistency; color, material and emissive use bilinear
+// filtering to avoid magnified block artifacts.
 #ifndef HGL_MATERIAL_SOURCE_IMPOSTOR_PBR_GLSL
 #define HGL_MATERIAL_SOURCE_IMPOSTOR_PBR_GLSL
 
@@ -50,9 +52,9 @@ MaterialSourceOutput EvalMaterialSource(MaterialSourceInput source_input)
         if (!smp.valid)
             continue;
         const float layer = float(smp.layer);
-        const vec4 b = Sample2DArray(ctx.base_color_handle, NearestSampler, smp.uv, layer);
-        const vec4 m = Sample2DArray(ctx.material_handle, NearestSampler, smp.uv, layer);
-        const vec4 e = Sample2DArray(ctx.emissive_handle, NearestSampler, smp.uv, layer);
+        const vec4 b = Sample2DArray(ctx.base_color_handle, LinearSampler, smp.uv, layer);
+        const vec4 m = Sample2DArray(ctx.material_handle, LinearSampler, smp.uv, layer);
+        const vec4 e = Sample2DArray(ctx.emissive_handle, LinearSampler, smp.uv, layer);
         const float effective_weight = smp.weight * smp.coverage;
         base_color += b.rgb * effective_weight;
         material_value += m.rgb * effective_weight;

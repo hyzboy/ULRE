@@ -7,7 +7,7 @@
 //   IMP_MODE=compare|live|baked   compare=原模型+Impostor 并排（默认）；live=原模型/Impostor LOD 切换；
 //                                baked=从受管发布资产加载预烘焙 Impostor（并排对照）
 //   IMP_MAT=0|1                  0=FixedColor RGBA，1=PBRSurface 多通道（默认 1，与左侧原模型光照一致）
-//   IMP_DEPTH=1                  启用可选 8-bit Depth 通道
+//   IMP_DEPTH=0|1                禁用/启用 8-bit Depth 通道（默认启用，PBR 混合视角重建需要深度）
 //   IMP_FMT=rgba8|rgb5a1         实时 Impostor 在 GPU/VRAM 内转换的目标格式（默认 rgba8；RGB5A1 要求偶宽）
 //   IMP_DIST=0..3                0=HorizontalRing，1=LimitedPitchBand，2=UpperHemisphere，3=FullSphere（默认）
 //   IMP_SIZE=16..256             捕获分辨率（默认 128）
@@ -322,7 +322,9 @@ private:
         spec_.model_uri = model_uri_;
         spec_.mode = EnvInt("IMP_MAT", 1, 0, 1) != 0
             ? ImpostorMaterialMode::PBRSurface : ImpostorMaterialMode::FixedColor;
-        spec_.depth = EnvFlag("IMP_DEPTH") ? ImpostorDepthEncoding::Unorm8 : ImpostorDepthEncoding::None;
+        const char *depth_env = getenv("IMP_DEPTH");
+        spec_.depth = (depth_env && strcmp(depth_env, "0") == 0)
+            ? ImpostorDepthEncoding::None : ImpostorDepthEncoding::Unorm8;
         spec_.strategy = EnvFlag("IMP_ONDEMAND")
             ? ImpostorGenerationStrategy::OnDemand : ImpostorGenerationStrategy::Full;
         const char *fmt = getenv("IMP_FMT");

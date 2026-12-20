@@ -985,6 +985,39 @@ namespace
                 GLogError("[ImpostorPbrForwardGPU] fixed blend pixel=(%.3f,%.3f,%.3f)",
                           fixed_px.r, fixed_px.g, fixed_px.b);
         }
+
+        // PBR without depth has no per-pixel surface to reproject neighbours
+        // through; it must render the primary view only instead of a planar
+        // misaligned blend.
+        SharedPtr<ImpostorSnapshot> planar_blend = MakeSyntheticPbrSnapshot(
+            tm, "PbrBlendPlanar", false, 240u, 30u, 30u, 0u, 255u, 255u, 0.25f,
+            layer_rgb, true);
+        ok = Check(planar_blend && planar_blend->IsValid(), "planar blend snapshot creation failed") && ok;
+        if (!ok)
+            return false;
+        SetMainLight(light, glm::vec3(1.0f, 0.0f, 0.0f), 2.0f, 1.0f, 1.0f, 1.0f);
+        {
+            ImpostorBillboardBatch planar_batch(graphics, pipeline, planar_blend,
+                                               "PbrBlendPlanarBatch", 1u);
+            ok = Check(planar_batch.IsValid() && planar_batch.AddInstance(model) == 0u
+                    && planar_batch.UpdateForCamera(billboard_camera),
+                       "planar blend batch init/update failed") && ok;
+            Readback planar_rb;
+            ok = RenderAndRead(world, camera, target, planar_rb) && ok;
+            if (planar_rb.valid)
+            {
+                const Rgb planar_px = PixelColor(planar_rb, static_cast<uint32_t>(px),
+                                                 static_cast<uint32_t>(py));
+                ok = Check(planar_px.r > planar_px.g + 0.08f
+                        && planar_px.r > planar_px.b + 0.08f,
+                           "PBR without depth falls back to primary view only") && ok;
+                if (!ok)
+                    GLogError("[ImpostorPbrForwardGPU] planar blend pixel=(%.3f,%.3f,%.3f)",
+                              planar_px.r, planar_px.g, planar_px.b);
+            }
+            else
+                ok = false;
+        }
         return ok;
     }
 

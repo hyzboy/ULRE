@@ -597,7 +597,7 @@ void main()
                         }
                         else
                         {
-                            const float floor_dot = top_dots[0] - 0.35;
+                            const float floor_dot = top_dots[0] - 0.10;
                             float raw_weights[3] = float[3](0.0, 0.0, 0.0);
                             float weight_sum = 0.0;
                             for (uint wi = 0u; wi < found; ++wi)

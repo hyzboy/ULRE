@@ -274,6 +274,30 @@ namespace
            && Near(weight_for(after, 0), 0.5f, 0.01f) && Near(weight_for(after, 1), 0.5f, 0.01f),
               "ring blend is symmetric and continuous at the cell boundary");
 
+        ImpostorViewLayout ring16;
+        ImpostorViewDistributionSpec ring16_spec;
+        ring16_spec.distribution = ImpostorViewDistribution::HorizontalRing;
+        ring16_spec.azimuth_count = 16u;
+        Check(BuildImpostorViewLayout(ring16_spec, ring16), "ring16 for blend cutoff test");
+        ValueArray<ImpostorViewState> ring16_ready;
+        ring16_ready.Resize(16);
+        for (int i = 0; i < 16; ++i)
+            ring16_ready[i] = ImpostorViewState::Ready;
+        const float az = -104.270774f * 3.14159265358979323846f / 180.0f;
+        ImpostorViewBlendSelection ring16_blend;
+        Check(SelectImpostorViewWeighted(ring16, glm::vec3(std::cos(az), std::sin(az), 0.0f),
+                                         ImpostorOutsidePolicy::NearestEdge,
+                                         ring16_ready.GetData(), 16u,
+                                         ImpostorMissingViewPolicy::FallbackToModel, 180.0f,
+                                         ring16_blend),
+              "ring16 off-cell direction selects");
+        Check(ring16_blend.count == 3u && ring16_blend.layers[0] == 11u
+           && ring16_blend.layers[1] == 12u
+           && Near(ring16_blend.weights[0], 0.557f, 0.02f)
+           && Near(ring16_blend.weights[1], 0.443f, 0.02f)
+           && ring16_blend.weights[2] == 0.0f,
+              "blend cutoff excludes far third ring view");
+
         ImpostorViewDistributionSpec bad;
         bad.distribution = ImpostorViewDistribution::HorizontalRing;
         bad.azimuth_count = 0u;
