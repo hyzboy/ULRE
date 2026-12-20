@@ -4,6 +4,15 @@ Branch: `feature/asset-metadata-freshness`
 
 This document records the I42 gate implementation followed by the review-driven repair pass. Claims below are limited to what was actually built and tested; unverified items are listed explicitly.
 
+## Second review repair commits (cross-review)
+
+| Area | Commit | Result |
+|---|---|---|
+| Context host-frame token | `b59effc80` | `GraphicsContext` owns the explicit host-frame token (`BeginImpostorHostFrame`/`GetImpostorHostFrameToken`); `WorkManager::RunFrame` advances it once per host frame. `WorldRenderRunner` pumps the coordinator with that token instead of its per-world `outer_frame_epoch_` (which remains observer/E5-only). `GPUCullSystem` resolves the same token, and `ImpostorFeedbackLedger::Reserve` rejects mismatched/zero tokens instead of implicitly beginning/resetting a frame. |
+| Producer domain/ticket isolation | `7a941b124` | Each `ModelBatchBuildSystem` allocates a unique producer domain and a non-reusable subscription ticket per subscription. `ImpostorDemandCoordinator::Subscribe` validates normalized source identity and layer count when an existing `(domain, ticket)` is reused, rejecting conflicts with `SubscriptionConflict`. Live R7 probe now resolves the dynamic domain/ticket instead of hardcoded values. |
+| Non-refundable feedback grants | `328ce802f` | `ImpostorFeedbackLedger::UnregisterProducer` removes eligibility without subtracting `used_packets_`; already staged packets remain charged for the host frame. `PrepareModelBatchDemand` validates `layer_count` before `Reserve`, and advances `NextSequence` only after the reservation succeeds. |
+| Dual-context combined regression | this commit | `TestImpostorGpuBatchGPU` R11 creates two live ECSContexts sharing one GraphicsContext with aligned identical `EntityID`: different sources get distinct shared sources/jobs, same source shares source/job with distinct tickets, desynced runner epochs (170 vs 11) pump once for one host token (`work1=1`, `work2=0`) and again on the next token, and the shared ledger stays within 16 packets while unregister does not refund. |
+
 ## Review-driven repair commits
 
 | Area | Commit | Result |
@@ -13,8 +22,8 @@ This document records the I42 gate implementation followed by the review-driven 
 | Coordinator close lifecycle | `e29c14c10` | `StopProducers` closes admission/cancels without waiting; `ReleaseAfterGpuQuiesce` releases renderers, scratch, published and registry references only after the close path proves quiescence. `Shutdown`/destructor wait at most once and remain idempotent. `GetImpostorDemandCoordinator`/peek reject after stop, preventing resurrection. External snapshot holders remain valid. |
 | Demand ticket reconciliation | `33233f3c0` | ModelBatch pass-0 reconciles demand bindings against active entity indices and releases tickets for absent slots. Ledger producers are unregistered on release/reconcile/destruction. Ticket refusal count is observable. |
 | Work budget and channel semantics | `593dd5da2` | Coordinator configures a non-zero default per-step work budget (default 1); initialization success/failure and capture submit/completion consume the same budget; failed views have bounded exponential retry backoff. Ticket channel is immutable; color/shadow use separate tickets joining the same union and budget. |
-| Context feedback ledger | `ce0e5e8b4` | Context-owned `ImpostorFeedbackLedger` enforces 16 x 320 B = 5120 B per host frame across registered producers with per-ticket fair rotation, backpressure/denied counters, and independent ledgers per context. GPUCull registers/releases producers and reserves packets. |
-| Live opt-in wiring | `726f609e8` | `WorldRenderRunner::SetImpostorDemandLiveEnabled(true)` (default off) pumps the coordinator once per outer host epoch. `ModelBatchBuildSystem` registers/unregisters auto-source tickets, polls GPU feedback requested bitmap through GPUCull, updates subscription demand, and binds the published partial snapshot while retaining model fallback when absent/invalid. GPU cold-start probe: first frame model=1, subscription and job created, only needed layer generated (ready 1/25), GPU decision reaches `Impostor`. |
+| Context feedback ledger | `ce0e5e8b4` | Context-owned `ImpostorFeedbackLedger` enforces 16 x 320 B = 5120 B per host frame across registered producers with per-ticket fair rotation, backpressure/denied counters, and independent ledgers per context. GPUCull registers/releases producers and reserves packets. Follow-up `328ce802f` keeps grants charged after unregister. |
+| Live opt-in wiring | `726f609e8` | `WorldRenderRunner::SetImpostorDemandLiveEnabled(true)` (default off) pumps the coordinator once per explicit GraphicsContext host token (`b59effc80`). `ModelBatchBuildSystem` registers/unregisters auto-source tickets, polls GPU feedback requested bitmap through GPUCull, updates subscription demand, and binds the published partial snapshot while retaining model fallback when absent/invalid. GPU cold-start probe: first frame model=1, subscription and job created, only needed layer generated (ready 1/25), GPU decision reaches `Impostor`. |
 
 ## Verified tests
 
@@ -29,6 +38,7 @@ ctest --test-dir E:\ULRE\build -C Release --output-on-failure --timeout 300 -j 4
 
 Results on Windows x64 Release:
 
+- Second-review targeted verification: `TestImpostorJobGPU`, `TestImpostorGpuBatchGPU`, `TestImpostorShadowGPU`, `TestImpostorLifecycleGPU` all exited 0 after the round-2 changes; `TestImpostorJobGPU` and `TestImpostorGpuBatchGPU` were rebuilt/rerun after each follow-up task.
 - Modified GPU tests: 4/4 passed (`TestImpostorGpuBatchGPU`, `TestImpostorJobGPU`, `TestImpostorLifecycleGPU`, `TestImpostorShadowGPU`).
 - I42 acceptance subset: 21/21 passed (16.72 s).
 - Full CTest: 475 registered; 437 passed; 38 failed/not-run (8 not-run because executables missing). The failure list is identical to the pre-repair in-session full run. The original pre-session baseline commit was not independently rebuilt/re-run in this pass, so these failures are recorded as unresolved pre-existing failures rather than proven unrelated.
@@ -41,6 +51,9 @@ Results on Windows x64 Release:
 - `TestImpostorJobGPU` verifies same-epoch pump idempotence, budget bounded per epoch, immutable ticket channel conflict rejection, stop rejects new work, release clears registry references while external snapshot remains valid.
 - `TestImpostorLifecycleGPU` verifies replacement/cancel/retry, external snapshot hold, shutdown with active work, manager reuse and close ordering.
 - `TestImpostorShadowGPU` verifies real multi-cascade frames without observer snapshot invalidation warnings.
+- Round-2 evidence:
+  - `TestImpostorJobGPU`: `r6 ledger stale=0 g1=8 g2=8 ...` and `r10 no_refund a=8 b=8 used=16 a_again=0 c=0`; domain/ticket conflict and context-token sync checks pass.
+  - `TestImpostorGpuBatchGPU`: `r11 subscriptions b1=1 d1=3 t1=14 s1=2 j1=2 b2=1 d2a=6 t2a=15 s2a=3 j2=3 b3=1 d3=6 t3=16 s3=2 j3=2` proves duplicate EntityID/different-source isolation and same-source sharing with distinct tickets. `r11 host token outer_epoch1=170 outer_epoch2=11 token=182 work1=1 req1=4 work2=0 next_token=183 next_work=1 next_pumped=183 ... shared_g=8/8/0 shared_used=0/16/16` proves single pump per host token, advancement on next token, and non-refundable shared 16-packet quota.
 
 ## Implemented earlier I42 gates (retained)
 
@@ -52,7 +65,7 @@ Results on Windows x64 Release:
 
 ## Remaining boundaries / not fully verified
 
-- Live dual-context isolation uses separate context-owned coordinators/ledgers; the new R7 live cold-start probe exercised one live world. Existing B6 tests dual ECS worlds sharing one graphics context, not two independent live contexts.
+- R11 now covers two live auto-demand ECSContexts sharing one GraphicsContext (same EntityID/source isolation, single-pump host token, shared non-refundable 16-packet ledger). It does not claim a combined dual-world full cold-start render-to-proxy or simultaneous convert/upload choreography.
 - End-to-end live-path cancellation during convert/upload, ring exhaustion rotation under full live load, and external snapshot hold during in-flight sampling are covered only by component/lifecycle probes, not one combined live cold-start scenario.
 - Full texture/capture residency and synchronization timeline instrumentation and peak-byte telemetry are not wired as a context telemetry surface.
 - Shadow proxy suppression remains opt-in disabled (original models cast shadows).

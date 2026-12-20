@@ -22,6 +22,7 @@
 #include<hgl/scene/ubo/ModelExpansionArena.h>
 #include<hgl/scene/impostor/ImpostorBillboard.h>
 #include<hgl/scene/impostor/ImpostorDemandConsumer.h>
+#include<hgl/scene/impostor/ImpostorFeedbackLedger.h>
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/vk/Device.h>
 #include<hgl/vk/VKRenderTarget.h>
@@ -3243,6 +3244,325 @@ int main()
                                                 && ((e1.version_flags >> 16) & 1u) != 0u
                                                 && d1_after.weight_q9 == 511u,
                                                    "clearing one context leaves the other context output intact") && ok;
+
+                                        // R11: two ECSContexts sharing one GraphicsContext must isolate
+                                        // demand identities, pump at most once per host token, and
+                                        // share the context feedback quota without refund on release.
+                                        ModelBatchBuildSystem *batch_system2 =
+                                            world2->GetSystem<ModelBatchBuildSystem>().get();
+                                        const uint32_t template_id2 = proto2_ref->GetTemplateID();
+                                        Entity *alias1_entity = world->CreateEntity<Entity>("R11Alias1");
+                                        Entity *alias2_entity = world2->CreateEntity<Entity>("R11Alias2");
+                                        uint32_t align_guard = 0u;
+                                        while (alias1_entity && alias2_entity
+                                            && alias1_entity->GetEntityID().index
+                                               != alias2_entity->GetEntityID().index
+                                            && align_guard++ < 4096u)
+                                        {
+                                            if (alias1_entity->GetEntityID().index
+                                                < alias2_entity->GetEntityID().index)
+                                                alias1_entity = world->CreateEntity<Entity>("R11Pad1");
+                                            else
+                                                alias2_entity = world2->CreateEntity<Entity>("R11Pad2");
+                                        }
+                                        while (alias1_entity && alias2_entity
+                                            && alias1_entity->GetEntityID() != alias2_entity->GetEntityID()
+                                            && align_guard++ < 4096u)
+                                        {
+                                            if (alias1_entity->GetEntityID().generation
+                                                < alias2_entity->GetEntityID().generation)
+                                            {
+                                                world->DestroyEntity(alias1_entity);
+                                                alias1_entity = world->CreateEntity<Entity>("R11Alias1");
+                                            }
+                                            else
+                                            {
+                                                world2->DestroyEntity(alias2_entity);
+                                                alias2_entity = world2->CreateEntity<Entity>("R11Alias2");
+                                            }
+                                        }
+                                        Entity *alias3_entity = world2->CreateEntity<Entity>("R11Alias3");
+                                        GPUInstancedModelBatchComponent *alias_batch1 = alias1_entity
+                                            ? alias1_entity->AddComponent<GPUInstancedModelBatchComponent>() : nullptr;
+                                        GPUInstancedModelBatchComponent *alias_batch2 = alias2_entity
+                                            ? alias2_entity->AddComponent<GPUInstancedModelBatchComponent>() : nullptr;
+                                        GPUInstancedModelBatchComponent *alias_batch3 = alias3_entity
+                                            ? alias3_entity->AddComponent<GPUInstancedModelBatchComponent>() : nullptr;
+                                        const bool alias_fixture = alias_batch1 && alias_batch2 && alias_batch3
+                                            && alias1_entity && alias2_entity && alias3_entity
+                                            && alias1_entity->GetEntityID() == alias2_entity->GetEntityID()
+                                            && batch_system && batch_system2
+                                            && batch_system->GetDemandProducerDomain() != 0u
+                                            && batch_system2->GetDemandProducerDomain() != 0u
+                                            && batch_system->GetDemandProducerDomain()
+                                               != batch_system2->GetDemandProducerDomain();
+                                        GLogInfo("[ImpostorGpuBatchGPU] r11 fixture b1=%d b2=%d b3=%d e1=%d e2=%d e3=%d id1=(%u,%u) id2=(%u,%u) id3=(%u,%u) bs1=%u bs2=%u d1=%llu d2=%llu align=%u",
+                                                 alias_batch1 ? 1 : 0, alias_batch2 ? 1 : 0, alias_batch3 ? 1 : 0,
+                                                 alias1_entity ? 1 : 0, alias2_entity ? 1 : 0, alias3_entity ? 1 : 0,
+                                                 alias1_entity ? alias1_entity->GetEntityID().index : UINT32_MAX,
+                                                 alias1_entity ? alias1_entity->GetEntityID().generation : 0u,
+                                                 alias2_entity ? alias2_entity->GetEntityID().index : UINT32_MAX,
+                                                 alias2_entity ? alias2_entity->GetEntityID().generation : 0u,
+                                                 alias3_entity ? alias3_entity->GetEntityID().index : UINT32_MAX,
+                                                 alias3_entity ? alias3_entity->GetEntityID().generation : 0u,
+                                                 batch_system ? 1 : 0, batch_system2 ? 1 : 0,
+                                                 (unsigned long long)(batch_system ? batch_system->GetDemandProducerDomain() : 0u),
+                                                 (unsigned long long)(batch_system2 ? batch_system2->GetDemandProducerDomain() : 0u),
+                                                 align_guard);
+                                        ok = Check(alias_fixture,
+                                                "R11 dual contexts align same EntityID and own distinct producer domains") && ok;
+                                        if (alias_fixture)
+                                        {
+                                            scene::ssbo::ModelTemplateRow alias_saved_tpl1{};
+                                            scene::ssbo::ModelTemplateRow alias_saved_tpl2{};
+                                            bool alias_have_tpl1 = false;
+                                            bool alias_have_tpl2 = false;
+                                            if (const auto *row = ssbo_registry->GetTypedRow<scene::ssbo::ModelTemplateRow>(
+                                                    scene::GlobalSSBOType::ModelTemplatePool, template_id))
+                                            {
+                                                alias_saved_tpl1 = *row;
+                                                alias_have_tpl1 = true;
+                                                scene::ssbo::ModelTemplateRow mod = *row;
+                                                mod.local_bound_center_radius = math::Vector4f(0.0f, 0.0f, 0.0f, 1.7f);
+                                                mod.local_bound_extents = math::Vector4f(1.0f, 1.0f, 1.0f, 0.0f);
+                                                ok = Check(ssbo_registry->Write(
+                                                    scene::GlobalSSBOType::ModelTemplatePool,
+                                                    template_id, mod), "R11 alias template1 bounds") && ok;
+                                            }
+                                            if (template_id2 != template_id)
+                                            {
+                                                if (const auto *row = ssbo_registry->GetTypedRow<scene::ssbo::ModelTemplateRow>(
+                                                        scene::GlobalSSBOType::ModelTemplatePool, template_id2))
+                                                {
+                                                    alias_saved_tpl2 = *row;
+                                                    alias_have_tpl2 = true;
+                                                    scene::ssbo::ModelTemplateRow mod = *row;
+                                                    mod.local_bound_center_radius = math::Vector4f(0.0f, 0.0f, 0.0f, 1.7f);
+                                                    mod.local_bound_extents = math::Vector4f(1.0f, 1.0f, 1.0f, 0.0f);
+                                                    ok = Check(ssbo_registry->Write(
+                                                        scene::GlobalSSBOType::ModelTemplatePool,
+                                                        template_id2, mod), "R11 alias template2 bounds") && ok;
+                                                }
+                                            }
+                                            const AnsiString alias_model_uri =
+                                                "pack(res):FlightHelmet.ModelAsset/FlightHelmet.model";
+                                            scene::impostor::ImpostorGenerateSpec alias_spec_a;
+                                            alias_spec_a.name = "DualAliasA";
+                                            alias_spec_a.width = 64u;
+                                            alias_spec_a.height = 64u;
+                                            alias_spec_a.strategy =
+                                                scene::impostor::ImpostorGenerationStrategy::OnDemand;
+                                            scene::impostor::ImpostorGenerateSpec alias_spec_b = alias_spec_a;
+                                            alias_spec_b.name = "DualAliasB";
+                                            alias_spec_b.width = 32u;
+                                            alias_spec_b.height = 32u;
+
+                                            const auto configure_alias = [&](GPUInstancedModelBatchComponent *b,
+                                                                             const uint32_t tpl,
+                                                                             const uint32_t material_row,
+                                                                             const scene::impostor::ImpostorGenerateSpec &spec)
+                                            {
+                                                b->template_id = tpl;
+                                                b->material_runtime_row = material_row;
+                                                b->cpu_matrices.Add(math::Matrix4f(1.0f));
+                                                b->impostor_source_mode = ModelBatchImpostorSourceMode::AutoGenerate;
+                                                b->impostor_asset_uri.Clear();
+                                                b->impostor_generate_model_uri = alias_model_uri;
+                                                b->impostor_generate_spec = spec;
+                                                b->lod_enter_screen_ratio = 0.5f;
+                                                b->lod_exit_screen_ratio = 0.7f;
+                                            };
+                                            uint32_t material_row1 = 0xFFFFFFFFu;
+                                            uint32_t material_row2 = 0xFFFFFFFFu;
+                                            if (const MaterialRuntimeSlot *slot1 =
+                                                    world->RenderData().GetMaterialRuntimeSlot(proto->GetEntityID()))
+                                                material_row1 = slot1->row;
+                                            if (const MaterialRuntimeSlot *slot2 =
+                                                    world2->RenderData().GetMaterialRuntimeSlot(proto2->GetEntityID()))
+                                                material_row2 = slot2->row;
+                                            configure_alias(alias_batch1, template_id, material_row1, alias_spec_a);
+                                            configure_alias(alias_batch2, template_id2, material_row2, alias_spec_b);
+                                            configure_alias(alias_batch3, template_id2, material_row2, alias_spec_a);
+                                            ok = Check(IsValidTransformID(world->Spatial().CreateTransform(
+                                                    alias1_entity->GetEntityID(), Mobility::Static))
+                                                    && IsValidTransformID(world2->Spatial().CreateTransform(
+                                                        alias2_entity->GetEntityID(), Mobility::Static))
+                                                    && IsValidTransformID(world2->Spatial().CreateTransform(
+                                                        alias3_entity->GetEntityID(), Mobility::Static)),
+                                                       "R11 alias transforms") && ok;
+
+                                            const bool old_live1 = world->Runner().IsImpostorDemandLiveEnabled();
+                                            const bool old_live2 = world2->Runner().IsImpostorDemandLiveEnabled();
+                                            world->Runner().SetImpostorDemandLiveEnabled(true);
+                                            world2->Runner().SetImpostorDemandLiveEnabled(true);
+
+                                            Readback alias_rb1, alias_rb2;
+                                            ok = ok && RenderOnceAndRead(world, camera, target, alias_rb1);
+                                            ok = ok && RenderOnceAndRead(world2, camera2, target2, alias_rb2);
+
+                                            scene::impostor::ImpostorAutoSourceInput in1{}, in2{}, in3{};
+                                            const bool o1 = batch_system->GetAutoSourceInput(
+                                                alias1_entity->GetEntityID(), in1);
+                                            const bool o2 = batch_system2->GetAutoSourceInput(
+                                                alias2_entity->GetEntityID(), in2);
+                                            const bool o3 = batch_system2->GetAutoSourceInput(
+                                                alias3_entity->GetEntityID(), in3);
+                                            GLogInfo("[ImpostorGpuBatchGPU] r11 auto o=%d/%d/%d status=%u/%u/%u valid=%d/%d/%d bounds=%d/%d/%d upload=%u/%u/%u live=%d/%d",
+                                                     o1 ? 1 : 0, o2 ? 1 : 0, o3 ? 1 : 0,
+                                                     static_cast<uint32_t>(in1.status), static_cast<uint32_t>(in2.status),
+                                                     static_cast<uint32_t>(in3.status), in1.spec_valid ? 1 : 0,
+                                                     in2.spec_valid ? 1 : 0, in3.spec_valid ? 1 : 0,
+                                                     in1.bounds_trusted ? 1 : 0, in2.bounds_trusted ? 1 : 0,
+                                                     in3.bounds_trusted ? 1 : 0,
+                                                     static_cast<uint32_t>(batch_system->GetUploadState(alias1_entity->GetEntityID())),
+                                                     static_cast<uint32_t>(batch_system2->GetUploadState(alias2_entity->GetEntityID())),
+                                                     static_cast<uint32_t>(batch_system2->GetUploadState(alias3_entity->GetEntityID())),
+                                                     world->Runner().IsImpostorDemandLiveEnabled() ? 1 : 0,
+                                                     world2->Runner().IsImpostorDemandLiveEnabled() ? 1 : 0);
+                                            uint64_t d1 = 0u, t1 = 0u, s1 = 0u;
+                                            uint64_t d2a = 0u, t2a = 0u, s2a = 0u;
+                                            uint64_t d3 = 0u, t3 = 0u, s3 = 0u;
+                                            const bool bound1 = batch_system->GetDemandSubscription(
+                                                alias1_entity->GetEntityID(), d1, t1, s1);
+                                            const bool bound2 = batch_system2->GetDemandSubscription(
+                                                alias2_entity->GetEntityID(), d2a, t2a, s2a);
+                                            const bool bound3 = batch_system2->GetDemandSubscription(
+                                                alias3_entity->GetEntityID(), d3, t3, s3);
+                                            scene::impostor::ImpostorDemandCoordinator *coord =
+                                                graphics->PeekImpostorDemandCoordinator();
+                                            const uint64_t j1 = coord
+                                                ? coord->FindSubscriptionJob(d1, t1) : 0u;
+                                            const uint64_t j2 = coord
+                                                ? coord->FindSubscriptionJob(d2a, t2a) : 0u;
+                                            const uint64_t j3 = coord
+                                                ? coord->FindSubscriptionJob(d3, t3) : 0u;
+                                            GLogInfo("[ImpostorGpuBatchGPU] r11 subscriptions b1=%d d1=%llu t1=%llu s1=%llu j1=%llu b2=%d d2a=%llu t2a=%llu s2a=%llu j2=%llu b3=%d d3=%llu t3=%llu s3=%llu j3=%llu",
+                                                     bound1 ? 1 : 0, (unsigned long long)d1, (unsigned long long)t1,
+                                                     (unsigned long long)s1, (unsigned long long)j1,
+                                                     bound2 ? 1 : 0, (unsigned long long)d2a, (unsigned long long)t2a,
+                                                     (unsigned long long)s2a, (unsigned long long)j2,
+                                                     bound3 ? 1 : 0, (unsigned long long)d3, (unsigned long long)t3,
+                                                     (unsigned long long)s3, (unsigned long long)j3);
+                                            ok = Check(bound1 && bound2 && bound3 && coord
+                                                    && d1 == batch_system->GetDemandProducerDomain()
+                                                    && d2a == batch_system2->GetDemandProducerDomain()
+                                                    && d3 == batch_system2->GetDemandProducerDomain()
+                                                    && t1 != 0u && t2a != 0u && t3 != 0u
+                                                    && t1 != t2a && t1 != t3 && t2a != t3
+                                                    && j1 != 0u && j2 != 0u && j3 != 0u
+                                                    && s1 != s2a && j1 != j2
+                                                    && s3 == s1 && j3 == j1,
+                                                       "R11 same EntityID different sources isolate jobs; same source shares source/job with distinct tickets") && ok;
+
+                                            if (coord && bound1 && bound2 && bound3)
+                                            {
+                                                uint32_t demand_words[scene::impostor::kImpostorDemandWordCount] = {};
+                                                demand_words[0] = (1u << 1u) | (1u << 2u);
+                                                ok = Check(coord->SetSubscriptionDemand(d1, t1, demand_words, 4u)
+                                                        && coord->SetSubscriptionDemand(d2a, t2a, demand_words, 4u),
+                                                           "R11 dual-world demand queues") && ok;
+
+                                                const auto render_same_token = [&](ECSContext *w,
+                                                                                   CameraComponent *cam,
+                                                                                   IRenderTarget *rt) -> bool
+                                                {
+                                                    TargetPassRequest req{};
+                                                    req.target = rt;
+                                                    req.camera = cam;
+                                                    req.delta_time = 0.016f;
+                                                    req.use_target_clear = false;
+                                                    req.clear = Color4f(0.0f, 0.0f, 0.0f, 1.0f);
+                                                    cam->matrix_dirty = true;
+                                                    return w->RenderTo(req);
+                                                };
+                                                const uint64_t outer_epoch1 = world->Runner().GetOuterFrameEpoch();
+                                                const uint64_t outer_epoch2 = world2->Runner().GetOuterFrameEpoch();
+                                                const uint64_t host_token = graphics->BeginImpostorHostFrame();
+                                                const bool render_same_1 = host_token != 0u
+                                                    && render_same_token(world, camera, target);
+                                                const uint32_t token_work1 = coord->GetLastAdvancedWork();
+                                                const uint32_t token_pumped1 = static_cast<uint32_t>(coord->GetLastPumpedEpoch());
+                                                const uint32_t token_ready1 = coord->GetLastRequestedViewCount();
+                                                scene::impostor::ImpostorJobInfo job_before_hold;
+                                                coord->GetJobManager().GetJob(j1, job_before_hold);
+                                                const bool render_same_2 =
+                                                    render_same_token(world2, camera2, target2);
+                                                const uint32_t token_work2 = coord->GetLastAdvancedWork();
+                                                scene::impostor::ImpostorJobInfo job_after_hold;
+                                                coord->GetJobManager().GetJob(j1, job_after_hold);
+                                                const uint32_t used_same_token = coord->GetFeedbackLedger().GetUsedPackets();
+                                                const uint32_t used_same_bytes = coord->GetFeedbackLedger().GetUsedBytes();
+
+                                                scene::impostor::ImpostorFeedbackLedger &shared_ledger =
+                                                    coord->GetFeedbackLedger();
+                                                shared_ledger.BeginHostFrame(host_token);
+                                                const uint32_t ledger_used_before = shared_ledger.GetUsedPackets();
+                                                const bool shared_reg = shared_ledger.RegisterProducer(d1, 0xFFFF0001u)
+                                                    && shared_ledger.RegisterProducer(d2a, 0xFFFF0002u);
+                                                const uint32_t shared_g1 = shared_ledger.Reserve(
+                                                    host_token, d1, 0xFFFF0001u, 16u);
+                                                const uint32_t shared_g2 = shared_ledger.Reserve(
+                                                    host_token, d2a, 0xFFFF0002u, 16u);
+                                                const uint32_t ledger_used_granted = shared_ledger.GetUsedPackets();
+                                                const bool shared_unreg = shared_ledger.UnregisterProducer(d2a, 0xFFFF0002u);
+                                                const uint32_t ledger_used_after_unreg = shared_ledger.GetUsedPackets();
+                                                const bool shared_rereg = shared_ledger.RegisterProducer(d1, 0xFFFF0003u);
+                                                const uint32_t shared_g3 = shared_ledger.Reserve(
+                                                    host_token, d1, 0xFFFF0003u, 16u);
+                                                const uint32_t ledger_used_final = shared_ledger.GetUsedPackets();
+                                                const bool shared_quota_ok = shared_reg && shared_unreg && shared_rereg
+                                                    && shared_g1 + shared_g2 <= 16u - ledger_used_before
+                                                    && ledger_used_granted == ledger_used_before + shared_g1 + shared_g2
+                                                    && ledger_used_after_unreg == ledger_used_granted
+                                                    && ledger_used_final == ledger_used_granted + shared_g3
+                                                    && ledger_used_final <= 16u
+                                                    && shared_g3 <= 16u - ledger_used_granted;
+                                                shared_ledger.UnregisterProducer(d1, 0xFFFF0001u);
+                                                shared_ledger.UnregisterProducer(d1, 0xFFFF0003u);
+
+                                                const uint64_t next_token = graphics->BeginImpostorHostFrame();
+                                                const bool render_next = next_token != 0u && next_token != host_token
+                                                    && render_same_token(world2, camera2, target2);
+                                                const uint32_t next_work = coord->GetLastAdvancedWork();
+                                                const uint64_t next_pumped = coord->GetLastPumpedEpoch();
+                                                GLogInfo("[ImpostorGpuBatchGPU] r11 host token outer_epoch1=%llu outer_epoch2=%llu token=%llu work1=%u req1=%u work2=%u next_token=%llu next_work=%u next_pumped=%llu job_cap=%llu/%llu used=%u bytes=%u shared_g=%u/%u/%u shared_used=%u/%u/%u",
+                                                         (unsigned long long)outer_epoch1, (unsigned long long)outer_epoch2,
+                                                         (unsigned long long)host_token, token_work1, token_ready1,
+                                                         token_work2, (unsigned long long)next_token, next_work,
+                                                         (unsigned long long)next_pumped,
+                                                         (unsigned long long)job_before_hold.capture_attempts,
+                                                         (unsigned long long)job_after_hold.capture_attempts,
+                                                         used_same_token, used_same_bytes,
+                                                         shared_g1, shared_g2, shared_g3,
+                                                         ledger_used_before, ledger_used_after_unreg, ledger_used_final);
+                                                ok = Check(render_same_1 && render_same_2 && render_next
+                                                        && outer_epoch1 != outer_epoch2
+                                                        && token_pumped1 == static_cast<uint32_t>(host_token)
+                                                        && token_work1 <= coord->GetMaxCapturesPerStep()
+                                                        && token_work2 == 0u
+                                                        && job_before_hold.capture_attempts == job_after_hold.capture_attempts
+                                                        && next_pumped == next_token
+                                                        && next_work <= coord->GetMaxCapturesPerStep()
+                                                        && used_same_token <= scene::impostor::kImpostorDemandMaxPackets
+                                                        && used_same_bytes <= scene::impostor::kImpostorDemandFrameBytes
+                                                        && shared_quota_ok
+                                                        && coord->GetFeedbackLedger().GetHostFrameToken() == next_token,
+                                                           "R11 same host token pumps once across desynced runners; next token advances; shared ledger stays within 16 packets") && ok;
+
+                                                coord->Unsubscribe(d1, t1);
+                                                coord->Unsubscribe(d2a, t2a);
+                                                coord->Unsubscribe(d3, t3);
+                                            }
+
+                                            world->Runner().SetImpostorDemandLiveEnabled(old_live1);
+                                            world2->Runner().SetImpostorDemandLiveEnabled(old_live2);
+                                            if (alias_have_tpl1)
+                                                ssbo_registry->Write(scene::GlobalSSBOType::ModelTemplatePool,
+                                                                     template_id, alias_saved_tpl1);
+                                            if (alias_have_tpl2)
+                                                ssbo_registry->Write(scene::GlobalSSBOType::ModelTemplatePool,
+                                                                     template_id2, alias_saved_tpl2);
+                                        }
                                     }
                                 }
                             }
