@@ -57,9 +57,13 @@ namespace
                     "capacity blocks new IDs");
         registry.Freeze();
         MetricDefinition description;
+        MetricID resolved = 0;
         ok &= Check(registry.Describe(second.id, description) && description.name == resident.name &&
                     description.unit == MetricUnit::Bytes && description.aggregate == MetricAggregate::Last &&
                     !registry.Describe(0, description), "frozen dictionary remains readable by ID");
+        ok &= Check(registry.IsFrozen() && registry.GetCapacity() == 2 &&
+                    registry.Resolve(resident.name, resolved) && resolved == second.id &&
+                    !registry.Resolve("Missing", resolved), "frozen dictionary resolves cold-path names");
 
         ProfileRegistry partial(2);
         const auto original = partial.Register(duration);

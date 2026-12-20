@@ -133,7 +133,22 @@ namespace hgl::profile
         }
 
         void Freeze() { frozen = true; }
+        bool IsFrozen() const { return frozen; }
         int GetCount() const { return definitions.GetCount(); }
+        int GetCapacity() const { return capacity; }
+
+        bool Resolve(const AnsiString &name, MetricID &out) const
+        {
+            for (const auto &entry : definitions)
+            {
+                if (entry.second.name == name)
+                {
+                    out = entry.first;
+                    return true;
+                }
+            }
+            return false;
+        }
 
         // IDs are contiguous from 1, and valid only in this dictionary.
         bool Describe(MetricID id, MetricDefinition &out) const
@@ -166,6 +181,8 @@ namespace hgl::profile
         FrameKey frame;
         uint64 span = 0;
         uint64 parent = 0;
+        uint32 module_id = 0;
+        uint32 stage_id = 0;
         uint64 correlation = 0;
         uint64 lane = 0;  ///< Thread or queue within the domain.
         uint64 view = 0;
