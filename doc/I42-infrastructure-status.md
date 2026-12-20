@@ -38,6 +38,29 @@ Result: 21/21 passed (Release, Windows x64), including:
 - I42 acceptance subset rerun sequentially: 21/21 passed (see G7).
 - Resource retirement: `TestImpostorLifecycleGPU` passed manager scope teardown, shutdown with active work (`ActiveJobCount==0`, `ActiveEstimatedBytes==0`), external snapshot hold after replacement/cancel, manager reuse after shutdown, and `DestroyDependents`/close ordering. `TestImpostorGpuBatchGPU` passed dual-context isolation and world teardown. `TestImpostorJobGPU` passed scoped manager destruction with active work.
 
+## H2 capacity and synchronization evidence
+
+Measured on Release Windows x64 (this run):
+
+| Gate / probe | Result | Time |
+|---|---:|---:|
+| `TestImpostorJobGPU` | passed | 0.75 s |
+| `TestImpostorLifecycleGPU` | passed | 0.78 s |
+| `TestImpostorGpuBatchGPU` | passed | 1.35 s |
+| `TestImpostorGpuConvertGPU` | passed | 0.84 s |
+| `TestImpostorShadowGPU` | passed | 1.07 s |
+| `TestInstanceShadowGPU` | passed | 2.70 s |
+| `TestCardShadowCsmPartitionGPU` | passed | 0.94 s |
+| `TestImpostorEndToEndGPU` | passed | 1.32 s |
+| 21-test I42 acceptance subset | 21/21 passed | 16.50 s |
+
+Contract capacities (compile-time asserted constants):
+
+- Demand wire v2: 64 B header + 64 x 4 B layer bitmap = 320 B packet; 16 packets per host frame = 5120 B (`kImpostorDemandFrameBytes`); feedback ring = 4 slots; max 128 active tickets; max 2048 layers per ticket.
+- Work budget: `SetMaxInFlightCaptures` default 4 in-flight captures; `StepIncremental` caps completions and captures per step by `max_captures_per_step`; failed init and failed `InitializeSnapshotResources` consume the same per-step capture budget; ready published layers are never re-captured in place.
+- Color and shadow-direction subscriptions share one ticket union and one per-epoch `StepIncremental` budget (no separate shadow quota).
+- Existing waits vs added waits: no new blocking wait was added in cancellation/retirement paths; G6 charges completion work at poll time instead of waiting. Full timeline instrumentation (capture/texture read-write timestamps, peak residency ledger, exact multi-segment draw counts) is not yet wired as a context-owned telemetry surface and is listed as follow-up.
+
 ## Known boundaries / follow-up
 
 - Host-wide 16 packets x 320 B feedback quota and bounded async convert/upload queues with retry backoff are not yet fully enforced as one context-owned ledger.
