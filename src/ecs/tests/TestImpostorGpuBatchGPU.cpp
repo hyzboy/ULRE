@@ -1506,6 +1506,53 @@ int main()
                                             if (multi_entity)
                                                 world->DestroyEntity(multi_entity->GetEntityID());
 
+                                            // C5b: empty pass clears all four managed output regions
+                                            // through transfer→compute/draw barriers and invalidates
+                                            // the extension instead of consuming stale commands.
+                                            if (probe_cull && external_matrices)
+                                            {
+                                                const uint32_t clear_slot = world->Runner().GetFrameIndex()
+                                                    % GPUCullSystem::kCullSubmissionSlots;
+                                                const uint32_t clear_row_offset = base_res.proxy_row_offset;
+                                                const uint32_t clear_cmd_offset = base_res.command_offset;
+                                                batch->device_instance_count = 0u;
+                                                Readback clear_rb;
+                                                ok = ok && RenderAndRead(world, camera, target, clear_rb);
+                                                scene::ModelBatchExtensionDesc clear_ext{};
+                                                const bool clear_ext_ok = probe_cull->GetModelBatchExtension(
+                                                    0u, static_cast<uint32_t>(batch_eid.index), clear_ext);
+                                                scene::ssbo::InstanceTransformRow clear_row0{};
+                                                scene::ssbo::InstanceTransformRow clear_row1{};
+                                                const bool clear_rows_ok = probe_cull->ReadbackModelBatchRow(
+                                                        clear_slot, 0u, clear_row_offset, clear_row0)
+                                                    && probe_cull->ReadbackModelBatchRow(
+                                                        clear_slot, 0u, clear_row_offset + 1u, clear_row1);
+                                                uint32_t clear_count = UINT32_MAX, clear_overflow = UINT32_MAX;
+                                                const bool clear_counter_ok = probe_cull->ReadbackModelBatchCounter(
+                                                    clear_slot, 0u, 0u, clear_count, clear_overflow);
+                                                VkDrawMeshTasksIndirectCommandEXT clear_cmd{};
+                                                const bool clear_cmd_ok = probe_cull->ReadbackModelBatchIndirectCommand(
+                                                    clear_slot, 0u, clear_cmd_offset, clear_cmd);
+                                                const bool clear_zero = clear_rows_ok && clear_counter_ok && clear_cmd_ok
+                                                    && clear_row0.scale[0] == 0.0f && clear_row0.scale[2] == 0.0f
+                                                    && clear_row1.scale[0] == 0.0f && clear_row1.scale[2] == 0.0f
+                                                    && clear_count == 0u && clear_overflow == 0u
+                                                    && clear_cmd.groupCountX == 0u && clear_cmd.groupCountY == 0u
+                                                    && clear_cmd.groupCountZ == 0u;
+                                                GLogInfo("[ImpostorGpuBatchGPU] c5b clear ext=%d zero=%d row_scale=%.3f/%.3f cnt=%u cmd=(%u,%u,%u)",
+                                                         clear_ext_ok ? 1 : 0, clear_zero ? 1 : 0,
+                                                         clear_row0.scale[0], clear_row1.scale[0],
+                                                         clear_count, clear_cmd.groupCountX, clear_cmd.groupCountY,
+                                                         clear_cmd.groupCountZ);
+                                                ok = Check(clear_ext_ok
+                                                        && ((clear_ext.version_flags >> 16) & 1u) == 0u
+                                                        && clear_zero,
+                                                           "C5b empty pass clears rows/counters/commands and invalidates extension") && ok;
+                                                batch->device_instance_count = 2u;
+                                                Readback c5b_restore_rb;
+                                                ok = ok && RenderAndRead(world, camera, target, c5b_restore_rb);
+                                            }
+
                                             // D5a: explicit view input and conservative proxy/model geometry.
                                             if (probe_cull && external_matrices)
                                             {

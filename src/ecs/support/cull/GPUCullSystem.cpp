@@ -3182,6 +3182,12 @@ namespace hgl::ecs
         const VkDeviceSize counter_stride = VkDeviceSize(scene::kModelBatchGpuCounterCount)
                                           * sizeof(uint32_t);
         const uint32_t index = slot * kArenaPasses + pass;
+        // C5b: register the managed output buffers before the transfer clear so
+        // both the empty-pass and dispatch paths pin the same resources.
+        RecordComputeUse(cmd, buffer_manager_, model_batch_decision_handle_, vk::ResourceUsage::Write);
+        RecordComputeUse(cmd, buffer_manager_, model_batch_row_handle_, vk::ResourceUsage::Write);
+        RecordComputeUse(cmd, buffer_manager_, model_batch_command_handle_, vk::ResourceUsage::Write);
+        RecordComputeUse(cmd, buffer_manager_, model_batch_counter_handle_, vk::ResourceUsage::Write);
         cmd->FillBuffer(buffer_manager_->GetDeviceVkBuffer(model_batch_decision_handle_),
                         VkDeviceSize(index) * decision_stride, decision_stride, 0u);
         cmd->FillBuffer(buffer_manager_->GetDeviceVkBuffer(model_batch_row_handle_),
@@ -3225,9 +3231,6 @@ namespace hgl::ecs
             VkDeviceSize(slot * kArenaPasses + pass) * params_slot_bytes;
         cmd->BindPipeline(model_batch_classify_pipeline_);
         RecordComputeUse(cmd, buffer_manager_, model_batch_params_handle_, vk::ResourceUsage::Read);
-        RecordComputeUse(cmd, buffer_manager_, model_batch_decision_handle_, vk::ResourceUsage::Write);
-        RecordComputeUse(cmd, buffer_manager_, model_batch_command_handle_, vk::ResourceUsage::Write);
-        RecordComputeUse(cmd, buffer_manager_, model_batch_counter_handle_, vk::ResourceUsage::Write);
         RecordComputeUse(cmd, buffer_manager_, model_batch_history_handle_, vk::ResourceUsage::Write);
         if (model_batch_ready_bitmap_handle_.IsValid())
             RecordComputeUse(cmd, buffer_manager_, model_batch_ready_bitmap_handle_, vk::ResourceUsage::Read);
