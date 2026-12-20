@@ -68,6 +68,10 @@ namespace hgl::scene::impostor
         uint32_t GetLastAdvancedWork() const { return last_advanced_work_; }
         uint32_t GetLastUnionMissingCount() const { return last_union_missing_; }
         uint32_t GetLastShadowFeedbackSubscriptionCount() const { return last_shadow_feedback_; }
+        /// Non-zero per-host-epoch work budget (default 1). 0 is rejected/resets to default.
+        void SetMaxCapturesPerStep(uint32_t max_work);
+        uint32_t GetMaxCapturesPerStep() const { return max_captures_per_step_; }
+        static constexpr uint32_t kDefaultMaxCapturesPerStep = 1u;
 
         /// Stops new subscriptions/jobs without waiting for the GPU and keeps
         /// GPU-backed references until ReleaseAfterGpuQuiesce().
@@ -89,6 +93,7 @@ namespace hgl::scene::impostor
             uint64_t job_id = 0u;
             uint32_t layer_count = 0u;
             ImpostorFeedbackChannel channel = ImpostorFeedbackChannel::Color;
+            bool channel_bound = false;
             uint32_t words[kImpostorDemandWordCount] = {};
         };
 
@@ -110,6 +115,7 @@ namespace hgl::scene::impostor
         uint32_t last_advanced_work_ = 0u;
         uint32_t last_union_missing_ = 0u;
         uint32_t last_shadow_feedback_ = 0u;
+        uint32_t max_captures_per_step_ = kDefaultMaxCapturesPerStep;
         bool shutdown_ = false;
         bool producer_stopped_ = false;
         bool released_ = false;

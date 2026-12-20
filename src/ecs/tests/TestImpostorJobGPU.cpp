@@ -511,12 +511,17 @@ int main()
             ok = Check(coordinator->SetSubscriptionChannelDemand(
                     2u, 3001u, ImpostorFeedbackChannel::ShadowDirection, words, 4u),
                        "G6 shadow-direction demand uses the same ticket") && ok;
+            const bool channel_conflict_rejected = !coordinator->SetSubscriptionChannelDemand(
+                1u, 1001u, ImpostorFeedbackChannel::ShadowDirection, words, 4u);
+            ok = Check(coordinator->GetMaxCapturesPerStep() == 1u
+                    && channel_conflict_rejected,
+                       "R5 coordinator has non-zero default work budget and immutable ticket channel") && ok;
             ok = Check(coordinator->PumpImpostorFrame(1u)
                     && coordinator->GetLastPumpedEpoch() == 1u
                     && coordinator->GetLastRequestedViewCount() == 4u
                     && coordinator->GetLastUnionMissingCount() == 4u
                     && coordinator->GetLastShadowFeedbackSubscriptionCount() == 1u
-                    && coordinator->GetLastAdvancedWork() > 0u,
+                    && coordinator->GetLastAdvancedWork() == 1u,
                        "G5/G6 host epoch aggregates color+shadow union and one bounded work budget") && ok;
             ok = Check(!coordinator->PumpImpostorFrame(1u)
                     && coordinator->GetLastRequestedViewCount() == 0u
@@ -525,13 +530,17 @@ int main()
 
             ImpostorJobInfo coord_info{};
             bool coord_ready = false;
+            bool budget_bounded = true;
             for (uint64_t epoch = 2u; epoch < 20000u && !coord_ready; ++epoch)
             {
                 coordinator->PumpImpostorFrame(epoch);
+                if (coordinator->GetLastAdvancedWork() > coordinator->GetMaxCapturesPerStep())
+                    budget_bounded = false;
                 coord_ready = coordinator->GetJobManager().GetJob(job_a, coord_info)
                     && coord_info.status == ImpostorStatus::Ready
                     && coord_info.ready_views == 4u;
             }
+            ok = Check(budget_bounded, "R5 every pumped epoch stays within configured work budget") && ok;
             SharedPtr<ImpostorSnapshot> coord_snapshot =
                 coordinator->GetSourceRegistry().AcquireSnapshot(shared_a);
             ok = Check(coord_ready && coord_info.has_snapshot

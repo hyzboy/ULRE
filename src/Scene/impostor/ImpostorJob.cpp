@@ -358,6 +358,7 @@ namespace hgl::scene::impostor
             ValueArray<float> view_priorities;
             ValueArray<uint32_t> view_ages;
             ValueArray<uint8_t> view_failures;
+            ValueArray<uint64_t> view_retry_after_tick;
             ManagedArray<AnsiString> published_names;
             AutoDelete<ImpostorCaptureRenderer> renderer;
             SharedPtr<ImpostorSnapshot> building;
@@ -387,6 +388,12 @@ namespace hgl::scene::impostor
         bool producer_stopped = false;
         bool gpu_resources_released = false;
         bool gpu_wait_required = false;
+        uint64_t work_tick = 0u;
+        static uint64_t ComputeRetryDelay(const uint8_t failures)
+        {
+            const uint8_t shift = failures > 5u ? 5u : failures;
+            return 1ull << shift;
+        }
         static constexpr uint8_t kMaxViewCaptureFailures = 3u;
 
         uint32_t InFlightCaptureCount() const
@@ -408,6 +415,9 @@ namespace hgl::scene::impostor
                     job.building->view_states[view_index] = ImpostorViewState::Failed;
                 if (job.view_failures[view_index] < 255u)
                     ++job.view_failures[view_index];
+                if (view_index < job.view_retry_after_tick.GetCount())
+                    job.view_retry_after_tick[view_index] = work_tick
+                        + ComputeRetryDelay(job.view_failures[view_index]);
             }
             job.reason = why;
         }
@@ -419,6 +429,9 @@ namespace hgl::scene::impostor
             for (int vi = 0; vi < job.view_states.GetCount(); ++vi)
             {
                 if (job.view_states[vi] != ImpostorViewState::Queued)
+                    continue;
+                if (vi < job.view_retry_after_tick.GetCount()
+                 && job.view_retry_after_tick[vi] > work_tick)
                     continue;
                 const float score = job.view_priorities[vi] + static_cast<float>(job.view_ages[vi]) * 0.25f;
                 if (best_idx < 0 || score > best_score + 1.0e-6f)
@@ -859,12 +872,16 @@ namespace hgl::scene::impostor
                     : job.renderer->Initialize(job.request.spec, job.request.model_uri, &reason);
                 if (!init_ok)
                 {
+                    ++used_captures;
+                    ++local_used;
                     Fail(job, reason);
                     return false;
                 }
                 SharedPtr<ImpostorSnapshot> building = InitializeSnapshotResources(job);
                 if (!building)
                 {
+                    ++used_captures;
+                    ++local_used;
                     Fail(job, ImpostorStatusReason::GpuFailed);
                     return false;
                 }
@@ -893,6 +910,9 @@ namespace hgl::scene::impostor
                     {
                         if (job.view_states[vi] != ImpostorViewState::Queued)
                             continue;
+                        if (vi < job.view_retry_after_tick.GetCount()
+                         && job.view_retry_after_tick[vi] > work_tick)
+                            continue;
                         const float score = job.view_priorities[vi] + static_cast<float>(job.view_ages[vi]) * 0.25f;
                         if (best_idx < 0 || score > best_score + 1.0e-6f)
                         {
@@ -920,6 +940,9 @@ namespace hgl::scene::impostor
                         job.building->view_states[best_idx] = ImpostorViewState::Failed;
                         if (job.view_failures[best_idx] < 255u)
                             ++job.view_failures[best_idx];
+                        if (best_idx < job.view_retry_after_tick.GetCount())
+                            job.view_retry_after_tick[best_idx] = work_tick
+                                + ComputeRetryDelay(job.view_failures[best_idx]);
                         job.reason = reason;
                         if (local_used >= capture_budget)
                             break;
@@ -1247,12 +1270,14 @@ namespace hgl::scene::impostor
         job->view_priorities.Resize(static_cast<int>(job->total_views));
         job->view_ages.Resize(static_cast<int>(job->total_views));
         job->view_failures.Resize(static_cast<int>(job->total_views));
+        job->view_retry_after_tick.Resize(static_cast<int>(job->total_views));
         for (int i = 0; i < static_cast<int>(job->total_views); ++i)
         {
             job->view_states[i] = ImpostorViewState::Missing;
             job->view_priorities[i] = 0.0f;
             job->view_ages[i] = 0u;
             job->view_failures[i] = 0u;
+            job->view_retry_after_tick[i] = 0u;
         }
         return job->id;
     }
@@ -1328,6 +1353,11 @@ namespace hgl::scene::impostor
         }
         if (st == ImpostorViewState::Failed && job->view_failures[idx] >= Impl::kMaxViewCaptureFailures)
             return false;
+        if (st == ImpostorViewState::Missing && idx < job->view_retry_after_tick.GetCount())
+            job->view_retry_after_tick[idx] = 0u;
+        if (st == ImpostorViewState::Failed && idx < job->view_retry_after_tick.GetCount())
+            job->view_retry_after_tick[idx] = impl_->work_tick
+                + Impl::ComputeRetryDelay(job->view_failures[idx]);
         job->view_states[idx] = ImpostorViewState::Queued;
         job->view_priorities[idx] = priority;
         job->view_ages[idx] = 0u;
@@ -1440,6 +1470,7 @@ namespace hgl::scene::impostor
     {
         if (!impl_ || impl_->producer_stopped)
             return 0u;
+        ++impl_->work_tick;
         uint32_t advanced = 0u;
         uint32_t used_captures = 0u;
         const uint32_t global_cap = impl_->max_captures_per_step > 0u
@@ -1486,6 +1517,7 @@ namespace hgl::scene::impostor
     {
         if (!impl_ || impl_->producer_stopped)
             return 0u;
+        ++impl_->work_tick;
         uint32_t advanced = 0u;
         uint32_t used_captures = 0u;
         const uint32_t global_cap = impl_->max_captures_per_step > 0u

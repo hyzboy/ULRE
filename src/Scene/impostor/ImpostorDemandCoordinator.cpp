@@ -7,6 +7,13 @@ namespace hgl::scene::impostor
     ImpostorDemandCoordinator::ImpostorDemandCoordinator(GraphicsContext *gc)
         : owner_(gc), registry_(gc), jobs_(gc)
     {
+        jobs_.SetMaxCapturesPerStep(max_captures_per_step_);
+    }
+
+    void ImpostorDemandCoordinator::SetMaxCapturesPerStep(const uint32_t max_work)
+    {
+        max_captures_per_step_ = max_work == 0u ? kDefaultMaxCapturesPerStep : max_work;
+        jobs_.SetMaxCapturesPerStep(max_captures_per_step_);
     }
 
     ImpostorDemandCoordinator::~ImpostorDemandCoordinator()
@@ -177,12 +184,20 @@ namespace hgl::scene::impostor
         const ImpostorFeedbackChannel channel, const uint32_t *words, const uint32_t layer_count)
     {
         if (shutdown_ || !words || layer_count == 0u
-         || layer_count > kImpostorDemandMaxLayers)
+         || layer_count > kImpostorDemandMaxLayers
+         || (channel != ImpostorFeedbackChannel::Color
+          && channel != ImpostorFeedbackChannel::ShadowDirection))
             return false;
         Subscription *subscription = Find(producer_domain, subscription_ticket);
         if (!subscription)
             return false;
+        // A ticket's channel is immutable. Color and shadow producers each own
+        // their ticket and join the shared union/budget without overwriting one
+        // another's demand.
+        if (subscription->channel_bound && subscription->channel != channel)
+            return false;
         subscription->channel = channel;
+        subscription->channel_bound = true;
         if (layer_count < subscription->layer_count)
             subscription->layer_count = layer_count;
         const uint32_t valid_count = subscription->layer_count;
