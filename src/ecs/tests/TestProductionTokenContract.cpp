@@ -156,11 +156,15 @@ namespace
               "PT-1i 关闭中不得新增用途");
         Check(SegmentContains(use_set_src, B_ADD, E_ADD, "GetResourceIdentityStatusName(id_status)"),
               "PT-1j 结构无效身份按具体原因判 Invalid");
-        Check(SegmentContains(use_set_src, B_ADD, E_ADD, "\"use-capacity-exhausted\""),
-              "PT-1k 定长用途容量不足判 Blocked");
-        Check(SegmentContains(use_set_src, B_ADD, E_ADD, "\"dependency-cycle-or-conflict\""),
-              "PT-1l 依赖环/冲突在登记前拒绝");
-        Check(SegmentContains(use_set_src, B_ADD, E_ADD, "PrecheckUseLocked(key,usage,deps,dep_count,new_count)"),
+        Check(SegmentContains(use_set_src, B_ADD, E_ADD, "pre_reason")
+                  && strstr(use_set_src.c_str(), "\"use-capacity-exhausted\"") != nullptr,
+              "PT-1k 定长用途容量不足由预检给出原因并判 Blocked");
+        Check(SegmentContains(use_set_src, B_ADD, E_ADD, "PrecheckUseLocked(key,usage,deps,dep_count,new_count,pre_reason)"),
+              "PT-1l R1 预检结果与可诊断原因在登记前产出");
+        Check(strstr(use_set_src.c_str(), "\"dependency-cycle\"") != nullptr
+                  && strstr(use_set_src.c_str(), "\"exclusive-usage-conflict\"") != nullptr,
+              "PT-1l2 真实依赖环与独占用途冲突必须分别命名");
+        Check(SegmentContains(use_set_src, B_ADD, E_ADD, "PrecheckUseLocked(key,usage,deps,dep_count,new_count,pre_reason)"),
               "PT-1m 预检先于任何登记");
         Check(OrderedAfter(use_set_src, B_ADD,
                            "tx->AcquireResource(key,owner,usage,tx_lease)",

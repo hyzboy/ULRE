@@ -43,6 +43,23 @@ bool Exclusive(const ResourceUsage usage)
     return usage!=ResourceUsage::Read;
 }
 
+uint8_t AccessBit(const ResourceUsage usage)
+{
+    return uint8_t(1u<<uint32_t(usage));
+}
+
+bool ReadWriteUsage(const ResourceUsage usage)
+{
+    return usage==ResourceUsage::Read || usage==ResourceUsage::Write;
+}
+
+ResourceUsage StrongerUsage(const ResourceUsage a,const ResourceUsage b)
+{
+    if(a==ResourceUsage::Write || b==ResourceUsage::Write)
+        return ResourceUsage::Write;
+    return a;
+}
+
 bool ContainsKey(const ResourceIdentity *list,uint32_t count,const ResourceIdentity &key)
 {
     for(uint32_t i=0u;i<count;++i)
@@ -712,32 +729,51 @@ void ResourceUseSet::SettleCompletionLocked()
 
 FrameSubmitStatus ResourceUseSet::PrecheckUseLocked(const ResourceIdentity &key,ResourceUsage usage,
                                                     const ResourceIdentity *deps,uint32_t dep_count,
-                                                    uint32_t &out_new_count) const
+                                                    uint32_t &out_new_count,const char *&out_reason) const
 {
     out_new_count=0u;
+    out_reason="precheck-failed";
 
     if(dep_count>kResourceUseSetMaxDeps)
+    {
+        out_reason="use-capacity-exhausted";
         return FrameSubmitStatus::Blocked;
+    }
     if(dep_count>0u && deps==nullptr)
+    {
+        out_reason="use-capacity-exhausted";
         return FrameSubmitStatus::Blocked;
+    }
 
     const int existing=FindUseLocked(key);
     if(existing>=0)
     {
         const Use &u=uses[existing];
-        if(Exclusive(usage) || Exclusive(u.usage))
+        const bool exclusive_conflict=tx
+            ? (Exclusive(usage) || Exclusive(u.usage))
+            : (!ReadWriteUsage(usage) || !ReadWriteUsage(u.usage));
+        if(exclusive_conflict)
+        {
+            out_reason="exclusive-usage-conflict";
             return FrameSubmitStatus::Rejected;
+        }
 
         uint32_t extra=0u;
         for(uint32_t i=0u;i<dep_count;++i)
         {
             if(SameKey(deps[i],key))
+            {
+                out_reason="dependency-cycle";
                 return FrameSubmitStatus::Rejected;      // 自依赖即环
+            }
             if(!ContainsKey(u.deps,u.dep_count,deps[i]))
                 ++extra;
         }
         if(u.dep_count+extra>kResourceUseSetMaxDeps)
+        {
+            out_reason="use-capacity-exhausted";
             return FrameSubmitStatus::Blocked;
+        }
     }
 
     // 从直接依赖出发传递展开闭包；回到 key 自身即成环。
@@ -755,11 +791,17 @@ FrameSubmitStatus ResourceUseSet::PrecheckUseLocked(const ResourceIdentity &key,
         if(ContainsKey(seen,seen_count,cur))
             continue;
         if(seen_count>=kMaxClosureKeys)
+        {
+            out_reason="use-capacity-exhausted";
             return FrameSubmitStatus::Blocked;
+        }
         seen[seen_count++]=cur;
 
         if(SameKey(cur,key))
+        {
+            out_reason="dependency-cycle";
             return FrameSubmitStatus::Rejected;          // 依赖闭包回到自身 ⇒ 环
+        }
 
         const int idx=FindUseLocked(cur);
         if(idx<0)
@@ -776,7 +818,10 @@ FrameSubmitStatus ResourceUseSet::PrecheckUseLocked(const ResourceIdentity &key,
 
     out_new_count=new_count;
     if(ActiveUseCountLocked()+new_count>max_uses)
+    {
+        out_reason="use-capacity-exhausted";
         return FrameSubmitStatus::Blocked;
+    }
 
     return FrameSubmitStatus::Ok;
 }
@@ -791,11 +836,17 @@ FrameDiag ResourceUseSet::MergeUseLocked(const ResourceIdentity &key,ResourceUsa
     if(idx>=0)
     {
         Use &u=uses[idx];
-        if(Exclusive(usage) || Exclusive(u.usage))
+        const bool exclusive_conflict=tx
+            ? (Exclusive(usage) || Exclusive(u.usage))
+            : (!ReadWriteUsage(usage) || !ReadWriteUsage(u.usage));
+        if(exclusive_conflict)
             return RejectLocked(FrameSubmitStatus::Rejected,
                                 Exclusive(u.usage)?"exclusive-usage-held":"exclusive-usage-requested",
                                 LeaseIdentity(uint32_t(idx)+1u,u.epoch));
 
+        const bool read_only_repeat=(usage==ResourceUsage::Read && u.usage==ResourceUsage::Read);
+        u.access_mask=uint8_t(u.access_mask|AccessBit(usage));
+        u.usage=StrongerUsage(u.usage,usage);
         ++u.reuse_count;
         for(uint32_t i=0u;i<dep_count;++i)
         {
@@ -810,7 +861,7 @@ FrameDiag ResourceUseSet::MergeUseLocked(const ResourceIdentity &key,ResourceUsa
         out_index=idx;
         FrameDiag diag;
         diag.status  =FrameSubmitStatus::Already;
-        diag.reason  ="read-reused";
+        diag.reason  =read_only_repeat?"read-reused":"hold-reused";
         diag.identity=LeaseIdentity(uint32_t(idx)+1u,u.epoch);
         last_diag=diag;
         return diag;
@@ -827,6 +878,7 @@ FrameDiag ResourceUseSet::MergeUseLocked(const ResourceIdentity &key,ResourceUsa
     u=Use{};
     u.key           =key;
     u.usage         =usage;
+    u.access_mask   =AccessBit(usage);
     u.epoch         =++slot_epoch[free_idx];
     u.active        =true;
     u.from_dependency=from_dep;
@@ -1176,21 +1228,24 @@ FrameDiag ResourceUseSet::AddUseWithDeps(const ResourceIdentity &key,ResourceUsa
     }
 
     uint32_t new_count=0u;
-    const FrameSubmitStatus pre=PrecheckUseLocked(key,usage,deps,dep_count,new_count);
+    const char *pre_reason="precheck-failed";
+    const FrameSubmitStatus pre=PrecheckUseLocked(key,usage,deps,dep_count,new_count,pre_reason);
     if(pre==FrameSubmitStatus::Blocked)
     {
         ++stat_blocked;
         ++stat_blocked_capacity;
-        TraceLocked("AddUse",key,usage,FrameSubmitStatus::Blocked,"use-capacity-exhausted",kUseTraceBlocked);
-        return RejectLocked(FrameSubmitStatus::Blocked,"use-capacity-exhausted",key.LowWord());
+        TraceLocked("AddUse",key,usage,FrameSubmitStatus::Blocked,pre_reason,kUseTraceBlocked);
+        return RejectLocked(FrameSubmitStatus::Blocked,pre_reason,key.LowWord());
     }
     if(pre!=FrameSubmitStatus::Ok)
     {
         ++stat_rejected;
-        ++stat_rejected_cycle;
-        const char *const reason=pre==FrameSubmitStatus::Rejected?"dependency-cycle-or-conflict":"precheck-failed";
-        TraceLocked("AddUse",key,usage,pre,reason,kUseTraceRejected);
-        return RejectLocked(pre,reason,key.LowWord());
+        if(strcmp(pre_reason,"dependency-cycle")==0)
+            ++stat_rejected_cycle;
+        else
+            ++stat_rejected_conflict;
+        TraceLocked("AddUse",key,usage,pre,pre_reason,kUseTraceRejected);
+        return RejectLocked(pre,pre_reason,key.LowWord());
     }
 
     // 先取得帧事务租约：事务拒绝则本类同样拒绝，绝不出现两层各自宣称成功。
@@ -1462,6 +1517,7 @@ FrameDiag ResourceUseSet::ExecuteSecondary(const ResourceUseSet &secondary_set)
     {
         ResourceIdentity   key;
         ResourceUsage usage;
+        uint8_t       access_mask;
         ResourceIdentity   deps[kResourceUseSetMaxDeps];
         uint32_t      dep_count;
     };
@@ -1473,9 +1529,10 @@ FrameDiag ResourceUseSet::ExecuteSecondary(const ResourceUseSet &secondary_set)
         if(!u.active)
             continue;
         SecUse &s=snapshot[snap_count++];
-        s.key      =u.key;
-        s.usage    =u.usage;
-        s.dep_count=u.dep_count;
+        s.key        =u.key;
+        s.usage      =u.usage;
+        s.access_mask=u.access_mask?u.access_mask:AccessBit(u.usage);
+        s.dep_count  =u.dep_count;
         for(uint32_t k=0u;k<u.dep_count;++k)
             s.deps[k]=u.deps[k];
     }
@@ -1490,7 +1547,10 @@ FrameDiag ResourceUseSet::ExecuteSecondary(const ResourceUseSet &secondary_set)
         if(ex>=0)
         {
             const Use &u=uses[ex];
-            if(Exclusive(s.usage) || Exclusive(u.usage))
+            const bool exclusive_conflict=tx
+                ? (Exclusive(s.usage) || Exclusive(u.usage))
+                : (!ReadWriteUsage(s.usage) || !ReadWriteUsage(u.usage));
+            if(exclusive_conflict)
             {
                 ++stat_rejected;
                 return RejectLocked(FrameSubmitStatus::Rejected,"secondary-use-conflict",sec_owner.id);
@@ -1560,6 +1620,7 @@ FrameDiag ResourceUseSet::ExecuteSecondary(const ResourceUseSet &secondary_set)
                        snapshot[i].deps,snapshot[i].dep_count,idx);
         if(idx>=0)
         {
+            uses[idx].access_mask=uint8_t(uses[idx].access_mask|snapshot[i].access_mask);
             if(tx && i<tx_acquired)
                 uses[idx].tx_lease=tx_leases[i];
             if(!was_active)

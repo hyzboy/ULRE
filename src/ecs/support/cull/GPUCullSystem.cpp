@@ -1929,9 +1929,8 @@ namespace hgl::ecs
                                0,
                                sizeof(pc),
                                &pc);
-            // rh6-compute：HZB 压缩在一个 dispatch 内既写目标 mip 又读上一级 mip。
-            // 同一键只登记 Write：写用途是独占的，再记 Read 会被预检拒（
-            // dependency-cycle-or-conflict），而写独占本身已覆盖同资源的读保活。
+            // R1-B：同一录制同键只保留一份持有；重复写/后续剔除读合并访问掩码并返回
+            // Already/hold-reused，不再因写后读被拒。真实访问与屏障仍由本循环逐次发出。
             // 深度纹理是纹理资源而非 BufferHandle，其生命周期由渲染目标自己保证。
             RecordComputeUse(cmd,buffer_manager_,hzb_depth_handle_,vk::ResourceUsage::Write);
             cmd->Dispatch((dst_width + 7u) >> 3,

@@ -1557,9 +1557,22 @@ static int ScenarioUseSetDedupClosure()
     expect(l2.slot==l1.slot && l2.epoch==l1.epoch,"复用同一租约");
     expect(s.GetActiveUseCount()==1u,"去重不新增槽位");
 
-    expect(s.AddUse(a,ResourceUsage::Write,lx).status==FrameSubmitStatus::Rejected,
-           "Read 持有者拒绝独占用途");
-    expect(s.GetActiveUseCount()==1u,"拒绝不改状态");
+    {
+        const FrameDiag upgraded=s.AddUse(a,ResourceUsage::Write,lx);
+        expect(upgraded.status==FrameSubmitStatus::Already
+                   && upgraded.reason && strcmp(upgraded.reason,"hold-reused")==0,
+               "R1 同录制 Read 后写复用原持有并合并访问掩码");
+        expect(lx.slot==l1.slot && lx.epoch==l1.epoch,"升级不换槽、不换租约");
+        expect(s.GetActiveUseCount()==1u,"合并访问不新增槽位");
+        ResourceUsage merged_usage=ResourceUsage::Read;
+        uint32_t merged_closure=0u;
+        expect(s.QueryUse(a,merged_usage,merged_closure) && merged_usage==ResourceUsage::Write,
+               "Read+Write 的查询用途为 Write");
+        const ResourceUseSet::Use *merged_use=s.PeekUse(l1.slot-1u);
+        expect(merged_use && merged_use->access_mask==0x3u,"访问掩码同时含 Read 与 Write");
+        expect(s.AddUse(a,ResourceUsage::Read,lx).status==FrameSubmitStatus::Already,
+               "写后读同样允许并返回 Already");
+    }
 
     const ResourceIdentity deps[2]={a,c};
     expect(s.AddUseWithDeps(b,ResourceUsage::Write,deps,2,l3).Ok(),"带依赖登记");
@@ -1727,8 +1740,17 @@ static int ScenarioUseSetConsumerReadAfterWrite()
 
     expect(s.AddUse(written,ResourceUsage::Write,write_lease).Ok(),"producer Write");
     expect(s.AddUse(read_only,ResourceUsage::Read,read_lease).Ok(),"independent Read");
-    expect(s.AddUse(written,ResourceUsage::Read,rejected).status==FrameSubmitStatus::Rejected,
-           "normal Read after Write remains rejected");
+    {
+        ResourceLease normal_read;
+        const FrameDiag normal=s.AddUse(written,ResourceUsage::Read,normal_read);
+        expect(normal.status==FrameSubmitStatus::Already && normal.reason
+                   && strcmp(normal.reason,"hold-reused")==0,
+               "R1 normal Read after Write joins access mask with Already");
+        const ResourceUseSet::Use *after_normal=s.PeekUse(0);
+        expect(after_normal && after_normal->usage==ResourceUsage::Write
+                   && after_normal->consumer_reads==0u,
+               "normal Read does not masquerade as explicit consumer Read");
+    }
 
     const FrameDiag consumed=s.AddConsumerReadUse(written,consumer_lease);
     expect(consumed.status==FrameSubmitStatus::Already && consumed.reason
@@ -1737,8 +1759,17 @@ static int ScenarioUseSetConsumerReadAfterWrite()
     expect(s.GetActiveUseCount()==2u,"consumer Read reuses producer slot");
     const ResourceUseSet::Use *use=s.PeekUse(0);
     expect(use && use->usage==ResourceUsage::Write && use->consumer_reads==1u
-               && use->reuse_count==1u && write_lease.slot==1u,
+               && use->reuse_count==2u && write_lease.slot==1u,
            "consumer Read keeps producer lease and is auditable");
+    {
+        ResourceLease snap_lease;
+        const FrameDiag snap=s.AddUse(written,ResourceUsage::Snapshot,snap_lease);
+        expect(snap.status==FrameSubmitStatus::Rejected
+                   && snap.reason && strcmp(snap.reason,"exclusive-usage-conflict")==0,
+               "Snapshot still conflicts with an existing hold");
+        expect(s.PeekUse(0)->usage==ResourceUsage::Write && s.GetActiveUseCount()==2u,
+               "exclusive conflict must not alter access or capacity");
+    }
     expect(s.AddConsumerReadUse(MakeKey(9412,1),rejected).status==FrameSubmitStatus::Rejected,
            "consumer Read requires an existing Write");
     expect(s.AddConsumerReadUse(read_only,rejected).status==FrameSubmitStatus::Rejected,

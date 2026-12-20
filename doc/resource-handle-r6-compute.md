@@ -21,12 +21,14 @@
 - `inc/hgl/ecs/support/cull/CullComputeUse.h`
 - `src/ecs/support/cull/CullComputeUse.cpp`
 
-三个入口，语义不重叠：
+入口语义不重叠（R1-A 后）：
 
 | 入口 | 职责 |
 | --- | --- |
-| `RecordComputeUse(cmd, const BufferOwner*, usage)` | 身份入口：参数门 → `cmd->RecordDispatchUse(owner->GetResourceKey(), usage)` |
-| `RecordComputeUse(cmd, BufferManager*, const BufferHandle&, usage)` | 句柄入口：空句柄静默跳过 → `BorrowDeviceBuffer` 解析 owner → 委托身份入口 |
+| `RecordComputeUse(cmd, const BufferOwner*, usage)` | 身份入口：参数门 → `cmd->RecordDispatchUse(owner->GetResourceIdentity(), usage)` |
+| `RecordComputeUse(cmd, BufferManager*, const BufferHandle&, usage)` | 兼容可选 General 入口：空句柄静默跳过 → `BorrowDeviceBuffer` 解析 owner → 委托身份入口 |
+| `RecordComputeIndirectUse(...)` | 显式 Indirect 类型入口：只经 `BorrowIndirectBuffer` 解析，类型不符报 `compute-use-buffer-kind-mismatch` |
+| `RequireComputeUse(...)` / `RequireComputeIndirectUse(...)` | 必需入口：空句柄报 `compute-use-required-missing`；已启用资源的失效/错类型/借用失败均返回错误 |
 | `SettleComputeSubmission(cmd, queue, token&, wait)` | 收敛入口：身份门 → 完成证明 → `ReportCompletion` → 作废凭据 |
 
 借用只用于解析 owner，不跨调用持有：登记进用途集合后，生命周期由用途保活接管，
@@ -39,6 +41,8 @@
 - `compute-use-cmd-null` / `compute-use-owner-null` / `compute-use-buffer-manager-null` ⇒ `Invalid`
 - `compute-use-handle-empty` ⇒ **`Ok`**：句柄本帧未创建是正常形态，调用点不必为可选缓冲逐个判空
 - `compute-use-buffer-borrow-failed` ⇒ `Invalid`（借用失败绝不降级成静默不登记）
+- `compute-use-buffer-kind-mismatch` ⇒ `Invalid`（经受管载荷只读诊断确证类型不符）
+- `compute-use-required-missing` ⇒ `Invalid`（必需入口不得把空句柄当可选跳过）
 - 命令单元非 `Recording` ⇒ `Rejected`，reason 是 `ResourceUseSetStateName` 给出的**当前状态名**
 
 收敛：
@@ -71,16 +75,16 @@
 
 ## 3. 关键语义（真机钉住，非缺陷）
 
-### 3.1 写独占 / 读共享
+### 3.1 同一录制一份持有 / 访问掩码合并（R1-B）
 
-`ResourceUseSet` 的合并语义（`src/Vulkan/VKResourceUseSet.cpp`）：
+`ResourceUseSet` 的合并语义（`src/Vulkan/VKResourceUseSet.cpp`，非绑定集合）：
 
-- 同键 **Read + Read** ⇒ `Already` / `read-reused`，`reuse_count++`
-- 同键涉及 **Write**（既有写或新请求写）⇒ 预检阶段即 `Rejected` /
-  `dependency-cycle-or-conflict`，既有槽位不变
-
-`ResourceUsage::Write` 是独占用途。因此「同键去重返回 Already」只适用于读复用，
-写用途不存在去重路径。
+- 同一完整身份的首次用途登记返回 `Ok`，建立一份槽位与租约。
+- 同键 **Read + Read** ⇒ `Already` / `read-reused`；涉及 **Write** 的合法重复登记
+  （R→W、W→R、W→W）⇒ `Already` / `hold-reused`；`reuse_count++`，槽位与 epoch 不变。
+- `access_mask` 按 Read/Write 位取并集，`usage` 保留最强用途（有写即 Write）。
+- `Snapshot`/`Present` 与其他用途混用仍拒绝为 `exclusive-usage-conflict`；真实依赖环为
+  `dependency-cycle`。绑定事务的独占/升级规则另行由 R1-C 约束。
 
 ### 3.2 HZB 的写读同键
 

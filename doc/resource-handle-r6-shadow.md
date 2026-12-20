@@ -95,9 +95,9 @@ if (req.is_shadow_pass)
 
 ## 3. 关键语义（真机钉住，非缺陷）
 
-* **写用途独占**：同一附件键再登记（读或写）在预检阶段返回
-  `Rejected` / `dependency-cycle-or-conflict`，既有写槽不变。
-  这与模型数据的 `Read+Read → Already/read-reused` 是相反口径，不是 bug。
+* **同一录制一份持有（R1-B）**：同一附件键重复 Read/Write 合并进访问掩码，返回
+  `Already` / `hold-reused`，既有槽位与租约不变；`Snapshot`/`Present` 混用仍报
+  `exclusive-usage-conflict`。跨录制独占与绑定事务规则不放宽。
 * **dirty-rect 多 strip 互不自冲突**：`GetRenderCmd()` 是 per-target 的，
   `BeginRender()` 每次推进槽位并 `cmd_buf->Begin()`（内部 `ConfirmUseReset`），
   所以每个 strip 拿到的是**全新**用途集合。真机用例第二轮 `BeginRender` 后

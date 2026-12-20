@@ -31,9 +31,13 @@ namespace hgl::scene
  *   * 命令单元不在 `Recording` 态 ⇒ `Rejected`，reason 是**当前状态名**
  *     （`ResourceUseSetStateName`），调用方据此判断该走丢弃/关闭协议；
  *   * 其余交 `vk::CommandBuffer::RecordDispatchUse` → `vk::ResourceUseSet::AddUse`：
- *     同键去重由集合负责：读用途共享，重复读返回 `Already`（`read-reused`）并递增
- *     复用计数；写用途独占，同键再登记（读或写）在预检阶段返回 `Rejected`
- *     （`dependency-cycle-or-conflict`），既有写槽不变——写独占已覆盖同资源的读保活。
+ *     同一录制内同一完整身份只保留一份持有；合法 Read/Write 重复登记合并进访问
+ *     掩码并返回 `Already`/`hold-reused`（读读可保留 `read-reused`）。真实依赖环
+ *     报 `dependency-cycle`，Snapshot/Present 混用报 `exclusive-usage-conflict`。
+ *   * 显式 `RequireComputeUse` / `RequireComputeIndirectUse` 对空句柄、失效代际、
+ *     类型不符与借用失败返回错误；只有调用点确认功能未启用才可走可选入口跳过。
+ *   * `RecordComputeIndirectUse` 只接受 BufferKind::Indirect；General 与 Indirect
+ *     各自经对应的受保护借用解析，不得混用或盲试。
  *
  * 注意：登记只覆盖「句柄可解析成 owner」的资源。经 `GetDeviceBufferAddress...`
  * 裸设备地址访问的资源同样受生命周期约束，接线处必须一并登记（见

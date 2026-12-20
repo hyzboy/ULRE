@@ -29,8 +29,9 @@
  *   * 目标既无颜色也无深度附件 ⇒ `Invalid`，reason=`shadow-target-no-attachment`
  *     （没有附件的目标不可能被渲染，属调用方缺陷，不静默放过）；
  *   * 其余交 `vk::CommandBuffer::RecordResourceUse` → `vk::ResourceUseSet::AddUse`：
- *     写用途独占，同键再登记（读或写）在预检阶段返回 `Rejected`
- *     （`dependency-cycle-or-conflict`），既有写槽不变。
+ *     同一录制内同一附件键只保留一份持有；重复 Read/Write 合并进访问掩码并返回
+ *     `Already`/`hold-reused`，既有槽位与租约不变。Snapshot/Present 混用才报
+ *     `exclusive-usage-conflict`；跨录制仍保持原有独占约束。
  *
  * 附件身份统一取 `scene::MakeAttachmentResourceIdentity`——与事务侧同一实现，
  * 不存在第二套附件键规则。

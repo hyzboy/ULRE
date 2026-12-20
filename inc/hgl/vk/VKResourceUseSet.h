@@ -227,6 +227,7 @@ public:
     {
         ResourceIdentity key;
         ResourceUsage usage          = ResourceUsage::Read;
+        uint8_t       access_mask    = 0;      ///< R1：本次录制合并后的访问掩码（Read/Write 位）
         uint32_t      epoch          = 0;      ///< 槽代际（防 ABA）
         uint32_t      reuse_count    = 0;      ///< Read 复用次数
         uint32_t      consumer_reads = 0;      ///< 同命令单元向既有 Write 追加的后续消费者读
@@ -407,7 +408,7 @@ private:
     bool      HasAnySubmitRecordLocked() const;
     FrameSubmitStatus PrecheckUseLocked(const ResourceIdentity &key,ResourceUsage usage,
                                         const ResourceIdentity *deps,uint32_t dep_count,
-                                        uint32_t &out_new_count) const;
+                                        uint32_t &out_new_count,const char *&out_reason) const;
     void      BuildReportLocked(ResourceUseSetReport &out) const;
     void      UpdatePeakActiveLocked();
     void      TraceLocked(const char *site,const ResourceIdentity &key,ResourceUsage usage,

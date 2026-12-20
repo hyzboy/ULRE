@@ -361,15 +361,16 @@ namespace
         Check(!QueryHit(us, MakeAttachmentResourceIdentity(unregistered), usage),
               "SH-3 未登记的附件键不得命中");
 
-        // 同键 Write 独占：聚合入口与单附件入口必须撞同一个槽，而不是各记一份。
+        // R1：同一录制同键重复 Write 合并为一个持有并返回 Already；跨录制仍独占。
         diag = RecordShadowAttachmentUse(cmd, depth_tex, ResourceUsage::Write);
-        Check(FrameSubmitStatus::Rejected == diag.status && ReasonIs(diag, "dependency-cycle-or-conflict"),
-              "SH-3 同键重复 Write 必须 Rejected/dependency-cycle-or-conflict");
+        Check(FrameSubmitStatus::Already == diag.status && ReasonIs(diag, "hold-reused"),
+              "SH-3 同键重复 Write 必须 Already/hold-reused");
         Check(1u == us.GetActiveUseCount(), "SH-3 重复登记不得膨胀槽位");
 
         diag = RecordShadowTargetUses(cmd, rt, &refused);
-        Check(FrameSubmitStatus::Rejected == diag.status && 1u == refused,
-              "SH-3 聚合入口重登记同一目标必须整体拒绝并计 1 条");
+        Check(diag.Ok() && 0u == refused,
+              "SH-3 聚合入口重登记同一目标复用已有持有且 refused=0");
+        Check(1u == us.GetActiveUseCount(), "SH-3 聚合入口不得新增重复槽");
 
         rt->EndRender();
 

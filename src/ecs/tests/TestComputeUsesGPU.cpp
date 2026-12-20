@@ -441,23 +441,22 @@ namespace
         Check(QueryHit(f, key, usage), "按资源键必须查到用途");
         Check(ResourceUsage::Write == usage, "dispatch 输出缓冲登记的是写用途");
 
-        // 写用途是独占的：同键再登记（无论读写）都必须如实 Rejected，且不得动既有槽。
+        // R1：同一录制一身份只取一份持有；重复登记合并访问掩码并返回 Already。
         const FrameDiag second = ecs::RecordComputeUse(f.cmd, ssbo, ResourceUsage::Write);
-        Check(FrameSubmitStatus::Rejected == second.status, "同键重复登记写用途必须 Rejected（独占）");
-        Check(ReasonIs(second, "dependency-cycle-or-conflict"),
-              "独占冲突的 reason 必须是 dependency-cycle-or-conflict（预检阶段即拒）");
-        Check(1u == us.GetActiveUseCount(), "被拒的重复登记不得增加活跃用途数");
+        Check(FrameSubmitStatus::Already == second.status && ReasonIs(second,"hold-reused"),
+              "同键重复写用途必须 Already/hold-reused");
+        Check(1u == us.GetActiveUseCount(), "重复写不得增加活跃用途数");
 
-        // HZB 形态：同一块缓冲同 dispatch 内既写目标 mip 又读上级 mip。写独占已覆盖保活，
-        // 后来的读登记被拒是既有口径，不是缺陷——这里把它钉住，避免口径被悄悄改动。
+        // HZB 形态：同一块缓冲既写目标 mip 又读上级 mip，合并为一个访问掩码。
         const FrameDiag read_same = ecs::RecordComputeUse(f.cmd, ssbo, ResourceUsage::Read);
-        Check(FrameSubmitStatus::Rejected == read_same.status, "写独占后再登记读必须 Rejected");
-        Check(ReasonIs(read_same, "dependency-cycle-or-conflict"), "写独占覆盖读的 reason 必须一致");
-        Check(1u == us.GetActiveUseCount(), "写独占覆盖读不得额外占槽");
+        Check(FrameSubmitStatus::Already == read_same.status && ReasonIs(read_same,"hold-reused"),
+              "写后再登记读必须 Already/hold-reused");
+        Check(1u == us.GetActiveUseCount(), "写读合并不得额外占槽");
 
         const ResourceUseSet::Use *w = FindUse(f, key);
         Check(nullptr != w, "用途槽必须可按登记身份找回");
-        Check(nullptr == w || ResourceUsage::Write == w->usage, "槽内保留的必须是先登记的写用途");
+        Check(nullptr == w || ResourceUsage::Write == w->usage, "槽内保留最强用途 Write");
+        Check(nullptr == w || (w->access_mask & 0x3u) == 0x3u, "写读合并后访问掩码必须同时含 Read/Write");
 
         // 另一块缓冲独立成槽（输入表与输出表不得互相顶替）。
         const FrameDiag other_read = ecs::RecordComputeUse(f.cmd, other, ResourceUsage::Read);
