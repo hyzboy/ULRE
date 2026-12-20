@@ -149,6 +149,12 @@ namespace hgl::scene
     /// Proxy rows are billboard quads (6 vertices, <=192 per workgroup) => 1 mesh group.
     inline constexpr uint32_t kModelBatchProxyMeshGroupsX = 1u;
     inline constexpr uint32_t kModelBatchReasonProxyRowFailed = 8u;
+    /// ModelBatchDecision.flags carries the ideal (ready-independent) blend set.
+    inline constexpr uint32_t kModelBatchDecisionIdeaLayer1Shift = 0u;
+    inline constexpr uint32_t kModelBatchDecisionIdeaLayer2Shift = 11u;
+    inline constexpr uint32_t kModelBatchDecisionIdealCountShift = 22u;
+    inline constexpr uint32_t kModelBatchDecisionIdeaLayerMask = 0x7FFu;
+    inline constexpr uint32_t kModelBatchDecisionIdealCountMask = 3u;
 
     /// Classify params.flags: bounds are missing/untrusted, keep the model
     /// representation without inventing a bounding box.
@@ -223,7 +229,7 @@ namespace hgl::scene
         float viewport_width = 0.0f;
         float viewport_height = 0.0f;
         uint32_t layout_version = kModelBatchDecisionLayoutVersion;
-        uint32_t reserved0 = 0u;
+        float nearest_ready_max_angle_deg = 35.0f;
         uint64_t topology_generation = 0u;
         uint64_t view_identity = 0u;
         uint64_t history_key = 0u;

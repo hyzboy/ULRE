@@ -341,15 +341,17 @@ void main()
         return;
     }
 
-    // D3: select the target layer from the complete direction layout, then
-    // choose a display layer from the ready bitmap. Default missing-layer policy
-    // falls back to the real model; nearest-ready approximation is opt-in.
+    // G3a: the complete layout produces an ideal layer set independent of the
+    // ready bitmap. Display selection is a separate branch using ready state,
+    // with default model fallback or explicit nearest-ready within angle.
     bool selection_failed = false;
     uint selection_reason = MODEL_BATCH_REASON_LAYER_NOT_READY;
     uint primary_layer = 0u;
     uint blend_count = 1u;
     uint blend_layers[3] = uint[3](0u, 0u, 0u);
     float blend_weights[3] = float[3](1.0, 0.0, 0.0);
+    uint ideal_primary_layer = 0u;
+    uint ideal_flags = 0u;
     const bool has_layout_selection = pb.params.view_meta_addr != 0ul
         && pb.params.layout_view_count > 0u;
     if (has_layout_selection)
@@ -423,30 +425,56 @@ void main()
                 }
                 else
                 {
-                    float target_dot = -2.0;
-                    uint target_layer = 0u;
+                    // Ideal layer set: all layout views, ignoring ready state.
+                    float ideal_dots[3] = float[3](-2.0, -2.0, -2.0);
+                    uint ideal_layers[3] = uint[3](0u, 0u, 0u);
+                    uint ideal_found = 0u;
                     for (uint vi = 0u; vi < layer_count; ++vi)
                     {
-                        const vec3 view_dir = meta_ref.views[vi].direction.xyz;
-                        const float dd = dot(local_dir, view_dir);
-                        if (dd > target_dot + 1.0e-7
-                         || (abs(dd - target_dot) <= 1.0e-7 && vi < target_layer))
+                        const float dd = dot(local_dir, meta_ref.views[vi].direction.xyz);
+                        for (uint slot = 0u; slot < 3u; ++slot)
                         {
-                            target_dot = dd;
-                            target_layer = vi;
+                            if (slot >= ideal_found || dd > ideal_dots[slot] + 1.0e-7
+                             || (abs(dd - ideal_dots[slot]) <= 1.0e-7 && vi < ideal_layers[slot]))
+                            {
+                                const uint last_slot = ideal_found < 3u ? ideal_found : 2u;
+                                for (uint shift = last_slot; shift > slot; --shift)
+                                {
+                                    ideal_dots[shift] = ideal_dots[shift - 1u];
+                                    ideal_layers[shift] = ideal_layers[shift - 1u];
+                                }
+                                ideal_dots[slot] = dd;
+                                ideal_layers[slot] = vi;
+                                if (ideal_found < 3u)
+                                    ++ideal_found;
+                                break;
+                            }
                         }
                     }
-                    const bool target_ready = ClassifyLayerReady(
-                        pb.params.ready_bitmap_addr, target_layer, layer_count);
-                    const bool approximate = !target_ready
-                        && (pb.params.flags & 4u) != 0u;
-                    float approx_min_dot = -2.0;
-                    if (approximate)
+                    uint ideal_count = 0u;
+                    if (ideal_found > 0u)
                     {
-                        const float max_angle = clamp(header.max_angle_deg, 0.0, 180.0);
-                        approx_min_dot = cos(radians(max_angle));
+                        ideal_count = ideal_dots[0] >= 1.0 - 1.0e-6
+                            ? 1u : min(ideal_found, 3u);
+                        ideal_primary_layer = ideal_layers[0];
+                        const uint ideal_l1 = ideal_count > 1u ? (ideal_layers[1] & 0x7FFu) : 0u;
+                        const uint ideal_l2 = ideal_count > 2u ? (ideal_layers[2] & 0x7FFu) : 0u;
+                        ideal_flags = ideal_l1
+                            | (ideal_l2 << MODEL_BATCH_DECISION_IDEAL_L2_SHIFT)
+                            | (ideal_count << MODEL_BATCH_DECISION_IDEAL_COUNT_SHIFT);
                     }
-                    if (!target_ready && !approximate)
+
+                    // Display layer set: ready-aware and policy-specific.
+                    const bool nearest_ready = (pb.params.flags & 4u) != 0u;
+                    const bool target_ready = ClassifyLayerReady(
+                        pb.params.ready_bitmap_addr, ideal_primary_layer, layer_count);
+                    float min_ready_dot = -2.0;
+                    if (nearest_ready)
+                    {
+                        const float max_angle = clamp(pb.params.nearest_ready_max_angle_deg, 0.0, 180.0);
+                        min_ready_dot = cos(radians(max_angle));
+                    }
+                    if (!nearest_ready && !target_ready)
                     {
                         selection_failed = true;
                         selection_reason = MODEL_BATCH_REASON_LAYER_NOT_READY;
@@ -461,7 +489,7 @@ void main()
                             if (!ClassifyLayerReady(pb.params.ready_bitmap_addr, vi, layer_count))
                                 continue;
                             const float dd = dot(local_dir, meta_ref.views[vi].direction.xyz);
-                            if (approximate && dd < approx_min_dot)
+                            if (nearest_ready && dd < min_ready_dot)
                                 continue;
                             for (uint slot = 0u; slot < 3u; ++slot)
                             {
@@ -539,11 +567,11 @@ void main()
         fallback.state = MODEL_BATCH_DECISION_MODEL;
         fallback.reason = selection_reason;
         fallback.primary_layer = 0u;
-        fallback.flags = 0u;
+        fallback.flags = ideal_flags;
         fallback.screen_ratio = ratio;
         fallback.weight_q9 = 511u;
         fallback.history_state = 0u;
-        fallback.reserved = 0u;
+        fallback.reserved = ideal_primary_layer;
         dec.rows[i] = fallback;
         ClassifyWriteHistory(history_write_addr, pb.params.history_key, i, 0u);
         return;
@@ -559,9 +587,9 @@ void main()
 
     ModelBatchDecisionData d;
     d.primary_layer = primary_layer;
-    d.flags = 0u;
+    d.flags = ideal_flags;
     d.screen_ratio = ratio;
-    d.reserved = 0u;
+    d.reserved = ideal_primary_layer;
     uint new_history = 0u;
     const bool crossfade = (pb.params.flags & 2u) != 0u;
     if (crossfade)
@@ -697,14 +725,12 @@ void main()
                 }
                 if (row_committed)
                 {
-                    d.flags = 0u;
                 }
                 else
                 {
                     d.state = MODEL_BATCH_DECISION_MODEL;
                     d.reason = MODEL_BATCH_REASON_PROXY_ROW_FAILED;
                     d.primary_layer = 0u;
-                    d.flags = 0u;
                     d.weight_q9 = 511u;
                     new_history = 0u;
                 }

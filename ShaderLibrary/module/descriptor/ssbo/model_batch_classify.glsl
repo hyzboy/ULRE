@@ -15,6 +15,14 @@ const uint MODEL_BATCH_REASON_UNSUPPORTED_TRANSFORM = 6u;
 const uint MODEL_BATCH_REASON_OUTSIDE_DOMAIN = 7u;
 const uint MODEL_BATCH_REASON_PROXY_ROW_FAILED = 8u;
 
+// ModelBatchDecision.flags carries the ideal (ready-independent) layer set.
+// reserved carries its primary layer; display layers stay in primary_layer/row.
+const uint MODEL_BATCH_DECISION_IDEAL_L1_SHIFT = 0u;
+const uint MODEL_BATCH_DECISION_IDEAL_L2_SHIFT = 11u;
+const uint MODEL_BATCH_DECISION_IDEAL_COUNT_SHIFT = 22u;
+const uint MODEL_BATCH_DECISION_IDEAL_LAYER_MASK = 0x7FFu;
+const uint MODEL_BATCH_DECISION_IDEAL_COUNT_MASK = 3u;
+
 const uint MODEL_BATCH_LAYOUT_HEADER_BYTES = 48u;
 
 struct ModelBatchDecisionData
@@ -52,7 +60,7 @@ struct ModelBatchClassifyParamsData
     float viewport_width;
     float viewport_height;
     uint layout_version;
-    uint reserved0;
+    float nearest_ready_max_angle_deg;
     uint64_t topology_generation;
     uint64_t view_identity;
     uint64_t history_key;

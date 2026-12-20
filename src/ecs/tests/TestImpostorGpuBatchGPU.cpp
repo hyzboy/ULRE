@@ -1202,6 +1202,211 @@ int main()
                                             && compact_match,
                                                "D4 compact rows/counter/finalize command match CPU reference") && ok;
 
+                                    // G3a: ideal layers are ready-independent; display layers follow
+                                    // ready state, default fallback, and explicit nearest-ready angle.
+                                    if (ok && probe_cull)
+                                    {
+                                        auto decode_ideal = [](const scene::ModelBatchDecision &d,
+                                                               uint32_t &count, uint32_t &l1, uint32_t &l2)
+                                        {
+                                            count = (d.flags >> scene::kModelBatchDecisionIdealCountShift)
+                                                  & scene::kModelBatchDecisionIdealCountMask;
+                                            l1 = d.flags & scene::kModelBatchDecisionIdeaLayerMask;
+                                            l2 = (d.flags >> scene::kModelBatchDecisionIdeaLayer2Shift)
+                                               & scene::kModelBatchDecisionIdeaLayerMask;
+                                        };
+                                        auto ideal_matches = [&](const scene::ModelBatchDecision &d,
+                                                                 const CpuRowRef &ref) -> bool
+                                        {
+                                            uint32_t count = 0u, l1 = 0u, l2 = 0u;
+                                            decode_ideal(d, count, l1, l2);
+                                            if (d.reserved != ref.layer || count != ref.blend_count)
+                                                return false;
+                                            if (count > 1u && l1 != ref.quad.blend_layers[1])
+                                                return false;
+                                            if (count > 2u && l2 != ref.quad.blend_layers[2])
+                                                return false;
+                                            return true;
+                                        };
+                                        uint32_t full_count0 = 0u, full_l1 = 0u, full_l2 = 0u;
+                                        decode_ideal(ready_dec, full_count0, full_l1, full_l2);
+                                        GLogInfo("[ImpostorGpuBatchGPU] g3a ideal full flags=0x%x primary=%u count=%u l1=%u l2=%u cpu=%u/%u/%u/%u",
+                                                 ready_dec.flags, ready_dec.reserved, full_count0, full_l1, full_l2,
+                                                 expected0.layer, expected0.blend_count,
+                                                 expected0.quad.blend_layers[1], expected0.quad.blend_layers[2]);
+                                        ok = Check(ideal_matches(ready_dec, expected0)
+                                                && ideal_matches(ready_dec1, expected1),
+                                                   "G3a ideal layers match full-layout CPU selection") && ok;
+
+                                        const uint32_t layer_count = static_cast<uint32_t>(auto_layer_count);
+                                        const uint32_t g3a_target_layer = ready_dec.reserved;
+                                        const uint32_t other = (g3a_target_layer + 1u) % layer_count;
+                                        const glm::mat4 matrices_before_g3a[2] = { matrices[0], matrices[1] };
+                                        (void)matrices_before_g3a;
+
+                                        ValueArray<scene::impostor::ImpostorViewState> target_only;
+                                        ValueArray<scene::impostor::ImpostorViewState> other_only;
+                                        ValueArray<scene::impostor::ImpostorViewState> all_ready;
+                                        for (uint32_t li = 0u; li < layer_count; ++li)
+                                        {
+                                            target_only.Add(li == g3a_target_layer
+                                                ? scene::impostor::ImpostorViewState::Ready
+                                                : scene::impostor::ImpostorViewState::Missing);
+                                            other_only.Add(li == other
+                                                ? scene::impostor::ImpostorViewState::Ready
+                                                : scene::impostor::ImpostorViewState::Missing);
+                                            all_ready.Add(scene::impostor::ImpostorViewState::Ready);
+                                        }
+
+                                        ok = Check(batch_system->PublishAutoSourceViews(
+                                                batch_eid, auto_spec, auto_layout, target_only.GetData(),
+                                                layer_count, true),
+                                               "G3a target-only ready publish") && ok;
+                                        Readback g3a_target_rb;
+                                        ok = ok && RenderAndRead(world, camera, target, g3a_target_rb);
+                                        scene::ModelBatchDecision g3a_target_dec{};
+                                        scene::ModelBatchExtensionDesc g3a_target_ext{};
+                                        const bool g3a_target_read = read_auto_decision(
+                                            g3a_target_dec, g3a_target_ext);
+                                        hgl::ecs::ModelBatchOutputReservation g3a_res{};
+                                        const bool g3a_res_ok = probe_cull->GetModelBatchGpuReservation(
+                                            0u, static_cast<uint32_t>(batch_eid.index), g3a_res);
+                                        scene::ssbo::InstanceTransformRow g3a_row0{};
+                                        scene::ssbo::InstanceTransformRow g3a_row1{};
+                                        const bool g3a_rows_ok = g3a_res_ok
+                                            && probe_cull->ReadbackModelBatchRow(
+                                                pslot, 0u, g3a_res.proxy_row_offset, g3a_row0)
+                                            && probe_cull->ReadbackModelBatchRow(
+                                                pslot, 0u, g3a_res.proxy_row_offset + 1u, g3a_row1);
+                                        uint32_t g3a_count = UINT32_MAX;
+                                        uint32_t g3a_ovf = UINT32_MAX;
+                                        const bool g3a_counter_ok = probe_cull->ReadbackModelBatchCounter(
+                                            pslot, 0u, 0u, g3a_count, g3a_ovf);
+                                        const bool single_ready_row = g3a_rows_ok && g3a_counter_ok
+                                            && g3a_count >= 1u
+                                            && ((g3a_row0.texture_layer == g3a_target_layer
+                                                    && (g3a_row0.flags & 0x80000000u) == 0u)
+                                             || (g3a_row1.texture_layer == g3a_target_layer
+                                                    && (g3a_row1.flags & 0x80000000u) == 0u));
+                                        GLogInfo("[ImpostorGpuBatchGPU] g3a target-only state=%u reason=%u primary=%u cnt=%u flags0=0x%x",
+                                                 g3a_target_dec.state, g3a_target_dec.reason,
+                                                 g3a_target_dec.primary_layer, g3a_count, g3a_row0.flags);
+                                        ok = Check(g3a_target_read
+                                                && g3a_target_dec.state != static_cast<uint32_t>(scene::ModelBatchDecisionState::Model)
+                                                && g3a_target_dec.primary_layer == g3a_target_layer
+                                                && ideal_matches(g3a_target_dec, expected0)
+                                                && single_ready_row,
+                                                   "G3a ready target displays alone while ideal layers stay complete") && ok;
+
+                                        ok = Check(batch_system->PublishAutoSourceViews(
+                                                batch_eid, auto_spec, auto_layout, other_only.GetData(),
+                                                layer_count, true),
+                                               "G3a other-only ready publish") && ok;
+                                        Readback g3a_missing_rb;
+                                        ok = ok && RenderAndRead(world, camera, target, g3a_missing_rb);
+                                        scene::ModelBatchDecision g3a_missing_dec{};
+                                        scene::ModelBatchExtensionDesc g3a_missing_ext{};
+                                        const bool g3a_missing_read = read_auto_decision(
+                                            g3a_missing_dec, g3a_missing_ext);
+                                        ok = Check(g3a_missing_read
+                                                && g3a_missing_dec.state == static_cast<uint32_t>(scene::ModelBatchDecisionState::Model)
+                                                && g3a_missing_dec.reason == 5u
+                                                && ideal_matches(g3a_missing_dec, expected0),
+                                                   "G3a default policy falls back while keeping ideal layers") && ok;
+
+                                        glm::vec3 g3a_local_dir(0.0f);
+                                        bool g3a_in_domain = false;
+                                        const bool g3a_dir_ok = scene::impostor::ComputeLocalViewDirection(
+                                            matrices[0], glm::vec3(0.0f, -2.2f, 0.0f),
+                                            glm::vec3(20.0f, 0.0f, 0.0f), false,
+                                            glm::vec3(-1.0f, 0.0f, 0.0f), g3a_local_dir, g3a_in_domain);
+                                        const float other_dot = g3a_dir_ok && g3a_in_domain
+                                            ? glm::dot(g3a_local_dir, auto_layout.views[static_cast<int>(other)].direction)
+                                            : -2.0f;
+                                        const float other_angle = std::acos(glm::clamp(other_dot, -1.0f, 1.0f))
+                                                                * 180.0f / 3.14159265358979323846f;
+                                        batch->impostor_allow_approximate_views = true;
+                                        batch->impostor_missing_view_max_angle_deg = other_angle + 0.5f;
+                                        scene::impostor::ImpostorViewBlendSelection cpu_near{};
+                                        const bool cpu_near_ok = g3a_dir_ok && g3a_in_domain
+                                            && scene::impostor::SelectImpostorViewWeighted(
+                                                auto_layout, g3a_local_dir,
+                                                scene::impostor::ImpostorOutsidePolicy::FallbackToModel,
+                                                other_only.GetData(), layer_count,
+                                                scene::impostor::ImpostorMissingViewPolicy::NearestReadyWithinAngle,
+                                                other_angle + 0.5f, cpu_near)
+                                            && !cpu_near.fallback_to_model && cpu_near.count == 1u
+                                            && cpu_near.layers[0] == other;
+                                        Readback g3a_near_rb;
+                                        ok = ok && RenderAndRead(world, camera, target, g3a_near_rb);
+                                        scene::ModelBatchDecision g3a_near_dec{};
+                                        scene::ModelBatchExtensionDesc g3a_near_ext{};
+                                        const bool g3a_near_read = read_auto_decision(
+                                            g3a_near_dec, g3a_near_ext);
+                                        GLogInfo("[ImpostorGpuBatchGPU] g3a nearest angle=%.3f state=%u primary=%u cpu=%u",
+                                                 other_angle + 0.5f, g3a_near_dec.state,
+                                                 g3a_near_dec.primary_layer, cpu_near.layers[0]);
+                                        ok = Check(g3a_near_read && cpu_near_ok
+                                                && g3a_near_dec.state != static_cast<uint32_t>(scene::ModelBatchDecisionState::Model)
+                                                && g3a_near_dec.primary_layer == cpu_near.layers[0]
+                                                && ideal_matches(g3a_near_dec, expected0),
+                                                   "G3a nearest-ready within angle matches CPU") && ok;
+
+                                        batch->impostor_missing_view_max_angle_deg = other_angle - 0.5f;
+                                        Readback g3a_far_angle_rb;
+                                        ok = ok && RenderAndRead(world, camera, target, g3a_far_angle_rb);
+                                        scene::ModelBatchDecision g3a_far_angle_dec{};
+                                        scene::ModelBatchExtensionDesc g3a_far_angle_ext{};
+                                        const bool g3a_far_angle_read = read_auto_decision(
+                                            g3a_far_angle_dec, g3a_far_angle_ext);
+                                        ok = Check(g3a_far_angle_read
+                                                && g3a_far_angle_dec.state == static_cast<uint32_t>(scene::ModelBatchDecisionState::Model)
+                                                && g3a_far_angle_dec.reason == 5u
+                                                && ideal_matches(g3a_far_angle_dec, expected0),
+                                                   "G3a nearest-ready outside angle falls back with ideal layers") && ok;
+
+                                        // Target ready with nearest-ready policy still applies the angle
+                                        // budget to other ready neighbors (matches CPU).
+                                        ok = Check(batch_system->PublishAutoSourceViews(
+                                                batch_eid, auto_spec, auto_layout, nullptr, 0u, true),
+                                               "G3a full ready restore") && ok;
+                                        const float target_dot = g3a_dir_ok && g3a_in_domain
+                                            ? glm::dot(g3a_local_dir, auto_layout.views[static_cast<int>(g3a_target_layer)].direction)
+                                            : -2.0f;
+                                        const float target_angle = std::acos(glm::clamp(target_dot, -1.0f, 1.0f))
+                                                                 * 180.0f / 3.14159265358979323846f;
+                                        batch->impostor_missing_view_max_angle_deg = target_angle + 0.2f;
+                                        scene::impostor::ImpostorViewBlendSelection cpu_angle{};
+                                        const bool cpu_angle_ok = g3a_dir_ok && g3a_in_domain
+                                            && scene::impostor::SelectImpostorViewWeighted(
+                                                auto_layout, g3a_local_dir,
+                                                scene::impostor::ImpostorOutsidePolicy::FallbackToModel,
+                                                all_ready.GetData(), layer_count,
+                                                scene::impostor::ImpostorMissingViewPolicy::NearestReadyWithinAngle,
+                                                target_angle + 0.2f, cpu_angle)
+                                            && !cpu_angle.fallback_to_model
+                                            && cpu_angle.layers[0] == g3a_target_layer;
+                                        Readback g3a_angle_rb;
+                                        ok = ok && RenderAndRead(world, camera, target, g3a_angle_rb);
+                                        scene::ModelBatchDecision g3a_angle_dec{};
+                                        scene::ModelBatchExtensionDesc g3a_angle_ext{};
+                                        const bool g3a_angle_read = read_auto_decision(
+                                            g3a_angle_dec, g3a_angle_ext);
+                                        GLogInfo("[ImpostorGpuBatchGPU] g3a target-angle state=%u primary=%u cpu=%u/%u max=%.3f",
+                                                 g3a_angle_dec.state, g3a_angle_dec.primary_layer,
+                                                 cpu_angle.layers[0], cpu_angle.count, target_angle + 0.2f);
+                                        ok = Check(g3a_angle_read && cpu_angle_ok
+                                                && g3a_angle_dec.state != static_cast<uint32_t>(scene::ModelBatchDecisionState::Model)
+                                                && g3a_angle_dec.primary_layer == cpu_angle.layers[0]
+                                                && ideal_matches(g3a_angle_dec, expected0),
+                                                   "G3a nearest-ready angle applies even when target is ready") && ok;
+                                        batch->impostor_allow_approximate_views = false;
+                                        batch->impostor_missing_view_max_angle_deg = 35.0f;
+
+                                        Readback g3a_restore_rb;
+                                        ok = ok && RenderAndRead(world, camera, target, g3a_restore_rb);
+                                    }
+
                                     // D4: crossfade keeps compact packing and finalized Y=2.
                                     if (ok && probe_cull)
                                     {

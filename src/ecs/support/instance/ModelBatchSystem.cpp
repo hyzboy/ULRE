@@ -747,6 +747,7 @@ namespace hgl::ecs
                 params.exit_ratio = batch->lod_exit_screen_ratio;
                 params.viewport_width = static_cast<float>(viewport.width);
                 params.viewport_height = static_cast<float>(viewport.height);
+                params.nearest_ready_max_angle_deg = batch->impostor_missing_view_max_angle_deg;
                 params.layout_version = scene::kModelBatchDecisionLayoutVersion;
                 params.topology_generation = batch->topology_generation;
                 params.command_groups_x = scene::kModelBatchProxyMeshGroupsX;
