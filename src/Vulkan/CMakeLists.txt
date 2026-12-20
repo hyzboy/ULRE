@@ -273,6 +273,8 @@ list(REMOVE_ITEM VK_SYNC_FILES ${VK_USE_EVIDENCE_CORE_FILES})
 
 add_cm_library(ULRE.Vulkan.UseEvidenceCore "ULRE" ${VK_INCLUDE_PATH}
                                 ${VK_USE_EVIDENCE_CORE_FILES})
+# 核心实现与公有头中的内联路径使用 Vulkan/ECSCore logger；独立链接核心的纯 CPU 测试也需解析。
+target_link_libraries(ULRE.Vulkan.UseEvidenceCore PUBLIC ULRE.Debug)
 
 # --- 13. Buffer Operations (Device Level) ---
 SET(VK_BUFFER_OPS_FILES         VKDeviceMemory.cpp

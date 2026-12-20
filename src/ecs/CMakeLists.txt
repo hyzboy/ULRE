@@ -683,7 +683,7 @@ add_ulre_unit_test(TestResourceRetireBook tests/TestResourceRetireBook.cpp)
 add_ulre_unit_test(TestResourceRetirementDrain tests/TestResourceRetirementDrain.cpp)
 
 # 跨队列使用证据（阶段 B04）：全部队列完成才放行，Unknown/Pending 保留。
-add_ulre_unit_test(TestResourceUseEvidence tests/TestResourceUseEvidence.cpp)
+add_ulre_unit_test(TestResourceUseEvidence tests/TestResourceUseEvidence.cpp LIBS ULRE.Debug)
 
 # 用途证据核心（设备无关，快速回路）：闭入/登记失败/容量组合与回滚。
 # 只链 ULRE.Vulkan.UseEvidenceCore + CMCore：改核心状态机时无需重建引擎链。
