@@ -562,6 +562,40 @@ int main()
             ok = Check(!coordinator->SetSubscriptionDemand(1u, 9999u, words, 4u),
                        "G5 unknown subscription demand rejected") && ok;
 
+            // R6 context feedback ledger: one 16 x 320 B quota per host frame,
+            // fair across producers, independent across contexts/ledgers.
+            {
+                ImpostorFeedbackLedger &ledger = coordinator->GetFeedbackLedger();
+                ledger.Clear();
+                const bool reg = ledger.RegisterProducer(11u, 201u)
+                    && ledger.RegisterProducer(22u, 202u);
+                const uint32_t g1 = ledger.Reserve(9001u, 11u, 201u, 16u);
+                const uint32_t g2 = ledger.Reserve(9001u, 22u, 202u, 16u);
+                ledger.BeginHostFrame(9001u);
+                const bool idempotent = ledger.GetUsedPackets() == 16u;
+                const uint32_t n1 = ledger.Reserve(9002u, 11u, 201u, 16u);
+                const uint32_t n2 = ledger.Reserve(9002u, 22u, 202u, 16u);
+                ledger.UnregisterProducer(22u, 202u);
+                const uint32_t solo = ledger.Reserve(9003u, 11u, 201u, 16u);
+                const uint32_t solo_bytes = ledger.GetUsedBytes();
+                ledger.UnregisterProducer(11u, 201u);
+                const uint32_t denied = ledger.Reserve(9004u, 11u, 201u, 1u);
+                ImpostorFeedbackLedger second;
+                const bool second_reg = second.RegisterProducer(11u, 201u);
+                const uint32_t second_grant = second.Reserve(9001u, 11u, 201u, 16u);
+                GLogInfo("[ImpostorJobGPU] r6 ledger g1=%u g2=%u used=%u bytes=%u bp=%llu denied=%llu next=%u/%u solo=%u second=%u",
+                         g1, g2, ledger.GetUsedPackets(), ledger.GetUsedBytes(),
+                         (unsigned long long)ledger.GetBackpressureCount(),
+                         (unsigned long long)ledger.GetDeniedPackets(),
+                         n1, n2, solo, second_grant);
+                ok = Check(reg && g1 == 8u && g2 == 8u && idempotent
+                        && n1 == 8u && n2 == 8u && solo == 16u && solo_bytes == 5120u
+                        && denied == 0u && second_reg && second_grant == 16u,
+                           "R6 feedback ledger enforces shared 16-packet quota and fair rotation") && ok;
+                second.Clear();
+                ledger.Clear();
+            }
+
             // R3 lifecycle: producer stop is non-blocking and rejects new
             // subscriptions/pumps; release clears registry-held references while
             // an external snapshot holder stays valid.

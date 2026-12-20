@@ -427,6 +427,13 @@ namespace hgl::scene
                 return nullptr;
             return impostor_coordinator_;
         }
+        /// Returns the existing coordinator without creating one.
+        impostor::ImpostorDemandCoordinator *PeekImpostorDemandCoordinator()
+        {
+            if (async_producers_stopped_ || shutdown_started_ || !device)
+                return nullptr;
+            return impostor_coordinator_;
+        }
 
         // Device访问
         vk::Device *GetDevice() const { return device; }

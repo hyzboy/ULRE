@@ -20,6 +20,8 @@
 #include <hgl/ecs/support/transform/TransformAssignmentBuffer.h>
 #include <hgl/scene/ubo/ModelExpansionArena.h>
 #include<hgl/scene/impostor/ImpostorDirectionState.h>
+#include <hgl/scene/impostor/ImpostorFeedbackLedger.h>
+#include <hgl/util/hash/FNV1a.h>
 #include <hgl/scene/ssbo/MeshletWorkItem.h>
 #include <hgl/scene/ssbo/InstanceTransform.h>
 #include <hgl/scene/geo/ClusterReferenceCut.h>
@@ -338,6 +340,17 @@ namespace hgl::ecs
             model_batch_classify_requests_[p].Clear();
             model_batch_gpu_bindings_[p].Clear();
         }
+        if (context_ && model_batch_demand_bindings_.GetCount() > 0)
+            if (auto *gc = context_->Environment().GetGraphicsContext())
+            {
+                if (auto *coord = gc->PeekImpostorDemandCoordinator())
+                {
+                    const uint64_t domain = model_batch_demand_tickets_.GetProducerDomain();
+                    for (int i = 0; i < model_batch_demand_bindings_.GetCount(); ++i)
+                        coord->GetFeedbackLedger().UnregisterProducer(
+                            domain, model_batch_demand_bindings_[i].ticket);
+                }
+            }
         model_batch_demand_bindings_.Clear();
         model_batch_demand_tickets_.Clear();
         model_batch_decision_addr_ = 0;
@@ -683,6 +696,13 @@ namespace hgl::ecs
             ModelBatchDemandBinding &binding = model_batch_demand_bindings_[i];
             if (binding.pass != pass_index || binding.entity != entity_index)
                 continue;
+            if (context_)
+                if (auto *gc = context_->Environment().GetGraphicsContext())
+                {
+                    if (auto *coord = gc->PeekImpostorDemandCoordinator())
+                        coord->GetFeedbackLedger().UnregisterProducer(
+                            model_batch_demand_tickets_.GetProducerDomain(), binding.ticket);
+                }
             model_batch_demand_tickets_.Release(binding.ticket);
             model_batch_demand_bindings_.Delete(i, 1);
         }
@@ -707,6 +727,13 @@ namespace hgl::ecs
                 }
             if (active)
                 continue;
+            if (context_)
+                if (auto *gc = context_->Environment().GetGraphicsContext())
+                {
+                    if (auto *coord = gc->PeekImpostorDemandCoordinator())
+                        coord->GetFeedbackLedger().UnregisterProducer(
+                            model_batch_demand_tickets_.GetProducerDomain(), binding.ticket);
+                }
             model_batch_demand_tickets_.Release(binding.ticket);
             model_batch_demand_bindings_.Delete(i, 1);
             ++released;
@@ -718,6 +745,13 @@ namespace hgl::ecs
     {
         if (ticket == 0u || !model_batch_demand_tickets_.Release(ticket))
             return false;
+        if (context_)
+            if (auto *gc = context_->Environment().GetGraphicsContext())
+            {
+                if (auto *coord = gc->PeekImpostorDemandCoordinator())
+                    coord->GetFeedbackLedger().UnregisterProducer(
+                        model_batch_demand_tickets_.GetProducerDomain(), ticket);
+            }
         for (int i = model_batch_demand_bindings_.GetCount() - 1; i >= 0; --i)
             if (model_batch_demand_bindings_[i].ticket == ticket)
                 model_batch_demand_bindings_.Delete(i, 1);
@@ -753,6 +787,20 @@ namespace hgl::ecs
             ++model_batch_demand_ticket_refusals_;
             return false;
         }
+        if (context_)
+            if (auto *gc = context_->Environment().GetGraphicsContext())
+            {
+                if (auto *coord = gc->GetImpostorDemandCoordinator())
+                {
+                    if (!coord->GetFeedbackLedger().RegisterProducer(
+                            model_batch_demand_tickets_.GetProducerDomain(), ticket))
+                    {
+                        model_batch_demand_tickets_.Release(ticket);
+                        ++model_batch_demand_ticket_refusals_;
+                        return false;
+                    }
+                }
+            }
         ModelBatchDemandBinding binding{};
         binding.pass = pass_index;
         binding.entity = entity_index;
@@ -3287,11 +3335,31 @@ namespace hgl::ecs
 
         const uint32_t packet_bytes = scene::impostor::kImpostorDemandPacketBytes;
         const uint64_t producer_domain = model_batch_demand_tickets_.GetProducerDomain();
+        scene::impostor::ImpostorFeedbackLedger *ledger = nullptr;
+        uint64_t host_frame_token = 0u;
+        if (context_)
+            if (auto *gc = context_->Environment().GetGraphicsContext())
+            {
+                if (auto *coord = gc->PeekImpostorDemandCoordinator())
+                {
+                    ledger = &coord->GetFeedbackLedger();
+                    hgl::hash::FNV1aHasher64 h;
+                    h << static_cast<uint64_t>(reinterpret_cast<uintptr_t>(context_))
+                      << context_->Runner().GetOuterFrameEpoch();
+                    host_frame_token = static_cast<uint64_t>(h);
+                    if (host_frame_token == 0u)
+                        host_frame_token = 1u;
+                    host_frame_token = coord->ResolveFeedbackHostFrameToken(host_frame_token);
+                }
+            }
         uint32_t selected = 0u;
         for (uint32_t k = 0u; k < plan.count; ++k)
         {
             ModelBatchClassifyRequest &req =
                 requests[static_cast<int>(eligible[static_cast<int>((plan.start + k) % eligible_count)])];
+            if (ledger && ledger->Reserve(host_frame_token, producer_domain,
+                                          req.demand_ticket, 1u) == 0u)
+                continue;
             uint64_t sequence = 0u;
             if (!model_batch_demand_tickets_.NextSequence(req.demand_ticket, sequence))
                 continue;
@@ -5810,3 +5878,6 @@ namespace hgl::ecs
         MLogInfoF(ECSCull,"============================================================");
     }
 }
+
+
+

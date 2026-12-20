@@ -375,6 +375,7 @@ set(SG_IMPOSTOR_FILES     ${SG_INCLUDE_PATH}/impostor/ImpostorTypes.h
                           ${SG_INCLUDE_PATH}/impostor/ImpostorJob.h
                           ${SG_INCLUDE_PATH}/impostor/ImpostorSourceRegistry.h
                           ${SG_INCLUDE_PATH}/impostor/ImpostorDemand.h
+                          ${SG_INCLUDE_PATH}/impostor/ImpostorFeedbackLedger.h
                           ${SG_INCLUDE_PATH}/impostor/ImpostorDemandCoordinator.h
                           ${SG_INCLUDE_PATH}/impostor/ImpostorSourceInput.h
                           ${SG_INCLUDE_PATH}/impostor/ImpostorDirectionState.h
@@ -387,6 +388,7 @@ set(SG_IMPOSTOR_FILES     ${SG_INCLUDE_PATH}/impostor/ImpostorTypes.h
                           impostor/ImpostorJob.cpp
                           impostor/ImpostorSourceRegistry.cpp
                           impostor/ImpostorDemand.cpp
+                          impostor/ImpostorFeedbackLedger.cpp
                           impostor/ImpostorDemandCoordinator.cpp
                           impostor/ImpostorSourceInput.cpp
                           impostor/ImpostorDirectionState.cpp
