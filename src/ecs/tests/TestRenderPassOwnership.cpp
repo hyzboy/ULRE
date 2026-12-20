@@ -537,7 +537,7 @@ namespace
                               "target_slots.TryCloseAndTakeAlive(leftover, nullptr, &blockers)"),
               "RP-9 关闭身份域必须用原子「关闭 + 移交」");
         Check(SegmentContains(rt_cpp, "void RenderTargetOwnership::reset()",
-                              "\n}", "GLogError("),
+                              "\n}", "MLogErrorF("),
               "RP-9 托管权归还失败必须可见（不得静默泄漏）");
 
         // ── RP-12 推迟回收的兜底（rh7-target-retire） ────────────────────
@@ -549,7 +549,7 @@ namespace
                               "if (!found)"),
               "RP-12 未命中登记的分支必须显式处理");
         Check(SegmentContains(rt_cpp, "void RenderTargetManager::DrainDeferredTargets()", "\n    }",
-                              "GLogError("),
+                              "MLogErrorF("),
               "RP-12 未命中登记必须告警（不得静默泄漏）");
         Check(SegmentContains(rt_cpp, "void RenderTargetManager::DrainDeferredTargets()", "\n    }",
                               "delete rt;"),
@@ -764,7 +764,7 @@ void TestManagerPipelineDrainContract(const AnsiString &hdr, const AnsiString &c
                           "PendingPipelineRetirementCount()"),
           "RP-11 关闭前必须统计待证明退役");
     Check(SegmentContains(cpp, "void RenderPassManager::Release()", "\n}",
-                          "GLogWarning("),
+                          "MLogWarningF("),
           "RP-11 未证明完成的退役必须可见（不得静默泄漏）");
 }
 

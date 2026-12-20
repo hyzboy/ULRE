@@ -382,10 +382,9 @@ namespace
         // ── c24d-material-texture-uses：行可达性作为材质采样的退休证据 ──────────
         //
         // 契约要点（也是本步的架构结论）：**不能**用命令单元用途集合表达材质采样。
-        // `ResourceUseSet` 的用途槽是编译期内联数组，硬上限 48
-        //（`kFrameSubmissionMaxRefs`）；一帧真实场景采样的纹理数远超此数，
-        // 逐纹理 `RecordResourceUse` 只会把集合打满、把批次全部判成「登记被拒」。
-        // 因此材质采样的证据来源是**材质纹理行本身**，而不是用途集合。
+        // 审计当时 `ResourceUseSet` 用途槽是编译期内联数组、硬上限远小于一帧真实
+        // 场景的纹理采样数，逐纹理 `RecordResourceUse` 会把批次判成「登记被拒」。
+        // 后续 R2 已动态化用途集合，但材质采样仍以**材质纹理行本身**作为证据来源。
 
         AnsiString bindless_h, texmgr_cpp, texasset_cpp;
         if (!Check(ReadSource(OS_TEXT("inc/hgl/vk/VKBindlessTextureManager.h"), bindless_h)

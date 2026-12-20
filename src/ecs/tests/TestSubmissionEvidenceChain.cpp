@@ -224,7 +224,7 @@ namespace
               "VK_NOT_READY 只能给出 Pending");
         Check(OrderedAfter(tracker_src, "else if(status==VK_ERROR_DEVICE_LOST)",
                            "local_backend=SubmissionQueryResult::DeviceLost;",
-                           "GLogError"),
+                           "MLogErrorF("),
               "VK_ERROR_DEVICE_LOST 必须给出 DeviceLost（不是 Pending/Complete）");
     }
 
