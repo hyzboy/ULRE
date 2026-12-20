@@ -52,6 +52,8 @@ P3 能力核对入口为 `inc\hgl\vk\VKQueryCapabilities.h`：`GpuQueryProfiler`
 
 P5 逻辑帧入口为 `ProfileFrameCoordinator`（显式 Begin/Seal/Abort、单会话串行发号、世界/设备仅作归因）。`ProfileFrameStore` 分离 pending 与 history 预算、逐源保存状态与不可变值快照；最新修订拒绝重复和过期回填，缺失/未执行不以零值编码。读取方持有的是独立快照副本，历史淘汰不会使已有副本失效。
 
+P4 资源来源清单见[资源性能观测来源清单](profiling-resource-map.md)：已确认 `ResourceTelemetryLedger`、`ResourceUseIndex` 与用途集合的可读口径；BufferManager、池和平台内存的公共只读统计仍标为待补，禁止用估算值或零值替代。
+
 ## 扩展与交付
 
 | 接入对象 | CPU 归因 | GPU 与业务计数 |
