@@ -1,6 +1,8 @@
 #include <hgl/ecs/components/GPUModelRefComponent.h>
 #include <hgl/ecs/components/GPUInstancedModelBatchComponent.h>
 #include <hgl/scene/impostor/ImpostorSourceRegistry.h>
+#include <hgl/scene/impostor/ImpostorSourceInput.h>
+#include <cmath>
 #include <hgl/ecs/components/GeometryData.h>
 #include <hgl/ecs/components/ShadowProxy.h>
 #include <hgl/ecs/core/Context.h>
@@ -353,6 +355,62 @@ namespace
         EXPECT(registry_a.GetOwner() == owner_a);
     }
 
+    void TestImpostorAutoSourceInputResolution()
+    {
+        using namespace hgl::scene::impostor;
+        ImpostorBounds bounds{};
+        EXPECT(TryMakeTrustedImpostorBounds(0.0f, 0.0f, 0.0f, 1.7f,
+                                            1.0f, 2.0f, 3.0f, bounds));
+        EXPECT(bounds.min.x == -1.0f && bounds.max.y == 2.0f && bounds.max.z == 3.0f);
+        EXPECT(!TryMakeTrustedImpostorBounds(0.0f, 0.0f, 0.0f, 1.0f,
+                                             1.0f, 0.0f, 1.0f, bounds));
+        EXPECT(!TryMakeTrustedImpostorBounds(0.0f, 0.0f, 0.0f, -1.0f,
+                                             1.0f, 1.0f, 1.0f, bounds));
+        EXPECT(!TryMakeTrustedImpostorBounds(std::nanf(""), 0.0f, 0.0f, 1.0f,
+                                             1.0f, 1.0f, 1.0f, bounds));
+        EXPECT(!TryMakeTrustedImpostorBounds(0.0f, 0.0f, 0.0f, 1.0f,
+                                             INFINITY, 1.0f, 1.0f, bounds));
+
+        ImpostorGenerateSpec spec;
+        spec.name = "AutoForest";
+        spec.strategy = ImpostorGenerationStrategy::Full;
+        EXPECT(ValidateImpostorGenerateSpecInput(spec));
+        ImpostorBounds trusted{};
+        EXPECT(TryMakeTrustedImpostorBounds(0.0f, 0.0f, 0.0f, 1.7f,
+                                            1.0f, 1.0f, 1.0f, trusted));
+
+        ImpostorAutoSourceInput input = ResolveImpostorAutoSourceInput(
+            "model://forest", spec, &trusted);
+        EXPECT(input.status == ImpostorSourceInputStatus::Ok);
+        EXPECT(input.source_prepared && input.spec_valid && input.bounds_trusted);
+        EXPECT(input.IsReadyForClassification());
+        EXPECT(input.spec.strategy == ImpostorGenerationStrategy::OnDemand);
+        EXPECT(input.model_uri == "model://forest");
+
+        input = ResolveImpostorAutoSourceInput("", spec, &trusted);
+        EXPECT(input.status == ImpostorSourceInputStatus::SourceMissing);
+        EXPECT(!input.source_prepared && !input.IsReadyForClassification());
+
+        ImpostorGenerateSpec invalid = spec;
+        invalid.name.Clear();
+        input = ResolveImpostorAutoSourceInput("model://forest", invalid, &trusted);
+        EXPECT(input.status == ImpostorSourceInputStatus::SpecInvalid);
+        EXPECT(!input.spec_valid && !input.IsReadyForClassification());
+        invalid = spec;
+        invalid.SetChannelFormat(ImpostorChannel::ShadedColor, ImpostorOutputFormat::RGB5A1);
+        invalid.width = 31u;
+        EXPECT(!ValidateImpostorGenerateSpecInput(invalid));
+        invalid = spec;
+        invalid.views.distribution = ImpostorViewDistribution::UpperHemisphere;
+        invalid.views.azimuth_count = 0u;
+        EXPECT(!ValidateImpostorGenerateSpecInput(invalid));
+
+        input = ResolveImpostorAutoSourceInput("model://forest", spec, nullptr);
+        EXPECT(input.status == ImpostorSourceInputStatus::BoundsUnavailable);
+        EXPECT(input.source_prepared && input.spec_valid && !input.bounds_trusted);
+        EXPECT(!input.IsReadyForClassification());
+    }
+
     // ── 判据 3：组件挂载与枚举（类型表登记生效）────────────────────────────
 
     void TestComponentMountAndEnumeration()
@@ -667,6 +725,7 @@ int main(int argc, char **argv)
     TestBatchInstanceAccounting();
     TestImpostorSourceResolutionContract();
     TestImpostorSharedSourceIdentity();
+    TestImpostorAutoSourceInputResolution();
     TestComponentMountAndEnumeration();
     TestStaticDynamicTransformConvention();
     TestRingLayoutPrevBase();

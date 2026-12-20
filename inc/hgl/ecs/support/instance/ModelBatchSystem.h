@@ -7,6 +7,7 @@
 #include<hgl/type/UnorderedMap.h>
 #include<hgl/scene/impostor/ImpostorAssetLoader.h>
 #include<hgl/scene/impostor/ImpostorJob.h>
+#include<hgl/scene/impostor/ImpostorSourceInput.h>
 #include<hgl/ecs/support/impostor/ImpostorBillboardBatch.h>
 #include<hgl/ecs/support/impostor/ImpostorLod.h>
 #include<hgl/type/Smart.h>
@@ -31,6 +32,9 @@ namespace hgl::ecs
         ImpostorSourceConflict,
         ImpostorSourceUnavailable,
         ImpostorAutoGenerationPending,
+        ImpostorGenerateSourceMissing,
+        ImpostorGenerateSpecInvalid,
+        ImpostorGenerateBoundsUnavailable,
     };
 
     struct ModelBatchSourceGenerations
@@ -62,6 +66,9 @@ namespace hgl::ecs
         uint32_t GetShadowImpostorSlotCount(const EntityID entity) const;
         /// 诊断：源绑定变化与发布快照版本变化分别计代。
         ModelBatchSourceGenerations GetSourceGenerations(const EntityID entity) const;
+        /// 诊断：自动生成源的规范化输入、可信局部 bounds 与解析状态。
+        bool GetAutoSourceInput(const EntityID entity,
+                                scene::impostor::ImpostorAutoSourceInput &out_input) const;
 
     private:
         struct CameraLodState
@@ -99,11 +106,14 @@ namespace hgl::ecs
             const scene::impostor::ImpostorSnapshot *binding_snapshot = nullptr;
             uint64_t binding_snapshot_id = 0u;
             uint64_t binding_snapshot_job_id = 0u;
+            uint64_t binding_auto_key = 0u;
             uint64_t binding_generation = 0u;
             const scene::impostor::ImpostorSnapshot *published_snapshot = nullptr;
             uint64_t published_snapshot_id = 0u;
             uint64_t published_snapshot_job_id = 0u;
             uint64_t snapshot_generation = 0u;
+            bool has_auto_source_input = false;
+            scene::impostor::ImpostorAutoSourceInput auto_source_input;
             /// 每相机独立迟滞状态（最多缓存 8 个相机）；工作副本在 states/id_states。
             ManagedArray<CameraLodState> camera_lod_states;
             EntityID active_camera_entity{};

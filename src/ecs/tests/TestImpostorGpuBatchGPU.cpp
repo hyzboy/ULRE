@@ -863,26 +863,84 @@ int main()
                         ok = ok && RenderAndRead(world, camera, target, auto_pending_rb);
                         ok = Check(CountLit(auto_pending_rb) > 64u
                                 && batch_system->GetUploadState(source_probe_eid)
-                                   == ModelBatchUploadState::ImpostorAutoGenerationPending,
-                                   "auto source without explicit source stays on model until G2") && ok;
+                                   == ModelBatchUploadState::ImpostorGenerateSourceMissing,
+                                   "auto source missing keeps real model and reports missing source") && ok;
                         source_gens = batch_system->GetSourceGenerations(source_probe_eid);
                         ok = Check(source_gens.binding_generation == 1u
                                 && source_gens.snapshot_generation == 0u,
                                    "auto binding advances binding generation only") && ok;
+                        scene::impostor::ImpostorAutoSourceInput auto_info{};
+                        ok = Check(batch_system->GetAutoSourceInput(source_probe_eid, auto_info)
+                                && auto_info.status == scene::impostor::ImpostorSourceInputStatus::SourceMissing
+                                && !auto_info.source_prepared && !auto_info.IsReadyForClassification(),
+                                   "auto input reports missing source") && ok;
+
+                        source_probe->impostor_generate_model_uri = "model://gpu-batch-auto";
+                        source_probe->impostor_generate_spec.name = "GpuBatchAuto";
+                        Readback auto_no_bounds_rb;
+                        ok = ok && RenderAndRead(world, camera, target, auto_no_bounds_rb);
+                        ok = Check(CountLit(auto_no_bounds_rb) > 64u
+                                && batch_system->GetUploadState(source_probe_eid)
+                                   == ModelBatchUploadState::ImpostorGenerateBoundsUnavailable,
+                                   "auto source without trusted bounds keeps real model") && ok;
+                        source_gens = batch_system->GetSourceGenerations(source_probe_eid);
+                        ok = Check(source_gens.binding_generation == 2u
+                                && source_gens.snapshot_generation == 0u,
+                                   "auto input identity change advances binding generation") && ok;
+                        ok = Check(batch_system->GetAutoSourceInput(source_probe_eid, auto_info)
+                                && auto_info.status
+                                   == scene::impostor::ImpostorSourceInputStatus::BoundsUnavailable
+                                && auto_info.source_prepared && auto_info.spec_valid
+                                && !auto_info.bounds_trusted && !auto_info.IsReadyForClassification(),
+                                   "auto input prepares source/spec but rejects missing bounds") && ok;
+
+                        if (ssbo_registry && template_id != 0u)
+                        {
+                            const auto *probe_tpl = ssbo_registry->GetTypedRow<scene::ssbo::ModelTemplateRow>(
+                                scene::GlobalSSBOType::ModelTemplatePool, template_id);
+                            ok = Check(probe_tpl != nullptr, "template row readable for auto bounds probe") && ok;
+                            if (probe_tpl)
+                            {
+                                const scene::ssbo::ModelTemplateRow probe_orig = *probe_tpl;
+                                scene::ssbo::ModelTemplateRow probe_tpl = probe_orig;
+                                probe_tpl.local_bound_center_radius = math::Vector4f(0.0f, 0.0f, 0.0f, 1.7f);
+                                probe_tpl.local_bound_extents = math::Vector4f(1.0f, 1.0f, 1.0f, 0.0f);
+                                ok = Check(ssbo_registry->Write(
+                                    scene::GlobalSSBOType::ModelTemplatePool, template_id, probe_tpl),
+                                           "template bounds write (auto source)") && ok;
+                                Readback auto_ready_rb;
+                                ok = ok && RenderAndRead(world, camera, target, auto_ready_rb);
+                                ok = Check(CountLit(auto_ready_rb) > 64u
+                                        && batch_system->GetUploadState(source_probe_eid)
+                                           == ModelBatchUploadState::ImpostorAutoGenerationPending,
+                                           "trusted bounds + valid spec prepare auto source") && ok;
+                                ok = Check(batch_system->GetAutoSourceInput(source_probe_eid, auto_info)
+                                        && auto_info.status
+                                           == scene::impostor::ImpostorSourceInputStatus::Ok
+                                        && auto_info.IsReadyForClassification()
+                                        && auto_info.model_uri == "model://gpu-batch-auto"
+                                        && auto_info.bounds.min.x == -1.0f
+                                        && auto_info.bounds.max.y == 1.0f,
+                                           "auto input exposes normalized spec and trusted bounds") && ok;
+                                ok = Check(ssbo_registry->Write(
+                                    scene::GlobalSSBOType::ModelTemplatePool, template_id, probe_orig),
+                                           "template bounds restore (auto source)") && ok;
+                            }
+                        }
 
                         source_probe->impostor_source_mode = ModelBatchImpostorSourceMode::BakedAssetUri;
                         source_probe->impostor_asset_uri = "missing://gpu-batch-source-a";
                         Readback baked_a_rb;
                         ok = ok && RenderAndRead(world, camera, target, baked_a_rb);
                         source_gens = batch_system->GetSourceGenerations(source_probe_eid);
-                        ok = Check(source_gens.binding_generation == 2u
+                        ok = Check(source_gens.binding_generation == 3u
                                 && source_gens.snapshot_generation == 0u,
                                    "rebinding to baked URI advances binding generation") && ok;
                         source_probe->impostor_asset_uri = "missing://gpu-batch-source-b";
                         Readback baked_b_rb;
                         ok = ok && RenderAndRead(world, camera, target, baked_b_rb);
                         source_gens = batch_system->GetSourceGenerations(source_probe_eid);
-                        ok = Check(source_gens.binding_generation == 3u
+                        ok = Check(source_gens.binding_generation == 4u
                                 && source_gens.snapshot_generation == 0u,
                                    "same mode with different URI is a new binding") && ok;
                         source_probe->impostor_source_mode = ModelBatchImpostorSourceMode::Legacy;
@@ -890,7 +948,7 @@ int main()
                         Readback unbound_source_rb;
                         ok = ok && RenderAndRead(world, camera, target, unbound_source_rb);
                         source_gens = batch_system->GetSourceGenerations(source_probe_eid);
-                        ok = Check(source_gens.binding_generation == 4u
+                        ok = Check(source_gens.binding_generation == 5u
                                 && source_gens.snapshot_generation == 0u,
                                    "unbinding source advances binding generation") && ok;
 

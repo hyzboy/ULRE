@@ -121,6 +121,9 @@ namespace hgl::ecs
         SharedPtr<scene::impostor::ImpostorSnapshot> impostor_snapshot;
         /// Legacy 保持旧兼容语义；显式模式拒绝同时声明多个 Impostor 来源。
         ModelBatchImpostorSourceMode impostor_source_mode = ModelBatchImpostorSourceMode::Legacy;
+        /// AutoGenerate 的受管模型源 URI 与规范化生成规格。
+        AnsiString impostor_generate_model_uri;
+        scene::impostor::ImpostorGenerateSpec impostor_generate_spec;
         float lod_enter_screen_ratio = 0.10f;
         float lod_exit_screen_ratio = 0.14f;
         bool enable_dither_crossfade = false;

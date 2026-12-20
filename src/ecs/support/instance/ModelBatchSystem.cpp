@@ -170,6 +170,16 @@ namespace hgl::ecs
         return out;
     }
 
+    bool ModelBatchBuildSystem::GetAutoSourceInput(const EntityID entity,
+                                                   scene::impostor::ImpostorAutoSourceInput &out_input) const
+    {
+        const BatchState *state = FindState(entity);
+        if (!state || !state->has_auto_source_input)
+            return false;
+        out_input = state->auto_source_input;
+        return true;
+    }
+
     void ModelBatchBuildSystem::Clear()
     {
         for (int i = 0; i < states_.GetCount(); ++i)
@@ -507,12 +517,23 @@ namespace hgl::ecs
                 ? desired_binding_snapshot->snapshot_id : 0u;
             const uint64_t desired_binding_snapshot_job_id = desired_binding_snapshot
                 ? desired_binding_snapshot->job_id : 0u;
+            uint64_t desired_binding_auto_key = 0u;
+            if (impostor_source.IsAutoGenerate())
+            {
+                scene::impostor::ImpostorJobRequest auto_identity;
+                auto_identity.model_uri = batch->impostor_generate_model_uri;
+                auto_identity.spec = batch->impostor_generate_spec;
+                auto_identity.spec.strategy = scene::impostor::ImpostorGenerationStrategy::OnDemand;
+                desired_binding_auto_key =
+                    scene::impostor::ImpostorJobManager::ComputeRequestSourceIndexKey(auto_identity);
+            }
             const bool same_binding = state.binding_initialized
                 && state.binding_mode == desired_binding_mode
                 && state.binding_uri == desired_binding_uri
                 && state.binding_snapshot == desired_binding_snapshot
                 && state.binding_snapshot_id == desired_binding_snapshot_id
-                && state.binding_snapshot_job_id == desired_binding_snapshot_job_id;
+                && state.binding_snapshot_job_id == desired_binding_snapshot_job_id
+                && state.binding_auto_key == desired_binding_auto_key;
             if (!state.binding_initialized)
             {
                 state.binding_initialized = true;
@@ -528,6 +549,7 @@ namespace hgl::ecs
             state.binding_snapshot = desired_binding_snapshot;
             state.binding_snapshot_id = desired_binding_snapshot_id;
             state.binding_snapshot_job_id = desired_binding_snapshot_job_id;
+            state.binding_auto_key = desired_binding_auto_key;
 
             auto clear_billboards = [&]()
             {
@@ -733,6 +755,32 @@ namespace hgl::ecs
                 continue;
             }
 
+            if (impostor_source.IsAutoGenerate())
+            {
+                scene::impostor::ImpostorBounds candidate_bounds{};
+                bool have_candidate_bounds = false;
+                if (auto *registry = graphics ? graphics->GetGlobalSSBOBufferRegistry() : nullptr)
+                {
+                    if (const auto *tpl = registry->GetTypedRow<scene::ssbo::ModelTemplateRow>(
+                            scene::GlobalSSBOType::ModelTemplatePool, batch->template_id))
+                    {
+                        const math::Vector4f &c = tpl->local_bound_center_radius;
+                        const math::Vector4f &e = tpl->local_bound_extents;
+                        have_candidate_bounds = scene::impostor::TryMakeTrustedImpostorBounds(
+                            c.x, c.y, c.z, c.w, e.x, e.y, e.z, candidate_bounds);
+                    }
+                }
+                state.auto_source_input = scene::impostor::ResolveImpostorAutoSourceInput(
+                    batch->impostor_generate_model_uri, batch->impostor_generate_spec,
+                    have_candidate_bounds ? &candidate_bounds : nullptr);
+                state.has_auto_source_input = true;
+            }
+            else
+            {
+                state.auto_source_input = scene::impostor::ImpostorAutoSourceInput{};
+                state.has_auto_source_input = false;
+            }
+
             const SharedPtr<scene::impostor::ImpostorSnapshot> override_snapshot =
                 impostor_source.UsesSnapshot() ? batch->impostor_snapshot
                                                : SharedPtr<scene::impostor::ImpostorSnapshot>();
@@ -748,7 +796,26 @@ namespace hgl::ecs
                     if (impostor_source.IsConflict())
                         state.upload_state = ModelBatchUploadState::ImpostorSourceConflict;
                     else if (impostor_source.IsAutoGenerate())
-                        state.upload_state = ModelBatchUploadState::ImpostorAutoGenerationPending;
+                    {
+                        switch (state.auto_source_input.status)
+                        {
+                        case scene::impostor::ImpostorSourceInputStatus::Ok:
+                            state.upload_state = ModelBatchUploadState::ImpostorAutoGenerationPending;
+                            break;
+                        case scene::impostor::ImpostorSourceInputStatus::SourceMissing:
+                            state.upload_state = ModelBatchUploadState::ImpostorGenerateSourceMissing;
+                            break;
+                        case scene::impostor::ImpostorSourceInputStatus::SpecInvalid:
+                            state.upload_state = ModelBatchUploadState::ImpostorGenerateSpecInvalid;
+                            break;
+                        case scene::impostor::ImpostorSourceInputStatus::BoundsUnavailable:
+                            state.upload_state = ModelBatchUploadState::ImpostorGenerateBoundsUnavailable;
+                            break;
+                        default:
+                            state.upload_state = ModelBatchUploadState::ImpostorSourceUnavailable;
+                            break;
+                        }
+                    }
                     else if (impostor_source.reason != ModelBatchImpostorSourceReason::None)
                         state.upload_state = ModelBatchUploadState::ImpostorSourceUnavailable;
                 }
