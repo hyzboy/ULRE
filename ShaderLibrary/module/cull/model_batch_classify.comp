@@ -207,6 +207,47 @@ void main()
         return;
     }
 
+    // G2c: cold-start classification keeps the real model until every layer in
+    // the bound direction layout has a ready bitmap bit. D3 narrows this guard
+    // to the selected target layer(s) once layer selection is implemented.
+    if (pb.params.ready_bitmap_addr != 0ul && pb.params.layout_view_count > 0u)
+    {
+        uint ready_count = 0u;
+        const uint layer_count = min(pb.params.layout_view_count, 2048u);
+        const uint word_count = (layer_count + 31u) / 32u;
+        for (uint w = 0u; w < word_count; ++w)
+        {
+            uint bits = ModelBatchReadyBitmapRef(pb.params.ready_bitmap_addr).words[w];
+            while (bits != 0u)
+            {
+                ready_count += bits & 1u;
+                bits >>= 1u;
+            }
+        }
+        if (ready_count < layer_count)
+        {
+            ModelBatchDecisionData waiting;
+            waiting.state = MODEL_BATCH_DECISION_MODEL;
+            waiting.reason = 5u;
+            waiting.primary_layer = 0u;
+            waiting.flags = 0u;
+            waiting.screen_ratio = ratio;
+            waiting.weight_q9 = 511u;
+            waiting.history_state = 0u;
+            waiting.reserved = 0u;
+            dec.rows[i] = waiting;
+            if (pb.params.history_addr != 0ul)
+            {
+                ClassifyHistoryEntry entry;
+                entry.state = 0u;
+                entry.reserved = 0u;
+                entry.topology_generation = pb.params.topology_generation;
+                ClassifyHistoryRef(pb.params.history_addr).rows[i] = entry;
+            }
+            return;
+        }
+    }
+
     bool was_impostor = false;
     if (pb.params.history_addr != 0ul && pb.params.topology_generation != 0ul)
     {

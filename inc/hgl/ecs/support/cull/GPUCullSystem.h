@@ -385,7 +385,8 @@ namespace hgl::ecs
         /// Queues one batch for the GPU classify pass. The decision_addr is
         /// taken from the bound extension when params.decision_addr is zero.
         bool SetModelBatchClassifyParams(uint32_t pass_index, uint32_t entity_index,
-                                         const scene::ModelBatchClassifyParams &params);
+                                         const scene::ModelBatchClassifyParams &params,
+                                         const uint32_t *ready_bitmap_words = nullptr);
         /// Diagnostic readback of one classify decision written by the GPU.
         bool ReadbackModelBatchDecision(uint32_t slot, uint32_t pass, uint32_t index,
                                         scene::ModelBatchDecision &out) const;
@@ -712,6 +713,7 @@ namespace hgl::ecs
             uint32_t entity_index = 0u;
             uint32_t pass = 0u;
             scene::ModelBatchClassifyParams params{};
+            uint32_t ready_bitmap_words[64] = {};
         };
         vk::ComputePipeline *model_batch_classify_pipeline_ = nullptr;
         PipelineHandle model_batch_classify_pipeline_handle_;
@@ -724,6 +726,9 @@ namespace hgl::ecs
         vk::Buffer *model_batch_history_buffer_ = nullptr;
         BufferHandle model_batch_history_handle_;
         uint64_t model_batch_history_addr_ = 0;
+        vk::Buffer *model_batch_ready_bitmap_buffer_ = nullptr;
+        BufferHandle model_batch_ready_bitmap_handle_;
+        uint64_t model_batch_ready_bitmap_addr_ = 0;
         ValueArray<ModelBatchClassifyRequest> model_batch_classify_requests_[kArenaPasses];
         bool CreateModelBatchClassifyPipeline();
         void InvalidateModelBatchPassExtensions(uint32_t pass_index);

@@ -19,6 +19,7 @@
 #include <hgl/ecs/systems/tick/TransformSystem.h>
 #include <hgl/ecs/support/transform/TransformAssignmentBuffer.h>
 #include <hgl/scene/ubo/ModelExpansionArena.h>
+#include<hgl/scene/impostor/ImpostorDirectionState.h>
 #include <hgl/scene/ssbo/MeshletWorkItem.h>
 #include <hgl/scene/ssbo/InstanceTransform.h>
 #include <hgl/scene/geo/ClusterReferenceCut.h>
@@ -309,6 +310,8 @@ namespace hgl::ecs
         retire_buffer(model_batch_counter_buffer_, model_batch_counter_handle_, "model-batch-counters");
         retire_buffer(model_batch_history_buffer_, model_batch_history_handle_, "model-batch-history");
         model_batch_history_addr_ = 0;
+        retire_buffer(model_batch_ready_bitmap_buffer_, model_batch_ready_bitmap_handle_, "model-batch-ready-bitmaps");
+        model_batch_ready_bitmap_addr_ = 0;
         retire_buffer(model_batch_params_buffer_, model_batch_params_handle_, "model-batch-params");
         model_batch_params_addr_ = 0;
         for (uint32_t p = 0; p < kArenaPasses; ++p)
@@ -613,7 +616,8 @@ namespace hgl::ecs
     }
 
     bool GPUCullSystem::SetModelBatchClassifyParams(const uint32_t pass_index, const uint32_t entity_index,
-                                                    const scene::ModelBatchClassifyParams &params)
+                                                    const scene::ModelBatchClassifyParams &params,
+                                                    const uint32_t *ready_bitmap_words)
     {
         if (!model_batch_output_ready_ || !model_batch_classify_pipeline_
          || pass_index >= kArenaPasses || entity_index >= scene::kModelExpansionBatchDescCount)
@@ -648,6 +652,24 @@ namespace hgl::ecs
         ModelBatchClassifyRequest req{};
         req.entity_index = entity_index;
         req.pass = pass_index;
+        if (ready_bitmap_words)
+        {
+            if (p.layout_view_count == 0u || p.layout_view_count > scene::impostor::kImpostorReadyBitmapBitCount
+             || model_batch_ready_bitmap_addr_ == 0u)
+                return false;
+            const uint32_t request_index =
+                static_cast<uint32_t>(model_batch_classify_requests_[pass_index].GetCount());
+            const uint32_t slot = context_
+                ? context_->Runner().GetFrameIndex() % kCullSubmissionSlots : 0u;
+            const VkDeviceSize ready_slot_bytes =
+                VkDeviceSize(scene::kModelBatchGpuMaxClassifyBatches)
+                * sizeof(scene::impostor::ImpostorReadyBitmap);
+            p.ready_bitmap_addr = model_batch_ready_bitmap_addr_
+                + VkDeviceSize(slot * kArenaPasses + pass_index) * ready_slot_bytes
+                + VkDeviceSize(request_index) * sizeof(scene::impostor::ImpostorReadyBitmap);
+            for (uint32_t w = 0u; w < scene::impostor::kImpostorReadyBitmapWordCount; ++w)
+                req.ready_bitmap_words[w] = ready_bitmap_words[w];
+        }
         req.params = p;
         model_batch_classify_requests_[pass_index].Add(req);
         return true;
@@ -2028,6 +2050,21 @@ namespace hgl::ecs
             if (!model_batch_history_handle_.IsValid()) { hgl::vk::BufferLifecycleAccess::Destroy(model_batch_history_buffer_); model_batch_history_buffer_=nullptr; return false; }
             model_batch_history_addr_ = buffer_manager_->GetDeviceBufferAddressAligned16(model_batch_history_handle_).Resolve();
 
+            // G2c: per-request ready bitmap table uploaded alongside classify params.
+            const VkDeviceSize ready_bitmap_slot_bytes =
+                VkDeviceSize(scene::kModelBatchGpuMaxClassifyBatches)
+                * sizeof(scene::impostor::ImpostorReadyBitmap);
+            const VkDeviceSize ready_bitmap_total = ready_bitmap_slot_bytes * regions;
+            std::vector<uint8_t> zero_ready_bitmap(size_t(ready_bitmap_total), 0);
+            model_batch_ready_bitmap_buffer_ = device_->CreateBuffer(
+                "GPUCullSystem.ModelBatchReadyBitmaps", output_usage,
+                ready_bitmap_total, ready_bitmap_total, zero_ready_bitmap.data(),
+                vk::BufferAllocPolicy::Auto, vk::SharingMode::Exclusive);
+            if (!model_batch_ready_bitmap_buffer_) return false;
+            model_batch_ready_bitmap_handle_ = buffer_manager_->RegisterDeviceBuffer(model_batch_ready_bitmap_buffer_);
+            if (!model_batch_ready_bitmap_handle_.IsValid()) { hgl::vk::BufferLifecycleAccess::Destroy(model_batch_ready_bitmap_buffer_); model_batch_ready_bitmap_buffer_=nullptr; return false; }
+            model_batch_ready_bitmap_addr_ = buffer_manager_->GetDeviceBufferAddressAligned16(model_batch_ready_bitmap_handle_).Resolve();
+
             // D0a: per-slot classify params table (one row per active batch).
             const VkDeviceSize params_slot_bytes =
                 VkDeviceSize(scene::kModelBatchGpuMaxClassifyBatches)
@@ -2660,6 +2697,39 @@ namespace hgl::ecs
                     uploaded = true;
                 }
             }
+            if (uploaded)
+            {
+                bool any_ready_bitmap = false;
+                for (int i = 0; i < model_batch_classify_requests_[pass_index].GetCount(); ++i)
+                    if (model_batch_classify_requests_[pass_index][i].params.ready_bitmap_addr != 0u)
+                    { any_ready_bitmap = true; break; }
+                if (any_ready_bitmap)
+                {
+                    const VkDeviceSize ready_slot_bytes =
+                        VkDeviceSize(scene::kModelBatchGpuMaxClassifyBatches)
+                        * sizeof(scene::impostor::ImpostorReadyBitmap);
+                    void *rdst = model_batch_ready_bitmap_buffer_
+                        ? buffer_manager_->MapDeviceBuffer(model_batch_ready_bitmap_handle_,
+                                                           VkDeviceSize(slice_index) * ready_slot_bytes,
+                                                           ready_slot_bytes).Resolve()
+                        : nullptr;
+                    if (rdst)
+                    {
+                        for (int i = 0; i < model_batch_classify_requests_[pass_index].GetCount(); ++i)
+                        {
+                            const ModelBatchClassifyRequest &req = model_batch_classify_requests_[pass_index][i];
+                            if (req.params.ready_bitmap_addr != 0u)
+                                std::memcpy(static_cast<uint8_t *>(rdst)
+                                                + size_t(i) * sizeof(scene::impostor::ImpostorReadyBitmap),
+                                            req.ready_bitmap_words,
+                                            sizeof(scene::impostor::ImpostorReadyBitmap));
+                        }
+                        buffer_manager_->UnmapDeviceBuffer(model_batch_ready_bitmap_handle_);
+                    }
+                    else
+                        uploaded = false;
+                }
+            }
             if (!uploaded)
             {
                 model_batch_params_upload_failed_[pass_index] = true;
@@ -2902,6 +2972,8 @@ namespace hgl::ecs
         RecordComputeUse(cmd, buffer_manager_, model_batch_command_handle_, vk::ResourceUsage::Write);
         RecordComputeUse(cmd, buffer_manager_, model_batch_counter_handle_, vk::ResourceUsage::Write);
         RecordComputeUse(cmd, buffer_manager_, model_batch_history_handle_, vk::ResourceUsage::Write);
+        if (model_batch_ready_bitmap_handle_.IsValid())
+            RecordComputeUse(cmd, buffer_manager_, model_batch_ready_bitmap_handle_, vk::ResourceUsage::Read);
         for (int i = 0; i < model_batch_classify_requests_[pass].GetCount(); ++i)
         {
             const ModelBatchClassifyRequest &req = model_batch_classify_requests_[pass][i];

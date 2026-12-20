@@ -8,6 +8,7 @@
 #include<hgl/scene/impostor/ImpostorAssetLoader.h>
 #include<hgl/scene/impostor/ImpostorJob.h>
 #include<hgl/scene/impostor/ImpostorSourceInput.h>
+#include<hgl/scene/impostor/ImpostorDirectionState.h>
 #include<hgl/ecs/support/impostor/ImpostorBillboardBatch.h>
 #include<hgl/ecs/support/impostor/ImpostorLod.h>
 #include<hgl/type/Smart.h>
@@ -69,6 +70,14 @@ namespace hgl::ecs
         /// 诊断：自动生成源的规范化输入、可信局部 bounds 与解析状态。
         bool GetAutoSourceInput(const EntityID entity,
                                 scene::impostor::ImpostorAutoSourceInput &out_input) const;
+        const scene::impostor::ImpostorDirectionState *GetAutoDirectionState(const EntityID entity) const;
+        /// 接入已完成的视图就绪集合：冷启动/部分就绪/全部就绪按版本原子切换。
+        bool PublishAutoSourceViews(const EntityID entity,
+                                    const scene::impostor::ImpostorGenerateSpec &spec,
+                                    const scene::impostor::ImpostorViewLayout &layout,
+                                    const scene::impostor::ImpostorViewState *view_states,
+                                    uint32_t view_state_count,
+                                    bool required_channels_ready);
 
     private:
         struct CameraLodState
@@ -114,6 +123,8 @@ namespace hgl::ecs
             uint64_t snapshot_generation = 0u;
             bool has_auto_source_input = false;
             scene::impostor::ImpostorAutoSourceInput auto_source_input;
+            scene::impostor::ImpostorDirectionState auto_direction_state;
+            uint64_t auto_direction_spec_key = 0u;
             /// 每相机独立迟滞状态（最多缓存 8 个相机）；工作副本在 states/id_states。
             ManagedArray<CameraLodState> camera_lod_states;
             EntityID active_camera_entity{};

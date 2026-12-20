@@ -65,4 +65,9 @@ layout(buffer_reference, scalar, buffer_reference_align=16) readonly buffer Mode
     ModelBatchClassifyParamsData params;
 };
 
+layout(buffer_reference, scalar, buffer_reference_align=16) readonly buffer ModelBatchReadyBitmapRef
+{
+    uint words[];
+};
+
 #endif // HGL_SHADERLIB_MODULE_DESCRIPTOR_SSBO_MODEL_BATCH_CLASSIFY_GLSL

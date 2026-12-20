@@ -180,6 +180,28 @@ namespace hgl::ecs
         return true;
     }
 
+    const scene::impostor::ImpostorDirectionState *
+    ModelBatchBuildSystem::GetAutoDirectionState(const EntityID entity) const
+    {
+        const BatchState *state = FindState(entity);
+        return state && state->has_auto_source_input && state->auto_direction_state.HasLayout()
+            ? &state->auto_direction_state : nullptr;
+    }
+
+    bool ModelBatchBuildSystem::PublishAutoSourceViews(const EntityID entity,
+                                                       const scene::impostor::ImpostorGenerateSpec &spec,
+                                                       const scene::impostor::ImpostorViewLayout &layout,
+                                                       const scene::impostor::ImpostorViewState *view_states,
+                                                       const uint32_t view_state_count,
+                                                       const bool required_channels_ready)
+    {
+        BatchState *state = FindState(entity);
+        if (!state || !state->has_auto_source_input)
+            return false;
+        return state->auto_direction_state.PublishSnapshotViews(
+            spec, layout, view_states, view_state_count, required_channels_ready);
+    }
+
     void ModelBatchBuildSystem::Clear()
     {
         for (int i = 0; i < states_.GetCount(); ++i)
@@ -621,6 +643,15 @@ namespace hgl::ecs
             };
             auto setup_external_output = [&](const uint64_t matrix_addr, const uint32_t count)
             {
+                const bool auto_source = impostor_source.IsAutoGenerate();
+                if (auto_source
+                 && (!state.has_auto_source_input
+                  || !state.auto_source_input.IsReadyForClassification()
+                  || !state.auto_direction_state.HasLayout()))
+                {
+                    cull->InvalidateModelBatchExtension(pass_index, entity_index);
+                    return;
+                }
                 const auto gpu_reservation = cull->ReserveModelBatchOutput(pass_index, count, 1u);
                 if (gpu_reservation.result != ModelBatchReserveResult::Ok
                  || !cull->BindModelBatchGpuOutput(pass_index, entity_index, gpu_reservation))
@@ -630,7 +661,24 @@ namespace hgl::ecs
                 }
                 scene::ModelBatchClassifyParams params{};
                 bool bounds_ready = false;
-                if (auto *registry = graphics ? graphics->GetGlobalSSBOBufferRegistry() : nullptr)
+                if (auto_source)
+                {
+                    const scene::impostor::ImpostorBounds &b = state.auto_source_input.bounds;
+                    params.bounds_min[0] = b.min.x;
+                    params.bounds_min[1] = b.min.y;
+                    params.bounds_min[2] = b.min.z;
+                    params.bounds_min[3] = 1.0f;
+                    params.bounds_max[0] = b.max.x;
+                    params.bounds_max[1] = b.max.y;
+                    params.bounds_max[2] = b.max.z;
+                    params.bounds_max[3] = 1.0f;
+                    params.anchor[0] = (b.min.x + b.max.x) * 0.5f;
+                    params.anchor[1] = (b.min.y + b.max.y) * 0.5f;
+                    params.anchor[2] = (b.min.z + b.max.z) * 0.5f;
+                    params.anchor[3] = 1.0f;
+                    bounds_ready = true;
+                }
+                else if (auto *registry = graphics ? graphics->GetGlobalSSBOBufferRegistry() : nullptr)
                 {
                     if (const auto *tpl = registry->GetTypedRow<scene::ssbo::ModelTemplateRow>(
                             scene::GlobalSSBOType::ModelTemplatePool, batch->template_id))
@@ -666,13 +714,19 @@ namespace hgl::ecs
                 params.viewport_height = static_cast<float>(viewport.height);
                 params.layout_version = scene::kModelBatchDecisionLayoutVersion;
                 params.topology_generation = batch->topology_generation;
+                const uint32_t *ready_words = nullptr;
+                if (auto_source)
+                {
+                    params.layout_view_count = state.auto_direction_state.GetLayerCount();
+                    ready_words = state.auto_direction_state.GetReadyBitmap().words;
+                }
                 if (camera)
                 {
                     const EntityID cam_id = camera->GetOwnerID();
                     params.view_identity = static_cast<uint64_t>(cam_id.index)
                                          | (static_cast<uint64_t>(cam_id.generation) << 32);
                 }
-                if (!cull->SetModelBatchClassifyParams(pass_index, entity_index, params))
+                if (!cull->SetModelBatchClassifyParams(pass_index, entity_index, params, ready_words))
                     cull->InvalidateModelBatchExtension(pass_index, entity_index);
             };
 
@@ -680,6 +734,57 @@ namespace hgl::ecs
             {
                 fail_batch(ModelBatchUploadState::InvalidTemplate);
                 continue;
+            }
+            if (impostor_source.IsAutoGenerate())
+            {
+                scene::impostor::ImpostorBounds candidate_bounds{};
+                bool have_candidate_bounds = false;
+                if (auto *registry = graphics ? graphics->GetGlobalSSBOBufferRegistry() : nullptr)
+                {
+                    if (const auto *tpl = registry->GetTypedRow<scene::ssbo::ModelTemplateRow>(
+                            scene::GlobalSSBOType::ModelTemplatePool, batch->template_id))
+                    {
+                        const math::Vector4f &c = tpl->local_bound_center_radius;
+                        const math::Vector4f &e = tpl->local_bound_extents;
+                        have_candidate_bounds = scene::impostor::TryMakeTrustedImpostorBounds(
+                            c.x, c.y, c.z, c.w, e.x, e.y, e.z, candidate_bounds);
+                    }
+                }
+                state.auto_source_input = scene::impostor::ResolveImpostorAutoSourceInput(
+                    batch->impostor_generate_model_uri, batch->impostor_generate_spec,
+                    have_candidate_bounds ? &candidate_bounds : nullptr);
+                state.has_auto_source_input = true;
+                if (!state.auto_source_input.spec_valid)
+                {
+                    state.auto_direction_state = scene::impostor::ImpostorDirectionState{};
+                    state.auto_direction_spec_key = 0u;
+                }
+                else
+                {
+                    scene::impostor::ImpostorJobRequest direction_identity;
+                    direction_identity.model_uri = batch->impostor_generate_model_uri;
+                    direction_identity.spec = state.auto_source_input.spec;
+                    const uint64_t direction_spec_key =
+                        scene::impostor::ImpostorJobManager::ComputeRequestSourceIndexKey(direction_identity);
+                    if (!state.auto_direction_state.HasLayout()
+                     || state.auto_direction_spec_key != direction_spec_key)
+                    {
+                        if (state.auto_direction_state.BuildCold(state.auto_source_input.spec))
+                            state.auto_direction_spec_key = direction_spec_key;
+                        else
+                        {
+                            state.auto_direction_state = scene::impostor::ImpostorDirectionState{};
+                            state.auto_direction_spec_key = 0u;
+                        }
+                    }
+                }
+            }
+            else
+            {
+                state.auto_source_input = scene::impostor::ImpostorAutoSourceInput{};
+                state.has_auto_source_input = false;
+                state.auto_direction_state = scene::impostor::ImpostorDirectionState{};
+                state.auto_direction_spec_key = 0u;
             }
             if (batch->device_source.IsDeclared() || batch->HasConflictingMatrixSources())
             {
@@ -753,32 +858,6 @@ namespace hgl::ecs
                 if (stage_models(matrices, count, nullptr))
                     state.model_count = count;
                 continue;
-            }
-
-            if (impostor_source.IsAutoGenerate())
-            {
-                scene::impostor::ImpostorBounds candidate_bounds{};
-                bool have_candidate_bounds = false;
-                if (auto *registry = graphics ? graphics->GetGlobalSSBOBufferRegistry() : nullptr)
-                {
-                    if (const auto *tpl = registry->GetTypedRow<scene::ssbo::ModelTemplateRow>(
-                            scene::GlobalSSBOType::ModelTemplatePool, batch->template_id))
-                    {
-                        const math::Vector4f &c = tpl->local_bound_center_radius;
-                        const math::Vector4f &e = tpl->local_bound_extents;
-                        have_candidate_bounds = scene::impostor::TryMakeTrustedImpostorBounds(
-                            c.x, c.y, c.z, c.w, e.x, e.y, e.z, candidate_bounds);
-                    }
-                }
-                state.auto_source_input = scene::impostor::ResolveImpostorAutoSourceInput(
-                    batch->impostor_generate_model_uri, batch->impostor_generate_spec,
-                    have_candidate_bounds ? &candidate_bounds : nullptr);
-                state.has_auto_source_input = true;
-            }
-            else
-            {
-                state.auto_source_input = scene::impostor::ImpostorAutoSourceInput{};
-                state.has_auto_source_input = false;
             }
 
             const SharedPtr<scene::impostor::ImpostorSnapshot> override_snapshot =

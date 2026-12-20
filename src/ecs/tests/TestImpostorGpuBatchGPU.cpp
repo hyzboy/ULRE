@@ -960,6 +960,134 @@ int main()
                                 && batch_system->GetUploadState(batch_eid)
                                    == ModelBatchUploadState::BorrowedExternal,
                                    "restoring external batch after source contract probe") && ok;
+
+                        // G2c: external auto source classifies cold-start with trusted
+                        // bounds + zero ready bitmap, keeps Model(reason=5) until all
+                        // layers are ready, then transitions to Impostor on the same
+                        // GPU history/decision path. Production model drawing remains.
+                        if (ssbo_registry && template_id != 0u)
+                        {
+                            const auto *auto_tpl = ssbo_registry->GetTypedRow<scene::ssbo::ModelTemplateRow>(
+                                scene::GlobalSSBOType::ModelTemplatePool, template_id);
+                            ok = Check(auto_tpl != nullptr, "template row readable for auto external probe") && ok;
+                            if (auto_tpl)
+                            {
+                                const scene::ssbo::ModelTemplateRow auto_orig = *auto_tpl;
+                                scene::ssbo::ModelTemplateRow auto_tpl_mod = auto_orig;
+                                auto_tpl_mod.local_bound_center_radius = math::Vector4f(0.0f, 0.0f, 0.0f, 1.7f);
+                                auto_tpl_mod.local_bound_extents = math::Vector4f(1.0f, 1.0f, 1.0f, 0.0f);
+                                ok = Check(ssbo_registry->Write(
+                                    scene::GlobalSSBOType::ModelTemplatePool, template_id, auto_tpl_mod),
+                                           "template bounds write (auto external)") && ok;
+
+                                const auto old_source_mode = batch->impostor_source_mode;
+                                const float old_enter = batch->lod_enter_screen_ratio;
+                                const float old_exit = batch->lod_exit_screen_ratio;
+                                const AnsiString old_asset_uri = batch->impostor_asset_uri;
+                                const AnsiString old_gen_uri = batch->impostor_generate_model_uri;
+                                const scene::impostor::ImpostorGenerateSpec old_gen_spec =
+                                    batch->impostor_generate_spec;
+                                batch->impostor_source_mode = ModelBatchImpostorSourceMode::AutoGenerate;
+                                batch->impostor_asset_uri.Clear();
+                                batch->impostor_generate_model_uri = "model://gpu-batch-auto-external";
+                                batch->impostor_generate_spec.name = "GpuBatchAutoExternal";
+                                batch->lod_enter_screen_ratio = 0.5f;
+                                batch->lod_exit_screen_ratio = 0.7f;
+
+                                auto read_auto_decision = [&](scene::ModelBatchDecision &out_dec,
+                                                              scene::ModelBatchExtensionDesc &out_ext) -> bool
+                                {
+                                    GPUCullSystem *probe_cull = world->GetSystem<GPUCullSystem>().get();
+                                    if (!probe_cull)
+                                        return false;
+                                    const uint32_t pslot = world->Runner().GetFrameIndex()
+                                        % GPUCullSystem::kCullSubmissionSlots;
+                                    if (!probe_cull->GetModelBatchExtension(
+                                            0u, static_cast<uint32_t>(batch_eid.index), out_ext))
+                                        return false;
+                                    return probe_cull->ReadbackModelBatchDecision(
+                                        pslot, 0u, static_cast<uint32_t>(out_ext.reserved), out_dec);
+                                };
+
+                                Readback cold_auto_rb;
+                                ok = ok && RenderAndRead(world, camera, target, cold_auto_rb);
+                                scene::ModelBatchDecision cold_dec{};
+                                scene::ModelBatchExtensionDesc cold_ext{};
+                                const bool cold_read = read_auto_decision(cold_dec, cold_ext);
+                                GLogInfo("[ImpostorGpuBatchGPU] g2c cold valid=%u state=%u reason=%u weight=%u pixels=%u",
+                                         (cold_ext.version_flags >> 16) & 1u, cold_dec.state,
+                                         cold_dec.reason, cold_dec.weight_q9, CountLit(cold_auto_rb));
+                                ok = Check(cold_read
+                                        && ((cold_ext.version_flags >> 16) & 1u) != 0u
+                                        && cold_dec.state == static_cast<uint32_t>(scene::ModelBatchDecisionState::Model)
+                                        && cold_dec.reason == 5u && cold_dec.weight_q9 == 511u
+                                        && CountLit(cold_auto_rb) == external_pixels,
+                                           "cold auto external keeps Model(reason=5) with zero ready bitmap") && ok;
+
+                                scene::impostor::ImpostorGenerateSpec auto_spec =
+                                    batch->impostor_generate_spec;
+                                auto_spec.strategy = scene::impostor::ImpostorGenerationStrategy::OnDemand;
+                                scene::impostor::ImpostorViewLayout auto_layout;
+                                ok = Check(scene::impostor::BuildImpostorViewLayout(
+                                    auto_spec.views, auto_layout), "auto layout builds") && ok;
+                                ValueArray<scene::impostor::ImpostorViewState> partial_views;
+                                const int auto_layer_count = auto_layout.views.GetCount();
+                                for (int li = 0; li < auto_layer_count; ++li)
+                                    partial_views.Add(li == 0
+                                        ? scene::impostor::ImpostorViewState::Ready
+                                        : scene::impostor::ImpostorViewState::Missing);
+                                ok = Check(batch_system->PublishAutoSourceViews(
+                                    batch_eid, auto_spec, auto_layout, partial_views.GetData(),
+                                    static_cast<uint32_t>(partial_views.GetCount()), true),
+                                           "partial auto ready publish") && ok;
+                                Readback partial_auto_rb;
+                                ok = ok && RenderAndRead(world, camera, target, partial_auto_rb);
+                                scene::ModelBatchDecision partial_dec{};
+                                scene::ModelBatchExtensionDesc partial_ext{};
+                                const bool partial_read = read_auto_decision(partial_dec, partial_ext);
+                                ok = Check(partial_read
+                                        && partial_dec.state == static_cast<uint32_t>(scene::ModelBatchDecisionState::Model)
+                                        && partial_dec.reason == 5u && partial_dec.weight_q9 == 511u,
+                                           "partial ready bitmap still keeps Model before all layers ready") && ok;
+
+                                ok = Check(batch_system->PublishAutoSourceViews(
+                                    batch_eid, auto_spec, auto_layout, nullptr, 0u, true),
+                                           "full auto ready publish") && ok;
+                                Readback ready_auto_rb;
+                                ok = ok && RenderAndRead(world, camera, target, ready_auto_rb);
+                                scene::ModelBatchDecision ready_dec{};
+                                scene::ModelBatchExtensionDesc ready_ext{};
+                                const bool ready_read = read_auto_decision(ready_dec, ready_ext);
+                                GLogInfo("[ImpostorGpuBatchGPU] g2c ready state=%u reason=%u weight=%u pixels=%u",
+                                         ready_dec.state, ready_dec.reason, ready_dec.weight_q9,
+                                         CountLit(ready_auto_rb));
+                                ok = Check(ready_read
+                                        && ready_dec.state == static_cast<uint32_t>(scene::ModelBatchDecisionState::Impostor)
+                                        && ready_dec.weight_q9 == 1u
+                                        && CountLit(ready_auto_rb) == external_pixels,
+                                           "all layers ready transitions auto external far instance to Impostor") && ok;
+
+                                batch->impostor_source_mode = old_source_mode;
+                                batch->impostor_asset_uri = old_asset_uri;
+                                batch->impostor_generate_model_uri = old_gen_uri;
+                                batch->impostor_generate_spec = old_gen_spec;
+                                batch->lod_enter_screen_ratio = old_enter;
+                                batch->lod_exit_screen_ratio = old_exit;
+                                ok = Check(ssbo_registry->Write(
+                                    scene::GlobalSSBOType::ModelTemplatePool, template_id, auto_orig),
+                                           "template bounds restore (auto external)") && ok;
+                                Readback restored_auto_rb;
+                                ok = ok && RenderAndRead(world, camera, target, restored_auto_rb);
+                                scene::ModelBatchDecision restored_dec{};
+                                scene::ModelBatchExtensionDesc restored_ext{};
+                                const bool restored_read = read_auto_decision(restored_dec, restored_ext);
+                                ok = Check(restored_read
+                                        && restored_dec.state == static_cast<uint32_t>(scene::ModelBatchDecisionState::Model)
+                                        && restored_dec.weight_q9 == 511u
+                                        && CountLit(restored_auto_rb) == external_pixels,
+                                           "restoring legacy external source returns to Model decision") && ok;
+                            }
+                        }
                     }
                 }
 
