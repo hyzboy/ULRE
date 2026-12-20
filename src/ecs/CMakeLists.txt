@@ -674,13 +674,15 @@ add_ulre_unit_test(TestResourceLifecycle tests/TestResourceLifecycle.cpp)
 add_ulre_unit_test(TestResourceBorrow tests/TestResourceBorrow.cpp)
 
 # 共享持有份额（阶段 B02）：独立归还、最后一份判定、容量与身份作废。
-add_ulre_unit_test(TestResourceHolderRights tests/TestResourceHolderRights.cpp)
+add_ulre_unit_test(TestResourceHolderRights tests/TestResourceHolderRights.cpp LIBS ULRE.Debug)
 
 # 可靠待退休（阶段 B03）：受理即关闭新准入、依赖阻塞保留、自动重试。
-add_ulre_unit_test(TestResourceRetireBook tests/TestResourceRetireBook.cpp)
-
+add_ulre_unit_test(TestResourceRetireBook tests/TestResourceRetireBook.cpp LIBS ULRE.Debug)
 # 管理器侧泵动（阶段 C02）：待交接身份 → 图准入 → 依赖/证据驱动的退休。
-add_ulre_unit_test(TestResourceRetirementDrain tests/TestResourceRetirementDrain.cpp)
+add_ulre_unit_test(TestResourceRetirementDrain tests/TestResourceRetirementDrain.cpp LIBS ULRE.Debug)
+
+# R4-LC 生命周期核心动态容量：双表预配、动态闭入、事务回滚与规模压力。
+add_ulre_unit_test(TestResourceLifecycleCoreDynamic tests/TestResourceLifecycleCoreDynamic.cpp LIBS ULRE.Debug)
 
 # 跨队列使用证据（阶段 B04）：全部队列完成才放行，Unknown/Pending 保留。
 add_ulre_unit_test(TestResourceUseEvidence tests/TestResourceUseEvidence.cpp LIBS ULRE.Debug)
@@ -690,9 +692,17 @@ add_ulre_unit_test(TestResourceUseEvidence tests/TestResourceUseEvidence.cpp LIB
 add_ulre_unit_test(TestUseEvidenceCore tests/TestUseEvidenceCore.cpp
                    LIBS ULRE.Vulkan.UseEvidenceCore)
 
+# R6 版本组合组持有契约与收益（纯 CPU，链同一份证据核心）。
+add_ulre_unit_test(TestResourceVersionGroup tests/TestResourceVersionGroup.cpp
+                   LIBS ULRE.Vulkan.UseEvidenceCore)
+
 # c06-fault-injection：跨资源的确定性故障门禁（槽表分配/释放失败、闭入容量耗尽、
 # 多消费者份额、类间隔离）。设备无关，链同一份 UseEvidenceCore。
 add_ulre_unit_test(TestCrossResourceFaultInjection tests/TestCrossResourceFaultInjection.cpp
+                   LIBS ULRE.Vulkan.UseEvidenceCore)
+
+# R3 动态用途索引性能基线（手动运行；每个进程只测一个规模）。
+add_ulre_unit_test(TestResourceUseIndexBenchmark tests/TestResourceUseIndexBenchmark.cpp
                    LIBS ULRE.Vulkan.UseEvidenceCore)
 
 # 测试线程收尾语义（设备无关，快速回路）：等待自然结束 vs 请求停止必须可区分。
@@ -706,7 +716,7 @@ add_ecs_test(TestStagingHandoffContract tests/TestStagingHandoffContract.cpp)
 add_ulre_unit_test(TestResourceResidency tests/TestResourceResidency.cpp)
 
 # 生命周期快照（阶段 B07）：字段掩码、覆盖度、截断与证据统计。
-add_ulre_unit_test(TestResourceLifecycleSnapshot tests/TestResourceLifecycleSnapshot.cpp)
+add_ulre_unit_test(TestResourceLifecycleSnapshot tests/TestResourceLifecycleSnapshot.cpp LIBS ULRE.Debug)
 
 # 字体缓存生产接线（阶段 B08）：可靠退休、关闭准入、自动收割与快照。
 add_ecs_test(TestFontSourceRetirement tests/TestFontSourceRetirement.cpp)
@@ -753,6 +763,17 @@ add_ecs_test(TestBufferC03Evidence tests/TestBufferC03Evidence.cpp)
 
 # 退休受理准入/返回契约/域身份：受理后闭入、已受理的返回码、外域句柄与未绑定域。
 add_ecs_test(TestBufferLifecycleAdmission tests/TestBufferLifecycleAdmission.cpp)
+
+# R7 全链路验收（纯 CPU）：规模 128/129/4096/16384、3 CB×400、33 集合同资源、
+# 跨 1024 并发覆盖/关闭/换代、失败回滚与退休反例（可重提交完成仍不退休）。
+add_ecs_test(TestResourceAcceptanceR7 tests/TestResourceAcceptanceR7.cpp)
+
+# R7 性能证据（纯 CPU）：CPU 分位、锁竞争等待代理、分配峰值、逻辑清零量 JSON。
+add_ulre_unit_test(TestResourceAcceptancePerf tests/TestResourceAcceptancePerf.cpp
+                   LIBS ULRE.Vulkan.UseEvidenceCore)
+
+# R7 独立 GPU 计时：真实 VkQueryPool timestamp 测量生产 IndexBuffer 填充提交。
+add_ecs_test(TestResourceAcceptanceGpuR7 tests/TestResourceAcceptanceGpuR7.cpp)
 
 # 关闭闸门（C03 关闭侧）：仍有录制/已录制命令单元时关闭必须 Blocked 且可重试。
 add_ecs_test(TestBufferCloseGate tests/TestBufferCloseGate.cpp)
@@ -1141,7 +1162,7 @@ add_ecs_test(TestRowRangeAllocationGPU tests/TestRowRangeAllocationGPU.cpp)
 add_ecs_test(TestWireContractGPU tests/TestWireContractGPU.cpp)
 
 # 资源遥测账本（P4-1）：纯 CPU 聚合语义。
-add_ulre_unit_test(TestResourceTelemetryLedger tests/TestResourceTelemetryLedger.cpp)
+add_ulre_unit_test(TestResourceTelemetryLedger tests/TestResourceTelemetryLedger.cpp LIBS ULRE.Debug)
 
 # 资源遥测协议（P4-3）：字段契约。实现编在 ULRE_ENABLE_DEBUG_BRIDGE 门控内，
 # 关闭时不注册目标（与 TestSyncShadowContrast 同一口径，避免基线构建 LNK2019）。
@@ -2478,6 +2499,15 @@ if(BUILD_TESTING)
         TestResourceRetirePerfGPU
         PROPERTIES LABELS "ecs;render;gpu;performance;retire" TIMEOUT 600 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
 
+    # R7 独立 GPU 计时：真实 VkQueryPool timestamp 测量生产缓冲填充提交（同样串行）
+    add_test(
+        NAME TestResourceAcceptanceGpuR7
+        COMMAND TestResourceAcceptanceGpuR7
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestResourceAcceptanceGpuR7
+        PROPERTIES LABELS "ecs;render;gpu;r7;performance;timing" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
+
     # rh7-texture-row-retire：纹理配置行凭据退休真机用例（同样串行）
     add_test(
         NAME TestTextureRowEvidenceRetire
@@ -3000,6 +3030,14 @@ if(BUILD_TESTING)
         TestResourceRetirementDrain
         PROPERTIES LABELS "ecs;resource_handle;retirement" TIMEOUT 120)
 
+    # R4-LC 生命周期核心动态容量
+    add_test(
+        NAME TestResourceLifecycleCoreDynamic
+        COMMAND TestResourceLifecycleCoreDynamic)
+    set_tests_properties(
+        TestResourceLifecycleCoreDynamic
+        PROPERTIES LABELS "ecs;resource_handle;retirement;fast" TIMEOUT 180)
+
     # 跨队列使用证据（阶段 B04）
     add_test(
         NAME TestResourceUseEvidence
@@ -3132,6 +3170,33 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestUseEvidenceCore
         PROPERTIES LABELS "ecs;resource_handle;buffer;fast" TIMEOUT 60)
+
+    # R6 版本组合组持有契约与收益（设备无关快速回路）
+    add_test(
+        NAME TestResourceVersionGroup
+        COMMAND TestResourceVersionGroup
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestResourceVersionGroup
+        PROPERTIES LABELS "ecs;resource_handle;buffer;version_group;fast" TIMEOUT 120)
+
+    # R7 全链路验收（规模 / 原子性 / 退休反例，纯 CPU）
+    add_test(
+        NAME TestResourceAcceptanceR7
+        COMMAND TestResourceAcceptanceR7
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestResourceAcceptanceR7
+        PROPERTIES LABELS "ecs;resource_handle;r7;scale;atomicity;retirement;fast" TIMEOUT 180)
+
+    # R7 性能证据（纯 CPU，输出固定字段 JSON）
+    add_test(
+        NAME TestResourceAcceptancePerf
+        COMMAND TestResourceAcceptancePerf
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestResourceAcceptancePerf
+        PROPERTIES LABELS "ecs;resource_handle;r7;performance;fast" TIMEOUT 180)
 
     # c06-fault-injection：跨资源确定性故障门禁（设备无关快速回路）
     add_test(

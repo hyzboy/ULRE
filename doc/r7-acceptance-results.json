@@ -1,0 +1,163 @@
+{
+  "schema": "ulre.r7-acceptance-results/1",
+  "generated_at": "2026-12-21T03:54:27",
+  "build_dir": "build",
+  "config": "Release",
+  "device": "AMD Radeon RX 6700 XT",
+  "note": "R7 acceptance worktree evidence. No commit was made. Known independent debt tests are recorded as failures, not counted as green.",
+  "tasks": {
+    "r7-scale-atomicity": {
+      "status": "met",
+      "test": "TestResourceAcceptanceR7",
+      "command": "ctest --test-dir build -C Release -R ^TestResourceAcceptanceR7$ --timeout 180 --no-tests=error --output-on-failure -V",
+      "exit_code": 0,
+      "checks_passed": 6674,
+      "scale": {
+        "single_command_buffer": [
+          { "n": 128, "add_us": 225, "slots": 128, "peak_active": 128 },
+          { "n": 129, "add_us": 199, "slots": 129, "peak_active": 129 },
+          { "n": 4096, "add_us": 74098, "slots": 4096, "peak_active": 4096 },
+          { "n": 16384, "add_us": 2769659, "slots": 16384, "peak_active": 16384 }
+        ],
+        "three_command_buffers_x_400": { "total_uses": 1200, "index_entries": 1200 },
+        "thirty_three_sets_same_resource": { "sets": 33, "verdict_before_close": "Pending", "closed_rejection": "identity-closing-no-new-use" },
+        "cross_1024_concurrent_overwrite_close_generation": {
+          "cycles": 1024,
+          "generation_changes": 2048,
+          "concurrent_queries": 37,
+          "unknown_queries": 0
+        }
+      },
+      "atomicity": {
+        "allocation_failure_4095_to_4096": "Blocked/use-alloc-failed, active and index unchanged, retry succeeds to 4096",
+        "index_close_barrier": "Rejected/identity-closing-no-new-use, local use and index rollback, recording poisoned"
+      },
+      "core_regression": [
+        { "name": "TestFrameSubmission", "checks": 6296, "passed": true },
+        { "name": "TestProductionTokenContract", "checks": 200, "passed": true },
+        { "name": "TestResourceLifecycleCoreDynamic", "checks": 448, "passed": true },
+        { "name": "TestResourceUseEvidence", "checks": 60, "passed": true },
+        { "name": "TestBufferC03Evidence", "checks": 2469, "passed": true },
+        { "name": "TestBufferLifecycleAdmission", "checks": 381, "passed": true },
+        { "name": "TestUseEvidenceCore", "checks": 119800, "passed": true },
+        { "name": "TestResourceVersionGroup", "checks": 133, "passed": true },
+        { "name": "TestCrossResourceFaultInjection", "passed": true }
+      ]
+    },
+    "r7-retirement": {
+      "status": "met",
+      "test": "TestResourceAcceptanceR7::TestRetirementCounterexample",
+      "scenario": "CB1/CB2 hold A -> close A -> CB1 submit+complete / CB2 discard+confirm -> resubmittable completion still Pending and pump/credential-retire do not retire -> CB1 BeginClosing+ConfirmReset -> exactly one retirement; repeated pump does not retire again",
+      "same_slot_new_generation": {
+        "a_slot": 0,
+        "a_generation": 1,
+        "b_slot": 0,
+        "b_generation": 2,
+        "b_independent_retire_once": true
+      },
+      "supporting_tests": [
+        { "name": "TestBufferC03Evidence", "checks": 2469, "passed": true },
+        { "name": "TestBufferLifecycleAdmission", "checks": 381, "passed": true },
+        { "name": "TestResourceLifecycleCoreDynamic", "checks": 448, "passed": true },
+        { "name": "TestResourceUseEvidence", "checks": 60, "passed": true }
+      ]
+    },
+    "r7-visual-recovery": {
+      "status": "met",
+      "environment": "Windows 64 Release, AMD Radeon RX 6700 XT, real Vulkan device/window; bounded timeouts 180s; no fabricated screenshots",
+      "visual": [
+        { "name": "TestOffscreenColorOnlyGPU", "passed": true, "seconds": 0.39, "evidence": "real pixel readback" },
+        { "name": "TestMultiviewIsolationGPU", "passed": true, "seconds": 0.40, "evidence": "=== TestMultiviewIsolationGPU passed ===" },
+        { "name": "TestMultiframeOffscreenGPU", "passed": true, "seconds": 0.52, "evidence": "=== TestMultiframeOffscreenGPU passed ===" }
+      ],
+      "recovery": [
+        { "name": "TestSubmissionEvidenceGPU", "checks": 59, "passed": true, "seconds": 0.29, "evidence": "real device token evidence; No live objects at device destruction" },
+        { "name": "TestBufferRetireGPU", "checks": 226, "passed": true, "seconds": 0.35, "evidence": "real device retirement/recovery; No live objects" },
+        { "name": "TestOffscreenUsesGPU", "checks": 197, "passed": true, "seconds": 0.47, "evidence": "slot reuse/discard/idempotent/unknown credential/close all pass" }
+      ]
+    },
+    "r7-performance": {
+      "status": "met",
+      "cpu_percentiles": [
+        { "n": 128, "rounds": 128, "p50_us": 120.00, "p95_us": 170.00, "p99_us": 199.00, "max_us": 208.00 },
+        { "n": 4096, "rounds": 64, "p50_us": 44480.00, "p95_us": 52622.00, "p99_us": 55702.00, "max_us": 85091.00 }
+      ],
+      "lock_wait_proxy": {
+        "keys": 1024,
+        "batches": 64,
+        "workers": 3,
+        "uncontended_p50_us": 0.140,
+        "uncontended_p95_us": 0.140,
+        "contended_p50_us": 3.110,
+        "contended_p95_us": 7.370,
+        "wait_delta_p50_us": 2.970,
+        "worker_queries": 23336,
+        "limitation": "Production ResourceUseIndex does not expose an internal lock-wait counter; metric is contended-vs-uncontended query latency delta proxy."
+      },
+      "allocation_peak": {
+        "n": 16384,
+        "active_peak": 16384,
+        "storage_capacity": 16384,
+        "slot_count": 16384,
+        "report_peak_active": 16384,
+        "private_before_bytes": 8581120,
+        "private_after_bytes": 14823424,
+        "private_delta_bytes": 6242304,
+        "peak_working_set_bytes": 23293952
+      },
+      "logical_zeroing": {
+        "n": 16384,
+        "logical_zero_slots": 16384,
+        "logical_zero_bytes": 2097152,
+        "use_size_bytes": 128,
+        "basis": "ResetUseStorageLocked zeros every Use slot via uses[i]=Use{} before reset/discard completion"
+      },
+      "independent_gpu_timing": {
+        "test": "TestResourceAcceptanceGpuR7",
+        "exit_code": 0,
+        "checks_passed": 187,
+        "device": "AMD Radeon RX 6700 XT",
+        "timestamp_period_ns": 10.0,
+        "warmup": 4,
+        "samples": 32,
+        "fill_bytes": 4194304,
+        "p50_us": 12.200,
+        "p95_us": 15.680,
+        "max_us": 19.120,
+        "submit_path": "Queue::SubmitDetailed + WaitSubmissionComplete + VkQueryPool timestamp"
+      },
+      "additional_observation": {
+        "name": "TestResourceRetirePerfGPU",
+        "passed": false,
+        "output": "ulre.resource-perf/1 p50_ms=0.6990 p95_ms=1.1880 max_ms=1.4450 pending_max=4 total_enqueued=216 total_released=216 tracked_base=71 tracked_final=72",
+        "failure": "FAIL: 设备跟踪对象数必须回到建立基准（无逐轮残留）",
+        "status": "recorded failure; not counted as green and its timing not used as acceptance pass"
+      }
+    },
+    "r7-full-acceptance": {
+      "status": "met_with_recorded_independent_debt",
+      "required_groups_passed": true,
+      "runner_script": "scripts/ci/run-r7-acceptance.ps1 -SkipBuild",
+      "required_groups": [
+        { "name": "core", "tests": 10, "passed": true },
+        { "name": "cpu_perf", "tests": 1, "passed": true },
+        { "name": "gpu_timing", "tests": 1, "passed": true },
+        { "name": "visual", "tests": 3, "passed": true },
+        { "name": "recovery", "tests": 3, "passed": true }
+      ],
+      "known_independent_debt": [
+        { "name": "TestRetirementCredentialClock", "passed": false, "failures": 4, "detail": "Clear() 非静默拒绝/退休回收口径/主车道引用头寸/R4-pre-c buffer 覆盖增量接线契约" },
+        { "name": "TestSubmissionEvidenceChain", "passed": false, "failures": 1, "detail": "VK_ERROR_DEVICE_LOST 必须给出 DeviceLost（不是 Pending/Complete）" },
+        { "name": "TestTextureUseCoverageAudit", "passed": false, "failures": 1, "detail": "TUC-2 新增的 bindless 采样站点必须先在清单里声明证据来源" },
+        { "name": "TestRenderPassOwnership", "passed": false, "exit_code": 11, "detail": "existing debt; bounded ctest failed, no assertion relaxed" },
+        { "name": "LogECSCore link", "passed": "historical", "detail": "build/f_build.log records historical Debug link unresolved symbol for TestUseEvidenceCore; current Release TestUseEvidenceCore and TestResourceAcceptancePerf linked and passed. Debug full-matrix link not rerun." }
+      ],
+      "limitations": [
+        "No commit made; worktree contains pre-existing R3/R4/R5/R6 and user GPUCullSystem/TexConv changes untouched.",
+        "Full engine example/GPU test matrix was not run; only named R7 acceptance, focused core regression, bounded visual/recovery GPU tests, and the listed independent debt tests were executed.",
+        "Lock wait is a latency-delta proxy because production exposes no internal lock-wait counter.",
+        "TestResourceRetirePerfGPU is an observed existing failure (tracked_base 71 != tracked_final 72) and is recorded, not treated as green."
+      ]
+    }
+  }
+}
