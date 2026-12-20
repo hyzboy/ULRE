@@ -2000,6 +2000,24 @@ static int ScenarioUseSetCapacityBeforeDriver()
     expect(clamp.AddUse(MakeKey(1000ull+kResourceUseSetMaxUses,1),ResourceUsage::Read,l).status==FrameSubmitStatus::Blocked,
            "截断后超上限仍 Blocked");
 
+    ResourceUseSetOptions opt;
+    opt.initial_reserve=4u;
+    opt.hard_budget=8u;
+    ResourceUseSet budgeted;
+    expect(budgeted.Open(MakeOwner(9305,1),opt,true,"uses-options-budget"),"options Open");
+    expect(budgeted.GetInitialReserve()==4u && budgeted.GetHardBudget()==8u,"options 契约可查询");
+    budgeted.BeginRecording();
+    for(uint32_t i=0;i<8u;++i)
+        expect(budgeted.AddUse(MakeKey(1200ull+i,1),ResourceUsage::Read,l).Ok(),"显式预算内可登记");
+    expect(budgeted.AddUse(MakeKey(1299,1),ResourceUsage::Read,l).status==FrameSubmitStatus::Blocked,
+           "显式硬预算超出 Blocked");
+
+    ResourceUseSetOptions bad;
+    bad.hard_budget=0xffffffffu;
+    ResourceUseSet rejected;
+    expect(!rejected.Open(MakeOwner(9306,1),bad,true,"uses-options-invalid"),"不可表示预算必须拒绝");
+    expect(rejected.GetState()==ResourceUseSetState::Invalid,"拒绝配置不得改变状态");
+
     FrameSubmission fs;
     fs.Open(8801,1,kFrameSubmissionMaxRefs,"tx-cap");
     ResourceUseSet bound;

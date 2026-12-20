@@ -941,6 +941,22 @@ FrameDiag ResourceUseSet::MergeUseLocked(const ResourceIdentity &key,ResourceUsa
 bool ResourceUseSet::Open(const CommandOwner &command_owner,uint32_t max_resources,
                           bool resubmit,const char *use_label)
 {
+    ResourceUseSetOptions options;
+    if(max_resources==0u)
+        options.hard_budget=kResourceUseSetDefaultUses;
+    else
+        options.hard_budget=max_resources;
+
+    options.initial_reserve=options.hard_budget;
+    if(options.initial_reserve>kResourceUseSetDefaultUses)
+        options.initial_reserve=kResourceUseSetDefaultUses;
+
+    return Open(command_owner,options,resubmit,use_label);
+}
+
+bool ResourceUseSet::Open(const CommandOwner &command_owner,const ResourceUseSetOptions &options,
+                          bool resubmit,const char *use_label)
+{
     hgl::MutexLock lock(&state_lock);
 
     if(frozen)
@@ -961,6 +977,17 @@ bool ResourceUseSet::Open(const CommandOwner &command_owner,uint32_t max_resourc
         LogErrorF("使用集合缺少命令所有者身份:{}",use_label?use_label:"");
         return false;
     }
+    if(options.initial_reserve>kResourceUseSetMaxAddressableUses
+       || (options.hard_budget!=0u && options.hard_budget>kResourceUseSetMaxAddressableUses))
+    {
+        LogErrorF("使用集合容量配置超出可表示范围:initial={} budget={} max={}",
+                  options.initial_reserve,options.hard_budget,kResourceUseSetMaxAddressableUses);
+        return false;
+    }
+
+    uint32_t effective_initial=options.initial_reserve;
+    if(options.hard_budget!=0u && effective_initial>options.hard_budget)
+        effective_initial=options.hard_budget;
 
     for(uint32_t i=0u;i<kResourceUseSetMaxUses;++i)
         uses[i]=Use{};
@@ -988,7 +1015,9 @@ bool ResourceUseSet::Open(const CommandOwner &command_owner,uint32_t max_resourc
     has_owner      =true;
     resubmittable  =resubmit;
     label          =use_label?use_label:"";
-    max_uses       =max_resources==0u?kResourceUseSetDefaultUses:max_resources;
+    initial_reserve=effective_initial;
+    hard_budget    =options.hard_budget;
+    max_uses       =hard_budget==0u?kResourceUseSetMaxUses:hard_budget;
     if(max_uses>kResourceUseSetMaxUses)
         max_uses=kResourceUseSetMaxUses;
 
@@ -2430,6 +2459,30 @@ uint32_t ResourceUseSet::GetActiveUseCount() const
 {
     hgl::MutexLock lock(&state_lock);
     return ActiveUseCountLocked();
+}
+
+uint32_t ResourceUseSet::GetInitialReserve() const
+{
+    hgl::MutexLock lock(&state_lock);
+    return initial_reserve;
+}
+
+uint32_t ResourceUseSet::GetHardBudget() const
+{
+    hgl::MutexLock lock(&state_lock);
+    return hard_budget;
+}
+
+uint32_t ResourceUseSet::GetUseStorageCapacity() const
+{
+    hgl::MutexLock lock(&state_lock);
+    return uint32_t(max_uses);
+}
+
+uint32_t ResourceUseSet::GetUseSlotCount() const
+{
+    hgl::MutexLock lock(&state_lock);
+    return max_uses;
 }
 
 uint32_t ResourceUseSet::GetLiveSubmitCount() const

@@ -63,7 +63,7 @@ protected:
     ResourceUseIndexPin use_index_pin;
     ResourceUseSet use_set;
     CommandOwner   use_owner;                 ///< id 进程唯一，generation 每次成功 Begin 递增
-    uint32_t       use_max_resources = kResourceUseSetDefaultUses;
+    ResourceUseSetOptions use_options;        ///< 默认按需增长（初始预留 128，无硬预算）
     bool           use_resubmittable = true;  ///< 一次性 CB 置 false：完成后自动收敛
 
     /**
@@ -93,8 +93,15 @@ public:
     const ResourceUseSet &GetUseSet()const{return use_set;}
     const CommandOwner &GetUseOwner()const{return use_owner;}
 
-    /// 容量上限（编译期硬上限 128，超出截断）；须在下一次 Begin 前设置。
-    void SetUseSetCapacity(uint32_t max_resources){use_max_resources=max_resources;}
+    /// 兼容入口：设置显式并发活跃用途硬预算（0 表示默认 128）；须在下一次 Begin 前设置。
+    void SetUseSetCapacity(uint32_t max_resources)
+    {
+        use_options.hard_budget = max_resources == 0u ? kResourceUseSetDefaultUses : max_resources;
+    }
+
+    /// 设置完整容量契约（初始预留 + 可选硬预算）；须在下一次 Begin 前设置。
+    void SetUseSetOptions(const ResourceUseSetOptions &options){use_options=options;}
+    const ResourceUseSetOptions &GetUseSetOptions() const {return use_options;}
 
     /// 一次性命令缓冲置 false：全部提交证明完成后自动收敛，不再保活。
     void SetUseResubmittable(bool v){use_resubmittable=v;}

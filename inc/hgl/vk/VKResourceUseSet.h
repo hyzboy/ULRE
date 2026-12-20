@@ -52,14 +52,29 @@ struct UseSetUseEvidence
  * `FrameSubmission` 从不持锁回调外部代码，故两把锁之间不存在反向嵌套。
  */
 
-constexpr uint32_t kResourceUseSetMaxUses      = kFrameSubmissionMaxRefs;  ///< 用途槽硬上限（128）
+constexpr uint32_t kResourceUseSetMaxUses      = kFrameSubmissionMaxRefs;  ///< 旧固定存储时代的兼容上限常量（128）；动态存储不再以此为硬上限
 constexpr uint32_t kResourceUseSetDefaultUses  = kFrameSubmissionDefaultMaxRefs;
+constexpr uint32_t kResourceUseSetMaxAddressableUses = 0x7fffffffu;  ///< HGL ValueArray int 计数 / 1-based 租约槽可寻址的最大用途数
 constexpr uint32_t kResourceUseSetMaxDeps      = 4u;   ///< 单用途直接依赖键上限
 constexpr uint32_t kResourceUseSetMaxSubmits   = 4u;   ///< 单命令单元同时在飞提交上限
 constexpr uint32_t kResourceUseSetSettledReceipts = 32u; ///< 已结算凭据环形表容量（扩充支持有界并发迟到回报）
 constexpr uint32_t kResourceUseSetMaxSecondary = 4u;   ///< 单 primary 关联的 secondary 上限
 constexpr uint32_t kResourceUseSetMaxGroup     = 8u;   ///< 一次驱动提交并入的命令单元上限（共享证据组定长）
 constexpr uint32_t kResourceUseSetTraceCapacity = 256u; ///< R0 可选追踪的有界环形缓冲容量
+
+/**
+ * 用途集合容量契约。
+ *
+ * `initial_reserve` 只是初始存储预留提示（0 表示不预分配）；
+ * `hard_budget` 是可选的并发活跃用途硬预算，0 表示不设预算、按需增长。
+ * 初始预留会被夹到硬预算以内。两种数值都不得超过
+ * `kResourceUseSetMaxAddressableUses`；越界配置在 `Open` 时拒绝，不截断。
+ */
+struct ResourceUseSetOptions
+{
+    uint32_t initial_reserve = kResourceUseSetDefaultUses;
+    uint32_t hard_budget     = 0u;
+};
 
 /// R0：一次用途请求/事件的可选追踪记录（仅在 ULRE_USE_TRACE 启用时写入）。
 enum UseSetTraceFlag : uint8_t
@@ -313,6 +328,8 @@ private:
     bool          has_owner       = false;
     bool          resubmittable   = false;
     uint32_t      max_uses        = kResourceUseSetDefaultUses;
+    uint32_t      initial_reserve = kResourceUseSetDefaultUses;
+    uint32_t      hard_budget     = 0u;
     const char *  label           = "";
 
     UseSetReservation pending_reservation;
@@ -440,11 +457,20 @@ public:
     /* ── 命令单元生命周期 ─────────────────────────────────────────── */
 
     /**
-     * 建立使用集合并一次性备好容量。`max_resources` 超过编译期硬上限会被截断。
+     * 旧入口：保留“硬上限”兼容语义。`max_resources`（0 表示默认 128）作为
+     * `hard_budget`，不再把它当成单纯的初始预留提示。超过可表示范围时返回 false。
      * `resubmit`=true 表示该命令缓冲可重复提交（未设 ONE_TIME_SUBMIT）。
      * 仅 `Invalid`/`Reset`/`DiscardConfirmed`/`Retired` 可重开；冻结后必须整体丢弃。
      */
     bool Open(const CommandOwner &command_owner,uint32_t max_resources,bool resubmit,const char *label);
+
+    /**
+     * 建立使用集合，分别指定初始预留与可选硬预算。
+     * `hard_budget=0` 按需增长；显式预算用于控制内存或故障注入。
+     * 非法/不可表示的配置返回 false，且不改变现有集合状态。
+     */
+    bool Open(const CommandOwner &command_owner,const ResourceUseSetOptions &options,
+              bool resubmit,const char *label);
 
     /// 绑定帧事务（可为 nullptr 解绑）。绑定后用途取得/丢弃/提交转发给事务。
     void BindTransaction(FrameSubmission *transaction);
@@ -606,6 +632,10 @@ public:
     const char * GetLabel() const;
 
     uint32_t GetActiveUseCount() const;
+    uint32_t GetInitialReserve() const;
+    uint32_t GetHardBudget() const;
+    uint32_t GetUseStorageCapacity() const;
+    uint32_t GetUseSlotCount() const;
     uint32_t GetLiveSubmitCount() const;
     uint32_t GetBoundSubmitCount() const;
     uint32_t GetSecondaryCount() const;
