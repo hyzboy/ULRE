@@ -35,6 +35,6 @@ namespace hgl::ecs
     void InstanceRenderSystem::OnRender(RenderPipelineBase *pipeline, hgl::vk::RenderCmdBuffer *cmd)
     {
         if (pipeline && cmd)
-            pipeline->Render(cmd);
+            pipeline->RenderChecked(cmd);
     }
 }//namespace hgl::ecs

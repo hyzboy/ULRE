@@ -1613,6 +1613,7 @@ namespace hgl::ecs
         record.gpu_indirect_binding.cull = cull;
         record.gpu_indirect_binding.cull_pass = cull_pass;
         record.gpu_indirect_binding.entity_index = entity_index;
+        record.gpu_fallback_hold_serial = 0u;
         record.draw_ready = false;
         return true;
     }
@@ -1623,6 +1624,7 @@ namespace hgl::ecs
             return;
         BatchRecord &record = *batches_[index];
         record.gpu_indirect_binding = GpuIndirectSourceBinding{};
+        record.gpu_fallback_hold_serial = 0u;
         for (uint32_t k = 0u; k < kPassKindCount; ++k)
         {
             record.gpu_source_generation[k] = 0u;
@@ -1630,8 +1632,46 @@ namespace hgl::ecs
             record.gpu_source_frame_serial[k] = 0u;
             record.gpu_command_count[k] = 0u;
             record.gpu_command_slot[k] = UINT32_MAX;
+            record.gpu_proxy_qualified[k] = false;
+            record.prepared_proxy_draw[k] = PreparedProxyDraw{};
         }
         record.draw_ready = false;
+    }
+
+    bool InstanceRenderPipeline::GetPreparedProxyDraw(const uint32_t batch_index,
+                                                      PreparedProxyDraw &out) const
+    {
+        out = PreparedProxyDraw{};
+        if (batch_index >= static_cast<uint32_t>(batches_.GetCount())
+         || !batches_[batch_index]->active)
+            return false;
+        const BatchRecord &record = *batches_[batch_index];
+        for (uint32_t k = 0u; k < kPassKindCount; ++k)
+        {
+            if (!record.gpu_proxy_qualified[k] || !record.prepared_proxy_draw[k].valid)
+                continue;
+            out = record.prepared_proxy_draw[k];
+            return true;
+        }
+        return false;
+    }
+
+    bool InstanceRenderPipeline::FailProxyRecord(BatchRecord &record, const uint32_t pass_kind,
+                                                 const uint64_t frame_serial, const char *reason)
+    {
+        if (pass_kind < kPassKindCount)
+        {
+            record.gpu_proxy_qualified[pass_kind] = false;
+            record.prepared_proxy_draw[pass_kind] = PreparedProxyDraw{};
+        }
+        record.gpu_fallback_hold_serial = frame_serial + 1u;
+        record.draw_ready = false;
+        MLogErrorF(ECSInstance,
+                   "[InstanceRenderPipeline] 代理录制闭合失败：{}；本帧不提交，下一帧回退纯模型",
+                   reason ? reason : "unspecified");
+        if (context_)
+            context_->Runner().NoteManagedGraphicsRecordFailure(reason);
+        return false;
     }
 
     bool InstanceRenderPipeline::HasBatchGpuIndirectSource(const uint32_t index) const
@@ -1652,17 +1692,39 @@ namespace hgl::ecs
         for (int i = 0; i < batches_.GetCount(); ++i)
         {
             BatchRecord &record = *batches_[i];
-            if (!record.active || !record.enabled || !record.draw_ready
+            if (!record.active)
+                continue;
+            const bool proxy_promised = record.gpu_proxy_qualified[pass.pass_kind];
+            const PreparedProxyDraw &prepared = record.prepared_proxy_draw[pass.pass_kind];
+            if (!record.enabled || !record.draw_ready
              || record.gpu_indirect_binding.cull == nullptr
              || record.gpu_source_frame_serial[pass.pass_kind] != render_frame_serial
              || record.gpu_source_generation[pass.pass_kind] == 0u
              || record.gpu_source_topology_generation[pass.pass_kind] == 0u
              || record.gpu_command_slot[pass.pass_kind] == UINT32_MAX)
+            {
+                if (proxy_promised)
+                    return FailProxyRecord(record, pass.pass_kind, render_frame_serial,
+                                           "pre-render proxy state no longer live");
                 continue;
+            }
             const scene::InstanceDrawSourceView &draw_source = record.draw_source;
             if (!draw_source.IsIndirectValid()
-             || record.gpu_command_count[pass.pass_kind] != draw_source.indirect_command_count)
+             || record.gpu_command_count[pass.pass_kind] != draw_source.indirect_command_count
+             || (proxy_promised
+              && (!prepared.valid || prepared.cull != record.gpu_indirect_binding.cull
+               || prepared.cull_pass != pass.pass_kind
+               || prepared.command_slot != record.gpu_command_slot[pass.pass_kind]
+               || prepared.command_count != draw_source.indirect_command_count
+               || prepared.draw_version != draw_source.draw_version
+               || prepared.source_generation != draw_source.source_generation
+               || prepared.topology_generation != draw_source.topology_generation)))
+            {
+                if (proxy_promised)
+                    return FailProxyRecord(record, pass.pass_kind, render_frame_serial,
+                                           "prepared proxy draw version/range mismatch");
                 continue;
+            }
             scene::InstanceDrawSourceView live_source{};
             if (!ResolveGpuIndirectSource(record, pass.pass_kind, render_frame_serial, live_source)
              || live_source.source_generation != draw_source.source_generation
@@ -1672,11 +1734,28 @@ namespace hgl::ecs
              || live_source.indirect_offset != draw_source.indirect_offset
              || live_source.indirect_command_count != draw_source.indirect_command_count
              || live_source.row_capacity != draw_source.row_capacity)
+            {
+                if (proxy_promised)
+                    return FailProxyRecord(record, pass.pass_kind, render_frame_serial,
+                                           "live proxy row/command source changed");
                 continue;
+            }
             const VkBuffer indirect_vk = buffer_manager_->GetDeviceVkBuffer(draw_source.indirect_buffer);
             const VkBuffer row_vk = buffer_manager_->GetDeviceVkBuffer(draw_source.buffer);
             if (indirect_vk == VK_NULL_HANDLE || row_vk == VK_NULL_HANDLE)
+            {
+                if (proxy_promised)
+                    return FailProxyRecord(record, pass.pass_kind, render_frame_serial,
+                                           "proxy indirect/row VkBuffer unavailable");
                 continue;
+            }
+            if (proxy_promised
+             && diagnostic_gpu_record_fault_ == GpuIndirectRecordFault::BeforeRenderingUse)
+            {
+                diagnostic_gpu_record_fault_ = GpuIndirectRecordFault::None;
+                return FailProxyRecord(record, pass.pass_kind, render_frame_serial,
+                                       "injected before-rendering proxy resource use failure");
+            }
             const VkDeviceSize command_span =
                 VkDeviceSize(draw_source.indirect_command_count)
                 * sizeof(VkDrawMeshTasksIndirectCommandEXT);
@@ -2302,8 +2381,15 @@ namespace hgl::ecs
             record.gpu_source_generation[pass_kind] = 0u;
             record.gpu_source_topology_generation[pass_kind] = 0u;
             record.gpu_source_frame_serial[pass_kind] = 0u;
+            record.gpu_proxy_qualified[pass_kind] = false;
+            record.prepared_proxy_draw[pass_kind] = PreparedProxyDraw{};
             bindings[i] = {};
-            const bool gpu_indirect = record.gpu_indirect_binding.cull != nullptr;
+            const bool fallback_hold = record.gpu_fallback_hold_serial != 0u
+                && build_frame_serial <= record.gpu_fallback_hold_serial;
+            if (record.gpu_fallback_hold_serial != 0u && !fallback_hold)
+                record.gpu_fallback_hold_serial = 0u;
+            const bool gpu_indirect = !fallback_hold
+                && record.gpu_indirect_binding.cull != nullptr;
             if (!record.enabled || (!gpu_indirect && batch.IsEmpty()))
                 continue;
             if (record.impostor_pbr && card_layer_pass)
@@ -2997,6 +3083,23 @@ namespace hgl::ecs
                     gpu_draw_source.draw_version)
               || gpu_draw_source.draw_version == 0u))
                 continue;
+            if (gpu_indirect)
+            {
+                PreparedProxyDraw &prepared = record.prepared_proxy_draw[pass_kind];
+                prepared = PreparedProxyDraw{};
+                prepared.valid = true;
+                prepared.cull = record.gpu_indirect_binding.cull;
+                prepared.cull_pass = pass_kind;
+                prepared.entity_index = record.gpu_indirect_binding.entity_index;
+                prepared.command_slot = record.gpu_command_slot[pass_kind];
+                prepared.command_count = gpu_draw_source.indirect_command_count;
+                prepared.rows_per_segment = gpu_draw_source.indirect_rows_per_segment;
+                prepared.draw_version = gpu_draw_source.draw_version;
+                prepared.source_generation = gpu_draw_source.source_generation;
+                prepared.topology_generation = gpu_draw_source.topology_generation;
+                prepared.frame_serial = gpu_draw_source.frame_serial;
+                record.gpu_proxy_qualified[pass_kind] = true;
+            }
             record.draw_ready = true;
             any_visible = true;
         }
@@ -3010,13 +3113,23 @@ namespace hgl::ecs
 
     void InstanceRenderPipeline::Render(vk::RenderCmdBuffer *cmd)
     {
+        RenderManaged(cmd);
+    }
+
+    bool InstanceRenderPipeline::RenderChecked(vk::RenderCmdBuffer *cmd)
+    {
+        return RenderManaged(cmd);
+    }
+
+    bool InstanceRenderPipeline::RenderManaged(vk::RenderCmdBuffer *cmd)
+    {
         if (!cmd || !initialized_ || batches_.IsEmpty())
-            return;
+            return true;
 
         auto *rt = context_ ? context_->Environment().GetRenderTarget() : nullptr;
         vk::RenderPass *active_pass = rt ? rt->GetRenderPass() : nullptr;
         if (!active_pass)
-            return;
+            return true;
         const RenderPassScopeState &scope = context_->Runner().PassScope();
         const InstancePassContext pass = ResolveInstancePassContext(scope);
         const uint32_t pass_kind = pass.pass_kind;
@@ -3026,19 +3139,19 @@ namespace hgl::ecs
         const uint32_t card_layer_index = pass.card_layer_index;
         if (pass_kind == kInstancePassCardLayer2
          && (card_layer_input_owner_handle_ == 0u || !card_layer_input_owner_texture_))
-            return;
+            return true;
         if (card_layer_pass && active_pass->GetColorCount() == 0)
-            return;
+            return true;
         if (active_pass->GetColorCount() == 0 && !scope.IsOrdinaryShadowPass() && !card_layer_pass)
-            return;
+            return true;
 
         auto *gc = context_->Environment().GetGraphicsContext();
         if (!gc)
-            return;
+            return true;
 
         auto *pool = gc->GetGlobalSSBOBufferRegistry();
         if (!pool)
-            return;
+            return true;
 
         AnsiString impostor_ambient_name;
         if (auto *environment = gc->GetEnvironmentManager())
@@ -3071,12 +3184,14 @@ namespace hgl::ecs
         vk::GPUBuffer *gpu_segment_command_gpu =
             gpu_segment_commands_ ? gpu_segment_commands_->GetGPUBuffer() : nullptr;
         if (!command_gpu || !binding_gpu || !gpu_segment_command_gpu)
-            return;
+            return true;
         const uint64_t binding_gpu_addr = device_->GetBufferDeviceAddressAligned16(binding_gpu->GetVkDeviceBuffer());
         const uint32_t render_frame_serial = context_->Runner().FrameCache().frame_serial;
 
         const uint32_t ring_slots = scene::InstanceBatch::kGPURingSlotCount;
         const uint32_t batch_slots = static_cast<uint32_t>(batches_.GetCount());
+        const GpuIndirectRecordFault injected_fault = diagnostic_gpu_record_fault_;
+        diagnostic_gpu_record_fault_ = GpuIndirectRecordFault::None;
         for (uint32_t draw_group = 0u; draw_group < 2u; ++draw_group)
         for (uint32_t i = 0; i < batch_slots; ++i)
         {
@@ -3092,16 +3207,34 @@ namespace hgl::ecs
                 continue;
             if (ReadShadowState(record).shadow_projection_only && !shadow_pass)
                 continue;
+            const bool proxy_promised = record.gpu_proxy_qualified[pass_kind];
+            const bool recorded = [&]() -> bool
+            {
             if (!record.enabled || !record.draw_ready || record.draw_param_row_id[pass_kind] == 0u)
-                continue;
+                return false;
             const bool indirect_draw = record.draw_source.IsIndirectValid()
                 && record.gpu_indirect_binding.cull != nullptr;
+
+            if (proxy_promised)
+            {
+                const PreparedProxyDraw &prepared = record.prepared_proxy_draw[pass_kind];
+                if (!prepared.valid || !indirect_draw
+                 || prepared.cull != record.gpu_indirect_binding.cull
+                 || prepared.cull_pass != pass_kind
+                 || prepared.command_slot != record.gpu_command_slot[pass_kind]
+                 || prepared.command_count != record.draw_source.indirect_command_count
+                 || prepared.draw_version != record.draw_source.draw_version
+                 || prepared.source_generation != record.draw_source.source_generation
+                 || prepared.topology_generation != record.draw_source.topology_generation
+                 || prepared.frame_serial != render_frame_serial)
+                    return false;
+            }
             if (!indirect_draw && (record.batch.IsEmpty() || !record.draw_source.IsDirectValid()))
-                continue;
+                return false;
 
             const uint32_t frame_slot = record.frame_slot;
             if (frame_slot >= ring_slots)
-                continue;
+                return false;
 
             // The build step has already resolved the compacted visible row buffer
             // (or the full raw buffer when no instances were removed).
@@ -3124,7 +3257,7 @@ namespace hgl::ecs
                  || live_source.indirect_offset != draw_source.indirect_offset
                  || live_source.indirect_command_count != draw_source.indirect_command_count
                  || live_source.row_capacity != draw_source.row_capacity)
-                    continue;
+                    return false;
             }
 
             const scene::ssbo::InstanceTransformBatchConfig &cfg = record.batch.GetConfig();
@@ -3133,10 +3266,10 @@ namespace hgl::ecs
             {
                 const int mobility_filter = context_->Runner().PassScope().GetMobilityFilter();
                 if (mobility_filter >= 0 && mobility_filter != static_cast<int>(cfg.mobility))
-                    continue;
+                    return false;
                 const auto selection = ReadShadowState(record).card_shadow_proxy.selection;
                 if (selection == scene::render::CardShadowSelection::Disabled)
-                    continue;
+                    return false;
                 if (selection == scene::render::CardShadowSelection::SunFacingCard)
                 {
                     if (!IsCardShadowProxyEligible(record))
@@ -3146,7 +3279,7 @@ namespace hgl::ecs
                             record.warned_shadow_unsupported = true;
                             MLogWarningF(ECSInstance,"[InstanceRenderPipeline] 批次 {} 的卡片代理为 FixedPixelSize，跳过阴影 pass", i);
                         }
-                        continue;
+                        return false;
                     }
                     if (scene::render::ValidateCardShadowProxyConfig(ReadShadowState(record).card_shadow_proxy)
                             != scene::render::CardShadowProxyValidation::Ok
@@ -3157,11 +3290,11 @@ namespace hgl::ecs
                             record.warned_shadow_unsupported = true;
                             MLogWarningF(ECSInstance,"[InstanceRenderPipeline] 批次 {} 卡片阴影配置或纹理无效，已跳过 shadow pass", i);
                         }
-                        continue;
+                        return false;
                     }
                     card_shadow = true;
                     if (shadow_pass && card_shadow_partition_enabled_)
-                        continue;
+                        return false;
                 }
                 else if (card_layer_pass || !IsOrdinaryShadowCandidate(record, cfg))
                 {
@@ -3170,7 +3303,7 @@ namespace hgl::ecs
                         record.warned_shadow_unsupported = true;
                         MLogWarningF(ECSInstance,"[InstanceRenderPipeline] 批次 {} 当前变换模式或显式投影开关不支持阴影，已跳过 shadow pass", i);
                     }
-                    continue;
+                    return false;
                 }
                 else if (RequiresReferenceObservationCamera(record, cfg) && !has_reference_camera)
                 {
@@ -3179,7 +3312,7 @@ namespace hgl::ecs
                         record.warned_reference_camera = true;
                         MLogWarningF(ECSInstance,"[InstanceRenderPipeline] 批次 {} 缺少有效的阴影参考观察相机，跳过视图相关 Billboard 投影", i);
                     }
-                    continue;
+                    return false;
                 }
                 else if (RequiresReferenceObservationCamera(record, cfg))
                 {
@@ -3193,7 +3326,7 @@ namespace hgl::ecs
             scene::Geometry *geometry = geometries_[static_cast<uint32_t>(
                 card_shadow ? InstancePrimitiveType::Square : record.primitive)];
             if (!geometry)
-                continue;
+                return false;
             const InstanceCoverageMode coverage = record.coverage_mode;
             const uint32_t shader_mode = ResolveShaderMode(record.batch.GetConfig());
             ModeResources *mode = nullptr;
@@ -3216,7 +3349,7 @@ namespace hgl::ecs
             if (shadow_pass)
             {
                 if (coverage == InstanceCoverageMode::AlphaBlend)
-                    continue;
+                    return false;
                 if (card_shadow)
                 {
                     const float cutoff = ReadShadowState(record).card_shadow_proxy.alpha_cutoff;
@@ -3238,7 +3371,7 @@ namespace hgl::ecs
                         }
                     }
                     if (!mode->program)
-                        continue;
+                        return false;
                 }
                 else if (coverage == InstanceCoverageMode::Opaque)
                 {
@@ -3246,23 +3379,23 @@ namespace hgl::ecs
                                                    textured, 0u, 0.0f);
                     mode = FindOrCreateProgram(program_key);
                     if (!mode->program)
-                        continue;
+                        return false;
                 }
                 else
                 {
                     if (!textured)
-                        continue;
+                        return false;
                     program_key = make_program_key(kInstancePassShadow, shader_mode, coverage,
                                                    true, 0u, 0.0f);
                     mode = FindOrCreateProgram(program_key);
                     if (!mode->program)
-                        continue;
+                        return false;
                 }
             }
             else if (card_layer_pass)
             {
                 if (!textured || !card_shadow)
-                    continue;
+                    return false;
                 const float cutoff = ReadShadowState(record).card_shadow_proxy.alpha_cutoff;
                 program_key = make_program_key(pass_kind, 0u, InstanceCoverageMode::AlphaTest,
                                                true, kProgramFlagCardShadow, cutoff);
@@ -3287,7 +3420,7 @@ namespace hgl::ecs
                         MLogErrorF(ECSInstance,"[InstanceRenderPipeline] 批次 {} 卡片 owner 层 {} 写入程序构建失败，跳过绘制",
                                   i, card_layer_index + 1u);
                     }
-                    continue;
+                    return false;
                 }
             }
             else if (record.impostor_pbr)
@@ -3295,7 +3428,7 @@ namespace hgl::ecs
                 if (!textured || shader_mode != 0u
                  || (coverage != InstanceCoverageMode::Opaque
                   && coverage != InstanceCoverageMode::AlphaTest))
-                    continue;
+                    return false;
                 program_key = make_program_key(kInstancePassColor, 0u, coverage, true,
                                                kProgramFlagImpostorPBR | impostor_ambient_bits, 0.0f);
                 mode = FindOrCreateProgram(program_key);
@@ -3315,12 +3448,12 @@ namespace hgl::ecs
                                    i, static_cast<unsigned>(coverage));
                 }
                 if (!mode->program)
-                    continue;
+                    return false;
             }
             else if (ReadShadowState(record).shadow_receive)
             {
                 if (!textured || shader_mode >= kTransformModeCount)
-                    continue;
+                    return false;
                 program_key = make_program_key(kInstancePassColor, shader_mode, coverage,
                                                true, kProgramFlagShadowReceive, 0.0f);
                 mode = FindOrCreateProgram(program_key);
@@ -3342,16 +3475,16 @@ namespace hgl::ecs
                             record.warned_shadow_unsupported = true;
                             MLogErrorF(ECSInstance,"[InstanceRenderPipeline] 批次 {} 阴影接变体构建失败，跳过颜色绘制", i);
                         }
-                        continue;
+                        return false;
                     }
                 }
                 if (!mode->program)
-                    continue;
+                    return false;
             }
             else if (coverage == InstanceCoverageMode::AlphaBlend)
             {
                 if (!textured || shader_mode >= kTransformModeCount)
-                    continue;
+                    return false;
                 program_key = make_program_key(kInstancePassColor, shader_mode, coverage,
                                                true, 0u, 0.0f);
                 mode = FindOrCreateProgram(program_key);
@@ -3368,7 +3501,7 @@ namespace hgl::ecs
                     }
                 }
                 if (!mode->program)
-                    continue;
+                    return false;
             }
             else if (coverage == InstanceCoverageMode::Opaque || !textured)
             {
@@ -3376,7 +3509,7 @@ namespace hgl::ecs
                                                InstanceCoverageMode::Opaque, textured, 0u, 0.0f);
                 mode = FindOrCreateProgram(program_key);
                 if (!mode->program)
-                    continue;
+                    return false;
             }
             else
             {
@@ -3395,12 +3528,12 @@ namespace hgl::ecs
                     }
                 }
                 if (!mode->program)
-                    continue;
+                    return false;
             }
 
             PipelineEntry *pipeline_entry = GetOrCreatePipeline(program_key, *mode, active_pass);
             if (!pipeline_entry)
-                continue;
+                return false;
             vk::ShaderProgram *draw_program = mode->program;
             vk::Pipeline *draw_pipeline = pipeline_entry->pipeline;
             PipelineHandle draw_pipeline_handle = pipeline_entry->pipeline_handle;
@@ -3409,29 +3542,35 @@ namespace hgl::ecs
                 : (program_key.pass_kind == kInstancePassShadow
                     ? &shadow_pipeline_config_ : &pipeline_config_);
             if (!draw_program || !draw_pipeline || !draw_pipeline_handle.IsValid())
-                continue;
+                return false;
+            if (indirect_draw && proxy_promised
+             && injected_fault == GpuIndirectRecordFault::PipelineBinding)
+                return false;
 
             // Evidence gates: pipeline, geometry VertexAttribBuffers, command table, instance buffer, texture binding.
             if (!detail::RecordPipelineReadUse(cmd, draw_pipeline_handle, "instance-pipeline"))
-                continue;
+                return false;
             if (!detail::RecordGeometryReadUses(cmd, geometry))
-                continue;
+                return false;
             if (indirect_draw)
             {
+                if (proxy_promised
+                 && injected_fault == GpuIndirectRecordFault::SegmentCommandUse)
+                    return false;
                 if (!detail::RecordBufferReadUse(cmd, gpu_segment_commands_->GetResourceIdentity(),
                                                  "Instance:gpu_segment_commands"))
-                    continue;
+                    return false;
             }
             else if (!detail::RecordBufferReadUse(cmd, mesh_draw_commands_->GetResourceIdentity(),
                                                   "Instance:mesh_draw_commands"))
-                continue;
+                return false;
             if (textured && !detail::RecordBufferReadUse(cmd, texture_bindings_->GetResourceIdentity(),
                                                          "Instance:texture_binding"))
-                continue;
+                return false;
 
             vk::BufferBorrow instance_borrow = buffer_manager_->BorrowDeviceBuffer(instance_handle);
             if (!instance_borrow)
-                continue;
+                return false;
             auto record_consumer_read = [cmd](const vk::ResourceIdentity &identity,
                                                const char *what) -> bool
             {
@@ -3450,26 +3589,32 @@ namespace hgl::ecs
             vk::BufferBorrow indirect_borrow;
             if (indirect_draw)
             {
+                if (proxy_promised
+                 && injected_fault == GpuIndirectRecordFault::IndirectCommandUse)
+                    return false;
                 indirect_borrow = buffer_manager_->BorrowDeviceBuffer(draw_source.indirect_buffer);
                 if (!indirect_borrow
                  || !record_consumer_read(indirect_borrow->GetResourceIdentity(),
                                           "Instance:gpu_indirect_commands"))
-                    continue;
+                    return false;
             }
             if (indirect_draw)
             {
+                if (proxy_promised
+                 && injected_fault == GpuIndirectRecordFault::ProxyRowUse)
+                    return false;
                 if (!record_consumer_read(instance_borrow->GetResourceIdentity(),
                                           "Instance:gpu_proxy_rows"))
-                    continue;
+                    return false;
             }
             else if (!detail::RecordBufferReadUse(cmd, instance_borrow->GetResourceIdentity(),
                                                   "Instance:transform_buffer"))
-                continue;
+                return false;
 
             const bool requires_material_rows = card_layer_pass
                 || (!shadow_pass && ReadShadowState(record).shadow_receive);
             if (indirect_draw && requires_material_rows)
-                continue;
+                return false;
             if (requires_material_rows
              && (record.material_rows_addr[pass_kind] == 0u
               || !record.material_rows_slots[pass_kind].IsValid()))
@@ -3479,7 +3624,7 @@ namespace hgl::ecs
                     record.warned_shadow_unsupported = true;
                     MLogErrorF(ECSInstance,"[InstanceRenderPipeline] 批次 {} 缺少材质 owner 行，跳过绘制", i);
                 }
-                continue;
+                return false;
             }
             vk::BufferBorrow material_rows_borrow;
             if (record.material_rows_slots[pass_kind].IsValid())
@@ -3489,19 +3634,19 @@ namespace hgl::ecs
                 if (!material_rows_borrow
                  || !detail::RecordBufferReadUse(cmd, material_rows_borrow->GetResourceIdentity(),
                                                  "Instance:material_owner_rows"))
-                    continue;
+                    return false;
             }
             if (pass_kind == kInstancePassCardLayer2
              && !RecordShadowAttachmentUse(cmd, card_layer_input_owner_texture_,
                                            vk::ResourceUsage::Read).Ok())
-                continue;
+                return false;
 
             VkBuffer indirect_vk = VK_NULL_HANDLE;
             if (indirect_draw)
             {
                 indirect_vk = buffer_manager_->GetDeviceVkBuffer(draw_source.indirect_buffer);
                 if (indirect_vk == VK_NULL_HANDLE)
-                    continue;
+                    return false;
             }
 
             cmd->BindPipeline(draw_pipeline);
@@ -3543,18 +3688,28 @@ namespace hgl::ecs
                     draw_source.indirect_offset,
                     draw_source.indirect_command_count,
                     sizeof(VkDrawMeshTasksIndirectCommandEXT));
-                continue;
+                return true;
             }
 
             const uint32_t instance_count = draw_source.instance_count;
             if (instance_count == 0u)
-                continue;
+                return false;
 
             // VertexPassthrough topology: up to 192 vertices per workgroup.
             const uint32_t vertex_count = static_cast<uint32_t>(geometry->GetVertexCount());
             const uint32_t groups_x = (vertex_count + 191u) / 192u;
             cmd->DrawMeshTasks(groups_x, instance_count, 1u);
+            return true;
+            }();
+            if (!recorded)
+            {
+                if (proxy_promised)
+                    return FailProxyRecord(record, pass_kind, render_frame_serial,
+                                           "post-qualification proxy recording rejected");
+                continue;
+            }
         }
+        return true;
     }
 
     void InstanceRenderPipeline::Shutdown()

@@ -42,6 +42,10 @@ namespace hgl::ecs
         /// @param cmd: render command buffer (inside open render pass)
         virtual void Render(vk::RenderCmdBuffer* cmd) = 0;
 
+        /// Fail-able draw record entry for managed passes. Pipelines that cannot
+        /// close a promised GPU draw return false and abort the frame transaction.
+        virtual bool RenderChecked(vk::RenderCmdBuffer* cmd) { Render(cmd); return true; }
+
         /// Shutdown and cleanup thread-local resources
         virtual void Shutdown() {}
 

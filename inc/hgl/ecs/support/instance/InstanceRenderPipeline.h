@@ -164,6 +164,34 @@ namespace hgl::ecs
             uint32_t entity_index = 0u;
         };
 
+        /// Sealed during build before model expansion consumes the drawable
+        /// qualification. Any render-stage rejection of a valid preparation is
+        /// a transitive failure, never an ordinary empty-batch skip.
+        struct PreparedProxyDraw
+        {
+            bool valid = false;
+            GPUCullSystem *cull = nullptr;
+            uint32_t cull_pass = 0u;
+            uint32_t entity_index = 0u;
+            uint32_t command_slot = 0u;
+            uint32_t command_count = 0u;
+            uint32_t rows_per_segment = 0u;
+            uint32_t draw_version = 0u;
+            uint64_t source_generation = 0u;
+            uint64_t topology_generation = 0u;
+            uint64_t frame_serial = 0u;
+        };
+
+        enum class GpuIndirectRecordFault : uint8_t
+        {
+            None = 0,
+            BeforeRenderingUse,
+            PipelineBinding,
+            SegmentCommandUse,
+            ProxyRowUse,
+            IndirectCommandUse,
+        };
+
         struct BatchRecord
         {
             scene::InstanceBatch batch;
@@ -189,6 +217,9 @@ namespace hgl::ecs
             BufferHandle compact_slots[scene::InstanceBatch::kGPURingSlotCount]{};
             scene::InstanceDrawSourceView draw_source{};
             GpuIndirectSourceBinding gpu_indirect_binding{};
+            PreparedProxyDraw prepared_proxy_draw[kPassKindCount]{};
+            bool gpu_proxy_qualified[kPassKindCount]{};
+            uint64_t gpu_fallback_hold_serial = 0u;
             uint32_t gpu_command_slot[kPassKindCount]{};
             uint32_t gpu_command_count[kPassKindCount]{};
             uint64_t gpu_source_generation[kPassKindCount]{};
@@ -300,6 +331,9 @@ namespace hgl::ecs
         ::hgl::mtl::MaterialPipelineConfig pipeline_config_{};
         static constexpr uint32_t kMaxGpuSegmentCommands = kMaxInstanceBatches;
         vk::Buffer *gpu_segment_commands_ = nullptr;
+        GpuIndirectRecordFault diagnostic_gpu_record_fault_ = GpuIndirectRecordFault::None;
+        bool FailProxyRecord(BatchRecord &record, uint32_t pass_kind,
+                             uint64_t frame_serial, const char *reason);
         static constexpr uint32_t kTransformModeCount = 10u;
         UnorderedMap<InstanceProgramKey, ModeResources, InstanceProgramKeyHash> programs_;
         UnorderedMap<InstancePipelineKey, PipelineEntry, InstancePipelineKeyHash> pipelines_;
@@ -466,6 +500,15 @@ namespace hgl::ecs
         /// Records compute→indirect/shader-read barriers outside the dynamic
         /// rendering scope for live managed GPU indirect batches of the current pass.
         bool RecordGpuIndirectBeforeRendering(vk::RenderCmdBuffer *cmd);
+        bool RenderChecked(vk::RenderCmdBuffer *cmd) override;
+        bool RenderManaged(vk::RenderCmdBuffer *cmd);
+        /// Diagnostic-only one-shot injection for late proxy record failures.
+        /// Tests use it after qualification to verify the frame is not submitted.
+        void InjectNextGpuIndirectRecordFault(GpuIndirectRecordFault fault)
+        {
+            diagnostic_gpu_record_fault_ = fault;
+        }
+        bool GetPreparedProxyDraw(uint32_t batch_index, PreparedProxyDraw &out) const;
 
         void SetBatchEnabled(uint32_t index, bool enabled);
         /// Configure the scene element's shadow representation. Invalid configs

@@ -84,6 +84,9 @@ namespace hgl::ecs
         /// P3：托管帧嵌套深度（0=无活动帧；1=最外层主帧；>1=CSM/离屏嵌套帧）。
         /// 仅最外层分配 epoch/PrepareFrame/收口外层帧上下文。
         uint32_t managed_frame_depth = 0u;
+        /// Per nesting level record-closure failure flag. Once set, the frame
+        /// is aborted instead of submitting a partially recorded command buffer.
+        ValueArray<uint8_t> managed_record_failure_stack_;
         /// P3：嵌套帧令牌栈——Begin 压入外层令牌，End 弹栈恢复，保证作用域配对。
         ValueArray<uint64_t> snapshot_token_stack;
         /// 上一次冻结失败的稳定原因；只在原因变化时告警，避免逐帧刷屏。
@@ -200,7 +203,12 @@ namespace hgl::ecs
         void MergeSchedulerAdvisoryLeases();
 
         void RecordPreparedRenderPhaseRange(ExecutionPhase minPhase, ExecutionPhase maxPhase, float deltaTime, bool submit_transforms = true, const char *log_prefix = nullptr);
-        void RenderDrawOnly(vk::RenderCmdBuffer *cmd, float deltaTime);
+        /// Marks the current managed frame as failed after a draw was promised.
+        /// The recorder stops further systems and EndManagedRenderFrame discards
+        /// the frame instead of submitting a missing-proxy combination.
+        void NoteManagedGraphicsRecordFailure(const char *reason);
+        bool HasManagedGraphicsRecordFailure() const;
+        bool RenderDrawOnly(vk::RenderCmdBuffer *cmd, float deltaTime);
         bool ExecuteScheduledGraphicsPass(const char *name,
                                           FramePassScheduler::GraphicsRecordFn record,
                                           void *user_data);

@@ -1490,6 +1490,73 @@ int main()
                                         ok = Check(count_red(prep_ok_rb) > 64u,
                                                "E3 restored graphics preparation republishes indirect takeover") && ok;
 
+                                        // E5: a record-stage failure after the drawable qualification
+                                        // and model expansion must abort the frame instead of submitting
+                                        // a missing-proxy half-frame. The next frame falls back to model.
+                                        {
+                                            auto run_late_failure = [&](InstanceRenderPipeline::GpuIndirectRecordFault fault,
+                                                                        const char *label) -> bool
+                                            {
+                                                Readback ready_rb;
+                                                if (!RenderOnceAndRead(world, camera, target, ready_rb)
+                                                 || count_red(ready_rb) <= 64u)
+                                                    return false;
+                                                InstanceRenderPipeline::PreparedProxyDraw sealed{};
+                                                GPUCullSystem::ModelBatchGpuDrawSource source_before{};
+                                                const bool sealed_before = pipeline->GetPreparedProxyDraw(e1_batch, sealed)
+                                                    && sealed.valid
+                                                    && e1_cull->GetModelBatchGpuDrawSource(
+                                                        0u, static_cast<uint32_t>(batch_eid.index), source_before);
+                                                const vk::GpuSubmissionToken token_before =
+                                                    target->GetLastQueueSubmission();
+                                                TargetPassRequest e5_req{};
+                                                e5_req.target = target;
+                                                e5_req.camera = camera;
+                                                e5_req.delta_time = 0.016f;
+                                                e5_req.use_target_clear = false;
+                                                e5_req.clear = Color4f(0.0f, 0.0f, 0.0f, 1.0f);
+                                                camera->matrix_dirty = true;
+                                                pipeline->InjectNextGpuIndirectRecordFault(fault);
+                                                const bool failed_frame_ok = world->RenderTo(e5_req);
+                                                GPUCullSystem::ModelBatchGpuDrawSource source_after{};
+                                                InstanceRenderPipeline::PreparedProxyDraw cleared{};
+                                                const bool revoked =
+                                                    !e1_cull->GetModelBatchGpuDrawSource(
+                                                        0u, static_cast<uint32_t>(batch_eid.index), source_after)
+                                                    && !pipeline->GetPreparedProxyDraw(e1_batch, cleared);
+                                                const vk::GpuSubmissionToken token_after =
+                                                    target->GetLastQueueSubmission();
+                                                const bool no_submit =
+                                                    token_before.submit_serial == token_after.submit_serial
+                                                    && token_before.queue_instance == token_after.queue_instance;
+                                                Readback next_rb;
+                                                const bool next_frame_ok = RenderOnceAndRead(world, camera, target, next_rb);
+                                                const uint32_t next_red = count_red(next_rb);
+                                                const uint32_t next_lit = CountLit(next_rb);
+                                                const uint32_t next_depth = CountValidDepth(next_rb);
+                                                GLogInfo("[ImpostorGpuBatchGPU] e5 %s sealed=%u failed_frame=%u revoked=%u no_submit=%u next_red=%u next_lit=%u next_depth=%u",
+                                                         label ? label : "?", sealed_before ? 1u : 0u,
+                                                         failed_frame_ok ? 1u : 0u,
+                                                         revoked ? 1u : 0u, no_submit ? 1u : 0u,
+                                                         next_red, next_lit, next_depth);
+                                                return Check(sealed_before && !failed_frame_ok && revoked
+                                                          && no_submit && next_frame_ok
+                                                          && next_red == 0u && next_lit > 0u && next_depth > 0u,
+                                                             label);
+                                            };
+                                            ok = run_late_failure(
+                                                     InstanceRenderPipeline::GpuIndirectRecordFault::ProxyRowUse,
+                                                     "E5 late proxy row/use failure aborts frame and next frame restores model") && ok;
+                                            ok = run_late_failure(
+                                                     InstanceRenderPipeline::GpuIndirectRecordFault::BeforeRenderingUse,
+                                                     "E5 before-rendering proxy use failure aborts frame and next frame restores model") && ok;
+                                            Readback e5_restore_rb;
+                                            ok = ok && RenderOnceAndRead(world, camera, target, e5_restore_rb);
+                                            GLogInfo("[ImpostorGpuBatchGPU] e5 restore red=%u", count_red(e5_restore_rb));
+                                            ok = Check(count_red(e5_restore_rb) > 64u,
+                                                   "E5 diagnostic proxy resumes after fallback hold") && ok;
+                                        }
+
                                         ok = Check(!pipeline->BindBatchGpuIndirectSource(
                                                 e1_batch, e1_cull, GPUCullSystem::kArenaPasses + 1u,
                                                 static_cast<uint32_t>(batch_eid.index))

@@ -242,7 +242,7 @@ namespace hgl::ecs
                                                          draw->delta_time,
                                                          false,
                                                          "[WorldRenderRunner::RenderDrawOnly]");
-            return true;
+            return !draw->runner->HasManagedGraphicsRecordFailure();
         }
 
         struct ScheduledPrimitivePassSetup
@@ -690,6 +690,21 @@ namespace hgl::ecs
         }
     }
 
+    void WorldRenderRunner::NoteManagedGraphicsRecordFailure(const char *reason)
+    {
+        const int n = managed_record_failure_stack_.GetCount();
+        if (n > 0)
+            managed_record_failure_stack_[n - 1] = 1u;
+        MLogErrorF(ECSRender, "[WorldRenderRunner] Managed graphics record closure failed: {}",
+                   reason ? reason : "unspecified");
+    }
+
+    bool WorldRenderRunner::HasManagedGraphicsRecordFailure() const
+    {
+        const int n = managed_record_failure_stack_.GetCount();
+        return n > 0 && managed_record_failure_stack_[n - 1] != 0u;
+    }
+
     void WorldRenderRunner::AbortPreparedFrame()
     {
         // 最外层入口提前退出：中止已 PrepareFrame 的外层帧上下文（未起帧时 AbortFrame 自noop）。
@@ -697,12 +712,18 @@ namespace hgl::ecs
         if (managed_frame_depth == 1)
             vk::DebugSnapshotGPU::AbortFrame(GetRenderDiagnosticWorldID(), capture_epoch_id);
 #endif
+        const int failure_levels = managed_record_failure_stack_.GetCount();
+        if (failure_levels > 0)
+            managed_record_failure_stack_.Delete(failure_levels - 1, 1);
         if (managed_frame_depth > 0)
             --managed_frame_depth;
     }
 
     void WorldRenderRunner::FinishManagedFrame(bool success)
     {
+        const int failure_levels = managed_record_failure_stack_.GetCount();
+        if (failure_levels > 0)
+            managed_record_failure_stack_.Delete(failure_levels - 1, 1);
 #if ULRE_ENABLE_DEBUG_BRIDGE
         // 弹栈恢复外层作用域令牌（嵌套帧结束后外层继续持有自己的令牌）。
         const int n = snapshot_token_stack.GetCount();
@@ -750,6 +771,7 @@ namespace hgl::ecs
             capture_epoch_id = NextCaptureEpochID();
 #endif
         ++managed_frame_depth;
+        managed_record_failure_stack_.Add(0u);
 
         // R2 安全网：上一帧若未走到发布点（异常提前退出），残留 pending 视同
         // 未提交——丢弃并作废被触及的跨帧状态，绝不把它当前提带进新帧。
@@ -854,6 +876,8 @@ namespace hgl::ecs
 
     bool WorldRenderRunner::EndManagedRenderFrame(float deltaTime)
     {
+        const bool record_closure_failed = HasManagedGraphicsRecordFailure();
+
         if (!render_core)
         {
             // 没有 render_core 也结束了这个托管帧：解除冻结，避免快照跨帧残留。
@@ -876,7 +900,7 @@ namespace hgl::ecs
         // 帧边界契约的收尾：本帧快照到此失效，下一次 BeginManagedRenderFrame 重新冻结。
         fixed_path_snapshot.frozen = false;
 
-        if (!ended)
+        if (!ended || record_closure_failed)
         {
             // Recording aborted before submit: revoke every GPU-consumable
             // qualification published during this frame so no stale proxy
@@ -917,25 +941,29 @@ namespace hgl::ecs
             {
                 MLogErrorF(ECSRender,"[WorldRenderRunner] SubmitFrameToRenderTarget FAILED");
             }
+            // 队列接受与 present 成功分离：present 失败不能否定 GPU 已提交事实。
+            const bool queue_accepted =
+                queue_submit == vk::SyncSubmitStatus::Submitted ? true :
+                (queue_submit == vk::SyncSubmitStatus::Failed
+                 || queue_submit == vk::SyncSubmitStatus::NotSubmitted) ? false : submitted;
             if (auto cull_system = context->GetSystem<GPUCullSystem>())
             {
-                if (queue_submit == vk::SyncSubmitStatus::Submitted && context->Environment().GetRenderTarget()
+                if (queue_accepted && context->Environment().GetRenderTarget()
                  && context->Environment().GetRenderTarget()->GetLastQueueSubmission().IsValid())
                     cull_system->CommitModelBatchDemandFeedbackSubmitted(
                         context->Environment().GetRenderTarget()->GetLastQueueSubmission());
                 else
                     cull_system->CancelModelBatchDemandFeedbackSubmission();
-                cull_system->NotifyMainCullSubmitted(submitted);
-                if(submitted)
+                cull_system->NotifyMainCullSubmitted(queue_accepted);
+                if(queue_accepted)
                     cull_system->NotifyDepthRendered();
 #if ULRE_ENABLE_DEBUG_BRIDGE
                 cull_system->ProcessCullDiagnosticCapture(
                     render_frame_cache.frame_serial,
                     GetRenderDiagnosticWorldID(),
-                    submitted);
+                    queue_accepted);
                 // P4：主视图 inline 剔除读回在真实提交后发布，flag 取队列提交结果。
-                cull_system->PublishMainCullDiagnostics(
-                    queue_submit == vk::SyncSubmitStatus::Submitted);
+                cull_system->PublishMainCullDiagnostics(queue_accepted);
 #endif
             }
         }
@@ -1182,10 +1210,10 @@ namespace hgl::ecs
         RunRenderSystemsInRange(minPhase, maxPhase, deltaTime);
     }
 
-    void WorldRenderRunner::RenderDrawOnly(vk::RenderCmdBuffer* cmd, float deltaTime)
+    bool WorldRenderRunner::RenderDrawOnly(vk::RenderCmdBuffer* cmd, float deltaTime)
     {
         if (!context || !context->IsActive())
-            return;
+            return false;
 
         if (!current_render_cmd && cmd)
             current_render_cmd = cmd;
@@ -1195,12 +1223,14 @@ namespace hgl::ecs
         const char *pass_name = (frame_render_options.pass_name && frame_render_options.pass_name[0])
             ? frame_render_options.pass_name
             : "ForwardPass";
-        if(!ExecuteScheduledMainFrame(pass_name,RecordDrawOnlyPass,
-                                      &draw_context,deltaTime))
-            MLogErrorF(ECSRender,"[WorldRenderRunner::RenderDrawOnly] scheduled {} failed", pass_name);
+        const bool ok = ExecuteScheduledMainFrame(pass_name,RecordDrawOnlyPass,
+                                                  &draw_context,deltaTime);
+        if(!ok)
+            NoteManagedGraphicsRecordFailure("RenderDrawOnly scheduled pass failed");
 
         if (current_render_cmd == cmd)
             current_render_cmd = nullptr;
+        return ok && !HasManagedGraphicsRecordFailure();
     }
 
     void WorldRenderRunner::MergeSchedulerAdvisoryLeases()
@@ -1379,6 +1409,7 @@ namespace hgl::ecs
         }
         if(!pass_ok || !render_core->CompleteScheduledRenderPass(&frame_render_options))
         {
+            NoteManagedGraphicsRecordFailure("FramePassScheduler failed for scheduled pass");
             MLogErrorF(ECSRender,"[WorldRenderRunner] FramePassScheduler failed for pass '{}'",name);
             return false;
         }
@@ -1969,14 +2000,18 @@ namespace hgl::ecs
 
             const uint64_t probe_draw_start = (probe_t0 != 0) ? PrepassTimingNow() : 0;
 
+            bool draw_ok = false;
             if (shadow_uses_ok)
-                RenderDrawOnly(render_core->GetRenderCmd(), req.delta_time);
+                draw_ok = RenderDrawOnly(render_core->GetRenderCmd(), req.delta_time);
+            else
+                NoteManagedGraphicsRecordFailure("shadow attachment uses refused");
 
             if (probe_draw_start != 0)
                 probe_draw_ns = PrepassTimingNow() - probe_draw_start;
 
             const uint64_t probe_submit_start = (probe_t0 != 0) ? PrepassTimingNow() : 0;
-            ok = EndManagedRenderFrame(req.delta_time);
+            const bool frame_ok = EndManagedRenderFrame(req.delta_time);
+            ok = draw_ok && frame_ok;
             if (probe_submit_start != 0)
                 probe_submit_ns = PrepassTimingNow() - probe_submit_start;
         }
@@ -2518,6 +2553,9 @@ namespace hgl::ecs
                 else
                     entry.system->Render(current_render_cmd, deltaTime);
             }
+
+            if(HasManagedGraphicsRecordFailure())
+                break;
         }
 
         if (device)
