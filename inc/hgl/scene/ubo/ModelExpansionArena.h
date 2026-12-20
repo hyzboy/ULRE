@@ -237,9 +237,19 @@ namespace hgl::scene
         uint32_t reserved1 = 0u;
         uint32_t reserved2 = 0u;
         uint32_t reserved3 = 0u;
+        /// Explicit observer input for classification: never reverse a combined VP.
+        float view_position[4] = {};
+        float view_forward[4] = {};
+        uint32_t view_projection_type = 0u; ///< 0 perspective, 1 orthographic
+        uint32_t reserved4 = 0u;
+        uint32_t reserved5 = 0u;
+        uint32_t reserved6 = 0u;
     };
-    static_assert(sizeof(ModelBatchClassifyParams) == 272 && alignof(ModelBatchClassifyParams) == 16,
-                  "ModelBatchClassifyParams ABI must remain 16B aligned and 272 bytes");
+    static_assert(sizeof(ModelBatchClassifyParams) == 320 && alignof(ModelBatchClassifyParams) == 16,
+                  "ModelBatchClassifyParams ABI must remain 16B aligned and 320 bytes");
+    static_assert(offsetof(ModelBatchClassifyParams, view_position) == 272u);
+    static_assert(offsetof(ModelBatchClassifyParams, view_forward) == 288u);
+    static_assert(offsetof(ModelBatchClassifyParams, view_projection_type) == 304u);
     static_assert(sizeof(ModelExpansionArena) == 144, "ModelExpansionArena must be 144 bytes");
     static_assert(offsetof(ModelExpansionArena, cluster_lod_early_addr) == 96);
     static_assert(offsetof(ModelExpansionArena, cluster_lod_late_addr) == 104);

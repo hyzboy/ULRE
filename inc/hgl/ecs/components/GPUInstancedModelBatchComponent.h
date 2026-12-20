@@ -130,6 +130,8 @@ namespace hgl::ecs
         /// 目标层未就绪时是否允许在最大角度内近似选择最近就绪层（默认关闭回退模型）。
         bool impostor_allow_approximate_views = false;
         float impostor_missing_view_max_angle_deg = 35.0f;
+        /// Local pivot subtracted from anchored proxy framing; zero preserves prior placement.
+        math::Vector3f impostor_local_anchor{0.0f, 0.0f, 0.0f};
         /// 远处世界尺寸 Impostor 独立投影；不支持或失败时整个批次回退真实模型。
         bool impostor_cast_shadow = true;
 

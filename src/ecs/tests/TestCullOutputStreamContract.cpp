@@ -202,8 +202,11 @@ int main()
             && static_cast<uint32_t>(hgl::scene::ModelBatchDecisionState::Model)==0u
             && static_cast<uint32_t>(hgl::scene::ModelBatchDecisionState::Impostor)==2u
             && hgl::scene::ModelBatchClassifyParams{}.layout_version==1u
-            && sizeof(hgl::scene::ModelBatchClassifyParams)==272u
+            && sizeof(hgl::scene::ModelBatchClassifyParams)==320u
             && alignof(hgl::scene::ModelBatchClassifyParams)==16u
+            && offsetof(hgl::scene::ModelBatchClassifyParams,view_position)==272u
+            && offsetof(hgl::scene::ModelBatchClassifyParams,view_forward)==288u
+            && offsetof(hgl::scene::ModelBatchClassifyParams,view_projection_type)==304u
             && offsetof(hgl::scene::ModelBatchClassifyParams,view_projection)==64u
             && offsetof(hgl::scene::ModelBatchClassifyParams,instance_count)==176u
             && offsetof(hgl::scene::ModelBatchClassifyParams,topology_generation)==216u

@@ -696,10 +696,6 @@ namespace hgl::ecs
                     params.bounds_max[1] = b.max.y;
                     params.bounds_max[2] = b.max.z;
                     params.bounds_max[3] = 1.0f;
-                    params.anchor[0] = (b.min.x + b.max.x) * 0.5f;
-                    params.anchor[1] = (b.min.y + b.max.y) * 0.5f;
-                    params.anchor[2] = (b.min.z + b.max.z) * 0.5f;
-                    params.anchor[3] = 1.0f;
                     bounds_ready = true;
                 }
                 else if (auto *registry = graphics ? graphics->GetGlobalSSBOBufferRegistry() : nullptr)
@@ -717,13 +713,16 @@ namespace hgl::ecs
                         params.bounds_max[1] = c.y + e.y;
                         params.bounds_max[2] = c.z + e.z;
                         params.bounds_max[3] = 1.0f;
-                        params.anchor[0] = c.x;
-                        params.anchor[1] = c.y;
-                        params.anchor[2] = c.z;
-                        params.anchor[3] = 1.0f;
                         bounds_ready = (e.x > 0.0f || e.y > 0.0f || e.z > 0.0f);
                     }
                 }
+                params.anchor[0] = batch->impostor_local_anchor.x;
+                params.anchor[1] = batch->impostor_local_anchor.y;
+                params.anchor[2] = batch->impostor_local_anchor.z;
+                params.anchor[3] = 1.0f;
+                const bool anchor_finite = std::isfinite(params.anchor[0])
+                    && std::isfinite(params.anchor[1]) && std::isfinite(params.anchor[2]);
+                bounds_ready = bounds_ready && anchor_finite;
                 params.flags = (bounds_ready ? 0u : scene::kModelBatchClassifyFlagBoundsMissing)
                              | (batch->enable_dither_crossfade
                                     ? scene::kModelBatchClassifyFlagCrossfade : 0u)
@@ -731,6 +730,15 @@ namespace hgl::ecs
                                     ? scene::kModelBatchClassifyFlagNearestReady : 0u);
                 std::memcpy(params.view_projection, &view_projection,
                             sizeof(params.view_projection));
+                params.view_position[0] = billboard_camera.position.x;
+                params.view_position[1] = billboard_camera.position.y;
+                params.view_position[2] = billboard_camera.position.z;
+                params.view_position[3] = 1.0f;
+                params.view_forward[0] = billboard_camera.forward.x;
+                params.view_forward[1] = billboard_camera.forward.y;
+                params.view_forward[2] = billboard_camera.forward.z;
+                params.view_forward[3] = 0.0f;
+                params.view_projection_type = billboard_camera.orthographic ? 1u : 0u;
                 params.matrix_addr = matrix_addr;
                 params.instance_count = count;
                 params.state_capacity = count;

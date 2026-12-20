@@ -1505,6 +1505,208 @@ int main()
                                             }
                                             if (multi_entity)
                                                 world->DestroyEntity(multi_entity->GetEntityID());
+
+                                            // D5a: explicit view input and conservative proxy/model geometry.
+                                            if (probe_cull && external_matrices)
+                                            {
+                                                const glm::mat4 vp_now =
+                                                    camera->camera_info.projection * camera->camera_info.view;
+                                                auto reset_matrices = [&]()
+                                                {
+                                                    if (void *mapped = external_matrices->Map(0u, bytes))
+                                                    {
+                                                        memcpy(mapped, matrices, sizeof(matrices));
+                                                        external_matrices->Unmap();
+                                                    }
+                                                    batch->device_matrices = external_matrices;
+                                                    batch->device_instance_count = 2u;
+                                                };
+                                                reset_matrices();
+
+                                                // Eccentric non-zero bounds center must keep the proxy
+                                                // anchored at the same local placement as CPU framing.
+                                                scene::ssbo::ModelTemplateRow d5_tpl = auto_orig;
+                                                d5_tpl.local_bound_center_radius = math::Vector4f(0.0f, 0.0f, 4.0f, 1.7f);
+                                                d5_tpl.local_bound_extents = math::Vector4f(1.0f, 1.0f, 1.0f, 0.0f);
+                                                ok = Check(ssbo_registry->Write(
+                                                    scene::GlobalSSBOType::ModelTemplatePool, template_id, d5_tpl),
+                                                    "D5a eccentric bounds write") && ok;
+                                                Readback d5_bounds_rb;
+                                                ok = ok && RenderAndRead(world, camera, target, d5_bounds_rb);
+                                                scene::ModelBatchDecision d5_bounds_dec{};
+                                                scene::ModelBatchExtensionDesc d5_bounds_ext{};
+                                                const bool d5_bounds_read = read_auto_decision(d5_bounds_dec, d5_bounds_ext);
+                                                const scene::impostor::ImpostorBounds d5_bounds{
+                                                    glm::vec3(-1.0f, -1.0f, 3.0f),
+                                                    glm::vec3( 1.0f,  1.0f, 5.0f) };
+                                                float d5_ref_ratio = -1.0f;
+                                                const bool d5_ref_ok = hgl::ecs::ComputeImpostorScreenRatio(
+                                                    d5_bounds, matrices[0], vp_now, kSize, kSize, d5_ref_ratio);
+                                                GLogInfo("[ImpostorGpuBatchGPU] d5a bounds state=%u reason=%u ratio=%.5f ref=%.5f pixels=%u",
+                                                         d5_bounds_dec.state, d5_bounds_dec.reason,
+                                                         d5_bounds_dec.screen_ratio, d5_ref_ratio, CountLit(d5_bounds_rb));
+                                                ok = Check(d5_bounds_read && d5_ref_ok
+                                                        && d5_bounds_dec.state != static_cast<uint32_t>(scene::ModelBatchDecisionState::Hidden)
+                                                        && fabsf(d5_bounds_dec.screen_ratio - d5_ref_ratio) < 1.0e-3f,
+                                                           "D5a nonzero bounds center matches CPU anchored screen ratio") && ok;
+
+                                                // Model AABB entirely outside the frustum, proxy envelope inside.
+                                                scene::ssbo::ModelTemplateRow d5_center = auto_orig;
+                                                d5_center.local_bound_center_radius = math::Vector4f(0.0f, 0.0f, 0.0f, 1.7f);
+                                                d5_center.local_bound_extents = math::Vector4f(1.0f, 1.0f, 1.0f, 0.0f);
+                                                ok = Check(ssbo_registry->Write(
+                                                    scene::GlobalSSBOType::ModelTemplatePool, template_id, d5_center),
+                                                    "D5a centered bounds write") && ok;
+                                                batch->impostor_local_anchor = math::Vector3f(0.0f, 0.0f, 0.0f);
+                                                glm::mat4 geo_matrices[2] = {
+                                                    glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 10.5f, 0.0f)),
+                                                    glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 10.5f, 0.0f)),
+                                                };
+                                                vk::Buffer *geo_buffer = device ? device->CreateBuffer(
+                                                    VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
+                                                        | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+                                                    bytes, bytes, BufferAllocPolicy::CPUVisible) : nullptr;
+                                                ok = Check(geo_buffer != nullptr, "D5a geometry matrix buffer") && ok;
+                                                if (geo_buffer)
+                                                {
+                                                    if (void *mapped = geo_buffer->Map(0u, bytes))
+                                                    {
+                                                        memcpy(mapped, geo_matrices, sizeof(geo_matrices));
+                                                        geo_buffer->Unmap();
+                                                    }
+                                                    batch->device_matrices = geo_buffer;
+                                                    batch->device_instance_count = 2u;
+                                                    Readback proxy_out_rb;
+                                                    ok = ok && RenderAndRead(world, camera, target, proxy_out_rb);
+                                                    scene::ModelBatchDecision proxy_dec{};
+                                                    scene::ModelBatchExtensionDesc proxy_ext{};
+                                                    const bool proxy_read = read_auto_decision(proxy_dec, proxy_ext);
+                                                    GLogInfo("[ImpostorGpuBatchGPU] d5a proxy-envelope state=%u reason=%u ratio=%.5f",
+                                                             proxy_dec.state, proxy_dec.reason, proxy_dec.screen_ratio);
+                                                    ok = Check(proxy_read
+                                                            && proxy_dec.state != static_cast<uint32_t>(scene::ModelBatchDecisionState::Hidden)
+                                                            && proxy_dec.reason != 1u,
+                                                               "D5a proxy envelope prevents culling model-only outside view") && ok;
+                                                    device->WaitIdle();
+                                                    BufferLifecycleAccess::Destroy(geo_buffer);
+                                                    geo_buffer = nullptr;
+                                                }
+                                                reset_matrices();
+
+                                                // Near-plane straddling box is uncertain: never Hidden.
+                                                glm::mat4 near_matrices[2] = {
+                                                    glm::translate(glm::mat4(1.0f), glm::vec3(19.5f, 0.0f, 0.0f)),
+                                                    glm::translate(glm::mat4(1.0f), glm::vec3(19.5f, 0.0f, 0.0f)),
+                                                };
+                                                vk::Buffer *near_buffer = device ? device->CreateBuffer(
+                                                    VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
+                                                        | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+                                                    bytes, bytes, BufferAllocPolicy::CPUVisible) : nullptr;
+                                                ok = Check(near_buffer != nullptr, "D5a near-plane matrix buffer") && ok;
+                                                if (near_buffer)
+                                                {
+                                                    if (void *mapped = near_buffer->Map(0u, bytes))
+                                                    {
+                                                        memcpy(mapped, near_matrices, sizeof(near_matrices));
+                                                        near_buffer->Unmap();
+                                                    }
+                                                    batch->device_matrices = near_buffer;
+                                                    batch->device_instance_count = 2u;
+                                                    Readback near_rb;
+                                                    ok = ok && RenderAndRead(world, camera, target, near_rb);
+                                                    scene::ModelBatchDecision near_dec{};
+                                                    scene::ModelBatchExtensionDesc near_ext{};
+                                                    const bool near_read = read_auto_decision(near_dec, near_ext);
+                                                    GLogInfo("[ImpostorGpuBatchGPU] d5a near-straddle state=%u reason=%u ratio=%.5f",
+                                                             near_dec.state, near_dec.reason, near_dec.screen_ratio);
+                                                    ok = Check(near_read
+                                                            && near_dec.state != static_cast<uint32_t>(scene::ModelBatchDecisionState::Hidden),
+                                                               "D5a near-plane straddling instance stays conservative") && ok;
+                                                    device->WaitIdle();
+                                                    BufferLifecycleAccess::Destroy(near_buffer);
+                                                    near_buffer = nullptr;
+                                                }
+                                                reset_matrices();
+
+                                                // Eccentric local anchor shifts ratio and row placement together.
+                                                batch->impostor_local_anchor = math::Vector3f(0.0f, 0.0f, 1.0f);
+                                                Readback anchor_rb;
+                                                ok = ok && RenderAndRead(world, camera, target, anchor_rb);
+                                                scene::ModelBatchDecision anchor_dec{};
+                                                scene::ModelBatchExtensionDesc anchor_ext{};
+                                                const bool anchor_read = read_auto_decision(anchor_dec, anchor_ext);
+                                                const glm::mat4 anchor_inv = glm::translate(
+                                                    glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, -1.0f));
+                                                float anchor_ref_ratio = -1.0f;
+                                                const scene::impostor::ImpostorBounds d5_center_bounds{
+                                                    glm::vec3(-1.0f), glm::vec3(1.0f) };
+                                                const bool anchor_ref_ok = hgl::ecs::ComputeImpostorScreenRatio(
+                                                    d5_center_bounds, matrices[0] * anchor_inv, vp_now, kSize, kSize, anchor_ref_ratio);
+                                                hgl::ecs::ModelBatchOutputReservation anchor_res{};
+                                                const bool anchor_res_ok = probe_cull->GetModelBatchGpuReservation(
+                                                    0u, static_cast<uint32_t>(batch_eid.index), anchor_res);
+                                                scene::ssbo::InstanceTransformRow anchor_row0{};
+                                                scene::ssbo::InstanceTransformRow anchor_row1{};
+                                                const bool anchor_rows_ok = probe_cull->ReadbackModelBatchRow(
+                                                        pslot, 0u, anchor_res.proxy_row_offset, anchor_row0)
+                                                    && probe_cull->ReadbackModelBatchRow(
+                                                        pslot, 0u, anchor_res.proxy_row_offset + 1u, anchor_row1);
+                                                const auto row_at_anchor = [](const scene::ssbo::InstanceTransformRow &r,
+                                                                               const glm::vec3 &center) -> bool
+                                                {
+                                                    return fabsf(r.position[0] - center.x) < 1.0e-3f
+                                                        && fabsf(r.position[1] - center.y) < 1.0e-3f
+                                                        && fabsf(r.position[2] - center.z) < 1.0e-3f;
+                                                };
+                                                GLogInfo("[ImpostorGpuBatchGPU] d5a anchor state=%u ratio=%.5f ref=%.5f rows_z=%.3f/%.3f",
+                                                         anchor_dec.state, anchor_dec.screen_ratio, anchor_ref_ratio,
+                                                         anchor_row0.position[2], anchor_row1.position[2]);
+                                                ok = Check(anchor_read && anchor_ref_ok && anchor_res_ok && anchor_rows_ok
+                                                        && anchor_dec.state == static_cast<uint32_t>(scene::ModelBatchDecisionState::Impostor)
+                                                        && fabsf(anchor_dec.screen_ratio - anchor_ref_ratio) < 1.0e-3f
+                                                        && row_at_anchor(anchor_row0, glm::vec3(0.0f, -2.2f, -1.0f))
+                                                        && row_at_anchor(anchor_row1, glm::vec3(0.0f,  2.2f, -1.0f)),
+                                                           "D5a eccentric anchor shifts ratio and rows consistently") && ok;
+                                                batch->impostor_local_anchor = math::Vector3f(0.0f, 0.0f, 0.0f);
+
+                                                // Orthographic direction comes from explicit forward, not inverse VP.
+                                                const glm::mat4 ortho_proj = math::OrthoMatrixReversedZ(
+                                                    -10.0f, 10.0f, -10.0f, 10.0f, 0.1f, 100.0f);
+                                                ConfigureCamera(camera, target, glm::vec3(20.0f, 0.0f, 0.0f),
+                                                    glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, 1.0f),
+                                                    glm::vec3(-1.0f, 0.0f, 0.0f), ortho_proj);
+                                                Readback ortho_rb;
+                                                ok = ok && RenderAndRead(world, camera, target, ortho_rb);
+                                                scene::ModelBatchDecision ortho_dec{};
+                                                scene::ModelBatchExtensionDesc ortho_ext{};
+                                                const bool ortho_read = read_auto_decision(ortho_dec, ortho_ext);
+                                                const scene::impostor::ImpostorBounds d5_ortho_bounds{
+                                                    glm::vec3(-1.0f), glm::vec3(1.0f) };
+                                                glm::vec3 ortho_dir(0.0f);
+                                                bool ortho_in_domain = false;
+                                                const bool ortho_dir_ok = scene::impostor::ComputeLocalViewDirection(
+                                                    matrices[0], glm::vec3(0.0f, -2.2f, 0.0f),
+                                                    glm::vec3(20.0f, 0.0f, 0.0f), true,
+                                                    glm::vec3(-1.0f, 0.0f, 0.0f), ortho_dir, ortho_in_domain);
+                                                scene::impostor::ImpostorViewSelection ortho_sel{};
+                                                const bool ortho_sel_ok = ortho_dir_ok && ortho_in_domain
+                                                    && scene::impostor::SelectImpostorView(auto_layout, ortho_dir,
+                                                        scene::impostor::ImpostorOutsidePolicy::FallbackToModel, ortho_sel);
+                                                GLogInfo("[ImpostorGpuBatchGPU] d5a ortho state=%u reason=%u layer=%u cpu=%u",
+                                                         ortho_dec.state, ortho_dec.reason,
+                                                         ortho_dec.primary_layer, ortho_sel.layer);
+                                                ok = Check(ortho_read && ortho_sel_ok
+                                                        && ortho_dec.state != static_cast<uint32_t>(scene::ModelBatchDecisionState::Hidden)
+                                                        && ortho_dec.reason != 4u
+                                                        && ortho_dec.primary_layer == ortho_sel.layer,
+                                                           "D5a orthographic explicit view selects CPU layer") && ok;
+                                                (void)d5_ortho_bounds;
+                                                ConfigureCamera(camera, target, glm::vec3(20.0f, 0.0f, 0.0f),
+                                                    glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, 1.0f),
+                                                    glm::vec3(-1.0f, 0.0f, 0.0f), projection);
+                                                Readback d5_restore_rb;
+                                                ok = ok && RenderAndRead(world, camera, target, d5_restore_rb);
+                                            }
                                         }
                                     }
                                 }

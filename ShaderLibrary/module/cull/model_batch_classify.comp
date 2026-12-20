@@ -123,13 +123,20 @@ void main()
         return;
     }
 
-    // Conservative local bounds: model AABB union the anchor point so an
-    // anchored proxy can never be culled while the model is still visible.
     const vec3 raw_mn = vec3(pb.params.bounds_min[0], pb.params.bounds_min[1], pb.params.bounds_min[2]);
     const vec3 raw_mx = vec3(pb.params.bounds_max[0], pb.params.bounds_max[1], pb.params.bounds_max[2]);
     const vec3 anchor = vec3(pb.params.anchor[0], pb.params.anchor[1], pb.params.anchor[2]);
-    const vec3 mn = min(raw_mn, anchor);
-    const vec3 mx = max(raw_mx, anchor);
+    const vec3 raw_half = max((raw_mx - raw_mn) * 0.5, vec3(0.0));
+    const vec3 bounds_center = (raw_mn + raw_mx) * 0.5;
+    // Every view framing square lies inside a sphere centered at the anchored
+    // bounds center with radius sqrt(2) * half_diag (including the 1.02 pad).
+    // Union its local AABB with the raw model AABB before any culling test.
+    const float proxy_radius = 1.02 * 1.4142135623730951 * length(raw_half);
+    const vec3 proxy_center = bounds_center - anchor;
+    const vec3 proxy_mn = proxy_center - vec3(proxy_radius);
+    const vec3 proxy_mx = proxy_center + vec3(proxy_radius);
+    const vec3 mn = min(raw_mn, proxy_mn);
+    const vec3 mx = max(raw_mx, proxy_mx);
 
     mat4 inst = mat4(1.0);
     if (pb.params.matrix_addr != 0ul)
@@ -219,18 +226,25 @@ void main()
         clip[c++] = vec4(vp0, vp1, vp2, vp3);
     }
 
-    bool outside = true;
-    bool left = true, right = true, bottom = true, top = true, nearp = true;
+    bool left = true, right = true, bottom = true, top = true;
+    bool below = true, above = true;
+    bool all_front = true, all_back = true;
     for (int k = 0; k < 8; ++k)
     {
         const vec4 v = clip[k];
+        all_front = all_front && (v.w > 1.0e-6);
+        all_back  = all_back  && (v.w < -1.0e-6);
         left   = left   && (v.x < -v.w);
         right  = right  && (v.x >  v.w);
         bottom = bottom && (v.y < -v.w);
         top    = top    && (v.y >  v.w);
-        nearp  = nearp  && (v.z < 0.0);
+        below  = below  && (v.z < 0.0);
+        above  = above  && (v.z >  v.w);
     }
-    outside = left || right || bottom || top || nearp;
+    // Straddling w=0 is uncertain; keep it visible and let per-instance proxy
+    // row validation decide. Both ZO orientations use the same clip region [0,w].
+    const bool outside = all_back
+        || (all_front && (left || right || bottom || top || below || above));
     if (outside)
     {
         ModelBatchDecisionData hidden;
@@ -341,29 +355,31 @@ void main()
                              pb.params.view_projection[10], pb.params.view_projection[11],
                              pb.params.view_projection[12], pb.params.view_projection[13],
                              pb.params.view_projection[14], pb.params.view_projection[15]);
-        const mat4 inv_vp = inverse(vp);
-        const vec3 bounds_center = (raw_mn + raw_mx) * 0.5;
-        const vec3 world_center = vec3(inst * vec4(bounds_center, 1.0));
-        const bool orthographic = abs(pb.params.view_projection[14]) < 1.0e-6;
+        const vec3 world_center = vec3(inst * vec4(bounds_center - anchor, 1.0));
+        const vec3 view_pos = vec3(pb.params.view_position[0], pb.params.view_position[1],
+                                   pb.params.view_position[2]);
+        const vec3 view_fwd_raw = vec3(pb.params.view_forward[0], pb.params.view_forward[1],
+                                       pb.params.view_forward[2]);
+        const float view_fwd_len = length(view_fwd_raw);
+        const bool view_finite = !isnan(view_pos.x) && !isnan(view_pos.y) && !isnan(view_pos.z)
+            && !isinf(view_pos.x) && !isinf(view_pos.y) && !isinf(view_pos.z)
+            && !isnan(view_fwd_len) && !isinf(view_fwd_len);
+        const bool projection_known = pb.params.view_projection_type <= 1u;
         vec3 world_dir = vec3(0.0);
         bool dir_ok = false;
-        if (orthographic)
+        if (view_finite && projection_known)
         {
-            const vec3 ortho_dir = vec3(inv_vp * vec4(0.0, 0.0, 1.0, 0.0));
-            const float ortho_len = length(ortho_dir);
-            if (ortho_len > 1.0e-8 && !isnan(ortho_len) && !isinf(ortho_len))
+            if (pb.params.view_projection_type == 1u)
             {
-                world_dir = ortho_dir / ortho_len;
-                dir_ok = true;
+                if (view_fwd_len > 1.0e-8)
+                {
+                    world_dir = -view_fwd_raw / view_fwd_len;
+                    dir_ok = true;
+                }
             }
-        }
-        else
-        {
-            const vec4 cam_h = inv_vp * vec4(0.0, 0.0, 1.0, 0.0);
-            if (abs(cam_h.w) > 1.0e-8)
+            else
             {
-                const vec3 cam_pos = cam_h.xyz / cam_h.w;
-                const vec3 delta = cam_pos - world_center;
+                const vec3 delta = view_pos - world_center;
                 const float delta_len = length(delta);
                 if (delta_len > 1.0e-8 && !isnan(delta_len) && !isinf(delta_len))
                 {
@@ -595,7 +611,7 @@ void main()
         ModelBatchViewMetaRef row_meta_ref =
             ModelBatchViewMetaRef(pb.params.view_meta_addr + 48ul);
         const ModelBatchViewMetaData pm = row_meta_ref.views[primary_layer];
-        const vec3 world_center = vec3(inst * vec4(pm.center_half.xyz, 1.0));
+        const vec3 world_center = vec3(inst * vec4(pm.center_half.xyz - anchor, 1.0));
         const vec3 wr_raw = linear * pm.right.xyz;
         const vec3 wu_raw = linear * pm.up.xyz;
         const vec3 wd_raw = linear * pm.direction.xyz;

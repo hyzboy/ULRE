@@ -65,6 +65,12 @@ struct ModelBatchClassifyParamsData
     uint reserved1;
     uint reserved2;
     uint reserved3;
+    float view_position[4];
+    float view_forward[4];
+    uint view_projection_type;
+    uint reserved4;
+    uint reserved5;
+    uint reserved6;
 };
 
 layout(buffer_reference, scalar, buffer_reference_align=16) buffer ModelBatchDecisionRef
