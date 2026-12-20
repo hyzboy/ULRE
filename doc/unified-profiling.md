@@ -40,6 +40,8 @@
 
 公共接口位于 `inc\hgl\core\ProfileContract.h`，仅依赖 HGL Core。`FrameKeySequence` 由采样协调器持有并串行发号；采样文件之间仍用各自运行元数据隔离。`ProfileRegistry` 由单一所有者冷路径注册，冻结并发布后才允许并发只读。`TestProfileContract` 独立于 ECS 与设备验证身份隔离和注册语义；嵌套区间计算、丢样和跨队列回填分别由后续实际实现验证。
 
+P2 策略入口位于 `inc\hgl\core\ProfilePolicy.h`：由显式策略或调试 Perf 通道产生默认值，帧首冻结为值快照。编译关闭时拒绝安装和采样；零记录预算显式关闭，记录数或帧窗口超限拒绝且保留上一版策略。模块、元素、阶段以稳定位掩码选择，帧范围为首尾包含，CPU/GPU/资源可独立开关；关闭采样仍不改变资源回收。
+
 ## 扩展与交付
 
 | 接入对象 | CPU 归因 | GPU 与业务计数 |

@@ -1,4 +1,5 @@
 #include <hgl/core/ProfileContract.h>
+#include <hgl/core/ProfilePolicy.h>
 #include <hgl/log/Log.h>
 
 using namespace hgl::profile;
@@ -68,11 +69,61 @@ namespace
                     "freeze permits idempotent lookup but prevents new definitions");
         return ok;
     }
+
+    bool TestPolicy()
+    {
+        ProfileControl::ClearOverride();
+        ProfilePolicy policy;
+        policy.level = ProfileLevel::Detailed;
+        policy.filter.module_mask = 1u << 3;
+        policy.filter.element_mask = 1u << 2;
+        policy.filter.stage_mask = 1u << 1;
+        policy.filter.frame_begin = 10;
+        policy.filter.frame_end = 20;
+        policy.budget.max_cpu_spans_per_frame = 32;
+        policy.budget.max_gpu_spans_per_frame = 8;
+        policy.budget.max_values_per_frame = 64;
+        policy.budget.max_pending_frames = 4;
+        policy.budget.max_history_frames = 16;
+        policy.dictionary_version = 7;
+
+        const bool set_ok = ProfileControl::SetPolicy(policy);
+        const ProfilePolicy frozen = ProfileControl::Freeze();
+        ProfilePolicy changed = policy;
+        changed.level = ProfileLevel::Summary;
+        const bool changed_ok = ProfileControl::SetPolicy(changed);
+        const ProfilePolicy next = ProfileControl::Freeze();
+        bool ok = Check(set_ok == ProfileControl::IsCompiled(), "unsupported builds reject policy installation");
+        ok &= Check((set_ok && changed_ok && frozen.dictionary_version == 7 &&
+                     next.level == ProfileLevel::Summary) || (!set_ok && frozen.dictionary_version == 0),
+                    "published policy changes only subsequent frames");
+        ok &= Check(ProfilePolicy{}.IsDisabled(), "Off policy is disabled");
+        ok &= Check(frozen.filter.AcceptsFrame(10) && frozen.filter.AcceptsFrame(20) &&
+                    !frozen.filter.AcceptsFrame(9) && !frozen.filter.AcceptsFrame(21),
+                    "frame filter is inclusive and ignores keys outside its range");
+        ok &= Check(ProfileFilter::AcceptsBit(policy.filter.element_mask, 2) &&
+                    !ProfileFilter::AcceptsBit(policy.filter.element_mask, 3),
+                    "module and element masks select stable IDs");
+        ok &= Check(policy.IsValid(), "bounded frame policy is valid");
+        ProfilePolicy disabled = policy;
+        disabled.budget = {};
+        ok &= Check(disabled.IsDisabled() && disabled.IsValid(), "zero record budget explicitly disables sampling");
+        ProfilePolicy oversized = policy;
+        oversized.budget.max_cpu_spans_per_frame = kProfileMaxRecordsPerFrame;
+        oversized.budget.max_gpu_spans_per_frame = 1;
+        ProfilePolicy invalid_filter = policy;
+        invalid_filter.filter.frame_begin = 21;
+        invalid_filter.filter.cpu = invalid_filter.filter.gpu = invalid_filter.filter.resource = false;
+        ok &= Check(!oversized.IsValid() && !invalid_filter.IsValid(), "overflow and empty filters are rejected");
+        ProfileControl::ClearOverride();
+        return ok;
+    }
 }
 
 int main()
 {
     const bool frame_ok = TestFrameIdentity();
     const bool registry_ok = TestRegistry();
-    return frame_ok && registry_ok ? 0 : 1;
+    const bool policy_ok = TestPolicy();
+    return frame_ok && registry_ok && policy_ok ? 0 : 1;
 }
