@@ -89,7 +89,8 @@ if (req.is_shadow_pass)
 }
 ```
 
-* 登记失败**只告警不阻断绘制**：用途账缺一条记录是证据缺口，不该让画面消失。
+* 登记失败记录一次性告警，同时经命令缓冲的必需失败路径**毒化本录制**：End/Queue
+  拒绝提交，避免下发挥霍缺账资源；下一帧重新录制。
 * `shadow_use_refused_logged_` 是每实例一次性闩，避免逐帧刷屏。
 * 登记先于绘制下发——下发即产生 GPU 写依赖。
 
@@ -108,13 +109,20 @@ if (req.is_shadow_pass)
 * **容量上限硬拒**：`SetUseSetCapacity(2)` 后第三个键返回
   `Blocked` / `use-capacity-exhausted`，既有槽位不受影响。
 * **登记后未提交不会悬挂**：命令缓冲下一次 `Begin()` 的 `ConfirmUseReset("cmd-begin")`
-  自然销账。
+  自然销账；录制期必需失败会毒化 End/Queue，丢弃后下一帧可重录。
+* **交换链录制失效（R1-E）**：`SwapchainRenderTarget::EndRender` 失败时
+  `IsRenderRecordingValid()` 为 false、立即确认丢弃并请求重建，未消费 acquire
+  拒绝再次 `NextFrame`；重建后恢复真实 acquire/record/submit/present。
+* **提交三态（R1-G）**：Present 失败但队列 `Submitted` 仍保留真实提交凭据与 CPU 已提交
+  状态；`Failed/Unknown` 冻结，不撤销未明预留、不猜完成。
 
 ## 4. 验证
 
 ### 4.1 真机用例 `TestShadowUsesGPU`（`src/ecs/tests/TestShadowUsesGPU.cpp`）
 
-真实 Vulkan 设备 + Khronos 校验层，**72 项断言全通过**，校验层零错误。
+真实 Vulkan 设备 + Khronos 校验层，**107 项断言全通过**，校验层零错误
+（覆盖 SH-1..SH-5、R1-D 毒化拒绝提交、R1-E 交换链首项/中途失败丢弃与重建恢复，
+以及 R1-H 队列提交成功但 Present 失败仍保留提交凭据与事实）。
 
 台架：`GraphicsContext` + 按生产路径构造 `RenderTargetManager`
 （`new RenderTargetManager(gc, observer, gc->GetTextureManager(), gc->GetRenderPassManager())`
@@ -132,7 +140,7 @@ if (req.is_shadow_pass)
    且不命中、既有槽不变。
 3. **颜色+深度**：真实颜色目标两键各命中 `Write`，`active == 2`。
 4. **提交-证明-收敛**：`BeginRender` → 登记 → 身份键等于 `GetUniqueID()` 且
-   `generation == 0` → 重复 Write 被拒 → `EndRender` → `SubmitDetailed` 取得有效凭据
+   `generation == 0` → 重复 Write 合并返回 `hold-reused`（同一持有/槽位/epoch） → `EndRender` → `SubmitDetailed` 取得有效凭据
    → `WaitProven` → `uses_active == 1`（在飞保活）→ `ReportCompletion`
    → `ConfirmUseReset` → `Clean()`；第二轮 strip 全新集合 `active == 0` 后再走一遍闭环。
 

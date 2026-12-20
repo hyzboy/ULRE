@@ -633,6 +633,30 @@ int main()
             Check(sc_res.IsSubmitted() && sc_rt->LastPresentOk(),
                   "R1-E 恢复后的下一帧必须真实提交并 present");
             (void)sc_rt->WaitFence();
+
+            // R1-H 反例：队列提交成功但 Present 失败 —— GPU 已接受事实与凭据必须保留，
+            // 不得按提交失败回滚（后续 CPU 状态由真实 queue status=Submitted 收敛）。
+            if (Check(sc_rt->NextFrame(), "R1-H Present 失败注入前必须可 acquire"))
+            {
+                sc_cmd = sc_rt->BeginRender();
+                if (Check(sc_cmd != nullptr && sc_rt->IsRenderRecordingValid(),
+                          "R1-H Present 失败注入帧必须可录制"))
+                {
+                    sc_rt->EndRender();
+                    vk::SubmissionFaults::Arm(vk::kSubmissionFaultPresentFail, 1u);
+                    const vk::SubmitResult present_failed = sc_rt->SubmitDetailed(nullptr, 0);
+                    const bool present_failed_submitted = present_failed.IsSubmitted();
+                    const bool present_failed_ok = sc_rt->LastPresentOk();
+                    const bool present_failed_token_valid = sc_rt->GetLastQueueSubmission().IsValid();
+                    const uint32_t present_failed_hits =
+                        vk::SubmissionFaults::Hits(vk::kSubmissionFaultPresentFail);
+                    vk::SubmissionFaults::Clear();
+                    Check(present_failed_submitted && !present_failed_ok
+                              && present_failed_token_valid && present_failed_hits >= 1u,
+                          "R1-H 队列提交成功但 Present 失败必须保留提交事实与真实凭据");
+                    (void)sc_rt->WaitFence();
+                }
+            }
         }
 
         GLogInfo(u8"[rh6-shadow] 阴影附件写用途登记：门控 / 聚合 / 容量 / 真实提交闭环全部通过");
