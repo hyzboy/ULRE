@@ -46,10 +46,15 @@ struct UseSetUseEvidence
  * 刻意保持**设备无关**：不调用任何 `vk*` 函数、不触碰 `VkDevice`/`VkQueue`，
  * 因此全部语义可在纯 CPU 台架判定（`TestFrameSubmission` 的 R3 场景组）。
  *
- * 容量纪律：用途槽硬上限与 `kFrameSubmissionMaxRefs` 同为 128，
- * 全部为内联数组。**任何可能超限的请求都在改动任何状态之前整体拒绝**（`Blocked`），
- * 调用方因此不会走到驱动调用；不存在「先塞进去再截断」的路径。
- * 容量必须覆盖真实场景一帧内的全部管线/缓冲用途（4 批实例 + 主剔除 + HZB 已超过旧的 48 槽）。
+ * R2 容量纪律：用途存储使用 HGL `ValueArray`（稳定逻辑槽 + free list + 跨 Open
+ * 保留的槽代际）与身份哈希索引，默认（`ResourceUseSetOptions{hard_budget=0}`）
+ * 按需增长，不再以 128 为内部硬上限。`initial_reserve` 只是初始预留提示；
+ * `hard_budget` 是可选显式并发活跃用途预算。旧 `Open(owner,max_resources,...)`
+ * 与 `SetUseSetCapacity` 继续保留“硬上限”兼容语义。**任何超限、溢出或分配失败
+ * 都在改动状态之前整体拒绝**（`Blocked`），分配失败在预留阶段返回
+ * `use-alloc-failed`；不存在先塞入再截断的路径。绑定 `FrameSubmission` 时仍受
+ * 其 128 refs 上限约束（待 R4 解耦），设备级索引容量仍属 R3。
+ * 查询/诊断使用 `GetUseSnapshot()` 复制槽快照，不得保存底层扩容可失效的指针。
  *
  * 锁顺序：本类 `state_lock` → `FrameSubmission::state_lock`。
  * `FrameSubmission` 从不持锁回调外部代码，故两把锁之间不存在反向嵌套。

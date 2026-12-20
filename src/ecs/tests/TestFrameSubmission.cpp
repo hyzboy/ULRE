@@ -31,6 +31,9 @@
 //  24  useset_capacity_driver      —— 编译期硬上限驱动前 Blocked，不塞爆附件数组；两层一致
 //  25  useset_tx_binding           —— 与既有 FrameSubmission 录制/丢弃/预留/落地逐层同步
 //  26  useset_undecidable          —— Invalid 不释放、DeviceLost 终态、契约违反冻结
+//  R2: useset_scalable_storage / useset_epoch_budget / useset_admission_atomicity /
+//      useset_index_incremental / useset_secondary_atomicity —— 动态槽、硬预算、
+//      失败注入回滚、增量闭包与索引、secondary 合并原子性。
 
 #include<hgl/vk/VKFrameSubmission.h>
 #include<hgl/vk/VKResourceUseSet.h>
@@ -2916,6 +2919,425 @@ static int ScenarioUseSetBoundAtomic()
     return g_failures==0?0:1;
 }
 
+// R2-E：动态槽、free list、稳定租约与跨 Open 代际。
+static int ScenarioUseSetScalableStorage()
+{
+    ResourceUseSetOptions opt;
+    opt.initial_reserve=2u;
+    opt.hard_budget=0u;
+    ResourceUseSet s;
+    expect(s.Open(MakeOwner(9601,1),opt,true,"uses-scalable"),"R2 scalable Open");
+    expect(s.GetHardBudget()==0u && s.GetInitialReserve()==2u,"R2 unbounded contract");
+    expect(s.BeginRecording().Ok(),"R2 scalable begin");
+
+    hgl::ValueArray<ResourceLease> leases;
+    leases.Reserve(4096);
+    for(uint32_t i=0;i<4096u;++i)
+    {
+        ResourceLease l;
+        expect(s.AddUse(MakeKey(20000ull+i,1),ResourceUsage::Read,l).Ok(),"R2 4096 项登记");
+        leases.Add(l);
+    }
+    expect(s.GetActiveUseCount()==4096u,"R2 4096 活跃用途");
+    expect(leases[0].slot==1u && leases[4095].slot==4096u,"R2 槽号稳定且未截断");
+    for(uint32_t i=0;i<12u;++i)
+    {
+        const uint32_t idx=(i*341u)%4096u;
+        ResourceUsage u=ResourceUsage::Write;
+        uint32_t c=0u;
+        expect(s.QueryUse(MakeKey(20000ull+idx,1),u,c) && c==1u,"R2 大集合闭包可查");
+    }
+
+    const ResourceLease old=leases[200];
+    expect(s.ReleaseUse(old).Ok(),"R2 释放叶子用途");
+    expect(s.GetActiveUseCount()==4095u,"R2 释放后计数");
+    ResourceLease readd;
+    expect(s.AddUse(MakeKey(20000ull+200u,1),ResourceUsage::Read,readd).Ok(),"R2 同身份重新登记");
+    expect(readd.slot==old.slot && readd.epoch!=old.epoch,"R2 释放槽复用但代际更新");
+    expect(s.ReleaseUse(old).status==FrameSubmitStatus::Invalid,"R2 旧代际租约被拒");
+    expect(s.GetActiveUseCount()==4096u,"R2 旧租约不释放新用途");
+
+    expect(s.EndRecording().Ok(),"R2 scalable end");
+    expect(s.RequestDiscard("r2-cleanup").Ok(),"R2 scalable discard request");
+    expect(s.ConfirmDiscard(MakeOwner(9601,1),"r2-cleanup").Ok(),"R2 scalable discard confirm");
+    expect(s.GetActiveUseCount()==0u,"R2 清理完成");
+
+    expect(s.Open(MakeOwner(9601,2),opt,true,"uses-scalable-reopen"),"R2 reopen");
+    expect(s.BeginRecording().Ok(),"R2 reopen begin");
+    ResourceLease fresh;
+    expect(s.AddUse(MakeKey(20000ull,1),ResourceUsage::Read,fresh).Ok(),"R2 Open 后重新登记");
+    expect(fresh.slot==leases[0].slot && fresh.epoch>leases[0].epoch,"R2 epoch 跨 Open 保留");
+    expect(s.ReleaseUse(leases[0]).status==FrameSubmitStatus::Invalid,"R2 Open 前租约 stale");
+    expect(s.GetActiveUseCount()==1u,"R2 旧租约不误释放");
+    s.RequestDiscard("r2-reopen-cleanup");
+    s.ConfirmDiscard(MakeOwner(9601,2),"r2-reopen-cleanup");
+    return 0;
+}
+
+static int ScenarioUseSetEpochAndBudget()
+{
+    ResourceUseSetOptions opt;
+    opt.initial_reserve=1u;
+    opt.hard_budget=2u;
+    ResourceUseSet s;
+    expect(s.Open(MakeOwner(9610,1),opt,true,"uses-epoch"),"R2 epoch Open");
+    expect(s.BeginRecording().Ok(),"R2 epoch begin");
+
+    ResourceLease a;
+    expect(s.AddUse(MakeKey(21001,1),ResourceUsage::Read,a).Ok() && a.slot==1u,"R2 epoch 首槽");
+    expect(s.ReleaseUse(a).Ok(),"R2 epoch 释放首槽");
+    expect(s.SetUseSlotEpochForTesting(0u,0xffffffffu),"R2 设置槽代际为最大值");
+
+    ResourceLease b;
+    expect(s.AddUse(MakeKey(21002,1),ResourceUsage::Read,b).Ok(),"R2 耗尽槽跳过");
+    expect(b.slot==2u && b.epoch==1u,"R2 改用新槽");
+    expect(s.GetActiveUseCount()==1u,"R2 耗尽槽不活跃");
+    expect(s.ReleaseUse(b).Ok(),"R2 释放新槽");
+    ResourceLease c;
+    expect(s.AddUse(MakeKey(21003,1),ResourceUsage::Read,c).Ok(),"R2 再次登记");
+    expect(c.slot==2u && c.epoch==2u,"R2 仍跳过已耗尽槽");
+    ResourceLease d;
+    expect(s.AddUse(MakeKey(21004,1),ResourceUsage::Read,d).Ok(),"R2 预算内第二个活跃槽");
+    expect(s.GetActiveUseCount()==2u,"R2 两个活跃用途");
+    ResourceLease e;
+    expect(s.AddUse(MakeKey(21005,1),ResourceUsage::Read,e).status==FrameSubmitStatus::Blocked
+               && StrEq(s.GetLastDiag().reason,"use-capacity-exhausted"),"R2 显式硬预算仍生效");
+    s.RequestDiscard("r2-epoch-cleanup");
+    s.ConfirmDiscard(MakeOwner(9610,1),"r2-epoch-cleanup");
+    return 0;
+}
+
+static int ScenarioUseSetAdmissionAtomicity()
+{
+    ResourceUseSet s;
+    ResourceUseSetOptions opt;
+    opt.initial_reserve=2u;
+    opt.hard_budget=0u;
+    expect(s.Open(MakeOwner(9620,1),opt,true,"uses-admission"),"R2 admission Open");
+    expect(s.BeginRecording().Ok(),"R2 admission begin");
+
+    const ResourceIdentity A=MakeKey(22001,1);
+    const ResourceIdentity B=MakeKey(22002,1);
+    const ResourceIdentity C=MakeKey(22003,1);
+    const ResourceIdentity D=MakeKey(22004,1);
+    ResourceLease la;
+    expect(s.AddUse(A,ResourceUsage::Read,la).Ok(),"R2 admission base");
+    ResourceUseSetReport rep_before;
+    s.GetReport(rep_before);
+
+    s.SetAllocationFailureForTesting(true,false);
+    ResourceLease lb;
+    FrameDiag d=s.AddUse(B,ResourceUsage::Read,lb);
+    expect(d.status==FrameSubmitStatus::Blocked && StrEq(d.reason,"use-alloc-failed"),"R2 数组分配失败 Blocked");
+    expect(s.GetActiveUseCount()==1u && !lb.IsValid(),"R2 数组分配失败不改状态");
+    ResourceUsage u=ResourceUsage::Write;
+    uint32_t cl=99u;
+    expect(!s.QueryUse(B,u,cl),"R2 数组失败后 B 不存在");
+
+    s.SetAllocationFailureForTesting(false,true);
+    d=s.AddUse(B,ResourceUsage::Read,lb);
+    expect(d.status==FrameSubmitStatus::Blocked && StrEq(d.reason,"use-alloc-failed"),"R2 身份表分配失败 Blocked");
+    expect(s.GetActiveUseCount()==1u && !s.QueryUse(B,u,cl),"R2 身份表失败不改状态");
+    s.SetAllocationFailureForTesting(false,false);
+
+    ResourceUseSetReport rep_failed;
+    s.GetReport(rep_failed);
+    expect(rep_failed.blocked_alloc==rep_before.blocked_alloc+2u,"R2 分配失败分别计数");
+    expect(s.AddUse(B,ResourceUsage::Read,lb).Ok() && s.GetActiveUseCount()==2u,"R2 失败后可重试成功");
+
+    ResourceUseSet::Use a_before{};
+    expect(s.GetUseSnapshot(int(la.slot-1u),a_before) && a_before.active,"R2 保存 A 快照");
+    const ResourceIdentity deps[1]={C};
+    s.SetAllocationFailureForTesting(false,true);
+    ResourceLease lc;
+    d=s.AddUseWithDeps(A,ResourceUsage::Write,deps,1u,lc);
+    expect(d.status==FrameSubmitStatus::Blocked && StrEq(d.reason,"use-alloc-failed"),"R2 带依赖分配失败 Blocked");
+    ResourceUseSet::Use a_after{};
+    expect(s.GetUseSnapshot(int(la.slot-1u),a_after),"R2 失败后 A 仍可读");
+    expect(a_after.active==a_before.active && a_after.usage==a_before.usage
+               && a_after.access_mask==a_before.access_mask && a_after.reuse_count==a_before.reuse_count
+               && a_after.dep_count==a_before.dep_count && a_after.closure_count==a_before.closure_count,
+           "R2 带依赖失败不改既有用途");
+    expect(!s.QueryUse(C,u,cl) && s.GetActiveUseCount()==2u,"R2 带依赖失败不残留依赖");
+    s.SetAllocationFailureForTesting(false,false);
+
+    d=s.AddUseWithDeps(A,ResourceUsage::Write,deps,1u,lc);
+    expect(d.Ok() && StrEq(d.reason,"hold-reused"),"R2 带依赖重试复用 A");
+    expect(s.GetActiveUseCount()==3u,"R2 依赖 C 被引入");
+    expect(s.QueryUse(A,u,cl) && u==ResourceUsage::Write && cl==2u,"R2 A 闭包为 2");
+    expect(s.QueryUse(C,u,cl) && u==ResourceUsage::Read && cl==1u,"R2 C 闭包为 1");
+
+    const ResourceIdentity d_deps[1]={D};
+    ResourceLease ld;
+    expect(s.AddUseWithDeps(C,ResourceUsage::Read,d_deps,1u,ld).Ok(),"R2 C 依赖 D");
+    expect(s.QueryUse(C,u,cl) && cl==2u,"R2 C 闭包更新为 2");
+    expect(s.QueryUse(A,u,cl) && cl==3u,"R2 反向依赖 A 闭包更新为 3");
+    expect(s.QueryUse(D,u,cl) && u==ResourceUsage::Read && cl==1u,"R2 D 闭包为 1");
+
+    const ResourceIdentity cycle_deps[1]={A};
+    ResourceLease le;
+    d=s.AddUseWithDeps(D,ResourceUsage::Read,cycle_deps,1u,le);
+    expect(d.status==FrameSubmitStatus::Rejected && StrEq(d.reason,"dependency-cycle"),"R2 依赖链成环拒绝");
+    expect(s.GetActiveUseCount()==4u && s.QueryUse(A,u,cl) && cl==3u,"R2 环拒绝不改闭包");
+    s.RequestDiscard("r2-admission-cleanup");
+    s.ConfirmDiscard(MakeOwner(9620,1),"r2-admission-cleanup");
+
+    // 新身份闭入竞态：登记被闭入拒绝后整体回滚且索引不留残项。
+    {
+        ResourceUseIndex index;
+        ResourceUseSet si;
+        si.BindUseIndex(&index);
+        expect(si.Open(MakeOwner(9621,1),opt,true,"uses-admission-closed"),"R2 index Open");
+        expect(si.BeginRecording().Ok(),"R2 index begin");
+        const ResourceIdentity Z=MakeKey(22050,1);
+        CloseIdentityOnBarrier ctx;
+        ctx.index=&index;
+        ctx.key=Z;
+        si.SetPreRegisterBarrierForTesting(CloseIdentityBarrierThunk,&ctx);
+        ResourceLease lz;
+        d=si.AddUse(Z,ResourceUsage::Read,lz);
+        si.SetPreRegisterBarrierForTesting(nullptr,nullptr);
+        expect(d.status==FrameSubmitStatus::Rejected && StrEq(d.reason,"identity-closing-no-new-use"),"R2 新身份闭入拒绝");
+        expect(si.GetActiveUseCount()==0u && !si.QueryUse(Z,u,cl),"R2 新身份闭入回滚本地状态");
+        expect(index.GetStats().live_entries==0u,"R2 新身份闭入回滚索引登记");
+        si.RequestDiscard("r2-closed-cleanup");
+        si.ConfirmDiscard(MakeOwner(9621,1),"r2-closed-cleanup");
+    }
+    return 0;
+}
+
+static int ScenarioUseSetIndexIncremental()
+{
+    ResourceUseIndex index;
+    ResourceUseSet s;
+    s.BindUseIndex(&index);
+    ResourceUseSetOptions opt;
+    opt.initial_reserve=4u;
+    opt.hard_budget=0u;
+    expect(s.Open(MakeOwner(9630,1),opt,true,"uses-index"),"R2 index set Open");
+    expect(s.BeginRecording().Ok(),"R2 index set begin");
+    const ResourceIdentity X=MakeKey(23001,1);
+    const ResourceIdentity Y=MakeKey(23002,1);
+
+    ResourceLease lx;
+    expect(s.AddUse(X,ResourceUsage::Read,lx).Ok(),"R2 index 首项登记");
+    expect(index.GetStats().registered==1ull && index.GetStats().live_entries==1u,"R2 index 首项已发布");
+    ResourceUseSetReport r0;
+    s.GetReport(r0);
+    ResourceLease lx2;
+    expect(s.AddUse(X,ResourceUsage::Read,lx2).status==FrameSubmitStatus::Already,"R2 复用已有用途");
+    ResourceUseSetReport r1;
+    s.GetReport(r1);
+    expect(r1.index_register_calls==r0.index_register_calls+1u,"R2 复用只检查本次闭包");
+    expect(index.GetStats().registered==1ull && index.GetStats().live_entries==1u,"R2 复用不重复发布");
+
+    ResourceLease ly;
+    expect(s.AddUse(Y,ResourceUsage::Read,ly).Ok(),"R2 index 第二项登记");
+    expect(index.GetStats().registered==2ull && index.GetStats().live_entries==2u,"R2 第二项已发布");
+    expect(s.ReleaseUse(lx).Ok(),"R2 释放 X");
+    expect(index.GetStats().live_entries==1u,"R2 释放同步摘除索引项");
+    ResourceLease lx_new;
+    expect(s.AddUse(X,ResourceUsage::Read,lx_new).Ok(),"R2 同身份新代际重新登记");
+    expect(lx_new.slot==lx.slot && lx_new.epoch!=lx.epoch,"R2 新登记使用新代际");
+    expect(index.GetStats().live_entries==2u && index.GetStats().registered==3ull,"R2 新代际重新发布");
+    UseIndexReport ir{};
+    expect(index.Query(X,ir)==UseIndexVerdict::Pending,"R2 索引可查询新代际持有");
+
+    ResourceUseSet::Use x_before{};
+    expect(s.GetUseSnapshot(int(lx_new.slot-1u),x_before),"R2 保存 X 快照");
+    CloseIdentityOnBarrier ctx;
+    ctx.index=&index;
+    ctx.key=X;
+    s.SetPreRegisterBarrierForTesting(CloseIdentityBarrierThunk,&ctx);
+    ResourceLease lx_closed;
+    const FrameDiag d=s.AddUse(X,ResourceUsage::Read,lx_closed);
+    s.SetPreRegisterBarrierForTesting(nullptr,nullptr);
+    expect(d.status==FrameSubmitStatus::Rejected && StrEq(d.reason,"identity-closing-no-new-use"),"R2 复用闭入被拒");
+    expect(s.IsUsePoisoned(),"R2 闭入拒绝使录制失效");
+    ResourceUseSet::Use x_after{};
+    expect(s.GetUseSnapshot(int(lx_new.slot-1u),x_after),"R2 闭入失败后 X 快照");
+    expect(x_after.reuse_count==x_before.reuse_count && x_after.closure_count==x_before.closure_count && x_after.active,
+           "R2 闭入失败回滚复用计数");
+    expect(s.GetActiveUseCount()==2u && index.GetStats().live_entries==2u,"R2 闭入失败不改用途与索引");
+    expect(s.RequestDiscard("r2-index-cleanup").Ok(),"R2 index discard request");
+    expect(s.ConfirmDiscard(MakeOwner(9630,1),"r2-index-cleanup").Ok(),"R2 index discard confirm");
+    expect(index.GetStats().live_entries==0u,"R2 discard 清空集合索引项");
+
+    ResourceUseIndex idx2;
+    ResourceUseSet big;
+    big.BindUseIndex(&idx2);
+    expect(big.Open(MakeOwner(9631,1),opt,true,"uses-index-linear"),"R2 index linear Open");
+    expect(big.BeginRecording().Ok(),"R2 index linear begin");
+    for(uint32_t i=0;i<129u;++i)
+    {
+        ResourceLease l;
+        expect(big.AddUse(MakeKey(23100ull+i,1),ResourceUsage::Read,l).Ok(),"R2 index linear add");
+    }
+    ResourceUseSetReport big_rep;
+    big.GetReport(big_rep);
+    expect(big_rep.uses_active==129u,"R2 index linear active");
+    expect(big_rep.index_register_calls==129u,"R2 索引发布为 O(N) 而非重复全表同步");
+    expect(idx2.GetStats().registered==129ull && idx2.GetStats().live_entries==129u,"R2 索引条目恰好 129");
+    big.RequestDiscard("r2-index-linear-cleanup");
+    big.ConfirmDiscard(MakeOwner(9631,1),"r2-index-linear-cleanup");
+    return 0;
+}
+
+static int ScenarioUseSetSecondaryAtomicity()
+{
+    ResourceUseSetOptions opt;
+    opt.initial_reserve=2u;
+    opt.hard_budget=0u;
+    ResourceUsage u=ResourceUsage::Read;
+    uint32_t cl=0u;
+
+    // 129 项 secondary 并入无预算 primary。
+    ResourceUseSet sec_many;
+    expect(sec_many.Open(MakeOwner(9640,1),200,true,"sec-many"),"R2 secondary many Open");
+    expect(sec_many.BeginRecording().Ok(),"R2 secondary many begin");
+    for(uint32_t i=0;i<129u;++i)
+    {
+        ResourceLease l;
+        expect(sec_many.AddUse(MakeKey(24000ull+i,1),ResourceUsage::Read,l).Ok(),"R2 secondary many add");
+    }
+    expect(sec_many.EndRecording().Ok(),"R2 secondary many end");
+    ResourceUseSet pri_many;
+    expect(pri_many.Open(MakeOwner(9641,1),opt,true,"pri-many"),"R2 primary many Open");
+    expect(pri_many.BeginRecording().Ok(),"R2 primary many begin");
+    expect(pri_many.ExecuteSecondary(sec_many).Ok(),"R2 secondary 129 项并入");
+    expect(pri_many.GetActiveUseCount()==129u && pri_many.GetSecondaryCount()==1u,"R2 secondary 129 项活跃且有关联");
+    expect(pri_many.QueryUse(MakeKey(24000ull+128u,1),u,cl) && cl==1u,"R2 并入第 129 项闭包");
+    expect(pri_many.EndRecording().Ok(),"R2 primary many end");
+    pri_many.RequestDiscard("r2-sec-many-cleanup");
+    pri_many.ConfirmDiscard(MakeOwner(9641,1),"r2-sec-many-cleanup");
+
+    // 并入前完整预检：合并后成环必须拒绝，且事务、本地用途、闭包和关联全不变。
+    const ResourceIdentity A=MakeKey(24100,1);
+    const ResourceIdentity B=MakeKey(24101,1);
+    FrameSubmission fs;
+    fs.Open(9642,1,16,"sec-cycle-tx");
+    ResourceUseSet pri;
+    expect(pri.Open(MakeOwner(9643,1),opt,true,"pri-cycle"),"R2 cycle primary Open");
+    pri.BindTransaction(&fs);
+    expect(pri.BeginRecording().Ok(),"R2 cycle primary begin");
+    const ResourceIdentity a_deps[1]={B};
+    ResourceLease la;
+    expect(pri.AddUseWithDeps(A,ResourceUsage::Write,a_deps,1u,la).Ok(),"R2 primary A 依赖 B");
+    expect(ReportOf(fs).refs_active==2u,"R2 cycle 前事务持有 A/B");
+
+    ResourceUseSet sec_cycle;
+    expect(sec_cycle.Open(MakeOwner(9644,1),opt,true,"sec-cycle"),"R2 cycle secondary Open");
+    expect(sec_cycle.BeginRecording().Ok(),"R2 cycle secondary begin");
+    const ResourceIdentity b_deps[1]={A};
+    ResourceLease lb;
+    expect(sec_cycle.AddUseWithDeps(B,ResourceUsage::Read,b_deps,1u,lb).Ok(),"R2 secondary B 依赖 A");
+    expect(sec_cycle.EndRecording().Ok(),"R2 cycle secondary end");
+
+    const FrameDiag cycle=pri.ExecuteSecondary(sec_cycle);
+    expect(cycle.status==FrameSubmitStatus::Rejected && StrEq(cycle.reason,"secondary-dependency-cycle"),
+           "R2 合并后成环在事务/本地变更前拒绝");
+    expect(pri.GetActiveUseCount()==2u && pri.GetSecondaryCount()==0u,"R2 成环拒绝不改本地用途/关联");
+    expect(pri.QueryUse(A,u,cl) && cl==2u,"R2 成环拒绝保留 A 闭包");
+    expect(pri.QueryUse(B,u,cl) && cl==1u,"R2 成环拒绝保留 B 闭包");
+    expect(ReportOf(fs).refs_active==2u,"R2 成环拒绝不改事务持有");
+
+    // 分配失败注入：数组/身份表预留失败均不留下半合并或事务租约。
+    ResourceUseSet sec_fail;
+    expect(sec_fail.Open(MakeOwner(9647,1),8,true,"sec-fail"),"R2 secondary fail Open");
+    expect(sec_fail.BeginRecording().Ok(),"R2 secondary fail begin");
+    ResourceLease sl;
+    expect(sec_fail.AddUse(MakeKey(24201,1),ResourceUsage::Read,sl).Ok(),"R2 secondary fail add");
+    expect(sec_fail.EndRecording().Ok(),"R2 secondary fail end");
+
+    ResourceUseSet pri_fail;
+    expect(pri_fail.Open(MakeOwner(9646,1),opt,true,"pri-fail"),"R2 secondary fail primary Open");
+    FrameSubmission fs2;
+    fs2.Open(9645,1,16,"sec-fail-tx");
+    pri_fail.BindTransaction(&fs2);
+    expect(pri_fail.BeginRecording().Ok(),"R2 secondary fail primary begin");
+    ResourceLease pbase;
+    expect(pri_fail.AddUse(MakeKey(24200,1),ResourceUsage::Write,pbase).Ok(),"R2 secondary fail primary base");
+    pri_fail.SetAllocationFailureForTesting(true,false);
+    FrameDiag d=pri_fail.ExecuteSecondary(sec_fail);
+    expect(d.status==FrameSubmitStatus::Blocked && StrEq(d.reason,"use-alloc-failed"),"R2 secondary 数组分配失败 Blocked");
+    expect(pri_fail.GetActiveUseCount()==1u && pri_fail.GetSecondaryCount()==0u,"R2 secondary 数组失败无本地残留");
+    expect(ReportOf(fs2).refs_active==1u,"R2 secondary 数组失败不取得事务租约");
+    pri_fail.SetAllocationFailureForTesting(false,true);
+    d=pri_fail.ExecuteSecondary(sec_fail);
+    expect(d.status==FrameSubmitStatus::Blocked && StrEq(d.reason,"use-alloc-failed"),"R2 secondary 身份表分配失败 Blocked");
+    expect(pri_fail.GetActiveUseCount()==1u && pri_fail.GetSecondaryCount()==0u && ReportOf(fs2).refs_active==1u,
+           "R2 secondary 身份表失败无残留");
+    pri_fail.SetAllocationFailureForTesting(false,false);
+    expect(pri_fail.ExecuteSecondary(sec_fail).Ok(),"R2 secondary 失败后重试成功");
+    expect(pri_fail.GetActiveUseCount()==2u && pri_fail.GetSecondaryCount()==1u && ReportOf(fs2).refs_active==2u,
+           "R2 secondary 重试完成合并");
+
+    // 事务容量失败：本地用途、闭包、关联与事务持有都不得半提交。
+    FrameSubmission fs3;
+    fs3.Open(9648,1,1,"sec-tx-cap");
+    ResourceUseSet pri3;
+    expect(pri3.Open(MakeOwner(9648,1),opt,true,"pri-tx-cap"),"R2 secondary tx-cap primary Open");
+    pri3.BindTransaction(&fs3);
+    expect(pri3.BeginRecording().Ok(),"R2 secondary tx-cap primary begin");
+    ResourceLease p3;
+    expect(pri3.AddUse(MakeKey(24300,1),ResourceUsage::Write,p3).Ok(),"R2 secondary tx-cap primary base");
+    d=pri3.ExecuteSecondary(sec_fail);
+    expect(d.status==FrameSubmitStatus::Blocked && StrEq(d.reason,"ref-capacity-exhausted"),"R2 secondary 事务容量不足拒绝");
+    expect(pri3.GetActiveUseCount()==1u && pri3.GetSecondaryCount()==0u && ReportOf(fs3).refs_active==1u,
+           "R2 secondary 事务失败无半提交");
+
+    // 索引闭入失败：新增用途与新增事务租约都回滚，原有镜像保留。
+    ResourceUseIndex idx;
+    FrameSubmission fs4;
+    fs4.Open(9649,1,16,"sec-index-tx");
+    ResourceUseSet pri4;
+    expect(pri4.Open(MakeOwner(9649,1),opt,true,"pri-index-fail"),"R2 secondary index-fail primary Open");
+    pri4.BindUseIndex(&idx);
+    pri4.BindTransaction(&fs4);
+    expect(pri4.BeginRecording().Ok(),"R2 secondary index-fail primary begin");
+    const ResourceIdentity E1=MakeKey(24400,1);
+    ResourceLease le1;
+    expect(pri4.AddUse(E1,ResourceUsage::Write,le1).Ok(),"R2 secondary index-fail primary base");
+    ResourceUseSet sec_idx;
+    expect(sec_idx.Open(MakeOwner(9650,1),opt,true,"sec-index-fail"),"R2 secondary index-fail Open");
+    expect(sec_idx.BeginRecording().Ok(),"R2 secondary index-fail begin");
+    const ResourceIdentity F1=MakeKey(24401,1);
+    ResourceLease lf1;
+    expect(sec_idx.AddUse(F1,ResourceUsage::Read,lf1).Ok(),"R2 secondary index-fail secondary add");
+    expect(sec_idx.EndRecording().Ok(),"R2 secondary index-fail secondary end");
+    expect(idx.CloseIdentity(F1),"R2 secondary 闭入 F1");
+    d=pri4.ExecuteSecondary(sec_idx);
+    expect(d.status==FrameSubmitStatus::Rejected && StrEq(d.reason,"secondary-identity-closing"),"R2 secondary 闭入拒绝");
+    expect(pri4.GetActiveUseCount()==1u && pri4.GetSecondaryCount()==0u,"R2 secondary 闭入回滚本地");
+    expect(!pri4.QueryUse(F1,u,cl),"R2 secondary 闭入回滚新增用途");
+    expect(ReportOf(fs4).refs_active==1u,"R2 secondary 闭入回滚新增事务持有");
+    expect(idx.GetStats().live_entries==1u,"R2 secondary 闭入回滚索引镜像");
+    expect(pri4.IsUsePoisoned(),"R2 secondary 索引失败使录制失效");
+
+    // 正常合并的闭包：新键闭包含既有依赖，既有闭包保持不变。
+    ResourceUseSet chain_pri;
+    expect(chain_pri.Open(MakeOwner(9651,1),opt,true,"chain-pri"),"R2 secondary closure primary Open");
+    expect(chain_pri.BeginRecording().Ok(),"R2 secondary closure primary begin");
+    const ResourceIdentity P1=MakeKey(24500,1);
+    const ResourceIdentity P2=MakeKey(24501,1);
+    const ResourceIdentity p_deps[1]={P2};
+    ResourceLease lp;
+    expect(chain_pri.AddUseWithDeps(P1,ResourceUsage::Read,p_deps,1u,lp).Ok(),"R2 secondary closure primary P1->P2");
+    ResourceUseSet chain_sec;
+    expect(chain_sec.Open(MakeOwner(9652,1),opt,true,"chain-sec"),"R2 secondary closure secondary Open");
+    expect(chain_sec.BeginRecording().Ok(),"R2 secondary closure secondary begin");
+    const ResourceIdentity S1=MakeKey(24502,1);
+    const ResourceIdentity s_deps[1]={P1};
+    ResourceLease ls;
+    expect(chain_sec.AddUseWithDeps(S1,ResourceUsage::Read,s_deps,1u,ls).Ok(),"R2 secondary closure S1->P1");
+    expect(chain_sec.EndRecording().Ok(),"R2 secondary closure secondary end");
+    expect(chain_pri.ExecuteSecondary(chain_sec).Ok(),"R2 secondary closure merge");
+    expect(chain_pri.QueryUse(S1,u,cl) && cl==3u,"R2 secondary 新键闭包含既有传递依赖");
+    expect(chain_pri.QueryUse(P1,u,cl) && cl==2u,"R2 secondary 既有键闭包不变");
+    expect(chain_pri.QueryUse(P2,u,cl) && cl==1u,"R2 secondary 叶子闭包不变");
+    return 0;
+}
+
 int main()
 {
     // 独立台架：自行初始化日志（Console+File 输出器），否则断言失败信息无处可见。
@@ -2950,6 +3372,11 @@ int main()
         { "useset_secondary_primary",   ScenarioUseSetSecondaryPrimary },
         { "useset_closing_rejects",     ScenarioUseSetClosingRejects },
         { "useset_capacity_driver",     ScenarioUseSetCapacityBeforeDriver },
+        { "useset_scalable_storage",    ScenarioUseSetScalableStorage },
+        { "useset_epoch_budget",        ScenarioUseSetEpochAndBudget },
+        { "useset_admission_atomicity", ScenarioUseSetAdmissionAtomicity },
+        { "useset_index_incremental",   ScenarioUseSetIndexIncremental },
+        { "useset_secondary_atomicity", ScenarioUseSetSecondaryAtomicity },
         { "useset_tx_binding",          ScenarioUseSetTransactionBinding },
         { "useset_bound_atomic",        ScenarioUseSetBoundAtomic },
         { "useset_undecidable",         ScenarioUseSetUndecidable },

@@ -145,8 +145,9 @@ namespace
               "PT-1d EndRecording 只接受 Recording");
         Check(SegmentContains(use_set_src, B_END, E_END, "tx->MarkRecorded(owner)"),
               "PT-1e EndRecording 先取得事务的 Recorded 表态");
-        Check(SegmentContains(use_set_src, B_END, E_END, "RecomputeClosureLocked();"),
-              "PT-1f EndRecording 后重算依赖闭包");
+        Check(SegmentContains(use_set_src, B_END, E_END, "state=ResourceUseSetState::Recorded;")
+                  && SegmentContains(use_set_src, B_END, E_END, "SyncDispatchCensusLocked();"),
+              "PT-1f EndRecording 只收敛状态/派发普查（闭包已增量维护，不重算全图）");
 
         Check(SegmentContains(use_set_src, B_ADD, E_ADD, "if(state!=ResourceUseSetState::Recording)"),
               "PT-1g AddUseWithDeps 只接受 Recording");
@@ -168,8 +169,8 @@ namespace
               "PT-1m 预检先于任何登记");
         Check(OrderedAfter(use_set_src, B_ADD,
                            "tx->AcquireHeldResource(key,owner,holder_token,usage,tx_lease)",
-                           "FrameDiag d=MergeUseLocked(key,usage,false,false,deps,dep_count,idx);"),
-              "PT-1n 帧事务先取得持有/升级租约，本地集合后登记");
+                           "d=MergeUseLocked(key,usage,false,false,deps,dep_count,idx,&journal);"),
+              "PT-1n 帧事务先取得持有/升级租约，本地集合后以撤销日志登记");
         Check(SegmentContains(use_set_src, B_ADD, E_ADD,
                               "if(tx_primary_new && tx_lease.IsValid())")
               && SegmentContains(use_set_src, B_ADD, E_ADD,
@@ -177,8 +178,10 @@ namespace
               && SegmentContains(use_set_src, B_ADD, E_ADD,
                                  "tx->RestoreHeldRead(tx_lease,holder_token);"),
               "PT-1o 本地登记失败必须按新增/升级分别归还或还原事务持有");
-        Check(SegmentContains(use_set_src, B_ADD, E_ADD, "RecomputeClosureLocked();"),
-              "PT-1p 用途登记后重算闭包");
+        Check(OrderedAfter(use_set_src, B_ADD,
+                           "d=MergeUseLocked(key,usage,false,false,deps,dep_count,idx,&journal);",
+                           "UpdateClosuresLocked(journal);"),
+              "PT-1p 用途登记后只增量更新受影响闭包");
 
         Check(SegmentContains(use_set_src, B_SEC, E_SEC, "if(state!=ResourceUseSetState::Recording)"),
               "PT-1q 次级集合链入同样只接受 Recording");
@@ -442,7 +445,7 @@ namespace
               "PT-4o 完成回报里的设备丢失转终态");
         Check(SegmentContains(use_set_src, B_RPT, E_RPT, "s.invalid=true;"),
               "PT-4p Invalid 完成把该次提交标记为不可证明");
-        Check(SegmentContains(use_set_src, B_RPT, E_RPT, "uses[i].unproven=true;"),
+        Check(SegmentContains(use_set_src, B_RPT, E_RPT, "u.unproven=true;"),
               "PT-4q Invalid 完成把用途标记为未证明");
         Check(SegmentContains(use_set_src, B_RPT, E_RPT, "\"completion-invalid\""),
               "PT-4r Invalid 完成有明确拒绝原因");
