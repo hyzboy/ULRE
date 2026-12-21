@@ -691,6 +691,8 @@ add_ulre_unit_test(TestResourceUseEvidence tests/TestResourceUseEvidence.cpp LIB
 # 只链 ULRE.Vulkan.UseEvidenceCore + CMCore：改核心状态机时无需重建引擎链。
 add_ulre_unit_test(TestUseEvidenceCore tests/TestUseEvidenceCore.cpp
                    LIBS ULRE.Vulkan.UseEvidenceCore)
+add_ulre_unit_test(TestProfileSafeTerminal tests/TestProfileSafeTerminal.cpp
+                   LIBS ULRE.Vulkan.UseEvidenceCore)
 
 # R6 版本组合组持有契约与收益（纯 CPU，链同一份证据核心）。
 add_ulre_unit_test(TestResourceVersionGroup tests/TestResourceVersionGroup.cpp
@@ -2657,6 +2659,8 @@ if(BUILD_TESTING)
 
     add_test(NAME TestProfileReader COMMAND TestProfileReader)
     set_tests_properties(TestProfileReader PROPERTIES LABELS "profiling;fast" TIMEOUT 60)
+    add_test(NAME TestProfileSafeTerminal COMMAND TestProfileSafeTerminal)
+    set_tests_properties(TestProfileSafeTerminal PROPERTIES LABELS "profiling;fast" TIMEOUT 60)
 
     add_test(NAME TestProfileStream COMMAND TestProfileStream)
     set_tests_properties(TestProfileStream PROPERTIES LABELS "profiling;fast" TIMEOUT 60)
