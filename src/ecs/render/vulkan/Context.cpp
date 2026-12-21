@@ -1,4 +1,5 @@
 #include <hgl/ecs/render/SystemPhases.h>
+#include <hgl/ecs/render/SystemGroupPolicy.h>
 #include<hgl/ecs/render/vulkan/Context.h>
 #include <hgl/ecs/render/vulkan/SystemExtension.h>
 #include<hgl/render/vulkan/Device.h>
@@ -67,6 +68,8 @@ namespace hgl
             , gpu_resources(&render_environment, &entity_render_state, &render_data, name)
             , render_runner(this)
         {
+            RegisterRenderSystemGroups(system_registry);
+
             // 空间域初始化（绑定 CoreContext/World 指针并注册观察者）
             spatial_state.Initialize(this, this);
 
@@ -767,10 +770,11 @@ namespace hgl
             if (group == SystemGroupID::None)
                 return;
 
-            system_registry.AddGroupActivity(group);
+            const SystemGroupKey group_key = ToSystemGroupKey(group);
+            system_registry.AddGroupActivity(group_key);
 
             EnsureSystemGroupSystems(this, group, Environment().GetRenderTarget());
-            SetSystemGroupEnabled(group, true);
+            SetSystemGroupEnabled(group_key, true);
         }
 
         void ECSContext::OnComponentRowRemoved(const ComponentType type)
@@ -783,8 +787,9 @@ namespace hgl
             if (group == SystemGroupID::None)
                 return;
 
-            if (system_registry.RemoveGroupActivity(group))
-                SetSystemGroupEnabled(group, false);
+            const SystemGroupKey group_key = ToSystemGroupKey(group);
+            if (system_registry.RemoveGroupActivity(group_key))
+                SetSystemGroupEnabled(group_key, false);
         }
 
         void ECSContext::OnEntityDestroying(const EntityID id)

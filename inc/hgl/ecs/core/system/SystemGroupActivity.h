@@ -1,45 +1,72 @@
 #pragma once
 
-#include <hgl/ecs/support/storage/ComponentTypeTable.h>
+#include <hgl/ecs/core/system/SystemSchedule.h>
+#include <hgl/type/UnorderedMap.h>
 
 namespace hgl::ecs
 {
+    /**
+     * 每世界的通用系统组活动计数与安装状态。
+     * 键为不透明 SystemGroupKey；具体组枚举/组名/组件映射由上层策略维护。
+     */
     class SystemGroupActivity
     {
-        uint32_t component_counts[kSystemGroupCount] = {};
-        bool installed[kSystemGroupCount] = {};
+        struct GroupState
+        {
+            uint32_t component_count = 0;
+            bool installed = false;
+        };
+
+        UnorderedMap<uint32_t, GroupState> states;
+
+        GroupState *FindState(const SystemGroupKey group)
+        {
+            return group.IsNone() ? nullptr : states.GetValuePointer(group.Value());
+        }
+
+        const GroupState *FindState(const SystemGroupKey group) const
+        {
+            return group.IsNone() ? nullptr : states.GetValuePointer(group.Value());
+        }
 
     public:
-        void Add(SystemGroupID group)
+        void Add(const SystemGroupKey group)
         {
-            ++component_counts[static_cast<uint32_t>(group)];
+            if (group.IsNone())
+                return;
+
+            ++states[group.Value()].component_count;
         }
 
-        bool Remove(SystemGroupID group)
+        bool Remove(const SystemGroupKey group)
         {
-            uint32_t &count = component_counts[static_cast<uint32_t>(group)];
-            if (count > 0)
-                --count;
-            return count == 0;
+            GroupState *state = FindState(group);
+            if (!state)
+                return true;
+
+            if (state->component_count > 0)
+                --state->component_count;
+
+            return state->component_count == 0;
         }
 
-        bool IsInstalled(SystemGroupID group) const
+        bool IsInstalled(const SystemGroupKey group) const
         {
-            return installed[static_cast<uint32_t>(group)];
+            const GroupState *state = FindState(group);
+            return state && state->installed;
         }
 
-        void MarkInstalled(SystemGroupID group)
+        void MarkInstalled(const SystemGroupKey group)
         {
-            installed[static_cast<uint32_t>(group)] = true;
+            if (group.IsNone())
+                return;
+
+            states[group.Value()].installed = true;
         }
 
         void Reset()
         {
-            for (uint32_t group = 0; group < kSystemGroupCount; ++group)
-            {
-                component_counts[group] = 0;
-                installed[group] = false;
-            }
+            states.Clear();
         }
     };
 }

@@ -108,7 +108,7 @@ namespace hgl::ecs
         OnComponentRowRemoved(type);
     }
 
-    void ECSCoreContext::SetSystemGroupEnabled(SystemGroupID group, bool enabled)
+    void ECSCoreContext::SetSystemGroupEnabled(SystemGroupKey group, bool enabled)
     {
         system_registry.SetGroupEnabled(group, enabled);
     }

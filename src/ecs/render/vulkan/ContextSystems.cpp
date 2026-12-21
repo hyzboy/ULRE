@@ -2,7 +2,7 @@
 #include <hgl/ecs/core/system/System.h>
 namespace hgl::ecs
 {
-    void ECSContext::SetSystemGroupEnabled(SystemGroupID group, bool enabled)
+    void ECSContext::SetSystemGroupEnabled(SystemGroupKey group, bool enabled)
     {
         system_registry.SetGroupEnabled(group, enabled);
     }

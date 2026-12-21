@@ -129,6 +129,7 @@ set(ULRE_ECS_CORE_HEADERS
 
 set(ULRE_ECS_RENDER_SOURCES
     "src/ecs/components/CameraComponent.cpp"
+    "src/ecs/support/render/SystemGroupPolicy.cpp"
     "src/ecs/support/cull/CullDiagnosticComparator.cpp"
     "src/ecs/support/cull/ModelGroupRoutingTables.cpp"
     "src/ecs/support/render/WorldEntityRenderState.cpp"
@@ -136,6 +137,7 @@ set(ULRE_ECS_RENDER_SOURCES
 
 set(ULRE_ECS_RENDER_HEADERS
     "inc/hgl/ecs/render/SystemPhases.h"
+    "inc/hgl/ecs/render/SystemGroupPolicy.h"
     "inc/hgl/ecs/components/CameraComponent.h"
     "inc/hgl/ecs/support/camera/CameraFraming.h"
     "inc/hgl/ecs/support/cull/ModelBatchOutputPlanner.h"

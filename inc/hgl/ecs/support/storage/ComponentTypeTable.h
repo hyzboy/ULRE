@@ -79,26 +79,6 @@ namespace hgl
             World,          ///< 世界私有（实例级：变换 / 运行期状态）
         };
 
-        /**
-         * 系统组标识（键域 = 组件驱动路径的三个组；T2-c 起它是**类型属性**）。
-         *
-         * 历史：组件用 `virtual SystemGroupID GetSystemGroup()` 自己声明组名 ⇒ 每个组件对象带一个
-         * vtable。T2-c 拆掉虚表 ⇒ 组归属入类型表（`ComponentTypeInfo::group`）：同一个信息只有一个名字，
-         * 且与"组件类型"这个静态属性天然同源。
-         */
-        enum class SystemGroupID : uint8_t
-        {
-            None = 0,
-            Primitive,      ///< 图元（渲染元素标记 = `GeometryData`，A5b）
-            Line,           ///< 线条
-            Text,           ///< 文本
-            Hierarchy2D,    ///< 2D 层级（Transform2D / Layer2D 组件驱动；系统 = Transform2DSystem + CullAndSort2DSystem）
-
-            Count
-        };
-
-        constexpr uint32_t kSystemGroupCount = static_cast<uint32_t>(SystemGroupID::Count);
-
         struct ComponentTypeInfo
         {
             ComponentType  type;
@@ -106,7 +86,6 @@ namespace hgl
             const char    *arena_name;      ///< 该 (scope, 类型) 的 arena / SSBO 名（注册与日志用）
             uint32_t       gpu_row_bytes;   ///< GPU 行宽（定长、GPU 最小对齐）；0 = 暂无 GPU 行
             const char    *cpu_type_name;   ///< C++ 侧承载类型名（调试用）
-            SystemGroupID  group;           ///< 组件挂载驱动哪个系统组（`None` = 不驱动）
         };
 
         /**
@@ -124,26 +103,26 @@ namespace hgl
         inline constexpr ComponentTypeInfo kComponentTypeTable[COMPONENT_TYPE_COUNT] =
         {
             // 表按枚举值下标索引 ⇒ None=0 必须占位（无 arena/无行宽/不驱动系统组）
-            { ComponentType::None,            ComponentScope::World,  "",                     0, "",                    SystemGroupID::None },
-            { ComponentType::Transform,       ComponentScope::World,  "ECS:Transform",       64, "TransformDataStorage", SystemGroupID::None },
-            { ComponentType::Geometry,        ComponentScope::Global, "ECS:Geometry",         0, "GeometryData",        SystemGroupID::Primitive },   ///< B3：ID 化完成（几何数据落 MeshDrawParams / GeometryAABB 行）。A5b：本组件是"该实体是一个 Primitive 渲染元素"的**唯一标记** ⇒ 驱动图元组；T2-c 起组归属由**类型表**声明（组件虚函数已删）
-            { ComponentType::MaterialRuntime, ComponentScope::World,  "ECS:MaterialRuntime",  0, "MaterialRuntimeSlot", SystemGroupID::None },        ///< B5：slot 全 POD、行宽冻结 **32 B**（CPU 侧行 ⇒ gpu_row_bytes 记 0；2026-10-14 删 4-ID 句柄字段后 40 → 32，与 MaterialRuntimeTable.h 的 static_assert(sizeof==32) 同批订正）
-            { ComponentType::Texture,         ComponentScope::Global, "ECS:Texture",          0, "",                    SystemGroupID::None },        ///< B6：**无组件载体**（纹理授权在 MaterialData 的具名纹理资源里，零消费者，仅登记）；载体形态 = 材质私有数据一族（按定义变长的行空间）⇒ 与欠账 §2.9 同批处理，**勿补实体级组件**
-            { ComponentType::Camera,          ComponentScope::World,  "ECS:Camera",           0, "CameraComponent",     SystemGroupID::None },        ///< B7：相机（P-6 ②：**不新开 arena**，参数留组件；世界相机表 = 派生视图 ⇒ 本类型无自己的 GPU 行）；T2-c：相机行内持 `shared_ptr`（槽账目按宿主弱引用计占用期，见 `SharedComponentPool`）
-            { ComponentType::Lines,           ComponentScope::World,  "ECS:Lines",            0, "LinesComponent",      SystemGroupID::Line },        ///< T2-c：CPU-only（无 GPU 行；实体侧有类型号）——全场景收集 + 末次一次绘制，收集语义不随存储统一而变
-            { ComponentType::Text,            ComponentScope::World,  "ECS:Text",             0, "TextComponent",       SystemGroupID::Text },        ///< T2-c：CPU-only（无 GPU 行；实体侧有类型号）——2D 专用，未来 2D 单开一套管理 ⇒ 现在不得特化
-            { ComponentType::ShadowProxy,     ComponentScope::World,  "ECS:ShadowProxy",      0, "ShadowProxy",         SystemGroupID::None },        ///< T2-c：CPU-only（无 GPU 行；实体侧有类型号）
-            { ComponentType::SimpleLines,     ComponentScope::World,  "ECS:SimpleLines",      0, "SimpleLinesComponent", SystemGroupID::Line },       ///< CPU-only（同 Lines）：LineList 原生 1px 线段，末次一次绘制
-            { ComponentType::ModelRef,        ComponentScope::World,  "ECS:ModelRef",         0, "ModelRefComponent",    SystemGroupID::None },       ///< CPU-only：异步模型装配请求/进度载体；不驱动系统组（推进者是流送系统本身）
-            { ComponentType::GPUModelRef,     ComponentScope::World,  "ECS:GPUModelRef",      0, "GPUModelRefComponent",    SystemGroupID::None },     ///< CPU-only：GPU 常驻模型模板的实体引用（template_id + 部件可见掩码）；展开在 GPU（T3 接 collect）
-            { ComponentType::GPUInstancedModelBatch, ComponentScope::World, "ECS:GPUInstancedModelBatch", 0, "GPUInstancedModelBatchComponent", SystemGroupID::None }, ///< CPU-only：单实体海量同模板实例批次（CPU 权威矩阵数组或外部设备缓冲）；T3 接上传/展开
-            { ComponentType::ModelCollisionProxy, ComponentScope::World, "ECS:ModelCollisionProxy", 0, "ModelCollisionProxyComponent", SystemGroupID::None }, ///< CPU-only：模型碰撞/拾取粗包围体代理；物理与拾取唯一入口（禁止读渲染零件）
-            { ComponentType::RigidBody,           ComponentScope::World, "ECS:RigidBody",           0, "RigidBodyComponent",           SystemGroupID::None }, ///< CPU-only：物理刚体与物理模拟状态
-            { ComponentType::Transform2D,         ComponentScope::World, "ECS:Transform2D",         0, "Transform2DComponent",         SystemGroupID::Hierarchy2D }, ///< CPU-only：2D 层级树变换（父子指针 + 局部/世界 2D 仿射）；无 GPU 行
-            { ComponentType::Layer2D,             ComponentScope::World, "ECS:Layer2D",             0, "Layer2DComponent",             SystemGroupID::Hierarchy2D }, ///< CPU-only：2D 排序层 + 子树裁切声明；无 GPU 行
-            { ComponentType::Sprite2D,            ComponentScope::World,  "ECS:Sprite2D",            0, "Sprite2DComponent",            SystemGroupID::Hierarchy2D }, ///< CPU-only：2D 精灵（桥接 UnlitTexture 场景管线）；无 GPU 行
-            { ComponentType::SkeletonAnimation,   ComponentScope::World,  "ECS:SkeletonAnimation",   0, "SkeletonAnimationComponent",   SystemGroupID::None }, ///< CPU-only：骨骼动画播放态（关节矩阵）；无 GPU 行
-            { ComponentType::Impostor,            ComponentScope::World,  "ECS:Impostor",          0, "ImpostorComponent",            SystemGroupID::None }, ///< CPU-only：资产 URI 驱动的 Impostor 显示引用
+            { ComponentType::None,            ComponentScope::World,  "",                     0, "" },
+            { ComponentType::Transform,       ComponentScope::World,  "ECS:Transform",       64, "TransformDataStorage" },
+            { ComponentType::Geometry,        ComponentScope::Global, "ECS:Geometry",         0, "GeometryData" },   ///< B3：ID 化完成（几何数据落 MeshDrawParams / GeometryAABB 行）。A5b：本组件是"该实体是一个 Primitive 渲染元素"的**唯一标记**；渲染组归属由 ECS.Render 的组策略声明
+            { ComponentType::MaterialRuntime, ComponentScope::World,  "ECS:MaterialRuntime",  0, "MaterialRuntimeSlot" },        ///< B5：slot 全 POD、行宽冻结 **32 B**（CPU 侧行 ⇒ gpu_row_bytes 记 0；2026-10-14 删 4-ID 句柄字段后 40 → 32，与 MaterialRuntimeTable.h 的 static_assert(sizeof==32) 同批订正）
+            { ComponentType::Texture,         ComponentScope::Global, "ECS:Texture",          0, "" },        ///< B6：**无组件载体**（纹理授权在 MaterialData 的具名纹理资源里，零消费者，仅登记）；载体形态 = 材质私有数据一族（按定义变长的行空间）⇒ 与欠账 §2.9 同批处理，**勿补实体级组件**
+            { ComponentType::Camera,          ComponentScope::World,  "ECS:Camera",           0, "CameraComponent" },        ///< B7：相机（P-6 ②：**不新开 arena**，参数留组件；世界相机表 = 派生视图 ⇒ 本类型无自己的 GPU 行）；T2-c：相机行内持 `shared_ptr`（槽账目按宿主弱引用计占用期，见 `SharedComponentPool`）
+            { ComponentType::Lines,           ComponentScope::World,  "ECS:Lines",            0, "LinesComponent" },        ///< T2-c：CPU-only（无 GPU 行；实体侧有类型号）——全场景收集 + 末次一次绘制，收集语义不随存储统一而变
+            { ComponentType::Text,            ComponentScope::World,  "ECS:Text",             0, "TextComponent" },        ///< T2-c：CPU-only（无 GPU 行；实体侧有类型号）——2D 专用，未来 2D 单开一套管理 ⇒ 现在不得特化
+            { ComponentType::ShadowProxy,     ComponentScope::World,  "ECS:ShadowProxy",      0, "ShadowProxy" },        ///< T2-c：CPU-only（无 GPU 行；实体侧有类型号）
+            { ComponentType::SimpleLines,     ComponentScope::World,  "ECS:SimpleLines",      0, "SimpleLinesComponent" },       ///< CPU-only（同 Lines）：LineList 原生 1px 线段，末次一次绘制
+            { ComponentType::ModelRef,        ComponentScope::World,  "ECS:ModelRef",         0, "ModelRefComponent" },       ///< CPU-only：异步模型装配请求/进度载体；不驱动系统组（推进者是流送系统本身）
+            { ComponentType::GPUModelRef,     ComponentScope::World,  "ECS:GPUModelRef",      0, "GPUModelRefComponent" },     ///< CPU-only：GPU 常驻模型模板的实体引用（template_id + 部件可见掩码）；展开在 GPU（T3 接 collect）
+            { ComponentType::GPUInstancedModelBatch, ComponentScope::World, "ECS:GPUInstancedModelBatch", 0, "GPUInstancedModelBatchComponent" }, ///< CPU-only：单实体海量同模板实例批次（CPU 权威矩阵数组或外部设备缓冲）；T3 接上传/展开
+            { ComponentType::ModelCollisionProxy, ComponentScope::World, "ECS:ModelCollisionProxy", 0, "ModelCollisionProxyComponent" }, ///< CPU-only：模型碰撞/拾取粗包围体代理；物理与拾取唯一入口（禁止读渲染零件）
+            { ComponentType::RigidBody,           ComponentScope::World, "ECS:RigidBody",           0, "RigidBodyComponent" }, ///< CPU-only：物理刚体与物理模拟状态
+            { ComponentType::Transform2D,         ComponentScope::World, "ECS:Transform2D",         0, "Transform2DComponent" }, ///< CPU-only：2D 层级树变换（父子指针 + 局部/世界 2D 仿射）；无 GPU 行
+            { ComponentType::Layer2D,             ComponentScope::World, "ECS:Layer2D",             0, "Layer2DComponent" }, ///< CPU-only：2D 排序层 + 子树裁切声明；无 GPU 行
+            { ComponentType::Sprite2D,            ComponentScope::World,  "ECS:Sprite2D",            0, "Sprite2DComponent" }, ///< CPU-only：2D 精灵（桥接 UnlitTexture 场景管线）；无 GPU 行
+            { ComponentType::SkeletonAnimation,   ComponentScope::World,  "ECS:SkeletonAnimation",   0, "SkeletonAnimationComponent" }, ///< CPU-only：骨骼动画播放态（关节矩阵）；无 GPU 行
+            { ComponentType::Impostor,            ComponentScope::World,  "ECS:Impostor",          0, "ImpostorComponent" }, ///< CPU-only：资产 URI 驱动的 Impostor 显示引用
         };
 
         namespace detail
@@ -369,60 +348,7 @@ namespace hgl
             static constexpr ComponentType value = ComponentType::None;
         };
 
-        /// 该类型挂载时驱动哪个系统组（类型属性；`None` = 不驱动）
-        inline constexpr SystemGroupID GetComponentGroup(const ComponentType type)
-        {
-            const auto *info = GetComponentTypeInfo(type);
-
-            return info ? info->group : SystemGroupID::None;
-        }
-
-        // ──────────────────────────────────────────────────────
-        // 系统组（P-4 拍板 2026-10-02；T2-c 起 = **类型属性**，见 `ComponentTypeInfo::group`）
-        //
-        // 「组件挂卸 ⇒ 装/启系统组」从**按组名字符串**收敛为**枚举 + O(1) 数组**（热路径无字符串哈希）；
-        // T2-c 拆掉组件虚表后，组归属也离开了组件对象（`virtual GetSystemGroup()` 已删）⇒ 它是
-        // **类型**的属性，住在 `kComponentTypeTable[].group`（同一个信息只有一个名字）。
-        //
-        // ⚠ 系统侧（`System::SetRenderElementType("…")`，14 个系统）仍是字符串声明 —— 那是
-        //   **一次性注册路径**（组定义 / 安装器 / 管线），不在本映射范围；两侧同名由 Test 25 契约钉住。
-        // ──────────────────────────────────────────────────────
-
-        /// 组名（**唯一一份字符串**）：只用于桥接仍按名键控的一次性路径（组注册表 / 安装器 / 管线）。
-        /// ⚠ 组增删只需改 `SystemGroupID`（本数组与各处 `[kSystemGroupCount]` 数组都随枚举自动 scale），
-        ///   但**系统侧的 `SetRenderElementType` 字符串**是另一套声明，增删时必须同步（Test 25 契约钉住）。
-        constexpr const char *kSystemGroupNames[kSystemGroupCount] =
-        {
-            "",             // None
-            "Primitive",
-            "Line",
-            "Text",
-            "Hierarchy2D",
-        };
-
-        constexpr bool SystemGroupNameEquals(const char *a, const char *b) noexcept
-        {
-            if (!a || !b)
-                return false;
-
-            for (uint32_t i = 0;; ++i)
-            {
-                if (a[i] != b[i])
-                    return false;
-
-                if (a[i] == '\0')
-                    return true;
-            }
-        }
-
-        /// 组名 → `SystemGroupID`（严格：只认 `kSystemGroupNames`；未知返回 `None`）
-        constexpr SystemGroupID SystemGroupFromName(const char *name) noexcept
-        {
-            for (uint32_t g = 0; g < kSystemGroupCount; ++g)
-                if (SystemGroupNameEquals(name, kSystemGroupNames[g]))
-                    return static_cast<SystemGroupID>(g);
-
-            return SystemGroupID::None;
-        }
+        // 组件类型 → 渲染系统组的策略归 ECS.Render（SystemGroupPolicy.h）；
+        // 本表只声明存储元数据（类型 / scope / arena / GPU 行宽 / CPU 承载类型）。
     }//namespace ecs
 }//namespace hgl

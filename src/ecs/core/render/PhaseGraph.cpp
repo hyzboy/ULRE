@@ -1,4 +1,5 @@
 #include <hgl/ecs/render/SystemPhases.h>
+#include <hgl/ecs/render/SystemGroupPolicy.h>
 #include<hgl/ecs/core/render/PhaseGraph.h>
 #include<hgl/ecs/core/system/SystemGroup.h>
 #include<hgl/ecs/render/vulkan/Context.h>
@@ -271,7 +272,7 @@ namespace hgl
                 if (context)
                 {
                     const bool enabled = group && stats.HasGroup(group->name);
-                    context->SetSystemGroupEnabled(group_id, enabled);
+                    context->SetSystemGroupEnabled(ToSystemGroupKey(group_id), enabled);
                 }
             }
 

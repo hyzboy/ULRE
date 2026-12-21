@@ -3,7 +3,6 @@
 #include<hgl/ecs/core/system/System.h>
 #include<hgl/ecs/core/system/SystemScheduleState.h>
 #include <hgl/ecs/core/system/SystemGroupActivity.h>
-#include<hgl/ecs/support/storage/ComponentTypeTable.h>
 #include<hgl/type/PtrArray.h>
 #include<hgl/type/String.h>
 #include<hgl/type/UnorderedMap.h>
@@ -30,7 +29,7 @@ namespace hgl::ecs
         {
             size_t key = 0;
             int phase = 0;          // domain order number (render mapping preserves ExecutionPhase values)
-            int group_id = 0;       // SystemGroupID as int（同相位内按组分层排序）
+            int group_id = 0;       // generic group key value（同顺序号内按组分层排序）
             uint64_t insertion_order = 0;  // 用于稳定排序
             std::shared_ptr<System> system;
         };
@@ -53,7 +52,8 @@ namespace hgl::ecs
         hgl::UnorderedMap<AnsiString, PtrArray<std::shared_ptr<System>>> systems_by_element_type;
 
         /// 按组系统快照（使启用/禁用走 O(1) 数组；注册系统时失效，下次启用时重建）
-        PtrArray<std::shared_ptr<System>> group_systems[kSystemGroupCount];
+        hgl::UnorderedMap<uint32_t, PtrArray<std::shared_ptr<System>>> group_systems;
+        hgl::UnorderedMap<AnsiString, SystemGroupKey> element_type_groups;
         SystemGroupActivity group_activity;
 
         // 调度状态：每域依赖图 + 脏标记；插入序号保持全局唯一
@@ -67,6 +67,12 @@ namespace hgl::ecs
         const DomainState *FindDomain(const SystemDomainKey domain) const
         {
             return domains.GetValuePointer(domain.Value());
+        }
+
+        SystemGroupKey ElementTypeGroupKey(const AnsiString &element_type) const
+        {
+            const SystemGroupKey *slot = element_type_groups.GetValuePointer(element_type);
+            return slot ? *slot : SystemGroupKey{};
         }
 
         void SortSystemList(PtrArray<OrderedSystem>& order_list,
@@ -122,27 +128,49 @@ namespace hgl::ecs
                 fn(pair.first);
         }
 
+        /// 绑定元素类型名到通用组键（策略层注册；Core 不解析具体组名）。
+        void BindElementTypeToSystemGroup(const AnsiString &element_type, SystemGroupKey group)
+        {
+            if (element_type.IsEmpty())
+                return;
+
+            if (group.IsNone())
+            {
+                if (const SystemGroupKey *old = element_type_groups.GetValuePointer(element_type))
+                {
+                    if (PtrArray<std::shared_ptr<System>> *snapshot = group_systems.GetValuePointer(old->Value()))
+                        snapshot->Clear();
+                }
+                element_type_groups.DeleteByKey(element_type);
+                return;
+            }
+
+            element_type_groups[element_type] = group;
+
+            if (PtrArray<std::shared_ptr<System>> *snapshot = group_systems.GetValuePointer(group.Value()))
+                snapshot->Clear();
+        }
+
         /// 启用/禁用组内所有系统：有快照走快照，否则从元素索引重建
-        void SetGroupEnabled(SystemGroupID group, bool enabled);
+        void SetGroupEnabled(SystemGroupKey group, bool enabled);
 
         /// 清空按组系统快照
         void ClearGroupSnapshots()
         {
-            for (uint32_t g = 0; g < kSystemGroupCount; ++g)
-                group_systems[g].Clear();
+            group_systems.Clear();
         }
 
-        void AddGroupActivity(SystemGroupID group) { group_activity.Add(group); }
-        bool RemoveGroupActivity(SystemGroupID group) { return group_activity.Remove(group); }
+        void AddGroupActivity(SystemGroupKey group) { group_activity.Add(group); }
+        bool RemoveGroupActivity(SystemGroupKey group) { return group_activity.Remove(group); }
 
-        bool IsSystemGroupInstalled(SystemGroupID group) const
+        bool IsSystemGroupInstalled(SystemGroupKey group) const
         {
-            return group != SystemGroupID::None && group_activity.IsInstalled(group);
+            return !group.IsNone() && group_activity.IsInstalled(group);
         }
 
-        void MarkSystemGroupInstalled(SystemGroupID group)
+        void MarkSystemGroupInstalled(SystemGroupKey group)
         {
-            if (group != SystemGroupID::None)
+            if (!group.IsNone())
                 group_activity.MarkInstalled(group);
         }
 

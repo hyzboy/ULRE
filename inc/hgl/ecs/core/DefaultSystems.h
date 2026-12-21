@@ -2,7 +2,7 @@
 
 #include <memory>
 #include <string>
-#include<hgl/ecs/support/storage/ComponentTypeTable.h>
+#include <hgl/ecs/render/SystemGroupPolicy.h>
 #include <hgl/render/vulkan/VkFwd.h>
 
 namespace hgl

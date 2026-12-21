@@ -9,6 +9,7 @@
 //                  S2 红 = 「DestroyRow 后 Row() 仍返回非空（悬垂指针）」；
 //                  S2-b 红 = DestroyRowAt 里 SetOwner 出现在 ~T() 之后。
 #include <hgl/ecs/render/SystemPhases.h>
+#include <hgl/ecs/render/SystemGroupPolicy.h>
 #include <hgl/ecs/render/vulkan/Context.h>
 #include <hgl/ecs/core/system/System.h>
 #include <hgl/ecs/core/system/SystemOrderPlanner.h>
@@ -64,6 +65,28 @@ namespace
     public:
         MiddleProbeSystem() : System("MiddleProbeSystem") { SetExecutionPhase(ExecutionPhase::TickPhysics); }
         void Update(float) override { scheduled_updates.Add(2); }
+    };
+
+    class GroupProbeSystem final : public System
+    {
+    public:
+        explicit GroupProbeSystem(const char *element_type)
+            : System(element_type)
+        {
+            SetExecutionPhase(ExecutionPhase::TickInput);
+            SetRenderElementType(element_type);
+        }
+    };
+
+    class GroupProbeSystemB final : public System
+    {
+    public:
+        explicit GroupProbeSystemB(const char *element_type)
+            : System(element_type)
+        {
+            SetExecutionPhase(ExecutionPhase::TickInput);
+            SetRenderElementType(element_type);
+        }
     };
 
     bool read_text_file(const char *path, std::string &out)
@@ -193,21 +216,28 @@ int main()
 
     {
         SystemGroupActivity activity;
-        activity.Add(SystemGroupID::Line);
-        activity.Add(SystemGroupID::Line);
-        activity.Add(SystemGroupID::Text);
-        activity.MarkInstalled(SystemGroupID::Line);
-        if (activity.Remove(SystemGroupID::Line)
-            || !activity.Remove(SystemGroupID::Line)
-            || !activity.Remove(SystemGroupID::Line)
-            || !activity.IsInstalled(SystemGroupID::Line)
-            || activity.IsInstalled(SystemGroupID::Text))
+        const SystemGroupKey line_key = ToSystemGroupKey(SystemGroupID::Line);
+        const SystemGroupKey text_key = ToSystemGroupKey(SystemGroupID::Text);
+        const SystemGroupKey none_key = ToSystemGroupKey(SystemGroupID::None);
+
+        activity.Add(none_key);
+        activity.Add(line_key);
+        activity.Add(line_key);
+        activity.Add(text_key);
+        activity.MarkInstalled(none_key);
+        activity.MarkInstalled(line_key);
+        if (activity.IsInstalled(none_key)
+            || activity.Remove(line_key)
+            || !activity.Remove(line_key)
+            || !activity.Remove(line_key)
+            || !activity.IsInstalled(line_key)
+            || activity.IsInstalled(text_key))
         {
             GLogError(u8"System group activity counts or installation state are incorrect");
             return 1;
         }
         activity.Reset();
-        if (activity.IsInstalled(SystemGroupID::Line) || !activity.Remove(SystemGroupID::Text))
+        if (activity.IsInstalled(line_key) || !activity.Remove(text_key))
         {
             GLogError(u8"System group activity reset did not clear all groups");
             return 1;
@@ -267,7 +297,7 @@ int main()
             return 1;
         }
 
-        ctx.SetSystemGroupEnabled(group, false);
+        ctx.SetSystemGroupEnabled(ToSystemGroupKey(group), false);
 
         if (new_system->IsEnabled())
         {
@@ -281,7 +311,7 @@ int main()
             return 1;
         }
 
-        ctx.SetSystemGroupEnabled(group, true);
+        ctx.SetSystemGroupEnabled(ToSystemGroupKey(group), true);
 
         if (!new_system->IsEnabled())
         {
@@ -399,6 +429,159 @@ int main()
         }
 
         GLogInfo(u8"S2-b Passed: DestroyRowAt 顺序成立（先 SetOwner(nullptr) 再 row->~T()）。");
+    }
+
+    // ── D2：渲染组策略与 Core 通用键 ────────────────────────────────────────
+    {
+        if (static_cast<uint32_t>(SystemGroupID::None) != 0
+            || static_cast<uint32_t>(SystemGroupID::Primitive) != 1
+            || static_cast<uint32_t>(SystemGroupID::Line) != 2
+            || static_cast<uint32_t>(SystemGroupID::Text) != 3
+            || static_cast<uint32_t>(SystemGroupID::Hierarchy2D) != 4
+            || kSystemGroupCount != 5
+            || std::string(kSystemGroupNames[0]) != ""
+            || std::string(kSystemGroupNames[1]) != "Primitive"
+            || std::string(kSystemGroupNames[2]) != "Line"
+            || std::string(kSystemGroupNames[3]) != "Text"
+            || std::string(kSystemGroupNames[4]) != "Hierarchy2D")
+        {
+            GLogError(u8"D2: system group IDs or names changed");
+            return 4;
+        }
+
+        if (SystemGroupFromName("Primitive") != SystemGroupID::Primitive
+            || SystemGroupFromName("Line") != SystemGroupID::Line
+            || SystemGroupFromName("Text") != SystemGroupID::Text
+            || SystemGroupFromName("Hierarchy2D") != SystemGroupID::Hierarchy2D
+            || SystemGroupFromName("Unknown") != SystemGroupID::None
+            || SystemGroupFromName("") != SystemGroupID::None
+            || SystemGroupFromName(nullptr) != SystemGroupID::None)
+        {
+            GLogError(u8"D2: system group name lookup or unknown-name handling changed");
+            return 4;
+        }
+
+        if (GetComponentGroup(ComponentType::Geometry) != SystemGroupID::Primitive
+            || GetComponentGroup(ComponentType::Lines) != SystemGroupID::Line
+            || GetComponentGroup(ComponentType::SimpleLines) != SystemGroupID::Line
+            || GetComponentGroup(ComponentType::Text) != SystemGroupID::Text
+            || GetComponentGroup(ComponentType::Transform2D) != SystemGroupID::Hierarchy2D
+            || GetComponentGroup(ComponentType::Layer2D) != SystemGroupID::Hierarchy2D
+            || GetComponentGroup(ComponentType::Sprite2D) != SystemGroupID::Hierarchy2D
+            || GetComponentGroup(ComponentType::None) != SystemGroupID::None
+            || GetComponentGroup(ComponentType::Transform) != SystemGroupID::None
+            || GetComponentGroup(ComponentType::Camera) != SystemGroupID::None
+            || GetComponentGroup(static_cast<ComponentType>(250)) != SystemGroupID::None)
+        {
+            GLogError(u8"D2: component-to-system-group policy changed");
+            return 4;
+        }
+
+        const SystemGroupKey prim_key = ToSystemGroupKey(SystemGroupID::Primitive);
+        const SystemGroupKey line_key = ToSystemGroupKey(SystemGroupID::Line);
+        const SystemGroupKey text_key = ToSystemGroupKey(SystemGroupID::Text);
+        const SystemGroupKey hierarchy_key = ToSystemGroupKey(SystemGroupID::Hierarchy2D);
+        const SystemGroupKey none_key = ToSystemGroupKey(SystemGroupID::None);
+        const SystemGroupKey unknown_key = ToSystemGroupKey(SystemGroupFromName("Unknown"));
+
+        if (!none_key.IsNone() || !unknown_key.IsNone()
+            || SystemGroupFromKey(line_key) != SystemGroupID::Line
+            || SystemGroupFromKey(SystemGroupKey{99}) != SystemGroupID::None)
+        {
+            GLogError(u8"D2: generic group key conversion changed");
+            return 4;
+        }
+
+        ECSContext ctx("GroupPolicyWorld");
+        auto &registry = ctx.GetSystemRegistry();
+        auto prim = std::make_shared<GroupProbeSystem>("Primitive");
+        auto line_a = std::make_shared<GroupProbeSystem>("Line");
+        auto line_b = std::make_shared<GroupProbeSystemB>("Line");
+        auto text = std::make_shared<GroupProbeSystem>("Text");
+        auto hierarchy = std::make_shared<GroupProbeSystem>("Hierarchy2D");
+        auto unknown = std::make_shared<GroupProbeSystem>("UnregisteredGroup");
+        registry.AddOrUpdate(801, prim);
+        registry.AddOrUpdate(802, line_a);
+        registry.AddOrUpdate(803, line_b);
+        registry.AddOrUpdate(804, text);
+        registry.AddOrUpdate(805, hierarchy);
+        registry.AddOrUpdate(806, unknown);
+
+        ctx.SetSystemGroupEnabled(line_key, false);
+        if (line_a->IsEnabled() || line_b->IsEnabled()
+            || !prim->IsEnabled() || !text->IsEnabled()
+            || !hierarchy->IsEnabled() || !unknown->IsEnabled())
+        {
+            GLogError(u8"D2: disabling a generic group did not cover exactly all systems in that group (line_a=%d line_b=%d prim=%d text=%d hierarchy=%d unknown=%d)",
+                      line_a->IsEnabled(), line_b->IsEnabled(), prim->IsEnabled(), text->IsEnabled(),
+                      hierarchy->IsEnabled(), unknown->IsEnabled());
+            return 4;
+        }
+
+        ctx.SetSystemGroupEnabled(line_key, false);
+        ctx.SetSystemGroupEnabled(none_key, false);
+        ctx.SetSystemGroupEnabled(SystemGroupKey{99}, false);
+        if (line_a->IsEnabled() || line_b->IsEnabled()
+            || !prim->IsEnabled() || !text->IsEnabled()
+            || !hierarchy->IsEnabled() || !unknown->IsEnabled())
+        {
+            GLogError(u8"D2: None/unknown/empty generic group key changed other systems");
+            return 4;
+        }
+
+        ctx.SetSystemGroupEnabled(line_key, true);
+        if (!line_a->IsEnabled() || !line_b->IsEnabled())
+        {
+            GLogError(u8"D2: re-enabling a generic group failed");
+            return 4;
+        }
+
+        ctx.SetSystemGroupEnabled(prim_key, false);
+        ctx.SetSystemGroupEnabled(hierarchy_key, false);
+        if (prim->IsEnabled() || hierarchy->IsEnabled()
+            || !line_a->IsEnabled() || !text->IsEnabled())
+        {
+            GLogError(u8"D2: Primitive/Hierarchy2D group mapping was not bound at context construction");
+            return 4;
+        }
+
+        // 多世界隔离：同名组在另一个世界拥有独立的活动计数、安装状态和系统快照。
+        ECSContext world_a("GroupPolicyWorldA");
+        ECSContext world_b("GroupPolicyWorldB");
+        auto a_line = std::make_shared<GroupProbeSystem>("Line");
+        auto b_line = std::make_shared<GroupProbeSystem>("Line");
+        auto &registry_a = world_a.GetSystemRegistry();
+        auto &registry_b = world_b.GetSystemRegistry();
+        registry_a.AddOrUpdate(811, a_line);
+        registry_b.AddOrUpdate(812, b_line);
+        registry_a.AddGroupActivity(line_key);
+        registry_a.AddGroupActivity(line_key);
+        registry_b.AddGroupActivity(line_key);
+        registry_b.AddGroupActivity(line_key);
+        registry_a.MarkSystemGroupInstalled(line_key);
+        registry_b.MarkSystemGroupInstalled(line_key);
+        world_a.SetSystemGroupEnabled(line_key, false);
+        if (a_line->IsEnabled() || !b_line->IsEnabled()
+            || !registry_a.IsSystemGroupInstalled(line_key)
+            || !registry_b.IsSystemGroupInstalled(line_key))
+        {
+            GLogError(u8"D2: system group snapshot enabled state leaked across worlds");
+            return 4;
+        }
+        if (registry_a.RemoveGroupActivity(line_key)
+            || registry_b.RemoveGroupActivity(line_key))
+        {
+            GLogError(u8"D2: system group activity counts leaked across worlds");
+            return 4;
+        }
+        registry_a.ResetComponentDrivenGroups();
+        if (registry_a.IsSystemGroupInstalled(line_key)
+            || !registry_b.IsSystemGroupInstalled(line_key)
+            || !registry_b.RemoveGroupActivity(line_key))
+        {
+            GLogError(u8"D2: resetting one world corrupted another world's group bookkeeping");
+            return 4;
+        }
     }
 
     GLogInfo(u8"=== System replace & pool liveness contracts passed! ===");

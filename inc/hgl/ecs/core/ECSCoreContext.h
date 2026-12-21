@@ -225,7 +225,7 @@ namespace hgl::ecs
             return std::static_pointer_cast<T>(system_registry.Find(key));
         }
 
-        virtual void SetSystemGroupEnabled(SystemGroupID group, bool enabled);
+        virtual void SetSystemGroupEnabled(SystemGroupKey group, bool enabled);
 
         virtual void Tick(float deltaTime);
 

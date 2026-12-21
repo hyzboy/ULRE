@@ -28,6 +28,7 @@ namespace hgl::ecs
         constexpr explicit SystemGroupKey(const int32_t value) noexcept : value_(value) {}
 
         constexpr int32_t Value() const noexcept { return value_; }
+        constexpr bool IsNone() const noexcept { return value_ == 0; }
         constexpr bool operator==(const SystemGroupKey &rhs) const noexcept { return value_ == rhs.value_; }
         constexpr bool operator!=(const SystemGroupKey &rhs) const noexcept { return value_ != rhs.value_; }
     };

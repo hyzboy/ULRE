@@ -1,4 +1,5 @@
 #include <hgl/ecs/render/SystemPhases.h>
+#include <hgl/ecs/render/SystemGroupPolicy.h>
 #include<hgl/ecs/support/debug/ProfOverlaySystem.h>
 
 #include<hgl/color/Color4ub.h>
@@ -94,7 +95,7 @@ namespace hgl::ecs
         }
 
         // 绝不在此注册系统（会动正被迭代的渲染执行列表）⇒ 只依赖宿主已装好的 Text 组。
-        if (!context->GetSystemRegistry().IsSystemGroupInstalled(SystemGroupID::Text))
+        if (!context->GetSystemRegistry().IsSystemGroupInstalled(ToSystemGroupKey(SystemGroupID::Text)))
         {
             static bool s_warned = false;
             if (!s_warned)

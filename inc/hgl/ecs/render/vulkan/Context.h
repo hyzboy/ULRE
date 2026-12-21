@@ -439,8 +439,8 @@ namespace hgl
             /// If created after context activation, it is initialized immediately.
             std::shared_ptr<CameraSystem> EnsureCameraSystem();
 
-            /// 启用/禁用某个系统组的全部系统（A2：按枚举 O(1)，不查字符串）
-            void SetSystemGroupEnabled(SystemGroupID group, bool enabled) override;
+            /// 启用/禁用某个系统组的全部系统（通用键，不查字符串）
+            void SetSystemGroupEnabled(SystemGroupKey group, bool enabled) override;
 
 
         public:

@@ -124,15 +124,15 @@ namespace hgl::ecs
         bool &dirty_flag = schedule.Dirty(domain_id);
 
         const AnsiString& element_type = system->GetRenderElementType();
+        const SystemGroupKey group_key = ElementTypeGroupKey(element_type);
         if (!element_type.IsEmpty())
         {
             auto& systems_list = systems_by_element_type[element_type];
 
+            if (!group_key.IsNone())
             {
-                const SystemGroupID changed_group = SystemGroupFromName(element_type.c_str());
-
-                if (changed_group != SystemGroupID::None)
-                    group_systems[static_cast<uint32_t>(changed_group)].Clear();
+                if (PtrArray<std::shared_ptr<System>> *snapshot = group_systems.GetValuePointer(group_key.Value()))
+                    snapshot->Clear();
             }
             // 2026-10-11（§1 S1）：按**键**摘旧实例。原写法 `*it == system` 是"同一实例"比较 ⇒
             // `RegisterSystem<T>()` 再注册（替换同类型系统）时，列表里没有任何元素等于**新**实例，
@@ -155,7 +155,7 @@ namespace hgl::ecs
             systems_list.Append(system);
         }
 
-        const int group_id = static_cast<int>(SystemGroupFromName(element_type.c_str()));
+        const int group_id = group_key.Value();
 
         if (auto* entry = FindOrderedSystem(order_list, key))
         {
@@ -200,38 +200,39 @@ namespace hgl::ecs
         return nullptr;
     }
 
-    void SystemRegistry::SetGroupEnabled(SystemGroupID group, bool enabled)
+    void SystemRegistry::SetGroupEnabled(SystemGroupKey group, bool enabled)
     {
-        if (group == SystemGroupID::None)
+        if (group.IsNone())
             return;
 
-        const uint32_t index = static_cast<uint32_t>(group);
-
-        if (!group_systems[index].IsEmpty())
+        PtrArray<std::shared_ptr<System>> *existing = group_systems.GetValuePointer(group.Value());
+        if (existing && !existing->IsEmpty())
         {
-            for (auto& system : group_systems[index])
+            for (auto& system : *existing)
                 if (system)
                     system->SetEnabled(enabled);
 
             return;
         }
 
-        const auto* systems_list = FindByElementType(AnsiString(kSystemGroupNames[index]));
-        if (!systems_list)
-            return;
-
-        auto& snapshot = group_systems[index];
-        snapshot.Clear();
-        snapshot.Reserve(systems_list->GetCount());
-
-        for (const auto& system : *systems_list)
+        PtrArray<std::shared_ptr<System>> rebuilt;
+        for (auto &pair : systems_by_element_type)
         {
-            if (system)
+            if (ElementTypeGroupKey(pair.first) != group)
+                continue;
+
+            for (const auto& system : pair.second)
             {
-                snapshot.Append(system);
-                system->SetEnabled(enabled);
+                if (system)
+                {
+                    rebuilt.Append(system);
+                    system->SetEnabled(enabled);
+                }
             }
         }
+
+        if (!rebuilt.IsEmpty())
+            group_systems[group.Value()] = std::move(rebuilt);
     }
 
     void SystemRegistry::ShutdownSystems()

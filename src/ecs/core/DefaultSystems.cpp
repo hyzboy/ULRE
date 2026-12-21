@@ -258,10 +258,10 @@ namespace
             return;
 
         // A2：组名统一取自 kSystemGroupNames（唯一一份字符串），不再就地写字面量
-        hgl::ecs::RegisterVulkanGroupInstaller(hgl::ecs::kSystemGroupNames[static_cast<uint32_t>(hgl::ecs::SystemGroupID::Primitive)], InstallPrimitiveGroup);
-        hgl::ecs::RegisterVulkanGroupInstaller(hgl::ecs::kSystemGroupNames[static_cast<uint32_t>(hgl::ecs::SystemGroupID::Text)],      InstallTextGroup);
-        hgl::ecs::RegisterVulkanGroupInstaller(hgl::ecs::kSystemGroupNames[static_cast<uint32_t>(hgl::ecs::SystemGroupID::Line)],      InstallLineGroup);
-        hgl::ecs::RegisterVulkanGroupInstaller(hgl::ecs::kSystemGroupNames[static_cast<uint32_t>(hgl::ecs::SystemGroupID::Hierarchy2D)], InstallHierarchy2DGroup);
+        hgl::ecs::RegisterVulkanGroupInstaller(hgl::ecs::SystemGroupName(hgl::ecs::SystemGroupID::Primitive), InstallPrimitiveGroup);
+        hgl::ecs::RegisterVulkanGroupInstaller(hgl::ecs::SystemGroupName(hgl::ecs::SystemGroupID::Text),      InstallTextGroup);
+        hgl::ecs::RegisterVulkanGroupInstaller(hgl::ecs::SystemGroupName(hgl::ecs::SystemGroupID::Line),      InstallLineGroup);
+        hgl::ecs::RegisterVulkanGroupInstaller(hgl::ecs::SystemGroupName(hgl::ecs::SystemGroupID::Hierarchy2D), InstallHierarchy2DGroup);
 
         registered = true;
     }
@@ -380,15 +380,16 @@ namespace hgl::ecs
 
         EnsureCoreEcsSystems(ctx, default_rt);
 
-        if (ctx->GetSystemRegistry().IsSystemGroupInstalled(group))
+        const SystemGroupKey group_key = ToSystemGroupKey(group);
+        if (ctx->GetSystemRegistry().IsSystemGroupInstalled(group_key))
             return true;
 
         const bool installed = EnsureVulkanGroupSystems(
-            kSystemGroupNames[static_cast<uint32_t>(group)], ctx, default_rt);
+            SystemGroupName(group), ctx, default_rt);
         if (!installed)
             return false;
 
-        ctx->GetSystemRegistry().MarkSystemGroupInstalled(group);
+        ctx->GetSystemRegistry().MarkSystemGroupInstalled(group_key);
         return true;
     }
 
