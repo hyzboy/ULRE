@@ -54,7 +54,11 @@ int main(int argc, char **argv)
 {
     hgl::logger::InitLogger(OS_TEXT("TestProfileF7Fixture"));
     const bool use_composite = argc > 1 && AnsiString(argv[1]) == "composite";
-    const bool stable_workload = argc > 2 && AnsiString(argv[2]) == "stable";
+    const AnsiString workload = argc > 2 ? AnsiString(argv[2]) : AnsiString();
+    const bool stable_workload = workload == "stable";
+    const bool rebuild_workload = workload == "rebuild";
+    const bool reuse_workload = workload == "reuse";
+    const bool flight_workload = workload == "flight";
     AppFramework app(OS_TEXT("TestProfileF7Fixture"));
     if (!app.Init(128, 128))
         return app.IsInitEnvironmentUnavailable() ? 77 : 1;
@@ -128,7 +132,7 @@ int main(int argc, char **argv)
         if (use_composite)
             ok = Check(stats.dirty == false, "composite fixture converged") && ok;
 
-        if (ok && stable_workload)
+        if (ok && (stable_workload || rebuild_workload || reuse_workload || flight_workload))
         {
             uint32_t stable_meshes[16]{};
             for (uint32_t m = 0u; m < 16u; ++m)
@@ -154,16 +158,49 @@ int main(int argc, char **argv)
                            pipeline->PublishMerged(stable_meshes[m], &big, 1u),
                            "stable workload publishes 3072-index mesh") && ok;
             }
-            for (uint32_t f = 0u; f < 3u && ok; ++f)
+            ValueArray<DynamicMeshVertex> rebuild_verts;
+            ValueArray<uint32_t> rebuild_inds;
+            rebuild_verts.Reserve(3072);
+            rebuild_inds.Reserve(3072);
+            for (uint32_t t = 0u; t < 1024u; ++t)
             {
-                ok = Check(world->RenderTo(req), "stable workload render") && ok;
+                const uint32_t base = rebuild_verts.GetCount();
+                const float dx = static_cast<float>(t % 8u) * 0.01f + 0.005f;
+                rebuild_verts.Add(Vertex(-1.0f + dx, 0.0f, -1.0f, 0.0f, 1.0f, 0.0f));
+                rebuild_verts.Add(Vertex( 1.0f + dx, 0.0f, -1.0f, 0.0f, 1.0f, 0.0f));
+                rebuild_verts.Add(Vertex( dx,        0.0f,  1.0f, 0.0f, 1.0f, 0.0f));
+                rebuild_inds.Add(base); rebuild_inds.Add(base + 1u); rebuild_inds.Add(base + 2u);
+            }
+            DynamicMeshPart rebuilt_part{};
+            rebuilt_part.vertices = rebuild_verts.GetData(); rebuilt_part.vertex_count = 3072u;
+            rebuilt_part.indices = rebuild_inds.GetData(); rebuilt_part.index_count = 3072u;
+
+            for (uint32_t f = 0u; f < 6u && ok; ++f)
+            {
+                if (rebuild_workload)
+                {
+                    const uint32_t target = f % 16u;
+                    ok = Check(pipeline->PublishMerged(stable_meshes[target], &rebuilt_part, 1u),
+                               "rebuild workload republishes rotated mesh") && ok;
+                }
+                else if (reuse_workload)
+                {
+                    ok = Check(pipeline->PublishMerged(stable_meshes[0], &rebuilt_part, 1u),
+                               "reuse workload republishes fixed mesh slot") && ok;
+                }
+                ok = Check(world->RenderTo(req), "load workload render") && ok;
                 for (uint32_t m = 0u; m < 16u && ok; ++m)
                 {
                     DynamicMeshStats s{};
+                    const uint32_t expected_revision =
+                        (rebuild_workload && m <= (f % 16u)) ? 2u + (f >= 16u ? f / 16u : 0u) :
+                        (reuse_workload && m == 0u) ? 2u + f :
+                        (stable_workload || flight_workload) ? 1u : 0u;
                     ok = Check(pipeline->GetStats(stable_meshes[m], s) &&
                                s.active && s.drawable && s.last_sync_ok &&
-                               s.draw_index_count == 3072u && s.revision == 1u,
-                               "stable mesh stays converged without rebuild") && ok;
+                               s.draw_index_count == 3072u &&
+                               (expected_revision == 0u || s.revision == expected_revision),
+                               "load workload mesh converged with expected revision") && ok;
                 }
             }
         }
