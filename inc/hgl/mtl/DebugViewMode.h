@@ -5,7 +5,6 @@
 #include<hgl/CoreType.h>
 #include<hgl/type/EnumUtil.h>
 #include<hgl/type/String.h>
-#include<hgl/mtl/MaterialRecipe.h>
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // DebugViewMode — 引擎内嵌调试视图通道
@@ -49,6 +48,8 @@
 // shader/interpolation 精度及距离，不承诺固定物理误差。
 namespace hgl::mtl
 {
+    struct MaterialRecipe;
+
     enum class DebugViewMode : uint8
     {
         Off = 0,        ///< 关闭离屏调试视图

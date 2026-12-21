@@ -11,9 +11,10 @@
 #include<hgl/render/vulkan/ResourceUseIndex.h>
 #include<hgl/render/vulkan/DeviceRuntimeState.h>
 #include<hgl/type/ManagedArray.h>
-#include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/log/Log.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
+
+namespace hgl::mtl { struct MaterialRecipe; struct MaterialPipelineConfig; }
 
 namespace hgl::render::vulkan{
 
