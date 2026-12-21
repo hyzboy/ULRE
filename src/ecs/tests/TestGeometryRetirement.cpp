@@ -346,6 +346,243 @@ namespace
         return strstr(a,second)!=nullptr;
     }
 
+    constexpr size_t kNoSourcePos = static_cast<size_t>(-1);
+
+    /// 在 [begin,end) 中查找代码 token，跳过注释和字符串/字符字面量。
+    bool FindCodeToken(const char *text,const size_t begin,const size_t end,
+                       const char *needle,size_t &out_pos)
+    {
+        const size_t needle_len = strlen(needle);
+        if(needle_len == 0 || begin >= end)
+            return(false);
+
+        bool in_line_comment = false;
+        bool in_block_comment = false;
+        char quote = 0;
+
+        for(size_t i = begin; i < end;)
+        {
+            const char c = text[i];
+
+            if(in_line_comment)
+            {
+                if(c == '\n')
+                    in_line_comment = false;
+                ++i;
+                continue;
+            }
+            if(in_block_comment)
+            {
+                if(c == '*' && i + 1 < end && text[i + 1] == '/')
+                {
+                    in_block_comment = false;
+                    i += 2;
+                }
+                else
+                    ++i;
+                continue;
+            }
+            if(quote != 0)
+            {
+                if(c == '\\' && i + 1 < end)
+                {
+                    i += 2;
+                    continue;
+                }
+                if(c == quote)
+                    quote = 0;
+                ++i;
+                continue;
+            }
+
+            if(c == '/' && i + 1 < end && text[i + 1] == '/')
+            {
+                in_line_comment = true;
+                i += 2;
+                continue;
+            }
+            if(c == '/' && i + 1 < end && text[i + 1] == '*')
+            {
+                in_block_comment = true;
+                i += 2;
+                continue;
+            }
+            if(c == '"' || c == '\'')
+            {
+                quote = c;
+                ++i;
+                continue;
+            }
+
+            if(i + needle_len <= end && strncmp(text + i,needle,needle_len) == 0)
+            {
+                out_pos = i;
+                return(true);
+            }
+            ++i;
+        }
+
+        return(false);
+    }
+
+    /// open_pos 必须指向 '{'；返回与之配对的 '}' 位置（忽略注释和字面量中的花括号）。
+    bool FindCodeBraceBlock(const char *text,const size_t open_pos,const size_t end,size_t &out_close)
+    {
+        if(open_pos >= end || text[open_pos] != '{')
+            return(false);
+
+        int depth = 0;
+        bool in_line_comment = false;
+        bool in_block_comment = false;
+        char quote = 0;
+
+        for(size_t i = open_pos; i < end; ++i)
+        {
+            const char c = text[i];
+
+            if(in_line_comment)
+            {
+                if(c == '\n')
+                    in_line_comment = false;
+                continue;
+            }
+            if(in_block_comment)
+            {
+                if(c == '*' && i + 1 < end && text[i + 1] == '/')
+                {
+                    in_block_comment = false;
+                    ++i;
+                }
+                continue;
+            }
+            if(quote != 0)
+            {
+                if(c == '\\' && i + 1 < end)
+                {
+                    ++i;
+                    continue;
+                }
+                if(c == quote)
+                    quote = 0;
+                continue;
+            }
+
+            if(c == '/' && i + 1 < end && text[i + 1] == '/')
+            {
+                in_line_comment = true;
+                ++i;
+                continue;
+            }
+            if(c == '/' && i + 1 < end && text[i + 1] == '*')
+            {
+                in_block_comment = true;
+                ++i;
+                continue;
+            }
+            if(c == '"' || c == '\'')
+            {
+                quote = c;
+                continue;
+            }
+
+            if(c == '{')
+                ++depth;
+            else if(c == '}')
+            {
+                --depth;
+                if(depth == 0)
+                {
+                    out_close = i;
+                    return(true);
+                }
+            }
+        }
+
+        return(false);
+    }
+
+    bool ExtractDestructorBody(const AnsiString &src,const char *signature,
+                               size_t &out_begin,size_t &out_end)
+    {
+        const char *text = src.c_str();
+        const size_t len = static_cast<size_t>(src.Length());
+
+        size_t sig_pos = 0;
+        if(!FindCodeToken(text,0,len,signature,sig_pos))
+            return(false);
+
+        size_t open_pos = 0;
+        if(!FindCodeToken(text,sig_pos + strlen(signature),len,"{",open_pos))
+            return(false);
+
+        size_t close_pos = 0;
+        if(!FindCodeBraceBlock(text,open_pos,len,close_pos))
+            return(false);
+
+        out_begin = open_pos + 1;
+        out_end = close_pos;
+        return(true);
+    }
+
+    enum class FailClosedCheckResult
+    {
+        Ok,
+        MissingCloseCall,
+        MissingGuardCondition,
+        MissingGuardBlock,
+        MissingFatalLog,
+        MissingAbort,
+        WrongOrder,
+    };
+
+    /// 析构体必须先调用关闭入口；未到终态时在否定判断的块内 fatal 后 abort。
+    FailClosedCheckResult ValidateFailClosedDestructor(const char *body,const size_t len,
+                                                       const char *close_call,
+                                                       const char *guard_condition)
+    {
+        size_t close_pos = 0;
+        if(!FindCodeToken(body,0,len,close_call,close_pos))
+            return(FailClosedCheckResult::MissingCloseCall);
+
+        size_t guard_pos = 0;
+        if(!FindCodeToken(body,close_pos + strlen(close_call),len,guard_condition,guard_pos))
+            return(FailClosedCheckResult::MissingGuardCondition);
+
+        size_t open_pos = 0;
+        if(!FindCodeToken(body,guard_pos + strlen(guard_condition),len,"{",open_pos))
+            return(FailClosedCheckResult::MissingGuardBlock);
+
+        size_t close_brace = 0;
+        if(!FindCodeBraceBlock(body,open_pos,len,close_brace))
+            return(FailClosedCheckResult::MissingGuardBlock);
+
+        static const char * const kFatalTokens[] =
+        {
+            "GLogFatal","GLogFatalF","MLogFatal","MLogFatalF",
+            "FLogFatal","FLogFatalF","LogFatal","LogFatalF"
+        };
+
+        size_t fatal_pos = kNoSourcePos;
+        for(const char *token : kFatalTokens)
+        {
+            size_t pos = 0;
+            if(FindCodeToken(body,open_pos + 1,close_brace,token,pos) && pos < fatal_pos)
+                fatal_pos = pos;
+        }
+
+        if(fatal_pos == kNoSourcePos)
+            return(FailClosedCheckResult::MissingFatalLog);
+
+        size_t abort_pos = 0;
+        if(!FindCodeToken(body,open_pos + 1,close_brace,"abort()",abort_pos))
+            return(FailClosedCheckResult::MissingAbort);
+
+        if(abort_pos <= fatal_pos)
+            return(FailClosedCheckResult::WrongOrder);
+
+        return(FailClosedCheckResult::Ok);
+    }
+
     // 7：Active 的移交 = 快照 + 交空 + 转 Closing，且**只能做一次**。
     void TestDetachPayloadSnapshotIsOneShot()
     {
@@ -1897,33 +2134,74 @@ namespace
                                "UnregisterCloseContributor"),
               "ECSContext 析构不得再兜底注销（与 GraphicsContext 口径一致）");
 
-        // ── 析构改为快速失败：先走关闭入口，没到终态就 fatal + abort ──
-        Check(SegmentContains(gc_src,"GraphicsContext::~GraphicsContext()",
-                              "bool GraphicsContext::RegisterCloseDependent",
-                              "Shutdown();")
-               && SegmentContains(gc_src,"GraphicsContext::~GraphicsContext()",
-                                  "bool GraphicsContext::RegisterCloseDependent",
-                                  "if (!IsClosed())")
-               && SegmentContains(gc_src,"GraphicsContext::~GraphicsContext()",
-                                  "bool GraphicsContext::RegisterCloseDependent",
-                                  "GLogFatal")
-               && SegmentContains(gc_src,"GraphicsContext::~GraphicsContext()",
-                                  "bool GraphicsContext::RegisterCloseDependent",
-                                  "::abort();"),
-              "GraphicsContext 析构必须先走 Shutdown()，未到终态即 fatal + abort（不得静默放行）");
-        Check(SegmentContains(ecs_src,"ECSContext::~ECSContext()",
-                              "bool ECSContext::RegisterCloseDependency",
-                              "Close();")
-               && SegmentContains(ecs_src,"ECSContext::~ECSContext()",
-                                  "bool ECSContext::RegisterCloseDependency",
-                                  "if (!report.IsTerminalSuccess())")
-               && SegmentContains(ecs_src,"ECSContext::~ECSContext()",
-                                  "bool ECSContext::RegisterCloseDependency",
-                                  "GLogFatal")
-               && SegmentContains(ecs_src,"ECSContext::~ECSContext()",
-                                  "bool ECSContext::RegisterCloseDependency",
-                                  "::abort();"),
-              "ECSContext 析构必须先走 Close() 并按终态判定，未成功即 fatal + abort");
+        // ── 析构快速失败：关闭入口 → 否定终态判断 → guarded fatal → abort ──
+        const char *good_dtor =
+            "void X::~X(){ Close(); if (!IsClosed()) { MLogFatalF(Log,\"fail {}\"); ::abort(); } }";
+        Check(ValidateFailClosedDestructor(good_dtor,strlen(good_dtor),
+                                           "Close();","!IsClosed()") == FailClosedCheckResult::Ok,
+              "合法析构契约样例应通过（fatal/abort 均在否定终态判断块内且顺序正确）");
+
+        {
+            const char *missing_close =
+                "void X::~X(){ if (!IsClosed()) { MLogFatalF(Log,\"fail {}\"); ::abort(); } }";
+            const char *missing_guard =
+                "void X::~X(){ Close(); if (IsClosed()) { MLogFatalF(Log,\"fail {}\"); ::abort(); } }";
+            const char *missing_fatal =
+                "void X::~X(){ Close(); if (!IsClosed()) { MLogErrorF(Log,\"fail {}\"); ::abort(); } }";
+            const char *missing_abort =
+                "void X::~X(){ Close(); if (!IsClosed()) { MLogFatalF(Log,\"fail {}\"); } }";
+            const char *wrong_order =
+                "void X::~X(){ Close(); if (!IsClosed()) { ::abort(); MLogFatalF(Log,\"fail {}\"); } }";
+            const char *fatal_outside =
+                "void X::~X(){ Close(); if (!IsClosed()) { ::abort(); } MLogFatalF(Log,\"fail {}\"); }";
+            const char *abort_outside =
+                "void X::~X(){ Close(); if (!IsClosed()) { MLogFatalF(Log,\"fail {}\"); } ::abort(); }";
+            const char *commented_fatal =
+                "void X::~X(){ Close(); if (!IsClosed()) { /* MLogFatalF(Log,\"x\"); */ ::abort(); } }";
+
+            Check(ValidateFailClosedDestructor(missing_close,strlen(missing_close),
+                                               "Close();","!IsClosed()") == FailClosedCheckResult::MissingCloseCall,
+                  "析构契约必须检出缺少关闭调用");
+            Check(ValidateFailClosedDestructor(missing_guard,strlen(missing_guard),
+                                               "Close();","!IsClosed()") == FailClosedCheckResult::MissingGuardCondition,
+                  "析构契约必须检出缺少否定终态判断");
+            Check(ValidateFailClosedDestructor(missing_fatal,strlen(missing_fatal),
+                                               "Close();","!IsClosed()") == FailClosedCheckResult::MissingFatalLog,
+                  "析构契约必须检出缺少 fatal 日志");
+            Check(ValidateFailClosedDestructor(missing_abort,strlen(missing_abort),
+                                               "Close();","!IsClosed()") == FailClosedCheckResult::MissingAbort,
+                  "析构契约必须检出缺少 abort");
+            Check(ValidateFailClosedDestructor(wrong_order,strlen(wrong_order),
+                                               "Close();","!IsClosed()") == FailClosedCheckResult::WrongOrder,
+                  "析构契约必须检出 abort 早于 fatal 的顺序错误");
+            Check(ValidateFailClosedDestructor(fatal_outside,strlen(fatal_outside),
+                                               "Close();","!IsClosed()") == FailClosedCheckResult::MissingFatalLog,
+                  "析构契约必须检出 fatal 不在否定判断块内");
+            Check(ValidateFailClosedDestructor(abort_outside,strlen(abort_outside),
+                                               "Close();","!IsClosed()") == FailClosedCheckResult::MissingAbort,
+                  "析构契约必须检出 abort 不在否定判断块内");
+            Check(ValidateFailClosedDestructor(commented_fatal,strlen(commented_fatal),
+                                               "Close();","!IsClosed()") == FailClosedCheckResult::MissingFatalLog,
+                  "注释中的 fatal 不能冒充有效日志调用");
+        }
+
+        {
+            size_t gc_begin = 0, gc_end = 0;
+            Check(ExtractDestructorBody(gc_src,"GraphicsContext::~GraphicsContext()",gc_begin,gc_end),
+                  "必须能提取 GraphicsContext 析构体");
+            Check(gc_begin < gc_end
+                  && ValidateFailClosedDestructor(gc_src.c_str() + gc_begin,gc_end - gc_begin,
+                                                  "Shutdown();","!IsClosed()") == FailClosedCheckResult::Ok,
+                  "GraphicsContext 析构必须先走 Shutdown()，未到终态即 fatal + abort（不得静默放行）");
+
+            size_t ecs_begin = 0, ecs_end = 0;
+            Check(ExtractDestructorBody(ecs_src,"ECSContext::~ECSContext()",ecs_begin,ecs_end),
+                  "必须能提取 ECSContext 析构体");
+            Check(ecs_begin < ecs_end
+                  && ValidateFailClosedDestructor(ecs_src.c_str() + ecs_begin,ecs_end - ecs_begin,
+                                                  "Close();","!report.IsTerminalSuccess()") == FailClosedCheckResult::Ok,
+                  "ECSContext 析构必须先走 Close() 并按终态判定，未成功即 fatal + abort");
+        }
     }
 }//namespace
 
