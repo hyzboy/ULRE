@@ -31,14 +31,14 @@
 #include <cstring>
 
 #include<hgl/mtl/MtlIncludes.h>
-using namespace hgl::graph;
+using namespace hgl::render;
 using namespace hgl::vk;
 
 
 
 using namespace hgl;
 
-namespace graph = hgl::graph;
+namespace render = hgl::render;
 
 namespace
 {

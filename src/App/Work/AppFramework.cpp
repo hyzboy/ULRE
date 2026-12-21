@@ -35,11 +35,11 @@
 #endif
 
 #if ULRE_ENABLE_SHADER_PROGRAM_BUILD
-namespace hgl::graph
+namespace hgl::render
 {
     bool InitShaderCompiler();
     void CloseShaderCompiler();
-}//namespace hgl::graph
+}//namespace hgl::render
 
 // 领域构建后端的显式接线（定义在 ULRE.ShaderProgramBuild，随本文件的
 // 引用被常规静态链接拉入 —— 不再有静态注册对象，也就没有整库链接）。
@@ -122,7 +122,7 @@ namespace hgl::app
             // 先摘后端再关插件（原 on_close 钩子的时序等价）：
             // 避免关闭窗口期还有 TU 拿旧后端指针乱转
             ::hgl::mtl::UninstallDomainShaderBuildBackend();
-            graph::CloseShaderCompiler();
+            render::CloseShaderCompiler();
 #endif
             // 与 Init 的挂载成对：此时图形上下文与各装载器均已销毁，
             // 注销全部包裹不会让任何在途读盘踩空。
@@ -466,7 +466,7 @@ namespace hgl::app
             // 发行形态（ULRE_ENABLE_SHADER_PROGRAM_BUILD=0）不带 GLSL→SPIR-V 编译器：
             // 此时 SPV 全部来自预烘焙资产，生成器初始化必须整段消失，否则会拉入 glslang。
 #if ULRE_ENABLE_SHADER_PROGRAM_BUILD
-            if (!graph::InitShaderCompiler())
+            if (!render::InitShaderCompiler())
             {
                 init_failure_ = AppInitFailure::InitializationFailed;
                 return false;

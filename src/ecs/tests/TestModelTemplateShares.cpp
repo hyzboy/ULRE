@@ -36,14 +36,14 @@
 #include <cstring>
 
 #include<hgl/mtl/MtlIncludes.h>
-using namespace hgl::graph;
+using namespace hgl::render;
 using namespace hgl::vk;
 
 namespace
 {
     using namespace hgl;
 
-    namespace graph = hgl::graph;
+    namespace render = hgl::render;
 
     constexpr uint32_t kInvalid = scene::ssbo::kInvalidModelTemplateID;
 

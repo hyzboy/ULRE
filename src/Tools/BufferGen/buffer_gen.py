@@ -40,7 +40,7 @@ try:
 except ModuleNotFoundError:  # pragma: no cover - py<3.11
     import tomli as tomllib  # type: ignore
 
-SCAN_DIRS = ("inc/hgl/scene/ubo", "inc/hgl/scene/ssbo", "inc/hgl/graph/contracts")
+SCAN_DIRS = ("inc/hgl/scene/ubo", "inc/hgl/scene/ssbo", "inc/hgl/render/contracts")
 DEFAULT_INCLUDE_DIRS = ("inc", "CMCoreType/inc", "CMMath/inc")
 
 ANNOT_RE = re.compile(

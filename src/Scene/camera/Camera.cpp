@@ -6,7 +6,7 @@
 
 namespace hgl::scene
 {
-    void RefreshCameraInfoDerived(graph::CameraInfo *ci)
+    void RefreshCameraInfoDerived(::hgl::graph::CameraInfo *ci)
     {
         if(!ci) return;
 
@@ -27,7 +27,7 @@ namespace hgl::scene
         }
     }
 
-    void RefreshCameraInfoCamera(graph::CameraInfo *ci,const Camera *cam)
+    void RefreshCameraInfoCamera(::hgl::graph::CameraInfo *ci,const Camera *cam)
     {
         if(!ci || !cam) return;
 
@@ -58,7 +58,7 @@ namespace hgl::scene
         // 需等 TransformAssignmentBuffer::SetCameraOffset 完整接入后再启用。
     }
 
-    void RefreshCameraInfo(graph::CameraInfo *ci,const graph::ViewportInfo *vi,const Camera *cam)
+    void RefreshCameraInfo(::hgl::graph::CameraInfo *ci,const render::ViewportInfo *vi,const Camera *cam)
     {
         if(!ci || !vi || !cam) return;
         if(cam->znear <= 0.0f) return;

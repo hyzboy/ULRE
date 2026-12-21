@@ -4,7 +4,7 @@
 
 #include<hgl/CoreType.h>
 #include<hgl/color/Color4f.h>
-#include<hgl/graph/contracts/BufferAnnotation.h>
+#include<hgl/render/contracts/BufferAnnotation.h>
 #include<hgl/scene/ssbo/LitMaterialData.h>
 #include<cstddef>
 

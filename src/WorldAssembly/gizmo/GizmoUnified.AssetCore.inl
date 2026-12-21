@@ -100,8 +100,8 @@ static void SyncAssetSubGizmoLocalTransforms(GizmoECS *gizmo)
 }
 
 static void SyncAssetFixedPixelSizingContext(GizmoECS *gizmo,
-                                             const graph::CameraInfo *camera_info,
-                                             const graph::ViewportInfo *viewport_info)
+                                             const ::hgl::graph::CameraInfo *camera_info,
+                                             const render::ViewportInfo *viewport_info)
 {
     if (!gizmo)
         return;

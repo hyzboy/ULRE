@@ -9,7 +9,7 @@
 #include <hgl/shader/contract/PipelineContract.h>
 #include <hgl/shader/contract/GpuCullContract.h>
 #include <hgl/shader/contract/LightingContract.h>
-#include <hgl/graph/contracts/DescriptorSetTypeDef.h>
+#include <hgl/render/contracts/DescriptorSetTypeDef.h>
 #include <hgl/scene/ubo/LightRow.h>
 #include <hgl/scene/font/FontSource.h>
 #include <hgl/mtl/ShaderBufferSources.h>
@@ -20,7 +20,7 @@
 
 namespace hgl::shader::generated
 {
-static_assert(static_cast<int64_t>(hgl::shader::contract::DescriptorSetId::Bindless) == static_cast<int64_t>(hgl::graph::DescriptorSetType::Bindless),
+static_assert(static_cast<int64_t>(hgl::shader::contract::DescriptorSetId::Bindless) == static_cast<int64_t>(hgl::render::DescriptorSetType::Bindless),
               "BINDLESS_SET 与 DescriptorSetType::Bindless 漂移（GLSL 集号错位 ⇒ 描述符集绑错）");
 static_assert(static_cast<int64_t>(hgl::shader::contract::EntityGpuSlotCount::Count) == static_cast<int64_t>(hgl::ecs::kEntityGPUSlotCount),
               "ENTITY_GPU_SLOT_COUNT 与 kEntityGPUSlotCount 漂移（EntityGPU 定长行错位）");

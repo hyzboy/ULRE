@@ -489,7 +489,7 @@ include = [
     "hgl/shader/contract/PipelineContract.h",
     "hgl/shader/contract/GpuCullContract.h",
     "hgl/shader/contract/LightingContract.h",
-    "hgl/graph/contracts/DescriptorSetTypeDef.h",
+    "hgl/render/contracts/DescriptorSetTypeDef.h",
     "hgl/scene/ubo/LightRow.h",
     "hgl/scene/font/FontSource.h",
     "hgl/mtl/ShaderBufferSources.h",
@@ -501,7 +501,7 @@ include = [
 
 [[assert]]
 contract = "hgl::shader::contract::DescriptorSetId::Bindless"
-legacy = "hgl::graph::DescriptorSetType::Bindless"
+legacy = "hgl::render::DescriptorSetType::Bindless"
 message = "BINDLESS_SET 与 DescriptorSetType::Bindless 漂移（GLSL 集号错位 ⇒ 描述符集绑错）"
 
 [[assert]]

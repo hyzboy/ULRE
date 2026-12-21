@@ -2,7 +2,7 @@
 
 #include<hgl/scene/SceneIncludes.h>
 
-#include <hgl/graph/contracts/VertexAttribDef.h>
+#include <hgl/render/contracts/VertexAttribDef.h>
 #include <hgl/scene/geo/AttributeCompatibility.h>
 #include <hgl/vk/Format.h>
 #include <hgl/vk/VKVertexInputFormat.h>
@@ -17,7 +17,7 @@ namespace hgl::scene
 {
     struct GeometryVertexAttributeFormat
     {
-        graph::VertexSemantic semantic = graph::VertexSemantic::Unknown;
+        render::VertexSemantic semantic = render::VertexSemantic::Unknown;
         VkFormat format = VK_FORMAT_UNDEFINED;
         uint8_t vec_size = 0;
         uint32_t stride = 0;
@@ -120,9 +120,9 @@ namespace hgl::scene
             return index < attributes.size() ? &attributes[index] : nullptr;
         }
 
-        const GeometryVertexAttributeFormat *Find(const graph::VertexSemantic semantic) const
+        const GeometryVertexAttributeFormat *Find(const render::VertexSemantic semantic) const
         {
-            if (semantic == graph::VertexSemantic::Unknown)
+            if (semantic == render::VertexSemantic::Unknown)
                 return nullptr;
 
             for (const auto &attribute : attributes)
@@ -134,9 +134,9 @@ namespace hgl::scene
             return nullptr;
         }
 
-        bool Add(const graph::VertexSemantic semantic, const VkFormat format, const uint8_t vec_size, const uint32_t stride)
+        bool Add(const render::VertexSemantic semantic, const VkFormat format, const uint8_t vec_size, const uint32_t stride)
         {
-            if (semantic == graph::VertexSemantic::Unknown || Find(semantic))
+            if (semantic == render::VertexSemantic::Unknown || Find(semantic))
                 return false;
 
             const uint8_t final_vec_size = vec_size ? vec_size : detail::InferVecSizeFromFormat(format);
@@ -154,7 +154,7 @@ namespace hgl::scene
             return true;
         }
 
-        bool Add(const graph::VertexSemantic semantic, const VkFormat format)
+        bool Add(const render::VertexSemantic semantic, const VkFormat format)
         {
             return Add(semantic, format, 0, 0);
         }
@@ -179,9 +179,9 @@ namespace hgl::scene
     inline GeometryVertexFormat GetStandardGeometryVertexFormat(VkFormat normal_format = VF_V2UN8)
     {
         GeometryVertexFormat gvf{
-            {graph::VertexSemantic::Position, VF_V3F},
-            {graph::VertexSemantic::TexCoord, VF_V2HF},
-            {graph::VertexSemantic::Normal,   normal_format},
+            {render::VertexSemantic::Position, VF_V3F},
+            {render::VertexSemantic::TexCoord, VF_V2HF},
+            {render::VertexSemantic::Normal,   normal_format},
         };
         return gvf;
     }
@@ -247,7 +247,7 @@ namespace hgl::scene
     struct GeometryVertexAttributeMatch
     {
         GeometryVertexMatchKind kind = GeometryVertexMatchKind::Mismatch;
-        graph::VertexSemantic semantic = graph::VertexSemantic::Unknown;
+        render::VertexSemantic semantic = render::VertexSemantic::Unknown;
         VkFormat geometry_format = VK_FORMAT_UNDEFINED;
         VkFormat material_format = VK_FORMAT_UNDEFINED;
         uint32_t geometry_stride = 0;

@@ -16,7 +16,7 @@
 
 
 
-namespace hgl::graph
+namespace hgl::render
 {
 struct ViewportInfo;
 }

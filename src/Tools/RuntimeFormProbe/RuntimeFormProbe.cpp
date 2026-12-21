@@ -46,7 +46,7 @@
 #include <vector>
 
 #include<hgl/mtl/MtlIncludes.h>
-using namespace hgl::graph;
+using namespace hgl::render;
 
 using namespace hgl;
 using namespace hgl::scene;
@@ -259,9 +259,9 @@ namespace
         std::string &error)
     {
         static const scene::GeometryVertexFormat geometry{
-            {graph::VertexSemantic::Position, VF_V3F},
-            {graph::VertexSemantic::TexCoord, VF_V2F},
-            {graph::VertexSemantic::Normal,   VF_V3F}
+            {render::VertexSemantic::Position, VF_V3F},
+            {render::VertexSemantic::TexCoord, VF_V2F},
+            {render::VertexSemantic::Normal,   VF_V3F}
         };
 
         request = mtl::MaterialBuildRequest{};
@@ -273,7 +273,7 @@ namespace
         mtl::PassProfileValidationDiagnostic template_diagnostic{};
         if (!mtl::ResolveScenePassProfileRequest(
                 mtl::PassProfileID::ForwardLitShadowedAO,
-                hgl::graph::ShaderStage::Fragment,
+                hgl::render::ShaderStage::Fragment,
                 mtl::MakeIdentityForwardLitProfile(),
                 request.render_template_request, template_diagnostic))
         {
@@ -403,9 +403,9 @@ namespace
                         "release form: finalize rejected the manifest-assembled context");
 
             const mtl::ShaderCreateInfo *mesh =
-                context->GetStageShader(graph::ShaderStage::Mesh);
+                context->GetStageShader(render::ShaderStage::Mesh);
             const mtl::ShaderCreateInfo *fragment =
-                context->GetStageShader(graph::ShaderStage::Fragment);
+                context->GetStageShader(render::ShaderStage::Fragment);
 
             probe.Check(mesh && mesh->GetSPVSize() == expected.mesh_spv_bytes,
                         "release form: mesh stage SPV size mismatch");

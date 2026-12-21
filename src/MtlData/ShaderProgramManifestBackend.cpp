@@ -1,6 +1,6 @@
 #include <hgl/mtl/ShaderProgramManifestBackend.h>
 
-#include <hgl/graph/contracts/ShaderStageDef.h>
+#include <hgl/render/contracts/ShaderStageDef.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>
 #include <hgl/sync/Mutex.h>
@@ -183,11 +183,11 @@ namespace hgl::mtl
 
                 ShaderBuildContext *ctx = new ShaderBuildContext(
                     request.primitive_type,
-                    static_cast<uint32_t>(graph::ShaderStage::Mesh)
-                        | static_cast<uint32_t>(graph::ShaderStage::Fragment)
-                        | (link.has_task_stage ? static_cast<uint32_t>(graph::ShaderStage::Task) : 0u));
+                    static_cast<uint32_t>(render::ShaderStage::Mesh)
+                        | static_cast<uint32_t>(render::ShaderStage::Fragment)
+                        | (link.has_task_stage ? static_cast<uint32_t>(render::ShaderStage::Task) : 0u));
 
-                const graph::ShaderStage stages[] = { graph::ShaderStage::Mesh, graph::ShaderStage::Fragment, graph::ShaderStage::Task };
+                const render::ShaderStage stages[] = { render::ShaderStage::Mesh, render::ShaderStage::Fragment, render::ShaderStage::Task };
                 const ShaderStageKey *stage_keys[] =
                 {
                     &link.mesh_stage,
@@ -237,7 +237,7 @@ namespace hgl::mtl
                 const bool has_task = ctx->GetProgramLink().has_task_stage;
                 if (ctx->has_task() != has_task)
                     return false;
-                const graph::ShaderStage stages[] = { graph::ShaderStage::Mesh, graph::ShaderStage::Fragment, graph::ShaderStage::Task };
+                const render::ShaderStage stages[] = { render::ShaderStage::Mesh, render::ShaderStage::Fragment, render::ShaderStage::Task };
                 const uint32 stage_count = has_task ? 3u : 2u;
                 for (uint32 i = 0; i < stage_count; ++i)
                 {

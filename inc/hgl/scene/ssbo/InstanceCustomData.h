@@ -27,7 +27,7 @@
 
 #include <hgl/math/VectorTypes.h>
 #include <hgl/CoreType.h>
-#include <hgl/graph/contracts/BufferAnnotation.h>
+#include <hgl/render/contracts/BufferAnnotation.h>
 #include <cstdint>
 
 namespace hgl::scene::ssbo

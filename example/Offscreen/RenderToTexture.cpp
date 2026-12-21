@@ -55,7 +55,7 @@
 #include <cstdlib>
 #include <numbers>
 using namespace hgl::app;
-using namespace hgl::graph;
+using namespace hgl::render;
 using namespace hgl::vk;
 using namespace hgl::mtl;
 
@@ -122,7 +122,7 @@ private:
     std::unique_ptr<hgl::world::OffscreenWorld> offscreen;
 
     RenderContext *render_context = nullptr;
-    graph::EnvProfileID offscreen_env_profile = graph::kEnvProfileDefault;
+    render::EnvProfileID offscreen_env_profile = render::kEnvProfileDefault;
 
     Geometry *geometry = nullptr;
     PrimitiveAsset sphere_asset;

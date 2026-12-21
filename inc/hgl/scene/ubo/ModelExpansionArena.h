@@ -3,7 +3,7 @@
 #include<hgl/scene/SceneIncludes.h>
 
 #include <hgl/CoreType.h>
-#include <hgl/graph/contracts/BufferAnnotation.h>        // HGL_SSBO_ROW（BufferGen 整结构注解）
+#include <hgl/render/contracts/BufferAnnotation.h>        // HGL_SSBO_ROW（BufferGen 整结构注解）
 #include <hgl/common/RenderOptions.h>          // §1b ULRE_MAX_VISIBLE_ENTITIES（容量单源）
 #include <hgl/shader/contract/GpuCullContract.h> // ArenaPassCount（pass 数单源）
 #include <cstddef>

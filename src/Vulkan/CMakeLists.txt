@@ -1,5 +1,5 @@
 set(VK_INCLUDE_PATH     ${ROOT_INCLUDE_PATH}/hgl/vk)
-set(COMMON_INCLUDE_PATH ${ROOT_INCLUDE_PATH}/hgl/graph/contracts)
+set(COMMON_INCLUDE_PATH ${ROOT_INCLUDE_PATH}/hgl/render/contracts)
 # ============================================================================
 # Vulkan Backend - 纯 Vulkan API 层实现
 # ============================================================================
@@ -424,9 +424,9 @@ add_cm_library(ULRE.Vulkan "ULRE"   ${VK_INCLUDE_PATH}
 )
 
 if(TARGET Vulkan::Vulkan)
-    target_link_libraries(ULRE.Vulkan PUBLIC Vulkan::Vulkan ULRE.Debug ULRE.GraphicsContracts)
+    target_link_libraries(ULRE.Vulkan PUBLIC Vulkan::Vulkan ULRE.Debug ULRE.Render.Contracts)
 elseif(WIN32)
-    target_link_libraries(ULRE.Vulkan PUBLIC vulkan-1 ULRE.Debug ULRE.GraphicsContracts)
+    target_link_libraries(ULRE.Vulkan PUBLIC vulkan-1 ULRE.Debug ULRE.Render.Contracts)
 endif()
 
 # 用途证据核心（设备无关状态机）作为 Vulkan 后端的一部分交付；PUBLIC 让所有既有

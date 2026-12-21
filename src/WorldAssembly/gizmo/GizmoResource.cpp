@@ -48,7 +48,7 @@ namespace
         scene::GeometryVertexFormat CreateGizmoGeometryVertexFormat()
         {
             scene::GeometryVertexFormat gvf;
-            gvf.Add(graph::VertexSemantic::Position, VK_FORMAT_R32G32B32_SFLOAT, 3, sizeof(float) * 3);
+            gvf.Add(render::VertexSemantic::Position, VK_FORMAT_R32G32B32_SFLOAT, 3, sizeof(float) * 3);
             return gvf;
         }
 
@@ -79,7 +79,7 @@ namespace
             void Create(scene::Geometry *p)
             {
                 geometry=p;
-                asset = scene::PrimitiveAsset(geometry, &gizmo_triangle.base_recipe, graph::PrimitiveType::Triangles);
+                asset = scene::PrimitiveAsset(geometry, &gizmo_triangle.base_recipe, render::PrimitiveType::Triangles);
             }
 
             void Clear()

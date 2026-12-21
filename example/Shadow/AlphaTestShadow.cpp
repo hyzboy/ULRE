@@ -48,7 +48,7 @@
 
 #include "../Shared/FrameDigest.h"   // 帧摘要自检（A6-d 判据重建共用件）
 using namespace hgl::app;
-using namespace hgl::graph;
+using namespace hgl::render;
 using namespace hgl::vk;
 using namespace hgl::mtl;
 

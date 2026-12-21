@@ -6,7 +6,7 @@
 #include<hgl/log/Log.h>
 #include<hgl/time/Time.h>
 #include<cstring>
-using namespace hgl::graph;
+using namespace hgl::render;
 using namespace hgl::vk;
 
 
@@ -137,7 +137,7 @@ int main()
         return 2;
     DebugCaptureQueue::UnregisterTarget(no_depth);
     const uint64_t target_id=DebugCaptureQueue::RegisterTarget();
-    hgl::graph::CameraInfo camera{};
+    ::hgl::graph::CameraInfo camera{};
     for(int column=0;column<4;++column)
         for(int row=0;row<4;++row)
             camera.vp[column][row]=camera.inverse_vp[column][row]=(column==row)?1.0f:0.0f;

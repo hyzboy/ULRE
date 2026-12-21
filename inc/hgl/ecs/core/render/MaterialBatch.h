@@ -6,7 +6,7 @@
 
 #include<hgl/ecs/core/render/ShaderProgramPipelineKey.h>
 #include<hgl/ecs/support/pipeline/PipelineMaterialRenderer.h>
-#include<hgl/graph/contracts/DescriptorSetTypeDef.h>
+#include<hgl/render/contracts/DescriptorSetTypeDef.h>
 #include<hgl/mtl/ShaderBufferSources.h>
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/vk/VK.h>
@@ -21,10 +21,7 @@ namespace hgl::scene
 
 namespace hgl
 {
-    namespace graph
-    {
-        struct CameraInfo;
-    }
+    namespace graph { struct CameraInfo; }
 
     namespace ecs
     {

@@ -161,7 +161,7 @@ public:
     /// 交换链颜色图是否处于「已 acquire、未 present」的窗口（IRenderTarget 覆写）。
     /// 窗口外对交换链颜色图做任何访问（布局转换/拷贝/读回）都是真 VUID。
     bool IsColorReadbackWindowOpen() const override { return acquire_window_open; }
-    void RecordCaptureCamera(const graph::CameraInfo *camera);
+    void RecordCaptureCamera(const ::hgl::graph::CameraInfo *camera);
     uint64_t GetDebugCaptureTargetID() const { return debug_capture_target; }
     uint64_t GetDebugCaptureFrameID() const { return debug_capture_frame; }
     void SetFrameNotifications(FrameNotification submitted, FrameNotification failed)

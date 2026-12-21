@@ -8,7 +8,7 @@
 #include<hgl/vk/VKShaderModule.h>
 #include<hgl/vk/VKShaderModuleMap.h>
 #include<hgl/vk/pipeline/VKComputePipeline.h>
-#include<hgl/graph/contracts/ShaderStageDef.h>
+#include<hgl/render/contracts/ShaderStageDef.h>
 // 生成器开关（`#if ULRE_ENABLE_SHADER_PROGRAM_BUILD`）的唯一定义处：ON 时头内默认 1，
 // OFF 时 CMake 全局下发 0。必须显式包含，不能靠间接包含 —— 否则开发形态会
 // 误判为 0，把 compute 的现编路径整条摘掉。
@@ -125,7 +125,7 @@ namespace
             if (!sci_ptr)
                 return false;
 
-            const graph::ShaderStage stage = sci_ptr->GetShaderStage();
+            const render::ShaderStage stage = sci_ptr->GetShaderStage();
             const vk::ShaderModule *module = nullptr;
             ::hgl::mtl::ShaderArtifactStore *artifact_store =
                 build_spec ? build_spec->GetArtifactStore() : nullptr;
@@ -134,9 +134,9 @@ namespace
             if (build_spec && build_spec->HasProgramLink())
             {
                 const auto &link = build_spec->GetProgramLink();
-                cache_key = stage == graph::ShaderStage::Mesh
-                    ? &link.mesh_stage : stage == graph::ShaderStage::Fragment
-                        ? &link.fragment_stage : stage == graph::ShaderStage::Task
+                cache_key = stage == render::ShaderStage::Mesh
+                    ? &link.mesh_stage : stage == render::ShaderStage::Fragment
+                        ? &link.fragment_stage : stage == render::ShaderStage::Task
                             ? &link.task_stage : nullptr;
             }
 
@@ -534,7 +534,7 @@ const vk::ShaderModule *ShaderProgramManager::CreateShaderModule(const AnsiStrin
 
             if(du)
             {
-                AnsiString shader_name = "Shader:" + sm_name + AnsiString(":") + graph::GetShaderStageName((VkShaderStageFlagBits)sci->GetShaderStage());
+                AnsiString shader_name = "Shader:" + sm_name + AnsiString(":") + render::GetShaderStageName((VkShaderStageFlagBits)sci->GetShaderStage());
                 du->SetShaderModule(*sm, shader_name);
             }
         }
@@ -562,7 +562,7 @@ const vk::ShaderModule *ShaderProgramManager::CreateShaderModuleFromSPV(const An
     if(sm_name.IsEmpty())return(nullptr);
     if(!spv_data||spv_size==0)return(nullptr);
 
-    vk::ShaderModule *sm = shader_module_cache.FindName(static_cast<graph::ShaderStage>(stage), sm_name);
+    vk::ShaderModule *sm = shader_module_cache.FindName(static_cast<render::ShaderStage>(stage), sm_name);
     if(sm)
         return sm;
 
@@ -571,7 +571,7 @@ const vk::ShaderModule *ShaderProgramManager::CreateShaderModuleFromSPV(const An
     if(!sm)
         return(nullptr);
 
-    shader_module_cache.AddName(static_cast<graph::ShaderStage>(stage), sm_name, sm);
+    shader_module_cache.AddName(static_cast<render::ShaderStage>(stage), sm_name, sm);
 
     #ifdef _DEBUG
         {
@@ -579,7 +579,7 @@ const vk::ShaderModule *ShaderProgramManager::CreateShaderModuleFromSPV(const An
 
             if(du)
             {
-                AnsiString shader_name = "Shader:" + sm_name + AnsiString(":") + graph::GetShaderStageName(stage);
+                AnsiString shader_name = "Shader:" + sm_name + AnsiString(":") + render::GetShaderStageName(stage);
                 du->SetShaderModule(*sm, shader_name);
             }
         }
@@ -607,11 +607,11 @@ const vk::ShaderModule *ShaderProgramManager::CreateComputeShaderModule(const An
     if(shader_module_name.IsEmpty()||glsl_source.IsEmpty())
         return(nullptr);
 
-    if(vk::ShaderModule *cached=shader_module_cache.FindName(graph::ShaderStage::Compute,shader_module_name))
+    if(vk::ShaderModule *cached=shader_module_cache.FindName(render::ShaderStage::Compute,shader_module_name))
         return(cached);
 
 #if ULRE_ENABLE_SHADER_PROGRAM_BUILD
-    ::hgl::mtl::ShaderCreateInfo sci(graph::ShaderStage::Compute);
+    ::hgl::mtl::ShaderCreateInfo sci(render::ShaderStage::Compute);
 
     sci.SetFinalGLSL(glsl_source.c_str());
 
@@ -619,7 +619,7 @@ const vk::ShaderModule *ShaderProgramManager::CreateComputeShaderModule(const An
         return(nullptr);
 
     uint32_t reflected_push_constant_size = 0;
-    if(!graph::GetSPVPushConstantEnd(
+    if(!render::GetSPVPushConstantEnd(
             sci.GetSPVData(),
             sci.GetSPVSize(),
             VK_SHADER_STAGE_COMPUTE_BIT,
@@ -680,11 +680,11 @@ vk::ComputePipeline *ShaderProgramManager::BuildComputePipeline(const AnsiString
     // 且带 DESCRIPTOR_BUFFER 位（spec 要求同一 pipeline layout 内的 set layout「全带或全不带」，
     // VUID-VkPipelineLayoutCreateInfo-pSetLayouts-08008）。用户数据一律走 BDA
     //（push constant 下发设备地址 + buffer_reference），无 set 无 binding。
-    VkDescriptorSetLayout dsl[graph::DESCRIPTOR_SET_TYPE_COUNT]={bindless_layout_};
+    VkDescriptorSetLayout dsl[render::DESCRIPTOR_SET_TYPE_COUNT]={bindless_layout_};
 
     VkPipelineLayoutCreateInfo layout_ci{};
     layout_ci.sType        =VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-    layout_ci.setLayoutCount=graph::DESCRIPTOR_SET_TYPE_COUNT;
+    layout_ci.setLayoutCount=render::DESCRIPTOR_SET_TYPE_COUNT;
     layout_ci.pSetLayouts  =dsl;
 
     VkPushConstantRange pc_range{};
@@ -1164,7 +1164,7 @@ vk::ComputePipeline *ShaderProgramManager::CreateComputePipelineFromCache(const 
     if(name.IsEmpty())
         return(nullptr);
 
-    if(vk::ShaderModule *cached=shader_module_cache.FindName(graph::ShaderStage::Compute,name))
+    if(vk::ShaderModule *cached=shader_module_cache.FindName(render::ShaderStage::Compute,name))
         return BuildComputePipeline(name,cached,push_constant_size);
 
     ::hgl::mtl::ShaderArtifactStore *store=GetRuntimeShaderArtifactStore();
@@ -1288,7 +1288,7 @@ VkPipelineLayout ShaderProgramManager::GetOrCreateGlobalPipelineLayout()
     // stage=Task|Mesh|Fragment|Compute——mesh/task 读工作项与地址表，
     // FS 读 mtl_data_addrs，compute 管线复用同一全局 layout 时按需读全局表地址。
     constexpr vk::ShaderStageFlags root_stages =
-        vk::ShaderStageFlags(hgl::graph::kTaskMeshFragment) | vk::ShaderStageFlagBits::eCompute;
+        vk::ShaderStageFlags(hgl::render::kTaskMeshFragment) | vk::ShaderStageFlagBits::eCompute;
     const VkPushConstantRange root_address_range =
     {
         root_stages.ToMask(),

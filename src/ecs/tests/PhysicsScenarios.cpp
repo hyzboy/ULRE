@@ -10,7 +10,7 @@
 #include <hgl/type/String.h>
 
 #include <cmath>
-using namespace hgl::graph;
+using namespace hgl::render;
 using namespace hgl::vk;
 
 namespace hgl::ecs

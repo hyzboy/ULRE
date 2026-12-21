@@ -5,7 +5,7 @@
 
 #include<hgl/vk/VkFwd.h>
 
-namespace hgl::graph
+namespace hgl::render
 {
     enum class TextureType:uint8
     {

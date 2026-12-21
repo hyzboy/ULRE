@@ -42,7 +42,7 @@
 #include <hgl/type/String.h>
 
 #include <cstring>
-using namespace hgl::graph;
+using namespace hgl::render;
 using namespace hgl::vk;
 
 

@@ -5,7 +5,7 @@
 #include "Gizmo.h"
 #include <hgl/vk/VkFwd.h>
 
-namespace hgl::graph
+namespace hgl::render
 {
 struct ViewportInfo;
 }
@@ -49,8 +49,8 @@ namespace hgl::world
     struct GizmoFrameInput
     {
         math::Vector2i           mouse_coord;
-        const graph::CameraInfo        *camera_info   = nullptr;
-        const graph::ViewportInfo      *viewport_info = nullptr;
+        const ::hgl::graph::CameraInfo        *camera_info   = nullptr;
+        const render::ViewportInfo      *viewport_info = nullptr;
         ::hgl::ecs::InputSystem *input_system  = nullptr;
         bool                     left_down     = false;
         bool                     left_pressed  = false;

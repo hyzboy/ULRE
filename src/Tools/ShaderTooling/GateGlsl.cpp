@@ -226,7 +226,7 @@ namespace gate
             mtl::ShaderCodeResourceManifest invalid_reference_manifest{};
             if (invalid_reference_manifest.texture_references.Add(
                     {"missing_texture",
-                     uint32_t(hgl::graph::ShaderStage::Fragment),
+                     uint32_t(hgl::render::ShaderStage::Fragment),
                      false,
                      false}) < 0)
             {
@@ -331,7 +331,7 @@ namespace gate
                         data.texture_reference_requirements[0].texture_name,
                         "normal") != 0
                  || data.texture_reference_requirements[0].stage_flags
-                    != uint32_t(hgl::graph::ShaderStage::Fragment)
+                    != uint32_t(hgl::render::ShaderStage::Fragment)
                  || data.texture_reference_requirements[0].required
                  || !data.texture_reference_requirements[0].allow_fallback)
                 {
@@ -746,7 +746,7 @@ void main()
 }
 )GLSL";
 
-        graph::SPVData *spv = graph::CompileShader(
+        render::SPVData *spv = render::CompileShader(
             static_cast<uint32_t>(VK_SHADER_STAGE_VERTEX_BIT), shader_source);
         if (!spv)
         {
@@ -756,13 +756,13 @@ void main()
 
         hgl::ValueArray<uint8_t> flat_storage;
         ShaderFlatView view{};
-        const bool reflected = graph::ReflectSPVData(
+        const bool reflected = render::ReflectSPVData(
             spv,
             static_cast<uint32_t>(VK_SHADER_STAGE_VERTEX_BIT),
             "main",
             flat_storage,
             view);
-        graph::FreeSPVData(spv);
+        render::FreeSPVData(spv);
 
         if (!reflected)
         {
@@ -844,7 +844,7 @@ void main()
 }
 )GLSL";
 
-        graph::SPVData *spv = graph::CompileShader(
+        render::SPVData *spv = render::CompileShader(
             static_cast<uint32_t>(VK_SHADER_STAGE_VERTEX_BIT), shader_source);
         if (!spv)
         {
@@ -855,13 +855,13 @@ void main()
 
         hgl::ValueArray<uint8_t> flat_storage;
         ShaderFlatView view{};
-        const bool reflected = graph::ReflectSPVData(
+        const bool reflected = render::ReflectSPVData(
             spv,
             static_cast<uint32_t>(VK_SHADER_STAGE_VERTEX_BIT),
             "main",
             flat_storage,
             view);
-        graph::FreeSPVData(spv);
+        render::FreeSPVData(spv);
         if (!reflected)
         {
             result.diagnostics.emplace_back(
@@ -1351,7 +1351,7 @@ void main()
         // 没有它，编译器一旦退回「静默 false」，本门就只会输出「没编过」。
         {
             hgl::AnsiString broken_log;
-            if (hgl::graph::CompileShader(
+            if (hgl::render::CompileShader(
                     uint32_t(VK_SHADER_STAGE_FRAGMENT_BIT),
                     "layout(location=0) out vec4 c;\nvoid main() { c = not_declared; }\n",
                     &broken_log) != nullptr)
@@ -1428,10 +1428,10 @@ void main()
                 VK_SHADER_STAGE_MESH_BIT_EXT,
                 VK_SHADER_STAGE_FRAGMENT_BIT
             };
-            const hgl::graph::ShaderStage stage_enums[2] =
+            const hgl::render::ShaderStage stage_enums[2] =
             {
-                hgl::graph::ShaderStage::Mesh,
-                hgl::graph::ShaderStage::Fragment
+                hgl::render::ShaderStage::Mesh,
+                hgl::render::ShaderStage::Fragment
             };
             const char *const stage_names[2] = { "mesh", "fragment" };
 
@@ -1504,7 +1504,7 @@ void main()
 
                 hgl::ValueArray<uint8_t> flat_storage;
                 ShaderFlatView view{};
-                if (!graph::ReflectSPVData(
+                if (!render::ReflectSPVData(
                         si->GetSPVData(), si->GetSPVSize(), stage_bits[i],
                         "main", flat_storage, view)
                  || !reflection[i].Extract(view))

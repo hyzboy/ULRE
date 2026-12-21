@@ -10,7 +10,7 @@
 #include<hgl/log/Log.h>
 #include<hgl/math/Sum.h>
 #include<hgl/scene/geo/VKGeometry.h>
-#include<hgl/graph/contracts/PrimitiveType.h>
+#include<hgl/render/contracts/PrimitiveType.h>
 #include<hgl/math/geometry/BoundingVolumes.h>
 #include<hgl/scene/geo/VKGeometryData.h>
 #include<hgl/scene/geo/GeometryCreater.h>
@@ -55,11 +55,11 @@ namespace
 
     struct FileAttribute
     {
-        char name[graph::VERTEX_ATTRIB_NAME_MAX_LENGTH];
+        char name[render::VERTEX_ATTRIB_NAME_MAX_LENGTH];
         VkFormat format;
         int32 entry_index;
         uint32 entry_size;
-        graph::VertexSemantic semantic;
+        render::VertexSemantic semantic;
 
         bool operator==(const FileAttribute &rhs) const
         {
@@ -67,25 +67,25 @@ namespace
         }
     };
 
-    static graph::VertexSemantic ParseSemanticFromName(const char *name)
+    static render::VertexSemantic ParseSemanticFromName(const char *name)
     {
         if(!name || !*name)
-            return graph::VertexSemantic::Unknown;
+            return render::VertexSemantic::Unknown;
 
         if(hgl::stricmp(name, "POSITION") == 0)
-            return graph::VertexSemantic::Position;
+            return render::VertexSemantic::Position;
         if(hgl::stricmp(name, "NORMAL") == 0)
-            return graph::VertexSemantic::Normal;
+            return render::VertexSemantic::Normal;
         if(hgl::stricmp(name, "TANGENT") == 0)
-            return graph::VertexSemantic::Tangent;
+            return render::VertexSemantic::Tangent;
         if(hgl::stricmp(name, "BITANGENT") == 0)
-            return graph::VertexSemantic::Bitangent;
+            return render::VertexSemantic::Bitangent;
         if(hgl::stricmp(name, "COLOR", 5) == 0)
-            return graph::VertexSemantic::Color;
+            return render::VertexSemantic::Color;
         if(hgl::stricmp(name, "TEXCOORD", 8) == 0)
-            return graph::VertexSemantic::TexCoord;
+            return render::VertexSemantic::TexCoord;
 
-        return graph::VertexSemantic::Unknown;
+        return render::VertexSemantic::Unknown;
     }
 
     // Read and validate GeometryHeader from MiniPack
@@ -124,7 +124,7 @@ namespace
             return false;
         }
 
-        if(header.primitiveType>static_cast<uint8_t>(graph::PrimitiveType::Fan))
+        if(header.primitiveType>static_cast<uint8_t>(render::PrimitiveType::Fan))
         {
             MLogError(LoadGeometry,OS_TEXT("Unsupported primitive type ")+OSString::numberOf(header.primitiveType)+OS_TEXT(" in file ") + filename);
             return false;
@@ -230,7 +230,7 @@ namespace
             attr.format = static_cast<VkFormat>(attribute_format[i]);
 
             const uint8_t name_len = attribute_name_length[i];
-            const uint8_t copy_len = name_len < (graph::VERTEX_ATTRIB_NAME_MAX_LENGTH - 1) ? name_len : (graph::VERTEX_ATTRIB_NAME_MAX_LENGTH - 1);
+            const uint8_t copy_len = name_len < (render::VERTEX_ATTRIB_NAME_MAX_LENGTH - 1) ? name_len : (render::VERTEX_ATTRIB_NAME_MAX_LENGTH - 1);
             memcpy(attr.name, name_ptr, copy_len);
             attr.name[copy_len] = '\0';
 
@@ -391,10 +391,10 @@ namespace
 
             if(!src_attr || src_attr->entry_index < 0)
             {
-                if(geometry_attribute->semantic == graph::VertexSemantic::Position)
+                if(geometry_attribute->semantic == render::VertexSemantic::Position)
                 {
                     MLogError(LoadGeometry,OS_TEXT("Required vertex semantic ")
-                        + ToOSString(graph::GetVertexSemanticName(geometry_attribute->semantic))
+                        + ToOSString(render::GetVertexSemanticName(geometry_attribute->semantic))
                         + OS_TEXT(" not found in file ") + filename);
                     return false;
                 }
@@ -406,7 +406,7 @@ namespace
                 if(!vab_ptr)
                 {
                     MLogError(LoadGeometry,OS_TEXT("Cannot map VAB for missing semantic ")
-                        + ToOSString(graph::GetVertexSemanticName(geometry_attribute->semantic))
+                        + ToOSString(render::GetVertexSemanticName(geometry_attribute->semantic))
                         + OS_TEXT(" in file ") + filename);
                     return false;
                 }
@@ -417,7 +417,7 @@ namespace
                 vab->Unmap();
 
                 MLogWarning(LoadGeometry,OS_TEXT("Optional vertex semantic ")
-                    + ToOSString(graph::GetVertexSemanticName(geometry_attribute->semantic))
+                    + ToOSString(render::GetVertexSemanticName(geometry_attribute->semantic))
                     + OS_TEXT(" not found in file, using zero-filled placeholder: ") + filename);
                 continue;
             }
@@ -442,7 +442,7 @@ namespace
                     return false;
                 }
             }
-            else if(geometry_attribute->semantic == graph::VertexSemantic::Normal)
+            else if(geometry_attribute->semantic == render::VertexSemantic::Normal)
             {
                 // Normal conversion: float3 (VK_FORMAT_R32G32B32_SFLOAT) -> V2UN8 (VK_FORMAT_R8G8_UNORM) or V2HF (VK_FORMAT_R16G16_SFLOAT)
                 if(src_attr->format == VK_FORMAT_R32G32B32_SFLOAT)
@@ -488,7 +488,7 @@ namespace
                     return false;
                 }
             }
-            else if(geometry_attribute->semantic == graph::VertexSemantic::TexCoord)
+            else if(geometry_attribute->semantic == render::VertexSemantic::TexCoord)
             {
                 // UV conversion: float2 (VK_FORMAT_R32G32_SFLOAT) -> V2HF (VK_FORMAT_R16G16_SFLOAT)
                 if(src_attr->format == VK_FORMAT_R32G32_SFLOAT && geometry_attribute->format == VK_FORMAT_R16G16_SFLOAT)
@@ -1278,7 +1278,7 @@ static Geometry *LoadGeometryFromReader(vk::Device *device,const GeometryVertexF
         return nullptr;
 
     MeshletGeometryData meshlet_data;
-    if (header.primitiveType == static_cast<uint8_t>(graph::PrimitiveType::Triangles)
+    if (header.primitiveType == static_cast<uint8_t>(render::PrimitiveType::Triangles)
         && !ReadMeshletData(mpr, debug_name, header.flags, header.vertexCount,
                             header.indexCount / 3u, meshlet_data))
         return nullptr;
@@ -1682,7 +1682,7 @@ Geometry *LoadGeometryFromMiniPackBytes(vk::Device *device,const GeometryVertexF
         {
             MemoryAsReader reader(mpm);
             MiniPackReader *mpr = &reader;
-            if (header.primitiveType == static_cast<uint8_t>(graph::PrimitiveType::Triangles)
+            if (header.primitiveType == static_cast<uint8_t>(render::PrimitiveType::Triangles)
                 && !ReadMeshletData(mpr, debug_name, header.flags, header.vertexCount,
                                     header.indexCount / 3u, staged_meshlet))
             {

@@ -14,7 +14,7 @@
 #include <hgl/scene/ubo/ViewportInfo.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
-using namespace hgl::graph;
+using namespace hgl::render;
 using namespace hgl::vk;
 
 using namespace hgl;
@@ -145,8 +145,8 @@ int main()
         }
 
         // Simulate swapchain recreation: the new RT owns a different ViewportInfo.
-        graph::ViewportInfo old_viewport;
-        graph::ViewportInfo new_viewport;
+        render::ViewportInfo old_viewport;
+        render::ViewportInfo new_viewport;
         old_viewport.Set(1280, 720);
         new_viewport.Set(900, 700);
 

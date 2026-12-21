@@ -23,8 +23,8 @@ namespace hgl::scene::inline_geometry
         if(!pc->Init("Circle",vertex_count,0))   // 非索引几何：无 IBO（gl_VertexIndex 直通）
             return(nullptr);
 
-        auto vertex = pc->GetTypedArrayView<vk::TypedArrayView2f>(graph::VAN::Position);
-        auto color  = pc->GetTypedArrayView<vk::TypedArrayView4f>(graph::VAN::Color);
+        auto vertex = pc->GetTypedArrayView<vk::TypedArrayView2f>(render::VAN::Position);
+        auto color  = pc->GetTypedArrayView<vk::TypedArrayView4f>(render::VAN::Color);
 
         if(!vertex.IsValid())
             return(nullptr);
@@ -78,16 +78,16 @@ namespace hgl::scene::inline_geometry
         if(!pc->Init("Circle",vertex_count,has_index ? vertex_count : 0))return(nullptr);
         pc->SetMeshletBuildEnabled(false);
 
-        auto vertex = pc->GetTypedArrayView<vk::TypedArrayView3f>(graph::VAN::Position);
-        auto color  = pc->GetTypedArrayView<vk::TypedArrayView4f>(graph::VAN::Color);
-        auto normal = pc->GetTypedArrayView<vk::TypedArrayView3f>(graph::VAN::Normal);
+        auto vertex = pc->GetTypedArrayView<vk::TypedArrayView3f>(render::VAN::Position);
+        auto color  = pc->GetTypedArrayView<vk::TypedArrayView4f>(render::VAN::Color);
+        auto normal = pc->GetTypedArrayView<vk::TypedArrayView3f>(render::VAN::Normal);
 
         // RG16F/RG8 压缩法线（octahedral）
-        vk::VertexAttribBuffer *nrm_vab = pc->GetVertexAttribBuffer(graph::VAN::Normal);
+        vk::VertexAttribBuffer *nrm_vab = pc->GetVertexAttribBuffer(render::VAN::Normal);
         const bool nrm_rg8   = (nrm_vab && nrm_vab->GetFormat() == VK_FORMAT_R8G8_UNORM);
         const bool nrm_rg16f = (nrm_vab && nrm_vab->GetFormat() == VK_FORMAT_R16G16_SFLOAT);
-        vk::TypedArrayView2u8 normal2u8 = nrm_rg8   ? pc->GetTypedArrayView<vk::TypedArrayView2u8>(graph::VAN::Normal) : vk::TypedArrayView2u8();
-        vk::TypedArrayView2hf normal2   = nrm_rg16f ? pc->GetTypedArrayView<vk::TypedArrayView2hf>(graph::VAN::Normal) : vk::TypedArrayView2hf();
+        vk::TypedArrayView2u8 normal2u8 = nrm_rg8   ? pc->GetTypedArrayView<vk::TypedArrayView2u8>(render::VAN::Normal) : vk::TypedArrayView2u8();
+        vk::TypedArrayView2hf normal2   = nrm_rg16f ? pc->GetTypedArrayView<vk::TypedArrayView2hf>(render::VAN::Normal) : vk::TypedArrayView2hf();
 
         if(!vertex.IsValid())
             return(nullptr);
@@ -164,16 +164,16 @@ namespace hgl::scene::inline_geometry
 
         if(!pc->Init("Circle",vertex_count,index_count))return(nullptr);
 
-        auto vertex = pc->GetTypedArrayView<vk::TypedArrayView3f>(graph::VAN::Position);
-        auto color  = pc->GetTypedArrayView<vk::TypedArrayView4f>(graph::VAN::Color);
-        auto normal = pc->GetTypedArrayView<vk::TypedArrayView3f>(graph::VAN::Normal);
+        auto vertex = pc->GetTypedArrayView<vk::TypedArrayView3f>(render::VAN::Position);
+        auto color  = pc->GetTypedArrayView<vk::TypedArrayView4f>(render::VAN::Color);
+        auto normal = pc->GetTypedArrayView<vk::TypedArrayView3f>(render::VAN::Normal);
 
         // RG16F/RG8 压缩法线（octahedral）
-        vk::VertexAttribBuffer *nrm_vab = pc->GetVertexAttribBuffer(graph::VAN::Normal);
+        vk::VertexAttribBuffer *nrm_vab = pc->GetVertexAttribBuffer(render::VAN::Normal);
         const bool nrm_rg8   = (nrm_vab && nrm_vab->GetFormat() == VK_FORMAT_R8G8_UNORM);
         const bool nrm_rg16f = (nrm_vab && nrm_vab->GetFormat() == VK_FORMAT_R16G16_SFLOAT);
-        vk::TypedArrayView2u8 normal2u8 = nrm_rg8   ? pc->GetTypedArrayView<vk::TypedArrayView2u8>(graph::VAN::Normal) : vk::TypedArrayView2u8();
-        vk::TypedArrayView2hf normal2   = nrm_rg16f ? pc->GetTypedArrayView<vk::TypedArrayView2hf>(graph::VAN::Normal) : vk::TypedArrayView2hf();
+        vk::TypedArrayView2u8 normal2u8 = nrm_rg8   ? pc->GetTypedArrayView<vk::TypedArrayView2u8>(render::VAN::Normal) : vk::TypedArrayView2u8();
+        vk::TypedArrayView2hf normal2   = nrm_rg16f ? pc->GetTypedArrayView<vk::TypedArrayView2hf>(render::VAN::Normal) : vk::TypedArrayView2hf();
 
         if(!vertex.IsValid())
             return(nullptr);

@@ -1,11 +1,11 @@
 #pragma once
 
-#include <hgl/graph/contracts/BufferAnnotation.h>
+#include <hgl/render/contracts/BufferAnnotation.h>
 #include <hgl/math/VectorTypes.h>
 #include <hgl/math/Matrix.h>
 #include <hgl/math/Projection.h>
 
-namespace hgl::graph
+namespace hgl::render
 {
     using namespace hgl::math;
 

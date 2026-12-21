@@ -1,6 +1,6 @@
 ﻿#pragma once
 
-namespace hgl::graph
+namespace hgl::render
 {
     struct TLimitsCompat
     {

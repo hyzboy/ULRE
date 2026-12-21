@@ -56,7 +56,7 @@ namespace hgl::scene
 
         struct Profile
         {
-            graph::EnvProfileID    id = graph::kEnvProfileInvalid;
+            render::EnvProfileID    id = render::kEnvProfileInvalid;
             AnsiString      name;
             EnvironmentInfo cpu;                                               ///< CPU 侧唯一权威数据
             vk::StructView<AmbientEnvInfo> *ambient_env_ubo = nullptr;  ///< ambient_env 段 GPU 物化（同上）
@@ -69,13 +69,13 @@ namespace hgl::scene
 
     private:
 
-        graph::EnvProfileID next_id = graph::kEnvProfileDefault + 1;
+        render::EnvProfileID next_id = render::kEnvProfileDefault + 1;
 
         /// Profile 注册表。用 `SharedPtr` 承载所有权：`FindProfile` 交出的裸指针是**借用**，
         /// 唯一强引用在本表 —— `Release(id)` 删表项即归还 profile（无手写 delete）。
         hgl::PtrArray<hgl::SharedPtr<Profile>> profiles;
 
-        Profile *FindProfile(graph::EnvProfileID id) const;
+        Profile *FindProfile(render::EnvProfileID id) const;
         Profile *FindProfile(const AnsiString &name) const;
 
         bool MaterializeAmbientEnvUBO(Profile *profile);
@@ -93,33 +93,33 @@ namespace hgl::scene
     public:
 
         /// 注册新环境 Profile（name 重复时返回已有句柄）
-        graph::EnvProfileID Create(const AnsiString &name, const EnvironmentInfo &init_info = {});
-        graph::EnvProfileID Find(const AnsiString &name) const;
+        render::EnvProfileID Create(const AnsiString &name, const EnvironmentInfo &init_info = {});
+        render::EnvProfileID Find(const AnsiString &name) const;
 
         /// 编辑 Profile 数据（返回 CPU 权威数据指针；句柄无效返回 nullptr）
-        EnvironmentInfo *Edit(graph::EnvProfileID id);
+        EnvironmentInfo *Edit(render::EnvProfileID id);
 
         /// 数据改完调用：ambient_env 立即写入它的单份 UBO（影子数据不在本模块，见类注释）。
-        void MarkDirty(graph::EnvProfileID id);
+        void MarkDirty(render::EnvProfileID id);
 
         /// **算法轴**：指定该 profile 用哪个 `ambient_light_provider` 模块（注册名，
         /// 与 `@ulre name` 一致）。空串 = 回到场景渲染模板默认 provider。
         /// 只改选择，不动 GPU 数据 ⇒ 无需 `MarkDirty`；下次解析材质程序时
         /// program 身份（`HashMaterialProgramBuildContext` 含本维度）自然变化。
         /// 句柄无效（或 `kEnvProfileInvalid`）⇒ 返回 false 且不改任何东西。
-        bool SetAmbientProvider(graph::EnvProfileID id, const AnsiString &module_name);
+        bool SetAmbientProvider(render::EnvProfileID id, const AnsiString &module_name);
 
         /// 取该 profile 的 ambient provider 模块名（**引用**，有效期到下次
         /// `SetAmbientProvider` / `Release` 为止）。无 profile / 未设置 ⇒ 空串。
-        const AnsiString &GetAmbientProvider(graph::EnvProfileID id) const;
+        const AnsiString &GetAmbientProvider(render::EnvProfileID id) const;
 
         /// 世界表用：本 profile 的 ambient_env 段**设备地址**（懒物化）。取不到返回 0 并报错 ——
         /// 同取址纪律（0 地址会让读该段的 shader 解引用 0 基址 ⇒ 静默发黑）。
-        uint64_t GetAmbientEnvAddress(graph::EnvProfileID id);
+        uint64_t GetAmbientEnvAddress(render::EnvProfileID id);
 
         /// 归还 profile：释放它的参数段 GPU 物化并从注册表移除。
         /// **世界销毁时归还自己创建/拥有的 profile**；`kEnvProfileDefault` 与无效句柄是 no-op
         /// （内置 default 可共享）。归还后再用该 id 会回退 default（`GetAmbientEnvAddress` 语义同 `Get`）。
-        void Release(graph::EnvProfileID id);
+        void Release(render::EnvProfileID id);
     };//class EnvironmentManager
 }//namespace hgl::scene

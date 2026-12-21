@@ -15,7 +15,7 @@ namespace hgl::mtl {}
 ///   2. 使用 SetFinalGLSL + CreateShaderDirect 直接编译
 ///   3. 填充并返回 ShaderBuildContext*
 
-#include<hgl/graph/contracts/ShaderStageDef.h>
+#include<hgl/render/contracts/ShaderStageDef.h>
 #include<hgl/mtl/contract/ShaderGenContract.h>
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/mtl/MaterialResolver.h>
@@ -29,7 +29,7 @@ namespace hgl::scene
     class GeometryVertexFormat;
 }
 
-namespace hgl::graph
+namespace hgl::render
 {
     struct ShaderBufferSource;
 }
@@ -38,13 +38,13 @@ namespace hgl::mtl{
 struct StageSPVCompilerInput
 {
     const char *debug_name = nullptr;
-    graph::PrimitiveType primitive_type = graph::PrimitiveType::Triangles;
+    render::PrimitiveType primitive_type = render::PrimitiveType::Triangles;
 };
 
 struct StageSPVCompileConfig
 {
-    graph::PrimitiveType primitive_type = graph::PrimitiveType::Triangles;
-    uint32_t shader_stage_flag_bits = uint32_t(graph::ShaderStage::MeshFragment);
+    render::PrimitiveType primitive_type = render::PrimitiveType::Triangles;
+    uint32_t shader_stage_flag_bits = uint32_t(render::ShaderStage::MeshFragment);
     // Per-material SSBO 单一声明（名称为 DefaultMaterialPrivateDataName）。
     // Material payloads are tracked with the material-specific enum, not the generic
     // runtime SSBO enum.

@@ -2,7 +2,7 @@
 
 #include<hgl/vk/VK.h>
 #include<hgl/vk/VKShaderProgram.h>
-#include<hgl/graph/contracts/PrimitiveType.h>
+#include<hgl/render/contracts/PrimitiveType.h>
 #include<hgl/type/String.h>
 #include<cstdint>
 #include<hgl/vk/VkContractAliases.h>

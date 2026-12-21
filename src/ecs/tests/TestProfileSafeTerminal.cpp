@@ -7,7 +7,7 @@
 #include <hgl/log/Logger.h>
 
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::render;
 using namespace hgl::scene;
 using namespace hgl::vk;
 

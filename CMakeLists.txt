@@ -139,7 +139,7 @@ SET(ULRE_RUNTIME
             ${ULRE_QT_MODULE}
 #            CMGUI
             ULRE.Debug
-            ULRE.GraphicsContracts
+            ULRE.Render.Contracts
             ULRE.Work
             ULRE.ECS
             ULRE.Vulkan
@@ -160,7 +160,7 @@ SET(ULRE_RUNTIME
 # ULRE_PROGRAM_BUILD：材质程序组装/阶段编译侧，只在 ULRE_ENABLE_SHADER_PROGRAM_BUILD=ON 时存在。
 #
 # 普通静态链接即可：开发形态的构建后端接线由 AppFramework 显式调用
-# graph::mtl::Install/UninstallDomainShaderBuildBackend()（src/App/Work/AppFramework.cpp），
+# render::mtl::Install/UninstallDomainShaderBuildBackend()（src/App/Work/AppFramework.cpp），
 # 链接器凭这条引用自然拉入 DomainShaderBuildBackend 等 TU。
 # 历史上这里用 WHOLE_ARCHIVE 整库链接，是为了保住一个无对外符号的静态注册对象 TU
 # （compile/ShaderBuildBackendLifecycle.cpp，经编译器生命周期钩子回调装后端）——

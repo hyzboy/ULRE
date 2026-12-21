@@ -14,7 +14,7 @@
 #include<glm/gtc/quaternion.hpp>
 #include<hgl/math/Quaternion.h>
 
-namespace hgl::graph
+namespace hgl::render
 {
 struct ViewportInfo;
 }
@@ -189,8 +189,8 @@ void SunDirectionControlSystem::Update(float)
         return;
 
     // §3-⑥：只读意图 ⇒ 纯读口（不会认领 0 号槽 / 不会凭空生成 fallback 相机）
-    const graph::CameraInfo *camera_info = context->ResolveActiveCameraInfo();
-    const graph::ViewportInfo *viewport_info = camera_system->GetViewportInfo();
+    const ::hgl::graph::CameraInfo *camera_info = context->ResolveActiveCameraInfo();
+    const render::ViewportInfo *viewport_info = camera_system->GetViewportInfo();
     if (!camera_info || !viewport_info)
         return;
 

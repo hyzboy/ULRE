@@ -34,7 +34,7 @@
 #include "TestThreadTeardown.h"
 #include <cstring>
 
-using namespace hgl::graph;
+using namespace hgl::render;
 using namespace hgl::vk;
 using namespace hgl;
 using hgl::scene::BufferLifecycleBook;

@@ -1,10 +1,10 @@
 #pragma once
 
 // 场景域依赖聚合头（仅引入编译所需契约头；不向其它域注入命名空间）。
-// hgl::scene 代码一律显式限定 graph:: / vk::。
+// hgl::scene 代码一律显式限定 render:: / vk::。
 
 #include<hgl/mtl/MtlIncludes.h>
-#include<hgl/graph/contracts/ViewportInfo.h>
+#include<hgl/render/contracts/ViewportInfo.h>
 
 namespace hgl::scene
 {

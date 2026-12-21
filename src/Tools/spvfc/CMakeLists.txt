@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.28)
 #
 # 历史：原住在 GLSLCompiler 插件 submodule 工程里，经 GLSLCompilerStatic 静态库
 # 使用插件 C API。插件取消后（整合 1-4），本工具直接链接 ULRE.ShaderCompiler
-# 并调用 hgl::graph::core 命名空间 API——flat 格式头 SPVParseFlat.h 与内部头
+# 并调用 hgl::render::core 命名空间 API——flat 格式头 SPVParseFlat.h 与内部头
 # ShaderCompilerCore.h 均由该目标的 PUBLIC include 目录传播。
 #
 # glslang / spirv-cross / SPIRV-Tools 经 ULRE.ShaderCompiler 的 PRIVATE 依赖

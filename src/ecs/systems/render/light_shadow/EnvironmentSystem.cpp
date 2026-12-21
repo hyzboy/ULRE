@@ -38,14 +38,14 @@ namespace hgl::ecs
 
     EnvironmentSystem::~EnvironmentSystem() = default;
 
-    graph::EnvProfileID EnvironmentSystem::ResolveProfileID() const
+    render::EnvProfileID EnvironmentSystem::ResolveProfileID() const
     {
         // Env 随世界（C2）：profile 由**世界**持有（世界初始化时取本世界 RT 的 env_profile，
         // 也可由世界显式 SetEnvProfileID / CreateEnvProfile）——不再每次去问 RT。
         if (context)
             return context->Environment().GetEnvProfileID();
 
-        return graph::kEnvProfileDefault;
+        return render::kEnvProfileDefault;
     }
 
     scene::EnvironmentManager *EnvironmentSystem::ResolveManager()
@@ -621,10 +621,10 @@ namespace hgl::ecs
             // 全天球只有位置（方向由片元侧从位置反推）。多声明/少声明属性都会让
             // 顶点输入布局与几何体不一致。
             scene::GeometryVertexFormat sky_format;
-            sky_format.Add(graph::VertexSemantic::Position, VF_V3F);
+            sky_format.Add(render::VertexSemantic::Position, VF_V3F);
 
             if (SkyModeGeometryHasUV(sky_config.mode))
-                sky_format.Add(graph::VertexSemantic::TexCoord, VF_V2F);
+                sky_format.Add(render::VertexSemantic::TexCoord, VF_V2F);
 
             auto *registry = gc->GetGeometryAssetRegistry();
             if (!registry)
@@ -676,7 +676,7 @@ namespace hgl::ecs
                                                  geometry_asset,
                                                  &sky_variant,
                                                  1,
-                                                 graph::PrimitiveType::Triangles);
+                                                 render::PrimitiveType::Triangles);
 
             context->GetOrCreateGeometryData(sky_entity)->SetPrimitiveAsset(&sky_primitive);
             context->RenderData().GetOrCreateMaterialData(sky_entity);
@@ -904,7 +904,7 @@ namespace hgl::ecs
         // 天空是无视差的"无限远"背景：把它的世界位置钉到主相机。
         // 用 `camera_world_pos`（绝对世界坐标）而不是 `pos`——Camera-Relative Rendering
         // 下 `pos` 是相对量，直接拿去当世界位置会让天空漂到别处。
-        const graph::CameraInfo *camera = context->ResolveActiveCameraInfo();
+        const ::hgl::graph::CameraInfo *camera = context->ResolveActiveCameraInfo();
         if (!camera)
             return;
 

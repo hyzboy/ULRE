@@ -439,7 +439,7 @@ namespace hgl
             storage->SetFixedPixel(id,state);
         }
 
-        void TransformAccessor::SetFixedPixelSizingContextAndApply(const hgl::graph::CameraInfo *camera_info,const hgl::graph::ViewportInfo *viewport_info) const
+        void TransformAccessor::SetFixedPixelSizingContextAndApply(const ::hgl::graph::CameraInfo *camera_info,const hgl::render::ViewportInfo *viewport_info) const
         {
             if (!IsValid())
                 return;
@@ -462,7 +462,7 @@ namespace hgl
             }
         }
 
-        float TransformAccessor::ComputeWorldUnitsPerPixel(const hgl::graph::CameraInfo *camera_info,const hgl::graph::ViewportInfo *viewport_info) const
+        float TransformAccessor::ComputeWorldUnitsPerPixel(const ::hgl::graph::CameraInfo *camera_info,const hgl::render::ViewportInfo *viewport_info) const
         {
             if (!camera_info || !viewport_info)
                 return 0.0f;
@@ -494,7 +494,7 @@ namespace hgl
             return world_height / viewport_height;
         }
 
-        float TransformAccessor::ComputeFixedPixelUniformScale(const hgl::graph::CameraInfo *camera_info,const hgl::graph::ViewportInfo *viewport_info,float pixel_diameter,float reference_world_diameter) const
+        float TransformAccessor::ComputeFixedPixelUniformScale(const ::hgl::graph::CameraInfo *camera_info,const hgl::render::ViewportInfo *viewport_info,float pixel_diameter,float reference_world_diameter) const
         {
             if (pixel_diameter <= 0.0f || reference_world_diameter <= 1e-6f)
                 return 0.0f;
@@ -507,7 +507,7 @@ namespace hgl
             return target_world_diameter / reference_world_diameter;
         }
 
-        bool TransformAccessor::ApplyFixedPixelUniformScale(const hgl::graph::CameraInfo *camera_info,const hgl::graph::ViewportInfo *viewport_info,float pixel_diameter,float reference_world_diameter,float min_scale) const
+        bool TransformAccessor::ApplyFixedPixelUniformScale(const ::hgl::graph::CameraInfo *camera_info,const hgl::render::ViewportInfo *viewport_info,float pixel_diameter,float reference_world_diameter,float min_scale) const
         {
             float scale = ComputeFixedPixelUniformScale(camera_info,
                                                         viewport_info,

@@ -35,9 +35,9 @@ const uint32_t GeometryData::GetVertexAttribBufferCount()const
     return geometry_vertex_format.GetCount();
 }
 
-const int GeometryData::GetVertexAttribBufferIndex(const graph::VertexSemantic semantic) const
+const int GeometryData::GetVertexAttribBufferIndex(const render::VertexSemantic semantic) const
 {
-    if(semantic==graph::VertexSemantic::Unknown)
+    if(semantic==render::VertexSemantic::Unknown)
         return -1;
 
     const uint32_t count=geometry_vertex_format.GetCount();
@@ -53,9 +53,9 @@ const int GeometryData::GetVertexAttribBufferIndex(const graph::VertexSemantic s
     return -1;
 }
 
-int GeometryData::DeclareVertexAttribute(const graph::VertexSemantic semantic,const VkFormat format,const uint8_t vec_size,const uint32_t stride)
+int GeometryData::DeclareVertexAttribute(const render::VertexSemantic semantic,const VkFormat format,const uint8_t vec_size,const uint32_t stride)
 {
-    if(semantic==graph::VertexSemantic::Unknown||format==VK_FORMAT_UNDEFINED)
+    if(semantic==render::VertexSemantic::Unknown||format==VK_FORMAT_UNDEFINED)
         return -1;
 
     const int exist_index=GetVertexAttribBufferIndex(semantic);
@@ -99,7 +99,7 @@ bool GeometryData::CreateAllVertexAttribBuffers(const AnsiString &geometry_name)
         if(!attribute)
             return false;
 
-        const char *semantic_name=graph::GetVertexSemanticName(attribute->semantic);
+        const char *semantic_name=render::GetVertexSemanticName(attribute->semantic);
         const AnsiString semantic_tag=semantic_name?semantic_name:"Unknown";
         AnsiString vab_name = geometry_name + ":" + semantic_tag;
         vab_list[i]=CreateVertexAttribBuffer(i,attribute->format,nullptr,vab_name);
@@ -118,7 +118,7 @@ vk::VertexAttribBuffer *GeometryData::GetVertexAttribBuffer(const int index)cons
     return vab_list[index];
 }
 
-vk::VertexAttribBuffer *GeometryData::GetVertexAttribBuffer(const graph::VertexSemantic semantic)const
+vk::VertexAttribBuffer *GeometryData::GetVertexAttribBuffer(const render::VertexSemantic semantic)const
 {
     const int index=GetVertexAttribBufferIndex(semantic);
 

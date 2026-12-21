@@ -156,11 +156,11 @@ namespace hgl::scene::impostor
         bool CompileModule(const VkDevice dev, const VkShaderStageFlagBits stage, const char *src, VkShaderModule &out)
         {
             AnsiString diag;
-            graph::SPVData *spv = graph::CompileShader(static_cast<uint32_t>(stage), src, &diag);
+            render::SPVData *spv = render::CompileShader(static_cast<uint32_t>(stage), src, &diag);
             if (!spv || !spv->result || !spv->spv_data || spv->spv_length == 0u)
             {
                 FLogErrorF("[Impostor] GLSL compile failed: {}", diag.c_str());
-                if (spv) graph::FreeSPVData(spv);
+                if (spv) render::FreeSPVData(spv);
                 return false;
             }
             VkShaderModuleCreateInfo ci{};
@@ -168,7 +168,7 @@ namespace hgl::scene::impostor
             ci.codeSize = static_cast<size_t>(spv->spv_length);
             ci.pCode = spv->spv_data;
             const VkResult r = vkCreateShaderModule(dev, &ci, nullptr, &out);
-            graph::FreeSPVData(spv);
+            render::FreeSPVData(spv);
             if (r != VK_SUCCESS)
             {
                 FLogErrorF("[Impostor] vkCreateShaderModule failed: {}", static_cast<int>(r));
@@ -1073,9 +1073,9 @@ void main()
             }
 
             scene::GeometryVertexFormat gvf{
-                { graph::VertexSemantic::Position, VF_V3F },
-                { graph::VertexSemantic::TexCoord, VF_V2HF },
-                { graph::VertexSemantic::Normal, VF_V2UN8 },
+                { render::VertexSemantic::Position, VF_V3F },
+                { render::VertexSemantic::TexCoord, VF_V2HF },
+                { render::VertexSemantic::Normal, VF_V2UN8 },
             };
             scene::GeometryAssetRegistry *geo_registry = gc->GetGeometryAssetRegistry();
             if (!geo_registry || !materials.fallback
@@ -1402,9 +1402,9 @@ void main()
             {
                 scene::Geometry *geo = geometries_unique[gi];
                 const VkBuffer buffers[4] = {
-                    geo->GetVkBuffer(graph::VertexSemantic::Position),
-                    geo->GetVkBuffer(graph::VertexSemantic::Normal),
-                    geo->GetVkBuffer(graph::VertexSemantic::TexCoord),
+                    geo->GetVkBuffer(render::VertexSemantic::Position),
+                    geo->GetVkBuffer(render::VertexSemantic::Normal),
+                    geo->GetVkBuffer(render::VertexSemantic::TexCoord),
                     geo->GetIBO() ? geo->GetIBO()->GetVkBuffer() : VK_NULL_HANDLE,
                 };
                 if (!buffers[0] || !buffers[1] || !buffers[2] || !buffers[3])
@@ -2079,9 +2079,9 @@ void main()
             for (int gi = 0; gi < geometries_unique.GetCount(); ++gi)
             {
                 scene::Geometry *geo = geometries_unique[gi];
-                flush_owner(geo->GetVertexAttribBuffer(graph::VertexSemantic::Position));
-                flush_owner(geo->GetVertexAttribBuffer(graph::VertexSemantic::Normal));
-                flush_owner(geo->GetVertexAttribBuffer(graph::VertexSemantic::TexCoord));
+                flush_owner(geo->GetVertexAttribBuffer(render::VertexSemantic::Position));
+                flush_owner(geo->GetVertexAttribBuffer(render::VertexSemantic::Normal));
+                flush_owner(geo->GetVertexAttribBuffer(render::VertexSemantic::TexCoord));
                 flush_owner(geo->GetIBO());
             }
             if (copied_buffers.GetCount() > 0u)

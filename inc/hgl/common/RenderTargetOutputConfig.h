@@ -4,7 +4,7 @@
 
 namespace hgl
 {
-    namespace graph
+    namespace render
     {
         struct RenderTargetOutputConfig
         {
@@ -12,5 +12,5 @@ namespace hgl
             bool depth;                 ///<是否输出到深度缓冲区
             bool stencil;               ///<是否输出到模板缓冲区
         };
-    }//namespace graph
+    }//namespace render
 }//namespace hgl

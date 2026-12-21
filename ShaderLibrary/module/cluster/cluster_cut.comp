@@ -8,7 +8,7 @@
 // 阶段 C3b/C3-2：Cluster DAG 的参考 cut（compute）。
 //
 // mode_flags.bit0 == 0（统一阈值，C3b-2 冻结基线）与 CPU 侧
-// `hgl::graph::BuildClusterReferenceCut` **同一规则**（contract §4）：
+// `hgl::render::BuildClusterReferenceCut` **同一规则**（contract §4）：
 //   selected(x) ⇔ groups[wi.group_first + owner_group(x)].error > T
 //                 ∧ (refined_group(x) == none ∨ groups[... + refined_group(x)].error <= T)
 //

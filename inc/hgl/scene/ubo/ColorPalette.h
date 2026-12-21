@@ -2,7 +2,7 @@
 
 #include<hgl/scene/SceneIncludes.h>
 
-#include <hgl/graph/contracts/BufferAnnotation.h>
+#include <hgl/render/contracts/BufferAnnotation.h>
 #include <hgl/CoreType.h>
 
 namespace hgl::scene

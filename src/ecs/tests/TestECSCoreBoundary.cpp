@@ -25,7 +25,7 @@
 #include<hgl/ecs/support/cull/BoundingVolumeCull.h>
 
 #include<hgl/log/Log.h>
-using namespace hgl::graph;
+using namespace hgl::render;
 using namespace hgl::vk;
 
 namespace

@@ -2331,7 +2331,7 @@ namespace hgl::ecs
             }
             else
             {
-                const graph::CameraInfo *cam = context->GetActiveCameraInfo();
+                const ::hgl::graph::CameraInfo *cam = context->GetActiveCameraInfo();
                 if (cam)
                     pass_scope.SetShadowOrigin(glm::vec3(cam->pos.x, cam->pos.y, cam->pos.z));
             }

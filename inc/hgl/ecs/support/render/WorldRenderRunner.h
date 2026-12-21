@@ -19,7 +19,7 @@
 
 namespace hgl
 {
-    namespace graph
+    namespace render
     {
 
 

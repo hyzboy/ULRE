@@ -21,7 +21,7 @@
 #include<hgl/ecs/core/Context.h>
 #include<hgl/ecs/core/entity/Entity.h>
 
-namespace hgl::graph
+namespace hgl::render
 {
 struct ViewportInfo;
 }
@@ -101,8 +101,8 @@ void UpdateTransformGizmo(GizmoECS *gizmo, const GizmoFrameInput &input);
 
 static void SyncAssetSubGizmoLocalTransforms(GizmoECS *gizmo);
 static void SyncAssetFixedPixelSizingContext(GizmoECS *gizmo,
-                                             const graph::CameraInfo *camera_info,
-                                             const graph::ViewportInfo *viewport_info);
+                                             const ::hgl::graph::CameraInfo *camera_info,
+                                             const render::ViewportInfo *viewport_info);
 static void NormalizeScaleByPolicy(glm::vec3 &scale, bool allow_negative_scale);
 
 static bool IsAnyModeDragging(const GizmoECS *gizmo)

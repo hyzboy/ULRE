@@ -6,7 +6,7 @@
 #include<hgl/scene/geo/GeometryVertexFormat.h>
 #include<hgl/vk/pipeline/VKPipeline.h>
 #include<hgl/vk/VKShaderProgram.h>
-#include<hgl/graph/contracts/VertexAttribDef.h>
+#include<hgl/render/contracts/VertexAttribDef.h>
 #include<hgl/scene/mesh/GeometryDataBuffer.h>
 #include<hgl/scene/mesh/GeometryDrawRange.h>
 
@@ -69,7 +69,7 @@ public:
     const   GeometryDrawRange * GetRenderData       ()const{return &draw_range;}
 
             vk::VertexAttribBuffer *               GetVertexAttribBuffer              (const int index)const{return geometry->GetVertexAttribBuffer(index);}
-            vk::VertexAttribBuffer *               GetVertexAttribBuffer              (const graph::VertexSemantic semantic)const{return geometry->GetVertexAttribBuffer(semantic);}
+            vk::VertexAttribBuffer *               GetVertexAttribBuffer              (const render::VertexSemantic semantic)const{return geometry->GetVertexAttribBuffer(semantic);}
             vk::IndexBuffer *       GetIBO              (){return geometry->GetIBO();}
             BufferHandle        GetIBOHandle        (){return geometry->GetIBOHandle();}
 

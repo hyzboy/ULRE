@@ -867,7 +867,7 @@ add_ulre_unit_test(TestSubmissionTracker tests/TestSubmissionTracker.cpp LIBS UL
 # 方案 A / R3-A：帧提交事务 + 资源引用租约（§4.2/§4.5）纯 CPU 台架。
 # 与追踪器解耦：不依赖 VkDevice/VkQueue/Fence，全部语义可判定。
 add_ulre_unit_test(TestFrameSubmission tests/TestFrameSubmission.cpp LIBS ULRE.Vulkan)
-# TestSyncShadowContrast 依赖 hgl::graph::BuildSyncContrast，而 SyncShadowContrast.cpp
+# TestSyncShadowContrast 依赖 hgl::render::BuildSyncContrast，而 SyncShadowContrast.cpp
 # 只在 ULRE_ENABLE_DEBUG_BRIDGE=ON 时才编入 ULRE.Vulkan
 # （src/Vulkan/CMakeLists.txt 的 18.0.1 组在选项关闭时 REMOVE_ITEM）。
 # 与 TestFramePassScheduler / TestSyncTrace 同一口径：选项关闭时不注册目标，
@@ -884,7 +884,7 @@ add_ulre_unit_test(TestSyncHZBDependency tests/TestSyncHZBDependency.cpp LIBS UL
 add_ulre_unit_test(TestFixedPathConfig tests/TestFixedPathConfig.cpp)
 
 # 同步回退与使用声明合同（批次 C6）：边台账表、步骤使用校验、事务归因、影子零注入。
-# 影子对比同样调用 hgl::graph::BuildSyncContrast ⇒ 与 TestSyncShadowContrast 同门控。
+# 影子对比同样调用 hgl::render::BuildSyncContrast ⇒ 与 TestSyncShadowContrast 同门控。
 if(ULRE_ENABLE_DEBUG_BRIDGE)
     add_ecs_test(TestSyncFallback tests/TestSyncFallback.cpp)
 endif()

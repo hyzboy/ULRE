@@ -15,7 +15,7 @@ namespace hgl::scene
     class GlobalSSBOBufferRegistry;
 }
 
-namespace hgl::graph
+namespace hgl::render
 {
 struct ViewportInfo;
 }
@@ -107,7 +107,7 @@ namespace hgl
             CameraInputMapping input_mapping;
 
             scene::RenderContext* render_context = nullptr;
-            const graph::ViewportInfo* viewport_info = nullptr;
+            const render::ViewportInfo* viewport_info = nullptr;
             bool first_update_pending = true;
             uint cached_viewport_width = 0;
             uint cached_viewport_height = 0;
@@ -135,7 +135,7 @@ namespace hgl
 
             void Update(float deltaTime) override;
 
-            /// 发布单个相机在**指定帧槽**的 CameraInfo 行（行号 = 槽号 × 帧槽总数 + 帧槽，
+            /// 发布单个相机在**指定帧槽**的 ::hgl::graph::CameraInfo 行（行号 = 槽号 × 帧槽总数 + 帧槽，
             /// 槽号问世界：`ECSContext::GetCameraSlot(camera)`）。
             ///
             /// 为什么除了 PublishCameraRows 还需要本接口：阴影光源相机是**系统内建相机**
@@ -152,7 +152,7 @@ namespace hgl
             void PublishCameraRows(uint32_t frame_slot);
 
             void SetRenderContext(scene::RenderContext* ctx);
-            void SetViewportInfo(const graph::ViewportInfo* vp);
+            void SetViewportInfo(const render::ViewportInfo* vp);
 
             /// pass 级相机覆盖（RenderTo 期间由 ECSContext 设置/解除）
             void SetOverrideCamera(CameraComponent* camera) { override_camera = camera; }
@@ -165,7 +165,7 @@ namespace hgl
             void ForceRefreshSelectedCamera();
             void MarkAllCameraMatricesDirty();
 
-            const graph::ViewportInfo* GetViewportInfo() const { return viewport_info; }
+            const render::ViewportInfo* GetViewportInfo() const { return viewport_info; }
 
             /// 获取当前场景中激活的主相机组件（= 三级解析结果，同时认领 0 号槽）
             CameraComponent *GetMainCameraComponent();
@@ -181,13 +181,13 @@ namespace hgl
             /// 只读意图（gizmo 朝向 / 拾取射线 / 诊断）一律走这里。
             const CameraComponent* ResolveActiveCamera() const;
 
-            /// 本 pass 生效相机的 CameraInfo（= 组件自己的 camera_info；无相机时为 nullptr）。
+            /// 本 pass 生效相机的 ::hgl::graph::CameraInfo（= 组件自己的 camera_info；无相机时为 nullptr）。
             /// 认领版：渲染路径用（会认领 0 号槽 / 必要时生成 fallback）。
-            const graph::CameraInfo* GetActiveCameraInfo();
+            const ::hgl::graph::CameraInfo* GetActiveCameraInfo();
 
-            /// 本 pass 生效相机的 CameraInfo（**纯读**，§3-⑥）：不认领、不生成 fallback；
+            /// 本 pass 生效相机的 ::hgl::graph::CameraInfo（**纯读**，§3-⑥）：不认领、不生成 fallback；
             /// 世界当前解析不到相机 ⇒ nullptr。
-            const graph::CameraInfo* ResolveActiveCameraInfo() const;
+            const ::hgl::graph::CameraInfo* ResolveActiveCameraInfo() const;
 
             /// 只读快照：当前世界池内的全部活跃相机，用于多相机需求聚合等派生消费。
             std::vector<CameraComponent *> GetSceneCameras() const { return CollectCameras(); }

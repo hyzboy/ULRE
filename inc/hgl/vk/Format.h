@@ -1,7 +1,7 @@
 ﻿#pragma once
 
 #include<vulkan/vulkan.h>
-#include<hgl/graph/contracts/VertexAttribDef.h>
+#include<hgl/render/contracts/VertexAttribDef.h>
 #include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk{

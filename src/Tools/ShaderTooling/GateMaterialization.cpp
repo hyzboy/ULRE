@@ -405,13 +405,13 @@ namespace gate
         }
 
         ShaderStageBuildContext flat_stage{};
-        flat_stage.stage = graph::ShaderStage::Mesh;
+        flat_stage.stage = render::ShaderStage::Mesh;
         flat_stage.compile_inputs_hash =
             mtl::VertexNodeConfigResolver::GetHash(mtl::VertexNodeConfigResolver::FlatXY());
         const mtl::ShaderStageKey flat_key = flat_stage.BuildKey();
 
         ShaderStageBuildContext wall_stage{};
-        wall_stage.stage = graph::ShaderStage::Mesh;
+        wall_stage.stage = render::ShaderStage::Mesh;
         wall_stage.compile_inputs_hash =
             mtl::VertexNodeConfigResolver::GetHash(mtl::VertexNodeConfigResolver::WallXY());
         const mtl::ShaderStageKey wall_key = wall_stage.BuildKey();
@@ -839,9 +839,9 @@ namespace gate
             mtl::PositionMappingMode::Passthrough3D;
 
         const scene::GeometryVertexFormat allow_derived_geometry{
-            {graph::VertexSemantic::Position, VF_V3F},
-            {graph::VertexSemantic::TexCoord, VF_V2F},
-            {graph::VertexSemantic::Normal, VF_V3F}
+            {render::VertexSemantic::Position, VF_V3F},
+            {render::VertexSemantic::TexCoord, VF_V2F},
+            {render::VertexSemantic::Normal, VF_V3F}
         };
         mtl::MaterialBuildRequest allow_derived_request{};
         allow_derived_request.geometry_vertex_format = &allow_derived_geometry;
@@ -863,9 +863,9 @@ namespace gate
             mtl::PositionMappingMode::PixelToLocal;
 
         const scene::GeometryVertexFormat packed_position_geometry{
-            {graph::VertexSemantic::Position, VF_V2I16},
-            {graph::VertexSemantic::TexCoord, VF_V2F},
-            {graph::VertexSemantic::Normal, VF_V3F}
+            {render::VertexSemantic::Position, VF_V2I16},
+            {render::VertexSemantic::TexCoord, VF_V2F},
+            {render::VertexSemantic::Normal, VF_V3F}
         };
         mtl::MaterialBuildRequest packed_position_request{};
         packed_position_request.geometry_vertex_format = &packed_position_geometry;
@@ -901,9 +901,9 @@ namespace gate
         for (const VkFormat unsupported_format : unsupported_position_formats)
         {
             const scene::GeometryVertexFormat unsupported_geometry{
-                {graph::VertexSemantic::Position, unsupported_format},
-                {graph::VertexSemantic::TexCoord, VF_V2F},
-                {graph::VertexSemantic::Normal, VF_V3F}
+                {render::VertexSemantic::Position, unsupported_format},
+                {render::VertexSemantic::TexCoord, VF_V2F},
+                {render::VertexSemantic::Normal, VF_V3F}
             };
             mtl::MaterialBuildRequest unsupported_request{};
             unsupported_request.geometry_vertex_format = &unsupported_geometry;
@@ -1346,10 +1346,10 @@ namespace gate
         result.name = "F.fallback-dimension-neutral";
 
         scene::GeometryVertexFormat gvf_2d{};
-        gvf_2d.Add(graph::VertexSemantic::Position, VK_FORMAT_R32G32_SFLOAT, 2, sizeof(float) * 2);
+        gvf_2d.Add(render::VertexSemantic::Position, VK_FORMAT_R32G32_SFLOAT, 2, sizeof(float) * 2);
 
         scene::GeometryVertexFormat gvf_3d{};
-        gvf_3d.Add(graph::VertexSemantic::Position, VK_FORMAT_R32G32B32_SFLOAT, 3, sizeof(float) * 3);
+        gvf_3d.Add(render::VertexSemantic::Position, VK_FORMAT_R32G32B32_SFLOAT, 3, sizeof(float) * 3);
 
         if (gvf_2d.GetVertexInputHash() == gvf_3d.GetVertexInputHash())
             result.diagnostics.emplace_back(

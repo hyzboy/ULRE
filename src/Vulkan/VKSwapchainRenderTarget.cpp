@@ -654,7 +654,7 @@ bool SwapchainRenderTarget::NextFrame()
     return true;
 }
 
-void SwapchainRenderTarget::RecordCaptureCamera(const graph::CameraInfo *camera)
+void SwapchainRenderTarget::RecordCaptureCamera(const ::hgl::graph::CameraInfo *camera)
 {
 #if ULRE_ENABLE_DEBUG_BRIDGE
     if(debug_capture_target && acquire_window_open)

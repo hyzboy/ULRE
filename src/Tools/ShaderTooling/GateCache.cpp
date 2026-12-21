@@ -12,11 +12,11 @@ namespace gate
     {
         GateResult result;
         result.name = "task-stage-compilation-cache";
-        if ((hgl::graph::kTaskMeshFragment
+        if ((hgl::render::kTaskMeshFragment
              & static_cast<uint32_t>(VK_SHADER_STAGE_TASK_BIT_EXT)) == 0
-         || (hgl::graph::kTaskMeshFragment
+         || (hgl::render::kTaskMeshFragment
              & static_cast<uint32_t>(VK_SHADER_STAGE_MESH_BIT_EXT)) == 0
-         || (hgl::graph::kTaskMeshFragment
+         || (hgl::render::kTaskMeshFragment
              & static_cast<uint32_t>(VK_SHADER_STAGE_FRAGMENT_BIT)) == 0)
             result.diagnostics.emplace_back(
                 "Task/Mesh/Fragment push constant stage mask is incomplete");
@@ -38,9 +38,9 @@ namespace gate
             + hgl::AnsiString::numberOf(hgl::GetTimeUs());
         const hgl::AnsiString changed_task = task_source + hgl::AnsiString(" changed");
         mtl::ShaderLinkSpec link{};
-        link.mesh_stage.stage = graph::ShaderStage::Mesh;
-        link.fragment_stage.stage = graph::ShaderStage::Fragment;
-        link.task_stage.stage = graph::ShaderStage::Task;
+        link.mesh_stage.stage = render::ShaderStage::Mesh;
+        link.fragment_stage.stage = render::ShaderStage::Fragment;
+        link.task_stage.stage = render::ShaderStage::Task;
         link.mesh_stage.compile_inputs_hash = 0x7461736b1001ull;
         link.fragment_stage.compile_inputs_hash = 0x7461736b1002ull;
         link.task_stage.compile_inputs_hash = 0x7461736b1003ull;
@@ -54,9 +54,9 @@ namespace gate
                                  const char *task) {
             ctx.SetProgramLink(link);
             ctx.SetArtifactStore(&target);
-            ctx.GetStageShader(graph::ShaderStage::Mesh)->SetFinalGLSL(mesh_source);
-            ctx.GetStageShader(graph::ShaderStage::Fragment)->SetFinalGLSL(fragment_source);
-            ctx.GetStageShader(graph::ShaderStage::Task)->SetFinalGLSL(task);
+            ctx.GetStageShader(render::ShaderStage::Mesh)->SetFinalGLSL(mesh_source);
+            ctx.GetStageShader(render::ShaderStage::Fragment)->SetFinalGLSL(fragment_source);
+            ctx.GetStageShader(render::ShaderStage::Task)->SetFinalGLSL(task);
             mtl::ShaderProgramArtifactMetadata metadata{};
             if (!mtl::BuildShaderProgramArtifactMetadata(nullptr, ctx, metadata))
                 return false;
@@ -64,15 +64,15 @@ namespace gate
             return true;
         };
         const hgl::uint32 stage_bits =
-            hgl::uint32(graph::ShaderStage::MeshFragment) | hgl::uint32(graph::ShaderStage::Task);
-        mtl::ShaderBuildContext cold(graph::PrimitiveType::Triangles, stage_bits);
-        mtl::ShaderBuildContext warm(graph::PrimitiveType::Triangles, stage_bits);
-        mtl::ShaderBuildContext stale(graph::PrimitiveType::Triangles, stage_bits);
-        mtl::ShaderBuildContext rebuilt(graph::PrimitiveType::Triangles, stage_bits);
+            hgl::uint32(render::ShaderStage::MeshFragment) | hgl::uint32(render::ShaderStage::Task);
+        mtl::ShaderBuildContext cold(render::PrimitiveType::Triangles, stage_bits);
+        mtl::ShaderBuildContext warm(render::PrimitiveType::Triangles, stage_bits);
+        mtl::ShaderBuildContext stale(render::PrimitiveType::Triangles, stage_bits);
+        mtl::ShaderBuildContext rebuilt(render::PrimitiveType::Triangles, stage_bits);
         if (!prepare(cold, store, task_source.c_str())
          || !mtl::FinalizeShaderBuildContext(&cold)
          || cold.UsedCachedTaskStage()
-         || !cold.GetStageShader(graph::ShaderStage::Task)->HasSPVData())
+         || !cold.GetStageShader(render::ShaderStage::Task)->HasSPVData())
             result.diagnostics.emplace_back("fresh Task shader compilation failed");
         else if (!prepare(warm, read_only, task_source.c_str())
               || !mtl::FinalizeShaderBuildContext(&warm)
@@ -122,11 +122,11 @@ namespace gate
         result.name = "P.composed-stage-interface";
 
         ShaderStageBuildContext vertex{};
-        vertex.stage = graph::ShaderStage::Mesh;
+        vertex.stage = render::ShaderStage::Mesh;
         vertex.outputs.Add({0, mtl::ShaderStageValueType::Vec3, 0, 0});
         vertex.outputs.Add({0, mtl::ShaderStageValueType::Vec2, 1, 0});
         ShaderStageBuildContext fragment{};
-        fragment.stage = graph::ShaderStage::Fragment;
+        fragment.stage = render::ShaderStage::Fragment;
         fragment.inputs.Add({0, mtl::ShaderStageValueType::Vec3, 0, 0});
         fragment.inputs.Add({0, mtl::ShaderStageValueType::Vec2, 1, 0});
         if (!HasCompatibleStageInterface(vertex, fragment))
@@ -146,14 +146,14 @@ namespace gate
         result.name = "Q.resolved-stage-cache-identity";
 
         const scene::GeometryVertexFormat rg16_geometry{{
-            graph::VertexSemantic::Position, VF_V2HF
+            render::VertexSemantic::Position, VF_V2HF
         }};
         const scene::GeometryVertexFormat rg32_geometry{{
-            graph::VertexSemantic::Position, VF_V2F
+            render::VertexSemantic::Position, VF_V2F
         }};
 
         ShaderStageBuildContext stage{};
-        stage.stage = graph::ShaderStage::Mesh;
+        stage.stage = render::ShaderStage::Mesh;
         stage.compile_inputs_hash = 0x13579bdf2468ace0ull;
         const mtl::ShaderStageKey stage_key = stage.BuildKey();
         const mtl::ShaderStageKey equivalent_stage_key = stage.BuildKey();
@@ -165,7 +165,7 @@ namespace gate
 
         mtl::ShaderLinkSpec rg16_link{};
         rg16_link.mesh_stage = stage_key;
-        rg16_link.fragment_stage.stage = graph::ShaderStage::Fragment;
+        rg16_link.fragment_stage.stage = render::ShaderStage::Fragment;
         // 顶点输入格式差异只能通过 mesh stage 的 interface_hash 进键（VS 已废弃，
         // link 层不再单独存一份 vertex_input_hash）。
         rg16_link.mesh_stage.interface_hash ^=
@@ -217,7 +217,7 @@ namespace gate
 
         mtl::ShaderLinkSpec program_link{};
         program_link.mesh_stage = stage_key;
-        program_link.fragment_stage.stage = graph::ShaderStage::Fragment;
+        program_link.fragment_stage.stage = render::ShaderStage::Fragment;
         program_link.fragment_stage.definition_hash = 0x2201u;
         program_link.fragment_stage.compile_inputs_hash = 0x2202u;
         program_link.fragment_stage.interface_hash = 0x2203u;
@@ -553,7 +553,7 @@ namespace gate
             request.defer_finalize = true;
             mtl::PassProfileValidationDiagnostic template_diagnostic{};
             if (!mtl::ResolveScenePassProfileRequest(
-                    profile_id, hgl::graph::ShaderStage::Fragment,
+                    profile_id, hgl::render::ShaderStage::Fragment,
                     scene_profile, request.render_template_request,
                     template_diagnostic)
              || !mtl::AppendMaterialPassProfileRoots(
@@ -661,9 +661,9 @@ namespace gate
             const uint32_t cached_fragment_spv[] =
                 {mtl::ShaderArtifactSPVMagic, 0x3201u, 0x3202u, 0x3203u};
             const mtl::ShaderCreateInfo *lit_mesh =
-                lit_a->GetStageShader(graph::ShaderStage::Mesh);
+                lit_a->GetStageShader(render::ShaderStage::Mesh);
             const mtl::ShaderCreateInfo *lit_fragment =
-                lit_a->GetStageShader(graph::ShaderStage::Fragment);
+                lit_a->GetStageShader(render::ShaderStage::Fragment);
             if (!hot_store.SaveStageSPV(
                     a.mesh_stage,
                     cached_vertex_spv,
@@ -691,22 +691,22 @@ namespace gate
                 if (!mtl::FinalizeShaderBuildContext(lit_a.get())
                  || !lit_a->UsedCachedMeshStage()
                  || !lit_a->UsedCachedFragmentStage()
-                 || !lit_a->GetStageShader(graph::ShaderStage::Mesh)
-                 || !lit_a->GetStageShader(graph::ShaderStage::Fragment)
+                 || !lit_a->GetStageShader(render::ShaderStage::Mesh)
+                 || !lit_a->GetStageShader(render::ShaderStage::Fragment)
                  || lit_a->GetStageShader(
-                        graph::ShaderStage::Mesh)->GetSPVSize()
+                        render::ShaderStage::Mesh)->GetSPVSize()
                         != sizeof(cached_vertex_spv)
                  || lit_a->GetStageShader(
-                        graph::ShaderStage::Fragment)->GetSPVSize()
+                        render::ShaderStage::Fragment)->GetSPVSize()
                         != sizeof(cached_fragment_spv)
                  || std::memcmp(
                         lit_a->GetStageShader(
-                            graph::ShaderStage::Mesh)->GetSPVData(),
+                            render::ShaderStage::Mesh)->GetSPVData(),
                         cached_vertex_spv,
                         sizeof(cached_vertex_spv)) != 0
                  || std::memcmp(
                         lit_a->GetStageShader(
-                            graph::ShaderStage::Fragment)->GetSPVData(),
+                            render::ShaderStage::Fragment)->GetSPVData(),
                         cached_fragment_spv,
                         sizeof(cached_fragment_spv)) != 0)
                 {
@@ -724,12 +724,12 @@ namespace gate
             if (read_only_miss_store.HasProgramMetadata(
                     lit_b->GetProgramLink())
              || mtl::FinalizeShaderBuildContext(lit_b.get())
-             || (lit_b->GetStageShader(graph::ShaderStage::Mesh)
+             || (lit_b->GetStageShader(render::ShaderStage::Mesh)
                  && lit_b->GetStageShader(
-                        graph::ShaderStage::Mesh)->GetSPVSize() != 0)
-             || (lit_b->GetStageShader(graph::ShaderStage::Fragment)
+                        render::ShaderStage::Mesh)->GetSPVSize() != 0)
+             || (lit_b->GetStageShader(render::ShaderStage::Fragment)
                  && lit_b->GetStageShader(
-                        graph::ShaderStage::Fragment)->GetSPVSize() != 0))
+                        render::ShaderStage::Fragment)->GetSPVSize() != 0))
             {
                 result.diagnostics.emplace_back(
                     "read-only program miss must not compile or write");
@@ -831,22 +831,22 @@ namespace gate
 
             const uint64_t context_a =
                 mtl::HashMaterialProgramBuildContext(
-                    graph::PrimitiveType::Triangles,
+                    render::PrimitiveType::Triangles,
                     &lit_geometry_a,
                     nullptr);
             const uint64_t context_b =
                 mtl::HashMaterialProgramBuildContext(
-                    graph::PrimitiveType::Triangles,
+                    render::PrimitiveType::Triangles,
                     &lit_geometry_b,
                     nullptr);
             const uint64_t context_targeted =
                 mtl::HashMaterialProgramBuildContext(
-                    graph::PrimitiveType::Triangles,
+                    render::PrimitiveType::Triangles,
                     &lit_geometry_a,
                     &profile);
             const uint64_t context_meshlet_task =
                 mtl::HashMaterialProgramBuildContext(
-                    graph::PrimitiveType::Triangles,
+                    render::PrimitiveType::Triangles,
                     &lit_geometry_a,
                     nullptr,
                     mtl::ShaderProgramPurpose::ForwardColor,
@@ -865,28 +865,28 @@ namespace gate
             // 不同模块 ⇒ 不同 fragment 源码）；depth/shadow 不消费该槽，必须不受影响。
             const uint64_t context_ambient =
                 mtl::HashMaterialProgramBuildContext(
-                    graph::PrimitiveType::Triangles,
+                    render::PrimitiveType::Triangles,
                     &lit_geometry_a,
                     nullptr,
                     mtl::ShaderProgramPurpose::ForwardColor,
                     "ambient_light_ibl");
             const uint64_t context_ambient_empty =
                 mtl::HashMaterialProgramBuildContext(
-                    graph::PrimitiveType::Triangles,
+                    render::PrimitiveType::Triangles,
                     &lit_geometry_a,
                     nullptr,
                     mtl::ShaderProgramPurpose::ForwardColor,
                     "");
             const uint64_t context_ambient_depth =
                 mtl::HashMaterialProgramBuildContext(
-                    graph::PrimitiveType::Triangles,
+                    render::PrimitiveType::Triangles,
                     &lit_geometry_a,
                     nullptr,
                     mtl::ShaderProgramPurpose::DepthOnly,
                     "ambient_light_ibl");
             const uint64_t context_depth =
                 mtl::HashMaterialProgramBuildContext(
-                    graph::PrimitiveType::Triangles,
+                    render::PrimitiveType::Triangles,
                     &lit_geometry_a,
                     nullptr,
                     mtl::ShaderProgramPurpose::DepthOnly,
@@ -982,12 +982,12 @@ namespace gate
         {
             mtl::ShaderProgramManifestEntry entry{};
             entry.lookup_key = 0x1000'0000ull + i;
-            entry.program_link.mesh_stage.stage = graph::ShaderStage::Mesh;
+            entry.program_link.mesh_stage.stage = render::ShaderStage::Mesh;
             entry.program_link.mesh_stage.definition_hash = 0x11ull * i;
             entry.program_link.mesh_stage.compile_inputs_hash = 0x22ull * i;
             entry.program_link.mesh_stage.interface_hash = 0x33ull * i;
             entry.program_link.mesh_stage.compiler_hash = 0x55ull * i;
-            entry.program_link.fragment_stage.stage = graph::ShaderStage::Fragment;
+            entry.program_link.fragment_stage.stage = render::ShaderStage::Fragment;
             entry.program_link.fragment_stage.definition_hash = 0x66ull * i;
             entry.program_link.fragment_stage.compile_inputs_hash = 0x77ull * i;
             entry.program_link.fragment_stage.interface_hash = 0x88ull * i;
@@ -996,7 +996,7 @@ namespace gate
             if (i == 4)
             {
                 entry.program_link.has_task_stage = true;
-                entry.program_link.task_stage.stage = graph::ShaderStage::Task;
+                entry.program_link.task_stage.stage = render::ShaderStage::Task;
                 entry.program_link.task_stage.definition_hash = 0x101ull;
                 entry.program_link.task_stage.compile_inputs_hash = 0x102ull;
                 entry.program_link.task_stage.interface_hash = 0x103ull;
@@ -1041,11 +1041,11 @@ namespace gate
         {
             mtl::ShaderProgramManifestEntry illegal{};
             illegal.lookup_key = 0x2000'0000ull;
-            illegal.program_link.mesh_stage.stage = graph::ShaderStage::Mesh;
+            illegal.program_link.mesh_stage.stage = render::ShaderStage::Mesh;
             illegal.program_link.mesh_stage.compile_inputs_hash = 0x11ull;
             illegal.program_link.mesh_stage.interface_hash = 0x22ull;
             illegal.program_link.mesh_stage.compiler_hash = 0x44ull;
-            illegal.program_link.fragment_stage.stage = graph::ShaderStage::Fragment;
+            illegal.program_link.fragment_stage.stage = render::ShaderStage::Fragment;
             illegal.program_link.fragment_stage.compile_inputs_hash = 0x55ull;
             illegal.program_link.fragment_stage.interface_hash = 0x66ull;
             illegal.program_link.fragment_stage.compiler_hash = 0x88ull;
@@ -1210,13 +1210,13 @@ namespace gate
             else
             {
                 const scene::GeometryVertexFormat geometry{
-                    {graph::VertexSemantic::Position, VF_V3F},
-                    {graph::VertexSemantic::TexCoord, VF_V2F},
-                    {graph::VertexSemantic::Normal,   VF_V3F}
+                    {render::VertexSemantic::Position, VF_V3F},
+                    {render::VertexSemantic::TexCoord, VF_V2F},
+                    {render::VertexSemantic::Normal,   VF_V3F}
                 };
                 const scene::GeometryVertexFormat other_geometry{
-                    {graph::VertexSemantic::Position, VF_V3F},
-                    {graph::VertexSemantic::TexCoord, VF_V2F}
+                    {render::VertexSemantic::Position, VF_V3F},
+                    {render::VertexSemantic::TexCoord, VF_V2F}
                 };
 
                 mtl::MaterialBuildRequest base{};
@@ -1363,9 +1363,9 @@ namespace gate
 
                 mtl::MaterialBuildRequest primitive = base;
                 primitive.primitive_type =
-                    primitive.primitive_type == graph::PrimitiveType::Triangles
-                        ? graph::PrimitiveType::Lines
-                        : graph::PrimitiveType::Triangles;
+                    primitive.primitive_type == render::PrimitiveType::Triangles
+                        ? render::PrimitiveType::Lines
+                        : render::PrimitiveType::Triangles;
                 if (mtl::ComputeMaterialProgramManifestKey(definition, primitive, nullptr)
                     == base_key)
                     result.diagnostics.emplace_back(
@@ -1436,9 +1436,9 @@ namespace gate
         }
 
         const scene::GeometryVertexFormat geometry{
-            {graph::VertexSemantic::Position, VF_V3F},
-            {graph::VertexSemantic::TexCoord, VF_V2F},
-            {graph::VertexSemantic::Normal,   VF_V3F}
+            {render::VertexSemantic::Position, VF_V3F},
+            {render::VertexSemantic::TexCoord, VF_V2F},
+            {render::VertexSemantic::Normal,   VF_V3F}
         };
 
         mtl::MaterialBuildRequest request{};
@@ -1450,7 +1450,7 @@ namespace gate
         mtl::PassProfileValidationDiagnostic template_diagnostic{};
         if (!mtl::ResolveScenePassProfileRequest(
                 mtl::PassProfileID::ForwardLitShadowedAO,
-                hgl::graph::ShaderStage::Fragment,
+                hgl::render::ShaderStage::Fragment,
                 mtl::MakeIdentityForwardLitProfile(),
                 request.render_template_request, template_diagnostic)
          || !mtl::AppendMaterialPassProfileRoots(
@@ -1582,9 +1582,9 @@ namespace gate
                 else
                 {
                     const mtl::ShaderCreateInfo *mesh =
-                        loaded->GetStageShader(graph::ShaderStage::Mesh);
+                        loaded->GetStageShader(render::ShaderStage::Mesh);
                     const mtl::ShaderCreateInfo *fragment =
-                        loaded->GetStageShader(graph::ShaderStage::Fragment);
+                        loaded->GetStageShader(render::ShaderStage::Fragment);
                     if (!mesh || !fragment
                      || mesh->GetSPVSize() != sizeof(fake_mesh_spv)
                      || fragment->GetSPVSize() != sizeof(fake_fragment_spv)
@@ -1648,7 +1648,7 @@ namespace gate
             mtl::ShaderProgramManifestEntry task_entry = entry;
             task_entry.program_link.has_task_stage = true;
             task_entry.program_link.task_stage = link.mesh_stage;
-            task_entry.program_link.task_stage.stage = graph::ShaderStage::Task;
+            task_entry.program_link.task_stage.stage = render::ShaderStage::Task;
             mtl::ShaderProgramArtifactMetadata task_metadata = metadata;
             task_metadata.program_key_digest = task_entry.program_link.BuildKey().GetDigest();
             const uint32_t fake_task_spv[] =
@@ -1678,7 +1678,7 @@ namespace gate
                         hgl::AutoDelete<mtl::ShaderBuildContext> loaded(
                             backend->CreateBuildContext(nullptr, definition, request));
                         const mtl::ShaderCreateInfo *task = loaded
-                            ? loaded->GetStageShader(graph::ShaderStage::Task) : nullptr;
+                            ? loaded->GetStageShader(render::ShaderStage::Task) : nullptr;
                         if (!loaded || !loaded->UsedCachedTaskStage()
                          || !backend->FinalizeBuildContext(loaded)
                          || !task || task->GetSPVSize() != sizeof(fake_task_spv)
@@ -1750,7 +1750,7 @@ namespace gate
             return result;
         }
 
-        mtl::ShaderCreateInfo sci(graph::ShaderStage::Compute);
+        mtl::ShaderCreateInfo sci(render::ShaderStage::Compute);
         sci.SetFinalGLSL(glsl_source.c_str());
         if (!sci.CompileFinalGLSLToSPV()
          || !sci.HasSPVData() || sci.GetSPVSize() == 0)
@@ -1763,7 +1763,7 @@ namespace gate
 
         const uint64_t spv_size = static_cast<uint64_t>(sci.GetSPVSize());
         uint32_t reflected_push_constant_size = 0;
-        if (!graph::GetSPVPushConstantEnd(
+        if (!render::GetSPVPushConstantEnd(
                 sci.GetSPVData(),
                 sci.GetSPVSize(),
                 VK_SHADER_STAGE_COMPUTE_BIT,

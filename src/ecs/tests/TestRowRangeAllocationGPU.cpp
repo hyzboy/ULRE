@@ -29,7 +29,7 @@
 #include <hgl/utf.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
-using namespace hgl::graph;
+using namespace hgl::render;
 using namespace hgl::vk;
 
 

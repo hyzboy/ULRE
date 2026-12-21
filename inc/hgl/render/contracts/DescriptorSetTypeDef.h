@@ -4,7 +4,7 @@
 #include <hgl/type/StrChar.h>
 #include <hgl/type/EnumUtil.h>
 
-namespace hgl::graph
+namespace hgl::render
 {
     /// 注：Set 0（Scene 集）与其绑定枚举 `SceneBinding` 已**整体退场**——相机 / 调色板 /
     /// 全局地址表 / sky / viewport / shadow 全部改走 BDA（地址进 global_addresses 表，
@@ -47,4 +47,4 @@ namespace hgl::graph
     /// 常量表就是第二真源。集合号与 GLSL 宏的相等性由生成的
     /// `inc/hgl/shader/generated/ShaderConstantsParity.gen.h` 用 static_assert 守住。
 
-}//namespace hgl::graph
+}//namespace hgl::render

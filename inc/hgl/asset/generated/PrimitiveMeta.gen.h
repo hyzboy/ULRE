@@ -11,16 +11,16 @@
 
 #include <hgl/asset/AssetObject.h>
 #include <hgl/scene/asset/PrimitiveAssetSpec.h>
-#include <hgl/graph/contracts/PrimitiveType.h>
+#include <hgl/render/contracts/PrimitiveType.h>
 #include <hgl/scene/asset/PrimitiveAssetSpec.h>
 
 namespace hgl::asset::generated
 {
-    inline const char *AssetEnumName_PrimitiveType(const hgl::graph::PrimitiveType v)
-    { return hgl::graph::GetPrimitiveTypeName(v); }
+    inline const char *AssetEnumName_PrimitiveType(const hgl::render::PrimitiveType v)
+    { return hgl::render::GetPrimitiveTypeName(v); }
 
-    inline bool AssetEnumParse_PrimitiveType(const char *s, hgl::graph::PrimitiveType &out)
-    { return hgl::graph::ParsePrimitiveTypeName(s, out); }
+    inline bool AssetEnumParse_PrimitiveType(const char *s, hgl::render::PrimitiveType &out)
+    { return hgl::render::ParsePrimitiveTypeName(s, out); }
 
     inline const char *AssetEnumName64_PrimitiveVariantPurpose(const int64_t v)
     { return hgl::serialize::EnumNameOf(static_cast<hgl::scene::PrimitiveVariantPurpose>(v)); }
@@ -34,11 +34,11 @@ namespace hgl::asset::generated
     }
 
     inline const char *AssetEnumName64_PrimitiveType(const int64_t v)
-    { return AssetEnumName_PrimitiveType(static_cast<hgl::graph::PrimitiveType>(v)); }
+    { return AssetEnumName_PrimitiveType(static_cast<hgl::render::PrimitiveType>(v)); }
 
     inline bool AssetEnumParse64_PrimitiveType(const char *s, int64_t &out)
     {
-        hgl::graph::PrimitiveType tmp{};
+        hgl::render::PrimitiveType tmp{};
         if (!AssetEnumParse_PrimitiveType(s, tmp)) return false;
         out = static_cast<int64_t>(tmp);
         return true;
@@ -67,7 +67,7 @@ namespace hgl::asset::generated
         { "name", "name", "name", "Identity", "", "AnsiString", nullptr, nullptr, PropertyKind::String, PF_EditAnywhere | PF_Serialized | PF_SerializedToml | PF_SerializedFlatBuffers, (uint32_t)offsetof(hgl::scene::PrimitiveAssetSpec, name), (uint32_t)sizeof(decltype(hgl::scene::PrimitiveAssetSpec::name)), 0u, 0.0, 0.0, 0.0, nullptr, PropertyKind::None, nullptr, nullptr },
         { "geometry_path", "geometry", "geometry_path", "Binding", "几何资产定位（`AssetURI`，见上）", "OSString", nullptr, "geo", PropertyKind::String, PF_EditAnywhere | PF_HasAssetRef | PF_Serialized | PF_SerializedToml | PF_SerializedFlatBuffers, (uint32_t)offsetof(hgl::scene::PrimitiveAssetSpec, geometry_path), (uint32_t)sizeof(decltype(hgl::scene::PrimitiveAssetSpec::geometry_path)), 0u, 0.0, 0.0, 0.0, nullptr, PropertyKind::None, nullptr, nullptr },
         { "recipe_name", "recipe", "recipe_name", "Binding", "主(Surface)变体配方名", "AnsiString", nullptr, "recipe", PropertyKind::String, PF_EditAnywhere | PF_HasAssetRef | PF_Serialized | PF_SerializedToml | PF_SerializedFlatBuffers, (uint32_t)offsetof(hgl::scene::PrimitiveAssetSpec, recipe_name), (uint32_t)sizeof(decltype(hgl::scene::PrimitiveAssetSpec::recipe_name)), 0u, 0.0, 0.0, 0.0, nullptr, PropertyKind::None, nullptr, nullptr },
-        { "primitive_type", "primitive_type", "primitive_type", "Binding", "", "graph::PrimitiveType", "hgl::graph::PrimitiveType", nullptr, PropertyKind::Enum, PF_EditAnywhere | PF_Serialized | PF_SerializedToml | PF_SerializedFlatBuffers, (uint32_t)offsetof(hgl::scene::PrimitiveAssetSpec, primitive_type), (uint32_t)sizeof(decltype(hgl::scene::PrimitiveAssetSpec::primitive_type)), 0u, 0.0, 0.0, 0.0, nullptr, PropertyKind::None, &AssetEnumParse64_PrimitiveType, &AssetEnumName64_PrimitiveType },
+        { "primitive_type", "primitive_type", "primitive_type", "Binding", "", "render::PrimitiveType", "hgl::render::PrimitiveType", nullptr, PropertyKind::Enum, PF_EditAnywhere | PF_Serialized | PF_SerializedToml | PF_SerializedFlatBuffers, (uint32_t)offsetof(hgl::scene::PrimitiveAssetSpec, primitive_type), (uint32_t)sizeof(decltype(hgl::scene::PrimitiveAssetSpec::primitive_type)), 0u, 0.0, 0.0, 0.0, nullptr, PropertyKind::None, &AssetEnumParse64_PrimitiveType, &AssetEnumName64_PrimitiveType },
         { "extra_variants", "variants", "extra_variants", "Binding", "除主变体外的其它用途(拥有)", "hgl::ManagedArray<PrimitiveVariantSpec>", nullptr, nullptr, PropertyKind::PtrArray, PF_EditAnywhere | PF_Serialized | PF_SerializedToml | PF_SerializedFlatBuffers, (uint32_t)offsetof(hgl::scene::PrimitiveAssetSpec, extra_variants), (uint32_t)sizeof(decltype(hgl::scene::PrimitiveAssetSpec::extra_variants)), 0u, 0.0, 0.0, 0.0, &Class_PrimitiveVariantSpec, PropertyKind::Struct, nullptr, nullptr },
     };
 

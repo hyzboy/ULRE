@@ -309,7 +309,7 @@ namespace hgl::ecs
         if (!main_cam)
             return;
 
-        // 覆盖相机（离屏 pass）在 UpdateMatrices 里写的是**它自己组件**的 CameraInfo
+        // 覆盖相机（离屏 pass）在 UpdateMatrices 里写的是**它自己组件**的 ::hgl::graph::CameraInfo
         // （C1-5 后不再有世界共享载体）；但 pass 期间 viewport 会切到离屏 RT
         // （SetViewportInfo 会标脏全部相机），所以 pass 结束后仍要**重新解算主相机**，
         // 保证主帧的相机行（PublishCameraRows 从 camera->camera_info 取值）是按主 RT 的
@@ -332,7 +332,7 @@ namespace hgl::ecs
         }
     }
 
-    void CameraSystem::SetViewportInfo(const graph::ViewportInfo* vp)
+    void CameraSystem::SetViewportInfo(const render::ViewportInfo* vp)
     {
         uint new_w = vp ? vp->GetViewportWidth() : 0;
         uint new_h = vp ? vp->GetViewportHeight() : 0;
@@ -375,13 +375,13 @@ namespace hgl::ecs
         return SelectMainCameraPure(CollectCameras());
     }
 
-    const graph::CameraInfo* CameraSystem::GetActiveCameraInfo()
+    const ::hgl::graph::CameraInfo* CameraSystem::GetActiveCameraInfo()
     {
         const CameraComponent* camera = EnsureActiveCamera();
         return camera ? &camera->camera_info : nullptr;
     }
 
-    const graph::CameraInfo* CameraSystem::ResolveActiveCameraInfo() const
+    const ::hgl::graph::CameraInfo* CameraSystem::ResolveActiveCameraInfo() const
     {
         const CameraComponent* camera = ResolveActiveCamera();
         return camera ? &camera->camera_info : nullptr;
@@ -664,7 +664,7 @@ namespace hgl::ecs
             }
         }
 
-        // CameraInfo 不再在此写入：本帧数据槽（= 当前 RT 的槽）要等 acquire / 进入离屏 pass
+        // ::hgl::graph::CameraInfo 不再在此写入：本帧数据槽（= 当前 RT 的槽）要等 acquire / 进入离屏 pass
         // 之后才确定，tick 阶段写会落到上一帧的槽、主帧读到上一帧的相机数据。
         // 改由 PublishCameraRows() / PublishCamera() 在 PrepareRenderPassSetup 与 RenderTo 中发布。
 

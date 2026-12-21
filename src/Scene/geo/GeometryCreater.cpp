@@ -132,7 +132,7 @@ bool GeometryCreater::Init(const AnsiString &pname,const uint32_t vertex_count,c
     return(true);
 }
 
-const int GeometryCreater::InitVertexAttribBuffer(const graph::VertexSemantic semantic,const VkFormat format,const void *data)
+const int GeometryCreater::InitVertexAttribBuffer(const render::VertexSemantic semantic,const VkFormat format,const void *data)
 {
     if(!geometry_data)return(-1);
 
@@ -152,7 +152,7 @@ const int GeometryCreater::InitVertexAttribBuffer(const graph::VertexSemantic se
 
     if(!vab)
     {
-        AnsiString vab_name = geometry_name + ":" + graph::GetVertexSemanticName(semantic);
+        AnsiString vab_name = geometry_name + ":" + render::GetVertexSemanticName(semantic);
         vab=geometry_data->InitVertexAttribBuffer(vab_index,data,vab_name);
 
         if(!vab)
@@ -162,7 +162,7 @@ const int GeometryCreater::InitVertexAttribBuffer(const graph::VertexSemantic se
     return(vab_index);
 }
 
-vk::VertexAttribBuffer *GeometryCreater::GetVertexAttribBuffer(const graph::VertexSemantic semantic,const VkFormat format)
+vk::VertexAttribBuffer *GeometryCreater::GetVertexAttribBuffer(const render::VertexSemantic semantic,const VkFormat format)
 {
     const int vab_index=InitVertexAttribBuffer(semantic,format,nullptr);
 
@@ -171,7 +171,7 @@ vk::VertexAttribBuffer *GeometryCreater::GetVertexAttribBuffer(const graph::Vert
     return geometry_data->GetVertexAttribBuffer(vab_index);
 }
 
-bool GeometryCreater::WriteVertexAttribBuffer(const graph::VertexSemantic semantic,const VkFormat format,const void *data)
+bool GeometryCreater::WriteVertexAttribBuffer(const render::VertexSemantic semantic,const VkFormat format,const void *data)
 {
     if(!geometry_data)return(false);
     if(!data)return(false);
@@ -179,7 +179,7 @@ bool GeometryCreater::WriteVertexAttribBuffer(const graph::VertexSemantic semant
     if (InitVertexAttribBuffer(semantic,format,data) < 0)
         return false;
 
-    if (semantic == graph::VertexSemantic::Position)
+    if (semantic == render::VertexSemantic::Position)
     {
         meshlet_positions.Clear();
         if (format == VK_FORMAT_R32G32B32_SFLOAT)
@@ -217,7 +217,7 @@ static void CaptureMeshletSources(GeometryData *geometry_data,
 {
     if (positions.GetCount() != static_cast<int>(vertex_count * 3u))
     {
-        vk::VertexAttribBuffer *position_vab = geometry_data->GetVertexAttribBuffer(graph::VertexSemantic::Position);
+        vk::VertexAttribBuffer *position_vab = geometry_data->GetVertexAttribBuffer(render::VertexSemantic::Position);
         void *mapped = position_vab ? position_vab->Map(geometry_data->GetVertexOffset(), vertex_count) : nullptr;
         if (mapped)
         {

@@ -6,7 +6,7 @@
 // RenderItemResolve.glsl — 4-ID 行形状的唯一真源
 //
 // 只留两件活着的东西：
-//   · `RenderItemDescriptor`（16 B uvec4，对应 CPU 端 graph::RenderItemDescriptor）
+//   · `RenderItemDescriptor`（16 B uvec4，对应 CPU 端 render::RenderItemDescriptor）
 //   · `RenderItemBufferRef`（该形状的 buffer_reference 视图；实体 4-ID 表按 EntityID.index 寻址它）
 //
 // 2026-10-14：本文件原有的 BDA 寻址 + 直通/二级索引解析（含两级缓冲视图与两个地址宏）已随

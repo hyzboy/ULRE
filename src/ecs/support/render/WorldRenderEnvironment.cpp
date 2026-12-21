@@ -96,7 +96,7 @@ namespace hgl::ecs
         return queue ? queue->GetProvenCompletedSerial() : 0u;
     }
 
-    hgl::graph::EnvProfileID WorldRenderEnvironment::GetEnvProfileID() const
+    hgl::render::EnvProfileID WorldRenderEnvironment::GetEnvProfileID() const
     {
         if (env_profile_explicit)
             return env_profile;
@@ -104,31 +104,31 @@ namespace hgl::ecs
         if (render_target)
             return render_target->GetEnvironmentProfile();
 
-        return hgl::graph::kEnvProfileDefault;
+        return hgl::render::kEnvProfileDefault;
     }
 
     void WorldRenderEnvironment::ResetEnvProfile()
     {
-        env_profile = hgl::graph::kEnvProfileDefault;
+        env_profile = hgl::render::kEnvProfileDefault;
         env_profile_explicit = false;
         env_profile_owned = false;
     }
 
-    hgl::graph::EnvProfileID WorldRenderEnvironment::CreateEnvProfile(
+    hgl::render::EnvProfileID WorldRenderEnvironment::CreateEnvProfile(
         const AnsiString &name, const hgl::scene::EnvironmentInfo &init)
     {
         auto *manager = ResolveEnvManager();
         if (!manager)
-            return hgl::graph::kEnvProfileInvalid;
+            return hgl::render::kEnvProfileInvalid;
 
-        const hgl::graph::EnvProfileID id = manager->Create(name, init);
-        if (id != hgl::graph::kEnvProfileInvalid)
+        const hgl::render::EnvProfileID id = manager->Create(name, init);
+        if (id != hgl::render::kEnvProfileInvalid)
             SetEnvProfileID(id, true);
 
         return id;
     }
 
-    void WorldRenderEnvironment::SetEnvProfileID(hgl::graph::EnvProfileID id, bool take_ownership)
+    void WorldRenderEnvironment::SetEnvProfileID(hgl::render::EnvProfileID id, bool take_ownership)
     {
         if (env_profile_owned && env_profile != id)
             if (auto *manager = ResolveEnvManager())

@@ -30,7 +30,7 @@
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 using namespace hgl::app;
-using namespace hgl::graph;
+using namespace hgl::render;
 using namespace hgl::vk;
 
 
@@ -476,7 +476,7 @@ namespace
                 return false;
 
             const scene::GeometryVertexFormat format{
-                {graph::VertexSemantic::Position,VF_V3F}};
+                {render::VertexSemantic::Position,VF_V3F}};
             pool=manager->CreateGeometryBufferPool(format);
             if(!pool || !pool->Init(4096,4096,vk::IndexType::U32))
                 return false;

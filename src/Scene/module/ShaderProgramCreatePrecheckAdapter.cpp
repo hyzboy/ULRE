@@ -27,7 +27,7 @@ namespace hgl::scene
             return ShaderProgramCreatePrecheckDecision::Abort;
         }
 
-        if (!ctx->GetStageShader(graph::ShaderStage::Fragment))
+        if (!ctx->GetStageShader(render::ShaderStage::Fragment))
         {
             MLogErrorF(SceneModule,"[ShaderProgramPrecheck] fragment stage missing: name={}", material_name.c_str());
             return ShaderProgramCreatePrecheckDecision::Abort;

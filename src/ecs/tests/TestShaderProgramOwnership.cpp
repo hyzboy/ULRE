@@ -34,7 +34,7 @@
 #include <hgl/log/Log.h>
 
 #include<hgl/mtl/MtlIncludes.h>
-using namespace hgl::graph;
+using namespace hgl::render;
 using namespace hgl::vk;
 
 
@@ -42,7 +42,7 @@ using namespace hgl::vk;
 namespace
 {
     using namespace hgl;
-    using namespace hgl::scene;   // 退役环 / 提交凭据 / 预言机均在 hgl::graph（与 compute 先例一致）
+    using namespace hgl::scene;   // 退役环 / 提交凭据 / 预言机均在 hgl::render（与 compute 先例一致）
     using hgl::scene::ShaderProgramLinkCache;
     using hgl::mtl::ShaderProgramKey;
     using hgl::vk::ShaderProgram;

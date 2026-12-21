@@ -2,9 +2,9 @@
 
 #include<hgl/scene/SceneIncludes.h>
 
-#include<hgl/graph/contracts/BufferAnnotation.h>
+#include<hgl/render/contracts/BufferAnnotation.h>
 #include<hgl/scene/ubo/AmbientEnvInfo.h>
-#include<hgl/graph/contracts/EnvironmentProfile.h>   // EnvProfileID：后端无关契约
+#include<hgl/render/contracts/EnvironmentProfile.h>   // EnvProfileID：后端无关契约
 #include<cstdint>
 
 namespace hgl::scene

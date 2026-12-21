@@ -645,13 +645,13 @@ namespace hgl
             return CameraInfoStorage::CameraRow(slot, render_runner.GetFrameIndex());
         }
 
-        const graph::CameraInfo* ECSContext::GetActiveCameraInfo()
+        const ::hgl::graph::CameraInfo* ECSContext::GetActiveCameraInfo()
         {
             auto camera_system = GetSystem<CameraSystem>();
             return camera_system ? camera_system->GetActiveCameraInfo() : nullptr;
         }
 
-        const graph::CameraInfo* ECSContext::ResolveActiveCameraInfo() const
+        const ::hgl::graph::CameraInfo* ECSContext::ResolveActiveCameraInfo() const
         {
             // §3-⑥：纯读转发（不认领、不造 fallback）
             auto camera_system = GetSystem<CameraSystem>();

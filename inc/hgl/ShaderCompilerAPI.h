@@ -21,7 +21,7 @@
 
 struct ShaderFlatView;
 
-namespace hgl::graph
+namespace hgl::render
 {
     bool        InitShaderCompiler();       ///< 加载并初始化 GLSLCompiler 插件（幂等）
     void        CloseShaderCompiler();
@@ -55,4 +55,4 @@ namespace hgl::graph
         size_t spv_size,
         uint32 shader_stage,
         uint32 &out_end);
-}//namespace hgl::graph
+}//namespace hgl::render

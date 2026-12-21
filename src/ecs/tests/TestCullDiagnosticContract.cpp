@@ -2,7 +2,7 @@
 #include <hgl/scene/ubo/ModelExpansionArena.h>
 #include <hgl/shader/contract/GpuCullContract.h>
 #include <hgl/log/Log.h>
-using namespace hgl::graph;
+using namespace hgl::render;
 using namespace hgl::vk;
 
 using namespace hgl;

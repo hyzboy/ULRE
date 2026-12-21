@@ -74,7 +74,7 @@ namespace hgl::mtl
 
         return WriteManifestArtifactFile(path,
                                          ShaderArtifactKind::ComputeProgramManifest,
-                                         static_cast<uint32>(graph::ShaderStage::Compute),
+                                         static_cast<uint32>(render::ShaderStage::Compute),
                                          compiler_profile_hash,
                                          codegen_generation,
                                          payload_struct,
@@ -143,7 +143,7 @@ namespace hgl::mtl
         // 现在 interface 取字节数，纯粹用于把同名不同体积的旧产物错开。
         ShaderStageKey key{};
 
-        key.stage = graph::ShaderStage::Compute;
+        key.stage = render::ShaderStage::Compute;
         key.definition_hash = ComputeShaderComputeProgramManifestKey(program_name);
         key.compile_inputs_hash = ManifestHashBytes(spv_data, spv_size);
         key.interface_hash = spv_size + 1;

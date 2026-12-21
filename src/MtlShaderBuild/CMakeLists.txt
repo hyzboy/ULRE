@@ -17,7 +17,7 @@ set(SHADERPROGRAMBUILD_INCLUDE_PATH  ${ROOT_INCLUDE_PATH}/hgl/mtl)
 # 设备 profile 契约头与 MeshShaderLimits 归 ULRE.ShaderRuntimeContract。
 
 set(SHADERPROGRAMBUILD_COMMON_FILES
-    ${ROOT_INCLUDE_PATH}/hgl/graph/contracts/ShaderBufferContract.h
+    ${ROOT_INCLUDE_PATH}/hgl/render/contracts/ShaderBufferContract.h
     ${ROOT_INCLUDE_PATH}/hgl/mtl/ShaderBufferSources.h
     ${ROOT_INCLUDE_PATH}/hgl/shader/RootIncludePath.h
     ${ROOT_INCLUDE_PATH}/hgl/scene/ubo/ViewportInfo.h

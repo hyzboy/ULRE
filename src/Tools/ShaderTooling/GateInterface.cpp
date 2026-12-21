@@ -17,7 +17,7 @@ namespace gate
                                        const std::vector<mtl::SerializedVertexEntry> &expected)
         {
             const vertex_builder_common::VertexBuildInput input{
-                graph::PrimitiveType::Triangles, &geometry, decls, decl_count
+                render::PrimitiveType::Triangles, &geometry, decls, decl_count
             };
             const auto actual = vertex_builder_common::BuildVertexEntries(input);
             std::string diagnostic;
@@ -27,130 +27,130 @@ namespace gate
 
         // Position-only geometry is the baseline for both 2D and 3D paths.
         {
-            const scene::GeometryVertexFormat geometry{{graph::VertexSemantic::Position, VF_V3F}};
+            const scene::GeometryVertexFormat geometry{{render::VertexSemantic::Position, VF_V3F}};
             const vertex_builder_common::VertexSemanticDecl decls[] = {
-                {graph::VertexSemantic::Position, VF_V3F}
+                {render::VertexSemantic::Position, VF_V3F}
             };
             check_entries("position-only", geometry, decls, 1,
-                {{VF_V3F, graph::VertexSemantic::Position}});
+                {{VF_V3F, render::VertexSemantic::Position}});
         }
 
         // UV and color are independently resolved from Geometry, not by location.
         {
             const scene::GeometryVertexFormat geometry{
-                {graph::VertexSemantic::Position, VF_V3F},
-                {graph::VertexSemantic::TexCoord, VF_V2HF},
-                {graph::VertexSemantic::Color, VF_V4UN8}
+                {render::VertexSemantic::Position, VF_V3F},
+                {render::VertexSemantic::TexCoord, VF_V2HF},
+                {render::VertexSemantic::Color, VF_V4UN8}
             };
             const vertex_builder_common::VertexSemanticDecl decls[] = {
-                {graph::VertexSemantic::Position, VF_V3F},
-                {graph::VertexSemantic::TexCoord, VF_V2F},
-                {graph::VertexSemantic::Color, VF_V4F}
+                {render::VertexSemantic::Position, VF_V3F},
+                {render::VertexSemantic::TexCoord, VF_V2F},
+                {render::VertexSemantic::Color, VF_V4F}
             };
             check_entries("uv-and-color", geometry, decls, 3,
-                {{VF_V3F, graph::VertexSemantic::Position},
-                 {VF_V2HF, graph::VertexSemantic::TexCoord},
-                 {VF_V4UN8, graph::VertexSemantic::Color}});
+                {{VF_V3F, render::VertexSemantic::Position},
+                 {VF_V2HF, render::VertexSemantic::TexCoord},
+                 {VF_V4UN8, render::VertexSemantic::Color}});
         }
 
         // Normal providers may expose only Normal, Normal+Tangent, or full NTB.
         {
             const scene::GeometryVertexFormat geometry{
-                {graph::VertexSemantic::Position, VF_V3F},
-                {graph::VertexSemantic::Normal, VF_V3F}
+                {render::VertexSemantic::Position, VF_V3F},
+                {render::VertexSemantic::Normal, VF_V3F}
             };
             const vertex_builder_common::VertexSemanticDecl decls[] = {
-                {graph::VertexSemantic::Position, VF_V3F},
-                {graph::VertexSemantic::Normal, VF_V3F}
+                {render::VertexSemantic::Position, VF_V3F},
+                {render::VertexSemantic::Normal, VF_V3F}
             };
             check_entries("normal-only", geometry, decls, 2,
-                {{VF_V3F, graph::VertexSemantic::Position},
-                 {VF_V3F, graph::VertexSemantic::Normal}});
+                {{VF_V3F, render::VertexSemantic::Position},
+                 {VF_V3F, render::VertexSemantic::Normal}});
         }
         {
             const scene::GeometryVertexFormat geometry{
-                {graph::VertexSemantic::Position, VF_V3F},
-                {graph::VertexSemantic::Normal, VF_V3F},
-                {graph::VertexSemantic::Tangent, VF_V3HF}
+                {render::VertexSemantic::Position, VF_V3F},
+                {render::VertexSemantic::Normal, VF_V3F},
+                {render::VertexSemantic::Tangent, VF_V3HF}
             };
             const vertex_builder_common::VertexSemanticDecl decls[] = {
-                {graph::VertexSemantic::Position, VF_V3F},
-                {graph::VertexSemantic::Normal, VF_V3F},
-                {graph::VertexSemantic::Tangent, VF_V3F}
+                {render::VertexSemantic::Position, VF_V3F},
+                {render::VertexSemantic::Normal, VF_V3F},
+                {render::VertexSemantic::Tangent, VF_V3F}
             };
             check_entries("normal-and-tangent", geometry, decls, 3,
-                {{VF_V3F, graph::VertexSemantic::Position},
-                 {VF_V3F, graph::VertexSemantic::Normal},
-                 {VF_V3HF, graph::VertexSemantic::Tangent}});
+                {{VF_V3F, render::VertexSemantic::Position},
+                 {VF_V3F, render::VertexSemantic::Normal},
+                 {VF_V3HF, render::VertexSemantic::Tangent}});
         }
         {
             const scene::GeometryVertexFormat geometry{
-                {graph::VertexSemantic::Position, VF_V3F},
-                {graph::VertexSemantic::Normal, VF_V3F},
-                {graph::VertexSemantic::Tangent, VF_V3F},
-                {graph::VertexSemantic::Bitangent, VF_V3F}
+                {render::VertexSemantic::Position, VF_V3F},
+                {render::VertexSemantic::Normal, VF_V3F},
+                {render::VertexSemantic::Tangent, VF_V3F},
+                {render::VertexSemantic::Bitangent, VF_V3F}
             };
             const vertex_builder_common::VertexSemanticDecl decls[] = {
-                {graph::VertexSemantic::Position, VF_V3F},
-                {graph::VertexSemantic::Normal, VF_V3F},
-                {graph::VertexSemantic::Tangent, VF_V3F},
-                {graph::VertexSemantic::Bitangent, VF_V3F}
+                {render::VertexSemantic::Position, VF_V3F},
+                {render::VertexSemantic::Normal, VF_V3F},
+                {render::VertexSemantic::Tangent, VF_V3F},
+                {render::VertexSemantic::Bitangent, VF_V3F}
             };
             check_entries("full-ntb", geometry, decls, 4,
-                {{VF_V3F, graph::VertexSemantic::Position},
-                 {VF_V3F, graph::VertexSemantic::Normal},
-                 {VF_V3F, graph::VertexSemantic::Tangent},
-                 {VF_V3F, graph::VertexSemantic::Bitangent}});
+                {{VF_V3F, render::VertexSemantic::Position},
+                 {VF_V3F, render::VertexSemantic::Normal},
+                 {VF_V3F, render::VertexSemantic::Tangent},
+                 {VF_V3F, render::VertexSemantic::Bitangent}});
         }
 
         // Packed normal formats remain a Geometry-owned format and preserve
         // their ABI identity for the legacy path.
         {
             const scene::GeometryVertexFormat geometry{
-                {graph::VertexSemantic::Position, VF_V3F},
-                {graph::VertexSemantic::Normal, PF_A2BGR10UN, 4}
+                {render::VertexSemantic::Position, VF_V3F},
+                {render::VertexSemantic::Normal, PF_A2BGR10UN, 4}
             };
             const vertex_builder_common::VertexSemanticDecl decls[] = {
-                {graph::VertexSemantic::Position, VF_V3F},
-                {graph::VertexSemantic::Normal, VF_V3F}
+                {render::VertexSemantic::Position, VF_V3F},
+                {render::VertexSemantic::Normal, VF_V3F}
             };
             check_entries("packed-normal", geometry, decls, 2,
-                {{VF_V3F, graph::VertexSemantic::Position},
-                 {PF_A2BGR10UN, graph::VertexSemantic::Normal}});
+                {{VF_V3F, render::VertexSemantic::Position},
+                 {PF_A2BGR10UN, render::VertexSemantic::Normal}});
         }
 
         // Multiple color-related attributes must remain independently
         // addressable until the provider graph replaces this legacy ABI.
         {
             const scene::GeometryVertexFormat geometry{
-                {graph::VertexSemantic::Position, VF_V3F},
-                {graph::VertexSemantic::Color, VF_V4UN8},
-                {graph::VertexSemantic::Luminance, VF_V1UN8}
+                {render::VertexSemantic::Position, VF_V3F},
+                {render::VertexSemantic::Color, VF_V4UN8},
+                {render::VertexSemantic::Luminance, VF_V1UN8}
             };
             const vertex_builder_common::VertexSemanticDecl decls[] = {
-                {graph::VertexSemantic::Position, VF_V3F},
-                {graph::VertexSemantic::Color, VF_V4F},
-                {graph::VertexSemantic::Luminance, VF_V1F}
+                {render::VertexSemantic::Position, VF_V3F},
+                {render::VertexSemantic::Color, VF_V4F},
+                {render::VertexSemantic::Luminance, VF_V1F}
             };
             check_entries("multi-color-attributes", geometry, decls, 3,
-                {{VF_V3F, graph::VertexSemantic::Position},
-                 {VF_V4UN8, graph::VertexSemantic::Color},
-                 {VF_V1UN8, graph::VertexSemantic::Luminance}});
+                {{VF_V3F, render::VertexSemantic::Position},
+                 {VF_V4UN8, render::VertexSemantic::Color},
+                 {VF_V1UN8, render::VertexSemantic::Luminance}});
         }
 
         // Equivalent floating-point formats resolve to their own Geometry
         // formats while keeping the same semantic declaration shape.
         {
-            const scene::GeometryVertexFormat rg16_geometry{{graph::VertexSemantic::Position, VF_V2HF}};
-            const scene::GeometryVertexFormat rg32_geometry{{graph::VertexSemantic::Position, VF_V2F}};
+            const scene::GeometryVertexFormat rg16_geometry{{render::VertexSemantic::Position, VF_V2HF}};
+            const scene::GeometryVertexFormat rg32_geometry{{render::VertexSemantic::Position, VF_V2F}};
             const vertex_builder_common::VertexSemanticDecl decls[] = {
-                {graph::VertexSemantic::Position, VF_V3F}
+                {render::VertexSemantic::Position, VF_V3F}
             };
             const vertex_builder_common::VertexBuildInput rg16_input{
-                graph::PrimitiveType::Triangles, &rg16_geometry, decls, 1
+                render::PrimitiveType::Triangles, &rg16_geometry, decls, 1
             };
             const vertex_builder_common::VertexBuildInput rg32_input{
-                graph::PrimitiveType::Triangles, &rg32_geometry, decls, 1
+                render::PrimitiveType::Triangles, &rg32_geometry, decls, 1
             };
             const auto rg16_entries = vertex_builder_common::BuildVertexEntries(rg16_input);
             const auto rg32_entries = vertex_builder_common::BuildVertexEntries(rg32_input);
@@ -417,7 +417,7 @@ namespace gate
                 mtl::MakeForwardUnlitProfile();
             if (!mtl::ResolveScenePassProfileRequest(
                     mtl::PassProfileID::ForwardUnlit,
-                    hgl::graph::ShaderStage::Fragment,
+                    hgl::render::ShaderStage::Fragment,
                     scene_profile, request.render_template_request,
                     template_diagnostic)
              || !mtl::AppendMaterialPassProfileRoots(
@@ -462,7 +462,7 @@ namespace gate
         else
         {
             const mtl::ShaderCreateInfo *mesh =
-                plain->GetStageShader(graph::ShaderStage::Mesh);
+                plain->GetStageShader(render::ShaderStage::Mesh);
             if (!mesh)
             {
                 result.diagnostics.emplace_back(
@@ -530,7 +530,7 @@ namespace gate
         else
         {
             const mtl::ShaderCreateInfo *mesh =
-                wide_ctx->GetStageShader(graph::ShaderStage::Mesh);
+                wide_ctx->GetStageShader(render::ShaderStage::Mesh);
             if (!mesh
              || mesh->GetFinalGLSL().find(
                     "local_size_x = "
@@ -550,7 +550,7 @@ namespace gate
         // 以下三条把「数据被改动」变成硬失败；否则缺陷会以「每组处理不足 / 输出容量
         // 不够」的形式静默漏画，正是本用例登记的那类历史问题，只是从代码搬到了数据。
         const mtl::ShaderCreateInfo *plain_mesh =
-            plain ? plain->GetStageShader(graph::ShaderStage::Mesh) : nullptr;
+            plain ? plain->GetStageShader(render::ShaderStage::Mesh) : nullptr;
         const mtl::MeshModeCapacity charquad_capacity = mtl::ResolveMeshModeTopology(
             mtl::MeshShaderMode::CharQuad, mtl::TEXT_CHARQUAD_MAX_INVOCATIONS);
 
@@ -658,7 +658,7 @@ namespace gate
             else
             {
                 const mtl::ShaderCreateInfo *compiled =
-                    toggle_ctx->GetStageShader(graph::ShaderStage::Mesh);
+                    toggle_ctx->GetStageShader(render::ShaderStage::Mesh);
                 if (compiled && compiled->HasSPVData())
                 {
                     spv_words = compiled->GetSPVData();
@@ -676,7 +676,7 @@ namespace gate
             {
                 hgl::ValueArray<uint8_t> storage;
                 ShaderFlatView view{};
-                if (!graph::ReflectSPVData(
+                if (!render::ReflectSPVData(
                         spv_words, spv_size,
                         static_cast<uint32_t>(VK_SHADER_STAGE_MESH_BIT_EXT),
                         "main", storage, view))
@@ -768,8 +768,8 @@ namespace gate
 
         // DrawTriangle 的几何：像素坐标是 int16x2（`VF_V2I16`），不是 float。
         scene::GeometryVertexFormat geometry;
-        if (!geometry.Add(graph::VertexSemantic::Position, VF_V2I16, 0, 0)
-         || !geometry.Add(graph::VertexSemantic::Color, VF_V4F, 0, 0))
+        if (!geometry.Add(render::VertexSemantic::Position, VF_V2I16, 0, 0)
+         || !geometry.Add(render::VertexSemantic::Color, VF_V4F, 0, 0))
         {
             result.diagnostics.emplace_back("cannot build DrawTriangle geometry");
             result.passed = false;
@@ -803,7 +803,7 @@ namespace gate
                 mtl::MakeForwardUnlitProfile();
             if (!mtl::ResolveScenePassProfileRequest(
                     mtl::PassProfileID::ForwardUnlit,
-                    hgl::graph::ShaderStage::Fragment,
+                    hgl::render::ShaderStage::Fragment,
                     scene_profile, request.render_template_request,
                     template_diagnostic)
              || !mtl::AppendMaterialPassProfileRoots(
@@ -838,7 +838,7 @@ namespace gate
         }
         else
         {
-            const mtl::ShaderCreateInfo *mesh = ctx->GetStageShader(graph::ShaderStage::Mesh);
+            const mtl::ShaderCreateInfo *mesh = ctx->GetStageShader(render::ShaderStage::Mesh);
             if (!mesh)
             {
                 result.diagnostics.emplace_back(
@@ -936,8 +936,8 @@ namespace gate
 
         // ── ⑤ AutoInstance 形状：VF_V2F + Make2DNodeConfigNDC(true) ──
         scene::GeometryVertexFormat autoinstance_geometry;
-        if (!autoinstance_geometry.Add(graph::VertexSemantic::Position, VF_V2F, 0, 0)
-         || !autoinstance_geometry.Add(graph::VertexSemantic::Color, VF_V4F, 0, 0))
+        if (!autoinstance_geometry.Add(render::VertexSemantic::Position, VF_V2F, 0, 0)
+         || !autoinstance_geometry.Add(render::VertexSemantic::Color, VF_V4F, 0, 0))
         {
             result.diagnostics.emplace_back("cannot build AutoInstance geometry");
         }
@@ -951,7 +951,7 @@ namespace gate
             }
             else
             {
-                const mtl::ShaderCreateInfo *mesh = autoinstance_ctx->GetStageShader(graph::ShaderStage::Mesh);
+                const mtl::ShaderCreateInfo *mesh = autoinstance_ctx->GetStageShader(render::ShaderStage::Mesh);
                 if (!mesh)
                     result.diagnostics.emplace_back("AutoInstance 没有网格阶段");
                 else
@@ -981,8 +981,8 @@ namespace gate
         // ── ⑦ 3 分量几何 + 2D 节点配置 ⇒ 同样必须失败 ──
         // 反方向：证明对账不是「只认 recipe」的单向放行。
         scene::GeometryVertexFormat geometry_3d;
-        if (!geometry_3d.Add(graph::VertexSemantic::Position, VF_V3F, 0, 0)
-         || !geometry_3d.Add(graph::VertexSemantic::Color, VF_V4F, 0, 0))
+        if (!geometry_3d.Add(render::VertexSemantic::Position, VF_V3F, 0, 0)
+         || !geometry_3d.Add(render::VertexSemantic::Color, VF_V4F, 0, 0))
         {
             result.diagnostics.emplace_back("cannot build 3D control geometry");
         }

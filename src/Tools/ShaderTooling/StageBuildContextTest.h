@@ -11,7 +11,7 @@
 // ShaderStageResourceRequirement（零使用）。
 
 #include <hgl/CoreType.h>
-#include <hgl/graph/contracts/ShaderStageDef.h>
+#include <hgl/render/contracts/ShaderStageDef.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/util/hash/FNV1a.h>
 #include <hgl/mtl/ShaderStageKey.h>
@@ -50,7 +50,7 @@ namespace hgl::mtl
 
     struct ShaderStageBuildContext
     {
-        graph::ShaderStage stage = graph::ShaderStage::Mesh;
+        render::ShaderStage stage = render::ShaderStage::Mesh;
         uint64 definition_hash = 0;
         uint64 compile_inputs_hash = 0;
         uint64 compiler_hash = 0;

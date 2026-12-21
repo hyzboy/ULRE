@@ -350,7 +350,7 @@ namespace hgl::ecs
 
         // 获取相机信息
         const auto& cache = context_->Runner().FrameCache();
-        const graph::CameraInfo* camera_info = cache.cameraInfo;
+        const ::hgl::graph::CameraInfo* camera_info = cache.cameraInfo;
         if (!camera_info)
         {
             l2w_device_buffer->Unmap();

@@ -198,9 +198,9 @@ namespace hgl::ecs
         scene::GeometryVertexFormat MakeInstanceQuadVertexFormat()
         {
             scene::GeometryVertexFormat gvf{
-                {graph::VertexSemantic::Position, VF_V3F},
-                {graph::VertexSemantic::Color, VF_V4F},
-                {graph::VertexSemantic::TexCoord, VF_V2F},
+                {render::VertexSemantic::Position, VF_V3F},
+                {render::VertexSemantic::Color, VF_V4F},
+                {render::VertexSemantic::TexCoord, VF_V2F},
             };
             return gvf;
         }
@@ -302,7 +302,7 @@ namespace hgl::ecs
             request.recipe.sampler_names.push_back("Trilinear");
             request.recipe.sampler_names.push_back("TrilinearClamp");
             request.recipe.sampler_names.push_back("ShadowPCF");
-            request.primitive_type = graph::PrimitiveType::Triangles;
+            request.primitive_type = render::PrimitiveType::Triangles;
             static const scene::GeometryVertexFormat gvf = MakeInstanceQuadVertexFormat();
             request.geometry_vertex_format = &gvf;
             request.has_vertex_node_config_override = true;
@@ -310,7 +310,7 @@ namespace hgl::ecs
             ::hgl::mtl::PassProfileValidationDiagnostic diag{};
             return ::hgl::mtl::ResolveScenePassProfileRequest(
                 ::hgl::mtl::PassProfileID::ForwardUnlit,
-                graph::ShaderStage::Fragment,
+                render::ShaderStage::Fragment,
                 ::hgl::mtl::MakeForwardUnlitProfile(),
                 request.render_template_request, diag);
         }
@@ -333,7 +333,7 @@ namespace hgl::ecs
             request.recipe.sampler_names.push_back("Trilinear");
             request.recipe.sampler_names.push_back("TrilinearClamp");
             request.recipe.sampler_names.push_back("Nearest");
-            request.primitive_type = graph::PrimitiveType::Triangles;
+            request.primitive_type = render::PrimitiveType::Triangles;
             static const scene::GeometryVertexFormat gvf = MakeInstanceQuadVertexFormat();
             request.geometry_vertex_format = &gvf;
             request.has_vertex_node_config_override = true;
@@ -343,7 +343,7 @@ namespace hgl::ecs
             ::hgl::mtl::PassProfileValidationDiagnostic diag{};
             return ::hgl::mtl::ResolveScenePassProfileRequest(
                 ::hgl::mtl::PassProfileID::ForwardUnlit,
-                graph::ShaderStage::Fragment,
+                render::ShaderStage::Fragment,
                 ::hgl::mtl::MakeForwardUnlitProfile(),
                 request.render_template_request, diag);
         }
@@ -374,7 +374,7 @@ namespace hgl::ecs
             overrides.pipeline_config.alpha_blend = true;
             overrides.pipeline_config.blend_src = VK_BLEND_FACTOR_SRC_ALPHA;
             overrides.pipeline_config.blend_dst = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
-            request.primitive_type = graph::PrimitiveType::Triangles;
+            request.primitive_type = render::PrimitiveType::Triangles;
             static const scene::GeometryVertexFormat gvf = MakeInstanceQuadVertexFormat();
             request.geometry_vertex_format = &gvf;
             request.has_vertex_node_config_override = true;
@@ -382,7 +382,7 @@ namespace hgl::ecs
             ::hgl::mtl::PassProfileValidationDiagnostic diag{};
             return ::hgl::mtl::ResolveScenePassProfileRequest(
                 ::hgl::mtl::PassProfileID::ForwardUnlit,
-                graph::ShaderStage::Fragment,
+                render::ShaderStage::Fragment,
                 ::hgl::mtl::MakeForwardUnlitProfile(),
                 request.render_template_request, diag);
         }
@@ -427,7 +427,7 @@ namespace hgl::ecs
             request = {};
             request.recipe = MakeInstanceImpostorPBRRecipe(coverage, alpha_cutoff);
             ::hgl::mtl::NormalizeRecipe(request.recipe);
-            request.primitive_type = graph::PrimitiveType::Triangles;
+            request.primitive_type = render::PrimitiveType::Triangles;
             static const scene::GeometryVertexFormat gvf = MakeInstanceQuadVertexFormat();
             request.geometry_vertex_format = &gvf;
             request.has_vertex_node_config_override = true;
@@ -455,7 +455,7 @@ namespace hgl::ecs
         {
             request = {};
             request.recipe = MakeInstanceCoverageRecipe(coverage, alpha_cutoff);
-            request.primitive_type = graph::PrimitiveType::Triangles;
+            request.primitive_type = render::PrimitiveType::Triangles;
             static const scene::GeometryVertexFormat gvf = MakeInstanceQuadVertexFormat();
             request.geometry_vertex_format = &gvf;
             request.has_vertex_node_config_override = true;
@@ -469,13 +469,13 @@ namespace hgl::ecs
                 request.shader_program_purpose = ::hgl::mtl::ShaderProgramPurpose::ShadowDepth;
                 return ::hgl::mtl::ResolveScenePassProfileRequest(
                     ::hgl::mtl::PassProfileID::ShadowCasterMasked,
-                    graph::ShaderStage::Fragment,
+                    render::ShaderStage::Fragment,
                     ::hgl::mtl::MakeShadowCasterProfile(),
                     request.render_template_request, diag);
             }
             return ::hgl::mtl::ResolveScenePassProfileRequest(
                 ::hgl::mtl::PassProfileID::ForwardUnlit,
-                graph::ShaderStage::Fragment,
+                render::ShaderStage::Fragment,
                 ::hgl::mtl::MakeForwardUnlitProfile(),
                 request.render_template_request, diag);
         }
@@ -521,7 +521,7 @@ namespace hgl::ecs
                 && record.batch.GetConfig().size == scene::ssbo::InstanceSizeMode::World;
         }
 
-        uint64_t HashReferenceCameraForShadow(const graph::CameraInfo *camera)
+        uint64_t HashReferenceCameraForShadow(const ::hgl::graph::CameraInfo *camera)
         {
             if (!camera)
                 return 0u;
@@ -614,7 +614,7 @@ namespace hgl::ecs
 
                 ::hgl::mtl::MaterialBuildRequest request{};
                 request.recipe = recipe;
-                request.primitive_type = graph::PrimitiveType::Triangles;
+                request.primitive_type = render::PrimitiveType::Triangles;
                 request.geometry_vertex_format = &gvf;
                 request.has_vertex_node_config_override = true;
                 request.vertex_node_config_override = MakeInstanceNodeConfig(mode);
@@ -622,7 +622,7 @@ namespace hgl::ecs
                 ::hgl::mtl::PassProfileValidationDiagnostic diag{};
                 if (!::hgl::mtl::ResolveScenePassProfileRequest(
                         ::hgl::mtl::PassProfileID::ForwardUnlit,
-                        graph::ShaderStage::Fragment,
+                        render::ShaderStage::Fragment,
                         ::hgl::mtl::MakeForwardUnlitProfile(),
                         request.render_template_request, diag))
                     return false;
@@ -653,7 +653,7 @@ namespace hgl::ecs
             {
                 ::hgl::mtl::MaterialBuildRequest request{};
                 request.recipe = MakeInstanceShadowRecipe();
-                request.primitive_type = graph::PrimitiveType::Triangles;
+                request.primitive_type = render::PrimitiveType::Triangles;
                 request.geometry_vertex_format = &gvf;
                 request.has_vertex_node_config_override = true;
                 request.vertex_node_config_override = MakeInstanceNodeConfig(shader_mode);
@@ -662,7 +662,7 @@ namespace hgl::ecs
                 ::hgl::mtl::PassProfileValidationDiagnostic diag{};
                 if (!::hgl::mtl::ResolveScenePassProfileRequest(
                         ::hgl::mtl::PassProfileID::ShadowCasterOpaque,
-                        graph::ShaderStage::Fragment,
+                        render::ShaderStage::Fragment,
                         ::hgl::mtl::MakeShadowCasterProfile(),
                         request.render_template_request, diag))
                 {
@@ -756,9 +756,9 @@ namespace hgl::ecs
         {
             scene::GeometryCreater creater(device_, gvf, buffer_manager_);
             if (!creater.Init("InstanceSquare", 6u)
-             || !creater.WriteVertexAttribBuffer(graph::VAN::Position, VF_V3F, kInstanceQuadPosition)
-             || !creater.WriteVertexAttribBuffer(graph::VAN::Color, VF_V4F, kInstanceQuadColor)
-             || !creater.WriteVertexAttribBuffer(graph::VAN::TexCoord, VF_V2F, kInstanceQuadTexCoord))
+             || !creater.WriteVertexAttribBuffer(render::VAN::Position, VF_V3F, kInstanceQuadPosition)
+             || !creater.WriteVertexAttribBuffer(render::VAN::Color, VF_V4F, kInstanceQuadColor)
+             || !creater.WriteVertexAttribBuffer(render::VAN::TexCoord, VF_V2F, kInstanceQuadTexCoord))
             {
                 MLogErrorF(ECSInstance,"[InstanceRenderPipeline] 方形四边形创建失败");
                 ReleaseModeResources();
@@ -816,9 +816,9 @@ namespace hgl::ecs
 
             scene::GeometryCreater creater(device_, gvf, buffer_manager_);
             if (!creater.Init("InstanceCircle", kCircleVertexCount)
-             || !creater.WriteVertexAttribBuffer(graph::VAN::Position, VF_V3F, circle_position.GetData())
-             || !creater.WriteVertexAttribBuffer(graph::VAN::Color, VF_V4F, circle_color.GetData())
-             || !creater.WriteVertexAttribBuffer(graph::VAN::TexCoord, VF_V2F, circle_uv.GetData()))
+             || !creater.WriteVertexAttribBuffer(render::VAN::Position, VF_V3F, circle_position.GetData())
+             || !creater.WriteVertexAttribBuffer(render::VAN::Color, VF_V4F, circle_color.GetData())
+             || !creater.WriteVertexAttribBuffer(render::VAN::TexCoord, VF_V2F, circle_uv.GetData()))
             {
                 MLogErrorF(ECSInstance,"[InstanceRenderPipeline] 圆形图元创建失败");
                 ReleaseModeResources();
@@ -880,9 +880,9 @@ namespace hgl::ecs
 
             scene::GeometryCreater creater(device_, gvf, buffer_manager_);
             if (!creater.Init("InstanceCube", 36u)
-             || !creater.WriteVertexAttribBuffer(graph::VAN::Position, VF_V3F, cube_position.GetData())
-             || !creater.WriteVertexAttribBuffer(graph::VAN::Color, VF_V4F, cube_color.GetData())
-             || !creater.WriteVertexAttribBuffer(graph::VAN::TexCoord, VF_V2F, cube_uv.GetData()))
+             || !creater.WriteVertexAttribBuffer(render::VAN::Position, VF_V3F, cube_position.GetData())
+             || !creater.WriteVertexAttribBuffer(render::VAN::Color, VF_V4F, cube_color.GetData())
+             || !creater.WriteVertexAttribBuffer(render::VAN::TexCoord, VF_V2F, cube_uv.GetData()))
             {
                 MLogErrorF(ECSInstance,"[InstanceRenderPipeline] 立方体图元创建失败");
                 ReleaseModeResources();
@@ -2036,7 +2036,7 @@ namespace hgl::ecs
                 && a.reference_camera_signature == b.reference_camera_signature;
         };
 
-        const graph::CameraInfo *reference_camera_info = context_
+        const ::hgl::graph::CameraInfo *reference_camera_info = context_
             ? context_->ResolveActiveCameraInfo() : nullptr;
         const uint64_t reference_camera_signature =
             HashReferenceCameraForShadow(reference_camera_info);
@@ -2531,9 +2531,9 @@ namespace hgl::ecs
             if (!geometry)
                 continue;
 
-            const auto *pos_vab = geometry->GetVertexAttribBuffer(graph::VertexSemantic::Position);
-            const auto *color_vab = geometry->GetVertexAttribBuffer(graph::VertexSemantic::Color);
-            const auto *uv_vab = geometry->GetVertexAttribBuffer(graph::VertexSemantic::TexCoord);
+            const auto *pos_vab = geometry->GetVertexAttribBuffer(render::VertexSemantic::Position);
+            const auto *color_vab = geometry->GetVertexAttribBuffer(render::VertexSemantic::Color);
+            const auto *uv_vab = geometry->GetVertexAttribBuffer(render::VertexSemantic::TexCoord);
             if (!pos_vab || !color_vab || !uv_vab)
                 continue;
 
@@ -3254,7 +3254,7 @@ namespace hgl::ecs
         AnsiString impostor_ambient_name;
         if (auto *environment = gc->GetEnvironmentManager())
         {
-            const AnsiString &provider = environment->GetAmbientProvider(graph::kEnvProfileDefault);
+            const AnsiString &provider = environment->GetAmbientProvider(render::kEnvProfileDefault);
             if (!provider.IsEmpty())
                 impostor_ambient_name = provider;
         }

@@ -11,7 +11,7 @@
 #include<hgl/ecs/core/system/System.h>
 #include<memory>
 
-namespace hgl::graph
+namespace hgl::render
 {
 struct ViewportInfo;
 }

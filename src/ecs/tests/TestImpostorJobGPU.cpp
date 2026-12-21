@@ -223,9 +223,9 @@ int main()
             ManagedArray<scene::StaticMeshNode> mesh_nodes;
             ValueArray<int32_t> mesh_roots;
             scene::GeometryVertexFormat gvf{
-                { graph::VertexSemantic::Position, VF_V3F },
-                { graph::VertexSemantic::TexCoord, VF_V2HF },
-                { graph::VertexSemantic::Normal, VF_V2UN8 },
+                { render::VertexSemantic::Position, VF_V3F },
+                { render::VertexSemantic::TexCoord, VF_V2HF },
+                { render::VertexSemantic::Normal, VF_V2UN8 },
             };
             const bool loaded = scene::BuildSelfContainedModelMaterials(*gc, resolved, mats)
                              && !mats.HasErrors()

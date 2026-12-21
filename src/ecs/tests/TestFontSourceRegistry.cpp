@@ -22,7 +22,7 @@
 #include <hgl/log/Logger.h>
 
 #include "LifecycleTestAccess.h"
-using namespace hgl::graph;
+using namespace hgl::render;
 using namespace hgl::vk;
 
 namespace

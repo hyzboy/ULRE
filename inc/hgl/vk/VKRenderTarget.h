@@ -6,8 +6,8 @@
 #include<hgl/vk/VKSwapchain.h>
 #include<hgl/vk/Queue.h>
 #include<hgl/vk/buffer/Buffer.h>
-#include<hgl/graph/contracts/EnvironmentProfile.h>   // EnvProfileID：后端无关契约
-#include<hgl/graph/contracts/ViewportInfo.h>
+#include<hgl/render/contracts/EnvironmentProfile.h>   // EnvProfileID：后端无关契约
+#include<hgl/render/contracts/ViewportInfo.h>
 #include<hgl/color/Color4f.h>
 #include<hgl/vk/VKTexture.h>
 #include<hgl/vk/pipeline/VKPipeline.h>

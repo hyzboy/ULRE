@@ -59,7 +59,7 @@
 #include "TestVKValidationCount.h"
 
 #include <stdlib.h>
-using namespace hgl::graph;
+using namespace hgl::render;
 using namespace hgl::vk;
 
 

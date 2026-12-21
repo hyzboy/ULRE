@@ -12,7 +12,7 @@
 // 本文件是**聚合入口**：每个结构一个独立文件，便于单独重新生成。
 //
 //   结构本体（生成物，唯一真源 = inc/hgl/scene/ubo/*.h）
-//     module/descriptor/ubo/camera_info.glsl        graph::CameraInfo        （手工维护，源在 CMMath）
+//     module/descriptor/ubo/camera_info.glsl        ::hgl::graph::CameraInfo        （手工维护，源在 CMMath）
 //     module/descriptor/ubo/ambient_env_info.glsl   AmbientEnvInfo
 //     module/descriptor/ubo/viewport_info.glsl      ViewportInfo
 //     module/descriptor/ubo/color_palette.glsl      ColorPalette
@@ -26,7 +26,7 @@
 //                                  ambient_env / viewport / color_palette /
 //                                  light_rows / main_light / shadow_info / camera
 //
-// 本文件里的 UBO 声明已全部退场：CameraInfo / ColorPalette / GlobalAddresses 表本体 / sky /
+// 本文件里的 UBO 声明已全部退场：::hgl::graph::CameraInfo / ColorPalette / GlobalAddresses 表本体 / sky /
 // shadow / viewport 一律走 BDA —— 地址进地址表，按下标解引用。
 // 宏名与成员名保持不变 ⇒ shader 正文与生成侧发射字符串零改动。
 

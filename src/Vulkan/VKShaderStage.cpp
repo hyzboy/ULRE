@@ -1,10 +1,10 @@
-﻿#include<hgl/graph/contracts/ShaderStageDef.h>
+﻿#include<hgl/render/contracts/ShaderStageDef.h>
 #include<hgl/CoreType.h>
 #include<hgl/type/Str.Comp.h>
 
 namespace hgl
 {
-    namespace graph
+    namespace render
     {
         namespace
         {
@@ -87,5 +87,5 @@ namespace hgl
 
             return result;
         }
-    }//namespace graph
+    }//namespace render
 }//namespace hgl

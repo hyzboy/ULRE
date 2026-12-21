@@ -5,7 +5,7 @@
 #include <hgl/ecs/components/RigidBodyComponent.h>
 #include <hgl/log/Log.h>
 #include <cmath>
-using namespace hgl::graph;
+using namespace hgl::render;
 using namespace hgl::vk;
 
 using namespace hgl;

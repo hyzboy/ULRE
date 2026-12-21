@@ -1,7 +1,7 @@
 #pragma once
 
 #include<hgl/CoreType.h>
-#include<hgl/graph/contracts/BufferAnnotation.h>
+#include<hgl/render/contracts/BufferAnnotation.h>
 #include<cstddef>
 
 namespace hgl::scene::ssbo

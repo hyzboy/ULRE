@@ -5,7 +5,7 @@
 namespace hgl::mtl {}
 
 #include <hgl/CoreType.h>
-#include <hgl/graph/contracts/VertexAttribDef.h>
+#include <hgl/render/contracts/VertexAttribDef.h>
 
 namespace hgl::scene
 {

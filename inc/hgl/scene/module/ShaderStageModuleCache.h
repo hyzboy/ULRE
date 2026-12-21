@@ -4,7 +4,7 @@
 
 #include<hgl/mtl/MtlIncludes.h>
 
-#include <hgl/graph/contracts/ShaderStageDef.h>
+#include <hgl/render/contracts/ShaderStageDef.h>
 #include <hgl/mtl/ShaderStageKey.h>
 #include <hgl/type/String.h>
 #include <hgl/type/UnorderedMap.h>
@@ -19,7 +19,7 @@ namespace hgl::scene
     {
         UnorderedMap<AnsiString, vk::ShaderModule *> modules;
 
-        static AnsiString MakeNameKey(const graph::ShaderStage stage, const AnsiString &name)
+        static AnsiString MakeNameKey(const render::ShaderStage stage, const AnsiString &name)
         {
             return AnsiString::numberOf(static_cast<uint32>(stage)) + AnsiString(":") + name;
         }
@@ -30,7 +30,7 @@ namespace hgl::scene
             return FindName(key.stage, key.ToString());
         }
 
-        vk::ShaderModule *FindName(const graph::ShaderStage stage, const AnsiString &name) const
+        vk::ShaderModule *FindName(const render::ShaderStage stage, const AnsiString &name) const
         {
             vk::ShaderModule *module = nullptr;
             modules.Get(MakeNameKey(stage, name), module);
@@ -42,7 +42,7 @@ namespace hgl::scene
             return AddName(key.stage, key.ToString(), module);
         }
 
-        bool AddName(const graph::ShaderStage stage, const AnsiString &name, vk::ShaderModule *module)
+        bool AddName(const render::ShaderStage stage, const AnsiString &name, vk::ShaderModule *module)
         {
             if (!module || name.IsEmpty())
                 return false;
@@ -50,7 +50,7 @@ namespace hgl::scene
             return modules.Add(MakeNameKey(stage, name), module);
         }
 
-        bool RemoveName(const graph::ShaderStage stage, const AnsiString &name)
+        bool RemoveName(const render::ShaderStage stage, const AnsiString &name)
         {
             return modules.DeleteByKey(MakeNameKey(stage, name));
         }

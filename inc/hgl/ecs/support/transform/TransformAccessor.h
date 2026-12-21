@@ -5,7 +5,7 @@
 #include<glm/glm.hpp>
 #include<glm/gtc/quaternion.hpp>
 
-namespace hgl::graph
+namespace hgl::render
 {
 struct ViewportInfo;
 }
@@ -135,11 +135,11 @@ namespace hgl
             void SetFixedPixelSizingEnabled(bool enabled) const;
             bool IsFixedPixelSizingEnabled() const;
             void SetFixedPixelSizingParameters(float pixel_diameter,float reference_world_diameter,float min_scale=0.01f) const;
-            void SetFixedPixelSizingContextAndApply(const hgl::graph::CameraInfo *camera_info,const hgl::graph::ViewportInfo *viewport_info) const;
+            void SetFixedPixelSizingContextAndApply(const ::hgl::graph::CameraInfo *camera_info,const hgl::render::ViewportInfo *viewport_info) const;
 
-            float ComputeWorldUnitsPerPixel(const hgl::graph::CameraInfo *camera_info,const hgl::graph::ViewportInfo *viewport_info) const;
-            float ComputeFixedPixelUniformScale(const hgl::graph::CameraInfo *camera_info,const hgl::graph::ViewportInfo *viewport_info,float pixel_diameter,float reference_world_diameter) const;
-            bool  ApplyFixedPixelUniformScale(const hgl::graph::CameraInfo *camera_info,const hgl::graph::ViewportInfo *viewport_info,float pixel_diameter,float reference_world_diameter,float min_scale=0.01f) const;
+            float ComputeWorldUnitsPerPixel(const ::hgl::graph::CameraInfo *camera_info,const hgl::render::ViewportInfo *viewport_info) const;
+            float ComputeFixedPixelUniformScale(const ::hgl::graph::CameraInfo *camera_info,const hgl::render::ViewportInfo *viewport_info,float pixel_diameter,float reference_world_diameter) const;
+            bool  ApplyFixedPixelUniformScale(const ::hgl::graph::CameraInfo *camera_info,const hgl::render::ViewportInfo *viewport_info,float pixel_diameter,float reference_world_diameter,float min_scale=0.01f) const;
 
         public: // 移动性 / 脏标记
 

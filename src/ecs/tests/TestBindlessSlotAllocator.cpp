@@ -18,7 +18,7 @@
 #include<hgl/vk/VKBindlessSlotAllocator.h>
 #include<hgl/vk/TextureRetireClock.h>
 #include<hgl/log/Log.h>
-using namespace hgl::graph;
+using namespace hgl::render;
 using namespace hgl::vk;
 
 using hgl::vk::BindlessSlotAllocator;

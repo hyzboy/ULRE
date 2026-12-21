@@ -13,12 +13,12 @@
 
 namespace hgl::serialize
 {
-    template<> struct EnumTraits<hgl::graph::PrimitiveType>
+    template<> struct EnumTraits<hgl::render::PrimitiveType>
     {
         static constexpr bool defined = true;
-        static const char *ToName(hgl::graph::PrimitiveType v)
+        static const char *ToName(hgl::render::PrimitiveType v)
         { return hgl::asset::generated::AssetEnumName_PrimitiveType(v); }
-        static bool FromName(const char *s, hgl::graph::PrimitiveType &out)
+        static bool FromName(const char *s, hgl::render::PrimitiveType &out)
         { return hgl::asset::generated::AssetEnumParse_PrimitiveType(s, out); }
     };
 

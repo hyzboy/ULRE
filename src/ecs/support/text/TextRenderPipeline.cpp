@@ -2,7 +2,7 @@
 #include<hgl/ecs/support/text/TextRenderPipeline.h>
 #include <hgl/ecs/support/render/RenderProfileRuntime.h>
 #include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
-#include<hgl/graph/contracts/DescriptorSetTypeDef.h>
+#include<hgl/render/contracts/DescriptorSetTypeDef.h>
 #include<hgl/ecs/core/Context.h>
 #include<hgl/ecs/components/TextComponent.h>
 #include<hgl/ecs/components/Transform2DComponent.h>
@@ -803,12 +803,12 @@ namespace hgl::ecs
         {
             ::hgl::mtl::MaterialBuildRequest mtl_request{};
             mtl_request.recipe = recipe;
-            mtl_request.primitive_type = graph::PrimitiveType::Triangles;
+            mtl_request.primitive_type = render::PrimitiveType::Triangles;
             // CharQuad mode: no geometry_vertex_format needed (self-declares SSBOs)
             ::hgl::mtl::PassProfileValidationDiagnostic template_diagnostic{};
             if (!::hgl::mtl::ResolveScenePassProfileRequest(
                     ::hgl::mtl::PassProfileID::ForwardUnlit,
-                    graph::ShaderStage::Fragment,
+                    render::ShaderStage::Fragment,
                     ::hgl::mtl::MakeForwardUnlitProfile(),
                     mtl_request.render_template_request, template_diagnostic))
                 return nullptr;

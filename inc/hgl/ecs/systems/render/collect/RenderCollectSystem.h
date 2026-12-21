@@ -11,10 +11,7 @@
 
 namespace hgl
 {
-    namespace graph
-    {
-        struct CameraInfo;
-    }
+    namespace graph { struct CameraInfo; }
 }
 
 namespace hgl::ecs

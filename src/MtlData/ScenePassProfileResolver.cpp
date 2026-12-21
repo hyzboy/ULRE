@@ -133,7 +133,7 @@ namespace hgl::mtl
 
     bool ResolveScenePassProfileRequest(
         const PassProfileID profile_id,
-        const graph::ShaderStage stage,
+        const render::ShaderStage stage,
         const ScenePassProfile &profile,
         PassProfileRequest &out_request,
         PassProfileValidationDiagnostic &out_diagnostic) noexcept

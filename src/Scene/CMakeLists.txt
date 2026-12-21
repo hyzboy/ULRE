@@ -565,7 +565,7 @@ target_link_libraries(ULRE.SceneGraph PRIVATE ULRE.MeshOptimizer)
 target_link_libraries(ULRE.SceneGraph
     PUBLIC
         ULRE.Vulkan
-        ULRE.GraphicsContracts)
+        ULRE.Render.Contracts)
 
 # InlineGeometry 已并入场景域；位置保持在 SceneGraph 之后，避免依赖顺序变化。
 add_subdirectory(InlineGeometry)

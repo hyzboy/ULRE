@@ -275,7 +275,7 @@ public:
     /// The returned pointer is invalidated by subsequent collection.
     static const CaptureResult *GetResult(uint32_t index);
     static AnsiString GetLatestResultJSON();
-    static void SetCameraSnapshot(const graph::CameraInfo *camera);
+    static void SetCameraSnapshot(const ::hgl::graph::CameraInfo *camera);
     static CameraSnapshot GetCameraSnapshot();
     static AnsiString GetCameraSnapshotJSON();
     static void SetCpuProfile(const CpuProfileSnapshot &profile);

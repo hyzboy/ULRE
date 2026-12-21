@@ -778,7 +778,7 @@ const uint32_t Geometry::GetVertexAttribBufferCount()const
     return geometry_data->GetVertexAttribBufferCount();
 }
 
-const int Geometry::GetVertexAttribBufferIndex(const graph::VertexSemantic semantic)const
+const int Geometry::GetVertexAttribBufferIndex(const render::VertexSemantic semantic)const
 {
     return geometry_data->GetVertexAttribBufferIndex(semantic);
 }
@@ -788,7 +788,7 @@ vk::VertexAttribBuffer *Geometry::GetVertexAttribBuffer(const int vab_index)cons
     return geometry_data->GetVertexAttribBuffer(vab_index);
 }
 
-vk::VertexAttribBuffer *Geometry::GetVertexAttribBuffer(const graph::VertexSemantic semantic)const
+vk::VertexAttribBuffer *Geometry::GetVertexAttribBuffer(const render::VertexSemantic semantic)const
 {
     return geometry_data->GetVertexAttribBuffer(semantic);
 }
@@ -800,7 +800,7 @@ VkBuffer Geometry::GetVkBuffer(const int index)const
     return vab->GetVkBuffer();
 }
 
-VkBuffer Geometry::GetVkBuffer(const graph::VertexSemantic semantic)const
+VkBuffer Geometry::GetVkBuffer(const render::VertexSemantic semantic)const
 {
     vk::VertexAttribBuffer *vab=GetVertexAttribBuffer(semantic);
     if(!vab)return(VK_NULL_HANDLE);
@@ -956,7 +956,7 @@ bool Geometry::RegisterMeshDrawParams(GlobalSSBOBufferRegistry *pool, vk::Device
     for (uint32_t i = 0; i < gvf.GetCount(); ++i)
     {
         const auto *attr = gvf.Get(i);
-        if (!attr || attr->semantic == graph::VertexSemantic::Unknown)
+        if (!attr || attr->semantic == render::VertexSemantic::Unknown)
             continue;
 
         const VkBuffer buf = GetVkBuffer(attr->semantic);
@@ -966,13 +966,13 @@ bool Geometry::RegisterMeshDrawParams(GlobalSSBOBufferRegistry *pool, vk::Device
         const uint64_t addr = dev->GetBufferDeviceAddressAligned16(buf);
         switch (attr->semantic)
         {
-        case graph::VertexSemantic::Position:    params.addr_position = addr; break;
-        case graph::VertexSemantic::TexCoord:    params.addr_uv = addr; break;
-        case graph::VertexSemantic::Normal:      params.addr_ntb = addr; break;
-        case graph::VertexSemantic::Color:       params.addr_color = addr; break;
-        case graph::VertexSemantic::Luminance:   params.addr_luminance = addr; break;
-        case graph::VertexSemantic::TransformID: params.addr_transform_id = addr; break;
-        case graph::VertexSemantic::Size:        params.addr_size = addr; break;
+        case render::VertexSemantic::Position:    params.addr_position = addr; break;
+        case render::VertexSemantic::TexCoord:    params.addr_uv = addr; break;
+        case render::VertexSemantic::Normal:      params.addr_ntb = addr; break;
+        case render::VertexSemantic::Color:       params.addr_color = addr; break;
+        case render::VertexSemantic::Luminance:   params.addr_luminance = addr; break;
+        case render::VertexSemantic::TransformID: params.addr_transform_id = addr; break;
+        case render::VertexSemantic::Size:        params.addr_size = addr; break;
         default: break;
         }
     }

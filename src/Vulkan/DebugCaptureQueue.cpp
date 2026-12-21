@@ -1002,7 +1002,7 @@ namespace hgl::vk
             }
     }
 
-    void DebugCaptureQueue::RecordCamera(uint64_t target_id,const graph::CameraInfo *camera)
+    void DebugCaptureQueue::RecordCamera(uint64_t target_id,const ::hgl::graph::CameraInfo *camera)
     {
         if(!camera || !target_id) return;
         CameraSnapshot snapshot;

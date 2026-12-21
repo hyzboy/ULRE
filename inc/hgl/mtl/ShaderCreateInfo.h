@@ -4,17 +4,17 @@
 
 namespace hgl::mtl {}
 
-#include <hgl/graph/contracts/ShaderStageDef.h>
+#include <hgl/render/contracts/ShaderStageDef.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/type/String.h>
 #include<hgl/log/Log.h>
 #include<string>
 
-namespace hgl::graph { struct SPVData; }
+namespace hgl::render { struct SPVData; }
 
 namespace hgl{namespace mtl
 {
-    using hgl::graph::SPVData;
+    using hgl::render::SPVData;
 
 class ShaderCreateInfo
 {
@@ -25,7 +25,7 @@ public:
     /** 释放 `SPVData` 的回调。SPV 内存归编译器插件所有，所以释放必须由生成器提供；
      *  发行形态（ULRE_ENABLE_SHADER_PROGRAM_BUILD=0）没有生成器 ⇒ 该指针为 null，
      *  此时 `spv_data` 恒为 null（只走 `cached_spv_data` 路径）。 */
-    using SPVReleaser = void (*)(graph::SPVData *);
+    using SPVReleaser = void (*)(render::SPVData *);
 
 private:
 
@@ -33,11 +33,11 @@ private:
 
 protected:
 
-    graph::ShaderStage shader_stage;                      ///<着色器阶段
+    render::ShaderStage shader_stage;                      ///<着色器阶段
 
     std::string final_shader;
 
-    graph::SPVData *spv_data;
+    render::SPVData *spv_data;
     ValueArray<uint32> cached_spv_data;
 
 protected:
@@ -47,11 +47,11 @@ protected:
 
 public:
 
-    const graph::ShaderStage GetShaderStage()const{return shader_stage;}
+    const render::ShaderStage GetShaderStage()const{return shader_stage;}
 
 public:
 
-    explicit ShaderCreateInfo(graph::ShaderStage stage);
+    explicit ShaderCreateInfo(render::ShaderStage stage);
     virtual ~ShaderCreateInfo();
 
     /** 由生成器在安装接缝时装上；传 nullptr 即卸载。 */

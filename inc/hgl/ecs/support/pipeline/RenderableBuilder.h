@@ -72,7 +72,7 @@ namespace hgl::ecs
         RenderableBuilder &WithGeometry(
             const hgl::OSString &geometry_uri,
             const hgl::mtl::MaterialRecipe &recipe,
-            hgl::graph::PrimitiveType primitive_type = hgl::graph::PrimitiveType::Triangles);
+            hgl::render::PrimitiveType primitive_type = hgl::render::PrimitiveType::Triangles);
 
         RenderableBuilder &WithRecipe(
             const hgl::mtl::MaterialRecipe &recipe);

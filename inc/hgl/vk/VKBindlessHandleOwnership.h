@@ -80,6 +80,6 @@ namespace hgl::vk
         }
     };//BindlessHandleOwnership
 
-}//hgl::graph
+}//hgl::render
 
 #include<hgl/vk/VkFwd.h>

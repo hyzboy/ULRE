@@ -45,7 +45,7 @@
 #include <cmath>
 #include <cfloat>
 using namespace hgl::app;
-using namespace hgl::graph;
+using namespace hgl::render;
 using namespace hgl::vk;
 using namespace hgl::mtl;
 
@@ -112,9 +112,9 @@ namespace
     hgl::scene::GeometryVertexFormat MakeStandardFormat()
     {
         hgl::scene::GeometryVertexFormat gvf{
-            {hgl::graph::VertexSemantic::Position, VF_V3F},
-            {hgl::graph::VertexSemantic::TexCoord, VF_V2HF},
-            {hgl::graph::VertexSemantic::Normal,   VF_V2UN8},
+            {hgl::render::VertexSemantic::Position, VF_V3F},
+            {hgl::render::VertexSemantic::TexCoord, VF_V2HF},
+            {hgl::render::VertexSemantic::Normal,   VF_V2UN8},
         };
         return gvf;
     }
@@ -122,10 +122,10 @@ namespace
     hgl::scene::GeometryVertexFormat MakeColorFormat()
     {
         hgl::scene::GeometryVertexFormat gvf{
-            {hgl::graph::VertexSemantic::Position, VF_V3F},
-            {hgl::graph::VertexSemantic::TexCoord, VF_V2HF},
-            {hgl::graph::VertexSemantic::Normal,   VF_V2UN8},
-            {hgl::graph::VertexSemantic::Color,    VF_V4F},
+            {hgl::render::VertexSemantic::Position, VF_V3F},
+            {hgl::render::VertexSemantic::TexCoord, VF_V2HF},
+            {hgl::render::VertexSemantic::Normal,   VF_V2UN8},
+            {hgl::render::VertexSemantic::Color,    VF_V4F},
         };
         return gvf;
     }

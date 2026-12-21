@@ -4,7 +4,7 @@
 
 #include <hgl/CoreType.h>
 #include <hgl/common/RenderOptions.h>
-#include <hgl/graph/contracts/BufferAnnotation.h>
+#include <hgl/render/contracts/BufferAnnotation.h>
 #include <cstdint>
 
 namespace hgl::scene

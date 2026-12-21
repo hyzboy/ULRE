@@ -177,7 +177,7 @@ protected:
 
 protected:
 
-    const int InitVertexAttribBuffer(const graph::VertexSemantic semantic,const VkFormat format,const void *data);                                  ///<取得顶点属性索引
+    const int InitVertexAttribBuffer(const render::VertexSemantic semantic,const VkFormat format,const void *data);                                  ///<取得顶点属性索引
 
     vk::IndexBuffer * GetIBO();                                                                                                 ///<取得索引缓冲区
     int32_t GetFirstIndex()const;                                                                                           ///<取得第一个索引
@@ -218,9 +218,9 @@ public: //顶点缓冲区
     const   uint32_t        GetVertexCount()const{ return vertices_number; }                                                ///<取得顶点数量
         int32_t         GetVertexOffset()const;                                                                         ///<取得顶点偏移(单位:元素)
 
-        vk::VertexAttribBuffer * GetVertexAttribBuffer (const graph::VertexSemantic semantic,const VkFormat format=VK_FORMAT_UNDEFINED);       ///<获取VertexAttribBuffer用于TypedArrayView
+        vk::VertexAttribBuffer * GetVertexAttribBuffer (const render::VertexSemantic semantic,const VkFormat format=VK_FORMAT_UNDEFINED);       ///<获取VertexAttribBuffer用于TypedArrayView
 
-        bool            WriteVertexAttribBuffer    (const graph::VertexSemantic semantic,const VkFormat format,const void *data);           ///<直接写入顶点属性数据
+        bool            WriteVertexAttribBuffer    (const render::VertexSemantic semantic,const VkFormat format,const void *data);           ///<直接写入顶点属性数据
         void            RecordMeshletPosition(float x, float y, float z);
         void            SetMeshletBuildEnabled(bool enabled) { meshlet_build_enabled = enabled; }
 
@@ -231,7 +231,7 @@ public: //顶点缓冲区
              * @return 已绑定到正确偏移/数量的 TypedArrayView
              */
             template<typename TypedArrayViewType>
-            TypedArrayViewType GetTypedArrayView(const graph::VertexSemantic semantic)
+            TypedArrayViewType GetTypedArrayView(const render::VertexSemantic semantic)
             {
                 vk::VertexAttribBuffer *vab = GetVertexAttribBuffer(semantic);
                 return TypedArrayViewType(vab, GetVertexOffset(), GetVertexCount());

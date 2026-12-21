@@ -16,7 +16,7 @@
 #include<hgl/ecs/support/render/FramePassScheduler.h>
 #include<hgl/vk/SyncShadowContrast.h>
 #include<hgl/log/Log.h>
-using namespace hgl::graph;
+using namespace hgl::render;
 using namespace hgl::vk;
 
 

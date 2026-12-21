@@ -6,7 +6,7 @@ namespace hgl::mtl {}
 
 #include <hgl/CoreType.h>
 #include <hgl/asset/AssetAnnotation.h>
-#include <hgl/graph/contracts/ShaderStageDef.h>
+#include <hgl/render/contracts/ShaderStageDef.h>
 #include <hgl/type/String.h>
 #include <hgl/util/hash/FNV1a.h>
 #include <cstdint>
@@ -35,7 +35,7 @@ namespace hgl::mtl
     /// 组合值没有逐值拼写表可言）。
     struct HGL_ASSET_STRUCT ShaderStageKey
     {
-        graph::ShaderStage stage = graph::ShaderStage::Mesh;
+        render::ShaderStage stage = render::ShaderStage::Mesh;
         uint64 definition_hash = 0;
         uint64 compile_inputs_hash = 0;
         uint64 interface_hash = 0;

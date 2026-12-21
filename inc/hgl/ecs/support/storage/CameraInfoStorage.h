@@ -34,7 +34,7 @@ namespace hgl::ecs
      *
      * 为什么行空间整块预激活：行号完全由调用方算术决定、不经 Acquire/Release，
      * 预激活使 `CommitRow` 的行校验恒成立（写入不会被静默拒绝）——沿用 GlobalSSBOBufferRegistry
-     * 里 CameraInfo 池的口径。
+     * 里 ::hgl::graph::CameraInfo 池的口径。
      */
     class CameraInfoStorage
     {
@@ -103,10 +103,10 @@ namespace hgl::ecs
         // ==== 相机行 ====
 
         /// 写入「某相机槽 × 某帧槽」的行（越界 ⇒ 报错返回 false）。
-        bool WriteCameraRow(uint32_t camera_slot, uint32_t frame_slot, const graph::CameraInfo &info);
+        bool WriteCameraRow(uint32_t camera_slot, uint32_t frame_slot, const ::hgl::graph::CameraInfo &info);
 
         /// CPU 侧读本世界某相机某帧槽的行（剔除 / gizmo / 日志用；越界返回 nullptr）。
-        const graph::CameraInfo *GetCameraRow(uint32_t camera_slot, uint32_t frame_slot) const;
+        const ::hgl::graph::CameraInfo *GetCameraRow(uint32_t camera_slot, uint32_t frame_slot) const;
 
         /// 本世界相机行表的设备基址（写入 WorldAddresses.addr_camera_info）。
         uint64_t GetGPUBase() const { return pool.GetGPUBase(); }

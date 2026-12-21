@@ -59,7 +59,7 @@
 
 #include <cstdint>
 #include <cstddef>
-using namespace hgl::graph;
+using namespace hgl::render;
 using namespace hgl::vk;
 
 

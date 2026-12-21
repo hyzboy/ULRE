@@ -41,7 +41,7 @@
 #include<hgl/ecs/systems/tick/CameraSystem.h>
 #include<hgl/ecs/systems/render/buffer/RenderSceneUBOSystem.h>
 using namespace hgl::app;
-using namespace hgl::graph;
+using namespace hgl::render;
 using namespace hgl::vk;
 using namespace hgl::mtl;
 
@@ -305,7 +305,7 @@ public:
         // 从 ECS 获取摄像机信息（本 pass 生效相机）
         ECSContext *ctx = GetECSContext();
         // §3-⑥：只读意图 ⇒ 纯读口（拾取不该改变世界的相机状态；世界无相机 ⇒ nullptr 并提前返回）
-        const CameraInfo *ci = ctx ? ctx->ResolveActiveCameraInfo() : nullptr;
+        const ::hgl::graph::CameraInfo *ci = ctx ? ctx->ResolveActiveCameraInfo() : nullptr;
         const ViewportInfo *vi = GetViewportInfo();
 
         if(!ci || !vi)

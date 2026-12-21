@@ -1,5 +1,5 @@
 #include<hgl/mtl/MaterialResolver.h>
-#include<hgl/graph/contracts/ShaderBufferContract.h>
+#include<hgl/render/contracts/ShaderBufferContract.h>
 #include<hgl/scene/geo/GeometryVertexFormat.h>
 #include<hgl/mtl/contract/ShaderGenContract.h>
 #include <hgl/mtl/MaterialCoverageContract.h>
@@ -191,7 +191,7 @@ bool SelectScenePassProfileRequest(
     PassProfileValidationDiagnostic diagnostic{};
     if (scene_profile.module_count > 0
      && ResolveScenePassProfileRequest(
-            profile_id, graph::ShaderStage::Fragment, scene_profile,
+            profile_id, render::ShaderStage::Fragment, scene_profile,
             out_request, diagnostic))
         return true;
 
@@ -222,7 +222,7 @@ VertexShaderNodeConfig ResolveMaterialVertexNodeConfig(
 }
 
 uint64 HashMaterialProgramBuildContext(
-    const graph::PrimitiveType primitive_type,
+    const render::PrimitiveType primitive_type,
     const scene::GeometryVertexFormat *geometry_vertex_format,
     const contract::PhysicalDeviceProfileLite *profile,
     const mtl::ShaderProgramPurpose purpose,

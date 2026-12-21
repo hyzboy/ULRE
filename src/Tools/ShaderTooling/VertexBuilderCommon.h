@@ -8,12 +8,12 @@
 namespace hgl::mtl::vertex_builder_common
 {
     using namespace hgl::mtl;
-    using namespace hgl::graph;
+    using namespace hgl::render;
     using namespace hgl::scene;
 
 struct VertexSemanticDecl
 {
-    graph::VertexSemantic semantic = graph::VertexSemantic::Position;
+    render::VertexSemantic semantic = render::VertexSemantic::Position;
     VkFormat fallback_format = VK_FORMAT_UNDEFINED;
     bool format_is_fixed = false;
     bool use_position_resolver = false;
@@ -21,7 +21,7 @@ struct VertexSemanticDecl
 
 struct VertexBuildInput
 {
-    graph::PrimitiveType primitive_type = graph::PrimitiveType::Triangles;
+    render::PrimitiveType primitive_type = render::PrimitiveType::Triangles;
     const scene::GeometryVertexFormat *geometry_vertex_format = nullptr;
     const VertexSemanticDecl *semantic_decls = nullptr;
     uint32 semantic_decl_count = 0;
@@ -71,7 +71,7 @@ inline std::vector<mtl::SerializedVertexEntry> BuildVertexEntries(const VertexBu
 
 inline void AppendTransformIDVertexEntry(std::vector<mtl::SerializedVertexEntry> &out)
 {
-    out.push_back({ VK_FORMAT_R32_UINT, graph::VertexSemantic::TransformID });
+    out.push_back({ VK_FORMAT_R32_UINT, render::VertexSemantic::TransformID });
 }
 
 inline LuminanceVertexBuildResult BuildLuminanceVertexEntries(
@@ -81,15 +81,15 @@ inline LuminanceVertexBuildResult BuildLuminanceVertexEntries(
 {
     LuminanceVertexBuildResult result;
     result.position_format = mtl::ResolveMaterialPositionFormat(geometry_vertex_format, position_fallback);
-    result.luminance_format = mtl::ResolveMaterialVertexSemanticFormat(geometry_vertex_format, graph::VertexSemantic::Luminance, luminance_fallback);
+    result.luminance_format = mtl::ResolveMaterialVertexSemanticFormat(geometry_vertex_format, render::VertexSemantic::Luminance, luminance_fallback);
     result.use_vec2_position = result.position_format == VK_FORMAT_R32G32_SFLOAT;
 
     const VertexSemanticDecl decls[] = {
-        { graph::VertexSemantic::Position,  result.position_format,  true,  false },
-        { graph::VertexSemantic::Luminance, result.luminance_format, true,  false },
+        { render::VertexSemantic::Position,  result.position_format,  true,  false },
+        { render::VertexSemantic::Luminance, result.luminance_format, true,  false },
     };
     const VertexBuildInput input {
-        graph::PrimitiveType::Triangles,
+        render::PrimitiveType::Triangles,
         geometry_vertex_format,
         decls,
         2

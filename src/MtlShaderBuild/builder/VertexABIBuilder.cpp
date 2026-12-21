@@ -5,7 +5,7 @@
 
 #include<hgl/mtl/MaterialResolver.h>
 #include<hgl/mtl/StageSPVCompiler.h>
-#include<hgl/graph/contracts/ShaderBufferContract.h>
+#include<hgl/render/contracts/ShaderBufferContract.h>
 #include<hgl/scene/geo/GeometryVertexFormat.h>
 #include<hgl/mtl/GlslModuleRegistry.h>
 #include<hgl/mtl/ShaderLibraryPath.h>
@@ -164,7 +164,7 @@ namespace
         // 读取代码在模块内（gl_VertexIndex），无 VBO attribute 布局。
         {
             const scene::GeometryVertexAttributeFormat *position_attribute =
-                geometry.Find(graph::VertexSemantic::Position);
+                geometry.Find(render::VertexSemantic::Position);
             if (!position_attribute)
                 return false;
             out_position_format = position_attribute->format;
@@ -173,28 +173,28 @@ namespace
             for (int i = 0; i < definition.vertex_semantic_requirements.GetCount(); ++i)
             {
                 const auto &requirement = definition.vertex_semantic_requirements[i];
-                const graph::VertexSemantic semantic =
+                const render::VertexSemantic semantic =
                     GetVertexSemanticFromGlslModuleSemantic(requirement.semantic);
                 switch (semantic)
                 {
-                case graph::VertexSemantic::TexCoord: need_uv = true; break;
-                case graph::VertexSemantic::Normal:
-                case graph::VertexSemantic::Tangent:
-                case graph::VertexSemantic::Bitangent: need_ntb = true; break;
-                case graph::VertexSemantic::Luminance: need_luminance = true; break;
-                case graph::VertexSemantic::TransformID: need_transform_id = true; break;
-                case graph::VertexSemantic::Size: need_size = true; break;
+                case render::VertexSemantic::TexCoord: need_uv = true; break;
+                case render::VertexSemantic::Normal:
+                case render::VertexSemantic::Tangent:
+                case render::VertexSemantic::Bitangent: need_ntb = true; break;
+                case render::VertexSemantic::Luminance: need_luminance = true; break;
+                case render::VertexSemantic::TransformID: need_transform_id = true; break;
+                case render::VertexSemantic::Size: need_size = true; break;
                 default: break;  // Position 由几何 Position 格式查表决定
                 }
             }
 
             // 顶点流装载模块按表选择（表顺序 = 发射顺序，数据流在前、位置模块在后）。
             const scene::GeometryVertexAttributeFormat *uv_attribute =
-                geometry.Find(graph::VertexSemantic::TexCoord);
+                geometry.Find(render::VertexSemantic::TexCoord);
             const scene::GeometryVertexAttributeFormat *normal_attribute =
-                geometry.Find(graph::VertexSemantic::Normal);
+                geometry.Find(render::VertexSemantic::Normal);
             const scene::GeometryVertexAttributeFormat *color_attribute =
-                geometry.Find(graph::VertexSemantic::Color);
+                geometry.Find(render::VertexSemantic::Color);
 
             const VkFormat uv_format     = uv_attribute     ? uv_attribute->format     : VK_FORMAT_UNDEFINED;
             const VkFormat normal_format = normal_attribute ? normal_attribute->format : VK_FORMAT_UNDEFINED;
@@ -280,7 +280,7 @@ namespace
     }
 }
 
-VkFormat ResolveMaterialVertexSemanticFormat(const scene::GeometryVertexFormat *gvf, graph::VertexSemantic semantic, VkFormat fallback_format)
+VkFormat ResolveMaterialVertexSemanticFormat(const scene::GeometryVertexFormat *gvf, render::VertexSemantic semantic, VkFormat fallback_format)
 {
     if(!gvf)
         return fallback_format;

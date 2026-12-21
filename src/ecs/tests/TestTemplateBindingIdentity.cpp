@@ -44,7 +44,7 @@
 #if defined(_WIN32)
 #include <windows.h>
 #include <stdlib.h>
-using namespace hgl::graph;
+using namespace hgl::render;
 using namespace hgl::vk;
 #endif
 
@@ -529,7 +529,7 @@ namespace
         SinglePrimitiveTemplateKey triangle;
         triangle.geometry_id = 42u;
         SinglePrimitiveTemplateKey line = triangle;
-        line.primitive_type = graph::PrimitiveType::Lines;
+        line.primitive_type = render::PrimitiveType::Lines;
         SinglePrimitiveTemplateKey other = triangle;
         other.geometry_id = 43u;
 

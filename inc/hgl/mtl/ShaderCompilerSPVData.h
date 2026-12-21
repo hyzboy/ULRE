@@ -5,7 +5,7 @@
 
 namespace hgl
 {
-    namespace graph
+    namespace render
     {
         /**
          * 编译产物句柄。
@@ -23,7 +23,7 @@ namespace hgl
             uint32 *spv_data;
             uint32 spv_length;
         };
-    }//namespace graph
+    }//namespace render
 }//namespace hgl
 
 #endif//HGL_SHADER_COMPILER_SPV_DATA_H

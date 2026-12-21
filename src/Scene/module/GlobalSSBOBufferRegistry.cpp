@@ -543,7 +543,7 @@ bool GlobalSSBOBufferRegistry::InitializePools()
         }
     }
 
-    // 相机行已下沉世界级（CameraInfoStorage）：本 registry 不再有 CameraInfo 行池
+    // 相机行已下沉世界级（CameraInfoStorage）：本 registry 不再有 ::hgl::graph::CameraInfo 行池
     //（WorldAddresses 表随世界各自创建，见 ECSContext）。
 
     // ── 一号双表（B3-i）：GeometryAABB 与 MeshDrawParams 同 ID 索引 ──

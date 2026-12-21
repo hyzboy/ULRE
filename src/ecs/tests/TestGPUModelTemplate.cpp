@@ -39,7 +39,7 @@
 #include "../systems/render/collect/RenderCollectInternal.h"
 
 #include<hgl/mtl/MtlIncludes.h>
-using namespace hgl::graph;
+using namespace hgl::render;
 using namespace hgl::vk;
 
 namespace

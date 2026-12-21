@@ -33,7 +33,7 @@ namespace hgl
             hgl::scene::GraphicsContext *graphics_context = nullptr;
             hgl::scene::RenderContext *render_context = nullptr;
 
-            hgl::graph::EnvProfileID env_profile = hgl::graph::kEnvProfileDefault;
+            hgl::render::EnvProfileID env_profile = hgl::render::kEnvProfileDefault;
             bool env_profile_explicit = false;
             bool env_profile_owned = false;
 
@@ -63,8 +63,8 @@ namespace hgl
             hgl::scene::RenderContext *GetRenderContext() const { return render_context; }
             void SetRenderContext(hgl::scene::RenderContext *context) { render_context = context; }
 
-            hgl::graph::EnvProfileID GetEnvProfileID() const;
-            hgl::graph::EnvProfileID GetExplicitEnvProfileID() const { return env_profile; }
+            hgl::render::EnvProfileID GetEnvProfileID() const;
+            hgl::render::EnvProfileID GetExplicitEnvProfileID() const { return env_profile; }
             bool IsEnvProfileExplicit() const { return env_profile_explicit; }
 
             const hgl::scene::GraphicsContext *GetGraphicsContext() const;
@@ -80,9 +80,9 @@ namespace hgl
             /// 与 `GetGraphicsSubmitSerial` 同一个域，但只统计「连续前缀已由 fence 证明」的提交。
             /// 有界退休的回收泵只认它；无 render_target/队列时返回 0（= 没有凭据）。
             uint64_t GetProvenCompletedSerial() const;
-            hgl::graph::EnvProfileID CreateEnvProfile(const AnsiString &name,
+            hgl::render::EnvProfileID CreateEnvProfile(const AnsiString &name,
                                                       const hgl::scene::EnvironmentInfo &init);
-            void SetEnvProfileID(hgl::graph::EnvProfileID id, bool take_ownership);
+            void SetEnvProfileID(hgl::render::EnvProfileID id, bool take_ownership);
             void ReleaseOwnedEnvProfile();
             const AnsiString &GetAmbientProviderName() const;
 

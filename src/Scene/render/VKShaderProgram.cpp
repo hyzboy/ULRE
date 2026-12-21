@@ -1,6 +1,6 @@
 ﻿#include<hgl/log/LogModules.h>
 #include<hgl/vk/VKShaderProgram.h>
-#include<hgl/graph/contracts/ShaderStageDef.h>
+#include<hgl/render/contracts/ShaderStageDef.h>
 #include<hgl/mtl/ShaderBuildContext.h>
 #include<hgl/vk/buffer/Buffer.h>
 #include<hgl/scene/geo/GeometryVertexFormat.h>

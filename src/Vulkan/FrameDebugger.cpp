@@ -331,7 +331,7 @@ AnsiString FrameDebugger::GetLatestResultJSON()
     return debug_bridge::DebugJsonToText(json);
 }
 
-void FrameDebugger::SetCameraSnapshot(const graph::CameraInfo *camera)
+void FrameDebugger::SetCameraSnapshot(const ::hgl::graph::CameraInfo *camera)
 {
     hgl::MutexLock lock(&CameraSnapshotMutex());
     CameraSnapshot &snapshot=CameraSnapshotState();

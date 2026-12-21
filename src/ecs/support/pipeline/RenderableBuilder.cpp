@@ -138,7 +138,7 @@ namespace hgl::ecs
     RenderableBuilder &RenderableBuilder::WithGeometry(
         const hgl::OSString &geometry_uri,
         const hgl::mtl::MaterialRecipe &recipe,
-        const hgl::graph::PrimitiveType primitive_type)
+        const hgl::render::PrimitiveType primitive_type)
     {
         if (failed || !entity)
             return *this;

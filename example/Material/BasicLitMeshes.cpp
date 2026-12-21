@@ -10,7 +10,7 @@
 #include <hgl/scene/geo/GeometryBufferPool.h>
 #include <hgl/ecs/core/Context.h>
 using namespace hgl::app;
-using namespace hgl::graph;
+using namespace hgl::render;
 using namespace hgl::vk;
 using namespace hgl::mtl;
 

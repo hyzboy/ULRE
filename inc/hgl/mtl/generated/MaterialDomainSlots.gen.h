@@ -7,7 +7,7 @@
 #pragma once
 
 #include <hgl/mtl/MaterialDomain.h>
-#include <hgl/graph/contracts/TextureSamplerTypeDef.h>
+#include <hgl/render/contracts/TextureSamplerTypeDef.h>
 
 namespace hgl::mtl
 {
@@ -16,14 +16,14 @@ namespace hgl::mtl
         // StandardOpaque —— 通用不透明/半透明硬表面
         // 槽数: 8, 行跨度(stride): 64 字节 (16字节对齐)
         constexpr MaterialDomainTextureSlot StandardOpaqueSlots[] = {
-            { "base_color", MaterialDomainTextureRole::BaseColor, true, ::hgl::graph::SamplerType::Sampler2DArray, false, 0 },
-            { "roughness", MaterialDomainTextureRole::Roughness, true, ::hgl::graph::SamplerType::Sampler2DArray, false, 0 },
-            { "metallic", MaterialDomainTextureRole::Metallic, true, ::hgl::graph::SamplerType::Sampler2DArray, false, 0 },
-            { "occlusion", MaterialDomainTextureRole::Occlusion, true, ::hgl::graph::SamplerType::Sampler2DArray, false, 0 },
-            { "opacity_mask", MaterialDomainTextureRole::OpacityMask, true, ::hgl::graph::SamplerType::Sampler2DArray, false, 0 },
-            { "normal", MaterialDomainTextureRole::Normal, true, ::hgl::graph::SamplerType::Sampler2DArray, false, 2 },
-            { "emissive", MaterialDomainTextureRole::Emissive, true, ::hgl::graph::SamplerType::Sampler2DArray, false, 0 },
-            { "orm", MaterialDomainTextureRole::OcclusionRoughnessMetallic, true, ::hgl::graph::SamplerType::Sampler2DArray, false, 0 },
+            { "base_color", MaterialDomainTextureRole::BaseColor, true, ::hgl::render::SamplerType::Sampler2DArray, false, 0 },
+            { "roughness", MaterialDomainTextureRole::Roughness, true, ::hgl::render::SamplerType::Sampler2DArray, false, 0 },
+            { "metallic", MaterialDomainTextureRole::Metallic, true, ::hgl::render::SamplerType::Sampler2DArray, false, 0 },
+            { "occlusion", MaterialDomainTextureRole::Occlusion, true, ::hgl::render::SamplerType::Sampler2DArray, false, 0 },
+            { "opacity_mask", MaterialDomainTextureRole::OpacityMask, true, ::hgl::render::SamplerType::Sampler2DArray, false, 0 },
+            { "normal", MaterialDomainTextureRole::Normal, true, ::hgl::render::SamplerType::Sampler2DArray, false, 2 },
+            { "emissive", MaterialDomainTextureRole::Emissive, true, ::hgl::render::SamplerType::Sampler2DArray, false, 0 },
+            { "orm", MaterialDomainTextureRole::OcclusionRoughnessMetallic, true, ::hgl::render::SamplerType::Sampler2DArray, false, 0 },
         };
         constexpr int StandardOpaqueSlotCount = static_cast<int>(sizeof(StandardOpaqueSlots) / sizeof(StandardOpaqueSlots[0]));
         constexpr uint32_t StandardOpaqueRowStride = 64u;
@@ -31,11 +31,11 @@ namespace hgl::mtl
         // Foliage —— 植被/树叶/草（风力摆动 + 双面 + 透射）
         // 槽数: 5, 行跨度(stride): 48 字节 (16字节对齐)
         constexpr MaterialDomainTextureSlot FoliageSlots[] = {
-            { "base_color", MaterialDomainTextureRole::BaseColor, true, ::hgl::graph::SamplerType::Sampler2DArray, false, 0 },
-            { "normal", MaterialDomainTextureRole::Normal, true, ::hgl::graph::SamplerType::Sampler2DArray, false, 2 },
-            { "roughness", MaterialDomainTextureRole::Roughness, true, ::hgl::graph::SamplerType::Sampler2DArray, false, 0 },
-            { "transmission", MaterialDomainTextureRole::Transmission, true, ::hgl::graph::SamplerType::Sampler2DArray, false, 0 },
-            { "opacity_mask", MaterialDomainTextureRole::OpacityMask, true, ::hgl::graph::SamplerType::Sampler2DArray, false, 0 },
+            { "base_color", MaterialDomainTextureRole::BaseColor, true, ::hgl::render::SamplerType::Sampler2DArray, false, 0 },
+            { "normal", MaterialDomainTextureRole::Normal, true, ::hgl::render::SamplerType::Sampler2DArray, false, 2 },
+            { "roughness", MaterialDomainTextureRole::Roughness, true, ::hgl::render::SamplerType::Sampler2DArray, false, 0 },
+            { "transmission", MaterialDomainTextureRole::Transmission, true, ::hgl::render::SamplerType::Sampler2DArray, false, 0 },
+            { "opacity_mask", MaterialDomainTextureRole::OpacityMask, true, ::hgl::render::SamplerType::Sampler2DArray, false, 0 },
         };
         constexpr int FoliageSlotCount = static_cast<int>(sizeof(FoliageSlots) / sizeof(FoliageSlots[0]));
         constexpr uint32_t FoliageRowStride = 48u;
@@ -43,9 +43,9 @@ namespace hgl::mtl
         // Terrain —— 多层混合地形
         // 槽数: 3, 行跨度(stride): 32 字节 (16字节对齐)
         constexpr MaterialDomainTextureSlot TerrainSlots[] = {
-            { "splat_map", MaterialDomainTextureRole::SplatMap, true, ::hgl::graph::SamplerType::Sampler2DArray, false, 0 },
-            { "base_color", MaterialDomainTextureRole::BaseColor, true, ::hgl::graph::SamplerType::Sampler2DArray, false, 0 },
-            { "normal", MaterialDomainTextureRole::Normal, true, ::hgl::graph::SamplerType::Sampler2DArray, false, 2 },
+            { "splat_map", MaterialDomainTextureRole::SplatMap, true, ::hgl::render::SamplerType::Sampler2DArray, false, 0 },
+            { "base_color", MaterialDomainTextureRole::BaseColor, true, ::hgl::render::SamplerType::Sampler2DArray, false, 0 },
+            { "normal", MaterialDomainTextureRole::Normal, true, ::hgl::render::SamplerType::Sampler2DArray, false, 2 },
         };
         constexpr int TerrainSlotCount = static_cast<int>(sizeof(TerrainSlots) / sizeof(TerrainSlots[0]));
         constexpr uint32_t TerrainRowStride = 32u;
@@ -53,7 +53,7 @@ namespace hgl::mtl
         // UI2D —— 界面/文本图集精灵（无光照）
         // 槽数: 1, 行跨度(stride): 16 字节 (16字节对齐)
         constexpr MaterialDomainTextureSlot UI2DSlots[] = {
-            { "sprite", MaterialDomainTextureRole::Sprite, true, ::hgl::graph::SamplerType::Sampler2DArray, false, 0 },
+            { "sprite", MaterialDomainTextureRole::Sprite, true, ::hgl::render::SamplerType::Sampler2DArray, false, 0 },
         };
         constexpr int UI2DSlotCount = static_cast<int>(sizeof(UI2DSlots) / sizeof(UI2DSlots[0]));
         constexpr uint32_t UI2DRowStride = 16u;
@@ -61,10 +61,10 @@ namespace hgl::mtl
         // HumanSkin —— 人体皮肤（预积分 SSS / 次表面散射）
         // 槽数: 4, 行跨度(stride): 32 字节 (16字节对齐)
         constexpr MaterialDomainTextureSlot HumanSkinSlots[] = {
-            { "base_color", MaterialDomainTextureRole::BaseColor, true, ::hgl::graph::SamplerType::Sampler2DArray, false, 0 },
-            { "normal", MaterialDomainTextureRole::Normal, true, ::hgl::graph::SamplerType::Sampler2DArray, false, 2 },
-            { "roughness", MaterialDomainTextureRole::Roughness, true, ::hgl::graph::SamplerType::Sampler2DArray, false, 0 },
-            { "curvature", MaterialDomainTextureRole::Curvature, true, ::hgl::graph::SamplerType::Sampler2DArray, false, 0 },
+            { "base_color", MaterialDomainTextureRole::BaseColor, true, ::hgl::render::SamplerType::Sampler2DArray, false, 0 },
+            { "normal", MaterialDomainTextureRole::Normal, true, ::hgl::render::SamplerType::Sampler2DArray, false, 2 },
+            { "roughness", MaterialDomainTextureRole::Roughness, true, ::hgl::render::SamplerType::Sampler2DArray, false, 0 },
+            { "curvature", MaterialDomainTextureRole::Curvature, true, ::hgl::render::SamplerType::Sampler2DArray, false, 0 },
         };
         constexpr int HumanSkinSlotCount = static_cast<int>(sizeof(HumanSkinSlots) / sizeof(HumanSkinSlots[0]));
         constexpr uint32_t HumanSkinRowStride = 32u;
@@ -72,7 +72,7 @@ namespace hgl::mtl
         // UnlitTexture —— 无光单图（2D NDC 贴面）
         // 槽数: 1, 行跨度(stride): 16 字节 (16字节对齐)
         constexpr MaterialDomainTextureSlot UnlitTextureSlots[] = {
-            { "base_color", MaterialDomainTextureRole::BaseColor, true, ::hgl::graph::SamplerType::Sampler2DArray, true, 0 },
+            { "base_color", MaterialDomainTextureRole::BaseColor, true, ::hgl::render::SamplerType::Sampler2DArray, true, 0 },
         };
         constexpr int UnlitTextureSlotCount = static_cast<int>(sizeof(UnlitTextureSlots) / sizeof(UnlitTextureSlots[0]));
         constexpr uint32_t UnlitTextureRowStride = 16u;
@@ -80,7 +80,7 @@ namespace hgl::mtl
         // Text2D —— GPU 文本（SDF / 位图两态共用一张字体图集）
         // 槽数: 1, 行跨度(stride): 16 字节 (16字节对齐)
         constexpr MaterialDomainTextureSlot Text2DSlots[] = {
-            { "base_color", MaterialDomainTextureRole::BaseColor, true, ::hgl::graph::SamplerType::Sampler2DArray, true, 0 },
+            { "base_color", MaterialDomainTextureRole::BaseColor, true, ::hgl::render::SamplerType::Sampler2DArray, true, 0 },
         };
         constexpr int Text2DSlotCount = static_cast<int>(sizeof(Text2DSlots) / sizeof(Text2DSlots[0]));
         constexpr uint32_t Text2DRowStride = 16u;
@@ -88,7 +88,7 @@ namespace hgl::mtl
         // Sky —— 天空环境（可选一张 cube 贴图）
         // 槽数: 1, 行跨度(stride): 16 字节 (16字节对齐)
         constexpr MaterialDomainTextureSlot SkySlots[] = {
-            { "sky_cube", MaterialDomainTextureRole::BaseColor, false, ::hgl::graph::SamplerType::SamplerCube, true, 0 },
+            { "sky_cube", MaterialDomainTextureRole::BaseColor, false, ::hgl::render::SamplerType::SamplerCube, true, 0 },
         };
         constexpr int SkySlotCount = static_cast<int>(sizeof(SkySlots) / sizeof(SkySlots[0]));
         constexpr uint32_t SkyRowStride = 16u;

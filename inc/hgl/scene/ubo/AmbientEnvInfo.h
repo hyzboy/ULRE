@@ -2,7 +2,7 @@
 
 #include<hgl/scene/SceneIncludes.h>
 
-#include <hgl/graph/contracts/BufferAnnotation.h>
+#include <hgl/render/contracts/BufferAnnotation.h>
 #include <hgl/math/Vector.h>
 #include <cstddef>
 

@@ -41,7 +41,7 @@
 #include <hgl/scene/geo/VKGeometry.h>
 #include <hgl/scene/geo/VKGeometryData.h>
 #include <hgl/math/geometry/BoundingVolumes.h>
-#include <hgl/graph/contracts/PrimitiveType.h>
+#include <hgl/render/contracts/PrimitiveType.h>
 #include <hgl/platform/Window.h>
 #include <hgl/time/Time.h>
 #include <hgl/utf.h>
@@ -51,7 +51,7 @@
 
 #include <cfloat>
 #include "TestVKValidationCount.h"
-using namespace hgl::graph;
+using namespace hgl::render;
 using namespace hgl::vk;
 
 

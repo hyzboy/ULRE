@@ -27,7 +27,7 @@
 #include <hgl/math/Matrix.h>
 #include <hgl/math/Vector.h>
 #include <hgl/type/ValueArray.h>
-using namespace hgl::graph;
+using namespace hgl::render;
 using namespace hgl::vk;
 
 namespace

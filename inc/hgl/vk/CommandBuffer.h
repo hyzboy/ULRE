@@ -9,7 +9,7 @@
 #if ULRE_ENABLE_DEBUG_BRIDGE
 #include<hgl/vk/VKSyncTrace.h>
 #endif
-#include<hgl/graph/contracts/ShaderStageDef.h>   // kMeshFragment：push constant 的 stage 位
+#include<hgl/render/contracts/ShaderStageDef.h>   // kMeshFragment：push constant 的 stage 位
 #include<hgl/color/Color4f.h>
 #include<hgl/type/MemoryUtil.h>
 #include<hgl/mtl/PipelineConfig.h>
@@ -551,21 +551,21 @@ public:
     void PushConstants(VkPipelineLayout layout,const void *data,const uint32_t size)
     {
         constexpr ShaderStageFlags default_stages =
-            ShaderStageFlags(hgl::graph::kTaskMeshFragment) | ShaderStageFlagBits::eCompute;
+            ShaderStageFlags(hgl::render::kTaskMeshFragment) | ShaderStageFlagBits::eCompute;
         vkCmdPushConstants(cmd_buf,layout,default_stages.ToMask(),0,size,data);
     }
 
     void PushConstants(const void *data,const uint32_t size)
     {
         constexpr ShaderStageFlags default_stages =
-            ShaderStageFlags(hgl::graph::kTaskMeshFragment) | ShaderStageFlagBits::eCompute;
+            ShaderStageFlags(hgl::render::kTaskMeshFragment) | ShaderStageFlagBits::eCompute;
         vkCmdPushConstants(cmd_buf,pipeline_layout,default_stages.ToMask(),0,size,data);
     }
 
     void PushConstants(const void *data,const uint32_t offset,const uint32_t size)
     {
         constexpr ShaderStageFlags default_stages =
-            ShaderStageFlags(hgl::graph::kTaskMeshFragment) | ShaderStageFlagBits::eCompute;
+            ShaderStageFlags(hgl::render::kTaskMeshFragment) | ShaderStageFlagBits::eCompute;
         vkCmdPushConstants(cmd_buf,pipeline_layout,default_stages.ToMask(),offset,size,data);
     }
 

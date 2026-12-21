@@ -239,7 +239,7 @@ namespace hgl::ecs
                 TemplateShadingGroupDesc grp;
                 grp.runtime_row = material_slot.row;
                 grp.casts_shadow = CanCastShadow(entity);
-                grp.primitive_type = graph::PrimitiveType::Triangles;
+                grp.primitive_type = render::PrimitiveType::Triangles;
                 grp.vertex_format = nullptr;
 
                 ValueArray<uint32_t> slot_geo;

@@ -24,7 +24,7 @@
 #include <hgl/serialize/ArchiveFile.h>
 #include <hgl/serialize/TomlCodec.h>
 #include <hgl/utf.h>
-using namespace hgl::graph;
+using namespace hgl::render;
 using namespace hgl::vk;
 
 using namespace hgl;

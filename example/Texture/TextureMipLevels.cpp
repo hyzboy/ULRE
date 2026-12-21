@@ -40,7 +40,7 @@
 #include<glm/gtc/quaternion.hpp>
 #include<vector>
 using namespace hgl::app;
-using namespace hgl::graph;
+using namespace hgl::render;
 using namespace hgl::vk;
 using namespace hgl::mtl;
 
@@ -341,7 +341,7 @@ private:
      */
     void RebuildRulerIfNeeded()
     {
-        const graph::ViewportInfo *vp = GetViewportInfo();
+        const render::ViewportInfo *vp = GetViewportInfo();
 
         if (!vp)
             return;

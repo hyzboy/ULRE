@@ -698,7 +698,7 @@ namespace
         {
             SetMainLight(light, view.direction, 2.0f, 1.0f, 1.0f, 1.0f);
             if (auto *env = graphics->GetEnvironmentManager())
-                env->SetAmbientProvider(graph::kEnvProfileDefault, "ambient_light_none");
+                env->SetAmbientProvider(render::kEnvProfileDefault, "ambient_light_none");
         }
         ok = Check(batch.UpdateForCamera(billboard), "billboard camera update failed") && ok;
         Readback rb;

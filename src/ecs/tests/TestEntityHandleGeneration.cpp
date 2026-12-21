@@ -16,7 +16,7 @@
 #include <hgl/log/Logger.h>
 
 #include <functional>
-using namespace hgl::graph;
+using namespace hgl::render;
 using namespace hgl::vk;
 
 using namespace hgl;

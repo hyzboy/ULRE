@@ -6400,10 +6400,10 @@ namespace hgl::ecs
         if (storage && storage->IsReady())
         {
             const uint32_t active_cam_row = context_->GetActiveCameraRow();
-            const graph::CameraInfo *ci = storage->GetCameraRow(0, current_slot);
+            const ::hgl::graph::CameraInfo *ci = storage->GetCameraRow(0, current_slot);
             if (ci)
             {
-                MLogInfoF(ECSCull,"  [CameraInfo] Slot {} (row={}): pos=({:.2f}, {:.2f}, {:.2f}) z=({:.2f}, {:.2f}) revZ={}",
+                MLogInfoF(ECSCull,"  [::hgl::graph::CameraInfo] Slot {} (row={}): pos=({:.2f}, {:.2f}, {:.2f}) z=({:.2f}, {:.2f}) revZ={}",
                          current_slot, active_cam_row, ci->pos.x, ci->pos.y, ci->pos.z,
                          ci->znear, ci->zfar, ci->use_reversed_z);
                 for (int p = 0; p < 6; ++p)
@@ -6415,7 +6415,7 @@ namespace hgl::ecs
             }
             else
             {
-                MLogWarningF(ECSCull,"  [CameraInfo] Slot {}: GetCameraRow 返回 nullptr!", current_slot);
+                MLogWarningF(ECSCull,"  [::hgl::graph::CameraInfo] Slot {}: GetCameraRow 返回 nullptr!", current_slot);
             }
         }
 

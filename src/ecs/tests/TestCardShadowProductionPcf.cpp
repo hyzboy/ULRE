@@ -160,11 +160,11 @@ namespace
     bool CompileModule(VkDevice dev, VkShaderStageFlagBits stage, const char *src, VkShaderModule &out)
     {
         AnsiString diag;
-        graph::SPVData *spv = graph::CompileShader(static_cast<uint32_t>(stage), src, &diag);
+        render::SPVData *spv = render::CompileShader(static_cast<uint32_t>(stage), src, &diag);
         if (!spv || !spv->result || !spv->spv_data || spv->spv_length == 0u)
         {
             GLogError("[CardShadowProductionPcf] GLSL compile failed: %s", diag.c_str());
-            if (spv) graph::FreeSPVData(spv);
+            if (spv) render::FreeSPVData(spv);
             return false;
         }
         VkShaderModuleCreateInfo ci{};
@@ -172,7 +172,7 @@ namespace
         ci.codeSize = static_cast<size_t>(spv->spv_length);
         ci.pCode = spv->spv_data;
         const VkResult r = vkCreateShaderModule(dev, &ci, nullptr, &out);
-        graph::FreeSPVData(spv);
+        render::FreeSPVData(spv);
         return Check(r, "vkCreateShaderModule");
     }
 
@@ -344,13 +344,13 @@ int main()
     {
         ok = Check(CreateBdaBuffer(dev, mp, sizeof(scene::WorldAddresses), world_buf, 16u), "world buffer") && ok;
         ok = Check(CreateBdaBuffer(dev, mp, sizeof(scene::ShadowInfo), shadow_buf, 16u), "shadow buffer") && ok;
-        ok = Check(CreateBdaBuffer(dev, mp, sizeof(graph::CameraInfo), camera_buf, 64u), "camera buffer") && ok;
+        ok = Check(CreateBdaBuffer(dev, mp, sizeof(::hgl::graph::CameraInfo), camera_buf, 64u), "camera buffer") && ok;
         ok = Check(CreateBdaBuffer(dev, mp, sizeof(MaterialRows), rows_buf, 8u), "rows buffer") && ok;
     }
     if (ok)
     {
-        memset(camera_buf.mapped, 0, sizeof(graph::CameraInfo));
-        graph::CameraInfo *cam = static_cast<graph::CameraInfo *>(camera_buf.mapped);
+        memset(camera_buf.mapped, 0, sizeof(::hgl::graph::CameraInfo));
+        ::hgl::graph::CameraInfo *cam = static_cast<::hgl::graph::CameraInfo *>(camera_buf.mapped);
         cam->camera_world_pos = math::Vector3f(0.0f, 0.0f, 0.0f);
         cam->view_line = math::Vector3f(0.0f, 0.0f, 1.0f);
         memcpy(rows_buf.mapped, &material, sizeof(material));

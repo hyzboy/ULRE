@@ -244,12 +244,12 @@ public:
             const   VkDeviceSize    GetVertexCount  ()const;
 
             const   uint32_t        GetVertexAttribBufferCount     ()const;
-            const   int             GetVertexAttribBufferIndex     (const graph::VertexSemantic semantic)const;
+            const   int             GetVertexAttribBufferIndex     (const render::VertexSemantic semantic)const;
 
             vk::VertexAttribBuffer *           GetVertexAttribBuffer          (const int)const;
-            vk::VertexAttribBuffer *           GetVertexAttribBuffer          (const graph::VertexSemantic semantic)const;
+            vk::VertexAttribBuffer *           GetVertexAttribBuffer          (const render::VertexSemantic semantic)const;
             VkBuffer        GetVkBuffer     (const int index)const;
-            VkBuffer        GetVkBuffer     (const graph::VertexSemantic semantic)const;
+            VkBuffer        GetVkBuffer     (const render::VertexSemantic semantic)const;
 
     const   int32_t         GetVertexOffset ()const;                        ///<取得顶点偏移(注意是顶点不是字节)
 

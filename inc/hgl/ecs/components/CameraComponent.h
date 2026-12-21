@@ -7,7 +7,7 @@
 #include<hgl/type/String.h>
 #include<hgl/scene/camera/Camera.h>
 
-namespace hgl::graph
+namespace hgl::render
 {
 }
 
@@ -77,11 +77,11 @@ namespace hgl::ecs
         scene::Camera camera_data;
 
         /// 解算结果（view/projection + 派生量），CPU 权威 —— 世界相机行的来源
-        graph::CameraInfo camera_info;
+        ::hgl::graph::CameraInfo camera_info;
 
         /// 解算用的视口（**全局**数据：随当前渲染目标而变）。相机不拥有它，
         /// 这里只是"本相机最近一次解算所用的视口"这一绑定。
-        const graph::ViewportInfo* viewport_info;
+        const render::ViewportInfo* viewport_info;
 
         // === 槽语义（唯一真源；`CameraInfoStorage` 做别名 + parity 断言）===
         // 相机 = **世界相机表里的一个槽 + 一个宿主**（宿主生命期 = 槽占用期），定稿见

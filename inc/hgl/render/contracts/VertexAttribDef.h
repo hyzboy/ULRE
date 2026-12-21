@@ -4,7 +4,7 @@
 #include <compare>
 #include <cstring>
 
-namespace hgl::graph
+namespace hgl::render
 {
 #pragma pack(push,1)
     enum class VertexSemantic:uint8

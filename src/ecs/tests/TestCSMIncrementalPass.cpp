@@ -41,7 +41,7 @@ static_assert(hgl::scene::kMainLightRowIndex == 0, "主方向光恒为 0 号行�
 #include <vector>
 
 #include<hgl/mtl/MtlIncludes.h>
-using namespace hgl::graph;
+using namespace hgl::render;
 using namespace hgl::vk;
 
 // 源码计数助手（Test 28）：verify_source_contracts 只能判「有没有」，判不了「有几条」——
@@ -2138,7 +2138,7 @@ int main(int argc, char** argv)
               true },
             { "MaterialRecipe.h", OS_TEXT("inc/hgl/mtl/MaterialRecipe.h"),
               "ToGLSLSamplerTypeName",
-              "ToGLSLSamplerTypeName 已于 2026-10-11 F-2 删除（0 调用）：GLSL 采样器类型名走 inc/hgl/graph/contracts/TextureSamplerTypeDef.h 的 GetSamplerTypeName",
+              "ToGLSLSamplerTypeName 已于 2026-10-11 F-2 删除（0 调用）：GLSL 采样器类型名走 inc/hgl/render/contracts/TextureSamplerTypeDef.h 的 GetSamplerTypeName",
               true },
             { "GlslModuleMetadata.h", OS_TEXT("inc/hgl/mtl/GlslModuleMetadata.h"),
               "GetNormalizedGlslModuleDependency",
@@ -2173,7 +2173,7 @@ int main(int argc, char** argv)
             { "MaterialRecipe.h", OS_TEXT("inc/hgl/mtl/MaterialRecipe.h"),
               "GLSLSamplerType",
               "材质侧的 6 项采样器类型枚举已于 2026-10-11 S3b 收敛掉：类型与名字表唯一真源 = "
-              "inc/hgl/graph/contracts/TextureSamplerTypeDef.h 的 SamplerType（两套枚举数值不同，会让哈希与名字映射各说一套）",
+              "inc/hgl/render/contracts/TextureSamplerTypeDef.h 的 SamplerType（两套枚举数值不同，会让哈希与名字映射各说一套）",
               true },
             { "MaterialRecipeFile.cpp", OS_TEXT("src/MtlData/MaterialRecipeFile.cpp"),
               "static_cast<GLSLSamplerType>",
@@ -3957,7 +3957,7 @@ int main(int argc, char** argv)
               true },
             { "CameraSystem.cpp", OS_TEXT("src/ecs/systems/tick/CameraSystem.cpp"),
               "::hgl::scene::GlobalSSBOType::CameraInfo",
-              "设备级 CameraInfo 行池已按 C1-3 整删（复活 = 多世界共用一份相机行）",
+              "设备级 ::hgl::graph::CameraInfo 行池已按 C1-3 整删（复活 = 多世界共用一份相机行）",
               true },
             { "GlobalAddresses.h", OS_TEXT("inc/hgl/scene/ubo/GlobalAddresses.h"),
               "addr_camera_info",
@@ -6882,11 +6882,11 @@ int main(int argc, char** argv)
               "T1：profile 侧缺 ambient_env 段物化槽" },
 
             { "EnvironmentManager.h", OS_TEXT("inc/hgl/scene/module/EnvironmentManager.h"),
-              "uint64_t GetAmbientEnvAddress(graph::EnvProfileID id);",
+              "uint64_t GetAmbientEnvAddress(render::EnvProfileID id);",
               "T1：profile 侧缺取址 API（世界表的地址来源）" },
 
             { "EnvironmentManager.cpp", OS_TEXT("src/Scene/module/EnvironmentManager.cpp"),
-              "EnvironmentManager::GetAmbientEnvAddress(graph::EnvProfileID id)",
+              "EnvironmentManager::GetAmbientEnvAddress(render::EnvProfileID id)",
               "T1：取址实现丢失（懒物化 + 取址 fail-fast）" },
 
             { "EnvironmentManager.cpp", OS_TEXT("src/Scene/module/EnvironmentManager.cpp"),

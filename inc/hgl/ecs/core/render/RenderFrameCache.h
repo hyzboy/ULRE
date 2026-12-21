@@ -24,7 +24,7 @@ namespace hgl::ecs
         std::vector<std::unique_ptr<RenderItem>> renderItems;
         ::hgl::UnorderedMap<ShaderProgramPipelineKey, std::unique_ptr<MaterialBatch>, ShaderProgramPipelineKeyHash> materialBatches;
         std::vector<MaterialBatch*> ordered_batches;    ///< 帧内排序复用缓冲（零逐帧堆分配）
-        const graph::CameraInfo* cameraInfo = nullptr;
+        const ::hgl::graph::CameraInfo* cameraInfo = nullptr;
         uint32_t renderableCount = 0;
 
         /// **世界内帧序列号**：每次渲染 pass 准备时，由世界统一调用 `BeginFrame()` 自增；

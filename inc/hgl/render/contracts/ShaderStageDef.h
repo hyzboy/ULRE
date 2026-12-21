@@ -2,7 +2,7 @@
 
 #include <vulkan/vulkan.h>
 
-namespace hgl::graph
+namespace hgl::render
 {
     enum class ShaderStage:uint32_t
     {

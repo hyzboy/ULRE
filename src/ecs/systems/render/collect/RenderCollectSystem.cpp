@@ -385,9 +385,9 @@ namespace hgl::ecs
         // 永久 pin；不接进 WorldRenderRunner（该处有源码钉禁止在此收割行池）。
         world->RenderData().CollectRetiredSSBORowPools();
 
-        // 本 pass 生效相机的 CameraInfo（离屏 pass = pass 相机，主帧 = 主相机）：
+        // 本 pass 生效相机的 ::hgl::graph::CameraInfo（离屏 pass = pass 相机，主帧 = 主相机）：
         // 每帧现取，**不缓存指针**——pass 之间相机会换（旧实现把指针缓存在安装期，pass 相机一上场就错）。
-        const graph::CameraInfo *cameraInfo = world->GetActiveCameraInfo();
+        const ::hgl::graph::CameraInfo *cameraInfo = world->GetActiveCameraInfo();
 
         if (!cameraInfo)
             return;

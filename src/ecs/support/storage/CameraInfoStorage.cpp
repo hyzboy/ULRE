@@ -29,11 +29,11 @@ namespace hgl::ecs
         // 行号完全由调用方算术划分（camera_slot × frame_slot）⇒ reserve_rows = 0，
         // 建后**整块预激活**，CommitRow 的行校验恒成立（写入不会被静默拒绝）。
         // 相机行只走 BDA，不经 recipe ssbo_id ⇒ 传 0。
-        if (!pool.Create(device, pool_name, sizeof(graph::CameraInfo), kRowCount, 0u, 0u))
+        if (!pool.Create(device, pool_name, sizeof(::hgl::graph::CameraInfo), kRowCount, 0u, 0u))
         {
             MLogErrorF(ECSStorage,"[CameraInfoStorage] pool creation failed: {} (row_bytes={} rows={})",
                       pool_name.c_str(),
-                      static_cast<uint32_t>(sizeof(graph::CameraInfo)),
+                      static_cast<uint32_t>(sizeof(::hgl::graph::CameraInfo)),
                       kRowCount);
             return false;
         }
@@ -152,7 +152,7 @@ namespace hgl::ecs
 
     bool CameraInfoStorage::WriteCameraRow(const uint32_t camera_slot,
                                            const uint32_t frame_slot,
-                                           const graph::CameraInfo &info)
+                                           const ::hgl::graph::CameraInfo &info)
     {
         (void)frame_slot;
         if (camera_slot >= kSlotCapacity)
@@ -165,17 +165,17 @@ namespace hgl::ecs
         const uint32_t row = CameraRow(camera_slot);
 
         void *dst = pool.RowCPU(row);
-        if (!dst || pool.GetRowBytes() < sizeof(graph::CameraInfo))
+        if (!dst || pool.GetRowBytes() < sizeof(::hgl::graph::CameraInfo))
         {
             MLogErrorF(ECSStorage,"[CameraInfoStorage] WriteCameraRow 取不到行内存：row={}", row);
             return false;
         }
 
-        std::memcpy(dst, &info, sizeof(graph::CameraInfo));
+        std::memcpy(dst, &info, sizeof(::hgl::graph::CameraInfo));
         return pool.CommitRow(row);
     }
 
-    const graph::CameraInfo *CameraInfoStorage::GetCameraRow(const uint32_t camera_slot,
+    const ::hgl::graph::CameraInfo *CameraInfoStorage::GetCameraRow(const uint32_t camera_slot,
                                                              const uint32_t frame_slot) const
     {
         (void)frame_slot;
@@ -184,6 +184,6 @@ namespace hgl::ecs
 
         const uint32_t row = CameraRow(camera_slot);
 
-        return static_cast<const graph::CameraInfo *>(pool.RowCPU(row));
+        return static_cast<const ::hgl::graph::CameraInfo *>(pool.RowCPU(row));
     }
 }//namespace hgl::ecs

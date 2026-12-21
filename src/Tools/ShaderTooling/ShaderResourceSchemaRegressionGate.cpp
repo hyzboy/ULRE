@@ -10,7 +10,7 @@ int main(const int argc, char **argv)
     // 在 ULRE_ENABLE_SHADER_PROGRAM_BUILD=0 构建里消费。
     if (argc == 3 && std::strcmp(argv[1], "emit-release-cache") == 0)
     {
-        if (!graph::InitShaderCompiler())
+        if (!render::InitShaderCompiler())
         {
             GLogError(
                 "[ShaderResourceSchemaRegressionGate] Failed to initialize GLSL compiler.");
@@ -76,7 +76,7 @@ int main(const int argc, char **argv)
     // 它与门禁共用同一张变体表，形状定义只有一份——覆盖检查与验证不可能互相漂移。
     if (std::strcmp(selected_group, "emit-fixed-mesh") == 0)
     {
-        if (!graph::InitShaderCompiler())
+        if (!render::InitShaderCompiler())
         {
             GLogError(
                 "[ShaderResourceSchemaRegressionGate] Failed to initialize GLSL compiler.");
@@ -93,7 +93,7 @@ int main(const int argc, char **argv)
         return 2;
     }
 
-    if (!graph::InitShaderCompiler())
+    if (!render::InitShaderCompiler())
     {
         GLogError(
             "[ShaderResourceSchemaRegressionGate] Failed to initialize GLSL compiler.");

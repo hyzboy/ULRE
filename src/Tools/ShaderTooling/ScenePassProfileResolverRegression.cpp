@@ -279,7 +279,7 @@ namespace
             OSString root;
             ~RestoreCompilerRoot()
             {
-                hgl::graph::CloseShaderCompiler();
+                hgl::render::CloseShaderCompiler();
                 const U8String utf8 = ToU8String(root);
                 if (!mtl::SetShaderIncludeRoot(reinterpret_cast<const char *>(utf8.c_str())))
                     GLogError(u8"Cannot restore shader include root");
@@ -290,11 +290,11 @@ namespace
             const AnsiString source = AnsiString("#version 460\n#include ") + include
                 + "\nlayout(location=0) out vec4 color;\n"
                   "void main() { color = FixtureValue(); }\n";
-            auto *spv = hgl::graph::CompileShader(
-                uint32(hgl::graph::ShaderStage::Fragment), source.c_str());
+            auto *spv = hgl::render::CompileShader(
+                uint32(hgl::render::ShaderStage::Fragment), source.c_str());
             const bool success = spv != nullptr;
             if (spv)
-                hgl::graph::FreeSPVData(spv);
+                hgl::render::FreeSPVData(spv);
             return Check(success == expected, include.c_str());
         };
         const AnsiString quoted_shared = "\"shared.glsl\"";
@@ -306,8 +306,8 @@ namespace
         const U8String fixture_utf8 = ToU8String(fixtures.root);
         if (!Check(mtl::SetShaderIncludeRoot(
                     reinterpret_cast<const char *>(fixture_utf8.c_str()))
-                && hgl::graph::InitShaderCompiler()
-                && hgl::graph::InitShaderCompiler(),
+                && hgl::render::InitShaderCompiler()
+                && hgl::render::InitShaderCompiler(),
                 "initialize root-only compiler idempotently"))
             return false;
         if (!compile("\"common/entry.glsl\"", true)
@@ -384,7 +384,7 @@ namespace
             mtl::ResolvedPassProfile resolved;
             if (!Check(mtl::ResolveMaterialFromRecipe(recipe, definition)
                     && mtl::ResolveScenePassProfileRequest(
-                        mtl::PassProfileID::Sky, hgl::graph::ShaderStage::Fragment,
+                        mtl::PassProfileID::Sky, hgl::render::ShaderStage::Fragment,
                         mtl::MakeSkyProfile(), request, diagnostic)
                     && mtl::AppendMaterialPassProfileRoots(definition, request)
                     && mtl::ResolvePassProfile(request, registry, resolved, diagnostic),
@@ -428,7 +428,7 @@ int main(int argc, char **argv)
     mtl::PassProfileRequest request;
     mtl::PassProfileValidationDiagnostic diagnostic{};
     if (!mtl::ResolveScenePassProfileRequest(
-            mtl::PassProfileID::ForwardUnlit, hgl::graph::ShaderStage::Fragment,
+            mtl::PassProfileID::ForwardUnlit, hgl::render::ShaderStage::Fragment,
             profile, request, diagnostic))
         return 2;
     if (request.profile_id != mtl::PassProfileID::ForwardUnlit
@@ -459,14 +459,14 @@ int main(int argc, char **argv)
     mtl::PassProfileRequest shadow_request;
     if (!mtl::ResolveScenePassProfileRequest(
             mtl::PassProfileID::ShadowCasterMasked,
-            hgl::graph::ShaderStage::Fragment, shadow_profile,
+            hgl::render::ShaderStage::Fragment, shadow_profile,
             shadow_request, diagnostic)
      || shadow_request.profile_id != mtl::PassProfileID::ShadowCasterMasked)
         return 11;
     mtl::PassProfileRequest opaque_request;
     if (!mtl::ResolveScenePassProfileRequest(
             mtl::PassProfileID::ShadowCasterOpaque,
-            hgl::graph::ShaderStage::Fragment,
+            hgl::render::ShaderStage::Fragment,
             mtl::MakeShadowCasterProfile(), opaque_request, diagnostic)
      || opaque_request.profile_id != mtl::PassProfileID::ShadowCasterOpaque)
         return 12;

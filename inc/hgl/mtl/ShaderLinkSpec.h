@@ -6,7 +6,7 @@ namespace hgl::mtl {}
 
 #include <hgl/CoreType.h>
 #include <hgl/asset/AssetAnnotation.h>
-#include <hgl/graph/contracts/ShaderStageDef.h>
+#include <hgl/render/contracts/ShaderStageDef.h>
 #include <hgl/mtl/ShaderStageKey.h>
 #include <hgl/mtl/ShaderProgramKey.h>
 
@@ -31,9 +31,9 @@ namespace hgl::mtl
 
         bool IsValid() const noexcept
         {
-            return mesh_stage.stage == graph::ShaderStage::Mesh
-                && fragment_stage.stage == graph::ShaderStage::Fragment
-                && (!has_task_stage || task_stage.stage == graph::ShaderStage::Task);
+            return mesh_stage.stage == render::ShaderStage::Mesh
+                && fragment_stage.stage == render::ShaderStage::Fragment
+                && (!has_task_stage || task_stage.stage == render::ShaderStage::Task);
         }
 
         ShaderProgramKey BuildKey() const noexcept

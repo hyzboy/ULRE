@@ -4,7 +4,7 @@
 #include <hgl/type/EnumUtil.h>
 #include <hgl/type/StrChar.h>
 
-namespace hgl::graph
+namespace hgl::render
 {
     enum class PrimitiveType:uint32
     {
@@ -74,4 +74,4 @@ namespace hgl::graph
         out_type=result;
         return true;
     }
-}//namespace hgl::graph
+}//namespace hgl::render

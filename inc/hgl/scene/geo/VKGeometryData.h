@@ -82,15 +82,15 @@ public:
 
     const   uint32_t        GetVertexCount  ()const{return vertex_count;}
     const   uint32_t        GetVertexAttribBufferCount     ()const;
-    const   int             GetVertexAttribBufferIndex     (const graph::VertexSemantic semantic)const;
+    const   int             GetVertexAttribBufferIndex     (const render::VertexSemantic semantic)const;
     const   GeometryVertexFormat &GetGeometryVertexFormat()const{return geometry_vertex_format;}
-            int             DeclareVertexAttribute(const graph::VertexSemantic semantic,const VkFormat format,const uint8_t vec_size=0,const uint32_t stride=0);
+            int             DeclareVertexAttribute(const render::VertexSemantic semantic,const VkFormat format,const uint8_t vec_size=0,const uint32_t stride=0);
             int             DeclareVertexAttribute(const vk::VertexInputFormat *vif);
 
             bool            CreateAllVertexAttribBuffers(const AnsiString &geometry_name="Geometry");     //根据 GeometryVertexFormat 创建所有 VertexAttribBuffer
 
             vk::VertexAttribBuffer *           GetVertexAttribBuffer          (const int index)const;
-            vk::VertexAttribBuffer *           GetVertexAttribBuffer          (const graph::VertexSemantic semantic)const;
+            vk::VertexAttribBuffer *           GetVertexAttribBuffer          (const render::VertexSemantic semantic)const;
 
             vk::VertexAttribBuffer *           InitVertexAttribBuffer         (const int vab_index,const void *data,const AnsiString &name="VAB");
 

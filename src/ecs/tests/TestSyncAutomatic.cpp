@@ -1,6 +1,6 @@
 #include<hgl/vk/SyncPlan.h>
 #include<hgl/log/Log.h>
-using namespace hgl::graph;
+using namespace hgl::render;
 
 namespace
 {

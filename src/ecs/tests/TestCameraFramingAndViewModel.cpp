@@ -13,7 +13,7 @@
 
 using namespace hgl;
 using namespace hgl::ecs;
-using namespace hgl::graph;
+using namespace hgl::render;
 
 namespace
 {

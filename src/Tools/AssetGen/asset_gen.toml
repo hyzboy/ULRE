@@ -99,10 +99,10 @@ extern_include = "hgl/mtl/VertexShaderNodeConfig.h"
 # （`stricmp` 能救 `triangles`，救不了 `line_strip`），所以这里只转发。
 [[enum]]
 name           = "PrimitiveType"
-fq             = "hgl::graph::PrimitiveType"
-extern_from    = "hgl::graph::ParsePrimitiveTypeName"
-extern_to      = "hgl::graph::GetPrimitiveTypeName"
-extern_include = "hgl/graph/contracts/PrimitiveType.h"
+fq             = "hgl::render::PrimitiveType"
+extern_from    = "hgl::render::ParsePrimitiveTypeName"
+extern_to      = "hgl::render::GetPrimitiveTypeName"
+extern_include = "hgl/render/contracts/PrimitiveType.h"
 
 # `PrimitiveVariantPurpose` 的 TOML 拼写是蛇形（`depth_only` / `shadow_caster`），
 # 名字↔值真源在 `PrimitiveAssetSpec.h` 末尾的 `HGL_ENUM_BEGIN` 登记块。

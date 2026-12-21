@@ -103,7 +103,7 @@ namespace hgl::mtl
         MeshShaderMode mesh_shader_mode = MeshShaderMode::VertexPassthrough;
         uint32 mesh_max_invocations = 0;
 
-        hgl::graph::PrimitiveType primitive_type = hgl::graph::PrimitiveType::Triangles;
+        hgl::render::PrimitiveType primitive_type = hgl::render::PrimitiveType::Triangles;
 
         // Phase 3: resource manifest
         ShaderCodeResourceManifest manifest;

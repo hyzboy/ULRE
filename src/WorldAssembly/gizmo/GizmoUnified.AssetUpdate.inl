@@ -2,7 +2,7 @@
 // CommitTransformChanges and UpdateRotateViewRingFacingToCamera are promoted here
 // from the deleted GizmoController.Update.Commit.inl.
 
-static void UpdateRotateViewRingFacingToCamera(GizmoECS *gizmo, const graph::CameraInfo *camera_info)
+static void UpdateRotateViewRingFacingToCamera(GizmoECS *gizmo, const ::hgl::graph::CameraInfo *camera_info)
 {
     if (!gizmo || !gizmo->rotate_mode.aux_transform.IsValid() || !camera_info)
         return;

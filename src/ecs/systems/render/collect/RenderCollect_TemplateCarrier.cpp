@@ -111,14 +111,14 @@ namespace hgl::ecs
                 continue;
             }
 
-            graph::PrimitiveType primitive_type;
+            render::PrimitiveType primitive_type;
             const scene::GeometryVertexFormat *vertex_format = grp_desc.vertex_format;
             if (!ResolveTemplateGroupBuildInputs(
                     world, grp_desc.slot_geometry, vertex_format))
                 GetPrimitiveProgramBuildInputs(entity, primitive_type, vertex_format);
             bool use_meshlet_task_pipeline = false;
             if (!shadow_pass
-                && grp_desc.primitive_type == graph::PrimitiveType::Triangles)
+                && grp_desc.primitive_type == render::PrimitiveType::Triangles)
                 use_meshlet_task_pipeline = grp_desc.HasCompleteMeshletData();
             const bool complement_dither = !shadow_pass
                 && ((model_ref && model_ref->crossfade_dither_active)

@@ -37,9 +37,9 @@ namespace gate
             else
             {
                 const scene::GeometryVertexFormat geometry{
-                    {graph::VertexSemantic::Position, VF_V3F},
-                    {graph::VertexSemantic::TexCoord, VF_V2F},
-                    {graph::VertexSemantic::Normal, VF_V3F}
+                    {render::VertexSemantic::Position, VF_V3F},
+                    {render::VertexSemantic::TexCoord, VF_V2F},
+                    {render::VertexSemantic::Normal, VF_V3F}
                 };
                 const auto build = [&](
                     const mtl::ShaderProgramPurpose purpose,
@@ -72,7 +72,7 @@ namespace gate
                         : mtl::MakeIdentityForwardLitProfile();
                     mtl::PassProfileValidationDiagnostic template_diagnostic{};
                     if (!mtl::ResolveScenePassProfileRequest(
-                            profile_id, hgl::graph::ShaderStage::Fragment,
+                            profile_id, hgl::render::ShaderStage::Fragment,
                             profile, request.render_template_request,
                             template_diagnostic))
                     {
@@ -194,14 +194,14 @@ namespace gate
                     {
                         if (!ctx || !ctx->has_fragment())
                             return {};
-                        const auto *stage = ctx->GetStageShader(graph::ShaderStage::Fragment);
+                        const auto *stage = ctx->GetStageShader(render::ShaderStage::Fragment);
                         return stage ? stage->GetFinalGLSL() : std::string{};
                     };
                     const auto safe_ms = [](const mtl::ShaderBuildContext *ctx) -> std::string
                     {
                         if (!ctx || !ctx->has_mesh())
                             return {};
-                        const auto *stage = ctx->GetStageShader(graph::ShaderStage::Mesh);
+                        const auto *stage = ctx->GetStageShader(render::ShaderStage::Mesh);
                         return stage ? stage->GetFinalGLSL() : std::string{};
                     };
 
@@ -214,7 +214,7 @@ namespace gate
                     // 结构化断言：opaque 必有 Fragment（强检查）；
                     // depth/masked/dither 变体仅当 has_fragment() 时检查内容，
                     // 否则跳过对应子项（避免解引用悬挂指针 + 假阳性）。
-                    const auto has = [](const mtl::ShaderBuildContext *ctx, graph::ShaderStage s)
+                    const auto has = [](const mtl::ShaderBuildContext *ctx, render::ShaderStage s)
                     { return ctx && (ctx->GetShaderStage() & uint32_t(s)); };
                     const auto lacks = [](std::string_view src, const char *needle)
                     { return src.find(needle) == std::string::npos; };
@@ -228,7 +228,7 @@ namespace gate
                      || contains(opaque_fs, "ULRE_OUTPUT_CONTRACT"))
                         mismatch = true;
                     // depth：DepthOnly，期望无 Fragment 输出相关符号（若有 Fragment 才查）
-                    if (has(depth.get(), graph::ShaderStage::Fragment))
+                    if (has(depth.get(), render::ShaderStage::Fragment))
                     {
                         if (contains(depth_fs, "outColor")
                          || contains(depth_fs, "WriteMaterialOutput(")
@@ -237,12 +237,12 @@ namespace gate
                             mismatch = true;
                     }
                     // depth：DepthOnly 的 mesh 源不应含 fragDataIndexID（depth 无需 data index）
-                    if (has(depth.get(), graph::ShaderStage::Mesh)
+                    if (has(depth.get(), render::ShaderStage::Mesh)
                      && contains(depth_ms, "fragDataIndexID"))
                         mismatch = true;
                     // masked_depth：alpha test，固定主着色器必须真的走覆盖判定
                     // 通路（EvalAlpha + HGLApplyAlpha），且不得引入光照合成。
-                    if (has(masked_depth.get(), graph::ShaderStage::Fragment)
+                    if (has(masked_depth.get(), render::ShaderStage::Fragment)
                      && (lacks(masked_depth_fs, "EvalAlpha(")
                       || lacks(masked_depth_fs, "HGLApplyAlpha(")
                       || contains(masked_depth_fs, "EvalLighting(")))
@@ -256,12 +256,12 @@ namespace gate
                             == std::string::npos)
                         mismatch = true;
                     // masked_depth：mesh 源不应含 fragWorldPos（depth 无需世界坐标输出）
-                    if (has(masked_depth.get(), graph::ShaderStage::Mesh)
+                    if (has(masked_depth.get(), render::ShaderStage::Mesh)
                      && contains(masked_depth_ms, "fragWorldPos"))
                         mismatch = true;
                     // dither_shadow：dither 与 alpha test 共用同一份 masked 主着色器，
                     // 区别只在 options —— 必须是 HGL_ALPHA_DITHER（而非 ALPHA_TEST）。
-                    if (has(dither_shadow.get(), graph::ShaderStage::Fragment)
+                    if (has(dither_shadow.get(), render::ShaderStage::Fragment)
                      && (lacks(dither_shadow_fs, "HGLApplyAlpha(")
                       || contains(dither_shadow_fs, "EvalLighting(")))
                         mismatch = true;
@@ -428,13 +428,13 @@ namespace gate
         else
         {
             const scene::GeometryVertexFormat lit_geometry{
-                {graph::VertexSemantic::Position, VF_V3F},
-                {graph::VertexSemantic::TexCoord, VF_V2F},
-                {graph::VertexSemantic::Normal, VF_V3F}
+                {render::VertexSemantic::Position, VF_V3F},
+                {render::VertexSemantic::TexCoord, VF_V2F},
+                {render::VertexSemantic::Normal, VF_V3F}
             };
             const scene::GeometryVertexFormat unlit_geometry{
-                {graph::VertexSemantic::Position, VF_V2F},
-                {graph::VertexSemantic::TexCoord, VF_V2F}
+                {render::VertexSemantic::Position, VF_V2F},
+                {render::VertexSemantic::TexCoord, VF_V2F}
             };
             const auto build = [](
                 const mtl::ResolvedMaterial &definition,
@@ -448,7 +448,7 @@ namespace gate
                 request.defer_finalize = true;
                 mtl::PassProfileValidationDiagnostic template_diagnostic{};
                 if (!mtl::ResolveScenePassProfileRequest(
-                        profile_id, hgl::graph::ShaderStage::Fragment,
+                        profile_id, hgl::render::ShaderStage::Fragment,
                         scene_profile, request.render_template_request,
                         template_diagnostic)
                  || !mtl::AppendMaterialPassProfileRoots(
@@ -483,10 +483,10 @@ namespace gate
             {
                 const std::string &lit_fs =
                     lit_build->GetStageShader(
-                        graph::ShaderStage::Fragment)->GetFinalGLSL();
+                        render::ShaderStage::Fragment)->GetFinalGLSL();
                 const std::string &unlit_fs =
                     unlit_build->GetStageShader(
-                        graph::ShaderStage::Fragment)->GetFinalGLSL();
+                        render::ShaderStage::Fragment)->GetFinalGLSL();
                 if (lit_fs.find(
                         "#include \"module/provider/lighting_model/lighting_model_pbr.glsl\"")
                         == std::string::npos
@@ -612,7 +612,7 @@ namespace gate
         result.name = "Z.material-bda-fixed-bindings";
         const mtl::StageSPVCompilerInput compiler_input{
             "MaterialPrivateDataMaterial",
-            graph::PrimitiveType::Triangles
+            render::PrimitiveType::Triangles
         };
 
         const std::string root_bindings =
@@ -659,7 +659,7 @@ namespace gate
         }
 
         const mtl::ShaderCreateInfo *fragment =
-            build_spec->GetStageShader(graph::ShaderStage::Fragment);
+            build_spec->GetStageShader(render::ShaderStage::Fragment);
         if (!fragment)
         {
             result.diagnostics.emplace_back("material compiler did not produce a fragment stage");
@@ -766,9 +766,9 @@ namespace gate
         mtl::ResolvedMaterial texture_definition{};
         texture_definition.domain_name = "MaterialTextureReferenceOnly";
         texture_definition.texture_declarations.push_back(
-            {"base_color", graph::SamplerType::Sampler2D, true});
+            {"base_color", render::SamplerType::Sampler2D, true});
         texture_definition.texture_declarations.push_back(
-            {"normal", graph::SamplerType::Sampler2DArray, false});
+            {"normal", render::SamplerType::Sampler2DArray, false});
         texture_definition.vertex_varying.emit_data_index_id = false;
 
         const std::string texture_frag_source =
@@ -779,7 +779,7 @@ namespace gate
 
         mtl::StageSPVCompilerInput texture_compiler_input{
             "MaterialTextureReferenceOnly",
-            graph::PrimitiveType::Triangles};
+            render::PrimitiveType::Triangles};
         mtl::StageSPVCompileConfig texture_config{};
         texture_config.material_private_data = ::hgl::scene::GlobalSSBOType::PBRSurface;
         texture_config.material_definition = &texture_definition;
@@ -815,7 +815,7 @@ namespace gate
             }
 
             const mtl::ShaderCreateInfo *texture_fragment =
-                texture_build_spec->GetStageShader(graph::ShaderStage::Fragment);
+                texture_build_spec->GetStageShader(render::ShaderStage::Fragment);
             if (!texture_fragment)
             {
                 result.diagnostics.emplace_back(
@@ -860,7 +860,7 @@ namespace gate
 
         mtl::StageSPVCompilerInput vertex_color_compiler_input{
             "MaterialPayloadFreeVertexColor",
-            graph::PrimitiveType::Triangles};
+            render::PrimitiveType::Triangles};
         mtl::StageSPVCompileConfig vertex_color_config{};
         vertex_color_config.material_private_data = ::hgl::scene::GlobalSSBOType::PBRSurface;
         vertex_color_config.material_definition = &vertex_color_definition;
@@ -886,7 +886,7 @@ namespace gate
                     "no-texture vertex-color material reported a payload row requirement");
 
             const mtl::ShaderCreateInfo *vertex_color_fragment =
-                vertex_color_build_spec->GetStageShader(graph::ShaderStage::Fragment);
+                vertex_color_build_spec->GetStageShader(render::ShaderStage::Fragment);
             if (!vertex_color_fragment)
             {
                 result.diagnostics.emplace_back(
@@ -920,7 +920,7 @@ namespace gate
 
         mtl::StageSPVCompilerInput pbr_compiler_input{
             "MaterialPayloadDeclaredNoTexture",
-            graph::PrimitiveType::Triangles};
+            render::PrimitiveType::Triangles};
         mtl::StageSPVCompileConfig pbr_config{};
         pbr_config.material_private_data = ::hgl::scene::GlobalSSBOType::PBRSurface;
         pbr_config.material_definition = &pbr_definition;
@@ -1104,7 +1104,7 @@ namespace gate
         // mesh 阶段注入 L2W_SET/L2W_BINDING（该注入路径已删除，本用例钉住不许复活）。
         const mtl::StageSPVCompilerInput compiler_input{
             "BindingMacroSingleSourceMaterial",
-            graph::PrimitiveType::Triangles
+            render::PrimitiveType::Triangles
         };
 
         static const char kMeshSource[] =
@@ -1145,7 +1145,7 @@ namespace gate
             "#define COLOR_PALETTE_SET",
         };
 
-        const mtl::ShaderCreateInfo *mesh = build_spec->GetStageShader(graph::ShaderStage::Mesh);
+        const mtl::ShaderCreateInfo *mesh = build_spec->GetStageShader(render::ShaderStage::Mesh);
         if (!mesh)
         {
             result.diagnostics.emplace_back("did not produce a mesh stage");
@@ -1280,7 +1280,7 @@ namespace gate
 
             // ── ② 片段阶段必须有 SPV，且必须真的吃 generated/frag_options.glsl ──
             const mtl::ShaderCreateInfo *dom_fs = domain_built->has_fragment()
-                ? domain_built->GetStageShader(graph::ShaderStage::Fragment) : nullptr;
+                ? domain_built->GetStageShader(render::ShaderStage::Fragment) : nullptr;
             if (!dom_fs)
             {
                 result.diagnostics.emplace_back(label + ": fragment stage missing");
@@ -1303,9 +1303,9 @@ namespace gate
 
             hgl::ValueArray<uint8_t> dom_storage;
             ShaderFlatView dom_view{};
-            if (!graph::ReflectSPVData(
+            if (!render::ReflectSPVData(
                     dom_fs->GetSPVData(), dom_fs->GetSPVSize(),
-                    uint32_t(graph::ShaderStage::Fragment), "main", dom_storage, dom_view))
+                    uint32_t(render::ShaderStage::Fragment), "main", dom_storage, dom_view))
             {
                 result.diagnostics.emplace_back(label + ": domain reflection failed");
                 continue;
@@ -1499,10 +1499,10 @@ namespace gate
                                   " mesh_spv=%d frag_spv=%d)",
                                   cold_ctx->HasProgramLink() ? 1 : 0,
                                   cold_ctx->HasProgramArtifactMetadata() ? 1 : 0,
-                                  cold_ctx->GetStageShader(graph::ShaderStage::Mesh)
-                                      && cold_ctx->GetStageShader(graph::ShaderStage::Mesh)->HasSPVData() ? 1 : 0,
-                                  cold_ctx->GetStageShader(graph::ShaderStage::Fragment)
-                                      && cold_ctx->GetStageShader(graph::ShaderStage::Fragment)->HasSPVData() ? 1 : 0);
+                                  cold_ctx->GetStageShader(render::ShaderStage::Mesh)
+                                      && cold_ctx->GetStageShader(render::ShaderStage::Mesh)->HasSPVData() ? 1 : 0,
+                                  cold_ctx->GetStageShader(render::ShaderStage::Fragment)
+                                      && cold_ctx->GetStageShader(render::ShaderStage::Fragment)->HasSPVData() ? 1 : 0);
                     result.diagnostics.emplace_back(label + detail);
                     continue;
                 }
@@ -1510,9 +1510,9 @@ namespace gate
             }
 
             const mtl::ShaderCreateInfo *cold_fs =
-                cold_ctx->GetStageShader(graph::ShaderStage::Fragment);
+                cold_ctx->GetStageShader(render::ShaderStage::Fragment);
             const mtl::ShaderCreateInfo *cold_ms =
-                cold_ctx->GetStageShader(graph::ShaderStage::Mesh);
+                cold_ctx->GetStageShader(render::ShaderStage::Mesh);
             if (!cold_fs || !cold_fs->HasSPVData() || !cold_ms || !cold_ms->HasSPVData())
             {
                 result.diagnostics.emplace_back(label + ": cold build produced no SPIR-V");
@@ -1567,9 +1567,9 @@ namespace gate
             }
 
             const mtl::ShaderCreateInfo *warm_fs =
-                warm_ctx->GetStageShader(graph::ShaderStage::Fragment);
+                warm_ctx->GetStageShader(render::ShaderStage::Fragment);
             const mtl::ShaderCreateInfo *warm_ms =
-                warm_ctx->GetStageShader(graph::ShaderStage::Mesh);
+                warm_ctx->GetStageShader(render::ShaderStage::Mesh);
             if (!warm_fs || !warm_fs->HasSPVData() || !warm_ms || !warm_ms->HasSPVData())
             {
                 result.diagnostics.emplace_back(label + ": warm build produced no SPIR-V");
@@ -1664,7 +1664,7 @@ namespace gate
                          !iter_ec && it != end; it.increment(iter_ec))
                     {
                         if (it->path().extension()
-                            != mtl::GetShaderArtifactStageSourceExtension(graph::ShaderStage::Fragment))
+                            != mtl::GetShaderArtifactStageSourceExtension(render::ShaderStage::Fragment))
                             continue;
 
                         found_frag_source = true;

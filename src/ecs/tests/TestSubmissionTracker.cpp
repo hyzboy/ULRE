@@ -18,13 +18,13 @@
 #include<hgl/time/Time.h>
 
 #include <utility>
-using namespace hgl::graph;
+using namespace hgl::render;
 
 
 
 using namespace hgl::scene;
 using namespace hgl::vk;
-using hgl::AnsiString;      // VKDeviceClose.h 内的字段类型（声明在 namespace hgl 而非 hgl::graph）
+using hgl::AnsiString;      // VKDeviceClose.h 内的字段类型（声明在 namespace hgl 而非 hgl::render）
 
 namespace{
 

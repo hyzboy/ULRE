@@ -31,7 +31,7 @@
 #include <vector>
 
 #include<hgl/mtl/MtlIncludes.h>
-using namespace hgl::graph;
+using namespace hgl::render;
 
 using namespace hgl;
 using namespace hgl::scene;
@@ -303,19 +303,19 @@ namespace
                     ? fixture.position_format_override
                     : (fixture.vec2_position ? VF_V2F : VF_V3F);
             if (!geometry.Add(
-                    graph::VertexSemantic::Position,
+                    render::VertexSemantic::Position,
                     position_format,
                     0, 0))
                 return nullptr;
             const bool requires_ntb =
                 definition.ntb_module_name && definition.ntb_module_name[0];
             if (requires_ntb
-             && (!geometry.Add(graph::VertexSemantic::TexCoord, VF_V2F, 0, 0)
-              || !geometry.Add(graph::VertexSemantic::Normal, VF_V3F, 0, 0)))
+             && (!geometry.Add(render::VertexSemantic::TexCoord, VF_V2F, 0, 0)
+              || !geometry.Add(render::VertexSemantic::Normal, VF_V3F, 0, 0)))
                 return nullptr;
             if (fixture.include_normal
              && !requires_ntb
-             && !geometry.Add(graph::VertexSemantic::Normal, VF_V3F, 0, 0))
+             && !geometry.Add(render::VertexSemantic::Normal, VF_V3F, 0, 0))
                 return nullptr;
         }
 
@@ -407,7 +407,7 @@ namespace
         }
 
         const mtl::ShaderCreateInfo *generated_mesh =
-            generated->GetStageShader(graph::ShaderStage::Mesh);
+            generated->GetStageShader(render::ShaderStage::Mesh);
         if (!generated_mesh || generated_mesh->GetFinalGLSL().empty())
         {
             GLogError(
@@ -431,7 +431,7 @@ namespace
         }
 
         const mtl::ShaderCreateInfo *fixed_mesh =
-            fixed->GetStageShader(graph::ShaderStage::Mesh);
+            fixed->GetStageShader(render::ShaderStage::Mesh);
         if (!fixed_mesh)
         {
             GLogError(
@@ -575,17 +575,17 @@ namespace
         // 固定源的不变量与键单源校验。
         bool valid = VerifyFixedMeshStage(
             fixture.name,
-            context->GetStageShader(graph::ShaderStage::Mesh),
+            context->GetStageShader(render::ShaderStage::Mesh),
             link.mesh_stage);
         valid = VerifyFixedFragmentStage(
             fixture.name,
-            context->GetStageShader(graph::ShaderStage::Fragment),
+            context->GetStageShader(render::ShaderStage::Fragment),
             link.fragment_stage) && valid;
 
         const mtl::ShaderProgramArtifactMetadata &metadata =
             context->GetProgramArtifactMetadata();
-        const auto *mesh = context->GetStageShader(graph::ShaderStage::Mesh);
-        const auto *fragment = context->GetStageShader(graph::ShaderStage::Fragment);
+        const auto *mesh = context->GetStageShader(render::ShaderStage::Mesh);
+        const auto *fragment = context->GetStageShader(render::ShaderStage::Fragment);
         GLogInfo(
             "[ShaderDocumentProductionRegression] fixture=%s mesh_shape=%s source=fixed",
             fixture.name,
@@ -653,7 +653,7 @@ namespace
         }
 
         scene::GeometryVertexFormat geometry;
-        if (!geometry.Add(graph::VertexSemantic::Position, VF_V3F, 0, 0))
+        if (!geometry.Add(render::VertexSemantic::Position, VF_V3F, 0, 0))
             return false;
 
         const hgl::filesystem::Path cache_root =
@@ -730,7 +730,7 @@ namespace
         }
 
         const mtl::ShaderCreateInfo *mesh =
-            second->GetStageShader(graph::ShaderStage::Mesh);
+            second->GetStageShader(render::ShaderStage::Mesh);
         const uint64 mesh_source_digest = mtl::ComputeGeneratedStageSourceDigest(
             mesh->GetFinalGLSL().data(), mesh->GetFinalGLSL().size());
         if (!store.SaveStageSPV(
@@ -1141,7 +1141,7 @@ int main(const int argc, char **argv)
     // dump-keys 只取 stage 键（不编译 SPV），跳过探针以保持与编译器版本无关。
     if (!options.dump_keys_path)
     {
-        if (!graph::InitShaderCompiler())
+        if (!render::InitShaderCompiler())
         {
             GLogError(
                 "[ShaderDocumentProductionRegression] failed to initialize GLSL "

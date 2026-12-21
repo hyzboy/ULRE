@@ -20,10 +20,7 @@ namespace hgl::scene
 
 namespace hgl
 {
-    namespace graph
-    {
-        struct CameraInfo;
-    }
+    namespace graph { struct CameraInfo; }
 }
 
 namespace hgl::ecs
@@ -39,7 +36,7 @@ namespace hgl::ecs
 
     private:
         ECSContext* world = nullptr;
-        const graph::CameraInfo* camera_info = nullptr;
+        const ::hgl::graph::CameraInfo* camera_info = nullptr;
         vk::Device* device = nullptr;
         math::Frustum frustum;
         // 2026-10-10（审计 §1.1）：`prepared_frame_index` 已删除 —— 它只被"读一次再写回"、

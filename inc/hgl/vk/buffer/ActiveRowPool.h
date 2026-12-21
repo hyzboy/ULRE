@@ -574,7 +574,7 @@ public:
     /**
      * 把行号空间 [0, row_capacity) 全部置为 Active。
      *
-     * 用于**行空间完全由调用方静态划分**的池（如 CameraInfo：相机 × 帧槽）。
+     * 用于**行空间完全由调用方静态划分**的池（如 ::hgl::graph::CameraInfo：相机 × 帧槽）。
      * 目的：CommitRow 的行校验恒成立；行号只由调用方算术决定，不依赖
      * Acquire/Release —— Acquire 优先复用 idle 列表，行号并不保证连续。
      *

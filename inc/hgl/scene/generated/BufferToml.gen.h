@@ -9,7 +9,7 @@
 #pragma once
 
 #include <toml.hpp>
-#include <hgl/graph/contracts/ViewportInfo.h>
+#include <hgl/render/contracts/ViewportInfo.h>
 #include <hgl/scene/ssbo/ClusterCutParams.h>
 #include <hgl/scene/ssbo/ClusterRows.h>
 #include <hgl/scene/ssbo/ClusterSelectionRows.h>

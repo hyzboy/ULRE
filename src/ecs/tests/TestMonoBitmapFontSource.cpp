@@ -2,7 +2,7 @@
 #include <hgl/scene/font/FontSource.h>
 #include <hgl/scene/font/FontSourceRegistry.h>
 #include <hgl/log/Log.h>
-using namespace hgl::graph;
+using namespace hgl::render;
 using namespace hgl::vk;
 
 using namespace hgl;

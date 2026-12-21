@@ -4,7 +4,7 @@
 
 #include<hgl/mtl/MtlIncludes.h>
 
-#include <hgl/graph/contracts/ShaderBufferContract.h>
+#include <hgl/render/contracts/ShaderBufferContract.h>
 #include <cstddef>
 
 namespace hgl::mtl

@@ -24,7 +24,7 @@
 #include <hgl/math/Vector.h>
 #include <hgl/time/Time.h>
 #include <hgl/type/ValueArray.h>
-using namespace hgl::graph;
+using namespace hgl::render;
 using namespace hgl::vk;
 
 namespace

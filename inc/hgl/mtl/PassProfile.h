@@ -2,7 +2,7 @@
 
 #include<hgl/mtl/MtlIncludes.h>
 
-#include <hgl/graph/contracts/ShaderStageDef.h>
+#include <hgl/render/contracts/ShaderStageDef.h>
 #include <hgl/type/String.h>
 #include <hgl/util/hash/FNV1a.h>
 
@@ -88,7 +88,7 @@ namespace hgl::mtl
     struct PassProfileRequest
     {
         PassProfileID profile_id = PassProfileID::Unknown;
-        graph::ShaderStage stage = graph::ShaderStage::Fragment;
+        render::ShaderStage stage = render::ShaderStage::Fragment;
         uint32 profile_version = 0;
         PassProfileModuleRoot module_roots[
             MaxPassProfileModuleRoots]{};
@@ -114,7 +114,7 @@ namespace hgl::mtl
     {
         PassProfileID id = PassProfileID::Unknown;
         const char *name = nullptr;
-        graph::ShaderStage stage = graph::ShaderStage::Fragment;
+        render::ShaderStage stage = render::ShaderStage::Fragment;
         uint32 version = 0;
 
         /// slots 的数组顺序即 fragment 模块的 #include 排列顺序，领域主着色器

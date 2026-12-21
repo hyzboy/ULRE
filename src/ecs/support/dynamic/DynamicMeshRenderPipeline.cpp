@@ -271,7 +271,7 @@ namespace hgl::ecs
 
         MaterialBuildRequest request{};
         request.recipe = recipe;
-        request.primitive_type = graph::PrimitiveType::Triangles;
+        request.primitive_type = render::PrimitiveType::Triangles;
         request.geometry_vertex_format = &gvf;
         request.shader_program_purpose = ShaderProgramPurpose::ForwardColor;
 

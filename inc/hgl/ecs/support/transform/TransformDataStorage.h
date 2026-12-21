@@ -15,17 +15,14 @@
 #include <unordered_map>
 #include <vector>
 
-namespace hgl::graph
+namespace hgl::render
 {
 struct ViewportInfo;
 }
 
 namespace hgl
 {
-    namespace graph
-    {
-        struct CameraInfo;
-    }
+    namespace graph { struct CameraInfo; }
     namespace graphics
     {
     }
@@ -101,8 +98,8 @@ namespace hgl
                 float diameter = 160.0f;
                 float reference_world_diameter = 1.0f;
                 float min_scale = 0.01f;
-                const hgl::graph::CameraInfo   *camera_info = nullptr;
-                const hgl::graph::ViewportInfo *viewport_info = nullptr;
+                const ::hgl::graph::CameraInfo   *camera_info = nullptr;
+                const hgl::render::ViewportInfo *viewport_info = nullptr;
             };
 
             /// 表现层状态（fixed-pixel 缩放）改**稀疏侧表**：只有被 gizmo 配置过的行才占位

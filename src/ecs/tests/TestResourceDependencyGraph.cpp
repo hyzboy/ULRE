@@ -34,7 +34,7 @@
 #include <hgl/log/Logger.h>
 #include <hgl/thread/Thread.h>
 #include <hgl/time/Time.h>
-using namespace hgl::graph;
+using namespace hgl::render;
 using namespace hgl::vk;
 
 using namespace hgl;

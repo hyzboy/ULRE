@@ -54,7 +54,7 @@
 
 #include "../Shared/FrameDigest.h"   // 帧摘要（自检判据共用件）
 using namespace hgl::app;
-using namespace hgl::graph;
+using namespace hgl::render;
 using namespace hgl::vk;
 using namespace hgl::mtl;
 

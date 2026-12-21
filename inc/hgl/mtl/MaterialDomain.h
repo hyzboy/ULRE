@@ -2,8 +2,8 @@
 
 #include<hgl/mtl/MtlIncludes.h>
 
-#include <hgl/graph/contracts/TextureSamplerTypeDef.h>
-#include <hgl/graph/contracts/VertexAttribDef.h>
+#include <hgl/render/contracts/TextureSamplerTypeDef.h>
+#include <hgl/render/contracts/VertexAttribDef.h>
 #include <hgl/scene/ssbo/SSBOTypes.h>
 #include <hgl/mtl/GlslModule.h>
 #include <hgl/mtl/MeshShaderMode.h>
@@ -213,7 +213,7 @@ namespace hgl::mtl
         // 而布局差异会让 layout_hash 分叉、合批失效。
         //
         // 资产可以省略这三个键（解析层按契约兜底）；显式写了不同值 ⇒ 校验失败。
-        graph::SamplerType sampler;              // GLSL 采样器种类（唯一真源 TextureSamplerTypeDef.h）
+        render::SamplerType sampler;              // GLSL 采样器种类（唯一真源 TextureSamplerTypeDef.h）
         bool        binding_required;     // true = 运行时必须绑定（缺失 = 显式错误）
         uint32_t    channels;             // 0 = 由纹素格式决定；2 = 双通道法线(XY)
     };
@@ -381,7 +381,7 @@ namespace hgl::mtl
     const char *GetMaterialDomainReferenceNtb(MaterialDomain domain) noexcept;
 
     // 顶点语义 → 契约 bitmask 位。
-    inline constexpr uint32 MaterialDomainSemanticBit(graph::VertexSemantic semantic) noexcept
+    inline constexpr uint32 MaterialDomainSemanticBit(render::VertexSemantic semantic) noexcept
     {
         return 1u << static_cast<uint32>(semantic);
     }

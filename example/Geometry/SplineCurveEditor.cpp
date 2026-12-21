@@ -48,7 +48,7 @@
 
 using namespace hgl;
 using namespace hgl::app;
-using namespace hgl::graph;
+using namespace hgl::render;
 using namespace hgl::vk;
 using namespace hgl::mtl;
 using namespace hgl::ecs;

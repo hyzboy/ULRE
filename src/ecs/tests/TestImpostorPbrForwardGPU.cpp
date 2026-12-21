@@ -88,15 +88,15 @@ namespace
             0,1, 1,1, 1,0, 0,1, 1,0, 0,0
         };
         const GeometryVertexFormat format{
-            {graph::VertexSemantic::Position, VF_V3F},
-            {graph::VertexSemantic::Normal,   VF_V3F},
-            {graph::VertexSemantic::TexCoord, VF_V2F},
+            {render::VertexSemantic::Position, VF_V3F},
+            {render::VertexSemantic::Normal,   VF_V3F},
+            {render::VertexSemantic::TexCoord, VF_V2F},
         };
         GeometryCreater creater(device, format, buffer_manager);
         if (!creater.Init(AnsiString(name), 6u)
-         || !creater.WriteVertexAttribBuffer(graph::VertexSemantic::Position, VF_V3F, positions)
-         || !creater.WriteVertexAttribBuffer(graph::VertexSemantic::Normal, VF_V3F, normals)
-         || !creater.WriteVertexAttribBuffer(graph::VertexSemantic::TexCoord, VF_V2F, uvs))
+         || !creater.WriteVertexAttribBuffer(render::VertexSemantic::Position, VF_V3F, positions)
+         || !creater.WriteVertexAttribBuffer(render::VertexSemantic::Normal, VF_V3F, normals)
+         || !creater.WriteVertexAttribBuffer(render::VertexSemantic::TexCoord, VF_V2F, uvs))
             return nullptr;
         Geometry *geometry = creater.Create();
         if (!geometry)
@@ -509,7 +509,7 @@ namespace
 
         SetMainLight(light, glm::vec3(0.0f, 1.0f, 0.0f), 2.0f, 1.0f, 1.0f, 1.0f);
         if (auto *env = graphics->GetEnvironmentManager())
-            env->SetAmbientProvider(graph::kEnvProfileDefault, "ambient_light_none");
+            env->SetAmbientProvider(render::kEnvProfileDefault, "ambient_light_none");
 
         // Planar path: depth = 0 proxy plane; color follows scene light.
         ImpostorBillboardBatch planar_batch(graphics, pipeline, planar_snapshot, "PbrPlanarBatch", 1u);
@@ -634,7 +634,7 @@ namespace
         // Ambient environment change: sky ambient raises PBR, FixedColor unchanged.
         SetMainLight(light, glm::vec3(0.0f, 1.0f, 0.0f), 2.0f, 1.0f, 1.0f, 1.0f);
         if (auto *env = graphics->GetEnvironmentManager())
-            env->SetAmbientProvider(graph::kEnvProfileDefault, "ambient_light_sky");
+            env->SetAmbientProvider(render::kEnvProfileDefault, "ambient_light_sky");
         ok = Check(depth_batch.UpdateForCamera(billboard_camera), "depth update after ambient failed") && ok;
         depth_batch.SetEnabled(true);
         Readback depth_ambient_rb;
@@ -712,7 +712,7 @@ namespace
         ConfigureCamera(camera, target, cam_pos, cam_target, cam_up, cam_fwd, projection);
         SetMainLight(light, glm::vec3(0.0f, 1.0f, 0.0f), 2.0f, 1.0f, 1.0f, 1.0f);
         if (auto *env = graphics->GetEnvironmentManager())
-            env->SetAmbientProvider(graph::kEnvProfileDefault, "ambient_light_none");
+            env->SetAmbientProvider(render::kEnvProfileDefault, "ambient_light_none");
 
         ImpostorBillboardBatch occluder(graphics, pipeline, occluder_snapshot, "OccluderBatch", 1u);
         ImpostorBillboardBatch planar(graphics, pipeline, planar_snapshot, "OccPlanarBatch", 1u);
@@ -830,7 +830,7 @@ namespace
                    "center pixel projection") && ok;
 
         if (EnvironmentManager *env = graphics->GetEnvironmentManager())
-            env->SetAmbientProvider(graph::kEnvProfileDefault, "ambient_light_none");
+            env->SetAmbientProvider(render::kEnvProfileDefault, "ambient_light_none");
         SetMainLight(light, glm::vec3(0.0f, 1.0f, 0.0f), 2.5f, 1.0f, 1.0f, 1.0f);
         {
             ImpostorBillboardBatch pass_batch(graphics, pipeline, pass_snap, "CutoffPassBatch", 1u);
@@ -923,7 +923,7 @@ namespace
         ConfigureCamera(camera, target, cam_pos, glm::vec3(0.0f), cam_up, cam_fwd, projection);
         SetMainLight(light, glm::vec3(0.0f, 1.0f, 0.0f), 2.0f, 1.0f, 1.0f, 1.0f);
         if (auto *env = graphics->GetEnvironmentManager())
-            env->SetAmbientProvider(graph::kEnvProfileDefault, "ambient_light_none");
+            env->SetAmbientProvider(render::kEnvProfileDefault, "ambient_light_none");
 
         ImpostorBillboardBatch batch(graphics, pipeline, snapshot, "PbrBlendBatch", 1u);
         ok = Check(batch.IsValid() && batch.AddInstance(model) == 0u
@@ -1045,7 +1045,7 @@ namespace
         ok = Check(pbr_accessor && pbr_accessor.Write(pbr), "crossfade model material row") && ok;
 
         Entity *model_entity = world->CreateEntity<Entity>("CrossfadeRealModel");
-        PrimitiveAsset model_asset(model_geo, &std_recipe, graph::PrimitiveType::Triangles);
+        PrimitiveAsset model_asset(model_geo, &std_recipe, render::PrimitiveType::Triangles);
         ecs::GeometryData *geometry_data = model_entity ? world->GetOrCreateGeometryData(model_entity) : nullptr;
         ecs::MaterialData *material_data = model_entity ? world->RenderData().GetOrCreateMaterialData(model_entity) : nullptr;
         ok = Check(model_asset.IsValid() && geometry_data && material_data,
@@ -1058,7 +1058,7 @@ namespace
         ok = Check(IsValidTransformID(world->Spatial().CreateTransform(model_entity->GetEntityID(), Mobility::Static)),
                    "crossfade model transform") && ok;
         if (auto *env = graphics->GetEnvironmentManager())
-            env->SetAmbientProvider(graph::kEnvProfileDefault, "ambient_light_none");
+            env->SetAmbientProvider(render::kEnvProfileDefault, "ambient_light_none");
         SetMainLight(light, glm::vec3(1.0f, 0.0f, 0.0f), 1.4f, 1.0f, 1.0f, 1.0f);
 
         const glm::mat4 model = glm::scale(glm::mat4(1.0f), glm::vec3(2.0f));
@@ -1269,7 +1269,7 @@ namespace
 
         // Build the GPU template/binding through the existing single-primitive path.
         Entity *proto = world->CreateEntity<Entity>("BatchModelProto");
-        PrimitiveAsset asset(model_geo, &std_recipe, graph::PrimitiveType::Triangles);
+        PrimitiveAsset asset(model_geo, &std_recipe, render::PrimitiveType::Triangles);
         ecs::GeometryData *gd = proto ? world->GetOrCreateGeometryData(proto) : nullptr;
         ecs::MaterialData *md = proto ? world->RenderData().GetOrCreateMaterialData(proto) : nullptr;
         ok = Check(proto && asset.IsValid() && gd && md, "batch prototype entity") && ok;
@@ -1281,7 +1281,7 @@ namespace
         ok = Check(IsValidTransformID(world->Spatial().CreateTransform(proto->GetEntityID(), Mobility::Static)),
                    "batch prototype transform") && ok;
         if (auto *env = graphics->GetEnvironmentManager())
-            env->SetAmbientProvider(graph::kEnvProfileDefault, "ambient_light_none");
+            env->SetAmbientProvider(render::kEnvProfileDefault, "ambient_light_none");
         SetMainLight(light, glm::vec3(1.0f, 0.0f, 0.0f), 1.4f, 1.0f, 1.0f, 1.0f);
 
         const glm::mat4 projection = math::PerspectiveMatrixReversedZ(45.0f, 1.0f, 0.1f, 120.0f);

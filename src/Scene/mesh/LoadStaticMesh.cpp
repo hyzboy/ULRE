@@ -536,7 +536,7 @@ static bool BuildModelFromMiniPack(
         PrimitiveVariant variant{};
         variant.material_recipe = prim_recipe;
         PrimitiveAsset pa(geo, asset, prim_recipe ? &variant : nullptr,
-                          prim_recipe ? 1u : 0u, graph::PrimitiveType::Triangles);
+                          prim_recipe ? 1u : 0u, render::PrimitiveType::Triangles);
         pa.SetMaterialIndex(mat_index);
         out_assets.push_back(std::move(pa));
     }

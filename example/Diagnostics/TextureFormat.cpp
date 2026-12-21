@@ -4,7 +4,7 @@
 #include<hgl/vk/Device.h>
 #include<hgl/vk/Instance.h>
 #include<hgl/type/Smart.h>
-using namespace hgl::graph;
+using namespace hgl::render;
 using namespace hgl::vk;
 using namespace hgl::mtl;
 

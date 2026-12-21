@@ -10,7 +10,7 @@
 
 #include<hgl/vk/SyncResourceHandleMapping.h>
 #include<hgl/log/Log.h>
-using namespace hgl::graph;
+using namespace hgl::render;
 
 namespace
 {

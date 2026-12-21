@@ -10,7 +10,7 @@ namespace hgl::scene::inline_geometry
         if(!pc->Init("PlaneGrid",((pgci->grid_size.Width()+1)+(pgci->grid_size.Height()+1))*2,0))
             return(nullptr);
 
-        auto vertex = pc->GetTypedArrayView<vk::TypedArrayView2f>(graph::VAN::Position);
+        auto vertex = pc->GetTypedArrayView<vk::TypedArrayView2f>(render::VAN::Position);
 
         if(!vertex.IsValid())
             return(nullptr);
@@ -33,7 +33,7 @@ namespace hgl::scene::inline_geometry
                                 Vector2f(left+col,bottom));
         }
 
-        auto lum = pc->GetTypedArrayView<vk::TypedArrayView1u8>(graph::VAN::Luminance);
+        auto lum = pc->GetTypedArrayView<vk::TypedArrayView1u8>(render::VAN::Luminance);
 
         if(lum.IsValid())
         {
@@ -68,7 +68,7 @@ namespace hgl::scene::inline_geometry
         if(!pc->Init("PlaneGrid",((pgci->grid_size.Width()+1)+(pgci->grid_size.Height()+1))*2,0))
             return(nullptr);
 
-        auto vertex = pc->GetTypedArrayView<vk::TypedArrayView3f>(graph::VAN::Position);
+        auto vertex = pc->GetTypedArrayView<vk::TypedArrayView3f>(render::VAN::Position);
 
         if(!vertex.IsValid())
             return(nullptr);
@@ -91,7 +91,7 @@ namespace hgl::scene::inline_geometry
                                 Vector3f(left+col,bottom,0));
         }
 
-        auto lum = pc->GetTypedArrayView<vk::TypedArrayView1u8>(graph::VAN::Luminance);
+        auto lum = pc->GetTypedArrayView<vk::TypedArrayView1u8>(render::VAN::Luminance);
 
         if(lum.IsValid())
         {
@@ -132,15 +132,15 @@ namespace hgl::scene::inline_geometry
         if(!pc->Init("Plane",4,6,vk::IndexType::U32))
             return(nullptr);
 
-        if(!pc->WriteVertexAttribBuffer(graph::VAN::Position,VF_V3F,xy_vertices))
+        if(!pc->WriteVertexAttribBuffer(render::VAN::Position,VF_V3F,xy_vertices))
             return(nullptr);
 
         {
-            vk::VertexAttribBuffer *nrm_vab = pc->GetVertexAttribBuffer(graph::VAN::Normal);
+            vk::VertexAttribBuffer *nrm_vab = pc->GetVertexAttribBuffer(render::VAN::Normal);
             if(nrm_vab && nrm_vab->GetFormat() == VK_FORMAT_R8G8_UNORM)
             {
                 // RG8 压缩法线（octahedral → uint8 量化）
-                auto normal2u8 = pc->GetTypedArrayView<vk::TypedArrayView2u8>(graph::VAN::Normal);
+                auto normal2u8 = pc->GetTypedArrayView<vk::TypedArrayView2u8>(render::VAN::Normal);
                 if(normal2u8.IsValid())
                 {
                     float p, q;
@@ -152,7 +152,7 @@ namespace hgl::scene::inline_geometry
             else if(nrm_vab && nrm_vab->GetFormat() == VK_FORMAT_R16G16_SFLOAT)
             {
                 // RG16F 压缩法线（octahedral 编码）
-                auto normal2 = pc->GetTypedArrayView<vk::TypedArrayView2hf>(graph::VAN::Normal);
+                auto normal2 = pc->GetTypedArrayView<vk::TypedArrayView2hf>(render::VAN::Normal);
                 if(normal2.IsValid())
                 {
                     float p, q;
@@ -164,17 +164,17 @@ namespace hgl::scene::inline_geometry
             else
             {
                 // 标准非压缩法线（VF_V3F / VK_FORMAT_R32G32B32_SFLOAT）
-                auto normal = pc->GetTypedArrayView<vk::TypedArrayView3f>(graph::VAN::Normal);
+                auto normal = pc->GetTypedArrayView<vk::TypedArrayView3f>(render::VAN::Normal);
                 if(normal.IsValid())
                     normal->RepeatWrite(xy_normal, 4);
             }
         }
 
         {
-            vk::VertexAttribBuffer *tan_vab = pc->GetVertexAttribBuffer(graph::VAN::Tangent);
+            vk::VertexAttribBuffer *tan_vab = pc->GetVertexAttribBuffer(render::VAN::Tangent);
             if(tan_vab && tan_vab->GetFormat() == VK_FORMAT_R32G32B32A32_SFLOAT)
             {
-                auto tangent4 = pc->GetTypedArrayView<vk::TypedArrayView4f>(graph::VAN::Tangent);
+                auto tangent4 = pc->GetTypedArrayView<vk::TypedArrayView4f>(render::VAN::Tangent);
                 if(tangent4.IsValid())
                 {
                     Vector4f t4(xy_tangent.x, xy_tangent.y, xy_tangent.z, 1.0f);
@@ -183,7 +183,7 @@ namespace hgl::scene::inline_geometry
             }
             else
             {
-                auto tangent = pc->GetTypedArrayView<vk::TypedArrayView3f>(graph::VAN::Tangent);
+                auto tangent = pc->GetTypedArrayView<vk::TypedArrayView3f>(render::VAN::Tangent);
                 if(tangent.IsValid())
                     tangent->RepeatWrite(xy_tangent, 4);
             }
@@ -197,11 +197,11 @@ namespace hgl::scene::inline_geometry
             // 用 TypedArrayView2f 往 RG16F 槽位写 float2 会按 4B/顶点的 stride
             // 写入 8B/顶点 —— 既越界覆盖后续属性，又把 half 数据按 float 解释，
             // 顶点 uv 退化成 (0,0)(0,0)(0,1.875)(0,0)：uv0.x 恒为 0、uv0.y 乱值。
-            vk::VertexAttribBuffer *uv_vab = pc->GetVertexAttribBuffer(graph::VAN::TexCoord);
+            vk::VertexAttribBuffer *uv_vab = pc->GetVertexAttribBuffer(render::VAN::TexCoord);
 
             if(uv_vab && uv_vab->GetFormat() == VK_FORMAT_R16G16_SFLOAT)
             {
-                auto tex_coord = pc->GetTypedArrayView<vk::TypedArrayView2hf>(graph::VAN::TexCoord);
+                auto tex_coord = pc->GetTypedArrayView<vk::TypedArrayView2hf>(render::VAN::TexCoord);
 
                 if(tex_coord.IsValid())
                     for(int i = 0; i < 4; ++i)
@@ -210,7 +210,7 @@ namespace hgl::scene::inline_geometry
             }
             else
             {
-                auto tex_coord = pc->GetTypedArrayView<vk::TypedArrayView2f>(graph::VAN::TexCoord);
+                auto tex_coord = pc->GetTypedArrayView<vk::TypedArrayView2f>(render::VAN::TexCoord);
 
                 if(tex_coord.IsValid())
                     tex_coord->Write(xy_tex_coord,4);

@@ -18,7 +18,7 @@
 #include <hgl/mtl/PassProfile.h>
 #include<hgl/mtl/ShaderProgramKey.h>
 #include<hgl/type/String.h>
-#include<hgl/graph/contracts/VertexAttribDef.h>
+#include<hgl/render/contracts/VertexAttribDef.h>
 #include<hgl/common/RenderTargetOutputConfig.h>
 
 namespace hgl::scene
@@ -26,7 +26,7 @@ namespace hgl::scene
     class GeometryVertexFormat;
 }
 
-namespace hgl::graph
+namespace hgl::render
 {
     struct ShaderBufferSource;
 }
@@ -52,7 +52,7 @@ namespace hgl::mtl{
 struct MaterialBuildRequest
 {
     MaterialRecipe recipe;
-    graph::PrimitiveType primitive_type = graph::PrimitiveType::Triangles;
+    render::PrimitiveType primitive_type = render::PrimitiveType::Triangles;
     const scene::GeometryVertexFormat *geometry_vertex_format = nullptr;
     bool has_vertex_node_config_override = false;
     VertexShaderNodeConfig vertex_node_config_override;
@@ -114,7 +114,7 @@ MaterialVertexVaryingConfig ResolveMaterialVertexVaryingConfig(
     const mtl::MaterialCoverageContract &coverage) noexcept;
 
 uint64 HashMaterialProgramBuildContext(
-    graph::PrimitiveType primitive_type,
+    render::PrimitiveType primitive_type,
     const scene::GeometryVertexFormat *geometry_vertex_format,
     const mtl::contract::PhysicalDeviceProfileLite *profile,
     const mtl::ShaderProgramPurpose purpose =
@@ -127,10 +127,10 @@ uint64 HashMaterialProgramBuildContext(
     // Task + Mesh 与 VertexPassthrough 使用不同拓扑与派发单位，必须隔离缓存键。
     bool use_meshlet_task_pipeline = false) noexcept;
 
-VkFormat ResolveMaterialVertexSemanticFormat(const scene::GeometryVertexFormat *gvf, graph::VertexSemantic semantic, VkFormat fallback_format);
+VkFormat ResolveMaterialVertexSemanticFormat(const scene::GeometryVertexFormat *gvf, render::VertexSemantic semantic, VkFormat fallback_format);
 inline VkFormat ResolveMaterialPositionFormat(const scene::GeometryVertexFormat *gvf, VkFormat fallback_format)
 {
-    return ResolveMaterialVertexSemanticFormat(gvf, graph::VertexSemantic::Position, fallback_format);
+    return ResolveMaterialVertexSemanticFormat(gvf, render::VertexSemantic::Position, fallback_format);
 }
 
 /**

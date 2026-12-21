@@ -61,10 +61,7 @@ namespace hgl::scene
 }
 
 namespace hgl {
-    namespace graph
-    {
-        struct CameraInfo;
-    }
+    namespace graph { struct CameraInfo; }
 }
 
 namespace hgl
@@ -324,31 +321,31 @@ namespace hgl
             // 2026-10-10（审计 §1.1）：零调用者的 `GetActiveCameraID()` 已删除（活跃相机槽仍存在，
             // 但只经 `RenderPassScopeState` 读写，不再对外暴露裸成员）。
 
-            /// 当前相机的 CameraInfo 行号 = 世界内相机槽号（单版本表，不再乘全局帧槽）。
+            /// 当前相机的 ::hgl::graph::CameraInfo 行号 = 世界内相机槽号（单版本表，不再乘全局帧槽）。
             /// 着色器端 `pc_root.camera_row` 收到的就是这个行号（scene_ubo.glsl 的 cameras[] 下标），
             /// 因此离屏 pass 与主帧各自的相机数据落在不相交的行上。
             uint32_t GetActiveCameraRow() const;
 
-            /// **本 pass 生效相机**的 CameraInfo（组件自己的那份，没有世界共享载体）。
+            /// **本 pass 生效相机**的 ::hgl::graph::CameraInfo（组件自己的那份，没有世界共享载体）。
             /// 离屏 pass 期间 = `RenderTo(req.camera)` 的相机（如 CSM 光相机），主帧 = 本世界主相机。
             /// **认领版**（会认领 0 号槽 / 必要时生成常驻 fallback）：
             /// 剔除 / Line 视锥 / shadow origin 等**渲染侧**统一读这里，不要各自缓存指针。
-            const graph::CameraInfo* GetActiveCameraInfo();
+            const ::hgl::graph::CameraInfo* GetActiveCameraInfo();
 
             /// **纯读版**（§3-⑥ 2026-10-11）：不认领 0 号槽、不生成 fallback、不改世界状态；
             /// 世界当前解析不到相机 ⇒ nullptr。
             /// **只读意图（gizmo 朝向 / 拾取射线 / 诊断）一律走这里** —— 走认领版会让"读一次"变成
             /// "改世界"（空世界凭空多出常驻 fallback 相机并占 0 号槽；有相机时会把某个相机升格）。
-            const graph::CameraInfo* ResolveActiveCameraInfo() const;
+            const ::hgl::graph::CameraInfo* ResolveActiveCameraInfo() const;
 
             /// 本世界**生效**的 env profile：显式设置优先，否则取本世界 RT 的 env_profile，再退回
             /// 内置 default。世界表里的 `addr_ambient_env` / `addr_shadow` 按它解析。
             /// 选本世界的 env profile；`take_ownership=true` 表示"本世界创建的"（Shutdown 时归还）。
-            void SetEnvProfileID(graph::EnvProfileID id, bool take_ownership = false);
+            void SetEnvProfileID(render::EnvProfileID id, bool take_ownership = false);
 
             /// 建一个**本世界拥有**的 env profile 并立刻选用（Shutdown 时自动 `Release`）。
             /// 返回 `kEnvProfileInvalid` 表示管理不可用 / 创建失败。
-            graph::EnvProfileID CreateEnvProfile(const AnsiString &name,
+            render::EnvProfileID CreateEnvProfile(const AnsiString &name,
                                                  const scene::EnvironmentInfo &init = {});
 
             /// 本世界生效 profile 的 **ambient provider 模块名**（`ambient_light_provider` 槽的

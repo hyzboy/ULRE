@@ -1,4 +1,4 @@
-#include<hgl/graph/contracts/VertexAttribDef.h>
+#include<hgl/render/contracts/VertexAttribDef.h>
 #include<hgl/vk/Format.h>
 #include<hgl/vk/VkContractAliases.h>
 
