@@ -8,8 +8,11 @@
 #include<hgl/vk/VkContractAliases.h>
 #endif
 
+namespace hgl::profile { class ProfileFrameStore; }
+
 namespace hgl::vk
 {
+void SetDebugBridgeProfileFrameStore(const hgl::profile::ProfileFrameStore * store);
 class DebugBridgeServer : public hgl::Thread
 {
 #ifdef _WIN32

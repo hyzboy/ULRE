@@ -23,6 +23,7 @@
 #include<hgl/log/LogMessage.h>
 #include<hgl/log/RingBufferLogger.h>
 #include<hgl/ecs/support/storage/FrameProfiler.h>
+#include<hgl/core/ProfileFrameStore.h>
 #include<hgl/type/ValueArray.h>
 #include<hgl/type/UnorderedMap.h>
 #include<hgl/sync/Mutex.h>
@@ -375,6 +376,123 @@ static nlohmann::json SetLogFilterJSON(const debug_bridge::Request &request)
         {"category_id",category_id},
         {"outputter_id",outputter_id},
         {"level",LogLevelName(level)}};
+}
+
+static Mutex g_profile_frame_store_mutex;
+static const profile::ProfileFrameStore *g_profile_frame_store=nullptr;
+
+void SetDebugBridgeProfileFrameStore(const profile::ProfileFrameStore *store)
+{
+    MutexLock lock(&g_profile_frame_store_mutex);
+    g_profile_frame_store=store;
+}
+
+static const char *ProfileSampleStateName(const profile::SampleState state)
+{
+    switch(state)
+    {
+        case profile::SampleState::Pending: return "pending";
+        case profile::SampleState::Complete: return "complete";
+        case profile::SampleState::Partial: return "partial";
+        case profile::SampleState::Unsupported: return "unsupported";
+        case profile::SampleState::Dropped: return "dropped";
+        case profile::SampleState::Error: return "error";
+        case profile::SampleState::NotExecuted: return "not_executed";
+        default: return "unknown";
+    }
+}
+
+static nlohmann::json MakeProfileStatusJSON(const profile::SampleStatus &status)
+{
+    return nlohmann::json{{"state",ProfileSampleStateName(status.state)},
+                          {"reason",static_cast<uint32_t>(status.reason)}};
+}
+
+static nlohmann::json MakeProfileMergedFrameJSON(const profile::ProfileMergedFrame &frame)
+{
+    nlohmann::json spans=nlohmann::json::array();
+    for(int i=0;i<frame.spans.GetCount();++i)
+    {
+        const profile::ProfileSpan &span=frame.spans[i];
+        spans.push_back({{"span",span.context.span},{"parent",span.context.parent},
+                         {"metric",span.metric},{"begin_ns",span.begin_ns},
+                         {"end_ns",span.end_ns},{"open",span.open},
+                         {"domain",span.context.domain==profile::SpanDomain::GPU?"gpu":"cpu"},
+                         {"module_id",span.context.module_id},{"stage_id",span.context.stage_id},
+                         {"system",span.context.system},{"view",span.context.view},
+                         {"element_type",span.context.element_type},
+                         {"element_instance",span.context.element_instance},
+                         {"status",MakeProfileStatusJSON(span.status)}});
+    }
+
+    nlohmann::json values=nlohmann::json::array();
+    for(int i=0;i<frame.values.GetCount();++i)
+    {
+        const profile::ProfileValue &value=frame.values[i];
+        values.push_back({{"metric",value.metric},{"value",value.value},
+                          {"sequence",value.sequence},{"status",MakeProfileStatusJSON(value.status)}});
+    }
+
+    nlohmann::json aggregates=nlohmann::json::array();
+    for(int i=0;i<frame.aggregates.GetCount();++i)
+    {
+        const profile::ProfileAggregate &aggregate=frame.aggregates[i];
+        aggregates.push_back({{"metric",aggregate.metric},{"value",aggregate.value},
+                              {"contributors",aggregate.contributors},
+                              {"status",MakeProfileStatusJSON(aggregate.status)}});
+    }
+
+    return nlohmann::json{{"status",MakeProfileStatusJSON(frame.status)},
+                          {"spans",spans},{"values",values},{"aggregates",aggregates}};
+}
+
+static nlohmann::json MakeProfileFrameJSON(const debug_bridge::Request &request)
+{
+    uint64 session=0,frame=0,revision=0;
+    if(!request.GetParamUInt64("session",session)
+     ||!request.GetParamUInt64("frame",frame))
+        return nlohmann::json{{"valid",false},{"error","missing_frame_key_selector"}};
+    const profile::FrameKey key{session,frame};
+    if(!key.IsValid())
+        return nlohmann::json{{"valid",false},{"error","invalid_frame_key_selector"}};
+
+    const bool has_revision=request.HasParam("revision");
+    if(has_revision&&(!request.GetParamUInt64("revision",revision)||revision==0))
+        return nlohmann::json{{"valid",false},{"error","invalid_revision_selector"}};
+
+    const profile::ProfileFrameStore *store=nullptr;
+    {
+        MutexLock lock(&g_profile_frame_store_mutex);
+        store=g_profile_frame_store;
+    }
+    if(!store)
+        return nlohmann::json{{"valid",false},{"error","profile_store_unavailable"}};
+
+    profile::FrameSnapshot snapshot;
+    const bool found=has_revision
+        ?store->ReadByKeyAndRevision(key,revision,snapshot)
+        :store->GetSnapshot(key,snapshot);
+    if(!found)
+        return nlohmann::json{{"valid",false},{"error","frame_or_revision_not_found"},
+                              {"session",session},{"frame",frame},
+                              {"requested_revision",revision}};
+
+    nlohmann::json sources=nlohmann::json::array();
+    for(uint32_t i=0;i<profile::kProfileSourceCount;++i)
+    {
+        sources.push_back({{"status",MakeProfileStatusJSON(snapshot.source_status[i])},
+                           {"data",MakeProfileMergedFrameJSON(snapshot.source_data[i])}});
+    }
+
+    return nlohmann::json{{"valid",true},
+                          {"key",{{"session",snapshot.key.session},{"frame",snapshot.key.frame}}},
+                          {"source",{{"world",snapshot.source.world},
+                                     {"world_frame",snapshot.source.world_frame},
+                                     {"device_generation",snapshot.source.device_generation}}},
+                          {"serial",snapshot.serial},{"revision",snapshot.revision},
+                          {"requested_revision",has_revision?revision:snapshot.revision},
+                          {"overall",MakeProfileStatusJSON(snapshot.overall)},
+                          {"sources",sources}};
 }
 
 static nlohmann::json MakeTelemetryFrameJSON(const debug_bridge::Request &request)
@@ -1804,6 +1922,8 @@ bool DebugBridgeServer::Execute()
             result=SetLogFilterJSON(parsed);
         else if(method=="get_telemetry_frame")
             result=MakeTelemetryFrameJSON(parsed);
+        else if(method=="get_profile_frame" || method=="profile.get_frame")
+            result=MakeProfileFrameJSON(parsed);
         else if(method=="get_pass_metrics")
             result=MakeMetricsJSON();
         else if(method=="get_cpu_metrics")
