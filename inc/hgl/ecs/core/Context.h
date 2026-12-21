@@ -1,7 +1,7 @@
 #pragma once
 
-#include<hgl/vk/VK.h>
-#include<hgl/vk/VKDeviceClose.h>
+#include<hgl/render/vulkan/VK.h>
+#include<hgl/render/vulkan/VKDeviceClose.h>
 #include<hgl/ecs/core/ECSCoreContext.h>
 #include<hgl/ecs/core/entity/Object.h>
 #include<hgl/ecs/core/entity/Entity.h>
@@ -13,7 +13,7 @@
 #include<hgl/ecs/core/render/PhaseGraph.h>
 #include<hgl/ecs/core/render/RenderFrameCache.h>
 #include<hgl/ecs/core/render/TargetPassRequest.h>
-#include<hgl/vk/Queue.h>
+#include<hgl/render/vulkan/Queue.h>
 #include<hgl/ecs/core/render/ScenePipelineMode.h>
 #include<hgl/ecs/support/storage/ComponentTypeTable.h>
 #include<hgl/ecs/support/storage/ComponentPool.h>
@@ -51,7 +51,7 @@
 #include<hgl/ecs/core/render/ShaderProgramPipelineKey.h>
 #include<hgl/color/Color4f.h>
 #include<glm/glm.hpp>
-#include <hgl/vk/VkFwd.h>
+#include <hgl/render/vulkan/VkFwd.h>
 
 namespace hgl::scene
 {
@@ -87,7 +87,7 @@ namespace hgl
          * Acts as the main container for the ECS simulation
          */
         class ECSContext : public ECSCoreContext, public scene::RenderTargetObserver, public IWorldSpatialObserver,
-                           public vk::IDeviceCloseContributor
+                           public ::hgl::render::vulkan::IDeviceCloseContributor
         {
         private:
             friend class WorldRenderRunner;
@@ -110,7 +110,7 @@ namespace hgl
             friend struct RenderPassSetupTestAccess;
 
             // ── R2-D 关闭状态机 ──
-            vk::DeviceCloseReport close_report_;      ///< 最近一次 Close() 结果（终态缓存）
+            ::hgl::render::vulkan::DeviceCloseReport close_report_;      ///< 最近一次 Close() 结果（终态缓存）
             bool in_close_ = false;                      ///< 正在 Close() 内（重入 ⇒ 合成 Blocked）
             bool close_was_active_ = false;              ///< 首次进入时世界是否 active（Blocked 重试沿用）
             /// `close_was_active_` 是否已由本次关闭的第一个进入点定档（修2.5）。
@@ -219,7 +219,7 @@ namespace hgl
             /// @param device GPU 设备
             /// @param target 渲染目标
             /// @return 成功返回 true
-            bool Initialize(hgl::vk::Device* device, hgl::vk::IRenderTarget* target);
+            bool Initialize(hgl::render::vulkan::Device* device, hgl::render::vulkan::IRenderTarget* target);
 
             /**
              * R2-D：分阶段、可报告的世界关闭（§4.4）。
@@ -234,23 +234,23 @@ namespace hgl
              *
              * @param policy 退休推进预算与设备丢失终态策略（默认值即可）
              */
-            vk::DeviceCloseReport Close(const vk::DeviceClosePolicy &policy = vk::DeviceClosePolicy::Default());
+            ::hgl::render::vulkan::DeviceCloseReport Close(const ::hgl::render::vulkan::DeviceClosePolicy &policy = ::hgl::render::vulkan::DeviceClosePolicy::Default());
 
             /// 最近一次 `Close()` 的报告（含 `Blocked` 的中间态）
-            const vk::DeviceCloseReport &GetCloseReport() const { return close_report_; }
+            const ::hgl::render::vulkan::DeviceCloseReport &GetCloseReport() const { return close_report_; }
 
-            /// 是否已达终态（`vk::Closed` 或 `DeviceLostFinalized`）
+            /// 是否已达终态（`::hgl::render::vulkan::Closed` 或 `DeviceLostFinalized`）
             bool IsClosed() const
             {
-                return close_report_.status == vk::DeviceCloseStatus::Closed
-                    || close_report_.status == vk::DeviceCloseStatus::DeviceLostFinalized;
+                return close_report_.status == ::hgl::render::vulkan::DeviceCloseStatus::Closed
+                    || close_report_.status == ::hgl::render::vulkan::DeviceCloseStatus::DeviceLostFinalized;
             }
 
             /// Shut down the world
             /// R2-D 起降级为 `Close()` 的 void 适配器：只保留调用方签名，不再决定关闭语义。
             void Shutdown() override;
 
-        public: //vk::IDeviceCloseContributor（设备走关闭流程时被反调）
+        public: //::hgl::render::vulkan::IDeviceCloseContributor（设备走关闭流程时被反调）
 
             virtual const char *CloseContributorName() const override { return "ECSContext"; }
 
@@ -280,7 +280,7 @@ namespace hgl
             bool RenderTo(const TargetPassRequest &req);
 
             /// 便捷重载：显式清屏色（等价于 request{target=rt, clear, use_target_clear=false}）
-            bool RenderTo(vk::IRenderTarget *rt, const hgl::Color4f &clear, float deltaTime = 0.0f, CullMode cull_mode = CullMode::Inherit);
+            bool RenderTo(::hgl::render::vulkan::IRenderTarget *rt, const hgl::Color4f &clear, float deltaTime = 0.0f, CullMode cull_mode = CullMode::Inherit);
 
             /// Run a full render frame with a pre-render callback
             /// （主窗口帧驱动唯一公共入口，由 WorkManager 调用）
@@ -313,8 +313,8 @@ namespace hgl
             WorldRenderEnvironment &Environment() { return render_environment; }
             const WorldRenderEnvironment &Environment() const { return render_environment; }
 
-            void OnSwapchainTargetChanged(hgl::vk::IRenderTarget *target) override;
-            void OnRenderTargetResized(hgl::vk::IRenderTarget *target, uint32 width, uint32 height) override;
+            void OnSwapchainTargetChanged(hgl::render::vulkan::IRenderTarget *target) override;
+            void OnRenderTargetResized(hgl::render::vulkan::IRenderTarget *target, uint32 width, uint32 height) override;
 
             /// 本 pass 活跃相机的**槽号**（世界内；PushConstants 的 `camera_row` 由它算出行号）。
             /// 只由本世界的 pass 设置路径（`RenderTo`）写 —— 不做公开 setter，避免出现第二个写者。

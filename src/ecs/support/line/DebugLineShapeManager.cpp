@@ -6,13 +6,13 @@
 #include <hgl/ecs/support/transform/TransformAssignmentBuffer.h>
 #include <hgl/ecs/systems/tick/TransformSystem.h>
 #include <hgl/ecs/support/lifecycle/PipelineUseGate.h>
-#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
-#include <hgl/vk/buffer/Buffer.h>
-#include <hgl/vk/CommandBuffer.h>
-#include <hgl/vk/Device.h>
-#include <hgl/vk/VKShaderProgram.h>
-#include <hgl/vk/VKRenderTarget.h>
-#include <hgl/vk/VKBindlessTextureManager.h>
+#include <hgl/render/vulkan/buffer/detail/BufferLifecycleAccess.h>
+#include <hgl/render/vulkan/buffer/Buffer.h>
+#include <hgl/render/vulkan/CommandBuffer.h>
+#include <hgl/render/vulkan/Device.h>
+#include <hgl/render/vulkan/VKShaderProgram.h>
+#include <hgl/render/vulkan/VKRenderTarget.h>
+#include <hgl/render/vulkan/VKBindlessTextureManager.h>
 #include <hgl/scene/geo/GeometryFactory.h>
 #include <hgl/scene/geo/detail/GeometryFactoryInternal.h>
 #include <hgl/scene/geo/GeometryCreater.h>
@@ -92,7 +92,7 @@ namespace hgl::ecs
         SAFE_CLEAR(data_buffer);
         SAFE_CLEAR(draw_range);
         hgl::scene::GeometryFactoryInternal::DestroyRef(geometry);
-        hgl::vk::BufferLifecycleAccess::Destroy(mesh_draw_params);
+        hgl::render::vulkan::BufferLifecycleAccess::Destroy(mesh_draw_params);
         mesh_draw_params = nullptr;
         line_count = 0;
         gpu_capacity = 0;
@@ -107,7 +107,7 @@ namespace hgl::ecs
 
     bool DebugLineShapeManager::LineBuffer::EnsureCapacity(
         uint32_t needed,
-        vk::Device *dev,
+        ::hgl::render::vulkan::Device *dev,
         scene::BufferManager *bm,
         uint32_t frame_serial,
         uint32_t frame_slot,
@@ -194,8 +194,8 @@ namespace hgl::ecs
 
         bool replacement_installed = false;
         {
-            hgl::vk::TypedArrayView3f candidate_va_pos(candidate_geometry->GetVertexAttribBuffer(pos_idx));
-            hgl::vk::TypedArrayView1u8 candidate_va_color(candidate_geometry->GetVertexAttribBuffer(color_idx));
+            hgl::render::vulkan::TypedArrayView3f candidate_va_pos(candidate_geometry->GetVertexAttribBuffer(pos_idx));
+            hgl::render::vulkan::TypedArrayView1u8 candidate_va_color(candidate_geometry->GetVertexAttribBuffer(color_idx));
             TransformIDAccessor candidate_va_transform(candidate_geometry->GetVertexAttribBuffer(transform_idx));
             const bool pos_valid = candidate_va_pos.IsValid();
             const bool color_valid = candidate_va_color.IsValid();
@@ -208,8 +208,8 @@ namespace hgl::ecs
             }
             else
             {
-                va_pos = static_cast<hgl::vk::TypedArrayView3f &&>(candidate_va_pos);
-                va_color = static_cast<hgl::vk::TypedArrayView1u8 &&>(candidate_va_color);
+                va_pos = static_cast<hgl::render::vulkan::TypedArrayView3f &&>(candidate_va_pos);
+                va_color = static_cast<hgl::render::vulkan::TypedArrayView1u8 &&>(candidate_va_color);
                 va_transform = static_cast<TransformIDAccessor &&>(candidate_va_transform);
 
                 if (geometry || data_buffer || draw_range)
@@ -249,7 +249,7 @@ namespace hgl::ecs
         return true;
     }
 
-    void DebugLineShapeManager::LineBuffer::Draw(vk::RenderCmdBuffer *cmd, const uint32_t max_group_count_x)
+    void DebugLineShapeManager::LineBuffer::Draw(::hgl::render::vulkan::RenderCmdBuffer *cmd, const uint32_t max_group_count_x)
     {
         if (!cmd)
         {
@@ -798,7 +798,7 @@ namespace hgl::ecs
         }
     }
 
-    void DebugLineShapeManager::Render(vk::RenderCmdBuffer *cmd)
+    void DebugLineShapeManager::Render(::hgl::render::vulkan::RenderCmdBuffer *cmd)
     {
         if (!cmd)
             return;
@@ -809,8 +809,8 @@ namespace hgl::ecs
         if (!initialized_ || !material_)
             return;
 
-        vk::IRenderTarget *active_target = context_ ? context_->Environment().GetRenderTarget() : nullptr;
-        vk::RenderPass *active_pass = active_target ? active_target->GetRenderPass() : nullptr;
+        ::hgl::render::vulkan::IRenderTarget *active_target = context_ ? context_->Environment().GetRenderTarget() : nullptr;
+        ::hgl::render::vulkan::RenderPass *active_pass = active_target ? active_target->GetRenderPass() : nullptr;
         if (!active_pass)
             return;
 
@@ -843,7 +843,7 @@ namespace hgl::ecs
 
         line_buffer_.material = material_;
 
-        vk::GPUBuffer *l2w_gpu = nullptr;
+        ::hgl::render::vulkan::GPUBuffer *l2w_gpu = nullptr;
         if (bound_transform_data_buffer_)
             l2w_gpu = bound_transform_data_buffer_->GetGPUBuffer();
 

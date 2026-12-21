@@ -2,11 +2,11 @@
 
 #include<hgl/scene/SceneIncludes.h>
 
-#include<hgl/vk/VK.h>
-#include<hgl/vk/VKVertexInputFormat.h>
+#include<hgl/render/vulkan/VK.h>
+#include<hgl/render/vulkan/VKVertexInputFormat.h>
 #include<hgl/core/ResourceHandle.h>
 
-#include<hgl/vk/VkFwd.h>
+#include<hgl/render/vulkan/VkFwd.h>
 
 namespace hgl::scene{
 
@@ -38,7 +38,7 @@ private:
      * （同一翻译单元内，且都必须走 `WindowPointer`），读取只经
      * `GetUnmanagedIBO()`：托管路径（`ibo_handle` 有效）恒返回 `nullptr`。
      */
-    vk::IndexBuffer *       ibo;
+    ::hgl::render::vulkan::IndexBuffer *       ibo;
 
 public:
     /**
@@ -66,7 +66,7 @@ public:
      *
      * 非托管路径（`ibo_handle` 无效）原样保留裸指针：那里没有别的身份可用。
      */
-    static vk::IndexBuffer *WindowPointer(vk::IndexBuffer *ib, const BufferHandle &handle)
+    static ::hgl::render::vulkan::IndexBuffer *WindowPointer(::hgl::render::vulkan::IndexBuffer *ib, const BufferHandle &handle)
     {
         return handle.IsValid() ? nullptr : ib;
     }
@@ -80,13 +80,13 @@ public:
      * 托管路径恒为 `nullptr`（地址不允许在借用窗口之外存在）；需要索引缓冲的代码
      * 必须走 `Geometry::GetIBO()` 重新借用，或按 `ibo_handle` 重解析。
      */
-    vk::IndexBuffer *GetUnmanagedIBO() const { return ibo; }
+    ::hgl::render::vulkan::IndexBuffer *GetUnmanagedIBO() const { return ibo; }
 
     GeometryBufferPool * pool;             //只是用来区分和比较的，不实际使用
 
 public:
 
-    GeometryDataBuffer(const uint32_t,vk::IndexBuffer *,GeometryBufferPool *_v=nullptr,
+    GeometryDataBuffer(const uint32_t,::hgl::render::vulkan::IndexBuffer *,GeometryBufferPool *_v=nullptr,
                        BufferHandle _ibo_handle=BufferHandle());
     ~GeometryDataBuffer();
 
@@ -101,9 +101,9 @@ public:
      * 偏序，不能作为容器排序的严格全序依据。
      */
     static std::strong_ordering CompareIBO(const BufferHandle &left_handle,
-                                           const vk::IndexBuffer *left_pointer,
+                                           const ::hgl::render::vulkan::IndexBuffer *left_pointer,
                                            const BufferHandle &right_handle,
-                                           const vk::IndexBuffer *right_pointer)
+                                           const ::hgl::render::vulkan::IndexBuffer *right_pointer)
     {
         const bool left_managed  = left_handle.IsValid();
         const bool right_managed = right_handle.IsValid();

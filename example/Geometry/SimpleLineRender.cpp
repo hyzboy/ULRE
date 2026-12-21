@@ -1,5 +1,5 @@
 #include<hgl/app/WorkManager.h>
-#include<hgl/vk/CommandBuffer.h>
+#include<hgl/render/vulkan/CommandBuffer.h>
 #include<hgl/ecs/systems/tick/CameraSystem.h>
 #include<hgl/ecs/components/CameraControlMode.h>
 #include<hgl/ecs/components/SimpleLinesComponent.h>
@@ -13,7 +13,7 @@
 #include<cmath>
 using namespace hgl::app;
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 using namespace hgl::mtl;
 
 using namespace hgl;

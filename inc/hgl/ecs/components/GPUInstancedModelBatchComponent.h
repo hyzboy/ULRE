@@ -1,4 +1,4 @@
-#include<hgl/vk/VkFwd.h>
+#include<hgl/render/vulkan/VkFwd.h>
 #pragma once
 // GPUInstancedModelBatchComponent.h —— 单实体承载海量同模板实例（落地计划 T2.2）
 //
@@ -21,7 +21,7 @@
 #include <hgl/type/String.h>
 #include <hgl/scene/impostor/ImpostorJob.h>
 #include <hgl/type/Smart.h>
-#include <hgl/vk/VKSubmissionToken.h>
+#include <hgl/render/vulkan/VKSubmissionToken.h>
 
 namespace hgl
 {
@@ -92,7 +92,7 @@ namespace hgl::ecs
         uint64_t topology_generation = 0u;
         uint64_t lease_id = 0u;
         uint32_t lease_generation = 0u;
-        vk::GpuSubmissionToken producer_completion{};
+        ::hgl::render::vulkan::GpuSubmissionToken producer_completion{};
 
         bool IsDeclared() const
         {
@@ -149,7 +149,7 @@ namespace hgl::ecs
         /// 受管借用契约：显式声明后优先于旧裸指针来源，二者同时声明为非法。
         GPUModelBatchMatrixSource device_source;
         /// 旧兼容入口：调用方保证缓冲寿命，不提供代际/退休保护；新代码使用 device_source。
-        vk::Buffer *device_matrices = nullptr;
+        ::hgl::render::vulkan::Buffer *device_matrices = nullptr;
         uint32_t device_instance_count = 0;   ///< 旧裸指针来源的实例数
 
         // ── 预留插槽(空壳,字段即 ABI,后续阶段接消费者)───────────────────

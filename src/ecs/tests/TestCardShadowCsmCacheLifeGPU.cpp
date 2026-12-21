@@ -25,11 +25,11 @@
 #include <hgl/scene/ssbo/MaterialDataRows.h>
 #include <hgl/mtl/MaterialRecipe.h>
 #include <hgl/world/assembly/OffscreenWorld.h>
-#include <hgl/vk/Device.h>
-#include <hgl/vk/VKRenderTarget.h>
-#include <hgl/vk/VKTextureReadback.h>
-#include <hgl/vk/buffer/Buffer.h>
-#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
+#include <hgl/render/vulkan/Device.h>
+#include <hgl/render/vulkan/VKRenderTarget.h>
+#include <hgl/render/vulkan/VKTextureReadback.h>
+#include <hgl/render/vulkan/buffer/Buffer.h>
+#include <hgl/render/vulkan/buffer/detail/BufferLifecycleAccess.h>
 #include <hgl/utf.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
@@ -42,7 +42,7 @@ using namespace hgl::app;
 using namespace hgl::ecs;
 using namespace hgl::scene;
 using namespace hgl::scene::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 using namespace hgl::world;
 
 namespace
@@ -266,7 +266,7 @@ int main()
         }
 
         // StandardOpaque receiver setup with a static card proxy caster.
-        vk::Texture2DArray *array = tex_mgr
+        ::hgl::render::vulkan::Texture2DArray *array = tex_mgr
             ? tex_mgr->CreateTexture2DArray(AnsiString("P4ACardArray"), 8u, 8u, 1u, PF_RGBA8UN, 1u)
             : nullptr;
         TextureHandle array_handle = array ? tex_mgr->WrapTextureAsset(array) : TextureHandle{};
@@ -279,18 +279,18 @@ int main()
                 const uint8_t pixel[4] = { 255u, 255u, 255u, 255u };
                 texels.Add(pixel, 4);
             }
-            vk::Buffer *upload = app.GetDevice()->CreateSSBO(
+            ::hgl::render::vulkan::Buffer *upload = app.GetDevice()->CreateSSBO(
                 AnsiString("P4ACardUpload"),
                 static_cast<VkDeviceSize>(texels.GetCount()), texels.GetData(),
-                vk::BufferAllocPolicy::Auto, vk::SharingMode::Exclusive,
-                vk::BufferUpdateClass::Default);
+                ::hgl::render::vulkan::BufferAllocPolicy::Auto, ::hgl::render::vulkan::SharingMode::Exclusive,
+                ::hgl::render::vulkan::BufferUpdateClass::Default);
             RectScope2ui scope;
             scope.Width = 8u;
             scope.Height = 8u;
             ok = Check(upload && tex_mgr->ChangeTexture2DArray(array, upload, scope, 0u, 1u),
                        "card array upload failed") && ok;
             if (upload)
-                vk::BufferLifecycleAccess::Destroy(upload);
+                ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(upload);
         }
 
         const ::hgl::mtl::MaterialRecipe *loaded = graphics
@@ -474,18 +474,18 @@ int main()
                     const uint8_t pixel[4] = { 255u, 255u, 255u, 255u };
                     texels.Add(pixel, 4);
                 }
-                vk::Buffer *upload2 = app.GetDevice()->CreateSSBO(
+                ::hgl::render::vulkan::Buffer *upload2 = app.GetDevice()->CreateSSBO(
                     AnsiString("P4ACardUpload2"),
                     static_cast<VkDeviceSize>(texels.GetCount()), texels.GetData(),
-                    vk::BufferAllocPolicy::Auto, vk::SharingMode::Exclusive,
-                    vk::BufferUpdateClass::Default);
+                    ::hgl::render::vulkan::BufferAllocPolicy::Auto, ::hgl::render::vulkan::SharingMode::Exclusive,
+                    ::hgl::render::vulkan::BufferUpdateClass::Default);
                 RectScope2ui scope2;
                 scope2.Width = 8u;
                 scope2.Height = 8u;
                 ok = Check(upload2 && tex_mgr->ChangeTexture2DArray(array, upload2, scope2, 0u, 1u),
                            "card texture content update failed") && ok;
                 if (upload2)
-                    vk::BufferLifecycleAccess::Destroy(upload2);
+                    ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(upload2);
                 frame();
                 ok = Check(controller->GetFullUpdateCallCount(1u) > tex_full_before,
                            "texture content change did not invalidate static card cache") && ok;

@@ -39,7 +39,7 @@
 #include <hgl/scene/asset/EnvironmentAsset.h>
 #include <hgl/scene/asset/EnvironmentAssetRegistry.h>
 #include <hgl/math/geometry/Ray.h>
-#include <hgl/vk/buffer/VertexAttribBuffer.h>
+#include <hgl/render/vulkan/buffer/VertexAttribBuffer.h>
 #include <hgl/mtl/MaterialRecipe.h>
 #include <hgl/mtl/MaterialResolver.h>
 
@@ -168,7 +168,7 @@ private:
 
     // ── 线段渲染资源（RayPicking 同款通路）──
     scene::Geometry *          geom_line = nullptr;
-    vk::VertexAttribBuffer *               line_vab  = nullptr;
+    ::hgl::render::vulkan::VertexAttribBuffer *               line_vab  = nullptr;
     scene::PrimitiveAsset      line_asset{};
     ::hgl::mtl::MaterialRecipe line_recipe{};
     scene::GlobalSSBOBinding   line_material_data_accessor{};

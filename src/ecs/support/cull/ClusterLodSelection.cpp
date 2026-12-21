@@ -6,12 +6,12 @@
 #include <hgl/scene/module/BufferManager.h>
 #include <hgl/scene/module/ShaderProgramManager.h>
 #include <hgl/mtl/ShaderLibraryPack.h>
-#include <hgl/vk/CommandBuffer.h>
-#include <hgl/vk/Device.h>
-#include <hgl/vk/VKBufferReadback.h>
-#include <hgl/vk/buffer/Buffer.h>
-#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
-#include <hgl/vk/pipeline/VKComputePipeline.h>
+#include <hgl/render/vulkan/CommandBuffer.h>
+#include <hgl/render/vulkan/Device.h>
+#include <hgl/render/vulkan/VKBufferReadback.h>
+#include <hgl/render/vulkan/buffer/Buffer.h>
+#include <hgl/render/vulkan/buffer/detail/BufferLifecycleAccess.h>
+#include <hgl/render/vulkan/pipeline/VKComputePipeline.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>
 
@@ -37,7 +37,7 @@ namespace hgl::ecs
             if (!mtl::ReadShaderLibraryText(path, source))
             {
                 MLogErrorF(ECSCull,"[ClusterLOD] Shader source unavailable: {}", name);
-                return static_cast<vk::ComputePipeline *>(nullptr);
+                return static_cast<::hgl::render::vulkan::ComputePipeline *>(nullptr);
             }
             return manager->CreateComputePipeline(AnsiString(name), source, sizeof(ClusterLodPush));
 #else
@@ -62,13 +62,13 @@ namespace hgl::ecs
                     | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT
                     | VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
                 kSlotBytes * 1u, kSlotBytes * 1u, nullptr,
-                vk::BufferAllocPolicy::Auto, vk::SharingMode::Exclusive);
+                ::hgl::render::vulkan::BufferAllocPolicy::Auto, ::hgl::render::vulkan::SharingMode::Exclusive);
             if (!scratch_[phase])
                 return false;
             scratch_handle_[phase] = buffers_->RegisterDeviceBuffer(scratch_[phase]);
             if (!scratch_handle_[phase].IsValid())
             {
-                vk::BufferLifecycleAccess::Destroy(scratch_[phase]);
+                ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(scratch_[phase]);
                 scratch_[phase] = nullptr;
                 MLogErrorF(ECSCull,"[ClusterLOD] Scratch registration failed");
                 return false;
@@ -81,13 +81,13 @@ namespace hgl::ecs
                 phase ? "ClusterLOD.LateStats" : "ClusterLOD.EarlyStats",
                 VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                 sizeof(initial), sizeof(initial), initial,
-                vk::BufferAllocPolicy::Readback, vk::SharingMode::Exclusive);
+                ::hgl::render::vulkan::BufferAllocPolicy::Readback, ::hgl::render::vulkan::SharingMode::Exclusive);
             if (!stats_[phase])
                 return false;
             stats_handle_[phase] = buffers_->RegisterDeviceBuffer(stats_[phase]);
             if (!stats_handle_[phase].IsValid())
             {
-                vk::BufferLifecycleAccess::Destroy(stats_[phase]);
+                ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(stats_[phase]);
                 stats_[phase] = nullptr;
                 MLogErrorF(ECSCull,"[ClusterLOD] Stats registration failed");
                 return false;
@@ -103,7 +103,7 @@ namespace hgl::ecs
         bool retired = true;
         for (uint32_t phase = 0; phase < 2; ++phase)
         {
-            auto release = [this, &retired](vk::Buffer *&buffer, BufferHandle &handle)
+            auto release = [this, &retired](::hgl::render::vulkan::Buffer *&buffer, BufferHandle &handle)
             {
                 if (!buffer && !handle.IsValid())
                     return;
@@ -165,7 +165,7 @@ namespace hgl::ecs
         return valid;
     }
 
-    bool ClusterLodSelection::Prepare(vk::CommandBuffer *cmd, const uint32_t slot, const bool late)
+    bool ClusterLodSelection::Prepare(::hgl::render::vulkan::CommandBuffer *cmd, const uint32_t slot, const bool late)
     {
         if (!cmd || !Address(slot, late))
             return false;
@@ -193,13 +193,13 @@ namespace hgl::ecs
                 return false;
             }
         }
-        const vk::FrameDiag use =
-            RequireComputeUse(cmd, buffers_, scratch_handle_[late], vk::ResourceUsage::Write);
-        const vk::FrameDiag stats_use =
-            RequireComputeUse(cmd, buffers_, stats_handle_[late], vk::ResourceUsage::Write);
-        if ((use.status != vk::FrameSubmitStatus::Ok && use.status != vk::FrameSubmitStatus::Already)
-            || (stats_use.status != vk::FrameSubmitStatus::Ok
-                && stats_use.status != vk::FrameSubmitStatus::Already))
+        const ::hgl::render::vulkan::FrameDiag use =
+            RequireComputeUse(cmd, buffers_, scratch_handle_[late], ::hgl::render::vulkan::ResourceUsage::Write);
+        const ::hgl::render::vulkan::FrameDiag stats_use =
+            RequireComputeUse(cmd, buffers_, stats_handle_[late], ::hgl::render::vulkan::ResourceUsage::Write);
+        if ((use.status != ::hgl::render::vulkan::FrameSubmitStatus::Ok && use.status != ::hgl::render::vulkan::FrameSubmitStatus::Already)
+            || (stats_use.status != ::hgl::render::vulkan::FrameSubmitStatus::Ok
+                && stats_use.status != ::hgl::render::vulkan::FrameSubmitStatus::Already))
         {
             MLogErrorF(ECSCull,"[ClusterLOD] Resource use rejected: {} / {}", use.reason, stats_use.reason);
             return false;
@@ -226,11 +226,11 @@ namespace hgl::ecs
     {
         return slot < 1u && scratch_[late]
             && words.Resize(static_cast<int>(kSlotBytes / sizeof(uint32_t)))
-            && vk::ReadbackBuffer(scratch_[late], VkDeviceSize(slot) * kSlotBytes,
+            && ::hgl::render::vulkan::ReadbackBuffer(scratch_[late], VkDeviceSize(slot) * kSlotBytes,
                                    kSlotBytes, words.GetData());
     }
 
-    bool ClusterLodSelection::Record(vk::CommandBuffer *cmd, const ClusterLodPush &push)
+    bool ClusterLodSelection::Record(::hgl::render::vulkan::CommandBuffer *cmd, const ClusterLodPush &push)
     {
         if (!cmd || !select_ || !finalize_ || !push.scratch || !push.l2w_indices)
             return false;
@@ -278,12 +278,12 @@ namespace hgl::ecs
         return true;
     }
 
-    void ClusterLodSelection::CommitSubmission(const vk::SyncSubmitStatus status)
+    void ClusterLodSelection::CommitSubmission(const ::hgl::render::vulkan::SyncSubmitStatus status)
     {
         if (frozen_)
             return;
-        if (status != vk::SyncSubmitStatus::Submitted
-            && status != vk::SyncSubmitStatus::NotSubmitted)
+        if (status != ::hgl::render::vulkan::SyncSubmitStatus::Submitted
+            && status != ::hgl::render::vulkan::SyncSubmitStatus::NotSubmitted)
             frozen_ = true;
         for (uint32_t phase = 0; phase < 2u; ++phase)
             for (uint32_t slot = 0; slot < 1u; ++slot)
@@ -291,9 +291,9 @@ namespace hgl::ecs
                 if (!recorded_pending_[phase][slot])
                     continue;
                 recorded_pending_[phase][slot] = false;
-                if (status == vk::SyncSubmitStatus::Submitted)
+                if (status == ::hgl::render::vulkan::SyncSubmitStatus::Submitted)
                     recorded_[phase][slot] = true;
-                else if (status == vk::SyncSubmitStatus::NotSubmitted)
+                else if (status == ::hgl::render::vulkan::SyncSubmitStatus::NotSubmitted)
                     continue;
                 else
                 {

@@ -3,7 +3,7 @@
 #include<hgl/ecs/core/entity/EntityHandle.h>
 #include<hgl/scene/render/RenderItemDescriptor.h>
 #include<cstdint>
-#include <hgl/vk/VkFwd.h>
+#include <hgl/render/vulkan/VkFwd.h>
 
 namespace hgl
 {

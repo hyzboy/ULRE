@@ -1,7 +1,7 @@
 ﻿#pragma once
 
 #include <memory>
-#include <hgl/vk/VkFwd.h>
+#include <hgl/render/vulkan/VkFwd.h>
 #include <vector>
 #include "GizmoModeRuntime.h"
 

@@ -22,13 +22,13 @@
 #include <hgl/mtl/MaterialDataBlockFile.h>
 #include <hgl/mtl/MaterialDataBlockFlat.h>
 #include <hgl/utf.h>
-#include <hgl/vk/buffer/ActiveRowPool.h>
+#include <hgl/render/vulkan/buffer/ActiveRowPool.h>
 
 #include <cstring>
 
 #include<hgl/mtl/MtlIncludes.h>
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 using namespace hgl;
 
@@ -157,8 +157,8 @@ namespace
         // 未上船 ⇒ 没有行区间，且不是 Failed。
         if (handle->IsUploaded() || handle->IsReady())
             return false;
-        if (handle->GetFirstRow() != hgl::vk::ActiveRowPool::InvalidRowID
-         || handle->RowIDAt(0) != hgl::vk::ActiveRowPool::InvalidRowID)
+        if (handle->GetFirstRow() != hgl::render::vulkan::ActiveRowPool::InvalidRowID
+         || handle->RowIDAt(0) != hgl::render::vulkan::ActiveRowPool::InvalidRowID)
             return false;
 
         // 有名字 ⇒ 身份走 `mtldata:@<name>`，来源路径仍记着。

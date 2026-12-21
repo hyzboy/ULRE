@@ -5,7 +5,7 @@
 #include<hgl/world/WorldIncludes.h>
 
 #include <hgl/ecs/core/entity/EntityHandle.h>
-#include <hgl/vk/VkFwd.h>
+#include <hgl/render/vulkan/VkFwd.h>
 #include <hgl/core/ResourceHandle.h>
 #include <hgl/scene/asset/PrimitiveAsset.h>
 #include <hgl/scene/asset/GeometryAsset.h>

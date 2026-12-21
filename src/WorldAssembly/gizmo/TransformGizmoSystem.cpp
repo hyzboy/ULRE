@@ -1,5 +1,5 @@
 #include<hgl/world/assembly/gizmo/TransformGizmoSystem.h>
-#include <hgl/vk/VkFwd.h>
+#include <hgl/render/vulkan/VkFwd.h>
 #include"Gizmo.h"
 #include"GizmoInternal.h"
 #include"GizmoResource.h"

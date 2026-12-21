@@ -17,7 +17,7 @@
 // 运行：仓库根目录（ctest 已注册 WORKING_DIRECTORY），退出码 0 = 全部通过或仅环境跳过。
 
 #include <hgl/scene/core/GraphicsContext.h>
-#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
+#include <hgl/render/vulkan/buffer/detail/BufferLifecycleAccess.h>
 #include <hgl/scene/module/GpuUploadQueue.h>
 #include <hgl/scene/module/GpuUploadTask.h>
 #include <hgl/scene/module/TextureManager.h>
@@ -29,16 +29,16 @@
 #include <hgl/type/Smart.h>
 #include <hgl/type/String.h>
 #include <hgl/type/ValueArray.h>
-#include <hgl/vk/VKBufferReadback.h>
-#include <hgl/vk/Device.h>
-#include <hgl/vk/DeviceCreator.h>
-#include <hgl/vk/Format.h>
-#include <hgl/vk/Instance.h>
-#include <hgl/vk/VKSubmissionFaults.h>
-#include <hgl/vk/VKTexture.h>
-#include <hgl/vk/VKTextureCreateInfo.h>
-#include <hgl/vk/VKTextureReadback.h>
-#include <hgl/vk/buffer/Buffer.h>
+#include <hgl/render/vulkan/VKBufferReadback.h>
+#include <hgl/render/vulkan/Device.h>
+#include <hgl/render/vulkan/DeviceCreator.h>
+#include <hgl/render/vulkan/Format.h>
+#include <hgl/render/vulkan/Instance.h>
+#include <hgl/render/vulkan/VKSubmissionFaults.h>
+#include <hgl/render/vulkan/VKTexture.h>
+#include <hgl/render/vulkan/VKTextureCreateInfo.h>
+#include <hgl/render/vulkan/VKTextureReadback.h>
+#include <hgl/render/vulkan/buffer/Buffer.h>
 
 #include "TestVKValidationCount.h"
 #include "TestThreadTeardown.h"
@@ -46,7 +46,7 @@
 
 #include <cstring>
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 
 
@@ -131,10 +131,10 @@ namespace
     void TestSourceContract()
     {
         AnsiString tex, buf, retire, dev;
-        if (!ReadSource(OS_TEXT("src/Vulkan/VKTextureReadback.cpp"), tex)
-            || !ReadSource(OS_TEXT("src/Vulkan/VKBufferReadback.cpp"), buf)
-            || !ReadSource(OS_TEXT("src/Vulkan/ReadbackRetirement.h"), retire)
-            || !ReadSource(OS_TEXT("src/Vulkan/VKDevice.cpp"), dev))
+        if (!ReadSource(OS_TEXT("src/Render/Vulkan/VKTextureReadback.cpp"), tex)
+            || !ReadSource(OS_TEXT("src/Render/Vulkan/VKBufferReadback.cpp"), buf)
+            || !ReadSource(OS_TEXT("src/Render/Vulkan/ReadbackRetirement.h"), retire)
+            || !ReadSource(OS_TEXT("src/Render/Vulkan/VKDevice.cpp"), dev))
         {
             Check(false, "读回源文件必须可读（从仓库根运行本测试）");
             return;
@@ -204,7 +204,7 @@ namespace
         }
 
         AnsiString queue;
-        if (ReadSource(OS_TEXT("src/Vulkan/VKQueue.cpp"), queue))
+        if (ReadSource(OS_TEXT("src/Render/Vulkan/VKQueue.cpp"), queue))
         {
             const char *admit = strstr(queue.c_str(), "BeginSubmitAdmission()");
             const char *settle = strstr(queue.c_str(), "SubmitTransactionGuard");
@@ -428,7 +428,7 @@ namespace
         }
     };
 
-    void CheckRetiredFailure(Device *device, hgl::vk::Queue *queue, uint32_t expected,
+    void CheckRetiredFailure(Device *device, hgl::render::vulkan::Queue *queue, uint32_t expected,
                              const ResourceIdentity *src_key = nullptr)
     {
         RetiredReadback snapshot[kMaxRetiredReadbacks]{};
@@ -475,7 +475,7 @@ namespace
         ReadbackRetirementReservation overflow;
         Check(!overflow.TryAcquire(device->GetReadbackRetirementBook()), "capacity reservation must reject before any submission");
 
-        hgl::vk::Queue *queue = device->GetReadbackQueue();
+        hgl::render::vulkan::Queue *queue = device->GetReadbackQueue();
         const uint64_t submits = queue->GetSubmitCount();
         uint32_t output[16 * 16]{};
         ValueArray<uint8_t> pixels;
@@ -642,9 +642,9 @@ namespace
         // 每次未知提交后被 CheckRetiredFailure 逐条断言（那里状态最真实，
         // 且能拿到该次提交对应的挂账条目）。这里补源码契约：托管来源缺身份必须拒绝。
         AnsiString buf_src, tex_src, retire_src;
-        if (ReadSource(OS_TEXT("src/Vulkan/VKBufferReadback.cpp"), buf_src)
-            && ReadSource(OS_TEXT("src/Vulkan/VKTextureReadback.cpp"), tex_src)
-            && ReadSource(OS_TEXT("src/Vulkan/ReadbackRetirement.h"), retire_src))
+        if (ReadSource(OS_TEXT("src/Render/Vulkan/VKBufferReadback.cpp"), buf_src)
+            && ReadSource(OS_TEXT("src/Render/Vulkan/VKTextureReadback.cpp"), tex_src)
+            && ReadSource(OS_TEXT("src/Render/Vulkan/ReadbackRetirement.h"), retire_src))
         {
             Check(Contains(buf_src, "managed source has no usable identity: refused"),
                   "H2 buffer 托管来源缺身份必须 fail-closed 拒绝（不得静默读回）");
@@ -660,7 +660,7 @@ namespace
     void TestReadbackFailureStates(Device *device, Texture *texture,
                                    Buffer *source, const uint32_t *pixels)
     {
-        hgl::vk::Queue *queue = device->GetReadbackQueue();
+        hgl::render::vulkan::Queue *queue = device->GetReadbackQueue();
         if (!Check(queue != nullptr, "F readback queue must exist"))
             return;
 

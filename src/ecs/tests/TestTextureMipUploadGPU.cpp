@@ -1,15 +1,15 @@
-#include <hgl/vk/Instance.h>
-#include <hgl/vk/DeviceCreator.h>
-#include <hgl/vk/Device.h>
-#include <hgl/vk/Queue.h>
-#include <hgl/vk/CommandBuffer.h>
-#include <hgl/vk/VKTexture.h>
-#include <hgl/vk/VKTextureCreateInfo.h>
-#include <hgl/vk/VKImageView.h>
-#include <hgl/vk/buffer/Buffer.h>
-#include <hgl/vk/buffer/GPUBuffer.h>
-#include <hgl/vk/buffer/DeviceMemory.h>
-#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
+#include <hgl/render/vulkan/Instance.h>
+#include <hgl/render/vulkan/DeviceCreator.h>
+#include <hgl/render/vulkan/Device.h>
+#include <hgl/render/vulkan/Queue.h>
+#include <hgl/render/vulkan/CommandBuffer.h>
+#include <hgl/render/vulkan/VKTexture.h>
+#include <hgl/render/vulkan/VKTextureCreateInfo.h>
+#include <hgl/render/vulkan/VKImageView.h>
+#include <hgl/render/vulkan/buffer/Buffer.h>
+#include <hgl/render/vulkan/buffer/GPUBuffer.h>
+#include <hgl/render/vulkan/buffer/DeviceMemory.h>
+#include <hgl/render/vulkan/buffer/detail/BufferLifecycleAccess.h>
 #include <hgl/scene/module/GpuUploadQueue.h>
 #include <hgl/platform/Window.h>
 #include <hgl/time/Time.h>
@@ -20,7 +20,7 @@
 
 using namespace hgl;
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 using namespace hgl::scene;
 
 namespace

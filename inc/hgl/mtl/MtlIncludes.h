@@ -1,7 +1,7 @@
 #pragma once
 
 // 材质域依赖聚合头（引入图形契约头与必要单符号别名；不向其它域注入命名空间）。
-// hgl::mtl 代码一律显式限定 scene:: / render:: / vk::。
+// hgl::mtl 代码一律显式限定 scene:: / render:: / ::hgl::render::vulkan::。
 
 #include<hgl/render/contracts/DescriptorSetTypeDef.h>
 #include<hgl/render/contracts/PrimitiveType.h>

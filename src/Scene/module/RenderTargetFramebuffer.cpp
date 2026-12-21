@@ -1,15 +1,15 @@
 #include<hgl/scene/module/RenderTargetManager.h>
-#include<hgl/vk/VKRenderPass.h>
-#include<hgl/vk/VKImageView.h>
-#include<hgl/vk/VKFramebuffer.h>
-#include<hgl/vk/Device.h>
+#include<hgl/render/vulkan/VKRenderPass.h>
+#include<hgl/render/vulkan/VKImageView.h>
+#include<hgl/render/vulkan/VKFramebuffer.h>
+#include<hgl/render/vulkan/Device.h>
 
 
 
 namespace hgl::scene{
-VkFramebuffer CreateVulkanFramebuffer(VkDevice device,vk::RenderPass *rp,const VkExtent2D &extent,VkImageView *attachments,const uint attachmentCount)
+VkFramebuffer CreateVulkanFramebuffer(VkDevice device,::hgl::render::vulkan::RenderPass *rp,const VkExtent2D &extent,VkImageView *attachments,const uint attachmentCount)
 {
-    vk::FramebufferCreateInfo fb_info;
+    ::hgl::render::vulkan::FramebufferCreateInfo fb_info;
 
     fb_info.renderPass      = rp->GetVkRenderPass();
     fb_info.attachmentCount = attachmentCount;
@@ -26,7 +26,7 @@ VkFramebuffer CreateVulkanFramebuffer(VkDevice device,vk::RenderPass *rp,const V
     return fb;
 }
 
-vk::Framebuffer *RenderTargetManager::CreateFBO(vk::RenderPass *rp,vk::ImageView **color_list,const uint color_count,vk::ImageView *depth)
+::hgl::render::vulkan::Framebuffer *RenderTargetManager::CreateFBO(::hgl::render::vulkan::RenderPass *rp,::hgl::render::vulkan::ImageView **color_list,const uint color_count,::hgl::render::vulkan::ImageView *depth)
 {
     uint att_count=color_count;
 
@@ -40,7 +40,7 @@ vk::Framebuffer *RenderTargetManager::CreateFBO(vk::RenderPass *rp,vk::ImageView
         const ValueArray<VkFormat> &cf_list=rp->GetColorFormat();
 
         const VkFormat *cf=cf_list.GetData();
-        vk::ImageView **iv=color_list;
+        ::hgl::render::vulkan::ImageView **iv=color_list;
 
         for(uint i=0;i<color_count;i++)
         {
@@ -81,14 +81,14 @@ vk::Framebuffer *RenderTargetManager::CreateFBO(vk::RenderPass *rp,vk::ImageView
     if(!fbo)
         return(nullptr);
 
-    vk::Device *dev = GetDevice();
+    ::hgl::render::vulkan::Device *dev = GetDevice();
     if (dev)
     {
         AnsiString name = "Framebuffer_" + AnsiString::numberOf((uint64_t)(uintptr_t)fbo);
-        dev->TrackObject(VK_OBJECT_TYPE_FRAMEBUFFER, (uint64_t)(uintptr_t)fbo, vk::ObjectNameBuilder(name).Append(vk::ObjectTypeTag::VKFramebuffer));
+        dev->TrackObject(VK_OBJECT_TYPE_FRAMEBUFFER, (uint64_t)(uintptr_t)fbo, ::hgl::render::vulkan::ObjectNameBuilder(name).Append(::hgl::render::vulkan::ObjectTypeTag::VKFramebuffer));
     }
 
-    return(new vk::Framebuffer(GetVkDevice(),fbo,extent,rp,color_count,depth));
+    return(new ::hgl::render::vulkan::Framebuffer(GetVkDevice(),fbo,extent,rp,color_count,depth));
 }
 //
 //Framebuffer *RenderTargetManager::CreateFBO(RenderPass *rp,ValueArray<ImageView *> &color,ImageView *depth)
@@ -102,7 +102,7 @@ vk::Framebuffer *RenderTargetManager::CreateFBO(vk::RenderPass *rp,vk::ImageView
 //    return CreateFBO(rp,color.GetData(),color.GetCount(),depth);
 //}
 
-vk::Framebuffer *RenderTargetManager::CreateFBO(vk::RenderPass *rp,vk::ImageView *color,vk::ImageView *depth)
+::hgl::render::vulkan::Framebuffer *RenderTargetManager::CreateFBO(::hgl::render::vulkan::RenderPass *rp,::hgl::render::vulkan::ImageView *color,::hgl::render::vulkan::ImageView *depth)
 {
     if(!rp)return(nullptr);
     if(!color&&!depth)return(nullptr);
@@ -110,7 +110,7 @@ vk::Framebuffer *RenderTargetManager::CreateFBO(vk::RenderPass *rp,vk::ImageView
     return CreateFBO(rp,&color,1,depth);
 }
 
-vk::Framebuffer *RenderTargetManager::CreateFBO(vk::RenderPass *rp,vk::ImageView *iv)
+::hgl::render::vulkan::Framebuffer *RenderTargetManager::CreateFBO(::hgl::render::vulkan::RenderPass *rp,::hgl::render::vulkan::ImageView *iv)
 {
     if(!rp)return(nullptr);
     if(!iv)return(nullptr);

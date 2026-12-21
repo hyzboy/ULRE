@@ -1,10 +1,10 @@
 #include<hgl/log/LogModules.h>
 #include<hgl/scene/geo/VKGeometryData.h>
 #include<hgl/scene/geo/detail/GeometryDataLifecycleAccess.h>
-#include<hgl/vk/buffer/detail/BufferLifecycleAccess.h>
-#include<hgl/vk/buffer/VertexAttribBuffer.h>
-#include<hgl/vk/buffer/IndexBuffer.h>
-#include<hgl/vk/Device.h>
+#include<hgl/render/vulkan/buffer/detail/BufferLifecycleAccess.h>
+#include<hgl/render/vulkan/buffer/VertexAttribBuffer.h>
+#include<hgl/render/vulkan/buffer/IndexBuffer.h>
+#include<hgl/render/vulkan/Device.h>
 #include<hgl/scene/geo/GeometryBufferPool.h>
 #include<hgl/scene/module/BufferManager.h>
 #include<hgl/core/ResourceHolderRights.h>
@@ -79,7 +79,7 @@ int GeometryData::DeclareVertexAttribute(const render::VertexSemantic semantic,c
     return int(vab_list.size()-1);
 }
 
-int GeometryData::DeclareVertexAttribute(const vk::VertexInputFormat *vif)
+int GeometryData::DeclareVertexAttribute(const ::hgl::render::vulkan::VertexInputFormat *vif)
 {
     if(!vif)
         return -1;
@@ -111,14 +111,14 @@ bool GeometryData::CreateAllVertexAttribBuffers(const AnsiString &geometry_name)
     return(true);
 }
 
-vk::VertexAttribBuffer *GeometryData::GetVertexAttribBuffer(const int index)const
+::hgl::render::vulkan::VertexAttribBuffer *GeometryData::GetVertexAttribBuffer(const int index)const
 {
     if(index<0||index>=int(vab_list.size()))return(nullptr);
 
     return vab_list[index];
 }
 
-vk::VertexAttribBuffer *GeometryData::GetVertexAttribBuffer(const render::VertexSemantic semantic)const
+::hgl::render::vulkan::VertexAttribBuffer *GeometryData::GetVertexAttribBuffer(const render::VertexSemantic semantic)const
 {
     const int index=GetVertexAttribBufferIndex(semantic);
 
@@ -128,7 +128,7 @@ vk::VertexAttribBuffer *GeometryData::GetVertexAttribBuffer(const render::Vertex
     return vab_list[index];
 }
 
-vk::VertexAttribBuffer *GeometryData::InitVertexAttribBuffer(const int vab_index,const void *data,const AnsiString &name)
+::hgl::render::vulkan::VertexAttribBuffer *GeometryData::InitVertexAttribBuffer(const int vab_index,const void *data,const AnsiString &name)
 {
     if(vab_index<0||vab_index>=int(vab_list.size()))
         return(nullptr);
@@ -152,7 +152,7 @@ vk::VertexAttribBuffer *GeometryData::InitVertexAttribBuffer(const int vab_index
     return vab_list[vab_index];
 }
 
-vk::IndexBuffer *GeometryData::InitIBO(const int ic,vk::IndexType it,const AnsiString &name)
+::hgl::render::vulkan::IndexBuffer *GeometryData::InitIBO(const int ic,::hgl::render::vulkan::IndexType it,const AnsiString &name)
 {
     if(ibo)
     {
@@ -186,8 +186,8 @@ namespace
     */
     class GeometryDataPrivateBuffer:public GeometryData
     {
-        vk::Device *device;
-        vk::BufferAllocPolicy policy;
+        ::hgl::render::vulkan::Device *device;
+        ::hgl::render::vulkan::BufferAllocPolicy policy;
 
     public:
 
@@ -198,7 +198,7 @@ namespace
 
     public:
 
-        GeometryDataPrivateBuffer(vk::Device *dev,const GeometryVertexFormat &gvf,const uint32_t vc,vk::BufferAllocPolicy p):GeometryData(gvf,vc)
+        GeometryDataPrivateBuffer(::hgl::render::vulkan::Device *dev,const GeometryVertexFormat &gvf,const uint32_t vc,::hgl::render::vulkan::BufferAllocPolicy p):GeometryData(gvf,vc)
         {
             device=dev;
             policy=p;
@@ -206,35 +206,35 @@ namespace
 
         ~GeometryDataPrivateBuffer() override
         {
-            for(vk::VertexAttribBuffer *vab:vab_list)
+            for(::hgl::render::vulkan::VertexAttribBuffer *vab:vab_list)
             {
                 if(vab)
-                    vk::BufferLifecycleAccess::Destroy(vab);
+                    ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(vab);
             }
 
             DestroyIBO();
         }
 
-        vk::IndexBuffer *CreateIndexBuffer(const uint32_t ic,const vk::IndexType &it,const AnsiString &name) override
+        ::hgl::render::vulkan::IndexBuffer *CreateIndexBuffer(const uint32_t ic,const ::hgl::render::vulkan::IndexType &it,const AnsiString &name) override
         {
             if(!device)return(nullptr);
 
-            return device->CreateIndexBuffer(vk::ObjectNameBuilder(name),it,ic,nullptr,policy);
+            return device->CreateIndexBuffer(::hgl::render::vulkan::ObjectNameBuilder(name),it,ic,nullptr,policy);
         }
 
         /// device 直连路径：本对象自持所有权（尚未迁入句柄表，由 R4 承接）。
         void DestroyIBO() override
         {
             if(ibo)
-                vk::BufferLifecycleAccess::Destroy(ibo);
+                ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(ibo);
             ibo=nullptr;
         }
 
-        vk::VertexAttribBuffer *CreateVertexAttribBuffer(const int vab_index,const VkFormat format,const void *data,const AnsiString &name) override
+        ::hgl::render::vulkan::VertexAttribBuffer *CreateVertexAttribBuffer(const int vab_index,const VkFormat format,const void *data,const AnsiString &name) override
         {
             if(!device)return(nullptr);
 
-            return device->CreateVertexAttribBuffer(vk::ObjectNameBuilder(name),format,vertex_count,data,policy);
+            return device->CreateVertexAttribBuffer(::hgl::render::vulkan::ObjectNameBuilder(name),format,vertex_count,data,policy);
         }
     };//class GeometryDataPrivateBuffer:public GeometryData
 
@@ -244,10 +244,10 @@ namespace
     class GeometryDataPrivateBufferBM:public GeometryData
     {
         BufferManager *buffer_manager;
-        vk::BufferAllocPolicy policy;
+        ::hgl::render::vulkan::BufferAllocPolicy policy;
 
         BufferHandle ibo_handle;    ///<索引缓冲的拥有句柄（所有权在 BufferManager 的句柄表里）
-        vk::BufferBorrow ibo_borrow;    ///<带租约借用，保证基类的观察指针不悬空
+        ::hgl::render::vulkan::BufferBorrow ibo_borrow;    ///<带租约借用，保证基类的观察指针不悬空
         ResourceHolderShare<BufferTag> ibo_share; ///<共享使用权益：仍在用 ⇒ 不得全局退休
 
         /**
@@ -273,7 +273,7 @@ namespace
 
     public:
 
-        GeometryDataPrivateBufferBM(BufferManager *bm,const GeometryVertexFormat &gvf,const uint32_t vc,vk::BufferAllocPolicy p):GeometryData(gvf,vc)
+        GeometryDataPrivateBufferBM(BufferManager *bm,const GeometryVertexFormat &gvf,const uint32_t vc,::hgl::render::vulkan::BufferAllocPolicy p):GeometryData(gvf,vc)
         {
             buffer_manager=bm;
             policy=p;
@@ -285,7 +285,7 @@ namespace
             // 行池闸门语义，安全性靠关闭顺序：GraphicsContext 在 RetireResources 段（设备级
             // 静默已证明）之后才 `geometry_asset_registry_.Clear()`，而 `BufferManager` 作为
             // module_manager 持有的模块活到更晚。这里只做置空 + 空判，避免半途失败二次 release。
-            for(vk::VertexAttribBuffer *&vab:vab_list)
+            for(::hgl::render::vulkan::VertexAttribBuffer *&vab:vab_list)
             {
                 if(vab && buffer_manager)
                 {
@@ -322,11 +322,11 @@ namespace
             DestroyIBO();
         }
 
-        vk::IndexBuffer *CreateIndexBuffer(const uint32_t ic,const vk::IndexType &it,const AnsiString &name) override
+        ::hgl::render::vulkan::IndexBuffer *CreateIndexBuffer(const uint32_t ic,const ::hgl::render::vulkan::IndexType &it,const AnsiString &name) override
         {
             if(!buffer_manager)return(nullptr);
 
-            ibo_handle=buffer_manager->CreateIndexBuffer(vk::ObjectNameBuilder(name),it,ic,nullptr,policy);
+            ibo_handle=buffer_manager->CreateIndexBuffer(::hgl::render::vulkan::ObjectNameBuilder(name),it,ic,nullptr,policy);
 
             if(!ibo_handle.IsValid())
                 return(nullptr);
@@ -369,7 +369,7 @@ namespace
                 return(nullptr);
             }
 
-            return static_cast<vk::IndexBuffer *>(ibo_borrow.Get());
+            return static_cast<::hgl::render::vulkan::IndexBuffer *>(ibo_borrow.Get());
         }
 
         BufferHandle GetIBOHandle()const override{return ibo_handle;}
@@ -418,7 +418,7 @@ namespace
             ibo=nullptr;
         }
 
-        vk::VertexAttribBuffer *CreateVertexAttribBuffer(const int vab_index,const VkFormat format,const void *data,const AnsiString &name) override
+        ::hgl::render::vulkan::VertexAttribBuffer *CreateVertexAttribBuffer(const int vab_index,const VkFormat format,const void *data,const AnsiString &name) override
         {
             if(!buffer_manager)return(nullptr);
             if(vab_index<0||vab_index>=kMaxHeldVAB)
@@ -427,7 +427,7 @@ namespace
                 return(nullptr);
             }
 
-            vk::VertexAttribBuffer *vab=buffer_manager->CreateVertexAttribBuffer(vk::ObjectNameBuilder(name),format,vertex_count,data,policy);
+            ::hgl::render::vulkan::VertexAttribBuffer *vab=buffer_manager->CreateVertexAttribBuffer(::hgl::render::vulkan::ObjectNameBuilder(name),format,vertex_count,data,policy);
 
             if(!vab)
                 return(nullptr);
@@ -535,7 +535,7 @@ namespace
             }
         }
 
-        vk::IndexBuffer *CreateIndexBuffer(const uint32_t ic,const vk::IndexType &it,const AnsiString &/*name*/) override
+        ::hgl::render::vulkan::IndexBuffer *CreateIndexBuffer(const uint32_t ic,const ::hgl::render::vulkan::IndexType &it,const AnsiString &/*name*/) override
         {
             if(!pool)
                 return(nullptr);
@@ -558,12 +558,12 @@ namespace
             ibo=nullptr;
         }
 
-        vk::VertexAttribBuffer *CreateVertexAttribBuffer(const int vab_index,const VkFormat format,const void *data,const AnsiString &name) override
+        ::hgl::render::vulkan::VertexAttribBuffer *CreateVertexAttribBuffer(const int vab_index,const VkFormat format,const void *data,const AnsiString &name) override
         {
             if(!pool || !vab_allocation.IsValid())
                 return(nullptr);
 
-            vk::VertexAttribBuffer *vab=pool->GetVertexAttribBuffer(vab_index);
+            ::hgl::render::vulkan::VertexAttribBuffer *vab=pool->GetVertexAttribBuffer(vab_index);
 
             if(!vab)return(nullptr);
 
@@ -575,17 +575,17 @@ namespace
     };//class GeometryDataPool:public GeometryData
 }//namespace
 
-GeometryData *CreateGeometryData(vk::Device *dev,const GeometryVertexFormat &gvf,const uint32_t vc)
+GeometryData *CreateGeometryData(::hgl::render::vulkan::Device *dev,const GeometryVertexFormat &gvf,const uint32_t vc)
 {
     if(!dev)return(nullptr);
     if(vc<=0)return(nullptr);
     if(gvf.GetCount()==0)return(nullptr);
 
     // TODO: Route VertexAttribBuffer/索引缓冲creation through BufferManager while keeping GeometryData API stable.
-    return(new GeometryDataPrivateBuffer(dev,gvf,vc,vk::BufferAllocPolicy::GPUOnly));
+    return(new GeometryDataPrivateBuffer(dev,gvf,vc,::hgl::render::vulkan::BufferAllocPolicy::GPUOnly));
 }
 
-GeometryData *CreateGeometryData(vk::Device *dev,const GeometryVertexFormat &gvf,const uint32_t vc,vk::BufferAllocPolicy policy)
+GeometryData *CreateGeometryData(::hgl::render::vulkan::Device *dev,const GeometryVertexFormat &gvf,const uint32_t vc,::hgl::render::vulkan::BufferAllocPolicy policy)
 {
     if(!dev)return(nullptr);
     if(vc<=0)return(nullptr);
@@ -601,10 +601,10 @@ GeometryData *CreateGeometryData(BufferManager *bm,const GeometryVertexFormat &g
     if(vc<=0)return(nullptr);
     if(gvf.GetCount()==0)return(nullptr);
 
-    return(new GeometryDataPrivateBufferBM(bm,gvf,vc,vk::BufferAllocPolicy::GPUOnly));
+    return(new GeometryDataPrivateBufferBM(bm,gvf,vc,::hgl::render::vulkan::BufferAllocPolicy::GPUOnly));
 }
 
-GeometryData *CreateGeometryData(BufferManager *bm,const GeometryVertexFormat &gvf,const uint32_t vc,vk::BufferAllocPolicy policy)
+GeometryData *CreateGeometryData(BufferManager *bm,const GeometryVertexFormat &gvf,const uint32_t vc,::hgl::render::vulkan::BufferAllocPolicy policy)
 {
     if(!bm)return(nullptr);
     if(vc<=0)return(nullptr);

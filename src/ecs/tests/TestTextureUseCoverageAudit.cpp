@@ -105,9 +105,9 @@ namespace
     const ConsumerSite kSites[] =
     {
         // ── 铸造点 ────────────────────────────────────────────────────────────
-        { OS_TEXT("src/Vulkan/VKBindlessTextureManager.cpp"), "mint",
+        { OS_TEXT("src/Render/Vulkan/VKBindlessTextureManager.cpp"), "mint",
           "uint32_t BindlessTextureManager::RegisterTexture(" },
-        { OS_TEXT("inc/hgl/vk/VKBindlessTextureManager.h"),   "mint",
+        { OS_TEXT("inc/hgl/render/vulkan/VKBindlessTextureManager.h"),   "mint",
           "uint32_t RegisterTexture(Texture *tex);" },
 
         // ── 材质纹理行（c24d 行可达性）─────────────────────────────────────────

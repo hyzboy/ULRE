@@ -3,8 +3,8 @@
 #include<hgl/scene/module/GlobalSSBOBufferRegistry.h>
 #include<hgl/scene/core/GraphicsContext.h>
 #include<hgl/mtl/ShaderBufferSources.h>
-#include<hgl/vk/buffer/Buffer.h>
-#include<hgl/vk/buffer/StructView.h>
+#include<hgl/render/vulkan/buffer/Buffer.h>
+#include<hgl/render/vulkan/buffer/StructView.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>
 
@@ -40,7 +40,7 @@ namespace hgl::scene
     template<typename T>
     static bool MaterializeProfileSegment(GraphicsContext *gc,
                                           EnvironmentManager::Profile *profile,
-                                          vk::StructView<T> *&segment,
+                                          ::hgl::render::vulkan::StructView<T> *&segment,
                                           const T &init,
                                           const char *seg_name)
     {
@@ -63,15 +63,15 @@ namespace hgl::scene
         buf_name += ":";
         buf_name += profile->name;
 
-        auto *buf = buffer_manager->CreateSSBO(buf_name, vk::StructView<T>::GetSize());
+        auto *buf = buffer_manager->CreateSSBO(buf_name, ::hgl::render::vulkan::StructView<T>::GetSize());
         if (!buf)
         {
             MLogErrorF(SceneModule,"[EnvironmentManager] create {} UBO failed: {}", seg_name, profile->name.c_str());
             return false;
         }
 
-        buf->SetUpdateClass(vk::BufferUpdateClass::Deferred);
-        segment = vk::StructView<T>::Create(buf, false);
+        buf->SetUpdateClass(::hgl::render::vulkan::BufferUpdateClass::Deferred);
+        segment = ::hgl::render::vulkan::StructView<T>::Create(buf, false);
         if (!segment)
         {
             buffer_manager->ReleaseByHandle(buf->GetHandle(), buf->GetBufferKind(), "environment-buffer");
@@ -103,7 +103,7 @@ namespace hgl::scene
 
     /// 释放一个参数段（模块析构 / 归还 profile 共用；两个段同形）。
     template<typename T>
-    static void ReleaseProfileSegment(vk::StructView<T> *&segment, BufferManager *buffer_manager)
+    static void ReleaseProfileSegment(::hgl::render::vulkan::StructView<T> *&segment, BufferManager *buffer_manager)
     {
         if (!segment)
             return;

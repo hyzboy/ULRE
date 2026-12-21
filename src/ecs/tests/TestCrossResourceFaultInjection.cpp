@@ -16,8 +16,8 @@
 //
 // 设备无关（纯 CPU + UseEvidenceCore），秒级可跑。
 
-#include <hgl/vk/ResourceUseIndex.h>
-#include <hgl/vk/VKResourceUseSet.h>
+#include <hgl/render/vulkan/ResourceUseIndex.h>
+#include <hgl/render/vulkan/VKResourceUseSet.h>
 #include <hgl/core/GenerationalSlotMap.h>
 #include <hgl/core/ResourceDomain.h>
 #include <hgl/core/ResourceHandle.h>
@@ -30,7 +30,7 @@ using namespace hgl::render;
 
 using namespace hgl;
 using namespace hgl::scene;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 namespace
 {

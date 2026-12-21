@@ -1,6 +1,6 @@
 #include <hgl/mtl/GlslModuleFile.h>
 #include <hgl/mtl/MaterialRecipe.h>
-#include <hgl/vk/VK.h>
+#include <hgl/render/vulkan/VK.h>
 
 #include <cstring>
 

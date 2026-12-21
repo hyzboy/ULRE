@@ -1,6 +1,6 @@
 ﻿#include<hgl/ecs/systems/render/frame/SwapchainNextImageSystem.h>
 #include<hgl/ecs/core/Context.h>
-#include<hgl/vk/VKRenderTargetSwapchain.h>
+#include<hgl/render/vulkan/VKRenderTargetSwapchain.h>
 #include<hgl/log/Log.h>
 
 namespace hgl::ecs
@@ -22,7 +22,7 @@ namespace hgl::ecs
         if (!render_target)
             return;
 
-        auto *swapchain_rt = dynamic_cast<vk::SwapchainRenderTarget*>(render_target);
+        auto *swapchain_rt = dynamic_cast<::hgl::render::vulkan::SwapchainRenderTarget*>(render_target);
         if (!swapchain_rt)
             return;
 

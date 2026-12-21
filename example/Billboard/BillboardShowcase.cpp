@@ -12,14 +12,14 @@
 #include<hgl/ecs/support/instance/InstanceRenderPipeline.h>
 #include<hgl/ecs/systems/render/RenderSystem.h>
 #include<hgl/ecs/components/CameraControlMode.h>
-#include<hgl/vk/CommandBuffer.h>
+#include<hgl/render/vulkan/CommandBuffer.h>
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/scene/ssbo/InstanceTransform.h>
 #include<hgl/scene/render/InstanceBatch.h>
-#include<hgl/vk/Device.h>
-#include<hgl/vk/VKTexture.h>
-#include<hgl/vk/buffer/Buffer.h>
-#include<hgl/vk/buffer/detail/BufferLifecycleAccess.h>
+#include<hgl/render/vulkan/Device.h>
+#include<hgl/render/vulkan/VKTexture.h>
+#include<hgl/render/vulkan/buffer/Buffer.h>
+#include<hgl/render/vulkan/buffer/detail/BufferLifecycleAccess.h>
 #include<hgl/color/Color.h>
 #include<hgl/log/Log.h>
 #include "../Shared/ExampleAppBase.h"
@@ -31,7 +31,7 @@
 using namespace hgl;
 using namespace hgl::app;
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 using namespace hgl::scene;
 using namespace hgl::ecs;
 
@@ -54,7 +54,7 @@ namespace
             SetExecutionPhase(ExecutionPhase::RenderDrawSubmit);
         }
 
-        void Render(hgl::vk::RenderCmdBuffer *cmd, float /*delta_time*/) override
+        void Render(hgl::render::vulkan::RenderCmdBuffer *cmd, float /*delta_time*/) override
         {
             if (!cmd || injected || !frame_counter)
                 return;

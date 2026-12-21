@@ -1,8 +1,8 @@
 ﻿#include<hgl/ecs/core/render/MaterialBatch.h>
 #include<hgl/ecs/core/render/RenderItem.h>
-#include<hgl/vk/VKShaderProgram.h>
-#include<hgl/vk/Device.h>
-#include<hgl/vk/buffer/IndirectCommandBuffer.h>
+#include<hgl/render/vulkan/VKShaderProgram.h>
+#include<hgl/render/vulkan/Device.h>
+#include<hgl/render/vulkan/buffer/IndirectCommandBuffer.h>
 #include<hgl/scene/module/BufferManager.h>
 #include<hgl/ecs/support/pipeline/PipelineMaterialRenderer.h>
 #include<hgl/ecs/support/material/MaterialRuntimePipelineTable.h>
@@ -11,7 +11,7 @@
 
 namespace hgl::ecs
 {
-    MaterialBatch::MaterialBatch(const ShaderProgramPipelineKey& k, vk::Device* dev, scene::BufferManager* bm)
+    MaterialBatch::MaterialBatch(const ShaderProgramPipelineKey& k, ::hgl::render::vulkan::Device* dev, scene::BufferManager* bm)
         : key(k)
         , pipeline_config(k.pipeline_config)
         , depth_prepass_role(k.depth_prepass_role)

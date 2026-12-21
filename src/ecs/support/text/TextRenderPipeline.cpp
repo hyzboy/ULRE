@@ -1,7 +1,7 @@
 #include<hgl/log/LogModules.h>
 #include<hgl/ecs/support/text/TextRenderPipeline.h>
 #include <hgl/ecs/support/render/RenderProfileRuntime.h>
-#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
+#include <hgl/render/vulkan/buffer/detail/BufferLifecycleAccess.h>
 #include<hgl/render/contracts/DescriptorSetTypeDef.h>
 #include<hgl/ecs/core/Context.h>
 #include<hgl/ecs/components/TextComponent.h>
@@ -19,26 +19,26 @@
 #include<hgl/color/Color4ub.h>
 #include<hgl/scene/geo/GeometryCreater.h>   // FloatToHalf
 #include<hgl/scene/module/TextureManager.h>
-#include<hgl/vk/Device.h>
-#include<hgl/vk/DeviceRuntimeState.h>
-#include<hgl/vk/ResourceUseIndex.h>
+#include<hgl/render/vulkan/Device.h>
+#include<hgl/render/vulkan/DeviceRuntimeState.h>
+#include<hgl/render/vulkan/ResourceUseIndex.h>
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/mtl/MaterialResolver.h>
 #include<hgl/mtl/ScenePassProfileResolver.h>
-#include<hgl/vk/VKShaderProgram.h>
-#include<hgl/vk/pipeline/VKPipeline.h>
+#include<hgl/render/vulkan/VKShaderProgram.h>
+#include<hgl/render/vulkan/pipeline/VKPipeline.h>
 #include<hgl/scene/module/ShaderProgramManager.h>
 #include<hgl/scene/module/BufferManager.h>
 #include<hgl/scene/module/SSBOBufferRegistry.h>
 #include<hgl/ecs/support/lifecycle/PipelineUseGate.h>
 #include<hgl/scene/RootAddressPush.h>
-#include<hgl/vk/VKRenderPass.h>
+#include<hgl/render/vulkan/VKRenderPass.h>
 #include<hgl/scene/tile/TileData.h>
-#include<hgl/vk/Format.h>
-#include<hgl/vk/buffer/Buffer.h>
-#include<hgl/vk/CommandBuffer.h>
-#include<hgl/vk/VKBindlessTextureManager.h>
-#include<hgl/vk/VKRenderTarget.h>   // MakeAttachmentResourceIdentity：纹理用途登记与附件同一身份规则
+#include<hgl/render/vulkan/Format.h>
+#include<hgl/render/vulkan/buffer/Buffer.h>
+#include<hgl/render/vulkan/CommandBuffer.h>
+#include<hgl/render/vulkan/VKBindlessTextureManager.h>
+#include<hgl/render/vulkan/VKRenderTarget.h>   // MakeAttachmentResourceIdentity：纹理用途登记与附件同一身份规则
 
 #include<hgl/mtl/ShaderBufferSources.h>
 #include<hgl/common/RenderOptions.h>
@@ -95,16 +95,16 @@ namespace hgl::ecs
             return new scene::TileFont(td, fs);
         }
 
-        void ForgetTextIdentity(vk::Device *device,
-                                const vk::ResourceIdentity &identity)
+        void ForgetTextIdentity(::hgl::render::vulkan::Device *device,
+                                const ::hgl::render::vulkan::ResourceIdentity &identity)
         {
-            if (!device || !vk::IsUsableResourceIdentity(identity))
+            if (!device || !::hgl::render::vulkan::IsUsableResourceIdentity(identity))
                 return;
 
-            vk::DeviceRuntimeState *attr = device->GetDevAttr();
-            vk::ResourceUseIndexAccess access =
-                attr ? attr->AcquireUseIndexForRetirement() : vk::ResourceUseIndexAccess();
-            vk::ResourceUseIndex *index = access.Get();
+            ::hgl::render::vulkan::DeviceRuntimeState *attr = device->GetDevAttr();
+            ::hgl::render::vulkan::ResourceUseIndexAccess access =
+                attr ? attr->AcquireUseIndexForRetirement() : ::hgl::render::vulkan::ResourceUseIndexAccess();
+            ::hgl::render::vulkan::ResourceUseIndex *index = access.Get();
             if (index)
                 index->Forget(identity);
         }
@@ -209,11 +209,11 @@ namespace hgl::ecs
                 }
                 else if (texture_registry)
                 {
-                    MLogWarningF(ECSText,"[TextRenderPipeline] vk::Texture configuration was already invalid during font teardown");
+                    MLogWarningF(ECSText,"[TextRenderPipeline] ::hgl::render::vulkan::Texture configuration was already invalid during font teardown");
                 }
                 else
                 {
-                    MLogWarningF(ECSText,"[TextRenderPipeline] vk::Texture configuration registry unavailable during font teardown");
+                    MLogWarningF(ECSText,"[TextRenderPipeline] ::hgl::render::vulkan::Texture configuration registry unavailable during font teardown");
                 }
                 res.texture_configuration = {};
             }
@@ -229,7 +229,7 @@ namespace hgl::ecs
             {
                 // c50-font：图集贴图的 bindless 槽**必须先注销**，再丢壳体。
                 //
-                // 此前这里只 delete TileFont，句柄就永久留在 vk::BindlessTextureManager 的
+                // 此前这里只 delete TileFont，句柄就永久留在 ::hgl::render::vulkan::BindlessTextureManager 的
                 // 槽表里（直到设备销毁）：`tex_cache_` 里那条 unique_id → handle 的映射
                 // 再没人摘除，槽也不会进退休表。图集本体归 `TextureManager` 所有、
                 // 不会被这里销毁，所以注销后槽仍可被下一次装载重新分配。
@@ -377,26 +377,26 @@ namespace hgl::ecs
     {
         /// L3-4a / c24a-texture-use-reg：Text 用途登记的**唯一**写入口。
         ///
-        /// 缓冲与纹理两种来源都收敛到这里：`vk::ResourceUseSet` 只有一处被直写，
+        /// 缓冲与纹理两种来源都收敛到这里：`::hgl::render::vulkan::ResourceUseSet` 只有一处被直写，
         /// 新增来源（纹理图集）因此不会出现第二份「判空/身份/被拒」语义。
-        bool RecordTextResourceUse(vk::RenderCmdBuffer *cmd,
-                                   const vk::ResourceIdentity &key,
+        bool RecordTextResourceUse(::hgl::render::vulkan::RenderCmdBuffer *cmd,
+                                   const ::hgl::render::vulkan::ResourceIdentity &key,
                                    const char *what)
         {
             if (!cmd)
                 return false;
 
-            if (!vk::IsUsableResourceIdentity(key))
+            if (!::hgl::render::vulkan::IsUsableResourceIdentity(key))
             {
                 MLogErrorF(ECSText,"[TextRenderPipeline] {} 无可用本体身份，放弃本次绘制", what);
                 return false;
             }
 
-            vk::ResourceLease lease;
-            const vk::FrameDiag diag =
-                cmd->RecordResourceUse(key, vk::ResourceUsage::Read, lease);
+            ::hgl::render::vulkan::ResourceLease lease;
+            const ::hgl::render::vulkan::FrameDiag diag =
+                cmd->RecordResourceUse(key, ::hgl::render::vulkan::ResourceUsage::Read, lease);
 
-            if (!diag.Ok() && diag.status != vk::FrameSubmitStatus::Already)
+            if (!diag.Ok() && diag.status != ::hgl::render::vulkan::FrameSubmitStatus::Already)
             {
                 MLogErrorF(ECSText,"[TextRenderPipeline] {} 用途登记被拒({})，放弃本次绘制",
                           what, diag.reason ? diag.reason : "unknown");
@@ -408,7 +408,7 @@ namespace hgl::ecs
 
         /// L3-4a：登记一张 Text 自有缓冲的 Read 用途。
         /// 缓冲尚未创建（本批不含该资源）⇒ 跳过；有缓冲但无本体身份/登记被拒 ⇒ 失败。
-        bool RecordTextBufferUse(vk::RenderCmdBuffer *cmd, vk::Buffer *buffer,
+        bool RecordTextBufferUse(::hgl::render::vulkan::RenderCmdBuffer *cmd, ::hgl::render::vulkan::Buffer *buffer,
                                  const char *what)
         {
             if (!cmd || !buffer)
@@ -419,18 +419,18 @@ namespace hgl::ecs
 
         /// c24a-texture-use-reg：登记一张被采样的纹理的 Read 用途。
         /// 纹理缺失（本批不含该资源）⇒ 跳过；有纹理但无本体身份/登记被拒 ⇒ 失败。
-        bool RecordTextTextureUse(vk::RenderCmdBuffer *cmd, vk::Texture2D *texture,
+        bool RecordTextTextureUse(::hgl::render::vulkan::RenderCmdBuffer *cmd, ::hgl::render::vulkan::Texture2D *texture,
                                   const char *what)
         {
             if (!cmd || !texture)
                 return true;
 
-            return RecordTextResourceUse(cmd, vk::MakeAttachmentResourceIdentity(texture), what);
+            return RecordTextResourceUse(cmd, ::hgl::render::vulkan::MakeAttachmentResourceIdentity(texture), what);
         }
 
-        bool RecordTextFixedDrawUses(vk::RenderCmdBuffer *cmd,
-                                     vk::Buffer *material_instance_addresses,
-                                     vk::Texture2D *atlas_texture)
+        bool RecordTextFixedDrawUses(::hgl::render::vulkan::RenderCmdBuffer *cmd,
+                                     ::hgl::render::vulkan::Buffer *material_instance_addresses,
+                                     ::hgl::render::vulkan::Texture2D *atlas_texture)
         {
             return RecordTextBufferUse(cmd, material_instance_addresses,
                                        "Text:material_instance_addresses")
@@ -438,7 +438,7 @@ namespace hgl::ecs
         }
     }//namespace
 
-    bool TextRenderPipeline::EnsureRangePool(vk::Device *device)
+    bool TextRenderPipeline::EnsureRangePool(::hgl::render::vulkan::Device *device)
     {
         if (range_pool_.IsReady())
             return true;
@@ -466,7 +466,7 @@ namespace hgl::ecs
             }
         }
 
-        vk::BufferRangePoolConfig config;
+        ::hgl::render::vulkan::BufferRangePoolConfig config;
         config.initial_block_bytes = budget;
         config.max_total_bytes = (budget <= ((std::numeric_limits<VkDeviceSize>::max)() / 4ull))
                                ? budget * 4ull
@@ -496,7 +496,7 @@ namespace hgl::ecs
         out.char_info_capacity = res.generation.info_count;
         out.char_style_capacity = res.generation.style_count;
         out.char_instance_capacity = res.generation.instance_count;
-        const vk::BufferRangePoolStats ps = range_pool_.GetStats();
+        const ::hgl::render::vulkan::BufferRangePoolStats ps = range_pool_.GetStats();
         out.retired_ssbo_count = ps.retiring_ranges;
         out.reusable_ssbo_count = static_cast<uint32_t>(ps.recycled_ranges);
         out.range_block_count = ps.block_count;
@@ -510,12 +510,12 @@ namespace hgl::ecs
         return true;
     }
 
-    void TextRenderPipeline::Render(vk::RenderCmdBuffer* cmd)
+    void TextRenderPipeline::Render(::hgl::render::vulkan::RenderCmdBuffer* cmd)
     {
         RenderLayer(cmd, ::hgl::mtl::RenderLayer::UI2D);
     }
 
-    void TextRenderPipeline::RenderLayer(vk::RenderCmdBuffer* cmd, ::hgl::mtl::RenderLayer layer)
+    void TextRenderPipeline::RenderLayer(::hgl::render::vulkan::RenderCmdBuffer* cmd, ::hgl::mtl::RenderLayer layer)
     {
         if (!cmd)
             return;
@@ -523,12 +523,12 @@ namespace hgl::ecs
         if (world && world->Runner().PassScope().IsCardShadowLayerPass())
             return;
 
-        // 深度专用 pass（CSM 级联等：vk::RenderPass 颜色附件数 0）里不得绘制文字。
+        // 深度专用 pass（CSM 级联等：::hgl::render::vulkan::RenderPass 颜色附件数 0）里不得绘制文字。
         // 文字片元着色器静态写 outColor ⇒ Vulkan 硬性要求 VkRenderingInfo 有对应颜色附件
         // （VUID-interface 的 "writes to outColor but no pColorAttachment"）；即便管线
         // 正是为该 pass 建的也不合法（`MakeAlpha2DConfig()` 的 alpha blend 不让
         // `strip_fragment_shader` 生效）。文字属 UI 层，本就与阴影贴图无关 ⇒ 整段跳过。
-        if (vk::RenderPass* active_pass = ResolveActiveRenderPass())
+        if (::hgl::render::vulkan::RenderPass* active_pass = ResolveActiveRenderPass())
         {
             if (active_pass->GetColorCount() == 0)
                 return;
@@ -602,13 +602,13 @@ namespace hgl::ecs
             uint64_t addr_info = 0;
             uint64_t addr_style = 0;
             uint64_t addr_instance = 0;
-            if (!gen.range.BindBda(cmd, vk::ResourceUsage::Read,
+            if (!gen.range.BindBda(cmd, ::hgl::render::vulkan::ResourceUsage::Read,
                                    gen.params_offset, gen.params_bytes, addr_params)
-             || !gen.range.BindBda(cmd, vk::ResourceUsage::Read,
+             || !gen.range.BindBda(cmd, ::hgl::render::vulkan::ResourceUsage::Read,
                                    gen.info_offset, gen.info_bytes, addr_info)
-             || !gen.range.BindBda(cmd, vk::ResourceUsage::Read,
+             || !gen.range.BindBda(cmd, ::hgl::render::vulkan::ResourceUsage::Read,
                                    gen.style_offset, gen.style_bytes, addr_style)
-             || !gen.range.BindBda(cmd, vk::ResourceUsage::Read,
+             || !gen.range.BindBda(cmd, ::hgl::render::vulkan::ResourceUsage::Read,
                                    gen.instance_offset, gen.instance_bytes, addr_instance))
             {
                 MLogErrorF(ECSText,"[TextRenderPipeline] Range 用途登记失败，跳过本次绘制（chars={}）",
@@ -721,13 +721,13 @@ namespace hgl::ecs
         struct BuildGuard
         {
             scene::ShaderProgramManager* material_manager = nullptr;
-            vk::ShaderProgram* material = nullptr;
+            ::hgl::render::vulkan::ShaderProgram* material = nullptr;
             scene::BufferManager* buffer_manager = nullptr;
             scene::SSBOBufferRegistry* texture_registry = nullptr;
             scene::MaterialTextureConfigurationAllocation
                 texture_configuration;
             uint64_t texture_retire_epoch = 0;
-            vk::Buffer* material_instance_addresses_buffer =
+            ::hgl::render::vulkan::Buffer* material_instance_addresses_buffer =
                 nullptr;
             /// b4b：壳体在建好之后、被注册表接管之前由本守卫负责回滚销毁。
             scene::FontSourceRegistry* font_registry = nullptr;
@@ -833,7 +833,7 @@ namespace hgl::ecs
 
         // 将字库图集注册进全局 bindless 纹理池，并写入文本材质自己的
         // MaterialTextureReferencePool 行。CharQuad 固定使用 dataIndex 0。
-        auto *bindless_mgr = render_context->GetManager<vk::BindlessTextureManager>();
+        auto *bindless_mgr = render_context->GetManager<::hgl::render::vulkan::BindlessTextureManager>();
         if (!bindless_mgr || !bindless_mgr->IsValid())
         {
             return nullptr;
@@ -877,7 +877,7 @@ namespace hgl::ecs
             graphics_context->GetSSBOBufferRegistry();
         if (!texture_registry)
         {
-            MLogErrorF(ECSText,"[TextRenderPipeline] vk::Texture configuration registry unavailable");
+            MLogErrorF(ECSText,"[TextRenderPipeline] ::hgl::render::vulkan::Texture configuration registry unavailable");
             return nullptr;
         }
         // R3-G：退休基准与 RenderCollect 同口径（成功提交数，不是帧计数）。
@@ -920,7 +920,7 @@ namespace hgl::ecs
             buffer_manager->CreateSSBO(
                 "Text2D_MaterialInstanceAddresses",
                 data_index_row_bytes,
-                vk::SharingMode::Exclusive);
+                ::hgl::render::vulkan::SharingMode::Exclusive);
         if (!guard.material_instance_addresses_buffer)
         {
             return nullptr;
@@ -969,9 +969,9 @@ namespace hgl::ecs
 
     bool TextRenderPipeline::PrepareFrameResources(scene::GraphicsContext*& graphics_context,
                                                    scene::ShaderProgramManager*& material_manager,
-                                                   vk::RenderPass*& render_pass,
-                                                   vk::Device*& device,
-                                                   vk::IRenderTarget*& render_target)
+                                                   ::hgl::render::vulkan::RenderPass*& render_pass,
+                                                   ::hgl::render::vulkan::Device*& device,
+                                                   ::hgl::render::vulkan::IRenderTarget*& render_target)
     {
         if (!world)
             return false;
@@ -1003,10 +1003,10 @@ namespace hgl::ecs
         return true;
     }
 
-    vk::RenderPass* TextRenderPipeline::ResolveActiveRenderPass() const
+    ::hgl::render::vulkan::RenderPass* TextRenderPipeline::ResolveActiveRenderPass() const
     {
         // 当前渲染目标唯一权威：world->Environment().GetRenderTarget()（`RenderTo` 期间它指向本次离屏 RT）
-        vk::IRenderTarget* active_target = world ? world->Environment().GetRenderTarget() : nullptr;
+        ::hgl::render::vulkan::IRenderTarget* active_target = world ? world->Environment().GetRenderTarget() : nullptr;
         return active_target ? active_target->GetRenderPass() : nullptr;
     }
 
@@ -1074,8 +1074,8 @@ namespace hgl::ecs
     }
 
     void TextRenderPipeline::ProcessInputs(std::unordered_map<TextLayerKey, BatchInput, TextLayerKeyHash>& inputs,
-                                           vk::RenderPass* render_pass,
-                                           vk::Device* device)
+                                           ::hgl::render::vulkan::RenderPass* render_pass,
+                                           ::hgl::render::vulkan::Device* device)
     {
         // 每帧开头按资源身份用途证据回收已关闭的旧 Generation Range；
         // 仍有录制/在途用途时保持挂起，宁可不回收也不复用仍被读取的内存。
@@ -1102,14 +1102,14 @@ namespace hgl::ecs
                 input.dirty = true;
             }
 
-            // 管线与 vk::RenderPass 是**绑定关系**：`VkPipelineRenderingCreateInfo` 里的
+            // 管线与 ::hgl::render::vulkan::RenderPass 是**绑定关系**：`VkPipelineRenderingCreateInfo` 里的
             // colorAttachmentCount / colorAttachmentFormats / depthAttachmentFormat 全部取自
-            // 建它时那个 vk::RenderPass ⇒ 同一份 `pipeline` 不能跨 pass 复用。
+            // 建它时那个 ::hgl::render::vulkan::RenderPass ⇒ 同一份 `pipeline` 不能跨 pass 复用。
             // 一个世界每帧会走多个 pass（CSM 级联 = 0 颜色附件、主 pass = 1 颜色附件），
             // 若只在 `pipeline == nullptr` 时建，则**第一个** pass（阴影）建的管线会被后续
             // 主 pass 一直沿用 ⇒ vkCmdDrawMeshTasks 报 VUID-pColorAttachments-08963 /
             // colorAttachmentCount-06179 / dynamicRenderingUnusedAttachments-08914。
-            // ⇒ 判据必须带上 vk::RenderPass 指针。同 pass 反复进入无成本：
+            // ⇒ 判据必须带上 ::hgl::render::vulkan::RenderPass 指针。同 pass 反复进入无成本：
             // `CreatePipelineForProgram` 自带 (program_digest, strip_fragment_shader) 备忘。
             // 深度专用 pass（颜色附件数 0）**不建管线**：`RenderLayer` 在该 pass 直接跳过绘制
             // （见其守卫），建了也用不上，反而把 `pipeline_render_pass` 拉到该 pass 上。
@@ -1250,7 +1250,7 @@ namespace hgl::ecs
                              && upload_styles.size() <= UINT32_MAX
                              && gpu_instances.size() <= UINT32_MAX)
                             {
-                                vk::BufferRangeWriteLease lease =
+                                ::hgl::render::vulkan::BufferRangeWriteLease lease =
                                     range_pool_.Acquire(total_bytes, "Text.Generation");
 
                                 if (lease.IsValid())
@@ -1313,7 +1313,7 @@ namespace hgl::ecs
                                     if (ok && consume_fault(3))
                                         ok = false;
 
-                                    vk::BufferRangeHandle new_handle;
+                                    ::hgl::render::vulkan::BufferRangeHandle new_handle;
                                     if (ok && lease.Commit(new_handle) && new_handle.IsValid())
                                     {
                                         TextGPUGeneration next;

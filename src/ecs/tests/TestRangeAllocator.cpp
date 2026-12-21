@@ -1,12 +1,12 @@
 // TestRangeAllocator.cpp —— 纯 CPU 对齐连续区间分配器测试。
 
 #include <hgl/type/RangeAllocator.h>
-#include <hgl/vk/buffer/BufferRangeRegistry.h>
+#include <hgl/render/vulkan/buffer/BufferRangeRegistry.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 
 using namespace hgl;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 namespace
 {

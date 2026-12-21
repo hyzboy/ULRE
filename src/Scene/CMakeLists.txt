@@ -177,7 +177,7 @@ set(SG_RENDER_CORE_FILES    ${SG_INCLUDE_PATH}/render/RenderContext.h
                             ${SG_INCLUDE_PATH}/particle/ParticleAttributeContract.h
                             ${SG_INCLUDE_PATH}/particle/ParticleStageContract.h
                             ${SG_INCLUDE_PATH}/particle/ParticleSimulation.h
-                            ${ROOT_INCLUDE_PATH}/hgl/vk/VKShaderProgram.h
+                            ${ROOT_INCLUDE_PATH}/hgl/render/vulkan/VKShaderProgram.h
                             render/RenderContext.cpp
                             render/InstanceBatch.cpp
                             render/DynamicMesh.cpp
@@ -559,12 +559,12 @@ target_include_directories(ULRE.SceneGraph PUBLIC ${ROOT_INCLUDE_PATH})
 target_link_libraries(ULRE.SceneGraph PRIVATE CMAssetsManage)
 target_link_libraries(ULRE.SceneGraph PRIVATE ULRE.MeshOptimizer)
 
-# 分层的显式边：SceneGraph 的公开头直接 include hgl/vk 与契约层类型，
+# 分层的显式边：SceneGraph 的公开头直接 include hgl/render/vulkan 与契约层类型，
 # 因此这两条是 PUBLIC（消费方必须拿到同一批头与目标），不再靠根目标的
 # 平铺链接列表兜底。
 target_link_libraries(ULRE.SceneGraph
     PUBLIC
-        ULRE.Vulkan
+        ULRE.Render.Vulkan
         ULRE.Render.Contracts)
 
 # InlineGeometry 已并入场景域；位置保持在 SceneGraph 之后，避免依赖顺序变化。

@@ -3,7 +3,7 @@
 #include <hgl/type/EnumUtil.h>
 #include <hgl/type/StrChar.h>
 
-#include<hgl/vk/VkFwd.h>
+#include<hgl/render/vulkan/VkFwd.h>
 
 namespace hgl::render
 {

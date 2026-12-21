@@ -1,6 +1,6 @@
 #include<hgl/scene/geo/LoadGeometry.h>
 #include<hgl/scene/geo/detail/GeometryDataLifecycleAccess.h>
-#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
+#include <hgl/render/vulkan/buffer/detail/BufferLifecycleAccess.h>
 #include <hgl/scene/geo/GeometryFactory.h>
 #include <hgl/scene/geo/detail/GeometryFactoryInternal.h>
 #include<hgl/io/FileInputStream.h>
@@ -14,14 +14,14 @@
 #include<hgl/math/geometry/BoundingVolumes.h>
 #include<hgl/scene/geo/VKGeometryData.h>
 #include<hgl/scene/geo/GeometryCreater.h>
-#include<hgl/vk/Device.h>
-#include<hgl/vk/buffer/Buffer.h>
+#include<hgl/render/vulkan/Device.h>
+#include<hgl/render/vulkan/buffer/Buffer.h>
 #include<hgl/io/MiniPack.h>
 #include<hgl/io/MemoryInputStream.h>
 #include<hgl/scene/module/GpuUploadQueue.h>
 #include<hgl/scene/asset/AssetSourceMount.h>
-#include<hgl/vk/buffer/Buffer.h>
-#include<hgl/vk/buffer/detail/BufferLifecycleAccess.h>
+#include<hgl/render/vulkan/buffer/Buffer.h>
+#include<hgl/render/vulkan/buffer/detail/BufferLifecycleAccess.h>
 #include<algorithm>
 #include<cfloat>
 #include<cmath>
@@ -246,7 +246,7 @@ namespace
         return true;
     }
 
-    bool AttachSkinBuffersReader(vk::Device *device,
+    bool AttachSkinBuffersReader(::hgl::render::vulkan::Device *device,
                                  hgl::io::minipack::MiniPackReader *mpr,
                                  Geometry *geometry,
                                  const uint32_t vertex_count,
@@ -278,16 +278,16 @@ namespace
             return false;
         }
 
-        vk::Buffer *joints_buffer = device->CreateSSBO(
+        ::hgl::render::vulkan::Buffer *joints_buffer = device->CreateSSBO(
             AnsiString("Geometry:skin_joints"), static_cast<VkDeviceSize>(joints_len), joints_data.data());
-        vk::Buffer *weights_buffer = device->CreateSSBO(
+        ::hgl::render::vulkan::Buffer *weights_buffer = device->CreateSSBO(
             AnsiString("Geometry:skin_weights"), static_cast<VkDeviceSize>(weights_len), weights_data.data());
         if (!joints_buffer || !weights_buffer)
         {
             if (joints_buffer)
-                vk::BufferLifecycleAccess::Destroy(joints_buffer);
+                ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(joints_buffer);
             if (weights_buffer)
-                vk::BufferLifecycleAccess::Destroy(weights_buffer);
+                ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(weights_buffer);
             MLogError(LoadGeometry, OS_TEXT("Cannot create skin GPU buffers for ") + debug_name);
             return false;
         }
@@ -299,7 +299,7 @@ namespace
         return true;
     }
 
-    bool AttachSkinBuffersMemory(vk::Device *device,
+    bool AttachSkinBuffersMemory(::hgl::render::vulkan::Device *device,
                                  hgl::io::minipack::MiniPackMemory *mpm,
                                  Geometry *geometry,
                                  const uint32_t vertex_count,
@@ -330,16 +330,16 @@ namespace
             return false;
         }
 
-        vk::Buffer *joints_buffer = device->CreateSSBO(
+        ::hgl::render::vulkan::Buffer *joints_buffer = device->CreateSSBO(
             AnsiString("Geometry:skin_joints"), static_cast<VkDeviceSize>(joints_len), joints_ptr);
-        vk::Buffer *weights_buffer = device->CreateSSBO(
+        ::hgl::render::vulkan::Buffer *weights_buffer = device->CreateSSBO(
             AnsiString("Geometry:skin_weights"), static_cast<VkDeviceSize>(weights_len), weights_ptr);
         if (!joints_buffer || !weights_buffer)
         {
             if (joints_buffer)
-                vk::BufferLifecycleAccess::Destroy(joints_buffer);
+                ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(joints_buffer);
             if (weights_buffer)
-                vk::BufferLifecycleAccess::Destroy(weights_buffer);
+                ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(weights_buffer);
             MLogError(LoadGeometry, OS_TEXT("Cannot create skin GPU buffers for ") + debug_name);
             return false;
         }
@@ -382,7 +382,7 @@ namespace
                 }
             }
 
-            vk::VertexAttribBuffer *vab = geo_data->GetVertexAttribBuffer(vab_index);
+            ::hgl::render::vulkan::VertexAttribBuffer *vab = geo_data->GetVertexAttribBuffer(vab_index);
             if(!vab)
             {
                 MLogError(LoadGeometry,OS_TEXT("Cannot get VAB for attribute index ") + OSString::numberOf(vab_index) + OS_TEXT(" in file ") + filename);
@@ -399,7 +399,7 @@ namespace
                     return false;
                 }
 
-                const size_t target_stride = vk::GetStrideByFormat(geometry_attribute->format);
+                const size_t target_stride = ::hgl::render::vulkan::GetStrideByFormat(geometry_attribute->format);
                 const size_t target_size = size_t(header.vertexCount) * target_stride;
 
                 void *vab_ptr = vab->Map(0, header.vertexCount);
@@ -429,7 +429,7 @@ namespace
                 return false;
             }
 
-            const size_t target_stride = vk::GetStrideByFormat(geometry_attribute->format);
+            const size_t target_stride = ::hgl::render::vulkan::GetStrideByFormat(geometry_attribute->format);
             const size_t target_size = size_t(header.vertexCount) * target_stride;
 
             if(geometry_attribute->format == src_attr->format)
@@ -541,7 +541,7 @@ namespace
             return false;
         }
 
-        vk::IndexBuffer *ibo=geo_data->InitIBO(header.indexCount,vk::IndexType::U32,"LoadGeometry:IBO");
+        ::hgl::render::vulkan::IndexBuffer *ibo=geo_data->InitIBO(header.indexCount,::hgl::render::vulkan::IndexType::U32,"LoadGeometry:IBO");
         if(!ibo)
         {
             MLogError(LoadGeometry,OS_TEXT("Cannot create IBO for file ") + filename);
@@ -1270,7 +1270,7 @@ namespace
     }
 }
 
-static Geometry *LoadGeometryFromReader(vk::Device *device,const GeometryVertexFormat &geometry_vertex_format,hgl::io::minipack::MiniPackReader *mpr,const OSString &debug_name)
+static Geometry *LoadGeometryFromReader(::hgl::render::vulkan::Device *device,const GeometryVertexFormat &geometry_vertex_format,hgl::io::minipack::MiniPackReader *mpr,const OSString &debug_name)
 {
     // 1) Read GeometryHeader
     GeometryHeader header{};
@@ -1346,7 +1346,7 @@ static Geometry *LoadGeometryFromReader(vk::Device *device,const GeometryVertexF
     return geometry;
 }
 
-Geometry *LoadGeometry(vk::Device *device,const GeometryVertexFormat &geometry_vertex_format,const OSString &filename)
+Geometry *LoadGeometry(::hgl::render::vulkan::Device *device,const GeometryVertexFormat &geometry_vertex_format,const OSString &filename)
 {
     // 统一取流：`filename` 既可以是历史裸路径，也可以是
     // `pack(res):geo/presets/torus`（无扩展名逻辑路径）或 `pack(res):id:<32 hex>`。
@@ -1365,7 +1365,7 @@ Geometry *LoadGeometry(vk::Device *device,const GeometryVertexFormat &geometry_v
     return LoadGeometryFromStream(device,geometry_vertex_format,stream,filename);
 }
 
-Geometry *LoadGeometryFromStream(vk::Device *device,const GeometryVertexFormat &geometry_vertex_format,hgl::io::InputStream *stream,const OSString &debug_name)
+Geometry *LoadGeometryFromStream(::hgl::render::vulkan::Device *device,const GeometryVertexFormat &geometry_vertex_format,hgl::io::InputStream *stream,const OSString &debug_name)
 {
     using namespace hgl::io::minipack;
 
@@ -1391,7 +1391,7 @@ Geometry *LoadGeometryFromStream(vk::Device *device,const GeometryVertexFormat &
     return geometry;
 }
 
-Geometry *LoadGeometryFromMiniPackBytes(vk::Device *device,const GeometryVertexFormat &geometry_vertex_format,const void *bytes,const uint32 size,const OSString &debug_name)
+Geometry *LoadGeometryFromMiniPackBytes(::hgl::render::vulkan::Device *device,const GeometryVertexFormat &geometry_vertex_format,const void *bytes,const uint32 size,const OSString &debug_name)
 {
     using namespace hgl::io;
 
@@ -1471,7 +1471,7 @@ Geometry *LoadGeometryFromMiniPackBytes(vk::Device *device,const GeometryVertexF
         struct StagedGeometryJob
         {
             Geometry                         *geometry     = nullptr;   // DMA 目标几何（含 GPUDeviceLocal 缓冲）
-            vk::Buffer                     *staging      = nullptr;   // 移交所有权；finalize 时 Unmap+delete
+            ::hgl::render::vulkan::Buffer                     *staging      = nullptr;   // 移交所有权；finalize 时 Unmap+delete
             ValueArray<StagedGeometrySubtask> subtasks;                 // 登记的子任务身份集合（禁止仅靠裸 pending）
             bool                              sealed       = false;     // 封口标志：所有子任务派发完毕后置 true
             bool                              failed       = false;
@@ -1487,7 +1487,7 @@ Geometry *LoadGeometryFromMiniPackBytes(vk::Device *device,const GeometryVertexF
             if (job->staging)
             {
                 job->staging->Unmap();
-                vk::BufferLifecycleAccess::Destroy(job->staging);
+                ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(job->staging);
             }
 
             if (!success && geometry)
@@ -1591,7 +1591,7 @@ Geometry *LoadGeometryFromMiniPackBytes(vk::Device *device,const GeometryVertexF
                 if (src_attr->format != geometry_attribute->format)
                     return false;
 
-                const size_t stride = vk::GetStrideByFormat(geometry_attribute->format);
+                const size_t stride = ::hgl::render::vulkan::GetStrideByFormat(geometry_attribute->format);
                 if (stride == 0 || src_attr->entry_size != static_cast<uint32>(header.vertexCount * stride))
                     return false;
             }
@@ -1600,10 +1600,10 @@ Geometry *LoadGeometryFromMiniPackBytes(vk::Device *device,const GeometryVertexF
         }
     }//anonymous namespace
 
-    void LoadGeometryFromStagingAsync(vk::Device *device,
+    void LoadGeometryFromStagingAsync(::hgl::render::vulkan::Device *device,
                                       const GeometryVertexFormat &geometry_vertex_format,
                                       GpuUploadQueue *queue,
-                                      vk::Buffer *staging,
+                                      ::hgl::render::vulkan::Buffer *staging,
                                       const void *bytes,
                                       uint32 size,
                                       const OSString &debug_name,
@@ -1618,7 +1618,7 @@ Geometry *LoadGeometryFromMiniPackBytes(vk::Device *device,const GeometryVertexF
             if (release_staging && staging)
             {
                 staging->Unmap();
-                vk::BufferLifecycleAccess::Destroy(staging);
+                ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(staging);
             }
             if (on_complete)
                 on_complete(nullptr, false, user_data);
@@ -1671,7 +1671,7 @@ Geometry *LoadGeometryFromMiniPackBytes(vk::Device *device,const GeometryVertexF
             if (staging)
             {
                 staging->Unmap();
-                vk::BufferLifecycleAccess::Destroy(staging);
+                ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(staging);
             }
 
             on_complete(geometry, geometry != nullptr, user_data);
@@ -1694,7 +1694,7 @@ Geometry *LoadGeometryFromMiniPackBytes(vk::Device *device,const GeometryVertexF
 
         // ── DMA 路径：纯 device-local 几何 + 每 VertexAttribBuffer/索引缓冲一个 BufferToBuffer 任务 ──
         GeometryData *geo_data = CreateGeometryData(device, geometry_vertex_format, header.vertexCount,
-                                                    vk::BufferAllocPolicy::GPUDeviceLocal);
+                                                    ::hgl::render::vulkan::BufferAllocPolicy::GPUDeviceLocal);
         if (!geo_data)
         {
             MLogError(LoadGeometry, OS_TEXT("Cannot create device-local GeometryData for ") + debug_name);
@@ -1757,7 +1757,7 @@ Geometry *LoadGeometryFromMiniPackBytes(vk::Device *device,const GeometryVertexF
                 }
             }
 
-            vk::VertexAttribBuffer *vab = geo_data->GetVertexAttribBuffer((int)vab_index);
+            ::hgl::render::vulkan::VertexAttribBuffer *vab = geo_data->GetVertexAttribBuffer((int)vab_index);
             const void *src_ptr = src_attr ? mpm->Map(src_attr->entry_index) : nullptr;
 
             if (!vab || !src_ptr)
@@ -1784,8 +1784,8 @@ Geometry *LoadGeometryFromMiniPackBytes(vk::Device *device,const GeometryVertexF
         if (!job->failed && header.indexCount > 0)
         {
             const int32 indices_index = mpm->FindFile(AnsiStringView("indices"));
-            vk::IndexBuffer *ibo = (indices_index >= 0)
-                ? geo_data->InitIBO((int)header.indexCount, vk::IndexType::U32, "GeometryAsync:IBO")
+            ::hgl::render::vulkan::IndexBuffer *ibo = (indices_index >= 0)
+                ? geo_data->InitIBO((int)header.indexCount, ::hgl::render::vulkan::IndexType::U32, "GeometryAsync:IBO")
                 : nullptr;
             const void *src_ptr = ibo ? mpm->Map(indices_index) : nullptr;
 

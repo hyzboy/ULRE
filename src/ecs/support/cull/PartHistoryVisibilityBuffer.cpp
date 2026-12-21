@@ -1,13 +1,13 @@
 #include <hgl/ecs/support/cull/PartHistoryVisibilityBuffer.h>
-#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
+#include <hgl/render/vulkan/buffer/detail/BufferLifecycleAccess.h>
 #include <hgl/Macro.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>
 #include <hgl/type/MemoryUtil.h>
 #include <hgl/type/ValueArray.h>
-#include <hgl/vk/CommandBuffer.h>
-#include <hgl/vk/Device.h>
-#include <hgl/vk/buffer/Buffer.h>
+#include <hgl/render/vulkan/CommandBuffer.h>
+#include <hgl/render/vulkan/Device.h>
+#include <hgl/render/vulkan/buffer/Buffer.h>
 #include <hgl/scene/module/BufferManager.h>
 
 
@@ -88,7 +88,7 @@ namespace hgl::ecs
         valid = false;
     }
 
-    bool PartHistoryVisibilityBuffer::Initialize(vk::Device *device,
+    bool PartHistoryVisibilityBuffer::Initialize(::hgl::render::vulkan::Device *device,
                                                  scene::BufferManager *buffer_manager,
                                                  const uint32_t entity_capacity,
                                                  const uint32_t part_row_capacity)
@@ -144,10 +144,10 @@ namespace hgl::ecs
         device_ = device;
         buffer_manager_ = buffer_manager;
 
-        constexpr vk::BufferUsageFlags usage =
-            vk::BufferUsageFlagBits::eStorageBuffer
-            | vk::BufferUsageFlagBits::eShaderDeviceAddress
-            | vk::BufferUsageFlagBits::eTransferDst;
+        constexpr ::hgl::render::vulkan::BufferUsageFlags usage =
+            ::hgl::render::vulkan::BufferUsageFlagBits::eStorageBuffer
+            | ::hgl::render::vulkan::BufferUsageFlagBits::eShaderDeviceAddress
+            | ::hgl::render::vulkan::BufferUsageFlagBits::eTransferDst;
 
         for(uint32_t i=0;i<2u;++i)
         {
@@ -157,7 +157,7 @@ namespace hgl::ecs
             buffers_[i] = device->CreateBuffer(
                 name,usage,layout_.total_bytes,layout_.total_bytes,
                 initial_data.GetData(),
-                vk::BufferAllocPolicy::Auto,vk::SharingMode::Exclusive);
+                ::hgl::render::vulkan::BufferAllocPolicy::Auto,::hgl::render::vulkan::SharingMode::Exclusive);
             if(!buffers_[i])
             {
                 MLogErrorF(ECSCull,"[PartHistoryVisibilityBuffer] Failed to create ping-pong buffer {}",i);
@@ -168,7 +168,7 @@ namespace hgl::ecs
             handles_[i] = buffer_manager->RegisterDeviceBuffer(buffers_[i]);
             if(!handles_[i].IsValid())
             {
-                hgl::vk::BufferLifecycleAccess::Destroy(buffers_[i]);
+                hgl::render::vulkan::BufferLifecycleAccess::Destroy(buffers_[i]);
                 buffers_[i] = nullptr;
                 MLogErrorF(ECSCull,"[PartHistoryVisibilityBuffer] Failed to register buffer {}",i);
                 Shutdown();
@@ -248,7 +248,7 @@ namespace hgl::ecs
         return true;
     }
 
-    bool PartHistoryVisibilityBuffer::RecordClearWriteBuffer(vk::RenderCmdBuffer *cmd)
+    bool PartHistoryVisibilityBuffer::RecordClearWriteBuffer(::hgl::render::vulkan::RenderCmdBuffer *cmd)
     {
         if(frozen_)
         {
@@ -311,11 +311,11 @@ namespace hgl::ecs
         return committed;
     }
 
-    bool PartHistoryVisibilityBuffer::CommitFrameStatus(const vk::SyncSubmitStatus status)
+    bool PartHistoryVisibilityBuffer::CommitFrameStatus(const ::hgl::render::vulkan::SyncSubmitStatus status)
     {
-        if(status==vk::SyncSubmitStatus::Submitted)
+        if(status==::hgl::render::vulkan::SyncSubmitStatus::Submitted)
             return CommitFrame(true);
-        if(status==vk::SyncSubmitStatus::NotSubmitted)
+        if(status==::hgl::render::vulkan::SyncSubmitStatus::NotSubmitted)
             return CommitFrame(false);
         // Failed/Unknown：驱动可能已执行；既不提交相位也不撤销录制状态，冻结复用。
         frozen_ = true;

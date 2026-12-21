@@ -9,8 +9,8 @@
 #include <hgl/type/ManagedArray.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/math/Matrix.h>
-#include <hgl/vk/buffer/TypedArrayView.h>
-#include <hgl/vk/VkFwd.h>
+#include <hgl/render/vulkan/buffer/TypedArrayView.h>
+#include <hgl/render/vulkan/VkFwd.h>
 #include <cstdint>
 
 namespace hgl::ecs
@@ -92,7 +92,7 @@ namespace hgl::ecs
     private:
         struct LineBuffer
         {
-            using TransformIDAccessor = hgl::vk::TypedArrayView<hgl::vk::RawDataAccess<uint32_t>>;
+            using TransformIDAccessor = hgl::render::vulkan::TypedArrayView<hgl::render::vulkan::RawDataAccess<uint32_t>>;
 
             uint32_t line_count = 0;
             uint32_t gpu_capacity = 0;
@@ -101,10 +101,10 @@ namespace hgl::ecs
             scene::Geometry *geometry = nullptr;
             scene::GeometryDataBuffer *data_buffer = nullptr;
             scene::GeometryDrawRange *draw_range = nullptr;
-            vk::ShaderProgram *material = nullptr;
-            vk::Buffer *mesh_draw_params = nullptr;
-            hgl::vk::TypedArrayView3f va_pos;
-            hgl::vk::TypedArrayView1u8 va_color;
+            ::hgl::render::vulkan::ShaderProgram *material = nullptr;
+            ::hgl::render::vulkan::Buffer *mesh_draw_params = nullptr;
+            hgl::render::vulkan::TypedArrayView3f va_pos;
+            hgl::render::vulkan::TypedArrayView1u8 va_color;
             TransformIDAccessor va_transform;
             ValueArray<detail::RetiredLineBuffer> retired_buffers;
 
@@ -112,12 +112,12 @@ namespace hgl::ecs
             void Clear();
             int FlushRetired(uint64_t proven_completed, bool proof_all);
             bool EnsureCapacity(uint32_t needed,
-                                vk::Device *dev,
+                                ::hgl::render::vulkan::Device *dev,
                                 scene::BufferManager *bm,
                                 uint32_t frame_serial,
                                 uint32_t frame_slot,
                                 uint64_t retire_epoch);
-            void Draw(vk::RenderCmdBuffer *cmd, uint32_t max_group_count_x);
+            void Draw(::hgl::render::vulkan::RenderCmdBuffer *cmd, uint32_t max_group_count_x);
         };
 
         struct VisualSlot
@@ -142,10 +142,10 @@ namespace hgl::ecs
         bool initialized_ = false;
         bool shutdown_deferred_ = false;
 
-        vk::Device *device_ = nullptr;
-        vk::ShaderProgram *material_ = nullptr;
-        vk::Pipeline *pipeline_ = nullptr;
-        vk::RenderPass *pipeline_render_pass_ = nullptr;
+        ::hgl::render::vulkan::Device *device_ = nullptr;
+        ::hgl::render::vulkan::ShaderProgram *material_ = nullptr;
+        ::hgl::render::vulkan::Pipeline *pipeline_ = nullptr;
+        ::hgl::render::vulkan::RenderPass *pipeline_render_pass_ = nullptr;
         PipelineHandle pipeline_handle_;
         ::hgl::mtl::MaterialPipelineConfig pipeline_config_{};
 
@@ -158,7 +158,7 @@ namespace hgl::ecs
         uint64_t cache_rebuild_count_ = 0;
 
         TransformAssignmentBuffer *bound_transform_buffer_ = nullptr;
-        vk::Buffer *bound_transform_data_buffer_ = nullptr;
+        ::hgl::render::vulkan::Buffer *bound_transform_data_buffer_ = nullptr;
 
     private:
         bool Initialize();
@@ -186,7 +186,7 @@ namespace hgl::ecs
         bool PrepareFrame() override;
         void RunCollect() override {}
         void RunBuild() override;
-        void Render(vk::RenderCmdBuffer *cmd) override;
+        void Render(::hgl::render::vulkan::RenderCmdBuffer *cmd) override;
         void Shutdown() override;
 
         // ---- 曲线与编辑 API ----

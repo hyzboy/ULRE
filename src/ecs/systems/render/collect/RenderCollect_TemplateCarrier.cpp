@@ -10,8 +10,8 @@
 #include <hgl/ecs/support/material/ModelTemplateMaterialTable.h>
 #include <hgl/ecs/support/transform/TransformAccessor.h>
 #include <hgl/scene/ssbo/ModelTemplateRows.h>
-#include <hgl/vk/VKRenderPass.h>
-#include <hgl/vk/VKRenderTargetSwapchain.h>
+#include <hgl/render/vulkan/VKRenderPass.h>
+#include <hgl/render/vulkan/VKRenderTargetSwapchain.h>
 #include <cstring>
 
 #include<hgl/mtl/MtlIncludes.h>
@@ -134,7 +134,7 @@ namespace hgl::ecs
                     ApplyComplementDitherRecipe(effective_recipe);
             }
 
-            vk::ShaderProgram *program = EnsureTemplateGroupProgram(
+            ::hgl::render::vulkan::ShaderProgram *program = EnsureTemplateGroupProgram(
                 world, variant_table, runtime_table, row_id, shadow_pass,
                 grp_desc.primitive_type, vertex_format,
                 use_meshlet_task_pipeline,
@@ -157,7 +157,7 @@ namespace hgl::ecs
             }
 
             ::hgl::mtl::MaterialPipelineConfig pipeline_config{};
-            vk::Pipeline *pipeline = render_pass->CreatePipeline(program, effective_recipe, &pipeline_config);
+            ::hgl::render::vulkan::Pipeline *pipeline = render_pass->CreatePipeline(program, effective_recipe, &pipeline_config);
             if (!pipeline)
             {
                 drop_group(g, "TemplatePipelineUnavailable", "Template group pipeline could not be resolved");
@@ -167,7 +167,7 @@ namespace hgl::ecs
             DepthPrepassPipeline depth_prepass;
             MaterialDepthPrepassRole depth_role = MaterialDepthPrepassRole::None;
             ::hgl::mtl::MaterialPipelineConfig depth_source_config{};
-            vk::ShaderProgram *depth_shadow_program = nullptr;
+            ::hgl::render::vulkan::ShaderProgram *depth_shadow_program = nullptr;
             if(!shadow_pass
                 && ClassifyDepthPrepassRole(
                     effective_recipe,grp_desc.primitive_type,

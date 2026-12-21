@@ -1,9 +1,9 @@
-#include <hgl/vk/VKDgfCapability.h>
+#include <hgl/render/vulkan/VKDgfCapability.h>
 #include <hgl/log/Log.h>
 #include <cstring>
 
 using namespace hgl;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 int main()
 {

@@ -2,7 +2,7 @@
 
 #include<hgl/scene/SceneIncludes.h>
 
-#include<hgl/vk/VK.h>
+#include<hgl/render/vulkan/VK.h>
 #include<hgl/math/Vector.h>
 #include<hgl/color/Color4f.h>
 

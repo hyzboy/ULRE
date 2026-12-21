@@ -7,7 +7,7 @@
 #include<vector>
 #include<unordered_map>
 #include<unordered_set>
-#include <hgl/vk/VkFwd.h>
+#include <hgl/render/vulkan/VkFwd.h>
 
 namespace hgl::scene
 {
@@ -38,7 +38,7 @@ namespace hgl::ecs
     private:
 
         // Viewport UBO — owned here, stable across swapchain resize.
-        vk::StructView<render::ViewportInfo> *viewport_ubo = nullptr;
+        ::hgl::render::vulkan::StructView<render::ViewportInfo> *viewport_ubo = nullptr;
         uint32_t pending_viewport_width  = 0;
         uint32_t pending_viewport_height = 0;
         // resource_id → bindless descriptor index (1-based, 0 = not found).
@@ -59,17 +59,17 @@ namespace hgl::ecs
         void CommitViewportUBO();
 
         void Update(float deltaTime) override;
-        void Render(vk::RenderCmdBuffer *cmd, float deltaTime) override;
+        void Render(::hgl::render::vulkan::RenderCmdBuffer *cmd, float deltaTime) override;
 
         /**
-         * 便利版本：向 vk::BindlessTextureManager 注册纹理并预注册 pool 映射。
+         * 便利版本：向 ::hgl::render::vulkan::BindlessTextureManager 注册纹理并预注册 pool 映射。
          * 所有纹理（2D / 2DArray）统一注册到 sampler2DArray[]（binding=0）；2D 走单层 array view。
-         * sampler 已由统一 vk::Sampler 注册机制（binding=1）按名字提供，此处只注册纹理本身。
+         * sampler 已由统一 ::hgl::render::vulkan::Sampler 注册机制（binding=1）按名字提供，此处只注册纹理本身。
          * @return 1-based tex_handle，失败返回 0
          */
         uint32_t RegisterTextureResource(const std::string &resource_id,
-                                         vk::Texture *tex,
-                                         vk::BindlessTextureManager *bindless_mgr);
+                                         ::hgl::render::vulkan::Texture *tex,
+                                         ::hgl::render::vulkan::BindlessTextureManager *bindless_mgr);
 
         /**
          * 查询 resource_id 对应的 bindless descriptor index（1-based）。

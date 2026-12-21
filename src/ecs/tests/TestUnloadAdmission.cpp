@@ -26,7 +26,7 @@
 #include <hgl/log/Logger.h>
 #include <hgl/thread/Thread.h>
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 using namespace hgl;
 

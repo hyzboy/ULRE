@@ -3,7 +3,7 @@
 #include<hgl/mtl/MtlIncludes.h>
 
 #include "Gizmo.h"
-#include <hgl/vk/VkFwd.h>
+#include <hgl/render/vulkan/VkFwd.h>
 
 namespace hgl::render
 {

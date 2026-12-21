@@ -57,11 +57,11 @@
 #include<hgl/ecs/support/debug/DebugViewController.h>
 #endif
 #include<hgl/mtl/DebugViewMode.h>
-#include<hgl/vk/VKRenderTargetSwapchain.h>
+#include<hgl/render/vulkan/VKRenderTargetSwapchain.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/Log.h>
 #if ULRE_ENABLE_PROFILING
-#include<hgl/vk/VKQueryProfiler.h>
+#include<hgl/render/vulkan/VKQueryProfiler.h>
 #endif
 
 #include"../Shared/ExampleAppBase.h"
@@ -74,7 +74,7 @@
 #include<vector>
 using namespace hgl::app;
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 using namespace hgl::mtl;
 
 

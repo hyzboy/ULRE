@@ -3,9 +3,9 @@
 #include<hgl/scene/SceneIncludes.h>
 
 #include<hgl/scene/geo/GeometryCreater.h>
-#include<hgl/vk/buffer/TypedArrayView.h>
+#include<hgl/render/vulkan/buffer/TypedArrayView.h>
 
-#include<hgl/vk/VkFwd.h>
+#include<hgl/render/vulkan/VkFwd.h>
 
 namespace hgl::scene::inline_geometry
 {
@@ -18,20 +18,20 @@ namespace hgl::scene::inline_geometry
     protected:
         GeometryCreater *creater;
 
-        vk::TypedArrayView3f accessor_position;
-        vk::TypedArrayView2i16 accessor_position_2i16;  // RG16i 2D 位置（int16 raw——像素坐标压缩）
-        vk::TypedArrayView3f accessor_normal;
-        vk::TypedArrayView2u8 accessor_normal_2u8;  // RG8 压缩（octahedral → uint8 量化）
-        vk::TypedArrayView4f accessor_tangent_4f;   // 切线 V4F（含 w 分量——唯一切线访问器）
-        vk::TypedArrayView2f accessor_texcoord;
+        ::hgl::render::vulkan::TypedArrayView3f accessor_position;
+        ::hgl::render::vulkan::TypedArrayView2i16 accessor_position_2i16;  // RG16i 2D 位置（int16 raw——像素坐标压缩）
+        ::hgl::render::vulkan::TypedArrayView3f accessor_normal;
+        ::hgl::render::vulkan::TypedArrayView2u8 accessor_normal_2u8;  // RG8 压缩（octahedral → uint8 量化）
+        ::hgl::render::vulkan::TypedArrayView4f accessor_tangent_4f;   // 切线 V4F（含 w 分量——唯一切线访问器）
+        ::hgl::render::vulkan::TypedArrayView2f accessor_texcoord;
 
         // 压缩格式法线访问器（发行版：Normal 存 RG16F——xy 半浮点，z 由 shader 重建）
         // 由构造函数按 VertexAttribBuffer format 分派（VK_FORMAT_R16G16_SFLOAT 时使用）
-        vk::TypedArrayView2hf accessor_normal_2hf;
+        ::hgl::render::vulkan::TypedArrayView2hf accessor_normal_2hf;
 
         // 压缩格式 UV 访问器（发行版：UV 存 RG16F——half×2，4B/顶点）
         // 由构造函数按 VertexAttribBuffer format 分派（VK_FORMAT_R16G16_SFLOAT 时使用）
-        vk::TypedArrayView2hf accessor_texcoord_2hf;
+        ::hgl::render::vulkan::TypedArrayView2hf accessor_texcoord_2hf;
 
     public:
         GeometryBuilder(GeometryCreater *pc);

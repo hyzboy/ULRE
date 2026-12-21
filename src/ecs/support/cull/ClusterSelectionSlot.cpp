@@ -2,7 +2,7 @@
 #include <hgl/common/RenderOptions.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>
-#include <hgl/vk/Queue.h>
+#include <hgl/render/vulkan/Queue.h>
 
 
 
@@ -188,7 +188,7 @@ bool ClusterSelectionSlot::MarkRecorded(AnsiString &error)
     return true;
 }
 
-bool ClusterSelectionSlot::BindSubmission(const vk::GpuSubmissionToken &token, AnsiString &error)
+bool ClusterSelectionSlot::BindSubmission(const ::hgl::render::vulkan::GpuSubmissionToken &token, AnsiString &error)
 {
     error.Clear();
     if (state_ != ClusterSelectionSlotState::Recorded)
@@ -206,7 +206,7 @@ bool ClusterSelectionSlot::BindSubmission(const vk::GpuSubmissionToken &token, A
     return true;
 }
 
-bool ClusterSelectionSlot::TryRetire(vk::Queue &queue, AnsiString &error)
+bool ClusterSelectionSlot::TryRetire(::hgl::render::vulkan::Queue &queue, AnsiString &error)
 {
     error.Clear();
     if ((state_ != ClusterSelectionSlotState::Submitted

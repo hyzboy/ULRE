@@ -43,7 +43,7 @@
 
 #include <cstring>
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 
 
@@ -253,17 +253,17 @@ namespace
                            "\n}", "credential_retire_book"),
               "PW-2b5 按身份销毁入口不接线（它由调用方显式承担静默前提）");
 
-        Check(SegmentContains(texture_src, "void TextureManager::Destory(vk::Texture *tex)",
+        Check(SegmentContains(texture_src, "void TextureManager::Destory(::hgl::render::vulkan::Texture *tex)",
                               "\n}", "texture_asset_table.FindHandleByTexture(tex)"),
               "PW-2c1 纹理卸载先反查资产句柄");
-        Check(SegmentContains(texture_src, "void TextureManager::Destory(vk::Texture *tex)",
+        Check(SegmentContains(texture_src, "void TextureManager::Destory(::hgl::render::vulkan::Texture *tex)",
                               "\n}", "credential_retire_book->ParkTextureAsset(asset_handle)"),
               "PW-2c2 反查命中才 park");
-        Check(OrderedAfter(texture_src, "void TextureManager::Destory(vk::Texture *tex)",
+        Check(OrderedAfter(texture_src, "void TextureManager::Destory(::hgl::render::vulkan::Texture *tex)",
                            "credential_retire_book->ParkTextureAsset(asset_handle)",
                            "Release(tex);"),
               "PW-2c3 park 早于摘映射（句柄此刻仍可反查）");
-        Check(SegmentContains(texture_src, "void TextureManager::Destory(vk::Texture *tex)",
+        Check(SegmentContains(texture_src, "void TextureManager::Destory(::hgl::render::vulkan::Texture *tex)",
                               "\n}", "pending_texture_deletes_.Add(pending);"),
               "PW-2c4 既有 bindless / pending 逻辑不变");
 
@@ -297,7 +297,7 @@ namespace
               "PW-3a1 簿是上下文的值成员（寿命覆盖全部模块）");
         Check(ContainsToken(ctx_hdr, "uint32 PumpAssetRetirement();"),
               "PW-3a2 暴露资产侧泵");
-        Check(ContainsToken(ctx_hdr, "uint32 DispatchCredentialRetires(const vk::GpuSubmissionToken &token);"),
+        Check(ContainsToken(ctx_hdr, "uint32 DispatchCredentialRetires(const ::hgl::render::vulkan::GpuSubmissionToken &token);"),
               "PW-3a3 派发入口只接收不可变凭据引用");
 
         Check(SegmentContains(ctx_src, B_DISP, E_DISP, "if (!token.IsValid())"),
@@ -400,14 +400,14 @@ namespace
                            "credential retire book not drained", "SAFE_CLEAR(module_manager)"),
               "PW-5a3 残留请求必须在模块销毁前阻塞关闭");
         Check(SegmentLacks(ctx_src, "constexpr int kAssetRetireClosePumpLimit = 1024;",
-                           "report.stage = vk::DeviceCloseStage::DestroyDependents;",
+                           "report.stage = ::hgl::render::vulkan::DeviceCloseStage::DestroyDependents;",
                            "credential_retire_book_.Clear();"),
               "PW-5a3b 关闭期不得用 Clear 冒充逐条交接");
         Check(OrderedAfter(ctx_src, "constexpr int kBufferRetireClosePumpLimit = 1024;",
                            "PumpBufferRetirement();", "PumpAssetRetirement()"),
               "PW-5a4 IBO 收敛仍在资产收敛之前（既有顺序不变）");
         Check(SegmentContains(ctx_src, "constexpr int kAssetRetireClosePumpLimit = 1024;",
-                              "report.stage = vk::DeviceCloseStage::DestroyDependents;",
+                              "report.stage = ::hgl::render::vulkan::DeviceCloseStage::DestroyDependents;",
                               "credential_retire_book_.PendingCount()"),
               "PW-5a5 残留请求数可观测（leak_and_report 口径）");
     }
@@ -535,7 +535,7 @@ namespace
               "PW-7b1 用途登记必须先判身份可用");
         Check(SegmentContains(line_common_src, "bool RecordGeometryReadUses",
                               "}//namespace hgl::ecs::detail",
-                              "RecordResourceUse(key, vk::ResourceUsage::Read, lease)"),
+                              "RecordResourceUse(key, ::hgl::render::vulkan::ResourceUsage::Read, lease)"),
               "PW-7b2 必须以 Read 用途登记 VertexAttribBuffer");
         Check(SegmentContains(line_common_src, "bool RecordGeometryReadUses",
                               "}//namespace hgl::ecs::detail",

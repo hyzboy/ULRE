@@ -10,7 +10,7 @@
 */
 
 #include"Gizmo.h"
-#include <hgl/vk/VkFwd.h>
+#include <hgl/render/vulkan/VkFwd.h>
 #include"GizmoInternal.h"
 #include"GizmoResource.h"
 #include"modes/GizmoModeRuntime.h"
@@ -35,7 +35,7 @@ struct ViewportInfo;
 #include<hgl/log/LogModules.h>
 #include<hgl/math/geometry/Ray.h>
 #include<hgl/scene/render/RenderContext.h>
-#include<hgl/vk/VKRenderTarget.h>
+#include<hgl/render/vulkan/VKRenderTarget.h>
 #include<hgl/io/event/KeyboardEvent.h>
 #include<glm/gtc/quaternion.hpp>
 #include<glm/geometric.hpp>

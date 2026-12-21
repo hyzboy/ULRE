@@ -1,7 +1,7 @@
 #include <hgl/ecs/support/cull/ModelGroupRoutingTables.h>
 #include <hgl/log/Log.h>
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 using namespace hgl;
 using namespace hgl::ecs;

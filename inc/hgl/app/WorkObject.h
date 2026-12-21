@@ -7,7 +7,7 @@
 #include<hgl/scene/render/RenderContext.h>
 #include<hgl/scene/core/GraphicsContext.h>
 #include<hgl/color/Color4f.h>
-#include<hgl/vk/VKRenderTarget.h>
+#include<hgl/render/vulkan/VKRenderTarget.h>
 #include<hgl/type/String.h>
 #include <memory>
 #include<hgl/app/AppIncludes.h>
@@ -132,7 +132,7 @@ namespace hgl::app
         bool LoadRecipeFile(const OSString &path);
         bool LoadRecipeDirectory(const OSString &path);
 
-        vk::Device *       GetDevice           ()const
+        ::hgl::render::vulkan::Device *       GetDevice           ()const
         {
             auto *gc = GetGraphicsContext();
             return gc ? gc->GetDevice() : nullptr;

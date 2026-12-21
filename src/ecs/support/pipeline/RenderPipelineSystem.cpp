@@ -74,12 +74,12 @@ namespace hgl::ecs
     // ─────────────────────────────────────────────────────────────
     // RenderPipelineDrawSystem
     // ─────────────────────────────────────────────────────────────
-    void RenderPipelineDrawSystem::RenderOverlayReplay(hgl::vk::RenderCmdBuffer *cmd, float dt)
+    void RenderPipelineDrawSystem::RenderOverlayReplay(hgl::render::vulkan::RenderCmdBuffer *cmd, float dt)
     {
         Render(cmd,dt);
     }
 
-    void RenderPipelineDrawSystem::Render(hgl::vk::RenderCmdBuffer* cmd, float dt)
+    void RenderPipelineDrawSystem::Render(hgl::render::vulkan::RenderCmdBuffer* cmd, float dt)
     {
         auto pipeline = GetValidatedPipeline(context);
         if (!pipeline)

@@ -3,8 +3,8 @@
 #include<hgl/world/WorldIncludes.h>
 
 #include<hgl/world/assembly/gizmo/GizmoTypes.h>
-#include <hgl/vk/VkFwd.h>
-#include<hgl/vk/VK.h>
+#include <hgl/render/vulkan/VkFwd.h>
+#include<hgl/render/vulkan/VK.h>
 #include<hgl/scene/core/GraphicsContext.h>
 #include<hgl/graph/CameraInfo.h>
 #include<hgl/scene/ubo/ViewportInfo.h>

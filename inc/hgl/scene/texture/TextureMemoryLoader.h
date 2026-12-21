@@ -5,7 +5,7 @@
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/scene/asset/TextureArrayLayout.h>
 
-#include<hgl/vk/VkFwd.h>
+#include<hgl/render/vulkan/VkFwd.h>
 
 namespace hgl::scene
 {
@@ -24,7 +24,7 @@ namespace hgl::scene
      *       EN: Pixel bytes are copied into a staging buffer during Load, so the caller may free
      *           data as soon as this returns.
      */
-    vk::Texture2D *CreateTexture2DFromMemory(TextureManager *tm,
+    ::hgl::render::vulkan::Texture2D *CreateTexture2DFromMemory(TextureManager *tm,
                                          const void *data,
                                          int64 size,
                                          bool auto_mipmaps,
@@ -98,7 +98,7 @@ namespace hgl::scene
     uint64 CreateTexture2DFromStagingAsync(TextureManager *tm,
                                            const void *bytes,
                                            int64 size,
-                                           vk::Buffer *staging,
+                                           ::hgl::render::vulkan::Buffer *staging,
                                            bool auto_mipmaps,
                                            UploadPriority priority,
                                            uint32 bindless_handle,
@@ -122,7 +122,7 @@ namespace hgl::scene
      *           mip-chain policy is documented on that function.
      */
     bool LoadTexture2DLayerFromMemory(TextureManager *tm,
-                                      vk::Texture2DArray *ta,
+                                      ::hgl::render::vulkan::Texture2DArray *ta,
                                       const uint32 layer,
                                       const void *data,
                                       int64 size,
@@ -142,7 +142,7 @@ namespace hgl::scene
     uint64 CreateTextureCubeFromStagingAsync(TextureManager *tm,
                                              const void *bytes,
                                              int64 size,
-                                             vk::Buffer *staging,
+                                             ::hgl::render::vulkan::Buffer *staging,
                                              bool auto_mipmaps,
                                              UploadPriority priority,
                                              uint32 bindless_handle,
@@ -152,7 +152,7 @@ namespace hgl::scene
 
     /// 向已创建的 Texture2DArray 指定层异步提交上传（内存字节或 Direct-to-Staging）。
     uint64 CreateTexture2DArrayLayerFromMemoryAsync(TextureManager *tm,
-                                                    vk::Texture2DArray *array,
+                                                    ::hgl::render::vulkan::Texture2DArray *array,
                                                     uint32 layer,
                                                     const void *data,
                                                     int64 size,
@@ -163,11 +163,11 @@ namespace hgl::scene
                                                     const OSString &source_name=OSString());
 
     uint64 CreateTexture2DArrayLayerFromStagingAsync(TextureManager *tm,
-                                                     vk::Texture2DArray *array,
+                                                     ::hgl::render::vulkan::Texture2DArray *array,
                                                      uint32 layer,
                                                      const void *bytes,
                                                      int64 size,
-                                                     vk::Buffer *staging,
+                                                     ::hgl::render::vulkan::Buffer *staging,
                                                      TextureArrayMipPolicy policy,
                                                      UploadPriority priority,
                                                      void (*callback)(GpuUploadTask *,void *),

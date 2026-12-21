@@ -3,11 +3,11 @@
 #include<hgl/scene/core/GraphicsContext.h>
 #include<hgl/scene/module/RenderTargetManager.h>
 #include<hgl/scene/render/RenderTargetDesc.h>
-#include<hgl/vk/CommandBuffer.h>
-#include<hgl/vk/Device.h>
-#include<hgl/vk/VKRenderTarget.h>
-#include<hgl/vk/VKTexture.h>
-#include <hgl/vk/VKTextureReadback.h>
+#include<hgl/render/vulkan/CommandBuffer.h>
+#include<hgl/render/vulkan/Device.h>
+#include<hgl/render/vulkan/VKRenderTarget.h>
+#include<hgl/render/vulkan/VKTexture.h>
+#include <hgl/render/vulkan/VKTextureReadback.h>
 #include<hgl/ShaderCompilerAPI.h>
 #include<hgl/mtl/ShaderCompilerProfileAPI.h>
 #include<hgl/log/Log.h>
@@ -18,7 +18,7 @@
 using namespace hgl;
 using namespace hgl::app;
 using namespace hgl::scene;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 namespace
 {
@@ -260,7 +260,7 @@ int main()
 
     bool ok = true;
     scene::GraphicsContext *gc = app.GetECSContext() ? app.GetECSContext()->Environment().GetGraphicsContext() : nullptr;
-    vk::Device *device = app.GetDevice();
+    ::hgl::render::vulkan::Device *device = app.GetDevice();
     scene::RenderTargetManager *rtm = gc ? gc->GetRenderTargetManager() : nullptr;
     const VkDevice dev = device ? device->GetDevice() : VK_NULL_HANDLE;
     ok = Check(gc && device && rtm && dev, "graphics context/device unavailable") && ok;
@@ -312,7 +312,7 @@ int main()
 
     if (rt_owned.get())
     {
-        const vk::DeviceCloseReport prepared = app.PrepareClose();
+        const ::hgl::render::vulkan::DeviceCloseReport prepared = app.PrepareClose();
         ok = Check(prepared.status == DeviceCloseStatus::GatePrepared, "device quiescence before target release") && ok;
     }
     if (dev != VK_NULL_HANDLE)

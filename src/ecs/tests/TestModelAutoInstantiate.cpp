@@ -9,7 +9,7 @@
 #include<hgl/log/Logger.h>
 #include<hgl/type/String.h>
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 /**
  * 判据：`ModelRefComponent` 自动装配（InstantiateModelRefs，Update 阶段⑦）的

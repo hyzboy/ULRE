@@ -1,7 +1,7 @@
 #pragma once
 
 #include<hgl/mtl/MtlIncludes.h>
-#include <hgl/vk/VkFwd.h>
+#include <hgl/render/vulkan/VkFwd.h>
 
 /**
  * LifecycleTestAccess —— 关闭仲裁动作的**测试专用**访问器。
@@ -65,7 +65,7 @@ namespace hgl::scene
     struct TextureManagerTestAccess
     {
         /// 仅供测试的物理销毁入口；生产路径必须走句柄退休 / 份额归还 / 关闭仲裁。
-        static void Destroy(TextureManager &manager, vk::Texture *tex) { manager.Destory(tex); }
+        static void Destroy(TextureManager &manager, ::hgl::render::vulkan::Texture *tex) { manager.Destory(tex); }
     };
 
     struct FontSourceRegistryTestAccess

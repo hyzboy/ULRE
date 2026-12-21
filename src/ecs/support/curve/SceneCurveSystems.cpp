@@ -32,7 +32,7 @@ namespace hgl::ecs
         return context ? context->PipelineRegistry().Get(SceneCurveManager::kName) : nullptr;
     }
 
-    void SceneCurveRenderSystem::OnRender(RenderPipelineBase *pipeline, hgl::vk::RenderCmdBuffer *cmd)
+    void SceneCurveRenderSystem::OnRender(RenderPipelineBase *pipeline, hgl::render::vulkan::RenderCmdBuffer *cmd)
     {
         if (pipeline && cmd)
             pipeline->Render(cmd);

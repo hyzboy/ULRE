@@ -28,13 +28,13 @@
 #include <hgl/scene/core/GraphicsContext.h>
 #include <hgl/scene/module/RenderTargetManager.h>
 #include <hgl/scene/render/RenderTargetDesc.h>
-#include <hgl/vk/Device.h>
+#include <hgl/render/vulkan/Device.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 #include <hgl/type/String.h>
 using namespace hgl::app;
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 
 

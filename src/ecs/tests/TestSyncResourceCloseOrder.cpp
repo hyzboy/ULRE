@@ -14,8 +14,8 @@
 //   SO-5 本体身份不得伪造：只带原生句柄的登记 `authority_identity` 必须为空，
 //        且**不得**等于规划身份（拿规划身份顶替会让同一资源在账本里出现两种身份）。
 
-#include <hgl/vk/SyncResourceRegistry.h>
-#include <hgl/vk/ResourceIdentity.h>
+#include <hgl/render/vulkan/SyncResourceRegistry.h>
+#include <hgl/render/vulkan/ResourceIdentity.h>
 #include <hgl/core/ResourceDomain.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
@@ -25,7 +25,7 @@ namespace
 {
     using namespace hgl;
     using namespace hgl::scene;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
     int g_passed = 0;
     int g_failed = 0;

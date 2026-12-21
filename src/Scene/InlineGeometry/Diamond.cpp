@@ -200,9 +200,9 @@ namespace hgl::scene::inline_geometry
 
         // Generate indices (simple sequential - 0, 1, 2, 3, 4, 5, ...)
         {
-            const vk::IndexType index_type = pc->GetIndexType();
+            const ::hgl::render::vulkan::IndexType index_type = pc->GetIndexType();
 
-            if (index_type == vk::IndexType::U32) {
+            if (index_type == ::hgl::render::vulkan::IndexType::U32) {
                 auto ib = pc->GetIndexAccessor<uint32>();
                 uint32 *ip = ib;
                 for(uint i = 0; i < numberIndices; i++)

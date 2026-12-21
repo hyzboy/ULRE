@@ -45,7 +45,7 @@
 #ifdef _MSC_VER
 #include<crtdbg.h>
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 #endif
 
 using namespace hgl;

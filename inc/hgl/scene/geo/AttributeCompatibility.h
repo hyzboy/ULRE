@@ -3,7 +3,7 @@
 #include<hgl/scene/SceneIncludes.h>
 
 #include <hgl/render/contracts/VertexAttribDef.h>
-#include <hgl/vk/VKVertexInputFormat.h>
+#include <hgl/render/vulkan/VKVertexInputFormat.h>
 
 namespace hgl::scene
 {

@@ -41,12 +41,12 @@
 #include<hgl/ecs/systems/tick/CameraSystem.h>
 #include<hgl/ecs/systems/render/buffer/RenderSceneUBOSystem.h>
 #include<hgl/ecs/support/cull/GPUCullSystem.h>
-#include<hgl/vk/VKRenderTargetSwapchain.h>
-#include<hgl/vk/VKTextureReadback.h>
+#include<hgl/render/vulkan/VKRenderTargetSwapchain.h>
+#include<hgl/render/vulkan/VKTextureReadback.h>
 #include "../Shared/ExampleAppBase.h"
 using namespace hgl::app;
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 using namespace hgl::mtl;
 
 

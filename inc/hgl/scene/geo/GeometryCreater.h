@@ -4,15 +4,15 @@
 
 // VKBufferMap.h is transitively included via VKVertexAttribBuffer.h below.
 // Direct include removed — new code should use VKTypedArrayView.h directly.
-#include<hgl/vk/buffer/TypedArrayView.h>
-#include<hgl/vk/VKShaderModule.h>
-#include<hgl/vk/buffer/VertexAttribBuffer.h>
-#include<hgl/vk/buffer/IndexBuffer.h>
-#include<hgl/vk/buffer/DeviceMemory.h>
+#include<hgl/render/vulkan/buffer/TypedArrayView.h>
+#include<hgl/render/vulkan/VKShaderModule.h>
+#include<hgl/render/vulkan/buffer/VertexAttribBuffer.h>
+#include<hgl/render/vulkan/buffer/IndexBuffer.h>
+#include<hgl/render/vulkan/buffer/DeviceMemory.h>
 #include<hgl/scene/geo/GeometryVertexFormat.h>
 #include<hgl/scene/geo/MeshletGeometryData.h>
 
-#include<hgl/vk/VkFwd.h>
+#include<hgl/render/vulkan/VkFwd.h>
 
 namespace hgl::scene{
 class BufferManager;
@@ -152,7 +152,7 @@ class GeometryCreater
 {
 protected:
 
-    vk::Device *      device;
+    ::hgl::render::vulkan::Device *      device;
     BufferManager *     buffer_manager;
     GeometryBufferPool * buffer_pool;
 
@@ -167,24 +167,24 @@ protected:
 
     bool            has_index;        ///<是否有索引
     uint32_t        index_number;     ///<索引数量
-    vk::IndexType       index_type;       ///<索引类型
-    vk::IndexBuffer *   ibo;              ///<索引缓冲区
+    ::hgl::render::vulkan::IndexType       index_type;       ///<索引类型
+    ::hgl::render::vulkan::IndexBuffer *   ibo;              ///<索引缓冲区
     hgl::ValueArray<float> meshlet_positions;
     hgl::ValueArray<uint32_t> meshlet_indices;
     bool meshlet_build_enabled = true;
 
-    vk::BufferAllocPolicy buffer_policy=vk::BufferAllocPolicy::GPUOnly;
+    ::hgl::render::vulkan::BufferAllocPolicy buffer_policy=::hgl::render::vulkan::BufferAllocPolicy::GPUOnly;
 
 protected:
 
     const int InitVertexAttribBuffer(const render::VertexSemantic semantic,const VkFormat format,const void *data);                                  ///<取得顶点属性索引
 
-    vk::IndexBuffer * GetIBO();                                                                                                 ///<取得索引缓冲区
+    ::hgl::render::vulkan::IndexBuffer * GetIBO();                                                                                                 ///<取得索引缓冲区
     int32_t GetFirstIndex()const;                                                                                           ///<取得第一个索引
 
 public:
 
-    GeometryCreater(vk::Device *,const GeometryVertexFormat &,BufferManager *bm=nullptr);
+    GeometryCreater(::hgl::render::vulkan::Device *,const GeometryVertexFormat &,BufferManager *bm=nullptr);
     /// 共享 GeometryBufferPool 的创建器。该池只持有 `GeometryBufferAllocator` 契约，不再回吐
     /// `BufferManager`；本层把它转回具体类型（GeometryBufferPool 由 BufferManager 构造时必然成功），
     /// 以便沿用既有的「有 GraphicsContext 就登记全局 SSBO」行为。
@@ -200,10 +200,10 @@ public:
             */
             bool            Init(const AnsiString &name,
                                  const uint32_t vertices_count,
-                                 const uint32_t index_count=0,vk::IndexType it=vk::IndexType::AUTO);
+                                 const uint32_t index_count=0,::hgl::render::vulkan::IndexType it=::hgl::render::vulkan::IndexType::AUTO);
 
-            void            SetBufferPolicy(const vk::BufferAllocPolicy policy){buffer_policy=policy;}
-            const vk::BufferAllocPolicy GetBufferPolicy()const{return buffer_policy;}
+            void            SetBufferPolicy(const ::hgl::render::vulkan::BufferAllocPolicy policy){buffer_policy=policy;}
+            const ::hgl::render::vulkan::BufferAllocPolicy GetBufferPolicy()const{return buffer_policy;}
 
             /// 创建期确定的顶点布局（共享 GeometryBufferPool 时也有效）
             const GeometryVertexFormat & GetVertexFormat()const{return geometry_vertex_format;}
@@ -218,7 +218,7 @@ public: //顶点缓冲区
     const   uint32_t        GetVertexCount()const{ return vertices_number; }                                                ///<取得顶点数量
         int32_t         GetVertexOffset()const;                                                                         ///<取得顶点偏移(单位:元素)
 
-        vk::VertexAttribBuffer * GetVertexAttribBuffer (const render::VertexSemantic semantic,const VkFormat format=VK_FORMAT_UNDEFINED);       ///<获取VertexAttribBuffer用于TypedArrayView
+        ::hgl::render::vulkan::VertexAttribBuffer * GetVertexAttribBuffer (const render::VertexSemantic semantic,const VkFormat format=VK_FORMAT_UNDEFINED);       ///<获取VertexAttribBuffer用于TypedArrayView
 
         bool            WriteVertexAttribBuffer    (const render::VertexSemantic semantic,const VkFormat format,const void *data);           ///<直接写入顶点属性数据
         void            RecordMeshletPosition(float x, float y, float z);
@@ -233,14 +233,14 @@ public: //顶点缓冲区
             template<typename TypedArrayViewType>
             TypedArrayViewType GetTypedArrayView(const render::VertexSemantic semantic)
             {
-                vk::VertexAttribBuffer *vab = GetVertexAttribBuffer(semantic);
+                ::hgl::render::vulkan::VertexAttribBuffer *vab = GetVertexAttribBuffer(semantic);
                 return TypedArrayViewType(vab, GetVertexOffset(), GetVertexCount());
             }
 
 public: //索引缓冲区
 
     const   bool            hasIndex()const{return buffer_pool?has_index:index_number>0;}
-    const   vk::IndexType       GetIndexType()const{return index_type;}
+    const   ::hgl::render::vulkan::IndexType       GetIndexType()const{return index_type;}
     const   uint32_t        GetIndexCount()const{return index_number;}
 
             /**
@@ -249,13 +249,13 @@ public: //索引缓冲区
              * @return 已绑定的 TypedArrayView
              */
             template<typename T>
-            vk::TypedArrayView<vk::RawDataAccess<T>> GetIndexAccessor()
+            ::hgl::render::vulkan::TypedArrayView<::hgl::render::vulkan::RawDataAccess<T>> GetIndexAccessor()
             {
-                vk::IndexBuffer *ibo = GetIBO();
+                ::hgl::render::vulkan::IndexBuffer *ibo = GetIBO();
                 if(!ibo)
-                    return vk::TypedArrayView<vk::RawDataAccess<T>>();
+                    return ::hgl::render::vulkan::TypedArrayView<::hgl::render::vulkan::RawDataAccess<T>>();
 
-                return vk::TypedArrayView<vk::RawDataAccess<T>>(ibo, GetFirstIndex(), index_number);
+                return ::hgl::render::vulkan::TypedArrayView<::hgl::render::vulkan::RawDataAccess<T>>(ibo, GetFirstIndex(), index_number);
             }
 
             bool            WriteIBO(const void *data,const uint32_t count);
@@ -297,12 +297,12 @@ public: //创建可渲染对象
             Geometry *     CreateWithAABB(const math::Vector3f& min_bounds, const math::Vector3f& max_bounds);
 };//class GeometryCreater
 
-Geometry *CreateGeometry(         vk::Device *  device,
+Geometry *CreateGeometry(         ::hgl::render::vulkan::Device *  device,
                             const   GeometryVertexFormat &geometry_vertex_format,
                             const   AnsiString &    name,
                             const   uint32_t        vertex_count,
                             const   uint32_t        index_count = 0,
-                                    vk::IndexType       it          = vk::IndexType::AUTO,
+                                    ::hgl::render::vulkan::IndexType       it          = ::hgl::render::vulkan::IndexType::AUTO,
                                     BufferManager * bm          = nullptr,
-                                    vk::BufferAllocPolicy policy    = vk::BufferAllocPolicy::GPUOnly);
+                                    ::hgl::render::vulkan::BufferAllocPolicy policy    = ::hgl::render::vulkan::BufferAllocPolicy::GPUOnly);
 }//namespace hgl::scene

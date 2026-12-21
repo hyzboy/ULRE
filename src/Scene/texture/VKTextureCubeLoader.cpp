@@ -1,28 +1,28 @@
 ﻿#include"VKTextureLoader.h"
 #include<hgl/io/FileInputStream.h>
 #include<hgl/scene/texture/TextureMemoryLoader.h>
-#include<hgl/vk/buffer/Buffer.h>
+#include<hgl/render/vulkan/buffer/Buffer.h>
 #include<hgl/utf.h>
 
 namespace hgl::scene{
-template<> void VkTextureLoader<vk::TextureCube,TextureCubeLoader>::OnExtent(VkExtent3D &extent)
+template<> void VkTextureLoader<::hgl::render::vulkan::TextureCube,TextureCubeLoader>::OnExtent(VkExtent3D &extent)
 {
     extent.width    =file_header.width;
     extent.height   =file_header.height;
     extent.depth    =1;
 }
 
-template<> vk::TextureCube *VkTextureLoader<vk::TextureCube,TextureCubeLoader>::OnCreateTexture(vk::TextureCreateInfo *tci)
+template<> ::hgl::render::vulkan::TextureCube *VkTextureLoader<::hgl::render::vulkan::TextureCube,TextureCubeLoader>::OnCreateTexture(::hgl::render::vulkan::TextureCreateInfo *tci)
 {
     return tex_manager->CreateTextureCube(tci);
 }
 
-vk::TextureCube *CreateTextureCubeFromFile(TextureManager *tm,const OSString &filename,bool auto_mipmaps)
+::hgl::render::vulkan::TextureCube *CreateTextureCubeFromFile(TextureManager *tm,const OSString &filename,bool auto_mipmaps)
 {
     if(!tm||!tm->GetDevice()||filename.IsEmpty())
         return(nullptr);
 
-    VkTextureLoader<vk::TextureCube,TextureCubeLoader> loader(tm,auto_mipmaps,filename);
+    VkTextureLoader<::hgl::render::vulkan::TextureCube,TextureCubeLoader> loader(tm,auto_mipmaps,filename);
 
     if(!loader.Load(filename))
         return(nullptr);
@@ -30,7 +30,7 @@ vk::TextureCube *CreateTextureCubeFromFile(TextureManager *tm,const OSString &fi
     return loader.CreateTexture(loader.GetFileHeader(),loader.GetTextureFormat(),loader.GetZeroMipmapBytes());
 }
 
-static vk::TextureCreateInfo *MakeCubeUploadCreateInfo(TextureManager *tm,
+static ::hgl::render::vulkan::TextureCreateInfo *MakeCubeUploadCreateInfo(TextureManager *tm,
                                                        const TextureFileHeader &header,
                                                        const VkFormat format,
                                                        const uint32 mipmap_zero_bytes,
@@ -42,7 +42,7 @@ static vk::TextureCreateInfo *MakeCubeUploadCreateInfo(TextureManager *tm,
         ? U8String((const u8char *)u8"TextureCube")
         : to_u8(source_name.c_str(),source_name.Length());
 
-    vk::TextureCreateInfo *tci=new vk::TextureCreateInfo(format,texture_name);
+    ::hgl::render::vulkan::TextureCreateInfo *tci=new ::hgl::render::vulkan::TextureCreateInfo(format,texture_name);
     VkExtent3D extent{header.width,header.height,1};
     tci->extent=extent;
     tci->origin_mipmaps=header.mipmaps;
@@ -53,7 +53,7 @@ static vk::TextureCreateInfo *MakeCubeUploadCreateInfo(TextureManager *tm,
     {
         if(tm->CheckFormatSupport(format,VK_FORMAT_FEATURE_BLIT_DST_BIT))
         {
-            tci->usage |= vk::ImageUsageFlagBits::eTransferSrc;
+            tci->usage |= ::hgl::render::vulkan::ImageUsageFlagBits::eTransferSrc;
             tci->SetAutoMipmaps();
         }
         else
@@ -68,7 +68,7 @@ static vk::TextureCreateInfo *MakeCubeUploadCreateInfo(TextureManager *tm,
 uint64 CreateTextureCubeFromStagingAsync(TextureManager *tm,
                                          const void *bytes,
                                          int64 size,
-                                         vk::Buffer *staging,
+                                         ::hgl::render::vulkan::Buffer *staging,
                                          bool auto_mipmaps,
                                          UploadPriority priority,
                                          uint32 bindless_handle,
@@ -92,7 +92,7 @@ uint64 CreateTextureCubeFromStagingAsync(TextureManager *tm,
     if(!decoded)
         return 0;
 
-    vk::TextureCreateInfo *tci=MakeCubeUploadCreateInfo(tm,header,format,zero_bytes,total_bytes,
+    ::hgl::render::vulkan::TextureCreateInfo *tci=MakeCubeUploadCreateInfo(tm,header,format,zero_bytes,total_bytes,
                                                         auto_mipmaps,source_name);
     if(!tci)
         return 0;
@@ -123,24 +123,24 @@ uint64 CreateTextureCubeFromMemoryAsync(TextureManager *tm,
     if(!DecodeTextureCubeFromFileBytes(data,size,header,format,zero_bytes,total_bytes))
         return 0;
 
-    vk::Buffer *staging=tm->CreateTransferSourceBuffer(total_bytes);
+    ::hgl::render::vulkan::Buffer *staging=tm->CreateTransferSourceBuffer(total_bytes);
     if(!staging)
         return 0;
 
     void *dst=staging->Map();
     if(!dst)
     {
-        vk::BufferLifecycleAccess::Destroy(staging);
+        ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(staging);
         return 0;
     }
     memcpy(dst,static_cast<const uint8 *>(data)+TextureFileHeaderLength,total_bytes);
     staging->Unmap();
 
-    vk::TextureCreateInfo *tci=MakeCubeUploadCreateInfo(tm,header,format,zero_bytes,total_bytes,
+    ::hgl::render::vulkan::TextureCreateInfo *tci=MakeCubeUploadCreateInfo(tm,header,format,zero_bytes,total_bytes,
                                                         auto_mipmaps,source_name);
     if(!tci)
     {
-        vk::BufferLifecycleAccess::Destroy(staging);
+        ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(staging);
         return 0;
     }
 

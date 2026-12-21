@@ -1,6 +1,6 @@
 #include<hgl/ecs/systems/render/frame/SwapchainSubmitSystem.h>
 #include<hgl/ecs/core/Context.h>
-#include<hgl/vk/VKRenderTarget.h>
+#include<hgl/render/vulkan/VKRenderTarget.h>
 #include<hgl/log/Log.h>
 
 namespace hgl::ecs
@@ -14,7 +14,7 @@ namespace hgl::ecs
     void SwapchainSubmitSystem::Update(float /*deltaTime*/)
     {
         last_submit_ok = true;
-        last_queue_submit = vk::SyncSubmitStatus::Unknown;
+        last_queue_submit = ::hgl::render::vulkan::SyncSubmitStatus::Unknown;
         last_submit_result.Clear();
 
         if (!context)
@@ -27,7 +27,7 @@ namespace hgl::ecs
         // A1：等待列表由 RenderTo 按当前 RT 语义准备
         //     （离屏 pass 等主帧车道；主帧等本帧各离屏 RT 的车道值）
         uint32_t wait_count = 0;
-        const vk::SemaphoreSubmit *waits = context->Runner().TakeSubmitWaits(
+        const ::hgl::render::vulkan::SemaphoreSubmit *waits = context->Runner().TakeSubmitWaits(
             wait_count, render_target->IsSwapchain());
 
         /* R3-D：一次调用同时拿到「综合帧结果」与结构化证据（不再走 FromLegacy 适配层）。
@@ -44,7 +44,7 @@ namespace hgl::ecs
         if (!last_submit_ok)
         {
             LogWarningF("SwapchainSubmitSystem: RenderTarget submit failed (queue={} reason={})",
-                       vk::SubmitStatusName(last_submit_result.status),
+                       ::hgl::render::vulkan::SubmitStatusName(last_submit_result.status),
                        last_submit_result.reason ? last_submit_result.reason : "-");
         }
     }

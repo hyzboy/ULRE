@@ -11,14 +11,14 @@
 #include <hgl/ecs/support/storage/EntityGPUTable.h>
 #include <hgl/ecs/support/render/WorldEntityRenderState.h>
 #include <hgl/ecs/support/material/MaterialRuntimePipelineTable.h>
-#include <hgl/vk/buffer/RingLayout.h>
+#include <hgl/render/vulkan/buffer/RingLayout.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 #include <hgl/type/ValueArray.h>
 
 #include<hgl/mtl/MtlIncludes.h>
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 
 
@@ -159,7 +159,7 @@ namespace
         EXPECT(!batch.cpu_dirty);
 
         // GPU 权威缓冲存在时优先于 cpu_matrices 计数
-        batch.device_matrices = reinterpret_cast<vk::Buffer*>(1);
+        batch.device_matrices = reinterpret_cast<::hgl::render::vulkan::Buffer*>(1);
         batch.device_instance_count = 5u;
         EXPECT(batch.GetInstanceCount() == 5u);
         batch.device_matrices = nullptr;
@@ -606,7 +606,7 @@ namespace
 
     void TestRingLayoutPrevBase()
     {
-        vk::RingLayout ring(3);
+        ::hgl::render::vulkan::RingLayout ring(3);
         const uint32_t static_count = 100;
         const uint32_t dynamic_count = 50;
 

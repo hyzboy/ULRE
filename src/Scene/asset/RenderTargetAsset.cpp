@@ -1,8 +1,8 @@
 #include<hgl/scene/asset/RenderTargetAsset.h>
 #include<hgl/scene/asset/TextureURI.h>
 
-#include<hgl/vk/VKRenderTarget.h>
-#include<hgl/vk/VKTexture.h>
+#include<hgl/render/vulkan/VKRenderTarget.h>
+#include<hgl/render/vulkan/VKTexture.h>
 
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>
@@ -139,7 +139,7 @@ namespace hgl::scene
         return(true);
     }
 
-    vk::Texture2D *ResolveRenderTargetAttachment(vk::IRenderTarget *rt,const OSString &attachment,const char **error)
+    ::hgl::render::vulkan::Texture2D *ResolveRenderTargetAttachment(::hgl::render::vulkan::IRenderTarget *rt,const OSString &attachment,const char **error)
     {
         if(!rt)
         {

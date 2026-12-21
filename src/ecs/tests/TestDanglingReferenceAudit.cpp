@@ -21,7 +21,7 @@
 #include <hgl/core/GenerationalSlotMap.h>
 #include <hgl/core/ResourceDomain.h>
 #include <hgl/core/ResourceHandleCodec.h>
-#include <hgl/vk/ResourceTelemetryJson.h>
+#include <hgl/render/vulkan/ResourceTelemetryJson.h>
 #include <hgl/ecs/core/Context.h>
 #include <hgl/ecs/components/Sprite2DComponent.h>
 #include <hgl/ecs/components/GPUModelRefComponent.h>
@@ -31,7 +31,7 @@
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 using namespace hgl;
 using namespace hgl::ecs;

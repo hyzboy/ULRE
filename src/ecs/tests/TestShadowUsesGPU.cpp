@@ -33,22 +33,22 @@
 //
 // 运行：`TestShadowUsesGPU`，退出码 0 = 全部通过；无设备/无窗口环境自行跳过并返回 0。
 
-#include <hgl/vk/Instance.h>
-#include <hgl/vk/DeviceCreator.h>
-#include <hgl/vk/Device.h>
-#include <hgl/vk/Queue.h>
-#include <hgl/vk/VKSubmitResult.h>
-#include <hgl/vk/VKSubmissionFaults.h>
-#include <hgl/vk/VKSubmissionTracker.h>
-#include <hgl/vk/CommandBuffer.h>
-#include <hgl/vk/VKResourceUseSet.h>
-#include <hgl/vk/VKRenderTarget.h>
-#include <hgl/vk/VKTexture.h>
+#include <hgl/render/vulkan/Instance.h>
+#include <hgl/render/vulkan/DeviceCreator.h>
+#include <hgl/render/vulkan/Device.h>
+#include <hgl/render/vulkan/Queue.h>
+#include <hgl/render/vulkan/VKSubmitResult.h>
+#include <hgl/render/vulkan/VKSubmissionFaults.h>
+#include <hgl/render/vulkan/VKSubmissionTracker.h>
+#include <hgl/render/vulkan/CommandBuffer.h>
+#include <hgl/render/vulkan/VKResourceUseSet.h>
+#include <hgl/render/vulkan/VKRenderTarget.h>
+#include <hgl/render/vulkan/VKTexture.h>
 #include <hgl/scene/core/GraphicsContext.h>
 #include <hgl/scene/module/GraphModuleManager.h>
 #include <hgl/scene/module/RenderTargetManager.h>
 #include <hgl/scene/module/SwapchainModule.h>
-#include <hgl/vk/VKRenderTargetSwapchain.h>
+#include <hgl/render/vulkan/VKRenderTargetSwapchain.h>
 #include <hgl/scene/render/RenderTargetDesc.h>
 #include <hgl/scene/render/RenderTargetObserver.h>
 #include <hgl/ecs/support/render/ShadowPassUse.h>
@@ -64,7 +64,7 @@
 
 #include <cstdint>
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 
 
@@ -122,7 +122,7 @@ namespace
         RenderPass *    GetRenderPass() override { return nullptr; }
         Texture2D *     GetColorTexture(int index) override { return 0 == index ? color0 : color1; }
         Texture2D *     GetDepthTexture() override { return depth; }
-        hgl::vk::Queue *   GetQueue() override { return nullptr; }
+        hgl::render::vulkan::Queue *   GetQueue() override { return nullptr; }
         RenderCmdBuffer *GetRenderCmdBuffer() override { return nullptr; }
         bool            Submit(const SemaphoreSubmit *, uint32_t) override { return false; }
         bool            WaitQueue() override { return false; }
@@ -191,7 +191,7 @@ namespace
         }
     };
 
-    bool WaitProven(hgl::vk::Queue &queue, const GpuSubmissionToken &token)
+    bool WaitProven(hgl::render::vulkan::Queue &queue, const GpuSubmissionToken &token)
     {
         if (!token.IsValid())
             return false;
@@ -338,7 +338,7 @@ namespace
         if (!Check(cmd != nullptr, "SH-3 离屏目标 BeginRender 必须给出命令缓冲"))
             return false;
 
-        hgl::vk::Queue *queue = rt->GetQueue();
+        hgl::render::vulkan::Queue *queue = rt->GetQueue();
         if (!Check(queue != nullptr, "SH-3 离屏目标必须自带提交队列"))
             return false;
 
@@ -643,14 +643,14 @@ int main()
                           "R1-H Present 失败注入帧必须可录制"))
                 {
                     sc_rt->EndRender();
-                    vk::SubmissionFaults::Arm(vk::kSubmissionFaultPresentFail, 1u);
-                    const vk::SubmitResult present_failed = sc_rt->SubmitDetailed(nullptr, 0);
+                    ::hgl::render::vulkan::SubmissionFaults::Arm(::hgl::render::vulkan::kSubmissionFaultPresentFail, 1u);
+                    const ::hgl::render::vulkan::SubmitResult present_failed = sc_rt->SubmitDetailed(nullptr, 0);
                     const bool present_failed_submitted = present_failed.IsSubmitted();
                     const bool present_failed_ok = sc_rt->LastPresentOk();
                     const bool present_failed_token_valid = sc_rt->GetLastQueueSubmission().IsValid();
                     const uint32_t present_failed_hits =
-                        vk::SubmissionFaults::Hits(vk::kSubmissionFaultPresentFail);
-                    vk::SubmissionFaults::Clear();
+                        ::hgl::render::vulkan::SubmissionFaults::Hits(::hgl::render::vulkan::kSubmissionFaultPresentFail);
+                    ::hgl::render::vulkan::SubmissionFaults::Clear();
                     Check(present_failed_submitted && !present_failed_ok
                               && present_failed_token_valid && present_failed_hits >= 1u,
                           "R1-H 队列提交成功但 Present 失败必须保留提交事实与真实凭据");

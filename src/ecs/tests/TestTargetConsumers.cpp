@@ -22,7 +22,7 @@
 #include <hgl/io/FileOutputStream.h>
 #include <hgl/log/Log.h>
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 
 
@@ -137,7 +137,7 @@ namespace
               "TC-2 环境必须暴露借用入口");
         Check(strstr(env_hdr.c_str(), "IRenderTarget *ResolveRenderTargetForDiagnostics();") != nullptr,
               "TC-2 环境必须暴露诊断解析入口");
-        Check(!SegmentContains(env_hdr, "void SetRenderTarget(hgl::vk::IRenderTarget *target)",
+        Check(!SegmentContains(env_hdr, "void SetRenderTarget(hgl::render::vulkan::IRenderTarget *target)",
                                "\n", "{ render_target = target; }"),
               "TC-2 SetRenderTarget 必须出线（内联无法刷新身份）");
         Check(SegmentContains(env_cpp, "void WorldRenderEnvironment::SetRenderTarget(", "\n    }",
@@ -173,7 +173,7 @@ int main(int, char **)
         || !ReadSource(OS_TEXT("src/ecs/support/render/WorldRenderEnvironment.cpp"), env_cpp)
         || !ReadSource(OS_TEXT("inc/hgl/ecs/systems/render/light_shadow/MainLightShadowSystem.h"), shadow_hdr)
         || !ReadSource(OS_TEXT("inc/hgl/world/assembly/OffscreenWorld.h"), world_hdr)
-        || !ReadSource(OS_TEXT("inc/hgl/vk/DebugCaptureQueue.h"), capture_hdr))
+        || !ReadSource(OS_TEXT("inc/hgl/render/vulkan/DebugCaptureQueue.h"), capture_hdr))
     {
         GLogError(u8"TestTargetConsumers: 读取源文件失败");
         return 9;

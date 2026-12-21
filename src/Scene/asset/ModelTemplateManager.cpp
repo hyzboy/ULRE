@@ -60,7 +60,7 @@ uint32_t ModelTemplateManager::RegisterModelTemplate(GlobalSSBOBufferRegistry *r
     //    （全有或全无：不留半截区间在池里）。
     const uint32_t template_id = registry->Acquire(::hgl::scene::GlobalSSBOType::ModelTemplatePool);
 
-    if (template_id == vk::ActiveRowPool::InvalidRowID)
+    if (template_id == ::hgl::render::vulkan::ActiveRowPool::InvalidRowID)
     {
         MLogErrorF(SceneAsset,"[ModelTemplateManager] 模板行发号失败：池容量 {} 已满",
                   registry->GetCapacity(::hgl::scene::GlobalSSBOType::ModelTemplatePool));
@@ -69,7 +69,7 @@ uint32_t ModelTemplateManager::RegisterModelTemplate(GlobalSSBOBufferRegistry *r
 
     const uint32_t part_first = registry->AcquireRowRange(::hgl::scene::GlobalSSBOType::ModelPartPool, part_count);
 
-    if (part_first == vk::ActiveRowPool::InvalidRowID)
+    if (part_first == ::hgl::render::vulkan::ActiveRowPool::InvalidRowID)
     {
         MLogErrorF(SceneAsset,"[ModelTemplateManager] 部件区间发号失败：需要 {} 行 / 池容量 {}",
                   part_count, registry->GetCapacity(::hgl::scene::GlobalSSBOType::ModelPartPool));

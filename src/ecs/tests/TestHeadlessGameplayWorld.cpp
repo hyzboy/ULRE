@@ -6,7 +6,7 @@
 #include <hgl/log/Log.h>
 #include <cmath>
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 using namespace hgl;
 using namespace hgl::ecs;

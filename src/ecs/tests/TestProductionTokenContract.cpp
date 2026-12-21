@@ -525,22 +525,22 @@ namespace
         Check(ContainsToken(buffer_hdr, "BufferRetireRing::RetireResult RetireIBO(BufferHandle handle,"),
               "PT-6a1 RetireIBO 入口存在");
         Check(SegmentContains(buffer_hdr, "BufferRetireRing::RetireResult RetireIBO(BufferHandle handle,",
-                              "uint32 PumpIBORetirement(", "const vk::GpuSubmissionToken &token,"),
+                              "uint32 PumpIBORetirement(", "const ::hgl::render::vulkan::GpuSubmissionToken &token,"),
               "PT-6a2 RetireIBO 要求凭据");
         Check(SegmentContains(buffer_hdr, "BufferRetireRing::RetireResult RetireVertexAttribBuffer(BufferHandle handle,",
-                              "BufferRetireRing::RetireResult RetireDeviceBuffer(", "const vk::GpuSubmissionToken &token,"),
+                              "BufferRetireRing::RetireResult RetireDeviceBuffer(", "const ::hgl::render::vulkan::GpuSubmissionToken &token,"),
               "PT-6a3 RetireVertexAttribBuffer 要求凭据");
         Check(SegmentContains(buffer_hdr, "BufferRetireRing::RetireResult RetireDeviceBuffer(BufferHandle handle,",
-                              "BufferAddress::Resolve()", "const vk::GpuSubmissionToken &token,"),
+                              "BufferAddress::Resolve()", "const ::hgl::render::vulkan::GpuSubmissionToken &token,"),
               "PT-6a4 RetireDeviceBuffer 要求凭据");
-        Check(ContainsToken(buffer_hdr, "uint32 PumpBufferRetirement(const vk::GpuSubmissionToken *token,")
-                  && ContainsToken(buffer_hdr, "const vk::SubmissionCompletionOracle *oracle);"),
+        Check(ContainsToken(buffer_hdr, "uint32 PumpBufferRetirement(const ::hgl::render::vulkan::GpuSubmissionToken *token,")
+                  && ContainsToken(buffer_hdr, "const ::hgl::render::vulkan::SubmissionCompletionOracle *oracle);"),
               "PT-6a5 Buffer 收割必须同时接受真实凭据与完成预言机");
 
-        Check(SegmentContains(program_hdr, "bool RetireShaderProgram(vk::ShaderProgram *mtl,",
-                              "int PumpShaderProgramRetirement(", "const vk::GpuSubmissionToken &token,"),
+        Check(SegmentContains(program_hdr, "bool RetireShaderProgram(::hgl::render::vulkan::ShaderProgram *mtl,",
+                              "int PumpShaderProgramRetirement(", "const ::hgl::render::vulkan::GpuSubmissionToken &token,"),
               "PT-6a6 RetireShaderProgram 要求凭据");
-        Check(SegmentContains(program_hdr, "bool RetireComputePipeline(const ComputePipelineHandle handle, const vk::GpuSubmissionToken &token,",
+        Check(SegmentContains(program_hdr, "bool RetireComputePipeline(const ComputePipelineHandle handle, const ::hgl::render::vulkan::GpuSubmissionToken &token,",
                               "int PumpComputePipelineRetirement(", "const char *reason = nullptr);"),
               "PT-6a7 RetireComputePipeline 要求凭据");
         Check(ContainsToken(program_hdr, "DeferredRetirementQueue::Stats GetComputePipelineRetirementStats() const"),
@@ -553,11 +553,11 @@ namespace
               "PT-6a10 管线收割只经完成预言机");
 
         Check(ContainsToken(texture_hdr,
-                            "bool RetireTextureAsset(TextureHandle handle, const vk::GpuSubmissionToken &token, const char *reason = nullptr);"),
+                            "bool RetireTextureAsset(TextureHandle handle, const ::hgl::render::vulkan::GpuSubmissionToken &token, const char *reason = nullptr);"),
               "PT-6a11 TextureManager::RetireTextureAsset 要求凭据");
         Check(ContainsToken(texture_hdr, "DeferredRetirementQueue::Stats GetTextureRetirementStats() const;"),
               "PT-6a12 纹理退休统计可观测");
-        Check(SegmentContains(texture_table_hdr, "bool RetireTextureAsset(TextureHandle handle, const vk::GpuSubmissionToken &token,",
+        Check(SegmentContains(texture_table_hdr, "bool RetireTextureAsset(TextureHandle handle, const ::hgl::render::vulkan::GpuSubmissionToken &token,",
                               "int PumpTextureRetirement(", "const char *reason = nullptr);"),
               "PT-6a13 TextureAssetTable::RetireTextureAsset 要求凭据");
         Check(ContainsToken(texture_table_hdr, "texture_retire_ring_.PendingRetirementCount()"),
@@ -634,10 +634,10 @@ namespace
               "PT-6c2 行触摸序号可查询");
         Check(SegmentContains(mtrp_src, B_MTRP, E_MTRP, "row_pool.IsPendingRelease(allocation.row_index)"),
               "PT-6c3 已在释放中的行拒绝重复退休");
-        Check(SegmentContains(mtrp_src, B_MTRP, E_MTRP, "if (touch_serial == vk::ActiveRowPool::UnknownTouchSerial)"),
+        Check(SegmentContains(mtrp_src, B_MTRP, E_MTRP, "if (touch_serial == ::hgl::render::vulkan::ActiveRowPool::UnknownTouchSerial)"),
               "PT-6c4 无记账即拒绝受理");
         Check(OrderedAfter(mtrp_src, B_MTRP,
-                           "if (touch_serial == vk::ActiveRowPool::UnknownTouchSerial)",
+                           "if (touch_serial == ::hgl::render::vulkan::ActiveRowPool::UnknownTouchSerial)",
                            "return row_pool.ReleaseDeferred(allocation.row_index, touch_serial);"),
               "PT-6c5 拒绝门先于任何释放调用");
         Check(SegmentContains(mtrp_src, B_MTRP, E_MTRP,
@@ -713,8 +713,8 @@ namespace
         const char *target_token = strstr(target_hdr.c_str(), "GpuSubmissionToken");
         Check(target_token != nullptr
                   && strstr(target_token + strlen("GpuSubmissionToken"), "GpuSubmissionToken") == nullptr
-                  && ContainsToken(target_hdr, "bool Destroy(vk::IRenderTarget *rt, const vk::GpuSubmissionToken *usage_token = nullptr);")
-                  && ContainsToken(target_hdr, "int PumpRenderTargetRetirement(const vk::SubmissionCompletionOracle *oracle);"),
+                  && ContainsToken(target_hdr, "bool Destroy(::hgl::render::vulkan::IRenderTarget *rt, const ::hgl::render::vulkan::GpuSubmissionToken *usage_token = nullptr);")
+                  && ContainsToken(target_hdr, "int PumpRenderTargetRetirement(const ::hgl::render::vulkan::SubmissionCompletionOracle *oracle);"),
               "PT-6d7 渲染目标管理器保留可选外部真实凭据，退休只走完成证明或设备静默");
 
         Check(ContainsToken(font_hdr, "void DrainFontSourceDestroy();"),
@@ -757,15 +757,15 @@ int main(int, char **)
     AnsiString mtrp_hdr, mtrp_src, ssbo_hdr, row_pool_hdr, row_pool_src;
     AnsiString geometry_hdr, target_hdr, font_hdr, bindless_src, ctx_src;
 
-    if (!ReadSource(OS_TEXT("src/Vulkan/VKResourceUseSet.cpp"), use_set_src)
-        || !ReadSource(OS_TEXT("inc/hgl/vk/VKResourceUseSet.h"), use_set_hdr)
-        || !ReadSource(OS_TEXT("inc/hgl/vk/CommandBuffer.h"), cb_hdr)
-        || !ReadSource(OS_TEXT("src/Vulkan/VKQueue.cpp"), queue_src)
-        || !ReadSource(OS_TEXT("inc/hgl/vk/ResourceRetirementRing.h"), ring_hdr)
-        || !ReadSource(OS_TEXT("inc/hgl/vk/DeferredRetirementQueue.h"), deferred_hdr)
+    if (!ReadSource(OS_TEXT("src/Render/Vulkan/VKResourceUseSet.cpp"), use_set_src)
+        || !ReadSource(OS_TEXT("inc/hgl/render/vulkan/VKResourceUseSet.h"), use_set_hdr)
+        || !ReadSource(OS_TEXT("inc/hgl/render/vulkan/CommandBuffer.h"), cb_hdr)
+        || !ReadSource(OS_TEXT("src/Render/Vulkan/VKQueue.cpp"), queue_src)
+        || !ReadSource(OS_TEXT("inc/hgl/render/vulkan/ResourceRetirementRing.h"), ring_hdr)
+        || !ReadSource(OS_TEXT("inc/hgl/render/vulkan/DeferredRetirementQueue.h"), deferred_hdr)
         || !ReadSource(OS_TEXT("inc/hgl/scene/module/BufferManager.h"), buffer_hdr)
         || !ReadSource(OS_TEXT("inc/hgl/scene/module/ShaderProgramManager.h"), program_hdr)
-        || !ReadSource(OS_TEXT("inc/hgl/vk/VKRenderPass.h"), pass_hdr)
+        || !ReadSource(OS_TEXT("inc/hgl/render/vulkan/VKRenderPass.h"), pass_hdr)
         || !ReadSource(OS_TEXT("inc/hgl/scene/module/TextureManager.h"), texture_hdr)
         || !ReadSource(OS_TEXT("inc/hgl/scene/module/TextureAssetTable.h"), texture_table_hdr)
         || !ReadSource(OS_TEXT("inc/hgl/scene/module/GlobalSSBOBufferRegistry.h"), global_ssbo_hdr)
@@ -774,12 +774,12 @@ int main(int, char **)
         || !ReadSource(OS_TEXT("inc/hgl/scene/module/MaterialTextureReferencePool.h"), mtrp_hdr)
         || !ReadSource(OS_TEXT("src/Scene/module/MaterialTextureReferencePool.cpp"), mtrp_src)
         || !ReadSource(OS_TEXT("inc/hgl/scene/module/SSBOBufferRegistry.h"), ssbo_hdr)
-        || !ReadSource(OS_TEXT("inc/hgl/vk/buffer/ActiveRowPool.h"), row_pool_hdr)
-        || !ReadSource(OS_TEXT("src/Vulkan/buffer/ActiveRowPool.cpp"), row_pool_src)
+        || !ReadSource(OS_TEXT("inc/hgl/render/vulkan/buffer/ActiveRowPool.h"), row_pool_hdr)
+        || !ReadSource(OS_TEXT("src/Render/Vulkan/buffer/ActiveRowPool.cpp"), row_pool_src)
         || !ReadSource(OS_TEXT("inc/hgl/scene/asset/GeometryAssetRegistry.h"), geometry_hdr)
         || !ReadSource(OS_TEXT("inc/hgl/scene/module/RenderTargetManager.h"), target_hdr)
         || !ReadSource(OS_TEXT("inc/hgl/scene/font/FontSource.h"), font_hdr)
-        || !ReadSource(OS_TEXT("src/Vulkan/VKBindlessTextureManager.cpp"), bindless_src)
+        || !ReadSource(OS_TEXT("src/Render/Vulkan/VKBindlessTextureManager.cpp"), bindless_src)
         || !ReadSource(OS_TEXT("src/Scene/render/GraphicsContext.cpp"), ctx_src))
     {
         GLogError(u8"TestProductionTokenContract: 源文件必须可读（从仓库根运行本测试）");

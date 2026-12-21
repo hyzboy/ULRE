@@ -1,8 +1,8 @@
 #pragma once
 
 #include <hgl/core/ResourceHandle.h>
-#include <hgl/vk/CommandBuffer.h>
-#include <hgl/vk/VkFwd.h>
+#include <hgl/render/vulkan/CommandBuffer.h>
+#include <hgl/render/vulkan/VkFwd.h>
 
 namespace hgl::scene
 {
@@ -14,7 +14,7 @@ namespace hgl::scene
  * rh6-compute：compute dispatch 的**资源用途登记**入口（消费方统一走这里）。
  *
  * 做什么：把「本命令单元在 compute 阶段读了/写了哪块缓冲」记进命令缓冲自带的
- * `vk::ResourceUseSet`，使提交后这些资源被用途**保活**，直到真实完成证据到达并被
+ * `::hgl::render::vulkan::ResourceUseSet`，使提交后这些资源被用途**保活**，直到真实完成证据到达并被
  * 命令所有者确认收敛——这是 `rh8-retire-gate` 退休门禁在 compute 路径的输入。
  *
  * 为什么单独成文件：三个 compute 消费者（`GPUCullSystem` 的 HZB/cull 批、
@@ -30,7 +30,7 @@ namespace hgl::scene
  *     ⇒ `Invalid`，reason=`compute-use-buffer-borrow-failed`；
  *   * 命令单元不在 `Recording` 态 ⇒ `Rejected`，reason 是**当前状态名**
  *     （`ResourceUseSetStateName`），调用方据此判断该走丢弃/关闭协议；
- *   * 其余交 `vk::CommandBuffer::RecordDispatchUse` → `vk::ResourceUseSet::AddUse`：
+ *   * 其余交 `::hgl::render::vulkan::CommandBuffer::RecordDispatchUse` → `::hgl::render::vulkan::ResourceUseSet::AddUse`：
  *     同一录制内同一完整身份只保留一份持有；合法 Read/Write 重复登记合并进访问
  *     掩码并返回 `Already`/`hold-reused`（读读可保留 `read-reused`）。真实依赖环
  *     报 `dependency-cycle`，Snapshot/Present 混用报 `exclusive-usage-conflict`。
@@ -46,33 +46,33 @@ namespace hgl::scene
 namespace hgl::ecs
 {
     /// 直接面向 owner 的重载（测试与已持有 owner 的调用方使用）。
-    vk::FrameDiag RecordComputeUse(vk::CommandBuffer *cmd,
-                                      const vk::BufferOwner *owner,
-                                      vk::ResourceUsage usage);
+    ::hgl::render::vulkan::FrameDiag RecordComputeUse(::hgl::render::vulkan::CommandBuffer *cmd,
+                                      const ::hgl::render::vulkan::BufferOwner *owner,
+                                      ::hgl::render::vulkan::ResourceUsage usage);
 
     /// 消费方主用入口：GENERAL 句柄 → BufferManager 解析 → 登记用途。
     /// 空句柄仍视为可选缓冲未创建（兼容旧调用点）；新调用点应使用 RequireComputeUse
     /// 表达“功能已启用则必需”。
-    vk::FrameDiag RecordComputeUse(vk::CommandBuffer *cmd,
+    ::hgl::render::vulkan::FrameDiag RecordComputeUse(::hgl::render::vulkan::CommandBuffer *cmd,
                                       scene::BufferManager *buffer_manager,
                                       const BufferHandle &handle,
-                                      vk::ResourceUsage usage);
+                                      ::hgl::render::vulkan::ResourceUsage usage);
 
     /// R1：显式 Indirect 类型入口（仅接受 BufferKind::Indirect）。
-    vk::FrameDiag RecordComputeIndirectUse(vk::CommandBuffer *cmd,
+    ::hgl::render::vulkan::FrameDiag RecordComputeIndirectUse(::hgl::render::vulkan::CommandBuffer *cmd,
                                            scene::BufferManager *buffer_manager,
                                            const BufferHandle &handle,
-                                           vk::ResourceUsage usage);
+                                           ::hgl::render::vulkan::ResourceUsage usage);
 
     /// R1：必需 General / Indirect 入口。空句柄、失效代际、类型不符或借用失败均返回错误。
-    vk::FrameDiag RequireComputeUse(vk::CommandBuffer *cmd,
+    ::hgl::render::vulkan::FrameDiag RequireComputeUse(::hgl::render::vulkan::CommandBuffer *cmd,
                                     scene::BufferManager *buffer_manager,
                                     const BufferHandle &handle,
-                                    vk::ResourceUsage usage);
-    vk::FrameDiag RequireComputeIndirectUse(vk::CommandBuffer *cmd,
+                                    ::hgl::render::vulkan::ResourceUsage usage);
+    ::hgl::render::vulkan::FrameDiag RequireComputeIndirectUse(::hgl::render::vulkan::CommandBuffer *cmd,
                                             scene::BufferManager *buffer_manager,
                                             const BufferHandle &handle,
-                                            vk::ResourceUsage usage);
+                                            ::hgl::render::vulkan::ResourceUsage usage);
 
     /**
      * c24a-texture-use-reg：登记「本 compute 命令单元采样了这张纹理」。
@@ -87,15 +87,15 @@ namespace hgl::ecs
      *   * 不在 `Recording` ⇒ `Rejected`，reason 为当前状态名；
      *   * 其余交 `RecordDispatchUse`（同键读共享、重复读返回 `Already`）。
      */
-    vk::FrameDiag RecordComputeTextureUse(vk::CommandBuffer *cmd,
-                                             vk::Texture2D *texture,
-                                             vk::ResourceUsage usage);
+    ::hgl::render::vulkan::FrameDiag RecordComputeTextureUse(::hgl::render::vulkan::CommandBuffer *cmd,
+                                             ::hgl::render::vulkan::Texture2D *texture,
+                                             ::hgl::render::vulkan::ResourceUsage usage);
 
     /**
      * 收敛「一次已提交的 compute 命令单元」的用途登记。
      *
      * 做什么：拿提交凭据 `token` 向队列求证完成，成功后把结论回报给该命令单元的
-     * `vk::ResourceUseSet`（`ReportCompletion(..., Complete)`）并清空 `token`，使被保活
+     * `::hgl::render::vulkan::ResourceUseSet`（`ReportCompletion(..., Complete)`）并清空 `token`，使被保活
      * 的资源随槽位复用自然释放；命令单元自己的 `Begin()` 会完成 reset 确认。
      *
      * 为什么需要：`Submit` 只把用途标成「已提交」，**不代替所有者判断完成**。缺这一步
@@ -108,7 +108,7 @@ namespace hgl::ecs
      *   * `token` 无效：本命令单元仍持有活跃用途 ⇒ `Invalid`，
      *     reason=`settle-token-missing`（说明提交凭据丢了，必须排查，不能静默放过）；
      *     无活跃用途 ⇒ `Ok`，reason=`settle-nothing`（幂等空操作）；
-     *   * 统一通过 `vk::DeviceQueueCompletionOracle` 判定；历史记录已回收时，仅在身份
+     *   * 统一通过 `::hgl::render::vulkan::DeviceQueueCompletionOracle` 判定；历史记录已回收时，仅在身份
      *     结构合法且已证明水位覆盖该提交后收敛，不把「记录缺失」误判为仍在飞；
      *   * `wait_for_completion=true`（槽位复用/关闭路径）时有限等待该提交完成；
      *     `false`（热路径）时只查非阻塞状态；仍在飞 ⇒ `Rejected`，
@@ -118,12 +118,12 @@ namespace hgl::ecs
      *     reason=`settle-proof-unavailable`，不得等待或释放用途；
      *   * token 的队列身份或设备代际不匹配 ⇒ `Rejected`，
      *     reason=`settle-unknown-submission`，`token` 保留；
-     *   * 其余交 `vk::ResourceUseSet::ReportCompletion`，其去重/隔离语义原样返回。
+     *   * 其余交 `::hgl::render::vulkan::ResourceUseSet::ReportCompletion`，其去重/隔离语义原样返回。
      *
      * 不做什么：不 `WaitIdle`、不销毁命令缓冲、不代替调用方决定是否重录该槽位。
      */
-    vk::FrameDiag SettleComputeSubmission(vk::CommandBuffer *cmd,
-                                             vk::Queue *queue,
-                                             vk::GpuSubmissionToken &token,
+    ::hgl::render::vulkan::FrameDiag SettleComputeSubmission(::hgl::render::vulkan::CommandBuffer *cmd,
+                                             ::hgl::render::vulkan::Queue *queue,
+                                             ::hgl::render::vulkan::GpuSubmissionToken &token,
                                              bool wait_for_completion);
 }//namespace hgl::ecs

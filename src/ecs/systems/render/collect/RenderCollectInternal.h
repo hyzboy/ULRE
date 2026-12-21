@@ -24,7 +24,7 @@
 #include <hgl/scene/geo/GeometryVertexFormat.h>
 #include <hgl/mtl/MaterialRecipe.h>
 #include <cstdint>
-#include <hgl/vk/VkFwd.h>
+#include <hgl/render/vulkan/VkFwd.h>
 
 namespace hgl::ecs
 {
@@ -53,7 +53,7 @@ namespace hgl::ecs
             uint32_t MaterialAuthoredGenerationOf(Entity *entity);
             extern uint32_t g_fallback_recipe_builds;
             MaterialVariantTable *GetVariantTable(ECSContext *world);
-            vk::ShaderProgram *GetForwardProgram(MaterialVariantTable *table,
+            ::hgl::render::vulkan::ShaderProgram *GetForwardProgram(MaterialVariantTable *table,
                                                     const MaterialRuntimeRow *row);
             const AnsiString &ResolveAmbientProviderModule(ECSContext *world);
             uint64_t HashAmbientProviderModule(const AnsiString &name);
@@ -64,7 +64,7 @@ namespace hgl::ecs
                                       const MaterialRuntimeRow *row,
                                       uint32_t &material_id, uint32_t &texture_id);
 
-            vk::ShaderProgram *EnsureTemplateGroupProgram(
+            ::hgl::render::vulkan::ShaderProgram *EnsureTemplateGroupProgram(
                 ECSContext *world, MaterialVariantTable *variant_table,
                 MaterialRuntimeTable *runtime_table, MaterialRuntimeRowID row_id,
                 bool shadow_pass, render::PrimitiveType primitive_type,
@@ -76,17 +76,17 @@ namespace hgl::ecs
             bool ResolveResolvedMaterial(const ::hgl::mtl::MaterialRecipe &recipe,
                                          ::hgl::mtl::ResolvedMaterial &definition);
             bool ValidateMaterialRecipeForRuntime(const ::hgl::mtl::MaterialRecipe &recipe,
-                                                  const vk::ShaderProgram *program,
+                                                  const ::hgl::render::vulkan::ShaderProgram *program,
                                                   const ::hgl::mtl::ResolvedMaterial &definition,
                                                   const char *owner_name);
 
             struct DepthPrepassPipeline
             {
                 MaterialDepthPrepassRole role = MaterialDepthPrepassRole::None;
-                vk::Pipeline *pipeline = nullptr;
-                vk::RenderPass *pass = nullptr;
+                ::hgl::render::vulkan::Pipeline *pipeline = nullptr;
+                ::hgl::render::vulkan::RenderPass *pass = nullptr;
                 RenderPassHandle pass_handle;
-                vk::ShaderProgram *program = nullptr;
+                ::hgl::render::vulkan::ShaderProgram *program = nullptr;
                 ::hgl::mtl::MaterialPipelineConfig config;
             };
 
@@ -100,17 +100,17 @@ namespace hgl::ecs
                 ECSContext *world,
                 const ::hgl::mtl::MaterialRecipe &recipe,
                 const ::hgl::mtl::MaterialPipelineConfig &source_config,
-                vk::ShaderProgram *forward_program,
-                vk::ShaderProgram *shadow_program,
+                ::hgl::render::vulkan::ShaderProgram *forward_program,
+                ::hgl::render::vulkan::ShaderProgram *shadow_program,
                 MaterialDepthPrepassRole role,
                 DepthPrepassPipeline &result);
-            vk::ShaderProgram *AcquireDepthPrepassProgram(
+            ::hgl::render::vulkan::ShaderProgram *AcquireDepthPrepassProgram(
                 ECSContext *world,
                 const ::hgl::mtl::MaterialRecipe &recipe,
                 render::PrimitiveType primitive_type,
                 const scene::GeometryVertexFormat *vertex_format,
                 bool use_meshlet_task_pipeline);
-            bool ProgramUsesMeshletTask(const vk::ShaderProgram *program);
+            bool ProgramUsesMeshletTask(const ::hgl::render::vulkan::ShaderProgram *program);
 
             /// program 构建与几何级错误判据共用的采集口径（无 asset ⇒ Triangles + 空格式）
             void GetPrimitiveProgramBuildInputs(

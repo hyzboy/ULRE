@@ -1,5 +1,5 @@
 #include<hgl/ecs/core/Context.h>
-#include<hgl/vk/Device.h>
+#include<hgl/render/vulkan/Device.h>
 #include<hgl/ecs/support/debug/DebugViewController.h>
 
 #include<utility>
@@ -24,8 +24,8 @@
 #include<hgl/ecs/support/material/MaterialAuthoringSideTable.h>
 #include<hgl/ecs/support/material/MaterialRuntimePipelineTable.h>
 #include<hgl/scene/ubo/WorldAddresses.h>
-#include<hgl/vk/buffer/StructView.h>
-#include<hgl/vk/buffer/Buffer.h>
+#include<hgl/render/vulkan/buffer/StructView.h>
+#include<hgl/render/vulkan/buffer/Buffer.h>
 #include<hgl/scene/module/BufferManager.h>
 #include<hgl/ecs/systems/render/frame/RenderSystemCore.h>
 #include<hgl/ecs/systems/render/frame/RenderTargetSystem.h>
@@ -33,17 +33,17 @@
 #include<hgl/ecs/systems/render/buffer/RenderSceneUBOSystem.h>
 #include<hgl/ecs/systems/render/frame/SwapchainNextImageSystem.h>
 #include<hgl/ecs/systems/render/frame/SwapchainSubmitSystem.h>
-#include<hgl/vk/VKShaderProgram.h>
-#include<hgl/vk/VKRenderTarget.h>
-#include<hgl/vk/VKRenderTargetSwapchain.h>
-#include<hgl/vk/Device.h>
+#include<hgl/render/vulkan/VKShaderProgram.h>
+#include<hgl/render/vulkan/VKRenderTarget.h>
+#include<hgl/render/vulkan/VKRenderTargetSwapchain.h>
+#include<hgl/render/vulkan/Device.h>
 #include<hgl/scene/core/GraphicsContext.h>
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/scene/module/GraphModuleManager.h>
 #include<hgl/scene/module/SwapchainModule.h>
 #include<hgl/scene/module/EnvironmentManager.h>
 #include<hgl/ecs/systems/render/buffer/RenderBufferUploadSystem.h>
-#include<hgl/vk/CommandBuffer.h>
+#include<hgl/render/vulkan/CommandBuffer.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>
 #include<hgl/time/Time.h>
@@ -98,7 +98,7 @@ namespace hgl
 
         ECSContext::~ECSContext()
         {
-            const vk::DeviceCloseReport report = Close();
+            const ::hgl::render::vulkan::DeviceCloseReport report = Close();
             if (!report.IsTerminalSuccess())
             {
                 MLogFatalF(ECSCore,"ECSContext: destruction after unsuccessful close: {}",
@@ -143,7 +143,7 @@ namespace hgl
             }
         }
 
-        bool ECSContext::Initialize(hgl::vk::Device* device, hgl::vk::IRenderTarget* target)
+        bool ECSContext::Initialize(hgl::render::vulkan::Device* device, hgl::render::vulkan::IRenderTarget* target)
         {
             // W3 合并：原 InitializeGraphics 的 GPU 绑定 + 原 Initialize 的系统初始化
             if (!device || !target)
@@ -270,12 +270,12 @@ namespace hgl
             return camera_system;
         }
 
-        vk::DeviceCloseReport ECSContext::Close(const vk::DeviceClosePolicy &policy)
+        ::hgl::render::vulkan::DeviceCloseReport ECSContext::Close(const ::hgl::render::vulkan::DeviceClosePolicy &policy)
         {
-            using vk::DeviceCloseReport;
-            using vk::DeviceCloseStage;
-            using vk::DeviceCloseStatus;
-            using vk::DeviceRetireVerdict;
+            using ::hgl::render::vulkan::DeviceCloseReport;
+            using ::hgl::render::vulkan::DeviceCloseStage;
+            using ::hgl::render::vulkan::DeviceCloseStatus;
+            using ::hgl::render::vulkan::DeviceRetireVerdict;
 
             // 终态后重复调用直接回放缓存报告（幂等，宿主可任意次重试）
             if (IsClosed())
@@ -286,8 +286,8 @@ namespace hgl
             // 现在给出一份可诊断的 Blocked 报告（不缓存，因为它不是本次关闭的终态）。
             if (in_close_ || !CanMutateEntities())
             {
-                vk::DeviceCloseReport reentrant;
-                reentrant.status = vk::DeviceCloseStatus::Blocked;
+                ::hgl::render::vulkan::DeviceCloseReport reentrant;
+                reentrant.status = ::hgl::render::vulkan::DeviceCloseStatus::Blocked;
                 reentrant.stage = close_report_.stage;
                 reentrant.reason = in_close_
                     ? "Close() re-entered before the outer call finished"
@@ -299,11 +299,11 @@ namespace hgl
 
             in_close_ = true;
 
-            vk::DeviceCloseReport report;
-            report.status = vk::DeviceCloseStatus::Closed;
+            ::hgl::render::vulkan::DeviceCloseReport report;
+            report.status = ::hgl::render::vulkan::DeviceCloseStatus::Closed;
 
             // 终态出口：落阶段状态、注销贡献者、缓存报告。
-            auto finish = [this, &report]() -> vk::DeviceCloseReport
+            auto finish = [this, &report]() -> ::hgl::render::vulkan::DeviceCloseReport
             {
                 close_phase = EcsClosePhase::Closed;
                 close_entry_active_recorded_ = false;
@@ -339,11 +339,11 @@ namespace hgl
             // ── 阶段 StopAdmissions：世界进入 Stopping。ECS 层没有独立资产准入，
             // 新建实体由 `IsShutdownInProgress()` 在 `ECSCoreContext::CreateEntity` 拒绝，
             // 语义与旧的 `shutdown_in_progress` 逐字一致（终态后重新放行也保持一致）。
-            report.stage = vk::DeviceCloseStage::StopAdmissions;
+            report.stage = ::hgl::render::vulkan::DeviceCloseStage::StopAdmissions;
             close_phase = EcsClosePhase::Stopping;
 
             // ── 阶段 StopProducers：停掉本世界的生产源（调试视图 + 心跳）。
-            report.stage = vk::DeviceCloseStage::StopProducers;
+            report.stage = ::hgl::render::vulkan::DeviceCloseStage::StopProducers;
 
 #if ULRE_ENABLE_DEBUG_VIEW
             DebugViewController::Reset(this);
@@ -363,12 +363,12 @@ namespace hgl
             // 「全设备唯一静默点」复制到了设备之外。现在只在「证据未齐 + 设备仍在收活」
             // 时借设备的有界阶段补证据；设备若已在自身关闭序列中，静默点属于设备阶段，
             // 本类不越权驱动，等设备的 RetireResources 反调即可（届时 IsQuiesceProven 已真）。
-            report.stage = vk::DeviceCloseStage::Quiesce;
+            report.stage = ::hgl::render::vulkan::DeviceCloseStage::Quiesce;
             bool retire_open = true;
 
             if (auto *device = Environment().GetGPUDevice())
             {
-                vk::DeviceRetireVerdict verdict = device->SampleRetireVerdict();
+                ::hgl::render::vulkan::DeviceRetireVerdict verdict = device->SampleRetireVerdict();
 
                 if (!verdict.device_lost
                     && !device->IsQuiesceProven() && device->AreAdmissionsOpen())
@@ -380,10 +380,10 @@ namespace hgl
                     // fail-closed（可重试 Blocked）。
                     //
                     // 收敛路径由所有者负责：宿主/设备所有者先关闭设备提交准入并建立
-                    // 静默（`AppFramework::Close` 或 `vk::Device::Close`），设备随后在
+                    // 静默（`AppFramework::Close` 或 `::hgl::render::vulkan::Device::Close`），设备随后在
                     // RetireResources 阶段反调 `ContributorRetireResources`，本世界届时
                     // 正常退休；直接关闭本世界则须等设备关闭开始之后再重试。
-                    report.status   = vk::DeviceCloseStatus::Blocked;
+                    report.status   = ::hgl::render::vulkan::DeviceCloseStatus::Blocked;
                     report.blockage = verdict.blockage;
                     report.reason   = "device still admits submissions: standalone context close "
                                       "cannot prove GPU quiesce; close the device through its host first";
@@ -411,7 +411,7 @@ namespace hgl
                 else if (!retire_open && report.reason.IsEmpty())
                     report.reason = "GPU retire not proven: device quiesce has not been established";
 
-                report.status = retire_open ? verdict.status : vk::DeviceCloseStatus::Blocked;
+                report.status = retire_open ? verdict.status : ::hgl::render::vulkan::DeviceCloseStatus::Blocked;
                 report.device_lost = verdict.device_lost;
                 report.blockage = verdict.blockage;
                 report.reason = retire_open ? verdict.reason : report.reason;
@@ -436,7 +436,7 @@ namespace hgl
 
             // Release all registered render pipelines
             // ── 阶段 RetireResources：证据已足，以下都是 GPU 依赖对象的销毁 ──
-            report.stage = vk::DeviceCloseStage::RetireResources;
+            report.stage = ::hgl::render::vulkan::DeviceCloseStage::RetireResources;
             // Systems may cache state (Impostor billboard batches, model batch
             // state) that dereferences pipelines. Release those before the
             // pipeline registry destroys the pipelines themselves.
@@ -464,7 +464,7 @@ namespace hgl
 
                 if (!render_data.Clear())
                 {
-                    report.status = vk::DeviceCloseStatus::Blocked;
+                    report.status = ::hgl::render::vulkan::DeviceCloseStatus::Blocked;
                     report.reason = "model template retirement incomplete";
                     close_report_ = report;
                     in_close_ = false;
@@ -472,7 +472,7 @@ namespace hgl
                 }
                 render_runner.Shutdown();
 
-                report.stage = vk::DeviceCloseStage::DestroyDependents;
+                report.stage = ::hgl::render::vulkan::DeviceCloseStage::DestroyDependents;
                 report.reason.Clear();
                 return finish();
             }
@@ -502,7 +502,7 @@ namespace hgl
 
             if (!render_data.Clear())
             {
-                report.status = vk::DeviceCloseStatus::Blocked;
+                report.status = ::hgl::render::vulkan::DeviceCloseStatus::Blocked;
                 report.reason = "model template retirement incomplete";
                 close_report_ = report;
                 in_close_ = false;
@@ -519,7 +519,7 @@ namespace hgl
             // 释放顺序在世界地址表之前——表里还留着它的地址，但表随后即销毁。
             render_environment.ReleaseOwnedEnvProfile();
 
-            // 世界地址表释放（vk::StructView 非拥有 ⇒ buffer 走 BufferManager 归还）
+            // 世界地址表释放（::hgl::render::vulkan::StructView 非拥有 ⇒ buffer 走 BufferManager 归还）
             if (auto *gc = Environment().GetGraphicsContext())
             {
                 if (auto *bm = gc->GetBufferManager())
@@ -532,9 +532,9 @@ namespace hgl
                 gpu_resources.Release(nullptr);
             }
 
-            report.stage = vk::DeviceCloseStage::DestroyDependents;
+            report.stage = ::hgl::render::vulkan::DeviceCloseStage::DestroyDependents;
             report.reason.Clear();
-            const vk::DeviceCloseReport done = finish();
+            const ::hgl::render::vulkan::DeviceCloseReport done = finish();
             MLogInfoF(ECSCore,"ECSContext::Close：完成 status={} retn={}（{}）",
                      static_cast<int>(done.status),
                      done.blockage.outstanding_leases, done.ToString().c_str());
@@ -543,7 +543,7 @@ namespace hgl
 
         void ECSContext::Shutdown()
         {
-            const vk::DeviceCloseReport report = Close();
+            const ::hgl::render::vulkan::DeviceCloseReport report = Close();
             if (!report.IsTerminalSuccess())
             {
                 // void 适配层：外部调用点（AppFramework / OffscreenWorld / 析构 / 系统回调）
@@ -577,7 +577,7 @@ namespace hgl
         {
             // 设备越过唯一静默点后反调：此时 `Close()` 不再借阶段（`AreAdmissionsOpen()` 已假），
             // 直接退休本世界的 GPU 依赖。未达终态必须回报 false，让设备保活整棵树并写进关闭报告。
-            const vk::DeviceCloseReport report = Close();
+            const ::hgl::render::vulkan::DeviceCloseReport report = Close();
             if (!report.IsTerminalSuccess())
             {
                 io_reason = AnsiString("ECSContext close not terminal: ") + report.reason;

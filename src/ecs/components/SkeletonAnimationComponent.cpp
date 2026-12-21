@@ -118,7 +118,7 @@ namespace hgl::ecs
 
             const uint32_t first = registry->AcquireRowRange(
                 scene::GlobalSSBOType::BoneMatrixPool, count);
-            if (first == hgl::vk::ActiveRowPool::InvalidRowID)
+            if (first == hgl::render::vulkan::ActiveRowPool::InvalidRowID)
             {
                 MLogWarningF(ECSCore,"[SkeletonAnimation] BoneMatrixPool 分配失败（joints={}）", count);
                 return false;

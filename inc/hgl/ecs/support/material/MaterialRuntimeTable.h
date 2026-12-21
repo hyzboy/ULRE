@@ -64,7 +64,7 @@
 #include<type_traits>
 #include<vector>
 #include<unordered_map>
-#include <hgl/vk/VkFwd.h>
+#include <hgl/render/vulkan/VkFwd.h>
 
 namespace hgl
 {

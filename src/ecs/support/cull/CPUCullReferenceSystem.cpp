@@ -15,7 +15,7 @@
 #include <hgl/scene/module/BufferManager.h>
 #include <hgl/mtl/ShaderBufferSources.h>
 #include <hgl/scene/render/CardShadowProxyContract.h>
-#include <hgl/vk/VKRenderTarget.h>
+#include <hgl/render/vulkan/VKRenderTarget.h>
 #include <hgl/debug/DebugChannel.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>
@@ -514,7 +514,7 @@ namespace hgl::ecs
 
         const uint32_t read_count = (gpu_count < kMaxVisible) ? gpu_count : kMaxVisible;
 
-        vk::MappedWindow window = bm->MapDeviceBuffer(vi_handle, 0, read_count * sizeof(uint32_t));
+        ::hgl::render::vulkan::MappedWindow window = bm->MapDeviceBuffer(vi_handle, 0, read_count * sizeof(uint32_t));
         void* mapped = window.Resolve();
         if (mapped)
         {

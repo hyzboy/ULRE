@@ -23,7 +23,7 @@
 //
 // 依赖 ULRE_ENABLE_DEBUG_BRIDGE（协议实现编在该门控内），关闭时不注册本目标。
 
-#include <hgl/vk/ResourceTelemetryJson.h>
+#include <hgl/render/vulkan/ResourceTelemetryJson.h>
 #include <hgl/core/ResourceTelemetryLedger.h>
 #include <hgl/core/GenerationalSlotMap.h>
 #include <hgl/core/ResourceBorrow.h>
@@ -39,7 +39,7 @@
 #include <hgl/thread/Thread.h>
 #include <hgl/time/Time.h>
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 using namespace hgl;
 using namespace hgl::scene;

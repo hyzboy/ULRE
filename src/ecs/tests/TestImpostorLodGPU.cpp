@@ -10,10 +10,10 @@
 #include<hgl/scene/core/GraphicsContext.h>
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/scene/impostor/ImpostorJob.h>
-#include<hgl/vk/VKRenderTarget.h>
-#include<hgl/vk/VKTextureReadback.h>
-#include<hgl/vk/buffer/Buffer.h>
-#include<hgl/vk/buffer/detail/BufferLifecycleAccess.h>
+#include<hgl/render/vulkan/VKRenderTarget.h>
+#include<hgl/render/vulkan/VKTextureReadback.h>
+#include<hgl/render/vulkan/buffer/Buffer.h>
+#include<hgl/render/vulkan/buffer/detail/BufferLifecycleAccess.h>
 #include<hgl/world/assembly/OffscreenWorld.h>
 #include<hgl/math/Projection.h>
 #include<hgl/log/Log.h>
@@ -30,7 +30,7 @@ using namespace hgl::app;
 using namespace hgl::ecs;
 using namespace hgl::scene;
 using namespace hgl::scene::impostor;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 using namespace hgl::world;
 
 namespace

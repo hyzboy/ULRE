@@ -1,8 +1,8 @@
 #include <hgl/scene/core/GraphicsContext.h>
 #include <stdlib.h>
 #include <hgl/core/ResourceTelemetryLedger.h>
-#include <hgl/vk/Device.h>
-#include <hgl/vk/PhysicalDevice.h>
+#include <hgl/render/vulkan/Device.h>
+#include <hgl/render/vulkan/PhysicalDevice.h>
 #include <hgl/scene/module/GraphModuleManager.h>
 #include <hgl/scene/module/RenderPassManager.h>
 #include <hgl/scene/module/TextureManager.h>
@@ -16,10 +16,10 @@
 #include <hgl/scene/module/GlobalSSBOBufferRegistry.h>
 #include <hgl/scene/module/EnvironmentManager.h>
 #include <hgl/scene/module/SwapchainModule.h>
-#include <hgl/vk/VKRenderTargetSwapchain.h>
-#include <hgl/vk/VKBindlessTextureManager.h>
-#include <hgl/vk/DeviceQueueCompletionOracle.h>
-#include <hgl/vk/CommandBuffer.h>
+#include <hgl/render/vulkan/VKRenderTargetSwapchain.h>
+#include <hgl/render/vulkan/VKBindlessTextureManager.h>
+#include <hgl/render/vulkan/DeviceQueueCompletionOracle.h>
+#include <hgl/render/vulkan/CommandBuffer.h>
 #include <hgl/asset/LoadedFileManager.h>
 #include <hgl/asset/AssetCPUTaskPool.h>
 #include <hgl/thread/ShutdownMode.h>
@@ -54,7 +54,7 @@ namespace hgl::scene
         hgl::atom_uint64 next_graphics_context_id{1};
     }
 
-    GraphicsContext::GraphicsContext(vk::Device *dev)
+    GraphicsContext::GraphicsContext(::hgl::render::vulkan::Device *dev)
         : device(dev),
           buffer_retire_ring_(buffer_slots_, buffer_retirement_, false)
     {
@@ -73,7 +73,7 @@ namespace hgl::scene
         }
     }
 
-    bool GraphicsContext::RegisterCloseDependent(vk::IDeviceCloseContributor *dependent)
+    bool GraphicsContext::RegisterCloseDependent(::hgl::render::vulkan::IDeviceCloseContributor *dependent)
     {
         if (!dependent || shutdown_started_ || IsClosed())
             return false;
@@ -82,7 +82,7 @@ namespace hgl::scene
         return close_dependents_.Add(dependent) >= 0;
     }
 
-    void GraphicsContext::UnregisterCloseDependent(vk::IDeviceCloseContributor *dependent)
+    void GraphicsContext::UnregisterCloseDependent(::hgl::render::vulkan::IDeviceCloseContributor *dependent)
     {
         close_dependents_.Remove(dependent);
     }
@@ -102,7 +102,7 @@ namespace hgl::scene
         // DispatchCredentialRetires 受理的是渲染目标队列的凭据 ⇒ 那些记录永远
         // Unknown，既不释放也不报错（静默泄漏）。只持设备级 tracker，不持 wrapper
         // 裸指针 ⇒ 没有「登记期间来源必须活」的约束。环不在册仍一律 Unknown。
-        vk::TrackerCompletionOracle oracle(device ? device->GetSubmissionTracker() : nullptr);
+        ::hgl::render::vulkan::TrackerCompletionOracle oracle(device ? device->GetSubmissionTracker() : nullptr);
 
         // 无凭据泵：生命周期簿只接受「设备级静默已证明」作为免凭据依据。
         if (buffer_manager)
@@ -112,9 +112,9 @@ namespace hgl::scene
         return released > 0 ? static_cast<uint32>(released) : 0;
     }
 
-    uint32 GraphicsContext::PumpBufferRetirement(const vk::GpuSubmissionToken &token)
+    uint32 GraphicsContext::PumpBufferRetirement(const ::hgl::render::vulkan::GpuSubmissionToken &token)
     {
-        vk::TrackerCompletionOracle oracle(device ? device->GetSubmissionTracker() : nullptr);
+        ::hgl::render::vulkan::TrackerCompletionOracle oracle(device ? device->GetSubmissionTracker() : nullptr);
 
         if (buffer_manager)
             return buffer_manager->PumpBufferRetirement(&token, &oracle);
@@ -126,7 +126,7 @@ namespace hgl::scene
     {
         // 与 PumpBufferRetirement 同规格：栈上装配、按设备提交跟踪器判定全部在册环，
         // 不持任何 Queue* ⇒ 上传队列先亡也不会解引用野指针。
-        vk::TrackerCompletionOracle oracle(device ? device->GetSubmissionTracker() : nullptr);
+        ::hgl::render::vulkan::TrackerCompletionOracle oracle(device ? device->GetSubmissionTracker() : nullptr);
 
         int released = 0;
 
@@ -154,7 +154,7 @@ namespace hgl::scene
         return released > 0 ? static_cast<uint32>(released) : 0;
     }
 
-    uint32 GraphicsContext::DispatchCredentialRetires(const vk::GpuSubmissionToken &token)
+    uint32 GraphicsContext::DispatchCredentialRetires(const ::hgl::render::vulkan::GpuSubmissionToken &token)
     {
         // 无效凭据 ⇒ 一条都不派发，请求原样留到下一次真实提交之后（fail-closed）。
         if (!token.IsValid())
@@ -484,7 +484,7 @@ namespace hgl::scene
         // Buffer 句柄域：设备绑定（上下文序号 + 设备代）。表是本上下文的值成员，
         // 模块只拿到非拥有指针 —— 见 `buffer_slots_` 的寿命说明。
         {
-            const vk::DeviceRuntimeState *attr = device->GetDevAttr();
+            const ::hgl::render::vulkan::DeviceRuntimeState *attr = device->GetDevAttr();
             const uint64 device_generation = attr ? attr->device_generation : 0;
             const uint64 domain = GetResourceDomainRegistry().Allocate(
                 ResourceDomainDesc::Device(ResourceKind::Buffer,
@@ -607,7 +607,7 @@ namespace hgl::scene
         if (!env_manager)
             return false;
 
-        bindless_texture_manager_ = new vk::BindlessTextureManager();
+        bindless_texture_manager_ = new ::hgl::render::vulkan::BindlessTextureManager();
         if (!bindless_texture_manager_)
             return false;
 
@@ -702,7 +702,7 @@ namespace hgl::scene
                 for (uint32 i = 0; created && i < count; ++i)
                 {
                     VkSamplerCreateInfo sci = *preset_lib.GetCreateInfo(i);
-                    vk::Sampler *sampler = sampler_manager->CreateSampler(&sci);
+                    ::hgl::render::vulkan::Sampler *sampler = sampler_manager->CreateSampler(&sci);
 
                     if (!sampler)
                     {
@@ -801,8 +801,8 @@ namespace hgl::scene
 
         contributor_retire_ = true;
 
-        const vk::DeviceCloseReport report = Close();
-        if (report.status == vk::DeviceCloseStatus::ResourcesRetired)
+        const ::hgl::render::vulkan::DeviceCloseReport report = Close();
+        if (report.status == ::hgl::render::vulkan::DeviceCloseStatus::ResourcesRetired)
         {
             contributor_resources_retired_ = true;
             return true;
@@ -820,7 +820,7 @@ namespace hgl::scene
             return false;
         }
 
-        vk::DeviceCloseReport report = close_report_;
+        ::hgl::render::vulkan::DeviceCloseReport report = close_report_;
         report.device_lost = device && device->IsDeviceLost();
         report.resources_retired = true;
         report.use_index_retirement_closed =
@@ -859,9 +859,9 @@ namespace hgl::scene
     // `buffer_slots_ready_` 同理不参与短路；Buffer 侧只用「域是否已分配」判断有没有
     // 东西要关，因为它的域是在 Initialize 里分配的，初始化失败时确实没有域。
 
-    void GraphicsContext::ContributorSampleResources(vk::ResourceCloseBlockage &out) const
+    void GraphicsContext::ContributorSampleResources(::hgl::render::vulkan::ResourceCloseBlockage &out) const
     {
-        out = vk::ResourceCloseBlockage();
+        out = ::hgl::render::vulkan::ResourceCloseBlockage();
 
         PrimitiveAssetRegistry::HandleSlotMap::CloseBlockers blockers;
         primitive_asset_registry_.SampleHandleOccupancy(blockers,&resource_dependency_graph_);
@@ -884,9 +884,9 @@ namespace hgl::scene
         const bool buffer_domain_bound = buffer_slots_.GetDomain() != 0;
         // 依赖图不是第二权威：它只让「指向 Buffer 域的在世租约/入边」进入同一份普查。
         // 未绑定图的上下文（初始化早期失败）保持旧行为，不凭空声称没有依赖者。
-        const vk::BufferSlotMap::CloseBlockers buffer_blockers =
+        const ::hgl::render::vulkan::BufferSlotMap::CloseBlockers buffer_blockers =
             buffer_domain_bound ? buffer_slots_.PeekCloseBlockers(&resource_dependency_graph_)
-                                : vk::BufferSlotMap::CloseBlockers();
+                                : ::hgl::render::vulkan::BufferSlotMap::CloseBlockers();
 
         out.borrow_slots          += buffer_blockers.borrow_slots;
         out.pending_release_tasks += buffer_blockers.pending_release_tasks;
@@ -931,11 +931,11 @@ namespace hgl::scene
         }
     }
 
-    bool GraphicsContext::ContributorCloseDomains(vk::ResourceCloseBlockage &out,AnsiString &io_reason)
+    bool GraphicsContext::ContributorCloseDomains(::hgl::render::vulkan::ResourceCloseBlockage &out,AnsiString &io_reason)
     {
         using HandleSlotMap = PrimitiveAssetRegistry::HandleSlotMap;
 
-        out = vk::ResourceCloseBlockage();
+        out = ::hgl::render::vulkan::ResourceCloseBlockage();
 
         HandleSlotMap::CloseBlockers blockers;
 
@@ -968,7 +968,7 @@ namespace hgl::scene
         // Buffer 域必须与图元域**一起**尝试关闭：任一域被挡住就不能报成功，
         // 否则先关的那个域已 MarkClosed、后关的还活着，设备会带着活域往下走。
         const bool buffer_domain_bound = buffer_slots_.GetDomain() != 0;
-        vk::BufferSlotMap::CloseBlockers buffer_blockers;
+        ::hgl::render::vulkan::BufferSlotMap::CloseBlockers buffer_blockers;
 
         // 模块销毁阶段（BufferManager::Release / ~GeometryBufferPool）可能又产生
         // 静默点退役；关域之前再泵一次，把「借用已归还」的载荷收干净。
@@ -984,13 +984,13 @@ namespace hgl::scene
         // 未分配 Buffer 域（初始化未走到绑定）⇒ 本上下文没有 Buffer 域可关，
         // 按 AlreadyClosed 处理。若仍报 Failed，关闭流程会为一个不存在的域
         // 永久阻塞，且重试也不可能改变结论。
-        vk::BufferSlotMap::CloseResult buffer_result = vk::BufferSlotMap::CloseResult::AlreadyClosed;
+        ::hgl::render::vulkan::BufferSlotMap::CloseResult buffer_result = ::hgl::render::vulkan::BufferSlotMap::CloseResult::AlreadyClosed;
 
         if (buffer_domain_bound)
         {
             buffer_result = (buffer_lifecycle_pending == 0 && buffer_live_shares == 0)
                                 ? buffer_slots_.TryClose(&resource_dependency_graph_, &buffer_blockers)
-                                : vk::BufferSlotMap::CloseResult::Failed;
+                                : ::hgl::render::vulkan::BufferSlotMap::CloseResult::Failed;
         }
 
         out.borrow_slots          += buffer_blockers.borrow_slots;
@@ -1008,8 +1008,8 @@ namespace hgl::scene
 
         const bool primitive_closed = (result == HandleSlotMap::CloseResult::Closed ||
                                        result == HandleSlotMap::CloseResult::AlreadyClosed);
-        const bool buffer_closed    = (buffer_result == vk::BufferSlotMap::CloseResult::Closed ||
-                                       buffer_result == vk::BufferSlotMap::CloseResult::AlreadyClosed);
+        const bool buffer_closed    = (buffer_result == ::hgl::render::vulkan::BufferSlotMap::CloseResult::Closed ||
+                                       buffer_result == ::hgl::render::vulkan::BufferSlotMap::CloseResult::AlreadyClosed);
 
         if (primitive_closed && buffer_closed)
             return true;
@@ -1018,7 +1018,7 @@ namespace hgl::scene
         // Failed ⇒ 压根没有域/权威，域状态未变，不能谎报 Closing。
         if (result != HandleSlotMap::CloseResult::Failed)
             out.domains_closing = 1u;
-        if (buffer_domain_bound && buffer_result != vk::BufferSlotMap::CloseResult::Failed)
+        if (buffer_domain_bound && buffer_result != ::hgl::render::vulkan::BufferSlotMap::CloseResult::Failed)
             out.domains_closing += 1u;
 
         io_reason = AnsiString();
@@ -1063,7 +1063,7 @@ namespace hgl::scene
         return false;
     }
 
-    vk::DeviceCloseReport GraphicsContext::Close(const vk::DeviceClosePolicy &policy)
+    ::hgl::render::vulkan::DeviceCloseReport GraphicsContext::Close(const ::hgl::render::vulkan::DeviceClosePolicy &policy)
     {
         if (IsClosed())
             return close_report_;
@@ -1071,18 +1071,18 @@ namespace hgl::scene
         if (in_close_)
         {
             // 重入（关闭回调里又调 Close/Shutdown）：由最外层那一次继续驱动。
-            vk::DeviceCloseReport reentrant = close_report_;
-            reentrant.status = vk::DeviceCloseStatus::Blocked;
-            reentrant.stage = vk::DeviceCloseStage::StopProducers;
+            ::hgl::render::vulkan::DeviceCloseReport reentrant = close_report_;
+            reentrant.status = ::hgl::render::vulkan::DeviceCloseStatus::Blocked;
+            reentrant.stage = ::hgl::render::vulkan::DeviceCloseStage::StopProducers;
             reentrant.reason = "Close() re-entered before the outer call finished";
             return reentrant;
         }
 
         if (!close_dependents_.IsEmpty())
         {
-            vk::DeviceCloseReport blocked;
-            blocked.status = vk::DeviceCloseStatus::Blocked;
-            blocked.stage = vk::DeviceCloseStage::StopAdmissions;
+            ::hgl::render::vulkan::DeviceCloseReport blocked;
+            blocked.status = ::hgl::render::vulkan::DeviceCloseStatus::Blocked;
+            blocked.stage = ::hgl::render::vulkan::DeviceCloseStage::StopAdmissions;
             blocked.reason = "graphics context has live close dependents";
             close_report_ = blocked;
             return close_report_;
@@ -1097,9 +1097,9 @@ namespace hgl::scene
 
             if (unknown != 0)
             {
-                vk::DeviceCloseReport blocked;
-                blocked.status = vk::DeviceCloseStatus::Blocked;
-                blocked.stage  = vk::DeviceCloseStage::StopAdmissions;
+                ::hgl::render::vulkan::DeviceCloseReport blocked;
+                blocked.status = ::hgl::render::vulkan::DeviceCloseStatus::Blocked;
+                blocked.stage  = ::hgl::render::vulkan::DeviceCloseStage::StopAdmissions;
                 blocked.reason = AnsiString("orphan ledger has unattributed overflow: ") +
                                  AnsiString::numberOf(unknown);
 
@@ -1117,9 +1117,9 @@ namespace hgl::scene
             if (!ResourceHolderOrphanLedger<BufferTag>::Instance()
                      .SnapshotFor(buffer_holders_.OwnerID(), nullptr, &own_pending))
             {
-                vk::DeviceCloseReport blocked;
-                blocked.status = vk::DeviceCloseStatus::Blocked;
-                blocked.stage  = vk::DeviceCloseStage::StopAdmissions;
+                ::hgl::render::vulkan::DeviceCloseReport blocked;
+                blocked.status = ::hgl::render::vulkan::DeviceCloseStatus::Blocked;
+                blocked.stage  = ::hgl::render::vulkan::DeviceCloseStage::StopAdmissions;
                 blocked.reason = "orphan ledger snapshot unavailable before close";
 
                 close_report_ = blocked;
@@ -1128,9 +1128,9 @@ namespace hgl::scene
 
             if (own_pending != 0)
             {
-                vk::DeviceCloseReport blocked;
-                blocked.status = vk::DeviceCloseStatus::Blocked;
-                blocked.stage  = vk::DeviceCloseStage::StopAdmissions;
+                ::hgl::render::vulkan::DeviceCloseReport blocked;
+                blocked.status = ::hgl::render::vulkan::DeviceCloseStatus::Blocked;
+                blocked.stage  = ::hgl::render::vulkan::DeviceCloseStage::StopAdmissions;
                 blocked.reason = AnsiString("unfulfilled share responsibility before close: ") +
                                  AnsiString::numberOf(own_pending);
 
@@ -1145,9 +1145,9 @@ namespace hgl::scene
         if (device && device->AreAdmissionsOpen() &&
             !device->IsDeviceLost() && !device->IsQuiesceProven())
         {
-            vk::DeviceCloseReport blocked;
-            blocked.status = vk::DeviceCloseStatus::Blocked;
-            blocked.stage = vk::DeviceCloseStage::StopAdmissions;
+            ::hgl::render::vulkan::DeviceCloseReport blocked;
+            blocked.status = ::hgl::render::vulkan::DeviceCloseStatus::Blocked;
+            blocked.stage = ::hgl::render::vulkan::DeviceCloseStage::StopAdmissions;
             blocked.reason = "device still admits submissions: standalone context close "
                              "cannot close the shared use-index gate";
             close_report_ = blocked;
@@ -1156,8 +1156,8 @@ namespace hgl::scene
 
         in_close_ = true;
 
-        vk::DeviceCloseReport report;
-        if (const vk::DeviceRuntimeState *attr = GetDevAttr())
+        ::hgl::render::vulkan::DeviceCloseReport report;
+        if (const ::hgl::render::vulkan::DeviceRuntimeState *attr = GetDevAttr())
             report.device_identity = attr->device_generation;
 
         // ── 预检门：本上下文拥有缓冲退休路径，排空必须早于任何退休/销毁。
@@ -1165,12 +1165,12 @@ namespace hgl::scene
         // 的路径，避免它在设备仍在记录访问者时就退休资源。
         if (device)
         {
-            const vk::DeviceCloseReport gate_report = device->PrepareCloseGate(policy);
+            const ::hgl::render::vulkan::DeviceCloseReport gate_report = device->PrepareCloseGate(policy);
 
             // 预检门成功只产生 `GatePrepared`（非终态）；它不代表设备已静默。
-            if (gate_report.status != vk::DeviceCloseStatus::GatePrepared)
+            if (gate_report.status != ::hgl::render::vulkan::DeviceCloseStatus::GatePrepared)
             {
-                report.stage  = vk::DeviceCloseStage::DrainUseIndex;
+                report.stage  = ::hgl::render::vulkan::DeviceCloseStage::DrainUseIndex;
                 report.status = gate_report.status;
                 report.reason = gate_report.reason;
                 report.use_index_leases    = gate_report.use_index_leases;
@@ -1185,7 +1185,7 @@ namespace hgl::scene
 
         // ── 阶段 StopAdmissions：闸门推入本上下文与全部资产树。此后任何新建请求
         // 都会被拒绝并计数；退休许可暂不开放，要等下面的证据判定。
-        report.stage = vk::DeviceCloseStage::StopAdmissions;
+        report.stage = ::hgl::render::vulkan::DeviceCloseStage::StopAdmissions;
         CloseAdmissions(false);
         if (geometry_asset_registry_ready_)
             geometry_asset_registry_.CloseAdmissions(false);
@@ -1202,12 +1202,12 @@ namespace hgl::scene
             global_ssbo_registry->CloseAdmissions(false);
 
         // ── 阶段 StopProducers：幂等停掉全部异步生产源（读盘底座 / 车道 / CPU 池）。
-        report.stage = vk::DeviceCloseStage::StopProducers;
+        report.stage = ::hgl::render::vulkan::DeviceCloseStage::StopProducers;
 
         StopAsyncProducers();
 
         // ── 阶段 Quiesce（取证据，不改状态）：能否释放 GPU 依赖对象由设备裁决。
-        report.stage = vk::DeviceCloseStage::Quiesce;
+        report.stage = ::hgl::render::vulkan::DeviceCloseStage::Quiesce;
         bool retire_open = false;
 
         // 外部持有者（录制中/已录制未提交）必须先由各自所有者收敛：
@@ -1215,13 +1215,13 @@ namespace hgl::scene
         // 提交。这一步与设备是否存在无关 —— 空上下文同样可能有录制中的命令单元，
         // 把它们当成「没有 GPU 就无需处理」会掩盖未收敛的用途。
         {
-            const int64_t recording_units = hgl::vk::UseSetAuditRecording();
-            const int64_t recorded_units  = hgl::vk::UseSetAuditRecorded();
+            const int64_t recording_units = hgl::render::vulkan::UseSetAuditRecording();
+            const int64_t recorded_units  = hgl::render::vulkan::UseSetAuditRecorded();
 
             if (recording_units != 0 || recorded_units != 0)
             {
-                report.status = vk::DeviceCloseStatus::Blocked;
-                report.stage  = vk::DeviceCloseStage::StopProducers;
+                report.status = ::hgl::render::vulkan::DeviceCloseStatus::Blocked;
+                report.stage  = ::hgl::render::vulkan::DeviceCloseStage::StopProducers;
                 report.reason = AnsiString("command units still recorded: recording=") +
                                 AnsiString::numberOf(recording_units) +
                                 AnsiString(" recorded=") +
@@ -1240,11 +1240,11 @@ namespace hgl::scene
         {
             // 空上下文（单元测试用）：没有任何 GPU 依赖，退休天然可放行。
             retire_open = true;
-            report.status = vk::DeviceCloseStatus::Closed;
+            report.status = ::hgl::render::vulkan::DeviceCloseStatus::Closed;
         }
         else
         {
-            vk::DeviceRetireVerdict verdict = device->SampleRetireVerdict();
+            ::hgl::render::vulkan::DeviceRetireVerdict verdict = device->SampleRetireVerdict();
 
             if (!verdict.device_lost
                 && !device->IsQuiesceProven() && device->AreAdmissionsOpen())
@@ -1259,7 +1259,7 @@ namespace hgl::scene
                 // `Device::Close`）先关闭设备提交准入并建立静默，再由设备的
                 // RetireResources 阶段反调 `ContributorRetireResources`；等价的可重试
                 // 路径是等设备关闭开始之后再调本方法。
-                report.status   = vk::DeviceCloseStatus::Blocked;
+                report.status   = ::hgl::render::vulkan::DeviceCloseStatus::Blocked;
                 report.blockage = verdict.blockage;
                 report.reason   = "device still admits submissions: standalone context close "
                                   "cannot prove GPU quiesce; close the device through its host first";
@@ -1292,7 +1292,7 @@ namespace hgl::scene
                     report.reason = "GPU retire not proven: device quiesce has not been established";
             }
 
-            report.status = retire_open ? verdict.status : vk::DeviceCloseStatus::Blocked;
+            report.status = retire_open ? verdict.status : ::hgl::render::vulkan::DeviceCloseStatus::Blocked;
             report.device_lost = device_lost;
             report.blockage = verdict.blockage;
             report.reason = retire_open ? verdict.reason : report.reason;
@@ -1310,7 +1310,7 @@ namespace hgl::scene
         }
 
         // ── 阶段 RetireResources：证据已足，开放各树退休许可后再清空。
-        report.stage = vk::DeviceCloseStage::RetireResources;
+        report.stage = ::hgl::render::vulkan::DeviceCloseStage::RetireResources;
         SetGPURetireOpen(true);
         if (geometry_asset_registry_ready_)
             geometry_asset_registry_.SetGPURetireOpen(true);
@@ -1375,8 +1375,8 @@ namespace hgl::scene
 
         if (level_asset_registry_.Clear() == LevelAssetRegistry::ClearResult::BlockedBorrowed)
         {
-            report.status = vk::DeviceCloseStatus::Blocked;
-            report.stage  = vk::DeviceCloseStage::RetireResources;
+            report.status = ::hgl::render::vulkan::DeviceCloseStatus::Blocked;
+            report.stage  = ::hgl::render::vulkan::DeviceCloseStage::RetireResources;
             report.reason = AnsiString("level definitions still borrowed: count=") +
                             AnsiString::numberOf(level_asset_registry_.BorrowedCount());
 
@@ -1432,8 +1432,8 @@ namespace hgl::scene
              || primitive_asset_registry_.DeferredEntryCount() != 0
              || primitive_holders_.LiveShareCount() != 0)
             {
-                report.status = vk::DeviceCloseStatus::Blocked;
-                report.stage  = vk::DeviceCloseStage::RetireResources;
+                report.status = ::hgl::render::vulkan::DeviceCloseStatus::Blocked;
+                report.stage  = ::hgl::render::vulkan::DeviceCloseStage::RetireResources;
                 report.reason = AnsiString("primitive domain not converged: retire_pending=") +
                                 AnsiString::numberOf(primitive_asset_registry_.PendingRetirementCount()) +
                                 AnsiString(" deferred=") +
@@ -1485,8 +1485,8 @@ namespace hgl::scene
         // 关闭如实阻塞并可重试（不得"清了个空的"继续往下销毁）。
         if (!material_recipe_registry_.Clear())
         {
-            report.status = vk::DeviceCloseStatus::Blocked;
-            report.stage  = vk::DeviceCloseStage::RetireResources;
+            report.status = ::hgl::render::vulkan::DeviceCloseStatus::Blocked;
+            report.stage  = ::hgl::render::vulkan::DeviceCloseStage::RetireResources;
             report.reason = "material recipes still have consumer shares";
 
             close_report_ = report;
@@ -1516,8 +1516,8 @@ namespace hgl::scene
         // R2-b：数据块整体清理同样受份额门约束（与单条退休同一判据）。
         if (!material_data_block_registry_.Clear())
         {
-            report.status = vk::DeviceCloseStatus::Blocked;
-            report.stage  = vk::DeviceCloseStage::RetireResources;
+            report.status = ::hgl::render::vulkan::DeviceCloseStatus::Blocked;
+            report.stage  = ::hgl::render::vulkan::DeviceCloseStage::RetireResources;
             report.reason = AnsiString("material data blocks still have consumer shares: count=") +
                             AnsiString::numberOf(material_data_block_registry_.LiveShareCount());
 
@@ -1622,8 +1622,8 @@ namespace hgl::scene
         if (geometry_retained != 0)
         {
             // 仍有几何侧保留项 ⇒ 池与模块都必须保留，整次关闭可重试。
-            report.status = vk::DeviceCloseStatus::Blocked;
-            report.stage  = vk::DeviceCloseStage::RetireResources;
+            report.status = ::hgl::render::vulkan::DeviceCloseStatus::Blocked;
+            report.stage  = ::hgl::render::vulkan::DeviceCloseStage::RetireResources;
             report.reason = AnsiString("geometry retained by pool users: retained=") +
                             AnsiString::numberOf(geometry_retained);
 
@@ -1666,12 +1666,12 @@ namespace hgl::scene
         {
             if (SwapchainModule *sc = module_manager->Get<SwapchainModule>())
             {
-                if (vk::SwapchainRenderTarget *sc_target = sc->GetRenderTarget())
+                if (::hgl::render::vulkan::SwapchainRenderTarget *sc_target = sc->GetRenderTarget())
                 {
                     if (!sc_target->ConvergeCommandUsesForClose("gc-close"))
                     {
-                        report.status = vk::DeviceCloseStatus::Blocked;
-                        report.stage  = vk::DeviceCloseStage::RetireResources;
+                        report.status = ::hgl::render::vulkan::DeviceCloseStatus::Blocked;
+                        report.stage  = ::hgl::render::vulkan::DeviceCloseStage::RetireResources;
                         report.reason = "swapchain command uses not converged: "
                                         "owner close convergence reported residual uses";
 
@@ -1696,7 +1696,7 @@ namespace hgl::scene
                 // 否则本段永远等不到收敛。
                 if (rt_manager)
                 {
-                    vk::TrackerCompletionOracle rt_oracle(device ? device->GetSubmissionTracker() : nullptr);
+                    ::hgl::render::vulkan::TrackerCompletionOracle rt_oracle(device ? device->GetSubmissionTracker() : nullptr);
                     rt_manager->PumpRenderTargetRetirement(&rt_oracle);
                 }
 
@@ -1717,8 +1717,8 @@ namespace hgl::scene
             if (lifecycle_pending != 0 || live_shares != 0 ||
                 retire_pending != 0 || retire_waiting != 0)
             {
-                report.status = vk::DeviceCloseStatus::Blocked;
-                report.stage  = vk::DeviceCloseStage::RetireResources;
+                report.status = ::hgl::render::vulkan::DeviceCloseStatus::Blocked;
+                report.stage  = ::hgl::render::vulkan::DeviceCloseStage::RetireResources;
 
                 AnsiString blockers;
 
@@ -1763,8 +1763,8 @@ namespace hgl::scene
             {
                 // 残留请求仍然持有责任：整体 Clear 会把它抹掉，等于用「清空清单」
                 // 冒充「逐条交接完成」。此处保守阻塞，宿主推进帧后可重试。
-                report.status = vk::DeviceCloseStatus::Blocked;
-                report.stage  = vk::DeviceCloseStage::RetireResources;
+                report.status = ::hgl::render::vulkan::DeviceCloseStatus::Blocked;
+                report.stage  = ::hgl::render::vulkan::DeviceCloseStage::RetireResources;
                 report.reason = AnsiString("credential retire book not drained: pending=") +
                                 AnsiString::numberOf(book_pending);
 
@@ -1785,16 +1785,16 @@ namespace hgl::scene
         // 独立关闭一个共享设备上的上下文不能剥夺其它上下文的证据访问。此类
         // 关闭的模块销毁边界依赖本上下文已封准入、退休簿已排空；整机关闭时
         // 再由设备阶段完成最终封门。
-        report.stage = vk::DeviceCloseStage::SealUseIndex;
+        report.stage = ::hgl::render::vulkan::DeviceCloseStage::SealUseIndex;
 
         if (device && !device->AreAdmissionsOpen() && !contributor_retire_)
         {
-            const vk::DeviceCloseReport sealed = device->SealRetirementAccess(policy);
+            const ::hgl::render::vulkan::DeviceCloseReport sealed = device->SealRetirementAccess(policy);
 
             if (!sealed.use_index_retirement_closed)
             {
-                report.status              = vk::DeviceCloseStatus::Blocked;
-                report.stage               = vk::DeviceCloseStage::SealUseIndex;
+                report.status              = ::hgl::render::vulkan::DeviceCloseStatus::Blocked;
+                report.stage               = ::hgl::render::vulkan::DeviceCloseStage::SealUseIndex;
                 report.use_index_leases    = sealed.use_index_leases;
                 report.use_index_in_flight = sealed.use_index_in_flight;
                 report.reason              = sealed.reason;
@@ -1822,7 +1822,7 @@ namespace hgl::scene
 
         if (contributor_retire_)
         {
-            report.status = vk::DeviceCloseStatus::ResourcesRetired;
+            report.status = ::hgl::render::vulkan::DeviceCloseStatus::ResourcesRetired;
             report.reason = "GPU resources retired; module destruction deferred until retirement access is sealed";
             close_report_ = report;
             contributor_resources_retired_ = true;
@@ -1834,10 +1834,10 @@ namespace hgl::scene
 
     }
 
-    vk::DeviceCloseReport GraphicsContext::DestroyRetiredDependents(vk::DeviceCloseReport report,bool device_driven)
+    ::hgl::render::vulkan::DeviceCloseReport GraphicsContext::DestroyRetiredDependents(::hgl::render::vulkan::DeviceCloseReport report,bool device_driven)
     {
         // ── 阶段 DestroyDependents：GPU 依赖资源已退休，才可以销毁模块与池。
-        report.stage = vk::DeviceCloseStage::DestroyDependents;
+        report.stage = ::hgl::render::vulkan::DeviceCloseStage::DestroyDependents;
 
         // 先摘掉描述符侧对采样器句柄的引用，再销毁持有它们的模块。
         // 反过来的顺序（module_manager 先走 ⇒ SamplerManager 销毁 VkSampler，
@@ -1867,8 +1867,8 @@ namespace hgl::scene
                 live_material_data != 0 || live_primitive_shares != 0 ||
                 live_model_templates != 0)
             {
-                report.status = vk::DeviceCloseStatus::Blocked;
-                report.stage  = vk::DeviceCloseStage::RetireResources;
+                report.status = ::hgl::render::vulkan::DeviceCloseStatus::Blocked;
+                report.stage  = ::hgl::render::vulkan::DeviceCloseStage::RetireResources;
                 report.reason = AnsiString("resource consumers still hold shares: buffer=") +
                                 AnsiString::numberOf(live_buffer_shares) +
                                 AnsiString(" texture=") + AnsiString::numberOf(live_texture_shares) +
@@ -1891,8 +1891,8 @@ namespace hgl::scene
         {
             if (tex_manager->CloseUploadQueueForShutdown() == GpuUploadQueue::CloseResult::BlockedNotProven)
             {
-                report.status = vk::DeviceCloseStatus::Blocked;
-                report.stage  = vk::DeviceCloseStage::RetireResources;
+                report.status = ::hgl::render::vulkan::DeviceCloseStatus::Blocked;
+                report.stage  = ::hgl::render::vulkan::DeviceCloseStage::RetireResources;
                 report.reason = "upload queue close could not prove device idle: "
                                 "command buffers and in-flight staging are retained";
 
@@ -2003,8 +2003,8 @@ namespace hgl::scene
         {
             // 不可恢复的遗留责任：不得报告终态成功。资源已退休的事实由调用方
             // 另行审计，关闭结果必须如实说明责任没有履行完。
-            report.status = vk::DeviceCloseStatus::Error;
-            report.stage  = vk::DeviceCloseStage::DestroyDependents;
+            report.status = ::hgl::render::vulkan::DeviceCloseStatus::Error;
+            report.stage  = ::hgl::render::vulkan::DeviceCloseStage::DestroyDependents;
             report.reason = orphan_query_ok
                 ? (AnsiString("unfulfilled share responsibility: own=") +
                    AnsiString::numberOf(own_orphans) +
@@ -2015,9 +2015,9 @@ namespace hgl::scene
         else
         {
             report.status = (report.device_lost || (GetDevAttr() && GetDevAttr()->vk_closed))
-                                ? vk::DeviceCloseStatus::DeviceLostFinalized
-                                : vk::DeviceCloseStatus::Closed;
-            report.stage = vk::DeviceCloseStage::DestroyDependents;
+                                ? ::hgl::render::vulkan::DeviceCloseStatus::DeviceLostFinalized
+                                : ::hgl::render::vulkan::DeviceCloseStatus::Closed;
+            report.stage = ::hgl::render::vulkan::DeviceCloseStage::DestroyDependents;
             report.reason.Clear();
         }
 
@@ -2038,7 +2038,7 @@ namespace hgl::scene
         if (close_dependents_.IsEmpty())
             DrainDeferredResources();
 
-        const vk::DeviceCloseReport report = Close();
+        const ::hgl::render::vulkan::DeviceCloseReport report = Close();
         if (!report.IsTerminalSuccess())
         {
             // 空返回适配层：外部调用点（AppFramework / ECSContext / 析构）无需改动，
@@ -2095,14 +2095,14 @@ namespace hgl::scene
         if (geometry_manager) geometry_manager->OnResize(extent);
     }
 
-    vk::DeviceRuntimeState *GraphicsContext::GetDevAttr() const
+    ::hgl::render::vulkan::DeviceRuntimeState *GraphicsContext::GetDevAttr() const
     {
         return device ? device->GetDevAttr() : nullptr;
     }
 
-    vk::PhysicalDevice *GraphicsContext::GetPhyDevice() const
+    ::hgl::render::vulkan::PhysicalDevice *GraphicsContext::GetPhyDevice() const
     {
-        return device ? const_cast<vk::PhysicalDevice *>(device->GetPhyDevice()) : nullptr;
+        return device ? const_cast<::hgl::render::vulkan::PhysicalDevice *>(device->GetPhyDevice()) : nullptr;
     }
 
     const ::hgl::mtl::contract::PhysicalDeviceProfileLite *GraphicsContext::GetPhysicalDeviceProfile() const
@@ -2119,8 +2119,8 @@ namespace hgl::scene
     static void BindGlobalDescriptorsInternal(VkCommandBuffer cmd_buf,
                                               VkPipelineLayout layout,
                                               VkPipelineBindPoint bind_point,
-                                              vk::Device *device,
-                                              vk::BindlessTextureManager *bindless_mgr)
+                                              ::hgl::render::vulkan::Device *device,
+                                              ::hgl::render::vulkan::BindlessTextureManager *bindless_mgr)
     {
         auto *attr = device ? device->GetDevAttr() : nullptr;
         const bool use_desc_buffer = device && device->IsDescriptorBufferActive();
@@ -2169,7 +2169,7 @@ namespace hgl::scene
         }
     }
 
-    void GraphicsContext::BindGlobalDescriptorSets(vk::RenderCmdBuffer *cmd, VkPipelineLayout layout)
+    void GraphicsContext::BindGlobalDescriptorSets(::hgl::render::vulkan::RenderCmdBuffer *cmd, VkPipelineLayout layout)
     {
         if (!cmd || cmd->global_sets_bound)
             return;
@@ -2180,7 +2180,7 @@ namespace hgl::scene
         cmd->global_sets_bound = true;
     }
 
-    void GraphicsContext::BindGlobalDescriptorSets(vk::ComputeCmdBuffer *cmd, VkPipelineLayout layout)
+    void GraphicsContext::BindGlobalDescriptorSets(::hgl::render::vulkan::ComputeCmdBuffer *cmd, VkPipelineLayout layout)
     {
         if (!cmd || cmd->global_sets_bound)
             return;

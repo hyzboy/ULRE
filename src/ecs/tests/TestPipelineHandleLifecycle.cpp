@@ -23,7 +23,7 @@
 
 #include<hgl/mtl/MtlIncludes.h>
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 
 
@@ -69,7 +69,7 @@ namespace
 
         // 用一个"假管线"地址即可：本用例只验证缓存条目的返回路径，
         // 不触碰任何 Vulkan 对象。
-        auto *fake_pipeline = reinterpret_cast<vk::Pipeline *>(0x1000);
+        auto *fake_pipeline = reinterpret_cast<::hgl::render::vulkan::Pipeline *>(0x1000);
 
         const EntityID id(7u, 1u);
 

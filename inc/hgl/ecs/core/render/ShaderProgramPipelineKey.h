@@ -5,11 +5,11 @@
 #include <hgl/mtl/PipelineConfig.h>
 #include <hgl/shader/contract/GpuCullContract.h>
 #include <hgl/core/ResourceHandle.h>
-#include <hgl/vk/VKRenderPass.h>
+#include <hgl/render/vulkan/VKRenderPass.h>
 #include <hgl/scene/module/RenderPassManager.h>
 #include <hgl/util/hash/FNV1a.h>
 #include <cstdint>
-#include <hgl/vk/VkFwd.h>
+#include <hgl/render/vulkan/VkFwd.h>
 
 namespace hgl
 {
@@ -26,7 +26,7 @@ namespace hgl::ecs
      * ## 为什么还要带 `pipeline_config`（EDS 1/2/3）
      *
      * 管线对象**只由 Shader Stages + FBO 附件格式**决定，渲染状态全部走
-     * `VK_DYNAMIC_STATE_*`（见 `inc/hgl/vk/pipeline/VKPipeline.h`）。
+     * `VK_DYNAMIC_STATE_*`（见 `inc/hgl/render/vulkan/pipeline/VKPipeline.h`）。
      * ⇒ 同一个 `Pipeline*` 会被**多种渲染形态**复用（如双面 vs 单面、不透明 vs 混合）。
      *
      * 而一个批只下发**一次**动态状态、发**一条** indirect multi-draw ⇒ 形态不同的图元
@@ -36,10 +36,10 @@ namespace hgl::ecs
      */
     struct ShaderProgramPipelineKey
     {
-        hgl::vk::ShaderProgram* shader_program;
-        hgl::vk::Pipeline* pipeline;
-        hgl::vk::Pipeline* depth_prepass_pipeline;
-        hgl::vk::ShaderProgram* depth_prepass_program;
+        hgl::render::vulkan::ShaderProgram* shader_program;
+        hgl::render::vulkan::Pipeline* pipeline;
+        hgl::render::vulkan::Pipeline* depth_prepass_pipeline;
+        hgl::render::vulkan::ShaderProgram* depth_prepass_program;
         hgl::mtl::MaterialPipelineConfig pipeline_config;
         hgl::shader::contract::MaterialDepthPrepassRole depth_prepass_role;
 
@@ -59,11 +59,11 @@ namespace hgl::ecs
         PipelineHandle depth_prepass_pipeline_handle;
         RenderPassHandle depth_prepass_pass_handle;
 
-        ShaderProgramPipelineKey(hgl::vk::ShaderProgram* m = nullptr,
-                            hgl::vk::Pipeline* p = nullptr,
+        ShaderProgramPipelineKey(hgl::render::vulkan::ShaderProgram* m = nullptr,
+                            hgl::render::vulkan::Pipeline* p = nullptr,
                             const hgl::mtl::MaterialPipelineConfig& cfg = {},
-                            hgl::vk::Pipeline* depth_p = nullptr,
-                            hgl::vk::ShaderProgram* depth_m = nullptr,
+                            hgl::render::vulkan::Pipeline* depth_p = nullptr,
+                            hgl::render::vulkan::ShaderProgram* depth_m = nullptr,
                             hgl::shader::contract::MaterialDepthPrepassRole depth_role =
                                 hgl::shader::contract::MaterialDepthPrepassRole::None)
             : shader_program(m),
@@ -74,12 +74,12 @@ namespace hgl::ecs
               depth_prepass_role(depth_role) {}
 
         /// 生产路径构造：管线指针与它们的身份**同源取自通道**，不给调用方漏填的机会。
-        ShaderProgramPipelineKey(const hgl::vk::RenderPass* pass,
-                            hgl::vk::ShaderProgram* m,
-                            hgl::vk::Pipeline* p,
+        ShaderProgramPipelineKey(const hgl::render::vulkan::RenderPass* pass,
+                            hgl::render::vulkan::ShaderProgram* m,
+                            hgl::render::vulkan::Pipeline* p,
                             const hgl::mtl::MaterialPipelineConfig& cfg,
-                            hgl::vk::Pipeline* depth_p = nullptr,
-                            hgl::vk::ShaderProgram* depth_m = nullptr,
+                            hgl::render::vulkan::Pipeline* depth_p = nullptr,
+                            hgl::render::vulkan::ShaderProgram* depth_m = nullptr,
                             hgl::shader::contract::MaterialDepthPrepassRole depth_role =
                                 hgl::shader::contract::MaterialDepthPrepassRole::None,
                             PipelineHandle depth_handle = {},
@@ -105,7 +105,7 @@ namespace hgl::ecs
          * 深度管线必须通过其所属的深度通道核对。
          * 返回 false ⇒ 键已陈旧，任何基于它的缓存（批计划、拓扑快照）都必须作废。
          */
-        bool IsCurrent(const hgl::vk::RenderPass& pass,
+        bool IsCurrent(const hgl::render::vulkan::RenderPass& pass,
                        hgl::scene::RenderPassManager *manager) const
         {
             if (!pipeline || !pass.IsPipelineCurrent(pipeline_handle, pipeline))

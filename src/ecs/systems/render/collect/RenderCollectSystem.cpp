@@ -13,8 +13,8 @@
 #include<hgl/ecs/support/material/MaterialRuntimeTable.h>
 #include<hgl/ecs/support/material/MaterialRuntimePipelineTable.h>
 #include<hgl/ecs/support/material/MaterialVariantTable.h>
-#include<hgl/vk/FrameDebugger.h>
-#include<hgl/vk/VKRenderTargetSwapchain.h>
+#include<hgl/render/vulkan/FrameDebugger.h>
+#include<hgl/render/vulkan/VKRenderTargetSwapchain.h>
 #include<hgl/ecs/core/render/PrimitiveRenderItem.h>
 #include<hgl/ecs/core/render/ModelTemplateRenderItem.h>
 #include<hgl/ecs/support/material/ModelTemplateMaterialTable.h>
@@ -44,7 +44,7 @@
 #include<hgl/debug/DebugChannel.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>
-#include<hgl/vk/VKRenderPass.h>
+#include<hgl/render/vulkan/VKRenderPass.h>
 #include<glm/glm.hpp>
 #include<cstring>
 
@@ -322,7 +322,7 @@ namespace hgl::ecs
                 ? runtime_table->Get(material_slot.row)
                 : nullptr;
 
-            const vk::ShaderProgram *forward_program =
+            const ::hgl::render::vulkan::ShaderProgram *forward_program =
                 GetForwardProgram(GetVariantTable(world), material_row);
 
             const bool runtime_rows =
@@ -395,10 +395,10 @@ namespace hgl::ecs
         auto& cache = world->Runner().FrameCache();
         cache.cameraInfo = cameraInfo;
 #if ULRE_ENABLE_DEBUG_BRIDGE
-        hgl::vk::FrameDebugger::SetCameraSnapshot(cameraInfo);
+        hgl::render::vulkan::FrameDebugger::SetCameraSnapshot(cameraInfo);
 #endif
         if(!world->Runner().PassScope().IsShadowPass())
-            if(auto *swapchain=dynamic_cast<hgl::vk::SwapchainRenderTarget *>(world->Environment().GetRenderTarget()))
+            if(auto *swapchain=dynamic_cast<hgl::render::vulkan::SwapchainRenderTarget *>(world->Environment().GetRenderTarget()))
                 swapchain->RecordCaptureCamera(cameraInfo);
 
         // P1：每 pass 一次资格判定（只统计，不改变本帧任何行为）。

@@ -11,7 +11,7 @@
 #include<hgl/mtl/MaterialRecipe.h>
 #include<cstdint>
 #include<utility>
-#include <hgl/vk/VkFwd.h>
+#include <hgl/render/vulkan/VkFwd.h>
 
 namespace hgl::scene
 {

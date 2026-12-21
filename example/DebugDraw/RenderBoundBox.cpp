@@ -43,10 +43,10 @@
 #if ULRE_ENABLE_PROFILING
 #include<hgl/ecs/support/debug/ProfOverlaySystem.h>
 #endif
-#include<hgl/vk/VKShaderProgram.h>
-#include<hgl/vk/VKRenderTargetSwapchain.h>
-#include<hgl/vk/VKTextureReadback.h>
-#include<hgl/vk/Format.h>
+#include<hgl/render/vulkan/VKShaderProgram.h>
+#include<hgl/render/vulkan/VKRenderTargetSwapchain.h>
+#include<hgl/render/vulkan/VKTextureReadback.h>
+#include<hgl/render/vulkan/Format.h>
 #include<hgl/util/hash/FNV1a.h>
 
 #include<glm/glm.hpp>
@@ -58,7 +58,7 @@
 #include<cstdlib>
 using namespace hgl::app;
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 using namespace hgl::mtl;
 
 

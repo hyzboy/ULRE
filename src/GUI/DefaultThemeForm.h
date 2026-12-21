@@ -2,7 +2,7 @@
 #define HGL_GUI_DEFAULT_THEME_FORM_INCLUDE
 
 #include<hgl/gui/ThemeForm.h>
-#include<hgl/vk/VK.h>
+#include<hgl/render/vulkan/VK.h>
 
 namespace hgl
 {

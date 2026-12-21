@@ -9,12 +9,12 @@
 //   R6-S1 生产锚点（CullOutput / ImmutableGeometry / FrameInstanceMaterialPage）
 //          可读，契约描述不脱离实际代码。
 //
-// 仅链接 ULRE.Vulkan.UseEvidenceCore + CMCore：不建设备、不链 ECS/Vulkan 全链。
+// 仅链接 ULRE.Render.Vulkan.UseEvidenceCore + CMCore：不建设备、不链 ECS/Vulkan 全链。
 
-#include <hgl/vk/ResourceVersionGroup.h>
-#include <hgl/vk/ResourceVersionAuthority.h>
-#include <hgl/vk/ResourceUseIndex.h>
-#include <hgl/vk/VKResourceUseSet.h>
+#include <hgl/render/vulkan/ResourceVersionGroup.h>
+#include <hgl/render/vulkan/ResourceVersionAuthority.h>
+#include <hgl/render/vulkan/ResourceUseIndex.h>
+#include <hgl/render/vulkan/VKResourceUseSet.h>
 #include <hgl/core/ResourceDomain.h>
 #include <hgl/core/ResourceHandle.h>
 #include <hgl/time/Time.h>
@@ -28,7 +28,7 @@
 using namespace hgl;
 using namespace hgl::render;
 using namespace hgl::scene;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 namespace
 {
@@ -1253,7 +1253,7 @@ int main()
         }
 
         source.Clear();
-        if (Check(ReadSourceFile(OS_TEXT("src/Vulkan/buffer/BufferRangePool.cpp"), source),
+        if (Check(ReadSourceFile(OS_TEXT("src/Render/Vulkan/buffer/BufferRangePool.cpp"), source),
                   "R6-S1 BufferRangePool.cpp 必须可读"))
         {
             Check(source.Contains("range_identity = entry.identity")
@@ -1267,7 +1267,7 @@ int main()
         }
 
         source.Clear();
-        if (Check(ReadSourceFile(OS_TEXT("inc/hgl/vk/buffer/BufferOwner.h"), source),
+        if (Check(ReadSourceFile(OS_TEXT("inc/hgl/render/vulkan/buffer/BufferOwner.h"), source),
                   "R6-S1 BufferOwner.h 必须可读"))
         {
             Check(source.Contains("bool BindHandle(")

@@ -19,9 +19,9 @@
  * 份额的在册/归还生命周期，与「在飞期间不得回收」的语义互补，不能互相替代。
  */
 
-#include <hgl/vk/Instance.h>
-#include <hgl/vk/DeviceCreator.h>
-#include <hgl/vk/Device.h>
+#include <hgl/render/vulkan/Instance.h>
+#include <hgl/render/vulkan/DeviceCreator.h>
+#include <hgl/render/vulkan/Device.h>
 #include <hgl/scene/core/GraphicsContext.h>
 #include <hgl/scene/module/BufferManager.h>
 #include <hgl/scene/geo/VKGeometryData.h>
@@ -36,7 +36,7 @@
 
 #include <cstdint>
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 
 

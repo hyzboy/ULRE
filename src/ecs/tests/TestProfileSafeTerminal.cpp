@@ -1,6 +1,6 @@
-#include <hgl/vk/ResourceVersionAuthority.h>
-#include <hgl/vk/ResourceUseIndex.h>
-#include <hgl/vk/VKResourceUseSet.h>
+#include <hgl/render/vulkan/ResourceVersionAuthority.h>
+#include <hgl/render/vulkan/ResourceUseIndex.h>
+#include <hgl/render/vulkan/VKResourceUseSet.h>
 #include <hgl/core/ResourceDomain.h>
 #include <hgl/core/ResourceHandle.h>
 #include <hgl/log/Log.h>
@@ -9,7 +9,7 @@
 using namespace hgl;
 using namespace hgl::render;
 using namespace hgl::scene;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 namespace
 {

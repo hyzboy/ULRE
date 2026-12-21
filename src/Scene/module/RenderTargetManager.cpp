@@ -13,18 +13,18 @@
 #include <hgl/Macro.h>
 #include <hgl/type/MemoryAlloc.h>
 #include <hgl/type/Smart.h>
-#include<hgl/vk/Device.h>
-#include<hgl/vk/VKSubmissionTracker.h>   // R3-D: RunRawQueueOp（未追踪队列操作统一入口）
-#include <hgl/vk/Format.h>
-#include <hgl/vk/VKFramebuffer.h>
-#include <hgl/vk/VKImageView.h>
-#include <hgl/vk/VKRenderAttachmentInfo.h>
-#include <hgl/vk/VKRenderPass.h>
-#include <hgl/vk/VKRenderTargetData.h>
-#include<hgl/vk/VKOffscreenRenderTarget.h>
+#include<hgl/render/vulkan/Device.h>
+#include<hgl/render/vulkan/VKSubmissionTracker.h>   // R3-D: RunRawQueueOp（未追踪队列操作统一入口）
+#include <hgl/render/vulkan/Format.h>
+#include <hgl/render/vulkan/VKFramebuffer.h>
+#include <hgl/render/vulkan/VKImageView.h>
+#include <hgl/render/vulkan/VKRenderAttachmentInfo.h>
+#include <hgl/render/vulkan/VKRenderPass.h>
+#include <hgl/render/vulkan/VKRenderTargetData.h>
+#include<hgl/render/vulkan/VKOffscreenRenderTarget.h>
 #include<hgl/debug/DebugChannel.h>
-#include <hgl/vk/VKTexture.h>
-#include <hgl/vk/VKTextureCreateInfo.h>
+#include <hgl/render/vulkan/VKTexture.h>
+#include <hgl/render/vulkan/VKTextureCreateInfo.h>
 #include <vulkan/vulkan_core.h>
 
 
@@ -56,7 +56,7 @@ RenderTargetManager::~RenderTargetManager()
     Release();
 }
 
-bool RenderTargetManager::ResolveFramebufferInfo(const RenderTargetDesc &desc,vk::FramebufferInfo &fbi)
+bool RenderTargetManager::ResolveFramebufferInfo(const RenderTargetDesc &desc,::hgl::render::vulkan::FramebufferInfo &fbi)
 {
     auto *dev_attr = GetDevAttr();
     if(!dev_attr || !dev_attr->physical_device)
@@ -107,7 +107,7 @@ RenderTargetOwnership RenderTargetManager::Create(const RenderTargetDesc &desc)
     if(!target_observer)
         return(empty_handle);
 
-    vk::FramebufferInfo fbi;
+    ::hgl::render::vulkan::FramebufferInfo fbi;
 
     if(!ResolveFramebufferInfo(desc, fbi))
         return(empty_handle);
@@ -117,7 +117,7 @@ RenderTargetOwnership RenderTargetManager::Create(const RenderTargetDesc &desc)
     if(name.IsEmpty())
         name = "RT_" + AnsiString::numberOf(desc.width) + "x" + AnsiString::numberOf(desc.height);
 
-    vk::OffscreenRenderTarget *rt = CreateOffscreenRT(
+    ::hgl::render::vulkan::OffscreenRenderTarget *rt = CreateOffscreenRT(
         target_observer, name, &fbi, desc.slot_count, true,
         desc.attachment_mode==RenderTargetAttachmentMode::PerFrame);
 
@@ -184,7 +184,7 @@ void RenderTargetOwnership::reset()
     }
 
     RenderTargetManager *m=manager;
-    vk::IRenderTarget *const rt=target;
+    ::hgl::render::vulkan::IRenderTarget *const rt=target;
 
     manager=nullptr;
     target =nullptr;
@@ -212,9 +212,9 @@ void RenderTargetOwnership::reset()
     MLogErrorF(SceneModule,"[RenderTargetOwnership] 释放请求未被受理：目标 {:p} 不属于该管理器，没有任何一侧持有其销毁责任",(void *)rt);
 }
 
-vk::OffscreenRenderTarget *RenderTargetManager::CreateOffscreenRT(RenderTargetObserver *observer,
+::hgl::render::vulkan::OffscreenRenderTarget *RenderTargetManager::CreateOffscreenRT(RenderTargetObserver *observer,
                                                               const AnsiString &name,
-                                                              const vk::FramebufferInfo *fbi,
+                                                              const ::hgl::render::vulkan::FramebufferInfo *fbi,
                                                               const uint32_t slot_count,
                                                               const bool register_debug_capture,
                                                               const bool per_frame_attachments)
@@ -222,7 +222,7 @@ vk::OffscreenRenderTarget *RenderTargetManager::CreateOffscreenRT(RenderTargetOb
     if(!fbi || !observer)
         return(nullptr);
 
-    vk::Device *device = GetDevice();
+    ::hgl::render::vulkan::Device *device = GetDevice();
     if(!device)
         return(nullptr);
 
@@ -235,7 +235,7 @@ vk::OffscreenRenderTarget *RenderTargetManager::CreateOffscreenRT(RenderTargetOb
     if(!tex_manager || !rp_manager)
         return(nullptr);
 
-    vk::RenderTargetData *rtd = new vk::RenderTargetData{};
+    ::hgl::render::vulkan::RenderTargetData *rtd = new ::hgl::render::vulkan::RenderTargetData{};
     rtd->device = device;       // Clear() 需在销毁同步对象前 WaitIdle
 
     // ---- RT 私有在途提交槽 ----
@@ -248,8 +248,8 @@ vk::OffscreenRenderTarget *RenderTargetManager::CreateOffscreenRT(RenderTargetOb
     rtd->per_frame_attachments  = per_frame_attachments;
     rtd->attachment_frame_count = per_frame_attachments ? slots : 1u;
 
-    rtd->cmd_bufs                   = new vk::RenderCmdBuffer *[slots]();
-    rtd->queues                     = new vk::Queue *[slots]();
+    rtd->cmd_bufs                   = new ::hgl::render::vulkan::RenderCmdBuffer *[slots]();
+    rtd->queues                     = new ::hgl::render::vulkan::Queue *[slots]();
 
     if(!rtd->cmd_bufs || !rtd->queues)
     {
@@ -297,7 +297,7 @@ vk::OffscreenRenderTarget *RenderTargetManager::CreateOffscreenRT(RenderTargetOb
     {
         const AnsiString rt_name = name + ":RT";
 
-        vk::OffscreenRenderTarget *rt = new vk::OffscreenRenderTarget(rtd);
+        ::hgl::render::vulkan::OffscreenRenderTarget *rt = new ::hgl::render::vulkan::OffscreenRenderTarget(rtd);
         if(register_debug_capture && ULRE_DEBUG_ON(DebugBridge))
             rt->RegisterDebugCapture(name.c_str());
 
@@ -323,7 +323,7 @@ vk::OffscreenRenderTarget *RenderTargetManager::CreateOffscreenRT(RenderTargetOb
     }
 }
 
-bool RenderTargetManager::CreateAttachments(vk::RenderTargetData *data,const AnsiString &name,const vk::FramebufferInfo *fbi)
+bool RenderTargetManager::CreateAttachments(::hgl::render::vulkan::RenderTargetData *data,const AnsiString &name,const ::hgl::render::vulkan::FramebufferInfo *fbi)
 {
     if(!data || !fbi)
         return(false);
@@ -343,19 +343,19 @@ bool RenderTargetManager::CreateAttachments(vk::RenderTargetData *data,const Ans
     if(color_count==0 && depth_format==PF_UNDEFINED)
         return(false);
 
-    vk::RenderPass *rp = rp_manager->AcquireRenderPass(fbi);
+    ::hgl::render::vulkan::RenderPass *rp = rp_manager->AcquireRenderPass(fbi);
     if(!rp)
         return(false);
 
     const uint32_t frame_count = data->attachment_frame_count ? data->attachment_frame_count : 1u;
     const uint32_t max_attachments = frame_count * color_count;
 
-    AutoDeleteArray<vk::Texture2D *> frame_colors(color_count ? color_count : 1);
-    AutoDeleteArray<vk::ImageView *> frame_ivs(color_count ? color_count : 1);
+    AutoDeleteArray<::hgl::render::vulkan::Texture2D *> frame_colors(color_count ? color_count : 1);
+    AutoDeleteArray<::hgl::render::vulkan::ImageView *> frame_ivs(color_count ? color_count : 1);
 
-    vk::Framebuffer **fbos = new vk::Framebuffer *[frame_count]();
-    vk::Texture2D **colors = max_attachments ? new vk::Texture2D *[max_attachments]() : nullptr;
-    vk::Texture2D **depths = new vk::Texture2D *[frame_count]();
+    ::hgl::render::vulkan::Framebuffer **fbos = new ::hgl::render::vulkan::Framebuffer *[frame_count]();
+    ::hgl::render::vulkan::Texture2D **colors = max_attachments ? new ::hgl::render::vulkan::Texture2D *[max_attachments]() : nullptr;
+    ::hgl::render::vulkan::Texture2D **depths = new ::hgl::render::vulkan::Texture2D *[frame_count]();
 
     if(!fbos || (max_attachments && !colors) || !depths)
     {
@@ -371,8 +371,8 @@ bool RenderTargetManager::CreateAttachments(vk::RenderTargetData *data,const Ans
 
     for(uint32_t frame=0; frame<frame_count && ok; ++frame)
     {
-        vk::Texture2D **tp = frame_colors;
-        vk::ImageView **iv = frame_ivs;
+        ::hgl::render::vulkan::Texture2D **tp = frame_colors;
+        ::hgl::render::vulkan::ImageView **iv = frame_ivs;
 
         for(uint32_t c=0; c<color_count; ++c)
         {
@@ -380,8 +380,8 @@ bool RenderTargetManager::CreateAttachments(vk::RenderTargetData *data,const Ans
                 ? AnsiString(":Color[") + AnsiString::numberOf(frame) + "][" + AnsiString::numberOf(c) + "]"
                 : AnsiString(":Color[") + AnsiString::numberOf(c) + "]";
 
-            vk::Texture2D *tex = tex_manager->CreateTexture2D(
-                new vk::ColorAttachmentTextureCreateInfo(fbi->GetColorFormatList().GetData()[c], extent, ToU8String(name + suffix)));
+            ::hgl::render::vulkan::Texture2D *tex = tex_manager->CreateTexture2D(
+                new ::hgl::render::vulkan::ColorAttachmentTextureCreateInfo(fbi->GetColorFormatList().GetData()[c], extent, ToU8String(name + suffix)));
 
             if(!tex)
             {
@@ -398,7 +398,7 @@ bool RenderTargetManager::CreateAttachments(vk::RenderTargetData *data,const Ans
         if(!ok)
             break;
 
-        vk::Texture2D *depth_texture = nullptr;
+        ::hgl::render::vulkan::Texture2D *depth_texture = nullptr;
 
         if(depth_format!=PF_UNDEFINED)
         {
@@ -407,7 +407,7 @@ bool RenderTargetManager::CreateAttachments(vk::RenderTargetData *data,const Ans
                 : AnsiString(":Depth");
 
             depth_texture = tex_manager->CreateTexture2D(
-                new vk::DepthAttachmentTextureCreateInfo(depth_format, extent, ToU8String(name + suffix)));
+                new ::hgl::render::vulkan::DepthAttachmentTextureCreateInfo(depth_format, extent, ToU8String(name + suffix)));
 
             if(!depth_texture)
             {
@@ -419,7 +419,7 @@ bool RenderTargetManager::CreateAttachments(vk::RenderTargetData *data,const Ans
             ++created_depths;
         }
 
-        vk::Framebuffer *fb = CreateFBO(rp, frame_ivs, color_count,
+        ::hgl::render::vulkan::Framebuffer *fb = CreateFBO(rp, frame_ivs, color_count,
                                         depth_texture ? depth_texture->GetImageView() : nullptr);
 
         if(!fb)
@@ -466,19 +466,19 @@ bool RenderTargetManager::CreateAttachments(vk::RenderTargetData *data,const Ans
     return(true);
 }
 
-bool RenderTargetManager::RebuildOffscreenRT(vk::OffscreenRenderTarget *rt,const RenderTargetDesc &desc)
+bool RenderTargetManager::RebuildOffscreenRT(::hgl::render::vulkan::OffscreenRenderTarget *rt,const RenderTargetDesc &desc)
 {
     if(!rt)
         return(false);
 
-    vk::RenderTargetData *data = rt->data;      // friend class RenderTargetManager
+    ::hgl::render::vulkan::RenderTargetData *data = rt->data;      // friend class RenderTargetManager
     if(!data)
         return(false);
 
     // ---- 1. 先解析出新配置 ----
     // 必须在释放旧资源之前完成：解析失败（如设备不可用）时旧纹理与 FBO 保持完好，
     // 否则 RT 会停在"资源已释放但没重建"的残废状态。
-    vk::FramebufferInfo fbi;
+    ::hgl::render::vulkan::FramebufferInfo fbi;
 
     if(!ResolveFramebufferInfo(desc, fbi))
         return(false);
@@ -555,7 +555,7 @@ bool RenderTargetManager::RebuildOffscreenRT(vk::OffscreenRenderTarget *rt,const
     return created;
 }
 
-bool RenderTargetManager::Resize(vk::IRenderTarget *rt,const uint32_t width,const uint32_t height)
+bool RenderTargetManager::Resize(::hgl::render::vulkan::IRenderTarget *rt,const uint32_t width,const uint32_t height)
 {
     if(!rt || width == 0 || height == 0)
         return(false);
@@ -582,7 +582,7 @@ bool RenderTargetManager::Resize(vk::IRenderTarget *rt,const uint32_t width,cons
         desc.width  = width;
         desc.height = height;
 
-        if(!RebuildOffscreenRT(static_cast<vk::OffscreenRenderTarget *>(rt), desc))
+        if(!RebuildOffscreenRT(static_cast<::hgl::render::vulkan::OffscreenRenderTarget *>(rt), desc))
             return(false);
 
         entry.desc = desc;
@@ -601,7 +601,7 @@ bool RenderTargetManager::Resize(vk::IRenderTarget *rt,const uint32_t width,cons
     return(false);
 }
 
-bool RenderTargetManager::ReleaseTargetEntry(vk::IRenderTarget *rt)
+bool RenderTargetManager::ReleaseTargetEntry(::hgl::render::vulkan::IRenderTarget *rt)
 {
     if (!rt)
         return false;
@@ -625,30 +625,30 @@ bool RenderTargetManager::ReleaseTargetEntry(vk::IRenderTarget *rt)
             tex_manager->UnbindRenderTargetTextures(FromRenderTargetName(it->name));
         }
 
-        ValueArray<vk::Texture2D *> attachments;
+        ValueArray<::hgl::render::vulkan::Texture2D *> attachments;
 
-        if (auto *offscreen = dynamic_cast<vk::OffscreenRenderTarget *>(rt); offscreen && offscreen->data)
+        if (auto *offscreen = dynamic_cast<::hgl::render::vulkan::OffscreenRenderTarget *>(rt); offscreen && offscreen->data)
         {
-            vk::RenderTargetData *const data = offscreen->data;
+            ::hgl::render::vulkan::RenderTargetData *const data = offscreen->data;
             const uint32_t frames = data->attachment_frame_count;
 
             for (uint32_t f = 0; f < frames; ++f)
             {
                 for (uint32_t i = 0; i < data->color_count; ++i)
-                    if (vk::Texture2D *texture = data->GetColorTextureAt(f, i))
+                    if (::hgl::render::vulkan::Texture2D *texture = data->GetColorTextureAt(f, i))
                         attachments.Add(texture);
 
-                if (vk::Texture2D *texture = data->GetDepthTextureAt(f))
+                if (::hgl::render::vulkan::Texture2D *texture = data->GetDepthTextureAt(f))
                     attachments.Add(texture);
             }
         }
         else
         {
             for (uint32_t i = 0; i < rt->GetColorCount(); ++i)
-                if (vk::Texture2D *texture = rt->GetColorTexture(i))
+                if (::hgl::render::vulkan::Texture2D *texture = rt->GetColorTexture(i))
                     attachments.Add(texture);
 
-            if (vk::Texture2D *texture = rt->GetDepthTexture())
+            if (::hgl::render::vulkan::Texture2D *texture = rt->GetDepthTexture())
                 attachments.Add(texture);
         }
 
@@ -656,7 +656,7 @@ bool RenderTargetManager::ReleaseTargetEntry(vk::IRenderTarget *rt)
         delete rt;
 
         if (tex_manager)
-            for (vk::Texture2D *texture : attachments)
+            for (::hgl::render::vulkan::Texture2D *texture : attachments)
                 tex_manager->Destory(texture);
 
         return true;
@@ -671,10 +671,10 @@ void RenderTargetManager::ReleaseTargetNow(void *owner, void *payload)
         return;
 
     static_cast<RenderTargetManager *>(owner)->ReleaseTargetEntry(
-        static_cast<vk::IRenderTarget *>(payload));
+        static_cast<::hgl::render::vulkan::IRenderTarget *>(payload));
 }
 
-bool RenderTargetManager::Destroy(vk::IRenderTarget *rt, const vk::GpuSubmissionToken *usage_token)
+bool RenderTargetManager::Destroy(::hgl::render::vulkan::IRenderTarget *rt, const ::hgl::render::vulkan::GpuSubmissionToken *usage_token)
 {
     if(!rt)
         return(false);
@@ -714,14 +714,14 @@ bool RenderTargetManager::Destroy(vk::IRenderTarget *rt, const vk::GpuSubmission
             return false;
         }
 
-        vk::Device *device = rt->GetDevice();
+        ::hgl::render::vulkan::Device *device = rt->GetDevice();
 
         // RT-2：设备已证明静默 ⇒ 立即回收。这是唯一的免凭据销毁依据。
         if(!device || device->IsQuiesceProven())
         {
             if(it->handle.IsValid())
             {
-                vk::IRenderTarget *released = nullptr;
+                ::hgl::render::vulkan::IRenderTarget *released = nullptr;
                 target_slots.ReleaseSlot(it->handle, released);
                 it->handle = RenderTargetHandle();
             }
@@ -733,8 +733,8 @@ bool RenderTargetManager::Destroy(vk::IRenderTarget *rt, const vk::GpuSubmission
         // 同步 WaitIdle —— 那会让一次目标销毁停顿整个设备（所有队列）。
         // 目标若没有自己的队列提交（如 DebugView 目标直接写入主交换链命令缓冲），
         // 调用方可提供覆盖这次使用的提交凭据。
-        const vk::GpuSubmissionToken &own_token = rt->GetLastQueueSubmission();
-        const vk::GpuSubmissionToken &token =
+        const ::hgl::render::vulkan::GpuSubmissionToken &own_token = rt->GetLastQueueSubmission();
+        const ::hgl::render::vulkan::GpuSubmissionToken &token =
             (usage_token && usage_token->IsValid()) ? *usage_token : own_token;
 
         if(token.IsValid() &&
@@ -743,7 +743,7 @@ bool RenderTargetManager::Destroy(vk::IRenderTarget *rt, const vk::GpuSubmission
             // 身份当场失效（此后任何句柄解析失败），载荷与登记保留到完成证明到位。
             if(it->handle.IsValid())
             {
-                vk::IRenderTarget *released = nullptr;
+                ::hgl::render::vulkan::IRenderTarget *released = nullptr;
                 const RenderTargetSlotMap::ReleaseResult release_result =
                     target_slots.ReleaseSlot(it->handle, released);
 
@@ -776,11 +776,11 @@ bool RenderTargetManager::Destroy(vk::IRenderTarget *rt, const vk::GpuSubmission
     return(false);
 }
 
-int RenderTargetManager::PumpRenderTargetRetirement(const vk::SubmissionCompletionOracle *oracle)
+int RenderTargetManager::PumpRenderTargetRetirement(const ::hgl::render::vulkan::SubmissionCompletionOracle *oracle)
 {
     int released = retired_targets_.Pump(oracle, this);
 
-    vk::Device *device = GetDevice();
+    ::hgl::render::vulkan::Device *device = GetDevice();
     const bool quiesced = device && device->IsQuiesceProven();
 
     // 倒序：ReleaseTargetEntry 会摘除登记。
@@ -795,7 +795,7 @@ int RenderTargetManager::PumpRenderTargetRetirement(const vk::SubmissionCompleti
         if (it->handle.IsValid() && target_slots.BorrowCountOf(it->handle) != 0)
             continue;
 
-        vk::IRenderTarget *const rt = it->rt;
+        ::hgl::render::vulkan::IRenderTarget *const rt = it->rt;
 
         if (!rt)
             continue;
@@ -805,7 +805,7 @@ int RenderTargetManager::PumpRenderTargetRetirement(const vk::SubmissionCompleti
         {
             if (it->handle.IsValid())
             {
-                vk::IRenderTarget *handed = nullptr;
+                ::hgl::render::vulkan::IRenderTarget *handed = nullptr;
                 target_slots.ReleaseSlot(it->handle, handed);
                 it->handle = RenderTargetHandle();
             }
@@ -819,7 +819,7 @@ int RenderTargetManager::PumpRenderTargetRetirement(const vk::SubmissionCompleti
         if (!it->handle.IsValid())
             continue;   // 已入队等完成证明，或已失效待静默点
 
-        const vk::GpuSubmissionToken &token = rt->GetLastQueueSubmission();
+        const ::hgl::render::vulkan::GpuSubmissionToken &token = rt->GetLastQueueSubmission();
 
         if (!token.IsValid())
             continue;   // 仍然没有凭据：保持受理状态，下一帧再试
@@ -827,7 +827,7 @@ int RenderTargetManager::PumpRenderTargetRetirement(const vk::SubmissionCompleti
         if (!retired_targets_.Enqueue(rt, this, ReleaseTargetNow, token, "render-target-pump"))
             continue;
 
-        vk::IRenderTarget *handed = nullptr;
+        ::hgl::render::vulkan::IRenderTarget *handed = nullptr;
         target_slots.ReleaseSlot(it->handle, handed);
         it->handle = RenderTargetHandle();
     }
@@ -835,7 +835,7 @@ int RenderTargetManager::PumpRenderTargetRetirement(const vk::SubmissionCompleti
     return released;
 }
 
-vk::IRenderTarget *RenderTargetManager::Find(const AnsiString &name)const
+::hgl::render::vulkan::IRenderTarget *RenderTargetManager::Find(const AnsiString &name)const
 {
     for(const RenderTargetEntry &entry : Entries())
     {
@@ -860,7 +860,7 @@ void RenderTargetManager::Release()
     {
         // RT-2：关闭路径上「未来提交」不会再来，已入队记录只能靠设备静默兑现。
         // 静默已证明 ⇒ 兑现全部在册记录；未证明 ⇒ 保留并计入下方残留告警。
-        vk::Device *device = GetDevice();
+        ::hgl::render::vulkan::Device *device = GetDevice();
 
         if (device && device->IsQuiesceProven())
         {
@@ -868,7 +868,7 @@ void RenderTargetManager::Release()
 
             while (retired_targets_.PendingCount() > 0)
             {
-                ValueArray<vk::DeferredRetirementQueue::Record> pending;
+                ValueArray<::hgl::render::vulkan::DeferredRetirementQueue::Record> pending;
                 retired_targets_.Drain(pending);
 
                 if (pending.GetCount() == 0)
@@ -888,7 +888,7 @@ void RenderTargetManager::Release()
                 MLogNoticeF(SceneModule,"[RenderTargetManager] 关闭期按设备静默兑现 {} 个在飞退休目标", settled);
         }
 
-        ValueArray<vk::IRenderTarget *> snapshot;
+        ValueArray<::hgl::render::vulkan::IRenderTarget *> snapshot;
 
         for (const RenderTargetEntry &entry : Entries())
             if (entry.rt)
@@ -904,7 +904,7 @@ void RenderTargetManager::Release()
     {
         RenderTargetSlotMap::CloseBlockers blockers;
 
-        ValueArray<vk::IRenderTarget *> leftover;
+        ValueArray<::hgl::render::vulkan::IRenderTarget *> leftover;
         const RenderTargetSlotMap::CloseResult result =
             target_slots.TryCloseAndTakeAlive(leftover, nullptr, &blockers);
 
@@ -945,12 +945,12 @@ void RenderTargetManager::Release()
 
 void RenderTargetManager::DrainDeferredTargets()
 {
-    ValueArray<vk::IRenderTarget *> pending;
+    ValueArray<::hgl::render::vulkan::IRenderTarget *> pending;
     target_slots.TakePendingReleased(pending);
 
     for (int i = 0; i < pending.GetCount(); ++i)
     {
-        vk::IRenderTarget *rt = pending[i];
+        ::hgl::render::vulkan::IRenderTarget *rt = pending[i];
 
         // 统一回收顺序只在一处：槽带 → 解绑 → 附件 → 摘登记 → 销毁目标。
         const bool found = ReleaseTargetEntry(rt);
@@ -994,7 +994,7 @@ void RenderTargetManager::OnResize(const VkExtent2D &extent)
         desc.width  = extent.width;
         desc.height = extent.height;
 
-        if(!RebuildOffscreenRT(static_cast<vk::OffscreenRenderTarget *>(entry.rt), desc))
+        if(!RebuildOffscreenRT(static_cast<::hgl::render::vulkan::OffscreenRenderTarget *>(entry.rt), desc))
         {
             MLogErrorF(SceneModule,"[RenderTargetManager] follow-window RT resize to {}x{} failed",
                       extent.width, extent.height);

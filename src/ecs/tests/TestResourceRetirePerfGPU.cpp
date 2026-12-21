@@ -38,29 +38,29 @@
 #include <hgl/time/Time.h>
 #include <hgl/type/Smart.h>
 #include <hgl/type/String.h>
-#include <hgl/vk/DeviceQueueCompletionOracle.h>
-#include <hgl/vk/TextureRetireClock.h>
-#include <hgl/vk/CommandBuffer.h>
-#include <hgl/vk/Device.h>
-#include <hgl/vk/DeviceCreator.h>
-#include <hgl/vk/Format.h>
-#include <hgl/vk/Instance.h>
-#include <hgl/vk/VKObjectNameBuilder.h>
-#include <hgl/vk/Queue.h>
-#include <hgl/vk/VKSubmissionFaults.h>
-#include <hgl/vk/VKSubmissionToken.h>
-#include <hgl/vk/VKSubmissionTracker.h>
-#include <hgl/vk/VKSubmitResult.h>
-#include <hgl/vk/VKTexture.h>
-#include <hgl/vk/VKTextureCreateInfo.h>
-#include <hgl/vk/buffer/Buffer.h>
-#include <hgl/vk/buffer/GPUBuffer.h>
+#include <hgl/render/vulkan/DeviceQueueCompletionOracle.h>
+#include <hgl/render/vulkan/TextureRetireClock.h>
+#include <hgl/render/vulkan/CommandBuffer.h>
+#include <hgl/render/vulkan/Device.h>
+#include <hgl/render/vulkan/DeviceCreator.h>
+#include <hgl/render/vulkan/Format.h>
+#include <hgl/render/vulkan/Instance.h>
+#include <hgl/render/vulkan/VKObjectNameBuilder.h>
+#include <hgl/render/vulkan/Queue.h>
+#include <hgl/render/vulkan/VKSubmissionFaults.h>
+#include <hgl/render/vulkan/VKSubmissionToken.h>
+#include <hgl/render/vulkan/VKSubmissionTracker.h>
+#include <hgl/render/vulkan/VKSubmitResult.h>
+#include <hgl/render/vulkan/VKTexture.h>
+#include <hgl/render/vulkan/VKTextureCreateInfo.h>
+#include <hgl/render/vulkan/buffer/Buffer.h>
+#include <hgl/render/vulkan/buffer/GPUBuffer.h>
 
 #include "TestVKValidationCount.h"
 
 #include <stdlib.h>
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 
 
@@ -151,7 +151,7 @@ namespace
         Window                                 *win        = nullptr;
         Instance                         *inst       = nullptr;
         Device                           *device     = nullptr;
-        hgl::vk::Queue                            *obs_queue  = nullptr;
+        hgl::render::vulkan::Queue                            *obs_queue  = nullptr;
         vk_validation_test::ValidationCountOut *validation = nullptr;
         uint32_t                                validation_errors = 0;
 
@@ -305,7 +305,7 @@ namespace
         // 会永久落在轮次基线之外，令「回到基准」判据失真（陷阱 #71 / #89）。
         Check(device->GetReadbackQueue() != nullptr, "读回托管队列必须可创建（轮次基准预热）");
 
-        hgl::vk::Queue *clock_queue = queue->GetGraphicsQueue() ? queue->GetGraphicsQueue()
+        hgl::render::vulkan::Queue *clock_queue = queue->GetGraphicsQueue() ? queue->GetGraphicsQueue()
                                                              : queue->GetTransferQueue();
         if (!Check(clock_queue != nullptr, "退休时钟必须绑定到真实 Queue（失败即缺陷）"))
         {

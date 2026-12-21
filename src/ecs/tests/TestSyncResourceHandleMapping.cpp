@@ -1,14 +1,14 @@
 /**
  * rh5-wire-contract / WC-C：SyncResourceHandle ↔ ResourceHandle 显式映射契约。
  *
- * 纯 CPU（链接 ULRE.Vulkan 取 SyncResourceRegistry 实现，无设备）。钉住：
+ * 纯 CPU（链接 ULRE.Render.Vulkan 取 SyncResourceRegistry 实现，无设备）。钉住：
  *   1. 双向 round-trip 恒等（含 64 位 device_generation 经域记录承载、不截断）；
  *   2. fail-closed 边界（无效哨兵、代际 0、24 位越界、domain 0、域不匹配、kind 不符）；
  *   3. 代际语义对齐：两体系代际同从 1 起、销毁重注册必增、旧句柄不冒充新句柄；
  *   4. 设备重建：新设备代际 ⇒ 新域 ⇒ 旧映射句柄不通用（high 字不同）。
  */
 
-#include<hgl/vk/SyncResourceHandleMapping.h>
+#include<hgl/render/vulkan/SyncResourceHandleMapping.h>
 #include<hgl/log/Log.h>
 using namespace hgl::render;
 
@@ -16,7 +16,7 @@ namespace
 {
     using namespace hgl;
     using namespace hgl::scene;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
     bool Check(const bool condition,const char *message)
     {

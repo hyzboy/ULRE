@@ -27,7 +27,7 @@
 #include <hgl/scene/asset/TextureAsset.h>
 #include <hgl/scene/asset/AssetSourceMount.h>
 #include <hgl/mtl/MaterialResolver.h>
-#include <hgl/vk/VKBindlessTextureManager.h>
+#include <hgl/render/vulkan/VKBindlessTextureManager.h>
 #include <hgl/log/Log.h>
 
 // ECS headers
@@ -40,7 +40,7 @@
 #include <glm/gtc/quaternion.hpp>
 using namespace hgl::app;
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 using namespace hgl::mtl;
 
 

@@ -54,7 +54,7 @@ namespace hgl
             installers[name] = std::move(installer);
         }
 
-        bool SystemGroupRegistry::EnsureGroupSystems(const std::string& name, ECSContext* context, hgl::vk::IRenderTarget* default_rt)
+        bool SystemGroupRegistry::EnsureGroupSystems(const std::string& name, ECSContext* context, hgl::render::vulkan::IRenderTarget* default_rt)
         {
             auto it = installers.find(name);
             if (it == installers.end())

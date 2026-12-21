@@ -31,7 +31,7 @@
 
 #include<hgl/mtl/MtlIncludes.h>
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 using namespace hgl;
 using hgl::scene::PrimitiveAssetRegistryTestAccess;

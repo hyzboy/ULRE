@@ -9,17 +9,17 @@
 
 #include <hgl/scene/geo/GeometryBufferPool.h>
 #include <hgl/scene/module/GeometryManager.h>
-#include <hgl/vk/buffer/BufferOwner.h>
-#include <hgl/vk/buffer/Buffer.h>
-#include <hgl/vk/buffer/IndexBuffer.h>
-#include <hgl/vk/buffer/VertexAttribBuffer.h>
-#include <hgl/vk/buffer/IndirectCommandBuffer.h>
-#include <hgl/vk/buffer/GPUBuffer.h>
-#include <hgl/vk/buffer/StagedBuffer.h>
-#include <hgl/vk/buffer/ReBarBuffer.h>
-#include <hgl/vk/VKRenderTarget.h>
-#include <hgl/vk/VKOffscreenRenderTarget.h>
-#include <hgl/vk/VKRenderTargetSwapchain.h>
+#include <hgl/render/vulkan/buffer/BufferOwner.h>
+#include <hgl/render/vulkan/buffer/Buffer.h>
+#include <hgl/render/vulkan/buffer/IndexBuffer.h>
+#include <hgl/render/vulkan/buffer/VertexAttribBuffer.h>
+#include <hgl/render/vulkan/buffer/IndirectCommandBuffer.h>
+#include <hgl/render/vulkan/buffer/GPUBuffer.h>
+#include <hgl/render/vulkan/buffer/StagedBuffer.h>
+#include <hgl/render/vulkan/buffer/ReBarBuffer.h>
+#include <hgl/render/vulkan/VKRenderTarget.h>
+#include <hgl/render/vulkan/VKOffscreenRenderTarget.h>
+#include <hgl/render/vulkan/VKRenderTargetSwapchain.h>
 #include <hgl/scene/font/FontSource.h>
 #include <hgl/scene/font/TileFont.h>
 #include <hgl/scene/font/MonoBitmapFontSource.h>
@@ -30,7 +30,7 @@
 #include <type_traits>
 #include <utility>
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 
 
@@ -41,7 +41,7 @@ namespace
     using hgl::scene::GeometryVertexFormat;
 
     static_assert(
-        !std::is_constructible_v<GeometryBufferPool, hgl::vk::Device *, const GeometryVertexFormat &>,
+        !std::is_constructible_v<GeometryBufferPool, hgl::render::vulkan::Device *, const GeometryVertexFormat &>,
         "共享顶点池必须由 GeometryManager::CreateGeometryBufferPool 创建");
 
     static_assert(
@@ -58,27 +58,27 @@ namespace
         "CreateGeometryBufferPool 必须返回借用指针");
 
     // ── B-1：受管缓冲的物理销毁权只在 BufferManager 句柄入口 ─────────────
-    static_assert(!std::is_destructible_v<hgl::vk::BufferOwner>,
+    static_assert(!std::is_destructible_v<hgl::render::vulkan::BufferOwner>,
                   "BufferOwner 只能经 BufferManager 句柄退休销毁");
-    static_assert(!std::is_destructible_v<hgl::vk::Buffer>,
+    static_assert(!std::is_destructible_v<hgl::render::vulkan::Buffer>,
                   "Buffer 只能经 BufferManager 句柄退休销毁");
-    static_assert(!std::is_destructible_v<hgl::vk::IndexBuffer>,
+    static_assert(!std::is_destructible_v<hgl::render::vulkan::IndexBuffer>,
                   "IndexBuffer 只能经 ReleaseIBO / ReleaseByHandle 销毁");
-    static_assert(!std::is_destructible_v<hgl::vk::VertexAttribBuffer>,
+    static_assert(!std::is_destructible_v<hgl::render::vulkan::VertexAttribBuffer>,
                   "VertexAttribBuffer 只能经 ReleaseVertexAttribBuffer / ReleaseByHandle 销毁");
-    static_assert(!std::is_destructible_v<hgl::vk::GPUBuffer>,
+    static_assert(!std::is_destructible_v<hgl::render::vulkan::GPUBuffer>,
                   "GPUBuffer 视图只能由缓冲所有权一侧销毁");
-    static_assert(!std::is_destructible_v<hgl::vk::StagedBuffer>,
+    static_assert(!std::is_destructible_v<hgl::render::vulkan::StagedBuffer>,
                   "StagedBuffer 只能由引擎内部访问器销毁");
-    static_assert(!std::is_destructible_v<hgl::vk::ReBarBuffer>,
+    static_assert(!std::is_destructible_v<hgl::render::vulkan::ReBarBuffer>,
                   "ReBarBuffer 只能由引擎内部访问器销毁");
 
     // ── RT-3：渲染目标的物理销毁权只在管理器 ─────────────────────────────
-    static_assert(!std::is_destructible_v<hgl::vk::IRenderTarget>,
+    static_assert(!std::is_destructible_v<hgl::render::vulkan::IRenderTarget>,
                   "IRenderTarget 只能由 RenderTargetManager / SwapchainModule 销毁");
-    static_assert(!std::is_destructible_v<hgl::vk::OffscreenRenderTarget>,
+    static_assert(!std::is_destructible_v<hgl::render::vulkan::OffscreenRenderTarget>,
                   "离屏目标只能由 RenderTargetManager 销毁");
-    static_assert(!std::is_destructible_v<hgl::vk::SwapchainRenderTarget>,
+    static_assert(!std::is_destructible_v<hgl::render::vulkan::SwapchainRenderTarget>,
                   "交换链目标只能由 SwapchainModule 销毁");
 
     // ── FT-1：字体聚合体 / 图集壳体 / 点阵数据源的销毁权只在注册表 ──────────

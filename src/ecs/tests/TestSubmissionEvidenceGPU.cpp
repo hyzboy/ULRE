@@ -18,16 +18,16 @@
 //
 // 无 GPU/窗口环境时记录日志并跳过（返回 0），与 TestBufferSnapshotGPU 同口径。
 
-#include<hgl/vk/Instance.h>
-#include<hgl/vk/DeviceCreator.h>
-#include<hgl/vk/Device.h>
-#include<hgl/vk/Queue.h>
-#include<hgl/vk/VKSubmitResult.h>
-#include<hgl/vk/VKSubmissionFaults.h>
-#include<hgl/vk/VKSubmissionTracker.h>
-#include<hgl/vk/CommandBuffer.h>
-#include<hgl/vk/VKRenderTargetData.h>
-#include<hgl/vk/DeviceRuntimeState.h>
+#include<hgl/render/vulkan/Instance.h>
+#include<hgl/render/vulkan/DeviceCreator.h>
+#include<hgl/render/vulkan/Device.h>
+#include<hgl/render/vulkan/Queue.h>
+#include<hgl/render/vulkan/VKSubmitResult.h>
+#include<hgl/render/vulkan/VKSubmissionFaults.h>
+#include<hgl/render/vulkan/VKSubmissionTracker.h>
+#include<hgl/render/vulkan/CommandBuffer.h>
+#include<hgl/render/vulkan/VKRenderTargetData.h>
+#include<hgl/render/vulkan/DeviceRuntimeState.h>
 #include <hgl/core/ResourceDomain.h>
 #include<hgl/sync/Mutex.h>
 #include<hgl/sync/CondVar.h>
@@ -40,7 +40,7 @@
 
 #include<cstdint>
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 
 

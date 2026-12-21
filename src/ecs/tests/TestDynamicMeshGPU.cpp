@@ -7,14 +7,14 @@
 #include<hgl/scene/core/GraphicsContext.h>
 #include<hgl/ecs/support/line/LineBufferCommon.h>
 #include<hgl/time/Time.h>
-#include<hgl/vk/CommandBuffer.h>
-#include<hgl/vk/Device.h>
-#include<hgl/vk/Queue.h>
-#include<hgl/vk/VKSubmitResult.h>
-#include<hgl/vk/VKSubmissionToken.h>
-#include<hgl/vk/buffer/Buffer.h>
-#include<hgl/vk/VKRenderTarget.h>
-#include<hgl/vk/VKTextureReadback.h>
+#include<hgl/render/vulkan/CommandBuffer.h>
+#include<hgl/render/vulkan/Device.h>
+#include<hgl/render/vulkan/Queue.h>
+#include<hgl/render/vulkan/VKSubmitResult.h>
+#include<hgl/render/vulkan/VKSubmissionToken.h>
+#include<hgl/render/vulkan/buffer/Buffer.h>
+#include<hgl/render/vulkan/VKRenderTarget.h>
+#include<hgl/render/vulkan/VKTextureReadback.h>
 #include<hgl/world/assembly/OffscreenWorld.h>
 #include<hgl/math/Projection.h>
 #include<hgl/log/Log.h>
@@ -30,7 +30,7 @@ using namespace hgl;
 using namespace hgl::app;
 using namespace hgl::ecs;
 using namespace hgl::scene;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 using namespace hgl::world;
 
 namespace hgl::ecs
@@ -49,12 +49,12 @@ namespace hgl::ecs
             return pipeline.SetVersionUseModeForTesting(mode);
         }
 
-        static vk::Device *Device(DynamicMeshRenderPipeline &pipeline)
+        static ::hgl::render::vulkan::Device *Device(DynamicMeshRenderPipeline &pipeline)
         {
             return pipeline.device_;
         }
 
-        static vk::ResourceVersionAuthority &Authority(DynamicMeshRenderPipeline &pipeline)
+        static ::hgl::render::vulkan::ResourceVersionAuthority &Authority(DynamicMeshRenderPipeline &pipeline)
         {
             return pipeline.version_authority_;
         }
@@ -713,11 +713,11 @@ int main()
             auto *held = DynamicMeshTestAccess::CurrentVersion(*pipeline, hold_id);
             ok = Check(held != nullptr && held->command_buffer != nullptr, "证据保留测试未生成版本") && ok;
 
-            vk::Device *vk_device = graphics ? graphics->GetDevice() : nullptr;
-            vk::RenderCmdBuffer *hold_cmd = vk_device
-                ? vk_device->CreateRenderCommandBuffer(vk::ObjectNameBuilder("DynamicEvidenceHoldCmd")) : nullptr;
-            vk::Queue *hold_queue = vk_device
-                ? vk_device->CreateQueue(vk::ObjectNameBuilder("DynamicEvidenceHoldQueue"), 4u) : nullptr;
+            ::hgl::render::vulkan::Device *vk_device = graphics ? graphics->GetDevice() : nullptr;
+            ::hgl::render::vulkan::RenderCmdBuffer *hold_cmd = vk_device
+                ? vk_device->CreateRenderCommandBuffer(::hgl::render::vulkan::ObjectNameBuilder("DynamicEvidenceHoldCmd")) : nullptr;
+            ::hgl::render::vulkan::Queue *hold_queue = vk_device
+                ? vk_device->CreateQueue(::hgl::render::vulkan::ObjectNameBuilder("DynamicEvidenceHoldQueue"), 4u) : nullptr;
             ok = Check(hold_cmd != nullptr && hold_queue != nullptr, "证据保留测试命令单元创建失败") && ok;
 
             bool recorded = false;
@@ -743,7 +743,7 @@ int main()
             bool proven = false;
             if (ok && hold_cmd && hold_queue)
             {
-                vk::SubmitResult submitted = hold_queue->SubmitDetailed(hold_cmd, nullptr, 0, nullptr, 0);
+                ::hgl::render::vulkan::SubmitResult submitted = hold_queue->SubmitDetailed(hold_cmd, nullptr, 0, nullptr, 0);
                 ok = Check(submitted.IsSubmitted(), "证据保留测试命令提交失败") && ok;
                 for (uint32_t attempt = 0u; ok && attempt < 500u && submitted.IsSubmitted(); ++attempt)
                 {
@@ -854,9 +854,9 @@ int main()
             ok = Check(held != nullptr && held->command_buffer != nullptr,
                        "关闭证据测试未生成版本") && ok;
 
-            vk::Device *vk_device = graphics ? graphics->GetDevice() : nullptr;
-            vk::RenderCmdBuffer *cmd = vk_device
-                ? vk_device->CreateRenderCommandBuffer(vk::ObjectNameBuilder("DynamicShutdownHoldCmd")) : nullptr;
+            ::hgl::render::vulkan::Device *vk_device = graphics ? graphics->GetDevice() : nullptr;
+            ::hgl::render::vulkan::RenderCmdBuffer *cmd = vk_device
+                ? vk_device->CreateRenderCommandBuffer(::hgl::render::vulkan::ObjectNameBuilder("DynamicShutdownHoldCmd")) : nullptr;
             ok = Check(cmd != nullptr, "关闭证据测试命令单元创建失败") && ok;
 
             bool recorded = false;
@@ -972,7 +972,7 @@ int main()
             auto *cver = DynamicMeshTestAccess::CurrentVersion(*cpipeline, cmesh);
             ok = Check(cver != nullptr && cver->composite && cver->version_credential.IsValid(),
                        "复合模式必须生成带真实凭据的复合版本") && ok;
-            vk::ResourceVersionCredential old_credential;
+            ::hgl::render::vulkan::ResourceVersionCredential old_credential;
             if (cver)
                 old_credential = cver->version_credential;
             PixelStats cp{};
@@ -1009,10 +1009,10 @@ int main()
                        "复合模式旧版本必须在证据收敛后回收") && ok;
 
             // 回池后旧版本凭据必须失效。
-            vk::Device *cdevice = DynamicMeshTestAccess::Device(*cpipeline);
+            ::hgl::render::vulkan::Device *cdevice = DynamicMeshTestAccess::Device(*cpipeline);
             if (cdevice)
             {
-                vk::ResourceUseIndexAccess cindex = cdevice->GetDevAttr()->AcquireUseIndexForRetirement();
+                ::hgl::render::vulkan::ResourceUseIndexAccess cindex = cdevice->GetDevAttr()->AcquireUseIndexForRetirement();
                 if (Check(cindex.Get() != nullptr, "复合模式必须取得设备用途索引"))
                 {
                     ResourceUseSet probe_set;

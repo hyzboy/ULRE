@@ -35,13 +35,13 @@
 //      useset_index_incremental / useset_secondary_atomicity —— 动态槽、硬预算、
 //      失败注入回滚、增量闭包与索引、secondary 合并原子性。
 
-#include<hgl/vk/VKFrameSubmission.h>
-#include<hgl/vk/VKResourceUseSet.h>
-#include<hgl/vk/ResourceUseIndex.h>
-#include<hgl/vk/VKSubmitResult.h>
-#include<hgl/vk/VKSubmissionTracker.h>
-#include<hgl/vk/VKSubmissionFaults.h>
-#include<hgl/vk/DeferredRetirementQueue.h>
+#include<hgl/render/vulkan/VKFrameSubmission.h>
+#include<hgl/render/vulkan/VKResourceUseSet.h>
+#include<hgl/render/vulkan/ResourceUseIndex.h>
+#include<hgl/render/vulkan/VKSubmitResult.h>
+#include<hgl/render/vulkan/VKSubmissionTracker.h>
+#include<hgl/render/vulkan/VKSubmissionFaults.h>
+#include<hgl/render/vulkan/DeferredRetirementQueue.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/Logger.h>
 #include<hgl/thread/Thread.h>
@@ -55,7 +55,7 @@ using namespace hgl::render;
 
 using namespace hgl;
 using namespace hgl::scene;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 using hgl::AnsiString;
 
 namespace{

@@ -9,15 +9,15 @@
 #include <hgl/type/String.h>
 #include <hgl/type/UnorderedMap.h>
 #include <hgl/type/ValueArray.h>
-#include <hgl/vk/VKShaderModule.h>
+#include <hgl/render/vulkan/VKShaderModule.h>
 
-#include<hgl/vk/VkFwd.h>
+#include<hgl/render/vulkan/VkFwd.h>
 
 namespace hgl::scene
 {
     class ShaderStageModuleCache
     {
-        UnorderedMap<AnsiString, vk::ShaderModule *> modules;
+        UnorderedMap<AnsiString, ::hgl::render::vulkan::ShaderModule *> modules;
 
         static AnsiString MakeNameKey(const render::ShaderStage stage, const AnsiString &name)
         {
@@ -25,24 +25,24 @@ namespace hgl::scene
         }
 
     public:
-        vk::ShaderModule *Find(const ::hgl::mtl::ShaderStageKey &key) const
+        ::hgl::render::vulkan::ShaderModule *Find(const ::hgl::mtl::ShaderStageKey &key) const
         {
             return FindName(key.stage, key.ToString());
         }
 
-        vk::ShaderModule *FindName(const render::ShaderStage stage, const AnsiString &name) const
+        ::hgl::render::vulkan::ShaderModule *FindName(const render::ShaderStage stage, const AnsiString &name) const
         {
-            vk::ShaderModule *module = nullptr;
+            ::hgl::render::vulkan::ShaderModule *module = nullptr;
             modules.Get(MakeNameKey(stage, name), module);
             return module;
         }
 
-        bool Add(const ::hgl::mtl::ShaderStageKey &key, vk::ShaderModule *module)
+        bool Add(const ::hgl::mtl::ShaderStageKey &key, ::hgl::render::vulkan::ShaderModule *module)
         {
             return AddName(key.stage, key.ToString(), module);
         }
 
-        bool AddName(const render::ShaderStage stage, const AnsiString &name, vk::ShaderModule *module)
+        bool AddName(const render::ShaderStage stage, const AnsiString &name, ::hgl::render::vulkan::ShaderModule *module)
         {
             if (!module || name.IsEmpty())
                 return false;
@@ -55,7 +55,7 @@ namespace hgl::scene
             return modules.DeleteByKey(MakeNameKey(stage, name));
         }
 
-        void GetValues(ValueArray<vk::ShaderModule *> &out_values) const
+        void GetValues(ValueArray<::hgl::render::vulkan::ShaderModule *> &out_values) const
         {
             modules.GetValueArray(out_values);
         }

@@ -4,7 +4,7 @@
 
 #include<hgl/type/String.h>
 #include<hgl/mtl/DebugViewMode.h>
-#include <hgl/vk/VkFwd.h>
+#include <hgl/render/vulkan/VkFwd.h>
 
 namespace hgl::ecs
 {
@@ -28,9 +28,9 @@ namespace hgl::ecs
         static uint64_t GetTargetID();
         static uint32_t GetTrackedCount();
         static AnsiString GetStatusJSON();
-        static void Record(ECSContext *,vk::RenderCmdBuffer *,vk::IRenderTarget *);
-        static void ProcessSubmitted(vk::IRenderTarget *,uint64_t frame_id);
-        static void SubmissionFailed(vk::IRenderTarget *,uint64_t frame_id);
+        static void Record(ECSContext *,::hgl::render::vulkan::RenderCmdBuffer *,::hgl::render::vulkan::IRenderTarget *);
+        static void ProcessSubmitted(::hgl::render::vulkan::IRenderTarget *,uint64_t frame_id);
+        static void SubmissionFailed(::hgl::render::vulkan::IRenderTarget *,uint64_t frame_id);
         static void Reset(ECSContext *);
     };
 }

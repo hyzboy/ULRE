@@ -33,7 +33,7 @@
 #include<hgl/ecs/systems/tick/TransformSystem.h>
 using namespace hgl::app;
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 using namespace hgl::mtl;
 
 

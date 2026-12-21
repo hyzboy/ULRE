@@ -10,9 +10,9 @@
 #include<hgl/scene/render/RenderTargetDesc.h>
 #include<hgl/world/assembly/OffscreenWorld.h>
 #include<hgl/ecs/support/render/ShadowPassUse.h>
-#include<hgl/vk/VKOffscreenRenderTarget.h>
-#include<hgl/vk/VKRenderTarget.h>
-#include<hgl/vk/VKTextureReadback.h>
+#include<hgl/render/vulkan/VKOffscreenRenderTarget.h>
+#include<hgl/render/vulkan/VKRenderTarget.h>
+#include<hgl/render/vulkan/VKTextureReadback.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/Logger.h>
 #include<hgl/type/Smart.h>
@@ -26,7 +26,7 @@ using namespace hgl::app;
 using namespace hgl::ecs;
 using namespace hgl::scene;
 using namespace hgl::world;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 static bool Check(bool v,const char *m){ if(!v) GLogError("[MultiframeOffscreen] %s",m); return v; }
 
@@ -48,13 +48,13 @@ static bool Hash(IRenderTarget *rt,uint64_t &out)
 
 struct SubmittedClear
 {
-    hgl::vk::Queue *    queue = nullptr;
+    hgl::render::vulkan::Queue *    queue = nullptr;
     GpuSubmissionToken  token{};
     Texture2D *         color = nullptr;
     Texture2D *         depth = nullptr;
 };
 
-static bool WaitProven(hgl::vk::Queue &queue,const GpuSubmissionToken &token)
+static bool WaitProven(hgl::render::vulkan::Queue &queue,const GpuSubmissionToken &token)
 {
     if(!token.IsValid())
         return false;

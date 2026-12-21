@@ -14,19 +14,19 @@
 #include<hgl/mtl/ScenePassProfileResolver.h>
 #include<hgl/mtl/PipelineConfig.h>
 #include<hgl/mtl/ShaderBufferSources.h>
-#include<hgl/vk/CommandBuffer.h>
-#include<hgl/vk/Device.h>
-#include<hgl/vk/PhysicalDevice.h>
-#include<hgl/vk/VKRenderPass.h>
-#include<hgl/vk/VKShaderProgram.h>
-#include<hgl/vk/buffer/Buffer.h>
-#include<hgl/vk/buffer/GPUBuffer.h>
+#include<hgl/render/vulkan/CommandBuffer.h>
+#include<hgl/render/vulkan/Device.h>
+#include<hgl/render/vulkan/PhysicalDevice.h>
+#include<hgl/render/vulkan/VKRenderPass.h>
+#include<hgl/render/vulkan/VKShaderProgram.h>
+#include<hgl/render/vulkan/buffer/Buffer.h>
+#include<hgl/render/vulkan/buffer/GPUBuffer.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>
 
 using namespace hgl::scene;
 using namespace hgl::mtl;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 namespace hgl::ecs
 {
@@ -164,12 +164,12 @@ namespace hgl::ecs
         }
 
         pipeline_config_ = ::hgl::mtl::MakeSolid3DConfig();
-        pipeline_config_.cull_mode = vk::CullModeFlagBits::eNone;
+        pipeline_config_.cull_mode = ::hgl::render::vulkan::CullModeFlagBits::eNone;
         initialized_ = true;
         return true;
     }
 
-    bool ParticleRenderPipeline::EnsurePipeline(vk::RenderPass *active_pass)
+    bool ParticleRenderPipeline::EnsurePipeline(::hgl::render::vulkan::RenderPass *active_pass)
     {
         if(!active_pass || !material_)
             return false;
@@ -183,7 +183,7 @@ namespace hgl::ecs
         return pipeline_ && pipeline_handle_.IsValid();
     }
 
-    void ParticleRenderPipeline::Render(vk::RenderCmdBuffer *cmd)
+    void ParticleRenderPipeline::Render(::hgl::render::vulkan::RenderCmdBuffer *cmd)
     {
         if(!cmd || !context_)
             return;
@@ -229,7 +229,7 @@ namespace hgl::ecs
             return;
         }
 
-        vk::Device *sim_device = simulation_->GetRenderDevice();
+        ::hgl::render::vulkan::Device *sim_device = simulation_->GetRenderDevice();
         if(!device_ && !Initialize())
         {
             stats_.last_status = ParticleRenderStatus::PipelineUnavailable;
@@ -250,7 +250,7 @@ namespace hgl::ecs
 
         if(!testing_dispatch_limits_)
         {
-            const vk::PhysicalDevice *physical = device_->GetPhyDevice();
+            const ::hgl::render::vulkan::PhysicalDevice *physical = device_->GetPhyDevice();
             const VkPhysicalDeviceMeshShaderPropertiesEXT &mesh_props =
                 physical ? physical->GetMeshShaderProperties()
                          : VkPhysicalDeviceMeshShaderPropertiesEXT{};
@@ -275,10 +275,10 @@ namespace hgl::ecs
             return;
         }
 
-        vk::Buffer *state_buffer = simulation_->GetRenderStateBuffer();
-        vk::Buffer *indirect_buffer = simulation_->GetRenderIndirectBuffer();
-        vk::GPUBuffer *state_gpu = state_buffer ? state_buffer->GetGPUBuffer() : nullptr;
-        vk::GPUBuffer *indirect_gpu = indirect_buffer ? indirect_buffer->GetGPUBuffer() : nullptr;
+        ::hgl::render::vulkan::Buffer *state_buffer = simulation_->GetRenderStateBuffer();
+        ::hgl::render::vulkan::Buffer *indirect_buffer = simulation_->GetRenderIndirectBuffer();
+        ::hgl::render::vulkan::GPUBuffer *state_gpu = state_buffer ? state_buffer->GetGPUBuffer() : nullptr;
+        ::hgl::render::vulkan::GPUBuffer *indirect_gpu = indirect_buffer ? indirect_buffer->GetGPUBuffer() : nullptr;
         if(!state_gpu || !indirect_gpu)
         {
             stats_.last_status = ParticleRenderStatus::ProducerNotInitialized;
@@ -286,8 +286,8 @@ namespace hgl::ecs
             return;
         }
 
-        vk::RenderPass *active_pass = nullptr;
-        if(vk::IRenderTarget *target = context_->Environment().GetRenderTarget())
+        ::hgl::render::vulkan::RenderPass *active_pass = nullptr;
+        if(::hgl::render::vulkan::IRenderTarget *target = context_->Environment().GetRenderTarget())
             active_pass = target->GetRenderPass();
         if(!active_pass || active_pass->GetColorCount() == 0u)
         {

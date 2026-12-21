@@ -21,7 +21,7 @@ static_assert(hgl::scene::kMainLightRowIndex == 0, "主方向光恒为 0 号行�
 #include <hgl/ecs/support/storage/CameraInfoStorage.h>
 #include <hgl/ecs/support/storage/CameraSlotGuard.h>
 #include <hgl/scene/render/shadow/CascadedShadowController.h>
-#include <hgl/vk/CommandBuffer.h>
+#include <hgl/render/vulkan/CommandBuffer.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/filesystem/FileSystem.h>
 #include <hgl/type/String.h>
@@ -42,7 +42,7 @@ static_assert(hgl::scene::kMainLightRowIndex == 0, "主方向光恒为 0 号行�
 
 #include<hgl/mtl/MtlIncludes.h>
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 // 源码计数助手（Test 28）：verify_source_contracts 只能判「有没有」，判不了「有几条」——
 // 而「指针版是否又走了一次 GetEntity」这种不变量必须按**条数**钉（同一段直通体 const/非 const 各一条）。
@@ -2057,14 +2057,14 @@ int main(int argc, char** argv)
     {
         const SourceContract kFSContracts[] =
         {
-            { "VKRenderPass.cpp", OS_TEXT("src/Vulkan/VKRenderPass.cpp"),
+            { "VKRenderPass.cpp", OS_TEXT("src/Render/Vulkan/VKRenderPass.cpp"),
               "&&!keep_fragment_shader",
               "depth-only 通道剥离片元 stage 时不再检查 keep_fragment_shader——"
               "含 discard 的材质会在深度图退化为实心" },
-            { "VKRenderPass.cpp", OS_TEXT("src/Vulkan/VKRenderPass.cpp"),
+            { "VKRenderPass.cpp", OS_TEXT("src/Render/Vulkan/VKRenderPass.cpp"),
               "render_state.alpha_test",
               "recipe 的 alpha_test 不再是 FS 保留判据（discard 语义丢失）" },
-            { "VKRenderPass.cpp", OS_TEXT("src/Vulkan/VKRenderPass.cpp"),
+            { "VKRenderPass.cpp", OS_TEXT("src/Render/Vulkan/VKRenderPass.cpp"),
               "render_state.dither",
               "recipe 的 dither 不再是 FS 保留判据（抖动覆盖语义丢失）" },
             // 片段阶段已改为物理固定主着色器（无生成器）：判据链的落点随之
@@ -2096,7 +2096,7 @@ int main(int argc, char** argv)
               "描述符条目载体已按 S1 整体删除（生产点为 0、消费者或空转或自比）：要恢复"
               "「按 definition 声明描述符」必须先重做载体与其真源，勿在生成器里补半套",
               true },
-            { "VKShaderProgram.h", OS_TEXT("inc/hgl/vk/VKShaderProgram.h"),
+            { "VKShaderProgram.h", OS_TEXT("inc/hgl/render/vulkan/VKShaderProgram.h"),
               "GetShaderResourceSchema",
               "资源条目 schema 已按 S1 删除：行需求只剩两个活信号 "
               "requires_recipe_runtime_rows（合并）与 requires_recipe_payload_row"
@@ -2194,11 +2194,11 @@ int main(int argc, char** argv)
               "double_sided", "同上（S4b/D2）：overrides / 取用口 / 哈希输入里都不得再有它", true },
             { "MaterialRecipeFile.cpp", OS_TEXT("src/MtlData/MaterialRecipeFile.cpp"),
               "double_sided", "同上（S4b/D2）：render_state 段不再解析该键（写入 ⇒ 未知键报错）", true },
-            { "VKRenderPass.cpp", OS_TEXT("src/Vulkan/VKRenderPass.cpp"),
+            { "VKRenderPass.cpp", OS_TEXT("src/Render/Vulkan/VKRenderPass.cpp"),
               "double_sided", "同上（S4b/D2）：管线创建侧不再有该值的 cull NONE 覆盖分支", true },
-            { "Vulkan/CMakeLists.txt", OS_TEXT("src/Vulkan/CMakeLists.txt"),
+            { "Vulkan/CMakeLists.txt", OS_TEXT("src/Render/Vulkan/CMakeLists.txt"),
               "VKString.cpp",
-              "src/Vulkan/VKString.{h,cpp}（Vk<->文本注册表，9 个枚举 + DynamicState 大表）已于 2026-10-11 整删"
+              "src/Render/Vulkan/VKString.{h,cpp}（Vk<->文本注册表，9 个枚举 + DynamicState 大表）已于 2026-10-11 整删"
               "（全仓 0 消费者）：Vk 枚举文本名的唯一真源 = inc/hgl/mtl/VkEnumText.h，不得再引入第二套注册表",
               true },
             { "MaterialRecipeFile.cpp", OS_TEXT("src/MtlData/MaterialRecipeFile.cpp"),
@@ -2235,7 +2235,7 @@ int main(int argc, char** argv)
               "程序级 SPIRV 扫描已按 D8 删除（常量写错从未命中 + 唯一调用点在 stage 缓存"
               "命中分支 + 结果被文本扫描硬赋值覆盖，实测三层恒 0）；确需程序级判据请重做",
               true },
-            { "VKShaderProgram.h", OS_TEXT("inc/hgl/vk/VKShaderProgram.h"),
+            { "VKShaderProgram.h", OS_TEXT("inc/hgl/render/vulkan/VKShaderProgram.h"),
               "FragmentShaderRequired",
               "ShaderProgram 的 FS-required 标志已按 D8 删除——FS 保留判据只能来自 recipe 语义",
               true },
@@ -2264,20 +2264,20 @@ int main(int argc, char** argv)
     {
         const SourceContract kPipelineKeyContracts[] =
         {
-            { "VKPipelineResolver.cpp", OS_TEXT("src/Vulkan/pipeline/VKPipelineResolver.cpp"),
+            { "VKPipelineResolver.cpp", OS_TEXT("src/Render/Vulkan/pipeline/VKPipelineResolver.cpp"),
               "GetShaderModuleHash(",
               "pipeline 键不再查 module 的 SPIRV 内容 hash（退回句柄值身份 = 不同 shader 撞键）" },
-            { "VKShaderModule.cpp", OS_TEXT("src/Vulkan/VKShaderModule.cpp"),
+            { "VKShaderModule.cpp", OS_TEXT("src/Render/Vulkan/VKShaderModule.cpp"),
               "RegisterShaderModuleHash(",
               "模块创建时不再登记内容 hash——键构造会 fail-fast 直接失败（或退化为句柄身份）" },
-            { "VKShaderModule.cpp", OS_TEXT("src/Vulkan/VKShaderModule.cpp"),
+            { "VKShaderModule.cpp", OS_TEXT("src/Render/Vulkan/VKShaderModule.cpp"),
               "UnregisterShaderModuleHash(",
               "模块析构不再注销内容 hash——句柄复用时可能残留旧身份，命中错误键" },
-            { "VKShaderModule.cpp", OS_TEXT("src/Vulkan/VKShaderModule.cpp"),
+            { "VKShaderModule.cpp", OS_TEXT("src/Render/Vulkan/VKShaderModule.cpp"),
               "AppendBytes(spv_data,spv_size)",
               "内容 hash 不再覆盖 SPIRV 全部字节（截断/漏算会撞键）" },
             // ── 禁复活 ──
-            { "VKPipelineResolver.cpp", OS_TEXT("src/Vulkan/pipeline/VKPipelineResolver.cpp"),
+            { "VKPipelineResolver.cpp", OS_TEXT("src/Render/Vulkan/pipeline/VKPipelineResolver.cpp"),
               "(uint64_t)(uintptr_t)stages[i].module",
               "shader stage 的 module 身份又变回句柄值（D2 已修：句柄值可被复用）",
               true },
@@ -3802,10 +3802,10 @@ int main(int argc, char** argv)
 
         AnsiString hdr, impl, cmdbuf, cmake, ats, csm, rt_hdr, sc_hdr;
 
-        if (!load_src(OS_TEXT("inc/hgl/vk/VKTextureReadback.h"), hdr)
-         || !load_src(OS_TEXT("src/Vulkan/VKTextureReadback.cpp"), impl)
-         || !load_src(OS_TEXT("inc/hgl/vk/VKRenderTarget.h"), rt_hdr)
-         || !load_src(OS_TEXT("inc/hgl/vk/VKRenderTargetSwapchain.h"), sc_hdr))
+        if (!load_src(OS_TEXT("inc/hgl/render/vulkan/VKTextureReadback.h"), hdr)
+         || !load_src(OS_TEXT("src/Render/Vulkan/VKTextureReadback.cpp"), impl)
+         || !load_src(OS_TEXT("inc/hgl/render/vulkan/VKRenderTarget.h"), rt_hdr)
+         || !load_src(OS_TEXT("inc/hgl/render/vulkan/VKRenderTargetSwapchain.h"), sc_hdr))
         {
             GLogError(u8"Test 21 Failed: 引擎回读/渲染目标文件缺失"
                       u8"（VKTextureReadback.h/.cpp、VKRenderTarget.h、VKRenderTargetSwapchain.h）");
@@ -3825,17 +3825,17 @@ int main(int argc, char** argv)
             return 21;
         }
 
-        if (!load_src(OS_TEXT("src/Vulkan/CMakeLists.txt"), cmake)
+        if (!load_src(OS_TEXT("src/Render/Vulkan/CMakeLists.txt"), cmake)
          || !cmake.Contains("VKTextureReadback.cpp"))
         {
-            GLogError(u8"Test 21 Failed: 回读实现未注册进构建（需从仓库根运行，且 VKTextureReadback.cpp 在 src/Vulkan/CMakeLists.txt 中）");
+            GLogError(u8"Test 21 Failed: 回读实现未注册进构建（需从仓库根运行，且 VKTextureReadback.cpp 在 src/Render/Vulkan/CMakeLists.txt 中）");
             return 21;
         }
 
         // 布局跟踪同步：渲染结束/开始时必须把真实布局写回纹理。不同步的话交换链颜色图
         // 会停在 SHADER_READ_ONLY_OPTIMAL，任何据此做转换/读回的代码都用错 oldLayout
         //（原示例因此硬编码 PRESENT_SRC_KHR）。
-        if (!load_src(OS_TEXT("src/Vulkan/VKCommandBufferRender.cpp"), cmdbuf)
+        if (!load_src(OS_TEXT("src/Render/Vulkan/VKCommandBufferRender.cpp"), cmdbuf)
          || !cmdbuf.Contains("SetImageLayout(VK_IMAGE_LAYOUT_PRESENT_SRC_KHR)")
          || !cmdbuf.Contains("SetImageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)"))
         {
@@ -3850,8 +3850,8 @@ int main(int argc, char** argv)
             return 21;
         }
 
-        if (!ats.Contains("vk::ReadbackDepthTarget(")
-         || !ats.Contains("vk::ReadbackColorTarget(")
+        if (!ats.Contains("::hgl::render::vulkan::ReadbackDepthTarget(")
+         || !ats.Contains("::hgl::render::vulkan::ReadbackColorTarget(")
          || !ats.Contains("bitmap::SaveBitmapToTGA(")
          || !ats.Contains("MakeDumpName(")
          || !ats.Contains("SaveRaw("))
@@ -3860,7 +3860,7 @@ int main(int argc, char** argv)
             return 21;
         }
 
-        if (!csm.Contains("vk::ReadbackDepthTarget(")
+        if (!csm.Contains("::hgl::render::vulkan::ReadbackDepthTarget(")
          || !csm.Contains("bitmap::SaveBitmapToTGA(")
          || !csm.Contains("MakeDumpName(")
          || !csm.Contains("SaveRaw("))
@@ -3921,7 +3921,7 @@ int main(int argc, char** argv)
               "std::shared_ptr<CameraInfoStorage> camera_info_storage",
               "相机行存储不再是每世界一份（退化成全局 ⇒ 两世界同帧互相覆写）" },
             { "WorldGPUResources.h", OS_TEXT("inc/hgl/ecs/support/render/WorldGPUResources.h"),
-              "vk::StructView<scene::WorldAddresses> *world_addresses_table",
+              "::hgl::render::vulkan::StructView<scene::WorldAddresses> *world_addresses_table",
               "世界地址表不再是每世界一张（共表 ⇒ 两世界的地址互相覆盖）" },
             { "Context.h", OS_TEXT("inc/hgl/ecs/core/Context.h"),
               "WorldRenderData render_data;",
@@ -5641,7 +5641,7 @@ int main(int argc, char** argv)
             { "MaterialAuthoringSideTable.h", OS_TEXT("inc/hgl/ecs/support/material/MaterialAuthoringSideTable.h"),
               "byte_stride", "材质授权记录又持每实体字节步长（真源在 SSBOBufferRegistry）", true },
             { "MaterialAuthoringSideTable.h", OS_TEXT("inc/hgl/ecs/support/material/MaterialAuthoringSideTable.h"),
-              "vk::Buffer", "材质授权记录又挂 vk::Buffer（每实体缓冲指针）", true },
+              "::hgl::render::vulkan::Buffer", "材质授权记录又挂 ::hgl::render::vulkan::Buffer（每实体缓冲指针）", true },
             { "MaterialData.cpp", OS_TEXT("src/ecs/components/MaterialData.cpp"),
               "resource.buffer", "材质组件重置又在写每实体缓冲指针", true },
         };
@@ -5953,8 +5953,8 @@ int main(int argc, char** argv)
             OS_TEXT("inc/hgl/scene/gizmo/SunDirectionControlSystem.h"),
             OS_TEXT("inc/hgl/scene/gizmo/TransformGizmoSystem.h"),
             OS_TEXT("inc/hgl/scene/module/OffscreenWorld.h"),
-            OS_TEXT("inc/hgl/vk/VKRenderTargetSingle.h"),
-            OS_TEXT("inc/hgl/vk/VertexAttrib.h")
+            OS_TEXT("inc/hgl/render/vulkan/VKRenderTargetSingle.h"),
+            OS_TEXT("inc/hgl/render/vulkan/VertexAttrib.h")
         };
         for(const OSString &path:retired_headers)
         {
@@ -6006,10 +6006,10 @@ int main(int argc, char** argv)
               "世界缺管线旁表取用口" },
             // ③ slot 变全 POD：两个指针禁复活 + 行宽冻结断言在位
             { "MaterialRuntimeTable.h", OS_TEXT("inc/hgl/ecs/support/material/MaterialRuntimeTable.h"),
-              "vk::RenderPass *runtime_pipeline_pass",
+              "::hgl::render::vulkan::RenderPass *runtime_pipeline_pass",
               "RenderPass 指针又回到 slot（行内不放指针）", true },
             { "MaterialRuntimeTable.h", OS_TEXT("inc/hgl/ecs/support/material/MaterialRuntimeTable.h"),
-              "vk::Pipeline   *runtime_pipeline",
+              "::hgl::render::vulkan::Pipeline   *runtime_pipeline",
               "Pipeline 指针又回到 slot（行内不放指针）", true },
             { "MaterialRuntimeTable.h", OS_TEXT("inc/hgl/ecs/support/material/MaterialRuntimeTable.h"),
               "static_assert(sizeof(MaterialRuntimeSlot) == 32,",
@@ -6257,7 +6257,7 @@ int main(int argc, char** argv)
             { "RenderOptions.h", OS_TEXT("inc/hgl/common/RenderOptions.h"),
               "HGL_L2W_RING_FRAMES", "全局帧槽/L2W 帧槽宏不得重生", true },
 
-            { "RingLayout.h", OS_TEXT("inc/hgl/vk/buffer/RingLayout.h"),
+            { "RingLayout.h", OS_TEXT("inc/hgl/render/vulkan/buffer/RingLayout.h"),
               "static constexpr uint32_t kDefaultRingFrames = 2u;",
               "世界 L2W ring 使用自有版本深度，不绑定全局帧槽" },
 
@@ -6736,7 +6736,7 @@ int main(int argc, char** argv)
         {
             // ① 归属搬家：世界持有 CPU 权威 + 世界私有设备镜像
             { "WorldGPUResources.h", OS_TEXT("inc/hgl/ecs/support/render/WorldGPUResources.h"),
-              "vk::StructView<scene::ShadowInfo> *shadow_info_view = nullptr;",
+              "::hgl::render::vulkan::StructView<scene::ShadowInfo> *shadow_info_view = nullptr;",
               "T6b/P4：影子数据设备镜像不在世界（退回 profile ⇒ 两世界互踩）" },
 
             { "WorldGPUResources.h", OS_TEXT("inc/hgl/ecs/support/render/WorldGPUResources.h"),

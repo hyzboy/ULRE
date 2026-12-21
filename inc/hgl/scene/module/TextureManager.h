@@ -10,17 +10,17 @@
 #include<hgl/type/IDName.h>
 #include<hgl/type/RectScope.h>
 #include<hgl/scene/data/ImageRegion.h>
-#include<hgl/vk/VKTexture.h>
+#include<hgl/render/vulkan/VKTexture.h>
 #include<hgl/core/GenerationalSlotMap.h>
 #include<hgl/scene/asset/TextureAsset.h>
 #include<hgl/scene/module/GpuUploadTask.h>
 #include<hgl/scene/module/GpuUploadQueue.h>
-#include<hgl/vk/UploadLaneProvider.h>
-#include<hgl/vk/TextureRetireClock.h>
-#include<hgl/vk/DeviceRuntimeState.h>
+#include<hgl/render/vulkan/UploadLaneProvider.h>
+#include<hgl/render/vulkan/TextureRetireClock.h>
+#include<hgl/render/vulkan/DeviceRuntimeState.h>
 #include<hgl/scene/module/TextureAssetTable.h>
 #include<hgl/type/ValueArray.h>
-#include <hgl/vk/VkFwd.h>
+#include <hgl/render/vulkan/VkFwd.h>
 
 namespace hgl { class LoadedFileManager; }
 namespace hgl::ecs{ class TextureStreamingSystem; }//namespace hgl::ecs
@@ -34,10 +34,10 @@ using namespace hgl::math;
 class RenderTargetManager;
 class TextureMipStreamer;
 
-GRAPH_MODULE_CLASS(TextureManager), public vk::TextureOwner, public vk::UploadLaneProvider
+GRAPH_MODULE_CLASS(TextureManager), public ::hgl::render::vulkan::TextureOwner, public ::hgl::render::vulkan::UploadLaneProvider
 {
-    vk::Queue *texture_queue=nullptr;
-    vk::TextureCmdBuffer *texture_cmd_buf=nullptr;
+    ::hgl::render::vulkan::Queue *texture_queue=nullptr;
+    ::hgl::render::vulkan::TextureCmdBuffer *texture_cmd_buf=nullptr;
     GpuUploadQueue *upload_queue=nullptr;
     TextureMipStreamer *mip_streamer=nullptr;
 
@@ -63,18 +63,18 @@ private:
 
 private:
 
-    vk::TextureID texture_serial=0;
+    ::hgl::render::vulkan::TextureID texture_serial=0;
 
-    const vk::TextureID AcquireID(){return texture_serial++;}                       ///<取得一个新的纹理ID
+    const ::hgl::render::vulkan::TextureID AcquireID(){return texture_serial++;}                       ///<取得一个新的纹理ID
 
 private:
 
     OrderedSet<VkImage> image_set;
-    OrderedSet<vk::Texture *> texture_set;                                           ///<纹理合集
+    OrderedSet<::hgl::render::vulkan::Texture *> texture_set;                                           ///<纹理合集
 
-    BidirectionalMap<vk::TextureID,vk::Texture *> texture_by_id;          ///< ID <-> Texture* 双向映射
-    BidirectionalMap<OSString,vk::Texture *> texture_by_filename[2];       ///< 2D，按 auto_mipmaps 分别缓存
-    BidirectionalMap<OSString,vk::Texture *> texture_cube_by_filename[2];  ///< Cube，按 auto_mipmaps 分别缓存
+    BidirectionalMap<::hgl::render::vulkan::TextureID,::hgl::render::vulkan::Texture *> texture_by_id;          ///< ID <-> Texture* 双向映射
+    BidirectionalMap<OSString,::hgl::render::vulkan::Texture *> texture_by_filename[2];       ///< 2D，按 auto_mipmaps 分别缓存
+    BidirectionalMap<OSString,::hgl::render::vulkan::Texture *> texture_cube_by_filename[2];  ///< Cube，按 auto_mipmaps 分别缓存
 
     /// 纹理句柄表（**资产查找与 RenderTarget 绑定**域；不含纹理创建/上传）。
     /// 按文件名 / 数组 URI / (target,attachment) 三种口径去重，明细见该类。
@@ -90,9 +90,9 @@ private:
      * 之后才 `SetGraphicsContext`，构造期取不到设备 ⇒ 真正取得点在
      * `OnGraphicsContextChanged`。
      */
-    vk::DeviceRuntimeLease dev_attr_lifetime;
+    ::hgl::render::vulkan::DeviceRuntimeLease dev_attr_lifetime;
 
-    static vk::ResourceUseIndexAccess UseIndexProviderThunk(void *user) noexcept;
+    static ::hgl::render::vulkan::ResourceUseIndexAccess UseIndexProviderThunk(void *user) noexcept;
 
     /**
      * 纹理**本体（图像分配）**身份槽表。
@@ -102,7 +102,7 @@ private:
      *   - 本体句柄（本表）：这块图像分配是谁，随重建换代。
      * Vulkan 用途账本只认本体句柄（见 `MakeAttachmentResourceIdentity`）。
      */
-    using TextureObjectSlotMap = GenerationalSlotMap<TextureObjectTag, vk::Texture>;
+    using TextureObjectSlotMap = GenerationalSlotMap<TextureObjectTag, ::hgl::render::vulkan::Texture>;
 
     TextureObjectSlotMap texture_object_slots;
 
@@ -114,22 +114,22 @@ private:
      * 可以有多张视图（附件/采样/bindless 伴生），共享 `VkImage` 但各自持有独立
      * GPU 资源 ⇒ 必须能各自退休；图像本体则等到该纹理的视图借用清零后才销毁。
      */
-    vk::ImageViewSlotMap image_view_slots;
+    ::hgl::render::vulkan::ImageViewSlotMap image_view_slots;
 
     /// 在 `Texture` 构造/伴生视图创建时登记视图身份并回填。
-    ImageViewHandle RegisterImageView(vk::ImageView *view) override;
+    ImageViewHandle RegisterImageView(::hgl::render::vulkan::ImageView *view) override;
 
     /// 释放视图身份：无借用当场销毁，借用中推迟（`~Texture` 与关闭路径共用）。
-    bool ReleaseImageView(vk::ImageView *view) override;
+    bool ReleaseImageView(::hgl::render::vulkan::ImageView *view) override;
 
     /// 该纹理的两张视图是否还有借用在手（`Release` 门禁与帧边界回收用）。
-    uint32 BorrowedViewCountOf(const vk::Texture *tex) const;
+    uint32 BorrowedViewCountOf(const ::hgl::render::vulkan::Texture *tex) const;
 
     /// 在 `Add` 时为纹理登记本体身份并回填（一次性）。失败 ⇒ 无效句柄，账本 fail-closed。
-    TextureObjectHandle RegisterTextureIdentity(vk::Texture *tex);
+    TextureObjectHandle RegisterTextureIdentity(::hgl::render::vulkan::Texture *tex);
 
     /// 物理销毁纹理前释放本体槽位；未登记或无槽位时无操作。
-    void ReleaseTextureIdentity(vk::Texture *tex);
+    void ReleaseTextureIdentity(::hgl::render::vulkan::Texture *tex);
 
     /// 凭据退休请求簿（**非拥有**，归 `GraphicsContext` 的值成员）。为空 ⇒ `Destory`
     /// 只处理纹理本体，壳体仍等 `ReleaseAll()`（接线前行为）。
@@ -154,7 +154,7 @@ private:
 
     struct PendingTextureDelete
     {
-        vk::Texture *texture=nullptr;
+        ::hgl::render::vulkan::Texture *texture=nullptr;
 
         /// 最早可真正 delete 的「已成功提交」计数（R3-G）。UINT64_MAX = 无凭据，永久 pin。
         uint64_t ready_epoch=UINT64_MAX;
@@ -166,10 +166,10 @@ private:
 
     /// 退休时钟来源：主图形队列（由 ecs 侧每帧幂等绑定，见 SetRetireClockQueue）。
     /// 未绑定 ⇒ 提交计数与水位都按 0 处理 ⇒ 运行期一个都不回收，只在关闭静默点清。
-    vk::Queue *retire_clock_queue=nullptr;
+    ::hgl::render::vulkan::Queue *retire_clock_queue=nullptr;
 
-    const vk::TextureID Add(vk::Texture *);
-    const vk::TextureID Add(vk::Texture *,const OSString &,bool auto_mipmaps);
+    const ::hgl::render::vulkan::TextureID Add(::hgl::render::vulkan::Texture *);
+    const ::hgl::render::vulkan::TextureID Add(::hgl::render::vulkan::Texture *,const OSString &,bool auto_mipmaps);
 
     /**
      * R2-C 关闭闸门的两个内部探针（都转接给所属 `GraphicsContext` 的闸门）。
@@ -190,22 +190,22 @@ public:
     TextureManager(GraphicsContext *gc);
     virtual ~TextureManager();
 
-    // ── TextureOwner（下层契约；见 inc/hgl/vk/VKTextureOwner.h）──
+    // ── TextureOwner（下层契约；见 inc/hgl/render/vulkan/VKTextureOwner.h）──
 
     /// 设备句柄（与模块基类同名成员并存会歧义 ⇒ 契约用独立名字）
     VkDevice GetOwnerVkDevice() const override { return GetVkDevice(); }
 
     /// 纹理析构前：通知 bindless 经理 + 从本管理器的三张登记表注销
-    void OnTextureDestroying(vk::Texture *texture) override;
+    void OnTextureDestroying(::hgl::render::vulkan::Texture *texture) override;
 
     /// 上传车道信号（下层契约；交换链提交期用它串起所有在飞 DMA 拷贝）
-    vk::UploadLaneSignal GetUploadLaneSignal() const override;
+    ::hgl::render::vulkan::UploadLaneSignal GetUploadLaneSignal() const override;
 
     const VkFormatProperties GetFormatProperties(const VkFormat)const;
 
 public:     //Buffer
 
-    vk::Buffer *CreateTransferSourceBuffer(const VkDeviceSize,const void *data_ptr=nullptr,
+    ::hgl::render::vulkan::Buffer *CreateTransferSourceBuffer(const VkDeviceSize,const void *data_ptr=nullptr,
                                              const std::source_location &loc=std::source_location::current());
 
 protected:
@@ -225,54 +225,54 @@ private:    //texture
 
     bool CopyBufferToImage      (const CopyBufferToImageInfo *info,VkPipelineStageFlags2 destinationStage);
 
-    bool CopyBufferToImage      (vk::Texture *,VkBuffer buf,const VkBufferImageCopy *,const int count,const uint32_t base_layer,const uint32_t layer_count,VkPipelineStageFlags2);//=VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
+    bool CopyBufferToImage      (::hgl::render::vulkan::Texture *,VkBuffer buf,const VkBufferImageCopy *,const int count,const uint32_t base_layer,const uint32_t layer_count,VkPipelineStageFlags2);//=VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
 
-    bool CopyBufferToImage2D    (vk::Texture *tex,VkBuffer buf,const VkBufferImageCopy *bic_list,const int bic_count,  VkPipelineStageFlags2 dstStage){return CopyBufferToImage(tex,buf,bic_list,   bic_count,  0,1,dstStage);}
-    bool CopyBufferToImage2D    (vk::Texture *tex,VkBuffer buf,const VkBufferImageCopy *bic,                           VkPipelineStageFlags2 dstStage){return CopyBufferToImage(tex,buf,bic,        1,          0,1,dstStage);}
+    bool CopyBufferToImage2D    (::hgl::render::vulkan::Texture *tex,VkBuffer buf,const VkBufferImageCopy *bic_list,const int bic_count,  VkPipelineStageFlags2 dstStage){return CopyBufferToImage(tex,buf,bic_list,   bic_count,  0,1,dstStage);}
+    bool CopyBufferToImage2D    (::hgl::render::vulkan::Texture *tex,VkBuffer buf,const VkBufferImageCopy *bic,                           VkPipelineStageFlags2 dstStage){return CopyBufferToImage(tex,buf,bic,        1,          0,1,dstStage);}
 
-    bool CopyBufferToImageCube  (vk::Texture *tex,VkBuffer buf,const VkBufferImageCopy *bic_list,const int bic_count,  VkPipelineStageFlags2 dstStage){return CopyBufferToImage(tex,buf,bic_list,   bic_count,  0,6,dstStage);}
-    bool CopyBufferToImageCube  (vk::Texture *tex,VkBuffer buf,const VkBufferImageCopy *bic,                           VkPipelineStageFlags2 dstStage){return CopyBufferToImage(tex,buf,bic,        1,          0,6,dstStage);}
+    bool CopyBufferToImageCube  (::hgl::render::vulkan::Texture *tex,VkBuffer buf,const VkBufferImageCopy *bic_list,const int bic_count,  VkPipelineStageFlags2 dstStage){return CopyBufferToImage(tex,buf,bic_list,   bic_count,  0,6,dstStage);}
+    bool CopyBufferToImageCube  (::hgl::render::vulkan::Texture *tex,VkBuffer buf,const VkBufferImageCopy *bic,                           VkPipelineStageFlags2 dstStage){return CopyBufferToImage(tex,buf,bic,        1,          0,6,dstStage);}
 
-    bool CommitTexture2D        (vk::Texture2D *,VkBuffer buf,VkPipelineStageFlags2 stage);
-    bool CommitTexture2DMipmaps (vk::Texture2D *,VkBuffer buf,const VkExtent3D &,uint32_t);
+    bool CommitTexture2D        (::hgl::render::vulkan::Texture2D *,VkBuffer buf,VkPipelineStageFlags2 stage);
+    bool CommitTexture2DMipmaps (::hgl::render::vulkan::Texture2D *,VkBuffer buf,const VkExtent3D &,uint32_t);
 
-    bool CommitTextureCube          (vk::TextureCube *,VkBuffer buf,const uint32_t mipmaps_zero_bytes,VkPipelineStageFlags2 stage);
-    bool CommitTextureCubeMipmaps   (vk::TextureCube *,VkBuffer buf,const VkExtent3D &,uint32_t);
+    bool CommitTextureCube          (::hgl::render::vulkan::TextureCube *,VkBuffer buf,const uint32_t mipmaps_zero_bytes,VkPipelineStageFlags2 stage);
+    bool CommitTextureCubeMipmaps   (::hgl::render::vulkan::TextureCube *,VkBuffer buf,const VkExtent3D &,uint32_t);
 
-    bool SubmitTexture          (vk::TextureCmdBuffer *cmd_buf);                                        ///<提交纹理处理到队列
+    bool SubmitTexture          (::hgl::render::vulkan::TextureCmdBuffer *cmd_buf);                                        ///<提交纹理处理到队列
 
 public: //Format
 
-    bool CheckFormatSupport(const VkFormat,const uint32_t bits,vk::ImageTiling tiling=vk::ImageTiling::Optimal)const;
+    bool CheckFormatSupport(const VkFormat,const uint32_t bits,::hgl::render::vulkan::ImageTiling tiling=::hgl::render::vulkan::ImageTiling::Optimal)const;
 
-    bool CheckTextureFormatSupport(const VkFormat fmt,vk::ImageTiling tiling=vk::ImageTiling::Optimal)const{return CheckFormatSupport(fmt,VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT,tiling);}
+    bool CheckTextureFormatSupport(const VkFormat fmt,::hgl::render::vulkan::ImageTiling tiling=::hgl::render::vulkan::ImageTiling::Optimal)const{return CheckFormatSupport(fmt,VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT,tiling);}
 
-    bool CheckColorAttachmentFormatSupport(const VkFormat fmt)const{return CheckFormatSupport(fmt,VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT,vk::ImageTiling::Optimal);}
-    bool CheckDepthStencilAttachFormatSupport(const VkFormat fmt)const{return CheckFormatSupport(fmt,VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT,vk::ImageTiling::Optimal);}
+    bool CheckColorAttachmentFormatSupport(const VkFormat fmt)const{return CheckFormatSupport(fmt,VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT,::hgl::render::vulkan::ImageTiling::Optimal);}
+    bool CheckDepthStencilAttachFormatSupport(const VkFormat fmt)const{return CheckFormatSupport(fmt,VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT,::hgl::render::vulkan::ImageTiling::Optimal);}
 
 public: //Create/Chagne
 
     /// 等待纹理队列上已提交的命令全部完成；用于采样前确认写入已对 GPU 可见。
     bool WaitTextureQueue();
 
-    vk::Texture2D *CreateTexture2D(vk::TextureData *);
-    vk::Texture2D *CreateTexture2D(vk::TextureCreateInfo *ci);
+    ::hgl::render::vulkan::Texture2D *CreateTexture2D(::hgl::render::vulkan::TextureData *);
+    ::hgl::render::vulkan::Texture2D *CreateTexture2D(::hgl::render::vulkan::TextureCreateInfo *ci);
 
-    vk::Texture2DArray *CreateTexture2DArray(vk::TextureData *);
-    vk::Texture2DArray *CreateTexture2DArray(vk::TextureCreateInfo *ci);
-    vk::Texture2DArray *CreateTexture2DArray(const uint32_t w,const uint32_t h,const uint32 l,const VkFormat fmt,const uint32_t mip_levels=1);
+    ::hgl::render::vulkan::Texture2DArray *CreateTexture2DArray(::hgl::render::vulkan::TextureData *);
+    ::hgl::render::vulkan::Texture2DArray *CreateTexture2DArray(::hgl::render::vulkan::TextureCreateInfo *ci);
+    ::hgl::render::vulkan::Texture2DArray *CreateTexture2DArray(const uint32_t w,const uint32_t h,const uint32 l,const VkFormat fmt,const uint32_t mip_levels=1);
 
-    vk::TextureCube *CreateTextureCube(vk::TextureData *);
-    vk::TextureCube *CreateTextureCube(vk::TextureCreateInfo *ci);
+    ::hgl::render::vulkan::TextureCube *CreateTextureCube(::hgl::render::vulkan::TextureData *);
+    ::hgl::render::vulkan::TextureCube *CreateTextureCube(::hgl::render::vulkan::TextureCreateInfo *ci);
 
-    bool ChangeTexture2D(vk::Texture2D *,vk::Buffer *buf,                         const ValueArray<Image2DRegion> &,   VkPipelineStageFlags2=VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
-    bool ChangeTexture2D(vk::Texture2D *,vk::Buffer *buf,                         const RectScope2ui &,               VkPipelineStageFlags2=VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
-    bool ChangeTexture2D(vk::Texture2D *,const void *data,const VkDeviceSize size,  const RectScope2ui &,               VkPipelineStageFlags2=VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
+    bool ChangeTexture2D(::hgl::render::vulkan::Texture2D *,::hgl::render::vulkan::Buffer *buf,                         const ValueArray<Image2DRegion> &,   VkPipelineStageFlags2=VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
+    bool ChangeTexture2D(::hgl::render::vulkan::Texture2D *,::hgl::render::vulkan::Buffer *buf,                         const RectScope2ui &,               VkPipelineStageFlags2=VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
+    bool ChangeTexture2D(::hgl::render::vulkan::Texture2D *,const void *data,const VkDeviceSize size,  const RectScope2ui &,               VkPipelineStageFlags2=VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
 
-    bool ChangeTexture2DArray(vk::Texture2DArray *,vk::Buffer *buf,                       const RectScope2ui &,         const uint32_t base_layer,const uint32_t layer_count,VkPipelineStageFlags2=VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
+    bool ChangeTexture2DArray(::hgl::render::vulkan::Texture2DArray *,::hgl::render::vulkan::Buffer *buf,                       const RectScope2ui &,         const uint32_t base_layer,const uint32_t layer_count,VkPipelineStageFlags2=VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
 
     /// 整条 mip 链逐层拷入（源 buffer 布局 = .Tex2D 文件内的 level0..level(n-1) 连续排列）
-    bool ChangeTexture2DArrayMipmaps(vk::Texture2DArray *,vk::Buffer *buf,const VkExtent3D &extent,const uint32_t top_mipmap_bytes,const uint32_t base_layer,const uint32_t layer_count=1,VkPipelineStageFlags2=VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
+    bool ChangeTexture2DArrayMipmaps(::hgl::render::vulkan::Texture2DArray *,::hgl::render::vulkan::Buffer *buf,const VkExtent3D &extent,const uint32_t top_mipmap_bytes,const uint32_t base_layer,const uint32_t layer_count=1,VkPipelineStageFlags2=VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
 
 private:
     /**
@@ -286,11 +286,11 @@ private:
      * `Destory` 会把纹理泊进待删队列、注销 bindless 槽、并把壳体交进凭据退休簿
      * —— 它是**引擎侧**的执行器，不是业务层的释放接口。
      */
-    void Release(vk::Texture *);
-    void Destory(vk::Texture *tex);
+    void Release(::hgl::render::vulkan::Texture *);
+    void Destory(::hgl::render::vulkan::Texture *tex);
 
     /// 由 `TextureCreateInfo` 承载的临时建像描述不归调用方，统一在此回收。
-    void Clear(vk::TextureCreateInfo *);
+    void Clear(::hgl::render::vulkan::TextureCreateInfo *);
 
     /// 测试专用访问器（定义在 src/ecs/tests/LifecycleTestAccess.h）。
     friend struct TextureManagerTestAccess;
@@ -317,11 +317,11 @@ private:    // T-2：物理销毁执行器只对下列持有者开放
      * T-2：只对上传车道（`VkTextureLoader`）、流式系统与 `TextureManagerTestAccess`
      * 开放；业务层没有「砸掉一张纹理」的第二条路。
      */
-    bool DiscardUnpublishedTexture(vk::Texture *tex);
+    bool DiscardUnpublishedTexture(::hgl::render::vulkan::Texture *tex);
 
     /// 物理删除一个由本管理器创建的纹理（`TextureOwner` 契约；见 `Destory` 注释）。
     /// T-2：经基类 `VKTextureOwner` 契约调用仍然有效，直连 `TextureManager*` 不再可见。
-    bool DestroyOwnedTexture(vk::Texture *tex) override;
+    bool DestroyOwnedTexture(::hgl::render::vulkan::Texture *tex) override;
 
     /**
      * @brief 关闭期销毁一个由本管理器创建的纹理（**调用方必须已证明设备静默**）。
@@ -337,7 +337,7 @@ private:    // T-2：物理销毁执行器只对下列持有者开放
      * T-3：本入口自带 `IsQuiesceProven()` 断言 —— 静默未证明时拒绝并记账
      * （`shutdown_texture_refusals_`），绝不用「走到关闭流程了」冒充完成证明。
      */
-    bool DestroyOwnedTextureOnShutdown(vk::Texture *tex);
+    bool DestroyOwnedTextureOnShutdown(::hgl::render::vulkan::Texture *tex);
 
 public:
     /**
@@ -351,7 +351,7 @@ public:
      * @return false 也表示「无据可查」（未接上下文 / 无句柄 / 未接 SSBO 注册表）：
      *         调用方按接线前行为处理，不得据此声称覆盖完整。
      */
-    bool HasLiveMaterialTextureReferences(const vk::Texture *tex) const;
+    bool HasLiveMaterialTextureReferences(const ::hgl::render::vulkan::Texture *tex) const;
 
     // ── 纹理资产份额（c24c-texture-shares）────────────────────────────────────
     //
@@ -380,18 +380,18 @@ public:
 
 public: // Load
 
-    vk::Texture2D *         LoadTexture2D(const OSString &,bool auto_mipmaps=false);
+    ::hgl::render::vulkan::Texture2D *         LoadTexture2D(const OSString &,bool auto_mipmaps=false);
     uint64_t            LoadTexture2DAsync(const OSString &filename,
                                            bool auto_mipmaps = false,
                                            UploadPriority priority = UploadPriority::Normal,
                                            uint32_t bindless_handle = 0,
                                            void (*callback)(GpuUploadTask *, void *) = nullptr,
                                            void *user_data = nullptr);
-    vk::TextureCube *       LoadTextureCube(const OSString &,bool auto_mipmaps=false);
+    ::hgl::render::vulkan::TextureCube *       LoadTextureCube(const OSString &,bool auto_mipmaps=false);
 
-    vk::Texture2DArray *    CreateTexture2DArray(const AnsiString &name,const uint32_t width,const uint32_t height,const uint32_t layer,const VkFormat &fmt,const uint32_t mip_levels=1);
-    bool                LoadTexture2DArray(vk::Texture2DArray *,const uint32_t layer,const OSString &);
-    bool                GenerateTexture2DArrayMipmaps(vk::Texture2DArray *,const uint32_t layer);
+    ::hgl::render::vulkan::Texture2DArray *    CreateTexture2DArray(const AnsiString &name,const uint32_t width,const uint32_t height,const uint32_t layer,const VkFormat &fmt,const uint32_t mip_levels=1);
+    bool                LoadTexture2DArray(::hgl::render::vulkan::Texture2DArray *,const uint32_t layer,const OSString &);
+    bool                GenerateTexture2DArrayMipmaps(::hgl::render::vulkan::Texture2DArray *,const uint32_t layer);
 
     /**
      * @brief 按层装配规约建一张 2D 数组（同步完成装配并上传）。
@@ -399,16 +399,16 @@ public: // Load
      * 尺寸/格式取自**第 0 层**，因此规约里不写；任一层失败整张数组作废（尺寸格式已定死，
      * 缺层的采样结果不可信）。成功返回的数组已进 `texture_set`（由管理器拥有）。
      */
-    vk::Texture2DArray *    BuildTextureArray(const TextureArraySpec &spec);
+    ::hgl::render::vulkan::Texture2DArray *    BuildTextureArray(const TextureArraySpec &spec);
 
 public: // Progressive Mip streaming
     /// 创建固定分配尺寸的空图像；所有 Mip 初始未初始化，由 UploadTextureMipRange 填充。
-    vk::Texture2D *CreateStreamingTexture2D(const U8String &name,uint32 width,uint32 height,
+    ::hgl::render::vulkan::Texture2D *CreateStreamingTexture2D(const U8String &name,uint32 width,uint32 height,
                                            VkFormat format,uint32 mip_count);
-    vk::TextureCube *CreateStreamingTextureCube(const U8String &name,uint32 width,uint32 height,
+    ::hgl::render::vulkan::TextureCube *CreateStreamingTextureCube(const U8String &name,uint32 width,uint32 height,
                                                  VkFormat format,uint32 mip_count);
     /// 上传一个连续完整 Mip 子集。pixels 为紧凑源数据，base_mip 为图像内的目标级。
-    uint64 UploadTextureMipRange(vk::Texture *texture,const void *pixels,uint64 bytes,
+    uint64 UploadTextureMipRange(::hgl::render::vulkan::Texture *texture,const void *pixels,uint64 bytes,
                                  uint32 base_mip,uint32 mip_count,
                                  UploadPriority priority=UploadPriority::Normal,
                                  void (*callback)(GpuUploadTask *,void *)=nullptr,
@@ -434,7 +434,7 @@ public: // Async Upload Queue
     /// 上一次关闭是否因静默未证明而被阻塞（诊断/关闭报告用）
     bool HasUnprovenUploadClose() const { return upload_close_blocked; }
 
-    uint64_t CreateTexture2DAsync(vk::TextureCreateInfo *tci,
+    uint64_t CreateTexture2DAsync(::hgl::render::vulkan::TextureCreateInfo *tci,
                                  UploadPriority priority = UploadPriority::Normal,
                                  uint32_t bindless_handle = 0,
                                  void (*callback)(GpuUploadTask *, void *) = nullptr,
@@ -442,7 +442,7 @@ public: // Async Upload Queue
                                  bool staging_reclaimed_by_caller = false);
 
     /// 创建立方纹理并异步提交六面/多 mip 上传（tci->buffer 为完整 .TexCube 像素区起始）。
-    uint64_t CreateTextureCubeAsync(vk::TextureCreateInfo *tci,
+    uint64_t CreateTextureCubeAsync(::hgl::render::vulkan::TextureCreateInfo *tci,
                                     UploadPriority priority = UploadPriority::Normal,
                                     uint32_t bindless_handle = 0,
                                     void (*callback)(GpuUploadTask *, void *) = nullptr,
@@ -450,9 +450,9 @@ public: // Async Upload Queue
                                     bool staging_reclaimed_by_caller = false);
 
     /// 向已创建的 Texture2DArray 指定层异步提交一层 2D mip 链（不重建图像）。
-    uint64_t CreateTexture2DArrayLayerAsync(vk::Texture2DArray *array,
+    uint64_t CreateTexture2DArrayLayerAsync(::hgl::render::vulkan::Texture2DArray *array,
                                             uint32_t layer,
-                                            vk::TextureCreateInfo *tci,
+                                            ::hgl::render::vulkan::TextureCreateInfo *tci,
                                             UploadPriority priority = UploadPriority::Normal,
                                             void (*callback)(GpuUploadTask *, void *) = nullptr,
                                             void *user_data = nullptr,
@@ -468,7 +468,7 @@ public: // Async Upload Queue
      * 回收一律按**凭据时钟**（R3-G）：`retire_clock_queue` 的
      * `GetProvenCompletedSerial()` 水位；没有水位（0）时一个都不收。
      */
-    void UpdateUploadQueue(vk::BindlessTextureManager *bindless_mgr = nullptr);
+    void UpdateUploadQueue(::hgl::render::vulkan::BindlessTextureManager *bindless_mgr = nullptr);
 
     /**
      * 绑定退休时钟来源（主图形队列）。
@@ -478,15 +478,15 @@ public: // Async Upload Queue
      * 传 nullptr = 解绑：运行期退回永久 pin，纹理只在关闭静默点回收。
      * 与 `GeometryAssetRegistry::SetRetireClockQueue` 同一约定。
      */
-    void SetRetireClockQueue(vk::Queue *queue){retire_clock_queue=queue;}
-    vk::Queue *GetRetireClockQueue()const{return retire_clock_queue;}
+    void SetRetireClockQueue(::hgl::render::vulkan::Queue *queue){retire_clock_queue=queue;}
+    ::hgl::render::vulkan::Queue *GetRetireClockQueue()const{return retire_clock_queue;}
 
 public: // ImageView（c21-images）
 
     /// 生产解析入口：借用期内物理销毁被推迟。
-    vk::ImageViewBorrow BorrowImageView(const ImageViewHandle handle)
+    ::hgl::render::vulkan::ImageViewBorrow BorrowImageView(const ImageViewHandle handle)
     {
-        return vk::ImageViewBorrow::Borrow(image_view_slots, handle);
+        return ::hgl::render::vulkan::ImageViewBorrow::Borrow(image_view_slots, handle);
     }
 
     bool IsImageViewAlive(const ImageViewHandle handle) const { return image_view_slots.IsAlive(handle); }
@@ -522,7 +522,7 @@ public: // TextureAsset
     void ShutdownMipStreamer(LoadedFileManager *load_manager);
 
     /// 把一张已就绪的纹理包装成句柄（不入文件名去重表：按一次性句柄处理，仍归本表所有）
-    TextureHandle WrapTextureAsset(vk::Texture *texture);
+    TextureHandle WrapTextureAsset(::hgl::render::vulkan::Texture *texture);
 
     /**
      * 取（无则建）某个 RenderTarget 附件对应的纹理句柄（`rt:<target>[:<attachment>]`）。
@@ -571,7 +571,7 @@ public: // TextureAsset
     TextureHandle FindRenderTargetAsset(const OSString &target,const OSString &attachment)const;
 
     /// 附件纹理已创建/重建：绑定到所有相关句柄。返回绑定的句柄数。
-    int BindRenderTargetTextures(const OSString &target,vk::Texture *texture,const OSString &attachment);
+    int BindRenderTargetTextures(const OSString &target,::hgl::render::vulkan::Texture *texture,const OSString &attachment);
 
     /// 附件纹理即将销毁：把所有相关句柄退回 `MetaOnly`
     void UnbindRenderTargetTextures(const OSString &target);
@@ -616,7 +616,7 @@ public: // TextureAsset
     CredentialRetireBook *GetCredentialRetireBook()const{return credential_retire_book;}
 
     /// 由 Texture 本体反查资产句柄（只读）；不在表中返回无效句柄。
-    TextureHandle FindTextureAssetHandleByTexture(const vk::Texture *tex)const
+    TextureHandle FindTextureAssetHandleByTexture(const ::hgl::render::vulkan::Texture *tex)const
     {
         return texture_asset_table.FindHandleByTexture(tex);
     }
@@ -669,7 +669,7 @@ public: // TextureAsset
 
     /// 取走（并注销）task_id 对应的句柄；未登记返回无效句柄
     TextureHandle TakeTextureUploadHandle(uint64_t task_id);
-    uint32 CountPendingUploadsForTexture(const vk::Texture *texture) const;
+    uint32 CountPendingUploadsForTexture(const ::hgl::render::vulkan::Texture *texture) const;
 
     /// 句柄槽表统计快照（P4-1 遥测消费）。
     GenerationalSlotMap<TextureAssetTag, TextureAsset>::Stats GetTextureHandleStats() const;
@@ -681,11 +681,11 @@ public: // TextureAsset
     // `Destory` / `UpdateUploadQueue` 已在 rh7-texture-bindless-clock-migration
     // 迁到提交凭据时钟（R3-G，见 TextureRetireClock.h），不再是帧计数；
     // 但它们走的仍是「提交计数 + 宽限」的有界阈值，不是不可变提交 token 租约。
-    bool RetireTextureAsset(TextureHandle handle, const vk::GpuSubmissionToken &token, const char *reason = nullptr);
+    bool RetireTextureAsset(TextureHandle handle, const ::hgl::render::vulkan::GpuSubmissionToken &token, const char *reason = nullptr);
     bool RetireTextureAssetOnQuiesce(TextureHandle handle, bool quiesce_proven, const char *reason = nullptr);
-    int PumpTextureRetirement(const vk::SubmissionCompletionOracle *oracle);
+    int PumpTextureRetirement(const ::hgl::render::vulkan::SubmissionCompletionOracle *oracle);
     uint32 PendingTextureRetirementCount() const;
-    vk::DeferredRetirementQueue::Stats GetTextureRetirementStats() const;
+    ::hgl::render::vulkan::DeferredRetirementQueue::Stats GetTextureRetirementStats() const;
 
     /**
      * 按文件名查**已就绪**的纹理（`LoadTexture2D`/`LoadTextureCube` 用过的同一张）。
@@ -695,15 +695,15 @@ public: // TextureAsset
      * 仅查找 2D 纹理，查找键与 `LoadTexture2D` 完全一致（原样比较，不做规范化），
      * 保证「查得到」与「命中缓存」是同一个判据。
      */
-    vk::Texture *FindTextureByFilename(const OSString &filename,bool auto_mipmaps=false)const;
+    ::hgl::render::vulkan::Texture *FindTextureByFilename(const OSString &filename,bool auto_mipmaps=false)const;
 
     /// 流式加载完成后回填「文件名 → 纹理」，让后续 `LoadTexture2D` 命中同一张（不重复创建）。
     /// 同文件名已映射到别的纹理时不覆盖（先到者优先），返回 false。
-    bool RegisterTextureFilename(const OSString &filename,vk::Texture *texture,bool auto_mipmaps=false);
+    bool RegisterTextureFilename(const OSString &filename,::hgl::render::vulkan::Texture *texture,bool auto_mipmaps=false);
 
     /// Cube 版的查找/回填（与 texture_cube_by_filename 同表，供异步流送认领/登记）。
-    vk::Texture *FindCubeTextureByFilename(const OSString &filename,bool auto_mipmaps=false)const;
-    bool RegisterCubeTextureFilename(const OSString &filename,vk::Texture *texture,bool auto_mipmaps=false);
+    ::hgl::render::vulkan::Texture *FindCubeTextureByFilename(const OSString &filename,bool auto_mipmaps=false)const;
+    bool RegisterCubeTextureFilename(const OSString &filename,::hgl::render::vulkan::Texture *texture,bool auto_mipmaps=false);
 
 };//class TextureManager
 }//namespace hgl::scene

@@ -19,9 +19,9 @@
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/scene/module/EnvironmentManager.h>
 #include<hgl/scene/impostor/ImpostorTypes.h>
-#include<hgl/vk/Format.h>
-#include<hgl/vk/VKRenderTarget.h>
-#include<hgl/vk/VKTextureReadback.h>
+#include<hgl/render/vulkan/Format.h>
+#include<hgl/render/vulkan/VKRenderTarget.h>
+#include<hgl/render/vulkan/VKTextureReadback.h>
 #include<hgl/world/assembly/OffscreenWorld.h>
 #include<hgl/filesystem/FileSystem.h>
 #include<hgl/filesystem/Filename.h>
@@ -48,7 +48,7 @@ using namespace hgl::app;
 using namespace hgl::ecs;
 using namespace hgl::scene;
 using namespace hgl::scene::impostor;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 using namespace hgl::world;
 
 namespace
@@ -166,7 +166,7 @@ namespace
         header.pixel_format.bits[1] = 8u;
         header.pixel_format.bits[2] = 8u;
         header.pixel_format.bits[3] = 8u;
-        header.pixel_format.datatype = static_cast<uint8_t>(hgl::vk::VulkanBaseType::UNORM);
+        header.pixel_format.datatype = static_cast<uint8_t>(hgl::render::vulkan::VulkanBaseType::UNORM);
         io::OpenFileOutputStream os(path, io::FileOpenMode::CreateTrunc);
         if (!os)
             return false;

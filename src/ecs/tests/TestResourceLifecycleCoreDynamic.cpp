@@ -17,7 +17,7 @@
 
 using namespace hgl;
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 using hgl::test::StopThreadOrExit;
 
 namespace

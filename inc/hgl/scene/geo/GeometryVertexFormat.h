@@ -4,14 +4,14 @@
 
 #include <hgl/render/contracts/VertexAttribDef.h>
 #include <hgl/scene/geo/AttributeCompatibility.h>
-#include <hgl/vk/Format.h>
-#include <hgl/vk/VKVertexInputFormat.h>
+#include <hgl/render/vulkan/Format.h>
+#include <hgl/render/vulkan/VKVertexInputFormat.h>
 #include <hgl/util/hash/FNV1a.h>
 #include <initializer_list>
 #include <vector>
 #include <cstring>
 
-#include<hgl/vk/VkFwd.h>
+#include<hgl/render/vulkan/VkFwd.h>
 
 namespace hgl::scene
 {
@@ -140,7 +140,7 @@ namespace hgl::scene
                 return false;
 
             const uint8_t final_vec_size = vec_size ? vec_size : detail::InferVecSizeFromFormat(format);
-            const uint32_t final_stride = stride ? stride : vk::GetStrideByFormat(format);
+            const uint32_t final_stride = stride ? stride : ::hgl::render::vulkan::GetStrideByFormat(format);
             if (final_vec_size == 0 || final_stride == 0)
                 return false;
 
@@ -418,7 +418,7 @@ namespace hgl::scene
 
     inline GeometryVertexCompatibilityDecision EvaluateGeometryVertexAttributeCompatibility(
         const GeometryVertexAttributeFormat &geometry_attribute,
-        const vk::VertexInputFormat &material_attribute)
+        const ::hgl::render::vulkan::VertexInputFormat &material_attribute)
     {
         GeometryVertexCompatibilityDecision decision;
 
@@ -454,7 +454,7 @@ namespace hgl::scene
 
     inline GeometryVertexMatchKind MatchGeometryVertexAttribute(
         const GeometryVertexAttributeFormat &geometry_attribute,
-        const vk::VertexInputFormat &material_attribute,
+        const ::hgl::render::vulkan::VertexInputFormat &material_attribute,
         const AttributeCompatibilityRule **out_compatibility_rule = nullptr)
     {
         if (out_compatibility_rule)
@@ -471,7 +471,7 @@ namespace hgl::scene
 
     inline GeometryVertexFormatMatch MatchGeometryVertexFormat(
         const GeometryVertexFormat &geometry_format,
-        const vk::VertexInputFormat *material_vif_list,
+        const ::hgl::render::vulkan::VertexInputFormat *material_vif_list,
         const uint32_t material_vif_count)
     {
         GeometryVertexFormatMatch result;
@@ -481,7 +481,7 @@ namespace hgl::scene
 
         for (uint32_t i = 0; i < material_vif_count; ++i)
         {
-            const vk::VertexInputFormat *material_attribute=material_vif_list+i;
+            const ::hgl::render::vulkan::VertexInputFormat *material_attribute=material_vif_list+i;
 
             GeometryVertexAttributeMatch match;
             match.semantic = material_attribute->semantic;

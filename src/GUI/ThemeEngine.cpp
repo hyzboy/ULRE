@@ -22,8 +22,8 @@
 
 #include<hgl/gui/ThemeEngine.h>
 #include<hgl/gui/ThemeForm.h>
-#include<hgl/vk/VKRenderTarget.h>
-#include<hgl/vk/Device.h>
+#include<hgl/render/vulkan/VKRenderTarget.h>
+#include<hgl/render/vulkan/Device.h>
 
 
 
@@ -36,9 +36,9 @@ namespace hgl
             ThemeEngine *default_theme_engine=nullptr;
         }//namespace
 
-        ThemeEngine *CreateDefaultThemeEngine(vk::Device *dev);
+        ThemeEngine *CreateDefaultThemeEngine(::hgl::render::vulkan::Device *dev);
 
-        ThemeEngine *GetDefaultThemeEngine(vk::Device *dev)
+        ThemeEngine *GetDefaultThemeEngine(::hgl::render::vulkan::Device *dev)
         {
             if(!default_theme_engine)
                 default_theme_engine=CreateDefaultThemeEngine(dev);
@@ -46,17 +46,17 @@ namespace hgl
             return default_theme_engine;
         }
 
-        ThemeEngine *CreateThemeEngine(vk::Device *dev)
+        ThemeEngine *CreateThemeEngine(::hgl::render::vulkan::Device *dev)
         {
             return GetDefaultThemeEngine();
         }
 
-        vk::OffscreenRenderTarget *ThemeEngine::CreateRT(const uint32_t w,const uint32_t h,const VkFormat format)
+        ::hgl::render::vulkan::OffscreenRenderTarget *ThemeEngine::CreateRT(const uint32_t w,const uint32_t h,const VkFormat format)
         {
             const uint width=power_to_2(w);
             const uint height=power_to_2(h);
 
-            vk::FramebufferInfo fbi(format,w,h);
+            ::hgl::render::vulkan::FramebufferInfo fbi(format,w,h);
 
             return device->CreateRT(&fbi);
         }
@@ -70,7 +70,7 @@ namespace hgl
 
             Vector2f size=f->GetSize();
 
-            vk::OffscreenRenderTarget *rt=CreateRT(size.x,size.y,format);
+            ::hgl::render::vulkan::OffscreenRenderTarget *rt=CreateRT(size.x,size.y,format);
 
             if(!rt)return(false);
 
@@ -108,7 +108,7 @@ namespace hgl
                 return(true);
             }
 
-            vk::OffscreenRenderTarget *old_rt=tf->GetRenderTarget();
+            ::hgl::render::vulkan::OffscreenRenderTarget *old_rt=tf->GetRenderTarget();
 
             if(old_rt)      // 原为 if(!old_rt)，条件写反会导致空指针解引用
             {
@@ -122,7 +122,7 @@ namespace hgl
                 }
             }
 
-            vk::OffscreenRenderTarget *rt=CreateRT(w,h,format);
+            ::hgl::render::vulkan::OffscreenRenderTarget *rt=CreateRT(w,h,format);
 
             if(!rt)return(false);
 

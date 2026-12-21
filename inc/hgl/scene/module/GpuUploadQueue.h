@@ -2,7 +2,7 @@
 
 #include<hgl/scene/SceneIncludes.h>
 
-#include <hgl/vk/VK.h>
+#include <hgl/render/vulkan/VK.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/type/UnorderedMap.h>
 #include <hgl/type/OrderedSet.h>
@@ -10,8 +10,8 @@
 #include <hgl/log/Log.h>
 #include <hgl/scene/module/GpuUploadTask.h>
 #include <hgl/scene/module/UploadTaskScheduler.h>
-#include <hgl/vk/SyncObjectLedger.h>
-#include <hgl/vk/VkFwd.h>
+#include <hgl/render/vulkan/SyncObjectLedger.h>
+#include <hgl/render/vulkan/VkFwd.h>
 
 namespace hgl::scene
 {
@@ -35,13 +35,13 @@ namespace hgl::scene
         OBJECT_LOGGER
 
     private:
-        vk::Device *      device_              = nullptr;
+        ::hgl::render::vulkan::Device *      device_              = nullptr;
 
-        vk::Queue *       transfer_queue_      = nullptr;
-        vk::TextureCmdBuffer *  transfer_cmd_buf_    = nullptr;
+        ::hgl::render::vulkan::Queue *       transfer_queue_      = nullptr;
+        ::hgl::render::vulkan::TextureCmdBuffer *  transfer_cmd_buf_    = nullptr;
 
-        vk::Queue *       graphics_queue_      = nullptr;
-        vk::TextureCmdBuffer *  graphics_cmd_buf_    = nullptr;
+        ::hgl::render::vulkan::Queue *       graphics_queue_      = nullptr;
+        ::hgl::render::vulkan::TextureCmdBuffer *  graphics_cmd_buf_    = nullptr;
 
         StagingRingBuffer * transfer_ring_       = nullptr;
         StagingRingBuffer * graphics_ring_       = nullptr;
@@ -56,7 +56,7 @@ namespace hgl::scene
         // 旧方案（逐任务二进制信号量收集）有两处坏：① 批量完成任务的 sem 在批次执行完毕前仍
         //   “in use”，任务析构 delete → vkDestroySemaphore 踩 VUID-vkDestroySemaphore-semaphore-05149；
         // ② 收集数量可超主帧 waits[MAX_WAITS]，溢出丢弃 = 无等待裸用刚拷贝的纹理。
-        vk::Semaphore * upload_lane_       = nullptr;
+        ::hgl::render::vulkan::Semaphore * upload_lane_       = nullptr;
         uint64_t    upload_lane_value_ = 0;      ///< 已提交的最新信号值（0 = 从未派发）
 
         /**
@@ -67,8 +67,8 @@ namespace hgl::scene
          * 等待失败而没有真正静默，那时删掉仍在被 DMA 引用的 timeline 信号量就是 UAF。
          * 现在把这句话变成可执行的检查 —— 只有证明「已无批次引用」才删，否则保留并如实上报。
          */
-        vk::SyncObjectLedger sync_ledger_;
-        vk::SyncSemaphoreHandle     upload_lane_handle_;
+        ::hgl::render::vulkan::SyncObjectLedger sync_ledger_;
+        ::hgl::render::vulkan::SyncSemaphoreHandle     upload_lane_handle_;
 
         Mutex         mutex_;
         bool          test_device_idle_  = false;
@@ -155,7 +155,7 @@ namespace hgl::scene
             BlockedNotProven    ///< 静默未证明：**保留**全部资源，可重试
         };
 
-        GpuUploadQueue(vk::Device *device);
+        GpuUploadQueue(::hgl::render::vulkan::Device *device);
         ~GpuUploadQueue();
 
         /**
@@ -197,8 +197,8 @@ namespace hgl::scene
          * `owner_tag` 标记这条上传归哪个流送系统所有，使单个 owner 关闭时只结算
          * 自己的任务（见 `QuiesceOwner`）。0 = 未标注。
          */
-        uint64_t EnqueueBufferCopy(vk::Buffer *staging, VkDeviceSize src_offset,
-                                   vk::BufferOwner *target, VkDeviceSize dst_offset, VkDeviceSize size,
+        uint64_t EnqueueBufferCopy(::hgl::render::vulkan::Buffer *staging, VkDeviceSize src_offset,
+                                   ::hgl::render::vulkan::BufferOwner *target, VkDeviceSize dst_offset, VkDeviceSize size,
                                    UploadPriority priority = UploadPriority::Normal,
                                    void (*on_complete)(GpuUploadTask *, void *) = nullptr,
                                    void *user_data = nullptr,
@@ -206,7 +206,7 @@ namespace hgl::scene
                                    uint32_t owner_tag = 0);
 
         /** 便捷入口：Staging -> Device-Local 缓冲（BufferOwner）多段区域拷贝（一次提交、一次完成回调） */
-        uint64_t EnqueueBufferCopyRegions(vk::Buffer *staging, vk::BufferOwner *target,
+        uint64_t EnqueueBufferCopyRegions(::hgl::render::vulkan::Buffer *staging, ::hgl::render::vulkan::BufferOwner *target,
                                    const ValueArray<BufferCopyRegion> &regions,
                                    UploadPriority priority = UploadPriority::Normal,
                                    void (*on_complete)(GpuUploadTask *, void *) = nullptr,
@@ -227,7 +227,7 @@ namespace hgl::scene
         UploadTaskState GetTaskState(uint64_t task_id);
 
         /// 统计尚未取得终态的、指向同一纹理的本队列上传任务（用于共享图像退休）。
-        uint32 CountUnfinishedTextureUploads(const vk::Texture *texture);
+        uint32 CountUnfinishedTextureUploads(const ::hgl::render::vulkan::Texture *texture);
 
         /** 查找任务对象指针（注意多线程生命周期） */
         GpuUploadTask *FindTask(uint64_t task_id);
@@ -277,7 +277,7 @@ namespace hgl::scene
         QuiesceOutcome QuiesceOwner(uint32_t owner_tag);
 
         /** 上传车道（nullptr = 未初始化）；主帧渲染提交前对 GetUploadLaneValue() 发起等待 */
-        vk::Semaphore *GetUploadLane() const { return upload_lane_; }
+        ::hgl::render::vulkan::Semaphore *GetUploadLane() const { return upload_lane_; }
 
         /** 已提交的最新信号值（0 = 从未派发 ⇒ 无需等待） */
         uint64_t GetUploadLaneValue() const { return upload_lane_value_; }
@@ -297,7 +297,7 @@ namespace hgl::scene
          * 不再登记这里的包装器：派发端受理任意队列的凭据，只登记上传队列会让
          * 渲染目标队列的记录永远 Unknown。
          */
-        vk::Queue *GetTransferQueue() const { return transfer_queue_; }
-        vk::Queue *GetGraphicsQueue() const { return graphics_queue_; }
+        ::hgl::render::vulkan::Queue *GetTransferQueue() const { return transfer_queue_; }
+        ::hgl::render::vulkan::Queue *GetGraphicsQueue() const { return graphics_queue_; }
     };
 }

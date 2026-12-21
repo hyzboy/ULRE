@@ -2,10 +2,10 @@
 
 #include<hgl/scene/SceneIncludes.h>
 
-#include<hgl/vk/VK.h>
+#include<hgl/render/vulkan/VK.h>
 #include<hgl/type/UnorderedMap.h>
 
-#include<hgl/vk/VkFwd.h>
+#include<hgl/render/vulkan/VkFwd.h>
 
 namespace hgl::scene{
 
@@ -31,7 +31,7 @@ public:
 
     GraphicsContext *   GetGraphicsContext  ()const{return graphics_context;}                                          ///<取得GraphicsContext
     void                SetGraphicsContext  (GraphicsContext *gc);                                                    ///<设置GraphicsContext
-    vk::Device *      GetDevice           ()const;                                                                    ///<取得GPU设备
+    ::hgl::render::vulkan::Device *      GetDevice           ()const;                                                                    ///<取得GPU设备
 
 public:
 

@@ -12,11 +12,11 @@
 #include<hgl/scene/render/CardShadowProxyContract.h>
 #include<hgl/scene/render/RenderTargetDesc.h>
 #include<hgl/scene/ssbo/InstanceTransform.h>
-#include<hgl/vk/Device.h>
-#include<hgl/vk/VKRenderTarget.h>
-#include<hgl/vk/VKTextureReadback.h>
-#include<hgl/vk/buffer/Buffer.h>
-#include<hgl/vk/buffer/detail/BufferLifecycleAccess.h>
+#include<hgl/render/vulkan/Device.h>
+#include<hgl/render/vulkan/VKRenderTarget.h>
+#include<hgl/render/vulkan/VKTextureReadback.h>
+#include<hgl/render/vulkan/buffer/Buffer.h>
+#include<hgl/render/vulkan/buffer/detail/BufferLifecycleAccess.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/Logger.h>
 #include<hgl/type/ValueArray.h>
@@ -30,7 +30,7 @@ using namespace hgl::ecs;
 using namespace hgl::scene;
 using namespace hgl::scene::render;
 using namespace hgl::scene::ssbo;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 namespace
 {
@@ -121,7 +121,7 @@ int main()
                    "core systems unavailable") && ok;
 
         TextureManager *tex_mgr = graphics ? graphics->GetTextureManager() : nullptr;
-        vk::Texture2DArray *card_array = tex_mgr
+        ::hgl::render::vulkan::Texture2DArray *card_array = tex_mgr
             ? tex_mgr->CreateTexture2DArray(AnsiString("ReferenceShadowCardArray"),
                                             4u, 4u, 1u, PF_RGBA8UN, 1u) : nullptr;
         TextureHandle card_texture = card_array ? tex_mgr->WrapTextureAsset(card_array) : TextureHandle{};
@@ -134,18 +134,18 @@ int main()
                 const uint8_t pixel[4] = { 255u, 255u, 255u, 255u };
                 texels.Add(pixel, 4);
             }
-            vk::Buffer *upload = app.GetDevice()->CreateSSBO(
+            ::hgl::render::vulkan::Buffer *upload = app.GetDevice()->CreateSSBO(
                 AnsiString("ReferenceShadowCardUpload"),
                 static_cast<VkDeviceSize>(texels.GetCount()), texels.GetData(),
-                vk::BufferAllocPolicy::Auto, vk::SharingMode::Exclusive,
-                vk::BufferUpdateClass::Default);
+                ::hgl::render::vulkan::BufferAllocPolicy::Auto, ::hgl::render::vulkan::SharingMode::Exclusive,
+                ::hgl::render::vulkan::BufferUpdateClass::Default);
             RectScope2ui scope;
             scope.Width = 4u;
             scope.Height = 4u;
             ok = Check(upload && tex_mgr->ChangeTexture2DArray(card_array, upload, scope, 0u, 1u),
                        "card texture upload failed") && ok;
             if (upload)
-                vk::BufferLifecycleAccess::Destroy(upload);
+                ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(upload);
         }
 
         RenderTargetOwnership depth_owner;

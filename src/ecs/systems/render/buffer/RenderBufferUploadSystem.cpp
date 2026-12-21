@@ -2,10 +2,10 @@
 #include<hgl/ecs/systems/render/buffer/RenderBufferUploadSystem.h>
 #include<hgl/ecs/core/Context.h>
 #include<hgl/ecs/support/render/RenderProfileRuntime.h>
-#include<hgl/vk/VK.h>
-#include<hgl/vk/Device.h>
-#include<hgl/vk/CommandBuffer.h>
-#include<hgl/vk/buffer/GPUBuffer.h>
+#include<hgl/render/vulkan/VK.h>
+#include<hgl/render/vulkan/Device.h>
+#include<hgl/render/vulkan/CommandBuffer.h>
+#include<hgl/render/vulkan/buffer/GPUBuffer.h>
 #include<hgl/debug/DebugChannel.h>
 #include<cstdio>
 
@@ -37,7 +37,7 @@ namespace hgl::ecs
             return;
         }
 
-        vk::RenderCmdBuffer *cmdBuffer = ctx->Runner().GetCurrentRenderCmd();
+        ::hgl::render::vulkan::RenderCmdBuffer *cmdBuffer = ctx->Runner().GetCurrentRenderCmd();
         if (!cmdBuffer)
         {
             if (ULRE_DEBUG_ON(Upload))
@@ -45,7 +45,7 @@ namespace hgl::ecs
             return;
         }
 
-        vk::Device* active_device = device;
+        ::hgl::render::vulkan::Device* active_device = device;
         if (!active_device)
             active_device = ctx->Environment().GetGPUDevice();
 
@@ -59,16 +59,16 @@ namespace hgl::ecs
         const auto &registry = active_device->GetGPUBufferRegistry();
         if (registry.empty())
         {
-            // 空 registry 是常态：设备上没有存活的 vk::StagedBuffer（当前上传
+            // 空 registry 是常态：设备上没有存活的 ::hgl::render::vulkan::StagedBuffer（当前上传
             // 路径多为 host-visible 直写 + 上方 SyncToGPU），静默跳过即可，
-            // 不打日志（曾每帧两条刷屏）。首个 vk::StagedBuffer 创建后本循环
+            // 不打日志（曾每帧两条刷屏）。首个 ::hgl::render::vulkan::StagedBuffer 创建后本循环
             // 自然开始工作。
             return;
         }
 
         const VkCommandBuffer vk_cmd = static_cast<VkCommandBuffer>(*cmdBuffer);
 
-        // Flush all dirty vk::GPUBuffer objects
+        // Flush all dirty ::hgl::render::vulkan::GPUBuffer objects
         bool any_uploads = false;
         uint64 upload_buffer_count = 0;
         uint64 upload_bytes = 0;
@@ -79,7 +79,7 @@ namespace hgl::ecs
             {
                 const VkDeviceSize dirty_bytes = buf->GetSize();
                 buf->CopyToDevice(vk_cmd);
-                // CopyToDevice calls ClearDirty internally for vk::StagedBuffer
+                // CopyToDevice calls ClearDirty internally for ::hgl::render::vulkan::StagedBuffer
                 any_uploads = true;
                 ++upload_buffer_count;
                 upload_bytes += static_cast<uint64>(dirty_bytes);

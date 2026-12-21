@@ -22,8 +22,8 @@
 #include <hgl/scene/module/TextureManager.h>
 #include <hgl/scene/module/TextureMipStreamer.h>
 #include <hgl/mtl/MaterialRecipe.h>
-#include <hgl/vk/VKRenderTarget.h>
-#include <hgl/vk/VKTextureReadback.h>
+#include <hgl/render/vulkan/VKRenderTarget.h>
+#include <hgl/render/vulkan/VKTextureReadback.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 #include <glm/glm.hpp>
@@ -37,7 +37,7 @@ using namespace hgl::mtl;
 using namespace hgl::ecs;
 using namespace hgl::scene;
 using namespace hgl::world;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 namespace
 {
@@ -441,8 +441,8 @@ int main()
     for (const RenderCase &c : cases)
         RunCase(fx, c);
 
-    const vk::DeviceCloseReport prepared = app.PrepareClose();
-    Check(prepared.IsTerminalSuccess() || prepared.status == vk::DeviceCloseStatus::GatePrepared, "PrepareClose");
+    const ::hgl::render::vulkan::DeviceCloseReport prepared = app.PrepareClose();
+    Check(prepared.IsTerminalSuccess() || prepared.status == ::hgl::render::vulkan::DeviceCloseStatus::GatePrepared, "PrepareClose");
     if (fx.host)
     {
         AnsiString reason;
@@ -452,7 +452,7 @@ int main()
         delete fx.host;
         fx.host = nullptr;
     }
-    const vk::DeviceCloseReport report = app.Close();
+    const ::hgl::render::vulkan::DeviceCloseReport report = app.Close();
     if (!Check(report.IsTerminalSuccess(), "app close terminal"))
         GLogError(u8"[MipStreamRenderGPU] close failed: %s", report.reason.c_str());
     if (g_failed == 0)

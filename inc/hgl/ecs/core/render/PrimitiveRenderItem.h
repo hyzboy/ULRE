@@ -5,7 +5,7 @@
 #include<hgl/ecs/core/render/RenderItem.h>
 #include<hgl/ecs/support/material/MaterialRuntimeTable.h>
 #include<hgl/ecs/support/material/MaterialRuntimePipelineTable.h>
-#include <hgl/vk/VkFwd.h>
+#include <hgl/render/vulkan/VkFwd.h>
 
 namespace hgl
 {
@@ -73,22 +73,22 @@ namespace hgl::ecs
         /// A4：材质运行期共享行（按行号去世界表取；行无效/已回收 ⇒ nullptr）
         const MaterialRuntimeRow *GetMaterialRuntimeRow() const;
 
-        // vk::ShaderProgram batching interface
-        hgl::vk::ShaderProgram* GetShaderProgram() const override;
-        hgl::vk::Pipeline* GetPipeline(hgl::vk::RenderPass* render_pass) const override;
+        // ::hgl::render::vulkan::ShaderProgram batching interface
+        hgl::render::vulkan::ShaderProgram* GetShaderProgram() const override;
+        hgl::render::vulkan::Pipeline* GetPipeline(hgl::render::vulkan::RenderPass* render_pass) const override;
         hgl::mtl::MaterialPipelineConfig GetPipelineConfig(
-            hgl::vk::RenderPass* render_pass) const override;
+            hgl::render::vulkan::RenderPass* render_pass) const override;
         virtual MaterialDepthPrepassRole GetDepthPrepassRole(
-            hgl::vk::RenderPass *render_pass) const;
-        virtual hgl::vk::Pipeline *GetDepthPrepassPipeline(
-            hgl::vk::RenderPass *render_pass) const;
+            hgl::render::vulkan::RenderPass *render_pass) const;
+        virtual hgl::render::vulkan::Pipeline *GetDepthPrepassPipeline(
+            hgl::render::vulkan::RenderPass *render_pass) const;
         PipelineHandle GetBorrowedPipelineHandle() const { return pipeline_borrow.GetHandle(); }
         PipelineHandle GetBorrowedDepthPipelineHandle() const { return depth_pipeline_borrow.GetHandle(); }
-        virtual RenderPassHandle GetDepthPrepassPassHandle(vk::RenderPass *render_pass) const;
-        virtual hgl::vk::ShaderProgram *GetDepthPrepassProgram(
-            hgl::vk::RenderPass *render_pass) const;
+        virtual RenderPassHandle GetDepthPrepassPassHandle(::hgl::render::vulkan::RenderPass *render_pass) const;
+        virtual hgl::render::vulkan::ShaderProgram *GetDepthPrepassProgram(
+            hgl::render::vulkan::RenderPass *render_pass) const;
         virtual hgl::mtl::MaterialPipelineConfig GetDepthPrepassConfig(
-            hgl::vk::RenderPass *render_pass) const;
+            hgl::render::vulkan::RenderPass *render_pass) const;
 
         // Update world matrix from transform
         void UpdateWorldMatrix();

@@ -5,12 +5,12 @@
 #include <hgl/scene/ssbo/ClusterRows.h>
 #include <hgl/scene/ssbo/ClusterWorkItem.h>
 #include <hgl/type/ValueArray.h>
-#include <hgl/vk/CommandBuffer.h>
-#include <hgl/vk/VKSubmissionToken.h>
-#include <hgl/vk/VKSubmitResult.h>
+#include <hgl/render/vulkan/CommandBuffer.h>
+#include <hgl/render/vulkan/VKSubmissionToken.h>
+#include <hgl/render/vulkan/VKSubmitResult.h>
 
 #include <cstdint>
-#include <hgl/vk/VkFwd.h>
+#include <hgl/render/vulkan/VkFwd.h>
 
 namespace hgl::scene
 {
@@ -135,7 +135,7 @@ namespace hgl::ecs
         bool RunWaitPending(uint64_t timeout_ns);
 
         /// CPU 侧同规则生成（与 `cluster_work_item_gen.comp` 一一对应），用于对拍。
-        /// `base_rows` 是基址表的宿主镜像（`vk::ActiveRowPool::RowCPU` 那一侧），
+        /// `base_rows` 是基址表的宿主镜像（`::hgl::render::vulkan::ActiveRowPool::RowCPU` 那一侧），
         /// 与 GPU 读到的是同一份已上传数据 ⇒ 两侧只差求值顺序，不差数据。
         /// 只填 `count/overflow/rejected/emitted`（capacity 与 candidate_count 由调用方给定）。
         static bool BuildReference(const ClusterWorkItemGenInput &in,
@@ -174,23 +174,23 @@ namespace hgl::ecs
         /// Begin/End 与屏障由调用方负责，提交必须通过 StreamSubmit。
         /// §83.4：cmd 为引擎 compute 命令缓冲；本槽候选表 Read / 发射表 Write /
         /// 计数表 Write 一并登记进其用途集，提交后保活到完成证据到达。
-        bool StreamRecord(uint32_t slot, vk::CommandBuffer *cmd);
+        bool StreamRecord(uint32_t slot, ::hgl::render::vulkan::CommandBuffer *cmd);
 
         /// Submit exactly the command buffer recorded for this slot, binding real queue evidence.
-        /// §83.4：走 wrapper SubmitDetailed 绑定用途集并取 token，返回四态 vk::SubmitResult。
+        /// §83.4：走 wrapper SubmitDetailed 绑定用途集并取 token，返回四态 ::hgl::render::vulkan::SubmitResult。
         /// Submitted 才推进到 Submitted 态；Failed/Unknown（可能已下发）冻结槽（Submitted
         /// 态但 token 无效，Cancel/Prepare/Retire 全拒），绝不按未提交回滚；NotSubmitted
         /// 保持 Recording 供调用方安全 Cancel。
-        vk::SubmitResult StreamSubmit(uint32_t slot, vk::Queue &queue,
-                                         vk::CommandBuffer *cmd,
-                                         const vk::SemaphoreSubmit *waits, uint32_t wait_count,
-                                         const vk::SemaphoreSubmit *signals, uint32_t signal_count);
+        ::hgl::render::vulkan::SubmitResult StreamSubmit(uint32_t slot, ::hgl::render::vulkan::Queue &queue,
+                                         ::hgl::render::vulkan::CommandBuffer *cmd,
+                                         const ::hgl::render::vulkan::SemaphoreSubmit *waits, uint32_t wait_count,
+                                         const ::hgl::render::vulkan::SemaphoreSubmit *signals, uint32_t signal_count);
 
         /// Cancel an unsubmitted recording by resetting its command buffer.
         bool StreamCancel(uint32_t slot);
 
         /// Retire a submitted slot only with the original live queue and its completed fence.
-        bool StreamTryRetire(uint32_t slot, vk::Queue &queue);
+        bool StreamTryRetire(uint32_t slot, ::hgl::render::vulkan::Queue &queue);
 
         /// Recover a queue retained by StreamRun after a failed fence wait; timeout must be finite.
         bool StreamWaitOwned(uint32_t slot, uint64_t timeout_ns);
@@ -228,25 +228,25 @@ namespace hgl::ecs
     private:
         struct PendingRun
         {
-            vk::Queue *queue = nullptr;
-            vk::Buffer *candidate = nullptr;
-            vk::Buffer *emitted = nullptr;
-            vk::Buffer *count = nullptr;
+            ::hgl::render::vulkan::Queue *queue = nullptr;
+            ::hgl::render::vulkan::Buffer *candidate = nullptr;
+            ::hgl::render::vulkan::Buffer *emitted = nullptr;
+            ::hgl::render::vulkan::Buffer *count = nullptr;
             BufferHandle candidate_handle;
             BufferHandle emitted_handle;
             BufferHandle count_handle;
             // §83.4：引擎 compute 命令缓冲（自带用途集）。等待失败时由本结构持有所有权，
             // 直到 RunWaitPending 证明完成并 reset 后才释放，绝不在飞销毁。
-            vk::CommandBuffer *cmd = nullptr;
+            ::hgl::render::vulkan::CommandBuffer *cmd = nullptr;
         };
 
         /// 一个帧槽的常驻缓冲（宿主指针，本类持有所有权；分配量只增不减）
         struct StreamSlot
         {
             enum class State : uint8_t { Idle, Prepared, Recording, Submitted, Complete };
-            vk::Buffer *candidate = nullptr;
-            vk::Buffer *emitted = nullptr;
-            vk::Buffer *count = nullptr;
+            ::hgl::render::vulkan::Buffer *candidate = nullptr;
+            ::hgl::render::vulkan::Buffer *emitted = nullptr;
+            ::hgl::render::vulkan::Buffer *count = nullptr;
             BufferHandle candidate_handle;
             BufferHandle emitted_handle;
             BufferHandle count_handle;
@@ -259,13 +259,13 @@ namespace hgl::ecs
             bool prepared = false;
             State state = State::Idle;
             // §83.4：本槽当前录制到的引擎 compute 命令缓冲（非 owning，外部 CB 也走这里）。
-            vk::CommandBuffer *recorded_cmd = nullptr;
+            ::hgl::render::vulkan::CommandBuffer *recorded_cmd = nullptr;
             // StreamRun 自建 CB 的所有权落点：等待失败保留路径与成功后都由槽持有，
             // ReleaseSlot / StreamWaitOwned 负责释放；外部（example）CB 此字段恒空。
-            vk::CommandBuffer *owned_cmd = nullptr;
+            ::hgl::render::vulkan::CommandBuffer *owned_cmd = nullptr;
             /// C4-A：提交瞬间生成的不可变凭据；退役只认它，不再重新采样队列状态。
-            vk::GpuSubmissionToken token;
-            vk::Queue *owned_queue = nullptr;
+            ::hgl::render::vulkan::GpuSubmissionToken token;
+            ::hgl::render::vulkan::Queue *owned_queue = nullptr;
         };
 
         bool PrepareSlot(StreamSlot &s, const ClusterWorkItemGenInput &in, bool prefill_sentinel);
@@ -273,13 +273,13 @@ namespace hgl::ecs
 
         /// §4.2h：单派 x 维边界检查。`limit` 取不到（0）时**按不通过处理**——
         /// 宁可拒绝提交，也不能派一个可能被设备静默截断的 dispatch。
-        static bool CheckDispatchBound(vk::Device *device, uint32_t group_count_x,
+        static bool CheckDispatchBound(::hgl::render::vulkan::Device *device, uint32_t group_count_x,
                                        const char *&why);
 
     private:
         scene::GraphicsContext *context_ = nullptr;
         scene::BufferManager *buffer_manager_ = nullptr;
-        vk::ComputePipeline *pipeline_ = nullptr;   ///< cluster_work_item_gen.comp
+        ::hgl::render::vulkan::ComputePipeline *pipeline_ = nullptr;   ///< cluster_work_item_gen.comp
 
         /// 本体身份（建管线时取得）：派发前据此登记 Read 用途。
         PipelineHandle pipeline_handle_;

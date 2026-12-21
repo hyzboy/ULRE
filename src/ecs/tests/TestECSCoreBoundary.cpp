@@ -3,7 +3,7 @@
  *
  * 目的：把「Core 不依赖图形后端」从注释约定变成**可构建的证明**。
  * 本 TU 只包含 Core 层头文件、只链接 ULRE.ECS.Core：
- *   · 任何 Core 头重新引入 hgl/graph、hgl/vk 或 vulkan 头，都会在这里编不过；
+ *   · 任何 Core 头重新引入 hgl/graph、hgl/render/vulkan 或 vulkan 头，都会在这里编不过；
  *   · 任何 Core 实现把符号落到 Render 侧，都会在链接本可执行时失败。
  *
  * 新增文件请按分层口径归类（见 src/ecs/CMakeLists.txt 的清单说明），
@@ -26,7 +26,7 @@
 
 #include<hgl/log/Log.h>
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 namespace
 {

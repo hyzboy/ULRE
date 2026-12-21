@@ -1,12 +1,12 @@
 #include<hgl/scene/geo/VKGeometry.h>
-#include <hgl/vk/VkFwd.h>
+#include <hgl/render/vulkan/VkFwd.h>
 #include<hgl/scene/geo/GeometryBufferPool.h>
 #include<hgl/scene/geo/GeometryCreater.h>
 #include<hgl/mtl/MaterialResolver.h>
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/scene/ssbo/MaterialDataRows.h>
 #include<hgl/mtl/ScenePassProfileResolver.h>
-#include<hgl/vk/Device.h>
+#include<hgl/render/vulkan/Device.h>
 #include<hgl/color/Color.h>
 #include<hgl/scene/geo/InlineGeometry.h>
 #include<hgl/scene/core/GraphicsContext.h>
@@ -155,7 +155,7 @@ namespace
             if(!graphics_context)
                 return(false);
 
-            vk::Device *device=graphics_context->GetDevice();
+            ::hgl::render::vulkan::Device *device=graphics_context->GetDevice();
 
             if(!device)
                 return(false);
@@ -182,7 +182,7 @@ namespace
 
                 if(!gizmo_triangle.pool->Init(   HGL_SIZE_1MB,       //最大顶点数量
                                                 HGL_SIZE_1MB,       //最大索引数量
-                                                vk::IndexType::U32))    //索引类型
+                                                ::hgl::render::vulkan::IndexType::U32))    //索引类型
                     return(false);
             }
 
@@ -274,7 +274,7 @@ namespace
 
         graphics_context=gc;
 
-        vk::Device *device=graphics_context->GetDevice();
+        ::hgl::render::vulkan::Device *device=graphics_context->GetDevice();
         if(!device)
             return(false);
 

@@ -12,7 +12,7 @@
 #include<hgl/filesystem/FileSystem.h>
 #include<hgl/utf.h>
 #include<glm/gtc/matrix_transform.hpp>
-#include<hgl/vk/VKTexture.h>
+#include<hgl/render/vulkan/VKTexture.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/Logger.h>
 #include<hgl/type/Smart.h>
@@ -120,8 +120,8 @@ int main()
             ok = Check(snapshot->HasChannel(ImpostorChannel::ShadedColor)
                     && snapshot->HasChannel(ImpostorChannel::Depth)
                     && !snapshot->HasChannel(ImpostorChannel::BaseColor), "fixed snapshot channels") && ok;
-            vk::Texture2DArray *shaded = snapshot->GetChannelTexture(ImpostorChannel::ShadedColor);
-            vk::Texture2DArray *depth = snapshot->GetChannelTexture(ImpostorChannel::Depth);
+            ::hgl::render::vulkan::Texture2DArray *shaded = snapshot->GetChannelTexture(ImpostorChannel::ShadedColor);
+            ::hgl::render::vulkan::Texture2DArray *depth = snapshot->GetChannelTexture(ImpostorChannel::Depth);
             ok = Check(shaded && depth, "snapshot channel textures") && ok;
             if (shaded)
                 ok = Check(shaded->GetWidth() == 64u && shaded->GetHeight() == 64u && shaded->GetLayer() == 4u

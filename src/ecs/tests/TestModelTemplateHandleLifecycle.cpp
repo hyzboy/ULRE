@@ -18,13 +18,13 @@
 #include <hgl/scene/module/GlobalSSBOBufferRegistry.h>
 #include <hgl/scene/module/GraphModuleManager.h>
 #include <hgl/scene/asset/ModelTemplateManager.h>
-#include <hgl/vk/buffer/ActiveRowPool.h>
+#include <hgl/render/vulkan/buffer/ActiveRowPool.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 
 #include <type_traits>
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 using namespace hgl;
 using namespace hgl::ecs;

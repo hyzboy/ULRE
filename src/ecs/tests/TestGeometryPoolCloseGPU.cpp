@@ -24,15 +24,15 @@
 #include <hgl/ecs/core/Context.h>
 #include <hgl/scene/module/GeometryManager.h>
 #include <hgl/scene/geo/GeometryBufferPool.h>
-#include <hgl/vk/Device.h>
-#include <hgl/vk/VKSubmissionFaults.h>
+#include <hgl/render/vulkan/Device.h>
+#include <hgl/render/vulkan/VKSubmissionFaults.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 
 #include <cstdint>
 using namespace hgl::app;
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 
 

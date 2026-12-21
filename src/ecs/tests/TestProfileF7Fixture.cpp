@@ -5,7 +5,7 @@
 #include<hgl/ecs/components/CameraControlMode.h>
 #include<hgl/ecs/support/dynamic/DynamicMeshRenderPipeline.h>
 #include<hgl/scene/core/GraphicsContext.h>
-#include<hgl/vk/VKRenderTarget.h>
+#include<hgl/render/vulkan/VKRenderTarget.h>
 #include<hgl/world/assembly/OffscreenWorld.h>
 #include<hgl/math/Projection.h>
 #include<hgl/log/Log.h>
@@ -20,7 +20,7 @@ using namespace hgl::app;
 using namespace hgl::ecs;
 using namespace hgl::scene;
 using namespace hgl::world;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 namespace hp = hgl::profile;
 
 namespace hgl::ecs

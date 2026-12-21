@@ -37,15 +37,15 @@
 #include<hgl/ecs/systems/tick/InputSystem.h>
 #include<hgl/ecs/support/debug/ProfOverlaySystem.h>
 #include<hgl/scene/module/RenderTargetManager.h>
-#include<hgl/vk/Device.h>
-#include<hgl/vk/VKTexture.h>
-#include<hgl/vk/VKRenderTarget.h>
-#include<hgl/vk/VKRenderTargetSwapchain.h>
-#include<hgl/vk/VKTextureReadback.h>
-#include<hgl/vk/VKQueryProfiler.h>
-#include<hgl/vk/buffer/Buffer.h>
-#include<hgl/vk/buffer/DeviceMemory.h>
-#include<hgl/vk/buffer/detail/BufferLifecycleAccess.h>
+#include<hgl/render/vulkan/Device.h>
+#include<hgl/render/vulkan/VKTexture.h>
+#include<hgl/render/vulkan/VKRenderTarget.h>
+#include<hgl/render/vulkan/VKRenderTargetSwapchain.h>
+#include<hgl/render/vulkan/VKTextureReadback.h>
+#include<hgl/render/vulkan/VKQueryProfiler.h>
+#include<hgl/render/vulkan/buffer/Buffer.h>
+#include<hgl/render/vulkan/buffer/DeviceMemory.h>
+#include<hgl/render/vulkan/buffer/detail/BufferLifecycleAccess.h>
 #include<hgl/filesystem/FileSystem.h>
 #include<hgl/util/hash/FNV1a.h>
 #include<hgl/log/Log.h>
@@ -60,7 +60,7 @@
 using namespace hgl;
 using namespace hgl::app;
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 using namespace hgl::scene;
 using namespace hgl::scene::render;
 using namespace hgl::ecs;
@@ -705,8 +705,8 @@ class CardShadowSelfExclusionApp final : public ulre_example::ExampleAppBase
                 for (uint32_t layer = 1u; layer <= 2u; ++layer)
                 {
                     ++card_targets;
-                    vk::Texture2D *owner = targets->GetOwnerTexture(layer);
-                    vk::Texture2D *depth = targets->GetDepthTexture(layer);
+                    ::hgl::render::vulkan::Texture2D *owner = targets->GetOwnerTexture(layer);
+                    ::hgl::render::vulkan::Texture2D *depth = targets->GetDepthTexture(layer);
                     if (owner && owner->GetMemory())
                         card_bytes += owner->GetMemory()->GetSize();
                     if (depth && depth->GetMemory())

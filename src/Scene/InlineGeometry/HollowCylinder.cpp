@@ -2,8 +2,8 @@
 // GL to VK: swap Y/Z of position/normal/tangent/index
 
 #include<hgl/scene/geo/InlineGeometry.h>
-#include<hgl/vk/VertexAttribDataAccess.h>
-#include<hgl/vk/Device.h>
+#include<hgl/render/vulkan/VertexAttribDataAccess.h>
+#include<hgl/render/vulkan/Device.h>
 #include<hgl/scene/geo/GeometryCreater.h>
 #include<hgl/scene/geo/GeometryBuilder.h>
 #include <algorithm>
@@ -110,7 +110,7 @@ namespace hgl::scene::inline_geometry
         write_cap(-he, false);
 
         // Indices
-        const vk::IndexType it = pc->GetIndexType();
+        const ::hgl::render::vulkan::IndexType it = pc->GetIndexType();
 
         auto emit_wall_indices = [&](auto *ip, uint base, bool invert)
             {
@@ -156,7 +156,7 @@ namespace hgl::scene::inline_geometry
                 return ip;
             };
 
-        if(it==vk::IndexType::U16)
+        if(it==::hgl::render::vulkan::IndexType::U16)
         {
             auto im = pc->GetIndexAccessor<uint16>();
             uint16 *ip = im;
@@ -165,7 +165,7 @@ namespace hgl::scene::inline_geometry
             ip = emit_cap_indices(ip, cap_top_start, true);
             ip = emit_cap_indices(ip, cap_bottom_start, false);
         }
-        else if(it==vk::IndexType::U32)
+        else if(it==::hgl::render::vulkan::IndexType::U32)
         {
             auto im = pc->GetIndexAccessor<uint32>();
             uint32 *ip = im;
@@ -174,7 +174,7 @@ namespace hgl::scene::inline_geometry
             ip = emit_cap_indices(ip, cap_top_start, true);
             ip = emit_cap_indices(ip, cap_bottom_start, false);
         }
-        else if(it==vk::IndexType::U8)
+        else if(it==::hgl::render::vulkan::IndexType::U8)
         {
             auto im = pc->GetIndexAccessor<uint8>();
             uint8 *ip = im;

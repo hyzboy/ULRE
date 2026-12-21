@@ -33,7 +33,7 @@
 #include<hgl/ecs/components/CameraControlMode.h>
 #include<hgl/ecs/systems/tick/CameraSystem.h>
 
-#include<hgl/vk/VKRenderTargetSwapchain.h>
+#include<hgl/render/vulkan/VKRenderTargetSwapchain.h>
 #include "../Shared/ExampleAppBase.h"
 
 #include <cstdlib>
@@ -42,7 +42,7 @@
 #include<glm/gtc/quaternion.hpp>
 using namespace hgl::app;
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 using namespace hgl::mtl;
 
 

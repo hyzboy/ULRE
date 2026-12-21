@@ -21,14 +21,14 @@
 //
 // 运行：`TestDeferredRetirementGPU`，退出码 0 = 通过或跳过。
 
-#include<hgl/vk/Instance.h>
-#include<hgl/vk/DeviceCreator.h>
-#include<hgl/vk/Device.h>
-#include<hgl/vk/Queue.h>
-#include<hgl/vk/VKSubmitResult.h>
-#include<hgl/vk/CommandBuffer.h>
-#include<hgl/vk/DeferredRetirementQueue.h>
-#include<hgl/vk/DeviceQueueCompletionOracle.h>
+#include<hgl/render/vulkan/Instance.h>
+#include<hgl/render/vulkan/DeviceCreator.h>
+#include<hgl/render/vulkan/Device.h>
+#include<hgl/render/vulkan/Queue.h>
+#include<hgl/render/vulkan/VKSubmitResult.h>
+#include<hgl/render/vulkan/CommandBuffer.h>
+#include<hgl/render/vulkan/DeferredRetirementQueue.h>
+#include<hgl/render/vulkan/DeviceQueueCompletionOracle.h>
 #include<hgl/platform/Window.h>
 
 #include"TestVKValidationCount.h"
@@ -38,7 +38,7 @@
 
 #include<cstdint>
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 
 

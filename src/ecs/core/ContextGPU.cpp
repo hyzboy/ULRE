@@ -9,10 +9,10 @@
 #include <hgl/scene/module/EnvironmentManager.h>
 #include <hgl/scene/ubo/WorldAddresses.h>
 #include <hgl/scene/ssbo/MeshletWorkItem.h>
-#include <hgl/vk/Device.h>
-#include <hgl/vk/VKRenderTarget.h>
-#include <hgl/vk/buffer/StructView.h>
-#include <hgl/vk/buffer/Buffer.h>
+#include <hgl/render/vulkan/Device.h>
+#include <hgl/render/vulkan/VKRenderTarget.h>
+#include <hgl/render/vulkan/buffer/StructView.h>
+#include <hgl/render/vulkan/buffer/Buffer.h>
 #include <hgl/log/Log.h>
 #include <cstring>
 #include <cstdio>

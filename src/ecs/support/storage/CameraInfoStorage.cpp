@@ -1,6 +1,6 @@
 #include <hgl/ecs/support/storage/CameraInfoStorage.h>
 
-#include <hgl/vk/Device.h>
+#include <hgl/render/vulkan/Device.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>
 
@@ -11,7 +11,7 @@
 
 namespace hgl::ecs
 {
-    bool CameraInfoStorage::Create(vk::Device *device, const std::string &world_name)
+    bool CameraInfoStorage::Create(::hgl::render::vulkan::Device *device, const std::string &world_name)
     {
         if (pool.GetBuffer())
             return true;   // 已建

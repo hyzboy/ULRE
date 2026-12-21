@@ -2,7 +2,7 @@
 #include <hgl/scene/module/GlobalSSBOBufferRegistry.h>
 #include <hgl/scene/ssbo/ModelTemplateRows.h>
 #if ULRE_ENABLE_DEBUG_BRIDGE
-#include <hgl/vk/RenderHealthLedger.h>
+#include <hgl/render/vulkan/RenderHealthLedger.h>
 #endif
 
 namespace hgl::ecs
@@ -88,7 +88,7 @@ namespace hgl::ecs
         if (out_vram_reads)
             *out_vram_reads += reads;
 #if ULRE_ENABLE_DEBUG_BRIDGE
-        vk::RenderHealthLedger::ReportVRAMReadback("BatchPhase", reads, "TemplateFactCache ModelPartRow PCIe read");
+        ::hgl::render::vulkan::RenderHealthLedger::ReportVRAMReadback("BatchPhase", reads, "TemplateFactCache ModelPartRow PCIe read");
 #endif
 
         Facts &slot = facts[template_id];

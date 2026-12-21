@@ -32,9 +32,9 @@
 #include<hgl/world/assembly/OffscreenWorld.h>
 #include<hgl/math/Random.h>
 #include<hgl/util/hash/FNV1a.h>
-#include<hgl/vk/VKRenderTarget.h>
-#include<hgl/vk/VKRenderTargetSwapchain.h>
-#include<hgl/vk/VKTextureReadback.h>
+#include<hgl/render/vulkan/VKRenderTarget.h>
+#include<hgl/render/vulkan/VKRenderTargetSwapchain.h>
+#include<hgl/render/vulkan/VKTextureReadback.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/Logger.h>
 #include<hgl/type/Smart.h>
@@ -50,7 +50,7 @@ using namespace hgl;
 using namespace hgl::app;
 using namespace hgl::ecs;
 using namespace hgl::scene;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 using namespace hgl::world;
 
 namespace
@@ -649,7 +649,7 @@ int main()
             {
                 if (!windows[i].offscreen)
                     continue;
-                vk::Queue *queue = windows[i].offscreen->GetRenderTarget()->GetQueue();
+                ::hgl::render::vulkan::Queue *queue = windows[i].offscreen->GetRenderTarget()->GetQueue();
                 AnsiString reason;
                 if (!windows[i].Release(reason))
                 {

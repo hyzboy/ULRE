@@ -73,7 +73,7 @@ namespace
 
         Check(Contains(pipeline_cpp, "BufferRangePool") && Contains(pipeline_cpp, "range_pool_.Init")
            && Contains(pipeline_cpp, "lease.Commit(range)"), "SMC-2 immutable BufferRangePool-backed spline ranges");
-        Check(Contains(pipeline_cpp, "BindBda(cmd, vk::ResourceUsage::Read")
+        Check(Contains(pipeline_cpp, "BindBda(cmd, ::hgl::render::vulkan::ResourceUsage::Read")
            && Contains(pipeline_cpp, "RangeUseIsRetired"), "SMC-2 GPU use evidence gates range retirement");
         Check(Contains(pipeline_h, "CreateSourceMesh(EntityID source_entity_id,")
            && Contains(pipeline_cpp, "source->entity_id = source_entity_id")

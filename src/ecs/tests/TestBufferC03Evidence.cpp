@@ -11,17 +11,17 @@
 
 #include <hgl/scene/mesh/Primitive.h>
 #include <hgl/scene/mesh/GeometryDataBuffer.h>
-#include <hgl/vk/buffer/IndexBuffer.h>
-#include <hgl/vk/buffer/BufferOwner.h>
-#include <hgl/vk/GeometryBufferAllocator.h>
-#include <hgl/vk/DeferredRetirementQueue.h>
-#include <hgl/vk/ResourceRetirementRing.h>
-#include <hgl/vk/ResourceUseIndex.h>
-#include <hgl/vk/VKResourceUseSet.h>
-#include <hgl/vk/ResourceVersionGroup.h>
-#include <hgl/vk/DeviceRuntimeState.h>
-#include <hgl/vk/VKSubmissionTracker.h>
-#include <hgl/vk/Device.h>
+#include <hgl/render/vulkan/buffer/IndexBuffer.h>
+#include <hgl/render/vulkan/buffer/BufferOwner.h>
+#include <hgl/render/vulkan/GeometryBufferAllocator.h>
+#include <hgl/render/vulkan/DeferredRetirementQueue.h>
+#include <hgl/render/vulkan/ResourceRetirementRing.h>
+#include <hgl/render/vulkan/ResourceUseIndex.h>
+#include <hgl/render/vulkan/VKResourceUseSet.h>
+#include <hgl/render/vulkan/ResourceVersionGroup.h>
+#include <hgl/render/vulkan/DeviceRuntimeState.h>
+#include <hgl/render/vulkan/VKSubmissionTracker.h>
+#include <hgl/render/vulkan/Device.h>
 #include <hgl/time/Time.h>
 #include <hgl/scene/core/BufferLifecycleBook.h>
 #include <hgl/scene/module/BufferManager.h>
@@ -35,7 +35,7 @@
 #include "TestThreadTeardown.h"
 #include <hgl/time/Time.h>
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 
 
@@ -44,7 +44,7 @@ using hgl::test::StopThreadOrExit;
 using hgl::test::WaitThreadOrExit;
 using namespace hgl::scene;
 
-namespace hgl::vk
+namespace hgl::render::vulkan
 {
     /// 借用 `Device` 的友元声明取得私有构造；只存在于测试编译单元。
     struct VulkanDeviceTestAccess

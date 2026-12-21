@@ -8,7 +8,7 @@
 #include<memory>
 #include<hgl/scene/asset/PrimitiveAsset.h>
 #include<hgl/math/geometry/BoundingVolumes.h>
-#include<hgl/vk/VKShaderProgram.h>
+#include<hgl/render/vulkan/VKShaderProgram.h>
 #include<hgl/Macro.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>

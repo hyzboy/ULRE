@@ -102,8 +102,8 @@ namespace hgl::scene
             return false;
 
         // 租约在本函数作用域内持有：查询期间索引不会被并发销毁。
-        vk::ResourceUseIndexAccess index_access = use_index_provider(use_index_user);
-        vk::ResourceUseIndex *const index = index_access.Get();
+        ::hgl::render::vulkan::ResourceUseIndexAccess index_access = use_index_provider(use_index_user);
+        ::hgl::render::vulkan::ResourceUseIndex *const index = index_access.Get();
 
         if (!index)
             return false;   // 门未接线/索引不可用 ⇒ 保持接线前行为，不声称有证据
@@ -113,22 +113,22 @@ namespace hgl::scene
         if (!asset)
             return false;
 
-        vk::Texture *const texture = asset->GetTexture();
+        ::hgl::render::vulkan::Texture *const texture = asset->GetTexture();
 
         if (!texture || !texture->HasHandle())
             return false;   // 尚未驻留或没有本体身份：没有可查询的证据
 
-        const vk::ResourceIdentity identity = vk::MakeResourceIdentity(texture->GetHandle());
+        const ::hgl::render::vulkan::ResourceIdentity identity = ::hgl::render::vulkan::MakeResourceIdentity(texture->GetHandle());
 
-        if (!vk::IsUsableResourceIdentity(identity))
+        if (!::hgl::render::vulkan::IsUsableResourceIdentity(identity))
             return false;
 
-        vk::UseIndexReport report;
+        ::hgl::render::vulkan::UseIndexReport report;
 
         switch (index->Query(identity, report))
         {
-            case vk::UseIndexVerdict::Pending:      // 仍有在飞/未没收的用途
-            case vk::UseIndexVerdict::Unknown:      // 不可判定
+            case ::hgl::render::vulkan::UseIndexVerdict::Pending:      // 仍有在飞/未没收的用途
+            case ::hgl::render::vulkan::UseIndexVerdict::Unknown:      // 不可判定
                 return true;
 
             default:                            // Complete / Empty / Unindexed
@@ -171,10 +171,10 @@ namespace hgl::scene
         return true;
     }
 
-    bool TextureAssetTable::RetireTextureAsset(const TextureHandle handle, const vk::GpuSubmissionToken &token,
+    bool TextureAssetTable::RetireTextureAsset(const TextureHandle handle, const ::hgl::render::vulkan::GpuSubmissionToken &token,
                                                const char *reason)
     {
-        using TextureRetireRing = vk::ResourceRetirementRing<TextureAssetTag, TextureAsset>;
+        using TextureRetireRing = ::hgl::render::vulkan::ResourceRetirementRing<TextureAssetTag, TextureAsset>;
 
         TextureAsset *asset = ResolveAsset(handle);
 
@@ -253,7 +253,7 @@ namespace hgl::scene
     bool TextureAssetTable::RetireTextureAssetOnQuiesce(const TextureHandle handle, const bool quiesce_proven,
                                                         const char *reason)
     {
-        using TextureRetireRing = vk::ResourceRetirementRing<TextureAssetTag, TextureAsset>;
+        using TextureRetireRing = ::hgl::render::vulkan::ResourceRetirementRing<TextureAssetTag, TextureAsset>;
 
         if (!quiesce_proven)
             return false;
@@ -307,7 +307,7 @@ namespace hgl::scene
         return true;
     }
 
-    int TextureAssetTable::PumpTextureRetirement(const vk::SubmissionCompletionOracle *oracle)
+    int TextureAssetTable::PumpTextureRetirement(const ::hgl::render::vulkan::SubmissionCompletionOracle *oracle)
     {
         // PumpEnqueued 而非 Pump：本表另有独立 CPU 收割者 ReleaseAll()，
         // Pump 会吞下整个 pending_released，无匹配 waiting 者永久泄漏。
@@ -737,11 +737,11 @@ namespace hgl::scene
 
             if (rtm)
             {
-                vk::IRenderTarget *rt=rtm->Find(ToRenderTargetName(target));
+                ::hgl::render::vulkan::IRenderTarget *rt=rtm->Find(ToRenderTargetName(target));
 
                 if (rt)
                 {
-                    vk::Texture2D *tex=ResolveRenderTargetAttachment(rt, att);
+                    ::hgl::render::vulkan::Texture2D *tex=ResolveRenderTargetAttachment(rt, att);
 
                     if (tex)
                         asset->BindRenderTargetTexture(tex);
@@ -760,7 +760,7 @@ namespace hgl::scene
         return(handle);
     }
 
-    TextureHandle TextureAssetTable::WrapTexture(vk::Texture *texture)
+    TextureHandle TextureAssetTable::WrapTexture(::hgl::render::vulkan::Texture *texture)
     {
         if (!texture)
         {
@@ -787,7 +787,7 @@ namespace hgl::scene
         return(handle);
     }
 
-    int TextureAssetTable::BindRenderTarget(const OSString &target, vk::Texture *texture, const OSString &attachment)
+    int TextureAssetTable::BindRenderTarget(const OSString &target, ::hgl::render::vulkan::Texture *texture, const OSString &attachment)
     {
         if (target.IsEmpty() || !texture)
             return(0);

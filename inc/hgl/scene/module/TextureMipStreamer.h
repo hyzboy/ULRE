@@ -8,7 +8,7 @@
 #include <hgl/type/ValueArray.h>
 #include <hgl/type/UnorderedMap.h>
 
-namespace hgl::vk { class BindlessTextureManager; }
+namespace hgl::render::vulkan { class BindlessTextureManager; }
 
 namespace hgl::scene
 {
@@ -76,7 +76,7 @@ namespace hgl::scene
         struct Op;
         struct Route;
         TextureManager *manager = nullptr;
-        vk::BindlessTextureManager *bindless = nullptr;
+        ::hgl::render::vulkan::BindlessTextureManager *bindless = nullptr;
         TextureMipStreamBudget budget;
         ValueArray<Op *> operations;
         ValueArray<Route *> routes;
@@ -117,7 +117,7 @@ namespace hgl::scene
 
         void SetBudget(const TextureMipStreamBudget &value) { budget = value; }
         const TextureMipStreamBudget &GetBudget() const { return budget; }
-        void SetBindless(vk::BindlessTextureManager *value) { bindless = value; }
+        void SetBindless(::hgl::render::vulkan::BindlessTextureManager *value) { bindless = value; }
 
         /// 当前需求：desired_dimension 会被裁剪到预计算分配上限，不改变分配。
         bool SetDemand(const hgl::TextureHandle &handle, uint32 desired_dimension, bool active = true);

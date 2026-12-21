@@ -1,13 +1,13 @@
 #include<hgl/scene/impostor/ImpostorExport.h>
 
 #include<hgl/scene/core/GraphicsContext.h>
-#include<hgl/vk/Device.h>
-#include<hgl/vk/CommandBuffer.h>
-#include<hgl/vk/VKTexture.h>
-#include<hgl/vk/Format.h>
-#include<hgl/vk/buffer/Buffer.h>
-#include<hgl/vk/buffer/detail/BufferLifecycleAccess.h>
-#include<hgl/vk/Queue.h>
+#include<hgl/render/vulkan/Device.h>
+#include<hgl/render/vulkan/CommandBuffer.h>
+#include<hgl/render/vulkan/VKTexture.h>
+#include<hgl/render/vulkan/Format.h>
+#include<hgl/render/vulkan/buffer/Buffer.h>
+#include<hgl/render/vulkan/buffer/detail/BufferLifecycleAccess.h>
+#include<hgl/render/vulkan/Queue.h>
 #include<hgl/filesystem/FileSystem.h>
 #include<hgl/filesystem/Filename.h>
 #include<hgl/io/FileOutputStream.h>
@@ -1113,11 +1113,11 @@ namespace hgl::scene::impostor
         capture.model_uri = snapshot.spec.model_uri;
         capture.resolved_model_path = snapshot.resolved_model_path;
 
-        vk::Device *device = gc->GetDevice();
-        AutoDelete<vk::ComputeCmdBuffer> cmd(
-            device->CreateComputeCommandBuffer(vk::ObjectNameBuilder("ImpostorSnapshotExportCmd")));
-        AutoDelete<vk::Queue> queue(
-            device->CreateQueue(vk::ObjectNameBuilder("ImpostorSnapshotExportQueue"), 1u));
+        ::hgl::render::vulkan::Device *device = gc->GetDevice();
+        AutoDelete<::hgl::render::vulkan::ComputeCmdBuffer> cmd(
+            device->CreateComputeCommandBuffer(::hgl::render::vulkan::ObjectNameBuilder("ImpostorSnapshotExportCmd")));
+        AutoDelete<::hgl::render::vulkan::Queue> queue(
+            device->CreateQueue(::hgl::render::vulkan::ObjectNameBuilder("ImpostorSnapshotExportQueue"), 1u));
         if (!cmd || !queue)
         {
             out.reason = ImpostorExportReason::IoFailed;
@@ -1138,13 +1138,13 @@ namespace hgl::scene::impostor
             return false;
         }
         const VkDeviceSize max_layer_bytes = static_cast<VkDeviceSize>(w) * h * 4ull;
-        vk::BufferAutoDelete<vk::Buffer> staging(device->CreateBuffer(
-            vk::ObjectNameBuilder("ImpostorSnapshotExportStaging"),
+        ::hgl::render::vulkan::BufferAutoDelete<::hgl::render::vulkan::Buffer> staging(device->CreateBuffer(
+            ::hgl::render::vulkan::ObjectNameBuilder("ImpostorSnapshotExportStaging"),
             VK_BUFFER_USAGE_TRANSFER_DST_BIT,
             max_layer_bytes,
             max_layer_bytes,
             nullptr,
-            vk::BufferAllocPolicy::Readback));
+            ::hgl::render::vulkan::BufferAllocPolicy::Readback));
         if (!staging)
         {
             out.reason = ImpostorExportReason::IoFailed;
@@ -1165,7 +1165,7 @@ namespace hgl::scene::impostor
         {
             if (!snapshot.HasChannel(ch))
                 continue;
-            vk::Texture2DArray *tex = snapshot.GetChannelTexture(ch);
+            ::hgl::render::vulkan::Texture2DArray *tex = snapshot.GetChannelTexture(ch);
             if (!tex || (tex->GetUsage() & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) == 0u)
             {
                 out.reason = ImpostorExportReason::InvalidInput;
@@ -1239,7 +1239,7 @@ namespace hgl::scene::impostor
                     out.message = "failed to end readback command buffer";
                     return false;
                 }
-                vk::GpuSubmissionToken token{};
+                ::hgl::render::vulkan::GpuSubmissionToken token{};
                 if (!queue->Submit(cmd, nullptr, 0, nullptr, 0, &token)
                  || !queue->WaitLastSubmitFence())
                 {

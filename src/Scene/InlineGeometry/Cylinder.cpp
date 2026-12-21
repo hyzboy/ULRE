@@ -91,9 +91,9 @@ namespace hgl::scene::inline_geometry
 
         // Generate indices using new IndexGenerator
         {
-            const vk::IndexType index_type=pc->GetIndexType();
+            const ::hgl::render::vulkan::IndexType index_type=pc->GetIndexType();
 
-            if (index_type == vk::IndexType::U32) IndexGenerator::CreateCylinderIndices<uint32>(pc,cci->numberSlices);else
+            if (index_type == ::hgl::render::vulkan::IndexType::U32) IndexGenerator::CreateCylinderIndices<uint32>(pc,cci->numberSlices);else
                 return(nullptr);
         }
 

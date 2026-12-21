@@ -11,11 +11,11 @@
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/scene/impostor/ImpostorJob.h>
 #include<hgl/scene/render/shadow/CascadedShadowController.h>
-#include<hgl/vk/VKRenderTarget.h>
-#include<hgl/vk/VKTextureReadback.h>
-#include<hgl/vk/buffer/Buffer.h>
-#include<hgl/vk/buffer/detail/BufferLifecycleAccess.h>
-#include<hgl/vk/Device.h>
+#include<hgl/render/vulkan/VKRenderTarget.h>
+#include<hgl/render/vulkan/VKTextureReadback.h>
+#include<hgl/render/vulkan/buffer/Buffer.h>
+#include<hgl/render/vulkan/buffer/detail/BufferLifecycleAccess.h>
+#include<hgl/render/vulkan/Device.h>
 #include<hgl/type/RectScope.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/Logger.h>
@@ -29,7 +29,7 @@ using namespace hgl::app;
 using namespace hgl::ecs;
 using namespace hgl::scene;
 using namespace hgl::scene::impostor;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 namespace
 {

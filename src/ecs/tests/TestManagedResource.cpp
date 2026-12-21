@@ -33,12 +33,12 @@
 #include <hgl/core/ManagedResource.h>
 #include <hgl/core/GenerationalSlotMap.h>
 #include <hgl/core/ResourceDomain.h>
-#include <hgl/vk/DeferredRetirementQueue.h>
-#include <hgl/vk/ResourceRetirementRing.h>
+#include <hgl/render/vulkan/DeferredRetirementQueue.h>
+#include <hgl/render/vulkan/ResourceRetirementRing.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 
 

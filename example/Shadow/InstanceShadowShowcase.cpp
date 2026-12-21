@@ -50,10 +50,10 @@
 #include<hgl/ecs/systems/render/light_shadow/LightSystem.h>
 #include<hgl/ecs/systems/render/light_shadow/MainLightShadowSystem.h>
 #include<hgl/ecs/systems/tick/InputSystem.h>
-#include<hgl/vk/Device.h>
-#include<hgl/vk/VKTexture.h>
-#include<hgl/vk/buffer/Buffer.h>
-#include<hgl/vk/buffer/detail/BufferLifecycleAccess.h>
+#include<hgl/render/vulkan/Device.h>
+#include<hgl/render/vulkan/VKTexture.h>
+#include<hgl/render/vulkan/buffer/Buffer.h>
+#include<hgl/render/vulkan/buffer/detail/BufferLifecycleAccess.h>
 #include<hgl/color/Color.h>
 #include<hgl/log/Log.h>
 #include<hgl/type/ValueArray.h>
@@ -67,7 +67,7 @@
 using namespace hgl;
 using namespace hgl::app;
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 using namespace hgl::scene;
 using namespace hgl::ecs;
 
@@ -339,10 +339,10 @@ class InstanceShadowShowcaseApp final : public ulre_example::ExampleAppBase
             }
         }
 
-        vk::Buffer *upload = GetDevice()->CreateSSBO(
+        ::hgl::render::vulkan::Buffer *upload = GetDevice()->CreateSSBO(
             AnsiString("ISSMaskUpload"), static_cast<VkDeviceSize>(pixels.GetCount()),
-            pixels.GetData(), vk::BufferAllocPolicy::Auto, vk::SharingMode::Exclusive,
-            vk::BufferUpdateClass::Default);
+            pixels.GetData(), ::hgl::render::vulkan::BufferAllocPolicy::Auto, ::hgl::render::vulkan::SharingMode::Exclusive,
+            ::hgl::render::vulkan::BufferUpdateClass::Default);
         if (!upload)
             return false;
 
@@ -350,7 +350,7 @@ class InstanceShadowShowcaseApp final : public ulre_example::ExampleAppBase
         scope.Width = kMaskSize;
         scope.Height = kMaskSize;
         const bool changed = tex_manager->ChangeTexture2DArray(mask_array, upload, scope, layer, 1u);
-        vk::BufferLifecycleAccess::Destroy(upload);
+        ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(upload);
         return changed;
     }
 

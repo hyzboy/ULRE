@@ -35,7 +35,7 @@
  */
 
 #include <hgl/scene/core/GraphicsContext.h>
-#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
+#include <hgl/render/vulkan/buffer/detail/BufferLifecycleAccess.h>
 #include <hgl/scene/module/RenderPassManager.h>
 #include <hgl/scene/module/ShaderProgramManager.h>
 #include <hgl/ecs/support/material/MaterialRuntimePipelineTable.h>
@@ -57,31 +57,31 @@
 #include <hgl/type/Smart.h>
 #include <hgl/type/ManagedArray.h>
 #include <hgl/type/String.h>
-#include <hgl/vk/DeferredRetirementQueue.h>
-#include <hgl/vk/DeviceQueueCompletionOracle.h>
-#include <hgl/vk/CommandBuffer.h>
-#include <hgl/vk/ResourceUseIndex.h>
-#include <hgl/vk/VKResourceUseSet.h>
-#include <hgl/vk/DeviceRuntimeState.h>
-#include <hgl/vk/Device.h>
-#include <hgl/vk/DeviceCreator.h>
-#include <hgl/vk/Instance.h>
-#include <hgl/vk/VKObjectNameBuilder.h>
-#include <hgl/vk/Queue.h>
-#include <hgl/vk/VKRenderPass.h>
-#include <hgl/vk/VKRenderAttachmentInfo.h>
-#include <hgl/vk/VKSubmissionFaults.h>
-#include <hgl/vk/VKSubmissionToken.h>
-#include <hgl/vk/VKSubmissionTracker.h>
-#include <hgl/vk/VKSubmitResult.h>
-#include <hgl/vk/buffer/GPUBuffer.h>
-#include <hgl/vk/buffer/Buffer.h>
+#include <hgl/render/vulkan/DeferredRetirementQueue.h>
+#include <hgl/render/vulkan/DeviceQueueCompletionOracle.h>
+#include <hgl/render/vulkan/CommandBuffer.h>
+#include <hgl/render/vulkan/ResourceUseIndex.h>
+#include <hgl/render/vulkan/VKResourceUseSet.h>
+#include <hgl/render/vulkan/DeviceRuntimeState.h>
+#include <hgl/render/vulkan/Device.h>
+#include <hgl/render/vulkan/DeviceCreator.h>
+#include <hgl/render/vulkan/Instance.h>
+#include <hgl/render/vulkan/VKObjectNameBuilder.h>
+#include <hgl/render/vulkan/Queue.h>
+#include <hgl/render/vulkan/VKRenderPass.h>
+#include <hgl/render/vulkan/VKRenderAttachmentInfo.h>
+#include <hgl/render/vulkan/VKSubmissionFaults.h>
+#include <hgl/render/vulkan/VKSubmissionToken.h>
+#include <hgl/render/vulkan/VKSubmissionTracker.h>
+#include <hgl/render/vulkan/VKSubmitResult.h>
+#include <hgl/render/vulkan/buffer/GPUBuffer.h>
+#include <hgl/render/vulkan/buffer/Buffer.h>
 
 #include "TestVKValidationCount.h"
 
 #include<hgl/mtl/MtlIncludes.h>
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 
 
@@ -238,7 +238,7 @@ namespace
         Window                                          *win        = nullptr;
         Instance                                  *inst       = nullptr;
         Device                                    *device     = nullptr;
-        hgl::vk::Queue                                     *obs_queue  = nullptr;
+        hgl::render::vulkan::Queue                                     *obs_queue  = nullptr;
         vk_validation_test::ValidationCountOut          *validation = nullptr;
         uint32_t                                         validation_errors = 0;
 
@@ -311,7 +311,7 @@ namespace
         }
     };
 
-    bool WaitProven(hgl::vk::Queue &queue, const GpuSubmissionToken &token)
+    bool WaitProven(hgl::render::vulkan::Queue &queue, const GpuSubmissionToken &token)
     {
         if (!token.IsValid())
             return false;

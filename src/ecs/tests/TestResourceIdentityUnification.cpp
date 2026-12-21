@@ -1,5 +1,5 @@
 /**
- * TestResourceIdentityUnification —— 资源身份统一的**行为**验收（纯 CPU，链接 ULRE.Vulkan）。
+ * TestResourceIdentityUnification —— 资源身份统一的**行为**验收（纯 CPU，链接 ULRE.Render.Vulkan）。
  *
  * 背景（见 doc/resource-identity-unification-handoff.md）：
  *   buffer 对象序号、纹理 unique_id、同步注册表描述 id 曾各自从 1 起号，而旧键只比较
@@ -13,12 +13,12 @@
  *   5 附件身份   —— 只有登记过本体句柄的纹理才交出可用身份。
  */
 
-#include<hgl/vk/VKFrameSubmission.h>
-#include<hgl/vk/VKResourceUseSet.h>
-#include<hgl/vk/SyncResourceRegistry.h>
-#include<hgl/vk/SyncResourceHandleMapping.h>
-#include<hgl/vk/VKRenderTarget.h>
-#include<hgl/vk/VKTexture.h>
+#include<hgl/render/vulkan/VKFrameSubmission.h>
+#include<hgl/render/vulkan/VKResourceUseSet.h>
+#include<hgl/render/vulkan/SyncResourceRegistry.h>
+#include<hgl/render/vulkan/SyncResourceHandleMapping.h>
+#include<hgl/render/vulkan/VKRenderTarget.h>
+#include<hgl/render/vulkan/VKTexture.h>
 #include<hgl/core/ResourceDomain.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/Logger.h>
@@ -29,7 +29,7 @@ using namespace hgl::render;
 
 using namespace hgl;
 using namespace hgl::scene;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 namespace
 {
@@ -322,9 +322,9 @@ namespace
 
         const Probe probes[] =
         {
-            {OS_TEXT("inc/hgl/vk/VKFrameSubmission.h"),"struct ResourceKey","帧事务不得再有旧双字段键"},
-            {OS_TEXT("inc/hgl/vk/VKRenderTarget.h"),"MakeAttachmentResourceKey","附件不得再导出旧键构造"},
-            {OS_TEXT("inc/hgl/vk/buffer/BufferOwner.h"),"ResourceKey       GetResource","BufferOwner 不得再交出旧键"},
+            {OS_TEXT("inc/hgl/render/vulkan/VKFrameSubmission.h"),"struct ResourceKey","帧事务不得再有旧双字段键"},
+            {OS_TEXT("inc/hgl/render/vulkan/VKRenderTarget.h"),"MakeAttachmentResourceKey","附件不得再导出旧键构造"},
+            {OS_TEXT("inc/hgl/render/vulkan/buffer/BufferOwner.h"),"ResourceKey       GetResource","BufferOwner 不得再交出旧键"},
         };
 
         for(const Probe &probe:probes)

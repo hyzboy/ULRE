@@ -13,9 +13,9 @@
 #include <hgl/core/ProfileFrameStore.h>
 #include <hgl/core/ProfilePolicy.h>
 #include <hgl/ecs/support/render/RenderProfileRuntime.h>
-#include <hgl/vk/DeviceRuntimeState.h>
-#include <hgl/vk/ResourceUseIndex.h>
-#include <hgl/vk/VKFrameSubmission.h>
+#include <hgl/render/vulkan/DeviceRuntimeState.h>
+#include <hgl/render/vulkan/ResourceUseIndex.h>
+#include <hgl/render/vulkan/VKFrameSubmission.h>
 #include <hgl/ecs/core/Context.h>
 #include <hgl/ecs/core/DefaultSystems.h>
 #include <hgl/ecs/core/entity/Entity.h>
@@ -23,9 +23,9 @@
 #include <hgl/ecs/components/CameraControlMode.h>
 #include <hgl/ecs/support/dynamic/DynamicMeshRenderPipeline.h>
 #include <hgl/scene/core/GraphicsContext.h>
-#include <hgl/vk/VKRenderTarget.h>
-#include <hgl/vk/Device.h>
-#include <hgl/vk/PhysicalDevice.h>
+#include <hgl/render/vulkan/VKRenderTarget.h>
+#include <hgl/render/vulkan/Device.h>
+#include <hgl/render/vulkan/PhysicalDevice.h>
 #include <hgl/world/assembly/OffscreenWorld.h>
 #include <hgl/math/Projection.h>
 #include <hgl/time/Time.h>
@@ -35,7 +35,7 @@
 #include <hgl/type/String.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/filesystem/FileSystem.h>
-#include <hgl/vk/VKTextureReadback.h>
+#include <hgl/render/vulkan/VKTextureReadback.h>
 #include <hgl/util/hash/FNV1a.h>
 #include <hgl/io/FileOutputStream.h>
 
@@ -55,7 +55,7 @@ using namespace hgl::app;
 using namespace hgl::ecs;
 using namespace hgl::scene;
 using namespace hgl::world;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 using namespace hgl::profile;
 
 namespace hgl::ecs
@@ -98,7 +98,7 @@ namespace
         bool valid = false;
     };
 
-    struct F7ValidationSink final : public vk::VKDebugOut
+    struct F7ValidationSink final : public ::hgl::render::vulkan::VKDebugOut
     {
         uint32_t *errors = nullptr;
         uint32_t *callbacks = nullptr;
@@ -338,14 +338,14 @@ namespace
             IndexCounters out;
             if (!graphics)
                 return out;
-            vk::DeviceRuntimeState *attr = graphics->GetDevAttr();
+            ::hgl::render::vulkan::DeviceRuntimeState *attr = graphics->GetDevAttr();
             if (!attr)
                 return out;
-            vk::ResourceUseIndexAccess access = attr->AcquireUseIndexForRetirement();
-            vk::ResourceUseIndex *index = access.Get();
+            ::hgl::render::vulkan::ResourceUseIndexAccess access = attr->AcquireUseIndexForRetirement();
+            ::hgl::render::vulkan::ResourceUseIndex *index = access.Get();
             if (!index)
                 return out;
-            const vk::ResourceUseIndex::Stats stats = index->GetStats();
+            const ::hgl::render::vulkan::ResourceUseIndex::Stats stats = index->GetStats();
             out.valid = true;
             out.registers = stats.register_calls;
             out.queries = stats.queries;
@@ -1230,10 +1230,10 @@ int main(int argc, char **argv)
                            options.channel == "equivalence");
     auto close_app = [&]() -> bool
     {
-        const vk::DeviceCloseReport prepared = app.PrepareClose();
+        const ::hgl::render::vulkan::DeviceCloseReport prepared = app.PrepareClose();
         driver.DestroyHostAfterAppPrepare();
-        const vk::DeviceCloseReport closed = app.Close();
-        return prepared.status == vk::DeviceCloseStatus::GatePrepared && closed.IsTerminalSuccess();
+        const ::hgl::render::vulkan::DeviceCloseReport closed = app.Close();
+        return prepared.status == ::hgl::render::vulkan::DeviceCloseStatus::GatePrepared && closed.IsTerminalSuccess();
     };
     const uint32_t max_segments = options.blocks * 4u;
     BenchmarkSegment segments[64]{};

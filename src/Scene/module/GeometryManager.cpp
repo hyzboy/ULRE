@@ -1,10 +1,10 @@
 #include<hgl/scene/module/GeometryManager.h>
 #include<hgl/scene/core/GraphicsContext.h>
 #include<hgl/scene/module/BufferManager.h>
-#include<hgl/vk/Device.h>
+#include<hgl/render/vulkan/Device.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>
-#include<hgl/vk/Queue.h>
+#include<hgl/render/vulkan/Queue.h>
 
 
 
@@ -64,7 +64,7 @@ GeometryBufferPool *GeometryManager::CreateGeometryBufferPool(const GeometryVert
     return pool;
 }
 
-void GeometryManager::SetRetireClockQueue(vk::Queue *queue)
+void GeometryManager::SetRetireClockQueue(::hgl::render::vulkan::Queue *queue)
 {
     retire_clock_queue_=queue;
 
@@ -81,7 +81,7 @@ void GeometryManager::Release()
 {
     if(!geometry_buffer_pools.IsEmpty())
     {
-        vk::Device *device=GetDevice();
+        ::hgl::render::vulkan::Device *device=GetDevice();
 
         // 可证明设备已不再访问这些子范围：正常关闭在设备静默点调用。
         // 设备丢失路径不依赖本分支 —— 实测该路径下池已在关闭流程内被销毁，

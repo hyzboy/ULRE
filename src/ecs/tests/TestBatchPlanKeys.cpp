@@ -30,7 +30,7 @@
 
 #include<hgl/mtl/MtlIncludes.h>
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 
 
@@ -105,7 +105,7 @@ namespace
     {
         // 键只保存指针与身份、不解引用；测试用假对象替身，故意重解释。
         ShaderProgramPipelineKey key(nullptr,
-                                     reinterpret_cast<vk::Pipeline *>(pipeline),
+                                     reinterpret_cast<::hgl::render::vulkan::Pipeline *>(pipeline),
                                      ::hgl::mtl::MaterialPipelineConfig{});
         key.pipeline_handle = handle;
         return key;
@@ -262,18 +262,18 @@ namespace
             ReadSource(OS_TEXT("inc/hgl/ecs/support/pipeline/MaterialBatchPlanCache.h"), plan_header)
          && ReadSource(OS_TEXT("src/ecs/support/pipeline/MaterialBatchPlanCache.cpp"), plan_impl)
          && ReadSource(OS_TEXT("src/ecs/support/pipeline/RenderBatchPipeline.cpp"), build_impl)
-         && ReadSource(OS_TEXT("inc/hgl/vk/VKRenderPass.h"), pass_header)
+         && ReadSource(OS_TEXT("inc/hgl/render/vulkan/VKRenderPass.h"), pass_header)
          && ReadSource(OS_TEXT("inc/hgl/ecs/core/render/ShaderProgramPipelineKey.h"), key_header)
          && ReadSource(OS_TEXT("src/ecs/support/storage/MainFrameTopologySnapshot.cpp"), snapshot_impl);
 
         if (!Check(ok, "BK-4 契约校验所需源文件必须可读"))
             return;
 
-        Check(Contains(plan_header, "const vk::RenderPass *render_pass"),
+        Check(Contains(plan_header, "const ::hgl::render::vulkan::RenderPass *render_pass"),
               "BK-4 计划槽的 pass 必须是强类型，不得退化为 void*");
         Check(!Contains(plan_header, "const void *render_pass"),
               "BK-4 计划槽不得保留 void* 形式的 pass");
-        Check(Contains(plan_header, "vk::RenderPass &render_pass"),
+        Check(Contains(plan_header, "::hgl::render::vulkan::RenderPass &render_pass"),
               "BK-4 重放签名必须接收本帧通道");
 
         const int identity_check = IndexOf(plan_impl, "plan.key.IsCurrent(render_pass, render_pass_manager)");

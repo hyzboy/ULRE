@@ -291,14 +291,14 @@ namespace hgl::ecs
 
         // 5. 申请 GPU SSBO 行号
         const uint32_t template_id = registry->Acquire(::hgl::scene::GlobalSSBOType::ModelTemplatePool);
-        if (template_id == vk::ActiveRowPool::InvalidRowID)
+        if (template_id == ::hgl::render::vulkan::ActiveRowPool::InvalidRowID)
         {
             MLogErrorF(ECSMaterial,"[BuildMultiMaterialModelTemplate] ModelTemplatePool 发号失败");
             return kInvalidModelTemplateID;
         }
 
         const uint32_t part_first = registry->AcquireRowRange(::hgl::scene::GlobalSSBOType::ModelPartPool, part_count);
-        if (part_first == vk::ActiveRowPool::InvalidRowID)
+        if (part_first == ::hgl::render::vulkan::ActiveRowPool::InvalidRowID)
         {
             MLogErrorF(ECSMaterial,"[BuildMultiMaterialModelTemplate] ModelPartPool 发号失败，count={}", part_count);
             registry->ReleaseID(::hgl::scene::GlobalSSBOType::ModelTemplatePool, template_id);
@@ -508,14 +508,14 @@ namespace hgl::ecs
 
         // 申请 GPU SSBO 行号
         const uint32_t template_id = registry->Acquire(::hgl::scene::GlobalSSBOType::ModelTemplatePool);
-        if (template_id == vk::ActiveRowPool::InvalidRowID)
+        if (template_id == ::hgl::render::vulkan::ActiveRowPool::InvalidRowID)
         {
             MLogErrorF(ECSMaterial,"[BuildSinglePrimitiveModelTemplate] ModelTemplatePool 发号失败");
             return kInvalidModelTemplateID;
         }
 
         const uint32_t part_first = registry->AcquireRowRange(::hgl::scene::GlobalSSBOType::ModelPartPool, 1);
-        if (part_first == vk::ActiveRowPool::InvalidRowID)
+        if (part_first == ::hgl::render::vulkan::ActiveRowPool::InvalidRowID)
         {
             MLogErrorF(ECSMaterial,"[BuildSinglePrimitiveModelTemplate] ModelPartPool 发号失败");
             registry->ReleaseID(::hgl::scene::GlobalSSBOType::ModelTemplatePool, template_id);

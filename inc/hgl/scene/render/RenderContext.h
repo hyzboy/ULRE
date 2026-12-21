@@ -4,8 +4,8 @@
 
 #include<hgl/mtl/MtlIncludes.h>
 
-#include<hgl/vk/CommandBuffer.h>
-#include<hgl/vk/VKRenderTarget.h>
+#include<hgl/render/vulkan/CommandBuffer.h>
+#include<hgl/render/vulkan/VKRenderTarget.h>
 #include <hgl/scene/core/GraphicsContext.h>
 
 namespace hgl::mtl

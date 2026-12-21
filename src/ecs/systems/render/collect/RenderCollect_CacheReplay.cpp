@@ -12,8 +12,8 @@
 #include <hgl/ecs/support/pipeline/RenderStrategyParity.h>
 #include <hgl/scene/ssbo/ModelTemplateRows.h>
 #include <hgl/scene/render/RenderContext.h>
-#include <hgl/vk/VKRenderTarget.h>
-#include <hgl/vk/VKRenderTargetSwapchain.h>
+#include <hgl/render/vulkan/VKRenderTarget.h>
+#include <hgl/render/vulkan/VKRenderTargetSwapchain.h>
 #include <hgl/log/Log.h>
 
 namespace hgl::ecs

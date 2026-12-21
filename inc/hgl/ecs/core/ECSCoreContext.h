@@ -33,13 +33,13 @@ namespace hgl::ecs
      * R2-D：关闭阶段状态（取代原先的 `shutdown_in_progress` 重入布尔位）。
      *
      * 放在 ECS.Core 层且刻意不引用任何图形/设备类型（§3.3-6 与「零 Vulkan」边界）：
-     * 只有 `ECSContext::Close()` 才把它翻译成 `vk::DeviceCloseReport`。
+     * 只有 `ECSContext::Close()` 才把它翻译成 `::hgl::render::vulkan::DeviceCloseReport`。
      *
      * - `Running`   ：正常可变更状态。
      * - `Stopping`  ：一次关闭正在进行（等价于旧布尔位为真的区间）。
-     * - `vk::Closed`    ：已走到终态（销毁完成，或空世界直清完成）。
+     * - `::hgl::render::vulkan::Closed`    ：已走到终态（销毁完成，或空世界直清完成）。
      *
-     * 注意：`Stopping` 结束后回到 `vk::Closed`，而旧的 `shutdown_in_progress` 在完成后是 false，
+     * 注意：`Stopping` 结束后回到 `::hgl::render::vulkan::Closed`，而旧的 `shutdown_in_progress` 在完成后是 false，
      * 因此「Shutdown 之后仍允许创建实体」这一既有行为由 `IsShutdownInProgress()` 精确保留，
      * 不得改用 `IsCloseTerminal()` 去做准入判断。
      */

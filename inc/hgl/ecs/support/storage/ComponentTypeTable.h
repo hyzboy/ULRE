@@ -4,7 +4,7 @@
  * 设计依据：doc/future/ULRE_FINAL_TARGET_v2_设计约束.md
  *   §1 Component Data —— "每 (scope, 组件类型) 一个定长行 arena（= 一个 SSBO）"，**scope 静态**
  *                        （组件类型决定作用域，运行时不变）。
- *   §3 Entity        —— GPU 可见组件 = Transform / MaterialRuntime / Geometry / vk::Texture。
+ *   §3 Entity        —— GPU 可见组件 = Transform / MaterialRuntime / Geometry / ::hgl::render::vulkan::Texture。
  *                        （原 `MaterialData` 组件已退役：材质授权数据是 CPU 侧旁表记录，GPU 从不消费）
  *
  * 约定：
@@ -17,7 +17,7 @@
 
 #include<cstdint>
 
-#include<hgl/vk/VkFwd.h>
+#include<hgl/render/vulkan/VkFwd.h>
 
 namespace hgl
 {
@@ -114,8 +114,8 @@ namespace hgl
         /**
          * 静态表本体。**新增组件类型时只改这里**。
          *
-         * scope/行宽已随各类型 ID 化**定稿**（B3 Geometry / B4 MaterialData / B5 MaterialRuntime / B6 vk::Texture）：
-         *   **Global** = 跨世界共享的资源级（`Geometry` / `vk::Texture`）；
+         * scope/行宽已随各类型 ID 化**定稿**（B3 Geometry / B4 MaterialData / B5 MaterialRuntime / B6 ::hgl::render::vulkan::Texture）：
+         *   **Global** = 跨世界共享的资源级（`Geometry` / `::hgl::render::vulkan::Texture`）；
          *   **World** = 世界私有的实例级（`Transform` / `MaterialRuntime`）。
          *（2026-11：B4 的 `MaterialData` 已整体退役——设备行池与组件层先后删除，材质授权
          * 数据住在世界级旁表 `MaterialAuthoringSideTable`，不再占类型表槽位。）
@@ -228,7 +228,7 @@ namespace hgl
             /* Transform       */ 0,
             /* Geometry        */ 0,
             /* MaterialRuntime */ 0,   ///< 原蕴含 MaterialData 位（已退役）
-            /* vk::Texture         */ 0,
+            /* ::hgl::render::vulkan::Texture         */ 0,
             /* Camera          */ 0,
             /* Lines           */ 0,
             /* Text            */ 0,

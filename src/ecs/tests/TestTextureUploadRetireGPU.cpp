@@ -34,26 +34,26 @@
 #include <hgl/type/Smart.h>
 #include <hgl/type/String.h>
 #include <hgl/type/ValueArray.h>
-#include <hgl/vk/TextureRetireClock.h>
-#include <hgl/vk/CommandBuffer.h>
-#include <hgl/vk/Device.h>
-#include <hgl/vk/DeviceCreator.h>
-#include <hgl/vk/Format.h>
-#include <hgl/vk/Instance.h>
-#include <hgl/vk/VKObjectNameBuilder.h>
-#include <hgl/vk/buffer/DeviceMemoryPool.h>
-#include <hgl/vk/Queue.h>
-#include <hgl/vk/VKSubmissionFaults.h>
-#include <hgl/vk/VKSubmitResult.h>
-#include <hgl/vk/VKTexture.h>
-#include <hgl/vk/VKTextureCreateInfo.h>
-#include <hgl/vk/VKTextureReadback.h>
+#include <hgl/render/vulkan/TextureRetireClock.h>
+#include <hgl/render/vulkan/CommandBuffer.h>
+#include <hgl/render/vulkan/Device.h>
+#include <hgl/render/vulkan/DeviceCreator.h>
+#include <hgl/render/vulkan/Format.h>
+#include <hgl/render/vulkan/Instance.h>
+#include <hgl/render/vulkan/VKObjectNameBuilder.h>
+#include <hgl/render/vulkan/buffer/DeviceMemoryPool.h>
+#include <hgl/render/vulkan/Queue.h>
+#include <hgl/render/vulkan/VKSubmissionFaults.h>
+#include <hgl/render/vulkan/VKSubmitResult.h>
+#include <hgl/render/vulkan/VKTexture.h>
+#include <hgl/render/vulkan/VKTextureCreateInfo.h>
+#include <hgl/render/vulkan/VKTextureReadback.h>
 
 #include "TestVKValidationCount.h"
 
 #include <cstring>
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 
 
@@ -284,7 +284,7 @@ namespace
         // ── 退休时钟（rh7-texture-bindless-clock-migration）──────────────────
         // 阈值与水位都取自「已成功提交」计数（R3-G）：空转 UpdateUploadQueue 不再
         // 推进任何回收。这里绑定真实队列，并用空提交把时钟往前推。
-        hgl::vk::Queue *clock_queue = queue->GetGraphicsQueue() ? queue->GetGraphicsQueue()
+        hgl::render::vulkan::Queue *clock_queue = queue->GetGraphicsQueue() ? queue->GetGraphicsQueue()
                                                              : queue->GetTransferQueue();
         if (!Check(clock_queue != nullptr, "退休时钟必须绑定到真实 Queue（失败即缺陷）"))
         {

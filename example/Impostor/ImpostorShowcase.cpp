@@ -58,7 +58,7 @@
 #include<hgl/scene/impostor/ImpostorJob.h>
 #include<hgl/scene/impostor/ImpostorDemandCoordinator.h>
 #include<hgl/math/Projection.h>
-#include<hgl/vk/VKRenderTarget.h>
+#include<hgl/render/vulkan/VKRenderTarget.h>
 #include<hgl/color/Color.h>
 #include<hgl/log/Log.h>
 #include<hgl/type/Smart.h>
@@ -75,7 +75,7 @@
 using namespace hgl;
 using namespace hgl::app;
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 using namespace hgl::mtl;
 using namespace hgl::scene;
 using namespace hgl::scene::impostor;
@@ -474,10 +474,10 @@ private:
         if (!forest_baked_ && buffer_manager)
         {
             matrix_buffer = buffer_manager->CreateDeviceBuffer(
-                vk::ObjectNameBuilder("ImpostorShowcase.ForestMatrices"),
-                vk::BufferUsageFlagBits::eStorageBuffer | vk::BufferUsageFlagBits::eShaderDeviceAddress,
+                ::hgl::render::vulkan::ObjectNameBuilder("ImpostorShowcase.ForestMatrices"),
+                ::hgl::render::vulkan::BufferUsageFlagBits::eStorageBuffer | ::hgl::render::vulkan::BufferUsageFlagBits::eShaderDeviceAddress,
                 VkDeviceSize(matrices.GetCount()) * sizeof(math::Matrix4f),
-                matrices.GetData(), vk::BufferAllocPolicy::Auto, vk::SharingMode::Exclusive);
+                matrices.GetData(), ::hgl::render::vulkan::BufferAllocPolicy::Auto, ::hgl::render::vulkan::SharingMode::Exclusive);
             if (!matrix_buffer.IsValid())
             {
                 forest_batch_failed_ = true;

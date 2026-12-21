@@ -38,7 +38,7 @@
 #include <hgl/sync/Atomic.h>
 #include <hgl/sync/Mutex.h>
 
-#include<hgl/vk/VkFwd.h>
+#include<hgl/render/vulkan/VkFwd.h>
 
 namespace hgl
 {

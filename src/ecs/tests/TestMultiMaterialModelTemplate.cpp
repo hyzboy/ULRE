@@ -24,7 +24,7 @@
 
 #include<hgl/mtl/MtlIncludes.h>
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 
 
@@ -417,11 +417,11 @@ namespace
 
         // 纯 CPU 表键隔离 / 配置缓存：无通道的假管线不得借出。
         int tokens[5]{};
-        auto *pipeline_a = reinterpret_cast<vk::Pipeline *>(&tokens[0]);
-        auto *pipeline_b = reinterpret_cast<vk::Pipeline *>(&tokens[1]);
-        auto *pipeline_c = reinterpret_cast<vk::Pipeline *>(&tokens[2]);
-        auto *program_a = reinterpret_cast<vk::ShaderProgram *>(&tokens[3]);
-        auto *program_b = reinterpret_cast<vk::ShaderProgram *>(&tokens[4]);
+        auto *pipeline_a = reinterpret_cast<::hgl::render::vulkan::Pipeline *>(&tokens[0]);
+        auto *pipeline_b = reinterpret_cast<::hgl::render::vulkan::Pipeline *>(&tokens[1]);
+        auto *pipeline_c = reinterpret_cast<::hgl::render::vulkan::Pipeline *>(&tokens[2]);
+        auto *program_a = reinterpret_cast<::hgl::render::vulkan::ShaderProgram *>(&tokens[3]);
+        auto *program_b = reinterpret_cast<::hgl::render::vulkan::ShaderProgram *>(&tokens[4]);
         ::hgl::mtl::MaterialPipelineConfig config_a{};
         ::hgl::mtl::MaterialPipelineConfig config_b{};
         config_b.cull_mode = VK_CULL_MODE_NONE;

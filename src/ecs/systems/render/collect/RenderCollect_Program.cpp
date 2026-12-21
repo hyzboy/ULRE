@@ -12,8 +12,8 @@
 #include<hgl/ecs/support/material/MaterialRuntimeTable.h>
 #include<hgl/ecs/support/material/MaterialRuntimePipelineTable.h>
 #include<hgl/ecs/support/material/MaterialVariantTable.h>
-#include<hgl/vk/FrameDebugger.h>
-#include<hgl/vk/VKRenderTargetSwapchain.h>
+#include<hgl/render/vulkan/FrameDebugger.h>
+#include<hgl/render/vulkan/VKRenderTargetSwapchain.h>
 #include<hgl/ecs/core/render/PrimitiveRenderItem.h>
 #include<hgl/ecs/core/render/ModelTemplateRenderItem.h>
 #include<hgl/ecs/support/material/ModelTemplateMaterialTable.h>
@@ -44,7 +44,7 @@
 #include<hgl/debug/DebugChannel.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>
-#include<hgl/vk/VKRenderPass.h>
+#include<hgl/render/vulkan/VKRenderPass.h>
 #include<glm/glm.hpp>
 #include<cstring>
 
@@ -84,7 +84,7 @@ namespace hgl::ecs
             return table ? table->GetMutable(id) : nullptr;
         }
 
-        vk::ShaderProgram *GetForwardProgram(MaterialVariantTable *table,
+        ::hgl::render::vulkan::ShaderProgram *GetForwardProgram(MaterialVariantTable *table,
                                                 const MaterialRuntimeRow *row)
         {
             const MaterialVariantRecord *record = (table && row)
@@ -94,7 +94,7 @@ namespace hgl::ecs
             return record ? record->program : nullptr;
         }
 
-        vk::ShaderProgram *GetShadowProgram(MaterialVariantTable *table,
+        ::hgl::render::vulkan::ShaderProgram *GetShadowProgram(MaterialVariantTable *table,
                                                const MaterialRuntimeRow *row)
         {
             const MaterialVariantRecord *record = (table && row)
@@ -105,7 +105,7 @@ namespace hgl::ecs
         }
 
         /// 当前 pass 的 program（阴影 pass = ShadowDepth 变体，主帧 = 前向变体）。
-        vk::ShaderProgram *GetCurrentPassProgram(MaterialVariantTable *table,
+        ::hgl::render::vulkan::ShaderProgram *GetCurrentPassProgram(MaterialVariantTable *table,
                                                     const MaterialRuntimeRow *row,
                                                     const bool shadow_pass)
         {
@@ -231,7 +231,7 @@ namespace hgl::ecs
             FallbackMarkerRows()
             {
                 for (uint32_t i = 0; i < ::hgl::mtl::MATERIAL_ERROR_KIND_COUNT; ++i)
-                    row[i] = vk::ActiveRowPool::InvalidRowID;
+                    row[i] = ::hgl::render::vulkan::ActiveRowPool::InvalidRowID;
             }
         };
 
@@ -247,7 +247,7 @@ namespace hgl::ecs
             const uint32_t index = static_cast<uint32_t>(kind);
 
             if (!registry || index >= ::hgl::mtl::MATERIAL_ERROR_KIND_COUNT)
-                return vk::ActiveRowPool::InvalidRowID;
+                return ::hgl::render::vulkan::ActiveRowPool::InvalidRowID;
 
             if (g_fallback_marker_rows.registry != registry)
             {
@@ -261,8 +261,8 @@ namespace hgl::ecs
                 return g_fallback_marker_rows.row[index];
 
             const uint32_t row = registry->Acquire(type);
-            if (row == vk::ActiveRowPool::InvalidRowID)
-                return vk::ActiveRowPool::InvalidRowID;
+            if (row == ::hgl::render::vulkan::ActiveRowPool::InvalidRowID)
+                return ::hgl::render::vulkan::ActiveRowPool::InvalidRowID;
 
             scene::ssbo::EmissiveSurfaceRow marker{};
             const ::hgl::mtl::FallbackMaterialRule &rule =
@@ -273,7 +273,7 @@ namespace hgl::ecs
             if (!registry->Write(type, row, marker))
             {
                 registry->ReleaseID(type, row);
-                return vk::ActiveRowPool::InvalidRowID;
+                return ::hgl::render::vulkan::ActiveRowPool::InvalidRowID;
             }
 
             g_fallback_marker_rows.row[index] = row;
@@ -303,7 +303,7 @@ namespace hgl::ecs
             const uint32_t row = AcquireFallbackMarkerRow(registry,
                                                           out_recipe.fallback_error_kind);
 
-            if (row == vk::ActiveRowPool::InvalidRowID)
+            if (row == ::hgl::render::vulkan::ActiveRowPool::InvalidRowID)
             {
                 // 标记色行拿不到 ⇒ **必须降级到零依赖的灰度棋盘格**：规则表里的
                 // `ErrorChecker3D` 领域声明了 `require Resource MaterialData`，
@@ -431,7 +431,7 @@ namespace hgl::ecs
         }
 
         bool BuildResolvedRecipe(Entity *primitive_comp,
-                                 const vk::ShaderProgram *material_program,
+                                 const ::hgl::render::vulkan::ShaderProgram *material_program,
                                  ::hgl::mtl::MaterialRecipe &out_recipe,
                                  const ::hgl::mtl::OrientationMode *orientation_override = nullptr)
         {
@@ -655,7 +655,7 @@ namespace hgl::ecs
 
     }
 
-    vk::ShaderProgram *detail::render_collect::EnsureTemplateGroupProgram(
+    ::hgl::render::vulkan::ShaderProgram *detail::render_collect::EnsureTemplateGroupProgram(
         ECSContext *world,
         MaterialVariantTable *variant_table,
         MaterialRuntimeTable *runtime_table,
@@ -742,7 +742,7 @@ namespace hgl::ecs
                 mtl_request.render_template_request))
             return nullptr;
 
-        vk::ShaderProgram *resolved_program =
+        ::hgl::render::vulkan::ShaderProgram *resolved_program =
             material_manager->AcquireShaderProgram(mtl_request);
 
         if (resolved_program)
@@ -916,7 +916,7 @@ namespace hgl::ecs
             return false;
         }
 
-        vk::ShaderProgram *resolved_program =
+        ::hgl::render::vulkan::ShaderProgram *resolved_program =
             material_manager->AcquireShaderProgram(mtl_request);
         if (!resolved_program)
         {
@@ -1095,7 +1095,7 @@ namespace hgl::ecs
         const MaterialVariantID pre_variant_id = variant_table->Intern(pre_variant_key);
         MaterialVariantRecord *pre_variant_record = variant_table->GetMutable(pre_variant_id);
 
-        vk::ShaderProgram *resolved_program = nullptr;
+        ::hgl::render::vulkan::ShaderProgram *resolved_program = nullptr;
         if (pre_variant_record && pre_variant_record->program)
         {
             resolved_program = pre_variant_record->program;
@@ -1242,8 +1242,8 @@ namespace hgl::ecs
     bool RenderCollectSystem::PreparePrimitiveSnapshot(
         const EntityID source_entity_id,
         const ::hgl::mtl::OrientationMode *orientation_override,
-        vk::RenderPass *forward_render_pass,
-        vk::RenderPass *shadow_render_pass,
+        ::hgl::render::vulkan::RenderPass *forward_render_pass,
+        ::hgl::render::vulkan::RenderPass *shadow_render_pass,
         PreparedPrimitiveRenderSnapshot &out_snapshot)
     {
         ReleasePrimitiveSnapshot(out_snapshot);
@@ -1320,7 +1320,7 @@ namespace hgl::ecs
         PreparedPrimitiveRenderSnapshot &snapshot,
         const ::hgl::mtl::OrientationMode *orientation_override,
         const bool shadow_pass,
-        vk::RenderPass *render_pass)
+        ::hgl::render::vulkan::RenderPass *render_pass)
     {
         if (!world
          || !snapshot.valid
@@ -1421,7 +1421,7 @@ namespace hgl::ecs
         Entity *primitive_comp,
         MaterialRuntimeSlot &slot,
         const bool shadow_pass,
-        vk::RenderPass *render_pass)
+        ::hgl::render::vulkan::RenderPass *render_pass)
     {
         if (!world || !primitive_comp || !render_pass)
             return false;
@@ -1441,17 +1441,17 @@ namespace hgl::ecs
 
         // A1：阴影 pass 用 ShadowCaster 槽的 program/recipe。运行期管线按 render_pass
         // 键控缓存在**每实例 slot** 上（A5b：渲染组件已删），两槽各自对应不同
-        // vk::RenderPass，互不驱逐。
-        vk::ShaderProgram *program = GetCurrentPassProgram(
+        // ::hgl::render::vulkan::RenderPass，互不驱逐。
+        ::hgl::render::vulkan::ShaderProgram *program = GetCurrentPassProgram(
             GetVariantTable(world), row, shadow_pass);
         if (!program)
             return false;
 
-        // 每个 vk::RenderPass 各自有解析好的管线（跨 RT 不互相驱逐）；
+        // 每个 ::hgl::render::vulkan::RenderPass 各自有解析好的管线（跨 RT 不互相驱逐）；
         // 复用校验含 program 身份——shader 更新（新 program 对象）时重建，
         // 防止旧 program 的 pipeline 被无限复用（masked 阴影失效根因）。
         // A5b：不在组件/slot 上另做 program 身份缓存（D2：指针身份会因对象地址复用误判）——
-        // 管线复用交给 vk::RenderPass::CreatePipeline 内部（按 shader 内容 hash 键控）。
+        // 管线复用交给 ::hgl::render::vulkan::RenderPass::CreatePipeline 内部（按 shader 内容 hash 键控）。
 
         // ShadowCaster 无绑定 recipe，直接用解析槽里缓存的 normalized
         // recipe；forward 保持 effective/normalized 复用逻辑。
@@ -1466,7 +1466,7 @@ namespace hgl::ecs
             effective_recipe = row->cached_normalized_recipe;
 
         ::hgl::mtl::MaterialPipelineConfig resolved_pipeline_config{};
-        vk::Pipeline *resolved_pipeline = render_pass->CreatePipeline(program,
+        ::hgl::render::vulkan::Pipeline *resolved_pipeline = render_pass->CreatePipeline(program,
                                                                          effective_recipe,
                                                                          &resolved_pipeline_config);
         if (!resolved_pipeline)
@@ -1480,7 +1480,7 @@ namespace hgl::ecs
         DepthPrepassPipeline depth_prepass;
         MaterialDepthPrepassRole depth_role = MaterialDepthPrepassRole::None;
         ::hgl::mtl::MaterialPipelineConfig depth_source_config{};
-        vk::ShaderProgram *depth_shadow_program = nullptr;
+        ::hgl::render::vulkan::ShaderProgram *depth_shadow_program = nullptr;
         if(!shadow_pass)
         {
             render::PrimitiveType primitive_type = render::PrimitiveType::Triangles;

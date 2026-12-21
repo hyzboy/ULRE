@@ -9,7 +9,7 @@
 #include <hgl/scene/mesh/StaticMesh.h>
 #include <hgl/type/String.h>
 #include <vector>
-#include <hgl/vk/VkFwd.h>
+#include <hgl/render/vulkan/VkFwd.h>
 
 namespace hgl
 {
@@ -143,7 +143,7 @@ namespace hgl::scene
          * @param material_recipes 按源场景材质下标索引的配方表；为空则整场景共用
          *        `recipe`（多材质场景必须传，否则只有第 0 号材质正确）
          */
-        bool Build(vk::Device *device,
+        bool Build(::hgl::render::vulkan::Device *device,
                    GeometryAssetRegistry *geo_registry,
                    const GeometryVertexFormat &geometry_vertex_format,
                    const ::hgl::mtl::MaterialRecipe *recipe,

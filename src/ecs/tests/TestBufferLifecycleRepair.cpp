@@ -9,11 +9,11 @@
 
 #include <hgl/scene/mesh/Primitive.h>
 #include <hgl/scene/mesh/GeometryDataBuffer.h>
-#include <hgl/vk/buffer/IndexBuffer.h>
-#include <hgl/vk/buffer/BufferOwner.h>
-#include <hgl/vk/GeometryBufferAllocator.h>
-#include <hgl/vk/DeferredRetirementQueue.h>
-#include <hgl/vk/ResourceRetirementRing.h>
+#include <hgl/render/vulkan/buffer/IndexBuffer.h>
+#include <hgl/render/vulkan/buffer/BufferOwner.h>
+#include <hgl/render/vulkan/GeometryBufferAllocator.h>
+#include <hgl/render/vulkan/DeferredRetirementQueue.h>
+#include <hgl/render/vulkan/ResourceRetirementRing.h>
 #include <hgl/scene/core/BufferLifecycleBook.h>
 #include <hgl/scene/module/BufferManager.h>
 #include <hgl/core/ResourceHandle.h>
@@ -22,7 +22,7 @@
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 
 

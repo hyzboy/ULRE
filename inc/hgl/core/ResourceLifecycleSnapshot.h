@@ -85,7 +85,7 @@ namespace hgl
         return "Unknown";
     }
 
-    /// 证据汇合状态（与 `hgl::vk::UseEvidenceState` 对齐；core 不依赖 vk）。
+    /// 证据汇合状态（与 `hgl::render::vulkan::UseEvidenceState` 对齐；core 不依赖 vk）。
     enum class SnapshotEvidence : uint8
     {
         NotObserved = 0,

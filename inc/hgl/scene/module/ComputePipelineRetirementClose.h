@@ -2,10 +2,10 @@
 
 #include<hgl/scene/SceneIncludes.h>
 
-#include<hgl/vk/DeferredRetirementQueue.h>
+#include<hgl/render/vulkan/DeferredRetirementQueue.h>
 #include<hgl/type/ValueArray.h>
 
-#include<hgl/vk/VkFwd.h>
+#include<hgl/render/vulkan/VkFwd.h>
 
 namespace hgl::scene::detail
 {
@@ -23,10 +23,10 @@ namespace hgl::scene::detail
      * On rejection, the queue remains untouched.
      */
     inline ComputeRetirementCloseDrainResult DrainComputeRetirementQueueAtClose(
-        vk::DeferredRetirementQueue &queue,
+        ::hgl::render::vulkan::DeferredRetirementQueue &queue,
         const bool device_quiesced,
         const uint64 device_generation,
-        ValueArray<vk::DeferredRetirementQueue::Record> &out)
+        ValueArray<::hgl::render::vulkan::DeferredRetirementQueue::Record> &out)
     {
         if (!device_quiesced)
             return ComputeRetirementCloseDrainResult::DeviceNotQuiesced;

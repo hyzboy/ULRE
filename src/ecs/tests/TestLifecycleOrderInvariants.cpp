@@ -158,7 +158,7 @@ namespace
     void TestPipelineSlotRegistrationGuardedByOwnership()
     {
         AnsiString src;
-        if (!Check(ReadSource(OS_TEXT("src/Vulkan/VKRenderPass.cpp"), src), "读取 VKRenderPass.cpp"))
+        if (!Check(ReadSource(OS_TEXT("src/Render/Vulkan/VKRenderPass.cpp"), src), "读取 VKRenderPass.cpp"))
             return;
 
         // 登记前必须先用既有身份判据挡一次：`CreatePipeline` 的「同 VkPipeline 复用」

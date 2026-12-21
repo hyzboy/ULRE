@@ -47,7 +47,7 @@ using namespace hgl;
 using namespace hgl::app;
 using namespace hgl::render;
 using namespace hgl::mtl;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 using namespace hgl::scene;
 using namespace hgl::ecs;
 
@@ -215,7 +215,7 @@ class BillboardSpiralShowcaseApp final : public ulre_example::ExampleAppBase
             return false;
 
         // 只登记句柄；数组由 TextureStreamingSystem 自动异步装配，批次通过句柄等待整组就绪。
-        icon_array = dynamic_cast<vk::Texture2DArray *>(asset->GetTexture());
+        icon_array = dynamic_cast<::hgl::render::vulkan::Texture2DArray *>(asset->GetTexture());
         GLogInfo(u8"[BSS] 共享纹理数组句柄已登记（异步加载在途，resident=%d）",
                  asset->IsReady() ? 1 : 0);
         return true;

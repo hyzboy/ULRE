@@ -1,6 +1,6 @@
 // TestUseEvidenceCore.cpp —— 用途证据核心（设备无关）快速用例
 //
-// 这组用例只链接 `ULRE.Vulkan.UseEvidenceCore` + CMCore：不建设备、不链
+// 这组用例只链接 `ULRE.Render.Vulkan.UseEvidenceCore` + CMCore：不建设备、不链
 // ULRE::Engine。核心状态机改动可在此秒级验证，不必重建 SceneGraph/ECS/WorldAssembly。
 //
 // 冻结以下结论：
@@ -10,8 +10,8 @@
 //   U3 仅登记失败（无闭入）⇒ 同样 fail-closed：拒绝、整体回滚、不留永久
 //      `unproven`；恢复容量后同一身份可重新登记。
 
-#include <hgl/vk/ResourceUseIndex.h>
-#include <hgl/vk/VKResourceUseSet.h>
+#include <hgl/render/vulkan/ResourceUseIndex.h>
+#include <hgl/render/vulkan/VKResourceUseSet.h>
 #include <hgl/core/ResourceDomain.h>
 #include <hgl/core/ResourceHandle.h>
 #include <hgl/thread/Thread.h>
@@ -25,7 +25,7 @@ using namespace hgl::render;
 
 using namespace hgl;
 using namespace hgl::scene;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 using hgl::test::WaitThreadOrExit;
 
 namespace
@@ -579,7 +579,7 @@ int main()
     {
         AnsiString source;
 
-        if (Check(ReadSourceFile(OS_TEXT("src/Vulkan/ResourceUseIndex.cpp"), source),
+        if (Check(ReadSourceFile(OS_TEXT("src/Render/Vulkan/ResourceUseIndex.cpp"), source),
                   "I8 ResourceUseIndex.cpp 必须可读"))
         {
             Check(source.Contains("GetMonotonicSec"),
@@ -590,7 +590,7 @@ int main()
 
         source.Clear();
 
-        if (Check(ReadSourceFile(OS_TEXT("inc/hgl/vk/ResourceUseIndex.h"), source),
+        if (Check(ReadSourceFile(OS_TEXT("inc/hgl/render/vulkan/ResourceUseIndex.h"), source),
                   "I8 ResourceUseIndex.h 必须可读"))
         {
             Check(source.Contains("GetMonotonicSec"),
@@ -601,7 +601,7 @@ int main()
 
         source.Clear();
 
-        if (Check(ReadSourceFile(OS_TEXT("src/Vulkan/VKDeviceRuntimeState.cpp"), source),
+        if (Check(ReadSourceFile(OS_TEXT("src/Render/Vulkan/VKDeviceRuntimeState.cpp"), source),
                   "I8 VKDeviceRuntimeState.cpp 必须可读"))
         {
             Check(!source.Contains("GetTimeSec"),
@@ -755,7 +755,7 @@ int main()
     {
         AnsiString source;
 
-        if (Check(ReadSourceFile(OS_TEXT("src/Vulkan/ResourceUseIndex.cpp"), source),
+        if (Check(ReadSourceFile(OS_TEXT("src/Render/Vulkan/ResourceUseIndex.cpp"), source),
                   "R3 ResourceUseIndex.cpp 必须可读"))
         {
             Check(!source.Contains("kSnapshotLimit"),

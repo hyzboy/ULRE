@@ -9,7 +9,7 @@
 #include<hgl/scene/render/RenderTargetDesc.h>
 #include<hgl/world/assembly/OffscreenWorld.h>
 #include<hgl/ecs/support/render/WorldRenderRunner.h>
-#include<hgl/vk/VKRenderTarget.h>
+#include<hgl/render/vulkan/VKRenderTarget.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/Logger.h>
 #include<hgl/time/Time.h>
@@ -21,7 +21,7 @@ using namespace hgl::app;
 using namespace hgl::ecs;
 using namespace hgl::scene;
 using namespace hgl::world;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 static bool RunCase(GraphicsContext *graphics,OffscreenWorld *host,uint32_t count,uint32_t frames,bool per_frame)
 {

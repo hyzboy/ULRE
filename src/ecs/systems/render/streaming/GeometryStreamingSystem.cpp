@@ -1,6 +1,6 @@
 #include<hgl/log/LogModules.h>
 #include<hgl/ecs/systems/render/streaming/GeometryStreamingSystem.h>
-#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
+#include <hgl/render/vulkan/buffer/detail/BufferLifecycleAccess.h>
 #include <hgl/scene/geo/GeometryFactory.h>
 #include <hgl/scene/geo/detail/GeometryFactoryInternal.h>
 #include<hgl/ecs/core/Context.h>
@@ -17,7 +17,7 @@
 #include<hgl/scene/module/GpuUploadQueue.h>
 #include<hgl/scene/geo/LoadGeometry.h>
 #include<hgl/scene/geo/VKGeometry.h>
-#include<hgl/vk/buffer/Buffer.h>
+#include<hgl/render/vulkan/buffer/Buffer.h>
 #include<hgl/filesystem/FileSystem.h>
 #include<hgl/type/UnorderedMap.h>
 #include<hgl/type/ValueArray.h>
@@ -68,8 +68,8 @@ namespace hgl::ecs
         // ── Direct-to-Staging 登记表：请求编号 -> 发起时预分配的映射 staging 缓冲 ──
         // IO 线程只负责往 Map 指针写字节；缓冲的最终去向(转交异步装载器/作废回收)永远
         // 发生在 Pump 线程的回调里，所以这里和三个回调一样无需加锁。
-        UnorderedMap<uint64, vk::Buffer *> direct_buffers;
-        ValueArray<vk::Buffer *>           direct_all;   ///< 未取走的缓冲(供析构兜底遍历)
+        UnorderedMap<uint64, ::hgl::render::vulkan::Buffer *> direct_buffers;
+        ValueArray<::hgl::render::vulkan::Buffer *>           direct_all;   ///< 未取走的缓冲(供析构兜底遍历)
         uint64 direct_bytes = 0;                                  ///< 在途直写 staging 总字节，预算门控用
 
         int upload_jobs = 0;      ///< 已转交异步装载器、尚未收到上传完成回调的作业数
@@ -95,12 +95,12 @@ namespace hgl::ecs
             MLogErrorF(ECSRenderSystems,"[GeometryStreaming] {} in-flight staging buffer(s) reclaimed at handler teardown",
                       direct_all.GetCount());
 
-            vk::Buffer **bufs = direct_all.GetData();
+            ::hgl::render::vulkan::Buffer **bufs = direct_all.GetData();
 
             for (int i = 0; i < direct_all.GetCount(); ++i)
             {
                 bufs[i]->Unmap();
-                hgl::vk::BufferLifecycleAccess::Destroy(bufs[i]);
+                hgl::render::vulkan::BufferLifecycleAccess::Destroy(bufs[i]);
             }
         }
 
@@ -115,7 +115,7 @@ namespace hgl::ecs
         int GetInFlightUploadJobs()const{return upload_jobs;}
 
         /** @brief CN: 记下"编号 id 的请求要把字节写进 buf"。 EN: Record that request `id` writes bytes into `buf`. */
-        void RegisterDirectBuffer(uint64 id, vk::Buffer *buf, uint64 bytes)
+        void RegisterDirectBuffer(uint64 id, ::hgl::render::vulkan::Buffer *buf, uint64 bytes)
         {
             direct_buffers.Add(id, buf);
             direct_all.Add(buf);
@@ -123,20 +123,20 @@ namespace hgl::ecs
         }
 
         /** @brief CN: 取走(并注销)编号对应的 staging；不是直写请求就返回 nullptr。 EN: Take (and unregister) the staging for `id`; nullptr if not a direct request. */
-        vk::Buffer *TakeDirectBuffer(uint64 id)
+        ::hgl::render::vulkan::Buffer *TakeDirectBuffer(uint64 id)
         {
-            vk::Buffer **p = direct_buffers.GetValuePointer(id);
+            ::hgl::render::vulkan::Buffer **p = direct_buffers.GetValuePointer(id);
 
             if (!p)
                 return nullptr;
 
-            const vk::Buffer *found = *p;
+            const ::hgl::render::vulkan::Buffer *found = *p;
 
             direct_buffers.DeleteByKey(id);
-            direct_all.Remove(const_cast<vk::Buffer*>(found));
+            direct_all.Remove(const_cast<::hgl::render::vulkan::Buffer*>(found));
             direct_bytes -= found->GetSize();
 
-            return const_cast<vk::Buffer*>(found);
+            return const_cast<::hgl::render::vulkan::Buffer*>(found);
         }
 
         void OnFileLoaded(const FileLoadTicket &ticket, LoadedFile *file) override;
@@ -151,7 +151,7 @@ namespace hgl::ecs
 
     void GeometryStreamingSystem::StreamHandler::OnFileLoaded(const FileLoadTicket &ticket, LoadedFile *file)
     {
-        vk::Buffer *staging = TakeDirectBuffer(ticket.id);
+        ::hgl::render::vulkan::Buffer *staging = TakeDirectBuffer(ticket.id);
 
         scene::GeometryAsset *asset = (owner && file) ? owner->FindAssetByRequest(ticket.id) : nullptr;
 
@@ -186,7 +186,7 @@ namespace hgl::ecs
                 else
                 {
                     staging->Unmap();
-                    hgl::vk::BufferLifecycleAccess::Destroy(staging);
+                    hgl::render::vulkan::BufferLifecycleAccess::Destroy(staging);
                     asset->FailAsyncLoad("staging 映射失效");
                 }
             }
@@ -221,7 +221,7 @@ namespace hgl::ecs
         {
             // 句柄已消失或 owner 已脱钩：直写进来的字节随之作废。
             staging->Unmap();
-            hgl::vk::BufferLifecycleAccess::Destroy(staging);
+            hgl::render::vulkan::BufferLifecycleAccess::Destroy(staging);
         }
 
         Release();      ///< 此后不得再访问成员
@@ -270,11 +270,11 @@ namespace hgl::ecs
 
     void GeometryStreamingSystem::StreamHandler::OnFileFailed(const FileLoadTicket &ticket, io::AsyncFileLoadError error)
     {
-        if (vk::Buffer *staging = TakeDirectBuffer(ticket.id))
+        if (::hgl::render::vulkan::Buffer *staging = TakeDirectBuffer(ticket.id))
         {
             // IO 线程只写了(或没写完)字节，映射始终由发起方在这里关闭
             staging->Unmap();
-            hgl::vk::BufferLifecycleAccess::Destroy(staging);
+            hgl::render::vulkan::BufferLifecycleAccess::Destroy(staging);
         }
 
         if (owner && owner->geometry_registry)
@@ -302,10 +302,10 @@ namespace hgl::ecs
 
     void GeometryStreamingSystem::StreamHandler::OnFileCancelled(const FileLoadTicket &ticket)
     {
-        if (vk::Buffer *staging = TakeDirectBuffer(ticket.id))
+        if (::hgl::render::vulkan::Buffer *staging = TakeDirectBuffer(ticket.id))
         {
             staging->Unmap();
-            hgl::vk::BufferLifecycleAccess::Destroy(staging);
+            hgl::render::vulkan::BufferLifecycleAccess::Destroy(staging);
         }
 
         if (owner && owner->geometry_registry)
@@ -492,7 +492,7 @@ namespace hgl::ecs
             // 映射缓冲并让 IO 线程直写其中；否则退回经典 Submit(内存副本)路径。
             // 预算门控与 TextureStreamingSystem 同口径：全部在途直写 staging 之和
             // 不得超过队列的 staging 上限，超限自然回退，不阻塞不重试风暴。
-            vk::Buffer *staging = nullptr;
+            ::hgl::render::vulkan::Buffer *staging = nullptr;
             void *map_ptr = nullptr;
             uint64 payload = 0;
 
@@ -512,7 +512,7 @@ namespace hgl::ecs
                         if (!map_ptr)
                         {
                             staging->Unmap();
-                            hgl::vk::BufferLifecycleAccess::Destroy(staging);
+                            hgl::render::vulkan::BufferLifecycleAccess::Destroy(staging);
                             staging = nullptr;
                         }
                     }
@@ -542,7 +542,7 @@ namespace hgl::ecs
                 if (staging)
                 {
                     staging->Unmap();
-                    hgl::vk::BufferLifecycleAccess::Destroy(staging);
+                    hgl::render::vulkan::BufferLifecycleAccess::Destroy(staging);
                 }
 
                 continue;

@@ -23,7 +23,7 @@ private:
     uint32_t retained_pools_   = 0;
 
     /// L3-3b：退休时钟（渲染目标队列，非拥有）。绑定后所有池按其水位线回收子范围。
-    vk::Queue *retire_clock_queue_ = nullptr;
+    ::hgl::render::vulkan::Queue *retire_clock_queue_ = nullptr;
 
     GeometryManager(GraphicsContext *);
     virtual ~GeometryManager();
@@ -64,9 +64,9 @@ public:
      * 绑定对所有**现有**池立即生效，并在 `CreateGeometryBufferPool` 时传给新池。
      * 未绑定时子范围仍立刻归还（无证据来源）。
      */
-    void SetRetireClockQueue(vk::Queue *queue);
+    void SetRetireClockQueue(::hgl::render::vulkan::Queue *queue);
 
-    vk::Queue *GetRetireClockQueue() const { return retire_clock_queue_; }
+    ::hgl::render::vulkan::Queue *GetRetireClockQueue() const { return retire_clock_queue_; }
 
     /// L3-3b：按当前已证明水位线收一次挂起子范围（未绑定时钟时不做任何事）。
     void PumpRetiredRanges();

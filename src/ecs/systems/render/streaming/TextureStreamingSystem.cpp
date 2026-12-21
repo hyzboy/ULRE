@@ -1,7 +1,7 @@
 #include<hgl/log/LogModules.h>
 #include<hgl/ecs/systems/render/streaming/TextureStreamingSystem.h>
 #include <hgl/scene/module/detail/TextureLifecycleAccess.h>
-#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
+#include <hgl/render/vulkan/buffer/detail/BufferLifecycleAccess.h>
 #include<hgl/ecs/core/Context.h>
 #include<hgl/ecs/systems/tick/CameraSystem.h>
 #include<hgl/ecs/components/CameraComponent.h>
@@ -27,7 +27,7 @@
 #include<hgl/filesystem/FileSystem.h>
 #include<hgl/type/UnorderedMap.h>
 #include<hgl/type/ValueArray.h>
-#include<hgl/vk/buffer/Buffer.h>
+#include<hgl/render/vulkan/buffer/Buffer.h>
 #include<hgl/utf.h>
 
 
@@ -110,7 +110,7 @@ namespace hgl::ecs
             }
 
             const bool is_cube = (asset->GetSourceKind() == scene::TextureURIKind::CubeFile);
-            vk::Texture *resolved = is_cube
+            ::hgl::render::vulkan::Texture *resolved = is_cube
                 ? tm->FindCubeTextureByFilename(asset->GetFilename(), asset->GetAutoMipmaps())
                 : tm->FindTextureByFilename(asset->GetFilename(), asset->GetAutoMipmaps());
             if (resolved && resolved != task->target_texture)
@@ -187,8 +187,8 @@ namespace hgl::ecs
         // ── Direct-to-Staging 登记表：请求编号 -> 发起时预分配的映射 staging 缓冲 ──
         // IO 线程只负责往 Map 指针写字节；缓冲的最终去向(转交上传/作废回收)永远发生在
         // Pump 线程的回调里，所以这里和三个回调一样无需加锁。
-        UnorderedMap<uint64, vk::Buffer *> direct_buffers;
-        ValueArray<vk::Buffer *>           direct_all;   ///< 未取走的缓冲(供析构兜底遍历)
+        UnorderedMap<uint64, ::hgl::render::vulkan::Buffer *> direct_buffers;
+        ValueArray<::hgl::render::vulkan::Buffer *>           direct_all;   ///< 未取走的缓冲(供析构兜底遍历)
         uint64 direct_bytes = 0;                                  ///< 在途直写 staging 总字节，预算门控用
 
     public:
@@ -205,12 +205,12 @@ namespace hgl::ecs
             MLogErrorF(ECSRenderSystems,"[TextureStreaming] {} in-flight staging buffer(s) reclaimed at handler teardown",
                       direct_all.GetCount());
 
-            vk::Buffer **bufs = direct_all.GetData();
+            ::hgl::render::vulkan::Buffer **bufs = direct_all.GetData();
 
             for (int i = 0; i < direct_all.GetCount(); ++i)
             {
                 bufs[i]->Unmap();
-                hgl::vk::BufferLifecycleAccess::Destroy(bufs[i]);
+                hgl::render::vulkan::BufferLifecycleAccess::Destroy(bufs[i]);
             }
         }
 
@@ -222,7 +222,7 @@ namespace hgl::ecs
         uint64 GetPendingDirectBytes()const{return direct_bytes;}
 
         /** @brief CN: 记下"编号 id 的请求要把字节写进 buf"。 EN: Record that request `id` writes bytes into `buf`. */
-        void RegisterDirectBuffer(uint64 id, vk::Buffer *buf, uint64 bytes)
+        void RegisterDirectBuffer(uint64 id, ::hgl::render::vulkan::Buffer *buf, uint64 bytes)
         {
             direct_buffers.Add(id, buf);
             direct_all.Add(buf);
@@ -230,20 +230,20 @@ namespace hgl::ecs
         }
 
         /** @brief CN: 取走(并注销)编号对应的 staging；不是直写请求就返回 nullptr。 EN: Take (and unregister) the staging for `id`; nullptr if not a direct request. */
-        vk::Buffer *TakeDirectBuffer(uint64 id)
+        ::hgl::render::vulkan::Buffer *TakeDirectBuffer(uint64 id)
         {
-            vk::Buffer **p = direct_buffers.GetValuePointer(id);
+            ::hgl::render::vulkan::Buffer **p = direct_buffers.GetValuePointer(id);
 
             if (!p)
                 return nullptr;
 
-            const vk::Buffer *found = *p;
+            const ::hgl::render::vulkan::Buffer *found = *p;
 
             direct_buffers.DeleteByKey(id);
-            direct_all.Remove(const_cast<vk::Buffer*>(found));
+            direct_all.Remove(const_cast<::hgl::render::vulkan::Buffer*>(found));
             direct_bytes -= found->GetSize();
 
-            return const_cast<vk::Buffer*>(found);
+            return const_cast<::hgl::render::vulkan::Buffer*>(found);
         }
 
         void OnFileLoaded(const FileLoadTicket &ticket, LoadedFile *file) override;
@@ -270,7 +270,7 @@ namespace hgl::ecs
         if (owner)
             owner->ForgetRequest(ticket.id);
 
-        vk::Buffer *staging = TakeDirectBuffer(ticket.id);
+        ::hgl::render::vulkan::Buffer *staging = TakeDirectBuffer(ticket.id);
 
         // T3c：按 request_id 反查句柄，指针只在本次回调内借用。
         const hgl::TextureHandle handle = (owner && file)
@@ -311,7 +311,7 @@ namespace hgl::ecs
             if (task_id == 0)
             {
                 if (staging)
-                    hgl::vk::BufferLifecycleAccess::Destroy(staging);     ///< CommitTexture2DDirect 各口径都已内部 Unmap，这里只回收内存
+                    hgl::render::vulkan::BufferLifecycleAccess::Destroy(staging);     ///< CommitTexture2DDirect 各口径都已内部 Unmap，这里只回收内存
 
                 asset->FailAsyncLoad("GPU 上传任务提交失败");
             }
@@ -327,7 +327,7 @@ namespace hgl::ecs
             // 句柄已消失或 owner 已脱钩：直写进来的字节随之作废。
             // 这副缓冲还没走过 loader，仍处于映射态，先解映射再释放。
             staging->Unmap();
-            hgl::vk::BufferLifecycleAccess::Destroy(staging);
+            hgl::render::vulkan::BufferLifecycleAccess::Destroy(staging);
         }
 
         Release();      ///< 此后不得再访问成员
@@ -344,11 +344,11 @@ namespace hgl::ecs
         if (owner)
             owner->ForgetRequest(ticket.id);
 
-        if (vk::Buffer *staging = TakeDirectBuffer(ticket.id))
+        if (::hgl::render::vulkan::Buffer *staging = TakeDirectBuffer(ticket.id))
         {
             // IO 线程只写了(或没写完)字节，映射始终由发起方在这里关闭
             staging->Unmap();
-            hgl::vk::BufferLifecycleAccess::Destroy(staging);
+            hgl::render::vulkan::BufferLifecycleAccess::Destroy(staging);
         }
 
         if (owner && owner->tex_manager)
@@ -389,10 +389,10 @@ namespace hgl::ecs
         if (owner)
             owner->ForgetRequest(ticket.id);
 
-        if (vk::Buffer *staging = TakeDirectBuffer(ticket.id))
+        if (::hgl::render::vulkan::Buffer *staging = TakeDirectBuffer(ticket.id))
         {
             staging->Unmap();
-            hgl::vk::BufferLifecycleAccess::Destroy(staging);
+            hgl::render::vulkan::BufferLifecycleAccess::Destroy(staging);
         }
 
         if (owner && owner->tex_manager)
@@ -633,7 +633,7 @@ namespace hgl::ecs
             }
 
             // 收敛捷径：同步路径已经加载过这个文件 ⇒ 直接认领那张纹理，不重复读盘建纹理。
-            vk::Texture *ready = (asset->GetSourceKind() == scene::TextureURIKind::CubeFile)
+            ::hgl::render::vulkan::Texture *ready = (asset->GetSourceKind() == scene::TextureURIKind::CubeFile)
                 ? tex_manager->FindCubeTextureByFilename(filename, asset->GetAutoMipmaps())
                 : tex_manager->FindTextureByFilename(filename, asset->GetAutoMipmaps());
             if (ready)
@@ -678,7 +678,7 @@ namespace hgl::ecs
             // 优先 Direct-to-Staging：先分配一副映射 staging，让 IO 线程把字节直接写进去，
             // 主线程之后只解析 32B 头并把缓冲挂进上传任务，全程零 CPU 拷贝。
             // 文件解析不到物理路径、预算不够或缓冲创建失败时，自动退回经典 Submit 路径。
-            vk::Buffer *staging = nullptr;
+            ::hgl::render::vulkan::Buffer *staging = nullptr;
             void *map_ptr = nullptr;
             uint64 payload = 0;
 
@@ -698,7 +698,7 @@ namespace hgl::ecs
 
                         if (!map_ptr)
                         {
-                            hgl::vk::BufferLifecycleAccess::Destroy(staging);       ///< 映射未建立，无需 Unmap
+                            hgl::render::vulkan::BufferLifecycleAccess::Destroy(staging);       ///< 映射未建立，无需 Unmap
                             staging = nullptr;
                         }
                     }
@@ -729,7 +729,7 @@ namespace hgl::ecs
                 if (staging)
                 {
                     staging->Unmap();
-                    hgl::vk::BufferLifecycleAccess::Destroy(staging);
+                    hgl::render::vulkan::BufferLifecycleAccess::Destroy(staging);
                 }
 
                 continue;

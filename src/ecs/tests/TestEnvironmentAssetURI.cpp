@@ -25,7 +25,7 @@
 #include <hgl/serialize/TomlCodec.h>
 #include <hgl/utf.h>
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 using namespace hgl;
 using namespace hgl::asset;

@@ -13,13 +13,13 @@
 //      Reset 后恰好退休一次；同槽新代际不受影响。
 
 #include <hgl/scene/mesh/Primitive.h>
-#include <hgl/vk/buffer/IndexBuffer.h>
-#include <hgl/vk/buffer/BufferOwner.h>
-#include <hgl/vk/DeferredRetirementQueue.h>
-#include <hgl/vk/ResourceRetirementRing.h>
-#include <hgl/vk/ResourceUseIndex.h>
-#include <hgl/vk/ResourceVersionAuthority.h>
-#include <hgl/vk/VKResourceUseSet.h>
+#include <hgl/render/vulkan/buffer/IndexBuffer.h>
+#include <hgl/render/vulkan/buffer/BufferOwner.h>
+#include <hgl/render/vulkan/DeferredRetirementQueue.h>
+#include <hgl/render/vulkan/ResourceRetirementRing.h>
+#include <hgl/render/vulkan/ResourceUseIndex.h>
+#include <hgl/render/vulkan/ResourceVersionAuthority.h>
+#include <hgl/render/vulkan/VKResourceUseSet.h>
 #include <hgl/scene/core/BufferLifecycleBook.h>
 #include <hgl/scene/module/BufferManager.h>
 #include <hgl/core/ResourceHandle.h>
@@ -35,7 +35,7 @@
 #include <cstring>
 
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 using namespace hgl;
 using hgl::scene::BufferLifecycleBook;
 using hgl::scene::BufferLifecycleStats;

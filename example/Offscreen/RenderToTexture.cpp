@@ -12,8 +12,8 @@
 
 #include<hgl/app/WorkManager.h>
 #include<hgl/app/AppExit.h>
-#include<hgl/vk/VKRenderTarget.h>
-#include<hgl/vk/VKOffscreenRenderTarget.h>
+#include<hgl/render/vulkan/VKRenderTarget.h>
+#include<hgl/render/vulkan/VKOffscreenRenderTarget.h>
 #include<hgl/scene/asset/PrimitiveAsset.h>
 #include<hgl/world/assembly/OffscreenWorld.h>
 #include<hgl/scene/module/GeometryManager.h>
@@ -46,7 +46,7 @@
 #include<hgl/ecs/systems/render/buffer/RenderSceneUBOSystem.h>
 #include<hgl/ecs/systems/tick/InputSystem.h>
 
-#include<hgl/vk/VKRenderTargetSwapchain.h>
+#include<hgl/render/vulkan/VKRenderTargetSwapchain.h>
 #include "../Shared/ExampleAppBase.h"
 
 #include <memory>
@@ -56,7 +56,7 @@
 #include <numbers>
 using namespace hgl::app;
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 using namespace hgl::mtl;
 
 
@@ -570,8 +570,8 @@ public:
             if (auto *ort = offscreen ? offscreen->GetRenderTarget() : nullptr)
             {
                 hgl::ValueArray<uint8_t> px;
-                vk::TextureReadbackInfo oinfo;
-                if (vk::ReadbackColorTarget(ort, px, 0, &oinfo))
+                ::hgl::render::vulkan::TextureReadbackInfo oinfo;
+                if (::hgl::render::vulkan::ReadbackColorTarget(ort, px, 0, &oinfo))
                 {
                     uint32_t d = 0;
                     {

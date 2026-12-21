@@ -23,14 +23,14 @@
 #include <hgl/scene/module/RenderTargetManager.h>
 #include <hgl/core/ResourceBorrow.h>
 #include <hgl/core/ResourceDomain.h>
-#include <hgl/vk/ResourceRetirementRing.h>
+#include <hgl/render/vulkan/ResourceRetirementRing.h>
 #include <hgl/type/String.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/io/FileOutputStream.h>
 #include <hgl/log/Log.h>
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 
 
@@ -499,9 +499,9 @@ namespace
     // ── RP-9 目标身份与借用契约（rh4-target-owner） ─────────────────────
     void TestRenderTargetIdentityContract(const AnsiString &rt_hdr, const AnsiString &rt_cpp)
     {
-        Check(strstr(rt_hdr.c_str(), "using RenderTargetSlotMap = GenerationalSlotMap<RenderTargetTag,vk::IRenderTarget>") != nullptr,
+        Check(strstr(rt_hdr.c_str(), "using RenderTargetSlotMap = GenerationalSlotMap<RenderTargetTag,::hgl::render::vulkan::IRenderTarget>") != nullptr,
               "RP-9 目标管理持有代际身份表（载荷即目标对象）");
-        Check(strstr(rt_hdr.c_str(), "using RenderTargetBorrow = ResourceBorrow<RenderTargetTag,vk::IRenderTarget>") != nullptr,
+        Check(strstr(rt_hdr.c_str(), "using RenderTargetBorrow = ResourceBorrow<RenderTargetTag,::hgl::render::vulkan::IRenderTarget>") != nullptr,
               "RP-9 暴露目标借用类型");
         Check(strstr(rt_hdr.c_str(), "RenderTargetHandle handle;") != nullptr,
               "RP-9 登记条目携带身份");
@@ -735,7 +735,7 @@ void TestManagerPipelineDrainContract(const AnsiString &hdr, const AnsiString &c
 {
     Check(strstr(hdr.c_str(), "void DrainDeferredPipelines();") != nullptr,
           "RP-11 管理器暴露通道级管线收割入口");
-    Check(strstr(hdr.c_str(), "int PumpPipelineRetirements(const vk::SubmissionCompletionOracle *oracle);") != nullptr,
+    Check(strstr(hdr.c_str(), "int PumpPipelineRetirements(const ::hgl::render::vulkan::SubmissionCompletionOracle *oracle);") != nullptr,
           "RP-11 管理器暴露逐通道 GPU 退役泵");
     Check(strstr(hdr.c_str(), "uint32 PendingPipelineRetirementCount();") != nullptr,
           "RP-11 管理器暴露待证明退役计数");
@@ -788,14 +788,14 @@ int main(int, char **)
     g_phase = 6; TestHeaderContract(hdr, cpp);
 
     AnsiString pass_cpp;
-    if (!ReadSource(OS_TEXT("src/Vulkan/VKRenderPass.cpp"), pass_cpp))
+    if (!ReadSource(OS_TEXT("src/Render/Vulkan/VKRenderPass.cpp"), pass_cpp))
     {
         GLogError(u8"TestRenderPassOwnership: 读取 VKRenderPass.cpp 失败");
         return 9;
     }
 
     AnsiString pass_hdr;
-    if (!ReadSource(OS_TEXT("inc/hgl/vk/VKRenderPass.h"), pass_hdr))
+    if (!ReadSource(OS_TEXT("inc/hgl/render/vulkan/VKRenderPass.h"), pass_hdr))
     {
         GLogError(u8"TestRenderPassOwnership: 读取 VKRenderPass.h 失败");
         return 9;
@@ -818,7 +818,7 @@ int main(int, char **)
     g_phase = 9; TestRenderTargetIdentityContract(rt_hdr, rt_cpp);
 
     AnsiString ring_hdr;
-    if (!ReadSource(OS_TEXT("inc/hgl/vk/ResourceRetirementRing.h"), ring_hdr))
+    if (!ReadSource(OS_TEXT("inc/hgl/render/vulkan/ResourceRetirementRing.h"), ring_hdr))
     {
         GLogError(u8"TestRenderPassOwnership: 读取 ResourceRetirementRing.h 失败");
         return 9;

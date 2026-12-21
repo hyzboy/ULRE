@@ -6,7 +6,7 @@
 #include <hgl/ecs/support/transform/TransformAssignmentBuffer.h>
 #include <hgl/ecs/support/transform/TransformAccessor.h>
 #include <hgl/ecs/support/transform/TransformDataStorage.h>
-#include <hgl/vk/CommandBuffer.h>
+#include <hgl/render/vulkan/CommandBuffer.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>
 #include <algorithm>
@@ -42,7 +42,7 @@ namespace hgl::ecs
     }
 
     void PrimitiveRenderSystem::RenderBatches(ECSContext* context,
-                                              hgl::vk::RenderCmdBuffer* cmdBuffer,
+                                              hgl::render::vulkan::RenderCmdBuffer* cmdBuffer,
                                               hgl::mtl::RenderLayer layer,
                                               CullOutputStreamMask output_stream_mask,
                                               const PrimitiveBatchRenderMode mode,
@@ -135,7 +135,7 @@ namespace hgl::ecs
 
     void PrimitiveRenderSystem::RenderDepthPrepass(
         ECSContext *context,
-        hgl::vk::RenderCmdBuffer *cmdBuffer,
+        hgl::render::vulkan::RenderCmdBuffer *cmdBuffer,
         const hgl::shader::contract::CullOutputStream stream,
         const bool enable_meshlet_hiz)
     {
@@ -157,7 +157,7 @@ namespace hgl::ecs
 
     void PrimitiveRenderSystem::RenderUnifiedOpaque(
         ECSContext *context,
-        hgl::vk::RenderCmdBuffer *cmdBuffer)
+        hgl::render::vulkan::RenderCmdBuffer *cmdBuffer)
     {
         RenderBatches(context,cmdBuffer,hgl::mtl::RenderLayer::Scene,
                       CullOutputStreamMask::EarlyAndLate,
@@ -166,14 +166,14 @@ namespace hgl::ecs
 
     void PrimitiveRenderSystem::RenderTransparentAndOverlay(
         ECSContext *context,
-        hgl::vk::RenderCmdBuffer *cmdBuffer)
+        hgl::render::vulkan::RenderCmdBuffer *cmdBuffer)
     {
         RenderBatches(context,cmdBuffer,hgl::mtl::RenderLayer::Scene,
                       CullOutputStreamMask::LateOnly,
                       PrimitiveBatchRenderMode::TransparentAndOverlay,true);
     }
 
-    void PrimitiveRenderSystem::OnRender(RenderPipelineBase* /*pipeline*/, hgl::vk::RenderCmdBuffer* cmdBuffer)
+    void PrimitiveRenderSystem::OnRender(RenderPipelineBase* /*pipeline*/, hgl::render::vulkan::RenderCmdBuffer* cmdBuffer)
     {
         RenderBatches(context, cmdBuffer, hgl::mtl::RenderLayer::Scene);
     }

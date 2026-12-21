@@ -17,9 +17,9 @@
 #include<hgl/math/geometry/AABB.h>
 #include<cmath>
 #include<hgl/type/StdString.h>
-#include<hgl/vk/VKRenderTarget.h>
-#include<hgl/vk/VKRenderTargetSwapchain.h>
-#include<hgl/vk/VKTextureReadback.h>
+#include<hgl/render/vulkan/VKRenderTarget.h>
+#include<hgl/render/vulkan/VKRenderTargetSwapchain.h>
+#include<hgl/render/vulkan/VKTextureReadback.h>
 
 // ECS headers
 #include<hgl/ecs/core/Context.h>
@@ -40,7 +40,7 @@
 #include <hgl/scene/asset/GeometryAssetRegistry.h>
 using namespace hgl::app;
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 using namespace hgl::mtl;
 
 

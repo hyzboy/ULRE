@@ -4,13 +4,13 @@
 
 #include<hgl/scene/geo/VKGeometry.h>
 #include<hgl/scene/geo/GeometryVertexFormat.h>
-#include<hgl/vk/pipeline/VKPipeline.h>
-#include<hgl/vk/VKShaderProgram.h>
+#include<hgl/render/vulkan/pipeline/VKPipeline.h>
+#include<hgl/render/vulkan/VKShaderProgram.h>
 #include<hgl/render/contracts/VertexAttribDef.h>
 #include<hgl/scene/mesh/GeometryDataBuffer.h>
 #include<hgl/scene/mesh/GeometryDrawRange.h>
 
-#include<hgl/vk/VkFwd.h>
+#include<hgl/render/vulkan/VkFwd.h>
 
 namespace hgl::scene{
 class PrimitiveAsset;
@@ -38,8 +38,8 @@ class PrimitiveAsset;
 */
 class Primitive
 {
-    vk::Pipeline *          pipeline;
-    vk::ShaderProgram *   material_program;
+    ::hgl::render::vulkan::Pipeline *          pipeline;
+    ::hgl::render::vulkan::ShaderProgram *   material_program;
     Geometry *          geometry;
 
     GeometryDataBuffer *data_buffer;
@@ -47,9 +47,9 @@ class Primitive
 
 private:
 
-    friend Primitive *DirectCreatePrimitive(Geometry *,vk::ShaderProgram *,vk::Pipeline *);
+    friend Primitive *DirectCreatePrimitive(Geometry *,::hgl::render::vulkan::ShaderProgram *,::hgl::render::vulkan::Pipeline *);
 
-    Primitive(Geometry *,vk::ShaderProgram *,vk::Pipeline *,GeometryDataBuffer *);
+    Primitive(Geometry *,::hgl::render::vulkan::ShaderProgram *,::hgl::render::vulkan::Pipeline *,GeometryDataBuffer *);
 
 public:
 
@@ -58,9 +58,9 @@ public:
         SAFE_CLEAR(data_buffer);
     }
 
-            vk::Pipeline *          GetPipeline         (){return pipeline;}
+            ::hgl::render::vulkan::Pipeline *          GetPipeline         (){return pipeline;}
             VkPipelineLayout    GetPipelineLayout   (){return material_program ? material_program->GetPipelineLayout() : VK_NULL_HANDLE;}
-            vk::ShaderProgram *   GetShaderProgram  (){return material_program;}
+            ::hgl::render::vulkan::ShaderProgram *   GetShaderProgram  (){return material_program;}
             Geometry *          GetGeometry         (){return geometry;}
             AnsiString          GetGeometryName     (){return geometry->GetName();}
     const   BoundingVolumes &   GetBoundingVolumes  ()const{return geometry->GetBoundingVolumes();}
@@ -68,9 +68,9 @@ public:
     const   GeometryDataBuffer *GetDataBuffer       ()const{return data_buffer;}
     const   GeometryDrawRange * GetRenderData       ()const{return &draw_range;}
 
-            vk::VertexAttribBuffer *               GetVertexAttribBuffer              (const int index)const{return geometry->GetVertexAttribBuffer(index);}
-            vk::VertexAttribBuffer *               GetVertexAttribBuffer              (const render::VertexSemantic semantic)const{return geometry->GetVertexAttribBuffer(semantic);}
-            vk::IndexBuffer *       GetIBO              (){return geometry->GetIBO();}
+            ::hgl::render::vulkan::VertexAttribBuffer *               GetVertexAttribBuffer              (const int index)const{return geometry->GetVertexAttribBuffer(index);}
+            ::hgl::render::vulkan::VertexAttribBuffer *               GetVertexAttribBuffer              (const render::VertexSemantic semantic)const{return geometry->GetVertexAttribBuffer(semantic);}
+            ::hgl::render::vulkan::IndexBuffer *       GetIBO              (){return geometry->GetIBO();}
             BufferHandle        GetIBOHandle        (){return geometry->GetIBOHandle();}
 
     virtual bool                UpdateGeometry      ();     ///<更新Geometry,一般用于Geometry改变数据后需要通知Mesh的情况
@@ -88,6 +88,6 @@ public:
             uint32_t            GetDataIndexCount()const{return draw_range.data_index_count;}
 };//class Primitive
 
-Primitive *DirectCreatePrimitive(Geometry *,vk::ShaderProgram *,vk::Pipeline * = nullptr);
-Primitive *CreatePrimitiveRuntime(Geometry *,vk::ShaderProgram *,vk::Pipeline * = nullptr);
+Primitive *DirectCreatePrimitive(Geometry *,::hgl::render::vulkan::ShaderProgram *,::hgl::render::vulkan::Pipeline * = nullptr);
+Primitive *CreatePrimitiveRuntime(Geometry *,::hgl::render::vulkan::ShaderProgram *,::hgl::render::vulkan::Pipeline * = nullptr);
 }//namespace hgl::scene

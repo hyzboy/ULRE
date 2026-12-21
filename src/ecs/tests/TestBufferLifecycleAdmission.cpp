@@ -10,13 +10,13 @@
 // 纯 CPU：不创建 GPU 设备。
 
 #include <hgl/scene/mesh/Primitive.h>
-#include <hgl/vk/buffer/IndexBuffer.h>
-#include <hgl/vk/buffer/BufferOwner.h>
-#include <hgl/vk/GeometryBufferAllocator.h>
-#include <hgl/vk/DeferredRetirementQueue.h>
-#include <hgl/vk/ResourceRetirementRing.h>
-#include <hgl/vk/ResourceUseIndex.h>
-#include <hgl/vk/VKResourceUseSet.h>
+#include <hgl/render/vulkan/buffer/IndexBuffer.h>
+#include <hgl/render/vulkan/buffer/BufferOwner.h>
+#include <hgl/render/vulkan/GeometryBufferAllocator.h>
+#include <hgl/render/vulkan/DeferredRetirementQueue.h>
+#include <hgl/render/vulkan/ResourceRetirementRing.h>
+#include <hgl/render/vulkan/ResourceUseIndex.h>
+#include <hgl/render/vulkan/VKResourceUseSet.h>
 #include <hgl/scene/core/BufferLifecycleBook.h>
 #include <hgl/scene/core/GraphicsContext.h>
 #include <hgl/scene/module/BufferManager.h>
@@ -30,7 +30,7 @@
 #include "TestThreadTeardown.h"
 #include <hgl/time/Time.h>
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 
 

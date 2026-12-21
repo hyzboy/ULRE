@@ -19,16 +19,16 @@
  * 二者互补，不能单独以本用例代替入口级 GPU 绘制验证。
  */
 
-#include <hgl/vk/Instance.h>
-#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
-#include <hgl/vk/DeviceCreator.h>
-#include <hgl/vk/Device.h>
-#include <hgl/vk/CommandBuffer.h>
-#include <hgl/vk/Queue.h>
-#include <hgl/vk/VKSubmitResult.h>
-#include <hgl/vk/VKSubmissionToken.h>
-#include <hgl/vk/buffer/Buffer.h>
-#include <hgl/vk/VKResourceUseSet.h>
+#include <hgl/render/vulkan/Instance.h>
+#include <hgl/render/vulkan/buffer/detail/BufferLifecycleAccess.h>
+#include <hgl/render/vulkan/DeviceCreator.h>
+#include <hgl/render/vulkan/Device.h>
+#include <hgl/render/vulkan/CommandBuffer.h>
+#include <hgl/render/vulkan/Queue.h>
+#include <hgl/render/vulkan/VKSubmitResult.h>
+#include <hgl/render/vulkan/VKSubmissionToken.h>
+#include <hgl/render/vulkan/buffer/Buffer.h>
+#include <hgl/render/vulkan/VKResourceUseSet.h>
 #include <hgl/ecs/support/line/LineBufferCommon.h>
 #include <hgl/platform/Window.h>
 #include <hgl/type/Smart.h>
@@ -39,7 +39,7 @@
 
 #include <cstdint>
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 
 
@@ -62,29 +62,29 @@ namespace
         return ok;
     }
 
-    void RunLineUseGate(vk::Device *device)
+    void RunLineUseGate(::hgl::render::vulkan::Device *device)
     {
         // L1：空命令单元必须被拒。
         Check(!ecs::detail::RecordBufferReadUse(nullptr, ResourceIdentity(), "line-test"),
               "L1 空命令单元必须拒绝用途登记（不得静默放行）");
 
-        vk::BufferAutoDelete<vk::Buffer> buffer(device->CreateBuffer(
+        ::hgl::render::vulkan::BufferAutoDelete<::hgl::render::vulkan::Buffer> buffer(device->CreateBuffer(
             ObjectNameBuilder(AnsiString("LineUseGateSrc")),
             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 4096, 4096, nullptr,
             BufferAllocPolicy::GPUOnly, SharingMode::Exclusive));
         if (!Check(buffer && buffer->GetGPUBuffer(), "前置：探针缓冲必须创建成功"))
             return;
 
-        const vk::ResourceIdentity valid_key = buffer->GetResourceIdentity();
-        if (!Check(vk::IsUsableResourceIdentity(valid_key), "前置：探针缓冲必须有可用身份"))
+        const ::hgl::render::vulkan::ResourceIdentity valid_key = buffer->GetResourceIdentity();
+        if (!Check(::hgl::render::vulkan::IsUsableResourceIdentity(valid_key), "前置：探针缓冲必须有可用身份"))
             return;
 
-        vk::RenderCmdBuffer *cmd = device->CreateRenderCommandBuffer(
+        ::hgl::render::vulkan::RenderCmdBuffer *cmd = device->CreateRenderCommandBuffer(
             ObjectNameBuilder(AnsiString("LineUseGateCmd")));
         if (!Check(cmd != nullptr, "前置：命令单元必须创建成功"))
             return;
 
-        vk::Queue *queue = device->CreateQueue(ObjectNameBuilder(AnsiString("LineUseGateQueue")), 4);
+        ::hgl::render::vulkan::Queue *queue = device->CreateQueue(ObjectNameBuilder(AnsiString("LineUseGateQueue")), 4);
         if (!Check(queue != nullptr, "前置：探针队列必须创建成功"))
         {
             delete cmd;
@@ -101,11 +101,11 @@ namespace
 
         // L2：身份不可用必须拒绝，且不得留下任何用途槽。
         {
-            const vk::ResourceIdentity empty_key;
+            const ::hgl::render::vulkan::ResourceIdentity empty_key;
             Check(!ecs::detail::RecordBufferReadUse(cmd, empty_key, "line-test"),
                   "L2 身份不可用时必须拒绝登记（线条入口据此放弃绘制）");
 
-            vk::UseSetUseEvidence evidence;
+            ::hgl::render::vulkan::UseSetUseEvidence evidence;
             cmd->GetUseSet().QueryUseEvidence(empty_key, evidence);
             Check(!evidence.present, "L2 被拒登记不得在命令单元里留下用途槽");
         }
@@ -114,9 +114,9 @@ namespace
         Check(ecs::detail::RecordBufferReadUse(cmd, valid_key, "line-test"),
               "L3 可用身份必须被接受（缺这条就等于线条绘制没有保活证据）");
         {
-            vk::UseSetUseEvidence evidence;
+            ::hgl::render::vulkan::UseSetUseEvidence evidence;
             cmd->GetUseSet().QueryUseEvidence(valid_key, evidence);
-            Check(evidence.present && evidence.usage == vk::ResourceUsage::Read,
+            Check(evidence.present && evidence.usage == ::hgl::render::vulkan::ResourceUsage::Read,
                   "L3 登记的用途必须是 Read（shader 经 BDA 读取该表）");
         }
 
@@ -133,7 +133,7 @@ namespace
             return;
         }
 
-        const vk::SubmitResult res = queue->SubmitDetailed(cmd, nullptr, 0, nullptr, 0);
+        const ::hgl::render::vulkan::SubmitResult res = queue->SubmitDetailed(cmd, nullptr, 0, nullptr, 0);
         Check(res.IsSubmitted(), "前置：闸门允许的命令必须能真实提交");
 
         bool proven = false;
@@ -176,7 +176,7 @@ int main()
 
     InitVulkanInstanceProperties();
     auto *validation = new vk_validation_test::ValidationCountOut;
-    vk::Instance *inst = CreateInstance(U8_TEXT("TestLineUseGateGPU"), validation, &cili);
+    ::hgl::render::vulkan::Instance *inst = CreateInstance(U8_TEXT("TestLineUseGateGPU"), validation, &cili);
 
     if (!inst)
     {
@@ -186,7 +186,7 @@ int main()
         return 77;
     }
 
-    vk::Device *device = CreateRenderDevice(inst, win, nullptr);
+    ::hgl::render::vulkan::Device *device = CreateRenderDevice(inst, win, nullptr);
 
     if (!device)
     {
@@ -199,7 +199,7 @@ int main()
 
     RunLineUseGate(device);
 
-    const vk::DeviceCloseReport report = device->Close(vk::DeviceClosePolicy::Default());
+    const ::hgl::render::vulkan::DeviceCloseReport report = device->Close(::hgl::render::vulkan::DeviceClosePolicy::Default());
     Check(report.IsTerminalSuccess(), "设备关闭必须终态成功");
     delete device;
 

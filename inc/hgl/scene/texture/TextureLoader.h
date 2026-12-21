@@ -4,7 +4,7 @@
 
 #include<hgl/io/InputStream.h>
 #include<hgl/type/String.h>
-#include<hgl/vk/Format.h>
+#include<hgl/render/vulkan/Format.h>
 #include<hgl/scene/data/BitmapData.h>
 #include<hgl/log/log.h>
 
@@ -109,7 +109,7 @@ namespace hgl::scene
                                         uint32 &out_mipmap_zero_bytes,
                                         uint32 &out_total_bytes);
 
-    /// 既有像素格式表的双向映射：规范文本名来自 vk::GetVulkanFormatName，不另建白名单。
+    /// 既有像素格式表的双向映射：规范文本名来自 ::hgl::render::vulkan::GetVulkanFormatName，不另建白名单。
     VkFormat GetTextureFormatFromPixelFormat(const TexPixelFormat &pixel_format);
     bool MakeTexturePixelFormatFromVulkan(VkFormat format, TexPixelFormat &out_pixel_format);
 

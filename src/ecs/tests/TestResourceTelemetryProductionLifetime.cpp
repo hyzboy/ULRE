@@ -69,8 +69,8 @@
 #include <hgl/mtl/MaterialResolver.h>
 #include <hgl/mtl/PipelineConfig.h>
 #include <hgl/ShaderCompilerAPI.h>
-#include <hgl/vk/VKRenderPass.h>
-#include <hgl/vk/VKRenderAttachmentInfo.h>
+#include <hgl/render/vulkan/VKRenderPass.h>
+#include <hgl/render/vulkan/VKRenderAttachmentInfo.h>
 #include <hgl/mtl/MaterialRecipeRegistry.h>
 #include <hgl/core/ResourceTelemetryLedger.h>
 #include <hgl/io/FileInputStream.h>
@@ -82,10 +82,10 @@
 #include <hgl/type/ObjectUtil.h>
 #include <hgl/type/Smart.h>
 #include <hgl/type/String.h>
-#include <hgl/vk/Device.h>
-#include <hgl/vk/DeviceCreator.h>
-#include <hgl/vk/Instance.h>
-#include <hgl/vk/VKSubmissionFaults.h>
+#include <hgl/render/vulkan/Device.h>
+#include <hgl/render/vulkan/DeviceCreator.h>
+#include <hgl/render/vulkan/Instance.h>
+#include <hgl/render/vulkan/VKSubmissionFaults.h>
 
 #include "TestVKValidationCount.h"
 
@@ -93,7 +93,7 @@
 
 #include<hgl/mtl/MtlIncludes.h>
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 
 
@@ -573,7 +573,7 @@ namespace
 
         if (!ReadSource(OS_TEXT("src/Scene/module/GlobalSSBOBufferRegistry.cpp"), ssbo_cpp)
             || !ReadSource(OS_TEXT("inc/hgl/scene/module/GlobalSSBOBufferRegistry.h"), ssbo_hdr)
-            || !ReadSource(OS_TEXT("src/Vulkan/VKRenderPass.cpp"), rp_cpp))
+            || !ReadSource(OS_TEXT("src/Render/Vulkan/VKRenderPass.cpp"), rp_cpp))
         {
             Check(false, "PL7 源码契约：必须能读到两个设备绑定发布者的源码");
             return;

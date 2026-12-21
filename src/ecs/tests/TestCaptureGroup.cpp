@@ -3,16 +3,16 @@
 // 只覆盖 CPU 侧逻辑：逐附件能力登记、目标代次、请求校验矩阵、字节预算、在途组背压、
 // 重建失效、帧身份冻结、取消/释放与 JSON 契约。
 // 任何进入 Process()/读回的路径都需要真实设备，本测试刻意不触碰（见 plan 的设备无关约束）。
-#include<hgl/vk/DebugCaptureQueue.h>
+#include<hgl/render/vulkan/DebugCaptureQueue.h>
 #include<hgl/log/Log.h>
 #include<cstring>
 #include<cstdint>
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 namespace
 {
-    using CaptureQueue=hgl::vk::DebugCaptureQueue;
+    using CaptureQueue=hgl::render::vulkan::DebugCaptureQueue;
     using Attachment=CaptureQueue::Attachment;
     using State=CaptureQueue::State;
     using Source=CaptureQueue::Source;

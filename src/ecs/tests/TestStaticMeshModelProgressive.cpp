@@ -6,7 +6,7 @@
 #include<hgl/log/Logger.h>
 #include<glm/gtc/matrix_transform.hpp>
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 /**
  * 判据：`StaticMeshModelInstance` 的三段渐进激活（根锚点 → GPU 模板 → 材质绑定）。

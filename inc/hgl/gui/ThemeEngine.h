@@ -4,7 +4,7 @@
 #include<hgl/type/RectScope.h>
 #include<hgl/type/UnorderedMap.h>
 #include<hgl/gui/ThemeForm.h>
-#include <hgl/vk/VkFwd.h>
+#include <hgl/render/vulkan/VkFwd.h>
 namespace hgl
 {
     namespace gui
@@ -20,21 +20,21 @@ namespace hgl
         {
         protected:
 
-            vk::Device *device;
+            ::hgl::render::vulkan::Device *device;
 
             ObjectMap<Form *,ThemeForm> form_list;
 
-            vk::OffscreenRenderTarget *CreateRT(const uint32_t,const uint32_t,const VkFormat);
+            ::hgl::render::vulkan::OffscreenRenderTarget *CreateRT(const uint32_t,const uint32_t,const VkFormat);
 
         protected:
 
-            virtual ThemeForm *CreateForm(Form *,vk::OffscreenRenderTarget *,vk::RenderCmdBuffer *)=0;
+            virtual ThemeForm *CreateForm(Form *,::hgl::render::vulkan::OffscreenRenderTarget *,::hgl::render::vulkan::RenderCmdBuffer *)=0;
 
             virtual bool Render(ThemeForm *);
 
         public:
 
-            ThemeEngine(vk::Device *dev){device=dev;}
+            ThemeEngine(::hgl::render::vulkan::Device *dev){device=dev;}
             virtual ~ThemeEngine()=default;
 
             virtual bool Init()=0;

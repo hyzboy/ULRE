@@ -34,7 +34,7 @@
 #include <hgl/log/Logger.h>
 #include <type_traits>
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 namespace
 {
@@ -753,7 +753,7 @@ namespace
         Check(CountOccurrences(hdr,"GeometryAssetRegistry(){InitHandleDomain();}")==1,
               "GO-1 默认构造入口必须绑定注册域");
         Check(SegmentContains(cpp,"void GeometryAssetRegistry::InitHandleDomain()",
-                              "GeometryAssetRegistry::GeometryAssetRegistry(vk::Device",
+                              "GeometryAssetRegistry::GeometryAssetRegistry(::hgl::render::vulkan::Device",
                               "ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)"),
               "GO-1 域绑定必须按 Geometry 类型分配独立域");
         Check(SegmentContains(cpp,"GeometryAssetRegistry::~GeometryAssetRegistry()",

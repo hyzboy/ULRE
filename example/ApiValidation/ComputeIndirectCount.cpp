@@ -32,9 +32,9 @@
 #include<hgl/ecs/systems/tick/CameraSystem.h>
 #include<hgl/ecs/systems/render/RenderSystem.h>
 
-#include<hgl/vk/Device.h>
-#include<hgl/vk/CommandBuffer.h>
-#include<hgl/vk/buffer/Buffer.h>
+#include<hgl/render/vulkan/Device.h>
+#include<hgl/render/vulkan/CommandBuffer.h>
+#include<hgl/render/vulkan/buffer/Buffer.h>
 #include<hgl/log/Log.h>
 
 #include<glm/glm.hpp>
@@ -43,7 +43,7 @@
 #include<cmath>
 using namespace hgl::app;
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 using namespace hgl::mtl;
 
 
@@ -133,7 +133,7 @@ private:
     BufferHandle      count_buffer_handle;
     ComputePipeline  *compute_pipeline = nullptr;
     hgl::AutoDelete<ComputeCmdBuffer> compute_cmd;
-    hgl::vk::Queue      *compute_queue    = nullptr;
+    hgl::render::vulkan::Queue      *compute_queue    = nullptr;
 
     ulre_example::BoundedRun bounded_run_{"CIC"};
 

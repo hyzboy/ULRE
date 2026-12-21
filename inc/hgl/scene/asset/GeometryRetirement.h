@@ -4,9 +4,9 @@
 
 #include<hgl/type/ValueArray.h>
 #include<hgl/scene/geo/VKGeometry.h>
-#include<hgl/vk/VKSubmissionToken.h>
+#include<hgl/render/vulkan/VKSubmissionToken.h>
 
-#include<hgl/vk/VkFwd.h>
+#include<hgl/render/vulkan/VkFwd.h>
 
 /**
  * GeometryRetirement —— Geometry 的**退休记录**与分步归还（批次 R4 ③④）。
@@ -211,7 +211,7 @@ struct GeometryRetireRecord
      * 为什么把凭据存进记录而不是查全局：全局标志一开就对所有调用者放行，包括那些拿不出
      * 任何凭据的调用者。凭据随记录走 ⇒ 准入是**逐条**的，没有凭据的记录永远保持 pin。
      */
-    vk::GpuSubmissionToken         credential;
+    ::hgl::render::vulkan::GpuSubmissionToken         credential;
 
     /**
      * @brief 上面那条凭据是否已取得完成证明（由退休泵用判定器刷新）。
@@ -296,7 +296,7 @@ inline bool GeometryRetireEpochProven(const uint64_t ready_epoch,
  * 而凭据自带 `queue_instance` + `device_generation`，判定器已按真实身份路由过。
  * 两条通道混用正是 S1 列出的三类反例，这里保持互斥。
  */
-inline GeometryRetireGate GeometryRetireCredentialGate(const vk::GpuSubmissionToken &credential,
+inline GeometryRetireGate GeometryRetireCredentialGate(const ::hgl::render::vulkan::GpuSubmissionToken &credential,
                                                       const bool credential_proven)
 {
     return (credential.IsValid() && credential_proven) ? GeometryRetireGate::Ready

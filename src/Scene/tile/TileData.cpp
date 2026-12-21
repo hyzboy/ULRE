@@ -1,14 +1,14 @@
 ﻿#include<hgl/scene/tile/TileData.h>
-#include<hgl/vk/Device.h>
-#include<hgl/vk/buffer/Buffer.h>
-#include<hgl/vk/buffer/detail/BufferLifecycleAccess.h>
+#include<hgl/render/vulkan/Device.h>
+#include<hgl/render/vulkan/buffer/Buffer.h>
+#include<hgl/render/vulkan/buffer/detail/BufferLifecycleAccess.h>
 #include<hgl/scene/module/TextureManager.h>
 
 
 
 namespace hgl::scene
 {
-    TileData::TileData(TextureManager *tm,vk::Texture2D *tt,const uint tw,const uint th)
+    TileData::TileData(TextureManager *tm,::hgl::render::vulkan::Texture2D *tt,const uint tw,const uint th)
     {
         tex_manager=tm;
 
@@ -53,7 +53,7 @@ namespace hgl::scene
             }
         }
 
-        tile_bytes=vk::GetImageBytes(tile_texture->GetFormat(),tile_width*tile_height);
+        tile_bytes=::hgl::render::vulkan::GetImageBytes(tile_texture->GetFormat(),tile_width*tile_height);
 
         tile_buffer=tex_manager->CreateTransferSourceBuffer(tile_bytes*tile_max_count);
 
@@ -62,7 +62,7 @@ namespace hgl::scene
 
     TileData::~TileData()
     {
-        vk::BufferLifecycleAccess::Destroy(tile_buffer);
+        ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(tile_buffer);
         tile_buffer = nullptr;
         //SAFE_CLEAR(tile_texture);     //TextureManager会自动管理Texture对象的生命周期，所以不需要在这里删除
     }

@@ -8,16 +8,16 @@
 #include<hgl/core/ResourceDomain.h>
 #include<hgl/type/UnorderedMap.h>
 #include<hgl/type/ValueArray.h>
-#include <hgl/vk/VkFwd.h>
+#include <hgl/render/vulkan/VkFwd.h>
 
 namespace hgl::scene{
 
 /// 提交完成预言机（GPU 在飞退役的证明来源）。
 
-using RenderPassSlotMap = GenerationalSlotMap<RenderPassTag,vk::RenderPass>;
+using RenderPassSlotMap = GenerationalSlotMap<RenderPassTag,::hgl::render::vulkan::RenderPass>;
 
 /// 通道借用：借用期间通道身份失效也不会物理销毁，载荷在最后一次归还时交出。
-using RenderPassBorrow = ResourceBorrow<RenderPassTag,vk::RenderPass>;
+using RenderPassBorrow = ResourceBorrow<RenderPassTag,::hgl::render::vulkan::RenderPass>;
 
 GRAPH_MODULE_CLASS(RenderPassManager)
 {
@@ -39,29 +39,29 @@ private:
 
 private:
 
-    vk::RenderPass *    CreateRenderPass(   const AnsiString &name,
+    ::hgl::render::vulkan::RenderPass *    CreateRenderPass(   const AnsiString &name,
                                         const ValueArray<VkAttachmentDescription> &desc_list,
                                         const ValueArray<VkSubpassDescription> &subpass,
                                         const ValueArray<VkSubpassDependency> &dependency,
-                                        const vk::RenderAttachmentInfo *);
+                                        const ::hgl::render::vulkan::RenderAttachmentInfo *);
 
     /// 从索引里摘掉指向该通道的条目（只摘名字，不碰槽位）。
-    void EraseIndexByPayload(const vk::RenderPass *);
+    void EraseIndexByPayload(const ::hgl::render::vulkan::RenderPass *);
 
 public:
 
-    vk::RenderPass *    AcquireRenderPass(   const vk::RenderAttachmentInfo *,const uint subpass_count=2);
-    vk::RenderPass *    AcquireDepthOnlyRenderPass(VkFormat depth_format);
+    ::hgl::render::vulkan::RenderPass *    AcquireRenderPass(   const ::hgl::render::vulkan::RenderAttachmentInfo *,const uint subpass_count=2);
+    ::hgl::render::vulkan::RenderPass *    AcquireDepthOnlyRenderPass(VkFormat depth_format);
 
 public: // 身份与借用
 
     /// 通道 → 身份；不在本管理器内返回无效句柄。
-    RenderPassHandle HandleOf(const vk::RenderPass *rp) const { return render_pass_slots.FindHandle(rp); }
+    RenderPassHandle HandleOf(const ::hgl::render::vulkan::RenderPass *rp) const { return render_pass_slots.FindHandle(rp); }
 
     bool IsHandleAlive(const RenderPassHandle handle) const { return render_pass_slots.IsAlive(handle); }
 
     /// 诊断用无租约解析（计入 unleased_peek 统计）：不得跨帧持有返回值。
-    vk::RenderPass *ResolveForDiagnostics(const RenderPassHandle handle)
+    ::hgl::render::vulkan::RenderPass *ResolveForDiagnostics(const RenderPassHandle handle)
     {
         return handle.IsValid() ? render_pass_slots.PeekForDiagnostics(handle) : nullptr;
     }
@@ -89,7 +89,7 @@ public: // 身份与借用
 
     /// 逐通道泵一次 GPU 在飞管线退役（只销毁被 `oracle` 证明完成的记录）。
     /// 返回本次释放条数。无 oracle / Pending / Unknown 一律保留。
-    int PumpPipelineRetirements(const vk::SubmissionCompletionOracle *oracle);
+    int PumpPipelineRetirements(const ::hgl::render::vulkan::SubmissionCompletionOracle *oracle);
 
     /// 全部通道的待证明退役记录总数（通道销毁前应泵至 0，否则 fail-closed 泄漏）。
     uint32 PendingPipelineRetirementCount();

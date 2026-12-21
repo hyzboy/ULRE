@@ -2,7 +2,7 @@
 #include<hgl/log/Log.h>
 #include<hgl/log/Logger.h>
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 /**
  * 判据：**必需纹理**的就绪结论（`EvaluateRequiredTextureReadiness`）。
@@ -44,7 +44,7 @@ namespace
 
     /// 只用作「句柄已就绪」的标记值：没有任何代码路径会解引用它
     /// （`IsReady()`/`GetTexture()` 只比较与返回指针）。
-    vk::Texture *const kReadySentinel = reinterpret_cast<vk::Texture *>(uintptr_t(1));
+    ::hgl::render::vulkan::Texture *const kReadySentinel = reinterpret_cast<::hgl::render::vulkan::Texture *>(uintptr_t(1));
 
     // T3a：授权记录只存 `TextureHandle`，因此样本必须**真的登记在表里**才有身份。
     // 表拥有资产，用例只经句柄借用 —— 这也顺带钉住「跨帧身份唯一来源是句柄表」。

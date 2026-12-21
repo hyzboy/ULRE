@@ -25,7 +25,7 @@
 #include <hgl/scene/ssbo/ModelTemplateRows.h>
 #include <hgl/scene/render/RenderContext.h>
 #if ULRE_ENABLE_DEBUG_BRIDGE
-#include <hgl/vk/RenderHealthLedger.h>
+#include <hgl/render/vulkan/RenderHealthLedger.h>
 #endif
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>
@@ -102,7 +102,7 @@ namespace hgl::ecs
                 world->Runner().FrameCache().vram_readback_count += reads;
                 world->Runner().FrameCache().vram_readback_collect += reads;
 #if ULRE_ENABLE_DEBUG_BRIDGE
-                vk::RenderHealthLedger::ReportVRAMReadback("CollectPhase", reads, "ModelPartRow PCIe read");
+                ::hgl::render::vulkan::RenderHealthLedger::ReportVRAMReadback("CollectPhase", reads, "ModelPartRow PCIe read");
 #endif
             }
 
@@ -290,7 +290,7 @@ namespace hgl::ecs
             world->Runner().FrameCache().vram_readback_count += (1 + tpl_row->part_count);
             world->Runner().FrameCache().vram_readback_collect += (1 + tpl_row->part_count);
 #if ULRE_ENABLE_DEBUG_BRIDGE
-            vk::RenderHealthLedger::ReportVRAMReadback("CollectPhase", 1 + tpl_row->part_count, "EnsurePrimitiveModelTemplate ModelPartRow PCIe read");
+            ::hgl::render::vulkan::RenderHealthLedger::ReportVRAMReadback("CollectPhase", 1 + tpl_row->part_count, "EnsurePrimitiveModelTemplate ModelPartRow PCIe read");
 #endif
 
             return mat_table->RegisterBinding(binding);

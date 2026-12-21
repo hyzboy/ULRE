@@ -1,5 +1,5 @@
 #include <hgl/ecs/support/cull/ClusterWorkItemGen.h>
-#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
+#include <hgl/render/vulkan/buffer/detail/BufferLifecycleAccess.h>
 
 #include <hgl/ecs/support/cull/CullComputeUse.h>
 #include <hgl/ecs/support/lifecycle/PipelineUseGate.h>
@@ -11,13 +11,13 @@
 #include <hgl/mtl/ShaderLibrarySource.h>
 #include <hgl/sync/Atomic.h>
 #include <hgl/type/Smart.h>
-#include <hgl/vk/Device.h>
-#include <hgl/vk/PhysicalDevice.h>
-#include <hgl/vk/Queue.h>
-#include <hgl/vk/VKSubmissionFaults.h>
-#include <hgl/vk/buffer/Buffer.h>
-#include <hgl/vk/buffer/GPUBuffer.h>
-#include <hgl/vk/pipeline/VKComputePipeline.h>
+#include <hgl/render/vulkan/Device.h>
+#include <hgl/render/vulkan/PhysicalDevice.h>
+#include <hgl/render/vulkan/Queue.h>
+#include <hgl/render/vulkan/VKSubmissionFaults.h>
+#include <hgl/render/vulkan/buffer/Buffer.h>
+#include <hgl/render/vulkan/buffer/GPUBuffer.h>
+#include <hgl/render/vulkan/pipeline/VKComputePipeline.h>
 
 #include <cstring>
 
@@ -243,15 +243,15 @@ bool ClusterWorkItemGen::Run(const ClusterWorkItemGenInput &in, ClusterWorkItemG
     if (!CheckDispatchBound(device, (in.candidate_count + kGenLocalSize - 1) / kGenLocalSize, why))
         return reject(why);
 
-    constexpr vk::BufferUsageFlags kUsage =
-        vk::BufferUsageFlagBits::eStorageBuffer | vk::BufferUsageFlagBits::eShaderDeviceAddress;
+    constexpr ::hgl::render::vulkan::BufferUsageFlags kUsage =
+        ::hgl::render::vulkan::BufferUsageFlagBits::eStorageBuffer | ::hgl::render::vulkan::BufferUsageFlagBits::eShaderDeviceAddress;
 
     // 计数初值 [0, 0, capacity, 0]：count/overflow/rejected 靠 atomicAdd 累加，初值必须为 0
     uint32_t count_init[kGenCountWords] = { 0u, 0u, in.capacity, 0u };
 
-    vk::Buffer *buf_candidate = nullptr;
-    vk::Buffer *buf_emitted = nullptr;
-    vk::Buffer *buf_count = nullptr;
+    ::hgl::render::vulkan::Buffer *buf_candidate = nullptr;
+    ::hgl::render::vulkan::Buffer *buf_emitted = nullptr;
+    ::hgl::render::vulkan::Buffer *buf_count = nullptr;
     BufferHandle h_candidate, h_emitted, h_count;
 
     auto cleanup = [&]()
@@ -264,15 +264,15 @@ bool ClusterWorkItemGen::Run(const ClusterWorkItemGenInput &in, ClusterWorkItemG
         }
         else
         {
-            hgl::vk::BufferLifecycleAccess::Destroy(buf_candidate);
-            hgl::vk::BufferLifecycleAccess::Destroy(buf_emitted);
-            hgl::vk::BufferLifecycleAccess::Destroy(buf_count);
+            hgl::render::vulkan::BufferLifecycleAccess::Destroy(buf_candidate);
+            hgl::render::vulkan::BufferLifecycleAccess::Destroy(buf_emitted);
+            hgl::render::vulkan::BufferLifecycleAccess::Destroy(buf_count);
         }
     };
 
     buf_candidate = device->CreateBuffer(kUsage,
                                          sizeof(scene::ssbo::ClusterWorkItem) * in.candidate_count,
-                                         in.candidates, vk::BufferAllocPolicy::CPUVisible);
+                                         in.candidates, ::hgl::render::vulkan::BufferAllocPolicy::CPUVisible);
     // 0xDEADBEEF 填充：任何「写了半行」或「读到未发射行」都能一眼看出
     {
         hgl::ValueArray<uint32_t> sentinel;
@@ -283,10 +283,10 @@ bool ClusterWorkItemGen::Run(const ClusterWorkItemGenInput &in, ClusterWorkItemG
             sv[i] = 0xDEADBEEFu;
         buf_emitted = device->CreateBuffer(kUsage,
                                            sizeof(scene::ssbo::ClusterWorkItem) * in.capacity,
-                                           sentinel.GetData(), vk::BufferAllocPolicy::CPUVisible);
+                                           sentinel.GetData(), ::hgl::render::vulkan::BufferAllocPolicy::CPUVisible);
     }
     buf_count = device->CreateBuffer(kUsage, sizeof(count_init), count_init,
-                                     vk::BufferAllocPolicy::CPUVisible);
+                                     ::hgl::render::vulkan::BufferAllocPolicy::CPUVisible);
 
     if (!buf_candidate || !buf_emitted || !buf_count)
     {
@@ -313,7 +313,7 @@ bool ClusterWorkItemGen::Run(const ClusterWorkItemGenInput &in, ClusterWorkItemG
     pc.mode_flags = 0u;
     pc.reserved = 0u;
 
-    vk::Queue *queue = device->CreateQueue("ClusterWorkItemGen.Queue", 1);
+    ::hgl::render::vulkan::Queue *queue = device->CreateQueue("ClusterWorkItemGen.Queue", 1);
     if (!queue)
     {
         cleanup();
@@ -321,10 +321,10 @@ bool ClusterWorkItemGen::Run(const ClusterWorkItemGenInput &in, ClusterWorkItemG
     }
 
     bool submitted = false;
-    hgl::AutoDelete<vk::CommandBuffer> cb_holder(
+    hgl::AutoDelete<::hgl::render::vulkan::CommandBuffer> cb_holder(
         device->CreateComputeCommandBuffer("ClusterWorkItemGen.Cmd"));
     {
-        vk::CommandBuffer *cb = cb_holder;
+        ::hgl::render::vulkan::CommandBuffer *cb = cb_holder;
         if (!cb)
         {
             delete queue;
@@ -351,9 +351,9 @@ bool ClusterWorkItemGen::Run(const ClusterWorkItemGenInput &in, ClusterWorkItemG
         vkCmdPushConstants(static_cast<VkCommandBuffer>(*cb), pipeline_->GetPipelineLayout(),
                            VK_SHADER_STAGE_COMPUTE_BIT, 0, kGenPushBytes, &pc);
         // §83.4：候选表 Read / 发射表 Write / 计数表 Write 必须成功登记后才派发。
-        if (!RequireComputeUse(cb, buffer_manager_, h_candidate, vk::ResourceUsage::Read).Ok()
-            || !RequireComputeUse(cb, buffer_manager_, h_emitted, vk::ResourceUsage::Write).Ok()
-            || !RequireComputeUse(cb, buffer_manager_, h_count, vk::ResourceUsage::Write).Ok())
+        if (!RequireComputeUse(cb, buffer_manager_, h_candidate, ::hgl::render::vulkan::ResourceUsage::Read).Ok()
+            || !RequireComputeUse(cb, buffer_manager_, h_emitted, ::hgl::render::vulkan::ResourceUsage::Write).Ok()
+            || !RequireComputeUse(cb, buffer_manager_, h_count, ::hgl::render::vulkan::ResourceUsage::Write).Ok())
         {
             cb->End();
             delete queue;
@@ -369,7 +369,7 @@ bool ClusterWorkItemGen::Run(const ClusterWorkItemGenInput &in, ClusterWorkItemG
             return reject("vkEndCommandBuffer 失败");
         }
 
-        vk::SubmitResult sr = queue->SubmitDetailed(cb, nullptr, 0, nullptr, 0);
+        ::hgl::render::vulkan::SubmitResult sr = queue->SubmitDetailed(cb, nullptr, 0, nullptr, 0);
         submitted = sr.IsSubmitted();
         if (sr.IsPossiblyIssued())
         {
@@ -454,7 +454,7 @@ bool ClusterWorkItemGen::RunWaitPending(uint64_t timeout_ns)
     // R3-E 注入点④：重置失败 ⇒ 已录制未提交的缓冲不得释放/不得退回可用态。
     // 注入时跳过真实 vkResetCommandBuffer（避免把缓冲置于不确定状态），
     // 直接报告失败并保持 pending_run_ 原样 —— 保守即正确。
-    if (vk::SubmissionFaults::Consume(vk::kSubmissionFaultResetFail))
+    if (::hgl::render::vulkan::SubmissionFaults::Consume(::hgl::render::vulkan::kSubmissionFaultResetFail))
     {
         MLogErrorF(ECSCull,"[ClusterWorkItemGen] 自有提交完成后命令缓冲重置失败（injected-reset-fail）");
         return false;
@@ -471,7 +471,7 @@ bool ClusterWorkItemGen::RunWaitPending(uint64_t timeout_ns)
         delete pending_run_.cmd;
         pending_run_.cmd = nullptr;
     }
-    hgl::AutoDelete<vk::Queue> queue(pending_run_.queue);
+    hgl::AutoDelete<::hgl::render::vulkan::Queue> queue(pending_run_.queue);
     if (buffer_manager_)
     {
         buffer_manager_->ReleaseByHandle((pending_run_.candidate)->GetHandle(), (pending_run_.candidate)->GetBufferKind(), "cluster-workitem");
@@ -480,9 +480,9 @@ bool ClusterWorkItemGen::RunWaitPending(uint64_t timeout_ns)
     }
     else
     {
-        hgl::vk::BufferLifecycleAccess::Destroy(pending_run_.candidate);
-        hgl::vk::BufferLifecycleAccess::Destroy(pending_run_.emitted);
-        hgl::vk::BufferLifecycleAccess::Destroy(pending_run_.count);
+        hgl::render::vulkan::BufferLifecycleAccess::Destroy(pending_run_.candidate);
+        hgl::render::vulkan::BufferLifecycleAccess::Destroy(pending_run_.emitted);
+        hgl::render::vulkan::BufferLifecycleAccess::Destroy(pending_run_.count);
     }
     pending_run_ = PendingRun{};
     return true;
@@ -495,7 +495,7 @@ bool ClusterWorkItemGen::RunWaitPending(uint64_t timeout_ns)
 // 互相覆写。当前槽数为 `1u`；通过本类提交的单次命令缓冲
 // 须以原队列的 fence 证明完成后退役。生产帧和共享几何的寿命仍未接入。
 
-bool ClusterWorkItemGen::CheckDispatchBound(vk::Device *device, uint32_t group_count_x,
+bool ClusterWorkItemGen::CheckDispatchBound(::hgl::render::vulkan::Device *device, uint32_t group_count_x,
                                             const char *&why)
 {
     if (!device)
@@ -567,9 +567,9 @@ void ClusterWorkItemGen::ReleaseSlot(StreamSlot &s)
     }
     else
     {
-        hgl::vk::BufferLifecycleAccess::Destroy(s.candidate);
-        hgl::vk::BufferLifecycleAccess::Destroy(s.emitted);
-        hgl::vk::BufferLifecycleAccess::Destroy(s.count);
+        hgl::render::vulkan::BufferLifecycleAccess::Destroy(s.candidate);
+        hgl::render::vulkan::BufferLifecycleAccess::Destroy(s.emitted);
+        hgl::render::vulkan::BufferLifecycleAccess::Destroy(s.count);
     }
     // §83.4：释放本槽自建的命令缓冲（外部 CB 的 owned_cmd 恒空）。能走到这里
     // 说明槽已非 Recording/Submitted（StreamRelease 门禁），GPU 已完成，可安全销毁。
@@ -600,24 +600,24 @@ bool ClusterWorkItemGen::PrepareSlot(StreamSlot &s, const ClusterWorkItemGenInpu
     if (!device)
         return false;
 
-    constexpr vk::BufferUsageFlags kUsage =
-        vk::BufferUsageFlagBits::eStorageBuffer | vk::BufferUsageFlagBits::eShaderDeviceAddress;
+    constexpr ::hgl::render::vulkan::BufferUsageFlags kUsage =
+        ::hgl::render::vulkan::BufferUsageFlagBits::eStorageBuffer | ::hgl::render::vulkan::BufferUsageFlagBits::eShaderDeviceAddress;
     const uint32_t row_bytes = uint32_t(sizeof(scene::ssbo::ClusterWorkItem));
 
     // ── 候选表：分配只增不减，本批只上传 candidate_count 行 ──
     if (!s.candidate || s.candidate_rows < in.candidate_count)
     {
-        if (buffer_manager_) buffer_manager_->ReleaseByHandle((s.candidate)->GetHandle(), (s.candidate)->GetBufferKind(), "cluster-workitem"); else hgl::vk::BufferLifecycleAccess::Destroy(s.candidate);
+        if (buffer_manager_) buffer_manager_->ReleaseByHandle((s.candidate)->GetHandle(), (s.candidate)->GetBufferKind(), "cluster-workitem"); else hgl::render::vulkan::BufferLifecycleAccess::Destroy(s.candidate);
         s.candidate = nullptr;
         s.candidate_handle = BufferHandle();
         s.candidate_rows = 0;
         s.candidate = device->CreateBuffer(kUsage, row_bytes * in.candidate_count, in.candidates,
-                                           vk::BufferAllocPolicy::CPUVisible);
+                                           ::hgl::render::vulkan::BufferAllocPolicy::CPUVisible);
         if (!s.candidate)
         { MLogErrorF(ECSCull,"[ClusterWorkItemGen] 帧槽候选表分配失败"); return false; }
         s.candidate_handle = buffer_manager_->RegisterDeviceBuffer(s.candidate);
         if (!s.candidate_handle.IsValid())
-        { hgl::vk::BufferLifecycleAccess::Destroy(s.candidate); s.candidate=nullptr; MLogErrorF(ECSCull,"[ClusterWorkItemGen] 帧槽候选表登记失败"); return false; }
+        { hgl::render::vulkan::BufferLifecycleAccess::Destroy(s.candidate); s.candidate=nullptr; MLogErrorF(ECSCull,"[ClusterWorkItemGen] 帧槽候选表登记失败"); return false; }
         s.candidate_rows = in.candidate_count;
     }
     else if (!buffer_manager_->WriteDeviceBuffer(s.candidate_handle, in.candidates, 0,
@@ -644,17 +644,17 @@ bool ClusterWorkItemGen::PrepareSlot(StreamSlot &s, const ClusterWorkItemGenInpu
 
     if (!s.emitted || s.emitted_rows < in.capacity)
     {
-        if (buffer_manager_) buffer_manager_->ReleaseByHandle((s.emitted)->GetHandle(), (s.emitted)->GetBufferKind(), "cluster-workitem"); else hgl::vk::BufferLifecycleAccess::Destroy(s.emitted);
+        if (buffer_manager_) buffer_manager_->ReleaseByHandle((s.emitted)->GetHandle(), (s.emitted)->GetBufferKind(), "cluster-workitem"); else hgl::render::vulkan::BufferLifecycleAccess::Destroy(s.emitted);
         s.emitted = nullptr;
         s.emitted_handle = BufferHandle();
         s.emitted_rows = 0;
         s.emitted = device->CreateBuffer(kUsage, row_bytes * in.capacity, nullptr,
-                                          vk::BufferAllocPolicy::CPUVisible);
+                                          ::hgl::render::vulkan::BufferAllocPolicy::CPUVisible);
         if (!s.emitted)
         { MLogErrorF(ECSCull,"[ClusterWorkItemGen] 帧槽发射表分配失败"); return false; }
         s.emitted_handle = buffer_manager_->RegisterDeviceBuffer(s.emitted);
         if (!s.emitted_handle.IsValid())
-        { hgl::vk::BufferLifecycleAccess::Destroy(s.emitted); s.emitted=nullptr; MLogErrorF(ECSCull,"[ClusterWorkItemGen] 帧槽发射表登记失败"); return false; }
+        { hgl::render::vulkan::BufferLifecycleAccess::Destroy(s.emitted); s.emitted=nullptr; MLogErrorF(ECSCull,"[ClusterWorkItemGen] 帧槽发射表登记失败"); return false; }
         s.emitted_rows = in.capacity;
         if (!fill_sentinel(in.capacity))
         { MLogErrorF(ECSCull,"[ClusterWorkItemGen] 帧槽发射表预置哨兵失败"); return false; }
@@ -670,12 +670,12 @@ bool ClusterWorkItemGen::PrepareSlot(StreamSlot &s, const ClusterWorkItemGenInpu
     if (!s.count)
     {
         s.count = device->CreateBuffer(kUsage, sizeof(count_init), count_init,
-                                       vk::BufferAllocPolicy::CPUVisible);
+                                       ::hgl::render::vulkan::BufferAllocPolicy::CPUVisible);
         if (!s.count)
         { MLogErrorF(ECSCull,"[ClusterWorkItemGen] 帧槽计数表分配失败"); return false; }
         s.count_handle = buffer_manager_->RegisterDeviceBuffer(s.count);
         if (!s.count_handle.IsValid())
-        { hgl::vk::BufferLifecycleAccess::Destroy(s.count); s.count=nullptr; MLogErrorF(ECSCull,"[ClusterWorkItemGen] 帧槽计数表登记失败"); return false; }
+        { hgl::render::vulkan::BufferLifecycleAccess::Destroy(s.count); s.count=nullptr; MLogErrorF(ECSCull,"[ClusterWorkItemGen] 帧槽计数表登记失败"); return false; }
     }
     else if (!buffer_manager_->WriteDeviceBuffer(s.count_handle, count_init, 0, sizeof(count_init)))
     {
@@ -744,7 +744,7 @@ bool ClusterWorkItemGen::StreamQuery(uint32_t slot, ClusterWorkItemGenStreamDesc
     return desc.addr_emitted != 0 && desc.addr_count != 0;
 }
 
-bool ClusterWorkItemGen::StreamRecord(uint32_t slot, vk::CommandBuffer *cmd)
+bool ClusterWorkItemGen::StreamRecord(uint32_t slot, ::hgl::render::vulkan::CommandBuffer *cmd)
 {
     if (!cmd)
     { MLogErrorF(ECSCull,"[ClusterWorkItemGen] 帧槽 {} 命令缓冲为空", slot); return false; }
@@ -783,9 +783,9 @@ bool ClusterWorkItemGen::StreamRecord(uint32_t slot, vk::CommandBuffer *cmd)
     vkCmdPushConstants(static_cast<VkCommandBuffer>(*cmd), pipeline_->GetPipelineLayout(),
                        VK_SHADER_STAGE_COMPUTE_BIT, 0, kGenPushBytes, &pc);
     // §83.4：候选表 Read / 发射表 Write / 计数表 Write 必须成功登记后才派发。
-    if (!RequireComputeUse(cmd, buffer_manager_, s.candidate_handle, vk::ResourceUsage::Read).Ok()
-        || !RequireComputeUse(cmd, buffer_manager_, s.emitted_handle, vk::ResourceUsage::Write).Ok()
-        || !RequireComputeUse(cmd, buffer_manager_, s.count_handle, vk::ResourceUsage::Write).Ok())
+    if (!RequireComputeUse(cmd, buffer_manager_, s.candidate_handle, ::hgl::render::vulkan::ResourceUsage::Read).Ok()
+        || !RequireComputeUse(cmd, buffer_manager_, s.emitted_handle, ::hgl::render::vulkan::ResourceUsage::Write).Ok()
+        || !RequireComputeUse(cmd, buffer_manager_, s.count_handle, ::hgl::render::vulkan::ResourceUsage::Write).Ok())
         return false;
     cmd->Dispatch((desc.candidate_count + kGenLocalSize - 1) / kGenLocalSize, 1, 1);
     s.recorded_cmd = cmd;
@@ -793,22 +793,22 @@ bool ClusterWorkItemGen::StreamRecord(uint32_t slot, vk::CommandBuffer *cmd)
     return true;
 }
 
-vk::SubmitResult ClusterWorkItemGen::StreamSubmit(uint32_t slot, vk::Queue &queue,
-                                                     vk::CommandBuffer *cmd,
-                                                     const vk::SemaphoreSubmit *waits,
+::hgl::render::vulkan::SubmitResult ClusterWorkItemGen::StreamSubmit(uint32_t slot, ::hgl::render::vulkan::Queue &queue,
+                                                     ::hgl::render::vulkan::CommandBuffer *cmd,
+                                                     const ::hgl::render::vulkan::SemaphoreSubmit *waits,
                                                      uint32_t wait_count,
-                                                     const vk::SemaphoreSubmit *signals,
+                                                     const ::hgl::render::vulkan::SemaphoreSubmit *signals,
                                                      uint32_t signal_count)
 {
     if (slot >= kStreamSlots || streams_[slot].state != StreamSlot::State::Recording ||
         !cmd || streams_[slot].recorded_cmd != cmd)
     {
         MLogErrorF(ECSCull,"[ClusterWorkItemGen] 帧槽 {} 提交与录制不匹配", slot);
-        return vk::SubmitResult::NotSubmitted(queue.GetInstanceId(), "stream-record-mismatch");
+        return ::hgl::render::vulkan::SubmitResult::NotSubmitted(queue.GetInstanceId(), "stream-record-mismatch");
     }
     StreamSlot &s = streams_[slot];
     // §83.4：走 wrapper SubmitDetailed，驱动前收口录制并把用途集绑定到本次提交。
-    const vk::SubmitResult sr = queue.SubmitDetailed(cmd, waits, wait_count, signals, signal_count);
+    const ::hgl::render::vulkan::SubmitResult sr = queue.SubmitDetailed(cmd, waits, wait_count, signals, signal_count);
     if (sr.IsSubmitted())
     {
         s.token = sr.token;
@@ -833,7 +833,7 @@ bool ClusterWorkItemGen::StreamCancel(uint32_t slot)
     StreamSlot &s = streams_[slot];
     // R3-E 注入点④：Recording（已录制未提交）状态下重置失败 ⇒ 必须留在 Recording，
     // 不得清空 recorded_cmd、不得退回 Prepared（A4/A5）。
-    if (vk::SubmissionFaults::Consume(vk::kSubmissionFaultResetFail))
+    if (::hgl::render::vulkan::SubmissionFaults::Consume(::hgl::render::vulkan::kSubmissionFaultResetFail))
     {
         MLogErrorF(ECSCull,"[ClusterWorkItemGen] 帧槽 {} 命令缓冲重置失败（injected-reset-fail）", slot);
         return false;
@@ -852,7 +852,7 @@ bool ClusterWorkItemGen::StreamCancel(uint32_t slot)
     return true;
 }
 
-bool ClusterWorkItemGen::StreamTryRetire(uint32_t slot, vk::Queue &queue)
+bool ClusterWorkItemGen::StreamTryRetire(uint32_t slot, ::hgl::render::vulkan::Queue &queue)
 {
     if (slot >= kStreamSlots || streams_[slot].state != StreamSlot::State::Submitted)
     {
@@ -863,7 +863,7 @@ bool ClusterWorkItemGen::StreamTryRetire(uint32_t slot, vk::Queue &queue)
     if (!queue.IsSubmissionComplete(s.token))
         return false;
     // R3-E 注入点④：完成后重置失败 ⇒ token 不得清空、状态不得进入 Complete。
-    if (vk::SubmissionFaults::Consume(vk::kSubmissionFaultResetFail))
+    if (::hgl::render::vulkan::SubmissionFaults::Consume(::hgl::render::vulkan::kSubmissionFaultResetFail))
     {
         MLogErrorF(ECSCull,"[ClusterWorkItemGen] 帧槽 {} 完成后命令缓冲重置失败（injected-reset-fail）", slot);
         return false;
@@ -901,7 +901,7 @@ bool ClusterWorkItemGen::StreamWaitOwned(uint32_t slot, uint64_t timeout_ns)
         !StreamTryRetire(slot, *s.owned_queue))
         return false;
 
-    hgl::AutoDelete<vk::Queue> finished(s.owned_queue);
+    hgl::AutoDelete<::hgl::render::vulkan::Queue> finished(s.owned_queue);
     s.owned_queue = nullptr;
     // §83.4：恢复成功（TryRetire 已 reset 并确认用途集）⇒ 释放自建命令缓冲。
     delete s.owned_cmd;
@@ -963,7 +963,7 @@ bool ClusterWorkItemGen::StreamRun(uint32_t slot, const ClusterWorkItemGenInput 
     { result.error = "帧槽准备失败"; return false; }
 
     auto *device = context_->GetDevice();
-    hgl::AutoDelete<vk::Queue> queue(device->CreateQueue("ClusterWorkItemGen.Stream.Queue", 1));
+    hgl::AutoDelete<::hgl::render::vulkan::Queue> queue(device->CreateQueue("ClusterWorkItemGen.Stream.Queue", 1));
     if (!queue)
     { result.error = "队列创建失败"; MLogErrorF(ECSCull,"[ClusterWorkItemGen] {}", result.error); return false; }
 
@@ -974,7 +974,7 @@ bool ClusterWorkItemGen::StreamRun(uint32_t slot, const ClusterWorkItemGenInput 
         StreamSlot &s = streams_[slot];
         delete s.owned_cmd;
         s.owned_cmd = device->CreateComputeCommandBuffer("ClusterWorkItemGen.Stream.Cmd");
-        vk::CommandBuffer *cb = s.owned_cmd;
+        ::hgl::render::vulkan::CommandBuffer *cb = s.owned_cmd;
         if (cb)
         {
             bool recorded = false;
@@ -982,7 +982,7 @@ bool ClusterWorkItemGen::StreamRun(uint32_t slot, const ClusterWorkItemGenInput 
                 (recorded = StreamRecord(slot, cb)) &&
                 cb->End())
             {
-                const vk::SubmitResult sr = StreamSubmit(slot, *queue, cb, nullptr, 0, nullptr, 0);
+                const ::hgl::render::vulkan::SubmitResult sr = StreamSubmit(slot, *queue, cb, nullptr, 0, nullptr, 0);
                 if (!sr.IsSubmitted())
                 {
                     if (sr.IsDeterministicNotSubmitted())

@@ -17,13 +17,13 @@
  * 注册，计数恒 0（断言空泛通过，真机证据以 Debug 跑为准）。
  */
 
-#include <hgl/vk/VKDebugOut.h>
+#include <hgl/render/vulkan/VKDebugOut.h>
 
 #include <cstdint>
 
 namespace vk_validation_test
 {
-    class ValidationCountOut : public hgl::vk::VKDebugOut
+    class ValidationCountOut : public hgl::render::vulkan::VKDebugOut
     {
     public:
         uint32_t utils_errors  = 0;

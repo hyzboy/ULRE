@@ -9,8 +9,8 @@
 #include<hgl/scene/core/CredentialRetireBook.h>
 #include<hgl/scene/module/BufferManager.h>
 #include<hgl/scene/module/TextureManager.h>
-#include<hgl/vk/Device.h>
-#include<hgl/vk/VKTexture.h>
+#include<hgl/render/vulkan/Device.h>
+#include<hgl/render/vulkan/VKTexture.h>
 #include<hgl/log/Log.h>
 #include<cmath>
 
@@ -168,14 +168,14 @@ namespace hgl::ecs
             return false;
 
         TextureManager *tm = graphics_ ? graphics_->GetTextureManager() : nullptr;
-        vk::Device *device = graphics_ ? graphics_->GetDevice() : nullptr;
+        ::hgl::render::vulkan::Device *device = graphics_ ? graphics_->GetDevice() : nullptr;
         if (!tm || !device)
         {
             if (out_reason) *out_reason = ImpostorStatusReason::ResourceNotReady;
             return false;
         }
 
-        vk::Texture2DArray *shaded = snapshot->GetChannelTexture(ImpostorChannel::ShadedColor);
+        ::hgl::render::vulkan::Texture2DArray *shaded = snapshot->GetChannelTexture(ImpostorChannel::ShadedColor);
         if (!shaded)
         {
             if (out_reason) *out_reason = ImpostorStatusReason::InvalidSpec;
@@ -199,7 +199,7 @@ namespace hgl::ecs
             };
             for (uint32_t k = 0u; k < 4u; ++k)
             {
-                vk::Texture2DArray *tex = snapshot->GetChannelTexture(kPbrChannels[k]);
+                ::hgl::render::vulkan::Texture2DArray *tex = snapshot->GetChannelTexture(kPbrChannels[k]);
                 if (!tex)
                 {
                     RetireResourceSet(out);
@@ -216,7 +216,7 @@ namespace hgl::ecs
             }
             if (snapshot->spec.depth == ImpostorDepthEncoding::Unorm8)
             {
-                vk::Texture2DArray *depth_tex = snapshot->GetChannelTexture(ImpostorChannel::Depth);
+                ::hgl::render::vulkan::Texture2DArray *depth_tex = snapshot->GetChannelTexture(ImpostorChannel::Depth);
                 if (!depth_tex)
                 {
                     RetireResourceSet(out);
@@ -233,7 +233,7 @@ namespace hgl::ecs
             }
 
             const int view_count = snapshot->layout.views.GetCount();
-            vk::Texture2DArray *depth_arr = snapshot->GetChannelTexture(ImpostorChannel::Depth);
+            ::hgl::render::vulkan::Texture2DArray *depth_arr = snapshot->GetChannelTexture(ImpostorChannel::Depth);
             const bool depth_has_coverage = depth_arr && depth_arr->GetFormat() != PF_R8UN;
             ValueArray<ImpostorViewMetaGpu> meta;
             meta.Reserve(view_count);
@@ -261,16 +261,16 @@ namespace hgl::ecs
             }
             AnsiString buffer_name = "ImpostorViewMeta_";
             buffer_name += snapshot->spec.name;
-            const vk::BufferUsageFlags usage = vk::BufferUsageFlagBits::eStorageBuffer
-                                             | vk::BufferUsageFlagBits::eShaderDeviceAddress;
-            const vk::ObjectNameBuilder name_builder(buffer_name.c_str());
+            const ::hgl::render::vulkan::BufferUsageFlags usage = ::hgl::render::vulkan::BufferUsageFlagBits::eStorageBuffer
+                                             | ::hgl::render::vulkan::BufferUsageFlagBits::eShaderDeviceAddress;
+            const ::hgl::render::vulkan::ObjectNameBuilder name_builder(buffer_name.c_str());
             out.meta_handle = bm->CreateDeviceBuffer(
                 name_builder,
                 usage,
                 static_cast<VkDeviceSize>(meta.GetCount()) * sizeof(ImpostorViewMetaGpu),
                 meta.GetData(),
-                vk::BufferAllocPolicy::Auto,
-                vk::SharingMode::Exclusive);
+                ::hgl::render::vulkan::BufferAllocPolicy::Auto,
+                ::hgl::render::vulkan::SharingMode::Exclusive);
             out.meta_addr = out.meta_handle.IsValid()
                 ? bm->GetDeviceBufferAddressAligned16(out.meta_handle).Resolve()
                 : 0u;
@@ -315,7 +315,7 @@ namespace hgl::ecs
     {
         TextureManager *tm = graphics_ ? graphics_->GetTextureManager() : nullptr;
         BufferManager *bm = graphics_ ? graphics_->GetBufferManager() : nullptr;
-        vk::Device *device = graphics_ ? graphics_->GetDevice() : nullptr;
+        ::hgl::render::vulkan::Device *device = graphics_ ? graphics_->GetDevice() : nullptr;
         CredentialRetireBook *book = graphics_ ? graphics_->GetCredentialRetireBook() : nullptr;
         const bool quiesce_proven = device && device->IsQuiesceProven();
         auto retire = [&](TextureHandle &handle)

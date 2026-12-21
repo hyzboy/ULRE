@@ -14,15 +14,15 @@
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/mtl/PipelineConfig.h>
 #include<hgl/mtl/ShaderBufferSources.h>
-#include<hgl/vk/CommandBuffer.h>
-#include<hgl/vk/Device.h>
-#include<hgl/vk/DeviceRuntimeState.h>
-#include<hgl/vk/VKRenderPass.h>
-#include<hgl/vk/VKShaderProgram.h>
-#include<hgl/vk/ResourceUseIndex.h>
-#include<hgl/vk/buffer/Buffer.h>
-#include<hgl/vk/buffer/GPUBuffer.h>
-#include<hgl/vk/buffer/detail/BufferLifecycleAccess.h>
+#include<hgl/render/vulkan/CommandBuffer.h>
+#include<hgl/render/vulkan/Device.h>
+#include<hgl/render/vulkan/DeviceRuntimeState.h>
+#include<hgl/render/vulkan/VKRenderPass.h>
+#include<hgl/render/vulkan/VKShaderProgram.h>
+#include<hgl/render/vulkan/ResourceUseIndex.h>
+#include<hgl/render/vulkan/buffer/Buffer.h>
+#include<hgl/render/vulkan/buffer/GPUBuffer.h>
+#include<hgl/render/vulkan/buffer/detail/BufferLifecycleAccess.h>
 #include<hgl/math/Vector.h>
 #include<hgl/type/MemoryUtil.h>
 #include<hgl/log/Log.h>
@@ -33,7 +33,7 @@
 
 using namespace hgl::scene;
 using namespace hgl::mtl;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 namespace hgl::ecs
 {
@@ -104,11 +104,11 @@ namespace hgl::ecs
             return ((a + align - 1u) / align) * align;
         }
 
-        void *MapBuffer(vk::Buffer *buffer, size_t offset, size_t size)
+        void *MapBuffer(::hgl::render::vulkan::Buffer *buffer, size_t offset, size_t size)
         {
             if(!buffer)
                 return nullptr;
-            vk::GPUBuffer *gpu = buffer->GetGPUBuffer();
+            ::hgl::render::vulkan::GPUBuffer *gpu = buffer->GetGPUBuffer();
             return gpu ? gpu->Map(offset, size) : nullptr;
         }
     }
@@ -456,7 +456,7 @@ namespace hgl::ecs
 
     bool SplineMeshRenderPipeline::EnsureSourceSnapshot(
         SourceMesh &source,
-        vk::RenderPass *forward_render_pass)
+        ::hgl::render::vulkan::RenderPass *forward_render_pass)
     {
         if(source.snapshot.valid)
             return true;
@@ -480,7 +480,7 @@ namespace hgl::ecs
     bool SplineMeshRenderPipeline::EnsureSourceSnapshotPass(
         SourceMesh &source,
         const bool shadow_pass,
-        vk::RenderPass *render_pass)
+        ::hgl::render::vulkan::RenderPass *render_pass)
     {
         if(!source.snapshot.valid || !render_pass)
             return false;
@@ -503,49 +503,49 @@ namespace hgl::ecs
         source.draw_groups = 0u;
     }
 
-    bool SplineMeshRenderPipeline::DeclareIdentityCoverage(const vk::ResourceIdentity &identity)
+    bool SplineMeshRenderPipeline::DeclareIdentityCoverage(const ::hgl::render::vulkan::ResourceIdentity &identity)
     {
-        if(!device_ || !vk::IsUsableResourceIdentity(identity))
+        if(!device_ || !::hgl::render::vulkan::IsUsableResourceIdentity(identity))
             return false;
-        vk::DeviceRuntimeState *attr = device_->GetDevAttr();
+        ::hgl::render::vulkan::DeviceRuntimeState *attr = device_->GetDevAttr();
         if(!attr)
             return false;
-        vk::ResourceUseIndexAccess access = attr->AcquireUseIndexForRetirement();
-        vk::ResourceUseIndex *index = access.Get();
+        ::hgl::render::vulkan::ResourceUseIndexAccess access = attr->AcquireUseIndexForRetirement();
+        ::hgl::render::vulkan::ResourceUseIndex *index = access.Get();
         return index && index->DeclareFullCoverage(identity);
     }
 
-    void SplineMeshRenderPipeline::ForgetIdentity(const vk::ResourceIdentity &identity)
+    void SplineMeshRenderPipeline::ForgetIdentity(const ::hgl::render::vulkan::ResourceIdentity &identity)
     {
-        if(!device_ || !vk::IsUsableResourceIdentity(identity))
+        if(!device_ || !::hgl::render::vulkan::IsUsableResourceIdentity(identity))
             return;
-        vk::DeviceRuntimeState *attr = device_->GetDevAttr();
+        ::hgl::render::vulkan::DeviceRuntimeState *attr = device_->GetDevAttr();
         if(!attr)
             return;
-        vk::ResourceUseIndexAccess access = attr->AcquireUseIndexForRetirement();
-        vk::ResourceUseIndex *index = access.Get();
+        ::hgl::render::vulkan::ResourceUseIndexAccess access = attr->AcquireUseIndexForRetirement();
+        ::hgl::render::vulkan::ResourceUseIndex *index = access.Get();
         if(index)
             index->Forget(identity);
     }
 
-    bool SplineMeshRenderPipeline::UseIsRetired(const vk::ResourceIdentity &identity) const
+    bool SplineMeshRenderPipeline::UseIsRetired(const ::hgl::render::vulkan::ResourceIdentity &identity) const
     {
-        if(!device_ || !vk::IsUsableResourceIdentity(identity))
+        if(!device_ || !::hgl::render::vulkan::IsUsableResourceIdentity(identity))
             return false;
-        vk::DeviceRuntimeState *attr = device_->GetDevAttr();
+        ::hgl::render::vulkan::DeviceRuntimeState *attr = device_->GetDevAttr();
         if(!attr)
             return false;
-        vk::ResourceUseIndexAccess access = attr->AcquireUseIndexForRetirement();
-        vk::ResourceUseIndex *index = access.Get();
+        ::hgl::render::vulkan::ResourceUseIndexAccess access = attr->AcquireUseIndexForRetirement();
+        ::hgl::render::vulkan::ResourceUseIndex *index = access.Get();
         if(!index)
             return false;
-        vk::UseIndexReport report{};
-        const vk::UseIndexVerdict verdict = index->Query(identity, report);
-        return (verdict == vk::UseIndexVerdict::Empty || verdict == vk::UseIndexVerdict::Complete)
+        ::hgl::render::vulkan::UseIndexReport report{};
+        const ::hgl::render::vulkan::UseIndexVerdict verdict = index->Query(identity, report);
+        return (verdict == ::hgl::render::vulkan::UseIndexVerdict::Empty || verdict == ::hgl::render::vulkan::UseIndexVerdict::Complete)
             && report.fully_covered;
     }
 
-    bool SplineMeshRenderPipeline::RangeUseIsRetired(const vk::BufferRangeHandle &range) const
+    bool SplineMeshRenderPipeline::RangeUseIsRetired(const ::hgl::render::vulkan::BufferRangeHandle &range) const
     {
         return UseIsRetired(range.GetResourceIdentity());
     }
@@ -605,7 +605,7 @@ namespace hgl::ecs
             sizeof(::hgl::mtl::MaterialInstanceAddresses) * static_cast<VkDeviceSize>(kMaxMaterialInstanceRows);
         material_instance_rows_ = device_->CreateSSBO(
             "ECS:SplineMesh:MaterialInstanceAddresses", instance_rows_bytes, nullptr,
-            vk::BufferAllocPolicy::CPUVisible, vk::SharingMode::Exclusive, vk::BufferUpdateClass::Default);
+            ::hgl::render::vulkan::BufferAllocPolicy::CPUVisible, ::hgl::render::vulkan::SharingMode::Exclusive, ::hgl::render::vulkan::BufferUpdateClass::Default);
         if(!material_instance_rows_)
         {
             Shutdown();
@@ -630,7 +630,7 @@ namespace hgl::ecs
 
         DeclareIdentityCoverage(material_instance_rows_->GetResourceIdentity());
 
-        vk::BufferRangePoolConfig pool_cfg;
+        ::hgl::render::vulkan::BufferRangePoolConfig pool_cfg;
         pool_cfg.initial_block_bytes = 1024ull * 1024ull;
         pool_cfg.max_total_bytes = 16ull * 1024ull * 1024ull;
         pool_cfg.max_ranges = 4096;
@@ -681,55 +681,55 @@ namespace hgl::ecs
         free_rows_.Add(row_id);
     }
 
-    vk::Buffer *SplineMeshRenderPipeline::TakeCommandBuffer()
+    ::hgl::render::vulkan::Buffer *SplineMeshRenderPipeline::TakeCommandBuffer()
     {
         if(!free_command_buffers_.IsEmpty())
         {
             const int last = free_command_buffers_.GetCount() - 1;
-            vk::Buffer *b = free_command_buffers_[last];
+            ::hgl::render::vulkan::Buffer *b = free_command_buffers_[last];
             free_command_buffers_.Delete(last);
             return b;
         }
         if(!device_)
             return nullptr;
-        vk::Buffer *b = device_->CreateSSBO("SplineMesh:DrawCommand",
+        ::hgl::render::vulkan::Buffer *b = device_->CreateSSBO("SplineMesh:DrawCommand",
                                             sizeof(::hgl::mtl::MeshDrawCommand), nullptr,
-                                            vk::BufferAllocPolicy::CPUVisible,
-                                            vk::SharingMode::Exclusive,
-                                            vk::BufferUpdateClass::Default);
+                                            ::hgl::render::vulkan::BufferAllocPolicy::CPUVisible,
+                                            ::hgl::render::vulkan::SharingMode::Exclusive,
+                                            ::hgl::render::vulkan::BufferUpdateClass::Default);
         if(b)
             DeclareIdentityCoverage(b->GetResourceIdentity());
         return b;
     }
 
-    vk::Buffer *SplineMeshRenderPipeline::TakeTaskBuffer()
+    ::hgl::render::vulkan::Buffer *SplineMeshRenderPipeline::TakeTaskBuffer()
     {
         if(!free_task_buffers_.IsEmpty())
         {
             const int last = free_task_buffers_.GetCount() - 1;
-            vk::Buffer *b = free_task_buffers_[last];
+            ::hgl::render::vulkan::Buffer *b = free_task_buffers_[last];
             free_task_buffers_.Delete(last);
             return b;
         }
         if(!device_)
             return nullptr;
-        vk::Buffer *b = device_->CreateINBO("SplineMesh:TaskIndirect",
+        ::hgl::render::vulkan::Buffer *b = device_->CreateINBO("SplineMesh:TaskIndirect",
                                             sizeof(VkDrawMeshTasksIndirectCommandEXT), nullptr,
-                                            vk::BufferAllocPolicy::CPUVisible,
-                                            vk::SharingMode::Exclusive,
-                                            vk::BufferUpdateClass::Default);
+                                            ::hgl::render::vulkan::BufferAllocPolicy::CPUVisible,
+                                            ::hgl::render::vulkan::SharingMode::Exclusive,
+                                            ::hgl::render::vulkan::BufferUpdateClass::Default);
         if(b)
             DeclareIdentityCoverage(b->GetResourceIdentity());
         return b;
     }
 
-    void SplineMeshRenderPipeline::ReturnCommandBuffer(vk::Buffer *b)
+    void SplineMeshRenderPipeline::ReturnCommandBuffer(::hgl::render::vulkan::Buffer *b)
     {
         if(b)
             free_command_buffers_.Add(b);
     }
 
-    void SplineMeshRenderPipeline::ReturnTaskBuffer(vk::Buffer *b)
+    void SplineMeshRenderPipeline::ReturnTaskBuffer(::hgl::render::vulkan::Buffer *b)
     {
         if(b)
             free_task_buffers_.Add(b);
@@ -765,7 +765,7 @@ namespace hgl::ecs
                 continue;
 
             retired_.DeleteSwap(i);
-            v->range = vk::BufferRangeHandle();
+            v->range = ::hgl::render::vulkan::BufferRangeHandle();
             ReturnRowToFreeList(v->row_id);
             ReturnMaterialInstanceRows(v->material_row_base, v->material_row_count);
             ReturnCommandBuffer(v->command_buffer);
@@ -832,7 +832,7 @@ namespace hgl::ecs
         const VkDeviceSize align = range_pool_.GetAlignment() > 1u ? range_pool_.GetAlignment() : 16u;
         const VkDeviceSize bytes = AlignUp(raw_bytes, align);
 
-        vk::BufferRangeWriteLease lease = range_pool_.Acquire(bytes, record.name + ":SplineSections");
+        ::hgl::render::vulkan::BufferRangeWriteLease lease = range_pool_.Acquire(bytes, record.name + ":SplineSections");
         if(!lease.IsValid())
             return false;
 
@@ -850,7 +850,7 @@ namespace hgl::ecs
             written = lease.Zero(raw_bytes, bytes - raw_bytes);
             (void)zero;
         }
-        vk::BufferRangeHandle range;
+        ::hgl::render::vulkan::BufferRangeHandle range;
         if(!written || !lease.Commit(range) || !range.IsValid())
             return false;
 
@@ -895,8 +895,8 @@ namespace hgl::ecs
             return false;
         }
 
-        vk::Buffer *command_buffer = TakeCommandBuffer();
-        vk::Buffer *task_buffer = TakeTaskBuffer();
+        ::hgl::render::vulkan::Buffer *command_buffer = TakeCommandBuffer();
+        ::hgl::render::vulkan::Buffer *task_buffer = TakeTaskBuffer();
         if(!command_buffer || !task_buffer)
         {
             ReturnCommandBuffer(command_buffer);
@@ -1142,8 +1142,8 @@ namespace hgl::ecs
         {
             Record *r = records_[i];
             SourceMesh *source = r ? FindSource(r->source_id) : nullptr;
-            vk::RenderPass *forward_pass = nullptr;
-            if(vk::IRenderTarget *target = context_->Environment().GetRenderTarget())
+            ::hgl::render::vulkan::RenderPass *forward_pass = nullptr;
+            if(::hgl::render::vulkan::IRenderTarget *target = context_->Environment().GetRenderTarget())
                 forward_pass = target->GetRenderPass();
             if(r && r->active && r->dirty && source
                && EnsureSourceSnapshot(*source, forward_pass))
@@ -1159,8 +1159,8 @@ namespace hgl::ecs
         if(!cmd || !context_ || !initialized_)
             return;
 
-        vk::RenderPass *active_pass = nullptr;
-        if(vk::IRenderTarget *target = context_->Environment().GetRenderTarget())
+        ::hgl::render::vulkan::RenderPass *active_pass = nullptr;
+        if(::hgl::render::vulkan::IRenderTarget *target = context_->Environment().GetRenderTarget())
             active_pass = target->GetRenderPass();
         if(!active_pass)
             return;
@@ -1182,13 +1182,13 @@ namespace hgl::ecs
             context_->RenderData().GetMaterialRuntimePipelineTable();
         if(!pass_manager)
             return;
-        vk::GPUBuffer *l2w_gpu = identity_l2w_ ? identity_l2w_->GetGPUBuffer() : nullptr;
-        vk::GPUBuffer *l2w_index_gpu = identity_l2w_index_ ? identity_l2w_index_->GetGPUBuffer() : nullptr;
-        vk::GPUBuffer *count_gpu = draw_count_buffer_ ? draw_count_buffer_->GetGPUBuffer() : nullptr;
+        ::hgl::render::vulkan::GPUBuffer *l2w_gpu = identity_l2w_ ? identity_l2w_->GetGPUBuffer() : nullptr;
+        ::hgl::render::vulkan::GPUBuffer *l2w_index_gpu = identity_l2w_index_ ? identity_l2w_index_->GetGPUBuffer() : nullptr;
+        ::hgl::render::vulkan::GPUBuffer *count_gpu = draw_count_buffer_ ? draw_count_buffer_->GetGPUBuffer() : nullptr;
         if(!l2w_gpu || !l2w_index_gpu || !count_gpu)
             return;
 
-        vk::Pipeline *bound_pipeline = nullptr;
+        ::hgl::render::vulkan::Pipeline *bound_pipeline = nullptr;
         const bool shadow_pass =
             context_->Runner().PassScope().IsShadowPass()
             || context_->Runner().PassScope().IsShadowMapPass();
@@ -1213,16 +1213,16 @@ namespace hgl::ecs
                 source->snapshot.primitive_asset.Get();
             scene::Geometry *geometry =
                 primitive_asset ? primitive_asset->GetGeometry() : nullptr;
-            vk::Buffer *mesh_draw_params_buffer =
+            ::hgl::render::vulkan::Buffer *mesh_draw_params_buffer =
                 row_pool->GetMeshDrawParamsBuffer();
             if(!geometry || !mesh_draw_params_buffer)
                 continue;
 
             MaterialRuntimePipelineTable::PipelineBorrow pipeline_borrow =
                 pipeline_table.Borrow(source->entity_id, active_pass, pass_manager);
-            vk::ShaderProgram *material =
+            ::hgl::render::vulkan::ShaderProgram *material =
                 pipeline_table.GetProgram(source->entity_id, active_pass);
-            vk::Pipeline *pipeline = pipeline_borrow.Get();
+            ::hgl::render::vulkan::Pipeline *pipeline = pipeline_borrow.Get();
             if(!pipeline || !material)
                 continue;
 
@@ -1239,7 +1239,7 @@ namespace hgl::ecs
             }
 
             uint64_t spline_addr = 0u;
-            if(!version->range.BindBda(cmd, vk::ResourceUsage::Read, 0u, version->range_bytes, spline_addr)
+            if(!version->range.BindBda(cmd, ::hgl::render::vulkan::ResourceUsage::Read, 0u, version->range_bytes, spline_addr)
              || spline_addr == 0u)
                 continue;
 
@@ -1251,14 +1251,14 @@ namespace hgl::ecs
                 version->written_spline_addr = spline_addr;
             }
 
-            vk::GPUBuffer *command_gpu = version->command_buffer ? version->command_buffer->GetGPUBuffer() : nullptr;
-            vk::GPUBuffer *task_gpu = version->task_buffer ? version->task_buffer->GetGPUBuffer() : nullptr;
+            ::hgl::render::vulkan::GPUBuffer *command_gpu = version->command_buffer ? version->command_buffer->GetGPUBuffer() : nullptr;
+            ::hgl::render::vulkan::GPUBuffer *task_gpu = version->task_buffer ? version->task_buffer->GetGPUBuffer() : nullptr;
             if(!command_gpu || !task_gpu || !material_instance_rows_)
                 continue;
 
             const MaterialRuntimeRow &runtime_row =
                 source->snapshot.material_runtime_row;
-            vk::Buffer *material_data_buffer = nullptr;
+            ::hgl::render::vulkan::Buffer *material_data_buffer = nullptr;
             const auto &material_binding =
                 runtime_row.cached_effective_recipe.material_ssbo_binding;
             if(material_binding.IsValid())
@@ -1340,22 +1340,22 @@ namespace hgl::ecs
     {
         for(int i = 0; i < free_command_buffers_.GetCount(); ++i)
         {
-            vk::Buffer *b = free_command_buffers_[i];
+            ::hgl::render::vulkan::Buffer *b = free_command_buffers_[i];
             if(b)
             {
                 ForgetIdentity(b->GetResourceIdentity());
-                vk::BufferLifecycleAccess::Destroy(b);
+                ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(b);
             }
         }
         free_command_buffers_.Clear();
 
         for(int i = 0; i < free_task_buffers_.GetCount(); ++i)
         {
-            vk::Buffer *b = free_task_buffers_[i];
+            ::hgl::render::vulkan::Buffer *b = free_task_buffers_[i];
             if(b)
             {
                 ForgetIdentity(b->GetResourceIdentity());
-                vk::BufferLifecycleAccess::Destroy(b);
+                ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(b);
             }
         }
         free_task_buffers_.Clear();
@@ -1397,7 +1397,7 @@ namespace hgl::ecs
 
         for(int i = 0; i < versions_.GetCount(); ++i)
             if(versions_[i])
-                versions_[i]->range = vk::BufferRangeHandle();
+                versions_[i]->range = ::hgl::render::vulkan::BufferRangeHandle();
 
         if(range_pool_.IsReady())
         {
@@ -1417,13 +1417,13 @@ namespace hgl::ecs
             if(v->command_buffer)
             {
                 ForgetIdentity(v->command_buffer->GetResourceIdentity());
-                vk::BufferLifecycleAccess::Destroy(v->command_buffer);
+                ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(v->command_buffer);
                 v->command_buffer = nullptr;
             }
             if(v->task_buffer)
             {
                 ForgetIdentity(v->task_buffer->GetResourceIdentity());
-                vk::BufferLifecycleAccess::Destroy(v->task_buffer);
+                ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(v->task_buffer);
                 v->task_buffer = nullptr;
             }
         }
@@ -1457,25 +1457,25 @@ namespace hgl::ecs
         if(identity_l2w_)
         {
             ForgetIdentity(identity_l2w_->GetResourceIdentity());
-            vk::BufferLifecycleAccess::Destroy(identity_l2w_);
+            ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(identity_l2w_);
             identity_l2w_ = nullptr;
         }
         if(identity_l2w_index_)
         {
             ForgetIdentity(identity_l2w_index_->GetResourceIdentity());
-            vk::BufferLifecycleAccess::Destroy(identity_l2w_index_);
+            ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(identity_l2w_index_);
             identity_l2w_index_ = nullptr;
         }
         if(draw_count_buffer_)
         {
             ForgetIdentity(draw_count_buffer_->GetResourceIdentity());
-            vk::BufferLifecycleAccess::Destroy(draw_count_buffer_);
+            ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(draw_count_buffer_);
             draw_count_buffer_ = nullptr;
         }
         if(material_instance_rows_)
         {
             ForgetIdentity(material_instance_rows_->GetResourceIdentity());
-            vk::BufferLifecycleAccess::Destroy(material_instance_rows_);
+            ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(material_instance_rows_);
             material_instance_rows_ = nullptr;
         }
         for(uint32_t i = 0u; i < kMaxMaterialInstanceRows; ++i)

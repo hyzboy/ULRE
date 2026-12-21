@@ -273,7 +273,7 @@ namespace
     /// E：选择槽 —— 只有证明完成才清凭据；在途作废批次不得重置。
     void TestSelectionSlotDiscipline(const AnsiString &slot_src)
     {
-        const char *kRetire = "bool ClusterSelectionSlot::TryRetire(vk::Queue &queue, AnsiString &error)";
+        const char *kRetire = "bool ClusterSelectionSlot::TryRetire(::hgl::render::vulkan::Queue &queue, AnsiString &error)";
 
         Check(SegmentContains(slot_src, kRetire, "bool ClusterSelectionSlot::Cancel",
                               "if (!queue.IsSubmissionComplete(token_))"),
@@ -294,12 +294,12 @@ namespace
                            "return false;"),
               "已提交批次不得取消（必须等 token 完成）");
 
-        Check(SegmentContains(slot_src, "bool ClusterSelectionSlot::BindSubmission(const vk::GpuSubmissionToken &token, AnsiString &error)",
+        Check(SegmentContains(slot_src, "bool ClusterSelectionSlot::BindSubmission(const ::hgl::render::vulkan::GpuSubmissionToken &token, AnsiString &error)",
                               "token_ = token;",
                               "if (!token.IsValid())"),
               "绑定入口必须拒绝无效 token（不接收未提交凭据）");
 
-        Check(SegmentContains(slot_src, "bool ClusterSelectionSlot::BindSubmission(const vk::GpuSubmissionToken &token, AnsiString &error)",
+        Check(SegmentContains(slot_src, "bool ClusterSelectionSlot::BindSubmission(const ::hgl::render::vulkan::GpuSubmissionToken &token, AnsiString &error)",
                               "token_ = token;",
                               "if (state_ != ClusterSelectionSlotState::Recorded)"),
               "只能从 Recorded 绑定提交（Prepared/Recording 不得跳过录制）");
@@ -329,11 +329,11 @@ int main(int, char **)
 
     AnsiString queue_src, tracker_src, rt_src, slot_src, token_hdr;
 
-    if (!ReadSource(OS_TEXT("src/Vulkan/VKQueue.cpp"), queue_src)
-        || !ReadSource(OS_TEXT("src/Vulkan/VKSubmissionTracker.cpp"), tracker_src)
-        || !ReadSource(OS_TEXT("src/Vulkan/VKRenderTargetData.cpp"), rt_src)
+    if (!ReadSource(OS_TEXT("src/Render/Vulkan/VKQueue.cpp"), queue_src)
+        || !ReadSource(OS_TEXT("src/Render/Vulkan/VKSubmissionTracker.cpp"), tracker_src)
+        || !ReadSource(OS_TEXT("src/Render/Vulkan/VKRenderTargetData.cpp"), rt_src)
         || !ReadSource(OS_TEXT("src/ecs/support/cull/ClusterSelectionSlot.cpp"), slot_src)
-        || !ReadSource(OS_TEXT("inc/hgl/vk/VKSubmissionToken.h"), token_hdr))
+        || !ReadSource(OS_TEXT("inc/hgl/render/vulkan/VKSubmissionToken.h"), token_hdr))
     {
         GLogError(u8"TestSubmissionEvidenceChain: 源文件必须可读（从仓库根运行本测试）");
         return 1;

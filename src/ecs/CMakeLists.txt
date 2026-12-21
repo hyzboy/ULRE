@@ -109,7 +109,7 @@ source_group("ECS\\Tests" FILES ${ECS_TEST_FILES})
 # ============================================================================
 # ── 分层：ULRE.ECS.Core / ULRE.ECS.Render / ULRE.ECS（umbrella）───────────────
 #
-# 判定口径（可机械复核）：**文件的 include 闭包内是否出现 hgl/scene/、hgl/vk/
+# 判定口径（可机械复核）：**文件的 include 闭包内是否出现 hgl/scene/、hgl/render/vulkan/
 # 或 vulkan/ 头**（hgl/graph/CameraInfo.h 除外——它由 CMMath 提供，是基础库类型）。
 #   · 闭包干净 ⇒ Core：ECS 内核（实体/组件池/系统调度/存储/基础 tick），
 #     不允许任何图形后端或场景图语义渗入。
@@ -567,7 +567,7 @@ target_link_libraries(ULRE.ECS.Render
     PUBLIC
         ULRE.ECS.Core
         ULRE.SceneGraph
-        ULRE.Vulkan
+        ULRE.Render.Vulkan
         ULRE.ShaderMaterialData)
 
 # 只在「强制打开」时下发；不下发时由 `inc/hgl/common/RenderOptions.h` §2 按 NDEBUG 决定（Debug 1 / Release 0）。
@@ -659,8 +659,8 @@ add_ulre_unit_test(TestResourceDomainResolve tests/TestResourceDomainResolve.cpp
 
 # 槽位耗尽与扩容稳定（R1-4）：耗尽必须显式拒绝，扩容不得让句柄失效。
 add_ulre_unit_test(TestSlotMapCapacity tests/TestSlotMapCapacity.cpp)
-add_ulre_unit_test(TestArenaRangePool tests/TestArenaRangePool.cpp LIBS ULRE.Vulkan)
-add_ulre_unit_test(TestRangeAllocator tests/TestRangeAllocator.cpp LIBS ULRE.Vulkan)
+add_ulre_unit_test(TestArenaRangePool tests/TestArenaRangePool.cpp LIBS ULRE.Render.Vulkan)
+add_ulre_unit_test(TestRangeAllocator tests/TestRangeAllocator.cpp LIBS ULRE.Render.Vulkan)
 add_ulre_unit_test(TestRangeCore tests/TestRangeCore.cpp)
 
 # 强类型位掩码模板（Phase F）：Flags<BitType> 位运算与 Vulkan 核心掩码注册。
@@ -688,24 +688,24 @@ add_ulre_unit_test(TestResourceLifecycleCoreDynamic tests/TestResourceLifecycleC
 add_ulre_unit_test(TestResourceUseEvidence tests/TestResourceUseEvidence.cpp LIBS ULRE.Debug)
 
 # 用途证据核心（设备无关，快速回路）：闭入/登记失败/容量组合与回滚。
-# 只链 ULRE.Vulkan.UseEvidenceCore + CMCore：改核心状态机时无需重建引擎链。
+# 只链 ULRE.Render.Vulkan.UseEvidenceCore + CMCore：改核心状态机时无需重建引擎链。
 add_ulre_unit_test(TestUseEvidenceCore tests/TestUseEvidenceCore.cpp
-                   LIBS ULRE.Vulkan.UseEvidenceCore)
+                   LIBS ULRE.Render.Vulkan.UseEvidenceCore)
 add_ulre_unit_test(TestProfileSafeTerminal tests/TestProfileSafeTerminal.cpp
-                   LIBS ULRE.Vulkan.UseEvidenceCore)
+                   LIBS ULRE.Render.Vulkan.UseEvidenceCore)
 
 # R6 版本组合组持有契约与收益（纯 CPU，链同一份证据核心）。
 add_ulre_unit_test(TestResourceVersionGroup tests/TestResourceVersionGroup.cpp
-                   LIBS ULRE.Vulkan.UseEvidenceCore)
+                   LIBS ULRE.Render.Vulkan.UseEvidenceCore)
 
 # c06-fault-injection：跨资源的确定性故障门禁（槽表分配/释放失败、闭入容量耗尽、
 # 多消费者份额、类间隔离）。设备无关，链同一份 UseEvidenceCore。
 add_ulre_unit_test(TestCrossResourceFaultInjection tests/TestCrossResourceFaultInjection.cpp
-                   LIBS ULRE.Vulkan.UseEvidenceCore)
+                   LIBS ULRE.Render.Vulkan.UseEvidenceCore)
 
 # R3 动态用途索引性能基线（手动运行；每个进程只测一个规模）。
 add_ulre_unit_test(TestResourceUseIndexBenchmark tests/TestResourceUseIndexBenchmark.cpp
-                   LIBS ULRE.Vulkan.UseEvidenceCore)
+                   LIBS ULRE.Render.Vulkan.UseEvidenceCore)
 
 # 测试线程收尾语义（设备无关，快速回路）：等待自然结束 vs 请求停止必须可区分。
 # 只依赖 CMCore/Thread：钉住 StopThreadOrExit 不得截断有界一次任务。
@@ -772,7 +772,7 @@ add_ecs_test(TestResourceAcceptanceR7 tests/TestResourceAcceptanceR7.cpp)
 
 # R7 性能证据（纯 CPU）：CPU 分位、锁竞争等待代理、分配峰值、逻辑清零量 JSON。
 add_ulre_unit_test(TestResourceAcceptancePerf tests/TestResourceAcceptancePerf.cpp
-                   LIBS ULRE.Vulkan.UseEvidenceCore)
+                   LIBS ULRE.Render.Vulkan.UseEvidenceCore)
 
 # R7 独立 GPU 计时：真实 VkQueryPool timestamp 测量生产 IndexBuffer 填充提交。
 add_ecs_test(TestResourceAcceptanceGpuR7 tests/TestResourceAcceptanceGpuR7.cpp)
@@ -853,32 +853,32 @@ add_ecs_test(TestResourceSourceLedger tests/TestResourceSourceLedger.cpp)
 # 延迟退役队列（P3-1）：三态纪律（只有 Complete 允许释放）。纯 CPU，判据可判定。
 add_ecs_test(TestDeferredRetirementQueue tests/TestDeferredRetirementQueue.cpp)
 
-# 纯 CPU 同步规划：只链接 CMCore + ULRE.Vulkan（无设备、无 Engine）。
-add_ulre_unit_test(TestSyncPlan tests/TestSyncPlan.cpp LIBS ULRE.Vulkan)
+# 纯 CPU 同步规划：只链接 CMCore + ULRE.Render.Vulkan（无设备、无 Engine）。
+add_ulre_unit_test(TestSyncPlan tests/TestSyncPlan.cpp LIBS ULRE.Render.Vulkan)
 # rh5-wire-contract / WC-C：SyncResourceHandle↔统一句柄显式映射。纯 CPU 契约测试。
-add_ulre_unit_test(TestSyncResourceHandleMapping tests/TestSyncResourceHandleMapping.cpp LIBS ULRE.Vulkan)
+add_ulre_unit_test(TestSyncResourceHandleMapping tests/TestSyncResourceHandleMapping.cpp LIBS ULRE.Render.Vulkan)
 
 # 资源身份统一：跨来源/跨登记实例不得互相冒充，未登记身份 fail-closed。
-# 纯 CPU（链接 ULRE.Vulkan 取账本与同步注册表实现，无设备）。
-add_ulre_unit_test(TestResourceIdentityUnification tests/TestResourceIdentityUnification.cpp LIBS ULRE.Vulkan)
+# 纯 CPU（链接 ULRE.Render.Vulkan 取账本与同步注册表实现，无设备）。
+add_ulre_unit_test(TestResourceIdentityUnification tests/TestResourceIdentityUnification.cpp LIBS ULRE.Render.Vulkan)
 # 方案 A / R1-A：提交追踪器（证据租约 + 物理队列同步域）纯 CPU 台架。
 # 语义不依赖 ULRE_ENABLE_DEBUG_BRIDGE，故不加门控。
-add_ulre_unit_test(TestSubmissionTracker tests/TestSubmissionTracker.cpp LIBS ULRE.Vulkan)
+add_ulre_unit_test(TestSubmissionTracker tests/TestSubmissionTracker.cpp LIBS ULRE.Render.Vulkan)
 # 方案 A / R3-A：帧提交事务 + 资源引用租约（§4.2/§4.5）纯 CPU 台架。
 # 与追踪器解耦：不依赖 VkDevice/VkQueue/Fence，全部语义可判定。
-add_ulre_unit_test(TestFrameSubmission tests/TestFrameSubmission.cpp LIBS ULRE.Vulkan)
+add_ulre_unit_test(TestFrameSubmission tests/TestFrameSubmission.cpp LIBS ULRE.Render.Vulkan)
 # TestSyncShadowContrast 依赖 hgl::render::BuildSyncContrast，而 SyncShadowContrast.cpp
-# 只在 ULRE_ENABLE_DEBUG_BRIDGE=ON 时才编入 ULRE.Vulkan
-# （src/Vulkan/CMakeLists.txt 的 18.0.1 组在选项关闭时 REMOVE_ITEM）。
+# 只在 ULRE_ENABLE_DEBUG_BRIDGE=ON 时才编入 ULRE.Render.Vulkan
+# （src/Render/Vulkan/CMakeLists.txt 的 18.0.1 组在选项关闭时 REMOVE_ITEM）。
 # 与 TestFramePassScheduler / TestSyncTrace 同一口径：选项关闭时不注册目标，
 # 否则基线构建报 LNK2019（配置门控缺口，非代码缺陷）。
 if(ULRE_ENABLE_DEBUG_BRIDGE)
-    add_ulre_unit_test(TestSyncShadowContrast tests/TestSyncShadowContrast.cpp LIBS ULRE.Vulkan)
+    add_ulre_unit_test(TestSyncShadowContrast tests/TestSyncShadowContrast.cpp LIBS ULRE.Render.Vulkan)
 endif()
-add_ulre_unit_test(TestSyncAutomatic tests/TestSyncAutomatic.cpp LIBS ULRE.Vulkan)
+add_ulre_unit_test(TestSyncAutomatic tests/TestSyncAutomatic.cpp LIBS ULRE.Render.Vulkan)
 # c17-sync：同步登记表的身份/代际/关闭顺序（纯 CPU，无设备）。
-add_ulre_unit_test(TestSyncResourceCloseOrder tests/TestSyncResourceCloseOrder.cpp LIBS ULRE.Vulkan)
-add_ulre_unit_test(TestSyncHZBDependency tests/TestSyncHZBDependency.cpp LIBS ULRE.Vulkan)
+add_ulre_unit_test(TestSyncResourceCloseOrder tests/TestSyncResourceCloseOrder.cpp LIBS ULRE.Render.Vulkan)
+add_ulre_unit_test(TestSyncHZBDependency tests/TestSyncHZBDependency.cpp LIBS ULRE.Render.Vulkan)
 
 # 固定渲染路径配置合同（批次 B4）：组合校验、冻结语义、步骤顺序规划，全部纯 CPU。
 add_ulre_unit_test(TestFixedPathConfig tests/TestFixedPathConfig.cpp)
@@ -890,7 +890,7 @@ if(ULRE_ENABLE_DEBUG_BRIDGE)
 endif()
 
 # Core 层边界闸门：**只**链接 ULRE.ECS.Core（不链接 ULRE::Engine）。
-# Core 头一旦重新引入 hgl/graph、hgl/vk 或 vulkan 头，本目标编不过；
+# Core 头一旦重新引入 hgl/graph、hgl/render/vulkan 或 vulkan 头，本目标编不过；
 # Core 实现若把符号落在 Render 侧，本目标链接失败。
 add_executable(TestECSCoreBoundary tests/TestECSCoreBoundary.cpp)
 target_link_libraries(TestECSCoreBoundary PRIVATE ULRE.ECS.Core)
@@ -1189,23 +1189,23 @@ add_ulre_unit_test(TestProfileBenchmarkCompare tests/TestProfileBenchmarkCompare
 add_ulre_unit_test(TestProfileBenchmarkReport tests/TestProfileBenchmarkReport.cpp LIBS ULRE.Debug)
 add_ulre_unit_test(TestRenderProfileDispatch tests/TestRenderProfileDispatch.cpp LIBS ULRE.Debug)
 if(ULRE_ENABLE_PROFILING)
-    add_ulre_unit_test(TestProfileResourceUse tests/TestProfileResourceUse.cpp LIBS ULRE.Vulkan)
+    add_ulre_unit_test(TestProfileResourceUse tests/TestProfileResourceUse.cpp LIBS ULRE.Render.Vulkan)
 endif()
 if(ULRE_ENABLE_PROFILING)
     add_ulre_unit_test(TestProfileCompat tests/TestProfileCompat.cpp LIBS ULRE.ECS.Core)
-    add_ulre_unit_test(TestQueryScope tests/TestQueryScope.cpp LIBS ULRE.Vulkan)
-    add_ulre_unit_test(TestQueryStateMachine tests/TestQueryStateMachine.cpp LIBS ULRE.Vulkan)
+    add_ulre_unit_test(TestQueryScope tests/TestQueryScope.cpp LIBS ULRE.Render.Vulkan)
+    add_ulre_unit_test(TestQueryStateMachine tests/TestQueryStateMachine.cpp LIBS ULRE.Render.Vulkan)
 endif()
 
 # 资源遥测协议（P4-3）：字段契约。实现编在 ULRE_ENABLE_DEBUG_BRIDGE 门控内，
 # 关闭时不注册目标（与 TestSyncShadowContrast 同一口径，避免基线构建 LNK2019）。
 if(ULRE_ENABLE_DEBUG_BRIDGE)
-    add_ulre_unit_test(TestResourceTelemetryJson tests/TestResourceTelemetryJson.cpp LIBS ULRE.Vulkan)
+    add_ulre_unit_test(TestResourceTelemetryJson tests/TestResourceTelemetryJson.cpp LIBS ULRE.Render.Vulkan)
 
     # 实体级悬垂引用审计（rh8-dangling-audit）：引用簿语义 + 世界帧边界重读 + 协议字段契约。
     # 要建真实 ECSContext 并挂真实组件，故走 add_ecs_test（链 ULRE::Engine）；
     # 审计实现编在 DebugBridge 门控内，因此与上一条同口径只在开启时注册。
-    add_ecs_test(TestDanglingReferenceAudit tests/TestDanglingReferenceAudit.cpp LIBS ULRE.Vulkan)
+    add_ecs_test(TestDanglingReferenceAudit tests/TestDanglingReferenceAudit.cpp LIBS ULRE.Render.Vulkan)
 endif()
 
 # 资源遥测生产注销点（交接评审④）：真实销毁/跨上下文/地址复用，纯 CPU。

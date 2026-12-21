@@ -10,7 +10,7 @@
 // 纯 CPU：不依赖设备。运行：`TestFlags`，退出码 0 = 全部通过。
 
 #include <hgl/type/Flags.h>
-#include <hgl/vk/Flags.h>
+#include <hgl/render/vulkan/Flags.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 
@@ -61,26 +61,26 @@ namespace
     static_assert(SampleFlags(uint32_t(0xAu)).ToMask() == 0xAu, "MaskType compatibility constructor must work");
 
     // Vulkan 核心位掩码与原生常量逐位对齐。
-    static_assert((vk::BufferUsageFlagBits::eTransferSrc | vk::BufferUsageFlagBits::eStorageBuffer).ToMask() ==
+    static_assert((::hgl::render::vulkan::BufferUsageFlagBits::eTransferSrc | ::hgl::render::vulkan::BufferUsageFlagBits::eStorageBuffer).ToMask() ==
                       (VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT),
                   "BufferUsageFlags must match Vulkan C bits");
-    static_assert((vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eSampled).ToMask() ==
+    static_assert((::hgl::render::vulkan::ImageUsageFlagBits::eColorAttachment | ::hgl::render::vulkan::ImageUsageFlagBits::eSampled).ToMask() ==
                       (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT),
                   "ImageUsageFlags must match Vulkan C bits");
-    static_assert((vk::ShaderStageFlagBits::eTaskEXT | vk::ShaderStageFlagBits::eMeshEXT |
-                   vk::ShaderStageFlagBits::eFragment | vk::ShaderStageFlagBits::eCompute).ToMask() ==
+    static_assert((::hgl::render::vulkan::ShaderStageFlagBits::eTaskEXT | ::hgl::render::vulkan::ShaderStageFlagBits::eMeshEXT |
+                   ::hgl::render::vulkan::ShaderStageFlagBits::eFragment | ::hgl::render::vulkan::ShaderStageFlagBits::eCompute).ToMask() ==
                       (VK_SHADER_STAGE_TASK_BIT_EXT | VK_SHADER_STAGE_MESH_BIT_EXT |
                        VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT),
                   "ShaderStageFlags must match Vulkan C bits");
-    static_assert((vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent).ToMask() ==
+    static_assert((::hgl::render::vulkan::MemoryPropertyFlagBits::eHostVisible | ::hgl::render::vulkan::MemoryPropertyFlagBits::eHostCoherent).ToMask() ==
                       (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT),
                   "MemoryPropertyFlags must match Vulkan C bits");
-    static_assert((vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG |
-                   vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA).ToMask() ==
+    static_assert((::hgl::render::vulkan::ColorComponentFlagBits::eR | ::hgl::render::vulkan::ColorComponentFlagBits::eG |
+                   ::hgl::render::vulkan::ColorComponentFlagBits::eB | ::hgl::render::vulkan::ColorComponentFlagBits::eA).ToMask() ==
                       (VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
                        VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT),
                   "ColorComponentFlags must match Vulkan C bits");
-    static_assert(vk::CullModeFlags(vk::CullModeFlagBits::eFrontAndBack).ToMask() == VK_CULL_MODE_FRONT_AND_BACK,
+    static_assert(::hgl::render::vulkan::CullModeFlags(::hgl::render::vulkan::CullModeFlagBits::eFrontAndBack).ToMask() == VK_CULL_MODE_FRONT_AND_BACK,
                   "CullModeFlags must match Vulkan C bits");
 
     int g_passed = 0;
@@ -131,29 +131,29 @@ namespace
 
     void TestVulkanFlagQueries()
     {
-        constexpr vk::BufferUsageFlags usage =
-            vk::BufferUsageFlagBits::eTransferSrc |
-            vk::BufferUsageFlagBits::eStorageBuffer |
-            vk::BufferUsageFlagBits::eShaderDeviceAddress;
+        constexpr ::hgl::render::vulkan::BufferUsageFlags usage =
+            ::hgl::render::vulkan::BufferUsageFlagBits::eTransferSrc |
+            ::hgl::render::vulkan::BufferUsageFlagBits::eStorageBuffer |
+            ::hgl::render::vulkan::BufferUsageFlagBits::eShaderDeviceAddress;
 
-        static_assert(usage.Has(vk::BufferUsageFlagBits::eStorageBuffer), "Buffer usage Has must work");
-        Check(usage.Has(vk::BufferUsageFlagBits::eTransferSrc), "Buffer usage 必须包含 TRANSFER_SRC");
-        Check(!usage.Has(vk::BufferUsageFlagBits::eIndexBuffer), "Buffer usage 不得包含 INDEX");
-        Check(usage.HasAny(vk::BufferUsageFlagBits::eStorageBuffer |
-                           vk::BufferUsageFlagBits::eUniformBuffer),
+        static_assert(usage.Has(::hgl::render::vulkan::BufferUsageFlagBits::eStorageBuffer), "Buffer usage Has must work");
+        Check(usage.Has(::hgl::render::vulkan::BufferUsageFlagBits::eTransferSrc), "Buffer usage 必须包含 TRANSFER_SRC");
+        Check(!usage.Has(::hgl::render::vulkan::BufferUsageFlagBits::eIndexBuffer), "Buffer usage 不得包含 INDEX");
+        Check(usage.HasAny(::hgl::render::vulkan::BufferUsageFlagBits::eStorageBuffer |
+                           ::hgl::render::vulkan::BufferUsageFlagBits::eUniformBuffer),
               "Buffer usage HasAny 必须命中交集");
 
-        const vk::MemoryPropertyFlags mem =
-            vk::MemoryPropertyFlagBits::eHostVisible |
-            vk::MemoryPropertyFlagBits::eHostCoherent;
-        Check(mem.Has(vk::MemoryPropertyFlagBits::eHostVisible), "内存属性必须包含 HOST_VISIBLE");
-        Check(mem.Has(vk::MemoryPropertyFlagBits::eHostCoherent), "内存属性必须包含 HOST_COHERENT");
-        Check(!mem.Has(vk::MemoryPropertyFlagBits::eDeviceLocal), "内存属性不得包含 DEVICE_LOCAL");
+        const ::hgl::render::vulkan::MemoryPropertyFlags mem =
+            ::hgl::render::vulkan::MemoryPropertyFlagBits::eHostVisible |
+            ::hgl::render::vulkan::MemoryPropertyFlagBits::eHostCoherent;
+        Check(mem.Has(::hgl::render::vulkan::MemoryPropertyFlagBits::eHostVisible), "内存属性必须包含 HOST_VISIBLE");
+        Check(mem.Has(::hgl::render::vulkan::MemoryPropertyFlagBits::eHostCoherent), "内存属性必须包含 HOST_COHERENT");
+        Check(!mem.Has(::hgl::render::vulkan::MemoryPropertyFlagBits::eDeviceLocal), "内存属性不得包含 DEVICE_LOCAL");
 
-        constexpr vk::CullModeFlags cull =
-            vk::CullModeFlagBits::eBack;
+        constexpr ::hgl::render::vulkan::CullModeFlags cull =
+            ::hgl::render::vulkan::CullModeFlagBits::eBack;
         Check(cull == VK_CULL_MODE_BACK_BIT, "CullModeFlags 必须与原生值可比较");
-        Check((cull & vk::CullModeFlagBits::eBack).ToMask() == VK_CULL_MODE_BACK_BIT,
+        Check((cull & ::hgl::render::vulkan::CullModeFlagBits::eBack).ToMask() == VK_CULL_MODE_BACK_BIT,
               "CullModeFlags 位与结果必须正确");
     }
 }//namespace

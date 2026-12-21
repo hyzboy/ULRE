@@ -42,7 +42,7 @@
 
 #include <hgl/CoreType.h>
 
-#include<hgl/vk/VkFwd.h>
+#include<hgl/render/vulkan/VkFwd.h>
 
 namespace hgl
 {
@@ -303,7 +303,7 @@ namespace hgl
         {
             case ResourceThreadRole::Invalid:    return "Invalid";
             case ResourceThreadRole::RenderMain: return "RenderMain";
-            case ResourceThreadRole::Device:     return "vk::Device";
+            case ResourceThreadRole::Device:     return "::hgl::render::vulkan::Device";
             case ResourceThreadRole::World:      return "World";
             case ResourceThreadRole::Diagnostic: return "Diagnostic";
         }

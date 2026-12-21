@@ -6,14 +6,14 @@
 #include <hgl/ecs/systems/render/collect/RenderCollectSystem.h>
 #include <hgl/scene/asset/MaterialDataBlockAsset.h>
 #include <hgl/scene/ssbo/MaterialSSBOLayout.h>
-#include <hgl/vk/buffer/Buffer.h>
-#include <hgl/vk/buffer/GPUBuffer.h>
-#include <hgl/vk/buffer/IndirectCommandBuffer.h>
-#include <hgl/vk/VKBufferReadback.h>
+#include <hgl/render/vulkan/buffer/Buffer.h>
+#include <hgl/render/vulkan/buffer/GPUBuffer.h>
+#include <hgl/render/vulkan/buffer/IndirectCommandBuffer.h>
+#include <hgl/render/vulkan/VKBufferReadback.h>
 #include <hgl/log/Log.h>
 using namespace hgl::app;
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 using namespace hgl::mtl;
 
 namespace ulre_example
@@ -102,7 +102,7 @@ namespace ulre_example
         VkDrawMeshTasksIndirectCommandEXT commands[grid_size]{};
         auto *indirect = cull->GetIndirectCommandsBuffer();
         if (buckets != expected_buckets || !indirect
-         || !hgl::vk::ReadbackBuffer(world->Environment().GetGPUDevice(), indirect->GetVkBuffer(), 0,
+         || !hgl::render::vulkan::ReadbackBuffer(world->Environment().GetGPUDevice(), indirect->GetVkBuffer(), 0,
                                         sizeof(commands[0]) * expected_buckets, commands))
             ok = false;
         else

@@ -1,4 +1,4 @@
-﻿#include<hgl/vk/PhysicalDevice.h>
+﻿#include<hgl/render/vulkan/PhysicalDevice.h>
 #include<hgl/scene/tile/TileData.h>
 #include<hgl/scene/module/TextureManager.h>
 
@@ -50,7 +50,7 @@ namespace
 namespace hgl::scene{
 TileData *TextureManager::CreateTileData(const VkFormat format,const uint width,const uint height,const uint count)
 {
-    if(!vk::CheckVulkanFormat(format))
+    if(!::hgl::render::vulkan::CheckVulkanFormat(format))
         return(nullptr);
 
     if(width<=0||height<=0||count<=0)
@@ -62,25 +62,25 @@ TileData *TextureManager::CreateTileData(const VkFormat format,const uint width,
 
     AnalyseSize(tex_width,tex_height,width,height,count,max_2d_texture);
 
-    const vk::Format *vf=vk::GetVulkanFormat(format);
+    const ::hgl::render::vulkan::Format *vf=::hgl::render::vulkan::GetVulkanFormat(format);
 
     if(!vf)return(nullptr);
 
-    vk::Texture2D *tex=nullptr;
+    ::hgl::render::vulkan::Texture2D *tex=nullptr;
     VkExtent2D extent={tex_width,tex_height};
 
     if(RangeCheck(vf->color))
     {
         U8String name=U8String((const u8char *)u8"TileColor_")+U8String::numberOf(width)+U8_TEXT("x")+U8String::numberOf(height);
 
-        tex=CreateTexture2D(new vk::ColorTextureCreateInfo(format,extent,name));
+        tex=CreateTexture2D(new ::hgl::render::vulkan::ColorTextureCreateInfo(format,extent,name));
     }
     else
     if(RangeCheck(vf->depth))
     {
         U8String name=U8String((const u8char *)u8"TileDepth_")+U8String::numberOf(width)+U8_TEXT("x")+U8String::numberOf(height);
 
-        tex=CreateTexture2D(new vk::DepthTextureCreateInfo(format,extent,name));
+        tex=CreateTexture2D(new ::hgl::render::vulkan::DepthTextureCreateInfo(format,extent,name));
     }
     else
         return(nullptr);

@@ -6,7 +6,7 @@
 #include<hgl/type/Smart.h>
 #include<hgl/type/String.h>
 
-namespace hgl::vk
+namespace hgl::render::vulkan
 {
     class Texture2DArray;
     class TextureOwner;
@@ -38,7 +38,7 @@ namespace hgl::scene::impostor
         ValueArray<ImpostorViewFraming> framings;
         ValueArray<ImpostorViewState> view_states;
         AnsiString resolved_model_path;
-        vk::Texture2DArray *channels[kImpostorChannelCount] = {};
+        ::hgl::render::vulkan::Texture2DArray *channels[kImpostorChannelCount] = {};
         ResourceHolderShare<TextureAssetTag> channel_shares[kImpostorChannelCount];
         scene::TextureManager *owner = nullptr;
         /// 预烘焙资产通过受管 TextureAsset 句柄持有纹理；析构不得按生成快照方式销毁底层纹理。
@@ -55,7 +55,7 @@ namespace hgl::scene::impostor
         bool HasChannel(ImpostorChannel channel) const;
         bool IsViewReady(uint32_t layer) const;
         uint32_t GetReadyViewCount() const;
-        vk::Texture2DArray *GetChannelTexture(ImpostorChannel channel) const;
+        ::hgl::render::vulkan::Texture2DArray *GetChannelTexture(ImpostorChannel channel) const;
         uint64_t GetTextureBytes() const;
     };
 

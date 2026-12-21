@@ -9,8 +9,8 @@
 #include<hgl/ecs/support/pipeline/MaterialBatchPlanCache.h>
 #include<hgl/ecs/core/render/MaterialBatch.h>
 #include<hgl/log/Log.h>
-#include<hgl/vk/VKObjectNameBuilder.h>
-#include <hgl/vk/VkFwd.h>
+#include<hgl/render/vulkan/VKObjectNameBuilder.h>
+#include <hgl/render/vulkan/VkFwd.h>
 
 namespace hgl::scene
 {
@@ -37,7 +37,7 @@ namespace hgl::ecs
     private:
         ECSContext* world = nullptr;
         const ::hgl::graph::CameraInfo* camera_info = nullptr;
-        vk::Device* device = nullptr;
+        ::hgl::render::vulkan::Device* device = nullptr;
         math::Frustum frustum;
         // 2026-10-10（审计 §1.1）：`prepared_frame_index` 已删除 —— 它只被"读一次再写回"、
         // 没有任何 early return 用它 ⇒ 不是守卫（TextRenderPipeline 里同名字段是**真守卫**，勿混）。

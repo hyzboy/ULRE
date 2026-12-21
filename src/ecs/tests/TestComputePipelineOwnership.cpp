@@ -20,14 +20,14 @@
 #include <hgl/core/ResourceBorrow.h>
 #include <hgl/core/ResourceDomain.h>
 #include <hgl/scene/module/ComputePipelineRetirementClose.h>
-#include <hgl/vk/ResourceRetirementRing.h>
+#include <hgl/render/vulkan/ResourceRetirementRing.h>
 #include <hgl/type/String.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/io/FileOutputStream.h>
 #include <hgl/log/Log.h>
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 
 
@@ -142,20 +142,20 @@ namespace
                              const AnsiString &probe_cpp,
                              const AnsiString &gen_cpp)
     {
-        Check(strstr(hdr.c_str(), "using ComputePipelineSlotMap = GenerationalSlotMap<PipelineTag,vk::ComputePipeline>") != nullptr,
+        Check(strstr(hdr.c_str(), "using ComputePipelineSlotMap = GenerationalSlotMap<PipelineTag,::hgl::render::vulkan::ComputePipeline>") != nullptr,
               "CP-2 管理器持有 compute 管线身份表");
-        Check(strstr(hdr.c_str(), "using ComputePipelineBorrow  = ResourceBorrow<PipelineTag,vk::ComputePipeline>") != nullptr,
+        Check(strstr(hdr.c_str(), "using ComputePipelineBorrow  = ResourceBorrow<PipelineTag,::hgl::render::vulkan::ComputePipeline>") != nullptr,
               "CP-2 暴露 compute 管线借用类型");
         Check(strstr(hdr.c_str(), "ComputePipelineBorrow BorrowComputePipeline(") != nullptr,
               "CP-2 暴露借用入口");
         Check(strstr(hdr.c_str(), "bool ReleaseComputePipeline(") != nullptr,
               "CP-2 暴露按身份销毁入口");
-        Check(strstr(hdr.c_str(), "bool ReleaseComputePipeline(vk::ComputePipeline *cp);") != nullptr,
+        Check(strstr(hdr.c_str(), "bool ReleaseComputePipeline(::hgl::render::vulkan::ComputePipeline *cp);") != nullptr,
               "CP-2 暴露按指针交回入口（消费者关闭路径，内部先解析身份）");
         // SP-2：裸指针入口收为 private —— 对外只剩两个 ReleaseComputePipeline 重载。
         {
-            const char *ptr_entry  = strstr(hdr.c_str(), "bool ReleaseComputePipeline(vk::ComputePipeline *cp);");
-            const char *destroy_at = strstr(hdr.c_str(), "bool DestroyComputePipeline(vk::ComputePipeline *cp);");
+            const char *ptr_entry  = strstr(hdr.c_str(), "bool ReleaseComputePipeline(::hgl::render::vulkan::ComputePipeline *cp);");
+            const char *destroy_at = strstr(hdr.c_str(), "bool DestroyComputePipeline(::hgl::render::vulkan::ComputePipeline *cp);");
             const char *priv_at    = ptr_entry ? strstr(ptr_entry, "private:") : nullptr;
 
             Check(ptr_entry != nullptr && destroy_at != nullptr
@@ -184,7 +184,7 @@ namespace
         Check(close_at != nullptr, "CP-2 Release 用原子关闭+移交回收 compute 管线");
         Check(close_at && module_at && close_at < module_at,
               "CP-2 管线必须先于 ShaderModule 回收");
-        Check(strstr(cpp.c_str(), "#include<hgl/vk/pipeline/VKComputePipeline.h>") != nullptr,
+        Check(strstr(cpp.c_str(), "#include<hgl/render/vulkan/pipeline/VKComputePipeline.h>") != nullptr,
               "CP-2 删除 ComputePipeline 前必须包含完整定义，确保执行其 Vulkan 析构");
         Check(release_at && strstr(release_at, "device->IsQuiesceProven()")
               && strstr(release_at, "DrainComputeRetirementQueueAtClose("),
@@ -217,11 +217,11 @@ namespace
     {
         Check(strstr(hdr.c_str(), "DeferredRetirementQueue compute_pipeline_retirement_;") != nullptr,
               "CP-3 管理器持有 compute 退役队列");
-        Check(strstr(hdr.c_str(), "vk::ResourceRetirementRing<PipelineTag, vk::ComputePipeline> compute_pipeline_retire_ring_;") != nullptr,
+        Check(strstr(hdr.c_str(), "::hgl::render::vulkan::ResourceRetirementRing<PipelineTag, ::hgl::render::vulkan::ComputePipeline> compute_pipeline_retire_ring_;") != nullptr,
               "CP-3 管理器持有 compute 退役环");
-        Check(strstr(hdr.c_str(), "bool RetireComputePipeline(const ComputePipelineHandle handle, const vk::GpuSubmissionToken &token,") != nullptr,
+        Check(strstr(hdr.c_str(), "bool RetireComputePipeline(const ComputePipelineHandle handle, const ::hgl::render::vulkan::GpuSubmissionToken &token,") != nullptr,
               "CP-3 暴露 GPU 在飞退役入口");
-        Check(strstr(hdr.c_str(), "int PumpComputePipelineRetirement(const vk::SubmissionCompletionOracle *oracle);") != nullptr,
+        Check(strstr(hdr.c_str(), "int PumpComputePipelineRetirement(const ::hgl::render::vulkan::SubmissionCompletionOracle *oracle);") != nullptr,
               "CP-3 暴露退役泵入口");
         Check(strstr(hdr.c_str(), "bool ReleaseComputePipeline(const ComputePipelineHandle handle);") != nullptr,
               "CP-3 保留 CPU 延迟销毁入口");

@@ -6,9 +6,9 @@
 #include<hgl/scene/data/BitmapData.h>
 #include<hgl/scene/data/ImageRegion.h>
 #include<hgl/scene/tile/TileObject.h>
-#include<hgl/vk/VKTexture.h>
+#include<hgl/render/vulkan/VKTexture.h>
 
-#include<hgl/vk/VkFwd.h>
+#include<hgl/render/vulkan/VkFwd.h>
 
 namespace hgl::scene
 {
@@ -24,7 +24,7 @@ namespace hgl::scene
 
     protected:
 
-        vk::Texture2D *tile_texture;                                                                                    ///<TileData所用的纹理对象
+        ::hgl::render::vulkan::Texture2D *tile_texture;                                                                                    ///<TileData所用的纹理对象
 
         ActiveDataManager<TileObject> to_pool;                                                                      ///<Tile对象池
 
@@ -35,7 +35,7 @@ namespace hgl::scene
 
     protected:
 
-        vk::Buffer *tile_buffer;                                                                                     ///<Tile暂存缓冲区
+        ::hgl::render::vulkan::Buffer *tile_buffer;                                                                                     ///<Tile暂存缓冲区
 
         ValueArray<Image2DRegion> commit_list;
         uint8 *commit_ptr;
@@ -50,11 +50,11 @@ namespace hgl::scene
         int         GetMaxCount ()const{return tile_max_count;}                                                     ///<取得Tile最大数量
         int         GetFreeCount()const{return tile_max_count-tile_count;}                                          ///<取得空余Tile数量
 
-        vk::Texture2D * GetTexture  ()const{return tile_texture;}                                                       ///<取得贴图
+        ::hgl::render::vulkan::Texture2D * GetTexture  ()const{return tile_texture;}                                                       ///<取得贴图
 
     public:
 
-        TileData(TextureManager *,vk::Texture2D *,const uint tw,const uint th);
+        TileData(TextureManager *,::hgl::render::vulkan::Texture2D *,const uint tw,const uint th);
         virtual ~TileData();
 
         void BeginCommit();

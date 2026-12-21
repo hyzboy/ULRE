@@ -18,7 +18,7 @@ namespace hgl::ecs
 
     private:
         void OnRender(RenderPipelineBase* pipeline,
-                      hgl::vk::RenderCmdBuffer* cmd) override;
+                      hgl::render::vulkan::RenderCmdBuffer* cmd) override;
     };
 
 }  // namespace hgl::ecs

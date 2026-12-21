@@ -16,12 +16,12 @@
  * - 设备相关字段（默认格式）在 RenderTargetManager::Create 内解析，desc 只表达意图
  */
 
-#include<hgl/vk/VK.h>
+#include<hgl/render/vulkan/VK.h>
 #include<hgl/scene/ubo/EnvironmentInfo.h>
 #include<hgl/color/Color4f.h>
 #include<hgl/type/ValueArray.h>
 
-#include<hgl/vk/VkFwd.h>
+#include<hgl/render/vulkan/VkFwd.h>
 
 namespace hgl::scene{
 
@@ -158,7 +158,7 @@ public:
 
         for(const VkFormat fmt : color_formats)
         {
-            if(vk::IsDepthFormat(fmt) || vk::IsStencilFormat(fmt))
+            if(::hgl::render::vulkan::IsDepthFormat(fmt) || ::hgl::render::vulkan::IsStencilFormat(fmt))
                 return(false);      // 深度/模板格式不能作为颜色附件
         }
 

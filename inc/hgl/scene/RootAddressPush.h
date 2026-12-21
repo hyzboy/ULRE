@@ -27,28 +27,28 @@
 #include<hgl/mtl/ShaderBufferSources.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>
-#include<hgl/vk/CommandBuffer.h>
-#include<hgl/vk/buffer/GPUBuffer.h>
-#include<hgl/vk/Device.h>
+#include<hgl/render/vulkan/CommandBuffer.h>
+#include<hgl/render/vulkan/buffer/GPUBuffer.h>
+#include<hgl/render/vulkan/Device.h>
 #include<hgl/shader/contract/GpuCullContract.h>
 
-#include<hgl/vk/VkFwd.h>
+#include<hgl/render/vulkan/VkFwd.h>
 
 namespace hgl::scene
 {
-    inline void PushRootAddresses(vk::RenderCmdBuffer *cmd,
-                                  vk::Device *dev,
+    inline void PushRootAddresses(::hgl::render::vulkan::RenderCmdBuffer *cmd,
+                                  ::hgl::render::vulkan::Device *dev,
                                   const VkPipelineLayout layout,
                                   const uint64_t addr_global_addresses,
                                   const uint64_t addr_world_addresses,
-                                  vk::GPUBuffer *mesh_draw_params,
-                                  vk::GPUBuffer *l2w                     = nullptr,
-                                  vk::GPUBuffer *l2w_index               = nullptr,
-                                  vk::GPUBuffer *mtl_data_addrs          = nullptr,
+                                  ::hgl::render::vulkan::GPUBuffer *mesh_draw_params,
+                                  ::hgl::render::vulkan::GPUBuffer *l2w                     = nullptr,
+                                  ::hgl::render::vulkan::GPUBuffer *l2w_index               = nullptr,
+                                  ::hgl::render::vulkan::GPUBuffer *mtl_data_addrs          = nullptr,
                                   uint64_t    addr_texture_references = 0,
-                                  vk::GPUBuffer *text_char_info          = nullptr,
-                                  vk::GPUBuffer *text_char_style         = nullptr,
-                                  vk::GPUBuffer *text_char_inst          = nullptr,
+                                  ::hgl::render::vulkan::GPUBuffer *text_char_info          = nullptr,
+                                  ::hgl::render::vulkan::GPUBuffer *text_char_style         = nullptr,
+                                  ::hgl::render::vulkan::GPUBuffer *text_char_inst          = nullptr,
                                   uint32_t    camera_row              = 0,
                                   // T3i（③ 多批）：共享竞技场切片偏移（字节）。追加在末尾
                                   // ⇒ 既有位置参数调用不受影响。调用方负责保证偏移后
@@ -88,7 +88,7 @@ namespace hgl::scene
 
         ::hgl::mtl::RootAddresses ra{};
 
-        const auto fill = [&](uint64_t &slot, vk::GPUBuffer *gpu, VkDeviceSize offset = 0)
+        const auto fill = [&](uint64_t &slot, ::hgl::render::vulkan::GPUBuffer *gpu, VkDeviceSize offset = 0)
         {
             if (gpu)
                 slot = dev->GetBufferDeviceAddressAligned16(gpu->GetVkDeviceBuffer()) + offset;

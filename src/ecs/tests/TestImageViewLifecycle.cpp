@@ -196,7 +196,7 @@ namespace
                               "remain.Add(pending);"),
               "IV-6 帧边界回收必须按视图借用延期图像本体");
         // 关闭期：借用未清 ⇒ 保留并上报，不得静默当作干净。
-        Check(SegmentContains(tex_cpp, "ValueArray<vk::Texture *> view_blocked;", "pending_texture_deletes_.Clear();",
+        Check(SegmentContains(tex_cpp, "ValueArray<::hgl::render::vulkan::Texture *> view_blocked;", "pending_texture_deletes_.Clear();",
                               "BorrowedViewCountOf(tex)"),
               "IV-6 关闭期必须按视图借用 fail-closed");
         Check(SegmentContains(tex_cpp, "if(!view_blocked.IsEmpty())", "DrainDeferredImageViews();",
@@ -219,11 +219,11 @@ int main(int, char **)
     AnsiString manager_cpp;
 
     if (!ReadSource(OS_TEXT("inc/hgl/core/ResourceHandle.h"), handle_hdr) ||
-        !ReadSource(OS_TEXT("inc/hgl/vk/VKImageView.h"), view_hdr) ||
-        !ReadSource(OS_TEXT("inc/hgl/vk/VKTextureOwner.h"), owner_hdr) ||
-        !ReadSource(OS_TEXT("inc/hgl/vk/VKTexture.h"), tex_hdr) ||
-        !ReadSource(OS_TEXT("src/Vulkan/VKTexture.cpp"), tex_cpp) ||
-        !ReadSource(OS_TEXT("inc/hgl/vk/VKTextureCreateInfo.h"), data_hdr) ||
+        !ReadSource(OS_TEXT("inc/hgl/render/vulkan/VKImageView.h"), view_hdr) ||
+        !ReadSource(OS_TEXT("inc/hgl/render/vulkan/VKTextureOwner.h"), owner_hdr) ||
+        !ReadSource(OS_TEXT("inc/hgl/render/vulkan/VKTexture.h"), tex_hdr) ||
+        !ReadSource(OS_TEXT("src/Render/Vulkan/VKTexture.cpp"), tex_cpp) ||
+        !ReadSource(OS_TEXT("inc/hgl/render/vulkan/VKTextureCreateInfo.h"), data_hdr) ||
         !ReadSource(OS_TEXT("inc/hgl/scene/module/TextureManager.h"), manager_hdr) ||
         !ReadSource(OS_TEXT("src/Scene/module/TextureManager.cpp"), manager_cpp))
     {

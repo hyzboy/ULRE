@@ -98,8 +98,8 @@ namespace hgl::scene::inline_geometry
         }
 
         // 11. 生成索引
-        const vk::IndexType index_type = pc->GetIndexType();
-        if (index_type == vk::IndexType::U32) IndexGenerator::CreateConeIndices<uint32>(pc, cci->numberSlices, cci->numberStacks);else
+        const ::hgl::render::vulkan::IndexType index_type = pc->GetIndexType();
+        if (index_type == ::hgl::render::vulkan::IndexType::U32) IndexGenerator::CreateConeIndices<uint32>(pc, cci->numberSlices, cci->numberStacks);else
             return nullptr;
 
         // 12. 创建几何体并设置包围体

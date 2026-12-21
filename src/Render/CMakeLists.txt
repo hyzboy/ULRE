@@ -1,1 +1,5 @@
 add_subdirectory(Contracts)
+add_subdirectory(Vulkan)
+if(ULRE_ENABLE_DEBUG_BRIDGE)
+    add_subdirectory(DebugBridge)
+endif()

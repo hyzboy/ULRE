@@ -1,7 +1,7 @@
 #pragma once
 
 #include<hgl/mtl/MtlIncludes.h>
-#include<hgl/vk/VkFwd.h>
+#include<hgl/render/vulkan/VkFwd.h>
 #include<hgl/render/contracts/ViewportInfo.h>
 
 namespace hgl::mtl {}

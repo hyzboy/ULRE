@@ -1,4 +1,4 @@
-#include <hgl/vk/ProfileResourceUseAdapter.h>
+#include <hgl/render/vulkan/ProfileResourceUseAdapter.h>
 #include <hgl/log/Log.h>
 
 using namespace hgl;
@@ -31,7 +31,7 @@ int main()
     const ResourceUseMetricIDs ids = RegisterResourceUseMetrics(registry);
     registry.Freeze();
     ResourceUseProfileAdapter adapter;
-    vk::ResourceUseSetReport report;
+    ::hgl::render::vulkan::ResourceUseSetReport report;
     report.owner_id = 9;
     report.owner_generation = 3;
     report.uses_active = 2;

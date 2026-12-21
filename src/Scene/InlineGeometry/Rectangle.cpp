@@ -60,8 +60,8 @@ namespace hgl::scene::inline_geometry
         }
 
         // 7. 生成索引
-        const vk::IndexType index_type = pc->GetIndexType();
-        if (index_type == vk::IndexType::U32) {
+        const ::hgl::render::vulkan::IndexType index_type = pc->GetIndexType();
+        if (index_type == ::hgl::render::vulkan::IndexType::U32) {
             auto idx_accessor = pc->GetIndexAccessor<uint32_t>();
             auto *idx32 = idx_accessor.Get() ? idx_accessor.Get()->Get() : nullptr;
             if(!idx32)

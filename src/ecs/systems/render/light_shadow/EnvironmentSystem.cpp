@@ -16,8 +16,8 @@
 #include<hgl/scene/geo/GeometryVertexFormat.h>
 #include<hgl/mtl/MaterialTextureProjection.h>
 #include<hgl/mtl/ScenePassProfileResolver.h>
-#include<hgl/vk/VKTexture.h>
-#include<hgl/vk/VKBindlessTextureManager.h>
+#include<hgl/render/vulkan/VKTexture.h>
+#include<hgl/render/vulkan/VKBindlessTextureManager.h>
 #include<hgl/utf.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>
@@ -253,7 +253,7 @@ namespace hgl::ecs
         return BindSkyTexture(*binding_out, asset->GetTexture(), uri);
     }
 
-    bool EnvironmentSystem::BindSkyTexture(SkyTextureBinding &binding, vk::Texture *texture, const OSString &uri)
+    bool EnvironmentSystem::BindSkyTexture(SkyTextureBinding &binding, ::hgl::render::vulkan::Texture *texture, const OSString &uri)
     {
         auto *gc = ResolveGraphicsContext();
         if (!gc || !texture)

@@ -4,11 +4,11 @@
 
 #include<hgl/mtl/MtlIncludes.h>
 
-#include<hgl/vk/VK.h>
+#include<hgl/render/vulkan/VK.h>
 #include<hgl/scene/GraphTypes.h>
 #include<hgl/type/TypeInfo.h>
 
-#include<hgl/vk/VkFwd.h>
+#include<hgl/render/vulkan/VkFwd.h>
 
 namespace hgl::mtl::contract
 {
@@ -40,12 +40,12 @@ public:
                     OnGraphicsContextChanged(gc);
                 }   ///<设置GraphicsContext
 
-                vk::Device *      GetDevice           ();                                             ///<取得GPU设备
+                ::hgl::render::vulkan::Device *      GetDevice           ();                                             ///<取得GPU设备
                 VkDevice            GetVkDevice         ()const;                                        ///<取得VkDevice
-        const   vk::PhysicalDevice *   GetPhyDevice        ()const;                                        ///<取得物理设备
+        const   ::hgl::render::vulkan::PhysicalDevice *   GetPhyDevice        ()const;                                        ///<取得物理设备
             const   ::hgl::mtl::contract::PhysicalDeviceProfileLite *GetPhysicalDeviceProfile()const;             ///<取得物理设备Profile
-                vk::DeviceRuntimeState *     GetDevAttr          ()const;                                        ///<取得设备属性
-                vk::Surface *     GetSurface          ()const;                                        ///<取得表面
+                ::hgl::render::vulkan::DeviceRuntimeState *     GetDevAttr          ()const;                                        ///<取得设备属性
+                ::hgl::render::vulkan::Surface *     GetSurface          ()const;                                        ///<取得表面
                 VkPipelineCache     GetPipelineCache    ()const;                                        ///<取得PipelineCache
 
 public:

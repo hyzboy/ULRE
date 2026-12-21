@@ -1,6 +1,6 @@
 #include <hgl/ecs/support/render/WorldRenderEnvironment.h>
-#include <hgl/vk/VKRenderTarget.h>
-#include <hgl/vk/Queue.h>
+#include <hgl/render/vulkan/VKRenderTarget.h>
+#include <hgl/render/vulkan/Queue.h>
 #include <hgl/scene/render/RenderContext.h>
 #include <hgl/scene/core/GraphicsContext.h>
 #include <hgl/scene/module/RenderTargetManager.h>
@@ -24,7 +24,7 @@ namespace hgl::ecs
         return render_context ? render_context->GetGraphicsContext() : nullptr;
     }
 
-    void WorldRenderEnvironment::SetRenderTarget(hgl::vk::IRenderTarget *target)
+    void WorldRenderEnvironment::SetRenderTarget(hgl::render::vulkan::IRenderTarget *target)
     {
         render_target = target;
         render_target_handle = hgl::RenderTargetHandle();
@@ -53,7 +53,7 @@ namespace hgl::ecs
         return RenderTargetBorrow();
     }
 
-    hgl::vk::IRenderTarget *WorldRenderEnvironment::ResolveRenderTargetForDiagnostics()
+    hgl::render::vulkan::IRenderTarget *WorldRenderEnvironment::ResolveRenderTargetForDiagnostics()
     {
         hgl::scene::GraphicsContext *gc = GetGraphicsContext();
 

@@ -112,8 +112,8 @@ namespace hgl::scene::inline_geometry
         }
 
         // Indices
-        const vk::IndexType index_type = pc->GetIndexType();
-        if (index_type == vk::IndexType::U32) {
+        const ::hgl::render::vulkan::IndexType index_type = pc->GetIndexType();
+        if (index_type == ::hgl::render::vulkan::IndexType::U32) {
             auto ib = pc->GetIndexAccessor<uint32>();
             uint32 *ip = ib;
 

@@ -5,12 +5,12 @@
 namespace hgl::mtl {}
 
 #include <hgl/mtl/contract/ShaderGenContract.h>
-#include <hgl/vk/VkFwd.h>
+#include <hgl/render/vulkan/VkFwd.h>
 
 namespace hgl::mtl::contract
 {
-    const char *ResolveCapabilityTier(const ::hgl::vk::PhysicalDevice &pd);
+    const char *ResolveCapabilityTier(const ::hgl::render::vulkan::PhysicalDevice &pd);
     const char *ResolveDeviceTypeName(uint32_t physical_device_type);
 
-    PhysicalDeviceProfileLite BuildPhysicalDeviceProfileFromVulkanPhyDevice(const ::hgl::vk::PhysicalDevice &pd);
+    PhysicalDeviceProfileLite BuildPhysicalDeviceProfileFromVulkanPhyDevice(const ::hgl::render::vulkan::PhysicalDevice &pd);
 }

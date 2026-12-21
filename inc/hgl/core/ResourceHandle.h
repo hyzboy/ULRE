@@ -39,7 +39,7 @@
 #include <hgl/CoreType.h>
 #include <hgl/util/hash/FNV1a.h>
 
-#include<hgl/vk/VkFwd.h>
+#include<hgl/render/vulkan/VkFwd.h>
 
 namespace hgl
 {
@@ -179,7 +179,7 @@ namespace hgl
      */
     struct TextureObjectTag {};
     /**
-     * 图像**视图**身份标签（`vk::ImageView`，c21-images）。
+     * 图像**视图**身份标签（`::hgl::render::vulkan::ImageView`，c21-images）。
      *
      * 与 `TextureObjectTag` 是两个不同层级：一块图像分配可以有多张视图（附件视图、
      * 采样视图、bindless 的 2D_ARRAY/CUBE_ARRAY 伴生视图），它们共享同一个
@@ -218,10 +218,10 @@ namespace hgl
     struct EnvironmentTag {};
     struct SyncResourceTag {};
     /**
-     * Vulkan **原生同步对象**的身份标签（`vk::Fence` / `vk::Semaphore`）。
+     * Vulkan **原生同步对象**的身份标签（`::hgl::render::vulkan::Fence` / `::hgl::render::vulkan::Semaphore`）。
      *
      * 与 `SyncResourceTag` 的差别（不得混用）：
-     *   · `SyncResourceTag` 是 **CPU 规划表**（`vk::SyncResourceRegistry`）的身份，回答
+     *   · `SyncResourceTag` 是 **CPU 规划表**（`::hgl::render::vulkan::SyncResourceRegistry`）的身份，回答
      *     「这是哪一次同步登记」，用于 barrier/trace 关联，**不进 GPU 对象体系**；
      *   · `FenceTag`/`SemaphoreTag` 是**真实 GPU 对象**的身份，回答「这个 fence/semaphore
      *     是谁」，用于退休前置判定（在飞引用未证明前不得销毁）。

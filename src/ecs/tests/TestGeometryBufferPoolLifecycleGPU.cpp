@@ -15,14 +15,14 @@
  * （需要真实绘制在飞 + 内容校验）；该内容级验证仍属未覆盖项。
  */
 
-#include <hgl/vk/Instance.h>
-#include <hgl/vk/DeviceCreator.h>
-#include <hgl/vk/Device.h>
-#include <hgl/vk/Queue.h>
-#include <hgl/vk/VKSubmitResult.h>
-#include <hgl/vk/VKSubmissionToken.h>
-#include <hgl/vk/VKSubmissionTracker.h>
-#include <hgl/vk/CommandBuffer.h>
+#include <hgl/render/vulkan/Instance.h>
+#include <hgl/render/vulkan/DeviceCreator.h>
+#include <hgl/render/vulkan/Device.h>
+#include <hgl/render/vulkan/Queue.h>
+#include <hgl/render/vulkan/VKSubmitResult.h>
+#include <hgl/render/vulkan/VKSubmissionToken.h>
+#include <hgl/render/vulkan/VKSubmissionTracker.h>
+#include <hgl/render/vulkan/CommandBuffer.h>
 #include <hgl/scene/core/GraphicsContext.h>
 #include <hgl/scene/module/GeometryManager.h>
 #include <hgl/scene/geo/GeometryBufferPool.h>
@@ -38,7 +38,7 @@
 
 #include <cstdint>
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 
 
@@ -70,7 +70,7 @@ namespace
         Window                                 *win       = nullptr;
         Instance                         *inst      = nullptr;
         Device                           *device    = nullptr;
-        hgl::vk::Queue                            *obs_queue = nullptr;
+        hgl::render::vulkan::Queue                            *obs_queue = nullptr;
         vk_validation_test::ValidationCountOut *validation      = nullptr;
         uint32_t                                validation_errors = 0;
 
@@ -137,7 +137,7 @@ namespace
         }
     };
 
-    bool WaitProven(hgl::vk::Queue &queue, const GpuSubmissionToken &token)
+    bool WaitProven(hgl::render::vulkan::Queue &queue, const GpuSubmissionToken &token)
     {
         if (!token.IsValid())
             return false;
@@ -221,7 +221,7 @@ namespace
             return;
         }
 
-        hgl::vk::Queue *queue = p.obs_queue;
+        hgl::render::vulkan::Queue *queue = p.obs_queue;
 
         // V1：时钟先于池绑定 ⇒ 新池必须继承，不能落在「无证据来源」状态。
         gm->SetRetireClockQueue(queue);
@@ -348,7 +348,7 @@ namespace
 
         // V6c：队列从未提交过 ⇒ 同样没有可证明的覆盖关系。
         {
-            hgl::vk::Queue *fresh = p.device->CreateQueue(
+            hgl::render::vulkan::Queue *fresh = p.device->CreateQueue(
                 ObjectNameBuilder("V6FreshQueue"), 2);
             if (Check(fresh != nullptr, "V6c 前置：必须能创建未提交过的新队列"))
             {

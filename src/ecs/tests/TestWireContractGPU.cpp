@@ -25,19 +25,19 @@
 // 禁止 STL；字符串/数组/日志/IO 一律走 hgl。
 // =============================================================================
 
-#include <hgl/vk/Instance.h>
-#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
-#include <hgl/vk/DeviceCreator.h>
-#include <hgl/vk/Device.h>
-#include <hgl/vk/Queue.h>
-#include <hgl/vk/VKSubmitResult.h>
-#include <hgl/vk/VKSubmissionFaults.h>
-#include <hgl/vk/VKSubmissionTracker.h>
-#include <hgl/vk/CommandBuffer.h>
-#include <hgl/vk/VKObjectNameBuilder.h>
-#include <hgl/vk/buffer/ActiveRowPool.h>
-#include <hgl/vk/buffer/Buffer.h>
-#include <hgl/vk/buffer/DeviceMemory.h>
+#include <hgl/render/vulkan/Instance.h>
+#include <hgl/render/vulkan/buffer/detail/BufferLifecycleAccess.h>
+#include <hgl/render/vulkan/DeviceCreator.h>
+#include <hgl/render/vulkan/Device.h>
+#include <hgl/render/vulkan/Queue.h>
+#include <hgl/render/vulkan/VKSubmitResult.h>
+#include <hgl/render/vulkan/VKSubmissionFaults.h>
+#include <hgl/render/vulkan/VKSubmissionTracker.h>
+#include <hgl/render/vulkan/CommandBuffer.h>
+#include <hgl/render/vulkan/VKObjectNameBuilder.h>
+#include <hgl/render/vulkan/buffer/ActiveRowPool.h>
+#include <hgl/render/vulkan/buffer/Buffer.h>
+#include <hgl/render/vulkan/buffer/DeviceMemory.h>
 
 #include <hgl/scene/core/GraphicsContext.h>
 #include <hgl/scene/core/AssetAdmissionGate.h>
@@ -60,7 +60,7 @@
 #include <cstdint>
 #include <cstddef>
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 
 
@@ -116,7 +116,7 @@ namespace
         Device   *device = nullptr;
 
         // 仅用于「把池内容搬出来核对」的观测通道，不参与被测路径。
-        hgl::vk::Queue     *obs_queue = nullptr;
+        hgl::render::vulkan::Queue     *obs_queue = nullptr;
         RenderCmdBuffer *obs_cmd   = nullptr;
 
         bool Setup()
@@ -178,7 +178,7 @@ namespace
         }
     };
 
-    bool WaitProven(hgl::vk::Queue &queue, const GpuSubmissionToken &token)
+    bool WaitProven(hgl::render::vulkan::Queue &queue, const GpuSubmissionToken &token)
     {
         if (!token.IsValid())
             return false;

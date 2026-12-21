@@ -4,8 +4,8 @@
 // reading pass 1's owner image as a storage image. Results are compared with a
 // CPU linear reference, including per-tap PCF owner selection.
 #include <hgl/app/AppFramework.h>
-#include <hgl/vk/Device.h>
-#include <hgl/vk/PhysicalDevice.h>
+#include <hgl/render/vulkan/Device.h>
+#include <hgl/render/vulkan/PhysicalDevice.h>
 #include <hgl/ShaderCompilerAPI.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/log/Log.h>

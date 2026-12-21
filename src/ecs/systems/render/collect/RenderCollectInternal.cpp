@@ -14,10 +14,10 @@
 #include <hgl/scene/module/ShaderProgramManager.h>
 #include <hgl/mtl/MaterialResolver.h>
 #include <hgl/mtl/MaterialRecipe.h>
-#include <hgl/vk/VKRenderPass.h>
-#include <hgl/vk/VKRenderTarget.h>
-#include <hgl/vk/VKShaderProgram.h>
-#include <hgl/vk/VKTexture.h>
+#include <hgl/render/vulkan/VKRenderPass.h>
+#include <hgl/render/vulkan/VKRenderTarget.h>
+#include <hgl/render/vulkan/VKShaderProgram.h>
+#include <hgl/render/vulkan/VKTexture.h>
 
 #include<hgl/mtl/MtlIncludes.h>
 
@@ -207,8 +207,8 @@ namespace hgl::ecs
                 ECSContext *world,
                 const ::hgl::mtl::MaterialRecipe &recipe,
                 const ::hgl::mtl::MaterialPipelineConfig &source_config,
-                vk::ShaderProgram *forward_program,
-                vk::ShaderProgram *shadow_program,
+                ::hgl::render::vulkan::ShaderProgram *forward_program,
+                ::hgl::render::vulkan::ShaderProgram *shadow_program,
                 const MaterialDepthPrepassRole role,
                 DepthPrepassPipeline &result)
             {
@@ -235,7 +235,7 @@ namespace hgl::ecs
                 if(!render_pass_manager)
                     return false;
 
-                vk::RenderPass *depth_pass =
+                ::hgl::render::vulkan::RenderPass *depth_pass =
                     render_pass_manager->AcquireDepthOnlyRenderPass(depth->GetFormat());
                 if(!depth_pass)
                 {
@@ -286,7 +286,7 @@ namespace hgl::ecs
                 return true;
             }
 
-            vk::ShaderProgram *AcquireDepthPrepassProgram(
+            ::hgl::render::vulkan::ShaderProgram *AcquireDepthPrepassProgram(
                 ECSContext *world,
                 const ::hgl::mtl::MaterialRecipe &recipe,
                 const render::PrimitiveType primitive_type,
@@ -324,7 +324,7 @@ namespace hgl::ecs
                 return material_manager->AcquireShaderProgram(request);
             }
 
-            bool ProgramUsesMeshletTask(const vk::ShaderProgram *program)
+            bool ProgramUsesMeshletTask(const ::hgl::render::vulkan::ShaderProgram *program)
             {
                 if(!program)
                     return false;

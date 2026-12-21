@@ -14,14 +14,14 @@
 //
 // 运行：`TestBindlessHandleOwnership`，退出码 0 = 全部通过；非零 = 失败阶段号。
 
-#include<hgl/vk/VKBindlessHandleOwnership.h>
+#include<hgl/render/vulkan/VKBindlessHandleOwnership.h>
 #include<hgl/io/FileInputStream.h>
 #include<hgl/utf.h>
 #include<hgl/log/Log.h>
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
-using hgl::vk::BindlessHandleOwnership;
+using hgl::render::vulkan::BindlessHandleOwnership;
 
 namespace
 {
@@ -165,39 +165,39 @@ int main()
     {
         static const SourceContract kContracts[] =
         {
-            { "VKBindlessTextureManager.h", "inc/hgl/vk/VKBindlessTextureManager.h",
+            { "VKBindlessTextureManager.h", "inc/hgl/render/vulkan/VKBindlessTextureManager.h",
               "BindlessHandleOwnership handle_ownership_{kMax};",
               "manager 必须持有归属表，否则重注册无法顶替旧主人" },
 
-            { "VKBindlessTextureManager.h", "inc/hgl/vk/VKBindlessTextureManager.h",
-              "include<hgl/vk/VKBindlessHandleOwnership.h>",
+            { "VKBindlessTextureManager.h", "inc/hgl/render/vulkan/VKBindlessTextureManager.h",
+              "include<hgl/render/vulkan/VKBindlessHandleOwnership.h>",
               "归属类头文件必须被 manager 引入" },
 
-            { "VKBindlessTextureManager.cpp", "src/Vulkan/VKBindlessTextureManager.cpp",
+            { "VKBindlessTextureManager.cpp", "src/Render/Vulkan/VKBindlessTextureManager.cpp",
               "handle_ownership_.SetOwner(tex_handle, tex->GetUniqueID());",
               "UpdateTextureHandle 写描述符成功后必须登记唯一主人" },
 
-            { "VKBindlessTextureManager.cpp", "src/Vulkan/VKBindlessTextureManager.cpp",
+            { "VKBindlessTextureManager.cpp", "src/Render/Vulkan/VKBindlessTextureManager.cpp",
               "tex_cache_.DeleteByKey(displaced);",
               "被顶替旧主人的正向映射必须同步摘除（残留映射 = ABA 根因）" },
 
-            { "VKBindlessTextureManager.cpp", "src/Vulkan/VKBindlessTextureManager.cpp",
+            { "VKBindlessTextureManager.cpp", "src/Render/Vulkan/VKBindlessTextureManager.cpp",
               "slot_state != BindlessSlotAllocator::State::Reserved",
               "UpdateTextureHandle 必须校验槽状态（Reserved/Live 才允许写）" },
 
-            { "VKBindlessTextureManager.cpp", "src/Vulkan/VKBindlessTextureManager.cpp",
+            { "VKBindlessTextureManager.cpp", "src/Render/Vulkan/VKBindlessTextureManager.cpp",
               "if(!handle_ownership_.IsOwner(tex_handle,unique_id))",
               "UnregisterTexture 必须先验主人：非主人只摘映射不得 Retire" },
 
-            { "VKBindlessTextureManager.cpp", "src/Vulkan/VKBindlessTextureManager.cpp",
+            { "VKBindlessTextureManager.cpp", "src/Render/Vulkan/VKBindlessTextureManager.cpp",
               "handle_ownership_.SetOwner(tex_handle,0);",
               "退休前必须清主，防止注销后残留归属" },
 
-            { "VKBindlessTextureManager.cpp", "src/Vulkan/VKBindlessTextureManager.cpp",
+            { "VKBindlessTextureManager.cpp", "src/Render/Vulkan/VKBindlessTextureManager.cpp",
               "handle_ownership_.IsOwner(*handle, unique_id)",
               "NotifyTextureDestroyed 只能清自己名下的归属" },
 
-            { "VKBindlessTextureManager.cpp", "src/Vulkan/VKBindlessTextureManager.cpp",
+            { "VKBindlessTextureManager.cpp", "src/Render/Vulkan/VKBindlessTextureManager.cpp",
               "handle_ownership_.Clear();",
               "Destroy 必须清空归属表，禁止跨设备生命周期残留" },
 

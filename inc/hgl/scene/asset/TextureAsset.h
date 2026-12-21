@@ -10,7 +10,7 @@
 #include<hgl/object/MetaObject.h>
 #include<hgl/object/RefObject.h>
 #include<hgl/type/String.h>
-#include <hgl/vk/VkFwd.h>
+#include <hgl/render/vulkan/VkFwd.h>
 
 namespace hgl::scene
 {
@@ -74,7 +74,7 @@ namespace hgl::scene
     private:
 
         TextureManager *    tex_manager     = nullptr;      ///<纹理管理器(不拥有)
-        vk::Texture *           texture         = nullptr;      ///<Resident 状态下的实际纹理
+        ::hgl::render::vulkan::Texture *           texture         = nullptr;      ///<Resident 状态下的实际纹理
         bool                auto_mipmaps    = false;        ///<源无 mip 链时是否自动生成
         bool                async_requested = false;        ///<异步读取已提交(防重复提交)
         uint64              async_request_id= 0;            ///<异步读取请求号(诊断用)
@@ -106,7 +106,7 @@ namespace hgl::scene
         bool SetupFromFilename(const OSString &filename,bool auto_mipmaps=false);
 
         /** @brief 给一张已就绪的纹理：句柄直接进入 `Resident`（包装语义，不接管所有权）。 */
-        bool SetupFromTexture(vk::Texture *tex);
+        bool SetupFromTexture(::hgl::render::vulkan::Texture *tex);
 
         /**
          * @brief 绑定到某个 RenderTarget 的附件：句柄停在 `MetaOnly`，
@@ -133,7 +133,7 @@ namespace hgl::scene
 
         TextureManager * GetTextureManager()const{return tex_manager;}
         const OSString & GetFilename      ()const{return GetMeta().source_path;}
-        vk::Texture *        GetTexture       ()const{return texture;}
+        ::hgl::render::vulkan::Texture *        GetTexture       ()const{return texture;}
         bool             IsReady          ()const{return texture!=nullptr && content_ready;}
         bool             IsContentReady   ()const{return content_ready;}
         bool             GetAutoMipmaps   ()const{return auto_mipmaps;}
@@ -163,7 +163,7 @@ namespace hgl::scene
         uint32 GetTextureArrayLayerCount()const{return static_cast<uint32>(array_layers.GetCount());}
         uint32 GetTextureArrayReadyCount()const;
         /// 显式逐层模式：数组容器建好后可见（IsReady 仍为 false，直到整组完成）。
-        void BindPendingArrayTexture(vk::Texture2DArray *array);
+        void BindPendingArrayTexture(::hgl::render::vulkan::Texture2DArray *array);
         void AbandonPendingArrayTexture() { texture=nullptr; content_ready=false; }
         bool IsTextureArrayLayerReady(uint32 layer)const
         {
@@ -194,7 +194,7 @@ namespace hgl::scene
         void ClearAsyncRequest();
 
         /// 上传完成：句柄转入 `Resident`
-        bool CommitAsyncTexture(vk::Texture *tex);
+        bool CommitAsyncTexture(::hgl::render::vulkan::Texture *tex);
 
         /// 普通数组部分失败：整组标 LoadFailed，但保留失败前已可见层的
         /// 共享纹理与 Ready 快照供显式逐层消费者使用。只能由管理操作调用。
@@ -206,7 +206,7 @@ namespace hgl::scene
     public:     // RenderTarget 绑定（只由 RenderTargetManager 写）
 
         /// 附件纹理已创建/重建：句柄转入 `Resident`
-        bool BindRenderTargetTexture(vk::Texture *tex);
+        bool BindRenderTargetTexture(::hgl::render::vulkan::Texture *tex);
 
         /// 附件纹理即将销毁：句柄退回 `MetaOnly`（保留句柄本身，等待重建）
         void UnbindRenderTargetTexture(const char *reason);

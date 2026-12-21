@@ -1,6 +1,6 @@
 // TestGeometryStagingUploadGPU.cpp —— c01-real-upload：IO→上传→GPU 生产链的完成证据
 #include <hgl/scene/geo/GeometryFactory.h>
-#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
+#include <hgl/render/vulkan/buffer/detail/BufferLifecycleAccess.h>
 #include <hgl/scene/geo/detail/GeometryFactoryInternal.h>
 //
 // 本用例在**真实设备**上走生产装载器的 Direct-to-Staging 链路：
@@ -26,15 +26,15 @@
 //
 // 运行：`TestGeometryStagingUploadGPU`，退出码 0 = 全部通过；无设备环境时 SKIP(77)。
 
-#include <hgl/vk/Instance.h>
-#include <hgl/vk/DeviceCreator.h>
-#include <hgl/vk/Device.h>
-#include <hgl/vk/Queue.h>
-#include <hgl/vk/VKSubmitResult.h>
-#include <hgl/vk/VKSubmissionFaults.h>
-#include <hgl/vk/CommandBuffer.h>
-#include <hgl/vk/buffer/Buffer.h>
-#include <hgl/vk/buffer/DeviceMemory.h>
+#include <hgl/render/vulkan/Instance.h>
+#include <hgl/render/vulkan/DeviceCreator.h>
+#include <hgl/render/vulkan/Device.h>
+#include <hgl/render/vulkan/Queue.h>
+#include <hgl/render/vulkan/VKSubmitResult.h>
+#include <hgl/render/vulkan/VKSubmissionFaults.h>
+#include <hgl/render/vulkan/CommandBuffer.h>
+#include <hgl/render/vulkan/buffer/Buffer.h>
+#include <hgl/render/vulkan/buffer/DeviceMemory.h>
 #include <hgl/scene/module/GpuUploadQueue.h>
 #include <hgl/scene/module/GpuUploadTask.h>
 #include <hgl/scene/geo/LoadGeometry.h>
@@ -52,7 +52,7 @@
 #include <cfloat>
 #include "TestVKValidationCount.h"
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 
 
@@ -392,7 +392,7 @@ namespace
 
         // 必须写全限定名：LoadGeometry.h 在 hgl 命名空间留下一份同名前置声明，
         // 未加限定时会解析到那个不完整类型（与生产装载函数参数不兼容）。
-        hgl::vk::Device *device = nullptr;
+        hgl::render::vulkan::Device *device = nullptr;
 
         Queue    *obs_queue = nullptr;
         RenderCmdBuffer *obs_cmd  = nullptr;

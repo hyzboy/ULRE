@@ -1,5 +1,5 @@
 ﻿#include<hgl/gui/ThemeForm.h>
-#include<hgl/vk/CommandBuffer.h>
+#include<hgl/render/vulkan/CommandBuffer.h>
 
 
 
@@ -7,7 +7,7 @@ namespace hgl
 {
     namespace gui
     {
-        ThemeForm::ThemeForm(Form *f,vk::OffscreenRenderTarget *rt,vk::RenderCmdBuffer *rc)
+        ThemeForm::ThemeForm(Form *f,::hgl::render::vulkan::OffscreenRenderTarget *rt,::hgl::render::vulkan::RenderCmdBuffer *rc)
         {
             form=f;
             render_target=rt;
@@ -20,7 +20,7 @@ namespace hgl
             delete render_target;
         }
 
-        bool ThemeForm::SetRenderTarget(vk::OffscreenRenderTarget *rt)
+        bool ThemeForm::SetRenderTarget(::hgl::render::vulkan::OffscreenRenderTarget *rt)
         {
             SAFE_CLEAR(render_target);
 

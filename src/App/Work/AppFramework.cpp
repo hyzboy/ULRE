@@ -1,12 +1,12 @@
 #include<hgl/log/LogModules.h>
 #include <hgl/app/AppFramework.h>
 #include <hgl/common/RenderOptions.h>
-#include <hgl/vk/Instance.h>
-#include <hgl/vk/DeviceCreator.h>
+#include <hgl/render/vulkan/Instance.h>
+#include <hgl/render/vulkan/DeviceCreator.h>
 #include <hgl/scene/core/GraphicsContext.h>
 #include <hgl/scene/module/GraphModuleManager.h>
 #include <hgl/scene/module/SwapchainModule.h>
-#include <hgl/vk/VKRenderTargetSwapchain.h>
+#include <hgl/render/vulkan/VKRenderTargetSwapchain.h>
 #include <hgl/scene/module/RenderTargetManager.h>
 #include <hgl/scene/render/RenderContext.h>
 #include <hgl/core/ResourceOrphanLedger.h>
@@ -26,8 +26,8 @@
 #include <hgl/scene/asset/AssetSourceMount.h>
 #include <hgl/asset/AssetSourceAndroid.h>
 #if ULRE_ENABLE_DEBUG_BRIDGE
-#include <hgl/vk/DebugBridgeServer.h>
-#include <hgl/vk/DebugCaptureQueue.h>
+#include <hgl/render/diagnostics/DebugBridgeServer.h>
+#include <hgl/render/vulkan/DebugCaptureQueue.h>
 
 #include<hgl/mtl/MtlIncludes.h>
 
@@ -58,9 +58,9 @@ namespace hgl::app
     {
         static int APP_FRAMEWORK_COUNT = 0;
 
-        vk::Instance *CreateVulkanInstance(const U8String &app_name, vk::VKDebugOut *debug_out)
+        ::hgl::render::vulkan::Instance *CreateVulkanInstance(const U8String &app_name, ::hgl::render::vulkan::VKDebugOut *debug_out)
         {
-            vk::CreateInstanceLayerInfo cili;
+            ::hgl::render::vulkan::CreateInstanceLayerInfo cili;
 
             mem_zero(cili);
 
@@ -69,9 +69,9 @@ namespace hgl::app
             if(debug_out)
                 cili.khronos.debug_callbacks = true;
 
-            vk::InitVulkanInstanceProperties();
+            ::hgl::render::vulkan::InitVulkanInstanceProperties();
 
-            return vk::CreateInstance(app_name, debug_out, &cili);
+            return ::hgl::render::vulkan::CreateInstance(app_name, debug_out, &cili);
         }
     } // namespace
 
@@ -90,7 +90,7 @@ namespace hgl::app
             MLogErrorF(App, "[AppFramework] 宿主未显式 Close()，析构兜底仲裁");
         }
 
-        const vk::DeviceCloseReport report = Close();
+        const ::hgl::render::vulkan::DeviceCloseReport report = Close();
         if (!report.IsTerminalSuccess())
         {
             MLogFatalF(App, "[AppFramework] 析构期关闭未达终态，不能销毁依赖树：{}",
@@ -116,7 +116,7 @@ namespace hgl::app
         {
             // B-2（R2-F）：最后一个宿主收尾时全量扫描活动设备。本宿主的设备若未达终态，
             // 上面已按自己的报告记过一次；这里补的是「别的宿主建的、没人仲裁的」设备。
-            vk::Device::ReportUnclosedLiveDevices("AppFramework last host");
+            ::hgl::render::vulkan::Device::ReportUnclosedLiveDevices("AppFramework last host");
 
 #if ULRE_ENABLE_SHADER_PROGRAM_BUILD
             // 先摘后端再关插件（原 on_close 钩子的时序等价）：
@@ -130,21 +130,21 @@ namespace hgl::app
         }
     }
 
-    vk::DeviceCloseReport AppFramework::Close(const vk::DeviceClosePolicy &policy)
+    ::hgl::render::vulkan::DeviceCloseReport AppFramework::Close(const ::hgl::render::vulkan::DeviceClosePolicy &policy)
     {
         return CloseImpl(policy, false);
     }
 
-    vk::DeviceCloseReport AppFramework::PrepareClose(const vk::DeviceClosePolicy &policy)
+    ::hgl::render::vulkan::DeviceCloseReport AppFramework::PrepareClose(const ::hgl::render::vulkan::DeviceClosePolicy &policy)
     {
         return CloseImpl(policy, true);
     }
 
-    vk::DeviceCloseReport AppFramework::CloseImpl(const vk::DeviceClosePolicy &policy, bool prepare_only)
+    ::hgl::render::vulkan::DeviceCloseReport AppFramework::CloseImpl(const ::hgl::render::vulkan::DeviceClosePolicy &policy, bool prepare_only)
     {
-        using vk::DeviceCloseReport;
-        using vk::DeviceCloseStage;
-        using vk::DeviceCloseStatus;
+        using ::hgl::render::vulkan::DeviceCloseReport;
+        using ::hgl::render::vulkan::DeviceCloseStage;
+        using ::hgl::render::vulkan::DeviceCloseStatus;
 
         // ── 幂等：整棵树拆完才算终态；只重放到设备终态时仍要继续拆宿主对象 ──
         if (close_attempted_ && host_trees_destroyed_ && close_report_.IsTerminalSuccess())
@@ -156,7 +156,7 @@ namespace hgl::app
 
             if (!late_ok || late_residue != 0)
             {
-                close_report_.status = vk::DeviceCloseStatus::Error;
+                close_report_.status = ::hgl::render::vulkan::DeviceCloseStatus::Error;
                 close_report_.reason = late_ok
                     ? (AnsiString("late unfulfilled share responsibility: ") +
                        AnsiString::numberOf(late_residue))
@@ -171,9 +171,9 @@ namespace hgl::app
         // ── 重入保护：ECS/GC 的关闭回调里再调宿主时不得递归拆树 ──
         if (in_close_)
         {
-            vk::DeviceCloseReport reentrant;
-            reentrant.status = vk::DeviceCloseStatus::Blocked;
-            reentrant.stage = vk::DeviceCloseStage::StopProducers;
+            ::hgl::render::vulkan::DeviceCloseReport reentrant;
+            reentrant.status = ::hgl::render::vulkan::DeviceCloseStatus::Blocked;
+            reentrant.stage = ::hgl::render::vulkan::DeviceCloseStage::StopProducers;
             reentrant.reason = AnsiString("AppFramework::Close() re-entered before the outer call finished");
             MLogErrorF(App, "[AppFramework] 关闭重入，按 Blocked 返回（本次未拆除任何对象）：{}",
                        reentrant.reason.c_str());
@@ -185,9 +185,9 @@ namespace hgl::app
         {
             close_attempted_ = true;
             host_trees_destroyed_ = true;
-            close_report_ = vk::DeviceCloseReport();
-            close_report_.status = vk::DeviceCloseStatus::Closed;
-            close_report_.stage = vk::DeviceCloseStage::DestroyDevice;
+            close_report_ = ::hgl::render::vulkan::DeviceCloseReport();
+            close_report_.status = ::hgl::render::vulkan::DeviceCloseStatus::Closed;
+            close_report_.stage = ::hgl::render::vulkan::DeviceCloseStage::DestroyDevice;
             close_report_.reason = AnsiString("no framework resources to close");
             return close_report_;
         }
@@ -195,19 +195,19 @@ namespace hgl::app
         in_close_ = true;
         close_attempted_ = true;
 
-        vk::DeviceCloseReport report;
-        report.status = vk::DeviceCloseStatus::Closed;
+        ::hgl::render::vulkan::DeviceCloseReport report;
+        report.status = ::hgl::render::vulkan::DeviceCloseStatus::Closed;
         if (device && device->GetDevAttr())
             report.device_identity = device->GetDevAttr()->device_generation;
 
         // 非终态出口：缓存报告 + 审计日志 + 保留全部对象后返回（O1=leak_and_report）。
-        auto retain_and_report = [&](const vk::DeviceCloseReport &inner, const char *layer) -> vk::DeviceCloseReport
+        auto retain_and_report = [&](const ::hgl::render::vulkan::DeviceCloseReport &inner, const char *layer) -> ::hgl::render::vulkan::DeviceCloseReport
         {
             close_report_ = inner;
             if (prepare_only && close_report_.IsTerminalSuccess())
-                close_report_.status = vk::DeviceCloseStatus::Blocked;
+                close_report_.status = ::hgl::render::vulkan::DeviceCloseStatus::Blocked;
             close_report_.reason = AnsiString("host retained at ") +
-                                   AnsiString(vk::DeviceCloseStageName(inner.stage)) +
+                                   AnsiString(::hgl::render::vulkan::DeviceCloseStageName(inner.stage)) +
                                    AnsiString(" [") + AnsiString(layer) +
                                    AnsiString("] ") + inner.reason;
             MLogErrorF(App, "[AppFramework] 关闭未达终态，保留依赖树与设备（leak_and_report，可重试）：{}",
@@ -218,11 +218,11 @@ namespace hgl::app
 
         // ── 阶段 StopProducers（宿主级生产者）：调试桥 + 异步资产读盘。
         // 准入闸门由各层 Close() 自己推入，宿主不重复驱动（避免第二个仲裁点）。
-        report.stage = vk::DeviceCloseStage::StopProducers;
+        report.stage = ::hgl::render::vulkan::DeviceCloseStage::StopProducers;
 
 #if ULRE_ENABLE_DEBUG_BRIDGE
-        vk::DebugBridgeServer::StopActive();
-        vk::DebugCaptureQueue::ResetAllTargets();
+        diagnostics::DebugBridgeServer::StopActive();
+        ::hgl::render::vulkan::DebugCaptureQueue::ResetAllTargets();
 #endif
 
         if (graphics_context)
@@ -233,11 +233,11 @@ namespace hgl::app
         // Blocked）。成功后完整设备关闭会跳过重复静默。
         if (device)
         {
-            report.stage = vk::DeviceCloseStage::DrainUseIndex;
-            const vk::DeviceCloseReport gate_report = device->PrepareCloseGate(policy);
+            report.stage = ::hgl::render::vulkan::DeviceCloseStage::DrainUseIndex;
+            const ::hgl::render::vulkan::DeviceCloseReport gate_report = device->PrepareCloseGate(policy);
 
             // 预检门只证明 CPU 访问者已排空：它不是终态，也不代表设备已静默。
-            if (gate_report.status != vk::DeviceCloseStatus::GatePrepared)
+            if (gate_report.status != ::hgl::render::vulkan::DeviceCloseStatus::GatePrepared)
                 return retain_and_report(gate_report, "Device.PrepareCloseGate");
             report.use_index_gate_drained = gate_report.use_index_gate_drained;
         }
@@ -249,26 +249,26 @@ namespace hgl::app
         // 宿主等上下文」的互等。失败时尚未退休/销毁任何东西，可重试。
         if (device)
         {
-            report.stage = vk::DeviceCloseStage::StopAdmissions;
+            report.stage = ::hgl::render::vulkan::DeviceCloseStage::StopAdmissions;
             if (!device->CloseStopAdmissions(report))
                 return retain_and_report(report, "Device.StopAdmissions");
 
-            report.stage = vk::DeviceCloseStage::ResolveRecorded;
+            report.stage = ::hgl::render::vulkan::DeviceCloseStage::ResolveRecorded;
             if (!device->CloseResolveRecorded(report))
                 return retain_and_report(report, "Device.ResolveRecorded");
 
-            report.stage = vk::DeviceCloseStage::DrainSubmitted;
+            report.stage = ::hgl::render::vulkan::DeviceCloseStage::DrainSubmitted;
             if (!device->CloseDrainSubmitted(policy, report))
                 return retain_and_report(report, "Device.DrainSubmitted");
 
-            report.stage = vk::DeviceCloseStage::Quiesce;
+            report.stage = ::hgl::render::vulkan::DeviceCloseStage::Quiesce;
             if (!device->CloseQuiesce(report))
             {
                 if (prepare_only)
                 {
                     report.device_lost = device->IsDeviceLost();
-                    report.status = report.device_lost ? vk::DeviceCloseStatus::DeviceLostLeaked
-                                                      : vk::DeviceCloseStatus::Error;
+                    report.status = report.device_lost ? ::hgl::render::vulkan::DeviceCloseStatus::DeviceLostLeaked
+                                                      : ::hgl::render::vulkan::DeviceCloseStatus::Error;
                     return retain_and_report(report, "Device.Quiesce");
                 }
                 if (!device->IsDeviceLost())
@@ -277,7 +277,7 @@ namespace hgl::app
                 // DEVICE_LOST is owned by the device state machine. It must
                 // still drain CPU submitters, retire contributor resources,
                 // seal management access, and only then destroy dependencies.
-                const vk::DeviceCloseReport lost_report = device->Close(policy);
+                const ::hgl::render::vulkan::DeviceCloseReport lost_report = device->Close(policy);
                 if (!lost_report.IsTerminalSuccess())
                     return retain_and_report(lost_report, "Device.DeviceLostFinalize");
 
@@ -289,7 +289,7 @@ namespace hgl::app
 
         if (prepare_only)
         {
-            report.status = vk::DeviceCloseStatus::GatePrepared;
+            report.status = ::hgl::render::vulkan::DeviceCloseStatus::GatePrepared;
             close_report_ = report;
             in_close_ = false;
             return close_report_;
@@ -301,16 +301,16 @@ namespace hgl::app
         // 未必等于依赖序，因此仍由宿主显式驱动；走完时设备侧贡献者表已空。
         if (default_ecs_context)
         {
-            report.stage = vk::DeviceCloseStage::RetireResources;
-            const vk::DeviceCloseReport ecs_report = default_ecs_context->Close(policy);
+            report.stage = ::hgl::render::vulkan::DeviceCloseStage::RetireResources;
+            const ::hgl::render::vulkan::DeviceCloseReport ecs_report = default_ecs_context->Close(policy);
             if (!ecs_report.IsTerminalSuccess())
                 return retain_and_report(ecs_report, "ECSContext");
         }
 
         if (graphics_context)
         {
-            report.stage = vk::DeviceCloseStage::RetireResources;
-            const vk::DeviceCloseReport gc_report = graphics_context->Close(policy);
+            report.stage = ::hgl::render::vulkan::DeviceCloseStage::RetireResources;
+            const ::hgl::render::vulkan::DeviceCloseReport gc_report = graphics_context->Close(policy);
             if (!gc_report.IsTerminalSuccess())
                 return retain_and_report(gc_report, "GraphicsContext");
         }
@@ -320,15 +320,15 @@ namespace hgl::app
         // 只有 ECS 的宿主路径，保证销毁依赖树之前不可能再有管理访问进场。
         if (device)
         {
-            report.stage = vk::DeviceCloseStage::SealUseIndex;
-            const vk::DeviceCloseReport sealed = device->SealRetirementAccess(policy);
+            report.stage = ::hgl::render::vulkan::DeviceCloseStage::SealUseIndex;
+            const ::hgl::render::vulkan::DeviceCloseReport sealed = device->SealRetirementAccess(policy);
 
             if (!sealed.use_index_retirement_closed)
                 return retain_and_report(sealed, "Device.SealRetirementAccess");
         }
 
         // ── 阶段 DestroyDependents：拆除宿主拥有的对象，不再依赖成员析构顺序。
-        report.stage = vk::DeviceCloseStage::DestroyDependents;
+        report.stage = ::hgl::render::vulkan::DeviceCloseStage::DestroyDependents;
 
         // rh11-multiworld-close：销毁次序必须与依赖方向一致——ECSContext 借宿主
         // 的 RenderContext 与 GraphicsContext（以及交换链 RenderTarget），所以先拆世界，
@@ -354,14 +354,14 @@ namespace hgl::app
 
         // ── 阶段 DestroyDevice：唯一静默点在设备状态机内（§3.1）。
         // 这里不再做宿主级 vkDeviceWaitIdle —— 历史上那句裸等待（缺陷 N1）已删除。
-        report.stage = vk::DeviceCloseStage::DestroyDevice;
+        report.stage = ::hgl::render::vulkan::DeviceCloseStage::DestroyDevice;
         bool device_arbitrated = false;
         uint32_t refused_admissions = 0;
-        vk::DeviceCloseReport device_report_holder;
+        ::hgl::render::vulkan::DeviceCloseReport device_report_holder;
 
         if (device)
         {
-            const vk::DeviceCloseReport device_report = device->Close(policy);
+            const ::hgl::render::vulkan::DeviceCloseReport device_report = device->Close(policy);
             if (!device_report.IsTerminalSuccess())
                 return retain_and_report(device_report, "Device");
 
@@ -409,19 +409,19 @@ namespace hgl::app
         // 各阶段都已推进完成。查询不可判定同样不得报告干净。
         if (!orphan_query_ok || orphan_residue != 0)
         {
-            close_report_.status = vk::DeviceCloseStatus::Error;
+            close_report_.status = ::hgl::render::vulkan::DeviceCloseStatus::Error;
             close_report_.reason = orphan_query_ok
                 ? (AnsiString("unfulfilled share responsibility: ") +
                    AnsiString::numberOf(orphan_residue))
                 : AnsiString("orphan ledger query unavailable; responsibility not decidable");
         }
 
-        close_report_.stage = vk::DeviceCloseStage::DestroyDevice;
+        close_report_.stage = ::hgl::render::vulkan::DeviceCloseStage::DestroyDevice;
         in_close_ = false;
 
         MLogInfoF(App, "[AppFramework] 关闭完成 status={} stage={} 设备已仲裁={} "
                   "拒绝新建={} 残留(环={} 域={} 记录={} 租约={})：{}",
-                  static_cast<int>(close_report_.status), vk::DeviceCloseStageName(close_report_.stage),
+                  static_cast<int>(close_report_.status), ::hgl::render::vulkan::DeviceCloseStageName(close_report_.stage),
                   device_arbitrated ? 1 : 0, refused_admissions,
                   close_report_.rings_left, close_report_.domains_left,
                   close_report_.records_left, close_report_.leases_left,
@@ -463,6 +463,9 @@ namespace hgl::app
 
         if (APP_FRAMEWORK_COUNT == 0)
         {
+#if ULRE_ENABLE_DEBUG_BRIDGE
+            diagnostics::InstallVulkanDebugBridgeHooks();
+#endif
             // 发行形态（ULRE_ENABLE_SHADER_PROGRAM_BUILD=0）不带 GLSL→SPIR-V 编译器：
             // 此时 SPV 全部来自预烘焙资产，生成器初始化必须整段消失，否则会拉入 glslang。
 #if ULRE_ENABLE_SHADER_PROGRAM_BUILD
@@ -563,9 +566,9 @@ namespace hgl::app
         external_vulkan_debug_out = nullptr;
 
         // Create Vulkan device
-        vk::HardwareRequirement vh_req;
+        ::hgl::render::vulkan::HardwareRequirement vh_req;
 
-        device = vk::CreateRenderDevice(inst, win, &vh_req);
+        device = ::hgl::render::vulkan::CreateRenderDevice(inst, win, &vh_req);
         if (!device)
         {
             init_failure_ = AppInitFailure::EnvironmentUnavailable;

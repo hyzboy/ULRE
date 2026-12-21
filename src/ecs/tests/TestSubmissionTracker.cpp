@@ -6,9 +6,9 @@
 //   fence 槽位复用 API 与同域互斥（步骤 C）、未追踪 raw 路径记账与同域串行化（步骤 D）。
 // 后端由 FakeProbe 注入；真实 Fence 后端在步骤 B 接入 Queue。
 
-#include<hgl/vk/VKSubmissionTracker.h>
-#include<hgl/vk/VKSubmissionFaults.h>
-#include<hgl/vk/VKDeviceClose.h>
+#include<hgl/render/vulkan/VKSubmissionTracker.h>
+#include<hgl/render/vulkan/VKSubmissionFaults.h>
+#include<hgl/render/vulkan/VKDeviceClose.h>
 #include<hgl/scene/core/AssetAdmissionGate.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/Logger.h>
@@ -23,7 +23,7 @@ using namespace hgl::render;
 
 
 using namespace hgl::scene;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 using hgl::AnsiString;      // VKDeviceClose.h 内的字段类型（声明在 namespace hgl 而非 hgl::render）
 
 namespace{

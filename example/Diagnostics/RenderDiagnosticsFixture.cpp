@@ -11,9 +11,9 @@
 #include<hgl/scene/ssbo/InstanceCustomData.h>
 #include<hgl/scene/render/shadow/CascadedShadowController.h>
 #include<hgl/scene/geo/GeometryBufferPool.h>
-#include<hgl/vk/DebugCaptureQueue.h>
-#include<hgl/vk/VKOffscreenRenderTarget.h>
-#include<hgl/vk/VKRenderTargetSwapchain.h>
+#include<hgl/render/vulkan/DebugCaptureQueue.h>
+#include<hgl/render/vulkan/VKOffscreenRenderTarget.h>
+#include<hgl/render/vulkan/VKRenderTargetSwapchain.h>
 #include<hgl/ecs/core/Context.h>
 #include<hgl/ecs/components/GeometryData.h>
 #include<hgl/ecs/components/GPUModelRefComponent.h>
@@ -28,7 +28,7 @@
 #include<stdlib.h>
 using namespace hgl::app;
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 using namespace hgl::mtl;
 
 

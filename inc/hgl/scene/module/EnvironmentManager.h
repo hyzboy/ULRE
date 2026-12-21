@@ -7,7 +7,7 @@
 #include<hgl/type/String.h>
 #include<hgl/type/Smart.h>
 #include<hgl/type/PtrArray.h>
-#include <hgl/vk/VkFwd.h>
+#include <hgl/render/vulkan/VkFwd.h>
 
 namespace hgl::scene
 {
@@ -59,7 +59,7 @@ namespace hgl::scene
             render::EnvProfileID    id = render::kEnvProfileInvalid;
             AnsiString      name;
             EnvironmentInfo cpu;                                               ///< CPU 侧唯一权威数据
-            vk::StructView<AmbientEnvInfo> *ambient_env_ubo = nullptr;  ///< ambient_env 段 GPU 物化（同上）
+            ::hgl::render::vulkan::StructView<AmbientEnvInfo> *ambient_env_ubo = nullptr;  ///< ambient_env 段 GPU 物化（同上）
 
             /// `ambient_light_provider` 槽用哪个 GLSL 模块（**算法轴**，CPU 侧，不入 GPU）。
             /// 空 = 用场景渲染模板的默认 provider。与 `cpu.ambient_env`（**数据轴**）配对，

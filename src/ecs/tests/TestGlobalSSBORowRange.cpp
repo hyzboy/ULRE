@@ -33,7 +33,7 @@
 
 #include<hgl/mtl/MtlIncludes.h>
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 namespace
 {
@@ -760,7 +760,7 @@ namespace
         AnsiString registry_src;
         AnsiString ctx_src;
 
-        if (!ReadSource(OS_TEXT("src/Vulkan/buffer/ActiveRowPool.cpp"), pool_src)
+        if (!ReadSource(OS_TEXT("src/Render/Vulkan/buffer/ActiveRowPool.cpp"), pool_src)
             || !ReadSource(OS_TEXT("src/Scene/module/GlobalSSBOBufferRegistry.cpp"), registry_src)
             || !ReadSource(OS_TEXT("src/Scene/render/GraphicsContext.cpp"), ctx_src))
         {
@@ -817,7 +817,7 @@ namespace
 
         // ── 行触碰记账（R5-b）：行归属变化处必须作废旧值，退休点必须保留记账 ──
         AnsiString pool_hdr;
-        if (!ReadSource(OS_TEXT("inc/hgl/vk/buffer/ActiveRowPool.h"), pool_hdr))
+        if (!ReadSource(OS_TEXT("inc/hgl/render/vulkan/buffer/ActiveRowPool.h"), pool_hdr))
         {
             GLogError(u8"TestGlobalSSBORowRange: 无法读取 ActiveRowPool.h（需在仓库根目录运行）");
             return false;

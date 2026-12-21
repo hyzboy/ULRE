@@ -29,7 +29,7 @@
 //       DebugBridge / Perf / ProfUI 通道会被编译期强制禁用。
 //
 // 本头只放**类型与声明**：找文件 / 读文件 / 解析 TOML / 告警的实现全部在
-// src/Vulkan/Debug/DebugChannel.cpp（唯一 TU）。因此诊断点所在的 TU 不必再
+// src/Render/Vulkan/Debug/DebugChannel.cpp（唯一 TU）。因此诊断点所在的 TU 不必再
 // 吃 toml11、文件 IO 与日志头。分类口径见 doc/debug-log-channels.md。
 // ============================================================================
 
@@ -38,7 +38,7 @@
 #include<hgl/common/BuildFeatures.h>
 #include<hgl/type/String.h>
 
-#include<hgl/vk/VkFwd.h>
+#include<hgl/render/vulkan/VkFwd.h>
 
 namespace hgl::debug
 {

@@ -47,27 +47,27 @@
 #include <hgl/type/Smart.h>
 #include <hgl/type/String.h>
 #include <hgl/type/ValueArray.h>
-#include <hgl/vk/DeferredRetirementQueue.h>
-#include <hgl/vk/DeviceQueueCompletionOracle.h>
-#include <hgl/vk/TextureRetireClock.h>
-#include <hgl/vk/ResourceUseIndex.h>
-#include <hgl/vk/VKBindlessTextureManager.h>
-#include <hgl/vk/CommandBuffer.h>
-#include <hgl/vk/Device.h>
-#include <hgl/vk/DeviceCreator.h>
-#include <hgl/vk/Format.h>
-#include <hgl/vk/Instance.h>
-#include <hgl/vk/VKObjectNameBuilder.h>
-#include <hgl/vk/Queue.h>
-#include <hgl/vk/VKSubmissionFaults.h>
-#include <hgl/vk/VKSubmissionToken.h>
-#include <hgl/vk/VKSubmissionTracker.h>
-#include <hgl/vk/VKSubmitResult.h>
-#include <hgl/vk/VKTexture.h>
-#include <hgl/vk/VKTextureCreateInfo.h>
-#include <hgl/vk/buffer/GPUBuffer.h>
-#include <hgl/vk/buffer/Buffer.h>
-#include <hgl/vk/buffer/DeviceMemoryPool.h>
+#include <hgl/render/vulkan/DeferredRetirementQueue.h>
+#include <hgl/render/vulkan/DeviceQueueCompletionOracle.h>
+#include <hgl/render/vulkan/TextureRetireClock.h>
+#include <hgl/render/vulkan/ResourceUseIndex.h>
+#include <hgl/render/vulkan/VKBindlessTextureManager.h>
+#include <hgl/render/vulkan/CommandBuffer.h>
+#include <hgl/render/vulkan/Device.h>
+#include <hgl/render/vulkan/DeviceCreator.h>
+#include <hgl/render/vulkan/Format.h>
+#include <hgl/render/vulkan/Instance.h>
+#include <hgl/render/vulkan/VKObjectNameBuilder.h>
+#include <hgl/render/vulkan/Queue.h>
+#include <hgl/render/vulkan/VKSubmissionFaults.h>
+#include <hgl/render/vulkan/VKSubmissionToken.h>
+#include <hgl/render/vulkan/VKSubmissionTracker.h>
+#include <hgl/render/vulkan/VKSubmitResult.h>
+#include <hgl/render/vulkan/VKTexture.h>
+#include <hgl/render/vulkan/VKTextureCreateInfo.h>
+#include <hgl/render/vulkan/buffer/GPUBuffer.h>
+#include <hgl/render/vulkan/buffer/Buffer.h>
+#include <hgl/render/vulkan/buffer/DeviceMemoryPool.h>
 
 #include "TestVKValidationCount.h"
 
@@ -75,7 +75,7 @@
 
 #include<hgl/mtl/MtlIncludes.h>
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 
 
@@ -148,7 +148,7 @@ namespace
         Window                                 *win        = nullptr;
         Instance                         *inst       = nullptr;
         Device                           *device     = nullptr;
-        hgl::vk::Queue                            *obs_queue  = nullptr;
+        hgl::render::vulkan::Queue                            *obs_queue  = nullptr;
         vk_validation_test::ValidationCountOut *validation = nullptr;
         uint32_t                                validation_errors = 0;
 
@@ -221,7 +221,7 @@ namespace
         }
     };
 
-    bool WaitProven(hgl::vk::Queue &queue, const GpuSubmissionToken &token)
+    bool WaitProven(hgl::render::vulkan::Queue &queue, const GpuSubmissionToken &token)
     {
         if (!token.IsValid())
             return false;
@@ -372,7 +372,7 @@ namespace
             return rec.calls > 0;
         };
 
-        hgl::vk::Queue *clock_queue = queue->GetGraphicsQueue() ? queue->GetGraphicsQueue()
+        hgl::render::vulkan::Queue *clock_queue = queue->GetGraphicsQueue() ? queue->GetGraphicsQueue()
                                                              : queue->GetTransferQueue();
         if (!Check(clock_queue != nullptr, "退休时钟必须绑定到真实 Queue（失败即缺陷）"))
         {

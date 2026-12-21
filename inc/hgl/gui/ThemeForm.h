@@ -1,7 +1,7 @@
 ﻿#ifndef HGL_GUI_THEME_FORM_INCLUDE
 #define HGL_GUI_THEME_FORM_INCLUDE
 
-#include<hgl/vk/VKRenderTarget.h>
+#include<hgl/render/vulkan/VKRenderTarget.h>
 #include<hgl/gui/Form.h>
 
 namespace hgl
@@ -16,16 +16,16 @@ namespace hgl
 
             Form *form;
 
-            vk::OffscreenRenderTarget *render_target;
-            vk::RenderCmdBuffer *cmd_buf;
+            ::hgl::render::vulkan::OffscreenRenderTarget *render_target;
+            ::hgl::render::vulkan::RenderCmdBuffer *cmd_buf;
 
         public:
 
-            ThemeForm(Form *,vk::OffscreenRenderTarget *,vk::RenderCmdBuffer *);
+            ThemeForm(Form *,::hgl::render::vulkan::OffscreenRenderTarget *,::hgl::render::vulkan::RenderCmdBuffer *);
             virtual ~ThemeForm();
 
-                    vk::OffscreenRenderTarget *  GetRenderTarget(){return render_target;}
-                    bool            SetRenderTarget(vk::OffscreenRenderTarget *);
+                    ::hgl::render::vulkan::OffscreenRenderTarget *  GetRenderTarget(){return render_target;}
+                    bool            SetRenderTarget(::hgl::render::vulkan::OffscreenRenderTarget *);
 
                     void            Resize(uint w,uint h);
 

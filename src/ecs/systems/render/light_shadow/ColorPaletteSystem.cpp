@@ -5,8 +5,8 @@
 #include<hgl/scene/core/GraphicsContext.h>
 #include<hgl/mtl/ShaderBufferSources.h>
 #include<hgl/scene/module/BufferManager.h>
-#include<hgl/vk/buffer/Buffer.h>
-#include<hgl/vk/Device.h>
+#include<hgl/render/vulkan/buffer/Buffer.h>
+#include<hgl/render/vulkan/Device.h>
 #include<hgl/scene/module/GlobalSSBOBufferRegistry.h>
 #include<hgl/debug/DebugChannel.h>
 #include<hgl/log/Log.h>
@@ -34,7 +34,7 @@ namespace hgl::ecs
     {
         if (palette_ubo)
         {
-            vk::BufferOwner *buf = palette_ubo->GetBuffer();
+            ::hgl::render::vulkan::BufferOwner *buf = palette_ubo->GetBuffer();
             delete palette_ubo;
             palette_ubo = nullptr;
 
@@ -109,7 +109,7 @@ namespace hgl::ecs
         if (!buf)
             return;
 
-        buf->SetUpdateClass(vk::BufferUpdateClass::Default);
+        buf->SetUpdateClass(::hgl::render::vulkan::BufferUpdateClass::Default);
 
         palette_ubo = UBOColorPalette::Create(buf, false);
         if (!palette_ubo)
@@ -119,7 +119,7 @@ namespace hgl::ecs
 
         // 地址注册进全局地址表：调色板属于「长期有效」的数据，**不进 pc_root**
         //（后者只承载每 pass / 每帧变化的地址）。buffer 全程不 realloc ⇒ 地址稳定。
-        vk::Device *device = bm->GetDevice();
+        ::hgl::render::vulkan::Device *device = bm->GetDevice();
         if (!device)
             return;
 

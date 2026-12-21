@@ -7,12 +7,12 @@
 #include <hgl/ecs/core/Context.h>
 #include <hgl/scene/core/GraphicsContext.h>
 #include <hgl/scene/module/TextureManager.h>
-#include <hgl/vk/Device.h>
-#include <hgl/vk/VKBindlessTextureManager.h>
-#include <hgl/vk/VKTexture.h>
-#include <hgl/vk/Format.h>
-#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
-#include <hgl/vk/buffer/Buffer.h>
+#include <hgl/render/vulkan/Device.h>
+#include <hgl/render/vulkan/VKBindlessTextureManager.h>
+#include <hgl/render/vulkan/VKTexture.h>
+#include <hgl/render/vulkan/Format.h>
+#include <hgl/render/vulkan/buffer/detail/BufferLifecycleAccess.h>
+#include <hgl/render/vulkan/buffer/Buffer.h>
 #include <hgl/ShaderCompilerAPI.h>
 #include <hgl/mtl/ShaderCompilerProfileAPI.h>
 #include <hgl/log/Log.h>
@@ -186,8 +186,8 @@ int main()
     scene::GraphicsContext *gc = app.GetECSContext()
         ? app.GetECSContext()->Environment().GetGraphicsContext() : nullptr;
     scene::TextureManager *tm = gc ? gc->GetTextureManager() : nullptr;
-    vk::BindlessTextureManager *bindless = gc ? gc->GetBindlessTextureManager() : nullptr;
-    vk::Device *device = app.GetDevice();
+    ::hgl::render::vulkan::BindlessTextureManager *bindless = gc ? gc->GetBindlessTextureManager() : nullptr;
+    ::hgl::render::vulkan::Device *device = app.GetDevice();
     const VkDevice dev = device ? device->GetDevice() : VK_NULL_HANDLE;
     const VkQueue queue = device ? device->GetGraphicsQueue() : VK_NULL_HANDLE;
     ok = Check(tm != nullptr && bindless != nullptr && device != nullptr && dev && queue,
@@ -230,22 +230,22 @@ int main()
     }
 
     auto MakeArray = [&](const AnsiString &name, const VkFormat fmt, ValueArray<float> &data,
-                         uint32_t component_count, vk::Texture2DArray *&out_tex, uint32_t &out_handle) -> bool
+                         uint32_t component_count, ::hgl::render::vulkan::Texture2DArray *&out_tex, uint32_t &out_handle) -> bool
     {
         out_tex = tm->CreateTexture2DArray(name, kW, kH, 1u, fmt, 1u);
         if (!out_tex)
             return false;
-        vk::Buffer *upload = app.GetDevice()->CreateSSBO(
+        ::hgl::render::vulkan::Buffer *upload = app.GetDevice()->CreateSSBO(
             name + ".Upload", static_cast<VkDeviceSize>(data.GetCount()) * sizeof(float),
-            data.GetData(), vk::BufferAllocPolicy::Auto, vk::SharingMode::Exclusive,
-            vk::BufferUpdateClass::Default);
+            data.GetData(), ::hgl::render::vulkan::BufferAllocPolicy::Auto, ::hgl::render::vulkan::SharingMode::Exclusive,
+            ::hgl::render::vulkan::BufferUpdateClass::Default);
         if (!upload)
             return false;
         RectScope2ui scope;
         scope.Width = kW;
         scope.Height = kH;
         const bool uploaded = tm->ChangeTexture2DArray(out_tex, upload, scope, 0u, 1u);
-        vk::BufferLifecycleAccess::Destroy(upload);
+        ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(upload);
         if (!uploaded)
             return false;
         out_tex->SetImageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
@@ -254,10 +254,10 @@ int main()
         return out_handle != 0u;
     };
 
-    vk::Texture2DArray *t_depth1 = nullptr;
-    vk::Texture2DArray *t_owner1 = nullptr;
-    vk::Texture2DArray *t_depth2 = nullptr;
-    vk::Texture2DArray *t_owner2 = nullptr;
+    ::hgl::render::vulkan::Texture2DArray *t_depth1 = nullptr;
+    ::hgl::render::vulkan::Texture2DArray *t_owner1 = nullptr;
+    ::hgl::render::vulkan::Texture2DArray *t_depth2 = nullptr;
+    ::hgl::render::vulkan::Texture2DArray *t_owner2 = nullptr;
     uint32_t h_depth1 = 0u, h_owner1 = 0u, h_depth2 = 0u, h_owner2 = 0u;
     if (ok)
     {
@@ -267,16 +267,16 @@ int main()
         ok = Check(MakeArray("ShadowOwnerOwner2", PF_RGBA32F, owner2_data, 4u, t_owner2, h_owner2), "owner2 creation") && ok;
     }
 
-    vk::TextureCreateInfo *result_tci = nullptr;
-    vk::Texture2D *result_tex = nullptr;
+    ::hgl::render::vulkan::TextureCreateInfo *result_tci = nullptr;
+    ::hgl::render::vulkan::Texture2D *result_tex = nullptr;
     if (ok)
     {
         // CreateTexture2D(TextureCreateInfo*) takes ownership and deletes tci.
-        result_tci = new vk::TextureCreateInfo(PF_RGBA32F);
+        result_tci = new ::hgl::render::vulkan::TextureCreateInfo(PF_RGBA32F);
         result_tci->extent = { kW, kOutH, 1u };
         result_tci->usage = VkImageUsageFlags(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
         result_tci->aspect = VK_IMAGE_ASPECT_COLOR_BIT;
-        result_tci->tiling = vk::ImageTiling::Optimal;
+        result_tci->tiling = ::hgl::render::vulkan::ImageTiling::Optimal;
         result_tci->image_layout = VK_IMAGE_LAYOUT_UNDEFINED;
         result_tci->origin_mipmaps = 1u;
         result_tci->target_mipmaps = 1u;

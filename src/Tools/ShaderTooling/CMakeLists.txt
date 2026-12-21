@@ -23,7 +23,7 @@ add_executable(VulkanPhysicalDeviceProfileCollector
     VulkanPhysicalDeviceProfileCollector.cpp)
 
 target_link_libraries(VulkanPhysicalDeviceProfileCollector
-    PRIVATE ULRE.Vulkan
+    PRIVATE ULRE.Render.Vulkan
             CMCore
             CMMath
             CMCoreType)
@@ -71,7 +71,7 @@ target_link_libraries(ShaderResourceSchemaRegressionGate
     PRIVATE ULRE.ShaderProgramBuild
             ULRE.SceneGraph
             ULRE.Debug
-            ULRE.Vulkan
+            ULRE.Render.Vulkan
             CMCore
             CMMath
             CMCoreType)
@@ -180,7 +180,7 @@ target_link_libraries(ShaderDocumentProductionRegression
     PRIVATE ULRE.ShaderProgramBuild
             ULRE.SceneGraph
             ULRE.Debug
-            ULRE.Vulkan
+            ULRE.Render.Vulkan
             CMCore
             CMMath
             CMCoreType)

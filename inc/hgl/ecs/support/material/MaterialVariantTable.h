@@ -73,7 +73,7 @@
 #include<vector>
 #include<hgl/type/UnorderedMap.h>
 #include<hgl/util/hash/FNV1a.h>
-#include <hgl/vk/VkFwd.h>
+#include <hgl/render/vulkan/VkFwd.h>
 
 namespace hgl::scene
 {
@@ -153,7 +153,7 @@ namespace hgl::ecs
     struct MaterialVariantRecord
     {
         MaterialVariantKey key{};
-        hgl::vk::ShaderProgram *program = nullptr;
+        hgl::render::vulkan::ShaderProgram *program = nullptr;
     };
 
     class MaterialVariantTable

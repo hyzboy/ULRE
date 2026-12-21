@@ -7,8 +7,8 @@
 #include<hgl/type/ManagedArray.h>
 #include<hgl/type/String.h>
 #include<hgl/type/ValueArray.h>
-#include<hgl/vk/VkFwd.h>
-#include<hgl/vk/buffer/BufferRangePool.h>
+#include<hgl/render/vulkan/VkFwd.h>
+#include<hgl/render/vulkan/buffer/BufferRangePool.h>
 
 #include<cstdint>
 
@@ -56,7 +56,7 @@ namespace hgl::ecs
         uint32_t free_rows = 0u;
         uint32_t pooled_command_buffers = 0u;
         uint32_t pooled_task_buffers = 0u;
-        vk::BufferRangePoolStats range_stats{};
+        ::hgl::render::vulkan::BufferRangePoolStats range_stats{};
     };
 
     /**
@@ -82,7 +82,7 @@ namespace hgl::ecs
         bool PrepareFrame() override;
         void RunCollect() override {}
         void RunBuild() override;
-        void Render(hgl::vk::RenderCmdBuffer *cmd) override;
+        void Render(hgl::render::vulkan::RenderCmdBuffer *cmd) override;
         void Shutdown() override;
 
         bool IsShutdownDeferred() const { return shutdown_deferred_; }
@@ -145,11 +145,11 @@ namespace hgl::ecs
         struct Version
         {
             uint32_t owner_record_id = 0u;
-            vk::BufferRangeHandle range;
+            ::hgl::render::vulkan::BufferRangeHandle range;
             VkDeviceSize range_bytes = 0u;
             uint32_t row_id = 0u;
-            vk::Buffer *command_buffer = nullptr;
-            vk::Buffer *task_buffer = nullptr;
+            ::hgl::render::vulkan::Buffer *command_buffer = nullptr;
+            ::hgl::render::vulkan::Buffer *task_buffer = nullptr;
             uint32_t section_count = 0u;
             uint32_t instance_count = 0u;
             uint32_t draw_groups = 0u;
@@ -199,14 +199,14 @@ namespace hgl::ecs
         uint32_t prepared_frame_ = UINT32_MAX;
         uint32_t next_id_ = 1u;
 
-        vk::Device *device_ = nullptr;
-        vk::Buffer *identity_l2w_ = nullptr;
-        vk::Buffer *identity_l2w_index_ = nullptr;
-        vk::Buffer *draw_count_buffer_ = nullptr;
-        vk::Buffer *material_instance_rows_ = nullptr;
-        hgl::ValueArray<vk::Buffer *> free_command_buffers_;
-        hgl::ValueArray<vk::Buffer *> free_task_buffers_;
-        vk::BufferRangePool range_pool_;
+        ::hgl::render::vulkan::Device *device_ = nullptr;
+        ::hgl::render::vulkan::Buffer *identity_l2w_ = nullptr;
+        ::hgl::render::vulkan::Buffer *identity_l2w_index_ = nullptr;
+        ::hgl::render::vulkan::Buffer *draw_count_buffer_ = nullptr;
+        ::hgl::render::vulkan::Buffer *material_instance_rows_ = nullptr;
+        hgl::ValueArray<::hgl::render::vulkan::Buffer *> free_command_buffers_;
+        hgl::ValueArray<::hgl::render::vulkan::Buffer *> free_task_buffers_;
+        ::hgl::render::vulkan::BufferRangePool range_pool_;
         bool material_instance_rows_in_use_[kMaxMaterialInstanceRows] {};
 
         ManagedArray<SourceMesh> sources_;
@@ -223,13 +223,13 @@ namespace hgl::ecs
         void ReturnRowToFreeList(uint32_t row_id);
         bool AcquireMaterialInstanceRows(uint32_t row_count, uint32_t &out_base_row);
         void ReturnMaterialInstanceRows(uint32_t base_row, uint32_t row_count);
-        vk::Buffer *TakeCommandBuffer();
-        vk::Buffer *TakeTaskBuffer();
-        void ReturnCommandBuffer(vk::Buffer *b);
-        void ReturnTaskBuffer(vk::Buffer *b);
-        bool EnsureSourceSnapshot(SourceMesh &source, vk::RenderPass *forward_render_pass);
+        ::hgl::render::vulkan::Buffer *TakeCommandBuffer();
+        ::hgl::render::vulkan::Buffer *TakeTaskBuffer();
+        void ReturnCommandBuffer(::hgl::render::vulkan::Buffer *b);
+        void ReturnTaskBuffer(::hgl::render::vulkan::Buffer *b);
+        bool EnsureSourceSnapshot(SourceMesh &source, ::hgl::render::vulkan::RenderPass *forward_render_pass);
         bool EnsureSourceSnapshotPass(SourceMesh &source, bool shadow_pass,
-                                      vk::RenderPass *render_pass);
+                                      ::hgl::render::vulkan::RenderPass *render_pass);
         void ReleaseSourceSnapshot(SourceMesh &source);
         bool CreateVersion(Record &record,
                            hgl::ValueArray<hgl::curve::SplineMeshSection> &flat_sections,
@@ -241,10 +241,10 @@ namespace hgl::ecs
         void PumpRetiredVersions();
         void ReapRetiredRecords();
         bool SyncRecord(Record &record);
-        bool UseIsRetired(const vk::ResourceIdentity &identity) const;
-        bool RangeUseIsRetired(const vk::BufferRangeHandle &range) const;
-        bool DeclareIdentityCoverage(const vk::ResourceIdentity &identity);
-        void ForgetIdentity(const vk::ResourceIdentity &identity);
+        bool UseIsRetired(const ::hgl::render::vulkan::ResourceIdentity &identity) const;
+        bool RangeUseIsRetired(const ::hgl::render::vulkan::BufferRangeHandle &range) const;
+        bool DeclareIdentityCoverage(const ::hgl::render::vulkan::ResourceIdentity &identity);
+        void ForgetIdentity(const ::hgl::render::vulkan::ResourceIdentity &identity);
         void DestroyPooledBuffers();
     };
 }

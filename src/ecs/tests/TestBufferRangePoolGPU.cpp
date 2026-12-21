@@ -5,11 +5,11 @@
 // 关闭期安全销毁 Block。
 
 #include <hgl/app/AppFramework.h>
-#include <hgl/vk/Device.h>
-#include <hgl/vk/Queue.h>
-#include <hgl/vk/CommandBuffer.h>
-#include <hgl/vk/VKSubmitResult.h>
-#include <hgl/vk/buffer/BufferRangePool.h>
+#include <hgl/render/vulkan/Device.h>
+#include <hgl/render/vulkan/Queue.h>
+#include <hgl/render/vulkan/CommandBuffer.h>
+#include <hgl/render/vulkan/VKSubmitResult.h>
+#include <hgl/render/vulkan/buffer/BufferRangePool.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 #include <hgl/time/Time.h>
@@ -18,7 +18,7 @@
 #include <cstdint>
 using namespace hgl;
 using namespace hgl::app;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 namespace
 {

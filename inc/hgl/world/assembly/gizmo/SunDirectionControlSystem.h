@@ -3,7 +3,7 @@
 #include<hgl/world/WorldIncludes.h>
 
 #include <hgl/world/assembly/gizmo/GizmoTypes.h>
-#include <hgl/vk/VkFwd.h>
+#include <hgl/render/vulkan/VkFwd.h>
 #include<hgl/ecs/systems/render/RenderSystem.h>
 #include<hgl/ecs/support/transform/TransformAccessor.h>
 #include<memory>

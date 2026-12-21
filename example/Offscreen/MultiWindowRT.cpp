@@ -35,8 +35,8 @@
 #include<hgl/world/assembly/OffscreenWorld.h>
 #include<hgl/math/Random.h>
 #include<hgl/util/hash/FNV1a.h>
-#include<hgl/vk/VKRenderTarget.h>
-#include<hgl/vk/VKTextureReadback.h>
+#include<hgl/render/vulkan/VKRenderTarget.h>
+#include<hgl/render/vulkan/VKTextureReadback.h>
 #include<hgl/log/Log.h>
 #include<hgl/type/Smart.h>
 #include<hgl/type/String.h>
@@ -51,7 +51,7 @@
 using namespace hgl::app;
 using namespace hgl::render;
 using namespace hgl::mtl;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 using namespace hgl;
 using namespace hgl::ecs;

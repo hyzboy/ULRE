@@ -17,7 +17,7 @@
 #include <cfloat>
 #include <cmath>
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 namespace
 {

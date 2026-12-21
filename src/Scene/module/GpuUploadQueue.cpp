@@ -1,15 +1,15 @@
 ﻿#include <hgl/scene/module/GpuUploadQueue.h>
-#include<hgl/vk/Texture/GenMipmaps.h>
-#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
-#include <hgl/vk/Device.h>
-#include <hgl/vk/Queue.h>
-#include <hgl/vk/CommandBuffer.h>
-#include <hgl/vk/VKSemaphore.h>
-#include <hgl/vk/VKFence.h>
-#include <hgl/vk/DeviceRuntimeState.h>
-#include <hgl/vk/PhysicalDevice.h>
-#include <hgl/vk/VKTexture.h>
-#include <hgl/vk/buffer/Buffer.h>
+#include<hgl/render/vulkan/Texture/GenMipmaps.h>
+#include <hgl/render/vulkan/buffer/detail/BufferLifecycleAccess.h>
+#include <hgl/render/vulkan/Device.h>
+#include <hgl/render/vulkan/Queue.h>
+#include <hgl/render/vulkan/CommandBuffer.h>
+#include <hgl/render/vulkan/VKSemaphore.h>
+#include <hgl/render/vulkan/VKFence.h>
+#include <hgl/render/vulkan/DeviceRuntimeState.h>
+#include <hgl/render/vulkan/PhysicalDevice.h>
+#include <hgl/render/vulkan/VKTexture.h>
+#include <hgl/render/vulkan/buffer/Buffer.h>
 #include <hgl/type/Smart.h>
 #include <hgl/time/Time.h>
 #include<hgl/log/Log.h>
@@ -40,8 +40,8 @@ namespace hgl::scene
         };
 
     private:
-        vk::Device *      device_          = nullptr;
-        vk::Buffer *      buffer_          = nullptr;
+        ::hgl::render::vulkan::Device *      device_          = nullptr;
+        ::hgl::render::vulkan::Buffer *      buffer_          = nullptr;
         uint8_t *           mapped_ptr_      = nullptr;
         VkDeviceSize        capacity_        = 0;
         VkDeviceSize        head_            = 0;
@@ -53,7 +53,7 @@ namespace hgl::scene
         StagingRingBuffer() = default;
         ~StagingRingBuffer() { Cleanup(); }
 
-        bool Init(vk::Device *device, VkDeviceSize size)
+        bool Init(::hgl::render::vulkan::Device *device, VkDeviceSize size)
         {
             Cleanup();
             if (!device || size == 0)
@@ -68,7 +68,7 @@ namespace hgl::scene
             mapped_ptr_ = static_cast<uint8_t *>(buffer_->Map());
             if (!mapped_ptr_)
             {
-                vk::BufferLifecycleAccess::Destroy(buffer_);
+                ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(buffer_);
                 buffer_ = nullptr;
                 return false;
             }
@@ -84,7 +84,7 @@ namespace hgl::scene
             if (buffer_)
             {
                 buffer_->Unmap();
-                vk::BufferLifecycleAccess::Destroy(buffer_);
+                ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(buffer_);
                 buffer_ = nullptr;
             }
             mapped_ptr_ = nullptr;
@@ -223,7 +223,7 @@ namespace hgl::scene
             }
         }
 
-        vk::Buffer *GetBuffer() const { return buffer_; }
+        ::hgl::render::vulkan::Buffer *GetBuffer() const { return buffer_; }
         bool          IsInitialized() const { return buffer_ != nullptr; }
     };
 
@@ -233,13 +233,13 @@ namespace hgl::scene
         {
             if (!width || !height)
                 return 0;
-            if (vk::IsBlockCompressedFormat(format))
+            if (::hgl::render::vulkan::IsBlockCompressedFormat(format))
             {
                 uint32 level_bytes = 0;
-                return vk::GetBlockCompressedLevelBytes(format, width, height, level_bytes)
+                return ::hgl::render::vulkan::GetBlockCompressedLevelBytes(format, width, height, level_bytes)
                     ? level_bytes : 0;
             }
-            const uint64 tight = (uint64)vk::GetStrideByFormat(format) * width * height;
+            const uint64 tight = (uint64)::hgl::render::vulkan::GetStrideByFormat(format) * width * height;
             return tight < 8 ? 8 : tight;
         }
 
@@ -247,16 +247,16 @@ namespace hgl::scene
         {
             if (!width || !height)
                 return 0;
-            if (vk::IsBlockCompressedFormat(format))
+            if (::hgl::render::vulkan::IsBlockCompressedFormat(format))
             {
                 uint32 level_bytes = 0;
-                return vk::GetBlockCompressedLevelBytes(format, width, height, level_bytes)
+                return ::hgl::render::vulkan::GetBlockCompressedLevelBytes(format, width, height, level_bytes)
                     ? level_bytes : 0;
             }
-            return (uint64)vk::GetStrideByFormat(format) * width * height;
+            return (uint64)::hgl::render::vulkan::GetStrideByFormat(format) * width * height;
         }
 
-        bool BuildProgressiveImageCopies(const GpuUploadTask *task, vk::Texture *tex,
+        bool BuildProgressiveImageCopies(const GpuUploadTask *task, ::hgl::render::vulkan::Texture *tex,
                                          ValueArray<VkBufferImageCopy> &out)
         {
             out.Clear();
@@ -336,7 +336,7 @@ namespace hgl::scene
             return out.GetCount() > 0;
         }
 
-        void TransitionProgressiveSubresources(vk::TextureCmdBuffer *cmd, vk::Texture *tex,
+        void TransitionProgressiveSubresources(::hgl::render::vulkan::TextureCmdBuffer *cmd, ::hgl::render::vulkan::Texture *tex,
                                                const GpuUploadTask *task, bool to_transfer,
                                                bool transfer_queue)
         {
@@ -388,7 +388,7 @@ namespace hgl::scene
             }
         }
 
-        void CommitProgressiveSubresourceLayouts(vk::Texture *tex, const GpuUploadTask *task)
+        void CommitProgressiveSubresourceLayouts(::hgl::render::vulkan::Texture *tex, const GpuUploadTask *task)
         {
             const uint32 upload_layers = task->target_layer_count ? task->target_layer_count : 1;
             for (uint32 mip = 0; mip < task->target_mip_count; ++mip)
@@ -399,7 +399,7 @@ namespace hgl::scene
         }
     }
 
-    GpuUploadQueue::GpuUploadQueue(vk::Device *device)
+    GpuUploadQueue::GpuUploadQueue(::hgl::render::vulkan::Device *device)
         : device_(device)
     {
         EnsureResources();
@@ -615,7 +615,7 @@ namespace hgl::scene
 
             const bool completion_proven = quiesced || never_signalled;
 
-            vk::Semaphore *retired = nullptr;
+            ::hgl::render::vulkan::Semaphore *retired = nullptr;
 
             if (sync_ledger_.RetireSemaphore(upload_lane_handle_, retired,
                                              upload_lane_value_,
@@ -635,7 +635,7 @@ namespace hgl::scene
 
             // 无论删没删都断开本队列的引用：载荷要么已销毁，要么责任已移交（保留泄漏可见）。
             upload_lane_        = nullptr;
-            upload_lane_handle_ = vk::SyncSemaphoreHandle();
+            upload_lane_handle_ = ::hgl::render::vulkan::SyncSemaphoreHandle();
         }
 
         // ③ 释放在册任务（环形 staging 已随手销毁，任务只持有自己的缓冲）
@@ -823,7 +823,7 @@ namespace hgl::scene
         return task_scheduler.State(task_id);
     }
 
-    uint32 GpuUploadQueue::CountUnfinishedTextureUploads(const vk::Texture *texture)
+    uint32 GpuUploadQueue::CountUnfinishedTextureUploads(const ::hgl::render::vulkan::Texture *texture)
     {
         if (!texture) return 0;
         MutexLock lock(&mutex_);
@@ -1053,7 +1053,7 @@ namespace hgl::scene
             }
             else if (task->owns_staging)
             {
-                vk::BufferLifecycleAccess::Destroy(task->staging_buffer);
+                ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(task->staging_buffer);
             }
             task->staging_buffer = nullptr;
         }
@@ -1097,8 +1097,8 @@ namespace hgl::scene
             return DispatchOutcome::Deferred;
         }
 
-        vk::TextureCreateInfo *tci = task->tci;
-        vk::Texture *tex = task->target_texture;
+        ::hgl::render::vulkan::TextureCreateInfo *tci = task->tci;
+        ::hgl::render::vulkan::Texture *tex = task->target_texture;
         VkImage image = tex->GetImage();
         if (image == VK_NULL_HANDLE)
             return DispatchOutcome::Failed;
@@ -1232,9 +1232,9 @@ namespace hgl::scene
 
             uint32_t level_bytes = 0;
             VkDeviceSize stride = 0;
-            if (vk::IsBlockCompressedFormat(tex->GetFormat()))
+            if (::hgl::render::vulkan::IsBlockCompressedFormat(tex->GetFormat()))
             {
-                if (vk::GetBlockCompressedLevelBytes(tex->GetFormat(), width, height, level_bytes))
+                if (::hgl::render::vulkan::GetBlockCompressedLevelBytes(tex->GetFormat(), width, height, level_bytes))
                     stride = level_bytes;
             }
             else
@@ -1274,10 +1274,10 @@ namespace hgl::scene
         // upload lane：预览 signal 值（不推进游标；sem 为 null 时提交路径自动跳过 signal 项）；
         // 提交成功后才落地 ⇒ 等待方看到的每个值都已真正入队，失败也不会留下永不被 signal 的值
         const uint64_t lane_signal = upload_lane_ ? upload_lane_->PeekNextValue() : 0;
-        vk::SemaphoreSubmit transfer_signal = vk::SemaphoreSubmit::Signal(upload_lane_, lane_signal);
+        ::hgl::render::vulkan::SemaphoreSubmit transfer_signal = ::hgl::render::vulkan::SemaphoreSubmit::Signal(upload_lane_, lane_signal);
         if (task->require_submission_proof)
         {
-            const vk::SubmitResult sr = transfer_queue_->SubmitDetailed(transfer_cmd_buf_, nullptr, 0, &transfer_signal, 1);
+            const ::hgl::render::vulkan::SubmitResult sr = transfer_queue_->SubmitDetailed(transfer_cmd_buf_, nullptr, 0, &transfer_signal, 1);
             if (sr.IsSubmitted())
             {
                 task->submission_token = sr.token;
@@ -1345,8 +1345,8 @@ namespace hgl::scene
             return DispatchOutcome::Deferred;
         }
 
-        vk::TextureCreateInfo *tci = task->tci;
-        vk::Texture *tex = task->target_texture;
+        ::hgl::render::vulkan::TextureCreateInfo *tci = task->tci;
+        ::hgl::render::vulkan::Texture *tex = task->target_texture;
         VkImage image = tex->GetImage();
         if (image == VK_NULL_HANDLE)
             return DispatchOutcome::Failed;
@@ -1469,7 +1469,7 @@ namespace hgl::scene
             bic.imageExtent.depth = 1;
 
             graphics_cmd_buf_->CopyBufferToImage(task->staging_buffer->GetBuffer(), image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bic);
-            vk::GenerateMipmaps(graphics_cmd_buf_, image, tex->GetAspect(), tci->extent, mip_levels, upload_base_layer, upload_layers);
+            ::hgl::render::vulkan::GenerateMipmaps(graphics_cmd_buf_, image, tex->GetAspect(), tci->extent, mip_levels, upload_base_layer, upload_layers);
         }
         else
         {
@@ -1500,9 +1500,9 @@ namespace hgl::scene
 
                 uint32_t level_bytes = 0;
                 VkDeviceSize stride = 0;
-                if (vk::IsBlockCompressedFormat(tex->GetFormat()))
+                if (::hgl::render::vulkan::IsBlockCompressedFormat(tex->GetFormat()))
                 {
-                    if (vk::GetBlockCompressedLevelBytes(tex->GetFormat(), width, height, level_bytes))
+                    if (::hgl::render::vulkan::GetBlockCompressedLevelBytes(tex->GetFormat(), width, height, level_bytes))
                         stride = level_bytes;
                 }
                 else
@@ -1547,7 +1547,7 @@ namespace hgl::scene
 
         if (task->require_submission_proof)
         {
-            const vk::SubmitResult sr = graphics_queue_->SubmitDetailed(graphics_cmd_buf_, nullptr, 0, nullptr, 0);
+            const ::hgl::render::vulkan::SubmitResult sr = graphics_queue_->SubmitDetailed(graphics_cmd_buf_, nullptr, 0, nullptr, 0);
             if (sr.IsSubmitted())
             {
                 task->submission_token = sr.token;
@@ -1590,7 +1590,7 @@ namespace hgl::scene
         return DispatchOutcome::Submitted;
     }
 
-    uint64_t GpuUploadQueue::EnqueueBufferCopyRegions(vk::Buffer *staging, vk::BufferOwner *target,
+    uint64_t GpuUploadQueue::EnqueueBufferCopyRegions(::hgl::render::vulkan::Buffer *staging, ::hgl::render::vulkan::BufferOwner *target,
         const ValueArray<BufferCopyRegion> &regions, UploadPriority priority,
         void (*on_complete)(GpuUploadTask *, void *), void *user_data, bool owns_staging,
         uint32_t owner_tag)
@@ -1626,8 +1626,8 @@ namespace hgl::scene
         return Enqueue(task);
     }
 
-    uint64_t GpuUploadQueue::EnqueueBufferCopy(vk::Buffer *staging, VkDeviceSize src_offset,
-        vk::BufferOwner *target, VkDeviceSize dst_offset, VkDeviceSize size, UploadPriority priority,
+    uint64_t GpuUploadQueue::EnqueueBufferCopy(::hgl::render::vulkan::Buffer *staging, VkDeviceSize src_offset,
+        ::hgl::render::vulkan::BufferOwner *target, VkDeviceSize dst_offset, VkDeviceSize size, UploadPriority priority,
         void (*on_complete)(GpuUploadTask *, void *), void *user_data, bool owns_staging,
         uint32_t owner_tag)
     {
@@ -1655,8 +1655,8 @@ namespace hgl::scene
         EnsureResources();
 
         const bool via_transfer = (task->backend == UploadBackendType::GpuTransferDma);
-        vk::Queue *queue      = via_transfer ? transfer_queue_      : graphics_queue_;
-        vk::TextureCmdBuffer *cmd_buf = via_transfer ? transfer_cmd_buf_  : graphics_cmd_buf_;
+        ::hgl::render::vulkan::Queue *queue      = via_transfer ? transfer_queue_      : graphics_queue_;
+        ::hgl::render::vulkan::TextureCmdBuffer *cmd_buf = via_transfer ? transfer_cmd_buf_  : graphics_cmd_buf_;
         if (!queue || !cmd_buf)
         {
             LogErrorF("[GpuUploadQueue] BufferToBuffer missing {} queue or command buffer",
@@ -1732,7 +1732,7 @@ namespace hgl::scene
         // Begin() 内部已做「所有者确认重置」，但**在飞提交未证明完成前拒绝重置**，
         // 此时集合停在 Submitted 而非 Recording。绝不猜完成、绝不静默丢弃旧用途：
         // 收口本轮录制后按 Deferred 交回下一轮 Update（那时完成证明已回报）。
-        if (cmd_buf->GetUseSet().GetState() != vk::ResourceUseSetState::Recording)
+        if (cmd_buf->GetUseSet().GetState() != ::hgl::render::vulkan::ResourceUseSetState::Recording)
         {
             cmd_buf->End();
 
@@ -1741,38 +1741,38 @@ namespace hgl::scene
                 // 不可判定提交已把本命令单元隔离：用途再也登记不进去，证据链断了。
                 // 诚实终态失败 —— 既不静默无限重试，也不「无证据继续上传」。
                 LogErrorF("[GpuUploadQueue] BufferToBuffer use-set frozen (state={}); refusing to upload without evidence",
-                         vk::ResourceUseSetStateName(cmd_buf->GetUseSet().GetState()));
+                         ::hgl::render::vulkan::ResourceUseSetStateName(cmd_buf->GetUseSet().GetState()));
                 return DispatchOutcome::Failed;
             }
 
             LogDebugF("[GpuUploadQueue] BufferToBuffer use-set not recording (state={}); retry next update",
-                     vk::ResourceUseSetStateName(cmd_buf->GetUseSet().GetState()));
+                     ::hgl::render::vulkan::ResourceUseSetStateName(cmd_buf->GetUseSet().GetState()));
             return DispatchOutcome::Deferred;
         }
 
         task->src_key = task->staging_buffer->GetResourceIdentity();
         task->dst_key = task->target_buffer->GetResourceIdentity();
 
-        const vk::FrameDiag src_diag = cmd_buf->RecordResourceUse(task->src_key, vk::ResourceUsage::Read, task->src_lease);
+        const ::hgl::render::vulkan::FrameDiag src_diag = cmd_buf->RecordResourceUse(task->src_key, ::hgl::render::vulkan::ResourceUsage::Read, task->src_lease);
         if (!src_diag.Ok())
         {
             LogErrorF("[GpuUploadQueue] BufferToBuffer source use rejected task={} status={} reason={}",
                      static_cast<unsigned long long>(task->task_id),
-                     vk::FrameSubmitStatusName(src_diag.status), src_diag.reason);
+                     ::hgl::render::vulkan::FrameSubmitStatusName(src_diag.status), src_diag.reason);
             cmd_buf->End();
             cmd_buf->RequestUseDiscard("buffer-copy-source-use-rejected");
             cmd_buf->ConfirmUseDiscard("buffer-copy-source-use-rejected");
             return DispatchOutcome::Failed;
         }
 
-        const vk::ResourceIdentity copy_deps[1] = { task->src_key };
-        const vk::FrameDiag dst_diag = cmd_buf->RecordResourceUseWithDeps(
-            task->dst_key, vk::ResourceUsage::Write, copy_deps, 1u, task->dst_lease);
+        const ::hgl::render::vulkan::ResourceIdentity copy_deps[1] = { task->src_key };
+        const ::hgl::render::vulkan::FrameDiag dst_diag = cmd_buf->RecordResourceUseWithDeps(
+            task->dst_key, ::hgl::render::vulkan::ResourceUsage::Write, copy_deps, 1u, task->dst_lease);
         if (!dst_diag.Ok())
         {
             LogErrorF("[GpuUploadQueue] BufferToBuffer target use rejected task={} status={} reason={}",
                      static_cast<unsigned long long>(task->task_id),
-                     vk::FrameSubmitStatusName(dst_diag.status), dst_diag.reason);
+                     ::hgl::render::vulkan::FrameSubmitStatusName(dst_diag.status), dst_diag.reason);
             cmd_buf->End();
             cmd_buf->RequestUseDiscard("buffer-copy-target-use-rejected");
             cmd_buf->ConfirmUseDiscard("buffer-copy-target-use-rejected");
@@ -1820,13 +1820,13 @@ namespace hgl::scene
 
         // 与纹DMA支路一致：预览 signal 值，提交成功后才落地；主帧使用目标缓冲前等待最新值
         const uint64_t lane_signal = upload_lane_ ? upload_lane_->PeekNextValue() : 0;
-        vk::SemaphoreSubmit buffer_signal = vk::SemaphoreSubmit::Signal(upload_lane_, lane_signal);
+        ::hgl::render::vulkan::SemaphoreSubmit buffer_signal = ::hgl::render::vulkan::SemaphoreSubmit::Signal(upload_lane_, lane_signal);
 
         // 三态提交：`SubmitDetailed` 在驱动返回后按真实结论把本命令单元的用途集合
         // 推进到 Commit（绑定真实 token）/ Cancel（确定未提交）/ MarkUnknown（可能已发出），
         // 并把凭据原样交出。旧的布尔 `Submit` 把这三件事压成一个 false：既丢凭据，
         // 也丢证据交接，于是「源/目标是否还被 GPU 使用」永远不可判定。
-        const vk::SubmitResult submit_result = queue->SubmitDetailed(cmd_buf, nullptr, 0, &buffer_signal, 1);
+        const ::hgl::render::vulkan::SubmitResult submit_result = queue->SubmitDetailed(cmd_buf, nullptr, 0, &buffer_signal, 1);
 
         if (submit_result.IsSubmitted())
         {
@@ -1874,7 +1874,7 @@ namespace hgl::scene
 
             LogErrorF("[GpuUploadQueue] BufferToBuffer submit undeterminable task={} status={} reason={}",
                      static_cast<unsigned long long>(task->task_id),
-                     vk::SubmitStatusName(submit_result.status), submit_result.reason);
+                     ::hgl::render::vulkan::SubmitStatusName(submit_result.status), submit_result.reason);
             return DispatchOutcome::Submitted;
         }
 
@@ -1912,7 +1912,7 @@ namespace hgl::scene
             task_scheduler.ReleaseStagingBytes(task->staging_bytes);
 
             if (!task->is_ring_staging && task->owns_staging)
-                vk::BufferLifecycleAccess::Destroy(task->staging_buffer);
+                ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(task->staging_buffer);
 
             task->staging_buffer = nullptr;
         }
@@ -1957,12 +1957,12 @@ namespace hgl::scene
         if (!task->submit_queue->IsSubmissionComplete(task->submission_token))
             return false;
 
-        const vk::FrameDiag diag = task->submit_cmd_buf->GetUseSet().ReportCompletion(
+        const ::hgl::render::vulkan::FrameDiag diag = task->submit_cmd_buf->GetUseSet().ReportCompletion(
             task->submission_token.queue_instance,
             task->submission_token.submit_serial,
-            vk::DependencyCompletion::Complete);
+            ::hgl::render::vulkan::DependencyCompletion::Complete);
 
-        if (!diag.Ok() && diag.status != vk::FrameSubmitStatus::Already)
+        if (!diag.Ok() && diag.status != ::hgl::render::vulkan::FrameSubmitStatus::Already)
         {
             // 回报被拒 ≠ 完成：保留在飞状态下轮重试，绝不把证据缺口当成可回收。
             if (!task->completion_report_logged)
@@ -1970,7 +1970,7 @@ namespace hgl::scene
                 task->completion_report_logged = true;
                 LogErrorF("[GpuUploadQueue] BufferToBuffer completion report rejected task={} status={} reason={}",
                          static_cast<unsigned long long>(task->task_id),
-                         vk::FrameSubmitStatusName(diag.status), diag.reason);
+                         ::hgl::render::vulkan::FrameSubmitStatusName(diag.status), diag.reason);
             }
             return false;
         }

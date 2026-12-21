@@ -12,7 +12,7 @@
 #include <hgl/ecs/support/render/FramePassScheduler.h>
 #include <hgl/type/Smart.h>
 #include <hgl/type/ValueArray.h>
-#include <hgl/vk/VkFwd.h>
+#include <hgl/render/vulkan/VkFwd.h>
 #include <hgl/core/ProfileFrameCoordinator.h>
 #include <hgl/core/ProfileFrameStore.h>
 #include <hgl/ecs/support/render/RenderProfileRuntime.h>
@@ -47,7 +47,7 @@ namespace hgl::ecs
     {
     public:
         using RenderSystemOverrideFn =
-            void (*)(System *,vk::RenderCmdBuffer *,float,void *);
+            void (*)(System *,::hgl::render::vulkan::RenderCmdBuffer *,float,void *);
 
     private:
         ECSContext *context = nullptr;
@@ -58,9 +58,9 @@ namespace hgl::ecs
         FrameLaneWaitSet lane_waits;
         uint64_t render_diagnostic_world_id = 0;
         uint64_t render_submission_serial = 0;
-        vk::RenderCmdBuffer *current_render_cmd = nullptr;
+        ::hgl::render::vulkan::RenderCmdBuffer *current_render_cmd = nullptr;
         FramePassScheduler frame_pass_scheduler;
-        vk::RenderPassOptions frame_render_options;
+        ::hgl::render::vulkan::RenderPassOptions frame_render_options;
 
         /// rh6-shadow：阴影附件用途登记被拒的 warn-once 闩（每进程一次，不阻断绘制）。
         bool shadow_use_refused_logged_ = false;
@@ -78,11 +78,11 @@ namespace hgl::ecs
         FixedPathSnapshot fixed_path_snapshot;
         /// 最近一次 TestMRT 固定序列实际执行的步骤下标（证据用，不参与决策）。
         ValueArray<uint32_t> test_mrt_executed_steps;
-        /// 冻结快照的自增帧代次（供捕获/vk::SyncTrace 关联同一帧的配置内容）。
+        /// 冻结快照的自增帧代次（供捕获/::hgl::render::vulkan::SyncTrace 关联同一帧的配置内容）。
         uint64_t fixed_path_frame_serial = 0u;
         /// 托管帧起点的捕获代次（P2 快照帧关联；先于一切帧内工作自增）。
         uint64_t capture_epoch_id = 0u;
-        /// 本帧 vk::DebugSnapshotGPU 帧令牌；0=本帧无快照工作。
+        /// 本帧 ::hgl::render::vulkan::DebugSnapshotGPU 帧令牌；0=本帧无快照工作。
         uint64_t snapshot_frame_token = 0u;
         /// P3：托管帧嵌套深度（0=无活动帧；1=最外层主帧；>1=CSM/离屏嵌套帧）。
         /// 仅最外层分配 epoch/PrepareFrame/收口外层帧上下文。
@@ -122,7 +122,7 @@ namespace hgl::ecs
         void FinishManagedFrame(bool success);
 
         /// 按当前主渲染目标同步退休时钟绑定；target/null 变化时统一清除或重绑，避免缓存旧队列。
-        void BindRetirementClockQueue(vk::IRenderTarget *target);
+        void BindRetirementClockQueue(::hgl::render::vulkan::IRenderTarget *target);
 
         /// 帧边界冻结点：读取当前目标事实并校验/写入 fixed_path_snapshot。
         /// 校验失败时保留上一帧快照语义并记录稳定原因，不静默改配置。
@@ -149,14 +149,14 @@ namespace hgl::ecs
         void SetImpostorDemandLiveEnabled(bool enabled) { impostor_demand_live_enabled_ = enabled; }
         bool IsImpostorDemandLiveEnabled() const { return impostor_demand_live_enabled_; }
 
-        void SetSubmitWaits(const vk::SemaphoreSubmit *waits, uint32_t count)
+        void SetSubmitWaits(const ::hgl::render::vulkan::SemaphoreSubmit *waits, uint32_t count)
         { lane_waits.SetSubmitWaits(waits, count); }
-        void AddFrameLaneWait(vk::Semaphore *lane, uint64_t value)
+        void AddFrameLaneWait(::hgl::render::vulkan::Semaphore *lane, uint64_t value)
         { lane_waits.AddFrameLaneWait(lane, value); }
         void SetSubmitWaitsFromFrameLanes() { lane_waits.SetSubmitWaitsFromFrameLanes(); }
         void ClearFrameLaneWaits() { lane_waits.ClearFrameLaneWaits(); }
         uint32_t GetFrameLaneWaitCount() const { return lane_waits.GetFrameLaneWaitCount(); }
-        const vk::SemaphoreSubmit *TakeSubmitWaits(uint32_t &count, bool is_main_frame)
+        const ::hgl::render::vulkan::SemaphoreSubmit *TakeSubmitWaits(uint32_t &count, bool is_main_frame)
         { return lane_waits.TakeSubmitWaits(count, is_main_frame); }
 
         uint64_t GetRenderSubmissionSerial() const { return render_submission_serial; }
@@ -169,8 +169,8 @@ namespace hgl::ecs
         /// 禁止用于行退休/回收基准——用 WorldRenderEnvironment/WorldRenderData::
         /// GetGraphicsSubmitSerial()（成功提交数口径，R3-G）。
 
-        vk::RenderCmdBuffer *GetCurrentRenderCmd() const { return current_render_cmd; }
-        void SetCurrentRenderCmd(vk::RenderCmdBuffer *cmd) { current_render_cmd = cmd; }
+        ::hgl::render::vulkan::RenderCmdBuffer *GetCurrentRenderCmd() const { return current_render_cmd; }
+        void SetCurrentRenderCmd(::hgl::render::vulkan::RenderCmdBuffer *cmd) { current_render_cmd = cmd; }
 
         RenderPassScopeState &PassScope() { return pass_scope; }
         const RenderPassScopeState &PassScope() const { return pass_scope; }
@@ -217,8 +217,8 @@ namespace hgl::ecs
         void Shutdown();
 
         // ── 渲染事件与响应 ──
-        void OnSwapchainTargetChanged(vk::IRenderTarget *target);
-        void OnRenderTargetResized(vk::IRenderTarget *target, uint32 width, uint32 height);
+        void OnSwapchainTargetChanged(::hgl::render::vulkan::IRenderTarget *target);
+        void OnRenderTargetResized(::hgl::render::vulkan::IRenderTarget *target, uint32 width, uint32 height);
         void OnResize(const VkExtent2D &extent);
 
         // ── 渲染能力与预处理 ──
@@ -226,7 +226,7 @@ namespace hgl::ecs
         void ExecuteScenePrePassWorkflow(float deltaTime);
 
         // ── 托管渲染帧执行 ──
-        bool BeginManagedRenderFrame(float deltaTime, bool need_swapchain_acquire = true, const vk::RenderPassOptions *options = nullptr);
+        bool BeginManagedRenderFrame(float deltaTime, bool need_swapchain_acquire = true, const ::hgl::render::vulkan::RenderPassOptions *options = nullptr);
         bool EndManagedRenderFrame(float deltaTime);
 
         /// R3-D（§4.6）：把 `FramePassScheduler` 本帧声明的 texture use 建议性并入交换链
@@ -240,7 +240,7 @@ namespace hgl::ecs
         /// the frame instead of submitting a missing-proxy combination.
         void NoteManagedGraphicsRecordFailure(const char *reason);
         bool HasManagedGraphicsRecordFailure() const;
-        bool RenderDrawOnly(vk::RenderCmdBuffer *cmd, float deltaTime);
+        bool RenderDrawOnly(::hgl::render::vulkan::RenderCmdBuffer *cmd, float deltaTime);
         bool ExecuteScheduledGraphicsPass(const char *name,
                                           FramePassScheduler::GraphicsRecordFn record,
                                           void *user_data);
@@ -255,8 +255,8 @@ namespace hgl::ecs
         struct TestMRTStep
         {
             FixedPathStepDesc                 desc;
-            vk::IRenderTarget             *target = nullptr;   // null = 当前帧目标
-            const vk::RenderPassOptions   *options = nullptr;  // null = frame_render_options
+            ::hgl::render::vulkan::IRenderTarget             *target = nullptr;   // null = 当前帧目标
+            const ::hgl::render::vulkan::RenderPassOptions   *options = nullptr;  // null = frame_render_options
             FramePassScheduler::GraphicsRecordFn record = nullptr;
             void                             *user_data = nullptr;
 
@@ -284,7 +284,7 @@ namespace hgl::ecs
 
         // ── 离屏渲染与主渲染入口 ──
         bool RenderTo(const TargetPassRequest &req);
-        bool RenderTo(vk::IRenderTarget *rt, const hgl::Color4f &clear, float deltaTime, CullMode cull_mode = CullMode::Inherit);
+        bool RenderTo(::hgl::render::vulkan::IRenderTarget *rt, const hgl::Color4f &clear, float deltaTime, CullMode cull_mode = CullMode::Inherit);
 
         // ── 阶段细节执行 ──
         void RenderPreBeginFrame(float deltaTime);
@@ -301,7 +301,7 @@ namespace hgl::ecs
         /// R3：`queue_submit`（可选）输出本帧**队列提交**真实结果，与综合帧返回值
         /// （含 present / 交换链重建）分离；拿不到事实来源时为 `Unknown`。
         bool SubmitFrameToRenderTarget(float deltaTime,
-                                       vk::SyncSubmitStatus *queue_submit = nullptr);
+                                       ::hgl::render::vulkan::SyncSubmitStatus *queue_submit = nullptr);
         bool RecreateSwapchainIfNeeded();
 
         /**

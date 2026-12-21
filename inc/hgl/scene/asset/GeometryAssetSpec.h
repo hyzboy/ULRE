@@ -7,7 +7,7 @@
 #include <hgl/asset/AssetAnnotation.h>
 #include <hgl/scene/geo/InlineGeometry.h>
 #include <hgl/scene/geo/GeometryVertexFormat.h>
-#include <hgl/vk/VkFwd.h>
+#include <hgl/render/vulkan/VkFwd.h>
 
 namespace hgl::scene
 {
@@ -309,7 +309,7 @@ namespace hgl::scene
     /**
      * @brief 根据资产规约创建 Geometry 对象
      */
-    Geometry *CreateGeometryFromSpec(vk::Device *device,
+    Geometry *CreateGeometryFromSpec(::hgl::render::vulkan::Device *device,
                                     BufferManager *bm,
                                     const GeometryAssetSpec &spec,
                                     const GeometryVertexFormat *gvf_override = nullptr);

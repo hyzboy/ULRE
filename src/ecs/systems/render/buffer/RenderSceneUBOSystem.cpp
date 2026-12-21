@@ -1,5 +1,5 @@
 #include<hgl/ecs/systems/render/buffer/RenderSceneUBOSystem.h>
-#include<hgl/vk/buffer/StructView.h>
+#include<hgl/render/vulkan/buffer/StructView.h>
 #include<cstdlib>
 #include<hgl/ecs/core/Context.h>
 #include<hgl/ecs/support/pipeline/RenderResource.h>
@@ -10,13 +10,13 @@
 #include<hgl/ecs/core/render/RenderItem.h>
 #include<hgl/ecs/core/render/PrimitiveRenderItem.h>
 #include<hgl/ecs/support/transform/TransformAssignmentBuffer.h>
-#include<hgl/vk/VKRenderTarget.h>
-#include<hgl/vk/CommandBuffer.h>
-#include<hgl/vk/Device.h>
-#include<hgl/vk/VKShaderProgram.h>
-#include<hgl/vk/buffer/Buffer.h>
-#include<hgl/vk/VKTexture.h>
-#include<hgl/vk/VKBindlessTextureManager.h>
+#include<hgl/render/vulkan/VKRenderTarget.h>
+#include<hgl/render/vulkan/CommandBuffer.h>
+#include<hgl/render/vulkan/Device.h>
+#include<hgl/render/vulkan/VKShaderProgram.h>
+#include<hgl/render/vulkan/buffer/Buffer.h>
+#include<hgl/render/vulkan/VKTexture.h>
+#include<hgl/render/vulkan/VKBindlessTextureManager.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>
 #include<hgl/scene/module/BufferManager.h>
@@ -96,12 +96,12 @@ namespace hgl::ecs
         // BDA：viewport 数据自 S2 起经 global_addresses.addr_viewport 解引用（单份 buffer ⇒
         // 全帧槽同址），不再吃 Scene 集绑定 ⇒ 必须以带 SHADER_DEVICE_ADDRESS usage 的方式创建
         //（只有 CreateSSBO 带该 usage）。
-        auto *buf = bm->CreateSSBO("ViewportInfoUBO", vk::StructView<render::ViewportInfo>::GetSize());
+        auto *buf = bm->CreateSSBO("ViewportInfoUBO", ::hgl::render::vulkan::StructView<render::ViewportInfo>::GetSize());
         if (!buf)
             return;
 
-        buf->SetUpdateClass(vk::BufferUpdateClass::CriticalPerFrame);
-        viewport_ubo = vk::StructView<render::ViewportInfo>::Create(buf, false);
+        buf->SetUpdateClass(::hgl::render::vulkan::BufferUpdateClass::CriticalPerFrame);
+        viewport_ubo = ::hgl::render::vulkan::StructView<render::ViewportInfo>::Create(buf, false);
         if (!viewport_ubo)
             return;
 
@@ -237,8 +237,8 @@ namespace hgl::ecs
     }
 
     uint32_t RenderSceneUBOSystem::RegisterTextureResource(const std::string &resource_id,
-                                                                    vk::Texture *tex,
-                                                                    vk::BindlessTextureManager *bindless_mgr)
+                                                                    ::hgl::render::vulkan::Texture *tex,
+                                                                    ::hgl::render::vulkan::BindlessTextureManager *bindless_mgr)
     {
         if (!tex || !bindless_mgr)
             return 0;
@@ -277,7 +277,7 @@ namespace hgl::ecs
         SyncBindingsForCurrentCommand();
     }
 
-    void RenderSceneUBOSystem::Render(vk::RenderCmdBuffer *cmd, float /*deltaTime*/)
+    void RenderSceneUBOSystem::Render(::hgl::render::vulkan::RenderCmdBuffer *cmd, float /*deltaTime*/)
     {
         // Critical for RenderDrawOnly path: Update() is not called there.
         SyncBindingsForCurrentCommand();

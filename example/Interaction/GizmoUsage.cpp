@@ -32,10 +32,10 @@
 #include<hgl/ecs/support/cull/GPUCullSystem.h>
 #include<hgl/ecs/support/material/MaterialAuthoringSideTable.h>
 #include<hgl/scene/ssbo/MaterialSSBOLayout.h>
-#include<hgl/vk/buffer/Buffer.h>
-#include<hgl/vk/buffer/GPUBuffer.h>
-#include<hgl/vk/VKRenderTargetSwapchain.h>
-#include<hgl/vk/VKTextureReadback.h>
+#include<hgl/render/vulkan/buffer/Buffer.h>
+#include<hgl/render/vulkan/buffer/GPUBuffer.h>
+#include<hgl/render/vulkan/VKRenderTargetSwapchain.h>
+#include<hgl/render/vulkan/VKTextureReadback.h>
 #include<hgl/log/Log.h>
 #include<hgl/type/ValueArray.h>
 
@@ -47,7 +47,7 @@
 #include<string>
 using namespace hgl::app;
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 using namespace hgl::mtl;
 
 

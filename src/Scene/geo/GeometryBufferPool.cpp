@@ -1,9 +1,9 @@
 #include<hgl/scene/geo/GeometryBufferPool.h>
-#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
-#include<hgl/vk/buffer/VertexAttribBuffer.h>
-#include<hgl/vk/Device.h>
-#include<hgl/vk/GeometryBufferAllocator.h>
-#include<hgl/vk/Queue.h>
+#include <hgl/render/vulkan/buffer/detail/BufferLifecycleAccess.h>
+#include<hgl/render/vulkan/buffer/VertexAttribBuffer.h>
+#include<hgl/render/vulkan/Device.h>
+#include<hgl/render/vulkan/GeometryBufferAllocator.h>
+#include<hgl/render/vulkan/Queue.h>
 
 
 
@@ -11,7 +11,7 @@ DEFINE_LOGGER_MODULE(GeometryBufferPool)
 
 namespace hgl::scene
 {
-    GeometryBufferPool::GeometryBufferPool(vk::Device *dev,const GeometryVertexFormat &gvf)
+    GeometryBufferPool::GeometryBufferPool(::hgl::render::vulkan::Device *dev,const GeometryVertexFormat &gvf)
     {
         allocator=nullptr;
         device=dev;
@@ -20,14 +20,14 @@ namespace hgl::scene
         vi_count=geometry_vertex_format.GetCount();
 
         vab_max_size=0;
-        vab=zero_new<vk::VertexAttribBuffer *>(vi_count);
+        vab=zero_new<::hgl::render::vulkan::VertexAttribBuffer *>(vi_count);
 
         ibo=nullptr;
 
         LogVerbose(OS_TEXT("GeometryBufferPool constructed: vi_count=") + OSString::numberOf(vi_count));
     }
 
-    GeometryBufferPool::GeometryBufferPool(vk::GeometryBufferAllocator *alloc,const GeometryVertexFormat &gvf)
+    GeometryBufferPool::GeometryBufferPool(::hgl::render::vulkan::GeometryBufferAllocator *alloc,const GeometryVertexFormat &gvf)
     {
         allocator=alloc;
         device=alloc?alloc->GetAllocatorDevice():nullptr;
@@ -36,7 +36,7 @@ namespace hgl::scene
         vi_count=geometry_vertex_format.GetCount();
 
         vab_max_size=0;
-        vab=zero_new<vk::VertexAttribBuffer *>(vi_count);
+        vab=zero_new<::hgl::render::vulkan::VertexAttribBuffer *>(vi_count);
 
         ibo=nullptr;
 
@@ -86,12 +86,12 @@ namespace hgl::scene
         {
             for(uint j=0;j<vi_count;j++)
                 if(vab[j])
-                    vk::BufferLifecycleAccess::Destroy(vab[j]);
+                    ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(vab[j]);
 
             delete[] vab;
             vab = nullptr;
 
-            vk::BufferLifecycleAccess::Destroy(ibo);
+            ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(ibo);
             ibo = nullptr;
         }
 
@@ -104,7 +104,7 @@ namespace hgl::scene
     * @param ibo_size 索引缓冲大小
     * @param index_type 索引类型
     */
-    bool GeometryBufferPool::Init(const VkDeviceSize vbo_size,const VkDeviceSize ibo_size,const vk::IndexType index_type)
+    bool GeometryBufferPool::Init(const VkDeviceSize vbo_size,const VkDeviceSize ibo_size,const ::hgl::render::vulkan::IndexType index_type)
     {
         MLogInfo(GeometryBufferPool, OS_TEXT("Init called: vbo_size=") + OSString::numberOf(vbo_size) + OS_TEXT(", ibo_size=") + OSString::numberOf(ibo_size) + OS_TEXT(", index_type=") + OSString::numberOf((int)index_type));
 
@@ -150,7 +150,7 @@ namespace hgl::scene
                             allocator->ReleaseAllocatedBuffer(vab[j]);
                         else
                         {
-                            vk::BufferLifecycleAccess::Destroy(vab[j]);
+                            ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(vab[j]);
                             vab[j] = nullptr;
                         }
                     }
@@ -171,7 +171,7 @@ namespace hgl::scene
             {
                 ibo_handle=allocator->CreateAllocatorIndexBuffer(index_type,ibo_size,nullptr);
                 ibo_borrow=allocator->BorrowAllocatorIndexBuffer(ibo_handle);
-                ibo=static_cast<vk::IndexBuffer *>(ibo_borrow.Get());
+                ibo=static_cast<::hgl::render::vulkan::IndexBuffer *>(ibo_borrow.Get());
             }
             else
             {
@@ -191,7 +191,7 @@ namespace hgl::scene
                         allocator->ReleaseAllocatedBuffer(vab[i]);
                     else
                     {
-                        vk::BufferLifecycleAccess::Destroy(vab[i]);
+                        ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(vab[i]);
                         vab[i] = nullptr;
                     }
                 }

@@ -43,7 +43,7 @@
 
 #include <cstring>
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 
 
@@ -135,7 +135,7 @@ namespace
           "return CompareIBO(ibo_handle, ibo, other.ibo_handle, other.ibo) == 0;",
           "同上（判等版本）" },
         { "inc/hgl/scene/mesh/GeometryDataBuffer.h",
-          "static vk::IndexBuffer *WindowPointer(vk::IndexBuffer *ib, const BufferHandle &handle)",
+          "static ::hgl::render::vulkan::IndexBuffer *WindowPointer(::hgl::render::vulkan::IndexBuffer *ib, const BufferHandle &handle)",
           "借用窗口收口：有托管句柄就不存裸指针" },
         { "src/Scene/mesh/Primitive.cpp", "ibo=WindowPointer(ib,_ibo_handle);",
           "构造：窗口内取值，窗口外不留" },
@@ -162,7 +162,7 @@ namespace
         { "src/Scene/geo/GeometryCreater.cpp", "IndexBuffer *GeometryCreater::GetIBO()",
           "创建期取值入口实现" },
         { "src/Scene/geo/GeometryBufferPool.cpp",
-          "ibo=static_cast<vk::IndexBuffer *>(ibo_borrow.Get());",
+          "ibo=static_cast<::hgl::render::vulkan::IndexBuffer *>(ibo_borrow.Get());",
           "分配器路径：借用有效期内取值" },
     };
 
@@ -285,9 +285,9 @@ namespace
               "GIW-3 销毁顺序必须是 归还借用 → 归还份额 → 请求释放句柄");
 
         // 句柄与裸指针必须成对清空：只清一个就留下「有指针没身份」或反之。
-        Check(SegmentContains(geo_cpp, "ibo_borrow.Reset();", "\n        vk::VertexAttribBuffer *CreateVertexAttribBuffer(",
+        Check(SegmentContains(geo_cpp, "ibo_borrow.Reset();", "\n        ::hgl::render::vulkan::VertexAttribBuffer *CreateVertexAttribBuffer(",
                               "ibo_handle=BufferHandle();")
-           && SegmentContains(geo_cpp, "ibo_borrow.Reset();", "\n        vk::VertexAttribBuffer *CreateVertexAttribBuffer(",
+           && SegmentContains(geo_cpp, "ibo_borrow.Reset();", "\n        ::hgl::render::vulkan::VertexAttribBuffer *CreateVertexAttribBuffer(",
                               "ibo=nullptr;"),
               "GIW-3 销毁末尾必须同时清空句柄与裸指针");
 
@@ -313,7 +313,7 @@ namespace
               "GIW-3 构造必须经 WindowPointer 取舍裸指针");
 
         // 头文件：身份比较是唯一允许触碰裸指针的地方。
-        Check(ContainsToken(hdr, "static vk::IndexBuffer *WindowPointer(vk::IndexBuffer *ib, const BufferHandle &handle)"),
+        Check(ContainsToken(hdr, "static ::hgl::render::vulkan::IndexBuffer *WindowPointer(::hgl::render::vulkan::IndexBuffer *ib, const BufferHandle &handle)"),
               "GIW-3 借用窗口口径必须由头文件里的单一入口表达");
     }
 

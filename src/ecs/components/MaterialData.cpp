@@ -122,7 +122,7 @@ namespace hgl::ecs
 
     bool MaterialData::SetTextureResource(
         const std::string &name,
-        hgl::vk::Texture *texture,
+        hgl::render::vulkan::Texture *texture,
         MaterialTextureResourceKind kind,
         const uint32_t array_layer,
         const bool required)
@@ -303,7 +303,7 @@ namespace hgl::ecs
     }
 
     bool MaterialData::BuildResolvedRecipe(hgl::mtl::MaterialRecipe &out_recipe,
-                                           const hgl::vk::ShaderProgram *material_program,
+                                           const hgl::render::vulkan::ShaderProgram *material_program,
                                            const hgl::mtl::MaterialRecipe *asset_default_recipe) const
     {
         (void)material_program;

@@ -12,11 +12,11 @@
 #include <hgl/scene/core/GraphicsContext.h>
 #include <hgl/scene/module/TextureManager.h>
 #include <hgl/scene/ssbo/InstanceTransform.h>
-#include <hgl/vk/VKRenderTarget.h>
-#include <hgl/vk/VKTextureReadback.h>
-#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
-#include <hgl/vk/buffer/Buffer.h>
-#include <hgl/vk/Device.h>
+#include <hgl/render/vulkan/VKRenderTarget.h>
+#include <hgl/render/vulkan/VKTextureReadback.h>
+#include <hgl/render/vulkan/buffer/detail/BufferLifecycleAccess.h>
+#include <hgl/render/vulkan/buffer/Buffer.h>
+#include <hgl/render/vulkan/Device.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 #include <hgl/type/Smart.h>
@@ -27,7 +27,7 @@ using namespace hgl;
 using namespace hgl::app;
 using namespace hgl::ecs;
 using namespace hgl::scene;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 namespace
 {
@@ -135,7 +135,7 @@ int main()
 
     auto *gc = world ? world->Environment().GetGraphicsContext() : nullptr;
     auto *tex_mgr = gc ? gc->GetTextureManager() : nullptr;
-    vk::Texture2DArray *array = tex_mgr
+    ::hgl::render::vulkan::Texture2DArray *array = tex_mgr
         ? tex_mgr->CreateTexture2DArray(AnsiString("CardShadowProbeArray"), 4u, 4u, 2u, PF_RGBA8UN, 1u)
         : nullptr;
     TextureHandle array_handle = array ? tex_mgr->WrapTextureAsset(array) : TextureHandle{};
@@ -150,18 +150,18 @@ int main()
                                            static_cast<uint8_t>(layer == 0u ? 0u : 255u) };
                 texels.Add(pixel, 4);
             }
-        vk::Buffer *upload = app.GetDevice()->CreateSSBO(
+        ::hgl::render::vulkan::Buffer *upload = app.GetDevice()->CreateSSBO(
             AnsiString("CardShadowArrayUpload"),
             static_cast<VkDeviceSize>(texels.GetCount()), texels.GetData(),
-            vk::BufferAllocPolicy::Auto, vk::SharingMode::Exclusive,
-            vk::BufferUpdateClass::Default);
+            ::hgl::render::vulkan::BufferAllocPolicy::Auto, ::hgl::render::vulkan::SharingMode::Exclusive,
+            ::hgl::render::vulkan::BufferUpdateClass::Default);
         RectScope2ui scope;
         scope.Width = 4u;
         scope.Height = 4u;
         ok = Check(upload && tex_mgr->ChangeTexture2DArray(array, upload, scope, 0u, 2u),
                    "card texture upload failed") && ok;
         if (upload)
-            vk::BufferLifecycleAccess::Destroy(upload);
+            ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(upload);
     }
 
     uint32_t batch_index = UINT32_MAX;

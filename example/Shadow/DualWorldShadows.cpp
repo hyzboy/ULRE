@@ -30,8 +30,8 @@
 #include<hgl/app/AppExit.h>
 #include "../Shared/ExampleBoundedRun.h"
 #include<hgl/scene/asset/GeometryPreset.h>      // WorkObject / RunFramework
-#include<hgl/vk/VKRenderTarget.h>
-#include<hgl/vk/VKRenderTargetSwapchain.h>
+#include<hgl/render/vulkan/VKRenderTarget.h>
+#include<hgl/render/vulkan/VKRenderTargetSwapchain.h>
 #include<hgl/world/assembly/OffscreenWorld.h>
 #include<hgl/scene/module/GeometryManager.h>
 #include<hgl/scene/module/TextureManager.h>
@@ -64,7 +64,7 @@
 #include<cstdlib>
 using namespace hgl::app;
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 using namespace hgl::mtl;
 
 
@@ -532,7 +532,7 @@ public:
 
     void InstallIsolationHook()
     {
-        auto *rt = dynamic_cast<vk::SwapchainRenderTarget *>(
+        auto *rt = dynamic_cast<::hgl::render::vulkan::SwapchainRenderTarget *>(
             ecs_context ? ecs_context->Environment().GetRenderTarget() : nullptr);
         if (!rt)
         {

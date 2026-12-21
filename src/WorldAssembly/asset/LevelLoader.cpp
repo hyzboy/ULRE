@@ -1,5 +1,5 @@
 #include <hgl/world/assembly/LevelLoader.h>
-#include <hgl/vk/VkFwd.h>
+#include <hgl/render/vulkan/VkFwd.h>
 #include <hgl/scene/asset/LevelAssetRegistry.h>
 #include <hgl/scene/asset/GeometryAssetRegistry.h>
 #include <hgl/scene/asset/PrimitiveAssetRegistry.h>
@@ -14,7 +14,7 @@
 #include <hgl/scene/ssbo/MaterialDataRows.h>
 #include <hgl/filesystem/Path.h>
 #include <hgl/ecs/components/CameraComponent.h>
-#include <hgl/vk/VKRenderTarget.h>
+#include <hgl/render/vulkan/VKRenderTarget.h>
 #include <hgl/log/Log.h>
 #include <hgl/type/StrChar.h>
 #include <glm/gtc/quaternion.hpp>

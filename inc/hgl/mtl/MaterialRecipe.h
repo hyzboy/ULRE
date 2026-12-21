@@ -10,7 +10,7 @@
 #include <hgl/scene/ssbo/GlobalSSBOTypes.h>
 #include <hgl/render/contracts/VertexAttribDef.h>
 #include <hgl/render/contracts/TextureSamplerTypeDef.h>
-#include <hgl/vk/VK.h>
+#include <hgl/render/vulkan/VK.h>
 #include <hgl/mtl/GlslModule.h>
 #include <hgl/mtl/VertexNodeConfigResolver.h>
 #include <hgl/type/ValueArray.h>

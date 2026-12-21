@@ -5,12 +5,12 @@
 #include <hgl/ecs/support/pipeline/RenderPipelineBase.h>
 #include <hgl/ecs/support/line/LineBufferCommon.h>
 #include <hgl/common/RenderOptions.h>
-#include <hgl/vk/buffer/TypedArrayView.h>
+#include <hgl/render/vulkan/buffer/TypedArrayView.h>
 #include <hgl/mtl/PipelineConfig.h>
 #include <hgl/mtl/MeshShaderLimits.h>
 #include <hgl/type/ValueArray.h>
 #include <cstdint>
-#include <hgl/vk/VkFwd.h>
+#include <hgl/render/vulkan/VkFwd.h>
 
 namespace hgl::scene
 {
@@ -77,24 +77,24 @@ namespace hgl::ecs
         uint32_t     prepared_frame_    = UINT32_MAX;
 
         // ------- GPU resources (created in Initialize()) -------
-        vk::Device*    device_         = nullptr;
-        vk::ShaderProgram*        material_       = nullptr;
-        vk::Pipeline*        pipeline_       = nullptr;
-        vk::RenderPass*      pipeline_render_pass_ = nullptr;
+        ::hgl::render::vulkan::Device*    device_         = nullptr;
+        ::hgl::render::vulkan::ShaderProgram*        material_       = nullptr;
+        ::hgl::render::vulkan::Pipeline*        pipeline_       = nullptr;
+        ::hgl::render::vulkan::RenderPass*      pipeline_render_pass_ = nullptr;
 
         /// 管线的本体身份（由 `pipeline_render_pass_->HandleOfPipeline()` 取得）。
-        /// 绘制前据此登记 Read 用途：裸 `vk::Pipeline*` 在退休侧不可见。
+        /// 绘制前据此登记 Read 用途：裸 `::hgl::render::vulkan::Pipeline*` 在退休侧不可见。
         PipelineHandle          pipeline_handle_;
 
         /// EDS 1/2/3：管线不带渲染状态 ⇒ 建管线时的那份配置留在这里，绘制期下发
-        ///（见 `inc/hgl/vk/pipeline/VKPipeline.h`；`MakeLineMeshConfig()`：双面 + 深度 test/write）。
+        ///（见 `inc/hgl/render/vulkan/pipeline/VKPipeline.h`；`MakeLineMeshConfig()`：双面 + 深度 test/write）。
         ::hgl::mtl::MaterialPipelineConfig pipeline_config_{};
 
         // ------- Line buffer for one render-target frame slot -------
         struct LineBuffer
         {
-            using TransformIDAccessor = hgl::vk::TypedArrayView<hgl::vk::RawDataAccess<uint32_t>>;
-            using SizeAccessor        = hgl::vk::TypedArrayView<hgl::vk::RawDataAccess<hgl::math::Vector2f>>;
+            using TransformIDAccessor = hgl::render::vulkan::TypedArrayView<hgl::render::vulkan::RawDataAccess<uint32_t>>;
+            using SizeAccessor        = hgl::render::vulkan::TypedArrayView<hgl::render::vulkan::RawDataAccess<hgl::math::Vector2f>>;
 
             uint32_t line_count   = 0;
             uint32_t gpu_capacity = 0;   ///< current VertexAttribBuffer capacity in line-count
@@ -103,11 +103,11 @@ namespace hgl::ecs
             scene::Geometry*  geometry  = nullptr;
             scene::GeometryDataBuffer* data_buffer = nullptr;
             scene::GeometryDrawRange*  draw_range  = nullptr;
-            vk::ShaderProgram* material  = nullptr;   ///<SSBO 绑定用材质（LineRenderPipeline 设置）
-            vk::Buffer* mesh_draw_params = nullptr;  ///<mesh per-draw 参数表（row 0——单 draw 非实例化）
+            ::hgl::render::vulkan::ShaderProgram* material  = nullptr;   ///<SSBO 绑定用材质（LineRenderPipeline 设置）
+            ::hgl::render::vulkan::Buffer* mesh_draw_params = nullptr;  ///<mesh per-draw 参数表（row 0——单 draw 非实例化）
 
-            vk::TypedArrayView3f  va_pos;       ///< maps to vk::StagedBuffer for positions
-            vk::TypedArrayView1u8 va_color;     ///< maps to vk::StagedBuffer for color indices
+            ::hgl::render::vulkan::TypedArrayView3f  va_pos;       ///< maps to ::hgl::render::vulkan::StagedBuffer for positions
+            ::hgl::render::vulkan::TypedArrayView1u8 va_color;     ///< maps to ::hgl::render::vulkan::StagedBuffer for color indices
             TransformIDAccessor      va_transform; ///< per-vertex TransformID stream
             SizeAccessor             va_width;     ///< per-vertex width stream（Size 语义 R32_FLOAT）
 
@@ -122,7 +122,7 @@ namespace hgl::ecs
             int FlushRetired(uint64_t proven_completed, bool proof_all);
 
             bool EnsureCapacity(uint32_t needed,
-                                vk::Device*     dev,
+                                ::hgl::render::vulkan::Device*     dev,
                                 scene::BufferManager*    bm,
                                 uint32_t                 frame_serial,
                                 uint32_t                 frame_slot,
@@ -133,7 +133,7 @@ namespace hgl::ecs
                             float                       width,
                             float                       min_width,
                             uint32_t                    transform_index);
-            void Draw(vk::RenderCmdBuffer* cmd);
+            void Draw(::hgl::render::vulkan::RenderCmdBuffer* cmd);
         };
 
         // A slot may be reused only after its render target has waited for its previous submission.
@@ -145,7 +145,7 @@ namespace hgl::ecs
         LineCollectStats stats_;
         uint32_t total_line_count_ = 0;
         TransformAssignmentBuffer* bound_transform_buffer_ = nullptr;
-        vk::Buffer* bound_transform_data_buffer_ = nullptr;
+        ::hgl::render::vulkan::Buffer* bound_transform_data_buffer_ = nullptr;
 
     public:
         static const AnsiString kName;  ///< "Line"
@@ -163,7 +163,7 @@ namespace hgl::ecs
         void RunSort()        override {}   // Not used for lines
         void RunBuild()       override;
         void RunSync()        override {}   // Not used for lines
-        void Render(hgl::vk::RenderCmdBuffer* cmd) override;
+        void Render(hgl::render::vulkan::RenderCmdBuffer* cmd) override;
         void Shutdown()       override;
 
         // ---- Line-specific API ----

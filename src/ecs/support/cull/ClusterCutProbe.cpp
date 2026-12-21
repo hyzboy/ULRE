@@ -1,5 +1,5 @@
 #include<hgl/ecs/support/cull/ClusterCutProbe.h>
-#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
+#include <hgl/render/vulkan/buffer/detail/BufferLifecycleAccess.h>
 
 #include<hgl/ecs/support/cull/ClusterWorkItemGen.h>
 #include<hgl/ecs/support/cull/CullComputeUse.h>
@@ -16,12 +16,12 @@
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>
 #include<hgl/mtl/ShaderLibrarySource.h>
-#include<hgl/vk/Device.h>
-#include<hgl/vk/DeviceRuntimeState.h>
-#include<hgl/vk/Queue.h>
-#include<hgl/vk/buffer/Buffer.h>
-#include<hgl/vk/buffer/GPUBuffer.h>
-#include<hgl/vk/pipeline/VKComputePipeline.h>
+#include<hgl/render/vulkan/Device.h>
+#include<hgl/render/vulkan/DeviceRuntimeState.h>
+#include<hgl/render/vulkan/Queue.h>
+#include<hgl/render/vulkan/buffer/Buffer.h>
+#include<hgl/render/vulkan/buffer/GPUBuffer.h>
+#include<hgl/render/vulkan/pipeline/VKComputePipeline.h>
 
 #include <cmath>
 #include <cstring>
@@ -108,7 +108,7 @@ bool ClusterCutProbe::WaitPending(ClusterWorkItemGen *gen, uint64_t timeout_ns)
         pending_.cmd = nullptr;
     }
 
-    hgl::AutoDelete<vk::Queue> queue(pending_.queue);
+    hgl::AutoDelete<::hgl::render::vulkan::Queue> queue(pending_.queue);
     if (buffer_manager_)
     {
         buffer_manager_->ReleaseByHandle((pending_.work_item)->GetHandle(), (pending_.work_item)->GetBufferKind(), "cluster-cut");
@@ -123,15 +123,15 @@ bool ClusterCutProbe::WaitPending(ClusterWorkItemGen *gen, uint64_t timeout_ns)
     }
     else
     {
-        hgl::vk::BufferLifecycleAccess::Destroy(pending_.work_item);
-        hgl::vk::BufferLifecycleAccess::Destroy(pending_.meta);
-        hgl::vk::BufferLifecycleAccess::Destroy(pending_.group);
-        hgl::vk::BufferLifecycleAccess::Destroy(pending_.selected);
-        hgl::vk::BufferLifecycleAccess::Destroy(pending_.header);
-        hgl::vk::BufferLifecycleAccess::Destroy(pending_.nf);
-        hgl::vk::BufferLifecycleAccess::Destroy(pending_.diag);
-        hgl::vk::BufferLifecycleAccess::Destroy(pending_.l2w);
-        hgl::vk::BufferLifecycleAccess::Destroy(pending_.params);
+        hgl::render::vulkan::BufferLifecycleAccess::Destroy(pending_.work_item);
+        hgl::render::vulkan::BufferLifecycleAccess::Destroy(pending_.meta);
+        hgl::render::vulkan::BufferLifecycleAccess::Destroy(pending_.group);
+        hgl::render::vulkan::BufferLifecycleAccess::Destroy(pending_.selected);
+        hgl::render::vulkan::BufferLifecycleAccess::Destroy(pending_.header);
+        hgl::render::vulkan::BufferLifecycleAccess::Destroy(pending_.nf);
+        hgl::render::vulkan::BufferLifecycleAccess::Destroy(pending_.diag);
+        hgl::render::vulkan::BufferLifecycleAccess::Destroy(pending_.l2w);
+        hgl::render::vulkan::BufferLifecycleAccess::Destroy(pending_.params);
     }
     pending_ = PendingDispatch{};
     return true;
@@ -171,7 +171,7 @@ bool ClusterCutProbe::Init(scene::GraphicsContext *context)
         return false;
     }
 
-    auto make_pipeline = [shader_manager](const OSString &rel, const char *name) -> vk::ComputePipeline *
+    auto make_pipeline = [shader_manager](const OSString &rel, const char *name) -> ::hgl::render::vulkan::ComputePipeline *
     {
         AnsiString source;
         if (!::hgl::mtl::ReadShaderLibraryText(rel, source) || source.IsEmpty())
@@ -179,7 +179,7 @@ bool ClusterCutProbe::Init(scene::GraphicsContext *context)
             MLogErrorF(ECSCull,"[ClusterCutProbe] Init: 读不到着色器 {}", rel.c_str());
             return nullptr;
         }
-        vk::ComputePipeline *pipeline =
+        ::hgl::render::vulkan::ComputePipeline *pipeline =
             shader_manager->CreateComputePipeline(name, source, kProbePushBytes);
         if (!pipeline)
             MLogErrorF(ECSCull,"[ClusterCutProbe] Init: compute 管线创建失败（{}，见上面的编译诊断）", rel.c_str());
@@ -398,18 +398,18 @@ bool ClusterCutProbe::Dispatch(const ClusterCutProbeItem *items,
             return fail("派发网格超出设备 maxComputeWorkGroupCount");
     }
 
-    constexpr vk::BufferUsageFlags kUsage =
-        vk::BufferUsageFlagBits::eStorageBuffer | vk::BufferUsageFlagBits::eShaderDeviceAddress;
+    constexpr ::hgl::render::vulkan::BufferUsageFlags kUsage =
+        ::hgl::render::vulkan::BufferUsageFlagBits::eStorageBuffer | ::hgl::render::vulkan::BufferUsageFlagBits::eShaderDeviceAddress;
 
-    vk::Buffer *buf_work_item = nullptr;
-    vk::Buffer *buf_meta = nullptr;
-    vk::Buffer *buf_group = nullptr;
-    vk::Buffer *buf_selected = nullptr;
-    vk::Buffer *buf_header = nullptr;
-    vk::Buffer *buf_nf = nullptr;
-    vk::Buffer *buf_diag = nullptr;
-    vk::Buffer *buf_l2w = nullptr;
-    vk::Buffer *buf_params = nullptr;
+    ::hgl::render::vulkan::Buffer *buf_work_item = nullptr;
+    ::hgl::render::vulkan::Buffer *buf_meta = nullptr;
+    ::hgl::render::vulkan::Buffer *buf_group = nullptr;
+    ::hgl::render::vulkan::Buffer *buf_selected = nullptr;
+    ::hgl::render::vulkan::Buffer *buf_header = nullptr;
+    ::hgl::render::vulkan::Buffer *buf_nf = nullptr;
+    ::hgl::render::vulkan::Buffer *buf_diag = nullptr;
+    ::hgl::render::vulkan::Buffer *buf_l2w = nullptr;
+    ::hgl::render::vulkan::Buffer *buf_params = nullptr;
     BufferHandle h_work_item, h_meta, h_group, h_selected, h_header, h_nf, h_diag, h_l2w, h_params;
 
     auto cleanup = [&]()
@@ -428,15 +428,15 @@ bool ClusterCutProbe::Dispatch(const ClusterCutProbeItem *items,
         }
         else
         {
-            hgl::vk::BufferLifecycleAccess::Destroy(buf_work_item);
-            hgl::vk::BufferLifecycleAccess::Destroy(buf_meta);
-            hgl::vk::BufferLifecycleAccess::Destroy(buf_group);
-            hgl::vk::BufferLifecycleAccess::Destroy(buf_selected);
-            hgl::vk::BufferLifecycleAccess::Destroy(buf_header);
-            hgl::vk::BufferLifecycleAccess::Destroy(buf_nf);
-            hgl::vk::BufferLifecycleAccess::Destroy(buf_diag);
-            hgl::vk::BufferLifecycleAccess::Destroy(buf_l2w);
-            hgl::vk::BufferLifecycleAccess::Destroy(buf_params);
+            hgl::render::vulkan::BufferLifecycleAccess::Destroy(buf_work_item);
+            hgl::render::vulkan::BufferLifecycleAccess::Destroy(buf_meta);
+            hgl::render::vulkan::BufferLifecycleAccess::Destroy(buf_group);
+            hgl::render::vulkan::BufferLifecycleAccess::Destroy(buf_selected);
+            hgl::render::vulkan::BufferLifecycleAccess::Destroy(buf_header);
+            hgl::render::vulkan::BufferLifecycleAccess::Destroy(buf_nf);
+            hgl::render::vulkan::BufferLifecycleAccess::Destroy(buf_diag);
+            hgl::render::vulkan::BufferLifecycleAccess::Destroy(buf_l2w);
+            hgl::render::vulkan::BufferLifecycleAccess::Destroy(buf_params);
         }
     };
 
@@ -460,14 +460,14 @@ bool ClusterCutProbe::Dispatch(const ClusterCutProbeItem *items,
 
         buf_work_item = device->CreateBuffer(kUsage,
                                              sizeof(scene::ssbo::ClusterWorkItem) * item_count,
-                                             work_items.GetData(), vk::BufferAllocPolicy::CPUVisible);
+                                             work_items.GetData(), ::hgl::render::vulkan::BufferAllocPolicy::CPUVisible);
     }
     buf_selected = device->CreateBuffer(kUsage, sizeof(scene::ssbo::ClusterSelectedRow) * selected_capacity,
-                                        nullptr, vk::BufferAllocPolicy::CPUVisible);
+                                        nullptr, ::hgl::render::vulkan::BufferAllocPolicy::CPUVisible);
     buf_header = device->CreateBuffer(kUsage, sizeof(scene::ssbo::ClusterSelectionHeader),
-                                      &header, vk::BufferAllocPolicy::CPUVisible);
-    buf_nf = device->CreateBuffer(kUsage, nf_bytes, nf_init.GetData(), vk::BufferAllocPolicy::CPUVisible);
-    buf_diag = device->CreateBuffer(kUsage, sizeof(diag_init), diag_init, vk::BufferAllocPolicy::CPUVisible);
+                                      &header, ::hgl::render::vulkan::BufferAllocPolicy::CPUVisible);
+    buf_nf = device->CreateBuffer(kUsage, nf_bytes, nf_init.GetData(), ::hgl::render::vulkan::BufferAllocPolicy::CPUVisible);
+    buf_diag = device->CreateBuffer(kUsage, sizeof(diag_init), diag_init, ::hgl::render::vulkan::BufferAllocPolicy::CPUVisible);
 
     if ((!chain_mode && !buf_work_item) || !buf_selected || !buf_header || !buf_nf || !buf_diag)
     {
@@ -523,9 +523,9 @@ bool ClusterCutProbe::Dispatch(const ClusterCutProbeItem *items,
         // 探针本地口径（C3b-2）：自建单几何私有副本，基址恒 0
         const scene::ClusterGeometryData &c0 = *items[0].clusters;
         buf_meta = device->CreateBuffer(kUsage, sizeof(scene::ssbo::ClusterMetaRow) * max_cluster,
-                                        c0.metas.GetData(), vk::BufferAllocPolicy::CPUVisible);
+                                        c0.metas.GetData(), ::hgl::render::vulkan::BufferAllocPolicy::CPUVisible);
         buf_group = device->CreateBuffer(kUsage, sizeof(scene::ssbo::ClusterGroupRow) * max_group,
-                                         c0.groups.GetData(), vk::BufferAllocPolicy::CPUVisible);
+                                         c0.groups.GetData(), ::hgl::render::vulkan::BufferAllocPolicy::CPUVisible);
         if (!buf_meta || !buf_group)
         {
             cleanup();
@@ -548,7 +548,7 @@ bool ClusterCutProbe::Dispatch(const ClusterCutProbeItem *items,
         // 整表上传（含 base_row 之前的保留行）：GPU 只按 `base_row + instance_row` 取用，
         // 保留行让偏移量算错时立刻表现为「读到别的实例」而不是「读到 0 行」
         buf_l2w = device->CreateBuffer(kUsage, sizeof(float) * 16u * pool_.l2w_rows, pool_.l2w,
-                                       vk::BufferAllocPolicy::CPUVisible);
+                                       ::hgl::render::vulkan::BufferAllocPolicy::CPUVisible);
         if (buf_l2w)
         {
             h_l2w = buffer_manager_->RegisterDeviceBuffer(buf_l2w);
@@ -597,7 +597,7 @@ bool ClusterCutProbe::Dispatch(const ClusterCutProbeItem *items,
         pc.forward_z_bits = FloatBits(static_cast<float>(camera->forward[2]));
     }
 
-    buf_params = device->CreateBuffer(kUsage, sizeof(pc), &pc, vk::BufferAllocPolicy::CPUVisible);
+    buf_params = device->CreateBuffer(kUsage, sizeof(pc), &pc, ::hgl::render::vulkan::BufferAllocPolicy::CPUVisible);
     if (!buf_params)
     {
         cleanup();
@@ -617,7 +617,7 @@ bool ClusterCutProbe::Dispatch(const ClusterCutProbeItem *items,
     }
 
     // ── 记录 + 提交 + 等待 ──
-    vk::Queue *queue = device->CreateQueue("ClusterCutProbe.Queue", 1);
+    ::hgl::render::vulkan::Queue *queue = device->CreateQueue("ClusterCutProbe.Queue", 1);
     if (!queue)
     {
         cleanup();
@@ -627,8 +627,8 @@ bool ClusterCutProbe::Dispatch(const ClusterCutProbeItem *items,
     bool submitted = false;
     {
         // §83.4：探针自建引擎 compute 命令缓冲（AutoDelete 持有；保留路径 Finish 交 pending_）。
-        hgl::AutoDelete<vk::CommandBuffer> cb_holder(device->CreateComputeCommandBuffer("ClusterCutProbe.Cmd"));
-        vk::CommandBuffer *cb = cb_holder;
+        hgl::AutoDelete<::hgl::render::vulkan::CommandBuffer> cb_holder(device->CreateComputeCommandBuffer("ClusterCutProbe.Cmd"));
+        ::hgl::render::vulkan::CommandBuffer *cb = cb_holder;
         if (!cb)
         {
             delete queue;
@@ -654,7 +654,7 @@ bool ClusterCutProbe::Dispatch(const ClusterCutProbeItem *items,
 
         // R1-F：探针私有缓冲必须在任何管线/派发（含链式生成核）之前取得必需持有；
         // 任一失败则终止本命令缓冲，不提交半套结果。
-        auto record_probe_use = [&](const BufferHandle &handle, vk::ResourceUsage usage) -> bool
+        auto record_probe_use = [&](const BufferHandle &handle, ::hgl::render::vulkan::ResourceUsage usage) -> bool
         {
             if (RequireComputeUse(cb, buffer_manager_, handle, usage).Ok())
                 return true;
@@ -663,20 +663,20 @@ bool ClusterCutProbe::Dispatch(const ClusterCutProbeItem *items,
             cleanup();
             return false;
         };
-        if (!record_probe_use(h_selected, vk::ResourceUsage::Write)
-            || !record_probe_use(h_header, vk::ResourceUsage::Write)
-            || !record_probe_use(h_nf, vk::ResourceUsage::Write)
-            || !record_probe_use(h_diag, vk::ResourceUsage::Write)
-            || !record_probe_use(h_params, vk::ResourceUsage::Read)
-            || !record_probe_use(h_l2w, vk::ResourceUsage::Read)
-            || !record_probe_use(h_meta, vk::ResourceUsage::Read)
-            || !record_probe_use(h_group, vk::ResourceUsage::Read))
+        if (!record_probe_use(h_selected, ::hgl::render::vulkan::ResourceUsage::Write)
+            || !record_probe_use(h_header, ::hgl::render::vulkan::ResourceUsage::Write)
+            || !record_probe_use(h_nf, ::hgl::render::vulkan::ResourceUsage::Write)
+            || !record_probe_use(h_diag, ::hgl::render::vulkan::ResourceUsage::Write)
+            || !record_probe_use(h_params, ::hgl::render::vulkan::ResourceUsage::Read)
+            || !record_probe_use(h_l2w, ::hgl::render::vulkan::ResourceUsage::Read)
+            || !record_probe_use(h_meta, ::hgl::render::vulkan::ResourceUsage::Read)
+            || !record_probe_use(h_group, ::hgl::render::vulkan::ResourceUsage::Read))
             return fail("探针资源用途登记失败");
         if (!chain_mode && h_work_item.IsValid()
-            && !record_probe_use(h_work_item, vk::ResourceUsage::Read))
+            && !record_probe_use(h_work_item, ::hgl::render::vulkan::ResourceUsage::Read))
             return fail("探针资源用途登记失败");
         if (!chain_mode && !h_work_item.IsValid())
-            (void)RecordComputeUse(cb, buffer_manager_, h_work_item, vk::ResourceUsage::Read);
+            (void)RecordComputeUse(cb, buffer_manager_, h_work_item, ::hgl::render::vulkan::ResourceUsage::Read);
 
         // 网格 x 维取批内最大 group / cluster 数；各项靠自己的 group_count/cluster_count 收敛
         // §4.2h：链式模式下先录生成核派发，再一道 compute 屏障，消费者才允许读发射表；
@@ -748,7 +748,7 @@ bool ClusterCutProbe::Dispatch(const ClusterCutProbeItem *items,
 
         // §83.4：两条路径都走 wrapper 提交并取四态结果。链式由生成核帧槽持 token；
         // 非链式探针自持 token（pending_.token）。
-        const vk::SubmitResult sr = chain_mode
+        const ::hgl::render::vulkan::SubmitResult sr = chain_mode
             ? chain->gen->StreamSubmit(chain->slot, *queue, cb, nullptr, 0, nullptr, 0)
             : queue->SubmitDetailed(cb, nullptr, 0, nullptr, 0);
         submitted = sr.IsSubmitted();

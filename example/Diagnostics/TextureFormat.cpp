@@ -1,11 +1,11 @@
 #include<iostream>
 #include<iomanip>
-#include<hgl/vk/VK.h>
-#include<hgl/vk/Device.h>
-#include<hgl/vk/Instance.h>
+#include<hgl/render/vulkan/VK.h>
+#include<hgl/render/vulkan/Device.h>
+#include<hgl/render/vulkan/Instance.h>
 #include<hgl/type/Smart.h>
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 using namespace hgl::mtl;
 
 

@@ -6,12 +6,12 @@
 #include <hgl/scene/ssbo/ClusterSelectionRows.h>
 #include <hgl/scene/ssbo/ClusterWorkItem.h>
 #include <hgl/type/ValueArray.h>
-#include <hgl/vk/VK.h>
-#include <hgl/vk/VKSubmissionToken.h>
+#include <hgl/render/vulkan/VK.h>
+#include <hgl/render/vulkan/VKSubmissionToken.h>
 #include <hgl/core/ResourceHandle.h>
 
 #include <cstdint>
-#include <hgl/vk/VkFwd.h>
+#include <hgl/render/vulkan/VkFwd.h>
 
 namespace hgl::scene
 {
@@ -252,16 +252,16 @@ namespace hgl::ecs
     private:
         struct PendingDispatch
         {
-            vk::Queue *queue = nullptr;
-            vk::Buffer *work_item = nullptr;
-            vk::Buffer *meta = nullptr;
-            vk::Buffer *group = nullptr;
-            vk::Buffer *selected = nullptr;
-            vk::Buffer *header = nullptr;
-            vk::Buffer *nf = nullptr;
-            vk::Buffer *diag = nullptr;
-            vk::Buffer *l2w = nullptr;
-            vk::Buffer *params = nullptr;
+            ::hgl::render::vulkan::Queue *queue = nullptr;
+            ::hgl::render::vulkan::Buffer *work_item = nullptr;
+            ::hgl::render::vulkan::Buffer *meta = nullptr;
+            ::hgl::render::vulkan::Buffer *group = nullptr;
+            ::hgl::render::vulkan::Buffer *selected = nullptr;
+            ::hgl::render::vulkan::Buffer *header = nullptr;
+            ::hgl::render::vulkan::Buffer *nf = nullptr;
+            ::hgl::render::vulkan::Buffer *diag = nullptr;
+            ::hgl::render::vulkan::Buffer *l2w = nullptr;
+            ::hgl::render::vulkan::Buffer *params = nullptr;
             BufferHandle work_item_handle;
             BufferHandle meta_handle;
             BufferHandle group_handle;
@@ -271,8 +271,8 @@ namespace hgl::ecs
             BufferHandle diag_handle;
             BufferHandle l2w_handle;
             BufferHandle params_handle;
-            vk::CommandBuffer *cmd = nullptr;   ///< owning：探针自建引擎 compute CB（§83.4）
-            vk::GpuSubmissionToken token;         ///< 本次提交凭据（等待失败保留路径据此收敛）
+            ::hgl::render::vulkan::CommandBuffer *cmd = nullptr;   ///< owning：探针自建引擎 compute CB（§83.4）
+            ::hgl::render::vulkan::GpuSubmissionToken token;         ///< 本次提交凭据（等待失败保留路径据此收敛）
             uint32_t slot = 0;
             bool chain = false;
         };
@@ -318,12 +318,12 @@ namespace hgl::ecs
 
         scene::GraphicsContext *context_ = nullptr;
         scene::BufferManager *buffer_manager_ = nullptr;
-        vk::ComputePipeline *pipeline_ = nullptr;         ///< cluster_cut.comp
-        vk::ComputePipeline *pipeline_nf_ = nullptr;      ///< cluster_group_nf.comp
-        vk::ComputePipeline *pipeline_closure_ = nullptr; ///< cluster_closure.comp
+        ::hgl::render::vulkan::ComputePipeline *pipeline_ = nullptr;         ///< cluster_cut.comp
+        ::hgl::render::vulkan::ComputePipeline *pipeline_nf_ = nullptr;      ///< cluster_group_nf.comp
+        ::hgl::render::vulkan::ComputePipeline *pipeline_closure_ = nullptr; ///< cluster_closure.comp
 
         /// 三核的本体身份（建管线时由 `HandleOfComputePipeline` 取得）：
-        /// 派发前据此登记 Read 用途，裸 `vk::ComputePipeline*` 在退休侧不可见。
+        /// 派发前据此登记 Read 用途，裸 `::hgl::render::vulkan::ComputePipeline*` 在退休侧不可见。
         PipelineHandle pipeline_handle_;
         PipelineHandle pipeline_nf_handle_;
         PipelineHandle pipeline_closure_handle_;

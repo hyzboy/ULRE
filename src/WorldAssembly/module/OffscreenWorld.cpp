@@ -1,14 +1,14 @@
 #include<hgl/world/assembly/OffscreenWorld.h>
-#include <hgl/vk/VkFwd.h>
+#include <hgl/render/vulkan/VkFwd.h>
 #include<hgl/scene/core/GraphicsContext.h>
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/scene/module/GeometryManager.h>
 #include<hgl/scene/asset/GeometryAssetRegistry.h>
 #include<hgl/scene/asset/TextureURI.h>
 #include<hgl/ecs/core/Context.h>
-#include<hgl/vk/Device.h>
-#include<hgl/vk/VKRenderTarget.h>
-#include<hgl/vk/VKTexture.h>
+#include<hgl/render/vulkan/Device.h>
+#include<hgl/render/vulkan/VKRenderTarget.h>
+#include<hgl/render/vulkan/VKTexture.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>
 #include<hgl/utf.h>
@@ -75,11 +75,11 @@ namespace hgl::world
         //    未达终态就不释放 world_，让整棵依赖树保活并可重试。
         if(world_)
         {
-            const vk::DeviceCloseReport report = world_->Close();
+            const ::hgl::render::vulkan::DeviceCloseReport report = world_->Close();
             if(!report.IsTerminalSuccess())
             {
                 io_reason = AnsiString("world close not terminal at stage ")
-                    + AnsiString(vk::DeviceCloseStageName(report.stage))
+                    + AnsiString(::hgl::render::vulkan::DeviceCloseStageName(report.stage))
                     + ": " + report.reason;
                 return false;
             }
@@ -89,7 +89,7 @@ namespace hgl::world
 
         // Close above proves device quiescence. The shared managers must not
         // retain this target's queue after the target destroys it.
-        vk::Queue *queue = rt_ ? rt_->GetQueue() : nullptr;
+        ::hgl::render::vulkan::Queue *queue = rt_ ? rt_->GetQueue() : nullptr;
         if(queue && gc_)
         {
             if(auto *textures = gc_->GetTextureManager())
@@ -126,7 +126,7 @@ namespace hgl::world
         if(main_world_)
             render_context_ = main_world_->Environment().GetRenderContext();
 
-        vk::Device *device = gc->GetDevice();
+        ::hgl::render::vulkan::Device *device = gc->GetDevice();
         scene::RenderTargetManager *rtm = gc->GetRenderTargetManager();
 
         if(!device || !rtm)
@@ -192,7 +192,7 @@ namespace hgl::world
         if(desc.register_camera_system)
             camera_system_ = world_->EnsureCameraSystem();
 
-        vk::IRenderTarget *rt = rt_.get();
+        ::hgl::render::vulkan::IRenderTarget *rt = rt_.get();
 
         if(rt_system_)
         {
@@ -320,7 +320,7 @@ namespace hgl::world
         pending_frames_ = 0;
 
         // RT 重建后视口信息随之变化，需重新接线相机与收集系统
-        vk::IRenderTarget *rt = rt_.get();
+        ::hgl::render::vulkan::IRenderTarget *rt = rt_.get();
 
         if(rt_system_)
             rt_system_->SetRenderTarget(rt);
@@ -342,12 +342,12 @@ namespace hgl::world
         // 不会外泄到主世界。
     }
 
-    vk::Texture2D *OffscreenWorld::GetColorTexture(const uint32_t index)const
+    ::hgl::render::vulkan::Texture2D *OffscreenWorld::GetColorTexture(const uint32_t index)const
     {
         return rt_ ? rt_->GetColorTexture(static_cast<int>(index)) : nullptr;
     }
 
-    vk::Texture2D *OffscreenWorld::GetDepthTexture()const
+    ::hgl::render::vulkan::Texture2D *OffscreenWorld::GetDepthTexture()const
     {
         return rt_ ? rt_->GetDepthTexture() : nullptr;
     }

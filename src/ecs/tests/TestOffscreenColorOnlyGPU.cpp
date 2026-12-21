@@ -9,8 +9,8 @@
 #include <hgl/scene/module/TextureManager.h>
 #include <hgl/scene/module/GeometryManager.h>
 #include <hgl/scene/asset/GeometryAssetRegistry.h>
-#include <hgl/vk/VKRenderTarget.h>
-#include <hgl/vk/VKTextureReadback.h>
+#include <hgl/render/vulkan/VKRenderTarget.h>
+#include <hgl/render/vulkan/VKTextureReadback.h>
 #include <hgl/world/assembly/OffscreenWorld.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
@@ -20,7 +20,7 @@ using namespace hgl;
 using namespace hgl::app;
 using namespace hgl::ecs;
 using namespace hgl::scene;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 using namespace hgl::world;
 
 namespace
@@ -166,7 +166,7 @@ int main()
                    "application failed to prove quiescence") && ok;
         if (offscreen)
         {
-            vk::Queue *target_queue = offscreen->GetRenderTarget()->GetQueue();
+            ::hgl::render::vulkan::Queue *target_queue = offscreen->GetRenderTarget()->GetQueue();
             AnsiString reason;
             if (!offscreen->DestroyDependents(reason))
             {

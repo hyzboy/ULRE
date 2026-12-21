@@ -34,7 +34,7 @@ namespace hgl::ecs
         return context ? context->PipelineRegistry().Get(ParticleRenderPipeline::kName) : nullptr;
     }
 
-    void ParticleRenderSystem::OnRender(RenderPipelineBase *pipeline, hgl::vk::RenderCmdBuffer *cmd)
+    void ParticleRenderSystem::OnRender(RenderPipelineBase *pipeline, hgl::render::vulkan::RenderCmdBuffer *cmd)
     {
         if(pipeline && cmd)
             pipeline->Render(cmd);

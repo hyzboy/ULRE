@@ -4,8 +4,8 @@
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/systems/render/frame/RenderSystemCore.h>
 #include<hgl/ecs/support/storage/FrameProfiler.h>
-#include<hgl/vk/VKRenderTarget.h>
-#include<hgl/vk/Device.h>
+#include<hgl/render/vulkan/VKRenderTarget.h>
+#include<hgl/render/vulkan/Device.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>
 #include<hgl/debug/DebugChannel.h>
@@ -28,7 +28,7 @@ namespace hgl
                 float delta_time = 0.0f;
             };
 
-            bool RecordPhaseGraph(vk::RenderCmdBuffer *,void *user_data)
+            bool RecordPhaseGraph(::hgl::render::vulkan::RenderCmdBuffer *,void *user_data)
             {
                 auto *record = static_cast<PhaseGraphRecordContext *>(user_data);
                 if(!record || !record->context || !record->graph)

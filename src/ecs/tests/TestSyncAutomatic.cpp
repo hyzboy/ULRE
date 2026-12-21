@@ -1,11 +1,11 @@
-#include<hgl/vk/SyncPlan.h>
+#include<hgl/render/vulkan/SyncPlan.h>
 #include<hgl/log/Log.h>
 using namespace hgl::render;
 
 namespace
 {
     using namespace hgl::scene;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
     constexpr VkPipelineStageFlags2 kCompute  = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
     constexpr VkPipelineStageFlags2 kFragment = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
@@ -73,7 +73,7 @@ using namespace hgl::vk;
 int main()
 {
     using namespace hgl::scene;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
     // ── 1. swapchain 首帧：UNDEFINED 初态 → 仅 layout 依赖，src 为 NONE ──
     //    对应 SetupScheduledTarget 对 swapchain 传 initial_layout=UNDEFINED。

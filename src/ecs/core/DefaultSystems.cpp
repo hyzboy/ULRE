@@ -71,7 +71,7 @@
 #include <hgl/ecs/systems/render/buffer/ViewUBOCommitSystem.h>
 #include <hgl/ecs/systems/render/buffer/RenderSceneUBOSystem.h>
 #include <hgl/scene/render/RenderContext.h>
-#include <hgl/vk/VKRenderTarget.h>
+#include <hgl/render/vulkan/VKRenderTarget.h>
 
 namespace
 {
@@ -89,7 +89,7 @@ namespace
         return system;
     }
 
-    bool InstallPrimitiveGroup(hgl::ecs::ECSContext* ctx, hgl::vk::IRenderTarget* /*default_rt*/)
+    bool InstallPrimitiveGroup(hgl::ecs::ECSContext* ctx, hgl::render::vulkan::IRenderTarget* /*default_rt*/)
     {
         if (!ctx)
             return false;
@@ -165,7 +165,7 @@ namespace
         return true;
     }
 
-    bool InstallTextGroup(hgl::ecs::ECSContext* ctx, hgl::vk::IRenderTarget* /*default_rt*/)
+    bool InstallTextGroup(hgl::ecs::ECSContext* ctx, hgl::render::vulkan::IRenderTarget* /*default_rt*/)
     {
         if (!ctx)
             return false;
@@ -186,7 +186,7 @@ namespace
     }
 
 
-    bool InstallLineGroup(hgl::ecs::ECSContext* ctx, hgl::vk::IRenderTarget* /*default_rt*/)
+    bool InstallLineGroup(hgl::ecs::ECSContext* ctx, hgl::render::vulkan::IRenderTarget* /*default_rt*/)
     {
         if (!ctx)
             return false;
@@ -227,7 +227,7 @@ namespace
         return true;
     }
 
-    bool InstallHierarchy2DGroup(hgl::ecs::ECSContext* ctx, hgl::vk::IRenderTarget* /*default_rt*/)
+    bool InstallHierarchy2DGroup(hgl::ecs::ECSContext* ctx, hgl::render::vulkan::IRenderTarget* /*default_rt*/)
     {
         if (!ctx)
             return false;
@@ -269,7 +269,7 @@ namespace
 
 namespace hgl::ecs
 {
-    void EnsureCoreEcsSystems(ECSContext *ctx, vk::IRenderTarget *default_rt)
+    void EnsureCoreEcsSystems(ECSContext *ctx, ::hgl::render::vulkan::IRenderTarget *default_rt)
     {
         if (!ctx)
             return;
@@ -373,7 +373,7 @@ namespace hgl::ecs
         EnsureSystem<ecs::SplineMeshRenderSystem>(ctx);
     }
 
-    bool EnsureSystemGroupSystems(ECSContext *ctx, SystemGroupID group, vk::IRenderTarget *default_rt)
+    bool EnsureSystemGroupSystems(ECSContext *ctx, SystemGroupID group, ::hgl::render::vulkan::IRenderTarget *default_rt)
     {
         if (!ctx || group == SystemGroupID::None)
             return false;
@@ -393,7 +393,7 @@ namespace hgl::ecs
         return true;
     }
 
-    DefaultEcsSystems RegisterDefaultEcsSystems(ECSContext *ctx, vk::IRenderTarget *default_rt)
+    DefaultEcsSystems RegisterDefaultEcsSystems(ECSContext *ctx, ::hgl::render::vulkan::IRenderTarget *default_rt)
     {
         DefaultEcsSystems systems;
         if (!ctx)

@@ -110,8 +110,10 @@ option(ULRE_ENABLE_DEBUG_VIEW "Build the DebugView offscreen debug rendering fea
 
 if(ULRE_ENABLE_DEBUG_BRIDGE)
     add_compile_definitions(ULRE_ENABLE_DEBUG_BRIDGE=1)
+    set(ULRE_DEBUG_BRIDGE_TARGET ULRE.Render.DebugBridge)
 else()
     add_compile_definitions(ULRE_ENABLE_DEBUG_BRIDGE=0)
+    set(ULRE_DEBUG_BRIDGE_TARGET "")
 endif()
 
 if(ULRE_ENABLE_PROFILING)
@@ -142,7 +144,8 @@ SET(ULRE_RUNTIME
             ULRE.Render.Contracts
             ULRE.Work
             ULRE.ECS
-            ULRE.Vulkan
+            ULRE.Render.Vulkan
+            ${ULRE_DEBUG_BRIDGE_TARGET}
             ULRE.ShaderRuntimeContract
             ULRE.ShaderMaterialData
             ULRE.ShaderCompiler
@@ -218,7 +221,7 @@ add_library(ULRE::Engine ALIAS ULRE_Engine)
 
 # nlohmann_json 的导入目标须在主树之前于根作用域创建（CONFIG 导入目标默认目录作用域，
 # CMUtil 子目录内 find_package 创建的目标对 src/ 兄弟目录不可见）。
-# Debug Bridge（ULRE.Vulkan）与 TestDebugBridgeLifecycle 经 CMUtil JsonTool 使用它，
+# Debug Bridge（ULRE.Render.Vulkan）与 TestDebugBridgeLifecycle 经 CMUtil JsonTool 使用它，
 # 具体链接声明见下方 toml11 块之后的「显式认领」段。
 if(ULRE_ENABLE_DEBUG_BRIDGE)
     find_package(nlohmann_json CONFIG REQUIRED)
@@ -251,23 +254,21 @@ target_link_libraries(ULRE.SceneGraph         PRIVATE toml11::toml11)
 # 的解析/序列化实现），其对 nlohmann_json 的链接声明是 PRIVATE。但 JsonTool.h 的接口
 # 仍暴露 nlohmann::json 类型，下面这些目标**自己就在用** JsonTool，与上面 toml11 同理，
 # 必须显式认领这条依赖，不能靠 CMUtil 的 PRIVATE 链接「蹭」到头文件路径：
-#   · ULRE.Vulkan              DebugBridgeProtocol.h / DebugBridgeServer.cpp /
+#   · ULRE.Render.Vulkan              DebugBridgeProtocol.h / DebugBridgeServer.cpp /
 #                              FrameDebugger.cpp（需要 CM_UTIL_SUPPORT_JSON=ON，默认开启）
 #   · TestDebugBridgeLifecycle 直接包含 DebugBridgeProtocol.h（见 src/ecs/CMakeLists.txt）
 # find_package(nlohmann_json) 已在 add_subdirectory(src) 之前完成（见上方）。
 if(ULRE_ENABLE_DEBUG_BRIDGE)
-    # DebugBridgeServer.cpp 直接调用 ECS Core（诊断/剖析）与 CMUtil JsonTool；
-    # 只链接 ULRE.Vulkan 的轻量测试也必须能解析这些符号，因此显式声明 PRIVATE 依赖
-    # （静态库的 PRIVATE 依赖会以 LINK_ONLY 传播到最终可执行文件，不污染公共头）。
-    target_link_libraries(ULRE.Vulkan PRIVATE
+    # FrameDebugger/RenderHealthLedger 使用 CMUtil JsonTool；ECS 侧桥接已移至
+    # ULRE.Render.DebugBridge，不再反向链接 ULRE.ECS.Core。
+    target_link_libraries(ULRE.Render.Vulkan PRIVATE
         nlohmann_json::nlohmann_json
-        CMUtil
-        ULRE.ECS.Core)
+        CMUtil)
 endif()
 
 # 消费 inc/hgl/asset/generated/*.gen.h 的核心库必须在代码生成之后编译；
 # 其它 target（示例、工具、测试）通过链接这些库获得同样的顺序保证。
-ulre_codegen_bind(ULRE.SceneGraph ULRE.ECS.Core ULRE.ECS.Render ULRE.Work ULRE.Vulkan ULRE.InlineGeometry
+ulre_codegen_bind(ULRE.SceneGraph ULRE.ECS.Core ULRE.ECS.Render ULRE.Work ULRE.Render.Vulkan ULRE.InlineGeometry
                   ULRE.WorldAssembly
                   ULRE.ShaderMaterialData ULRE.ShaderRuntimeContract)
 

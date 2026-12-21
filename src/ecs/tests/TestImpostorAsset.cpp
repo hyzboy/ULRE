@@ -13,7 +13,7 @@
 #include<hgl/serialize/TomlCodec.h>
 #include<hgl/type/ValueArray.h>
 #include<hgl/util/hash/Hash.h>
-#include<hgl/vk/Format.h>
+#include<hgl/render/vulkan/Format.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/Logger.h>
 #include<cstdio>
@@ -250,7 +250,7 @@ namespace
         header.pixel_format.bits[1] = 8u;
         header.pixel_format.bits[2] = 8u;
         header.pixel_format.bits[3] = 8u;
-        header.pixel_format.datatype = static_cast<uint8_t>(hgl::vk::VulkanBaseType::UNORM);
+        header.pixel_format.datatype = static_cast<uint8_t>(hgl::render::vulkan::VulkanBaseType::UNORM);
         uint64_t total_pixels = 0u;
         uint32_t mw = width, mh = height;
         for (uint32_t level = 0u; level < mipmaps; ++level)

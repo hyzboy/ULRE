@@ -1,13 +1,13 @@
 #include<hgl/ecs/support/pipeline/RenderResource.h>
 #include<hgl/scene/asset/TextureAsset.h>
-#include<hgl/vk/VKTexture.h>
+#include<hgl/render/vulkan/VKTexture.h>
 #include<hgl/utf.h>
 
 #include<hgl/mtl/MtlIncludes.h>
 
 namespace hgl::ecs
 {
-    std::string BuildTextureResourceId(const vk::Texture *texture)
+    std::string BuildTextureResourceId(const ::hgl::render::vulkan::Texture *texture)
     {
         if (!texture)
             return {};

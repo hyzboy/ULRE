@@ -18,9 +18,9 @@
 #include<hgl/scene/module/ShaderProgramManager.h>
 #include<hgl/mtl/ShaderLibrarySource.h>
 #include<hgl/scene/module/BufferManager.h>
-#include<hgl/vk/Device.h>
-#include<hgl/vk/CommandBuffer.h>
-#include<hgl/vk/buffer/Buffer.h>
+#include<hgl/render/vulkan/Device.h>
+#include<hgl/render/vulkan/CommandBuffer.h>
+#include<hgl/render/vulkan/buffer/Buffer.h>
 #include<hgl/ecs/support/transform/TransformDataStorage.h>
 #include<hgl/type/ValueArray.h>
 #include<hgl/log/Log.h>
@@ -31,7 +31,7 @@
 #include<vector>
 using namespace hgl::app;
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 using namespace hgl::mtl;
 
 
@@ -74,7 +74,7 @@ class ComputeTransformHierarchyApp: public WorkObject
 
     ComputePipeline *compute_pipeline = nullptr;
     ComputeCmdBuffer *compute_cmd     = nullptr;
-    hgl::vk::Queue      *compute_queue   = nullptr;
+    hgl::render::vulkan::Queue      *compute_queue   = nullptr;
 
     uint32_t total_node_count = 0;
 

@@ -6,7 +6,7 @@
 也能跑。
 
 三处事实必须同时相等，任一处单独改动都要让测试失败：
-  · 引擎：src/Vulkan/ResourceTelemetryJson.cpp 的 k*Fields[] 与实际发射的键；
+  · 引擎：src/Render/Vulkan/ResourceTelemetryJson.cpp 的 k*Fields[] 与实际发射的键；
   · 工具：resource_telemetry.CONTRACTS 与 mcp_server.TOOLS 的声明；
   · 文档：doc/resource-handle-tool-contract.md 的映射表（人读的那一份）。
 

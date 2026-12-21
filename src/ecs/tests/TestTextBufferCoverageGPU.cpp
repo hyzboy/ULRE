@@ -27,14 +27,14 @@
 #include <hgl/world/assembly/OffscreenWorld.h>
 #include <hgl/math/Projection.h>
 #include <hgl/color/Color4ub.h>
-#include <hgl/vk/Device.h>
-#include <hgl/vk/VKRenderTarget.h>
+#include <hgl/render/vulkan/Device.h>
+#include <hgl/render/vulkan/VKRenderTarget.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 #include <hgl/type/String.h>
 using namespace hgl::app;
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 
 

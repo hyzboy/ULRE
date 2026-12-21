@@ -1,49 +1,49 @@
-#include<hgl/vk/FrameDebugger.h>
-#include<hgl/vk/DebugCaptureQueue.h>
-#include<hgl/vk/RenderHealthLedger.h>
-#include<hgl/vk/VKRenderTarget.h>
+#include<hgl/render/vulkan/FrameDebugger.h>
+#include<hgl/render/vulkan/DebugCaptureQueue.h>
+#include<hgl/render/vulkan/RenderHealthLedger.h>
+#include<hgl/render/vulkan/VKRenderTarget.h>
 #include<hgl/graph/CameraInfo.h>
 #include<hgl/log/Log.h>
 #include<hgl/time/Time.h>
 #include<cstring>
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 
 
 namespace
 {
-    class EmptyTarget final : public hgl::vk::IRenderTarget
+    class EmptyTarget final : public hgl::render::vulkan::IRenderTarget
     {
     public:
         EmptyTarget():IRenderTarget(nullptr,VkExtent2D{1,1}){}
         uint32_t GetColorCount() override { return 1; }
         bool hasDepth() override { return false; }
-        hgl::vk::Framebuffer *GetFramebuffer() override { return nullptr; }
-        hgl::vk::RenderPass *GetRenderPass() override { return nullptr; }
-        hgl::vk::Texture2D *GetColorTexture(int) override { return nullptr; }
-        hgl::vk::Texture2D *GetDepthTexture() override { return nullptr; }
-        hgl::vk::Queue *GetQueue() override { return nullptr; }
-        hgl::vk::RenderCmdBuffer *GetRenderCmdBuffer() override { return nullptr; }
-        bool Submit(const hgl::vk::SemaphoreSubmit *,uint32_t) override { return false; }
+        hgl::render::vulkan::Framebuffer *GetFramebuffer() override { return nullptr; }
+        hgl::render::vulkan::RenderPass *GetRenderPass() override { return nullptr; }
+        hgl::render::vulkan::Texture2D *GetColorTexture(int) override { return nullptr; }
+        hgl::render::vulkan::Texture2D *GetDepthTexture() override { return nullptr; }
+        hgl::render::vulkan::Queue *GetQueue() override { return nullptr; }
+        hgl::render::vulkan::RenderCmdBuffer *GetRenderCmdBuffer() override { return nullptr; }
+        bool Submit(const hgl::render::vulkan::SemaphoreSubmit *,uint32_t) override { return false; }
         bool WaitQueue() override { return false; }
         bool WaitFence() override { return false; }
-        hgl::vk::RenderCmdBuffer *BeginRender() override { return nullptr; }
+        hgl::render::vulkan::RenderCmdBuffer *BeginRender() override { return nullptr; }
         void EndRender() override {}
     };
 }
 
 int main()
 {
-    using hgl::vk::FrameDebugger;
-    using hgl::vk::RenderHealthLedger;
+    using hgl::render::vulkan::FrameDebugger;
+    using hgl::render::vulkan::RenderHealthLedger;
 
     RenderHealthLedger::Clear();
     const hgl::AnsiString health_unavailable=RenderHealthLedger::GetStatusJSON();
     if(!::strstr(health_unavailable.c_str(),"\"coverage\":\"unavailable\"")
        || !::strstr(health_unavailable.c_str(),"no_registered_production_alert_producer"))
         return 9;
-    RenderHealthLedger::Add(hgl::vk::RenderHealthSeverity::Warning,
+    RenderHealthLedger::Add(hgl::render::vulkan::RenderHealthSeverity::Warning,
                             "Texture\"Manager","missing\\texture");
     const hgl::AnsiString escaped=RenderHealthLedger::GetStatusJSON();
     if(!::strstr(escaped.c_str(),"Texture\\\"Manager")
@@ -85,7 +85,7 @@ int main()
         GLogError(u8"Latest failure did not identify the new capture");
         return 1;
     }
-    using hgl::vk::DebugCaptureQueue;
+    using hgl::render::vulkan::DebugCaptureQueue;
     if(!DebugCaptureQueue::SupportsFormat(VK_FORMAT_R8G8B8A8_UNORM,DebugCaptureQueue::Attachment::Color)
        || !DebugCaptureQueue::SupportsFormat(VK_FORMAT_R32G32B32A32_UINT,DebugCaptureQueue::Attachment::Color)
        || !DebugCaptureQueue::SupportsFormat(VK_FORMAT_D32_SFLOAT,DebugCaptureQueue::Attachment::Depth)

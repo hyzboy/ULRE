@@ -1,7 +1,7 @@
-#include <hgl/vk/VKQueryBudget.h>
+#include <hgl/render/vulkan/VKQueryBudget.h>
 #include <hgl/log/Log.h>
 
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 namespace
 {

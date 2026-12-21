@@ -24,7 +24,7 @@
  */
 
 #include<hgl/scene/render/RenderTargetDesc.h>
-#include <hgl/vk/VkFwd.h>
+#include <hgl/render/vulkan/VkFwd.h>
 #include<hgl/scene/module/RenderTargetManager.h>
 #include<hgl/scene/render/RenderContext.h>
 #include<hgl/ecs/core/Context.h>
@@ -162,9 +162,9 @@ namespace hgl::world
 
     public: // 访问
 
-        vk::IRenderTarget * GetRenderTarget ()const{return rt_.get();}
-        vk::Texture2D *     GetColorTexture (const uint32_t index = 0)const;
-        vk::Texture2D *     GetDepthTexture ()const;
+        ::hgl::render::vulkan::IRenderTarget * GetRenderTarget ()const{return rt_.get();}
+        ::hgl::render::vulkan::Texture2D *     GetColorTexture (const uint32_t index = 0)const;
+        ::hgl::render::vulkan::Texture2D *     GetDepthTexture ()const;
 
         ecs::ECSContext *                       GetWorld        ()const{return world_.get();}
         std::shared_ptr<ecs::CameraSystem>      GetCameraSystem ()const{return camera_system_;}

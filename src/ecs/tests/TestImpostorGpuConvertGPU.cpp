@@ -7,11 +7,11 @@
 #include<hgl/filesystem/FileSystem.h>
 #include<hgl/filesystem/Filename.h>
 #include<hgl/scene/module/TextureManager.h>
-#include<hgl/vk/Device.h>
-#include<hgl/vk/Format.h>
-#include<hgl/vk/VKTexture.h>
-#include<hgl/vk/VKTextureCreateInfo.h>
-#include<hgl/vk/VKTextureReadback.h>
+#include<hgl/render/vulkan/Device.h>
+#include<hgl/render/vulkan/Format.h>
+#include<hgl/render/vulkan/VKTexture.h>
+#include<hgl/render/vulkan/VKTextureCreateInfo.h>
+#include<hgl/render/vulkan/VKTextureReadback.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/Logger.h>
 #include<hgl/type/Smart.h>
@@ -24,7 +24,7 @@ using namespace hgl;
 using namespace hgl::app;
 using namespace hgl::scene;
 using namespace hgl::scene::impostor;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 namespace
 {
@@ -96,14 +96,14 @@ namespace
         return mode == ImpostorMaterialMode::PBRSurface;
     }
 
-    vk::Texture2DArray *CreateTestArray(TextureManager *tm,
+    ::hgl::render::vulkan::Texture2DArray *CreateTestArray(TextureManager *tm,
                                         const uint32_t width,
                                         const uint32_t height,
                                         const uint32_t layers,
                                         const VkFormat format,
                                         const char *name)
     {
-        AutoDelete<vk::TextureCreateInfo> tci(new vk::TextureCreateInfo(format));
+        AutoDelete<::hgl::render::vulkan::TextureCreateInfo> tci(new ::hgl::render::vulkan::TextureCreateInfo(format));
         if (!tm || !tci)
             return nullptr;
         tci->extent.width = width;
@@ -187,7 +187,7 @@ namespace
     {
         bool ok = true;
         TextureManager *tm = gc ? gc->GetTextureManager() : nullptr;
-        vk::Device *device = gc ? gc->GetDevice() : nullptr;
+        ::hgl::render::vulkan::Device *device = gc ? gc->GetDevice() : nullptr;
         ok = Check(tm && device, "graphics resources") && ok;
         if (!ok)
             return false;
@@ -214,7 +214,7 @@ namespace
         {
             if (!IsRequiredChannel(mode, depth, channels[i]))
                 continue;
-            vk::Texture2DArray *array = CreateTestArray(
+            ::hgl::render::vulkan::Texture2DArray *array = CreateTestArray(
                 tm, spec.width, spec.height, 2u, fmt, GetImpostorChannelName(channels[i]));
             ok = Check(array != nullptr, "create test output array") && ok;
             if (!ok)
@@ -235,7 +235,7 @@ namespace
         {
             if (!IsRequiredChannel(mode, depth, channels[i]))
                 continue;
-            vk::Texture2DArray *array = channel_owner->channels[i];
+            ::hgl::render::vulkan::Texture2DArray *array = channel_owner->channels[i];
             ValueArray<uint8_t> pixels;
             TextureReadbackInfo info;
             ok = Check(ReadbackTexture(device, array, pixels, &info),
@@ -290,7 +290,7 @@ namespace
         ok = Check(snapshot && snapshot->IsValid(), "RGB5A1 snapshot valid") && ok;
         if (snapshot)
         {
-            vk::Texture2DArray *shaded = snapshot->GetChannelTexture(ImpostorChannel::ShadedColor);
+            ::hgl::render::vulkan::Texture2DArray *shaded = snapshot->GetChannelTexture(ImpostorChannel::ShadedColor);
             ok = Check(shaded && shaded->GetFormat() == PF_RGB5A1
                     && shaded->GetWidth() == 32u && shaded->GetHeight() == 32u
                     && shaded->GetLayer() == 2u, "RGB5A1 snapshot format/layout") && ok;
@@ -410,7 +410,7 @@ namespace
             {
                 for (ImpostorChannel ch : channels)
                 {
-                    vk::Texture2DArray *tex = readback_owner->GetChannelTexture(ch);
+                    ::hgl::render::vulkan::Texture2DArray *tex = readback_owner->GetChannelTexture(ch);
                     const ImpostorChannelImage *cpu = capture.GetChannel(ch, 0u);
                     ValueArray<uint8_t> pixels;
                     TextureReadbackInfo rb_info;

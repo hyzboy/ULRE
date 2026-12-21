@@ -6,20 +6,20 @@
 #include<hgl/scene/core/BufferLifecycleBook.h>
 #include<hgl/scene/core/CredentialRetireBook.h>
 #include<hgl/core/ResourceHolderRights.h>
-#include<hgl/vk/ResourceUseIndex.h>
-#include<hgl/vk/GeometryBufferAllocator.h>
-#include<hgl/vk/ResourceRetirementRing.h>
-#include<hgl/vk/Device.h>
-#include<hgl/vk/buffer/BufferOwner.h>
-#include<hgl/vk/buffer/BufferAccess.h>
-#include<hgl/vk/buffer/Buffer.h>
-#include<hgl/vk/buffer/VertexAttribBuffer.h>
-#include<hgl/vk/buffer/IndexBuffer.h>
+#include<hgl/render/vulkan/ResourceUseIndex.h>
+#include<hgl/render/vulkan/GeometryBufferAllocator.h>
+#include<hgl/render/vulkan/ResourceRetirementRing.h>
+#include<hgl/render/vulkan/Device.h>
+#include<hgl/render/vulkan/buffer/BufferOwner.h>
+#include<hgl/render/vulkan/buffer/BufferAccess.h>
+#include<hgl/render/vulkan/buffer/Buffer.h>
+#include<hgl/render/vulkan/buffer/VertexAttribBuffer.h>
+#include<hgl/render/vulkan/buffer/IndexBuffer.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>
 #include<source_location>
 
-#include<hgl/vk/VkFwd.h>
+#include<hgl/render/vulkan/VkFwd.h>
 
 namespace hgl::scene{
 
@@ -27,7 +27,7 @@ namespace hgl::scene{
 struct BufferManagerTestAccess;
 
 /// IBO 退休环：与句柄表同一对 Tag/Payload，直接绑上下文的值成员，无需适配层。
-using BufferRetireRing = vk::ResourceRetirementRing<BufferTag, vk::BufferOwner>;
+using BufferRetireRing = ::hgl::render::vulkan::ResourceRetirementRing<BufferTag, ::hgl::render::vulkan::BufferOwner>;
 
 /**
  * 释放请求的管理侧结论。
@@ -43,14 +43,14 @@ enum class BufferReleaseStatus : uint8
     Failed,         ///< 什么都没变：责任仍在调用方（未登记/无权威/重试仍可能成功）
 };
 
-GRAPH_MODULE_CLASS(BufferManager), public vk::GeometryBufferAllocator
+GRAPH_MODULE_CLASS(BufferManager), public ::hgl::render::vulkan::GeometryBufferAllocator
 {
 private:
 
     /// Buffer 句柄表。**非拥有**：寿命归 `GraphicsContext` 的值成员，本模块只是
     /// 唯一的创建/释放操作方。模块在 `ContributorRetireResources` 阶段即被销毁，
     /// 表若随模块析构就会在准入关闭之前落进违约兜底。为空 ⇒ IBO 创建一律失败。
-    vk::BufferSlotMap *buffer_slots = nullptr;
+    ::hgl::render::vulkan::BufferSlotMap *buffer_slots = nullptr;
 
     /// IBO 退休环。**非拥有**：与句柄表一样归 `GraphicsContext` 的值成员。
     /// 为空 ⇒ 带凭据的退休与静默点释放一律失败（fail-closed，绝不裸 delete）。
@@ -71,7 +71,7 @@ private:
     BufferLifecycleBook *buffer_lifecycle = nullptr;
 
     /// 测试/无设备注入的用途索引（**非拥有**）。为空时从设备属性取生产索引。
-    vk::ResourceUseIndex *buffer_use_index = nullptr;
+    ::hgl::render::vulkan::ResourceUseIndex *buffer_use_index = nullptr;
 
     /**
      * 设备属性的寿命令牌：模块在构造时（设备仍存活）取得。
@@ -80,14 +80,14 @@ private:
      * 「取指针」与「加引用」之间关闭时，那段窗口没有任何寿命保证。持有令牌后，
      * `AcquireUseIndex()` 读到的控制块指针在整个模块寿命内都有效。
      */
-    mutable vk::DeviceRuntimeLease dev_attr_lifetime;
+    mutable ::hgl::render::vulkan::DeviceRuntimeLease dev_attr_lifetime;
 
     /// 测试专用：替代设备级静默事实位（生产始终读 `Device::IsQuiesceProven()`）。
     bool quiesce_proven_for_testing = false;
     bool quiesce_override_active    = false;
 
     /// 本轮泵动的真实提交凭据（只在 `PumpBufferRetirement`/`RetireXXX` 期间有效）。
-    vk::GpuSubmissionToken pump_token;
+    ::hgl::render::vulkan::GpuSubmissionToken pump_token;
     bool               has_pump_token = false;
 
     /**
@@ -122,13 +122,13 @@ private:
     bool IsQuiesceProven();
 
     /// 统一释放入口：受理意图 → 立即泵一轮 → 按身份是否失效判定结论。
-    BufferReleaseStatus RequestBufferRetirement(BufferHandle handle, vk::BufferKind expected_kind,
+    BufferReleaseStatus RequestBufferRetirement(BufferHandle handle, ::hgl::render::vulkan::BufferKind expected_kind,
                                                 const char *reason);
 
     /// 带真实凭据的退休：同样先受理意图，再由统一执行器在当前帧凭据下推进。
     BufferRetireRing::RetireResult RetireWithCredential(BufferHandle handle,
-                                                        vk::BufferKind expected_kind,
-                                                        const vk::GpuSubmissionToken &token,
+                                                        ::hgl::render::vulkan::BufferKind expected_kind,
+                                                        const ::hgl::render::vulkan::GpuSubmissionToken &token,
                                                         const char *reason);
 
     /// 兼容旧路径（未在生命周期簿登记的载荷）：保持接线前的静默门控语义。
@@ -143,11 +143,11 @@ private:
         WrongKind,
     };
 
-    PayloadCheck InspectPayload(BufferHandle handle, vk::BufferKind expected_kind,
-                                vk::BufferOwner **out_payload) const;
+    PayloadCheck InspectPayload(BufferHandle handle, ::hgl::render::vulkan::BufferKind expected_kind,
+                                ::hgl::render::vulkan::BufferOwner **out_payload) const;
 
     /// 先预留记录容量、提交后立即登记；失败 ⇒ 回滚且不交付句柄。
-    BufferHandle CommitManagedRegistration(vk::BufferOwner *payload);
+    BufferHandle CommitManagedRegistration(::hgl::render::vulkan::BufferOwner *payload);
 
     static uint32 LiveSharesThunk(void *owner, BufferHandle handle);
     static BufferLifecycleExecute ExecuteRetireThunk(void *owner, BufferHandle handle, void *user);
@@ -181,20 +181,20 @@ public: //Release
 
     /// 通用句柄释放入口：受理退休意图。`Accepted` ⇒ 责任已移交，调用方不得再次请求；
     /// `Failed` ⇒ 一字未改，责任仍在调用方（可重试）。
-    BufferReleaseStatus ReleaseByHandle(BufferHandle handle, vk::BufferKind expected_kind,
+    BufferReleaseStatus ReleaseByHandle(BufferHandle handle, ::hgl::render::vulkan::BufferKind expected_kind,
                                         const char *reason = nullptr);
 
 private:
 
     /// 裸指针释放入口：仅保留给管理器内部与测试访问器。
     /// 业务层必须使用 `ReleaseByHandle`（句柄是唯一可判定的身份）。
-    BufferReleaseStatus Release(vk::BufferOwner *buf);
+    BufferReleaseStatus Release(::hgl::render::vulkan::BufferOwner *buf);
 
 public:
 
     /// 由 `GraphicsContext` 在模块创建后挂接句柄表（表归上下文所有）。
-    void SetBufferSlots(vk::BufferSlotMap *slots) { buffer_slots = slots; }
-    vk::BufferSlotMap *GetBufferSlots() const { return buffer_slots; }
+    void SetBufferSlots(::hgl::render::vulkan::BufferSlotMap *slots) { buffer_slots = slots; }
+    ::hgl::render::vulkan::BufferSlotMap *GetBufferSlots() const { return buffer_slots; }
 
     /// 由 `GraphicsContext` 挂接退休环（环归上下文所有，寿命短于句柄表）。
     void SetBufferRetireRing(BufferRetireRing *ring) { buffer_retire_ring = ring; }
@@ -222,13 +222,13 @@ public:
     BufferLifecycleBook *GetBufferLifecycle() const { return buffer_lifecycle; }
 
     /// 测试注入：无设备时提供用途索引；生产为空并自动取设备索引。
-    void SetBufferUseIndexForTesting(vk::ResourceUseIndex *index) { buffer_use_index = index; }
+    void SetBufferUseIndexForTesting(::hgl::render::vulkan::ResourceUseIndex *index) { buffer_use_index = index; }
 
     /**
      * 当前用途索引的访问租约（C03）。无设备且未注入 ⇒ 空租约，退休侧据此
      * 保守等待。调用方不得跨调用保存 `Get()` 返回的指针。
      */
-    vk::ResourceUseIndexAccess AcquireBufferUseIndex() const;
+    ::hgl::render::vulkan::ResourceUseIndexAccess AcquireBufferUseIndex() const;
 
     /**
      * 管理侧证据访问（退休专用）。
@@ -236,7 +236,7 @@ public:
      * 与 `AcquireBufferUseIndex` 的区别：外部准入关闭后仍可用，用于身份闭入、
      * 查询与 `Forget`。仍计入索引在飞访问，控制块销毁前必须归还。
      */
-    vk::ResourceUseIndexAccess AcquireBufferUseIndexForRetirement() const;
+    ::hgl::render::vulkan::ResourceUseIndexAccess AcquireBufferUseIndexForRetirement() const;
 
     /// 本模块是否接过用途索引（设备或注入）。未接线才允许 `Unindexed`。
     bool HasUseIndexWiring() const;
@@ -262,7 +262,7 @@ public:
     bool CloseUseAdmission(BufferHandle handle);
 
     /// 诊断/测试：按本体身份汇合用途证据（不改变任何状态）。
-    vk::UseIndexVerdict QueryBufferUseEvidence(BufferHandle handle, vk::UseIndexReport &out) const;
+    ::hgl::render::vulkan::UseIndexVerdict QueryBufferUseEvidence(BufferHandle handle, ::hgl::render::vulkan::UseIndexReport &out) const;
 
     /// 测试专用：显式设定「设备级静默已证明」事实位。生产代码不得调用。
     void SetQuiesceProvenForTesting(const bool proven)
@@ -290,33 +290,33 @@ public:
     /// 该身份是否仍有在世份额（全局退休的准入判据）。未挂注册表 ⇒ false。
     bool HasLiveBufferShares(BufferHandle handle) const;
 
-    // ── GeometryBufferAllocator（下层契约；见 inc/hgl/vk/GeometryBufferAllocator.h）──
+    // ── GeometryBufferAllocator（下层契约；见 inc/hgl/render/vulkan/GeometryBufferAllocator.h）──
     // 方法名刻意与既有 CreateVertexAttribBuffer/CreateIndexBuffer/Release 区分：本类同时继承 GraphModule
     // 与契约，同名会让 `this->X()` 产生重载歧义。实现全部转发到既有入口，语义不变。
 
-    vk::Device * GetAllocatorDevice() override { return GetDevice(); }
+    ::hgl::render::vulkan::Device * GetAllocatorDevice() override { return GetDevice(); }
 
-    vk::VertexAttribBuffer * CreateAllocatorVertexAttribBuffer(VkFormat format, uint32_t vertex_count,
+    ::hgl::render::vulkan::VertexAttribBuffer * CreateAllocatorVertexAttribBuffer(VkFormat format, uint32_t vertex_count,
                              const std::source_location &loc) override
-    { return CreateVertexAttribBuffer(format, vertex_count, nullptr, vk::SharingMode::Exclusive, loc); }
+    { return CreateVertexAttribBuffer(format, vertex_count, nullptr, ::hgl::render::vulkan::SharingMode::Exclusive, loc); }
 
-    BufferHandle CreateAllocatorIndexBuffer(vk::IndexType index_type, uint32_t index_count, const void *data,
+    BufferHandle CreateAllocatorIndexBuffer(::hgl::render::vulkan::IndexType index_type, uint32_t index_count, const void *data,
                                     const std::source_location &loc) override
-    { return CreateIndexBuffer(index_type, index_count, data, vk::SharingMode::Exclusive, loc); }
+    { return CreateIndexBuffer(index_type, index_count, data, ::hgl::render::vulkan::SharingMode::Exclusive, loc); }
 
-    vk::VertexAttribBuffer * CreateAllocatorNamedVertexAttribBuffer(const AnsiString &name, VkFormat format, uint32_t vertex_count,
-                                  const void *data, vk::BufferAllocPolicy policy,
+    ::hgl::render::vulkan::VertexAttribBuffer * CreateAllocatorNamedVertexAttribBuffer(const AnsiString &name, VkFormat format, uint32_t vertex_count,
+                                  const void *data, ::hgl::render::vulkan::BufferAllocPolicy policy,
                                   const std::source_location &loc) override
-    { return CreateVertexAttribBuffer(vk::ObjectNameBuilder(name), format, vertex_count, data, policy, vk::SharingMode::Exclusive, loc); }
+    { return CreateVertexAttribBuffer(::hgl::render::vulkan::ObjectNameBuilder(name), format, vertex_count, data, policy, ::hgl::render::vulkan::SharingMode::Exclusive, loc); }
 
-    vk::BufferBorrow BorrowAllocatorIndexBuffer(BufferHandle handle) override { return BorrowIBO(handle); }
+    ::hgl::render::vulkan::BufferBorrow BorrowAllocatorIndexBuffer(BufferHandle handle) override { return BorrowIBO(handle); }
 
     /// true = 责任已移交（Released/Accepted），调用方可以放弃句柄；
     /// false = 一字未改，句柄仍由调用方承担（不得静默丢弃）。
     bool ReleaseAllocatorIndexBuffer(BufferHandle handle) override
     { return ReleaseIBO(handle) != BufferReleaseStatus::Failed; }
 
-    void ReleaseAllocatedBuffer(vk::BufferOwner *buffer) override
+    void ReleaseAllocatedBuffer(::hgl::render::vulkan::BufferOwner *buffer) override
     {
         if (buffer) Release(buffer);
     }
@@ -372,15 +372,15 @@ public:
 
 public: // VertexAttribBuffer/VAO
 
-    vk::VertexAttribBuffer *CreateVertexAttribBuffer(VkFormat format, uint32_t count, const void *data, vk::BufferAllocPolicy policy, vk::SharingMode sm = vk::SharingMode::Exclusive, const std::source_location &loc = std::source_location::current());
-    vk::VertexAttribBuffer *CreateVertexAttribBuffer(const vk::ObjectNameBuilder &name, VkFormat format, uint32_t count, const void *data, vk::BufferAllocPolicy policy, vk::SharingMode sm = vk::SharingMode::Exclusive, const std::source_location &loc = std::source_location::current());
-    vk::VertexAttribBuffer *CreateVertexAttribBuffer(VkFormat format, uint32_t count, const void *data, vk::SharingMode sm = vk::SharingMode::Exclusive, const std::source_location &loc = std::source_location::current()) { return CreateVertexAttribBuffer(format, count, data, vk::BufferAllocPolicy::Auto, sm, loc); }
-    vk::VertexAttribBuffer *CreateVertexAttribBuffer(VkFormat format, uint32_t count, vk::SharingMode sm = vk::SharingMode::Exclusive, const std::source_location &loc = std::source_location::current()) { return CreateVertexAttribBuffer(format, count, nullptr, vk::BufferAllocPolicy::Auto, sm, loc); }
+    ::hgl::render::vulkan::VertexAttribBuffer *CreateVertexAttribBuffer(VkFormat format, uint32_t count, const void *data, ::hgl::render::vulkan::BufferAllocPolicy policy, ::hgl::render::vulkan::SharingMode sm = ::hgl::render::vulkan::SharingMode::Exclusive, const std::source_location &loc = std::source_location::current());
+    ::hgl::render::vulkan::VertexAttribBuffer *CreateVertexAttribBuffer(const ::hgl::render::vulkan::ObjectNameBuilder &name, VkFormat format, uint32_t count, const void *data, ::hgl::render::vulkan::BufferAllocPolicy policy, ::hgl::render::vulkan::SharingMode sm = ::hgl::render::vulkan::SharingMode::Exclusive, const std::source_location &loc = std::source_location::current());
+    ::hgl::render::vulkan::VertexAttribBuffer *CreateVertexAttribBuffer(VkFormat format, uint32_t count, const void *data, ::hgl::render::vulkan::SharingMode sm = ::hgl::render::vulkan::SharingMode::Exclusive, const std::source_location &loc = std::source_location::current()) { return CreateVertexAttribBuffer(format, count, data, ::hgl::render::vulkan::BufferAllocPolicy::Auto, sm, loc); }
+    ::hgl::render::vulkan::VertexAttribBuffer *CreateVertexAttribBuffer(VkFormat format, uint32_t count, ::hgl::render::vulkan::SharingMode sm = ::hgl::render::vulkan::SharingMode::Exclusive, const std::source_location &loc = std::source_location::current()) { return CreateVertexAttribBuffer(format, count, nullptr, ::hgl::render::vulkan::BufferAllocPolicy::Auto, sm, loc); }
 
 public: // Buffer creation methods
 
-    #define BUFFER_MANAGER_CREATE_FUNC(name)  vk::Buffer *Create##name(const AnsiString &buf_name, VkDeviceSize size, void *data, vk::SharingMode sm = vk::SharingMode::Exclusive, const std::source_location &loc = std::source_location::current());   \
-                                              vk::Buffer *Create##name(const AnsiString &buf_name, VkDeviceSize size, vk::SharingMode sm = vk::SharingMode::Exclusive, const std::source_location &loc = std::source_location::current()) { return Create##name(buf_name, size, nullptr, sm, loc); }
+    #define BUFFER_MANAGER_CREATE_FUNC(name)  ::hgl::render::vulkan::Buffer *Create##name(const AnsiString &buf_name, VkDeviceSize size, void *data, ::hgl::render::vulkan::SharingMode sm = ::hgl::render::vulkan::SharingMode::Exclusive, const std::source_location &loc = std::source_location::current());   \
+                                              ::hgl::render::vulkan::Buffer *Create##name(const AnsiString &buf_name, VkDeviceSize size, ::hgl::render::vulkan::SharingMode sm = ::hgl::render::vulkan::SharingMode::Exclusive, const std::source_location &loc = std::source_location::current()) { return Create##name(buf_name, size, nullptr, sm, loc); }
 
     BUFFER_MANAGER_CREATE_FUNC(UBO)
     BUFFER_MANAGER_CREATE_FUNC(SSBO)
@@ -400,19 +400,19 @@ public: // Index Buffer creation（句柄入口）
      * 旧的裸指针 `CreateIndexBuffer` 家族与 `CreateIndexBuffer8/16/32` 便捷重载已随本次改造删除
      * （后三者要么零调用者，要么走 `IndexBuffer::IsSupport` 明确拒绝的 U8/U16）。
      */
-    BufferHandle CreateIndexBuffer(const vk::ObjectNameBuilder &name, vk::IndexType index_type, uint32_t count, const void *data, vk::BufferAllocPolicy policy, vk::SharingMode sm = vk::SharingMode::Exclusive, const std::source_location &loc = std::source_location::current());
-    BufferHandle CreateIndexBuffer(vk::IndexType index_type, uint32_t count, const void *data, vk::BufferAllocPolicy policy, vk::SharingMode sm = vk::SharingMode::Exclusive, const std::source_location &loc = std::source_location::current());
-    BufferHandle CreateIndexBuffer(vk::IndexType index_type, uint32_t count, const void *data, vk::SharingMode sm = vk::SharingMode::Exclusive, const std::source_location &loc = std::source_location::current()) { return CreateIndexBuffer(index_type, count, data, vk::BufferAllocPolicy::Auto, sm, loc); }
-    BufferHandle CreateIndexBuffer(vk::IndexType index_type, uint32_t count, vk::SharingMode sm = vk::SharingMode::Exclusive, const std::source_location &loc = std::source_location::current()) { return CreateIndexBuffer(index_type, count, nullptr, sm, loc); }
+    BufferHandle CreateIndexBuffer(const ::hgl::render::vulkan::ObjectNameBuilder &name, ::hgl::render::vulkan::IndexType index_type, uint32_t count, const void *data, ::hgl::render::vulkan::BufferAllocPolicy policy, ::hgl::render::vulkan::SharingMode sm = ::hgl::render::vulkan::SharingMode::Exclusive, const std::source_location &loc = std::source_location::current());
+    BufferHandle CreateIndexBuffer(::hgl::render::vulkan::IndexType index_type, uint32_t count, const void *data, ::hgl::render::vulkan::BufferAllocPolicy policy, ::hgl::render::vulkan::SharingMode sm = ::hgl::render::vulkan::SharingMode::Exclusive, const std::source_location &loc = std::source_location::current());
+    BufferHandle CreateIndexBuffer(::hgl::render::vulkan::IndexType index_type, uint32_t count, const void *data, ::hgl::render::vulkan::SharingMode sm = ::hgl::render::vulkan::SharingMode::Exclusive, const std::source_location &loc = std::source_location::current()) { return CreateIndexBuffer(index_type, count, data, ::hgl::render::vulkan::BufferAllocPolicy::Auto, sm, loc); }
+    BufferHandle CreateIndexBuffer(::hgl::render::vulkan::IndexType index_type, uint32_t count, ::hgl::render::vulkan::SharingMode sm = ::hgl::render::vulkan::SharingMode::Exclusive, const std::source_location &loc = std::source_location::current()) { return CreateIndexBuffer(index_type, count, nullptr, sm, loc); }
 
     /// 取带租约的 IBO 借用（RAII）。句柄失效 / 载荷不是 IBO ⇒ 空借用。
-    vk::BufferBorrow BorrowIBO(BufferHandle handle);
+    ::hgl::render::vulkan::BufferBorrow BorrowIBO(BufferHandle handle);
 
     // 无租约窥探入口 `ResolveIBO` 已删除：它零调用者，却是 buffer_slots 上唯一
     // 会累加 GetUnleasedPeekCount() 的生产入口。取 IBO 一律走 BorrowIBO（带租约）。
 
     /// 由 IBO 反查句柄；不在表中返回无效句柄。
-    BufferHandle HandleOfIBO(const vk::IndexBuffer *buf) const;
+    BufferHandle HandleOfIBO(const ::hgl::render::vulkan::IndexBuffer *buf) const;
 
     /**
      * 无凭据释放入口。
@@ -433,7 +433,7 @@ public: // Index Buffer creation（句柄入口）
      * 无凭据 / 凭据不属于已登记队列 / 容量不足 ⇒ 拒绝且什么都没变，可重试。
      */
     BufferRetireRing::RetireResult RetireIBO(BufferHandle handle,
-                                             const vk::GpuSubmissionToken &token,
+                                             const ::hgl::render::vulkan::GpuSubmissionToken &token,
                                              const char *reason = nullptr);
 
     /**
@@ -444,11 +444,11 @@ public: // Index Buffer creation（句柄入口）
      *
      * @return 本次物理销毁条数（不是受理条数）
      */
-    uint32 PumpBufferRetirement(const vk::GpuSubmissionToken *token,
-                                const vk::SubmissionCompletionOracle *oracle);
+    uint32 PumpBufferRetirement(const ::hgl::render::vulkan::GpuSubmissionToken *token,
+                                const ::hgl::render::vulkan::SubmissionCompletionOracle *oracle);
 
     /// 兼容入口：无凭据泵（关闭期/模块析构使用）。
-    uint32 PumpIBORetirement(const vk::SubmissionCompletionOracle *oracle)
+    uint32 PumpIBORetirement(const ::hgl::render::vulkan::SubmissionCompletionOracle *oracle)
     { return PumpBufferRetirement(nullptr, oracle); }
 
     /// 仍在等 GPU 完成证明的退休记录数（本环来源）。
@@ -471,30 +471,30 @@ public: // Index Buffer creation（句柄入口）
 public: // VertexAttribBuffer 句柄入口（与 IBO 共用同一张表和同一个退休环）
 
     /// 取带租约的 VertexAttribBuffer 借用（RAII）。句柄失效 / 载荷不是 VertexAttribBuffer ⇒ 空借用。
-    vk::BufferBorrow BorrowVertexAttribBuffer(BufferHandle handle);
+    ::hgl::render::vulkan::BufferBorrow BorrowVertexAttribBuffer(BufferHandle handle);
 
     /// 释放 VertexAttribBuffer（语义同 ReleaseIBO：受理意图优先，证据不足时保持 Accepted）。
     BufferReleaseStatus ReleaseVertexAttribBuffer(BufferHandle handle);
 
     /// 带提交凭据的 VertexAttribBuffer 退休（语义同 RetireIBO）。
     BufferRetireRing::RetireResult RetireVertexAttribBuffer(BufferHandle handle,
-                                             const vk::GpuSubmissionToken &token,
+                                             const ::hgl::render::vulkan::GpuSubmissionToken &token,
                                              const char *reason = nullptr);
 
 public: // Buffer（UBO/SSBO/INBO）句柄入口（与 IBO/VertexAttribBuffer 共用同一张表和同一个退休环）
 
     /// 取带租约的 Buffer 借用（RAII）。句柄失效 / 载荷不是 Device ⇒ 空借用。
-    vk::BufferBorrow BorrowDeviceBuffer(BufferHandle handle);
+    ::hgl::render::vulkan::BufferBorrow BorrowDeviceBuffer(BufferHandle handle);
 
     /// R1：只读诊断当前受管载荷的 BufferKind（不产生借用/租约）。失效或非受管返回 false。
-    bool QueryBufferKind(BufferHandle handle, vk::BufferKind &out_kind) const;
+    bool QueryBufferKind(BufferHandle handle, ::hgl::render::vulkan::BufferKind &out_kind) const;
 
     /// 释放 Buffer（语义同 ReleaseIBO：受理意图优先，证据不足时保持 Accepted）。
     BufferReleaseStatus ReleaseDeviceBuffer(BufferHandle handle);
 
     /// 带提交凭据的 Buffer 退休（语义同 RetireIBO）。
     BufferRetireRing::RetireResult RetireDeviceBuffer(BufferHandle handle,
-                                                      const vk::GpuSubmissionToken &token,
+                                                      const ::hgl::render::vulkan::GpuSubmissionToken &token,
                                                       const char *reason = nullptr);
 
     /**
@@ -507,11 +507,11 @@ public: // Buffer（UBO/SSBO/INBO）句柄入口（与 IBO/VertexAttribBuffer �
      */
 
     /// 铸出 BDA 自校验值。借用失败或设备不支持 BDA 时返回空值（Resolve()==0）。
-    vk::BufferAddress       GetDeviceBufferAddress(BufferHandle handle);
+    ::hgl::render::vulkan::BufferAddress       GetDeviceBufferAddress(BufferHandle handle);
 
     /// 铸出映射窗口自校验值。借用失败时返回空值（Resolve()==nullptr）。
     /// 映射本身持续到 UnmapDeviceBuffer；令牌保证销毁后 Resolve() 立刻失效。
-    vk::MappedWindow        MapDeviceBuffer(BufferHandle handle, VkDeviceSize start, VkDeviceSize size);
+    ::hgl::render::vulkan::MappedWindow        MapDeviceBuffer(BufferHandle handle, VkDeviceSize start, VkDeviceSize size);
 
     /// 解除映射。借用失败时静默无操作（缓冲已死，映射随销毁自动失效）。
     void                UnmapDeviceBuffer(BufferHandle handle);
@@ -524,19 +524,19 @@ public: // Buffer（UBO/SSBO/INBO）句柄入口（与 IBO/VertexAttribBuffer �
     VkBuffer            GetDeviceVkBuffer(BufferHandle handle);
 
     /// 16B 对齐校验版 BDA（buffer_reference_align=16 承诺）。
-    vk::BufferAddress       GetDeviceBufferAddressAligned16(BufferHandle handle);
+    ::hgl::render::vulkan::BufferAddress       GetDeviceBufferAddressAligned16(BufferHandle handle);
 
 public: // Indirect 家族门控访问（BufferKind::Indirect 类型守卫）
 
     /// 借用 Indirect 缓冲。类型不匹配或句柄失效返回空借用。
-    vk::BufferBorrow        BorrowIndirectBuffer(BufferHandle handle);
+    ::hgl::render::vulkan::BufferBorrow        BorrowIndirectBuffer(BufferHandle handle);
 
     /// 门控 VkBuffer 取值（供 FillBuffer / barrier / ReadbackBuffer）。
     /// 借用失败返回 VK_NULL_HANDLE；调用方不得缓存返回值跨帧。
     VkBuffer            GetIndirectVkBuffer(BufferHandle handle);
 
     /// 16B 对齐 BDA（Indirect 缓冲同样承诺 buffer_reference_align=16）。
-    vk::BufferAddress       GetIndirectBufferAddressAligned16(BufferHandle handle);
+    ::hgl::render::vulkan::BufferAddress       GetIndirectBufferAddressAligned16(BufferHandle handle);
 
 public: // Buffer 通用句柄工厂（任意 usage，供 cull/streaming 等外部消费者）
 
@@ -545,32 +545,32 @@ public: // Buffer 通用句柄工厂（任意 usage，供 cull/streaming 等外�
      * 失败（无设备/无表/GPU 分配失败/登记失败）返回无效句柄，不留半登记。
      * 所有权归 buffer_slots；销毁走 ReleaseDeviceBuffer / RetireDeviceBuffer。
      */
-    BufferHandle CreateDeviceBuffer(const vk::ObjectNameBuilder &name,
-                                    vk::BufferUsageFlags usage,
+    BufferHandle CreateDeviceBuffer(const ::hgl::render::vulkan::ObjectNameBuilder &name,
+                                    ::hgl::render::vulkan::BufferUsageFlags usage,
                                     VkDeviceSize size,
                                     const void *data,
-                                    vk::BufferAllocPolicy policy,
-                                    vk::SharingMode sm = vk::SharingMode::Exclusive);
+                                    ::hgl::render::vulkan::BufferAllocPolicy policy,
+                                    ::hgl::render::vulkan::SharingMode sm = ::hgl::render::vulkan::SharingMode::Exclusive);
 
-    BufferHandle CreateDeviceBuffer(vk::BufferUsageFlags usage,
+    BufferHandle CreateDeviceBuffer(::hgl::render::vulkan::BufferUsageFlags usage,
                                     VkDeviceSize size,
                                     const void *data,
-                                    vk::BufferAllocPolicy policy,
-                                    vk::SharingMode sm = vk::SharingMode::Exclusive)
-    { return CreateDeviceBuffer(vk::ObjectNameBuilder("Buffer"), usage, size, data, policy, sm); }
+                                    ::hgl::render::vulkan::BufferAllocPolicy policy,
+                                    ::hgl::render::vulkan::SharingMode sm = ::hgl::render::vulkan::SharingMode::Exclusive)
+    { return CreateDeviceBuffer(::hgl::render::vulkan::ObjectNameBuilder("Buffer"), usage, size, data, policy, sm); }
 
-    BufferHandle CreateDeviceBuffer(vk::BufferUsageFlags usage,
+    BufferHandle CreateDeviceBuffer(::hgl::render::vulkan::BufferUsageFlags usage,
                                     VkDeviceSize size,
-                                    vk::BufferAllocPolicy policy,
-                                    vk::SharingMode sm = vk::SharingMode::Exclusive)
-    { return CreateDeviceBuffer(vk::ObjectNameBuilder("Buffer"), usage, size, nullptr, policy, sm); }
+                                    ::hgl::render::vulkan::BufferAllocPolicy policy,
+                                    ::hgl::render::vulkan::SharingMode sm = ::hgl::render::vulkan::SharingMode::Exclusive)
+    { return CreateDeviceBuffer(::hgl::render::vulkan::ObjectNameBuilder("Buffer"), usage, size, nullptr, policy, sm); }
 
     /**
      * 登记一条外部创建的缓冲（如 Device 类型化工厂的产物）。
      * 所有权移交 buffer_slots；销毁走 Release / ReleaseDeviceBuffer。
      * 失败返回无效句柄，不销毁载荷（调用方仍持有所有权）。
      */
-    BufferHandle RegisterDeviceBuffer(vk::BufferOwner *buf);
+    BufferHandle RegisterDeviceBuffer(::hgl::render::vulkan::BufferOwner *buf);
 
 };//class BufferManager
 

@@ -8,8 +8,8 @@
 #include <hgl/scene/asset/TextureArrayLayout.h>
 #include <hgl/asset/LoadedFile.h>
 #include <hgl/asset/AssetByteSource.h>
-#include <hgl/vk/VKBindlessTextureManager.h>
-#include <hgl/vk/VKTexture.h>
+#include <hgl/render/vulkan/VKBindlessTextureManager.h>
+#include <hgl/render/vulkan/VKTexture.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/LogModules.h>
 #include <hgl/utf.h>
@@ -34,9 +34,9 @@ namespace hgl::scene
         TextureMipPlan plan;
         TextureMipStreamPhase phase = TextureMipStreamPhase::HeaderQueued;
         TextureMipError error = TextureMipError::None;
-        vk::Texture *texture = nullptr;
-        vk::Texture2D *texture2d = nullptr;
-        vk::TextureCube *texture_cube = nullptr;
+        ::hgl::render::vulkan::Texture *texture = nullptr;
+        ::hgl::render::vulkan::Texture2D *texture2d = nullptr;
+        ::hgl::render::vulkan::TextureCube *texture_cube = nullptr;
         bool discovered = false;
         bool active = false;
         bool auto_active = false;
@@ -80,7 +80,7 @@ namespace hgl::scene
         bool refinement_failed = false;
         bool is_array = false;
         TextureArraySpec *array_spec = nullptr;
-        vk::Texture2DArray *array_texture = nullptr;
+        ::hgl::render::vulkan::Texture2DArray *array_texture = nullptr;
         uint32 array_layers = 0;
         uint32 array_layer = 0;
         uint32 array_batch_base = 0;

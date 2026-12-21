@@ -29,8 +29,8 @@
 #include<hgl/color/Color.h>
 #include<hgl/type/StdString.h>
 #include<hgl/log/Log.h>
-#include<hgl/vk/VKRenderTarget.h>
-#include<hgl/vk/VKTextureReadback.h>
+#include<hgl/render/vulkan/VKRenderTarget.h>
+#include<hgl/render/vulkan/VKTextureReadback.h>
 #include "../Shared/ExampleAppBase.h"
 #include<hgl/ecs/support/cull/GPUCullSystem.h>
 
@@ -51,7 +51,7 @@
 #include<vector>
 using namespace hgl::app;
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 using namespace hgl::mtl;
 
 using namespace hgl;

@@ -2,7 +2,7 @@
 
 #include <hgl/CoreType.h>
 #include <string>
-#include <hgl/vk/VkFwd.h>
+#include <hgl/render/vulkan/VkFwd.h>
 
 namespace hgl::scene
 {
@@ -14,8 +14,8 @@ namespace hgl::ecs
 {
     /// 纹理资源的稳定标识（W7 上提：图元渲染路径 / RenderCollectSystem /
     /// RenderSceneUBOSystem 三处逐字复制收敛为单一定义——实现见
-    /// RenderResource.cpp，vk::Texture 完整类型依赖留在 .cpp）
-    std::string BuildTextureResourceId(const vk::Texture *texture);
+    /// RenderResource.cpp，::hgl::render::vulkan::Texture 完整类型依赖留在 .cpp）
+    std::string BuildTextureResourceId(const ::hgl::render::vulkan::Texture *texture);
 
     /// 纹理句柄的稳定标识（统一入口）。
     /// - RenderTarget 句柄 ⇒ `rtex:<目标名>:<附件名>`：附件名参与身份，同一 RT 的

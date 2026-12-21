@@ -11,7 +11,7 @@
 #include<hgl/scene/ssbo/GlobalSSBOTypes.h>
 #include<hgl/scene/ssbo/MaterialDataRows.h>
 #include<hgl/scene/core/GraphicsContext.h>
-#include<hgl/vk/VKBindlessTextureManager.h>
+#include<hgl/render/vulkan/VKBindlessTextureManager.h>
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/scene/ssbo/LitMaterialData.h>
 
@@ -29,7 +29,7 @@
 #include<glm/glm.hpp>
 #include<glm/gtc/quaternion.hpp>
 #include<glm/gtx/quaternion.hpp>
-#include<hgl/vk/VKRenderTargetSwapchain.h>
+#include<hgl/render/vulkan/VKRenderTargetSwapchain.h>
 #include "../Shared/ExampleAppBase.h"
 
 #include<vector>
@@ -37,7 +37,7 @@
 #include<string>
 using namespace hgl::app;
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 using namespace hgl::mtl;
 
 

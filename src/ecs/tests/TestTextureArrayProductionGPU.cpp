@@ -15,21 +15,21 @@
 #include <hgl/ecs/core/Context.h>
 #include <hgl/ecs/systems/render/streaming/TextureStreamingSystem.h>
 #include <hgl/filesystem/FileSystem.h>
-#include <hgl/vk/VKSubmissionFaults.h>
+#include <hgl/render/vulkan/VKSubmissionFaults.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/platform/Window.h>
 #include <hgl/time/Time.h>
 #include <hgl/type/Smart.h>
-#include <hgl/vk/CommandBuffer.h>
-#include <hgl/vk/Device.h>
-#include <hgl/vk/DeviceCreator.h>
-#include <hgl/vk/Instance.h>
-#include <hgl/vk/VKTexture.h>
+#include <hgl/render/vulkan/CommandBuffer.h>
+#include <hgl/render/vulkan/Device.h>
+#include <hgl/render/vulkan/DeviceCreator.h>
+#include <hgl/render/vulkan/Instance.h>
+#include <hgl/render/vulkan/VKTexture.h>
 #include "TestVKValidationCount.h"
 
 using namespace hgl;
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 using namespace hgl::scene;
 using namespace hgl::ecs;
 

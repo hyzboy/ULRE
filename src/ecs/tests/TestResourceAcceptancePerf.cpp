@@ -14,8 +14,8 @@
 //
 // 纯 CPU：不创建 GPU 设备；使用 HGL 库与现有测试约定。
 
-#include <hgl/vk/ResourceUseIndex.h>
-#include <hgl/vk/VKResourceUseSet.h>
+#include <hgl/render/vulkan/ResourceUseIndex.h>
+#include <hgl/render/vulkan/VKResourceUseSet.h>
 #include <hgl/core/ResourceHandle.h>
 #include <hgl/core/ResourceDomain.h>
 #include <hgl/time/Time.h>
@@ -40,7 +40,7 @@
 using namespace hgl;
 using namespace hgl::render;
 using namespace hgl::scene;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 using hgl::test::StopThreadOrExit;
 
 namespace

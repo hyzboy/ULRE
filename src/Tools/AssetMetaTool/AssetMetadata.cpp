@@ -294,7 +294,7 @@ namespace hgl::asset::tools
             return false;
         }
         out.has_observed = true;
-        const char *fmt_name = hgl::vk::GetVulkanFormatName(file_format);
+        const char *fmt_name = hgl::render::vulkan::GetVulkanFormatName(file_format);
         out.format = fmt_name ? fmt_name : "unknown";
         out.view_type = header.type;
         out.width = header.width;

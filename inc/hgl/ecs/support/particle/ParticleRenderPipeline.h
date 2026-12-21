@@ -4,7 +4,7 @@
 #include<hgl/core/ResourceHandle.h>
 #include<hgl/mtl/PipelineConfig.h>
 #include<hgl/type/String.h>
-#include<hgl/vk/VkFwd.h>
+#include<hgl/render/vulkan/VkFwd.h>
 
 #include<cstdint>
 
@@ -71,7 +71,7 @@ namespace hgl::ecs
         bool PrepareFrame() override { return true; }
         void RunCollect() override {}
         void RunBuild() override {}
-        void Render(hgl::vk::RenderCmdBuffer *cmd) override;
+        void Render(hgl::render::vulkan::RenderCmdBuffer *cmd) override;
         void Shutdown() override;
 
         /// 绑定生产者；返回 false 仅表示参数为空/世界无效。组合合法性在 Render 中判定并统计。
@@ -94,17 +94,17 @@ namespace hgl::ecs
 
         ECSContext *context_ = nullptr;
         scene::particle::GPUParticleSimulation *simulation_ = nullptr;
-        vk::Device *device_ = nullptr;
+        ::hgl::render::vulkan::Device *device_ = nullptr;
         bool initialized_ = false;
         bool shutdown_deferred_ = false;
-        vk::ShaderProgram *material_ = nullptr;
-        vk::Pipeline *pipeline_ = nullptr;
-        vk::RenderPass *pipeline_render_pass_ = nullptr;
+        ::hgl::render::vulkan::ShaderProgram *material_ = nullptr;
+        ::hgl::render::vulkan::Pipeline *pipeline_ = nullptr;
+        ::hgl::render::vulkan::RenderPass *pipeline_render_pass_ = nullptr;
         PipelineHandle pipeline_handle_{};
         ::hgl::mtl::MaterialPipelineConfig pipeline_config_{};
         ParticleRenderStats stats_{};
 
         bool Initialize();
-        bool EnsurePipeline(vk::RenderPass *active_pass);
+        bool EnsurePipeline(::hgl::render::vulkan::RenderPass *active_pass);
     };
 }

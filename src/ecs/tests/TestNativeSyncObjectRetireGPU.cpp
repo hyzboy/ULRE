@@ -1,7 +1,7 @@
 /**
  * TestNativeSyncObjectRetireGPU.cpp —— c17-native-sync-objects：原生同步对象的身份与退役前置
  *
- * 被验收对象：`vk::SyncObjectLedger`（`inc/hgl/vk/SyncObjectLedger.h`）。
+ * 被验收对象：`::hgl::render::vulkan::SyncObjectLedger`（`inc/hgl/render/vulkan/SyncObjectLedger.h`）。
  *
  * 为什么需要它：`Fence`/`Semaphore` 原本只有 `TrackObject`/`UntrackObject`（泄漏可见性），
  * 没有身份、没有「现在能不能销毁」的判据。于是「在飞提交仍引用时销毁」只能靠调用方
@@ -25,12 +25,12 @@
  * 逐持有者接入归 `c20-staging-io` / `c33-render-target`。
  */
 
-#include <hgl/vk/Instance.h>
-#include <hgl/vk/DeviceCreator.h>
-#include <hgl/vk/Device.h>
-#include <hgl/vk/VKFence.h>
-#include <hgl/vk/VKSemaphore.h>
-#include <hgl/vk/SyncObjectLedger.h>
+#include <hgl/render/vulkan/Instance.h>
+#include <hgl/render/vulkan/DeviceCreator.h>
+#include <hgl/render/vulkan/Device.h>
+#include <hgl/render/vulkan/VKFence.h>
+#include <hgl/render/vulkan/VKSemaphore.h>
+#include <hgl/render/vulkan/SyncObjectLedger.h>
 #include <hgl/platform/Window.h>
 #include <hgl/type/ManagedArray.h>
 #include <hgl/type/Smart.h>
@@ -41,7 +41,7 @@
 
 #include "TestVKValidationCount.h"
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 
 

@@ -31,15 +31,15 @@
 #include<hgl/mtl/MaterialResolver.h>
 #include <hgl/mtl/ScenePassProfileResolver.h>
 #include<hgl/mtl/ShaderBufferSources.h>
-#include<hgl/vk/Device.h>
-#include<hgl/vk/VKShaderProgram.h>
-#include<hgl/vk/VKRenderPass.h>
-#include<hgl/vk/VKRenderTarget.h>
-#include<hgl/vk/buffer/Buffer.h>
-#include<hgl/vk/buffer/detail/BufferLifecycleAccess.h>
-#include<hgl/vk/CommandBuffer.h>
-#include<hgl/vk/VKBindlessTextureManager.h>
-#include<hgl/vk/VKTexture.h>
+#include<hgl/render/vulkan/Device.h>
+#include<hgl/render/vulkan/VKShaderProgram.h>
+#include<hgl/render/vulkan/VKRenderPass.h>
+#include<hgl/render/vulkan/VKRenderTarget.h>
+#include<hgl/render/vulkan/buffer/Buffer.h>
+#include<hgl/render/vulkan/buffer/detail/BufferLifecycleAccess.h>
+#include<hgl/render/vulkan/CommandBuffer.h>
+#include<hgl/render/vulkan/VKBindlessTextureManager.h>
+#include<hgl/render/vulkan/VKTexture.h>
 #include<hgl/util/hash/FNV1a.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>
@@ -410,7 +410,7 @@ namespace hgl::ecs
             overrides.dither = false;
             overrides.has_pipeline_config = true;
             overrides.pipeline_config = ::hgl::mtl::MaterialPipelineConfig{};
-            overrides.pipeline_config.cull_mode = vk::CullModeFlagBits::eNone;
+            overrides.pipeline_config.cull_mode = ::hgl::render::vulkan::CullModeFlagBits::eNone;
             overrides.pipeline_config.depth_test = true;
             overrides.pipeline_config.depth_write = true;
             overrides.pipeline_config.depth_compare_op = VK_COMPARE_OP_GREATER_OR_EQUAL;
@@ -970,7 +970,7 @@ namespace hgl::ecs
     }
 
     InstanceRenderPipeline::PipelineEntry *InstanceRenderPipeline::GetOrCreatePipeline(
-        const InstanceProgramKey &key, ModeResources &mode, vk::RenderPass *active_pass)
+        const InstanceProgramKey &key, ModeResources &mode, ::hgl::render::vulkan::RenderPass *active_pass)
     {
         InstancePipelineKey pipeline_key{};
         pipeline_key.program = key;
@@ -985,7 +985,7 @@ namespace hgl::ecs
         {
             entry->pipeline = active_pass->CreatePipeline(mode.program, mode.recipe, &entry->resolved_config);
             if (entry->pipeline)
-                entry->resolved_config.cull_mode = vk::CullModeFlagBits::eNone;
+                entry->resolved_config.cull_mode = ::hgl::render::vulkan::CullModeFlagBits::eNone;
         }
         else
         {
@@ -1737,7 +1737,7 @@ namespace hgl::ecs
             && batches_[index]->gpu_indirect_binding.cull != nullptr;
     }
 
-    bool InstanceRenderPipeline::RecordGpuIndirectBeforeRendering(vk::RenderCmdBuffer *cmd)
+    bool InstanceRenderPipeline::RecordGpuIndirectBeforeRendering(::hgl::render::vulkan::RenderCmdBuffer *cmd)
     {
         if (!cmd || !context_)
             return true;
@@ -1957,7 +1957,7 @@ namespace hgl::ecs
             const scene::TextureAsset *asset =
                 tex_mgr->ResolveTextureAsset(ReadShadowState(*record).card_shadow_proxy.texture);
             auto *array_tex = (asset && asset->IsReady())
-                ? dynamic_cast<vk::Texture2DArray *>(asset->GetTexture()) : nullptr;
+                ? dynamic_cast<::hgl::render::vulkan::Texture2DArray *>(asset->GetTexture()) : nullptr;
             if (!array_tex || array_tex->GetLayer() == 0u)
             {
                 resources_ready = false;
@@ -2080,7 +2080,7 @@ namespace hgl::ecs
                     {
                         const scene::TextureAsset *asset = tex_mgr->ResolveTextureAsset(current.texture);
                         auto *array_tex = (asset && asset->IsReady())
-                            ? dynamic_cast<vk::Texture2DArray *>(asset->GetTexture()) : nullptr;
+                            ? dynamic_cast<::hgl::render::vulkan::Texture2DArray *>(asset->GetTexture()) : nullptr;
                         if (array_tex)
                         {
                             const uint32_t layers = array_tex->GetLayer();
@@ -2361,15 +2361,15 @@ namespace hgl::ecs
             return;
 
         ::hgl::mtl::MeshDrawCommand *commands = nullptr;
-        vk::GPUBuffer *command_gpu = mesh_draw_commands_ ? mesh_draw_commands_->GetGPUBuffer() : nullptr;
-        vk::GPUBuffer *binding_gpu = texture_bindings_ ? texture_bindings_->GetGPUBuffer() : nullptr;
-        vk::GPUBuffer *gpu_segment_command_gpu =
+        ::hgl::render::vulkan::GPUBuffer *command_gpu = mesh_draw_commands_ ? mesh_draw_commands_->GetGPUBuffer() : nullptr;
+        ::hgl::render::vulkan::GPUBuffer *binding_gpu = texture_bindings_ ? texture_bindings_->GetGPUBuffer() : nullptr;
+        ::hgl::render::vulkan::GPUBuffer *gpu_segment_command_gpu =
             gpu_segment_commands_ ? gpu_segment_commands_->GetGPUBuffer() : nullptr;
         if (!command_gpu || !binding_gpu || !gpu_segment_command_gpu)
             return;
 
         auto *rt = context_->Environment().GetRenderTarget();
-        vk::RenderPass *active_pass = rt ? rt->GetRenderPass() : nullptr;
+        ::hgl::render::vulkan::RenderPass *active_pass = rt ? rt->GetRenderPass() : nullptr;
         const RenderPassScopeState &scope = context_->Runner().PassScope();
         const InstancePassContext pass = ResolveInstancePassContext(scope);
         const uint32_t pass_kind = pass.pass_kind;
@@ -2430,7 +2430,7 @@ namespace hgl::ecs
         const uint32_t build_frame_serial = context_->Runner().FrameCache().frame_serial;
 
         scene::TextureManager *tex_mgr = gc->GetTextureManager();
-        vk::BindlessTextureManager *bindless = gc->GetBindlessTextureManager();
+        ::hgl::render::vulkan::BindlessTextureManager *bindless = gc->GetBindlessTextureManager();
         const auto *camera_info = context_->GetActiveCameraInfo();
         const auto *viewport = rt ? rt->GetViewportInfo() : nullptr;
         const bool cull_enabled = shadow_pass
@@ -2558,7 +2558,7 @@ namespace hgl::ecs
                     continue;
                 }
 
-                auto *array_tex = dynamic_cast<vk::Texture2DArray *>(asset->GetTexture());
+                auto *array_tex = dynamic_cast<::hgl::render::vulkan::Texture2DArray *>(asset->GetTexture());
                 if (!array_tex)
                 {
                     if (!record.warned_unavailable)
@@ -2641,8 +2641,8 @@ namespace hgl::ecs
                             break;
                         }
                         const scene::TextureAsset *channel_asset = tex_mgr ? tex_mgr->ResolveTextureAsset(handle) : nullptr;
-                        vk::Texture2DArray *channel_array = (channel_asset && channel_asset->IsReady())
-                            ? dynamic_cast<vk::Texture2DArray *>(channel_asset->GetTexture()) : nullptr;
+                        ::hgl::render::vulkan::Texture2DArray *channel_array = (channel_asset && channel_asset->IsReady())
+                            ? dynamic_cast<::hgl::render::vulkan::Texture2DArray *>(channel_asset->GetTexture()) : nullptr;
                         if (!channel_array || channel_array->GetLayer() != layer_count)
                         {
                             channels_ready = false;
@@ -2738,15 +2738,15 @@ namespace hgl::ecs
                                              * sizeof(scene::ssbo::InstanceTransformRow);
                 if (!slot.IsValid())
                 {
-                    const vk::BufferUsageFlags usage = vk::BufferUsageFlagBits::eStorageBuffer
-                                                     | vk::BufferUsageFlagBits::eShaderDeviceAddress;
+                    const ::hgl::render::vulkan::BufferUsageFlags usage = ::hgl::render::vulkan::BufferUsageFlagBits::eStorageBuffer
+                                                     | ::hgl::render::vulkan::BufferUsageFlagBits::eShaderDeviceAddress;
                     const AnsiString slot_name = record.name + ".CardShadow.Slot" + AnsiString::numberOf(frame_slot);
-                    const vk::ObjectNameBuilder builder(slot_name.c_str());
+                    const ::hgl::render::vulkan::ObjectNameBuilder builder(slot_name.c_str());
                     slot = buffer_manager_->CreateDeviceBuffer(
                         builder, usage,
                         static_cast<VkDeviceSize>(batch.GetCapacity()) * sizeof(scene::ssbo::InstanceTransformRow),
                         nullptr,
-                        vk::BufferAllocPolicy::Auto, vk::SharingMode::Exclusive);
+                        ::hgl::render::vulkan::BufferAllocPolicy::Auto, ::hgl::render::vulkan::SharingMode::Exclusive);
                 }
                 if (!slot.IsValid()
                  || !buffer_manager_->WriteDeviceBuffer(
@@ -2888,16 +2888,16 @@ namespace hgl::ecs
                     BufferHandle &compact = record.compact_slots[frame_slot];
                     if (!compact.IsValid())
                     {
-                        const vk::BufferUsageFlags usage =
-                            vk::BufferUsageFlagBits::eStorageBuffer
-                            | vk::BufferUsageFlagBits::eShaderDeviceAddress;
+                        const ::hgl::render::vulkan::BufferUsageFlags usage =
+                            ::hgl::render::vulkan::BufferUsageFlagBits::eStorageBuffer
+                            | ::hgl::render::vulkan::BufferUsageFlagBits::eShaderDeviceAddress;
                         compact = buffer_manager_->CreateDeviceBuffer(
                             usage,
                             static_cast<VkDeviceSize>(batch.GetCapacity())
                                 * sizeof(scene::ssbo::InstanceTransformRow),
                             nullptr,
-                            vk::BufferAllocPolicy::Auto,
-                            vk::SharingMode::Exclusive);
+                            ::hgl::render::vulkan::BufferAllocPolicy::Auto,
+                            ::hgl::render::vulkan::SharingMode::Exclusive);
                     }
                     if (compact.IsValid()
                      && buffer_manager_->WriteDeviceBuffer(
@@ -2982,14 +2982,14 @@ namespace hgl::ecs
                 BufferHandle &sorted_slot = EnsureAlphaSortState(record).alpha_sorted_slots[frame_slot];
                 if (!sorted_slot.IsValid())
                 {
-                    const vk::BufferUsageFlags usage = vk::BufferUsageFlagBits::eStorageBuffer
-                                                     | vk::BufferUsageFlagBits::eShaderDeviceAddress;
+                    const ::hgl::render::vulkan::BufferUsageFlags usage = ::hgl::render::vulkan::BufferUsageFlagBits::eStorageBuffer
+                                                     | ::hgl::render::vulkan::BufferUsageFlagBits::eShaderDeviceAddress;
                     const AnsiString slot_name = record.name + ".AlphaSorted.Slot" + AnsiString::numberOf(frame_slot);
-                    const vk::ObjectNameBuilder builder(slot_name.c_str());
+                    const ::hgl::render::vulkan::ObjectNameBuilder builder(slot_name.c_str());
                     sorted_slot = buffer_manager_->CreateDeviceBuffer(
                         builder, usage,
                         static_cast<VkDeviceSize>(batch.GetCapacity()) * sizeof(scene::ssbo::InstanceTransformRow),
-                        nullptr, vk::BufferAllocPolicy::Auto, vk::SharingMode::Exclusive);
+                        nullptr, ::hgl::render::vulkan::BufferAllocPolicy::Auto, ::hgl::render::vulkan::SharingMode::Exclusive);
                 }
                 if (!sorted_slot.IsValid()
                  || !buffer_manager_->WriteDeviceBuffer(
@@ -3062,17 +3062,17 @@ namespace hgl::ecs
                     }
 
                     BufferHandle &mtl_slot = record.material_rows_slots[pass_kind];
-                    const vk::BufferUsageFlags usage =
-                        vk::BufferUsageFlagBits::eStorageBuffer
-                        | vk::BufferUsageFlagBits::eShaderDeviceAddress;
+                    const ::hgl::render::vulkan::BufferUsageFlags usage =
+                        ::hgl::render::vulkan::BufferUsageFlagBits::eStorageBuffer
+                        | ::hgl::render::vulkan::BufferUsageFlagBits::eShaderDeviceAddress;
                     if (!mtl_slot.IsValid())
                         mtl_slot = buffer_manager_->CreateDeviceBuffer(
                             usage,
                             static_cast<VkDeviceSize>(batch.GetCapacity())
                                 * sizeof(::hgl::mtl::MaterialInstanceAddresses),
                             nullptr,
-                            vk::BufferAllocPolicy::Auto,
-                            vk::SharingMode::Exclusive);
+                            ::hgl::render::vulkan::BufferAllocPolicy::Auto,
+                            ::hgl::render::vulkan::SharingMode::Exclusive);
                     if (mtl_slot.IsValid()
                      && buffer_manager_->WriteDeviceBuffer(
                             mtl_slot, material_rows_.GetData(), 0u,
@@ -3192,17 +3192,17 @@ namespace hgl::ecs
             return;
     }
 
-    void InstanceRenderPipeline::Render(vk::RenderCmdBuffer *cmd)
+    void InstanceRenderPipeline::Render(::hgl::render::vulkan::RenderCmdBuffer *cmd)
     {
         RenderManaged(cmd);
     }
 
-    bool InstanceRenderPipeline::RenderChecked(vk::RenderCmdBuffer *cmd)
+    bool InstanceRenderPipeline::RenderChecked(::hgl::render::vulkan::RenderCmdBuffer *cmd)
     {
         return RenderManaged(cmd);
     }
 
-    bool InstanceRenderPipeline::RenderManaged(vk::RenderCmdBuffer *cmd)
+    bool InstanceRenderPipeline::RenderManaged(::hgl::render::vulkan::RenderCmdBuffer *cmd)
     {
         auto *profile_runtime = profile::RenderProfileRuntime::Current();
         profile::SpanContext profile_context;
@@ -3225,7 +3225,7 @@ namespace hgl::ecs
             return true;
 
         auto *rt = context_ ? context_->Environment().GetRenderTarget() : nullptr;
-        vk::RenderPass *active_pass = rt ? rt->GetRenderPass() : nullptr;
+        ::hgl::render::vulkan::RenderPass *active_pass = rt ? rt->GetRenderPass() : nullptr;
         if (!active_pass)
             return true;
         const RenderPassScopeState &scope = context_->Runner().PassScope();
@@ -3277,9 +3277,9 @@ namespace hgl::ecs
             : active_cam_row;
         const uint64_t addr_global = gc->GetGlobalAddressesAddress();
         const uint64_t addr_world = context_->GPUResources().GetWorldAddressesAddress();
-        vk::GPUBuffer *command_gpu = mesh_draw_commands_ ? mesh_draw_commands_->GetGPUBuffer() : nullptr;
-        vk::GPUBuffer *binding_gpu = texture_bindings_ ? texture_bindings_->GetGPUBuffer() : nullptr;
-        vk::GPUBuffer *gpu_segment_command_gpu =
+        ::hgl::render::vulkan::GPUBuffer *command_gpu = mesh_draw_commands_ ? mesh_draw_commands_->GetGPUBuffer() : nullptr;
+        ::hgl::render::vulkan::GPUBuffer *binding_gpu = texture_bindings_ ? texture_bindings_->GetGPUBuffer() : nullptr;
+        ::hgl::render::vulkan::GPUBuffer *gpu_segment_command_gpu =
             gpu_segment_commands_ ? gpu_segment_commands_->GetGPUBuffer() : nullptr;
         if (!command_gpu || !binding_gpu || !gpu_segment_command_gpu)
             return true;
@@ -3632,8 +3632,8 @@ namespace hgl::ecs
             PipelineEntry *pipeline_entry = GetOrCreatePipeline(program_key, *mode, active_pass);
             if (!pipeline_entry)
                 return false;
-            vk::ShaderProgram *draw_program = mode->program;
-            vk::Pipeline *draw_pipeline = pipeline_entry->pipeline;
+            ::hgl::render::vulkan::ShaderProgram *draw_program = mode->program;
+            ::hgl::render::vulkan::Pipeline *draw_pipeline = pipeline_entry->pipeline;
             PipelineHandle draw_pipeline_handle = pipeline_entry->pipeline_handle;
             const ::hgl::mtl::MaterialPipelineConfig *draw_config = mode->recipe_pipeline
                 ? &pipeline_entry->resolved_config
@@ -3666,17 +3666,17 @@ namespace hgl::ecs
                                                          "Instance:texture_binding"))
                 return false;
 
-            vk::BufferBorrow instance_borrow = buffer_manager_->BorrowDeviceBuffer(instance_handle);
+            ::hgl::render::vulkan::BufferBorrow instance_borrow = buffer_manager_->BorrowDeviceBuffer(instance_handle);
             if (!instance_borrow)
                 return false;
-            auto record_consumer_read = [cmd](const vk::ResourceIdentity &identity,
+            auto record_consumer_read = [cmd](const ::hgl::render::vulkan::ResourceIdentity &identity,
                                                const char *what) -> bool
             {
-                if (!vk::IsUsableResourceIdentity(identity))
+                if (!::hgl::render::vulkan::IsUsableResourceIdentity(identity))
                     return false;
-                vk::ResourceLease lease;
-                const vk::FrameDiag diag = cmd->RecordConsumerReadUse(identity, lease);
-                if (!diag.Ok() && diag.status != vk::FrameSubmitStatus::Already)
+                ::hgl::render::vulkan::ResourceLease lease;
+                const ::hgl::render::vulkan::FrameDiag diag = cmd->RecordConsumerReadUse(identity, lease);
+                if (!diag.Ok() && diag.status != ::hgl::render::vulkan::FrameSubmitStatus::Already)
                 {
                     MLogErrorF(ECSInstance,"[InstanceRenderPipeline] {} 消费者用途登记被拒({})",
                                what ? what : "buffer", diag.reason ? diag.reason : "unknown");
@@ -3684,7 +3684,7 @@ namespace hgl::ecs
                 }
                 return true;
             };
-            vk::BufferBorrow indirect_borrow;
+            ::hgl::render::vulkan::BufferBorrow indirect_borrow;
             if (indirect_draw)
             {
                 if (proxy_promised
@@ -3725,7 +3725,7 @@ namespace hgl::ecs
                 }
                 return false;
             }
-            vk::BufferBorrow material_rows_borrow;
+            ::hgl::render::vulkan::BufferBorrow material_rows_borrow;
             if (requires_material_rows && record.material_rows_slots[pass_kind].IsValid())
             {
                 material_rows_borrow = buffer_manager_->BorrowDeviceBuffer(
@@ -3737,7 +3737,7 @@ namespace hgl::ecs
             }
             if (pass_kind == kInstancePassCardLayer2
              && !RecordShadowAttachmentUse(cmd, card_layer_input_owner_texture_,
-                                           vk::ResourceUsage::Read).Ok())
+                                           ::hgl::render::vulkan::ResourceUsage::Read).Ok())
                 return false;
 
             VkBuffer indirect_vk = VK_NULL_HANDLE;
@@ -3756,7 +3756,7 @@ namespace hgl::ecs
             const uint64_t texture_binding_addr = textured
                 ? binding_gpu_addr + ring_row * sizeof(InstanceTextureBindingGpu)
                 : 0ul;
-            vk::GPUBuffer *draw_command_pool = command_gpu;
+            ::hgl::render::vulkan::GPUBuffer *draw_command_pool = command_gpu;
             VkDeviceSize draw_command_offset = ring_row * sizeof(::hgl::mtl::MeshDrawCommand);
             if (indirect_draw)
             {
@@ -3890,19 +3890,19 @@ namespace hgl::ecs
 
         if (mesh_draw_commands_)
         {
-            vk::BufferLifecycleAccess::Destroy(mesh_draw_commands_);
+            ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(mesh_draw_commands_);
             mesh_draw_commands_ = nullptr;
         }
 
         if (gpu_segment_commands_)
         {
-            vk::BufferLifecycleAccess::Destroy(gpu_segment_commands_);
+            ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(gpu_segment_commands_);
             gpu_segment_commands_ = nullptr;
         }
 
         if (texture_bindings_)
         {
-            vk::BufferLifecycleAccess::Destroy(texture_bindings_);
+            ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(texture_bindings_);
             texture_bindings_ = nullptr;
         }
 

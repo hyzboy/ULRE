@@ -3,9 +3,9 @@
 #include<hgl/scene/SceneIncludes.h>
 
 #include<hgl/scene/geo/GeometryCreater.h>
-#include<hgl/vk/VertexAttribDataAccess.h>
+#include<hgl/render/vulkan/VertexAttribDataAccess.h>
 
-#include<hgl/vk/VkFwd.h>
+#include<hgl/render/vulkan/VkFwd.h>
 
 namespace hgl::scene::inline_geometry
 {

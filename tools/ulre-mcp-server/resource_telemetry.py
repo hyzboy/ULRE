@@ -4,8 +4,8 @@
 文本文件。在线部分只做「转发 + 读侧校验」，不新增任何写盘面（基线路径由引擎固定）。
 
 判定口径（与引擎侧逐字对齐，权威来源见下）：
-  · 字段名清单与顺序：src/Vulkan/ResourceTelemetryJson.cpp 的 k*Fields[]；
-  · schema 名与版本：inc/hgl/vk/ResourceTelemetryJson.h；
+  · 字段名清单与顺序：src/Render/Vulkan/ResourceTelemetryJson.cpp 的 k*Fields[]；
+  · schema 名与版本：inc/hgl/render/vulkan/ResourceTelemetryJson.h；
   · 三段规范文本格式与逐行比对：inc/hgl/core/ResourceTelemetryBaseline.h。
 
 重点钉住的易错点：

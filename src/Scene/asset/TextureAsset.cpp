@@ -1,6 +1,6 @@
 ﻿#include<hgl/scene/asset/TextureAsset.h>
 #include<hgl/scene/module/TextureManager.h>
-#include<hgl/vk/VKTexture.h>
+#include<hgl/render/vulkan/VKTexture.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>
 #include<hgl/utf.h>
@@ -72,8 +72,8 @@ namespace hgl::scene
         }
 
         texture=(source_kind==TextureURIKind::CubeFile)
-              ? (vk::Texture *)tex_manager->LoadTextureCube(meta.source_path,auto_mipmaps)
-              : (vk::Texture *)tex_manager->LoadTexture2D(meta.source_path,auto_mipmaps);
+              ? (::hgl::render::vulkan::Texture *)tex_manager->LoadTextureCube(meta.source_path,auto_mipmaps)
+              : (::hgl::render::vulkan::Texture *)tex_manager->LoadTexture2D(meta.source_path,auto_mipmaps);
 
         if(!texture)
         {
@@ -178,7 +178,7 @@ namespace hgl::scene
         return(true);
     }
 
-    bool TextureAsset::SetupFromTexture(vk::Texture *tex)
+    bool TextureAsset::SetupFromTexture(::hgl::render::vulkan::Texture *tex)
     {
         if(!tex)
         {
@@ -228,7 +228,7 @@ namespace hgl::scene
         }
 
         // 数组层是一次性上传的：装配完就定死，没有「先给句柄、稍后填内容」的中间态。
-        vk::Texture2DArray *array=tex_manager->BuildTextureArray(spec);
+        ::hgl::render::vulkan::Texture2DArray *array=tex_manager->BuildTextureArray(spec);
 
         if(!array)
         {
@@ -297,7 +297,7 @@ namespace hgl::scene
         return count;
     }
 
-    void TextureAsset::BindPendingArrayTexture(vk::Texture2DArray *array)
+    void TextureAsset::BindPendingArrayTexture(::hgl::render::vulkan::Texture2DArray *array)
     {
         texture=array;
         content_ready=false;
@@ -322,7 +322,7 @@ namespace hgl::scene
             payload_state=PayloadState::MetaOnly;
     }
 
-    bool TextureAsset::CommitAsyncTexture(vk::Texture *tex)
+    bool TextureAsset::CommitAsyncTexture(::hgl::render::vulkan::Texture *tex)
     {
         if(!tex)
         {
@@ -371,7 +371,7 @@ namespace hgl::scene
         payload_state   =PayloadState::LoadFailed;
     }
 
-    bool TextureAsset::BindRenderTargetTexture(vk::Texture *tex)
+    bool TextureAsset::BindRenderTargetTexture(::hgl::render::vulkan::Texture *tex)
     {
         if(source_kind!=TextureURIKind::RenderTarget)
         {

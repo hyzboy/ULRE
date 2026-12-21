@@ -11,7 +11,7 @@
 //   E8 无后续帧时反复 Query 可随证据推进收敛（Pending → Complete）；
 //   E9 与可靠待退休组合：证据不足保留记录，证据到位后自动退休。
 
-#include <hgl/vk/ResourceUseEvidence.h>
+#include <hgl/render/vulkan/ResourceUseEvidence.h>
 #include <hgl/core/ResourceRetireBook.h>
 #include <hgl/core/GenerationalSlotMap.h>
 #include <hgl/core/ResourceDomain.h>
@@ -23,7 +23,7 @@ using namespace hgl::render;
 
 using namespace hgl;
 using namespace hgl::scene;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 namespace
 {

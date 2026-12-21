@@ -6,7 +6,7 @@
 #include<typeindex>
 #include<memory>
 
-#include<hgl/vk/VkFwd.h>
+#include<hgl/render/vulkan/VkFwd.h>
 
 namespace hgl
 {
@@ -92,7 +92,7 @@ namespace hgl
             virtual void Update(float deltaTime) {}
 
             /// Render hook (optional). Default no-op.
-            virtual void Render(vk::RenderCmdBuffer *, float /*deltaTime*/ ) {}
+            virtual void Render(::hgl::render::vulkan::RenderCmdBuffer *, float /*deltaTime*/ ) {}
 
             void SetEnabled(bool value) { enabled = value; }
             bool IsEnabled() const { return enabled; }

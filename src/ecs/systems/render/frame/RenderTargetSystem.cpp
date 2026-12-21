@@ -2,7 +2,7 @@
 #include<hgl/ecs/core/Context.h>
 #include<hgl/ecs/systems/tick/CameraSystem.h>
 #include<hgl/scene/render/RenderContext.h>
-#include<hgl/vk/VKRenderTarget.h>
+#include<hgl/render/vulkan/VKRenderTarget.h>
 
 namespace hgl::ecs
 {
@@ -17,7 +17,7 @@ namespace hgl::ecs
         render_context = ctx;
     }
 
-    void RenderTargetSystem::SetRenderTarget(vk::IRenderTarget *rt)
+    void RenderTargetSystem::SetRenderTarget(::hgl::render::vulkan::IRenderTarget *rt)
     {
         render_target = rt;
         SyncSubsystems();

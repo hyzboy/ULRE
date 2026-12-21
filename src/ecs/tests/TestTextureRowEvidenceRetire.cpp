@@ -26,13 +26,13 @@
 
 #include <hgl/scene/module/MaterialTextureReferencePool.h>
 #include <hgl/mtl/MaterialRecipe.h>
-#include <hgl/vk/Instance.h>
-#include <hgl/vk/DeviceCreator.h>
-#include <hgl/vk/Device.h>
-#include <hgl/vk/Queue.h>
-#include <hgl/vk/VKSubmissionFaults.h>
-#include <hgl/vk/VKSubmissionTracker.h>
-#include <hgl/vk/buffer/ActiveRowPool.h>
+#include <hgl/render/vulkan/Instance.h>
+#include <hgl/render/vulkan/DeviceCreator.h>
+#include <hgl/render/vulkan/Device.h>
+#include <hgl/render/vulkan/Queue.h>
+#include <hgl/render/vulkan/VKSubmissionFaults.h>
+#include <hgl/render/vulkan/VKSubmissionTracker.h>
+#include <hgl/render/vulkan/buffer/ActiveRowPool.h>
 #include <hgl/platform/Window.h>
 #include <hgl/type/String.h>
 #include <hgl/io/FileInputStream.h>
@@ -46,7 +46,7 @@
 
 #include<hgl/mtl/MtlIncludes.h>
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 
 
@@ -387,7 +387,7 @@ namespace
         // 后续 R2 已动态化用途集合，但材质采样仍以**材质纹理行本身**作为证据来源。
 
         AnsiString bindless_h, texmgr_cpp, texasset_cpp;
-        if (!Check(ReadSource(OS_TEXT("inc/hgl/vk/VKBindlessTextureManager.h"), bindless_h)
+        if (!Check(ReadSource(OS_TEXT("inc/hgl/render/vulkan/VKBindlessTextureManager.h"), bindless_h)
                 && ReadSource(OS_TEXT("src/Scene/module/TextureManager.cpp"), texmgr_cpp)
                 && ReadSource(OS_TEXT("src/Scene/module/TextureAssetTable.cpp"), texasset_cpp),
                    "TR-C8 必须能读到绑定式纹理管理器与纹理管理侧源码"))

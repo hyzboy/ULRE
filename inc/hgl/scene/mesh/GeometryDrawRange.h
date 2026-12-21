@@ -2,7 +2,7 @@
 
 #include<hgl/scene/SceneIncludes.h>
 
-#include<hgl/vk/VK.h>
+#include<hgl/render/vulkan/VK.h>
 #include<compare>
 
 namespace hgl::scene{

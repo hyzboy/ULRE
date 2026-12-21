@@ -18,13 +18,13 @@
 // 纯 CPU：用可控 oracle 驱动，不依赖设备。
 // 运行：`TestRetirementQueueSource`，退出码 0 = 全部通过。
 
-#include <hgl/vk/ResourceRetirementRing.h>
+#include <hgl/render/vulkan/ResourceRetirementRing.h>
 #include <hgl/core/ResourceDomain.h>
 #include <hgl/core/ResourceBorrow.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 
 

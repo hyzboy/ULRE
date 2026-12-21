@@ -5,8 +5,8 @@
 #include<hgl/scene/module/RenderTargetManager.h>
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/scene/core/GraphicsContext.h>
-#include<hgl/vk/VKBindlessTextureManager.h>
-#include<hgl/vk/VKRenderTarget.h>
+#include<hgl/render/vulkan/VKBindlessTextureManager.h>
+#include<hgl/render/vulkan/VKRenderTarget.h>
 #include <cstdint>
 
 namespace hgl::scene::render
@@ -74,7 +74,7 @@ namespace hgl::scene::render
 
             for (uint32_t i = 0u; i < 2u; ++i)
             {
-                vk::IRenderTarget *rt = targets_[i].get();
+                ::hgl::render::vulkan::IRenderTarget *rt = targets_[i].get();
                 auto *owner = rt->GetColorTexture(0);
                 auto *depth = rt->GetDepthTexture();
                 if (!owner || !depth)
@@ -106,7 +106,7 @@ namespace hgl::scene::render
         uint32_t GetWidth() const { return width_; }
         uint32_t GetHeight() const { return height_; }
 
-        vk::IRenderTarget *GetTarget(uint32_t layer) const
+        ::hgl::render::vulkan::IRenderTarget *GetTarget(uint32_t layer) const
         {
             return (layer == 1u || layer == 2u) ? targets_[layer - 1u].get() : nullptr;
         }
@@ -121,15 +121,15 @@ namespace hgl::scene::render
             return (layer == 1u || layer == 2u) ? depth_handles_[layer - 1u] : 0u;
         }
 
-        vk::Texture2D *GetOwnerTexture(uint32_t layer) const
+        ::hgl::render::vulkan::Texture2D *GetOwnerTexture(uint32_t layer) const
         {
-            vk::IRenderTarget *rt = GetTarget(layer);
+            ::hgl::render::vulkan::IRenderTarget *rt = GetTarget(layer);
             return rt ? rt->GetColorTexture(0) : nullptr;
         }
 
-        vk::Texture2D *GetDepthTexture(uint32_t layer) const
+        ::hgl::render::vulkan::Texture2D *GetDepthTexture(uint32_t layer) const
         {
-            vk::IRenderTarget *rt = GetTarget(layer);
+            ::hgl::render::vulkan::IRenderTarget *rt = GetTarget(layer);
             return rt ? rt->GetDepthTexture() : nullptr;
         }
     };

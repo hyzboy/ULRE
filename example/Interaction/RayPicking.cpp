@@ -19,7 +19,7 @@
 #include<hgl/scene/geo/GeometryCreater.h>
 #include<hgl/scene/camera/Camera.h>
 #include<hgl/math/geometry/Ray.h>
-#include<hgl/vk/buffer/VertexAttribBuffer.h>
+#include<hgl/render/vulkan/buffer/VertexAttribBuffer.h>
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/mtl/MaterialResolver.h>
 #include<hgl/scene/geo/GeometryBufferPool.h>
@@ -42,7 +42,7 @@
 #include<hgl/ecs/systems/render/buffer/RenderSceneUBOSystem.h>
 using namespace hgl::app;
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 using namespace hgl::mtl;
 
 

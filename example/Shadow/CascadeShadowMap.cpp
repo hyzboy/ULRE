@@ -1,8 +1,8 @@
 #include <hgl/app/WorkManager.h>
 
 #include "../Shared/ExampleAppBase.h"
-#include <hgl/vk/VKRenderTarget.h>
-#include <hgl/vk/VKTexture.h>
+#include <hgl/render/vulkan/VKRenderTarget.h>
+#include <hgl/render/vulkan/VKTexture.h>
 #include <hgl/scene/geo/GeometryBufferPool.h>
 #include <hgl/scene/asset/PrimitiveAsset.h>
 #include <hgl/scene/asset/GeometryPreset.h>
@@ -14,7 +14,7 @@
 #include <hgl/scene/module/EnvironmentManager.h>
 #include <hgl/scene/ubo/ShadowInfo.h>
 #include <hgl/scene/camera/ReversedZProj.h>
-#include <hgl/vk/VKTextureReadback.h>
+#include <hgl/render/vulkan/VKTextureReadback.h>
 #include <hgl/scene/geo/InlineGeometry.h>
 #include <hgl/scene/geo/GeometryCreater.h>
 #include <hgl/scene/core/GraphicsContext.h>
@@ -52,7 +52,7 @@
 #include <vector>
 using namespace hgl::app;
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 using namespace hgl::mtl;
 
 
@@ -290,14 +290,14 @@ private:
 private:
 
     /// 读回某级联深度图（物理贴图，float 行主序 y*M+x）。诊断用：走引擎回读（同步、帧外）。
-    bool ReadbackCascadeDepth(vk::IRenderTarget *rt, std::vector<float> &out)
+    bool ReadbackCascadeDepth(::hgl::render::vulkan::IRenderTarget *rt, std::vector<float> &out)
     {
         out.clear();
 
         hgl::ValueArray<uint8_t> pixels;
-        vk::TextureReadbackInfo info;
+        ::hgl::render::vulkan::TextureReadbackInfo info;
 
-        if (!vk::ReadbackDepthTarget(rt, pixels, &info))
+        if (!::hgl::render::vulkan::ReadbackDepthTarget(rt, pixels, &info))
             return false;
 
         if (info.pixel_size != sizeof(float))

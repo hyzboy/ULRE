@@ -113,7 +113,7 @@ int main(int, char **)
     if (!ReadSource(OS_TEXT("src/Scene/module/BufferManager.cpp"), buffer_mgr)
         || !ReadSource(OS_TEXT("src/Scene/module/TextureAssetTable.cpp"), texture_table)
         || !ReadSource(OS_TEXT("src/Scene/module/TextureManager.cpp"), texture_mgr)
-        || !ReadSource(OS_TEXT("src/Vulkan/VKRenderPass.cpp"), render_pass_cpp)
+        || !ReadSource(OS_TEXT("src/Render/Vulkan/VKRenderPass.cpp"), render_pass_cpp)
         || !ReadSource(OS_TEXT("src/Scene/module/ShaderProgramManager.cpp"), spm_cpp)
         || !ReadSource(OS_TEXT("inc/hgl/ecs/support/lifecycle/PipelineUseGate.h"), gate))
     {
@@ -162,9 +162,9 @@ int main(int, char **)
     g_phase = 2;
 
     // 登记侧与退休侧必须是同一个派生函数：PipelineUseGate 是唯一登记入口。
-    Check(Has(gate, "vk::MakeResourceIdentity(handle)"),
+    Check(Has(gate, "::hgl::render::vulkan::MakeResourceIdentity(handle)"),
           "KM-1 管线登记侧必须用同一派生函数");
-    Check(Has(gate, "vk::IsUsableResourceIdentity(identity)"),
+    Check(Has(gate, "::hgl::render::vulkan::IsUsableResourceIdentity(identity)"),
           "KM-1 登记前必须校验身份可用");
 
     g_phase = 3;

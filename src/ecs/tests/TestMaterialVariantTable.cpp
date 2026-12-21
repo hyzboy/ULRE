@@ -2,7 +2,7 @@
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 
 
@@ -12,9 +12,9 @@ using namespace hgl::ecs;
 namespace
 {
     /// 造一个非空 program 占位指针（只验证"记录可读写"，不解引用）。
-    hgl::vk::ShaderProgram *FakeProgram(const uintptr_t v)
+    hgl::render::vulkan::ShaderProgram *FakeProgram(const uintptr_t v)
     {
-        return reinterpret_cast<hgl::vk::ShaderProgram *>(v);
+        return reinterpret_cast<hgl::render::vulkan::ShaderProgram *>(v);
     }
 }
 

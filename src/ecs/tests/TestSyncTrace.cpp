@@ -1,5 +1,5 @@
-#include<hgl/vk/VKSyncTrace.h>
-#include<hgl/vk/VKQueryProfiler.h>
+#include<hgl/render/vulkan/VKSyncTrace.h>
+#include<hgl/render/vulkan/VKQueryProfiler.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/Logger.h>
 #include<hgl/type/String.h>
@@ -8,7 +8,7 @@
 
 #include<cstring>
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 
 
@@ -46,13 +46,13 @@ namespace
         VkDependencyInfo dependency{};
         VkMemoryBarrier2 barrier{};
         MakeMemoryBarrierDep(dependency,barrier,with_pnext);
-        hgl::vk::SyncTrace::RecordDependency(dependency);
+        hgl::render::vulkan::SyncTrace::RecordDependency(dependency);
     }
 
-    const hgl::vk::SyncTraceFrame *LatestFrame(uint32_t world_id,uint64_t frame_serial,
-                                                  hgl::vk::SyncTraceReadLease &lease)
+    const hgl::render::vulkan::SyncTraceFrame *LatestFrame(uint32_t world_id,uint64_t frame_serial,
+                                                  hgl::render::vulkan::SyncTraceReadLease &lease)
     {
-        if(!hgl::vk::SyncTrace::AcquireFrame(world_id,frame_serial,lease))
+        if(!hgl::render::vulkan::SyncTrace::AcquireFrame(world_id,frame_serial,lease))
             return nullptr;
 
         return lease.Get();
@@ -71,7 +71,7 @@ namespace
         dependency.sType              = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
         dependency.memoryBarrierCount = 1;
         dependency.pMemoryBarriers    = &barrier;
-        hgl::vk::SyncTrace::RecordDependency(dependency);
+        hgl::render::vulkan::SyncTrace::RecordDependency(dependency);
     }
 
     struct R5Context
@@ -86,9 +86,9 @@ namespace
         hgl::atom_uint mismatches{0};
     };
 
-    bool IsCoherentTaggedFrame(const hgl::vk::SyncTraceFrame &frame,const R5Context &ctx)
+    bool IsCoherentTaggedFrame(const hgl::render::vulkan::SyncTraceFrame &frame,const R5Context &ctx)
     {
-        if(frame.schema_version != hgl::vk::kSyncTraceSchemaVersion) return false;
+        if(frame.schema_version != hgl::render::vulkan::kSyncTraceSchemaVersion) return false;
         if(frame.world_id != ctx.world) return false;
         if(frame.frame_serial < ctx.serial_begin || frame.frame_serial >= ctx.serial_end)
             return false;
@@ -106,9 +106,9 @@ namespace
         {
             for(uint64_t serial=ctx_ref.serial_begin;serial<ctx_ref.serial_end;++serial)
             {
-                hgl::vk::SyncTrace::BeginFrame(ctx_ref.world,serial);
+                hgl::render::vulkan::SyncTrace::BeginFrame(ctx_ref.world,serial);
                 RecordBarrierTagged(serial);
-                hgl::vk::SyncTrace::EndFrame(true);
+                hgl::render::vulkan::SyncTrace::EndFrame(true);
             }
             return false;
         }
@@ -125,18 +125,18 @@ namespace
         {
             while(!ctx_ref.stop.load(std::memory_order_relaxed) && !IsStopRequested())
             {
-                hgl::vk::SyncTraceReadLease lease;
+                hgl::render::vulkan::SyncTraceReadLease lease;
                 if(by_capture)
                 {
-                    const uint64_t id = hgl::vk::SyncTrace::LatestCaptureId();
-                    if(!id || !hgl::vk::SyncTrace::AcquireCapture(id,lease))
+                    const uint64_t id = hgl::render::vulkan::SyncTrace::LatestCaptureId();
+                    if(!id || !hgl::render::vulkan::SyncTrace::AcquireCapture(id,lease))
                         continue;
 
                     const uint64_t serial = lease.Get() ? lease.Get()->frame_serial : 0u;
                     if(serial < ctx_ref.serial_begin)
                         continue;   // 用例 19 遗留的旧帧：不属于并发窗口，不计断言
 
-                    const hgl::vk::SyncTraceFrame *f = lease.Get();
+                    const hgl::render::vulkan::SyncTraceFrame *f = lease.Get();
                     if(!f || f->capture_id != id || !IsCoherentTaggedFrame(*f,ctx_ref))
                         ctx_ref.mismatches.fetch_add(1,std::memory_order_relaxed);
                     else
@@ -144,10 +144,10 @@ namespace
                 }
                 else
                 {
-                    if(!hgl::vk::SyncTrace::AcquireFrame(0u,0u,lease))
+                    if(!hgl::render::vulkan::SyncTrace::AcquireFrame(0u,0u,lease))
                         continue;
 
-                    const hgl::vk::SyncTraceFrame *f = lease.Get();
+                    const hgl::render::vulkan::SyncTraceFrame *f = lease.Get();
                     if(!f)
                     {
                         ctx_ref.mismatches.fetch_add(1,std::memory_order_relaxed);
@@ -864,7 +864,7 @@ int main()
 
     // ── 22. P1：查询回收纯函数装配（部分回收 / 保序 / 单位 / 统计映射反例）───
     {
-        using Profiler = hgl::vk::GpuQueryProfiler;
+        using Profiler = hgl::render::vulkan::GpuQueryProfiler;
         const double period = 2.0;
         const uint32_t stats_cols = 4;
         uint32_t stat_map[Profiler::StatCount] = {3,0,2,1};
@@ -940,7 +940,7 @@ int main()
 
     // ── 23. P2：查询回收状态机（持续 NOT_READY 不卡死 / 完成证据门控退休 / 安全丢样）───
     {
-        using Profiler = hgl::vk::GpuQueryProfiler;
+        using Profiler = hgl::render::vulkan::GpuQueryProfiler;
 
         // 无设备测试替身：覆盖全部设备侧接缝，纯驱动环状态机。
         class FakeProfiler : public Profiler
@@ -960,7 +960,7 @@ int main()
                 for(uint32_t i=0;i<passes;i++){ PassBegin(nullptr,"P",64,64); PassEnd(nullptr); }
                 // 合成一次「已提交」的凭据：生产路径由 Queue::Submit() 输出，测试替身
                 // 只需身份字段有效；完成判据由下面的 IsSubmissionComplete 覆盖决定。
-                hgl::vk::GpuSubmissionToken tok;
+                hgl::render::vulkan::GpuSubmissionToken tok;
                 tok.queue_instance    = 1;
                 tok.device_generation = 1;
                 tok.submit_serial     = fence_index + 1;
@@ -981,7 +981,7 @@ int main()
                 return ts_result;
             }
             VkResult ReadStatsResults(uint32_t,uint32_t,uint64_t*) override { return stats_result; }
-            bool IsSubmissionComplete(hgl::vk::Queue *,const hgl::vk::GpuSubmissionToken &token,uint64_t generation) override
+            bool IsSubmissionComplete(hgl::render::vulkan::Queue *,const hgl::render::vulkan::GpuSubmissionToken &token,uint64_t generation) override
             { return token.IsValid() && token.queue_instance!=pending_queue
                   && fence_complete && generation<=complete_through; }
             void CmdBeginPassQueries(VkCommandBuffer,PassSlot&) override { ++begin_calls; }
@@ -1131,8 +1131,8 @@ int main()
             if(!Check(p.end_calls==2,
                       "P2-G: interleaved compute must not prevent graphics query closure"))
                 return 98;
-            hgl::vk::GpuSubmissionToken graphics_token{1,1,1,0,1};
-            hgl::vk::GpuSubmissionToken compute_token{2,1,1,0,1};
+            hgl::render::vulkan::GpuSubmissionToken graphics_token{1,1,1,0,1};
+            hgl::render::vulkan::GpuSubmissionToken compute_token{2,1,1,0,1};
             p.CommandBufferSubmitted(compute_cb,nullptr,compute_token);
             p.CommandBufferSubmitted(graphics_cb,nullptr,graphics_token);
             p.FrameSubmitted(nullptr,graphics_token);
@@ -1155,7 +1155,7 @@ int main()
             p.ts_result=VK_SUCCESS; p.avail_passes=1;
             p.fence_complete=true; p.complete_through=1000;
             p.PassBegin(nullptr,"Unproven",0,0); p.PassEnd(nullptr);
-            hgl::vk::GpuSubmissionToken token{1,1,1,0,1};
+            hgl::render::vulkan::GpuSubmissionToken token{1,1,1,0,1};
             p.FrameSubmitted(nullptr,token);
             for(uint32_t i=0;i<Profiler::kMaxCollectAttempts+1;++i)
                 p.Collect();

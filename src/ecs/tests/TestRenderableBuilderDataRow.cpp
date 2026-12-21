@@ -17,7 +17,7 @@
 #include <hgl/ecs/support/pipeline/RenderableBuilder.h>
 #include <hgl/scene/asset/MaterialDataBlockRegistry.h>
 #include <hgl/scene/ssbo/GlobalSSBOTypes.h>
-#include <hgl/vk/buffer/ActiveRowPool.h>
+#include <hgl/render/vulkan/buffer/ActiveRowPool.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/log/Logger.h>
 #include <hgl/log/Log.h>
@@ -27,14 +27,14 @@
 
 #include<hgl/mtl/MtlIncludes.h>
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 using namespace hgl;
 
 namespace mtl = hgl::mtl;
 using hgl::scene::GlobalSSBOBinding;
 using hgl::scene::GlobalSSBOType;
-using hgl::vk::ActiveRowPool;
+using hgl::render::vulkan::ActiveRowPool;
 
 namespace
 {

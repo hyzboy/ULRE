@@ -1,6 +1,6 @@
 #include <hgl/scene/asset/TextureArrayLayout.h>
 
-#include <hgl/vk/Format.h>
+#include <hgl/render/vulkan/Format.h>
 #include <hgl/type/ValueArray.h>
 
 namespace hgl::scene
@@ -37,7 +37,7 @@ namespace hgl::scene
         if (name.IsEmpty())
             return false;
 
-        const vk::Format *vf = vk::GetVulkanFormat(name.c_str());
+        const ::hgl::render::vulkan::Format *vf = ::hgl::render::vulkan::GetVulkanFormat(name.c_str());
         if (!vf)
             return false;
 
@@ -47,7 +47,7 @@ namespace hgl::scene
     const char *GetTexturePixelFormatName(const TexPixelFormat &pixel_format)
     {
         const VkFormat format = GetTextureFormatFromPixelFormat(pixel_format);
-        return vk::GetVulkanFormatName(format);
+        return ::hgl::render::vulkan::GetVulkanFormatName(format);
     }
 
     bool MakeTextureArrayLayout(const TextureArraySpec &spec,
@@ -201,7 +201,7 @@ namespace hgl::scene
         }
         else if (layout.policy == TextureArrayMipPolicy::Generate
                  && source_mipmaps == 1
-                 && !vk::IsBlockCompressedFormat(layout.format))
+                 && !::hgl::render::vulkan::IsBlockCompressedFormat(layout.format))
         {
             if (!device_can_generate)
             {
@@ -214,7 +214,7 @@ namespace hgl::scene
         }
         else if (layout.policy == TextureArrayMipPolicy::Generate
                  && source_mipmaps == 1
-                 && vk::IsBlockCompressedFormat(layout.format))
+                 && ::hgl::render::vulkan::IsBlockCompressedFormat(layout.format))
         {
             if (out_error) *out_error = TextureArrayLayerError::CompressedGenerationUnsupported;
             return false;

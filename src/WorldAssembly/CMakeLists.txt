@@ -27,4 +27,4 @@ target_link_libraries(ULRE.WorldAssembly
     PUBLIC
         ULRE.ECS
         ULRE.SceneGraph
-        ULRE.Vulkan)
+        ULRE.Render.Vulkan)

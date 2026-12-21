@@ -20,17 +20,17 @@
 //
 // 运行：`TestRowRangeAllocationGPU`，退出码 0 = 全部通过；非零 = 首个失败阶段。
 
-#include <hgl/vk/Instance.h>
-#include <hgl/vk/DeviceCreator.h>
-#include <hgl/vk/Device.h>
-#include <hgl/vk/PhysicalDevice.h>
-#include <hgl/vk/buffer/ActiveRowPool.h>
+#include <hgl/render/vulkan/Instance.h>
+#include <hgl/render/vulkan/DeviceCreator.h>
+#include <hgl/render/vulkan/Device.h>
+#include <hgl/render/vulkan/PhysicalDevice.h>
+#include <hgl/render/vulkan/buffer/ActiveRowPool.h>
 #include <hgl/platform/Window.h>
 #include <hgl/utf.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 
 

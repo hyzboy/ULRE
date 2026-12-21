@@ -2,18 +2,18 @@
 
 #include<hgl/scene/SceneIncludes.h>
 
-#include <hgl/vk/VK.h>
-#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
+#include <hgl/render/vulkan/VK.h>
+#include <hgl/render/vulkan/buffer/detail/BufferLifecycleAccess.h>
 #include <hgl/type/String.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/sync/Atomic.h>
-#include <hgl/vk/VKTexture.h>
-#include <hgl/vk/buffer/Buffer.h>
-#include <hgl/vk/Queue.h>
-#include <hgl/vk/VKSemaphore.h>
-#include <hgl/vk/VKFence.h>
-#include<hgl/vk/VKFrameSubmission.h>
-#include <hgl/vk/VkFwd.h>
+#include <hgl/render/vulkan/VKTexture.h>
+#include <hgl/render/vulkan/buffer/Buffer.h>
+#include <hgl/render/vulkan/Queue.h>
+#include <hgl/render/vulkan/VKSemaphore.h>
+#include <hgl/render/vulkan/VKFence.h>
+#include<hgl/render/vulkan/VKFrameSubmission.h>
+#include <hgl/render/vulkan/VkFwd.h>
 
 namespace hgl::scene
 {
@@ -85,21 +85,21 @@ namespace hgl::scene
         UploadBackendType   backend          = UploadBackendType::Auto;
         UploadTaskState     state            = UploadTaskState::Queued;
 
-        vk::Buffer *      staging_buffer   = nullptr;      // DMA 路径的暂存缓冲（非环形时由任务持有）
+        ::hgl::render::vulkan::Buffer *      staging_buffer   = nullptr;      // DMA 路径的暂存缓冲（非环形时由任务持有）
         VkDeviceSize        staging_bytes    = 0;
         bool                is_ring_staging  = false;        // 是否使用共享环形 Staging 缓冲
         bool                owns_staging     = true;         // 完成时是否由任务销毁 staging_buffer（共享 Staging 置 false）
         VkDeviceSize        ring_offset      = 0;            // 环形/直通缓冲内的起始偏移
 
-        vk::Fence *             fence            = nullptr;      // 同步栅栏
+        ::hgl::render::vulkan::Fence *             fence            = nullptr;      // 同步栅栏
 
         // ── BufferToImage 支路（纹理）──
-        vk::Texture *           target_texture   = nullptr;
+        ::hgl::render::vulkan::Texture *           target_texture   = nullptr;
         /// true：任务拥有为本次上传新建的目标，取消/失败后的通用提取可走销毁；
         /// false：借用已共享的目标（Mip 细化、普通数组层），只能由管理侧在
         /// 全部消费者与任务结清后退休，队列/单任务不得销毁。
         bool                    owns_target_texture = true;
-        vk::TextureCreateInfo * tci              = nullptr;      // 纹理创建参数与原始像素
+        ::hgl::render::vulkan::TextureCreateInfo * tci              = nullptr;      // 纹理创建参数与原始像素
 
         uint32_t            bindless_handle  = 0;            // 分配的 Bindless 槽位
 
@@ -124,7 +124,7 @@ namespace hgl::scene
         bool                require_submission_proof = false;
 
         // ── BufferToBuffer 支路（几何/SSBO/原始字节）──
-        vk::BufferOwner *       target_buffer    = nullptr;      // Device-Local 目标缓冲（BufferOwner 及其派生类；由资产方持有，任务不销毁）
+        ::hgl::render::vulkan::BufferOwner *       target_buffer    = nullptr;      // Device-Local 目标缓冲（BufferOwner 及其派生类；由资产方持有，任务不销毁）
         VkDeviceSize        dst_offset       = 0;            // 单段拷贝：目标偏移（copy_regions 为空时生效）
         VkDeviceSize        copy_size        = 0;            // 单段拷贝：字节数（0 = 取全部 staging_bytes）
         ValueArray<BufferCopyRegion> copy_regions;           // 多段区域；src_offset 为 Staging 内绝对偏移
@@ -133,13 +133,13 @@ namespace hgl::scene
         //
         // 真实凭据只在驱动成功那一瞬间由 `SubmitDetailed` 交出，原样保存；
         // 禁止事后用 `GetSubmitCount()` / 水位重新组装（那就是假 token）。
-        vk::GpuSubmissionToken  submission_token;                // 本次提交的真实凭据
-        vk::Queue *       submit_queue     = nullptr;      // 发起提交的 wrapper（队列所有，寿命长于任务）
-        vk::TextureCmdBuffer *  submit_cmd_buf   = nullptr;      // 录制本次拷贝的命令单元（同上）
-        vk::ResourceIdentity src_key;                         // 暂存源身份
-        vk::ResourceIdentity dst_key;                         // 目标身份
-        vk::ResourceLease       src_lease;                       // 源 Read 租约（值凭据，非资源租约）
-        vk::ResourceLease       dst_lease;                       // 目标 Write 租约
+        ::hgl::render::vulkan::GpuSubmissionToken  submission_token;                // 本次提交的真实凭据
+        ::hgl::render::vulkan::Queue *       submit_queue     = nullptr;      // 发起提交的 wrapper（队列所有，寿命长于任务）
+        ::hgl::render::vulkan::TextureCmdBuffer *  submit_cmd_buf   = nullptr;      // 录制本次拷贝的命令单元（同上）
+        ::hgl::render::vulkan::ResourceIdentity src_key;                         // 暂存源身份
+        ::hgl::render::vulkan::ResourceIdentity dst_key;                         // 目标身份
+        ::hgl::render::vulkan::ResourceLease       src_lease;                       // 源 Read 租约（值凭据，非资源租约）
+        ::hgl::render::vulkan::ResourceLease       dst_lease;                       // 目标 Write 租约
         bool                uses_recorded    = false;        // 已在命令单元登记源/目标用途
         bool                completion_reported = false;     // 已把完成证明回报给用途集合（仅在回报成功后置位）
         bool                completion_report_logged = false; // 回报失败只记一次，避免每帧刷屏
@@ -162,7 +162,7 @@ namespace hgl::scene
             if (staging_buffer)
             {
                 if (!is_ring_staging && owns_staging)
-                    vk::BufferLifecycleAccess::Destroy(staging_buffer);
+                    ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(staging_buffer);
                 staging_buffer = nullptr;
             }
             if (fence)
@@ -174,7 +174,7 @@ namespace hgl::scene
             {
                 if (tci->buffer)
                 {
-                    vk::BufferLifecycleAccess::Destroy(tci->buffer);
+                    ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(tci->buffer);
                     tci->buffer = nullptr;
                 }
                 delete tci;

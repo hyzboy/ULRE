@@ -117,7 +117,7 @@
 #include<hgl/ecs/support/primitive/PrimitiveRenderPipeline.h>
 #include<hgl/ecs/support/storage/MainFrameTopologySnapshot.h>
 #include<hgl/ecs/systems/render/collect/RenderCollectSystem.h>
-#include<hgl/vk/VKRenderTargetSwapchain.h>
+#include<hgl/render/vulkan/VKRenderTargetSwapchain.h>
 
 #include<hgl/time/Time.h>
 
@@ -133,7 +133,7 @@
 #include<algorithm>
 using namespace hgl::app;
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 using namespace hgl::mtl;
 
 

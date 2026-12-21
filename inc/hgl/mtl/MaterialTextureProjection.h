@@ -4,7 +4,7 @@
 
 #include<hgl/mtl/MaterialRecipe.h>
 
-#include<hgl/vk/VkFwd.h>
+#include<hgl/render/vulkan/VkFwd.h>
 
 namespace hgl::mtl
 {

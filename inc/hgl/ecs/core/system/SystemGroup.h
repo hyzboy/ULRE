@@ -6,7 +6,7 @@
 #include <map>
 #include <memory>
 #include <functional>
-#include <hgl/vk/VkFwd.h>
+#include <hgl/render/vulkan/VkFwd.h>
 
 namespace hgl
 {
@@ -56,7 +56,7 @@ namespace hgl
             /// Map from group name to group definition
             std::map<std::string, SystemGroup> groups;
 
-            using GroupInstaller = std::function<bool(ECSContext*, hgl::vk::IRenderTarget*)>;
+            using GroupInstaller = std::function<bool(ECSContext*, hgl::render::vulkan::IRenderTarget*)>;
             std::map<std::string, GroupInstaller> installers;
 
             SystemGroupRegistry() = default;
@@ -73,7 +73,7 @@ namespace hgl
             void RegisterGroupInstaller(const std::string& name, GroupInstaller installer);
 
             /// Ensure systems for a group are installed
-            bool EnsureGroupSystems(const std::string& name, ECSContext* context, hgl::vk::IRenderTarget* default_rt);
+            bool EnsureGroupSystems(const std::string& name, ECSContext* context, hgl::render::vulkan::IRenderTarget* default_rt);
 
             /// Get all registered groups
             std::vector<SystemGroup> GetAllGroups() const;

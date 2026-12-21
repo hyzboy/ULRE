@@ -1,7 +1,7 @@
 #pragma once
 
 #include<hgl/ecs/systems/render/RenderSystem.h>
-#include <hgl/vk/VkFwd.h>
+#include <hgl/render/vulkan/VkFwd.h>
 
 namespace hgl
 {
@@ -14,7 +14,7 @@ namespace hgl::ecs
     /**
      * RenderBufferUploadSystem
      *
-     * Iterates the vk::Device's vk::GPUBuffer registry each frame,
+     * Iterates the ::hgl::render::vulkan::Device's ::hgl::render::vulkan::GPUBuffer registry each frame,
      * calls CopyToDevice on dirty buffers, and inserts a memory barrier
      * before the render pass begins.
      *
@@ -25,7 +25,7 @@ namespace hgl::ecs
     private:
 
         ECSContext* world = nullptr;
-        vk::Device* device = nullptr;
+        ::hgl::render::vulkan::Device* device = nullptr;
 
     public:
 
@@ -35,7 +35,7 @@ namespace hgl::ecs
     public:
 
         void SetWorld(ECSContext* w) { world = w; }
-        void SetDevice(vk::Device* dev) { device = dev; }
+        void SetDevice(::hgl::render::vulkan::Device* dev) { device = dev; }
 
         void Update(float deltaTime) override;
     };

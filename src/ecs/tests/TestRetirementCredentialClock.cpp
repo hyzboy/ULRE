@@ -105,7 +105,7 @@ namespace
         LoadedSource env{ "src/ecs/support/render/WorldRenderEnvironment.cpp" };
         LoadedSource data{ "src/ecs/support/render/WorldRenderData.cpp" };
         LoadedSource runner{ "inc/hgl/ecs/support/render/WorldRenderRunner.h" };
-        LoadedSource pool{ "inc/hgl/vk/buffer/ActiveRowPool.h" };
+        LoadedSource pool{ "inc/hgl/render/vulkan/buffer/ActiveRowPool.h" };
         if (!Load(env) || !Load(data) || !Load(runner) || !Load(pool))
             return false;
 
@@ -312,8 +312,8 @@ namespace
     /// 不能从已退休、已清空依赖的事务推导命令的完成事实。
     bool TestSwapchainUseSetConvergence()
     {
-        LoadedSource swap{ "src/Vulkan/VKSwapchainRenderTarget.cpp" };
-        LoadedSource swaph{ "inc/hgl/vk/VKRenderTargetSwapchain.h" };
+        LoadedSource swap{ "src/Render/Vulkan/VKSwapchainRenderTarget.cpp" };
+        LoadedSource swaph{ "inc/hgl/render/vulkan/VKRenderTargetSwapchain.h" };
         if (!Load(swap) || !Load(swaph))
             return false;
 
@@ -361,11 +361,11 @@ namespace
     {
         LoadedSource sched{ "src/ecs/support/render/FramePassScheduler.cpp" };
         LoadedSource schedh{ "inc/hgl/ecs/support/render/FramePassScheduler.h" };
-        LoadedSource swap{ "src/Vulkan/VKSwapchainRenderTarget.cpp" };
-        LoadedSource swaph{ "inc/hgl/vk/VKRenderTargetSwapchain.h" };
-        LoadedSource data{ "src/Vulkan/VKRenderTargetData.cpp" };
+        LoadedSource swap{ "src/Render/Vulkan/VKSwapchainRenderTarget.cpp" };
+        LoadedSource swaph{ "inc/hgl/render/vulkan/VKRenderTargetSwapchain.h" };
+        LoadedSource data{ "src/Render/Vulkan/VKRenderTargetData.cpp" };
         LoadedSource runner{ "src/ecs/support/render/WorldRenderRunner.cpp" };
-        LoadedSource txh{ "inc/hgl/vk/VKFrameSubmission.h" };
+        LoadedSource txh{ "inc/hgl/render/vulkan/VKFrameSubmission.h" };
         if (!Load(sched) || !Load(schedh) || !Load(swap) || !Load(swaph)
          || !Load(data) || !Load(runner) || !Load(txh))
             return false;
@@ -400,19 +400,19 @@ namespace
         // 2) 身份游标必须「只查不注册」：读取路径改状态会让同一输入序列产不同身份。
         if (!Check(SegmentContains(sched.text,
                      "bool FramePassScheduler::BufferUseIdentity",
-                     "FramePassTextureHandle FramePassScheduler::TrackTexture(vk::Texture2D *texture)",
+                     "FramePassTextureHandle FramePassScheduler::TrackTexture(::hgl::render::vulkan::Texture2D *texture)",
                      "sync_registry.IsValid"),
                    "BufferUseIdentity 必须经 SyncResourceRegistry 校验身份"))
             ok = false;
         if (!Check(!SegmentContains(sched.text,
                      "bool FramePassScheduler::BufferUseIdentity",
-                     "FramePassTextureHandle FramePassScheduler::TrackTexture(vk::Texture2D *texture)",
+                     "FramePassTextureHandle FramePassScheduler::TrackTexture(::hgl::render::vulkan::Texture2D *texture)",
                      "RegisterBuffer"),
                    "BufferUseIdentity 是只读游标，不得注册身份"))
             ok = false;
         if (!Check(!SegmentContains(sched.text,
                      "bool FramePassScheduler::BufferUseIdentity",
-                     "FramePassTextureHandle FramePassScheduler::TrackTexture(vk::Texture2D *texture)",
+                     "FramePassTextureHandle FramePassScheduler::TrackTexture(::hgl::render::vulkan::Texture2D *texture)",
                      "sync_registry.Destroy"),
                    "BufferUseIdentity 不得销毁/重建注册项"))
             ok = false;
@@ -497,11 +497,11 @@ namespace
      */
     bool TestTextureRetireClock()
     {
-        LoadedSource clock{ "inc/hgl/vk/TextureRetireClock.h" };
+        LoadedSource clock{ "inc/hgl/render/vulkan/TextureRetireClock.h" };
         LoadedSource tm{ "src/Scene/module/TextureManager.cpp" };
         LoadedSource tmh{ "inc/hgl/scene/module/TextureManager.h" };
-        LoadedSource btm{ "src/Vulkan/VKBindlessTextureManager.cpp" };
-        LoadedSource alloc{ "inc/hgl/vk/VKBindlessSlotAllocator.h" };
+        LoadedSource btm{ "src/Render/Vulkan/VKBindlessTextureManager.cpp" };
+        LoadedSource alloc{ "inc/hgl/render/vulkan/VKBindlessSlotAllocator.h" };
         LoadedSource runner{ "src/ecs/support/render/WorldRenderRunner.cpp" };
         if (!Load(clock) || !Load(tm) || !Load(tmh) || !Load(btm) || !Load(alloc) || !Load(runner))
             return false;
@@ -556,28 +556,28 @@ namespace
                      "0ull"),
                    "GetProvenCompletedEpoch 必须走 GetProvenCompletedSerial，未绑定返回 0"))
             ok = false;
-        if (!Check(ContainsToken(tmh.text, "void SetRetireClockQueue(vk::Queue *queue)")
+        if (!Check(ContainsToken(tmh.text, "void SetRetireClockQueue(::hgl::render::vulkan::Queue *queue)")
                 && ContainsToken(tmh.text, "uint64_t ready_epoch=UINT64_MAX;"),
                    "TextureManager 必须公开时钟绑定口，待删记录默认永久 pin"))
             ok = false;
 
         // 4) 同一所有权切片共用同一个凭据：Destory 只算一次阈值，两边都拿它。
         if (!Check(SegmentContains(tm.text,
-                     "void TextureManager::Destory(vk::Texture *tex)",
+                     "void TextureManager::Destory(::hgl::render::vulkan::Texture *tex)",
                      "PendingTextureDelete pending;",
                      "TextureRetireEpochFromSubmit(GetRetireSubmitSerial())")
                 && SegmentContains(tm.text,
-                     "void TextureManager::Destory(vk::Texture *tex)",
+                     "void TextureManager::Destory(::hgl::render::vulkan::Texture *tex)",
                      "PendingTextureDelete pending;",
                      "bindless->UnregisterTexture(tex->GetUniqueID(),ready_epoch)"),
                    "Destory 必须只算一次阈值，并把它同时交给 bindless 与待删表"))
             ok = false;
         if (!Check(SegmentContains(tm.text,
-                     "void TextureManager::UpdateUploadQueue(vk::BindlessTextureManager *bindless_mgr)",
+                     "void TextureManager::UpdateUploadQueue(::hgl::render::vulkan::BindlessTextureManager *bindless_mgr)",
                      "if (!upload_queue)",
                      "ReclaimRetiredSlots(proven_epoch)")
                 && SegmentContains(tm.text,
-                     "void TextureManager::UpdateUploadQueue(vk::BindlessTextureManager *bindless_mgr)",
+                     "void TextureManager::UpdateUploadQueue(::hgl::render::vulkan::BindlessTextureManager *bindless_mgr)",
                      "if (!upload_queue)",
                      "TextureRetireEpochProven(pending.ready_epoch,proven_epoch)"),
                    "退休泵必须用同一个已证明完成水位回收槽位与纹理本体"))

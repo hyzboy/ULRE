@@ -10,8 +10,8 @@
 #include<hgl/scene/core/GraphicsContext.h>
 #include<hgl/scene/module/RenderTargetManager.h>
 #include<hgl/scene/render/shadow/CascadedShadowController.h>
-#include<hgl/vk/VKBindlessTextureManager.h>
-#include<hgl/vk/VKRenderTarget.h>
+#include<hgl/render/vulkan/VKBindlessTextureManager.h>
+#include<hgl/render/vulkan/VKRenderTarget.h>
 #include <cstdlib>
 #include<hgl/debug/DebugChannel.h>
 #include<hgl/log/Log.h>
@@ -204,7 +204,7 @@ namespace hgl::ecs
         shadow_enabled = false;
     }
 
-    vk::IRenderTarget *MainLightShadowSystem::GetCascadeRenderTarget(uint32_t cascade_index) const
+    ::hgl::render::vulkan::IRenderTarget *MainLightShadowSystem::GetCascadeRenderTarget(uint32_t cascade_index) const
     {
         if (cascade_index < scene::kMaxShadowCascades)
             return cascade_rts[cascade_index].get();
@@ -296,9 +296,9 @@ namespace hgl::ecs
             }
             for (uint32_t layer = 1u; layer <= 2u; ++layer)
             {
-                vk::IRenderTarget *layer_rt = targets.GetTarget(layer);
-                vk::Texture2D *owner = layer_rt ? layer_rt->GetColorTexture(0) : nullptr;
-                vk::Texture2D *depth = layer_rt ? layer_rt->GetDepthTexture() : nullptr;
+                ::hgl::render::vulkan::IRenderTarget *layer_rt = targets.GetTarget(layer);
+                ::hgl::render::vulkan::Texture2D *owner = layer_rt ? layer_rt->GetColorTexture(0) : nullptr;
+                ::hgl::render::vulkan::Texture2D *depth = layer_rt ? layer_rt->GetDepthTexture() : nullptr;
                 if (!layer_rt || !owner || !depth
                  || owner->GetFormat() != VK_FORMAT_R32G32B32A32_SFLOAT
                  || depth->GetFormat() != VK_FORMAT_D32_SFLOAT
@@ -683,9 +683,9 @@ namespace hgl::ecs
                         {
                             for (uint32_t layer = 1u; layer <= 2u; ++layer)
                             {
-                                vk::IRenderTarget *layer_rt = targets->GetTarget(layer);
-                                vk::Texture2D *owner = layer_rt ? layer_rt->GetColorTexture(0) : nullptr;
-                                vk::Texture2D *depth = layer_rt ? layer_rt->GetDepthTexture() : nullptr;
+                                ::hgl::render::vulkan::IRenderTarget *layer_rt = targets->GetTarget(layer);
+                                ::hgl::render::vulkan::Texture2D *owner = layer_rt ? layer_rt->GetColorTexture(0) : nullptr;
+                                ::hgl::render::vulkan::Texture2D *depth = layer_rt ? layer_rt->GetDepthTexture() : nullptr;
                                 if (!layer_rt || !owner || !depth
                                  || owner->GetFormat() != VK_FORMAT_R32G32B32A32_SFLOAT
                                  || depth->GetFormat() != VK_FORMAT_D32_SFLOAT

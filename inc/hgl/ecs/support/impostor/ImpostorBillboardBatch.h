@@ -11,7 +11,7 @@
 
 #include<glm/glm.hpp>
 
-namespace hgl::vk
+namespace hgl::render::vulkan
 {
     class Buffer;
 }

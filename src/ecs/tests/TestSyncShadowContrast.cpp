@@ -1,7 +1,7 @@
-#include<hgl/vk/SyncShadowContrast.h>
+#include<hgl/render/vulkan/SyncShadowContrast.h>
 #include<hgl/log/Log.h>
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 namespace
 {

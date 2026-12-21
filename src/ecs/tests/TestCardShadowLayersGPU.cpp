@@ -5,10 +5,10 @@
 #include <hgl/scene/module/ShaderProgramManager.h>
 #include <hgl/mtl/ShaderLibrarySource.h>
 #include <hgl/scene/render/CardShadowExclusionContract.h>
-#include <hgl/vk/Device.h>
-#include <hgl/vk/CommandBuffer.h>
-#include <hgl/vk/buffer/Buffer.h>
-#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
+#include <hgl/render/vulkan/Device.h>
+#include <hgl/render/vulkan/CommandBuffer.h>
+#include <hgl/render/vulkan/buffer/Buffer.h>
+#include <hgl/render/vulkan/buffer/detail/BufferLifecycleAccess.h>
 #include <hgl/type/Smart.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
@@ -19,7 +19,7 @@ using namespace hgl;
 using namespace hgl::app;
 using namespace hgl::scene;
 using namespace hgl::scene::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 namespace
 {
@@ -118,7 +118,7 @@ int main()
     }
 
     const VkDeviceSize input_bytes = static_cast<VkDeviceSize>(candidates.GetCount()) * sizeof(CandidateGpu);
-    vk::Buffer *input = dev->CreateBuffer(
+    ::hgl::render::vulkan::Buffer *input = dev->CreateBuffer(
         VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
         input_bytes, input_bytes, BufferAllocPolicy::CPUVisible);
     if (input)
@@ -132,7 +132,7 @@ int main()
         else
             ok = false;
     }
-    vk::Buffer *output = dev->CreateBuffer(
+    ::hgl::render::vulkan::Buffer *output = dev->CreateBuffer(
         VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
         static_cast<VkDeviceSize>(kPixels) * sizeof(LayersGpu),
         static_cast<VkDeviceSize>(kPixels) * sizeof(LayersGpu),
@@ -147,7 +147,7 @@ int main()
         : nullptr;
     ok = ok && pipeline != nullptr;
     AutoDelete<ComputeCmdBuffer> cmd(ok ? dev->CreateComputeCommandBuffer("CardShadowLayersProbe") : nullptr);
-    AutoDelete<vk::Queue> queue(ok ? dev->CreateQueue("CardShadowLayersProbe") : nullptr);
+    AutoDelete<::hgl::render::vulkan::Queue> queue(ok ? dev->CreateQueue("CardShadowLayersProbe") : nullptr);
     ok = ok && cmd && queue;
     GpuSubmissionToken submitted_token{};
     if (ok)

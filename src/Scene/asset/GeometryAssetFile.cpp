@@ -365,7 +365,7 @@ namespace hgl::scene
         return geo;
     }
 
-    Geometry *CreateGeometryFromSpec(vk::Device *device,
+    Geometry *CreateGeometryFromSpec(::hgl::render::vulkan::Device *device,
                                     BufferManager *bm,
                                     const GeometryAssetSpec &spec,
                                     const GeometryVertexFormat *gvf_override)

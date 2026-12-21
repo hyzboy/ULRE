@@ -14,14 +14,14 @@
 //
 // 运行：`TestDeferredRetirementQueue`，退出码 0 = 全部通过。
 
-#include <hgl/vk/DeferredRetirementQueue.h>
-#include <hgl/vk/DeviceQueueCompletionOracle.h>
-#include <hgl/vk/VKSubmissionTracker.h>
+#include <hgl/render/vulkan/DeferredRetirementQueue.h>
+#include <hgl/render/vulkan/DeviceQueueCompletionOracle.h>
+#include <hgl/render/vulkan/VKSubmissionTracker.h>
 #include <hgl/core/ResourceReleaseContext.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 
 

@@ -6,7 +6,7 @@
 #include <hgl/ecs/core/Context.h>
 #include <hgl/ecs/support/material/MaterialRuntimePipelineTable.h>
 #include <hgl/mtl/PipelineConfig.h>
-#include <hgl/vk/VkFwd.h>
+#include <hgl/render/vulkan/VkFwd.h>
 
 namespace hgl::ecs
 {
@@ -22,7 +22,7 @@ namespace hgl::ecs
     private:
         uint32_t shading_group = 0;
         uint32_t template_id = 0;
-        vk::RenderPass *cached_pass = nullptr;
+        ::hgl::render::vulkan::RenderPass *cached_pass = nullptr;
 
     public:
         ModelTemplateRenderItem(
@@ -31,7 +31,7 @@ namespace hgl::ecs
             MaterialRuntimeRowID mat_row,
             uint32_t group_idx,
             uint32_t t_id,
-            vk::RenderPass *pass,
+            ::hgl::render::vulkan::RenderPass *pass,
             ECSContext *ctx)
             : PrimitiveRenderItem(ent_id, trans, mat_row, ctx)
             , shading_group(group_idx)
@@ -45,14 +45,14 @@ namespace hgl::ecs
         uint32_t GetShadingGroup() const { return shading_group; }
         uint32_t GetTemplateID() const { return template_id; }
 
-        vk::ShaderProgram *GetShaderProgram() const override
+        ::hgl::render::vulkan::ShaderProgram *GetShaderProgram() const override
         {
             auto *program = context ? context->RenderData().GetMaterialRuntimePipelineTable().GetProgram(
                 entity_id, cached_pass, shading_group) : nullptr;
             return program ? program : PrimitiveRenderItem::GetShaderProgram();
         }
 
-        vk::Pipeline *GetPipeline(vk::RenderPass *render_pass) const override
+        ::hgl::render::vulkan::Pipeline *GetPipeline(::hgl::render::vulkan::RenderPass *render_pass) const override
         {
             pipeline_borrow = context
                 ? context->RenderData().GetMaterialRuntimePipelineTable().Borrow(entity_id, render_pass, GetRenderPassManager(), shading_group)
@@ -61,7 +61,7 @@ namespace hgl::ecs
         }
 
         ::hgl::mtl::MaterialPipelineConfig GetPipelineConfig(
-            vk::RenderPass *render_pass) const override
+            ::hgl::render::vulkan::RenderPass *render_pass) const override
         {
             return context
                 ? context->RenderData().GetMaterialRuntimePipelineTable().GetConfig(entity_id, render_pass, shading_group)
@@ -69,7 +69,7 @@ namespace hgl::ecs
         }
 
         MaterialDepthPrepassRole GetDepthPrepassRole(
-            vk::RenderPass *render_pass) const override
+            ::hgl::render::vulkan::RenderPass *render_pass) const override
         {
             return context
                 ? context->RenderData().GetMaterialRuntimePipelineTable().GetDepthPrepassRole(
@@ -77,8 +77,8 @@ namespace hgl::ecs
                 : MaterialDepthPrepassRole::None;
         }
 
-        vk::Pipeline *GetDepthPrepassPipeline(
-            vk::RenderPass *render_pass) const override
+        ::hgl::render::vulkan::Pipeline *GetDepthPrepassPipeline(
+            ::hgl::render::vulkan::RenderPass *render_pass) const override
         {
             depth_pipeline_borrow = context
                 ? context->RenderData().GetMaterialRuntimePipelineTable().BorrowDepthPrepassPipeline(
@@ -87,7 +87,7 @@ namespace hgl::ecs
             return depth_pipeline_borrow.Get();
         }
 
-        RenderPassHandle GetDepthPrepassPassHandle(vk::RenderPass *render_pass) const override
+        RenderPassHandle GetDepthPrepassPassHandle(::hgl::render::vulkan::RenderPass *render_pass) const override
         {
             return context
                 ? context->RenderData().GetMaterialRuntimePipelineTable().GetDepthPrepassPassHandle(
@@ -95,8 +95,8 @@ namespace hgl::ecs
                 : RenderPassHandle();
         }
 
-        vk::ShaderProgram *GetDepthPrepassProgram(
-            vk::RenderPass *render_pass) const override
+        ::hgl::render::vulkan::ShaderProgram *GetDepthPrepassProgram(
+            ::hgl::render::vulkan::RenderPass *render_pass) const override
         {
             return context
                 ? context->RenderData().GetMaterialRuntimePipelineTable().GetDepthPrepassProgram(
@@ -105,7 +105,7 @@ namespace hgl::ecs
         }
 
         ::hgl::mtl::MaterialPipelineConfig GetDepthPrepassConfig(
-            vk::RenderPass *render_pass) const override
+            ::hgl::render::vulkan::RenderPass *render_pass) const override
         {
             return context
                 ? context->RenderData().GetMaterialRuntimePipelineTable().GetDepthPrepassConfig(

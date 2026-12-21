@@ -1,7 +1,7 @@
 ﻿#pragma once
 
 #include<hgl/math/VectorTypes.h>
-#include <hgl/vk/VkFwd.h>
+#include <hgl/render/vulkan/VkFwd.h>
 #include<glm/gtc/quaternion.hpp>
 #include<functional>
 

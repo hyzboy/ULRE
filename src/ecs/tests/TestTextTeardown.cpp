@@ -25,7 +25,7 @@
 
 #include <cstring>
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 using namespace hgl;
 
@@ -123,7 +123,7 @@ namespace
               "T3 推迟标志必须在「未证明且未能拆除」之后设置");
 
         AnsiString pool_src;
-        if (!Check(ReadSource(OS_TEXT("src/Vulkan/buffer/BufferRangePool.cpp"), pool_src),
+        if (!Check(ReadSource(OS_TEXT("src/Render/Vulkan/buffer/BufferRangePool.cpp"), pool_src),
                    "T4 必须能读到 BufferRangePool.cpp（从仓库根运行）"))
             return;
 
@@ -149,7 +149,7 @@ namespace
         const bool abort_impl = Contains(pool_src, "BufferRangePoolCore::AbortBuilding");
         Check(acquire_commit && acquire_abort && commit_impl && dtor_impl && abort_impl,
               "T5 文本代际必须打包为单一 Range，候选失败/析构走 Abort 回滚");
-        Check(ContainsInOrder(src, "if (!gen.range.BindBda(cmd, vk::ResourceUsage::Read,",
+        Check(ContainsInOrder(src, "if (!gen.range.BindBda(cmd, ::hgl::render::vulkan::ResourceUsage::Read,",
                               "scene::PushRootAddresses("),
               "T5 文本绘制必须先经 Range 绑定接口登记用途再推送 BDA 地址");
         Check(!Contains(src, "device->CreateSSBO(name, bytes)"),

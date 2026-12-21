@@ -23,7 +23,7 @@
 
 #include "LifecycleTestAccess.h"
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 namespace
 {

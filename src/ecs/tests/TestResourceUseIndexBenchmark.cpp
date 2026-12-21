@@ -6,8 +6,8 @@
 //
 // 每个进程只测一个规模，避免前一轮堆页残留污染私有内存差值。
 
-#include <hgl/vk/ResourceUseIndex.h>
-#include <hgl/vk/VKResourceUseSet.h>
+#include <hgl/render/vulkan/ResourceUseIndex.h>
+#include <hgl/render/vulkan/VKResourceUseSet.h>
 #include <hgl/core/ResourceDomain.h>
 #include <hgl/core/ResourceHandle.h>
 #include <hgl/time/Time.h>
@@ -28,7 +28,7 @@
 using namespace hgl;
 using namespace hgl::render;
 using namespace hgl::scene;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 namespace
 {

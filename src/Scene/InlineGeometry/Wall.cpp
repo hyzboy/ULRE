@@ -1,6 +1,6 @@
 ﻿#include<hgl/scene/geo/Wall.h>
 #include<hgl/scene/geo/InlineGeometry.h>
-#include<hgl/vk/Device.h>
+#include<hgl/render/vulkan/Device.h>
 #include<hgl/scene/geo/GeometryCreater.h>
 #include<hgl/math/geometry/GeometryUtils.h>
 #include<hgl/math/VectorOperations.h>
@@ -668,26 +668,26 @@ namespace hgl::scene::inline_geometry
         if(!pc->Init("WallsFromLines", (uint)finalVerts.size(), (uint)finalIndices.size()))
             return nullptr;
 
-        auto pos = pc->GetTypedArrayView<vk::TypedArrayView3f>(render::VAN::Position);
-        auto nrm = pc->GetTypedArrayView<vk::TypedArrayView3f>(render::VAN::Normal);
-        auto tan = pc->GetTypedArrayView<vk::TypedArrayView3f>(render::VAN::Tangent);
+        auto pos = pc->GetTypedArrayView<::hgl::render::vulkan::TypedArrayView3f>(render::VAN::Position);
+        auto nrm = pc->GetTypedArrayView<::hgl::render::vulkan::TypedArrayView3f>(render::VAN::Normal);
+        auto tan = pc->GetTypedArrayView<::hgl::render::vulkan::TypedArrayView3f>(render::VAN::Tangent);
 
         // RG16F/RG8 压缩法线（octahedral 编码）
-        vk::VertexAttribBuffer *nrm_vab = pc->GetVertexAttribBuffer(render::VAN::Normal);
+        ::hgl::render::vulkan::VertexAttribBuffer *nrm_vab = pc->GetVertexAttribBuffer(render::VAN::Normal);
         const bool nrm_rg8   = (nrm_vab && nrm_vab->GetFormat() == VK_FORMAT_R8G8_UNORM);
         const bool nrm_rg16f = (nrm_vab && nrm_vab->GetFormat() == VK_FORMAT_R16G16_SFLOAT);
-        vk::TypedArrayView2u8 nrm2u8 = nrm_rg8   ? pc->GetTypedArrayView<vk::TypedArrayView2u8>(render::VAN::Normal) : vk::TypedArrayView2u8();
-        vk::TypedArrayView2hf nrm2   = nrm_rg16f ? pc->GetTypedArrayView<vk::TypedArrayView2hf>(render::VAN::Normal) : vk::TypedArrayView2hf();
+        ::hgl::render::vulkan::TypedArrayView2u8 nrm2u8 = nrm_rg8   ? pc->GetTypedArrayView<::hgl::render::vulkan::TypedArrayView2u8>(render::VAN::Normal) : ::hgl::render::vulkan::TypedArrayView2u8();
+        ::hgl::render::vulkan::TypedArrayView2hf nrm2   = nrm_rg16f ? pc->GetTypedArrayView<::hgl::render::vulkan::TypedArrayView2hf>(render::VAN::Normal) : ::hgl::render::vulkan::TypedArrayView2hf();
 
         // UV 压缩格式分派（与 GeometryBuilder 的写法一致）：
         // TexCoord 槽位的实际格式由外部传入的 GeometryVertexFormat 决定，可能是
         // RG16F(VF_V2HF) 也可能是 RG32F(VF_V2F)。GetTypedArrayView **不做格式校验**，
         // 用 TypedArrayView2f 往 RG16F 槽位写 float2 会按 4B/顶点的 stride 写入
         // 8B/顶点 —— 既越界覆盖后续属性，又把 half 数据按 float 解释，uv 全成乱值。
-        vk::VertexAttribBuffer *uv_vab = pc->GetVertexAttribBuffer(render::VAN::TexCoord);
+        ::hgl::render::vulkan::VertexAttribBuffer *uv_vab = pc->GetVertexAttribBuffer(render::VAN::TexCoord);
         const bool uv_rg16f = (uv_vab && uv_vab->GetFormat() == VK_FORMAT_R16G16_SFLOAT);
-        vk::TypedArrayView2hf uv2 = uv_rg16f         ? pc->GetTypedArrayView<vk::TypedArrayView2hf>(render::VAN::TexCoord) : vk::TypedArrayView2hf();
-        vk::TypedArrayView2f  uv1 = (uv_vab && !uv_rg16f) ? pc->GetTypedArrayView<vk::TypedArrayView2f>(render::VAN::TexCoord) : vk::TypedArrayView2f();
+        ::hgl::render::vulkan::TypedArrayView2hf uv2 = uv_rg16f         ? pc->GetTypedArrayView<::hgl::render::vulkan::TypedArrayView2hf>(render::VAN::TexCoord) : ::hgl::render::vulkan::TypedArrayView2hf();
+        ::hgl::render::vulkan::TypedArrayView2f  uv1 = (uv_vab && !uv_rg16f) ? pc->GetTypedArrayView<::hgl::render::vulkan::TypedArrayView2f>(render::VAN::TexCoord) : ::hgl::render::vulkan::TypedArrayView2f();
 
         for(size_t i = 0; i < finalVerts.size(); ++i)
         {
@@ -719,9 +719,9 @@ namespace hgl::scene::inline_geometry
                 uv1->Write(finalUV[i]);
         }
 
-        const vk::IndexType itype = pc->GetIndexType();
+        const ::hgl::render::vulkan::IndexType itype = pc->GetIndexType();
 
-        if (pc->GetIndexType() == vk::IndexType::U32) {
+        if (pc->GetIndexType() == ::hgl::render::vulkan::IndexType::U32) {
             auto im = pc->GetIndexAccessor<uint32>();
             uint32 *ip = im;
 

@@ -11,15 +11,15 @@
 
 #include <hgl/scene/core/GraphicsContext.h>
 #include <hgl/scene/core/CredentialRetireBook.h>
-#include <hgl/vk/VKResourceUseSet.h>
-#include <hgl/vk/VKDeviceClose.h>
-#include <hgl/vk/buffer/BufferOwner.h>
-#include <hgl/vk/DeferredRetirementQueue.h>
+#include <hgl/render/vulkan/VKResourceUseSet.h>
+#include <hgl/render/vulkan/VKDeviceClose.h>
+#include <hgl/render/vulkan/buffer/BufferOwner.h>
+#include <hgl/render/vulkan/DeferredRetirementQueue.h>
 #include <hgl/core/ResourceDomain.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 
 

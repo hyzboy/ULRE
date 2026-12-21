@@ -26,7 +26,7 @@
 #include <hgl/type/FixedValuePool.h>
 #include <hgl/type/ObjectUtil.h>
 using namespace hgl::render;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 
 
 

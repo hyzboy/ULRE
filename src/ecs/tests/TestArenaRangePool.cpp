@@ -1,14 +1,14 @@
 // TestArenaRangePool.cpp —— 连续区间分配器：范围分配、合并、整段退休与有界回收。
 // 纯 CPU（host-backed），不依赖 Vulkan 设备。
 
-#include <hgl/vk/buffer/ArenaRangePool.h>
+#include <hgl/render/vulkan/buffer/ArenaRangePool.h>
 #include <hgl/scene/core/AssetAdmissionGate.h>
 #include <hgl/log/Log.h>
 
 #include <cstring>
 
 using namespace hgl;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 using namespace hgl::scene;
 
 namespace

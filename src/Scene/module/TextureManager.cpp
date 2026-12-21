@@ -1,13 +1,13 @@
-﻿#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
+﻿#include <hgl/render/vulkan/buffer/detail/BufferLifecycleAccess.h>
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/core/ResourceDomain.h>
-#include<hgl/vk/Device.h>
-#include<hgl/vk/Queue.h>
-#include<hgl/vk/CommandBuffer.h>
-#include<hgl/vk/VKImageCreateInfo.h>
-#include<hgl/vk/VKImageView.h>
-#include<hgl/vk/PhysicalDevice.h>
-#include<hgl/vk/VKBindlessTextureManager.h>
+#include<hgl/render/vulkan/Device.h>
+#include<hgl/render/vulkan/Queue.h>
+#include<hgl/render/vulkan/CommandBuffer.h>
+#include<hgl/render/vulkan/VKImageCreateInfo.h>
+#include<hgl/render/vulkan/VKImageView.h>
+#include<hgl/render/vulkan/PhysicalDevice.h>
+#include<hgl/render/vulkan/VKBindlessTextureManager.h>
 #include<hgl/scene/module/RenderPassManager.h>
 #include<hgl/scene/module/TextureMipStreamer.h>
 #include<hgl/asset/LoadedFileManager.h>
@@ -45,19 +45,19 @@ void TextureManager::AcquireDeviceAttrLifetime()
 {
     if (!dev_attr_lifetime)
     {
-        if (vk::Device *dev = GetDevice())
-            dev_attr_lifetime = vk::DeviceRuntimeLease(dev->GetDevAttr());
+        if (::hgl::render::vulkan::Device *dev = GetDevice())
+            dev_attr_lifetime = ::hgl::render::vulkan::DeviceRuntimeLease(dev->GetDevAttr());
     }
 
     texture_asset_table.SetUseIndexProvider(this, &TextureManager::UseIndexProviderThunk);
 }
 
-vk::ResourceUseIndexAccess TextureManager::UseIndexProviderThunk(void *user) noexcept
+::hgl::render::vulkan::ResourceUseIndexAccess TextureManager::UseIndexProviderThunk(void *user) noexcept
 {
     TextureManager *const self = static_cast<TextureManager *>(user);
 
     if (!self || !self->dev_attr_lifetime)
-        return vk::ResourceUseIndexAccess();
+        return ::hgl::render::vulkan::ResourceUseIndexAccess();
 
     // 退休侧访问：外部准入关闭后仍可查询。租约由调用方（`HasUnprovenUses`）
     // 在本次查询期间持有，因此索引不会在查询途中被销毁。
@@ -72,7 +72,7 @@ vk::ResourceUseIndexAccess TextureManager::UseIndexProviderThunk(void *user) noe
         OSString spec_path;
         TextureArraySpec *spec = nullptr;
         TextureArrayLayout layout;
-        vk::Texture2DArray *array = nullptr;
+        ::hgl::render::vulkan::Texture2DArray *array = nullptr;
         ValueArray<TextureArrayLayerState> layers;
         ValueArray<uint64> layer_requests;
         ValueArray<uint64> layer_tasks;
@@ -349,7 +349,7 @@ vk::ResourceUseIndexAccess TextureManager::UseIndexProviderThunk(void *user) noe
         }
 
         const int layer_count = spec->layers.GetCount();
-        vk::Texture2DArray *array = CreateTexture2DArray(spec->name, layout.width, layout.height,
+        ::hgl::render::vulkan::Texture2DArray *array = CreateTexture2DArray(spec->name, layout.width, layout.height,
             static_cast<uint32>(layer_count), layout.format, layout.mipmaps);
         if (!array)
         {
@@ -694,8 +694,8 @@ void TextureManager::Release()
 
     // 关闭期：视图借用必须已清零（借用是 CPU 端 RAII，帧已结束）。
     // 仍有借用 ⇒ 该纹理的图像本体保留（fail-closed：不 UAF），并如实上报。
-    ValueArray<vk::Texture *> view_blocked;
-    auto destroy_pending = [this, &view_blocked](vk::Texture *tex)
+    ValueArray<::hgl::render::vulkan::Texture *> view_blocked;
+    auto destroy_pending = [this, &view_blocked](::hgl::render::vulkan::Texture *tex)
     {
         if (!tex)
             return;
@@ -748,7 +748,7 @@ void TextureManager::Release()
     // Delete using a stable snapshot so destructor-side unregister is safe.
     if (texture_set.GetCount() > 0)
     {
-        ValueArray<vk::Texture *> to_delete;
+        ValueArray<::hgl::render::vulkan::Texture *> to_delete;
         for (auto *tex : texture_set)
             to_delete.Add(tex);
 
@@ -829,7 +829,7 @@ void TextureManager::EnsureTransferResources()
         texture_serial=0;
 }
 
-void TextureManager::OnTextureDestroying(vk::Texture *tex)
+void TextureManager::OnTextureDestroying(::hgl::render::vulkan::Texture *tex)
 {
     if(!tex)
         return;
@@ -843,9 +843,9 @@ void TextureManager::OnTextureDestroying(vk::Texture *tex)
     Release(tex);
 }
 
-vk::UploadLaneSignal TextureManager::GetUploadLaneSignal() const
+::hgl::render::vulkan::UploadLaneSignal TextureManager::GetUploadLaneSignal() const
 {
-    vk::UploadLaneSignal lane;
+    ::hgl::render::vulkan::UploadLaneSignal lane;
 
     if(!upload_queue)
         return lane;
@@ -855,7 +855,7 @@ vk::UploadLaneSignal TextureManager::GetUploadLaneSignal() const
     return lane;
 }
 
-TextureObjectHandle TextureManager::RegisterTextureIdentity(vk::Texture *tex)
+TextureObjectHandle TextureManager::RegisterTextureIdentity(::hgl::render::vulkan::Texture *tex)
 {
     if(!tex)
         return TextureObjectHandle();
@@ -901,7 +901,7 @@ TextureObjectHandle TextureManager::RegisterTextureIdentity(vk::Texture *tex)
     if(!tex->BindHandle(handle))
     {
         // 载荷已绑定过别的句柄：不允许换绑，撤销本次登记，身份保持原值。
-        vk::Texture *released=nullptr;
+        ::hgl::render::vulkan::Texture *released=nullptr;
         texture_object_slots.ReleaseSlotGuaranteed(handle,released);
         return TextureObjectHandle();
     }
@@ -921,7 +921,7 @@ TextureObjectHandle TextureManager::RegisterTextureIdentity(vk::Texture *tex)
     return handle;
 }
 
-ImageViewHandle TextureManager::RegisterImageView(vk::ImageView *view)
+ImageViewHandle TextureManager::RegisterImageView(::hgl::render::vulkan::ImageView *view)
 {
     if(!view)
         return ImageViewHandle();
@@ -956,7 +956,7 @@ ImageViewHandle TextureManager::RegisterImageView(vk::ImageView *view)
     return handle;
 }
 
-bool TextureManager::ReleaseImageView(vk::ImageView *view)
+bool TextureManager::ReleaseImageView(::hgl::render::vulkan::ImageView *view)
 {
     if(!view)
         return false;
@@ -967,15 +967,15 @@ bool TextureManager::ReleaseImageView(vk::ImageView *view)
     if(!handle.IsValid())
         return false;
 
-    vk::ImageView *payload=nullptr;
+    ::hgl::render::vulkan::ImageView *payload=nullptr;
 
     switch(image_view_slots.ReleaseSlot(handle,payload))
     {
-        case vk::ImageViewSlotMap::ReleaseResult::Released:
+        case ::hgl::render::vulkan::ImageViewSlotMap::ReleaseResult::Released:
             delete payload;
             return true;
 
-        case vk::ImageViewSlotMap::ReleaseResult::DeferredUses:
+        case ::hgl::render::vulkan::ImageViewSlotMap::ReleaseResult::DeferredUses:
             // 借用中：身份已失效，载荷等最后一个归还者交回后由
             // DrainDeferredImageViews 收割。图像本体此时也还不能销毁。
             return true;
@@ -985,7 +985,7 @@ bool TextureManager::ReleaseImageView(vk::ImageView *view)
     }
 }
 
-uint32 TextureManager::BorrowedViewCountOf(const vk::Texture *tex) const
+uint32 TextureManager::BorrowedViewCountOf(const ::hgl::render::vulkan::Texture *tex) const
 {
     if(!tex)
         return 0;
@@ -998,7 +998,7 @@ uint32 TextureManager::BorrowedViewCountOf(const vk::Texture *tex) const
 
 void TextureManager::DrainDeferredImageViews()
 {
-    ValueArray<vk::ImageView *> pending;
+    ValueArray<::hgl::render::vulkan::ImageView *> pending;
 
     image_view_slots.TakePendingReleased(pending);
 
@@ -1006,7 +1006,7 @@ void TextureManager::DrainDeferredImageViews()
         delete pending[i];
 }
 
-void TextureManager::ReleaseTextureIdentity(vk::Texture *tex){
+void TextureManager::ReleaseTextureIdentity(::hgl::render::vulkan::Texture *tex){
     if(!tex||!tex->HasHandle())
         return;
 
@@ -1014,15 +1014,15 @@ void TextureManager::ReleaseTextureIdentity(vk::Texture *tex){
     // 索引键永久占住（容量 1024，跨类别共享），最终让全类别退休退化成 Unindexed。
     if(dev_attr_lifetime)
     {
-        vk::ResourceUseIndexAccess index_access =
+        ::hgl::render::vulkan::ResourceUseIndexAccess index_access =
             dev_attr_lifetime->AcquireUseIndexForRetirement();
-        vk::ResourceUseIndex *const index = index_access.Get();
+        ::hgl::render::vulkan::ResourceUseIndex *const index = index_access.Get();
 
         if(index)
         {
-            const vk::ResourceIdentity identity = vk::MakeResourceIdentity(tex->GetHandle());
+            const ::hgl::render::vulkan::ResourceIdentity identity = ::hgl::render::vulkan::MakeResourceIdentity(tex->GetHandle());
 
-            if(vk::IsUsableResourceIdentity(identity))
+            if(::hgl::render::vulkan::IsUsableResourceIdentity(identity))
                 index->Forget(identity);
         }
     }
@@ -1030,7 +1030,7 @@ void TextureManager::ReleaseTextureIdentity(vk::Texture *tex){
     // 不分配、不失败地让身份失效：空闲表收不下时封存槽位，绝不留下
     // 「纹理已销毁、身份仍存活」的悬空槽位。DeferredUses 表示仍有借用，
     // 此时调用方不得销毁纹理 —— 如实记日志，由残留清单处置。
-    vk::Texture *released=nullptr;
+    ::hgl::render::vulkan::Texture *released=nullptr;
     const SlotReleaseResult result=
         texture_object_slots.ReleaseSlotGuaranteed(tex->GetHandle(),released);
 
@@ -1038,7 +1038,7 @@ void TextureManager::ReleaseTextureIdentity(vk::Texture *tex){
         MLogErrorF(SceneModule,"[TextureManager] 纹理身份释放被借用推迟（不得销毁，id={}）",tex->GetID());
 }
 
-bool TextureManager::HasLiveMaterialTextureReferences(const vk::Texture *tex) const
+bool TextureManager::HasLiveMaterialTextureReferences(const ::hgl::render::vulkan::Texture *tex) const
 {
     if(!tex)
         return false;
@@ -1048,7 +1048,7 @@ bool TextureManager::HasLiveMaterialTextureReferences(const vk::Texture *tex) co
     if(!gc)
         return false;
 
-    vk::BindlessTextureManager *bindless=gc->GetBindlessTextureManager();
+    ::hgl::render::vulkan::BindlessTextureManager *bindless=gc->GetBindlessTextureManager();
 
     if(!bindless)
         return false;
@@ -1116,7 +1116,7 @@ uint32 TextureManager::GetTextureLiveShareCount() const
     return texture_holders ? texture_holders->LiveShareCount() : 0u;
 }
 
-const vk::TextureID TextureManager::Add(vk::Texture *tex)
+const ::hgl::render::vulkan::TextureID TextureManager::Add(::hgl::render::vulkan::Texture *tex)
 {
     if(!tex)
         return(-1);
@@ -1139,7 +1139,7 @@ const vk::TextureID TextureManager::Add(vk::Texture *tex)
     texture_set.Add(tex);
     texture_by_id.Add(tex->GetID(),tex);
 
-    vk::Device *dev = GetDevice();
+    ::hgl::render::vulkan::Device *dev = GetDevice();
     if (dev)
     {
         AnsiString name = "Texture_" + AnsiString::numberOf(static_cast<int>(tex->GetID()));
@@ -1149,9 +1149,9 @@ const vk::TextureID TextureManager::Add(vk::Texture *tex)
     return tex->GetID();
 }
 
-const vk::TextureID TextureManager::Add(vk::Texture *tex,const OSString &tn,bool auto_mipmaps)
+const ::hgl::render::vulkan::TextureID TextureManager::Add(::hgl::render::vulkan::Texture *tex,const OSString &tn,bool auto_mipmaps)
 {
-    vk::TextureID id=Add(tex);
+    ::hgl::render::vulkan::TextureID id=Add(tex);
 
     if(id<0)
         return id;
@@ -1162,7 +1162,7 @@ const vk::TextureID TextureManager::Add(vk::Texture *tex,const OSString &tn,bool
     return id;
 }
 
-void TextureManager::Release(vk::Texture *tex)
+void TextureManager::Release(::hgl::render::vulkan::Texture *tex)
 {
     if(!tex)
         return;
@@ -1178,13 +1178,13 @@ void TextureManager::Release(vk::Texture *tex)
         cache.RemoveByValue(tex);
 }
 
-void TextureManager::Destory(vk::Texture *tex)
+void TextureManager::Destory(::hgl::render::vulkan::Texture *tex)
 {
     if(!tex)
         return;
 
     // 阈值只算一次：bindless 槽与纹理本体是同一所有权切片，必须共用同一个凭据。
-    const uint64_t ready_epoch=vk::TextureRetireEpochFromSubmit(GetRetireSubmitSerial());
+    const uint64_t ready_epoch=::hgl::render::vulkan::TextureRetireEpochFromSubmit(GetRetireSubmitSerial());
 
     if(auto *gc=GetGraphicsContext())
     {
@@ -1211,7 +1211,7 @@ void TextureManager::Destory(vk::Texture *tex)
     Release(tex);    ///<从文件名映射删除
 }
 
-bool TextureManager::DestroyOwnedTexture(vk::Texture *tex)
+bool TextureManager::DestroyOwnedTexture(::hgl::render::vulkan::Texture *tex)
 {
     // 只受理本管理器在册的纹理：外部自建/已注销的指针一律拒绝，交给调用方按
     // 原行为处理，避免这里对着野指针做退休。
@@ -1222,7 +1222,7 @@ bool TextureManager::DestroyOwnedTexture(vk::Texture *tex)
     return(true);
 }
 
-bool TextureManager::DestroyOwnedTextureOnShutdown(vk::Texture *tex)
+bool TextureManager::DestroyOwnedTextureOnShutdown(::hgl::render::vulkan::Texture *tex)
 {
     if(!tex||!texture_set.Contains(tex))
         return(false);
@@ -1230,7 +1230,7 @@ bool TextureManager::DestroyOwnedTextureOnShutdown(vk::Texture *tex)
     // T-3：关闭期唯一合法依据是「设备静默已证明」。没有该事实就不得物理销毁
     // —— 那等于用「关闭流程走到这里了」冒充完成证明。拒绝并记账（可见的泄漏），
     // 绝不放行一次可能仍在飞的删除。
-    vk::Device *device=GetDevice();
+    ::hgl::render::vulkan::Device *device=GetDevice();
 
     if(!device||!device->IsQuiesceProven())
     {
@@ -1254,7 +1254,7 @@ bool TextureManager::DestroyOwnedTextureOnShutdown(vk::Texture *tex)
     return(true);
 }
 
-bool TextureManager::DiscardUnpublishedTexture(vk::Texture *tex)
+bool TextureManager::DiscardUnpublishedTexture(::hgl::render::vulkan::Texture *tex)
 {
     if(!tex||!texture_set.Contains(tex))
         return(false);
@@ -1278,12 +1278,12 @@ bool TextureManager::DiscardUnpublishedTexture(vk::Texture *tex)
     return(true);
 }
 
-vk::Texture *TextureManager::FindTextureByFilename(const OSString &filename,bool auto_mipmaps)const
+::hgl::render::vulkan::Texture *TextureManager::FindTextureByFilename(const OSString &filename,bool auto_mipmaps)const
 {
     if(filename.IsEmpty())
         return(nullptr);
 
-    vk::Texture *tex=nullptr;
+    ::hgl::render::vulkan::Texture *tex=nullptr;
 
     if(!texture_by_filename[auto_mipmaps ? 1 : 0].Get(filename,tex))
         return(nullptr);
@@ -1291,12 +1291,12 @@ vk::Texture *TextureManager::FindTextureByFilename(const OSString &filename,bool
     return tex;
 }
 
-bool TextureManager::RegisterTextureFilename(const OSString &filename,vk::Texture *texture,bool auto_mipmaps)
+bool TextureManager::RegisterTextureFilename(const OSString &filename,::hgl::render::vulkan::Texture *texture,bool auto_mipmaps)
 {
     if(filename.IsEmpty()||!texture)
         return(false);
 
-    if(!dynamic_cast<vk::Texture2D *>(texture))
+    if(!dynamic_cast<::hgl::render::vulkan::Texture2D *>(texture))
     {
         MLogErrorF(SceneModule,"[TextureManager] Cannot register a non-2D texture in the 2D filename cache");
         return(false);
@@ -1307,7 +1307,7 @@ bool TextureManager::RegisterTextureFilename(const OSString &filename,vk::Textur
     if(!texture_set.Contains(texture))
         return(false);
 
-    vk::Texture *existing=nullptr;
+    ::hgl::render::vulkan::Texture *existing=nullptr;
 
     auto &cache=texture_by_filename[auto_mipmaps ? 1 : 0];
     if(cache.Get(filename,existing))
@@ -1318,23 +1318,23 @@ bool TextureManager::RegisterTextureFilename(const OSString &filename,vk::Textur
     return(true);
 }
 
-vk::Texture *TextureManager::FindCubeTextureByFilename(const OSString &filename,bool auto_mipmaps)const
+::hgl::render::vulkan::Texture *TextureManager::FindCubeTextureByFilename(const OSString &filename,bool auto_mipmaps)const
 {
     if(filename.IsEmpty())
         return(nullptr);
 
-    vk::Texture *tex=nullptr;
+    ::hgl::render::vulkan::Texture *tex=nullptr;
     if(!texture_cube_by_filename[auto_mipmaps ? 1 : 0].Get(filename,tex))
         return(nullptr);
     return tex;
 }
 
-bool TextureManager::RegisterCubeTextureFilename(const OSString &filename,vk::Texture *texture,bool auto_mipmaps)
+bool TextureManager::RegisterCubeTextureFilename(const OSString &filename,::hgl::render::vulkan::Texture *texture,bool auto_mipmaps)
 {
     if(filename.IsEmpty()||!texture)
         return(false);
 
-    if(!dynamic_cast<vk::TextureCube *>(texture))
+    if(!dynamic_cast<::hgl::render::vulkan::TextureCube *>(texture))
     {
         MLogErrorF(SceneModule,"[TextureManager] Cannot register a non-cube texture in the cube filename cache");
         return(false);
@@ -1343,7 +1343,7 @@ bool TextureManager::RegisterCubeTextureFilename(const OSString &filename,vk::Te
     if(!texture_set.Contains(texture))
         return(false);
 
-    vk::Texture *existing=nullptr;
+    ::hgl::render::vulkan::Texture *existing=nullptr;
     auto &cache=texture_cube_by_filename[auto_mipmaps ? 1 : 0];
     if(cache.Get(filename,existing))
         return(existing==texture);
@@ -1352,7 +1352,7 @@ bool TextureManager::RegisterCubeTextureFilename(const OSString &filename,vk::Te
     return(true);
 }
 
-vk::Texture2D *CreateTexture2DFromFile(TextureManager *tm,const OSString &filename,bool auto_mipmaps);
+::hgl::render::vulkan::Texture2D *CreateTexture2DFromFile(TextureManager *tm,const OSString &filename,bool auto_mipmaps);
 uint64_t CreateTexture2DFromFileAsync(TextureManager *tm,
                                      const OSString &filename,
                                      bool auto_mipmaps,
@@ -1361,17 +1361,17 @@ uint64_t CreateTexture2DFromFileAsync(TextureManager *tm,
                                      void (*callback)(GpuUploadTask *, void *),
                                      void *user_data);
 
-vk::Texture2D *TextureManager::LoadTexture2D(const OSString &filename,bool auto_mipmaps)
+::hgl::render::vulkan::Texture2D *TextureManager::LoadTexture2D(const OSString &filename,bool auto_mipmaps)
 {
     // 无扩展名写法先探测补全（`x` → `x.Tex2D` 等），补全后的名字同时作缓存键，
     // 让 `tex2d:x`、`file:x`、`x.Tex2D` 收敛到同一张纹理。
     const OSString probed=ProbeTextureURI(filename);
 
-    vk::Texture *cached=nullptr;
+    ::hgl::render::vulkan::Texture *cached=nullptr;
     if(texture_by_filename[auto_mipmaps ? 1 : 0].Get(probed,cached))
-        return static_cast<vk::Texture2D *>(cached);
+        return static_cast<::hgl::render::vulkan::Texture2D *>(cached);
 
-    vk::Texture2D *tex=CreateTexture2DFromFile(this,probed,auto_mipmaps);
+    ::hgl::render::vulkan::Texture2D *tex=CreateTexture2DFromFile(this,probed,auto_mipmaps);
 
     if(tex)
     {
@@ -1406,9 +1406,9 @@ uint64_t TextureManager::LoadTexture2DAsync(const OSString &filename,
     return CreateTexture2DFromFileAsync(this, ProbeTextureURI(filename), auto_mipmaps, priority, bindless_handle, callback, user_data);
 }
 
-vk::Texture2DArray *TextureManager::CreateTexture2DArray(const AnsiString &name,const uint32_t width,const uint32_t height,const uint32_t layer,const VkFormat &fmt,const uint32_t mip_levels)
+::hgl::render::vulkan::Texture2DArray *TextureManager::CreateTexture2DArray(const AnsiString &name,const uint32_t width,const uint32_t height,const uint32_t layer,const VkFormat &fmt,const uint32_t mip_levels)
 {
-    vk::Texture2DArray *ta=CreateTexture2DArray(width,height,layer,fmt,mip_levels);
+    ::hgl::render::vulkan::Texture2DArray *ta=CreateTexture2DArray(width,height,layer,fmt,mip_levels);
 
     if(ta)
         Add(ta);
@@ -1418,7 +1418,7 @@ vk::Texture2DArray *TextureManager::CreateTexture2DArray(const AnsiString &name,
     MLogInfoF(SceneModule,"[Texture2DArray] create name={} {}x{} layers={} fmt={} mip_levels={}",
              name.c_str(),
              width,height,layer,
-             vk::GetVulkanFormatName(fmt)?vk::GetVulkanFormatName(fmt):"unknown",
+             ::hgl::render::vulkan::GetVulkanFormatName(fmt)?::hgl::render::vulkan::GetVulkanFormatName(fmt):"unknown",
              ta->GetMipLevel());
 
     //#ifdef _DEBUG
@@ -1435,9 +1435,9 @@ vk::Texture2DArray *TextureManager::CreateTexture2DArray(const AnsiString &name,
     return ta;
 }
 
-bool LoadTexture2DLayerFromFile(TextureManager *tm,vk::Texture2DArray *t2d,const uint32_t layer,const OSString &filename,const TextureArrayMipPolicy policy);
+bool LoadTexture2DLayerFromFile(TextureManager *tm,::hgl::render::vulkan::Texture2DArray *t2d,const uint32_t layer,const OSString &filename,const TextureArrayMipPolicy policy);
 
-bool TextureManager::LoadTexture2DArray(vk::Texture2DArray *ta,const uint32_t layer,const OSString &filename)
+bool TextureManager::LoadTexture2DArray(::hgl::render::vulkan::Texture2DArray *ta,const uint32_t layer,const OSString &filename)
 {
     if(!ta)return(false);
 
@@ -1470,9 +1470,7 @@ bool TextureManager::LoadTexture2DArray(vk::Texture2DArray *ta,const uint32_t la
 
             return uri;
         }
-    }//namespace
-
-vk::Texture2DArray *TextureManager::BuildTextureArray(const TextureArraySpec &spec)
+    }//namespace ::hgl::render::vulkan::Texture2DArray *TextureManager::BuildTextureArray(const TextureArraySpec &spec)
 {
     const int layer_count=spec.layers.GetCount();
 
@@ -1492,7 +1490,7 @@ vk::Texture2DArray *TextureManager::BuildTextureArray(const TextureArraySpec &sp
         return(nullptr);
     }
 
-    vk::Texture2DArray *array=CreateTexture2DArray(spec.name,
+    ::hgl::render::vulkan::Texture2DArray *array=CreateTexture2DArray(spec.name,
                                                layout.width,layout.height,
                                                static_cast<uint32_t>(layer_count),
                                                layout.format,layout.mipmaps);
@@ -1525,19 +1523,19 @@ vk::Texture2DArray *TextureManager::BuildTextureArray(const TextureArraySpec &sp
     return(array);
 }
 
-vk::TextureCube *CreateTextureCubeFromFile(TextureManager *tm,const OSString &filename,bool auto_mipmaps);
+::hgl::render::vulkan::TextureCube *CreateTextureCubeFromFile(TextureManager *tm,const OSString &filename,bool auto_mipmaps);
 
-vk::TextureCube *TextureManager::LoadTextureCube(const OSString &filename,bool auto_mipmaps)
+::hgl::render::vulkan::TextureCube *TextureManager::LoadTextureCube(const OSString &filename,bool auto_mipmaps)
 {
     // 裸路径无扩展名时按立方体候选探测（`.TexCube` 优先）；带 `cubefile:/texcube:`
     // 前缀的由 scheme 定形态。
     const OSString probed=ProbeTextureURI(filename,TextureURIKind::CubeFile);
 
-    vk::Texture *cached=nullptr;
+    ::hgl::render::vulkan::Texture *cached=nullptr;
     if(texture_cube_by_filename[auto_mipmaps ? 1 : 0].Get(probed,cached))
-        return static_cast<vk::TextureCube *>(cached);
+        return static_cast<::hgl::render::vulkan::TextureCube *>(cached);
 
-    vk::TextureCube *tex=CreateTextureCubeFromFile(this,probed,auto_mipmaps);
+    ::hgl::render::vulkan::TextureCube *tex=CreateTextureCubeFromFile(this,probed,auto_mipmaps);
 
     if(tex)
     {
@@ -1548,41 +1546,41 @@ vk::TextureCube *TextureManager::LoadTextureCube(const OSString &filename,bool a
     return tex;
 }
 
-vk::Texture2D *TextureManager::CreateStreamingTexture2D(const U8String &name,uint32 width,uint32 height,
+::hgl::render::vulkan::Texture2D *TextureManager::CreateStreamingTexture2D(const U8String &name,uint32 width,uint32 height,
                                                            VkFormat format,uint32 mip_count)
 {
     if(!width||!height||!mip_count||!AdmissionsAllowed("TextureManager::CreateStreamingTexture2D"))
         return nullptr;
-    vk::TextureCreateInfo *tci=new vk::TextureCreateInfo(format,name);
+    ::hgl::render::vulkan::TextureCreateInfo *tci=new ::hgl::render::vulkan::TextureCreateInfo(format,name);
     tci->extent={width,height,1};
     tci->target_mipmaps=mip_count;
     tci->origin_mipmaps=mip_count;
-    tci->tiling=vk::ImageTiling::Optimal;
+    tci->tiling=::hgl::render::vulkan::ImageTiling::Optimal;
     tci->image_layout=VK_IMAGE_LAYOUT_UNDEFINED;
-    tci->usage=vk::ImageUsageFlagBits::eTransferDst|vk::ImageUsageFlagBits::eSampled;
+    tci->usage=::hgl::render::vulkan::ImageUsageFlagBits::eTransferDst|::hgl::render::vulkan::ImageUsageFlagBits::eSampled;
     return CreateTexture2D(tci);
 }
 
-vk::TextureCube *TextureManager::CreateStreamingTextureCube(const U8String &name,uint32 width,uint32 height,
+::hgl::render::vulkan::TextureCube *TextureManager::CreateStreamingTextureCube(const U8String &name,uint32 width,uint32 height,
                                                              VkFormat format,uint32 mip_count)
 {
     if(!width||!height||!mip_count||!AdmissionsAllowed("TextureManager::CreateStreamingTextureCube"))
         return nullptr;
-    vk::TextureCreateInfo *tci=new vk::TextureCreateInfo(format,name);
+    ::hgl::render::vulkan::TextureCreateInfo *tci=new ::hgl::render::vulkan::TextureCreateInfo(format,name);
     tci->extent={width,height,1};
     tci->target_mipmaps=mip_count;
     tci->origin_mipmaps=mip_count;
-    tci->tiling=vk::ImageTiling::Optimal;
+    tci->tiling=::hgl::render::vulkan::ImageTiling::Optimal;
     tci->image_layout=VK_IMAGE_LAYOUT_UNDEFINED;
-    tci->usage=vk::ImageUsageFlagBits::eTransferDst|vk::ImageUsageFlagBits::eSampled;
+    tci->usage=::hgl::render::vulkan::ImageUsageFlagBits::eTransferDst|::hgl::render::vulkan::ImageUsageFlagBits::eSampled;
     if(!AdmissionsAllowed("TextureManager::CreateStreamingTextureCube"))
     { delete tci; return nullptr; }
-    vk::ImageCubeCreateInfo ici(tci->usage,tci->tiling,tci->format,tci->extent,tci->target_mipmaps);
+    ::hgl::render::vulkan::ImageCubeCreateInfo ici(tci->usage,tci->tiling,tci->format,tci->extent,tci->target_mipmaps);
     tci->image=CreateImage(&ici);
     if(!tci->image){delete tci;return nullptr;}
-    tci->memory=GetDevice()->CreateMemory(tci->image,vk::MemoryPropertyFlagBits::eDeviceLocal,vk::ObjectNameBuilder("StreamingCube"));
-    tci->image_view=vk::CreateImageViewCube(GetVkDevice(),tci->format,tci->extent,tci->target_mipmaps,tci->aspect,tci->image);
-    vk::TextureCube *tex=CreateTextureCube(new vk::TextureData(tci));
+    tci->memory=GetDevice()->CreateMemory(tci->image,::hgl::render::vulkan::MemoryPropertyFlagBits::eDeviceLocal,::hgl::render::vulkan::ObjectNameBuilder("StreamingCube"));
+    tci->image_view=::hgl::render::vulkan::CreateImageViewCube(GetVkDevice(),tci->format,tci->extent,tci->target_mipmaps,tci->aspect,tci->image);
+    ::hgl::render::vulkan::TextureCube *tex=CreateTextureCube(new ::hgl::render::vulkan::TextureData(tci));
     if(!tex){Clear(tci);return nullptr;}
     return tex;
 }
@@ -1600,7 +1598,7 @@ void TextureManager::ShutdownMipStreamer(LoadedFileManager *load_manager)
         mip_streamer->Shutdown(load_manager);
 }
 
-uint64 TextureManager::UploadTextureMipRange(vk::Texture *texture,const void *pixels,uint64 bytes,
+uint64 TextureManager::UploadTextureMipRange(::hgl::render::vulkan::Texture *texture,const void *pixels,uint64 bytes,
                                              uint32 base_mip,uint32 mip_count,UploadPriority priority,
                                              void (*callback)(GpuUploadTask *,void *),void *user_data,
                                              uint32 source_width,uint32 source_height,
@@ -1611,18 +1609,18 @@ uint64 TextureManager::UploadTextureMipRange(vk::Texture *texture,const void *pi
         return 0;
     if(base_mip+mip_count>texture->GetMipLevel())
         return 0;
-    vk::Buffer *staging=CreateTransferSourceBuffer(static_cast<VkDeviceSize>(bytes));
+    ::hgl::render::vulkan::Buffer *staging=CreateTransferSourceBuffer(static_cast<VkDeviceSize>(bytes));
     if(!staging)
         return 0;
     void *dst=staging->Map();
     if(!dst)
     {
-        vk::BufferLifecycleAccess::Destroy(staging);
+        ::hgl::render::vulkan::BufferLifecycleAccess::Destroy(staging);
         return 0;
     }
     memcpy(dst,pixels,(size_t)bytes);
     staging->Unmap();
-    vk::TextureCreateInfo *tci=new vk::TextureCreateInfo(texture->GetFormat(),hgl::U8String((const u8char*)u8"MipRange"));
+    ::hgl::render::vulkan::TextureCreateInfo *tci=new ::hgl::render::vulkan::TextureCreateInfo(texture->GetFormat(),hgl::U8String((const u8char*)u8"MipRange"));
     tci->buffer=staging;
     tci->total_bytes=bytes;
     tci->data_offset=0;
@@ -1655,7 +1653,7 @@ uint64 TextureManager::UploadTextureMipRange(vk::Texture *texture,const void *pi
     return upload_queue->Enqueue(task);
 }
 
-uint64_t TextureManager::CreateTexture2DAsync(vk::TextureCreateInfo *tci,
+uint64_t TextureManager::CreateTexture2DAsync(::hgl::render::vulkan::TextureCreateInfo *tci,
                                              UploadPriority priority,
                                              uint32_t bindless_handle,
                                              void (*callback)(GpuUploadTask *, void *),
@@ -1689,7 +1687,7 @@ uint64_t TextureManager::CreateTexture2DAsync(vk::TextureCreateInfo *tci,
 
     if (!tci->image)
     {
-        vk::Image2DCreateInfo ici(tci->usage, tci->tiling, tci->format, tci->extent, tci->target_mipmaps);
+        ::hgl::render::vulkan::Image2DCreateInfo ici(tci->usage, tci->tiling, tci->format, tci->extent, tci->target_mipmaps);
 
         uint32_t queue_families[2] = {
             GetDevice()->GetGraphicsFamilyIndex(),
@@ -1709,14 +1707,14 @@ uint64_t TextureManager::CreateTexture2DAsync(vk::TextureCreateInfo *tci,
             return 0;
         }
 
-        tci->memory = GetDevice()->CreateMemory(tci->image, vk::MemoryPropertyFlagBits::eDeviceLocal,
-            vk::ObjectNameBuilder(tci->name.IsEmpty() ? "AsyncTexture2DMemory" : (const char *)tci->name.c_str()));
+        tci->memory = GetDevice()->CreateMemory(tci->image, ::hgl::render::vulkan::MemoryPropertyFlagBits::eDeviceLocal,
+            ::hgl::render::vulkan::ObjectNameBuilder(tci->name.IsEmpty() ? "AsyncTexture2DMemory" : (const char *)tci->name.c_str()));
     }
 
     if (!tci->image_view)
-        tci->image_view = vk::CreateImageView2D(GetVkDevice(), tci->format, tci->extent, tci->target_mipmaps, tci->aspect, tci->image);
+        tci->image_view = ::hgl::render::vulkan::CreateImageView2D(GetVkDevice(), tci->format, tci->extent, tci->target_mipmaps, tci->aspect, tci->image);
 
-    vk::Texture2D *tex = CreateTexture2D(new vk::TextureData(tci));
+    ::hgl::render::vulkan::Texture2D *tex = CreateTexture2D(new ::hgl::render::vulkan::TextureData(tci));
     if (!tex)
     {
         Clear(tci);
@@ -1737,7 +1735,7 @@ uint64_t TextureManager::CreateTexture2DAsync(vk::TextureCreateInfo *tci,
     return upload_queue->Enqueue(task);
 }
 
-uint64_t TextureManager::CreateTextureCubeAsync(vk::TextureCreateInfo *tci,
+uint64_t TextureManager::CreateTextureCubeAsync(::hgl::render::vulkan::TextureCreateInfo *tci,
                                                 UploadPriority priority,
                                                 uint32_t bindless_handle,
                                                 void (*callback)(GpuUploadTask *, void *),
@@ -1770,7 +1768,7 @@ uint64_t TextureManager::CreateTextureCubeAsync(vk::TextureCreateInfo *tci,
 
     if (!tci->image)
     {
-        vk::ImageCubeCreateInfo ici(tci->usage, tci->tiling, tci->format, tci->extent, tci->target_mipmaps);
+        ::hgl::render::vulkan::ImageCubeCreateInfo ici(tci->usage, tci->tiling, tci->format, tci->extent, tci->target_mipmaps);
         tci->image = CreateImage(&ici);
         if (!tci->image)
         {
@@ -1778,14 +1776,14 @@ uint64_t TextureManager::CreateTextureCubeAsync(vk::TextureCreateInfo *tci,
             return 0;
         }
 
-        tci->memory = GetDevice()->CreateMemory(tci->image, vk::MemoryPropertyFlagBits::eDeviceLocal,
-            vk::ObjectNameBuilder(tci->name.IsEmpty() ? "AsyncTextureCubeMemory" : (const char *)tci->name.c_str()));
+        tci->memory = GetDevice()->CreateMemory(tci->image, ::hgl::render::vulkan::MemoryPropertyFlagBits::eDeviceLocal,
+            ::hgl::render::vulkan::ObjectNameBuilder(tci->name.IsEmpty() ? "AsyncTextureCubeMemory" : (const char *)tci->name.c_str()));
     }
 
     if (!tci->image_view)
-        tci->image_view = vk::CreateImageViewCube(GetVkDevice(), tci->format, tci->extent, tci->target_mipmaps, tci->aspect, tci->image);
+        tci->image_view = ::hgl::render::vulkan::CreateImageViewCube(GetVkDevice(), tci->format, tci->extent, tci->target_mipmaps, tci->aspect, tci->image);
 
-    vk::TextureCube *tex = CreateTextureCube(new vk::TextureData(tci));
+    ::hgl::render::vulkan::TextureCube *tex = CreateTextureCube(new ::hgl::render::vulkan::TextureData(tci));
     if (!tex)
     {
         Clear(tci);
@@ -1809,9 +1807,9 @@ uint64_t TextureManager::CreateTextureCubeAsync(vk::TextureCreateInfo *tci,
     return upload_queue->Enqueue(task);
 }
 
-uint64_t TextureManager::CreateTexture2DArrayLayerAsync(vk::Texture2DArray *array,
+uint64_t TextureManager::CreateTexture2DArrayLayerAsync(::hgl::render::vulkan::Texture2DArray *array,
                                                         uint32_t layer,
-                                                        vk::TextureCreateInfo *tci,
+                                                        ::hgl::render::vulkan::TextureCreateInfo *tci,
                                                         UploadPriority priority,
                                                         void (*callback)(GpuUploadTask *, void *),
                                                         void *user_data,
@@ -1887,7 +1885,7 @@ uint64_t TextureManager::GetProvenCompletedEpoch()const
     return retire_clock_queue?retire_clock_queue->GetProvenCompletedSerial():0ull;
 }
 
-void TextureManager::UpdateUploadQueue(vk::BindlessTextureManager *bindless_mgr)
+void TextureManager::UpdateUploadQueue(::hgl::render::vulkan::BindlessTextureManager *bindless_mgr)
 {
     const uint64_t proven_epoch=GetProvenCompletedEpoch();
 
@@ -1910,7 +1908,7 @@ void TextureManager::UpdateUploadQueue(vk::BindlessTextureManager *bindless_mgr)
     for(int i=0;i<pending_texture_deletes_.GetCount();++i)
     {
         PendingTextureDelete pending=pending_texture_deletes_[i];
-        if(vk::TextureRetireEpochProven(pending.ready_epoch,proven_epoch))
+        if(::hgl::render::vulkan::TextureRetireEpochProven(pending.ready_epoch,proven_epoch))
         {
             // c21-images：视图借用未清零 ⇒ 图像本体不得销毁（借用方仍可能解引用
             // 该视图，而视图共享这块 VkImage）。留在待删表里下一帧重试。
@@ -1996,7 +1994,7 @@ TextureHandle TextureManager::GetOrCreateRenderTargetAsset(const OSString &targe
     return texture_asset_table.GetOrCreateRenderTarget(target,attachment);
 }
 
-int TextureManager::BindRenderTargetTextures(const OSString &target,vk::Texture *texture,const OSString &attachment)
+int TextureManager::BindRenderTargetTextures(const OSString &target,::hgl::render::vulkan::Texture *texture,const OSString &attachment)
 {
     const int count = texture_asset_table.BindRenderTarget(target,texture,attachment);
 
@@ -2020,7 +2018,7 @@ int TextureManager::MarkRenderTargetContentReady(const OSString &target)
     return texture_asset_table.MarkRenderTargetContentReady(target);
 }
 
-TextureHandle TextureManager::WrapTextureAsset(vk::Texture *texture)
+TextureHandle TextureManager::WrapTextureAsset(::hgl::render::vulkan::Texture *texture)
 {
     return texture_asset_table.WrapTexture(texture);
 }
@@ -2072,12 +2070,12 @@ TextureHandle TextureManager::TakeTextureUploadHandle(const uint64_t task_id)
     return texture_asset_table.TakeUploadHandle(task_id);
 }
 
-uint32 TextureManager::CountPendingUploadsForTexture(const vk::Texture *texture) const
+uint32 TextureManager::CountPendingUploadsForTexture(const ::hgl::render::vulkan::Texture *texture) const
 {
     return upload_queue ? upload_queue->CountUnfinishedTextureUploads(texture) : 0;
 }
 
-bool TextureManager::RetireTextureAsset(const TextureHandle handle, const vk::GpuSubmissionToken &token,
+bool TextureManager::RetireTextureAsset(const TextureHandle handle, const ::hgl::render::vulkan::GpuSubmissionToken &token,
                                         const char *reason)
 {
     return texture_asset_table.RetireTextureAsset(handle, token, reason);
@@ -2089,7 +2087,7 @@ bool TextureManager::RetireTextureAssetOnQuiesce(const TextureHandle handle, con
     return texture_asset_table.RetireTextureAssetOnQuiesce(handle, quiesce_proven, reason);
 }
 
-int TextureManager::PumpTextureRetirement(const vk::SubmissionCompletionOracle *oracle)
+int TextureManager::PumpTextureRetirement(const ::hgl::render::vulkan::SubmissionCompletionOracle *oracle)
 {
     return texture_asset_table.PumpTextureRetirement(oracle);
 }
@@ -2099,7 +2097,7 @@ uint32 TextureManager::PendingTextureRetirementCount() const
     return texture_asset_table.PendingTextureRetirementCount();
 }
 
-vk::DeferredRetirementQueue::Stats TextureManager::GetTextureRetirementStats() const
+::hgl::render::vulkan::DeferredRetirementQueue::Stats TextureManager::GetTextureRetirementStats() const
 {
     return texture_asset_table.GetTextureRetirementStats();
 }

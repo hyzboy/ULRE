@@ -11,7 +11,7 @@
 // 它们要么发射 GLSL，要么要读 ShaderLibrary/*.glsl 的声明闭包，只有构建期才知道怎么做。
 // 声明在 inc/hgl/mtl/StageSPVCompiler.h（阶段编译专用头）。
 
-#include<hgl/vk/VK.h>
+#include<hgl/render/vulkan/VK.h>
 #include<hgl/mtl/contract/ShaderGenContract.h>
 #include<hgl/mtl/CanonicalShaderContract.h>
 #include<hgl/mtl/MaterialRecipe.h>

@@ -7,11 +7,11 @@
 #include <hgl/scene/module/GraphModule.h>
 #include <hgl/mtl/MaterialRecipe.h>
 #include <hgl/scene/module/MaterialTextureReferencePool.h>
-#include <hgl/vk/Device.h>
+#include <hgl/render/vulkan/Device.h>
 #include <hgl/type/ManagedArray.h>
 #include <unordered_map>
 #include <hgl/log/Log.h>
-#include <hgl/vk/VkFwd.h>
+#include <hgl/render/vulkan/VkFwd.h>
 
 namespace hgl::scene
 {
@@ -21,7 +21,7 @@ struct SSBOBufferBinding
 {
     ::hgl::mtl::SSBOType ssbo_type = ::hgl::mtl::SSBOType::UserDefined;
     uint32_t ssbo_id = 0;
-    vk::Buffer *buffer = nullptr;
+    ::hgl::render::vulkan::Buffer *buffer = nullptr;
     uint32_t element_capacity = 0;
     uint32_t element_stride = 0;
 };
@@ -34,7 +34,7 @@ private:
 
     ManagedArray<MaterialTextureReferencePool> material_texture_reference_pools;
 
-    vk::Buffer *null_row_buffer  = nullptr;   ///< 64B 零填充"空行"
+    ::hgl::render::vulkan::Buffer *null_row_buffer  = nullptr;   ///< 64B 零填充"空行"
     uint64_t      null_row_address = 0;
 
 private:
@@ -61,7 +61,7 @@ public:
 
     bool Touch(const ::hgl::mtl::SSBOAddress &address);
 
-    bool RegisterBuffer(const ::hgl::mtl::SSBOAddress &address, vk::Buffer *buffer, uint32_t element_capacity = 0);
+    bool RegisterBuffer(const ::hgl::mtl::SSBOAddress &address, ::hgl::render::vulkan::Buffer *buffer, uint32_t element_capacity = 0);
 
     bool ClearDomain(const ::hgl::mtl::SSBOAddress &address);
 

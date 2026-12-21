@@ -8,8 +8,8 @@
 #include <hgl/scene/core/GraphicsContext.h>
 #include <hgl/scene/module/RenderTargetManager.h>
 #include <hgl/scene/render/RenderTargetDesc.h>
-#include <hgl/vk/VKRenderTarget.h>
-#include <hgl/vk/VKTextureReadback.h>
+#include <hgl/render/vulkan/VKRenderTarget.h>
+#include <hgl/render/vulkan/VKTextureReadback.h>
 #include <hgl/world/assembly/OffscreenWorld.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
@@ -20,7 +20,7 @@ using namespace hgl;
 using namespace hgl::app;
 using namespace hgl::ecs;
 using namespace hgl::scene;
-using namespace hgl::vk;
+using namespace hgl::render::vulkan;
 using namespace hgl::world;
 
 namespace

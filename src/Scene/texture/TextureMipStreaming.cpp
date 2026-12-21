@@ -1,6 +1,6 @@
 #include <hgl/scene/texture/TextureMipStreaming.h>
-#include <hgl/vk/Format.h>
-#include <hgl/vk/VK.h>
+#include <hgl/render/vulkan/Format.h>
+#include <hgl/render/vulkan/VK.h>
 #include <cmath>
 
 namespace hgl::scene
@@ -29,7 +29,7 @@ namespace hgl::scene
 
         bool IsBCFormat(VkFormat format)
         {
-            return vk::IsBlockCompressedFormat(format) && format >= PF_BC1_RGBUN && format <= PF_BC7s;
+            return ::hgl::render::vulkan::IsBlockCompressedFormat(format) && format >= PF_BC1_RGBUN && format <= PF_BC7s;
         }
 
         uint32 BCBlockBytes(VkFormat format)
@@ -83,7 +83,7 @@ namespace hgl::scene
         if (!layout.source_width || !layout.source_height || !layout.source_mipmaps
             || (layout.faces != 1 && layout.faces != 6))
             return Fail(error, TextureMipError::InvalidDimensions);
-        if (!vk::CheckVulkanFormat(layout.format) || !layout.pixel_bits)
+        if (!::hgl::render::vulkan::CheckVulkanFormat(layout.format) || !layout.pixel_bits)
             return Fail(error, TextureMipError::InvalidFormat);
         const uint32 max_mips = MaxMipCount(layout.source_width, layout.source_height);
         if (layout.source_mipmaps != max_mips || layout.required_mipmaps != max_mips)
@@ -123,7 +123,7 @@ namespace hgl::scene
         if (error) *error = TextureMipError::None;
         if (!header.width || !header.height || !header.mipmaps)
             return Fail(error, TextureMipError::InvalidDimensions);
-        if (!vk::CheckVulkanFormat(format))
+        if (!::hgl::render::vulkan::CheckVulkanFormat(format))
             return Fail(error, TextureMipError::InvalidFormat);
         const uint32 bits = header.pixel_format.pixel_bits();
         if (!bits)
