@@ -58,9 +58,9 @@ namespace hgl::ecs::profile
             for (uint32 i = 0; i < static_cast<uint32>(RenderProfileMetric::Count); ++i)
             {
                 if (i < kRenderProfileDurationCount)
-                    registry.Register({names[i], MetricKind::Duration, MetricUnit::Nanoseconds, MetricAggregate::Sum});
+                    (void)registry.Register({names[i], MetricKind::Duration, MetricUnit::Nanoseconds, MetricAggregate::Sum});
                 else
-                    registry.Register({names[i], MetricKind::Counter, MetricUnit::Count, MetricAggregate::Sum});
+                    (void)registry.Register({names[i], MetricKind::Counter, MetricUnit::Count, MetricAggregate::Sum});
             }
             ledger_ids = RegisterResourceLedgerMetrics(registry);
             registry.Freeze();
