@@ -27,6 +27,8 @@
 #include<hgl/vk/Device.h>
 #include<hgl/vk/VKRenderTarget.h>
 #include<hgl/vk/VKTextureReadback.h>
+#include<hgl/vk/VKQueryProfiler.h>
+#include<hgl/core/ProfilePolicy.h>
 #include<cmath>
 #include<hgl/vk/buffer/Buffer.h>
 #include<hgl/vk/buffer/detail/BufferLifecycleAccess.h>
@@ -197,6 +199,117 @@ namespace
         if (!BeginHostFrame(world) || !Check(world->RenderTo(req), "RenderTo(once) failed"))
             return false;
         return Check(ReadTargets(target, out), "color/depth readback(once) failed");
+    }
+
+    bool RenderH2NoReadbackProbe(ECSContext *world, CameraComponent *camera,
+                                 IRenderTarget *target, Device *device,
+                                 const char *mode, const bool profiler_enabled)
+    {
+#if ULRE_ENABLE_PROFILING
+        GpuQueryProfiler *profiler = GpuQueryProfiler::GetActive();
+        hgl::vk::Queue *queue = target ? target->GetQueue() : nullptr;
+        const bool profiler_was_enabled = profiler ? profiler->IsEnabled() : false;
+        const hgl::profile::ProfilePolicy saved_profile_policy =
+            hgl::profile::ProfileControl::Freeze();
+        hgl::profile::ProfilePolicy probe_profile_policy;
+        probe_profile_policy.level = hgl::profile::ProfileLevel::Benchmark;
+        probe_profile_policy.budget.max_cpu_spans_per_frame = 256u;
+        probe_profile_policy.budget.max_gpu_spans_per_frame = 64u;
+        probe_profile_policy.budget.max_values_per_frame = 256u;
+        probe_profile_policy.budget.max_pending_frames = 4u;
+        probe_profile_policy.budget.max_history_frames = 8u;
+        const bool profile_policy_set =
+            hgl::profile::ProfileControl::SetPolicy(probe_profile_policy);
+        if (profiler)
+            profiler->SetEnabled(profiler_enabled);
+
+        const uint64_t submits_before = queue ? queue->GetSubmitCount() : 0u;
+        bool ok = true;
+        for (uint32_t frame = 0u; frame < 4u && ok; ++frame)
+        {
+            TargetPassRequest req{};
+            req.target = target;
+            req.camera = camera;
+            req.delta_time = 0.016f;
+            req.use_target_clear = false;
+            req.clear = Color4f(0.0f, 0.0f, 0.0f, 1.0f);
+            camera->matrix_dirty = true;
+            ok = BeginHostFrame(world) && world->RenderTo(req);
+        }
+
+        if (device)
+            ok = device->WaitIdle() && ok;
+        const uint64_t submits_after = queue ? queue->GetSubmitCount() : 0u;
+
+        if (profiler)
+        {
+            for (uint32_t i = 0u; i < GpuQueryProfiler::kMaxCollectAttempts; ++i)
+                profiler->Collect();
+
+            GpuQueryProfiler::FrameMetric metric{};
+            const bool have_snapshot = profiler->GetLatestFrameSnapshot(metric);
+            if (have_snapshot)
+            {
+                GLogInfo("[ImpostorGpuBatchGPU] I42-H2 probe mode=%s gpu_queries=%d "
+                         "profile_policy=%d submit_delta=%llu snapshot=%s pass_count=%u "
+                         "total_gpu_ms=%.3f partial=%d dropped_passes=%u history_count=%u",
+                         mode, profiler_enabled ? 1 : 0,
+                         profile_policy_set ? 1 : 0,
+                         (unsigned long long)(submits_after - submits_before),
+                         metric.pass_count == 0u ? "empty" : "available",
+                         metric.pass_count, metric.total_gpu_ms,
+                         metric.partial ? 1 : 0, metric.dropped_pass_count,
+                         profiler->GetHistoryCount());
+                for (uint32_t p = 0u; p < metric.pass_count; ++p)
+                {
+                    const GpuQueryProfiler::PassMetric &pass = metric.passes[p];
+                    GLogInfo("[ImpostorGpuBatchGPU] I42-H2 probe mode=%s pass=%s gpu_ms=%.3f",
+                             mode, pass.name.c_str(), pass.gpu_ms);
+                }
+            }
+            else
+            {
+                GLogInfo("[ImpostorGpuBatchGPU] I42-H2 probe mode=%s gpu_queries=%d "
+                         "profile_policy=%d submit_delta=%llu snapshot=unavailable history_count=%u "
+                         "pending_logical_frame=%d",
+                         mode, profiler_enabled ? 1 : 0,
+                         profile_policy_set ? 1 : 0,
+                         (unsigned long long)(submits_after - submits_before),
+                         profiler->GetHistoryCount(),
+                         profiler->HasPendingLogicalFrame() ? 1 : 0);
+            }
+            if (profiler_enabled)
+            {
+                ok = Check(profile_policy_set && have_snapshot &&
+                           metric.pass_count > 0u && !metric.partial &&
+                           metric.dropped_pass_count == 0u,
+                           "I42-H2 GPU query probe requires a complete non-empty pass snapshot") && ok;
+            }
+            else if (have_snapshot && metric.pass_count != 0u)
+            {
+                ok = Check(false, "I42-H2 GPU query probe must not report passes while queries are disabled") && ok;
+            }
+            profiler->SetEnabled(profiler_was_enabled);
+        }
+        else
+        {
+            GLogInfo("[ImpostorGpuBatchGPU] I42-H2 probe mode=%s gpu_queries=0 "
+                     "profile_policy=%d submit_delta=%llu snapshot=unavailable",
+                     mode, profile_policy_set ? 1 : 0,
+                     (unsigned long long)(submits_after - submits_before));
+        }
+        hgl::profile::ProfileControl::SetPolicy(saved_profile_policy);
+        return ok;
+#else
+        (void)world;
+        (void)camera;
+        (void)target;
+        (void)device;
+        (void)mode;
+        (void)profiler_enabled;
+        GLogInfo("[ImpostorGpuBatchGPU] I42-H2 probe profiling_disabled");
+        return true;
+#endif
     }
 
     uint32_t CountLit(const Readback &rb)
@@ -447,6 +560,14 @@ int main()
                         && external_pixels < single_pixels * 5u / 2u
                         && external_depth > 64u,
                            "external GPU-authoritative matrices render two real models") && ok;
+                if (ok)
+                {
+                    Device *probe_device = app.GetDevice();
+                    ok = RenderH2NoReadbackProbe(world, camera, target, probe_device,
+                                                 "gpu_queries_off", false) && ok;
+                    ok = RenderH2NoReadbackProbe(world, camera, target, probe_device,
+                                                 "gpu_queries_on", true) && ok;
+                }
                 if (!ok)
                     GLogError("[ImpostorGpuBatchGPU] external pixels=%u single=%u depth=%u",
                               external_pixels, single_pixels, external_depth);
