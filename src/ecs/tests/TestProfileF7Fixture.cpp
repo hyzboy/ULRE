@@ -124,6 +124,7 @@ int main(int argc, char **argv)
     DynamicMeshPart part{};
     part.vertices = tri; part.vertex_count = 3u; part.indices = idx; part.index_count = 3u;
 
+    if (ok)
     {
         const auto mode = use_composite
             ? DynamicMeshRenderPipeline::VersionUseMode::Composite
@@ -203,12 +204,20 @@ int main(int argc, char **argv)
             rebuilt_part.vertices = rebuild_verts.GetData(); rebuilt_part.vertex_count = 3072u;
             rebuilt_part.indices = rebuild_inds.GetData(); rebuilt_part.index_count = 3072u;
 
-            for (uint32_t f = 0u; f < 6u && ok; ++f)
+            const uint32_t workload_frames = rebuild_workload ? 16u : reuse_workload ? 32u : 6u;
+            uint32_t reuse_creations_before = 0u;
+            if (reuse_workload)
+            {
+                DynamicMeshPipelineStats before{};
+                pipeline->GetPipelineStats(before);
+                reuse_creations_before = static_cast<uint32_t>(before.version_buffer_creations);
+            }
+            for (uint32_t f = 0u; f < workload_frames && ok; ++f)
             {
                 if (rebuild_workload)
                 {
-                    const uint32_t target = f % 16u;
-                    ok = Check(pipeline->PublishMerged(stable_meshes[target], &rebuilt_part, 1u),
+                    const uint32_t mesh_index = f % 16u;
+                    ok = Check(pipeline->PublishMerged(stable_meshes[mesh_index], &rebuilt_part, 1u),
                                "rebuild workload republishes rotated mesh") && ok;
                 }
                 else if (reuse_workload)
@@ -216,26 +225,84 @@ int main(int argc, char **argv)
                     ok = Check(pipeline->PublishMerged(stable_meshes[0], &rebuilt_part, 1u),
                                "reuse workload republishes fixed mesh slot") && ok;
                 }
+                else if (flight_workload)
+                {
+                    req.wait_for_fence = false;
+                    if (f == 1u)
+                        ok = Check(pipeline->PublishMerged(stable_meshes[0], &rebuilt_part, 1u),
+                                   "flight workload replaces one mesh") && ok;
+                    else if (f == 2u)
+                        ok = Check(pipeline->RemoveMesh(stable_meshes[1]),
+                                   "flight workload removes one mesh") && ok;
+                }
                 ok = Check(world->RenderTo(req), "load workload render") && ok;
+                if (flight_workload)
+                {
+                    if (f < 2u)
+                    {
+                        for (uint32_t m = 0u; m < 16u && ok; ++m)
+                        {
+                            DynamicMeshStats s{};
+                            ok = Check(pipeline->GetStats(stable_meshes[m], s) && s.active &&
+                                       s.drawable && s.last_sync_ok && s.draw_index_count == 3072u &&
+                                       s.revision == 1u,
+                                       "flight workload mesh remains valid") && ok;
+                        }
+                    }
+                    continue;
+                }
                 for (uint32_t m = 0u; m < 16u && ok; ++m)
                 {
                     DynamicMeshStats s{};
                     const uint32_t expected_revision =
                         (rebuild_workload && m <= (f % 16u)) ? 2u + (f >= 16u ? f / 16u : 0u) :
-                        (reuse_workload && m == 0u) ? 2u + f :
-                        (stable_workload || flight_workload) ? 1u : 0u;
+                        (reuse_workload && m == 0u) ? 2u + f : 1u;
                     ok = Check(pipeline->GetStats(stable_meshes[m], s) &&
                                s.active && s.drawable && s.last_sync_ok &&
                                s.draw_index_count == 3072u &&
-                               (expected_revision == 0u || s.revision == expected_revision),
+                               s.revision == expected_revision,
                                "load workload mesh converged with expected revision") && ok;
                 }
+            }
+            if (flight_workload && ok)
+            {
+                target->WaitFence();
+                req.wait_for_fence = true;
+                ok = Check(world->RenderTo(req), "flight workload drain render") && ok;
+                DynamicMeshStats replaced{};
+                DynamicMeshStats removed{};
+                const bool replaced_ok = pipeline->GetStats(stable_meshes[0], replaced) &&
+                                         replaced.active && replaced.drawable && replaced.revision == 2u;
+                const bool removed_ok = !pipeline->GetStats(stable_meshes[1], removed) || !removed.active;
+                ok = Check(replaced_ok && removed_ok, "flight replacement and removal converge") && ok;
+            }
+            if (reuse_workload && ok)
+            {
+                target->WaitFence();
+                DynamicMeshPipelineStats after{};
+                pipeline->GetPipelineStats(after);
+                ok = Check(after.pooled_buffers > 0u &&
+                           after.version_buffer_creations <= reuse_creations_before + 1u,
+                           "reuse workload recycles pooled buffers without growing creations") && ok;
             }
         }
     }
 
+    if (ok && pipeline && world && target)
+    {
+        pipeline->Shutdown();
+        for (uint32_t retry = 0u; retry < 8u && pipeline->IsShutdownDeferred(); ++retry)
+        {
+            req.wait_for_fence = true;
+            world->RenderTo(req);
+            pipeline->Shutdown();
+        }
+        ok = Check(!pipeline->IsShutdownDeferred(), "fixture pipeline shutdown converges") && ok;
+    }
+
     AnsiString reason = "f7-fixture";
-    host->DestroyDependents(reason);
+    if (host)
+        host->DestroyDependents(reason);
     app.Close();
     if (g_failed != 0)
         return 1;

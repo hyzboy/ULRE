@@ -104,6 +104,10 @@ namespace hgl
 
             /// 可选：pass 名称（供 GPU query profiler / 调试抓取标识本 pass）。
             const char *pass_name = nullptr;
+
+            /// 默认在返回前等待目标 fence，保持历史 RenderTo 语义。
+            /// 异步实验/有界并发负载可显式关闭，由调用方负责最终排空。
+            bool wait_for_fence = true;
         };
     }//namespace ecs
 }//namespace hgl

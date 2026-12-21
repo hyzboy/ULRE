@@ -1,8 +1,13 @@
 # F7 In-Flight Workload Smoke
 
-`TestProfileF7Fixture <mode> flight` renders six consecutive frames through the
-real offscreen dynamic-mesh pipeline without inserting a per-frame WaitIdle,
-keeping GPU work in flight while checking all 16 meshes remain drawable, synced,
-and at revision 1. Executed locally with exit 0 for both PerItem and Composite
-modes. Formal in-flight depth and retirement convergence remain subject to F7
-measurement evidence.
+`TestProfileF7Fixture flight` renders three consecutive frames through the real
+offscreen dynamic-mesh pipeline with `TargetPassRequest::wait_for_fence = false`
+on the in-flight requests, so no per-frame `WaitIdle`/`WaitFence` is inserted by
+the fixture path. While those frames are outstanding it republishes one mesh
+and removes another, then waits for the target fence, renders one drain frame,
+and verifies the replacement and removal converge.
+
+This is a bounded correctness smoke, not a measurement of queue depth: the test
+does not assert a minimum number of concurrently executing GPU submissions.
+Formal in-flight depth, retirement convergence and timing evidence remain part
+of the F7 measurement protocol.

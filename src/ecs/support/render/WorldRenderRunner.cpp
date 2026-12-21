@@ -2376,7 +2376,7 @@ namespace hgl::ecs
         pass_scope.ClearShadow();
 
         const uint64_t probe_down_begin = (probe_t0 != 0) ? PrepassTimingNow() : 0;
-        if (ok)
+        if (ok && req.wait_for_fence)
             rt->WaitFence();
         PublishGpuProfileFrames();
         if (probe_down_begin != 0)
