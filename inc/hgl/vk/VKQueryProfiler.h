@@ -158,6 +158,8 @@ public: // 生命周期（单活动实例：一个渲染设备一份）
     /// Records an inner timestamp pair. It never resets queries and never creates pipeline statistics.
     GpuScopeHandle BeginGpuScope(VkCommandBuffer cb, uint32_t metric_id, uint64_t correlation = 0);
     bool EndGpuScope(const GpuScopeHandle &handle, VkCommandBuffer cb);
+    /// Releases only a recording that is proven never submitted. Submitted/ambiguous data stays quarantined.
+    bool CancelUnsubmittedRecording();
     uint64_t GetSubmittedFrameCount()const{return frame_counter;}
     const char *GetDeviceName()const{return device_name;}
 
@@ -235,6 +237,7 @@ protected:
     struct FrameSlot
     {
         uint64_t frame_id   = 0;
+        bool conflicting_submission = false;
         uint32_t scope_count = 0;
         ScopeSlot scopes[kMaxScopesPerFrame];
         uint32_t pass_count = 0;
@@ -262,6 +265,7 @@ protected:
     virtual bool IsSubmissionComplete(Queue *queue,const GpuSubmissionToken &token,uint64_t generation);
     virtual void CmdBeginPassQueries(VkCommandBuffer cb,PassSlot &ps);
     virtual void CmdEndPassQueries(VkCommandBuffer cb,PassSlot &ps);
+    bool SlotCompleteForTest(uint32_t slot){return slot<kFrameSlots && IsSlotComplete(slots[slot]);}
     virtual bool IsScopePoolAvailable()const{return scope_pool!=VK_NULL_HANDLE;}
     virtual void CmdResetScopeQueries(VkCommandBuffer cb,uint32_t first,uint32_t count);
     virtual void CmdWriteScopeTimestamp(VkCommandBuffer cb,uint32_t query,bool end);

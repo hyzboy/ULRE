@@ -302,6 +302,7 @@ bool GpuQueryProfiler::BeginScopeRecording(VkCommandBuffer cb)
         return false;
     CmdResetScopeQueries(cb, range.first, range.count);
     FrameSlot &fs = slots[write_slot];
+    fs.conflicting_submission = false;
     for (uint32_t i = 0; i < kMaxScopesPerFrame; ++i)
     {
         fs.scopes[i] = ScopeSlot{};
@@ -409,6 +410,13 @@ void GpuQueryProfiler::PassEnd(VkCommandBuffer cb)
     }
 }
 
+static bool SameSubmissionToken(const GpuSubmissionToken &a,const GpuSubmissionToken &b)
+{
+    return a.submitted == b.submitted && a.queue_instance == b.queue_instance &&
+           a.device_generation == b.device_generation && a.submit_serial == b.submit_serial &&
+           a.fence_index == b.fence_index;
+}
+
 void GpuQueryProfiler::CommandBufferSubmitted(VkCommandBuffer cb,Queue *queue,const GpuSubmissionToken &token)
 {
     if(!token.IsValid())
@@ -424,13 +432,39 @@ void GpuQueryProfiler::CommandBufferSubmitted(VkCommandBuffer cb,Queue *queue,co
         PassSlot &ps = fs.passes[p];
         if(ps.cmd_buf!=cb)
             continue;
-        ps.submit_token = token;
-        ps.submit_queue = queue;
+        if(ps.submit_token.IsValid() && !SameSubmissionToken(ps.submit_token,token))
+        {
+            fs.conflicting_submission = true;
+            continue;
+        }
+        if(!ps.submit_token.IsValid())
+        {
+            ps.submit_token = token;
+            ps.submit_queue = queue;
+        }
+    }
+    for(uint32_t s=0;s<fs.scope_count;++s)
+    {
+        ScopeSlot &ss = fs.scopes[s];
+        if(ss.cmd_buf!=cb)
+            continue;
+        if(ss.submit_token.IsValid() && !SameSubmissionToken(ss.submit_token,token))
+        {
+            fs.conflicting_submission = true;
+            continue;
+        }
+        if(!ss.submit_token.IsValid())
+        {
+            ss.submit_token = token;
+            ss.submit_queue = queue;
+        }
     }
 }
 
 bool GpuQueryProfiler::IsSlotComplete(const FrameSlot &fs)
 {
+    if(fs.conflicting_submission)
+        return false;
     if(!IsSubmissionComplete(fs.submit_queue,fs.submit_token,fs.submit_generation))
         return false;
     for(uint32_t p=0;p<fs.pass_count;++p)
@@ -440,13 +474,43 @@ bool GpuQueryProfiler::IsSlotComplete(const FrameSlot &fs)
          || !IsSubmissionComplete(ps.submit_queue,ps.submit_token,fs.submit_generation))
             return false;
     }
+    for(uint32_t s=0;s<fs.scope_count;++s)
+    {
+        const ScopeSlot &ss = fs.scopes[s];
+        if(!ss.submit_token.IsValid()
+         || !IsSubmissionComplete(ss.submit_queue,ss.submit_token,fs.submit_generation))
+            return false;
+    }
+    return true;
+}
+
+bool GpuQueryProfiler::CancelUnsubmittedRecording()
+{
+    if (!SlotWritable(write_slot))
+        return false;
+    FrameSlot &fs = slots[write_slot];
+    if (fs.conflicting_submission)
+        return false;
+    for (uint32_t i = 0; i < fs.scope_count; ++i)
+        if (fs.scopes[i].submit_token.IsValid())
+            return false;
+    for (uint32_t i = 0; i < fs.pass_count; ++i)
+        if (fs.passes[i].submit_token.IsValid())
+            return false;
+    for (uint32_t i = 0; i < fs.scope_count; ++i)
+        fs.scopes[i] = ScopeSlot{};
+    for (uint32_t i = 0; i < fs.pass_count; ++i)
+        fs.passes[i].recording = false;
+    fs.pass_count = 0;
+    fs.scope_count = 0;
+    fs.queries_dirty = false;
+    scope_reset_cmd = VK_NULL_HANDLE;
+    ++scope_generation;
     return true;
 }
 
 void GpuQueryProfiler::FrameSubmitted(Queue *queue,const GpuSubmissionToken &token)
 {
-    if(!enabled) return;
-
     // 回收推进与可写槽解耦：无论本帧能否记录，都先非阻塞轮询 FIFO 并释放已证明完成的待退休槽。
     // 旧实现在环满（write_slot 仍 submitted）时提前 return，永远不再 Collect，造成永久卡死。
     Collect();
@@ -722,6 +786,7 @@ void GpuQueryProfiler::Collect()
         {
             fs.pass_count = 0;
             fs.scope_count = 0;
+            fs.conflicting_submission = false;
             for (uint32_t i = 0; i < kMaxScopesPerFrame; ++i)
                 fs.scopes[i] = ScopeSlot{};
         }
@@ -750,6 +815,7 @@ void GpuQueryProfiler::ReclaimRetired()
         fs.in_fifo = false;
         fs.pass_count = 0;
         fs.scope_count = 0;
+        fs.conflicting_submission = false;
         for (uint32_t p = 0; p < kMaxScopesPerFrame; ++p)
             fs.scopes[p] = ScopeSlot{};
         fs.collect_attempts = 0;
