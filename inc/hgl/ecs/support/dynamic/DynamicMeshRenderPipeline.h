@@ -33,6 +33,7 @@ namespace hgl::ecs
     /// 最近一帧 DynamicMesh 的只读观测快照（F7 分项遥测；不改变生命周期或回收条件）。
     struct DynamicMeshFrameTelemetry
     {
+        bool enabled = false;
         uint64_t frame_serial = 0u;
         uint32_t build_calls = 0u;
         uint32_t build_succeeded = 0u;
@@ -160,6 +161,16 @@ namespace hgl::ecs
         void GetPipelineStats(DynamicMeshPipelineStats &out) const;
         DynamicMeshFrameTelemetry GetFrameTelemetry() const { return frame_telemetry_; }
         bool IsShutdownDeferred() const { return shutdown_deferred_; }
+
+        /// 显式开启逐帧诊断遥测；必须在流水线初始化前设置，默认关闭以避免生产热路径加锁遍历。
+        bool SetFrameTelemetryEnabled(const bool enabled) noexcept
+        {
+            if (initialized_ || !versions_.IsEmpty() || !records_.IsEmpty())
+                return false;
+            frame_telemetry_enabled_ = enabled;
+            return true;
+        }
+        bool IsFrameTelemetryEnabled() const noexcept { return frame_telemetry_enabled_; }
 
         /// 测试专用：下一次版本准备在指定阶段失败一次，用于验证旧版本保留与重试。
         void InjectNextVersionFaultForTesting(FaultInjection fault) { next_fault_ = fault; }
@@ -330,6 +341,7 @@ namespace hgl::ecs
         ValueArray<vk::Buffer *> pooled_task_buffers_;
         uint64_t version_buffer_creations_ = 0u;
         uint64_t version_buffer_reuses_ = 0u;
+        bool frame_telemetry_enabled_ = false;
         DynamicMeshFrameTelemetry frame_telemetry_{};
 
         Record *FindRecord(uint32_t id) const;
@@ -338,7 +350,9 @@ namespace hgl::ecs
         void ReturnRowToFreeList(uint32_t row_id);
         bool DeclareVersionUseCoverage(Version &version);
         bool DeclareSharedBufferCoverage();
-        void ForgetSharedBufferIdentities();
+        bool CloseSharedBufferUseAdmission();
+        bool SharedBuffersUseIsRetired();
+        bool ForgetSharedBufferIdentities();
         bool CloseVersionUseAdmission(Version &version);
         bool VersionUseIsRetired(Version &version);
         void ForgetVersionIdentities(Version &version);

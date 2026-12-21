@@ -225,6 +225,9 @@ int main()
         pipeline = dynamic_cast<DynamicMeshRenderPipeline *>(
             world->PipelineRegistry().Get(DynamicMeshRenderPipeline::kName));
         ok = Check(pipeline != nullptr, "默认核心系统必须注册 DynamicMesh 管线") && ok;
+        ok = Check(pipeline && !pipeline->IsFrameTelemetryEnabled() &&
+                   !pipeline->GetFrameTelemetry().enabled,
+                   "生产默认不得开启逐帧遥测") && ok;
     }
 
     if (ok && camera)
@@ -295,6 +298,16 @@ int main()
         ok = Check(pipeline->PublishMerged(mesh_id, parts, 2u), "首次合并发布失败") && ok;
         if (ok)
             ok = RenderFrame() && ok;
+
+        if (ok)
+        {
+            const DynamicMeshFrameTelemetry disabled_telemetry = pipeline->GetFrameTelemetry();
+            ok = Check(!disabled_telemetry.enabled && disabled_telemetry.draw_records == 0u &&
+                       disabled_telemetry.use_requests == 0u && disabled_telemetry.shared_resources == 0u,
+                       "关闭遥测时不得采集绘制、用途集合或共享资源计数") && ok;
+            ok = Check(!pipeline->SetFrameTelemetryEnabled(true),
+                       "已初始化流水线不得在运行期切换遥测策略") && ok;
+        }
 
         DynamicMeshStats stats{};
         PixelStats pixels{};

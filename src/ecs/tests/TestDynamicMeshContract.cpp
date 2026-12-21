@@ -64,6 +64,18 @@ namespace
         Check(pipeline.SetVersionUseMode(Mode::PerItem), "逐项模式请求保持允许");
     }
 
+    void TestTelemetryPolicy()
+    {
+        hgl::ecs::DynamicMeshRenderPipeline pipeline(nullptr);
+        const hgl::ecs::DynamicMeshFrameTelemetry initial = pipeline.GetFrameTelemetry();
+        Check(!pipeline.IsFrameTelemetryEnabled() && !initial.enabled,
+              "诊断遥测必须默认关闭");
+        Check(pipeline.SetFrameTelemetryEnabled(true) && pipeline.IsFrameTelemetryEnabled(),
+              "未初始化流水线可显式开启诊断遥测");
+        Check(pipeline.SetFrameTelemetryEnabled(false) && !pipeline.IsFrameTelemetryEnabled(),
+              "诊断遥测可重新关闭");
+    }
+
     void TestValidationAndAtomicSet()
     {
         const DynamicMeshVertex v[3] = {
@@ -222,6 +234,7 @@ int main()
     hgl::logger::InitLogger(OS_TEXT("TestDynamicMeshContract"));
     TestFormat();
     TestQuarantinedVersionUseMode();
+    TestTelemetryPolicy();
     TestValidationAndAtomicSet();
     TestMergeAndOverflow();
 

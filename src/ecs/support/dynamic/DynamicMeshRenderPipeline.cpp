@@ -375,26 +375,88 @@ namespace hgl::ecs
             && index->DeclareFullCoverage(draw_count_buffer_->GetResourceIdentity());
     }
 
-    void DynamicMeshRenderPipeline::ForgetSharedBufferIdentities()
+    bool DynamicMeshRenderPipeline::CloseSharedBufferUseAdmission()
     {
         if(!device_)
-            return;
+            return false;
 
         vk::DeviceRuntimeState *attr = device_->GetDevAttr();
         if(!attr)
-            return;
+            return false;
 
         vk::ResourceUseIndexAccess access = attr->AcquireUseIndexForRetirement();
         vk::ResourceUseIndex *index = access.Get();
         if(!index)
-            return;
+            return false;
 
-        if(identity_l2w_)
-            index->Forget(identity_l2w_->GetResourceIdentity());
-        if(identity_l2w_index_)
-            index->Forget(identity_l2w_index_->GetResourceIdentity());
-        if(draw_count_buffer_)
-            index->Forget(draw_count_buffer_->GetResourceIdentity());
+        // 共享缓冲与版本成员一样必须先闭入；部分成功时重试幂等。
+        return (!identity_l2w_ || index->CloseIdentity(identity_l2w_->GetResourceIdentity()))
+            && (!identity_l2w_index_ || index->CloseIdentity(identity_l2w_index_->GetResourceIdentity()))
+            && (!draw_count_buffer_ || index->CloseIdentity(draw_count_buffer_->GetResourceIdentity()));
+    }
+
+    bool DynamicMeshRenderPipeline::SharedBuffersUseIsRetired()
+    {
+        if(!device_)
+            return false;
+
+        vk::DeviceRuntimeState *attr = device_->GetDevAttr();
+        if(!attr)
+            return false;
+
+        vk::ResourceUseIndexAccess access = attr->AcquireUseIndexForRetirement();
+        vk::ResourceUseIndex *index = access.Get();
+        if(!index)
+            return false;
+
+        const auto is_empty = [index](const vk::Buffer *buffer) -> bool
+        {
+            if(!buffer)
+                return true;
+            const vk::ResourceIdentity identity = buffer->GetResourceIdentity();
+            if(!vk::IsUsableResourceIdentity(identity))
+                return false;
+            vk::UseIndexReport report{};
+            const vk::UseIndexVerdict verdict = index->Query(identity, report);
+            return (verdict == vk::UseIndexVerdict::Empty || verdict == vk::UseIndexVerdict::Complete)
+                && report.fully_covered && !report.coverage_lost &&
+                report.held == 0u && report.recording == 0u && report.resubmittable == 0u &&
+                report.live_submits == 0u && report.unproven == 0u &&
+                report.snapshot_ref_failed == 0u;
+        };
+
+        return is_empty(identity_l2w_) && is_empty(identity_l2w_index_) && is_empty(draw_count_buffer_);
+    }
+
+    bool DynamicMeshRenderPipeline::ForgetSharedBufferIdentities()
+    {
+        if(!device_)
+            return false;
+
+        vk::DeviceRuntimeState *attr = device_->GetDevAttr();
+        if(!attr)
+            return false;
+
+        vk::ResourceUseIndexAccess access = attr->AcquireUseIndexForRetirement();
+        vk::ResourceUseIndex *index = access.Get();
+        if(!index)
+            return false;
+
+        bool ok = true;
+        const auto forget = [index, &ok](const vk::Buffer *buffer) -> void
+        {
+            if(!buffer)
+                return;
+            const vk::ResourceIdentity identity = buffer->GetResourceIdentity();
+            index->Forget(identity);
+            vk::UseIndexReport report{};
+            if(index->Query(identity, report) != vk::UseIndexVerdict::Unindexed)
+                ok = false;
+        };
+        forget(identity_l2w_);
+        forget(identity_l2w_index_);
+        forget(draw_count_buffer_);
+        return ok;
     }
 
     bool DynamicMeshRenderPipeline::PrepareFrame()
@@ -407,8 +469,12 @@ namespace hgl::ecs
             return true;
 
         prepared_frame_ = frame;
-        frame_telemetry_ = DynamicMeshFrameTelemetry{};
-        frame_telemetry_.frame_serial = frame;
+        if(frame_telemetry_enabled_)
+        {
+            frame_telemetry_ = DynamicMeshFrameTelemetry{};
+            frame_telemetry_.enabled = true;
+            frame_telemetry_.frame_serial = frame;
+        }
         {
             auto *profile_runtime = profile::RenderProfileRuntime::Current();
             profile::SpanContext profile_context;
@@ -502,7 +568,7 @@ namespace hgl::ecs
 
             version.version_credential = credential;
             version.composite = true;
-            ++frame_telemetry_.coverage_declarations;
+            if (frame_telemetry_enabled_) ++frame_telemetry_.coverage_declarations;
             return true;
         }
 
@@ -513,7 +579,7 @@ namespace hgl::ecs
             && version.command_buffer && index->DeclareFullCoverage(version.command_buffer->GetResourceIdentity())
             && version.task_buffer && index->DeclareFullCoverage(version.task_buffer->GetResourceIdentity());
         if(covered)
-            ++frame_telemetry_.coverage_declarations;
+            if (frame_telemetry_enabled_) ++frame_telemetry_.coverage_declarations;
         return covered;
     }
 
@@ -821,7 +887,7 @@ namespace hgl::ecs
                 static_cast<uint64_t>(profile::RenderProfileMetric::ElementBuild), 0);
         profile::RenderProfileScope profile_scope(profile_runtime,
             profile::RenderProfileMetric::ElementBuild, profile_context);
-        ++frame_telemetry_.build_calls;
+        if (frame_telemetry_enabled_) ++frame_telemetry_.build_calls;
         if(!device_ || !context_)
             return false;
 
@@ -876,7 +942,7 @@ namespace hgl::ecs
         else
         {
             ++version_buffer_reuses_;
-            ++frame_telemetry_.version_buffer_reuses;
+            if (frame_telemetry_enabled_) ++frame_telemetry_.version_buffer_reuses;
         }
         version.color_vab = TakePooledVertexAttribBuffer(pooled_color_vabs_, vcap);
         if(!version.color_vab)
@@ -889,7 +955,7 @@ namespace hgl::ecs
         else
         {
             ++version_buffer_reuses_;
-            ++frame_telemetry_.version_buffer_reuses;
+            if (frame_telemetry_enabled_) ++frame_telemetry_.version_buffer_reuses;
         }
         version.ibo = TakePooledIBO(icap);
         if(!version.ibo)
@@ -902,7 +968,7 @@ namespace hgl::ecs
         else
         {
             ++version_buffer_reuses_;
-            ++frame_telemetry_.version_buffer_reuses;
+            if (frame_telemetry_enabled_) ++frame_telemetry_.version_buffer_reuses;
         }
         version.command_buffer = TakePooledBuffer(pooled_command_buffers_);
         if(!version.command_buffer)
@@ -917,7 +983,7 @@ namespace hgl::ecs
         else
         {
             ++version_buffer_reuses_;
-            ++frame_telemetry_.version_buffer_reuses;
+            if (frame_telemetry_enabled_) ++frame_telemetry_.version_buffer_reuses;
         }
         version.task_buffer = TakePooledBuffer(pooled_task_buffers_);
         if(!version.task_buffer)
@@ -932,7 +998,7 @@ namespace hgl::ecs
         else
         {
             ++version_buffer_reuses_;
-            ++frame_telemetry_.version_buffer_reuses;
+            if (frame_telemetry_enabled_) ++frame_telemetry_.version_buffer_reuses;
         }
 
         if(next_fault_ == FaultInjection::AfterBufferAllocation)
@@ -1079,7 +1145,7 @@ namespace hgl::ecs
         }
         *slot = static_cast<Version &&>(version);
         out_version = slot;
-        ++frame_telemetry_.build_succeeded;
+        if (frame_telemetry_enabled_) ++frame_telemetry_.build_succeeded;
         return true;
     }
 
@@ -1094,10 +1160,11 @@ namespace hgl::ecs
 
     void DynamicMeshRenderPipeline::PumpRetiredVersions()
     {
-        ++frame_telemetry_.retire_pumps;
+        if (frame_telemetry_enabled_) ++frame_telemetry_.retire_pumps;
         if(retired_.IsEmpty() || !device_)
         {
-            frame_telemetry_.retire_backlog = static_cast<uint32_t>(retired_.GetCount());
+            if (frame_telemetry_enabled_)
+                frame_telemetry_.retire_backlog = static_cast<uint32_t>(retired_.GetCount());
             return;
         }
 
@@ -1112,12 +1179,12 @@ namespace hgl::ecs
 
             if(!CloseVersionUseAdmission(*version))
             {
-                ++frame_telemetry_.retire_blocked;
+                if (frame_telemetry_enabled_) ++frame_telemetry_.retire_blocked;
                 continue;
             }
             if(!VersionUseIsRetired(*version))
             {
-                ++frame_telemetry_.retire_blocked;
+                if (frame_telemetry_enabled_) ++frame_telemetry_.retire_blocked;
                 continue;
             }
 
@@ -1125,14 +1192,15 @@ namespace hgl::ecs
             retired_.DeleteSwap(i);
             RecycleVersionResources(*version);
             versions_.Remove(version);
-            ++frame_telemetry_.retire_reclaimed;
+            if (frame_telemetry_enabled_) ++frame_telemetry_.retire_reclaimed;
 
             if(row_id != 0u)
                 ReturnRowToFreeList(row_id);
 
             ReapRetiredRecords();
         }
-        frame_telemetry_.retire_backlog = static_cast<uint32_t>(retired_.GetCount());
+        if (frame_telemetry_enabled_)
+            frame_telemetry_.retire_backlog = static_cast<uint32_t>(retired_.GetCount());
     }
 
     void DynamicMeshRenderPipeline::ReapRetiredRecords()
@@ -1292,33 +1360,36 @@ namespace hgl::ecs
         if(!cmd || !context_ || !initialized_ || shutdown_requested_)
             return;
 
-        frame_telemetry_.draw_records = 0u;
-        frame_telemetry_.draw_groups = 0u;
-        frame_telemetry_.shared_use_requests = 0u;
-        frame_telemetry_.shared_draw_count_uses = 0u;
-        frame_telemetry_.shared_identity_l2w_uses = 0u;
-        frame_telemetry_.shared_identity_l2w_index_uses = 0u;
-        frame_telemetry_.shared_resources = (draw_count_buffer_ ? 1u : 0u)
-            + (identity_l2w_ ? 1u : 0u) + (identity_l2w_index_ ? 1u : 0u);
-        frame_telemetry_.use_active_slots = 0u;
-        frame_telemetry_.use_requests = 0u;
-        frame_telemetry_.use_acquired = 0u;
-        frame_telemetry_.use_reused = 0u;
-        frame_telemetry_.use_rejected = 0u;
-        frame_telemetry_.use_blocked = 0u;
-        frame_telemetry_.use_released = 0u;
-        frame_telemetry_.use_deps = 0u;
-        frame_telemetry_.use_peak_active = 0u;
-        frame_telemetry_.use_submits_live = 0u;
-        frame_telemetry_.use_submits_bound = 0u;
-        frame_telemetry_.use_index_calls = 0u;
-        frame_telemetry_.use_index_failed = 0u;
-        frame_telemetry_.use_rollbacks = 0u;
-        frame_telemetry_.tx_refs_active = 0u;
-        frame_telemetry_.tx_refs_acquired = 0u;
-        frame_telemetry_.tx_deps_live = 0u;
-        frame_telemetry_.tx_submits_bound = 0u;
-        frame_telemetry_.tx_present = false;
+        if(frame_telemetry_enabled_)
+        {
+            frame_telemetry_.draw_records = 0u;
+            frame_telemetry_.draw_groups = 0u;
+            frame_telemetry_.shared_use_requests = 0u;
+            frame_telemetry_.shared_draw_count_uses = 0u;
+            frame_telemetry_.shared_identity_l2w_uses = 0u;
+            frame_telemetry_.shared_identity_l2w_index_uses = 0u;
+            frame_telemetry_.shared_resources = (draw_count_buffer_ ? 1u : 0u)
+                + (identity_l2w_ ? 1u : 0u) + (identity_l2w_index_ ? 1u : 0u);
+            frame_telemetry_.use_active_slots = 0u;
+            frame_telemetry_.use_requests = 0u;
+            frame_telemetry_.use_acquired = 0u;
+            frame_telemetry_.use_reused = 0u;
+            frame_telemetry_.use_rejected = 0u;
+            frame_telemetry_.use_blocked = 0u;
+            frame_telemetry_.use_released = 0u;
+            frame_telemetry_.use_deps = 0u;
+            frame_telemetry_.use_peak_active = 0u;
+            frame_telemetry_.use_submits_live = 0u;
+            frame_telemetry_.use_submits_bound = 0u;
+            frame_telemetry_.use_index_calls = 0u;
+            frame_telemetry_.use_index_failed = 0u;
+            frame_telemetry_.use_rollbacks = 0u;
+            frame_telemetry_.tx_refs_active = 0u;
+            frame_telemetry_.tx_refs_acquired = 0u;
+            frame_telemetry_.tx_deps_live = 0u;
+            frame_telemetry_.tx_submits_bound = 0u;
+            frame_telemetry_.tx_present = false;
+        }
 
         vk::RenderPass *active_pass = nullptr;
         if(vk::IRenderTarget *target = context_->Environment().GetRenderTarget())
@@ -1402,13 +1473,13 @@ namespace hgl::ecs
         {
             if(!detail::RecordBufferReadUse(cmd, identity, label))
                 return false;
-            ++frame_telemetry_.shared_use_requests;
+            if (frame_telemetry_enabled_) ++frame_telemetry_.shared_use_requests;
             if(shared_kind == 0u)
-                ++frame_telemetry_.shared_draw_count_uses;
+                if (frame_telemetry_enabled_) ++frame_telemetry_.shared_draw_count_uses;
             else if(shared_kind == 1u)
-                ++frame_telemetry_.shared_identity_l2w_uses;
+                if (frame_telemetry_enabled_) ++frame_telemetry_.shared_identity_l2w_uses;
             else
-                ++frame_telemetry_.shared_identity_l2w_index_uses;
+                if (frame_telemetry_enabled_) ++frame_telemetry_.shared_identity_l2w_index_uses;
             return true;
         };
 
@@ -1497,35 +1568,38 @@ namespace hgl::ecs
             profile_draw_groups += version->draw_groups;
         }
 
-        frame_telemetry_.draw_records = static_cast<uint32_t>(profile_draw_count);
-        frame_telemetry_.draw_groups = static_cast<uint32_t>(profile_draw_groups);
-
-        ResourceUseSetReport use_report{};
-        cmd->GetUseSet().GetReport(use_report);
-        frame_telemetry_.use_active_slots = use_report.uses_active;
-        frame_telemetry_.use_requests = use_report.requests;
-        frame_telemetry_.use_acquired = use_report.uses_acquired;
-        frame_telemetry_.use_reused = use_report.hold_reused;
-        frame_telemetry_.use_rejected = use_report.uses_rejected;
-        frame_telemetry_.use_blocked = use_report.uses_blocked;
-        frame_telemetry_.use_released = use_report.uses_released;
-        frame_telemetry_.use_deps = use_report.deps_recorded;
-        frame_telemetry_.use_peak_active = use_report.peak_active;
-        frame_telemetry_.use_submits_live = use_report.submits_live;
-        frame_telemetry_.use_submits_bound = use_report.submits_bound;
-        frame_telemetry_.use_index_calls = use_report.index_register_calls;
-        frame_telemetry_.use_index_failed = use_report.index_register_failed;
-        frame_telemetry_.use_rollbacks = use_report.rollbacks;
-
-        if(FrameSubmission *tx = cmd->GetUseSet().GetTransaction())
+        if(frame_telemetry_enabled_)
         {
-            FrameSubmissionReport tx_report{};
-            tx->GetReport(tx_report);
-            frame_telemetry_.tx_present = true;
-            frame_telemetry_.tx_refs_active = tx_report.refs_active;
-            frame_telemetry_.tx_refs_acquired = tx_report.refs_acquired;
-            frame_telemetry_.tx_deps_live = tx_report.deps_live;
-            frame_telemetry_.tx_submits_bound = tx_report.submits_bound;
+            frame_telemetry_.draw_records = static_cast<uint32_t>(profile_draw_count);
+            frame_telemetry_.draw_groups = static_cast<uint32_t>(profile_draw_groups);
+
+            ResourceUseSetReport use_report{};
+            cmd->GetUseSet().GetReport(use_report);
+            frame_telemetry_.use_active_slots = use_report.uses_active;
+            frame_telemetry_.use_requests = use_report.requests;
+            frame_telemetry_.use_acquired = use_report.uses_acquired;
+            frame_telemetry_.use_reused = use_report.hold_reused;
+            frame_telemetry_.use_rejected = use_report.uses_rejected;
+            frame_telemetry_.use_blocked = use_report.uses_blocked;
+            frame_telemetry_.use_released = use_report.uses_released;
+            frame_telemetry_.use_deps = use_report.deps_recorded;
+            frame_telemetry_.use_peak_active = use_report.peak_active;
+            frame_telemetry_.use_submits_live = use_report.submits_live;
+            frame_telemetry_.use_submits_bound = use_report.submits_bound;
+            frame_telemetry_.use_index_calls = use_report.index_register_calls;
+            frame_telemetry_.use_index_failed = use_report.index_register_failed;
+            frame_telemetry_.use_rollbacks = use_report.rollbacks;
+
+            if(FrameSubmission *tx = cmd->GetUseSet().GetTransaction())
+            {
+                FrameSubmissionReport tx_report{};
+                tx->GetReport(tx_report);
+                frame_telemetry_.tx_present = true;
+                frame_telemetry_.tx_refs_active = tx_report.refs_active;
+                frame_telemetry_.tx_refs_acquired = tx_report.refs_acquired;
+                frame_telemetry_.tx_deps_live = tx_report.deps_live;
+                frame_telemetry_.tx_submits_bound = tx_report.submits_bound;
+            }
         }
 
         if (profile_runtime)
@@ -1573,6 +1647,12 @@ namespace hgl::ecs
                 MLogErrorF(ECSRender, "[DynamicMeshRenderPipeline] Shutdown 推迟：版本用途准入关闭未被记录，资源保留");
                 return;
             }
+        }
+        if(!CloseSharedBufferUseAdmission())
+        {
+            shutdown_deferred_ = true;
+            MLogErrorF(ECSRender, "[DynamicMeshRenderPipeline] Shutdown 推迟：共享缓冲用途准入关闭未被记录，资源保留");
+            return;
         }
 
         if(device_ && !device_->WaitIdle())
@@ -1637,6 +1717,19 @@ namespace hgl::ecs
             }
         }
 
+        if(!SharedBuffersUseIsRetired())
+        {
+            shutdown_deferred_ = true;
+            MLogErrorF(ECSRender, "[DynamicMeshRenderPipeline] Shutdown 推迟：共享缓冲仍有录制或在途用途或证据缺失，资源保留");
+            return;
+        }
+        if(!ForgetSharedBufferIdentities())
+        {
+            shutdown_deferred_ = true;
+            MLogErrorF(ECSRender, "[DynamicMeshRenderPipeline] Shutdown 推迟：共享缓冲身份注销未收敛，资源保留");
+            return;
+        }
+
         prepared_frame_ = UINT32_MAX;
 
         for(int i = 0; i < versions_.GetCount(); ++i)
@@ -1659,9 +1752,7 @@ namespace hgl::ecs
         }
         owned_rows_.Clear();
 
-        // 共享缓冲逐项身份先清理覆盖/条目，再销毁载荷；五成员版本由其自身流程处理。
-        ForgetSharedBufferIdentities();
-
+        // 共享缓冲身份已在上方验证注销收敛，随后销毁载荷；五成员版本由其自身流程处理。
         if(identity_l2w_)
         {
             vk::BufferLifecycleAccess::Destroy(identity_l2w_);
