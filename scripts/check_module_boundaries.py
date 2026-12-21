@@ -4,8 +4,10 @@
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sys
+from collections import defaultdict, deque
 from pathlib import Path
 
 
@@ -112,6 +114,86 @@ def direct_includes(repo: Path, path: Path) -> list[Path]:
     return resolved_list
 
 
+BASELINE_PATH = "cmake/module_boundaries_baseline.json"
+
+
+def load_baseline(repo: Path) -> dict:
+    path = repo / BASELINE_PATH
+    if not path.is_file():
+        return {"version": 1, "exceptions": {}}
+    data = json.loads(read(path))
+    if data.get("version") != 1 or not isinstance(data.get("exceptions"), dict):
+        raise RuntimeError(f"invalid boundary baseline: {BASELINE_PATH}")
+    return data
+
+
+def repo_relative(repo: Path, path: Path) -> str | None:
+    try:
+        return path.resolve().relative_to(repo.resolve()).as_posix()
+    except (OSError, ValueError):
+        return None
+
+
+def forbidden_reason(repo: Path, path: Path, forbidden: list[str], forbidden_resolved: set[Path]) -> str | None:
+    rel = repo_relative(repo, path)
+    if rel is None:
+        return None
+    if any(pattern in ("/" + rel) for pattern in forbidden):
+        return rel
+    if path.resolve() in forbidden_resolved:
+        return rel
+    return None
+
+
+def find_violations(repo: Path, start: Path, forbidden: list[str],
+                    forbidden_resolved: set[Path]) -> dict[str, list[str]]:
+    """Return first BFS include chain for each forbidden endpoint reachable from start."""
+    root = start.resolve()
+    results: dict[str, list[str]] = {}
+    queue = deque([(root, [root])])
+    seen = {root}
+    while queue:
+        node, chain = queue.popleft()
+        for included in direct_includes(repo, node):
+            included = included.resolve()
+            reason = forbidden_reason(repo, included, forbidden, forbidden_resolved)
+            if reason is not None and reason not in results:
+                results[reason] = [repo_relative(repo, p) or str(p) for p in chain + [included]]
+            if included not in seen:
+                seen.add(included)
+                queue.append((included, chain + [included]))
+    return results
+
+
+def path_edges_to_forbidden(repo: Path, start: Path, forbidden: list[str],
+                            forbidden_resolved: set[Path]) -> set[tuple[str, str]]:
+    """Return include edges lying on any path from start to a forbidden file."""
+    closure = include_closure(repo, start)
+    adjacency = {node: [dep.resolve() for dep in direct_includes(repo, node)] for node in closure}
+    reverse: dict[Path, list[Path]] = defaultdict(list)
+    targets = set()
+    for node, deps in adjacency.items():
+        if forbidden_reason(repo, node, forbidden, forbidden_resolved) is not None and node != start.resolve():
+            targets.add(node)
+        for dep in deps:
+            if dep in closure:
+                reverse[dep].append(node)
+    can_reach = set(targets)
+    queue = deque(targets)
+    while queue:
+        node = queue.popleft()
+        for parent in reverse[node]:
+            if parent not in can_reach:
+                can_reach.add(parent)
+                queue.append(parent)
+    edges = set()
+    for node in can_reach:
+        for dep in adjacency[node]:
+            if dep in can_reach:
+                edges.add((repo_relative(repo, node) or "", repo_relative(repo, dep) or ""))
+    return edges
+
+
 def include_closure(repo: Path, start: Path) -> set[Path]:
     start = start.resolve()
     cached = _closure_cache.get(start)
@@ -152,6 +234,11 @@ def main() -> int:
         for error in manifest_errors:
             print(f"  {error}", file=sys.stderr)
         return 1
+    try:
+        baseline = load_baseline(repo)
+    except (OSError, ValueError, RuntimeError) as error:
+        print(f"Module boundary baseline failed: {error}", file=sys.stderr)
+        return 1
 
     scene_core = set(manifests["ULRE_SCENE_CORE_FILES"])
     scene_assets = set(manifests["ULRE_SCENE_ASSET_FILES"])
@@ -180,8 +267,8 @@ def main() -> int:
 
     cases = [
         ("ULRE.Render.Contracts", contract_files, ["hgl/render/vulkan/", "hgl/scene/", "hgl/ecs/", "src/"], set(), False),
-        # Shader/material is an existing lower data layer; enforce no direct Scene/ECS/diagnostics include.
-        ("ULRE.Render.Vulkan", render_vulkan, ["hgl/scene/", "hgl/ecs/", "hgl/render/diagnostics/", "src/Scene/", "src/ecs/", "src/Render/DebugBridge/"], set(), True),
+        # Shader/material is an existing lower data layer; B1/B2 shrink the temporary baseline to zero.
+        ("ULRE.Render.Vulkan", render_vulkan, ["hgl/scene/", "hgl/ecs/", "hgl/render/diagnostics/", "src/Scene/", "src/ecs/", "src/Render/DebugBridge/"], set(), False),
         ("ULRE.Render.DebugBridge", debug_bridge, ["hgl/scene/", "src/Scene/"], set(), True),
         ("ULRE.Scene.Core", scene_core, ["hgl/render/vulkan/", "hgl/ecs/", "hgl/render/diagnostics/", "src/Render/", "src/ecs/"], scene_assets | scene_vulkan, False),
         ("ULRE.Scene.Assets", scene_assets, ["hgl/render/vulkan/", "hgl/ecs/", "hgl/render/diagnostics/", "src/Render/", "src/ecs/"], scene_vulkan, False),
@@ -194,23 +281,45 @@ def main() -> int:
     errors: list[str] = []
     for target, files, forbidden, forbidden_files, direct_only in cases:
         forbidden_resolved = {(repo / p).resolve() for p in forbidden_files}
+        exception = baseline["exceptions"].get(target, {})
+        allowed_roots = exception.get("roots", {})
+        allowed_edges = {tuple(edge) for edge in exception.get("edges", [])}
+        used_roots: set[str] = set()
+        used_edges: set[tuple[str, str]] = set()
         for rel in sorted(files):
             path = repo / rel
             if not path.is_file():
                 errors.append(f"{target}: missing file {rel}")
                 continue
-            inspected = direct_includes(repo, path.resolve()) if direct_only else include_closure(repo, path)
-            for included in inspected:
-                try:
-                    inc_rel = included.relative_to(repo).as_posix()
-                except ValueError:
-                    continue
-                if inc_rel == rel:
-                    continue
-                if any(pattern in ("/" + inc_rel) for pattern in forbidden):
-                    errors.append(f"{target}: {rel} includes forbidden {inc_rel}")
-                if included in forbidden_resolved:
-                    errors.append(f"{target}: {rel} includes target-isolated {inc_rel}")
+            if direct_only:
+                for included in direct_includes(repo, path.resolve()):
+                    reason = forbidden_reason(repo, included, forbidden, forbidden_resolved)
+                    if reason is not None and reason != rel:
+                        errors.append(f"{target}: {rel} includes forbidden {reason}")
+                continue
+
+            violations = find_violations(repo, path, forbidden, forbidden_resolved)
+            if not violations:
+                continue
+            if rel in allowed_roots:
+                used_roots.add(rel)
+                allowed_targets = set(allowed_roots[rel])
+                for target_rel, chain in sorted(violations.items()):
+                    if target_rel not in allowed_targets:
+                        errors.append(f"{target}: new forbidden endpoint {target_rel} via {' -> '.join(chain)}")
+                edges = path_edges_to_forbidden(repo, path, forbidden, forbidden_resolved)
+                used_edges |= edges
+                for edge in sorted(edges):
+                    if edge not in allowed_edges:
+                        errors.append(f"{target}: new forbidden path edge via {edge[0]} -> {edge[1]}")
+            else:
+                for target_rel, chain in sorted(violations.items()):
+                    errors.append(f"{target}: {rel} includes forbidden {target_rel} via {' -> '.join(chain)}")
+
+        for rel in sorted(set(allowed_roots) - used_roots):
+            errors.append(f"{target}: stale baseline root {rel}; remove it from {BASELINE_PATH}")
+        for edge in sorted(allowed_edges - used_edges):
+            errors.append(f"{target}: stale baseline edge {edge[0]} -> {edge[1]}; remove it from {BASELINE_PATH}")
 
     if errors:
         print("Module boundary check failed:", file=sys.stderr)

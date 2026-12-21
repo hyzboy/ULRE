@@ -1,0 +1,49 @@
+name: module-boundary-gate
+
+on:
+  push:
+    branches: [ main, "refactor/**" ]
+    paths:
+      - 'cmake/module_boundaries.cmake'
+      - 'cmake/module_boundaries_baseline.json'
+      - 'cmake/module_link_checks.cmake'
+      - 'cmake/module_manifests.cmake'
+      - 'scripts/check_module_boundaries.py'
+      - 'scripts/tests/test_module_*.py'
+      - 'scripts/ci/check-module-boundaries.ps1'
+      - 'inc/hgl/render/**'
+      - 'inc/hgl/scene/**'
+      - 'inc/hgl/ecs/**'
+      - 'src/Render/**'
+      - 'src/Scene/**'
+      - 'src/ecs/**'
+      - '.github/workflows/module-boundary-gate.yml'
+  pull_request:
+    paths:
+      - 'cmake/module_boundaries.cmake'
+      - 'cmake/module_boundaries_baseline.json'
+      - 'cmake/module_link_checks.cmake'
+      - 'cmake/module_manifests.cmake'
+      - 'scripts/check_module_boundaries.py'
+      - 'scripts/tests/test_module_*.py'
+      - 'scripts/ci/check-module-boundaries.ps1'
+      - 'inc/hgl/render/**'
+      - 'inc/hgl/scene/**'
+      - 'inc/hgl/ecs/**'
+      - 'src/Render/**'
+      - 'src/Scene/**'
+      - 'src/ecs/**'
+      - '.github/workflows/module-boundary-gate.yml'
+  workflow_dispatch:
+
+jobs:
+  boundary:
+    name: module ownership and dependency gate
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check manifests, include closures and link rules
+        shell: pwsh
+        run: ./scripts/ci/check-module-boundaries.ps1
