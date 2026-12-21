@@ -993,17 +993,30 @@ namespace hgl::ecs
 
             if (!why)
             {
-                // 竞技场容量前置校验（实例行连续占用 = Σ 桶容量）：超了就是装配 bug，
-                // 拒绝整批（fail-fast），不许写出越界行。
+                // 竞技场容量前置校验：按 WriteBucketLayout 的 4 行对齐规则累计实际行游标，
+                // 恰好填满一个扇区（如单桶 40960 行）必须允许；超限仍整批拒绝，绝不越界写入。
                 const uint32_t sector_begin = GPUCullSystem::ArenaSectorBase(pass_index);
                 const uint32_t sector_end   = sector_begin + GPUCullSystem::kArenaRowsPerPass;
 
-                uint32_t need_rows = static_cast<uint32_t>(bucket_drafts.GetCount());   // ≥1 行/桶
-
+                uint32_t need_rows = 0u;
+                bool row_layout_fits = true;
                 for (int bucket_index = 0; bucket_index < bucket_drafts.GetCount(); ++bucket_index)
-                    need_rows += bucket_drafts[bucket_index].capacity;
-
-                if (row_cursor + need_rows > sector_end)
+                {
+                    const uint32_t capacity = bucket_drafts[bucket_index].capacity;
+                    const uint32_t alignment = BatchLayoutStaging::kSliceRowAlignment;
+                    const uint32_t aligned_capacity =
+                        (capacity + (alignment - 1u)) & ~(alignment - 1u);
+                    if (aligned_capacity < capacity
+                     || need_rows > UINT32_MAX - aligned_capacity)
+                    {
+                        row_layout_fits = false;
+                        break;
+                    }
+                    need_rows += aligned_capacity;
+                }
+                if (!row_layout_fits
+                 || row_cursor > sector_end
+                 || need_rows > sector_end - row_cursor)
                     why = "竞技场实例行超容量（kArenaRowsPerPass）";
             }
 

@@ -385,6 +385,136 @@ namespace
             }
         return count;
     }
+
+    bool RunH2GpuCapacityProbe(ECSContext *world, CameraComponent *camera, IRenderTarget *target,
+                               Device *device, GPUInstancedModelBatchComponent *batch,
+                               ModelBatchBuildSystem *batch_system, const EntityID batch_eid)
+    {
+        GPUCullSystem *cull = world ? world->GetSystem<GPUCullSystem>().get() : nullptr;
+        if (!world || !camera || !target || !device || !batch || !batch_system
+         || !batch_eid.IsValid() || !cull)
+            return Check(false, "I42-H2 GPU capacity fixture unavailable");
+
+        const uint32_t support_limit = scene::kModelBatchGpuDecisionCapacity;
+        const uint32_t matrix_limit = scene::kModelExpansionBatchMatrixCapacity;
+        const uint32_t capacity_limit = support_limit < matrix_limit ? support_limit : matrix_limit;
+        const uint32_t buffer_count = capacity_limit + 1u;
+        const VkDeviceSize capacity_bytes = VkDeviceSize(buffer_count) * sizeof(glm::mat4);
+        vk::Buffer *capacity_matrices = device->CreateBuffer(
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+            capacity_bytes, capacity_bytes, BufferAllocPolicy::CPUVisible);
+        if (!capacity_matrices)
+            return Check(false, "I42-H2 GPU capacity matrix buffer creation failed");
+
+        bool mapped_ok = false;
+        if (void *mapped = capacity_matrices->Map(0u, capacity_bytes))
+        {
+            glm::mat4 *dst = static_cast<glm::mat4 *>(mapped);
+            const glm::mat4 identity(1.0f);
+            for (uint32_t i = 0u; i < buffer_count; ++i)
+                dst[i] = identity;
+            capacity_matrices->Unmap();
+            mapped_ok = true;
+        }
+
+        vk::Buffer *saved_matrices = batch->device_matrices;
+        const uint32_t saved_count = batch->device_instance_count;
+        bool ok = Check(mapped_ok, "I42-H2 GPU capacity matrix buffer map");
+        if (ok)
+        {
+            const uint32_t counts[] = { 0u, 1u, 1024u, support_limit, support_limit + 1u };
+            const char *names[] = { "zero", "one", "forest", "support_limit", "over_limit" };
+            const uint32_t case_count = 5u;
+            const uint32_t entity_index = static_cast<uint32_t>(batch_eid.index);
+            for (uint32_t case_index = 0u; case_index < case_count && ok; ++case_index)
+            {
+                const uint32_t count = counts[case_index];
+                const bool expect_supported = case_index >= 1u && case_index <= 3u;
+                batch->device_matrices = capacity_matrices;
+                batch->device_instance_count = count;
+
+                Readback rb;
+                const bool rendered = RenderAndRead(world, camera, target, rb);
+                const ModelBatchUploadState state = batch_system->GetUploadState(batch_eid);
+                const uint32_t models = batch_system->GetModelInstanceCount(batch_eid);
+                const uint32_t impostors = batch_system->GetImpostorInstanceCount(batch_eid);
+                const uint32_t fallback = batch_system->GetFallbackInstanceCount(batch_eid);
+                const ModelBatchOutputUsage usage = cull->GetModelBatchOutputUsage(0u);
+                ModelBatchOutputReservation reservation{};
+                const bool have_reservation = cull->GetModelBatchGpuReservation(
+                    0u, entity_index, reservation);
+                scene::ModelBatchExtensionDesc ext{};
+                const bool have_ext = cull->GetModelBatchExtension(
+                    0u, entity_index, ext);
+                const bool ext_valid = have_ext
+                    && (ext.version_flags & scene::kModelBatchExtensionFlagValid) != 0u;
+                const uint32_t lit = CountLit(rb);
+                const uint32_t depth = CountValidDepth(rb);
+                GLogInfo("[ImpostorGpuBatchGPU] I42-H2 capacity case=%s count=%u rendered=%d "
+                         "state=%u models=%u impostors=%u fallback=%u usage_rows=%llu "
+                         "decision_rows=%llu proxy_rows=%llu segments=%u lit=%u depth=%u "
+                         "reservation=%d res_rows=%u res_segments=%u res_per_segment=%u ext_valid=%d",
+                         names[case_index], count, rendered ? 1 : 0,
+                         static_cast<uint32_t>(state), models, impostors, fallback,
+                         (unsigned long long)usage.instance_rows,
+                         (unsigned long long)usage.decision_rows,
+                         (unsigned long long)usage.proxy_rows, usage.segments, lit, depth,
+                         have_reservation ? 1 : 0, reservation.proxy_row_count,
+                         reservation.segment_count, reservation.rows_per_segment,
+                         ext_valid ? 1 : 0);
+
+                if (expect_supported)
+                {
+                    ok = Check(rendered && lit > 0u && depth > 0u
+                            && state == ModelBatchUploadState::BorrowedExternal
+                            && models == count && fallback == 0u && impostors == 0u
+                            && usage.instance_rows == count
+                            && usage.decision_rows == count
+                            && usage.proxy_rows == count
+                            && usage.segments == 1u
+                            && have_reservation
+                            && reservation.result == ModelBatchReserveResult::Ok
+                            && reservation.proxy_row_count == count
+                            && reservation.segment_count == 1u
+                            && reservation.rows_per_segment == count
+                            && ext_valid,
+                               "I42-H2 GPU capacity supports the default output boundary") && ok;
+                }
+                else if (count == 0u)
+                {
+                    ok = Check(rendered && lit == 0u && depth == 0u
+                            && state == ModelBatchUploadState::Empty
+                            && models == 0u && fallback == 0u && impostors == 0u
+                            && usage.instance_rows == 0u && usage.decision_rows == 0u
+                            && usage.proxy_rows == 0u && usage.segments == 0u
+                            && !have_reservation && !ext_valid,
+                               "I42-H2 GPU capacity reports empty zero-instance path") && ok;
+                }
+                else
+                {
+                    ok = Check(rendered && lit == 0u && depth == 0u
+                            && state == ModelBatchUploadState::CapacityExceeded
+                            && models == 0u && impostors == 0u && fallback == count
+                            && usage.instance_rows == 0u && usage.decision_rows == 0u
+                            && usage.proxy_rows == 0u && usage.segments == 0u
+                            && !have_reservation && !ext_valid,
+                               "I42-H2 GPU capacity rejects over-limit without partial reservation") && ok;
+                }
+            }
+        }
+
+        batch->device_matrices = saved_matrices;
+        batch->device_instance_count = saved_count;
+        if (saved_matrices && saved_count > 0u)
+        {
+            Readback restored_rb;
+            ok = RenderAndRead(world, camera, target, restored_rb) && ok;
+        }
+        const bool idle_ok = device->WaitIdle();
+        ok = Check(idle_ok, "I42-H2 GPU capacity buffer drain") && ok;
+        BufferLifecycleAccess::Destroy(capacity_matrices);
+        return ok;
+    }
 }
 
 int main()
@@ -567,6 +697,9 @@ int main()
                                                  "gpu_queries_off", false) && ok;
                     ok = RenderH2NoReadbackProbe(world, camera, target, probe_device,
                                                  "gpu_queries_on", true) && ok;
+                    if (ok && batch && batch_system)
+                        ok = RunH2GpuCapacityProbe(world, camera, target, probe_device,
+                                                   batch, batch_system, batch_eid) && ok;
                 }
                 if (!ok)
                     GLogError("[ImpostorGpuBatchGPU] external pixels=%u single=%u depth=%u",

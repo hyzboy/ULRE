@@ -714,7 +714,7 @@ namespace hgl::ecs
                 state.upload_state = ModelBatchUploadState::StagedCpu;
                 return true;
             };
-            auto setup_external_output = [&](const uint64_t matrix_addr, const uint32_t count)
+            auto setup_external_output = [&](const uint64_t matrix_addr, const uint32_t count) -> bool
             {
                 const bool auto_source = impostor_source.IsAutoGenerate();
                 if (auto_source
@@ -725,17 +725,21 @@ namespace hgl::ecs
                   || state.auto_view_meta_addr == 0u))
                 {
                     cull->InvalidateModelBatchExtension(pass_index, entity_index);
-                    return;
+                    return true;
                 }
                 const auto gpu_reservation = cull->ReserveModelBatchOutput(pass_index, count, 1u);
                 uint32_t gpu_submission_version = 0u;
-                if (gpu_reservation.result != ModelBatchReserveResult::Ok
-                 || !cull->BindModelBatchGpuOutput(pass_index, entity_index, gpu_reservation,
+                if (gpu_reservation.result != ModelBatchReserveResult::Ok)
+                {
+                    cull->InvalidateModelBatchExtension(pass_index, entity_index);
+                    return false;
+                }
+                if (!cull->BindModelBatchGpuOutput(pass_index, entity_index, gpu_reservation,
                                                    &gpu_submission_version)
                  || gpu_submission_version == 0u)
                 {
                     cull->InvalidateModelBatchExtension(pass_index, entity_index);
-                    return;
+                    return true;
                 }
                 scene::ModelBatchClassifyParams params{};
                 bool bounds_ready = false;
@@ -855,6 +859,7 @@ namespace hgl::ecs
                                                        auto_source ? state.auto_view_meta_handle : BufferHandle{},
                                                        demand_ptr))
                     cull->InvalidateModelBatchExtension(pass_index, entity_index);
+                return true;
             };
 
             if (batch->template_id == 0u)
@@ -1096,7 +1101,12 @@ namespace hgl::ecs
                 }
                 state.upload_state = ModelBatchUploadState::BorrowedExternal;
                 state.model_count = count;
-                setup_external_output(addr, count);
+                if (!setup_external_output(addr, count))
+                {
+                    fail_batch(ModelBatchUploadState::CapacityExceeded);
+                    state.model_count = 0u;
+                    state.impostor_count = 0u;
+                }
                 continue;
             }
 
@@ -1122,7 +1132,12 @@ namespace hgl::ecs
                 }
                 state.upload_state = ModelBatchUploadState::BorrowedExternal;
                 state.model_count = batch->device_instance_count;
-                setup_external_output(addr, batch->device_instance_count);
+                if (!setup_external_output(addr, batch->device_instance_count))
+                {
+                    fail_batch(ModelBatchUploadState::CapacityExceeded);
+                    state.model_count = 0u;
+                    state.impostor_count = 0u;
+                }
                 continue;
             }
             const uint32_t count = static_cast<uint32_t>(batch->cpu_matrices.GetCount());
