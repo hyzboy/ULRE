@@ -10,7 +10,12 @@
 #include <hgl/app/AppFramework.h>
 #include <hgl/core/ProfileBenchmark.h>
 #include <hgl/core/ProfileBenchmarkText.h>
+#include <hgl/core/ProfileFrameStore.h>
 #include <hgl/core/ProfilePolicy.h>
+#include <hgl/ecs/support/render/RenderProfileRuntime.h>
+#include <hgl/vk/DeviceRuntimeState.h>
+#include <hgl/vk/ResourceUseIndex.h>
+#include <hgl/vk/VKFrameSubmission.h>
 #include <hgl/ecs/core/Context.h>
 #include <hgl/ecs/core/DefaultSystems.h>
 #include <hgl/ecs/core/entity/Entity.h>
@@ -32,6 +37,15 @@
 #include <hgl/filesystem/FileSystem.h>
 
 #include <stdlib.h>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <psapi.h>
+#pragma comment(lib, "psapi.lib")
+#endif
 
 using namespace hgl;
 using namespace hgl::app;
@@ -58,6 +72,114 @@ namespace
     constexpr uint32_t kMeshCount = 16u;
     constexpr uint32_t kTrianglesPerMesh = 1024u;
     constexpr uint32_t kIndicesPerMesh = kTrianglesPerMesh * 3u;
+
+    struct PendingSample
+    {
+        BenchmarkSample sample;
+        FrameKey render_key;
+        bool gpu_complete = false;
+    };
+
+    struct IndexCounters
+    {
+        bool valid = false;
+        uint64_t registers = 0;
+        uint64_t queries = 0;
+        uint64_t forgets = 0;
+    };
+
+    struct ProcessMemorySnapshot
+    {
+        uint64_t private_bytes = 0;
+        uint64_t peak_working_set_bytes = 0;
+        bool valid = false;
+    };
+
+    ProcessMemorySnapshot ReadProcessMemorySnapshot()
+    {
+        ProcessMemorySnapshot out;
+#ifdef _WIN32
+        PROCESS_MEMORY_COUNTERS_EX counters{};
+        if (GetProcessMemoryInfo(GetCurrentProcess(),
+                                 reinterpret_cast<PROCESS_MEMORY_COUNTERS *>(&counters),
+                                 sizeof(counters)))
+        {
+            out.private_bytes = static_cast<uint64_t>(counters.PrivateUsage);
+            out.peak_working_set_bytes = static_cast<uint64_t>(counters.PeakWorkingSetSize);
+            out.valid = true;
+        }
+#endif
+        return out;
+    }
+
+    uint64_t SumCpuMetric(const hgl::profile::ProfileMergedFrame &frame,
+                          const hgl::ecs::profile::RenderProfileMetric metric)
+    {
+        const MetricID target = hgl::ecs::profile::RenderMetricID(metric);
+        uint64_t total = 0;
+        for (int i = 0; i < frame.spans.GetCount(); ++i)
+        {
+            const ProfileSpan &span = frame.spans[i];
+            if (span.metric != target || span.open || span.end_ns < span.begin_ns ||
+                span.status.state != SampleState::Complete)
+                continue;
+            total += span.end_ns - span.begin_ns;
+        }
+        return total;
+    }
+
+    bool CaptureCpuTelemetry(const FrameSnapshot &snapshot, BenchmarkSample &out)
+    {
+        if (!snapshot.key.IsValid() ||
+            snapshot.source_status[static_cast<uint32>(ProfileSource::Cpu)].state != SampleState::Complete)
+            return false;
+        const ProfileMergedFrame &cpu = snapshot.source_data[static_cast<uint32>(ProfileSource::Cpu)];
+        if (cpu.spans.GetCount() == 0)
+            return false;
+        using hgl::ecs::profile::RenderProfileMetric;
+        out.build_ns = SumCpuMetric(cpu, RenderProfileMetric::ElementBuild);
+        out.register_use_ns = SumCpuMetric(cpu, RenderProfileMetric::ElementRegisterUse);
+        out.record_ns = SumCpuMetric(cpu, RenderProfileMetric::ElementRecord);
+        out.retire_ns = SumCpuMetric(cpu, RenderProfileMetric::ElementRetire);
+        const uint64_t batch_ns = SumCpuMetric(cpu, RenderProfileMetric::ElementBatch);
+        const uint64_t execute_ns = SumCpuMetric(cpu, RenderProfileMetric::ElementExecute);
+        out.cpu_ns = batch_ns + execute_ns + out.retire_ns;
+        return execute_ns > 0u;
+    }
+
+    bool RefreshGpuTelemetry(const hgl::profile::ProfileFrameStore &store, PendingSample &pending)
+    {
+        if (pending.gpu_complete)
+            return true;
+        if (!pending.render_key.IsValid())
+            return false;
+        FrameSnapshot snapshot{};
+        if (!store.GetSnapshot(pending.render_key, snapshot))
+            return false;
+        const SampleStatus status = snapshot.source_status[static_cast<uint32>(ProfileSource::Gpu)];
+        if (status.state != SampleState::Complete)
+            return false;
+        const ProfileMergedFrame &gpu = snapshot.source_data[static_cast<uint32>(ProfileSource::Gpu)];
+        const MetricID pass_metric = hgl::ecs::profile::RenderMetricID(
+            hgl::ecs::profile::RenderProfileMetric::PassExecute);
+        uint64_t gpu_ns = 0;
+        bool found = false;
+        for (int i = 0; i < gpu.aggregates.GetCount(); ++i)
+        {
+            const ProfileAggregate &aggregate = gpu.aggregates[i];
+            if (aggregate.metric == pass_metric && aggregate.status.state == SampleState::Complete)
+            {
+                gpu_ns = aggregate.value;
+                found = true;
+                break;
+            }
+        }
+        if (!found || gpu_ns == 0u)
+            return false;
+        pending.sample.gpu_ns = gpu_ns;
+        pending.gpu_complete = true;
+        return true;
+    }
 
     DynamicMeshVertex MakeVertex(const float x, const float y, const float z,
                                  const float r, const float g, const float b)
@@ -105,6 +227,7 @@ namespace
         IRenderTarget *target = nullptr;
         DynamicMeshRenderPipeline *pipeline = nullptr;
         CameraComponent *camera = nullptr;
+        GraphicsContext *graphics = nullptr;
         TargetPassRequest req{};
         uint32_t meshes[kMeshCount]{};
 
@@ -128,7 +251,41 @@ namespace
         bool segment_failed = false;
         bool cleanup_failed = false;
         bool composite = false;
+        bool telemetry_error = false;
+        FrameKey last_render_key{};
+        ValueArray<PendingSample> pending_samples;
+        BenchmarkTelemetrySummary baseline_telemetry{};
+        BenchmarkTelemetrySummary candidate_telemetry{};
         BenchmarkRawSegment raw_segment{};
+
+        IndexCounters ReadIndexCounters() const
+        {
+            IndexCounters out;
+            if (!graphics)
+                return out;
+            vk::DeviceRuntimeState *attr = graphics->GetDevAttr();
+            if (!attr)
+                return out;
+            vk::ResourceUseIndexAccess access = attr->AcquireUseIndexForRetirement();
+            vk::ResourceUseIndex *index = access.Get();
+            if (!index)
+                return out;
+            const vk::ResourceUseIndex::Stats stats = index->GetStats();
+            out.valid = true;
+            out.registers = stats.register_calls;
+            out.queries = stats.queries;
+            out.forgets = stats.forget_calls;
+            return out;
+        }
+
+        void RefreshGpuSamples()
+        {
+            if (!world)
+                return;
+            const ProfileFrameStore &store = world->Runner().GetProfileFrameStore();
+            for (int i = 0; i < pending_samples.GetCount(); ++i)
+                RefreshGpuTelemetry(store, pending_samples[i]);
+        }
 
         bool IsValidLoad() const
         {
@@ -236,6 +393,8 @@ namespace
         const AnsiString &LoadName() const { return load; }
         const ManagedArray<BenchmarkRound> &BaselineRounds() const { return baseline_rounds; }
         const ManagedArray<BenchmarkRound> &CandidateRounds() const { return candidate_rounds; }
+        const BenchmarkTelemetrySummary &BaselineTelemetry() const { return baseline_telemetry; }
+        const BenchmarkTelemetrySummary &CandidateTelemetry() const { return candidate_telemetry; }
 
         void DestroyHostAfterAppPrepare()
         {
@@ -263,7 +422,7 @@ namespace
 
             if (!host)
             {
-                GraphicsContext *graphics = app->GetECSContext()
+                graphics = app->GetECSContext()
                     ? app->GetECSContext()->Environment().GetGraphicsContext() : nullptr;
                 if (!graphics)
                     return false;
@@ -335,6 +494,10 @@ namespace
             raw_segment.expected_frames = scenario.frames_per_segment;
             raw_written = 0u;
             segment_failed = false;
+            telemetry_error = false;
+            last_render_key = {};
+            pending_samples.Clear();
+            pending_samples.Reserve(static_cast<int>(scenario.frames_per_segment));
             segment_open = raw->BeginSegment(raw_segment);
             return segment_open;
         }
@@ -351,8 +514,19 @@ namespace
                 return BenchmarkSegmentStatus::Failed;
             }
 
+            const uint32_t round_index = static_cast<uint32>(
+                segment_block * 2u + (segment_ordinal >= 2u ? 1u : 0u));
+            ManagedArray<BenchmarkRound> &rounds = raw_segment.variant.value == 0u
+                ? baseline_rounds : candidate_rounds;
+            if (round_index >= static_cast<uint32_t>(rounds.GetCount()))
+            {
+                segment_failed = true;
+                return BenchmarkSegmentStatus::Failed;
+            }
+
             for (uint32_t frame = 0u; frame < segment_total_frames; ++frame)
             {
+                const IndexCounters index_before = frame >= warmup ? ReadIndexCounters() : IndexCounters{};
                 const uint64_t start_us = GetMonotonicUs();
                 const bool rendered = ExecuteFrame(frame, segment_total_frames);
                 const uint64_t end_us = GetMonotonicUs();
@@ -362,33 +536,84 @@ namespace
                     return BenchmarkSegmentStatus::Failed;
                 }
 
+                const ProfileFrameStore &store = world->Runner().GetProfileFrameStore();
+                FrameSnapshot snapshot{};
+                const bool have_snapshot = store.HistoryCount() > 0 &&
+                    store.GetHistorySnapshot(store.HistoryCount() - 1, snapshot);
+                if (!have_snapshot || !snapshot.key.IsValid() ||
+                    (last_render_key.IsValid() && snapshot.key == last_render_key))
+                {
+                    telemetry_error = true;
+                    segment_failed = true;
+                    return BenchmarkSegmentStatus::Failed;
+                }
+                last_render_key = snapshot.key;
+
                 if (frame < warmup)
                     continue;
 
-                BenchmarkSample value;
+                PendingSample pending;
+                pending.render_key = snapshot.key;
+                BenchmarkSample &value = pending.sample;
                 value.segment_frame = frame - warmup;
                 value.frame_key = frame_keys.Next();
                 value.wall_ns = (end_us >= start_us ? (end_us - start_us) : 0u) * 1000u;
                 value.status = {SampleState::Complete, SampleReason::None};
                 value.source_revision = frame + 1u;
-                if (!value.frame_key.IsValid() || !raw->Append(value))
+                if (!value.frame_key.IsValid())
                 {
                     segment_failed = true;
                     return BenchmarkSegmentStatus::Failed;
+                }
+                if (!CaptureCpuTelemetry(snapshot, value))
+                    telemetry_error = true;
+
+                const DynamicMeshFrameTelemetry dm = pipeline->GetFrameTelemetry();
+                value.use_active_slots = dm.use_active_slots;
+                const int64_t tx_audit_refs = vk::TxAuditRefs();
+                value.tx_refs_active = dm.tx_present
+                    ? dm.tx_refs_active
+                    : static_cast<uint64_t>(tx_audit_refs > 0 ? tx_audit_refs : 0);
+                value.shared_use_requests = dm.shared_use_requests;
+                if (dm.shared_use_requests == 0u || dm.draw_records == 0u)
+                    telemetry_error = true;
+
+                const IndexCounters index_after = ReadIndexCounters();
+                if (!index_before.valid || !index_after.valid ||
+                    index_after.registers < index_before.registers ||
+                    index_after.queries < index_before.queries ||
+                    index_after.forgets < index_before.forgets)
+                {
+                    telemetry_error = true;
+                }
+                else
+                {
+                    value.index_registers = index_after.registers - index_before.registers;
+                    value.index_queries = index_after.queries - index_before.queries;
+                    value.index_forgets = index_after.forgets - index_before.forgets;
                 }
 
-                const uint32_t round_index = static_cast<uint32>(
-                    segment_block * 2u + (segment_ordinal >= 2u ? 1u : 0u));
-                ManagedArray<BenchmarkRound> &rounds = raw_segment.variant.value == 0u
-                    ? baseline_rounds : candidate_rounds;
-                if (round_index >= static_cast<uint32_t>(rounds.GetCount()))
+                const ProcessMemorySnapshot memory = ReadProcessMemorySnapshot();
+                if (!memory.valid || memory.private_bytes == 0u || memory.peak_working_set_bytes == 0u)
+                    telemetry_error = true;
+                else
                 {
-                    segment_failed = true;
-                    return BenchmarkSegmentStatus::Failed;
+                    value.memory_bytes = memory.private_bytes;
+                    value.peak_memory_bytes = memory.peak_working_set_bytes;
                 }
+                value.telemetry_present = true;
+                pending_samples.Add(pending);
+                RefreshGpuSamples();
+
                 rounds[static_cast<int>(round_index)]->frames.Add(static_cast<double>(value.wall_ns));
-                ++raw_written;
                 ++out_frames;
+            }
+
+            RefreshGpuSamples();
+            if (telemetry_error || pending_samples.GetCount() != static_cast<int>(sample))
+            {
+                segment_failed = true;
+                return BenchmarkSegmentStatus::Failed;
             }
             return BenchmarkSegmentStatus::Complete;
         }
@@ -396,8 +621,36 @@ namespace
         void Drain(const BenchmarkEnvironment &, const BenchmarkVariant &) override
         {
             // Exercise the deferred-close retry while the final flight batch is still in flight.
-            if (load == "flight" && pipeline && !cleanup_failed)
+            if (load == "flight" && pipeline && !cleanup_failed && segment_open)
                 ShutdownPipelineAndPump();
+            RefreshGpuSamples();
+            if (segment_open && raw)
+            {
+                for (int i = 0; i < pending_samples.GetCount(); ++i)
+                {
+                    if (!pending_samples[i].gpu_complete)
+                        telemetry_error = true;
+                    const BenchmarkSample &sample = pending_samples[i].sample;
+                    if (!raw->Append(sample))
+                    {
+                        segment_failed = true;
+                        break;
+                    }
+                    const uint64_t telemetry[14] = {
+                        sample.cpu_ns, sample.gpu_ns, sample.memory_bytes, sample.peak_memory_bytes,
+                        sample.build_ns, sample.register_use_ns, sample.record_ns, sample.retire_ns,
+                        sample.tx_refs_active, sample.use_active_slots, sample.index_registers,
+                        sample.index_queries, sample.index_forgets, sample.shared_use_requests
+                    };
+                    hgl::profile::benchmark_raw_detail::AccumulateTelemetry(
+                        raw_segment.variant.value == 0u ? baseline_telemetry : candidate_telemetry,
+                        telemetry);
+                    ++raw_written;
+                }
+                if (telemetry_error || raw_written != raw_segment.expected_frames)
+                    segment_failed = true;
+            }
+            pending_samples.Clear();
         }
 
         void Teardown(const BenchmarkEnvironment &, const BenchmarkVariant &) override
@@ -484,6 +737,28 @@ int main(int argc, char **argv)
         return 2;
     }
 
+    BenchmarkEnvironment env;
+#ifdef NDEBUG
+    env.build = "Release";
+#else
+    env.build = "Debug";
+#endif
+    env.width = options.width;
+    env.height = options.height;
+    env.frame_rate_limit = 0u;
+    env.random_seed = 20261221u;
+    env.profile.level = ProfileLevel::Benchmark;
+    env.profile.budget.max_cpu_spans_per_frame = 256u;
+    env.profile.budget.max_gpu_spans_per_frame = 64u;
+    env.profile.budget.max_values_per_frame = 256u;
+    env.profile.budget.max_pending_frames = 4u;
+    env.profile.budget.max_history_frames = 8u;
+    if (!ProfileControl::IsCompiled() || !ProfileControl::SetPolicy(env.profile))
+    {
+        GLogError(u8"F7 测量需要启用编译期性能剖析并成功安装 Benchmark 策略");
+        return 1;
+    }
+
     AppFramework app(OS_TEXT("TestProfileF7Measure"));
     if (!app.Init(128, 128))
         return app.IsInitEnvironmentUnavailable() ? 77 : 1;
@@ -496,29 +771,11 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    BenchmarkEnvironment env;
-#ifdef NDEBUG
-    env.build = "Release";
-#else
-    env.build = "Debug";
-#endif
     PhysicalDevice *physical = graphics->GetPhyDevice();
     const VkPhysicalDeviceProperties *properties = physical ? &physical->GetProperties() : nullptr;
     env.device = (properties && properties->deviceName[0]) ? properties->deviceName : "unknown-device";
     env.driver = AnsiString("Vulkan ");
     env.driver += AnsiString::numberOf(static_cast<uint32_t>(properties ? properties->driverVersion : 0u));
-    env.width = options.width;
-    env.height = options.height;
-    env.frame_rate_limit = 0u;
-    env.random_seed = 20261221u;
-    env.profile.level = ProfileLevel::Benchmark;
-    env.profile.budget.max_cpu_spans_per_frame = 256u;
-    env.profile.budget.max_gpu_spans_per_frame = 64u;
-    env.profile.budget.max_values_per_frame = 256u;
-    env.profile.budget.max_pending_frames = 4u;
-    env.profile.budget.max_history_frames = 8u;
-    if (ProfileControl::IsCompiled())
-        ProfileControl::SetPolicy(env.profile);
 
     BenchmarkScenario scenario;
     scenario.name = options.load;
@@ -529,6 +786,7 @@ int main(int argc, char **argv)
     protocol.warmup_frames = options.warmup;
     protocol.sample_frames = options.samples;
     protocol.max_failed_blocks = 0u;
+    protocol.require_telemetry = true;
 
     const BenchmarkVariant baseline{"PerItem", 0u};
     const BenchmarkVariant candidate{"Composite", 1u};
@@ -608,6 +866,8 @@ int main(int argc, char **argv)
     report.baseline = SummarizeBenchmark(driver.BaselineRounds());
     report.candidate = SummarizeBenchmark(driver.CandidateRounds());
     report.comparison = CompareBenchmarks(report.baseline, report.candidate);
+    report.baseline_telemetry = driver.BaselineTelemetry();
+    report.candidate_telemetry = driver.CandidateTelemetry();
 
     AnsiString reason;
     if (!VerifyBenchmarkReport(report, reason))

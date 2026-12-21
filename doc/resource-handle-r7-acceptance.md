@@ -306,37 +306,54 @@ ctest --test-dir .\build -C Release --timeout 90 --no-tests=error --output-on-fa
   登记契约断言；`shader_resource_schema_regression_gate` 为 golden/注册表数量差异
   （`.glsl` 期望目录注册数不一致）；`GPUModelChessboardStress` 的 CMake 校验报错。
   以上仍需各自归属的后续任务处理，本轮未放宽断言、未掩盖异常退出。
-- F7 正式对照仍未取得 15-block ABBA 原始证据：当前仓库只有 `IBenchmarkDriver`/
-  `BenchmarkRawLogger`/报告复算等通用契约与真实 GPU 冒烟夹具，尚无把真实
-  DynamicMesh 四负载接入 `RunBenchmarkABBA` 的正式测量驱动与完整分项遥测采集；
-  因此生产默认继续保持 `PerItem`，不开放 Composite，也不把 §8 的局部计时或夹具冒烟
-  当作 F7 结论。
+- F7 正式对照（该次复基线时尚未取得原始证据；后续 §10 已补齐驱动与带遥测的四负载
+  15-block ABBA 原始证据，但四负载全部 Fail，门禁仍未满足）：生产默认继续保持
+  `PerItem`，不开放 Composite，也不把 §8 的局部计时或夹具冒烟当作 F7/F8 结论。
 
-## 10. F7 DynamicMesh 正式墙钟 ABBA 驱动（墙钟阶段，2026-12-21）
+## 10. F7 DynamicMesh 正式 ABBA 驱动与逐帧遥测（2026-12-21）
 
 新增独立 Release 测量程序 `TestProfileF7Measure`（`src/ecs/tests/TestProfileF7Measure.cpp`，
 `add_ecs_test` 目标，不加入 CTest 超时门禁）。修复真实离屏世界关闭顺序为
 `PrepareClose -> host->DestroyDependents -> Close`，并按 ABBA 段驱动同一
 `OffscreenWorld/DynamicMeshRenderPipeline`；每段结束后流水线关闭先推迟，经有界
-泵动重试收敛。`BenchmarkRawTextSink` 增加显式 `Close()` 以便检查写入后关闭。
+泵动重试收敛。`BenchmarkRawTextSink` 增加显式 `Close()`；`BenchmarkReportFileSink`
+写入报告；同时修复报告 JSON `protocol` 块多闭合一个大括号导致 JSON 不可解析的缺陷
+（回归测试检查协议结束边界）。
 
 在 **AMD Radeon RX 6700 XT / Vulkan 8388961**、Release、1920×1080、帧率上限 0、
 seed 20261221、`ProfileLevel::Benchmark` 下，对 stable/rebuild/reuse/flight 分别执行
 `--blocks 15 --warmup 30 --samples 300`：四负载均 exit=0，各 60 段（15 ABBA block）、
-18,000 条 `S` 原始样本（每模式 9,000），四负载合计 72,000 条；`VerifyBenchmarkReport`
-独立复算四份 raw/report 全部通过；日志 0 VUID/验证层错误、0 warning、`cleanup_failed=false`。
+18,000 条 `S` 原始样本（每模式 9,000），四负载合计 72,000 条；每行含 7 个基本 token
++ 14 个遥测 token。`VerifyBenchmarkReport` 独立复算四份 raw 的墙钟汇总与遥测汇总
+（每模式 frames=9,000）全部通过；四份报告均为可解析 JSON；日志 0 VUID/验证层错误、
+0 warning、`cleanup_failed=false`。
 
 | 负载 | 基线中位/P95/P99 (ns) | 候选中位/P95/P99 (ns) | 中位改善 | P95 改善 | P99 回退 | CI 不重叠 | 结论 |
 | -- | --: | --: | --: | --: | --: | -- | -- |
-| stable | 4,292,000 / 5,533,000 / 8,647,150 | 4,252,000 / 5,442,050 / 7,847,200 | 0.932% | 1.644% | -9.251% | false | Fail |
-| rebuild | 4,220,000 / 5,289,000 / 7,523,020 | 4,209,000 / 5,426,150 / 8,224,330 | 0.261% | -2.593% | 9.322% | false | Fail |
-| reuse | 4,360,000 / 5,323,000 / 6,448,080 | 4,327,000 / 5,338,050 / 6,335,060 | 0.757% | -0.283% | -1.753% | false | Fail |
-| flight | 4,248,000 / 8,156,000 / 8,754,090 | 4,215,000 / 8,146,000 / 8,838,070 | 0.777% | 0.123% | 0.959% | false | Fail |
+| stable | 4,194,000 / 5,066,000 / 5,541,010 | 4,155,000 / 5,031,000 / 5,532,010 | 0.930% | 0.691% | -0.162% | false | Fail |
+| rebuild | 4,321,000 / 5,351,100 / 6,942,410 | 4,317,000 / 5,409,050 / 6,852,590 | 0.093% | -1.083% | -1.294% | false | Fail |
+| reuse | 4,420,000 / 5,563,050 / 8,543,300 | 4,391,000 / 5,343,000 / 6,809,030 | 0.656% | 3.956% | -20.300% | false | Fail |
+| flight | 4,303,000 / 8,077,050 / 8,755,050 | 4,261,500 / 8,032,000 / 8,676,020 | 0.964% | 0.558% | -0.868% | false | Fail |
 
+遥测采集接入：
+- `DynamicMeshRenderPipeline` 增加 `DynamicMeshFrameTelemetry` 只读帧快照与
+  `ElementRetire`/`ElementRegisterUse`/`ElementRecord` 剖析 scope；构建版本、
+  覆盖声明、回池命中、退休泵动/回收/阻塞、用途登记、事务报告、共享缓冲使用计数
+  被逐帧观测，不改变回收条件。
+- `ResourceUseIndex::Stats` 增加 `register_calls`/`forget_calls`/`forgotten` 计数器。
+- 原始 `S` 行扩展 14 个遥测字段：CPU/GPU 时间、内存当前/峰值、build/register-use/
+  record/retire 分项、事务引用、实际用途槽、索引 register/query/forget、共享资源
+  use 请求。`BenchmarkProtocol::require_telemetry` 强制每帧存在且非零校验 CPU/GPU/
+  内存峰值/用途槽/共享使用，报告独立复算并比对遥测汇总。
+
+分项结果（详见 `doc/profiling-f7-measure.md`）：Composite 将实际用途槽从 84 降到
+20、每帧索引 register 从 129 降到 65、`register_use_ns` 中位下降约 40–45%，但
+`build_ns` 上升（rebuild 41→48 µs、reuse 43→50 µs）、`record_ns` 略升、GPU 中位
+基本持平；共享资源请求单列且两模式相同（正常帧 48，flight 过渡帧 45）。四负载
+墙钟中位/P95 均不足 2% 且 CI 重叠，全部 **Fail**。
 - 证据工件仅保存在本机 `build/f7-evidence/f7_<load>_raw.txt` / `_report.json`，未提交
   巨型 raw；详细说明见 `doc/profiling-f7-measure.md`。
-- **门禁仍未满足**：当前只采集墙钟 `wall_ns`，未补齐冻结协议要求的逐帧 CPU/GPU
-  timestamp、构建/录制/退休泵动分项、实际用途槽、事务引用、索引登记/查询/Forget、
-  内存峰值与共享资源单列遥测及其独立复算；驱动也尚未逐段断言负载/输出等价。
-  四负载均未达到 2%/1%/CI 判据，因此生产继续保持 `PerItem`，不开放 Composite，
-  不宣称 F8 结论。
+- **门禁仍未全部满足**：四负载正式比较全部 Fail，且 F8 仍需共享缓冲关闭/终态证明
+  独立复核与两模式逐段负载/输出等价断言（驱动当前只校验遥测有效性和非零绘制/
+  共享使用，不做逐像素等价）；生产继续保持 `PerItem`，不开放 Composite，不宣称
+  F8 结论。
