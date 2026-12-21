@@ -274,6 +274,7 @@ public:
         bool          active         = false;
         bool          from_dependency= false;  ///< 由依赖闭包引入
         bool          from_secondary = false;  ///< 由 secondary 关联并入
+        bool          authorized_version = false; ///< 仅管理侧认证的版本身份用途
         bool          unproven       = false;  ///< 存在不可证明的提交 ⇒ 永不放行
         uint32_t      active_pos     = 0u;     ///< 在稠密 active_slots 中的位置（active 时有效）
         uint32_t      free_next      = kResourceUseSetInvalidSlot; ///< 空闲链下一槽（inactive 时有效）
@@ -528,6 +529,7 @@ private:
         ResourceIdentity key;
         ResourceUsage     usage       = ResourceUsage::Read;
         uint8_t           access_mask = 0u;
+        bool              authorized_version = false;
         ResourceIdentity  deps[kResourceUseSetMaxDeps];
         uint32_t          dep_count   = 0u;
     };
@@ -538,6 +540,10 @@ private:
                              const ResourceIdentity *deps,uint32_t dep_count,
                              const ResourceIdentity *group_members,uint32_t group_member_count,
                              ResourceLease &out_lease,bool authorized_version=false);
+    FrameDiag AddUseInternalImpl(const ResourceIdentity &key,ResourceUsage usage,
+                                 const ResourceIdentity *deps,uint32_t dep_count,
+                                 const ResourceIdentity *group_members,uint32_t group_member_count,
+                                 ResourceLease &out_lease,bool authorized_version);
     /// 仅管理侧 ResourceVersionAuthority 可签发版本键用途；公开 AddUse 无法冒充。
     FrameDiag AddAuthorizedVersionUse(const ResourceIdentity &version_key,ResourceUsage usage,
                                       ResourceLease &out_lease);

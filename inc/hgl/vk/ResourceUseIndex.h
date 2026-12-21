@@ -253,6 +253,21 @@ namespace hgl::vk
 
         int  FindClosed(const ResourceIdentity &key) const noexcept;
 
+        bool RegisterInternal(ResourceUseSet *set, const ResourceIdentity &key, const uint32 slot_epoch,
+                              bool *out_closed, bool mark_unproven);
+        bool CloseIdentityInternal(const ResourceIdentity &key, bool reject_sealed);
+        bool DeclareFullCoverageInternal(const ResourceIdentity &key);
+        bool ForgetInternal(const ResourceIdentity &key);
+        bool RegisterAdmitted(ResourceUseSet *set, const ResourceIdentity &key, const uint32 slot_epoch,
+                              bool *out_closed, bool mark_unproven);
+        bool RegisterAuthorizedVersion(ResourceUseSet *set, const ResourceIdentity &key, const uint32 slot_epoch,
+                                       bool *out_closed, bool mark_unproven);
+        bool CloseIdentityAuthorized(const ResourceIdentity &key);
+        bool DeclareFullCoverageAuthorized(const ResourceIdentity &key);
+        bool ForgetAuthorized(const ResourceIdentity &key);
+        friend class ResourceUseSet;
+        friend class ResourceVersionAuthority;
+
     public:
 
         ResourceUseIndex() = default;

@@ -1,5 +1,6 @@
 #include<hgl/vk/ResourceUseIndex.h>
 #include<hgl/vk/VKResourceUseSet.h>
+#include<hgl/vk/ResourceVersionAuthority.h>
 #include<hgl/time/Time.h>
 #include<hgl/log/Log.h>
 #include<hgl/vk/VkContractAliases.h>
@@ -52,10 +53,29 @@ namespace hgl::vk
 
     bool ResourceUseIndex::CloseIdentity(const ResourceIdentity &key)
     {
+        // 不拿全局 linearization 门（AddUse 的测试屏障期间会死锁）。在 index.lock
+        // 内检查封存状态：BeginBuild 封存完成后会在此锁下复核 IsIdentityClosed，
+        // 二者在 index.lock 上互斥，因此不存在“先查未闭入、后封存”的竞态。
+        // 锁序：index.lock → seals.lock（VersionSealRegistry 不反向获取 index.lock）。
+        return CloseIdentityInternal(key, true);
+    }
+
+    bool ResourceUseIndex::CloseIdentityAuthorized(const ResourceIdentity &key)
+    {
+        if (detail::GetVersionSealRegistry().KindOf(key) != 2u)
+            return false;
+        return CloseIdentityInternal(key, false);
+    }
+
+    bool ResourceUseIndex::CloseIdentityInternal(const ResourceIdentity &key, const bool reject_sealed)
+    {
         if (!IsUsableResourceIdentity(key))
             return false;
 
         hgl::MutexLock guard(&lock);
+
+        if (reject_sealed && detail::GetVersionSealRegistry().KindOf(key) != 0u)
+            return false;
 
         if (FindClosed(key) >= 0)
             return true;
@@ -91,6 +111,9 @@ namespace hgl::vk
     bool ResourceUseIndex::ReopenIdentity(const ResourceIdentity &key)
     {
         hgl::MutexLock guard(&lock);
+
+        if (detail::GetVersionSealRegistry().KindOf(key) != 0u)
+            return false;
 
         const int index = FindClosed(key);
 
@@ -225,6 +248,43 @@ namespace hgl::vk
 
     bool ResourceUseIndex::Register(ResourceUseSet *set, const ResourceIdentity &key, const uint32 slot_epoch,
                                     bool *out_closed, const bool mark_unproven)
+    {
+        hgl::MutexLock gate(&detail::GetVersionSealRegistry().linearization);
+        if (detail::GetVersionSealRegistry().KindOf(key) != 0u)
+        {
+            if (out_closed)
+                *out_closed = false;
+            return false;
+        }
+        return RegisterInternal(set, key, slot_epoch, out_closed, mark_unproven);
+    }
+
+    bool ResourceUseIndex::RegisterAdmitted(ResourceUseSet *set, const ResourceIdentity &key, const uint32 slot_epoch,
+                                            bool *out_closed, bool mark_unproven)
+    {
+        if (detail::GetVersionSealRegistry().KindOf(key) != 0u)
+        {
+            if (out_closed)
+                *out_closed = false;
+            return false;
+        }
+        return RegisterInternal(set, key, slot_epoch, out_closed, mark_unproven);
+    }
+
+    bool ResourceUseIndex::RegisterAuthorizedVersion(ResourceUseSet *set, const ResourceIdentity &key,
+                                                     const uint32 slot_epoch, bool *out_closed, bool mark_unproven)
+    {
+        if (detail::GetVersionSealRegistry().KindOf(key) != 2u)
+        {
+            if (out_closed)
+                *out_closed = false;
+            return false;
+        }
+        return RegisterInternal(set, key, slot_epoch, out_closed, mark_unproven);
+    }
+
+    bool ResourceUseIndex::RegisterInternal(ResourceUseSet *set, const ResourceIdentity &key, const uint32 slot_epoch,
+                                            bool *out_closed, const bool mark_unproven)
     {
         if (out_closed)
             *out_closed = false;
@@ -426,6 +486,21 @@ namespace hgl::vk
 
     bool ResourceUseIndex::DeclareFullCoverage(const ResourceIdentity &key)
     {
+        hgl::MutexLock gate(&detail::GetVersionSealRegistry().linearization);
+        if (detail::GetVersionSealRegistry().KindOf(key) != 0u)
+            return false;
+        return DeclareFullCoverageInternal(key);
+    }
+
+    bool ResourceUseIndex::DeclareFullCoverageAuthorized(const ResourceIdentity &key)
+    {
+        if (detail::GetVersionSealRegistry().KindOf(key) != 2u)
+            return false;
+        return DeclareFullCoverageInternal(key);
+    }
+
+    bool ResourceUseIndex::DeclareFullCoverageInternal(const ResourceIdentity &key)
+    {
         if (!IsUsableResourceIdentity(key))
             return false;
 
@@ -464,6 +539,21 @@ namespace hgl::vk
 
     void ResourceUseIndex::Forget(const ResourceIdentity &key)
     {
+        hgl::MutexLock gate(&detail::GetVersionSealRegistry().linearization);
+        if (detail::GetVersionSealRegistry().KindOf(key) != 0u)
+            return;
+        ForgetInternal(key);
+    }
+
+    bool ResourceUseIndex::ForgetAuthorized(const ResourceIdentity &key)
+    {
+        if (detail::GetVersionSealRegistry().KindOf(key) != 2u)
+            return false;
+        return ForgetInternal(key);
+    }
+
+    bool ResourceUseIndex::ForgetInternal(const ResourceIdentity &key)
+    {
         hgl::MutexLock guard(&lock);
 
         // 身份「已死」的前提是没有任何集合仍登记该用途。若还有登记项，说明
@@ -471,10 +561,10 @@ namespace hgl::vk
         // 从而在静默下放行一个仍被引用的资源。这里直接放弃回收（保守）。
         IdentityRecord *const record = identities.GetValuePointer(key);
         if (!record)
-            return;
+            return true;
 
         if (record->holders.GetCount() > 0)
-            return;
+            return false;
 
         if (record->coverage && coverage_entries > 0)
             --coverage_entries;
@@ -489,6 +579,7 @@ namespace hgl::vk
         stats.coverage_entries   = coverage_entries;
         stats.unproven_entries   = unproven_entries;
         stats.closed_identities  = static_cast<uint64>(closed_entries);
+        return true;
     }
 
     UseIndexVerdict ResourceUseIndex::Query(const ResourceIdentity &key, UseIndexReport &out) const

@@ -160,6 +160,7 @@ ResourceUseSet::~ResourceUseSet()
         }
 
         DropDispatchCensusLocked();
+        ResetUseStorageLocked();
 
         detach_index = use_index;
         use_index    = nullptr;
@@ -316,6 +317,7 @@ void ResourceUseSet::DeactivateUseLocked(uint32_t slot)
             uses[int(active_slots[int(pos)])].active_pos=pos;
     }
 
+    detail::GetVersionSealRegistry().RemoveActiveUse(u.key);
     u.active=false;
     u.tx_lease.Clear();
     u.free_next=free_head;
@@ -325,6 +327,9 @@ void ResourceUseSet::DeactivateUseLocked(uint32_t slot)
 void ResourceUseSet::ResetUseStorageLocked()
 {
     const int count=uses.GetCount();
+    for(int i=0;i<count;++i)
+        if(uses[i].active)
+            detail::GetVersionSealRegistry().RemoveActiveUse(uses[i].key);
     active_slots.Clear();
     key_index.Clear();
     group_holds.Clear();
@@ -551,7 +556,9 @@ UseSetIndexSyncResult ResourceUseSet::SyncIndexForClosureLocked(uint32_t main_sl
         const Use &u=uses[int(slot)];
         bool closed=false;
         ++stat_index_calls;
-        const bool registered=use_index->Register(this,u.key,u.epoch,&closed,!rollback_on_failure);
+        const bool registered=u.authorized_version
+            ? use_index->RegisterAuthorizedVersion(this,u.key,u.epoch,&closed,!rollback_on_failure)
+            : use_index->RegisterAdmitted(this,u.key,u.epoch,&closed,!rollback_on_failure);
         if(!registered)
             ++stat_index_failed;
         if(closed)
@@ -930,10 +937,12 @@ void ResourceUseSet::ReleaseAllUsesLocked()
     for(int i=0;i<active_count;++i)
     {
         const uint32_t slot=active_slots[i];
-        if(!uses[int(slot)].active)
+        const int i_slot=int(slot);
+        if(!uses[i_slot].active)
             continue;
-        uses[int(slot)].active=false;
-        uses[int(slot)].tx_lease.Clear();
+        detail::GetVersionSealRegistry().RemoveActiveUse(uses[i_slot].key);
+        uses[i_slot].active=false;
+        uses[i_slot].tx_lease.Clear();
         ++stat_released;
     }
     ResetUseStorageLocked();
@@ -962,8 +971,9 @@ UseSetIndexSyncResult ResourceUseSet::SyncIndexLocked(const bool rollback_on_fai
         //  · 登记失败   ⇒ 这次用途无法被退休侧看见，只能放弃命令。
         bool closed=false;
         ++stat_index_calls;
-        const bool registered=use_index->Register(this,u.key,u.epoch,
-                                                 &closed,!rollback_on_failure);
+        const bool registered=u.authorized_version
+            ? use_index->RegisterAuthorizedVersion(this,u.key,u.epoch,&closed,!rollback_on_failure)
+            : use_index->RegisterAdmitted(this,u.key,u.epoch,&closed,!rollback_on_failure);
         if(!registered)
             ++stat_index_failed;
         if(closed)
@@ -1143,8 +1153,17 @@ FrameDiag ResourceUseSet::MergeUseLocked(const ResourceIdentity &key,ResourceUsa
         return RejectLocked(FrameSubmitStatus::Blocked,"use-capacity-exhausted",key.LowWord());
     }
 
+    if(!detail::GetVersionSealRegistry().TryAddActiveUse(key))
+    {
+        uses[int(free_idx)].free_next=free_head;
+        free_head=free_idx;
+        ++stat_blocked;
+        return RejectLocked(FrameSubmitStatus::Blocked,"use-alloc-failed",key.LowWord());
+    }
+
     if(!key_index.Add(key,free_idx))
     {
+        detail::GetVersionSealRegistry().RemoveActiveUse(key);
         uses[int(free_idx)].free_next=free_head;
         free_head=free_idx;
         ++stat_blocked;
@@ -1381,10 +1400,25 @@ void ResourceUseSet::BindUseIndex(ResourceUseIndex *index)
     void *detach_barrier_user      = nullptr;
 
     {
+        // linearization 仅覆盖切换与索引登记，不能覆盖随后的 DetachSetAndWait：
+        // 在飞查询可能阻塞在集合锁/其他门控上，持全局门等待会造成全局阻塞或死锁。
+        hgl::MutexLock version_gate(&detail::GetVersionSealRegistry().linearization);
         hgl::MutexLock lock(&state_lock);
 
         if(use_index==index)
             return;
+
+        // 认证版本用途绑定到签发域索引；存在此类用途时禁止重绑定/解绑，避免证据漏账。
+        const int active_count=active_slots.GetCount();
+        for(int i=0;i<active_count;++i)
+        {
+            const uint32_t slot=active_slots[i];
+            if(uses[int(slot)].active && uses[int(slot)].authorized_version)
+            {
+                last_diag=FrameDiag{FrameSubmitStatus::Rejected,"version-index-rebind-forbidden",owner.id};
+                return;
+            }
+        }
 
         // 旧索引里的登记项指向本对象。只改指针会让它永久保留这个裸指针：
         // 本对象析构时只会向**当前**索引 Detach，旧索引随后就是悬垂引用。
@@ -1574,6 +1608,18 @@ FrameDiag ResourceUseSet::AddUseInternal(const ResourceIdentity &key,ResourceUsa
                                          const ResourceIdentity *group_members,uint32_t group_member_count,
                                          ResourceLease &out_lease,const bool authorized_version)
 {
+    if(authorized_version)
+        return AddUseInternalImpl(key,usage,deps,dep_count,group_members,group_member_count,out_lease,true);
+
+    hgl::MutexLock gate(&detail::GetVersionSealRegistry().linearization);
+    return AddUseInternalImpl(key,usage,deps,dep_count,group_members,group_member_count,out_lease,false);
+}
+
+FrameDiag ResourceUseSet::AddUseInternalImpl(const ResourceIdentity &key,ResourceUsage usage,
+                                             const ResourceIdentity *deps,uint32_t dep_count,
+                                             const ResourceIdentity *group_members,uint32_t group_member_count,
+                                             ResourceLease &out_lease,const bool authorized_version)
+{
     out_lease.Clear();
     hgl::MutexLock lock(&state_lock);
     ++stat_requests;
@@ -1636,6 +1682,13 @@ FrameDiag ResourceUseSet::AddUseInternal(const ResourceIdentity &key,ResourceUsa
             return RejectLocked(FrameSubmitStatus::Rejected,"version-key-not-sealed",key.LowWord());
         }
 
+        if(authorized_version && dep_count>0u)
+        {
+            ++stat_rejected;
+            ++stat_rejected_conflict;
+            TraceLocked("AddUse",key,usage,FrameSubmitStatus::Rejected,"version-dependencies-forbidden",kUseTraceRejected);
+            return RejectLocked(FrameSubmitStatus::Rejected,"version-dependencies-forbidden",key.LowWord());
+        }
         for(uint32_t i=0u;i<dep_count;++i)
         {
             const ResourceIdentityStatus dep_status = ValidateResourceIdentity(deps[i]);
@@ -1645,6 +1698,21 @@ FrameDiag ResourceUseSet::AddUseInternal(const ResourceIdentity &key,ResourceUsa
                 ++stat_rejected_invalid;
                 TraceLocked("AddUse",deps[i],usage,FrameSubmitStatus::Invalid,GetResourceIdentityStatusName(dep_status),kUseTraceRejected);
                 return RejectLocked(FrameSubmitStatus::Invalid,GetResourceIdentityStatusName(dep_status),deps[i].LowWord());
+            }
+            const uint32_t dep_seal_kind=detail::GetVersionSealRegistry().KindOf(deps[i]);
+            if(dep_seal_kind==1u)
+            {
+                ++stat_rejected;
+                ++stat_rejected_conflict;
+                TraceLocked("AddUse",deps[i],usage,FrameSubmitStatus::Rejected,"version-member-owned",kUseTraceRejected);
+                return RejectLocked(FrameSubmitStatus::Rejected,"version-member-owned",deps[i].LowWord());
+            }
+            if(dep_seal_kind!=0u)
+            {
+                ++stat_rejected;
+                ++stat_rejected_conflict;
+                TraceLocked("AddUse",deps[i],usage,FrameSubmitStatus::Rejected,"version-key-requires-authority",kUseTraceRejected);
+                return RejectLocked(FrameSubmitStatus::Rejected,"version-key-requires-authority",deps[i].LowWord());
             }
         }
 
@@ -1888,6 +1956,8 @@ FrameDiag ResourceUseSet::AddUseInternal(const ResourceIdentity &key,ResourceUsa
     try
     {
         d=MergeUseLocked(key,usage,false,false,deps,dep_count,idx,&journal);
+        if(idx>=0)
+            uses[idx].authorized_version=authorized_version;
         if(!d.Ok())
         {
             if(d.status==FrameSubmitStatus::Blocked)
@@ -2190,6 +2260,7 @@ bool ResourceUseSet::HasSecondaryMergeCycleLocked(const hgl::ValueArray<Secondar
 
 FrameDiag ResourceUseSet::ExecuteSecondary(const ResourceUseSet &secondary_set)
 {
+    hgl::MutexLock version_gate(&detail::GetVersionSealRegistry().linearization);
     // 两个使用集合按对象地址定序加锁：A 链 B 与 B 链 A 并发时不会互锁。
     hgl::Mutex *lock_first  = (reinterpret_cast<uintptr_t>(&secondary_set.state_lock)
                                < reinterpret_cast<uintptr_t>(&state_lock))
@@ -2304,6 +2375,7 @@ FrameDiag ResourceUseSet::ExecuteSecondary(const ResourceUseSet &secondary_set)
                 s.key        =u.key;
                 s.usage      =u.usage;
                 s.access_mask=u.access_mask?u.access_mask:AccessBit(u.usage);
+                s.authorized_version=u.authorized_version;
                 s.dep_count  =u.dep_count;
                 for(uint32_t k=0u;k<u.dep_count;++k)
                     s.deps[k]=u.deps[k];
@@ -2315,6 +2387,33 @@ FrameDiag ResourceUseSet::ExecuteSecondary(const ResourceUseSet &secondary_set)
         for(int i=0;i<snap_count;++i)
         {
             const SecondaryUseSnapshot &s=snapshot[i];
+            const uint32_t key_kind=detail::GetVersionSealRegistry().KindOf(s.key);
+            if(key_kind==1u || (s.authorized_version && key_kind!=2u))
+            {
+                ++stat_rejected;
+                return RejectLocked(FrameSubmitStatus::Rejected,"secondary-version-member-forbidden",sec_owner.id);
+            }
+            if(key_kind==2u && !s.authorized_version)
+            {
+                ++stat_rejected;
+                return RejectLocked(FrameSubmitStatus::Rejected,"secondary-version-key-requires-authority",sec_owner.id);
+            }
+            if(s.authorized_version && (key_kind!=2u || !use_index || use_index!=secondary_set.use_index))
+            {
+                ++stat_rejected;
+                return RejectLocked(FrameSubmitStatus::Rejected,"secondary-version-index-mismatch",sec_owner.id);
+            }
+            for(uint32_t k=0u;k<s.dep_count;++k)
+            {
+                const uint32_t dep_kind=detail::GetVersionSealRegistry().KindOf(s.deps[k]);
+                if(dep_kind!=0u)
+                {
+                    ++stat_rejected;
+                    return RejectLocked(FrameSubmitStatus::Rejected,
+                                        dep_kind==1u?"version-member-owned":"version-key-requires-authority",
+                                        sec_owner.id);
+                }
+            }
             const int ex=FindUseLocked(s.key);
             if(ex>=0)
             {
@@ -2505,6 +2604,7 @@ FrameDiag ResourceUseSet::ExecuteSecondary(const ResourceUseSet &secondary_set)
             }
             if(idx>=0)
             {
+                uses[idx].authorized_version=snapshot[i].authorized_version;
                 uses[idx].access_mask=uint8_t(uses[idx].access_mask|snapshot[i].access_mask);
                 if(tx)
                 {
@@ -2582,7 +2682,9 @@ FrameDiag ResourceUseSet::ExecuteSecondary(const ResourceUseSet &secondary_set)
             const Use &u=uses[int(slot)];
             bool closed=false;
             ++stat_index_calls;
-            const bool registered=use_index->Register(this,u.key,u.epoch,&closed,false);
+            const bool registered=u.authorized_version
+                ? use_index->RegisterAuthorizedVersion(this,u.key,u.epoch,&closed,false)
+                : use_index->RegisterAdmitted(this,u.key,u.epoch,&closed,false);
             if(!registered)
                 ++stat_index_failed;
             if(closed)
