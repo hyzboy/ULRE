@@ -92,5 +92,31 @@ int main()
                 first_snap.key == second_snap.key &&
                 first_snap.serial == second_snap.serial,
                 "interleaved consumers read the same revision without interference");
+
+    // Polling while a frame is still pending must neither report a false gap nor skip
+    // that frame once it seals.
+    ProfileFrameStore pending_store;
+    ProfileReadCursor pending_cursor(pending_store);
+    const FrameKey pending_key{3, 1};
+    if (!pending_store.Begin(pending_key, source, MakePolicy()))
+        return Check(false, "pending poll frame begins");
+    FrameSnapshot pending_snap;
+    ok &= Check(!pending_cursor.Poll(pending_snap) && pending_cursor.Gaps() == 0 &&
+                pending_cursor.Delivered() == 0,
+                "a pending-only store is not reported as an evicted gap");
+    ok &= Check(pending_store.Seal(pending_key) && pending_cursor.Poll(pending_snap) &&
+                pending_snap.key == pending_key && pending_snap.serial == 1 &&
+                pending_cursor.Gaps() == 0 && pending_cursor.Delivered() == 1,
+                "a frame polled while pending is delivered after it seals");
+    FrameSnapshot pending_next;
+    const FrameKey aborted_key{3, 2};
+    const FrameKey sealed_key{3, 3};
+    ok &= Check(pending_store.Begin(aborted_key, source, MakePolicy()) &&
+                pending_store.Abort(aborted_key) && pending_cursor.Gaps() == 0 &&
+                pending_store.Begin(sealed_key, source, MakePolicy()) &&
+                !pending_cursor.Poll(pending_next) && pending_cursor.Gaps() == 0 &&
+                pending_store.Seal(sealed_key) && pending_cursor.Poll(pending_next) &&
+                pending_next.serial == 3 && pending_cursor.Gaps() == 0,
+                "an aborted serial consumes an id but does not create a history gap");
     return ok ? 0 : 1;
 }

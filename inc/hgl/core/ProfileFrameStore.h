@@ -48,6 +48,7 @@ namespace hgl::profile
         ManagedArray<StoredProfileFrame> history;
         uint64 next_serial = 1;
         uint64 evicted = 0;
+        uint64 evicted_through_serial = 0;
         uint64 rejected = 0;
         uint64 duplicate = 0;
         uint64 stale = 0;
@@ -179,6 +180,8 @@ namespace hgl::profile
                 const int history_capacity = static_cast<int>(entry->policy.budget.max_history_frames);
                 if (history.GetCount() >= history_capacity)
                 {
+                    if (history[0]->serial > evicted_through_serial)
+                        evicted_through_serial = history[0]->serial;
                     history.DeleteAt(0);
                     ++evicted;
                 }
@@ -279,12 +282,14 @@ namespace hgl::profile
                 const StoredProfileFrame &frame = *history[i];
                 if (frame.serial <= after_serial)
                     continue;
-                if (frame.serial != after_serial + 1)
+                // A pending or aborted Begin consumes a serial but is not history loss.
+                // Only an actually evicted sealed frame creates an explicit gap.
+                if (evicted_through_serial > after_serial)
                     gap = true;
                 CopySnapshot(frame, out);
                 return true;
             }
-            if (next_serial > after_serial + 1)
+            if (evicted_through_serial > after_serial)
                 gap = true;
             return false;
         }
@@ -302,7 +307,7 @@ namespace hgl::profile
         uint64 LatestSerial() const
         {
             MutexLock lock(&mutex);
-            return history.GetCount() ? history[history.GetCount() - 1]->serial : (next_serial > 1 ? next_serial - 1 : 0);
+            return history.GetCount() ? history[history.GetCount() - 1]->serial : evicted_through_serial;
         }
         int PendingCount() const { MutexLock lock(&mutex); return pending.GetCount(); }
         int HistoryCount() const { MutexLock lock(&mutex); return history.GetCount(); }
