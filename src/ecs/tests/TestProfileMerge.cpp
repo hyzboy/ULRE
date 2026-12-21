@@ -131,6 +131,29 @@ namespace
         ok &= Check(sum && sum->value == 6 && sum->status.state == SampleState::Dropped &&
                     sum->contributors == 3 && merged.status.state == SampleState::Partial,
                     "partial contributor state cannot become Complete or silently lose samples");
+
+        // The first raw value of a metric must propagate its status exactly like later values.
+        ProfileFrameRecorder first_bad, later_good;
+        if (!first_bad.BeginFrame({2, 9}, policy, registry, 13) ||
+            !later_good.BeginFrame({2, 9}, policy, registry, 14))
+            return Check(false, "first-value status lanes begin");
+        first_bad.RecordValue(total, 1, context, {SampleState::Error, SampleReason::BackendError});
+        later_good.RecordValue(total, 2, context);
+        first_bad.Seal();
+        later_good.Seal();
+        const ProfileFrameRecorder *reversed[] = {&first_bad, &later_good};
+        ProfileMergedFrame reversed_merged;
+        const ProfileAggregate *reversed_sum = nullptr;
+        ok &= Check(MergeProfileLanes(registry, reversed, 2, reversed_merged, 8, 8) &&
+                    (reversed_sum = reversed_merged.FindAggregate(total)) &&
+                    reversed_sum->status.state == SampleState::Error &&
+                    reversed_merged.status.state == SampleState::Partial,
+                    "a non-complete first contributor cannot yield Complete frame status");
+        ProfileMergedFrame only_bad;
+        const ProfileFrameRecorder *single_bad[] = {&first_bad};
+        ok &= Check(MergeProfileLanes(registry, single_bad, 1, only_bad, 8, 8) &&
+                    only_bad.status.state == SampleState::Partial,
+                    "a metric whose only contributor is non-complete is partial");
         const ProfileAggregate *max = merged.FindAggregate(peak);
         ok &= Check(max && max->value == 13 && max->status.state == SampleState::Error &&
                     max->status.reason == SampleReason::BackendError,

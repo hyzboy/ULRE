@@ -139,6 +139,8 @@ namespace hgl::profile
                     fresh.status = copy.status;
                     fresh.contributors = 1;
                     out.aggregates.Add(fresh);
+                    if (copy.status.state != SampleState::Complete)
+                        complete = false;
                     continue;
                 }
                 ++aggregate->contributors;
