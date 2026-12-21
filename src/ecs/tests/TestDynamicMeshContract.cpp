@@ -1,4 +1,5 @@
 #include<hgl/scene/render/DynamicMesh.h>
+#include<hgl/ecs/support/dynamic/DynamicMeshRenderPipeline.h>
 #include<hgl/math/geometry/BoundingVolumes.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/Logger.h>
@@ -46,6 +47,21 @@ namespace
         const auto *col = format.Find(graph::VertexSemantic::Color);
         Check(pos && pos->format == VK_FORMAT_R32G32B32_SFLOAT, "Position 流必须为 V3F");
         Check(col && col->format == VK_FORMAT_R32G32B32A32_SFLOAT, "Color 流必须为 V4F");
+    }
+
+    void TestQuarantinedVersionUseMode()
+    {
+        using Mode = hgl::ecs::DynamicMeshRenderPipeline::VersionUseMode;
+        Check(!hgl::ecs::DynamicMeshRenderPipeline::IsVersionUseModeAvailable(Mode::Composite),
+              "复合模式在隔离期必须不可选");
+        Check(hgl::ecs::DynamicMeshRenderPipeline::IsVersionUseModeAvailable(Mode::PerItem),
+              "逐项模式始终可用");
+
+        hgl::ecs::DynamicMeshRenderPipeline pipeline(nullptr);
+        Check(pipeline.GetVersionUseMode() == Mode::PerItem, "默认模式必须为逐项");
+        Check(!pipeline.SetVersionUseMode(Mode::Composite), "复合模式请求必须被拒绝");
+        Check(pipeline.GetVersionUseMode() == Mode::PerItem, "拒绝后模式保持逐项");
+        Check(pipeline.SetVersionUseMode(Mode::PerItem), "逐项模式请求保持允许");
     }
 
     void TestValidationAndAtomicSet()
@@ -205,6 +221,7 @@ int main()
 {
     hgl::logger::InitLogger(OS_TEXT("TestDynamicMeshContract"));
     TestFormat();
+    TestQuarantinedVersionUseMode();
     TestValidationAndAtomicSet();
     TestMergeAndOverflow();
 

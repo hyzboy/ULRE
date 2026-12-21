@@ -344,8 +344,56 @@ namespace hgl::ecs
             return false;
         }
 
+        if(!DeclareSharedBufferCoverage())
+        {
+            MLogErrorF(ECSRender, "[DynamicMeshRenderPipeline] 无法声明共享缓冲用途覆盖");
+            Shutdown();
+            return false;
+        }
+
         initialized_ = true;
         return true;
+    }
+
+    bool DynamicMeshRenderPipeline::DeclareSharedBufferCoverage()
+    {
+        if(!device_ || !identity_l2w_ || !identity_l2w_index_ || !draw_count_buffer_)
+            return false;
+
+        vk::DeviceRuntimeState *attr = device_->GetDevAttr();
+        if(!attr)
+            return false;
+
+        vk::ResourceUseIndexAccess access = attr->AcquireUseIndexForRetirement();
+        vk::ResourceUseIndex *index = access.Get();
+        if(!index)
+            return false;
+
+        return index->DeclareFullCoverage(identity_l2w_->GetResourceIdentity())
+            && index->DeclareFullCoverage(identity_l2w_index_->GetResourceIdentity())
+            && index->DeclareFullCoverage(draw_count_buffer_->GetResourceIdentity());
+    }
+
+    void DynamicMeshRenderPipeline::ForgetSharedBufferIdentities()
+    {
+        if(!device_)
+            return;
+
+        vk::DeviceRuntimeState *attr = device_->GetDevAttr();
+        if(!attr)
+            return;
+
+        vk::ResourceUseIndexAccess access = attr->AcquireUseIndexForRetirement();
+        vk::ResourceUseIndex *index = access.Get();
+        if(!index)
+            return;
+
+        if(identity_l2w_)
+            index->Forget(identity_l2w_->GetResourceIdentity());
+        if(identity_l2w_index_)
+            index->Forget(identity_l2w_index_->GetResourceIdentity());
+        if(draw_count_buffer_)
+            index->Forget(draw_count_buffer_->GetResourceIdentity());
     }
 
     bool DynamicMeshRenderPipeline::PrepareFrame()
@@ -552,13 +600,6 @@ namespace hgl::ecs
 
     void DynamicMeshRenderPipeline::DestroyVersionResources(Version &version, const bool forget_identities)
     {
-        if(version.composite && device_)
-        {
-            vk::DeviceRuntimeState *attr = device_->GetDevAttr();
-            vk::ResourceUseIndexAccess access = attr ? attr->AcquireUseIndexForRetirement() : vk::ResourceUseIndexAccess();
-            if(vk::ResourceUseIndex *index = access.Get())
-                version_authority_.ForceReclaimForTerminalClose(version.version_credential, *index);
-        }
         if(forget_identities)
             ForgetVersionIdentities(version);
 
@@ -1135,6 +1176,9 @@ namespace hgl::ecs
         if(!context_ || !PrepareFrame())
             return;
 
+        if(shutdown_requested_)
+            return;
+
         bool need_gpu = false;
         for(int i = 0; i < records_.GetCount(); ++i)
         {
@@ -1187,7 +1231,7 @@ namespace hgl::ecs
                 static_cast<uint64_t>(profile::RenderProfileMetric::ElementExecute), 0);
         profile::RenderProfileScope profile_scope(profile_runtime,
             profile::RenderProfileMetric::ElementExecute, profile_context);
-        if(!cmd || !context_ || !initialized_)
+        if(!cmd || !context_ || !initialized_ || shutdown_requested_)
             return;
 
         vk::RenderPass *active_pass = nullptr;
@@ -1293,8 +1337,10 @@ namespace hgl::ecs
                     cmd->GetUseSet().PoisonUse("DynamicMesh:version", admitted.reason);
                     continue;
                 }
-                used = detail::RecordBufferReadUse(cmd, draw_count_buffer_->GetResourceIdentity(),
-                                                   "DynamicMesh:draw-count");
+                used =
+                    detail::RecordBufferReadUse(cmd, draw_count_buffer_->GetResourceIdentity(), "DynamicMesh:draw-count")
+                 && detail::RecordBufferReadUse(cmd, identity_l2w_->GetResourceIdentity(), "DynamicMesh:identity-l2w")
+                 && detail::RecordBufferReadUse(cmd, identity_l2w_index_->GetResourceIdentity(), "DynamicMesh:identity-l2w-index");
             }
             else
             {
@@ -1304,7 +1350,9 @@ namespace hgl::ecs
                  && detail::RecordBufferReadUse(cmd, version->ibo->GetResourceIdentity(), "DynamicMesh:index")
                  && detail::RecordBufferReadUse(cmd, version->command_buffer->GetResourceIdentity(), "DynamicMesh:draw-command")
                  && detail::RecordBufferReadUse(cmd, version->task_buffer->GetResourceIdentity(), "DynamicMesh:task-indirect")
-                 && detail::RecordBufferReadUse(cmd, draw_count_buffer_->GetResourceIdentity(), "DynamicMesh:draw-count");
+                 && detail::RecordBufferReadUse(cmd, draw_count_buffer_->GetResourceIdentity(), "DynamicMesh:draw-count")
+                 && detail::RecordBufferReadUse(cmd, identity_l2w_->GetResourceIdentity(), "DynamicMesh:identity-l2w")
+                 && detail::RecordBufferReadUse(cmd, identity_l2w_index_->GetResourceIdentity(), "DynamicMesh:identity-l2w-index");
             }
             if(!used)
                 continue;
@@ -1354,6 +1402,9 @@ namespace hgl::ecs
         if(!has_resources)
             return;
 
+        // 关闭被推迟后不得继续对已闭入版本发起新绘制；保留 Pump 以推进证据收敛。
+        shutdown_requested_ = true;
+
         // 设备静默已由关闭仲裁证明（或设备已丢失）：终态关闭路径允许在排空已提交工作后
         // 统一销毁，即使帧槽用途集合尚未被所有者 reset。正常运行期直接调用 Shutdown
         // 不享有该豁免，必须继续走下面的逐版本用途索引证据检查。
@@ -1395,6 +1446,33 @@ namespace hgl::ecs
                 }
             }
         }
+        else
+        {
+            vk::DeviceRuntimeState *attr = device_ ? device_->GetDevAttr() : nullptr;
+            vk::ResourceUseIndexAccess access = attr ? attr->AcquireUseIndexForRetirement() : vk::ResourceUseIndexAccess();
+            vk::ResourceUseIndex *index = access.Get();
+            for(int i = 0; i < versions_.GetCount(); ++i)
+            {
+                Version *version = versions_[i];
+                if(!version || !version->composite)
+                    continue;
+                if(!index)
+                {
+                    shutdown_deferred_ = true;
+                    MLogErrorF(ECSRender, "[DynamicMeshRenderPipeline] Shutdown 推迟：终态回收取不到用途索引，资源保留");
+                    return;
+                }
+                const vk::FrameDiag forced = version_authority_.ForceReclaimForTerminalClose(
+                    version->version_credential, *index, true);
+                if(!forced.Ok())
+                {
+                    shutdown_deferred_ = true;
+                    MLogErrorF(ECSRender, "[DynamicMeshRenderPipeline] Shutdown 推迟：终态回收未完成({})，资源保留",
+                               forced.reason ? forced.reason : "unknown");
+                    return;
+                }
+            }
+        }
 
         prepared_frame_ = UINT32_MAX;
 
@@ -1417,6 +1495,9 @@ namespace hgl::ecs
                 pool->ReleaseID(owned_rows_[i], UINT64_MAX);
         }
         owned_rows_.Clear();
+
+        // 共享缓冲逐项身份先清理覆盖/条目，再销毁载荷；五成员版本由其自身流程处理。
+        ForgetSharedBufferIdentities();
 
         if(identity_l2w_)
         {
@@ -1448,5 +1529,6 @@ namespace hgl::ecs
         device_ = nullptr;
         initialized_ = false;
         shutdown_deferred_ = false;
+        shutdown_requested_ = false;
     }
 }

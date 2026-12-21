@@ -122,10 +122,18 @@ namespace hgl::ecs
         /// 测试专用：下一次版本准备在指定阶段失败一次，用于验证旧版本保留与重试。
         void InjectNextVersionFaultForTesting(FaultInjection fault) { next_fault_ = fault; }
 
+        /// 模式准入查询：核心返工和完整验证前只允许逐项模式。
+        static bool IsVersionUseModeAvailable(VersionUseMode mode) noexcept
+        {
+            return mode == VersionUseMode::PerItem;
+        }
+
         /// 受控试点入口：仅在尚未初始化、尚未创建任何版本/记录时设置发布前模式。
         bool SetVersionUseMode(VersionUseMode mode)
         {
             if (initialized_ || !versions_.IsEmpty() || !records_.IsEmpty())
+                return false;
+            if(!IsVersionUseModeAvailable(mode))
                 return false;
             version_use_mode_ = mode;
             return true;
@@ -136,6 +144,15 @@ namespace hgl::ecs
     private:
         friend struct DynamicMeshTestAccess;
         FaultInjection next_fault_ = FaultInjection::None;
+
+        /// 仅测试友元：公开 SetVersionUseMode 仍只允许 PerItem；测试可受控进入复合分支验收。
+        bool SetVersionUseModeForTesting(VersionUseMode mode)
+        {
+            if(initialized_ || !versions_.IsEmpty() || !records_.IsEmpty())
+                return false;
+            version_use_mode_ = mode;
+            return true;
+        }
 
         struct Version
         {
@@ -229,6 +246,7 @@ namespace hgl::ecs
         ECSContext *context_ = nullptr;
         bool initialized_ = false;
         bool shutdown_deferred_ = false;
+        bool shutdown_requested_ = false;
         VersionUseMode version_use_mode_ = VersionUseMode::PerItem;
         vk::ResourceVersionAuthority version_authority_;
         uint32_t prepared_frame_ = UINT32_MAX;
@@ -275,6 +293,8 @@ namespace hgl::ecs
         bool AcquireRow(uint32_t &out_row_id);
         void ReturnRowToFreeList(uint32_t row_id);
         bool DeclareVersionUseCoverage(Version &version);
+        bool DeclareSharedBufferCoverage();
+        void ForgetSharedBufferIdentities();
         bool CloseVersionUseAdmission(Version &version);
         bool VersionUseIsRetired(Version &version);
         void ForgetVersionIdentities(Version &version);
