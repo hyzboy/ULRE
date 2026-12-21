@@ -1178,6 +1178,7 @@ add_ulre_unit_test(TestProfileMemory tests/TestProfileMemory.cpp LIBS ULRE.Debug
 add_ulre_unit_test(TestProfileResourceObservability tests/TestProfileResourceObservability.cpp LIBS ULRE.Debug)
 add_ulre_unit_test(TestProfileBenchmarkDriver tests/TestProfileBenchmarkDriver.cpp LIBS ULRE.Debug)
 add_ulre_unit_test(TestProfileBenchmarkRaw tests/TestProfileBenchmarkRaw.cpp LIBS ULRE.Debug)
+add_ulre_unit_test(TestProfileBenchmarkStats tests/TestProfileBenchmarkStats.cpp LIBS ULRE.Debug)
 if(ULRE_ENABLE_PROFILING)
     add_ulre_unit_test(TestProfileResourceUse tests/TestProfileResourceUse.cpp LIBS ULRE.Vulkan)
 endif()
@@ -2674,6 +2675,9 @@ if(BUILD_TESTING)
 
     add_test(NAME TestProfileBenchmarkRaw COMMAND TestProfileBenchmarkRaw)
     set_tests_properties(TestProfileBenchmarkRaw PROPERTIES LABELS "profiling;fast" TIMEOUT 60)
+
+    add_test(NAME TestProfileBenchmarkStats COMMAND TestProfileBenchmarkStats)
+    set_tests_properties(TestProfileBenchmarkStats PROPERTIES LABELS "profiling;fast" TIMEOUT 60)
 
     if(ULRE_ENABLE_PROFILING)
         add_test(NAME TestProfileResourceUse COMMAND TestProfileResourceUse)
