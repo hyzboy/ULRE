@@ -87,7 +87,9 @@ namespace hgl::profile
                                                uint32_t max_segments = 0)
     {
         BenchmarkRunResult result;
-        if (!env.profile.IsValid() || scenario.frames_per_segment != protocol.sample_frames ||
+        if (!env.profile.IsValid() || env.build.IsEmpty() || env.device.IsEmpty() ||
+            env.driver.IsEmpty() || env.width == 0 || env.height == 0 ||
+            scenario.frames_per_segment != protocol.sample_frames ||
             protocol.abba_blocks == 0 || protocol.sample_frames == 0 || protocol.warmup_frames > 0xFFFFFFFFu ||
             protocol.abba_blocks > 0xFFFFFFFFu / 4u)
         {

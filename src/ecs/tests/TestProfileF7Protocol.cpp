@@ -1,0 +1,112 @@
+#include <hgl/core/ProfileBenchmark.h>
+#include <hgl/log/Log.h>
+
+using namespace hgl::profile;
+
+namespace
+{
+    bool Check(bool ok, const char *what)
+    {
+        if (!ok)
+            GLogError(u8"TestProfileF7Protocol: %s", what);
+        return ok;
+    }
+
+    struct CountingDriver : IBenchmarkDriver
+    {
+        uint32_t prepares = 0, runs = 0, drains = 0, teardowns = 0;
+        uint32_t warmups = 0, samples = 0;
+        uint32_t fail_at = 0;
+
+        bool Prepare(const BenchmarkEnvironment &, const BenchmarkScenario &,
+                     const BenchmarkVariant &) override
+        {
+            ++prepares;
+            return true;
+        }
+        BenchmarkSegmentStatus Run(const BenchmarkEnvironment &, const BenchmarkScenario &,
+                                   const BenchmarkVariant &, uint32_t warmup, uint32_t sample,
+                                   uint32_t &out_frames) override
+        {
+            ++runs;
+            warmups += warmup;
+            samples += sample;
+            out_frames = sample;
+            if (fail_at && runs == fail_at)
+                return BenchmarkSegmentStatus::Failed;
+            return BenchmarkSegmentStatus::Complete;
+        }
+        void Drain(const BenchmarkEnvironment &, const BenchmarkVariant &) override { ++drains; }
+        void Teardown(const BenchmarkEnvironment &, const BenchmarkVariant &) override { ++teardowns; }
+        void Cancel() override {}
+    };
+
+    BenchmarkEnvironment Env()
+    {
+        BenchmarkEnvironment env;
+        env.build = "Release";
+        env.device = "local-vulkan-device";
+        env.driver = "local-driver";
+        env.width = 1920;
+        env.height = 1080;
+        env.frame_rate_limit = 0;
+        env.random_seed = 20261221;
+        env.profile.level = ProfileLevel::Benchmark;
+        env.profile.budget.max_cpu_spans_per_frame = 256;
+        env.profile.budget.max_gpu_spans_per_frame = 64;
+        env.profile.budget.max_values_per_frame = 256;
+        env.profile.budget.max_pending_frames = 4;
+        env.profile.budget.max_history_frames = 8;
+        return env;
+    }
+
+    BenchmarkProtocol Protocol()
+    {
+        BenchmarkProtocol p;
+        p.abba_blocks = 15;
+        p.warmup_frames = 30;
+        p.sample_frames = 300;
+        p.max_failed_blocks = 0;
+        return p;
+    }
+}
+
+int main()
+{
+    const BenchmarkEnvironment env = Env();
+    const BenchmarkProtocol protocol = Protocol();
+    const BenchmarkScenario scenario{"stable", 300};
+    const BenchmarkVariant a{"PerItem", 0}, b{"Composite", 1};
+
+    CountingDriver driver;
+    BenchmarkSegment segments[60];
+    const BenchmarkRunResult result =
+        RunBenchmarkABBA(driver, env, scenario, a, b, protocol, segments, 60);
+    bool ok = Check(result.valid && result.completed_segments == 60 &&
+                    result.failed_segments == 0 &&
+                    driver.prepares == 60 && driver.runs == 60 &&
+                    driver.drains == 60 && driver.teardowns == 60 &&
+                    driver.warmups == 60u * 30u && driver.samples == 60u * 300u,
+                    "F7 protocol runs 15 complete ABBA blocks with warmup 30 and sample 300");
+    for (uint32_t i = 0; i < 60u && ok; ++i)
+        ok &= segments[i].block == i / 4u && segments[i].segment == i % 4u &&
+              segments[i].variant.value == ((i % 4u == 0u || i % 4u == 3u) ? 0u : 1u);
+
+    BenchmarkEnvironment invalid = env;
+    invalid.build.Clear();
+    CountingDriver no_run;
+    const BenchmarkRunResult rejected = RunBenchmarkABBA(no_run, invalid, scenario, a, b, protocol);
+    ok &= Check(!rejected.valid && rejected.reason == "invalid-protocol" && no_run.prepares == 0,
+                "missing frozen environment field rejects before sampling");
+
+    CountingDriver failed;
+    failed.fail_at = 3;
+    BenchmarkProtocol retry_policy = protocol;
+    retry_policy.max_failed_blocks = 1;
+    const BenchmarkRunResult failed_result =
+        RunBenchmarkABBA(failed, env, scenario, a, b, retry_policy);
+    ok &= Check(failed_result.completed_segments == 59 && failed_result.failed_segments == 1 &&
+                failed.drains == 60 && failed.teardowns == 60,
+                "failed segment is preserved and counted without leaking teardown");
+    return ok ? 0 : 1;
+}
