@@ -1,6 +1,7 @@
 // StaticMeshModelInstance.cpp — .model 场景 → 单根 ECS 实体 + GPU 模型模板
 
 #include <hgl/ecs/support/assembly/StaticMeshModelInstance.h>
+#include <hgl/ecs/support/render/RenderProfileRuntime.h>
 #include <hgl/ecs/components/GPUModelRefComponent.h>
 #include <hgl/ecs/core/Context.h>
 #include <hgl/ecs/core/entity/Entity.h>
@@ -237,6 +238,14 @@ namespace hgl::ecs
         const std::vector<scene::StaticMeshNode> &nodes,
         const Options &options)
     {
+        auto *profile_runtime = profile::RenderProfileRuntime::Current();
+        profile::SpanContext profile_context;
+        if (profile_runtime)
+            profile_context = profile_runtime->MakeContext(reinterpret_cast<uint64_t>(this), 0, 0,
+                static_cast<uint64_t>(profile::RenderProfileMetric::ElementBuild), 0);
+        profile::RenderProfileScope profile_scope(profile_runtime,
+            profile::RenderProfileMetric::ElementBuild, profile_context);
+
         if (!world || !root_entity.IsValid() || model_template_id != 0u)
             return false;
 
@@ -420,6 +429,13 @@ namespace hgl::ecs
         model_template_handle = registry->GetModelTemplateHandle(template_id);
         model_ref->SetTemplateBinding(model_template_id);
         attached_primitive_count = parts.GetCount();
+        if (profile_runtime)
+        {
+            profile_runtime->RecordCounter(profile::RenderProfileMetric::WorkInstances,
+                                           attached_primitive_count, reinterpret_cast<uint64_t>(this));
+            profile_runtime->RecordCounter(profile::RenderProfileMetric::WorkItems,
+                                           total_meshlet_count, reinterpret_cast<uint64_t>(this));
+        }
         FLogInfoF("BuildTemplate: 单根实体绑定 GPU 模型（template={}, parts={}, meshlet_geometries={}, meshlets={}）",
                  model_template_id, attached_primitive_count, meshlet_geometry_count,
                  static_cast<unsigned long long>(total_meshlet_count));
