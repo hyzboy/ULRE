@@ -15,7 +15,62 @@ def read(path: Path) -> str:
     return path.read_text(encoding="utf-8-sig", errors="ignore")
 
 
+def mask_comments(text: str, mask_strings: bool = False) -> str:
+    """Replace comments (and optionally string/char literals) with spaces, keeping offsets/newlines."""
+    out = list(text)
+    i = 0
+    n = len(text)
+    in_string = None
+    while i < n:
+        c = text[i]
+        if in_string is not None:
+            if mask_strings and c not in ("\n", "\r"):
+                out[i] = " "
+            if c == "\\" and i + 1 < n:
+                if mask_strings and text[i + 1] not in ("\n", "\r"):
+                    out[i + 1] = " "
+                i += 2
+                continue
+            if c == in_string:
+                if mask_strings:
+                    out[i] = " "
+                in_string = None
+            i += 1
+            continue
+        if c in ('"', "'"):
+            in_string = c
+            if mask_strings:
+                out[i] = " "
+            i += 1
+            continue
+        if c == "/" and i + 1 < n and text[i + 1] == "/":
+            out[i] = " "
+            out[i + 1] = " "
+            i += 2
+            while i < n and text[i] not in ("\n", "\r"):
+                out[i] = " "
+                i += 1
+            continue
+        if c == "/" and i + 1 < n and text[i + 1] == "*":
+            out[i] = " "
+            out[i + 1] = " "
+            i += 2
+            while i < n:
+                if text[i] == "*" and i + 1 < n and text[i + 1] == "/":
+                    out[i] = " "
+                    out[i + 1] = " "
+                    i += 2
+                    break
+                if text[i] not in ("\n", "\r"):
+                    out[i] = " "
+                i += 1
+            continue
+        i += 1
+    return "".join(out)
+
+
 MANIFEST_PATH = "cmake/module_manifests.cmake"
+DECLARATION_RULES_PATH = "cmake/module_declaration_rules.json"
 MANIFEST_LISTS = (
     "ULRE_ECS_CORE_SOURCES",
     "ULRE_ECS_CORE_HEADERS",
@@ -107,7 +162,7 @@ def direct_includes(repo: Path, path: Path) -> list[Path]:
     if cached is not None:
         return cached
     resolved_list: list[Path] = []
-    for name in _inc_re.findall(read(path)):
+    for name in _inc_re.findall(mask_comments(read(path))):
         resolved = resolve_include(repo, path, name.replace("\\", "/"))
         if resolved is not None:
             resolved_list.append(resolved)
@@ -116,6 +171,67 @@ def direct_includes(repo: Path, path: Path) -> list[Path]:
 
 
 BASELINE_PATH = "cmake/module_boundaries_baseline.json"
+
+
+def load_declaration_rules(repo: Path) -> list[dict]:
+    path = repo / DECLARATION_RULES_PATH
+    if not path.is_file():
+        return []
+    try:
+        data = json.loads(read(path))
+    except ValueError as error:
+        raise RuntimeError(f"invalid declaration-rules config: {error}") from error
+    if data.get("version") != 1 or not isinstance(data.get("rules"), list):
+        raise RuntimeError(f"invalid declaration-rules config: {DECLARATION_RULES_PATH}")
+    return data["rules"]
+
+
+def check_declaration_rules(repo: Path, manifests: dict[str, list[str]], rules: list[dict]) -> list[str]:
+    errors: list[str] = []
+    for rule in rules:
+        target = rule.get("target", "<unnamed>")
+        paths: set[str] = set()
+        for manifest_name in rule.get("manifest_lists", []):
+            if manifest_name not in manifests:
+                errors.append(f"{target}: unknown manifest list {manifest_name}")
+            else:
+                paths.update(manifests[manifest_name])
+        for pattern in rule.get("globs", []):
+            paths.update(p.relative_to(repo).as_posix() for p in repo.glob(pattern) if p.is_file())
+        paths.update(rule.get("files", []))
+
+        if not paths:
+            errors.append(f"{target}: declaration rule resolved to no files")
+
+        include_prefixes = rule.get("forbid_sdk_includes", [])
+        type_regexes = rule.get("forbid_type_regexes", [])
+        compiled = []
+        for expr in type_regexes:
+            try:
+                compiled.append((expr, re.compile(expr)))
+            except re.error as error:
+                errors.append(f"{target}: invalid forbid_type_regexes expression {expr!r}: {error}")
+
+        for rel in sorted(paths):
+            path = repo / rel
+            if not path.is_file():
+                errors.append(f"{target}: missing file {rel}")
+                continue
+            text = read(path)
+            if include_prefixes:
+                for name in _inc_re.findall(mask_comments(text)):
+                    normalized = name.replace("\\", "/")
+                    if any(normalized.startswith(prefix) for prefix in include_prefixes):
+                        line = text.count("\n", 0, text.find(name)) + 1
+                        errors.append(f"{target}: {rel}:{line} includes forbidden SDK header {normalized}")
+            if compiled:
+                masked = mask_comments(text, mask_strings=True)
+                for expr, regex in compiled:
+                    for match in regex.finditer(masked):
+                        line = masked.count("\n", 0, match.start()) + 1
+                        errors.append(
+                            f"{target}: {rel}:{line} declares/uses forbidden type `{match.group(0)}` (rule {expr})")
+    return errors
 
 
 def load_baseline(repo: Path) -> dict:
@@ -251,7 +367,8 @@ def main() -> int:
 
     contract_files = {
         p.relative_to(repo).as_posix()
-        for p in (repo / "inc/hgl/render/contracts").glob("*.h")
+        for p in (repo / "inc/hgl/render/contracts").rglob("*")
+        if p.is_file() and p.suffix.lower() in {".h", ".hpp", ".inl"}
     }
     render_vulkan = {
         p.relative_to(repo).as_posix()
@@ -321,6 +438,13 @@ def main() -> int:
             errors.append(f"{target}: stale baseline root {rel}; remove it from {BASELINE_PATH}")
         for edge in sorted(allowed_edges - used_edges):
             errors.append(f"{target}: stale baseline edge {edge[0]} -> {edge[1]}; remove it from {BASELINE_PATH}")
+
+    try:
+        declaration_rules = load_declaration_rules(repo)
+    except (OSError, ValueError, RuntimeError) as error:
+        errors.append(f"{DECLARATION_RULES_PATH}: {error}")
+    else:
+        errors.extend(check_declaration_rules(repo, manifests, declaration_rules))
 
     if errors:
         print("Module boundary check failed:", file=sys.stderr)

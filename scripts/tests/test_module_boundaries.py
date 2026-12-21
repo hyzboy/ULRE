@@ -31,6 +31,7 @@ class BoundaryFixture:
             (root / directory).mkdir(parents=True, exist_ok=True)
         self.files: dict[str, str] = {}
         self.scene_files: list[str] = []
+        self.core_headers: list[str] = []
 
     def add(self, rel: str, text: str) -> None:
         self.files[rel] = text
@@ -39,12 +40,19 @@ class BoundaryFixture:
         self.add(rel, "#pragma once\n")
         self.scene_files.append(rel)
 
+    def add_core_header(self, rel: str, text: str) -> None:
+        self.add(rel, text)
+        self.core_headers.append(rel)
+
     def write(self) -> None:
         lines = []
         for name in MANIFEST_LISTS:
             lines.append(f"set({name}")
             if name == "ULRE_SCENE_CORE_FILES":
                 for rel in self.scene_files:
+                    lines.append(f'    "{rel}"')
+            if name == "ULRE_ECS_CORE_HEADERS":
+                for rel in self.core_headers:
                     lines.append(f'    "{rel}"')
             lines.append(")")
         (self.root / "cmake/module_manifests.cmake").write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -56,6 +64,10 @@ class BoundaryFixture:
     def baseline(self, roots: dict[str, list[str]], edges: list[list[str]]) -> None:
         data = {"version": 1, "exceptions": {"ULRE.Render.Vulkan": {"roots": roots, "edges": edges}}}
         (self.root / "cmake/module_boundaries_baseline.json").write_text(json.dumps(data), encoding="utf-8")
+
+    def declaration_rules(self, rules: list[dict]) -> None:
+        path = self.root / "cmake/module_declaration_rules.json"
+        path.write_text(json.dumps({"version": 1, "rules": rules}), encoding="utf-8")
 
     def run_check(self) -> subprocess.CompletedProcess[str]:
         self.write()
@@ -130,6 +142,84 @@ class TransitiveIncludeTests(unittest.TestCase):
         result = fixture.run_check()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("new forbidden path edge via inc/hgl/render/vulkan/Root.h -> inc/hgl/render/vulkan/Detour.h", result.stderr)
+
+    def test_nested_contract_header_checked(self):
+        fixture = self.fixture()
+        fixture.add(
+            "inc/hgl/render/contracts/nested/Bad.h",
+            '#include "hgl/scene/Bad.h"\n',
+        )
+        result = fixture.run_check()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("inc/hgl/render/contracts/nested/Bad.h", result.stderr)
+
+
+class DeclarationRuleTests(unittest.TestCase):
+    def fixture(self) -> BoundaryFixture:
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        fixture = BoundaryFixture(root)
+        fixture.add_scene("inc/hgl/scene/Bad.h")
+        return fixture
+
+    def test_forward_declaration_rule_rejects_vulkan_type(self):
+        fixture = self.fixture()
+        fixture.add_core_header(
+            "inc/hgl/ecs/core/nested/Bad.h",
+            "namespace hgl::render::vulkan { class RenderCmdBuffer; }\n",
+        )
+        fixture.declaration_rules([{
+            "target": "ULRE.ECS.Core",
+            "manifest_lists": ["ULRE_ECS_CORE_HEADERS"],
+            "forbid_type_regexes": [r"hgl::render::vulkan", r"\bVk[A-Z]\w*\b"],
+        }])
+        result = fixture.run_check()
+        self.assertNotEqual(result.returncode, 0, result.stderr)
+        self.assertIn("inc/hgl/ecs/core/nested/Bad.h:1", result.stderr)
+        self.assertIn("hgl::render::vulkan", result.stderr)
+
+    def test_declaration_rule_ignores_comments_and_strings(self):
+        fixture = self.fixture()
+        fixture.add_core_header(
+            "inc/hgl/ecs/core/Ok.h",
+            "// class RenderCmdBuffer; VkDevice\nconst char *name = \"VkDevice\";\n/* hgl::render::vulkan::Texture */\n",
+        )
+        fixture.declaration_rules([{
+            "target": "ULRE.ECS.Core",
+            "manifest_lists": ["ULRE_ECS_CORE_HEADERS"],
+            "forbid_type_regexes": [r"hgl::render::vulkan::\w+", r"\bVk[A-Z]\w*\b"],
+        }])
+        result = fixture.run_check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_sdk_include_rule_rejects_vulkan_header(self):
+        fixture = self.fixture()
+        fixture.add_core_header(
+            "inc/hgl/ecs/core/nested/Sdk.h",
+            "#include <vulkan/vulkan.h>\n",
+        )
+        fixture.declaration_rules([{
+            "target": "ULRE.ECS.Core",
+            "globs": ["inc/hgl/ecs/**/*.h"],
+            "forbid_sdk_includes": ["vulkan/"],
+        }])
+        result = fixture.run_check()
+        self.assertNotEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Sdk.h:1", result.stderr)
+        self.assertIn("forbidden SDK header vulkan/vulkan.h", result.stderr)
+
+    def test_sdk_include_rule_ignores_commented_include(self):
+        fixture = self.fixture()
+        fixture.add_core_header(
+            "inc/hgl/ecs/core/Commented.h",
+            "// #include <vulkan/vulkan.h>\n/* #include <vulkan/vulkan.h> */\n",
+        )
+        fixture.declaration_rules([{
+            "target": "ULRE.ECS.Core",
+            "manifest_lists": ["ULRE_ECS_CORE_HEADERS"],
+            "forbid_sdk_includes": ["vulkan/"],
+        }])
+        result = fixture.run_check()
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 if __name__ == "__main__":
