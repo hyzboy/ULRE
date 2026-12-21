@@ -250,53 +250,45 @@ namespace hgl::vk
                                     bool *out_closed, const bool mark_unproven)
     {
         hgl::MutexLock gate(&detail::GetVersionSealRegistry().linearization);
-        if (detail::GetVersionSealRegistry().KindOf(key) != 0u)
-        {
-            if (out_closed)
-                *out_closed = false;
-            return false;
-        }
-        return RegisterInternal(set, key, slot_epoch, out_closed, mark_unproven);
+        const bool sealed_rejection = detail::GetVersionSealRegistry().KindOf(key) != 0u;
+        return RegisterInternal(set, key, slot_epoch, out_closed, mark_unproven, sealed_rejection);
     }
 
     bool ResourceUseIndex::RegisterAdmitted(ResourceUseSet *set, const ResourceIdentity &key, const uint32 slot_epoch,
                                             bool *out_closed, bool mark_unproven)
     {
-        if (detail::GetVersionSealRegistry().KindOf(key) != 0u)
-        {
-            if (out_closed)
-                *out_closed = false;
-            return false;
-        }
-        return RegisterInternal(set, key, slot_epoch, out_closed, mark_unproven);
+        const bool sealed_rejection = detail::GetVersionSealRegistry().KindOf(key) != 0u;
+        return RegisterInternal(set, key, slot_epoch, out_closed, mark_unproven, sealed_rejection);
     }
 
     bool ResourceUseIndex::RegisterAuthorizedVersion(ResourceUseSet *set, const ResourceIdentity &key,
                                                      const uint32 slot_epoch, bool *out_closed, bool mark_unproven)
     {
-        if (detail::GetVersionSealRegistry().KindOf(key) != 2u)
-        {
-            if (out_closed)
-                *out_closed = false;
-            return false;
-        }
-        return RegisterInternal(set, key, slot_epoch, out_closed, mark_unproven);
+        const bool sealed_rejection = detail::GetVersionSealRegistry().KindOf(key) != 2u;
+        return RegisterInternal(set, key, slot_epoch, out_closed, mark_unproven, sealed_rejection);
     }
 
     bool ResourceUseIndex::RegisterInternal(ResourceUseSet *set, const ResourceIdentity &key, const uint32 slot_epoch,
-                                            bool *out_closed, const bool mark_unproven)
+                                            bool *out_closed, const bool mark_unproven,
+                                            const bool sealed_rejection)
     {
-        ++stats.register_calls;
         if (out_closed)
             *out_closed = false;
 
-        if (!set || !IsUsableResourceIdentity(key))
+        hgl::MutexLock guard(&lock);
+        ++stats.register_calls;
+
+        if (sealed_rejection)
         {
-            ++stats.rejected_capacity;
+            ++stats.rejected_sealed;
             return false;
         }
 
-        hgl::MutexLock guard(&lock);
+        if (!set || !IsUsableResourceIdentity(key))
+        {
+            ++stats.rejected_invalid;
+            return false;
+        }
 
         // 闭入与登记共用这把锁 ⇒ 二者的先后唯一。闭入后**仍然登记**条目：丢弃会
         // 变成漏账（`unproven` ⇒ 永久 Unknown），而登记后由调用方放弃命令才是
@@ -541,22 +533,26 @@ namespace hgl::vk
     void ResourceUseIndex::Forget(const ResourceIdentity &key)
     {
         hgl::MutexLock gate(&detail::GetVersionSealRegistry().linearization);
-        if (detail::GetVersionSealRegistry().KindOf(key) != 0u)
-            return;
-        ForgetInternal(key);
+        const bool sealed_rejection = detail::GetVersionSealRegistry().KindOf(key) != 0u;
+        ForgetInternal(key, sealed_rejection);
     }
 
     bool ResourceUseIndex::ForgetAuthorized(const ResourceIdentity &key)
     {
-        if (detail::GetVersionSealRegistry().KindOf(key) != 2u)
-            return false;
-        return ForgetInternal(key);
+        const bool sealed_rejection = detail::GetVersionSealRegistry().KindOf(key) != 2u;
+        return ForgetInternal(key, sealed_rejection);
     }
 
-    bool ResourceUseIndex::ForgetInternal(const ResourceIdentity &key)
+    bool ResourceUseIndex::ForgetInternal(const ResourceIdentity &key, const bool sealed_rejection)
     {
         hgl::MutexLock guard(&lock);
         ++stats.forget_calls;
+
+        if (sealed_rejection)
+        {
+            ++stats.rejected_sealed;
+            return false;
+        }
 
         // 身份「已死」的前提是没有任何集合仍登记该用途。若还有登记项，说明
         // 某个命令单元仍持有它：此时抹掉登记 + 覆盖会让退休侧看到 Unindexed，

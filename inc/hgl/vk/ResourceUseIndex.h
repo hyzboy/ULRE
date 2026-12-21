@@ -121,13 +121,15 @@ namespace hgl::vk
             uint32 capacity           = 0;
             uint32 coverage_entries   = 0;
             uint32 unproven_entries   = 0;
-            uint64 register_calls     = 0;   ///< Register/RegisterAuthorized 入口调用次数
+            uint64 register_calls     = 0;   ///< 所有 Register* 入口调用次数（含拒绝与去重）
             uint64 registered         = 0;
             uint64 deduplicated       = 0;
             uint64 unregistered       = 0;
-            uint64 forget_calls       = 0;   ///< Forget/ForgetAuthorized 调用次数（含未删除）
-            uint64 forgotten          = 0;   ///< 实际从索引删除身份的次数
-            uint64 rejected_capacity  = 0;
+            uint64 forget_calls       = 0;   ///< 所有 Forget* 入口调用次数（含未删除与拒绝）
+            uint64 forgotten          = 0;   ///< 由 Forget* 实际从索引删除身份的次数
+            uint64 rejected_invalid   = 0;   ///< 空集合或不可用身份导致的登记拒绝
+            uint64 rejected_sealed    = 0;   ///< 版本封存规则导致的登记/Forget 拒绝
+            uint64 rejected_capacity  = 0;   ///< 容量不足或分配失败导致的登记拒绝
             uint64 queries            = 0;
             uint64 unindexed_queries  = 0;
             uint64 empty_queries      = 0;
@@ -257,10 +259,10 @@ namespace hgl::vk
         int  FindClosed(const ResourceIdentity &key) const noexcept;
 
         bool RegisterInternal(ResourceUseSet *set, const ResourceIdentity &key, const uint32 slot_epoch,
-                              bool *out_closed, bool mark_unproven);
+                              bool *out_closed, bool mark_unproven, bool sealed_rejection);
         bool CloseIdentityInternal(const ResourceIdentity &key, bool reject_sealed);
         bool DeclareFullCoverageInternal(const ResourceIdentity &key);
-        bool ForgetInternal(const ResourceIdentity &key);
+        bool ForgetInternal(const ResourceIdentity &key, bool sealed_rejection);
         bool RegisterAdmitted(ResourceUseSet *set, const ResourceIdentity &key, const uint32 slot_epoch,
                               bool *out_closed, bool mark_unproven);
         bool RegisterAuthorizedVersion(ResourceUseSet *set, const ResourceIdentity &key, const uint32 slot_epoch,

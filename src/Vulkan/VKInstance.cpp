@@ -42,6 +42,19 @@ Instance *CreateInstance(const U8String &app_name,VKDebugOut *out,CreateInstance
         if(CheckInstanceExtensionSupport(ext_name))
             ext_list.Add(ext_name);
 
+#ifndef _DEBUG
+    if(out && layer_info && layer_info->khronos.debug_callbacks)
+    {
+        const char *debug_exts[] = {
+            VK_EXT_DEBUG_REPORT_EXTENSION_NAME,
+            VK_EXT_DEBUG_UTILS_EXTENSION_NAME
+        };
+        for(const char *ext_name:debug_exts)
+            if(CheckInstanceExtensionSupport(ext_name))
+                ext_list.Add(ext_name);
+    }
+#endif
+
     if(layer_info)
     {
         CheckInstanceLayer(layer_list,layer_info);

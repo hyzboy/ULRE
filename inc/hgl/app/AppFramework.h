@@ -68,6 +68,7 @@ namespace hgl::app
         AppInitFailure init_failure_ = AppInitFailure::None;
         vk::Instance *inst = nullptr;
         vk::Device *device = nullptr;
+        vk::VKDebugOut *external_vulkan_debug_out = nullptr;
 
         scene::GraphicsContext *graphics_context = nullptr;
         scene::SwapchainModule *sc_module = nullptr;
@@ -129,6 +130,15 @@ namespace hgl::app
          * 必须在 Init() 之前调用；原生路径无需调用（自动 CreateRenderWindow）。
          */
         bool SetExternalWindow(Window *external_win);
+
+        /// 诊断/验证专用：注入 VKDebugOut，必须在 Init() 前调用；成功后所有权移交 Instance。
+        bool SetExternalVulkanDebugOut(vk::VKDebugOut *external_out)
+        {
+            if(inst || close_attempted_ || !external_out)
+                return false;
+            external_vulkan_debug_out = external_out;
+            return true;
+        }
 
         /**
          * Stop producers and submissions and prove GPU quiescence without retiring host resources.

@@ -18,6 +18,7 @@
 #include <hgl/vk/DeferredRetirementQueue.h>
 #include <hgl/vk/ResourceRetirementRing.h>
 #include <hgl/vk/ResourceUseIndex.h>
+#include <hgl/vk/ResourceVersionAuthority.h>
 #include <hgl/vk/VKResourceUseSet.h>
 #include <hgl/scene/core/BufferLifecycleBook.h>
 #include <hgl/scene/module/BufferManager.h>
@@ -43,6 +44,7 @@ using hgl::scene::BufferManagerTestAccess;
 using hgl::scene::BufferReleaseStatus;
 using hgl::scene::BufferRetireRing;
 using hgl::test::StopThreadOrExit;
+using hgl::test::WaitThreadOrExit;
 
 namespace hgl::scene
 {
@@ -819,6 +821,194 @@ namespace
                  handle_a.Index(), handle_a.Generation(),
                  handle_b.Index(), handle_b.Generation());
     }
+    struct R7StatsWriter : public hgl::Thread
+    {
+        ResourceUseIndex *index = nullptr;
+        ResourceUseSet *set = nullptr;
+        uint64 base = 0;
+        uint32 count = 0;
+        hgl::atom_int *done = nullptr;
+        hgl::atom_int started{0};
+        bool ok = true;
+
+        bool Execute() override
+        {
+            started.store(1);
+            for (uint32 i = 0; i < count; ++i)
+            {
+                const ResourceIdentity key = MakeKey(base + i, 1u);
+                const bool first = index->Register(set, key, 0u, nullptr, false);
+                const bool duplicate = index->Register(set, key, 0u, nullptr, false);
+                if (!first || !duplicate || !index->DeclareFullCoverage(key))
+                    ok = false;
+                index->Unregister(set, key);
+                index->Forget(key);
+                if ((i & 63u) == 0u)
+                    hgl::SleepSecond(0.00001);
+            }
+            done->fetch_add(1);
+            return false;
+        }
+    };
+
+    struct R7StatsReader : public hgl::Thread
+    {
+        ResourceUseIndex *index = nullptr;
+        hgl::atom_int *done = nullptr;
+        int writers = 0;
+        hgl::atom_int started{0};
+        hgl::atom_int ready{0};
+        int reads = 0;
+        bool monotonic = true;
+
+        bool Execute() override
+        {
+            started.store(1);
+            uint64 previous_registers = 0;
+            uint64 previous_forgets = 0;
+            while (done->load() < writers)
+            {
+                const ResourceUseIndex::Stats stats = index->GetStats();
+                if (stats.register_calls < previous_registers || stats.forget_calls < previous_forgets)
+                    monotonic = false;
+                previous_registers = stats.register_calls;
+                previous_forgets = stats.forget_calls;
+                ++reads;
+                ready.store(1);
+                hgl::SleepSecond(0.00001);
+            }
+            return false;
+        }
+    };
+
+    void TestIndexStatsCoverage()
+    {
+        {
+            ResourceUseIndex index(1);
+            ResourceUseSet set;
+            const ResourceIdentity k1 = MakeKey(91001u, 1u);
+            const ResourceIdentity k2 = MakeKey(91002u, 1u);
+            const ResourceIdentity k3 = MakeKey(91003u, 1u);
+            bool closed = true;
+
+            Check(!index.Register(nullptr, k1, 0u, &closed),
+                  "统计口径：空集合登记必须拒绝");
+            Check(!closed, "统计口径：拒绝登记时必须清除闭入回填");
+            Check(!index.Register(&set, ResourceIdentity(), 0u, nullptr, false),
+                  "统计口径：无效身份登记必须拒绝");
+
+            ResourceUseIndex::Stats stats = index.GetStats();
+            Check(stats.register_calls == 2u && stats.rejected_invalid == 2u &&
+                  stats.rejected_sealed == 0u && stats.rejected_capacity == 0u &&
+                  stats.registered == 0u,
+                  "统计口径：非法输入与封存拒绝分开归因");
+
+            Check(index.Register(&set, k1, 0u), "统计口径：首条登记成功");
+            Check(index.Register(&set, k1, 0u), "统计口径：同集合同身份重复登记幂等");
+            Check(!index.Register(&set, k2, 0u, nullptr, false),
+                  "统计口径：容量上限必须拒绝新身份");
+
+            Check(index.DeclareFullCoverage(k1), "统计口径：k1 覆盖声明");
+            index.Unregister(&set, k1);
+            index.Forget(k1);
+            index.SetAllocationFailureForTesting(true);
+            Check(!index.Register(&set, k3, 0u, nullptr, false),
+                  "统计口径：分配失败必须拒绝登记");
+            index.SetAllocationFailureForTesting(false);
+            Check(index.Register(&set, k3, 0u), "统计口径：恢复分配后可登记");
+            Check(index.DeclareFullCoverage(k3), "统计口径：k3 覆盖声明");
+            index.UnregisterSet(&set);
+            index.Forget(k3);
+
+            stats = index.GetStats();
+            const uint64 accounted = stats.registered + stats.deduplicated +
+                stats.rejected_invalid + stats.rejected_sealed + stats.rejected_capacity;
+            Check(stats.register_calls == 7u && stats.registered == 2u &&
+                  stats.deduplicated == 1u && stats.rejected_capacity == 2u &&
+                  stats.rejected_invalid == 2u && stats.rejected_sealed == 0u &&
+                  accounted == stats.register_calls,
+                  "统计口径：每次登记尝试恰好归入成功、去重或一种拒绝");
+            Check(stats.unregistered == 2u && stats.forget_calls == 2u &&
+                  stats.forgotten == 2u && stats.live_entries == 0u &&
+                  stats.capacity == 1u,
+                  "统计口径：注销、Forget 与实际删除计数一致");
+        }
+
+        {
+            ResourceUseIndex index;
+            ResourceUseSet set;
+            ResourceVersionAuthority authority;
+            const ResourceIdentity members[1] = { MakeKey(92001u, 1u) };
+            ResourceVersionCredential build;
+            Check(authority.BeginBuild(members, 1u, index, build).Ok(),
+                  "统计口径：版本封存夹具必须成功");
+
+            bool closed = true;
+            Check(!index.Register(&set, members[0], 0u, &closed, false),
+                  "统计口径：封存成员登记必须拒绝");
+            Check(!closed, "统计口径：封存拒绝不得声称身份已闭入");
+            index.Forget(members[0]);
+
+            const ResourceUseIndex::Stats stats = index.GetStats();
+            Check(stats.register_calls == 1u && stats.forget_calls == 1u &&
+                  stats.rejected_sealed == 2u && stats.rejected_invalid == 0u &&
+                  stats.rejected_capacity == 0u && stats.registered == 0u,
+                  "统计口径：公共入口的封存拒绝也必须计入并单独归因");
+            Check(authority.AbortBuild(build).Ok(), "统计口径：封存夹具必须清理");
+        }
+    }
+
+    void TestIndexStatsConcurrentReadWrite()
+    {
+        constexpr uint32 kPerWriter = 2000u;
+        ResourceUseIndex index;
+        ResourceUseSet sets[2];
+        hgl::atom_int done{0};
+
+        R7StatsReader reader;
+        reader.index = &index;
+        reader.done = &done;
+        reader.writers = 2;
+        Check(reader.Start(), "统计并发：读取线程必须启动");
+        const double reader_deadline = GetMonotonicSec() + 5.0;
+        while ((reader.started.load() == 0 || reader.ready.load() == 0) &&
+               GetMonotonicSec() < reader_deadline)
+            hgl::SleepSecond(0.001);
+        Check(reader.started.load() != 0 && reader.ready.load() != 0,
+              "统计并发：读取线程必须实际完成首次快照");
+
+        R7StatsWriter writers[2];
+        for (int i = 0; i < 2; ++i)
+        {
+            writers[i].index = &index;
+            writers[i].set = &sets[i];
+            writers[i].base = 93000ull + static_cast<uint64>(i) * kPerWriter;
+            writers[i].count = kPerWriter;
+            writers[i].done = &done;
+            Check(writers[i].Start(), "统计并发：写入线程必须启动");
+        }
+        for (int i = 0; i < 2; ++i)
+            WaitThreadOrExit(writers[i], "统计并发：写入线程必须在限时内结束");
+        WaitThreadOrExit(reader, "统计并发：读取线程必须在限时内结束");
+
+        bool writers_ok = true;
+        for (int i = 0; i < 2; ++i)
+            writers_ok = writers[i].ok && writers_ok;
+        Check(writers_ok, "统计并发：登记、去重与注销必须全部成功");
+        Check(reader.reads > 0 && reader.monotonic,
+              "统计并发：锁内快照必须实际执行且计数单调");
+
+        const ResourceUseIndex::Stats stats = index.GetStats();
+        Check(stats.register_calls == static_cast<uint64>(kPerWriter) * 4ull &&
+              stats.registered == static_cast<uint64>(kPerWriter) * 2ull &&
+              stats.deduplicated == static_cast<uint64>(kPerWriter) * 2ull &&
+              stats.unregistered == static_cast<uint64>(kPerWriter) * 2ull &&
+              stats.forget_calls == static_cast<uint64>(kPerWriter) * 2ull &&
+              stats.forgotten == static_cast<uint64>(kPerWriter) * 2ull &&
+              stats.live_entries == 0u && stats.rejected_invalid == 0u &&
+              stats.rejected_sealed == 0u && stats.rejected_capacity == 0u,
+              "统计并发：无丢失或重复计数，结束后索引归零");
+    }
 }//namespace
 
 int main()
@@ -831,6 +1021,8 @@ int main()
     TestCross1024ConcurrentOverwriteCloseGeneration();
     TestAtomicityFailureRollback();
     TestRetirementCounterexample();
+    TestIndexStatsCoverage();
+    TestIndexStatsConcurrentReadWrite();
 
     if (g_failed != 0)
     {

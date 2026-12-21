@@ -27,6 +27,7 @@ namespace hgl::vk{
             VK_BOOL1BIT(synchronization2)
             VK_BOOL1BIT(validation)
             VK_BOOL1BIT(profiles)
+            VK_BOOL1BIT(debug_callbacks) ///< Release also request debug report/utils extensions for an explicit VKDebugOut
         }khronos;
 
         struct

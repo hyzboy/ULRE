@@ -58,7 +58,7 @@ namespace hgl::app
     {
         static int APP_FRAMEWORK_COUNT = 0;
 
-        vk::Instance *CreateVulkanInstance(const U8String &app_name)
+        vk::Instance *CreateVulkanInstance(const U8String &app_name, vk::VKDebugOut *debug_out)
         {
             vk::CreateInstanceLayerInfo cili;
 
@@ -66,10 +66,12 @@ namespace hgl::app
 
             cili.lunarg.standard_validation = true;
             cili.khronos.validation = true;
+            if(debug_out)
+                cili.khronos.debug_callbacks = true;
 
             vk::InitVulkanInstanceProperties();
 
-            return vk::CreateInstance(app_name, nullptr, &cili);
+            return vk::CreateInstance(app_name, debug_out, &cili);
         }
     } // namespace
 
@@ -552,12 +554,13 @@ namespace hgl::app
         // Create Vulkan instance
         const U8String u8_app_name = to_u8(app_name.c_str(), app_name.Length());
 
-        inst = CreateVulkanInstance(u8_app_name);
+        inst = CreateVulkanInstance(u8_app_name, external_vulkan_debug_out);
         if (!inst)
         {
             init_failure_ = AppInitFailure::EnvironmentUnavailable;
             return false;
         }
+        external_vulkan_debug_out = nullptr;
 
         // Create Vulkan device
         vk::HardwareRequirement vh_req;
