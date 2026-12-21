@@ -19,6 +19,8 @@ namespace hgl::scene { class GraphicsContext; }
 namespace hgl::ecs
 {
     class InstanceRenderPipeline;
+    class GPUCullSystem;
+    class GPUInstancedModelBatchComponent;
 
     enum class ModelBatchUploadState : uint8_t
     {
@@ -66,6 +68,8 @@ namespace hgl::ecs
         /// 诊断：主相机分类后，该槽位的阴影来源是否为光源方向 Impostor（false = 真实模型）。
         bool IsShadowImpostorSlot(const EntityID entity, uint32_t slot) const;
         uint32_t GetShadowImpostorSlotCount(const EntityID entity) const;
+        /// 诊断：当前活动观察视图已推进 LOD 历史的次数（阴影先行与颜色复用合计应为每帧一次）。
+        uint64_t GetLodHistoryAdvanceCount(const EntityID entity) const;
         /// 诊断：源绑定变化与发布快照版本变化分别计代。
         ModelBatchSourceGenerations GetSourceGenerations(const EntityID entity) const;
         /// 诊断：自动生成源的规范化输入、可信局部 bounds 与解析状态。
@@ -95,6 +99,28 @@ namespace hgl::ecs
             UnorderedMap<uint64_t, uint8_t> id_states;
             bool stable_id_mode = false;
             uint32_t state_count = 0u;
+            bool lod_history_valid = false;
+            uint64_t lod_history_outer_epoch = 0u;
+            uint64_t lod_history_view_identity = 0u;
+            uint64_t lod_history_logical_view_identity = 0u;
+            uint64_t lod_history_advances = 0u;
+            uint32_t lod_history_count = 0u;
+        };
+
+        /// Stable main-view observation inputs used for the single per-frame
+        /// LOD/hysteresis decision. Shadow prepass and color pass share this
+        /// decision through the per-camera history marker.
+        struct ObserverLodContext
+        {
+            bool valid = false;
+            EntityID camera_entity{};
+            uint64_t outer_epoch = 0u;
+            uint64_t view_identity = 0u;
+            uint64_t logical_view_identity = 0u;
+            uint32_t viewport_width = 0u;
+            uint32_t viewport_height = 0u;
+            glm::mat4 view_projection{1.0f};
+            scene::impostor::ImpostorBillboardCamera camera;
         };
 
         struct BatchState
@@ -143,9 +169,27 @@ namespace hgl::ecs
             uint64_t demand_shared_id = 0u;
             uint64_t demand_source_key = 0u;
             uint32_t demand_layer_count = 0u;
+            /// Separate immutable-channel ticket for light-direction shadow gaps.
+            uint64_t demand_shadow_ticket = 0u;
+            uint64_t demand_shadow_shared_id = 0u;
+            uint64_t demand_shadow_source_key = 0u;
+            uint32_t demand_shadow_layer_count = 0u;
             /// 每相机独立迟滞状态（最多缓存 8 个相机）；工作副本在 states/id_states。
             ManagedArray<CameraLodState> camera_lod_states;
             EntityID active_camera_entity{};
+            bool lod_history_valid = false;
+            uint64_t lod_history_outer_epoch = 0u;
+            uint64_t lod_history_view_identity = 0u;
+            uint64_t lod_history_logical_view_identity = 0u;
+            uint64_t lod_history_advances = 0u;
+            uint32_t lod_history_count = 0u;
+            /// Shadow-slot decision provenance: slots are only consumable by the
+            /// exact same outer observer generation that produced them.
+            bool shadow_decision_valid = false;
+            uint64_t shadow_decision_outer_epoch = 0u;
+            uint64_t shadow_decision_view_identity = 0u;
+            uint64_t shadow_decision_logical_view_identity = 0u;
+            uint32_t shadow_decision_count = 0u;
         };
 
         BatchState *FindState(const EntityID entity) const;
@@ -157,6 +201,16 @@ namespace hgl::ecs
         void SwitchCameraLodState(BatchState &state, EntityID camera_entity);
         bool RecreateBillboard(BatchState &state, scene::GraphicsContext *graphics,
                                InstanceRenderPipeline *pipeline, uint32_t needed);
+        bool EvaluateObserverLod(BatchState &state,
+                                 const GPUInstancedModelBatchComponent &batch,
+                                 uint32_t count,
+                                 const math::Matrix4f *matrices,
+                                 scene::GraphicsContext *graphics,
+                                 InstanceRenderPipeline *pipeline,
+                                 const ObserverLodContext &lod_ctx,
+                                 ValueArray<math::Matrix4f> *out_model_matrices,
+                                 ValueArray<math::Vector4f> *out_model_colors,
+                                 bool &out_shadow_unsupported);
 
         ManagedArray<BatchState> states_;
         uint64_t demand_producer_domain_ = 0u;

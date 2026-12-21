@@ -380,30 +380,39 @@ namespace hgl::ecs
 
     void ImpostorBillboardBatch::DestroyShadowView()
     {
-        if (has_shadow_view_ && shadow_view_.batch_index != UINT32_MAX)
+        for (uint32_t s = 0u; s < kShadowSlotCount; ++s)
         {
-            if (pipeline_)
+            ShadowSlot &slot = shadow_slots_[s];
+            if (slot.view.batch_index != UINT32_MAX)
             {
-                pipeline_->SetBatchEnabled(shadow_view_.batch_index, false);
-                pipeline_->SetBatchShadowProjectionOnly(shadow_view_.batch_index, false);
-                pipeline_->SetBatchImpostorShadow(shadow_view_.batch_index, false);
-                pipeline_->SetBatchCoverage(shadow_view_.batch_index, InstanceRenderPipeline::InstanceCoverageMode::Opaque);
-                pipeline_->ClearBatchTextureArray(shadow_view_.batch_index);
-                if (!pipeline_->DestroyBatch(shadow_view_.batch_index))
-                    MLogWarningF(ECSImpostorBillboard, "Impostor Billboard 阴影批次 %u 销毁失败", shadow_view_.batch_index);
+                if (pipeline_)
+                {
+                    pipeline_->SetBatchEnabled(slot.view.batch_index, false);
+                    pipeline_->SetBatchShadowProjectionOnly(slot.view.batch_index, false);
+                    pipeline_->SetBatchImpostorShadow(slot.view.batch_index, false);
+                    pipeline_->SetBatchCoverage(slot.view.batch_index, InstanceRenderPipeline::InstanceCoverageMode::Opaque);
+                    pipeline_->ClearBatchTextureArray(slot.view.batch_index);
+                    if (!pipeline_->DestroyBatch(slot.view.batch_index))
+                        MLogWarningF(ECSImpostorBillboard, "Impostor Billboard 阴影批次 %u 销毁失败", slot.view.batch_index);
+                }
             }
+            slot.view = ViewSlot();
+            slot.view.batch_index = UINT32_MAX;
+            slot.states.Clear();
         }
-        shadow_view_ = ViewSlot();
-        shadow_view_.batch_index = UINT32_MAX;
-        has_shadow_view_ = false;
-        shadow_states_.Clear();
+        cast_shadow_ = false;
+        active_shadow_slot_ = 0u;
     }
 
-    bool ImpostorBillboardBatch::BindShadowResources(const SnapshotResourceSet &resources)
+    bool ImpostorBillboardBatch::BindShadowResources(const uint32_t shadow_slot,
+                                                      const SnapshotResourceSet &resources)
     {
-        if (!has_shadow_view_ || shadow_view_.batch_index == UINT32_MAX)
+        if (shadow_slot >= kShadowSlotCount)
             return false;
-        const uint32_t batch_index = shadow_view_.batch_index;
+        ShadowSlot &slot = shadow_slots_[shadow_slot];
+        if (slot.view.batch_index == UINT32_MAX)
+            return false;
+        const uint32_t batch_index = slot.view.batch_index;
         return pipeline_->SetBatchTextureArray(batch_index, resources.shaded)
             && pipeline_->SetBatchCoverage(batch_index, InstanceRenderPipeline::InstanceCoverageMode::AlphaTest)
             && pipeline_->SetBatchShadowReceive(batch_index, false)
@@ -411,45 +420,64 @@ namespace hgl::ecs
             && pipeline_->SetBatchShadowProjectionOnly(batch_index, true);
     }
 
-    bool ImpostorBillboardBatch::EnsureShadowView()
+    bool ImpostorBillboardBatch::EnsureShadowView(const uint32_t shadow_slot)
     {
-        if (has_shadow_view_ && shadow_view_.batch_index != UINT32_MAX)
+        if (shadow_slot >= kShadowSlotCount)
+            return false;
+        ShadowSlot &slot = shadow_slots_[shadow_slot];
+        if (slot.view.batch_index != UINT32_MAX)
             return true;
         if (!pipeline_ || views_.IsEmpty() || !resources_.shaded.IsValid())
             return false;
         AnsiString name("ImpostorShadow");
         if (!debug_name_.IsEmpty())
+        {
             name = debug_name_ + ".Shadow";
+            if (shadow_slot != 0u)
+                name += AnsiString::numberOf(static_cast<int>(shadow_slot));
+        }
         const uint32_t batch_index = pipeline_->CreateBatch(MakeBatchConfig(), capacity_, name.c_str(), false,
                                                             InstancePrimitiveType::Square);
         if (batch_index == UINT32_MAX)
             return false;
-        shadow_view_.batch_index = batch_index;
-        has_shadow_view_ = true;
-        if (!BindShadowResources(resources_))
+        auto fail_slot = [&]() -> bool
         {
-            DestroyShadowView();
+            if (pipeline_ && slot.view.batch_index != UINT32_MAX)
+            {
+                pipeline_->SetBatchEnabled(slot.view.batch_index, false);
+                pipeline_->SetBatchShadowProjectionOnly(slot.view.batch_index, false);
+                pipeline_->SetBatchImpostorShadow(slot.view.batch_index, false);
+                pipeline_->SetBatchCoverage(slot.view.batch_index, InstanceRenderPipeline::InstanceCoverageMode::Opaque);
+                pipeline_->ClearBatchTextureArray(slot.view.batch_index);
+                if (!pipeline_->DestroyBatch(slot.view.batch_index))
+                    MLogWarningF(ECSImpostorBillboard, "Impostor Billboard 阴影批次 %u 销毁失败",
+                                 slot.view.batch_index);
+            }
+            slot.view = ViewSlot();
+            slot.view.batch_index = UINT32_MAX;
+            slot.states.Clear();
             return false;
-        }
+        };
+        slot.view.batch_index = batch_index;
+        if (!BindShadowResources(shadow_slot, resources_))
+            return fail_slot();
         const int count = instances_.GetCount();
         ssbo::InstanceTransformRow hidden;
         hidden.scale[0] = hidden.scale[1] = hidden.scale[2] = 0.0f;
         for (int i = 0; i < count; ++i)
         {
             if (pipeline_->AddBatchInstance(batch_index, hidden) != static_cast<uint32_t>(i))
-            {
-                DestroyShadowView();
-                return false;
-            }
+                return fail_slot();
         }
-        shadow_states_.Resize(static_cast<int>(capacity_));
+        slot.states.Resize(static_cast<int>(capacity_));
         for (int i = 0; i < static_cast<int>(capacity_); ++i)
         {
-            shadow_states_.GetData()[i] = InstanceState();
-            shadow_states_.GetData()[i].model_to_world = glm::mat4(1.0f);
+            slot.states.GetData()[i] = InstanceState();
+            slot.states.GetData()[i].model_to_world = glm::mat4(1.0f);
         }
         // 阴影批次只由 shadow pass 消费，颜色 pass 因 shadow_projection_only 跳过。
-        pipeline_->SetBatchEnabled(batch_index, true);
+        slot.view.has_camera = false;
+        pipeline_->SetBatchEnabled(batch_index, false);
         return true;
     }
 
@@ -496,13 +524,17 @@ namespace hgl::ecs
             }
         }
 
-        if (has_shadow_view_ && shadow_view_.batch_index != UINT32_MAX
-         && pipeline_->AddBatchInstance(shadow_view_.batch_index, hidden) != index)
+        for (uint32_t s = 0u; s < kShadowSlotCount; ++s)
         {
-            MLogErrorF(ECSImpostorBillboard, "Impostor Billboard 阴影视图实例索引错位：pipeline=%u local=%u",
-                       index, index);
-            last_reason_ = ImpostorStatusReason::GpuFailed;
-            return UINT32_MAX;
+            ShadowSlot &shadow_slot = shadow_slots_[s];
+            if (shadow_slot.view.batch_index != UINT32_MAX
+             && pipeline_->AddBatchInstance(shadow_slot.view.batch_index, hidden) != index)
+            {
+                MLogErrorF(ECSImpostorBillboard, "Impostor Billboard 阴影视图实例索引错位：pipeline=%u local=%u",
+                           index, index);
+                last_reason_ = ImpostorStatusReason::GpuFailed;
+                return UINT32_MAX;
+            }
         }
 
         InstanceDesc desc;
@@ -510,12 +542,15 @@ namespace hgl::ecs
         desc.outside_policy = policy;
         desc.crossfade_alpha = 1.0f;
         instances_.Add(desc);
-        if (has_shadow_view_)
+        for (uint32_t s = 0u; s < kShadowSlotCount; ++s)
         {
-            if (shadow_states_.GetCount() <= static_cast<int>(index))
-                shadow_states_.Resize(static_cast<int>(capacity_));
-            shadow_states_.GetData()[index] = InstanceState();
-            shadow_states_.GetData()[index].model_to_world = model_to_world;
+            ShadowSlot &shadow_slot = shadow_slots_[s];
+            if (shadow_slot.view.batch_index == UINT32_MAX)
+                continue;
+            if (shadow_slot.states.GetCount() <= static_cast<int>(index))
+                shadow_slot.states.Resize(static_cast<int>(capacity_));
+            shadow_slot.states.GetData()[index] = InstanceState();
+            shadow_slot.states.GetData()[index].model_to_world = model_to_world;
         }
         const int view_count = views_.GetCount();
         for (int v = 0; v < view_count; ++v)
@@ -583,43 +618,87 @@ namespace hgl::ecs
         return instances_.GetData()[index].shadow_enabled;
     }
 
-    const ImpostorBillboardBatch::InstanceState *ImpostorBillboardBatch::GetShadowInstanceState(const uint32_t index) const
+    const ImpostorBillboardBatch::InstanceState *ImpostorBillboardBatch::GetShadowInstanceState(
+        const uint32_t shadow_slot, const uint32_t index) const
     {
-        if (index >= static_cast<uint32_t>(shadow_states_.GetCount()))
+        if (shadow_slot >= kShadowSlotCount)
             return nullptr;
-        return &shadow_states_.GetData()[index];
+        const ShadowSlot &slot = shadow_slots_[shadow_slot];
+        if (index >= static_cast<uint32_t>(slot.states.GetCount()))
+            return nullptr;
+        return &slot.states.GetData()[index];
+    }
+
+    const ImpostorBillboardBatch::InstanceState *ImpostorBillboardBatch::GetShadowInstanceState(
+        const uint32_t index) const
+    {
+        return GetShadowInstanceState(0u, index);
+    }
+
+    uint32_t ImpostorBillboardBatch::GetShadowBatchIndex(const uint32_t shadow_slot) const
+    {
+        if (shadow_slot >= kShadowSlotCount)
+            return UINT32_MAX;
+        return shadow_slots_[shadow_slot].view.batch_index;
     }
 
     uint32_t ImpostorBillboardBatch::GetShadowBatchIndex() const
     {
-        return has_shadow_view_ ? shadow_view_.batch_index : UINT32_MAX;
+        return GetShadowBatchIndex(0u);
+    }
+
+    bool ImpostorBillboardBatch::SetShadowViewEnabled(const uint32_t shadow_slot, const bool enabled)
+    {
+        if (!pipeline_ || shadow_slot >= kShadowSlotCount)
+            return false;
+        const uint32_t batch_index = shadow_slots_[shadow_slot].view.batch_index;
+        if (batch_index == UINT32_MAX)
+            return false;
+        pipeline_->SetBatchEnabled(batch_index, enabled);
+        return true;
     }
 
     void ImpostorBillboardBatch::SetShadowViewEnabled(const bool enabled)
     {
-        if (pipeline_ && has_shadow_view_ && shadow_view_.batch_index != UINT32_MAX)
-            pipeline_->SetBatchEnabled(shadow_view_.batch_index, enabled);
+        (void)SetShadowViewEnabled(0u, enabled);
     }
 
-    bool ImpostorBillboardBatch::UpdateShadowForCamera(const ImpostorBillboardCamera &light_camera)
+    bool ImpostorBillboardBatch::SetActiveShadowSlot(const uint32_t shadow_slot)
     {
-        if (!GetCastShadow())
+        if (!cast_shadow_ || shadow_slot >= kShadowSlotCount)
             return false;
-        if (!EnsureShadowView())
+        if (!EnsureShadowView(shadow_slot))
+            return false;
+        active_shadow_slot_ = shadow_slot;
+        for (uint32_t s = 0u; s < kShadowSlotCount; ++s)
+        {
+            const uint32_t batch_index = shadow_slots_[s].view.batch_index;
+            if (batch_index != UINT32_MAX && pipeline_)
+                pipeline_->SetBatchEnabled(batch_index, s == active_shadow_slot_);
+        }
+        return true;
+    }
+
+    bool ImpostorBillboardBatch::UpdateShadowForCamera(const uint32_t shadow_slot,
+                                                       const ImpostorBillboardCamera &light_camera)
+    {
+        if (!GetCastShadow() || shadow_slot >= kShadowSlotCount)
+            return false;
+        if (!EnsureShadowView(shadow_slot))
         {
             last_reason_ = ImpostorStatusReason::GpuFailed;
             return false;
         }
-        ViewSlot &slot = shadow_view_;
-        slot.camera = light_camera;
-        slot.has_camera = true;
+        ShadowSlot &slot = shadow_slots_[shadow_slot];
+        slot.view.camera = light_camera;
+        slot.view.has_camera = true;
         bool all_rows_updated = true;
         ImpostorStatusReason first_instance_reason = ImpostorStatusReason::None;
         const int count = instances_.GetCount();
         for (int i = 0; i < count; ++i)
         {
             const InstanceDesc &desc = instances_.GetData()[i];
-            InstanceState &state = shadow_states_.GetData()[i];
+            InstanceState &state = slot.states.GetData()[i];
             state = InstanceState();
             state.model_to_world = desc.model_to_world;
             state.outside_policy = desc.outside_policy;
@@ -655,11 +734,16 @@ namespace hgl::ecs
                 row.scale[0] = row.scale[1] = row.scale[2] = 0.0f;
             }
             state.fallback_to_model = !drawn;
-            if (!pipeline_->SetBatchInstance(slot.batch_index, static_cast<uint32_t>(i), row))
+            if (!pipeline_->SetBatchInstance(slot.view.batch_index, static_cast<uint32_t>(i), row))
                 all_rows_updated = false;
         }
         last_reason_ = first_instance_reason;
         return all_rows_updated;
+    }
+
+    bool ImpostorBillboardBatch::UpdateShadowForCamera(const ImpostorBillboardCamera &light_camera)
+    {
+        return UpdateShadowForCamera(0u, light_camera);
     }
 
     bool ImpostorBillboardBatch::RefreshCoverageMode()
@@ -937,14 +1021,25 @@ namespace hgl::ecs
                 break;
             }
         }
-        if (applied && has_shadow_view_ && !BindShadowResources(new_resources))
-            applied = false;
+        if (applied)
+        {
+            for (uint32_t s = 0u; s < kShadowSlotCount; ++s)
+            {
+                if (shadow_slots_[s].view.batch_index != UINT32_MAX
+                 && !BindShadowResources(s, new_resources))
+                {
+                    applied = false;
+                    break;
+                }
+            }
+        }
         if (!applied)
         {
             for (int v = 0; v < views_.GetCount(); ++v)
                 ApplyResourceSetToBatch(views_.GetData()[v].batch_index, resources_);
-            if (has_shadow_view_)
-                BindShadowResources(resources_);
+            for (uint32_t s = 0u; s < kShadowSlotCount; ++s)
+                if (shadow_slots_[s].view.batch_index != UINT32_MAX)
+                    BindShadowResources(s, resources_);
             RetireResourceSet(new_resources);
             last_reason_ = ImpostorStatusReason::GpuFailed;
             if (out_reason) *out_reason = last_reason_;
@@ -983,23 +1078,26 @@ namespace hgl::ecs
                 views_.GetData()[v].has_camera = false;
             }
         }
-        if (has_shadow_view_)
+        for (uint32_t s = 0u; s < kShadowSlotCount; ++s)
         {
-            const bool had_shadow_camera = shadow_view_.has_camera;
-            const ImpostorBillboardCamera shadow_camera = shadow_view_.camera;
+            ShadowSlot &shadow = shadow_slots_[s];
+            if (shadow.view.batch_index == UINT32_MAX)
+                continue;
+            const bool had_shadow_camera = shadow.view.has_camera;
+            const ImpostorBillboardCamera shadow_camera = shadow.view.camera;
             ssbo::InstanceTransformRow hidden;
             hidden.scale[0] = hidden.scale[1] = hidden.scale[2] = 0.0f;
             const int count = instances_.GetCount();
             for (int i = 0; i < count; ++i)
             {
-                if (!pipeline_->SetBatchInstance(shadow_view_.batch_index, static_cast<uint32_t>(i), hidden))
+                if (!pipeline_->SetBatchInstance(shadow.view.batch_index, static_cast<uint32_t>(i), hidden))
                     last_reason_ = ImpostorStatusReason::GpuFailed;
-                shadow_states_.GetData()[i] = InstanceState();
-                shadow_states_.GetData()[i].model_to_world = instances_.GetData()[i].model_to_world;
+                shadow.states.GetData()[i] = InstanceState();
+                shadow.states.GetData()[i].model_to_world = instances_.GetData()[i].model_to_world;
             }
-            shadow_view_.has_camera = false;
+            shadow.view.has_camera = false;
             if (had_shadow_camera && GetCastShadow())
-                UpdateShadowForCamera(shadow_camera);
+                UpdateShadowForCamera(s, shadow_camera);
         }
         if (out_reason) *out_reason = last_reason_;
         return true;
@@ -1023,28 +1121,40 @@ namespace hgl::ecs
             return !enabled;
         if (!enabled)
         {
-            if (has_shadow_view_ && shadow_view_.batch_index != UINT32_MAX)
+            cast_shadow_ = false;
+            for (uint32_t s = 0u; s < kShadowSlotCount; ++s)
             {
-                pipeline_->SetBatchEnabled(shadow_view_.batch_index, false);
-                pipeline_->SetBatchImpostorShadow(shadow_view_.batch_index, false);
+                const uint32_t batch_index = shadow_slots_[s].view.batch_index;
+                if (batch_index != UINT32_MAX)
+                {
+                    pipeline_->SetBatchEnabled(batch_index, false);
+                    pipeline_->SetBatchImpostorShadow(batch_index, false);
+                }
             }
             last_reason_ = ImpostorStatusReason::None;
             return true;
         }
-        if (!EnsureShadowView())
+        if (active_shadow_slot_ >= kShadowSlotCount)
+            active_shadow_slot_ = 0u;
+        if (!EnsureShadowView(active_shadow_slot_))
             return false;
-        if (!pipeline_->SetBatchImpostorShadow(shadow_view_.batch_index, true))
+        if (!BindShadowResources(active_shadow_slot_, resources_))
             return false;
-        pipeline_->SetBatchEnabled(shadow_view_.batch_index, true);
+        cast_shadow_ = true;
+        if (!SetActiveShadowSlot(active_shadow_slot_))
+            return false;
         last_reason_ = ImpostorStatusReason::None;
         return true;
     }
 
     bool ImpostorBillboardBatch::GetCastShadow() const
     {
-        if (!pipeline_ || !has_shadow_view_ || shadow_view_.batch_index == UINT32_MAX)
+        if (!pipeline_ || !cast_shadow_ || active_shadow_slot_ >= kShadowSlotCount)
             return false;
-        return pipeline_->GetBatchImpostorShadow(shadow_view_.batch_index);
+        const uint32_t batch_index = shadow_slots_[active_shadow_slot_].view.batch_index;
+        if (batch_index == UINT32_MAX)
+            return false;
+        return pipeline_->GetBatchImpostorShadow(batch_index);
     }
 
     void ImpostorBillboardBatch::SetMissingViewPolicy(const ImpostorMissingViewPolicy policy,

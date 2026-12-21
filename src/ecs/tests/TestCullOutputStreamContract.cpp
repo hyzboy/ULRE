@@ -428,6 +428,73 @@ int main()
         if (!Check(short_streams,
                 "model batch output planner rejects each short output stream without partial reservation"))
             return 1;
+        // I42-H2: exact instance-count/command boundaries and cumulative batches.
+        hgl::ecs::ModelBatchOutputEnvelope large{};
+        large.max_instance_rows = 400000u;
+        large.max_l2w_rows = 400000u;
+        large.max_material_rows = 400000u;
+        large.max_custom_rows = 400000u;
+        large.max_decision_rows = 200000u;
+        large.max_proxy_rows = 200000u;
+        hgl::ecs::ModelBatchOutputUsage b65535{};
+        hgl::ecs::ModelBatchOutputUsage b65536{};
+        hgl::ecs::ModelBatchOutputUsage b65537{};
+        hgl::ecs::ModelBatchOutputUsage forest_usage{};
+        const auto r65535 = hgl::ecs::PlanModelBatchOutput(65535u, 1u, large, b65535);
+        const auto r65536 = hgl::ecs::PlanModelBatchOutput(65536u, 1u, large, b65536);
+        const auto r65537 = hgl::ecs::PlanModelBatchOutput(65537u, 1u, large, b65537);
+        const auto rforest = hgl::ecs::PlanModelBatchOutput(1024u, 4u, large, forest_usage);
+        const auto rone = hgl::ecs::PlanModelBatchOutput(1u, 1u, large, forest_usage);
+        const auto rzero = hgl::ecs::PlanModelBatchOutput(0u, 1u, large, forest_usage);
+        hgl::ecs::ModelBatchOutputEnvelope default_env{};
+        hgl::ecs::ModelBatchOutputUsage parts_usage{};
+        const auto rparts_exact = hgl::ecs::PlanModelBatchOutput(1024u, 40u, default_env, parts_usage);
+        const auto rparts_over = hgl::ecs::PlanModelBatchOutput(1024u, 41u, default_env, parts_usage);
+        const uint64_t parts_rows_after_exact = parts_usage.instance_rows;
+        hgl::ecs::ModelBatchOutputEnvelope cumulative = large;
+        cumulative.max_instance_rows = 50000u;
+        cumulative.max_l2w_rows = 50000u;
+        cumulative.max_material_rows = 50000u;
+        cumulative.max_custom_rows = 50000u;
+        cumulative.max_decision_rows = 50000u;
+        cumulative.max_proxy_rows = 50000u;
+        hgl::ecs::ModelBatchOutputUsage cum_usage{};
+        const auto cum_a = hgl::ecs::PlanModelBatchOutput(40960u, 1u, cumulative, cum_usage);
+        const auto cum_b = hgl::ecs::PlanModelBatchOutput(40960u, 1u, cumulative, cum_usage);
+        const uint64_t cum_rows_before_reject = cum_usage.instance_rows;
+        const auto cum_c = hgl::ecs::PlanModelBatchOutput(9040u, 1u, cumulative, cum_usage);
+        if (!Check(r65535.result == hgl::ecs::ModelBatchReserveResult::Ok
+                && r65535.segment_count == 1u && r65535.rows_per_segment == 65535u
+                && r65536.result == hgl::ecs::ModelBatchReserveResult::Ok
+                && r65536.segment_count == 2u && r65536.rows_per_segment == 65535u
+                && r65537.result == hgl::ecs::ModelBatchReserveResult::CapacityExceeded
+                && b65537.instance_rows == 0u
+                && rforest.result == hgl::ecs::ModelBatchReserveResult::Ok
+                && rforest.model_row_count == 4096u
+                && rone.result == hgl::ecs::ModelBatchReserveResult::Ok
+                && rzero.result == hgl::ecs::ModelBatchReserveResult::CapacityExceeded
+                && rparts_exact.result == hgl::ecs::ModelBatchReserveResult::Ok
+                && rparts_exact.model_row_count == 40960u
+                && rparts_over.result == hgl::ecs::ModelBatchReserveResult::CapacityExceeded
+                && parts_usage.instance_rows == parts_rows_after_exact
+                && forest_usage.instance_rows == 4097u
+                && cum_a.result == hgl::ecs::ModelBatchReserveResult::Ok
+                && cum_b.result == hgl::ecs::ModelBatchReserveResult::CapacityExceeded
+                && cum_usage.instance_rows == cum_rows_before_reject
+                && cum_c.result == hgl::ecs::ModelBatchReserveResult::Ok
+                && cum_usage.instance_rows == 50000u,
+                   "I42-H2 covers zero/one/forest, 65535/65536/65537, multi-part and cumulative batch boundaries"))
+        {
+            GLogInfo("[TestCullOutputStreamContract] I42-H2 boundaries "
+                     "65535(seg=%u,rows=%u) 65536(seg=%u,rows=%u) 65537=%u forest_rows=%llu "
+                     "parts_over=%u cum_rows=%llu",
+                     r65535.segment_count, r65535.rows_per_segment,
+                     r65536.segment_count, r65536.rows_per_segment,
+                     static_cast<uint32_t>(r65537.result),
+                     (unsigned long long)rforest.model_row_count,
+                     static_cast<uint32_t>(rparts_over.result),
+                     (unsigned long long)cum_usage.instance_rows);
+        }
         GLogInfo("[TestCullOutputStreamContract] model batch output planner checks passed");
     }
 
@@ -660,6 +727,19 @@ int main()
                 == snapshot.logical_view_identity;
         if (!Check(owner_ok && layer_reset_ok,
                 "shadow observation owner requires matching outer epoch/view/owner/cascade; nested route keeps inherited observer snapshot and clears owner"))
+            return 1;
+        const uint64_t owner_id = ComputeShadowObservationOwnerIdentity(snapshot.observer_identity);
+        const uint64_t owner_id_repeat = ComputeShadowObservationOwnerIdentity(snapshot.observer_identity);
+        const uint64_t owner_id_index = ComputeShadowObservationOwnerIdentity(41u + 1u);
+        const uint64_t owner_id_generation = ComputeShadowObservationOwnerIdentity(
+            (snapshot.observer_identity & 0xffffffffull) | (2ull << 32u));
+        const bool stable_owner_id_ok = owner_id != 0u
+            && owner_id == owner_id_repeat
+            && owner_id != owner_id_index
+            && owner_id != owner_id_generation
+            && ComputeShadowObservationOwnerIdentity(0u) == 0u;
+        if (!Check(stable_owner_id_ok,
+                "shadow owner identity binds stable observer entity index and generation"))
             return 1;
         GLogInfo("[TestCullOutputStreamContract] F1 observer authority and shadow owner validation passed");
     }

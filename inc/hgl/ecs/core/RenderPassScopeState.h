@@ -2,6 +2,7 @@
 
 #include<glm/glm.hpp>
 #include<cstdint>
+#include<hgl/util/hash/FNV1a.h>
 
 namespace hgl::ecs
 {
@@ -63,6 +64,20 @@ namespace hgl::ecs
      * 原点只能经 `SetShadowOrigin()` 在已知参考相机后设置 ⇒ `HasShadowOrigin()` 为假时
      * `ShadowOrigin()` 无意义，消费方必须先用 `HasShadowOrigin()` 判定。
      */
+    /// Stable owner identity for a CSM/shadow consumer bound to one observer
+    /// entity identity (EntityID index in low 32 bits, generation in high 32).
+    inline uint64_t ComputeShadowObservationOwnerIdentity(uint64_t observer_identity) noexcept
+    {
+        if (observer_identity == 0u)
+            return 0u;
+        hgl::hash::FNV1aHasher64 hasher;
+        hasher << uint64_t(0x534841444F42534Full)
+               << (observer_identity & 0xffffffffull)
+               << (observer_identity >> 32u);
+        const uint64_t identity = static_cast<uint64_t>(hasher);
+        return identity != 0u ? identity : 1u;
+    }
+
     inline bool IsShadowObservationOwnerCompatible(
         const ObserverViewSnapshot &snapshot,
         const ShadowObservationOwner &owner)

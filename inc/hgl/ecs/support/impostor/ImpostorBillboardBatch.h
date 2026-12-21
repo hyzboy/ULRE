@@ -102,12 +102,23 @@ namespace hgl::ecs
         /// Select whether an instance contributes to the light-direction shadow view.
         bool SetInstanceShadowEnabled(uint32_t index, bool enabled);
         bool IsInstanceShadowEnabled(uint32_t index) const;
+        /// Per-cascade light-direction shadow slots (0..3). Each cascade owns its
+        /// own shadow-only pipeline batch/rows/indirect commands so one cascade's
+        /// selection cannot overwrite another cascade's in-flight shadow data.
+        static constexpr uint32_t kShadowSlotCount = 4u;
+        bool UpdateShadowForCamera(uint32_t shadow_slot,
+                                   const scene::impostor::ImpostorBillboardCamera &light_camera);
+        bool SetActiveShadowSlot(uint32_t shadow_slot);
+        uint32_t GetActiveShadowSlot() const { return active_shadow_slot_; }
         /// Rebuild the shadow-only rows for a light/cascade camera direction.
         /// Instances whose light-direction view is missing hide their shadow row and
         /// expose fallback_to_model in GetShadowInstanceState(); no stale row remains.
         bool UpdateShadowForCamera(const scene::impostor::ImpostorBillboardCamera &light_camera);
+        const InstanceState *GetShadowInstanceState(uint32_t shadow_slot, uint32_t index) const;
         const InstanceState *GetShadowInstanceState(uint32_t index) const;
+        uint32_t GetShadowBatchIndex(uint32_t shadow_slot) const;
         uint32_t GetShadowBatchIndex() const;
+        bool SetShadowViewEnabled(uint32_t shadow_slot, bool enabled);
         void SetShadowViewEnabled(bool enabled);
         void SetMissingViewPolicy(scene::impostor::ImpostorMissingViewPolicy policy,
                                   float max_angle_deg = 35.0f);
@@ -143,6 +154,12 @@ namespace hgl::ecs
             bool pbr = false;
         };
 
+        struct ShadowSlot
+        {
+            ViewSlot view;
+            ValueArray<InstanceState> states;
+        };
+
         bool AcquireSnapshotResources(const SharedPtr<scene::impostor::ImpostorSnapshot> &snapshot,
                                       SnapshotResourceSet &out,
                                       scene::impostor::ImpostorStatusReason *out_reason);
@@ -152,8 +169,8 @@ namespace hgl::ecs
         bool UpdateViewInternal(uint32_t view_index,
                                 const scene::impostor::ImpostorBillboardCamera &camera);
         bool RefreshCoverageMode();
-        bool EnsureShadowView();
-        bool BindShadowResources(const SnapshotResourceSet &resources);
+        bool EnsureShadowView(uint32_t shadow_slot);
+        bool BindShadowResources(uint32_t shadow_slot, const SnapshotResourceSet &resources);
         void DestroyShadowView();
         void ReleaseResources();
 
@@ -171,9 +188,9 @@ namespace hgl::ecs
             scene::impostor::ImpostorStatusReason::None;
         ValueArray<InstanceDesc> instances_;
         ValueArray<ViewSlot> views_;
-        ViewSlot shadow_view_;
-        bool has_shadow_view_ = false;
-        ValueArray<InstanceState> shadow_states_;
+        ShadowSlot shadow_slots_[kShadowSlotCount];
+        bool cast_shadow_ = false;
+        uint32_t active_shadow_slot_ = 0u;
         AnsiString debug_name_;
         // 布局：[view_index * capacity_ + instance_index]
         ValueArray<InstanceState> view_states_;

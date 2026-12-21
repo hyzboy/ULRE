@@ -793,7 +793,8 @@ namespace hgl::ecs
         const uint64_t observer_identity = static_cast<uint64_t>(observer_id.index)
             | (static_cast<uint64_t>(observer_id.generation) << 32u);
         const VkExtent2D extent = target->GetExtent();
-        if (observer_identity == 0u || extent.width == 0u || extent.height == 0u)
+        if (!observer_id.IsValid() || observer_identity == 0u
+         || extent.width == 0u || extent.height == 0u)
             return;
 
         const uint64_t target_identity = static_cast<uint64_t>(
@@ -869,13 +870,38 @@ namespace hgl::ecs
                 {
                     if (shadow->IsMainLightShadowEnabled())
                     {
-                        if (auto cam_sys = context->GetSystem<CameraSystem>())
+                        // Resolve the observer camera from the frozen stable
+                        // entity identity. Nested passes must not borrow a
+                        // "last active" camera or let main-camera claiming
+                        // change which view owns this CSM prepass.
+                        CameraComponent *main_cam = nullptr;
+                        if (observer_view_snapshot_.valid && observer_view_snapshot_.observer_identity != 0u)
                         {
-                            if (auto *main_cam = cam_sys->GetMainCameraComponent())
+                            const EntityID observer_id(
+                                static_cast<uint32_t>(observer_view_snapshot_.observer_identity & 0xffffffffull),
+                                static_cast<uint32_t>(observer_view_snapshot_.observer_identity >> 32u));
+                            if (observer_id.IsValid())
                             {
-                                shadow->RenderMainLightShadowPass(main_cam, deltaTime);
+                                const void *world_identity = context->RenderData().GetWorldIdentity();
+                                CameraComponent *candidate = context->GetCameraByEntity(observer_id);
+                                if (candidate && candidate->GetOwnerID() == observer_id
+                                 && (candidate->world_owner == nullptr
+                                  || candidate->world_owner == world_identity))
+                                    main_cam = candidate;
                             }
                         }
+                        if (!main_cam)
+                        {
+                            // Manual prepass callers (e.g. offscreen card gates) may
+                            // run the workflow outside the frozen outer frame. The
+                            // ordinary shadow map still renders with original
+                            // models; MainLightShadowSystem keeps proxy ownership
+                            // invalid because no frozen observer snapshot exists.
+                            if (auto cam_sys = context->GetSystem<CameraSystem>())
+                                main_cam = cam_sys->GetMainCameraComponent();
+                        }
+                        if (main_cam)
+                            shadow->RenderMainLightShadowPass(main_cam, deltaTime);
                     }
                 }
                 break;

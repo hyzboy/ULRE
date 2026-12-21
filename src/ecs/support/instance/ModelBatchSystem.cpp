@@ -93,16 +93,26 @@ namespace hgl::ecs
 
     void ModelBatchBuildSystem::UnsubscribeAutoDemand(BatchState &state)
     {
-        if (state.demand_subscription_ticket != 0u && context)
+        if (context)
             if (auto *gc = context->Environment().GetGraphicsContext())
                 if (auto *coord = gc->PeekImpostorDemandCoordinator())
-                    coord->Unsubscribe(state.demand_producer_domain,
-                                      state.demand_subscription_ticket);
+                {
+                    if (state.demand_subscription_ticket != 0u)
+                        coord->Unsubscribe(state.demand_producer_domain,
+                                           state.demand_subscription_ticket);
+                    if (state.demand_shadow_ticket != 0u)
+                        coord->Unsubscribe(state.demand_producer_domain,
+                                           state.demand_shadow_ticket);
+                }
         state.demand_producer_domain = 0u;
         state.demand_subscription_ticket = 0u;
         state.demand_shared_id = 0u;
         state.demand_source_key = 0u;
         state.demand_layer_count = 0u;
+        state.demand_shadow_ticket = 0u;
+        state.demand_shadow_shared_id = 0u;
+        state.demand_shadow_source_key = 0u;
+        state.demand_shadow_layer_count = 0u;
     }
 
     void ModelBatchBuildSystem::DestroyState(BatchState &state)
@@ -148,6 +158,17 @@ namespace hgl::ecs
     {
         state.camera_lod_states.Clear();
         state.active_camera_entity = EntityID::Invalid();
+        state.lod_history_valid = false;
+        state.lod_history_outer_epoch = 0u;
+        state.lod_history_view_identity = 0u;
+        state.lod_history_logical_view_identity = 0u;
+        state.lod_history_advances = 0u;
+        state.lod_history_count = 0u;
+        state.shadow_decision_valid = false;
+        state.shadow_decision_outer_epoch = 0u;
+        state.shadow_decision_view_identity = 0u;
+        state.shadow_decision_logical_view_identity = 0u;
+        state.shadow_decision_count = 0u;
     }
 
     void ModelBatchBuildSystem::SwitchCameraLodState(BatchState &state, const EntityID camera_entity)
@@ -191,6 +212,12 @@ namespace hgl::ecs
             copy_id_map(state.id_states, current->id_states);
             current->stable_id_mode = state.stable_id_mode;
             current->state_count = state.state_count;
+            current->lod_history_valid = state.lod_history_valid;
+            current->lod_history_outer_epoch = state.lod_history_outer_epoch;
+            current->lod_history_view_identity = state.lod_history_view_identity;
+            current->lod_history_logical_view_identity = state.lod_history_logical_view_identity;
+            current->lod_history_advances = state.lod_history_advances;
+            current->lod_history_count = state.lod_history_count;
         }
         if (CameraLodState *next = find_entry(camera_entity))
         {
@@ -198,6 +225,12 @@ namespace hgl::ecs
             copy_id_map(next->id_states, state.id_states);
             state.stable_id_mode = next->stable_id_mode;
             state.state_count = next->state_count;
+            state.lod_history_valid = next->lod_history_valid;
+            state.lod_history_outer_epoch = next->lod_history_outer_epoch;
+            state.lod_history_view_identity = next->lod_history_view_identity;
+            state.lod_history_logical_view_identity = next->lod_history_logical_view_identity;
+            state.lod_history_advances = next->lod_history_advances;
+            state.lod_history_count = next->lod_history_count;
         }
         else
         {
@@ -206,7 +239,19 @@ namespace hgl::ecs
             state.next_id_states.Clear();
             state.stable_id_mode = false;
             state.state_count = 0u;
+            state.lod_history_valid = false;
+            state.lod_history_outer_epoch = 0u;
+            state.lod_history_view_identity = 0u;
+            state.lod_history_logical_view_identity = 0u;
+            state.lod_history_advances = 0u;
+            state.lod_history_count = 0u;
         }
+        state.shadow_impostor_slots.Clear();
+        state.shadow_decision_valid = false;
+        state.shadow_decision_outer_epoch = 0u;
+        state.shadow_decision_view_identity = 0u;
+        state.shadow_decision_logical_view_identity = 0u;
+        state.shadow_decision_count = 0u;
         state.active_camera_entity = camera_entity;
     }
 
@@ -328,6 +373,12 @@ namespace hgl::ecs
         return state->states[static_cast<int>(slot)] != 0u;
     }
 
+    uint64_t ModelBatchBuildSystem::GetLodHistoryAdvanceCount(const EntityID entity) const
+    {
+        const BatchState *state = FindState(entity);
+        return state ? state->lod_history_advances : 0u;
+    }
+
     bool ModelBatchBuildSystem::IsShadowImpostorSlot(const EntityID entity, const uint32_t slot) const
     {
         const BatchState *state = FindState(entity);
@@ -371,6 +422,295 @@ namespace hgl::ecs
         return true;
     }
 
+    bool ModelBatchBuildSystem::EvaluateObserverLod(BatchState &state,
+                                                    const GPUInstancedModelBatchComponent &batch,
+                                                    const uint32_t count,
+                                                    const math::Matrix4f *matrices,
+                                                    scene::GraphicsContext *graphics,
+                                                    InstanceRenderPipeline *pipeline,
+                                                    const ObserverLodContext &lod_ctx,
+                                                    ValueArray<math::Matrix4f> *out_model_matrices,
+                                                    ValueArray<math::Vector4f> *out_model_colors,
+                                                    bool &out_shadow_unsupported)
+    {
+        out_shadow_unsupported = false;
+        state.model_count = 0u;
+        state.impostor_count = 0u;
+        state.fallback_count = 0u;
+        state.shadow_impostor_slots.Clear();
+        state.shadow_decision_valid = false;
+        state.shadow_decision_outer_epoch = 0u;
+        state.shadow_decision_view_identity = 0u;
+        state.shadow_decision_logical_view_identity = 0u;
+        state.shadow_decision_count = 0u;
+
+        auto clear_output = [&]()
+        {
+            if (out_model_matrices)
+                out_model_matrices->Clear();
+            if (out_model_colors)
+                out_model_colors->Clear();
+        };
+        auto append_model = [&](const math::Matrix4f &m, const math::Vector4f &color)
+        {
+            if (out_model_matrices)
+                out_model_matrices->Add(m);
+            if (out_model_colors)
+                out_model_colors->Add(color);
+        };
+        auto fill_all_models = [&]()
+        {
+            clear_output();
+            for (uint32_t k = 0u; k < count; ++k)
+                append_model(matrices[k], math::Vector4f(1.0f, 1.0f, 1.0f, 1.0f));
+        };
+        auto reset_billboard_state = [&]()
+        {
+            if (state.billboard)
+            {
+                state.billboard->SetEnabled(false);
+                const uint32_t n = static_cast<uint32_t>(state.billboard->GetInstanceCount());
+                for (uint32_t k = 0u; k < n; ++k)
+                    state.billboard->SetInstanceEnabled(k, false);
+            }
+            state.states.Clear();
+            state.shadow_impostor_slots.Clear();
+            state.id_states.Clear();
+            state.next_id_states.Clear();
+            state.stable_id_mode = false;
+            state.state_count = 0u;
+            ClearCameraLodStates(state);
+        };
+
+        ImpostorLodConfig config;
+        config.enter_screen_ratio = batch.lod_enter_screen_ratio;
+        config.exit_screen_ratio = batch.lod_exit_screen_ratio;
+        config.enable_dither_crossfade = batch.enable_dither_crossfade;
+        const bool can_classify = lod_ctx.valid
+            && lod_ctx.viewport_width > 0u && lod_ctx.viewport_height > 0u
+            && state.snapshot && state.snapshot->IsValid() && config.IsValid();
+        if (!can_classify)
+        {
+            reset_billboard_state();
+            state.model_count = count;
+            state.fallback_count = count;
+            fill_all_models();
+            return false;
+        }
+
+        if (state.capacity < count)
+        {
+            if (!RecreateBillboard(state, graphics, pipeline, count))
+            {
+                state.fallback_count = count;
+                state.model_count = count;
+                fill_all_models();
+                return false;
+            }
+        }
+        if (state.billboard)
+            state.billboard->SetEnabled(true);
+        if (lod_ctx.camera_entity.IsValid())
+            SwitchCameraLodState(state, lod_ctx.camera_entity);
+
+        const bool has_ids = static_cast<uint32_t>(batch.instance_ids.GetCount()) == count;
+        bool use_stable_ids = has_ids;
+        if (use_stable_ids)
+        {
+            state.next_id_states.Clear();
+            for (uint32_t k = 0u; k < count; ++k)
+            {
+                const uint64_t id = batch.instance_ids[static_cast<int>(k)];
+                if (id == 0u || !state.next_id_states.Add(id, 0u))
+                {
+                    use_stable_ids = false;
+                    state.next_id_states.Clear();
+                    break;
+                }
+            }
+        }
+        const bool reuse_same_frame = lod_ctx.outer_epoch != 0u
+            && lod_ctx.view_identity != 0u
+            && state.lod_history_valid
+            && state.lod_history_outer_epoch == lod_ctx.outer_epoch
+            && state.lod_history_view_identity == lod_ctx.view_identity
+            && state.lod_history_logical_view_identity == lod_ctx.logical_view_identity
+            && state.lod_history_count == count
+            && state.stable_id_mode == use_stable_ids
+            && state.state_count == count
+            && state.states.GetCount() >= static_cast<int>(count);
+        if (!reuse_same_frame)
+        {
+            if (use_stable_ids != state.stable_id_mode)
+            {
+                state.states.Clear();
+                state.id_states.Clear();
+                state.state_count = 0u;
+                state.stable_id_mode = use_stable_ids;
+            }
+            if (!use_stable_ids && count != state.state_count)
+                state.states.Clear();
+            state.state_count = count;
+            while (state.states.GetCount() < static_cast<int>(count))
+                state.states.Add(0u);
+            if (use_stable_ids)
+            {
+                for (uint32_t k = 0u; k < count; ++k)
+                {
+                    const uint8_t *prev = state.id_states.GetValuePointer(
+                        batch.instance_ids[static_cast<int>(k)]);
+                    state.states[static_cast<int>(k)] = prev ? *prev : 0u;
+                }
+            }
+        }
+
+        const glm::mat4 anchor_inv = glm::translate(glm::mat4(1.0f), -state.snapshot->anchor);
+        for (uint32_t k = 0u; k < count; ++k)
+        {
+            const glm::mat4 m = matrices[k];
+            const glm::mat4 anchored = m * anchor_inv;
+            float ratio = 0.0f;
+            const bool ratio_valid = ComputeImpostorScreenRatio(
+                state.snapshot->bounds, anchored, lod_ctx.view_projection,
+                lod_ctx.viewport_width, lod_ctx.viewport_height, ratio);
+            const bool was_impostor = state.states[static_cast<int>(k)] != 0u;
+            bool use_impostor = false;
+            const bool invalid_classification = !ratio_valid || !(ratio > 0.0f);
+            float alpha = 0.0f;
+            if (!invalid_classification)
+            {
+                if (reuse_same_frame)
+                    use_impostor = was_impostor;
+                else if (was_impostor)
+                    use_impostor = ratio < config.exit_screen_ratio;
+                else
+                    use_impostor = ratio <= config.enter_screen_ratio;
+                if (use_impostor)
+                {
+                    alpha = 1.0f;
+                    if (config.enable_dither_crossfade
+                     && ratio > config.enter_screen_ratio && ratio < config.exit_screen_ratio)
+                    {
+                        alpha = (config.exit_screen_ratio - ratio)
+                              / (config.exit_screen_ratio - config.enter_screen_ratio);
+                        if (alpha < 0.0f) alpha = 0.0f;
+                        if (alpha > 1.0f) alpha = 1.0f;
+                    }
+                }
+            }
+            const float stored_alpha = (use_impostor && config.enable_dither_crossfade
+                && alpha > 0.0f && alpha < 1.0f) ? alpha : 1.0f;
+            const bool transform_ok = state.billboard->SetInstanceTransform(k, anchored);
+            const bool alpha_ok = state.billboard->SetInstanceCrossfadeAlpha(k, stored_alpha);
+            const bool enable_ok = state.billboard->SetInstanceEnabled(k, use_impostor);
+            state.states[static_cast<int>(k)] =
+                (use_impostor && transform_ok && alpha_ok && enable_ok) ? 1u : 0u;
+            if (invalid_classification)
+                ++state.fallback_count;
+        }
+        for (uint32_t k = count; k < state.capacity; ++k)
+            state.billboard->SetInstanceEnabled(k, false);
+
+        if (!state.billboard->UpdateForCamera(lod_ctx.camera))
+        {
+            uint32_t candidates = 0u;
+            for (uint32_t k = 0u; k < count; ++k)
+                if (state.states[static_cast<int>(k)] != 0u)
+                {
+                    ++candidates;
+                    state.states[static_cast<int>(k)] = 0u;
+                }
+            reset_billboard_state();
+            state.fallback_count = candidates;
+            state.model_count = count;
+            fill_all_models();
+            return false;
+        }
+
+        clear_output();
+        bool any_crossfade = false;
+        for (uint32_t k = 0u; k < count; ++k)
+        {
+            const bool candidate = state.states[static_cast<int>(k)] != 0u;
+            bool use_impostor = candidate;
+            if (candidate)
+            {
+                const ImpostorBillboardBatch::InstanceState *billboard_state =
+                    state.billboard->GetInstanceState(k);
+                if (!billboard_state || billboard_state->fallback_to_model)
+                {
+                    use_impostor = false;
+                    state.states[static_cast<int>(k)] = 0u;
+                    state.billboard->SetInstanceCrossfadeAlpha(k, 1.0f);
+                    state.billboard->SetInstanceEnabled(k, false);
+                    ++state.fallback_count;
+                }
+            }
+            if (!use_impostor)
+            {
+                append_model(matrices[k], math::Vector4f(1.0f, 1.0f, 1.0f, 1.0f));
+                ++state.model_count;
+                continue;
+            }
+            const float effective_alpha = state.billboard->GetInstanceCrossfadeAlpha(k);
+            if (config.enable_dither_crossfade && effective_alpha < 1.0f && effective_alpha > 0.0f)
+            {
+                append_model(matrices[k], math::Vector4f(1.0f, 1.0f, 1.0f, 1.0f - effective_alpha));
+                ++state.model_count;
+                ++state.impostor_count;
+                any_crossfade = true;
+            }
+            else
+                ++state.impostor_count;
+        }
+
+        if (!reuse_same_frame)
+        {
+            if (use_stable_ids)
+            {
+                for (uint32_t k = 0u; k < count; ++k)
+                    state.next_id_states.Update(batch.instance_ids[static_cast<int>(k)],
+                                                state.states[static_cast<int>(k)]);
+                state.id_states.Clear();
+                for (const auto &kv : state.next_id_states)
+                    state.id_states.Add(kv.first, kv.second);
+            }
+            state.lod_history_valid = lod_ctx.outer_epoch != 0u && lod_ctx.view_identity != 0u;
+            state.lod_history_outer_epoch = lod_ctx.outer_epoch;
+            state.lod_history_view_identity = lod_ctx.view_identity;
+            state.lod_history_logical_view_identity = lod_ctx.logical_view_identity;
+            state.lod_history_count = count;
+            ++state.lod_history_advances;
+        }
+
+        const bool want_impostor_shadow = batch.impostor_cast_shadow
+            && state.impostor_count > 0u && !any_crossfade;
+        if (!state.billboard->SetCastShadow(want_impostor_shadow) && batch.impostor_cast_shadow)
+        {
+            state.model_count = count;
+            state.impostor_count = 0u;
+            state.fallback_count = count;
+            fill_all_models();
+            state.shadow_impostor_slots.Clear();
+            state.shadow_decision_valid = false;
+            out_shadow_unsupported = true;
+            return true;
+        }
+        state.shadow_impostor_slots.Clear();
+        state.shadow_decision_valid = want_impostor_shadow;
+        state.shadow_decision_outer_epoch = lod_ctx.outer_epoch;
+        state.shadow_decision_view_identity = lod_ctx.view_identity;
+        state.shadow_decision_logical_view_identity = lod_ctx.logical_view_identity;
+        state.shadow_decision_count = count;
+        if (want_impostor_shadow)
+        {
+            for (uint32_t k = 0u; k < count; ++k)
+                state.shadow_impostor_slots.Add(
+                    state.states[static_cast<int>(k)] != 0u ? 1u : 0u);
+        }
+        return true;
+    }
+
     RenderPipelineBase *ModelBatchBuildSystem::GetPipeline(ECSContext *ctx)
     {
         return ctx ? ctx->PipelineRegistry().Get(InstanceRenderPipeline::kName) : nullptr;
@@ -395,15 +735,18 @@ namespace hgl::ecs
         cull->ResetModelBatches(pass_index);
         if (pass_scope.IsShadowPass())
         {
-            // 阴影 pass 不修改主相机的 LOD/迟滞状态。普通 CSM 阴影 pass 中，主相机
-            // 分类为远 Impostor 的槽位由光源方向的 shadow-only 视图投影；光源方向
-            // 缺视角或资源失败时该实例回退真实模型阴影。近处模型/渐变/回退实例直接
-            // 使用真实模型矩阵投影，二者互斥。
+            // CSM obtains its light camera from the actual pass slot and its LOD
+            // ownership from the frozen outer observer snapshot/owner. Never use
+            // "last active camera" or a stale previous-frame slot decision.
             scene::GraphicsContext *shadow_graphics = context->Environment().GetGraphicsContext();
             vk::Device *shadow_device = shadow_graphics ? shadow_graphics->GetDevice() : nullptr;
-            const CameraSystem *shadow_camera_system = context->GetSystem<CameraSystem>().get();
-            const CameraComponent *shadow_cam = shadow_camera_system
-                ? shadow_camera_system->ResolveActiveCamera() : nullptr;
+            InstanceRenderPipeline *shadow_pipeline =
+                dynamic_cast<InstanceRenderPipeline *>(GetPipeline(context));
+            const uint32_t light_camera_slot = pass_scope.GetCameraSlot();
+            const CameraComponent *shadow_cam =
+                (light_camera_slot != CameraComponent::kInvalidSlot
+                 && light_camera_slot < CameraComponent::kSlotCapacity)
+                    ? context->RenderData().GetCamera(light_camera_slot) : nullptr;
             scene::impostor::ImpostorBillboardCamera light_camera;
             bool has_light_camera = shadow_cam != nullptr;
             math::Matrix4f light_view_matrix{1.0f};
@@ -428,10 +771,117 @@ namespace hgl::ecs
             }
             const bool ordinary_shadow = pass_scope.IsOrdinaryShadowPass();
 
-            if (pass_scope.HasShadowObservationOwner())
+            ObserverLodContext shadow_lod_ctx;
+            bool observer_associated = false;
+            uint32_t shadow_slot = 0u;
+            if (ordinary_shadow && has_light_camera && pass_scope.HasShadowObservationOwner())
+            {
+                const ObserverViewSnapshot &snapshot = pass_scope.GetObserverViewSnapshot();
+                const ShadowObservationOwner &owner = pass_scope.GetShadowObservationOwner();
+                const uint64_t expected_world = context->Runner().GetRenderDiagnosticWorldID() != 0u
+                    ? context->Runner().GetRenderDiagnosticWorldID()
+                    : static_cast<uint64_t>(reinterpret_cast<uintptr_t>(context));
+                if (snapshot.valid && snapshot.outer_epoch != 0u
+                 && snapshot.observer_identity != 0u
+                 && snapshot.logical_view_identity != 0u
+                 && snapshot.world_identity == expected_world
+                 && snapshot.viewport_width > 0u && snapshot.viewport_height > 0u
+                 && IsShadowObservationOwnerCompatible(snapshot, owner)
+                 && owner.pass_kind == 0u
+                 && owner.owner_identity
+                    == ComputeShadowObservationOwnerIdentity(snapshot.observer_identity))
+                {
+                    const EntityID observer_id(
+                        static_cast<uint32_t>(snapshot.observer_identity & 0xffffffffull),
+                        static_cast<uint32_t>(snapshot.observer_identity >> 32u));
+                    const void *world_identity = context->RenderData().GetWorldIdentity();
+                    CameraComponent *observer_camera = observer_id.IsValid()
+                        ? context->GetCameraByEntity(observer_id) : nullptr;
+                    if (observer_camera && observer_camera != shadow_cam
+                     && observer_camera->GetOwnerID() == observer_id
+                     && (observer_camera->world_owner == nullptr
+                      || observer_camera->world_owner == world_identity))
+                    {
+                        observer_associated = true;
+                        shadow_slot = owner.cascade_index;
+                        if (shadow_slot >= ImpostorBillboardBatch::kShadowSlotCount)
+                            shadow_slot = ImpostorBillboardBatch::kShadowSlotCount - 1u;
+                        shadow_lod_ctx.valid = true;
+                        shadow_lod_ctx.camera_entity = observer_id;
+                        shadow_lod_ctx.outer_epoch = snapshot.outer_epoch;
+                        shadow_lod_ctx.view_identity = snapshot.observer_identity;
+                        shadow_lod_ctx.logical_view_identity = snapshot.logical_view_identity;
+                        shadow_lod_ctx.viewport_width = snapshot.viewport_width;
+                        shadow_lod_ctx.viewport_height = snapshot.viewport_height;
+                        shadow_lod_ctx.view_projection = snapshot.view_projection;
+                        shadow_lod_ctx.camera.position = glm::vec3(
+                            snapshot.position.x, snapshot.position.y, snapshot.position.z);
+                        shadow_lod_ctx.camera.forward = glm::vec3(
+                            snapshot.forward.x, snapshot.forward.y, snapshot.forward.z);
+                        shadow_lod_ctx.camera.orthographic = snapshot.projection_type != 0u;
+                    }
+                }
+            }
+
+            if (observer_associated)
                 cull->BeginModelBatchShadowObservationPass(light_view_matrix, light_proj_matrix);
             else
                 cull->ClearModelBatchShadowObservationPass();
+
+            auto disable_shadow_rows = [&](BatchState &state)
+            {
+                state.shadow_decision_valid = false;
+                state.shadow_decision_outer_epoch = 0u;
+                state.shadow_decision_view_identity = 0u;
+                state.shadow_decision_logical_view_identity = 0u;
+                state.shadow_decision_count = 0u;
+                state.shadow_impostor_slots.Clear();
+                if (state.billboard)
+                {
+                    const uint32_t n = static_cast<uint32_t>(state.billboard->GetInstanceCount());
+                    for (uint32_t k = 0u; k < n; ++k)
+                        state.billboard->SetInstanceShadowEnabled(k, false);
+                    if (state.billboard->GetCastShadow())
+                        state.billboard->SetCastShadow(false);
+                }
+            };
+            auto binding_matches_state = [&](const GPUInstancedModelBatchComponent &batch_comp,
+                                             const BatchState &state) -> bool
+            {
+                if (!state.binding_initialized)
+                    return false;
+                const ModelBatchImpostorSourceSelection source =
+                    ResolveModelBatchImpostorSource(batch_comp);
+                uint8_t mode = 0u;
+                if (source.UsesSnapshot())
+                    mode = static_cast<uint8_t>(ModelBatchImpostorSourceMode::PreResolvedSnapshot);
+                else if (source.UsesBakedAssetUri())
+                    mode = static_cast<uint8_t>(ModelBatchImpostorSourceMode::BakedAssetUri);
+                else if (source.IsAutoGenerate())
+                    mode = static_cast<uint8_t>(ModelBatchImpostorSourceMode::AutoGenerate);
+                if (state.binding_mode != mode)
+                    return false;
+                if (source.UsesBakedAssetUri() && state.binding_uri != batch_comp.impostor_asset_uri)
+                    return false;
+                const scene::impostor::ImpostorSnapshot *snapshot_ptr =
+                    source.UsesSnapshot() ? batch_comp.impostor_snapshot.get() : nullptr;
+                const uint64_t snapshot_id = snapshot_ptr ? snapshot_ptr->snapshot_id : 0u;
+                const uint64_t snapshot_job_id = snapshot_ptr ? snapshot_ptr->job_id : 0u;
+                if (state.binding_snapshot != snapshot_ptr
+                 || state.binding_snapshot_id != snapshot_id
+                 || state.binding_snapshot_job_id != snapshot_job_id)
+                    return false;
+                uint64_t auto_key = 0u;
+                if (source.IsAutoGenerate())
+                {
+                    scene::impostor::ImpostorJobRequest identity;
+                    identity.model_uri = batch_comp.impostor_generate_model_uri;
+                    identity.spec = batch_comp.impostor_generate_spec;
+                    identity.spec.strategy = scene::impostor::ImpostorGenerationStrategy::OnDemand;
+                    auto_key = scene::impostor::ImpostorJobManager::ComputeRequestSourceIndexKey(identity);
+                }
+                return state.binding_auto_key == auto_key;
+            };
 
             ValueArray<GPUInstancedModelBatchComponent *> shadow_batches;
             context->GetComponents<GPUInstancedModelBatchComponent>(shadow_batches);
@@ -448,11 +898,15 @@ namespace hgl::ecs
                 BatchState *state = FindState(eid);
                 if (batch->template_id == 0u)
                 {
+                    if (state)
+                        disable_shadow_rows(*state);
                     cull->SetModelBatchEmpty(pass_index, entity_index);
                     continue;
                 }
                 if (batch->device_source.IsDeclared() || batch->HasConflictingMatrixSources())
                 {
+                    if (state)
+                        disable_shadow_rows(*state);
                     uint64_t addr = 0u;
                     uint32_t count = 0u;
                     const bool resolved = !batch->HasConflictingMatrixSources()
@@ -465,6 +919,8 @@ namespace hgl::ecs
                 }
                 if (batch->device_matrices)
                 {
+                    if (state)
+                        disable_shadow_rows(*state);
                     const VkBuffer buffer = batch->device_matrices->GetBuffer();
                     const uint64_t addr = shadow_device && buffer != VK_NULL_HANDLE
                         ? shadow_device->GetBufferDeviceAddressAligned16(buffer) : 0u;
@@ -477,12 +933,38 @@ namespace hgl::ecs
                 const math::Matrix4f *matrices = reinterpret_cast<const math::Matrix4f *>(batch->cpu_matrices.GetData());
                 if (!matrices || count == 0u)
                 {
+                    if (state)
+                        disable_shadow_rows(*state);
                     cull->SetModelBatchEmpty(pass_index, entity_index);
                     continue;
                 }
+
+                // Shadow prepass runs before the color pass. Advance the owning
+                // observer view's LOD history here (once per outer epoch), then
+                // let the color pass reuse the identical decision.
+                bool observer_lod_applied = false;
+                if (observer_associated && state && binding_matches_state(*batch, *state))
+                {
+                    bool shadow_unsupported = false;
+                    EvaluateObserverLod(*state, *batch, count, matrices,
+                                        shadow_graphics, shadow_pipeline, shadow_lod_ctx,
+                                        nullptr, nullptr, shadow_unsupported);
+                    observer_lod_applied = true;
+                }
+                else if (state)
+                {
+                    disable_shadow_rows(*state);
+                }
+
                 ValueArray<math::Matrix4f> shadow_models;
-                const bool use_impostor_shadow = ordinary_shadow && has_light_camera
+                const bool use_impostor_shadow = observer_lod_applied
+                    && observer_associated && has_light_camera && ordinary_shadow
                     && batch->impostor_cast_shadow && state && state->billboard && state->snapshot
+                    && state->shadow_decision_valid
+                    && state->shadow_decision_outer_epoch == shadow_lod_ctx.outer_epoch
+                    && state->shadow_decision_view_identity == shadow_lod_ctx.view_identity
+                    && state->shadow_decision_logical_view_identity == shadow_lod_ctx.logical_view_identity
+                    && state->shadow_decision_count == count
                     && state->shadow_impostor_slots.GetCount() == static_cast<int>(count);
                 if (use_impostor_shadow)
                 {
@@ -498,7 +980,92 @@ namespace hgl::ecs
                     {
                         if (!state->billboard->GetCastShadow())
                             shadow_rows_ok = state->billboard->SetCastShadow(true);
-                        shadow_rows_ok = shadow_rows_ok && state->billboard->UpdateShadowForCamera(light_camera);
+                        // Each cascade owns an independent shadow-only batch,
+                        // selected layer, rows and indirect command stream.
+                        shadow_rows_ok = shadow_rows_ok
+                            && state->billboard->SetActiveShadowSlot(shadow_slot)
+                            && state->billboard->UpdateShadowForCamera(shadow_slot, light_camera);
+                        // Shadow-direction demand joins the shared job through
+                        // its own immutable-channel ticket. Only report gaps
+                        // for instances that are already eligible shadow
+                        // proxies; models and out-of-domain directions are not
+                        // turned into extra captures here.
+                        if (shadow_rows_ok && context->Runner().IsImpostorDemandLiveEnabled()
+                         && state->demand_subscription_ticket != 0u
+                         && state->auto_direction_state.HasLayout())
+                        {
+                            if (scene::GraphicsContext *demand_gc =
+                                    context->Environment().GetGraphicsContext())
+                            {
+                                if (scene::impostor::ImpostorDemandCoordinator *coord =
+                                        demand_gc->GetImpostorDemandCoordinator())
+                                {
+                                    const uint32_t layout_layers =
+                                        state->auto_direction_state.GetLayerCount();
+                                    if (state->demand_shadow_ticket == 0u
+                                     || state->demand_shadow_source_key != state->demand_source_key
+                                     || state->demand_shadow_layer_count != layout_layers)
+                                    {
+                                        if (state->demand_shadow_ticket != 0u)
+                                            coord->Unsubscribe(state->demand_producer_domain,
+                                                               state->demand_shadow_ticket);
+                                        state->demand_shadow_ticket = 0u;
+                                        state->demand_shadow_shared_id = 0u;
+                                        state->demand_shadow_source_key = 0u;
+                                        state->demand_shadow_layer_count = 0u;
+                                        scene::impostor::ImpostorSharedSourceRequest source{};
+                                        source.kind = scene::impostor::ImpostorSharedSourceKind::AutoGenerate;
+                                        source.generate.model_uri = batch->impostor_generate_model_uri;
+                                        source.generate.spec = state->auto_source_input.spec;
+                                        const uint64_t ticket =
+                                            scene::impostor::AllocateImpostorDemandSubscriptionTicket();
+                                        scene::impostor::ImpostorSharedSourceReason why =
+                                            scene::impostor::ImpostorSharedSourceReason::None;
+                                        const uint64_t shared = ticket != 0u
+                                            ? coord->Subscribe(state->demand_producer_domain, ticket,
+                                                               source, layout_layers, &why)
+                                            : 0u;
+                                        if (shared != 0u)
+                                        {
+                                            state->demand_shadow_ticket = ticket;
+                                            state->demand_shadow_shared_id = shared;
+                                            state->demand_shadow_source_key = state->demand_source_key;
+                                            state->demand_shadow_layer_count = layout_layers;
+                                        }
+                                    }
+                                    if (state->demand_shadow_ticket != 0u)
+                                    {
+                                        uint32_t words[scene::impostor::kImpostorDemandWordCount] = {};
+                                        bool any_missing = false;
+                                        for (uint32_t k = 0u; k < count; ++k)
+                                        {
+                                            if (state->shadow_impostor_slots[static_cast<int>(k)] == 0u)
+                                                continue;
+                                            const ImpostorBillboardBatch::InstanceState *si =
+                                                state->billboard->GetShadowInstanceState(shadow_slot, k);
+                                            if (!si || !si->fallback_to_model
+                                             || si->reason != scene::impostor::ImpostorStatusReason::ResourceNotReady)
+                                                continue;
+                                            const uint32_t ideal = si->quad.selection.layer;
+                                            if (ideal >= layout_layers)
+                                                continue;
+                                            words[ideal >> 5u] |= 1u << (ideal & 31u);
+                                            any_missing = true;
+                                        }
+                                        if (any_missing)
+                                            coord->SetSubscriptionChannelDemand(
+                                                state->demand_producer_domain,
+                                                state->demand_shadow_ticket,
+                                                scene::impostor::ImpostorFeedbackChannel::ShadowDirection,
+                                                words, layout_layers);
+                                        else
+                                            coord->ClearSubscriptionDemand(
+                                                state->demand_producer_domain,
+                                                state->demand_shadow_ticket);
+                                    }
+                                }
+                            }
+                        }
                     }
                     if (!shadow_rows_ok)
                     {
@@ -516,7 +1083,7 @@ namespace hgl::ecs
                                 continue;
                             }
                             const ImpostorBillboardBatch::InstanceState *si =
-                                state->billboard->GetShadowInstanceState(k);
+                                state->billboard->GetShadowInstanceState(shadow_slot, k);
                             if (!si || si->fallback_to_model)
                                 shadow_models.Add(matrices[k]);
                         }
@@ -524,14 +1091,17 @@ namespace hgl::ecs
                 }
                 else
                 {
-                    if (ordinary_shadow && state && state->billboard)
+                    if (state && state->billboard)
                     {
                         const uint32_t n = static_cast<uint32_t>(state->billboard->GetInstanceCount());
                         for (uint32_t k = 0u; k < n; ++k)
                             state->billboard->SetInstanceShadowEnabled(k, false);
-                        if (state->billboard->GetCastShadow() && has_light_camera)
-                            state->billboard->UpdateShadowForCamera(light_camera);
+                        if (state->billboard->GetCastShadow())
+                            state->billboard->SetCastShadow(false);
                     }
+                    // Unknown association / stale generation / fallback: every
+                    // instance keeps its real-model shadow; offscreen casters are
+                    // never filtered by the main color visibility list here.
                     for (uint32_t k = 0u; k < count; ++k)
                         shadow_models.Add(matrices[k]);
                 }
@@ -568,6 +1138,50 @@ namespace hgl::ecs
             if (glm::length(forward) > 1.0e-6f)
                 billboard_camera.forward = glm::normalize(forward);
             billboard_camera.orthographic = std::fabs(camera->camera_info.projection[3][2]) < 1.0e-6f;
+        }
+
+        ObserverLodContext observer_lod_ctx;
+        if (camera)
+        {
+            const EntityID camera_entity = camera->GetOwnerID();
+            observer_lod_ctx.valid = true;
+            observer_lod_ctx.camera_entity = camera_entity;
+            observer_lod_ctx.view_identity = camera_entity.IsValid()
+                ? (static_cast<uint64_t>(camera_entity.index)
+                 | (static_cast<uint64_t>(camera_entity.generation) << 32u))
+                : 0u;
+            observer_lod_ctx.outer_epoch = context->Runner().GetOuterFrameEpoch();
+            observer_lod_ctx.logical_view_identity = 0u;
+            observer_lod_ctx.viewport_width = viewport.width;
+            observer_lod_ctx.viewport_height = viewport.height;
+            observer_lod_ctx.view_projection = view_projection;
+            observer_lod_ctx.camera = billboard_camera;
+
+            // The frozen outer snapshot is the shared decision authority for
+            // the exact same observer camera/target/extent. Use its inputs so
+            // the shadow prepass decision is bit-identical to the color pass.
+            const ObserverViewSnapshot &frozen = pass_scope.GetObserverViewSnapshot();
+            const uint64_t target_identity = rt
+                ? static_cast<uint64_t>(reinterpret_cast<uintptr_t>(rt)) : 0u;
+            if (observer_lod_ctx.view_identity != 0u
+             && frozen.valid && frozen.outer_epoch != 0u
+             && frozen.observer_identity == observer_lod_ctx.view_identity
+             && frozen.logical_view_identity != 0u
+             && frozen.target_identity == target_identity
+             && frozen.viewport_width == viewport.width
+             && frozen.viewport_height == viewport.height)
+            {
+                observer_lod_ctx.outer_epoch = frozen.outer_epoch;
+                observer_lod_ctx.logical_view_identity = frozen.logical_view_identity;
+                observer_lod_ctx.viewport_width = frozen.viewport_width;
+                observer_lod_ctx.viewport_height = frozen.viewport_height;
+                observer_lod_ctx.view_projection = frozen.view_projection;
+                observer_lod_ctx.camera.position = glm::vec3(
+                    frozen.position.x, frozen.position.y, frozen.position.z);
+                observer_lod_ctx.camera.forward = glm::vec3(
+                    frozen.forward.x, frozen.forward.y, frozen.forward.z);
+                observer_lod_ctx.camera.orthographic = frozen.projection_type != 0u;
+            }
         }
 
         ValueArray<GPUInstancedModelBatchComponent *> batches;
@@ -1263,209 +1877,31 @@ namespace hgl::ecs
                 }
             }
 
-            ImpostorLodConfig config;
-            config.enter_screen_ratio = batch->lod_enter_screen_ratio;
-            config.exit_screen_ratio = batch->lod_exit_screen_ratio;
-            config.enable_dither_crossfade = batch->enable_dither_crossfade;
-            const bool can_classify = camera && viewport.width > 0u && viewport.height > 0u
-                && state.snapshot && state.snapshot->IsValid() && config.IsValid();
-            if (!can_classify)
-            {
-                clear_billboards();
-                if (stage_models(matrices, count, nullptr))
-                    state.model_count = count;
-                state.fallback_count = count;
-                continue;
-            }
-            if (state.capacity < count)
-            {
-                if (!RecreateBillboard(state, graphics, pipeline, count))
-                {
-                    if (stage_models(matrices, count, nullptr))
-                        state.model_count = count;
-                    state.fallback_count = count;
-                    continue;
-                }
-            }
-            if (state.billboard)
-                state.billboard->SetEnabled(true);
-            SwitchCameraLodState(state, camera->GetOwnerID());
-            // Hysteresis state migrates by stable instance ID when every CPU slot
-            // carries a unique non-zero ID. Without IDs (or with duplicate/zero IDs)
-            // it degrades to slot-positional state that resets when the count changes.
-            const bool has_ids = static_cast<uint32_t>(batch->instance_ids.GetCount()) == count;
-            bool use_stable_ids = has_ids;
-            state.next_id_states.Clear();
-            if (use_stable_ids)
-            {
-                for (uint32_t k = 0u; k < count; ++k)
-                {
-                    const uint64_t id = batch->instance_ids[static_cast<int>(k)];
-                    if (id == 0u || !state.next_id_states.Add(id, 0u))
-                    {
-                        use_stable_ids = false;
-                        state.next_id_states.Clear();
-                        break;
-                    }
-                }
-            }
-            if (use_stable_ids != state.stable_id_mode)
-            {
-                state.states.Clear();
-                state.id_states.Clear();
-                state.state_count = 0u;
-                state.stable_id_mode = use_stable_ids;
-            }
-            if (!use_stable_ids && count != state.state_count)
-                state.states.Clear();
-            state.state_count = count;
-            while (state.states.GetCount() < static_cast<int>(count))
-                state.states.Add(0u);
-            if (use_stable_ids)
-            {
-                for (uint32_t k = 0u; k < count; ++k)
-                {
-                    const uint8_t *prev = state.id_states.GetValuePointer(
-                        batch->instance_ids[static_cast<int>(k)]);
-                    state.states[static_cast<int>(k)] = prev ? *prev : 0u;
-                }
-            }
-
-            state.billboard->SetEnabled(true);
-            const glm::mat4 anchor_inv = glm::translate(glm::mat4(1.0f), -state.snapshot->anchor);
-            for (uint32_t k = 0u; k < count; ++k)
-            {
-                const glm::mat4 m = matrices[k];
-                const glm::mat4 anchored = m * anchor_inv;
-                float ratio = 0.0f;
-                const bool ratio_valid = ComputeImpostorScreenRatio(
-                    state.snapshot->bounds, anchored, view_projection, viewport.width, viewport.height, ratio);
-                const bool was_impostor = state.states[static_cast<int>(k)] != 0u;
-                bool use_impostor = false;
-                const bool invalid_classification = !ratio_valid || !(ratio > 0.0f);
-                float alpha = 0.0f;
-                if (!invalid_classification)
-                {
-                    if (was_impostor)
-                        use_impostor = ratio < config.exit_screen_ratio;
-                    else
-                        use_impostor = ratio <= config.enter_screen_ratio;
-                    if (use_impostor)
-                    {
-                        alpha = 1.0f;
-                        if (config.enable_dither_crossfade
-                         && ratio > config.enter_screen_ratio && ratio < config.exit_screen_ratio)
-                        {
-                            alpha = (config.exit_screen_ratio - ratio)
-                                  / (config.exit_screen_ratio - config.enter_screen_ratio);
-                            if (alpha < 0.0f) alpha = 0.0f;
-                            if (alpha > 1.0f) alpha = 1.0f;
-                        }
-                    }
-                }
-                const float stored_alpha = (use_impostor && config.enable_dither_crossfade
-                    && alpha > 0.0f && alpha < 1.0f) ? alpha : 1.0f;
-                const bool transform_ok = state.billboard->SetInstanceTransform(k, anchored);
-                const bool alpha_ok = state.billboard->SetInstanceCrossfadeAlpha(k, stored_alpha);
-                const bool enable_ok = state.billboard->SetInstanceEnabled(k, use_impostor);
-                state.states[static_cast<int>(k)] =
-                    (use_impostor && transform_ok && alpha_ok && enable_ok) ? 1u : 0u;
-                if (invalid_classification)
-                    ++state.fallback_count;
-            }
-            for (uint32_t k = count; k < state.capacity; ++k)
-                state.billboard->SetInstanceEnabled(k, false);
-
-            const bool billboard_updated = state.billboard->UpdateForCamera(billboard_camera);
-            if (!billboard_updated)
-            {
-                uint32_t candidates = 0u;
-                for (uint32_t k = 0u; k < count; ++k)
-                    if (state.states[static_cast<int>(k)] != 0u)
-                    {
-                        ++candidates;
-                        state.states[static_cast<int>(k)] = 0u;
-                    }
-                clear_billboards();
-                state.fallback_count = candidates;
-                if (stage_models(matrices, count, nullptr))
-                    state.model_count = count;
-                continue;
-            }
-
             ValueArray<math::Matrix4f> model_matrices;
             ValueArray<math::Vector4f> model_colors;
-            bool any_crossfade = false;
-            for (uint32_t k = 0u; k < count; ++k)
+            bool shadow_unsupported = false;
+            EvaluateObserverLod(state, *batch, count, matrices, graphics, pipeline,
+                                observer_lod_ctx, &model_matrices, &model_colors,
+                                shadow_unsupported);
+            const bool staged_models = state.model_count > 0u;
+            if (staged_models)
             {
-                const bool candidate = state.states[static_cast<int>(k)] != 0u;
-                bool use_impostor = candidate;
-                if (candidate)
-                {
-                    const ImpostorBillboardBatch::InstanceState *billboard_state =
-                        state.billboard->GetInstanceState(k);
-                    if (!billboard_state || billboard_state->fallback_to_model)
-                    {
-                        use_impostor = false;
-                        state.states[static_cast<int>(k)] = 0u;
-                        state.billboard->SetInstanceCrossfadeAlpha(k, 1.0f);
-                        state.billboard->SetInstanceEnabled(k, false);
-                        ++state.fallback_count;
-                    }
-                }
-                if (!use_impostor)
-                {
-                    model_matrices.Add(matrices[k]);
-                    model_colors.Add(math::Vector4f(1.0f, 1.0f, 1.0f, 1.0f));
-                    ++state.model_count;
-                    continue;
-                }
-                const float effective_alpha = state.billboard->GetInstanceCrossfadeAlpha(k);
-                if (config.enable_dither_crossfade && effective_alpha < 1.0f && effective_alpha > 0.0f)
-                {
-                    model_matrices.Add(matrices[k]);
-                    model_colors.Add(math::Vector4f(1.0f, 1.0f, 1.0f, 1.0f - effective_alpha));
-                    ++state.model_count;
-                    ++state.impostor_count;
-                    any_crossfade = true;
-                }
-                else
-                    ++state.impostor_count;
+                if (!stage_models(model_matrices.GetData(), state.model_count,
+                                  model_colors.GetData()))
+                    state.model_count = 0u;
             }
-            if (use_stable_ids)
+            if (shadow_unsupported)
             {
-                for (uint32_t k = 0u; k < count; ++k)
-                    state.next_id_states.Update(batch->instance_ids[static_cast<int>(k)],
-                                               state.states[static_cast<int>(k)]);
-                state.id_states.Clear();
-                for (const auto &kv : state.next_id_states)
-                    state.id_states.Add(kv.first, kv.second);
-            }
-            const bool want_impostor_shadow = batch->impostor_cast_shadow
-                && state.impostor_count > 0u && !any_crossfade;
-            if (!state.billboard->SetCastShadow(want_impostor_shadow) && batch->impostor_cast_shadow)
-            {
-                state.model_count = 0u;
-                state.impostor_count = 0u;
-                state.fallback_count = count;
-                if (stage_models(matrices, count, nullptr))
-                    state.model_count = count;
                 state.upload_state = ModelBatchUploadState::ShadowUnsupported;
                 continue;
             }
-            state.shadow_impostor_slots.Clear();
-            if (want_impostor_shadow)
+            if (!staged_models)
             {
-                for (uint32_t k = 0u; k < count; ++k)
-                    state.shadow_impostor_slots.Add(
-                        state.states[static_cast<int>(k)] != 0u ? 1u : 0u);
+                if (cull->SetModelBatchEmpty(pass_index, entity_index))
+                    state.upload_state = ModelBatchUploadState::AllImpostor;
+                else
+                    fail_batch(ModelBatchUploadState::CapacityExceeded);
             }
-            if (state.model_count > 0u)
-                stage_models(model_matrices.GetData(), state.model_count, model_colors.GetData());
-            else if (cull->SetModelBatchEmpty(pass_index, entity_index))
-                state.upload_state = ModelBatchUploadState::AllImpostor;
-            else
-                fail_batch(ModelBatchUploadState::CapacityExceeded);
         }
 
         for (int i = states_.GetCount() - 1; i >= 0; --i)

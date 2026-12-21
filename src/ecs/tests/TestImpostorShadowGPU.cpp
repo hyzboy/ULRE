@@ -332,6 +332,49 @@ int main()
             uint32_t depth_off = 0u;
             ok = Check(count_depth(depth_off) && depth_off == 0u,
                        "disabled impostor shadow leaves no stale depth") && ok;
+
+            // F2: per-cascade shadow slots own independent rows/commands and
+            // select layers from their own light direction without cross-talk.
+            ImpostorBillboardBatch cascade_billboard(graphics, pipeline, snapshot,
+                                                      "ImpostorCascadeSlots", 1u);
+            const bool cascade_setup = cascade_billboard.IsValid()
+                && cascade_billboard.AddInstance(glm::scale(glm::mat4(1.0f), glm::vec3(2.0f))) == 0u
+                && cascade_billboard.SetInstanceShadowEnabled(0u, true)
+                && cascade_billboard.SetCastShadow(true)
+                && cascade_billboard.SetActiveShadowSlot(0u)
+                && cascade_billboard.UpdateShadowForCamera(0u, light_camera_a)
+                && cascade_billboard.SetActiveShadowSlot(1u)
+                && cascade_billboard.UpdateShadowForCamera(1u, light_camera_b);
+            const uint32_t slot0_batch = cascade_billboard.GetShadowBatchIndex(0u);
+            const uint32_t slot1_batch = cascade_billboard.GetShadowBatchIndex(1u);
+            const auto *slot0_state = cascade_billboard.GetShadowInstanceState(0u, 0u);
+            const auto *slot1_state = cascade_billboard.GetShadowInstanceState(1u, 0u);
+            ok = Check(cascade_setup
+                    && slot0_batch != UINT32_MAX && slot1_batch != UINT32_MAX
+                    && slot0_batch != slot1_batch
+                    && pipeline->GetBatchImpostorShadow(slot0_batch)
+                    && pipeline->GetBatchImpostorShadow(slot1_batch)
+                    && pipeline->GetBatchShadowProjectionOnly(slot0_batch)
+                    && pipeline->GetBatchShadowProjectionOnly(slot1_batch)
+                    && slot0_state && !slot0_state->fallback_to_model
+                    && slot0_state->quad.selection.layer == 1u
+                    && slot1_state && !slot1_state->fallback_to_model
+                    && slot1_state->quad.selection.layer == 3u,
+                       "F2 cascade shadow slots keep independent light-direction layers and shadow-only rows") && ok;
+
+            // Rebuild slot 1 with a missing light direction: only slot 1 falls
+            // back to the real model; slot 0 keeps its previously built row.
+            const ImpostorBillboardCamera slot1_light_down = make_light_camera(glm::vec3(0.0f, 0.0f, 1.0f));
+            ok = Check(cascade_billboard.SetActiveShadowSlot(1u)
+                    && cascade_billboard.UpdateShadowForCamera(1u, slot1_light_down),
+                       "F2 missing light direction rebuilds slot 1 hidden rows") && ok;
+            const auto *slot0_after = cascade_billboard.GetShadowInstanceState(0u, 0u);
+            const auto *slot1_after = cascade_billboard.GetShadowInstanceState(1u, 0u);
+            ok = Check(slot0_after && !slot0_after->fallback_to_model
+                    && slot0_after->quad.selection.layer == 1u
+                    && slot1_after && slot1_after->fallback_to_model,
+                       "F2 missing light-direction layer falls back only its cascade without stale proxy") && ok;
+            cascade_billboard.SetCastShadow(false);
         }
     }
 

@@ -718,6 +718,19 @@ namespace hgl::ecs
                 scene::impostor::ImpostorDemandPacket packet{};
                 if (!ReadModelBatchDemandFeedback(ring_slot, p, packet))
                     continue;
+                const scene::impostor::ImpostorDemandHeader &header = packet.header;
+                if (header.subscription_ticket == 0u || header.producer_domain == 0u
+                 || header.layer_count == 0u
+                 || header.layer_count > scene::impostor::kImpostorDemandMaxLayers
+                 || header.requested_count > header.layer_count
+                 || ((header.flags >> scene::impostor::kImpostorDemandWireVersionShift)
+                        & scene::impostor::kImpostorDemandWireVersionMask)
+                        != scene::impostor::kImpostorDemandWireVersion
+                 || (header.flags & ~scene::impostor::kImpostorDemandFlagAllowedMask) != 0u
+                 || header.reserved != 0u
+                 || (((header.flags & scene::impostor::kImpostorDemandFlagRequested) != 0u)
+                        != (header.requested_count != 0u)))
+                    continue;
                 const ModelBatchDemandBinding *binding = nullptr;
                 for (int i = 0; i < model_batch_demand_bindings_.GetCount(); ++i)
                     if (model_batch_demand_bindings_[i].ticket
@@ -742,9 +755,24 @@ namespace hgl::ecs
                     entry->pass = binding->pass;
                     entry->entity = binding->entity;
                 }
-                entry->layer_count = packet.header.layer_count;
+                if (header.layer_count > entry->layer_count)
+                    entry->layer_count = header.layer_count;
+                // Multiple cameras/observers can feed the same batch across
+                // submissions. Keep the union of still-pending requests instead
+                // of letting the latest packet overwrite earlier cameras.
                 for (uint32_t w = 0u; w < scene::impostor::kImpostorDemandWordCount; ++w)
-                    entry->words[w] = packet.words[w];
+                {
+                    const uint32_t first_bit = w * 32u;
+                    if (first_bit >= entry->layer_count)
+                    {
+                        entry->words[w] = 0u;
+                        continue;
+                    }
+                    const uint32_t bits = entry->layer_count - first_bit >= 32u
+                        ? 32u : entry->layer_count - first_bit;
+                    const uint32_t mask = bits == 32u ? 0xFFFFFFFFu : ((1u << bits) - 1u);
+                    entry->words[w] |= packet.words[w] & mask;
+                }
             }
             ReleaseModelBatchDemandFeedback(ring_slot);
         }

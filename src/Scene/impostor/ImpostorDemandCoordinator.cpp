@@ -140,6 +140,11 @@ namespace hgl::scene::impostor
                 for (uint32_t w = 0u; w < kImpostorDemandWordCount; ++w)
                     union_words[w] |= subscriptions_[j].words[w];
             }
+            // CancelQueuedViews is only valid when either this coordinator is
+            // the job's sole subscriber (no remaining tickets -> keep nothing)
+            // or the keep set below covers every remaining ticket sharing the
+            // job (color, shadow and sibling batch demands alike). Removing
+            // one ticket never cancels the shared job itself.
             ValueArray<uint32_t> keep_layers;
             for (uint32_t w = 0u; w < kImpostorDemandWordCount; ++w)
             {

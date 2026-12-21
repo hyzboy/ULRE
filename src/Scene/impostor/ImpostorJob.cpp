@@ -365,6 +365,8 @@ namespace hgl::scene::impostor
             SharedPtr<ImpostorSnapshot> snapshot;
             bool async_pending = false;
             uint32_t async_layer = 0u;
+            bool active_slot = false;
+            uint64_t sync_conversion_fallbacks = 0u;
         };
 
         struct Published
@@ -389,6 +391,7 @@ namespace hgl::scene::impostor
         bool gpu_resources_released = false;
         bool gpu_wait_required = false;
         uint64_t work_tick = 0u;
+        uint64_t sync_conversion_fallbacks = 0u;
         static uint64_t ComputeRetryDelay(const uint8_t failures)
         {
             const uint8_t shift = failures > 5u ? 5u : failures;
@@ -465,6 +468,8 @@ namespace hgl::scene::impostor
             job.view_states[layer_index] = ImpostorViewState::Ready;
             if (job.building && layer_index < job.building->view_states.GetCount())
                 job.building->view_states[layer_index] = ImpostorViewState::Ready;
+            ++job.sync_conversion_fallbacks;
+            ++sync_conversion_fallbacks;
             job.async_layer = 0u;
             job.view_ages[layer_index] = 0u;
             ++job.completed_views;
@@ -538,11 +543,66 @@ namespace hgl::scene::impostor
 
         static bool IsActiveJob(const Job &job)
         {
-            if (job.status == ImpostorStatus::Queued)
-                return job.request.spec.strategy != ImpostorGenerationStrategy::OnDemand
-                    || HasPendingViews(job);
-            return job.status == ImpostorStatus::Capturing
-                && (job.request.spec.strategy != ImpostorGenerationStrategy::OnDemand || HasPendingViews(job));
+            return job.active_slot
+                && (job.status == ImpostorStatus::Queued || job.status == ImpostorStatus::Capturing);
+        }
+
+        static bool HasDueOnDemandWork(const Job &job, const uint64_t tick)
+        {
+            if (job.async_pending)
+                return true;
+            for (int i = 0; i < job.view_states.GetCount(); ++i)
+            {
+                if (job.view_states[i] != ImpostorViewState::Queued)
+                    continue;
+                if (i < job.view_retry_after_tick.GetCount()
+                 && job.view_retry_after_tick[i] > tick)
+                    continue;
+                return true;
+            }
+            return false;
+        }
+
+        static bool HasRunnableWork(const Job &job, const uint64_t tick)
+        {
+            if (job.status != ImpostorStatus::Queued && job.status != ImpostorStatus::Capturing)
+                return false;
+            if (job.request.spec.strategy != ImpostorGenerationStrategy::OnDemand)
+                return true;
+            return HasDueOnDemandWork(job, tick);
+        }
+
+        void RefreshActiveSlots(const uint64_t tick)
+        {
+            for (int i = 0; i < jobs.GetCount(); ++i)
+            {
+                Job &job = *jobs[i];
+                if (!job.active_slot)
+                    continue;
+                if (job.status != ImpostorStatus::Queued && job.status != ImpostorStatus::Capturing)
+                    job.active_slot = false;
+                else if (job.request.spec.strategy == ImpostorGenerationStrategy::OnDemand
+                      && !HasDueOnDemandWork(job, tick))
+                    job.active_slot = false;
+            }
+        }
+
+        void ActivateWaitingJobs(const uint64_t tick)
+        {
+            const uint32_t cap = max_active_jobs > 0u ? max_active_jobs : 1u;
+            uint32_t active = ActiveCount();
+            const int job_count = jobs.GetCount();
+            if (job_count <= 0 || active >= cap)
+                return;
+            const int start = static_cast<int>(schedule_cursor % static_cast<uint32_t>(job_count));
+            for (int offset = 0; offset < job_count && active < cap; ++offset)
+            {
+                Job &job = *jobs[(start + offset) % job_count];
+                if (job.active_slot || !HasRunnableWork(job, tick))
+                    continue;
+                job.active_slot = true;
+                ++active;
+            }
         }
 
         uint32_t ActiveCount() const
@@ -566,6 +626,7 @@ namespace hgl::scene::impostor
             job.status = ImpostorStatus::Failed;
             job.reason = why;
             job.async_pending = false;
+            job.active_slot = false;
             job.building = SharedPtr<ImpostorSnapshot>();
             job.renderer = nullptr;
         }
@@ -574,6 +635,7 @@ namespace hgl::scene::impostor
         {
             job.status = ImpostorStatus::Cancelled;
             job.reason = ImpostorStatusReason::Cancelled;
+            job.active_slot = false;
             job.building = SharedPtr<ImpostorSnapshot>();
             job.renderer = nullptr;
         }
@@ -591,6 +653,7 @@ namespace hgl::scene::impostor
                 if (job->status == ImpostorStatus::Queued
                  || job->status == ImpostorStatus::Capturing)
                     job->status = ImpostorStatus::Cancelled;
+                job->active_slot = false;
                 job->reason = ImpostorStatusReason::Cancelled;
                 job->async_pending = false;
                 job->building = SharedPtr<ImpostorSnapshot>();
@@ -626,6 +689,7 @@ namespace hgl::scene::impostor
             job.snapshot = snapshot;
             job.status = ImpostorStatus::Ready;
             job.reason = ImpostorStatusReason::None;
+            job.active_slot = false;
             job.building = SharedPtr<ImpostorSnapshot>();
             job.renderer = nullptr;
 
@@ -953,6 +1017,8 @@ namespace hgl::scene::impostor
                     job.view_ages[best_idx] = 0u;
                     ++job.completed_views;
                     ++job.capture_invocations;
+                    ++job.sync_conversion_fallbacks;
+                    ++sync_conversion_fallbacks;
 
                     SharedPtr<ImpostorSnapshot> version = SnapshotCurrentStates(job);
                     if (version && version->IsValid())
@@ -993,6 +1059,8 @@ namespace hgl::scene::impostor
                 job.building->view_states[static_cast<int>(layer)] = ImpostorViewState::Ready;
                 ++job.completed_views;
                 ++job.capture_invocations;
+                ++job.sync_conversion_fallbacks;
+                ++sync_conversion_fallbacks;
             }
             if (job.completed_views >= job.total_views)
             {
@@ -1061,11 +1129,9 @@ namespace hgl::scene::impostor
                 if (reason) *reason = ImpostorStatusReason::OutOfMemory;
                 return false;
             }
-            if (ActiveCount() >= max_active_jobs)
-            {
-                if (reason) *reason = ImpostorStatusReason::OutOfMemory;
-                return false;
-            }
+            // The active-job cap is a scheduling limit, not an admission
+            // rejection: new species queue in memory budget and wait for an
+            // active slot instead of being refused outright.
             return true;
         }
     };
@@ -1423,6 +1489,7 @@ namespace hgl::scene::impostor
         {
             if (job->view_states[vi] != ImpostorViewState::Queued)
                 continue;
+
             bool keep = false;
             if (keep_layers)
             {
@@ -1445,6 +1512,8 @@ namespace hgl::scene::impostor
                 ++cancelled;
             }
         }
+        if (cancelled > 0u)
+            impl_->RefreshActiveSlots(impl_->work_tick);
         return cancelled;
     }
 
@@ -1478,18 +1547,18 @@ namespace hgl::scene::impostor
         const int job_count = impl_->jobs.GetCount();
         if (job_count <= 0)
             return 0u;
+        impl_->RefreshActiveSlots(impl_->work_tick);
+        impl_->ActivateWaitingJobs(impl_->work_tick);
         const int start = static_cast<int>(impl_->schedule_cursor % static_cast<uint32_t>(job_count));
         for (int offset = 0; offset < job_count && used_captures < global_cap; ++offset)
         {
             const int index = (start + offset) % job_count;
             Impl::Job *job = impl_->jobs[index];
-            if (job->status != ImpostorStatus::Queued && job->status != ImpostorStatus::Capturing)
+            if (!job->active_slot)
                 continue;
-            if (job->status == ImpostorStatus::Capturing
-             && job->request.spec.strategy == ImpostorGenerationStrategy::OnDemand
-             && !Impl::HasPendingViews(*job))
+            if (job->status != ImpostorStatus::Queued && job->status != ImpostorStatus::Capturing)
             {
-                ++advanced;
+                job->active_slot = false;
                 continue;
             }
             const uint32_t remaining_budget = global_cap - used_captures;
@@ -1497,6 +1566,7 @@ namespace hgl::scene::impostor
                 break;
             impl_->Advance(*job, remaining_budget, used_captures);
             ++advanced;
+            impl_->RefreshActiveSlots(impl_->work_tick);
         }
         impl_->schedule_cursor = static_cast<uint32_t>((start + 1) % job_count);
         return advanced;
@@ -1511,6 +1581,11 @@ namespace hgl::scene::impostor
     uint32_t ImpostorJobManager::GetInFlightCaptureCount() const
     {
         return impl_ ? impl_->InFlightCaptureCount() : 0u;
+    }
+
+    uint64_t ImpostorJobManager::GetSyncConversionFallbackCount() const
+    {
+        return impl_ ? impl_->sync_conversion_fallbacks : 0u;
     }
 
     uint32_t ImpostorJobManager::StepIncremental()
@@ -1545,10 +1620,12 @@ namespace hgl::scene::impostor
             impl_->CompleteAsyncView(job, poll, why);
             ++advanced;
         }
+        impl_->RefreshActiveSlots(impl_->work_tick);
 
         const int job_count = impl_->jobs.GetCount();
         if (job_count <= 0)
             return advanced;
+        impl_->ActivateWaitingJobs(impl_->work_tick);
         const int start = static_cast<int>(impl_->schedule_cursor % static_cast<uint32_t>(job_count));
         for (int offset = 0; offset < job_count; ++offset)
         {
@@ -1557,8 +1634,13 @@ namespace hgl::scene::impostor
                 break;
             const int index = (start + offset) % job_count;
             Impl::Job &job = *impl_->jobs[index];
-            if (job.status != ImpostorStatus::Queued && job.status != ImpostorStatus::Capturing)
+            if (!job.active_slot)
                 continue;
+            if (job.status != ImpostorStatus::Queued && job.status != ImpostorStatus::Capturing)
+            {
+                job.active_slot = false;
+                continue;
+            }
             if (job.async_pending)
                 continue;
 
@@ -1568,6 +1650,16 @@ namespace hgl::scene::impostor
                 impl_->Advance(job, global_cap - used_captures, local_used);
                 used_captures += local_used;
                 ++advanced;
+                impl_->RefreshActiveSlots(impl_->work_tick);
+                continue;
+            }
+
+            // Idle/backoff-only on-demand jobs must not allocate a renderer
+            // or snapshot resources; pick a due queued direction first.
+            int best_idx = impl_->PickNextQueuedView(job);
+            if (best_idx < 0)
+            {
+                job.active_slot = false;
                 continue;
             }
 
@@ -1602,9 +1694,6 @@ namespace hgl::scene::impostor
                     continue;
             }
 
-            const int best_idx = impl_->PickNextQueuedView(job);
-            if (best_idx < 0)
-                continue;
             const uint32_t layer = static_cast<uint32_t>(best_idx);
             // G6 safe publication policy: captures may only append layers that
             // were never published Ready. Never overwrite a published layer in place.
@@ -1622,11 +1711,13 @@ namespace hgl::scene::impostor
             if (!job.renderer->StartCaptureViewToTextures(layer, job.building->channels, &reason))
             {
                 impl_->MarkViewFailed(job, best_idx, reason);
+                impl_->RefreshActiveSlots(impl_->work_tick);
                 continue;
             }
             job.async_pending = true;
             job.async_layer = layer;
         }
+        impl_->RefreshActiveSlots(impl_->work_tick);
         impl_->schedule_cursor = static_cast<uint32_t>((start + 1) % job_count);
         return advanced;
     }
@@ -1775,6 +1866,7 @@ namespace hgl::scene::impostor
         out_info.capture_attempts = job->capture_attempts;
         out_info.source_key = job->source_key;
         out_info.estimated_bytes = job->estimated_bytes;
+        out_info.sync_conversion_fallbacks = job->sync_conversion_fallbacks;
         out_info.has_snapshot = job->snapshot && job->snapshot->IsValid();
         return true;
     }

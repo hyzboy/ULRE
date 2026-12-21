@@ -350,26 +350,46 @@ namespace hgl::ecs
         if (!shadow_enabled || !shadow_controller || !context || !main_camera || !light_camera)
             return;
 
+        // CSM belongs to the exact main view frozen by the outer managed frame.
+        // A raw camera pointer or whichever camera happens to be active last is
+        // never sufficient: the observer entity identity/generation must still
+        // resolve to this exact camera in this world, otherwise proxy selection
+        // stays disabled and the original models cast shadows.
+        const ObserverViewSnapshot &owner_snapshot = context->Runner().GetObserverViewSnapshot();
+        bool observation_owner_valid = false;
         uint64_t observation_owner_identity = 0u;
+        if (main_camera && owner_snapshot.valid && owner_snapshot.observer_identity != 0u)
         {
-            const EntityID camera_id = main_camera->GetOwnerID();
-            hgl::hash::FNV1aHasher64 hasher;
-            hasher << uint64_t(0x534841444F42534Full)
-                   << static_cast<uint64_t>(camera_id.index)
-                   << static_cast<uint64_t>(camera_id.generation);
-            observation_owner_identity = static_cast<uint64_t>(hasher);
-            if (observation_owner_identity == 0u)
-                observation_owner_identity = 1u;
+            const EntityID observer_id(
+                static_cast<uint32_t>(owner_snapshot.observer_identity & 0xffffffffull),
+                static_cast<uint32_t>(owner_snapshot.observer_identity >> 32u));
+            const void *world_identity = context->RenderData().GetWorldIdentity();
+            const uint64_t expected_world = context->Runner().GetRenderDiagnosticWorldID() != 0u
+                ? context->Runner().GetRenderDiagnosticWorldID()
+                : static_cast<uint64_t>(reinterpret_cast<uintptr_t>(context));
+            observation_owner_valid = owner_snapshot.outer_epoch != 0u
+                && owner_snapshot.logical_view_identity != 0u
+                && owner_snapshot.world_identity == expected_world
+                && observer_id.IsValid()
+                && main_camera->GetOwnerID() == observer_id
+                && context->GetCameraByEntity(observer_id) == main_camera
+                && (main_camera->world_owner == nullptr || main_camera->world_owner == world_identity);
+            if (observation_owner_valid)
+                observation_owner_identity = ComputeShadowObservationOwnerIdentity(owner_snapshot.observer_identity);
         }
         auto tag_shadow_owner = [&](TargetPassRequest &req, uint32_t cascade, uint32_t pass_kind)
         {
             const ObserverViewSnapshot &snapshot = context->Runner().GetObserverViewSnapshot();
             req.shadow_owner = ShadowObservationOwner{};
             req.shadow_owner.explicit_owner = true;
-            req.shadow_owner.valid = snapshot.valid;
+            req.shadow_owner.valid = observation_owner_valid
+                && snapshot.valid
+                && snapshot.observer_identity == owner_snapshot.observer_identity
+                && snapshot.outer_epoch == owner_snapshot.outer_epoch
+                && snapshot.logical_view_identity == owner_snapshot.logical_view_identity;
             req.shadow_owner.owner_identity = observation_owner_identity;
-            req.shadow_owner.outer_epoch = snapshot.outer_epoch;
-            req.shadow_owner.observer_view_identity = snapshot.logical_view_identity;
+            req.shadow_owner.outer_epoch = owner_snapshot.outer_epoch;
+            req.shadow_owner.observer_view_identity = owner_snapshot.logical_view_identity;
             req.shadow_owner.cascade_index = cascade;
             req.shadow_owner.cascade_count = scene::kMaxShadowCascades;
             req.shadow_owner.pass_kind = pass_kind;

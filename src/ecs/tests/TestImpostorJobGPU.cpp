@@ -174,10 +174,17 @@ int main()
         const uint64_t dup_b = manager.Submit(dup_request, &reason);
         ok = Check(dup_a != 0u && dup_b != 0u && dup_a != dup_b, "duplicate requests get distinct jobs") && ok;
         const uint64_t dup_c = manager.Submit(dup_request, &reason);
-        ok = Check(dup_c == 0u && reason == ImpostorStatusReason::OutOfMemory, "active job budget enforced") && ok;
-        ok = Check(manager.Step() == 2u, "step advances both duplicate jobs") && ok;
+        ok = Check(dup_c != 0u && reason == ImpostorStatusReason::None,
+                   "active cap queues new job species instead of rejecting admission") && ok;
+        ok = Check(manager.Step() == 2u, "step advances active pair under active cap") && ok;
         ok = Check(manager.GetJob(dup_a, info) && info.status == ImpostorStatus::Ready && info.has_snapshot, "duplicate A ready") && ok;
         ok = Check(manager.GetJob(dup_b, info) && info.status == ImpostorStatus::Ready && info.has_snapshot, "duplicate B ready") && ok;
+        ok = Check(manager.GetJob(dup_c, info) && info.status == ImpostorStatus::Queued
+                && !info.has_snapshot && manager.ActiveJobCount() == 0u,
+                   "queued species waits without occupying an active slot") && ok;
+        ok = Check(manager.Step() == 1u, "next step schedules waiting species fairly") && ok;
+        ok = Check(manager.GetJob(dup_c, info) && info.status == ImpostorStatus::Ready && info.has_snapshot,
+                   "previously queued duplicate C becomes ready") && ok;
         SharedPtr<ImpostorSnapshot> dup_snap = manager.GetPublishedSnapshot("JobDup");
         ok = Check(dup_snap && dup_snap->IsValid(), "duplicate latest snapshot valid") && ok;
 
@@ -308,9 +315,11 @@ int main()
             manager.Cancel(od_c);
             manager.ReleaseJob(od_c);
 
-            // Step with no requested views must perform 0 captures.
-            ok = Check(manager.Step() >= 1u, "on-demand init step") && ok;
-            ok = Check(manager.GetJob(od_a, info) && info.ready_views == 0u && info.capture_invocations == 0u,
+            // Step with no requested views must not initialize or capture.
+            ok = Check(manager.Step() == 0u, "idle on-demand step skips initialization") && ok;
+            ok = Check(manager.GetJob(od_a, info) && info.status == ImpostorStatus::Queued
+                    && info.ready_views == 0u && info.capture_invocations == 0u
+                    && manager.ActiveJobCount() == 0u,
                        "no captures without demand") && ok;
 
             // Two forest instances at same orientation -> 1 deduplicated direction.
@@ -333,7 +342,7 @@ int main()
             // Duplicate request does not re-capture.
             ok = Check(manager.RequestViewsForScene(od_a, &cam1, 1u, forest, weights, 2u, ImpostorOutsidePolicy::NearestEdge) == 0u,
                        "duplicate demand does not re-queue") && ok;
-            ok = Check(manager.Step() >= 1u && manager.GetJob(od_a, info) && info.capture_invocations == 1u,
+            ok = Check(manager.Step() == 0u && manager.GetJob(od_a, info) && info.capture_invocations == 1u,
                        "duplicate demand performs 0 extra captures") && ok;
 
             // Opposite instance + second camera + global capture budget limit = 1 per step.
@@ -472,6 +481,113 @@ int main()
             incremental.Cancel(inc_b);
         }
 
+        // G6: idle on-demand job must not initialize, conversion fallback is
+        // explicitly counted, and waiting species are scheduled under the cap.
+        {
+            ImpostorJobManager capped(gc);
+            capped.SetBudget(128ull * 1024ull * 1024ull, 1u);
+            ImpostorGenerateSpec idle_spec = fixed_spec;
+            idle_spec.width = 32u;
+            idle_spec.height = 32u;
+            idle_spec.strategy = ImpostorGenerationStrategy::OnDemand;
+            idle_spec.name = "IdleOnDemand";
+            ImpostorJobRequest idle_req = MakeRequest(idle_spec, 1u);
+            const uint64_t idle_job = capped.Submit(idle_req, &reason);
+            ImpostorJobInfo idle_info{};
+            ok = Check(idle_job != 0u
+                    && capped.StepIncremental() == 0u
+                    && capped.GetJob(idle_job, idle_info)
+                    && idle_info.status == ImpostorStatus::Queued
+                    && idle_info.capture_attempts == 0u
+                    && idle_info.sync_conversion_fallbacks == 0u
+                    && capped.ActiveJobCount() == 0u,
+                       "G6 idle on-demand job stays uninitialized and consumes no work") && ok;
+            ok = Check(capped.RequestView(idle_job, 0u, 1.0f), "G6 idle job view requested") && ok;
+            uint32_t idle_ticks = 0u;
+            while (idle_ticks < 20000u && ok)
+            {
+                ++idle_ticks;
+                capped.StepIncremental();
+                capped.GetJob(idle_job, idle_info);
+                if (idle_info.ready_views == 1u)
+                    break;
+            }
+            ok = Check(idle_info.status == ImpostorStatus::Capturing
+                    && idle_info.ready_views == 1u
+                    && idle_info.sync_conversion_fallbacks >= 1u
+                    && capped.GetSyncConversionFallbackCount() >= 1u
+                    && capped.ActiveJobCount() == 0u,
+                       "G6 completed conversion records synchronous fallback explicitly") && ok;
+
+            ImpostorGenerateSpec fair_spec = idle_spec;
+            fair_spec.name = "CapA";
+            ImpostorJobRequest fair_req = MakeRequest(fair_spec, 1u);
+            const uint64_t fair_a = capped.Submit(fair_req, &reason);
+            fair_spec.name = "CapB";
+            fair_req.spec = fair_spec;
+            const uint64_t fair_b = capped.Submit(fair_req, &reason);
+            fair_spec.name = "CapC";
+            fair_req.spec = fair_spec;
+            const uint64_t fair_c = capped.Submit(fair_req, &reason);
+            ok = Check(fair_a != 0u && fair_b != 0u && fair_c != 0u
+                    && capped.RequestView(fair_a, 0u, 1.0f)
+                    && capped.RequestView(fair_b, 0u, 1.0f)
+                    && capped.RequestView(fair_c, 0u, 1.0f),
+                       "G6 three species admitted under active cap 1") && ok;
+            uint32_t fair_ticks = 0u;
+            bool cap_respected = true;
+            bool fair_done = false;
+            while (fair_ticks < 20000u && ok)
+            {
+                ++fair_ticks;
+                capped.StepIncremental();
+                if (capped.ActiveJobCount() > 1u)
+                    cap_respected = false;
+                ImpostorJobInfo fa{}, fb{}, fc{};
+                fair_done = capped.GetJob(fair_a, fa) && fa.ready_views == 1u
+                         && capped.GetJob(fair_b, fb) && fb.ready_views == 1u
+                         && capped.GetJob(fair_c, fc) && fc.ready_views == 1u;
+                if (fair_done)
+                    break;
+            }
+            ok = Check(cap_respected && fair_done,
+                       "G6 active cap constrains scheduling while all waiting species finish fairly") && ok;
+
+            // G7: initialization failure consumes bounded work and reports no
+            // conversion fallback; fixed demand does not grow capture work.
+            ImpostorGenerateSpec bad_spec = idle_spec;
+            bad_spec.name = "InitFailIncremental";
+            ImpostorJobRequest bad_req = MakeRequest(bad_spec, 1u);
+            bad_req.model_uri = "pack(res):NoSuchIncrementalModel.model";
+            const uint64_t bad_job = capped.Submit(bad_req, &reason);
+            const bool bad_requested = bad_job != 0u && capped.RequestView(bad_job, 0u, 1.0f);
+            ImpostorJobInfo bad_info{};
+            const uint32_t bad_ticks = bad_requested ? capped.StepIncremental() : 0u;
+            ok = Check(bad_requested && bad_ticks >= 1u
+                    && capped.GetJob(bad_job, bad_info)
+                    && bad_info.status == ImpostorStatus::Failed
+                    && bad_info.reason == ImpostorStatusReason::IoFailed
+                    && bad_info.sync_conversion_fallbacks == 0u
+                    && capped.ActiveJobCount() == 0u
+                    && capped.StepIncremental() == 0u,
+                       "G7 incremental initialization failure is charged once and converges inactive") && ok;
+
+            ImpostorJobInfo idle_before{};
+            capped.GetJob(idle_job, idle_info);
+            idle_before = idle_info;
+            for (int extra = 0; extra < 4; ++extra)
+                capped.StepIncremental();
+            capped.GetJob(idle_job, idle_info);
+            ok = Check(idle_info.ready_views == idle_before.ready_views
+                    && idle_info.capture_attempts == idle_before.capture_attempts
+                    && idle_info.sync_conversion_fallbacks == idle_before.sync_conversion_fallbacks,
+                       "G7 fixed demand adds no captures or fallback work") && ok;
+            capped.Cancel(idle_job);
+            capped.Cancel(fair_a);
+            capped.Cancel(fair_b);
+            capped.Cancel(fair_c);
+        }
+
         // G5: one context-level coordinator aggregates multiple ticket
         // subscriptions to the same shared source/job and pumps once per host epoch.
         {
@@ -522,7 +638,7 @@ int main()
                        "R9 duplicate ticket accepts only identical normalized source and layer count") && ok;
 
             uint32_t words[kImpostorDemandWordCount] = {};
-            words[0] = (1u << 0u) | (1u << 1u);
+            words[0] = (1u << 1u);
             ok = Check(coordinator->SetSubscriptionDemand(1u, 1001u, words, 4u),
                        "G5 subscription A demand update") && ok;
             words[0] = (1u << 2u) | (1u << 3u);
@@ -532,6 +648,15 @@ int main()
             ok = Check(coordinator->SetSubscriptionChannelDemand(
                     2u, 3001u, ImpostorFeedbackChannel::ShadowDirection, words, 4u),
                        "G6 shadow-direction demand uses the same ticket") && ok;
+            // A temporary subscriber owns layer 0 exclusively so its exit must
+            // drop that queued view while sibling/shadow demands stay queued.
+            const uint64_t shared_temp = coordinator->Subscribe(
+                1u, 1004u, coord_source, 4u, &source_reason);
+            uint32_t temp_words[kImpostorDemandWordCount] = {};
+            temp_words[0] = (1u << 0u);
+            ok = Check(shared_temp == shared_a
+                    && coordinator->SetSubscriptionDemand(1u, 1004u, temp_words, 4u),
+                       "G5 temporary exclusive-demand subscriber joins shared job") && ok;
             const bool channel_conflict_rejected = !coordinator->SetSubscriptionChannelDemand(
                 1u, 1001u, ImpostorFeedbackChannel::ShadowDirection, words, 4u);
             ok = Check(coordinator->GetMaxCapturesPerStep() == 1u
@@ -548,6 +673,21 @@ int main()
                     && coordinator->GetLastRequestedViewCount() == 0u
                     && coordinator->GetLastAdvancedWork() == 0u,
                        "G5 same host epoch is idempotent") && ok;
+            ok = Check(coordinator->Unsubscribe(1u, 1004u)
+                    && coordinator->GetSubscriptionCount() == 3u
+                    && coordinator->GetJobManager().GetViewState(job_a, 0u)
+                        == ImpostorViewState::Missing
+                    && coordinator->GetJobManager().GetViewState(job_a, 1u)
+                        == ImpostorViewState::Queued
+                    && coordinator->GetJobManager().GetViewState(job_a, 2u)
+                        == ImpostorViewState::Queued
+                    && coordinator->GetJobManager().GetViewState(job_a, 3u)
+                        == ImpostorViewState::Queued,
+                       "G5 leaving subscriber cancels only its unshared queued layer while sibling and shadow demands remain") && ok;
+            ImpostorJobInfo temp_removed_info{};
+            ok = Check(coordinator->GetJobManager().GetJob(job_a, temp_removed_info)
+                    && temp_removed_info.status == ImpostorStatus::Capturing,
+                       "G5 cancelling unshared queued layer keeps shared job alive") && ok;
 
             ImpostorJobInfo coord_info{};
             bool coord_ready = false;
@@ -558,16 +698,36 @@ int main()
                 if (coordinator->GetLastAdvancedWork() > coordinator->GetMaxCapturesPerStep())
                     budget_bounded = false;
                 coord_ready = coordinator->GetJobManager().GetJob(job_a, coord_info)
-                    && coord_info.status == ImpostorStatus::Ready
-                    && coord_info.ready_views == 4u;
+                    && coord_info.status == ImpostorStatus::Capturing
+                    && coord_info.ready_views == 3u
+                    && coord_info.has_snapshot
+                    && coordinator->GetSourceRegistry().AcquireSnapshot(shared_a)
+                        && coordinator->GetSourceRegistry().AcquireSnapshot(shared_a)->IsValid();
             }
             ok = Check(budget_bounded, "R5 every pumped epoch stays within configured work budget") && ok;
             SharedPtr<ImpostorSnapshot> coord_snapshot =
                 coordinator->GetSourceRegistry().AcquireSnapshot(shared_a);
             ok = Check(coord_ready && coord_info.has_snapshot
                     && coord_snapshot && coord_snapshot->IsValid()
-                    && coord_snapshot->job_id == job_a,
-                       "G5 pumped job publishes snapshot through shared source registry") && ok;
+                    && coord_snapshot->job_id == job_a
+                    && coordinator->GetJobManager().GetViewState(job_a, 0u)
+                        == ImpostorViewState::Missing,
+                       "G5 pumped job publishes snapshot with only union-demanded layers") && ok;
+            ImpostorJobInfo settled_info{};
+            coordinator->GetJobManager().GetJob(job_a, settled_info);
+            const bool settled_pump = coordinator->PumpImpostorFrame(
+                    coordinator->GetLastPumpedEpoch() + 1u)
+                && coordinator->GetLastRequestedViewCount() == 0u
+                && coordinator->GetLastUnionMissingCount() == 0u
+                && coordinator->GetLastAdvancedWork() == 0u
+                && coordinator->GetFeedbackLedger().GetUsedBytes()
+                    <= kImpostorDemandFrameBytes;
+            ImpostorJobInfo after_settled{};
+            ok = Check(settled_pump
+                    && coordinator->GetJobManager().GetJob(job_a, after_settled)
+                    && after_settled.ready_views == 3u
+                    && after_settled.capture_attempts == settled_info.capture_attempts,
+                       "G7 ready demand stops requesting/capturing and stays within per-frame feedback bytes") && ok;
             ok = Check(coordinator->Unsubscribe(1u, 1001u)
                     && coordinator->GetSubscriptionCount() == 2u
                     && coordinator->FindSubscriptionJob(1u, 1001u) == 0u
@@ -580,6 +740,12 @@ int main()
                     && !coordinator->ClearSubscriptionDemand(1u, 1002u)
                     && !coordinator->ClearSubscriptionDemand(2u, 3001u),
                        "G5/G6 removing last tickets cancels only their queued demand") && ok;
+            ImpostorJobInfo last_removed_info{};
+            ok = Check(coordinator->GetJobManager().GetJob(job_a, last_removed_info)
+                    && last_removed_info.status == ImpostorStatus::Capturing
+                    && last_removed_info.has_snapshot
+                    && last_removed_info.ready_views == 3u,
+                       "G5 last subscriber exit does not cancel shared job or drop published snapshot") && ok;
             ok = Check(!coordinator->SetSubscriptionDemand(1u, 9999u, words, 4u),
                        "G5 unknown subscription demand rejected") && ok;
 
@@ -671,18 +837,25 @@ int main()
             // an external snapshot holder stays valid.
             SharedPtr<ImpostorSnapshot> external_hold = coord_snapshot;
             coordinator->StopProducers();
+            ImpostorJobInfo stopped_job_info{};
             ok = Check(coordinator->IsShutdown()
                     && !coordinator->SetSubscriptionDemand(1u, 1002u, words, 4u)
                     && !coordinator->PumpImpostorFrame(777u)
                     && coordinator->Subscribe(1u, 1003u, coord_source, 4u, &source_reason) == 0u
                     && coordinator->GetSubscriptionCount() == 0u
+                    && coordinator->GetJobManager().IsProducerStopped()
+                    && coordinator->GetJobManager().GetJob(job_a, stopped_job_info)
+                    && stopped_job_info.status == ImpostorStatus::Cancelled
+                    && stopped_job_info.reason == ImpostorStatusReason::Cancelled
                     && external_hold && external_hold->IsValid(),
-                       "R3 stop stops producers without invalidating external snapshot hold") && ok;
+                       "R3 stop stops producers and cancels active job without invalidating external snapshot hold") && ok;
             coordinator->ReleaseAfterGpuQuiesce();
             ok = Check(!coordinator->GetSourceRegistry().AcquireSnapshot(shared_a)
                     && coordinator->GetSourceRegistry().GetSourceCount() == 0u
+                    && coordinator->GetJobManager().ActiveJobCount() == 0u
+                    && !coordinator->GetJobManager().GetJob(job_a, stopped_job_info)
                     && external_hold && external_hold->IsValid(),
-                       "R3 release clears registry references after GPU quiesce") && ok;
+                       "R3 release clears registry and job references after GPU quiesce") && ok;
         }
 
         // Manager scope destruction with active work must not publish or leave dangling resources.

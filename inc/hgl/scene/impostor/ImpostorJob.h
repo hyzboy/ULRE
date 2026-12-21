@@ -82,6 +82,7 @@ namespace hgl::scene::impostor
         uint64_t capture_attempts = 0u;
         uint64_t source_key = 0u;
         uint64_t estimated_bytes = 0u;
+        uint64_t sync_conversion_fallbacks = 0u;
         bool has_snapshot = false;
     };
 
@@ -143,6 +144,9 @@ namespace hgl::scene::impostor
         /// Maximum concurrently submitted render captures across jobs (0 resets default 4).
         void SetMaxInFlightCaptures(uint32_t max_in_flight);
         uint32_t GetInFlightCaptureCount() const;
+        /// Diagnostic: number of view completions whose GPU convert/texture
+        /// publish fell back to the synchronous fence/texture-queue wait.
+        uint64_t GetSyncConversionFallbackCount() const;
         bool Cancel(uint64_t job_id);
         uint32_t CancelAll();
         bool Retry(uint64_t job_id, uint64_t *out_new_job_id = nullptr, ImpostorStatusReason *out_reason = nullptr);

@@ -1711,8 +1711,15 @@ namespace
                     && count_depth_px(d_impostors) && d_impostors > 16u
                     && d_impostors != d_models,
                        "all-far batch projects light-direction impostor shadows instead of models") && ok;
-            GLogInfo("[ImpostorPbrForwardGPU] batch shadow depth mixed=%u models=%u impostors=%u",
-                     d_mixed, d_models, d_impostors);
+            const uint64_t f1_advances_before = batch_system->GetLodHistoryAdvanceCount(be);
+            world->Tick(0.016f);
+            world->Render(0.016f, std::function<void(float)>());
+            const uint64_t f1_advances_after = batch_system->GetLodHistoryAdvanceCount(be);
+            ok = Check(f1_advances_after == f1_advances_before + 1u,
+                       "CSM shadow-first and color reuse advance observer LOD history exactly once per frame") && ok;
+            GLogInfo("[ImpostorPbrForwardGPU] batch shadow depth mixed=%u models=%u impostors=%u f1_adv=%llu->%llu",
+                     d_mixed, d_models, d_impostors,
+                     (unsigned long long)f1_advances_before, (unsigned long long)f1_advances_after);
 
             // Crossfade: impostor projection is disabled and the model alone shadows.
             batch_comp->ClearMatrices();
