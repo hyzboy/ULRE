@@ -7,14 +7,14 @@
  *      受理后待证明条目恒等于本资产批大小，泵完后恒为 0（有界，不随轮次累积）。
  *   2. 退休链的耗时没有超线性退化：p95 ≤ 4 × p50 + 1 ms，且后半程均值不超过
  *      前半程均值的 1.5 倍 + 1 ms（排除「越跑越慢」的累积型缺陷）。
- *   3. 全部轮次结束后，设备跟踪对象数回到建立基准时的值（无逐轮残留），
- *      累计入队与累计归还相等（`total_enqueued == total_released`）。
+ *   3. 首轮初始化池化内存后建立跟踪基准，之后全部轮次结束时对象数不再增长，
+ *      且累计入队与累计归还相等（`total_enqueued == total_released`）。
  *   4. 全程 0 条验证层错误。
  *
  * 输出：一条 `ulre.resource-perf/1` 内联 JSON，字段固定，供证据与基线比较复用：
  *       rounds / assets_per_round / warmup / p50_ms / p95_ms / max_ms / pending_max /
  *       total_enqueued / total_released / first_half_mean_ms / second_half_mean_ms /
- *       tracked_base / tracked_final
+ *       tracked_cold / tracked_base_after_first_round / tracked_final
  *
  * 本用例**不**证明什么（诚实边界）：
  *   - 不测绘制吞吐：本台架不建 mesh 管线、不出画面，只度量资源生命周期机器本身的开销；
@@ -58,7 +58,7 @@
 
 #include "TestVKValidationCount.h"
 
-#include <cstring>
+#include <stdlib.h>
 using namespace hgl::graph;
 using namespace hgl::vk;
 
@@ -82,6 +82,21 @@ namespace
             GLogError(u8"FAIL: %s", what);
         }
         return ok;
+    }
+
+    bool TrackedObjectSnapshotsEnabled()
+    {
+        const char *value = getenv("ULRE_RETIRE_TRACK_SNAPSHOT");
+        return value && value[0] != '\0' && value[0] != '0';
+    }
+
+    void LogTrackedObjectSnapshot(Device *device, const char *phase)
+    {
+        if (!device)
+            return;
+        GLogInfo(u8"[RETIRE-TRACKED] phase=%s count=%zu",
+                 phase, device->GetTrackedObjectCount());
+        device->DumpTrackedObjects();
     }
 
     void Skip(const char *reason)
@@ -367,9 +382,14 @@ namespace
             return out_handle->IsValid();
         };
 
-        const size_t tracked_base = device->GetTrackedObjectCount();
+        const size_t tracked_cold = device->GetTrackedObjectCount();
+        size_t       tracked_base = tracked_cold;
+        bool         tracked_baseline_established = false;
         const int    asset_base   = tm->GetTextureAssetCount();
         const auto   stats_base   = tm->GetTextureRetirementStats();
+        const bool   tracked_snapshots = TrackedObjectSnapshotsEnabled();
+        if (tracked_snapshots)
+            LogTrackedObjectSnapshot(device, "baseline-before-assets");
 
         double samples[kMaxSamples] = {};
         int    pending_max = 0;
@@ -392,6 +412,8 @@ namespace
                     break;
                 }
             }
+            if (tracked_snapshots && round == 0)
+                LogTrackedObjectSnapshot(device, "first-round-after-upload");
 
             GpuSubmissionToken token;
             int accepted = 0;
@@ -440,6 +462,17 @@ namespace
                     tm->UpdateUploadQueue();
                 }
             }
+            if (tracked_snapshots && round == 0)
+                LogTrackedObjectSnapshot(device, "first-round-after-retirement");
+            if (tracked_snapshots && round == kWarmup - 1)
+                LogTrackedObjectSnapshot(device, "after-warmup-retirement");
+
+            if (round == 0 && round_ok)
+            {
+                // The device memory pool intentionally keeps one idle chunk for reuse.
+                tracked_base = device->GetTrackedObjectCount();
+                tracked_baseline_established = true;
+            }
 
             const PreciseTime t1 = GetUptimeSec();
 
@@ -471,14 +504,18 @@ namespace
             }
         }
 
+        if (tracked_snapshots)
+            LogTrackedObjectSnapshot(device, "final-after-retirement-rounds");
+
         Check(cycle_failures == 0, "全部轮次的生命周期链必须每轮闭合（无失败轮）");
         Check(pending_max == kAssetsPerRound,
               "待证明深度上界必须等于单轮资产数（受理即入队，泵完即归零）");
         Check(tm->PendingTextureRetirementCount() == 0, "全部轮次结束后不得残留待证明条目");
         Check(tm->GetTextureAssetCount() == asset_base, "资产壳体计数必须回落到建立基准");
+        Check(tracked_baseline_established, "必须在首次池化周期后建立设备对象基线");
 
         const size_t tracked_final = device->GetTrackedObjectCount();
-        Check(tracked_final == tracked_base, "设备跟踪对象数必须回到建立基准（无逐轮残留）");
+        Check(tracked_final == tracked_base, "设备跟踪对象数必须回到池化预热基准（无逐轮残留）");
 
         const auto stats_final = tm->GetTextureRetirementStats();
         Check(stats_final.total_enqueued - stats_base.total_enqueued == uint64_t(kMaxSamples * kAssetsPerRound),
@@ -509,12 +546,13 @@ namespace
                  u8"\"p50_ms\":%.4f,\"p95_ms\":%.4f,\"max_ms\":%.4f,\"pending_max\":%d,"
                  u8"\"total_enqueued\":%llu,\"total_released\":%llu,"
                  u8"\"first_half_mean_ms\":%.4f,\"second_half_mean_ms\":%.4f,"
-                 u8"\"tracked_base\":%zu,\"tracked_final\":%zu}",
+                 u8"\"tracked_cold\":%zu,\"tracked_base_after_first_round\":%zu,"
+                 u8"\"tracked_final\":%zu}",
                  kRounds, kAssetsPerRound, kWarmup,
                  p50, p95, vmax, pending_max,
                  (unsigned long long)(stats_final.total_enqueued - stats_base.total_enqueued),
                  (unsigned long long)(stats_final.total_released - stats_base.total_released),
-                 first_half, second_half, tracked_base, tracked_final);
+                 first_half, second_half, tracked_cold, tracked_base, tracked_final);
 
         // 退化判据：自相对，不设绝对时间预算（机器/驱动不同都能成立）。
         Check(p95 <= 4.0 * p50 + 1.0, "退休链耗时的 p95 不得超过 p50 的 4 倍加 1ms（无长尾爆炸）");

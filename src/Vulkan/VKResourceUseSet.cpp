@@ -37,6 +37,23 @@ bool SameOwner(const CommandOwner &a,const CommandOwner &b)
     return a.id==b.id && a.generation==b.generation;
 }
 
+template<typename T>
+void ReserveGeometric(hgl::ValueArray<T> &array,int required)
+{
+    if(required<=array.GetAllocCount())
+        return;
+
+    int capacity=array.GetAllocCount();
+    if(capacity<1)
+        capacity=1;
+
+    const int max_capacity=int(kResourceUseSetMaxAddressableUses);
+    while(capacity<required)
+        capacity=capacity>max_capacity/2?required:capacity*2;
+
+    array.Reserve(capacity);
+}
+
 bool Exclusive(const ResourceUsage usage)
 {
     return usage!=ResourceUsage::Read;
@@ -350,26 +367,46 @@ ResourceUseSet::UseReserveResult ResourceUseSet::ReserveOperationLocked(
 
     const uint32_t active_count=ActiveUseCountLocked();
     const uint32_t slot_count=uint32_t(uses.GetCount());
-    if(new_count>kResourceUseSetMaxAddressableUses-slot_count
-       || new_count>kResourceUseSetMaxAddressableUses-active_count)
+    if(new_count>kResourceUseSetMaxAddressableUses-active_count)
         return UseReserveResult::Capacity;
     if(active_count+new_count>EffectiveHardBudgetLocked())
         return UseReserveResult::Capacity;
 
     const uint32_t active_after=active_count+new_count;
-    const uint32_t slot_bound=slot_count+new_count;
+    uint32_t reusable_slots=0u;
+    uint32_t free_slot=free_head;
+    uint32_t scanned_slots=0u;
+    while(free_slot!=kResourceUseSetInvalidSlot
+          && reusable_slots<new_count
+          && scanned_slots<slot_count)
+    {
+        if(free_slot>=slot_count)
+            break;
+
+        const Use &free_use=uses[int(free_slot)];
+        const uint32_t next_free=free_use.free_next;
+        if(slot_epoch[int(free_slot)]!=0xffffffffu)
+            ++reusable_slots;
+        free_slot=next_free;
+        ++scanned_slots;
+    }
+
+    const uint32_t new_slots=new_count-reusable_slots;
+    if(new_slots>kResourceUseSetMaxAddressableUses-slot_count)
+        return UseReserveResult::Capacity;
+    const uint32_t slot_bound=slot_count+new_slots;
 
     try
     {
         if(fail_array_reserve_for_testing)
             throw 0;
 
-        uses.Reserve(int(slot_bound));
-        slot_epoch.Reserve(int(slot_bound));
-        active_slots.Reserve(int(active_after));
-        closure_marks.Reserve(int(slot_bound));
-        closure_queue.Reserve(int(active_after));
-        closure_affected.Reserve(int(active_after));
+        ReserveGeometric(uses,int(slot_bound));
+        ReserveGeometric(slot_epoch,int(slot_bound));
+        ReserveGeometric(active_slots,int(active_after));
+        ReserveGeometric(closure_marks,int(slot_bound));
+        ReserveGeometric(closure_queue,int(active_after));
+        ReserveGeometric(closure_affected,int(active_after));
         journal.modified.Reserve(int(modified_bound));
         journal.added.Reserve(int(new_count));
         journal.closure.Reserve(int(active_after));

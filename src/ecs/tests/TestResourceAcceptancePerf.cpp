@@ -186,6 +186,141 @@ namespace
                  n, rounds, p50, p95, p99, max);
     }
 
+    constexpr uint32 kRegistrationProbeUses = 4096u;
+    constexpr uint32 kRegistrationProbeBatch = 128u;
+    constexpr int kRegistrationProbeBatches =
+        int(kRegistrationProbeUses / kRegistrationProbeBatch);
+    constexpr int kRegistrationProbeRounds = 4;
+
+    void RunRegistrationProbeCycle(ResourceUseSet &set,
+                                   ResourceUseIndex *index,
+                                   const CommandOwner &owner,
+                                   const uint32 initial_reserve,
+                                   const char *scenario,
+                                   const int cycle,
+                                   const bool expect_reused_slots = false)
+    {
+        ResourceUseSetOptions opt;
+        opt.initial_reserve = initial_reserve;
+        opt.hard_budget = 0u;
+
+        if (index)
+            set.BindUseIndex(index);
+
+        const uint64 open_start = GetMonotonicUs();
+        bool ok = set.Open(owner, opt, true, "r7-registration-probe")
+               && set.BeginRecording().Ok();
+        const uint64 open_us = GetMonotonicUs() - open_start;
+        if (!Check(ok, "registration probe Open/BeginRecording"))
+            return;
+
+        ValueArray<double> batches;
+        batches.Reserve(kRegistrationProbeBatches);
+        uint32 capacity = set.GetUseStorageCapacity();
+        const uint32 initial_slots = set.GetUseSlotCount();
+        uint32 capacity_growths = 0u;
+        uint64 estimated_use_relocation_bytes = 0u;
+
+        for (uint32 batch = 0u; batch < uint32(kRegistrationProbeBatches); ++batch)
+        {
+            const uint64 batch_start = GetMonotonicUs();
+            for (uint32 item = 0u; item < kRegistrationProbeBatch; ++item)
+            {
+                const uint32 ordinal = batch * kRegistrationProbeBatch + item;
+                ResourceLease lease;
+                if (!set.AddUse(MakeKey(400000ull + ordinal, 1),
+                                ResourceUsage::Read, lease).Ok())
+                {
+                    ok = false;
+                    break;
+                }
+
+                const uint32 next_capacity = set.GetUseStorageCapacity();
+                if (next_capacity > capacity)
+                {
+                    ++capacity_growths;
+                    estimated_use_relocation_bytes +=
+                        uint64(capacity) * uint64(sizeof(ResourceUseSet::Use));
+                    capacity = next_capacity;
+                }
+            }
+            batches.Add(double(GetMonotonicUs() - batch_start));
+            if (!ok)
+                break;
+        }
+
+        Check(ok, "registration probe must register every identity");
+        Check(set.GetActiveUseCount() == kRegistrationProbeUses,
+              "registration probe active count");
+        Check(capacity_growths <= 16u,
+              "dynamic use storage growth must be amortized rather than per registration");
+        if (expect_reused_slots || initial_reserve >= kRegistrationProbeUses)
+            Check(capacity_growths == 0u,
+                  "available use slots must be reused without growing storage");
+        if (index)
+            Check(index->GetStats().live_entries == kRegistrationProbeUses,
+                  "registration probe index count");
+
+        SortSamples(batches);
+        const double p50_us = Percentile(batches, 0.50);
+        const double p95_us = Percentile(batches, 0.95);
+        GLogInfo(u8"ulre.r7-registration/1 {\"scenario\":\"%s\",\"cycle\":%d,"
+                 u8"\"uses\":%u,\"batch_uses\":%u,\"batch_count\":%d,"
+                 u8"\"open_begin_us\":%llu,\"batch_p50_us\":%.2f,\"batch_p95_us\":%.2f,"
+                 u8"\"use_capacity_growths\":%u,\"use_storage_capacity\":%u,"
+                 u8"\"use_slots\":%u,\"estimated_use_relocation_bytes\":%llu,"
+                 u8"\"index_registered\":%s}",
+                 scenario, cycle, kRegistrationProbeUses, kRegistrationProbeBatch,
+                 batches.GetCount(),
+                 static_cast<unsigned long long>(open_us), p50_us, p95_us,
+                 capacity_growths, set.GetUseStorageCapacity(), set.GetUseSlotCount(),
+                 static_cast<unsigned long long>(estimated_use_relocation_bytes),
+                 index ? "true" : "false");
+
+        Check(set.EndRecording().Ok(), "registration probe EndRecording");
+        Check(set.RequestDiscard("r7-registration-probe-cleanup").Ok(),
+              "registration probe discard request");
+        Check(set.ConfirmDiscard(owner, "r7-registration-probe-cleanup").Ok(),
+              "registration probe discard confirmation");
+        if (index)
+            Check(index->GetStats().live_entries == 0u,
+                  "registration probe index cleanup");
+    }
+
+    void RunRegistrationProbe()
+    {
+        for (int round = 0; round < kRegistrationProbeRounds; ++round)
+        {
+            {
+                ResourceUseIndex index;
+                ResourceUseSet set;
+                RunRegistrationProbeCycle(set, &index,
+                    MakeOwner(720000ull + uint64(round), 1u), 2u,
+                    "fresh-indexed-dynamic", round);
+            }
+            {
+                ResourceUseSet set;
+                RunRegistrationProbeCycle(set, nullptr,
+                    MakeOwner(730000ull + uint64(round), 1u), 2u,
+                    "fresh-unindexed-dynamic", round);
+            }
+            {
+                ResourceUseIndex index;
+                ResourceUseSet set;
+                RunRegistrationProbeCycle(set, &index,
+                    MakeOwner(740000ull + uint64(round), 1u), kRegistrationProbeUses,
+                    "fresh-indexed-prereserved", round);
+            }
+        }
+
+        ResourceUseIndex index;
+        ResourceUseSet set;
+        const CommandOwner owner = MakeOwner(750000ull, 1u);
+        for (int cycle = 0; cycle < kRegistrationProbeRounds; ++cycle)
+            RunRegistrationProbeCycle(set, &index, owner, 2u,
+                                     "same-set-indexed-reuse", cycle, cycle > 0);
+    }
+
     // ── 锁等待代理：无竞争 vs 多线程并发查询 ───────────────────────────────
     struct ContentionQueryWorker : public hgl::Thread
     {
@@ -394,6 +529,7 @@ int main()
 
     RunCpuScenario(128u, 128, 700000ull);
     RunCpuScenario(4096u, 64, 710000ull);
+    RunRegistrationProbe();
     RunLockContentionScenario();
     RunAllocationAndZeroScenario();
 
