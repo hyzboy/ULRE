@@ -13,29 +13,69 @@ def read(path: Path) -> str:
     return path.read_text(encoding="utf-8-sig", errors="ignore")
 
 
-def cmake_quoted_list(text: str, name: str) -> list[str]:
-    match = re.search(rf"set\({re.escape(name)}\s*(.*?)\)\s*\n", text, re.S)
-    if not match:
-        raise RuntimeError(f"missing CMake list: {name}")
-    return re.findall(r'"([^"]+)"', match.group(1))
+MANIFEST_PATH = "cmake/module_manifests.cmake"
+MANIFEST_LISTS = (
+    "ULRE_ECS_CORE_SOURCES",
+    "ULRE_ECS_CORE_HEADERS",
+    "ULRE_ECS_RENDER_SOURCES",
+    "ULRE_ECS_RENDER_HEADERS",
+    "ULRE_ECS_RENDER_VULKAN_SOURCES",
+    "ULRE_ECS_RENDER_VULKAN_HEADERS",
+    "ULRE_SCENE_CORE_FILES",
+    "ULRE_SCENE_ASSET_FILES",
+    "ULRE_SCENE_VULKAN_FILES",
+)
+SOURCE_SUFFIXES = {".h", ".hpp", ".cpp", ".c", ".inl"}
 
 
-def cmake_scene_list(text: str, name: str, repo: Path) -> set[str]:
-    match = re.search(rf"set\({re.escape(name)}\s*(.*?)\)\s*\n", text, re.S)
-    if not match:
-        raise RuntimeError(f"missing CMake list: {name}")
-    result: set[str] = set()
-    for line in match.group(1).splitlines():
-        token = line.strip()
-        if not token or token.startswith("#"):
-            continue
-        if token.startswith("${SG_INCLUDE_PATH}/"):
-            rel = "inc/hgl/scene/" + token[len("${SG_INCLUDE_PATH}/"):]
-        else:
-            rel = "src/Scene/" + token
-        if (repo / rel).is_file():
-            result.add(rel)
-    return result
+def load_manifest(repo: Path) -> dict[str, list[str]]:
+    text = read(repo / MANIFEST_PATH)
+    lists: dict[str, list[str]] = {}
+    for name in MANIFEST_LISTS:
+        match = re.search(rf"(?ms)^set\({name}\s+(.*?)^\)\s*$", text)
+        if not match:
+            raise RuntimeError(f"missing CMake manifest list: {name}")
+        lists[name] = re.findall(r'"([^"]+)"', match.group(1))
+    return lists
+
+
+def validate_manifest(repo: Path, lists: dict[str, list[str]]) -> list[str]:
+    errors: list[str] = []
+    owners: dict[str, str] = {}
+    for name in MANIFEST_LISTS:
+        for rel in lists.get(name, []):
+            path = rel.replace("\\", "/")
+            if (not path.startswith(("src/ecs/", "inc/hgl/ecs/", "src/Scene/", "inc/hgl/scene/"))
+                    or ".." in path.split("/")):
+                errors.append(f"{name}: invalid repository path {rel}")
+            if Path(path).suffix.lower() not in SOURCE_SUFFIXES:
+                errors.append(f"{name}: unsupported source suffix {rel}")
+            if path in owners:
+                errors.append(f"duplicate file {path} in {owners[path]} and {name}")
+            else:
+                owners[path] = name
+            if not (repo / path).is_file():
+                errors.append(f"{name}: missing file {path}")
+
+    scan_roots = (
+        ("src/ecs/components", SOURCE_SUFFIXES),
+        ("src/ecs/core", SOURCE_SUFFIXES),
+        ("src/ecs/support", SOURCE_SUFFIXES),
+        ("src/ecs/systems", SOURCE_SUFFIXES),
+        ("src/Scene", SOURCE_SUFFIXES),
+        ("inc/hgl/ecs", {".h", ".hpp", ".inl"}),
+        ("inc/hgl/scene", {".h", ".hpp", ".inl"}),
+    )
+    for scan_root, suffixes in scan_roots:
+        for path in (repo / scan_root).rglob("*"):
+            if not path.is_file() or path.suffix.lower() not in suffixes:
+                continue
+            if "InlineGeometry" in path.parts:
+                continue
+            rel = path.relative_to(repo).as_posix()
+            if rel not in owners:
+                errors.append(f"unregistered source file {rel} (assign it to exactly one manifest list)")
+    return errors
 
 
 def resolve_include(repo: Path, current: Path, name: str) -> Path | None:
@@ -101,29 +141,25 @@ def main() -> int:
     args = parser.parse_args()
     repo = Path(args.repo_root).resolve()
 
-    scene_cmake = read(repo / "src/Scene/CMakeLists.txt")
-    ecs_cmake = read(repo / "src/ecs/CMakeLists.txt")
+    try:
+        manifests = load_manifest(repo)
+    except (OSError, RuntimeError) as error:
+        print(f"Module manifest check failed: {error}", file=sys.stderr)
+        return 1
+    manifest_errors = validate_manifest(repo, manifests)
+    if manifest_errors:
+        print("Module manifest check failed:", file=sys.stderr)
+        for error in manifest_errors:
+            print(f"  {error}", file=sys.stderr)
+        return 1
 
-    scene_core = cmake_scene_list(scene_cmake, "SG_CORE_FILES", repo)
-    scene_assets = cmake_scene_list(scene_cmake, "SG_ASSET_FILES", repo)
-    scene_vulkan = cmake_scene_list(scene_cmake, "SG_VULKAN_FILES", repo)
-    for conditional in ("src/Scene/font/FontDataSourceWin.cpp", "src/Scene/font/FontDataSourceFreeType.cpp"):
-        if (repo / conditional).is_file():
-            scene_vulkan.add(conditional)
-
-    ecs_core_src = cmake_quoted_list(ecs_cmake, "ECS_CORE_SOURCES")
-    ecs_core_hdr = cmake_quoted_list(ecs_cmake, "ECS_CORE_HEADERS")
-    ecs_render_src = cmake_quoted_list(ecs_cmake, "ECS_RENDER_SOURCES")
-    ecs_render_hdr = cmake_quoted_list(ecs_cmake, "ECS_RENDER_HEADERS")
-    ecs_vk_src = set(cmake_quoted_list(ecs_cmake, "ECS_RENDER_VULKAN_SOURCES"))
-    ecs_vk_hdr = set(cmake_quoted_list(ecs_cmake, "ECS_RENDER_VULKAN_HEADERS"))
-
-    ecs_core = {f"src/ecs/{x}" for x in ecs_core_src if (repo / "src/ecs" / x).is_file()}
-    ecs_core |= {f"inc/hgl/ecs/{x}" for x in ecs_core_hdr if (repo / "inc/hgl/ecs" / x).is_file()}
-    ecs_render = {f"src/ecs/{x}" for x in ecs_render_src if x not in ecs_vk_src and (repo / "src/ecs" / x).is_file()}
-    ecs_render |= {f"inc/hgl/ecs/{x}" for x in ecs_render_hdr if x not in ecs_vk_hdr and (repo / "inc/hgl/ecs" / x).is_file()}
-    ecs_render_vulkan = {f"src/ecs/{x}" for x in ecs_vk_src if (repo / "src/ecs" / x).is_file()}
-    ecs_render_vulkan |= {f"inc/hgl/ecs/{x}" for x in ecs_vk_hdr if (repo / "inc/hgl/ecs" / x).is_file()}
+    scene_core = set(manifests["ULRE_SCENE_CORE_FILES"])
+    scene_assets = set(manifests["ULRE_SCENE_ASSET_FILES"])
+    scene_vulkan = set(manifests["ULRE_SCENE_VULKAN_FILES"])
+    ecs_core = set(manifests["ULRE_ECS_CORE_SOURCES"]) | set(manifests["ULRE_ECS_CORE_HEADERS"])
+    ecs_render = set(manifests["ULRE_ECS_RENDER_SOURCES"]) | set(manifests["ULRE_ECS_RENDER_HEADERS"])
+    ecs_render_vulkan = (set(manifests["ULRE_ECS_RENDER_VULKAN_SOURCES"])
+                         | set(manifests["ULRE_ECS_RENDER_VULKAN_HEADERS"]))
 
     contract_files = {
         p.relative_to(repo).as_posix()

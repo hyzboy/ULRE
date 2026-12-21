@@ -12,324 +12,28 @@
 
 set(SG_INCLUDE_PATH ${ROOT_INCLUDE_PATH}/hgl/scene)
 
-set(SG_CORE_FILES
-    ${SG_INCLUDE_PATH}/GraphTypes.h
-    ${SG_INCLUDE_PATH}/SceneIncludes.h
-    ${SG_INCLUDE_PATH}/camera/Camera.h
-    ${SG_INCLUDE_PATH}/camera/ReversedZProj.h
-    ${SG_INCLUDE_PATH}/data/BitmapData.h
-    ${SG_INCLUDE_PATH}/data/ImageRegion.h
-    ${SG_INCLUDE_PATH}/font/CharQuadConfig.h
-    ${SG_INCLUDE_PATH}/font/Font.h
-    ${SG_INCLUDE_PATH}/font/TextCharSSBO.h
-    ${SG_INCLUDE_PATH}/generated/BufferToml.gen.h
-    ${SG_INCLUDE_PATH}/geo/ClusterReferenceCut.h
-    ${SG_INCLUDE_PATH}/geo/ClusterSelectionBuilder.h
-    ${SG_INCLUDE_PATH}/geo/ClusterUploadRows.h
-    ${SG_INCLUDE_PATH}/geo/GeometryFactory.h
-    ${SG_INCLUDE_PATH}/geo/MeshletGeometryData.h
-    ${SG_INCLUDE_PATH}/geo/detail/GeometryFactoryInternal.h
-    ${SG_INCLUDE_PATH}/impostor/ImpostorDemand.h
-    ${SG_INCLUDE_PATH}/impostor/ImpostorDemandConsumer.h
-    ${SG_INCLUDE_PATH}/impostor/ImpostorFeedbackLedger.h
-    ${SG_INCLUDE_PATH}/impostor/ImpostorTypes.h
-    ${SG_INCLUDE_PATH}/impostor/ImpostorViews.h
-    ${SG_INCLUDE_PATH}/mesh/ModelPackFormat.h
-    ${SG_INCLUDE_PATH}/mesh/ModelPackView.h
-    ${SG_INCLUDE_PATH}/mesh/ModelPackWriter.h
-    ${SG_INCLUDE_PATH}/mesh/NTB.h
-    ${SG_INCLUDE_PATH}/mesh/StaticMeshModelMeta.h
-    ${SG_INCLUDE_PATH}/module/ShaderProgramCreatePrecheckAdapter.h
-    ${SG_INCLUDE_PATH}/particle/ParticleAttributeContract.h
-    ${SG_INCLUDE_PATH}/particle/ParticleStageContract.h
-    ${SG_INCLUDE_PATH}/particle/SpaceTransformContract.h
-    ${SG_INCLUDE_PATH}/render/CardShadowExclusionContract.h
-    ${SG_INCLUDE_PATH}/render/InstanceStaticHierarchy.h
-    ${SG_INCLUDE_PATH}/render/InstanceTransformMath.h
-    ${SG_INCLUDE_PATH}/render/InstanceVisibilityContract.h
-    ${SG_INCLUDE_PATH}/render/RenderItemDescriptor.h
-    ${SG_INCLUDE_PATH}/render/shadow/CascadedShadowController.h
-    ${SG_INCLUDE_PATH}/sky/SkySH9.h
-    ${SG_INCLUDE_PATH}/ssbo/BoneMatrix.h
-    ${SG_INCLUDE_PATH}/ssbo/ClusterCutParams.h
-    ${SG_INCLUDE_PATH}/ssbo/ClusterRows.h
-    ${SG_INCLUDE_PATH}/ssbo/ClusterSelectionRows.h
-    ${SG_INCLUDE_PATH}/ssbo/ClusterWorkItem.h
-    ${SG_INCLUDE_PATH}/ssbo/DgfBlockRow.h
-    ${SG_INCLUDE_PATH}/ssbo/GlobalSSBOTypes.h
-    ${SG_INCLUDE_PATH}/ssbo/InstanceCustomData.h
-    ${SG_INCLUDE_PATH}/ssbo/InstanceTransform.h
-    ${SG_INCLUDE_PATH}/ssbo/LitMaterialData.h
-    ${SG_INCLUDE_PATH}/ssbo/MaterialDataRows.h
-    ${SG_INCLUDE_PATH}/ssbo/MaterialSSBOLayout.h
-    ${SG_INCLUDE_PATH}/ssbo/MeshletRows.h
-    ${SG_INCLUDE_PATH}/ssbo/MeshletWorkItem.h
-    ${SG_INCLUDE_PATH}/ssbo/ModelTemplateRows.h
-    ${SG_INCLUDE_PATH}/ssbo/SSBOTypes.h
-    ${SG_INCLUDE_PATH}/tile/TileObject.h
-    ${SG_INCLUDE_PATH}/transform/TransformAction.h
-    ${SG_INCLUDE_PATH}/ubo/AmbientEnvInfo.h
-    ${SG_INCLUDE_PATH}/ubo/ColorPalette.h
-    ${SG_INCLUDE_PATH}/ubo/EnvironmentInfo.h
-    ${SG_INCLUDE_PATH}/ubo/GlobalAddresses.h
-    ${SG_INCLUDE_PATH}/ubo/LightRow.h
-    ${SG_INCLUDE_PATH}/ubo/ModelExpansionArena.h
-    ${SG_INCLUDE_PATH}/ubo/ShadowInfo.h
-    ${SG_INCLUDE_PATH}/ubo/ViewportInfo.h
-    ${SG_INCLUDE_PATH}/ubo/WorldAddresses.h
-    camera/Camera.cpp
-    camera/ReversedZProj.cpp
-    font/Font.cpp
-    geo/ClusterReferenceCut.cpp
-    geo/ClusterSelectionBuilder.cpp
-    geo/ClusterUploadRows.cpp
-    geo/MeshletGeometryData.cpp
-    impostor/ImpostorDemand.cpp
-    impostor/ImpostorFeedbackLedger.cpp
-    mesh/ModelPackView.cpp
-    mesh/ModelPackWriter.cpp
-    render/shadow/CascadedShadowController.cpp)
-set(SG_ASSET_FILES
-    ${SG_INCLUDE_PATH}/assets/AssetSourceMount.h
-    ${SG_INCLUDE_PATH}/assets/EnvironmentAsset.h
-    ${SG_INCLUDE_PATH}/assets/EnvironmentAssetSpec.h
-    ${SG_INCLUDE_PATH}/assets/LevelAssetFile.h
-    ${SG_INCLUDE_PATH}/assets/LevelSpec.h
-    ${SG_INCLUDE_PATH}/assets/MaterialDataBlockSpec.h
-    ${SG_INCLUDE_PATH}/assets/MaterialDataReferenceSet.h
-    ${SG_INCLUDE_PATH}/assets/MaterialDataReferenceSetFile.h
-    ${SG_INCLUDE_PATH}/assets/MaterialDataReferenceSetResolve.h
-    ${SG_INCLUDE_PATH}/assets/MaterialTextureConfiguration.h
-    ${SG_INCLUDE_PATH}/assets/MaterialTextureConfigurationFile.h
-    ${SG_INCLUDE_PATH}/assets/TextureArrayAssetData.h
-    ${SG_INCLUDE_PATH}/assets/TextureArrayLoad.h
-    ${SG_INCLUDE_PATH}/assets/TextureArraySpec.h
-    ${SG_INCLUDE_PATH}/assets/TextureURI.h
-    ${SG_INCLUDE_PATH}/impostor/ImpostorAsset.h
-    ${SG_INCLUDE_PATH}/impostor/ImpostorAssetData.h
-    ${SG_INCLUDE_PATH}/mesh/CollisionAsset.h
-    ${SG_INCLUDE_PATH}/mesh/SkeletalAsset.h
-    assets/EnvironmentAsset.cpp
-    assets/FlatMaterialAssetFile.h
-    assets/LevelAssetFile.cpp
-    assets/MaterialDataReferenceSetFile.cpp
-    assets/MaterialTextureConfigurationFile.cpp
-    impostor/ImpostorAsset.cpp
-    mesh/CollisionAsset.cpp
-    mesh/SkeletalAsset.cpp)
-set(SG_VULKAN_FILES
-    ${SG_INCLUDE_PATH}/RootAddressPush.h
-    ${SG_INCLUDE_PATH}/assets/AssetLoadGraph.h
-    ${SG_INCLUDE_PATH}/assets/EnvironmentAssetObject.h
-    ${SG_INCLUDE_PATH}/assets/EnvironmentAssetRegistry.h
-    ${SG_INCLUDE_PATH}/assets/GeometryAsset.h
-    ${SG_INCLUDE_PATH}/assets/GeometryAssetFile.h
-    ${SG_INCLUDE_PATH}/assets/GeometryAssetObject.h
-    ${SG_INCLUDE_PATH}/assets/GeometryAssetRegistry.h
-    ${SG_INCLUDE_PATH}/assets/GeometryAssetSpec.h
-    ${SG_INCLUDE_PATH}/assets/GeometryPreset.h
-    ${SG_INCLUDE_PATH}/assets/GeometryRetirement.h
-    ${SG_INCLUDE_PATH}/assets/LevelAssetRegistry.h
-    ${SG_INCLUDE_PATH}/assets/MaterialAsyncCompile.h
-    ${SG_INCLUDE_PATH}/assets/MaterialAsyncLoadLane.h
-    ${SG_INCLUDE_PATH}/assets/MaterialDataBlockAsset.h
-    ${SG_INCLUDE_PATH}/assets/MaterialDataBlockObject.h
-    ${SG_INCLUDE_PATH}/assets/MaterialDataBlockRegistry.h
-    ${SG_INCLUDE_PATH}/assets/MaterialRecipeAsset.h
-    ${SG_INCLUDE_PATH}/assets/MaterialRecipeSpec.h
-    ${SG_INCLUDE_PATH}/assets/ModelAsset.h
-    ${SG_INCLUDE_PATH}/assets/ModelDependencyExtractor.h
-    ${SG_INCLUDE_PATH}/assets/ModelLoadPlan.h
-    ${SG_INCLUDE_PATH}/assets/ModelTemplateManager.h
-    ${SG_INCLUDE_PATH}/assets/PackSummaryFormat.h
-    ${SG_INCLUDE_PATH}/assets/PackSummaryRegistry.h
-    ${SG_INCLUDE_PATH}/assets/PrimitiveAsset.h
-    ${SG_INCLUDE_PATH}/assets/PrimitiveAssetFile.h
-    ${SG_INCLUDE_PATH}/assets/PrimitiveAssetRegistry.h
-    ${SG_INCLUDE_PATH}/assets/PrimitiveAssetSpec.h
-    ${SG_INCLUDE_PATH}/assets/RenderTargetAsset.h
-    ${SG_INCLUDE_PATH}/assets/TextureArrayLayout.h
-    ${SG_INCLUDE_PATH}/assets/TextureAsset.h
-    ${SG_INCLUDE_PATH}/core/BufferLifecycleBook.h
-    ${SG_INCLUDE_PATH}/core/CredentialRetireBook.h
-    ${SG_INCLUDE_PATH}/core/GraphicsContext.h
-    ${SG_INCLUDE_PATH}/core/MaterialRecipeResolver.h
-    ${SG_INCLUDE_PATH}/font/FontSource.h
-    ${SG_INCLUDE_PATH}/font/FontSourceRegistry.h
-    ${SG_INCLUDE_PATH}/font/MonoBitmapFontSource.h
-    ${SG_INCLUDE_PATH}/font/TextLayout.h
-    ${SG_INCLUDE_PATH}/font/TextLayoutEngine.h
-    ${SG_INCLUDE_PATH}/font/TileFont.h
-    ${SG_INCLUDE_PATH}/geo/AttributeCompatibility.h
-    ${SG_INCLUDE_PATH}/geo/Extruded.h
-    ${SG_INCLUDE_PATH}/geo/GeometryBufferPool.h
-    ${SG_INCLUDE_PATH}/geo/GeometryBuilder.h
-    ${SG_INCLUDE_PATH}/geo/GeometryCreater.h
-    ${SG_INCLUDE_PATH}/geo/GeometryVertexFormat.h
-    ${SG_INCLUDE_PATH}/geo/IndexGenerator.h
-    ${SG_INCLUDE_PATH}/geo/InlineGeometry.h
-    ${SG_INCLUDE_PATH}/geo/LoadGeometry.h
-    ${SG_INCLUDE_PATH}/geo/VKGeometry.h
-    ${SG_INCLUDE_PATH}/geo/VKGeometryData.h
-    ${SG_INCLUDE_PATH}/geo/Wall.h
-    ${SG_INCLUDE_PATH}/geo/detail/GeometryDataLifecycleAccess.h
-    ${SG_INCLUDE_PATH}/impostor/ImpostorAssetLoader.h
-    ${SG_INCLUDE_PATH}/impostor/ImpostorBillboard.h
-    ${SG_INCLUDE_PATH}/impostor/ImpostorCapture.h
-    ${SG_INCLUDE_PATH}/impostor/ImpostorDemandCoordinator.h
-    ${SG_INCLUDE_PATH}/impostor/ImpostorDirectionState.h
-    ${SG_INCLUDE_PATH}/impostor/ImpostorExport.h
-    ${SG_INCLUDE_PATH}/impostor/ImpostorJob.h
-    ${SG_INCLUDE_PATH}/impostor/ImpostorSourceInput.h
-    ${SG_INCLUDE_PATH}/impostor/ImpostorSourceRegistry.h
-    ${SG_INCLUDE_PATH}/mesh/GeometryDataBuffer.h
-    ${SG_INCLUDE_PATH}/mesh/GeometryDrawRange.h
-    ${SG_INCLUDE_PATH}/mesh/LoadStaticMesh.h
-    ${SG_INCLUDE_PATH}/mesh/ModelStreaming.h
-    ${SG_INCLUDE_PATH}/mesh/Primitive.h
-    ${SG_INCLUDE_PATH}/mesh/StaticMesh.h
-    ${SG_INCLUDE_PATH}/module/BufferManager.h
-    ${SG_INCLUDE_PATH}/module/ComputePipelineRetirementClose.h
-    ${SG_INCLUDE_PATH}/module/EnvironmentManager.h
-    ${SG_INCLUDE_PATH}/module/GeometryManager.h
-    ${SG_INCLUDE_PATH}/module/GlobalSSBOBufferRegistry.h
-    ${SG_INCLUDE_PATH}/module/GpuUploadQueue.h
-    ${SG_INCLUDE_PATH}/module/GpuUploadTask.h
-    ${SG_INCLUDE_PATH}/module/GraphModule.h
-    ${SG_INCLUDE_PATH}/module/GraphModuleManager.h
-    ${SG_INCLUDE_PATH}/module/MaterialTextureReferencePool.h
-    ${SG_INCLUDE_PATH}/module/RenderPassManager.h
-    ${SG_INCLUDE_PATH}/module/RenderTargetManager.h
-    ${SG_INCLUDE_PATH}/module/SSBOBufferRegistry.h
-    ${SG_INCLUDE_PATH}/module/SamplerManager.h
-    ${SG_INCLUDE_PATH}/module/ShaderProgramLinkCache.h
-    ${SG_INCLUDE_PATH}/module/ShaderProgramManager.h
-    ${SG_INCLUDE_PATH}/module/ShaderStageModuleCache.h
-    ${SG_INCLUDE_PATH}/module/SwapchainModule.h
-    ${SG_INCLUDE_PATH}/module/TextureAssetTable.h
-    ${SG_INCLUDE_PATH}/module/TextureLoadCommitter.h
-    ${SG_INCLUDE_PATH}/module/TextureManager.h
-    ${SG_INCLUDE_PATH}/module/TextureMipStreamer.h
-    ${SG_INCLUDE_PATH}/module/UploadTaskScheduler.h
-    ${SG_INCLUDE_PATH}/module/detail/TextureLifecycleAccess.h
-    ${SG_INCLUDE_PATH}/particle/ParticleSimulation.h
-    ${SG_INCLUDE_PATH}/render/CardShadowLayerTargets.h
-    ${SG_INCLUDE_PATH}/render/CardShadowProxyContract.h
-    ${SG_INCLUDE_PATH}/render/DynamicMesh.h
-    ${SG_INCLUDE_PATH}/render/InstanceBatch.h
-    ${SG_INCLUDE_PATH}/render/RenderContext.h
-    ${SG_INCLUDE_PATH}/render/RenderTargetDesc.h
-    ${SG_INCLUDE_PATH}/render/RenderTargetObserver.h
-    ${SG_INCLUDE_PATH}/texture/Bitmap2DLoader.h
-    ${SG_INCLUDE_PATH}/texture/TextureLoader.h
-    ${SG_INCLUDE_PATH}/texture/TextureMemoryLoader.h
-    ${SG_INCLUDE_PATH}/texture/TextureMipStreaming.h
-    ${SG_INCLUDE_PATH}/tile/TileData.h
-    assets/AssetLoadGraph.cpp
-    assets/AssetSourceMount.cpp
-    assets/EnvironmentAssetObject.cpp
-    assets/EnvironmentAssetRegistry.cpp
-    assets/GeometryAsset.cpp
-    assets/GeometryAssetFile.cpp
-    assets/GeometryAssetObject.cpp
-    assets/GeometryAssetRegistry.cpp
-    assets/GeometryPreset.cpp
-    assets/GeometryRetirement.cpp
-    assets/LevelAssetRegistry.cpp
-    assets/MaterialAsyncCompile.cpp
-    assets/MaterialAsyncLoadLane.cpp
-    assets/MaterialDataBlockAsset.cpp
-    assets/MaterialDataBlockObject.cpp
-    assets/MaterialDataBlockRegistry.cpp
-    assets/MaterialDataReferenceSetResolve.cpp
-    assets/MaterialRecipeAsset.cpp
-    assets/MaterialRecipeRegistry.cpp
-    assets/ModelAsset.cpp
-    assets/ModelDependencyExtractor.cpp
-    assets/ModelLoadPlan.cpp
-    assets/ModelTemplateManager.cpp
-    assets/PackSummaryRegistry.cpp
-    assets/PrimitiveAssetFile.cpp
-    assets/PrimitiveAssetRegistry.cpp
-    assets/RenderTargetAsset.cpp
-    assets/TextureArrayLayout.cpp
-    assets/TextureArraySpec.cpp
-    assets/TextureAsset.cpp
-    assets/TextureURI.cpp
-    font/FontBitmapDataSource.cpp
-    font/FontDataSource.cpp
-    font/FontDataSourceManage.cpp
-    font/FontDataSourceWin.h
-    font/FontSource.cpp
-    font/FontSourceRegistry.cpp
-    font/MonoBitmapFontSource.cpp
-    font/TextLayout.cpp
-    font/TileFont.cpp
-    font/VKTileFont.cpp
-    geo/AttributeCompatibilityRegistry.cpp
-    geo/GeometryBufferPool.cpp
-    geo/GeometryCreater.cpp
-    geo/GeometryFactory.cpp
-    geo/GeometryLoader.cpp
-    geo/VKGeometry.cpp
-    geo/VKGeometryData.cpp
-    impostor/ImpostorAssetLoader.cpp
-    impostor/ImpostorBillboard.cpp
-    impostor/ImpostorCaptureRenderer.cpp
-    impostor/ImpostorDemandCoordinator.cpp
-    impostor/ImpostorDirectionState.cpp
-    impostor/ImpostorExport.cpp
-    impostor/ImpostorJob.cpp
-    impostor/ImpostorSourceInput.cpp
-    impostor/ImpostorSourceRegistry.cpp
-    mesh/LoadStaticMesh.cpp
-    mesh/ModelStreaming.cpp
-    mesh/Primitive.cpp
-    mesh/StaticMesh.cpp
-    module/BufferManager.cpp
-    module/EnvironmentManager.cpp
-    module/GeometryManager.cpp
-    module/GlobalSSBOBufferRegistry.cpp
-    module/GpuUploadQueue.cpp
-    module/GraphModule.cpp
-    module/GraphModuleManager.cpp
-    module/MaterialTextureReferencePool.cpp
-    module/RenderPassManager.cpp
-    module/RenderTargetFramebuffer.cpp
-    module/RenderTargetManager.cpp
-    module/SSBOBufferRegistry.cpp
-    module/SamplerManager.cpp
-    module/ShaderProgramCreatePrecheckAdapter.cpp
-    module/ShaderProgramManager.cpp
-    module/SwapchainModule.cpp
-    module/TextureAssetTable.cpp
-    module/TextureLoadCommitter.cpp
-    module/TextureManager.cpp
-    module/TextureMipStreamer.cpp
-    module/texture/BufferImageCopy2D.h
-    module/texture/CopyBufferToImage.h
-    module/texture/TextureManager2D.cpp
-    module/texture/TextureManager2DArray.cpp
-    module/texture/TextureManagerCube.cpp
-    module/texture/TextureManagerImage.cpp
-    module/texture/TextureManagerTransfer.cpp
-    particle/ParticleSimulation.cpp
-    particle/ParticleSimulationCPU.cpp
-    render/DynamicMesh.cpp
-    render/GraphicsContext.cpp
-    render/InstanceBatch.cpp
-    render/MaterialRecipeResolver.cpp
-    render/RenderContext.cpp
-    render/VKShaderProgram.cpp
-    texture/Bitmap2DLoader.cpp
-    texture/TextureLoader.cpp
-    texture/TextureMipStreaming.cpp
-    texture/VKTexture2DArrayLoader.cpp
-    texture/VKTexture2DLoader.cpp
-    texture/VKTextureCubeLoader.cpp
-    texture/VKTextureLoader.h
-    tile/TileData.cpp
-    tile/VKTileData.cpp)
+# 文件归属以 cmake/module_manifests.cmake 为唯一真源（构建与 Python 边界检查同源）。
+# 完整归属先整体校验，再按平台裁剪启用集合。
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/module_manifests.cmake")
+ulre_module_manifest_validate()
+ulre_module_manifest_to_abs(SG_CORE_FILES ${ULRE_SCENE_CORE_FILES})
+ulre_module_manifest_to_abs(SG_ASSET_FILES ${ULRE_SCENE_ASSET_FILES})
+ulre_module_manifest_to_abs(SG_VULKAN_FILES ${ULRE_SCENE_VULKAN_FILES})
+
+set(SG_VULKAN_ENABLED_FILES ${SG_VULKAN_FILES})
+set(SG_FONT_WIN_SOURCES
+    "${ULRE_MODULE_MANIFEST_REPO_ROOT}/src/Scene/font/FontDataSourceWin.cpp"
+    "${ULRE_MODULE_MANIFEST_REPO_ROOT}/src/Scene/font/FontDataSourceWin.h")
+set(SG_FONT_FREETYPE_SOURCES
+    "${ULRE_MODULE_MANIFEST_REPO_ROOT}/src/Scene/font/FontDataSourceFreeType.cpp"
+    "${ULRE_MODULE_MANIFEST_REPO_ROOT}/src/Scene/font/FontDataSourceFreeType.h")
+if(WIN32)
+    list(REMOVE_ITEM SG_VULKAN_ENABLED_FILES ${SG_FONT_FREETYPE_SOURCES})
+else()
+    list(REMOVE_ITEM SG_VULKAN_ENABLED_FILES ${SG_FONT_WIN_SOURCES})
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(FREETYPE REQUIRED freetype2)
+endif()
 
 # ── 引擎侧 meshoptimizer ──────────────────────────────────────────────────
 set(ULRE_MESHOPTIMIZER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../Tools/GLTFConvert/meshoptimizer")
@@ -382,7 +86,7 @@ target_link_libraries(ULRE.Scene.Assets
         CMUtil
         ULRE.Debug)
 
-add_cm_library(ULRE.Scene.Vulkan "ULRE" ${SG_INCLUDE_PATH} ${SG_VULKAN_FILES})
+add_cm_library(ULRE.Scene.Vulkan "ULRE" ${SG_INCLUDE_PATH} ${SG_VULKAN_ENABLED_FILES})
 target_include_directories(ULRE.Scene.Vulkan PUBLIC ${ROOT_INCLUDE_PATH})
 target_link_libraries(ULRE.Scene.Vulkan
     PUBLIC
@@ -399,16 +103,7 @@ target_link_libraries(ULRE.Scene.Vulkan
         CMMath
         ULRE.Debug)
 
-if(WIN32)
-    target_sources(ULRE.Scene.Vulkan PRIVATE
-        font/FontDataSourceWin.cpp
-        font/FontDataSourceWin.h)
-else()
-    find_package(PkgConfig REQUIRED)
-    pkg_check_modules(FREETYPE REQUIRED freetype2)
-    target_sources(ULRE.Scene.Vulkan PRIVATE
-        font/FontDataSourceFreeType.cpp
-        font/FontDataSourceFreeType.h)
+if(NOT WIN32)
     target_link_libraries(ULRE.Scene.Vulkan PRIVATE ${FREETYPE_LIBRARIES})
 endif()
 

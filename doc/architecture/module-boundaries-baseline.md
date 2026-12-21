@@ -82,12 +82,14 @@ Render.Vulkan ──(可选)──> Render.DebugBridge ──> ECS.Core
 
 ### 边界守卫
 
-- `scripts/check_module_boundaries.py` 读取 Scene/ECS 的显式 CMake 文件清单，按 include 闭包检查各目标禁止包含的层；`Render.Vulkan` 因历史 Shader/材质数据头传递路径暂按**直接 include** 检查，其余目标按闭包检查。
+- `cmake/module_manifests.cmake` 是 Scene/ECS 文件归属的唯一真源：仓库相对路径按 `ULRE.ECS.Core/Render/Render.Vulkan` 与 `ULRE.Scene.Core/Assets/Vulkan` 显式登记。CMake 配置与 `scripts/check_module_boundaries.py` 都读取同一份清单；清单中有失效路径、重复归属（同清单或跨清单）或磁盘上存在未登记源/头文件时直接失败，不再把未登记文件静默归入默认目标。功能开关（Profiling/DebugView）与平台（Win32/FreeType）只从完整归属派生启用的编译集合。
+- `scripts/check_module_boundaries.py` 基于上述归属，按 include 闭包检查各目标禁止包含的层；`Render.Vulkan` 因历史 Shader/材质数据头传递路径暂按**直接 include** 检查，其余目标按闭包检查。`scripts/tests/test_module_manifests.py` 覆盖清单解析及缺失、漏登、重复样例会失败。
 - `cmake/module_boundaries.cmake` 在配置期禁止旧聚合目标重新出现、检查关键目标 `LINK_LIBRARIES` 的违禁依赖，并注册 CMake 目标 `ULRE.ModuleBoundaryCheck` 与 CTest `module_boundary_check`。
 - 本地验证：
 
 ```text
 python scripts/check_module_boundaries.py --repo-root .
+python -B scripts/tests/test_module_manifests.py
 cmake -S . -B build
 cmake --build build --config Debug --target ULRE.ModuleBoundaryCheck
 ```
