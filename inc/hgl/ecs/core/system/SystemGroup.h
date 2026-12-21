@@ -5,19 +5,11 @@
 #include <vector>
 #include <map>
 #include <memory>
-#include <functional>
-namespace hgl::render::vulkan { class IRenderTarget; }
-
-namespace hgl
-{
-}
 
 namespace hgl
 {
     namespace ecs
     {
-        class ECSContext;
-
         /**
          * SystemGroup - A named group of systems that execute in a phase range
          * Allows dynamic enable/disable of entire system groups based on scene/runtime content
@@ -40,12 +32,9 @@ namespace hgl
         };
 
         /**
-         * Global registry for system groups (group definitions + plugin installers)
-         *
-         * 只承载真正的全局不变量：组定义（name + 相位区间）与安装器。
-         * 组的"是否启用"是每世界状态，由 CreateAdaptivePhaseGraph 按
-         * 本世界 SceneStats 即时推导——不再存入本注册表（历史上存全局
-         * 会在多世界建图时互相覆盖）。
+         * Global registry for system group definitions (name + phase range).
+         * Render-target-aware installers live in the ECS.Render.Vulkan render extension.
+         * Group enablement is per-world and derived from SceneStats by the phase graph.
          */
         class SystemGroupRegistry
         {
@@ -56,9 +45,6 @@ namespace hgl
             /// Map from group name to group definition
             std::map<std::string, SystemGroup> groups;
 
-            using GroupInstaller = std::function<bool(ECSContext*, hgl::render::vulkan::IRenderTarget*)>;
-            std::map<std::string, GroupInstaller> installers;
-
             SystemGroupRegistry() = default;
 
         public:
@@ -68,12 +54,6 @@ namespace hgl
             /// Register a new system group
             /// If a group with the same name exists, it will be overwritten
             void RegisterGroup(const SystemGroup& group);
-
-            /// Register installer callback for a group (plugin style)
-            void RegisterGroupInstaller(const std::string& name, GroupInstaller installer);
-
-            /// Ensure systems for a group are installed
-            bool EnsureGroupSystems(const std::string& name, ECSContext* context, hgl::render::vulkan::IRenderTarget* default_rt);
 
             /// Get all registered groups
             std::vector<SystemGroup> GetAllGroups() const;

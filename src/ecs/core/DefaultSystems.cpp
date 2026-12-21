@@ -2,6 +2,7 @@
 #include<hgl/common/RenderOptions.h>   // 编译期开关台帐（§2 校验面）
 #include <memory>
 #include <hgl/ecs/render/vulkan/Context.h>
+#include <hgl/ecs/render/vulkan/SystemGroupInstallers.h>
 #include <hgl/ecs/core/system/SystemGroup.h>
 #include <hgl/ecs/systems/tick/InputSystem.h>
 #include <hgl/ecs/systems/tick/CameraSystem.h>
@@ -256,12 +257,11 @@ namespace
         if (registered)
             return;
 
-        auto& registry = hgl::ecs::SystemGroupRegistry::Get();
         // A2：组名统一取自 kSystemGroupNames（唯一一份字符串），不再就地写字面量
-        registry.RegisterGroupInstaller(hgl::ecs::kSystemGroupNames[static_cast<uint32_t>(hgl::ecs::SystemGroupID::Primitive)], InstallPrimitiveGroup);
-        registry.RegisterGroupInstaller(hgl::ecs::kSystemGroupNames[static_cast<uint32_t>(hgl::ecs::SystemGroupID::Text)],      InstallTextGroup);
-        registry.RegisterGroupInstaller(hgl::ecs::kSystemGroupNames[static_cast<uint32_t>(hgl::ecs::SystemGroupID::Line)],      InstallLineGroup);
-        registry.RegisterGroupInstaller(hgl::ecs::kSystemGroupNames[static_cast<uint32_t>(hgl::ecs::SystemGroupID::Hierarchy2D)], InstallHierarchy2DGroup);
+        hgl::ecs::RegisterVulkanGroupInstaller(hgl::ecs::kSystemGroupNames[static_cast<uint32_t>(hgl::ecs::SystemGroupID::Primitive)], InstallPrimitiveGroup);
+        hgl::ecs::RegisterVulkanGroupInstaller(hgl::ecs::kSystemGroupNames[static_cast<uint32_t>(hgl::ecs::SystemGroupID::Text)],      InstallTextGroup);
+        hgl::ecs::RegisterVulkanGroupInstaller(hgl::ecs::kSystemGroupNames[static_cast<uint32_t>(hgl::ecs::SystemGroupID::Line)],      InstallLineGroup);
+        hgl::ecs::RegisterVulkanGroupInstaller(hgl::ecs::kSystemGroupNames[static_cast<uint32_t>(hgl::ecs::SystemGroupID::Hierarchy2D)], InstallHierarchy2DGroup);
 
         registered = true;
     }
@@ -383,8 +383,7 @@ namespace hgl::ecs
         if (ctx->GetSystemRegistry().IsSystemGroupInstalled(group))
             return true;
 
-        auto& registry = SystemGroupRegistry::Get();
-        const bool installed = registry.EnsureGroupSystems(
+        const bool installed = EnsureVulkanGroupSystems(
             kSystemGroupNames[static_cast<uint32_t>(group)], ctx, default_rt);
         if (!installed)
             return false;

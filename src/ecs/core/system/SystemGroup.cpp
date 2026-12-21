@@ -46,23 +46,6 @@ namespace hgl
             groups[group.name] = group;
         }
 
-        void SystemGroupRegistry::RegisterGroupInstaller(const std::string& name, GroupInstaller installer)
-        {
-            if (name.empty() || !installer)
-                return;
-
-            installers[name] = std::move(installer);
-        }
-
-        bool SystemGroupRegistry::EnsureGroupSystems(const std::string& name, ECSContext* context, hgl::render::vulkan::IRenderTarget* default_rt)
-        {
-            auto it = installers.find(name);
-            if (it == installers.end())
-                return false;
-
-            return it->second(context, default_rt);
-        }
-
         std::vector<SystemGroup> SystemGroupRegistry::GetAllGroups() const
         {
             std::vector<SystemGroup> result;
