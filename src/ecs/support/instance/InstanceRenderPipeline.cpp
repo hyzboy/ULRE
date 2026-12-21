@@ -1,4 +1,5 @@
 #include<hgl/ecs/support/instance/InstanceRenderPipeline.h>
+#include<hgl/ecs/support/render/RenderProfileRuntime.h>
 #include<hgl/ecs/support/cull/GPUCullSystem.h>
 #include<hgl/ecs/core/Context.h>
 #include<hgl/ecs/support/storage/CameraInfoStorage.h>
@@ -2335,6 +2336,18 @@ namespace hgl::ecs
 
     void InstanceRenderPipeline::RunBuild()
     {
+        auto *profile_runtime = profile::RenderProfileRuntime::Current();
+        profile::SpanContext profile_context;
+        if (profile_runtime)
+            profile_context = profile_runtime->MakeContext(reinterpret_cast<uint64_t>(this), 0, 0,
+                static_cast<uint64_t>(profile::RenderProfileMetric::ElementBuild), 0);
+        profile::RenderProfileScope profile_scope(profile_runtime,
+            profile::RenderProfileMetric::ElementBuild, profile_context);
+        if (profile_runtime)
+            profile_runtime->RecordCounter(profile::RenderProfileMetric::WorkInstances,
+                                           static_cast<uint64>(batches_.GetCount()),
+                                           reinterpret_cast<uint64_t>(this));
+
         if (!initialized_ && !Initialize())
             return;
 
@@ -3191,6 +3204,23 @@ namespace hgl::ecs
 
     bool InstanceRenderPipeline::RenderManaged(vk::RenderCmdBuffer *cmd)
     {
+        auto *profile_runtime = profile::RenderProfileRuntime::Current();
+        profile::SpanContext profile_context;
+        if (profile_runtime)
+            profile_context = profile_runtime->MakeContext(reinterpret_cast<uint64_t>(this), 0, 0,
+                static_cast<uint64_t>(profile::RenderProfileMetric::ElementExecute), 0);
+        profile::RenderProfileScope profile_scope(profile_runtime,
+            profile::RenderProfileMetric::ElementExecute, profile_context);
+        if (profile_runtime)
+        {
+            profile_runtime->RecordCounter(profile::RenderProfileMetric::WorkInstances,
+                                           static_cast<uint64>(batches_.GetCount()),
+                                           reinterpret_cast<uint64_t>(this));
+            profile_runtime->RecordCounter(profile::RenderProfileMetric::WorkItems,
+                                           static_cast<uint64>(batches_.GetCount()),
+                                           reinterpret_cast<uint64_t>(this));
+        }
+
         if (!cmd || !initialized_ || batches_.IsEmpty())
             return true;
 
