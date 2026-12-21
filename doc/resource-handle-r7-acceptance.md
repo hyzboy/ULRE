@@ -1,6 +1,6 @@
 # R7 全链路验收（r7-scale-atomicity / r7-retirement / r7-visual-recovery / r7-performance / r7-full-acceptance）
 
-状态：**R7 必测组（含 `dynamic_mesh`）与 `known_debt` 于 2026-12-21 复跑全部通过；全量 CTest 仍有历史既有失败，不宣称全绿**。当前实测与结论见 §8；测量与逐项字段见
+状态：**R7 必测组（含 `dynamic_mesh`）与 `known_debt` 于 2026-12-21 复跑全部通过；全量 CTest 复基线为 517 项中 25 项失败（均为既有失败，已不复现的 2 项见 §9），不宣称全绿**。当前实测与结论见 §8/§9；测量与逐项字段见
 `doc/r7-acceptance-results.json`，复跑入口为 `scripts/ci/run-r7-acceptance.ps1`。
 
 环境：Windows x64、`build` + Release、真实 Vulkan 设备 **AMD Radeon RX 6700 XT**。
@@ -270,3 +270,44 @@ known_debt KNOWN-FAIL   exit=8 tests=4
   72,000 样本实验，生产默认保持 `PerItem`，不开放 Composite。
 - 未跟踪的 `build-off/` 是离线构建产物，未纳入提交；工作树其余代码改动已按
   `3a0761c12`、`82e29a3bc`、`fe887be14` 分组提交，本报告与 `r7-acceptance-results.json` 单独提交。
+
+## 9. 全量构建与 CTest 复基线（2026-12-21 19:10–19:15）
+
+在 `cd22fd1f3` 之上执行全量 Release 构建与单并发全量 CTest，刷新 §7.3 的历史基线：
+
+```powershell
+cmake --build .\build --config Release -- /m:4 /nr:false /v:minimal
+ctest --test-dir .\build -C Release --timeout 90 --no-tests=error --output-on-failure -j 1
+```
+
+- 全量构建仍有 **2 个既有失败目标**：`MiniPack`（`LNK2038` RuntimeLibrary
+  MD/MT 不一致及 `LNK2005` 重复符号）与 `WasmCScriptHost`（缺 `wasm_export.h`）；
+  日志 `build/full-build-2026-12-21.log`。其余项目与测试目标完成构建。
+- 全量 CTest：**95% tests passed，25 tests failed out of 517**，总耗时 279.89 s；
+  日志 `build/full-ctest-2026-12-21.log`。旧 §7.3 的 `TestDynamicMeshGPU` 与
+  `TestResourceRetirePerfGPU` 本次均 Passed；当前 25 项失败全部仍在历史失败集合内
+  （含 `shader_resource_schema_regression_gate` 的 `.glsl/.interface/.pipeline` 子项），
+  无新增失败来自 §8 的资源用途集合/模板载体改动。
+- 当前 25 项失败按可观测形态分组（均未在本轮修改，不计入绿色）：
+  - 进程异常退出（7 项 `0xc0000409` + 1 项 `SEGFAULT`）：`TestLineGrowthGPU`、
+    `TestCardShadowCsmCacheLifeGPU`、`TestCardShadowCsmRetirementGPU`(SEGFAULT)、
+    `TestMaterialDataBlockAsset`、`TestMaterialAsyncCompiler`、`TestEnvironmentAssetURI`、
+    `TestMaterialRecipeHandleLifecycle`、`TestModelLoadPlan`。
+  - 断言失败（17 项）：`TestCSMIncrementalPass`、`TestGeometryRetireGPU`、
+    `TestLineShapeGenerator`、`TestCardShadowProductionGpuGate`、
+    `TestCardShadowPublicExclusionGPU`、`TestGeometryIBOWindow`、`TestGeometryRetirement`、
+    `TestShaderProgramOwnership`、`TestImageViewLifecycle`、
+    `TestBindlessDescriptorLifecycle`、`TestEnvironmentRefs`、
+    `TestGPUModelExpansionAggregation`、`shader_resource_schema_regression_gate`
+    及 `.glsl/.interface/.pipeline`、`GPUModelChessboardStress`。
+- 典型原因仅作归类线索：`TestCSMIncrementalPass` 为源码日志文本断言漂移；
+  `TestGeometryIBOWindow` 报告 `DynamicMeshRenderPipeline.cpp/.h` 有未登记的 IBO
+  裸指针站点；`TestImageViewLifecycle`/`TestBindlessDescriptorLifecycle` 为所有者
+  登记契约断言；`shader_resource_schema_regression_gate` 为 golden/注册表数量差异
+  （`.glsl` 期望目录注册数不一致）；`GPUModelChessboardStress` 的 CMake 校验报错。
+  以上仍需各自归属的后续任务处理，本轮未放宽断言、未掩盖异常退出。
+- F7 正式对照仍未取得 15-block ABBA 原始证据：当前仓库只有 `IBenchmarkDriver`/
+  `BenchmarkRawLogger`/报告复算等通用契约与真实 GPU 冒烟夹具，尚无把真实
+  DynamicMesh 四负载接入 `RunBenchmarkABBA` 的正式测量驱动与完整分项遥测采集；
+  因此生产默认继续保持 `PerItem`，不开放 Composite，也不把 §8 的局部计时或夹具冒烟
+  当作 F7 结论。
