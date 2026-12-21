@@ -695,6 +695,27 @@ namespace
             GLogError(u8"TestMultiMaterialModelTemplate 简化契约缺失: 缓存重放未复用实体专属材质行");
         }
 
+        AnsiString template_carrier_src;
+        if (!ReadSource(OS_TEXT("src/ecs/systems/render/collect/RenderCollect_TemplateCarrier.cpp"),
+                        template_carrier_src))
+        {
+            ok = false;
+            GLogError(u8"TestMultiMaterialModelTemplate: 无法读取 RenderCollect_TemplateCarrier.cpp");
+        }
+        else
+        {
+            const char *program_call = strstr(template_carrier_src.c_str(), "EnsureTemplateGroupProgram(");
+            const char *shadow_recipe = strstr(template_carrier_src.c_str(), "shadow_cached_normalized_recipe");
+            const char *pipeline_call = strstr(template_carrier_src.c_str(),
+                                               "render_pass->CreatePipeline(program, effective_recipe");
+            if (!program_call || !shadow_recipe || !pipeline_call
+             || program_call >= shadow_recipe || shadow_recipe >= pipeline_call)
+            {
+                ok = false;
+                GLogError(u8"TestMultiMaterialModelTemplate 时序契约违反: 阴影配方必须在 EnsureTemplateGroupProgram 之后读取并交给 CreatePipeline");
+            }
+        }
+
         return ok;
     }
 }

@@ -120,16 +120,19 @@ namespace hgl::ecs
             if (!shadow_pass
                 && grp_desc.primitive_type == graph::PrimitiveType::Triangles)
                 use_meshlet_task_pipeline = grp_desc.HasCompleteMeshletData();
-            ::hgl::mtl::MaterialRecipe effective_recipe = shadow_pass
-                ? row->shadow_cached_normalized_recipe : row->cached_effective_recipe;
-            if (!shadow_pass && row->recipe_hash == row->cached_effective_recipe_hash)
-                effective_recipe = row->cached_normalized_recipe;
-
             const bool complement_dither = !shadow_pass
                 && ((model_ref && model_ref->crossfade_dither_active)
                  || (model_batch && model_batch->enable_dither_crossfade && model_batch->GetInstanceCount() > 0u));
-            if (complement_dither)
-                ApplyComplementDitherRecipe(effective_recipe);
+
+            ::hgl::mtl::MaterialRecipe effective_recipe{};
+            if (!shadow_pass)
+            {
+                effective_recipe = row->cached_effective_recipe;
+                if (row->recipe_hash == row->cached_effective_recipe_hash)
+                    effective_recipe = row->cached_normalized_recipe;
+                if (complement_dither)
+                    ApplyComplementDitherRecipe(effective_recipe);
+            }
 
             vk::ShaderProgram *program = EnsureTemplateGroupProgram(
                 world, variant_table, runtime_table, row_id, shadow_pass,
@@ -140,6 +143,17 @@ namespace hgl::ecs
             {
                 drop_group(g, "TemplateProgramUnavailable", "Template group program or render pass is unavailable");
                 continue;
+            }
+
+            if (shadow_pass)
+            {
+                const MaterialRuntimeRow *resolved_row = runtime_table ? runtime_table->Get(row_id) : nullptr;
+                if (!resolved_row)
+                {
+                    drop_group(g, "MissingMaterialRuntimeRow", "Template group material runtime row is unavailable");
+                    continue;
+                }
+                effective_recipe = resolved_row->shadow_cached_normalized_recipe;
             }
 
             ::hgl::mtl::MaterialPipelineConfig pipeline_config{};
