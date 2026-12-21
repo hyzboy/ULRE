@@ -54,6 +54,7 @@ int main(int argc, char **argv)
 {
     hgl::logger::InitLogger(OS_TEXT("TestProfileF7Fixture"));
     const bool use_composite = argc > 1 && AnsiString(argv[1]) == "composite";
+    const bool stable_workload = argc > 2 && AnsiString(argv[2]) == "stable";
     AppFramework app(OS_TEXT("TestProfileF7Fixture"));
     if (!app.Init(128, 128))
         return app.IsInitEnvironmentUnavailable() ? 77 : 1;
@@ -126,6 +127,46 @@ int main(int argc, char **argv)
                    "fixture renders published merged mesh") && ok;
         if (use_composite)
             ok = Check(stats.dirty == false, "composite fixture converged") && ok;
+
+        if (ok && stable_workload)
+        {
+            uint32_t stable_meshes[16]{};
+            for (uint32_t m = 0u; m < 16u; ++m)
+            {
+                ValueArray<DynamicMeshVertex> verts;
+                ValueArray<uint32_t> inds;
+                verts.Reserve(3072);
+                inds.Reserve(3072);
+                for (uint32_t t = 0u; t < 1024u; ++t)
+                {
+                    const uint32_t base = verts.GetCount();
+                    const float dx = static_cast<float>(t % 8u) * 0.01f;
+                    verts.Add(Vertex(-1.0f + dx, 0.0f, -1.0f, 1.0f, 0.0f, 0.0f));
+                    verts.Add(Vertex( 1.0f + dx, 0.0f, -1.0f, 1.0f, 0.0f, 0.0f));
+                    verts.Add(Vertex( dx,        0.0f,  1.0f, 1.0f, 0.0f, 0.0f));
+                    inds.Add(base); inds.Add(base + 1u); inds.Add(base + 2u);
+                }
+                DynamicMeshPart big{};
+                big.vertices = verts.GetData(); big.vertex_count = 3072u;
+                big.indices = inds.GetData(); big.index_count = 3072u;
+                stable_meshes[m] = pipeline->CreateMesh("F7Stable");
+                ok = Check(stable_meshes[m] != 0u &&
+                           pipeline->PublishMerged(stable_meshes[m], &big, 1u),
+                           "stable workload publishes 3072-index mesh") && ok;
+            }
+            for (uint32_t f = 0u; f < 3u && ok; ++f)
+            {
+                ok = Check(world->RenderTo(req), "stable workload render") && ok;
+                for (uint32_t m = 0u; m < 16u && ok; ++m)
+                {
+                    DynamicMeshStats s{};
+                    ok = Check(pipeline->GetStats(stable_meshes[m], s) &&
+                               s.active && s.drawable && s.last_sync_ok &&
+                               s.draw_index_count == 3072u && s.revision == 1u,
+                               "stable mesh stays converged without rebuild") && ok;
+                }
+            }
+        }
     }
 
     AnsiString reason = "f7-fixture";
