@@ -1,4 +1,5 @@
 #include<hgl/ecs/render/vulkan/Context.h>
+#include <hgl/ecs/render/vulkan/SystemExtension.h>
 #include<hgl/render/vulkan/Device.h>
 #include<hgl/ecs/support/debug/DebugViewController.h>
 
@@ -440,7 +441,7 @@ namespace hgl
             // Systems may cache state (Impostor billboard batches, model batch
             // state) that dereferences pipelines. Release those before the
             // pipeline registry destroys the pipelines themselves.
-            system_registry.ReleasePipelineDependents();
+            ReleaseVulkanPipelineDependents(system_registry);
             render_pipeline_registry.Clear();
 
             // Release render-frame items first  (only clears renderItems, keeps materialBatches for reuse)

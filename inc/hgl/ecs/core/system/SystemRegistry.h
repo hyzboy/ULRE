@@ -142,9 +142,19 @@ namespace hgl::ecs
         void ClearElementIndex() { systems_by_element_type.Clear(); }
         void ClearDependencies() { schedule.ClearDependencies(); }
 
-        /// Release system state that references render pipelines. Must run
-        /// before the pipeline registry destroys its pipelines.
-        void ReleasePipelineDependents();
+        /// Visit every registered system instance once in the original tick-then-render
+        /// unordered-map order, including disabled systems. Used by layer extensions
+        /// without exposing backend capabilities in Core.
+        template<typename Fn>
+        void ForEachRegisteredSystem(Fn &&fn)
+        {
+            for (auto &entry : tick_systems)
+                if (entry.second)
+                    fn(entry.second.get());
+            for (auto &entry : render_systems)
+                if (entry.second)
+                    fn(entry.second.get());
+        }
 
         /// Shutdown 的 active 路径：排序 → 逐 tick 条目 Shutdown 并清列表 →
         /// 逐 render 条目 Shutdown 并清列表 → 清两映射。

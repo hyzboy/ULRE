@@ -248,16 +248,6 @@ namespace hgl::ecs
         }
     }
 
-    void SystemRegistry::ReleasePipelineDependents()
-    {
-        for (auto &entry : tick_systems)
-            if (entry.second)
-                entry.second->ReleasePipelineDependents();
-        for (auto &entry : render_systems)
-            if (entry.second)
-                entry.second->ReleasePipelineDependents();
-    }
-
     void SystemRegistry::ShutdownSystems()
     {
         SortTick();

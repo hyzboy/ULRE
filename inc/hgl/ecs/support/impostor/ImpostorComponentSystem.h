@@ -2,6 +2,7 @@
 
 #include<hgl/ecs/support/impostor/ImpostorBillboardBatch.h>
 #include<hgl/ecs/support/pipeline/RenderPipelineSystem.h>
+#include<hgl/ecs/render/vulkan/SystemExtension.h>
 #include<hgl/scene/impostor/ImpostorAssetLoader.h>
 #include<hgl/type/ManagedArray.h>
 #include<hgl/type/Smart.h>
@@ -76,7 +77,7 @@ namespace hgl::ecs
 
     /// 注册在 InstanceBuildSystem 之前的 RenderBatch 系统：每帧自动以当前渲染
     /// 相机刷新 ImpostorComponent 实体，无需应用手写 loader/batch 生命周期。
-    class ImpostorComponentBuildSystem final : public BuildSystem
+    class ImpostorComponentBuildSystem final : public BuildSystem, public IVulkanPipelineDependentSystem
     {
     public:
         explicit ImpostorComponentBuildSystem(const AnsiString &name = "ImpostorComponentBuildSystem");

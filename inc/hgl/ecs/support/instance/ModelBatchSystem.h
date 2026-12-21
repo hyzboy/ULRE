@@ -1,6 +1,7 @@
 #pragma once
 
 #include<hgl/ecs/support/pipeline/RenderPipelineSystem.h>
+#include<hgl/ecs/render/vulkan/SystemExtension.h>
 #include<hgl/type/ManagedArray.h>
 #include<hgl/type/String.h>
 #include<hgl/type/ValueArray.h>
@@ -50,7 +51,7 @@ namespace hgl::ecs
     /// Stages CPU-authoritative model batch matrices (or exposes borrowed
     /// GPU-authoritative matrix buffers) for GPU template expansion, and drives
     /// per-instance hysteresis/crossfade into a shared Impostor billboard batch.
-    class ModelBatchBuildSystem final : public BuildSystem
+    class ModelBatchBuildSystem final : public BuildSystem, public IVulkanPipelineDependentSystem
     {
     public:
         explicit ModelBatchBuildSystem(const AnsiString &name = "ModelBatchBuildSystem");
