@@ -182,7 +182,7 @@ R3 试点四步（`rhp-buffer-owner`、`rhp-buffer-transfer-cap`、`rhp-buffer-u
 | 2 | 阶段序包含清域，且清域严格晚于回收、早于设备关闭 | met | `inc/hgl/vk/VKDeviceClose.h；src/Vulkan/VKDeviceClose.cpp；src/Vulkan/VKDevice.cpp；DeviceCloseStage；TryClose` |
 | 3 | 在途释放任务不构成静默点前的租约循环 | met | `BlocksBeforeQuiesce；BlocksClose；TestSubmissionTracker` |
 | 4 | device lost 走终态、不清域、不伪造完成 | met | `src/Vulkan/VKDeviceClose.cpp；EvaluateDomainClose；DeviceLostFinalized；TestSubmissionTracker` |
-| 5 | 生产侧至少一个资源域由 TryClose 准入关闭，ClosedViaAdmission 为真 | met | `inc/hgl/scene/asset/PrimitiveAssetRegistry.h；inc/hgl/scene/core/GraphicsContext.h；src/Scene/render/GraphicsContext.cpp；GraphicsContext::Close；TryClose` |
+| 5 | 生产侧至少一个资源域由 TryClose 准入关闭，ClosedViaAdmission 为真 | met | `inc/hgl/scene/assets/PrimitiveAssetRegistry.h；inc/hgl/scene/core/GraphicsContext.h；src/Scene/render/GraphicsContext.cpp；GraphicsContext::Close；TryClose` |
 | 6 | 共享事务下非首录制者无 reset/discard 授权 | met | `src/Vulkan/VKFrameSubmission.cpp；FrameSubmission::MarkRecorded；ResourceUseSet::BeginRecording；FrameSubmission；MarkRecorded` |
 | 7 | 多队列 oracle 可被贡献者一次性清空来源，清空后一律 Unknown | met | `inc/hgl/vk/DeviceQueueCompletionOracle.h；MultiQueueCompletionOracle；DeviceQueueCompletionOracle；TestDeferredRetirementQueue；TestMultiQueueClearDropsAllSources` |
 
@@ -212,7 +212,7 @@ R3 试点四步（`rhp-buffer-owner`、`rhp-buffer-transfer-cap`、`rhp-buffer-u
 | 17 | `~VertexDataManager` | `src/Scene/module/VertexDataManager.cpp:46-78` | 有分配器分支：顶点缓冲走 `ReleaseAllocatedBuffer`，`ibo_borrow.Reset()`（`:57`）先于 `ReleaseAllocatorIBO(ibo_handle)`（`:62`）；无分配器分支（`:75`）`SAFE_CLEAR(ibo)` 属设备直建路径 |
 | 18 | 设备直建路径的 `delete ibo` | `src/Scene/render/VKGeometryData.cpp:220-226`（`delete` 在 `:223`）、`src/Scene/module/VertexDataManager.cpp:75` | 生产环境仅剩这两处，且都在「设备直接创建、未登记进 BufferManager」的自有裸指针模型内，属 R4 迁移范围，不构成对试点退休链的旁路 |
 | 19 | 测试与探针中的 `delete ibo` | `src/ecs/tests/TestBufferUploadUsesGPU.cpp:401/422/448`、`src/ecs/tests/TestBufferTransferCapGPU.cpp:207/222/286`、`src/ecs/tests/TestBufferRetireGPU.cpp:402/454/464/479`、`src/ecs/tests/TestGeometryRetirement.cpp:1676` | 分别是 GPU 测试自身的暂存缓冲与源码契约断言的字面量探针，不在生产路径 |
-| 20 | `GeometryAssetRegistry::SingleAssetUnloadAllowed` | `src/Scene/asset/GeometryAssetRegistry.cpp:404-421` | 仅当 `geometry_unload_gate_open` 为真才放行；否则 `++refuse_single_unload` 并一次性告警「S1 起本门禁没有任何自动解除路径（绑定队列 ≠ GPU 静默证明），只有 owner 在凭据（S3）落地后显式调用 `OpenGeometryUnloadGate` 才会放行」；`OpenGeometryUnloadGate` 在 `423-436`，`Clear()` 自 `438` 起在 `RetireAllowed(...)` 不通过时提前返回（O1 泄漏并上报） |
+| 20 | `GeometryAssetRegistry::SingleAssetUnloadAllowed` | `src/Scene/assets/GeometryAssetRegistry.cpp:404-421` | 仅当 `geometry_unload_gate_open` 为真才放行；否则 `++refuse_single_unload` 并一次性告警「S1 起本门禁没有任何自动解除路径（绑定队列 ≠ GPU 静默证明），只有 owner 在凭据（S3）落地后显式调用 `OpenGeometryUnloadGate` 才会放行」；`OpenGeometryUnloadGate` 在 `423-436`，`Clear()` 自 `438` 起在 `RetireAllowed(...)` 不通过时提前返回（O1 泄漏并上报） |
 
 另有两处 `TODO: Route VAB/IBO creation through BufferManager` 声明在
 `src/Scene/render/VKGeometryData.cpp:397` 与 `:407`，是显式的**范围边界声明**：
@@ -400,7 +400,7 @@ BO-13 用 `SegmentContains` 在函数体内**搜索**字面量 `delete ibo`（`T
 
 ### 7.4 其他资源类型热卸载仍禁用
 
-`src/Scene/asset/GeometryAssetRegistry.cpp:404-421`：`SingleAssetUnloadAllowed` 仅在
+`src/Scene/assets/GeometryAssetRegistry.cpp:404-421`：`SingleAssetUnloadAllowed` 仅在
 `geometry_unload_gate_open` 为真时放行，否则计入 `refuse_single_unload` 并告警；注释明确
 「S1 起本门禁没有任何自动解除路径（绑定队列 ≠ GPU 静默证明）」。本步未打开该门：
 打开函数 `OpenGeometryUnloadGate`（`:423-436`）在生产代码中无调用点，热卸载对 Geometry 及

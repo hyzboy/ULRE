@@ -79,11 +79,11 @@ try {
     $buildArgs = @(
         "--build", $buildPath,
         "--config", $Config,
-        "--target", "ULRE.ECS", "09_TextureBindingValidation",
+        "--target", "ULRE.ECS.Core", "ULRE.ECS.Render", "ULRE.ECS.Render.Vulkan", "09_TextureBindingValidation",
         "-j", "$Jobs"
     )
 
-    Write-Host "[PhaseE][Smoke] Building targets: ULRE.ECS, 09_TextureBindingValidation"
+    Write-Host "[PhaseE][Smoke] Building targets: ULRE.ECS.Core, ULRE.ECS.Render, ULRE.ECS.Render.Vulkan, 09_TextureBindingValidation"
     & cmake @buildArgs
     if ($LASTEXITCODE -ne 0) {
         throw "Build failed with exit code $LASTEXITCODE"

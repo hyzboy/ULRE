@@ -18,7 +18,7 @@
  *   ReleaseRun/回收）与「只前进不回退、pin 路径保留记账、记账不动代数」同样走契约。
  */
 
-#include <hgl/scene/core/AssetAdmissionGate.h>
+#include <hgl/render/contracts/AssetAdmissionGate.h>
 #include <hgl/scene/module/GlobalSSBOBufferRegistry.h>
 #include <hgl/scene/module/GraphModuleManager.h>
 #include <hgl/ecs/support/storage/InstanceCustomDataRowTable.h>
@@ -399,7 +399,7 @@ namespace
      */
     bool TestRetirePinFailClosed()
     {
-        AssetAdmissionGate gate;
+        ::hgl::render::AssetAdmissionGate gate;
         ActiveRowPool pool;
 
         // 没挂闸门 = 行为与引入本特性之前完全一致（材质/纹理池不受影响）。
@@ -467,7 +467,7 @@ namespace
             return false;
 
         // 未建池：有限阈值同样整段拒绝（先做原子校验），且不留下 pin/拒绝账。
-        AssetAdmissionGate gate;
+        ::hgl::render::AssetAdmissionGate gate;
         ActiveRowPool pool;
 
         gate.CloseAdmissions(false);
@@ -872,7 +872,7 @@ namespace
         AnsiString retirement_hdr;
 
         if (!ReadSource(OS_TEXT("inc/hgl/scene/module/GlobalSSBOBufferRegistry.h"), registry_hdr)
-            || !ReadSource(OS_TEXT("src/Scene/asset/GeometryRetirement.cpp"), retirement_src)
+            || !ReadSource(OS_TEXT("src/Scene/assets/GeometryRetirement.cpp"), retirement_src)
             || !ReadSource(OS_TEXT("inc/hgl/scene/assets/GeometryRetirement.h"), retirement_hdr))
         {
             GLogError(u8"TestGlobalSSBORowRange: 无法读取 R5-c 相关源文件（需在仓库根目录运行）");
@@ -993,7 +993,7 @@ namespace
         AnsiString wrd_src;
         AnsiString collect_src;
 
-        if (!ReadSource(OS_TEXT("src/Scene/asset/MaterialDataBlockAsset.cpp"), mdb_src)
+        if (!ReadSource(OS_TEXT("src/Scene/assets/MaterialDataBlockAsset.cpp"), mdb_src)
             || !ReadSource(OS_TEXT("src/ecs/support/render/WorldRenderData.cpp"), wrd_src)
             || !ReadSource(OS_TEXT("src/ecs/systems/render/collect/RenderCollectSystem.cpp"), collect_src))
         {

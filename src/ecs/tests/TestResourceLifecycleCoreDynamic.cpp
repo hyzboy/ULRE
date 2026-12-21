@@ -16,8 +16,8 @@
 #include "TestThreadTeardown.h"
 
 using namespace hgl;
-using namespace hgl::render;
 #include <hgl/render/vulkan/VkFwd.h>
+using namespace hgl::render;
 using namespace hgl::render::vulkan;
 using hgl::test::StopThreadOrExit;
 

@@ -170,9 +170,9 @@ mtldata:@pbr_10x10_grid
 
 | 组件 | 位置 | 职责 |
 |---|---|---|
-| `MaterialDataBlockAsset` | `inc/hgl/scene/asset/MaterialDataBlockAsset.h` | 一份块的句柄 + 状态机 |
-| `MaterialDataBlockRegistry` | `inc/hgl/scene/asset/MaterialDataBlockRegistry.h` | 加载 / 按名字或路径查 / 整块上传 |
-| `MaterialDataBlockObject` | `inc/hgl/scene/asset/MaterialDataBlockObject.h` | `AssetObject` 外壳 + `AssetFactory` 加载器 |
+| `MaterialDataBlockAsset` | `inc/hgl/scene/assets/MaterialDataBlockAsset.h` | 一份块的句柄 + 状态机 |
+| `MaterialDataBlockRegistry` | `inc/hgl/scene/assets/MaterialDataBlockRegistry.h` | 加载 / 按名字或路径查 / 整块上传 |
+| `MaterialDataBlockObject` | `inc/hgl/scene/assets/MaterialDataBlockObject.h` | `AssetObject` 外壳 + `AssetFactory` 加载器 |
 
 ### 4.1 状态机
 

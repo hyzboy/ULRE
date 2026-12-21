@@ -38,7 +38,7 @@ param(
 #
 # 目标可用性按目录的解决方案文件（ULRE.slnx / ULRE.sln）枚举，而不是写死清单：
 # ULRE_ENABLE_PROFILING / ULRE_ENABLE_DEBUG_BRIDGE 会条件删源与条件加测试
-# （src/ecs/CMakeLists.txt:483-500、:733-753；src/Vulkan/CMakeLists.txt:276-294），
+# （src/ecs/CMakeLists.txt、src/Render/Vulkan/CMakeLists.txt 的分层目标清单），
 # 不同配置的目标集本就不同。某目录解决方案里没有的目标记入 absent，
 # 不算失败，也不静默丢弃。
 #

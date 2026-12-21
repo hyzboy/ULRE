@@ -334,7 +334,7 @@ bool ok = level && LevelLoader::Instantiate(*level, world, creater, instance);
 TOML 是通用键值。二者之间必须有一张显式表，否则只能存原始字节（不可读、跨版本即碎）。
 
 ```cpp
-// inc/hgl/scene/asset/LevelMaterialRowCodec.h
+// inc/hgl/scene/assets/LevelMaterialRowCodec.h
 struct LevelMaterialRowCodec
 {
     const char *type_name;                                  // = GetGlobalSSBOTypeName(...)

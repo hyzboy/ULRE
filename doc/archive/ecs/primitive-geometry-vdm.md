@@ -16,7 +16,7 @@
 > - `inc/hgl/vk/VertexDataManager.h`
 > - `inc/hgl/vk/pipeline/VKPipeline.h`
 > - `inc/hgl/scene/module/GeometryManager.h`
-> - `inc/hgl/scene/asset/PrimitiveAsset.h`
+> - `inc/hgl/scene/assets/PrimitiveAsset.h`
 > - `inc/hgl/ecs/components/PrimitiveComponent.h`
 > - `src/Scene/mesh/Primitive.cpp`
 > - `src/Scene/VKGeometryData.cpp`

@@ -903,8 +903,8 @@ namespace
 
         AnsiString asset_src, registry_src, ctx_src;
 
-        if(!ReadSource(OS_TEXT("src/Scene/asset/GeometryAsset.cpp"),asset_src)
-           || !ReadSource(OS_TEXT("src/Scene/asset/GeometryAssetRegistry.cpp"),registry_src)
+        if(!ReadSource(OS_TEXT("src/Scene/assets/GeometryAsset.cpp"),asset_src)
+           || !ReadSource(OS_TEXT("src/Scene/assets/GeometryAssetRegistry.cpp"),registry_src)
            || !ReadSource(OS_TEXT("src/Scene/render/GraphicsContext.cpp"),ctx_src))
         {
             Check(false,"三个源文件必须可读（从仓库根运行本测试）");
@@ -1085,7 +1085,7 @@ namespace
         AnsiString registry_src;
         AnsiString retirement_hdr_src;
 
-        if(!ReadSource(OS_TEXT("src/Scene/asset/GeometryAssetRegistry.cpp"), registry_src)
+        if(!ReadSource(OS_TEXT("src/Scene/assets/GeometryAssetRegistry.cpp"), registry_src)
            || !ReadSource(OS_TEXT("inc/hgl/scene/assets/GeometryRetirement.h"), retirement_hdr_src))
         {
             Check(false, "注册器/退休头文件必须可读（从仓库根运行本测试）");
@@ -1131,7 +1131,7 @@ namespace
 
         if(!ReadSource(OS_TEXT("src/ecs/support/assembly/StaticMeshModelInstance.cpp"),instance_src)
            || !ReadSource(OS_TEXT("src/ecs/support/material/ModelTemplateBuilder.cpp"),builder_src)
-           || !ReadSource(OS_TEXT("src/Scene/asset/ModelTemplateManager.cpp"),manager_src)
+           || !ReadSource(OS_TEXT("src/Scene/assets/ModelTemplateManager.cpp"),manager_src)
            || !ReadSource(OS_TEXT("src/ecs/support/material/ModelTemplateMaterialTable.cpp"),material_src)
            || !ReadSource(OS_TEXT("inc/hgl/scene/module/GlobalSSBOBufferRegistry.h"),reg_hdr)
            || !ReadSource(OS_TEXT("src/Scene/module/GlobalSSBOBufferRegistry.cpp"),reg_src)
@@ -1219,8 +1219,8 @@ namespace
     {
         AnsiString retire_src, registry_src, ctx_src;
 
-        if(!ReadSource(OS_TEXT("src/Scene/asset/GeometryRetirement.cpp"),retire_src)
-           || !ReadSource(OS_TEXT("src/Scene/asset/GeometryAssetRegistry.cpp"),registry_src)
+        if(!ReadSource(OS_TEXT("src/Scene/assets/GeometryRetirement.cpp"),retire_src)
+           || !ReadSource(OS_TEXT("src/Scene/assets/GeometryAssetRegistry.cpp"),registry_src)
            || !ReadSource(OS_TEXT("src/Scene/render/GraphicsContext.cpp"),ctx_src))
         {
             Check(false,"三个源文件必须可读（从仓库根运行本测试）");
@@ -1477,7 +1477,7 @@ namespace
 
         if(!ReadSource(OS_TEXT("src/Scene/geo/VKGeometry.cpp"),geo_src)
            || !ReadSource(OS_TEXT("inc/hgl/scene/geo/VKGeometry.h"),geo_hdr)
-           || !ReadSource(OS_TEXT("src/Scene/asset/ModelTemplateManager.cpp"),tpl_mgr)
+           || !ReadSource(OS_TEXT("src/Scene/assets/ModelTemplateManager.cpp"),tpl_mgr)
            || !ReadSource(OS_TEXT("src/ecs/support/material/ModelTemplateBuilder.cpp"),tpl_builder)
            || !ReadSource(OS_TEXT("src/ecs/support/line/LineRenderPipeline.cpp"),line_src)
            || !ReadSource(OS_TEXT("src/ecs/support/line/SimpleLineRenderPipeline.cpp"),sline_src)
@@ -1606,8 +1606,8 @@ namespace
         AnsiString ctx_src, prim_src, geo_reg_src;
 
         if(!ReadSource(OS_TEXT("src/Scene/render/GraphicsContext.cpp"),ctx_src)
-           || !ReadSource(OS_TEXT("src/Scene/asset/PrimitiveAssetRegistry.cpp"),prim_src)
-           || !ReadSource(OS_TEXT("src/Scene/asset/GeometryAssetRegistry.cpp"),geo_reg_src))
+           || !ReadSource(OS_TEXT("src/Scene/assets/PrimitiveAssetRegistry.cpp"),prim_src)
+           || !ReadSource(OS_TEXT("src/Scene/assets/GeometryAssetRegistry.cpp"),geo_reg_src))
         {
             Check(false,"关闭顺序相关源文件必须可读（从仓库根运行本测试）");
             return;
@@ -1749,9 +1749,9 @@ namespace
     {
         AnsiString gate_hdr, reg_hdr, registry_src;
 
-        if(!ReadSource(OS_TEXT("inc/hgl/scene/core/AssetAdmissionGate.h"),gate_hdr)
+        if(!ReadSource(OS_TEXT("inc/hgl/render/contracts/AssetAdmissionGate.h"),gate_hdr)
            || !ReadSource(OS_TEXT("inc/hgl/scene/assets/GeometryAssetRegistry.h"),reg_hdr)
-           || !ReadSource(OS_TEXT("src/Scene/asset/GeometryAssetRegistry.cpp"),registry_src))
+           || !ReadSource(OS_TEXT("src/Scene/assets/GeometryAssetRegistry.cpp"),registry_src))
         {
             Check(false,"闸门头文件/注册表头文件/注册表实现必须可读（从仓库根运行本测试）");
             return;
@@ -1768,9 +1768,9 @@ namespace
               "两个拒绝计数必须是 atom_uint32（非主线程递增，普通计数会丢）");
 
         // 退回到普通 bool/uint32_t 一定带 "= true/false/0;" 初值，成员区里没有它就没退路。
-        Check(!SegmentContains(gate_hdr,"protected:","}//namespace hgl::scene","= true;")
-              && !SegmentContains(gate_hdr,"protected:","}//namespace hgl::scene","= false;")
-              && !SegmentContains(gate_hdr,"protected:","}//namespace hgl::scene","= 0;"),
+        Check(!SegmentContains(gate_hdr,"protected:","}//namespace hgl::render","= true;")
+              && !SegmentContains(gate_hdr,"protected:","}//namespace hgl::render","= false;")
+              && !SegmentContains(gate_hdr,"protected:","}//namespace hgl::render","= 0;"),
               "成员区不得出现普通初值写法（对齐方式会变，初值写法不会）");
 
         // ── 日志参数必须先取标量：把 hgl::atom 直接塞进 varargs 是 UB ──

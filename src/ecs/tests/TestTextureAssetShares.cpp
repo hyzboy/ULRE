@@ -26,8 +26,8 @@
 #include <hgl/type/String.h>
 
 #include <cstring>
-using namespace hgl::render;
 #include <hgl/render/vulkan/VkFwd.h>
+using namespace hgl::render;
 using namespace hgl::render::vulkan;
 
 namespace

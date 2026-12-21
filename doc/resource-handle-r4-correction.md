@@ -446,7 +446,7 @@ rh4-correct-baseline（本文 + 任务图 + 门禁）
 
 真实断裂只有一处：用户提交 `c81025a71`「P2-4：材质配方引用句柄化」在 `PrimitiveVariant`
 第 2 位插入 `hgl::MaterialRecipeHandle recipe_handle`
-（`inc/hgl/scene/asset/PrimitiveAsset.h:22-49`），而
+（`inc/hgl/scene/assets/PrimitiveAsset.h:22-49`），而
 `src/Tools/ShaderTooling/GatePipeline.cpp:323-340` 的三处聚合初始化没有跟进，导致参数计数不匹配。
 它潜伏至今只因该工具从未因头文件变化被重编。修法取语义正确的一侧：新增字段填 `{}`，
 即无效句柄表示内联/调用方自备配方（该字段自身的注释约定）。
@@ -1040,7 +1040,7 @@ BO-25 `TestConsumerMigrationContract`：9 断言（源码扫描），总计 520 
 | VertexDataManager (allocator) | ibo_handle + ibo_borrow | 析构 Reset borrow → ReleaseAllocatorIBO | allocator 生命周期 |
 | VertexDataManager (device) | 自持 VAB[] + IBO* | 析构 SAFE_CLEAR | Geometry 生命周期绑定 |
 | GeometryLoader staging | DeviceBuffer* 任务级 | FinalizeStagedGeometryJob Unmap+delete | fence 同步后 finalize |
-| src/Scene/asset/ | 零 DeviceBuffer* | 无裸指针持有 | N/A |
+| src/Scene/assets/ | 零 DeviceBuffer* | 无裸指针持有 | N/A |
 
 ### 16.2 残留 TODO 归属
 
@@ -1622,7 +1622,7 @@ migration-plan 原要求「内联工厂显式声明为注册的工厂」。**本
   其余照常回收；用 `assets` 就地稳定压缩 + `assets.Delete(kept, count-kept)` 裁尾（保序，
   `ValueArray` 无 `PopBack`）。有保留时 `GLogWarning` 计数并按 `RegisterAsset`（:95）同款写法
   `GetResourceTelemetryLedger().Publish(slot_map, sizeof(TextureAsset))` 记账。
-- **契约注释**（`inc/hgl/scene/module/TextureAssetTable.h:29-39`、`inc/hgl/scene/asset/TextureAsset.h`
+- **契约注释**（`inc/hgl/scene/module/TextureAssetTable.h:29-39`、`inc/hgl/scene/assets/TextureAsset.h`
   生命周期段）：表**独占**销毁路径；消费方四条禁令（不得跨 `ReleaseAll()` 持裸指针、
   不得自行 `delete` 壳体、不得绕过 `IsAsyncRequested()` 判在途、不得在 `ReleaseAll()` 之后再解析旧句柄）；
   并说明「在途壳体跳过 `Release()`」的理由——`Release()` 会抹掉 `async_requested`，让回调误判已就绪。
@@ -3683,7 +3683,7 @@ inventory 同时记了 `MaterialBatchPlanCache::Slot::render_pass` 是 `const vo
 
 ### 60.2 改动
 
-`inc/hgl/scene/asset/ModelAsset.h` + `src/Scene/asset/ModelAsset.cpp`：
+`inc/hgl/scene/assets/ModelAsset.h` + `src/Scene/assets/ModelAsset.cpp`：
 
 - 新增 `RequestModelAssetHandle(uri)`：请求后**当场折成身份**再返回，不给调用方
   存裸指针的机会；默认表未登记 / URI 为空 ⇒ 无效句柄（不伪造身份）。
@@ -6715,11 +6715,11 @@ legacy 水位通道天然死掉，S1 的三条负向源码钉原样保绿。
 
 | 文件 | 改动 |
 |---|---|
-| `inc/hgl/scene/asset/GeometryRetirement.h` | `:5` include token；record `:208 credential` / `:217 credential_proven`；`:293-298` 纯函数 `GeometryRetireCredentialGate` |
-| `src/Scene/asset/GeometryRetirement.cpp` | `:73-74` ProbeGate 凭据分支 |
+| `inc/hgl/scene/assets/GeometryRetirement.h` | `:5` include token；record `:208 credential` / `:217 credential_proven`；`:293-298` 纯函数 `GeometryRetireCredentialGate` |
+| `src/Scene/assets/GeometryRetirement.cpp` | `:73-74` ProbeGate 凭据分支 |
 | `inc/hgl/scene/core/CredentialRetireBook.h` | 第 6 列 `geometry_requests` + Park/访问器/保序摘除，仍不出现 `GpuSubmissionToken` |
-| `inc/hgl/scene/asset/GeometryAssetRegistry.h` | `:85` 簿指针、`:94` pending 凭据、`:236/:237` setter/getter、`:454-456` 凭据入口、`:479` 2 参泵 |
-| `src/Scene/asset/GeometryAssetRegistry.cpp` | park 分支、⑩ 凭据阈值、2 参泵真身、1 参薄转发、凭据入口、scoped 准入 |
+| `inc/hgl/scene/assets/GeometryAssetRegistry.h` | `:85` 簿指针、`:94` pending 凭据、`:236/:237` setter/getter、`:454-456` 凭据入口、`:479` 2 参泵 |
+| `src/Scene/assets/GeometryAssetRegistry.cpp` | park 分支、⑩ 凭据阈值、2 参泵真身、1 参薄转发、凭据入口、scoped 准入 |
 | `src/Scene/render/GraphicsContext.cpp` | `:459` 挂簿第 4 行、`:262-280` 几何派发列 |
 | `src/ecs/support/render/WorldRenderRunner.cpp` | 帧边界栈上 oracle + 2 参泵调用 |
 

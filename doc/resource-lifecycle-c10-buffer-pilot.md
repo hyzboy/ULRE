@@ -17,7 +17,7 @@
 | 登记失败会回滚 GPU 缓冲，不留半登记（身份与计数不变） | `BufferManager.h` 的 `CreateIBO` 契约 |
 | GlobalSSBO 行池按 **(行距 × 容量) 创建一个** `CreateArenaBuffer`，行是池内偏移，经 `ActiveIDManager` 发号 | `src/Vulkan/buffer/ActiveRowPool.cpp` 的 `ActiveRowPool::Create`；`RowCPU/RowGPU` 只是基址加偏移 |
 | 行池的内容序号是**池级**单调计数；`CommitRow/CommitRun` 各自 `++content_version`，没有逐行版本 | `inc/hgl/vk/buffer/ActiveRowPool.h` 的 `content_version` 与 `src/Vulkan/buffer/ActiveRowPool.cpp` |
-| 模板行写入走 `WriteRowRange`/`Write` → `RowCPU` + `CommitRow`，内容来自 CPU 侧规格 | `src/Scene/asset/ModelTemplateManager.cpp`、`inc/hgl/scene/module/GlobalSSBOBufferRegistry.h` |
+| 模板行写入走 `WriteRowRange`/`Write` → `RowCPU` + `CommitRow`，内容来自 CPU 侧规格 | `src/Scene/assets/ModelTemplateManager.cpp`、`inc/hgl/scene/module/GlobalSSBOBufferRegistry.h` |
 
 由第 2、4 条可得：**任何以 IBO/VAB/DeviceBuffer 载荷自身为“可重建来源”的设计都是错的**。无损卸载必须由外部持有最新字节（CPU 镜像或可验证的重建输入），这与 `ResourceResidency` 的 `has_source/source_version/mirror_valid` 判定一致。
 

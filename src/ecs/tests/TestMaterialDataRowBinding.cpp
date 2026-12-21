@@ -218,7 +218,7 @@ roughness = 0.20
     bool TestRegistryFacadeContract()
     {
         AnsiString src;
-        if (!ReadSource(OS_TEXT("src/Scene/asset/MaterialDataBlockRegistry.cpp"), src))
+        if (!ReadSource(OS_TEXT("src/Scene/assets/MaterialDataBlockRegistry.cpp"), src))
         {
             GLogError(u8"TestMaterialDataRowBinding: 读不到 MaterialDataBlockRegistry.cpp（需在仓库根目录运行）");
             return false;

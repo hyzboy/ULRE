@@ -623,8 +623,8 @@ namespace
     {
         AnsiString reg_cpp,retire_cpp,retire_hdr;
 
-        if(!ReadSource(OS_TEXT("src/Scene/asset/GeometryAssetRegistry.cpp"),reg_cpp)
-           || !ReadSource(OS_TEXT("src/Scene/asset/GeometryRetirement.cpp"),retire_cpp)
+        if(!ReadSource(OS_TEXT("src/Scene/assets/GeometryAssetRegistry.cpp"),reg_cpp)
+           || !ReadSource(OS_TEXT("src/Scene/assets/GeometryRetirement.cpp"),retire_cpp)
            || !ReadSource(OS_TEXT("inc/hgl/scene/assets/GeometryRetirement.h"),retire_hdr))
         {
             Check(false,"PC-2 源码契约：必须能读到注册器与退休实现");
@@ -681,7 +681,7 @@ namespace
         AnsiString hdr,cpp;
 
         if(!ReadSource(OS_TEXT("inc/hgl/scene/assets/GeometryAssetRegistry.h"),hdr)
-           || !ReadSource(OS_TEXT("src/Scene/asset/GeometryAssetRegistry.cpp"),cpp))
+           || !ReadSource(OS_TEXT("src/Scene/assets/GeometryAssetRegistry.cpp"),cpp))
         {
             Check(false,"GO-1 源码契约：必须能读到注册器头文件与实现");
             return;

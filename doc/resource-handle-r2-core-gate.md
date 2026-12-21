@@ -61,7 +61,7 @@
 | 2 | 归还后结论必须是 Released，不得继续报告 Ok（审计缺陷 1） | met | `src/ecs/tests/TestResourceBorrow.cpp:531；inc/hgl/core/ResourceBorrow.h:186；TestResourceBorrow` |
 | 3 | 移动语义不得让被移走对象冒充有效租约，也不得丢失新对象的结论 | met | `src/ecs/tests/TestResourceBorrow.cpp:545；TestResourceBorrow` |
 | 4 | 无租约裸指针入口收敛为唯一且逐次留痕（审计缺陷 2） | met | `inc/hgl/core/ResourceControlStore.h:737；inc/hgl/core/ResourceControlStore.h:391；TestResourceBorrow` |
-| 5 | 生产 registry 的裸指针逃逸必须可归因（审计缺陷 3） | met | `inc/hgl/scene/asset/PrimitiveAssetRegistry.h:127；inc/hgl/mtl/MaterialRecipeRegistry.h:175` |
+| 5 | 生产 registry 的裸指针逃逸必须可归因（审计缺陷 3） | met | `inc/hgl/scene/assets/PrimitiveAssetRegistry.h:127；inc/hgl/mtl/MaterialRecipeRegistry.h:175` |
 | 6 | 借用/归还路径不新增分配，且其他消费者不因入口收敛而回归 | met | `inc/hgl/core/ResourceBorrow.h:181；TestSlotMapCapacity；TestResourceDomainResolve；TestResourceDomain` |
 
 ### 4.2 `rh2-single-owner`

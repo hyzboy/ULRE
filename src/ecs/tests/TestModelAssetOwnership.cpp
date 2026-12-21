@@ -366,7 +366,7 @@ namespace
         AnsiString hdr, cpp;
 
         if (!ReadSource(OS_TEXT("inc/hgl/scene/assets/ModelAsset.h"), hdr)
-            || !ReadSource(OS_TEXT("src/Scene/asset/ModelAsset.cpp"), cpp))
+            || !ReadSource(OS_TEXT("src/Scene/assets/ModelAsset.cpp"), cpp))
         {
             Check(false, "MO-3 源码契约：必须能读到注册器头文件与实现");
             return;

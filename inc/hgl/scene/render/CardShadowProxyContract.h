@@ -3,7 +3,7 @@
 #include<hgl/core/ResourceHandle.h>
 #include<hgl/math/NumericValidity.h>
 #include<hgl/scene/render/CardShadowExclusionContract.h>
-#include<hgl/ecs/core/entity/EntityHandle.h>
+#include<hgl/render/contracts/EntityID.h>
 #include<hgl/sync/Atomic.h>
 
 namespace hgl::scene::render
@@ -43,7 +43,7 @@ namespace hgl::scene::render
 
     /// Entity owner IDs occupy the bit-63 namespace with an 8-bit world domain
     /// and 23-bit generation so distinct worlds or wrapped generations never alias.
-    inline ShadowOwnerId MakeShadowOwnerIdFromEntity(const hgl::ecs::EntityID id,
+    inline ShadowOwnerId MakeShadowOwnerIdFromEntity(const hgl::render::EntityID id,
                                                      const uint8_t world_domain) noexcept
     {
         if (!id.IsValid() || !IsValidShadowOwnerEntityGeneration(id.generation, world_domain))

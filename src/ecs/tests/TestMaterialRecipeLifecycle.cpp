@@ -352,7 +352,7 @@ namespace
         AnsiString hdr, cpp;
 
         if (!Check(ReadSource(OS_TEXT("inc/hgl/mtl/MaterialRecipeRegistry.h"), hdr)
-                && ReadSource(OS_TEXT("src/Scene/asset/MaterialRecipeRegistry.cpp"), cpp),
+                && ReadSource(OS_TEXT("src/Scene/assets/MaterialRecipeRegistry.cpp"), cpp),
                    "MR-C0 必须能读到配方注册表源码（cwd = 仓库根）"))
             return;
 

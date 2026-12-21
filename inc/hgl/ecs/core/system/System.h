@@ -6,7 +6,7 @@
 #include<typeindex>
 #include<memory>
 
-#include<hgl/render/vulkan/VkFwd.h>
+namespace hgl::render::vulkan { class RenderCmdBuffer; }
 
 namespace hgl
 {

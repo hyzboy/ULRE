@@ -52,3 +52,47 @@ Vulkan ──(Debug Bridge 开启)──> ECS.Core
 2. 结构和依赖迁移不等同于调整实现逻辑；本轮不更改算法、资源所有权、执行顺序或诊断行为。
 3. 不修改 `CM*` 子仓库；仓库内消费者随公共路径、namespace 和目标名同步迁移。
 4. 移除旧聚合目标后，每个新目标应可独立声明依赖并接受边界检查。
+
+## 迁移后的目标边界
+
+| 目标 | 地址/职责 | 主要直接依赖 |
+|---|---|---|
+| `ULRE.Render.Contracts` | `inc/hgl/render/contracts`，namespace `hgl::render`；共享 GPU/资产准入、`EntityID`、`ViewportInfo` 等后端无关契约 | 无（INTERFACE） |
+| `ULRE.Render.Vulkan` | `inc/hgl/render/vulkan`、`src/Render/Vulkan`，namespace `hgl::render::vulkan`；纯 Vulkan 后端 | Vulkan、`ULRE.Debug`、`ULRE.Render.Contracts`、`ULRE.Render.Vulkan.UseEvidenceCore`、`ULRE.ShaderMaterialData` |
+| `ULRE.Render.DebugBridge` | `inc/hgl/render/diagnostics`、`src/Render/DebugBridge`；面向 ECS 的可选诊断桥 | `ULRE.Render.Vulkan`、`ULRE.ECS.Core`、`ULRE.Debug`、`ULRE.ShaderMaterialData`、nlohmann_json、CMUtil |
+| `ULRE.Scene.Core` | `inc/hgl/scene` 基础部分；不依赖渲染后端 | `ULRE.Render.Contracts`、`ULRE.ShaderMaterialData`、CMCore、CMMath、`ULRE.Debug`、`ULRE.MeshOptimizer` |
+| `ULRE.Scene.Assets` | `inc/hgl/scene/assets`、`src/Scene/assets` 中后端无关的资产描述 | `ULRE.Scene.Core`、`ULRE.Render.Contracts`、`ULRE.ShaderMaterialData` 等 |
+| `ULRE.Scene.Vulkan` | Scene 资源与 GPU/渲染模块、Vulkan 适配 | `ULRE.Scene.Core`、`ULRE.Scene.Assets`、`ULRE.Render.Contracts`、`ULRE.Render.Vulkan`、`ULRE.ShaderMaterialData` |
+| `ULRE.ECS.Core` | 无 scene/Vulkan 依赖的 ECS 内核（含实体、组件池、tick/物理、诊断数据结构） | Jolt、CMCore、CMMath、`ULRE.Debug`、`ULRE.Render.Contracts` |
+| `ULRE.ECS.Render` | 依赖 Scene 非 Vulkan 语义的渲染准备与描述数据 | `ULRE.ECS.Core`、`ULRE.Scene.Core`、`ULRE.Scene.Assets`、`ULRE.Render.Contracts`、`ULRE.ShaderMaterialData` 等 |
+| `ULRE.ECS.Render.Vulkan` | 依赖 Vulkan/Scene.Vulkan 的收集、批处理、管线与 GPU 表 | `ULRE.ECS.Render`、`ULRE.ECS.Core`、`ULRE.Scene.Vulkan`、`ULRE.Render.Vulkan`、`ULRE.ShaderMaterialData` |
+
+依赖方向：
+
+```text
+Render.Contracts ──> Render.Vulkan ──> Scene.Vulkan ──> ECS.Render.Vulkan
+        │                  ▲                                   ▲
+        ├──> Scene.Core ───┴──> Scene.Assets                    │
+        ├──> ECS.Core ──────> ECS.Render ────────────────────────┘
+        └──(仅头文件共享契约，无实现反向依赖)
+Render.Vulkan ──(可选)──> Render.DebugBridge ──> ECS.Core
+```
+
+原有聚合目标 `ULRE.GraphicsContracts`、`ULRE.Vulkan`、`ULRE.SceneGraph`、`ULRE.ECS` 已移除；消费方直接声明所需拆分目标。
+
+### 边界守卫
+
+- `scripts/check_module_boundaries.py` 读取 Scene/ECS 的显式 CMake 文件清单，按 include 闭包检查各目标禁止包含的层；`Render.Vulkan` 因历史 Shader/材质数据头传递路径暂按**直接 include** 检查，其余目标按闭包检查。
+- `cmake/module_boundaries.cmake` 在配置期禁止旧聚合目标重新出现、检查关键目标 `LINK_LIBRARIES` 的违禁依赖，并注册 CMake 目标 `ULRE.ModuleBoundaryCheck` 与 CTest `module_boundary_check`。
+- 本地验证：
+
+```text
+python scripts/check_module_boundaries.py --repo-root .
+cmake -S . -B build
+cmake --build build --config Debug --target ULRE.ModuleBoundaryCheck
+```
+
+### 已知遗留耦合（本轮不改变业务逻辑）
+
+- `inc/hgl/mtl/MaterialRecipe.h` 等 Shader/材质数据头仍直接包含部分 Scene 类型与 Vulkan 头，`ULRE.Render.Vulkan` 的直接 include 约束因此暂未升级为传递闭包约束；如要彻底消除，需要先迁移材质数据模型中的场景/Vulkan 语义。
+- `inc/hgl/core/ObjectType.h`、`ResourceHandle.h`、`ResourceDomain.h`、`ResourceLifecycle.h` 中无实际 Vulkan 类型使用的 `VkFwd.h` 已移除，避免基础资源头和调试通道头向 ECS/Scene 层传递不需要的 Vulkan 依赖。

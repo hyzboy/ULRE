@@ -4,7 +4,6 @@
 #include<hgl/core/ResourceHandle.h>
 #include<hgl/type/String.h>
 #include<cstdint>
-#include <hgl/render/vulkan/VkFwd.h>
 
 namespace hgl::scene
 {

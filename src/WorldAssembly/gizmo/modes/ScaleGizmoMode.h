@@ -2,6 +2,7 @@
 
 #include <memory>
 #include <hgl/render/vulkan/VkFwd.h>
+#include <hgl/ecs/core/entity/EntityHandle.h>
 #include <vector>
 #include "GizmoModeRuntime.h"
 
@@ -9,7 +10,6 @@ namespace hgl::ecs
 {
 class ECSContext;
 class Entity;
-struct EntityID;
 class InputSystem;
 } // namespace hgl::ecs
 

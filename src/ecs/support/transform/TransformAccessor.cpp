@@ -4,7 +4,7 @@
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/support/spatial/WorldSpatialState.h>
 #include<hgl/graph/CameraInfo.h>
-#include<hgl/scene/ubo/ViewportInfo.h>
+#include<hgl/render/contracts/ViewportInfo.h>
 
 #include<glm/gtc/matrix_transform.hpp>
 #include<cmath>

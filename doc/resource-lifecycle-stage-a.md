@@ -27,22 +27,22 @@
 
 | Kind | owner、创建/释放入口与持有者线索 | CPU/GPU、线程/队列及缺口 | 相关测试入口 |
 |---|---|---|---|
-| Geometry | [GeometryAssetRegistry](../inc/hgl/scene/asset/GeometryAssetRegistry.h) 持有资产；注册、`BeginRetire`、`RetireGeometryAssetByCredential` 和泵；Primitive、ModelTemplate 等使用几何。 | CPU 资产与几何、GPU 私有缓冲/全局池段；异步流送和提交证据需分别核验，图外几何路径尚在。 | `TestGeometryAssetOwnership`、`TestGeometryRetirement`、`TestGeometryRetireGPU` |
+| Geometry | [GeometryAssetRegistry](../inc/hgl/scene/assets/GeometryAssetRegistry.h) 持有资产；注册、`BeginRetire`、`RetireGeometryAssetByCredential` 和泵；Primitive、ModelTemplate 等使用几何。 | CPU 资产与几何、GPU 私有缓冲/全局池段；异步流送和提交证据需分别核验，图外几何路径尚在。 | `TestGeometryAssetOwnership`、`TestGeometryRetirement`、`TestGeometryRetireGPU` |
 | Texture | [TextureManager](../inc/hgl/scene/module/TextureManager.h) 及 TextureAssetTable；资产句柄退休与纹理载荷、bindless 释放是不同环节；材质、RT 等消费。 | 资产元数据、image/view、槽及 staging；文件 IO、上传和渲染队列用途须分别追踪。 | `TestTextureHandleLifecycle`、`TestTextureRetireGPU`、`TestTextureUploadRetireGPU` |
 | MaterialRecipe | [MaterialRecipeRegistry](../inc/hgl/mtl/MaterialRecipeRegistry.h) 加载/解析、查询与 `Clear`；Primitive 变体等消费。 | CPU 配方可能引用纹理、数据及程序信息；解析/异步编译和实际持有边待核实。 | `TestMaterialRecipeHandleLifecycle`、`TestRecipeConsumers` |
-| ModelTemplate | [ModelTemplateManager](../inc/hgl/scene/asset/ModelTemplateManager.h) 与 [GlobalSSBOBufferRegistry](../src/Scene/module/GlobalSSBOBufferRegistry.cpp) 管理模板及池行；模型装配使用。 | 模板行和几何身份关联；行退休要与 GPU 提交及池代际对应；未绑定图或几何无身份时不登记边。 | `TestModelTemplateHandleLifecycle`、`TestMultiMaterialModelTemplate` |
+| ModelTemplate | [ModelTemplateManager](../inc/hgl/scene/assets/ModelTemplateManager.h) 与 [GlobalSSBOBufferRegistry](../src/Scene/module/GlobalSSBOBufferRegistry.cpp) 管理模板及池行；模型装配使用。 | 模板行和几何身份关联；行退休要与 GPU 提交及池代际对应；未绑定图或几何无身份时不登记边。 | `TestModelTemplateHandleLifecycle`、`TestMultiMaterialModelTemplate` |
 | Pipeline | RenderPass 持有 graphics pipeline 的管理路径，[ShaderProgramManager](../inc/hgl/scene/module/ShaderProgramManager.h) 另有 compute pipeline；创建、退休及泵各自实现。 | GPU 管线及 CPU 缓存/身份；pass、shader 在创建期与在飞的要求不能混为永久边；调用方逐路径核验。 | `TestPipelineHandleLifecycle`、`TestPipelineRetireGPU`、`TestPipelinePassTeardownGPU` |
 | Font | [FontSourceCache](../src/Scene/font/FontDataSourceManage.cpp) 为进程级数据源缓存，支持 handle/borrow/释放；[FontSourceLease](../inc/hgl/scene/font/FontSource.h) 拥有聚合体，文本组件消费。 | 数据源与聚合体不同 owner，既有引用和借用并存；图集纹理/设备作用域及直接来源须核实。 | `TestFontSourceOwnership` |
-| Primitive | [PrimitiveAssetRegistry](../inc/hgl/scene/asset/PrimitiveAssetRegistry.h) 管理注册项、借用与 `Clear`；实体/模型装配消费。 | CPU 资产引用几何及材质变体；几何边有条件登记，材质及其他字段需审计。 | `TestPrimitiveHandleLifecycle`、`TestPrimitiveAssetFile` |
-| ModelAsset | [ModelAssetRegistry](../inc/hgl/scene/asset/ModelAsset.h) 提供 `RequestHandle`、借用及 `Clear`；模型流送与实例化使用。 | CPU 模型包/装配数据、异步 IO 和下游 GPU 资产分属不同 owner；取消和引用转移待核实。 | `TestModelAssetOwnership`、`TestModelStreamingSystem` |
+| Primitive | [PrimitiveAssetRegistry](../inc/hgl/scene/assets/PrimitiveAssetRegistry.h) 管理注册项、借用与 `Clear`；实体/模型装配消费。 | CPU 资产引用几何及材质变体；几何边有条件登记，材质及其他字段需审计。 | `TestPrimitiveHandleLifecycle`、`TestPrimitiveAssetFile` |
+| ModelAsset | [ModelAssetRegistry](../inc/hgl/scene/assets/ModelAsset.h) 提供 `RequestHandle`、借用及 `Clear`；模型流送与实例化使用。 | CPU 模型包/装配数据、异步 IO 和下游 GPU 资产分属不同 owner；取消和引用转移待核实。 | `TestModelAssetOwnership`、`TestModelStreamingSystem` |
 | RenderPass | [RenderPassManager](../inc/hgl/scene/module/RenderPassManager.h) 提供 Acquire、借用、`ReleaseRenderPass` 与延迟泵；Framebuffer、Pipeline 使用。 | Vulkan pass 与 CPU 缓存；释放 pass 与释放其管线不是同一动作；在飞及依赖全路径需核实。 | `TestRenderPassOwnership`、`TestPipelinePassTeardownGPU` |
 | Buffer | [BufferManager](../inc/hgl/scene/module/BufferManager.h)、GraphicsContext buffer 域与 [BufferOwner](../inc/hgl/vk/buffer/BufferOwner.h)；VAB、IBO、DeviceBuffer 等创建/退休入口不完全相同。 | CPU staging/映射与 GPU 分配、池区间；上传、读回和多队列须逐路径验证；当前销毁不等于支持保身份卸载与恢复。 | `TestBufferHandleLifecycle`、`TestBufferRetireGPU`、`TestBufferUploadUsesGPU` |
 | Sampler | [SamplerManager](../inc/hgl/scene/module/SamplerManager.h) 管理采样器并提供 `Release`；纹理和 descriptor 使用关系需追查。 | Vulkan sampler、缓存及描述符引用；在飞使用和共享权益尚未证明闭环。 | `TestSamplerOwnership` |
 | RenderTarget | [RenderTargetManager](../inc/hgl/scene/module/RenderTargetManager.h) 创建、`Destroy` 和租约；附件、Framebuffer、捕获与 resize 消费其载荷。 | Vulkan 附件和目标；销毁可能因借用被拒或等待静默，租约析构不是可靠排队证明；重建时旧版在飞关系待核实。 | `TestLifecycleOrderInvariants`、`TestPipelinePassTeardownGPU`（非完整 RT 门禁） |
 | ShaderProgram | [ShaderProgramManager](../inc/hgl/scene/module/ShaderProgramManager.h) 按缓存权益 `Release` 或带 token `RetireShaderProgram`；管线创建使用。 | CPU 程序/缓存与 GPU 对象；最后权益和借用、在飞证据须分开；旧无凭据释放路径仍需收口。 | `TestShaderProgramOwnership` |
-| MaterialData | [MaterialDataBlockRegistry](../inc/hgl/scene/asset/MaterialDataBlockRegistry.h) 管理解析块与全局 SSBO 行；材质绑定消费。 | CPU 数据与 GPU 池行；`Clear` 按提交序号退休，受阻可能保留并报告，不等于可靠请求队列。 | `TestMaterialDataBlockAsset`、`TestMaterialDataRowBinding` |
-| Level | [LevelAssetRegistry](../inc/hgl/scene/asset/LevelAssetRegistry.h) 管理 `LevelSpec`，`GetOrLoad`/`Clear`；LevelLoader 实例化消费。 | CPU 规格数据按名称引用其他资产；当前接口返回指针，不应仅凭枚举认为已具统一句柄和依赖边。 | `TestLevelFile` |
-| Environment | [EnvironmentAssetRegistry](../inc/hgl/scene/asset/EnvironmentAssetRegistry.h) 主线程注册、URI 查找及 `Clear`；EnvironmentSystem 装配消费。 | CPU 环境规格、相关纹理引用；接口返回指针，实际装配关系、释放和重载时序待核实。 | 对应环境测试及装配调用方需在迁移前进一步定位 |
+| MaterialData | [MaterialDataBlockRegistry](../inc/hgl/scene/assets/MaterialDataBlockRegistry.h) 管理解析块与全局 SSBO 行；材质绑定消费。 | CPU 数据与 GPU 池行；`Clear` 按提交序号退休，受阻可能保留并报告，不等于可靠请求队列。 | `TestMaterialDataBlockAsset`、`TestMaterialDataRowBinding` |
+| Level | [LevelAssetRegistry](../inc/hgl/scene/assets/LevelAssetRegistry.h) 管理 `LevelSpec`，`GetOrLoad`/`Clear`；LevelLoader 实例化消费。 | CPU 规格数据按名称引用其他资产；当前接口返回指针，不应仅凭枚举认为已具统一句柄和依赖边。 | `TestLevelFile` |
+| Environment | [EnvironmentAssetRegistry](../inc/hgl/scene/assets/EnvironmentAssetRegistry.h) 主线程注册、URI 查找及 `Clear`；EnvironmentSystem 装配消费。 | CPU 环境规格、相关纹理引用；接口返回指针，实际装配关系、释放和重载时序待核实。 | 对应环境测试及装配调用方需在迁移前进一步定位 |
 | SyncResource | [SyncResourceRegistry](../inc/hgl/vk/SyncResourceRegistry.h) 登记/失效 image、buffer 的同步描述，设备换代或 Reset 使身份失效。 | **纯 CPU 描述，不拥有 GPU 对象**；不得把同步身份表误当 semaphore/fence 或底层资源的 owner，映射及失效时序需核实。 | `TestSyncResourceHandleMapping`、`TestSyncPlan` |
 
 `ResourceKind` 的定义见 [ResourceHandle.h](../inc/hgl/core/ResourceHandle.h)；枚举存在只证明分类，不证明注册、依赖、退休或观测的生产路径完整。
@@ -53,7 +53,7 @@
 |---|---|
 | Vulkan buffer、内存、映射、VAB/IBO、共享池区间 | BufferOwner 管理的载荷、GlobalSSBO 池和区间租约属于不同层；区间归还不等于 Vulkan 分配减少。核实共享内存、映射解除、描述符和各队列使用次序。 |
 | Image、ImageView、Sampler、descriptor/bindless 槽 | 纹理和 RT 涉及多个内部对象与槽；按实际绑定和 Vulkan 要求验证持有及在飞范围，避免重复拥有和提前复用槽。 |
-| Geometry 基行、Cluster/Meshlet 区间和 ID | [GeometryRetirement.cpp](../src/Scene/asset/GeometryRetirement.cpp) 的现行次序是证据闸门 → 基行清零 → 区间归还 → ID → Geometry → Asset；迁移须保留分步、幂等和池代际检查。 |
+| Geometry 基行、Cluster/Meshlet 区间和 ID | [GeometryRetirement.cpp](../src/Scene/assets/GeometryRetirement.cpp) 的现行次序是证据闸门 → 基行清零 → 区间归还 → ID → Geometry → Asset；迁移须保留分步、幂等和池代际检查。 |
 | Framebuffer、RT 附件、capture/readback | Framebuffer 创建会用到 pass 和 image view；分别核验 Vulkan 生命周期、引擎 CPU 持有、resize 旧版本和命令在飞用途，不能仅由创建调用推断永久图边。 |
 | IO job、staging、上传/回读作业 | [LoadedFileManager](../CMAssetsManage/src/LoadedFileManager.cpp) 的 `Stop` 与 `Pump` 不同，析构可丢未派发 job；[TextureStreamingSystem](../src/ecs/systems/render/streaming/TextureStreamingSystem.cpp) 的 worker 可写映射 staging。先证明 IO 结束及所有权交接，再按 GPU 证据回收；现有 staging 残留根因未证明。Geometry 的上传排空不证明文件 IO 已排空。 |
 | 同步对象、录制命令、提交凭据 | SyncResource 只描述身份；真正的队列、semaphore/fence、录制中命令和提交 token 的 owner、丢弃/完成证据另行盘点。 |
@@ -63,7 +63,7 @@
 
 | 关系 | 已确认事实与证据等级 | 迁移与释放注意 |
 |---|---|---|
-| Primitive → Geometry | **已登记但有条件**：[RegisterEntry](../src/Scene/asset/PrimitiveAssetRegistry.cpp) 在图已绑定且几何身份有效时同事务登记 `primitive.geometry`；否则跳过。 | 先补齐 Geometry 及无身份来源，再迁 Primitive；释放反序。 |
+| Primitive → Geometry | **已登记但有条件**：[RegisterEntry](../src/Scene/assets/PrimitiveAssetRegistry.cpp) 在图已绑定且几何身份有效时同事务登记 `primitive.geometry`；否则跳过。 | 先补齐 Geometry 及无身份来源，再迁 Primitive；释放反序。 |
 | ModelTemplate → Geometry | **已登记但有条件**：[BindModelTemplateGeometry](../src/Scene/module/GlobalSSBOBufferRegistry.cpp) 可返回 `Unavailable`/`NoIdentity`。 | 先底层几何/池段，再模板；不能将缺身份分支视为受图保护。 |
 | Geometry → buffer/池段/ID | **载荷与退休顺序已确认**，具体各创建分支及使用证明仍需逐条核验。 | 先基础 buffer/池段，再 Geometry；按 §3 的既有内部次序回收。 |
 | 纹理/RT → image、view、descriptor；材质等 → 纹理/采样器 | **对象使用及部分 owner 已定位；完整图登记和每条持有边未证实**。 | 先底层，再纹理与消费者；descriptor 使用、共享和在飞提交需建账。 |

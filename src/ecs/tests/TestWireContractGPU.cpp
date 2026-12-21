@@ -40,7 +40,7 @@
 #include <hgl/render/vulkan/buffer/DeviceMemory.h>
 
 #include <hgl/scene/core/GraphicsContext.h>
-#include <hgl/scene/core/AssetAdmissionGate.h>
+#include <hgl/render/contracts/AssetAdmissionGate.h>
 #include <hgl/scene/module/GlobalSSBOBufferRegistry.h>
 #include <hgl/scene/ssbo/SSBOTypes.h>
 
@@ -649,7 +649,7 @@ namespace
 
         // 闸门默认两位皆开；显式关退休位造出 pin 环境。本段**不开闸** ——
         // 有界退休与开闸无关，正是本节点要证明的事。
-        AssetAdmissionGate gate;
+        ::hgl::render::AssetAdmissionGate gate;
         gate.CloseAdmissions(false);
 
         ActiveRowPool pool;

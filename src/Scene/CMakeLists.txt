@@ -17,7 +17,6 @@ set(SG_CORE_FILES
     ${SG_INCLUDE_PATH}/SceneIncludes.h
     ${SG_INCLUDE_PATH}/camera/Camera.h
     ${SG_INCLUDE_PATH}/camera/ReversedZProj.h
-    ${SG_INCLUDE_PATH}/core/AssetAdmissionGate.h
     ${SG_INCLUDE_PATH}/data/BitmapData.h
     ${SG_INCLUDE_PATH}/data/ImageRegion.h
     ${SG_INCLUDE_PATH}/font/CharQuadConfig.h

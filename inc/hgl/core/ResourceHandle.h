@@ -39,8 +39,6 @@
 #include <hgl/CoreType.h>
 #include <hgl/util/hash/FNV1a.h>
 
-#include<hgl/render/vulkan/VkFwd.h>
-
 namespace hgl
 {
     /**

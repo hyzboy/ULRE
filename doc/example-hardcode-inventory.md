@@ -34,7 +34,7 @@
 | 材质数据行 | 仅 `PBRSpheres` 走 `mtldata:file:...` + `WithMaterialDataRow` |
 | 场景文件 | `.scene` 已可加载（`Geometry/LoadScene` 演示） |
 
-其中「几何预设文件化」这点要特别说明：`src/Scene/asset/GeometryPreset.cpp` 里
+其中「几何预设文件化」这点要特别说明：`src/Scene/assets/GeometryPreset.cpp` 里
 `FindOrLoad()` 拼的是 `res/geo/presets/<name>.geo.toml`，**不是 C++ 表**。
 所以"内建几何参数"这一类**已经搬完了**，无需再动。
 

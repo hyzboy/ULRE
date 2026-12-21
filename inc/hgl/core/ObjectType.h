@@ -2,8 +2,6 @@
 
 #include <cstdint>
 
-#include<hgl/render/vulkan/VkFwd.h>
-
 namespace hgl::core
 {
 

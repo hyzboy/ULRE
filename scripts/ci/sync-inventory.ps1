@@ -6,7 +6,7 @@
 
 .DESCRIPTION
   Read-only. Prints the barrier call-site table and, with -CheckSingleSink,
-  exits non-zero unless all of these hold inside src/Vulkan:
+  exits non-zero unless all of these hold inside src/Render/Vulkan:
 
     1. exactly one direct `cmd_pipeline_barrier2(` dispatch;
     2. zero raw `vkCmdPipelineBarrier` / `vkCmdPipelineBarrier2` calls;
@@ -59,7 +59,7 @@ if (-not $CheckSingleSink) {
 $failures = @()
 
 $dispatch = $files |
-    Where-Object { $_.FullName -like '*\src\Vulkan\*' } |
+    Where-Object { $_.FullName -like '*\src\Render\Vulkan\*' } |
     Select-String -Pattern 'cmd_pipeline_barrier2\s*\(' |
     Where-Object { $_.Line -notmatch '^\s*//' -and $_.Line -notmatch 'cmd_pipeline_barrier2\s*=' }
 $dispatch = $dispatch | Where-Object { $_.Line -notmatch 'if\s*\(' -and $_.Line -notmatch '&&' -and $_.Line -notmatch '\|\|' }
@@ -71,7 +71,7 @@ if ($dispatch.Count -ne 1) {
 # Only real calls: `vkCmdPipelineBarrier(...)` / `vkCmdPipelineBarrier2(...)`.
 # Excludes comments, string literals, PFN_ typedefs and GetDeviceProc lookups.
 $raw = $files |
-    Where-Object { $_.FullName -like '*\src\Vulkan\*' } |
+    Where-Object { $_.FullName -like '*\src\Render\Vulkan\*' } |
     Select-String -Pattern '\bvkCmdPipelineBarrier2?\s*\(' |
     Where-Object {
         $t = $_.Line.Trim()

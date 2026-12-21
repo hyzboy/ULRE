@@ -830,7 +830,7 @@ namespace
             || !ReadSource(OS_TEXT("src/Scene/geo/GeometryLoader.cpp"), loader_src)
             || !ReadSource(OS_TEXT("src/ecs/support/material/ModelTemplateBuilder.cpp"), builder_src)
             || !ReadSource(OS_TEXT("ShaderLibrary/module/descriptor/ecs/entity_gpu_cull.glsl"), cull_src)
-            || !ReadSource(OS_TEXT("src/Scene/asset/ModelTemplateManager.cpp"), mgr_src)
+            || !ReadSource(OS_TEXT("src/Scene/assets/ModelTemplateManager.cpp"), mgr_src)
             || !ReadSource(OS_TEXT("ShaderLibrary/module/stage/stage_common_head.glsl"), stage_head_src)
             || !ReadSource(OS_TEXT("ShaderLibrary/module/stage/interstage_varying_writer.glsl"), interstage_writer_src)
             || !ReadSource(OS_TEXT("ShaderLibrary/module/provider/surface/surface_material.glsl"), surface_src)

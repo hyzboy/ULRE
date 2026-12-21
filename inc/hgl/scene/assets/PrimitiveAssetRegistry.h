@@ -7,7 +7,7 @@
 
 #include <hgl/scene/assets/PrimitiveAsset.h>
 #include <hgl/scene/assets/PrimitiveAssetSpec.h>
-#include <hgl/scene/core/AssetAdmissionGate.h>
+#include <hgl/render/contracts/AssetAdmissionGate.h>
 #include <hgl/core/GenerationalSlotMap.h>
 #include <hgl/core/ResourceBorrow.h>
 #include <hgl/core/ResourceDependencyGraph.h>
@@ -54,7 +54,7 @@ namespace hgl::scene
      *
      * 线程约定：只在主线程使用（首次装配可能触发几何创建）。
      */
-    class PrimitiveAssetRegistry : public scene::AssetAdmissionGate
+    class PrimitiveAssetRegistry : public ::hgl::render::AssetAdmissionGate
     {
     private:
         struct Entry

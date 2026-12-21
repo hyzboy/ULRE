@@ -42,8 +42,6 @@
 
 #include <hgl/CoreType.h>
 
-#include<hgl/render/vulkan/VkFwd.h>
-
 namespace hgl
 {
     /**

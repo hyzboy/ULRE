@@ -345,10 +345,10 @@ int main()
         || !ReadSource(OS_TEXT("src/ecs/support/text/TextRenderPipeline.cpp"), text_src)
         || !ReadSource(OS_TEXT("src/ecs/systems/render/collect/RenderCollect_Materialize.cpp"), collect_src)
         || !ReadSource(OS_TEXT("inc/hgl/scene/assets/MaterialDataBlockRegistry.h"), registry_hdr)
-        || !ReadSource(OS_TEXT("src/Scene/asset/MaterialDataBlockAsset.cpp"), asset_src)
+        || !ReadSource(OS_TEXT("src/Scene/assets/MaterialDataBlockAsset.cpp"), asset_src)
         || !ReadSource(OS_TEXT("src/Scene/render/GraphicsContext.cpp"), ctx_src)
         || !ReadSource(OS_TEXT("src/Scene/mesh/LoadStaticMesh.cpp"), load_mesh_src)
-        || !ReadSource(OS_TEXT("src/Scene/asset/MaterialDataBlockRegistry.cpp"), block_registry_src))
+        || !ReadSource(OS_TEXT("src/Scene/assets/MaterialDataBlockRegistry.cpp"), block_registry_src))
     {
         GLogError(u8"TestUnpinGateContract: 源文件必须可读（从仓库根运行本测试）");
         return 1;

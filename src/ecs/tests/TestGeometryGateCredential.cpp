@@ -632,9 +632,9 @@ int main(int, char **)
     AnsiString retire_hdr, retire_src, reg_hdr, reg_src, book_hdr, ctx_src, runner_src;
 
     if (!ReadSource(OS_TEXT("inc/hgl/scene/assets/GeometryRetirement.h"), retire_hdr)
-        || !ReadSource(OS_TEXT("src/Scene/asset/GeometryRetirement.cpp"), retire_src)
+        || !ReadSource(OS_TEXT("src/Scene/assets/GeometryRetirement.cpp"), retire_src)
         || !ReadSource(OS_TEXT("inc/hgl/scene/assets/GeometryAssetRegistry.h"), reg_hdr)
-        || !ReadSource(OS_TEXT("src/Scene/asset/GeometryAssetRegistry.cpp"), reg_src)
+        || !ReadSource(OS_TEXT("src/Scene/assets/GeometryAssetRegistry.cpp"), reg_src)
         || !ReadSource(OS_TEXT("inc/hgl/scene/core/CredentialRetireBook.h"), book_hdr)
         || !ReadSource(OS_TEXT("src/Scene/render/GraphicsContext.cpp"), ctx_src)
         || !ReadSource(OS_TEXT("src/ecs/support/render/WorldRenderRunner.cpp"), runner_src))

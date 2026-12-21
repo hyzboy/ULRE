@@ -24,8 +24,8 @@
 #include <hgl/log/Logger.h>
 #include <hgl/thread/Thread.h>
 #include <hgl/time/Time.h>
-using namespace hgl::render;
 #include <hgl/render/vulkan/VkFwd.h>
+using namespace hgl::render;
 using namespace hgl::render::vulkan;
 
 using namespace hgl;

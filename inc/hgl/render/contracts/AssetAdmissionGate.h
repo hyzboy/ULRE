@@ -1,6 +1,6 @@
 #pragma once
 
-#include<hgl/scene/SceneIncludes.h>
+#include<hgl/CoreType.h>
 
 /**
  * AssetAdmissionGate - 资源树的「准入 / GPU 退休」闸门（方案 A §4.4 / §4.6，批次 R2-C）
@@ -32,7 +32,7 @@
 #include <hgl/sync/Atomic.h>
 #include <hgl/type/String.h>
 
-namespace hgl::scene{
+namespace hgl::render{
 
 /**
  * 混入式闸门：由各资源树（注册表 / 异步加载通道 / 纹理管理器）持有。
@@ -144,4 +144,4 @@ protected:
     hgl::atom_uint32  refused_retirements_ {0};
 };
 
-}//namespace hgl::scene
+}//namespace hgl::render

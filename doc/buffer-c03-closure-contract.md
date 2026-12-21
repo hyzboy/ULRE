@@ -339,7 +339,7 @@
 - `GraphicsContext.cpp:1253-1254` 之后还有一处**无条件**
   `geometry_manager->Release()`（`1268-1269`），不受保留项约束。
 - `GeometryAssetRegistry::Clear()` 明确可能把仍被借用的载荷转入
-  `RetainDeferredAsset` 保留（`src/Scene/asset/GeometryAssetRegistry.cpp:714`），
+  `RetainDeferredAsset` 保留（`src/Scene/assets/GeometryAssetRegistry.cpp:714`），
   因此上述释放存在裸池指针悬垂风险。
 
 ### 8.4 凭据簿交接（目标见 §6 第 4 条）

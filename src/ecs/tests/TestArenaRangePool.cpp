@@ -2,7 +2,7 @@
 // 纯 CPU（host-backed），不依赖 Vulkan 设备。
 
 #include <hgl/render/vulkan/buffer/ArenaRangePool.h>
-#include <hgl/scene/core/AssetAdmissionGate.h>
+#include <hgl/render/contracts/AssetAdmissionGate.h>
 #include <hgl/log/Log.h>
 
 #include <cstring>
@@ -77,7 +77,7 @@ int main()
     Check(pinned == 6, "剩余空闲区间 [6,13) 首次适配");
 
     // 闸门关闭：整段转 pin，不逐行记账。
-    AssetAdmissionGate gate;
+    ::hgl::render::AssetAdmissionGate gate;
     gate.CloseAdmissions(false);
     pool.SetRetireGate(&gate);
     Check(pool.ReleaseRange(pinned, 2, UINT64_MAX), "pin 模式受理归还");

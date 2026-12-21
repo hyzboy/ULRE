@@ -78,8 +78,8 @@ UAF。因此句柄化是**放开热卸载的必要前置**，不是可选的整�
 | 位置 | 字段 | 现类型 | 所有者 | 风险 |
 | :--- | :--- | :--- | :--- | :--- |
 | `inc/hgl/ecs/components/GeometryData.h` | `primitiveAsset` | `const PrimitiveAsset*` | `PrimitiveAssetRegistry` | 资产销毁后仍被每帧收集读取 |
-| `inc/hgl/scene/asset/PrimitiveAsset.h` | `geometry_` | `Geometry*` | `GeometryAsset` / `GeometryManager` | 双重入口，无代际 |
-| `inc/hgl/scene/asset/PrimitiveAsset.h` | `geometry_asset_` | `const GeometryAsset*` | `GeometryAssetRegistry` | 句柄销毁后仍被判就绪 |
+| `inc/hgl/scene/assets/PrimitiveAsset.h` | `geometry_` | `Geometry*` | `GeometryAsset` / `GeometryManager` | 双重入口，无代际 |
+| `inc/hgl/scene/assets/PrimitiveAsset.h` | `geometry_asset_` | `const GeometryAsset*` | `GeometryAssetRegistry` | 句柄销毁后仍被判就绪 |
 | `inc/hgl/ecs/components/Sprite2DComponent.h` | `texture` | `graph::Texture*` | `TextureManager` | 热替换/异步读盘竞态 |
 | `inc/hgl/ecs/components/Sprite2DComponent.h` | `texture_asset` | `TextureAsset*` | `TextureAssetTable` | 句柄表清空后悬空 |
 | `inc/hgl/ecs/components/ModelRefComponent.h` | `asset` | `graph::ModelAsset*` | `ModelAssetRegistry` | 异步装配跨帧持有 |

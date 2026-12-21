@@ -436,7 +436,7 @@ namespace
 
         AnsiString prim_cpp;
 
-        if (!ReadSource(OS_TEXT("src/Scene/asset/PrimitiveAssetRegistry.cpp"), prim_cpp))
+        if (!ReadSource(OS_TEXT("src/Scene/assets/PrimitiveAssetRegistry.cpp"), prim_cpp))
         {
             Check(false, "PL4 源码契约：必须能读到 PrimitiveAssetRegistry.cpp");
             return;

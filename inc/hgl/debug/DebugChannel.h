@@ -38,8 +38,6 @@
 #include<hgl/common/BuildFeatures.h>
 #include<hgl/type/String.h>
 
-#include<hgl/render/vulkan/VkFwd.h>
-
 namespace hgl::debug
 {
     /**

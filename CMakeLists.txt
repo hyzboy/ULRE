@@ -59,7 +59,7 @@ endif()
 
 # ── MAL 编译并行（仅 MSVC）─────────────────────────────────────────────────────
 # 编译单元之间彼此独立（无 unity build），单 TU 内部串行是纯粹的等待。`/MP` 让 cl.exe
-# 在**单个工程**内并行编译多个 TU，对 `ULRE.ECS` 这类上百个 .cpp 的库是直接的墙钟收益。
+# 在**单个工程**内并行编译多个 TU，对 `ULRE.ECS.Render.Vulkan` 这类上百个 .cpp 的库是直接的墙钟收益。
 # 与 VS 的「多处理器编译」选项等价；`-DULRE_ENABLE_MSVC_MP=OFF` 可关闭（用于定位
 # 那些依赖固定编译顺序的怪问题）。
 option(ULRE_ENABLE_MSVC_MP "MSVC 下为每个工程启用 /MP 多处理器编译" ON)
@@ -264,12 +264,15 @@ target_link_libraries(ULRE.Scene.Vulkan       PRIVATE toml11::toml11)
 #   · TestDebugBridgeLifecycle 直接包含 DebugBridgeProtocol.h（见 src/ecs/CMakeLists.txt）
 # find_package(nlohmann_json) 已在 add_subdirectory(src) 之前完成（见上方）。
 if(ULRE_ENABLE_DEBUG_BRIDGE)
-    # FrameDebugger/RenderHealthLedger 使用 CMUtil JsonTool；ECS 侧桥接已移至
-    # ULRE.Render.DebugBridge，不再反向链接 ULRE.ECS.Core。
+    # FrameDebugger/RenderHealthLedger 仍在 Vulkan 后端内使用 CMUtil JsonTool；
+    # ECS 侧桥接已移至 ULRE.Render.DebugBridge，ULRE.Render.Vulkan 不再反向链接 ULRE.ECS.Core。
     target_link_libraries(ULRE.Render.Vulkan PRIVATE
         nlohmann_json::nlohmann_json
         CMUtil)
 endif()
+
+# Render/Scene/ECS 目标的依赖与 include 边界检查（配置期执行，另提供手工目标）。
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/module_boundaries.cmake)
 
 # 消费 inc/hgl/asset/generated/*.gen.h 的核心库必须在代码生成之后编译；
 # 其它 target（示例、工具、测试）通过链接这些库获得同样的顺序保证。

@@ -39,7 +39,7 @@ if (Test-Path $refCache) {
     if ($m) { $generator = $m.Matches[0].Groups[1].Value.Trim() }
 }
 
-$targets = @("ULRE.ECS", "ShaderResourceSchemaRegressionGate", "TestCSMIncrementalPass", "PBRMeshTextureArrayGrid", "GPUDrivenCull")
+$targets = @("ULRE.ECS.Core", "ULRE.ECS.Render", "ULRE.ECS.Render.Vulkan", "ShaderResourceSchemaRegressionGate", "TestCSMIncrementalPass", "PBRMeshTextureArrayGrid", "GPUDrivenCull")
 
 # 依赖解析机制沿用主构建树：本仓靠 vcpkg 工具链（`CMAKE_TOOLCHAIN_FILE`）找 absl 等；
 # 独立树若不带它 ⇒ configure 直接失败（Could not find a package configuration file provided by "absl"）。

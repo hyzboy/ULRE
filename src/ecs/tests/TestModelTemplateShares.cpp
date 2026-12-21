@@ -534,7 +534,7 @@ namespace
         // 管理层也必须自己问一次：它是**唯一**会把部件行先提交出去的地方，
         // 只靠 `RetireModelTemplateDeferred` 的判据会留下「部件行已退休、模板行没退」。
         AnsiString manager_cpp;
-        if (!Check(ReadSource(OS_TEXT("src/Scene/asset/ModelTemplateManager.cpp"), manager_cpp),
+        if (!Check(ReadSource(OS_TEXT("src/Scene/assets/ModelTemplateManager.cpp"), manager_cpp),
                    "MT-C11 必须能读到模板管理器源码"))
             return;
 

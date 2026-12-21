@@ -510,7 +510,7 @@ namespace
         AnsiString hdr, cpp;
 
         if (!Check(ReadSource(OS_TEXT("inc/hgl/scene/assets/MaterialDataBlockRegistry.h"), hdr)
-                && ReadSource(OS_TEXT("src/Scene/asset/MaterialDataBlockRegistry.cpp"), cpp),
+                && ReadSource(OS_TEXT("src/Scene/assets/MaterialDataBlockRegistry.cpp"), cpp),
                    "MDL-C0 必须能读到数据块注册表源码（cwd = 仓库根）"))
             return;
 

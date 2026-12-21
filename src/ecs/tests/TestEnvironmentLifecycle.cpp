@@ -518,7 +518,7 @@ namespace
         AnsiString hdr, cpp, system_hdr, system_cpp;
 
         if (!Check(ReadSource(OS_TEXT("inc/hgl/scene/assets/EnvironmentAssetRegistry.h"), hdr)
-                && ReadSource(OS_TEXT("src/Scene/asset/EnvironmentAssetRegistry.cpp"), cpp)
+                && ReadSource(OS_TEXT("src/Scene/assets/EnvironmentAssetRegistry.cpp"), cpp)
                 && ReadSource(OS_TEXT("inc/hgl/ecs/systems/render/light_shadow/EnvironmentSystem.h"),
                               system_hdr)
                 && ReadSource(OS_TEXT("src/ecs/systems/render/light_shadow/EnvironmentSystem.cpp"),

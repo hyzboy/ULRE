@@ -53,7 +53,7 @@
 在动手前，需清楚当前 T1~T8 模板原型无法渲染真实多材质模型的 **5 处精确卡点**：
 
 ### 卡点 1：`ModelPartRow` 缺纹理配置行号与批次分流键，且 `material_id` 被写死为 0
-- **文件**：`inc/hgl/scene/ssbo/ModelTemplateRows.h:169-192`、`src/Scene/asset/ModelTemplateManager.cpp:150-151`、`ShaderLibrary/module/descriptor/ecs/entity_gpu_cull.glsl:570-585`
+- **文件**：`inc/hgl/scene/ssbo/ModelTemplateRows.h:169-192`、`src/Scene/assets/ModelTemplateManager.cpp:150-151`、`ShaderLibrary/module/descriptor/ecs/entity_gpu_cull.glsl:570-585`
 - **现状**：
   - `ModelPartRow`（128B）仅有 `geometry_id`（@96）、`material_id`（@100）、`part_flags`（@104）、`bucket_slot`（@108），末尾 `uint32_t _pad0[4]`（@112..127，共 16B）闲置。
   - `ModelTemplateManager::RegisterModelTemplate` 第 150 行硬编码 `row.material_id = 0u;`。
@@ -84,7 +84,7 @@
      - 第 258 行硬判 `if (sum > gpu_count_) GLogError("两本账越界")` —— 单实体单实例时代 `Σ桶实例数 <= 可见实体数` 恒成立，但 1 个可见模板实体展开出 $K$ 个可见部件后，`sum`（部件实例总数）天然可能大于 `gpu_count_`（可见根实体数）！
 
 ### 卡点 5：正式资产加载链（`.model` + `SelfContainedModelMaterials`）与 `ModelTemplateManager` 断连
-- **文件**：`inc/hgl/scene/mesh/LoadStaticMesh.h`、`example/Material/GLTF_FlightHelmet.cpp`、`inc/hgl/scene/asset/LevelLoader.h`
+- **文件**：`inc/hgl/scene/mesh/LoadStaticMesh.h`、`example/Material/GLTF_FlightHelmet.cpp`、`inc/hgl/scene/assets/LevelLoader.h`
 - **现状**：`BuildSelfContainedModelMaterials` + `LoadModelAsPrimitiveAssets` 产出的多材质配方与 `GlobalSSBOBinding` 只喂给了 `StaticMeshModelInstance`（克隆 Entity 树），缺少一键物化 `MaterialRuntimeRow` 并打包进 `ModelTemplatePool / ModelPartPool` 的标准装配器。
 
 ---
@@ -272,7 +272,7 @@ struct alignas(16) HGL_SSBO_ROW ModelExpansionArena
 
 ### 3.5 `.model` 自包含多材质模型一键模板装配器
 
-在 `inc/hgl/scene/asset/` 或 `inc/hgl/ecs/support/` 提供标准高层构建入口（与 `StaticMeshModelInstance::Instantiate` 平行对照）：
+在 `inc/hgl/scene/assets/` 或 `inc/hgl/ecs/support/` 提供标准高层构建入口（与 `StaticMeshModelInstance::Instantiate` 平行对照）：
 
 ```cpp
 /**
@@ -307,7 +307,7 @@ bool BuildMultiMaterialModelTemplate(
 - **修改文件**：
   - `inc/hgl/scene/ssbo/ModelTemplateRows.h`：`ModelPartRow` 增加 `texture_id`（@112）、`shading_group`（@116）、`kModelPartFlagHasMaterial`；`ModelTemplateRow` 将 `_pad0[0]` 具名为 `shading_group_count = 1`（@44）；补齐全部 `static_assert`。
   - `inc/hgl/scene/ubo/ModelExpansionArena.h`：将 `reserved3` 具名为 `group_bucket_base_addr`（@40），保持 48B 大小不变。
-  - `src/Scene/asset/ModelTemplateManager.cpp`：`RegisterModelTemplate` 默认填 `trow.shading_group_count = 1u`、`row.shading_group = 0u`、`row.texture_id = 0u`；`SetModelTemplateProxies` 在合并代理时同步取本体与代理 `local_bound` 的并集包围盒。
+  - `src/Scene/assets/ModelTemplateManager.cpp`：`RegisterModelTemplate` 默认填 `trow.shading_group_count = 1u`、`row.shading_group = 0u`、`row.texture_id = 0u`；`SetModelTemplateProxies` 在合并代理时同步取本体与代理 `local_bound` 的并集包围盒。
   - 运行 `BufferGen` 工具更新 `ShaderLibrary/module/descriptor/ssbo/model_template_row.glsl`、`model_part_row.glsl`、`model_expansion_arena.glsl`。
   - `src/ecs/tests/TestGPUModelTemplate.cpp`：新增新字段偏移、默认值及代理并集包围盒断言。
 - **验收命令**：
@@ -371,7 +371,7 @@ bool BuildMultiMaterialModelTemplate(
       - `tree` 模式：走原有 `StaticMeshModelInstance`（创建全部子节点 CPU Entity + 独立 `GeometryData`/`MaterialData`）；
       - `template` 模式：调用 Step 1.4 的 `BuildMultiMaterialModelTemplate`，场景中**只创建 1 个根 `Entity`**（挂单位 `Transform` + `GPUModelRefComponent`）！
     - 增加 `FHF_GRID=N`（默认 `1`）：当 `N > 1`（如 `FHF_GRID=10` 即 100 顶头盔阵列）时，用同 1 个 `template_id` 创建 $N \times N$ 个根 Entity（验证 CPU 仅 $N^2$ 个实体即可在多处复用完整多材质模型树）。
-  - （可选顺手衔接）`src/Scene/asset/LevelLoader.cpp`：当静态关卡节点引用 `.model` 且无需逐子节点 CPU 挂脚本时，可选择走 GPU 模板化装配。
+  - （可选顺手衔接）`src/Scene/assets/LevelLoader.cpp`：当静态关卡节点引用 `.model` 且无需逐子节点 CPU 挂脚本时，可选择走 GPU 模板化装配。
 - **硬核验收判据（最关键里程碑）**：
   1. **1:1 像素与摘要对拍**：
      - `$env:FHF_MODE="tree"; $env:FHF_SELFCHECK="1"; .\build\bin\GLTF_FlightHelmet.exe` ⇒ PASS（FNV `0xC419F5C2A0796C8B`）；

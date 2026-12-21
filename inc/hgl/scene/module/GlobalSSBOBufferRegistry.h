@@ -7,7 +7,7 @@
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>
 #include <hgl/core/ResourceUnloadAdmission.h>
-#include <hgl/scene/core/AssetAdmissionGate.h>
+#include <hgl/render/contracts/AssetAdmissionGate.h>
 #include <hgl/scene/module/GraphModule.h>
 #include <hgl/scene/ssbo/GlobalSSBOTypes.h>
 #include <hgl/scene/ssbo/InstanceCustomData.h>
@@ -193,7 +193,7 @@ GRAPH_MODULE_CLASS(GlobalSSBOBufferRegistry)
 {
 private:
     /// 退休闸门（必须先于 pools 声明：池持有它的裸指针）。见类注释「退休闸门」。
-    AssetAdmissionGate retire_gate;
+    ::hgl::render::AssetAdmissionGate retire_gate;
 
     static bool IsArenaRangePoolType(const ::hgl::scene::GlobalSSBOType type)
     {

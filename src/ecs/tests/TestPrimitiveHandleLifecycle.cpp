@@ -641,7 +641,7 @@ namespace
         // 7) 源码契约：权威装配定格 + 拷贝/移动同步携带
         AnsiString prim_src, asset_hdr;
 
-        if (!ReadSource(OS_TEXT("src/Scene/asset/PrimitiveAssetRegistry.cpp"), prim_src)
+        if (!ReadSource(OS_TEXT("src/Scene/assets/PrimitiveAssetRegistry.cpp"), prim_src)
             || !ReadSource(OS_TEXT("inc/hgl/scene/assets/PrimitiveAsset.h"), asset_hdr))
         {
             Check(false, "PC4B 相关源文件必须可读（从仓库根运行本测试）");
@@ -753,9 +753,9 @@ namespace
     {
         AnsiString prim_src, prim_hdr, geo_src, geo_hdr, ctx_src, ctx_hdr;
 
-        if (!ReadSource(OS_TEXT("src/Scene/asset/PrimitiveAssetRegistry.cpp"), prim_src)
+        if (!ReadSource(OS_TEXT("src/Scene/assets/PrimitiveAssetRegistry.cpp"), prim_src)
             || !ReadSource(OS_TEXT("inc/hgl/scene/assets/PrimitiveAssetRegistry.h"), prim_hdr)
-            || !ReadSource(OS_TEXT("src/Scene/asset/GeometryAssetRegistry.cpp"), geo_src)
+            || !ReadSource(OS_TEXT("src/Scene/assets/GeometryAssetRegistry.cpp"), geo_src)
             || !ReadSource(OS_TEXT("inc/hgl/scene/assets/GeometryAssetRegistry.h"), geo_hdr)
             || !ReadSource(OS_TEXT("src/Scene/render/GraphicsContext.cpp"), ctx_src)
             || !ReadSource(OS_TEXT("inc/hgl/scene/core/GraphicsContext.h"), ctx_hdr))
@@ -1322,7 +1322,7 @@ namespace
         AnsiString hdr, cpp, ctx_hdr, ctx_cpp;
 
         if (!Check(ReadSource(OS_TEXT("inc/hgl/scene/assets/PrimitiveAssetRegistry.h"), hdr)
-                && ReadSource(OS_TEXT("src/Scene/asset/PrimitiveAssetRegistry.cpp"), cpp)
+                && ReadSource(OS_TEXT("src/Scene/assets/PrimitiveAssetRegistry.cpp"), cpp)
                 && ReadSource(OS_TEXT("inc/hgl/scene/core/GraphicsContext.h"), ctx_hdr)
                 && ReadSource(OS_TEXT("src/Scene/render/GraphicsContext.cpp"), ctx_cpp),
                    "C43B-C0 必须能读到图元注册表与上下文源码（cwd = 仓库根）"))
@@ -1452,7 +1452,7 @@ namespace
         if (!Check(ReadSource(OS_TEXT("src/ecs/support/assembly/StaticMeshModelInstance.cpp"), instance_src)
                 && ReadSource(OS_TEXT("src/WorldAssembly/asset/LevelLoader.cpp"), level_src)
                 && ReadSource(OS_TEXT("inc/hgl/world/assembly/LevelLoader.h"), level_hdr)
-                && ReadSource(OS_TEXT("src/Scene/asset/ModelTemplateManager.cpp"), manager_src),
+                && ReadSource(OS_TEXT("src/Scene/assets/ModelTemplateManager.cpp"), manager_src),
                    "C45B 相关源文件必须可读（cwd = 仓库根）"))
             return;
 

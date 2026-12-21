@@ -6,7 +6,7 @@
 #include <map>
 #include <memory>
 #include <functional>
-#include <hgl/render/vulkan/VkFwd.h>
+namespace hgl::render::vulkan { class IRenderTarget; }
 
 namespace hgl
 {
