@@ -1,6 +1,7 @@
 #pragma once
 
 #include <hgl/core/ProfileBenchmarkCompare.h>
+#include <hgl/core/ProfileBenchmarkRaw.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/utf.h>
 #include <stdio.h>
@@ -21,10 +22,11 @@ namespace hgl::profile
         uint64_t register_use_ns_total = 0u;
         uint64_t record_ns_total = 0u;
         uint64_t retire_ns_total = 0u;
-        uint64_t memory_bytes_max = 0u;
-        uint64_t peak_memory_bytes_max = 0u;
+        uint64_t process_private_bytes_max = 0u;
+        uint64_t process_peak_working_set_bytes_max = 0u;
         uint64_t use_active_slots_max = 0u;
         uint64_t tx_refs_active_max = 0u;
+        uint64_t tx_present_frames = 0u;
         uint64_t index_registers_total = 0u;
         uint64_t index_queries_total = 0u;
         uint64_t index_forgets_total = 0u;
@@ -91,8 +93,15 @@ namespace hgl::profile
     }
 
     // Canonical raw stream text format (also written by BenchmarkRawTextSink):
-    //   ULREBENCH 1 <run_id> <frames_per_segment> <abba_blocks> <scenario>
-    //   S <variant_value> <block> <ordinal> <frame_index> <duration_ns> <sample_state>
+    // v2: ULREBENCH 2 <run_id> <frames_per_segment> <abba_blocks> <scenario_hex>
+    //     M build|device|driver <hex>, M viewport ..., M profile ..., M protocol ...
+    //     B <block> <ordinal> <variant> <expected_frames> <variant_hex>
+    //     S <variant> <block> <ordinal> <frame_index> <duration_ns> <state> <reason>
+    //       <telemetry_state> <telemetry_flags> <telemetry_count> [telemetry...]
+    //     E <block> <ordinal> <variant> <declared_frames> <failed>
+    // v1: ULREBENCH 1 ... and S with optional trailing telemetry only; read-only legacy
+    //     compatibility. It cannot prove environment binding, segment begin/end, failed
+    //     attempts or global ABBA order and is rejected when telemetry is required.
     // ordinal 0/3 is baseline A, ordinal 1/2 is candidate B. The verifier reads the
     // stream independently and never trusts the report's stored summary fields.
     namespace benchmark_raw_detail
@@ -169,10 +178,11 @@ namespace hgl::profile
                    a.register_use_ns_total == b.register_use_ns_total &&
                    a.record_ns_total == b.record_ns_total &&
                    a.retire_ns_total == b.retire_ns_total &&
-                   a.memory_bytes_max == b.memory_bytes_max &&
-                   a.peak_memory_bytes_max == b.peak_memory_bytes_max &&
+                   a.process_private_bytes_max == b.process_private_bytes_max &&
+                   a.process_peak_working_set_bytes_max == b.process_peak_working_set_bytes_max &&
                    a.use_active_slots_max == b.use_active_slots_max &&
                    a.tx_refs_active_max == b.tx_refs_active_max &&
+                   a.tx_present_frames == b.tx_present_frames &&
                    a.index_registers_total == b.index_registers_total &&
                    a.index_queries_total == b.index_queries_total &&
                    a.index_forgets_total == b.index_forgets_total &&
@@ -180,19 +190,26 @@ namespace hgl::profile
         }
 
         inline void AccumulateTelemetry(BenchmarkTelemetrySummary &out,
-                                        const uint64_t telemetry[14])
+                                        const uint64_t telemetry[14],
+                                        const bool tx_present)
         {
             out.valid = true;
             ++out.frames;
             out.cpu_ns_total += telemetry[0];
             out.gpu_ns_total += telemetry[1];
-            if (telemetry[2] > out.memory_bytes_max) out.memory_bytes_max = telemetry[2];
-            if (telemetry[3] > out.peak_memory_bytes_max) out.peak_memory_bytes_max = telemetry[3];
+            if (telemetry[2] > out.process_private_bytes_max)
+                out.process_private_bytes_max = telemetry[2];
+            if (telemetry[3] > out.process_peak_working_set_bytes_max)
+                out.process_peak_working_set_bytes_max = telemetry[3];
             out.build_ns_total += telemetry[4];
             out.register_use_ns_total += telemetry[5];
             out.record_ns_total += telemetry[6];
             out.retire_ns_total += telemetry[7];
-            if (telemetry[8] > out.tx_refs_active_max) out.tx_refs_active_max = telemetry[8];
+            if (tx_present)
+            {
+                ++out.tx_present_frames;
+                if (telemetry[8] > out.tx_refs_active_max) out.tx_refs_active_max = telemetry[8];
+            }
             if (telemetry[9] > out.use_active_slots_max) out.use_active_slots_max = telemetry[9];
             out.index_registers_total += telemetry[10];
             out.index_queries_total += telemetry[11];
@@ -267,6 +284,17 @@ namespace hgl::profile
         uint64_t sample_lines = 0;
         bool parsed_header = false;
         bool invalid = false;
+        uint32_t raw_version = 0;
+        uint32_t v2_meta_mask = 0;
+        bool v2_events_started = false;
+        bool segment_open = false;
+        uint64_t current_block = 0;
+        uint64_t current_ordinal = 0;
+        uint64_t current_variant = 0;
+        uint64_t current_expected = 0;
+        uint64_t current_declared = 0;
+        uint64_t next_block = 0;
+        uint64_t next_ordinal = 0;
         char chunk[4096];
         int64 chunk_read = 0;
         while (!invalid && (chunk_read = input->Read(chunk, sizeof(chunk))) > 0)
@@ -299,25 +327,250 @@ namespace hgl::profile
                     uint64_t version = 0, run_id = 0, frames = 0, blocks = 0;
                     const char *scenario_token = nullptr;
                     int scenario_len = 0;
-                    if (!benchmark_raw_detail::RawTokenEq(token, token_len, "ULREBENCH") ||
-                        !benchmark_raw_detail::NextRawToken(cursor, token, token_len) ||
-                        !benchmark_raw_detail::ParseRawU64(token, token_len, version) || version != 1 ||
-                        !benchmark_raw_detail::NextRawToken(cursor, token, token_len) ||
-                        !benchmark_raw_detail::ParseRawU64(token, token_len, run_id) ||
-                        !benchmark_raw_detail::NextRawToken(cursor, token, token_len) ||
-                        !benchmark_raw_detail::ParseRawU64(token, token_len, frames) ||
-                        !benchmark_raw_detail::NextRawToken(cursor, token, token_len) ||
-                        !benchmark_raw_detail::ParseRawU64(token, token_len, blocks) ||
-                        !benchmark_raw_detail::NextRawToken(cursor, scenario_token, scenario_len) ||
-                        run_id != report.run_id || frames != report.scenario.frames_per_segment ||
-                        blocks != report.protocol.abba_blocks ||
-                        !benchmark_raw_detail::RawTokenEq(scenario_token, scenario_len,
-                                                          report.scenario.name.c_str()))
+                    bool scenario_ok = false;
+                    if (benchmark_raw_detail::RawTokenEq(token, token_len, "ULREBENCH") &&
+                        benchmark_raw_detail::NextRawToken(cursor, token, token_len) &&
+                        benchmark_raw_detail::ParseRawU64(token, token_len, version) &&
+                        (version == 1u || version == 2u) &&
+                        benchmark_raw_detail::NextRawToken(cursor, token, token_len) &&
+                        benchmark_raw_detail::ParseRawU64(token, token_len, run_id) &&
+                        benchmark_raw_detail::NextRawToken(cursor, token, token_len) &&
+                        benchmark_raw_detail::ParseRawU64(token, token_len, frames) &&
+                        benchmark_raw_detail::NextRawToken(cursor, token, token_len) &&
+                        benchmark_raw_detail::ParseRawU64(token, token_len, blocks) &&
+                        benchmark_raw_detail::NextRawToken(cursor, scenario_token, scenario_len))
+                    {
+                        if (version == 1u)
+                            scenario_ok = benchmark_raw_detail::RawTokenEq(
+                                scenario_token, scenario_len, report.scenario.name.c_str());
+                        else
+                        {
+                            AnsiString decoded_scenario;
+                            scenario_ok = DecodeBenchmarkRawHex(
+                                scenario_token, scenario_len, decoded_scenario) &&
+                                decoded_scenario == report.scenario.name;
+                        }
+                        raw_version = static_cast<uint32_t>(version);
+                        const bool has_trailing = benchmark_raw_detail::NextRawToken(
+                            cursor, token, token_len);
+                        if (has_trailing || !scenario_ok || run_id != report.run_id ||
+                            frames != report.scenario.frames_per_segment ||
+                            blocks != report.protocol.abba_blocks ||
+                            (raw_version == 1u && report.protocol.require_telemetry))
+                        {
+                            invalid = true;
+                            break;
+                        }
+                        parsed_header = true;
+                    }
+                    else
                     {
                         invalid = true;
                         break;
                     }
-                    parsed_header = true;
+                }
+                else if (benchmark_raw_detail::RawTokenEq(token, token_len, "M"))
+                {
+                    if (raw_version != 2u || v2_events_started ||
+                        !benchmark_raw_detail::NextRawToken(cursor, token, token_len))
+                    {
+                        invalid = true;
+                        break;
+                    }
+                    const auto read_fields = [&](uint64_t *values, const uint32_t count) -> bool
+                    {
+                        for (uint32_t i = 0; i < count; ++i)
+                        {
+                            const char *field_token = nullptr;
+                            int field_len = 0;
+                            if (!benchmark_raw_detail::NextRawToken(cursor, field_token, field_len) ||
+                                !benchmark_raw_detail::ParseRawU64(field_token, field_len, values[i]))
+                                return false;
+                        }
+                        const char *extra = nullptr;
+                        int extra_len = 0;
+                        return !benchmark_raw_detail::NextRawToken(cursor, extra, extra_len);
+                    };
+                    uint32_t bit = 0;
+                    if (benchmark_raw_detail::RawTokenEq(token, token_len, "build") ||
+                        benchmark_raw_detail::RawTokenEq(token, token_len, "device") ||
+                        benchmark_raw_detail::RawTokenEq(token, token_len, "driver"))
+                    {
+                        const char *hex_token = nullptr;
+                        int hex_len = 0;
+                        AnsiString decoded;
+                        if (!benchmark_raw_detail::NextRawToken(cursor, hex_token, hex_len) ||
+                            !DecodeBenchmarkRawHex(hex_token, hex_len, decoded))
+                        {
+                            invalid = true;
+                            break;
+                        }
+                        const char *extra = nullptr;
+                        int extra_len = 0;
+                        if (benchmark_raw_detail::NextRawToken(cursor, extra, extra_len))
+                        {
+                            invalid = true;
+                            break;
+                        }
+                        if (benchmark_raw_detail::RawTokenEq(token, token_len, "build"))
+                        {
+                            bit = 1u << 0;
+                            invalid = decoded != report.environment.build;
+                        }
+                        else if (benchmark_raw_detail::RawTokenEq(token, token_len, "device"))
+                        {
+                            bit = 1u << 1;
+                            invalid = decoded != report.environment.device;
+                        }
+                        else
+                        {
+                            bit = 1u << 2;
+                            invalid = decoded != report.environment.driver;
+                        }
+                    }
+                    else if (benchmark_raw_detail::RawTokenEq(token, token_len, "viewport"))
+                    {
+                        bit = 1u << 3;
+                        uint64_t values[4] = {};
+                        invalid = !read_fields(values, 4u) ||
+                            values[0] != report.environment.width ||
+                            values[1] != report.environment.height ||
+                            values[2] != report.environment.frame_rate_limit ||
+                            values[3] != report.environment.random_seed;
+                    }
+                    else if (benchmark_raw_detail::RawTokenEq(token, token_len, "profile"))
+                    {
+                        bit = 1u << 4;
+                        uint64_t values[16] = {};
+                        if (!read_fields(values, 16u))
+                        {
+                            invalid = true;
+                        }
+                        else
+                        {
+                            const ProfilePolicy &policy = report.environment.profile;
+                            const uint64_t expected[16] = {
+                                report.environment.version, static_cast<uint64_t>(policy.level),
+                                policy.filter.module_mask, policy.filter.element_mask, policy.filter.stage_mask,
+                                policy.filter.frame_begin, policy.filter.frame_end,
+                                static_cast<uint64_t>(policy.filter.cpu ? 1u : 0u),
+                                static_cast<uint64_t>(policy.filter.gpu ? 1u : 0u),
+                                static_cast<uint64_t>(policy.filter.resource ? 1u : 0u),
+                                policy.budget.max_cpu_spans_per_frame, policy.budget.max_gpu_spans_per_frame,
+                                policy.budget.max_values_per_frame, policy.budget.max_pending_frames,
+                                policy.budget.max_history_frames, policy.dictionary_version
+                            };
+                            for (uint32_t i = 0; i < 16u; ++i)
+                                if (values[i] != expected[i])
+                                    invalid = true;
+                        }
+                    }
+                    else if (benchmark_raw_detail::RawTokenEq(token, token_len, "protocol"))
+                    {
+                        bit = 1u << 5;
+                        uint64_t values[7] = {};
+                        if (!read_fields(values, 7u))
+                        {
+                            invalid = true;
+                        }
+                        else
+                        {
+                            const BenchmarkProtocol &p = report.protocol;
+                            invalid = values[0] != p.abba_blocks || values[1] != p.warmup_frames ||
+                                values[2] != p.sample_frames || values[3] != p.max_failed_blocks ||
+                                values[4] != p.max_segment_ns || values[5] != p.cancelled_flag ||
+                                values[6] != (p.require_telemetry ? 1u : 0u);
+                        }
+                    }
+                    else
+                    {
+                        invalid = true;
+                    }
+                    if (invalid || bit == 0u || (v2_meta_mask & bit) != 0u)
+                    {
+                        invalid = true;
+                        break;
+                    }
+                    v2_meta_mask |= bit;
+                }
+                else if (benchmark_raw_detail::RawTokenEq(token, token_len, "B"))
+                {
+                    uint64_t block = 0, ordinal = 0, variant = 0, expected_frames = 0;
+                    if (raw_version != 2u || segment_open ||
+                        !benchmark_raw_detail::NextRawToken(cursor, token, token_len) ||
+                        !benchmark_raw_detail::ParseRawU64(token, token_len, block) ||
+                        !benchmark_raw_detail::NextRawToken(cursor, token, token_len) ||
+                        !benchmark_raw_detail::ParseRawU64(token, token_len, ordinal) ||
+                        !benchmark_raw_detail::NextRawToken(cursor, token, token_len) ||
+                        !benchmark_raw_detail::ParseRawU64(token, token_len, variant) ||
+                        !benchmark_raw_detail::NextRawToken(cursor, token, token_len) ||
+                        !benchmark_raw_detail::ParseRawU64(token, token_len, expected_frames))
+                    {
+                        invalid = true;
+                        break;
+                    }
+                    const char *variant_token = nullptr;
+                    int variant_len = 0;
+                    AnsiString variant_name;
+                    const char *extra = nullptr;
+                    int extra_len = 0;
+                    const uint64_t expected_variant = (ordinal == 0u || ordinal == 3u) ? 0u : 1u;
+                    if (!benchmark_raw_detail::NextRawToken(cursor, variant_token, variant_len) ||
+                        !DecodeBenchmarkRawHex(variant_token, variant_len, variant_name) ||
+                        variant_name.IsEmpty() ||
+                        benchmark_raw_detail::NextRawToken(cursor, extra, extra_len) ||
+                        block != next_block || ordinal != next_ordinal ||
+                        variant != expected_variant || expected_frames != report.protocol.sample_frames ||
+                        v2_meta_mask != 0x3Fu)
+                    {
+                        invalid = true;
+                        break;
+                    }
+                    v2_events_started = true;
+                    segment_open = true;
+                    current_block = block;
+                    current_ordinal = ordinal;
+                    current_variant = variant;
+                    current_expected = expected_frames;
+                    current_declared = 0u;
+                }
+                else if (benchmark_raw_detail::RawTokenEq(token, token_len, "E"))
+                {
+                    uint64_t block = 0, ordinal = 0, variant = 0, declared_frames = 0, failed = 0;
+                    if (raw_version != 2u || !segment_open ||
+                        !benchmark_raw_detail::NextRawToken(cursor, token, token_len) ||
+                        !benchmark_raw_detail::ParseRawU64(token, token_len, block) ||
+                        !benchmark_raw_detail::NextRawToken(cursor, token, token_len) ||
+                        !benchmark_raw_detail::ParseRawU64(token, token_len, ordinal) ||
+                        !benchmark_raw_detail::NextRawToken(cursor, token, token_len) ||
+                        !benchmark_raw_detail::ParseRawU64(token, token_len, variant) ||
+                        !benchmark_raw_detail::NextRawToken(cursor, token, token_len) ||
+                        !benchmark_raw_detail::ParseRawU64(token, token_len, declared_frames) ||
+                        !benchmark_raw_detail::NextRawToken(cursor, token, token_len) ||
+                        !benchmark_raw_detail::ParseRawU64(token, token_len, failed))
+                    {
+                        invalid = true;
+                        break;
+                    }
+                    const char *extra = nullptr;
+                    int extra_len = 0;
+                    if (benchmark_raw_detail::NextRawToken(cursor, extra, extra_len) ||
+                        block != current_block || ordinal != current_ordinal ||
+                        variant != current_variant || declared_frames != current_declared ||
+                        failed > 1u || failed != 0u ||
+                        declared_frames != current_expected)
+                    {
+                        invalid = true;
+                        break;
+                    }
+                    segment_open = false;
+                    if (next_ordinal < 3u)
+                        ++next_ordinal;
+                    else
+                    {
+                        next_ordinal = 0u;
+                        ++next_block;
+                    }
                 }
                 else if (benchmark_raw_detail::RawTokenEq(token, token_len, "S"))
                 {
@@ -325,6 +578,8 @@ namespace hgl::profile
                              duration_ns = 0, state = 0;
                     uint64_t telemetry[14] = {};
                     uint32_t telemetry_count = 0;
+                    uint64_t telemetry_state = static_cast<uint64_t>(BenchmarkTelemetryState::Missing);
+                    uint64_t telemetry_flags = 0;
                     if (!benchmark_raw_detail::NextRawToken(cursor, token, token_len) ||
                         !benchmark_raw_detail::ParseRawU64(token, token_len, variant) ||
                         !benchmark_raw_detail::NextRawToken(cursor, token, token_len) ||
@@ -340,7 +595,10 @@ namespace hgl::profile
                         block >= report.protocol.abba_blocks || ordinal >= 4 ||
                         frame_index >= report.protocol.sample_frames ||
                         state != static_cast<uint64>(SampleState::Complete) ||
-                        duration_ns > 0x1FFFFFFFFFFFFFull)
+                        duration_ns > 0x1FFFFFFFFFFFFFull ||
+                        (raw_version == 2u &&
+                         (!segment_open || block != current_block || ordinal != current_ordinal ||
+                          variant != current_variant)))
                     {
                         invalid = true;
                         break;
@@ -351,42 +609,88 @@ namespace hgl::profile
                         invalid = true;
                         break;
                     }
-                    while (benchmark_raw_detail::NextRawToken(cursor, token, token_len))
+                    if (raw_version == 2u)
                     {
-                        uint64_t value = 0;
-                        if (telemetry_count >= 14u ||
-                            !benchmark_raw_detail::ParseRawU64(token, token_len, value))
+                        uint64_t reason = 0, declared_count = 0;
+                        if (!benchmark_raw_detail::NextRawToken(cursor, token, token_len) ||
+                            !benchmark_raw_detail::ParseRawU64(token, token_len, reason) ||
+                            !benchmark_raw_detail::NextRawToken(cursor, token, token_len) ||
+                            !benchmark_raw_detail::ParseRawU64(token, token_len, telemetry_state) ||
+                            !benchmark_raw_detail::NextRawToken(cursor, token, token_len) ||
+                            !benchmark_raw_detail::ParseRawU64(token, token_len, telemetry_flags) ||
+                            !benchmark_raw_detail::NextRawToken(cursor, token, token_len) ||
+                            !benchmark_raw_detail::ParseRawU64(token, token_len, declared_count) ||
+                            reason > static_cast<uint64_t>(SampleReason::Reset) ||
+                            telemetry_state > static_cast<uint64_t>(BenchmarkTelemetryState::Error) ||
+                            (telemetry_flags & ~static_cast<uint64_t>(kBenchmarkTelemetryFlagTransactionPresent)) != 0u ||
+                            (telemetry_state != static_cast<uint64_t>(BenchmarkTelemetryState::Complete) &&
+                             telemetry_flags != 0u) ||
+                            (telemetry_state == static_cast<uint64_t>(BenchmarkTelemetryState::Complete)
+                                ? declared_count != 14u : declared_count != 0u) ||
+                            (report.protocol.require_telemetry &&
+                             telemetry_state != static_cast<uint64_t>(BenchmarkTelemetryState::Complete)))
                         {
                             invalid = true;
                             break;
                         }
-                        telemetry[telemetry_count++] = value;
+                        for (uint64_t i = 0; i < declared_count; ++i)
+                        {
+                            if (!benchmark_raw_detail::NextRawToken(cursor, token, token_len) ||
+                                !benchmark_raw_detail::ParseRawU64(
+                                    token, token_len, telemetry[telemetry_count++]))
+                            {
+                                invalid = true;
+                                break;
+                            }
+                        }
+                        const char *extra = nullptr;
+                        int extra_len = 0;
+                        if (invalid || benchmark_raw_detail::NextRawToken(cursor, extra, extra_len))
+                        {
+                            invalid = true;
+                            break;
+                        }
                     }
-                    if (invalid || (telemetry_count != 0u && telemetry_count != 14u))
+                    else
                     {
-                        invalid = true;
+                        while (benchmark_raw_detail::NextRawToken(cursor, token, token_len))
+                        {
+                            uint64_t value = 0;
+                            if (telemetry_count >= 14u ||
+                                !benchmark_raw_detail::ParseRawU64(token, token_len, value))
+                            {
+                                invalid = true;
+                                break;
+                            }
+                            telemetry[telemetry_count++] = value;
+                        }
+                        if (!invalid && (telemetry_count != 0u && telemetry_count != 14u))
+                            invalid = true;
+                        telemetry_state = telemetry_count == 14u
+                            ? static_cast<uint64_t>(BenchmarkTelemetryState::Complete)
+                            : static_cast<uint64_t>(BenchmarkTelemetryState::Missing);
+                        if (telemetry_count == 14u)
+                            telemetry_flags = kBenchmarkTelemetryFlagTransactionPresent;
+                    }
+                    if (invalid)
                         break;
-                    }
-                    if (telemetry_count == 14u)
+                    if (telemetry_state == static_cast<uint64_t>(BenchmarkTelemetryState::Complete))
                     {
-                        // cpu, gpu, memory, peak memory, build, register-use, record, retire,
-                        // tx refs, use slots, index registers/queries/forgets, shared uses.
-                        if (report.protocol.require_telemetry &&
-                            (telemetry[0] == 0u || telemetry[1] == 0u || telemetry[2] == 0u ||
-                             telemetry[3] == 0u || telemetry[9] == 0u || telemetry[13] == 0u))
-                        {
-                            invalid = true;
-                            break;
-                        }
+                        // cpu, gpu, process private bytes, process peak working set,
+                        // build, register-use, record, retire, tx refs (only when flagged present),
+                        // use slots, index registers/queries/forgets, shared uses.
                         benchmark_raw_detail::AccumulateTelemetry(
                             variant == 0u ? recomputed_baseline_telemetry : recomputed_candidate_telemetry,
-                            telemetry);
+                            telemetry,
+                            (telemetry_flags & kBenchmarkTelemetryFlagTransactionPresent) != 0u);
                     }
                     else if (report.protocol.require_telemetry)
                     {
                         invalid = true;
                         break;
                     }
+                    if (raw_version == 2u)
+                        ++current_declared;
                     const uint64_t segment_index = block * 4ull + ordinal;
                     if (frame_index != segment_frames[static_cast<int>(segment_index)])
                     {
@@ -408,6 +712,14 @@ namespace hgl::profile
                 line_len = 0;
             }
         }
+        if (!invalid && chunk_read < 0)
+            invalid = true;
+        if (!invalid && line_len != 0)
+            invalid = true;
+        if (!invalid && raw_version == 2u &&
+            (v2_meta_mask != 0x3Fu || !v2_events_started || segment_open ||
+             next_block != report.protocol.abba_blocks || next_ordinal != 0u))
+            invalid = true;
         if (invalid || !parsed_header ||
             sample_lines != report.raw_sample_count)
         {
@@ -584,14 +896,16 @@ namespace hgl::profile
             json += AnsiString::numberOf(t.record_ns_total);
             json += ",\"retire_ns_total\":";
             json += AnsiString::numberOf(t.retire_ns_total);
-            json += ",\"memory_bytes_max\":";
-            json += AnsiString::numberOf(t.memory_bytes_max);
-            json += ",\"peak_memory_bytes_max\":";
-            json += AnsiString::numberOf(t.peak_memory_bytes_max);
+            json += ",\"process_private_bytes_max\":";
+            json += AnsiString::numberOf(t.process_private_bytes_max);
+            json += ",\"process_peak_working_set_bytes_max\":";
+            json += AnsiString::numberOf(t.process_peak_working_set_bytes_max);
             json += ",\"use_active_slots_max\":";
             json += AnsiString::numberOf(t.use_active_slots_max);
             json += ",\"tx_refs_active_max\":";
             json += AnsiString::numberOf(t.tx_refs_active_max);
+            json += ",\"tx_present_frames\":";
+            json += AnsiString::numberOf(t.tx_present_frames);
             json += ",\"index_registers_total\":";
             json += AnsiString::numberOf(t.index_registers_total);
             json += ",\"index_queries_total\":";

@@ -83,4 +83,4 @@ F7 保持[已冻结的试点方法](resource-handle-r6-version-groups.md#8-试�
 
 ## F8 交付决策
 
-本地真实设备已完成 F7 正式四负载 15-block ABBA 采集：每负载 60 段、18,000 条原始样本，四负载合计 72,000 条；原始流包含逐帧墙钟及 CPU/GPU/内存/用途槽/事务/索引/共享资源遥测，报告通过独立复算（详见 `doc/profiling-f7-measure.md` 与 R7 验收 §10）。四负载中位/P95 改善均未达到 2% 且均值 95% CI 重叠，全部判定 **Fail**。按门禁保持默认 PerItem，不开放生产 Composite，也不扩迁；共享缓冲关闭/终态证明独立复核与两模式逐段输出等价断言仍待完成，性能结果不会自动开启生产 Composite。
+2026-12-21 用户批准双通道协议 `f7-approved-v2` 后已重新完成四负载 15-block ABBA 主性能采集（1920x1080，每负载 18,000 条 v2 原始样本；Profile Off、遥测关闭、validation 关闭、采样帧无人工 GPU wait、仅计自然槽回压），四负载中位/P95 改善均低于 2%（stable 0.982/0.564%、rebuild 0.122/-0.391%、reuse 0.758/0.238%、flight 0.548/0.546%）、P99 回退均在 1% 内但均值 95% CI 全部重叠，结论全部 **Fail**。同分辨率 15-block 等价/验证通道四负载全部 match=true（60 段/负载，颜色深度与工作量逐块一致，validation 0 错误，故障注入可使段失效）。生产仍默认 PerItem，不开放 Composite；详见 `doc/profiling-f7-measure.md`。v1 历史样本仅保留为诊断，不混算。

@@ -5,26 +5,90 @@
 
 namespace hgl::profile
 {
+    constexpr uint32 kBenchmarkRawFormatVersion = 2u;
+
+    // Version 2 encodes free-form environment/scenario/variant strings as hex tokens so
+    // spaces and control characters cannot alter line structure. Legacy v1 lacks metadata,
+    // segment begin/end events and global ABBA ordering; it is read-only for compatibility.
+    inline AnsiString EncodeBenchmarkRawHex(const AnsiString &value)
+    {
+        static const char digits[] = "0123456789abcdef";
+        AnsiString out;
+        for (int i = 0; i < value.Length(); ++i)
+        {
+            const uint8 byte = static_cast<uint8>(value[i]);
+            const char pair[3] = { digits[byte >> 4], digits[byte & 0xfu], 0 };
+            out += AnsiString(pair);
+        }
+        return out;
+    }
+
+    inline bool DecodeBenchmarkRawHex(const char *token, const int length, AnsiString &out)
+    {
+        out.Clear();
+        if (!token || length <= 0 || (length & 1) != 0)
+            return false;
+        for (int i = 0; i < length; i += 2)
+        {
+            int value = 0;
+            for (int n = 0; n < 2; ++n)
+            {
+                const char ch = token[i + n];
+                int nibble = -1;
+                if (ch >= '0' && ch <= '9')
+                    nibble = ch - '0';
+                else if (ch >= 'a' && ch <= 'f')
+                    nibble = ch - 'a' + 10;
+                else if (ch >= 'A' && ch <= 'F')
+                    nibble = ch - 'A' + 10;
+                if (nibble < 0)
+                {
+                    out.Clear();
+                    return false;
+                }
+                value = (value << 4) | nibble;
+            }
+            if (value == 0)
+            {
+                out.Clear();
+                return false;
+            }
+            const char single[2] = { static_cast<char>(value), 0 };
+            out += AnsiString(single);
+        }
+        return true;
+    }
+
+    enum class BenchmarkTelemetryState : uint8
+    {
+        Missing = 0,  ///< 未采集；数值字段不参与统计
+        Complete,     ///< 14 个字段均可用（合法零值仍是 Complete）
+        Error         ///< 采集失败；保留失败证据但不得进入正式统计
+    };
+
+    constexpr uint32_t kBenchmarkTelemetryFlagTransactionPresent = 1u << 0;
+
     struct BenchmarkSample
     {
         uint32_t segment_frame = 0;  ///< 0-based frame index within a segment
         FrameKey frame_key;
-        uint64_t wall_ns = 0;
-        uint64_t cpu_ns = 0;
-        uint64_t gpu_ns = 0;
-        uint64_t memory_bytes = 0;
-        uint64_t peak_memory_bytes = 0;
+        uint64_t wall_ns = 0;  ///< 单调墙钟；F7 驱动由微秒时钟换算，分辨率 1000ns
+        uint64_t cpu_ns = 0;   ///< 选定 CPU profile scope 之和，不等同完整 CPU 帧时间
+        uint64_t gpu_ns = 0;   ///< 该帧 PassExecute GPU 时间
+        uint64_t process_private_bytes = 0;             ///< 进程 private bytes，非 GPU 字节
+        uint64_t process_peak_working_set_bytes = 0;    ///< 进程历史 working set 峰值
         uint64_t build_ns = 0;
         uint64_t register_use_ns = 0;
         uint64_t record_ns = 0;
         uint64_t retire_ns = 0;
-        uint64_t use_active_slots = 0;
-        uint64_t tx_refs_active = 0;
+        uint64_t use_active_slots = 0;   ///< 采集时点的命令缓冲用途槽快照
+        uint64_t tx_refs_active = 0;     ///< 仅 telemetry_flags 含 TransactionPresent 时有效
         uint64_t index_registers = 0;
         uint64_t index_queries = 0;
         uint64_t index_forgets = 0;
         uint64_t shared_use_requests = 0;
-        bool telemetry_present = false;
+        BenchmarkTelemetryState telemetry_state = BenchmarkTelemetryState::Missing;
+        uint32_t telemetry_flags = 0u;
         SampleStatus status;
         uint64_t source_revision = 0;
     };
@@ -109,13 +173,15 @@ namespace hgl::profile
             if (!sink || !has_header || active_segment || seg.expected_frames == 0 ||
                 seg.run_id != header.run_id)
                 return false;
+            if (!sink->BeginSegment(seg))
+                return false;
             segment = seg;
             active_segment = true;
             next_frame = 0;
             last_frame_serial = 0;
             last_key = {};
             last_revision = 0;
-            return sink->BeginSegment(segment);
+            return true;
         }
 
         bool Append(const BenchmarkSample &sample)
@@ -175,18 +241,29 @@ namespace hgl::profile
         bool EndSegment(const BenchmarkRawSegment &end)
         {
             if (!sink || !active_segment || end.run_id != segment.run_id ||
-                end.block != segment.block || end.segment != segment.segment)
-                return false;
-            const uint32_t expected = end.failed ? next_frame : segment.expected_frames;
-            if (!sink->EndSegment(end))
+                end.block != segment.block || end.segment != segment.segment ||
+                end.variant.value != segment.variant.value ||
+                end.expected_frames != segment.expected_frames ||
+                end.declared_frames != next_frame)
             {
                 ++stats.rejected;
                 return false;
             }
+            const uint32_t expected = segment.expected_frames;
+            const bool closed_with_evidence = end.failed || next_frame == expected;
             if (!end.failed && next_frame != expected)
+            {
                 stats.gaps += expected - next_frame;
+                ++stats.rejected;
+            }
+            if (!sink->EndSegment(end))
+            {
+                ++stats.rejected;
+                active_segment = false;
+                return false;
+            }
             active_segment = false;
-            return true;
+            return closed_with_evidence;
         }
 
         bool Flush()

@@ -65,8 +65,9 @@ namespace hgl::profile
         virtual BenchmarkSegmentStatus Run(const BenchmarkEnvironment &env, const BenchmarkScenario &scenario,
                                            const BenchmarkVariant &variant, uint32_t warmup_frames,
                                            uint32_t sample_frames, uint32_t &out_frames) = 0;
-        virtual void Drain(const BenchmarkEnvironment &env, const BenchmarkVariant &variant) = 0;
-        virtual void Teardown(const BenchmarkEnvironment &env, const BenchmarkVariant &variant) = 0;
+        /// @return false = drain/收尾证据缺失或失败；该段必须作废并按整块重试规则处理。
+        virtual bool Drain(const BenchmarkEnvironment &env, const BenchmarkVariant &variant) = 0;
+        virtual bool Teardown(const BenchmarkEnvironment &env, const BenchmarkVariant &variant) = 0;
         virtual void Cancel() = 0;
     };
 
@@ -125,8 +126,6 @@ namespace hgl::profile
                 {
                     segment.status = BenchmarkSegmentStatus::Failed;
                     segment.sample_status = {SampleState::Error, SampleReason::BackendError};
-                    ++result.failed_segments;
-                    block_complete = false;
                 }
                 else
                 {
@@ -147,14 +146,20 @@ namespace hgl::profile
                             segment.status == BenchmarkSegmentStatus::Cancelled ? SampleReason::Cancelled :
                             SampleReason::BackendError};
                     }
-                    if (segment.status != BenchmarkSegmentStatus::Complete)
-                    {
-                        ++result.failed_segments;
-                        block_complete = false;
-                    }
                 }
-                driver.Drain(env, variant);
-                driver.Teardown(env, variant);
+                const bool drained = driver.Drain(env, variant);
+                const bool torn_down = driver.Teardown(env, variant);
+                if (segment.status == BenchmarkSegmentStatus::Complete &&
+                    (!drained || !torn_down))
+                {
+                    segment.status = BenchmarkSegmentStatus::Failed;
+                    segment.sample_status = {SampleState::Error, SampleReason::BackendError};
+                }
+                if (segment.status != BenchmarkSegmentStatus::Complete)
+                {
+                    ++result.failed_segments;
+                    block_complete = false;
+                }
 
                 // Preserve every attempted segment, including failures, in attempt order.
                 if (out_segments && result.attempted_segments < max_segments)

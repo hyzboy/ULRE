@@ -1,5 +1,6 @@
 #include <hgl/core/ProfileBenchmarkRaw.h>
 #include <hgl/log/Log.h>
+#include <hgl/log/Logger.h>
 
 using namespace hgl;
 using namespace hgl::profile;
@@ -46,6 +47,7 @@ namespace
 
 int main()
 {
+    hgl::logger::InitLogger(OS_TEXT("TestProfileBenchmarkRaw"));
     Sink sink;
     BenchmarkRawLogger logger(&sink);
     BenchmarkEnvironment env;
@@ -81,5 +83,44 @@ int main()
     sink.fail = true;
     ok &= Check(!logger.Flush() && logger.Stats().flush_failed,
                 "sink failure is surfaced rather than reported as a complete capture");
+
+    {
+        Sink incomplete_sink;
+        BenchmarkRawLogger incomplete(&incomplete_sink);
+        header.protocol.sample_frames = 3;
+        ok &= Check(incomplete.BeginRun(header), "incomplete fixture header");
+        BenchmarkRawSegment seg2 = seg;
+        seg2.block = 1;
+        ok &= Check(incomplete.BeginSegment(seg2) && incomplete.Append(Sample(0, {1, 10})),
+                    "incomplete fixture records partial segment");
+        seg2.declared_frames = 1;
+        seg2.failed = false;
+        ok &= Check(!incomplete.EndSegment(seg2) && !incomplete.IsActive() &&
+                    incomplete.Stats().gaps == 2 && incomplete.Stats().rejected == 1,
+                    "segment declared complete with missing frames is rejected fail-closed");
+
+        BenchmarkRawSegment failed = seg2;
+        failed.block = 2;
+        failed.declared_frames = 0;
+        failed.failed = true;
+        ok &= Check(incomplete.BeginSegment(failed), "failed segment fixture begins");
+        failed.declared_frames = 0;
+        ok &= Check(incomplete.EndSegment(failed) && incomplete_sink.segments == 2,
+                    "explicit failed segment is closed with preserved failure evidence");
+
+        incomplete_sink.fail = true;
+        BenchmarkRawSegment blocked = seg2;
+        blocked.block = 3;
+        blocked.declared_frames = 0;
+        ok &= Check(!incomplete.BeginSegment(blocked) && !incomplete.IsActive(),
+                    "begin failure leaves logger inactive instead of accepting orphan samples");
+
+        BenchmarkRawSegment mismatched = seg;
+        mismatched.run_id = 10;
+        incomplete_sink.fail = false;
+        ok &= Check(incomplete.BeginSegment(seg) && !incomplete.EndSegment(mismatched) &&
+                    incomplete.IsActive(),
+                    "mismatched segment identity is rejected without corrupting active state");
+    }
     return ok ? 0 : 1;
 }

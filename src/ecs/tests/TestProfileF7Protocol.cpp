@@ -18,6 +18,8 @@ namespace
         uint32_t warmups = 0, samples = 0;
         uint32_t fail_at = 0;
         uint32_t second_fail_at = 0;
+        uint32_t fail_drain_at = 0;
+        uint32_t fail_teardown_at = 0;
 
         bool Prepare(const BenchmarkEnvironment &, const BenchmarkScenario &,
                      const BenchmarkVariant &) override
@@ -37,8 +39,16 @@ namespace
                 return BenchmarkSegmentStatus::Failed;
             return BenchmarkSegmentStatus::Complete;
         }
-        void Drain(const BenchmarkEnvironment &, const BenchmarkVariant &) override { ++drains; }
-        void Teardown(const BenchmarkEnvironment &, const BenchmarkVariant &) override { ++teardowns; }
+        bool Drain(const BenchmarkEnvironment &, const BenchmarkVariant &) override
+        {
+            ++drains;
+            return !fail_drain_at || drains != fail_drain_at;
+        }
+        bool Teardown(const BenchmarkEnvironment &, const BenchmarkVariant &) override
+        {
+            ++teardowns;
+            return !fail_teardown_at || teardowns != fail_teardown_at;
+        }
         void Cancel() override {}
     };
 
@@ -136,5 +146,31 @@ int main()
     ok &= Check(!over_limit.valid && over_limit.reason == "failed-blocks-exceeded" &&
                 over_limit.failed_blocks == 2 && over_limit.attempted_segments == 8,
                 "replenishment is bounded by the frozen failed-block limit");
+
+    CountingDriver last_teardown;
+    last_teardown.fail_teardown_at = 60;
+    BenchmarkSegment last_segments[60];
+    const BenchmarkRunResult last_result =
+        RunBenchmarkABBA(last_teardown, env, scenario, a, b, protocol, last_segments, 60);
+    ok &= Check(!last_result.valid && last_result.reason == "segment-failed" &&
+                last_result.valid_blocks == 14 && last_result.failed_segments == 1 &&
+                last_result.completed_segments == 59 && last_result.attempted_segments == 60 &&
+                last_segments[59].status == BenchmarkSegmentStatus::Failed &&
+                last_segments[59].sample_status.state == SampleState::Error,
+                "last-segment teardown failure fails the run and is preserved as failed evidence");
+
+    CountingDriver drain_retry;
+    drain_retry.fail_drain_at = 3;
+    BenchmarkProtocol retry_once = protocol;
+    retry_once.max_failed_blocks = 1;
+    BenchmarkSegment drain_segments[64];
+    const BenchmarkRunResult drain_result =
+        RunBenchmarkABBA(drain_retry, env, scenario, a, b, retry_once, drain_segments, 64);
+    ok &= Check(drain_result.valid && drain_result.valid_blocks == 15 &&
+                drain_result.failed_blocks == 1 && drain_result.failed_segments == 1 &&
+                drain_result.attempted_segments == 64 &&
+                drain_segments[2].status == BenchmarkSegmentStatus::Failed &&
+                drain_segments[4].block == 1 && drain_retry.teardowns == 64,
+                "drain failure invalidates and replenishes the complete ABBA block");
     return ok ? 0 : 1;
 }

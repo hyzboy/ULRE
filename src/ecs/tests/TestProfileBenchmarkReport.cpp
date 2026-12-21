@@ -1,7 +1,9 @@
 #include <hgl/core/ProfileBenchmarkReport.h>
 #include <hgl/core/ProfileBenchmarkText.h>
 #include <hgl/filesystem/FileSystem.h>
+#include <hgl/type/Smart.h>
 #include <hgl/log/Log.h>
+#include <hgl/log/Logger.h>
 
 using namespace hgl;
 using namespace hgl::profile;
@@ -32,8 +34,36 @@ namespace
     constexpr uint32_t kFrames = 300u;
     constexpr const char *kRawPath = "TestProfileBenchmarkReport_raw.txt";
     constexpr const char *kTelemetryRawPath = "TestProfileBenchmarkReport_telemetry_raw.txt";
+    constexpr const char *kLegacyRawPath = "TestProfileBenchmarkReport_legacy_raw.txt";
+    constexpr const char *kTamperRawPath = "TestProfileBenchmarkReport_tamper_raw.txt";
+    constexpr const char *kZeroRawPath = "TestProfileBenchmarkReport_zero_raw.txt";
 
-    BenchmarkReport MakeReport(const char *raw_path = kRawPath, const bool with_telemetry = false)
+    AnsiString ReadText(const char *path)
+    {
+        hgl::io::OpenFileInputStream input(hgl::ToOSString(path));
+        AnsiString out;
+        if (!input)
+            return out;
+        char buffer[4096];
+        int64 read = 0;
+        while ((read = input->Read(buffer, sizeof(buffer))) > 0)
+        {
+            AnsiString chunk(buffer, static_cast<int>(read));
+            out += chunk;
+        }
+        return out;
+    }
+
+    bool WriteText(const char *path, const AnsiString &text)
+    {
+        hgl::AutoDelete<hgl::io::FileOutputStream> output(
+            hgl::io::CreateFileOutputStream(hgl::ToOSString(path)));
+        return output && output->Write(text.c_str(), text.Length()) == text.Length();
+    }
+
+    BenchmarkReport MakeReport(const char *raw_path = kRawPath, const bool with_telemetry = false,
+                               const uint32_t raw_version = kBenchmarkRawFormatVersion,
+                               const bool legal_zero_telemetry = false)
     {
         BenchmarkReport r;
         r.run_id = with_telemetry ? 10 : 9;
@@ -75,7 +105,7 @@ namespace
         BenchmarkTelemetrySummary candidate_telemetry;
         bool written = false;
         {
-            BenchmarkRawTextSink raw_sink(raw_path);
+            BenchmarkRawTextSink raw_sink(raw_path, raw_version);
             written = raw_sink.IsOpen() && raw_sink.WriteHeader(raw_header) && raw_sink.FlushHeader();
             uint64_t next_frame_key = 1;
             for (uint32_t block = 0; block < kBlocks && written; ++block)
@@ -112,29 +142,34 @@ namespace
                         sample.source_revision = frame + 1u;
                         if (with_telemetry)
                         {
-                            sample.telemetry_present = true;
+                            sample.telemetry_state = BenchmarkTelemetryState::Complete;
+                            sample.telemetry_flags = legal_zero_telemetry
+                                ? 0u : kBenchmarkTelemetryFlagTransactionPresent;
                             sample.cpu_ns = 40000u + frame;
                             sample.gpu_ns = 3000000u + frame;
-                            sample.memory_bytes = 500000000u;
-                            sample.peak_memory_bytes = 600000000u;
-                            sample.build_ns = variant_value == 0u ? 1000u : 900u;
-                            sample.register_use_ns = 30000u;
-                            sample.record_ns = 70000u;
-                            sample.retire_ns = 500u;
-                            sample.tx_refs_active = 2u;
-                            sample.use_active_slots = variant_value == 0u ? 84u : 20u;
-                            sample.index_registers = 129u;
-                            sample.index_queries = 1u;
-                            sample.index_forgets = 1u;
-                            sample.shared_use_requests = 48u;
+                            sample.process_private_bytes = 500000000u;
+                            sample.process_peak_working_set_bytes = 600000000u;
+                            sample.build_ns = legal_zero_telemetry ? 0u : (variant_value == 0u ? 1000u : 900u);
+                            sample.register_use_ns = legal_zero_telemetry ? 0u : 30000u;
+                            sample.record_ns = legal_zero_telemetry ? 0u : 70000u;
+                            sample.retire_ns = legal_zero_telemetry ? 0u : 500u;
+                            sample.tx_refs_active = legal_zero_telemetry ? 0u : 2u;
+                            sample.use_active_slots = legal_zero_telemetry
+                                ? 0u : (variant_value == 0u ? 84u : 20u);
+                            sample.index_registers = legal_zero_telemetry ? 0u : 129u;
+                            sample.index_queries = legal_zero_telemetry ? 0u : 1u;
+                            sample.index_forgets = legal_zero_telemetry ? 0u : 1u;
+                            sample.shared_use_requests = legal_zero_telemetry ? 0u : 48u;
                             const uint64_t telemetry[14] = {
-                                sample.cpu_ns, sample.gpu_ns, sample.memory_bytes, sample.peak_memory_bytes,
+                                sample.cpu_ns, sample.gpu_ns, sample.process_private_bytes,
+                                sample.process_peak_working_set_bytes,
                                 sample.build_ns, sample.register_use_ns, sample.record_ns, sample.retire_ns,
                                 sample.tx_refs_active, sample.use_active_slots, sample.index_registers,
                                 sample.index_queries, sample.index_forgets, sample.shared_use_requests
                             };
                             hgl::profile::benchmark_raw_detail::AccumulateTelemetry(
-                                variant_value == 0u ? baseline_telemetry : candidate_telemetry, telemetry);
+                                variant_value == 0u ? baseline_telemetry : candidate_telemetry, telemetry,
+                                (sample.telemetry_flags & kBenchmarkTelemetryFlagTransactionPresent) != 0u);
                         }
                         written = raw_sink.WriteSample(segment, sample);
                     }
@@ -156,6 +191,7 @@ namespace
 
 int main()
 {
+    hgl::logger::InitLogger(OS_TEXT("TestProfileBenchmarkReport"));
     StringSink sink;
     const BenchmarkReport report = MakeReport();
     AnsiString reason;
@@ -218,6 +254,90 @@ int main()
     telemetry_missing.baseline_telemetry = BenchmarkTelemetrySummary{};
     ok &= Check(!VerifyBenchmarkReport(telemetry_missing, reason) && reason == "recompute-mismatch",
                 "missing required telemetry summary is rejected");
+    const AnsiString telemetry_raw = ReadText(kTelemetryRawPath);
+    ok &= Check(telemetry_raw.StartsWith("ULREBENCH 2 ") && telemetry_raw.Contains("M build ") &&
+                telemetry_raw.Contains("\nB 0 0 0 300 ") && telemetry_raw.Contains("\nE 14 3 0 300 0\n") &&
+                telemetry_raw.Contains(" 1 0 1 1 14 "),
+                "raw v2 records environment, protocol, begin/end, telemetry state and sample status explicitly");
+
+    AnsiString reordered = telemetry_raw;
+    ok &= Check(reordered.Replace("B 0 1 1 300 ", "B 0 2 1 300 ") == 1 &&
+                WriteText(kTamperRawPath, reordered),
+                "tamper fixture reorders segment begin evidence");
+    BenchmarkReport reordered_report = telemetry_report;
+    reordered_report.raw_stream_path = kTamperRawPath;
+    ok &= Check(!VerifyBenchmarkReport(reordered_report, reason) && reason == "raw-stream-invalid",
+                "non-ABBA segment order is rejected even when per-segment frames are intact");
+
+    AnsiString missing_end = telemetry_raw;
+    ok &= Check(missing_end.Replace("E 14 3 0 300 0\n", "") == 1 &&
+                WriteText(kTamperRawPath, missing_end),
+                "tamper fixture removes final segment end");
+    BenchmarkReport missing_end_report = telemetry_report;
+    missing_end_report.raw_stream_path = kTamperRawPath;
+    ok &= Check(!VerifyBenchmarkReport(missing_end_report, reason) && reason == "raw-stream-invalid",
+                "missing final segment end is rejected");
+
+    AnsiString failed_end = telemetry_raw;
+    ok &= Check(failed_end.Replace("E 14 3 0 300 0\n", "E 14 3 0 300 1\n") == 1 &&
+                WriteText(kTamperRawPath, failed_end),
+                "tamper fixture marks final segment failed");
+    BenchmarkReport failed_end_report = telemetry_report;
+    failed_end_report.raw_stream_path = kTamperRawPath;
+    ok &= Check(!VerifyBenchmarkReport(failed_end_report, reason) && reason == "raw-stream-invalid",
+                "failed segment evidence cannot produce a successful formal report");
+
+    AnsiString residual = telemetry_raw;
+    residual += "S 0 0 0 0 1 1";
+    ok &= Check(WriteText(kTamperRawPath, residual),
+                "tamper fixture appends unterminated trailing record");
+    BenchmarkReport residual_report = telemetry_report;
+    residual_report.raw_stream_path = kTamperRawPath;
+    ok &= Check(!VerifyBenchmarkReport(residual_report, reason) && reason == "raw-stream-invalid",
+                "unterminated trailing record is rejected instead of ignored");
+
+    AnsiString wrong_device = telemetry_raw;
+    ok &= Check(wrong_device.Replace("M device 6c6f63616c2d646576696365", "M device 6c6f63616c2d646576696366") == 1 &&
+                WriteText(kTamperRawPath, wrong_device),
+                "tamper fixture changes raw device metadata");
+    BenchmarkReport wrong_device_report = telemetry_report;
+    wrong_device_report.raw_stream_path = kTamperRawPath;
+    ok &= Check(!VerifyBenchmarkReport(wrong_device_report, reason) && reason == "raw-stream-invalid",
+                "raw environment metadata must match the report environment");
+
+    AnsiString missing_telemetry = telemetry_raw;
+    ok &= Check(missing_telemetry.Replace(
+                    "\nS 0 0 0 0 10000 1 0 1 1 14 40000 3000000 500000000 600000000 1000 30000 70000 500 2 84 129 1 1 48",
+                    "\nS 0 0 0 0 10000 1 0 2 0 0") == 1 &&
+                WriteText(kTamperRawPath, missing_telemetry),
+                "tamper fixture marks first telemetry sample as collection error");
+    BenchmarkReport missing_telemetry_report = telemetry_report;
+    missing_telemetry_report.raw_stream_path = kTamperRawPath;
+    ok &= Check(!VerifyBenchmarkReport(missing_telemetry_report, reason) &&
+                reason == "raw-stream-invalid",
+                "telemetry collection error cannot satisfy required telemetry");
+
+    const BenchmarkReport zero_report = MakeReport(kZeroRawPath, true,
+                                                   kBenchmarkRawFormatVersion, true);
+    ok &= Check(VerifyBenchmarkReport(zero_report, reason) &&
+                zero_report.baseline_telemetry.tx_present_frames == 0u &&
+                zero_report.candidate_telemetry.tx_present_frames == 0u &&
+                zero_report.baseline_telemetry.use_active_slots_max == 0u &&
+                zero_report.baseline_telemetry.register_use_ns_total == 0u,
+                "present telemetry with legal zero values or absent frame transaction remains valid");
+    StringSink zero_json;
+    ok &= Check(WriteBenchmarkReport(zero_report, zero_json) == BenchmarkReportWriteStatus::Ok &&
+                zero_json.value.Contains("\"process_private_bytes_max\":500000000") &&
+                zero_json.value.Contains("\"tx_present_frames\":0"),
+                "report JSON uses process memory names and exposes transaction presence count");
+
+    BenchmarkReport legacy_report = MakeReport(kLegacyRawPath, false, 1u);
+    ok &= Check(VerifyBenchmarkReport(legacy_report, reason),
+                "legacy v1 raw stream remains readable for non-telemetry compatibility");
+    legacy_report.protocol.require_telemetry = true;
+    ok &= Check(!VerifyBenchmarkReport(legacy_report, reason) && reason == "raw-stream-invalid",
+                "legacy v1 cannot satisfy formal require_telemetry evidence");
+
     BenchmarkReportFileSink file_sink("TestProfileBenchmarkReport_out.json");
     ok &= Check(file_sink.IsOpen() &&
                 WriteBenchmarkReport(report, file_sink) == BenchmarkReportWriteStatus::Ok,
@@ -225,5 +345,8 @@ int main()
     hgl::filesystem::DeletePath(hgl::ToOSString("TestProfileBenchmarkReport_out.json"));
     hgl::filesystem::DeletePath(hgl::ToOSString(kRawPath));
     hgl::filesystem::DeletePath(hgl::ToOSString(kTelemetryRawPath));
+    hgl::filesystem::DeletePath(hgl::ToOSString(kLegacyRawPath));
+    hgl::filesystem::DeletePath(hgl::ToOSString(kTamperRawPath));
+    hgl::filesystem::DeletePath(hgl::ToOSString(kZeroRawPath));
     return ok ? 0 : 1;
 }

@@ -20,6 +20,8 @@ namespace
         uint32_t prepares = 0, runs = 0, drains = 0, teardowns = 0, cancels = 0;
         uint32_t warmups = 0, samples = 0;
         uint32_t fail_on = 0;
+        uint32_t fail_drain_on = 0;
+        uint32_t fail_teardown_on = 0;
         bool Prepare(const BenchmarkEnvironment &, const BenchmarkScenario &, const BenchmarkVariant &) override
         {
             ++prepares;
@@ -38,12 +40,17 @@ namespace
                 return BenchmarkSegmentStatus::Failed;
             return BenchmarkSegmentStatus::Complete;
         }
-        void Drain(const BenchmarkEnvironment &, const BenchmarkVariant &) override { ++drains; }
-        void Teardown(const BenchmarkEnvironment &, const BenchmarkVariant &) override
+        bool Drain(const BenchmarkEnvironment &, const BenchmarkVariant &) override
+        {
+            ++drains;
+            return !fail_drain_on || drains != fail_drain_on;
+        }
+        bool Teardown(const BenchmarkEnvironment &, const BenchmarkVariant &) override
         {
             ++teardowns;
             if (open_segments)
                 --open_segments;
+            return !fail_teardown_on || teardowns != fail_teardown_on;
         }
         void Cancel() override { ++cancels; }
     };
@@ -107,5 +114,23 @@ int main()
     ok &= Check(!failed_result.valid && failed_result.failed_segments == 1 &&
                 failed.teardowns == 2 && failed.open_segments == 0,
                 "failed segment is drained and torn down without leaking platform state");
+    static FakeDriver drain_failed;
+    drain_failed.fail_drain_on = 2;
+    const BenchmarkRunResult drain_failed_result =
+        RunBenchmarkABBA(drain_failed, env, scenario, a, b, protocol);
+    ok &= Check(!drain_failed_result.valid && drain_failed_result.reason == "segment-failed" &&
+                drain_failed_result.failed_segments == 1 &&
+                drain_failed_result.completed_segments == 1 &&
+                drain_failed.drains == 2 && drain_failed.teardowns == 2,
+                "drain failure invalidates the segment and still tears it down");
+    static FakeDriver teardown_failed;
+    teardown_failed.fail_teardown_on = 8;
+    const BenchmarkRunResult teardown_failed_result =
+        RunBenchmarkABBA(teardown_failed, env, scenario, a, b, protocol);
+    ok &= Check(!teardown_failed_result.valid && teardown_failed_result.reason == "segment-failed" &&
+                teardown_failed_result.failed_segments == 1 &&
+                teardown_failed_result.completed_segments == 7 &&
+                teardown_failed_result.attempted_segments == 8,
+                "last-segment teardown failure is not counted as a completed block");
     return ok ? 0 : 1;
 }

@@ -310,7 +310,28 @@ ctest --test-dir .\build -C Release --timeout 90 --no-tests=error --output-on-fa
   15-block ABBA 原始证据，但四负载全部 Fail，门禁仍未满足）：生产默认继续保持
   `PerItem`，不开放 Composite，也不把 §8 的局部计时或夹具冒烟当作 F7/F8 结论。
 
-## 10. F7 DynamicMesh 正式 ABBA 驱动与逐帧遥测（2026-12-21）
+## 10. F7 DynamicMesh ABBA 驱动与逐帧遥测（2026-12-21；含审批后 v2 结果）
+
+**审批后 v2 正式结论（`f7-approved-v2`）：**用户批准双通道协议后，主性能通道在
+AMD Radeon RX 6700 XT / Vulkan 8388961、Release、1920x1080、帧率上限 0、
+seed 20261221 下执行 `--channel main --blocks 15 --warmup 30 --samples 300`，
+Profile Off、遥测关闭、validation 关闭、采样帧无人工 GPU wait（含 flight 去除
+`target->WaitFence()` 并改为新鲜网格 ID 非阻塞替换）。四负载均 exit=0、15 个
+完整 ABBA block、每负载 18,000 条 v2 raw（9,000/mode）独立复算通过；结果全部
+**Fail**（中位/P95 改善均 <2%、CI 全部重叠）：stable 0.982/0.564%，
+rebuild 0.122/-0.391%，reuse 0.758/0.238%，flight 0.548/0.546%；P99 回退
+分别为 -0.451/+0.347/-0.450/-0.061%（均 ≤1%）。同分辨率 15-block 等价/
+验证通道（`--channel equivalence`，Benchmark+telemetry+validation）四负载
+exit=0、每负载 60 段、`match=true`，逐块 A/A、B/B、A/B 的采样 draw records/
+draw groups/shared use 请求与颜色/深度 FNV1a64 哈希及尺寸一致；flight 非阻塞
+替换包含 pending retirement 在飞证据（`max_pending_retirement=1`）。validation
+日志 0 VUID、0 错误，故障注入探针仍能被计数并使段失败且不发布报告。主通道
+teardown 日志仍有每负载 120 条重复错误级 `Shutdown 推迟`（有界泵动后
+`cleanup_failed=false`），作为运行证据保留而不宣称日志无错误。本地 raw/报告/
+等价 JSON 位于 `build/f7-formal-v2/`，未提交；生产继续默认 `PerItem`，Composite
+保持关闭。以下保留早期驱动接入与历史 v1 记录作为实现背景。
+
+### 早期驱动接入（历史记录）
 
 新增独立 Release 测量程序 `TestProfileF7Measure`（`src/ecs/tests/TestProfileF7Measure.cpp`，
 `add_ecs_test` 目标，不加入 CTest 超时门禁）。修复真实离屏世界关闭顺序为
@@ -325,8 +346,11 @@ seed 20261221、`ProfileLevel::Benchmark` 下，对 stable/rebuild/reuse/flight 
 `--blocks 15 --warmup 30 --samples 300`：四负载均 exit=0，各 60 段（15 ABBA block）、
 18,000 条 `S` 原始样本（每模式 9,000），四负载合计 72,000 条；每行含 7 个基本 token
 + 14 个遥测 token。`VerifyBenchmarkReport` 独立复算四份 raw 的墙钟汇总与遥测汇总
-（每模式 frames=9,000）全部通过；四份报告均为可解析 JSON；日志 0 VUID/验证层错误、
-0 warning、`cleanup_failed=false`。
+（每模式 frames=9,000）全部通过；四份报告均为可解析 JSON。**review 修正：**该轮
+为修复前历史诊断，日志无 VUID 匹配但每负载有 120 条重复输出的错误级“Shutdown
+推迟”，经有界泵动后 `cleanup_failed=false`；验证层仅被枚举，尚不能证明已启用。
+旧 v1 raw 不记录环境、段开始/结束或全局 ABBA 顺序，且当时计时含主动 GPU 等待；
+当前代码已改为工作流失败传播、v2 原始证据和默认关闭的诊断遥测，尚未据此重测。
 
 | 负载 | 基线中位/P95/P99 (ns) | 候选中位/P95/P99 (ns) | 中位改善 | P95 改善 | P99 回退 | CI 不重叠 | 结论 |
 | -- | --: | --: | --: | --: | --: | -- | -- |
@@ -341,19 +365,26 @@ seed 20261221、`ProfileLevel::Benchmark` 下，对 stable/rebuild/reuse/flight 
   覆盖声明、回池命中、退休泵动/回收/阻塞、用途登记、事务报告、共享缓冲使用计数
   被逐帧观测，不改变回收条件。
 - `ResourceUseIndex::Stats` 增加 `register_calls`/`forget_calls`/`forgotten` 计数器。
-- 原始 `S` 行扩展 14 个遥测字段：CPU/GPU 时间、内存当前/峰值、build/register-use/
-  record/retire 分项、事务引用、实际用途槽、索引 register/query/forget、共享资源
-  use 请求。`BenchmarkProtocol::require_telemetry` 强制每帧存在且非零校验 CPU/GPU/
-  内存峰值/用途槽/共享使用，报告独立复算并比对遥测汇总。
+- 原始 `S` 行扩展 14 个遥测字段：CPU/GPU 时间、进程私有内存/进程历史 working set
+  峰值、build/register-use/record/retire 分项、事务引用、用途槽时点快照、索引
+  register/query/forget、共享资源 use 请求。历史 v1 格式缺环境/段终结/全局顺序
+  证据；review 后当前 v2 格式增加元数据、`B`/`E`、样本 telemetry_state/flags/count，
+  并要求逐帧状态有效（合法零值不再被误判为缺失）。`require_telemetry` 拒绝缺失/
+  采集错误与 legacy v1，报告独立复算并比对遥测汇总。当前遥测默认关闭，由诊断
+  测量在流水线初始化前显式开启。
 
-分项结果（详见 `doc/profiling-f7-measure.md`）：Composite 将实际用途槽从 84 降到
-20、每帧索引 register 从 129 降到 65、`register_use_ns` 中位下降约 40–45%，但
-`build_ns` 上升（rebuild 41→48 µs、reuse 43→50 µs）、`record_ns` 略升、GPU 中位
-基本持平；共享资源请求单列且两模式相同（正常帧 48，flight 过渡帧 45）。四负载
-墙钟中位/P95 均不足 2% 且 CI 重叠，全部 **Fail**。
+分项结果（详见 `doc/profiling-f7-measure.md`）：历史诊断记录中 Composite 将采样时点
+实际用途槽从 84 降到 20、每帧索引 register 从 129 降到 65、`register_use_ns` 中位
+下降约 40–45%，但 `build_ns` 上升（rebuild 41→48 µs、reuse 43→50 µs）、`record_ns`
+略升、GPU 中位基本持平；共享资源请求单列且两模式相同（正常帧 48，flight 过渡帧
+45）。**review 修正：**reuse 的 P95 改善为 3.956%，并非全部不足 2%；但其中位仅
+0.656%、P99 回退 20.300%，四负载 CI 均重叠，性能门禁仍不通过。该轮因主动 GPU
+等待、无条件遥测、v1 原始流缺环境/段终结/顺序证据及日志中 120 条重复错误级
+Shutdown 推迟，只能作为历史诊断而非正式验收；每负载 18,000×14 共 1,008,000 个
+遥测字段，不是 2,160 万。
 - 证据工件仅保存在本机 `build/f7-evidence/f7_<load>_raw.txt` / `_report.json`，未提交
   巨型 raw；详细说明见 `doc/profiling-f7-measure.md`。
-- **门禁仍未全部满足**：四负载正式比较全部 Fail，且 F8 仍需共享缓冲关闭/终态证明
-  独立复核与两模式逐段负载/输出等价断言（驱动当前只校验遥测有效性和非零绘制/
-  共享使用，不做逐像素等价）；生产继续保持 `PerItem`，不开放 Composite，不宣称
-  F8 结论。
+- **门禁仍未全部满足**：历史比较全部未通过，且 F8 仍需共享缓冲关闭/终态证明独立
+  复核、获批协议后的正式复测与两模式逐段负载/输出等价断言（当前驱动仍只校验
+  遥测有效性和非零绘制/共享使用，不做逐像素等价）；生产继续保持 `PerItem`，
+  不开放 Composite，不宣称 F8 结论。
