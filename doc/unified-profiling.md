@@ -56,6 +56,8 @@ P6 主帧入口：`WorldRenderRunner::BeginManagedRenderFrame` 在首个被测�
 
 P6 统一分派归因由 `RenderProfileRuntime` 提供：最外层逻辑帧创建线程绑定的有界 CPU 写入器，系统更新/渲染、Pass 执行及各元素提供者共用同一栈与关联号。`RunSystemUpdate`、`RunRenderSystemsInRange` 与 `FramePassScheduler::ExecutePass` 记录真实调用边界，保留系统指针/视图/Pass 实例/元素类型和实例字段；未启用采样时不取时、不写跨度。
 
+P6 元素接入首批：`SkeletalAnimationSystem` 在实际 Update 调用边界记录 `Element.Update` 跨度及 `Work.Instances`、`Work.Bones` 工作量计数；暂停/空组件仍真实执行但计数为零，未启用采样时无写入。
+
 P5 逻辑帧入口为 `ProfileFrameCoordinator`（显式 Begin/Seal/Abort、单会话串行发号、世界/设备仅作归因）。`ProfileFrameStore` 分离 pending 与 history 预算、逐源保存状态与不可变值快照；最新修订拒绝重复和过期回填，缺失/未执行不以零值编码。读取方持有的是独立快照副本，历史淘汰不会使已有副本失效。
 
 P4 资源来源清单见[资源性能观测来源清单](profiling-resource-map.md)：已确认 `ResourceTelemetryLedger`、`ResourceUseIndex` 与用途集合的可读口径；BufferManager、池和平台内存的公共只读统计仍标为待补，禁止用估算值或零值替代。

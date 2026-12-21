@@ -5,6 +5,7 @@
 #include <hgl/scene/core/GraphicsContext.h>
 #include <hgl/scene/module/GlobalSSBOBufferRegistry.h>
 #include <hgl/type/ValueArray.h>
+#include <hgl/ecs/support/render/RenderProfileRuntime.h>
 
 namespace hgl::ecs
 {
@@ -30,12 +31,24 @@ namespace hgl::ecs
                 registry = graphics->GetGlobalSSBOBufferRegistry();
         }
 
+        auto *profile_runtime = profile::RenderProfileRuntime::Current();
+        profile::SpanContext profile_context;
+        if (profile_runtime)
+            profile_context = profile_runtime->MakeContext(reinterpret_cast<uint64_t>(this),
+                0, 0, static_cast<uint64_t>(profile::RenderProfileMetric::ElementUpdate), 0);
+        profile::RenderProfileScope profile_scope(profile_runtime,
+            profile::RenderProfileMetric::ElementUpdate, profile_context);
+
         const float dt = deltaTime > 0.0f ? deltaTime : 0.0f;
+        uint64_t active_instances = 0;
+        uint64_t active_bones = 0;
         for (int i = 0; i < components.GetCount(); ++i)
         {
             SkeletonAnimationComponent *comp = components[i];
             if (!comp || comp->JointCount() <= 0)
                 continue;
+            ++active_instances;
+            active_bones += static_cast<uint64_t>(comp->JointCount());
 
             if (comp->playing)
             {
@@ -67,6 +80,13 @@ namespace hgl::ecs
 
             if (registry)
                 comp->UploadBonePalette(registry);
+        }
+        if (profile_runtime)
+        {
+            profile_runtime->RecordCounter(profile::RenderProfileMetric::WorkInstances,
+                                           active_instances, reinterpret_cast<uint64_t>(this));
+            profile_runtime->RecordCounter(profile::RenderProfileMetric::WorkBones,
+                                           active_bones, reinterpret_cast<uint64_t>(this));
         }
     }
 }

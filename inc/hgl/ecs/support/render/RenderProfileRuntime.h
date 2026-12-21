@@ -29,8 +29,14 @@ namespace hgl::ecs::profile
         ElementWait,
         ResourceAlloc,
         ResourceReturn,
+        WorkInstances,
+        WorkItems,
+        WorkBones,
+        WorkSubSteps,
         Count
     };
+
+    constexpr uint32 kRenderProfileDurationCount = static_cast<uint32>(RenderProfileMetric::WorkInstances);
 
     struct RenderProfileBuiltin
     {
@@ -43,10 +49,16 @@ namespace hgl::ecs::profile
                 "Element.Upload", "Element.Cull", "Element.Batch", "Element.Bind",
                 "Element.RegisterUse", "Element.Record", "Element.Execute", "Element.Retire",
                 "Element.Recycle", "Element.Destroy", "Element.Wait",
-                "Resource.Alloc", "Resource.Return"
+                "Resource.Alloc", "Resource.Return", "Work.Instances", "Work.Items",
+                "Work.Bones", "Work.SubSteps"
             };
             for (uint32 i = 0; i < static_cast<uint32>(RenderProfileMetric::Count); ++i)
-                registry.Register({names[i], MetricKind::Duration, MetricUnit::Nanoseconds, MetricAggregate::Sum});
+            {
+                if (i < kRenderProfileDurationCount)
+                    registry.Register({names[i], MetricKind::Duration, MetricUnit::Nanoseconds, MetricAggregate::Sum});
+                else
+                    registry.Register({names[i], MetricKind::Counter, MetricUnit::Count, MetricAggregate::Sum});
+            }
             registry.Freeze();
         }
     };
@@ -139,6 +151,16 @@ namespace hgl::ecs::profile
             context.element_instance = element_instance;
             context.correlation = NextCorrelation();
             return context;
+        }
+
+        void RecordCounter(RenderProfileMetric metric, uint64 value, uint64 system = 0)
+        {
+            if (!active || static_cast<uint32>(metric) < kRenderProfileDurationCount)
+                return;
+            SpanContext context = MakeContext(system);
+            context.module_id = 10;
+            context.stage_id = static_cast<uint32>(metric);
+            recorder.RecordValue(RenderMetricID(metric), value, context);
         }
 
         static RenderProfileRuntime *Current() { return g_render_profile_current; }

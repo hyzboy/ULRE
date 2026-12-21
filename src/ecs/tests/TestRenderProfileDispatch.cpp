@@ -50,11 +50,14 @@ int main()
         ok &= Check(system.IsValid() && pass.IsValid() && elem.IsValid(),
                     "nested system/pass/element scopes are valid");
     }
+    active.RecordCounter(RenderProfileMetric::WorkInstances, 7, 0x100);
     active.SealFrame();
     const ProfileFrameRecorder &rec = active.Recorder();
     ok &= Check(!active.IsActive() && active.Current() == nullptr && active.Frames() == 1 &&
-                rec.IsSealed() && rec.GetSpanCount() == 3,
-                "seal ends the frame and exposes three recorded spans");
+                rec.IsSealed() && rec.GetSpanCount() == 3 && rec.GetValueCount() == 1 &&
+                rec.GetValue(0)->metric == RenderMetricID(RenderProfileMetric::WorkInstances) &&
+                rec.GetValue(0)->value == 7,
+                "seal ends the frame and exposes recorded spans and workload counters");
     const ProfileSpan *system_span = rec.GetSpan(0);
     const ProfileSpan *pass_span = rec.GetSpan(1);
     const ProfileSpan *elem_span = rec.GetSpan(2);
