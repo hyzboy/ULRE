@@ -467,7 +467,7 @@ int main()
         using hgl::vk::SyncTrace;
         using hgl::vk::SyncTraceReadLease;
         using hgl::vk::SyncTraceFrame;
-        using hgl::scene::kSyncEventIdentityUnknown;
+        using hgl::vk::kSyncEventIdentityUnknown;
 
         const uint64_t world    = 0x5151ull;
         const uint64_t native_a = 0xA0ull;

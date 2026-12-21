@@ -95,7 +95,7 @@ namespace
     {
         SyncPlanBarrier barrier;
         barrier.is_image          = true;
-        barrier.reason            = hgl::scene::kSyncPlanReasonRAW|hgl::scene::kSyncPlanReasonLayout;
+        barrier.reason            = hgl::vk::kSyncPlanReasonRAW|hgl::vk::kSyncPlanReasonLayout;
         barrier.resource.index    = pass_index;
         barrier.resource.generation = 1u;
 

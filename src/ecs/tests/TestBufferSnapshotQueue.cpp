@@ -47,8 +47,8 @@ namespace
         return p;
     }
 
-    DSQ::BufferSelection Buffer(uint64_t resource_id,uint64_t generation,
-                                uint64_t offset,uint64_t size)
+    DSQ::BufferSelection MakeBufferSelection(uint64_t resource_id,uint64_t generation,
+                                             uint64_t offset,uint64_t size)
     {
         DSQ::BufferSelection b{};
         b.resource_id=resource_id;
@@ -68,7 +68,7 @@ namespace
         in.point_count=1;
         in.points[0]=Point(pass,boundary);
         in.buffer_count=1;
-        in.buffers[0]=Buffer(resource_id,generation,offset,size);
+        in.buffers[0]=MakeBufferSelection(resource_id,generation,offset,size);
         return in;
     }
 
@@ -351,7 +351,7 @@ int main()
             char pass[64];
             ::snprintf(pass,sizeof(pass),"ManyPass%d",i);
             in.points[i]=Point(pass,B::After);
-            in.buffers[i]=Buffer(many_res[i],many_gen[i],0,64);
+            in.buffers[i]=MakeBufferSelection(many_res[i],many_gen[i],0,64);
         }
         CHECK(ExpectReject(in,"budget_exceeded"),4);
         // 同样选择降到 1 帧 = 256 成员，恰好合法
@@ -527,7 +527,7 @@ int main()
         DSQ::RequestInput in=MakeInput(Fixture::kWorld,"ShadowCull",DSQ::Boundary::After,
                                        f.cmds,f.cmds_gen,0,64);
         in.buffer_count=2;
-        in.buffers[1]=Buffer(f.visible,f.visible_gen,0,64);
+        in.buffers[1]=MakeBufferSelection(f.visible,f.visible_gen,0,64);
         const char *err=nullptr;
         const uint64_t id=DSQ::Request(in,&err);
         CHECK(id!=0,8);
@@ -689,7 +689,7 @@ int main()
         DSQ::RequestInput in3=MakeInput(Fixture::kWorld,"ShadowCull",DSQ::Boundary::After,
                                         f.cmds,f.cmds_gen,0,64);
         in3.buffer_count=2;
-        in3.buffers[1]=Buffer(f.visible,f.visible_gen,0,64);
+        in3.buffers[1]=MakeBufferSelection(f.visible,f.visible_gen,0,64);
         const uint64_t id3=DSQ::Request(in3,&err);
         CHECK(id3!=0,12);
         CHECK(DSQ::ArmFrame(id3,0,Frame(11,22,3)),12);
@@ -833,7 +833,7 @@ int main()
         in.points[0]=Point("ShadowCull",DSQ::Boundary::After,0);
         in.points[1]=Point("HZBRebuild",DSQ::Boundary::After,0);
         in.buffer_count=1;
-        in.buffers[0]=Buffer(f.cmds,f.cmds_gen,0,64);
+        in.buffers[0]=MakeBufferSelection(f.cmds,f.cmds_gen,0,64);
         const char *err=nullptr;
         const uint64_t id=DSQ::Request(in,&err);
         CHECK(id!=0,16);
@@ -908,7 +908,7 @@ int main()
         in.points[1]=Point("MainEarlyCull",DSQ::Boundary::After,0);
         in.points[2]=Point("IndepShadow",DSQ::Boundary::Before,0);
         in.buffer_count=1;
-        in.buffers[0]=Buffer(f.cmds,f.cmds_gen,0,64);
+        in.buffers[0]=MakeBufferSelection(f.cmds,f.cmds_gen,0,64);
         const char *err=nullptr;
         const uint64_t id=DSQ::Request(in,&err);
         CHECK(id!=0,17);
