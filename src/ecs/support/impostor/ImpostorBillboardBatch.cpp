@@ -1,4 +1,5 @@
 #include<hgl/ecs/support/impostor/ImpostorBillboardBatch.h>
+#include<hgl/ecs/support/render/RenderProfileRuntime.h>
 
 #include<hgl/ecs/core/Context.h>
 #include<hgl/ecs/components/GeometryData.h>
@@ -730,6 +731,14 @@ namespace hgl::ecs
     bool ImpostorBillboardBatch::UpdateViewInternal(const uint32_t view_index,
                                                     const ImpostorBillboardCamera &camera)
     {
+        auto *profile_runtime = profile::RenderProfileRuntime::Current();
+        profile::SpanContext profile_context;
+        if (profile_runtime)
+            profile_context = profile_runtime->MakeContext(reinterpret_cast<uint64_t>(this), view_index, 0,
+                static_cast<uint64_t>(profile::RenderProfileMetric::ElementUpdate), 0);
+        profile::RenderProfileScope profile_scope(profile_runtime,
+            profile::RenderProfileMetric::ElementUpdate, profile_context);
+
         if (!IsValid() || view_index >= static_cast<uint32_t>(views_.GetCount()))
         {
             last_reason_ = ImpostorStatusReason::ResourceNotReady;
@@ -742,6 +751,7 @@ namespace hgl::ecs
         bool all_rows_updated = true;
         ImpostorStatusReason first_instance_reason = ImpostorStatusReason::None;
         const int count = instances_.GetCount();
+        uint64 billboard_draw_count = 0;
         for (int i = 0; i < count; ++i)
         {
             const InstanceDesc &desc = instances_.GetData()[i];
@@ -771,6 +781,8 @@ namespace hgl::ecs
                 row.flags = (row.flags & ~(0x1FFu << 22u)) | (quantized << 22u);
                 if (!pipeline_->SetBatchInstance(slot.batch_index, static_cast<uint32_t>(i), row))
                     all_rows_updated = false;
+                else
+                    ++billboard_draw_count;
             }
             else
             {
@@ -789,6 +801,15 @@ namespace hgl::ecs
             }
         }
         last_reason_ = first_instance_reason;
+        if (profile_runtime)
+        {
+            profile_runtime->RecordCounter(profile::RenderProfileMetric::WorkItems,
+                                           static_cast<uint64>(count),
+                                           reinterpret_cast<uint64_t>(this));
+            profile_runtime->RecordCounter(profile::RenderProfileMetric::WorkInstances,
+                                           billboard_draw_count,
+                                           reinterpret_cast<uint64_t>(this));
+        }
         return all_rows_updated;
     }
 
