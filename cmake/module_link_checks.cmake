@@ -27,6 +27,18 @@ function(ulre_assert_no_link target forbidden_regex)
             endif()
             foreach(_lib IN LISTS _libs)
                 _ulre_module_unwrap_link_item("${_lib}" _candidate)
+                if(_candidate MATCHES "^\\$<")
+                    # Unsupported generator expression. Extract target-like names and check them against
+                    # the forbidden pattern; never silently ignore an unverifiable forbidden reference.
+                    string(REGEX MATCHALL "ULRE[.:][A-Za-z0-9_.:]+" _mentioned_targets "${_candidate}")
+                    foreach(_mentioned IN LISTS _mentioned_targets)
+                        if(_mentioned MATCHES "${forbidden_regex}")
+                            message(FATAL_ERROR
+                                "Module boundary check cannot verify generator expression in ${_chain}: ${_candidate} (contains forbidden target ${_mentioned})")
+                        endif()
+                    endforeach()
+                    continue()
+                endif()
                 if(NOT TARGET "${_candidate}")
                     continue()
                 endif()

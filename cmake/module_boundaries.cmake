@@ -8,13 +8,18 @@ endforeach()
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/module_link_checks.cmake")
 
-ulre_assert_no_link(ULRE.Render.Contracts "ULRE\\.(Render\\.Vulkan|Scene\\.|ECS)")
-ulre_assert_no_link(ULRE.Render.Vulkan "ULRE\\.(ECS|Scene\\.|Render\\.DebugBridge)")
-ulre_assert_no_link(ULRE.Scene.Core "ULRE\\.(Render\\.Vulkan|Render\\.DebugBridge|Scene\\.Assets|Scene\\.Vulkan|ECS)")
-ulre_assert_no_link(ULRE.Scene.Assets "ULRE\\.(Render\\.Vulkan|Render\\.DebugBridge|Scene\\.Vulkan|ECS)")
+# Base layers must not link upward into product assembly or aliases.
+set(_ulre_no_assembly_upward "ULRE::(Runtime|Engine)|ULRE\\.(WorldAssembly|Work|Runtime|Engine|ModuleBoundaryCheck)")
+
+ulre_assert_no_link(ULRE.Render.Contracts "ULRE\\.(Render\\.Vulkan|Scene\\.|ECS)|${_ulre_no_assembly_upward}")
+ulre_assert_no_link(ULRE.Render.Vulkan "ULRE\\.(ECS|Scene\\.|Render\\.DebugBridge)|${_ulre_no_assembly_upward}")
+ulre_assert_no_link(ULRE.Scene.Core "ULRE\\.(Render\\.Vulkan|Render\\.DebugBridge|Scene\\.Assets|Scene\\.Vulkan|ECS)|${_ulre_no_assembly_upward}")
+ulre_assert_no_link(ULRE.Scene.Assets "ULRE\\.(Render\\.Vulkan|Render\\.DebugBridge|Scene\\.Vulkan|ECS)|${_ulre_no_assembly_upward}")
+ulre_assert_no_link(ULRE.Scene.Vulkan "ULRE\\.(ECS|Render\\.DebugBridge)|${_ulre_no_assembly_upward}")
 # ECS.Core may depend on the header-only backend-neutral Render.Contracts (e.g. ViewportInfo).
-ulre_assert_no_link(ULRE.ECS.Core "ULRE\\.(Render\\.(Vulkan|DebugBridge)|RENDER\\.|Scene\\.)")
-ulre_assert_no_link(ULRE.ECS.Render "ULRE\\.(Render\\.Vulkan|Render\\.DebugBridge|Scene\\.Vulkan)")
+ulre_assert_no_link(ULRE.ECS.Core "ULRE\\.(Render\\.(Vulkan|DebugBridge)|RENDER\\.|Scene\\.)|${_ulre_no_assembly_upward}")
+ulre_assert_no_link(ULRE.ECS.Render "ULRE\\.(Render\\.Vulkan|Render\\.DebugBridge|Scene\\.Vulkan)|${_ulre_no_assembly_upward}")
+ulre_assert_no_link(ULRE.ECS.Render.Vulkan "${_ulre_no_assembly_upward}")
 
 find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_Interpreter_FOUND)

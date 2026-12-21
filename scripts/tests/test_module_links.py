@@ -79,6 +79,45 @@ class ModuleLinkCheckTests(unittest.TestCase):
             "Root -> ULRE.Forbidden",
         )
 
+    def test_nested_supported_generator_expressions(self):
+        self.assert_violation(
+            "add_library(ULRE.Forbidden INTERFACE)\n"
+            "add_library(Root INTERFACE)\n"
+            'target_link_libraries(Root INTERFACE "$<LINK_ONLY:$<TARGET_NAME_IF_EXISTS:ULRE.Forbidden>>")\n'
+            'ulre_assert_no_link(Root "^ULRE\\\\.Forbidden$")\n',
+            "Root -> ULRE.Forbidden",
+        )
+
+    def test_conditional_generator_expression_reports_unverifiable_target(self):
+        result = self.configure(
+            "add_library(ULRE.Forbidden INTERFACE)\n"
+            "add_library(Root INTERFACE)\n"
+            'target_link_libraries(Root INTERFACE "$<$<CONFIG:Debug>:ULRE.Forbidden>")\n'
+            'ulre_assert_no_link(Root "^ULRE\\\\.Forbidden$")\n',
+        )
+        output = result.stdout + result.stderr
+        self.assertNotEqual(result.returncode, 0, output)
+        self.assertIn("cannot verify generator expression", output)
+        self.assertIn("ULRE.Forbidden", output)
+
+    def test_unrelated_external_generator_expression_not_rejected(self):
+        result = self.configure(
+            "add_library(Root INTERFACE)\n"
+            'target_link_libraries(Root INTERFACE "$<$<BOOL:1>:SomeExternalLibrary>")\n'
+            'ulre_assert_no_link(Root "^ULRE\\\\.Forbidden$")\n',
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_alias_referencing_upward_assembly_target(self):
+        self.assert_violation(
+            "add_library(Root INTERFACE)\n"
+            "add_library(Assembly INTERFACE)\n"
+            "add_library(ULRE::Engine ALIAS Assembly)\n"
+            'target_link_libraries(Root INTERFACE "$<LINK_ONLY:ULRE::Engine>")\n'
+            'ulre_assert_no_link(Root "^ULRE::(Runtime|Engine)$")\n',
+            "Root -> ULRE::Engine",
+        )
+
     def test_legal_dependency_cycle_terminates(self):
         result = self.configure(
             "add_library(A INTERFACE)\n"

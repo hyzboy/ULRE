@@ -90,7 +90,7 @@ Render.Vulkan ──(可选)──> Render.DebugBridge ──> ECS.Core
 
 - `cmake/module_manifests.cmake` 是 Scene/ECS 文件归属的唯一真源：仓库相对路径按 `ULRE.ECS.Core/Render/Render.Vulkan` 与 `ULRE.Scene.Core/Assets/Vulkan` 显式登记。CMake 配置与 `scripts/check_module_boundaries.py` 都读取同一份清单；清单中有失效路径、重复归属（同清单或跨清单）或磁盘上存在未登记源/头文件时直接失败，不再把未登记文件静默归入默认目标。功能开关（Profiling/DebugView）与平台（Win32/FreeType）只从完整归属派生启用的编译集合。
 - `scripts/check_module_boundaries.py` 基于上述归属，按 include 闭包检查各目标禁止包含的层，报错输出完整包含链。`Render.Vulkan` 已启用传递检查：迁移前 `Render.Vulkan -> Scene` 的 21 个起点（含 8 个公共头）、10 个端点和 54 条路径边记录在 `cmake/module_boundaries_baseline.json`，只允许精确匹配并拒绝新增起点、新增端点、新增中间绕行及陈旧条目。B1 已剥离公共头后的直接配方依赖，公共头到 Scene 为 0，基线曾收窄为仅 `VKRenderPass.cpp` 的 1 个起点/10 个端点/23 条边；B2 将配方归一化与 `TryGetNormalizedRecipeRenderState` 上移到 ECS/材质调用边界，`RenderPass::CreatePipeline` 只接收 `ResolvedMaterialRenderState`，已清空该例外，Vulkan 全部头及实现到 Scene/ECS 为 0。其余非直接检查目标同样按闭包检查。
-- `cmake/module_boundaries.cmake` 在配置期禁止旧聚合目标重新出现；`cmake/module_link_checks.cmake` 检查关键目标的直接与接口链接，并递归遍历别名、`$<LINK_ONLY:...>` 等生成器表达式和传递目标，报告违规链并正确处理合法依赖环。已注册 CMake 目标 `ULRE.ModuleBoundaryCheck`、CTest `module_boundary_check` 和 CI 脚本 `scripts/ci/check-module-boundaries.ps1`。CI 环境缺少 Python 时配置直接失败，本地保留明确警告。
+- `cmake/module_boundaries.cmake` 在配置期禁止旧聚合目标重新出现，并禁止各基础模块链接 `ULRE::Runtime`/`ULRE::Engine`、`ULRE.WorldAssembly`、`ULRE.Work` 等高层组装目标（反向回流）；`cmake/module_link_checks.cmake` 检查直接与接口链接，递归遍历别名、`$<LINK_ONLY:...>`、`$<TARGET_NAME_IF_EXISTS:...>`、`$<BUILD_INTERFACE:...>`、`$<INSTALL_INTERFACE:...>`（含嵌套）和传递目标，报告违规链并正确处理合法依赖环。无法解析但引用被禁目标的生成器表达式（例如条件表达式 `$<$<CONFIG:Debug>:...>`）会显式报“cannot verify generator expression”，不静默放过；无关外部库表达式不受影响。已注册 CMake 目标 `ULRE.ModuleBoundaryCheck`、CTest `module_boundary_check` 和 CI 脚本 `scripts/ci/check-module-boundaries.ps1`。CI 环境缺少 Python 时配置直接失败，本地保留明确警告。
 - 回归测试：`scripts/tests/test_module_manifests.py`、`scripts/tests/test_module_boundaries.py`、`scripts/tests/test_module_links.py`。
 - 本地验证：
 
@@ -106,5 +106,6 @@ cmake --build build --config Debug --target ULRE.ModuleBoundaryCheck
 
 ### 已知遗留耦合（本轮不改变业务逻辑）
 
-- `inc/hgl/mtl/MaterialRecipe.h` 等 Shader/材质数据头仍直接包含部分 Scene 类型与 Vulkan 头，`ULRE.Render.Vulkan` 的直接 include 约束因此暂未升级为传递闭包约束；如要彻底消除，需要先迁移材质数据模型中的场景/Vulkan 语义。
+- B1/B2 已把 `ULRE.Render.Vulkan` 的 include 闭包升级为传递检查并清空 Vulkan→Scene 例外（`cmake/module_boundaries_baseline.json` 为空）。这证明静态可解析 include 不再反向到达 Scene/ECS，不等价于所有 API 语义已中立。
+- 共享契约与材质数据仍是后续 M 阶段的工作：`inc/hgl/render/contracts/ShaderStageDef.h`、`DescriptorSetTypeDef.h` 直接包含 Vulkan SDK；`inc/hgl/mtl/MaterialRecipe.h`、`PipelineConfig.h`、`MaterialResolver.h`、`SamplerPreset.h` 仍直接携带 Scene/Vulkan 类型或依赖，需要把中立描述、Scene 绑定与后端转换分开，而不只是移动文件。
 - `inc/hgl/core/ObjectType.h`、`ResourceHandle.h`、`ResourceDomain.h`、`ResourceLifecycle.h` 中无实际 Vulkan 类型使用的 `VkFwd.h` 已移除，避免基础资源头和调试通道头向 ECS/Scene 层传递不需要的 Vulkan 依赖。
