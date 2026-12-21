@@ -1,4 +1,5 @@
 #include<hgl/ecs/support/particle/ParticleRenderPipeline.h>
+#include <hgl/ecs/support/render/RenderProfileRuntime.h>
 #include<hgl/ecs/core/Context.h>
 #include<hgl/ecs/support/lifecycle/PipelineUseGate.h>
 #include<hgl/ecs/support/line/LineBufferCommon.h>
@@ -187,6 +188,14 @@ namespace hgl::ecs
         if(!cmd || !context_)
             return;
 
+        auto *profile_runtime = profile::RenderProfileRuntime::Current();
+        profile::SpanContext profile_context;
+        if (profile_runtime)
+            profile_context = profile_runtime->MakeContext(reinterpret_cast<uint64_t>(this), 0, 0,
+                static_cast<uint64_t>(profile::RenderProfileMetric::ElementRecord), 0);
+        profile::RenderProfileScope profile_scope(profile_runtime,
+            profile::RenderProfileMetric::ElementRecord, profile_context);
+
         if(!simulation_)
         {
             stats_.last_status = ParticleRenderStatus::NoSource;
@@ -343,6 +352,13 @@ namespace hgl::ecs
         ++stats_.draw_submitted;
         stats_.last_status = ParticleRenderStatus::Ok;
         stats_.source_ready = true;
+        if (profile_runtime)
+        {
+            profile_runtime->RecordCounter(profile::RenderProfileMetric::WorkInstances,
+                                           stats_.capacity, reinterpret_cast<uint64_t>(this));
+            profile_runtime->RecordCounter(profile::RenderProfileMetric::WorkItems,
+                                           stats_.draw_submitted, reinterpret_cast<uint64_t>(this));
+        }
     }
 
     void ParticleRenderPipeline::Shutdown()
