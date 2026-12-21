@@ -572,7 +572,9 @@ endif()
 if(NOT ULRE_ENABLE_PROFILING)
     list(REMOVE_ITEM ECS_CORE_SOURCES_ABS
         "${CMAKE_CURRENT_SOURCE_DIR}/support/storage/FrameProfiler.cpp")
-    list(REMOVE_ITEM ECS_RENDER_SOURCES_ABS ECS_RENDER_VULKAN_SOURCES_ABS
+    list(REMOVE_ITEM ECS_RENDER_SOURCES_ABS
+        "${CMAKE_CURRENT_SOURCE_DIR}/support/debug/ProfOverlaySystem.cpp")
+    list(REMOVE_ITEM ECS_RENDER_VULKAN_SOURCES_ABS
         "${CMAKE_CURRENT_SOURCE_DIR}/support/debug/ProfOverlaySystem.cpp")
 endif()
 
@@ -583,7 +585,11 @@ if(NOT ULRE_ENABLE_DEBUG_VIEW)
         "${CMAKE_CURRENT_SOURCE_DIR}/support/debug/DebugViewController.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/support/debug/DebugViewPass.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/support/debug/ViewModeSystem.cpp")
-    list(REMOVE_ITEM ECS_RENDER_SOURCES_ABS ECS_RENDER_VULKAN_SOURCES_ABS
+    list(REMOVE_ITEM ECS_RENDER_SOURCES_ABS
+        "${CMAKE_CURRENT_SOURCE_DIR}/support/debug/DebugViewController.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/support/debug/DebugViewPass.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/support/debug/ViewModeSystem.cpp")
+    list(REMOVE_ITEM ECS_RENDER_VULKAN_SOURCES_ABS
         "${CMAKE_CURRENT_SOURCE_DIR}/support/debug/DebugViewController.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/support/debug/DebugViewPass.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/support/debug/ViewModeSystem.cpp")

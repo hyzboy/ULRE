@@ -6,6 +6,7 @@
 #include<hgl/render/vulkan/CommandBuffer.h>
 #include<hgl/render/vulkan/Device.h>
 #include<hgl/render/vulkan/DeviceRuntimeState.h>
+#include<hgl/render/vulkan/VKQueryCapabilities.h>
 #if ULRE_ENABLE_PROFILING
 #include<hgl/render/vulkan/VKQueryProfiler.h>
 #endif
