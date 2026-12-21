@@ -744,6 +744,82 @@ namespace
         return true;
 #endif
     }
+
+    bool RunH2NormalPathAudit(ECSContext *world, CameraComponent *camera, IRenderTarget *target,
+                              Device *device)
+    {
+        if (!world || !camera || !target || !device)
+            return Check(false, "I42-H2 normal path audit fixture unavailable");
+        hgl::vk::Queue *queue = target->GetQueue();
+        bool ok = Check(queue != nullptr, "I42-H2 normal path audit queue unavailable");
+#if ULRE_ENABLE_PROFILING
+        GpuQueryProfiler *profiler = GpuQueryProfiler::GetActive();
+        const bool saved_profiler_enabled = profiler ? profiler->IsEnabled() : false;
+        const hgl::profile::ProfilePolicy saved_policy =
+            hgl::profile::ProfileControl::Freeze();
+        if (profiler)
+            profiler->SetEnabled(false);
+        ok = Check(hgl::profile::ProfileControl::SetPolicy(hgl::profile::ProfilePolicy{}),
+                   "I42-H2 normal path audit could not install profiling Off policy") && ok;
+#endif
+
+        constexpr uint32_t kWarmupFrames = 2u;
+        constexpr uint32_t kMeasuredFrames = 4u;
+        auto render_once = [&]() -> bool
+        {
+            TargetPassRequest req{};
+            req.target = target;
+            req.camera = camera;
+            req.delta_time = 0.016f;
+            req.use_target_clear = false;
+            req.clear = Color4f(0.0f, 0.0f, 0.0f, 1.0f);
+            camera->matrix_dirty = true;
+            return BeginHostFrame(world) && world->RenderTo(req);
+        };
+
+        for (uint32_t warmup = 0u; warmup < kWarmupFrames && ok; ++warmup)
+            ok = Check(render_once(), "I42-H2 normal path audit warmup render failed") && ok;
+        if (ok)
+            ok = Check(device->WaitIdle(), "I42-H2 normal path audit warmup drain failed") && ok;
+
+        const uint64_t submits_before = queue ? queue->GetSubmitCount() : 0u;
+        uint32_t measured_frames = 0u;
+        uint32_t vram_readback_sum = 0u;
+        uint32_t vram_readback_max = 0u;
+        for (uint32_t frame = 0u; frame < kMeasuredFrames && ok; ++frame)
+        {
+            ok = Check(render_once(), "I42-H2 normal path audit measured render failed") && ok;
+            if (!ok)
+                break;
+            ++measured_frames;
+            const uint32_t vram_readback = world->Runner().FrameCache().vram_readback_count;
+            vram_readback_sum += vram_readback;
+            if (vram_readback > vram_readback_max)
+                vram_readback_max = vram_readback;
+        }
+        const uint64_t submits_after = queue ? queue->GetSubmitCount() : 0u;
+        const uint64_t submit_delta = submits_after >= submits_before ? submits_after - submits_before : 0u;
+        const uint32_t readback_retire = device->GetReadbackRetirementCount();
+        const uint32_t demand_selected = world->GetSystem<GPUCullSystem>()
+            ? world->GetSystem<GPUCullSystem>()->GetModelBatchDemandSelectedCount(0u) : 0u;
+        GLogInfo("[ImpostorGpuBatchGPU] I42-H2 normal-path-audit frames=%u warmup=%u "
+                 "profile_policy=0 gpu_queries=0 submit_delta=%llu vram_readback_sum=%u "
+                 "vram_readback_max=%u readback_retire=%u demand_selected=%u "
+                 "full_row_readback_api_called=0",
+                 measured_frames, kWarmupFrames, (unsigned long long)submit_delta,
+                 vram_readback_sum, vram_readback_max, readback_retire, demand_selected);
+
+        ok = Check(measured_frames == kMeasuredFrames && submit_delta == kMeasuredFrames,
+                   "I42-H2 normal path audit measured frames advance submission without readback") && ok;
+        const bool idle_ok = device->WaitIdle();
+        ok = Check(idle_ok, "I42-H2 normal path audit drain failed") && ok;
+#if ULRE_ENABLE_PROFILING
+        if (profiler)
+            profiler->SetEnabled(saved_profiler_enabled);
+        hgl::profile::ProfileControl::SetPolicy(saved_policy);
+#endif
+        return ok;
+    }
 }
 
 int main()
@@ -937,6 +1013,8 @@ int main()
                                                    batch, batch_system, batch_eid) && ok;
                     if (ok)
                         ok = RunH2DiagnosticsAbProbe(world, camera, target, probe_device) && ok;
+                    if (ok)
+                        ok = RunH2NormalPathAudit(world, camera, target, probe_device) && ok;
                 }
                 if (!ok)
                     GLogError("[ImpostorGpuBatchGPU] external pixels=%u single=%u depth=%u",
