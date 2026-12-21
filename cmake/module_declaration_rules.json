@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "rules": [
+    {
+      "target": "ULRE.ECS.Core",
+      "manifest_lists": [
+        "ULRE_ECS_CORE_HEADERS",
+        "ULRE_ECS_CORE_SOURCES"
+      ],
+      "forbid_sdk_includes": [
+        "vulkan/"
+      ],
+      "forbid_type_regexes": [
+        "hgl::render::vulkan",
+        "\\bVk[A-Z][A-Za-z0-9_]*\\b"
+      ]
+    }
+  ]
+}
