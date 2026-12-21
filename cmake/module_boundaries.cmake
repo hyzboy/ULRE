@@ -12,7 +12,7 @@ ulre_assert_no_link(ULRE.Render.Contracts "ULRE\\.(Render\\.Vulkan|Scene\\.|ECS)
 ulre_assert_no_link(ULRE.Render.Vulkan "ULRE\\.(ECS|Scene\\.|Render\\.DebugBridge)")
 ulre_assert_no_link(ULRE.Scene.Core "ULRE\\.(Render\\.Vulkan|Render\\.DebugBridge|Scene\\.Assets|Scene\\.Vulkan|ECS)")
 ulre_assert_no_link(ULRE.Scene.Assets "ULRE\\.(Render\\.Vulkan|Render\\.DebugBridge|Scene\\.Vulkan|ECS)")
-# ECS.Core may depend on the header-only shared Render.Contracts (EntityID).
+# ECS.Core may depend on the header-only backend-neutral Render.Contracts (e.g. ViewportInfo).
 ulre_assert_no_link(ULRE.ECS.Core "ULRE\\.(Render\\.(Vulkan|DebugBridge)|RENDER\\.|Scene\\.)")
 ulre_assert_no_link(ULRE.ECS.Render "ULRE\\.(Render\\.Vulkan|Render\\.DebugBridge|Scene\\.Vulkan)")
 

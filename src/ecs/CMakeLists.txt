@@ -115,7 +115,7 @@ source_group("ECS\\Tests" FILES ${ECS_TEST_FILES})
 #   · Core：include 闭包不出现 scene 或任何渲染后端头；
 #   · Render：可依赖 Scene.Core/Scene.Assets 与共享渲染契约，但不依赖 Vulkan/Scene.Vulkan；
 #   · Render.Vulkan：需要 Vulkan 后端或 Scene.Vulkan 的收集、批处理、管线与 GPU 表。
-#   共享的 EntityID 契约由 Render.Contracts 提供，ECS.Core 允许并且只允许链接该共享契约。
+#   EntityID 归通用身份层 hgl/core/EntityID.h；ECS.Core 仍通过 Render.Contracts 使用 ViewportInfo（TransformAccessor）。
 #
 # 文件归属以 cmake/module_manifests.cmake 为唯一真源（构建与 Python 边界检查同源）。
 # 完整归属先整体校验，再按功能开关裁剪启用集合。
@@ -166,6 +166,7 @@ add_cm_library(ULRE.ECS.Render.Vulkan "ULRE" ${ECS_INCLUDE_PATH}
 find_package(Jolt CONFIG REQUIRED)
 # CMCore 是 PUBLIC：Core 的公开头直接用 AnsiString/ValueArray，且实现用 hgl::logger。
 # 独立链接 ULRE.ECS.Core 的消费方（如 TestECSCoreBoundary）不应再自己猜这些依赖。
+# Render.Contracts 仅用于 ViewportInfo 等后端无关契约；EntityID 已不在其中。
 target_link_libraries(ULRE.ECS.Core PUBLIC Jolt::Jolt CMCore CMMath ULRE.Debug ULRE.Render.Contracts)
 # Render 的图形集成依赖显式声明：ECS 不再是「靠根目标平铺链接才编得过」的库。
 target_link_libraries(ULRE.ECS.Render

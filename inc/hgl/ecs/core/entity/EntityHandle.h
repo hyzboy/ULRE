@@ -1,8 +1,8 @@
 ﻿#pragma once
 
-#include <hgl/render/contracts/EntityID.h>
+#include <hgl/core/EntityID.h>
 
 namespace hgl::ecs
 {
-    using EntityID = ::hgl::render::EntityID;
+    using EntityID = ::hgl::EntityID;
 }

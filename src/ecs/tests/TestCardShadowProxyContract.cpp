@@ -95,25 +95,25 @@ static void TestOwnerIdentityNeverAliasesOrReuses()
     CHECK(CardShadowOwnerIdAllocator::AllocateFrom(near_limit) == kInvalidShadowOwnerId);
     CHECK(CardShadowOwnerIdAllocator::AllocateFrom(near_limit) == kInvalidShadowOwnerId);
 
-    const ShadowOwnerId entity = MakeShadowOwnerIdFromEntity(hgl::render::EntityID(42u, 3u), 1u);
-    const ShadowOwnerId other_world = MakeShadowOwnerIdFromEntity(hgl::render::EntityID(42u, 3u), 2u);
+    const ShadowOwnerId entity = MakeShadowOwnerIdFromEntity(hgl::EntityID(42u, 3u), 1u);
+    const ShadowOwnerId other_world = MakeShadowOwnerIdFromEntity(hgl::EntityID(42u, 3u), 2u);
     CHECK(entity != kInvalidShadowOwnerId && entity != first && entity != second && entity != other_world);
-    CHECK(entity == MakeShadowOwnerIdFromEntity(hgl::render::EntityID(42u, 3u), 1u));
-    CHECK(entity != MakeShadowOwnerIdFromEntity(hgl::render::EntityID(42u, 4u), 1u));
-    CHECK(MakeShadowOwnerIdFromEntity(hgl::render::EntityID(42u, 0u), 1u) == kInvalidShadowOwnerId);
-    CHECK(MakeShadowOwnerIdFromEntity(hgl::render::EntityID::Invalid(), 1u) == kInvalidShadowOwnerId);
-    CHECK(MakeShadowOwnerIdFromEntity(hgl::render::EntityID(42u, 0x800000u), 1u) == kInvalidShadowOwnerId);
+    CHECK(entity == MakeShadowOwnerIdFromEntity(hgl::EntityID(42u, 3u), 1u));
+    CHECK(entity != MakeShadowOwnerIdFromEntity(hgl::EntityID(42u, 4u), 1u));
+    CHECK(MakeShadowOwnerIdFromEntity(hgl::EntityID(42u, 0u), 1u) == kInvalidShadowOwnerId);
+    CHECK(MakeShadowOwnerIdFromEntity(hgl::EntityID::Invalid(), 1u) == kInvalidShadowOwnerId);
+    CHECK(MakeShadowOwnerIdFromEntity(hgl::EntityID(42u, 0x800000u), 1u) == kInvalidShadowOwnerId);
     // Domain 0 is the exhausted-world sentinel and must reject in the encoder
     // itself, not only in the GPU helper predicate below.
-    CHECK(MakeShadowOwnerIdFromEntity(hgl::render::EntityID(42u, 3u), 0u) == kInvalidShadowOwnerId);
-    CHECK(MakeShadowOwnerIdFromEntity(hgl::render::EntityID(42u, 0x7FFFFFu), 255u) != kInvalidShadowOwnerId);
+    CHECK(MakeShadowOwnerIdFromEntity(hgl::EntityID(42u, 3u), 0u) == kInvalidShadowOwnerId);
+    CHECK(MakeShadowOwnerIdFromEntity(hgl::EntityID(42u, 0x7FFFFFu), 255u) != kInvalidShadowOwnerId);
     // Mirrors the GPU cull predicate: 23-bit generation and non-zero domain.
     CHECK(!IsValidShadowOwnerEntityGeneration(0u, 1u));
     CHECK(!IsValidShadowOwnerEntityGeneration(0x800000u, 1u));
     CHECK(IsValidShadowOwnerEntityGeneration(0x7FFFFFu, 1u));
     CHECK(!IsValidShadowOwnerEntityGeneration(1u, 0u));
     // World domain occupies bits 55..62; generation bits 32..54.
-    const ShadowOwnerId domain7 = MakeShadowOwnerIdFromEntity(hgl::render::EntityID(9u, 5u), 7u);
+    const ShadowOwnerId domain7 = MakeShadowOwnerIdFromEntity(hgl::EntityID(9u, 5u), 7u);
     CHECK(((domain7 >> 55u) & 0xFFu) == 7u);
     CHECK(((domain7 >> 32u) & 0x7FFFFFu) == 5u);
     CHECK((domain7 & 0xFFFFFFFFu) == 9u);

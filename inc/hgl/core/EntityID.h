@@ -4,7 +4,7 @@
 #include <functional>
 #include <limits>
 
-namespace hgl::render
+namespace hgl
 {
     /// Shared lightweight entity handle contract (index + generation).
     struct EntityID
@@ -41,9 +41,9 @@ namespace hgl::render
 namespace std
 {
     template<>
-    struct hash<hgl::render::EntityID>
+    struct hash<hgl::EntityID>
     {
-        size_t operator()(const hgl::render::EntityID& id) const
+        size_t operator()(const hgl::EntityID& id) const
         {
             return (static_cast<size_t>(id.index) << 32) | static_cast<size_t>(id.generation);
         }
