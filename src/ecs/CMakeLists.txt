@@ -1184,6 +1184,7 @@ add_ulre_unit_test(TestProfileBenchmarkStats tests/TestProfileBenchmarkStats.cpp
 add_ulre_unit_test(TestProfileCostLocal tests/TestProfileCostLocal.cpp LIBS ULRE.Debug)
 add_ulre_unit_test(TestProfileF7Protocol tests/TestProfileF7Protocol.cpp LIBS ULRE.Debug)
 add_ecs_test(TestProfileF7Fixture tests/TestProfileF7Fixture.cpp)
+add_ecs_test(TestProfileF7Measure tests/TestProfileF7Measure.cpp)
 add_ulre_unit_test(TestProfileBenchmarkCompare tests/TestProfileBenchmarkCompare.cpp LIBS ULRE.Debug)
 add_ulre_unit_test(TestProfileBenchmarkReport tests/TestProfileBenchmarkReport.cpp LIBS ULRE.Debug)
 add_ulre_unit_test(TestRenderProfileDispatch tests/TestRenderProfileDispatch.cpp LIBS ULRE.Debug)

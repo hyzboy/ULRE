@@ -311,3 +311,32 @@ ctest --test-dir .\build -C Release --timeout 90 --no-tests=error --output-on-fa
   DynamicMesh 四负载接入 `RunBenchmarkABBA` 的正式测量驱动与完整分项遥测采集；
   因此生产默认继续保持 `PerItem`，不开放 Composite，也不把 §8 的局部计时或夹具冒烟
   当作 F7 结论。
+
+## 10. F7 DynamicMesh 正式墙钟 ABBA 驱动（墙钟阶段，2026-12-21）
+
+新增独立 Release 测量程序 `TestProfileF7Measure`（`src/ecs/tests/TestProfileF7Measure.cpp`，
+`add_ecs_test` 目标，不加入 CTest 超时门禁）。修复真实离屏世界关闭顺序为
+`PrepareClose -> host->DestroyDependents -> Close`，并按 ABBA 段驱动同一
+`OffscreenWorld/DynamicMeshRenderPipeline`；每段结束后流水线关闭先推迟，经有界
+泵动重试收敛。`BenchmarkRawTextSink` 增加显式 `Close()` 以便检查写入后关闭。
+
+在 **AMD Radeon RX 6700 XT / Vulkan 8388961**、Release、1920×1080、帧率上限 0、
+seed 20261221、`ProfileLevel::Benchmark` 下，对 stable/rebuild/reuse/flight 分别执行
+`--blocks 15 --warmup 30 --samples 300`：四负载均 exit=0，各 60 段（15 ABBA block）、
+18,000 条 `S` 原始样本（每模式 9,000），四负载合计 72,000 条；`VerifyBenchmarkReport`
+独立复算四份 raw/report 全部通过；日志 0 VUID/验证层错误、0 warning、`cleanup_failed=false`。
+
+| 负载 | 基线中位/P95/P99 (ns) | 候选中位/P95/P99 (ns) | 中位改善 | P95 改善 | P99 回退 | CI 不重叠 | 结论 |
+| -- | --: | --: | --: | --: | --: | -- | -- |
+| stable | 4,292,000 / 5,533,000 / 8,647,150 | 4,252,000 / 5,442,050 / 7,847,200 | 0.932% | 1.644% | -9.251% | false | Fail |
+| rebuild | 4,220,000 / 5,289,000 / 7,523,020 | 4,209,000 / 5,426,150 / 8,224,330 | 0.261% | -2.593% | 9.322% | false | Fail |
+| reuse | 4,360,000 / 5,323,000 / 6,448,080 | 4,327,000 / 5,338,050 / 6,335,060 | 0.757% | -0.283% | -1.753% | false | Fail |
+| flight | 4,248,000 / 8,156,000 / 8,754,090 | 4,215,000 / 8,146,000 / 8,838,070 | 0.777% | 0.123% | 0.959% | false | Fail |
+
+- 证据工件仅保存在本机 `build/f7-evidence/f7_<load>_raw.txt` / `_report.json`，未提交
+  巨型 raw；详细说明见 `doc/profiling-f7-measure.md`。
+- **门禁仍未满足**：当前只采集墙钟 `wall_ns`，未补齐冻结协议要求的逐帧 CPU/GPU
+  timestamp、构建/录制/退休泵动分项、实际用途槽、事务引用、索引登记/查询/Forget、
+  内存峰值与共享资源单列遥测及其独立复算；驱动也尚未逐段断言负载/输出等价。
+  四负载均未达到 2%/1%/CI 判据，因此生产继续保持 `PerItem`，不开放 Composite，
+  不宣称 F8 结论。
