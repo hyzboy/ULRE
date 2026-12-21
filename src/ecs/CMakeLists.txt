@@ -560,8 +560,7 @@ add_ecs_test(TestAppFrameworkClose tests/TestAppFrameworkClose.cpp)
 add_ecs_test(TestBoundingBoxStorage tests/TestBoundingBoxStorage.cpp)
 
 # 渲染策略判定表（A1；A7a 起为收集/阴影能力的**唯一判据**）
-add_ecs_test(TestRenderStrategyTable tests/TestRenderStrategyTable.cpp
-    EXTRA_SOURCES support/pipeline/RenderStrategyParity.cpp)
+add_ecs_test(TestRenderStrategyTable tests/TestRenderStrategyTable.cpp)
 # 测试目标强制开对拍（默认值 / 打开方式见 inc/hgl/common/RenderOptions.h §2）
 target_compile_definitions(TestRenderStrategyTable PRIVATE ULRE_STRATEGY_PARITY_ENABLED=1)
 

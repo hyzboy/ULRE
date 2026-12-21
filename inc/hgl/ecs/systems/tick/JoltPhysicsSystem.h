@@ -1,5 +1,4 @@
 #pragma once
-#include <hgl/ecs/render/SystemPhases.h>
 // JoltPhysicsSystem.h —— JoltPhysics 物理后端及 ECS Tick 调度系统
 //
 // 核心职责：
@@ -8,7 +7,7 @@
 //      对齐 ModelCollisionShape::Capsule 沿局部 Z 轴与 Jolt 胶囊体沿 Y 轴的朝向映射；
 //   3. 实体刚体自动创建：挂载 ModelCollisionProxyComponent 的实体自动装配 Jolt 碰撞体；
 //      若同时挂载 RigidBodyComponent 则遵从其动静/物理属性，否则按 Transform 动静特性默认创建；
-//   4. ECS 双向变换同步（ExecutionPhase::TickPhysics）：
+//   4. ECS 双向变换同步（默认 Tick 调度域的物理顺序）：
 //      - 模拟前（ECS -> Jolt）：Kinematic 刚体及手动瞬移实体的变换推送到物理引擎；
 //      - 物理步进模拟（Step Simulation）；
 //      - 模拟后（Jolt -> ECS）：Dynamic 刚体的模拟结果写回 TransformAccessor；

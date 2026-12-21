@@ -1,6 +1,4 @@
-#include <hgl/ecs/render/SystemPhases.h>
 #include <hgl/ecs/systems/tick/JoltPhysicsSystem.h>
-#include <hgl/ecs/support/render/RenderProfileRuntime.h>
 #include <hgl/ecs/core/entity/Entity.h>
 #include <hgl/ecs/core/ECSCoreContext.h>
 #include <hgl/ecs/support/spatial/WorldSpatialState.h>
@@ -260,7 +258,7 @@ namespace hgl::ecs
     JoltPhysicsSystem::JoltPhysicsSystem(const std::string &name)
         : System(name)
     {
-        SetExecutionPhase(ExecutionPhase::TickPhysics);
+        SetSchedule(SystemSchedule{kDefaultSystemDomain, kCoreSystemOrderPhysics, SystemGroupKey{}});
     }
 
     JoltPhysicsSystem::~JoltPhysicsSystem()
@@ -556,13 +554,6 @@ namespace hgl::ecs
         if (!core || !impl)
             return;
 
-        auto *profile_runtime = profile::RenderProfileRuntime::Current();
-        profile::SpanContext profile_context;
-        if (profile_runtime)
-            profile_context = profile_runtime->MakeContext(reinterpret_cast<uint64_t>(this),
-                0, 0, static_cast<uint64_t>(profile::RenderProfileMetric::ElementUpdate), 0);
-        profile::RenderProfileScope profile_scope(profile_runtime,
-            profile::RenderProfileMetric::ElementUpdate, profile_context);
         uint64_t synced_bodies = 0;
         uint64_t simulated_steps = 0;
 
@@ -628,12 +619,6 @@ namespace hgl::ecs
         {
             const float clampedDeltaTime = std::min(deltaTime, 0.1f);
             constexpr int collisionSteps = 1;
-            profile::SpanContext step_context;
-            if (profile_runtime)
-                step_context = profile_runtime->MakeContext(reinterpret_cast<uint64_t>(this), 0, 0,
-                    static_cast<uint64_t>(profile::RenderProfileMetric::ElementExecute), 0);
-            profile::RenderProfileScope step_scope(profile_runtime,
-                profile::RenderProfileMetric::ElementExecute, step_context);
             impl->physics_system->Update(clampedDeltaTime, collisionSteps, impl->temp_allocator.get(), impl->job_system.get());
             simulated_steps = static_cast<uint64_t>(collisionSteps);
         }
@@ -669,13 +654,8 @@ namespace hgl::ecs
                 }
             });
         }
-        if (profile_runtime)
-        {
-            profile_runtime->RecordCounter(profile::RenderProfileMetric::WorkInstances,
-                                           synced_bodies, reinterpret_cast<uint64_t>(this));
-            profile_runtime->RecordCounter(profile::RenderProfileMetric::WorkSubSteps,
-                                           simulated_steps, reinterpret_cast<uint64_t>(this));
-        }
+        (void)synced_bodies;
+        (void)simulated_steps;
     }
 
     bool JoltPhysicsSystem::Raycast(const math::Vector3f &origin, const math::Vector3f &direction, float max_distance, PhysicsRaycastHit &out_hit) const

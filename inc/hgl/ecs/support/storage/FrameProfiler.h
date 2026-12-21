@@ -1,5 +1,4 @@
 #pragma once
-#include <hgl/ecs/render/SystemPhases.h>
 
 #include<cstdint>
 #include<vector>

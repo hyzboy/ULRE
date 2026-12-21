@@ -42,4 +42,10 @@ namespace hgl::ecs
 
     /// Core default domain (gameplay tick). Rendering layers define their own domain keys and phase mappings.
     inline constexpr SystemDomainKey kDefaultSystemDomain{0};
+
+    /// Core-owned ordering numbers for the Core systems that live in the default domain.
+    /// Rendering layers may keep their own phase mapping numerically aligned without Core knowing it.
+    inline constexpr int32_t kCoreSystemOrderInput = 0;
+    inline constexpr int32_t kCoreSystemOrderPhysics = 1;
+    inline constexpr int32_t kCoreSystemOrderTransform = 2;
 }

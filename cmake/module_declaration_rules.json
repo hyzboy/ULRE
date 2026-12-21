@@ -8,11 +8,38 @@
         "ULRE_ECS_CORE_SOURCES"
       ],
       "forbid_sdk_includes": [
-        "vulkan/"
+        "vulkan/",
+        "hgl/ecs/render/",
+        "hgl/ecs/support/render/",
+        "hgl/ecs/support/pipeline/RenderStrategyTable.h",
+        "hgl/ecs/support/pipeline/RenderStrategyParity.h",
+        "hgl/ecs/support/pipeline/TemplateFactCache.h",
+        "hgl/ecs/support/storage/MainFrameTopologySnapshot.h",
+        "hgl/ecs/support/storage/PrimitiveTopologyLedger.h",
+        "hgl/ecs/support/storage/CollectCacheState.h",
+        "hgl/ecs/support/hierarchy2d/CullAndSort2DSystem.h",
+        "hgl/ecs/systems/render/",
+        "hgl/render/vulkan/",
+        "hgl/ecs/core/AdaptivePhaseGraphCache.h",
+        "hgl/ecs/core/system/SystemGroup.h",
+        "hgl/ecs/core/render/",
+        "hgl/ecs/core/RenderPassScopeState.h",
+        "hgl/ecs/core/MainFrameTopologyState.h"
       ],
       "forbid_type_regexes": [
         "hgl::render::vulkan",
-        "\\bVk[A-Z][A-Za-z0-9_]*\\b"
+        "\\bVk[A-Z][A-Za-z0-9_]*\\b",
+        "\\bExecutionPhase\\b",
+        "\\bSystemGroupID\\b",
+        "\\bSystemGroupFromName\\b",
+        "\\bSystemGroupName\\b",
+        "\\bkSystemGroupNames\\b",
+        "\\bSystemGroupRegistry\\b",
+        "\\bGetComponentGroup\\b",
+        "\\bToSystemGroupKey\\b",
+        "\\bPhaseGraph\\b",
+        "\\bRenderSystem\\b",
+        "\\bRenderStrategyTable\\b"
       ]
     }
   ]

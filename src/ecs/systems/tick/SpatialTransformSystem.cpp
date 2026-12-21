@@ -1,4 +1,3 @@
-#include <hgl/ecs/render/SystemPhases.h>
 #include <hgl/ecs/systems/tick/SpatialTransformSystem.h>
 
 namespace hgl::ecs
@@ -7,7 +6,7 @@ namespace hgl::ecs
         : System(name)
         , spatial_state(spatial)
     {
-        SetExecutionPhase(ExecutionPhase::TickTransform);
+        SetSchedule(SystemSchedule{kDefaultSystemDomain, kCoreSystemOrderTransform, SystemGroupKey{}});
     }
 
     void SpatialTransformSystem::Update(float deltaTime)

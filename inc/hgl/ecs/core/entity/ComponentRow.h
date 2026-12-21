@@ -20,7 +20,7 @@ namespace hgl
          * | 旧形态                                       | T2-c 去处                                                     |
          * |----------------------------------------------|---------------------------------------------------------------|
          * | `std::string componentName`                  | **删除**（只喂调试日志；相机自己保留一个名字，见 `CameraComponent`） |
-         * | 虚表（`OnAttach/OnDetach/GetSystemGroup`）    | **删除**：系统组 = 类型属性（`kComponentTypeTable[].group`）；卸载钩子走类型化池（无虚表） |
+         * | 虚表（`OnAttach/OnDetach/GetSystemGroup`）    | **删除**：系统组归属见 ECS.Render 的渲染组策略；卸载钩子走类型化池（无虚表） |
          * | `enable_shared_from_this`                    | **删除**（组件对象住类型化池：地址稳定、无控制块）；相机例外（见 `SharedComponentPool`） |
          * | `component_slot` / `version` / `change_mask` | **删除**：槽 = 实体侧 `component_rows[]` 的下标；版本/变更位只在真正用它的类型自己身上 |
          *

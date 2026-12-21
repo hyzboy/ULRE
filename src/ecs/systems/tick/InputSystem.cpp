@@ -1,5 +1,4 @@
-﻿#include <hgl/ecs/render/SystemPhases.h>
-#include<hgl/ecs/systems/tick/InputSystem.h>
+﻿#include<hgl/ecs/systems/tick/InputSystem.h>
 #include<hgl/io/event/MouseEvent.h>
 #include<hgl/io/event/KeyboardEvent.h>
 #include<iostream>
@@ -22,7 +21,7 @@ namespace hgl::ecs
     InputSystem::InputSystem()
     {
         // Set system type and properties
-        SetExecutionPhase(ExecutionPhase::TickInput);
+        SetSchedule(SystemSchedule{kDefaultSystemDomain, kCoreSystemOrderInput, SystemGroupKey{}});
 
         // No dependencies - Input runs first
 

@@ -17,7 +17,6 @@
 #include<hgl/ecs/core/entity/EntityManager.h>
 #include<hgl/ecs/core/ECSCoreContext.h>
 #include<hgl/ecs/core/system/System.h>
-#include<hgl/ecs/core/system/SystemGroup.h>
 #include<hgl/ecs/core/system/SystemOrderPlanner.h>
 #include<hgl/ecs/core/system/SystemRegistry.h>
 #include<hgl/ecs/support/storage/ComponentTypeTable.h>
@@ -207,15 +206,6 @@ int main()
     {
         GLogError(u8"[ECSCoreBoundary] Object 名称契约失效");
         return 1;
-    }
-
-    hgl::ecs::SystemGroup group;
-    group.name = "BoundaryProbe";
-
-    if (group.name != "BoundaryProbe")
-    {
-        GLogError(u8"[ECSCoreBoundary] SystemGroup 可构造性契约失效");
-        return 2;
     }
 
     // 验证 ECSCoreContext 纯核心上下文运作（零图形依赖）

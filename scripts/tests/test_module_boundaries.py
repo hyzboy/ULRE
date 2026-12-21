@@ -221,6 +221,37 @@ class DeclarationRuleTests(unittest.TestCase):
         result = fixture.run_check()
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_core_semantic_phase_and_group_rule_rejects_declarations(self):
+        fixture = self.fixture()
+        fixture.add_core_header(
+            "inc/hgl/ecs/core/nested/BadSemantic.h",
+            "enum class ExecutionPhase { TickInput };\nusing Group = SystemGroupID;\n",
+        )
+        fixture.declaration_rules([{
+            "target": "ULRE.ECS.Core",
+            "manifest_lists": ["ULRE_ECS_CORE_HEADERS"],
+            "forbid_type_regexes": [r"\bExecutionPhase\b", r"\bSystemGroupID\b"],
+        }])
+        result = fixture.run_check()
+        self.assertNotEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ExecutionPhase", result.stderr)
+        self.assertIn("SystemGroupID", result.stderr)
+
+    def test_core_semantic_include_rule_rejects_render_phase_header(self):
+        fixture = self.fixture()
+        fixture.add_core_header(
+            "inc/hgl/ecs/core/nested/BadInclude.h",
+            "#include <hgl/ecs/render/SystemPhases.h>\n",
+        )
+        fixture.declaration_rules([{
+            "target": "ULRE.ECS.Core",
+            "manifest_lists": ["ULRE_ECS_CORE_HEADERS"],
+            "forbid_sdk_includes": ["hgl/ecs/render/"],
+        }])
+        result = fixture.run_check()
+        self.assertNotEqual(result.returncode, 0, result.stderr)
+        self.assertIn("forbidden SDK header hgl/ecs/render/SystemPhases.h", result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

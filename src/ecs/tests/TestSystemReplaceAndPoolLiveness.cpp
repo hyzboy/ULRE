@@ -10,6 +10,7 @@
 //                  S2-b 红 = DestroyRowAt 里 SetOwner 出现在 ~T() 之后。
 #include <hgl/ecs/render/SystemPhases.h>
 #include <hgl/ecs/render/SystemGroupPolicy.h>
+#include <hgl/ecs/core/render/PhaseGraph.h>
 #include <hgl/ecs/render/vulkan/Context.h>
 #include <hgl/ecs/core/system/System.h>
 #include <hgl/ecs/core/system/SystemOrderPlanner.h>
@@ -581,6 +582,48 @@ int main()
         {
             GLogError(u8"D2: resetting one world corrupted another world's group bookkeeping");
             return 4;
+        }
+    }
+
+    // ── D3：固定 PhaseGraph 切片与场景统计无关 ──────────────────────────────
+    {
+        ECSContext graph_world("FixedSliceWorld");
+        SceneStats empty_stats;
+        const PhaseGraph empty_graph = CreateAdaptivePhaseGraph(&graph_world, empty_stats);
+
+        SceneStats populated_stats;
+        populated_stats.active_render_groups.emplace("Primitive");
+        populated_stats.active_render_groups.emplace("Text");
+        populated_stats.active_render_groups.emplace("Hierarchy2D");
+        populated_stats.active_render_groups.emplace("UnknownGroup");
+        const PhaseGraph populated_graph = CreateAdaptivePhaseGraph(&graph_world, populated_stats);
+
+        const ExecutionPhase expected[] =
+        {
+            ExecutionPhase::RenderDrawSubmit,
+            ExecutionPhase::RenderDebug,
+            ExecutionPhase::RenderUI2D,
+            ExecutionPhase::RenderOverlay,
+            ExecutionPhase::RenderStat,
+        };
+
+        if (empty_graph.slices.GetCount() != 5
+            || populated_graph.slices.GetCount() != 5)
+        {
+            GLogError(u8"D3: adaptive phase graph no longer has the fixed 5 slices");
+            return 5;
+        }
+
+        for (int i = 0; i < 5; ++i)
+        {
+            const PhaseSlice &a = empty_graph.slices[i];
+            const PhaseSlice &b = populated_graph.slices[i];
+            if (a.startPhase != expected[i] || a.endPhase != expected[i]
+                || b.startPhase != expected[i] || b.endPhase != expected[i])
+            {
+                GLogError(u8"D3: phase slice %d changed with scene stats", i);
+                return 5;
+            }
         }
     }
 

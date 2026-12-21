@@ -37,6 +37,13 @@ namespace hgl::ecs
     /// Rendering layer domain key (distinct from Core's default tick domain).
     inline constexpr SystemDomainKey kRenderSystemDomain{1};
 
+    static_assert(static_cast<int32_t>(ExecutionPhase::TickInput) == kCoreSystemOrderInput,
+                  "ExecutionPhase::TickInput must stay aligned with Core default-domain order");
+    static_assert(static_cast<int32_t>(ExecutionPhase::TickPhysics) == kCoreSystemOrderPhysics,
+                  "ExecutionPhase::TickPhysics must stay aligned with Core default-domain order");
+    static_assert(static_cast<int32_t>(ExecutionPhase::TickTransform) == kCoreSystemOrderTransform,
+                  "ExecutionPhase::TickTransform must stay aligned with Core default-domain order");
+
     inline SystemSchedule MakeSystemSchedule(const ExecutionPhase phase) noexcept
     {
         const bool is_render =
