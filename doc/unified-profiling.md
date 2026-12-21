@@ -52,6 +52,8 @@ P3 能力核对入口为 `inc\hgl\vk\VKQueryCapabilities.h`：`GpuQueryProfiler`
 
 P3 查询分区入口为 `VKQueryBudget.h`：Pass 与子范围使用独立帧槽分区，复位范围与时间戳索引经静态容量校验。`BeginScopeRecording` 在合法渲染作用域外一次性复位分区；`BeginGpuScope/EndGpuScope` 返回绑定槽位与录制代次的句柄，拒绝跨命令缓冲、重复结束和过期句柄；内部只写时间戳，不创建嵌套统计查询。提交钩子按命令缓冲绑定真实 `GpuSubmissionToken`；同一缓冲出现不同 token 时保留首个并标记冲突，阻止完成假证明。`CancelUnsubmittedRecording` 仅在没有任何已绑定 token 时回收录制范围；停采后已录制提交仍进入回收队列，未证明完成的槽继续隔离待退休。
 
+P6 主帧入口：`WorldRenderRunner::BeginManagedRenderFrame` 在首个被测阶段 `ScenePrePass` 之前为最外层托管帧分配独立逻辑键，贯穿预通道、主帧与提交；任何提前返回由局部守卫 Abort，正常结束时由 `EndManagedRenderFrame` 的最外层守卫 Seal，嵌套 `RenderTo`/CSM 帧不重复发号或提前封存。独立离屏/计算驱动复用同一 `ProfileFrameCoordinator` 协议。
+
 P5 逻辑帧入口为 `ProfileFrameCoordinator`（显式 Begin/Seal/Abort、单会话串行发号、世界/设备仅作归因）。`ProfileFrameStore` 分离 pending 与 history 预算、逐源保存状态与不可变值快照；最新修订拒绝重复和过期回填，缺失/未执行不以零值编码。读取方持有的是独立快照副本，历史淘汰不会使已有副本失效。
 
 P4 资源来源清单见[资源性能观测来源清单](profiling-resource-map.md)：已确认 `ResourceTelemetryLedger`、`ResourceUseIndex` 与用途集合的可读口径；BufferManager、池和平台内存的公共只读统计仍标为待补，禁止用估算值或零值替代。

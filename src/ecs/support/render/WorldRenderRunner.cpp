@@ -16,6 +16,7 @@
 #include <hgl/ecs/support/instance/InstanceRenderPipeline.h>
 #include <hgl/ecs/support/storage/CameraInfoStorage.h>
 #include <hgl/ecs/support/storage/FrameProfiler.h>
+#include <hgl/core/ProfileFrameCoordinator.h>
 #include <hgl/ecs/support/pipeline/PrimitiveState.h>
 #include <hgl/ecs/components/GeometryData.h>
 #include <hgl/ecs/components/GPUModelRefComponent.h>
@@ -888,6 +889,33 @@ namespace hgl::ecs
         // 本帧之后的路径判断、资源选择与证据只读 fixed_path_snapshot。
         FreezeFixedPathSnapshot();
 
+        // Unified profiler: the outer managed frame owns one logical key before any sampled
+        // stage (ScenePrePass is the first one). An early return aborts this key via the guard.
+        profile::FrameKey begin_profile_key;
+        struct ProfileBeginAbortGuard
+        {
+            profile::ProfileFrameCoordinator *coordinator = nullptr;
+            profile::FrameKey key;
+            bool keep = false;
+            ~ProfileBeginAbortGuard()
+            {
+                if (coordinator && key.IsValid() && !keep)
+                    coordinator->Abort(key);
+            }
+        } profile_begin_guard;
+        if (entering_outer)
+        {
+            if (active_profile_frame_key.IsValid())
+                profile_coordinator.Abort(active_profile_frame_key);
+            profile::FrameSource source;
+            source.world = GetRenderDiagnosticWorldID();
+            source.world_frame = render_frame_cache.frame_serial;
+            begin_profile_key = profile_coordinator.BeginFrame(source);
+            active_profile_frame_key = begin_profile_key;
+            profile_begin_guard.coordinator = &profile_coordinator;
+            profile_begin_guard.key = begin_profile_key;
+        }
+
         // P3：最外层主帧在 ExecuteScenePrePassWorkflow（含 CSM RenderTo / ShadowCull）
         // 之前冻结捕获计划并起帧，建立外层帧上下文；serial/slot 此刻可能尚未确定，
         // 由首个作用域 BeginFrame 以真实值校正。嵌套帧不重复准备。
@@ -983,11 +1011,27 @@ namespace hgl::ecs
             render_core->GetRenderCmd());
 #endif
 
+        (void)begin_profile_key;
+        profile_begin_guard.keep = true;
         return true;
     }
 
     bool WorldRenderRunner::EndManagedRenderFrame(float deltaTime)
     {
+        const bool leaving_outer = (managed_frame_depth == 1u);
+        profile::FrameKey end_profile_key = leaving_outer ? active_profile_frame_key : profile::FrameKey{};
+        if (leaving_outer)
+            active_profile_frame_key = {};
+        struct ProfileEndSealGuard
+        {
+            profile::ProfileFrameCoordinator *coordinator = nullptr;
+            profile::FrameKey key;
+            ~ProfileEndSealGuard()
+            {
+                if (coordinator && key.IsValid())
+                    coordinator->Seal(key);
+            }
+        } profile_end_guard{&profile_coordinator, end_profile_key};
         const bool record_closure_failed = HasManagedGraphicsRecordFailure();
 
         if (!render_core)

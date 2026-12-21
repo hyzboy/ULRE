@@ -13,6 +13,7 @@
 #include <hgl/type/Smart.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/vk/VkFwd.h>
+#include <hgl/core/ProfileFrameCoordinator.h>
 
 namespace hgl
 {
@@ -84,6 +85,8 @@ namespace hgl::ecs
         /// P3：托管帧嵌套深度（0=无活动帧；1=最外层主帧；>1=CSM/离屏嵌套帧）。
         /// 仅最外层分配 epoch/PrepareFrame/收口外层帧上下文。
         uint32_t managed_frame_depth = 0u;
+        profile::ProfileFrameCoordinator profile_coordinator;
+        profile::FrameKey active_profile_frame_key;
         /// Per nesting level record-closure failure flag. Once set, the frame
         /// is aborted instead of submitting a partially recorded command buffer.
         ValueArray<uint8_t> managed_record_failure_stack_;
