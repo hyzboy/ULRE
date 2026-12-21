@@ -287,6 +287,7 @@ protected:
     virtual void CmdBeginPassQueries(VkCommandBuffer cb,PassSlot &ps);
     virtual void CmdEndPassQueries(VkCommandBuffer cb,PassSlot &ps);
     bool SlotCompleteForTest(uint32_t slot){return slot<kFrameSlots && IsSlotComplete(slots[slot]);}
+    bool SlotWritableForTest(uint32_t slot)const{return slot<kFrameSlots && SlotWritable(slot);}
     virtual bool IsScopePoolAvailable()const{return scope_pool!=VK_NULL_HANDLE;}
     virtual void CmdResetScopeQueries(VkCommandBuffer cb,uint32_t first,uint32_t count);
     virtual void CmdWriteScopeTimestamp(VkCommandBuffer cb,uint32_t query,bool end);

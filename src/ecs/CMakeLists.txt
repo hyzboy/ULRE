@@ -1182,6 +1182,7 @@ endif()
 if(ULRE_ENABLE_PROFILING)
     add_ulre_unit_test(TestProfileCompat tests/TestProfileCompat.cpp LIBS ULRE.ECS.Core)
     add_ulre_unit_test(TestQueryScope tests/TestQueryScope.cpp LIBS ULRE.Vulkan)
+    add_ulre_unit_test(TestQueryStateMachine tests/TestQueryStateMachine.cpp LIBS ULRE.Vulkan)
 endif()
 
 # 资源遥测协议（P4-3）：字段契约。实现编在 ULRE_ENABLE_DEBUG_BRIDGE 门控内，
@@ -2676,6 +2677,8 @@ if(BUILD_TESTING)
         set_tests_properties(TestProfileCompat PROPERTIES LABELS "profiling;fast" TIMEOUT 60)
         add_test(NAME TestQueryScope COMMAND TestQueryScope)
         set_tests_properties(TestQueryScope PROPERTIES LABELS "profiling;fast" TIMEOUT 60)
+        add_test(NAME TestQueryStateMachine COMMAND TestQueryStateMachine)
+        set_tests_properties(TestQueryStateMachine PROPERTIES LABELS "profiling;fast" TIMEOUT 60)
     endif()
 
     # 资源遥测协议（P4-3）：仅在开启 DebugBridge 时存在
