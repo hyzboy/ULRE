@@ -2,6 +2,7 @@
 #include "RenderCollectInternal.h"
 
 #include <hgl/ecs/core/Context.h>
+#include <hgl/ecs/components/GPUInstancedModelBatchComponent.h>
 #include <hgl/ecs/components/GPUModelRefComponent.h>
 #include <hgl/ecs/support/material/ModelTemplateBuilder.h>
 #include <hgl/ecs/support/material/ModelTemplateMaterialTable.h>
@@ -115,15 +116,22 @@ namespace hgl::ecs
             return false;
 
         auto *ref = entity->GetComponent<GPUModelRefComponent>();
+        const auto *batch_comp = entity->GetComponent<GPUInstancedModelBatchComponent>();
         auto *mat_table = world->RenderData().TemplateMaterials();
         auto *gc = world->Environment().GetGraphicsContext();
         auto *registry = gc ? gc->GetGlobalSSBOBufferRegistry() : nullptr;
 
-        // 分支 1：实体本身已经拥有合法的模型模板 ID（例如通过 RegisterModelTemplate 注册的多部件模板）
-        if (ref && !ref->IsAutomaticallyNormalized()
-         && ref->GetTemplateID() != scene::ssbo::kInvalidModelTemplateID)
+        // 分支 1：实体本身已经拥有合法的模型模板 ID（例如通过 RegisterModelTemplate 注册的多部件模板）。
+        // GPU 批次载体没有 GPUModelRefComponent，但同样共享一个已注册模板的材质绑定；
+        // 其运行期材质行必须在首次收集前物化，否则纹理/行引用尚未发布会导致绘制读空。
+        const uint32_t template_id = (ref && !ref->IsAutomaticallyNormalized())
+            ? ref->GetTemplateID()
+            : ((!ref && batch_comp && batch_comp->template_id != 0u
+                && batch_comp->GetInstanceCount() > 0u)
+                    ? batch_comp->template_id : scene::ssbo::kInvalidModelTemplateID);
+        if (template_id != scene::ssbo::kInvalidModelTemplateID)
         {
-            if (auto *binding = mat_table ? mat_table->FindBinding(ref->GetTemplateID()) : nullptr)
+            if (auto *binding = mat_table ? mat_table->FindBinding(template_id) : nullptr)
             {
                 auto *runtime = GetRuntimeTable(world);
                 for (int g = 0; g < binding->groups.GetCount(); ++g)
@@ -175,7 +183,7 @@ namespace hgl::ecs
                         continue;
 
                     if (!SyncTemplatePartMaterialFacts(
-                            world, ref->GetTemplateID(),
+                            world, template_id,
                             static_cast<uint32_t>(g), row))
                         return false;
 
@@ -185,13 +193,17 @@ namespace hgl::ecs
                 return true;
             }
 
+            // GPU 批次载体只消费已注册模板绑定；缺绑定必须 fail-closed，不能改写批次模板行号。
+            if (!ref)
+                return false;
+
             // 模板已在 GPU SSBO 中注册，但尚未在 ModelTemplateMaterialTable 中注册渲染绑定（如 GPUModelChessboard 示例）。
             // 绝不能改写其实体模板 ID，而应就地为该已有模板自动补齐 Shading Group 渲染绑定。
             if (!registry || !mat_table)
                 return false;
 
             const auto *tpl_row = registry->GetTypedRow<scene::ssbo::ModelTemplateRow>(
-                scene::GlobalSSBOType::ModelTemplatePool, ref->GetTemplateID());
+                scene::GlobalSSBOType::ModelTemplatePool, template_id);
             if (!tpl_row || tpl_row->part_count == 0 || tpl_row->part_offset == 0)
                 return false;
 
@@ -213,7 +225,7 @@ namespace hgl::ecs
             }
 
             TemplateRenderBinding binding;
-            binding.template_id = ref->GetTemplateID();
+            binding.template_id = template_id;
             // 携带实体持有的权威代际身份（SetTemplateBinding 时捕获），登记时据此 fail-closed。
             binding.template_handle = ref->GetTemplateHandle();
             if (material_slot.row != INVALID_MATERIAL_RUNTIME_ROW_ID)

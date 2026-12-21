@@ -4,8 +4,13 @@
 // 按住鼠标左键拖动可环绕旋转相机，滚轮缩放。
 //
 // 环境变量（均有界，非法值回落到默认值）：
-//   IMP_MODE=compare|live|baked   compare=原模型+Impostor 并排（默认）；live=原模型/Impostor LOD 切换；
-//                                baked=从受管发布资产加载预烘焙 Impostor（并排对照）
+//   IMP_MODE=compare|live|baked|forest
+//                                compare=原模型+Impostor 并排（默认）；live=原模型/Impostor LOD 切换；
+//                                baked=从受管发布资产加载预烘焙 Impostor（并排对照）；
+//                                forest=同一 FlightHelmet 多实例的 GPU 批次森林（配合 IMP_FOREST）
+//   IMP_FOREST=N                森林实例数量（1..64；>0 或 IMP_MODE=forest 启用共享源 GPU 批次）
+//   IMP_FOREST_SOURCE=baked|ondemand
+//                                森林表示来源：baked=预烘焙资产；ondemand（默认）=按需实时生成
 //   IMP_MAT=0|1                  0=FixedColor RGBA，1=PBRSurface 多通道（默认 1，与左侧原模型光照一致）
 //   IMP_DEPTH=0|1                禁用/启用 8-bit Depth 通道（默认启用，PBR 混合视角重建需要深度）
 //   IMP_FMT=rgba8|rgb5a1         实时 Impostor 在 GPU/VRAM 内转换的目标格式（默认 rgba8；RGB5A1 要求偶宽）
@@ -26,10 +31,13 @@
 #include<hgl/ecs/core/Context.h>
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/components/CameraControlMode.h>
+#include<hgl/ecs/components/GPUInstancedModelBatchComponent.h>
+#include<hgl/ecs/components/GPUModelRefComponent.h>
 #include<hgl/ecs/components/ModelRefComponent.h>
 #include<hgl/ecs/components/ShadowProxy.h>
 #include<hgl/ecs/support/transform/TransformAccessor.h>
 #include<hgl/ecs/support/instance/InstanceRenderPipeline.h>
+#include<hgl/ecs/support/instance/ModelBatchSystem.h>
 #include<hgl/ecs/support/impostor/ImpostorBillboardBatch.h>
 #include<hgl/ecs/support/impostor/ImpostorLod.h>
 #include<hgl/ecs/systems/render/streaming/ModelStreamingSystem.h>
@@ -40,6 +48,8 @@
 #include<hgl/scene/core/GraphicsContext.h>
 #include<hgl/scene/asset/ModelAsset.h>
 #include<hgl/scene/geo/GeometryVertexFormat.h>
+#include<hgl/scene/module/BufferManager.h>
+#include<hgl/scene/ssbo/ModelTemplateRows.h>
 #include<hgl/scene/impostor/ImpostorAssetLoader.h>
 #include<hgl/scene/impostor/ImpostorCapture.h>
 #include<hgl/scene/impostor/ImpostorExport.h>
@@ -124,6 +134,29 @@ namespace
         default: return "Unknown";
         }
     }
+
+    const char *UploadStateName(const ModelBatchUploadState state)
+    {
+        switch (state)
+        {
+        case ModelBatchUploadState::NotBatch: return "NotBatch";
+        case ModelBatchUploadState::Empty: return "Empty";
+        case ModelBatchUploadState::StagedCpu: return "StagedCpu";
+        case ModelBatchUploadState::BorrowedExternal: return "BorrowedExternal";
+        case ModelBatchUploadState::AllImpostor: return "AllImpostor";
+        case ModelBatchUploadState::InvalidTemplate: return "InvalidTemplate";
+        case ModelBatchUploadState::InvalidDeviceBuffer: return "InvalidDeviceBuffer";
+        case ModelBatchUploadState::CapacityExceeded: return "CapacityExceeded";
+        case ModelBatchUploadState::ShadowUnsupported: return "ShadowUnsupported";
+        case ModelBatchUploadState::ImpostorSourceConflict: return "ImpostorSourceConflict";
+        case ModelBatchUploadState::ImpostorSourceUnavailable: return "ImpostorSourceUnavailable";
+        case ModelBatchUploadState::ImpostorAutoGenerationPending: return "ImpostorAutoGenerationPending";
+        case ModelBatchUploadState::ImpostorGenerateSourceMissing: return "ImpostorGenerateSourceMissing";
+        case ModelBatchUploadState::ImpostorGenerateSpecInvalid: return "ImpostorGenerateSpecInvalid";
+        case ModelBatchUploadState::ImpostorGenerateBoundsUnavailable: return "ImpostorGenerateBoundsUnavailable";
+        default: return "Unknown";
+        }
+    }
 }
 
 class ImpostorShowcaseApp final : public ulre_example::ExampleAppBase
@@ -152,6 +185,7 @@ private:
         Live = 0,
         Compare = 1,
         Baked = 2,
+        Forest = 3,
     };
 
     ECSContext *ecs_context_ = nullptr;
@@ -181,8 +215,21 @@ private:
     AutoDelete<ImpostorLodController> lod_;
     SharedPtr<ImpostorSnapshot> snapshot_;
     uint32_t batch_instance_ = UINT32_MAX;
+
+    bool forest_mode_ = false;
+    bool forest_baked_ = false;
+    bool forest_batch_created_ = false;
+    bool forest_batch_failed_ = false;
     uint32_t forest_count_ = 0u;
-    ValueArray<glm::mat4> forest_transforms_;
+    uint32_t forest_ready_frame_ = 0u;
+    EntityID forest_batch_entity_id_{};
+    GPUInstancedModelBatchComponent *forest_batch_ = nullptr;
+    BufferHandle forest_matrix_buffer_{};
+    uint32_t forest_template_id_ = 0u;
+    ModelBatchUploadState last_forest_upload_state_ = ModelBatchUploadState::NotBatch;
+    uint32_t last_forest_model_count_ = 0u;
+    uint32_t last_forest_impostor_count_ = 0u;
+    uint32_t last_forest_fallback_count_ = 0u;
 
     AutoDelete<ECSContext> stream_context_;
     TextureStreamingSystem *texture_stream_ = nullptr;
@@ -219,7 +266,18 @@ private:
 
     void ShutdownResources()
     {
+        if (forest_mode_ && ecs_context_)
+            ecs_context_->Runner().SetImpostorDemandLiveEnabled(false);
+        if (forest_matrix_buffer_.IsValid())
+        {
+            if (graphics_)
+                if (scene::BufferManager *buffer_manager = graphics_->GetBufferManager())
+                    buffer_manager->ReleaseDeviceBuffer(forest_matrix_buffer_);
+            forest_matrix_buffer_ = BufferHandle{};
+        }
         ReleaseDisplayObjects();
+        forest_batch_ = nullptr;
+        forest_batch_entity_id_ = EntityID{};
         if (loader_)
         {
             loader_->Shutdown();
@@ -314,18 +372,175 @@ private:
         camera_->viewport_info = GetViewportInfo();
     }
 
+    bool CreateForestBatch()
+    {
+        if (forest_batch_created_)
+            return true;
+        if (forest_batch_failed_ || !forest_mode_ || !ecs_context_ || !model_ref_)
+            return false;
+
+        Entity *carrier = ecs_context_->GetEntity(model_entity_id_);
+        GPUModelRefComponent *gpu_ref = carrier ? carrier->GetComponent<GPUModelRefComponent>() : nullptr;
+        const uint32_t template_id = gpu_ref ? gpu_ref->GetTemplateID() : 0u;
+        if (template_id == 0u || template_id == scene::ssbo::kInvalidModelTemplateID)
+            return false;
+
+        if (!graphics_)
+            return false;
+        IRenderTarget *target = GetActiveRenderTarget();
+        scene::BufferManager *buffer_manager = graphics_->GetBufferManager();
+        if (!forest_baked_ && (!target || !target->HasValidQueueSubmission() || !buffer_manager))
+            return false;
+
+        hgl::ValueArray<math::Matrix4f> matrices;
+        const float spacing = 2.2f;
+        for (uint32_t i = 0u; i < forest_count_; ++i)
+        {
+            const float x = (static_cast<float>(i)
+                - static_cast<float>(forest_count_ - 1u) * 0.5f) * spacing;
+            const float y = (i & 1u) ? 0.45f : -0.45f;
+            const uint32_t phase = i % 3u;
+            const float yaw = phase == 0u ? 0.0f : (phase == 1u ? 18.0f : -18.0f);
+            math::Matrix4f matrix = glm::translate(math::Matrix4f(1.0f), glm::vec3(x, y, 0.0f));
+            if (yaw != 0.0f)
+                matrix = glm::rotate(matrix, glm::radians(yaw), glm::vec3(0.0f, 0.0f, 1.0f));
+            matrices.Add(matrix);
+        }
+
+        BufferHandle matrix_buffer{};
+        if (!forest_baked_ && buffer_manager)
+        {
+            matrix_buffer = buffer_manager->CreateDeviceBuffer(
+                vk::ObjectNameBuilder("ImpostorShowcase.ForestMatrices"),
+                vk::BufferUsageFlagBits::eStorageBuffer | vk::BufferUsageFlagBits::eShaderDeviceAddress,
+                VkDeviceSize(matrices.GetCount()) * sizeof(math::Matrix4f),
+                matrices.GetData(), vk::BufferAllocPolicy::Auto, vk::SharingMode::Exclusive);
+            if (!matrix_buffer.IsValid())
+            {
+                forest_batch_failed_ = true;
+                GLogError(u8"[ImpostorShowcase] 森林 GPU 矩阵缓冲创建失败，保留源模型显示");
+                return false;
+            }
+        }
+
+        Entity *batch_entity = ecs_context_->CreateEntity<Entity>("FlightHelmetForestBatch");
+        if (!batch_entity)
+        {
+            if (matrix_buffer.IsValid())
+                buffer_manager->ReleaseDeviceBuffer(matrix_buffer);
+            forest_batch_failed_ = true;
+            GLogError(u8"[ImpostorShowcase] 森林 GPU 批次实体创建失败，保留源模型显示");
+            return false;
+        }
+        const EntityID batch_eid = batch_entity->GetEntityID();
+        GPUInstancedModelBatchComponent *batch =
+            batch_entity->AddComponent<GPUInstancedModelBatchComponent>();
+        if (!batch
+         || !IsValidTransformID(ecs_context_->Spatial().CreateTransform(batch_eid, Mobility::Static)))
+        {
+            ecs_context_->DestroyEntity(batch_eid);
+            if (matrix_buffer.IsValid())
+                buffer_manager->ReleaseDeviceBuffer(matrix_buffer);
+            forest_batch_failed_ = true;
+            GLogError(u8"[ImpostorShowcase] 森林 GPU 批次组件/变换创建失败，保留源模型显示");
+            return false;
+        }
+
+        batch->template_id = template_id;
+        // Multi-material model templates keep their per-group runtime rows; a
+        // shared material_runtime_row is only for uses_instance_material templates.
+        batch->material_runtime_row = 0xFFFFFFFFu;
+        if (forest_baked_)
+        {
+            // Baked asset loading is driven on the CPU-authoritative batch path,
+            // which owns the batch-level URI loader and shared snapshot.
+            for (uint32_t i = 0u; i < forest_count_; ++i)
+                batch->AddMatrix(matrices[static_cast<int>(i)], static_cast<uint64_t>(i) + 1ull);
+            batch->impostor_source_mode = ModelBatchImpostorSourceMode::BakedAssetUri;
+            batch->impostor_asset_uri = baked_uri_;
+        }
+        else
+        {
+            GPUModelBatchMatrixSource &source = batch->device_source;
+            source.buffer = matrix_buffer;
+            source.byte_offset = 0u;
+            source.instance_count = forest_count_;
+            source.layout_version = kGPUModelBatchMatrixLayoutRowMajor4x4;
+            source.topology_generation = 1u;
+            source.lease_id = 1u;
+            source.lease_generation = 1u;
+            source.producer_completion = target->GetLastQueueSubmission();
+            batch->impostor_source_mode = ModelBatchImpostorSourceMode::AutoGenerate;
+            batch->impostor_generate_model_uri = model_uri_;
+            batch->impostor_generate_spec = spec_;
+            batch->impostor_generate_spec.strategy = ImpostorGenerationStrategy::OnDemand;
+        }
+        batch->lod_enter_screen_ratio = lod_config_.enter_screen_ratio;
+        batch->lod_exit_screen_ratio = lod_config_.exit_screen_ratio;
+        batch->enable_dither_crossfade = EnvFlag("IMP_CROSSFADE");
+        batch->impostor_allow_approximate_views = false;
+        batch->impostor_cast_shadow = true;
+
+        forest_batch_entity_id_ = batch_eid;
+        forest_batch_ = batch;
+        forest_matrix_buffer_ = matrix_buffer;
+        forest_template_id_ = template_id;
+        forest_batch_created_ = true;
+        if (!forest_baked_)
+            ecs_context_->Runner().SetImpostorDemandLiveEnabled(true);
+        ecs_context_->Spatial().SetEntityVisible(model_entity_id_, false);
+        GLogInfo(u8"[ImpostorShowcase] 森林 GPU 批次就绪 instances=%u template=%u source=%s enter=%.3f exit=%.4f crossfade=%d",
+                 forest_count_, template_id,
+                 forest_baked_ ? "baked" : "ondemand",
+                 batch->lod_enter_screen_ratio, batch->lod_exit_screen_ratio,
+                 batch->enable_dither_crossfade ? 1 : 0);
+        return true;
+    }
+
+    void UpdateForestBatch()
+    {
+        if (!forest_mode_ || !forest_batch_created_ || !ecs_context_)
+            return;
+        ModelBatchBuildSystem *batch_system =
+            ecs_context_->GetSystem<ModelBatchBuildSystem>().get();
+        if (!batch_system)
+            return;
+
+        const ModelBatchUploadState upload_state =
+            batch_system->GetUploadState(forest_batch_entity_id_);
+        const uint32_t model_count =
+            batch_system->GetModelInstanceCount(forest_batch_entity_id_);
+        const uint32_t impostor_count =
+            batch_system->GetImpostorInstanceCount(forest_batch_entity_id_);
+        const uint32_t fallback_count =
+            batch_system->GetFallbackInstanceCount(forest_batch_entity_id_);
+        if (upload_state == last_forest_upload_state_
+         && model_count == last_forest_model_count_
+         && impostor_count == last_forest_impostor_count_
+         && fallback_count == last_forest_fallback_count_)
+            return;
+
+        last_forest_upload_state_ = upload_state;
+        last_forest_model_count_ = model_count;
+        last_forest_impostor_count_ = impostor_count;
+        last_forest_fallback_count_ = fallback_count;
+        GLogInfo(u8"[ImpostorShowcase] 森林批次 state=%s model=%u impostor=%u fallback=%u total=%u template=%u",
+                 UploadStateName(upload_state), model_count, impostor_count, fallback_count,
+                 forest_count_, forest_template_id_);
+    }
+
     void BuildSpecFromEnv()
     {
         spec_ = ImpostorGenerateSpec();
         spec_.schema = kImpostorSpecSchema;
-        spec_.name = "ImpostorShowcase";
+        spec_.name = forest_mode_ ? "ImpostorForest" : "ImpostorShowcase";
         spec_.model_uri = model_uri_;
         spec_.mode = EnvInt("IMP_MAT", 1, 0, 1) != 0
             ? ImpostorMaterialMode::PBRSurface : ImpostorMaterialMode::FixedColor;
         const char *depth_env = getenv("IMP_DEPTH");
         spec_.depth = (depth_env && strcmp(depth_env, "0") == 0)
             ? ImpostorDepthEncoding::None : ImpostorDepthEncoding::Unorm8;
-        spec_.strategy = EnvFlag("IMP_ONDEMAND")
+        spec_.strategy = (forest_mode_ || EnvFlag("IMP_ONDEMAND"))
             ? ImpostorGenerationStrategy::OnDemand : ImpostorGenerationStrategy::Full;
         const char *fmt = getenv("IMP_FMT");
         uint32_t size = static_cast<uint32_t>(EnvInt("IMP_SIZE", 128, 16, 256));
@@ -467,7 +682,7 @@ private:
             GLogError(u8"[ImpostorShowcase] 快照无效，保留原模型回退");
             return false;
         }
-        batch_ = new ImpostorBillboardBatch(graphics_, pipeline_, snapshot_, "ImpostorShowcase", 1u + forest_count_);
+        batch_ = new ImpostorBillboardBatch(graphics_, pipeline_, snapshot_, "ImpostorShowcase", 1u);
         if (!batch_ || !batch_->IsValid())
         {
             GLogError(u8"[ImpostorShowcase] Billboard 批次创建失败 reason=%s，保留原模型回退",
@@ -485,19 +700,6 @@ private:
             GLogError(u8"[ImpostorShowcase] Billboard 实例创建失败 reason=%s", ReasonName(batch_->GetLastReason()));
             ReleaseDisplayObjects();
             return false;
-        }
-        forest_transforms_.Clear();
-        forest_transforms_.Add(billboard_model_);
-        for (uint32_t i = 1u; i <= forest_count_; ++i)
-        {
-            const glm::mat4 extra = glm::translate(glm::mat4(1.0f), glm::vec3(2.0f * static_cast<float>(i), 0.25f * static_cast<float>(i & 1u), 0.0f));
-            if (batch_->AddInstance(extra, outside_policy_) == UINT32_MAX)
-            {
-                GLogError(u8"[ImpostorShowcase] Forest Billboard 实例 %u 创建失败", i);
-                ReleaseDisplayObjects();
-                return false;
-            }
-            forest_transforms_.Add(extra);
         }
         if (mode_ == ShowMode::Live)
         {
@@ -595,20 +797,36 @@ private:
         if (!model_ref_ || !ecs_context_)
             return;
 
-        if (const TransformAccessor transform = ecs_context_->Spatial().GetTransformByEntity(model_entity_id_);
-            transform.IsValid() && !model_offset_applied_)
+        if (!forest_mode_)
         {
-            transform.SetLocalPosition(
-                mode_ != ShowMode::Live ? glm::vec3(-0.78f, 0.0f, 0.0f) : glm::vec3(0.0f));
-            model_offset_applied_ = true;
+            if (const TransformAccessor transform = ecs_context_->Spatial().GetTransformByEntity(model_entity_id_);
+                transform.IsValid() && !model_offset_applied_)
+            {
+                transform.SetLocalPosition(
+                    mode_ != ShowMode::Live ? glm::vec3(-0.78f, 0.0f, 0.0f) : glm::vec3(0.0f));
+                model_offset_applied_ = true;
+            }
         }
 
         if (!model_ready_logged_ && (model_ref_->ready_reported
              || (model_ref_->geometry_done && model_ref_->material_done)))
         {
             model_ready_logged_ = true;
-            GLogInfo(u8"[ImpostorShowcase] 原模型 FlightHelmet 流送就绪（几何+材质，GPU 模板展开路径）");
+            if (forest_mode_)
+            {
+                forest_ready_frame_ = example_frame_seen;
+                GLogInfo(u8"[ImpostorShowcase] FlightHelmet 源模板流送就绪（几何+材质，共享给森林 GPU 批次）");
+            }
+            else
+            {
+                GLogInfo(u8"[ImpostorShowcase] 原模型 FlightHelmet 流送就绪（几何+材质，GPU 模板展开路径）");
+            }
         }
+        // 让模板载体先完成一次真实收集/材质行物化，再隐藏并交给 GPU 批次；
+        // 否则多材质模板的纹理/材质运行期行尚未由 prescan 准备。
+        if (forest_mode_ && model_ready_logged_ && !forest_batch_created_ && !forest_batch_failed_
+         && example_frame_seen > forest_ready_frame_)
+            CreateForestBatch();
         if (!model_failed_logged_ && model_ref_->failed_reported)
         {
             model_failed_logged_ = true;
@@ -635,8 +853,7 @@ private:
         {
             job_manager_->RequestViewsForScene(
                 live_job_id_, &billboard_camera_, 1u,
-                forest_transforms_.IsEmpty() ? &billboard_model_ : forest_transforms_.GetData(),
-                nullptr, forest_transforms_.IsEmpty() ? 1u : static_cast<uint32_t>(forest_transforms_.GetCount()), outside_policy_);
+                &billboard_model_, nullptr, 1u, outside_policy_);
         }
 
         job_manager_->Step();
@@ -822,6 +1039,8 @@ public:
             mode_ = ShowMode::Live;
         else if (mode_env && strcmp(mode_env, "baked") == 0)
             mode_ = ShowMode::Baked;
+        else if (mode_env && strcmp(mode_env, "forest") == 0)
+            mode_ = ShowMode::Forest;
         else
             mode_ = ShowMode::Compare;
 
@@ -831,22 +1050,39 @@ public:
         baked_uri_ = (baked_env && baked_env[0] != '\0') ? AnsiString(baked_env) : AnsiString(kDefaultBakedURI);
 
         views_per_step_ = static_cast<uint32_t>(EnvInt("IMP_VPS", 4, 1, 8));
-        forest_count_ = static_cast<uint32_t>(EnvInt("IMP_FOREST", 0, 0, 15));
-        const bool side_by_side = mode_ != ShowMode::Live;
-        if (forest_count_ > 0u)
+        const char *forest_env = getenv("IMP_FOREST");
+        const int forest_env_value = (forest_env && forest_env[0] != '\0') ? atoi(forest_env) : 0;
+        forest_mode_ = (mode_ == ShowMode::Forest) || (forest_env_value > 0);
+        if (forest_mode_)
         {
-            target_.x = static_cast<float>(forest_count_);
-            target_.y = 0.0f;
+            forest_count_ = static_cast<uint32_t>(EnvInt("IMP_FOREST", 8, 0, 64));
+            if (forest_count_ == 0u)
+                forest_count_ = 8u;
+            const char *source_env = getenv("IMP_FOREST_SOURCE");
+            if (source_env && strcmp(source_env, "baked") == 0)
+                forest_baked_ = true;
+            else if (source_env && strcmp(source_env, "ondemand") == 0)
+                forest_baked_ = false;
+            else
+                forest_baked_ = (mode_ == ShowMode::Baked);
+            mode_ = ShowMode::Forest;
         }
+
+        const bool side_by_side = !forest_mode_ && mode_ != ShowMode::Live;
+        if (forest_mode_)
+            target_ = glm::vec3(0.0f, 0.0f, 0.36f);
+        const float forest_default_dist = forest_mode_
+            ? 4.0f + 2.2f * static_cast<float>(forest_count_ - 1u) * 0.6f : 0.0f;
         cam_dist_ = EnvFloat("IMP_CAM_DIST",
-            forest_count_ > 0u ? 4.0f + 2.2f * static_cast<float>(forest_count_)
-                               : (side_by_side ? 3.0f : 2.2f), 0.5f, 80.0f);
-        cam_yaw_ = EnvFloat("IMP_CAM_YAW", side_by_side ? -90.0f : 45.0f, -360.0f, 360.0f);
-        cam_pitch_ = EnvFloat("IMP_CAM_PITCH", side_by_side ? 0.0f : 15.0f, -89.0f, 89.0f);
+            forest_mode_ ? forest_default_dist : (side_by_side ? 3.0f : 2.2f), 0.3f, 120.0f);
+        cam_yaw_ = EnvFloat("IMP_CAM_YAW",
+            forest_mode_ ? -90.0f : (side_by_side ? -90.0f : 45.0f), -360.0f, 360.0f);
+        cam_pitch_ = EnvFloat("IMP_CAM_PITCH",
+            forest_mode_ ? 12.0f : (side_by_side ? 0.0f : 15.0f), -89.0f, 89.0f);
         const char *outside_env = getenv("IMP_OUTSIDE");
         outside_policy_ = (outside_env && strcmp(outside_env, "fallback") == 0)
             ? ImpostorOutsidePolicy::FallbackToModel : ImpostorOutsidePolicy::NearestEdge;
-        if (mode_ == ShowMode::Live)
+        if (mode_ == ShowMode::Live || forest_mode_)
             outside_policy_ = ImpostorOutsidePolicy::FallbackToModel;
         animate_ = EnvFlag("IMP_ANIM");
         export_requested_ = EnvFlag("IMP_EXPORT") || (getenv("IMP_EXPORT_DIR") && getenv("IMP_EXPORT_DIR")[0] != '\0');
@@ -879,22 +1115,34 @@ public:
             return false;
         }
 
-        if (mode_ == ShowMode::Baked)
+        if (forest_mode_)
+        {
+            if (!forest_baked_)
+                ecs_context_->Runner().SetImpostorDemandLiveEnabled(true);
+        }
+        else if (mode_ == ShowMode::Baked)
             StartBakedLoad();
         else
             SubmitLiveJob();
 
+        const char *mode_name = forest_mode_
+            ? (forest_baked_ ? "forest-baked" : "forest-ondemand")
+            : (mode_ == ShowMode::Baked ? "baked"
+                : (mode_ == ShowMode::Compare ? "compare" : "live"));
+        const char *layout_name = forest_mode_
+            ? "GPUInstancedModelBatch shared-source forest"
+            : (side_by_side ? "left=OriginalModel right=Impostor" : "single=LOD");
         GLogInfo(u8"[ImpostorShowcase] mode=%s layout=%s mat=%s depth=%s dist=%s size=%u layers=%u animate=%d",
-                 mode_ == ShowMode::Baked ? "baked" : (mode_ == ShowMode::Compare ? "compare" : "live"),
-                 side_by_side ? "left=OriginalModel right=Impostor" : "single=LOD",
+                 mode_name, layout_name,
                  GetImpostorMaterialModeName(spec_.mode),
                  spec_.depth == ImpostorDepthEncoding::Unorm8 ? "Unorm8" : "None",
                  GetImpostorDistributionName(spec_.views.distribution),
                  spec_.width, layer_count_,
                  animate_ ? 1 : 0);
-        if (forest_count_ > 0u)
-            GLogInfo(u8"[ImpostorShowcase] forest batch instances=%u (1 original + %u impostor-only), shared snapshot",
-                     forest_count_ + 1u, forest_count_);
+        if (forest_mode_)
+            GLogInfo(u8"[ImpostorShowcase] forest GPU batch instances=%u source=%s model=%s baked_uri=%s",
+                     forest_count_, forest_baked_ ? "baked" : "ondemand",
+                     model_uri_.c_str(), forest_baked_ ? baked_uri_.c_str() : "(auto-generate)");
         if (side_by_side)
             GLogInfo(u8"[ImpostorShowcase] 鼠标左键拖动旋转视角，滚轮缩放；IMP_OUTSIDE=%s",
                      outside_policy_ == ImpostorOutsidePolicy::FallbackToModel ? "fallback" : "nearest");
@@ -906,12 +1154,15 @@ public:
         UpdateModelEntity();
         UpdateMouseOrbit();
         UpdateCamera(delta_time, static_cast<float>(example_frame_seen));
-        if (mode_ == ShowMode::Baked)
+        if (forest_mode_)
+            UpdateForestBatch();
+        else if (mode_ == ShowMode::Baked)
             UpdateBakedLoad(delta_time);
         else
             UpdateLiveGeneration();
-        UpdateLod();
-        if (export_requested_ && !export_done_ && snapshot_)
+        if (!forest_mode_)
+            UpdateLod();
+        if (export_requested_ && !export_done_ && snapshot_ && !forest_mode_)
             PerformExport();
     }
 };

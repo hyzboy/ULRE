@@ -276,21 +276,20 @@ namespace hgl::ecs
                 entity->GetComponent<GPUInstancedModelBatchComponent>();
             const bool is_batch_carrier = scan_batch && scan_batch->template_id != 0u
                 && scan_batch->GetInstanceCount() > 0u;
-            // 阶段 1：在进入收集主循环之前，确保所有有效渲染几何实体已绑定单图元模型模板
-            if (!is_batch_carrier)
+            // 阶段 1：在进入收集主循环之前，确保所有有效渲染几何实体已绑定单图元模型模板。
+            // GPU 批次载体虽然没有 GPUModelRefComponent，也要准备共享模板的材质行；
+            // 单图元 slot 预扫描仍只对非批次实体执行。
+            if (!is_batch_carrier && ambient_provider_changed)
             {
-                if (ambient_provider_changed)
-                {
-                    const auto *ref = entity->GetComponent<GPUModelRefComponent>();
-                    if (!ref || ref->IsAutomaticallyNormalized())
-                        world->RenderData().GetOrCreateMaterialRuntimeSlot(entity->GetEntityID()).program_dirty = true;
-                }
-                if (!EnsurePrimitiveModelTemplate(entity))
-                {
-                    state.any_material_work = true;
-                    state.any_pending_resources = true;
-                    state.failed_template_preparations.Add(entity);
-                }
+                const auto *ref = entity->GetComponent<GPUModelRefComponent>();
+                if (!ref || ref->IsAutomaticallyNormalized())
+                    world->RenderData().GetOrCreateMaterialRuntimeSlot(entity->GetEntityID()).program_dirty = true;
+            }
+            if (!EnsurePrimitiveModelTemplate(entity))
+            {
+                state.any_material_work = true;
+                state.any_pending_resources = true;
+                state.failed_template_preparations.Add(entity);
             }
             if (is_batch_carrier)
                 continue;
