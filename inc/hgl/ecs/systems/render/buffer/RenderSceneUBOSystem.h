@@ -1,6 +1,7 @@
 #pragma once
 
 #include<hgl/ecs/systems/render/RenderSystem.h>
+#include<hgl/ecs/render/vulkan/SystemExtension.h>
 #include<hgl/type/UnorderedMap.h>
 #include<hgl/type/String.h>
 #include<cstdint>
@@ -33,7 +34,7 @@ namespace hgl::ecs
      *   2. 材质化注册：纹理 bindless handle 登记（RegisterTextureResource，被
      *      RenderCollectSystem 消费）。
      */
-    class RenderSceneUBOSystem : public RenderSystem
+    class RenderSceneUBOSystem : public RenderSystem, public IVulkanRenderCommandSystem
     {
     private:
 
@@ -59,7 +60,7 @@ namespace hgl::ecs
         void CommitViewportUBO();
 
         void Update(float deltaTime) override;
-        void Render(::hgl::render::vulkan::RenderCmdBuffer *cmd, float deltaTime) override;
+        void RenderCommand(::hgl::render::vulkan::RenderCmdBuffer *cmd, float deltaTime) override;
 
         /**
          * 便利版本：向 ::hgl::render::vulkan::BindlessTextureManager 注册纹理并预注册 pool 映射。

@@ -11,6 +11,7 @@
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/support/instance/InstanceRenderPipeline.h>
 #include<hgl/ecs/systems/render/RenderSystem.h>
+#include<hgl/ecs/render/vulkan/SystemExtension.h>
 #include<hgl/ecs/components/CameraControlMode.h>
 #include<hgl/render/vulkan/CommandBuffer.h>
 #include<hgl/scene/module/TextureManager.h>
@@ -39,7 +40,7 @@ namespace
 {
     // 验收用：在指定帧的录制动命令缓冲上注入一次必需用途失败，
     // 验证该帧不提交、无泄漏持有且后续帧恢复正常；未设置环境变量时不注册。
-    class BillboardUseFailureInjectionSystem final : public RenderSystem
+    class BillboardUseFailureInjectionSystem final : public RenderSystem, public IVulkanRenderCommandSystem
     {
         const uint32_t *frame_counter = nullptr;
         uint32_t target_frame = 0u;
@@ -54,7 +55,7 @@ namespace
             SetExecutionPhase(ExecutionPhase::RenderDrawSubmit);
         }
 
-        void Render(hgl::render::vulkan::RenderCmdBuffer *cmd, float /*delta_time*/) override
+        void RenderCommand(hgl::render::vulkan::RenderCmdBuffer *cmd, float /*delta_time*/) override
         {
             if (!cmd || injected || !frame_counter)
                 return;

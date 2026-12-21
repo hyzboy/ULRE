@@ -2,6 +2,7 @@
 
 #include <hgl/ecs/systems/render/RenderSystem.h>
 #include <hgl/ecs/support/pipeline/RenderPipelineBase.h>
+#include <hgl/ecs/render/vulkan/SystemExtension.h>
 
 namespace hgl::ecs
 {
@@ -139,7 +140,7 @@ namespace hgl::ecs
      * RenderPipelineDrawSystem - RenderDrawSubmit phase
      * Records GPU draw commands for all batches
      */
-    class RenderPipelineDrawSystem : public RenderPipelineSystem
+    class RenderPipelineDrawSystem : public RenderPipelineSystem, public IVulkanRenderCommandSystem
     {
     public:
         explicit RenderPipelineDrawSystem(const std::string& name = "RenderPipelineDrawSystem")
@@ -149,8 +150,7 @@ namespace hgl::ecs
         /// 覆盖交换链颜色后保留辅助显示层。
         void RenderOverlayReplay(hgl::render::vulkan::RenderCmdBuffer *cmd, float dt = 0.0f);
 
-    protected:
-        void Render(hgl::render::vulkan::RenderCmdBuffer* cmd, float dt) override final;
+        void RenderCommand(hgl::render::vulkan::RenderCmdBuffer* cmd, float dt) override final;
 
     private:
         virtual void OnRender(RenderPipelineBase* pipeline, hgl::render::vulkan::RenderCmdBuffer* cmd) = 0;

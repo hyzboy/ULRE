@@ -6,8 +6,6 @@
 #include<typeindex>
 #include<memory>
 
-namespace hgl::render::vulkan { class RenderCmdBuffer; }
-
 namespace hgl
 {
     namespace ecs
@@ -90,9 +88,6 @@ namespace hgl
 
             /// Update the system (called once per frame)
             virtual void Update(float deltaTime) {}
-
-            /// Render hook (optional). Default no-op.
-            virtual void Render(::hgl::render::vulkan::RenderCmdBuffer *, float /*deltaTime*/ ) {}
 
             void SetEnabled(bool value) { enabled = value; }
             bool IsEnabled() const { return enabled; }

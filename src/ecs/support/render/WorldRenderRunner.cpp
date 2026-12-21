@@ -1,4 +1,5 @@
 #include <hgl/ecs/support/render/WorldRenderRunner.h>
+#include <hgl/ecs/render/vulkan/SystemExtension.h>
 #include <hgl/ecs/support/render/ShadowPassUse.h>
 #include <hgl/ecs/core/render/RenderItem.h>
 #include <hgl/ecs/core/render/MaterialBatch.h>
@@ -2949,7 +2950,7 @@ namespace hgl::ecs
                     if(entry.system.get()==override_system && override_fn)
                         override_fn(entry.system.get(),current_render_cmd,deltaTime,override_user_data);
                     else
-                        entry.system->Render(current_render_cmd, deltaTime);
+                        InvokeVulkanRenderCommand(entry.system.get(), current_render_cmd, deltaTime);
                 }
 
                 AnsiString name = entry.system->GetName();
@@ -2969,7 +2970,7 @@ namespace hgl::ecs
                 if(entry.system.get()==override_system && override_fn)
                     override_fn(entry.system.get(),current_render_cmd,deltaTime,override_user_data);
                 else
-                    entry.system->Render(current_render_cmd, deltaTime);
+                    InvokeVulkanRenderCommand(entry.system.get(), current_render_cmd, deltaTime);
             }
 
             if(HasManagedGraphicsRecordFailure())

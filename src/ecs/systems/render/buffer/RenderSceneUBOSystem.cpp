@@ -277,7 +277,7 @@ namespace hgl::ecs
         SyncBindingsForCurrentCommand();
     }
 
-    void RenderSceneUBOSystem::Render(::hgl::render::vulkan::RenderCmdBuffer *cmd, float /*deltaTime*/)
+    void RenderSceneUBOSystem::RenderCommand(::hgl::render::vulkan::RenderCmdBuffer *cmd, float /*deltaTime*/)
     {
         // Critical for RenderDrawOnly path: Update() is not called there.
         SyncBindingsForCurrentCommand();
