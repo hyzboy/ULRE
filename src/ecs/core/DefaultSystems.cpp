@@ -290,7 +290,8 @@ namespace hgl::ecs
         EnsureSystem<ecs::RenderSceneUBOSystem>(ctx);
         EnsureSystem<ecs::ViewUBOCommitSystem>(ctx);
 #if ULRE_ENABLE_PROFILING
-        EnsureSystem<ecs::ProfOverlaySystem>(ctx);
+        if (auto overlay = EnsureSystem<ecs::ProfOverlaySystem>(ctx))
+            overlay->SetProfileFrameStore(&ctx->Runner().GetProfileFrameStore());
 #endif
 #if ULRE_ENABLE_DEBUG_VIEW
         EnsureSystem<ecs::ViewModeSystem>(ctx);

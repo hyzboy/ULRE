@@ -993,4 +993,23 @@ uint32_t GpuQueryProfiler::GetHistorySnapshot(FrameMetric *snapshots,uint32_t ma
     return count;
 }
 
+bool GpuQueryProfiler::GetFrameByKey(const uint64_t session,const uint64_t frame,FrameMetric &snapshot)const
+{
+    if(session==0 || frame==0)
+        return false;
+
+    hgl::MutexLock lock(&history_mutex);
+    const uint32_t oldest=(history_head+kHistoryFrames-history_count)%kHistoryFrames;
+    for(uint32_t i=0;i<history_count;++i)
+    {
+        const FrameMetric &candidate=history[(oldest+i)%kHistoryFrames];
+        if(candidate.profile_session==session && candidate.profile_frame==frame)
+        {
+            snapshot=candidate;
+            return true;
+        }
+    }
+    return false;
+}
+
 }//namespace hgl::vk

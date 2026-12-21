@@ -12,6 +12,8 @@
 #include<hgl/log/Logger.h>
 #include<hgl/type/Smart.h>
 #include<hgl/type/ValueArray.h>
+#include<hgl/core/ProfileFrameStore.h>
+#include<hgl/core/ProfilePolicy.h>
 
 using namespace hgl;
 using namespace hgl::app;
@@ -19,6 +21,7 @@ using namespace hgl::ecs;
 using namespace hgl::scene;
 using namespace hgl::world;
 using namespace hgl::vk;
+namespace hp = hgl::profile;
 
 namespace hgl::ecs
 {
@@ -53,6 +56,15 @@ namespace
 int main(int argc, char **argv)
 {
     hgl::logger::InitLogger(OS_TEXT("TestProfileF7Fixture"));
+    hp::ProfilePolicy fixture_policy;
+    fixture_policy.level = hp::ProfileLevel::Detailed;
+    fixture_policy.budget.max_cpu_spans_per_frame = 4096;
+    fixture_policy.budget.max_gpu_spans_per_frame = 256;
+    fixture_policy.budget.max_values_per_frame = 4096;
+    fixture_policy.budget.max_pending_frames = 4;
+    fixture_policy.budget.max_history_frames = 16;
+    if (hp::ProfileControl::IsCompiled())
+        hp::ProfileControl::SetPolicy(fixture_policy);
     const bool use_composite = argc > 1 && AnsiString(argv[1]) == "composite";
     const AnsiString workload = argc > 2 ? AnsiString(argv[2]) : AnsiString();
     const bool stable_workload = workload == "stable";
@@ -131,6 +143,22 @@ int main(int argc, char **argv)
                    "fixture renders published merged mesh") && ok;
         if (use_composite)
             ok = Check(stats.dirty == false, "composite fixture converged") && ok;
+
+        if (hp::ProfileControl::IsCompiled())
+        {
+            const hp::ProfileFrameStore &store = world->Runner().GetProfileFrameStore();
+            hp::FrameSnapshot snapshot{};
+            const bool have_frame = store.HistoryCount() > 0 &&
+                store.GetHistorySnapshot(store.HistoryCount() - 1, snapshot);
+            const bool cpu_published = snapshot.source_status[static_cast<uint32>(hp::ProfileSource::Cpu)].state ==
+                                       hp::SampleState::Complete &&
+                snapshot.source_data[static_cast<uint32>(hp::ProfileSource::Cpu)].spans.GetCount() > 0;
+            const hp::SampleState gpu_state =
+                snapshot.source_status[static_cast<uint32>(hp::ProfileSource::Gpu)].state;
+            ok = Check(have_frame && snapshot.key.IsValid() && cpu_published &&
+                       gpu_state != hp::SampleState::NotExecuted,
+                       "managed frame publishes CPU and GPU sources under one key") && ok;
+        }
 
         if (ok && (stable_workload || rebuild_workload || reuse_workload || flight_workload))
         {

@@ -14,6 +14,7 @@
 #include <hgl/type/ValueArray.h>
 #include <hgl/vk/VkFwd.h>
 #include <hgl/core/ProfileFrameCoordinator.h>
+#include <hgl/core/ProfileFrameStore.h>
 #include <hgl/ecs/support/render/RenderProfileRuntime.h>
 
 namespace hgl
@@ -89,6 +90,11 @@ namespace hgl::ecs
         profile::ProfileFrameCoordinator profile_coordinator;
         profile::FrameKey active_profile_frame_key;
         profile::RenderProfileRuntime profile_runtime;
+        profile::ProfileFrameStore profile_store;
+        ValueArray<profile::FrameKey> pending_profile_gpu_keys;
+        profile::ProfilePolicy active_profile_policy;
+        void PublishGpuProfileFrames();
+        void PublishCpuProfileFrame(const profile::FrameKey &key);
         /// Per nesting level record-closure failure flag. Once set, the frame
         /// is aborted instead of submitting a partially recorded command buffer.
         ValueArray<uint8_t> managed_record_failure_stack_;
@@ -133,6 +139,8 @@ namespace hgl::ecs
         uint64_t GetRenderDiagnosticWorldID() const { return render_diagnostic_world_id; }
         /// P3：本帧捕获代次（独立 ShadowCull 等嵌套作用域复用同一 epoch 关联）。
         uint64_t GetCaptureEpochID() const { return capture_epoch_id; }
+        profile::ProfileFrameStore &GetProfileFrameStore() { return profile_store; }
+        const profile::ProfileFrameStore &GetProfileFrameStore() const { return profile_store; }
         const ObserverViewSnapshot &GetObserverViewSnapshot() const { return observer_view_snapshot_; }
         bool WasObserverViewportChanged() const { return observer_snapshot_viewport_changed_; }
         uint64_t GetOuterFrameEpoch() const { return outer_frame_epoch_; }

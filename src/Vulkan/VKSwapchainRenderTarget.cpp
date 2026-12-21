@@ -949,7 +949,10 @@ bool SwapchainRenderTarget::Submit(const SemaphoreSubmit *extra_waits,const uint
     if(GpuQueryProfiler *gp=GpuQueryProfiler::GetActive())
     {
         gp->SetSubmitQueue(slot.queue);
-        gp->FrameSubmitted(slot.queue,submission_token);
+        // An outer managed frame owns an explicit logical key and seals it after the
+        // target submit returns. Standalone swapchain users keep the legacy boundary.
+        if(!gp->HasPendingLogicalFrame())
+            gp->FrameSubmitted(slot.queue,submission_token);
     }
 #endif
 

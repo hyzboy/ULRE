@@ -421,8 +421,11 @@ static nlohmann::json MakeProfileMergedFrameJSON(const profile::ProfileMergedFra
                          {"domain",span.context.domain==profile::SpanDomain::GPU?"gpu":"cpu"},
                          {"module_id",span.context.module_id},{"stage_id",span.context.stage_id},
                          {"system",span.context.system},{"view",span.context.view},
+                         {"pass_instance",span.context.pass_instance},
                          {"element_type",span.context.element_type},
                          {"element_instance",span.context.element_instance},
+                         {"correlation",span.context.correlation},
+                         {"lane",span.context.lane},
                          {"status",MakeProfileStatusJSON(span.status)}});
     }
 
@@ -431,7 +434,16 @@ static nlohmann::json MakeProfileMergedFrameJSON(const profile::ProfileMergedFra
     {
         const profile::ProfileValue &value=frame.values[i];
         values.push_back({{"metric",value.metric},{"value",value.value},
-                          {"sequence",value.sequence},{"status",MakeProfileStatusJSON(value.status)}});
+                          {"sequence",value.sequence},
+                          {"module_id",value.context.module_id},
+                          {"stage_id",value.context.stage_id},
+                          {"system",value.context.system},{"view",value.context.view},
+                          {"pass_instance",value.context.pass_instance},
+                          {"element_type",value.context.element_type},
+                          {"element_instance",value.context.element_instance},
+                          {"correlation",value.context.correlation},
+                          {"lane",value.context.lane},
+                          {"status",MakeProfileStatusJSON(value.status)}});
     }
 
     nlohmann::json aggregates=nlohmann::json::array();
@@ -500,7 +512,7 @@ static nlohmann::json MakeProfileFrameJSON(const debug_bridge::Request &request)
 
     return nlohmann::json{{"schema","ulre.profile.frame"},{"schema_version",1},
                           {"valid",true},
-                          {"dictionary",{{"version",1},{"metrics",dictionary_metrics}}},
+                          {"dictionary",{{"version",snapshot.policy.dictionary_version},{"metrics",dictionary_metrics}}},
                           {"key",{{"session",snapshot.key.session},{"frame",snapshot.key.frame}}},
                           {"source",{{"world",snapshot.source.world},
                                      {"world_frame",snapshot.source.world_frame},

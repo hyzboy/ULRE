@@ -165,6 +165,7 @@ public: // 生命周期（单活动实例：一个渲染设备一份）
     bool BeginLogicalFrame(uint64_t session, uint64_t frame);
     bool SealLogicalFrame(Queue *queue, const GpuSubmissionToken &token, bool has_submission = true);
     bool AbortLogicalFrame();
+    bool HasPendingLogicalFrame() const { return pending_logical_key; }
 
     struct GpuScopeHandle
     {
@@ -211,6 +212,7 @@ public: // 结果读取
     const FrameMetric *GetLatestFrame()const;
     bool GetLatestFrameSnapshot(FrameMetric &snapshot)const;
     uint32_t GetHistorySnapshot(FrameMetric *snapshots,uint32_t max_count)const;
+    bool GetFrameByKey(uint64_t session,uint64_t frame,FrameMetric &snapshot)const;
 
 public: // 回收状态观测与提交队列接入（物理槽退休的完成证据来源）
     /// 接入提交帧的队列：物理查询槽退休以该队列上「本次提交凭据」的非阻塞完成为证据。

@@ -17,6 +17,13 @@
 #include <hgl/ecs/support/storage/CameraInfoStorage.h>
 #include <hgl/ecs/support/storage/FrameProfiler.h>
 #include <hgl/core/ProfileFrameCoordinator.h>
+#include <hgl/core/ProfileMerge.h>
+#if ULRE_ENABLE_PROFILING
+#include <hgl/vk/VKQueryProfiler.h>
+#endif
+#if ULRE_ENABLE_DEBUG_BRIDGE
+#include <hgl/vk/DebugBridgeServer.h>
+#endif
 #include <hgl/ecs/support/pipeline/PrimitiveState.h>
 #include <hgl/ecs/components/GeometryData.h>
 #include <hgl/ecs/components/GPUModelRefComponent.h>
@@ -427,11 +434,103 @@ namespace hgl::ecs
         : context(ctx)
         , render_diagnostic_world_id(NextRenderDiagnosticWorldID())
     {
+#if ULRE_ENABLE_DEBUG_BRIDGE
+        vk::SetDebugBridgeProfileFrameStore(&profile_store);
+#endif
     }
 
     WorldRenderRunner::~WorldRenderRunner()
     {
+#if ULRE_ENABLE_DEBUG_BRIDGE
+        vk::SetDebugBridgeProfileFrameStore(nullptr);
+#endif
         Shutdown();
+    }
+
+    void WorldRenderRunner::PublishCpuProfileFrame(const profile::FrameKey &key)
+    {
+        if (!key.IsValid() || !profile_runtime.Recorder().IsSealed() ||
+            !(profile_runtime.Recorder().Key() == key))
+            return;
+
+        const profile::ProfileFrameRecorder *lanes[1] = { &profile_runtime.Recorder() };
+        const int span_count = profile_runtime.Recorder().GetSpanCount();
+        const int value_count = profile_runtime.Recorder().GetValueCount();
+        profile::ProfileMergedFrame merged;
+        if (profile::MergeProfileLanes(profile::Builtin().registry, lanes, 1, merged,
+                                       span_count > 0 ? span_count : 1,
+                                       value_count > 0 ? value_count : 1))
+        {
+            merged.key = key;
+            profile::SampleStatus status = merged.status;
+            if (status.state == profile::SampleState::Complete &&
+                (profile_runtime.Recorder().Unfinished() > 0))
+                status = { profile::SampleState::Partial, profile::SampleReason::InvalidTiming };
+            profile_store.Publish(key, profile::ProfileSource::Cpu, merged, status, 1);
+        }
+        profile_store.Seal(key);
+    }
+
+    void WorldRenderRunner::PublishGpuProfileFrames()
+    {
+#if ULRE_ENABLE_PROFILING
+        vk::GpuQueryProfiler *gpu = vk::GpuQueryProfiler::GetActive();
+        if (!gpu)
+            return;
+
+        gpu->Collect();
+        for (int i = pending_profile_gpu_keys.GetCount() - 1; i >= 0; --i)
+        {
+            const profile::FrameKey key = pending_profile_gpu_keys[i];
+            vk::GpuQueryProfiler::FrameMetric metric{};
+            if (!gpu->GetFrameByKey(key.session, key.frame, metric))
+                continue;
+
+            profile::ProfileMergedFrame published;
+            published.key = key;
+            profile::SampleStatus status{profile::SampleState::Complete, profile::SampleReason::None};
+            const profile::MetricID pass_metric =
+                static_cast<profile::MetricID>(profile::RenderProfileMetric::PassExecute) + 1;
+            if (metric.partial)
+            {
+                status = metric.pass_count > 0
+                    ? profile::SampleStatus{profile::SampleState::Partial, profile::SampleReason::Unavailable}
+                    : profile::SampleStatus{profile::SampleState::Dropped, profile::SampleReason::Unavailable};
+            }
+            uint64_t total_ns = 0;
+            for (uint32_t p = 0; p < metric.pass_count; ++p)
+            {
+                const vk::GpuQueryProfiler::PassMetric &pass = metric.passes[p];
+                if (!(pass.gpu_ms >= 0.0))
+                    continue;
+                const uint64_t ns = static_cast<uint64_t>(pass.gpu_ms * 1.0e6 + 0.5);
+                profile::ProfileSpan span;
+                span.context.frame = key;
+                span.context.span = p + 1;
+                span.context.domain = profile::SpanDomain::GPU;
+                span.context.pass_instance = p;
+                span.context.element_type = 0;
+                span.metric = pass_metric;
+                span.begin_ns = 0;
+                span.end_ns = ns;
+                span.status = { profile::SampleState::Complete, profile::SampleReason::None };
+                published.spans.Add(span);
+                total_ns += ns;
+            }
+            profile::ProfileAggregate aggregate;
+            aggregate.metric = pass_metric;
+            aggregate.value = total_ns;
+            aggregate.status = status;
+            aggregate.contributors = metric.pass_count;
+            published.aggregates.Add(aggregate);
+            published.status = status;
+            profile_store.Publish(key, profile::ProfileSource::Gpu, published, status, 1);
+            pending_profile_gpu_keys.DeleteSwap(i);
+        }
+        // Bound metadata retained for frames whose GPU result never became available.
+        while (pending_profile_gpu_keys.GetCount() > 64)
+            pending_profile_gpu_keys.Delete(0, 1);
+#endif
     }
 
     void WorldRenderRunner::SetScenePipelineMode(ScenePipelineMode mode)
@@ -555,6 +654,7 @@ namespace hgl::ecs
 
     void WorldRenderRunner::Shutdown()
     {
+        pending_profile_gpu_keys.Clear();
         ClearFrameCache();
         ClearMaterialBatches();
         render_core = nullptr;
@@ -896,14 +996,24 @@ namespace hgl::ecs
         {
             profile::ProfileFrameCoordinator *coordinator = nullptr;
             profile::RenderProfileRuntime *runtime = nullptr;
+            profile::ProfileFrameStore *store = nullptr;
             profile::FrameKey key;
             bool keep = false;
+#if ULRE_ENABLE_PROFILING
+            vk::GpuQueryProfiler *gpu = nullptr;
+#endif
             ~ProfileBeginAbortGuard()
             {
                 if (!keep)
                 {
+#if ULRE_ENABLE_PROFILING
+                    if (gpu && gpu->HasPendingLogicalFrame())
+                        gpu->AbortLogicalFrame();
+#endif
                     if (runtime)
                         runtime->AbortFrame();
+                    if (store && key.IsValid())
+                        store->Abort(key);
                     if (coordinator && key.IsValid())
                         coordinator->Abort(key);
                 }
@@ -911,6 +1021,7 @@ namespace hgl::ecs
         } profile_begin_guard;
         if (entering_outer)
         {
+            PublishGpuProfileFrames();
             if (active_profile_frame_key.IsValid())
                 profile_coordinator.Abort(active_profile_frame_key);
             profile::FrameSource source;
@@ -919,7 +1030,24 @@ namespace hgl::ecs
             begin_profile_key = profile_coordinator.BeginFrame(source);
             active_profile_frame_key = begin_profile_key;
             if (begin_profile_key.IsValid())
-                profile_runtime.BeginFrame(begin_profile_key, profile_coordinator.CurrentPolicy());
+            {
+                active_profile_policy = profile_coordinator.CurrentPolicy();
+                if (profile_runtime.BeginFrame(begin_profile_key, active_profile_policy))
+                {
+                    profile_store.Begin(begin_profile_key, source, active_profile_policy);
+                    profile_begin_guard.store = &profile_store;
+#if ULRE_ENABLE_PROFILING
+                    vk::GpuQueryProfiler *gpu = vk::GpuQueryProfiler::GetActive();
+                    if (gpu)
+                    {
+                        if (gpu->HasPendingLogicalFrame())
+                            gpu->AbortLogicalFrame();
+                        gpu->BeginLogicalFrame(begin_profile_key.session, begin_profile_key.frame);
+                        profile_begin_guard.gpu = gpu;
+                    }
+#endif
+                }
+            }
             profile_begin_guard.coordinator = &profile_coordinator;
             profile_begin_guard.runtime = &profile_runtime;
             profile_begin_guard.key = begin_profile_key;
@@ -1033,17 +1161,38 @@ namespace hgl::ecs
             active_profile_frame_key = {};
         struct ProfileEndSealGuard
         {
+            WorldRenderRunner *owner = nullptr;
             profile::ProfileFrameCoordinator *coordinator = nullptr;
             profile::RenderProfileRuntime *runtime = nullptr;
             profile::FrameKey key;
             ~ProfileEndSealGuard()
             {
+                const bool was_active = runtime && runtime->IsActive() &&
+                                        runtime->Recorder().Key() == key;
                 if (runtime)
                     runtime->SealFrame();
+                if (owner && was_active && key.IsValid())
+                {
+                    owner->PublishCpuProfileFrame(key);
+                    owner->pending_profile_gpu_keys.Add(key);
+                }
                 if (coordinator && key.IsValid())
                     coordinator->Seal(key);
             }
-        } profile_end_guard{&profile_coordinator, leaving_outer ? &profile_runtime : nullptr, end_profile_key};
+        } profile_end_guard{leaving_outer ? this : nullptr, &profile_coordinator,
+                             leaving_outer ? &profile_runtime : nullptr, end_profile_key};
+#if ULRE_ENABLE_PROFILING
+        vk::GpuQueryProfiler *gpu_profile_frame = leaving_outer ? vk::GpuQueryProfiler::GetActive() : nullptr;
+        struct GpuLogicalFrameGuard
+        {
+            vk::GpuQueryProfiler *gpu = nullptr;
+            ~GpuLogicalFrameGuard()
+            {
+                if (gpu && gpu->HasPendingLogicalFrame())
+                    gpu->AbortLogicalFrame();
+            }
+        } gpu_logical_guard{gpu_profile_frame};
+#endif
         const bool record_closure_failed = HasManagedGraphicsRecordFailure();
 
         if (!render_core)
@@ -1146,6 +1295,21 @@ namespace hgl::ecs
 #endif
             }
         }
+
+#if ULRE_ENABLE_PROFILING
+        if (gpu_profile_frame && gpu_profile_frame->HasPendingLogicalFrame())
+        {
+            vk::IRenderTarget *submitted_target = context->Environment().GetRenderTarget();
+            const bool has_submission = queue_submit == vk::SyncSubmitStatus::Submitted &&
+                                        submitted_target &&
+                                        submitted_target->GetLastQueueSubmission().IsValid();
+            if (has_submission)
+                gpu_profile_frame->SealLogicalFrame(submitted_target->GetQueue(),
+                                                    submitted_target->GetLastQueueSubmission(), true);
+            else
+                gpu_profile_frame->AbortLogicalFrame();
+        }
+#endif
 
         // R5-d 引入的帧末退休推进（提交之后）。S1 起它只推进不依赖运行期水印的部分
         // （无池资源的记录即时完成；带池资源的记录保持 pin，等关闭静默点）。
@@ -2214,6 +2378,7 @@ namespace hgl::ecs
         const uint64_t probe_down_begin = (probe_t0 != 0) ? PrepassTimingNow() : 0;
         if (ok)
             rt->WaitFence();
+        PublishGpuProfileFrames();
         if (probe_down_begin != 0)
             probe_down_ns = PrepassTimingNow() - probe_down_begin;
 
