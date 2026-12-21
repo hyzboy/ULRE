@@ -9,7 +9,7 @@
 #include<hgl/render/vulkan/VKSubmissionTracker.h>
 #include<hgl/render/vulkan/VKSubmissionFaults.h>
 #include<hgl/render/vulkan/VKDeviceClose.h>
-#include<hgl/render/contracts/AssetAdmissionGate.h>
+#include<hgl/core/AssetAdmissionGate.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/Logger.h>
 #include<hgl/type/String.h>
@@ -2464,10 +2464,10 @@ constexpr int kGateRefusalRounds=2000;
 
 class GateRefusalWorker:public hgl::Thread
 {
-    ::hgl::render::AssetAdmissionGate &gate_ref;
+    ::hgl::AssetAdmissionGate &gate_ref;
 
 public:
-    explicit GateRefusalWorker(::hgl::render::AssetAdmissionGate &g):gate_ref(g) {}
+    explicit GateRefusalWorker(::hgl::AssetAdmissionGate &g):gate_ref(g) {}
 
     bool Execute() override
     {
@@ -2478,10 +2478,10 @@ public:
     }
 };
 
-/* 24：::hgl::render::AssetAdmissionGate —— 幂等关闸、分桶计数、刷屏抑制。rc 451-458 */
+/* 24：::hgl::AssetAdmissionGate —— 幂等关闸、分桶计数、刷屏抑制。rc 451-458 */
 static int ScenarioAdmissionGate()
 {
-    ::hgl::render::AssetAdmissionGate gate;
+    ::hgl::AssetAdmissionGate gate;
 
     if(!Check(gate.AreAdmissionsOpen()&&gate.IsGPURetireOpen(),"新闸门默认全开（独立使用行为不变）"))
         return 451;
@@ -2542,7 +2542,7 @@ static int ScenarioAdmissionGate()
 
     // 修1.2：字段已原子化 —— 并发记账一次都不能丢，闸位读出来也不能是撕裂值。
     {
-        ::hgl::render::AssetAdmissionGate shared;
+        ::hgl::AssetAdmissionGate shared;
         shared.CloseAdmissions(false);
 
         GateRefusalWorker w0(shared), w1(shared), w2(shared), w3(shared);

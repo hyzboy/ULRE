@@ -57,7 +57,7 @@ Vulkan ──(Debug Bridge 开启)──> ECS.Core
 
 | 目标 | 地址/职责 | 主要直接依赖 |
 |---|---|---|
-| `ULRE.Render.Contracts` | `inc/hgl/render/contracts`，namespace `hgl::render`；共享 GPU/资产准入、`ViewportInfo` 等后端无关契约；`EntityID` 已归 `inc/hgl/core/EntityID.h`（`hgl::EntityID`） | 无（INTERFACE） |
+| `ULRE.Render.Contracts` | `inc/hgl/render/contracts`，namespace `hgl::render`；共享 `ViewportInfo` 等渲染数据契约；`EntityID` 归 `inc/hgl/core/EntityID.h`（`hgl::EntityID`），`AssetAdmissionGate` 归 `inc/hgl/core/AssetAdmissionGate.h`（`hgl::AssetAdmissionGate`）资源生命周期层 | 无（INTERFACE） |
 | `ULRE.Render.Vulkan` | `inc/hgl/render/vulkan`、`src/Render/Vulkan`，namespace `hgl::render::vulkan`；纯 Vulkan 后端 | Vulkan、`ULRE.Debug`、`ULRE.Render.Contracts`、`ULRE.Render.Vulkan.UseEvidenceCore`、`ULRE.ShaderMaterialData` |
 | `ULRE.Render.DebugBridge` | `inc/hgl/render/diagnostics`、`src/Render/DebugBridge`；面向 ECS 的可选诊断桥 | `ULRE.Render.Vulkan`、`ULRE.ECS.Core`、`ULRE.Debug`、`ULRE.ShaderMaterialData`、nlohmann_json、CMUtil |
 | `ULRE.Scene.Core` | `inc/hgl/scene` 基础部分；不依赖渲染后端 | `ULRE.Render.Contracts`、`ULRE.ShaderMaterialData`、CMCore、CMMath、`ULRE.Debug`、`ULRE.MeshOptimizer` |

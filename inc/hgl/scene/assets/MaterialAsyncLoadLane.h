@@ -62,7 +62,7 @@
  */
 
 #include <hgl/scene/assets/MaterialAsyncCompile.h>
-#include <hgl/render/contracts/AssetAdmissionGate.h>
+#include <hgl/core/AssetAdmissionGate.h>
 #include <hgl/type/String.h>
 
 namespace hgl::scene
@@ -89,7 +89,7 @@ namespace hgl::mtl
      * @note 车道自建的任务池线程数默认为 2：配方 / 数据块都是小文件，
      *       线程多了只是在磁盘队列上互相打转。
      */
-    class MaterialAsyncLoadLane : public ::hgl::render::AssetAdmissionGate
+    class MaterialAsyncLoadLane : public ::hgl::AssetAdmissionGate
     {
         NO_COPY_NO_MOVE(MaterialAsyncLoadLane)
 

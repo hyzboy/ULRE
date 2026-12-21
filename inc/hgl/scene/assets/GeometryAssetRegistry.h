@@ -4,7 +4,7 @@
 
 #include <hgl/scene/assets/GeometryAsset.h>
 #include <hgl/scene/assets/GeometryRetirement.h>
-#include <hgl/render/contracts/AssetAdmissionGate.h>
+#include <hgl/core/AssetAdmissionGate.h>
 #include <hgl/core/GenerationalSlotMap.h>
 #include <hgl/core/ResourceBorrow.h>
 #include <hgl/core/ResourceDomain.h>
@@ -51,7 +51,7 @@ namespace hgl::scene
      * 退休记录持有 `Geometry*` 与其全部池资源清单；池资源归还完之前，对象与记录都留在表里
      * （R4-c 把它换成按 GPU 证据分步推进的泵）。
      */
-    class GeometryAssetRegistry : public ::hgl::render::AssetAdmissionGate
+    class GeometryAssetRegistry : public ::hgl::AssetAdmissionGate
     {
     private:
 

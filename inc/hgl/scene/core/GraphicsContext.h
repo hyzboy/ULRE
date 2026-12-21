@@ -23,7 +23,7 @@
  */
 
 #include <hgl/render/vulkan/Device.h>
-#include <hgl/render/contracts/AssetAdmissionGate.h>
+#include <hgl/core/AssetAdmissionGate.h>
 #include <hgl/core/ResourceDependencyGraph.h>
 #include <hgl/mtl/MaterialRecipeRegistry.h>
 #include <hgl/type/UnorderedMap.h>
@@ -105,7 +105,7 @@ namespace hgl::scene
      * - 顺序契约：上下文必须先于设备消亡（`Close()` 内注销贡献者）。若在贡献者
      *   仍注册时析构设备，设备析构审计会记 Error（见 `~Device`）。
      */
-    class GraphicsContext : public ::hgl::render::AssetAdmissionGate, public ::hgl::render::vulkan::IDeviceCloseContributor
+    class GraphicsContext : public ::hgl::AssetAdmissionGate, public ::hgl::render::vulkan::IDeviceCloseContributor
     {
     private:
         ::hgl::render::vulkan::Device *device = nullptr;

@@ -35,7 +35,7 @@
 #include <hgl/asset/AssetURI.h>
 #include <hgl/core/AssetDomainFacade.h>
 #include <hgl/scene/assets/MaterialDataBlockAsset.h>
-#include <hgl/render/contracts/AssetAdmissionGate.h>
+#include <hgl/core/AssetAdmissionGate.h>
 #include <hgl/core/GenerationalSlotMap.h>
 #include <hgl/core/ResourceBorrow.h>
 #include <hgl/core/ResourceDependencyGraph.h>
@@ -51,7 +51,7 @@ namespace hgl::scene
 
 namespace hgl::mtl
 {
-    class MaterialDataBlockRegistry : public ::hgl::render::AssetAdmissionGate
+    class MaterialDataBlockRegistry : public ::hgl::AssetAdmissionGate
     {
         ManagedArray<MaterialDataBlockAsset> blocks;
 

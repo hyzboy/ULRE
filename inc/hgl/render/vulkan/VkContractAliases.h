@@ -16,11 +16,11 @@
 #include<hgl/render/contracts/EnvironmentProfile.h>
 #include<hgl/render/contracts/ShaderBufferContract.h>
 #include<hgl/render/contracts/ViewportInfo.h>
-#include<hgl/render/contracts/AssetAdmissionGate.h>
+#include<hgl/core/AssetAdmissionGate.h>
 
 namespace hgl::render::vulkan
 {
-    using hgl::render::AssetAdmissionGate;
+    using hgl::AssetAdmissionGate;
     using hgl::render::DESCRIPTOR_SET_TYPE_COUNT;
     using hgl::render::DescriptorSetType;
     using hgl::render::EnvProfileID;

@@ -1749,7 +1749,7 @@ namespace
     {
         AnsiString gate_hdr, reg_hdr, registry_src;
 
-        if(!ReadSource(OS_TEXT("inc/hgl/render/contracts/AssetAdmissionGate.h"),gate_hdr)
+        if(!ReadSource(OS_TEXT("inc/hgl/core/AssetAdmissionGate.h"),gate_hdr)
            || !ReadSource(OS_TEXT("inc/hgl/scene/assets/GeometryAssetRegistry.h"),reg_hdr)
            || !ReadSource(OS_TEXT("src/Scene/assets/GeometryAssetRegistry.cpp"),registry_src))
         {

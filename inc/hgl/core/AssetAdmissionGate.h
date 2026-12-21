@@ -32,7 +32,7 @@
 #include <hgl/sync/Atomic.h>
 #include <hgl/type/String.h>
 
-namespace hgl::render{
+namespace hgl{
 
 /**
  * 混入式闸门：由各资源树（注册表 / 异步加载通道 / 纹理管理器）持有。
@@ -144,4 +144,4 @@ protected:
     hgl::atom_uint32  refused_retirements_ {0};
 };
 
-}//namespace hgl::render
+}//namespace hgl

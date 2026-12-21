@@ -18,7 +18,7 @@
  *   ReleaseRun/回收）与「只前进不回退、pin 路径保留记账、记账不动代数」同样走契约。
  */
 
-#include <hgl/render/contracts/AssetAdmissionGate.h>
+#include <hgl/core/AssetAdmissionGate.h>
 #include <hgl/scene/module/GlobalSSBOBufferRegistry.h>
 #include <hgl/scene/module/GraphModuleManager.h>
 #include <hgl/ecs/support/storage/InstanceCustomDataRowTable.h>
@@ -399,7 +399,7 @@ namespace
      */
     bool TestRetirePinFailClosed()
     {
-        ::hgl::render::AssetAdmissionGate gate;
+        ::hgl::AssetAdmissionGate gate;
         ActiveRowPool pool;
 
         // 没挂闸门 = 行为与引入本特性之前完全一致（材质/纹理池不受影响）。
@@ -467,7 +467,7 @@ namespace
             return false;
 
         // 未建池：有限阈值同样整段拒绝（先做原子校验），且不留下 pin/拒绝账。
-        ::hgl::render::AssetAdmissionGate gate;
+        ::hgl::AssetAdmissionGate gate;
         ActiveRowPool pool;
 
         gate.CloseAdmissions(false);

@@ -3,7 +3,7 @@
 #include <hgl/CoreType.h>
 #include <hgl/type/String.h>
 #include <hgl/type/ValueArray.h>
-#include <hgl/render/contracts/AssetAdmissionGate.h>
+#include <hgl/core/AssetAdmissionGate.h>
 
 #include <climits>
 #include <cstdint>
