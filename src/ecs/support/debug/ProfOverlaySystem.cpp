@@ -53,6 +53,21 @@ namespace hgl::ecs
             if (off < 0) return 0;
             return off > 200 ? 200 : off;
         }
+
+        const char *SampleStateName(profile::SampleState state)
+        {
+            switch (state)
+            {
+                case profile::SampleState::Pending: return "PENDING";
+                case profile::SampleState::Complete: return "COMPLETE";
+                case profile::SampleState::Partial: return "PARTIAL";
+                case profile::SampleState::Unsupported: return "UNSUPPORTED";
+                case profile::SampleState::Dropped: return "DROPPED";
+                case profile::SampleState::Error: return "ERROR";
+                case profile::SampleState::NotExecuted: return "NOT_RUN";
+                default: return "UNKNOWN";
+            }
+        }
     }//anonymous
 
     ProfOverlaySystem::ProfOverlaySystem()
@@ -183,6 +198,16 @@ namespace hgl::ecs
             f1_prev    = f1;
         }
 
+        if (unified_store)
+        {
+            profile::FrameSnapshot snapshot;
+            while (unified_cursor.Poll(snapshot))
+            {
+                unified_latest = snapshot;
+                unified_has_frame = true;
+            }
+        }
+
         if (!active)
         {
             if (!s_channel && !f1_pressed)
@@ -245,6 +270,17 @@ namespace hgl::ecs
 
         FrameProfiler::Reset();
         window_t0 = GetUptimeUs();
+    }
+
+    void ProfOverlaySystem::SetProfileFrameStore(const profile::ProfileFrameStore * store)
+    {
+        if (unified_store == store)
+            return;
+        unified_store = store;
+        unified_cursor.SetSource(store);
+        unified_has_frame = false;
+        if (visible && active)
+            Rebuild(0);
     }
 
     void ProfOverlaySystem::Disable()
@@ -442,6 +478,97 @@ namespace hgl::ecs
 
             off = ClampOff(off);
             PutLine(n++, c_white.packUnorm4x8(), buf, off);
+        }
+
+        // ── UNIFIED：统一帧存储独立游标视图（不消费/清空他人窗口）────────────
+        if (unified_store)
+        {
+            len = snprintf(buf, sizeof(buf), "== UNIFIED cursor (independent) ==");
+            PutLine(n++, c_title.packUnorm4x8(), buf, len);
+
+            if (!unified_has_frame)
+            {
+                len = snprintf(buf, sizeof(buf), "waiting for sealed frame; delivered=%llu gaps=%llu",
+                               static_cast<unsigned long long>(unified_cursor.Delivered()),
+                               static_cast<unsigned long long>(unified_cursor.Gaps()));
+                PutLine(n++, c_gray.packUnorm4x8(), buf, len);
+            }
+            else
+            {
+                const profile::FrameSnapshot &snap = unified_latest;
+                uint32 present = 0;
+                for (uint32 i = 0; i < profile::kProfileSourceCount; ++i)
+                {
+                    if (snap.source_status[i].state != profile::SampleState::NotExecuted)
+                        ++present;
+                }
+                const double coverage = static_cast<double>(present) * 100.0
+                                      / static_cast<double>(profile::kProfileSourceCount);
+                len = snprintf(buf, sizeof(buf),
+                               "serial %llu rev %llu overall %s cov %.0f%% CPU %s GPU %s",
+                               static_cast<unsigned long long>(snap.serial),
+                               static_cast<unsigned long long>(snap.revision),
+                               SampleStateName(snap.overall.state), coverage,
+                               SampleStateName(snap.source_status[static_cast<uint32>(profile::ProfileSource::Cpu)].state),
+                               SampleStateName(snap.source_status[static_cast<uint32>(profile::ProfileSource::Gpu)].state));
+                PutLine(n++, c_cyan.packUnorm4x8(), buf, len);
+
+                uint64 inclusive_ns = 0;
+                uint64 exclusive_ns = 0;
+                uint64 cpu_spans = 0;
+                uint64 gpu_spans = 0;
+                const profile::ProfileMergedFrame *cpu =
+                    &snap.source_data[static_cast<uint32>(profile::ProfileSource::Cpu)];
+                for (int s = 0; s < cpu->spans.GetCount(); ++s)
+                {
+                    const profile::ProfileSpan &span = cpu->spans[s];
+                    if (span.open || span.end_ns < span.begin_ns)
+                        continue;
+                    const uint64 duration = span.end_ns - span.begin_ns;
+                    inclusive_ns += duration;
+                    if (span.context.domain == profile::SpanDomain::GPU)
+                        ++gpu_spans;
+                    else
+                        ++cpu_spans;
+                    uint64 child_sum = 0;
+                    for (int c = 0; c < cpu->spans.GetCount(); ++c)
+                    {
+                        const profile::ProfileSpan &child = cpu->spans[c];
+                        if (child.context.parent == span.context.span && !child.open
+                         && child.end_ns >= child.begin_ns)
+                            child_sum += child.end_ns - child.begin_ns;
+                    }
+                    exclusive_ns += duration > child_sum ? duration - child_sum : 0;
+                }
+                for (uint32 i = 0; i < profile::kProfileSourceCount; ++i)
+                {
+                    const profile::ProfileMergedFrame &frame = snap.source_data[i];
+                    for (int s = 0; s < frame.spans.GetCount(); ++s)
+                    {
+                        const profile::ProfileSpan &span = frame.spans[s];
+                        if (i == static_cast<uint32>(profile::ProfileSource::Cpu))
+                            continue;
+                        if (!span.open && span.end_ns >= span.begin_ns)
+                        {
+                            inclusive_ns += span.end_ns - span.begin_ns;
+                            ++gpu_spans;
+                        }
+                    }
+                }
+                len = snprintf(buf, sizeof(buf),
+                               "spans cpu %llu gpu %llu | incl %8.3f excl %8.3f ms",
+                               static_cast<unsigned long long>(cpu_spans),
+                               static_cast<unsigned long long>(gpu_spans),
+                               static_cast<double>(inclusive_ns) * 1e-6,
+                               static_cast<double>(exclusive_ns) * 1e-6);
+                PutLine(n++, c_white.packUnorm4x8(), buf, len);
+
+                len = snprintf(buf, sizeof(buf), "values %d aggregates %d | delivered %llu gaps %llu",
+                               cpu->values.GetCount(), cpu->aggregates.GetCount(),
+                               static_cast<unsigned long long>(unified_cursor.Delivered()),
+                               static_cast<unsigned long long>(unified_cursor.Gaps()));
+                PutLine(n++, c_gray.packUnorm4x8(), buf, len);
+            }
         }
 
         // ── SCENE：参与自适应图构建的渲染组 ───────────────────────────────────

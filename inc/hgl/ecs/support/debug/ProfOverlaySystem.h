@@ -1,6 +1,7 @@
 #pragma once
 
 #include<hgl/ecs/systems/render/RenderSystem.h>
+#include<hgl/core/ProfileFrameReader.h>
 #include<hgl/type/String.h>
 #include<hgl/scene/font/FontSource.h>
 
@@ -84,6 +85,10 @@ namespace hgl
             bool   f1_prev = false;                    ///< 上一帧 F1 电平
             bool   visible = true;                     ///< F1 切换的显示开关
             bool   disabled = false;                   ///< Disable() 强制停用（自检像素对拍用）
+            const profile::ProfileFrameStore * unified_store = nullptr;
+            profile::ProfileReadCursor unified_cursor;
+            profile::FrameSnapshot unified_latest;
+            bool unified_has_frame = false;
 
         public:
             ProfOverlaySystem();
@@ -94,6 +99,9 @@ namespace hgl
             /// 外部强制停用（像素摘要自检等要求干净回缓存的场景）：
             /// 覆盖层永不建立、永不显示，F1 也不再生效；已激活时再调用会立即清屏。
             void Disable();
+
+            /// 绑定统一帧存储；覆盖层只用自己的只读游标，不消费或清空其他消费者窗口。
+            void SetProfileFrameStore(const profile::ProfileFrameStore * store);
 
         private:
             /// 懒初始化：检查 Text 组、加载字体、建行池。失败返回 false。

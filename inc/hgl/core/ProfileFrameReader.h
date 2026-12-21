@@ -18,6 +18,16 @@ namespace hgl::profile
         ProfileReadCursor(const ProfileReadCursor &) = delete;
         ProfileReadCursor &operator=(const ProfileReadCursor &) = delete;
 
+        void SetSource(const ProfileFrameStore *source)
+        {
+            if (store == source)
+                return;
+            store = source;
+            last_serial = 0;
+            delivered = 0;
+            gaps = 0;
+        }
+
         // Returns true when a newer history frame was copied. A gap means evicted frames
         // between the previous cursor position and the returned frame were lost.
         bool Poll(FrameSnapshot &out)
