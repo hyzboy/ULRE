@@ -153,6 +153,36 @@ namespace
         }
     }
 
+    const char *DecisionStateName(const uint32_t state)
+    {
+        switch (static_cast<scene::ModelBatchDecisionState>(state))
+        {
+        case scene::ModelBatchDecisionState::Model: return "Model";
+        case scene::ModelBatchDecisionState::Crossfade: return "Crossfade";
+        case scene::ModelBatchDecisionState::Impostor: return "Impostor";
+        case scene::ModelBatchDecisionState::Hidden: return "Hidden";
+        case scene::ModelBatchDecisionState::Rejected: return "Rejected";
+        default: return "Unknown";
+        }
+    }
+
+    const char *DecisionReasonName(const uint32_t reason)
+    {
+        switch (reason)
+        {
+        case 0u: return "None";
+        case 1u: return "Offscreen";
+        case 2u: return "BoundsMissing";
+        case 3u: return "NonFiniteTransform";
+        case 4u: return "RatioInvalid";
+        case 5u: return "LayerNotReady";
+        case 6u: return "UnsupportedTransform";
+        case 7u: return "OutsideDomain";
+        case 8u: return "ProxyRowFailed";
+        default: return "Other";
+        }
+    }
+
     const char *UploadStateName(const ModelBatchUploadState state)
     {
         switch (state)
@@ -256,6 +286,8 @@ private:
     uint64_t last_forest_capture_ = 0u;
     uint64_t last_forest_attempts_ = 0u;
     bool forest_stats_seen_ = false;
+    scene::ModelBatchDecision forest_decisions_[64]{};
+    uint32_t forest_decision_count_ = 0u;
 
     AutoDelete<ECSContext> stream_context_;
     TextureStreamingSystem *texture_stream_ = nullptr;
@@ -527,6 +559,7 @@ private:
         last_forest_capture_ = 0u;
         last_forest_attempts_ = 0u;
         forest_stats_seen_ = false;
+        forest_decision_count_ = 0u;
         if (!forest_baked_)
             ecs_context_->Runner().SetImpostorDemandLiveEnabled(true);
         ecs_context_->Spatial().SetEntityVisible(model_entity_id_, false);
@@ -542,6 +575,7 @@ private:
     {
         if (!forest_mode_ || !forest_batch_created_ || !ecs_context_)
             return;
+        const uint32_t forest_frame = example_frame_seen + 1u;
         ModelBatchBuildSystem *batch_system =
             ecs_context_->GetSystem<ModelBatchBuildSystem>().get();
         if (!batch_system)
@@ -592,7 +626,7 @@ private:
                 }
             }
 
-            if ((example_frame_seen % 10u) == 0u)
+            if ((forest_frame % 10u) == 0u)
             {
                 GPUCullSystem *cull = ecs_context_->GetSystem<GPUCullSystem>().get();
                 ModelBatchOutputReservation reservation{};
@@ -610,6 +644,9 @@ private:
                     if (cull->ReadbackModelBatchDecisionRange(
                             0u, 0u, reservation.decision_offset, forest_count_, decisions))
                     {
+                        std::memcpy(forest_decisions_, decisions,
+                                    size_t(forest_count_) * sizeof(forest_decisions_[0]));
+                        forest_decision_count_ = forest_count_;
                         model_count = 0u;
                         impostor_count = 0u;
                         fallback_count = 0u;
@@ -655,7 +692,7 @@ private:
          || inflight_captures != last_forest_inflight_
          || capture_invocations != last_forest_capture_
          || capture_attempts != last_forest_attempts_;
-        const bool periodic = (example_frame_seen % 30u) == 0u;
+        const bool periodic = (forest_frame % 30u) == 0u;
         if (!changed && !periodic)
             return;
 
@@ -672,13 +709,24 @@ private:
         last_forest_capture_ = capture_invocations;
         last_forest_attempts_ = capture_attempts;
         GLogInfo(u8"[ImpostorShowcase] 森林统计 frame=%u source=%s state=%s demand=%u ready=%u missing=%u capture=%llu attempts=%llu inflight=%u model=%u proxy=%u fallback=%u hidden=%u total=%u template=%u",
-                 example_frame_seen, forest_baked_ ? "baked" : "ondemand",
+                 forest_frame, forest_baked_ ? "baked" : "ondemand",
                  UploadStateName(upload_state),
                  demand_views, ready_views, missing_views,
                  static_cast<unsigned long long>(capture_invocations),
                  static_cast<unsigned long long>(capture_attempts),
                  inflight_captures, model_count, impostor_count, fallback_count, hidden_count,
                  forest_count_, forest_template_id_);
+        if (!forest_baked_ && forest_decision_count_ > 0u)
+        {
+            for (uint32_t i = 0u; i < forest_decision_count_; ++i)
+            {
+                const scene::ModelBatchDecision &d = forest_decisions_[i];
+                GLogInfo(u8"[ImpostorShowcase] 森林可见列表 frame=%u index=%u state=%s reason=%s ratio=%.3f layer=%u ideal_layer=%u weight_q9=%u",
+                         forest_frame, i,
+                         DecisionStateName(d.state), DecisionReasonName(d.reason),
+                         d.screen_ratio, d.primary_layer, d.reserved, d.weight_q9);
+            }
+        }
     }
 
     void BuildSpecFromEnv()
