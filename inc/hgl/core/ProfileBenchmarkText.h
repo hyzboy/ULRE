@@ -92,6 +92,20 @@ namespace hgl::profile
             line += AnsiString::numberOf(static_cast<uint64_t>(sample.wall_ns));
             line += " ";
             line += AnsiString::numberOf(static_cast<uint32_t>(sample.status.state));
+            if (sample.telemetry_present)
+            {
+                const uint64_t telemetry[] = {
+                    sample.cpu_ns, sample.gpu_ns, sample.memory_bytes, sample.peak_memory_bytes,
+                    sample.build_ns, sample.register_use_ns, sample.record_ns, sample.retire_ns,
+                    sample.tx_refs_active, sample.use_active_slots, sample.index_registers,
+                    sample.index_queries, sample.index_forgets, sample.shared_use_requests
+                };
+                for (uint64_t value : telemetry)
+                {
+                    line += " ";
+                    line += AnsiString::numberOf(value);
+                }
+            }
             return WriteLine(line);
         }
 

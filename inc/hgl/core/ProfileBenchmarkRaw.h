@@ -13,6 +13,18 @@ namespace hgl::profile
         uint64_t cpu_ns = 0;
         uint64_t gpu_ns = 0;
         uint64_t memory_bytes = 0;
+        uint64_t peak_memory_bytes = 0;
+        uint64_t build_ns = 0;
+        uint64_t register_use_ns = 0;
+        uint64_t record_ns = 0;
+        uint64_t retire_ns = 0;
+        uint64_t use_active_slots = 0;
+        uint64_t tx_refs_active = 0;
+        uint64_t index_registers = 0;
+        uint64_t index_queries = 0;
+        uint64_t index_forgets = 0;
+        uint64_t shared_use_requests = 0;
+        bool telemetry_present = false;
         SampleStatus status;
         uint64_t source_revision = 0;
     };

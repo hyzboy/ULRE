@@ -38,6 +38,7 @@ namespace hgl::profile
         uint32_t max_failed_blocks = 0;
         uint64_t max_segment_ns = 0;
         uint64_t cancelled_flag = 0;
+        bool require_telemetry = false; ///< F7 正式采集要求每帧完整 CPU/GPU/内存/用途/事务/索引/共享遥测
     };
 
     enum class BenchmarkSegmentStatus : uint8_t
