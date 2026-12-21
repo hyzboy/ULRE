@@ -140,12 +140,24 @@ public: // 生命周期（单活动实例：一个渲染设备一份）
     bool IsTimestampSupported()const{return timestamp_valid_bits!=0 && timestamp_period_ns>0.0;}
     bool HasHostQueryReset()const{return host_query_reset;}
     bool HasPipelineStatistics()const{return pipeline_statistics_supported;}
-    bool IsScopeSupported()const{return scope_pool!=VK_NULL_HANDLE && IsTimestampSupported();}
+    bool IsScopeSupported()const{return IsScopePoolAvailable() && IsTimestampSupported();}
     uint32_t GetScopeCapacity()const{return kMaxScopesPerFrame;}
 
     /// Reserves/resets this frame slot's timestamp scope partition before recording inner scopes.
     /// Must be called outside an active render scope; returns false if the slot/partition is unavailable.
     bool BeginScopeRecording(VkCommandBuffer cb);
+
+    struct GpuScopeHandle
+    {
+        uint64_t generation = 0;
+        uint32_t slot = 0;
+        uint32_t scope = 0;
+        bool IsValid() const { return generation != 0 && scope < kMaxScopesPerFrame; }
+    };
+
+    /// Records an inner timestamp pair. It never resets queries and never creates pipeline statistics.
+    GpuScopeHandle BeginGpuScope(VkCommandBuffer cb, uint32_t metric_id, uint64_t correlation = 0);
+    bool EndGpuScope(const GpuScopeHandle &handle, VkCommandBuffer cb);
     uint64_t GetSubmittedFrameCount()const{return frame_counter;}
     const char *GetDeviceName()const{return device_name;}
 
@@ -209,9 +221,22 @@ protected:
         bool has_stats = false;
     };
 
+    struct ScopeSlot
+    {
+        uint64 generation = 0;
+        uint32_t metric_id = 0;
+        uint64_t correlation = 0;
+        VkCommandBuffer cmd_buf = VK_NULL_HANDLE;
+        GpuSubmissionToken submit_token{};
+        Queue *submit_queue = nullptr;
+        bool recording = false;
+    };
+
     struct FrameSlot
     {
         uint64_t frame_id   = 0;
+        uint32_t scope_count = 0;
+        ScopeSlot scopes[kMaxScopesPerFrame];
         uint32_t pass_count = 0;
         GpuSubmissionToken submit_token{};///<本次提交的不可变凭据（完成证据的身份判据）
         Queue *submit_queue = nullptr;
@@ -237,6 +262,9 @@ protected:
     virtual bool IsSubmissionComplete(Queue *queue,const GpuSubmissionToken &token,uint64_t generation);
     virtual void CmdBeginPassQueries(VkCommandBuffer cb,PassSlot &ps);
     virtual void CmdEndPassQueries(VkCommandBuffer cb,PassSlot &ps);
+    virtual bool IsScopePoolAvailable()const{return scope_pool!=VK_NULL_HANDLE;}
+    virtual void CmdResetScopeQueries(VkCommandBuffer cb,uint32_t first,uint32_t count);
+    virtual void CmdWriteScopeTimestamp(VkCommandBuffer cb,uint32_t query,bool end);
 
 private:
     bool InitPools(Device *device);         ///<创建 QueryPool；false=整体不可用

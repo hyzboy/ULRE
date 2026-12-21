@@ -73,6 +73,8 @@ GpuQueryProfiler::GpuQueryProfiler()
 {
     for(uint32_t i=0;i<StatCount;i++) stats_result_map[i]=0xFFFFFFFFu;
     timestamp_period_ns = 1.0;
+    timestamp_valid_bits = 64;
+    host_query_reset = true;
     enabled = true;
 }
 
@@ -280,6 +282,17 @@ void GpuQueryProfiler::DestroyActive()
 
 // ── 录制钩子 ───────────────────────────────────────────────────────────────
 
+void GpuQueryProfiler::CmdResetScopeQueries(VkCommandBuffer cb,uint32_t first,uint32_t count)
+{
+    vkCmdResetQueryPool(cb, scope_pool, first, count);
+}
+
+void GpuQueryProfiler::CmdWriteScopeTimestamp(VkCommandBuffer cb,uint32_t query,bool end)
+{
+    vkCmdWriteTimestamp(cb, end ? VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT : VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                        scope_pool, query + (end ? 1u : 0u));
+}
+
 bool GpuQueryProfiler::BeginScopeRecording(VkCommandBuffer cb)
 {
     if (!cb || !enabled || !IsScopeSupported() || !SlotWritable(write_slot))
@@ -287,9 +300,54 @@ bool GpuQueryProfiler::BeginScopeRecording(VkCommandBuffer cb)
     const QueryResetRange range = ScopeResetRange(write_slot);
     if (!range.IsValid())
         return false;
-    vkCmdResetQueryPool(cb, scope_pool, range.first, range.count);
+    CmdResetScopeQueries(cb, range.first, range.count);
+    FrameSlot &fs = slots[write_slot];
+    for (uint32_t i = 0; i < kMaxScopesPerFrame; ++i)
+    {
+        fs.scopes[i] = ScopeSlot{};
+    }
+    fs.scope_count = 0;
     scope_reset_cmd = cb;
     ++scope_generation;
+    return true;
+}
+
+GpuQueryProfiler::GpuScopeHandle GpuQueryProfiler::BeginGpuScope(VkCommandBuffer cb, uint32_t metric_id,
+                                                                 uint64_t correlation)
+{
+    GpuScopeHandle invalid;
+    if (!cb || !enabled || !IsScopeSupported() || !SlotWritable(write_slot) ||
+        scope_reset_cmd != cb || scope_generation == 0)
+        return invalid;
+    FrameSlot &fs = slots[write_slot];
+    if (fs.scope_count >= kMaxScopesPerFrame)
+        return invalid;
+    const uint32_t scope = fs.scope_count;
+    const uint32_t query = ScopeTimestampIndex(write_slot, scope);
+    CmdWriteScopeTimestamp(cb, query, false);
+    ScopeSlot &slot = fs.scopes[scope];
+    slot.generation = scope_generation;
+    slot.metric_id = metric_id;
+    slot.correlation = correlation;
+    slot.cmd_buf = cb;
+    slot.recording = true;
+    fs.scope_count++;
+    return {scope_generation, write_slot, scope};
+}
+
+bool GpuQueryProfiler::EndGpuScope(const GpuScopeHandle &handle, VkCommandBuffer cb)
+{
+    if (!handle.IsValid() || !cb || !enabled || !IsScopeSupported() || handle.slot != write_slot ||
+        handle.generation != scope_generation || !SlotWritable(write_slot))
+        return false;
+    FrameSlot &fs = slots[write_slot];
+    if (handle.scope >= fs.scope_count)
+        return false;
+    ScopeSlot &slot = fs.scopes[handle.scope];
+    if (!slot.recording || slot.cmd_buf != cb || slot.generation != handle.generation)
+        return false;
+    CmdWriteScopeTimestamp(cb, ScopeTimestampIndex(write_slot, handle.scope), true);
+    slot.recording = false;
     return true;
 }
 
@@ -429,6 +487,7 @@ void GpuQueryProfiler::FrameSubmitted(Queue *queue,const GpuSubmissionToken &tok
     fs.submitted = true;
     fifo_count++;
 
+    scope_reset_cmd = VK_NULL_HANDLE;
     write_slot = (write_slot+1)%kFrameSlots;
 }
 
@@ -660,7 +719,12 @@ void GpuQueryProfiler::Collect()
         fs.submitted  = false;
         fs.in_fifo    = false;
         if(!fs.awaiting_retirement)
+        {
             fs.pass_count = 0;
+            fs.scope_count = 0;
+            for (uint32_t i = 0; i < kMaxScopesPerFrame; ++i)
+                fs.scopes[i] = ScopeSlot{};
+        }
         fs.collect_attempts = 0;
         for(uint32_t i=0;i<kMaxPassesPerFrame;i++)
             fs.passes[i].recording = false;
@@ -685,6 +749,9 @@ void GpuQueryProfiler::ReclaimRetired()
         fs.submitted = false;
         fs.in_fifo = false;
         fs.pass_count = 0;
+        fs.scope_count = 0;
+        for (uint32_t p = 0; p < kMaxScopesPerFrame; ++p)
+            fs.scopes[p] = ScopeSlot{};
         fs.collect_attempts = 0;
         for(uint32_t p=0;p<kMaxPassesPerFrame;p++)
             fs.passes[p].recording = false;
