@@ -6,6 +6,7 @@
 #include <hgl/render/vulkan/ResourceIdentity.h>
 #include <hgl/render/vulkan/VKFrameSubmission.h>
 #include <hgl/render/vulkan/VkContractAliases.h>
+#include <hgl/render/vulkan/VK.h>
 
 namespace hgl::render::vulkan
 {

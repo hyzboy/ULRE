@@ -1,10 +1,7 @@
 #pragma once
 
-#include<hgl/mtl/MtlIncludes.h>
-
 #include<hgl/CoreType.h>
 #include<hgl/type/EnumUtil.h>
-#include<hgl/type/String.h>
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // DebugViewMode — 引擎内嵌调试视图通道

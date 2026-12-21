@@ -13,13 +13,7 @@
 #include<hgl/render/contracts/ShaderBufferContract.h>
 #include<hgl/render/contracts/ViewportInfo.h>
 
-namespace hgl::scene
-{
-    struct MaterialDataBlockSpec;
-}
-
 namespace hgl::mtl
 {
     using namespace ::hgl::math;
-    using ::hgl::scene::MaterialDataBlockSpec;
 }
