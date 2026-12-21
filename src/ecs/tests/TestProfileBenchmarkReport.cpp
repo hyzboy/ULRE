@@ -30,7 +30,21 @@ namespace
     {
         BenchmarkReport r;
         r.run_id = 9;
+        r.environment.build = "Release";
+        r.environment.device = "local-device";
+        r.environment.driver = "local-driver";
+        r.environment.width = 1920;
+        r.environment.height = 1080;
+        r.environment.frame_rate_limit = 0;
+        r.environment.random_seed = 20261221;
+        r.environment.profile.level = ProfileLevel::Benchmark;
+        r.environment.profile.budget.max_cpu_spans_per_frame = 256;
+        r.environment.profile.budget.max_gpu_spans_per_frame = 64;
+        r.environment.profile.budget.max_values_per_frame = 256;
+        r.environment.profile.budget.max_pending_frames = 4;
+        r.environment.profile.budget.max_history_frames = 8;
         r.scenario.name = "stable";
+        r.scenario.frames_per_segment = 300;
         r.protocol.abba_blocks = 15;
         r.raw_stream_path = "out/raw.jsonl";
         r.raw_sample_count = 72000;
@@ -85,5 +99,14 @@ int main()
     incomplete.raw_stream_complete = false;
     ok &= Check(WriteBenchmarkReport(incomplete, sink) == BenchmarkReportWriteStatus::IncompleteRawStream,
                 "incomplete raw stream cannot produce a successful report");
+    BenchmarkReport under_sampled = report;
+    under_sampled.raw_sample_count = 1000;
+    ok &= Check(WriteBenchmarkReport(under_sampled, sink) == BenchmarkReportWriteStatus::InvalidSchema &&
+                !VerifyBenchmarkReport(under_sampled, reason),
+                "report must contain the complete sample count required by its protocol");
+    BenchmarkReport missing_env = report;
+    missing_env.environment.device.Clear();
+    ok &= Check(!VerifyBenchmarkReport(missing_env, reason),
+                "report without frozen device identity is rejected");
     return ok ? 0 : 1;
 }

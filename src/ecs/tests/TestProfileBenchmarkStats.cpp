@@ -53,5 +53,8 @@ int main()
     ok &= Check(!invalid.valid && invalid.reason == "invalid-sample" &&
                 !SummarizeBenchmark(ManagedArray<BenchmarkRound>{}).valid,
                 "negative samples and empty round sets fail explicitly");
+    ok &= Check(BenchmarkTCritical95(31) > 2.0 && BenchmarkTCritical95(31) < 2.1 &&
+                BenchmarkTCritical95(100) > 1.96 && BenchmarkTCritical95(100) < 2.01,
+                "Student-t critical values stay above the normal limit for df > 30");
     return ok ? 0 : 1;
 }

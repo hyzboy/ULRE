@@ -17,6 +17,7 @@ namespace
         uint32_t prepares = 0, runs = 0, drains = 0, teardowns = 0;
         uint32_t warmups = 0, samples = 0;
         uint32_t fail_at = 0;
+        uint32_t second_fail_at = 0;
 
         bool Prepare(const BenchmarkEnvironment &, const BenchmarkScenario &,
                      const BenchmarkVariant &) override
@@ -32,7 +33,7 @@ namespace
             warmups += warmup;
             samples += sample;
             out_frames = sample;
-            if (fail_at && runs == fail_at)
+            if ((fail_at && runs == fail_at) || (second_fail_at && runs == second_fail_at))
                 return BenchmarkSegmentStatus::Failed;
             return BenchmarkSegmentStatus::Complete;
         }
@@ -103,10 +104,37 @@ int main()
     failed.fail_at = 3;
     BenchmarkProtocol retry_policy = protocol;
     retry_policy.max_failed_blocks = 1;
+    BenchmarkSegment retry_segments[64];
     const BenchmarkRunResult failed_result =
-        RunBenchmarkABBA(failed, env, scenario, a, b, retry_policy);
-    ok &= Check(failed_result.completed_segments == 59 && failed_result.failed_segments == 1 &&
-                failed.drains == 60 && failed.teardowns == 60,
-                "failed segment is preserved and counted without leaking teardown");
+        RunBenchmarkABBA(failed, env, scenario, a, b, retry_policy, retry_segments, 64);
+    ok &= Check(failed_result.valid && failed_result.valid_blocks == 15 &&
+                failed_result.failed_blocks == 1 && failed_result.completed_segments == 63 &&
+                failed_result.failed_segments == 1 && failed_result.attempted_segments == 64 &&
+                failed.drains == 64 && failed.teardowns == 64,
+                "a failed block is preserved and replenished by a full ABBA block");
+    ok &= Check(retry_segments[2].status == BenchmarkSegmentStatus::Failed &&
+                retry_segments[2].block == 0 &&
+                retry_segments[3].status == BenchmarkSegmentStatus::Complete &&
+                retry_segments[4].block == 1 && retry_segments[63].block == 15,
+                "failed segment evidence is not overwritten by the retry block");
+    CountingDriver no_retry;
+    no_retry.fail_at = 3;
+    BenchmarkProtocol strict_protocol = protocol;
+    strict_protocol.max_failed_blocks = 0;
+    const BenchmarkRunResult strict_result =
+        RunBenchmarkABBA(no_retry, env, scenario, a, b, strict_protocol);
+    ok &= Check(!strict_result.valid && strict_result.reason == "segment-failed" &&
+                no_retry.teardowns == 3,
+                "zero failure allowance rejects a failed segment without sampling a retry");
+    CountingDriver two_failures;
+    two_failures.fail_at = 3;
+    two_failures.second_fail_at = 7;
+    BenchmarkProtocol one_retry = protocol;
+    one_retry.max_failed_blocks = 1;
+    const BenchmarkRunResult over_limit =
+        RunBenchmarkABBA(two_failures, env, scenario, a, b, one_retry);
+    ok &= Check(!over_limit.valid && over_limit.reason == "failed-blocks-exceeded" &&
+                over_limit.failed_blocks == 2 && over_limit.attempted_segments == 8,
+                "replenishment is bounded by the frozen failed-block limit");
     return ok ? 0 : 1;
 }

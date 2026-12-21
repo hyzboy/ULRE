@@ -93,7 +93,10 @@ namespace hgl::profile
             return 0.0;
         if (df <= 30)
             return table[df];
-        return 1.96; // conservative normal approximation beyond table
+        // Finite-sample upper tail bound: the normal limit is 1.96, while the
+        // Student-t critical value is slightly larger for moderate df. This
+        // correction stays above t(0.975, df) for all df > 30.
+        return 1.96 + (2.5 / static_cast<double>(df));
     }
 
     // Frames are used for the reported distribution; rounds are the independent unit for the

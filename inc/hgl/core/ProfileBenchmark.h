@@ -75,6 +75,10 @@ namespace hgl::profile
         uint32_t completed_segments = 0;
         uint32_t failed_segments = 0;
         uint32_t aborted_blocks = 0;
+        uint32_t attempted_segments = 0;
+        uint32_t valid_blocks = 0;
+        uint32_t failed_blocks = 0;
+        uint32_t truncated_segments = 0;
         AnsiString reason;
     };
 
@@ -97,20 +101,22 @@ namespace hgl::profile
             return result;
         }
         const BenchmarkVariant *order[4] = {&a, &b, &b, &a};
-        for (uint64_t block = 0; block < protocol.abba_blocks; ++block)
+        uint64_t block_attempt = 0;
+        while (result.valid_blocks < protocol.abba_blocks)
         {
+            bool block_complete = true;
             for (uint32_t ordinal = 0; ordinal < 4; ++ordinal)
             {
                 if (protocol.cancelled_flag != 0)
                 {
                     driver.Cancel();
-                    result.aborted_blocks = static_cast<uint32_t>(protocol.abba_blocks - block);
+                    result.aborted_blocks = protocol.abba_blocks - result.valid_blocks;
                     result.reason = "cancelled";
                     return result;
                 }
                 const BenchmarkVariant &variant = *order[ordinal];
                 BenchmarkSegment segment;
-                segment.block = block;
+                segment.block = block_attempt;
                 segment.segment = ordinal;
                 segment.variant = variant;
                 bool prepared = driver.Prepare(env, scenario, variant);
@@ -119,6 +125,7 @@ namespace hgl::profile
                     segment.status = BenchmarkSegmentStatus::Failed;
                     segment.sample_status = {SampleState::Error, SampleReason::BackendError};
                     ++result.failed_segments;
+                    block_complete = false;
                 }
                 else
                 {
@@ -140,23 +147,50 @@ namespace hgl::profile
                             SampleReason::BackendError};
                     }
                     if (segment.status != BenchmarkSegmentStatus::Complete)
+                    {
                         ++result.failed_segments;
+                        block_complete = false;
+                    }
                 }
                 driver.Drain(env, variant);
                 driver.Teardown(env, variant);
-                if (out_segments && result.completed_segments < max_segments)
-                    out_segments[result.completed_segments] = segment;
+
+                // Preserve every attempted segment, including failures, in attempt order.
+                if (out_segments && result.attempted_segments < max_segments)
+                    out_segments[result.attempted_segments] = segment;
+                else if (out_segments)
+                    ++result.truncated_segments;
+                ++result.attempted_segments;
                 if (segment.status == BenchmarkSegmentStatus::Complete)
                     ++result.completed_segments;
-                if (protocol.max_failed_blocks == 0 && result.failed_segments > 0)
+
+                if (!block_complete && protocol.max_failed_blocks == 0)
                 {
-                    result.aborted_blocks = static_cast<uint32_t>(protocol.abba_blocks - block - 1);
+                    result.aborted_blocks = protocol.abba_blocks - result.valid_blocks;
                     result.reason = "segment-failed";
                     return result;
                 }
             }
+
+            if (block_complete)
+            {
+                ++result.valid_blocks;
+            }
+            else
+            {
+                ++result.failed_blocks;
+                if (result.failed_blocks > protocol.max_failed_blocks)
+                {
+                    result.reason = "failed-blocks-exceeded";
+                    return result;
+                }
+                // A failed block is not usable evidence. Repeat the whole A,B,B,A block
+                // so the balanced design and the required number of valid samples remain intact.
+            }
+            ++block_attempt;
         }
-        result.valid = result.failed_segments <= protocol.max_failed_blocks;
+        result.valid = result.valid_blocks == protocol.abba_blocks &&
+                       result.failed_blocks <= protocol.max_failed_blocks;
         result.reason = result.valid ? "ok" : "failed-blocks-exceeded";
         return result;
     }
