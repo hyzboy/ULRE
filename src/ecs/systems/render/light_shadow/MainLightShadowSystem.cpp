@@ -1,4 +1,5 @@
 #include<hgl/ecs/systems/render/light_shadow/MainLightShadowSystem.h>
+#include<hgl/ecs/support/render/RenderProfileRuntime.h>
 #include<hgl/ecs/core/Context.h>
 #include<hgl/ecs/components/CameraComponent.h>
 #include<hgl/ecs/support/storage/CameraInfoStorage.h>
@@ -334,6 +335,14 @@ namespace hgl::ecs
 
     void MainLightShadowSystem::RenderMainLightShadowPass(CameraComponent *main_camera, float deltaTime)
     {
+        auto *profile_runtime = profile::RenderProfileRuntime::Current();
+        profile::SpanContext profile_context;
+        if (profile_runtime)
+            profile_context = profile_runtime->MakeContext(reinterpret_cast<uint64_t>(this), 0, 0,
+                static_cast<uint64_t>(profile::RenderProfileMetric::ElementRecord), 0);
+        profile::RenderProfileScope profile_scope(profile_runtime,
+            profile::RenderProfileMetric::ElementRecord, profile_context);
+
         // 批 1.3 C4：本 pass 目前不消费帧时间（形参按调用契约保留）——显式丢弃，
         // 与 TransformSystem.cpp 的 `(void)deltaTime;`、MaterialData.cpp 的 `(void)material_program;` 同一写法。
         (void)deltaTime;
@@ -880,6 +889,19 @@ namespace hgl::ecs
                                  req.load_depth ? 1 : 0);
                 }
             }
+        }
+        if (profile_runtime)
+        {
+            uint64 active_cascades = 0;
+            for (uint32_t c = 0; c < scene::kMaxShadowCascades; ++c)
+            {
+                if (IsCascadeEnabled(c))
+                    ++active_cascades;
+            }
+            profile_runtime->RecordCounter(profile::RenderProfileMetric::WorkInstances,
+                                           shadow_cascade_count, reinterpret_cast<uint64_t>(this));
+            profile_runtime->RecordCounter(profile::RenderProfileMetric::WorkItems,
+                                           active_cascades, reinterpret_cast<uint64_t>(this));
         }
     }
 }//namespace hgl::ecs
