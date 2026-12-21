@@ -50,6 +50,8 @@ P2 纯 CPU 验收覆盖：可控时钟下的嵌套/重叠独占时间、真实�
 
 P3 能力核对入口为 `inc\hgl\vk\VKQueryCapabilities.h`：`GpuQueryProfiler` 记录物理设备队列族的 `timestampValidBits`、`timestampPeriod`、host reset 与管线统计特性；不支持有效时间戳的队列不写入查询，时间差换算显式处理有限位回绕、零长度和单位溢出。实际启用的特性以 `VKDeviceCreator.cpp` 为准。
 
+P3 查询分区入口为 `VKQueryBudget.h`：Pass 与子范围使用独立帧槽分区，复位范围与时间戳索引经静态容量校验。`BeginScopeRecording` 在合法渲染作用域外一次性复位分区；`BeginGpuScope/EndGpuScope` 返回绑定槽位与录制代次的句柄，拒绝跨命令缓冲、重复结束和过期句柄；内部只写时间戳，不创建嵌套统计查询。提交钩子按命令缓冲绑定真实 `GpuSubmissionToken`；同一缓冲出现不同 token 时保留首个并标记冲突，阻止完成假证明。`CancelUnsubmittedRecording` 仅在没有任何已绑定 token 时回收录制范围；停采后已录制提交仍进入回收队列，未证明完成的槽继续隔离待退休。
+
 P5 逻辑帧入口为 `ProfileFrameCoordinator`（显式 Begin/Seal/Abort、单会话串行发号、世界/设备仅作归因）。`ProfileFrameStore` 分离 pending 与 history 预算、逐源保存状态与不可变值快照；最新修订拒绝重复和过期回填，缺失/未执行不以零值编码。读取方持有的是独立快照副本，历史淘汰不会使已有副本失效。
 
 P4 资源来源清单见[资源性能观测来源清单](profiling-resource-map.md)：已确认 `ResourceTelemetryLedger`、`ResourceUseIndex` 与用途集合的可读口径；BufferManager、池和平台内存的公共只读统计仍标为待补，禁止用估算值或零值替代。
