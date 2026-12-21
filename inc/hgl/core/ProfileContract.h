@@ -165,7 +165,7 @@ namespace hgl::profile
     enum class SampleReason : uint8
     {
         None, Capacity, Unavailable, UnsupportedSource, MissingSubmission,
-        Cancelled, InvalidTiming, BackendError, Overflow, Conflict
+        Cancelled, InvalidTiming, BackendError, Overflow, Conflict, Reset
     };
 
     struct SampleStatus
