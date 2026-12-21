@@ -64,6 +64,7 @@ GpuQueryProfiler::GpuQueryProfiler(Device *device)
 GpuQueryProfiler::~GpuQueryProfiler()
 {
     if(stats_pool) vkDestroyQueryPool(device,stats_pool,nullptr);
+    if(scope_pool) vkDestroyQueryPool(device,scope_pool,nullptr);
     if(ts_pool)    vkDestroyQueryPool(device,ts_pool,nullptr);
 }
 
@@ -180,7 +181,21 @@ bool GpuQueryProfiler::InitPools(Device *device_)
     }
 
     // 查询池新建后各查询处于“未初始化”态，必须先复位才能首次使用（VUID-00830）
-    vkResetQueryPool(device,ts_pool,0,kFrameSlots*kMaxPassesPerFrame*2);
+    vkResetQueryPool(device,ts_pool,0,static_cast<uint32_t>(kTotalPassQueries));
+
+    {
+        VkQueryPoolCreateInfo scope_ci{};
+        scope_ci.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
+        scope_ci.queryType = VK_QUERY_TYPE_TIMESTAMP;
+        scope_ci.queryCount = static_cast<uint32_t>(kTotalScopeQueries);
+        if (vkCreateQueryPool(device, &scope_ci, nullptr, &scope_pool) == VK_SUCCESS)
+            vkResetQueryPool(device, scope_pool, 0, static_cast<uint32_t>(kTotalScopeQueries));
+        else
+        {
+            scope_pool = VK_NULL_HANDLE;
+            LogInfoF("GpuQueryProfiler: scope timestamp QueryPool 创建失败，仅保留 Pass 时间戳");
+        }
+    }
 
     if(!device_->GetPhyDevice()->GetFeatures10().pipelineStatisticsQuery)
     {
@@ -264,6 +279,19 @@ void GpuQueryProfiler::DestroyActive()
 }
 
 // ── 录制钩子 ───────────────────────────────────────────────────────────────
+
+bool GpuQueryProfiler::BeginScopeRecording(VkCommandBuffer cb)
+{
+    if (!cb || !enabled || !IsScopeSupported() || !SlotWritable(write_slot))
+        return false;
+    const QueryResetRange range = ScopeResetRange(write_slot);
+    if (!range.IsValid())
+        return false;
+    vkCmdResetQueryPool(cb, scope_pool, range.first, range.count);
+    scope_reset_cmd = cb;
+    ++scope_generation;
+    return true;
+}
 
 void GpuQueryProfiler::PassBegin(VkCommandBuffer cb,const char *name,uint32_t width,uint32_t height)
 {

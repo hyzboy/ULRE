@@ -1167,6 +1167,7 @@ add_ulre_unit_test(TestProfileContract tests/TestProfileContract.cpp LIBS ULRE.D
 add_ulre_unit_test(TestProfileRecorder tests/TestProfileRecorder.cpp LIBS ULRE.Debug)
 add_ulre_unit_test(TestProfileMerge tests/TestProfileMerge.cpp LIBS ULRE.Debug)
 add_ulre_unit_test(TestQueryCapabilities tests/TestQueryCapabilities.cpp LIBS ULRE.Debug)
+add_ulre_unit_test(TestQueryBudget tests/TestQueryBudget.cpp LIBS ULRE.Debug)
 add_ulre_unit_test(TestProfileFrame tests/TestProfileFrame.cpp LIBS ULRE.Debug)
 add_ulre_unit_test(TestProfileStore tests/TestProfileStore.cpp LIBS ULRE.Debug)
 add_ulre_unit_test(TestProfileReader tests/TestProfileReader.cpp LIBS ULRE.Debug)
@@ -2636,6 +2637,9 @@ if(BUILD_TESTING)
 
     add_test(NAME TestQueryCapabilities COMMAND TestQueryCapabilities)
     set_tests_properties(TestQueryCapabilities PROPERTIES LABELS "profiling;fast" TIMEOUT 60)
+
+    add_test(NAME TestQueryBudget COMMAND TestQueryBudget)
+    set_tests_properties(TestQueryBudget PROPERTIES LABELS "profiling;fast" TIMEOUT 60)
 
     add_test(NAME TestProfileFrame COMMAND TestProfileFrame)
     set_tests_properties(TestProfileFrame PROPERTIES LABELS "profiling;fast" TIMEOUT 60)

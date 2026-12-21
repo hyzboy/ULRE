@@ -38,6 +38,7 @@
 #include<hgl/log/Log.h>
 #include<hgl/vk/VkContractAliases.h>
 #include<hgl/vk/VKQueryCapabilities.h>
+#include<hgl/vk/VKQueryBudget.h>
 
 namespace hgl::vk
 {
@@ -70,6 +71,7 @@ public:
     /// 帧槽环深度 / 单帧 pass 上限 / 历史保留帧数
     static const uint32_t kFrameSlots        = 8;
     static const uint32_t kMaxPassesPerFrame = 32;
+    static const uint32_t kMaxScopesPerFrame = 64;
     static const uint32_t kHistoryFrames     = 16;
 
     /// 单帧回收轮询上限（每次 Collect 对全部在飞槽各记一次尝试）。超限后强制回收可用子集并出队，
@@ -138,6 +140,12 @@ public: // 生命周期（单活动实例：一个渲染设备一份）
     bool IsTimestampSupported()const{return timestamp_valid_bits!=0 && timestamp_period_ns>0.0;}
     bool HasHostQueryReset()const{return host_query_reset;}
     bool HasPipelineStatistics()const{return pipeline_statistics_supported;}
+    bool IsScopeSupported()const{return scope_pool!=VK_NULL_HANDLE && IsTimestampSupported();}
+    uint32_t GetScopeCapacity()const{return kMaxScopesPerFrame;}
+
+    /// Reserves/resets this frame slot's timestamp scope partition before recording inner scopes.
+    /// Must be called outside an active render scope; returns false if the slot/partition is unavailable.
+    bool BeginScopeRecording(VkCommandBuffer cb);
     uint64_t GetSubmittedFrameCount()const{return frame_counter;}
     const char *GetDeviceName()const{return device_name;}
 
@@ -237,7 +245,10 @@ private:
 
     VkDevice    device = VK_NULL_HANDLE;
     VkQueryPool ts_pool = VK_NULL_HANDLE;
+    VkQueryPool scope_pool = VK_NULL_HANDLE;
     VkQueryPool stats_pool = VK_NULL_HANDLE;
+    VkCommandBuffer scope_reset_cmd = VK_NULL_HANDLE;
+    uint64_t scope_generation = 0;
 
     double timestamp_period_ns = 0.0;
     uint32_t timestamp_valid_bits = 0;
