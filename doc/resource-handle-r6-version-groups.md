@@ -68,20 +68,44 @@ F1 后的回归固定为：
 故障/并发验证全部通过，才允许在 F6 为 DynamicMesh 接入唯一受控试点。试点需在
 发布前选定模式，Proof 不足时保持逐项默认并记录阻塞，不得放宽标准。
 
-当前进度：F3 的管理侧核心（`ResourceVersionAuthority`：槽位代际身份、不可伪造
-凭据、成员封存、认证读取、关闭/收敛回收）与 F4 的发布/撤回/事务绑定/Secondary/
-重试回收核心已实现；DynamicMesh 的 `Version` 已改为 move-only，消除
-`*slot = version` 浅复制。F5 核心验证已加入 `TestResourceVersionGroup`
-（192 项通过）：多集合共享读取、非法写/成员独立访问拒绝、未提交/持有阻止回收、
-发布覆盖失败重试、关闭失败重试、索引登记失败回滚、并发登记与关闭线性化、
-旧代际凭据重放拒绝。**F6 DynamicMesh 生产接线、F7 端到端测量/回归与 F8 交付
-尚未实施；生产仍全部走逐项登记，未开放复合模式。**
+当前进度（R6-F 返工）：F3/F4 核心已按复核阻塞项返工，F5 状态、故障注入与并发
+验证均已通过；复合模式仍由隔离门保持不可选，F6 完整接线、受控启用及 CPU/GPU
+对照尚待完成。
+`ResourceVersionAuthority`
+现以全局唯一 Authority 身份绑定凭据，封存表按 Authority+版本代际判定所有权；
+成员封存、普通登记、发布、关闭与回收共用线性化门，普通成员身份、依赖项和直接
+索引/Secondary 入口不得绕过封存。版本凭据同时绑定签发域、使用集合实际绑定的
+`ResourceUseIndex` 与设备域；错误索引在发布、读取、关闭、回收和终态路径前拒绝。
+Authority 析构不再解封活跃版本；终态强制回收要求显式设备仲裁证明，并检查闭入、
+Forget 与索引结果，失败保留责任。DynamicMesh 的 `Version` 为 move-only，消除
+`*slot = version` 浅复制。
 
-F6 首批接线（`320fe550f`）：DynamicMesh 已加入发布前 `VersionUseMode`（默认
-`PerItem`，已初始化/已有版本后拒绝切换）及复合版本的创建、认证读取、关闭/回收
-分支；默认逐项模式的 `TestDynamicMeshGPU` 仍为 396 项检查/2 项既有 `RenderTo`
-失败，与接线前一致。复合模式的 CPU/GPU 专用验证、回池/关闭故障场景与 F7/F8
-尚未完成，不能据此宣称试点通过。
+`TestResourceVersionGroup` 现为 **241 项全部通过**（含新增已闭入成员拒绝构建回归）：覆盖跨 Authority 凭据/发布/
+使用隔离、跨索引拒绝、依赖/直接 Register/Secondary/重绑定旁路、双 Authority
+并发共享成员构建、普通登记与封存屏障线性化、槽位数组分配与成员封存中途失败
+回撤、析构活跃版本、强制回收证明与失败保持，以及原有状态机、故障注入和旧代际
+重放。
+
+**复合模式生产入口仍保持关闭**：公开 `SetVersionUseMode` 只接受 `PerItem`，
+默认与生产可达路径均为逐项登记。测试通过私有友元
+`DynamicMeshTestAccess::SetVersionUseModeForTesting` 在发布前受控进入复合分支，
+完成 F6 生命周期验证；生产调用方无法选择 `Composite`。
+`TestDynamicMeshContract` 保留隔离 CPU 回归。**F7 端到端测量/回归与 F8 交付
+尚未完成，不能据此宣称试点通过或开放生产入口。**
+
+F6 首批接线（`320fe550f`）与返工：DynamicMesh 的 `Shutdown` 推迟后会置关闭请求，
+暂停已闭入版本的新绘制并保留泵动以收敛证据；普通关闭先闭入、等待 GPU 完成并
+检查版本用途证据，终态路径仅在 quiesce/device-lost 证明下强制回收，失败保留载荷。
+`TestDynamicMeshGPU` 现为 **442 项全部通过（真实设备 AMD Radeon RX 6700 XT）**，
+原 2 项 `RenderTo 失败` 已定位为关闭推迟后仍尝试绘制已闭入版本，并已修复。
+新增复合模式受控真机场景：公开入口拒绝、测试友元发布前设置、复合版本带有效凭据、
+红/绿输出切换、旧版本证据收敛回收、同容量回池复用不重建 Vulkan 缓冲、回收后旧
+凭据拒绝、移除后 live_versions 归零、Shutdown 不推迟。三个共享缓冲
+（`identity_l2w_`、`identity_l2w_index_`、`draw_count_buffer_`）已补齐逐项覆盖声明、
+Render 逐项读取登记与 Shutdown 清理。逐项模式仍为唯一生产模式；F7 端到端 A/B
+测量与 F8 决策尚未执行；R7 验收脚本已补齐 dynamic_mesh 组，默认构建全量运行
+`required_passed=True`（core/cpu_perf/gpu_timing/visual/recovery/dynamic_mesh 及
+known_debt 均通过，无跳过或缺项）。
 
 ## 6. DynamicMesh 五成员所有权审计（f2-ownership）
 
@@ -95,7 +119,7 @@ F6 首批接线（`320fe550f`）：DynamicMesh 已加入发布前 `VersionUseMod
 | 载荷不可换绑 | 通过 | `BufferOwner::BindObjectHandle` 仅允许一次绑定；`BufferObjectRegistry::RegisterBufferObjectIdentity` 绑定失败会撤销登记，拒绝异值重绑 |
 | 生命周期别名 | 通过（受约束） | 业务层不暴露五个指针；`GlobalSSBOBufferRegistry` 的 `row_id` 只保存参数/BDA/包围盒，行号不并入版本，且只在版本全部成员用途收敛后归还；共享 `draw_count_buffer_` 是管线级资源，不并入版本 |
 | 回池边界 | 通过（需新身份） | `RecycleVersionResources` 仅在 `PumpRetiredVersions` 确认 `VersionUseIsRetired` 后执行；池上限 8，超限直接销毁；同一 `BufferOwner` 从池复用时会保持旧载荷身份，因此复合版本身份必须按版本新签发且旧凭据不可重放 |
-| 所有权转移纪律 | 待 F4 修正 | `CreateVersion` 末段存在 `*slot = version` 浅复制；当前局部 `Version` 析构为空，无即时双重回收，但必须在 F4 改为明确移动/移交，避免后续加析构后双重回收 |
+| 所有权转移纪律 | 通过 | `Version` 已改为 move-only 并明确移交五成员；`CreateVersion` 使用移动赋值，源对象指针归零，避免浅复制造成双重回收 |
 | 共享资源排除 | 通过 | `draw_count_buffer_`、`identity_l2w_*`、`row_id` 行号与命令中的 `geometry_id` 不并入版本；版本内读取仅覆盖五个成员 |
 
 资格结论：**五项可作为试点候选，但 F3 必须签发真实版本键与凭据，F4 必须消除浅复制并实现
@@ -103,11 +127,11 @@ F6 首批接线（`320fe550f`）：DynamicMesh 已加入发布前 `VersionUseMod
 
 ## 7. 逐项基线（f0-baseline）
 
-- `TestDynamicMeshContract`（Release，纯 CPU）：41 项全部通过；当前只覆盖
-  `DynamicMeshData` 的格式、校验、原子发布与合并，不覆盖管线版本生命周期。
-- `TestDynamicMeshGPU`（Release，真机）：396 项检查，**2 项既有失败**
-  （`[DynamicMeshGPU] RenderTo 失败`），在启用试点前按基线债务单独跟踪，不作为
-  新路径通过的证据。
+- `TestDynamicMeshContract`（Release，纯 CPU）：包含 `DynamicMeshData` 格式、校验、
+  原子发布与合并，以及复合模式隔离拒绝回归，全部通过；不覆盖管线版本生命周期。
+- `TestDynamicMeshGPU`（Release，真机）：**442 项全部通过（AMD Radeon RX 6700 XT）**；
+  原先 2 项 `RenderTo 失败` 已定位并修复为关闭推迟后不再绘制已闭入版本，逐项模式
+  基线现为绿色。复合模式仍未启用，不以逐项结果替代复合验证。
 - 版本构造与回收路径：`CreateVersion` → `DeclareVersionUseCoverage` → `Render`
   逐成员登记读取 → `ScheduleVersionRetirement` → `PumpRetiredVersions`
   (`VersionUseIsRetired`) → `RecycleVersionResources`；`Shutdown` 存在终态
@@ -115,7 +139,9 @@ F6 首批接线（`320fe550f`）：DynamicMesh 已加入发布前 `VersionUseMod
 
 ## 8. 试点性能对照方法（f7-method，冻结）
 
-在 F6 接线完成前冻结以下 A/B 协议，不得在看到结果后改负载或口径：
+在 F6 接线完成前冻结以下 A/B 协议，不得在看到结果后改负载或口径。R6-F 返工后
+已复核该协议：复合入口隔离期间只冻结测量方法，不产生任何收益结论；旧 16 成员
+微基准及旧逐项结果不得替代端到端 A/B 证据。
 
 - **构建与设备**：同一 Release 构建、同一设备/驱动、同一分辨率与帧率上限；
   两模式由同一受控开关在发布前选择，交替按 ABBA 顺序运行，避免温升/缓存偏置。

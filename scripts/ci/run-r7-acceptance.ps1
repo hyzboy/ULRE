@@ -53,7 +53,9 @@ $requiredTargets = @(
     "TestOffscreenColorOnlyGPU",
     "TestOffscreenUsesGPU",
     "TestBufferRetireGPU",
-    "TestSubmissionEvidenceGPU"
+    "TestSubmissionEvidenceGPU",
+    "TestBufferRangePoolGPU",
+    "TestDynamicMeshGPU"
 )
 
 if (-not $SkipBuild) {
@@ -151,6 +153,11 @@ $groups.Add((Invoke-CTestGroup -Name "visual" `
 $groups.Add((Invoke-CTestGroup -Name "recovery" `
     -Regex "^(TestOffscreenUsesGPU|TestBufferRetireGPU|TestSubmissionEvidenceGPU)$" `
     -Expected @("TestOffscreenUsesGPU","TestBufferRetireGPU","TestSubmissionEvidenceGPU") `
+    -TimeoutSeconds 180 -Required $true))
+
+$groups.Add((Invoke-CTestGroup -Name "dynamic_mesh" `
+    -Regex "^(TestBufferRangePoolGPU|TestDynamicMeshGPU)$" `
+    -Expected @("TestBufferRangePoolGPU","TestDynamicMeshGPU") `
     -TimeoutSeconds 180 -Required $true))
 
 $groups.Add((Invoke-CTestGroup -Name "known_debt" `

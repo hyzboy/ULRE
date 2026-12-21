@@ -42,6 +42,22 @@ namespace hgl::ecs
             DynamicMeshRenderPipeline::Record *record = pipeline.FindRecord(id);
             return record ? record->current : nullptr;
         }
+
+        static bool SetVersionUseModeForTesting(DynamicMeshRenderPipeline &pipeline,
+                                                const DynamicMeshRenderPipeline::VersionUseMode mode)
+        {
+            return pipeline.SetVersionUseModeForTesting(mode);
+        }
+
+        static vk::Device *Device(DynamicMeshRenderPipeline &pipeline)
+        {
+            return pipeline.device_;
+        }
+
+        static vk::ResourceVersionAuthority &Authority(DynamicMeshRenderPipeline &pipeline)
+        {
+            return pipeline.version_authority_;
+        }
     };
 }
 
@@ -189,6 +205,7 @@ int main()
     desc.resource_prefix = "DynamicMeshProbe";
     desc.has_depth = true;
     AutoDelete<OffscreenWorld> host(OffscreenWorld::Create(graphics, app.GetECSContext(), desc).release());
+    AutoDelete<OffscreenWorld> composite_host;
     ok = Check(host && host->GetWorld() && host->GetRenderTarget(), "离屏世界创建失败") && ok;
 
     ECSContext *world = host ? host->GetWorld() : nullptr;
@@ -860,6 +877,197 @@ int main()
         }
     }
 
+    // ── F6 复合模式受控真机验收：公开入口拒绝，测试友元入口可运行完整生命周期 ──
+    if (ok)
+    {
+        OffscreenWorldDesc cdesc;
+        cdesc.width = kSize;
+        cdesc.height = kSize;
+        cdesc.name = "DynamicMeshCompositeProbe";
+        cdesc.resource_prefix = "DynamicMeshCompositeProbe";
+        cdesc.has_depth = true;
+        composite_host = OffscreenWorld::Create(graphics, app.GetECSContext(), cdesc).release();
+
+        ECSContext *cworld = composite_host ? composite_host->GetWorld() : nullptr;
+        IRenderTarget *ctarget = composite_host ? composite_host->GetRenderTarget() : nullptr;
+        ok = Check(cworld && ctarget, "复合模式离屏世界创建失败") && ok;
+
+        DynamicMeshRenderPipeline *cpipeline = nullptr;
+        CameraComponent *ccamera = nullptr;
+        if (ok)
+        {
+            EnsureCoreEcsSystems(cworld, ctarget);
+            Entity *ce = cworld->CreateEntity<Entity>("DynamicMeshCompositeCamera");
+            ccamera = ce ? cworld->GetOrCreateCamera(ce) : nullptr;
+            cpipeline = dynamic_cast<DynamicMeshRenderPipeline *>(
+                cworld->PipelineRegistry().Get(DynamicMeshRenderPipeline::kName));
+            ok = Check(ccamera != nullptr && cpipeline != nullptr, "复合模式相机或管线创建失败") && ok;
+        }
+
+        if (ok && ccamera && cpipeline)
+        {
+            ok = Check(!cpipeline->SetVersionUseMode(DynamicMeshRenderPipeline::VersionUseMode::Composite),
+                       "复合模式公开入口在受控验收前必须继续拒绝") && ok;
+            ok = Check(DynamicMeshTestAccess::SetVersionUseModeForTesting(
+                           *cpipeline, DynamicMeshRenderPipeline::VersionUseMode::Composite)
+                       && cpipeline->GetVersionUseMode() == DynamicMeshRenderPipeline::VersionUseMode::Composite,
+                       "测试受控入口必须可在发布前设置复合模式") && ok;
+
+            TargetPassRequest creq{};
+            ccamera->control_mode = CameraControlMode::Free;
+            ccamera->custom_matrices = true;
+            ccamera->position = math::Vector3f(0.0f, 12.0f, 0.0f);
+            ccamera->forward = math::Vector3f(0.0f, -1.0f, 0.0f);
+            ccamera->right = math::Vector3f(-1.0f, 0.0f, 0.0f);
+            ccamera->world_up = math::Vector3f(0.0f, 0.0f, 1.0f);
+            ccamera->yaw = -90.0f;
+            ccamera->pitch = 0.0f;
+            ccamera->is_main_camera = true;
+            ccamera->viewport_info = ctarget->GetViewportInfo();
+            ccamera->custom_view = math::LookAtMatrix(
+                ccamera->position, math::Vector3f(0.0f, 0.0f, 0.0f), ccamera->world_up);
+            ccamera->custom_projection = math::PerspectiveMatrixReversedZ(45.0f, 1.0f, 0.1f, 50.0f);
+            creq.target = ctarget;
+            creq.camera = ccamera;
+            creq.delta_time = 0.016f;
+            creq.use_target_clear = false;
+            creq.clear = Color4f(0.0f, 0.0f, 0.0f, 1.0f);
+
+            auto RenderCompositeFrame = [&]() -> bool
+            {
+                return Check(cworld->RenderTo(creq), "复合模式 RenderTo 失败");
+            };
+
+            const uint32_t cmesh = cpipeline->CreateMesh("CompositeProbe");
+            ok = Check(cmesh != 0u, "复合模式创建网格失败") && ok;
+
+            const DynamicMeshVertex red_v[3] = {
+                MakeVertex(-1.0f, 0.0f, -1.0f, 1.0f, 0.0f, 0.0f),
+                MakeVertex( 1.0f, 0.0f, -1.0f, 1.0f, 0.0f, 0.0f),
+                MakeVertex( 0.0f, 0.0f,  1.0f, 1.0f, 0.0f, 0.0f),
+            };
+            const uint32_t ci[3] = { 0u, 1u, 2u };
+            DynamicMeshPart red_part{};
+            red_part.vertices = red_v;
+            red_part.vertex_count = 3u;
+            red_part.indices = ci;
+            red_part.index_count = 3u;
+
+            ok = Check(cpipeline->PublishMerged(cmesh, &red_part, 1u), "复合模式首次发布失败") && ok;
+            if (ok)
+                ok = RenderCompositeFrame() && ok;
+            auto *cver = DynamicMeshTestAccess::CurrentVersion(*cpipeline, cmesh);
+            ok = Check(cver != nullptr && cver->composite && cver->version_credential.IsValid(),
+                       "复合模式必须生成带真实凭据的复合版本") && ok;
+            vk::ResourceVersionCredential old_credential;
+            if (cver)
+                old_credential = cver->version_credential;
+            PixelStats cp{};
+            ok = Check(ScanPixels(ctarget, cp), "复合模式首帧读回失败") && ok;
+            ok = Check(cp.dominant_red > 20u, "复合模式首帧必须绘制红色几何") && ok;
+
+            const DynamicMeshVertex green_v[3] = {
+                MakeVertex(-1.0f, 0.0f, -1.0f, 0.0f, 1.0f, 0.0f),
+                MakeVertex( 1.0f, 0.0f, -1.0f, 0.0f, 1.0f, 0.0f),
+                MakeVertex( 0.0f, 0.0f,  1.0f, 0.0f, 1.0f, 0.0f),
+            };
+            DynamicMeshPart green_part = red_part;
+            green_part.vertices = green_v;
+            ok = Check(cpipeline->PublishMerged(cmesh, &green_part, 1u), "复合模式更新发布失败") && ok;
+            if (ok)
+                ok = RenderCompositeFrame() && ok;
+            DynamicMeshStats cstats{};
+            ok = Check(cpipeline->GetStats(cmesh, cstats) && cstats.retirement_pending >= 1u,
+                       "复合模式切换后旧版本必须进入待退休") && ok;
+            ok = Check(ScanPixels(ctarget, cp), "复合模式更新后读回失败") && ok;
+            ok = Check(cp.dominant_green > 20u && cp.dominant_red == 0u,
+                       "复合模式必须绘制最新绿色版本") && ok;
+
+            DynamicMeshPipelineStats cpipe{};
+            for (uint32_t frame = 0u; ok && frame < 8u; ++frame)
+            {
+                cpipeline->GetPipelineStats(cpipe);
+                if (cpipe.pending_retirement == 0u)
+                    break;
+                ok = RenderCompositeFrame() && ok;
+            }
+            cpipeline->GetPipelineStats(cpipe);
+            ok = Check(cpipe.pending_retirement == 0u && cpipe.live_versions == 1u,
+                       "复合模式旧版本必须在证据收敛后回收") && ok;
+
+            // 回池后旧版本凭据必须失效。
+            vk::Device *cdevice = DynamicMeshTestAccess::Device(*cpipeline);
+            if (cdevice)
+            {
+                vk::ResourceUseIndexAccess cindex = cdevice->GetDevAttr()->AcquireUseIndexForRetirement();
+                if (Check(cindex.Get() != nullptr, "复合模式必须取得设备用途索引"))
+                {
+                    ResourceUseSet probe_set;
+                    CommandOwner probe_owner{};
+                    probe_owner.id = 18881u;
+                    probe_owner.generation = 1u;
+                    ResourceUseSetOptions probe_opts;
+                    probe_opts.initial_reserve = 8u;
+                    probe_opts.hard_budget = 0u;
+                    Check(probe_set.Open(probe_owner, probe_opts, true, "composite-cred-probe")
+                          && probe_set.BeginRecording().Ok(), "复合模式凭据探针集合必须打开");
+                    probe_set.BindUseIndex(cindex.Get());
+                    ResourceLease stale_lease;
+                    const FrameDiag stale = DynamicMeshTestAccess::Authority(*cpipeline).AcquireUse(
+                        old_credential, probe_set, ResourceUsage::Read, stale_lease);
+                    ok = Check(stale.status == FrameSubmitStatus::Invalid && !stale_lease.IsValid(),
+                               "复合模式回收后旧版本凭据必须失效") && ok;
+                    probe_set.RequestDiscard("composite-cred-probe");
+                    probe_set.ConfirmDiscard(probe_owner, "composite-cred-probe");
+                }
+            }
+
+            ok = Check(cpipeline->RemoveMesh(cmesh), "复合模式移除网格失败") && ok;
+            for (uint32_t frame = 0u; ok && frame < 8u; ++frame)
+            {
+                ok = RenderCompositeFrame() && ok;
+                cpipeline->GetPipelineStats(cpipe);
+                if (cpipe.pending_retirement == 0u && cpipe.live_versions == 0u)
+                    break;
+            }
+            ok = Check(cpipe.pending_retirement == 0u && cpipe.live_versions == 0u,
+                       "复合模式移除后版本必须回收") && ok;
+            ok = Check(ScanPixels(ctarget, cp), "复合模式移除后读回失败") && ok;
+            ok = Check(cp.nonblack == 0u, "复合模式移除后不得继续绘制") && ok;
+
+            // 池复用：同容量新版本应复用回池缓冲并取得新凭据。
+            const uint64_t creations_before_reuse = cpipe.version_buffer_creations;
+            const uint32_t reuse_id = cpipeline->CreateMesh("CompositeReuse");
+            ok = Check(reuse_id != 0u && cpipeline->PublishMerged(reuse_id, &red_part, 1u),
+                       "复合模式回池复用创建失败") && ok;
+            if (ok)
+                ok = RenderCompositeFrame() && ok;
+            auto *reuse_version = DynamicMeshTestAccess::CurrentVersion(*cpipeline, reuse_id);
+            ok = Check(reuse_version != nullptr && reuse_version->composite
+                       && reuse_version->version_credential.IsValid(),
+                       "复合模式回池复用必须生成新复合版本与有效凭据") && ok;
+            if (ok)
+            {
+                cpipeline->GetPipelineStats(cpipe);
+                ok = Check(cpipe.version_buffer_creations == creations_before_reuse,
+                           "复合模式回池复用不得重新创建同容量 GPU 缓冲") && ok;
+                ok = Check(cpipeline->RemoveMesh(reuse_id), "复合模式复用网格移除失败") && ok;
+                for (uint32_t frame = 0u; ok && frame < 8u; ++frame)
+                {
+                    ok = RenderCompositeFrame() && ok;
+                    cpipeline->GetPipelineStats(cpipe);
+                    if (cpipe.pending_retirement == 0u && cpipe.live_versions == 0u)
+                        break;
+                }
+                ok = Check(cpipe.pending_retirement == 0u && cpipe.live_versions == 0u,
+                           "复合模式复用版本必须正常回收") && ok;
+            }
+
+            cpipeline->Shutdown();
+            ok = Check(!cpipeline->IsShutdownDeferred(), "复合模式 Shutdown 不得推迟") && ok;
+        }
+    }
+
     const auto prepared = app.PrepareClose();
     ok = Check(prepared.status == DeviceCloseStatus::GatePrepared, "PrepareClose 未通过") && ok;
     if (host)
@@ -869,6 +1077,16 @@ int main()
         {
             GLogError(u8"[DynamicMeshGPU] DestroyDependents 失败：%s", reason.c_str());
             host.Discard();
+            ok = false;
+        }
+    }
+    if (composite_host)
+    {
+        AnsiString reason;
+        if (!composite_host->DestroyDependents(reason))
+        {
+            GLogError(u8"[DynamicMeshGPU] 复合世界 DestroyDependents 失败：%s", reason.c_str());
+            composite_host.Discard();
             ok = false;
         }
     }

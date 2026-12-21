@@ -827,6 +827,390 @@ int main()
         race_closed_set.Discard();
     }
 
+    // ── R6-F 返工：Authority 隔离、索引绑定、旁路封堵、析构与终态门禁 ──
+    {
+        // 不同 Authority 的凭据互不接受；错误索引在发布/使用/关闭/回收前拒绝。
+        ResourceVersionAuthority authority_a;
+        ResourceVersionAuthority authority_b;
+        ResourceUseIndex index_a;
+        ResourceUseIndex index_b;
+        UseSetFixture set_a;
+        UseSetFixture set_b;
+        Check(set_a.Open(&index_a, 16000u, "f6-isolation-a")
+              && set_b.Open(&index_b, 16001u, "f6-isolation-b"),
+              "F6 隔离测试集合必须打开");
+
+        ResourceIdentity members_a[2] = { MakeKey(16010u, 1u), MakeKey(16011u, 1u) };
+        ResourceIdentity members_b[2] = { MakeKey(16020u, 1u), MakeKey(16021u, 1u) };
+        Check(index_a.DeclareFullCoverage(members_a[0]) && index_a.DeclareFullCoverage(members_a[1])
+              && index_b.DeclareFullCoverage(members_b[0]) && index_b.DeclareFullCoverage(members_b[1]),
+              "F6 隔离测试成员覆盖声明必须成功");
+
+        ResourceVersionCredential build_a, build_b;
+        Check(authority_a.BeginBuild(members_a, 2u, index_a, build_a).Ok()
+              && authority_b.BeginBuild(members_b, 2u, index_b, build_b).Ok(),
+              "F6 两个 Authority 必须可独立构建");
+        ResourceLease cross_lease;
+        Check(authority_a.AcquireUse(build_b, set_a.set, ResourceUsage::Read, cross_lease).status
+                  == FrameSubmitStatus::Invalid
+              && !cross_lease.IsValid() && set_a.set.GetActiveUseCount() == 0u,
+              "F6 跨 Authority 使用凭据必须在登记前拒绝");
+        Check(authority_b.Publish(build_a, index_b).status == FrameSubmitStatus::Invalid
+              && authority_a.Publish(build_a, index_a).Ok()
+              && authority_b.Publish(build_b, index_b).Ok(),
+              "F6 跨 Authority 发布必须拒绝且不影响各自发布");
+
+        ResourceLease wrong_index_lease;
+        Check(authority_a.AcquireUse(build_a, set_b.set, ResourceUsage::Read, wrong_index_lease).status
+                  == FrameSubmitStatus::Rejected
+              && !wrong_index_lease.IsValid() && set_b.set.GetActiveUseCount() == 0u,
+              "F6 绑定错误索引的集合必须拒绝版本读取且无副作用");
+        Check(authority_a.BeginRetire(build_a, index_b).status == FrameSubmitStatus::Rejected
+              && authority_a.AcquireUse(build_a, set_a.set, ResourceUsage::Read, cross_lease).Ok()
+              && set_a.set.ReleaseUse(cross_lease).Ok(),
+              "F6 错误索引关闭必须拒绝且版本仍可正常读取");
+        Check(authority_a.BeginRetire(build_a, index_a).Ok()
+              && authority_a.TryReclaim(build_a, index_b).status == FrameSubmitStatus::Rejected
+              && authority_a.IsMemberSealed(members_a[0]),
+              "F6 错误索引回收必须拒绝且不得解封");
+        Check(authority_a.TryReclaim(build_a, index_a).Ok()
+              && authority_b.BeginRetire(build_b, index_b).Ok()
+              && authority_b.TryReclaim(build_b, index_b).Ok(),
+              "F6 两个版本必须在正确索引上分别回收");
+        set_a.Discard();
+        set_b.Discard();
+
+        // 依赖、直接索引入口和 Secondary 不得绕过封存或跨索引搬运版本用途。
+        ResourceUseIndex index;
+        ResourceUseIndex other_index;
+        UseSetFixture owner_set, foreign_set, secondary_set;
+        Check(owner_set.Open(&index, 16100u, "f6-owner")
+              && foreign_set.Open(&other_index, 16101u, "f6-foreign")
+              && secondary_set.Open(&index, 16102u, "f6-secondary"),
+              "F6 旁路测试集合必须打开");
+        ResourceIdentity members[2] = { MakeKey(16110u, 1u), MakeKey(16111u, 1u) };
+        Check(index.DeclareFullCoverage(members[0]), "F6 成员可预先声明覆盖");
+        ResourceVersionCredential build;
+        Check(authority_a.BeginBuild(members, 2u, index, build).Ok()
+              && authority_a.Publish(build, index).Ok(),
+              "F6 旁路测试版本必须发布");
+        Check(!index.DeclareFullCoverage(members[0]) && !index.CloseIdentity(members[0]),
+              "F6 封存成员的公开覆盖/闭入入口必须拒绝");
+        index.Forget(members[0]);
+        Check(index.IsFullCoverage(members[0]), "F6 公开 Forget 不得移除封存成员证据");
+        Check(!index.Register(&owner_set.set, members[0], 1u, nullptr, false),
+              "F6 直接索引 Register 不得登记封存成员");
+        ResourceLease dep_lease;
+        Check(owner_set.set.AddUseWithDeps(MakeKey(16120u, 1u), ResourceUsage::Read,
+                                           &members[0], 1u, dep_lease).status
+                  == FrameSubmitStatus::Rejected
+              && !dep_lease.IsValid() && owner_set.set.GetActiveUseCount() == 0u,
+              "F6 封存成员不得作为依赖引入");
+        Check(owner_set.set.AddUse(members[0], ResourceUsage::Read, dep_lease).status
+                  == FrameSubmitStatus::Rejected
+              && AnsiString(owner_set.set.GetLastDiag().reason) == AnsiString("version-member-owned"),
+              "F6 封存成员普通主键访问仍拒绝");
+
+        ResourceLease version_lease;
+        Check(authority_a.AcquireUse(build, owner_set.set, ResourceUsage::Read, version_lease).Ok(),
+              "F6 正确索引的版本读取必须成功");
+        owner_set.set.BindUseIndex(&other_index);
+        Check(owner_set.set.GetUseIndex() == &index,
+              "F6 持有认证版本用途时不得重绑定到其他索引");
+        ResourceLease sec_lease;
+        Check(authority_a.AcquireUse(build, secondary_set.set, ResourceUsage::Read, sec_lease).Ok()
+              && secondary_set.set.EndRecording().Ok(),
+              "F6 正确索引的 secondary 必须可取得版本用途");
+        ResourceLease foreign_wrong_index_lease;
+        Check(authority_a.AcquireUse(build, foreign_set.set, ResourceUsage::Read, foreign_wrong_index_lease).status
+                  == FrameSubmitStatus::Rejected
+              && !foreign_wrong_index_lease.IsValid() && foreign_set.set.GetActiveUseCount() == 0u,
+              "F6 其他索引集合不能取得版本用途");
+        Check(foreign_set.set.ExecuteSecondary(secondary_set.set).status == FrameSubmitStatus::Rejected
+              && foreign_set.set.GetActiveUseCount() == 0u
+              && foreign_set.set.GetSecondaryCount() == 0u,
+              "F6 跨索引 Secondary 合并版本用途必须拒绝且无残留");
+        Check(secondary_set.Discard() && owner_set.set.ReleaseUse(version_lease).Ok()
+              && authority_a.BeginRetire(build, index).Ok()
+              && authority_a.TryReclaim(build, index).Ok(),
+              "F6 旁路测试版本必须可正常回收");
+        owner_set.Discard();
+        foreign_set.Discard();
+        index.Forget(members[0]);
+        index.Forget(members[1]);
+    }
+
+    // 并发共享成员的两个 Authority 构建：只能一个成功，失败者的清理不得解封成功者。
+    {
+        ResourceVersionAuthority authority_a;
+        ResourceVersionAuthority authority_b;
+        ResourceUseIndex index;
+        const ResourceIdentity shared = MakeKey(16210u, 1u);
+        const ResourceIdentity only_a = MakeKey(16211u, 1u);
+        const ResourceIdentity only_b = MakeKey(16212u, 1u);
+
+        struct SharedBuild
+        {
+            ResourceVersionAuthority *authority = nullptr;
+            ResourceUseIndex *index = nullptr;
+            ResourceIdentity members[2];
+            hgl::atom_bool go{false};
+            bool ok = false;
+            ResourceVersionCredential credential;
+        };
+
+        SharedBuild builds[2];
+        builds[0].authority = &authority_a;
+        builds[0].index = &index;
+        builds[0].members[0] = shared;
+        builds[0].members[1] = only_a;
+        builds[1].authority = &authority_b;
+        builds[1].index = &index;
+        builds[1].members[0] = shared;
+        builds[1].members[1] = only_b;
+        SharedBuild *context[2] = { &builds[0], &builds[1] };
+
+        struct BuilderThread : public hgl::Thread
+        {
+            SharedBuild *ctx = nullptr;
+            bool Execute() override
+            {
+                while (!ctx->go.load())
+                    hgl::SleepSecond(0.001);
+                const FrameDiag diag = ctx->authority->BeginBuild(
+                    ctx->members, 2u, *ctx->index, ctx->credential);
+                ctx->ok = diag.Ok();
+                return false;
+            }
+        };
+
+        BuilderThread threads[2];
+        threads[0].ctx = context[0];
+        threads[1].ctx = context[1];
+        Check(threads[0].Start() && threads[1].Start(),
+              "F6 双 Authority 构建线程必须启动");
+        builds[0].go = true;
+        builds[1].go = true;
+        hgl::test::WaitThreadOrExit(threads[0], "F6 Authority A 构建线程收尾");
+        hgl::test::WaitThreadOrExit(threads[1], "F6 Authority B 构建线程收尾");
+        Check(builds[0].ok != builds[1].ok,
+              "F6 共享成员只能由一个 Authority 封存");
+        const bool winner_is_a = builds[0].ok;
+        SharedBuild *winner = winner_is_a ? &builds[0] : &builds[1];
+        ResourceIdentity winner_only = winner_is_a ? only_a : only_b;
+        ResourceIdentity loser_only = winner_is_a ? only_b : only_a;
+        Check(winner->ok && winner->authority->IsMemberSealed(shared)
+              && winner->authority->IsMemberSealed(winner_only)
+              && !winner->authority->IsMemberSealed(loser_only)
+              && winner->authority->Publish(winner->credential, index).Ok()
+              && winner->authority->BeginRetire(winner->credential, index).Ok()
+              && winner->authority->TryReclaim(winner->credential, index).Ok(),
+              "F6 失败构建清理不得误删成功者的成员封存");
+    }
+
+    // 成员封存与普通登记必须线性化：先登记则阻止构建，先构建则拒绝登记。
+    {
+        ResourceVersionAuthority authority;
+        ResourceUseIndex index;
+        UseSetFixture use;
+        Check(use.Open(&index, 16300u, "f6-linearize-set"), "F6 线性化集合必须打开");
+        const ResourceIdentity contested = MakeKey(16310u, 1u);
+        const ResourceIdentity other_member = MakeKey(16311u, 1u);
+
+        struct Park
+        {
+            hgl::atom_bool inside{false};
+            hgl::atom_bool release{false};
+        };
+        Park park;
+        use.set.SetPreRegisterBarrierForTesting(
+            [](void *user)
+            {
+                Park *const p = static_cast<Park *>(user);
+                p->inside = true;
+                for (int i = 0; i < 40000 && !p->release.load(); ++i)
+                    hgl::SleepSecond(0.0005);
+            }, &park);
+
+        struct AddWorker : public hgl::Thread
+        {
+            ResourceUseSet *set = nullptr;
+            ResourceIdentity key;
+            hgl::atom_bool added{false};
+            bool Execute() override
+            {
+                ResourceLease lease;
+                const FrameDiag diag = set->AddUse(key, ResourceUsage::Read, lease);
+                added = diag.Ok() && lease.IsValid();
+                return false;
+            }
+        };
+
+        struct BuildWorker : public hgl::Thread
+        {
+            ResourceVersionAuthority *authority = nullptr;
+            ResourceUseIndex *index = nullptr;
+            ResourceIdentity members[2];
+            hgl::atom_bool built{false};
+            hgl::atom_bool cleanup_ok{true};
+            bool Execute() override
+            {
+                ResourceVersionCredential credential;
+                const FrameDiag diag = authority->BeginBuild(members, 2u, *index, credential);
+                built = diag.Ok();
+                if (built && !authority->AbortBuild(credential).Ok())
+                    cleanup_ok = false;
+                return false;
+            }
+        };
+
+        AddWorker adder;
+        adder.set = &use.set;
+        adder.key = contested;
+        BuildWorker builder;
+        builder.authority = &authority;
+        builder.index = &index;
+        builder.members[0] = contested;
+        builder.members[1] = other_member;
+        Check(adder.Start(), "F6 线性化登记线程必须启动");
+        for (int i = 0; i < 40000 && !park.inside.load(); ++i)
+            hgl::SleepSecond(0.0005);
+        const bool parked = Check(park.inside.load(), "F6 登记必须停在索引登记前");
+        if (parked)
+        {
+            Check(builder.Start(), "F6 线性化构建线程必须启动");
+            hgl::SleepSecond(0.02);
+            park.release = true;
+            hgl::test::WaitThreadOrExit(adder, "F6 线性化登记线程收尾");
+            hgl::test::WaitThreadOrExit(builder, "F6 线性化构建线程收尾");
+            Check(adder.added.load() != builder.built.load(),
+                  "F6 普通登记与成员封存不得同时成功");
+            Check(builder.cleanup_ok.load(), "F6 构建线程清理必须成功");
+        }
+        else
+        {
+            park.release = true;
+            hgl::test::WaitThreadOrExit(adder, "F6 线性化登记线程异常收尾");
+        }
+        use.set.SetPreRegisterBarrierForTesting(nullptr, nullptr);
+        use.Discard();
+    }
+
+    // F5 补充：已闭入成员不得被 BeginBuild 封存；失败无封存/槽位残留。
+    {
+        ResourceVersionAuthority authority;
+        ResourceUseIndex index;
+        ResourceIdentity members[2] = { MakeKey(16710u, 1u), MakeKey(16711u, 1u) };
+        Check(index.CloseIdentity(members[1]), "F6 前置闭入成员必须可记录");
+        ResourceVersionCredential credential;
+        const FrameDiag diag = authority.BeginBuild(members, 2u, index, credential);
+        Check(diag.status == FrameSubmitStatus::Rejected
+              && AnsiString(diag.reason) == AnsiString("version-member-closed")
+              && !credential.IsValid() && authority.GetLiveVersionCount() == 0u
+              && !authority.IsMemberSealed(members[0])
+              && !authority.IsMemberSealed(members[1]),
+              "F6 已闭入成员必须拒绝构建且无残留封存");
+    }
+
+    // F5 故障注入补充：槽位数组分配与成员封存失败必须完整回撤，不泄漏槽位或封存。
+    {
+        ResourceVersionAuthority authority;
+        ResourceUseIndex index;
+        ResourceIdentity members[3] = { MakeKey(16610u, 1u), MakeKey(16611u, 1u), MakeKey(16612u, 1u) };
+        for (uint32_t stage = 1u; stage <= 3u; ++stage)
+        {
+            authority.SetSlotAllocationFailureForTesting(stage);
+            ResourceVersionCredential failed;
+            const FrameDiag diag = authority.BeginBuild(members, 3u, index, failed);
+            Check(diag.status == FrameSubmitStatus::Blocked
+                  && AnsiString(diag.reason) == AnsiString("version-slot-alloc-failed")
+                  && !failed.IsValid() && authority.GetLiveVersionCount() == 0u
+                  && !authority.IsMemberSealed(members[0])
+                  && !authority.IsMemberSealed(members[1])
+                  && !authority.IsMemberSealed(members[2]),
+                  "F6 槽位数组分配失败必须回撤且不留封存");
+        }
+        ResourceVersionCredential valid;
+        Check(authority.BeginBuild(members, 3u, index, valid).Ok()
+              && authority.AbortBuild(valid).Ok(),
+              "F6 槽位分配失败后新构建必须仍可成功");
+
+        ResourceIdentity seal_members[3] = { MakeKey(16620u, 1u), MakeKey(16621u, 1u), MakeKey(16622u, 1u) };
+        authority.SetMemberSealFailureForTesting(1u);
+        ResourceVersionCredential seal_failed;
+        const FrameDiag seal_diag = authority.BeginBuild(seal_members, 3u, index, seal_failed);
+        Check(seal_diag.status == FrameSubmitStatus::Blocked
+              && AnsiString(seal_diag.reason) == AnsiString("version-seal-alloc-failed")
+              && !seal_failed.IsValid() && authority.GetLiveVersionCount() == 0u
+              && !authority.IsMemberSealed(seal_members[0])
+              && !authority.IsMemberSealed(seal_members[1])
+              && !authority.IsMemberSealed(seal_members[2]),
+              "F6 成员封存中途失败必须回收版本键和已封存成员");
+        Check(authority.BeginBuild(seal_members, 3u, index, seal_failed).Ok()
+              && authority.Publish(seal_failed, index).Ok()
+              && authority.BeginRetire(seal_failed, index).Ok()
+              && authority.TryReclaim(seal_failed, index).Ok(),
+              "F6 封存失败后重试必须可发布并正常回收");
+    }
+
+    // 析构不得解封活跃版本；强制终态回收必须有证明并检查闭入/Forget 结果。
+    {
+        ResourceVersionAuthority probe;
+        ResourceUseIndex dormant_index;
+        ResourceIdentity dormant_members[2] = { MakeKey(16410u, 1u), MakeKey(16411u, 1u) };
+        ResourceVersionCredential dormant_credential;
+        {
+            ResourceVersionAuthority temporary;
+            Check(temporary.BeginBuild(dormant_members, 2u, dormant_index, dormant_credential).Ok()
+                  && temporary.Publish(dormant_credential, dormant_index).Ok(),
+                  "F6 析构测试版本必须发布");
+        }
+        Check(probe.IsMemberSealed(dormant_members[0])
+              && probe.IsMemberSealed(dormant_members[1]),
+              "F6 Authority 析构后活跃成员必须保持封存");
+        UseSetFixture dormant_set;
+        ResourceLease dormant_lease;
+        Check(dormant_set.Open(&dormant_index, 16400u, "f6-dormant")
+              && dormant_set.set.AddUse(dormant_members[0], ResourceUsage::Read, dormant_lease).status
+                  == FrameSubmitStatus::Rejected
+              && !dormant_lease.IsValid() && dormant_set.set.GetActiveUseCount() == 0u,
+              "F6 析构后旧成员不得被普通登记重新准入");
+        dormant_set.Discard();
+
+        ResourceVersionAuthority authority;
+        ResourceUseIndex index;
+        ResourceUseIndex wrong_index;
+        UseSetFixture use;
+        Check(use.Open(&index, 16500u, "f6-terminal"), "F6 终态测试集合必须打开");
+        ResourceIdentity terminal_members[2] = { MakeKey(16510u, 1u), MakeKey(16511u, 1u) };
+        ResourceVersionCredential terminal_build;
+        Check(authority.BeginBuild(terminal_members, 2u, index, terminal_build).Ok()
+              && authority.Publish(terminal_build, index).Ok(),
+              "F6 终态测试版本必须发布");
+        ResourceLease held;
+        Check(authority.AcquireUse(terminal_build, use.set, ResourceUsage::Read, held).Ok(),
+              "F6 终态测试持有必须成功");
+        Check(authority.ForceReclaimForTerminalClose(terminal_build, index).status
+                  == FrameSubmitStatus::Blocked
+              && authority.ForceReclaimForTerminalClose(terminal_build, wrong_index, true).status
+                  == FrameSubmitStatus::Rejected
+              && authority.IsMemberSealed(terminal_members[0]),
+              "F6 无终态证明或错误索引的强制回收必须拒绝且不解封");
+        ResourceLease rejected_after_terminal_attempt;
+        Check(authority.ForceReclaimForTerminalClose(terminal_build, index, true).status
+                  == FrameSubmitStatus::Blocked
+              && authority.IsMemberSealed(terminal_members[0])
+              && authority.GetLiveVersionCount() == 1u
+              && authority.AcquireUse(terminal_build, use.set, ResourceUsage::Read,
+                                      rejected_after_terminal_attempt).status == FrameSubmitStatus::Rejected
+              && !rejected_after_terminal_attempt.IsValid()
+              && use.set.GetActiveUseCount() == 1u,
+              "F6 强收失败必须保留责任、封存并拒绝新用途");
+        Check(use.Discard() && authority.TryReclaim(terminal_build, index).Ok()
+              && !authority.IsMemberSealed(terminal_members[0]),
+              "F6 证据收敛后必须可完成正常回收并解封");
+    }
+
     // ── R6-S1 生产锚点：契约描述必须能在实际代码中找到承载点 ──
     {
         AnsiString source;
