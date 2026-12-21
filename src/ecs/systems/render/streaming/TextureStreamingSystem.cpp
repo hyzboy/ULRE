@@ -19,6 +19,7 @@
 #include<hgl/scene/asset/TextureURI.h>
 #include<hgl/scene/asset/AssetSourceMount.h>
 #include<hgl/scene/module/TextureManager.h>
+#include<hgl/ecs/support/render/RenderProfileRuntime.h>
 #include<hgl/scene/module/TextureMipStreamer.h>
 #include<hgl/scene/module/GpuUploadTask.h>
 #include<hgl/scene/texture/TextureLoader.h>
@@ -64,6 +65,14 @@ namespace hgl::ecs
 
             if (!task || !tm)
                 return;
+
+            auto *profile_runtime = profile::RenderProfileRuntime::Current();
+            profile::SpanContext profile_context;
+            if (profile_runtime)
+                profile_context = profile_runtime->MakeContext(reinterpret_cast<uint64_t>(tm), 0, 0,
+                    static_cast<uint64_t>(profile::RenderProfileMetric::ElementPublish), 0);
+            profile::RenderProfileScope profile_scope(profile_runtime,
+                profile::RenderProfileMetric::ElementPublish, profile_context);
 
             const hgl::TextureHandle handle = tm->TakeTextureUploadHandle(task->task_id);
             scene::TextureAsset *asset = handle.IsValid()
@@ -250,6 +259,14 @@ namespace hgl::ecs
             return;
         }
 
+        auto *profile_runtime = profile::RenderProfileRuntime::Current();
+        profile::SpanContext profile_context;
+        if (profile_runtime)
+            profile_context = profile_runtime->MakeContext(reinterpret_cast<uint64_t>(owner), 0, 0,
+                static_cast<uint64_t>(profile::RenderProfileMetric::ElementCollect), 0);
+        profile::RenderProfileScope profile_scope(profile_runtime,
+                            profile::RenderProfileMetric::ElementCollect, profile_context);
+
         if (owner)
             owner->ForgetRequest(ticket.id);
 
@@ -265,6 +282,15 @@ namespace hgl::ecs
 
         if (asset)
         {
+            profile::SpanContext upload_context;
+            if (profile_runtime)
+                upload_context = profile_runtime->MakeContext(reinterpret_cast<uint64_t>(owner), 0, 0,
+                    static_cast<uint64_t>(profile::RenderProfileMetric::ElementUpload), 0);
+            profile::RenderProfileScope upload_scope(profile_runtime,
+                profile::RenderProfileMetric::ElementUpload, upload_context);
+            if (profile_runtime)
+                profile_runtime->RecordCounter(profile::RenderProfileMetric::WorkItems, 1,
+                                               reinterpret_cast<uint64_t>(owner));
             // T4：user_data 只放管理器（活得比任何世界都久），回填目标靠 task_id 回表取句柄。
             const bool is_cube = (asset->GetSourceKind() == scene::TextureURIKind::CubeFile);
             const uint64 task_id = is_cube
