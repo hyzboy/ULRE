@@ -1,6 +1,6 @@
 # R7 全链路验收（r7-scale-atomicity / r7-retirement / r7-visual-recovery / r7-performance / r7-full-acceptance）
 
-状态：**必测四项通过；独立债务如实记录，不宣称全绿**。工作树证据，未提交 git。测量与逐项字段见
+状态：**R7 必测组（含 `dynamic_mesh`）与 `known_debt` 于 2026-12-21 复跑全部通过；全量 CTest 仍有历史既有失败，不宣称全绿**。当前实测与结论见 §8；测量与逐项字段见
 `doc/r7-acceptance-results.json`，复跑入口为 `scripts/ci/run-r7-acceptance.ps1`。
 
 环境：Windows x64、`build` + Release、真实 Vulkan 设备 **AMD Radeon RX 6700 XT**。
@@ -86,7 +86,7 @@ ctest --test-dir .\build -C Release -R "^TestResourceAcceptanceR7$" --timeout 18
 
 没有伪造截图或把跳过计为通过；以上均为真实提交/读回结果。
 
-## 5. r7-performance
+## 5. r7-performance（历史基线；最新复测见 §8）
 
 `TestResourceAcceptancePerf`（exit 0）实测：
 
@@ -107,8 +107,10 @@ ctest --test-dir .\build -C Release -R "^TestResourceAcceptanceR7$" --timeout 18
 额外观察（不计为绿）：既有 `TestResourceRetirePerfGPU` 本次运行失败，断言
 `设备跟踪对象数必须回到建立基准（无逐轮残留）`（tracked_base=71, tracked_final=72），
 其 `p50_ms=0.6990 / p95_ms=1.1880` 数据仅记录，不作为通过证据。
+> 该观察已在 §8 关闭：命名快照证明 71→80→72 的额外对象是内存池按 `kFreeChunkKeep=1`
+> 保留的空闲 chunk；测试已改用首次池化预热后的 72 为基线，当前通过。
 
-## 6. r7-full-acceptance
+## 6. r7-full-acceptance（修复前首轮记录；后续处置见 §7/§8）
 
 `scripts/ci/run-r7-acceptance.ps1 -SkipBuild` 结果：
 
@@ -152,9 +154,10 @@ known_debt KNOWN-FAIL   exit=8 tests=4
 
 ### 7.2 实际验证结果
 
-- R7 复跑：`scripts/ci/run-r7-acceptance.ps1 -SkipBuild` →
+- R7 复跑（该轮）：`scripts/ci/run-r7-acceptance.ps1 -SkipBuild` →
   `core/cpu_perf/gpu_timing/visual/recovery/known_debt` 全部 PASS（exit=0），
   证据更新于 `build/r7-evidence/summary.json`；设备 **AMD Radeon RX 6700 XT**。
+  当前含 `dynamic_mesh` 的复跑全部 PASS，见 §8。
 - 全量 CTest：
   `ctest --test-dir build -C Release --timeout 90 --no-tests=error --output-on-failure -j 1`
   → **94% tests passed, 30 tests failed out of 491**，总耗时 307.35 s；
@@ -180,5 +183,90 @@ known_debt KNOWN-FAIL   exit=8 tests=4
   `TestModelLoadPlan`、`TestGPUModelExpansionAggregation`、
   `shader_resource_schema_regression_gate`（含 `.glsl`/`.interface`/`.pipeline`）、
   `GPUModelChessboardStress`。以上均未计入绿色，也未在本债务范围内修改。
-- 未修改 SQL；未提交 git；未触碰 `src/Tools/TexConv`。
+- 未修改 SQL；该轮记录时未提交 git；未触碰 `src/Tools/TexConv`。
 生产代码未作改动（未发现需在 R7 验收内修复的新实现缺陷）。
+- 注：上述全量 CTest 为历史基线（30 项失败），本次后续复验未重跑完整 491 项矩阵，
+  也未把历史失败算作本次通过；当前 R7 验收与针对性回归见 §8。
+
+## 8. 资源登记扩容、撤销日志复用与退休基线复验（2026-12-21）
+
+状态：`scripts/ci/run-r7-acceptance.ps1`（含全量目标构建）最终复跑 exit=0，
+`core(10) / cpu_perf(1) / gpu_timing(1) / visual(3) / recovery(3) / dynamic_mesh(2) / known_debt(4)`
+全部 PASS；`build/r7-evidence/summary.json` 时间 `2026-12-21T18:46:29`。
+提交：`3a0761c12`（槽复用 + 几何扩容 + 探针/退休基线）、
+`82e29a3bc`（模板载体阴影配方时序修复）、`fe887be14`（撤销日志缓冲复用 + 16K 探针）。
+设备 AMD Radeon RX 6700 XT；Release；Windows x64。
+
+### 8.1 根因与改动
+
+1. **用途槽按精确值扩容**：旧 `ReserveOperationLocked` 在每次登记时把
+   `uses/slot_epoch/closure_marks` 等 `ValueArray` 精确 `Reserve(slot_count + new_count)`，
+   且没有先扣除空闲槽；4096 项登记触发 4094 次扩容、估算用途槽搬移 1,140,572,024 B。
+   `3a0761c12` 先统计 free-list 中可复用槽，仅对新增槽计入边界，并将持久数组改为几何预留；
+   保留原有容量预检与失败前不改状态的语义（`src/Vulkan/VKResourceUseSet.cpp`）。
+2. **每次登记重建撤销日志缓冲**：`AddUseInternalImpl` / `ExecuteSecondary` 原先在栈上创建
+   `UseUndoJournal`，每次登记都由空向量 `Reserve(active_after)` 分配 `closure`/`roots`；
+   即使无依赖边，每次新增仍构造并释放这些临时缓冲。按 16384 项无依赖登记估算，
+   每项至少 3 次临时分配（新增 `added`、`closure`、`roots`），其中 `closure`(8 B)+`roots`(4 B)
+   按 1..16384 累加约为 1.50 GiB 的临时分配/释放量。`fe887be14` 改为在 `state_lock` 内复用
+   成员 `scratch_journal` 并保留容量，几何增长日志数组；仅在“可能新增依赖边/更新闭包”时
+   预留 `closure`/`roots`，`Open`/重置时清空逻辑内容。无依赖路径不再分配空的闭包日志。
+3. **退休基线误把池化预热算入**：命名对象快照显示跟踪对象为
+   基线 71 → 首轮上传后 80 → 首轮退休后 72 → 预热后 72 → 结束 72；
+   多出的 1 项是 `MemoryPool.Chunk:ResPerfTex_0`，即 `DeviceMemoryPool` 按
+   `kFreeChunkKeep=1` 保留的一个空闲 chunk（`DeviceMemoryPool.h:69`、`DeviceMemoryPool.cpp:387`）。
+   `TestResourceRetirePerfGPU` 改为在首轮池化内存初始化后建立稳态基线（72），
+   仍是 48+6 轮、每轮 4 资产的完整生命周期链，且以首轮后直到结束不再增长作为无逐轮残留判据。
+
+### 8.2 登记探针（`TestResourceAcceptancePerf`，最终一次运行）
+
+每个分位是 128 次 `AddUse` 的批耗时（批计时内包含每次调用后的 `GetUseStorageCapacity()`
+观测；本次实测容量 getter 为 **11.17–13.61 ns/次**，128 项约 1.4–1.7 µs，未从批耗时中扣除）。
+`estimated_use_relocation_bytes` 仅估算 `ResourceUseSet::Use` 字节搬移，不是全进程分配量。
+
+| 用途数 | 场景（cycle 0，除复用行为 cycle 1） | batch p50 µs | batch p95 µs | 容量增长次数 | 最终容量 | 估算用途搬移字节 |
+| --: | -- | --: | --: | --: | --: | --: |
+| 4096 | fresh-indexed-dynamic | 168 | 300 | 11 | 4096 | 556,784 |
+| 4096 | fresh-unindexed-dynamic | 149 | 218 | 11 | 4096 | 556,784 |
+| 4096 | fresh-indexed-prereserved | 48 | 136 | 0 | 4096 | 0 |
+| 4096 | same-set-indexed-reuse (cycle 1) | 38 | 121 | 0 | 4096 | 0 |
+| 16384 | fresh-indexed-dynamic | 465 | 795 | 13 | 16384 | 2,227,952 |
+| 16384 | fresh-unindexed-dynamic | 416 | 737 | 13 | 16384 | 2,227,952 |
+| 16384 | fresh-indexed-prereserved | 39 | 123 | 0 | 16384 | 0 |
+| 16384 | same-set-indexed-reuse (cycle 1) | 36 | 52 | 0 | 16384 | 0 |
+
+- 绝对耗时随机器/运行漂移；结构性断言为动态增长 ≤16 次、可用槽复用/预分配场景增长为 0。
+  复用场景在 `fe887be14` 前同一探针的 16K p50 约 161–169 µs，之后为 35–36 µs；
+  4096 项整链路 `ulre.r7-cpu/1`（Open→登记→丢弃）p50 从旧记录 44,480 µs 降到本次
+  4,744 µs（p95 5,438 / p99 9,434 / max 10,000；绝对值仅作同机量级参考）。
+- `ulre.r7-cpu/1`：n=128 p50=45 / p95=58 / p99=87 / max=113 µs；
+  n=4096 p50=4,744 / p95=5,438 / p99=9,434 / max=10,000 µs。
+- `ulre.r7-lock/1`：1024 键、3 竞争线程、17,423 次查询；无竞争 p50 0.140 / p95 0.140 µs，
+  竞争下 p50 2.670 / p95 3.190 µs，延迟差代理 2.530 µs（仍为代理值，非内核锁等待计数）。
+- `ulre.r7-alloc/1`：n=16384，峰值活跃/容量/槽数均 16384；PrivateUsage
+  5,627,904 → 11,436,032 B（+5,808,128），PeakWorkingSet=19,128,320 B；
+  `Use` 大小 136 B，逻辑清零 16384×136 = **2,228,224 B**。
+- `TestResourceAcceptanceR7`：6674 项通过；单 CB n=128/129/4096/16384 登记分别
+  126/103/6,920/123,942 µs；退休反例、1024 次换代并发查询与 4096 原子回滚均通过。
+
+### 8.3 真机计时与附加回归
+
+- `TestResourceAcceptanceGpuR7`：187 项通过，32 个计分样本、4 MiB、timestampPeriod=10 ns；
+  p50=12.200 / p95=12.520 / max=12.760 µs；验证层错误 0，`No live objects at device destruction`。
+  诚实边界：另一次复跑出现过 max=1,262.620 µs 的单点离群（p50=11.880 µs），随后三次独立复跑
+  max 分别为 7.880 / 16.000 / 17.560 µs；该用例不设绝对时间阈值，以上单次值不作为性能保证。
+- 单独复跑（`ULRE_RETIRE_TRACK_SNAPSHOT=1`，最新构建）`TestResourceRetirePerfGPU` 通过：
+  48 个计分轮、6 预热轮、每轮 4 资产；p50=0.890 / p95=1.443 / max=1.691 ms，
+  pending_max=4，`total_enqueued=total_released=216`，
+  `tracked_cold=71 / tracked_base_after_first_round=72 / tracked_final=72`；
+  快照阶段计数 71→80→72→72→72。
+- `TestComputeUsesGPU`：541 项通过（真实设备，含 Indirect 用途路径）；
+  `TestMultiMaterialModelTemplate`：通过（模板载体修复回归契约）。
+
+### 8.4 未覆盖与门禁
+
+- 本次未重跑完整 491 项 CTest 矩阵（§7.3 历史 30 项失败仍单独记录，未计入绿色），
+  未修改 SQL，未触碰 `src/Tools/TexConv` 子模块；未运行 F7 正式 15-block ABBA /
+  72,000 样本实验，生产默认保持 `PerItem`，不开放 Composite。
+- 未跟踪的 `build-off/` 是离线构建产物，未纳入提交；工作树其余代码改动已按
+  `3a0761c12`、`82e29a3bc`、`fe887be14` 分组提交，本报告与 `r7-acceptance-results.json` 单独提交。

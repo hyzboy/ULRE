@@ -1,10 +1,10 @@
 {
   "schema": "ulre.r7-acceptance-results/1",
-  "generated_at": "2026-12-21T03:54:27",
+  "generated_at": "2026-12-21T18:46:29",
   "build_dir": "build",
   "config": "Release",
   "device": "AMD Radeon RX 6700 XT",
-  "note": "R7 acceptance worktree evidence. No commit was made. Known independent debt tests are recorded as failures, not counted as green.",
+  "note": "R7 acceptance rerun on committed resource-use changes; required groups (including dynamic_mesh) and known_debt all pass. Full CTest matrix was not rerun and historical failures remain recorded separately.",
   "tasks": {
     "r7-scale-atomicity": {
       "status": "met",
@@ -14,17 +14,17 @@
       "checks_passed": 6674,
       "scale": {
         "single_command_buffer": [
-          { "n": 128, "add_us": 225, "slots": 128, "peak_active": 128 },
-          { "n": 129, "add_us": 199, "slots": 129, "peak_active": 129 },
-          { "n": 4096, "add_us": 74098, "slots": 4096, "peak_active": 4096 },
-          { "n": 16384, "add_us": 2769659, "slots": 16384, "peak_active": 16384 }
+          { "n": 128, "add_us": 126, "slots": 128, "peak_active": 128 },
+          { "n": 129, "add_us": 103, "slots": 129, "peak_active": 129 },
+          { "n": 4096, "add_us": 6920, "slots": 4096, "peak_active": 4096 },
+          { "n": 16384, "add_us": 123942, "slots": 16384, "peak_active": 16384 }
         ],
         "three_command_buffers_x_400": { "total_uses": 1200, "index_entries": 1200 },
         "thirty_three_sets_same_resource": { "sets": 33, "verdict_before_close": "Pending", "closed_rejection": "identity-closing-no-new-use" },
         "cross_1024_concurrent_overwrite_close_generation": {
           "cycles": 1024,
           "generation_changes": 2048,
-          "concurrent_queries": 37,
+          "concurrent_queries": 45,
           "unknown_queries": 0
         }
       },
@@ -79,8 +79,8 @@
     "r7-performance": {
       "status": "met",
       "cpu_percentiles": [
-        { "n": 128, "rounds": 128, "p50_us": 120.00, "p95_us": 170.00, "p99_us": 199.00, "max_us": 208.00 },
-        { "n": 4096, "rounds": 64, "p50_us": 44480.00, "p95_us": 52622.00, "p99_us": 55702.00, "max_us": 85091.00 }
+        { "n": 128, "rounds": 128, "p50_us": 45.00, "p95_us": 58.00, "p99_us": 87.00, "max_us": 113.00 },
+        { "n": 4096, "rounds": 64, "p50_us": 4744.00, "p95_us": 5438.00, "p99_us": 9434.00, "max_us": 10000.00 }
       ],
       "lock_wait_proxy": {
         "keys": 1024,
@@ -88,10 +88,10 @@
         "workers": 3,
         "uncontended_p50_us": 0.140,
         "uncontended_p95_us": 0.140,
-        "contended_p50_us": 3.110,
-        "contended_p95_us": 7.370,
-        "wait_delta_p50_us": 2.970,
-        "worker_queries": 23336,
+        "contended_p50_us": 2.670,
+        "contended_p95_us": 3.190,
+        "wait_delta_p50_us": 2.530,
+        "worker_queries": 17423,
         "limitation": "Production ResourceUseIndex does not expose an internal lock-wait counter; metric is contended-vs-uncontended query latency delta proxy."
       },
       "allocation_peak": {
@@ -100,17 +100,32 @@
         "storage_capacity": 16384,
         "slot_count": 16384,
         "report_peak_active": 16384,
-        "private_before_bytes": 8581120,
-        "private_after_bytes": 14823424,
-        "private_delta_bytes": 6242304,
-        "peak_working_set_bytes": 23293952
+        "private_before_bytes": 5627904,
+        "private_after_bytes": 11436032,
+        "private_delta_bytes": 5808128,
+        "peak_working_set_bytes": 19128320
       },
       "logical_zeroing": {
         "n": 16384,
         "logical_zero_slots": 16384,
-        "logical_zero_bytes": 2097152,
-        "use_size_bytes": 128,
+        "logical_zero_bytes": 2228224,
+        "use_size_bytes": 136,
         "basis": "ResetUseStorageLocked zeros every Use slot via uses[i]=Use{} before reset/discard completion"
+      },
+      "registration_probe": {
+        "batch_uses": 128,
+        "capacity_getter_note": "Batch timing includes one GetUseStorageCapacity call per AddUse; measured getter cost 11.17-13.61 ns/call in this run.",
+        "capacity_getter_ns_per_call_range": [11.17, 13.61],
+        "scenarios": [
+          { "uses": 4096, "scenario": "fresh-indexed-dynamic", "batch_p50_us": 168.00, "batch_p95_us": 300.00, "use_capacity_growths": 11, "use_storage_capacity": 4096, "estimated_use_relocation_bytes": 556784 },
+          { "uses": 4096, "scenario": "fresh-unindexed-dynamic", "batch_p50_us": 149.00, "batch_p95_us": 218.00, "use_capacity_growths": 11, "use_storage_capacity": 4096, "estimated_use_relocation_bytes": 556784 },
+          { "uses": 4096, "scenario": "fresh-indexed-prereserved", "batch_p50_us": 48.00, "batch_p95_us": 136.00, "use_capacity_growths": 0, "use_storage_capacity": 4096, "estimated_use_relocation_bytes": 0 },
+          { "uses": 4096, "scenario": "same-set-indexed-reuse", "cycle": 1, "batch_p50_us": 38.00, "batch_p95_us": 121.00, "use_capacity_growths": 0, "use_storage_capacity": 4096, "estimated_use_relocation_bytes": 0 },
+          { "uses": 16384, "scenario": "fresh-indexed-dynamic", "batch_p50_us": 465.00, "batch_p95_us": 795.00, "use_capacity_growths": 13, "use_storage_capacity": 16384, "estimated_use_relocation_bytes": 2227952 },
+          { "uses": 16384, "scenario": "fresh-unindexed-dynamic", "batch_p50_us": 416.00, "batch_p95_us": 737.00, "use_capacity_growths": 13, "use_storage_capacity": 16384, "estimated_use_relocation_bytes": 2227952 },
+          { "uses": 16384, "scenario": "fresh-indexed-prereserved", "batch_p50_us": 39.00, "batch_p95_us": 123.00, "use_capacity_growths": 0, "use_storage_capacity": 16384, "estimated_use_relocation_bytes": 0 },
+          { "uses": 16384, "scenario": "same-set-indexed-reuse", "cycle": 1, "batch_p50_us": 36.00, "batch_p95_us": 52.00, "use_capacity_growths": 0, "use_storage_capacity": 16384, "estimated_use_relocation_bytes": 0 }
+        ]
       },
       "independent_gpu_timing": {
         "test": "TestResourceAcceptanceGpuR7",
@@ -122,41 +137,46 @@
         "samples": 32,
         "fill_bytes": 4194304,
         "p50_us": 12.200,
-        "p95_us": 15.680,
-        "max_us": 19.120,
-        "submit_path": "Queue::SubmitDetailed + WaitSubmissionComplete + VkQueryPool timestamp"
+        "p95_us": 12.520,
+        "max_us": 12.760,
+        "submit_path": "Queue::SubmitDetailed + WaitSubmissionComplete + VkQueryPool timestamp",
+        "variance_note": "A separate rerun observed a single max=1262.620 us outlier (p50=11.880 us); three further reruns had max 7.880/16.000/17.560 us. No absolute timing threshold is asserted."
       },
       "additional_observation": {
         "name": "TestResourceRetirePerfGPU",
-        "passed": false,
-        "output": "ulre.resource-perf/1 p50_ms=0.6990 p95_ms=1.1880 max_ms=1.4450 pending_max=4 total_enqueued=216 total_released=216 tracked_base=71 tracked_final=72",
-        "failure": "FAIL: 设备跟踪对象数必须回到建立基准（无逐轮残留）",
-        "status": "recorded failure; not counted as green and its timing not used as acceptance pass"
+        "passed": true,
+        "command": "ULRE_RETIRE_TRACK_SNAPSHOT=1 ctest --test-dir build -C Release -R ^TestResourceRetirePerfGPU$ --timeout 240 --no-tests=error -V",
+        "output": "ulre.resource-perf/1 p50_ms=0.8900 p95_ms=1.4430 max_ms=1.6910 pending_max=4 total_enqueued=216 total_released=216 tracked_cold=71 tracked_base_after_first_round=72 tracked_final=72",
+        "tracked_snapshots": { "baseline-before-assets": 71, "first-round-after-upload": 80, "first-round-after-retirement": 72, "after-warmup-retirement": 72, "final-after-retirement-rounds": 72 },
+        "status": "passed after establishing the baseline after first pooled-memory warmup (DeviceMemoryPool keeps one idle chunk per kFreeChunkKeep=1)"
       }
     },
     "r7-full-acceptance": {
-      "status": "met_with_recorded_independent_debt",
+      "status": "met",
       "required_groups_passed": true,
-      "runner_script": "scripts/ci/run-r7-acceptance.ps1 -SkipBuild",
+      "runner_script": "scripts/ci/run-r7-acceptance.ps1",
       "required_groups": [
         { "name": "core", "tests": 10, "passed": true },
         { "name": "cpu_perf", "tests": 1, "passed": true },
         { "name": "gpu_timing", "tests": 1, "passed": true },
         { "name": "visual", "tests": 3, "passed": true },
-        { "name": "recovery", "tests": 3, "passed": true }
+        { "name": "recovery", "tests": 3, "passed": true },
+        { "name": "dynamic_mesh", "tests": 2, "passed": true },
+        { "name": "known_debt", "tests": 4, "passed": true }
       ],
       "known_independent_debt": [
-        { "name": "TestRetirementCredentialClock", "passed": false, "failures": 4, "detail": "Clear() 非静默拒绝/退休回收口径/主车道引用头寸/R4-pre-c buffer 覆盖增量接线契约" },
-        { "name": "TestSubmissionEvidenceChain", "passed": false, "failures": 1, "detail": "VK_ERROR_DEVICE_LOST 必须给出 DeviceLost（不是 Pending/Complete）" },
-        { "name": "TestTextureUseCoverageAudit", "passed": false, "failures": 1, "detail": "TUC-2 新增的 bindless 采样站点必须先在清单里声明证据来源" },
-        { "name": "TestRenderPassOwnership", "passed": false, "exit_code": 11, "detail": "existing debt; bounded ctest failed, no assertion relaxed" },
-        { "name": "LogECSCore link", "passed": "historical", "detail": "build/f_build.log records historical Debug link unresolved symbol for TestUseEvidenceCore; current Release TestUseEvidenceCore and TestResourceAcceptancePerf linked and passed. Debug full-matrix link not rerun." }
+        { "name": "TestRetirementCredentialClock", "passed": true, "detail": "closed in debt round (currently passing)" },
+        { "name": "TestSubmissionEvidenceChain", "passed": true, "detail": "closed in debt round (currently passing)" },
+        { "name": "TestTextureUseCoverageAudit", "passed": true, "detail": "closed in debt round (currently passing)" },
+        { "name": "TestRenderPassOwnership", "passed": true, "detail": "closed in debt round (currently passing)" },
+        { "name": "LogECSCore link", "passed": "historical", "detail": "Release tests linked and passed; historical Debug full-matrix link not rerun." }
       ],
       "limitations": [
-        "No commit made; worktree contains pre-existing R3/R4/R5/R6 and user GPUCullSystem/TexConv changes untouched.",
-        "Full engine example/GPU test matrix was not run; only named R7 acceptance, focused core regression, bounded visual/recovery GPU tests, and the listed independent debt tests were executed.",
+        "Production changes committed as 3a0761c12, 82e29a3bc and fe887be14; report and probe update follow in a separate doc commit. Untracked build-off and TexConv submodule state were not committed.",
+        "Full CTest matrix (491 tests) was not rerun; historical failures remain recorded separately and are not counted as green.",
+        "Full engine example/GPU test matrix was not run; named R7 acceptance, focused core regression, bounded visual/recovery/dynamic-mesh GPU tests, and known_debt tests were executed.",
         "Lock wait is a latency-delta proxy because production exposes no internal lock-wait counter.",
-        "TestResourceRetirePerfGPU is an observed existing failure (tracked_base 71 != tracked_final 72) and is recorded, not treated as green."
+        "TestResourceRetirePerfGPU now passes with post-first-round pooled baseline (tracked_cold 71, tracked_base_after_first_round 72, tracked_final 72); DeviceMemoryPool intentionally retains one idle chunk per bucket via kFreeChunkKeep=1."
       ]
     }
   }
