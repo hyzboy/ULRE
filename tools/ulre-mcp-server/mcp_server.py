@@ -114,6 +114,15 @@ TOOLS = [
         }, "required": ["level"]},
     },
     {
+        "name": "get_profile_frame",
+        "description": "Read one unified profiling frame by session/frame key and optional revision; never falls back to the latest frame.",
+        "inputSchema": {"type": "object", "properties": {
+            "session": {"type": "integer", "minimum": 1},
+            "frame": {"type": "integer", "minimum": 1},
+            "revision": {"type": "integer", "minimum": 1},
+        }, "required": ["session", "frame"]},
+    },
+    {
         "name": "get_telemetry_frame",
         "description": "Read CPU FrameProfiler slots/counts, GPU pass metrics, render health and frame-associated logs in one view.",
         "inputSchema": {"type": "object", "properties": {
