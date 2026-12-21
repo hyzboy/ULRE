@@ -1,4 +1,5 @@
 #include <hgl/ecs/support/cull/GPUCullSystem.h>
+#include <hgl/ecs/support/render/RenderProfileRuntime.h>
 #include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include <hgl/ecs/support/cull/CullDiagnosticController.h>
 #include <hgl/ecs/support/cull/CullDiagnosticComparator.h>
@@ -1570,8 +1571,20 @@ namespace hgl::ecs
     {
         auto *context = static_cast<ScheduledCullContext *>(user_data);
         GPUCullSystem *system = context ? context->system : nullptr;
-
-        return system && system->RecordInlineMainCull(cmd,context->phase);
+        if (!system)
+            return false;
+        auto *profile_runtime = profile::RenderProfileRuntime::Current();
+        profile::SpanContext profile_context;
+        if (profile_runtime)
+            profile_context = profile_runtime->MakeContext(reinterpret_cast<uint64_t>(system), 0, 0,
+                static_cast<uint64_t>(profile::RenderProfileMetric::ElementCull), 0);
+        profile::RenderProfileScope profile_scope(profile_runtime,
+            profile::RenderProfileMetric::ElementCull, profile_context);
+        const bool ok = system->RecordInlineMainCull(cmd,context->phase);
+        if (profile_runtime)
+            profile_runtime->RecordCounter(profile::RenderProfileMetric::WorkItems, 1,
+                                           reinterpret_cast<uint64_t>(system));
+        return ok;
     }
 
     bool GPUCullSystem::DeclareCullBufferRanges(FramePassScheduler &scheduler,
@@ -1766,7 +1779,16 @@ namespace hgl::ecs
     {
         auto *context = static_cast<ScheduledHZBReductionContext *>(user_data);
         GPUCullSystem *system = context ? context->system : nullptr;
-        if(!system || !system->RecordReduceToCmd(cmd,system->scheduled_hzb_depth_))
+        if (!system)
+            return false;
+        auto *profile_runtime = profile::RenderProfileRuntime::Current();
+        profile::SpanContext profile_context;
+        if (profile_runtime)
+            profile_context = profile_runtime->MakeContext(reinterpret_cast<uint64_t>(system), 0, 0,
+                static_cast<uint64_t>(profile::RenderProfileMetric::ElementBuild), 0);
+        profile::RenderProfileScope profile_scope(profile_runtime,
+            profile::RenderProfileMetric::ElementBuild, profile_context);
+        if (!system->RecordReduceToCmd(cmd,system->scheduled_hzb_depth_))
             return false;
 
         const uint32_t frame = system->context_
@@ -1784,6 +1806,15 @@ namespace hgl::ecs
         }
         system->hzb_build_mask_ |= context->mask;
         ++system->hzb_reduce_count_;
+        if (profile_runtime)
+        {
+            profile_runtime->RecordCounter(profile::RenderProfileMetric::WorkInstances,
+                                           system->hzb_reduce_count_,
+                                           reinterpret_cast<uint64_t>(system));
+            profile_runtime->RecordCounter(profile::RenderProfileMetric::WorkItems,
+                                           system->GetHZBMipCount(),
+                                           reinterpret_cast<uint64_t>(system));
+        }
         return true;
     }
 
