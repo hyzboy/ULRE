@@ -12,3 +12,13 @@ bounded smokes.
 
 Per the measurement gate, insufficient sample and raw-evidence coverage blocks
 any 2%/1% improvement conclusion. No estimated overhead is subtracted.
+
+`VerifyBenchmarkReport` now opens `raw_stream_path` and independently
+recomputes both summaries (mean/median/p95/p99/min/max/round-mean 95% CI) and
+the comparison from the raw records instead of trusting stored summary fields.
+The canonical text stream is `ULREBENCH 1 <run_id> <frames_per_segment>
+<abba_blocks> <scenario>` followed by `S <variant> <block> <ordinal>
+<frame_index> <duration_ns> <sample_state>` records; the report rejects
+missing, truncated, tampered or mismatched streams. This format is exercised
+by `TestProfileBenchmarkReport`; the formal F7 raw artifact still has to be
+produced by real device runs and is not claimed by this smoke.

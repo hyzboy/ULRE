@@ -1,6 +1,8 @@
 #pragma once
 
 #include <hgl/core/ProfileBenchmarkCompare.h>
+#include <hgl/io/FileInputStream.h>
+#include <hgl/utf.h>
 #include <stdio.h>
 
 namespace hgl::profile
@@ -64,6 +66,77 @@ namespace hgl::profile
         }
     }
 
+    // Canonical raw stream text format (also written by BenchmarkRawTextSink):
+    //   ULREBENCH 1 <run_id> <frames_per_segment> <abba_blocks> <scenario>
+    //   S <variant_value> <block> <ordinal> <frame_index> <duration_ns> <sample_state>
+    // ordinal 0/3 is baseline A, ordinal 1/2 is candidate B. The verifier reads the
+    // stream independently and never trusts the report's stored summary fields.
+    namespace benchmark_raw_detail
+    {
+        inline bool NextRawToken(const char *&cursor, const char *&token, int &length)
+        {
+            while (*cursor == ' ' || *cursor == '\t' || *cursor == '\r' || *cursor == '\n')
+                ++cursor;
+            if (!*cursor)
+                return false;
+            token = cursor;
+            while (*cursor && *cursor != ' ' && *cursor != '\t' && *cursor != '\r' && *cursor != '\n')
+                ++cursor;
+            length = static_cast<int>(cursor - token);
+            return true;
+        }
+
+        inline bool ParseRawU64(const char *token, const int length, uint64 &out)
+        {
+            if (length <= 0)
+                return false;
+            uint64 value = 0;
+            for (int i = 0; i < length; ++i)
+            {
+                const char ch = token[i];
+                if (ch < '0' || ch > '9')
+                    return false;
+                const uint64 digit = static_cast<uint64>(ch - '0');
+                if (value > (UINT64_MAX - digit) / 10u)
+                    return false;
+                value = value * 10u + digit;
+            }
+            out = value;
+            return true;
+        }
+
+        inline bool RawTokenEq(const char *token, const int length, const char *expected)
+        {
+            int i = 0;
+            for (; i < length && expected[i]; ++i)
+                if (token[i] != expected[i])
+                    return false;
+            return i == length && expected[i] == 0;
+        }
+
+        inline bool RawNearlyEqual(const double a, const double b)
+        {
+            const double scale = (a < 0.0 ? -a : a) + (b < 0.0 ? -b : b) + 1.0;
+            const double diff = a - b;
+            return (diff < 0.0 ? -diff : diff) <= 1.0e-9 * scale;
+        }
+
+        inline bool RawSummaryEqual(const BenchmarkSummary &a, const BenchmarkSummary &b)
+        {
+            return a.valid == b.valid && a.frame_count == b.frame_count &&
+                   a.round_count == b.round_count &&
+                   RawNearlyEqual(a.mean_frame, b.mean_frame) &&
+                   RawNearlyEqual(a.median, b.median) &&
+                   RawNearlyEqual(a.p95, b.p95) &&
+                   RawNearlyEqual(a.p99, b.p99) &&
+                   RawNearlyEqual(a.minimum, b.minimum) &&
+                   RawNearlyEqual(a.maximum, b.maximum) &&
+                   RawNearlyEqual(a.mean_of_round_means, b.mean_of_round_means) &&
+                   RawNearlyEqual(a.ci95_low, b.ci95_low) &&
+                   RawNearlyEqual(a.ci95_high, b.ci95_high);
+        }
+    } // namespace benchmark_raw_detail
+
     inline bool VerifyBenchmarkReport(const BenchmarkReport &report, AnsiString &reason)
     {
         if (report.schema_version != kBenchmarkReportSchemaVersion)
@@ -97,17 +170,175 @@ namespace hgl::profile
             report.candidate.frame_count != expected_frames ||
             report.baseline.round_count != rounds ||
             report.candidate.round_count != rounds ||
-            report.raw_sample_count < expected_frames * 2ull)
+            report.raw_sample_count != expected_frames * 2ull)
         {
             reason = "incomplete-or-mismatched-samples";
             return false;
         }
-        const BenchmarkComparison recomputed = CompareBenchmarks(report.baseline, report.candidate);
+
+        hgl::io::OpenFileInputStream input(hgl::ToOSString(report.raw_stream_path.c_str()));
+        if (!input)
+        {
+            reason = "raw-stream-unreadable";
+            return false;
+        }
+
+        ManagedArray<BenchmarkRound> baseline_rounds;
+        ManagedArray<BenchmarkRound> candidate_rounds;
+        for (uint64_t r = 0; r < rounds; ++r)
+        {
+            baseline_rounds.Create();
+            candidate_rounds.Create();
+        }
+        ValueArray<uint32_t> segment_frames;
+        segment_frames.Reserve(static_cast<int>(report.protocol.abba_blocks) * 4);
+        for (uint64_t i = 0; i < static_cast<uint64_t>(report.protocol.abba_blocks) * 4ull; ++i)
+            segment_frames.Add(0u);
+
+        char line[1024];
+        int line_len = 0;
+        uint64_t line_no = 0;
+        uint64_t sample_lines = 0;
+        bool parsed_header = false;
+        bool invalid = false;
+        char chunk[4096];
+        int64 chunk_read = 0;
+        while (!invalid && (chunk_read = input->Read(chunk, sizeof(chunk))) > 0)
+        {
+            for (int64 i = 0; i < chunk_read && !invalid; ++i)
+            {
+                const char ch = chunk[i];
+                if (ch != '\n')
+                {
+                    if (line_len >= static_cast<int>(sizeof(line) - 1))
+                    {
+                        invalid = true;
+                        break;
+                    }
+                    line[line_len++] = ch;
+                    continue;
+                }
+                line[line_len] = 0;
+                ++line_no;
+                const char *cursor = line;
+                const char *token = nullptr;
+                int token_len = 0;
+                if (!benchmark_raw_detail::NextRawToken(cursor, token, token_len))
+                {
+                    line_len = 0;
+                    continue;
+                }
+                if (!parsed_header)
+                {
+                    uint64_t version = 0, run_id = 0, frames = 0, blocks = 0;
+                    const char *scenario_token = nullptr;
+                    int scenario_len = 0;
+                    if (!benchmark_raw_detail::RawTokenEq(token, token_len, "ULREBENCH") ||
+                        !benchmark_raw_detail::NextRawToken(cursor, token, token_len) ||
+                        !benchmark_raw_detail::ParseRawU64(token, token_len, version) || version != 1 ||
+                        !benchmark_raw_detail::NextRawToken(cursor, token, token_len) ||
+                        !benchmark_raw_detail::ParseRawU64(token, token_len, run_id) ||
+                        !benchmark_raw_detail::NextRawToken(cursor, token, token_len) ||
+                        !benchmark_raw_detail::ParseRawU64(token, token_len, frames) ||
+                        !benchmark_raw_detail::NextRawToken(cursor, token, token_len) ||
+                        !benchmark_raw_detail::ParseRawU64(token, token_len, blocks) ||
+                        !benchmark_raw_detail::NextRawToken(cursor, scenario_token, scenario_len) ||
+                        run_id != report.run_id || frames != report.scenario.frames_per_segment ||
+                        blocks != report.protocol.abba_blocks ||
+                        !benchmark_raw_detail::RawTokenEq(scenario_token, scenario_len,
+                                                          report.scenario.name.c_str()))
+                    {
+                        invalid = true;
+                        break;
+                    }
+                    parsed_header = true;
+                }
+                else if (benchmark_raw_detail::RawTokenEq(token, token_len, "S"))
+                {
+                    uint64_t variant = 0, block = 0, ordinal = 0, frame_index = 0,
+                             duration_ns = 0, state = 0;
+                    if (!benchmark_raw_detail::NextRawToken(cursor, token, token_len) ||
+                        !benchmark_raw_detail::ParseRawU64(token, token_len, variant) ||
+                        !benchmark_raw_detail::NextRawToken(cursor, token, token_len) ||
+                        !benchmark_raw_detail::ParseRawU64(token, token_len, block) ||
+                        !benchmark_raw_detail::NextRawToken(cursor, token, token_len) ||
+                        !benchmark_raw_detail::ParseRawU64(token, token_len, ordinal) ||
+                        !benchmark_raw_detail::NextRawToken(cursor, token, token_len) ||
+                        !benchmark_raw_detail::ParseRawU64(token, token_len, frame_index) ||
+                        !benchmark_raw_detail::NextRawToken(cursor, token, token_len) ||
+                        !benchmark_raw_detail::ParseRawU64(token, token_len, duration_ns) ||
+                        !benchmark_raw_detail::NextRawToken(cursor, token, token_len) ||
+                        !benchmark_raw_detail::ParseRawU64(token, token_len, state) ||
+                        block >= report.protocol.abba_blocks || ordinal >= 4 ||
+                        frame_index >= report.protocol.sample_frames ||
+                        state != static_cast<uint64>(SampleState::Complete) ||
+                        duration_ns > 0x1FFFFFFFFFFFFFull)
+                    {
+                        invalid = true;
+                        break;
+                    }
+                    const uint64_t expected_variant = (ordinal == 0 || ordinal == 3) ? 0u : 1u;
+                    if (variant != expected_variant)
+                    {
+                        invalid = true;
+                        break;
+                    }
+                    const uint64_t segment_index = block * 4ull + ordinal;
+                    if (frame_index != segment_frames[static_cast<int>(segment_index)])
+                    {
+                        invalid = true;
+                        break;
+                    }
+                    ++segment_frames[static_cast<int>(segment_index)];
+                    const uint64_t round_index = block * 2ull + (ordinal >= 2 ? 1ull : 0ull);
+                    BenchmarkRound *round = variant == 0
+                        ? baseline_rounds[static_cast<int>(round_index)]
+                        : candidate_rounds[static_cast<int>(round_index)];
+                    round->frames.Add(static_cast<double>(duration_ns));
+                    ++sample_lines;
+                }
+                else
+                {
+                    invalid = true;
+                }
+                line_len = 0;
+            }
+        }
+        if (invalid || !parsed_header ||
+            sample_lines != report.raw_sample_count)
+        {
+            reason = "raw-stream-invalid";
+            return false;
+        }
+        for (int i = 0; i < segment_frames.GetCount(); ++i)
+        {
+            if (segment_frames[i] != report.protocol.sample_frames)
+            {
+                reason = "raw-stream-invalid";
+                return false;
+            }
+        }
+
+        const BenchmarkSummary recomputed_baseline = SummarizeBenchmark(baseline_rounds);
+        const BenchmarkSummary recomputed_candidate = SummarizeBenchmark(candidate_rounds);
+        if (!benchmark_raw_detail::RawSummaryEqual(recomputed_baseline, report.baseline) ||
+            !benchmark_raw_detail::RawSummaryEqual(recomputed_candidate, report.candidate))
+        {
+            reason = "recompute-mismatch";
+            return false;
+        }
+        const BenchmarkComparison recomputed = CompareBenchmarks(recomputed_baseline, recomputed_candidate);
         if (recomputed.conclusion != report.comparison.conclusion ||
             recomputed.reason != report.comparison.reason ||
-            recomputed.median_improvement_percent != report.comparison.median_improvement_percent ||
-            recomputed.p95_improvement_percent != report.comparison.p95_improvement_percent ||
-            recomputed.p99_regression_percent != report.comparison.p99_regression_percent)
+            !benchmark_raw_detail::RawNearlyEqual(recomputed.median_improvement_percent,
+                                                  report.comparison.median_improvement_percent) ||
+            !benchmark_raw_detail::RawNearlyEqual(recomputed.p95_improvement_percent,
+                                                  report.comparison.p95_improvement_percent) ||
+            !benchmark_raw_detail::RawNearlyEqual(recomputed.p99_regression_percent,
+                                                  report.comparison.p99_regression_percent) ||
+            recomputed.ci_non_overlap != report.comparison.ci_non_overlap ||
+            recomputed.direction_correct != report.comparison.direction_correct ||
+            recomputed.sample_valid != report.comparison.sample_valid)
         {
             reason = "recompute-mismatch";
             return false;
@@ -129,7 +360,8 @@ namespace hgl::profile
         {
             if (reason == "recompute-mismatch")
                 return BenchmarkReportWriteStatus::RecomputeMismatch;
-            if (reason == "incomplete-raw-stream")
+            if (reason == "incomplete-raw-stream" || reason == "raw-stream-unreadable" ||
+                reason == "raw-stream-invalid")
                 return BenchmarkReportWriteStatus::IncompleteRawStream;
             if (reason == "empty-or-missing-report-data")
                 return BenchmarkReportWriteStatus::EmptyReport;

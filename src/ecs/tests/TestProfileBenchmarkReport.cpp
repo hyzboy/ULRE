@@ -1,4 +1,6 @@
 #include <hgl/core/ProfileBenchmarkReport.h>
+#include <hgl/io/FileOutputStream.h>
+#include <hgl/filesystem/FileSystem.h>
 #include <hgl/log/Log.h>
 
 using namespace hgl;
@@ -26,6 +28,16 @@ namespace
         }
     };
 
+    constexpr uint32_t kBlocks = 15u;
+    constexpr uint32_t kFrames = 300u;
+    constexpr const char *kRawPath = "TestProfileBenchmarkReport_raw.txt";
+
+    bool WriteLine(hgl::io::FileOutputStream *out, const AnsiString &line)
+    {
+        return out && out->Write(line.c_str(), line.Length()) == line.Length() &&
+               out->Write("\n", 1) == 1;
+    }
+
     BenchmarkReport MakeReport()
     {
         BenchmarkReport r;
@@ -44,28 +56,56 @@ namespace
         r.environment.profile.budget.max_pending_frames = 4;
         r.environment.profile.budget.max_history_frames = 8;
         r.scenario.name = "stable";
-        r.scenario.frames_per_segment = 300;
-        r.protocol.abba_blocks = 15;
-        r.raw_stream_path = "out/raw.jsonl";
-        r.raw_sample_count = 72000;
+        r.scenario.frames_per_segment = static_cast<uint32_t>(kFrames);
+        r.protocol.abba_blocks = static_cast<uint32_t>(kBlocks);
+        r.raw_stream_path = kRawPath;
+        r.raw_sample_count = static_cast<uint64_t>(kBlocks) * 4u * kFrames;
         r.raw_stream_complete = true;
-        r.baseline.valid = true;
-        r.baseline.frame_count = 9000;
-        r.baseline.round_count = 30;
-        r.baseline.median = 100;
-        r.baseline.p95 = 120;
-        r.baseline.p99 = 150;
-        r.baseline.mean_of_round_means = 101;
-        r.baseline.ci95_low = 99;
-        r.baseline.ci95_high = 103;
-        r.candidate = r.baseline;
-        r.candidate.median = 98;
-        r.candidate.p95 = 117.6;
-        r.candidate.p99 = 150;
-        r.candidate.mean_of_round_means = 98;
-        r.candidate.ci95_low = 95;
-        r.candidate.ci95_high = 98;
+
+        ManagedArray<BenchmarkRound> baseline_rounds;
+        ManagedArray<BenchmarkRound> candidate_rounds;
+        for (uint32_t i = 0; i < kBlocks * 2u; ++i)
+        {
+            baseline_rounds.Create();
+            candidate_rounds.Create();
+        }
+        hgl::io::FileOutputStream *out = hgl::io::CreateFileOutputStream(
+            hgl::ToOSString(kRawPath));
+        AnsiString header = AnsiString("ULREBENCH 1 ") + AnsiString::numberOf(r.run_id) + " " +
+                            AnsiString::numberOf(static_cast<uint32_t>(kFrames)) + " " +
+                            AnsiString::numberOf(static_cast<uint32_t>(kBlocks)) + " " + r.scenario.name;
+        bool written = WriteLine(out, header);
+        for (uint32_t block = 0; block < kBlocks && written; ++block)
+        {
+            for (uint32_t ordinal = 0; ordinal < 4u && written; ++ordinal)
+            {
+                const uint32_t variant = (ordinal == 0u || ordinal == 3u) ? 0u : 1u;
+                const uint32_t round_index = block * 2u + (ordinal >= 2u ? 1u : 0u);
+                BenchmarkRound *round = variant == 0u
+                    ? baseline_rounds[static_cast<int>(round_index)]
+                    : candidate_rounds[static_cast<int>(round_index)];
+                for (uint32_t frame = 0; frame < kFrames && written; ++frame)
+                {
+                    const uint64_t baseline_ns = 10000u + static_cast<uint64_t>(round_index) * 10u +
+                                                 static_cast<uint64_t>(frame % 7u);
+                    const uint64_t candidate_ns = 9700u + static_cast<uint64_t>(round_index) +
+                                                  static_cast<uint64_t>(frame % 5u);
+                    const uint64_t duration = variant == 0u ? baseline_ns : candidate_ns;
+                    round->frames.Add(static_cast<double>(duration));
+                    AnsiString line = AnsiString("S ") + AnsiString::numberOf(variant) + " " +
+                                      AnsiString::numberOf(block) + " " + AnsiString::numberOf(ordinal) + " " +
+                                      AnsiString::numberOf(frame) + " " + AnsiString::numberOf(duration) + " 1";
+                    written = WriteLine(out, line);
+                }
+            }
+        }
+        // Test code owns the temporary raw stream sink directly.
+        delete out;
+
+        r.baseline = SummarizeBenchmark(baseline_rounds);
+        r.candidate = SummarizeBenchmark(candidate_rounds);
         r.comparison = CompareBenchmarks(r.baseline, r.candidate);
+        r.raw_stream_complete = written;
         return r;
     }
 }
@@ -80,7 +120,7 @@ int main()
                 sink.value.Contains("\"schema_version\":1") &&
                 sink.value.Contains("\"conclusion\":\"Pass\"") &&
                 sink.value.Contains("\"raw_normalized\":false") == false &&
-                sink.value.Contains("out/raw.jsonl") && sink.value.Contains("stable"),
+                sink.value.Contains(kRawPath) && sink.value.Contains("stable"),
                 "versioned JSON carries recomputable conclusion and raw stream reference");
     StringSink failed_sink;
     failed_sink.fail = true;
@@ -108,5 +148,14 @@ int main()
     missing_env.environment.device.Clear();
     ok &= Check(!VerifyBenchmarkReport(missing_env, reason),
                 "report without frozen device identity is rejected");
+    BenchmarkReport tampered = report;
+    tampered.baseline.median += 1.0;
+    ok &= Check(!VerifyBenchmarkReport(tampered, reason) && reason == "recompute-mismatch",
+                "summary tampering is rejected by independent raw stream recomputation");
+    BenchmarkReport missing_raw = report;
+    missing_raw.raw_stream_path = "TestProfileBenchmarkReport_missing.txt";
+    ok &= Check(!VerifyBenchmarkReport(missing_raw, reason) && reason == "raw-stream-unreadable",
+                "missing raw stream cannot validate a report");
+    hgl::filesystem::DeletePath(hgl::ToOSString(kRawPath));
     return ok ? 0 : 1;
 }
