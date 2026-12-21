@@ -562,7 +562,10 @@ namespace hgl::ecs
             vk::UseIndexReport report{};
             const vk::UseIndexVerdict verdict = index->Query(identity, report);
             return (verdict == vk::UseIndexVerdict::Empty || verdict == vk::UseIndexVerdict::Complete)
-                && report.fully_covered;
+                && report.fully_covered && !report.coverage_lost &&
+                report.held == 0u && report.recording == 0u && report.resubmittable == 0u &&
+                report.live_submits == 0u && report.unproven == 0u &&
+                report.snapshot_ref_failed == 0u;
         };
 
         return is_empty(version.position_vab)
@@ -1448,6 +1451,18 @@ namespace hgl::ecs
         }
         else
         {
+            // Device quiesce/device-lost only exempts the device from waiting for GPU
+            // completion; it never proves that a logical holder released a PerItem buffer.
+            for(int i = 0; i < versions_.GetCount(); ++i)
+            {
+                Version *version = versions_[i];
+                if(version && !version->composite && !VersionUseIsRetired(*version))
+                {
+                    shutdown_deferred_ = true;
+                    MLogErrorF(ECSRender, "[DynamicMeshRenderPipeline] Shutdown 推迟：终态下逐项版本仍有持有者或未收敛用途，资源保留");
+                    return;
+                }
+            }
             vk::DeviceRuntimeState *attr = device_ ? device_->GetDevAttr() : nullptr;
             vk::ResourceUseIndexAccess access = attr ? attr->AcquireUseIndexForRetirement() : vk::ResourceUseIndexAccess();
             vk::ResourceUseIndex *index = access.Get();
