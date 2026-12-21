@@ -1,6 +1,7 @@
 #include<hgl/log/LogModules.h>
 #include<hgl/ecs/systems/render/buffer/RenderBufferUploadSystem.h>
 #include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/support/render/RenderProfileRuntime.h>
 #include<hgl/vk/VK.h>
 #include<hgl/vk/Device.h>
 #include<hgl/vk/CommandBuffer.h>
@@ -20,6 +21,14 @@ namespace hgl::ecs
 
     void RenderBufferUploadSystem::Update(float /*deltaTime*/)
     {
+        auto *profile_runtime = profile::RenderProfileRuntime::Current();
+        profile::SpanContext profile_context;
+        if (profile_runtime)
+            profile_context = profile_runtime->MakeContext(reinterpret_cast<uint64_t>(this), 0, 0,
+                static_cast<uint64_t>(profile::RenderProfileMetric::ElementUpload), 0);
+        profile::RenderProfileScope profile_scope(profile_runtime,
+            profile::RenderProfileMetric::ElementUpload, profile_context);
+
         ECSContext *ctx = world ? world : context;
         if (!ctx)
         {
@@ -61,15 +70,28 @@ namespace hgl::ecs
 
         // Flush all dirty vk::GPUBuffer objects
         bool any_uploads = false;
+        uint64 upload_buffer_count = 0;
+        uint64 upload_bytes = 0;
 
         for (auto *buf : registry)
         {
             if (buf && buf->IsDirty())
             {
+                const VkDeviceSize dirty_bytes = buf->GetSize();
                 buf->CopyToDevice(vk_cmd);
                 // CopyToDevice calls ClearDirty internally for vk::StagedBuffer
                 any_uploads = true;
+                ++upload_buffer_count;
+                upload_bytes += static_cast<uint64>(dirty_bytes);
             }
+        }
+
+        if (profile_runtime)
+        {
+            profile_runtime->RecordCounter(profile::RenderProfileMetric::WorkInstances,
+                                           upload_buffer_count, reinterpret_cast<uint64_t>(this));
+            profile_runtime->RecordCounter(profile::RenderProfileMetric::WorkBytes,
+                                           upload_bytes, reinterpret_cast<uint64_t>(this));
         }
 
         // Only emit the transfer→vertex barrier when transfers actually happened.

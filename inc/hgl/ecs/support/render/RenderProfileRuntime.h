@@ -33,6 +33,7 @@ namespace hgl::ecs::profile
         WorkItems,
         WorkBones,
         WorkSubSteps,
+        WorkBytes,
         Count
     };
 
@@ -50,7 +51,7 @@ namespace hgl::ecs::profile
                 "Element.RegisterUse", "Element.Record", "Element.Execute", "Element.Retire",
                 "Element.Recycle", "Element.Destroy", "Element.Wait",
                 "Resource.Alloc", "Resource.Return", "Work.Instances", "Work.Items",
-                "Work.Bones", "Work.SubSteps"
+                "Work.Bones", "Work.SubSteps", "Work.Bytes"
             };
             for (uint32 i = 0; i < static_cast<uint32>(RenderProfileMetric::Count); ++i)
             {
