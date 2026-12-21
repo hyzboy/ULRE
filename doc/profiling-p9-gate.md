@@ -15,7 +15,10 @@ Evidence checklist for the same candidate:
 - Final regression: `doc/profiling-p9-regress.md`
 
 All P0-P9 prerequisite tasks are recorded done in SQL before F7. No production
-composite mode entry is opened by this gate. F7 remains responsible for the
-formal 15-block ABBA measurements and raw evidence retention; if required GPU,
+composite mode entry is opened by this gate. The F7 fixture modes
+(`peritem`, `composite`, `stable`, `rebuild`, `reuse`, `flight`) are bounded
+correctness smokes only; they do not constitute formal 15-block ABBA
+measurement evidence. F7 remains responsible for the formal measurements, raw
+evidence retention and independent raw-stream recomputation; if required GPU,
 workload, sample, or device evidence is insufficient, F7 measurement must block
 rather than extrapolate.
