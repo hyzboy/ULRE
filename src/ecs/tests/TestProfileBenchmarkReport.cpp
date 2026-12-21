@@ -1,5 +1,5 @@
 #include <hgl/core/ProfileBenchmarkReport.h>
-#include <hgl/io/FileOutputStream.h>
+#include <hgl/core/ProfileBenchmarkText.h>
 #include <hgl/filesystem/FileSystem.h>
 #include <hgl/log/Log.h>
 
@@ -32,12 +32,6 @@ namespace
     constexpr uint32_t kFrames = 300u;
     constexpr const char *kRawPath = "TestProfileBenchmarkReport_raw.txt";
 
-    bool WriteLine(hgl::io::FileOutputStream *out, const AnsiString &line)
-    {
-        return out && out->Write(line.c_str(), line.Length()) == line.Length() &&
-               out->Write("\n", 1) == 1;
-    }
-
     BenchmarkReport MakeReport()
     {
         BenchmarkReport r;
@@ -69,38 +63,56 @@ namespace
             baseline_rounds.Create();
             candidate_rounds.Create();
         }
-        hgl::io::FileOutputStream *out = hgl::io::CreateFileOutputStream(
-            hgl::ToOSString(kRawPath));
-        AnsiString header = AnsiString("ULREBENCH 1 ") + AnsiString::numberOf(r.run_id) + " " +
-                            AnsiString::numberOf(static_cast<uint32_t>(kFrames)) + " " +
-                            AnsiString::numberOf(static_cast<uint32_t>(kBlocks)) + " " + r.scenario.name;
-        bool written = WriteLine(out, header);
-        for (uint32_t block = 0; block < kBlocks && written; ++block)
+        BenchmarkRawHeader raw_header;
+        raw_header.run_id = r.run_id;
+        raw_header.environment = r.environment;
+        raw_header.scenario = r.scenario;
+        raw_header.protocol = r.protocol;
+
+        bool written = false;
         {
-            for (uint32_t ordinal = 0; ordinal < 4u && written; ++ordinal)
+            BenchmarkRawTextSink raw_sink(kRawPath);
+            written = raw_sink.IsOpen() && raw_sink.WriteHeader(raw_header) && raw_sink.FlushHeader();
+            uint64_t next_frame_key = 1;
+            for (uint32_t block = 0; block < kBlocks && written; ++block)
             {
-                const uint32_t variant = (ordinal == 0u || ordinal == 3u) ? 0u : 1u;
-                const uint32_t round_index = block * 2u + (ordinal >= 2u ? 1u : 0u);
-                BenchmarkRound *round = variant == 0u
-                    ? baseline_rounds[static_cast<int>(round_index)]
-                    : candidate_rounds[static_cast<int>(round_index)];
-                for (uint32_t frame = 0; frame < kFrames && written; ++frame)
+                for (uint32_t ordinal = 0; ordinal < 4u && written; ++ordinal)
                 {
-                    const uint64_t baseline_ns = 10000u + static_cast<uint64_t>(round_index) * 10u +
-                                                 static_cast<uint64_t>(frame % 7u);
-                    const uint64_t candidate_ns = 9700u + static_cast<uint64_t>(round_index) +
-                                                  static_cast<uint64_t>(frame % 5u);
-                    const uint64_t duration = variant == 0u ? baseline_ns : candidate_ns;
-                    round->frames.Add(static_cast<double>(duration));
-                    AnsiString line = AnsiString("S ") + AnsiString::numberOf(variant) + " " +
-                                      AnsiString::numberOf(block) + " " + AnsiString::numberOf(ordinal) + " " +
-                                      AnsiString::numberOf(frame) + " " + AnsiString::numberOf(duration) + " 1";
-                    written = WriteLine(out, line);
+                    const uint32_t variant_value = (ordinal == 0u || ordinal == 3u) ? 0u : 1u;
+                    const uint32_t round_index = block * 2u + (ordinal >= 2u ? 1u : 0u);
+                    BenchmarkRound *round = variant_value == 0u
+                        ? baseline_rounds[static_cast<int>(round_index)]
+                        : candidate_rounds[static_cast<int>(round_index)];
+                    BenchmarkRawSegment segment;
+                    segment.run_id = r.run_id;
+                    segment.block = block;
+                    segment.segment = ordinal;
+                    segment.variant.name = variant_value == 0u ? "PerItem" : "Composite";
+                    segment.variant.value = variant_value;
+                    segment.expected_frames = kFrames;
+                    segment.declared_frames = kFrames;
+                    written = raw_sink.BeginSegment(segment);
+                    for (uint32_t frame = 0; frame < kFrames && written; ++frame)
+                    {
+                        const uint64_t baseline_ns = 10000u + static_cast<uint64_t>(round_index) * 10u +
+                                                     static_cast<uint64_t>(frame % 7u);
+                        const uint64_t candidate_ns = 9700u + static_cast<uint64_t>(round_index) +
+                                                      static_cast<uint64_t>(frame % 5u);
+                        const uint64_t duration = variant_value == 0u ? baseline_ns : candidate_ns;
+                        round->frames.Add(static_cast<double>(duration));
+                        BenchmarkSample sample;
+                        sample.segment_frame = frame;
+                        sample.frame_key = {1u, next_frame_key++};
+                        sample.wall_ns = duration;
+                        sample.status = {SampleState::Complete, SampleReason::None};
+                        sample.source_revision = frame + 1u;
+                        written = raw_sink.WriteSample(segment, sample);
+                    }
+                    written = written && raw_sink.EndSegment(segment);
                 }
             }
+            written = written && raw_sink.Flush();
         }
-        // Test code owns the temporary raw stream sink directly.
-        delete out;
 
         r.baseline = SummarizeBenchmark(baseline_rounds);
         r.candidate = SummarizeBenchmark(candidate_rounds);
@@ -156,6 +168,11 @@ int main()
     missing_raw.raw_stream_path = "TestProfileBenchmarkReport_missing.txt";
     ok &= Check(!VerifyBenchmarkReport(missing_raw, reason) && reason == "raw-stream-unreadable",
                 "missing raw stream cannot validate a report");
+    BenchmarkReportFileSink file_sink("TestProfileBenchmarkReport_out.json");
+    ok &= Check(file_sink.IsOpen() &&
+                WriteBenchmarkReport(report, file_sink) == BenchmarkReportWriteStatus::Ok,
+                "file report sink writes a verified report");
+    hgl::filesystem::DeletePath(hgl::ToOSString("TestProfileBenchmarkReport_out.json"));
     hgl::filesystem::DeletePath(hgl::ToOSString(kRawPath));
     return ok ? 0 : 1;
 }
