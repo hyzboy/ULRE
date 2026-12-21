@@ -70,5 +70,27 @@ int main()
     ok &= Check(behind.Poll(old_reader) && old_reader.serial == 2 && behind.Gaps() == 1 &&
                 behind.Poll(old_reader) && old_reader.serial == 3 && behind.Gaps() == 1,
                 "evicted frame becomes an explicit gap only once");
+
+    // Service restart: detaching/re-attaching the consumer resets only its own cursor.
+    behind.SetSource(&seqlock);
+    ok &= Check(behind.Delivered() == 2 && behind.Gaps() == 1 && !behind.Poll(old_reader),
+                "re-attaching same store is idempotent");
+    behind.SetSource(nullptr);
+    ok &= Check(behind.Delivered() == 0 && behind.Gaps() == 0 && !behind.Poll(old_reader),
+                "detaching store resets cursor without touching store data");
+    behind.SetSource(&seqlock);
+    ok &= Check(behind.Poll(old_reader) && old_reader.key == FrameKey{2, 2},
+                "reattached consumer observes retained history independently");
+
+    // Two consumers polling the same revision observe identical snapshot values.
+    ProfileReadCursor first_consumer(seqlock);
+    ProfileReadCursor second_consumer(seqlock);
+    FrameSnapshot first_snap;
+    FrameSnapshot second_snap;
+    ok &= Check(first_consumer.Poll(first_snap) && second_consumer.Poll(second_snap) &&
+                first_snap.revision == second_snap.revision &&
+                first_snap.key == second_snap.key &&
+                first_snap.serial == second_snap.serial,
+                "interleaved consumers read the same revision without interference");
     return ok ? 0 : 1;
 }
