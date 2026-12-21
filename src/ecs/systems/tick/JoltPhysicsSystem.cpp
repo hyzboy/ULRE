@@ -1,4 +1,5 @@
 #include <hgl/ecs/systems/tick/JoltPhysicsSystem.h>
+#include <hgl/ecs/support/render/RenderProfileRuntime.h>
 #include <hgl/ecs/core/entity/Entity.h>
 #include <hgl/ecs/core/ECSCoreContext.h>
 #include <hgl/ecs/support/spatial/WorldSpatialState.h>
@@ -554,6 +555,16 @@ namespace hgl::ecs
         if (!core || !impl)
             return;
 
+        auto *profile_runtime = profile::RenderProfileRuntime::Current();
+        profile::SpanContext profile_context;
+        if (profile_runtime)
+            profile_context = profile_runtime->MakeContext(reinterpret_cast<uint64_t>(this),
+                0, 0, static_cast<uint64_t>(profile::RenderProfileMetric::ElementUpdate), 0);
+        profile::RenderProfileScope profile_scope(profile_runtime,
+            profile::RenderProfileMetric::ElementUpdate, profile_context);
+        uint64_t synced_bodies = 0;
+        uint64_t simulated_steps = 0;
+
         JPH::BodyInterface &bi = impl->physics_system->GetBodyInterface();
 
         // 阶段 1：自动为包含 ModelCollisionProxyComponent 的实体创建或更新刚体
@@ -577,7 +588,7 @@ namespace hgl::ecs
         // Kinematic 刚体推送逻辑位移；静态刚体脏变换同步
         if (spatial)
         {
-            core->ForEachAliveEntity([&bi, deltaTime, spatial](Entity *entity)
+            core->ForEachAliveEntity([&bi, deltaTime, spatial, &synced_bodies](Entity *entity)
             {
                 if (!entity)
                     return;
@@ -591,6 +602,7 @@ namespace hgl::ecs
                     return;
 
                 JPH::BodyID bid(rb->jolt_body_id);
+                ++synced_bodies;
 
                 if (rb->motion_type == BodyMotionType::Kinematic)
                 {
@@ -615,7 +627,14 @@ namespace hgl::ecs
         {
             const float clampedDeltaTime = std::min(deltaTime, 0.1f);
             constexpr int collisionSteps = 1;
+            profile::SpanContext step_context;
+            if (profile_runtime)
+                step_context = profile_runtime->MakeContext(reinterpret_cast<uint64_t>(this), 0, 0,
+                    static_cast<uint64_t>(profile::RenderProfileMetric::ElementExecute), 0);
+            profile::RenderProfileScope step_scope(profile_runtime,
+                profile::RenderProfileMetric::ElementExecute, step_context);
             impl->physics_system->Update(clampedDeltaTime, collisionSteps, impl->temp_allocator.get(), impl->job_system.get());
+            simulated_steps = static_cast<uint64_t>(collisionSteps);
         }
 
         // 阶段 4：模拟后变换写回（Jolt -> ECS）
@@ -648,6 +667,13 @@ namespace hgl::ecs
                     }
                 }
             });
+        }
+        if (profile_runtime)
+        {
+            profile_runtime->RecordCounter(profile::RenderProfileMetric::WorkInstances,
+                                           synced_bodies, reinterpret_cast<uint64_t>(this));
+            profile_runtime->RecordCounter(profile::RenderProfileMetric::WorkSubSteps,
+                                           simulated_steps, reinterpret_cast<uint64_t>(this));
         }
     }
 

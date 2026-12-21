@@ -58,6 +58,8 @@ P6 统一分派归因由 `RenderProfileRuntime` 提供：最外层逻辑帧创�
 
 P6 元素接入首批：`SkeletalAnimationSystem` 在实际 Update 调用边界记录 `Element.Update` 跨度及 `Work.Instances`、`Work.Bones` 工作量计数；暂停/空组件仍真实执行但计数为零，未启用采样时无写入。
 
+`JoltPhysicsSystem` 在实际 Update 边界记录 `Element.Update`，对 Jolt 模拟步骤单独记录 `Element.Execute` 嵌套跨度，并输出同步刚体数与执行子步数工作量计数。
+
 P5 逻辑帧入口为 `ProfileFrameCoordinator`（显式 Begin/Seal/Abort、单会话串行发号、世界/设备仅作归因）。`ProfileFrameStore` 分离 pending 与 history 预算、逐源保存状态与不可变值快照；最新修订拒绝重复和过期回填，缺失/未执行不以零值编码。读取方持有的是独立快照副本，历史淘汰不会使已有副本失效。
 
 P4 资源来源清单见[资源性能观测来源清单](profiling-resource-map.md)：已确认 `ResourceTelemetryLedger`、`ResourceUseIndex` 与用途集合的可读口径；BufferManager、池和平台内存的公共只读统计仍标为待补，禁止用估算值或零值替代。
