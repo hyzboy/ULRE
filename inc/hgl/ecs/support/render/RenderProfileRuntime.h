@@ -2,6 +2,7 @@
 
 #include <hgl/core/ProfileClock.h>
 #include <hgl/core/ProfilePolicy.h>
+#include <hgl/core/ProfileResourceLedgerAdapter.h>
 
 namespace hgl::ecs::profile
 {
@@ -41,7 +42,8 @@ namespace hgl::ecs::profile
 
     struct RenderProfileBuiltin
     {
-        ProfileRegistry registry{static_cast<int>(RenderProfileMetric::Count)};
+        ResourceLedgerMetricIDs ledger_ids{};
+        ProfileRegistry registry{static_cast<int>(RenderProfileMetric::Count) + 9};
         RenderProfileBuiltin()
         {
             static const char *names[] = {
@@ -60,6 +62,7 @@ namespace hgl::ecs::profile
                 else
                     registry.Register({names[i], MetricKind::Counter, MetricUnit::Count, MetricAggregate::Sum});
             }
+            ledger_ids = RegisterResourceLedgerMetrics(registry);
             registry.Freeze();
         }
     };

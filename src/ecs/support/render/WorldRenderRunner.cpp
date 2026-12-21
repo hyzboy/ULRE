@@ -435,14 +435,14 @@ namespace hgl::ecs
         , render_diagnostic_world_id(NextRenderDiagnosticWorldID())
     {
 #if ULRE_ENABLE_DEBUG_BRIDGE
-        vk::SetDebugBridgeProfileFrameStore(&profile_store);
+        vk::RegisterDebugBridgeProfileFrameStore(&profile_store);
 #endif
     }
 
     WorldRenderRunner::~WorldRenderRunner()
     {
 #if ULRE_ENABLE_DEBUG_BRIDGE
-        vk::SetDebugBridgeProfileFrameStore(nullptr);
+        vk::UnregisterDebugBridgeProfileFrameStore(&profile_store);
 #endif
         Shutdown();
     }
@@ -467,6 +467,30 @@ namespace hgl::ecs
                 (profile_runtime.Recorder().Unfinished() > 0))
                 status = { profile::SampleState::Partial, profile::SampleReason::InvalidTiming };
             profile_store.Publish(key, profile::ProfileSource::Cpu, merged, status, 1);
+        }
+
+        profile::ProfileFrameRecorder resource_recorder;
+        if (resource_recorder.BeginFrame(key, active_profile_policy, profile::Builtin().registry, 1))
+        {
+            const ResourceTelemetryLedger::Snapshot snapshot =
+                GetResourceTelemetryLedger().GetSnapshot();
+            const bool resource_ok = resource_profile_adapter.Sample(
+                key, snapshot, 1u, resource_recorder, profile::Builtin().ledger_ids);
+            resource_recorder.Seal();
+
+            const profile::ProfileFrameRecorder *resource_lanes[1] = { &resource_recorder };
+            const int resource_values = resource_recorder.GetValueCount();
+            profile::ProfileMergedFrame resource_merged;
+            if (profile::MergeProfileLanes(profile::Builtin().registry, resource_lanes, 1,
+                                           resource_merged, 1, resource_values > 0 ? resource_values : 1))
+            {
+                resource_merged.key = key;
+                const profile::SampleStatus resource_status = resource_ok
+                    ? profile::SampleStatus{ profile::SampleState::Complete, profile::SampleReason::None }
+                    : profile::SampleStatus{ profile::SampleState::Partial, profile::SampleReason::Reset };
+                resource_merged.status = resource_status;
+                profile_store.Publish(key, profile::ProfileSource::Resource, resource_merged, resource_status, 1);
+            }
         }
         profile_store.Seal(key);
     }

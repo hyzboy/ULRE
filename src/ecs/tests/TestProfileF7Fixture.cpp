@@ -156,9 +156,12 @@ int main(int argc, char **argv)
                 snapshot.source_data[static_cast<uint32>(hp::ProfileSource::Cpu)].spans.GetCount() > 0;
             const hp::SampleState gpu_state =
                 snapshot.source_status[static_cast<uint32>(hp::ProfileSource::Gpu)].state;
+            const hp::SampleState resource_state =
+                snapshot.source_status[static_cast<uint32>(hp::ProfileSource::Resource)].state;
             ok = Check(have_frame && snapshot.key.IsValid() && cpu_published &&
-                       gpu_state != hp::SampleState::NotExecuted,
-                       "managed frame publishes CPU and GPU sources under one key") && ok;
+                       gpu_state != hp::SampleState::NotExecuted &&
+                       resource_state == hp::SampleState::Complete,
+                       "managed frame publishes CPU, GPU and resource sources under one key") && ok;
         }
 
         if (ok && (stable_workload || rebuild_workload || reuse_workload || flight_workload))

@@ -90,6 +90,7 @@ namespace hgl::ecs
         profile::ProfileFrameCoordinator profile_coordinator;
         profile::FrameKey active_profile_frame_key;
         profile::RenderProfileRuntime profile_runtime;
+        profile::ResourceLedgerProfileAdapter resource_profile_adapter;
         profile::ProfileFrameStore profile_store;
         ValueArray<profile::FrameKey> pending_profile_gpu_keys;
         profile::ProfilePolicy active_profile_policy;

@@ -13,6 +13,8 @@ namespace hgl::profile { class ProfileFrameStore; }
 namespace hgl::vk
 {
 void SetDebugBridgeProfileFrameStore(const hgl::profile::ProfileFrameStore * store);
+void RegisterDebugBridgeProfileFrameStore(const hgl::profile::ProfileFrameStore * store);
+void UnregisterDebugBridgeProfileFrameStore(const hgl::profile::ProfileFrameStore * store);
 class DebugBridgeServer : public hgl::Thread
 {
 #ifdef _WIN32

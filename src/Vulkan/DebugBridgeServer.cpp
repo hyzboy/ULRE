@@ -380,12 +380,39 @@ static nlohmann::json SetLogFilterJSON(const debug_bridge::Request &request)
 }
 
 static Mutex g_profile_frame_store_mutex;
-static const profile::ProfileFrameStore *g_profile_frame_store=nullptr;
+static ValueArray<const profile::ProfileFrameStore *> g_profile_frame_stores;
 
 void SetDebugBridgeProfileFrameStore(const profile::ProfileFrameStore *store)
 {
     MutexLock lock(&g_profile_frame_store_mutex);
-    g_profile_frame_store=store;
+    g_profile_frame_stores.Clear();
+    if(store)
+        g_profile_frame_stores.Add(store);
+}
+
+void RegisterDebugBridgeProfileFrameStore(const profile::ProfileFrameStore *store)
+{
+    if(!store)
+        return;
+    MutexLock lock(&g_profile_frame_store_mutex);
+    for(int i=0;i<g_profile_frame_stores.GetCount();++i)
+    {
+        if(g_profile_frame_stores[i]==store)
+            return;
+    }
+    g_profile_frame_stores.Add(store);
+}
+
+void UnregisterDebugBridgeProfileFrameStore(const profile::ProfileFrameStore *store)
+{
+    if(!store)
+        return;
+    MutexLock lock(&g_profile_frame_store_mutex);
+    for(int i=g_profile_frame_stores.GetCount()-1;i>=0;--i)
+    {
+        if(g_profile_frame_stores[i]==store)
+            g_profile_frame_stores.DeleteSwap(i);
+    }
 }
 
 static const char *ProfileSampleStateName(const profile::SampleState state)
@@ -473,18 +500,25 @@ static nlohmann::json MakeProfileFrameJSON(const debug_bridge::Request &request)
     if(has_revision&&(!request.GetParamUInt64("revision",revision)||revision==0))
         return nlohmann::json{{"valid",false},{"error","invalid_revision_selector"}};
 
-    const profile::ProfileFrameStore *store=nullptr;
+    ValueArray<const profile::ProfileFrameStore *> stores;
     {
         MutexLock lock(&g_profile_frame_store_mutex);
-        store=g_profile_frame_store;
+        stores=g_profile_frame_stores;
     }
-    if(!store)
+    if(stores.IsEmpty())
         return nlohmann::json{{"valid",false},{"error","profile_store_unavailable"}};
 
     profile::FrameSnapshot snapshot;
-    const bool found=has_revision
-        ?store->ReadByKeyAndRevision(key,revision,snapshot)
-        :store->GetSnapshot(key,snapshot);
+    bool found=false;
+    for(int i=0;i<stores.GetCount()&&!found;++i)
+    {
+        const profile::ProfileFrameStore *store=stores[i];
+        if(!store)
+            continue;
+        found=has_revision
+            ?store->ReadByKeyAndRevision(key,revision,snapshot)
+            :store->GetSnapshot(key,snapshot);
+    }
     if(!found)
         return nlohmann::json{{"valid",false},{"error","frame_or_revision_not_found"},
                               {"session",session},{"frame",frame},
