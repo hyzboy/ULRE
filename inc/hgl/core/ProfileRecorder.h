@@ -220,6 +220,20 @@ namespace hgl::profile
             }
         }
 
+        // Explicit opt-in for a reusable single-writer recorder. A sealed frame cannot be
+        // restarted implicitly; the owner must release it first so late writes stay rejected.
+        bool ResetForNextFrame()
+        {
+            if (active && !sealed)
+                return false;
+            active = false;
+            sealed = false;
+            registry = nullptr;
+            spans.Clear();
+            values.Clear();
+            return true;
+        }
+
         bool IsActive() const { return active; }
         bool IsSealed() const { return sealed; }
         const FrameKey &Key() const { return key; }

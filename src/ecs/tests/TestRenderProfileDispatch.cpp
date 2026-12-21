@@ -81,5 +81,30 @@ int main()
     ok &= Check(!aborted.IsActive() && aborted.AbortedFrames() == 1 &&
                 aborted.Recorder().IsSealed(),
                 "aborted frame closes its writer and is counted separately");
+
+    // A long-lived runtime must record every frame, not only its first one.
+    RenderProfileRuntime multi;
+    for (uint64 frame = 1; frame <= 3; ++frame)
+    {
+        const FrameKey multi_key{12, frame};
+        ok &= Check(multi.BeginFrame(multi_key, MakePolicy()), "runtime begins a later frame");
+        {
+            RenderProfileScope scope(&multi, RenderProfileMetric::SystemUpdate,
+                                     multi.MakeContext(0x200));
+            ok &= Check(scope.IsValid(), "later frame accepts dispatch scopes");
+        }
+        multi.RecordCounter(RenderProfileMetric::WorkInstances, frame, 0x200);
+        if (frame == 2)
+            multi.AbortFrame();
+        else
+            multi.SealFrame();
+        const ProfileFrameRecorder &later = multi.Recorder();
+        ok &= Check(later.IsSealed() && later.GetSpanCount() == 1 &&
+                    later.GetValueCount() == 1 && later.Key() == multi_key &&
+                    later.GetValue(0)->value == frame,
+                    "each subsequent or aborted frame records its own key and values");
+    }
+    ok &= Check(multi.Frames() == 2 && multi.AbortedFrames() == 1,
+                "multi-frame runtime counts sealed and aborted frames separately");
     return ok ? 0 : 1;
 }

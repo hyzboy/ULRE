@@ -97,6 +97,8 @@ namespace hgl::ecs::profile
         {
             if (active || !key.IsValid() || !policy.IsValid() || policy.IsDisabled())
                 return false;
+            if (!recorder.ResetForNextFrame())
+                return false;
             if (!recorder.BeginFrame(key, policy, Builtin().registry, 0))
                 return false;
             active = true;
@@ -106,13 +108,16 @@ namespace hgl::ecs::profile
             return true;
         }
 
-        void SealFrame()
+        void FinishFrame(const bool was_aborted)
         {
             if (!active)
                 return;
             recorder.Seal();
             active = false;
-            ++frames;
+            if (was_aborted)
+                ++aborted;
+            else
+                ++frames;
             if (g_render_profile_current == this)
             {
                 g_render_profile_current = nullptr;
@@ -120,18 +125,14 @@ namespace hgl::ecs::profile
             }
         }
 
+        void SealFrame()
+        {
+            FinishFrame(false);
+        }
+
         void AbortFrame()
         {
-            if (!active)
-                return;
-            recorder.Seal();
-            active = false;
-            ++aborted;
-            if (g_render_profile_current == this)
-            {
-                g_render_profile_current = nullptr;
-                g_render_profile_parent = 0;
-            }
+            FinishFrame(true);
         }
 
         bool IsActive() const { return active; }

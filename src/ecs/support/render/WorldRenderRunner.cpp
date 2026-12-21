@@ -1043,7 +1043,7 @@ namespace hgl::ecs
                 if (coordinator && key.IsValid())
                     coordinator->Seal(key);
             }
-        } profile_end_guard{&profile_coordinator, &profile_runtime, end_profile_key};
+        } profile_end_guard{&profile_coordinator, leaving_outer ? &profile_runtime : nullptr, end_profile_key};
         const bool record_closure_failed = HasManagedGraphicsRecordFailure();
 
         if (!render_core)

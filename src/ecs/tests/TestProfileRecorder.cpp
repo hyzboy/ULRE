@@ -89,6 +89,10 @@ namespace
         ok &= Check(!recorder.BeginSpan(child, context, 230).IsValid() &&
                     !recorder.RecordValue(count, 2, context), "sealed frame rejects late writes");
         ok &= Check(!recorder.BeginFrame(key, policy, registry, 11), "sealed recorder cannot restart");
+        ok &= Check(recorder.ResetForNextFrame() &&
+                    recorder.BeginFrame({2, 3}, policy, registry, 11) &&
+                    recorder.GetSpanCount() == 0 && recorder.GetValueCount() == 0,
+                    "explicit reset permits a sealed recorder to begin the next frame");
         return ok;
     }
 
