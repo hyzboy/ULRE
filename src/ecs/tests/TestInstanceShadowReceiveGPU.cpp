@@ -3,7 +3,7 @@
 // production CSM through per-instance rows, alpha coverage is preserved, and
 // compaction does not disturb the variant path.
 #include <hgl/app/AppFramework.h>
-#include <hgl/ecs/core/Context.h>
+#include <hgl/ecs/render/vulkan/Context.h>
 #include <hgl/ecs/core/DefaultSystems.h>
 #include <hgl/ecs/core/entity/Entity.h>
 #include <hgl/ecs/components/CameraControlMode.h>
@@ -12,7 +12,7 @@
 #include <hgl/ecs/support/instance/InstanceRenderPipeline.h>
 #include <hgl/ecs/systems/render/light_shadow/LightSystem.h>
 #include <hgl/ecs/systems/render/light_shadow/MainLightShadowSystem.h>
-#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/vulkan/GraphicsContext.h>
 #include <hgl/scene/module/TextureManager.h>
 #include <hgl/scene/render/shadow/CascadedShadowController.h>
 #include <hgl/scene/ssbo/InstanceTransform.h>

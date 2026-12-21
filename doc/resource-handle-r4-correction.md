@@ -446,7 +446,7 @@ rh4-correct-baseline（本文 + 任务图 + 门禁）
 
 真实断裂只有一处：用户提交 `c81025a71`「P2-4：材质配方引用句柄化」在 `PrimitiveVariant`
 第 2 位插入 `hgl::MaterialRecipeHandle recipe_handle`
-（`inc/hgl/scene/assets/PrimitiveAsset.h:22-49`），而
+（`inc/hgl/scene/vulkan/assets/PrimitiveAsset.h:22-49`），而
 `src/Tools/ShaderTooling/GatePipeline.cpp:323-340` 的三处聚合初始化没有跟进，导致参数计数不匹配。
 它潜伏至今只因该工具从未因头文件变化被重编。修法取语义正确的一侧：新增字段填 `{}`，
 即无效句柄表示内联/调用方自备配方（该字段自身的注释约定）。
@@ -1622,7 +1622,7 @@ migration-plan 原要求「内联工厂显式声明为注册的工厂」。**本
   其余照常回收；用 `assets` 就地稳定压缩 + `assets.Delete(kept, count-kept)` 裁尾（保序，
   `ValueArray` 无 `PopBack`）。有保留时 `GLogWarning` 计数并按 `RegisterAsset`（:95）同款写法
   `GetResourceTelemetryLedger().Publish(slot_map, sizeof(TextureAsset))` 记账。
-- **契约注释**（`inc/hgl/scene/module/TextureAssetTable.h:29-39`、`inc/hgl/scene/assets/TextureAsset.h`
+- **契约注释**（`inc/hgl/scene/module/TextureAssetTable.h:29-39`、`inc/hgl/scene/vulkan/assets/TextureAsset.h`
   生命周期段）：表**独占**销毁路径；消费方四条禁令（不得跨 `ReleaseAll()` 持裸指针、
   不得自行 `delete` 壳体、不得绕过 `IsAsyncRequested()` 判在途、不得在 `ReleaseAll()` 之后再解析旧句柄）；
   并说明「在途壳体跳过 `Release()`」的理由——`Release()` 会抹掉 `async_requested`，让回调误判已就绪。
@@ -2718,7 +2718,7 @@ HGL 规约：仅用 `AnsiString` / `UnorderedMap` / `ValueArray` / `hgl::strcpy`
   旧句柄；置 `samplers_owned_ = true`。
 - `Destroy()` 只在拥有时销毁句柄；新增 `OwnsSamplers()` 查询。
 
-`src/Scene/render/GraphicsContext.cpp`：
+`src/Scene/vulkan/GraphicsContext.cpp`：
 
 - 预设采样器改为经 `sampler_manager->CreateSampler(&sci)` 逐个创建（`VkSamplerCreateInfo`
   仍原样来自 `contract/sampler.toml`，不注入默认值），再把 `VkSampler` 句柄交给
@@ -3683,7 +3683,7 @@ inventory 同时记了 `MaterialBatchPlanCache::Slot::render_pass` 是 `const vo
 
 ### 60.2 改动
 
-`inc/hgl/scene/assets/ModelAsset.h` + `src/Scene/assets/ModelAsset.cpp`：
+`inc/hgl/scene/vulkan/assets/ModelAsset.h` + `src/Scene/vulkan/assets/ModelAsset.cpp`：
 
 - 新增 `RequestModelAssetHandle(uri)`：请求后**当场折成身份**再返回，不给调用方
   存裸指针的机会；默认表未登记 / URI 为空 ⇒ 无效句柄（不伪造身份）。
@@ -3769,7 +3769,7 @@ inventory 同时记了 `MaterialBatchPlanCache::Slot::render_pass` 是 `const vo
 - 新增诊断计数 `GetRefreshAllCount()` / `GetRefreshablePublisherCount()`；
 - `Unpublish` 一并清掉重读凭据（注销后不得被"复活"）。
 
-`src/Scene/render/GraphicsContext.cpp`：
+`src/Scene/vulkan/GraphicsContext.cpp`：
 
 - `DrainDeferredResources()` 在所有推迟收割之后调用 `RefreshAll()`。这是帧边界唯一
   收口点（主帧在 `WorldRenderRunner::FinishManagedFrame`，关闭前在 `Shutdown`），
@@ -6715,12 +6715,12 @@ legacy 水位通道天然死掉，S1 的三条负向源码钉原样保绿。
 
 | 文件 | 改动 |
 |---|---|
-| `inc/hgl/scene/assets/GeometryRetirement.h` | `:5` include token；record `:208 credential` / `:217 credential_proven`；`:293-298` 纯函数 `GeometryRetireCredentialGate` |
-| `src/Scene/assets/GeometryRetirement.cpp` | `:73-74` ProbeGate 凭据分支 |
+| `inc/hgl/scene/vulkan/assets/GeometryRetirement.h` | `:5` include token；record `:208 credential` / `:217 credential_proven`；`:293-298` 纯函数 `GeometryRetireCredentialGate` |
+| `src/Scene/vulkan/assets/GeometryRetirement.cpp` | `:73-74` ProbeGate 凭据分支 |
 | `inc/hgl/scene/core/CredentialRetireBook.h` | 第 6 列 `geometry_requests` + Park/访问器/保序摘除，仍不出现 `GpuSubmissionToken` |
-| `inc/hgl/scene/assets/GeometryAssetRegistry.h` | `:85` 簿指针、`:94` pending 凭据、`:236/:237` setter/getter、`:454-456` 凭据入口、`:479` 2 参泵 |
-| `src/Scene/assets/GeometryAssetRegistry.cpp` | park 分支、⑩ 凭据阈值、2 参泵真身、1 参薄转发、凭据入口、scoped 准入 |
-| `src/Scene/render/GraphicsContext.cpp` | `:459` 挂簿第 4 行、`:262-280` 几何派发列 |
+| `inc/hgl/scene/vulkan/assets/GeometryAssetRegistry.h` | `:85` 簿指针、`:94` pending 凭据、`:236/:237` setter/getter、`:454-456` 凭据入口、`:479` 2 参泵 |
+| `src/Scene/vulkan/assets/GeometryAssetRegistry.cpp` | park 分支、⑩ 凭据阈值、2 参泵真身、1 参薄转发、凭据入口、scoped 准入 |
+| `src/Scene/vulkan/GraphicsContext.cpp` | `:459` 挂簿第 4 行、`:262-280` 几何派发列 |
 | `src/ecs/support/render/WorldRenderRunner.cpp` | 帧边界栈上 oracle + 2 参泵调用 |
 
 **泵的定义顺序必须是「2 参真身在前、1 参薄转发在后」**：
@@ -6930,7 +6930,7 @@ inline uint64_t MaterialTextureConfigurationRetireEpoch(const uint64_t submit_se
 - `MaterialDataBlockRegistry.h:46` 新增 `uint64_t retire_submit_serial = 0;`；
   `:184` `NoteSubmitSerial()` **只接受前进的值**（0 与回退值都忽略，不得抹掉已有凭据），
   `:190` 提供只读 getter。
-- `src/Scene/render/GraphicsContext.cpp:154` 在 `DispatchCredentialRetires`
+- `src/Scene/vulkan/GraphicsContext.cpp:154` 在 `DispatchCredentialRetires`
   的 `token.IsValid()` 守卫之后注入 `token.submit_serial`。帧边界是唯一生产派发点
   （§95.5），因此基准与几何/纹理侧同源。
 - `Clear()`（`:150`）改为倒序逐块退休：`:164` `for(int i = blocks.GetCount() - 1; i >= 0; --i)`，
@@ -7160,8 +7160,8 @@ bool RetireRowRangeBounded(GlobalSSBOType type, uint32_t first, uint32_t count, 
 
 ### 98.6 D：世界侧接线与 ECS 分层边界
 
-`inc/hgl/ecs/core/Context.h:178` 新增 `reference_world_id`，`:181` / `:184` 声明两个方法。
-实现落在 **Render 层** 的 `src/ecs/core/ContextRender.cpp:63` / `:123`：
+`inc/hgl/ecs/render/vulkan/Context.h:178` 新增 `reference_world_id`，`:181` / `:184` 声明两个方法。
+实现落在 **Render 层** 的 `src/ecs/render/vulkan/ContextRender.cpp:63` / `:123`：
 
 - `ForEachAliveEntity`（`:79`）遍历存活实体，`holder` 由 `EntityID` 的 index 与 generation 拼出；
 - 精确覆盖 4 个实体级句柄持有者：`GPUModelRefComponent.template_handle`、
@@ -7170,7 +7170,7 @@ bool RetireRowRangeBounded(GlobalSSBOType type, uint32_t first, uint32_t count, 
 - 簿满（`AllocateWorld()` 返回 0）时本帧不发布，也不冒名顶替别的世界号；
 - 帧末一次 `book.Publish`（`:120`）整帧覆盖。
 
-`src/ecs/core/Context.cpp` 三处接线：`Tick` 末尾 `:541` 发布；
+`src/ecs/render/vulkan/Context.cpp` 三处接线：`Tick` 末尾 `:541` 发布；
 `Shutdown` 终态成功分支 `:483` 退休；析构 `:87` 兜底退休。
 
 为什么不改 `ECSCoreContext.cpp`：`GeometryData.h` 与 `ModelRefComponent.h` 的 include
@@ -7589,7 +7589,7 @@ snapshot 为顶层清单异或行清单乘 `0x9E3779B97F4A7C15ull`；sources 再
 因此本节点的范围由**已交付事实的缺口**反推确定，而不是由某条 deferral 指定。缺口是实证出来的：
 `ResourceCloseBlockage::recording_units` 自 `rh3-close-protocol` 起就存在，但**从来没有生产侧写入者**——
 唯一真实贡献者 `GraphicsContext::ContributorSampleResources`
-（`src/Scene/render/GraphicsContext.cpp:722`）只填 `borrow_slots` / `pending_release_tasks` /
+（`src/Scene/vulkan/GraphicsContext.cpp:722`）只填 `borrow_slots` / `pending_release_tasks` /
 `dependency_leases` 与域计数，从不写 `recording_units`；而「已录制未提交」这一派发窗状态
 连字段都没有。本节点补的就是这两件事：**让派发窗在生产侧可数，让残余在静默点之前如实阻塞**。
 
@@ -8955,7 +8955,7 @@ HGL 管理器普遍是 `Release()` 加析构两段式，判断泄漏必须同时
 | 文件 | 改动 |
 | --- | --- |
 | `src/App/Work/AppFramework.cpp` | `DestroyDependents` 阶段销毁次序改为「先世界、再 RenderContext、最后 GC」 |
-| `src/ecs/core/Context.cpp` | `ECSContext::Close` 终态出口解除对宿主对象的四个借用指针 |
+| `src/ecs/render/vulkan/Context.cpp` | `ECSContext::Close` 终态出口解除对宿主对象的四个借用指针 |
 | `src/Vulkan/VKTexture.cpp` | `Texture::~Texture` 的 VkImage 注销与 `TrackTexture` 对称（不再限定 `owns_image`） |
 | `src/ecs/tests/TestMultiWorldCloseGPU.cpp` | 新增真机用例（55 项断言，MW-1..MW-5） |
 | `src/ecs/CMakeLists.txt` | 双区注册 `TestMultiWorldCloseGPU` |

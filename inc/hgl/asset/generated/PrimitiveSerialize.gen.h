@@ -8,7 +8,7 @@
 #pragma once
 
 #include <hgl/serialize/Archive.h>
-#include <hgl/scene/assets/PrimitiveAssetSpec.h>
+#include <hgl/scene/vulkan/assets/PrimitiveAssetSpec.h>
 #include <hgl/asset/generated/PrimitiveMeta.gen.h>
 
 namespace hgl::serialize

@@ -3,7 +3,7 @@
 // readback, same-proxy single projection (ordinary depth excludes card proxies),
 // no-card path schedules no card layers, and failure/fallback fail-closed rules.
 #include <hgl/app/AppFramework.h>
-#include <hgl/ecs/core/Context.h>
+#include <hgl/ecs/render/vulkan/Context.h>
 #include <hgl/ecs/core/DefaultSystems.h>
 #include <hgl/ecs/core/entity/Entity.h>
 #include <hgl/ecs/components/CameraComponent.h>
@@ -13,7 +13,7 @@
 #include <hgl/ecs/systems/render/light_shadow/MainLightShadowSystem.h>
 #include <hgl/scene/render/shadow/CascadedShadowController.h>
 #include <hgl/ecs/support/render/WorldGPUResources.h>
-#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/vulkan/GraphicsContext.h>
 #include <hgl/scene/module/TextureManager.h>
 #include <hgl/scene/render/CardShadowLayerTargets.h>
 #include <hgl/scene/ssbo/InstanceTransform.h>

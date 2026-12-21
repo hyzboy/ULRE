@@ -1,8 +1,8 @@
 #include <hgl/ecs/systems/tick/SkeletalAnimationSystem.h>
 #include <hgl/ecs/components/SkeletonAnimationComponent.h>
 #include <hgl/ecs/core/ECSCoreContext.h>
-#include <hgl/ecs/core/Context.h>
-#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/ecs/render/vulkan/Context.h>
+#include <hgl/scene/vulkan/GraphicsContext.h>
 #include <hgl/scene/module/GlobalSSBOBufferRegistry.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/ecs/support/render/RenderProfileRuntime.h>

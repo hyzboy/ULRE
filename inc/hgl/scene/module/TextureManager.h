@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include<hgl/scene/SceneIncludes.h>
 
@@ -12,7 +12,7 @@
 #include<hgl/scene/data/ImageRegion.h>
 #include<hgl/render/vulkan/VKTexture.h>
 #include<hgl/core/GenerationalSlotMap.h>
-#include<hgl/scene/assets/TextureAsset.h>
+#include<hgl/scene/vulkan/assets/TextureAsset.h>
 #include<hgl/scene/module/GpuUploadTask.h>
 #include<hgl/scene/module/GpuUploadQueue.h>
 #include<hgl/render/vulkan/UploadLaneProvider.h>

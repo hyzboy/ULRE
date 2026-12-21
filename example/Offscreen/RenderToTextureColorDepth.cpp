@@ -23,7 +23,7 @@
 #include<hgl/render/vulkan/Device.h>
 #include<hgl/render/vulkan/VKSubmissionTracker.h>
 #include<hgl/type/Smart.h>
-#include<hgl/scene/assets/PrimitiveAsset.h>
+#include<hgl/scene/vulkan/assets/PrimitiveAsset.h>
 #include<hgl/world/assembly/OffscreenWorld.h>
 #include<hgl/scene/module/GeometryManager.h>
 #include<hgl/scene/module/BufferManager.h>
@@ -33,14 +33,14 @@
 #include<hgl/scene/module/EnvironmentManager.h>
 #include<hgl/scene/geo/InlineGeometry.h>
 #include<hgl/scene/geo/GeometryVertexFormat.h>
-#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/color/Color.h>
 #include<hgl/log/Log.h>
 #include<hgl/mtl/MaterialRecipe.h>
 
 #include<hgl/scene/ssbo/LitMaterialData.h>
 
-#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/support/transform/TransformAccessor.h>
 #include<hgl/ecs/components/GeometryData.h>
@@ -645,7 +645,7 @@ private:
 
         // 所有权已在 GeometryAssetRegistry：**不得**再交给其它容器托管或自行销毁。
         // 旧代码在这里 Add 一次，导致注册表 Clear 与管理器 Clear 各删一次（实测 AV）。
-        // 参考 inc/hgl/scene/assets/GeometryAssetRegistry.h 的所有权契约。
+        // 参考 inc/hgl/scene/vulkan/assets/GeometryAssetRegistry.h 的所有权契约。
 
         const ::hgl::mtl::MaterialRecipe *loaded_recipe = GetRecipe(cube.recipe_name);
         if (!loaded_recipe)

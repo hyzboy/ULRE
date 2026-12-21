@@ -15,7 +15,7 @@
  */
 
 #include <hgl/ecs/support/pipeline/RenderableBuilder.h>
-#include <hgl/scene/assets/MaterialDataBlockRegistry.h>
+#include <hgl/scene/vulkan/assets/MaterialDataBlockRegistry.h>
 #include <hgl/scene/ssbo/GlobalSSBOTypes.h>
 #include <hgl/render/vulkan/buffer/ActiveRowPool.h>
 #include <hgl/io/FileInputStream.h>

@@ -22,10 +22,10 @@
  */
 
 #include <hgl/app/AppFramework.h>
-#include <hgl/ecs/core/Context.h>
+#include <hgl/ecs/render/vulkan/Context.h>
 #include <hgl/ecs/components/LinesComponent.h>
 #include <hgl/ecs/support/line/LineRenderPipeline.h>
-#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/vulkan/GraphicsContext.h>
 #include <hgl/scene/module/RenderTargetManager.h>
 #include <hgl/scene/render/RenderTargetDesc.h>
 #include <hgl/render/vulkan/Device.h>

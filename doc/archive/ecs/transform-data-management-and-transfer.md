@@ -154,7 +154,7 @@
 —— 那是同一算式在渲染项上的**第二份副本**：`WriteBatchIndexRows`（批 D 删）与它的读取点（CPU 绘制路径，
 T4c4 删）消失后，该字段**只写不读**（实测：把赋值改成常量，示例帧摘要逐位不变 ⇒ 确认不是承重路径）。
 该管线步骤本身也在同批删除：它只调 `EnsureTransformBuffer()` + `RefreshHandleOrder()`，而这两步的**唯一执行者**是
-`TransformSystem::SubmitTransformUpdates()`（`src/ecs/core/ContextRender.cpp:839`，由 Test 42 的 M8 针钉住"必须在
+`TransformSystem::SubmitTransformUpdates()`（`src/ecs/render/vulkan/ContextRender.cpp:839`，由 Test 42 的 M8 针钉住"必须在
 collect/派发之前"）—— 管线里那份是**重复调用**（实测注掉它，示例帧摘要逐位不变）。
 
 

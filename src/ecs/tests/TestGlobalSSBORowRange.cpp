@@ -762,7 +762,7 @@ namespace
 
         if (!ReadSource(OS_TEXT("src/Render/Vulkan/buffer/ActiveRowPool.cpp"), pool_src)
             || !ReadSource(OS_TEXT("src/Scene/module/GlobalSSBOBufferRegistry.cpp"), registry_src)
-            || !ReadSource(OS_TEXT("src/Scene/render/GraphicsContext.cpp"), ctx_src))
+            || !ReadSource(OS_TEXT("src/Scene/vulkan/GraphicsContext.cpp"), ctx_src))
         {
             GLogError(u8"TestGlobalSSBORowRange: 无法读取源文件（需在仓库根目录运行）");
             return false;
@@ -872,8 +872,8 @@ namespace
         AnsiString retirement_hdr;
 
         if (!ReadSource(OS_TEXT("inc/hgl/scene/module/GlobalSSBOBufferRegistry.h"), registry_hdr)
-            || !ReadSource(OS_TEXT("src/Scene/assets/GeometryRetirement.cpp"), retirement_src)
-            || !ReadSource(OS_TEXT("inc/hgl/scene/assets/GeometryRetirement.h"), retirement_hdr))
+            || !ReadSource(OS_TEXT("src/Scene/vulkan/assets/GeometryRetirement.cpp"), retirement_src)
+            || !ReadSource(OS_TEXT("inc/hgl/scene/vulkan/assets/GeometryRetirement.h"), retirement_hdr))
         {
             GLogError(u8"TestGlobalSSBORowRange: 无法读取 R5-c 相关源文件（需在仓库根目录运行）");
             return false;
@@ -993,7 +993,7 @@ namespace
         AnsiString wrd_src;
         AnsiString collect_src;
 
-        if (!ReadSource(OS_TEXT("src/Scene/assets/MaterialDataBlockAsset.cpp"), mdb_src)
+        if (!ReadSource(OS_TEXT("src/Scene/vulkan/assets/MaterialDataBlockAsset.cpp"), mdb_src)
             || !ReadSource(OS_TEXT("src/ecs/support/render/WorldRenderData.cpp"), wrd_src)
             || !ReadSource(OS_TEXT("src/ecs/systems/render/collect/RenderCollectSystem.cpp"), collect_src))
         {

@@ -1,6 +1,6 @@
 #include<hgl/app/AppFramework.h>
-#include<hgl/ecs/core/Context.h>
-#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/ecs/render/vulkan/Context.h>
+#include<hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/scene/impostor/ImpostorCapture.h>
 #include<hgl/scene/assets/AssetSourceMount.h>
 #include<hgl/asset/AssetIndex.h>

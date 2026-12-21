@@ -218,8 +218,8 @@ namespace
                 && ReadSource(OS_TEXT("inc/hgl/scene/module/TextureAssetTable.h"), table_hdr)
                 && ReadSource(OS_TEXT("src/Scene/module/TextureManager.cpp"), manager_cpp)
                 && ReadSource(OS_TEXT("inc/hgl/scene/module/TextureManager.h"), manager_hdr)
-                && ReadSource(OS_TEXT("src/Scene/render/GraphicsContext.cpp"), ctx_cpp)
-                && ReadSource(OS_TEXT("inc/hgl/scene/core/GraphicsContext.h"), ctx_hdr),
+                && ReadSource(OS_TEXT("src/Scene/vulkan/GraphicsContext.cpp"), ctx_cpp)
+                && ReadSource(OS_TEXT("inc/hgl/scene/vulkan/GraphicsContext.h"), ctx_hdr),
                    "TAS-C0 必须能读到纹理管理侧与上下文源码（cwd = 仓库根）"))
             return;
 

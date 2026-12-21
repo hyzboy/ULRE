@@ -18,13 +18,13 @@
 #include<hgl/scene/ssbo/GlobalSSBOTypes.h>
 
 #include<hgl/scene/ssbo/MaterialDataRows.h>
-#include<hgl/scene/assets/PrimitiveAsset.h>
+#include<hgl/scene/vulkan/assets/PrimitiveAsset.h>
 
 // 引入几何创建器
 #include<hgl/scene/geo/GeometryCreater.h>
 
 // 引入ECS相关头文件
-#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/support/transform/TransformAccessor.h>
 #include<hgl/ecs/components/GeometryData.h>

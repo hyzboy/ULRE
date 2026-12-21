@@ -6,7 +6,7 @@
 #include<hgl/scene/assets/AssetSourceMount.h>
 #include<hgl/scene/assets/TextureArraySpec.h>
 #include<hgl/scene/assets/TextureURI.h>
-#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/scene/texture/TextureLoader.h>
 #include<hgl/render/vulkan/buffer/detail/BufferLifecycleAccess.h>

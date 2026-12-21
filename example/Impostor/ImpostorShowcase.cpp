@@ -29,7 +29,7 @@
 //   IMP_FRAMES=N / IMP_SELFCHECK=1 / IMP_DUMP=tag / IMP_DUMP_FRAME=N  公共有界运行、自检与真实帧回读落盘钩子
 
 #include<hgl/app/WorkManager.h>
-#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/components/CameraControlMode.h>
 #include<hgl/ecs/components/GPUInstancedModelBatchComponent.h>
@@ -47,8 +47,8 @@
 #include<hgl/ecs/systems/render/light_shadow/EnvironmentSystem.h>
 #include<hgl/ecs/systems/render/light_shadow/LightSystem.h>
 #include<hgl/ecs/systems/tick/InputSystem.h>
-#include<hgl/scene/core/GraphicsContext.h>
-#include<hgl/scene/assets/ModelAsset.h>
+#include<hgl/scene/vulkan/GraphicsContext.h>
+#include<hgl/scene/vulkan/assets/ModelAsset.h>
 #include<hgl/scene/geo/GeometryVertexFormat.h>
 #include<hgl/scene/module/BufferManager.h>
 #include<hgl/scene/ssbo/ModelTemplateRows.h>

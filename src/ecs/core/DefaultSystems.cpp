@@ -1,7 +1,7 @@
 #include <hgl/ecs/core/DefaultSystems.h>
 #include<hgl/common/RenderOptions.h>   // 编译期开关台帐（§2 校验面）
 #include <memory>
-#include <hgl/ecs/core/Context.h>
+#include <hgl/ecs/render/vulkan/Context.h>
 #include <hgl/ecs/core/system/SystemGroup.h>
 #include <hgl/ecs/systems/tick/InputSystem.h>
 #include <hgl/ecs/systems/tick/CameraSystem.h>

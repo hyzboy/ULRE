@@ -336,5 +336,5 @@ context->Render(delta_time, custom_graph);
 - `inc/hgl/ecs/core/render/PhaseGraph.h` - PhaseGraph和SceneStats定义
 - `src/ecs/core/render/PhaseGraph.cpp` - 自适应图实现 (~280行)
 - `inc/hgl/ecs/core/System.h` - System基类、ExecutionPhase定义
-- `inc/hgl/ecs/core/Context.h` - GetSystemsByElementType()、SetElementTypeSystemsEnabled()
+- `inc/hgl/ecs/render/vulkan/Context.h` - GetSystemsByElementType()、SetElementTypeSystemsEnabled()
 - `src/ecs/core/DefaultSystems.cpp` - 系统注册示例

@@ -1,6 +1,6 @@
-﻿#include <hgl/ecs/support/primitive/PrimitiveCullSystem.h>
+#include <hgl/ecs/support/primitive/PrimitiveCullSystem.h>
 #include <hgl/ecs/support/primitive/PrimitiveRenderPipeline.h>
-#include <hgl/ecs/core/Context.h>
+#include <hgl/ecs/render/vulkan/Context.h>
 
 namespace hgl::ecs
 {

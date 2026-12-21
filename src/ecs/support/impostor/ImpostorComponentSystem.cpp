@@ -1,11 +1,11 @@
 #include<hgl/ecs/support/impostor/ImpostorComponentSystem.h>
 #include<hgl/ecs/components/ImpostorComponent.h>
 #include<hgl/ecs/components/CameraComponent.h>
-#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/systems/tick/CameraSystem.h>
 #include<hgl/ecs/support/instance/InstanceRenderPipeline.h>
 #include<hgl/ecs/support/transform/TransformAccessor.h>
-#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/scene/impostor/ImpostorAssetLoader.h>
 #include<hgl/type/ValueArray.h>
 #include<cmath>

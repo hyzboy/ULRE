@@ -193,7 +193,7 @@
 | `inc/hgl/ecs/systems/render/light_shadow/EnvironmentSystem.h/.cpp` | 加 `EditAmbientEnvInfo()/GetAmbientEnvInfo()/SetAmbientEnvInfo()` + `MarkAmbientEnvDirty()`（与 sky 三件套同形） | 写者入口 |
 | `inc/hgl/scene/ubo/EnvironmentInfo.h` | `EnvironmentInfo` 加 `AmbientEnvInfo ambient_env;` | profile 承载（与 `sky` 同级） |
 | `inc/hgl/scene/module/EnvironmentManager.h/.cpp` | `Profile` 加 `ambient_env_ubo` + `MaterializeAmbientEnvUBO` + `GetAmbientEnvAddress` + `MarkDirty` 覆盖 + `EnsureDefault` 立即物化 | profile 侧物化与取址（照 `sky_ubo` 三件套） |
-| `src/ecs/core/Context.cpp` | `SyncWorldAddresses` 发布 `want.addr_ambient_env` | I4：地址必须接发布 |
+| `src/ecs/render/vulkan/Context.cpp` | `SyncWorldAddresses` 发布 `want.addr_ambient_env` | I4：地址必须接发布 |
 | `src/Tools/ShaderGen/ShaderResourceSchemaRegressionGate.cpp` | `kAddressOwnershipTable` 加 `{ "addr_ambient_env", true }`（世界私有） | 归属门 |
 | `example/Environment/IBLEnvironment.cpp` | `EditSkyInfo()` → `EditAmbientEnvInfo()` 写三句柄 | 真实消费者 |
 | 契约测试 | Test 47 +（可选）Test 45 追加"`sky.env_tex` 禁复活" | 防回潮 |
@@ -395,7 +395,7 @@ slot 偏移），**全表九列**统一走它们；注释与实现同批改正�
   （`SkyInfo.h` 已于 2026-10-07 整删；天空外观常量在 `ShaderLibrary/sky/sky_atmosphere.glsl`）
 - profile 管理：`inc/hgl/scene/module/EnvironmentManager.h` + `src/Scene/module/EnvironmentManager.cpp`
 - 系统与帧入口：`inc/hgl/ecs/systems/render/light_shadow/EnvironmentSystem.h/.cpp`、
-  `src/ecs/core/Context.cpp`（`SyncWorldAddresses` / `Initialize*Table` / `CommitShadowInfo`）
+  `src/ecs/render/vulkan/Context.cpp`（`SyncWorldAddresses` / `Initialize*Table` / `CommitShadowInfo`）
 - shader：`ShaderLibrary/ubo/scene_ubo.glsl`（`WorldAddresses` 镜像 / `AmbientEnvInfoRef` / `#define ambient_env`；
   `SkyInfoRef` 与 `#define sky` 已于 2026-10-07 删除）、
   `ShaderLibrary/sky/sky_atmosphere.glsl`（`sky_provider`）、`ShaderLibrary/lighting/indirect_ibl.glsl`（`ambient_light_provider`）

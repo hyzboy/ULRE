@@ -1,5 +1,5 @@
 #include<hgl/scene/impostor/ImpostorDemandCoordinator.h>
-#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/scene/impostor/ImpostorJob.h>
 
 namespace hgl::scene::impostor

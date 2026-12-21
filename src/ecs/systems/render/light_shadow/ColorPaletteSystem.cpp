@@ -1,8 +1,8 @@
 #include<hgl/ecs/systems/render/light_shadow/ColorPaletteSystem.h>
 #include<hgl/color/Color.h>
-#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/scene/render/RenderContext.h>
-#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/mtl/ShaderBufferSources.h>
 #include<hgl/scene/module/BufferManager.h>
 #include<hgl/render/vulkan/buffer/Buffer.h>

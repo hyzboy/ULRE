@@ -34,7 +34,7 @@
  * 其后任何失败一律判红，不再折算成跳过。
  */
 
-#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/vulkan/GraphicsContext.h>
 #include <hgl/render/vulkan/buffer/detail/BufferLifecycleAccess.h>
 #include <hgl/scene/module/RenderPassManager.h>
 #include <hgl/scene/module/ShaderProgramManager.h>

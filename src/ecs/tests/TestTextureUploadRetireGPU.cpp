@@ -22,7 +22,7 @@
 //
 // 运行：仓库根目录（ctest 已注册 WORKING_DIRECTORY），退出码 0 = 全部通过。
 
-#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/vulkan/GraphicsContext.h>
 #include <hgl/scene/module/GpuUploadQueue.h>
 #include <hgl/scene/module/GpuUploadTask.h>
 #include <hgl/scene/module/TextureManager.h>

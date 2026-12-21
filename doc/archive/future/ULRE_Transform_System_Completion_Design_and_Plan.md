@@ -227,7 +227,7 @@ static_assert(sizeof(TransformAccessor) == 16,
               "TransformAccessor must be exactly 16 bytes (storage*+id+generation)");
 ```
 * **调用点（全仓仅 5 处，一次改完）**：
-  * `src/ecs/core/Context.cpp:967` —— `GetTransform()` 里的 `TransformAccessor(GetTransformStorage(),id,this)` → 去 `this`；
+  * `src/ecs/render/vulkan/Context.cpp:967` —— `GetTransform()` 里的 `TransformAccessor(GetTransformStorage(),id,this)` → 去 `this`；
   * `src/ecs/support/TransformAccessor.cpp:48` —— `FromOwner(storage,owner,context)`：**该方法当前零调用者**（全仓只有声明与定义）⇒ 建议直接删除，或改成双参；
   * `src/ecs/support/TransformAccessor.cpp:286/:322/:358` —— `SetWorldPosition/Rotation/Scale` 内部建父柄，只需 `storage + parent`；
   * `TransformAccessor.h:39` 的默认参数 `ECSContext *c=nullptr` 一并删掉。
@@ -240,8 +240,8 @@ static_assert(sizeof(TransformAccessor) == 16,
   void        SetContext(ECSContext *ctx) { context = ctx; }
   ECSContext *GetContext() const          { return context; }
   ```
-* `ECSContext::ECSContext()`（`src/ecs/core/Context.cpp:58-61`，`transform_storage(std::make_unique<TransformDataStorage>())`）补一句 `transform_storage->SetContext(this);`。
-* 同步更新 `inc/hgl/ecs/core/Context.h:177-179` 那条“两者互不引用”的注释 —— 新增反向指针后语义已变。
+* `ECSContext::ECSContext()`（`src/ecs/render/vulkan/Context.cpp:58-61`，`transform_storage(std::make_unique<TransformDataStorage>())`）补一句 `transform_storage->SetContext(this);`。
+* 同步更新 `inc/hgl/ecs/render/vulkan/Context.h:177-179` 那条“两者互不引用”的注释 —— 新增反向指针后语义已变。
 * **不得依赖 context 非空**：`TransformDataStorage` 存在独立实例（`TestTransformFlatStorage.cpp:59`、`ProbeTransformDiagnostics.cpp:122`、Test 11 的 `budget_storage`），其 `context == nullptr` 是合法状态；所有 `GetContext()` 消费点必须容忍空。
 
 ---
@@ -300,8 +300,8 @@ static_assert(sizeof(TransformAccessor) == 16,
 * **目标**：使任意持有 `TransformDataStorage*` 的代码均可反查所属世界，为 Accessor 瘦身铺路。
 * **修改文件**：
   * `inc/hgl/ecs/support/TransformDataStorage.h`：增加 `ECSContext* context = nullptr;` 与 `SetContext`/`GetContext`（非拥有语义写注释）。
-  * `src/ecs/core/Context.cpp`：`ECSContext::ECSContext` 构造函数里 `transform_storage->SetContext(this);`。
-  * `inc/hgl/ecs/core/Context.h:177-179`：更新“两者互不引用”的注释。
+  * `src/ecs/render/vulkan/Context.cpp`：`ECSContext::ECSContext` 构造函数里 `transform_storage->SetContext(this);`。
+  * `inc/hgl/ecs/render/vulkan/Context.h:177-179`：更新“两者互不引用”的注释。
 * **反向兼容**：本步不改布局、不删字段 ⇒ 不触发 ABI 错位，但仍建议清 obj 保证一次干净编译。
 * **验证标准**：全仓编译 0 error；`ctest --test-dir build -C Release -L "ecs" --output-on-failure` 全绿（15 项）。
 
@@ -310,7 +310,7 @@ static_assert(sizeof(TransformAccessor) == 16,
 * **修改文件**：
   * `inc/hgl/ecs/support/TransformAccessor.h`：删成员 `context`；删三参构造与默认参数（**保留兼容构造 = 禁用项**，见 §〇）；`GetContext()` 改反查；加 `static_assert`。
   * `src/ecs/support/TransformAccessor.cpp`：`:48` `FromOwner`（零调用者 ⇒ 直接删或改双参）、`:286/:322/:358` 内部临时柄去掉 `context` 实参。
-  * `src/ecs/core/Context.cpp:967`：`GetTransform()` 去掉 `this`。
+  * `src/ecs/render/vulkan/Context.cpp:967`：`GetTransform()` 去掉 `this`。
 * **验证标准**：
   * `sizeof(TransformAccessor) == 16` 断言成立；
   * **Test 8 必须仍然过**（Mobility 换边走到 `storage->GetContext()->MigrateTransform`）—— 这是本步唯一的真回归门；反证：把 `SetContext` 那行注释掉，Test 8 必须精确失败（“SetMobility(Movable) 后该行未进可动列表”），确认不是假绿。
@@ -382,7 +382,7 @@ static_assert(sizeof(TransformAccessor) == 16,
 | 防复活护栏 | 机器验收 | Test 12 的 needle 表 **21 → 23 条**：新增 `TransformDataStorage.h` 的 `local_matrices` / `local_dirty` 必须 **0 次** |
 
 **同批一起改掉的调用点**（API 变更与全部调用点同批，禁「新旧并存」）：
-`src/ecs/core/Context.cpp`（构造期回填 + `GetTransform` 去 `this`）、`src/ecs/support/TransformAccessor.cpp`（`GetOwner` / `SetMobility` / 三处内部父柄 / 删除零调用者的 `FromOwner`）、
+`src/ecs/render/vulkan/Context.cpp`（构造期回填 + `GetTransform` 去 `this`）、`src/ecs/support/TransformAccessor.cpp`（`GetOwner` / `SetMobility` / 三处内部父柄 / 删除零调用者的 `FromOwner`）、
 `inc/hgl/ecs/support/TransformAccessor.h`、`example/ApiValidation/ComputeTransformHierarchy.cpp`（TRS SSBO + GLSL 合成）、`src/ecs/tests/TestTransformFlatStorage.cpp`（needle）。
 
 **本批明确未做**：

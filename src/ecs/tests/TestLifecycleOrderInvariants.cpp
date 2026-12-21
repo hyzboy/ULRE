@@ -99,7 +99,7 @@ namespace
     void TestEcsClearEntitiesBeforeShutdownSystems()
     {
         AnsiString src;
-        if (!Check(ReadSource(OS_TEXT("src/ecs/core/Context.cpp"), src), "读取 Context.cpp"))
+        if (!Check(ReadSource(OS_TEXT("src/ecs/render/vulkan/Context.cpp"), src), "读取 Context.cpp"))
             return;
 
         // 活跃分支：从「先标记 inactive」到 ClearComponentPools（非活跃分支在它之前，不会被切进来）
@@ -139,7 +139,7 @@ namespace
     void TestGeometryRegistryOwnershipContract()
     {
         AnsiString src;
-        if (!Check(ReadSource(OS_TEXT("inc/hgl/scene/assets/GeometryAssetRegistry.h"), src),
+        if (!Check(ReadSource(OS_TEXT("inc/hgl/scene/vulkan/assets/GeometryAssetRegistry.h"), src),
                    "读取 GeometryAssetRegistry.h"))
             return;
 
@@ -183,7 +183,7 @@ namespace
     void TestGeometryPoolsReleasedBeforeBufferConvergence()
     {
         AnsiString src;
-        if (!Check(ReadSource(OS_TEXT("src/Scene/render/GraphicsContext.cpp"), src),
+        if (!Check(ReadSource(OS_TEXT("src/Scene/vulkan/GraphicsContext.cpp"), src),
                    "读取 GraphicsContext.cpp"))
             return;
 

@@ -57,7 +57,7 @@
 | :--- | :--- |
 | `inc/hgl/mtl/MaterialRecipe.h` | 3 处 `TextureAsset *asset` 字段/参数 |
 | `inc/hgl/ecs/support/material/MaterialAuthoringSideTable.h` | 2 处 `asset` 字段与入口 |
-| `src/Scene/assets/MaterialRecipeRegistry.cpp` | 1 处取用后长期保存 |
+| `src/Scene/vulkan/assets/MaterialRecipeRegistry.cpp` | 1 处取用后长期保存 |
 | `src/ecs/components/MaterialData.cpp` | 2 处包装/回填 |
 | `src/ecs/systems/render/collect/RenderCollect_Materialize.cpp` | 1 处装配期绑定 |
 | `src/ecs/support/hierarchy2d/Sprite2DSyncSystem.cpp` | 2 处创建/解析 |

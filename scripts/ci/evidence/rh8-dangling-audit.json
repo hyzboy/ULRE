@@ -55,7 +55,7 @@
     {
       "item": "世界侧帧边界发布与退休接线",
       "status": "met",
-      "evidence": "inc/hgl/ecs/core/Context.h:178 新增 reference_world_id，:181 与 :184 声明两个方法。实现在 src/ecs/core/ContextRender.cpp:63 与 :123：ForEachAliveEntity（:79）遍历存活实体，holder 由 EntityID 的 index 与 generation 拼出；精确覆盖 4 个实体级句柄持有者 GPUModelRefComponent.template_handle、GeometryData.primitive_handle、ModelRefComponent.asset_handle、Sprite2DComponent.texture_handle；空句柄不入快照；站点数达 kMaxSitesPerWorld 时把 complete 置否而不是静默丢弃；簿满时本帧不发布也不冒名顶替别的世界号；帧末一次 book.Publish（:120）整帧覆盖。src/ecs/core/Context.cpp 三处接线：Tick 末尾 :541 发布、Shutdown 终态成功分支 :483 退休、析构 :87 兜底退休。DA-7（:273）与 DA-8（:354）覆盖单世界与双世界。"
+      "evidence": "inc/hgl/ecs/render/vulkan/Context.h:178 新增 reference_world_id，:181 与 :184 声明两个方法。实现在 src/ecs/render/vulkan/ContextRender.cpp:63 与 :123：ForEachAliveEntity（:79）遍历存活实体，holder 由 EntityID 的 index 与 generation 拼出；精确覆盖 4 个实体级句柄持有者 GPUModelRefComponent.template_handle、GeometryData.primitive_handle、ModelRefComponent.asset_handle、Sprite2DComponent.texture_handle；空句柄不入快照；站点数达 kMaxSitesPerWorld 时把 complete 置否而不是静默丢弃；簿满时本帧不发布也不冒名顶替别的世界号；帧末一次 book.Publish（:120）整帧覆盖。src/ecs/render/vulkan/Context.cpp 三处接线：Tick 末尾 :541 发布、Shutdown 终态成功分支 :483 退休、析构 :87 兜底退休。DA-7（:273）与 DA-8（:354）覆盖单世界与双世界。"
     },
     {
       "item": "ECS Core 分层边界未被破坏",
@@ -75,7 +75,7 @@
     {
       "item": "四配置回归矩阵全绿（106 条）",
       "status": "met",
-      "evidence": "矩阵覆盖 build 与 build-bridge 两个目录的 Debug 与 Release 四个配置，通用用例 26 个共 104 条，外加 bridge-only 的 TestDanglingReferenceAudit 与 TestResourceTelemetryJson 在 build-bridge Debug 的 2 条，合计 106 条，全部 exit_code 为 0、passed 为真、未跳过。公共头改动（inc/hgl/core/ResourceAuthority.h、inc/hgl/core/ResourceReferenceSnapshot.h、inc/hgl/ecs/core/Context.h、inc/hgl/vk/ResourceTelemetryJson.h）已由 build-bridge 测试证据覆盖。逐配置日志锚点见 tests 数组每条的 log 字段。"
+      "evidence": "矩阵覆盖 build 与 build-bridge 两个目录的 Debug 与 Release 四个配置，通用用例 26 个共 104 条，外加 bridge-only 的 TestDanglingReferenceAudit 与 TestResourceTelemetryJson 在 build-bridge Debug 的 2 条，合计 106 条，全部 exit_code 为 0、passed 为真、未跳过。公共头改动（inc/hgl/core/ResourceAuthority.h、inc/hgl/core/ResourceReferenceSnapshot.h、inc/hgl/ecs/render/vulkan/Context.h、inc/hgl/vk/ResourceTelemetryJson.h）已由 build-bridge 测试证据覆盖。逐配置日志锚点见 tests 数组每条的 log 字段。"
     },
     {
       "item": "结案文档与能力边界归档",
@@ -936,12 +936,12 @@
   "sources": [
     "inc/hgl/core/ResourceAuthority.h",
     "inc/hgl/core/ResourceReferenceSnapshot.h",
-    "inc/hgl/ecs/core/Context.h",
+    "inc/hgl/ecs/render/vulkan/Context.h",
     "inc/hgl/vk/ResourceTelemetryJson.h",
     "src/Vulkan/ResourceTelemetryJson.cpp",
     "src/ecs/CMakeLists.txt",
-    "src/ecs/core/Context.cpp",
-    "src/ecs/core/ContextRender.cpp",
+    "src/ecs/render/vulkan/Context.cpp",
+    "src/ecs/render/vulkan/ContextRender.cpp",
     "src/ecs/tests/TestDanglingReferenceAudit.cpp",
     "src/ecs/tests/TestResourceTelemetryJson.cpp"
   ],

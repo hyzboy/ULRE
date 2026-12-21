@@ -4,7 +4,7 @@
 
 #include <hgl/ecs/components/ModelCollisionProxyComponent.h>
 #include <hgl/ecs/components/RigidBodyComponent.h>
-#include <hgl/ecs/core/Context.h>
+#include <hgl/ecs/render/vulkan/Context.h>
 #include <hgl/ecs/core/entity/Entity.h>
 #include <hgl/ecs/support/transform/TransformAccessor.h>
 #include <hgl/ecs/systems/tick/JoltPhysicsSystem.h>

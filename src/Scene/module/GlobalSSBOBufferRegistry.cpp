@@ -5,7 +5,7 @@
 #include <hgl/scene/ssbo/InstanceCustomData.h>
 #include <hgl/scene/ssbo/BoneMatrix.h>
 #include <hgl/scene/ssbo/MeshletRows.h>
-#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/vulkan/GraphicsContext.h>
 #include <hgl/scene/module/BufferManager.h>
 #include <hgl/graph/CameraInfo.h>
 #include <hgl/render/vulkan/buffer/Buffer.h>

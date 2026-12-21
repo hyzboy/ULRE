@@ -87,7 +87,7 @@ struct EnvironmentInfo
 
 ## 3. 管理层:`EnvironmentManager`
 
-`GraphModule` 体系(`GraphicsContext::GetManager<EnvironmentManager>()` / `GetEnvironmentManager()`),在 `GraphicsContext::Initialize` 中注册(`src/Scene/render/GraphicsContext.cpp:84`),**必须在 BufferManager 之后**(default profile 物化需要它)。
+`GraphModule` 体系(`GraphicsContext::GetManager<EnvironmentManager>()` / `GetEnvironmentManager()`),在 `GraphicsContext::Initialize` 中注册(`src/Scene/vulkan/GraphicsContext.cpp:84`),**必须在 BufferManager 之后**(default profile 物化需要它)。
 
 ### Profile 结构与 GPU 物化
 

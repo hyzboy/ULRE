@@ -18,7 +18,7 @@
 #include <hgl/render/vulkan/ResourceUseIndex.h>
 #include <hgl/render/vulkan/VKResourceUseSet.h>
 #include <hgl/scene/core/BufferLifecycleBook.h>
-#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/vulkan/GraphicsContext.h>
 #include <hgl/scene/module/BufferManager.h>
 #include <hgl/core/ResourceHandle.h>
 #include <hgl/core/ResourceHolderRights.h>

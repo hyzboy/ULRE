@@ -80,6 +80,12 @@ Render.Vulkan ──(可选)──> Render.DebugBridge ──> ECS.Core
 
 原有聚合目标 `ULRE.GraphicsContracts`、`ULRE.Vulkan`、`ULRE.SceneGraph`、`ULRE.ECS` 已移除；消费方直接声明所需拆分目标。
 
+### B5 路径归属校准
+
+- `ULRE.Scene.Assets` 保持在后端无关位置：`inc/hgl/scene/assets/` 与 `src/Scene/assets/`（仅描述、注册、解析与加载计划）。
+- `ULRE.Scene.Vulkan` 的 GPU/驻留资产与上下文迁到明确后端路径：`inc/hgl/scene/vulkan/assets/`、`src/Scene/vulkan/assets/`、`inc/hgl/scene/vulkan/GraphicsContext.h`、`src/Scene/vulkan/GraphicsContext.cpp`。公共头命名空间保持兼容，路径迁移不改变资产解析、资源所有权与关闭语义。
+- `ULRE.ECS.Core` 的基础世界 `ECSCoreContext`/`GameplayContext` 保留在 `inc/hgl/ecs/core/`；依赖 Vulkan/Scene.Vulkan 的渲染 `ECSContext` 头与拆分实现迁到 `inc/hgl/ecs/render/vulkan/Context.h` 与 `src/ecs/render/vulkan/Context*.cpp`，并同步 ECS IDE 分组与清单归属。
+
 ### 边界守卫
 
 - `cmake/module_manifests.cmake` 是 Scene/ECS 文件归属的唯一真源：仓库相对路径按 `ULRE.ECS.Core/Render/Render.Vulkan` 与 `ULRE.Scene.Core/Assets/Vulkan` 显式登记。CMake 配置与 `scripts/check_module_boundaries.py` 都读取同一份清单；清单中有失效路径、重复归属（同清单或跨清单）或磁盘上存在未登记源/头文件时直接失败，不再把未登记文件静默归入默认目标。功能开关（Profiling/DebugView）与平台（Win32/FreeType）只从完整归属派生启用的编译集合。

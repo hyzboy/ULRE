@@ -62,6 +62,7 @@ def validate_manifest(repo: Path, lists: dict[str, list[str]]) -> list[str]:
     scan_roots = (
         ("src/ecs/components", SOURCE_SUFFIXES),
         ("src/ecs/core", SOURCE_SUFFIXES),
+        ("src/ecs/render", SOURCE_SUFFIXES),
         ("src/ecs/support", SOURCE_SUFFIXES),
         ("src/ecs/systems", SOURCE_SUFFIXES),
         ("src/Scene", SOURCE_SUFFIXES),

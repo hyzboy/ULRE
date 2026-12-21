@@ -93,7 +93,7 @@ namespace hgl::ecs {
 
 // src/ecs/systems/render/<phase>/MyElementSystem.cpp
 #include <hgl/ecs/systems/render/MyElementSystem.h>
-#include <hgl/ecs/core/Context.h>
+#include <hgl/ecs/render/vulkan/Context.h>
 #include <hgl/ecs/components/MyElementComponent.h>
 
 namespace hgl::ecs {
@@ -366,6 +366,6 @@ if (has_component)
 源码参考：
 - `inc/hgl/ecs/core/entity/ComponentRow.h` - Component基类
 - `inc/hgl/ecs/core/System.h` - System基类和ExecutionPhase
-- `inc/hgl/ecs/core/Context.h` - ECSContext API
+- `inc/hgl/ecs/render/vulkan/Context.h` - ECSContext API
 - `inc/hgl/ecs/core/render/PhaseGraph.h` - PhaseGraph数据结构
 - `src/ecs/core/render/PhaseGraph.cpp` - PhaseGraph实现

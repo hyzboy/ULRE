@@ -13,8 +13,8 @@
  *
  * 测试**不**验证性能，只验证「搬上工作线程后语义没变」——性能归 `-L perf`。
  */
-#include <hgl/scene/assets/MaterialAsyncCompile.h>
-#include <hgl/scene/assets/MaterialDataBlockRegistry.h>
+#include <hgl/scene/vulkan/assets/MaterialAsyncCompile.h>
+#include <hgl/scene/vulkan/assets/MaterialDataBlockRegistry.h>
 #include <hgl/scene/module/TextureManager.h>
 #include <hgl/mtl/MaterialRecipeRegistry.h>
 

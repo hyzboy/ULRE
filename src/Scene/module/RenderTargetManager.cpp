@@ -3,12 +3,12 @@
 #include <vulkan/vulkan.h>
 #include <hgl/scene/GraphTypes.h>
 #include <hgl/scene/module/GraphModule.h>
-#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/scene/module/RenderPassManager.h>
 #include<hgl/scene/module/RenderTargetManager.h>
 #include<hgl/scene/render/RenderTargetObserver.h>
 #include<hgl/scene/module/TextureManager.h>
-#include<hgl/scene/assets/RenderTargetAsset.h>
+#include<hgl/scene/vulkan/assets/RenderTargetAsset.h>
 #include<hgl/scene/assets/TextureURI.h>
 #include <hgl/Macro.h>
 #include <hgl/type/MemoryAlloc.h>

@@ -1,5 +1,5 @@
 #include<hgl/ecs/systems/render/collect/SimpleLineStatsSystem.h>
-#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/support/line/SimpleLineRenderPipeline.h>
 #include<hgl/debug/DebugChannel.h>
 

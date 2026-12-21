@@ -21,10 +21,10 @@
 // 所有源码匹配串一律纯 ASCII：中文注释会随 MSVC 代码页漂移。
 // 必须从仓库根运行（ctest 已设 WORKING_DIRECTORY）。
 
-#include <hgl/scene/assets/GeometryAsset.h>
+#include <hgl/scene/vulkan/assets/GeometryAsset.h>
 #include "LifecycleTestAccess.h"
-#include <hgl/scene/assets/GeometryAssetRegistry.h>
-#include <hgl/scene/assets/GeometryRetirement.h>
+#include <hgl/scene/vulkan/assets/GeometryAssetRegistry.h>
+#include <hgl/scene/vulkan/assets/GeometryRetirement.h>
 #include <hgl/scene/core/CredentialRetireBook.h>
 #include <hgl/scene/geo/VKGeometry.h>
 #include <hgl/io/FileInputStream.h>
@@ -631,12 +631,12 @@ int main(int, char **)
 
     AnsiString retire_hdr, retire_src, reg_hdr, reg_src, book_hdr, ctx_src, runner_src;
 
-    if (!ReadSource(OS_TEXT("inc/hgl/scene/assets/GeometryRetirement.h"), retire_hdr)
-        || !ReadSource(OS_TEXT("src/Scene/assets/GeometryRetirement.cpp"), retire_src)
-        || !ReadSource(OS_TEXT("inc/hgl/scene/assets/GeometryAssetRegistry.h"), reg_hdr)
-        || !ReadSource(OS_TEXT("src/Scene/assets/GeometryAssetRegistry.cpp"), reg_src)
+    if (!ReadSource(OS_TEXT("inc/hgl/scene/vulkan/assets/GeometryRetirement.h"), retire_hdr)
+        || !ReadSource(OS_TEXT("src/Scene/vulkan/assets/GeometryRetirement.cpp"), retire_src)
+        || !ReadSource(OS_TEXT("inc/hgl/scene/vulkan/assets/GeometryAssetRegistry.h"), reg_hdr)
+        || !ReadSource(OS_TEXT("src/Scene/vulkan/assets/GeometryAssetRegistry.cpp"), reg_src)
         || !ReadSource(OS_TEXT("inc/hgl/scene/core/CredentialRetireBook.h"), book_hdr)
-        || !ReadSource(OS_TEXT("src/Scene/render/GraphicsContext.cpp"), ctx_src)
+        || !ReadSource(OS_TEXT("src/Scene/vulkan/GraphicsContext.cpp"), ctx_src)
         || !ReadSource(OS_TEXT("src/ecs/support/render/WorldRenderRunner.cpp"), runner_src))
     {
         GLogError(u8"TestGeometryGateCredential: 源文件必须可读（从仓库根运行本测试）");

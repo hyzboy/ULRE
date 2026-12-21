@@ -267,7 +267,7 @@
   ],
   "sources": [
     "src/ecs/CMakeLists.txt",
-    "src/ecs/core/Context.cpp",
+    "src/ecs/render/vulkan/Context.cpp",
     "src/ecs/tests/TestMultiWorldCloseGPU.cpp",
     "src/Vulkan/VKTexture.cpp",
     "src/Work/AppFramework.cpp"

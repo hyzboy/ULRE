@@ -8,7 +8,7 @@
  * 4. 纯模板实体（无 GeometryData / MaterialData）分流契约。
  */
 
-#include <hgl/ecs/core/Context.h>
+#include <hgl/ecs/render/vulkan/Context.h>
 #include <hgl/ecs/core/render/ModelTemplateRenderItem.h>
 #include <hgl/ecs/support/material/ModelTemplateMaterialTable.h>
 #include <hgl/ecs/support/material/MaterialRuntimeTable.h>

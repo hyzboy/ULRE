@@ -1,5 +1,5 @@
-﻿#include <hgl/ecs/support/pipeline/RenderPipelineSystem.h>
-#include <hgl/ecs/core/Context.h>
+#include <hgl/ecs/support/pipeline/RenderPipelineSystem.h>
+#include <hgl/ecs/render/vulkan/Context.h>
 
 namespace hgl::ecs
 {

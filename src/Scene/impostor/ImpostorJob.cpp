@@ -1,7 +1,7 @@
 #include<hgl/scene/impostor/ImpostorJob.h>
 
 #include<hgl/scene/impostor/ImpostorBillboard.h>
-#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/scene/module/RenderTargetManager.h>
 #include<hgl/render/vulkan/Device.h>

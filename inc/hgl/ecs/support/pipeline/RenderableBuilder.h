@@ -2,10 +2,10 @@
 
 #include<hgl/mtl/MtlIncludes.h>
 
-#include <hgl/ecs/core/Context.h>
+#include <hgl/ecs/render/vulkan/Context.h>
 #include <hgl/ecs/support/material/MaterialAuthoringSideTable.h>
 #include <hgl/ecs/support/transform/TransformAccessor.h>
-#include <hgl/scene/assets/PrimitiveAsset.h>
+#include <hgl/scene/vulkan/assets/PrimitiveAsset.h>
 #include <hgl/scene/ssbo/GlobalSSBOTypes.h>
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>

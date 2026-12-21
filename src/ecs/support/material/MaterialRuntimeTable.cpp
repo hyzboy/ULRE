@@ -1,8 +1,8 @@
-﻿#include<hgl/common/RenderOptions.h>   // 编译期开关台帐（§2：对拍挂在 ULRE_ECS_DEBUG_API 下）
+#include<hgl/common/RenderOptions.h>   // 编译期开关台帐（§2：对拍挂在 ULRE_ECS_DEBUG_API 下）
 #include<hgl/ecs/support/material/MaterialRuntimeTable.h>
 #include<hgl/ecs/support/material/MaterialRuntimePipelineTable.h>
 #include<hgl/ecs/support/render/WorldRenderData.h>
-#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/scene/module/SSBOBufferRegistry.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>

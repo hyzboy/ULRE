@@ -16,7 +16,7 @@
  * 本头文件是**实现细节**，不属于 `inc/` 公开接口。
  */
 
-#include <hgl/ecs/core/Context.h>
+#include <hgl/ecs/render/vulkan/Context.h>
 #include <hgl/ecs/components/GeometryData.h>
 #include <hgl/ecs/support/material/MaterialRuntimeTable.h>
 #include <hgl/ecs/support/material/MaterialRuntimePipelineTable.h>

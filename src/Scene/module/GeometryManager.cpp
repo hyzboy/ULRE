@@ -1,5 +1,5 @@
 #include<hgl/scene/module/GeometryManager.h>
-#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/scene/module/BufferManager.h>
 #include<hgl/render/vulkan/Device.h>
 #include<hgl/log/Log.h>

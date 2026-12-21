@@ -151,9 +151,9 @@
 |---|---|
 | 权威集合 + 互斥锁 + 上溯接口 | `VisibilityDataStorage`（`inc/hgl/ecs/support/cull/VisibilityDataStorage.h`），实现 `src/ecs/support/cull/VisibilityDataStorage.cpp` |
 | 上溯走变换树（`TransformAccessor::GetParent()` → `TransformDataStorage::GetOwner()`） | `VisibilityDataStorage::IsInvisible` |
-| 唯一写者（写权威 + 写 ② 两处一函数） | `ECSContext::SetEntityVisible`（`inc/hgl/ecs/core/Context.h`） |
+| 唯一写者（写权威 + 写 ② 两处一函数） | `ECSContext::SetEntityVisible`（`inc/hgl/ecs/render/vulkan/Context.h`） |
 | 清理路径（销毁时移出集合） | `ECSContext::DestroyEntity`（`Context.h`，`visibility_storage->SetVisible(id)`） |
-| 存储归属 = **世界**（`ECSContext` 初始化列表构造 + `SetContext(this)`） | `src/ecs/core/Context.cpp` |
+| 存储归属 = **世界**（`ECSContext` 初始化列表构造 + `SetContext(this)`） | `src/ecs/render/vulkan/Context.cpp` |
 | ② 的写入口 | `EntityGPUTable::SetVisible` / `Activate` / `IsVisible`（`inc/hgl/ecs/support/storage/EntityGPUTable.h`） |
 | ② 的 GPU 读法（Active 位 + Visible 位两道） | `ShaderLibrary/ecs/entity_gpu_cull.glsl`（`flags & 1u` / `flags & 2u`） |
 | ③ 现算点 | `RenderPrimitiveCollectSystem::EvaluateCollectStrategy`（`out.facts.entity_visible = world->IsEntityVisible(...)`） |

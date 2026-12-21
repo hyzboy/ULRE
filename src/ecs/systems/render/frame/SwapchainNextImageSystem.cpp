@@ -1,5 +1,5 @@
-﻿#include<hgl/ecs/systems/render/frame/SwapchainNextImageSystem.h>
-#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/systems/render/frame/SwapchainNextImageSystem.h>
+#include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/render/vulkan/VKRenderTargetSwapchain.h>
 #include<hgl/log/Log.h>
 

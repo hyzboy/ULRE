@@ -8,7 +8,7 @@
 // 4. CameraSystem配置为ViewModel控制模式
 
 #include<hgl/app/WorkManager.h>
-#include<hgl/scene/assets/PrimitiveAsset.h>
+#include<hgl/scene/vulkan/assets/PrimitiveAsset.h>
 #include<hgl/scene/geo/GeometryVertexFormat.h>
 #include<hgl/scene/module/ShaderProgramManager.h>
 #include<hgl/scene/module/BufferManager.h>
@@ -20,7 +20,7 @@
 #include<hgl/color/Color.h>
 
 // 引入ECS相关头文件
-#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/support/transform/TransformAccessor.h>
 #include<hgl/ecs/components/GeometryData.h>

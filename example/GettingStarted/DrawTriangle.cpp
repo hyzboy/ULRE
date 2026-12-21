@@ -8,7 +8,7 @@
 // 4. ECS与传统渲染系统的集成
 
 #include<hgl/app/WorkManager.h>
-#include<hgl/scene/assets/PrimitiveAsset.h>
+#include<hgl/scene/vulkan/assets/PrimitiveAsset.h>
 #include<hgl/scene/geo/GeometryCreater.h>
 #include<hgl/scene/module/GeometryManager.h>
 #include<hgl/mtl/MaterialResolver.h>
@@ -16,7 +16,7 @@
 #include "../Shared/ExampleBoundedRun.h"
 
 // 引入ECS相关头文件
-#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/support/transform/TransformAccessor.h>
 #include<hgl/ecs/components/GeometryData.h>

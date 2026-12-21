@@ -16,16 +16,16 @@
 #include<hgl/filesystem/Filename.h>
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/scene/module/TextureLoadCommitter.h>
-#include<hgl/scene/assets/TextureAsset.h>
+#include<hgl/scene/vulkan/assets/TextureAsset.h>
 #include<hgl/scene/assets/AssetSourceMount.h>
 #include<hgl/scene/assets/TextureURI.h>
-#include<hgl/scene/assets/PrimitiveAsset.h>
-#include<hgl/scene/assets/GeometryAssetRegistry.h>
+#include<hgl/scene/vulkan/assets/PrimitiveAsset.h>
+#include<hgl/scene/vulkan/assets/GeometryAssetRegistry.h>
 #include<hgl/io/LoadStringList.h>
 #include<hgl/utf.h>
 #include<hgl/log/Log.h>
 
-#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/support/instance/InstanceRenderPipeline.h>
 #include<hgl/ecs/support/cull/GPUCullSystem.h>

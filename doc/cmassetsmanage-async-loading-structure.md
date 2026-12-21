@@ -160,10 +160,10 @@ IO worker 读满整文件 → SwapMailbox → 调用线程 Pump() → LoadedFile
 ### 4.1 挂载层
 
 - `AssetSourceMountConfig{ name, root, build_index=true, load_manifest=true, save_manifest=false, only_read=true }`（`inc/hgl/scene/assets/AssetSourceMount.h:30-39`）。
-- `MountAssetSource`：幂等（同名直接成功）→ 校验目录 → 转 `AssetsSourceMountOptions` → `CreateSourceByFilesystem`（**索引构建发生在挂载内**）→ 统计条目数记日志（`src/Scene/assets/AssetSourceMount.cpp:45-108`）。
+- `MountAssetSource`：幂等（同名直接成功）→ 校验目录 → 转 `AssetsSourceMountOptions` → `CreateSourceByFilesystem`（**索引构建发生在挂载内**）→ 统计条目数记日志（`src/Scene/vulkan/assets/AssetSourceMount.cpp:45-108`）。
 - `MountDefaultAssetSources`：默认 `name="res"`、`root="res"`（相对 CWD）；**res 缺失不算错误**，仅记 notice 返回 false，旧路径示例照常启动（`:106-123`）。
-- `GraphicsContext::Initialize` 时序：建 `LoadedFileManager` → 启 1 个 IO worker → `MountDefaultAssetSources()` → 模块/GPU 初始化（`src/Scene/render/GraphicsContext.cpp:246-270`）；关闭反序：先停文件管理器再注销包裹（`:293-309`）。
-- `ResolveAssetPhysicalPath`：`pack(...)` 用挂载时保存的物理根拼路径；裸路径/`file:` 直通（`src/Scene/assets/AssetSourceMount.cpp:135-164`）。物理根映射表 `mount_roots` 存在的原因：`LoadedFileManager::Submit()` 只认物理路径（`:20-42`）。
+- `GraphicsContext::Initialize` 时序：建 `LoadedFileManager` → 启 1 个 IO worker → `MountDefaultAssetSources()` → 模块/GPU 初始化（`src/Scene/vulkan/GraphicsContext.cpp:246-270`）；关闭反序：先停文件管理器再注销包裹（`:293-309`）。
+- `ResolveAssetPhysicalPath`：`pack(...)` 用挂载时保存的物理根拼路径；裸路径/`file:` 直通（`src/Scene/vulkan/assets/AssetSourceMount.cpp:135-164`）。物理根映射表 `mount_roots` 存在的原因：`LoadedFileManager::Submit()` 只认物理路径（`:20-42`）。
 
 ### 4.2 句柄状态机（三条正交轴）
 
@@ -171,31 +171,31 @@ IO worker 读满整文件 → SwapMailbox → 调用线程 Pump() → LoadedFile
 |---|---|---|
 | `AssetState`（子模块） | 业务装配 | `Unloaded→Loading→Parsed→Ready`，失败 `Failed`（`CMAssetsManage/inc/hgl/asset/AssetObject.h:262-270`） |
 | `PayloadState`（MetaObject） | 载荷驻留 | `MetaOnly⇄Resident`，可反复卸载重载 + `LoadFailed`（`inc/hgl/object/MetaObject.h:13-40`） |
-| 模型级（ModelAsset） | 流送专用 | `Unloaded→Loading→Assembling→Ready/Failed`（`inc/hgl/scene/assets/ModelAsset.h:56-64`） |
+| 模型级（ModelAsset） | 流送专用 | `Unloaded→Loading→Assembling→Ready/Failed`（`inc/hgl/scene/vulkan/assets/ModelAsset.h:56-64`） |
 
 按句柄细分：
 
-- **MaterialRecipeAsset**：初始 `Parsed`；本体读取/解析**同步**；`Ready` 由校验/构建决定；纹理异步不占其状态机，用 `AreTexturesResident()/GetPendingTextureCount()` 另行查询（`inc/hgl/scene/assets/MaterialRecipeAsset.h:75, 112-164`）。
-- **MaterialDataBlockAsset**：初始 `Parsed`；`Upload()` 进 GPU SSBO 行池才 `Ready`；池未绑定/池满等软失败保持 `Parsed` 只记 `failure_reason`；`IsUploaded()` 看行租约（`inc/hgl/scene/assets/MaterialDataBlockAsset.h:79, 122-171`）。
-- **GeometryAsset / TextureAsset**：真流送句柄，走 `PayloadState`：`MetaOnly →MarkAsyncRequested→ Loading →CommitAsync*→ Resident`；内置几何 `SetupFromSpec()` 同步直达 `Resident`；RenderTarget 的 `Resident` 还需生产方 `MarkContentReady()`（`inc/hgl/scene/assets/TextureAsset.h:27-38, 113-157`）。
-- 模型句柄只在主线程推进，后台 IO 不改状态（`inc/hgl/scene/assets/ModelAsset.h:99-104`）。
+- **MaterialRecipeAsset**：初始 `Parsed`；本体读取/解析**同步**；`Ready` 由校验/构建决定；纹理异步不占其状态机，用 `AreTexturesResident()/GetPendingTextureCount()` 另行查询（`inc/hgl/scene/vulkan/assets/MaterialRecipeAsset.h:75, 112-164`）。
+- **MaterialDataBlockAsset**：初始 `Parsed`；`Upload()` 进 GPU SSBO 行池才 `Ready`；池未绑定/池满等软失败保持 `Parsed` 只记 `failure_reason`；`IsUploaded()` 看行租约（`inc/hgl/scene/vulkan/assets/MaterialDataBlockAsset.h:79, 122-171`）。
+- **GeometryAsset / TextureAsset**：真流送句柄，走 `PayloadState`：`MetaOnly →MarkAsyncRequested→ Loading →CommitAsync*→ Resident`；内置几何 `SetupFromSpec()` 同步直达 `Resident`；RenderTarget 的 `Resident` 还需生产方 `MarkContentReady()`（`inc/hgl/scene/vulkan/assets/TextureAsset.h:27-38, 113-157`）。
+- 模型句柄只在主线程推进，后台 IO 不改状态（`inc/hgl/scene/vulkan/assets/ModelAsset.h:99-104`）。
 
 ### 4.3 注册表
 
-**MaterialRecipeRegistry**（`src/Scene/assets/MaterialRecipeRegistry.cpp`）：
+**MaterialRecipeRegistry**（`src/Scene/vulkan/assets/MaterialRecipeRegistry.cpp`）：
 
 - `LoadFile`：一次读入→`RegisterRecipeSource`（TOML 解析、重名检查、入表、立即 `ResolvePending()`）。
 - 继承关键语义：父配方不存在或未 Ready 时，子配方停在 `Parsed` 留在表中；`ResolvePending()` **多轮扫描直到无进展**——子先于父加载也能收敛（`:383-446`）。
 - 连续 `LoadFile()` 的调用方**必须批次末尾显式 `FinalizePending()`**：把父缺失/父成环的句柄标 `Failed` 并摘除（`:477-507`）。`LoadDirectory` 内部已自动调用（`:297-301`）。
 - `FindByName()` 只暴露 Ready；`FindAssetByPath()` 按来源路径查（`:509-538`）。
 
-**MaterialDataBlockRegistry**（`src/Scene/assets/MaterialDataBlockRegistry.cpp`）：
+**MaterialDataBlockRegistry**（`src/Scene/vulkan/assets/MaterialDataBlockRegistry.cpp`）：
 
 - 三格式：`.material_data.toml` / `.mdb`（MDB1 二进制）/ `.fb`（FlatBuffers），按后缀分派（`:370-410`）。
 - `LoadFile/LoadDirectory` 只解析建句柄不碰 GPU；`UploadAll(pool)` 才上传（`nullptr` 为软失败）（`:468-497`）。
 - 消费入口链：`GetRowBinding(uri, row) → GetOrLoadURI → LoadFile → Upload(pool) → GlobalSSBOBinding`（`:424-465`）。
 
-**AssetLoadGraph**（外层，`src/Scene/assets/AssetLoadGraph.cpp`）：子模块 `AssetDependencyGraph` 的资产引用版——物理引用规范化成 `{AssetType, logical_path}`、正/反向边+引用计数、`SolveClosure()` 非递归 DFS 后序=依赖优先序、遇环返回 false 但尽量出闭包（`:304-499`）。测试为纯逻辑测试（`src/ecs/tests/TestAssetLoadGraph.cpp:20-290`）。
+**AssetLoadGraph**（外层，`src/Scene/vulkan/assets/AssetLoadGraph.cpp`）：子模块 `AssetDependencyGraph` 的资产引用版——物理引用规范化成 `{AssetType, logical_path}`、正/反向边+引用计数、`SolveClosure()` 非递归 DFS 后序=依赖优先序、遇环返回 false 但尽量出闭包（`:304-499`）。测试为纯逻辑测试（`src/ecs/tests/TestAssetLoadGraph.cpp:20-290`）。
 
 ### 4.4 模型流送（ModelStreamingSystem）
 

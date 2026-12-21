@@ -1,7 +1,7 @@
 #include<hgl/log/LogModules.h>
 #include <hgl/ecs/systems/render/collect/RenderCollectSystem.h>
 #include "RenderCollectInternal.h"
-#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/vulkan/GraphicsContext.h>
 #include <hgl/ecs/components/GPUModelRefComponent.h>
 #include <hgl/ecs/components/GPUInstancedModelBatchComponent.h>
 #include <hgl/ecs/core/render/ModelTemplateRenderItem.h>

@@ -3,7 +3,7 @@
 
 #include <hgl/ecs/support/cull/CullComputeUse.h>
 #include <hgl/ecs/support/lifecycle/PipelineUseGate.h>
-#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/vulkan/GraphicsContext.h>
 #include <hgl/scene/module/BufferManager.h>
 #include <hgl/scene/module/ShaderProgramManager.h>
 #include<hgl/log/Log.h>

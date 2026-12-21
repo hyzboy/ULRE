@@ -52,7 +52,7 @@ graph TD
 
 ### 2.1 文件层与继承
 
-- `MaterialRecipeSpec`（`inc/hgl/scene/assets/MaterialRecipeSpec.h:44-255`）是 TOML 的纯数据映射：
+- `MaterialRecipeSpec`（`inc/hgl/scene/vulkan/assets/MaterialRecipeSpec.h:44-255`）是 TOML 的纯数据映射：
   `schema/name/parent/domain`、`[fragment]`（surface_module_name、samplers、defines）、
   `[transform]`（source/mapping/orientation/scale/projection）、`[render_state]`
   （alpha_test/cutoff/dither + `[render_state.pipeline]` 11 个逐字段覆盖）、

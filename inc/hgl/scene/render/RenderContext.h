@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include<hgl/scene/SceneIncludes.h>
 
@@ -6,7 +6,7 @@
 
 #include<hgl/render/vulkan/CommandBuffer.h>
 #include<hgl/render/vulkan/VKRenderTarget.h>
-#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/vulkan/GraphicsContext.h>
 
 namespace hgl::mtl
 {

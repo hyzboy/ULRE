@@ -1,5 +1,5 @@
 #include<hgl/scene/particle/ParticleSimulation.h>
-#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/scene/module/ShaderProgramManager.h>
 #include<hgl/mtl/ShaderLibrarySource.h>
 #include<hgl/render/vulkan/Device.h>

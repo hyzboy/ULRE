@@ -1,12 +1,12 @@
-﻿#include<hgl/ecs/components/GeometryData.h>
+#include<hgl/ecs/components/GeometryData.h>
 #include<hgl/ecs/support/material/MaterialAuthoringSideTable.h>
 #include<hgl/ecs/core/entity/Entity.h>
-#include<hgl/ecs/core/Context.h>
-#include<hgl/scene/core/GraphicsContext.h>
-#include<hgl/scene/assets/PrimitiveAssetRegistry.h>
+#include<hgl/ecs/render/vulkan/Context.h>
+#include<hgl/scene/vulkan/GraphicsContext.h>
+#include<hgl/scene/vulkan/assets/PrimitiveAssetRegistry.h>
 #include<vector>
 #include<memory>
-#include<hgl/scene/assets/PrimitiveAsset.h>
+#include<hgl/scene/vulkan/assets/PrimitiveAsset.h>
 #include<hgl/math/geometry/BoundingVolumes.h>
 #include<hgl/render/vulkan/VKShaderProgram.h>
 #include<hgl/Macro.h>

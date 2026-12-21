@@ -5,8 +5,8 @@
 #include <hgl/render/vulkan/VKRenderTargetSwapchain.h>
 #include <hgl/render/vulkan/VKTexture.h>
 #include <hgl/scene/geo/GeometryBufferPool.h>
-#include <hgl/scene/assets/PrimitiveAsset.h>
-#include <hgl/scene/assets/GeometryPreset.h>
+#include <hgl/scene/vulkan/assets/PrimitiveAsset.h>
+#include <hgl/scene/vulkan/assets/GeometryPreset.h>
 #include <hgl/scene/render/RenderTargetDesc.h>
 #include <hgl/scene/module/RenderTargetManager.h>
 #include <hgl/scene/module/BufferManager.h>
@@ -19,7 +19,7 @@
 #include <hgl/render/vulkan/Format.h>
 #include <hgl/scene/geo/InlineGeometry.h>
 #include <hgl/scene/geo/GeometryCreater.h>
-#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/vulkan/GraphicsContext.h>
 #include <hgl/scene/render/shadow/CascadedShadowController.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/color/Color.h>
@@ -29,7 +29,7 @@
 #include <hgl/filesystem/FileSystem.h>
 #include <hgl/2d/BitmapSave.h>
 
-#include <hgl/ecs/core/Context.h>
+#include <hgl/ecs/render/vulkan/Context.h>
 #include <hgl/ecs/core/entity/Entity.h>
 #include <hgl/ecs/core/render/ScenePipelineMode.h>
 #include <hgl/ecs/support/transform/TransformAccessor.h>

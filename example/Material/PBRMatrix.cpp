@@ -13,21 +13,21 @@
 
 #include<hgl/app/WorkManager.h>
 #include<hgl/scene/geo/GeometryBufferPool.h>
-#include<hgl/scene/assets/PrimitiveAsset.h>
+#include<hgl/scene/vulkan/assets/PrimitiveAsset.h>
 #include<hgl/scene/geo/GeometryCreater.h>
 #include<hgl/scene/module/GeometryManager.h>
 #include<hgl/scene/module/BufferManager.h>
 #include<hgl/scene/module/GlobalSSBOBufferRegistry.h>
 #include<hgl/mtl/MaterialResolver.h>
 #include<hgl/mtl/MaterialRecipe.h>
-#include<hgl/scene/assets/MaterialDataBlockAsset.h>
+#include<hgl/scene/vulkan/assets/MaterialDataBlockAsset.h>
 
 #include<hgl/filesystem/Filename.h>
 #include<hgl/type/String.h>
 #include<hgl/color/ColorPacking.h>
 #include<hgl/log/Log.h>
 
-#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/support/pipeline/RenderableBuilder.h>
 #include<hgl/ecs/components/CameraControlMode.h>

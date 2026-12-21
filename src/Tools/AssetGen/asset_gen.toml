@@ -110,7 +110,7 @@ extern_include = "hgl/render/contracts/PrimitiveType.h"
 name           = "PrimitiveVariantPurpose"
 fq             = "hgl::scene::PrimitiveVariantPurpose"
 enum_meta      = true
-extern_include = "hgl/scene/assets/PrimitiveAssetSpec.h"
+extern_include = "hgl/scene/vulkan/assets/PrimitiveAssetSpec.h"
 
 # `GeometryAssetSpec` 的三个枚举拼写同样不是 C++ 枚举名（`builtin` / `plane_grid`
 # / `v2un8`），法线格式还要兼容历史的 `VF_` 宏名与 Vulkan 原名 —— 全部写在
@@ -119,19 +119,19 @@ extern_include = "hgl/scene/assets/PrimitiveAssetSpec.h"
 name           = "GeometryAssetKind"
 fq             = "hgl::scene::GeometryAssetKind"
 enum_meta      = true
-extern_include = "hgl/scene/assets/GeometryAssetSpec.h"
+extern_include = "hgl/scene/vulkan/assets/GeometryAssetSpec.h"
 
 [[enum]]
 name           = "BuiltinShapeKind"
 fq             = "hgl::scene::BuiltinShapeKind"
 enum_meta      = true
-extern_include = "hgl/scene/assets/GeometryAssetSpec.h"
+extern_include = "hgl/scene/vulkan/assets/GeometryAssetSpec.h"
 
 [[enum]]
 name           = "VertexNormalFormat"
 fq             = "hgl::scene::VertexNormalFormat"
 enum_meta      = true
-extern_include = "hgl/scene/assets/GeometryAssetSpec.h"
+extern_include = "hgl/scene/vulkan/assets/GeometryAssetSpec.h"
 
 # `NTBType` 的登记块在 `InlineGeometry.h`（`GeometryAssetSpec.h` 已传递包含）。
 [[enum]]
@@ -198,14 +198,14 @@ aliases = ["auto", "off", "on"]
 # ── 几何资产：内置几何体参数 ────────────────────────────────────────────────
 [group.Geometry]
 namespace     = "hgl::scene"
-scan          = ["inc/hgl/scene/assets/GeometryAssetSpec.h"]
+scan          = ["inc/hgl/scene/vulkan/assets/GeometryAssetSpec.h"]
 serialize     = "inc/hgl/asset/generated/GeometrySerialize.gen.h"
 meta          = "inc/hgl/asset/generated/GeometryMeta.gen.h"
 
 # ── 图元资产：几何 + 材质配方的绑定层 ──────────────────────────────────────
 [group.Primitive]
 namespace     = "hgl::scene"
-scan          = ["inc/hgl/scene/assets/PrimitiveAssetSpec.h"]
+scan          = ["inc/hgl/scene/vulkan/assets/PrimitiveAssetSpec.h"]
 serialize     = "inc/hgl/asset/generated/PrimitiveSerialize.gen.h"
 meta          = "inc/hgl/asset/generated/PrimitiveMeta.gen.h"
 
@@ -222,7 +222,7 @@ meta          = "inc/hgl/asset/generated/LevelMeta.gen.h"
 # 不属于「字段规约」，仍由 MaterialRecipeFile.cpp 承担。
 [group.MaterialRecipe]
 namespace     = "hgl::mtl"
-scan          = ["inc/hgl/scene/assets/MaterialRecipeSpec.h"]
+scan          = ["inc/hgl/scene/vulkan/assets/MaterialRecipeSpec.h"]
 serialize     = "inc/hgl/asset/generated/MaterialRecipeSerialize.gen.h"
 meta          = "inc/hgl/asset/generated/MaterialRecipeMeta.gen.h"
 

@@ -1,9 +1,9 @@
 #include<hgl/ecs/systems/render/streaming/ModelStreamingSystem.h>
 #include<hgl/ecs/components/ModelRefComponent.h>
-#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/support/assembly/ModelAssemblyStage.h>
-#include<hgl/scene/assets/ModelAsset.h>
+#include<hgl/scene/vulkan/assets/ModelAsset.h>
 #include "LifecycleTestAccess.h"
 #include<hgl/log/Log.h>
 #include<hgl/log/Logger.h>

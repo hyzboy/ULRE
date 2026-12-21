@@ -8,7 +8,7 @@
 // 判据（红的样子）：S1 红 = 「替换后 element-type 列表有 2 个实例」或「组开关改到了旧实例」；
 //                  S2 红 = 「DestroyRow 后 Row() 仍返回非空（悬垂指针）」；
 //                  S2-b 红 = DestroyRowAt 里 SetOwner 出现在 ~T() 之后。
-#include <hgl/ecs/core/Context.h>
+#include <hgl/ecs/render/vulkan/Context.h>
 #include <hgl/ecs/core/system/System.h>
 #include <hgl/ecs/core/system/SystemOrderPlanner.h>
 #include <hgl/ecs/support/storage/ComponentPool.h>

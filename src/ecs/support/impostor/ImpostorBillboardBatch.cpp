@@ -1,11 +1,11 @@
 #include<hgl/ecs/support/impostor/ImpostorBillboardBatch.h>
 #include<hgl/ecs/support/render/RenderProfileRuntime.h>
 
-#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/components/GeometryData.h>
 #include<hgl/ecs/support/transform/TransformAccessor.h>
-#include<hgl/scene/assets/PrimitiveAsset.h>
-#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/vulkan/assets/PrimitiveAsset.h>
+#include<hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/scene/core/CredentialRetireBook.h>
 #include<hgl/scene/module/BufferManager.h>
 #include<hgl/scene/module/TextureManager.h>

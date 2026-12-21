@@ -8,7 +8,7 @@
 //      动态小球落在实时变形的道路/管道上发生滚动与碰撞；
 //   4) [1]/[2]/[3]/[4] 切换模式；Space 暂停；[ ] 调节曲线分段数；B 重置小球；
 //      鼠标左拖旋转、右拖平移、滚轮缩放。
-#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/components/CameraComponent.h>
 #include<hgl/ecs/components/CameraControlMode.h>
@@ -26,10 +26,10 @@
 #include<hgl/ecs/support/spline/SplineMeshRenderPipeline.h>
 #include<hgl/ecs/support/spline/SplineCollisionSystem.h>
 #include<hgl/mtl/MaterialRecipe.h>
-#include<hgl/scene/assets/GeometryAsset.h>
-#include<hgl/scene/assets/MaterialDataBlockRegistry.h>
-#include<hgl/scene/assets/PrimitiveAsset.h>
-#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/vulkan/assets/GeometryAsset.h>
+#include<hgl/scene/vulkan/assets/MaterialDataBlockRegistry.h>
+#include<hgl/scene/vulkan/assets/PrimitiveAsset.h>
+#include<hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/scene/geo/GeometryCreater.h>
 #include<hgl/scene/geo/GeometryBuilder.h>
 #include<hgl/scene/geo/InlineGeometry.h>

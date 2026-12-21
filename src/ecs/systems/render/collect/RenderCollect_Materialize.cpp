@@ -3,7 +3,7 @@
 #include <hgl/ecs/support/pipeline/RenderResource.h>
 #include <hgl/ecs/support/material/MaterialVariantTable.h>
 #include <hgl/ecs/systems/render/buffer/RenderSceneUBOSystem.h>
-#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/vulkan/GraphicsContext.h>
 #include <hgl/scene/module/ShaderProgramManager.h>
 #include <hgl/scene/module/SSBOBufferRegistry.h>
 #include <hgl/scene/module/GlobalSSBOBufferRegistry.h>

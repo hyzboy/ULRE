@@ -22,10 +22,10 @@
 //   CV_YAW/CV_PITCH/CV_DIST/CV_TX/CV_TY/CV_TZ  相机覆盖
 
 #include<hgl/app/WorkManager.h>
-#include<hgl/scene/assets/PrimitiveAsset.h>
+#include<hgl/scene/vulkan/assets/PrimitiveAsset.h>
 #include<hgl/scene/geo/InlineGeometry.h>
 #include<hgl/scene/geo/GeometryVertexFormat.h>
-#include<hgl/scene/assets/TextureAsset.h>
+#include<hgl/scene/vulkan/assets/TextureAsset.h>
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/scene/module/GlobalSSBOBufferRegistry.h>
 #include<hgl/scene/ssbo/MaterialDataRows.h>
@@ -33,7 +33,7 @@
 #include<hgl/mtl/MaterialResolver.h>
 #include<hgl/color/Color.h>
 
-#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/support/transform/TransformAccessor.h>
 #include<hgl/ecs/components/GeometryData.h>

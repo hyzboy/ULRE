@@ -1,7 +1,7 @@
 #include<hgl/ecs/systems/render/collect/RenderCollectSystem.h>
 #include "RenderCollectInternal.h"
 #include<hgl/ecs/support/pipeline/RenderStrategyParity.h>
-#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/support/pipeline/RenderResource.h>
 #include<hgl/ecs/components/GeometryData.h>
 #include<hgl/ecs/components/ShadowProxy.h>
@@ -25,10 +25,10 @@
 #include<hgl/ecs/systems/render/buffer/RenderSceneUBOSystem.h>
 #include<hgl/ecs/support/cull/VisibilityDataStorage.h>
 #include<hgl/graph/CameraInfo.h>
-#include<hgl/scene/assets/PrimitiveAsset.h>
+#include<hgl/scene/vulkan/assets/PrimitiveAsset.h>
 #include<hgl/scene/geo/VKGeometry.h>
 #include<hgl/scene/mesh/GeometryDataBuffer.h>
-#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/scene/module/ShaderProgramManager.h>
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/scene/module/SSBOBufferRegistry.h>

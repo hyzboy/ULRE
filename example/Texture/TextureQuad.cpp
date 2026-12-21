@@ -1,6 +1,6 @@
 // 画一个带纹理的四边形 (ECS)
 #include<hgl/app/WorkManager.h>
-#include<hgl/scene/assets/PrimitiveAsset.h>
+#include<hgl/scene/vulkan/assets/PrimitiveAsset.h>
 #include<hgl/scene/geo/GeometryCreater.h>
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/scene/module/GeometryManager.h>
@@ -8,7 +8,7 @@
 #include<hgl/ecs/support/pipeline/RenderableBuilder.h>
 
 // ECS headers
-#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/support/transform/TransformAccessor.h>
 #include<hgl/ecs/components/GeometryData.h>

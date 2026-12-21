@@ -1,7 +1,7 @@
 #include <hgl/ecs/support/line/DebugLineShapeManager.h>
 #include <hgl/ecs/support/line/LineShapeGenerator.h>
 #include <hgl/ecs/support/line/SimpleLineRenderPipeline.h>
-#include <hgl/ecs/core/Context.h>
+#include <hgl/ecs/render/vulkan/Context.h>
 #include <hgl/ecs/support/transform/TransformAccessor.h>
 #include <hgl/ecs/support/transform/TransformAssignmentBuffer.h>
 #include <hgl/ecs/systems/tick/TransformSystem.h>
@@ -18,7 +18,7 @@
 #include <hgl/scene/geo/GeometryCreater.h>
 #include <hgl/scene/mesh/GeometryDataBuffer.h>
 #include <hgl/scene/mesh/GeometryDrawRange.h>
-#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/vulkan/GraphicsContext.h>
 #include <hgl/scene/module/ShaderProgramManager.h>
 #include <hgl/scene/module/BufferManager.h>
 #include <hgl/scene/module/GlobalSSBOBufferRegistry.h>

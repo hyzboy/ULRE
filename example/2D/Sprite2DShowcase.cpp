@@ -6,7 +6,7 @@
 //   3) 层级随动：父子精灵，父节点每帧移动，子精灵 world_bounds 级联
 //   4) 尺寸缩放：每帧 SetSize 呼吸缩放，TRS 按新 AABB 重算
 // 限制：精灵本体不随 2D 旋转而旋转（TRS 只携带平移+缩放）。
-#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/components/Transform2DComponent.h>
 #include<hgl/ecs/components/Sprite2DComponent.h>
 #include<hgl/ecs/components/TextComponent.h>

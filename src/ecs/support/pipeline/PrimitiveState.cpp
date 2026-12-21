@@ -1,12 +1,12 @@
-﻿#include<hgl/ecs/support/pipeline/PrimitiveState.h>
+#include<hgl/ecs/support/pipeline/PrimitiveState.h>
 #include<hgl/ecs/core/entity/Entity.h>
-#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/components/GeometryData.h>
 #include<hgl/ecs/support/material/MaterialAuthoringSideTable.h>
 #include<hgl/ecs/components/GPUModelRefComponent.h>
 #include<hgl/ecs/support/material/MaterialRuntimeTable.h>
 #include<hgl/scene/ssbo/ModelTemplateRows.h>
-#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/render/vulkan/buffer/Buffer.h>
 

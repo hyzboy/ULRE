@@ -1,12 +1,12 @@
 #include<hgl/ecs/support/dynamic/DynamicMeshRenderPipeline.h>
 #include<hgl/ecs/support/render/RenderProfileRuntime.h>
-#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/support/cull/GPUCullSystem.h>
 #include<hgl/ecs/support/lifecycle/PipelineUseGate.h>
 #include<hgl/ecs/support/line/LineBufferCommon.h>
 #include<hgl/ecs/systems/tick/CameraSystem.h>
 #include<hgl/ecs/systems/render/buffer/RenderSceneUBOSystem.h>
-#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/scene/geo/GeometryVertexFormat.h>
 #include<hgl/scene/module/BufferManager.h>
 #include<hgl/scene/module/GlobalSSBOBufferRegistry.h>

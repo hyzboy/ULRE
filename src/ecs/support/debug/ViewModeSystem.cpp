@@ -1,6 +1,6 @@
 #include <hgl/ecs/support/debug/ViewModeSystem.h>
 #include <hgl/ecs/support/debug/DebugViewController.h>
-#include <hgl/ecs/core/Context.h>
+#include <hgl/ecs/render/vulkan/Context.h>
 #include <hgl/ecs/systems/tick/InputSystem.h>
 #include <hgl/io/event/KeyboardEvent.h>
 #include <hgl/log/Log.h>

@@ -1,4 +1,4 @@
-﻿# 构建系统与模块结构审计（2026-10）
+# 构建系统与模块结构审计（2026-10）
 
 > 状态：**提案**（尚未实施）
 > 范围：CMake 模块化、include 边界、构建工作链、测试与文档组织
@@ -138,7 +138,7 @@ target_link_libraries(some_example ${ULRE})
 **"谁需要哪个库"在列表里完全看不出来。** 三个具体后果：
 
 1. **改一处依赖要动所有 consumer。** 想把 `CMAudio` 从默认链接里拿掉？影响全部 353 个可执行目标。
-2. **误删风险，且已实际发生。** 本轮清理时把 `${HGL_MATH_LIB}` 判定为"从未定义的死变量"删除——因为它在列表里孤零零地待着，看不出谁需要它。实际它定义在 `CMCMakeModule/math.cmake:22/25/29`（`glm::glm` / `GLM`），且是**消费者获取 glm 头文件的唯一通道**：`add_cm_library` 用 `PRIVATE` 链接它，不向消费者传播；而 `inc/hgl/ecs/core/Context.h`、30+ 个 example 都直接 `#include <glm/...>`。已回滚（提交 `e6cda6a25`）并加注释防止再次误删。
+2. **误删风险，且已实际发生。** 本轮清理时把 `${HGL_MATH_LIB}` 判定为"从未定义的死变量"删除——因为它在列表里孤零零地待着，看不出谁需要它。实际它定义在 `CMCMakeModule/math.cmake:22/25/29`（`glm::glm` / `GLM`），且是**消费者获取 glm 头文件的唯一通道**：`add_cm_library` 用 `PRIVATE` 链接它，不向消费者传播；而 `inc/hgl/ecs/render/vulkan/Context.h`、30+ 个 example 都直接 `#include <glm/...>`。已回滚（提交 `e6cda6a25`）并加注释防止再次误删。
    > 本机之所以删了也能编过，只是因为 Vulkan SDK 自带 glm，且 `vulkan.cmake` 全局 `include_directories(SYSTEM ${Vulkan_INCLUDE_DIRS})` 顺带覆盖了它。在"Vulkan SDK 不含 glm"（走 `find_package(glm CONFIG REQUIRED)`）或 Linux 上会直接断链。
 3. **缺符号只在最终链接时暴露。** 静态库不校验符号完整性，错误延迟到 exe 链接阶段，定位成本高。
 
@@ -180,8 +180,8 @@ target_link_libraries(ULRE.SceneGraph PUBLIC ULRE.Vulkan ULRE.ShaderGen CMMath C
 
 结论：`{ULRE.Vulkan, ULRE.ShaderGen, ULRE.SceneGraph, ULRE.ECS}` 四者**两两互相引用**，构成一个强连通分量，不存在可声明的有向依赖图：
 
-- `ULRE.Vulkan → ULRE.SceneGraph`：`src/Vulkan/VKSwapchainRenderTarget.cpp:7` 的 `#include<hgl/scene/core/GraphicsContext.h>`
-- `ULRE.Vulkan → ULRE.ECS`：`src/Vulkan/VKRenderTarget.cpp:3` 的 `#include<hgl/ecs/core/Context.h>`
+- `ULRE.Vulkan → ULRE.SceneGraph`：`src/Vulkan/VKSwapchainRenderTarget.cpp:7` 的 `#include<hgl/scene/vulkan/GraphicsContext.h>`
+- `ULRE.Vulkan → ULRE.ECS`：`src/Vulkan/VKRenderTarget.cpp:3` 的 `#include<hgl/ecs/render/vulkan/Context.h>`
 - `ULRE.SceneGraph → ULRE.Vulkan`：154 处
 - `ULRE.ECS → ULRE.Vulkan`：107 处
 
@@ -314,7 +314,7 @@ set_target_properties(x PROPERTIES VS_DEBUGGER_ENVIRONMENT
 | `src/ecs/tests/TestCSMIncrementalPass.cpp` | 432 KB | 51 个 case 挤在一个 TU |
 | `src/Tools/ShaderGen/ShaderResourceSchemaRegressionGate.cpp` | 267 KB | 7 个 regression group 全在一个 TU |
 | `src/ecs/systems/render/collect/RenderPrimitiveCollectSystem.cpp` | 128 KB | — |
-| `inc/hgl/ecs/core/Context.h` | 70 KB | 被大量 TU 包含 |
+| `inc/hgl/ecs/render/vulkan/Context.h` | 70 KB | 被大量 TU 包含 |
 | `inc/hgl/ecs/support/transform/TransformDataStorage.h` | 42 KB | — |
 | `inc/hgl/vk/VertexAttribDataAccess.h` | 41 KB | — |
 
@@ -774,7 +774,7 @@ ULRE::Engine / ULRE::Runtime (INTERFACE 聚合，保持对外名字不变)
 
 ### 仍未完成（下一阶段）
 
-1. `ECSContext` 仍是单体：`inc/hgl/ecs/core/Context.h` 直接持有 `VulkanDevice`、
+1. `ECSContext` 仍是单体：`inc/hgl/ecs/render/vulkan/Context.h` 直接持有 `VulkanDevice`、
    `IRenderTarget`、`GraphicsContext`、`RenderContext`、相机 GPU 行与环境 Profile。
    `Entity.cpp`/`EntityManager.cpp`/`SystemRegistry.cpp` 仍 include 它，因此
    `EntityManager` 等实现暂时留在 Render，Core 还不是「完整可运行的 ECS 世界」。

@@ -53,12 +53,12 @@
 
 #include <hgl/scene/module/TextureAssetTable.h>
 #include <hgl/scene/module/TextureManager.h>
-#include <hgl/scene/assets/GeometryAsset.h>
-#include <hgl/scene/assets/GeometryAssetRegistry.h>
-#include <hgl/scene/assets/PrimitiveAssetRegistry.h>
+#include <hgl/scene/vulkan/assets/GeometryAsset.h>
+#include <hgl/scene/vulkan/assets/GeometryAssetRegistry.h>
+#include <hgl/scene/vulkan/assets/PrimitiveAssetRegistry.h>
 #include "LifecycleTestAccess.h"
-#include <hgl/scene/assets/PrimitiveAssetSpec.h>
-#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/vulkan/assets/PrimitiveAssetSpec.h>
+#include <hgl/scene/vulkan/GraphicsContext.h>
 #include <hgl/scene/geo/VKGeometry.h>
 #include <hgl/scene/module/GlobalSSBOBufferRegistry.h>
 #include <hgl/scene/module/RenderPassManager.h>
@@ -436,7 +436,7 @@ namespace
 
         AnsiString prim_cpp;
 
-        if (!ReadSource(OS_TEXT("src/Scene/assets/PrimitiveAssetRegistry.cpp"), prim_cpp))
+        if (!ReadSource(OS_TEXT("src/Scene/vulkan/assets/PrimitiveAssetRegistry.cpp"), prim_cpp))
         {
             Check(false, "PL4 源码契约：必须能读到 PrimitiveAssetRegistry.cpp");
             return;

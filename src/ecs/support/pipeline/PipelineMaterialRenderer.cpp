@@ -8,7 +8,7 @@
 #include<hgl/ecs/support/cull/GPUCullSystem.h>
 #include<hgl/ecs/support/transform/TransformAssignmentBuffer.h>
 #include<hgl/ecs/core/render/MaterialBatch.h>
-#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/mtl/ShaderBufferSources.h>
 #include<hgl/scene/render/RenderContext.h>
 #include<hgl/scene/ubo/GlobalAddresses.h>

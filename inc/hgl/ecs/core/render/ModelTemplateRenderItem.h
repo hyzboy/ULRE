@@ -3,7 +3,7 @@
 #include<hgl/mtl/MtlIncludes.h>
 
 #include <hgl/ecs/core/render/PrimitiveRenderItem.h>
-#include <hgl/ecs/core/Context.h>
+#include <hgl/ecs/render/vulkan/Context.h>
 #include <hgl/ecs/support/material/MaterialRuntimePipelineTable.h>
 #include <hgl/mtl/PipelineConfig.h>
 #include <hgl/render/vulkan/VkFwd.h>

@@ -52,7 +52,7 @@ Physics01BoxStacking!hgl::AppFramework::Close+0x53d
 
 ### 代码定位
 
-`src/ecs/core/Context.cpp`（`ECSContext::Close` 活跃分支）：
+`src/ecs/render/vulkan/Context.cpp`（`ECSContext::Close` 活跃分支）：
 
 ```cpp
 423  active = false;
@@ -160,20 +160,20 @@ RenderToTextureColorDepth!hgl::graph::GraphicsContext::Close+0x13d1
 
 | 权威 | 位置 |
 | --- | --- |
-| 资产壳析构 / 卸载载荷 | `src/Scene/assets/GeometryAsset.cpp:34,131` |
+| 资产壳析构 / 卸载载荷 | `src/Scene/vulkan/assets/GeometryAsset.cpp:34,131` |
 | 提交三态里的调用方删除 | 同文件 `:304,329` |
 | 流送系统失败/丢弃 | `src/ecs/systems/render/streaming/GeometryStreamingSystem.cpp:205` |
 | 创建器失败回滚 | `src/Scene/geo/GeometryCreater.cpp:354` |
 | 加载器失败回滚 | `src/Scene/geo/GeometryLoader.cpp:1452,1598` |
-| 注册表 `Clear()` / 退休记录 | `src/Scene/assets/GeometryAssetRegistry.cpp` |
+| 注册表 `Clear()` / 退休记录 | `src/Scene/vulkan/assets/GeometryAssetRegistry.cpp` |
 | `GeometryManager::rm_geometry.Clear()` | `src/Scene/module/GeometryManager.cpp` |
 | 退休执行器 | 见 `GeometryAsset::DetachGeometryForRetire` 链 |
 
 同时进入两条所有权线是**已知危险但未被拦住的写法**，三处注释都警告过：
 
-- `inc/hgl/scene/assets/GeometryAsset.h:56`：不要再把资产里的 `Geometry*` 塞进 `GeometryManager::Add`
+- `inc/hgl/scene/vulkan/assets/GeometryAsset.h:56`：不要再把资产里的 `Geometry*` 塞进 `GeometryManager::Add`
 - `inc/hgl/app/WorkObject.h:75`：`Add()` 是另一条所有权线，会双销毁
-- `inc/hgl/scene/assets/GeometryAssetRegistry.h:34`：注册表持有的几何不要再交给 `Add()`
+- `inc/hgl/scene/vulkan/assets/GeometryAssetRegistry.h:34`：注册表持有的几何不要再交给 `Add()`
 
 而 `GeometryManager::Release(Geometry*)` 只把引用计数减一，**既不删除也不出表**
 （`ObjectManager.h:253-277` 在 `zero_clear=false` 时直接返回），
@@ -334,7 +334,7 @@ CreateTextLine(fs, ...) → text_comp->SetFontSource(fs);       // 只存裸指�
 
 | 提交 | 修复 | 涉及 |
 | --- | --- | --- |
-| `47b898254` | `ECSContext::Close` 先 `ClearEntities()`，再 `ShutdownSystems()` | `src/ecs/core/Context.cpp` |
+| `47b898254` | `ECSContext::Close` 先 `ClearEntities()`，再 `ShutdownSystems()` | `src/ecs/render/vulkan/Context.cpp` |
 | `444859321` | `TextureManager::Release`/析构先解绑退休时钟；取消后再排空一次 `pending_texture_deletes_` | `src/Scene/module/TextureManager.cpp` |
 | `254263795` | `TextDrawMonoBitmap` 的字体租约提升为应用成员 | `example/Text/TextDrawMonoBitmap.cpp` |
 

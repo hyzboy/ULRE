@@ -137,8 +137,8 @@ if (world && world->IsCurrentPassShadow())
 ### A6【低-中】一帧最多 4 次离屏 `RenderTo`，各带一次全流水线排空
 
 - `src/ecs/systems/render/light_shadow/EnvironmentSystem.cpp:302-354`：逐级联发 `RenderTo`
-- `src/ecs/core/Context.cpp:502`：每次开头 `saved_target->WaitFence()`；`inc/hgl/vk/VKRenderTargetSwapchain.h:26` 注明 `WaitFence()` = **full drain of all slots**
-- `src/ecs/core/Context.cpp:590`：每次结尾 `rt->WaitFence()`
+- `src/ecs/render/vulkan/Context.cpp:502`：每次开头 `saved_target->WaitFence()`；`inc/hgl/vk/VKRenderTargetSwapchain.h:26` 注明 `WaitFence()` = **full drain of all slots**
+- `src/ecs/render/vulkan/Context.cpp:590`：每次结尾 `rt->WaitFence()`
 - 中间还有一整套 `BeginManagedRenderFrame(false)`：`RenderPreBeginFrame` / `SyncRenderTargetViewport` / `PrepareRenderPassSetup`（collect+batch+upload+sync）/ `BeginRenderPass` / `Submit`
 
 缓存 miss 的一帧 = 最多 4 次 submit、4 次全槽排空、4 次 RT 等待，GPU/CPU 完全串行。副作用：`EnvironmentSystem` 自身注册在 `ExecutionPhase::RenderPreBeginFrame`（`.cpp:21`），其 Update 因此被跑 **5 次/帧**。

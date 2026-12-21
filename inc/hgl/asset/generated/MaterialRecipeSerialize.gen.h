@@ -8,7 +8,7 @@
 #pragma once
 
 #include <hgl/serialize/Archive.h>
-#include <hgl/scene/assets/MaterialRecipeSpec.h>
+#include <hgl/scene/vulkan/assets/MaterialRecipeSpec.h>
 #include <hgl/asset/generated/MaterialRecipeMeta.gen.h>
 
 namespace hgl::serialize

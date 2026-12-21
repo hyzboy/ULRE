@@ -3,8 +3,8 @@
 // 环境变量 MFT_FRAMES 可调整帧数（默认 60）。
 
 #include<hgl/app/AppFramework.h>
-#include<hgl/ecs/core/Context.h>
-#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/ecs/render/vulkan/Context.h>
+#include<hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/scene/module/RenderTargetManager.h>
 #include<hgl/scene/render/RenderTargetDesc.h>
 #include<hgl/world/assembly/OffscreenWorld.h>

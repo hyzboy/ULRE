@@ -44,7 +44,7 @@
 #include <hgl/render/vulkan/VKResourceUseSet.h>
 #include <hgl/render/vulkan/VKRenderTarget.h>
 #include <hgl/render/vulkan/VKTexture.h>
-#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/vulkan/GraphicsContext.h>
 #include <hgl/scene/module/GraphModuleManager.h>
 #include <hgl/scene/module/RenderTargetManager.h>
 #include <hgl/scene/module/SwapchainModule.h>

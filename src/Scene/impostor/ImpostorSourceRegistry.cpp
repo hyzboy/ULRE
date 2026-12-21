@@ -1,5 +1,5 @@
 #include<hgl/scene/impostor/ImpostorSourceRegistry.h>
-#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/type/ManagedArray.h>
 #include<hgl/util/hash/FNV1a.h>
 

@@ -18,7 +18,7 @@
 #include <hgl/render/vulkan/Instance.h>
 #include <hgl/render/vulkan/DeviceCreator.h>
 #include <hgl/render/vulkan/Device.h>
-#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/vulkan/GraphicsContext.h>
 #include <hgl/scene/module/BufferManager.h>
 #include <hgl/core/ResourceHolderRights.h>
 #include <hgl/platform/Window.h>

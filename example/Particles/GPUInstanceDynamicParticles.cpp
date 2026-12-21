@@ -3,7 +3,7 @@
 // Compact 后的 state A 与 GPU 生成的间接命令 {1, alive, 1}；正式绘制零 CPU 读回、
 // 不经过 InstanceBatch、不逐粒子重建实例。首版使用不透明固定像素速度对齐 quad。
 #include<hgl/app/WorkManager.h>
-#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/support/particle/ParticleRenderPipeline.h>
 #include<hgl/ecs/components/CameraControlMode.h>

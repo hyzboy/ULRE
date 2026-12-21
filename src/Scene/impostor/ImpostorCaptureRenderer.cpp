@@ -1,11 +1,11 @@
 #include<hgl/scene/impostor/ImpostorCapture.h>
 #include<hgl/scene/impostor/ImpostorViews.h>
 
-#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/scene/module/RenderTargetManager.h>
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/scene/module/GlobalSSBOBufferRegistry.h>
-#include<hgl/scene/assets/GeometryAssetRegistry.h>
+#include<hgl/scene/vulkan/assets/GeometryAssetRegistry.h>
 #include<hgl/scene/assets/AssetSourceMount.h>
 #include<hgl/scene/mesh/LoadStaticMesh.h>
 #include<hgl/scene/mesh/StaticMesh.h>

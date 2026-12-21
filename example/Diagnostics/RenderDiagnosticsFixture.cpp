@@ -1,7 +1,7 @@
 #include<hgl/app/AppFramework.h>
 #include<hgl/debug/DebugChannel.h>
-#include<hgl/scene/core/GraphicsContext.h>
-#include<hgl/scene/assets/LevelAssetRegistry.h>
+#include<hgl/scene/vulkan/GraphicsContext.h>
+#include<hgl/scene/vulkan/assets/LevelAssetRegistry.h>
 #include<hgl/world/assembly/LevelLoader.h>
 #include<hgl/scene/geo/GeometryCreater.h>
 #include<hgl/scene/geo/VKGeometry.h>
@@ -14,7 +14,7 @@
 #include<hgl/render/vulkan/DebugCaptureQueue.h>
 #include<hgl/render/vulkan/VKOffscreenRenderTarget.h>
 #include<hgl/render/vulkan/VKRenderTargetSwapchain.h>
-#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/components/GeometryData.h>
 #include<hgl/ecs/components/GPUModelRefComponent.h>
 #include<hgl/ecs/core/entity/Entity.h>

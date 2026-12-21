@@ -1,5 +1,5 @@
-﻿#include <hgl/ecs/systems/render/frame/RenderSystemCore.h>
-#include <hgl/ecs/core/Context.h>
+#include <hgl/ecs/systems/render/frame/RenderSystemCore.h>
+#include <hgl/ecs/render/vulkan/Context.h>
 #if ULRE_ENABLE_DEBUG_VIEW
 #include <hgl/ecs/support/debug/DebugViewPass.h>
 #endif

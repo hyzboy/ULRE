@@ -1,5 +1,5 @@
 // TestPackSummary — `.asset_summary.bin` 二进制契约、二分查找与损坏拒绝（无 GPU）。
-#include <hgl/scene/assets/PackSummaryFormat.h>
+#include <hgl/scene/vulkan/assets/PackSummaryFormat.h>
 #include <hgl/asset/AssetID.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>

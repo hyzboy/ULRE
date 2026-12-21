@@ -1,7 +1,7 @@
 // MDL4 AssetID material binding resolution + classified fallback (no GPU).
 #include <hgl/scene/mesh/LoadStaticMesh.h>
-#include <hgl/scene/core/GraphicsContext.h>
-#include <hgl/scene/assets/MaterialDataBlockRegistry.h>
+#include <hgl/scene/vulkan/GraphicsContext.h>
+#include <hgl/scene/vulkan/assets/MaterialDataBlockRegistry.h>
 #include <hgl/mtl/MaterialRecipeRegistry.h>
 #include <hgl/filesystem/FileSystem.h>
 #include <hgl/io/FileOutputStream.h>

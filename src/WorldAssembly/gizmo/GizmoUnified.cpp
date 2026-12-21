@@ -1,4 +1,4 @@
-﻿/*
+/*
  统一 Gizmo 架构 - 通过 SubWorldComponent 管理三个 Gizmo 子世界
 
  结构：
@@ -18,7 +18,7 @@
 #include"modes/RotateGizmoMode.h"
 #include"modes/ScaleGizmoMode.h"
 #include<hgl/common/RenderOptions.h>
-#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/core/entity/Entity.h>
 
 namespace hgl::render

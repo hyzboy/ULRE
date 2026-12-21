@@ -237,7 +237,7 @@ MyParticleCollectSystem        // phase: RenderCollect
 
 2. **更新Context中的range检查**（如有）
 
-   检查 `src/ecs/core/Context.cpp` 中是否有硬编码的phase范围：
+   检查 `src/ecs/render/vulkan/Context.cpp` 中是否有硬编码的phase范围：
    
    ```cpp
    // 查找这样的代码：

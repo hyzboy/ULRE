@@ -1,5 +1,5 @@
 #include<hgl/app/AppFramework.h>
-#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/core/DefaultSystems.h>
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/components/ImpostorComponent.h>
@@ -14,7 +14,7 @@
 #include<hgl/scene/assets/AssetSourceMount.h>
 #include<hgl/scene/assets/TextureArraySpec.h>
 #include<hgl/scene/assets/TextureURI.h>
-#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/scene/impostor/ImpostorAsset.h>
 #include<hgl/scene/impostor/ImpostorAssetLoader.h>
 #include<hgl/scene/module/EnvironmentManager.h>

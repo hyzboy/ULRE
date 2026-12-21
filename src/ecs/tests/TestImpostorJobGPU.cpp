@@ -1,6 +1,6 @@
 #include<hgl/app/AppFramework.h>
-#include<hgl/ecs/core/Context.h>
-#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/ecs/render/vulkan/Context.h>
+#include<hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/scene/impostor/ImpostorJob.h>
 #include<hgl/scene/impostor/ImpostorDemandCoordinator.h>
 #include<hgl/scene/impostor/ImpostorBillboard.h>
@@ -8,7 +8,7 @@
 #include<hgl/scene/mesh/LoadStaticMesh.h>
 #include<hgl/scene/mesh/StaticMesh.h>
 #include<hgl/scene/assets/AssetSourceMount.h>
-#include<hgl/scene/assets/GeometryAssetRegistry.h>
+#include<hgl/scene/vulkan/assets/GeometryAssetRegistry.h>
 #include<hgl/filesystem/FileSystem.h>
 #include<hgl/utf.h>
 #include<glm/gtc/matrix_transform.hpp>

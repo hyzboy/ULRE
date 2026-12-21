@@ -33,7 +33,7 @@
 | 类型表 | `inc/hgl/ecs/support/storage/ComponentTypeTable.h:66-75`：6 项（`None` + 5 类），Transform 有 `gpu_row_bytes=64`，其余四类 `0` + `cpu_type_name="(待 ID 化)"` | **arena 只是字符串**：`arena_name` 全仓唯一消费者是契约测试（`src/ecs/tests/TestTransformFlatStorage.cpp:30`）；**没有** `(scope,type) → 分配器/注册表` 的运行时实体 |
 | 行存储 | 只有 Transform 一类（`TransformDataStorage`，`hgl::ValueArray` **自增长、无上限**、无分区、无预分配） | `Initialize(...)` 不存在；行号会随增长漂移 |
 | GPU 行面 | `TransformAssignmentBuffer` 按需扩容并**重建** L2W/L2WIndex SSBO（`src/ecs/support/transform/TransformAssignmentBuffer.cpp:163` `EnsureCapacity`、`:511` `L2W recreated`） | 行号/地址在运行期会变 ⇒ 与"预烘焙 ID / 后续场景直载"的物理前提冲突 |
-| 值句柄 | 已是值句柄：`TransformAccessor` / `BoundingBoxAccessor`（24 B，世代校验）**〔2026-10-11 订正：`BoundingBoxAccessor` 现值 16 B —— 批 1.2 A4 删冗余 `context`；`TransformAccessor` 16 B 不变〕** | `MaterialData` / `GeometryData` / `ShadowProxy` / `Camera` / `MaterialRuntimeSlot` 仍返回**裸指针**（`inc/hgl/ecs/core/Context.h:461-472`、`:553-583`、`:662-682`） |
+| 值句柄 | 已是值句柄：`TransformAccessor` / `BoundingBoxAccessor`（24 B，世代校验）**〔2026-10-11 订正：`BoundingBoxAccessor` 现值 16 B —— 批 1.2 A4 删冗余 `context`；`TransformAccessor` 16 B 不变〕** | `MaterialData` / `GeometryData` / `ShadowProxy` / `Camera` / `MaterialRuntimeSlot` 仍返回**裸指针**（`inc/hgl/ecs/render/vulkan/Context.h:461-472`、`:553-583`、`:662-682`） |
 | 组件载体 | `ComponentTypeOf<T>` 特化：`GeometryData`（B3）、`MaterialData`（B4）、**`CameraComponent`（B7）** | **B6/B7 后全部类型有定论**：`MaterialRuntime` 的载体 = 每实例 `MaterialRuntimeSlot`（B5，行宽冻结 88 B）；`Texture` **无组件载体**——纹理授权在 `MaterialData` 的具名纹理资源里，其载体形态属"材质定义级行空间"，**与欠账 §2.9 同批处理**（勿补实体级组件） |
 | `EntityGPU` | **零实现**（仅 `Entity.h:29`、`ComponentTypeTable.h:121` 两条注释） | 见 B8（延后） |
 | **行空间的第二类**（新发现：**行宽由材质定义决定**） | 已有：`MaterialTextureReferencePool` = 每 `(definition, layout)` 一份的**字节行池**（行 = `uvec2[reference_count]`，**元数随材质变、行距运行时才知道、无 C++ 结构体**，行 0 预留零行、延迟回收）；每实例 slot 已持 `pool_key + row_index` | **不属于 `(scope, type)` 坐标** —— 行空间的键是**材质定义**。用户 2026-10-02 决议：**先不动，放到计划末期处理**（详见 `stage_B_debt_list.md` §2.9，含与组件行空间的形状对照表 + 末期清单）。**同批处理**（用户补充定性）：纹理引用 ⊂ `MaterialPrivateData`（今天与 surface 池分开放），故 **surface 三池 + 纹理配置池 + `ComponentType::Texture` 的类型号去留** 三项一起收，不各自开条 |
@@ -134,7 +134,7 @@ T10 原表述是"`Allocate()` 动态扩容 ⇒ 行号漂移"，实测真因更�
 
 
 - 内容：① `TransformDataStorage` 支持**声明式容量 + 预分配**（行数组一次到位、空闲行复用走世代 `+2` 保持奇数，与 v2 §2 一致）+ **静态/动态分区**；② 删除 `TransformAssignmentBuffer::EnsureCapacity` 的动态扩容路径与 `L2W recreated`（改为预算期一次性建 L2W/L2WIndex，容量按预算固定）；③ 超预算 = **一次性明确告警 + 不扩容**。
-- 落点（预期）：`inc/hgl/ecs/support/transform/TransformDataStorage.h`（存储为 header-only）、`inc/hgl/ecs/support/transform/TransformAssignmentBuffer.h` + `src/ecs/support/transform/TransformAssignmentBuffer.cpp`、`src/ecs/systems/tick/TransformSystem.cpp:217`、`src/ecs/support/line/LineRenderPipeline.cpp:843`、`src/ecs/core/Context.cpp`（世界创建处 Initialize）、契约测试（`TestTransformFlatStorage` 行账目 / `TestCSMIncrementalPass` 探针口径）。
+- 落点（预期）：`inc/hgl/ecs/support/transform/TransformDataStorage.h`（存储为 header-only）、`inc/hgl/ecs/support/transform/TransformAssignmentBuffer.h` + `src/ecs/support/transform/TransformAssignmentBuffer.cpp`、`src/ecs/systems/tick/TransformSystem.cpp:217`、`src/ecs/support/line/LineRenderPipeline.cpp:843`、`src/ecs/render/vulkan/Context.cpp`（世界创建处 Initialize）、契约测试（`TestTransformFlatStorage` 行账目 / `TestCSMIncrementalPass` 探针口径）。
 - 判据：① build 0 error；② 示例运行日志 **`L2W recreated` 出现 0 次**（构建期一次性建好）；③ 行数在整段运行期**恒定**且等于声明预算（探针/契约打印）；④ 构造超预算场景 ⇒ 一次性明确告警 + **不扩容**（文案可判定）；⑤ 10 测试 rc=0 + 门 rc=0 + 抽跑示例 0 真 error + `策略判定对拍` 不一致 0；⑥ `grep EnsureCapacity`（L2W 一侧）零残留。
 - 反证：抽掉超预算 fail-fast（继续静默扩容）⇒ 对应断言必红；把预算调到示例规模以下 ⇒ 必报明确告警。
 
@@ -146,7 +146,7 @@ T10 原表述是"`Allocate()` 动态扩容 ⇒ 行号漂移"，实测真因更�
 改前是"名单排名"（`RefreshHandleOrder` 按世界名单顺序发排名）⇒ 删/加/换边任意一项都会让它后面的所有静态物体整体平移。
 
 **改动**（10 文件）：
-- `inc/hgl/ecs/core/Context.h` + `src/ecs/core/Context.cpp`：两个变换数组改为**槽位表**（下标 = 槽位、空洞 = `INVALID_TRANSFORM_ID`）+ 空闲栈；新增 `TryGetTransformSlot` / `GetLiveTransformCount` / `GetTransformRowMoveCount`；`RegisterTransform`（幂等登记 / 换段先归还旧槽）、`MigrateTransform`（归还旧段槽位 → 新段取槽 → **换边计数 + 一次性告警**）、`UnregisterTransform`（置空洞 + 入空闲表）全部重写；段预算用尽 = **一次性明确告警 + 拒绝**。
+- `inc/hgl/ecs/render/vulkan/Context.h` + `src/ecs/render/vulkan/Context.cpp`：两个变换数组改为**槽位表**（下标 = 槽位、空洞 = `INVALID_TRANSFORM_ID`）+ 空闲栈；新增 `TryGetTransformSlot` / `GetLiveTransformCount` / `GetTransformRowMoveCount`；`RegisterTransform`（幂等登记 / 换段先归还旧槽）、`MigrateTransform`（归还旧段槽位 → 新段取槽 → **换边计数 + 一次性告警**）、`UnregisterTransform`（置空洞 + 入空闲表）全部重写；段预算用尽 = **一次性明确告警 + 拒绝**。
 - `inc/hgl/ecs/support/transform/TransformID.h`：新增 `INVALID_TRANSFORM_SLOT`（并注明 `0` 是合法槽位）。
 - `inc/hgl/ecs/support/transform/TransformAssignmentBuffer.h` + `.cpp`：`GetDynamicBaseIndex()` 改为**预算决定**（去掉 `static_count/dynamic_count` 参数）；两个写入口按**槽位表**寻址并跳过空洞（空洞行不写、无人引用）。
 - `inc/hgl/ecs/systems/tick/TransformSystem.h` + `.cpp`：`static_index_map/dynamic_index_map` → **`static_slot_map/dynamic_slot_map`**（值 = 槽位，每帧由世界槽位表派生、值本身稳定）；`TryGetTransformGroupIndex` → **`TryGetTransformSlot`**；脏索引 = 槽位；`RefreshHandleOrder` 不再发明排名。
@@ -703,8 +703,8 @@ CSM=531、ComputeFrustumCull、AutoMerge、PlaneGrid3D、IBLEnvironment 全部�
 | `inc/hgl/ecs/support/storage/ComponentTypeTable.h` | 新增 `enum class SystemGroupID{None,Primitive,Line,Text,Count}` + `kSystemGroupNames[]`（**全仓唯一一份组名**）+ `SystemGroupFromName()`（严格，未知 ⇒ `None`）+ `static_assert(kSystemGroupCount == 4)` |
 | `inc/hgl/ecs/core/Component.h` | `virtual const char *GetSystemGroupName()` **删除** ⇒ `virtual SystemGroupID GetSystemGroup()` |
 | `GeometryData.h` / `LinesComponent.h` / `TextComponent.h` | 改成返回枚举（`Primitive` / `Line` / `Text`）；**字符串字面量从组件头消失** |
-| `inc/hgl/ecs/core/Context.h` | 计数 → `uint32_t system_group_component_counts[kSystemGroupCount]`；已安装 → `bool[]`；新增**每组系统快照** `group_systems[kSystemGroupCount]`；三个 API 改枚举 + 新增 `ResetComponentDrivenGroups()` |
-| `src/ecs/core/Context.cpp` | 注册/注销两条路径改枚举驱动（O(1) 计数，无字符串）；`SetSystemGroupEnabled` 快路径走快照、兜底按名取一次并建快照；`RegisterSystem` 时置空该组快照（**保证后加入的系统不会漏启用**）；两处 Shutdown 清状态合并为 `ResetComponentDrivenGroups()` |
+| `inc/hgl/ecs/render/vulkan/Context.h` | 计数 → `uint32_t system_group_component_counts[kSystemGroupCount]`；已安装 → `bool[]`；新增**每组系统快照** `group_systems[kSystemGroupCount]`；三个 API 改枚举 + 新增 `ResetComponentDrivenGroups()` |
+| `src/ecs/render/vulkan/Context.cpp` | 注册/注销两条路径改枚举驱动（O(1) 计数，无字符串）；`SetSystemGroupEnabled` 快路径走快照、兜底按名取一次并建快照；`RegisterSystem` 时置空该组快照（**保证后加入的系统不会漏启用**）；两处 Shutdown 清状态合并为 `ResetComponentDrivenGroups()` |
 | `inc/hgl/ecs/core/DefaultSystems.h` + `.cpp` | `EnsureSystemGroupSystems(ctx, SystemGroupID, rt)`；三个安装器注册与默认装配不再就地写字面量，改取 `kSystemGroupNames[...]` |
 | `src/ecs/core/render/PhaseGraph.cpp` | 场景 stats 从组件取**枚举**再映射组名；组启用路径经 `SystemGroupFromName()` 严格转换，**未知组名留痕告警**（不再静默不启用） |
 | `src/ecs/tests/TestCSMIncrementalPass.cpp` | Test 25：3 条组件契约改钉枚举形态、3 条安装器契约改钉"名取自组名表"，**新增 15 条 A2 契约**（枚举/组名表/虚函数/计数数组/启用函数/注册路径 + 7 条**禁复活**：字符串虚函数、字符串键容器、3 处字符串字面量） |
@@ -918,7 +918,7 @@ CSM=531、ComputeFrustumCull、AutoMerge、PlaneGrid3D、IBLEnvironment 全部�
   **键 = 材质组件行行号**；`GetOrCreate/Find/Remove/GetLiveEntryCount` inline；行 0 哨兵拒绝并报错）。
   同时把 `MaterialTextureAuthoringResource` 与选择器枚举 `MaterialTextureResourceKind` 从组件
   **移到 `hgl::ecs` 域**（不加别名——零兼容；限定名调用点 6 个示例 15 处已全量迁移）。
-- `inc/hgl/ecs/core/Context.h` + `src/ecs/core/Context.cpp`：世界级持有
+- `inc/hgl/ecs/render/vulkan/Context.h` + `src/ecs/render/vulkan/Context.cpp`：世界级持有
   `unique_ptr<MaterialAuthoringSideTable> material_authoring_side_table`（与 Variant/Runtime 表同域）
   + 构造初始化 + 两个取用口。
 - `inc/hgl/ecs/components/MaterialData.h/.cpp`：删 3 个重类型成员（`has_recipe_override` /

@@ -31,7 +31,7 @@
 #include <hgl/mtl/ShaderLibraryPack.h>
 #include <hgl/scene/module/ShaderProgramManager.h>
 #include <hgl/scene/module/BufferManager.h>
-#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/vulkan/GraphicsContext.h>
 #include <hgl/render/vulkan/CommandBuffer.h>
 #include <hgl/render/vulkan/Device.h>
 #include <hgl/render/vulkan/buffer/BufferPolicy.h>

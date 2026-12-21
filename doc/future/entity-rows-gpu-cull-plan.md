@@ -633,7 +633,7 @@ CPU 剔除（~7us）——这条线在**当前场景规模**不省 CPU。它的�
 - ~~主帧车道（A1 timeline 信号量）**从未生效**~~ **已闭（2026-10-05）**：车道在 `SwapchainRenderTarget`
   构造里创建，而构造期 `ecs_context` 尚未绑定 GPU 设备——`ECSContext::Initialize(device, target)` 的
   **入参正是本 RT**（RT 必须先存在）⇒ 那一刻 `IRenderTarget::GetDevice()` 恒 null ⇒ 车道恒 null
-  ⇒ `src/ecs/core/Context.cpp`（离屏 `RenderTo`）的「prepass await 上一次主帧车道值」被**静默跳过**，
+  ⇒ `src/ecs/render/vulkan/Context.cpp`（离屏 `RenderTo`）的「prepass await 上一次主帧车道值」被**静默跳过**，
   即「prepass 覆写阴影前，在途主帧已读完」这条保证**自 A1 落地（`2029ab516`）起就没生效过**。
   - **反证**：同一 API 在 `RenderTargetManager` 给 4 个级联 RT 建车道**全部成功**（跑 `CascadeShadowMap`
     实测，零失败日志）⇒ 不是驱动问题、也不是换机带来的；差别只在设备指针来源

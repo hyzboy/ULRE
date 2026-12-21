@@ -178,7 +178,7 @@ se.transform->SetLocalScale(glm::vec3(glm::length(worldMatrix[0]), ...));
 
 | 子项 | 实测 |
 |---|---|
-| 动静分区 | **已存在（行空间）**：`inc/hgl/ecs/core/Context.h:129-130` 两组弱引用列表；`TransformSystem.cpp:438-479` 生成 `static_handles/dynamic_handles` + 两张索引表；`TransformAssignmentBuffer` 静态段 + 动态 ring（identity 槽 0 见 `TransformAssignmentBuffer.cpp:22-23`） |
+| 动静分区 | **已存在（行空间）**：`inc/hgl/ecs/render/vulkan/Context.h:129-130` 两组弱引用列表；`TransformSystem.cpp:438-479` 生成 `static_handles/dynamic_handles` + 两张索引表；`TransformAssignmentBuffer` 静态段 + 动态 ring（identity 槽 0 见 `TransformAssignmentBuffer.cpp:22-23`） |
 | 固定容量 | **不成立**：`TransformDataStorage` 用 `hgl::ValueArray` 自增长（`Allocate()` `:54-71`），无分区、无上限；`EnsureCapacity` 触发时 L2W buffer 会重建（`TransformAssignmentBuffer.cpp:488-511`，有 `L2W recreated` 日志） |
 | `uint8_t dirty_bits` | **已成立**：`TransformDataStorage.h:47-49` 已经是三个 `uint8_t` 数组（`local_dirty`/`matrixDirty`/`mobility`），不是 bitset |
 
@@ -1121,7 +1121,7 @@ build/out/Windows_64_Debug/TestCSMIncrementalPass.exe                # 期望全
     原口径（保留备查）：`Geometry`（引用资源行 + draw range + 变体索引）/ `MaterialBinding`（→Data/Variant/Runtime）/ `ShadowProxy`（现 `ShadowComponent` 正名）/ LOD 钩子；同时删两处 OOP 缓存（`cached_shadow_component`、`PrimitiveComponent.cpp:643` 的 `bound_render_item_storage`）⇒ **删 `PrimitiveComponent`/`RenderableComponent`/`InstancedPrimitiveComponent`**。
    - **★ 追加靶子（2026-10-01 侦察发现）**：现在"可见性"语义有**三份真值** —— ① 实体级 `VisibilityDataStorage`（读侧 `RenderPrimitiveCollectSystem.cpp:1348/:1458`、`LineRenderPipeline.cpp:441`）；② `RenderableComponent::visible`（`PrimitiveComponent` 继承；读侧同文件 `:1344/:1446/:1448`、`PrimitiveComponent.cpp`、`GizmoUnified.AssetVisual.inl`、示例）；③ `LinesComponent::visible`（读侧 `LineRenderPipeline.cpp:431`）。渲染剔除实际是 **① OR ②** / **③ OR ①**。本项要**收敛成一份真值**：实体级 `visible` 作为唯一可见性真值，组件侧只保留"能力/可渲染性"语义（如 `CanRender()`、几何有效性），同义字段删除或改名，不留双写。另需确认**阴影收集链**是否也应查可见性（当前未见）。
   A6 **`CameraComponent`**（独立；注意深层虚继承）— ✅ **代码已落地并通过我方独立复核（2026-10-01）**：
-    - **真实改动**（`git status` 地面真值）：**16 文件 / +832 −477** —— `inc/hgl/ecs/components/CameraComponent.h`、`src/ecs/components/CameraComponent.cpp`、`inc/hgl/ecs/core/Context.h`+`.cpp`、`inc/hgl/ecs/support/storage/CameraInfoStorage.h`+`.cpp`、`inc/hgl/ecs/support/storage/CameraSlotGuard.h`+`.cpp`、`inc/hgl/ecs/systems/tick/CameraSystem.h`+`.cpp`、`inc/hgl/scene/ubo/GlobalAddresses.h`、`src/ecs/support/{PipelineMaterialRenderer,line/LineRenderPipeline,text/TextRenderPipeline}.cpp`、`src/ecs/systems/render/light_shadow/EnvironmentSystem.cpp`、`src/ecs/tests/TestCSMIncrementalPass.cpp`。
+    - **真实改动**（`git status` 地面真值）：**16 文件 / +832 −477** —— `inc/hgl/ecs/components/CameraComponent.h`、`src/ecs/components/CameraComponent.cpp`、`inc/hgl/ecs/render/vulkan/Context.h`+`.cpp`、`inc/hgl/ecs/support/storage/CameraInfoStorage.h`+`.cpp`、`inc/hgl/ecs/support/storage/CameraSlotGuard.h`+`.cpp`、`inc/hgl/ecs/systems/tick/CameraSystem.h`+`.cpp`、`inc/hgl/scene/ubo/GlobalAddresses.h`、`src/ecs/support/{PipelineMaterialRenderer,line/LineRenderPipeline,text/TextRenderPipeline}.cpp`、`src/ecs/systems/render/light_shadow/EnvironmentSystem.cpp`、`src/ecs/tests/TestCSMIncrementalPass.cpp`。
     - **新 API（世界级、终态形状）**：`ECSContext::GetCamera(slot)` / `GetDefaultCamera()` / `GetCameraSlot(camera)`（`Context.h:445` 等），契约测试落在 **`TestCSMIncrementalPass.cpp:1232/:1259/:3472/:3705-3770`**（断言消息即"世界级访问器必须与三级解析同一落点"）。
     - **地址档口径**：`GlobalAddresses.h:18` 注明"地址归口口径（三档，定稿见 `doc/world-addresses-and-camera-model-plan.md`）"，`:55-59` 给出 **相机行号 ↔ 帧槽**映射（`camera_row = 槽号*槽总数 + 帧槽`；`GlobalAddressesSlotFromCameraRow(row) = row % kGlobalAddressesSlotCount`）；`CameraSlotGuard.h` 是"**系统内建相机**的槽宿主（RAII 持有）"⇒ 与"0 号槽恒为默认相机 + 系统提供默认相机"的定稿模型一致。`WorldAddresses.h` 位于 `inc/hgl/scene/ubo/`。
     - **实测证据（我方清 obj 重编，13 目标）**：build **rc=0 / 0 error / 4 条既有 C4715**；**10 个测试 rc=0**（含 A6 新增的相机契约）+ 门 **rc=0**；`PBRSpheres`/`CascadeShadowMap`/`GizmoUsage`/`LineRender`/`RayPicking` 各 8 秒 **0 真 error + 对拍不一致行 0**；`CSM_PASS_LOG=1` 探针唯一值组与 A5b 基线**逐字一致**（`rows=19/60/61 shared=同值 owned=0 slots=20/104/105`）。
@@ -1255,11 +1255,11 @@ build **0 error** → 门 **42 PASS / 0 FAIL** → 三测试 **rc=0** → 示例
 ⇒ 多一次「指针 → ID → 再解析回指针」的往返。用户拍板：**两种句柄都支持**（不同句柄类型，**不是兼容层**）。
 
 **改动**
-- `inc/hgl/ecs/core/Context.h`：9 个访问器各补 `Entity*` / `const Entity*` 重载，共 **13** 个指针版重载
+- `inc/hgl/ecs/render/vulkan/Context.h`：9 个访问器各补 `Entity*` / `const Entity*` 重载，共 **13** 个指针版重载
   （相机 3：`GetCameraByEntity`×2 + `GetOrCreateCamera`；材质 2；几何 2；阴影 2；运行期 slot 2
   —— 同族的 `GetMaterialRuntimeSlot(Entity*)` 一并补齐）。`const Entity*` 只给只读查询
   （相机/材质/几何/阴影）；「无则创建」不给 const 版（创建必须能改实体）。
-- `src/ecs/core/Context.cpp`：实现体抽为匿名命名空间里的**核心** `ComponentOfEntity<T>(Entity*)`
+- `src/ecs/render/vulkan/Context.cpp`：实现体抽为匿名命名空间里的**核心** `ComponentOfEntity<T>(Entity*)`
   与 `GetOrAddComponentOfEntity<T>(Entity*, Args&&...)`；`EntityID` 版只解析**一次** `GetEntity(owner)`
   后转调（成本不退化）；指针版**直通**核心、不再查 `GetEntity()`。
 - 调用点迁移：HEAD 的 **130** 处内联 `->GetEntityID()` + `HasAnyMaterialSource` 的 2 处 ⇒ 现 **0**
@@ -1292,6 +1292,6 @@ build **0 error** → 门 **42 PASS / 0 FAIL** → 三测试 **rc=0** → 示例
   （“GeometryData 指针版必须直通核心（不得再解析 ID）—— 出现 1 次（期望 2）”）；
   ② 让 `EntityID` 版跳过解析 ⇒ **rc=28**（“GetGeometryData 的 EntityID 版与 Entity* 版不是同一落点”）；
   两处均 sha256 **逐字节还原**后全绿（rc=0）
-- 行尾/BOM：改动 57 文件中 3 个 LF-only 文件保持 LF（`inc/hgl/ecs/core/Context.h`、
+- 行尾/BOM：改动 57 文件中 3 个 LF-only 文件保持 LF（`inc/hgl/ecs/render/vulkan/Context.h`、
   `src/ecs/support/pipeline/PrimitiveBatchPipeline.cpp`、`src/ecs/systems/render/collect/RenderPrimitiveCollectSystem.cpp`），
   其余保持各自 BOM+CRLF，无 `MIXED`、逐文件 BOM 与 HEAD 一致

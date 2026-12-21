@@ -2,7 +2,7 @@
 // 运行 30 步 GPU compute（Spawn/Update/Compact），与 CPU 参考实现按 stable_id 对拍。
 // 仅验证计算与同步；渲染展示由后续工作包承担。
 #include<hgl/app/WorkManager.h>
-#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/scene/particle/ParticleSimulation.h>
 #include<hgl/log/Log.h>
 #include<hgl/util/hash/FNV1a.h>

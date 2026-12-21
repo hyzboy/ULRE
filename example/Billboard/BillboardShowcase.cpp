@@ -7,7 +7,7 @@
 //   BBS_INJECT_USE_FAIL_FRAME=N  验收用：在第 N 个渲染帧注入一次必需用途失败（默认关闭）
 
 #include<hgl/app/WorkManager.h>
-#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/support/instance/InstanceRenderPipeline.h>
 #include<hgl/ecs/systems/render/RenderSystem.h>

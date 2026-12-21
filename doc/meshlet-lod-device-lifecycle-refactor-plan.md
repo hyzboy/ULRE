@@ -28,9 +28,9 @@ Timeline semaphore 可作为后续优化，不能代替当前验收。
 | `src/Vulkan/VKSwapchainRenderTarget.cpp`、`inc/hgl/vk/VKOffscreenRenderTarget.h` | RT 记录最近一次 queue submit token；swapchain 提交后可能 present 失败并推进槽位 | 提交事实与 present 必须分离；稍后重采样当前槽或覆盖的 last 值不安全 |
 | `src/ecs/support/render/WorldRenderRunner.cpp`、`src/ecs/systems/render/frame/SwapchainSubmitSystem.cpp` | 提交发生在 RenderSubmit 阶段或 fallback；目前向上主要返回 bool 和 queue 状态 | 成功提交与资源引用绑定之间需要可靠、不可丢失的交接 |
 | `src/ecs/support/render/FramePassScheduler.cpp` | 已有 compute pass、资源屏障及帧状态事务；abort 作废布局状态不等于自动丢弃已录制命令 | 可复用调度器，但资源生命周期事务不能被误认为已经存在 |
-| `src/Scene/assets/GeometryAsset.cpp` | `OnUnloadPayload()` 和析构可直接销毁 Geometry，引用归零策略允许卸载 payload | 仅声称 registry 只支持整表 Clear 不能防止运行时释放 |
+| `src/Scene/vulkan/assets/GeometryAsset.cpp` | `OnUnloadPayload()` 和析构可直接销毁 Geometry，引用归零策略允许卸载 payload | 仅声称 registry 只支持整表 Clear 不能防止运行时释放 |
 | `src/Scene/geo/VKGeometry.cpp` | 析构归还多种池区间和 ID；`ReleaseClusterTables()` 先归还区间、后刷新 base row，且该调用未检查刷新结果 | 不能证明在途 GPU 安全；部分失败时无法作为可靠退休事务 |
-| `src/Scene/render/GraphicsContext.cpp`、`src/App/Work/AppFramework.cpp` | 两处等待设备；局部失败路径保留 module manager，但 context 和 device 外层仍继续析构 | `GeometryAssetRegistry` 为 context 成员，其析构仍会 Clear；失败保护不能跨对象析构形成闭环 |
+| `src/Scene/vulkan/GraphicsContext.cpp`、`src/App/Work/AppFramework.cpp` | 两处等待设备；局部失败路径保留 module manager，但 context 和 device 外层仍继续析构 | `GeometryAssetRegistry` 为 context 成员，其析构仍会 Clear；失败保护不能跨对象析构形成闭环 |
 | `src/Vulkan/VKTextureReadback.cpp`、`src/Vulkan/VKBufferReadback.cpp` | 存在直接 `vkQueueSubmit` / `vkQueueWaitIdle` | 只追踪 `DeviceQueue::Submit` 不能证明全设备或全资源已安全 |
 
 `ClusterSelectionSlot` 目前是状态/容量契约层，不是生产选择器。已修复的边界包括：

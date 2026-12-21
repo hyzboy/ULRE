@@ -1,9 +1,9 @@
-﻿#include <hgl/ecs/support/text/TextRenderSystem.h>
+#include <hgl/ecs/support/text/TextRenderSystem.h>
 #include <hgl/ecs/support/text/TextRenderPipeline.h>
 #include <hgl/ecs/support/text/TextSyncSystem.h>
 #include <hgl/ecs/support/primitive/PrimitiveRenderSystem.h>
 #include <hgl/ecs/systems/render/buffer/RenderBufferUploadSystem.h>
-#include <hgl/ecs/core/Context.h>
+#include <hgl/ecs/render/vulkan/Context.h>
 #include <hgl/mtl/RenderLayer.h>
 
 #include<hgl/mtl/MtlIncludes.h>

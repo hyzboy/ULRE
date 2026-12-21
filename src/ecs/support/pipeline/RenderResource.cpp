@@ -1,5 +1,5 @@
 #include<hgl/ecs/support/pipeline/RenderResource.h>
-#include<hgl/scene/assets/TextureAsset.h>
+#include<hgl/scene/vulkan/assets/TextureAsset.h>
 #include<hgl/render/vulkan/VKTexture.h>
 #include<hgl/utf.h>
 

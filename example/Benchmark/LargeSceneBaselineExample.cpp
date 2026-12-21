@@ -13,7 +13,7 @@
 #include <hgl/app/WorkManager.h>
 #include <hgl/scene/geo/GeometryBufferPool.h>
 #include <hgl/scene/geo/GeometryVertexFormat.h>
-#include <hgl/scene/assets/GeometryAssetRegistry.h>
+#include <hgl/scene/vulkan/assets/GeometryAssetRegistry.h>
 #include <hgl/mtl/MaterialResolver.h>
 #include <hgl/scene/module/GeometryManager.h>
 #include <hgl/scene/module/TextureManager.h>
@@ -25,7 +25,7 @@
 #include <hgl/scene/mesh/StaticMesh.h>
 #include <hgl/scene/mesh/LoadStaticMesh.h>
 #include <hgl/scene/assets/AssetSourceMount.h>
-#include <hgl/scene/assets/PackSummaryRegistry.h>
+#include <hgl/scene/vulkan/assets/PackSummaryRegistry.h>
 #include <hgl/asset/AssetURI.h>
 #include <hgl/asset/AssetSource.h>
 #include <hgl/asset/AssetIndex.h>
@@ -45,7 +45,7 @@
 
 #include "../Shared/ExampleAppBase.h"
 
-#include <hgl/ecs/core/Context.h>
+#include <hgl/ecs/render/vulkan/Context.h>
 #include <hgl/ecs/core/entity/Entity.h>
 #include <hgl/ecs/components/CameraControlMode.h>
 #include <hgl/ecs/systems/tick/CameraSystem.h>

@@ -3,13 +3,13 @@
 #include <hgl/ecs/support/render/RenderProfileRuntime.h>
 #include <hgl/render/vulkan/buffer/detail/BufferLifecycleAccess.h>
 #include<hgl/render/contracts/DescriptorSetTypeDef.h>
-#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/components/TextComponent.h>
 #include<hgl/ecs/components/Transform2DComponent.h>
 #include<cmath>
 #include<hgl/ecs/systems/render/buffer/RenderSceneUBOSystem.h>
 #include<hgl/scene/render/RenderContext.h>
-#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/scene/ubo/GlobalAddresses.h>
 #include<hgl/scene/font/TileFont.h>
 #include<hgl/scene/font/FontSource.h>

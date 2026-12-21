@@ -14,11 +14,13 @@ option(ULRE_ENABLE_CPU_CULL_PARITY_TEST "注册 CPU 剔除参考台架（每 60 
 file(GLOB_RECURSE ECS_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/components/*.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/core/*.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/render/*.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/systems/*.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/support/*.cpp")
 file(GLOB_RECURSE ECS_HEADERS CONFIGURE_DEPENDS
     "${ECS_INCLUDE_PATH}/components/*.h"
     "${ECS_INCLUDE_PATH}/core/*.h"
+    "${ECS_INCLUDE_PATH}/render/*.h"
     "${ECS_INCLUDE_PATH}/systems/*.h"
     "${ECS_INCLUDE_PATH}/support/*.h")
 
@@ -37,6 +39,7 @@ set(ECS_GROUP_DIRS
     "core/system:Core\\System"
     "core/entity:Core\\Entity"
     "core/render:Core\\Render"
+    "render/vulkan:Render\\Vulkan"
     "systems/tick:Systems\\Tick"
     "systems/render:Systems\\Render"
     "systems/render/frame:Systems\\Render\\Frame"

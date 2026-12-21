@@ -26,7 +26,7 @@
 #include <hgl/render/vulkan/buffer/TypedArrayView.h>
 #include <hgl/render/vulkan/buffer/IndexBuffer.h>
 #include <hgl/scene/module/BufferManager.h>
-#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/vulkan/GraphicsContext.h>
 #include <hgl/scene/geo/GeometryBufferPool.h>
 #include <hgl/core/ResourceDomain.h>
 #include <hgl/io/FileInputStream.h>
@@ -1045,8 +1045,8 @@ namespace
         if (!ReadSource(OS_TEXT("src/Scene/module/BufferManager.cpp"), bm_src)
             || !ReadSource(OS_TEXT("inc/hgl/scene/module/BufferManager.h"), bm_hdr)
             || !ReadSource(OS_TEXT("inc/hgl/render/vulkan/ResourceRetirementRing.h"), ring_hdr)
-            || !ReadSource(OS_TEXT("src/Scene/render/GraphicsContext.cpp"), ctx_src)
-            || !ReadSource(OS_TEXT("inc/hgl/scene/core/GraphicsContext.h"), ctx_hdr)
+            || !ReadSource(OS_TEXT("src/Scene/vulkan/GraphicsContext.cpp"), ctx_src)
+            || !ReadSource(OS_TEXT("inc/hgl/scene/vulkan/GraphicsContext.h"), ctx_hdr)
             || !ReadSource(OS_TEXT("src/Scene/geo/VKGeometryData.cpp"), data_src))
         {
             Check(false, "BO-13 必须能读到退休路径源码（请从仓库根运行）");
@@ -2726,7 +2726,7 @@ namespace
     {
         // 27a：ContextGPU 仅 1 处 GetVkDeviceBuffer（l2w init-time BDA）
         AnsiString ctx_src;
-        if (!ReadSource(OS_TEXT("src/ecs/core/ContextGPU.cpp"), ctx_src))
+        if (!ReadSource(OS_TEXT("src/ecs/render/vulkan/ContextGPU.cpp"), ctx_src))
         {
             Check(false, "BO-27 ContextGPU.cpp 必须可读");
             return;
@@ -4102,8 +4102,8 @@ namespace
         AnsiString bm_hdr, bm_src, ctx_hdr, ctx_src, geo_src, gdb_hdr, prim_src;
         if (!ReadSource(OS_TEXT("inc/hgl/scene/module/BufferManager.h"), bm_hdr) ||
             !ReadSource(OS_TEXT("src/Scene/module/BufferManager.cpp"), bm_src) ||
-            !ReadSource(OS_TEXT("inc/hgl/scene/core/GraphicsContext.h"), ctx_hdr) ||
-            !ReadSource(OS_TEXT("src/Scene/render/GraphicsContext.cpp"), ctx_src) ||
+            !ReadSource(OS_TEXT("inc/hgl/scene/vulkan/GraphicsContext.h"), ctx_hdr) ||
+            !ReadSource(OS_TEXT("src/Scene/vulkan/GraphicsContext.cpp"), ctx_src) ||
             !ReadSource(OS_TEXT("src/Scene/geo/VKGeometryData.cpp"), geo_src) ||
             !ReadSource(OS_TEXT("inc/hgl/scene/mesh/GeometryDataBuffer.h"), gdb_hdr) ||
             !ReadSource(OS_TEXT("src/Scene/mesh/Primitive.cpp"), prim_src))

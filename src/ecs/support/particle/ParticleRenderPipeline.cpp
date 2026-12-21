@@ -1,9 +1,9 @@
 #include<hgl/ecs/support/particle/ParticleRenderPipeline.h>
 #include <hgl/ecs/support/render/RenderProfileRuntime.h>
-#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/support/lifecycle/PipelineUseGate.h>
 #include<hgl/ecs/support/line/LineBufferCommon.h>
-#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/scene/particle/ParticleSimulation.h>
 #include<hgl/scene/module/ShaderProgramManager.h>
 #include<hgl/scene/geo/GeometryVertexFormat.h>

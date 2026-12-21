@@ -1,5 +1,5 @@
 #include <hgl/ecs/systems/render/collect/RenderCollectSystem.h>
-#include <hgl/ecs/core/Context.h>
+#include <hgl/ecs/render/vulkan/Context.h>
 #include <hgl/ecs/components/GPUModelRefComponent.h>
 #include <hgl/ecs/components/GPUInstancedModelBatchComponent.h>
 #include <hgl/ecs/components/SkeletonAnimationComponent.h>
@@ -8,7 +8,7 @@
 #include <hgl/ecs/support/cull/VisibilityDataStorage.h>
 #include <hgl/ecs/core/render/PrimitiveRenderItem.h>
 #include <hgl/ecs/support/storage/MainFrameTopologySnapshot.h>
-#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/vulkan/GraphicsContext.h>
 #include <hgl/scene/module/GlobalSSBOBufferRegistry.h>
 #include <hgl/scene/ssbo/ModelTemplateRows.h>
 #include<hgl/log/Log.h>

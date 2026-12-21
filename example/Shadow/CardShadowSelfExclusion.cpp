@@ -13,18 +13,18 @@
 //           CSSE_GPU=1 输出 GpuQueryProfiler 实测逐 pass GPU 时间/计数；CSSE_PHASE_PIN=N 固定某一相位采样。
 
 #include<hgl/app/WorkManager.h>
-#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/scene/module/BufferManager.h>
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/scene/module/GlobalSSBOBufferRegistry.h>
-#include<hgl/scene/assets/PrimitiveAsset.h>
-#include<hgl/scene/assets/GeometryAssetRegistry.h>
+#include<hgl/scene/vulkan/assets/PrimitiveAsset.h>
+#include<hgl/scene/vulkan/assets/GeometryAssetRegistry.h>
 #include<hgl/scene/geo/GeometryCreater.h>
 #include<hgl/scene/ssbo/GlobalSSBOTypes.h>
 #include<hgl/scene/ssbo/InstanceTransform.h>
 #include<hgl/scene/render/shadow/CascadedShadowController.h>
 #include<hgl/mtl/MaterialRecipe.h>
-#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/core/render/ScenePipelineMode.h>
 #include<hgl/ecs/components/CameraControlMode.h>

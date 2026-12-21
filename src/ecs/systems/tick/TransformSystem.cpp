@@ -3,7 +3,7 @@
 #include<hgl/debug/DebugChannel.h>
 #include<hgl/ecs/support/transform/TransformAssignmentBuffer.h>
 #include<hgl/scene/render/RenderContext.h>
-#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/render/vulkan/VKRenderTarget.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>

@@ -80,7 +80,7 @@ TestTextureArraySpec: 1 项失败
 
 ```
 git log --oneline b2558778c~1..HEAD -- src/ecs/tests/TestGeometryRetirement.cpp \
-    src/Scene/assets/GeometryAssetRegistry.cpp src/ecs/tests/TestTextureArraySpec.cpp \
+    src/Scene/vulkan/assets/GeometryAssetRegistry.cpp src/ecs/tests/TestTextureArraySpec.cpp \
     example/Material/PBRSpheres.cpp
 （无输出）
 ```

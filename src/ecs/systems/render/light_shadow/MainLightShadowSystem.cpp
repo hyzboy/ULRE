@@ -1,13 +1,13 @@
 #include<hgl/ecs/systems/render/light_shadow/MainLightShadowSystem.h>
 #include<hgl/ecs/support/render/RenderProfileRuntime.h>
-#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/components/CameraComponent.h>
 #include<hgl/ecs/support/storage/CameraInfoStorage.h>
 #include<hgl/ecs/support/storage/CameraSlotGuard.h>
 #include<hgl/ecs/support/instance/InstanceRenderPipeline.h>
 #include<hgl/ecs/core/render/TargetPassRequest.h>
 #include<hgl/scene/render/RenderContext.h>
-#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/scene/module/RenderTargetManager.h>
 #include<hgl/scene/render/shadow/CascadedShadowController.h>
 #include<hgl/render/vulkan/VKBindlessTextureManager.h>

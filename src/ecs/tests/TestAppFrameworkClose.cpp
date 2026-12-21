@@ -16,11 +16,11 @@
 // （与 `TestBufferSnapshotGPU` 同口径）。
 #include <hgl/app/AppFramework.h>
 #include <hgl/app/WorkManager.h>
-#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/vulkan/GraphicsContext.h>
 #include <hgl/scene/module/GeometryManager.h>
 #include <hgl/scene/geo/GeometryCreater.h>
-#include <hgl/scene/assets/GeometryAssetRegistry.h>
-#include <hgl/ecs/core/Context.h>
+#include <hgl/scene/vulkan/assets/GeometryAssetRegistry.h>
+#include <hgl/ecs/render/vulkan/Context.h>
 #include <hgl/world/assembly/OffscreenWorld.h>
 #include <hgl/render/vulkan/Device.h>
 #include <hgl/render/vulkan/VKDeviceClose.h>

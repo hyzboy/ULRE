@@ -1,5 +1,5 @@
 #include<hgl/app/AppFramework.h>
-#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/core/DefaultSystems.h>
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/components/CameraControlMode.h>
@@ -10,9 +10,9 @@
 #include<hgl/ecs/components/GPUModelRefComponent.h>
 #include<hgl/ecs/components/GPUInstancedModelBatchComponent.h>
 #include<hgl/ecs/systems/render/light_shadow/LightSystem.h>
-#include<hgl/scene/core/GraphicsContext.h>
-#include<hgl/scene/assets/PrimitiveAsset.h>
-#include<hgl/scene/assets/GeometryAssetRegistry.h>
+#include<hgl/scene/vulkan/GraphicsContext.h>
+#include<hgl/scene/vulkan/assets/PrimitiveAsset.h>
+#include<hgl/scene/vulkan/assets/GeometryAssetRegistry.h>
 #include<hgl/scene/geo/GeometryCreater.h>
 #include<hgl/scene/module/BufferManager.h>
 #include<hgl/scene/module/GlobalSSBOBufferRegistry.h>

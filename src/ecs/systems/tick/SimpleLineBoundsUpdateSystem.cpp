@@ -1,5 +1,5 @@
 #include<hgl/ecs/systems/tick/SimpleLineBoundsUpdateSystem.h>
-#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/components/SimpleLinesComponent.h>
 #include<hgl/ecs/support/cull/BoundingBoxAccessor.h>
 #include<hgl/ecs/support/transform/TransformID.h>

@@ -117,5 +117,5 @@ phasegraph = true
 - `inc/hgl/ecs/core/render/PhaseGraph.h` — `PhaseSlice` / `PhaseGraph` / `SceneStats`
 - `inc/hgl/ecs/core/AdaptivePhaseGraphCache.h` — 自适应缓存
 - `src/ecs/core/render/PhaseGraph.cpp` — 分段生成与录制
-- `src/ecs/core/ContextRender.cpp` — 帧主入口
+- `src/ecs/render/vulkan/ContextRender.cpp` — 帧主入口
 - `inc/hgl/ecs/support/render/FramePassScheduler.h` — 物理 Pass 调度

@@ -5,7 +5,7 @@
 //   2) Layer2D 层内序：两块重叠文本每 2 秒交换 order_in_layer，CullAndSort2D 表序实时反映
 //   3) 父容器裁切：clip_children 容器的 effective_clip 下发到摆动的子节点
 //   4) 持久 HUD：每帧按需 SetText（文本不变则不改写）
-#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/components/TextComponent.h>
 #include<hgl/ecs/components/Transform2DComponent.h>
 #include<hgl/ecs/components/Layer2DComponent.h>

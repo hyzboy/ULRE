@@ -1,5 +1,5 @@
-﻿#include<hgl/ecs/support/hierarchy2d/Sprite2DSyncSystem.h>
-#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/support/hierarchy2d/Sprite2DSyncSystem.h>
+#include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/components/Sprite2DComponent.h>
 #include<hgl/ecs/components/Transform2DComponent.h>
@@ -7,11 +7,11 @@
 #include<hgl/ecs/support/material/MaterialAuthoringSideTable.h>
 #include<hgl/ecs/support/transform/TransformAccessor.h>
 #include<hgl/ecs/systems/tick/Transform2DSystem.h>
-#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/scene/module/GeometryManager.h>
 #include<hgl/scene/module/BufferManager.h>
 #include<hgl/scene/module/TextureManager.h>
-#include<hgl/scene/assets/TextureAsset.h>
+#include<hgl/scene/vulkan/assets/TextureAsset.h>
 #include<hgl/scene/geo/GeometryCreater.h>
 #include<hgl/render/vulkan/VKRenderTarget.h>
 #include<hgl/log/Log.h>

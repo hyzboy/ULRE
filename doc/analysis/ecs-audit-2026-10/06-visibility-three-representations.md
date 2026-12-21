@@ -23,7 +23,7 @@
 
 ## 二、已证的一处失步：继承不传播到 GPU 行
 
-唯一写者 `ECSContext::SetEntityVisible`（`inc/hgl/ecs/core/Context.h:760-774`）：
+唯一写者 `ECSContext::SetEntityVisible`（`inc/hgl/ecs/render/vulkan/Context.h:760-774`）：
 
 ```cpp
 if (visible) visibility_storage->SetVisible(id);
@@ -119,7 +119,7 @@ GPU 侧对"陈旧可见"有两道兜底：`geometry_id == 0` 跳过（`entity_gp
    后续 (b)(a) 路径与判据 / 实测取证表 / 变更记录。**语义只此一处**（原先散在三个文件头注里，没人能拼全）。
 2. **头注四处**改成「扁平派生位」显式契约并指向该档：
    `inc/hgl/ecs/core/entity/EntityGPU.h`（`Visible` 位）、`inc/hgl/ecs/support/storage/EntityGPUTable.h`（`SetVisible` + `Activate` 默认置位）、
-   `inc/hgl/ecs/support/cull/VisibilityDataStorage.h`（权威 + 负向 + 含继承）、`inc/hgl/ecs/core/Context.h`（`SetEntityVisible` = 边界换算唯一处 + 两条错法禁止）。
+   `inc/hgl/ecs/support/cull/VisibilityDataStorage.h`（权威 + 负向 + 含继承）、`inc/hgl/ecs/render/vulkan/Context.h`（`SetEntityVisible` = 边界换算唯一处 + 两条错法禁止）。
 3. **契约针三条**（`TestCSMIncrementalPass` 的 A7a 组 ④）：存在性「扁平派生位」；
    禁复活 `IsInvisible` / `GetVisibilityStorage`（派生行表不许回查权威）。
 4. **同题过期口径回扫**：ECS 层主档把 `VisibilityComponent` / `VisibilitySystem` 当现行的四处 + banner ⑧；

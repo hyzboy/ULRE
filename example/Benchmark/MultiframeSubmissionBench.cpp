@@ -3,8 +3,8 @@
 // 不设置脆弱耗时门限，仅输出可比较基线；可用 MSB_RT / MSB_FRAMES / MSB_MODE 指定单项。
 
 #include<hgl/app/AppFramework.h>
-#include<hgl/ecs/core/Context.h>
-#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/ecs/render/vulkan/Context.h>
+#include<hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/scene/module/RenderTargetManager.h>
 #include<hgl/scene/render/RenderTargetDesc.h>
 #include<hgl/world/assembly/OffscreenWorld.h>

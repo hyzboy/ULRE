@@ -20,17 +20,17 @@
 
 #include<hgl/app/WorkManager.h>
 #include<hgl/app/AppExit.h>
-#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/components/GeometryData.h>
 #include<hgl/ecs/components/Transform2DComponent.h>
 #include<hgl/ecs/components/Sprite2DComponent.h>
 #include<hgl/ecs/support/transform/TransformAccessor.h>
-#include<hgl/scene/assets/PrimitiveAsset.h>
+#include<hgl/scene/vulkan/assets/PrimitiveAsset.h>
 #include<hgl/scene/assets/TextureURI.h>
 #include<hgl/scene/geo/GeometryCreater.h>
 #include<hgl/scene/module/BufferManager.h>
-#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/world/assembly/OffscreenWorld.h>
 #include<hgl/math/Random.h>

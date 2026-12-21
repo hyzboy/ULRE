@@ -2,7 +2,7 @@
 #include <hgl/render/vulkan/VKRenderTarget.h>
 #include <hgl/render/vulkan/Queue.h>
 #include <hgl/scene/render/RenderContext.h>
-#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/vulkan/GraphicsContext.h>
 #include <hgl/scene/module/RenderTargetManager.h>
 #include <hgl/scene/module/EnvironmentManager.h>
 

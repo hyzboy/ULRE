@@ -2,7 +2,7 @@
 #include<hgl/ecs/systems/render/streaming/TextureStreamingSystem.h>
 #include <hgl/scene/module/detail/TextureLifecycleAccess.h>
 #include <hgl/render/vulkan/buffer/detail/BufferLifecycleAccess.h>
-#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/systems/tick/CameraSystem.h>
 #include<hgl/ecs/components/CameraComponent.h>
 #include<hgl/ecs/components/GeometryData.h>
@@ -12,9 +12,9 @@
 #include<hgl/asset/LoadedFileHandler.h>
 #include<hgl/asset/AssetByteSource.h>
 #include<hgl/asset/AssetURI.h>
-#include<hgl/scene/core/GraphicsContext.h>
-#include<hgl/scene/assets/TextureAsset.h>
-#include<hgl/scene/assets/TextureArrayLayout.h>
+#include<hgl/scene/vulkan/GraphicsContext.h>
+#include<hgl/scene/vulkan/assets/TextureAsset.h>
+#include<hgl/scene/vulkan/assets/TextureArrayLayout.h>
 #include<hgl/scene/assets/TextureArraySpec.h>
 #include<hgl/scene/assets/TextureURI.h>
 #include<hgl/scene/assets/AssetSourceMount.h>

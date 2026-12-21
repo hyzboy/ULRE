@@ -5,13 +5,13 @@
 //   TestTextureArrayReleasePackageGPU <package-res-root> wrong-guid
 // 失败退出 1，无可用设备退出 77（供 CTest SKIP_RETURN_CODE 使用）。
 
-#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/vulkan/GraphicsContext.h>
 #include <hgl/scene/module/TextureManager.h>
 #include <hgl/scene/assets/AssetSourceMount.h>
-#include <hgl/scene/assets/TextureAsset.h>
+#include <hgl/scene/vulkan/assets/TextureAsset.h>
 #include <hgl/scene/assets/TextureArraySpec.h>
 #include <hgl/scene/assets/TextureURI.h>
-#include <hgl/ecs/core/Context.h>
+#include <hgl/ecs/render/vulkan/Context.h>
 #include <hgl/ecs/systems/render/streaming/TextureStreamingSystem.h>
 #include <hgl/mtl/MaterialRecipe.h>
 #include <hgl/mtl/MaterialRecipeRegistry.h>

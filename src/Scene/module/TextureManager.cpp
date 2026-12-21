@@ -1,4 +1,4 @@
-﻿#include <hgl/render/vulkan/buffer/detail/BufferLifecycleAccess.h>
+#include <hgl/render/vulkan/buffer/detail/BufferLifecycleAccess.h>
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/core/ResourceDomain.h>
 #include<hgl/render/vulkan/Device.h>
@@ -13,9 +13,9 @@
 #include<hgl/asset/LoadedFileManager.h>
 #include<hgl/scene/module/RenderTargetManager.h>
 #include<hgl/scene/module/SSBOBufferRegistry.h>
-#include<hgl/scene/core/GraphicsContext.h>
-#include<hgl/scene/assets/RenderTargetAsset.h>
-#include<hgl/scene/assets/TextureArrayLayout.h>
+#include<hgl/scene/vulkan/GraphicsContext.h>
+#include<hgl/scene/vulkan/assets/RenderTargetAsset.h>
+#include<hgl/scene/vulkan/assets/TextureArrayLayout.h>
 #include<hgl/scene/assets/TextureArraySpec.h>
 #include<hgl/scene/texture/TextureMemoryLoader.h>
 #include<hgl/scene/assets/AssetSourceMount.h>

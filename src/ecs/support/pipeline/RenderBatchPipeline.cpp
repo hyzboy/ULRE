@@ -9,7 +9,7 @@
 #include<cstdlib>
 #include<cstdio>
 #include<cstring>
-#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/support/cull/BoundingBoxAccessor.h>
 #include<hgl/ecs/components/GeometryData.h>
 #include<hgl/ecs/components/ShadowProxy.h>
@@ -29,7 +29,7 @@
 #include<hgl/scene/geo/GeometryBufferPool.h>
 
 #include<hgl/scene/render/RenderContext.h>
-#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/scene/module/BufferManager.h>
 #include<hgl/scene/module/GlobalSSBOBufferRegistry.h>
 #include<hgl/mtl/MaterialRecipe.h>

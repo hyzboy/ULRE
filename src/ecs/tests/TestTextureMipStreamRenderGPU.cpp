@@ -7,7 +7,7 @@
 // 容差只覆盖同场景的渲染量化，不用于掩盖流式上传的行距/方向/尾部错误。
 
 #include <hgl/app/AppFramework.h>
-#include <hgl/ecs/core/Context.h>
+#include <hgl/ecs/render/vulkan/Context.h>
 #include <hgl/ecs/core/DefaultSystems.h>
 #include <hgl/ecs/core/entity/Entity.h>
 #include <hgl/ecs/components/CameraControlMode.h>
@@ -15,10 +15,10 @@
 #include <hgl/ecs/support/material/MaterialAuthoringSideTable.h>
 #include <hgl/ecs/systems/render/streaming/TextureStreamingSystem.h>
 #include <hgl/world/assembly/OffscreenWorld.h>
-#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/vulkan/GraphicsContext.h>
 #include <hgl/scene/geo/GeometryCreater.h>
-#include <hgl/scene/assets/TextureAsset.h>
-#include <hgl/scene/assets/GeometryAssetRegistry.h>
+#include <hgl/scene/vulkan/assets/TextureAsset.h>
+#include <hgl/scene/vulkan/assets/GeometryAssetRegistry.h>
 #include <hgl/scene/module/TextureManager.h>
 #include <hgl/scene/module/TextureMipStreamer.h>
 #include <hgl/mtl/MaterialRecipe.h>

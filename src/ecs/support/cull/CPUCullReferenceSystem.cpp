@@ -11,7 +11,7 @@
 #include <hgl/ecs/systems/render/frame/SwapchainSubmitSystem.h>
 #include <hgl/scene/module/GlobalSSBOBufferRegistry.h>
 #include <hgl/scene/ssbo/ModelTemplateRows.h>
-#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/vulkan/GraphicsContext.h>
 #include <hgl/scene/module/BufferManager.h>
 #include <hgl/mtl/ShaderBufferSources.h>
 #include <hgl/scene/render/CardShadowProxyContract.h>

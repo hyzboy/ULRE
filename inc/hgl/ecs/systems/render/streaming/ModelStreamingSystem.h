@@ -3,7 +3,7 @@
 #include<hgl/mtl/MtlIncludes.h>
 
 #include<hgl/ecs/systems/render/RenderSystem.h>
-#include<hgl/scene/assets/ModelAsset.h>
+#include<hgl/scene/vulkan/assets/ModelAsset.h>
 #include<hgl/scene/mesh/ModelStreaming.h>
 #include<hgl/scene/mesh/LoadStaticMesh.h>
 #include<hgl/scene/geo/GeometryVertexFormat.h>

@@ -4,8 +4,8 @@
 // helper and runs the actual per-tap resolution on the GPU; results are compared
 // with a CPU reference for multiple receivers, dither phase and toroidal wrap.
 #include <hgl/app/AppFramework.h>
-#include <hgl/ecs/core/Context.h>
-#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/ecs/render/vulkan/Context.h>
+#include <hgl/scene/vulkan/GraphicsContext.h>
 #include <hgl/scene/module/TextureManager.h>
 #include <hgl/render/vulkan/Device.h>
 #include <hgl/render/vulkan/VKBindlessTextureManager.h>

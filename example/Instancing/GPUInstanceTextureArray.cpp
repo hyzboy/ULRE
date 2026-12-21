@@ -13,11 +13,11 @@
 
 #include<hgl/app/WorkManager.h>
 #include<hgl/scene/module/TextureManager.h>
-#include<hgl/scene/assets/TextureAsset.h>
+#include<hgl/scene/vulkan/assets/TextureAsset.h>
 #include<hgl/scene/assets/TextureURI.h>
 #include<hgl/log/Log.h>
 
-#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/support/instance/InstanceRenderPipeline.h>
 #include<hgl/ecs/components/CameraControlMode.h>

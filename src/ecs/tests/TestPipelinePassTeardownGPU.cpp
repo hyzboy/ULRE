@@ -16,7 +16,7 @@
 #include <hgl/render/vulkan/DeviceCreator.h>
 #include <hgl/render/vulkan/Device.h>
 #include <hgl/render/vulkan/VKRenderPass.h>
-#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/vulkan/GraphicsContext.h>
 #include <hgl/scene/module/RenderPassManager.h>
 #include <hgl/platform/Window.h>
 #include <hgl/type/Smart.h>

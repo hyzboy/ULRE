@@ -16,7 +16,7 @@
 #if ULRE_ENABLE_SHADER_PROGRAM_BUILD
 #include <hgl/ShaderCompilerAPI.h>
 #endif
-#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/scene/module/ShaderProgramCreatePrecheckAdapter.h>
 #include<hgl/scene/geo/GeometryVertexFormat.h>
 #include<hgl/mtl/ShaderBufferSources.h>   // RootAddresses：本层声明 push constant 契约

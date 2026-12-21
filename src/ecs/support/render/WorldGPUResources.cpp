@@ -7,7 +7,7 @@
 #include <hgl/ecs/support/storage/LightRowTable.h>
 #include <hgl/ecs/support/storage/CameraInfoStorage.h>
 #include <hgl/scene/render/RenderContext.h>
-#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/vulkan/GraphicsContext.h>
 #include <hgl/scene/module/BufferManager.h>
 #include <hgl/scene/module/EnvironmentManager.h>
 #include <hgl/scene/ubo/WorldAddresses.h>

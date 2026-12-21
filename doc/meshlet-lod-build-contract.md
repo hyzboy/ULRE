@@ -1191,7 +1191,7 @@ DamagedHelmet 实测（`ext=3.667`、15452 三角形、`attr=2/2 comp=4`、`--lo
 |---|---|---|---|
 | `src/Scene/geo/GeometryLoader.cpp:944-956` | 读入全部 DAG cluster 到 CPU，但只把叶 cluster 发布为现有 meshlet descriptor/bounds（发布策略见 §4.1） | `OK-for-v1-leaf-only` | 渲染分层 DAG 时改为发布「选定 cut」的 descriptor/work item |
 | `src/Scene/geo/VKGeometry.cpp:30-40,348-351` | meshlet descriptor 与 bounds 是等长连续行，count = 已发布 descriptor 数 | `NEEDS-PHASE-C/D` | 增加 cluster 感知的池/区间，区分「cut 选中数 / DAG 总数 / 叶数」 |
-| `src/Scene/assets/ModelTemplateManager.cpp:133-134` | 以 `GetMeshletOffset/Count()` 作为每个 part 的可绘制 meshlet 区间 | `NEEDS-PHASE-C/D` | 改携带 cluster 区间与 cut 选择状态 |
+| `src/Scene/vulkan/assets/ModelTemplateManager.cpp:133-134` | 以 `GetMeshletOffset/Count()` 作为每个 part 的可绘制 meshlet 区间 | `NEEDS-PHASE-C/D` | 改携带 cluster 区间与 cut 选择状态 |
 | `src/ecs/support/material/ModelTemplateBuilder.cpp:256,263-265,314-315` | 模板行与每槽位计数把 meshlet 区间当作完整工作区间 | `NEEDS-PHASE-C/D` | 填充 cluster work 元数据与选定 cut 的 work 数 |
 | `ShaderLibrary/module/descriptor/ecs/entity_gpu_cull.glsl:525-526,569,585-616` | 间接 mesh-task dispatch 数由 `meshlet_count` 推出，每 part 发射一个连续 `{meshlet_first, meshlet_count}` work item | `NEEDS-PHASE-C/D` | 选定 cut 后发射 cluster work item，dispatch 数由选中 cluster 数导出 |
 | `ShaderLibrary/topology/meshlet.task:85-97` | 遍历 work item 连续区间内每个 meshlet 并逐个剔除 | `NEEDS-PHASE-C/D` | 消费 cluster work item，不得按整个 DAG 区间派发 |

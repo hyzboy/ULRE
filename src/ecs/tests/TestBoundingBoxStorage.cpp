@@ -1,6 +1,6 @@
 #include <hgl/ecs/support/cull/BoundingBoxDataStorage.h>
 #include <hgl/ecs/support/cull/BoundingBoxAccessor.h>
-#include <hgl/ecs/core/Context.h>
+#include <hgl/ecs/render/vulkan/Context.h>
 #include <hgl/ecs/core/entity/Entity.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>

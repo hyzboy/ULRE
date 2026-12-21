@@ -10,7 +10,7 @@
 // 使用 GIB_FRAMES=N 做有界运行。
 
 #include<hgl/app/WorkManager.h>
-#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/support/instance/InstanceRenderPipeline.h>
 #include<hgl/ecs/components/CameraControlMode.h>

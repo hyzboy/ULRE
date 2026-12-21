@@ -5,7 +5,7 @@
 //   2) 长短多行文本自动切换：三表与参数行一起增长/缩小，旧代际按用途证据退休；
 //   3) 仅修改 CharStyle：颜色/描边/加粗变化同样产生新代际；
 //   4) HUD 持续显示 published_generation、RangePool Block/占用/退休阻塞统计与表计数，观察旧代际收敛。
-#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/components/TextComponent.h>
 #include<hgl/ecs/support/text/TextRenderPipeline.h>
 #include<hgl/ecs/systems/tick/InputSystem.h>

@@ -3,15 +3,15 @@
 #include <hgl/render/vulkan/buffer/detail/BufferLifecycleAccess.h>
 #include <hgl/scene/geo/GeometryFactory.h>
 #include <hgl/scene/geo/detail/GeometryFactoryInternal.h>
-#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/asset/LoadedFileManager.h>
 #include<hgl/asset/LoadedFileHandler.h>
 #include<hgl/asset/AssetByteSource.h>
 #include<hgl/asset/AssetURI.h>
-#include<hgl/scene/core/GraphicsContext.h>
-#include<hgl/scene/assets/GeometryAsset.h>
-#include<hgl/scene/assets/GeometryAssetRegistry.h>
-#include<hgl/scene/assets/GeometryAssetFile.h>
+#include<hgl/scene/vulkan/GraphicsContext.h>
+#include<hgl/scene/vulkan/assets/GeometryAsset.h>
+#include<hgl/scene/vulkan/assets/GeometryAssetRegistry.h>
+#include<hgl/scene/vulkan/assets/GeometryAssetFile.h>
 #include<hgl/scene/assets/AssetSourceMount.h>
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/scene/module/GpuUploadQueue.h>

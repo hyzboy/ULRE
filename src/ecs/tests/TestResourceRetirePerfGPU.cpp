@@ -26,7 +26,7 @@
  * 无设备时自行跳过；设备就位后任何失败一律判红，不当作环境跳过。
  */
 
-#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/vulkan/GraphicsContext.h>
 #include <hgl/scene/module/GpuUploadQueue.h>
 #include <hgl/scene/module/GpuUploadTask.h>
 #include <hgl/scene/module/TextureManager.h>

@@ -10,7 +10,7 @@
 //   G3: 复用一个槽位 70,000 次（> 2^16）后，**最早**那个句柄仍必须失效 ——
 //       这一条在 uint16_t 实现下会红（回绕后旧句柄重新命中）。
 //   G4: std::hash 必须同时吃进 index 与 generation（不能只看低 16 位）。
-#include <hgl/ecs/core/Context.h>
+#include <hgl/ecs/render/vulkan/Context.h>
 #include <hgl/ecs/core/entity/EntityManager.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>

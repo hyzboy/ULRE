@@ -11,7 +11,7 @@
  * 没有「这一项写没写」的信息）。因此这里的断言全部打在 `MaterialRecipeSpec` 上，
  * 注册表用例才顺带验一次「合并后能构建出期望的运行时配方」。
  */
-#include <hgl/scene/assets/MaterialRecipeSpec.h>
+#include <hgl/scene/vulkan/assets/MaterialRecipeSpec.h>
 #include <hgl/asset/generated/MaterialRecipeMeta.gen.h>
 #include <hgl/asset/generated/MaterialRecipeSerialize.gen.h>
 #include <hgl/mtl/MaterialRecipeInherit.h>

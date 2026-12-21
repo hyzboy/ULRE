@@ -1,6 +1,6 @@
 #include <hgl/ecs/support/curve/SceneCurveSystems.h>
 #include <hgl/ecs/support/curve/SceneCurveManager.h>
-#include <hgl/ecs/core/Context.h>
+#include <hgl/ecs/render/vulkan/Context.h>
 
 namespace hgl::ecs
 {

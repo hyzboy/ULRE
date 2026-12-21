@@ -26,7 +26,7 @@
 #include <hgl/core/ResourceDomain.h>
 #include <hgl/scene/module/GlobalSSBOBufferRegistry.h>
 #include <hgl/scene/module/GraphModuleManager.h>
-#include <hgl/scene/assets/ModelTemplateManager.h>
+#include <hgl/scene/vulkan/assets/ModelTemplateManager.h>
 #include <hgl/scene/ssbo/ModelTemplateRows.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/log/Log.h>
@@ -480,8 +480,8 @@ namespace
         AnsiString hdr, ctx_cpp, ctx_hdr, table_hdr, table_cpp, builder_cpp;
 
         if (!Check(ReadSource(OS_TEXT("inc/hgl/scene/module/GlobalSSBOBufferRegistry.h"), hdr)
-                && ReadSource(OS_TEXT("src/Scene/render/GraphicsContext.cpp"), ctx_cpp)
-                && ReadSource(OS_TEXT("inc/hgl/scene/core/GraphicsContext.h"), ctx_hdr)
+                && ReadSource(OS_TEXT("src/Scene/vulkan/GraphicsContext.cpp"), ctx_cpp)
+                && ReadSource(OS_TEXT("inc/hgl/scene/vulkan/GraphicsContext.h"), ctx_hdr)
                 && ReadSource(OS_TEXT("inc/hgl/ecs/support/material/ModelTemplateMaterialTable.h"), table_hdr)
                 && ReadSource(OS_TEXT("src/ecs/support/material/ModelTemplateMaterialTable.cpp"), table_cpp)
                 && ReadSource(OS_TEXT("src/ecs/support/material/ModelTemplateBuilder.cpp"), builder_cpp),
@@ -534,7 +534,7 @@ namespace
         // 管理层也必须自己问一次：它是**唯一**会把部件行先提交出去的地方，
         // 只靠 `RetireModelTemplateDeferred` 的判据会留下「部件行已退休、模板行没退」。
         AnsiString manager_cpp;
-        if (!Check(ReadSource(OS_TEXT("src/Scene/assets/ModelTemplateManager.cpp"), manager_cpp),
+        if (!Check(ReadSource(OS_TEXT("src/Scene/vulkan/assets/ModelTemplateManager.cpp"), manager_cpp),
                    "MT-C11 必须能读到模板管理器源码"))
             return;
 

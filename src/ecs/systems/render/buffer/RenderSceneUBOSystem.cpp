@@ -1,7 +1,7 @@
 #include<hgl/ecs/systems/render/buffer/RenderSceneUBOSystem.h>
 #include<hgl/render/vulkan/buffer/StructView.h>
 #include<cstdlib>
-#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/support/pipeline/RenderResource.h>
 #include<hgl/ecs/systems/render/frame/RenderTargetSystem.h>
 #include<hgl/ecs/systems/render/light_shadow/EnvironmentSystem.h>
@@ -23,7 +23,7 @@
 #include<hgl/scene/module/SSBOBufferRegistry.h>
 #include<hgl/scene/module/GlobalSSBOBufferRegistry.h>
 #include<hgl/scene/module/EnvironmentManager.h>
-#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/scene/render/RenderContext.h>
 #include<hgl/mtl/ShaderBufferSources.h>
 #include<cstdint>

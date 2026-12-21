@@ -1,7 +1,7 @@
 #include <hgl/ecs/systems/render/collect/RenderCollectSystem.h>
 #include "RenderCollectInternal.h"
 
-#include <hgl/ecs/core/Context.h>
+#include <hgl/ecs/render/vulkan/Context.h>
 #include <hgl/ecs/components/GPUModelRefComponent.h>
 #include <hgl/ecs/support/pipeline/RenderResource.h>
 #include <hgl/ecs/support/storage/FrameProfiler.h>

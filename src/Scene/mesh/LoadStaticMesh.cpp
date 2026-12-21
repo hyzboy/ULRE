@@ -1,4 +1,4 @@
-﻿// LoadStaticMesh.cpp — 从 .model pack 加载场景树到 StaticMesh
+// LoadStaticMesh.cpp — 从 .model pack 加载场景树到 StaticMesh
 // Core scene loader for StaticMesh asset packs.
 
 #include <hgl/scene/mesh/LoadStaticMesh.h>
@@ -7,11 +7,11 @@
 #include <hgl/scene/geo/LoadGeometry.h>
 #include <hgl/scene/mesh/StaticMesh.h>
 #include <hgl/math/Matrix.h>      // TranslateMatrix / ToMatrix / ScaleMatrix（TRS→矩阵组合）
-#include <hgl/scene/assets/GeometryAssetRegistry.h>
-#include <hgl/scene/core/GraphicsContext.h>
-#include <hgl/scene/assets/MaterialDataBlockRegistry.h>
-#include <hgl/scene/assets/MaterialDataBlockAsset.h>
-#include <hgl/scene/assets/MaterialAsyncLoadLane.h>
+#include <hgl/scene/vulkan/assets/GeometryAssetRegistry.h>
+#include <hgl/scene/vulkan/GraphicsContext.h>
+#include <hgl/scene/vulkan/assets/MaterialDataBlockRegistry.h>
+#include <hgl/scene/vulkan/assets/MaterialDataBlockAsset.h>
+#include <hgl/scene/vulkan/assets/MaterialAsyncLoadLane.h>
 #include <hgl/scene/assets/AssetSourceMount.h>
 #include <hgl/asset/LoadedFileManager.h>
 #include <hgl/time/Time.h>

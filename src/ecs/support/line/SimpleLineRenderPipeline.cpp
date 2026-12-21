@@ -2,7 +2,7 @@
 #include <hgl/render/vulkan/buffer/detail/BufferLifecycleAccess.h>
 #include <hgl/scene/geo/GeometryFactory.h>
 #include <hgl/scene/geo/detail/GeometryFactoryInternal.h>
-#include <hgl/ecs/core/Context.h>
+#include <hgl/ecs/render/vulkan/Context.h>
 #include <hgl/ecs/components/SimpleLinesComponent.h>
 #include <hgl/ecs/support/cull/BoundingBoxAccessor.h>
 #include <hgl/ecs/support/transform/TransformAccessor.h>
@@ -10,7 +10,7 @@
 #include <hgl/ecs/systems/tick/CameraSystem.h>
 #include <hgl/ecs/systems/tick/TransformSystem.h>
 #include <hgl/ecs/systems/render/buffer/RenderSceneUBOSystem.h>
-#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/vulkan/GraphicsContext.h>
 #include <hgl/scene/module/SSBOBufferRegistry.h>
 #include <hgl/scene/render/RenderContext.h>
 #include <hgl/scene/ubo/GlobalAddresses.h>

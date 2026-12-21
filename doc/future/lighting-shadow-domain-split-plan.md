@@ -135,7 +135,7 @@
 | `inc/hgl/scene/ubo/EnvironmentInfo.h` | 移出 `ShadowInfo shadow`（→ 影子域/世界私有） | 修 §0.3 归属错位 |
 | `inc/hgl/scene/ubo/WorldAddresses.h` | 新增 `addr_lights`；`addr_shadow` 口径改世界私有 | I2/I4 |
 | `inc/hgl/ecs/systems/render/light_shadow/EnvironmentSystem.h/.cpp` | 影子职责整体迁出；只留天空/IBL | §3 |
-| `src/ecs/core/Context.cpp` | ① 地址发布补 `addr_lights`；② `ExecuteScenePrePassWorkflow` 改调新系统 | I4 + D6 的帧入口路径 |
+| `src/ecs/render/vulkan/Context.cpp` | ① 地址发布补 `addr_lights`；② `ExecuteScenePrePassWorkflow` 改调新系统 | I4 + D6 的帧入口路径 |
 | `ShaderLibrary/ubo/scene_ubo.glsl` | `SkyInfo` 段删 sun/moon 字段；新增光行引用 | C++↔GLSL 表漂移 = 静默回退默认材质 |
 | `ShaderLibrary/shadow/pcf_shadow.glsl`、`material/shadow_receiver_source.glsl`〔2026-10-11 已随 ShadowMap 示例删除〕、`compositor/forward_lighting.glsl`、`sky/sky_atmosphere.glsl` | 光源方向改从**光行**取（`sky.sun_direction` 作废） | 光的定义散在四处，漏一处 = 双源 |
 | `example/Shadow/{ShadowMap, CascadeShadowMap, AlphaTestShadow}.cpp` | 写 `sky_info->sun_direction` → 改写光行 | 示例是真实消费者 |
@@ -304,7 +304,7 @@
 
 - 光源/环境数据：`inc/hgl/scene/ubo/{SkyInfo.h, ShadowInfo.h, EnvironmentInfo.h, WorldAddresses.h}`
 - 宿主系统：`inc/hgl/ecs/systems/render/light_shadow/EnvironmentSystem.h` + `src/ecs/systems/render/light_shadow/EnvironmentSystem.cpp`
-- 帧入口与地址发布：`src/ecs/core/Context.cpp`（`ExecuteScenePrePassWorkflow` / `SyncWorldAddresses` / `RenderTo`）
+- 帧入口与地址发布：`src/ecs/render/vulkan/Context.cpp`（`ExecuteScenePrePassWorkflow` / `SyncWorldAddresses` / `RenderTo`）
 - CSM 机制与控制器：`doc/csm-mechanism.md`、`inc/hgl/scene/render/lighting/CascadedShadowController.h` + `src/Scene/render/lighting/CascadedShadowController.cpp`
 - shader 侧：`ShaderLibrary/{ubo/scene_ubo.glsl, shadow/pcf_shadow.glsl, material/shadow_receiver_source.glsl, compositor/forward_lighting.glsl, sky/sky_atmosphere.glsl}`
 - 死代码（待删）：`inc/hgl/scene/render/lighting/{Light.h, LightCullMode.h, ShadowPolicy.h}`

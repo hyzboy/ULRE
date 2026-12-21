@@ -8,7 +8,7 @@
 // 第 2 条是重点：文件是程序生成的，一旦有人手改数字，这里立刻红。
 
 #include <hgl/filesystem/FileSystem.h>
-#include <hgl/scene/assets/MaterialDataBlockAsset.h>
+#include <hgl/scene/vulkan/assets/MaterialDataBlockAsset.h>
 #include <hgl/scene/assets/MaterialDataBlockSpec.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/log/Log.h>

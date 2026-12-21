@@ -1,6 +1,6 @@
 #include <hgl/scene/module/SSBOBufferRegistry.h>
 #include <hgl/render/vulkan/buffer/detail/BufferLifecycleAccess.h>
-#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/vulkan/GraphicsContext.h>
 #include <hgl/scene/module/BufferManager.h>
 #include <hgl/render/vulkan/buffer/Buffer.h>
 #include<hgl/log/Log.h>

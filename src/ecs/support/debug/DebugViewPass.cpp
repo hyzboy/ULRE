@@ -1,6 +1,6 @@
 #include<hgl/ecs/support/debug/DebugViewPass.h>
 #include<hgl/ecs/core/render/MaterialBatch.h>
-#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/core/render/PrimitiveRenderItem.h>
 #include<hgl/ecs/core/render/ModelTemplateRenderItem.h>
 #include<hgl/ecs/components/GeometryData.h>
@@ -12,9 +12,9 @@
 #include<hgl/ecs/support/text/TextOverlayRenderSystem.h>
 #include<hgl/ecs/support/line/LineRenderSystem.h>
 #include<hgl/ecs/support/line/SimpleLineRenderSystem.h>
-#include<hgl/scene/assets/PrimitiveAsset.h>
+#include<hgl/scene/vulkan/assets/PrimitiveAsset.h>
 #include<hgl/scene/geo/VKGeometry.h>
-#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/graph/CameraInfo.h>
 #include<hgl/scene/module/RenderTargetManager.h>
 #include<hgl/scene/module/ShaderProgramManager.h>

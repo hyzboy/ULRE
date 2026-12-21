@@ -12,7 +12,7 @@
 #include<hgl/scene/mesh/LoadStaticMesh.h>
 #include<hgl/ecs/support/assembly/StaticMeshModelInstance.h>
 #include<hgl/scene/assets/AssetSourceMount.h>
-#include<hgl/scene/assets/ModelAsset.h>
+#include<hgl/scene/vulkan/assets/ModelAsset.h>
 #include<hgl/ecs/systems/render/streaming/ModelStreamingSystem.h>
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/color/Color.h>
@@ -42,7 +42,7 @@
 //   LS_LOD_PARITY=1 Compare production selected IDs with the independent CPU camera cut.
 
 // ECS headers
-#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/support/transform/TransformAccessor.h>
 #include<hgl/ecs/components/GeometryData.h>

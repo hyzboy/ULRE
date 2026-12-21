@@ -45,7 +45,7 @@
 #include <hgl/render/vulkan/buffer/GPUBuffer.h>
 #include <hgl/render/vulkan/buffer/DeviceMemory.h>
 #include <hgl/scene/module/BufferManager.h>
-#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/vulkan/GraphicsContext.h>
 #include <hgl/scene/module/SwapchainModule.h>
 #include <hgl/scene/module/RenderTargetManager.h>
 #include <hgl/scene/render/RenderTargetObserver.h>

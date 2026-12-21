@@ -1,13 +1,13 @@
 #include<hgl/app/WorkObject.h>
 #include<hgl/app/AppExit.h>
-#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/ecs/systems/tick/InputSystem.h>
 #include<hgl/scene/module/SwapchainModule.h>
 #include<hgl/render/vulkan/VKRenderTarget.h>
 #include<hgl/scene/geo/GeometryCreater.h>
-#include<hgl/scene/assets/GeometryAssetRegistry.h>
-#include<hgl/scene/assets/GeometryAsset.h>
-#include<hgl/scene/assets/MaterialDataBlockRegistry.h>
+#include<hgl/scene/vulkan/assets/GeometryAssetRegistry.h>
+#include<hgl/scene/vulkan/assets/GeometryAsset.h>
+#include<hgl/scene/vulkan/assets/MaterialDataBlockRegistry.h>
 #include<hgl/render/vulkan/VKRenderTargetSwapchain.h>
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/ecs/systems/tick/CameraSystem.h>

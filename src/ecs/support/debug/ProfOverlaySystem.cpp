@@ -2,7 +2,7 @@
 
 #include<hgl/color/Color4ub.h>
 #include<hgl/ecs/components/TextComponent.h>
-#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/core/render/PhaseGraph.h>
 #include<hgl/ecs/support/storage/ComponentTypeTable.h>
 #include<hgl/ecs/support/storage/FrameProfiler.h>

@@ -26,13 +26,13 @@
 //   ISS_PARTICLES=1        80 个静态批量粒子的参考视图阴影演示（与 ISS_VIEWSHADOW 互斥）
 
 #include<hgl/app/WorkManager.h>
-#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/scene/module/GeometryManager.h>
 #include<hgl/scene/module/GlobalSSBOBufferRegistry.h>
-#include<hgl/scene/assets/TextureAsset.h>
-#include<hgl/scene/assets/PrimitiveAsset.h>
-#include<hgl/scene/assets/GeometryPreset.h>
+#include<hgl/scene/vulkan/assets/TextureAsset.h>
+#include<hgl/scene/vulkan/assets/PrimitiveAsset.h>
+#include<hgl/scene/vulkan/assets/GeometryPreset.h>
 #include<hgl/scene/geo/GeometryBufferPool.h>
 #include<hgl/scene/geo/GeometryCreater.h>
 #include<hgl/scene/ssbo/GlobalSSBOTypes.h>
@@ -40,7 +40,7 @@
 #include<hgl/scene/render/InstanceBatch.h>
 #include<hgl/scene/ssbo/InstanceTransform.h>
 #include<hgl/mtl/MaterialRecipe.h>
-#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/core/render/ScenePipelineMode.h>
 #include<hgl/ecs/components/CameraControlMode.h>

@@ -105,8 +105,8 @@ inc/hgl/ecs/
 
 | 循环 | 入口 | 遍历对象 | 内容 |
 |---|---|---|---|
-| **Tick 循环** | `ECSContext::Tick` `src/ecs/core/Context.cpp:290-314` | `tick_system_order` | tick 系统 `Update()` 顺序执行 → 末尾 `InputSystem::EndFrame()`（:310-313）。**每帧全实体 × 全组件的 `OnUpdate` 虚分发已删除**（:304-308 注释明示：逻辑更新归 tick 系统，不归组件） |
-| **Render 循环** | `ECSContext::Render(dt, pre_render)` `src/ecs/core/Context.cpp:598-618` | `render_system_order`（按相位分段） | 结构脏时重算图 → `BeginManagedRenderFrame` → `ExecutePhaseGraph` → `EndManagedRenderFrame`（见 §4） |
+| **Tick 循环** | `ECSContext::Tick` `src/ecs/render/vulkan/Context.cpp:290-314` | `tick_system_order` | tick 系统 `Update()` 顺序执行 → 末尾 `InputSystem::EndFrame()`（:310-313）。**每帧全实体 × 全组件的 `OnUpdate` 虚分发已删除**（:304-308 注释明示：逻辑更新归 tick 系统，不归组件） |
+| **Render 循环** | `ECSContext::Render(dt, pre_render)` `src/ecs/render/vulkan/Context.cpp:598-618` | `render_system_order`（按相位分段） | 结构脏时重算图 → `BeginManagedRenderFrame` → `ExecutePhaseGraph` → `EndManagedRenderFrame`（见 §4） |
 
 两者**共用一套系统注册表与拓扑排序**，靠 `ExecutionPhase` 的数值分界自动分派（见 §3.1）。
 
@@ -152,27 +152,27 @@ MarkSceneDirty() → context->MarkSceneStructureDirty()            ← 触发下
 RemoveComponent<T>() 对称：UnregisterFromContext → OnDetach → 删除 → MarkSceneDirty（Entity.h:81-93）
 ```
 
-`ECSContext::RegisterComponentInstance`（`src/ecs/core/Context.cpp:1125-1153`）做三件事：
+`ECSContext::RegisterComponentInstance`（`src/ecs/render/vulkan/Context.cpp:1125-1153`）做三件事：
 
-1. 调 `RegisterComponentInstanceInternal`（`src/ecs/core/Context.cpp:1189-1212`）把组件按类型 hash 存进 `component_registry`（`weak_ptr` 列表）——`GetComponents<T>` 就是遍历这张表（`inc/hgl/ecs/core/Context.h:483-501`）；
+1. 调 `RegisterComponentInstanceInternal`（`src/ecs/render/vulkan/Context.cpp:1189-1212`）把组件按类型 hash 存进 `component_registry`（`weak_ptr` 列表）——`GetComponents<T>` 就是遍历这张表（`inc/hgl/ecs/render/vulkan/Context.h:483-501`）；
 2. 组归属读**类型表**（`kComponentTypeTable[].group`，`inc/hgl/ecs/support/storage/ComponentTypeTable.h`；组件虚函数 `GetSystemGroupName()` 已删，T2-c）：挂行即 `OnComponentRowAdded(type)` → **自动安装该组的系统**（`EnsureSystemGroupSystems`）+ **打开该组开关**（`SetSystemGroupEnabled(group, true)`），计数归零自动关组；
-3. **查询基类机制已删**（`RegisterComponentQueryBase` / `component_query_bases` 全仓 **0 命中**）：图元枚举改按 `GeometryData` **精确类型**（原话见 `src/ecs/core/Context.cpp` A5b 注释），`GetComponents<T>` 直接给类型化池的活跃集视图。
+3. **查询基类机制已删**（`RegisterComponentQueryBase` / `component_query_bases` 全仓 **0 命中**）：图元枚举改按 `GeometryData` **精确类型**（原话见 `src/ecs/render/vulkan/Context.cpp` A5b 注释），`GetComponents<T>` 直接给类型化池的活跃集视图。
 
-反注册对称处理：`UnregisterComponentInstance`（`src/ecs/core/Context.cpp:1154-1187`）在计数归零时关组。**没有** `DisableUnusedSystemGroups` / `CleanupSystemGroup` 这类显式入口（全仓 0 命中）——组开关的唯一驱动点是 `CreateAdaptivePhaseGraph` 按本世界 `SceneStats.active_render_groups` 逐组调用（`src/ecs/core/render/PhaseGraph.cpp:230-237`）。
+反注册对称处理：`UnregisterComponentInstance`（`src/ecs/render/vulkan/Context.cpp:1154-1187`）在计数归零时关组。**没有** `DisableUnusedSystemGroups` / `CleanupSystemGroup` 这类显式入口（全仓 0 命中）——组开关的唯一驱动点是 `CreateAdaptivePhaseGraph` 按本世界 `SceneStats.active_render_groups` 逐组调用（`src/ecs/core/render/PhaseGraph.cpp:230-237`）。
 
 ### 2.3 Entity 管理
 
-`EntityManager`（`inc/hgl/ecs/core/entity/EntityManager.h`、`src/ecs/core/entity/EntityManager.cpp`）持全部 Entity（`ECSContext` 构造时预分配 **1000**，`src/ecs/core/Context.cpp:60-68`），EntityID = 句柄（`inc/hgl/ecs/core/entity/EntityHandle.h`）。创建走 Context 模板：
+`EntityManager`（`inc/hgl/ecs/core/entity/EntityManager.h`、`src/ecs/core/entity/EntityManager.cpp`）持全部 Entity（`ECSContext` 构造时预分配 **1000**，`src/ecs/render/vulkan/Context.cpp:60-68`），EntityID = 句柄（`inc/hgl/ecs/core/entity/EntityHandle.h`）。创建走 Context 模板：
 
 ```
-CreateEntity<T>(args...)                       inc/hgl/ecs/core/Context.h:369-380
+CreateEntity<T>(args...)                       inc/hgl/ecs/render/vulkan/Context.h:369-380
   → make_unique<T> → entity_manager->CreateEntity → SetContext(this) → 存入实体表
-GetAllEntities(out)                            inc/hgl/ecs/core/Context.h:410
+GetAllEntities(out)                            inc/hgl/ecs/render/vulkan/Context.h:410
 ```
 
 `Context::CreateChildEntity(parent, desc)` 这类 API **不存在**（全仓 0 命中；只有 `src/WorldAssembly/gizmo/GizmoUnified.AssetVisual.inl` 里的局部助手 `CreateChildEntityWithTransform`，非 ECSContext API）。层级**没有组件承载**（见 §2.1 表格：`TransformComponent` 已删）：父链在 `TransformDataStorage`（`inc/hgl/ecs/support/transform/TransformDataStorage.h`）里，入口 `SetParent` / `GetParent` / `AddChild` / `RemoveChild` / `GetChildCount` / `GetChild`，句柄侧走 `TransformAccessor::GetParent()`。
 
-`Transform` 的**旁路索引**是 `ECSContext` 自己的槽位名单 `static_transforms` / `movable_transforms`（`inc/hgl/ecs/core/Context.h:165-166`，`std::vector<TransformID>`，**槽位表、含空洞** `INVALID_TRANSFORM_ID`）：写入点是变换槽的申请 / 迁移（`(isMovable ? movable_transforms : static_transforms)[slot] = id`，`src/ecs/core/Context.cpp` 的 `AcquireTransformSlot` 路径与 `MigrateTransform`）——Tick 系统靠它们做到「只遍历 movable」，**遍历必须走 `ForEachMovableTransform` / `ForEachStaticTransform`**（内部跳洞）。旧的 `RegisterTransformComponent` / `MigrateTransformComponent` / `UnregisterTransformComponent` **全仓 0 命中**（按组件登记的旁路索引已随组件化退场）。
+`Transform` 的**旁路索引**是 `ECSContext` 自己的槽位名单 `static_transforms` / `movable_transforms`（`inc/hgl/ecs/render/vulkan/Context.h:165-166`，`std::vector<TransformID>`，**槽位表、含空洞** `INVALID_TRANSFORM_ID`）：写入点是变换槽的申请 / 迁移（`(isMovable ? movable_transforms : static_transforms)[slot] = id`，`src/ecs/render/vulkan/Context.cpp` 的 `AcquireTransformSlot` 路径与 `MigrateTransform`）——Tick 系统靠它们做到「只遍历 movable」，**遍历必须走 `ForEachMovableTransform` / `ForEachStaticTransform`**（内部跳洞）。旧的 `RegisterTransformComponent` / `MigrateTransformComponent` / `UnregisterTransformComponent` **全仓 0 命中**（按组件登记的旁路索引已随组件化退场）。
 
 ---
 
@@ -202,22 +202,22 @@ GetAllEntities(out)                            inc/hgl/ecs/core/Context.h:410
 
 **不存在** `RenderResourceSetup` / `RenderMaterialBind` / `RenderBeginFrame` / `RenderPostProcess`（4 名全仓 0 命中）——曾经用数字（9/10/11/12/13/14/16）指代的做法已废弃，一律写枚举名。
 
-分界值 = `RenderSwapchainNextImage`：`AddOrUpdateSystem` 用它判定「tick 系统 or render 系统」（`src/ecs/core/ContextSystems.cpp`）——**这是唯一权威**，注册方无从声明（2026-10-09 起 `is_render` 形参已删除）。
+分界值 = `RenderSwapchainNextImage`：`AddOrUpdateSystem` 用它判定「tick 系统 or render 系统」（`src/ecs/render/vulkan/ContextSystems.cpp`）——**这是唯一权威**，注册方无从声明（2026-10-09 起 `is_render` 形参已删除）。
 
 ### 3.2 系统注册
 
 ```
-RegisterSystem<T>(args...)              inc/hgl/ecs/core/Context.h（tick / render 由系统相位决定）
-GetSystem<T>()                          inc/hgl/ecs/core/Context.h（先查 tick_systems 再查 render_systems）
+RegisterSystem<T>(args...)              inc/hgl/ecs/render/vulkan/Context.h（tick / render 由系统相位决定）
+GetSystem<T>()                          inc/hgl/ecs/render/vulkan/Context.h（先查 tick_systems 再查 render_systems）
 EnsureSystem<T>(ctx)                    src/ecs/core/DefaultSystems.cpp（幂等；文件内辅助）
 ```
 
-**注册没有权限门**：`SystemOwnershipScope` / `ContextRole` / `RegisterTickSystemScoped` / `RegisterRenderSystemScoped` / `rejected_render_system_registration_count` 全部 0 命中（多世界子系统权限门已退役）。`AddOrUpdateSystem`（`src/ecs/core/ContextSystems.cpp`）的职责收敛为：
+**注册没有权限门**：`SystemOwnershipScope` / `ContextRole` / `RegisterTickSystemScoped` / `RegisterRenderSystemScoped` / `rejected_render_system_registration_count` 全部 0 命中（多世界子系统权限门已退役）。`AddOrUpdateSystem`（`src/ecs/render/vulkan/ContextSystems.cpp`）的职责收敛为：
 
 - 按相位决定进 `tick_systems` 还是 `render_systems`；
 - 非空 `render_element_type` 时把系统登记进 `systems_by_element_type[type]`——这是「整组开关」的抓手；
-- 维护 `OrderedSystem{key, phase, insertion_order, system}` 列表（`next_system_order` 单调递增，`inc/hgl/ecs/core/Context.h:102`），置 `*_order_dirty`；
-- 把 `system->GetDependencies()` 声明的依赖写进依赖图（`AddSystemDependency`，`src/ecs/core/ContextSystems.cpp`）；
+- 维护 `OrderedSystem{key, phase, insertion_order, system}` 列表（`next_system_order` 单调递增，`inc/hgl/ecs/render/vulkan/Context.h:102`），置 `*_order_dirty`；
+- 把 `system->GetDependencies()` 声明的依赖写进依赖图（`AddSystemDependency`，`src/ecs/render/vulkan/ContextSystems.cpp`）；
 - 若 Context 已 active，立即 `Initialize()`（运行期热插拔系统）。
 
 依赖声明方式唯一：`System::AddDependency<T>()`（`inc/hgl/ecs/core/System.h:110-115`）。当前代码里一共 4 处：
@@ -225,16 +225,16 @@ EnsureSystem<T>(ctx)                    src/ecs/core/DefaultSystems.cpp（幂等
 
 ### 3.3 拓扑排序 = 相位优先 + 插入序稳定 + 环回退
 
-`SortSystemList`（`src/ecs/core/Context.cpp:879-987`）用 Kahn 拓扑排序，**可用集比较器是 `(phase, insertion_order)`**：
+`SortSystemList`（`src/ecs/render/vulkan/Context.cpp:879-987`）用 Kahn 拓扑排序，**可用集比较器是 `(phase, insertion_order)`**：
 
 - 依赖只表达「必须先于」，相位表达「阶段」，两者同时满足时按注册先后；
-- 依赖目标缺失 → 告警（`src/ecs/core/Context.cpp:917`）并跳过该边；
+- 依赖目标缺失 → 告警（`src/ecs/render/vulkan/Context.cpp:917`）并跳过该边；
 - 出现环 → 打印告警并整体回退 `phase/insertion_order` 稳定排序（:978）；
 - 仅在 dirty 时才重排，结果缓存在 `tick_system_order` / `render_system_order`（`SortTickSystems` :869 / `SortRenderSystems` :874）。
 
 ### 3.4 初始化顺序
 
-`ECSContext::Initialize(device, target)`（`src/ecs/core/Context.cpp:75-155`，W3 合并后原 `InitializeGraphics` 已并入）：
+`ECSContext::Initialize(device, target)`（`src/ecs/render/vulkan/Context.cpp:75-155`，W3 合并后原 `InitializeGraphics` 已并入）：
 
 ```
 1 绑定 gpu_device / render_target；把 device 传播给已注册的 RenderBufferUploadSystem（:84-86）
@@ -284,7 +284,7 @@ RegisterDefaultEcsSystems       :228-245 → 返回 input_system 给 WorkObject
 
 | 路径 | 内容 | 触发 |
 |---|---|---|
-| `CreateAdaptivePhaseGraph(context, stats)`（`inc/hgl/ecs/core/render/PhaseGraph.h`，`src/ecs/core/render/PhaseGraph.cpp`） | 遍历 `SystemGroupRegistry` 全部组：按 `stats.HasGroup(name)` 调 `SetSystemGroupEnabled`；随后 **无条件** `Add` 固定五段切片（`RenderDrawSubmit / RenderDebug / RenderUI2D / RenderOverlay / RenderStat`），切片数量与顺序和活动组无关 | 每帧 `Render` 入口；仅当 `scene_structure_dirty` 且 `SceneStats::GetHash()` 变化才真正重建（`src/ecs/core/ContextRender.cpp:37-46`） |
+| `CreateAdaptivePhaseGraph(context, stats)`（`inc/hgl/ecs/core/render/PhaseGraph.h`，`src/ecs/core/render/PhaseGraph.cpp`） | 遍历 `SystemGroupRegistry` 全部组：按 `stats.HasGroup(name)` 调 `SetSystemGroupEnabled`；随后 **无条件** `Add` 固定五段切片（`RenderDrawSubmit / RenderDebug / RenderUI2D / RenderOverlay / RenderStat`），切片数量与顺序和活动组无关 | 每帧 `Render` 入口；仅当 `scene_structure_dirty` 且 `SceneStats::GetHash()` 变化才真正重建（`src/ecs/render/vulkan/ContextRender.cpp:37-46`） |
 
 `CreateDefaultLinearGraph` / `use_adaptive_phase_graph` / `SetAdaptivePhaseGraphEnabled` 均已删除（0 命中）。
 
@@ -301,10 +301,10 @@ RegisterDefaultEcsSystems       :228-245 → 返回 input_system 给 WorkObject
 ### 4.1 帧入口
 
 ```
-ECSContext::Render(dt, pre_render)                        src/ecs/core/Context.cpp:598-618
+ECSContext::Render(dt, pre_render)                        src/ecs/render/vulkan/Context.cpp:598-618
  └ scene_structure_dirty 时 GatherSceneStats + hash 比较（变化才重建图）
  └ ECSContext::Render(dt, graph, pre_render)              src/ecs/core/render/PhaseGraph.cpp:162-177
-    ├ BeginManagedRenderFrame(dt)                         src/ecs/core/Context.cpp:331-381
+    ├ BeginManagedRenderFrame(dt)                         src/ecs/render/vulkan/Context.cpp:331-381
     │   ① AcquireSwapchainImage()       → 相位 RenderSwapchainNextImage（Context.cpp:342/:638）
     │   ② RenderPreBeginFrame()         → 相位 RenderPreBeginFrame（Context.cpp:350/:620）
     │   ③ SyncRenderTargetViewport()    ← 目标 RT 尺寸与视口不一致时 OnResize（:351/:679）
@@ -315,13 +315,13 @@ ECSContext::Render(dt, pre_render)                        src/ecs/core/Context.c
     │   ⑧ render_core->BeginRenderPass(options) → vkCmdBeginRendering（:372 / RenderSystemCore.cpp:79）
     ├ ExecutePhaseGraph(graph, dt, pre_render)     src/ecs/core/render/PhaseGraph.cpp:91-160
     │   └ pre_render(dt)（= WorkObject::OnRenderPass）在**进入 pass 循环前**调用一次（:95-96）
-    └ EndManagedRenderFrame(dt)                           src/ecs/core/Context.cpp:383-398
+    └ EndManagedRenderFrame(dt)                           src/ecs/render/vulkan/Context.cpp:383-398
         EndFrame（EndRenderingPresent）→ SubmitFrameToRenderTarget（:389/:394）
 ```
 
 ### 4.2 pass 外的 CPU 阶段（`PrepareRenderPassSetup`）
 
-`src/ecs/core/Context.cpp:719-732` 的注释即契约：「所有 CPU 与上传工作在 BeginRenderPass 之前，pass 内只发 GPU 绘制命令」。
+`src/ecs/render/vulkan/Context.cpp:719-732` 的注释即契约：「所有 CPU 与上传工作在 BeginRenderPass 之前，pass 内只发 GPU 绘制命令」。
 
 ```
 SetFrameIndex(frameIndex)                  Context.cpp:726 → :1113（给 L2W ring 用）
@@ -344,21 +344,21 @@ RecordPreparedRenderPhaseRange(start, endPhase, dt, true, "[ECS RENDER] Render")
  详见 `PhaseGraph.cpp:101-104` 的结案注释。）
 ```
 
-`RecordPreparedRenderPhaseRange`（`src/ecs/core/Context.cpp:400-421`）先按需提交变换，再 `RunRenderSystemsInRange`。
+`RecordPreparedRenderPhaseRange`（`src/ecs/render/vulkan/Context.cpp:400-421`）先按需提交变换，再 `RunRenderSystemsInRange`。
 
 ### 4.4 三个遍历函数的区别（容易踩）
 
 | 函数 | 调用哪个虚函数 | 用途 |
 |---|---|---|
-| `RunRenderPhaseUpdates(phase)`（`src/ecs/core/Context.cpp:789-804`）/ `(min,max)`（:805-823） | `system->Update()` | 渲染阶段的 **CPU 工作**（收集、建批、上传、同步） |
-| `RunRenderSystemsInRange(min,max)`（`src/ecs/core/Context.cpp:839-868`） | `system->Render(cmd, dt)` | pass 内 **录命令** |
-| `RunSystemUpdate`（`src/ecs/core/Context.cpp:824-838`） | `system->Update()` 单系统 | 上两者的共用启用判断包装（tick 序也用它） |
+| `RunRenderPhaseUpdates(phase)`（`src/ecs/render/vulkan/Context.cpp:789-804`）/ `(min,max)`（:805-823） | `system->Update()` | 渲染阶段的 **CPU 工作**（收集、建批、上传、同步） |
+| `RunRenderSystemsInRange(min,max)`（`src/ecs/render/vulkan/Context.cpp:839-868`） | `system->Render(cmd, dt)` | pass 内 **录命令** |
+| `RunSystemUpdate`（`src/ecs/render/vulkan/Context.cpp:824-838`） | `system->Update()` 单系统 | 上两者的共用启用判断包装（tick 序也用它） |
 
 三者都先 `Sort*Systems()`、都检查 `IsEnabled()`。**当前版本没有 `SystemProfiler` 计时，也没有 `[ECS] Update/Render Begin|End` 日志**（均 0 命中或已注释）——可观测性收敛到组清单日志与各系统自己的日志（§10）。
 
 ### 4.5 离屏 / 子 pass：`RenderTo(TargetPassRequest)`
 
-`ECSContext::RenderTo(const TargetPassRequest &req)`（`inc/hgl/ecs/core/Context.h:246`，实现 `src/ecs/core/Context.cpp:445-547`）与便捷重载 `RenderTo(rt, clear, dt)`（:549-557）是**离屏/子 pass 的标准入口**：
+`ECSContext::RenderTo(const TargetPassRequest &req)`（`inc/hgl/ecs/render/vulkan/Context.h:246`，实现 `src/ecs/render/vulkan/Context.cpp:445-547`）与便捷重载 `RenderTo(rt, clear, dt)`（:549-557）是**离屏/子 pass 的标准入口**：
 
 ```
 保存 render_target → 对旧 RT WaitFence（共享 Camera UBO / L2W ring 上沿保护）
@@ -375,7 +375,7 @@ BeginManagedRenderFrame(dt, /*need_swapchain_acquire=*/false, options)   ← 离
 
 `TargetPassRequest` 字段（`inc/hgl/ecs/core/render/TargetPassRequest.h:31-64`）：`target` / `clear` / `use_target_clear` / `delta_time` / `camera` / `load_depth` / `use_scissor` + `scissor` / `clear_scissor_depth` / `mobility_filter`。
 `RenderPassOptions`（`inc/hgl/vk/VKCommandBuffer.h:116-125`）：`load_color` / `load_depth` / `depth_old_layout` / `use_scissor` + `scissor` / `clear_scissor_depth` / `clear_depth_value`（Reversed-Z 默认 0.0f）。
-实际调用者：`example/Shadow/ShadowMap.cpp:1097`、`example/Shadow/CascadeShadowMap.cpp:683,704`（`RenderTo(const TargetPassRequest&)`）；`src/WorldAssembly/module/OffscreenWorld.cpp` 走的是三参重载 `RenderTo(graph::IRenderTarget*, Color4f, float)`（`src/ecs/core/Context.cpp:549`）。
+实际调用者：`example/Shadow/ShadowMap.cpp:1097`、`example/Shadow/CascadeShadowMap.cpp:683,704`（`RenderTo(const TargetPassRequest&)`）；`src/WorldAssembly/module/OffscreenWorld.cpp` 走的是三参重载 `RenderTo(graph::IRenderTarget*, Color4f, float)`（`src/ecs/render/vulkan/Context.cpp:549`）。
 
 `OffscreenWorldDesc` 默认创建颜色与深度附件；设置 `has_depth = false` 可创建仅颜色的离屏目标，适合按绘制顺序合成的 UI 等场景，不提供深度遮挡。该选项不能与 `depth_only` 或指定的 `depth_format` 同时使用；`depth_only = true` 仍创建仅深度目标。
 
@@ -385,7 +385,7 @@ RT 附件重建（`Resize`）会更换附件纹理：`RenderTargetManager` 先�
 
 验收用例：`TestOffscreenColorOnlyGPU`（单纯颜色 RT 契约）与 `TestMultiWindowOffscreenGPU`（多窗口独立内容、主画面逐像素拼接、单窗口 resize 及关闭生命周期）已注册为 CTest（label 含 `gpu;offscreen`，后者含 `multiwindow`）。
 
-`RenderDrawOnly`（`src/ecs/core/Context.cpp:425-443`）本身不含相位逻辑，它只是 `RecordPreparedRenderPhaseRange(RenderCollect, RenderStat, dt, true, ...)`。
+`RenderDrawOnly`（`src/ecs/render/vulkan/Context.cpp:425-443`）本身不含相位逻辑，它只是 `RecordPreparedRenderPhaseRange(RenderCollect, RenderStat, dt, true, ...)`。
 
 ---
 
@@ -422,13 +422,13 @@ RT 附件重建（`Resize`）会更换附件纹理：`RenderTargetManager` 先�
 
 | 系统 | phase | 依赖声明 | 每帧做什么 |
 |---|---|---|---|
-| `InputSystem` `src/ecs/systems/tick/InputSystem.cpp:24` | `TickInput` | — | 采集输入；`EndFrame()` 由 `Context::Tick` 收尾（`src/ecs/core/Context.cpp:310-313`） |
+| `InputSystem` `src/ecs/systems/tick/InputSystem.cpp:24` | `TickInput` | — | 采集输入；`EndFrame()` 由 `Context::Tick` 收尾（`src/ecs/render/vulkan/Context.cpp:310-313`） |
 | `TransformSystem` `src/ecs/systems/tick/TransformSystem.cpp:14` | `TickTransform` | — | `Update`（:29-101）：只遍历 **movable**，按 mask/version 决定 `UpdateIfDirty`；`UpdateStaticDirty`（:102-136）；`SubmitTransformUpdates`（:137-355）：static 脏则整批重算 → `EnsureTransformBuffer`（:356）→ `RefreshHandleOrder`（:414）→ `EnsureCapacity` → 静态段/移动段 ring 分开写 → `MarkDirtyRanges` |
 | `CameraSystem` `src/ecs/systems/tick/CameraSystem.cpp:224` | `TickCamera` | **无显式依赖**（构造里 `// Declare dependencies` 后为空，:226-227；顺序由相位保证） | `CollectCameras`（:397）→ `CollectInput`（:407）→ `ProcessInput`（:463）→ `UpdateBasis`（:473）/`UpdateTransform`（:485）→ `UpdateMatrices`（:508，写**组件自己的** `camera_info`，清 `matrix_dirty`）——世界共享相机载体 `camera_info` / `camera_ubo` / `CommitCameraUBO` / `EnsureCameraResources` 已在 C1-5 整删；`BindCameraResources`（:731）绑定相机资源（viewport + 槽兜底）；`GetActiveCameraInfo`（:295）= 本 pass 生效相机（pass 覆盖相机 > 主相机），剔除 / gizmo / Line 视锥 / shadow origin 统一从这里取；相机行按**帧槽**发布由 `PublishCameraRows`（:630）/ `PublishCamera`（:602）在 `PrepareRenderPassSetup` / `RenderTo` 中完成（行号 = `camera_id × 帧槽总数 + slot`，0 号槽恒为本世界默认相机） |
 | ~~`VisibilitySystem`~~ **（已删，2026-10-14 核实）** | — | — | 原职责（构造存储 + 塞给组件）已消失：存储归世界、可见性由 `SetEntityVisible` 直写；见 `doc/visibility-authority-chain.md` |
 | `LineBoundsUpdateSystem` `src/ecs/systems/tick/LineBoundsUpdateSystem.cpp:13` | `TickTransform` | `AddDependency<TransformSystem>()`（:14） | 线的局部包围盒 → 建/更新 `BoundingBoxDataStorage` 行（局部 + 世界 AABB；`BoundingBoxAccessor`） |
 
-`TransformSystem` 的两段结构是本层最容易被误读的地方：**Tick 阶段只处理 movable 的 CPU 侧 dirty**，static 与全部 GPU 侧（静态段重写 + movable ring 段填充）都在 `SubmitTransformUpdates()` 里，而它由渲染图在 pass 执行前调用（`src/ecs/core/Context.cpp:406-410`，`src/ecs/core/render/PhaseGraph.cpp:148-149`）。SimpleSphere 的球是 `Mobility::Movable`，所以每帧都进 ring 段。
+`TransformSystem` 的两段结构是本层最容易被误读的地方：**Tick 阶段只处理 movable 的 CPU 侧 dirty**，static 与全部 GPU 侧（静态段重写 + movable ring 段填充）都在 `SubmitTransformUpdates()` 里，而它由渲染图在 pass 执行前调用（`src/ecs/render/vulkan/Context.cpp:406-410`，`src/ecs/core/render/PhaseGraph.cpp:148-149`）。SimpleSphere 的球是 `Mobility::Movable`，所以每帧都进 ring 段。
 
 ---
 
@@ -508,7 +508,7 @@ Render       → 空实现（绘制由 PrimitiveRenderSystem 直读帧缓存发�
 |---|---|---|
 | 剔除 | `RunCulling → PerformFrustumCulling` `:120/:153-186` | 视锥测试（`TestFrustumWithWorldAABB` `:187` / `LocalAABB` `:197` / `BoundingSphere` `:209`），置 `item->isVisible` |
 | 排序 | `RunSorting → SortByDistance` `:125/:231-243` | 按 `distanceToCamera` | 【A6-d T3 已删除：接管恒开 ⇒ 该 CPU 序不再参与渲染；GPU 路径序 = 批内项序（收集序）/ 批间批号，见 `doc/future/entity-rows-gpu-cull-plan.md` §9 §三、§10】
-| （空）变换缓冲就绪 | **2026-10-14（A5）整步删除** | 原步骤（`RunTransformSetup`，再往前叫 `RunTransformIndexing`）只调 `EnsureTransformBuffer()` + `RefreshHandleOrder()` —— 而这两步的**唯一执行者**是 `TransformSystem::SubmitTransformUpdates`（`src/ecs/core/ContextRender.cpp:839`，**M8-needle / Test 42 钉住"必须在 collect/派发之前"**），它在管线步骤之前就跑过 ⇒ 管线里那份是**重复调用**（实测注掉它，示例帧摘要逐位不变）。同批删除的还有：原空壳 `RunSorting`、原"行号分配"函数、以及渲染项上的 L2W 行号副本（该副本在批 D / T4c4 删掉读写两端后**只写不读**）。**L2W 行号的权威** = 变换侧算式（静态 `1 + slot` / 动态 `GetDynamicBaseIndex() + slot`）+ GPU 剔除写的 per-batch `l2w_index` 表（`ShaderLibrary/module/descriptor/ecs/entity_gpu_cull.glsl:390`） |
+| （空）变换缓冲就绪 | **2026-10-14（A5）整步删除** | 原步骤（`RunTransformSetup`，再往前叫 `RunTransformIndexing`）只调 `EnsureTransformBuffer()` + `RefreshHandleOrder()` —— 而这两步的**唯一执行者**是 `TransformSystem::SubmitTransformUpdates`（`src/ecs/render/vulkan/ContextRender.cpp:839`，**M8-needle / Test 42 钉住"必须在 collect/派发之前"**），它在管线步骤之前就跑过 ⇒ 管线里那份是**重复调用**（实测注掉它，示例帧摘要逐位不变）。同批删除的还有：原空壳 `RunSorting`、原"行号分配"函数、以及渲染项上的 L2W 行号副本（该副本在批 D / T4c4 删掉读写两端后**只写不读**）。**L2W 行号的权威** = 变换侧算式（静态 `1 + slot` / 动态 `GetDynamicBaseIndex() + slot`）+ GPU 剔除写的 per-batch `l2w_index` 表（`ShaderLibrary/module/descriptor/ecs/entity_gpu_cull.glsl:390`） |
 | 成批 | `RunBatching → BuildMaterialBatches` `:147/:1014-1088` | 按 `ShaderProgramPipelineKey{shader_program, pipeline, pipeline_config}`（`inc/hgl/ecs/core/render/ShaderProgramPipelineKey.h`）归批；`pipeline_config` 来自 `RenderItem::GetPipelineConfig(pass)`（EDS 下管线不带渲染状态，形态不同必须拆批）；缺 recipe rows 或未解析 pipeline 的 item 直接跳过并告警 |
 | 批内定型 | `FinalizeBatches → FinalizeBatch` | `EnsureBatchIndexRows` → `EnsureMeshDrawParams` → `WriteBatchIndexRows`。⚠ **2026-10-10 订正**：`SortBatchItems` / `BuildBatches` / `WriteMeshDrawCommands` **全仓已不存在**（CPU 建批 / 排序 / 写命令链随 T4c4「删 CPU 绘制链」消失）；批间排序现为 `PrimitiveRenderSystem::RenderBatches` 里的 `std::sort(ordered_batches)`（按 `MaterialBatch::key`），`PrimitiveOverlayRenderSystem` 转发同一函数（`overlay_only=true`） |
 
@@ -527,7 +527,7 @@ Render       → 空实现（绘制由 PrimitiveRenderSystem 直读帧缓存发�
 |---|---|
 | 描述符集 | **只有 1 个**：**Bindless(0)**（纹理数组 + sampler 数组 + cube 数组）。**Scene 集与 `enum class SceneBinding` 已随 S3 整体退场**——相机 / 调色板 / 全局地址表 / sky / viewport / shadow 全部改走 BDA（地址进 `GlobalAddresses` 表，表基址经 `pc_root.addr_global_addresses`）。真源 `inc/hgl/graph/contracts/DescriptorSetTypeDef.h:9-23`（集号收敛为 Bindless=0） |
 | per-material / per-object / per-draw 描述符集 | **已退役**：`PerObject/Material/Vertex` 集随 BDA 化删除（`inc/hgl/graph/contracts/DescriptorSetTypeDef.h:55-60` 注释明示）；`MaterialBind` 之类的绑定动作 0 命中 |
-| 绑定点 | `GraphicsContext::BindGlobalDescriptorSets(cmd, layout)`（`inc/hgl/scene/core/GraphicsContext.h:140`，compute 版 :143）：唯一集合 Bindless 由 `BindlessTextureManager` 维护。`RenderSceneUBOSystem::ApplyResourceLayoutBindings`（`src/ecs/systems/render/buffer/RenderSceneUBOSystem.cpp:401-410`）**已无绑定可推**，只调 `SyncGlobalAddressesTable()`（:169-194，把每帧会变的渲染项 / 绘制项地址刷进 `GlobalAddresses` 表） |
+| 绑定点 | `GraphicsContext::BindGlobalDescriptorSets(cmd, layout)`（`inc/hgl/scene/vulkan/GraphicsContext.h:140`，compute 版 :143）：唯一集合 Bindless 由 `BindlessTextureManager` 维护。`RenderSceneUBOSystem::ApplyResourceLayoutBindings`（`src/ecs/systems/render/buffer/RenderSceneUBOSystem.cpp:401-410`）**已无绑定可推**，只调 `SyncGlobalAddressesTable()`（:169-194，把每帧会变的渲染项 / 绘制项地址刷进 `GlobalAddresses` 表） |
 | 材质行 / 纹理引用行的载体 | `GlobalSSBOBufferRegistry`（`ActiveRowPool` 行池，`inc/hgl/scene/module/GlobalSSBOBufferRegistry.h:88`）+ `MaterialTextureReferencePool`（每 (definition, layout) 一池，`inc/hgl/scene/module/MaterialTextureReferencePool.h:49-128`） |
 | 行寻址 | `payload_index`（→ 全局池行号）/ `texture_reference_index`（→ 纹理引用池行号），经 `pc_root.addr_mtl_data_addrs` 行表 + `pc_root.addr_texture_references` 基址 BDA 解引用（`src/ShaderGen/compile/MaterialShaderEmitter.cpp:291-325`） |
 | 地址载体 | ① `GlobalAddresses` **SSBO**（**无绑定无集**；按 `HGL_FRAME_SLOT_TOTAL` 帧槽 × 128B 步长分份，基址经 `pc_root.addr_global_addresses` 下发；池基址等长期地址启动写一次，渲染项 / 绘制项两字段每帧同步，`inc/hgl/scene/ubo/GlobalAddresses.h:11-57`）② `RootAddresses` push constant（**80B**，每 MaterialBatch 一次；首字段 `addr_global_addresses`，末位 `camera_row` + `_pad_camera`，`inc/hgl/mtl/ShaderBufferSources.h:267-336`、`inc/hgl/scene/RootAddressPush.h:31-75`） |
@@ -568,11 +568,11 @@ Render       → 空实现（绘制由 PrimitiveRenderSystem 直读帧缓存发�
 - `GPUCullSystem` 的 gather、间接命令及可见计数输出在帧槽间共享：剔除与消费绘制必须提交到同一图形队列，且上一轮消费的绘制提交必须先于下一轮剔除提交。剔除前的 GPU 屏障等待此前访问，剔除后的屏障使写入对间接绘制及图形着色器可见；不能仅依赖队列提交顺序。该保守方案会限制跨帧流水线重叠。批标签和布局虽按帧槽分份，CPU 重写前仍须等待该槽上次剔除的 fence；命令缓冲重录使用同一等待。
 - 交换链图像的获取信号量等待阶段与首次颜色布局转换的源阶段共用 `SemaphoreSubmit::SwapchainAcquireStage`；改变图像首次使用阶段时必须同时维护两者的执行依赖。
 - 有桌面、支持所需 Vulkan 功能和 Khronos validation layer 的开发机可配置 `ULRE_ENABLE_GPU_SYNC_VALIDATION_TEST=ON`，编译 `GPUDrivenCull` 后运行 `ctest -R ^GPUCullSyncValidation$`：测试启用 synchronization validation，检查 120 帧实际接管绘制、验证层加载及同步/VUID 错误。
-- `RenderFrameCache`（`inc/hgl/ecs/core/Context.h:48-63`）：`renderItems`（`unique_ptr` 数组，每帧重建）、`materialBatches`（key→`MaterialBatch` 的 map，**跨帧保留对象**只 `Clear()` 内容）、`cameraInfo`、`renderableCount`；实例挂载在 `ECSContext::render_frame_cache`（`inc/hgl/ecs/core/Context.h:128`），经 `GetRenderFrameCache()` 暴露。
+- `RenderFrameCache`（`inc/hgl/ecs/render/vulkan/Context.h:48-63`）：`renderItems`（`unique_ptr` 数组，每帧重建）、`materialBatches`（key→`MaterialBatch` 的 map，**跨帧保留对象**只 `Clear()` 内容）、`cameraInfo`、`renderableCount`；实例挂载在 `ECSContext::render_frame_cache`（`inc/hgl/ecs/render/vulkan/Context.h:128`），经 `GetRenderFrameCache()` 暴露。
 - 跨帧存活的还有：`TransformAssignmentBuffer`（TransformSystem 持有）、`MaterialBatch` 的各类 buffer（`Ensure*` 按 pow2 扩容）、行池（`GlobalSSBOBufferRegistry` / `MaterialTextureReferencePool` 持有）。（另两个 4-ID 存储已随 2026-10-14 整族删除，见文首订正。）
 - 非拥有关系要小心：`MaterialBatch::transform_buffer` 是 TransformSystem 的指针（`inc/hgl/ecs/core/render/MaterialBatch.h:78` 注释明示勿跨帧缓存系统指针）；`PrimitiveRenderItem` 持 `shared_ptr` 组件句柄（会延长组件寿命到当帧结束）。
-- `frame_index`（`SetFrameIndex`，`src/ecs/core/Context.cpp:1113-1124`）供 ring 分段；`render_submission_serial` 是**帧计数**（录制尾推进，非 GPU 完成凭据，R3-G 起禁止用于回收）；资源回收改用 `WorldRenderData/WorldRenderEnvironment::GetGraphicsSubmitSerial()`（主图形队列成功提交数）+ `IsGPUQuiescent()` 门（纹理引用池 retire 延迟 `MaterialTextureConfigurationRetireEpochDelay = 3u` 以成功提交数计，`inc/hgl/scene/module/MaterialTextureReferencePool.h`）。
-- 活跃相机/可见性过滤：成员 `active_camera_id`（`inc/hgl/ecs/core/Context.h:275`；读取口 `GetActiveCameraRow()` :520）与 `active_mobility_filter`（:471，`GetActiveMobilityFilter()`）由 `RenderTo` 的 pass 级设置在区间内覆盖，供 RPCS 与渲染器消费。⚠ **2026-10-10**：裸读成员槽号的 `GetActiveCameraID()` 已删除（零调用者）。
+- `frame_index`（`SetFrameIndex`，`src/ecs/render/vulkan/Context.cpp:1113-1124`）供 ring 分段；`render_submission_serial` 是**帧计数**（录制尾推进，非 GPU 完成凭据，R3-G 起禁止用于回收）；资源回收改用 `WorldRenderData/WorldRenderEnvironment::GetGraphicsSubmitSerial()`（主图形队列成功提交数）+ `IsGPUQuiescent()` 门（纹理引用池 retire 延迟 `MaterialTextureConfigurationRetireEpochDelay = 3u` 以成功提交数计，`inc/hgl/scene/module/MaterialTextureReferencePool.h`）。
+- 活跃相机/可见性过滤：成员 `active_camera_id`（`inc/hgl/ecs/render/vulkan/Context.h:275`；读取口 `GetActiveCameraRow()` :520）与 `active_mobility_filter`（:471，`GetActiveMobilityFilter()`）由 `RenderTo` 的 pass 级设置在区间内覆盖，供 RPCS 与渲染器消费。⚠ **2026-10-10**：裸读成员槽号的 `GetActiveCameraID()` 已删除（零调用者）。
 
 ---
 
@@ -581,8 +581,8 @@ Render       → 空实现（绘制由 PrimitiveRenderSystem 直读帧缓存发�
 | 手段 | 位置 / 形态 |
 |---|---|
 | 组注册清单 | **`phasegraph` 通道门控**：`[PhaseGraph] Registered %zu system groups (total %zu)`（`src/ecs/core/render/PhaseGraph.cpp`）+ `SystemGroupRegistry::DebugPrint()` 全表；`[PhaseGraph]   active group: %s` 逐个活跃组（同文件） |
-| 帧边界 / pass 执行日志 | **`phasegraph` 通道门控**：Frame Start/End、`Completed pass %zu`（`src/ecs/core/render/PhaseGraph.cpp`）与 phase range（`src/ecs/core/ContextRender.cpp` 的 `RecordPreparedRenderPhaseRange`）。原为注释行，2026-11 起改为通道控制（Release 亦可开） |
-| 系统级计时 | **`SystemProfiler` 已删除**（0 命中）。逐系统 `[ECS] Update/Render Begin|End` 日志也已注释（`src/ecs/core/Context.cpp:824-868` 的 `RunSystemUpdate` / `RunRenderSystemsInRange`）——「某系统没跑」改由组开关 + 系统自身日志判断 |
+| 帧边界 / pass 执行日志 | **`phasegraph` 通道门控**：Frame Start/End、`Completed pass %zu`（`src/ecs/core/render/PhaseGraph.cpp`）与 phase range（`src/ecs/render/vulkan/ContextRender.cpp` 的 `RecordPreparedRenderPhaseRange`）。原为注释行，2026-11 起改为通道控制（Release 亦可开） |
+| 系统级计时 | **`SystemProfiler` 已删除**（0 命中）。逐系统 `[ECS] Update/Render Begin|End` 日志也已注释（`src/ecs/render/vulkan/Context.cpp:824-868` 的 `RunSystemUpdate` / `RunRenderSystemsInRange`）——「某系统没跑」改由组开关 + 系统自身日志判断 |
 | 材质/寻址诊断 | `ULRE_DEBUG.toml` 的 `channels.binding/batch/collect/text = true` 开启 `[ArenaTrace]`（`src/ecs/systems/render/collect/RenderPrimitiveCollectSystem.cpp:684/:735/:806`）；`[ArenaDebug]` 首次行表诊断由 `MaterialBatch::debug_blocks_logged` 控制（`inc/hgl/ecs/core/render/MaterialBatch.h:80`） |
 | 渲染层一次性日志 | `[IndirectMeshDraw] mesh indirect flush engaged: first=%d count=%u`（`src/ecs/support/pipeline/PipelineMaterialRenderer.cpp:47-48`）；`[MaterialTextureReferencePool] created …`（`src/Scene/module/MaterialTextureReferencePool.cpp:82-89`）；`[LineStats] total=…`（`src/ecs/systems/render/collect/LineStatsSystem.cpp:34`）；`[SceneUBO] viewport addr=0x%llX 入表（全帧槽）`（`src/ecs/systems/render/buffer/RenderSceneUBOSystem.cpp:146`） |
 
@@ -592,7 +592,7 @@ Render       → 空实现（绘制由 PrimitiveRenderSystem 直读帧缓存发�
 
 | 示例代码（`example/GettingStarted/SimpleSphere.cpp`） | ECS 对象 | 驱动者 | 产出 |
 |---|---|---|---|
-| `CreateEntity<Entity>("SphereEntity")`（:171） | Entity + EntityID | `Context::CreateEntity`（`inc/hgl/ecs/core/Context.h:369`） | EntityManager 表项 |
+| `CreateEntity<Entity>("SphereEntity")`（:171） | Entity + EntityID | `Context::CreateEntity`（`inc/hgl/ecs/render/vulkan/Context.h:369`） | EntityManager 表项 |
 | `CreateTransform(sphere_entity, Mobility::Movable)`（:173）+ `SetMobility(Mobility::Movable)`（:177） | **变换不是组件**：`TransformDataStorage` 的一行 | `ECSContext` 的变换槽申请（进 `movable_transforms` 名单） | movable_transforms 一项（L2W 走 movable ring） |
 | `SetLocalPosition/Rotation` + 每帧 `Tick` 自转（:248-258） | 同上（版本 / mask 变化） | `TransformSystem::Update` → `SubmitTransformUpdates` | L2W 矩阵写入 movable ring 段 |
 | `GetOrCreateGeometryData(sphere_entity)`（:180 / :184）+ `SetPrimitiveAsset(&sphere_asset)` | `GeometryData`（图元唯一标记） | 类型表组列 → 自动安装并打开 **"Primitive" 组** | 组激活 + 系统注册 |
@@ -647,21 +647,21 @@ Render       → 空实现（绘制由 PrimitiveRenderSystem 直读帧缓存发�
 | `SystemProfiler`（per-system / per-group 计时） | 类型不存在（0 命中），`componentCount` 组状态字段也随之删除 | 全仓 0 命中 |
 | `RenderSystemGroup` / `RenderSystemGroupRegistry` / `ScopedGroupState`（旧别名） | 全部删除（0 命中）；只有 `SystemGroup` / `SystemGroupRegistry` | `inc/hgl/ecs/core/SystemGroup.h:28-89` |
 | `SystemGroup{name, startPhase, endPhase, enabled}` | **`enabled` 字段已移除**：组开关是每世界状态，由 `CreateAdaptivePhaseGraph` 按 `SceneStats` 即时推导，不再存全局注册表 | `inc/hgl/ecs/core/SystemGroup.h:28-43,45-52`；`src/ecs/core/render/PhaseGraph.cpp:226-240` |
-| `ScopedSystemGroupState` 临时开关 | 不存在（0 命中）；开关唯一入口 `SetSystemGroupEnabled(SystemGroupID, bool)` | `Context.h:1033`、`src/ecs/core/Context.cpp:685,701` |
-| `OnCreate` / `OnDependenciesReady`（System 生命周期） | 两个钩子都不存在（0 命中）。System 生命周期 = `Initialize / Update / Render / Shutdown`；`ECSContext::Initialize` 里直接按拓扑序调 `Initialize()` | `inc/hgl/ecs/core/System.h:75-84`；`src/ecs/core/Context.cpp:136-151` |
+| `ScopedSystemGroupState` 临时开关 | 不存在（0 命中）；开关唯一入口 `SetSystemGroupEnabled(SystemGroupID, bool)` | `Context.h:1033`、`src/ecs/render/vulkan/Context.cpp:685,701` |
+| `OnCreate` / `OnDependenciesReady`（System 生命周期） | 两个钩子都不存在（0 命中）。System 生命周期 = `Initialize / Update / Render / Shutdown`；`ECSContext::Initialize` 里直接按拓扑序调 `Initialize()` | `inc/hgl/ecs/core/System.h:75-84`；`src/ecs/render/vulkan/Context.cpp:136-151` |
 | `Context::CreateChildEntity(parent, desc)` | API 不存在（0 命中）。层级走 `TransformAccessor::SetParent/AddChild/RemoveChild/GetParent`（底层 `TransformDataStorage`，**CSR 子表**）+ `CreateEntity<Entity>` + `CreateTransform(...)` | `inc/hgl/ecs/support/transform/TransformAccessor.h:96-100` |
-| `DisableUnusedSystemGroups` / `CleanupSystemGroup` | 两个 API 都不存在（0 命中）。组关闭只发生在 `CreateAdaptivePhaseGraph` 与反注册计数归零路径 | `src/ecs/core/render/PhaseGraph.cpp:230-237`；`src/ecs/core/Context.cpp:1154-1187` |
-| `SystemOwnershipScope{GlobalShared,LocalIsolated,Auto}` × `ContextRole{RootShared,LocalSubWorld}` 及被拒计数器 | **全部不存在**（0 命中）。注册无权限门，只有 `RegisterSystem` 与 `EnsureSystem` 幂等包装 | `inc/hgl/ecs/core/Context.h`；`src/ecs/core/DefaultSystems.cpp` |
+| `DisableUnusedSystemGroups` / `CleanupSystemGroup` | 两个 API 都不存在（0 命中）。组关闭只发生在 `CreateAdaptivePhaseGraph` 与反注册计数归零路径 | `src/ecs/core/render/PhaseGraph.cpp:230-237`；`src/ecs/render/vulkan/Context.cpp:1154-1187` |
+| `SystemOwnershipScope{GlobalShared,LocalIsolated,Auto}` × `ContextRole{RootShared,LocalSubWorld}` 及被拒计数器 | **全部不存在**（0 命中）。注册无权限门，只有 `RegisterSystem` 与 `EnsureSystem` 幂等包装 | `inc/hgl/ecs/render/vulkan/Context.h`；`src/ecs/core/DefaultSystems.cpp` |
 | `RegisterTickSystemScoped` / `RegisterRenderSystemScoped` | 不存在（0 命中） | 同上 |
 | `CameraSystem` 依赖 `InputSystem`、`TransformSystem` | 构造里依赖声明为空（仅一句注释）；顺序由相位 `TickInput < TickTransform < TickCamera` 保证。当前仓库显式依赖只有 4 条（LineBoundsUpdate→Transform、TextCollect→RenderPrimitiveCollect、TextSync→TextBuild、TextRender→PrimitiveRender） | `src/ecs/systems/tick/CameraSystem.cpp:219-232`；`grep AddDependency<` 命中 4 处 |
 | `swapchain 提交系统依赖三个 RenderSystem` | `SwapchainSubmitSystem` 未声明显式依赖，靠相位 `RenderSubmit` 保证在三个 `RenderDrawSubmit` 系统之后 | `src/ecs/systems/render/frame/SwapchainSubmitSystem.cpp:14`；`grep AddDependency<` 无该文件 |
-| `RenderSystemGroup` 里「把每个已注册系统组变成一段启用 pass：`CreateDefaultLinearGraph`」 | 线性图路径删除，只有 `CreateAdaptivePhaseGraph`；`use_adaptive_phase_graph` / `SetAdaptivePhaseGraphEnabled` 一并删除（0 命中） | `src/ecs/core/render/PhaseGraph.cpp:217-262`；`src/ecs/core/Context.cpp:598-618` |
+| `RenderSystemGroup` 里「把每个已注册系统组变成一段启用 pass：`CreateDefaultLinearGraph`」 | 线性图路径删除，只有 `CreateAdaptivePhaseGraph`；`use_adaptive_phase_graph` / `SetAdaptivePhaseGraphEnabled` 一并删除（0 命中） | `src/ecs/core/render/PhaseGraph.cpp:217-262`；`src/ecs/render/vulkan/Context.cpp:598-618` |
 
 ### 13.3 描述符 / 材质绑定 → 现载体
 
 | 旧说法 | 现状 | 依据 |
 |---|---|---|
-| 「Scene UBO / Bindless 纹理两个集，首次绑一次」 | **作废（2026-09-28）**：Scene 集与 `enum class SceneBinding` 已整体退场，唯一集合 = **Bindless(0)**（`DescriptorSetTypeDef.h:9-23`）；`RenderSceneUBOSystem::ApplyResourceLayoutBindings` 已无绑定可推，只做 `SyncGlobalAddressesTable()`（`RenderSceneUBOSystem.cpp:401-410`），绑定由 `GraphicsContext::BindGlobalDescriptorSets` 做 | `inc/hgl/graph/contracts/DescriptorSetTypeDef.h:9-23`；`src/ecs/systems/render/buffer/RenderSceneUBOSystem.cpp:169-194,401-410`；`inc/hgl/scene/core/GraphicsContext.h:140` |
+| 「Scene UBO / Bindless 纹理两个集，首次绑一次」 | **作废（2026-09-28）**：Scene 集与 `enum class SceneBinding` 已整体退场，唯一集合 = **Bindless(0)**（`DescriptorSetTypeDef.h:9-23`）；`RenderSceneUBOSystem::ApplyResourceLayoutBindings` 已无绑定可推，只做 `SyncGlobalAddressesTable()`（`RenderSceneUBOSystem.cpp:401-410`），绑定由 `GraphicsContext::BindGlobalDescriptorSets` 做 | `inc/hgl/graph/contracts/DescriptorSetTypeDef.h:9-23`；`src/ecs/systems/render/buffer/RenderSceneUBOSystem.cpp:169-194,401-410`；`inc/hgl/scene/vulkan/GraphicsContext.h:140` |
 | `MaterialSSBOBufferRegistry` 的 `ActiveRowPool` 写材质行 | 现载体 = `GlobalSSBOBufferRegistry`（`pools[GlobalSSBOTypeCount]`）+ `GlobalSSBODataAccessor`；容量来自 `kGlobalSSBOConfigs`（PBRSurface 1024×32B / MeshDrawParams 16384×112B / CameraInfo 64 行）；**注**：CameraInfo 64 行 = 过渡期的「全局 8 相机 × 8 帧槽」，相机是**世界级数据**，本轮改为**世界私有 16 槽 × 8 帧槽**（该 pool 配置项、全局相机号位图与全局 8 相机上限将删，`inc/hgl/scene/module/GlobalSSBOBufferRegistry.h:288-311`，批次 C1） | `inc/hgl/scene/module/GlobalSSBOBufferRegistry.h:31-61,88`；`src/Scene/module/GlobalSSBOBufferRegistry.cpp:13-20` |
 | `MaterialTextureReferencePool`（按 definition 一池，uvec2 handle/layer） | 现为按 **(definition, layout)** 一池，行 0 预留零行，retire 走 `ReleaseDeferred`/`CollectRetired`，常量 `MaterialTextureConfigurationRetireEpochDelay = 3u` | `inc/hgl/scene/module/MaterialTextureReferencePool.h:15,40-47,102-110` |
 | `MaterialSSBODataAccessor::Write` | `GlobalSSBODataAccessor::Write(row)` → `ActiveRowLease::Write` → `ActiveRowView::WriteAs` → `ActiveRowPool::CommitRow`（按行标脏） | `inc/hgl/vk/buffer/ActiveRowLease.h:157-166`；`inc/hgl/vk/buffer/ActiveRowView.h:174-188`；`src/Vulkan/buffer/ActiveRowPool.cpp:191-203` |
@@ -672,12 +672,12 @@ Render       → 空实现（绘制由 PrimitiveRenderSystem 直读帧缓存发�
 | `camera_ubo_dirty`（相机 UBO 脏标记） | 字段不存在（0 命中）；**camera UBO 本身已于 C1-5 删除**（相机数据只存在于世界表相机行，`CameraComponent` 侧只有 `matrix_dirty` 决定是否重解算） | `inc/hgl/ecs/components/CameraComponent.h:85` |
 | `worldPosition`（RenderItem 上的世界坐标缓存） | 字段不存在（0 命中）。`RenderItem` 只有 `distanceToCamera`（排序用）；世界坐标现取现算（`transform->GetWorldPosition()`） | `inc/hgl/ecs/core/render/RenderItem.h:40-44`；`src/ecs/systems/render/collect/RenderPrimitiveCollectSystem.cpp:1431-1432` | 【A6-d T3 已删除：接管恒开 ⇒ 该 CPU 序不再参与渲染；GPU 路径序 = 批内项序（收集序）/ 批间批号，见 `doc/future/entity-rows-gpu-cull-plan.md` §9 §三、§10】
 | 材质行 `row_id` / `material_texture_*` 命名 | 材质运行期行现为 `MaterialRuntimeSlot`（`MaterialRuntimeTable`，行宽 **32 B 冻结**）+ 材质行 GPU 地址 + 纹理引用行（`MaterialData` 侧）—— `MaterialComponent` 已删 | `inc/hgl/ecs/support/material/MaterialRuntimeTable.h`；`inc/hgl/ecs/support/material/MaterialAuthoringSideTable.h` |
-| `RenderTo` / 离屏 pass 相关描述缺失 | 现有一等入口 `ECSContext::RenderTo(const TargetPassRequest&)`（+ `RenderTo(rt, clear, dt)` 便捷重载）与 `TargetPassRequest` / `RenderPassOptions` 结构；`PhaseSlice::renderTarget` 仍**未生效**（非当前 RT 只告警） | `inc/hgl/ecs/core/render/TargetPassRequest.h:31-64`；`src/ecs/core/Context.cpp:445-557`；`inc/hgl/vk/VKCommandBuffer.h:116-125`；`inc/hgl/ecs/core/render/PhaseGraph.h:38-48` |
-| `RenderFrameCache` 里 `componentCount` 与 profiler 组状态 | `RenderFrameCache`（`inc/hgl/ecs/core/Context.h:48-63`）只有 `renderItems` / `materialBatches` / `cameraInfo` / `renderableCount`；`componentCount` 与 SystemProfiler 一并删除 | `inc/hgl/ecs/core/Context.h:48-63`；全仓 0 命中 |
-| 逐系统 `[ECS] Update/Render Begin|End` 日志、`[ECS RENDER] ===== Frame Start` | 均已注释掉；现存可观测面 = 组清单日志 + 各系统自身日志（§10） | `src/ecs/core/Context.cpp:824-868`；`src/ecs/core/render/PhaseGraph.cpp:104-176` |
-| 「Object 生命周期 `OnCreate/OnUpdate/OnDestroy`」「Tick 循环含每 Entity `OnUpdate()`」 | Object 无虚生命周期钩子；`ECSContext::Tick` 只跑 tick 系统 + `InputSystem::EndFrame()`，每帧全实体 × 全组件的 `OnUpdate` 虚分发已删除 | `inc/hgl/ecs/core/entity/Object.h:54-59`；`src/ecs/core/Context.cpp:290-314` |
+| `RenderTo` / 离屏 pass 相关描述缺失 | 现有一等入口 `ECSContext::RenderTo(const TargetPassRequest&)`（+ `RenderTo(rt, clear, dt)` 便捷重载）与 `TargetPassRequest` / `RenderPassOptions` 结构；`PhaseSlice::renderTarget` 仍**未生效**（非当前 RT 只告警） | `inc/hgl/ecs/core/render/TargetPassRequest.h:31-64`；`src/ecs/render/vulkan/Context.cpp:445-557`；`inc/hgl/vk/VKCommandBuffer.h:116-125`；`inc/hgl/ecs/core/render/PhaseGraph.h:38-48` |
+| `RenderFrameCache` 里 `componentCount` 与 profiler 组状态 | `RenderFrameCache`（`inc/hgl/ecs/render/vulkan/Context.h:48-63`）只有 `renderItems` / `materialBatches` / `cameraInfo` / `renderableCount`；`componentCount` 与 SystemProfiler 一并删除 | `inc/hgl/ecs/render/vulkan/Context.h:48-63`；全仓 0 命中 |
+| 逐系统 `[ECS] Update/Render Begin|End` 日志、`[ECS RENDER] ===== Frame Start` | 均已注释掉；现存可观测面 = 组清单日志 + 各系统自身日志（§10） | `src/ecs/render/vulkan/Context.cpp:824-868`；`src/ecs/core/render/PhaseGraph.cpp:104-176` |
+| 「Object 生命周期 `OnCreate/OnUpdate/OnDestroy`」「Tick 循环含每 Entity `OnUpdate()`」 | Object 无虚生命周期钩子；`ECSContext::Tick` 只跑 tick 系统 + `InputSystem::EndFrame()`，每帧全实体 × 全组件的 `OnUpdate` 虚分发已删除 | `inc/hgl/ecs/core/entity/Object.h:54-59`；`src/ecs/render/vulkan/Context.cpp:290-314` |
 | `Context::RegisterDefaultEcsSystems`（Context 内部调用） | 改为应用框架显式调用：`src/App/Work/AppFramework.cpp:251` | `src/ecs/core/DefaultSystems.cpp:228-245` |
-| `Context 构造时预分配 1000` + `RegisterComponentQueryBase` 注册三个基类 | 1000 仍然成立（`src/ecs/core/Context.cpp:62`）；**查询基类机制已删**（0 命中）⇒ 图元枚举按 `GeometryData` 精确类型 | `src/ecs/core/Context.cpp:60-68,124-125` |
+| `Context 构造时预分配 1000` + `RegisterComponentQueryBase` 注册三个基类 | 1000 仍然成立（`src/ecs/render/vulkan/Context.cpp:62`）；**查询基类机制已删**（0 命中）⇒ 图元枚举按 `GeometryData` 精确类型 | `src/ecs/render/vulkan/Context.cpp:60-68,124-125` |
 | 组件版本机制 | **`Component` 基类与 `Component.h` 已删**（T2-c）：`version` + `change_mask` 现按承载者各一处 —— 变换在 `TransformDataStorage`（`GetVersion/GetChangeMask`，`TransformChange{Position,Rotation,Scale,Parent,WorldMatrix,Mobility}`）；组件侧各自声明（如 `TextComponent::TouchChange/ClearAllChanges`）；行头 `ComponentRow` 只有 `Entity*owner`（8 B） | `inc/hgl/ecs/support/transform/TransformDataStorage.h`；`inc/hgl/ecs/core/entity/ComponentRow.h`；`inc/hgl/ecs/components/TextComponent.h` |
 
 **未能核实（本文未改动、未确认，勿引用本文作为其结论）**：

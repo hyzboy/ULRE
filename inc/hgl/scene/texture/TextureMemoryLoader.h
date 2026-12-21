@@ -1,9 +1,9 @@
-﻿#pragma once
+#pragma once
 
 #include<hgl/scene/SceneIncludes.h>
 
 #include<hgl/scene/module/TextureManager.h>
-#include<hgl/scene/assets/TextureArrayLayout.h>
+#include<hgl/scene/vulkan/assets/TextureArrayLayout.h>
 
 #include<hgl/render/vulkan/VkFwd.h>
 

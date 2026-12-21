@@ -1,5 +1,5 @@
-﻿#include<hgl/ecs/systems/render/collect/LineStatsSystem.h>
-#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/systems/render/collect/LineStatsSystem.h>
+#include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/support/line/LineCollectSystem.h>
 #include<hgl/ecs/support/line/LineRenderSystem.h>
 #include<hgl/ecs/support/line/LineRenderPipeline.h>

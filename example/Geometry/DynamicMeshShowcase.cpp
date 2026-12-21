@@ -5,7 +5,7 @@
 //   2) 自动/手动调整列数：顶点与索引容量增长、缩小均产生独立 GPU 版本；
 //   3) R 键移除并重建旋转探针网格：RemoveMesh 后旧版本延迟退休、参数行复用；
 //   4) HUD 显示 revision / live_versions / pending_retirement / owned_rows 等生命周期指标。
-#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/components/CameraComponent.h>
 #include<hgl/ecs/components/CameraControlMode.h>

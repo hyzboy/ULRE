@@ -23,7 +23,7 @@
 #include <hgl/render/vulkan/VKSubmissionToken.h>
 #include <hgl/render/vulkan/VKSubmissionTracker.h>
 #include <hgl/render/vulkan/CommandBuffer.h>
-#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/vulkan/GraphicsContext.h>
 #include <hgl/scene/module/GeometryManager.h>
 #include <hgl/scene/geo/GeometryBufferPool.h>
 #include <hgl/scene/geo/VKGeometryData.h>

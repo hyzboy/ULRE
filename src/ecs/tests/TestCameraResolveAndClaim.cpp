@@ -1,4 +1,4 @@
-﻿// TestCameraResolveAndClaim.cpp —— §3-⑥ 判据：相机"纯读（Resolve）"与"认领（Ensure）"必须分离
+// TestCameraResolveAndClaim.cpp —— §3-⑥ 判据：相机"纯读（Resolve）"与"认领（Ensure）"必须分离
 //
 // 争议背景（§3-⑥）：`GetActiveCameraComponent()` 名像 Getter，实际会**认领 0 号槽 / 在空世界
 // 凭空生成常驻 fallback 相机** ⇒ 只读意图（gizmo 朝向 / 拾取射线 / 诊断）读一次就改了世界。
@@ -7,7 +7,7 @@
 //   段 1 = 空世界纯读后 `GetDefaultCamera()==nullptr` 且相机数 0（老行为：纯读会造出 fallback）
 //   段 2 = 有相机世界的纯读**不得**认领（`GetDefaultCamera()` 仍为空；老行为：读取即升格）
 //   段 3 = 认领版仍保留"渲染必须有一个相机"的兜底契约（fallback + 0 号槽）
-#include <hgl/ecs/core/Context.h>
+#include <hgl/ecs/render/vulkan/Context.h>
 #include <hgl/ecs/components/CameraComponent.h>
 #include <hgl/ecs/support/storage/CameraInfoStorage.h>
 #include <hgl/ecs/systems/tick/CameraSystem.h>

@@ -22,7 +22,7 @@
 #include <hgl/render/vulkan/Instance.h>
 #include <hgl/render/vulkan/DeviceCreator.h>
 #include <hgl/render/vulkan/Device.h>
-#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/vulkan/GraphicsContext.h>
 #include <hgl/scene/module/BufferManager.h>
 #include <hgl/scene/geo/VKGeometryData.h>
 #include <hgl/scene/geo/detail/GeometryDataLifecycleAccess.h>

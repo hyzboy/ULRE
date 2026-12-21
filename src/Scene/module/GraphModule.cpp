@@ -1,5 +1,5 @@
-﻿#include<hgl/scene/module/GraphModule.h>
-#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/module/GraphModule.h>
+#include<hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/render/vulkan/Device.h>
 
 #include<hgl/mtl/MtlIncludes.h>

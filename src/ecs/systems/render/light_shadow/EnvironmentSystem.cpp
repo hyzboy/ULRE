@@ -1,18 +1,18 @@
-﻿#include<hgl/ecs/systems/render/light_shadow/EnvironmentSystem.h>
+#include<hgl/ecs/systems/render/light_shadow/EnvironmentSystem.h>
 #include<hgl/ecs/systems/render/light_shadow/LightSystem.h>
-#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/components/GeometryData.h>
 #include<hgl/ecs/support/transform/TransformAccessor.h>
 #include<hgl/scene/render/RenderContext.h>
-#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/scene/module/EnvironmentManager.h>
 #include<hgl/scene/module/TextureManager.h>
 #include <hgl/scene/module/TextureMipStreamer.h>
 #include<hgl/scene/assets/TextureURI.h>
-#include<hgl/scene/assets/TextureAsset.h>
-#include<hgl/scene/assets/GeometryAsset.h>
-#include<hgl/scene/assets/GeometryAssetRegistry.h>
+#include<hgl/scene/vulkan/assets/TextureAsset.h>
+#include<hgl/scene/vulkan/assets/GeometryAsset.h>
+#include<hgl/scene/vulkan/assets/GeometryAssetRegistry.h>
 #include<hgl/scene/geo/GeometryVertexFormat.h>
 #include<hgl/mtl/MaterialTextureProjection.h>
 #include<hgl/mtl/ScenePassProfileResolver.h>

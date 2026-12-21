@@ -42,14 +42,14 @@ stage B 的六件事里：**Transform 一类已行存储化（T8 完成）**，�
 （2026-10-11：`BoundingBoxAccessor` 现 **16 B** —— 冗余 `context` 与 `GetContext()` 已删，批 1.2 A4；两个基础访问器现已同范式。）
 
 **差距**：其余类型仍走**裸指针**世界入口，且注释自己写明"stage B 会换成值类型句柄"：
-- `MaterialData* GetMaterialData` / `GetOrCreateMaterialData`（`inc/hgl/ecs/core/Context.h:553-556`、`:560-561`）
+- `MaterialData* GetMaterialData` / `GetOrCreateMaterialData`（`inc/hgl/ecs/render/vulkan/Context.h:553-556`、`:560-561`）
 - `GeometryData* GetGeometryData` / `GetOrCreateGeometryData`（`Context.h:566-569`、`:573-574`）
 - `ShadowProxy* GetShadowProxy`（`Context.h:580-583`）
 - 相机（A7c 新增）：`CameraComponent* GetCameraByEntity` / `GetOrCreateCamera`（`Context.h:461-464`、`:471-472`）
 - 材质运行期 slot：`MaterialRuntimeSlot& GetOrCreateMaterialRuntimeSlot` / `MaterialRuntimeSlot* GetMaterialRuntimeSlot`（`Context.h:662-682`）
 
 **句柄形态（A7c-2 起）**：上列每个访问器都有**两种句柄重载**——`EntityID` 版（只持有 ID 的引擎内部代码）与 `Entity*` / `const Entity*` 版（手里已有实体的作者/系统代码）。两者是**不同的句柄、不是兼容层**：
-- 实现体抽成接收 `Entity*` 的**核心**：`ComponentOfEntity<T>(Entity*)` / `GetOrAddComponentOfEntity<T>(Entity*, Args&&...)`（`src/ecs/core/Context.cpp:1625`、`:1631`、`:1637`）；
+- 实现体抽成接收 `Entity*` 的**核心**：`ComponentOfEntity<T>(Entity*)` / `GetOrAddComponentOfEntity<T>(Entity*, Args&&...)`（`src/ecs/render/vulkan/Context.cpp:1625`、`:1631`、`:1637`）；
 - `EntityID` 版只做一次 `GetEntity(owner)` 后转调（**每个重载恰好一次**，全文件 `GetEntity(owner)` 计 11 处）；
 - 指针版**直通核心、零查询**（`GetEntity` 在指针路径上为 0 处）。
 
@@ -196,9 +196,9 @@ stage B 的六件事里：**Transform 一类已行存储化（T8 完成）**，�
 ### 2.4 `system_group_component_counts`（按组**字符串**计数，键域 3 个）—— ✅ **已闭合（A2，2026-10-02）**
 
 - 声明：`std::unordered_map<std::string, uint32_t> system_group_component_counts`
-  （`inc/hgl/ecs/core/Context.h:105`）。
+  （`inc/hgl/ecs/render/vulkan/Context.h:105`）。
 - 写者（唯一两条）：`RegisterComponentInstance` 取 `comp->GetSystemGroupName()` 字符串 → 计数 +1 →
-  `EnsureSystemGroupSystems` + 组启用（`src/ecs/core/Context.cpp:1750-1759`，计数行 `:1755`）；
+  `EnsureSystemGroupSystems` + 组启用（`src/ecs/render/vulkan/Context.cpp:1750-1759`，计数行 `:1755`）；
   `UnregisterComponentInstance` → 计数 -1 → 归零则关组（`:1781-1793`，查找行 `:1783`）。
   `clear()` 在 `:264`、`:307`。
 - **键域实测就是 3 个字符串**：`"Primitive"`（`inc/hgl/ecs/components/GeometryData.h:76`）、

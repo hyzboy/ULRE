@@ -1,11 +1,11 @@
-﻿#include"VKTextureLoader.h"
+#include"VKTextureLoader.h"
 #include<hgl/io/FileInputStream.h>
 #include<hgl/io/MemoryInputStream.h>
 #include<hgl/render/vulkan/VKTexture.h>
 #include<hgl/render/vulkan/Format.h>
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/scene/texture/TextureMemoryLoader.h>
-#include<hgl/scene/assets/TextureArrayLayout.h>
+#include<hgl/scene/vulkan/assets/TextureArrayLayout.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>
 

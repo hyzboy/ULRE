@@ -4,7 +4,7 @@
 
 #include<hgl/mtl/MtlIncludes.h>
 #include <hgl/type/String.h>
-#include <hgl/scene/assets/PrimitiveAsset.h>
+#include <hgl/scene/vulkan/assets/PrimitiveAsset.h>
 #include <hgl/scene/mesh/StaticMesh.h>
 #include <hgl/scene/ssbo/GlobalSSBOTypes.h>
 #include <hgl/asset/AssetID.h>

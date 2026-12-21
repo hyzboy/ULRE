@@ -27,8 +27,8 @@
 #include <hgl/app/WorkManager.h>
 #include <hgl/app/AppExit.h>
 
-#include <hgl/scene/assets/PrimitiveAsset.h>
-#include <hgl/scene/assets/GeometryAssetRegistry.h>
+#include <hgl/scene/vulkan/assets/PrimitiveAsset.h>
+#include <hgl/scene/vulkan/assets/GeometryAssetRegistry.h>
 #include <hgl/scene/geo/GeometryCreater.h>
 #include <hgl/scene/geo/InlineGeometry.h>
 #include <hgl/scene/module/GeometryManager.h>
@@ -37,13 +37,13 @@
 #include <hgl/scene/ssbo/GlobalSSBOTypes.h>
 #include <hgl/scene/ssbo/MaterialDataRows.h>
 #include <hgl/scene/assets/EnvironmentAsset.h>
-#include <hgl/scene/assets/EnvironmentAssetRegistry.h>
+#include <hgl/scene/vulkan/assets/EnvironmentAssetRegistry.h>
 #include <hgl/math/geometry/Ray.h>
 #include <hgl/render/vulkan/buffer/VertexAttribBuffer.h>
 #include <hgl/mtl/MaterialRecipe.h>
 #include <hgl/mtl/MaterialResolver.h>
 
-#include <hgl/ecs/core/Context.h>
+#include <hgl/ecs/render/vulkan/Context.h>
 #include <hgl/ecs/core/entity/Entity.h>
 #include <hgl/ecs/components/GeometryData.h>
 #include <hgl/ecs/support/material/MaterialAuthoringSideTable.h>

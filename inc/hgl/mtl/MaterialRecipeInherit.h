@@ -49,7 +49,7 @@
  * 知道「现在有哪些配方、哪些还没解析完」的层。
  */
 
-#include <hgl/scene/assets/MaterialRecipeSpec.h>
+#include <hgl/scene/vulkan/assets/MaterialRecipeSpec.h>
 #include <hgl/type/String.h>
 
 namespace hgl::mtl

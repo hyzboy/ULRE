@@ -10,9 +10,9 @@
 #include <cstddef>
 
 #include <hgl/asset/AssetObject.h>
-#include <hgl/scene/assets/PrimitiveAssetSpec.h>
+#include <hgl/scene/vulkan/assets/PrimitiveAssetSpec.h>
 #include <hgl/render/contracts/PrimitiveType.h>
-#include <hgl/scene/assets/PrimitiveAssetSpec.h>
+#include <hgl/scene/vulkan/assets/PrimitiveAssetSpec.h>
 
 namespace hgl::asset::generated
 {

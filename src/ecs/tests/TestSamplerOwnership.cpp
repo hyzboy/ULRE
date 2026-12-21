@@ -343,7 +343,7 @@ int main(int, char **)
     AnsiString bindless_hdr;
     AnsiString bindless_cpp;
 
-    if (!ReadSource(OS_TEXT("src/Scene/render/GraphicsContext.cpp"), ctx))
+    if (!ReadSource(OS_TEXT("src/Scene/vulkan/GraphicsContext.cpp"), ctx))
         GLogError(u8"TestSamplerOwnership: 读取 GraphicsContext.cpp 失败");
     if (!ReadSource(OS_TEXT("inc/hgl/render/vulkan/VKBindlessTextureManager.h"), bindless_hdr))
         GLogError(u8"TestSamplerOwnership: 读取 VKBindlessTextureManager.h 失败");

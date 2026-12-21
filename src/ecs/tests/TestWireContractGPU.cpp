@@ -39,7 +39,7 @@
 #include <hgl/render/vulkan/buffer/Buffer.h>
 #include <hgl/render/vulkan/buffer/DeviceMemory.h>
 
-#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/vulkan/GraphicsContext.h>
 #include <hgl/core/AssetAdmissionGate.h>
 #include <hgl/scene/module/GlobalSSBOBufferRegistry.h>
 #include <hgl/scene/ssbo/SSBOTypes.h>

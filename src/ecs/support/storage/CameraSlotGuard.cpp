@@ -1,5 +1,5 @@
 #include<hgl/ecs/support/storage/CameraSlotGuard.h>
-#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/support/storage/CameraInfoStorage.h>
 #include<hgl/ecs/components/CameraComponent.h>
 #include<hgl/log/Log.h>

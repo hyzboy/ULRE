@@ -1,15 +1,15 @@
 #include <hgl/common/RenderOptions.h>
 #include <hgl/ecs/support/material/ModelTemplateBuilder.h>
-#include <hgl/ecs/core/Context.h>
+#include <hgl/ecs/render/vulkan/Context.h>
 #include <hgl/ecs/core/entity/Entity.h>
 #include <hgl/ecs/components/GPUModelRefComponent.h>
-#include <hgl/scene/assets/ModelTemplateManager.h>
-#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/vulkan/assets/ModelTemplateManager.h>
+#include <hgl/scene/vulkan/GraphicsContext.h>
 #include <hgl/scene/module/GlobalSSBOBufferRegistry.h>
 #include <hgl/scene/ssbo/ModelTemplateRows.h>
 #include <hgl/scene/geo/VKGeometry.h>
 #include <hgl/scene/geo/GeometryVertexFormat.h>
-#include <hgl/scene/assets/PrimitiveAsset.h>
+#include <hgl/scene/vulkan/assets/PrimitiveAsset.h>
 #include <hgl/math/geometry/AABB.h>
 #include <hgl/math/geometry/BoundingVolumes.h>
 #include<hgl/log/Log.h>
@@ -734,7 +734,7 @@ namespace hgl::ecs
         // owner 必须与 CollectRetiredTemplates 的回收域取同一个表达式：
         // 这里用 GetWorldIdentity() 而不是裸 context —— 今天二者相等只因为
         // ECSContext 构造 render_data 时把 this 当世界身份传了进去
-        // （src/ecs/core/Context.cpp）。写成同源表达式后，身份口径若被改动，
+        // （src/ecs/render/vulkan/Context.cpp）。写成同源表达式后，身份口径若被改动，
         // 退休与回收会一起漂移，不会静默留下无人清扫的域（= 永久 pin）。
         if (!scene::ModelTemplateManager::RetireModelTemplate(
                 registry, template_id,

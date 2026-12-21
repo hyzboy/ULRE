@@ -2,7 +2,7 @@
 #include <hgl/ecs/support/render/ShadowPassUse.h>
 #include <hgl/ecs/core/render/RenderItem.h>
 #include <hgl/ecs/core/render/MaterialBatch.h>
-#include <hgl/ecs/core/Context.h>
+#include <hgl/ecs/render/vulkan/Context.h>
 #include <hgl/ecs/systems/render/frame/RenderSystemCore.h>
 #include <hgl/ecs/systems/render/frame/RenderTargetSystem.h>
 #include <hgl/ecs/systems/render/buffer/RenderSceneUBOSystem.h>
@@ -40,7 +40,7 @@
 #include <hgl/render/vulkan/VKSyncTrace.h>
 #endif
 #include <hgl/scene/render/RenderContext.h>
-#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/vulkan/GraphicsContext.h>
 #include <hgl/scene/module/GraphModuleManager.h>
 #include <hgl/scene/module/TextureManager.h>
 #include <hgl/scene/module/GeometryManager.h>

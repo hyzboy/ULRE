@@ -1,7 +1,7 @@
 // TestTextureArrayProductionGPU.cpp
 // 普通纹理数组生产上传链的故障注入台架：真实 GraphicsContext、TextureManager、
 // 共享 Texture2DArray 与 GpuUploadQueue。后续失败/取消/迟到结算用例在同一夹具上扩展。
-#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/vulkan/GraphicsContext.h>
 #include <hgl/scene/module/GpuUploadQueue.h>
 #include <hgl/scene/module/GpuUploadTask.h>
 #include <hgl/scene/module/TextureManager.h>
@@ -12,7 +12,7 @@
 #include <hgl/scene/assets/TextureArraySpec.h>
 #include <hgl/scene/texture/TextureLoader.h>
 #include <hgl/ecs/support/material/MaterialAuthoringSideTable.h>
-#include <hgl/ecs/core/Context.h>
+#include <hgl/ecs/render/vulkan/Context.h>
 #include <hgl/ecs/systems/render/streaming/TextureStreamingSystem.h>
 #include <hgl/filesystem/FileSystem.h>
 #include <hgl/render/vulkan/VKSubmissionFaults.h>

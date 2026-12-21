@@ -2,8 +2,8 @@
 // Synthetic valid textures feed legacy, full partition, secondary-layer,
 // malformed-texel, partial-handle and equal-depth cases through EvalCascadePCF.
 #include <hgl/app/AppFramework.h>
-#include <hgl/ecs/core/Context.h>
-#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/ecs/render/vulkan/Context.h>
+#include <hgl/scene/vulkan/GraphicsContext.h>
 #include <hgl/scene/module/TextureManager.h>
 #include <hgl/scene/ubo/ShadowInfo.h>
 #include <hgl/scene/ubo/WorldAddresses.h>

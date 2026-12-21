@@ -9,13 +9,13 @@
 #include<hgl/render/vulkan/Device.h>
 #include<hgl/color/Color.h>
 #include<hgl/scene/geo/InlineGeometry.h>
-#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/scene/module/ShaderProgramManager.h>
 #include<hgl/scene/module/BufferManager.h>
 #include<hgl/scene/module/GeometryManager.h>
 #include<hgl/scene/module/SSBOBufferRegistry.h>
 #include<hgl/scene/module/GlobalSSBOBufferRegistry.h>
-#include<hgl/scene/assets/PrimitiveAsset.h>
+#include<hgl/scene/vulkan/assets/PrimitiveAsset.h>
 #include"GizmoResource.h"
 
 #include<hgl/mtl/MtlIncludes.h>

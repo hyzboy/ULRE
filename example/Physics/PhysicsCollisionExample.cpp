@@ -8,7 +8,7 @@
 #include "../Shared/AssetProbe.h"
 
 #include <hgl/scene/mesh/CollisionAsset.h>
-#include <hgl/ecs/core/Context.h>
+#include <hgl/ecs/render/vulkan/Context.h>
 #include <hgl/ecs/core/entity/Entity.h>
 #include <hgl/ecs/support/transform/TransformAccessor.h>
 #include <hgl/ecs/components/ModelCollisionProxyComponent.h>

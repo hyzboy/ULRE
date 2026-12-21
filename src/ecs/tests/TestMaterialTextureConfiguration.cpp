@@ -1,5 +1,5 @@
 #include <hgl/scene/assets/MaterialTextureConfigurationFile.h>
-#include <hgl/scene/assets/TextureAsset.h>
+#include <hgl/scene/vulkan/assets/TextureAsset.h>
 #include <hgl/scene/assets/TextureURI.h>
 #include <hgl/scene/module/TextureManager.h>
 #include <hgl/ecs/support/material/MaterialAuthoringSideTable.h>

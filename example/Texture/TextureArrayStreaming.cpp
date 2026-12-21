@@ -15,14 +15,14 @@
 
 #include<hgl/app/WorkManager.h>
 #include<hgl/asset/LoadedFileManager.h>
-#include<hgl/scene/assets/PrimitiveAsset.h>
+#include<hgl/scene/vulkan/assets/PrimitiveAsset.h>
 #include<hgl/scene/geo/GeometryCreater.h>
 #include<hgl/filesystem/Filename.h>
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/scene/module/TextureLoadCommitter.h>
 #include<hgl/scene/module/GeometryManager.h>
 #include<hgl/scene/module/BufferManager.h>
-#include<hgl/scene/assets/TextureAsset.h>
+#include<hgl/scene/vulkan/assets/TextureAsset.h>
 #include<hgl/scene/assets/AssetSourceMount.h>
 #include<hgl/scene/assets/TextureURI.h>
 #include<hgl/mtl/MaterialResolver.h>
@@ -31,7 +31,7 @@
 #include<hgl/log/Log.h>
 
 // ECS headers
-#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/support/transform/TransformAccessor.h>
 #include<hgl/ecs/components/GeometryData.h>

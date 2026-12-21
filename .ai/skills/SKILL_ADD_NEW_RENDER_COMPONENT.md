@@ -97,7 +97,7 @@ namespace hgl::ecs {
 ```cpp
 // src/ecs/systems/render/<phase>/MyElementRenderSystem.cpp
 #include<hgl/ecs/systems/render/<phase>/MyElementRenderSystem.h>
-#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/components/MyElementComponent.h>
 
 namespace hgl::ecs {

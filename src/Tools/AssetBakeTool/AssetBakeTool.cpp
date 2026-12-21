@@ -6,7 +6,7 @@
 #include <hgl/asset/generated/MaterialRecipeSerialize.gen.h>
 #include <hgl/asset/generated/TextureArraySerialize.gen.h>
 #include <hgl/scene/assets/TextureArraySpec.h>
-#include <hgl/scene/assets/TextureArrayLayout.h>
+#include <hgl/scene/vulkan/assets/TextureArrayLayout.h>
 #include <hgl/scene/impostor/ImpostorAsset.h>
 #include <hgl/scene/impostor/ImpostorAssetData.h>
 #include <hgl/asset/generated/ImpostorAssetSerialize.gen.h>
@@ -20,7 +20,7 @@
 #include <hgl/mtl/MaterialDataBlockFlat.h>
 #include <hgl/mtl/MaterialRecipeFile.h>
 #include <hgl/scene/assets/MaterialDataBlockSpec.h>
-#include <hgl/scene/assets/PackSummaryFormat.h>
+#include <hgl/scene/vulkan/assets/PackSummaryFormat.h>
 #include <hgl/scene/texture/TextureLoader.h>
 #include <hgl/time/Time.h>
 #include <hgl/scene/mesh/ModelPackFormat.h>

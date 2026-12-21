@@ -1,6 +1,6 @@
 #include<hgl/scene/impostor/ImpostorExport.h>
 
-#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/render/vulkan/Device.h>
 #include<hgl/render/vulkan/CommandBuffer.h>
 #include<hgl/render/vulkan/VKTexture.h>

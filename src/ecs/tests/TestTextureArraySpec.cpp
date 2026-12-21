@@ -16,7 +16,7 @@
 #include <hgl/scene/assets/AssetSourceMount.h>
 #include <hgl/scene/assets/TextureArraySpec.h>
 #include <hgl/scene/assets/TextureArrayAssetData.h>
-#include <hgl/scene/assets/TextureArrayLayout.h>
+#include <hgl/scene/vulkan/assets/TextureArrayLayout.h>
 #include <hgl/scene/texture/TextureLoader.h>
 #include <hgl/asset/generated/TextureArraySerialize.gen.h>
 #include <hgl/asset/AssetURI.h>

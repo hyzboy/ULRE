@@ -53,7 +53,7 @@
 在动手前，需清楚当前 T1~T8 模板原型无法渲染真实多材质模型的 **5 处精确卡点**：
 
 ### 卡点 1：`ModelPartRow` 缺纹理配置行号与批次分流键，且 `material_id` 被写死为 0
-- **文件**：`inc/hgl/scene/ssbo/ModelTemplateRows.h:169-192`、`src/Scene/assets/ModelTemplateManager.cpp:150-151`、`ShaderLibrary/module/descriptor/ecs/entity_gpu_cull.glsl:570-585`
+- **文件**：`inc/hgl/scene/ssbo/ModelTemplateRows.h:169-192`、`src/Scene/vulkan/assets/ModelTemplateManager.cpp:150-151`、`ShaderLibrary/module/descriptor/ecs/entity_gpu_cull.glsl:570-585`
 - **现状**：
   - `ModelPartRow`（128B）仅有 `geometry_id`（@96）、`material_id`（@100）、`part_flags`（@104）、`bucket_slot`（@108），末尾 `uint32_t _pad0[4]`（@112..127，共 16B）闲置。
   - `ModelTemplateManager::RegisterModelTemplate` 第 150 行硬编码 `row.material_id = 0u;`。
@@ -307,7 +307,7 @@ bool BuildMultiMaterialModelTemplate(
 - **修改文件**：
   - `inc/hgl/scene/ssbo/ModelTemplateRows.h`：`ModelPartRow` 增加 `texture_id`（@112）、`shading_group`（@116）、`kModelPartFlagHasMaterial`；`ModelTemplateRow` 将 `_pad0[0]` 具名为 `shading_group_count = 1`（@44）；补齐全部 `static_assert`。
   - `inc/hgl/scene/ubo/ModelExpansionArena.h`：将 `reserved3` 具名为 `group_bucket_base_addr`（@40），保持 48B 大小不变。
-  - `src/Scene/assets/ModelTemplateManager.cpp`：`RegisterModelTemplate` 默认填 `trow.shading_group_count = 1u`、`row.shading_group = 0u`、`row.texture_id = 0u`；`SetModelTemplateProxies` 在合并代理时同步取本体与代理 `local_bound` 的并集包围盒。
+  - `src/Scene/vulkan/assets/ModelTemplateManager.cpp`：`RegisterModelTemplate` 默认填 `trow.shading_group_count = 1u`、`row.shading_group = 0u`、`row.texture_id = 0u`；`SetModelTemplateProxies` 在合并代理时同步取本体与代理 `local_bound` 的并集包围盒。
   - 运行 `BufferGen` 工具更新 `ShaderLibrary/module/descriptor/ssbo/model_template_row.glsl`、`model_part_row.glsl`、`model_expansion_arena.glsl`。
   - `src/ecs/tests/TestGPUModelTemplate.cpp`：新增新字段偏移、默认值及代理并集包围盒断言。
 - **验收命令**：
@@ -353,7 +353,7 @@ bool BuildMultiMaterialModelTemplate(
 ### Step 1.4：落地世界级 `ModelTemplateMaterialTable` 与多材质 / 跨批次模板装配器
 - **新增 / 修改文件**：
   - 新增 `inc/hgl/ecs/support/material/ModelTemplateMaterialTable.h`（及 `.cpp`，严格使用 HGL 容器与日志宏）：管理 `template_id → TemplateRenderBinding` 生命周期与 `MaterialRuntimeRow` 引用计数。
-  - `inc/hgl/ecs/core/Context.h` / `Context.cpp`：持有 `ModelTemplateMaterialTable`，析构/清理时有序释放引用。
+  - `inc/hgl/ecs/render/vulkan/Context.h` / `Context.cpp`：持有 `ModelTemplateMaterialTable`，析构/清理时有序释放引用。
   - 新增高层打包接口（如 `inc/hgl/ecs/support/material/BuildModelTemplate.h` + `.cpp`）：输入 `(ECSContext*, GeometryVertexFormat, PrimitiveAsset[], StaticMeshNode[], SelfContainedModelMaterials)`，自动物化各材质 `MaterialRuntimeRow`、划分 `shading_group`、填充 `ModelPartRow { geometry_id, material_id, texture_id, shading_group, bucket_slot, part_flags }` 并注册进 `ModelTemplateManager` 与 `ModelTemplateMaterialTable`。
   - `src/ecs/systems/render/collect/RenderPrimitiveCollectSystem.cpp`：
     - 对纯模板实体（仅 `Transform + GPUModelRefComponent`，无 `GeometryData`、无 `MaterialData`），按 `TemplateRenderBinding::groups` 将载体项分别投入各自对应的 `MaterialBatch`（主帧 Pass 与阴影 Pass 各自路由），并适配 `MainFrameTopologySnapshot` 快照记录。

@@ -1,14 +1,14 @@
 #include <hgl/app/WorkManager.h>
 #include "../Shared/ExampleBoundedRun.h"
-#include <hgl/scene/core/GraphicsContext.h>
-#include <hgl/scene/assets/LevelAssetRegistry.h>
+#include <hgl/scene/vulkan/GraphicsContext.h>
+#include <hgl/scene/vulkan/assets/LevelAssetRegistry.h>
 #include <hgl/world/assembly/LevelLoader.h>
 #include <hgl/scene/geo/GeometryCreater.h>
 #include <hgl/scene/module/BufferManager.h>
 #include <hgl/scene/module/GeometryManager.h>
 #include <hgl/type/Smart.h>
 #include <hgl/scene/geo/GeometryBufferPool.h>
-#include <hgl/ecs/core/Context.h>
+#include <hgl/ecs/render/vulkan/Context.h>
 using namespace hgl::app;
 using namespace hgl::render;
 #include <hgl/render/vulkan/VkFwd.h>

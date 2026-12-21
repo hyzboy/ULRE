@@ -1,13 +1,13 @@
 // Octa Mip 流送展示：2D 存储链保持 Octa 投影身份，固定分配 128，低清 32 首显后细化到 128。
 #include <hgl/app/WorkManager.h>
 #include "../Shared/ExampleAppBase.h"
-#include <hgl/scene/assets/PrimitiveAsset.h>
-#include <hgl/scene/assets/TextureAsset.h>
+#include <hgl/scene/vulkan/assets/PrimitiveAsset.h>
+#include <hgl/scene/vulkan/assets/TextureAsset.h>
 #include <hgl/scene/geo/GeometryCreater.h>
 #include <hgl/scene/module/TextureManager.h>
 #include <hgl/scene/module/TextureMipStreamer.h>
 #include <hgl/mtl/MaterialResolver.h>
-#include <hgl/ecs/core/Context.h>
+#include <hgl/ecs/render/vulkan/Context.h>
 #include <hgl/ecs/core/entity/Entity.h>
 #include <hgl/ecs/support/transform/TransformAccessor.h>
 #include <hgl/ecs/components/GeometryData.h>

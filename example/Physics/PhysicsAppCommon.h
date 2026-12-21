@@ -16,8 +16,8 @@
 
 #include <hgl/app/WorkObject.h>
 #include <hgl/scene/geo/GeometryBufferPool.h>
-#include <hgl/scene/assets/PrimitiveAsset.h>
-#include <hgl/scene/assets/GeometryAssetRegistry.h>
+#include <hgl/scene/vulkan/assets/PrimitiveAsset.h>
+#include <hgl/scene/vulkan/assets/GeometryAssetRegistry.h>
 #include <hgl/scene/geo/GeometryCreater.h>
 #include <hgl/scene/module/BufferManager.h>
 #include <hgl/scene/module/GeometryManager.h>
@@ -26,7 +26,7 @@
 #include <hgl/math/geometry/Ray.h>
 #include <hgl/log/Log.h>
 
-#include <hgl/ecs/core/Context.h>
+#include <hgl/ecs/render/vulkan/Context.h>
 #include <hgl/ecs/core/entity/Entity.h>
 #include <hgl/ecs/support/transform/TransformAccessor.h>
 #include <hgl/ecs/components/GeometryData.h>

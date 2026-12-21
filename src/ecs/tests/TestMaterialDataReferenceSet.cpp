@@ -1,7 +1,7 @@
 #include <hgl/scene/assets/MaterialDataReferenceSetFile.h>
 #include <hgl/scene/assets/MaterialDataReferenceSetResolve.h>
 #include <hgl/scene/assets/MaterialTextureConfigurationFile.h>
-#include <hgl/scene/assets/MaterialDataBlockRegistry.h>
+#include <hgl/scene/vulkan/assets/MaterialDataBlockRegistry.h>
 #include <hgl/scene/assets/AssetSourceMount.h>
 #include <hgl/asset/AssetID.h>
 #include <hgl/asset/AssetSource.h>

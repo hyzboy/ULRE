@@ -1,6 +1,6 @@
 #include<hgl/app/WorkManager.h>
 #include<hgl/scene/geo/GeometryBufferPool.h>
-#include<hgl/scene/assets/PrimitiveAsset.h>
+#include<hgl/scene/vulkan/assets/PrimitiveAsset.h>
 #include<hgl/scene/geo/InlineGeometry.h>
 #include<hgl/scene/geo/LoadGeometry.h>
 #include<hgl/scene/geo/GeometryVertexFormat.h>
@@ -22,7 +22,7 @@
 #include<hgl/render/vulkan/VKTextureReadback.h>
 
 // ECS headers
-#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/support/transform/TransformAccessor.h>
 #include<hgl/ecs/components/GeometryData.h>
@@ -37,7 +37,7 @@
 
 #include<memory>
 #include "../../Shared/ExampleAppBase.h"
-#include <hgl/scene/assets/GeometryAssetRegistry.h>
+#include <hgl/scene/vulkan/assets/GeometryAssetRegistry.h>
 using namespace hgl::app;
 using namespace hgl::render;
 using namespace hgl::render::vulkan;

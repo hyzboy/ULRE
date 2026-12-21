@@ -1,5 +1,5 @@
 #include <hgl/ecs/core/render/TargetPassRequest.h>
-#include <hgl/ecs/core/Context.h>
+#include <hgl/ecs/render/vulkan/Context.h>
 #include <hgl/ecs/core/entity/Entity.h>
 #include <hgl/ecs/core/render/ScenePipelineMode.h>
 #include <hgl/ecs/support/transform/TransformAccessor.h>
@@ -3923,10 +3923,10 @@ int main(int argc, char** argv)
             { "WorldGPUResources.h", OS_TEXT("inc/hgl/ecs/support/render/WorldGPUResources.h"),
               "::hgl::render::vulkan::StructView<scene::WorldAddresses> *world_addresses_table",
               "世界地址表不再是每世界一张（共表 ⇒ 两世界的地址互相覆盖）" },
-            { "Context.h", OS_TEXT("inc/hgl/ecs/core/Context.h"),
+            { "Context.h", OS_TEXT("inc/hgl/ecs/render/vulkan/Context.h"),
               "WorldRenderData render_data;",
               "渲染数据必须按世界拥有" },
-            { "Context.h", OS_TEXT("inc/hgl/ecs/core/Context.h"),
+            { "Context.h", OS_TEXT("inc/hgl/ecs/render/vulkan/Context.h"),
               "WorldGPUResources gpu_resources;",
               "GPU 世界资源必须按世界拥有" },
             // ② 世界表写入端：地址只取本世界存储 + 按帧槽轮转
@@ -3964,11 +3964,11 @@ int main(int argc, char** argv)
               "世界私有相机行地址出现在设备级全局表（多世界共用一份 ⇒ 同帧互相覆写）",
               true },
             // ── 2026-10-14（#3 结案）：两级 4-ID 表族整族删除 ⇒ **禁复活**（结构 / 地址 / 取数口 / 类型都不许回来）──
-            { "Context.h", OS_TEXT("inc/hgl/ecs/core/Context.h"),
+            { "Context.h", OS_TEXT("inc/hgl/ecs/render/vulkan/Context.h"),
               "RenderItemDataStorage",
               "4-ID 池表已整族删除（复活 = 重蹈双轨失步；4-ID 唯一真源 = 实体 4-ID 表）",
               true },
-            { "Context.h", OS_TEXT("inc/hgl/ecs/core/Context.h"),
+            { "Context.h", OS_TEXT("inc/hgl/ecs/render/vulkan/Context.h"),
               "DrawItemIDStorage",
               "二级绘制索引表已整族删除（同上）",
               true },
@@ -4443,7 +4443,7 @@ int main(int argc, char** argv)
             { "WorldRenderData.h", OS_TEXT("inc/hgl/ecs/support/render/WorldRenderData.h"),
               "bool EnsureCameraSlot(CameraComponent *camera, bool is_default = false);",
               "认领槽的入口从世界挪走了（槽的唯一写者必须是世界）" },
-            { "Context.h", OS_TEXT("inc/hgl/ecs/core/Context.h"),
+            { "Context.h", OS_TEXT("inc/hgl/ecs/render/vulkan/Context.h"),
               "std::weak_ptr<CameraComponent> default_camera;",
               "默认相机又出现第二份记账（真值只在相机表 slot_owners[0]）",
               true },
@@ -4502,15 +4502,15 @@ int main(int argc, char** argv)
               "void Detach();",
               "guard 又回到「世界销毁时通知」的注册表方案（在从未 Initialize 的世界里是悬垂指针）",
               true },
-            { "Context.h", OS_TEXT("inc/hgl/ecs/core/Context.h"),
+            { "Context.h", OS_TEXT("inc/hgl/ecs/render/vulkan/Context.h"),
               "GetCameraInfoStorageWeak",
               "世界不再提供相机行池的弱引用（槽拥有者只能存裸指针）",
               true },
-            { "Context.cpp", OS_TEXT("src/ecs/core/Context.cpp"),
+            { "Context.cpp", OS_TEXT("src/ecs/render/vulkan/Context.cpp"),
               "DetachCameraSlotReleasers",
               "又出现了「世界销毁时摘挂钩」的注册表方案（世界从未 Initialize 时走不到）",
               true },
-            { "Context.h", OS_TEXT("inc/hgl/ecs/core/Context.h"),
+            { "Context.h", OS_TEXT("inc/hgl/ecs/render/vulkan/Context.h"),
               "RegisterSlotGuard",
               "又出现了 guard 注册表（弱引用才是安全网）",
               true },
@@ -4696,24 +4696,24 @@ int main(int argc, char** argv)
             { "SystemGroupActivity.h", OS_TEXT("inc/hgl/ecs/core/system/SystemGroupActivity.h"),
               "uint32_t component_counts[kSystemGroupCount]",
               "组计数退回按字符串键控的容器（O(1) 数组缺失）" },
-            { "ContextSystems.cpp", OS_TEXT("src/ecs/core/ContextSystems.cpp"),
+            { "ContextSystems.cpp", OS_TEXT("src/ecs/render/vulkan/ContextSystems.cpp"),
               "void ECSContext::SetSystemGroupEnabled(SystemGroupID group, bool enabled)",
               "启用/禁用改回按名查找（热路径又重新字符串哈希）" },
-            { "Context.cpp", OS_TEXT("src/ecs/core/Context.cpp"),
+            { "Context.cpp", OS_TEXT("src/ecs/render/vulkan/Context.cpp"),
               "system_registry.AddGroupActivity(group)",
               "注册路径不再走枚举计数（热路径改回字符串）" },
             // 禁复活：字符串形态（含注释——needle 是全文本匹配）
             { "ComponentRow.h", OS_TEXT("inc/hgl/ecs/core/entity/ComponentRow.h"),
               "GetSystemGroupName", "组件侧组名虚函数（字符串形态）禁复活", true },
-            { "Context.h", OS_TEXT("inc/hgl/ecs/core/Context.h"),
+            { "Context.h", OS_TEXT("inc/hgl/ecs/render/vulkan/Context.h"),
               "GetSystemGroupName", "世界头又出现字符串组名读取（禁复活）", true },
-            { "Context.cpp", OS_TEXT("src/ecs/core/Context.cpp"),
+            { "Context.cpp", OS_TEXT("src/ecs/render/vulkan/Context.cpp"),
               "GetSystemGroupName", "世界实现又读字符串组名（热路径字符串化）禁复活", true },
             { "PhaseGraph.cpp", OS_TEXT("src/ecs/core/render/PhaseGraph.cpp"),
               "GetSystemGroupName", "渲染图又读字符串组名（同上）禁复活", true },
             { "ComponentTypeTable.h", OS_TEXT("inc/hgl/ecs/support/storage/ComponentTypeTable.h"),
               "GetSystemGroupName", "组名虚函数（字符串形态）在类型表注释里复活", true },
-            { "Context.h", OS_TEXT("inc/hgl/ecs/core/Context.h"),
+            { "Context.h", OS_TEXT("inc/hgl/ecs/render/vulkan/Context.h"),
               "std::unordered_map<std::string, uint32_t> system_group_component_counts",
               "组计数退回字符串键容器（禁复活）", true },
             { "GeometryData.h", OS_TEXT("inc/hgl/ecs/components/GeometryData.h"),
@@ -4724,7 +4724,7 @@ int main(int argc, char** argv)
               "return \"Text\";", "文本组名退回字符串字面量（禁复活）", true },
 
             // ③ 已删类型名零残留（禁复活）
-            { "Context.h", OS_TEXT("inc/hgl/ecs/core/Context.h"),
+            { "Context.h", OS_TEXT("inc/hgl/ecs/render/vulkan/Context.h"),
               "VisibilityComponent",
               "已删的可见性组件名又出现在世界头文件（残留 / 复活）", true },
             { "VisibilityDataStorage.h", OS_TEXT("inc/hgl/ecs/support/cull/VisibilityDataStorage.h"),
@@ -4880,9 +4880,9 @@ int main(int argc, char** argv)
               "toml::parse_str", "直接调用 toml11 解析器复活（文本入口只能走 FromTomlText）", true },
             // 禁复活：几何资产的 toml11 结构层与手工表遍历已全部收归生成的
             // `StructSerializer<GeometryAssetSpec>`（`[builtin.<shape>]` 展开成 14 个固定键）。
-            { "GeometryAssetFile.cpp", OS_TEXT("src/Scene/assets/GeometryAssetFile.cpp"),
+            { "GeometryAssetFile.cpp", OS_TEXT("src/Scene/vulkan/assets/GeometryAssetFile.cpp"),
               "toml::value", "几何资产 toml11 结构层复活（结构解析必须只走生成的 StructSerializer<T>）", true },
-            { "GeometryAssetFile.cpp", OS_TEXT("src/Scene/assets/GeometryAssetFile.cpp"),
+            { "GeometryAssetFile.cpp", OS_TEXT("src/Scene/vulkan/assets/GeometryAssetFile.cpp"),
               "toml::parse_str", "直接调用 toml11 解析器复活（文本入口只能走 FromTomlText）", true },
             // 禁复活：场景资产的 toml11 结构层与 6 张手写键名白名单表已全部收归生成的
             // `ClassMetaInfo`（`ValidateKeysByMeta` 递归下钻），语义校验只吃 `LevelSpec`。
@@ -5069,16 +5069,16 @@ int main(int argc, char** argv)
               "组件嵌套控制模式枚举复活（同一身份出现第二个名字）", true },
 
             // ② 世界级相机入口在位（实体 → 相机 / 无则创建）
-            { "Context.h", OS_TEXT("inc/hgl/ecs/core/Context.h"),
+            { "Context.h", OS_TEXT("inc/hgl/ecs/render/vulkan/Context.h"),
               "GetOrCreateCamera(EntityID owner",
               "作者侧建相机的世界级入口缺失（只能退回 AddComponent<CameraComponent>）" },
-            { "Context.h", OS_TEXT("inc/hgl/ecs/core/Context.h"),
+            { "Context.h", OS_TEXT("inc/hgl/ecs/render/vulkan/Context.h"),
               "GetCameraByEntity(EntityID owner) const;",
               "实体 → 相机的世界级读取口缺失（会退回 entity->GetComponent<...>）" },
-            { "Context.cpp", OS_TEXT("src/ecs/core/Context.cpp"),
+            { "Context.cpp", OS_TEXT("src/ecs/render/vulkan/Context.cpp"),
               "CameraComponent* ECSContext::GetOrCreateCamera(const EntityID owner",
               "世界级建相机的实现缺失" },
-            { "Context.cpp", OS_TEXT("src/ecs/core/Context.cpp"),
+            { "Context.cpp", OS_TEXT("src/ecs/render/vulkan/Context.cpp"),
               "CameraComponent* ECSContext::GetCameraByEntity(const EntityID owner)",
               "世界级「实体 → 相机」读取实现缺失" },
 
@@ -5258,10 +5258,10 @@ int main(int argc, char** argv)
         // (b) 源码契约：核心函数在位（存在性）
         const SourceContract kA7c2Contracts[] =
         {
-            { "Context.cpp", OS_TEXT("src/ecs/core/Context.cpp"),
+            { "Context.cpp", OS_TEXT("src/ecs/render/vulkan/Context.cpp"),
               "T *ComponentOfEntity(Entity *entity)",
               "世界级访问器的核心（接收 Entity*）缺失 —— 指针版只能各自重写一遍取组件逻辑" },
-            { "Context.cpp", OS_TEXT("src/ecs/core/Context.cpp"),
+            { "Context.cpp", OS_TEXT("src/ecs/render/vulkan/Context.cpp"),
               "GetOrAddComponentOfEntity(Entity *entity, Args&&... args)",
               "「无则创建」的核心（接收 Entity*）缺失" },
 
@@ -5282,11 +5282,11 @@ int main(int argc, char** argv)
         // (c) **计数式**直通契约：同一段直通体 const / 非 const 各一条 ⇒ 必须精确到条数
         //     （「有没有」判不了退化：把 GetEntity 塞回 2 条里的一条，Contains 仍为真）。
         {
-            std::ifstream in(OS_TEXT("src/ecs/core/Context.cpp"), std::ios::binary);
+            std::ifstream in(OS_TEXT("src/ecs/render/vulkan/Context.cpp"), std::ios::binary);
 
             if (!in)
             {
-                GLogError(u8"Test 28 Failed: cannot open src/ecs/core/Context.cpp (run from repo root)");
+                GLogError(u8"Test 28 Failed: cannot open src/ecs/render/vulkan/Context.cpp (run from repo root)");
                 return 28;
             }
 
@@ -5919,7 +5919,7 @@ int main(int argc, char** argv)
             { "WorldRenderData.h", OS_TEXT("inc/hgl/ecs/support/render/WorldRenderData.h"),
               "AutoDelete<MaterialAuthoringSideTable> material_authoring_side_table;",
               "旁表不再由世界持有" },
-            { "Context.h", OS_TEXT("inc/hgl/ecs/core/Context.h"),
+            { "Context.h", OS_TEXT("inc/hgl/ecs/render/vulkan/Context.h"),
               "WorldRenderData& RenderData()",
               "世界缺旁表取用口" },
             // ③ 记录不再披回组件外衣，旁表持有唯一的授权数据定义。
@@ -6997,7 +6997,7 @@ int main(int argc, char** argv)
               "2026-10-07 禁复活：天空外观编辑入口不得复活（要写天空就按 R1 建它**自己的**参数块）",
               true },
 
-            { "Context.cpp", OS_TEXT("src/ecs/core/Context.cpp"),
+            { "Context.cpp", OS_TEXT("src/ecs/render/vulkan/Context.cpp"),
               "want.addr_sky",
               "2026-10-07 禁复活：世界表发布侧不得再写 sky 地址",
               true },
@@ -7055,12 +7055,12 @@ int main(int argc, char** argv)
               "want.addr_shadow = pick(",
               "2026-10-07：影子列（按帧槽切份）—— 原无守卫，未建表时会写 slot×832 垃圾地址" },
 
-            { "ContextGPU.cpp", OS_TEXT("src/ecs/core/ContextGPU.cpp"),
+            { "ContextGPU.cpp", OS_TEXT("src/ecs/render/vulkan/ContextGPU.cpp"),
               "if (ambient_env_addr != 0)",
               "2026-10-07 禁复活：静默丢值写法（`want{}` 从零起算 ⇒ 它等价于「把 0 写进表」）",
               true },
 
-            { "ContextGPU.cpp", OS_TEXT("src/ecs/core/ContextGPU.cpp"),
+            { "ContextGPU.cpp", OS_TEXT("src/ecs/render/vulkan/ContextGPU.cpp"),
               "want.addr_shadow = shadow_info_addr",
               "2026-10-07 禁复活：影子列不得回到「基址 + slot×步长」的无守卫写法",
               true },
@@ -7172,15 +7172,15 @@ int main(int argc, char** argv)
               "权威链",
               "问题 2(b)：四份副本的权威顺序与刷新时机必须写进头注（防下次把 type[16] 当冗余删）" },
 
-            { "Context.cpp", OS_TEXT("src/ecs/core/Context.cpp"),
+            { "Context.cpp", OS_TEXT("src/ecs/render/vulkan/Context.cpp"),
               "VerifyAfterWrite(entity",
               "问题 2(a)：可见性写入点必须对拍（SetVisible 是三个刷新点之一）" },
 
-            { "Context.cpp", OS_TEXT("src/ecs/core/Context.cpp"),
+            { "Context.cpp", OS_TEXT("src/ecs/render/vulkan/Context.cpp"),
               "VerifyAfterWrite(entity, \"ECSContext::OnEntityRowsChanged\")",
               "问题 2(a)：组件挂卸写入点必须对拍（问题 2 的『漏刷新』正发生在这里）" },
 
-            { "Context.h", OS_TEXT("inc/hgl/ecs/core/Context.h"),
+            { "Context.h", OS_TEXT("inc/hgl/ecs/render/vulkan/Context.h"),
               "entity_gpu_table.VerifyAgainst(",
               "禁复活：不许在写入侧裸调 bool 版 VerifyAgainst（返回值一丢 = 没有门），统一走 VerifyAfterWrite",
               true },

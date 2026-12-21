@@ -2,7 +2,7 @@
 
 > 面向两类读者：想在示例/引擎里「用 URI 拿资产」的调用方，以及想「新增一种资产类型」的实现者。
 > 相关代码：`inc/hgl/asset/AssetURI.h`、`inc/hgl/asset/AssetFactory.h`、
-> `inc/hgl/scene/assets/GeometryAssetObject.h`、`inc/hgl/scene/assets/GeometryAssetRegistry.h`。
+> `inc/hgl/scene/vulkan/assets/GeometryAssetObject.h`、`inc/hgl/scene/vulkan/assets/GeometryAssetRegistry.h`。
 
 ---
 

@@ -8,13 +8,13 @@
 
 #include<hgl/app/WorkManager.h>
 #include<hgl/scene/geo/GeometryBufferPool.h>
-#include<hgl/scene/assets/PrimitiveAsset.h>
-#include<hgl/scene/assets/GeometryPreset.h>
+#include<hgl/scene/vulkan/assets/PrimitiveAsset.h>
+#include<hgl/scene/vulkan/assets/GeometryPreset.h>
 #include<hgl/scene/geo/InlineGeometry.h>
 #include<hgl/scene/geo/GeometryCreater.h>
 #include<hgl/mtl/MaterialResolver.h>
 #include<hgl/mtl/MaterialRecipe.h>
-#include<hgl/scene/assets/MaterialDataBlockAsset.h>
+#include<hgl/scene/vulkan/assets/MaterialDataBlockAsset.h>
 
 #include<hgl/filesystem/Filename.h>
 #include<hgl/filesystem/FileSystem.h>
@@ -23,7 +23,7 @@
 #include<hgl/scene/module/GlobalSSBOBufferRegistry.h>
 #include<hgl/color/ColorPacking.h>
 
-#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/support/transform/TransformAccessor.h>
 #include<hgl/ecs/support/pipeline/RenderableBuilder.h>

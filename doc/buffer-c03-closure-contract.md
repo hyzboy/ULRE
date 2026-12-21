@@ -321,7 +321,7 @@
 仍未覆盖：设备阶段失败的注入用例（无设备环境无法构造），由
 `TestMultiWorldCloseGPU` 间接覆盖。
 
-`src/Scene/render/GraphicsContext.cpp:1021-1037` 对
+`src/Scene/vulkan/GraphicsContext.cpp:1021-1037` 对
 `CloseResolveRecorded` / `CloseDrainSubmitted` / `CloseQuiesce` 的失败只输出日志，
 随后无条件重新 `SampleRetireVerdict()` 并可能置 `retire_open`。阶段失败没有被
 传播为终止条件，因此不能声称「失败即 Blocked」。
@@ -339,7 +339,7 @@
 - `GraphicsContext.cpp:1253-1254` 之后还有一处**无条件**
   `geometry_manager->Release()`（`1268-1269`），不受保留项约束。
 - `GeometryAssetRegistry::Clear()` 明确可能把仍被借用的载荷转入
-  `RetainDeferredAsset` 保留（`src/Scene/assets/GeometryAssetRegistry.cpp:714`），
+  `RetainDeferredAsset` 保留（`src/Scene/vulkan/assets/GeometryAssetRegistry.cpp:714`），
   因此上述释放存在裸池指针悬垂风险。
 
 ### 8.4 凭据簿交接（目标见 §6 第 4 条）
@@ -448,7 +448,7 @@
 | `RetireIBO/VAB/DeviceBuffer`（带凭据） | 同上 | 受理 → 执行器按 §5 判据 |
 | `LegacyRelease` | 同上 | 要求静默 + 生命周期已绑定 + 无依赖 + 索引非 `Unknown` |
 | `PumpBufferRetirement` | 同上 | 生命周期簿 → 退休环 |
-| `DispatchCredentialRetires` | `src/Scene/render/GraphicsContext.cpp` | 真实 token；`RetirementAccepted` 视为已接管并摘簿 |
+| `DispatchCredentialRetires` | `src/Scene/vulkan/GraphicsContext.cpp` | 真实 token；`RetirementAccepted` 视为已接管并摘簿 |
 | 关闭期凭据簿兑现 | 同上 | 统一 `ReleaseXXX`，非直连退休环 |
 | 用途登记 | `ResourceUseSet::AddUse/AddUseWithDeps` | 录制前登记；失败不落部分状态 |
 | 提交绑定 | `DeviceQueue::SubmitDetailed` → `UseSetSubmitGroup` | 驱动后按真实三态 Commit/Cancel/Unknown |

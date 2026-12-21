@@ -40,10 +40,10 @@
 #include <hgl/scene/geo/GeometryFactory.h>
 #include <hgl/scene/geo/detail/GeometryFactoryInternal.h>
 
-#include <hgl/scene/assets/GeometryAsset.h>
-#include <hgl/scene/assets/GeometryAssetRegistry.h>
-#include <hgl/scene/assets/GeometryRetirement.h>
-#include <hgl/scene/assets/PrimitiveAssetRegistry.h>
+#include <hgl/scene/vulkan/assets/GeometryAsset.h>
+#include <hgl/scene/vulkan/assets/GeometryAssetRegistry.h>
+#include <hgl/scene/vulkan/assets/GeometryRetirement.h>
+#include <hgl/scene/vulkan/assets/PrimitiveAssetRegistry.h>
 #include "LifecycleTestAccess.h"
 #include <hgl/scene/geo/VKGeometry.h>
 #include <hgl/io/FileInputStream.h>
@@ -903,9 +903,9 @@ namespace
 
         AnsiString asset_src, registry_src, ctx_src;
 
-        if(!ReadSource(OS_TEXT("src/Scene/assets/GeometryAsset.cpp"),asset_src)
-           || !ReadSource(OS_TEXT("src/Scene/assets/GeometryAssetRegistry.cpp"),registry_src)
-           || !ReadSource(OS_TEXT("src/Scene/render/GraphicsContext.cpp"),ctx_src))
+        if(!ReadSource(OS_TEXT("src/Scene/vulkan/assets/GeometryAsset.cpp"),asset_src)
+           || !ReadSource(OS_TEXT("src/Scene/vulkan/assets/GeometryAssetRegistry.cpp"),registry_src)
+           || !ReadSource(OS_TEXT("src/Scene/vulkan/GraphicsContext.cpp"),ctx_src))
         {
             Check(false,"三个源文件必须可读（从仓库根运行本测试）");
             return;
@@ -1085,8 +1085,8 @@ namespace
         AnsiString registry_src;
         AnsiString retirement_hdr_src;
 
-        if(!ReadSource(OS_TEXT("src/Scene/assets/GeometryAssetRegistry.cpp"), registry_src)
-           || !ReadSource(OS_TEXT("inc/hgl/scene/assets/GeometryRetirement.h"), retirement_hdr_src))
+        if(!ReadSource(OS_TEXT("src/Scene/vulkan/assets/GeometryAssetRegistry.cpp"), registry_src)
+           || !ReadSource(OS_TEXT("inc/hgl/scene/vulkan/assets/GeometryRetirement.h"), retirement_hdr_src))
         {
             Check(false, "注册器/退休头文件必须可读（从仓库根运行本测试）");
             return;
@@ -1131,11 +1131,11 @@ namespace
 
         if(!ReadSource(OS_TEXT("src/ecs/support/assembly/StaticMeshModelInstance.cpp"),instance_src)
            || !ReadSource(OS_TEXT("src/ecs/support/material/ModelTemplateBuilder.cpp"),builder_src)
-           || !ReadSource(OS_TEXT("src/Scene/assets/ModelTemplateManager.cpp"),manager_src)
+           || !ReadSource(OS_TEXT("src/Scene/vulkan/assets/ModelTemplateManager.cpp"),manager_src)
            || !ReadSource(OS_TEXT("src/ecs/support/material/ModelTemplateMaterialTable.cpp"),material_src)
            || !ReadSource(OS_TEXT("inc/hgl/scene/module/GlobalSSBOBufferRegistry.h"),reg_hdr)
            || !ReadSource(OS_TEXT("src/Scene/module/GlobalSSBOBufferRegistry.cpp"),reg_src)
-           || !ReadSource(OS_TEXT("src/Scene/render/GraphicsContext.cpp"),ctx_src))
+           || !ReadSource(OS_TEXT("src/Scene/vulkan/GraphicsContext.cpp"),ctx_src))
         {
             Check(false,"R5-c3 相关源文件必须可读（从仓库根运行本测试）");
             return;
@@ -1219,9 +1219,9 @@ namespace
     {
         AnsiString retire_src, registry_src, ctx_src;
 
-        if(!ReadSource(OS_TEXT("src/Scene/assets/GeometryRetirement.cpp"),retire_src)
-           || !ReadSource(OS_TEXT("src/Scene/assets/GeometryAssetRegistry.cpp"),registry_src)
-           || !ReadSource(OS_TEXT("src/Scene/render/GraphicsContext.cpp"),ctx_src))
+        if(!ReadSource(OS_TEXT("src/Scene/vulkan/assets/GeometryRetirement.cpp"),retire_src)
+           || !ReadSource(OS_TEXT("src/Scene/vulkan/assets/GeometryAssetRegistry.cpp"),registry_src)
+           || !ReadSource(OS_TEXT("src/Scene/vulkan/GraphicsContext.cpp"),ctx_src))
         {
             Check(false,"三个源文件必须可读（从仓库根运行本测试）");
             return;
@@ -1477,7 +1477,7 @@ namespace
 
         if(!ReadSource(OS_TEXT("src/Scene/geo/VKGeometry.cpp"),geo_src)
            || !ReadSource(OS_TEXT("inc/hgl/scene/geo/VKGeometry.h"),geo_hdr)
-           || !ReadSource(OS_TEXT("src/Scene/assets/ModelTemplateManager.cpp"),tpl_mgr)
+           || !ReadSource(OS_TEXT("src/Scene/vulkan/assets/ModelTemplateManager.cpp"),tpl_mgr)
            || !ReadSource(OS_TEXT("src/ecs/support/material/ModelTemplateBuilder.cpp"),tpl_builder)
            || !ReadSource(OS_TEXT("src/ecs/support/line/LineRenderPipeline.cpp"),line_src)
            || !ReadSource(OS_TEXT("src/ecs/support/line/SimpleLineRenderPipeline.cpp"),sline_src)
@@ -1605,9 +1605,9 @@ namespace
         // ── 源码侧：关闭顺序 = Primitive 绑定表先于几何注册表 ──
         AnsiString ctx_src, prim_src, geo_reg_src;
 
-        if(!ReadSource(OS_TEXT("src/Scene/render/GraphicsContext.cpp"),ctx_src)
-           || !ReadSource(OS_TEXT("src/Scene/assets/PrimitiveAssetRegistry.cpp"),prim_src)
-           || !ReadSource(OS_TEXT("src/Scene/assets/GeometryAssetRegistry.cpp"),geo_reg_src))
+        if(!ReadSource(OS_TEXT("src/Scene/vulkan/GraphicsContext.cpp"),ctx_src)
+           || !ReadSource(OS_TEXT("src/Scene/vulkan/assets/PrimitiveAssetRegistry.cpp"),prim_src)
+           || !ReadSource(OS_TEXT("src/Scene/vulkan/assets/GeometryAssetRegistry.cpp"),geo_reg_src))
         {
             Check(false,"关闭顺序相关源文件必须可读（从仓库根运行本测试）");
             return;
@@ -1649,7 +1649,7 @@ namespace
            || !ReadSource(OS_TEXT("inc/hgl/scene/geo/VKGeometry.h"),geo_hdr)
            || !ReadSource(OS_TEXT("inc/hgl/scene/module/GlobalSSBOBufferRegistry.h"),reg_hdr)
            || !ReadSource(OS_TEXT("src/Scene/geo/VKGeometryData.cpp"),data_src)
-           || !ReadSource(OS_TEXT("src/Scene/render/GraphicsContext.cpp"),ctx_src))
+           || !ReadSource(OS_TEXT("src/Scene/vulkan/GraphicsContext.cpp"),ctx_src))
         {
             Check(false,"五个源文件必须可读（从仓库根运行本测试）");
             return;
@@ -1750,8 +1750,8 @@ namespace
         AnsiString gate_hdr, reg_hdr, registry_src;
 
         if(!ReadSource(OS_TEXT("inc/hgl/core/AssetAdmissionGate.h"),gate_hdr)
-           || !ReadSource(OS_TEXT("inc/hgl/scene/assets/GeometryAssetRegistry.h"),reg_hdr)
-           || !ReadSource(OS_TEXT("src/Scene/assets/GeometryAssetRegistry.cpp"),registry_src))
+           || !ReadSource(OS_TEXT("inc/hgl/scene/vulkan/assets/GeometryAssetRegistry.h"),reg_hdr)
+           || !ReadSource(OS_TEXT("src/Scene/vulkan/assets/GeometryAssetRegistry.cpp"),registry_src))
         {
             Check(false,"闸门头文件/注册表头文件/注册表实现必须可读（从仓库根运行本测试）");
             return;
@@ -1838,10 +1838,10 @@ namespace
     {
         AnsiString gc_src, gc_hdr, ecs_src, ecs_hdr;
 
-        if(!ReadSource(OS_TEXT("src/Scene/render/GraphicsContext.cpp"),gc_src)
-           || !ReadSource(OS_TEXT("inc/hgl/scene/core/GraphicsContext.h"),gc_hdr)
-           || !ReadSource(OS_TEXT("src/ecs/core/Context.cpp"),ecs_src)
-           || !ReadSource(OS_TEXT("inc/hgl/ecs/core/Context.h"),ecs_hdr))
+        if(!ReadSource(OS_TEXT("src/Scene/vulkan/GraphicsContext.cpp"),gc_src)
+           || !ReadSource(OS_TEXT("inc/hgl/scene/vulkan/GraphicsContext.h"),gc_hdr)
+           || !ReadSource(OS_TEXT("src/ecs/render/vulkan/Context.cpp"),ecs_src)
+           || !ReadSource(OS_TEXT("inc/hgl/ecs/render/vulkan/Context.h"),ecs_hdr))
         {
             Check(false,"GraphicsContext 与 ECSContext 的源/头必须可读（从仓库根运行本测试）");
             return;

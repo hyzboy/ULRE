@@ -29,24 +29,24 @@
 #include<hgl/app/WorkManager.h>
 #include<hgl/app/AppExit.h>
 #include "../Shared/ExampleBoundedRun.h"
-#include<hgl/scene/assets/GeometryPreset.h>      // WorkObject / RunFramework
+#include<hgl/scene/vulkan/assets/GeometryPreset.h>      // WorkObject / RunFramework
 #include<hgl/render/vulkan/VKRenderTarget.h>
 #include<hgl/render/vulkan/VKRenderTargetSwapchain.h>
 #include<hgl/world/assembly/OffscreenWorld.h>
 #include<hgl/scene/module/GeometryManager.h>
 #include<hgl/scene/module/TextureManager.h>
-#include<hgl/scene/assets/TextureAsset.h>
+#include<hgl/scene/vulkan/assets/TextureAsset.h>
 #include<hgl/scene/ssbo/GlobalSSBOTypes.h>
 #include<hgl/scene/geo/GeometryCreater.h>
 #include<hgl/scene/geo/InlineGeometry.h>
-#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/scene/ssbo/MaterialDataRows.h>
 #include<hgl/scene/render/shadow/CascadedShadowController.h>
 #include<hgl/color/Color.h>
 #include<hgl/log/Log.h>
 #include<hgl/mtl/MaterialRecipe.h>
 
-#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/components/GeometryData.h>
 #include<hgl/ecs/components/CameraControlMode.h>

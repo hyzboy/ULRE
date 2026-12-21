@@ -12,7 +12,7 @@
 #include <hgl/render/vulkan/pipeline/VKComputePipeline.h>
 #include <hgl/render/vulkan/VKShaderProgram.h>
 #include <hgl/common/RenderOptions.h>
-#include <hgl/ecs/core/Context.h>
+#include <hgl/ecs/render/vulkan/Context.h>
 #include <hgl/ecs/support/cull/ModelGroupRoutingTables.h>
 #include <hgl/ecs/support/cull/BatchLayoutStaging.h>
 #include <hgl/ecs/support/cull/CullDiagnosticContract.h>

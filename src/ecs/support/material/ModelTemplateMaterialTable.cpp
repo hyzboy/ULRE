@@ -1,8 +1,8 @@
 #include <hgl/ecs/support/material/ModelTemplateMaterialTable.h>
 #include <hgl/ecs/support/render/WorldRenderData.h>
-#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/vulkan/GraphicsContext.h>
 #include <hgl/scene/module/GlobalSSBOBufferRegistry.h>
-#include <hgl/scene/assets/ModelTemplateManager.h>
+#include <hgl/scene/vulkan/assets/ModelTemplateManager.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>
 #include <stdlib.h>

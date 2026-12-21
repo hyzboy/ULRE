@@ -25,7 +25,7 @@
 
 #include <hgl/ecs/support/material/ModelTemplateMaterialTable.h>
 #include <hgl/ecs/support/material/ModelTemplateBuilder.h>
-#include <hgl/ecs/core/Context.h>
+#include <hgl/ecs/render/vulkan/Context.h>
 #include <hgl/core/GenerationalSlotMap.h>
 #include <hgl/core/ResourceDependencyGraph.h>
 #include <hgl/core/ResourceHandle.h>
@@ -34,8 +34,8 @@
 #include <hgl/scene/ssbo/ModelTemplateRows.h>
 #include <hgl/scene/module/GlobalSSBOBufferRegistry.h>
 #include <hgl/scene/module/GraphModuleManager.h>
-#include <hgl/scene/assets/ModelTemplateManager.h>
-#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/vulkan/assets/ModelTemplateManager.h>
+#include <hgl/scene/vulkan/GraphicsContext.h>
 #include <hgl/type/String.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/io/FileOutputStream.h>

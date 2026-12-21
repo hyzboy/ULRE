@@ -178,8 +178,8 @@ int main(int, char **)
     AnsiString gc_cpp;
     AnsiString runner_cpp;
 
-    if (!ReadSource(OS_TEXT("inc/hgl/scene/core/GraphicsContext.h"), gc_hdr)
-        || !ReadSource(OS_TEXT("src/Scene/render/GraphicsContext.cpp"), gc_cpp)
+    if (!ReadSource(OS_TEXT("inc/hgl/scene/vulkan/GraphicsContext.h"), gc_hdr)
+        || !ReadSource(OS_TEXT("src/Scene/vulkan/GraphicsContext.cpp"), gc_cpp)
         || !ReadSource(OS_TEXT("src/ecs/support/render/WorldRenderRunner.cpp"), runner_cpp))
     {
         GLogError(u8"TestDeferredDrainWiring: 读取源文件失败");

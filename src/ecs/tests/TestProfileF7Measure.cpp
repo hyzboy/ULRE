@@ -16,13 +16,13 @@
 #include <hgl/render/vulkan/DeviceRuntimeState.h>
 #include <hgl/render/vulkan/ResourceUseIndex.h>
 #include <hgl/render/vulkan/VKFrameSubmission.h>
-#include <hgl/ecs/core/Context.h>
+#include <hgl/ecs/render/vulkan/Context.h>
 #include <hgl/ecs/core/DefaultSystems.h>
 #include <hgl/ecs/core/entity/Entity.h>
 #include <hgl/ecs/components/CameraComponent.h>
 #include <hgl/ecs/components/CameraControlMode.h>
 #include <hgl/ecs/support/dynamic/DynamicMeshRenderPipeline.h>
-#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/vulkan/GraphicsContext.h>
 #include <hgl/render/vulkan/VKRenderTarget.h>
 #include <hgl/render/vulkan/Device.h>
 #include <hgl/render/vulkan/PhysicalDevice.h>

@@ -22,7 +22,7 @@
 #include <hgl/core/ResourceDomain.h>
 #include <hgl/core/ResourceHandleCodec.h>
 #include <hgl/render/vulkan/ResourceTelemetryJson.h>
-#include <hgl/ecs/core/Context.h>
+#include <hgl/ecs/render/vulkan/Context.h>
 #include <hgl/ecs/components/Sprite2DComponent.h>
 #include <hgl/ecs/components/GPUModelRefComponent.h>
 #include <hgl/ecs/components/GeometryData.h>

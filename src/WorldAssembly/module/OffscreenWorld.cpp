@@ -1,11 +1,11 @@
 #include<hgl/world/assembly/OffscreenWorld.h>
 #include <hgl/render/vulkan/VkFwd.h>
-#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/scene/module/GeometryManager.h>
-#include<hgl/scene/assets/GeometryAssetRegistry.h>
+#include<hgl/scene/vulkan/assets/GeometryAssetRegistry.h>
 #include<hgl/scene/assets/TextureURI.h>
-#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/render/vulkan/Device.h>
 #include<hgl/render/vulkan/VKRenderTarget.h>
 #include<hgl/render/vulkan/VKTexture.h>

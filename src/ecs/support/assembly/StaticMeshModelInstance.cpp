@@ -3,14 +3,14 @@
 #include <hgl/ecs/support/assembly/StaticMeshModelInstance.h>
 #include <hgl/ecs/support/render/RenderProfileRuntime.h>
 #include <hgl/ecs/components/GPUModelRefComponent.h>
-#include <hgl/ecs/core/Context.h>
+#include <hgl/ecs/render/vulkan/Context.h>
 #include <hgl/ecs/core/entity/Entity.h>
 #include <hgl/ecs/support/material/MaterialRuntimeTable.h>
 #include <hgl/ecs/support/material/MaterialVariantTable.h>
 #include <hgl/ecs/support/material/ModelTemplateBuilder.h>
-#include <hgl/scene/assets/ModelTemplateManager.h>
+#include <hgl/scene/vulkan/assets/ModelTemplateManager.h>
 #include <hgl/ecs/support/transform/TransformAccessor.h>
-#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/vulkan/GraphicsContext.h>
 #include <hgl/scene/geo/VKGeometry.h>
 #include <hgl/scene/ssbo/ModelTemplateRows.h>
 #include <hgl/log/Log.h>

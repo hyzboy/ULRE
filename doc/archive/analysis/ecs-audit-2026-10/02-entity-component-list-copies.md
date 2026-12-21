@@ -11,7 +11,7 @@
 |---|---|---|---|---|
 | 1 | **权威**：`Entity::component_rows[16]`（1 基行号，0 = 无） | `inc/hgl/ecs/core/Entity.h:42` | `Entity::SetComponentRow()`（`Entity.cpp:33-47`，唯一写者） | 挂载/卸载、`Refresh`、掩码对拍 |
 | 2 | **CPU 行镜像**：`EntityGPUTable::rows[i]`（`EntityGPU` 128 B：`type[16]` + `row[16]`） | `inc/hgl/ecs/support/EntityGPUTable.h` | `Refresh(entity)`（`:169-185`，全量填 `type[]/row[]`）+ `SetTransformRow(id,l2w_row)`（`:188-212`，只动 Transform 槽，**值变才标脏**）+ `SetVisible(id,bool)`（`:132-141`） | 上传、对拍器、探针 |
-| 3 | **GPU SSBO**（`EntityGPU` 行） | `src/ecs/core/ContextGPU.cpp:173-175`（`UploadDirtyRowsHelper<EntityGPUTable, EntityGPU>`），缓冲**按世界地址槽切 `kWorldAddressesSlotCount` 份**（`:128-140`） | 脏行上传（`DirtyRowSet`） | GPU 剔除着色器、形态 B gather |
+| 3 | **GPU SSBO**（`EntityGPU` 行） | `src/ecs/render/vulkan/ContextGPU.cpp:173-175`（`UploadDirtyRowsHelper<EntityGPUTable, EntityGPU>`），缓冲**按世界地址槽切 `kWorldAddressesSlotCount` 份**（`:128-140`） | 脏行上传（`DirtyRowSet`） | GPU 剔除着色器、形态 B gather |
 | 4 | **GLSL 镜像** | `ShaderLibrary/ecs/entity_gpu_cull.glsl`：读 `entity.flags`（Active/Visible 位，`:226-232`）与 `entity.row[1]`（Transform 的 L2W 行，`:252-256`） | —— | 剔除判据 |
 
 另有**一层行内冗余**（审计提到、确实存在且**有意**）：`EntityGPU::type[16]` —— 槽号本身就蕴含类型，作者自注（`inc/hgl/ecs/core/EntityGPU.h:46-52`）：

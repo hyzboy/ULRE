@@ -12,7 +12,7 @@
 //   MW-6 关闭后共享管理器的 retire clock queue 不残留已销毁 RT 的队列。
 
 #include<hgl/app/AppFramework.h>
-#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/components/GeometryData.h>
 #include<hgl/ecs/components/Transform2DComponent.h>
@@ -20,14 +20,14 @@
 #include<hgl/ecs/support/transform/TransformAccessor.h>
 #include<hgl/ecs/support/render/WorldRenderRunner.h>
 #include<hgl/ecs/support/debug/ProfOverlaySystem.h>
-#include<hgl/scene/assets/PrimitiveAsset.h>
+#include<hgl/scene/vulkan/assets/PrimitiveAsset.h>
 #include<hgl/scene/assets/TextureURI.h>
 #include<hgl/scene/geo/GeometryCreater.h>
 #include<hgl/scene/module/BufferManager.h>
 #include<hgl/scene/module/GeometryManager.h>
 #include<hgl/scene/module/TextureManager.h>
-#include<hgl/scene/assets/GeometryAssetRegistry.h>
-#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/vulkan/assets/GeometryAssetRegistry.h>
+#include<hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/world/assembly/OffscreenWorld.h>
 #include<hgl/math/Random.h>

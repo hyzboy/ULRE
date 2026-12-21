@@ -220,7 +220,7 @@ int main(int, char **)
 
     if (!ReadSource(OS_TEXT("inc/hgl/render/vulkan/VKBindlessTextureManager.h"), hdr) ||
         !ReadSource(OS_TEXT("src/Render/Vulkan/VKBindlessTextureManager.cpp"), cpp) ||
-        !ReadSource(OS_TEXT("src/Scene/render/GraphicsContext.cpp"), ctx))
+        !ReadSource(OS_TEXT("src/Scene/vulkan/GraphicsContext.cpp"), ctx))
     {
         GLogError(u8"TestBindlessDescriptorLifecycle: 读取相关源文件失败");
         return 9;

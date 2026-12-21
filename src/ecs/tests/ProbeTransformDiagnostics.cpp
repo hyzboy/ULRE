@@ -34,7 +34,7 @@
 
 #include<hgl/math/Matrix.h>
 #include<hgl/ecs/support/transform/TransformDataStorage.h>
-#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/components/GeometryData.h>   // [T0b] AddComponent<GeometryData> 需完整类型
 #include<hgl/ecs/components/ShadowProxy.h>
 #include<hgl/ecs/support/storage/EntityGPUTable.h>  // [T0c] T3b 实体行表自检    // [T2-c] 行尺寸对照（壳拆掉后每组件只剩载荷）

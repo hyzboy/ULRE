@@ -3,7 +3,7 @@
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>
 #include<hgl/time/Time.h>
-#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/vulkan/GraphicsContext.h>
 
 namespace hgl::app
 {

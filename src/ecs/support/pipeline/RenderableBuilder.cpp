@@ -2,10 +2,10 @@
 #include <hgl/ecs/components/GeometryData.h>
 #include <hgl/ecs/support/material/MaterialAuthoringSideTable.h>
 #include <hgl/ecs/components/GPUModelRefComponent.h>
-#include <hgl/scene/core/GraphicsContext.h>
-#include <hgl/scene/assets/PrimitiveAssetRegistry.h>
-#include <hgl/scene/assets/GeometryAssetRegistry.h>
-#include <hgl/scene/assets/MaterialDataBlockRegistry.h>
+#include <hgl/scene/vulkan/GraphicsContext.h>
+#include <hgl/scene/vulkan/assets/PrimitiveAssetRegistry.h>
+#include <hgl/scene/vulkan/assets/GeometryAssetRegistry.h>
+#include <hgl/scene/vulkan/assets/MaterialDataBlockRegistry.h>
 #include <hgl/scene/module/GlobalSSBOBufferRegistry.h>
 #include <hgl/asset/AssetURI.h>
 #include<hgl/log/Log.h>

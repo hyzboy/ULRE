@@ -72,7 +72,7 @@ wo->GetECSContext()->Render(static_cast<float>(delta_time),
 
 ### 1.2 世界层 ECSContext
 
-`inc/hgl/ecs/core/Context.h:68`。持有：entity_manager、tick_systems / render_systems 双列表、
+`inc/hgl/ecs/render/vulkan/Context.h:68`。持有：entity_manager、tick_systems / render_systems 双列表、
 component_registry、transform_storage、`gpu_device`、`render_target`、`render_core`、
 `graphics_context` / `render_context`、`resource_name_prefix`。
 
@@ -269,7 +269,7 @@ bool ECSContext::RenderTo(IRenderTarget *rt, const Color4f &clear, float dt = 0.
 `OffscreenWorldRuntime::RenderOnce` 退化为一行转发，随后整个文件删除。
 
 **该正式化已落地（2026-09）**：`TargetPassRequest`（`inc/hgl/ecs/core/render/TargetPassRequest.h:31`）+
-`ECSContext::RenderTo(const TargetPassRequest &)`（`src/ecs/core/Context.cpp:445`）已是离屏/子 pass 一等入口，
+`ECSContext::RenderTo(const TargetPassRequest &)`（`src/ecs/render/vulkan/Context.cpp:445`）已是离屏/子 pass 一等入口，
 内部复用 `BeginManagedRenderFrame(…, need_swapchain_acquire=false, &RenderPassOptions)` + `RenderDrawOnly`
 + `EndManagedRenderFrame`，字段含 `target / camera / clear_color / use_target_clear / load_depth /
 use_scissor / scissor / clear_scissor_depth / mobility_filter / cull_mode`；`RenderPassOptions` 在
@@ -463,7 +463,7 @@ offscreen->Resize(1024, 1024);                  // 阶段 D 后可用
 1. `RenderSystemCore` 支持多段 `Begin/End` 与跨 RT 提交同步；
 2. ~~引入 `TargetPassRequest` 明确描述 `world / target / clear / camera_override`；~~ **已完成**：
    `inc/hgl/ecs/core/render/TargetPassRequest.h:31` + `ECSContext::RenderTo(const TargetPassRequest&)`
-   （`src/ecs/core/Context.cpp:445`），见 §3.4 校对注；
+   （`src/ecs/render/vulkan/Context.cpp:445`），见 §3.4 校对注；
 3. 补一个多 RT 用例（如后处理链）作为验证基线。
 
 #### 14 已完成：GUI 死路径
