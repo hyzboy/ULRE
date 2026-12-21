@@ -290,6 +290,346 @@ static int CheckMaterialInstanceAddressesRowMirror()
     return 0;
 }
 
+// ─────────────────────────────────────────────────────────────
+// 材质回退诊断契约（替代旧日志格式字面量断言）
+// 必须验证：领域分类唯一、唯一报错发生在失败分支内、报错带完整分类信息、
+// 且失败分类确实触发回退配方合成；删报错/重复报错/把错误分类合并必须失败。
+// ─────────────────────────────────────────────────────────────
+static std::string MaskLineAndBlockCommentsForContract(const std::string &src)
+{
+    std::string out;
+    out.reserve(src.size());
+
+    bool line_comment = false;
+    bool block_comment = false;
+    bool in_string = false;
+    bool in_char = false;
+    bool escaped = false;
+
+    for (size_t i = 0; i < src.size(); ++i)
+    {
+        const char c = src[i];
+
+        if (line_comment)
+        {
+            if (c == '\n')
+            {
+                line_comment = false;
+                out.push_back(c);
+            }
+            else
+            {
+                out.push_back(' ');
+            }
+            continue;
+        }
+
+        if (block_comment)
+        {
+            if (c == '*' && i + 1 < src.size() && src[i + 1] == '/')
+            {
+                block_comment = false;
+                out.push_back(' ');
+                out.push_back(' ');
+                ++i;
+            }
+            else
+            {
+                out.push_back(c == '\n' ? c : ' ');
+            }
+            continue;
+        }
+
+        if (in_string || in_char)
+        {
+            out.push_back(c);
+            if (escaped)
+                escaped = false;
+            else if (c == '\\')
+                escaped = true;
+            else if ((in_string && c == '"') || (in_char && c == '\''))
+            {
+                in_string = false;
+                in_char = false;
+            }
+            continue;
+        }
+
+        if (c == '"')
+        {
+            in_string = true;
+            out.push_back(c);
+            continue;
+        }
+        if (c == '\'')
+        {
+            in_char = true;
+            out.push_back(c);
+            continue;
+        }
+        if (c == '/' && i + 1 < src.size() && src[i + 1] == '/')
+        {
+            line_comment = true;
+            out.push_back(' ');
+            out.push_back(' ');
+            ++i;
+            continue;
+        }
+        if (c == '/' && i + 1 < src.size() && src[i + 1] == '*')
+        {
+            block_comment = true;
+            out.push_back(' ');
+            out.push_back(' ');
+            ++i;
+            continue;
+        }
+
+        out.push_back(c);
+    }
+
+    return out;
+}
+
+static bool FindMatchingBraceInMaskedSource(const std::string &code, size_t open_pos, size_t &out_close)
+{
+    if (open_pos >= code.size() || code[open_pos] != '{')
+        return false;
+
+    int depth = 0;
+    bool in_string = false;
+    bool in_char = false;
+    bool escaped = false;
+
+    for (size_t i = open_pos; i < code.size(); ++i)
+    {
+        const char c = code[i];
+
+        if (in_string || in_char)
+        {
+            if (escaped)
+                escaped = false;
+            else if (c == '\\')
+                escaped = true;
+            else if ((in_string && c == '"') || (in_char && c == '\''))
+            {
+                in_string = false;
+                in_char = false;
+            }
+            continue;
+        }
+
+        if (c == '"')
+        {
+            in_string = true;
+            continue;
+        }
+        if (c == '\'')
+        {
+            in_char = true;
+            continue;
+        }
+        if (c == '{')
+            ++depth;
+        else if (c == '}')
+        {
+            --depth;
+            if (depth == 0)
+            {
+                out_close = i;
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+static std::string RemoveAsciiWhitespace(const std::string &src)
+{
+    std::string out;
+    out.reserve(src.size());
+    for (const char c : src)
+    {
+        if (c != ' ' && c != '\t' && c != '\r' && c != '\n')
+            out.push_back(c);
+    }
+    return out;
+}
+
+static const char *ValidateMaterialFallbackDiagnosticSource(const std::string &source)
+{
+    const std::string code = MaskLineAndBlockCommentsForContract(source);
+    const std::string signature = "void NormalizeRecipe(MaterialRecipe &recipe)";
+    const size_t sig_pos = code.find(signature);
+    if (sig_pos == std::string::npos)
+        return "NormalizeRecipe 定义缺失（无法验证材质回退唯一报错点）";
+
+    size_t body_open = std::string::npos;
+    for (size_t i = sig_pos + signature.size(); i < code.size(); ++i)
+    {
+        if (code[i] == '{')
+        {
+            body_open = i;
+            break;
+        }
+        if (code[i] == ';')
+            return "NormalizeRecipe 只有声明没有实现";
+    }
+    if (body_open == std::string::npos)
+        return "NormalizeRecipe 函数体缺失";
+
+    size_t body_close = 0;
+    if (!FindMatchingBraceInMaskedSource(code, body_open, body_close))
+        return "NormalizeRecipe 函数体花括号不配对";
+
+    const std::string body = code.substr(body_open, body_close - body_open + 1);
+
+    // 唯一 error 级日志点：整个 NormalizeRecipe 只能有一处 MLogErrorF，且不得有其它 error 日志。
+    if (CountSubstring(body, "MLogErrorF(") != 1u)
+        return "NormalizeRecipe 内 MLogErrorF 不是唯一报错点";
+    if (CountSubstring(body, "MLogError(") != 0u
+        || CountSubstring(body, "GLogError") != 0u
+        || CountSubstring(body, "FLogError") != 0u
+        || CountSubstring(body, "LogError(") != 0u)
+        return "NormalizeRecipe 内存在第二个 error 日志出入口（会重复报错或绕过唯一出声点）";
+
+    // 找到无契约分支，唯一报错与回退合成都必须在其内部。
+    const size_t if_pos = body.find("if (!contract)");
+    if (if_pos == std::string::npos)
+        return "NormalizeRecipe 缺少无契约失败分支";
+
+    size_t branch_open = std::string::npos;
+    for (size_t i = if_pos; i < body.size(); ++i)
+    {
+        if (body[i] == '{')
+        {
+            branch_open = i;
+            break;
+        }
+    }
+    if (branch_open == std::string::npos)
+        return "NormalizeRecipe 无契约分支缺少块";
+
+    size_t branch_close = 0;
+    if (!FindMatchingBraceInMaskedSource(body, branch_open, branch_close))
+        return "NormalizeRecipe 无契约分支花括号不配对";
+
+    const std::string failure_branch = body.substr(branch_open, branch_close - branch_open + 1);
+    const std::string flat_branch = RemoveAsciiWhitespace(failure_branch);
+
+    // 分类唯一：Custom -> MissingMaterialSource；其它非法值 -> UnknownMaterialDomain。
+    if (flat_branch.find("(recipe.domain==MaterialDomain::Custom)?MaterialErrorKind::MissingMaterialSource:MaterialErrorKind::UnknownMaterialDomain")
+        == std::string::npos)
+        return "NormalizeRecipe 的缺失/非法领域分类被合并或改写";
+
+    const size_t log_pos = failure_branch.find("MLogErrorF(");
+    if (log_pos == std::string::npos)
+        return "唯一报错点不在无契约失败分支内（可能绕过报错或移到别处）";
+
+    const size_t fallback_pos = failure_branch.find("BuildFallbackMaterialRecipe(recipe, error_kind)");
+    if (fallback_pos == std::string::npos || fallback_pos <= log_pos)
+        return "无契约失败分支未在报错后触发 BuildFallbackMaterialRecipe（回退被当作正常成功）";
+
+    if (failure_branch.find("const char *reason = (error_kind == MaterialErrorKind::MissingMaterialSource)") == std::string::npos
+        || failure_branch.find("未声明材质领域（domain 缺失）") == std::string::npos
+        || failure_branch.find("材质领域无契约（domain 非法）") == std::string::npos)
+        return "报错原因未按 MissingMaterialSource / UnknownMaterialDomain 区分";
+
+    const size_t log_end = failure_branch.find("BuildFallbackMaterialRecipe(recipe, error_kind)", log_pos);
+    const std::string log_call = failure_branch.substr(log_pos, log_end - log_pos);
+
+    if (log_call.find("MLogErrorF(MtlData,") != 0u)
+        return "唯一报错点未走 MLogErrorF(MtlData, ...)";
+    if (log_call.find("\"[MaterialFallback]") == std::string::npos)
+        return "报错缺少 [MaterialFallback] 稳定标识";
+    if (log_call.find("recipe.recipe_name") == std::string::npos
+        || log_call.find("GetMaterialDomainName(fallback_rule.domain)") == std::string::npos
+        || log_call.find("fallback_rule.marker_name") == std::string::npos)
+        return "报错缺少配方名/回退领域/回退材质名信息";
+    if (log_call.find("错误种类 {}") == std::string::npos)
+        return "报错缺少错误种类字段（ECS 侧分类计数会与日志失配）";
+    if (log_call.find("fallback_rule.marker_color[0]") == std::string::npos
+        || log_call.find("fallback_rule.marker_color[1]") == std::string::npos
+        || log_call.find("fallback_rule.marker_color[2]") == std::string::npos
+        || log_call.find("fallback_rule.marker_color[3]") == std::string::npos)
+        return "报错缺少回退根颜色四通道";
+
+    return nullptr;
+}
+
+static int VerifyMaterialFallbackDiagnosticContract()
+{
+    const std::string source = ReadRepoTextFile("src/MtlData/MaterialResolver.cpp");
+    if (source.empty())
+    {
+        GLogError(u8"Test 25 Failed: cannot read src/MtlData/MaterialResolver.cpp (run from repo root)");
+        return 25;
+    }
+
+    if (const char *reason = ValidateMaterialFallbackDiagnosticSource(source))
+    {
+        GLogError(u8"Test 25 Failed: 材质回退诊断契约不成立 —— %s", reason);
+        return 25;
+    }
+
+    // 变异自检：删报错、重复报错、合并错误分类、移除回退合成都必须被识别。
+    {
+        std::string mutated = source;
+        const std::string macro = "MLogErrorF(MtlData,\"[MaterialFallback]";
+        const size_t pos = mutated.find(macro);
+        if (pos == std::string::npos)
+            return 25;
+        mutated.replace(pos, macro.size(), "MLogInfoF(MtlData,\"[MaterialFallback]");
+        if (!ValidateMaterialFallbackDiagnosticSource(mutated))
+        {
+            GLogError(u8"Test 25 Failed: 变异守卫失效 —— 删掉唯一报错后仍被判通过");
+            return 25;
+        }
+    }
+    {
+        std::string mutated = source;
+        const std::string signature = "void NormalizeRecipe(MaterialRecipe &recipe)";
+        const size_t sig = mutated.find(signature);
+        const size_t brace = sig == std::string::npos ? std::string::npos : mutated.find('{', sig);
+        if (brace == std::string::npos)
+            return 25;
+        mutated.insert(brace + 1, "\n    MLogErrorF(MtlData, \"duplicate\");\n");
+        if (!ValidateMaterialFallbackDiagnosticSource(mutated))
+        {
+            GLogError(u8"Test 25 Failed: 变异守卫失效 —— 重复报错仍被判通过");
+            return 25;
+        }
+    }
+    {
+        std::string mutated = source;
+        const std::string known = "MaterialErrorKind::UnknownMaterialDomain";
+        const size_t pos = mutated.find(known);
+        if (pos == std::string::npos)
+            return 25;
+        mutated.replace(pos, known.size(), "MaterialErrorKind::MissingMaterialSource");
+        if (!ValidateMaterialFallbackDiagnosticSource(mutated))
+        {
+            GLogError(u8"Test 25 Failed: 变异守卫失效 —— 合并 Missing/Unknown 分类仍被判通过");
+            return 25;
+        }
+    }
+    {
+        std::string mutated = source;
+        const std::string call = "if (!BuildFallbackMaterialRecipe(recipe, error_kind))";
+        const size_t pos = mutated.find(call);
+        if (pos == std::string::npos)
+            return 25;
+        mutated.replace(pos, call.size(), "if (false)");
+        if (!ValidateMaterialFallbackDiagnosticSource(mutated))
+        {
+            GLogError(u8"Test 25 Failed: 变异守卫失效 —— 失败分支不再合成回退配方仍被判通过");
+            return 25;
+        }
+    }
+
+    return 0;
+}
+
 using namespace hgl;
 using namespace hgl::ecs;
 using namespace hgl::scene;
@@ -4852,9 +5192,8 @@ int main(int argc, char** argv)
             // ⑪ 材质错误口径（2026-10-14 用户）：材质未知/写错 ⇒ **直接报错**，运行时走错误材质 = 棋盘格。
             //    加载期（单份配方写错）与运行期（配方声明的领域不可解析）两条路径都要出声；
             //    后者曾长期静默（mtl 侧换成保底材质 + ECS 侧当"构建成功"）。
-            { "MaterialResolver.cpp", OS_TEXT("src/MtlData/MaterialResolver.cpp"),
-              "u8\"[MaterialFallback] %s: \\\"%s\\\" => 回退错误材质 %s\"",
-              "未知材质定义 ID 的唯一报错点丢失（该路径曾静默：mtl 侧替换 + ECS 侧当成功）" },
+            // MaterialResolver.cpp 的唯一报错点/错误分类/回退合成由下方结构化契约
+            // （VerifyMaterialFallbackDiagnosticContract，含变异自检）验证，不再锁定旧日志格式字面量。
             { "RenderCollectSystem.cpp", OS_TEXT("src/ecs/systems/render/collect/RenderCollectSystem.cpp"),
               "if (out_recipe.fallback_error_kind != ::hgl::mtl::MaterialErrorKind::None)",
               "ECS 侧未统计「构建成功但配方已被换成错误材质」这条（回退取数口丢失）" },
@@ -4908,6 +5247,9 @@ int main(int argc, char** argv)
         if (const int failed = verify_source_contracts(25, kA7aContracts,
                                                        static_cast<uint>(sizeof(kA7aContracts) /
                                                                          sizeof(kA7aContracts[0]))))
+            return failed;
+
+        if (const int failed = VerifyMaterialFallbackDiagnosticContract())
             return failed;
 
         GLogInfo(u8"Test 25 Passed: A7a 契约成立（策略表为唯一判据 + 驱动侧无手写判据 + "
