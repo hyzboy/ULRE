@@ -14,6 +14,7 @@
 #include <hgl/type/ValueArray.h>
 #include <hgl/vk/VkFwd.h>
 #include <hgl/core/ProfileFrameCoordinator.h>
+#include <hgl/ecs/support/render/RenderProfileRuntime.h>
 
 namespace hgl
 {
@@ -87,6 +88,7 @@ namespace hgl::ecs
         uint32_t managed_frame_depth = 0u;
         profile::ProfileFrameCoordinator profile_coordinator;
         profile::FrameKey active_profile_frame_key;
+        profile::RenderProfileRuntime profile_runtime;
         /// Per nesting level record-closure failure flag. Once set, the frame
         /// is aborted instead of submitting a partially recorded command buffer.
         ValueArray<uint8_t> managed_record_failure_stack_;

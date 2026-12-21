@@ -895,12 +895,18 @@ namespace hgl::ecs
         struct ProfileBeginAbortGuard
         {
             profile::ProfileFrameCoordinator *coordinator = nullptr;
+            profile::RenderProfileRuntime *runtime = nullptr;
             profile::FrameKey key;
             bool keep = false;
             ~ProfileBeginAbortGuard()
             {
-                if (coordinator && key.IsValid() && !keep)
-                    coordinator->Abort(key);
+                if (!keep)
+                {
+                    if (runtime)
+                        runtime->AbortFrame();
+                    if (coordinator && key.IsValid())
+                        coordinator->Abort(key);
+                }
             }
         } profile_begin_guard;
         if (entering_outer)
@@ -912,7 +918,10 @@ namespace hgl::ecs
             source.world_frame = render_frame_cache.frame_serial;
             begin_profile_key = profile_coordinator.BeginFrame(source);
             active_profile_frame_key = begin_profile_key;
+            if (begin_profile_key.IsValid())
+                profile_runtime.BeginFrame(begin_profile_key, profile_coordinator.CurrentPolicy());
             profile_begin_guard.coordinator = &profile_coordinator;
+            profile_begin_guard.runtime = &profile_runtime;
             profile_begin_guard.key = begin_profile_key;
         }
 
@@ -1025,13 +1034,16 @@ namespace hgl::ecs
         struct ProfileEndSealGuard
         {
             profile::ProfileFrameCoordinator *coordinator = nullptr;
+            profile::RenderProfileRuntime *runtime = nullptr;
             profile::FrameKey key;
             ~ProfileEndSealGuard()
             {
+                if (runtime)
+                    runtime->SealFrame();
                 if (coordinator && key.IsValid())
                     coordinator->Seal(key);
             }
-        } profile_end_guard{&profile_coordinator, end_profile_key};
+        } profile_end_guard{&profile_coordinator, &profile_runtime, end_profile_key};
         const bool record_closure_failed = HasManagedGraphicsRecordFailure();
 
         if (!render_core)
@@ -2656,8 +2668,13 @@ namespace hgl::ecs
         if (FrameProfiler::IsEnabled())
         {
             const uint64_t t0 = GetUptimeUs();
-
-            system->Update(deltaTime);
+            {
+                profile::RenderProfileScope profile_scope(&profile_runtime,
+                    profile::RenderProfileMetric::SystemUpdate,
+                    profile_runtime.MakeContext(reinterpret_cast<uint64_t>(system), 0, 0, 0,
+                                                reinterpret_cast<uint64_t>(system)));
+                system->Update(deltaTime);
+            }
 
             AnsiString name = system->GetName();
             if (name.IsEmpty())
@@ -2669,6 +2686,10 @@ namespace hgl::ecs
         }
         else
         {
+            profile::RenderProfileScope profile_scope(&profile_runtime,
+                profile::RenderProfileMetric::SystemUpdate,
+                profile_runtime.MakeContext(reinterpret_cast<uint64_t>(system), 0, 0, 0,
+                                            reinterpret_cast<uint64_t>(system)));
             system->Update(deltaTime);
         }
     }
@@ -2705,11 +2726,16 @@ namespace hgl::ecs
             if (FrameProfiler::IsEnabled())
             {
                 const uint64_t t0 = GetUptimeUs();
-
-                if(entry.system.get()==override_system && override_fn)
-                    override_fn(entry.system.get(),current_render_cmd,deltaTime,override_user_data);
-                else
-                    entry.system->Render(current_render_cmd, deltaTime);
+                {
+                    profile::RenderProfileScope profile_scope(&profile_runtime,
+                        profile::RenderProfileMetric::SystemRender,
+                        profile_runtime.MakeContext(reinterpret_cast<uint64_t>(entry.system.get()),
+                                                    0, 0, 0, reinterpret_cast<uint64_t>(entry.system.get())));
+                    if(entry.system.get()==override_system && override_fn)
+                        override_fn(entry.system.get(),current_render_cmd,deltaTime,override_user_data);
+                    else
+                        entry.system->Render(current_render_cmd, deltaTime);
+                }
 
                 AnsiString name = entry.system->GetName();
                 if (name.IsEmpty())
@@ -2721,6 +2747,10 @@ namespace hgl::ecs
             }
             else
             {
+                profile::RenderProfileScope profile_scope(&profile_runtime,
+                    profile::RenderProfileMetric::SystemRender,
+                    profile_runtime.MakeContext(reinterpret_cast<uint64_t>(entry.system.get()),
+                                                0, 0, 0, reinterpret_cast<uint64_t>(entry.system.get())));
                 if(entry.system.get()==override_system && override_fn)
                     override_fn(entry.system.get(),current_render_cmd,deltaTime,override_user_data);
                 else

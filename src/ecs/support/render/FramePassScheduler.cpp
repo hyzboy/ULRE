@@ -12,6 +12,7 @@
 #endif
 #if ULRE_ENABLE_PROFILING
 #include<hgl/vk/VKQueryProfiler.h>
+#include <hgl/ecs/support/render/RenderProfileRuntime.h>
 #endif
 #include<cstdio>
 
@@ -1233,6 +1234,11 @@ namespace hgl::ecs
         // 只标注身份与来源：本调度器发出的 barrier 记为 Automatic，
         // pass 回调内部的手工 barrier 保持 Manual。记录不改变任何决策。
         last_pass_abort_reason = FrameTransactionAbortReason::None;
+        profile::SpanContext profile_pass_context;
+        profile_pass_context.pass_instance = pass_index;
+        profile_pass_context.element_type = static_cast<uint64_t>(pass.type);
+        profile::RenderProfileScope profile_pass_scope(profile::RenderProfileRuntime::Current(),
+            profile::RenderProfileMetric::PassExecute, profile_pass_context);
 #if ULRE_ENABLE_DEBUG_BRIDGE
         vk::SyncTrace::SetPassIdentity(pass_index,pass.name);
         vk::SyncTrace::SetOrigin(vk::SyncBarrierOrigin::Automatic);

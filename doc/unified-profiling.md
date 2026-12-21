@@ -54,6 +54,8 @@ P3 查询分区入口为 `VKQueryBudget.h`：Pass 与子范围使用独立帧槽
 
 P6 主帧入口：`WorldRenderRunner::BeginManagedRenderFrame` 在首个被测阶段 `ScenePrePass` 之前为最外层托管帧分配独立逻辑键，贯穿预通道、主帧与提交；任何提前返回由局部守卫 Abort，正常结束时由 `EndManagedRenderFrame` 的最外层守卫 Seal，嵌套 `RenderTo`/CSM 帧不重复发号或提前封存。独立离屏/计算驱动复用同一 `ProfileFrameCoordinator` 协议。
 
+P6 统一分派归因由 `RenderProfileRuntime` 提供：最外层逻辑帧创建线程绑定的有界 CPU 写入器，系统更新/渲染、Pass 执行及各元素提供者共用同一栈与关联号。`RunSystemUpdate`、`RunRenderSystemsInRange` 与 `FramePassScheduler::ExecutePass` 记录真实调用边界，保留系统指针/视图/Pass 实例/元素类型和实例字段；未启用采样时不取时、不写跨度。
+
 P5 逻辑帧入口为 `ProfileFrameCoordinator`（显式 Begin/Seal/Abort、单会话串行发号、世界/设备仅作归因）。`ProfileFrameStore` 分离 pending 与 history 预算、逐源保存状态与不可变值快照；最新修订拒绝重复和过期回填，缺失/未执行不以零值编码。读取方持有的是独立快照副本，历史淘汰不会使已有副本失效。
 
 P4 资源来源清单见[资源性能观测来源清单](profiling-resource-map.md)：已确认 `ResourceTelemetryLedger`、`ResourceUseIndex` 与用途集合的可读口径；BufferManager、池和平台内存的公共只读统计仍标为待补，禁止用估算值或零值替代。
