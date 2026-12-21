@@ -343,6 +343,7 @@ void ResourceUseSet::DeactivateUseLocked(uint32_t slot)
 
 void ResourceUseSet::ResetUseStorageLocked()
 {
+    scratch_journal.Clear();
     const int count=uses.GetCount();
     for(int i=0;i<count;++i)
         if(uses[i].active)
@@ -361,7 +362,7 @@ void ResourceUseSet::ResetUseStorageLocked()
 }
 
 ResourceUseSet::UseReserveResult ResourceUseSet::ReserveOperationLocked(
-    uint32_t new_count,uint32_t modified_bound,UseUndoJournal &journal)
+    uint32_t new_count,uint32_t modified_bound,bool may_update_closure,UseUndoJournal &journal)
 {
     journal.Clear();
 
@@ -407,10 +408,13 @@ ResourceUseSet::UseReserveResult ResourceUseSet::ReserveOperationLocked(
         ReserveGeometric(closure_marks,int(slot_bound));
         ReserveGeometric(closure_queue,int(active_after));
         ReserveGeometric(closure_affected,int(active_after));
-        journal.modified.Reserve(int(modified_bound));
-        journal.added.Reserve(int(new_count));
-        journal.closure.Reserve(int(active_after));
-        journal.roots.Reserve(int(active_after));
+        ReserveGeometric(journal.modified,int(modified_bound));
+        ReserveGeometric(journal.added,int(new_count));
+        if(may_update_closure)
+        {
+            ReserveGeometric(journal.closure,int(active_after));
+            ReserveGeometric(journal.roots,int(active_after));
+        }
 
         if(fail_map_reserve_for_testing)
             throw 0;
@@ -1913,8 +1917,9 @@ FrameDiag ResourceUseSet::AddUseInternalImpl(const ResourceIdentity &key,Resourc
         }
     }
 
-    UseUndoJournal journal;
-    const UseReserveResult reserve=ReserveOperationLocked(new_count,(existing_idx>=0)?1u:0u,journal);
+    UseUndoJournal &journal=scratch_journal;
+    const UseReserveResult reserve=ReserveOperationLocked(new_count,(existing_idx>=0)?1u:0u,
+                                                          adds_dependency_edges,journal);
     if(reserve==UseReserveResult::Capacity)
     {
         ++stat_blocked;
@@ -2545,8 +2550,17 @@ FrameDiag ResourceUseSet::ExecuteSecondary(const ResourceUseSet &secondary_set)
         return RejectLocked(FrameSubmitStatus::Blocked,"use-alloc-failed",sec_owner.id);
     }
 
-    UseUndoJournal journal;
-    const UseReserveResult reserve=ReserveOperationLocked(new_count,uint32_t(snap_count),journal);
+    bool may_update_closure=false;
+    for(int i=0;i<snap_count;++i)
+        if(snapshot[i].dep_count>0u)
+        {
+            may_update_closure=true;
+            break;
+        }
+
+    UseUndoJournal &journal=scratch_journal;
+    const UseReserveResult reserve=ReserveOperationLocked(new_count,uint32_t(snap_count),
+                                                          may_update_closure,journal);
     if(reserve==UseReserveResult::Capacity)
     {
         ++stat_blocked;

@@ -402,6 +402,7 @@ private:
             acquired_before=deps_before=closure_max_before=0u;
         }
     };
+    UseUndoJournal scratch_journal; ///< 仅 state_lock 内复用；保留容量，避免每次登记重建撤销日志缓冲
     enum class UseReserveResult : uint8_t
     {
         Ok = 0,
@@ -499,7 +500,8 @@ private:
     bool      AllocateUseSlotLocked(uint32_t &out_slot);
     void      DeactivateUseLocked(uint32_t slot);
     void      ResetUseStorageLocked();
-    UseReserveResult ReserveOperationLocked(uint32_t new_count,uint32_t modified_bound,UseUndoJournal &journal);
+    UseReserveResult ReserveOperationLocked(uint32_t new_count,uint32_t modified_bound,
+                                             bool may_update_closure,UseUndoJournal &journal);
     void      RecordModificationLocked(UseUndoJournal &journal,uint32_t slot);
     void      RecordAdditionLocked(UseUndoJournal &journal,uint32_t slot,const ResourceIdentity &key);
     void      RollbackJournalLocked(UseUndoJournal &journal,bool drop_index);
