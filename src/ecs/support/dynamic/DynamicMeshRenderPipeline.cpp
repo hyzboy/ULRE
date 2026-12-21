@@ -1,4 +1,5 @@
 #include<hgl/ecs/support/dynamic/DynamicMeshRenderPipeline.h>
+#include<hgl/ecs/support/render/RenderProfileRuntime.h>
 #include<hgl/ecs/core/Context.h>
 #include<hgl/ecs/support/cull/GPUCullSystem.h>
 #include<hgl/ecs/support/lifecycle/PipelineUseGate.h>
@@ -753,6 +754,13 @@ namespace hgl::ecs
                                                   Version *&out_version)
     {
         out_version = nullptr;
+        auto *profile_runtime = profile::RenderProfileRuntime::Current();
+        profile::SpanContext profile_context;
+        if (profile_runtime)
+            profile_context = profile_runtime->MakeContext(reinterpret_cast<uint64_t>(this), 0, 0,
+                static_cast<uint64_t>(profile::RenderProfileMetric::ElementBuild), 0);
+        profile::RenderProfileScope profile_scope(profile_runtime,
+            profile::RenderProfileMetric::ElementBuild, profile_context);
         if(!device_ || !context_)
             return false;
 
@@ -1117,6 +1125,13 @@ namespace hgl::ecs
 
     void DynamicMeshRenderPipeline::RunBuild()
     {
+        auto *profile_runtime = profile::RenderProfileRuntime::Current();
+        profile::SpanContext profile_context;
+        if (profile_runtime)
+            profile_context = profile_runtime->MakeContext(reinterpret_cast<uint64_t>(this), 0, 0,
+                static_cast<uint64_t>(profile::RenderProfileMetric::ElementBatch), 0);
+        profile::RenderProfileScope profile_scope(profile_runtime,
+            profile::RenderProfileMetric::ElementBatch, profile_context);
         if(!context_ || !PrepareFrame())
             return;
 
@@ -1148,18 +1163,30 @@ namespace hgl::ecs
             return;
         }
 
+        uint64 profile_dirty_records = 0;
         for(int i = 0; i < records_.GetCount(); ++i)
         {
             Record *record = records_[i];
             if(!record || !record->active || !record->dirty)
                 continue;
 
+            ++profile_dirty_records;
             SyncRecord(*record);
         }
+        if (profile_runtime)
+            profile_runtime->RecordCounter(profile::RenderProfileMetric::WorkInstances,
+                                           profile_dirty_records, reinterpret_cast<uint64_t>(this));
     }
 
     void DynamicMeshRenderPipeline::Render(RenderCmdBuffer *cmd)
     {
+        auto *profile_runtime = profile::RenderProfileRuntime::Current();
+        profile::SpanContext profile_context;
+        if (profile_runtime)
+            profile_context = profile_runtime->MakeContext(reinterpret_cast<uint64_t>(this), 0, 0,
+                static_cast<uint64_t>(profile::RenderProfileMetric::ElementExecute), 0);
+        profile::RenderProfileScope profile_scope(profile_runtime,
+            profile::RenderProfileMetric::ElementExecute, profile_context);
         if(!cmd || !context_ || !initialized_)
             return;
 
@@ -1240,6 +1267,8 @@ namespace hgl::ecs
         if(!l2w_gpu || !l2w_index_gpu || !count_gpu)
             return;
 
+        uint64 profile_draw_count = 0;
+        uint64 profile_draw_groups = 0;
         for(int i = 0; i < records_.GetCount(); ++i)
         {
             Record *record = records_[i];
@@ -1297,6 +1326,15 @@ namespace hgl::ecs
 
             cmd->DrawMeshTasksIndirectCount(task_gpu->GetVkDeviceBuffer(), 0,
                                             count_gpu->GetVkDeviceBuffer(), 0, 1u);
+            ++profile_draw_count;
+            profile_draw_groups += version->draw_groups;
+        }
+        if (profile_runtime)
+        {
+            profile_runtime->RecordCounter(profile::RenderProfileMetric::WorkInstances,
+                                           profile_draw_count, reinterpret_cast<uint64_t>(this));
+            profile_runtime->RecordCounter(profile::RenderProfileMetric::WorkItems,
+                                           profile_draw_groups, reinterpret_cast<uint64_t>(this));
         }
     }
 
