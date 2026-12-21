@@ -69,4 +69,5 @@ Results on Windows x64 Release:
 - End-to-end live-path cancellation during convert/upload, ring exhaustion rotation under full live load, and external snapshot hold during in-flight sampling are covered only by component/lifecycle probes, not one combined live cold-start scenario.
 - Full texture/capture residency and synchronization timeline instrumentation and peak-byte telemetry are not wired as a context telemetry surface.
 - Shadow proxy suppression remains opt-in disabled (original models cast shadows).
-- I43 森林示例已完成 A1/B1/C1/D1（提交 `241c6b349`、`75b35156a`、`d585032fc`），证据与缺口见 `doc/impostor-asset-contract.md` §6.2；其中 FlightHelmet 预烘焙发布资产不在仓库，示例仅验证只读路径/无写入/缺失回退，成功加载画面由既有 Impostor 资产测试覆盖。I44 文档/综合回归/证据审计正在进行，未完成项不视为通过。
+- I43 森林示例已完成 A1/B1/C1/D1（提交 `241c6b349`、`75b35156a`、`d585032fc`），证据与缺口见 `doc/impostor-asset-contract.md` §6.2；其中 FlightHelmet 预烘焙发布资产不在仓库，示例仅验证只读路径/无写入/缺失回退，成功加载画面由既有 Impostor 资产测试覆盖。
+- I44 已完成 A1/A2/B1/B2/C1 文档、12 项针对性 CPU/GPU 回归（全部退出码 0）、真实帧 PNG/raw 归档与最终审计（提交 `6cff717d9`、`f8dafbaa0` 及本次审计提交）；保留缺口见 `doc/impostor-asset-contract.md` §7 与 `i44-b2-evidence.md`，`texture-target-platform-visual-acceptance` 仍为外部平台阻塞项，不将未覆盖项表述为通过。
