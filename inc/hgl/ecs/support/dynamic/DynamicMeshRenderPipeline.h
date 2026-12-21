@@ -27,6 +27,47 @@ namespace hgl::ecs
         uint32_t free_rows = 0u;
         uint32_t pooled_buffers = 0u;
         uint64_t version_buffer_creations = 0u;
+        uint64_t version_buffer_reuses = 0u;
+    };
+
+    /// 最近一帧 DynamicMesh 的只读观测快照（F7 分项遥测；不改变生命周期或回收条件）。
+    struct DynamicMeshFrameTelemetry
+    {
+        uint64_t frame_serial = 0u;
+        uint32_t build_calls = 0u;
+        uint32_t build_succeeded = 0u;
+        uint32_t coverage_declarations = 0u;
+        uint32_t version_buffer_reuses = 0u;
+        uint32_t retire_pumps = 0u;
+        uint32_t retire_reclaimed = 0u;
+        uint32_t retire_blocked = 0u;
+        uint32_t retire_backlog = 0u;
+        uint32_t draw_records = 0u;
+        uint32_t draw_groups = 0u;
+        uint32_t use_active_slots = 0u;
+        uint32_t use_requests = 0u;
+        uint32_t use_acquired = 0u;
+        uint32_t use_reused = 0u;
+        uint32_t use_rejected = 0u;
+        uint32_t use_blocked = 0u;
+        uint32_t use_released = 0u;
+        uint32_t use_deps = 0u;
+        uint32_t use_peak_active = 0u;
+        uint32_t use_submits_live = 0u;
+        uint32_t use_submits_bound = 0u;
+        uint32_t use_index_calls = 0u;
+        uint32_t use_index_failed = 0u;
+        uint32_t use_rollbacks = 0u;
+        uint32_t tx_refs_active = 0u;
+        uint32_t tx_refs_acquired = 0u;
+        uint32_t tx_deps_live = 0u;
+        uint32_t tx_submits_bound = 0u;
+        bool tx_present = false;
+        uint32_t shared_resources = 0u;
+        uint32_t shared_use_requests = 0u;
+        uint32_t shared_draw_count_uses = 0u;
+        uint32_t shared_identity_l2w_uses = 0u;
+        uint32_t shared_identity_l2w_index_uses = 0u;
     };
 
     struct DynamicMeshStats
@@ -117,6 +158,7 @@ namespace hgl::ecs
 
         bool GetStats(uint32_t id, DynamicMeshStats &out) const;
         void GetPipelineStats(DynamicMeshPipelineStats &out) const;
+        DynamicMeshFrameTelemetry GetFrameTelemetry() const { return frame_telemetry_; }
         bool IsShutdownDeferred() const { return shutdown_deferred_; }
 
         /// 测试专用：下一次版本准备在指定阶段失败一次，用于验证旧版本保留与重试。
@@ -287,6 +329,8 @@ namespace hgl::ecs
         ValueArray<vk::Buffer *> pooled_command_buffers_;
         ValueArray<vk::Buffer *> pooled_task_buffers_;
         uint64_t version_buffer_creations_ = 0u;
+        uint64_t version_buffer_reuses_ = 0u;
+        DynamicMeshFrameTelemetry frame_telemetry_{};
 
         Record *FindRecord(uint32_t id) const;
         bool Initialize();

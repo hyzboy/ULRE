@@ -121,9 +121,12 @@ namespace hgl::vk
             uint32 capacity           = 0;
             uint32 coverage_entries   = 0;
             uint32 unproven_entries   = 0;
+            uint64 register_calls     = 0;   ///< Register/RegisterAuthorized 入口调用次数
             uint64 registered         = 0;
             uint64 deduplicated       = 0;
             uint64 unregistered       = 0;
+            uint64 forget_calls       = 0;   ///< Forget/ForgetAuthorized 调用次数（含未删除）
+            uint64 forgotten          = 0;   ///< 实际从索引删除身份的次数
             uint64 rejected_capacity  = 0;
             uint64 queries            = 0;
             uint64 unindexed_queries  = 0;

@@ -286,6 +286,7 @@ namespace hgl::vk
     bool ResourceUseIndex::RegisterInternal(ResourceUseSet *set, const ResourceIdentity &key, const uint32 slot_epoch,
                                             bool *out_closed, const bool mark_unproven)
     {
+        ++stats.register_calls;
         if (out_closed)
             *out_closed = false;
 
@@ -555,6 +556,7 @@ namespace hgl::vk
     bool ResourceUseIndex::ForgetInternal(const ResourceIdentity &key)
     {
         hgl::MutexLock guard(&lock);
+        ++stats.forget_calls;
 
         // 身份「已死」的前提是没有任何集合仍登记该用途。若还有登记项，说明
         // 某个命令单元仍持有它：此时抹掉登记 + 覆盖会让退休侧看到 Unindexed，
@@ -574,6 +576,7 @@ namespace hgl::vk
             --closed_entries;
 
         identities.DeleteByKey(key);
+        ++stats.forgotten;
 
         stats.live_entries       = live_entries;
         stats.coverage_entries   = coverage_entries;

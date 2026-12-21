@@ -225,6 +225,7 @@ namespace hgl::ecs
         out.free_rows = static_cast<uint32_t>(free_rows_.GetCount());
         out.pooled_buffers = CountPooledResources();
         out.version_buffer_creations = version_buffer_creations_;
+        out.version_buffer_reuses = version_buffer_reuses_;
 
         for(int i = 0; i < records_.GetCount(); ++i)
         {
@@ -406,7 +407,18 @@ namespace hgl::ecs
             return true;
 
         prepared_frame_ = frame;
-        PumpRetiredVersions();
+        frame_telemetry_ = DynamicMeshFrameTelemetry{};
+        frame_telemetry_.frame_serial = frame;
+        {
+            auto *profile_runtime = profile::RenderProfileRuntime::Current();
+            profile::SpanContext profile_context;
+            if (profile_runtime)
+                profile_context = profile_runtime->MakeContext(reinterpret_cast<uint64_t>(this), 0, 0,
+                    static_cast<uint64_t>(profile::RenderProfileMetric::ElementRetire), 0);
+            profile::RenderProfileScope profile_scope(profile_runtime,
+                profile::RenderProfileMetric::ElementRetire, profile_context);
+            PumpRetiredVersions();
+        }
         return true;
     }
 
@@ -490,15 +502,19 @@ namespace hgl::ecs
 
             version.version_credential = credential;
             version.composite = true;
+            ++frame_telemetry_.coverage_declarations;
             return true;
         }
 
         version.composite = false;
-        return version.position_vab && index->DeclareFullCoverage(version.position_vab->GetResourceIdentity())
+        const bool covered = version.position_vab && index->DeclareFullCoverage(version.position_vab->GetResourceIdentity())
             && version.color_vab && index->DeclareFullCoverage(version.color_vab->GetResourceIdentity())
             && version.ibo && index->DeclareFullCoverage(version.ibo->GetResourceIdentity())
             && version.command_buffer && index->DeclareFullCoverage(version.command_buffer->GetResourceIdentity())
             && version.task_buffer && index->DeclareFullCoverage(version.task_buffer->GetResourceIdentity());
+        if(covered)
+            ++frame_telemetry_.coverage_declarations;
+        return covered;
     }
 
     bool DynamicMeshRenderPipeline::CloseVersionUseAdmission(Version &version)
@@ -805,6 +821,7 @@ namespace hgl::ecs
                 static_cast<uint64_t>(profile::RenderProfileMetric::ElementBuild), 0);
         profile::RenderProfileScope profile_scope(profile_runtime,
             profile::RenderProfileMetric::ElementBuild, profile_context);
+        ++frame_telemetry_.build_calls;
         if(!device_ || !context_)
             return false;
 
@@ -856,6 +873,11 @@ namespace hgl::ecs
                                                       vk::BufferAllocPolicy::CPUVisible);
             ++version_buffer_creations_;
         }
+        else
+        {
+            ++version_buffer_reuses_;
+            ++frame_telemetry_.version_buffer_reuses;
+        }
         version.color_vab = TakePooledVertexAttribBuffer(pooled_color_vabs_, vcap);
         if(!version.color_vab)
         {
@@ -864,6 +886,11 @@ namespace hgl::ecs
                                                    vk::BufferAllocPolicy::CPUVisible);
             ++version_buffer_creations_;
         }
+        else
+        {
+            ++version_buffer_reuses_;
+            ++frame_telemetry_.version_buffer_reuses;
+        }
         version.ibo = TakePooledIBO(icap);
         if(!version.ibo)
         {
@@ -871,6 +898,11 @@ namespace hgl::ecs
                                              vk::IndexType::U32, icap, nullptr,
                                              vk::BufferAllocPolicy::CPUVisible);
             ++version_buffer_creations_;
+        }
+        else
+        {
+            ++version_buffer_reuses_;
+            ++frame_telemetry_.version_buffer_reuses;
         }
         version.command_buffer = TakePooledBuffer(pooled_command_buffers_);
         if(!version.command_buffer)
@@ -882,6 +914,11 @@ namespace hgl::ecs
                                                          vk::BufferUpdateClass::Default);
             ++version_buffer_creations_;
         }
+        else
+        {
+            ++version_buffer_reuses_;
+            ++frame_telemetry_.version_buffer_reuses;
+        }
         version.task_buffer = TakePooledBuffer(pooled_task_buffers_);
         if(!version.task_buffer)
         {
@@ -891,6 +928,11 @@ namespace hgl::ecs
                                                       vk::SharingMode::Exclusive,
                                                       vk::BufferUpdateClass::Default);
             ++version_buffer_creations_;
+        }
+        else
+        {
+            ++version_buffer_reuses_;
+            ++frame_telemetry_.version_buffer_reuses;
         }
 
         if(next_fault_ == FaultInjection::AfterBufferAllocation)
@@ -1037,6 +1079,7 @@ namespace hgl::ecs
         }
         *slot = static_cast<Version &&>(version);
         out_version = slot;
+        ++frame_telemetry_.build_succeeded;
         return true;
     }
 
@@ -1051,8 +1094,12 @@ namespace hgl::ecs
 
     void DynamicMeshRenderPipeline::PumpRetiredVersions()
     {
+        ++frame_telemetry_.retire_pumps;
         if(retired_.IsEmpty() || !device_)
+        {
+            frame_telemetry_.retire_backlog = static_cast<uint32_t>(retired_.GetCount());
             return;
+        }
 
         for(int i = retired_.GetCount() - 1; i >= 0; --i)
         {
@@ -1064,20 +1111,28 @@ namespace hgl::ecs
             }
 
             if(!CloseVersionUseAdmission(*version))
+            {
+                ++frame_telemetry_.retire_blocked;
                 continue;
+            }
             if(!VersionUseIsRetired(*version))
+            {
+                ++frame_telemetry_.retire_blocked;
                 continue;
+            }
 
             const uint32_t row_id = version->row_id;
             retired_.DeleteSwap(i);
             RecycleVersionResources(*version);
             versions_.Remove(version);
+            ++frame_telemetry_.retire_reclaimed;
 
             if(row_id != 0u)
                 ReturnRowToFreeList(row_id);
 
             ReapRetiredRecords();
         }
+        frame_telemetry_.retire_backlog = static_cast<uint32_t>(retired_.GetCount());
     }
 
     void DynamicMeshRenderPipeline::ReapRetiredRecords()
@@ -1237,6 +1292,34 @@ namespace hgl::ecs
         if(!cmd || !context_ || !initialized_ || shutdown_requested_)
             return;
 
+        frame_telemetry_.draw_records = 0u;
+        frame_telemetry_.draw_groups = 0u;
+        frame_telemetry_.shared_use_requests = 0u;
+        frame_telemetry_.shared_draw_count_uses = 0u;
+        frame_telemetry_.shared_identity_l2w_uses = 0u;
+        frame_telemetry_.shared_identity_l2w_index_uses = 0u;
+        frame_telemetry_.shared_resources = (draw_count_buffer_ ? 1u : 0u)
+            + (identity_l2w_ ? 1u : 0u) + (identity_l2w_index_ ? 1u : 0u);
+        frame_telemetry_.use_active_slots = 0u;
+        frame_telemetry_.use_requests = 0u;
+        frame_telemetry_.use_acquired = 0u;
+        frame_telemetry_.use_reused = 0u;
+        frame_telemetry_.use_rejected = 0u;
+        frame_telemetry_.use_blocked = 0u;
+        frame_telemetry_.use_released = 0u;
+        frame_telemetry_.use_deps = 0u;
+        frame_telemetry_.use_peak_active = 0u;
+        frame_telemetry_.use_submits_live = 0u;
+        frame_telemetry_.use_submits_bound = 0u;
+        frame_telemetry_.use_index_calls = 0u;
+        frame_telemetry_.use_index_failed = 0u;
+        frame_telemetry_.use_rollbacks = 0u;
+        frame_telemetry_.tx_refs_active = 0u;
+        frame_telemetry_.tx_refs_acquired = 0u;
+        frame_telemetry_.tx_deps_live = 0u;
+        frame_telemetry_.tx_submits_bound = 0u;
+        frame_telemetry_.tx_present = false;
+
         vk::RenderPass *active_pass = nullptr;
         if(vk::IRenderTarget *target = context_->Environment().GetRenderTarget())
             active_pass = target->GetRenderPass();
@@ -1314,6 +1397,21 @@ namespace hgl::ecs
         if(!l2w_gpu || !l2w_index_gpu || !count_gpu)
             return;
 
+        const auto record_shared_use = [&](const vk::ResourceIdentity &identity, const char *label,
+                                           const uint32_t shared_kind) -> bool
+        {
+            if(!detail::RecordBufferReadUse(cmd, identity, label))
+                return false;
+            ++frame_telemetry_.shared_use_requests;
+            if(shared_kind == 0u)
+                ++frame_telemetry_.shared_draw_count_uses;
+            else if(shared_kind == 1u)
+                ++frame_telemetry_.shared_identity_l2w_uses;
+            else
+                ++frame_telemetry_.shared_identity_l2w_index_uses;
+            return true;
+        };
+
         uint64 profile_draw_count = 0;
         uint64 profile_draw_groups = 0;
         for(int i = 0; i < records_.GetCount(); ++i)
@@ -1330,56 +1428,106 @@ namespace hgl::ecs
                 continue;
 
             bool used = false;
-            if(version->composite)
             {
-                ResourceLease version_lease;
-                const FrameDiag admitted = version_authority_.AcquireUse(
-                    version->version_credential, cmd->GetUseSet(), ResourceUsage::Read, version_lease);
-                if(!admitted.Ok() || !version_lease.IsValid())
+                profile::SpanContext register_context;
+                if(profile_runtime)
+                    register_context = profile_runtime->MakeContext(reinterpret_cast<uint64_t>(this), 0, 0,
+                        static_cast<uint64_t>(profile::RenderProfileMetric::ElementRegisterUse), record->id);
+                profile::RenderProfileScope register_scope(profile_runtime,
+                    profile::RenderProfileMetric::ElementRegisterUse, register_context);
+
+                if(version->composite)
                 {
-                    cmd->GetUseSet().PoisonUse("DynamicMesh:version", admitted.reason);
-                    continue;
+                    ResourceLease version_lease;
+                    const FrameDiag admitted = version_authority_.AcquireUse(
+                        version->version_credential, cmd->GetUseSet(), ResourceUsage::Read, version_lease);
+                    if(!admitted.Ok() || !version_lease.IsValid())
+                    {
+                        cmd->GetUseSet().PoisonUse("DynamicMesh:version", admitted.reason);
+                        continue;
+                    }
+                    used =
+                        record_shared_use(draw_count_buffer_->GetResourceIdentity(), "DynamicMesh:draw-count", 0u)
+                     && record_shared_use(identity_l2w_->GetResourceIdentity(), "DynamicMesh:identity-l2w", 1u)
+                     && record_shared_use(identity_l2w_index_->GetResourceIdentity(), "DynamicMesh:identity-l2w-index", 2u);
                 }
-                used =
-                    detail::RecordBufferReadUse(cmd, draw_count_buffer_->GetResourceIdentity(), "DynamicMesh:draw-count")
-                 && detail::RecordBufferReadUse(cmd, identity_l2w_->GetResourceIdentity(), "DynamicMesh:identity-l2w")
-                 && detail::RecordBufferReadUse(cmd, identity_l2w_index_->GetResourceIdentity(), "DynamicMesh:identity-l2w-index");
-            }
-            else
-            {
-                used =
-                    detail::RecordBufferReadUse(cmd, version->position_vab->GetResourceIdentity(), "DynamicMesh:position")
-                 && detail::RecordBufferReadUse(cmd, version->color_vab->GetResourceIdentity(), "DynamicMesh:color")
-                 && detail::RecordBufferReadUse(cmd, version->ibo->GetResourceIdentity(), "DynamicMesh:index")
-                 && detail::RecordBufferReadUse(cmd, version->command_buffer->GetResourceIdentity(), "DynamicMesh:draw-command")
-                 && detail::RecordBufferReadUse(cmd, version->task_buffer->GetResourceIdentity(), "DynamicMesh:task-indirect")
-                 && detail::RecordBufferReadUse(cmd, draw_count_buffer_->GetResourceIdentity(), "DynamicMesh:draw-count")
-                 && detail::RecordBufferReadUse(cmd, identity_l2w_->GetResourceIdentity(), "DynamicMesh:identity-l2w")
-                 && detail::RecordBufferReadUse(cmd, identity_l2w_index_->GetResourceIdentity(), "DynamicMesh:identity-l2w-index");
+                else
+                {
+                    used =
+                        detail::RecordBufferReadUse(cmd, version->position_vab->GetResourceIdentity(), "DynamicMesh:position")
+                     && detail::RecordBufferReadUse(cmd, version->color_vab->GetResourceIdentity(), "DynamicMesh:color")
+                     && detail::RecordBufferReadUse(cmd, version->ibo->GetResourceIdentity(), "DynamicMesh:index")
+                     && detail::RecordBufferReadUse(cmd, version->command_buffer->GetResourceIdentity(), "DynamicMesh:draw-command")
+                     && detail::RecordBufferReadUse(cmd, version->task_buffer->GetResourceIdentity(), "DynamicMesh:task-indirect")
+                     && record_shared_use(draw_count_buffer_->GetResourceIdentity(), "DynamicMesh:draw-count", 0u)
+                     && record_shared_use(identity_l2w_->GetResourceIdentity(), "DynamicMesh:identity-l2w", 1u)
+                     && record_shared_use(identity_l2w_index_->GetResourceIdentity(), "DynamicMesh:identity-l2w-index", 2u);
+                }
             }
             if(!used)
                 continue;
 
-            scene::PushRootAddresses(cmd,
-                                     device_,
-                                     material_->GetPipelineLayout(),
-                                     addr_global,
-                                     addr_world,
-                                     command_gpu,
-                                     l2w_gpu,
-                                     l2w_index_gpu,
-                                     nullptr,
-                                     0u,
-                                     nullptr,
-                                     nullptr,
-                                     nullptr,
-                                     active_cam_row);
+            {
+                profile::SpanContext record_context;
+                if(profile_runtime)
+                    record_context = profile_runtime->MakeContext(reinterpret_cast<uint64_t>(this), 0, 0,
+                        static_cast<uint64_t>(profile::RenderProfileMetric::ElementRecord), record->id);
+                profile::RenderProfileScope record_scope(profile_runtime,
+                    profile::RenderProfileMetric::ElementRecord, record_context);
 
-            cmd->DrawMeshTasksIndirectCount(task_gpu->GetVkDeviceBuffer(), 0,
-                                            count_gpu->GetVkDeviceBuffer(), 0, 1u);
+                scene::PushRootAddresses(cmd,
+                                         device_,
+                                         material_->GetPipelineLayout(),
+                                         addr_global,
+                                         addr_world,
+                                         command_gpu,
+                                         l2w_gpu,
+                                         l2w_index_gpu,
+                                         nullptr,
+                                         0u,
+                                         nullptr,
+                                         nullptr,
+                                         nullptr,
+                                         active_cam_row);
+
+                cmd->DrawMeshTasksIndirectCount(task_gpu->GetVkDeviceBuffer(), 0,
+                                                count_gpu->GetVkDeviceBuffer(), 0, 1u);
+            }
             ++profile_draw_count;
             profile_draw_groups += version->draw_groups;
         }
+
+        frame_telemetry_.draw_records = static_cast<uint32_t>(profile_draw_count);
+        frame_telemetry_.draw_groups = static_cast<uint32_t>(profile_draw_groups);
+
+        ResourceUseSetReport use_report{};
+        cmd->GetUseSet().GetReport(use_report);
+        frame_telemetry_.use_active_slots = use_report.uses_active;
+        frame_telemetry_.use_requests = use_report.requests;
+        frame_telemetry_.use_acquired = use_report.uses_acquired;
+        frame_telemetry_.use_reused = use_report.hold_reused;
+        frame_telemetry_.use_rejected = use_report.uses_rejected;
+        frame_telemetry_.use_blocked = use_report.uses_blocked;
+        frame_telemetry_.use_released = use_report.uses_released;
+        frame_telemetry_.use_deps = use_report.deps_recorded;
+        frame_telemetry_.use_peak_active = use_report.peak_active;
+        frame_telemetry_.use_submits_live = use_report.submits_live;
+        frame_telemetry_.use_submits_bound = use_report.submits_bound;
+        frame_telemetry_.use_index_calls = use_report.index_register_calls;
+        frame_telemetry_.use_index_failed = use_report.index_register_failed;
+        frame_telemetry_.use_rollbacks = use_report.rollbacks;
+
+        if(FrameSubmission *tx = cmd->GetUseSet().GetTransaction())
+        {
+            FrameSubmissionReport tx_report{};
+            tx->GetReport(tx_report);
+            frame_telemetry_.tx_present = true;
+            frame_telemetry_.tx_refs_active = tx_report.refs_active;
+            frame_telemetry_.tx_refs_acquired = tx_report.refs_acquired;
+            frame_telemetry_.tx_deps_live = tx_report.deps_live;
+            frame_telemetry_.tx_submits_bound = tx_report.submits_bound;
+        }
+
         if (profile_runtime)
         {
             profile_runtime->RecordCounter(profile::RenderProfileMetric::WorkInstances,
@@ -1545,5 +1693,6 @@ namespace hgl::ecs
         initialized_ = false;
         shutdown_deferred_ = false;
         shutdown_requested_ = false;
+        frame_telemetry_ = DynamicMeshFrameTelemetry{};
     }
 }
