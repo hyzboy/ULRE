@@ -1528,21 +1528,34 @@ void main()
     bool taken0 = false;
     bool taken1 = false;
 
+    // 每个 dispatch 只写自己声明的输出流，因此只查询当前 pass 的路由/标签。
+    // 另一 pass 的竞技场头在对应 pass 的 WriteModelExpansionArena 之前 bucket_base_addr
+    // 为 0，这里若同时读取会解引用空 BDA（AMD 上直接 VK_ERROR_DEVICE_LOST）。
     if (expansion_on)
     {
-        tpl_group_off0 = model_bucket_bases_for(0u)[0u * pc.max_visible_count + entity_index];
-        tpl_group_off1 = model_bucket_bases_for(1u)[1u * pc.max_visible_count + entity_index];
-
-        taken0 = (tpl_group_off0 != MODEL_BUCKET_BASE_INVALID);
-        taken1 = (tpl_group_off1 != MODEL_BUCKET_BASE_INVALID);
+        if (pc.active_output_stream == CULL_OUTPUT_STREAM_SHADOW)
+        {
+            tpl_group_off1 = model_bucket_bases_for(1u)[1u * pc.max_visible_count + entity_index];
+            taken1 = (tpl_group_off1 != MODEL_BUCKET_BASE_INVALID);
+        }
+        else
+        {
+            tpl_group_off0 = model_bucket_bases_for(0u)[0u * pc.max_visible_count + entity_index];
+            taken0 = (tpl_group_off0 != MODEL_BUCKET_BASE_INVALID);
+        }
     }
     else
     {
-        batch0 = BatchTagRef(pc.batch_tag_addr).tags[0u * pc.max_visible_count + entity_index];
-        batch1 = BatchTagRef(pc.batch_tag_addr).tags[1u * pc.max_visible_count + entity_index];
-
-        taken0 = (batch0 != 0xFFFFFFFFu && batch0 < pc.batch_count);
-        taken1 = (batch1 != 0xFFFFFFFFu && batch1 < pc.batch_count_shadow);
+        if (pc.active_output_stream == CULL_OUTPUT_STREAM_SHADOW)
+        {
+            batch1 = BatchTagRef(pc.batch_tag_addr).tags[1u * pc.max_visible_count + entity_index];
+            taken1 = (batch1 != 0xFFFFFFFFu && batch1 < pc.batch_count_shadow);
+        }
+        else
+        {
+            batch0 = BatchTagRef(pc.batch_tag_addr).tags[0u * pc.max_visible_count + entity_index];
+            taken0 = (batch0 != 0xFFFFFFFFu && batch0 < pc.batch_count);
+        }
     }
 
     if (!taken0 && !taken1)

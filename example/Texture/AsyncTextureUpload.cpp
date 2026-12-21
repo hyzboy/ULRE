@@ -25,6 +25,7 @@
 #include <hgl/scene/module/GeometryManager.h>
 #include <hgl/scene/module/ShaderProgramManager.h>
 #include <hgl/scene/asset/TextureAsset.h>
+#include <hgl/scene/asset/AssetSourceMount.h>
 #include <hgl/mtl/MaterialResolver.h>
 #include <hgl/vk/VKBindlessTextureManager.h>
 #include <hgl/log/Log.h>
@@ -93,6 +94,17 @@ namespace
     constexpr const os_char *kNormalFile    = OS_TEXT("pack(res):image/Gear.Tex2D");
     constexpr const os_char *kLowFile       = OS_TEXT("pack(res):image/PeachHouse.Tex2D");
     constexpr const os_char *kCancelFile    = OS_TEXT("pack(res):image/PeachWine.Tex2D");
+
+    // LoadedFileManager/AsyncFileLoader 只接受物理文件路径；`pack(res):...` 是虚拟资产 URI，
+    // 直接提交会按字面路径打开失败（OpenFailed）。
+    OSString ResolveSubmitPath(const os_char *uri)
+    {
+        const OSString text(uri);
+        OSString physical;
+        if (ResolveAssetPhysicalPath(text, physical) && !physical.IsEmpty())
+            return physical;
+        return text;
+    }
 
     /**
      * GPU 上传完成回调：在线程/帧序上由 GpuUploadQueue 触发。
@@ -348,19 +360,19 @@ private:
         cancel_job.label               = "Cancelled";
         cancel_job.upload_priority     = UploadPriority::Low;
 
-        if (load_manager.Submit(kImmediateFile, &immediate_job, io::AsyncFilePriority::Critical) == 0)
+        if (load_manager.Submit(ResolveSubmitPath(kImmediateFile), &immediate_job, io::AsyncFilePriority::Critical) == 0)
             return false;
 
-        if (load_manager.Submit(kHighFile, &high_job, io::AsyncFilePriority::High) == 0)
+        if (load_manager.Submit(ResolveSubmitPath(kHighFile), &high_job, io::AsyncFilePriority::High) == 0)
             return false;
 
-        if (load_manager.Submit(kNormalFile, &normal_job, io::AsyncFilePriority::Normal) == 0)
+        if (load_manager.Submit(ResolveSubmitPath(kNormalFile), &normal_job, io::AsyncFilePriority::Normal) == 0)
             return false;
 
-        if (load_manager.Submit(kLowFile, &low_job, io::AsyncFilePriority::Low) == 0)
+        if (load_manager.Submit(ResolveSubmitPath(kLowFile), &low_job, io::AsyncFilePriority::Low) == 0)
             return false;
 
-        cancel_file_id = load_manager.Submit(kCancelFile, &cancel_job, io::AsyncFilePriority::Low);
+        cancel_file_id = load_manager.Submit(ResolveSubmitPath(kCancelFile), &cancel_job, io::AsyncFilePriority::Low);
         if (cancel_file_id == 0)
             return false;
 

@@ -5522,6 +5522,14 @@ namespace hgl::ecs
             return;
 
         if (!context_ || !device_ || !compute_pipeline_) return;
+
+        // 本路径的 push constants 固定以 Shadow 流录制阴影剔除，只能在阴影 pass
+        // 作用域内运行。主 pass 的剔除由 FramePassScheduler 的 AddScheduledCull
+        // 写入主命令缓冲；若在主作用域也执行，会用主批布局 + 尚未发布的 pass-0
+        // 竞技场头（bucket_base_addr=0）进入展开分支，导致 BDA 空指针设备丢失。
+        if (!context_->Runner().PassScope().IsShadowPass())
+            return;
+
         if (cull_submission_unknown_)
         {
             MLogErrorF(ECSCull,"[GPUCullSystem] refusing shadow cull recording: previous submission outcome unknown");
