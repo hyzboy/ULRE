@@ -35,14 +35,16 @@ namespace hgl::profile
                 failed = true;
         }
 
-        ~BenchmarkRawTextSink() override
+        ~BenchmarkRawTextSink() override { Close(); }
+
+        BenchmarkRawTextSink(const BenchmarkRawTextSink &) = delete;
+        BenchmarkRawTextSink &operator=(const BenchmarkRawTextSink &) = delete;
+
+        void Close()
         {
             delete out;
             out = nullptr;
         }
-
-        BenchmarkRawTextSink(const BenchmarkRawTextSink &) = delete;
-        BenchmarkRawTextSink &operator=(const BenchmarkRawTextSink &) = delete;
 
         bool IsOpen() const { return out != nullptr && !failed; }
 
