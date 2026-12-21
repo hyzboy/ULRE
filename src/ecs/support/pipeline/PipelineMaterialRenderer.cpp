@@ -30,6 +30,7 @@
 #include<hgl/vk/FrameDebugger.h>
 #include<hgl/scene/module/BufferManager.h>
 #include<hgl/ecs/support/lifecycle/PipelineUseGate.h>
+#include<hgl/ecs/support/render/RenderProfileRuntime.h>
 
 #include<hgl/mtl/MtlIncludes.h>
 
@@ -156,6 +157,14 @@ namespace hgl::ecs
     void PipelineMaterialRenderer::ProcIndirectRender(
         const hgl::shader::contract::CullOutputStream stream)
     {
+        auto *profile_runtime = profile::RenderProfileRuntime::Current();
+        profile::SpanContext profile_context;
+        if (profile_runtime)
+            profile_context = profile_runtime->MakeContext(reinterpret_cast<uint64_t>(this), 0, 0,
+                static_cast<uint64_t>(profile::RenderProfileMetric::ElementRecord), 0);
+        profile::RenderProfileScope profile_scope(profile_runtime,
+            profile::RenderProfileMetric::ElementRecord, profile_context);
+
         // 提交累积的 mesh 间接绘制命令：一条 multi-draw（每命令 {X=组数, Y=实例数, Z=1}）
         //——per-draw 段偏移经 mesh_draw_params 参数表查表（rows[gl_DrawID]）
         if (cur_owner_batch && cur_owner_batch->icb_mesh_tasks_handle.IsValid() && cur_owner_batch->buffer_manager)
@@ -256,6 +265,9 @@ namespace hgl::ecs
                 icb_vk,
                 static_cast<VkDeviceSize>(first) * sizeof(VkDrawMeshTasksIndirectCommandEXT),
                 cmd_count);
+            if (profile_runtime)
+                profile_runtime->RecordCounter(profile::RenderProfileMetric::WorkItems,
+                                               cmd_count, reinterpret_cast<uint64_t>(this));
         }
         else
         {
@@ -287,6 +299,14 @@ namespace hgl::ecs
                                           const ::hgl::mtl::MaterialPipelineConfig *pipeline_config_override,
                                           const bool enable_meshlet_hiz)
     {
+        auto *profile_runtime = profile::RenderProfileRuntime::Current();
+        profile::SpanContext profile_context;
+        if (profile_runtime)
+            profile_context = profile_runtime->MakeContext(reinterpret_cast<uint64_t>(this), 0, 0,
+                static_cast<uint64_t>(profile::RenderProfileMetric::ElementBind), 0);
+        profile::RenderProfileScope profile_scope(profile_runtime,
+            profile::RenderProfileMetric::ElementBind, profile_context);
+
         // 前置条件检查
         if (!rcb)
         {
@@ -374,6 +394,9 @@ namespace hgl::ecs
                 streams[stream_count++] = hgl::shader::contract::CullOutputStream::MainLate;
         }
 
+        if (profile_runtime)
+            profile_runtime->RecordCounter(profile::RenderProfileMetric::WorkInstances,
+                                           stream_count, reinterpret_cast<uint64_t>(this));
         for (uint32_t stream_index = 0; stream_index < stream_count; ++stream_index)
         {
             const hgl::shader::contract::CullOutputStream stream = streams[stream_index];
