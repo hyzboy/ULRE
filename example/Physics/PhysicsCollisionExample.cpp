@@ -5,7 +5,7 @@
 //   · 从 .model MiniPack 读取 SimpleColliderTable(30) 填充 ModelCollisionProxyComponent
 //   · 从独立 .collision 读取 CollisionHulls 多凸包填充 ModelCollisionProxyComponent
 //   · 创建动态刚体，步进有限帧验证受重力下落
-#include "AssetProbe.h"
+#include "../Shared/AssetProbe.h"
 
 #include <hgl/scene/mesh/CollisionAsset.h>
 #include <hgl/ecs/core/Context.h>

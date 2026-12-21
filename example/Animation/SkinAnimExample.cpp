@@ -2,7 +2,7 @@
 // 用法: SkinAnimExample [geometry] [skeleton] [anim]（无参默认使用 res/model/CesiumMan.ModelAsset/）
 // 加载 .geometry(skin_* + POSITION)、.skeleton、.anim，采样两个时刻并做 CPU 蒙皮，
 // 验证骨骼动画确实驱动顶点位置变化。
-#include "AssetProbe.h"
+#include "../Shared/AssetProbe.h"
 
 #include <hgl/scene/mesh/SkeletalAsset.h>
 #include <hgl/log/Logger.h>

@@ -273,7 +273,7 @@ void Tick(double dt) override
 
 ### 8.8 示例与测试
 
-- `example/Loader/LoadedFileManagerTest.cpp`：读取成功、文件不存在、取消、延迟释放、复活、缓存命中、`Pump` 限量、`Stop(Drain)` / `Stop(CancelPending)`。
+- `example/Assets/LoadedFileManagerTest.cpp`：读取成功、文件不存在、取消、延迟释放、复活、缓存命中、`Pump` 限量、`Stop(Drain)` / `Stop(CancelPending)`。
 - `example/Texture/AsyncTextureUpload.cpp`：5 个文件请求（读盘 Critical/High/Normal/Low 分档）+ 两层取消演示 + Bindless 热替换。
 - `example/Texture/TextureArrayStreaming.cpp`：50 个图标请求（默认单线程串行读盘）、按帧预算逐层写进 `Texture2DArray`。
 

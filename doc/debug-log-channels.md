@@ -67,7 +67,7 @@ cmake -S . -B build-release `
 Debug View 源文件由 `src/ecs/CMakeLists.txt`、`src/Vulkan/CMakeLists.txt` 与
 `src/MtlData/CMakeLists.txt` 按 `ULRE_ENABLE_DEBUG_VIEW` 剔除；
 `DebugViewPass` 内部的捕获排队调用另由 `ULRE_ENABLE_DEBUG_BRIDGE` 包围。
-独立诊断示例 `example/Debug/RenderDiagnosticsFixture` 与 `example/Cull/CullAcceptanceFixture`
+独立诊断示例 `example/Diagnostics/RenderDiagnosticsFixture` 与 `example/Culling/CullAcceptanceFixture`
 需要 DebugBridge 与 Debug View **同时开启**才加入；普通示例中的
 捕获测试与 GPU profiler benchmark 则按相同宏编译成无诊断路径。
 

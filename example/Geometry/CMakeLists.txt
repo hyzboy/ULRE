@@ -12,6 +12,4 @@ CreateProject(DynamicMeshShowcase                DynamicMeshShowcase.cpp)
 CreateProject(SplineMeshShowcase                 SplineMeshShowcase.cpp)
 CreateProject(SplineCurveEditor                  SplineCurveEditor.cpp)
 
-add_subdirectory(LoadGeometry)
-add_subdirectory(LoadModel)
 add_subdirectory(ClusterCutProbe)

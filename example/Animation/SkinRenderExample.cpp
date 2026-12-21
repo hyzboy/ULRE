@@ -10,7 +10,7 @@
 //   SKR_SELFCHECK=1                  第 20 帧冻结帧摘要比对
 // 渲染链路：模型装载 → ECS 实例化 → 骨架/动画采样 → CPU 调色板上传 → GPU 剔除发布蒙皮偏移
 // → 顶点着色器 LBS（stream_skin）→ 引擎标准 PBR/阴影管线。
-#include "AssetProbe.h"
+#include "../Shared/AssetProbe.h"
 
 #include <hgl/app/WorkManager.h>
 #include <hgl/scene/geo/GeometryBufferPool.h>

@@ -332,7 +332,7 @@ sequenceDiagram
 | 纹理 | `inc/hgl/scene/module/TextureManager.h`、`TextureLoadCommitter.h`、`inc/hgl/scene/asset/TextureAsset.h`、`inc/hgl/scene/texture/TextureMemoryLoader.h`、`src/Scene/texture/VKTexture2DLoader.cpp`、`src/ecs/systems/render/streaming/TextureStreamingSystem.cpp` |
 | 几何 | `inc/hgl/ecs/systems/render/streaming/GeometryStreamingSystem.h`、`src/ecs/systems/render/streaming/GeometryStreamingSystem.cpp`、`inc/hgl/scene/geo/LoadGeometry.h`、`src/Scene/geo/GeometryLoader.cpp` |
 | 模型/材质 | `inc/hgl/scene/asset/ModelAsset.h`、`inc/hgl/ecs/systems/render/streaming/ModelStreamingSystem.h`、`src/ecs/systems/render/streaming/ModelStreamingSystem.cpp`、`inc/hgl/ecs/components/ModelRefComponent.h`、`inc/hgl/ecs/systems/render/streaming/ModelLoadPolicy.h`、`inc/hgl/scene/asset/MaterialAsyncLoadLane.h`、`inc/hgl/scene/mesh/LoadStaticMesh.h`、`src/Scene/mesh/LoadStaticMesh.cpp`（门面 + `BuildSelfContainedModelMaterials` + 包裹寻址）、`CMAssetsManage/inc/hgl/asset/AssetURI.h`、`inc/hgl/scene/asset/AssetSourceMount.h`（`ResolveAssetPhysicalPath`） |
-| 示例/测试 | `example/Texture/AsyncTextureUpload.cpp`、`example/Loader/LoadedFileManagerTest.cpp`、`TestModelStreamingSystem`、`TestModelAutoInstantiate`、`TestMaterialAsyncLoadLane`、`async_load_test`、`example/Geometry/LoadModel`（`LS_SELFCHECK` 定帧自检） |
+| 示例/测试 | `example/Texture/AsyncTextureUpload.cpp`、`example/Assets/LoadedFileManagerTest.cpp`、`TestModelStreamingSystem`、`TestModelAutoInstantiate`、`TestMaterialAsyncLoadLane`、`async_load_test`、`example/Assets/LoadModel`（`LS_SELFCHECK` 定帧自检） |
 
 ## 11. 维护须知（Do & Don't）
 
@@ -342,6 +342,6 @@ sequenceDiagram
 - ✅ 新增流送链路照抄模板：`扫描句柄 -> Submit/SubmitDirect -> Pump -> OnFileLoaded -> GPU 提交 -> Commit ->（同帧）CanRender`，相位必须早于渲染收集。
 - ✅ Direct-to-Staging 的字节数若不可路由，`Submit()` 会回退完整读取，语义仍正确，只是少一次零拷贝优化。
 - ✅ 回归测试从**仓库根目录**运行（`TestLoadedFileManager`、`TestTextureArraySpec` 依赖相对路径）。
-- ✅ 改动**渲染结果**（着色/材质装配/资源内容）后必须复核并重录 `example/Geometry/LoadModel` 的 `LS_SELFCHECK` 定帧常数（`kSelfFNVPBR`/`kSelfFNVDebug`，帧 8、1280x720 A2BGR10UN）：跑一遍拿 `fnv1a64` 实测值 → **肉眼核对定帧截图**确认画面合法 → 再录常数。只录数值不看图 = 把回归也固化进基线。
+- ✅ 改动**渲染结果**（着色/材质装配/资源内容）后必须复核并重录 `example/Assets/LoadModel` 的 `LS_SELFCHECK` 定帧常数（`kSelfFNVPBR`/`kSelfFNVDebug`，帧 8、1280x720 A2BGR10UN）：跑一遍拿 `fnv1a64` 实测值 → **肉眼核对定帧截图**确认画面合法 → 再录常数。只录数值不看图 = 把回归也固化进基线。
 - ⚠️ 运行 LoadModel/示例必须以**仓库根为工作目录**（`res/...` 相对路径解析依赖 cwd）。
 - ⚠️ DMA 直通比例可观测性：`direct_bytes / direct_all` 已在 handler 内登记，尚未暴露统计接口；需要时加 getter 即可。

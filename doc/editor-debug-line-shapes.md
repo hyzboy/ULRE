@@ -7,7 +7,7 @@
 > - `src/ecs/support/line/DebugLineShapeManager.cpp`
 > - `inc/hgl/ecs/support/line/DebugLineShapeSystems.h`
 > - `src/ecs/support/line/DebugLineShapeSystems.cpp`
-> - 示例：`example/Debug/RenderBoundBoxLineList.cpp`、`example/Debug/RenderDebugLineShapes.cpp`
+> - 示例：`example/DebugDraw/RenderBoundBoxLineList.cpp`、`example/DebugDraw/RenderDebugLineShapes.cpp`
 > - 契约测试：`src/ecs/tests/TestLineShapeGenerator.cpp`、`TestDebugLineShapeContract.cpp`
 
 ## 1. 设计目标

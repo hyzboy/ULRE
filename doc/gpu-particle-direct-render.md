@@ -96,7 +96,7 @@ ParticleRenderPipeline::Render（直接消费，不读回 CPU、不经过 Instan
 
 ## 5. 示例与验证
 
-- `example/Instancing/GPUInstanceDynamicParticles.cpp` 已改为 `ParticleRenderPipeline::BindSimulation`
+- `example/Particles/GPUInstanceDynamicParticles.cpp` 已改为 `ParticleRenderPipeline::BindSimulation`
   直接绘制；删除了逐帧 `Readback`、CPU 实例转换和 `InstanceBatch` staging 路径。
   该窗口示例已编译通过，本次未在窗口环境运行性能/人工验收。
 - 新增 `TestParticleRenderGPU`（真实 GPU，CTest 标签 `ecs;render;particle;gpu;lifecycle`）：

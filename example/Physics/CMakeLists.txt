@@ -4,3 +4,4 @@ CreateProject(Physics01BoxStacking     01_BoxStacking.cpp     PhysicsAppCommon.h
 CreateProject(Physics02CapsuleCompound 02_CapsuleCompound.cpp PhysicsAppCommon.h ../../src/ecs/tests/PhysicsScenarios.cpp)
 CreateProject(Physics03KinematicPlatform 03_KinematicPlatform.cpp PhysicsAppCommon.h ../../src/ecs/tests/PhysicsScenarios.cpp)
 CreateProject(Physics04RaycastSensor   04_RaycastSensor.cpp   PhysicsAppCommon.h ../../src/ecs/tests/PhysicsScenarios.cpp)
+CreateProject(PhysicsCollisionExample PhysicsCollisionExample.cpp ../Shared/AssetProbe.h)

@@ -1,5 +1,4 @@
-﻿CreateProject(TextureFormat      TextureFormat.cpp)
-CreateProject(TextureQuad        TextureQuad.cpp)
+﻿CreateProject(TextureQuad        TextureQuad.cpp)
 CreateProject(TextureRect        TextureRect.cpp)
 CreateProject(TextureRectArray   TextureRectArray.cpp)
 CreateProject(TextureArrayStreaming TextureArrayStreaming.cpp)

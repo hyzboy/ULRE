@@ -88,7 +88,7 @@ int os_main(int argc,os_char **argv)
     PrimitiveAsset color_primitive;
     GlobalSSBODataAccessor custom_row;
     LevelInstance instance;
-    LevelHandle level_handle=levels->GetOrLoadHandle(OS_TEXT("example/Debug/RenderDiagnosticsFixture.level.toml"));
+    LevelHandle level_handle=levels->GetOrLoadHandle(OS_TEXT("example/Diagnostics/RenderDiagnosticsFixture.level.toml"));
     GeometryCreater creater(vertices);
     if(!level_handle.IsValid() || !LevelLoader::Instantiate(level_handle,levels,world,&creater,instance))
         return 5;

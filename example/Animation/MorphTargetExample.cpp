@@ -4,7 +4,7 @@
 //   仅传 geometry 时使用默认权重，不驱动动画
 // 从 .geometry 读取 morph_meta/morph_target_*，从 .anim 采样 weights 轨道并混合增量，
 // 验证不同时刻形变结果不同。
-#include "AssetProbe.h"
+#include "../Shared/AssetProbe.h"
 
 #include <hgl/scene/mesh/SkeletalAsset.h>
 #include <hgl/log/Logger.h>

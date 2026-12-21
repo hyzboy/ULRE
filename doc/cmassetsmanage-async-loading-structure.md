@@ -221,7 +221,7 @@ Pump() → PruneStreams() → PumpMaterialLane() → AcquireOneFrame() → Advan
 2. `AttachGeometries`：图元实体+GeometryData 挂载，未 Ready 的由渲染门禁拦绘制；
 3. `AttachMaterials`：按材质行绑定补全 `MaterialData`。
 
-示例 `LoadModel` 用环境变量切换：默认异步三段（`PollAsyncScene()` 逐帧接线，`example/Geometry/LoadModel/LoadModel.cpp:457-548`），`LS_SYNC=1` 回同步 `TryLoadModel()`（`:224-250`）。
+示例 `LoadModel` 用环境变量切换：默认异步三段（`PollAsyncScene()` 逐帧接线，`example/Assets/LoadModel/LoadModel.cpp:457-548`），`LS_SYNC=1` 回同步 `TryLoadModel()`（`:224-250`）。
 
 ### 4.6 纹理事件流
 
@@ -321,7 +321,7 @@ sequenceDiagram
 
 | 项 | 验证 |
 |---|---|
-| `LoadedFileManagerTest`（example/Loader） | 成功/失败/取消/缓存在途合并/限量 Pump/延迟释放复活/Stop 语义/单 worker 顺序 |
+| `LoadedFileManagerTest`（example/Assets） | 成功/失败/取消/缓存在途合并/限量 Pump/延迟释放复活/Stop 语义/单 worker 顺序 |
 | `TestModelStreamingSystem` | 系统生命周期、相位、无 GC 不误推进、注册表 Clear 悬垂保护 |
 | `TestAssetCPUTaskPool` | 池启停/两级分派/亲和性回投/任务失败隔离 |
 | `TestMaterialAsyncCompiler` | 配方与数据块解析任务、解析失败=任务成功但带诊断、Detach 前置条件 |

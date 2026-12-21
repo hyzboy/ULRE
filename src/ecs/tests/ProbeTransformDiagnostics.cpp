@@ -503,7 +503,7 @@ static void SectionAssetNote()
 
     printf("LoadModel 加载路径：%s -> %s\n",path,exists?"存在":"不存在");
     if(!exists)
-        printf("  （本检出未包含该场景资产：example/Geometry/LoadModel/LoadModel.cpp 的资产级验证需要先"
+        printf("  （本检出未包含该场景资产：example/Assets/LoadModel/LoadModel.cpp 的资产级验证需要先"
                "用 GLTFConvert 由 res/model/*.glb 生成 .model，或补回该资产）\n");
 }
 

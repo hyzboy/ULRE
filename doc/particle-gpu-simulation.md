@@ -23,7 +23,7 @@
 ## 验证
 
 - `TestParticleSimulation`（CPU 参考）覆盖出生、线性/重力积分、年龄死亡、容量溢出、Compact 回收、新 StableID 与非法计划拒绝。
-- `example/Instancing/GPUParticleSimulation.cpp` 为 Vulkan 实机有限帧探针（`GPSIM_FRAMES`，默认 4 帧）：执行 100 步 GPU Spawn/Update/Compact，验证死亡回收、活跃数/溢出数/indirect 参数与 CPU 参考一致，位置/速度/年龄/四元数在容差内对拍。实机测试结果：cpu/gpu active 与 overflow 完全一致，`max_pos=3.9e-5`、`max_vel=4.8e-6`、`max_rot=5e-7`。
+- `example/Particles/GPUParticleSimulation.cpp` 为 Vulkan 实机有限帧探针（`GPSIM_FRAMES`，默认 4 帧）：执行 100 步 GPU Spawn/Update/Compact，验证死亡回收、活跃数/溢出数/indirect 参数与 CPU 参考一致，位置/速度/年龄/四元数在容差内对拍。实机测试结果：cpu/gpu active 与 overflow 完全一致，`max_pos=3.9e-5`、`max_vel=4.8e-6`、`max_rot=5e-7`。
 
 ## 外观曲线、诊断与动态演示
 

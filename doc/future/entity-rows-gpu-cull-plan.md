@@ -1,4 +1,4 @@
-﻿# 实体行驱动 GPU 剔除（T3 消费者先行）—— 设计 + 拍板点 + 任务分解
+# 实体行驱动 GPU 剔除（T3 消费者先行）—— 设计 + 拍板点 + 任务分解
 
 > **⚠ 历史记录档**：本文写于对应日期，文中提到的已删符号（`PrimitiveComponent` / `MaterialComponent` / `RenderableComponent` / `TransformComponent` / `VisibilityComponent`·`VisibilitySystem` / `component_mask` / `RenderItemDataStorage` / `AssignTransformIndices` / `PositionSourceSpec`·`TransformPolicySpec` 等）按**历史口径**读。
 > 现行权威：`doc/ecs-layer-architecture-and-frame-flow.md`（ECS 层主档；§2.1 对象模型 / §5 组件面）＋ `doc/visibility-authority-chain.md`（可见性）＋ `doc/backlog.md` §2（逐条落地记录）。
@@ -999,7 +999,7 @@ T3i 在 `src/ecs/support/pipeline/PipelineMaterialRenderer.cpp` 引入
 
 | 示例 | 处置 | 依据 |
 |---|---|---|
-| `ComputeFrustumCull` | **重写为正式示例** `example/Cull/GPUDrivenCull`（新目录 `example/Cull/`，FOLDER `ULRE/Example/Cull`）：8×8=64 立方体单批；示例只装配实体 + 相机，剔除全交引擎 | 实测 `ENGAGED: batches=1/1 items=64 arena_rows=64`；三方（接管 / 仅 dispatch / 纯 CPU 账）像素**逐字节全等**；0 VUID / 0 `[ERROR]` |
+| `ComputeFrustumCull` | **重写为正式示例** `example/Culling/GPUDrivenCull`（新目录 `example/Culling/`，FOLDER `ULRE/Example/Cull`）：8×8=64 立方体单批；示例只装配实体 + 相机，剔除全交引擎 | 实测 `ENGAGED: batches=1/1 items=64 arena_rows=64`；三方（接管 / 仅 dispatch / 纯 CPU 账）像素**逐字节全等**；0 VUID / 0 `[ERROR]` |
 | `ComputeAsteroidBelt` | 源码停放 `example/ApiValidation/_Obsolete/`，**待 ④ 实例化落地后再重写为正式示例** | `EntityGPUTable::kCapacity = 4096` 冻结 + guard 拒 `InstancedPrimitiveRenderItem` ⇒ 百万规模现在进不了这条路径 |
 | `SimpleMeshTriangle` | 删除（无价值） | —— |
 | `ComputeDispatch` / `ComputeIndirectCount` / `ComputeTransformHierarchy` | **保留**（实测全绿，各自覆盖不同 API 面；其中 `ComputeIndirectCount` 走的正是 T3 **现役** `MaterialBatch.icb_count_buffer` 路径） | 三个各自验证 256 元素 compute+BDA 读回 / 22 PASS / 23 PASS（max_diff=1e-6） |
@@ -1120,7 +1120,7 @@ A6-a（本节，已完成）→ **机制层 + 契约**（含"可省项"：调试
 AMDVLK 上**挂死并丢设备**（三个线示例各 863 / 859 / 825 次 `VK_ERROR_DEVICE_LOST`；换回 HEAD 模版即恢复）
 ⇒ **勿改成那种形态**。
 
-**验收床**：`example/Debug/PlaneGrid3D`（3×(32×32, sub 8×8) 网格 = 数千段）加 `PG_CULL` / `PG_FORM_B` /
+**验收床**：`example/DebugDraw/PlaneGrid3D`（3×(32×32, sub 8×8) 网格 = 数千段）加 `PG_CULL` / `PG_FORM_B` /
 `PG_FRAMES` / `PG_DUMP`。判据：`ENGAGED batches=1/1 items=3 arena_rows=4`（此前被 guard 拒 ⇒ 从无此日志）；
 三方像素（纯 CPU 账 / 仅 dispatch / 形态 B 接管）md5 全等 `a896e5be650cd097bf8fe8f6b9fc97d0`，
 非背景像素 11.9%（⇒ 非空帧，判据不空转）；0 VUID / 0 设备丢失。
@@ -1318,14 +1318,14 @@ overflow=0`、AM `4/4` 与 `5/5`、PBR `1/1 items=100`、LS `1/1 items=49`、GPU
 ### 六、待拍板（3 项，均已在推荐值上）
 
 > **订正（2026-10-07 复核）**：本节 3 项已按推荐值落地，且其「下一动作（T1 试点）」**已完成**——
-> `example/Cull/GPUDrivenCull` 的帧摘要自检已在位（`GC_SELFCHECK` 家族，回归基线 `0x90E0745C2C7B8599`）。
+> `example/Culling/GPUDrivenCull` 的帧摘要自检已在位（`GC_SELFCHECK` 家族，回归基线 `0x90E0745C2C7B8599`）。
 > 本节保留作决策记录，不再作为待办入口。
 
 1. **帧摘要存哪**：示例内**常量**（推荐，沿用 ATS 风格、不新增文件）／`check/<example>-digest.txt`；
 2. **T2 强制范围**：**只主帧 mesh 批**（推荐）／连 overlay 一起（不建议：overlay 不是批路径）；
 3. **opt-in API 命运**：**整体删除**（推荐，零兼容：`SetEnabled`/`SetDrawOverrideEnabled` 与示例门一起删）／保留开关（不建议）。
 
-> 下一动作（T1 试点）：在 `example/Cull/GPUDrivenCull` 加 `GC_SELFCHECK=1`——第 8 帧回读颜色靶，
+> 下一动作（T1 试点）：在 `example/Culling/GPUDrivenCull` 加 `GC_SELFCHECK=1`——第 8 帧回读颜色靶，
 > 算 `{不同取值数, FNV-1a 64}` 与内联常量比对，PASS/FAIL 收成退出码；摘要常数由实跑记录。
 
 ---

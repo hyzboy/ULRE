@@ -230,7 +230,7 @@
 | `TestPipelineRetireGPU`、`TestMainDrawUsesGPU`、`TestShadowUsesGPU`、`TestOffscreenUsesGPU`、`TestResourceTelemetryProductionLifetime`、`TestPipelinePassTeardownGPU` | `GraphicsContext` 关闭未到终态，`status=4 stage=1`；`TestMainDrawUsesGPU` 另见 WSI `command-begin-failed` | 既有：同一症状已记录在本文件 3.x 与验收 handoff（`status=4 stage=1` 先于本轮 Layer 3 工作出现）。本轮未改动这些路径的关闭阶段 |
 | `TestFontSourceRetirement` | 字体身份借用/推迟归还 7 项断言失败 | 既有：字体身份域与 `ResourceHolderRights` 口径，本轮未改 |
 | `TestUploadTaskScheduler` | 提取后 `State()` 未答 `Completed`（exit 11） | 既有：上传调度历史语义，本轮未改 |
-| `TestCSMIncrementalPass` | Test 21 已随 L3-1c 契约更新通过；**Test 27** 仍失败（`example/Cull/CullAcceptanceFixture.cpp` 直接引用组件类型名） | 既有：示例访问器契约问题，本轮未改 |
+| `TestCSMIncrementalPass` | Test 21 已随 L3-1c 契约更新通过；**Test 27** 仍失败（`example/Culling/CullAcceptanceFixture.cpp` 直接引用组件类型名） | 既有：示例访问器契约问题，本轮未改 |
 | `GPUModelChessboardStress` | 压力用例在驱动层告警下失败，`ready/in_flight` 全 0 | 既有/环境：AMD Vulkan 层 `vkGetDeviceProcAddr` 告警 |
 
 结论：**没有观察到由 Layer 3 改动引入的新失败**；唯一与 L3 直接相关的过期断言

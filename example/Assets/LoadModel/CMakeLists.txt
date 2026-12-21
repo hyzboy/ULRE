@@ -1,4 +1,4 @@
-# Uses CreateProject macro and include_directories from parent (example/Geometry/CMakeLists.txt)
+# Uses CreateProject macro from example/CMakeLists.txt.
 
 CreateProject(LoadModel   LoadModel.cpp)
 

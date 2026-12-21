@@ -509,7 +509,7 @@ R4 后续加载侧叶内容对拍（`GeometryLoader.cpp::VerifyLeafContent`：�
 | 测试 | 失败原因 | 归因 |
 |---|---|---|
 | `TestTextureArraySpec` / `TestPbrGridDataBlock` | 读 `example/Material/PBRSpheres.cpp` —— 该示例已被改名（现为 `PBRMatrix.cpp`/`PBRAdvanced.cpp`） | 既有漂移 |
-| `TestCSMIncrementalPass` | Test 27：`example/Cull/CullAcceptanceFixture.cpp` 仍提到组件类型名（A7c 要求 0 命中） | 既有漂移 |
+| `TestCSMIncrementalPass` | Test 27：`example/Culling/CullAcceptanceFixture.cpp` 仍提到组件类型名（A7c 要求 0 命中） | 既有漂移 |
 | `TestGlobalSSBORowRange` | 源码文本契约（`ActiveRowPool.cpp` 的 `ReleaseRun(first, done)` / `created[i] != ...` 等 token）与实际实现漂移 | 既有漂移 |
 | `GPUModelChessboardStress` | 要求 P2/P3/P4 快路径报表，而本树 `ULRE_ENABLE_PROFILING:BOOL=OFF` ⇒ `FrameProfiler::SampleCount()` 恒 0 ⇒ 报表不打印 | 构建配置 |
 
@@ -1130,7 +1130,7 @@ Geometry、Part、shader 构建请求、SSBO 地址、WorkItem、BufferGen 与 C
 > 生命周期安全轮（S0–S5-A，本轮）：运行期单资产卸载/替换已改为 fail-closed（拒绝并计数，行号与对象都保留到关闭静默点）；「行号对外可见 ⇒ 几何已发布」由 `Geometry::GetPublishedGeometryID()` 变成结构性约束；提交凭据链（token 产生 → tracker 判定 → 事务绑定 → 选择槽退役）已由 `TestSubmissionEvidenceChain` 固定；对象寿命与池行 pin 已分开验证（含 Primitive 注册表先于几何注册表清空）；选择流接线前提已确认（compute pass 走既有 `FramePassScheduler::AddComputePass`，在 `BeginRendering` 之前录制）。**C4-B/C 仍未完成**：选择槽尚无生产实例，有界退休与热卸载都未实现，本轮不声称 R4 完成。
 >
 > 本机真实设备复验（AMD Radeon RX 6700 XT）：
-> - `GPUDrivenCull` 生产路径 120 帧 + Khronos validation + 同步校验 **PASS**（无 hazard/VUID/SYNC-HAZARD）；复现命令见 `example/Cull/GPUCullSyncValidation.cmake`。该脚本原先缺少 `VK_LOADER_DEBUG`，在干净机器上会把「日志没打印」误报成「validation 未启用」，已在本轮修复。
+> - `GPUDrivenCull` 生产路径 120 帧 + Khronos validation + 同步校验 **PASS**（无 hazard/VUID/SYNC-HAZARD）；复现命令见 `example/Culling/GPUCullSyncValidation.cmake`。该脚本原先缺少 `VK_LOADER_DEBUG`，在干净机器上会把「日志没打印」误报成「validation 未启用」，已在本轮修复。
 > - `ClusterCutProbe` **PASS**：5 档阈值 + §6.23 十七档阈值矩阵 + 5 例相机档 + 批次/多基址/生成链（精确/富余/溢出/非法）与 CPU 参考逐 ID 相等；提交侧报告 `two-slot fence reuse + immutable token verified`。
 > - 新增 `TestSubmissionEvidenceGPU`（41 项，真实设备）：token 产生、伪造凭据拒绝、fence 环复用（含 `SubmissionEvidence` 租约语义），以及驱动失败/不可判定/预留失败三个注入分支的 Failed/Unknown/NotSubmitted 分类与命中计数。
 >

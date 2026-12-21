@@ -6,7 +6,7 @@
 
 | 项 | 值 |
 |----|----|
-| 场景源 | `example/Cull/CullAcceptanceFixture.cpp`（`CAF_SCENARIO=E1..E5`） |
+| 场景源 | `example/Culling/CullAcceptanceFixture.cpp`（`CAF_SCENARIO=E1..E5`） |
 | 判定器 | `CullAcceptanceRunner::Evaluate()` / DebugBridge `run_cull_acceptance` / MCP `run_cull_acceptance` |
 | 诊断 | `ULRE_HZB_MODE=two_phase`，two_phase 诊断（`execution=cumulative`，`stage_mask=1<<8`） |
 | 失败模式 | `ULRE_CULL_FAULT=wrong_z_comparison|shrink_bounds|reverse_cone|force_hzb_miss` |

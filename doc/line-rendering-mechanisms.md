@@ -1,11 +1,11 @@
 # 线条渲染机制与契约（RenderBoundBox / SimpleLineRender）
 
-> 入口示例：`example/Debug/RenderBoundBox.cpp`（LineQuad 三角化线框）与
+> 入口示例：`example/DebugDraw/RenderBoundBox.cpp`（LineQuad 三角化线框）与
 > `example/Geometry/SimpleLineRender.cpp`（LineList 原生线图元）。
 > 相关契约测试：`src/ecs/tests/TestSimpleLineContract.cpp`。
 > Editor/Debug 辅助线框（无 Entity/Component 的 `DebugLineShapeManager`）见
-> `doc/editor-debug-line-shapes.md` 与 `example/Debug/RenderBoundBoxLineList.cpp` /
-> `example/Debug/RenderDebugLineShapes.cpp`。
+> `doc/editor-debug-line-shapes.md` 与 `example/DebugDraw/RenderBoundBoxLineList.cpp` /
+> `example/DebugDraw/RenderDebugLineShapes.cpp`。
 
 ## 1. 两条线管线总览
 

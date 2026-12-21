@@ -460,9 +460,9 @@ rh4-correct-baseline（本文 + 任务图 + 门禁）
 
 退出码 27 是**另一条既有冲突**，不属本步：Test 27（`f1cb851b2`，2026-10-16）禁止
 `example/` 下任何文件出现 `CameraComponent`，而用户后来为 Cull 验收新增的夹具
-`example/Cull/CullAcceptanceFixture.cpp:42`（`3944a5285`、`e0c8a7e67`）include 了
+`example/Culling/CullAcceptanceFixture.cpp:42`（`3944a5285`、`e0c8a7e67`）include 了
 `inc/hgl/ecs/components/CameraComponent.h`，且该夹具确在构建
-（`example/Cull/CMakeLists.txt:10`，头文件也仍在原位）。即「约定」与「后来的代码」必须二选一，
+（`example/Culling/CMakeLists.txt:10`，头文件也仍在原位）。即「约定」与「后来的代码」必须二选一，
 属 csm/cull 家族的决策，留给 `rh4-render-pass` 前后统一处理；本步既不擅自放宽该断言，
 也不改动验收夹具行为。该测试标签为 `csm;pass`（ctest `#205`），不在本步的 `resource_handle` 标签内。
 
@@ -8420,7 +8420,7 @@ Windows 大小写导致 `git add` 静默失效问题。
 | `tools/ulre-mcp-server/test_resource_e2e.py` | 318 | 六条实机用例，`ULRE_RESOURCE_E2E_EXE` 门控 |
 
 fixture 目标要求 `ULRE_ENABLE_DEBUG_BRIDGE` 与 `ULRE_ENABLE_DEBUG_VIEW` 同时为 ON
-（`example/Debug/CMakeLists.txt:7-8`）。实测只有 `build-bridge` 满足，`build` 目录
+（`example/DebugDraw/CMakeLists.txt:7-8`）。实测只有 `build-bridge` 满足，`build` 目录
 BRIDGE=OFF 且无该 exe，故 wrapper 把 `-BuildDir` 限制在 `build` 与 `build-bridge`
 两个已配置目录，缺 `CMakeCache.txt` 直接退出 2。
 

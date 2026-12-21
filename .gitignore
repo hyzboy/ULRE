@@ -96,3 +96,4 @@ src/Tools/ShaderTooling/golden/**/*.actual
 
 # Python 缓存（工作脚本）
 /scripts/__pycache__/
+/build-off

@@ -214,7 +214,7 @@ Test 27 扫描 `example/` 目录寻找 "CameraComponent"，命中
 
 | 场景 | exe | 有限帧控制 | 用途 |
 |---|---|---|---|
-| CullAcceptanceFixture | example/Cull/CullAcceptanceFixture.cpp（已构建） | **CAF_FRAMES=N**（必需）；CAF_SCENARIO=E1..E5；CAF_FRAME_SLEEP_US（bridge 窗口）；CAF_STATIC=1 | 全内置几何（geo:builtin:*）+ ShaderLibrary，无 res/ 依赖；E1 静态多部件、E2 网格+遮挡墙、E3 动态遮挡、E4 相机 yaw 跳变、E5 alpha-test/blend；run_cull_acceptance MCP 判定 |
+| CullAcceptanceFixture | example/Culling/CullAcceptanceFixture.cpp（已构建） | **CAF_FRAMES=N**（必需）；CAF_SCENARIO=E1..E5；CAF_FRAME_SLEEP_US（bridge 窗口）；CAF_STATIC=1 | 全内置几何（geo:builtin:*）+ ShaderLibrary，无 res/ 依赖；E1 静态多部件、E2 网格+遮挡墙、E3 动态遮挡、E4 相机 yaw 跳变、E5 alpha-test/blend；run_cull_acceptance MCP 判定 |
 | GPUModelMultiMaterial | example/Instancing/GPUModelMultiMaterial.cpp（已构建） | **GMM_FRAMES=N**（默认 240，L899-904/L1017） | StandardLitCSM、1 级联（max_distance=30）；CSM/RenderTo 嵌套帧 + 几何/实例关联验收；有 GPUModelMultiMaterialIntegration ctest |
 
 运行约束：外部超时守护 + 按 PID 精确终止；两 exe 均已随基线构建。

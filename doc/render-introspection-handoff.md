@@ -79,7 +79,7 @@ Windows 命名管道桥（`13aaf5d3b`）、MCP 与诊断 Skill（`09a0ab6ce`）�
 
 主要入口：`inc/hgl/vk/DebugCaptureQueue.h`、`src/Vulkan/DebugCaptureQueue.cpp`、
 `src/Vulkan/DebugBridgeServer.cpp`、`src/ecs/support/debug/DebugViewPass.cpp`、
-`tools/ulre-mcp-server/`、`example/Debug/RenderDiagnosticsFixture.cpp`。
+`tools/ulre-mcp-server/`、`example/Diagnostics/RenderDiagnosticsFixture.cpp`。
 
 ## 现有边界和已确认决策
 

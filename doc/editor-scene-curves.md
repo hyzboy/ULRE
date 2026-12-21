@@ -3,7 +3,7 @@
 > 相关代码：
 > - CPU 核心库：`CMMath/inc/hgl/curve/CurveTypes.h`、`CurveDocument.h`、`CurvePath.h`、`CurveExchange.h`；实现位于 `CMMath/src/curve/`
 > - 世界级预览管理：`inc/hgl/ecs/support/curve/SceneCurveManager.h`、`SceneCurveSystems.h`；实现位于 `src/ecs/support/curve/`
-> - 示例：`example/Debug/RenderSceneCurves.cpp`
+> - 示例：`example/DebugDraw/RenderSceneCurves.cpp`
 > - 测试：`TestCurveEvaluator`、`TestCurvePath`、`TestCurveDocument`、`TestCurveExchange`、`TestSceneCurveContract`
 
 ## 1. 定位与边界
@@ -156,7 +156,7 @@ UB 容差/上限：求值中非法输入返回 `CurveStatus`，不产生 NaN；�
 
 ## 7. 示例与测试
 
-`example/Debug/RenderSceneCurves.cpp`（目标 `RenderSceneCurves`）展示 6 条曲线：
+`example/DebugDraw/RenderSceneCurves.cpp`（目标 `RenderSceneCurves`）展示 6 条曲线：
 
 1. 开放 3D Polyline；
 2. 闭合 Polyline；

@@ -138,7 +138,7 @@ FixedPixelSize 仅继承当前参考尺度算法的能力，并非承诺任意 3
 - Opaque、AlphaTest、Dither 三种实例覆盖模式已接入颜色和阴影；纹理数组逐实例 layer、纹理就绪、覆盖切换、静态→动态层和阴影小物体剔除已有测试。Dither 的既定证据只是“相对 Opaque 明显减少透明层写入”，并非透明层绝对零深度，见 10.2。
 - `SmallObjectCullingConfig` 的颜色/阴影阈值独立且默认关闭；线性剔除、静态 HISM、线性/HISM 逐 ID 对拍及失败回退可用。HISM 已迁移到 `CMMath` 通用 `StaticBVH`，当前仅用于静态、World+World 且启用阴影/颜色剔除的查询路径。
 - 静态阴影缓存已按实际可绘制状态失效：纹理不可用/恢复、非 Opaque 纹理内容修订、静态实例数据/开关/层数/覆盖/有效阴影剔除变化会触发更新；动态实例逐帧变化和仅颜色剔除不会失效静态级联。
-- 相关边界与回归命令见 `doc/instance-shadow-hism-contract.md`；综合演示为 `example/Instancing/InstanceShadowShowcase.cpp`，通用 BVH CPU 演示为 `example/ApiValidation/StaticBVHQuery.cpp`。
+- 相关边界与回归命令见 `doc/instance-shadow-hism-contract.md`；综合演示为 `example/Shadow/InstanceShadowShowcase.cpp`，通用 BVH CPU 演示为 `example/ApiValidation/StaticBVHQuery.cpp`。
 
 ### 10.2 必须先确认的策略（阻塞后续实现）
 
@@ -205,7 +205,7 @@ D1–D4 未确认前，不要把现有 World+World 支持改名为 “Billboard 
 
 ## 13. 静态批量粒子与参考视图阴影示例（2026-12-17，后续工作）
 
-- **示例入口**：`example/Instancing/InstanceShadowShowcase.cpp` 新增 `ISS_PARTICLES=1`，与 `ISS_VIEWSHADOW=1` 互斥；同时启用时在初始化阶段明确报错并失败。默认模式与 `ISS_VIEWSHADOW=1` 行为保持不变。
+- **示例入口**：`example/Shadow/InstanceShadowShowcase.cpp` 新增 `ISS_PARTICLES=1`，与 `ISS_VIEWSHADOW=1` 互斥；同时启用时在初始化阶段明确报错并失败。默认模式与 `ISS_VIEWSHADOW=1` 行为保持不变。
 - **静态布局**：固定种子生成 80 个静态实例，分配到 5 个 GPU 实例批次（每批 16 个），共用 5 层运行时 `Texture2DArray`；不运行粒子发射、运动或模拟。相机按确定性轨道移动以改变参考视图。
 - **投影分组**：前 3 批为 World 尺寸且显式启用参考视图本体阴影：`Opaque + FaceCameraLocalY`（Circle，layer 0）、`AlphaTest + FaceCameraLocalY`（Square，layer 1/3 交替）、`Dither + ScreenParallel`（Circle，layer 2）。第 4 批 `Opaque + FaceCameraLocalY + FixedPixelSize`（Circle，layer 0）与第 5 批 `AlphaBlend + FaceCameraLocalY + World`（Square，半透明径向 layer 4）仅颜色可见、不投影；示例初始化时检查二者对 `SetBatchCastShadow(true)` 的请求被拒绝且状态保持关闭。
 - **边界**：继续使用单参考观察视图共享现有主光 CSM；其它颜色视图不保证与各自 Billboard 轮廓匹配。世界尺寸 Dither 仍为近似覆盖；AlphaBlend 不投影；没有新增每视图独立 CSM、并发重构、粒子模拟或显式 `SunFacingCard` 代理合并。

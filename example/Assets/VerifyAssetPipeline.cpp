@@ -1,4 +1,4 @@
-#include "AssetProbe.h"
+#include "../Shared/AssetProbe.h"
 #include <hgl/log/Logger.h>
 
 namespace

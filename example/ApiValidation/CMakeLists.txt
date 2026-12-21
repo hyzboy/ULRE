@@ -4,7 +4,7 @@
 #
 # 2026-10-05 退役（外部 GPU-Driven 注入入口系整体删除）：
 #   SimpleMeshTriangle   —— 无价值，直接删除
-#   ComputeFrustumCull   —— 改用引擎 GPUCullSystem 重写，转正式示例 example/Cull/GPUDrivenCull
+#   ComputeFrustumCull   —— 改用引擎 GPUCullSystem 重写，转正式示例 example/Culling/GPUDrivenCull
 #   ComputeAsteroidBelt  —— 2026-12-09 正式弃用并从仓库删除（旧的手动销毁路径不再保留）
 #
 CreateProject(StaticBVHQuery                 StaticBVHQuery.cpp)

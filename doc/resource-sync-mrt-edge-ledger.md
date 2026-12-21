@@ -127,7 +127,7 @@ graph LR
 | 步骤顺序 | 新增 `ExecuteScheduledTestMRTPath`，形态照搬 `ExecuteScheduledTwoPhaseMainFrame` | 与现有受控序列同构，回归面最小 |
 | use 声明 | `SetupScheduledTarget` 逐附件 `TrackTexture/UseTexture`；consumer 侧 `SyncAccessIntent::Read` + 精确 `SyncImageSubresource` | 满足"真实 uses"，非事后补账 |
 | 着色器 | 新增 example 侧测试 domain shader（producer 写 `vec4(附件序号, 帧序号低 8 位, x, y)`；consumer 简单混合） | 确定性、可判等、无需光照链 |
-| 宿主 | `example/Debug/RenderDiagnosticsFixture.cpp` 模式（已含 `RegisterDebugCapture` + `EnableManagedDebugCapture`） | 现成的有界 GPU 宿主，`tools/hzb-acceptance` 同款驱动 |
+| 宿主 | `example/Diagnostics/RenderDiagnosticsFixture.cpp` 模式（已含 `RegisterDebugCapture` + `EnableManagedDebugCapture`） | 现成的有界 GPU 宿主，`tools/hzb-acceptance` 同款驱动 |
 
 ### 6.3 确定性生产者取值
 

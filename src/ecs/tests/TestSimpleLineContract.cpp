@@ -107,7 +107,7 @@ namespace
         if (!ReadSource(OS_TEXT("src/ecs/support/line/SimpleLineRenderPipeline.cpp"), simple_cpp)
          || !ReadSource(OS_TEXT("inc/hgl/ecs/support/line/SimpleLineRenderPipeline.h"), simple_h)
          || !ReadSource(OS_TEXT("inc/hgl/ecs/support/line/LineRenderPipeline.h"), line_h)
-         || !ReadSource(OS_TEXT("example/Debug/RenderBoundBox.cpp"), rbb_cpp)
+         || !ReadSource(OS_TEXT("example/DebugDraw/RenderBoundBox.cpp"), rbb_cpp)
          || !ReadSource(OS_TEXT("ShaderLibrary/topology/linelist_128.mesh"), linelist_mesh)
          || !ReadSource(OS_TEXT("ShaderLibrary/topology/linequad_256.mesh"), linequad_mesh))
         {

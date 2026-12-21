@@ -1,4 +1,4 @@
-﻿# 通用异步文件加载管理器(LoadedFileManager)——进度交接文档
+# 通用异步文件加载管理器(LoadedFileManager)——进度交接文档
 
 > 记录时间:2026-10-28 17:40 · 工作目录:`D:\ULRE`
 > 状态:**设计已定稿,第 1 步代码已写出但尚未编译、尚未注册到 CMake、尚无测试。**
@@ -93,7 +93,7 @@ add_cm_library(ULRE.Work "ULRE" ${WORK_SOURCE})
 - `Object` 析构前必须 `Release()`,否则 `Log.Error` 报"对象析构前未调用Release()"——管理器所有销毁路径已走 `ReleaseFile()`,编译后留意日志。
 
 ### 4.3 单元测试(仿照 `CMCore/examples/thread/async_file_loader_test.cpp`)
-建议放 `example/Loader/`(用 `example/CMakeLists.txt` 里的 `CreateProject` 宏,并 `add_subdirectory`),`if(BUILD_TESTING)` 下 `add_test`。覆盖:
+建议放 `example/Assets/`(用 `example/CMakeLists.txt` 里的 `CreateProject` 宏,并 `add_subdirectory`),`if(BUILD_TESTING)` 下 `add_test`。覆盖:
 1. 读取成功 → `Pump` 回调 `OnFileLoaded`,字节与 meta(文件名/长度)正确。
 2. 文件不存在 → `OnFileFailed(OpenFailed)`。
 3. 取消(提交前/后)→ `OnFileCancelled`,且无 `OnFileLoaded`。
