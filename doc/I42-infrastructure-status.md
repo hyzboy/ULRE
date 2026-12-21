@@ -69,4 +69,4 @@ Results on Windows x64 Release:
 - End-to-end live-path cancellation during convert/upload, ring exhaustion rotation under full live load, and external snapshot hold during in-flight sampling are covered only by component/lifecycle probes, not one combined live cold-start scenario.
 - Full texture/capture residency and synchronization timeline instrumentation and peak-byte telemetry are not wired as a context telemetry surface.
 - Shadow proxy suppression remains opt-in disabled (original models cast shadows).
-- I43 follow-up remains as previously listed; I44 not started.
+- I43 森林示例已完成 A1/B1/C1/D1（提交 `241c6b349`、`75b35156a`、`d585032fc`），证据与缺口见 `doc/impostor-asset-contract.md` §6.2；其中 FlightHelmet 预烘焙发布资产不在仓库，示例仅验证只读路径/无写入/缺失回退，成功加载画面由既有 Impostor 资产测试覆盖。I44 文档/综合回归/证据审计正在进行，未完成项不视为通过。
