@@ -29,6 +29,8 @@
 #include<hgl/vk/VKTextureReadback.h>
 #include<hgl/vk/VKQueryProfiler.h>
 #include<hgl/core/ProfilePolicy.h>
+#include<hgl/core/ProfileFrameStore.h>
+#include<hgl/time/Time.h>
 #include<cmath>
 #include<hgl/vk/buffer/Buffer.h>
 #include<hgl/vk/buffer/detail/BufferLifecycleAccess.h>
@@ -405,6 +407,12 @@ namespace
             capacity_bytes, capacity_bytes, BufferAllocPolicy::CPUVisible);
         if (!capacity_matrices)
             return Check(false, "I42-H2 GPU capacity matrix buffer creation failed");
+#if ULRE_ENABLE_PROFILING
+        GpuQueryProfiler *profiler = GpuQueryProfiler::GetActive();
+        const bool profiler_was_enabled = profiler ? profiler->IsEnabled() : false;
+        if (profiler)
+            profiler->SetEnabled(false);
+#endif
 
         bool mapped_ok = false;
         if (void *mapped = capacity_matrices->Map(0u, capacity_bytes))
@@ -513,7 +521,228 @@ namespace
         const bool idle_ok = device->WaitIdle();
         ok = Check(idle_ok, "I42-H2 GPU capacity buffer drain") && ok;
         BufferLifecycleAccess::Destroy(capacity_matrices);
+#if ULRE_ENABLE_PROFILING
+        if (profiler)
+            profiler->SetEnabled(profiler_was_enabled);
+#endif
         return ok;
+    }
+
+    bool RunH2DiagnosticsAbProbe(ECSContext *world, CameraComponent *camera,
+                                 IRenderTarget *target, Device *device)
+    {
+#if ULRE_ENABLE_PROFILING
+        if (!world || !camera || !target || !device)
+            return Check(false, "I42-H2 diagnostics A/B fixture unavailable");
+        GpuQueryProfiler *profiler = GpuQueryProfiler::GetActive();
+        hgl::vk::Queue *queue = target ? target->GetQueue() : nullptr;
+        if (!profiler || !queue)
+            return Check(false, "I42-H2 diagnostics A/B profiler or queue unavailable");
+
+        const bool saved_profiler_enabled = profiler->IsEnabled();
+        const hgl::profile::ProfilePolicy saved_policy = hgl::profile::ProfileControl::Freeze();
+        hgl::profile::ProfilePolicy policy;
+        policy.level = hgl::profile::ProfileLevel::Benchmark;
+        policy.budget.max_cpu_spans_per_frame = 256u;
+        policy.budget.max_gpu_spans_per_frame = 64u;
+        policy.budget.max_values_per_frame = 256u;
+        policy.budget.max_pending_frames = 4u;
+        policy.budget.max_history_frames = 8u;
+        bool ok = Check(hgl::profile::ProfileControl::SetPolicy(policy),
+                        "I42-H2 diagnostics A/B profiling policy install failed");
+
+        constexpr uint32_t kWarmupFrames = 2u;
+        constexpr uint32_t kMeasuredFrames = 4u;
+        constexpr uint32_t kSegmentCount = 8u;
+        const bool arm_enabled[kSegmentCount] = { false, true, true, false, false, true, true, false };
+        uint64_t arm_cpu_sum[2] = { 0u, 0u };
+        uint64_t arm_cpu_min[2] = { UINT64_MAX, UINT64_MAX };
+        uint64_t arm_cpu_max[2] = { 0u, 0u };
+        uint32_t arm_frames[2] = { 0u, 0u };
+        uint64_t arm_submit_delta[2] = { 0u, 0u };
+        double arm_gpu_sum[2] = { 0.0, 0.0 };
+        uint32_t arm_gpu_metric_frames[2] = { 0u, 0u };
+        uint32_t arm_gpu_pass_frames[2] = { 0u, 0u };
+
+        for (uint32_t segment = 0u; segment < kSegmentCount && ok; ++segment)
+        {
+            const bool enabled = arm_enabled[segment];
+            const uint32_t arm = enabled ? 1u : 0u;
+            profiler->SetEnabled(enabled);
+            bool segment_ok = true;
+            for (uint32_t warmup = 0u; warmup < kWarmupFrames && segment_ok; ++warmup)
+            {
+                TargetPassRequest req{};
+                req.target = target;
+                req.camera = camera;
+                req.delta_time = 0.016f;
+                req.use_target_clear = false;
+                req.clear = Color4f(0.0f, 0.0f, 0.0f, 1.0f);
+                camera->matrix_dirty = true;
+                segment_ok = BeginHostFrame(world) && world->RenderTo(req);
+            }
+            if (segment_ok)
+                segment_ok = device->WaitIdle();
+            if (segment_ok)
+            {
+                for (uint32_t i = 0u; i < GpuQueryProfiler::kMaxCollectAttempts; ++i)
+                    profiler->Collect();
+            }
+            ok = Check(segment_ok, "I42-H2 diagnostics A/B warmup or drain failed") && ok;
+            if (!segment_ok)
+                break;
+
+            uint64_t cpu_samples[kMeasuredFrames] = {};
+            hgl::profile::FrameKey frame_keys[kMeasuredFrames] = {};
+            uint32_t measured_count = 0u;
+            const uint64_t submits_before = queue->GetSubmitCount();
+            for (uint32_t frame = 0u; frame < kMeasuredFrames && segment_ok; ++frame)
+            {
+                TargetPassRequest req{};
+                req.target = target;
+                req.camera = camera;
+                req.delta_time = 0.016f;
+                req.use_target_clear = false;
+                req.clear = Color4f(0.0f, 0.0f, 0.0f, 1.0f);
+                camera->matrix_dirty = true;
+                const uint64_t start_us = GetUptimeUs();
+                const bool frame_ok = BeginHostFrame(world) && world->RenderTo(req);
+                const uint64_t end_us = GetUptimeUs();
+                if (!frame_ok)
+                {
+                    segment_ok = false;
+                    break;
+                }
+                cpu_samples[measured_count] = end_us >= start_us ? end_us - start_us : 0u;
+                const hgl::profile::ProfileFrameStore &store = world->Runner().GetProfileFrameStore();
+                hgl::profile::FrameSnapshot snapshot{};
+                if (store.HistoryCount() <= 0
+                 || !store.GetHistorySnapshot(store.HistoryCount() - 1, snapshot)
+                 || !snapshot.key.IsValid())
+                {
+                    segment_ok = false;
+                    break;
+                }
+                frame_keys[measured_count] = snapshot.key;
+                ++measured_count;
+            }
+            const uint64_t submits_after = queue->GetSubmitCount();
+            const uint64_t submit_delta = submits_after >= submits_before ? submits_after - submits_before : 0u;
+            if (segment_ok)
+                segment_ok = device->WaitIdle();
+            if (segment_ok)
+            {
+                for (uint32_t i = 0u; i < GpuQueryProfiler::kMaxCollectAttempts; ++i)
+                    profiler->Collect();
+            }
+
+            uint64_t seg_cpu_sum = 0u;
+            uint64_t seg_cpu_min = UINT64_MAX;
+            uint64_t seg_cpu_max = 0u;
+            uint32_t seg_metric_frames = 0u;
+            uint32_t seg_pass_frames = 0u;
+            double seg_gpu_sum = 0.0;
+            for (uint32_t frame = 0u; frame < measured_count; ++frame)
+            {
+                const uint64_t us = cpu_samples[frame];
+                seg_cpu_sum += us;
+                if (us < seg_cpu_min)
+                    seg_cpu_min = us;
+                if (us > seg_cpu_max)
+                    seg_cpu_max = us;
+
+                GpuQueryProfiler::FrameMetric metric{};
+                const bool have_metric = profiler->GetFrameByKey(
+                    frame_keys[frame].session, frame_keys[frame].frame, metric);
+                if (have_metric)
+                {
+                    ++seg_metric_frames;
+                    if (metric.pass_count > 0u)
+                    {
+                        ++seg_pass_frames;
+                        seg_gpu_sum += metric.total_gpu_ms;
+                    }
+                    if (enabled)
+                        segment_ok = Check(metric.pass_count > 0u && !metric.partial
+                                        && metric.dropped_pass_count == 0u,
+                                           "I42-H2 diagnostics A/B on arm requires complete GPU pass metrics") && segment_ok;
+                    else
+                        segment_ok = Check(metric.pass_count == 0u,
+                                           "I42-H2 diagnostics A/B off arm must not record GPU passes") && segment_ok;
+                }
+                else if (enabled)
+                {
+                    segment_ok = Check(false,
+                                       "I42-H2 diagnostics A/B on arm is missing collected GPU frame metrics") && segment_ok;
+                }
+            }
+            if (measured_count != kMeasuredFrames)
+                segment_ok = Check(false, "I42-H2 diagnostics A/B did not complete measured frames") && segment_ok;
+            if (!segment_ok)
+                ok = false;
+
+            const double seg_cpu_avg_ms = measured_count > 0u
+                ? (double(seg_cpu_sum) / double(measured_count)) / 1000.0 : 0.0;
+            const double seg_cpu_min_ms = measured_count > 0u ? double(seg_cpu_min) / 1000.0 : 0.0;
+            const double seg_cpu_max_ms = measured_count > 0u ? double(seg_cpu_max) / 1000.0 : 0.0;
+            const double seg_gpu_avg_ms = seg_pass_frames > 0u ? seg_gpu_sum / double(seg_pass_frames) : 0.0;
+            GLogInfo("[ImpostorGpuBatchGPU] I42-H2 diag-ab segment=%u arm=%s profile_policy=1 "
+                     "profile_level=Benchmark cpu_spans=256 gpu_spans=64 pending=4 history=8 "
+                     "gpu_queries=%d warmup_frames=%u measured_frames=%u submit_delta=%llu "
+                     "cpu_ms_avg=%.3f cpu_ms_min=%.3f cpu_ms_max=%.3f gpu_metric_frames=%u "
+                     "gpu_pass_frames=%u gpu_ms_avg=%.4f",
+                     segment, enabled ? "diagnostics_on" : "diagnostics_off",
+                     enabled ? 1 : 0, kWarmupFrames, measured_count,
+                     (unsigned long long)submit_delta, seg_cpu_avg_ms, seg_cpu_min_ms,
+                     seg_cpu_max_ms, seg_metric_frames, seg_pass_frames, seg_gpu_avg_ms);
+
+            arm_cpu_sum[arm] += seg_cpu_sum;
+            if (seg_cpu_min < arm_cpu_min[arm])
+                arm_cpu_min[arm] = seg_cpu_min;
+            if (seg_cpu_max > arm_cpu_max[arm])
+                arm_cpu_max[arm] = seg_cpu_max;
+            arm_frames[arm] += measured_count;
+            arm_submit_delta[arm] += submit_delta;
+            arm_gpu_sum[arm] += seg_gpu_sum;
+            arm_gpu_metric_frames[arm] += seg_metric_frames;
+            arm_gpu_pass_frames[arm] += seg_pass_frames;
+        }
+
+        for (uint32_t arm = 0u; arm < 2u; ++arm)
+        {
+            const bool enabled = arm == 1u;
+            const double arm_cpu_avg_ms = arm_frames[arm] > 0u
+                ? (double(arm_cpu_sum[arm]) / double(arm_frames[arm])) / 1000.0 : 0.0;
+            const double arm_cpu_min_ms = arm_frames[arm] > 0u && arm_cpu_min[arm] != UINT64_MAX
+                ? double(arm_cpu_min[arm]) / 1000.0 : 0.0;
+            const double arm_cpu_max_ms = double(arm_cpu_max[arm]) / 1000.0;
+            const double arm_gpu_avg_ms = arm_gpu_pass_frames[arm] > 0u
+                ? arm_gpu_sum[arm] / double(arm_gpu_pass_frames[arm]) : 0.0;
+            GLogInfo("[ImpostorGpuBatchGPU] I42-H2 diag-ab-summary arm=%s profile_policy=1 "
+                     "profile_level=Benchmark cpu_spans=256 gpu_spans=64 pending=4 history=8 "
+                     "gpu_queries=%d segments=%u frames=%u submit_delta=%llu cpu_ms_avg=%.3f "
+                     "cpu_ms_min=%.3f cpu_ms_max=%.3f gpu_metric_frames=%u gpu_pass_frames=%u "
+                     "gpu_ms_avg=%.4f",
+                     enabled ? "diagnostics_on" : "diagnostics_off", enabled ? 1 : 0,
+                     kSegmentCount / 2u, arm_frames[arm],
+                     (unsigned long long)arm_submit_delta[arm], arm_cpu_avg_ms,
+                     arm_cpu_min_ms, arm_cpu_max_ms, arm_gpu_metric_frames[arm],
+                     arm_gpu_pass_frames[arm], arm_gpu_avg_ms);
+        }
+        ok = Check(arm_frames[0] > 0u && arm_frames[1] > 0u
+                && arm_gpu_pass_frames[1] > 0u,
+                   "I42-H2 diagnostics A/B has both arms and GPU pass timing") && ok;
+        profiler->SetEnabled(saved_profiler_enabled);
+        hgl::profile::ProfileControl::SetPolicy(saved_policy);
+        return ok;
+#else
+        (void)world;
+        (void)camera;
+        (void)target;
+        (void)device;
+        GLogInfo("[ImpostorGpuBatchGPU] I42-H2 diag-ab profiling_disabled");
+        return true;
+#endif
     }
 }
 
@@ -534,6 +763,12 @@ int main()
     GraphicsContext *graphics = app.GetECSContext()
         ? app.GetECSContext()->Environment().GetGraphicsContext() : nullptr;
     ok = Check(graphics != nullptr, "graphics context unavailable") && ok;
+#if ULRE_ENABLE_PROFILING
+    // Normal test frames run with profiling policy Off; keep timestamp queries off too so
+    // they cannot populate unsealed query slots before the H2 bounded probes.
+    if (GpuQueryProfiler *profiler = GpuQueryProfiler::GetActive())
+        profiler->SetEnabled(false);
+#endif
 
     OffscreenWorldDesc desc;
     desc.width = kSize;
@@ -700,6 +935,8 @@ int main()
                     if (ok && batch && batch_system)
                         ok = RunH2GpuCapacityProbe(world, camera, target, probe_device,
                                                    batch, batch_system, batch_eid) && ok;
+                    if (ok)
+                        ok = RunH2DiagnosticsAbProbe(world, camera, target, probe_device) && ok;
                 }
                 if (!ok)
                     GLogError("[ImpostorGpuBatchGPU] external pixels=%u single=%u depth=%u",
