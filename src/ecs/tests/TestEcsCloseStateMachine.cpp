@@ -17,6 +17,7 @@
 //         走 inactive 的 CPU 直清路径 ⇒ 系统 `Shutdown()` 未执行、env profile 与 GPU 资源未归还。
 //
 // 本测试不建设备：设备在场时的 Quiesce/Blocked 分支由 R2-A/R2-B 台架与 R2-E 真机 probe 覆盖。
+#include <hgl/ecs/render/SystemPhases.h>
 #include <hgl/ecs/render/vulkan/Context.h>
 #include <hgl/ecs/core/entity/Entity.h>
 #include <hgl/ecs/core/system/System.h>

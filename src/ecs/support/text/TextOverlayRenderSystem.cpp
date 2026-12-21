@@ -1,3 +1,4 @@
+#include <hgl/ecs/render/SystemPhases.h>
 #include <hgl/ecs/support/text/TextOverlayRenderSystem.h>
 #include <hgl/ecs/support/text/TextRenderPipeline.h>
 #include <hgl/ecs/render/vulkan/Context.h>

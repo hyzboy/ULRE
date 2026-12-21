@@ -1,3 +1,4 @@
+#include <hgl/ecs/render/SystemPhases.h>
 #include <hgl/ecs/systems/tick/SpatialTransformSystem.h>
 
 namespace hgl::ecs

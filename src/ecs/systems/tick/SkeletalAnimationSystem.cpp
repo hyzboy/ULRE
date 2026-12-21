@@ -1,3 +1,4 @@
+#include <hgl/ecs/render/SystemPhases.h>
 #include <hgl/ecs/systems/tick/SkeletalAnimationSystem.h>
 #include <hgl/ecs/components/SkeletonAnimationComponent.h>
 #include <hgl/ecs/core/ECSCoreContext.h>

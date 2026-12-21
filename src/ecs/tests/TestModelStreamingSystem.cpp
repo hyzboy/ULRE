@@ -1,3 +1,4 @@
+#include <hgl/ecs/render/SystemPhases.h>
 #include<hgl/ecs/systems/render/streaming/ModelStreamingSystem.h>
 #include <hgl/scene/geo/GeometryFactory.h>
 #include<hgl/ecs/core/system/System.h>
@@ -57,7 +58,7 @@ namespace
 
         // 纹理/几何流送都排在这个相位：本系统必须与它们同相位或更早，
         // 否则本帧拿到的字节要等下一帧才可能变成可画的图元。
-        EXPECT(system.GetExecutionPhase() == ExecutionPhase::RenderPreBeginFrame);
+        EXPECT(static_cast<ExecutionPhase>(system.GetSchedule().order) == ExecutionPhase::RenderPreBeginFrame);
 
         EXPECT(!system.HasBuildSettings());
         EXPECT(system.GetStreamCount() == 0);

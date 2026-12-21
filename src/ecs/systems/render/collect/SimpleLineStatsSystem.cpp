@@ -1,3 +1,4 @@
+#include <hgl/ecs/render/SystemPhases.h>
 #include<hgl/ecs/systems/render/collect/SimpleLineStatsSystem.h>
 #include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/support/line/SimpleLineRenderPipeline.h>

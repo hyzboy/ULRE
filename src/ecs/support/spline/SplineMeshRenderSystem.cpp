@@ -1,3 +1,4 @@
+#include <hgl/ecs/render/SystemPhases.h>
 #include<hgl/ecs/support/spline/SplineMeshRenderSystem.h>
 #include<hgl/ecs/support/spline/SplineMeshRenderPipeline.h>
 #include<hgl/ecs/render/vulkan/Context.h>

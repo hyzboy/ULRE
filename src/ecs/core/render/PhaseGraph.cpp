@@ -1,3 +1,4 @@
+#include <hgl/ecs/render/SystemPhases.h>
 #include<hgl/ecs/core/render/PhaseGraph.h>
 #include<hgl/ecs/core/system/SystemGroup.h>
 #include<hgl/ecs/render/vulkan/Context.h>
@@ -131,7 +132,7 @@ namespace hgl
                     if (!system)
                         continue;
 
-                    const ExecutionPhase phase = system->GetExecutionPhase();
+                    const ExecutionPhase phase = static_cast<ExecutionPhase>(system->GetSchedule().order);
                     if (!has_phase)
                     {
                         start_phase = phase;

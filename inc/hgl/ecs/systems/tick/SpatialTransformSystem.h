@@ -1,4 +1,5 @@
 #pragma once
+#include <hgl/ecs/render/SystemPhases.h>
 
 #include <hgl/ecs/core/system/System.h>
 #include <hgl/ecs/support/spatial/WorldSpatialState.h>

@@ -1,3 +1,4 @@
+#include <hgl/ecs/render/SystemPhases.h>
 #include <hgl/ecs/support/cull/GPUCullSystem.h>
 #include <hgl/ecs/support/render/RenderProfileRuntime.h>
 #include <hgl/render/vulkan/buffer/detail/BufferLifecycleAccess.h>

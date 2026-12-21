@@ -1,3 +1,4 @@
+#include <hgl/ecs/render/SystemPhases.h>
 #include <hgl/ecs/support/text/TextSyncSystem.h>
 #include <hgl/ecs/support/text/TextBuildSystem.h>
 #include <hgl/ecs/render/vulkan/Context.h>

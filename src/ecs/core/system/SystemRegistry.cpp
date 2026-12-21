@@ -7,16 +7,12 @@
 
 namespace hgl::ecs
 {
-    void SystemRegistry::SortTick()
+    void SystemRegistry::SortDomain(const SystemDomainKey domain)
     {
-        SortSystemList(tick_system_order, schedule.Dependencies(false),
-                       schedule.Dirty(false), "Tick");
-    }
-
-    void SystemRegistry::SortRender()
-    {
-        SortSystemList(render_system_order, schedule.Dependencies(true),
-                       schedule.Dirty(true), "Render");
+        const uint32_t key = domain.Value();
+        DomainState &state = GetOrCreateDomain(domain);
+        SortSystemList(state.order, schedule.Dependencies(key),
+                       schedule.Dirty(key), "Domain");
     }
 
     void SystemRegistry::SortSystemList(PtrArray<OrderedSystem>& order_list,
@@ -84,59 +80,48 @@ namespace hgl::ecs
         if (context)
             context->ConfigureSystem(system.get());
 
-        // tick / render 分类的唯一权威 = 系统自己的 ExecutionPhase。
-        // 旧版还收一个调用方声明的 `is_render`：相位不一致时只 LogWarning 一句就把系统
-        // 静默换表（"纠正"），声明面因此是纯噪音 ⇒ 已整体删除（`Context.h` 的 `RegisterSystem`）。
-        const int effective_phase = static_cast<int>(system->GetExecutionPhase());
-        const bool is_render = effective_phase >= static_cast<int>(ExecutionPhase::RenderSwapchainNextImage);
+        // 调度域分类的唯一权威 = 系统自己的 SystemSchedule.domain。
+        const SystemSchedule &system_schedule = system->GetSchedule();
+        const SystemDomainKey domain_key = system_schedule.domain;
+        const uint32_t domain_id = domain_key.Value();
+        const int effective_phase = system_schedule.order;
 
-        auto& sys_map = is_render ? render_systems : tick_systems;
-        auto& order_list = is_render ? render_system_order : tick_system_order;
-        auto& dirty_flag = schedule.Dirty(is_render);
+        DomainState &domain_state = GetOrCreateDomain(domain_key);
+        auto &order_list = domain_state.order;
 
-        // ── 同键替换：旧实例必须先 Shutdown ──
-        // RegisterSystem<T>() 重复注册（或外部替换实现）会覆盖 sys_map[key]；旧实例随后
-        // 已不在世界容器里，Shutdown 再也不会被调用 ⇒ 它持有的 GPU 缓冲/纹理/监听器永不
-        // 释放。旧实例还可能因执行相位变化落在另一张表（tick ↔ render），两张都要摘。
-        auto retire_replaced_system = [key, &system](
-            hgl::UnorderedMap<size_t, std::shared_ptr<System>>& map,
-            PtrArray<OrderedSystem>& order,
-            bool& dirty)
+        // ── 同键替换：旧实例必须先从所有域摘除并 Shutdown ──
+        // 旧实例可能因调度域变化落在另一个域，所有域的映射和有序列表都要摘。
+        std::shared_ptr<System> old_system;
+        for (auto &pair : domains)
         {
-            std::shared_ptr<System> old_system;
-            if (auto* slot = map.GetValuePointer(key))
+            DomainState &state = pair.second;
+            if (auto* slot = state.systems.GetValuePointer(key))
             {
                 old_system = *slot;
-                map.DeleteByKey(key);
+                state.systems.DeleteByKey(key);
             }
 
-            // 调度列表里的同键条目一并摘除：否则旧实例仍会每帧被调度。
-            for (int i = 0; i < order.GetCount();)
+            for (int i = 0; i < state.order.GetCount();)
             {
-                if (order[i].key == key)
+                if (state.order[i].key == key)
                 {
-                    order.Delete(i);
-                    dirty = true;
+                    state.order.Delete(i);
+                    schedule.Dirty(pair.first) = true;
                     continue;
                 }
                 ++i;
             }
+        }
 
-            if (!old_system || old_system == system)
-                return;
-
+        if (old_system && old_system != system)
+        {
             MLogDebugF(ECSCore,"[SystemRegistry] replacing system key={}: shutting down previous instance {}",
                       key, typeid(*old_system).name());
-
-            // 旧实例在本调用返回后可能只剩调用方的 shared_ptr，这里先放掉它持有的
-            // 世界资源（与 Shutdown 时对在册系统的处理一致）。
             old_system->Shutdown();
-        };
+        }
 
-        retire_replaced_system(tick_systems, tick_system_order, schedule.Dirty(false));
-        retire_replaced_system(render_systems, render_system_order, schedule.Dirty(true));
-
-        sys_map[key] = system;
+        domain_state.systems[key] = system;
+        bool &dirty_flag = schedule.Dirty(domain_id);
 
         const AnsiString& element_type = system->GetRenderElementType();
         if (!element_type.IsEmpty())
@@ -191,13 +176,13 @@ namespace hgl::ecs
             dirty_flag = true;
         }
 
-        schedule.RemoveDependencies(is_render, key);
+        schedule.RemoveDependencies(domain_id, key);
 
         const auto& deps_decl = system->GetDependencies();
         for (const auto& dep_type : deps_decl)
         {
             size_t dep_key = dep_type.hash_code();
-            schedule.AddDependency(is_render, key, dep_key);
+            schedule.AddDependency(domain_id, key, dep_key);
         }
         if (context && context->IsActive())
         {
@@ -207,10 +192,11 @@ namespace hgl::ecs
 
     std::shared_ptr<System> SystemRegistry::Find(size_t key) const
     {
-        if (const auto* slot = tick_systems.GetValuePointer(key))
-            return *slot;
-        if (const auto* slot = render_systems.GetValuePointer(key))
-            return *slot;
+        for (const auto &pair : domains)
+        {
+            if (const auto* slot = pair.second.systems.GetValuePointer(key))
+                return *slot;
+        }
         return nullptr;
     }
 
@@ -250,20 +236,31 @@ namespace hgl::ecs
 
     void SystemRegistry::ShutdownSystems()
     {
-        SortTick();
-        SortRender();
+        ValueArray<uint32_t> domain_keys;
+        if (FindDomain(kDefaultSystemDomain))
+            domain_keys.Add(kDefaultSystemDomain.Value());
+        for (const auto &pair : domains)
+        {
+            if (pair.first != kDefaultSystemDomain.Value())
+                domain_keys.Add(pair.first);
+        }
 
-        for (auto& entry : tick_system_order)
-            if (entry.system)
-                entry.system->Shutdown();
-        tick_system_order.Clear();
+        for (const uint32_t domain_id : domain_keys)
+            SortDomain(SystemDomainKey(domain_id));
 
-        for (auto& entry : render_system_order)
-            if (entry.system)
-                entry.system->Shutdown();
-        render_system_order.Clear();
+        for (const uint32_t domain_id : domain_keys)
+        {
+            DomainState *state = domains.GetValuePointer(domain_id);
+            if (!state)
+                continue;
 
-        tick_systems.Clear();
-        render_systems.Clear();
+            for (auto& entry : state->order)
+                if (entry.system)
+                    entry.system->Shutdown();
+            state->order.Clear();
+        }
+
+        for (auto &pair : domains)
+            pair.second.systems.Clear();
     }
 }

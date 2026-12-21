@@ -1,3 +1,4 @@
+#include <hgl/ecs/render/SystemPhases.h>
 #include <hgl/ecs/support/render/WorldRenderRunner.h>
 #include <hgl/ecs/render/vulkan/SystemExtension.h>
 #include <hgl/ecs/support/render/ShadowPassUse.h>
@@ -2839,9 +2840,9 @@ namespace hgl::ecs
             return;
 
         auto &registry = context->GetSystemRegistry();
-        registry.SortRender();
+        registry.SortDomain(kRenderSystemDomain);
 
-        for (auto& entry : registry.RenderOrder())
+        for (auto& entry : registry.DomainOrder(kRenderSystemDomain))
         {
             if (!entry.system)
                 continue;
@@ -2859,12 +2860,12 @@ namespace hgl::ecs
             return;
 
         auto &registry = context->GetSystemRegistry();
-        registry.SortRender();
+        registry.SortDomain(kRenderSystemDomain);
 
         const int min_phase = static_cast<int>(minPhase);
         const int max_phase = static_cast<int>(maxPhase);
 
-        for (auto& entry : registry.RenderOrder())
+        for (auto& entry : registry.DomainOrder(kRenderSystemDomain))
         {
             if (!entry.system)
                 continue;
@@ -2897,7 +2898,7 @@ namespace hgl::ecs
                 name = AnsiString(typeid(*system).name());
 
             SystemProfiler::Add(name, system->GetRenderElementType(),
-                                static_cast<uint32_t>(system->GetExecutionPhase()),
+                                static_cast<uint32_t>(system->GetSchedule().order),
                                 GetUptimeUs() - t0);
         }
         else
@@ -2922,7 +2923,7 @@ namespace hgl::ecs
             return;
 
         auto &registry = context->GetSystemRegistry();
-        registry.SortRender();
+        registry.SortDomain(kRenderSystemDomain);
 
         auto *device = context->Environment().GetGPUDevice();
         if (device)
@@ -2931,7 +2932,7 @@ namespace hgl::ecs
         const int min_phase = static_cast<int>(minPhase);
         const int max_phase = static_cast<int>(maxPhase);
 
-        for (auto& entry : registry.RenderOrder())
+        for (auto& entry : registry.DomainOrder(kRenderSystemDomain))
         {
             if (!entry.system || !entry.system->IsEnabled())
                 continue;

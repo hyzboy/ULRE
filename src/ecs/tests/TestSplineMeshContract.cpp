@@ -1,5 +1,6 @@
 /** SplineMesh 管线/分段变形/物理代理源码契约（纯 CPU，无 GPU 依赖）。 */
 
+#include <hgl/ecs/render/SystemPhases.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 #include <hgl/io/FileInputStream.h>

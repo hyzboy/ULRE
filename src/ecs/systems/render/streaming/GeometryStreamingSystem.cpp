@@ -1,3 +1,4 @@
+#include <hgl/ecs/render/SystemPhases.h>
 #include<hgl/log/LogModules.h>
 #include<hgl/ecs/systems/render/streaming/GeometryStreamingSystem.h>
 #include <hgl/render/vulkan/buffer/detail/BufferLifecycleAccess.h>

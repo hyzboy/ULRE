@@ -1,3 +1,4 @@
+#include <hgl/ecs/render/SystemPhases.h>
 #include<hgl/ecs/support/impostor/ImpostorComponentSystem.h>
 #include<hgl/ecs/components/ImpostorComponent.h>
 #include<hgl/ecs/components/CameraComponent.h>

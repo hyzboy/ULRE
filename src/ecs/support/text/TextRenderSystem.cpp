@@ -1,3 +1,4 @@
+#include <hgl/ecs/render/SystemPhases.h>
 #include <hgl/ecs/support/text/TextRenderSystem.h>
 #include <hgl/ecs/support/text/TextRenderPipeline.h>
 #include <hgl/ecs/support/text/TextSyncSystem.h>

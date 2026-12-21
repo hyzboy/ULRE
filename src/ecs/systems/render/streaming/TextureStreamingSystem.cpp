@@ -1,3 +1,4 @@
+#include <hgl/ecs/render/SystemPhases.h>
 #include<hgl/log/LogModules.h>
 #include<hgl/ecs/systems/render/streaming/TextureStreamingSystem.h>
 #include <hgl/scene/module/detail/TextureLifecycleAccess.h>

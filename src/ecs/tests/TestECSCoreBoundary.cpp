@@ -72,6 +72,57 @@ namespace
         }
     };
 
+    class BoundaryCycleSystemA;
+    class BoundaryCycleSystemB;
+
+    class BoundaryScheduledSystem : public hgl::ecs::System
+    {
+    public:
+        int update_count = 0;
+        int shutdown_count = 0;
+        std::vector<int> *shutdown_trace = nullptr;
+        int shutdown_tag = 0;
+
+        BoundaryScheduledSystem(const char *name, const hgl::ecs::SystemDomainKey domain,
+                                const int order, const bool depend_on_boundary = false)
+            : System(name)
+        {
+            SetSchedule(hgl::ecs::SystemSchedule{domain, order, hgl::ecs::SystemGroupKey{}});
+            if (depend_on_boundary)
+                AddDependency<BoundaryTestSystem>();
+        }
+
+        void Update(float) override { ++update_count; }
+        void Shutdown() override
+        {
+            ++shutdown_count;
+            if (shutdown_trace)
+                shutdown_trace->push_back(shutdown_tag);
+        }
+    };
+
+    class BoundaryCycleSystemA : public hgl::ecs::System
+    {
+    public:
+        BoundaryCycleSystemA(const hgl::ecs::SystemDomainKey domain, const int order)
+            : System("CycleA")
+        {
+            SetSchedule(hgl::ecs::SystemSchedule{domain, order, hgl::ecs::SystemGroupKey{}});
+            AddDependency<BoundaryCycleSystemB>();
+        }
+    };
+
+    class BoundaryCycleSystemB : public hgl::ecs::System
+    {
+    public:
+        BoundaryCycleSystemB(const hgl::ecs::SystemDomainKey domain, const int order)
+            : System("CycleB")
+        {
+            SetSchedule(hgl::ecs::SystemSchedule{domain, order, hgl::ecs::SystemGroupKey{}});
+            AddDependency<BoundaryCycleSystemA>();
+        }
+    };
+
     class BoundaryObservedContext : public hgl::ecs::ECSCoreContext
     {
     public:
@@ -322,6 +373,125 @@ int main()
     {
         GLogError(u8"[ECSCoreBoundary] 实体通知次数或销毁时序不正确");
         return 17;
+    }
+
+    // 验证非图形自定义调度域：域内排序、域间隔离、依赖、替换和禁用系统访问。
+    {
+        using namespace hgl::ecs;
+        const SystemDomainKey custom_domain{7};
+
+        ECSCoreContext schedule_world("ScheduleBoundary");
+        schedule_world.SetActive(true);
+        auto &registry = schedule_world.GetSystemRegistry();
+
+        auto default_sys = std::make_shared<BoundaryScheduledSystem>("DefaultSchedule", kDefaultSystemDomain, 5);
+        auto late_sys = std::make_shared<BoundaryScheduledSystem>("LateCustom", custom_domain, 20);
+        auto early_sys = std::make_shared<BoundaryScheduledSystem>("EarlyCustom", custom_domain, 10, true);
+        auto disabled_sys = std::make_shared<BoundaryScheduledSystem>("DisabledCustom", custom_domain, 30);
+        disabled_sys->SetEnabled(false);
+
+        registry.AddOrUpdate(101, default_sys);
+        registry.AddOrUpdate(102, late_sys);
+        registry.AddOrUpdate(103, early_sys);
+        registry.AddOrUpdate(104, disabled_sys);
+
+        registry.SortDomain(custom_domain);
+        const auto &custom_order = registry.DomainOrder(custom_domain);
+        if (custom_order.GetCount() != 3 || custom_order[0].key != 103
+            || custom_order[1].key != 102 || custom_order[2].key != 104)
+        {
+            GLogError(u8"[ECSCoreBoundary] 自定义域排序错误（应按 order/稳定插入顺序，且与默认域隔离）");
+            return 26;
+        }
+
+        const auto &default_order = registry.DomainOrder(kDefaultSystemDomain);
+        if (default_order.GetCount() != 1 || default_order[0].key != 101)
+        {
+            GLogError(u8"[ECSCoreBoundary] 自定义域系统泄漏到默认域");
+            return 27;
+        }
+
+        schedule_world.Tick(0.016f);
+        if (default_sys->update_count != 1 || late_sys->update_count != 0
+            || early_sys->update_count != 0 || disabled_sys->update_count != 0)
+        {
+            GLogError(u8"[ECSCoreBoundary] Tick 不应执行自定义域系统");
+            return 28;
+        }
+
+        int visited_total = 0;
+        int visited_custom = 0;
+        bool default_visited_first = false;
+        registry.ForEachRegisteredSystem([&](System *system)
+        {
+            if (visited_total == 0 && system == default_sys.get())
+                default_visited_first = true;
+            ++visited_total;
+            if (system == late_sys.get() || system == early_sys.get() || system == disabled_sys.get())
+                ++visited_custom;
+        });
+        if (!default_visited_first || visited_total != 4 || visited_custom != 3)
+        {
+            GLogError(u8"[ECSCoreBoundary] 注册表访问器未按默认域优先或漏访自定义/禁用系统");
+            return 29;
+        }
+
+        // 同键从默认域替换到自定义域：旧实例必须 Shutdown，且从原域移除。
+        auto replacement = std::make_shared<BoundaryScheduledSystem>("MovedCustom", custom_domain, 1);
+        registry.AddOrUpdate(101, replacement);
+        registry.SortDomain(custom_domain);
+        registry.SortDomain(kDefaultSystemDomain);
+        if (default_sys->shutdown_count != 1 || registry.DomainOrder(kDefaultSystemDomain).GetCount() != 0
+            || registry.DomainOrder(custom_domain).GetCount() != 4
+            || registry.DomainOrder(custom_domain)[0].key != 101)
+        {
+            GLogError(u8"[ECSCoreBoundary] 跨域同键替换未清理旧域或未按新顺序排序");
+            return 30;
+        }
+
+        // 环依赖回退到 phase/group/insertion 顺序，不能丢系统或死循环。
+        const SystemDomainKey cycle_domain{8};
+        auto cycle_a = std::make_shared<BoundaryCycleSystemA>(cycle_domain, 20);
+        auto cycle_b = std::make_shared<BoundaryCycleSystemB>(cycle_domain, 10);
+        auto cycle_c = std::make_shared<BoundaryScheduledSystem>("CycleStable", cycle_domain, 20);
+        registry.AddOrUpdate(201, cycle_a);
+        registry.AddOrUpdate(202, cycle_b);
+        registry.AddOrUpdate(203, cycle_c);
+        registry.SortDomain(cycle_domain);
+        const auto &cycle_order = registry.DomainOrder(cycle_domain);
+        if (cycle_order.GetCount() != 3 || cycle_order[0].key != 202
+            || cycle_order[1].key != 201 || cycle_order[2].key != 203)
+        {
+            GLogError(u8"[ECSCoreBoundary] 环依赖回退顺序错误（应按 order/插入顺序稳定）");
+            return 31;
+        }
+
+        registry.ShutdownSystems();
+        if (replacement->shutdown_count != 1 || early_sys->shutdown_count != 1)
+        {
+            GLogError(u8"[ECSCoreBoundary] 多域 Shutdown 未逐系统执行");
+            return 32;
+        }
+
+        // Tick 调度域先于其它域退出。
+        std::vector<int> shutdown_trace;
+        ECSCoreContext shutdown_world("ShutdownOrderBoundary");
+        auto shutdown_tick = std::make_shared<BoundaryScheduledSystem>(
+            "ShutdownTick", kDefaultSystemDomain, 0);
+        auto shutdown_render = std::make_shared<BoundaryScheduledSystem>(
+            "ShutdownRender", custom_domain, 0);
+        shutdown_tick->shutdown_trace = &shutdown_trace;
+        shutdown_tick->shutdown_tag = 1;
+        shutdown_render->shutdown_trace = &shutdown_trace;
+        shutdown_render->shutdown_tag = 2;
+        shutdown_world.GetSystemRegistry().AddOrUpdate(301, shutdown_render);
+        shutdown_world.GetSystemRegistry().AddOrUpdate(302, shutdown_tick);
+        shutdown_world.GetSystemRegistry().ShutdownSystems();
+        if (shutdown_trace.size() != 2 || shutdown_trace[0] != 1 || shutdown_trace[1] != 2)
+        {
+            GLogError(u8"[ECSCoreBoundary] Shutdown 未按默认 Tick 域优先退出");
+            return 33;
+        }
     }
 
     GLogInfo(u8"[ECSCoreBoundary] Core 层自足性与解耦闸门全部通过（零图形依赖）");

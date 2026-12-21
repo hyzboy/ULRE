@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include<hgl/ecs/core/entity/Object.h>
+#include<hgl/ecs/core/system/SystemSchedule.h>
 #include<hgl/log/Log.h>
 #include<vector>
 #include<typeindex>
@@ -13,45 +14,6 @@ namespace hgl
         class ECSCoreContext;
 
         /**
-         * Execution Phase - Generic runtime cycles ordered by enum value.
-         *
-         * Rule:
-         * - Keep only common/mandatory cycles.
-         * - Concrete systems sharing same lifecycle stage use the same phase.
-         */
-        enum class ExecutionPhase
-        {
-            // ── Tick (game logic, every frame) ─────────────────────────────
-            TickInput,              // user input
-            TickPhysics,            // physics simulation & transform sync
-            TickTransform,          // transforms, bounds, visibility
-            TickCamera,             // camera matrices
-            TickPostCamera,         // facing-policy transforms
-
-            // ── Render setup (before command buffer opens) ─────────────────
-            RenderSwapchainNextImage,   // acquire swapchain image
-            RenderPreBeginFrame,        // per-frame env / viewport sync
-                                        //   EnvironmentSystem, RenderTargetSystem
-
-            // ── Pre-pass CPU work (command buffer open, outside render pass) ─
-            RenderCollect,          // collect / cull visible components
-            RenderBatch,            // build batches, write VertexAttribBuffers (StagedBuffer writes)
-            RenderBufferCommit,     // finalize staged CPU writes
-            RenderBufferUpload,     // GPU transfer: vkCmdCopyBuffer
-            RenderFrameSync,        // sync frame UBOs/descriptors after upload
-
-            // ── Inside render pass ──────────────────────────────────────────
-            RenderDrawSubmit,       // record scene draw commands (Scene layer)
-            RenderDebug,            // no-depth overlay draw (Gizmo layer)
-            RenderUI2D,             // 2D UI sprites + regular HUD text (UI2D layer)
-            RenderOverlay,          // final full-screen overlay text (Overlay layer)
-
-            // ── Post-pass ───────────────────────────────────────────────────
-            RenderStat,             // stats systems
-            RenderSubmit            // present to swapchain
-        };
-
-        /**
          * Base class for all systems
          * Systems handle specific types of logic and processing
          */
@@ -61,7 +23,7 @@ namespace hgl
 
             OBJECT_LOGGER
 
-            ExecutionPhase executionPhase = ExecutionPhase::TickInput;
+            SystemSchedule schedule;
             std::vector<std::type_index> dependencies; // Type IDs of systems this depends on
             ECSCoreContext *core_context = nullptr;
             bool enabled = true;
@@ -92,8 +54,9 @@ namespace hgl
             void SetRenderElementType(const AnsiString& type) { render_element_type = type; }
             const AnsiString& GetRenderElementType() const { return render_element_type; }
 
-            /// Get execution phase
-            ExecutionPhase GetExecutionPhase() const { return executionPhase; }
+            /// Generic scheduling description (domain + order + optional group key).
+            const SystemSchedule &GetSchedule() const { return schedule; }
+            void SetSchedule(const SystemSchedule &value) { schedule = value; }
 
             /// Get dependencies (systems that must run before this one)
             const std::vector<std::type_index>& GetDependencies() const { return dependencies; }
@@ -105,10 +68,11 @@ namespace hgl
 
         protected:
 
-            /// Set execution order by phase
-            void SetExecutionPhase(ExecutionPhase phase)
+            /// Set execution order from a layer-provided phase enum via ADL-resolved MakeSystemSchedule(phase).
+            template<typename Phase>
+            void SetExecutionPhase(const Phase phase)
             {
-                executionPhase = phase;
+                SetSchedule(MakeSystemSchedule(phase));
             }
 
             /// Add a dependency to another system type

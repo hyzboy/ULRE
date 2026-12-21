@@ -1,4 +1,5 @@
-﻿#include<hgl/ecs/systems/tick/InputSystem.h>
+﻿#include <hgl/ecs/render/SystemPhases.h>
+#include<hgl/ecs/systems/tick/InputSystem.h>
 #include<hgl/io/event/MouseEvent.h>
 #include<hgl/io/event/KeyboardEvent.h>
 #include<iostream>

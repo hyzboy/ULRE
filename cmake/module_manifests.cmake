@@ -65,6 +65,7 @@ set(ULRE_ECS_CORE_HEADERS
     "inc/hgl/ecs/core/render/PhaseGraph.h"
     "inc/hgl/ecs/core/render/ScenePipelineMode.h"
     "inc/hgl/ecs/core/system/System.h"
+    "inc/hgl/ecs/core/system/SystemSchedule.h"
     "inc/hgl/ecs/core/system/SystemGroup.h"
     "inc/hgl/ecs/core/system/SystemGroupActivity.h"
     "inc/hgl/ecs/core/system/SystemOrderPlanner.h"
@@ -134,6 +135,7 @@ set(ULRE_ECS_RENDER_SOURCES
 )
 
 set(ULRE_ECS_RENDER_HEADERS
+    "inc/hgl/ecs/render/SystemPhases.h"
     "inc/hgl/ecs/components/CameraComponent.h"
     "inc/hgl/ecs/support/camera/CameraFraming.h"
     "inc/hgl/ecs/support/cull/ModelBatchOutputPlanner.h"

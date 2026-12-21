@@ -5,6 +5,7 @@
  * （无 Entity/Component、无 TaskShader、复用 LineList/调色板、就绪门禁与派发上限）。
  */
 
+#include <hgl/ecs/render/SystemPhases.h>
 #include <hgl/ecs/support/line/DebugLineShapeManager.h>
 #include <hgl/ecs/support/line/DebugLineShapeSystems.h>
 #include <hgl/log/Log.h>

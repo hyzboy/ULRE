@@ -1,3 +1,4 @@
+#include <hgl/ecs/render/SystemPhases.h>
 #include <hgl/ecs/support/debug/ViewModeSystem.h>
 #include <hgl/ecs/support/debug/DebugViewController.h>
 #include <hgl/ecs/render/vulkan/Context.h>

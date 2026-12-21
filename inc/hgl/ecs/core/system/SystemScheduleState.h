@@ -10,48 +10,52 @@ namespace hgl::ecs
     public:
         using DependencyMap = UnorderedMap<size_t, ValueArray<size_t>>;
 
+        struct DomainState
+        {
+            DependencyMap dependencies;
+            bool dirty = false;
+        };
+
     private:
-        DependencyMap tick_dependencies;
-        DependencyMap render_dependencies;
-        bool tick_dirty = false;
-        bool render_dirty = false;
+        UnorderedMap<uint32_t, DomainState> domains;
         uint64_t next_insertion_order = 1;
 
-        DependencyMap &MutableDependencies(bool render)
+        DomainState &GetOrCreateDomain(const uint32_t domain)
         {
-            return render ? render_dependencies : tick_dependencies;
+            return domains[domain];
         }
 
     public:
-        const DependencyMap &Dependencies(bool render) const
+        const DependencyMap &Dependencies(const uint32_t domain) const
         {
-            return render ? render_dependencies : tick_dependencies;
+            static const DependencyMap empty_dependencies;
+            const DomainState *state = domains.GetValuePointer(domain);
+            return state ? state->dependencies : empty_dependencies;
         }
 
-        bool &Dirty(bool render) { return render ? render_dirty : tick_dirty; }
+        bool &Dirty(const uint32_t domain) { return GetOrCreateDomain(domain).dirty; }
         uint64_t NextInsertionOrder() { return next_insertion_order++; }
 
-        void RemoveDependencies(bool render, size_t key)
+        void RemoveDependencies(const uint32_t domain, const size_t key)
         {
-            MutableDependencies(render).DeleteByKey(key);
+            GetOrCreateDomain(domain).dependencies.DeleteByKey(key);
         }
 
-        void AddDependency(bool render, size_t dependent, size_t dependency)
+        void AddDependency(const uint32_t domain, const size_t dependent, const size_t dependency)
         {
             if (dependent == dependency)
                 return;
-            auto &list = MutableDependencies(render)[dependent];
+            auto &list = GetOrCreateDomain(domain).dependencies[dependent];
             if (!list.Contains(dependency))
             {
                 list.Add(dependency);
-                Dirty(render) = true;
+                GetOrCreateDomain(domain).dirty = true;
             }
         }
 
         void ClearDependencies()
         {
-            tick_dependencies.Clear();
-            render_dependencies.Clear();
+            domains.Clear();
         }
     };
 }

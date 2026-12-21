@@ -1,4 +1,5 @@
 #pragma once
+#include <hgl/ecs/render/SystemPhases.h>
 
 #include <hgl/ecs/systems/render/RenderSystem.h>
 #include <hgl/ecs/support/pipeline/RenderPipelineBase.h>

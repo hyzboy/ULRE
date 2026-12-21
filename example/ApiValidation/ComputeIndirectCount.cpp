@@ -7,6 +7,7 @@
 // 4. GPU 消费间接绘制：RenderCmdBuffer::DrawMeshTasksIndirectCount 由 GPU 计数驱动动态绘制
 // 5. ECS 集成：MaterialBatch::icb_count_buffer 自动触发 Indirect Count Multi-Draw
 
+#include <hgl/ecs/render/SystemPhases.h>
 #include<hgl/app/WorkManager.h>
 #include "../Shared/ExampleBoundedRun.h"
 #include<hgl/type/Smart.h>

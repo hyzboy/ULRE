@@ -1,5 +1,6 @@
 /** SceneCurveManager 句柄/图层/缓存与渲染契约（纯 CPU，无 GPU 依赖）。 */
 
+#include <hgl/ecs/render/SystemPhases.h>
 #include <hgl/ecs/support/curve/SceneCurveManager.h>
 #include <hgl/ecs/support/curve/SceneCurveSystems.h>
 #include <hgl/log/Log.h>

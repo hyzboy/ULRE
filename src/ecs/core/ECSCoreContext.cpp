@@ -128,7 +128,7 @@ namespace hgl::ecs
             if (name.IsEmpty())
                 name = AnsiString(typeid(*system).name());
             SystemProfiler::Add(name, system->GetRenderElementType(),
-                                static_cast<uint32_t>(system->GetExecutionPhase()),
+                                static_cast<uint32_t>(system->GetSchedule().order),
                                 GetUptimeUs() - t0);
         }
         else
@@ -142,9 +142,9 @@ namespace hgl::ecs
         if (!active)
             return;
 
-        system_registry.SortTick();
+        system_registry.SortDomain(kDefaultSystemDomain);
 
-        for (auto &entry : system_registry.TickOrder())
+        for (auto &entry : system_registry.DomainOrder(kDefaultSystemDomain))
         {
             if (entry.system)
                 RunSystemUpdate(entry.system.get(), deltaTime);

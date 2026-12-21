@@ -1,4 +1,5 @@
 #pragma once
+#include <hgl/ecs/render/SystemPhases.h>
 // JoltPhysicsSystem.h —— JoltPhysics 物理后端及 ECS Tick 调度系统
 //
 // 核心职责：

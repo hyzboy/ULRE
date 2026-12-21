@@ -1,3 +1,4 @@
+#include <hgl/ecs/render/SystemPhases.h>
 #include<hgl/ecs/render/vulkan/Context.h>
 #include <hgl/ecs/render/vulkan/SystemExtension.h>
 #include<hgl/render/vulkan/Device.h>
@@ -218,11 +219,11 @@ namespace hgl
                 }
             }
 
-                system_registry.SortTick();
-                system_registry.SortRender();
+                system_registry.SortDomain(kDefaultSystemDomain);
+                system_registry.SortDomain(kRenderSystemDomain);
 
             // Initialize all systems
-                for (auto& entry : system_registry.TickOrder())
+                for (auto& entry : system_registry.DomainOrder(kDefaultSystemDomain))
                 {
                     if (entry.system)
                     {
@@ -230,7 +231,7 @@ namespace hgl
                     }
                 }
 
-                for (auto& entry : system_registry.RenderOrder())
+                for (auto& entry : system_registry.DomainOrder(kRenderSystemDomain))
                 {
                     if (entry.system)
                     {
@@ -593,10 +594,10 @@ namespace hgl
             if (!active)
                 return;
 
-            system_registry.SortTick();
+            system_registry.SortDomain(kDefaultSystemDomain);
 
             // Update non-render systems
-            for (auto& entry : system_registry.TickOrder())
+            for (auto& entry : system_registry.DomainOrder(kDefaultSystemDomain))
             {
                 if (entry.system)
                     RunSystemUpdate(entry.system.get(), deltaTime);

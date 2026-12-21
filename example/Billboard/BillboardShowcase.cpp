@@ -6,6 +6,7 @@
 //   BBS_FRAMES=N     有界运行帧数（建议 6）；未设置时交互运行
 //   BBS_INJECT_USE_FAIL_FRAME=N  验收用：在第 N 个渲染帧注入一次必需用途失败（默认关闭）
 
+#include <hgl/ecs/render/SystemPhases.h>
 #include<hgl/app/WorkManager.h>
 #include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/core/entity/Entity.h>
