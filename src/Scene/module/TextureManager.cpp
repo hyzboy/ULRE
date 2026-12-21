@@ -14,11 +14,11 @@
 #include<hgl/scene/module/RenderTargetManager.h>
 #include<hgl/scene/module/SSBOBufferRegistry.h>
 #include<hgl/scene/core/GraphicsContext.h>
-#include<hgl/scene/asset/RenderTargetAsset.h>
-#include<hgl/scene/asset/TextureArrayLayout.h>
-#include<hgl/scene/asset/TextureArraySpec.h>
+#include<hgl/scene/assets/RenderTargetAsset.h>
+#include<hgl/scene/assets/TextureArrayLayout.h>
+#include<hgl/scene/assets/TextureArraySpec.h>
 #include<hgl/scene/texture/TextureMemoryLoader.h>
-#include<hgl/scene/asset/AssetSourceMount.h>
+#include<hgl/scene/assets/AssetSourceMount.h>
 #include<hgl/asset/LoadedFile.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>
@@ -1470,7 +1470,9 @@ bool TextureManager::LoadTexture2DArray(::hgl::render::vulkan::Texture2DArray *t
 
             return uri;
         }
-    }//namespace ::hgl::render::vulkan::Texture2DArray *TextureManager::BuildTextureArray(const TextureArraySpec &spec)
+    }//namespace
+
+    ::hgl::render::vulkan::Texture2DArray *TextureManager::BuildTextureArray(const TextureArraySpec &spec)
 {
     const int layer_count=spec.layers.GetCount();
 

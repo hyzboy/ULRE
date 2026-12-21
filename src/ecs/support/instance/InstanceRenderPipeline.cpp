@@ -13,8 +13,8 @@
 #include<hgl/scene/module/EnvironmentManager.h>
 #include<hgl/scene/module/ShaderProgramManager.h>
 #include<hgl/scene/module/TextureManager.h>
-#include<hgl/scene/asset/TextureAsset.h>
-#include<hgl/scene/asset/GeometryAssetRegistry.h>
+#include<hgl/scene/assets/TextureAsset.h>
+#include<hgl/scene/assets/GeometryAssetRegistry.h>
 #include<hgl/scene/geo/GeometryCreater.h>
 #include<hgl/scene/geo/VKGeometry.h>
 #include<hgl/scene/mesh/GeometryDataBuffer.h>

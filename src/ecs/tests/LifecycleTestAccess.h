@@ -17,11 +17,11 @@
  *   · 不新增任何公开生产 API —— 访问器就是测试侧的最后一层。
  */
 
-#include <hgl/scene/asset/GeometryAssetRegistry.h>
-#include <hgl/scene/asset/PrimitiveAssetRegistry.h>
-#include <hgl/scene/asset/EnvironmentAssetRegistry.h>
-#include <hgl/scene/asset/MaterialDataBlockRegistry.h>
-#include <hgl/scene/asset/ModelAsset.h>
+#include <hgl/scene/assets/GeometryAssetRegistry.h>
+#include <hgl/scene/assets/PrimitiveAssetRegistry.h>
+#include <hgl/scene/assets/EnvironmentAssetRegistry.h>
+#include <hgl/scene/assets/MaterialDataBlockRegistry.h>
+#include <hgl/scene/assets/ModelAsset.h>
 #include <hgl/scene/font/FontSourceRegistry.h>
 #include <hgl/scene/module/TextureManager.h>
 

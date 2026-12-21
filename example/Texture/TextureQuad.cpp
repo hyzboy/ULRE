@@ -1,6 +1,6 @@
 // 画一个带纹理的四边形 (ECS)
 #include<hgl/app/WorkManager.h>
-#include<hgl/scene/asset/PrimitiveAsset.h>
+#include<hgl/scene/assets/PrimitiveAsset.h>
 #include<hgl/scene/geo/GeometryCreater.h>
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/scene/module/GeometryManager.h>

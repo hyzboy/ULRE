@@ -12,8 +12,8 @@
  *
  * 测试**不**验证性能，只验证「车道封装之后语义没变，收尾顺序安全」。
  */
-#include <hgl/scene/asset/MaterialAsyncLoadLane.h>
-#include <hgl/scene/asset/MaterialDataBlockRegistry.h>
+#include <hgl/scene/assets/MaterialAsyncLoadLane.h>
+#include <hgl/scene/assets/MaterialDataBlockRegistry.h>
 #include <hgl/scene/module/TextureManager.h>
 #include <hgl/mtl/MaterialRecipeRegistry.h>
 

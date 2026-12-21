@@ -13,15 +13,15 @@
 // 只出现在 `TextureManager::BuildTextureArray` 里。
 
 #include <hgl/filesystem/FileSystem.h>
-#include <hgl/scene/asset/AssetSourceMount.h>
-#include <hgl/scene/asset/TextureArraySpec.h>
-#include <hgl/scene/asset/TextureArrayAssetData.h>
-#include <hgl/scene/asset/TextureArrayLayout.h>
+#include <hgl/scene/assets/AssetSourceMount.h>
+#include <hgl/scene/assets/TextureArraySpec.h>
+#include <hgl/scene/assets/TextureArrayAssetData.h>
+#include <hgl/scene/assets/TextureArrayLayout.h>
 #include <hgl/scene/texture/TextureLoader.h>
 #include <hgl/asset/generated/TextureArraySerialize.gen.h>
 #include <hgl/asset/AssetURI.h>
 #include <hgl/serialize/FlatCodec.h>
-#include <hgl/scene/asset/TextureURI.h>
+#include <hgl/scene/assets/TextureURI.h>
 #include <hgl/mtl/MaterialTextureProjection.h>
 #include <hgl/mtl/MaterialRecipeFile.h>
 #include <hgl/io/FileInputStream.h>

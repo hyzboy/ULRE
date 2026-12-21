@@ -15,7 +15,7 @@
 #include <hgl/asset/AssetID.h>
 #include <hgl/asset/generated/MaterialDataBlockMeta.gen.h>
 #include <hgl/asset/generated/MaterialDataBlockSerialize.gen.h>
-#include <hgl/scene/asset/MaterialDataBlockSpec.h>
+#include <hgl/scene/assets/MaterialDataBlockSpec.h>
 #include <hgl/scene/ssbo/MaterialDataRows.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>

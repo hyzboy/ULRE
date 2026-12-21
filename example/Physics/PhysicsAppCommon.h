@@ -16,8 +16,8 @@
 
 #include <hgl/app/WorkObject.h>
 #include <hgl/scene/geo/GeometryBufferPool.h>
-#include <hgl/scene/asset/PrimitiveAsset.h>
-#include <hgl/scene/asset/GeometryAssetRegistry.h>
+#include <hgl/scene/assets/PrimitiveAsset.h>
+#include <hgl/scene/assets/GeometryAssetRegistry.h>
 #include <hgl/scene/geo/GeometryCreater.h>
 #include <hgl/scene/module/BufferManager.h>
 #include <hgl/scene/module/GeometryManager.h>

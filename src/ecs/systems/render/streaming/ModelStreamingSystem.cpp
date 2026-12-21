@@ -2,11 +2,11 @@
 
 #include<hgl/ecs/core/Context.h>
 #include<hgl/scene/core/GraphicsContext.h>
-#include<hgl/scene/asset/AssetSourceMount.h>
+#include<hgl/scene/assets/AssetSourceMount.h>
 #include<hgl/asset/AssetByteSource.h>
 #include<hgl/asset/AssetURI.h>
-#include<hgl/scene/asset/MaterialAsyncLoadLane.h>
-#include<hgl/scene/asset/ModelLoadPlan.h>
+#include<hgl/scene/assets/MaterialAsyncLoadLane.h>
+#include<hgl/scene/assets/ModelLoadPlan.h>
 #include<hgl/ecs/components/ModelRefComponent.h>   // A.1：定义先行接线在 A.2 消费
 #include<hgl/ecs/support/assembly/ModelAssemblyStage.h>
 #include<hgl/scene/mesh/ModelStreaming.h>

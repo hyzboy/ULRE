@@ -10,7 +10,7 @@
 #include <cstddef>
 
 #include <hgl/asset/AssetObject.h>
-#include <hgl/scene/asset/MaterialRecipeSpec.h>
+#include <hgl/scene/assets/MaterialRecipeSpec.h>
 #include <hgl/mtl/MaterialDomain.h>
 #include <hgl/mtl/VertexShaderNodeConfig.h>
 #include <hgl/mtl/VkEnumText.h>

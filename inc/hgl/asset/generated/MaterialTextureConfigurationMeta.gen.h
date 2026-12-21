@@ -10,7 +10,7 @@
 #include <cstddef>
 
 #include <hgl/asset/AssetObject.h>
-#include <hgl/scene/asset/MaterialTextureConfiguration.h>
+#include <hgl/scene/assets/MaterialTextureConfiguration.h>
 
 namespace hgl::asset::generated
 {

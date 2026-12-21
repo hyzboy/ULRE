@@ -14,8 +14,8 @@
 #include<hgl/ecs/systems/render/light_shadow/MainLightShadowSystem.h>
 #include<hgl/scene/render/shadow/CascadedShadowController.h>
 #include<hgl/scene/core/GraphicsContext.h>
-#include<hgl/scene/asset/PrimitiveAsset.h>
-#include<hgl/scene/asset/GeometryAssetRegistry.h>
+#include<hgl/scene/assets/PrimitiveAsset.h>
+#include<hgl/scene/assets/GeometryAssetRegistry.h>
 #include<hgl/scene/geo/GeometryCreater.h>
 #include<hgl/scene/module/BufferManager.h>
 #include<hgl/scene/module/GlobalSSBOBufferRegistry.h>

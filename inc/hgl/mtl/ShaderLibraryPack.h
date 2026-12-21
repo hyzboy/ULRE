@@ -22,7 +22,7 @@
 
 #include <hgl/filesystem/FileSystem.h>
 #include <hgl/filesystem/Path.h>
-#include <hgl/scene/asset/AssetSourceMount.h>
+#include <hgl/scene/assets/AssetSourceMount.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/io/InputStream.h>
 #include<hgl/log/Log.h>

@@ -23,7 +23,7 @@
 #include <hgl/ecs/systems/tick/TransformSystem.h>
 #include <hgl/ecs/systems/tick/InputSystem.h>
 #include <hgl/ecs/systems/tick/CameraSystem.h>
-#include <hgl/scene/asset/AssetSourceMount.h>
+#include <hgl/scene/assets/AssetSourceMount.h>
 #include <hgl/asset/AssetSourceAndroid.h>
 #if ULRE_ENABLE_DEBUG_BRIDGE
 #include <hgl/render/diagnostics/DebugBridgeServer.h>

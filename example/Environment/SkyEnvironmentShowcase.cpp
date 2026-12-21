@@ -25,9 +25,9 @@
 #include<hgl/app/WorkManager.h>
 #include<hgl/app/AppExit.h>
 #include "../Shared/ExampleBoundedRun.h"
-#include<hgl/scene/asset/PrimitiveAsset.h>
-#include<hgl/scene/asset/GeometryPreset.h>
-#include<hgl/scene/asset/GeometryAssetRegistry.h>
+#include<hgl/scene/assets/PrimitiveAsset.h>
+#include<hgl/scene/assets/GeometryPreset.h>
+#include<hgl/scene/assets/GeometryAssetRegistry.h>
 #include<hgl/scene/geo/InlineGeometry.h>
 #include<hgl/scene/geo/GeometryCreater.h>
 #include<hgl/scene/module/GeometryManager.h>

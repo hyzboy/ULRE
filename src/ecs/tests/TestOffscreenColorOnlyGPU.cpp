@@ -8,7 +8,7 @@
 #include <hgl/scene/core/GraphicsContext.h>
 #include <hgl/scene/module/TextureManager.h>
 #include <hgl/scene/module/GeometryManager.h>
-#include <hgl/scene/asset/GeometryAssetRegistry.h>
+#include <hgl/scene/assets/GeometryAssetRegistry.h>
 #include <hgl/render/vulkan/VKRenderTarget.h>
 #include <hgl/render/vulkan/VKTextureReadback.h>
 #include <hgl/world/assembly/OffscreenWorld.h>

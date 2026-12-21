@@ -1,7 +1,7 @@
 // 画一个带纹理的矩形，2D模式专用 (ECS)
 
 #include<hgl/app/WorkManager.h>
-#include<hgl/scene/asset/PrimitiveAsset.h>
+#include<hgl/scene/assets/PrimitiveAsset.h>
 #include<hgl/scene/geo/GeometryCreater.h>
 #include<hgl/scene/module/GeometryManager.h>
 #include<hgl/scene/module/ShaderProgramManager.h>

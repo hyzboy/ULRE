@@ -11,8 +11,8 @@
 #include<hgl/scene/mesh/StaticMesh.h>
 #include<hgl/scene/mesh/LoadStaticMesh.h>
 #include<hgl/ecs/support/assembly/StaticMeshModelInstance.h>
-#include<hgl/scene/asset/AssetSourceMount.h>
-#include<hgl/scene/asset/ModelAsset.h>
+#include<hgl/scene/assets/AssetSourceMount.h>
+#include<hgl/scene/assets/ModelAsset.h>
 #include<hgl/ecs/systems/render/streaming/ModelStreamingSystem.h>
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/color/Color.h>

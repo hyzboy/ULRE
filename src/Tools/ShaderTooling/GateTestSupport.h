@@ -35,7 +35,7 @@
 #include <hgl/ShaderCompilerAPI.h>
 #include <hgl/common/RenderOptions.h>
 #include <hgl/scene/geo/GeometryVertexFormat.h>
-#include <hgl/scene/asset/PrimitiveAsset.h>
+#include <hgl/scene/assets/PrimitiveAsset.h>
 #include <hgl/scene/module/SSBOBufferRegistry.h>
 #include <hgl/log/Log.h>
 #include <hgl/filesystem/FileSystem.h>

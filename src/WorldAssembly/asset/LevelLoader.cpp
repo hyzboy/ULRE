@@ -1,13 +1,13 @@
 #include <hgl/world/assembly/LevelLoader.h>
 #include <hgl/render/vulkan/VkFwd.h>
-#include <hgl/scene/asset/LevelAssetRegistry.h>
-#include <hgl/scene/asset/GeometryAssetRegistry.h>
-#include <hgl/scene/asset/PrimitiveAssetRegistry.h>
+#include <hgl/scene/assets/LevelAssetRegistry.h>
+#include <hgl/scene/assets/GeometryAssetRegistry.h>
+#include <hgl/scene/assets/PrimitiveAssetRegistry.h>
 #include <hgl/scene/mesh/LoadStaticMesh.h>
 #include <hgl/scene/geo/GeometryVertexFormat.h>
 #include <hgl/ecs/core/Context.h>
 #include <hgl/ecs/support/pipeline/RenderableBuilder.h>
-#include <hgl/scene/asset/GeometryPreset.h>
+#include <hgl/scene/assets/GeometryPreset.h>
 #include <hgl/scene/core/GraphicsContext.h>
 #include <hgl/scene/module/GeometryManager.h>
 #include <hgl/scene/module/TextureManager.h>

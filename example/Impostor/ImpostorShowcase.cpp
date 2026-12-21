@@ -48,7 +48,7 @@
 #include<hgl/ecs/systems/render/light_shadow/LightSystem.h>
 #include<hgl/ecs/systems/tick/InputSystem.h>
 #include<hgl/scene/core/GraphicsContext.h>
-#include<hgl/scene/asset/ModelAsset.h>
+#include<hgl/scene/assets/ModelAsset.h>
 #include<hgl/scene/geo/GeometryVertexFormat.h>
 #include<hgl/scene/module/BufferManager.h>
 #include<hgl/scene/ssbo/ModelTemplateRows.h>

@@ -4,7 +4,7 @@
 #include<hgl/ecs/core/Context.h>
 #include<hgl/ecs/components/GeometryData.h>
 #include<hgl/ecs/support/transform/TransformAccessor.h>
-#include<hgl/scene/asset/PrimitiveAsset.h>
+#include<hgl/scene/assets/PrimitiveAsset.h>
 #include<hgl/scene/core/GraphicsContext.h>
 #include<hgl/scene/core/CredentialRetireBook.h>
 #include<hgl/scene/module/BufferManager.h>

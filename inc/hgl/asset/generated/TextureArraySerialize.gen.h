@@ -8,7 +8,7 @@
 #pragma once
 
 #include <hgl/serialize/Archive.h>
-#include <hgl/scene/asset/TextureArrayAssetData.h>
+#include <hgl/scene/assets/TextureArrayAssetData.h>
 #include <hgl/asset/generated/TextureArrayMeta.gen.h>
 
 namespace hgl::serialize

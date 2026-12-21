@@ -25,9 +25,9 @@
 #include<hgl/ecs/support/dynamic/DynamicMeshRenderPipeline.h>
 #include<hgl/ecs/support/spline/SplineMeshRenderPipeline.h>
 #include<hgl/mtl/MaterialRecipe.h>
-#include<hgl/scene/asset/GeometryAsset.h>
-#include<hgl/scene/asset/MaterialDataBlockRegistry.h>
-#include<hgl/scene/asset/PrimitiveAsset.h>
+#include<hgl/scene/assets/GeometryAsset.h>
+#include<hgl/scene/assets/MaterialDataBlockRegistry.h>
+#include<hgl/scene/assets/PrimitiveAsset.h>
 #include<hgl/scene/core/GraphicsContext.h>
 #include<hgl/scene/geo/GeometryCreater.h>
 #include<hgl/scene/geo/GeometryBuilder.h>

@@ -2,7 +2,7 @@
 
 #include <hgl/ecs/core/entity/EntityHandle.h>
 #include <hgl/ecs/support/transform/TransformID.h>
-#include <hgl/scene/asset/PrimitiveAsset.h>
+#include <hgl/scene/assets/PrimitiveAsset.h>
 #include <hgl/scene/mesh/StaticMesh.h>
 #include <hgl/scene/ssbo/GlobalSSBOTypes.h>
 #include <hgl/math/geometry/BoundingVolumes.h>

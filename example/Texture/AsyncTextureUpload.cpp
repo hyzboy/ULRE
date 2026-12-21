@@ -17,15 +17,15 @@
 
 #include <hgl/app/WorkManager.h>
 #include <hgl/asset/LoadedFileManager.h>
-#include <hgl/scene/asset/PrimitiveAsset.h>
+#include <hgl/scene/assets/PrimitiveAsset.h>
 #include <hgl/scene/geo/GeometryCreater.h>
 #include <hgl/scene/module/TextureManager.h>
 #include <hgl/scene/module/GpuUploadQueue.h>
 #include <hgl/scene/module/TextureLoadCommitter.h>
 #include <hgl/scene/module/GeometryManager.h>
 #include <hgl/scene/module/ShaderProgramManager.h>
-#include <hgl/scene/asset/TextureAsset.h>
-#include <hgl/scene/asset/AssetSourceMount.h>
+#include <hgl/scene/assets/TextureAsset.h>
+#include <hgl/scene/assets/AssetSourceMount.h>
 #include <hgl/mtl/MaterialResolver.h>
 #include <hgl/render/vulkan/VKBindlessTextureManager.h>
 #include <hgl/log/Log.h>

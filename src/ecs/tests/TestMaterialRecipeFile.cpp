@@ -2,7 +2,7 @@
 #include <hgl/mtl/MaterialRecipeRegistry.h>
 #include <hgl/scene/module/TextureManager.h>
 #include <hgl/scene/core/GraphicsContext.h>
-#include <hgl/scene/asset/AssetSourceMount.h>
+#include <hgl/scene/assets/AssetSourceMount.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>

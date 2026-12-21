@@ -13,8 +13,8 @@
  */
 
 #include<hgl/asset/AssetFactory.h>
-#include<hgl/scene/asset/GeometryAssetObject.h>
-#include<hgl/scene/asset/GeometryAssetRegistry.h>
+#include<hgl/scene/assets/GeometryAssetObject.h>
+#include<hgl/scene/assets/GeometryAssetRegistry.h>
 
 #include<hgl/log/Log.h>
 #include<hgl/log/Logger.h>

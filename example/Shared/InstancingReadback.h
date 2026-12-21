@@ -4,7 +4,7 @@
 #include <hgl/ecs/core/Context.h>
 #include <hgl/ecs/support/cull/GPUCullSystem.h>
 #include <hgl/ecs/systems/render/collect/RenderCollectSystem.h>
-#include <hgl/scene/asset/MaterialDataBlockAsset.h>
+#include <hgl/scene/assets/MaterialDataBlockAsset.h>
 #include <hgl/scene/ssbo/MaterialSSBOLayout.h>
 #include <hgl/render/vulkan/buffer/Buffer.h>
 #include <hgl/render/vulkan/buffer/GPUBuffer.h>

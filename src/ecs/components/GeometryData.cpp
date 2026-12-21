@@ -3,10 +3,10 @@
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/core/Context.h>
 #include<hgl/scene/core/GraphicsContext.h>
-#include<hgl/scene/asset/PrimitiveAssetRegistry.h>
+#include<hgl/scene/assets/PrimitiveAssetRegistry.h>
 #include<vector>
 #include<memory>
-#include<hgl/scene/asset/PrimitiveAsset.h>
+#include<hgl/scene/assets/PrimitiveAsset.h>
 #include<hgl/math/geometry/BoundingVolumes.h>
 #include<hgl/render/vulkan/VKShaderProgram.h>
 #include<hgl/Macro.h>

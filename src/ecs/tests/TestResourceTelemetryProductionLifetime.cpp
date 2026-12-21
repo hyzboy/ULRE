@@ -53,11 +53,11 @@
 
 #include <hgl/scene/module/TextureAssetTable.h>
 #include <hgl/scene/module/TextureManager.h>
-#include <hgl/scene/asset/GeometryAsset.h>
-#include <hgl/scene/asset/GeometryAssetRegistry.h>
-#include <hgl/scene/asset/PrimitiveAssetRegistry.h>
+#include <hgl/scene/assets/GeometryAsset.h>
+#include <hgl/scene/assets/GeometryAssetRegistry.h>
+#include <hgl/scene/assets/PrimitiveAssetRegistry.h>
 #include "LifecycleTestAccess.h"
-#include <hgl/scene/asset/PrimitiveAssetSpec.h>
+#include <hgl/scene/assets/PrimitiveAssetSpec.h>
 #include <hgl/scene/core/GraphicsContext.h>
 #include <hgl/scene/geo/VKGeometry.h>
 #include <hgl/scene/module/GlobalSSBOBufferRegistry.h>

@@ -5,11 +5,11 @@
 #include <hgl/ecs/components/GeometryData.h>
 #include <hgl/ecs/components/GPUModelRefComponent.h>
 #include <hgl/ecs/components/GPUInstancedModelBatchComponent.h>
-#include <hgl/scene/asset/PrimitiveAsset.h>
+#include <hgl/scene/assets/PrimitiveAsset.h>
 #include <hgl/scene/geo/VKGeometry.h>
 #include <hgl/scene/core/GraphicsContext.h>
-#include <hgl/scene/asset/GeometryAssetRegistry.h>
-#include <hgl/scene/asset/GeometryAsset.h>
+#include <hgl/scene/assets/GeometryAssetRegistry.h>
+#include <hgl/scene/assets/GeometryAsset.h>
 #include <hgl/scene/module/RenderPassManager.h>
 #include <hgl/scene/module/ShaderProgramManager.h>
 #include <hgl/mtl/MaterialResolver.h>

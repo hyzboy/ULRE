@@ -34,7 +34,7 @@
 #include <hgl/scene/ssbo/ModelTemplateRows.h>
 #include <hgl/scene/module/GlobalSSBOBufferRegistry.h>
 #include <hgl/scene/module/GraphModuleManager.h>
-#include <hgl/scene/asset/ModelTemplateManager.h>
+#include <hgl/scene/assets/ModelTemplateManager.h>
 #include <hgl/scene/core/GraphicsContext.h>
 #include <hgl/type/String.h>
 #include <hgl/io/FileInputStream.h>

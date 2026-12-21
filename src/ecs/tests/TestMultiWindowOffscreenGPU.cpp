@@ -20,13 +20,13 @@
 #include<hgl/ecs/support/transform/TransformAccessor.h>
 #include<hgl/ecs/support/render/WorldRenderRunner.h>
 #include<hgl/ecs/support/debug/ProfOverlaySystem.h>
-#include<hgl/scene/asset/PrimitiveAsset.h>
-#include<hgl/scene/asset/TextureURI.h>
+#include<hgl/scene/assets/PrimitiveAsset.h>
+#include<hgl/scene/assets/TextureURI.h>
 #include<hgl/scene/geo/GeometryCreater.h>
 #include<hgl/scene/module/BufferManager.h>
 #include<hgl/scene/module/GeometryManager.h>
 #include<hgl/scene/module/TextureManager.h>
-#include<hgl/scene/asset/GeometryAssetRegistry.h>
+#include<hgl/scene/assets/GeometryAssetRegistry.h>
 #include<hgl/scene/core/GraphicsContext.h>
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/world/assembly/OffscreenWorld.h>

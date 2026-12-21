@@ -9,10 +9,10 @@
 #include<hgl/scene/module/EnvironmentManager.h>
 #include<hgl/scene/module/TextureManager.h>
 #include <hgl/scene/module/TextureMipStreamer.h>
-#include<hgl/scene/asset/TextureURI.h>
-#include<hgl/scene/asset/TextureAsset.h>
-#include<hgl/scene/asset/GeometryAsset.h>
-#include<hgl/scene/asset/GeometryAssetRegistry.h>
+#include<hgl/scene/assets/TextureURI.h>
+#include<hgl/scene/assets/TextureAsset.h>
+#include<hgl/scene/assets/GeometryAsset.h>
+#include<hgl/scene/assets/GeometryAssetRegistry.h>
 #include<hgl/scene/geo/GeometryVertexFormat.h>
 #include<hgl/mtl/MaterialTextureProjection.h>
 #include<hgl/mtl/ScenePassProfileResolver.h>

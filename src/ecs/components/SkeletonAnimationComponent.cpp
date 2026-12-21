@@ -3,7 +3,7 @@
 #include <hgl/ecs/core/ECSCoreContext.h>
 #include <hgl/ecs/core/Context.h>
 #include <hgl/scene/module/GlobalSSBOBufferRegistry.h>
-#include <hgl/scene/asset/AssetSourceMount.h>
+#include <hgl/scene/assets/AssetSourceMount.h>
 #include <hgl/scene/core/GraphicsContext.h>
 #include <hgl/scene/ssbo/GlobalSSBOTypes.h>
 #include<hgl/log/Log.h>

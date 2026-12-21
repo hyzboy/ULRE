@@ -15,14 +15,14 @@
 
 #include<hgl/app/WorkManager.h>
 #include<hgl/scene/geo/GeometryBufferPool.h>
-#include<hgl/scene/asset/PrimitiveAsset.h>
+#include<hgl/scene/assets/PrimitiveAsset.h>
 #include<hgl/scene/geo/GeometryCreater.h>
 #include<hgl/scene/module/GeometryManager.h>
 #include<hgl/scene/module/BufferManager.h>
 #include<hgl/scene/module/GlobalSSBOBufferRegistry.h>
 #include<hgl/mtl/MaterialResolver.h>
 #include<hgl/mtl/MaterialRecipe.h>
-#include<hgl/scene/asset/MaterialDataBlockAsset.h>
+#include<hgl/scene/assets/MaterialDataBlockAsset.h>
 
 #include<hgl/filesystem/Filename.h>
 #include<hgl/type/String.h>

@@ -14,7 +14,7 @@
 //   7. 记账防线：落定数不得超过登记数，计数不得为负；
 //   8. 进程内默认表：未登记时 `RequestModelAsset` 返回 nullptr。
 
-#include <hgl/scene/asset/ModelAsset.h>
+#include <hgl/scene/assets/ModelAsset.h>
 #include "LifecycleTestAccess.h"
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>

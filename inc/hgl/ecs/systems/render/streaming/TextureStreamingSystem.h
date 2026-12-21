@@ -2,8 +2,8 @@
 
 #include<hgl/ecs/systems/render/RenderSystem.h>
 #include<hgl/scene/module/TextureLoadCommitter.h>
-#include<hgl/scene/asset/TextureArraySpec.h>
-#include<hgl/scene/asset/TextureArrayLayout.h>
+#include<hgl/scene/assets/TextureArraySpec.h>
+#include<hgl/scene/assets/TextureArrayLayout.h>
 #include<hgl/type/String.h>
 #include<hgl/type/ValueArray.h>
 

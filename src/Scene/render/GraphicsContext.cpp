@@ -23,8 +23,8 @@
 #include <hgl/asset/LoadedFileManager.h>
 #include <hgl/asset/AssetCPUTaskPool.h>
 #include <hgl/thread/ShutdownMode.h>
-#include <hgl/scene/asset/AssetSourceMount.h>
-#include <hgl/scene/asset/MaterialAsyncLoadLane.h>
+#include <hgl/scene/assets/AssetSourceMount.h>
+#include <hgl/scene/assets/MaterialAsyncLoadLane.h>
 #include <hgl/asset/AssetIndex.h>
 #include <hgl/asset/AssetSource.h>
 #include <hgl/io/InputStream.h>

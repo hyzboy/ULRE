@@ -20,7 +20,7 @@
 #include <hgl/ecs/support/storage/MainFrameTopologySnapshot.h>
 #include <hgl/ecs/support/storage/EntityRenderIDTable.h>
 #include <hgl/ecs/support/storage/EntityGPUTable.h>
-#include <hgl/scene/asset/PrimitiveAsset.h>
+#include <hgl/scene/assets/PrimitiveAsset.h>
 #include <hgl/scene/geo/GeometryVertexFormat.h>
 #include <hgl/scene/geo/VKGeometry.h>
 #include <hgl/scene/module/GlobalSSBOBufferRegistry.h>

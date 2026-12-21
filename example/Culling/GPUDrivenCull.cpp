@@ -28,7 +28,7 @@
 //   GC_YAW/GC_PITCH/GC_DIST/GC_TX/GC_TY/GC_TZ  相机覆盖（取景迭代，无需重编）
 
 #include<hgl/app/WorkManager.h>
-#include<hgl/scene/asset/PrimitiveAsset.h>
+#include<hgl/scene/assets/PrimitiveAsset.h>
 #include<hgl/scene/geo/InlineGeometry.h>
 #include<hgl/scene/geo/GeometryVertexFormat.h>
 #include<hgl/scene/module/GlobalSSBOBufferRegistry.h>

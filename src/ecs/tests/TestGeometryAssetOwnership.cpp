@@ -21,8 +21,8 @@
  * 空操作，因此本测试可在无图形设备的 `src/ecs/tests` 环境直接跑。
  */
 
-#include <hgl/scene/asset/GeometryAsset.h>
-#include <hgl/scene/asset/GeometryAssetRegistry.h>
+#include <hgl/scene/assets/GeometryAsset.h>
+#include <hgl/scene/assets/GeometryAssetRegistry.h>
 #include "LifecycleTestAccess.h"
 #include <hgl/scene/geo/GeometryFactory.h>
 #include <hgl/scene/geo/VKGeometry.h>
@@ -624,7 +624,7 @@ namespace
 
         if(!ReadSource(OS_TEXT("src/Scene/asset/GeometryAssetRegistry.cpp"),reg_cpp)
            || !ReadSource(OS_TEXT("src/Scene/asset/GeometryRetirement.cpp"),retire_cpp)
-           || !ReadSource(OS_TEXT("inc/hgl/scene/asset/GeometryRetirement.h"),retire_hdr))
+           || !ReadSource(OS_TEXT("inc/hgl/scene/assets/GeometryRetirement.h"),retire_hdr))
         {
             Check(false,"PC-2 源码契约：必须能读到注册器与退休实现");
             return;
@@ -679,7 +679,7 @@ namespace
     {
         AnsiString hdr,cpp;
 
-        if(!ReadSource(OS_TEXT("inc/hgl/scene/asset/GeometryAssetRegistry.h"),hdr)
+        if(!ReadSource(OS_TEXT("inc/hgl/scene/assets/GeometryAssetRegistry.h"),hdr)
            || !ReadSource(OS_TEXT("src/Scene/asset/GeometryAssetRegistry.cpp"),cpp))
         {
             Check(false,"GO-1 源码契约：必须能读到注册器头文件与实现");

@@ -2,8 +2,8 @@
 //
 // 全部用内存里现搓的 MDL4 包与配方文本，不读盘、不建设备。
 
-#include <hgl/scene/asset/AssetLoadGraph.h>
-#include <hgl/scene/asset/ModelDependencyExtractor.h>
+#include <hgl/scene/assets/AssetLoadGraph.h>
+#include <hgl/scene/assets/ModelDependencyExtractor.h>
 #include <hgl/scene/mesh/ModelPackFormat.h>
 #include <hgl/scene/mesh/ModelPackView.h>
 #include <hgl/scene/mesh/ModelPackWriter.h>

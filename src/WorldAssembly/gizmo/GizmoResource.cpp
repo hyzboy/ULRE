@@ -15,7 +15,7 @@
 #include<hgl/scene/module/GeometryManager.h>
 #include<hgl/scene/module/SSBOBufferRegistry.h>
 #include<hgl/scene/module/GlobalSSBOBufferRegistry.h>
-#include<hgl/scene/asset/PrimitiveAsset.h>
+#include<hgl/scene/assets/PrimitiveAsset.h>
 #include"GizmoResource.h"
 
 #include<hgl/mtl/MtlIncludes.h>

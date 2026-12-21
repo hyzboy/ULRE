@@ -1,6 +1,6 @@
 #include <hgl/scene/core/MaterialRecipeResolver.h>
 #include <hgl/scene/module/TextureManager.h>
-#include <hgl/scene/asset/AssetSourceMount.h>
+#include <hgl/scene/assets/AssetSourceMount.h>
 #include <hgl/asset/AssetIndex.h>
 #include <hgl/asset/AssetSource.h>
 #include <hgl/io/InputStream.h>

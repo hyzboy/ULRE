@@ -818,7 +818,7 @@ namespace hgl::ecs
             capability.after_supported=true;
             capability.pass_type=(pass.type==PassType::Compute)
                                  ?::hgl::render::vulkan::DebugSnapshotQueue::PassType::Compute
-                                 :vk::DebugSnapshotQueue::PassType::Graphics;
+                                 : ::hgl::render::vulkan::DebugSnapshotQueue::PassType::Graphics;
             capability.pass_source=::hgl::render::vulkan::DebugSnapshotQueue::PassSource::Scheduler;
             capability.owner_world=0;
             ::hgl::render::vulkan::DebugSnapshotQueue::RegisterPoint(capability);

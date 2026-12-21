@@ -35,7 +35,7 @@
 
 #include <hgl/asset/generated/MaterialDataBlockSerialize.gen.h>
 #include <hgl/asset/AssetID.h>
-#include <hgl/scene/asset/MaterialDataBlockSpec.h>
+#include <hgl/scene/assets/MaterialDataBlockSpec.h>
 #include <hgl/scene/ssbo/GlobalSSBOTypes.h>
 #include <hgl/mtl/MaterialDataBlock.h>
 #include <hgl/mtl/MaterialDataBlockFile.h>

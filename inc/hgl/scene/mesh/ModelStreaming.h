@@ -5,7 +5,7 @@
 #include<hgl/mtl/MtlIncludes.h>
 
 #include <hgl/asset/LoadedFileHandler.h>
-#include <hgl/scene/asset/PrimitiveAsset.h>
+#include <hgl/scene/assets/PrimitiveAsset.h>
 #include <hgl/scene/mesh/StaticMesh.h>
 #include <hgl/type/String.h>
 #include <vector>

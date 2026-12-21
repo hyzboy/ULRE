@@ -8,7 +8,7 @@
 #include<hgl/ecs/systems/render/streaming/TextureStreamingSystem.h>
 #include<hgl/ecs/systems/render/light_shadow/LightSystem.h>
 #include<hgl/asset/generated/TextureArraySerialize.gen.h>
-#include<hgl/scene/asset/AssetSourceMount.h>
+#include<hgl/scene/assets/AssetSourceMount.h>
 #include<hgl/scene/impostor/ImpostorAsset.h>
 #include<hgl/scene/impostor/ImpostorAssetLoader.h>
 #include<hgl/scene/impostor/ImpostorCapture.h>

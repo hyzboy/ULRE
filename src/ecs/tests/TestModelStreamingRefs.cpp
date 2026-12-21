@@ -21,7 +21,7 @@
 //
 // 运行：`TestModelStreamingRefs`，退出码 0 = 全部通过；非零 = 失败阶段号。
 
-#include <hgl/scene/asset/ModelAsset.h>
+#include <hgl/scene/assets/ModelAsset.h>
 #include "LifecycleTestAccess.h"
 #include <hgl/ecs/components/ModelRefComponent.h>
 #include <hgl/ecs/support/assembly/ModelAssemblyStage.h>

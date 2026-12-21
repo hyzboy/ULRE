@@ -873,7 +873,7 @@ namespace
 
         if (!ReadSource(OS_TEXT("inc/hgl/scene/module/GlobalSSBOBufferRegistry.h"), registry_hdr)
             || !ReadSource(OS_TEXT("src/Scene/asset/GeometryRetirement.cpp"), retirement_src)
-            || !ReadSource(OS_TEXT("inc/hgl/scene/asset/GeometryRetirement.h"), retirement_hdr))
+            || !ReadSource(OS_TEXT("inc/hgl/scene/assets/GeometryRetirement.h"), retirement_hdr))
         {
             GLogError(u8"TestGlobalSSBORowRange: 无法读取 R5-c 相关源文件（需在仓库根目录运行）");
             return false;

@@ -6,8 +6,8 @@
 
 #include<hgl/app/WorkManager.h>
 #include "../Shared/ExampleBoundedRun.h"
-#include<hgl/scene/asset/PrimitiveAsset.h>
-#include<hgl/scene/asset/GeometryPreset.h>
+#include<hgl/scene/assets/PrimitiveAsset.h>
+#include<hgl/scene/assets/GeometryPreset.h>
 #include<hgl/scene/geo/GeometryBufferPool.h>
 #include<hgl/scene/geo/InlineGeometry.h>
 #include<hgl/scene/geo/GeometryCreater.h>
@@ -15,7 +15,7 @@
 #include<hgl/mtl/MaterialResolver.h>
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/scene/ssbo/LitMaterialData.h>
-#include<hgl/scene/asset/TextureAsset.h>
+#include<hgl/scene/assets/TextureAsset.h>
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/scene/module/GeometryManager.h>
 #include<hgl/scene/module/BufferManager.h>

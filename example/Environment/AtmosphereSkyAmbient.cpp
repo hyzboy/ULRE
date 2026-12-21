@@ -9,14 +9,14 @@
 // 统一天空资产的 `[atmosphere]` 段决定。本示例因此只保留"要哪个档位 / 放哪些物体"这一层。
 #include<hgl/app/WorkManager.h>
 #include "../Shared/ExampleBoundedRun.h"
-#include<hgl/scene/asset/PrimitiveAsset.h>
-#include<hgl/scene/asset/GeometryPreset.h>
-#include<hgl/scene/asset/GeometryAssetRegistry.h>
+#include<hgl/scene/assets/PrimitiveAsset.h>
+#include<hgl/scene/assets/GeometryPreset.h>
+#include<hgl/scene/assets/GeometryAssetRegistry.h>
 #include<hgl/scene/geo/InlineGeometry.h>
 #include<hgl/scene/geo/GeometryCreater.h>
 #include<hgl/scene/ssbo/LitMaterialData.h>
 #include<hgl/scene/module/GeometryManager.h>
-#include<hgl/scene/asset/TextureAsset.h>
+#include<hgl/scene/assets/TextureAsset.h>
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/scene/ssbo/GlobalSSBOTypes.h>
 #include<hgl/scene/ssbo/MaterialDataRows.h>

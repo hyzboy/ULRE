@@ -15,9 +15,9 @@
 //   ---- data block ----
 //   [bytes] 各条目数据
 
-#include <hgl/scene/asset/AssetLoadGraph.h>
-#include <hgl/scene/asset/ModelLoadPlan.h>
-#include <hgl/scene/asset/AssetSourceMount.h>
+#include <hgl/scene/assets/AssetLoadGraph.h>
+#include <hgl/scene/assets/ModelLoadPlan.h>
+#include <hgl/scene/assets/AssetSourceMount.h>
 #include <hgl/scene/core/GraphicsContext.h>
 #include <hgl/scene/mesh/LoadStaticMesh.h>
 #include <hgl/scene/mesh/ModelPackFormat.h>

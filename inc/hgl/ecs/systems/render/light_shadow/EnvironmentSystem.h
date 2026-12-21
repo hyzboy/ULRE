@@ -3,9 +3,9 @@
 #include<hgl/ecs/systems/render/RenderSystem.h>
 #include<hgl/ecs/core/entity/EntityHandle.h>
 #include<hgl/ecs/systems/render/light_shadow/SkyEnvironmentConfig.h>
-#include<hgl/scene/asset/PrimitiveAsset.h>
+#include<hgl/scene/assets/PrimitiveAsset.h>
 #include<hgl/scene/texture/TextureMipStreaming.h>
-#include<hgl/scene/asset/EnvironmentAssetRegistry.h>
+#include<hgl/scene/assets/EnvironmentAssetRegistry.h>
 #include<hgl/core/ResourceHolderRights.h>
 #include<hgl/scene/ubo/EnvironmentInfo.h>
 #include<hgl/render/vulkan/VK.h>

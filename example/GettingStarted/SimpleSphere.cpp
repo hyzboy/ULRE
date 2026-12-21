@@ -12,10 +12,10 @@
 // 5. CameraSystem配置为ViewModel控制模式
 
 #include<hgl/app/WorkManager.h>
-#include<hgl/scene/asset/PrimitiveAsset.h>
+#include<hgl/scene/assets/PrimitiveAsset.h>
 #include<hgl/scene/geo/GeometryVertexFormat.h>
 #include<hgl/scene/module/TextureManager.h>
-#include<hgl/scene/asset/TextureAsset.h>
+#include<hgl/scene/assets/TextureAsset.h>
 #include<hgl/scene/ssbo/GlobalSSBOTypes.h>
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/mtl/MaterialResolver.h>

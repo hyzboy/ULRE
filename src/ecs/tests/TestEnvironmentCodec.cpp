@@ -16,8 +16,8 @@
 #include <hgl/asset/generated/EnvironmentMeta.gen.h>
 #include <hgl/asset/generated/EnvironmentSerialize.gen.h>
 #include <hgl/filesystem/FileSystem.h>
-#include <hgl/scene/asset/EnvironmentAsset.h>
-#include <hgl/scene/asset/EnvironmentAssetSpec.h>
+#include <hgl/scene/assets/EnvironmentAsset.h>
+#include <hgl/scene/assets/EnvironmentAssetSpec.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>

@@ -32,7 +32,7 @@
  * 的 FlatBuffers 后端序列化 `MaterialDataBlockSpec`，与这里互不干扰。
  */
 
-#include <hgl/scene/asset/MaterialDataBlockSpec.h>
+#include <hgl/scene/assets/MaterialDataBlockSpec.h>
 #include <hgl/mtl/MaterialDataBlock.h>
 #include <hgl/type/String.h>
 

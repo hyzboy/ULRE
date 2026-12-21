@@ -8,7 +8,7 @@
 #pragma once
 
 #include <hgl/serialize/Archive.h>
-#include <hgl/scene/asset/LevelSpec.h>
+#include <hgl/scene/assets/LevelSpec.h>
 #include <hgl/asset/generated/LevelMeta.gen.h>
 
 namespace hgl::serialize

@@ -1,6 +1,6 @@
-#include <hgl/scene/asset/MaterialTextureConfigurationFile.h>
-#include <hgl/scene/asset/TextureAsset.h>
-#include <hgl/scene/asset/TextureURI.h>
+#include <hgl/scene/assets/MaterialTextureConfigurationFile.h>
+#include <hgl/scene/assets/TextureAsset.h>
+#include <hgl/scene/assets/TextureURI.h>
 #include <hgl/scene/module/TextureManager.h>
 #include <hgl/ecs/support/material/MaterialAuthoringSideTable.h>
 #include <hgl/asset/AssetID.h>

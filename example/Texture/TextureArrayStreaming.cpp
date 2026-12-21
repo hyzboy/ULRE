@@ -15,16 +15,16 @@
 
 #include<hgl/app/WorkManager.h>
 #include<hgl/asset/LoadedFileManager.h>
-#include<hgl/scene/asset/PrimitiveAsset.h>
+#include<hgl/scene/assets/PrimitiveAsset.h>
 #include<hgl/scene/geo/GeometryCreater.h>
 #include<hgl/filesystem/Filename.h>
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/scene/module/TextureLoadCommitter.h>
 #include<hgl/scene/module/GeometryManager.h>
 #include<hgl/scene/module/BufferManager.h>
-#include<hgl/scene/asset/TextureAsset.h>
-#include<hgl/scene/asset/AssetSourceMount.h>
-#include<hgl/scene/asset/TextureURI.h>
+#include<hgl/scene/assets/TextureAsset.h>
+#include<hgl/scene/assets/AssetSourceMount.h>
+#include<hgl/scene/assets/TextureURI.h>
 #include<hgl/mtl/MaterialResolver.h>
 #include<hgl/io/LoadStringList.h>
 #include<hgl/utf.h>

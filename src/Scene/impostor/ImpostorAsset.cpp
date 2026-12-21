@@ -4,8 +4,8 @@
 #include<hgl/asset/AssetURI.h>
 #include<hgl/asset/generated/ImpostorAssetSerialize.gen.h>
 #include<hgl/io/FileInputStream.h>
-#include<hgl/scene/asset/AssetSourceMount.h>
-#include<hgl/scene/asset/TextureArraySpec.h>
+#include<hgl/scene/assets/AssetSourceMount.h>
+#include<hgl/scene/assets/TextureArraySpec.h>
 #include<hgl/serialize/FlatCodec.h>
 #include<hgl/serialize/TomlCodec.h>
 #include<hgl/serialize/Value.h>

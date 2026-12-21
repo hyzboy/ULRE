@@ -17,8 +17,8 @@
 #include <hgl/world/assembly/OffscreenWorld.h>
 #include <hgl/scene/core/GraphicsContext.h>
 #include <hgl/scene/geo/GeometryCreater.h>
-#include <hgl/scene/asset/TextureAsset.h>
-#include <hgl/scene/asset/GeometryAssetRegistry.h>
+#include <hgl/scene/assets/TextureAsset.h>
+#include <hgl/scene/assets/GeometryAssetRegistry.h>
 #include <hgl/scene/module/TextureManager.h>
 #include <hgl/scene/module/TextureMipStreamer.h>
 #include <hgl/mtl/MaterialRecipe.h>

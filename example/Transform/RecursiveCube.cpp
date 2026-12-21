@@ -5,7 +5,7 @@
 // then places a child cube with 0.9x scale. Repeats for 10 layers.
 
 #include<hgl/app/WorkManager.h>
-#include<hgl/scene/asset/PrimitiveAsset.h>
+#include<hgl/scene/assets/PrimitiveAsset.h>
 #include<hgl/scene/geo/InlineGeometry.h>
 #include<hgl/scene/geo/GeometryVertexFormat.h>
 #include<hgl/mtl/MaterialResolver.h>

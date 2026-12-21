@@ -5,9 +5,9 @@
 #include<hgl/scene/module/SwapchainModule.h>
 #include<hgl/render/vulkan/VKRenderTarget.h>
 #include<hgl/scene/geo/GeometryCreater.h>
-#include<hgl/scene/asset/GeometryAssetRegistry.h>
-#include<hgl/scene/asset/GeometryAsset.h>
-#include<hgl/scene/asset/MaterialDataBlockRegistry.h>
+#include<hgl/scene/assets/GeometryAssetRegistry.h>
+#include<hgl/scene/assets/GeometryAsset.h>
+#include<hgl/scene/assets/MaterialDataBlockRegistry.h>
 #include<hgl/render/vulkan/VKRenderTargetSwapchain.h>
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/ecs/systems/tick/CameraSystem.h>

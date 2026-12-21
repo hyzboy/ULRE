@@ -29,7 +29,7 @@
  * `FinalizePending`（它会把等待中的子配方误判为失败摘除）。
  */
 
-#include <hgl/scene/asset/MaterialRecipeAsset.h>
+#include <hgl/scene/assets/MaterialRecipeAsset.h>
 #include <hgl/core/GenerationalSlotMap.h>
 #include <hgl/core/ResourceBorrow.h>
 #include <hgl/core/ResourceDependencyGraph.h>

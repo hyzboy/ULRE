@@ -2,8 +2,8 @@
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/scene/module/RenderTargetManager.h>
 #include<hgl/scene/core/GraphicsContext.h>
-#include<hgl/scene/asset/RenderTargetAsset.h>
-#include<hgl/scene/asset/TextureArraySpec.h>
+#include<hgl/scene/assets/RenderTargetAsset.h>
+#include<hgl/scene/assets/TextureArraySpec.h>
 #include<hgl/core/ResourceTelemetryLedger.h>
 #include<hgl/core/ResourceRegistryTransaction.h>
 #include<hgl/asset/LoadedFile.h>

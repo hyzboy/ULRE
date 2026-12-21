@@ -8,8 +8,8 @@
 #include<hgl/scene/module/RenderTargetManager.h>
 #include<hgl/scene/render/RenderTargetObserver.h>
 #include<hgl/scene/module/TextureManager.h>
-#include<hgl/scene/asset/RenderTargetAsset.h>
-#include<hgl/scene/asset/TextureURI.h>
+#include<hgl/scene/assets/RenderTargetAsset.h>
+#include<hgl/scene/assets/TextureURI.h>
 #include <hgl/Macro.h>
 #include <hgl/type/MemoryAlloc.h>
 #include <hgl/type/Smart.h>

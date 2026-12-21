@@ -4,7 +4,7 @@
 
 #include<hgl/scene/module/GraphModule.h>
 #include<hgl/scene/render/RenderTargetDesc.h>
-#include<hgl/scene/asset/RenderTargetAsset.h>
+#include<hgl/scene/assets/RenderTargetAsset.h>
 #include<hgl/core/GenerationalSlotMap.h>
 #include <hgl/core/ResourceBorrow.h>
 #include <hgl/type/ValueArray.h>

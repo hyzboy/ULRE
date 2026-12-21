@@ -1,6 +1,6 @@
 #include<hgl/app/WorkManager.h>
-#include<hgl/scene/asset/PrimitiveAsset.h>
-#include<hgl/scene/asset/GeometryPreset.h>
+#include<hgl/scene/assets/PrimitiveAsset.h>
+#include<hgl/scene/assets/GeometryPreset.h>
 #include<hgl/scene/geo/GeometryBufferPool.h>
 #include<hgl/scene/geo/InlineGeometry.h>
 #include<hgl/scene/geo/GeometryCreater.h>

@@ -1,7 +1,7 @@
 // TestGeometryPreset.cpp —— 预设库判据：示例用到的每个形状名都必须能从
 // res/geo/presets/<name>.geo.toml 解析出来。这条用例不需要设备/窗口，
 // 因此可以在 CI 里挡住「示例改了预设名、TOML 没跟上」这类静默失效。
-#include <hgl/scene/asset/GeometryPreset.h>
+#include <hgl/scene/assets/GeometryPreset.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 using namespace hgl::render;

@@ -5948,7 +5948,7 @@ int main(int argc, char** argv)
         const OSString retired_headers[] =
         {
             OS_TEXT("inc/hgl/ecs/components/MaterialData.h"),
-            OS_TEXT("inc/hgl/scene/asset/LevelLoader.h"),
+            OS_TEXT("inc/hgl/scene/assets/LevelLoader.h"),
             OS_TEXT("inc/hgl/scene/gizmo/GizmoTypes.h"),
             OS_TEXT("inc/hgl/scene/gizmo/SunDirectionControlSystem.h"),
             OS_TEXT("inc/hgl/scene/gizmo/TransformGizmoSystem.h"),

@@ -84,8 +84,8 @@
 //   `doc/primitive-collect-cache-and-batch-plan.md`
 
 #include<hgl/app/WorkManager.h>
-#include<hgl/scene/asset/ModelTemplateManager.h>
-#include<hgl/scene/asset/PrimitiveAsset.h>
+#include<hgl/scene/assets/ModelTemplateManager.h>
+#include<hgl/scene/assets/PrimitiveAsset.h>
 #include<hgl/scene/geo/InlineGeometry.h>
 #include<hgl/scene/geo/GeometryVertexFormat.h>
 #include<hgl/scene/mesh/StaticMesh.h>

@@ -13,8 +13,8 @@
 
 #include<hgl/app/WorkManager.h>
 #include<hgl/scene/module/TextureManager.h>
-#include<hgl/scene/asset/TextureAsset.h>
-#include<hgl/scene/asset/TextureURI.h>
+#include<hgl/scene/assets/TextureAsset.h>
+#include<hgl/scene/assets/TextureURI.h>
 #include<hgl/log/Log.h>
 
 #include<hgl/ecs/core/Context.h>

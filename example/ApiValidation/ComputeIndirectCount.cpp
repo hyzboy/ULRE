@@ -11,7 +11,7 @@
 #include "../Shared/ExampleBoundedRun.h"
 #include<hgl/type/Smart.h>
 #include<hgl/scene/core/GraphicsContext.h>
-#include<hgl/scene/asset/PrimitiveAsset.h>
+#include<hgl/scene/assets/PrimitiveAsset.h>
 #include<hgl/scene/geo/InlineGeometry.h>
 #include<hgl/scene/geo/GeometryVertexFormat.h>
 #include<hgl/scene/module/ShaderProgramManager.h>

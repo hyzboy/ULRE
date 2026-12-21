@@ -19,7 +19,7 @@
 #include<hgl/io/MiniPack.h>
 #include<hgl/io/MemoryInputStream.h>
 #include<hgl/scene/module/GpuUploadQueue.h>
-#include<hgl/scene/asset/AssetSourceMount.h>
+#include<hgl/scene/assets/AssetSourceMount.h>
 #include<hgl/render/vulkan/buffer/Buffer.h>
 #include<hgl/render/vulkan/buffer/detail/BufferLifecycleAccess.h>
 #include<algorithm>

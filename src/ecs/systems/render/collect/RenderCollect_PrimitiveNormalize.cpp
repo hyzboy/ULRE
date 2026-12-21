@@ -17,7 +17,7 @@
 #include <hgl/ecs/components/ShadowProxy.h>
 #include <hgl/ecs/support/transform/TransformAccessor.h>
 #include <hgl/graph/CameraInfo.h>
-#include <hgl/scene/asset/PrimitiveAsset.h>
+#include <hgl/scene/assets/PrimitiveAsset.h>
 #include <hgl/scene/geo/VKGeometry.h>
 #include <hgl/scene/mesh/GeometryDataBuffer.h>
 #include <hgl/scene/core/GraphicsContext.h>

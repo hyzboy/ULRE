@@ -45,10 +45,10 @@
 #include <hgl/scene/core/CredentialRetireBook.h>
 #include <hgl/scene/module/BufferManager.h>
 #include <hgl/scene/module/GlobalSSBOBufferRegistry.h>
-#include <hgl/scene/asset/GeometryAsset.h>
-#include <hgl/scene/asset/GeometryAssetSpec.h>
-#include <hgl/scene/asset/GeometryAssetRegistry.h>
-#include <hgl/scene/asset/GeometryRetirement.h>
+#include <hgl/scene/assets/GeometryAsset.h>
+#include <hgl/scene/assets/GeometryAssetSpec.h>
+#include <hgl/scene/assets/GeometryAssetRegistry.h>
+#include <hgl/scene/assets/GeometryRetirement.h>
 #include <hgl/scene/geo/VKGeometry.h>
 #include <hgl/mtl/ShaderBufferSources.h>
 #include <hgl/scene/ssbo/SSBOTypes.h>

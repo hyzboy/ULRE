@@ -7,8 +7,8 @@
 #include<hgl/scene/impostor/ImpostorExport.h>
 #include<hgl/scene/mesh/LoadStaticMesh.h>
 #include<hgl/scene/mesh/StaticMesh.h>
-#include<hgl/scene/asset/AssetSourceMount.h>
-#include<hgl/scene/asset/GeometryAssetRegistry.h>
+#include<hgl/scene/assets/AssetSourceMount.h>
+#include<hgl/scene/assets/GeometryAssetRegistry.h>
 #include<hgl/filesystem/FileSystem.h>
 #include<hgl/utf.h>
 #include<glm/gtc/matrix_transform.hpp>

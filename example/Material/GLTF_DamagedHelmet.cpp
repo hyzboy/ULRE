@@ -23,7 +23,7 @@
 #include<hgl/scene/ssbo/MaterialDataRows.h>
 #include<hgl/scene/mesh/StaticMesh.h>
 #include<hgl/scene/mesh/LoadStaticMesh.h>
-#include<hgl/scene/asset/AssetSourceMount.h>
+#include<hgl/scene/assets/AssetSourceMount.h>
 #include<hgl/ecs/support/assembly/StaticMeshModelInstance.h>
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/color/Color.h>

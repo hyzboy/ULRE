@@ -40,10 +40,10 @@
 #include <hgl/scene/geo/GeometryFactory.h>
 #include <hgl/scene/geo/detail/GeometryFactoryInternal.h>
 
-#include <hgl/scene/asset/GeometryAsset.h>
-#include <hgl/scene/asset/GeometryAssetRegistry.h>
-#include <hgl/scene/asset/GeometryRetirement.h>
-#include <hgl/scene/asset/PrimitiveAssetRegistry.h>
+#include <hgl/scene/assets/GeometryAsset.h>
+#include <hgl/scene/assets/GeometryAssetRegistry.h>
+#include <hgl/scene/assets/GeometryRetirement.h>
+#include <hgl/scene/assets/PrimitiveAssetRegistry.h>
 #include "LifecycleTestAccess.h"
 #include <hgl/scene/geo/VKGeometry.h>
 #include <hgl/io/FileInputStream.h>
@@ -1085,7 +1085,7 @@ namespace
         AnsiString retirement_hdr_src;
 
         if(!ReadSource(OS_TEXT("src/Scene/asset/GeometryAssetRegistry.cpp"), registry_src)
-           || !ReadSource(OS_TEXT("inc/hgl/scene/asset/GeometryRetirement.h"), retirement_hdr_src))
+           || !ReadSource(OS_TEXT("inc/hgl/scene/assets/GeometryRetirement.h"), retirement_hdr_src))
         {
             Check(false, "注册器/退休头文件必须可读（从仓库根运行本测试）");
             return;
@@ -1749,7 +1749,7 @@ namespace
         AnsiString gate_hdr, reg_hdr, registry_src;
 
         if(!ReadSource(OS_TEXT("inc/hgl/scene/core/AssetAdmissionGate.h"),gate_hdr)
-           || !ReadSource(OS_TEXT("inc/hgl/scene/asset/GeometryAssetRegistry.h"),reg_hdr)
+           || !ReadSource(OS_TEXT("inc/hgl/scene/assets/GeometryAssetRegistry.h"),reg_hdr)
            || !ReadSource(OS_TEXT("src/Scene/asset/GeometryAssetRegistry.cpp"),registry_src))
         {
             Check(false,"闸门头文件/注册表头文件/注册表实现必须可读（从仓库根运行本测试）");

@@ -43,7 +43,7 @@
 //   AM_YAW/AM_PITCH/AM_DIST/AM_TX/AM_TY/AM_TZ  相机覆盖
 
 #include<hgl/app/WorkManager.h>
-#include<hgl/scene/asset/PrimitiveAsset.h>
+#include<hgl/scene/assets/PrimitiveAsset.h>
 #include<hgl/scene/geo/InlineGeometry.h>
 #include<hgl/scene/geo/GeometryVertexFormat.h>
 #include<hgl/scene/ssbo/GlobalSSBOTypes.h>

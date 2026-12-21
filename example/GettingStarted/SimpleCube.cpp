@@ -8,7 +8,7 @@
 // 4. CameraSystem配置为ViewModel控制模式
 
 #include<hgl/app/WorkManager.h>
-#include<hgl/scene/asset/PrimitiveAsset.h>
+#include<hgl/scene/assets/PrimitiveAsset.h>
 #include<hgl/scene/geo/GeometryVertexFormat.h>
 #include<hgl/scene/module/ShaderProgramManager.h>
 #include<hgl/scene/module/BufferManager.h>

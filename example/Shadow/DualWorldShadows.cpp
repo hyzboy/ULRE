@@ -29,13 +29,13 @@
 #include<hgl/app/WorkManager.h>
 #include<hgl/app/AppExit.h>
 #include "../Shared/ExampleBoundedRun.h"
-#include<hgl/scene/asset/GeometryPreset.h>      // WorkObject / RunFramework
+#include<hgl/scene/assets/GeometryPreset.h>      // WorkObject / RunFramework
 #include<hgl/render/vulkan/VKRenderTarget.h>
 #include<hgl/render/vulkan/VKRenderTargetSwapchain.h>
 #include<hgl/world/assembly/OffscreenWorld.h>
 #include<hgl/scene/module/GeometryManager.h>
 #include<hgl/scene/module/TextureManager.h>
-#include<hgl/scene/asset/TextureAsset.h>
+#include<hgl/scene/assets/TextureAsset.h>
 #include<hgl/scene/ssbo/GlobalSSBOTypes.h>
 #include<hgl/scene/geo/GeometryCreater.h>
 #include<hgl/scene/geo/InlineGeometry.h>

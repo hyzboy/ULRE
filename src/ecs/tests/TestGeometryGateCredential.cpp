@@ -21,10 +21,10 @@
 // 所有源码匹配串一律纯 ASCII：中文注释会随 MSVC 代码页漂移。
 // 必须从仓库根运行（ctest 已设 WORKING_DIRECTORY）。
 
-#include <hgl/scene/asset/GeometryAsset.h>
+#include <hgl/scene/assets/GeometryAsset.h>
 #include "LifecycleTestAccess.h"
-#include <hgl/scene/asset/GeometryAssetRegistry.h>
-#include <hgl/scene/asset/GeometryRetirement.h>
+#include <hgl/scene/assets/GeometryAssetRegistry.h>
+#include <hgl/scene/assets/GeometryRetirement.h>
 #include <hgl/scene/core/CredentialRetireBook.h>
 #include <hgl/scene/geo/VKGeometry.h>
 #include <hgl/io/FileInputStream.h>
@@ -631,9 +631,9 @@ int main(int, char **)
 
     AnsiString retire_hdr, retire_src, reg_hdr, reg_src, book_hdr, ctx_src, runner_src;
 
-    if (!ReadSource(OS_TEXT("inc/hgl/scene/asset/GeometryRetirement.h"), retire_hdr)
+    if (!ReadSource(OS_TEXT("inc/hgl/scene/assets/GeometryRetirement.h"), retire_hdr)
         || !ReadSource(OS_TEXT("src/Scene/asset/GeometryRetirement.cpp"), retire_src)
-        || !ReadSource(OS_TEXT("inc/hgl/scene/asset/GeometryAssetRegistry.h"), reg_hdr)
+        || !ReadSource(OS_TEXT("inc/hgl/scene/assets/GeometryAssetRegistry.h"), reg_hdr)
         || !ReadSource(OS_TEXT("src/Scene/asset/GeometryAssetRegistry.cpp"), reg_src)
         || !ReadSource(OS_TEXT("inc/hgl/scene/core/CredentialRetireBook.h"), book_hdr)
         || !ReadSource(OS_TEXT("src/Scene/render/GraphicsContext.cpp"), ctx_src)

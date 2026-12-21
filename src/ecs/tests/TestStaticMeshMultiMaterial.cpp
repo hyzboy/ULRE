@@ -4,7 +4,7 @@
 //   2) StaticMeshModelInstance::ResolveMaterialRowIndex 的
 //      「按材质下标」与「挂载顺序轮转回退」两种模式。
 
-#include <hgl/scene/asset/PrimitiveAsset.h>
+#include <hgl/scene/assets/PrimitiveAsset.h>
 #include <hgl/ecs/support/assembly/StaticMeshModelInstance.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>

@@ -8,13 +8,13 @@
 
 #include<hgl/app/WorkManager.h>
 #include<hgl/scene/geo/GeometryBufferPool.h>
-#include<hgl/scene/asset/PrimitiveAsset.h>
-#include<hgl/scene/asset/GeometryPreset.h>
+#include<hgl/scene/assets/PrimitiveAsset.h>
+#include<hgl/scene/assets/GeometryPreset.h>
 #include<hgl/scene/geo/InlineGeometry.h>
 #include<hgl/scene/geo/GeometryCreater.h>
 #include<hgl/mtl/MaterialResolver.h>
 #include<hgl/mtl/MaterialRecipe.h>
-#include<hgl/scene/asset/MaterialDataBlockAsset.h>
+#include<hgl/scene/assets/MaterialDataBlockAsset.h>
 
 #include<hgl/filesystem/Filename.h>
 #include<hgl/filesystem/FileSystem.h>

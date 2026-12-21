@@ -11,9 +11,9 @@
 #include<hgl/ecs/systems/render/streaming/TextureStreamingSystem.h>
 #include<hgl/ecs/systems/render/light_shadow/LightSystem.h>
 #include<hgl/asset/generated/TextureArraySerialize.gen.h>
-#include<hgl/scene/asset/AssetSourceMount.h>
-#include<hgl/scene/asset/TextureArraySpec.h>
-#include<hgl/scene/asset/TextureURI.h>
+#include<hgl/scene/assets/AssetSourceMount.h>
+#include<hgl/scene/assets/TextureArraySpec.h>
+#include<hgl/scene/assets/TextureURI.h>
 #include<hgl/scene/core/GraphicsContext.h>
 #include<hgl/scene/impostor/ImpostorAsset.h>
 #include<hgl/scene/impostor/ImpostorAssetLoader.h>

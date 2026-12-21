@@ -3,8 +3,8 @@
 #include<hgl/scene/core/GraphicsContext.h>
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/scene/module/GeometryManager.h>
-#include<hgl/scene/asset/GeometryAssetRegistry.h>
-#include<hgl/scene/asset/TextureURI.h>
+#include<hgl/scene/assets/GeometryAssetRegistry.h>
+#include<hgl/scene/assets/TextureURI.h>
 #include<hgl/ecs/core/Context.h>
 #include<hgl/render/vulkan/Device.h>
 #include<hgl/render/vulkan/VKRenderTarget.h>

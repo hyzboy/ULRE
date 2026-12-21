@@ -5,12 +5,12 @@
 #include <hgl/asset/generated/MaterialDataBlockSerialize.gen.h>
 #include <hgl/asset/generated/MaterialRecipeSerialize.gen.h>
 #include <hgl/asset/generated/TextureArraySerialize.gen.h>
-#include <hgl/scene/asset/TextureArraySpec.h>
-#include <hgl/scene/asset/TextureArrayLayout.h>
+#include <hgl/scene/assets/TextureArraySpec.h>
+#include <hgl/scene/assets/TextureArrayLayout.h>
 #include <hgl/scene/impostor/ImpostorAsset.h>
 #include <hgl/scene/impostor/ImpostorAssetData.h>
 #include <hgl/asset/generated/ImpostorAssetSerialize.gen.h>
-#include <hgl/scene/asset/TextureURI.h>
+#include <hgl/scene/assets/TextureURI.h>
 #include <hgl/filesystem/FileSystem.h>
 #include <hgl/filesystem/Path.h>
 #include <hgl/io/FileInputStream.h>
@@ -19,8 +19,8 @@
 #include <hgl/log/Logger.h>
 #include <hgl/mtl/MaterialDataBlockFlat.h>
 #include <hgl/mtl/MaterialRecipeFile.h>
-#include <hgl/scene/asset/MaterialDataBlockSpec.h>
-#include <hgl/scene/asset/PackSummaryFormat.h>
+#include <hgl/scene/assets/MaterialDataBlockSpec.h>
+#include <hgl/scene/assets/PackSummaryFormat.h>
 #include <hgl/scene/texture/TextureLoader.h>
 #include <hgl/time/Time.h>
 #include <hgl/scene/mesh/ModelPackFormat.h>

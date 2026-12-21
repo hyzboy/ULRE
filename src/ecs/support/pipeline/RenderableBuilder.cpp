@@ -3,9 +3,9 @@
 #include <hgl/ecs/support/material/MaterialAuthoringSideTable.h>
 #include <hgl/ecs/components/GPUModelRefComponent.h>
 #include <hgl/scene/core/GraphicsContext.h>
-#include <hgl/scene/asset/PrimitiveAssetRegistry.h>
-#include <hgl/scene/asset/GeometryAssetRegistry.h>
-#include <hgl/scene/asset/MaterialDataBlockRegistry.h>
+#include <hgl/scene/assets/PrimitiveAssetRegistry.h>
+#include <hgl/scene/assets/GeometryAssetRegistry.h>
+#include <hgl/scene/assets/MaterialDataBlockRegistry.h>
 #include <hgl/scene/module/GlobalSSBOBufferRegistry.h>
 #include <hgl/asset/AssetURI.h>
 #include<hgl/log/Log.h>

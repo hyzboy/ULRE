@@ -29,12 +29,12 @@
 #include <hgl/type/UnorderedMap.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/scene/core/MaterialRecipeResolver.h>
-#include <hgl/scene/asset/GeometryAssetRegistry.h>
-#include <hgl/scene/asset/PrimitiveAssetRegistry.h>
-#include <hgl/scene/asset/LevelAssetRegistry.h>
-#include <hgl/scene/asset/ModelAsset.h>
+#include <hgl/scene/assets/GeometryAssetRegistry.h>
+#include <hgl/scene/assets/PrimitiveAssetRegistry.h>
+#include <hgl/scene/assets/LevelAssetRegistry.h>
+#include <hgl/scene/assets/ModelAsset.h>
 #include <hgl/scene/font/FontSourceRegistry.h>
-#include <hgl/scene/asset/MaterialDataBlockRegistry.h>
+#include <hgl/scene/assets/MaterialDataBlockRegistry.h>
 #include <hgl/render/vulkan/GeometryBufferAllocator.h>
 #include <hgl/core/ResourceHolderRights.h>
 #include <hgl/render/vulkan/ResourceRetirementRing.h>

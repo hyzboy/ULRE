@@ -2,8 +2,8 @@
 // 在 128 发布后撤销需求以展示暂停（不缩容、不补齐），随后重入完成 256。
 #include <hgl/app/WorkManager.h>
 #include "../Shared/ExampleAppBase.h"
-#include <hgl/scene/asset/PrimitiveAsset.h>
-#include <hgl/scene/asset/TextureAsset.h>
+#include <hgl/scene/assets/PrimitiveAsset.h>
+#include <hgl/scene/assets/TextureAsset.h>
 #include <hgl/scene/geo/GeometryCreater.h>
 #include <hgl/scene/module/TextureManager.h>
 #include <hgl/scene/module/TextureMipStreamer.h>

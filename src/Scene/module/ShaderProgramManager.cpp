@@ -1442,7 +1442,9 @@ namespace
                         static_cast<unsigned long long>(baked_entry.lookup_key));
         }
     }
-}//namespace ::hgl::render::vulkan::ShaderProgram *ShaderProgramManager::AcquireShaderProgram(
+}//namespace
+
+::hgl::render::vulkan::ShaderProgram *ShaderProgramManager::AcquireShaderProgram(
     const ::hgl::mtl::MaterialBuildRequest &request)
 {
     // Ensure recipe defaults are filled in before lookup, in case the caller skipped normalization.

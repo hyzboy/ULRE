@@ -9,7 +9,7 @@
 #include <hgl/common/RenderOptions.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
-#include <hgl/scene/asset/TextureArraySpec.h>
+#include <hgl/scene/assets/TextureArraySpec.h>
 #include <hgl/scene/texture/TextureLoader.h>
 #include <hgl/ecs/support/material/MaterialAuthoringSideTable.h>
 #include <hgl/ecs/core/Context.h>

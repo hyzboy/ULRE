@@ -1,6 +1,6 @@
 #include<hgl/app/WorkManager.h>
 #include<hgl/scene/geo/GeometryBufferPool.h>
-#include<hgl/scene/asset/PrimitiveAsset.h>
+#include<hgl/scene/assets/PrimitiveAsset.h>
 #include<hgl/scene/geo/InlineGeometry.h>
 #include<hgl/scene/geo/LoadGeometry.h>
 #include<hgl/scene/geo/GeometryVertexFormat.h>
@@ -37,7 +37,7 @@
 
 #include<memory>
 #include "../../Shared/ExampleAppBase.h"
-#include <hgl/scene/asset/GeometryAssetRegistry.h>
+#include <hgl/scene/assets/GeometryAssetRegistry.h>
 using namespace hgl::app;
 using namespace hgl::render;
 using namespace hgl::render::vulkan;

@@ -1,9 +1,9 @@
 #include<hgl/ecs/systems/render/streaming/ModelStreamingSystem.h>
 #include <hgl/scene/geo/GeometryFactory.h>
 #include<hgl/ecs/core/system/System.h>
-#include<hgl/scene/asset/ModelAsset.h>
-#include<hgl/scene/asset/GeometryAsset.h>
-#include<hgl/scene/asset/GeometryAssetRegistry.h>
+#include<hgl/scene/assets/ModelAsset.h>
+#include<hgl/scene/assets/GeometryAsset.h>
+#include<hgl/scene/assets/GeometryAssetRegistry.h>
 #include "LifecycleTestAccess.h"
 #include<hgl/scene/geo/VKGeometry.h>
 #include<hgl/scene/geo/GeometryVertexFormat.h>

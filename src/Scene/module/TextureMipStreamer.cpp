@@ -2,10 +2,10 @@
 #include <hgl/scene/module/TextureManager.h>
 #include <hgl/scene/module/detail/TextureLifecycleAccess.h>
 #include <hgl/scene/core/GraphicsContext.h>
-#include <hgl/scene/asset/TextureAsset.h>
-#include <hgl/scene/asset/AssetSourceMount.h>
-#include <hgl/scene/asset/TextureArraySpec.h>
-#include <hgl/scene/asset/TextureArrayLayout.h>
+#include <hgl/scene/assets/TextureAsset.h>
+#include <hgl/scene/assets/AssetSourceMount.h>
+#include <hgl/scene/assets/TextureArraySpec.h>
+#include <hgl/scene/assets/TextureArrayLayout.h>
 #include <hgl/asset/LoadedFile.h>
 #include <hgl/asset/AssetByteSource.h>
 #include <hgl/render/vulkan/VKBindlessTextureManager.h>

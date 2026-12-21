@@ -28,7 +28,7 @@
 // 资源身份，故必须完整类型（借用不进字段，见该函数的参数说明）。
 // `TextureAsset.h` 的依赖链止于 `MetaObject` / `String` / `TextureURI`，不反向包含 mtl，无环。
 #include <hgl/core/ResourceHandle.h>
-#include <hgl/scene/asset/TextureAsset.h>
+#include <hgl/scene/assets/TextureAsset.h>
 
 namespace hgl::mtl
 {

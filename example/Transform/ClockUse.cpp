@@ -11,7 +11,7 @@
 
 #include<hgl/app/WorkManager.h>
 #include<hgl/filesystem/FileSystem.h>
-#include<hgl/scene/asset/PrimitiveAsset.h>
+#include<hgl/scene/assets/PrimitiveAsset.h>
 #include<hgl/color/Color.h>
 #include<hgl/time/Time.h>
 #include<hgl/scene/geo/GeometryCreater.h>

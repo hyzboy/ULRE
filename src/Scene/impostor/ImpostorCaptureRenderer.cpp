@@ -5,8 +5,8 @@
 #include<hgl/scene/module/RenderTargetManager.h>
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/scene/module/GlobalSSBOBufferRegistry.h>
-#include<hgl/scene/asset/GeometryAssetRegistry.h>
-#include<hgl/scene/asset/AssetSourceMount.h>
+#include<hgl/scene/assets/GeometryAssetRegistry.h>
+#include<hgl/scene/assets/AssetSourceMount.h>
 #include<hgl/scene/mesh/LoadStaticMesh.h>
 #include<hgl/scene/mesh/StaticMesh.h>
 #include<hgl/scene/ssbo/MaterialDataRows.h>

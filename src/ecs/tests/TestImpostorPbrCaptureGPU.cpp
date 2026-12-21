@@ -2,7 +2,7 @@
 #include<hgl/ecs/core/Context.h>
 #include<hgl/scene/core/GraphicsContext.h>
 #include<hgl/scene/impostor/ImpostorCapture.h>
-#include<hgl/scene/asset/AssetSourceMount.h>
+#include<hgl/scene/assets/AssetSourceMount.h>
 #include<hgl/asset/AssetIndex.h>
 #include<hgl/scene/mesh/ModelPackFormat.h>
 #include<hgl/scene/texture/TextureLoader.h>

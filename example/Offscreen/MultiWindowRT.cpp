@@ -26,8 +26,8 @@
 #include<hgl/ecs/components/Transform2DComponent.h>
 #include<hgl/ecs/components/Sprite2DComponent.h>
 #include<hgl/ecs/support/transform/TransformAccessor.h>
-#include<hgl/scene/asset/PrimitiveAsset.h>
-#include<hgl/scene/asset/TextureURI.h>
+#include<hgl/scene/assets/PrimitiveAsset.h>
+#include<hgl/scene/assets/TextureURI.h>
 #include<hgl/scene/geo/GeometryCreater.h>
 #include<hgl/scene/module/BufferManager.h>
 #include<hgl/scene/core/GraphicsContext.h>

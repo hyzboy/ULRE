@@ -10,7 +10,7 @@
 #include <cstddef>
 
 #include <hgl/asset/AssetObject.h>
-#include <hgl/scene/asset/LevelSpec.h>
+#include <hgl/scene/assets/LevelSpec.h>
 
 namespace hgl::asset::generated
 {

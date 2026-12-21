@@ -1,7 +1,7 @@
 #include <hgl/app/WorkManager.h>
 #include "../Shared/ExampleBoundedRun.h"
 #include <hgl/scene/core/GraphicsContext.h>
-#include <hgl/scene/asset/LevelAssetRegistry.h>
+#include <hgl/scene/assets/LevelAssetRegistry.h>
 #include <hgl/world/assembly/LevelLoader.h>
 #include <hgl/scene/geo/GeometryCreater.h>
 #include <hgl/scene/module/BufferManager.h>

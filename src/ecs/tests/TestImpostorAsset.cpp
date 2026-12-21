@@ -1,7 +1,7 @@
 #include<hgl/scene/impostor/ImpostorAsset.h>
 #include<hgl/scene/impostor/ImpostorAssetData.h>
-#include<hgl/scene/asset/AssetSourceMount.h>
-#include<hgl/scene/asset/TextureArraySpec.h>
+#include<hgl/scene/assets/AssetSourceMount.h>
+#include<hgl/scene/assets/TextureArraySpec.h>
 #include<hgl/scene/texture/TextureLoader.h>
 #include<hgl/asset/AssetURI.h>
 #include<hgl/asset/generated/ImpostorAssetSerialize.gen.h>

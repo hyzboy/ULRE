@@ -13,7 +13,7 @@
 #include <hgl/asset/AssetObject.h>
 #include <hgl/asset/generated/MaterialRecipeSerialize.gen.h>
 #include <hgl/asset/generated/MaterialRecipeMeta.gen.h>
-#include <hgl/scene/asset/MaterialRecipeSpec.h>
+#include <hgl/scene/assets/MaterialRecipeSpec.h>
 #include <hgl/mtl/MaterialRecipeRegistry.h>
 #include <hgl/io/MemoryInputStream.h>
 #include <hgl/log/Log.h>

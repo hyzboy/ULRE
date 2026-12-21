@@ -9,10 +9,10 @@
 #include<hgl/asset/AssetByteSource.h>
 #include<hgl/asset/AssetURI.h>
 #include<hgl/scene/core/GraphicsContext.h>
-#include<hgl/scene/asset/GeometryAsset.h>
-#include<hgl/scene/asset/GeometryAssetRegistry.h>
-#include<hgl/scene/asset/GeometryAssetFile.h>
-#include<hgl/scene/asset/AssetSourceMount.h>
+#include<hgl/scene/assets/GeometryAsset.h>
+#include<hgl/scene/assets/GeometryAssetRegistry.h>
+#include<hgl/scene/assets/GeometryAssetFile.h>
+#include<hgl/scene/assets/AssetSourceMount.h>
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/scene/module/GpuUploadQueue.h>
 #include<hgl/scene/geo/LoadGeometry.h>

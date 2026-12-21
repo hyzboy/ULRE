@@ -3,9 +3,9 @@
 #include<hgl/asset/AssetURI.h>
 #include<hgl/asset/generated/TextureArraySerialize.gen.h>
 #include<hgl/io/InputStream.h>
-#include<hgl/scene/asset/AssetSourceMount.h>
-#include<hgl/scene/asset/TextureArraySpec.h>
-#include<hgl/scene/asset/TextureURI.h>
+#include<hgl/scene/assets/AssetSourceMount.h>
+#include<hgl/scene/assets/TextureArraySpec.h>
+#include<hgl/scene/assets/TextureURI.h>
 #include<hgl/scene/core/GraphicsContext.h>
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/scene/texture/TextureLoader.h>

@@ -8,7 +8,7 @@
 #include <hgl/ecs/support/material/MaterialRuntimeTable.h>
 #include <hgl/ecs/support/material/MaterialVariantTable.h>
 #include <hgl/ecs/support/material/ModelTemplateBuilder.h>
-#include <hgl/scene/asset/ModelTemplateManager.h>
+#include <hgl/scene/assets/ModelTemplateManager.h>
 #include <hgl/ecs/support/transform/TransformAccessor.h>
 #include <hgl/scene/core/GraphicsContext.h>
 #include <hgl/scene/geo/VKGeometry.h>

@@ -24,7 +24,7 @@
 #include <hgl/scene/ssbo/MaterialDataRows.h>
 #include <hgl/scene/mesh/StaticMesh.h>
 #include <hgl/scene/mesh/LoadStaticMesh.h>
-#include <hgl/scene/asset/AssetSourceMount.h>
+#include <hgl/scene/assets/AssetSourceMount.h>
 #include <hgl/asset/AssetURI.h>
 #include <hgl/asset/AssetID.h>
 #include <hgl/ecs/support/assembly/StaticMeshModelInstance.h>

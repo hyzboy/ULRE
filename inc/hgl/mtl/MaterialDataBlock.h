@@ -6,7 +6,7 @@
  * 材质数据块的**运行期形态**：一段与 GPU 行逐字节同构的连续 payload。
  *
  * 上游是 `hgl::scene::MaterialDataBlockSpec`（文件里的授权形态，见
- * `inc/hgl/scene/asset/MaterialDataBlockSpec.h`）；本结构只关心「往哪个池、
+ * `inc/hgl/scene/assets/MaterialDataBlockSpec.h`）；本结构只关心「往哪个池、
  * 多少行、每行多少字节」，不含任何字段语义 —— 摊平之后 shader 侧的结构体布局
  * 才是唯一真源（`inc/hgl/scene/ssbo/MaterialDataRows.h`）。
  *
@@ -21,7 +21,7 @@
  */
 
 #include <hgl/CoreType.h>
-#include <hgl/scene/asset/MaterialDataBlockSpec.h>
+#include <hgl/scene/assets/MaterialDataBlockSpec.h>
 #include <hgl/scene/ssbo/GlobalSSBOTypes.h>
 #include <hgl/type/String.h>
 #include <hgl/type/ValueArray.h>

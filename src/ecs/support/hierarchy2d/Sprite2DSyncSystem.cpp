@@ -11,7 +11,7 @@
 #include<hgl/scene/module/GeometryManager.h>
 #include<hgl/scene/module/BufferManager.h>
 #include<hgl/scene/module/TextureManager.h>
-#include<hgl/scene/asset/TextureAsset.h>
+#include<hgl/scene/assets/TextureAsset.h>
 #include<hgl/scene/geo/GeometryCreater.h>
 #include<hgl/render/vulkan/VKRenderTarget.h>
 #include<hgl/log/Log.h>

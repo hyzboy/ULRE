@@ -18,7 +18,7 @@
 #include<hgl/scene/ssbo/GlobalSSBOTypes.h>
 
 #include<hgl/scene/ssbo/MaterialDataRows.h>
-#include<hgl/scene/asset/PrimitiveAsset.h>
+#include<hgl/scene/assets/PrimitiveAsset.h>
 
 // 引入几何创建器
 #include<hgl/scene/geo/GeometryCreater.h>

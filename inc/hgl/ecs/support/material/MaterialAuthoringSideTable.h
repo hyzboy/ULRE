@@ -22,7 +22,7 @@
 #include<hgl/log/LogModules.h>
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/core/ResourceHandle.h>
-#include<hgl/scene/asset/TextureAsset.h>
+#include<hgl/scene/assets/TextureAsset.h>
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/scene/ssbo/GlobalSSBOTypes.h>       // hgl::scene::GlobalSSBOBinding（内容行三元组）
 #include<hgl/scene/ssbo/MaterialSSBOLayout.h>    // SetMaterialDataRow 的行类型特征/版本

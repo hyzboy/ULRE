@@ -7,9 +7,9 @@
 #include <hgl/ecs/core/entity/EntityHandle.h>
 #include <hgl/render/vulkan/VkFwd.h>
 #include <hgl/core/ResourceHandle.h>
-#include <hgl/scene/asset/PrimitiveAsset.h>
-#include <hgl/scene/asset/GeometryAsset.h>
-#include <hgl/scene/asset/LevelSpec.h>
+#include <hgl/scene/assets/PrimitiveAsset.h>
+#include <hgl/scene/assets/GeometryAsset.h>
+#include <hgl/scene/assets/LevelSpec.h>
 #include <hgl/ecs/support/assembly/StaticMeshModelInstance.h>
 #include <hgl/scene/module/GlobalSSBOBufferRegistry.h>
 #include <hgl/type/ManagedArray.h>

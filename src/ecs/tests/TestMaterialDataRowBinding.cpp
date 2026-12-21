@@ -15,7 +15,7 @@
  * | C 契约 | 三层各自必须出现的顺序（先判池、再判失败态、先上传、再判越界） | 顺序做错在源码里看不出来，只能钉死 |
  */
 
-#include <hgl/scene/asset/MaterialDataBlockRegistry.h>
+#include <hgl/scene/assets/MaterialDataBlockRegistry.h>
 #include <hgl/scene/ssbo/GlobalSSBOTypes.h>
 #include <hgl/render/vulkan/buffer/ActiveRowPool.h>
 #include <hgl/io/FileInputStream.h>

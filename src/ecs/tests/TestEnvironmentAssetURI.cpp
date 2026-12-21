@@ -16,8 +16,8 @@
 #include <hgl/asset/generated/EnvironmentSerialize.gen.h>
 #include <hgl/ecs/systems/render/light_shadow/SkyEnvironmentConfig.h>
 #include <hgl/filesystem/FileSystem.h>
-#include <hgl/scene/asset/EnvironmentAssetObject.h>
-#include <hgl/scene/asset/EnvironmentAssetRegistry.h>
+#include <hgl/scene/assets/EnvironmentAssetObject.h>
+#include <hgl/scene/assets/EnvironmentAssetRegistry.h>
 #include <hgl/io/FileOutputStream.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>

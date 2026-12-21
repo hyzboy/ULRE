@@ -5,7 +5,7 @@
 #include<hgl/render/vulkan/Format.h>
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/scene/texture/TextureMemoryLoader.h>
-#include<hgl/scene/asset/TextureArrayLayout.h>
+#include<hgl/scene/assets/TextureArrayLayout.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>
 

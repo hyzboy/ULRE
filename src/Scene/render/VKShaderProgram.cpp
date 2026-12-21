@@ -36,7 +36,7 @@ namespace hgl::render::vulkan{
     delete shader_maps;             //不用SAFE_CLEAR是因为这个一定会有
 }
 
-const VkPipelineLayout ::hgl::render::vulkan::ShaderProgram::GetPipelineLayout()const
+const VkPipelineLayout hgl::render::vulkan::ShaderProgram::GetPipelineLayout()const
 {
     return pipeline_layout;
 }

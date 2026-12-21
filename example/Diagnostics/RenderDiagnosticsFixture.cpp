@@ -1,7 +1,7 @@
 #include<hgl/app/AppFramework.h>
 #include<hgl/debug/DebugChannel.h>
 #include<hgl/scene/core/GraphicsContext.h>
-#include<hgl/scene/asset/LevelAssetRegistry.h>
+#include<hgl/scene/assets/LevelAssetRegistry.h>
 #include<hgl/world/assembly/LevelLoader.h>
 #include<hgl/scene/geo/GeometryCreater.h>
 #include<hgl/scene/geo/VKGeometry.h>

@@ -35,7 +35,7 @@
  * 拿它当 needle 会随编码环境漂移。
  */
 
-#include <hgl/scene/asset/MaterialDataBlockRegistry.h>
+#include <hgl/scene/assets/MaterialDataBlockRegistry.h>
 #include "LifecycleTestAccess.h"
 #include <hgl/scene/module/GlobalSSBOBufferRegistry.h>
 #include <hgl/scene/module/MaterialTextureReferencePool.h>
@@ -343,7 +343,7 @@ int main()
         || !ReadSource(OS_TEXT("src/ecs/support/material/ModelTemplateMaterialTable.cpp"), table_src)
         || !ReadSource(OS_TEXT("src/ecs/support/text/TextRenderPipeline.cpp"), text_src)
         || !ReadSource(OS_TEXT("src/ecs/systems/render/collect/RenderCollect_Materialize.cpp"), collect_src)
-        || !ReadSource(OS_TEXT("inc/hgl/scene/asset/MaterialDataBlockRegistry.h"), registry_hdr)
+        || !ReadSource(OS_TEXT("inc/hgl/scene/assets/MaterialDataBlockRegistry.h"), registry_hdr)
         || !ReadSource(OS_TEXT("src/Scene/asset/MaterialDataBlockAsset.cpp"), asset_src)
         || !ReadSource(OS_TEXT("src/Scene/render/GraphicsContext.cpp"), ctx_src)
         || !ReadSource(OS_TEXT("src/Scene/mesh/LoadStaticMesh.cpp"), load_mesh_src)

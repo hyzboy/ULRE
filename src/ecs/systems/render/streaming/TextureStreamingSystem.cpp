@@ -13,11 +13,11 @@
 #include<hgl/asset/AssetByteSource.h>
 #include<hgl/asset/AssetURI.h>
 #include<hgl/scene/core/GraphicsContext.h>
-#include<hgl/scene/asset/TextureAsset.h>
-#include<hgl/scene/asset/TextureArrayLayout.h>
-#include<hgl/scene/asset/TextureArraySpec.h>
-#include<hgl/scene/asset/TextureURI.h>
-#include<hgl/scene/asset/AssetSourceMount.h>
+#include<hgl/scene/assets/TextureAsset.h>
+#include<hgl/scene/assets/TextureArrayLayout.h>
+#include<hgl/scene/assets/TextureArraySpec.h>
+#include<hgl/scene/assets/TextureURI.h>
+#include<hgl/scene/assets/AssetSourceMount.h>
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/ecs/support/render/RenderProfileRuntime.h>
 #include<hgl/scene/module/TextureMipStreamer.h>

@@ -17,8 +17,8 @@
 #include <hgl/ecs/components/GeometryData.h>
 #include <hgl/ecs/support/assembly/StaticMeshModelInstance.h>
 #include <hgl/world/assembly/LevelLoader.h>
-#include <hgl/scene/asset/GeometryAssetRegistry.h>
-#include <hgl/scene/asset/PrimitiveAssetRegistry.h>
+#include <hgl/scene/assets/GeometryAssetRegistry.h>
+#include <hgl/scene/assets/PrimitiveAssetRegistry.h>
 #include "LifecycleTestAccess.h"
 #include <hgl/scene/geo/VKGeometry.h>
 #include <hgl/io/FileInputStream.h>
@@ -641,7 +641,7 @@ namespace
         AnsiString prim_src, asset_hdr;
 
         if (!ReadSource(OS_TEXT("src/Scene/asset/PrimitiveAssetRegistry.cpp"), prim_src)
-            || !ReadSource(OS_TEXT("inc/hgl/scene/asset/PrimitiveAsset.h"), asset_hdr))
+            || !ReadSource(OS_TEXT("inc/hgl/scene/assets/PrimitiveAsset.h"), asset_hdr))
         {
             Check(false, "PC4B 相关源文件必须可读（从仓库根运行本测试）");
             return;
@@ -727,7 +727,7 @@ namespace
 
         // 7) 源码契约：门禁 helper 存在且经借用解析，消费门禁已接入。
         AnsiString asset_hdr, prim_state, smi, mss;
-        if (!ReadSource(OS_TEXT("inc/hgl/scene/asset/PrimitiveAsset.h"), asset_hdr)
+        if (!ReadSource(OS_TEXT("inc/hgl/scene/assets/PrimitiveAsset.h"), asset_hdr)
             || !ReadSource(OS_TEXT("src/ecs/support/pipeline/PrimitiveState.cpp"), prim_state)
             || !ReadSource(OS_TEXT("src/ecs/support/assembly/StaticMeshModelInstance.cpp"), smi)
             || !ReadSource(OS_TEXT("src/ecs/systems/render/streaming/ModelStreamingSystem.cpp"), mss))
@@ -753,9 +753,9 @@ namespace
         AnsiString prim_src, prim_hdr, geo_src, geo_hdr, ctx_src, ctx_hdr;
 
         if (!ReadSource(OS_TEXT("src/Scene/asset/PrimitiveAssetRegistry.cpp"), prim_src)
-            || !ReadSource(OS_TEXT("inc/hgl/scene/asset/PrimitiveAssetRegistry.h"), prim_hdr)
+            || !ReadSource(OS_TEXT("inc/hgl/scene/assets/PrimitiveAssetRegistry.h"), prim_hdr)
             || !ReadSource(OS_TEXT("src/Scene/asset/GeometryAssetRegistry.cpp"), geo_src)
-            || !ReadSource(OS_TEXT("inc/hgl/scene/asset/GeometryAssetRegistry.h"), geo_hdr)
+            || !ReadSource(OS_TEXT("inc/hgl/scene/assets/GeometryAssetRegistry.h"), geo_hdr)
             || !ReadSource(OS_TEXT("src/Scene/render/GraphicsContext.cpp"), ctx_src)
             || !ReadSource(OS_TEXT("inc/hgl/scene/core/GraphicsContext.h"), ctx_hdr))
         {
@@ -922,7 +922,7 @@ namespace
     void TestConsumerBorrowSourceContract()
     {
         AnsiString reg_hdr, geo_hdr, geo_src;
-        if (!ReadSource(OS_TEXT("inc/hgl/scene/asset/PrimitiveAssetRegistry.h"), reg_hdr)
+        if (!ReadSource(OS_TEXT("inc/hgl/scene/assets/PrimitiveAssetRegistry.h"), reg_hdr)
             || !ReadSource(OS_TEXT("inc/hgl/ecs/components/GeometryData.h"), geo_hdr)
             || !ReadSource(OS_TEXT("src/ecs/components/GeometryData.cpp"), geo_src))
         {
@@ -974,7 +974,7 @@ namespace
     void TestGeometryObservationRetired()
     {
         AnsiString asset_hdr, mss;
-        if (!ReadSource(OS_TEXT("inc/hgl/scene/asset/PrimitiveAsset.h"), asset_hdr)
+        if (!ReadSource(OS_TEXT("inc/hgl/scene/assets/PrimitiveAsset.h"), asset_hdr)
             || !ReadSource(OS_TEXT("src/ecs/systems/render/streaming/ModelStreamingSystem.cpp"), mss))
         {
             Check(false, "PC4E 核心源文件必须可读（从仓库根运行本测试）");
@@ -1079,8 +1079,8 @@ namespace
     void TestVariantOwnershipSourceContract()
     {
         AnsiString asset_hdr, reg_hdr;
-        if (!ReadSource(OS_TEXT("inc/hgl/scene/asset/PrimitiveAsset.h"), asset_hdr)
-            || !ReadSource(OS_TEXT("inc/hgl/scene/asset/PrimitiveAssetRegistry.h"), reg_hdr))
+        if (!ReadSource(OS_TEXT("inc/hgl/scene/assets/PrimitiveAsset.h"), asset_hdr)
+            || !ReadSource(OS_TEXT("inc/hgl/scene/assets/PrimitiveAssetRegistry.h"), reg_hdr))
         {
             Check(false, "PC4F 核心源文件必须可读（从仓库根运行本测试）");
             return;
@@ -1320,7 +1320,7 @@ namespace
     {
         AnsiString hdr, cpp, ctx_hdr, ctx_cpp;
 
-        if (!Check(ReadSource(OS_TEXT("inc/hgl/scene/asset/PrimitiveAssetRegistry.h"), hdr)
+        if (!Check(ReadSource(OS_TEXT("inc/hgl/scene/assets/PrimitiveAssetRegistry.h"), hdr)
                 && ReadSource(OS_TEXT("src/Scene/asset/PrimitiveAssetRegistry.cpp"), cpp)
                 && ReadSource(OS_TEXT("inc/hgl/scene/core/GraphicsContext.h"), ctx_hdr)
                 && ReadSource(OS_TEXT("src/Scene/render/GraphicsContext.cpp"), ctx_cpp),

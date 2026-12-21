@@ -1,5 +1,5 @@
-#include <hgl/scene/asset/PrimitiveAssetFile.h>
-#include <hgl/scene/asset/PrimitiveAssetSpec.h>
+#include <hgl/scene/assets/PrimitiveAssetFile.h>
+#include <hgl/scene/assets/PrimitiveAssetSpec.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 #include <cstring>

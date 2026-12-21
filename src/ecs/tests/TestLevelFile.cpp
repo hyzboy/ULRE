@@ -1,5 +1,5 @@
-#include <hgl/scene/asset/LevelAssetFile.h>
-#include <hgl/scene/asset/LevelAssetRegistry.h>
+#include <hgl/scene/assets/LevelAssetFile.h>
+#include <hgl/scene/assets/LevelAssetRegistry.h>
 #include <hgl/filesystem/FileSystem.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>

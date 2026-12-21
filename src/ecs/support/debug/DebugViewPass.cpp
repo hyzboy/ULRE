@@ -12,7 +12,7 @@
 #include<hgl/ecs/support/text/TextOverlayRenderSystem.h>
 #include<hgl/ecs/support/line/LineRenderSystem.h>
 #include<hgl/ecs/support/line/SimpleLineRenderSystem.h>
-#include<hgl/scene/asset/PrimitiveAsset.h>
+#include<hgl/scene/assets/PrimitiveAsset.h>
 #include<hgl/scene/geo/VKGeometry.h>
 #include<hgl/scene/core/GraphicsContext.h>
 #include<hgl/graph/CameraInfo.h>

@@ -7,12 +7,12 @@
 #include <hgl/scene/geo/LoadGeometry.h>
 #include <hgl/scene/mesh/StaticMesh.h>
 #include <hgl/math/Matrix.h>      // TranslateMatrix / ToMatrix / ScaleMatrix（TRS→矩阵组合）
-#include <hgl/scene/asset/GeometryAssetRegistry.h>
+#include <hgl/scene/assets/GeometryAssetRegistry.h>
 #include <hgl/scene/core/GraphicsContext.h>
-#include <hgl/scene/asset/MaterialDataBlockRegistry.h>
-#include <hgl/scene/asset/MaterialDataBlockAsset.h>
-#include <hgl/scene/asset/MaterialAsyncLoadLane.h>
-#include <hgl/scene/asset/AssetSourceMount.h>
+#include <hgl/scene/assets/MaterialDataBlockRegistry.h>
+#include <hgl/scene/assets/MaterialDataBlockAsset.h>
+#include <hgl/scene/assets/MaterialAsyncLoadLane.h>
+#include <hgl/scene/assets/AssetSourceMount.h>
 #include <hgl/asset/LoadedFileManager.h>
 #include <hgl/time/Time.h>
 #include <hgl/mtl/MaterialRecipeRegistry.h>

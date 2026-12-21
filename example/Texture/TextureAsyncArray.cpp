@@ -4,9 +4,9 @@
 
 #include <hgl/app/WorkManager.h>
 #include "../Shared/ExampleAppBase.h"
-#include <hgl/scene/asset/PrimitiveAsset.h>
-#include <hgl/scene/asset/TextureAsset.h>
-#include <hgl/scene/asset/TextureURI.h>
+#include <hgl/scene/assets/PrimitiveAsset.h>
+#include <hgl/scene/assets/TextureAsset.h>
+#include <hgl/scene/assets/TextureURI.h>
 #include <hgl/scene/geo/GeometryCreater.h>
 #include <hgl/scene/module/TextureManager.h>
 #include <hgl/mtl/MaterialResolver.h>

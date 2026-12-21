@@ -4,7 +4,7 @@
 
 #include<hgl/ecs/core/entity/ComponentRow.h>
 #include<hgl/ecs/support/storage/ComponentTypeTable.h>
-#include<hgl/scene/asset/PrimitiveAsset.h>
+#include<hgl/scene/assets/PrimitiveAsset.h>
 #include<hgl/core/ResourceHandle.h>
 #include<hgl/core/ResourceBorrow.h>
 #include<hgl/core/ResourceHolderRights.h>

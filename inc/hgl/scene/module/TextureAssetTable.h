@@ -2,8 +2,8 @@
 
 #include<hgl/scene/SceneIncludes.h>
 
-#include<hgl/scene/asset/TextureAsset.h>
-#include<hgl/scene/asset/TextureURI.h>
+#include<hgl/scene/assets/TextureAsset.h>
+#include<hgl/scene/assets/TextureURI.h>
 #include<hgl/core/GenerationalSlotMap.h>
 #include<hgl/core/ResourceHolderRights.h>
 #include<hgl/core/ResourceDomain.h>

@@ -139,7 +139,7 @@ namespace
     void TestGeometryRegistryOwnershipContract()
     {
         AnsiString src;
-        if (!Check(ReadSource(OS_TEXT("inc/hgl/scene/asset/GeometryAssetRegistry.h"), src),
+        if (!Check(ReadSource(OS_TEXT("inc/hgl/scene/assets/GeometryAssetRegistry.h"), src),
                    "读取 GeometryAssetRegistry.h"))
             return;
 

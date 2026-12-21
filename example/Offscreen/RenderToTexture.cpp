@@ -14,10 +14,10 @@
 #include<hgl/app/AppExit.h>
 #include<hgl/render/vulkan/VKRenderTarget.h>
 #include<hgl/render/vulkan/VKOffscreenRenderTarget.h>
-#include<hgl/scene/asset/PrimitiveAsset.h>
+#include<hgl/scene/assets/PrimitiveAsset.h>
 #include<hgl/world/assembly/OffscreenWorld.h>
 #include<hgl/scene/module/GeometryManager.h>
-#include<hgl/scene/asset/TextureAsset.h>
+#include<hgl/scene/assets/TextureAsset.h>
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/scene/module/BufferManager.h>
 #include<hgl/scene/ssbo/GlobalSSBOTypes.h>
