@@ -145,8 +145,8 @@ int main()
         }
 
         // Simulate swapchain recreation: the new RT owns a different ViewportInfo.
-        render::ViewportInfo old_viewport;
-        render::ViewportInfo new_viewport;
+        ::hgl::render::ViewportInfo old_viewport;
+        ::hgl::render::ViewportInfo new_viewport;
         old_viewport.Set(1280, 720);
         new_viewport.Set(900, 700);
 

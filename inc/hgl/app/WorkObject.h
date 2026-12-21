@@ -157,7 +157,7 @@ namespace hgl::app
         }
 
         const VkExtent2D *          GetExtent           ();
-        const render::ViewportInfo * GetViewportInfo     ()const;
+        const ::hgl::render::ViewportInfo * GetViewportInfo     ()const;
         const math::Vector2i *      GetMouseCoord       ()const;
 
         /// 设置清屏色。清屏色唯一权威在渲染目标上（RenderTargetDesc::clear_color），

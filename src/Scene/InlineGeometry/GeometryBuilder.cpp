@@ -14,7 +14,7 @@ namespace hgl::scene::inline_geometry
         const int32_t vertex_offset = pc->GetVertexOffset();
         const uint32_t vertex_count = pc->GetVertexCount();
 
-        vab = pc->GetVertexAttribBuffer(render::VAN::Position);
+        vab = pc->GetVertexAttribBuffer(::hgl::render::VAN::Position);
         if(vab)
         {
             // 位置压缩分派：RG16i（R16G16_SINT）→ int16×2；否则 V3F
@@ -24,7 +24,7 @@ namespace hgl::scene::inline_geometry
                 accessor_position.Bind(vab, vertex_offset, vertex_count);
         }
 
-        vab = pc->GetVertexAttribBuffer(render::VAN::Normal);
+        vab = pc->GetVertexAttribBuffer(::hgl::render::VAN::Normal);
         if(vab)
         {
             // 压缩格式分派：RG8（R8G8_UNORM）→ uint8 量化；RG16F → 半浮点；V3F → 3f
@@ -36,11 +36,11 @@ namespace hgl::scene::inline_geometry
                 accessor_normal.Bind(vab, vertex_offset, vertex_count);
         }
 
-        vab = pc->GetVertexAttribBuffer(render::VAN::Tangent);
+        vab = pc->GetVertexAttribBuffer(::hgl::render::VAN::Tangent);
         if(vab && vab->GetFormat() == VK_FORMAT_R32G32B32A32_SFLOAT)
             accessor_tangent_4f.Bind(vab, vertex_offset, vertex_count);   // 切线唯一格式 V4F（含 w）
 
-        vab = pc->GetVertexAttribBuffer(render::VAN::TexCoord);
+        vab = pc->GetVertexAttribBuffer(::hgl::render::VAN::TexCoord);
         if(vab)
         {
             // UV 压缩格式分派：RG16F（R16G16_SFLOAT）→ half×2；否则 V2F

@@ -81,7 +81,7 @@ namespace hgl::ecs
 
         /// 解算用的视口（**全局**数据：随当前渲染目标而变）。相机不拥有它，
         /// 这里只是"本相机最近一次解算所用的视口"这一绑定。
-        const render::ViewportInfo* viewport_info;
+        const ::hgl::render::ViewportInfo* viewport_info;
 
         // === 槽语义（唯一真源；`CameraInfoStorage` 做别名 + parity 断言）===
         // 相机 = **世界相机表里的一个槽 + 一个宿主**（宿主生命期 = 槽占用期），定稿见

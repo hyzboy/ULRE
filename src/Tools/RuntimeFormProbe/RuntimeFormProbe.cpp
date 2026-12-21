@@ -259,9 +259,9 @@ namespace
         std::string &error)
     {
         static const scene::GeometryVertexFormat geometry{
-            {render::VertexSemantic::Position, VF_V3F},
-            {render::VertexSemantic::TexCoord, VF_V2F},
-            {render::VertexSemantic::Normal,   VF_V3F}
+            {::hgl::render::VertexSemantic::Position, VF_V3F},
+            {::hgl::render::VertexSemantic::TexCoord, VF_V2F},
+            {::hgl::render::VertexSemantic::Normal,   VF_V3F}
         };
 
         request = mtl::MaterialBuildRequest{};
@@ -403,9 +403,9 @@ namespace
                         "release form: finalize rejected the manifest-assembled context");
 
             const mtl::ShaderCreateInfo *mesh =
-                context->GetStageShader(render::ShaderStage::Mesh);
+                context->GetStageShader(::hgl::render::ShaderStage::Mesh);
             const mtl::ShaderCreateInfo *fragment =
-                context->GetStageShader(render::ShaderStage::Fragment);
+                context->GetStageShader(::hgl::render::ShaderStage::Fragment);
 
             probe.Check(mesh && mesh->GetSPVSize() == expected.mesh_spv_bytes,
                         "release form: mesh stage SPV size mismatch");

@@ -107,7 +107,7 @@ namespace hgl
             CameraInputMapping input_mapping;
 
             scene::RenderContext* render_context = nullptr;
-            const render::ViewportInfo* viewport_info = nullptr;
+            const ::hgl::render::ViewportInfo* viewport_info = nullptr;
             bool first_update_pending = true;
             uint cached_viewport_width = 0;
             uint cached_viewport_height = 0;
@@ -152,7 +152,7 @@ namespace hgl
             void PublishCameraRows(uint32_t frame_slot);
 
             void SetRenderContext(scene::RenderContext* ctx);
-            void SetViewportInfo(const render::ViewportInfo* vp);
+            void SetViewportInfo(const ::hgl::render::ViewportInfo* vp);
 
             /// pass 级相机覆盖（RenderTo 期间由 ECSContext 设置/解除）
             void SetOverrideCamera(CameraComponent* camera) { override_camera = camera; }
@@ -165,7 +165,7 @@ namespace hgl
             void ForceRefreshSelectedCamera();
             void MarkAllCameraMatricesDirty();
 
-            const render::ViewportInfo* GetViewportInfo() const { return viewport_info; }
+            const ::hgl::render::ViewportInfo* GetViewportInfo() const { return viewport_info; }
 
             /// 获取当前场景中激活的主相机组件（= 三级解析结果，同时认领 0 号槽）
             CameraComponent *GetMainCameraComponent();

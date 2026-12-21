@@ -160,11 +160,11 @@ namespace
     bool CompileModule(VkDevice dev, VkShaderStageFlagBits stage, const char *src, VkShaderModule &out)
     {
         AnsiString diag;
-        render::SPVData *spv = render::CompileShader(static_cast<uint32_t>(stage), src, &diag);
+        ::hgl::render::SPVData *spv = ::hgl::render::CompileShader(static_cast<uint32_t>(stage), src, &diag);
         if (!spv || !spv->result || !spv->spv_data || spv->spv_length == 0u)
         {
             GLogError("[CardShadowProductionPcf] GLSL compile failed: %s", diag.c_str());
-            if (spv) render::FreeSPVData(spv);
+            if (spv) ::hgl::render::FreeSPVData(spv);
             return false;
         }
         VkShaderModuleCreateInfo ci{};
@@ -172,7 +172,7 @@ namespace
         ci.codeSize = static_cast<size_t>(spv->spv_length);
         ci.pCode = spv->spv_data;
         const VkResult r = vkCreateShaderModule(dev, &ci, nullptr, &out);
-        render::FreeSPVData(spv);
+        ::hgl::render::FreeSPVData(spv);
         return Check(r, "vkCreateShaderModule");
     }
 

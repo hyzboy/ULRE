@@ -29,7 +29,7 @@ namespace hgl::mtl
     /// options 文本 + 资源契约）、接口形状与编译器 profile —— 键覆盖「真正喂给编译器
     /// 的全部字节」，不接受任何「声明里应该有但实际没发」的假设。
     inline ShaderStageKey BuildShaderStageKey(
-        const render::ShaderStage stage,
+        const ::hgl::render::ShaderStage stage,
         const uint64 definition_hash,
         const uint64 compile_inputs_hash,
         const uint64 interface_hash,

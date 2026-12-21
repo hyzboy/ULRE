@@ -1127,9 +1127,9 @@ namespace gate
     // 与模板/profile 无关，所以捕获侧可以用路由器选模板而不必复现这条用例
     // 手选的模板 ID；但**几何不能抄两份**——抄歪了只会静默少覆盖一个形状。
     static const scene::GeometryVertexFormat kCacheIdentityLitGeometryA{
-        {render::VertexSemantic::Position, VF_V3F},
-        {render::VertexSemantic::TexCoord, VF_V2F},
-        {render::VertexSemantic::Normal,   VF_V3F}
+        {::hgl::render::VertexSemantic::Position, VF_V3F},
+        {::hgl::render::VertexSemantic::TexCoord, VF_V2F},
+        {::hgl::render::VertexSemantic::Normal,   VF_V3F}
     };
     // 「同语义、不同 ABI」的对照几何：TexCoord 从 VF_V2F（8B）换成 VF_V2HF（RG16F，4B），
     // s1_uv 模块随之从 s1_uv 变成 s1_uv_rg16f —— 顶点输入文本与流哈希必须不同。
@@ -1138,27 +1138,27 @@ namespace gate
     // 是 Passthrough3D，那份 GLSL 的 `vec4(vec3, 1.0)`/`vec4(vec2, 1.0)` 根本编不过。
     // 生成期已把「位置分量数 ↔ 映射分量数」做成硬门，ABI 对照只能换非位置语义。
     static const scene::GeometryVertexFormat kCacheIdentityLitGeometryB{
-        {render::VertexSemantic::Position, VF_V3F},
-        {render::VertexSemantic::TexCoord, VF_V2HF},
-        {render::VertexSemantic::Normal,   VF_V3F}
+        {::hgl::render::VertexSemantic::Position, VF_V3F},
+        {::hgl::render::VertexSemantic::TexCoord, VF_V2HF},
+        {::hgl::render::VertexSemantic::Normal,   VF_V3F}
     };
     // 引擎标准紧凑几何（SimpleSphere / BasicLitMeshes / LoadGeometry / LoadModel 等示例）：
     // TexCoord 为 VF_V2HF（RG16F），Normal 为 VF_V2UN8（RG8 octahedral）。
     static const scene::GeometryVertexFormat kCacheIdentityLitGeometryStandard{
-        {render::VertexSemantic::Position, VF_V3F},
-        {render::VertexSemantic::TexCoord, VF_V2HF},
-        {render::VertexSemantic::Normal,   VF_V2UN8}
+        {::hgl::render::VertexSemantic::Position, VF_V3F},
+        {::hgl::render::VertexSemantic::TexCoord, VF_V2HF},
+        {::hgl::render::VertexSemantic::Normal,   VF_V2UN8}
     };
     static const scene::GeometryVertexFormat kCacheIdentityColorGeometry{
-        {render::VertexSemantic::Position, VF_V3F},
-        {render::VertexSemantic::Color,    VF_V4UN8}
+        {::hgl::render::VertexSemantic::Position, VF_V3F},
+        {::hgl::render::VertexSemantic::Color,    VF_V4UN8}
     };
     static const scene::GeometryVertexFormat kCacheIdentityPureColorGeometry{
-        {render::VertexSemantic::Position, VF_V3F}
+        {::hgl::render::VertexSemantic::Position, VF_V3F}
     };
     static const scene::GeometryVertexFormat kCacheIdentityLuminanceGeometry{
-        {render::VertexSemantic::Position,  VF_V3F},
-        {render::VertexSemantic::Luminance, VF_V1UN8}
+        {::hgl::render::VertexSemantic::Position,  VF_V3F},
+        {::hgl::render::VertexSemantic::Luminance, VF_V1UN8}
     };
 
 
@@ -1786,21 +1786,21 @@ namespace gate
     /// 刻意给全 6 个语义：领域契约会按自己的 mask 取子集，多余的不会被用到；
     /// 给全才能让「同一张表覆盖所有领域」成立。
     static const scene::GeometryVertexFormat kReflectionCoverageGeometry{
-        {render::VertexSemantic::Position, VF_V3F},
-        {render::VertexSemantic::TexCoord, VF_V2F},
-        {render::VertexSemantic::Normal, VF_V3F},
-        {render::VertexSemantic::Color, VF_V4F},
-        {render::VertexSemantic::TransformID, VK_FORMAT_R32_UINT},
-        {render::VertexSemantic::Size, VF_V2F}
+        {::hgl::render::VertexSemantic::Position, VF_V3F},
+        {::hgl::render::VertexSemantic::TexCoord, VF_V2F},
+        {::hgl::render::VertexSemantic::Normal, VF_V3F},
+        {::hgl::render::VertexSemantic::Color, VF_V4F},
+        {::hgl::render::VertexSemantic::TransformID, VK_FORMAT_R32_UINT},
+        {::hgl::render::VertexSemantic::Size, VF_V2F}
     };
 
     static const scene::GeometryVertexFormat kReflectionCoveragePaletteGeometry{
-        {render::VertexSemantic::Position, VF_V3F},
-        {render::VertexSemantic::TexCoord, VF_V2F},
-        {render::VertexSemantic::Normal, VF_V3F},
-        {render::VertexSemantic::Color, VK_FORMAT_R8_UINT},
-        {render::VertexSemantic::TransformID, VK_FORMAT_R32_UINT},
-        {render::VertexSemantic::Size, VF_V2F}
+        {::hgl::render::VertexSemantic::Position, VF_V3F},
+        {::hgl::render::VertexSemantic::TexCoord, VF_V2F},
+        {::hgl::render::VertexSemantic::Normal, VF_V3F},
+        {::hgl::render::VertexSemantic::Color, VK_FORMAT_R8_UINT},
+        {::hgl::render::VertexSemantic::TransformID, VK_FORMAT_R32_UINT},
+        {::hgl::render::VertexSemantic::Size, VF_V2F}
     };
 
     /// 2D 位置几何：`Position` 用 `VF_V2F`。
@@ -1809,12 +1809,12 @@ namespace gate
     /// `vec2` 补成 `vec3(..., 0.0)`，其余直读 `vec3`。两条分支的 GLSL 不同，
     /// 只有几何位置格式能选中它们——共享表恒为 `VF_V3F`，vec2 那条永远走不到。
     static const scene::GeometryVertexFormat kReflectionCoverageGeometry2D{
-        {render::VertexSemantic::Position, VF_V2F},
-        {render::VertexSemantic::TexCoord, VF_V2F},
-        {render::VertexSemantic::Normal, VF_V3F},
-        {render::VertexSemantic::Color, VF_V4F},
-        {render::VertexSemantic::TransformID, VK_FORMAT_R32_UINT},
-        {render::VertexSemantic::Size, VF_V2F}
+        {::hgl::render::VertexSemantic::Position, VF_V2F},
+        {::hgl::render::VertexSemantic::TexCoord, VF_V2F},
+        {::hgl::render::VertexSemantic::Normal, VF_V3F},
+        {::hgl::render::VertexSemantic::Color, VF_V4F},
+        {::hgl::render::VertexSemantic::TransformID, VK_FORMAT_R32_UINT},
+        {::hgl::render::VertexSemantic::Size, VF_V2F}
     };
 
     struct ReflectionCoverageVariant
@@ -1837,7 +1837,7 @@ namespace gate
         /// `definition.mesh_shader_mode` > `primitive_type` 推断：
         /// `CharQuad` 靠材质定义显式指定，`LineQuad` 则只能由 `Lines` 推出来。
         /// 默认 `Triangles` = 前 14 个变体全部走 `VertexPassthrough`。
-        render::PrimitiveType primitive_type = render::PrimitiveType::Triangles;
+        ::hgl::render::PrimitiveType primitive_type = ::hgl::render::PrimitiveType::Triangles;
         /// 位置属性用 `VF_V2F`（见 `kReflectionCoverageGeometry2D`）。
         ///
         /// 只对 `position_mapping` 需要 vec2 Position 的材质成立
@@ -1902,21 +1902,21 @@ namespace gate
         { mtl::MaterialDomain::UnlitTexture, "unlit-texture-forward",
           mtl::ShaderProgramPurpose::ForwardColor,
           mtl::PassProfileID::ForwardUnlit, true, false,
-          render::PrimitiveType::Triangles, true },
+          ::hgl::render::PrimitiveType::Triangles, true },
         { mtl::MaterialDomain::DebugNormal, "debug-normal-forward",
           mtl::ShaderProgramPurpose::ForwardColor,
           mtl::PassProfileID::ForwardUnlit, true, false },
         { mtl::MaterialDomain::Sky, "sky-cube-forward",
           mtl::ShaderProgramPurpose::ForwardColor,
           mtl::PassProfileID::Sky, true, false,
-          render::PrimitiveType::Triangles, false, "surface_sky_cube" },
+          ::hgl::render::PrimitiveType::Triangles, false, "surface_sky_cube" },
         { mtl::MaterialDomain::Sky, "sky-minimal-forward",
           mtl::ShaderProgramPurpose::ForwardColor,
           mtl::PassProfileID::Sky, true, false },
         { mtl::MaterialDomain::Checker2D, "checkerboard-2d-forward",
           mtl::ShaderProgramPurpose::ForwardColor,
           mtl::PassProfileID::ForwardUnlit, true, false,
-          render::PrimitiveType::Triangles, true },
+          ::hgl::render::PrimitiveType::Triangles, true },
         { mtl::MaterialDomain::Text2D, "text-gpu-charquad",
           mtl::ShaderProgramPurpose::ForwardColor,
           mtl::PassProfileID::ForwardUnlit, false, false },
@@ -1926,24 +1926,24 @@ namespace gate
         { mtl::MaterialDomain::VertexColor, "vertex-color-lines-quad",
           mtl::ShaderProgramPurpose::ForwardColor,
           mtl::PassProfileID::ForwardUnlit, true, false,
-          render::PrimitiveType::Lines, false },
+          ::hgl::render::PrimitiveType::Lines, false },
         // 2D 位置需要与顶点格式匹配的 2D 映射模块。用 checkerboard_2d
         // （NDCLift）覆盖 VF_V2F 夹具，避免把 Passthrough3D 的 vec3 ABI 错配进来。
         { mtl::MaterialDomain::Checker2D, "checkerboard-2d-lines-quad-2d",
           mtl::ShaderProgramPurpose::ForwardColor,
           mtl::PassProfileID::ForwardUnlit, true, false,
-          render::PrimitiveType::Lines, true },
+          ::hgl::render::PrimitiveType::Lines, true },
         // LineList 是第四种发射模式（原生 1px 线图元），与 CharQuad 一样由
         // `definition.mesh_shader_mode` 显式指定（VertexPaletteLines 领域契约携带），
         // 不依赖 primitive_type 推断。覆盖 linelist_128.mesh 与 line_list_body.glsl。
         { mtl::MaterialDomain::VertexPaletteLines, "vertex-palette-lines-list",
           mtl::ShaderProgramPurpose::ForwardColor,
           mtl::PassProfileID::ForwardUnlit, true, false,
-          render::PrimitiveType::Lines, false },
+          ::hgl::render::PrimitiveType::Lines, false },
         { mtl::MaterialDomain::DebugAttribute, "debug-cull-identity",
           mtl::ShaderProgramPurpose::ForwardColor,
           mtl::PassProfileID::ForwardUnlit, true, false,
-          render::PrimitiveType::Triangles, false, nullptr, true },
+          ::hgl::render::PrimitiveType::Triangles, false, nullptr, true },
         // DebugView 的调色板身份通道：与上一条同形状（直发 `tri_192.mesh`），
         // 只把宏换掉，专门锁住「非 Meshlet 几何 × 调试宏」这条生产可达但从前
         // 从未编译过的组合。MeshletID 与 GeometryID 在 mesh 侧走不同的 `#if`
@@ -1951,11 +1951,11 @@ namespace gate
         { mtl::MaterialDomain::DebugAttribute, "debug-meshlet-id-direct",
           mtl::ShaderProgramPurpose::ForwardColor,
           mtl::PassProfileID::ForwardUnlit, true, false,
-          render::PrimitiveType::Triangles, false, nullptr, false, "HGL_DEBUG_VIEW_MESHLET" },
+          ::hgl::render::PrimitiveType::Triangles, false, nullptr, false, "HGL_DEBUG_VIEW_MESHLET" },
         { mtl::MaterialDomain::DebugAttribute, "debug-geometry-id-direct",
           mtl::ShaderProgramPurpose::ForwardColor,
           mtl::PassProfileID::ForwardUnlit, true, false,
-          render::PrimitiveType::Triangles, false, nullptr, false, "HGL_DEBUG_VIEW_GEOMETRY_ID" },
+          ::hgl::render::PrimitiveType::Triangles, false, nullptr, false, "HGL_DEBUG_VIEW_GEOMETRY_ID" },
     };
 
     /// 采样器预设表是进程级单例，`BuildSamplerMacros` 靠它把 `Trilinear`
@@ -2350,7 +2350,7 @@ namespace gate
              && canonical.input == mtl::VertexInputMode::Vec2Position)
                 position_format = VF_V2F;
         }
-        if (!geometry.Add(render::VertexSemantic::Position, position_format, 0, 0))
+        if (!geometry.Add(::hgl::render::VertexSemantic::Position, position_format, 0, 0))
         {
             diagnostic = "geometry.Add(Position) failed";
             return false;
@@ -2371,19 +2371,19 @@ namespace gate
 
             struct SemanticFormat
             {
-                render::VertexSemantic semantic;
+                ::hgl::render::VertexSemantic semantic;
                 VkFormat format;
             };
             static const SemanticFormat kExtraSemantics[] =
             {
-                { render::VertexSemantic::TexCoord,    VF_V2F },
-                { render::VertexSemantic::Normal,      VF_V3F },
-                { render::VertexSemantic::Tangent,     VF_V3F },
-                { render::VertexSemantic::Bitangent,   VF_V3F },
-                { render::VertexSemantic::Color,       VF_V4F },
-                { render::VertexSemantic::TransformID, VF_V1U },
-                { render::VertexSemantic::Size,        VF_V1F },
-                { render::VertexSemantic::Luminance,   VF_V1F },
+                { ::hgl::render::VertexSemantic::TexCoord,    VF_V2F },
+                { ::hgl::render::VertexSemantic::Normal,      VF_V3F },
+                { ::hgl::render::VertexSemantic::Tangent,     VF_V3F },
+                { ::hgl::render::VertexSemantic::Bitangent,   VF_V3F },
+                { ::hgl::render::VertexSemantic::Color,       VF_V4F },
+                { ::hgl::render::VertexSemantic::TransformID, VF_V1U },
+                { ::hgl::render::VertexSemantic::Size,        VF_V1F },
+                { ::hgl::render::VertexSemantic::Luminance,   VF_V1F },
             };
 
             for (const SemanticFormat &entry : kExtraSemantics)
@@ -2407,7 +2407,7 @@ namespace gate
                 // 不是 RGBA 颜色。判据取自合成后的 varyings（契约驱动），不按领域名，
                 // 否则新增同类领域时这里会静默沿用 RGBA 格式。
                 const VkFormat format =
-                    entry.semantic == render::VertexSemantic::Color
+                    entry.semantic == ::hgl::render::VertexSemantic::Color
                      && definition.vertex_varying.emit_vertex_color_from_palette
                         ? VK_FORMAT_R8_UINT
                         : entry.format;
@@ -2472,7 +2472,7 @@ namespace gate
         const char *label;
         mtl::MaterialDomain domain;
         const scene::GeometryVertexFormat *geometry;
-        render::PrimitiveType primitive_type = render::PrimitiveType::Triangles;
+        ::hgl::render::PrimitiveType primitive_type = ::hgl::render::PrimitiveType::Triangles;
     };
 
     static const CacheIdentityEmitShape kCacheIdentityEmitShapes[] =
@@ -2482,9 +2482,9 @@ namespace gate
         { "cache-lit-abi-std", mtl::MaterialDomain::StandardOpaque, &kCacheIdentityLitGeometryStandard },
         { "cache-color",       mtl::MaterialDomain::VertexColor,    &kCacheIdentityColorGeometry },
         { "load-geometry-wire", mtl::MaterialDomain::UnlitSolid,
-          &kCacheIdentityPureColorGeometry, render::PrimitiveType::Lines },
+          &kCacheIdentityPureColorGeometry, ::hgl::render::PrimitiveType::Lines },
         { "plane-grid-luminance-wire", mtl::MaterialDomain::VertexLuminance,
-          &kCacheIdentityLuminanceGeometry, render::PrimitiveType::Lines },
+          &kCacheIdentityLuminanceGeometry, ::hgl::render::PrimitiveType::Lines },
     };
 
     /// 网格主着色器文本必须是「纯 GLSL」。
@@ -2526,7 +2526,7 @@ namespace gate
         int &covered,
         int &missing)
     {
-        const mtl::ShaderCreateInfo *mesh = ctx.GetStageShader(render::ShaderStage::Mesh);
+        const mtl::ShaderCreateInfo *mesh = ctx.GetStageShader(::hgl::render::ShaderStage::Mesh);
         if (!mesh)
         {
             std::fprintf(stdout, "[emit-fixed-mesh] %s: no mesh stage\n", label);

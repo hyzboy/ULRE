@@ -102,8 +102,8 @@ namespace
     scene::GeometryVertexFormat CreateVertexLuminance3DGeometryVertexFormat()
     {
         scene::GeometryVertexFormat gvf{
-            {render::VertexSemantic::Position,  VF_V3F},
-            {render::VertexSemantic::Luminance, VF_V1UN8},
+            {::hgl::render::VertexSemantic::Position,  VF_V3F},
+            {::hgl::render::VertexSemantic::Luminance, VF_V1UN8},
         };
         return gvf;
     }
@@ -349,8 +349,8 @@ private:
 
         scene::GeometryCreater gc(device, CreateVertexLuminance3DGeometryVertexFormat(), buffer_manager);
         gc.Init("EnvSunPicker.SunRay", 6);
-        if (!gc.WriteVertexAttribBuffer(render::VAN::Position, VF_V3F, g_line_positions) ||
-            !gc.WriteVertexAttribBuffer(render::VAN::Luminance, VF_V1UN8, g_line_luminance))
+        if (!gc.WriteVertexAttribBuffer(::hgl::render::VAN::Position, VF_V3F, g_line_positions) ||
+            !gc.WriteVertexAttribBuffer(::hgl::render::VAN::Luminance, VF_V1UN8, g_line_luminance))
             return false;
 
         geom_line = gc.Create();
@@ -360,10 +360,10 @@ private:
         if (!geom_line)
             return false;
 
-        line_asset = scene::PrimitiveAsset(geom_line, &line_recipe, render::PrimitiveType::Lines);
+        line_asset = scene::PrimitiveAsset(geom_line, &line_recipe, ::hgl::render::PrimitiveType::Lines);
 
         auto *line_entity = ecs_context->CreateEntity<ecs::Entity>("SunRay");
-        line_vab = geom_line->GetVertexAttribBuffer(render::VAN::Position);
+        line_vab = geom_line->GetVertexAttribBuffer(::hgl::render::VAN::Position);
 
         auto transform = ecs_context->Spatial().GetTransform(
             ecs_context->Spatial().CreateTransform(line_entity->GetEntityID(), ecs::Mobility::Static));
@@ -435,7 +435,7 @@ private:
     void PickSunAtMouse()
     {
         const ::hgl::graph::CameraInfo *ci = ecs_context ? ecs_context->ResolveActiveCameraInfo() : nullptr;
-        const render::ViewportInfo *vi = GetViewportInfo();
+        const ::hgl::render::ViewportInfo *vi = GetViewportInfo();
         const math::Vector2i *mouse = GetMouseCoord();
         if (!ci || !vi || !mouse || !asset)
             return;

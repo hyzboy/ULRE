@@ -63,7 +63,7 @@ namespace hgl::mtl
         bool IsValid() const noexcept
         {
             return program_key != 0
-                && compute_stage.stage == render::ShaderStage::Compute
+                && compute_stage.stage == ::hgl::render::ShaderStage::Compute
                 && push_constant_size <= 128;   // Vulkan spec 保证的 maxPushConstantsSize 下限
         }
     };

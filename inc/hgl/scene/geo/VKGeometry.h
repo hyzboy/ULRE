@@ -244,12 +244,12 @@ public:
             const   VkDeviceSize    GetVertexCount  ()const;
 
             const   uint32_t        GetVertexAttribBufferCount     ()const;
-            const   int             GetVertexAttribBufferIndex     (const render::VertexSemantic semantic)const;
+            const   int             GetVertexAttribBufferIndex     (const ::hgl::render::VertexSemantic semantic)const;
 
             ::hgl::render::vulkan::VertexAttribBuffer *           GetVertexAttribBuffer          (const int)const;
-            ::hgl::render::vulkan::VertexAttribBuffer *           GetVertexAttribBuffer          (const render::VertexSemantic semantic)const;
+            ::hgl::render::vulkan::VertexAttribBuffer *           GetVertexAttribBuffer          (const ::hgl::render::VertexSemantic semantic)const;
             VkBuffer        GetVkBuffer     (const int index)const;
-            VkBuffer        GetVkBuffer     (const render::VertexSemantic semantic)const;
+            VkBuffer        GetVkBuffer     (const ::hgl::render::VertexSemantic semantic)const;
 
     const   int32_t         GetVertexOffset ()const;                        ///<取得顶点偏移(注意是顶点不是字节)
 

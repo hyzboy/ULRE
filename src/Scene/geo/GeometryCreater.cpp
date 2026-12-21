@@ -132,7 +132,7 @@ bool GeometryCreater::Init(const AnsiString &pname,const uint32_t vertex_count,c
     return(true);
 }
 
-const int GeometryCreater::InitVertexAttribBuffer(const render::VertexSemantic semantic,const VkFormat format,const void *data)
+const int GeometryCreater::InitVertexAttribBuffer(const ::hgl::render::VertexSemantic semantic,const VkFormat format,const void *data)
 {
     if(!geometry_data)return(-1);
 
@@ -152,7 +152,7 @@ const int GeometryCreater::InitVertexAttribBuffer(const render::VertexSemantic s
 
     if(!vab)
     {
-        AnsiString vab_name = geometry_name + ":" + render::GetVertexSemanticName(semantic);
+        AnsiString vab_name = geometry_name + ":" + ::hgl::render::GetVertexSemanticName(semantic);
         vab=geometry_data->InitVertexAttribBuffer(vab_index,data,vab_name);
 
         if(!vab)
@@ -162,7 +162,7 @@ const int GeometryCreater::InitVertexAttribBuffer(const render::VertexSemantic s
     return(vab_index);
 }
 
-::hgl::render::vulkan::VertexAttribBuffer *GeometryCreater::GetVertexAttribBuffer(const render::VertexSemantic semantic,const VkFormat format)
+::hgl::render::vulkan::VertexAttribBuffer *GeometryCreater::GetVertexAttribBuffer(const ::hgl::render::VertexSemantic semantic,const VkFormat format)
 {
     const int vab_index=InitVertexAttribBuffer(semantic,format,nullptr);
 
@@ -171,7 +171,7 @@ const int GeometryCreater::InitVertexAttribBuffer(const render::VertexSemantic s
     return geometry_data->GetVertexAttribBuffer(vab_index);
 }
 
-bool GeometryCreater::WriteVertexAttribBuffer(const render::VertexSemantic semantic,const VkFormat format,const void *data)
+bool GeometryCreater::WriteVertexAttribBuffer(const ::hgl::render::VertexSemantic semantic,const VkFormat format,const void *data)
 {
     if(!geometry_data)return(false);
     if(!data)return(false);
@@ -179,7 +179,7 @@ bool GeometryCreater::WriteVertexAttribBuffer(const render::VertexSemantic seman
     if (InitVertexAttribBuffer(semantic,format,data) < 0)
         return false;
 
-    if (semantic == render::VertexSemantic::Position)
+    if (semantic == ::hgl::render::VertexSemantic::Position)
     {
         meshlet_positions.Clear();
         if (format == VK_FORMAT_R32G32B32_SFLOAT)
@@ -217,7 +217,7 @@ static void CaptureMeshletSources(GeometryData *geometry_data,
 {
     if (positions.GetCount() != static_cast<int>(vertex_count * 3u))
     {
-        ::hgl::render::vulkan::VertexAttribBuffer *position_vab = geometry_data->GetVertexAttribBuffer(render::VertexSemantic::Position);
+        ::hgl::render::vulkan::VertexAttribBuffer *position_vab = geometry_data->GetVertexAttribBuffer(::hgl::render::VertexSemantic::Position);
         void *mapped = position_vab ? position_vab->Map(geometry_data->GetVertexOffset(), vertex_count) : nullptr;
         if (mapped)
         {

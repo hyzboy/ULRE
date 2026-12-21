@@ -58,7 +58,7 @@ namespace hgl::scene
         // 需等 TransformAssignmentBuffer::SetCameraOffset 完整接入后再启用。
     }
 
-    void RefreshCameraInfo(::hgl::graph::CameraInfo *ci,const render::ViewportInfo *vi,const Camera *cam)
+    void RefreshCameraInfo(::hgl::graph::CameraInfo *ci,const ::hgl::render::ViewportInfo *vi,const Camera *cam)
     {
         if(!ci || !vi || !cam) return;
         if(cam->znear <= 0.0f) return;

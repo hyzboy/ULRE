@@ -19,7 +19,7 @@ namespace hgl::scene
     {
         UnorderedMap<AnsiString, ::hgl::render::vulkan::ShaderModule *> modules;
 
-        static AnsiString MakeNameKey(const render::ShaderStage stage, const AnsiString &name)
+        static AnsiString MakeNameKey(const ::hgl::render::ShaderStage stage, const AnsiString &name)
         {
             return AnsiString::numberOf(static_cast<uint32>(stage)) + AnsiString(":") + name;
         }
@@ -30,7 +30,7 @@ namespace hgl::scene
             return FindName(key.stage, key.ToString());
         }
 
-        ::hgl::render::vulkan::ShaderModule *FindName(const render::ShaderStage stage, const AnsiString &name) const
+        ::hgl::render::vulkan::ShaderModule *FindName(const ::hgl::render::ShaderStage stage, const AnsiString &name) const
         {
             ::hgl::render::vulkan::ShaderModule *module = nullptr;
             modules.Get(MakeNameKey(stage, name), module);
@@ -42,7 +42,7 @@ namespace hgl::scene
             return AddName(key.stage, key.ToString(), module);
         }
 
-        bool AddName(const render::ShaderStage stage, const AnsiString &name, ::hgl::render::vulkan::ShaderModule *module)
+        bool AddName(const ::hgl::render::ShaderStage stage, const AnsiString &name, ::hgl::render::vulkan::ShaderModule *module)
         {
             if (!module || name.IsEmpty())
                 return false;
@@ -50,7 +50,7 @@ namespace hgl::scene
             return modules.Add(MakeNameKey(stage, name), module);
         }
 
-        bool RemoveName(const render::ShaderStage stage, const AnsiString &name)
+        bool RemoveName(const ::hgl::render::ShaderStage stage, const AnsiString &name)
         {
             return modules.DeleteByKey(MakeNameKey(stage, name));
         }

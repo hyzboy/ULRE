@@ -432,7 +432,7 @@ namespace
             if (GraphicsContext *gc = world->Environment().GetGraphicsContext())
             {
                 if (auto *env = gc->GetEnvironmentManager())
-                    env->SetAmbientProvider(render::kEnvProfileDefault, "ambient_light_none");
+                    env->SetAmbientProvider(::hgl::render::kEnvProfileDefault, "ambient_light_none");
             }
         }
         const glm::mat4 projection = math::PerspectiveMatrixReversedZ(45.0f, 1.0f, 0.05f, 100.0f);

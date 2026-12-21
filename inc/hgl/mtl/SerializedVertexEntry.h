@@ -13,7 +13,7 @@ namespace hgl::mtl{
 struct SerializedVertexEntry
 {
     VkFormat        format;
-    render::VertexSemantic  semantic;
+    ::hgl::render::VertexSemantic  semantic;
 
     bool operator==(const SerializedVertexEntry &rhs) const noexcept
     {

@@ -481,13 +481,228 @@ set(ECS_RENDER_HEADERS
     "systems/tick/TransformSystem.h"
 )
 
+
+# Explicit Vulkan-dependent render partition; remaining render files are backend-neutral.
+set(ECS_RENDER_VULKAN_SOURCES
+    "components/CameraComponent.cpp"
+    "components/GPUModelRefComponent.cpp"
+    "components/GeometryData.cpp"
+    "components/MaterialData.cpp"
+    "components/ShadowProxy.cpp"
+    "components/SkeletonAnimationComponent.cpp"
+    "core/Context.cpp"
+    "core/ContextGPU.cpp"
+    "core/ContextRender.cpp"
+    "core/ContextSystems.cpp"
+    "core/DefaultSystems.cpp"
+    "core/FrameLaneWaitSet.cpp"
+    "core/render/MaterialBatch.cpp"
+    "core/render/PhaseGraph.cpp"
+    "core/render/PrimitiveRenderItem.cpp"
+    "core/render/RenderFrameCache.cpp"
+    "support/assembly/ModelAssemblyStage.cpp"
+    "support/assembly/StaticMeshModelInstance.cpp"
+    "support/cull/CPUCullReferenceSystem.cpp"
+    "support/cull/ClusterLodSelection.cpp"
+    "support/cull/ClusterSelectionSlot.cpp"
+    "support/cull/CullComputeUse.cpp"
+    "support/cull/GPUCullSystem.cpp"
+    "support/cull/PartHistoryVisibilityBuffer.cpp"
+    "support/curve/SceneCurveManager.cpp"
+    "support/curve/SceneCurveSystems.cpp"
+    "support/debug/DebugViewController.cpp"
+    "support/debug/DebugViewPass.cpp"
+    "support/debug/ProfOverlaySystem.cpp"
+    "support/debug/ViewModeSystem.cpp"
+    "support/dynamic/DynamicMeshRenderPipeline.cpp"
+    "support/dynamic/DynamicMeshRenderSystem.cpp"
+    "support/hierarchy2d/CullAndSort2DSystem.cpp"
+    "support/hierarchy2d/Sprite2DSyncSystem.cpp"
+    "support/impostor/ImpostorBillboardBatch.cpp"
+    "support/impostor/ImpostorComponentSystem.cpp"
+    "support/impostor/ImpostorLod.cpp"
+    "support/instance/InstanceRenderPipeline.cpp"
+    "support/instance/InstanceRenderSystem.cpp"
+    "support/instance/ModelBatchSystem.cpp"
+    "support/line/DebugLineShapeManager.cpp"
+    "support/line/DebugLineShapeSystems.cpp"
+    "support/line/LineBufferCommon.cpp"
+    "support/line/LineBuildSystem.cpp"
+    "support/line/LineCollectSystem.cpp"
+    "support/line/LineRenderPipeline.cpp"
+    "support/line/LineRenderSystem.cpp"
+    "support/line/SimpleLineBuildSystem.cpp"
+    "support/line/SimpleLineCollectSystem.cpp"
+    "support/line/SimpleLineRenderPipeline.cpp"
+    "support/line/SimpleLineRenderSystem.cpp"
+    "support/material/MaterialRuntimeTable.cpp"
+    "support/material/ModelTemplateBuilder.cpp"
+    "support/material/ModelTemplateMaterialTable.cpp"
+    "support/particle/ParticleRenderPipeline.cpp"
+    "support/particle/ParticleRenderSystem.cpp"
+    "support/pipeline/MaterialBatchPlanCache.cpp"
+    "support/pipeline/PipelineMaterialRenderer.cpp"
+    "support/pipeline/PrimitiveState.cpp"
+    "support/pipeline/RenderBatchPipeline.cpp"
+    "support/pipeline/RenderPipelineSystem.cpp"
+    "support/pipeline/RenderResource.cpp"
+    "support/pipeline/RenderableBuilder.cpp"
+    "support/pipeline/TemplateFactCache.cpp"
+    "support/primitive/PrimitiveBuildSystem.cpp"
+    "support/primitive/PrimitiveCullSystem.cpp"
+    "support/primitive/PrimitiveOverlayRenderSystem.cpp"
+    "support/primitive/PrimitiveRenderPipeline.cpp"
+    "support/primitive/PrimitiveRenderSystem.cpp"
+    "support/primitive/PrimitiveSortSystem.cpp"
+    "support/primitive/PrimitiveUI2DRenderSystem.cpp"
+    "support/render/FramePassScheduler.cpp"
+    "support/render/ShadowPassUse.cpp"
+    "support/render/WorldEntityRenderState.cpp"
+    "support/render/WorldGPUResources.cpp"
+    "support/render/WorldRenderData.cpp"
+    "support/render/WorldRenderEnvironment.cpp"
+    "support/render/WorldRenderPipelineRegistry.cpp"
+    "support/render/WorldRenderRunner.cpp"
+    "support/spline/SplineCollisionSystem.cpp"
+    "support/spline/SplineMeshRenderPipeline.cpp"
+    "support/spline/SplineMeshRenderSystem.cpp"
+    "support/storage/CameraInfoStorage.cpp"
+    "support/storage/CameraSlotGuard.cpp"
+    "support/storage/MainFrameTopologySnapshot.cpp"
+    "support/storage/PrimitiveTopologyLedger.cpp"
+    "support/text/TextBuildSystem.cpp"
+    "support/text/TextCollectSystem.cpp"
+    "support/text/TextOverlayRenderSystem.cpp"
+    "support/text/TextRenderPipeline.cpp"
+    "support/text/TextRenderSystem.cpp"
+    "support/text/TextSyncSystem.cpp"
+    "support/transform/TransformAssignmentBuffer.cpp"
+    "systems/render/buffer/RenderBufferUploadSystem.cpp"
+    "systems/render/buffer/RenderSceneUBOSystem.cpp"
+    "systems/render/buffer/ViewUBOCommitSystem.cpp"
+    "systems/render/collect/LineStatsSystem.cpp"
+    "systems/render/collect/RenderCollectInternal.cpp"
+    "systems/render/collect/RenderCollectSystem.cpp"
+    "systems/render/collect/RenderCollect_CacheReplay.cpp"
+    "systems/render/collect/RenderCollect_FactPublish.cpp"
+    "systems/render/collect/RenderCollect_Materialize.cpp"
+    "systems/render/collect/RenderCollect_PrimitiveNormalize.cpp"
+    "systems/render/collect/RenderCollect_Program.cpp"
+    "systems/render/collect/RenderCollect_TemplateCarrier.cpp"
+    "systems/render/collect/SimpleLineStatsSystem.cpp"
+    "systems/render/frame/RenderSystemCore.cpp"
+    "systems/render/frame/RenderTargetSystem.cpp"
+    "systems/render/frame/SwapchainNextImageSystem.cpp"
+    "systems/render/frame/SwapchainSubmitSystem.cpp"
+    "systems/render/light_shadow/ColorPaletteSystem.cpp"
+    "systems/render/light_shadow/EnvironmentSystem.cpp"
+    "systems/render/light_shadow/LightSystem.cpp"
+    "systems/render/light_shadow/MainLightShadowSystem.cpp"
+    "systems/render/streaming/GeometryStreamingSystem.cpp"
+    "systems/render/streaming/ModelStreamingSystem.cpp"
+    "systems/render/streaming/TextureStreamingSystem.cpp"
+    "systems/tick/CameraSystem.cpp"
+    "systems/tick/LineBoundsUpdateSystem.cpp"
+    "systems/tick/SimpleLineBoundsUpdateSystem.cpp"
+    "systems/tick/SkeletalAnimationSystem.cpp"
+    "systems/tick/Transform2DSystem.cpp"
+    "systems/tick/TransformSystem.cpp"
+)
+set(ECS_RENDER_VULKAN_HEADERS
+    "components/CameraComponent.h"
+    "components/GPUModelRefComponent.h"
+    "components/GeometryData.h"
+    "components/ImpostorComponent.h"
+    "components/ModelRefComponent.h"
+    "components/SkeletonAnimationComponent.h"
+    "components/TextComponent.h"
+    "core/Context.h"
+    "core/FrameLaneWaitSet.h"
+    "core/render/MaterialBatch.h"
+    "core/render/ModelTemplateRenderItem.h"
+    "core/render/PrimitiveRenderItem.h"
+    "core/render/RenderFrameCache.h"
+    "core/render/RenderItem.h"
+    "core/render/ShaderProgramPipelineKey.h"
+    "core/render/TargetPassRequest.h"
+    "support/assembly/ModelAssemblyStage.h"
+    "support/assembly/StaticMeshModelInstance.h"
+    "support/camera/CameraFraming.h"
+    "support/cull/CPUCullReferenceSystem.h"
+    "support/cull/ClusterCutProbe.h"
+    "support/cull/ClusterLodSelection.h"
+    "support/cull/ClusterSelectionSlot.h"
+    "support/cull/ClusterWorkItemGen.h"
+    "support/cull/CullComputeUse.h"
+    "support/cull/GPUCullSystem.h"
+    "support/cull/PartHistoryVisibilityBuffer.h"
+    "support/debug/DebugViewController.h"
+    "support/debug/DebugViewPass.h"
+    "support/debug/ViewModeSystem.h"
+    "support/dynamic/DynamicMeshRenderPipeline.h"
+    "support/dynamic/DynamicMeshRenderSystem.h"
+    "support/hierarchy2d/Sprite2DSyncSystem.h"
+    "support/impostor/ImpostorBillboardBatch.h"
+    "support/impostor/ImpostorComponentSystem.h"
+    "support/impostor/ImpostorLod.h"
+    "support/instance/InstanceRenderPipeline.h"
+    "support/instance/InstanceRenderSystem.h"
+    "support/instance/ModelBatchSystem.h"
+    "support/lifecycle/PipelineUseGate.h"
+    "support/line/LineRenderPipeline.h"
+    "support/line/SimpleLineRenderPipeline.h"
+    "support/material/MaterialAuthoringSideTable.h"
+    "support/material/MaterialRuntimePipelineTable.h"
+    "support/material/MaterialRuntimeTable.h"
+    "support/material/MaterializationEpochState.h"
+    "support/material/ModelTemplateBuilder.h"
+    "support/material/ModelTemplateMaterialTable.h"
+    "support/particle/ParticleRenderPipeline.h"
+    "support/particle/ParticleRenderSystem.h"
+    "support/pipeline/MaterialBatchPlanCache.h"
+    "support/pipeline/PipelineMaterialRenderer.h"
+    "support/pipeline/PrimitiveState.h"
+    "support/pipeline/RenderBatchPipeline.h"
+    "support/pipeline/RenderableBuilder.h"
+    "support/primitive/PrimitiveRenderPipeline.h"
+    "support/render/FramePassScheduler.h"
+    "support/render/RenderProfileRuntime.h"
+    "support/render/ShadowPassUse.h"
+    "support/render/WorldEntityRenderState.h"
+    "support/render/WorldGPUResources.h"
+    "support/render/WorldRenderData.h"
+    "support/render/WorldRenderEnvironment.h"
+    "support/render/WorldRenderRunner.h"
+    "support/storage/CameraInfoStorage.h"
+    "support/storage/CameraSlotGuard.h"
+    "support/storage/EntityRenderIDTable.h"
+    "support/storage/InstanceCustomDataRowTable.h"
+    "support/text/TextRenderPipeline.h"
+    "support/transform/TransformAssignmentBuffer.h"
+    "systems/render/RenderSystem.h"
+    "systems/render/collect/RenderCollectSystem.h"
+    "systems/render/frame/RenderSystemCore.h"
+    "systems/render/light_shadow/ColorPaletteSystem.h"
+    "systems/render/light_shadow/EnvironmentSystem.h"
+    "systems/render/light_shadow/LightSystem.h"
+    "systems/render/light_shadow/MainLightShadowSystem.h"
+    "systems/render/streaming/ModelStreamingSystem.h"
+    "systems/render/streaming/TextureStreamingSystem.h"
+    "systems/tick/CameraSystem.h"
+    "systems/tick/SkeletalAnimationSystem.h"
+    "systems/tick/TransformSystem.h"
+)
+
 # ── 按清单把 glob 结果分流（保持既有 IDE 分组/测试收集逻辑不变）──
 set(ECS_CORE_SOURCES_ABS)
 set(ECS_RENDER_SOURCES_ABS)
+set(ECS_RENDER_VULKAN_SOURCES_ABS)
 foreach(_f IN LISTS ECS_SOURCES)
     file(RELATIVE_PATH _rel "${CMAKE_CURRENT_SOURCE_DIR}" "${_f}")
     if(_rel IN_LIST ECS_CORE_SOURCES)
         list(APPEND ECS_CORE_SOURCES_ABS "${_f}")
+    elseif(_rel IN_LIST ECS_RENDER_VULKAN_SOURCES)
+        list(APPEND ECS_RENDER_VULKAN_SOURCES_ABS "${_f}")
     else()
         list(APPEND ECS_RENDER_SOURCES_ABS "${_f}")
     endif()
@@ -495,10 +710,13 @@ endforeach()
 
 set(ECS_CORE_HEADERS_ABS)
 set(ECS_RENDER_HEADERS_ABS)
+set(ECS_RENDER_VULKAN_HEADERS_ABS)
 foreach(_f IN LISTS ECS_HEADERS)
     file(RELATIVE_PATH _rel "${ECS_INCLUDE_PATH}" "${_f}")
     if(_rel IN_LIST ECS_CORE_HEADERS)
         list(APPEND ECS_CORE_HEADERS_ABS "${_f}")
+    elseif(_rel IN_LIST ECS_RENDER_VULKAN_HEADERS)
+        list(APPEND ECS_RENDER_VULKAN_HEADERS_ABS "${_f}")
     else()
         list(APPEND ECS_RENDER_HEADERS_ABS "${_f}")
     endif()
@@ -516,6 +734,17 @@ foreach(_rel IN LISTS ECS_CORE_HEADERS)
     endif()
 endforeach()
 
+foreach(_rel IN LISTS ECS_RENDER_VULKAN_SOURCES)
+    if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${_rel}")
+        message(FATAL_ERROR "ULRE.ECS: ECS_RENDER_VULKAN_SOURCES 登记的源文件不存在：${_rel}（改名后请同步清单）")
+    endif()
+endforeach()
+foreach(_rel IN LISTS ECS_RENDER_VULKAN_HEADERS)
+    if(NOT EXISTS "${ECS_INCLUDE_PATH}/${_rel}")
+        message(FATAL_ERROR "ULRE.ECS: ECS_RENDER_VULKAN_HEADERS 登记的头文件不存在：${_rel}（改名后请同步清单）")
+    endif()
+endforeach()
+
 list(LENGTH ECS_CORE_SOURCES _core_src_count)
 list(LENGTH ECS_CORE_SOURCES_ABS _core_src_found)
 if(NOT _core_src_count EQUAL _core_src_found)
@@ -529,7 +758,7 @@ endif()
 if(NOT ULRE_ENABLE_PROFILING)
     list(REMOVE_ITEM ECS_CORE_SOURCES_ABS
         "${CMAKE_CURRENT_SOURCE_DIR}/support/storage/FrameProfiler.cpp")
-    list(REMOVE_ITEM ECS_RENDER_SOURCES_ABS
+    list(REMOVE_ITEM ECS_RENDER_SOURCES_ABS ECS_RENDER_VULKAN_SOURCES_ABS
         "${CMAKE_CURRENT_SOURCE_DIR}/support/debug/ProfOverlaySystem.cpp")
 endif()
 
@@ -540,7 +769,7 @@ if(NOT ULRE_ENABLE_DEBUG_VIEW)
         "${CMAKE_CURRENT_SOURCE_DIR}/support/debug/DebugViewController.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/support/debug/DebugViewPass.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/support/debug/ViewModeSystem.cpp")
-    list(REMOVE_ITEM ECS_RENDER_SOURCES_ABS
+    list(REMOVE_ITEM ECS_RENDER_SOURCES_ABS ECS_RENDER_VULKAN_SOURCES_ABS
         "${CMAKE_CURRENT_SOURCE_DIR}/support/debug/DebugViewController.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/support/debug/DebugViewPass.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/support/debug/ViewModeSystem.cpp")
@@ -550,13 +779,17 @@ endif()
 add_cm_library(ULRE.ECS.Core "ULRE" ${ECS_INCLUDE_PATH}
     ${ECS_CORE_SOURCES_ABS} ${ECS_CORE_HEADERS_ABS})
 
-# Render：ECS 的图形集成侧（收集/批处理/管线/GPU 表/相机 GPU 行）。
+# Render：ECS 后端无关的渲染准备与描述数据。
 add_cm_library(ULRE.ECS.Render "ULRE" ${ECS_INCLUDE_PATH}
     ${ECS_RENDER_SOURCES_ABS} ${ECS_RENDER_HEADERS_ABS})
 
-# Umbrella：既有消费方（WorldAssembly、根聚合、测试）继续链接 ULRE.ECS。
+# Render.Vulkan：ECS 的 Vulkan 执行适配（收集/批处理/管线/GPU 表/相机 GPU 行）。
+add_cm_library(ULRE.ECS.Render.Vulkan "ULRE" ${ECS_INCLUDE_PATH}
+    ${ECS_RENDER_VULKAN_SOURCES_ABS} ${ECS_RENDER_VULKAN_HEADERS_ABS})
+
+# Transitional umbrella; removed after consumers migrate to the split targets.
 add_library(ULRE.ECS INTERFACE)
-target_link_libraries(ULRE.ECS INTERFACE ULRE.ECS.Core ULRE.ECS.Render)
+target_link_libraries(ULRE.ECS INTERFACE ULRE.ECS.Core ULRE.ECS.Render ULRE.ECS.Render.Vulkan)
 
 find_package(Jolt CONFIG REQUIRED)
 # CMCore 是 PUBLIC：Core 的公开头直接用 AnsiString/ValueArray，且实现用 hgl::logger。
@@ -566,23 +799,37 @@ target_link_libraries(ULRE.ECS.Core PUBLIC Jolt::Jolt CMCore CMMath ULRE.Debug)
 target_link_libraries(ULRE.ECS.Render
     PUBLIC
         ULRE.ECS.Core
-        ULRE.SceneGraph
+        ULRE.Scene.Core
+        ULRE.Scene.Assets
+        ULRE.Render.Contracts
+        ULRE.ShaderMaterialData
+        CMCore
+        CMMath
+        ULRE.Debug)
+
+target_link_libraries(ULRE.ECS.Render.Vulkan
+    PUBLIC
+        ULRE.ECS.Render
+        ULRE.ECS.Core
+        ULRE.Scene.Vulkan
         ULRE.Render.Vulkan
         ULRE.ShaderMaterialData)
 
 # 只在「强制打开」时下发；不下发时由 `inc/hgl/common/RenderOptions.h` §2 按 NDEBUG 决定（Debug 1 / Release 0）。
 # ⚠ 不要在这里下发 `=0`：那会压过台帐的 Debug 默认值，让 Debug 也丢掉校验面（2026-10-13 统一时删掉的分支）。
 if(ULRE_ECS_DEBUG_API)
-    target_compile_definitions(ULRE.ECS.Core   PUBLIC ULRE_ECS_DEBUG_API=1)
-    target_compile_definitions(ULRE.ECS.Render PUBLIC ULRE_ECS_DEBUG_API=1)
+    target_compile_definitions(ULRE.ECS.Core           PUBLIC ULRE_ECS_DEBUG_API=1)
+    target_compile_definitions(ULRE.ECS.Render         PUBLIC ULRE_ECS_DEBUG_API=1)
+    target_compile_definitions(ULRE.ECS.Render.Vulkan  PUBLIC ULRE_ECS_DEBUG_API=1)
 endif()
 
 # CPU 剔除参考台架（每 60 帧 GPU 读回对拍；读回 stall ⇒ 默认关，生产不付这笔钱）。
 # 台帐默认值见 `inc/hgl/common/RenderOptions.h` §2（`ULRE_ENABLE_CPU_CULL_PARITY_TEST`，默认 0）。
 # 判定一律写 `#if ULRE_ENABLE_CPU_CULL_PARITY_TEST` —— 禁 `defined()`（值为 0 时它同样为真）。
 if(ULRE_ENABLE_CPU_CULL_PARITY_TEST)
-    target_compile_definitions(ULRE.ECS.Core   PRIVATE ULRE_ENABLE_CPU_CULL_PARITY_TEST=1)
-    target_compile_definitions(ULRE.ECS.Render PRIVATE ULRE_ENABLE_CPU_CULL_PARITY_TEST=1)
+    target_compile_definitions(ULRE.ECS.Core          PRIVATE ULRE_ENABLE_CPU_CULL_PARITY_TEST=1)
+    target_compile_definitions(ULRE.ECS.Render        PRIVATE ULRE_ENABLE_CPU_CULL_PARITY_TEST=1)
+    target_compile_definitions(ULRE.ECS.Render.Vulkan PRIVATE ULRE_ENABLE_CPU_CULL_PARITY_TEST=1)
 endif()
 
 # ── ECS 测试可执行目标开关 ────────────────────────────────────────────────────

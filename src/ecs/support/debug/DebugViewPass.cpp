@@ -270,7 +270,7 @@ namespace hgl::ecs
                 return "batch_not_gpu_driven_or_pipeline";
             const mtl::MaterialRecipe *base=nullptr;
             const scene::GeometryVertexFormat *format=nullptr;
-            render::PrimitiveType primitive_type=render::PrimitiveType::Triangles;
+            ::hgl::render::PrimitiveType primitive_type=::hgl::render::PrimitiveType::Triangles;
             mtl::ResolvedMaterialRenderState base_state{};
             for(RenderItem *item:batch->items)
             {
@@ -278,7 +278,7 @@ namespace hgl::ecs
                 const MaterialRuntimeRow *row=primitive?primitive->GetMaterialRuntimeRow():nullptr;
                 const scene::GeometryVertexFormat *item_format=nullptr;
                 const ::hgl::render::vulkan::VertexAttribBuffer *color_vab=nullptr;
-                render::PrimitiveType item_type=render::PrimitiveType::Triangles;
+                ::hgl::render::PrimitiveType item_type=::hgl::render::PrimitiveType::Triangles;
                 bool item_type_valid=false;
                 const auto *template_item=dynamic_cast<const ModelTemplateRenderItem *>(item);
                 // ModelTemplateRenderItem 派生自 PrimitiveRenderItem：GPU 驱动批的
@@ -309,7 +309,7 @@ namespace hgl::ecs
                     // 载体组未登记顶点格式时（meshlet 实例化路径）回退实体几何资产。
                     if(!item_format) item_format=&asset_geometry->GetGeometryVertexFormat();
                     if(!item_type_valid) item_type=asset->GetPrimitiveType();
-                    color_vab=asset_geometry->GetVertexAttribBuffer(render::VertexSemantic::Color);
+                    color_vab=asset_geometry->GetVertexAttribBuffer(::hgl::render::VertexSemantic::Color);
                 }
                 if(!row) return "item_missing_material_runtime_row";
                 if(!item_format) return "item_missing_geometry_format";
@@ -329,9 +329,9 @@ namespace hgl::ecs
                    || (recipe.has_compile_defines && !recipe.compile_defines.empty())
                    || recipe.has_sampler_names || !mtl::IsDefault3DNodeConfig(recipe.vertex_node_config))
                     return "recipe_not_plain_surface";
-                if(!item_format->Find(render::VertexSemantic::Normal)
-                   || !item_format->Find(render::VertexSemantic::TexCoord)) return "vertex_format_missing_normal_uv";
-                const auto *color=item_format->Find(render::VertexSemantic::Color);
+                if(!item_format->Find(::hgl::render::VertexSemantic::Normal)
+                   || !item_format->Find(::hgl::render::VertexSemantic::TexCoord)) return "vertex_format_missing_normal_uv";
+                const auto *color=item_format->Find(::hgl::render::VertexSemantic::Color);
                 if(color)
                 {
                     if(color->format!=VF_V4F || color->vec_size!=4 || color->stride!=16
@@ -340,7 +340,7 @@ namespace hgl::ecs
                            || color_vab->GetStride()!=16)))
                         return "vertex_color_format_mismatch";
                 }
-                if(item_type!=render::PrimitiveType::Triangles)
+                if(item_type!=::hgl::render::PrimitiveType::Triangles)
                     return "non_triangle_primitive";
                 if(base && (primitive_type!=item_type || !SameVertexFormat(*format,*item_format)
                             || state.alpha_test!=base_state.alpha_test

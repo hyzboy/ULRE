@@ -50,7 +50,7 @@ namespace hgl::mtl
 
     struct ShaderStageBuildContext
     {
-        render::ShaderStage stage = render::ShaderStage::Mesh;
+        ::hgl::render::ShaderStage stage = ::hgl::render::ShaderStage::Mesh;
         uint64 definition_hash = 0;
         uint64 compile_inputs_hash = 0;
         uint64 compiler_hash = 0;

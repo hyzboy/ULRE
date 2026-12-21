@@ -341,7 +341,7 @@ private:
      */
     void RebuildRulerIfNeeded()
     {
-        const render::ViewportInfo *vp = GetViewportInfo();
+        const ::hgl::render::ViewportInfo *vp = GetViewportInfo();
 
         if (!vp)
             return;

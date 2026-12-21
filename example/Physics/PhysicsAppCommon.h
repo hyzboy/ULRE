@@ -111,7 +111,7 @@ namespace hgl::example
         bool InitGeometries();
         scene::PrimitiveAsset *PushAsset(scene::Geometry *geo,
                                          const ::hgl::mtl::MaterialRecipe &recipe,
-                                         render::PrimitiveType type);
+                                         ::hgl::render::PrimitiveType type);
         void Shutdown();
 
         WorkObject *app_ = nullptr;
@@ -201,8 +201,8 @@ namespace hgl::example
         // 借用设备级共享顶点池：由 GeometryManager 在几何资产清理之后统一销毁。
         pool_ = geometry_manager->CreateGeometryBufferPool(
             {
-                {render::VertexSemantic::Position, VF_V3F},
-                {render::VertexSemantic::Normal,   VF_V3F},
+                {::hgl::render::VertexSemantic::Position, VF_V3F},
+                {::hgl::render::VertexSemantic::Normal,   VF_V3F},
             });
         if(pool_ == nullptr || !pool_->Init(HGL_SIZE_1MB, HGL_SIZE_1MB, ::hgl::render::vulkan::IndexType::U32))
         {
@@ -227,7 +227,7 @@ namespace hgl::example
 
         // 线框盒：独立纯色顶点布局（仅 Position）⇒ format_override
         const scene::GeometryVertexFormat bbox_format{
-            {render::VertexSemantic::Position, VF_V3F},
+            {::hgl::render::VertexSemantic::Position, VF_V3F},
         };
         bbox_geo_ = app_->GetGeometry("geo:builtin:bounding_box", &bbox_format);
         if(bbox_geo_ == nullptr)
@@ -236,17 +236,17 @@ namespace hgl::example
             return false;
         }
 
-        cube_solid_    = PushAsset(cube_geo_,    solid_recipe_, render::PrimitiveType::Triangles);
-        capsule_solid_ = PushAsset(capsule_geo_, solid_recipe_, render::PrimitiveType::Triangles);
+        cube_solid_    = PushAsset(cube_geo_,    solid_recipe_, ::hgl::render::PrimitiveType::Triangles);
+        capsule_solid_ = PushAsset(capsule_geo_, solid_recipe_, ::hgl::render::PrimitiveType::Triangles);
         // 线框统一用包围盒几何：盒与胶囊都用 12 条棱示意，避免胶囊没有线框预设
-        cube_wire_     = PushAsset(bbox_geo_,    wire_recipe_,  render::PrimitiveType::Lines);
+        cube_wire_     = PushAsset(bbox_geo_,    wire_recipe_,  ::hgl::render::PrimitiveType::Lines);
         capsule_wire_  = cube_wire_;
         return cube_solid_ != nullptr && capsule_solid_ != nullptr && cube_wire_ != nullptr;
     }
 
     inline scene::PrimitiveAsset *PhysicsVisualKit::PushAsset(scene::Geometry *geo,
                                                               const ::hgl::mtl::MaterialRecipe &recipe,
-                                                              render::PrimitiveType type)
+                                                              ::hgl::render::PrimitiveType type)
     {
         assets_.emplace_back(geo, &recipe, type);
         scene::PrimitiveAsset *asset = &assets_.back();
@@ -417,7 +417,7 @@ namespace hgl::example
     {
         const math::Vector2i *mouse = app_->GetMouseCoord();
         const ::hgl::graph::CameraInfo *ci = ctx_->ResolveActiveCameraInfo();
-        const render::ViewportInfo *vi = app_->GetViewportInfo();
+        const ::hgl::render::ViewportInfo *vi = app_->GetViewportInfo();
         if(mouse == nullptr || ci == nullptr || vi == nullptr)
         {
             return false;

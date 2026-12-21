@@ -50,8 +50,8 @@ namespace hgl::ecs
         scene::GeometryVertexFormat MakeRectVertexFormat()
         {
             scene::GeometryVertexFormat gvf{
-                {render::VertexSemantic::Position, VF_V2F},
-                {render::VertexSemantic::TexCoord, VF_V2F},
+                {::hgl::render::VertexSemantic::Position, VF_V2F},
+                {::hgl::render::VertexSemantic::TexCoord, VF_V2F},
             };
             return gvf;
         }
@@ -88,8 +88,8 @@ namespace hgl::ecs
 
         scene::GeometryCreater gc(device, MakeRectVertexFormat(), buffer_manager);
         if (!gc.Init("Sprite2DRect", 6) ||
-            !gc.WriteVertexAttribBuffer(render::VAN::Position, VF_V2F, kRectPosition) ||
-            !gc.WriteVertexAttribBuffer(render::VAN::TexCoord, VF_V2F, kRectTexCoord))
+            !gc.WriteVertexAttribBuffer(::hgl::render::VAN::Position, VF_V2F, kRectPosition) ||
+            !gc.WriteVertexAttribBuffer(::hgl::render::VAN::TexCoord, VF_V2F, kRectTexCoord))
         {
             MLogWarningF(ECSSupport,"[Sprite2DSyncSystem] 单位矩形几何创建失败");
             return false;
@@ -105,7 +105,7 @@ namespace hgl::ecs
 
         // PrimitiveAsset 只存配方指针 ⇒ 快照进成员，保证指针比注册表条目更长寿
         recipe_copy = *recipe;
-        rect_asset = scene::PrimitiveAsset(geometry, &recipe_copy, render::PrimitiveType::Triangles);
+        rect_asset = scene::PrimitiveAsset(geometry, &recipe_copy, ::hgl::render::PrimitiveType::Triangles);
 
         resources_ready = true;
         return true;

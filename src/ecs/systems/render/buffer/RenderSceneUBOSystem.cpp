@@ -96,12 +96,12 @@ namespace hgl::ecs
         // BDA：viewport 数据自 S2 起经 global_addresses.addr_viewport 解引用（单份 buffer ⇒
         // 全帧槽同址），不再吃 Scene 集绑定 ⇒ 必须以带 SHADER_DEVICE_ADDRESS usage 的方式创建
         //（只有 CreateSSBO 带该 usage）。
-        auto *buf = bm->CreateSSBO("ViewportInfoUBO", ::hgl::render::vulkan::StructView<render::ViewportInfo>::GetSize());
+        auto *buf = bm->CreateSSBO("ViewportInfoUBO", ::hgl::render::vulkan::StructView<::hgl::render::ViewportInfo>::GetSize());
         if (!buf)
             return;
 
         buf->SetUpdateClass(::hgl::render::vulkan::BufferUpdateClass::CriticalPerFrame);
-        viewport_ubo = ::hgl::render::vulkan::StructView<render::ViewportInfo>::Create(buf, false);
+        viewport_ubo = ::hgl::render::vulkan::StructView<::hgl::render::ViewportInfo>::Create(buf, false);
         if (!viewport_ubo)
             return;
 
@@ -204,13 +204,13 @@ namespace hgl::ecs
         if (w == 0 || h == 0)
             return;
 
-        render::ViewportInfo vi{};
+        ::hgl::render::ViewportInfo vi{};
         vi.Set(w, h);
         viewport_ubo->Update(vi);    // 拷贝数据 + 置脏
         viewport_ubo->Commit();      // 标脏交 L2（上传/直写由 RenderBufferUploadSystem 统一处理）
     }
 
-    render::ViewportInfo *RenderSceneUBOSystem::GetViewportInfo()
+    ::hgl::render::ViewportInfo *RenderSceneUBOSystem::GetViewportInfo()
     {
         if (context)
         {

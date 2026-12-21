@@ -52,7 +52,7 @@ namespace hgl::mtl{
 struct MaterialBuildRequest
 {
     MaterialRecipe recipe;
-    render::PrimitiveType primitive_type = render::PrimitiveType::Triangles;
+    ::hgl::render::PrimitiveType primitive_type = ::hgl::render::PrimitiveType::Triangles;
     const scene::GeometryVertexFormat *geometry_vertex_format = nullptr;
     bool has_vertex_node_config_override = false;
     VertexShaderNodeConfig vertex_node_config_override;
@@ -114,7 +114,7 @@ MaterialVertexVaryingConfig ResolveMaterialVertexVaryingConfig(
     const mtl::MaterialCoverageContract &coverage) noexcept;
 
 uint64 HashMaterialProgramBuildContext(
-    render::PrimitiveType primitive_type,
+    ::hgl::render::PrimitiveType primitive_type,
     const scene::GeometryVertexFormat *geometry_vertex_format,
     const mtl::contract::PhysicalDeviceProfileLite *profile,
     const mtl::ShaderProgramPurpose purpose =
@@ -127,10 +127,10 @@ uint64 HashMaterialProgramBuildContext(
     // Task + Mesh 与 VertexPassthrough 使用不同拓扑与派发单位，必须隔离缓存键。
     bool use_meshlet_task_pipeline = false) noexcept;
 
-VkFormat ResolveMaterialVertexSemanticFormat(const scene::GeometryVertexFormat *gvf, render::VertexSemantic semantic, VkFormat fallback_format);
+VkFormat ResolveMaterialVertexSemanticFormat(const scene::GeometryVertexFormat *gvf, ::hgl::render::VertexSemantic semantic, VkFormat fallback_format);
 inline VkFormat ResolveMaterialPositionFormat(const scene::GeometryVertexFormat *gvf, VkFormat fallback_format)
 {
-    return ResolveMaterialVertexSemanticFormat(gvf, render::VertexSemantic::Position, fallback_format);
+    return ResolveMaterialVertexSemanticFormat(gvf, ::hgl::render::VertexSemantic::Position, fallback_format);
 }
 
 /**

@@ -38,7 +38,7 @@ namespace hgl::ecs
     private:
 
         // Viewport UBO — owned here, stable across swapchain resize.
-        ::hgl::render::vulkan::StructView<render::ViewportInfo> *viewport_ubo = nullptr;
+        ::hgl::render::vulkan::StructView<::hgl::render::ViewportInfo> *viewport_ubo = nullptr;
         uint32_t pending_viewport_width  = 0;
         uint32_t pending_viewport_height = 0;
         // resource_id → bindless descriptor index (1-based, 0 = not found).
@@ -52,7 +52,7 @@ namespace hgl::ecs
         RenderSceneUBOSystem(const std::string& name = "RenderSceneUBOSystem");
         ~RenderSceneUBOSystem() override;
 
-        render::ViewportInfo *GetViewportInfo();
+        ::hgl::render::ViewportInfo *GetViewportInfo();
         void SetViewportExtent(uint32_t w, uint32_t h);
 
         // ViewUBOCommitSystem 专用：pass 开始时无条件全量写入 viewport UBO

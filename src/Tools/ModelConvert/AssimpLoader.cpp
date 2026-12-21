@@ -294,7 +294,7 @@ void AssimpLoader::LoadMaterial()
             {
                 mtl->GetTexture((aiTextureType)tt,t,&filename,&tm,&uvindex,&blend,&op,wrap_mode);
 
-                ms->tex_list[tex_index].type=(render::TextureType)tt;
+                ms->tex_list[tex_index].type=(::hgl::render::TextureType)tt;
 
                 ms->uv_use.Add(uvindex);
 

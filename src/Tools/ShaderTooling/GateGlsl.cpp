@@ -746,7 +746,7 @@ void main()
 }
 )GLSL";
 
-        render::SPVData *spv = render::CompileShader(
+        ::hgl::render::SPVData *spv = ::hgl::render::CompileShader(
             static_cast<uint32_t>(VK_SHADER_STAGE_VERTEX_BIT), shader_source);
         if (!spv)
         {
@@ -756,13 +756,13 @@ void main()
 
         hgl::ValueArray<uint8_t> flat_storage;
         ShaderFlatView view{};
-        const bool reflected = render::ReflectSPVData(
+        const bool reflected = ::hgl::render::ReflectSPVData(
             spv,
             static_cast<uint32_t>(VK_SHADER_STAGE_VERTEX_BIT),
             "main",
             flat_storage,
             view);
-        render::FreeSPVData(spv);
+        ::hgl::render::FreeSPVData(spv);
 
         if (!reflected)
         {
@@ -844,7 +844,7 @@ void main()
 }
 )GLSL";
 
-        render::SPVData *spv = render::CompileShader(
+        ::hgl::render::SPVData *spv = ::hgl::render::CompileShader(
             static_cast<uint32_t>(VK_SHADER_STAGE_VERTEX_BIT), shader_source);
         if (!spv)
         {
@@ -855,13 +855,13 @@ void main()
 
         hgl::ValueArray<uint8_t> flat_storage;
         ShaderFlatView view{};
-        const bool reflected = render::ReflectSPVData(
+        const bool reflected = ::hgl::render::ReflectSPVData(
             spv,
             static_cast<uint32_t>(VK_SHADER_STAGE_VERTEX_BIT),
             "main",
             flat_storage,
             view);
-        render::FreeSPVData(spv);
+        ::hgl::render::FreeSPVData(spv);
         if (!reflected)
         {
             result.diagnostics.emplace_back(
@@ -1504,7 +1504,7 @@ void main()
 
                 hgl::ValueArray<uint8_t> flat_storage;
                 ShaderFlatView view{};
-                if (!render::ReflectSPVData(
+                if (!::hgl::render::ReflectSPVData(
                         si->GetSPVData(), si->GetSPVSize(), stage_bits[i],
                         "main", flat_storage, view)
                  || !reflection[i].Extract(view))

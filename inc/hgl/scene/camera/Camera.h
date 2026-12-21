@@ -62,5 +62,5 @@ namespace hgl::scene
      */
     void RefreshCameraInfoCamera(::hgl::graph::CameraInfo *,const Camera *);
 
-    void RefreshCameraInfo(::hgl::graph::CameraInfo *,const render::ViewportInfo *,const Camera *);
+    void RefreshCameraInfo(::hgl::graph::CameraInfo *,const ::hgl::render::ViewportInfo *,const Camera *);
 }//namespace hgl::scene

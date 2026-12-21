@@ -199,7 +199,7 @@ void TransformGizmoSystem::Update(float)
 
     // §3-⑥：只读意图 ⇒ 纯读口（不会认领 0 号槽 / 不会凭空生成 fallback 相机）
     const ::hgl::graph::CameraInfo *camera_info = context->ResolveActiveCameraInfo();
-    const render::ViewportInfo *viewport_info = camera_system->GetViewportInfo();
+    const ::hgl::render::ViewportInfo *viewport_info = camera_system->GetViewportInfo();
     if (!camera_info || !viewport_info)
         return;
 

@@ -103,7 +103,7 @@ void RotateGizmoMode::ApplyDrag(const GizmoFrameInput &input,
 {
     const math::Vector2i &mouse = input.mouse_coord;
     const ::hgl::graph::CameraInfo    *cam   = input.camera_info;
-    const render::ViewportInfo  *vp    = input.viewport_info;
+    const ::hgl::render::ViewportInfo  *vp    = input.viewport_info;
     if (!root_transform.IsValid() || !drag.active)
         return;
 

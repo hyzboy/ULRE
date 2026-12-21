@@ -77,15 +77,15 @@ namespace
         const float normals[18] = { 1,0,0, 1,0,0, 1,0,0, 1,0,0, 1,0,0, 1,0,0 };
         const float uvs[12] = { 0,1, 1,1, 1,0, 0,1, 1,0, 0,0 };
         const GeometryVertexFormat format{
-            {render::VertexSemantic::Position, VF_V3F},
-            {render::VertexSemantic::Normal,   VF_V3F},
-            {render::VertexSemantic::TexCoord, VF_V2F},
+            {::hgl::render::VertexSemantic::Position, VF_V3F},
+            {::hgl::render::VertexSemantic::Normal,   VF_V3F},
+            {::hgl::render::VertexSemantic::TexCoord, VF_V2F},
         };
         GeometryCreater creater(device, format, buffer_manager);
         if (!creater.Init(AnsiString(name), 6u)
-         || !creater.WriteVertexAttribBuffer(render::VertexSemantic::Position, VF_V3F, positions)
-         || !creater.WriteVertexAttribBuffer(render::VertexSemantic::Normal, VF_V3F, normals)
-         || !creater.WriteVertexAttribBuffer(render::VertexSemantic::TexCoord, VF_V2F, uvs))
+         || !creater.WriteVertexAttribBuffer(::hgl::render::VertexSemantic::Position, VF_V3F, positions)
+         || !creater.WriteVertexAttribBuffer(::hgl::render::VertexSemantic::Normal, VF_V3F, normals)
+         || !creater.WriteVertexAttribBuffer(::hgl::render::VertexSemantic::TexCoord, VF_V2F, uvs))
             return nullptr;
         Geometry *geometry = creater.Create();
         return geometry ? registry->AdoptRuntimeGeometry(
@@ -884,7 +884,7 @@ int main()
             ok = Check(pbr_accessor && pbr_accessor.Write(pbr), "material row write") && ok;
 
             Entity *proto = world->CreateEntity<Entity>("GpuBatchProto");
-            PrimitiveAsset asset(model_geo, &std_recipe, render::PrimitiveType::Triangles);
+            PrimitiveAsset asset(model_geo, &std_recipe, ::hgl::render::PrimitiveType::Triangles);
             ecs::GeometryData *gd = proto ? world->GetOrCreateGeometryData(proto) : nullptr;
             MaterialData *md = proto ? world->RenderData().GetOrCreateMaterialData(proto) : nullptr;
             ok = Check(proto && asset.IsValid() && gd && md, "prototype entity missing") && ok;
@@ -897,7 +897,7 @@ int main()
                            "prototype transform") && ok;
             }
             if (auto *env = graphics->GetEnvironmentManager())
-                env->SetAmbientProvider(render::kEnvProfileDefault, "ambient_light_none");
+                env->SetAmbientProvider(::hgl::render::kEnvProfileDefault, "ambient_light_none");
             const scene::LightRow *current = light->GetMainLight();
             scene::LightRow row = current ? *current : scene::LightRow{};
             row.flags |= scene::kLightFlagEnabled;
@@ -3756,7 +3756,7 @@ int main()
                         Entity *camera2_entity = world2->CreateEntity<Entity>("ImpostorGpuBatchCamera2");
                         CameraComponent *camera2 = camera2_entity ? world2->GetOrCreateCamera(camera2_entity) : nullptr;
                         Entity *proto2 = world2->CreateEntity<Entity>("GpuBatchProto2");
-                        PrimitiveAsset asset2(model_geo, &std_recipe, render::PrimitiveType::Triangles);
+                        PrimitiveAsset asset2(model_geo, &std_recipe, ::hgl::render::PrimitiveType::Triangles);
                         ecs::GeometryData *gd2 = proto2 ? world2->GetOrCreateGeometryData(proto2) : nullptr;
                         MaterialData *md2 = proto2 ? world2->RenderData().GetOrCreateMaterialData(proto2) : nullptr;
                         ok = Check(camera2 && proto2 && gd2 && md2, "second world fixture missing") && ok;

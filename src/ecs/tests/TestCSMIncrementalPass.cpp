@@ -6882,11 +6882,11 @@ int main(int argc, char** argv)
               "T1：profile 侧缺 ambient_env 段物化槽" },
 
             { "EnvironmentManager.h", OS_TEXT("inc/hgl/scene/module/EnvironmentManager.h"),
-              "uint64_t GetAmbientEnvAddress(render::EnvProfileID id);",
+              "uint64_t GetAmbientEnvAddress(::hgl::render::EnvProfileID id);",
               "T1：profile 侧缺取址 API（世界表的地址来源）" },
 
             { "EnvironmentManager.cpp", OS_TEXT("src/Scene/module/EnvironmentManager.cpp"),
-              "EnvironmentManager::GetAmbientEnvAddress(render::EnvProfileID id)",
+              "EnvironmentManager::GetAmbientEnvAddress(::hgl::render::EnvProfileID id)",
               "T1：取址实现丢失（懒物化 + 取址 fail-fast）" },
 
             { "EnvironmentManager.cpp", OS_TEXT("src/Scene/module/EnvironmentManager.cpp"),

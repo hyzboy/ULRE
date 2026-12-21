@@ -9,9 +9,9 @@ namespace hgl{namespace mtl{
 
 namespace
 {
-    void FreeSPVDataReleaser(render::SPVData *spv_data)
+    void FreeSPVDataReleaser(::hgl::render::SPVData *spv_data)
     {
-        render::FreeSPVData(spv_data);
+        ::hgl::render::FreeSPVData(spv_data);
     }
 }//namespace
 
@@ -49,11 +49,11 @@ bool ShaderCreateInfo::CompileToSPV()
     cached_spv_data.Clear();
     if(spv_data)
     {
-        render::FreeSPVData(spv_data);
+        ::hgl::render::FreeSPVData(spv_data);
         spv_data=nullptr;
     }
 
-    spv_data=render::CompileShader(uint32_t(shader_stage),final_shader.c_str());
+    spv_data=::hgl::render::CompileShader(uint32_t(shader_stage),final_shader.c_str());
 
     if(!spv_data)
         return(false);
@@ -66,11 +66,11 @@ bool ShaderCreateInfo::CompileToSPVWithDiagnostic(AnsiString &out_diagnostic)
     cached_spv_data.Clear();
     if(spv_data)
     {
-        render::FreeSPVData(spv_data);
+        ::hgl::render::FreeSPVData(spv_data);
         spv_data=nullptr;
     }
 
-    spv_data=render::CompileShader(uint32_t(shader_stage),final_shader.c_str(),&out_diagnostic);
+    spv_data=::hgl::render::CompileShader(uint32_t(shader_stage),final_shader.c_str(),&out_diagnostic);
 
     if(!spv_data)
         return(false);

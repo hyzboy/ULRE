@@ -38,13 +38,13 @@ namespace hgl::mtl{
 struct StageSPVCompilerInput
 {
     const char *debug_name = nullptr;
-    render::PrimitiveType primitive_type = render::PrimitiveType::Triangles;
+    ::hgl::render::PrimitiveType primitive_type = ::hgl::render::PrimitiveType::Triangles;
 };
 
 struct StageSPVCompileConfig
 {
-    render::PrimitiveType primitive_type = render::PrimitiveType::Triangles;
-    uint32_t shader_stage_flag_bits = uint32_t(render::ShaderStage::MeshFragment);
+    ::hgl::render::PrimitiveType primitive_type = ::hgl::render::PrimitiveType::Triangles;
+    uint32_t shader_stage_flag_bits = uint32_t(::hgl::render::ShaderStage::MeshFragment);
     // Per-material SSBO 单一声明（名称为 DefaultMaterialPrivateDataName）。
     // Material payloads are tracked with the material-specific enum, not the generic
     // runtime SSBO enum.

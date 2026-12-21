@@ -38,14 +38,14 @@ namespace hgl::ecs
 
     EnvironmentSystem::~EnvironmentSystem() = default;
 
-    render::EnvProfileID EnvironmentSystem::ResolveProfileID() const
+    ::hgl::render::EnvProfileID EnvironmentSystem::ResolveProfileID() const
     {
         // Env 随世界（C2）：profile 由**世界**持有（世界初始化时取本世界 RT 的 env_profile，
         // 也可由世界显式 SetEnvProfileID / CreateEnvProfile）——不再每次去问 RT。
         if (context)
             return context->Environment().GetEnvProfileID();
 
-        return render::kEnvProfileDefault;
+        return ::hgl::render::kEnvProfileDefault;
     }
 
     scene::EnvironmentManager *EnvironmentSystem::ResolveManager()
@@ -621,10 +621,10 @@ namespace hgl::ecs
             // 全天球只有位置（方向由片元侧从位置反推）。多声明/少声明属性都会让
             // 顶点输入布局与几何体不一致。
             scene::GeometryVertexFormat sky_format;
-            sky_format.Add(render::VertexSemantic::Position, VF_V3F);
+            sky_format.Add(::hgl::render::VertexSemantic::Position, VF_V3F);
 
             if (SkyModeGeometryHasUV(sky_config.mode))
-                sky_format.Add(render::VertexSemantic::TexCoord, VF_V2F);
+                sky_format.Add(::hgl::render::VertexSemantic::TexCoord, VF_V2F);
 
             auto *registry = gc->GetGeometryAssetRegistry();
             if (!registry)
@@ -676,7 +676,7 @@ namespace hgl::ecs
                                                  geometry_asset,
                                                  &sky_variant,
                                                  1,
-                                                 render::PrimitiveType::Triangles);
+                                                 ::hgl::render::PrimitiveType::Triangles);
 
             context->GetOrCreateGeometryData(sky_entity)->SetPrimitiveAsset(&sky_primitive);
             context->RenderData().GetOrCreateMaterialData(sky_entity);

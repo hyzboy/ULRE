@@ -529,7 +529,7 @@ namespace
         SinglePrimitiveTemplateKey triangle;
         triangle.geometry_id = 42u;
         SinglePrimitiveTemplateKey line = triangle;
-        line.primitive_type = render::PrimitiveType::Lines;
+        line.primitive_type = ::hgl::render::PrimitiveType::Lines;
         SinglePrimitiveTemplateKey other = triangle;
         other.geometry_id = 43u;
 

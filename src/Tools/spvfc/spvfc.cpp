@@ -307,7 +307,7 @@ static int process_file(const std::string &input,
     ci.spv_version    = opts.spv_ver;
 
     /* 3. Compile to SPIR-V */
-    render::SPVData *spv = core::CompileFromPath(stage, input.c_str(), &ci);
+    ::hgl::render::SPVData *spv = core::CompileFromPath(stage, input.c_str(), &ci);
     if (!spv || !spv->result) {
         fprintf(stderr, "[spvfc] Compile error in '%s':\n%s\n",
                 input.c_str(), (spv && spv->log) ? spv->log : "(no detail)");

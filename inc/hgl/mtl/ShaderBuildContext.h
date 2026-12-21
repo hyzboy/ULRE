@@ -29,7 +29,7 @@ namespace hgl::mtl
         {
         protected:
 
-            render::PrimitiveType primitive_type = render::PrimitiveType::Triangles;
+            ::hgl::render::PrimitiveType primitive_type = ::hgl::render::PrimitiveType::Triangles;
             uint32_t shader_stage_flag_bits = 0;
 
             /// 材质是否需要 per-instance 运行时数据行（`mtl_data_addrs` 行表 + 材质数据行）。
@@ -68,20 +68,20 @@ namespace hgl::mtl
 
         public:
 
-            const render::PrimitiveType GetPrimitiveType()const{return primitive_type;}
+            const ::hgl::render::PrimitiveType GetPrimitiveType()const{return primitive_type;}
 
             const   uint32      GetShaderStage  ()const{return shader_stage_flag_bits;}
 
-                    bool        has_shader      (const render::ShaderStage ss)const{return shader_stage_flag_bits&(uint32)ss;}
+                    bool        has_shader      (const ::hgl::render::ShaderStage ss)const{return shader_stage_flag_bits&(uint32)ss;}
 
-                    bool        has_mesh        ()const{return has_shader(render::ShaderStage::Mesh);}
+                    bool        has_mesh        ()const{return has_shader(::hgl::render::ShaderStage::Mesh);}
 
-                    bool        has_task        ()const{return has_shader(render::ShaderStage::Task);}
+                    bool        has_task        ()const{return has_shader(::hgl::render::ShaderStage::Task);}
 
-                    bool        has_fragment    ()const{return has_shader(render::ShaderStage::Fragment);}
+                    bool        has_fragment    ()const{return has_shader(::hgl::render::ShaderStage::Fragment);}
 
-            ShaderCreateInfo *         GetStageShader(const render::ShaderStage ss){return shader_map[ss];}
-            const ShaderCreateInfo *   GetStageShader(const render::ShaderStage ss)const{return shader_map[ss];}
+            ShaderCreateInfo *         GetStageShader(const ::hgl::render::ShaderStage ss){return shader_map[ss];}
+            const ShaderCreateInfo *   GetStageShader(const ::hgl::render::ShaderStage ss)const{return shader_map[ss];}
 
             const ShaderCreateInfoMap &GetShaderMap()const{return shader_map;}
 
@@ -135,15 +135,15 @@ namespace hgl::mtl
             }
         public:
 
-            ShaderBuildContext(const render::PrimitiveType primitive_type_value, const uint32_t shader_stage_bits)
+            ShaderBuildContext(const ::hgl::render::PrimitiveType primitive_type_value, const uint32_t shader_stage_bits)
                 : primitive_type(primitive_type_value), shader_stage_flag_bits(shader_stage_bits)
             {
                 if (has_task())
-                    shader_map.Create(render::ShaderStage::Task);
+                    shader_map.Create(::hgl::render::ShaderStage::Task);
                 if (has_mesh())
-                    shader_map.Create(render::ShaderStage::Mesh);
+                    shader_map.Create(::hgl::render::ShaderStage::Mesh);
                 if (has_fragment())
-                    shader_map.Create(render::ShaderStage::Fragment);
+                    shader_map.Create(::hgl::render::ShaderStage::Fragment);
             }
             ~ShaderBuildContext() = default;
 

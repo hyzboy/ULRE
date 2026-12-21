@@ -252,18 +252,18 @@ namespace
             return false;
 
         auto line_key = key;
-        line_key.primitive_type = render::PrimitiveType::Lines;
+        line_key.primitive_type = ::hgl::render::PrimitiveType::Lines;
         if (mat_table->FindSinglePrimitiveTemplate(line_key) != 0u)
             return false;
         binding.template_id = kTemplateID + 1u;
-        binding.groups[0].primitive_type = render::PrimitiveType::Lines;
+        binding.groups[0].primitive_type = ::hgl::render::PrimitiveType::Lines;
         if (!mat_table->RegisterBinding(binding))
             return false;
         mat_table->RegisterSinglePrimitiveTemplate(line_key, binding.template_id);
         if (mat_table->FindSinglePrimitiveTemplate(key) != kTemplateID
          || mat_table->FindSinglePrimitiveTemplate(line_key) != binding.template_id
-         || mat_table->FindBinding(kTemplateID)->groups[0].primitive_type != render::PrimitiveType::Triangles
-         || mat_table->FindBinding(binding.template_id)->groups[0].primitive_type != render::PrimitiveType::Lines)
+         || mat_table->FindBinding(kTemplateID)->groups[0].primitive_type != ::hgl::render::PrimitiveType::Triangles
+         || mat_table->FindBinding(binding.template_id)->groups[0].primitive_type != ::hgl::render::PrimitiveType::Lines)
             return false;
 
         // 注销绑定必须自动清除单图元缓存

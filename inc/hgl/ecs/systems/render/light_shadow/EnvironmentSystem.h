@@ -142,7 +142,7 @@ namespace hgl
             /// 不会让任何 profile 失效。
             scene::EnvironmentAssetRegistry environment_registry;
 
-            render::EnvProfileID ResolveProfileID() const;
+            ::hgl::render::EnvProfileID ResolveProfileID() const;
             scene::EnvironmentManager *ResolveManager();
             scene::GraphicsContext *ResolveGraphicsContext();
 

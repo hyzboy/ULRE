@@ -31,7 +31,7 @@ namespace hgl::ecs
             ValueArray<uint32_t> slot_meshlet_counts;
             bool casts_shadow = false;
             const scene::GeometryVertexFormat *vertex_format = nullptr;
-            render::PrimitiveType primitive_type = render::PrimitiveType::Triangles;
+            ::hgl::render::PrimitiveType primitive_type = ::hgl::render::PrimitiveType::Triangles;
         };
 
         struct PartBuildInfo

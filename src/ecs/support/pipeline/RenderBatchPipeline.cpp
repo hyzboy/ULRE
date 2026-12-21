@@ -1048,7 +1048,7 @@ namespace hgl::ecs
             // `MeshDispatchGroupSize()` 单一真源（CPU 的 ICB 组装同源 ⇒ 两条账不分叉）。
             // 同批同 shader ⇒ 档与组大小对整批所有桶同值。
             const bool batch_is_lines =
-                b->key.shader_program->GetPrimitiveType() == render::PrimitiveType::Lines;
+                b->key.shader_program->GetPrimitiveType() == ::hgl::render::PrimitiveType::Lines;
             const uint32_t topology = batch_is_lines
                 ? GPUCullSystem::kBatchTopologyLines
                 : GPUCullSystem::kBatchTopologyTriangles;

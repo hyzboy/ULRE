@@ -30,7 +30,7 @@ namespace hgl::ecs
         uint32_t geometry_id = 0;
         bool can_cast_shadow = true;
         bool is_opaque = true;
-        render::PrimitiveType primitive_type = render::PrimitiveType::Triangles;
+        ::hgl::render::PrimitiveType primitive_type = ::hgl::render::PrimitiveType::Triangles;
 
         bool operator==(const SinglePrimitiveTemplateKey &rhs) const
         {
@@ -73,7 +73,7 @@ namespace hgl::ecs
         ValueArray<uint32_t> slot_meshlet_counts; ///< 各 bucket_slot 几何体的 Meshlet 数量
         bool casts_shadow = true;           ///< 组内是否存在 CanCastShadow 部件
         const scene::GeometryVertexFormat *vertex_format = nullptr; ///< Borrowed from the retained geometry asset.
-        render::PrimitiveType primitive_type = render::PrimitiveType::Triangles;
+        ::hgl::render::PrimitiveType primitive_type = ::hgl::render::PrimitiveType::Triangles;
         uint32_t synced_material_id = uint32_t(-1); ///< 上次同步至 GPU 部件行的 material_id
         uint32_t synced_texture_id = uint32_t(-1);  ///< 上次同步至 GPU 部件行的 texture_id
 

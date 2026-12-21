@@ -342,7 +342,7 @@ namespace hgl::ecs
         {
             ::hgl::mtl::MaterialGeometryFacts facts{};
 
-            render::PrimitiveType primitive_type = render::PrimitiveType::Triangles;
+            ::hgl::render::PrimitiveType primitive_type = ::hgl::render::PrimitiveType::Triangles;
             const scene::GeometryVertexFormat *geometry_vertex_format = nullptr;
             GetPrimitiveProgramBuildInputs(primitive_comp, primitive_type,
                                            geometry_vertex_format);
@@ -352,9 +352,9 @@ namespace hgl::ecs
 
             facts.has_geometry_format = true;
             facts.has_vertex_normal =
-                geometry_vertex_format->Find(render::VertexSemantic::Normal) != nullptr;
+                geometry_vertex_format->Find(::hgl::render::VertexSemantic::Normal) != nullptr;
             facts.has_texture_coord =
-                geometry_vertex_format->Find(render::VertexSemantic::TexCoord) != nullptr;
+                geometry_vertex_format->Find(::hgl::render::VertexSemantic::TexCoord) != nullptr;
 
             return facts;
         }
@@ -661,7 +661,7 @@ namespace hgl::ecs
         MaterialRuntimeTable *runtime_table,
         MaterialRuntimeRowID row_id,
         bool shadow_pass,
-        render::PrimitiveType primitive_type,
+        ::hgl::render::PrimitiveType primitive_type,
         const scene::GeometryVertexFormat *vertex_format,
         bool use_meshlet_task_pipeline,
         const ::hgl::mtl::MaterialRecipe *recipe_override)
@@ -696,12 +696,12 @@ namespace hgl::ecs
             vertex_format
             && [&]()
             {
-                const auto *position = vertex_format->Find(render::VertexSemantic::Position);
+                const auto *position = vertex_format->Find(::hgl::render::VertexSemantic::Position);
                 return position && position->format == VK_FORMAT_R32G32B32_SFLOAT;
             }();
         const bool build_meshlet_task_pipeline =
             !shadow_pass
-            && primitive_type == render::PrimitiveType::Triangles
+            && primitive_type == ::hgl::render::PrimitiveType::Triangles
             && use_meshlet_task_pipeline
             && meshlet_position_supported;
         const auto build_hash = ::hgl::mtl::HashMaterialProgramBuildContext(
@@ -770,7 +770,7 @@ namespace hgl::ecs
             return false;
         MaterialRuntimeTable *runtime_table = GetRuntimeTable(world);
 
-        render::PrimitiveType primitive_type = render::PrimitiveType::Triangles;
+        ::hgl::render::PrimitiveType primitive_type = ::hgl::render::PrimitiveType::Triangles;
         const scene::GeometryVertexFormat *geometry_vertex_format = nullptr;
         GetPrimitiveProgramBuildInputs(primitive_comp, primitive_type,
                                        geometry_vertex_format);
@@ -1008,7 +1008,7 @@ namespace hgl::ecs
             return false;
         }
 
-        render::PrimitiveType primitive_type = render::PrimitiveType::Triangles;
+        ::hgl::render::PrimitiveType primitive_type = ::hgl::render::PrimitiveType::Triangles;
         const scene::GeometryVertexFormat *geometry_vertex_format = nullptr;
         GetPrimitiveProgramBuildInputs(primitive_comp, primitive_type,
                                        geometry_vertex_format);
@@ -1483,7 +1483,7 @@ namespace hgl::ecs
         ::hgl::render::vulkan::ShaderProgram *depth_shadow_program = nullptr;
         if(!shadow_pass)
         {
-            render::PrimitiveType primitive_type = render::PrimitiveType::Triangles;
+            ::hgl::render::PrimitiveType primitive_type = ::hgl::render::PrimitiveType::Triangles;
             const scene::GeometryVertexFormat *vertex_format = nullptr;
             GetPrimitiveProgramBuildInputs(
                 primitive_comp,primitive_type,vertex_format);

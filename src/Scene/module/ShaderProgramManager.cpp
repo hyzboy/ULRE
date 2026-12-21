@@ -125,7 +125,7 @@ namespace
             if (!sci_ptr)
                 return false;
 
-            const render::ShaderStage stage = sci_ptr->GetShaderStage();
+            const ::hgl::render::ShaderStage stage = sci_ptr->GetShaderStage();
             const ::hgl::render::vulkan::ShaderModule *module = nullptr;
             ::hgl::mtl::ShaderArtifactStore *artifact_store =
                 build_spec ? build_spec->GetArtifactStore() : nullptr;
@@ -134,9 +134,9 @@ namespace
             if (build_spec && build_spec->HasProgramLink())
             {
                 const auto &link = build_spec->GetProgramLink();
-                cache_key = stage == render::ShaderStage::Mesh
-                    ? &link.mesh_stage : stage == render::ShaderStage::Fragment
-                        ? &link.fragment_stage : stage == render::ShaderStage::Task
+                cache_key = stage == ::hgl::render::ShaderStage::Mesh
+                    ? &link.mesh_stage : stage == ::hgl::render::ShaderStage::Fragment
+                        ? &link.fragment_stage : stage == ::hgl::render::ShaderStage::Task
                             ? &link.task_stage : nullptr;
             }
 
@@ -534,7 +534,7 @@ const ::hgl::render::vulkan::ShaderModule *ShaderProgramManager::CreateShaderMod
 
             if(du)
             {
-                AnsiString shader_name = "Shader:" + sm_name + AnsiString(":") + render::GetShaderStageName((VkShaderStageFlagBits)sci->GetShaderStage());
+                AnsiString shader_name = "Shader:" + sm_name + AnsiString(":") + ::hgl::render::GetShaderStageName((VkShaderStageFlagBits)sci->GetShaderStage());
                 du->SetShaderModule(*sm, shader_name);
             }
         }
@@ -562,7 +562,7 @@ const ::hgl::render::vulkan::ShaderModule *ShaderProgramManager::CreateShaderMod
     if(sm_name.IsEmpty())return(nullptr);
     if(!spv_data||spv_size==0)return(nullptr);
 
-    ::hgl::render::vulkan::ShaderModule *sm = shader_module_cache.FindName(static_cast<render::ShaderStage>(stage), sm_name);
+    ::hgl::render::vulkan::ShaderModule *sm = shader_module_cache.FindName(static_cast<::hgl::render::ShaderStage>(stage), sm_name);
     if(sm)
         return sm;
 
@@ -571,7 +571,7 @@ const ::hgl::render::vulkan::ShaderModule *ShaderProgramManager::CreateShaderMod
     if(!sm)
         return(nullptr);
 
-    shader_module_cache.AddName(static_cast<render::ShaderStage>(stage), sm_name, sm);
+    shader_module_cache.AddName(static_cast<::hgl::render::ShaderStage>(stage), sm_name, sm);
 
     #ifdef _DEBUG
         {
@@ -579,7 +579,7 @@ const ::hgl::render::vulkan::ShaderModule *ShaderProgramManager::CreateShaderMod
 
             if(du)
             {
-                AnsiString shader_name = "Shader:" + sm_name + AnsiString(":") + render::GetShaderStageName(stage);
+                AnsiString shader_name = "Shader:" + sm_name + AnsiString(":") + ::hgl::render::GetShaderStageName(stage);
                 du->SetShaderModule(*sm, shader_name);
             }
         }
@@ -607,11 +607,11 @@ const ::hgl::render::vulkan::ShaderModule *ShaderProgramManager::CreateComputeSh
     if(shader_module_name.IsEmpty()||glsl_source.IsEmpty())
         return(nullptr);
 
-    if(::hgl::render::vulkan::ShaderModule *cached=shader_module_cache.FindName(render::ShaderStage::Compute,shader_module_name))
+    if(::hgl::render::vulkan::ShaderModule *cached=shader_module_cache.FindName(::hgl::render::ShaderStage::Compute,shader_module_name))
         return(cached);
 
 #if ULRE_ENABLE_SHADER_PROGRAM_BUILD
-    ::hgl::mtl::ShaderCreateInfo sci(render::ShaderStage::Compute);
+    ::hgl::mtl::ShaderCreateInfo sci(::hgl::render::ShaderStage::Compute);
 
     sci.SetFinalGLSL(glsl_source.c_str());
 
@@ -619,7 +619,7 @@ const ::hgl::render::vulkan::ShaderModule *ShaderProgramManager::CreateComputeSh
         return(nullptr);
 
     uint32_t reflected_push_constant_size = 0;
-    if(!render::GetSPVPushConstantEnd(
+    if(!::hgl::render::GetSPVPushConstantEnd(
             sci.GetSPVData(),
             sci.GetSPVSize(),
             VK_SHADER_STAGE_COMPUTE_BIT,
@@ -680,11 +680,11 @@ const ::hgl::render::vulkan::ShaderModule *ShaderProgramManager::CreateComputeSh
     // 且带 DESCRIPTOR_BUFFER 位（spec 要求同一 pipeline layout 内的 set layout「全带或全不带」，
     // VUID-VkPipelineLayoutCreateInfo-pSetLayouts-08008）。用户数据一律走 BDA
     //（push constant 下发设备地址 + buffer_reference），无 set 无 binding。
-    VkDescriptorSetLayout dsl[render::DESCRIPTOR_SET_TYPE_COUNT]={bindless_layout_};
+    VkDescriptorSetLayout dsl[::hgl::render::DESCRIPTOR_SET_TYPE_COUNT]={bindless_layout_};
 
     VkPipelineLayoutCreateInfo layout_ci{};
     layout_ci.sType        =VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-    layout_ci.setLayoutCount=render::DESCRIPTOR_SET_TYPE_COUNT;
+    layout_ci.setLayoutCount=::hgl::render::DESCRIPTOR_SET_TYPE_COUNT;
     layout_ci.pSetLayouts  =dsl;
 
     VkPushConstantRange pc_range{};
@@ -1164,7 +1164,7 @@ void ShaderProgramManager::DrainDeferredShaderPrograms()
     if(name.IsEmpty())
         return(nullptr);
 
-    if(::hgl::render::vulkan::ShaderModule *cached=shader_module_cache.FindName(render::ShaderStage::Compute,name))
+    if(::hgl::render::vulkan::ShaderModule *cached=shader_module_cache.FindName(::hgl::render::ShaderStage::Compute,name))
         return BuildComputePipeline(name,cached,push_constant_size);
 
     ::hgl::mtl::ShaderArtifactStore *store=GetRuntimeShaderArtifactStore();

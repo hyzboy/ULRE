@@ -39,7 +39,7 @@ namespace hgl::mtl
     // the provided scene roots and never selects a rendering policy.
     bool ResolveScenePassProfileRequest(
         PassProfileID profile_id,
-        render::ShaderStage stage,
+        ::hgl::render::ShaderStage stage,
         const ScenePassProfile &profile,
         PassProfileRequest &out_request,
         PassProfileValidationDiagnostic &out_diagnostic) noexcept;

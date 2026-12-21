@@ -67,7 +67,7 @@ namespace hgl::ecs
             ::hgl::render::vulkan::ShaderProgram *EnsureTemplateGroupProgram(
                 ECSContext *world, MaterialVariantTable *variant_table,
                 MaterialRuntimeTable *runtime_table, MaterialRuntimeRowID row_id,
-                bool shadow_pass, render::PrimitiveType primitive_type,
+                bool shadow_pass, ::hgl::render::PrimitiveType primitive_type,
                 const scene::GeometryVertexFormat *vertex_format,
                 bool use_meshlet_task_pipeline,
                 const ::hgl::mtl::MaterialRecipe *recipe_override = nullptr);
@@ -92,7 +92,7 @@ namespace hgl::ecs
 
             bool ClassifyDepthPrepassRole(
                 const ::hgl::mtl::MaterialRecipe &recipe,
-                render::PrimitiveType primitive_type,
+                ::hgl::render::PrimitiveType primitive_type,
                 MaterialDepthPrepassRole &role,
                 ::hgl::mtl::MaterialPipelineConfig &source_config);
 
@@ -107,7 +107,7 @@ namespace hgl::ecs
             ::hgl::render::vulkan::ShaderProgram *AcquireDepthPrepassProgram(
                 ECSContext *world,
                 const ::hgl::mtl::MaterialRecipe &recipe,
-                render::PrimitiveType primitive_type,
+                ::hgl::render::PrimitiveType primitive_type,
                 const scene::GeometryVertexFormat *vertex_format,
                 bool use_meshlet_task_pipeline);
             bool ProgramUsesMeshletTask(const ::hgl::render::vulkan::ShaderProgram *program);
@@ -115,7 +115,7 @@ namespace hgl::ecs
             /// program 构建与几何级错误判据共用的采集口径（无 asset ⇒ Triangles + 空格式）
             void GetPrimitiveProgramBuildInputs(
                 Entity *primitive_comp,
-                render::PrimitiveType &out_primitive_type,
+                ::hgl::render::PrimitiveType &out_primitive_type,
                 const scene::GeometryVertexFormat *&out_geometry_vertex_format);
 
             /// 优先保留组已有格式，否则按部件 geometry_id 查找；失败不修改输出。

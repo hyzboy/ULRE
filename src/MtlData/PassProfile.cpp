@@ -108,25 +108,25 @@ namespace hgl::mtl
         constexpr PassProfileDefinition Templates[] =
         {
             { PassProfileID::ForwardLitShadowedAO,
-              "forward_lit_shadowed_ao", render::ShaderStage::Fragment, 1,
+              "forward_lit_shadowed_ao", ::hgl::render::ShaderStage::Fragment, 1,
               ForwardLitSlots, uint32(sizeof(ForwardLitSlots) / sizeof(ForwardLitSlots[0])) },
             { PassProfileID::ForwardLitShadowedIdentityAO,
-              "forward_lit_shadowed_identity_ao", render::ShaderStage::Fragment, 1,
+              "forward_lit_shadowed_identity_ao", ::hgl::render::ShaderStage::Fragment, 1,
               ForwardLitSlots, uint32(sizeof(ForwardLitSlots) / sizeof(ForwardLitSlots[0])) },
             { PassProfileID::ForwardLitUnshadowedAO,
-              "forward_lit_unshadowed_ao", render::ShaderStage::Fragment, 1,
+              "forward_lit_unshadowed_ao", ::hgl::render::ShaderStage::Fragment, 1,
               ForwardLitUnshadowedSlots, uint32(sizeof(ForwardLitUnshadowedSlots) / sizeof(ForwardLitUnshadowedSlots[0])) },
             { PassProfileID::ForwardUnlit,
-              "forward_unlit", render::ShaderStage::Fragment, 1,
+              "forward_unlit", ::hgl::render::ShaderStage::Fragment, 1,
               ForwardUnlitSlots, uint32(sizeof(ForwardUnlitSlots) / sizeof(ForwardUnlitSlots[0])) },
             { PassProfileID::ShadowCasterOpaque,
-              "shadow_caster_opaque", render::ShaderStage::Fragment, 1,
+              "shadow_caster_opaque", ::hgl::render::ShaderStage::Fragment, 1,
               ShadowCasterOpaqueSlots, uint32(sizeof(ShadowCasterOpaqueSlots) / sizeof(ShadowCasterOpaqueSlots[0])) },
             { PassProfileID::ShadowCasterMasked,
-              "shadow_caster_masked", render::ShaderStage::Fragment, 1,
+              "shadow_caster_masked", ::hgl::render::ShaderStage::Fragment, 1,
               ShadowCasterMaskedSlots, uint32(sizeof(ShadowCasterMaskedSlots) / sizeof(ShadowCasterMaskedSlots[0])) },
             { PassProfileID::Sky,
-              "sky", render::ShaderStage::Fragment, 1,
+              "sky", ::hgl::render::ShaderStage::Fragment, 1,
               SkySlots, uint32(sizeof(SkySlots) / sizeof(SkySlots[0])) }
         };
 

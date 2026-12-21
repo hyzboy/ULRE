@@ -98,17 +98,17 @@ namespace hgl::ecs
                 bone_offset_out_address);
         }
 
-        void ECSContext::SetEnvProfileID(render::EnvProfileID id, bool take_ownership)
+        void ECSContext::SetEnvProfileID(::hgl::render::EnvProfileID id, bool take_ownership)
         {
             render_environment.SetEnvProfileID(id, take_ownership);
             SyncGPUResourceAddresses();
         }
 
-        render::EnvProfileID ECSContext::CreateEnvProfile(const AnsiString &name,
+        ::hgl::render::EnvProfileID ECSContext::CreateEnvProfile(const AnsiString &name,
                                                          const scene::EnvironmentInfo &init)
         {
-            const render::EnvProfileID id = render_environment.CreateEnvProfile(name, init);
-            if (id != render::kEnvProfileInvalid)
+            const ::hgl::render::EnvProfileID id = render_environment.CreateEnvProfile(name, init);
+            if (id != ::hgl::render::kEnvProfileInvalid)
                 SyncGPUResourceAddresses();
             return id;
         }

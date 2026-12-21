@@ -653,7 +653,7 @@ int main(int argc, char** argv)
         {
             ResolvedMaterial definition{};
             definition.vertex_semantic_requirements.Add(
-                MakeMaterialVertexSemanticRequirement(render::VertexSemantic::Normal));
+                MakeMaterialVertexSemanticRequirement(::hgl::render::VertexSemantic::Normal));
 
             MaterialGeometryFacts facts{};
             facts.has_geometry_format = false;
@@ -670,7 +670,7 @@ int main(int argc, char** argv)
         {
             ResolvedMaterial definition{};
             definition.vertex_semantic_requirements.Add(
-                MakeMaterialVertexSemanticRequirement(render::VertexSemantic::Normal));
+                MakeMaterialVertexSemanticRequirement(::hgl::render::VertexSemantic::Normal));
 
             if (!MaterialRequiresVertexNormal(definition))
             {
@@ -745,7 +745,7 @@ int main(int argc, char** argv)
         {
             ResolvedMaterial definition{};
             definition.vertex_semantic_requirements.Add(
-                MakeMaterialVertexSemanticRequirement(render::VertexSemantic::TexCoord));
+                MakeMaterialVertexSemanticRequirement(::hgl::render::VertexSemantic::TexCoord));
 
             if (!MaterialRequiresTextureCoordinate(definition))
             {
@@ -778,9 +778,9 @@ int main(int argc, char** argv)
         {
             ResolvedMaterial definition{};
             definition.vertex_semantic_requirements.Add(
-                MakeMaterialVertexSemanticRequirement(render::VertexSemantic::Normal));
+                MakeMaterialVertexSemanticRequirement(::hgl::render::VertexSemantic::Normal));
             definition.vertex_semantic_requirements.Add(
-                MakeMaterialVertexSemanticRequirement(render::VertexSemantic::TexCoord));
+                MakeMaterialVertexSemanticRequirement(::hgl::render::VertexSemantic::TexCoord));
 
             MaterialGeometryFacts facts{};
             facts.has_geometry_format = true;

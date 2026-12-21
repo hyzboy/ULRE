@@ -124,8 +124,8 @@ namespace hgl::ecs
             return false;
 
         static const scene::GeometryVertexFormat gvf{
-            {render::VertexSemantic::Position, VF_V3F},
-            {render::VertexSemantic::Color, VF_V4F},
+            {::hgl::render::VertexSemantic::Position, VF_V3F},
+            {::hgl::render::VertexSemantic::Color, VF_V4F},
         };
 
         ::hgl::mtl::MaterialRecipe recipe{};
@@ -145,7 +145,7 @@ namespace hgl::ecs
 
         ::hgl::mtl::MaterialBuildRequest request{};
         request.recipe = recipe;
-        request.primitive_type = render::PrimitiveType::Triangles;
+        request.primitive_type = ::hgl::render::PrimitiveType::Triangles;
         request.geometry_vertex_format = &gvf;
         request.shader_program_purpose = ::hgl::mtl::ShaderProgramPurpose::ForwardColor;
 

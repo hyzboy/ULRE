@@ -27,7 +27,7 @@ namespace hgl::ecs
         {
             if (camera.viewport_info)
             {
-                const render::ViewportInfo &vp = *camera.viewport_info;
+                const ::hgl::render::ViewportInfo &vp = *camera.viewport_info;
                 if (vp.canvas_resolution.x > 0u && vp.canvas_resolution.y > 0u)
                     return float(vp.canvas_resolution.x) / float(vp.canvas_resolution.y);
                 if (vp.viewport_resolution.x > 0u && vp.viewport_resolution.y > 0u)
@@ -66,7 +66,7 @@ namespace hgl::ecs
             if (camera.distance <= 0.0f || camera.fov <= 0.0f || camera.fov >= 180.0f)
                 return 0.0f;
 
-            const render::ViewportInfo *vp = camera.viewport_info;
+            const ::hgl::render::ViewportInfo *vp = camera.viewport_info;
             if (!vp || vp->viewport_resolution.y == 0u)
                 return 0.0f;
 

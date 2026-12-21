@@ -332,7 +332,7 @@ namespace hgl::ecs
         }
     }
 
-    void CameraSystem::SetViewportInfo(const render::ViewportInfo* vp)
+    void CameraSystem::SetViewportInfo(const ::hgl::render::ViewportInfo* vp)
     {
         uint new_w = vp ? vp->GetViewportWidth() : 0;
         uint new_h = vp ? vp->GetViewportHeight() : 0;

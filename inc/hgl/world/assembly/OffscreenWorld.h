@@ -57,7 +57,7 @@ namespace hgl::world
         Color4f clear_color{0,0,0,1};
 
         /// 环境 Profile：写入 RenderTargetDesc
-        render::EnvProfileID env_profile = render::kEnvProfileDefault;
+        ::hgl::render::EnvProfileID env_profile = ::hgl::render::kEnvProfileDefault;
 
         /// 仅深度附件（shadow map 等）：零颜色附件，深度渲染后处于可采样布局，
         /// 可直接 GetDepthTexture() 绑定采样

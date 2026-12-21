@@ -13,8 +13,8 @@ namespace hgl::scene::inline_geometry
         if(!pc->Init("Axis",6,0))   // 非索引几何：无 IBO（gl_VertexIndex 直通）
             return(nullptr);
 
-        auto vertex = pc->GetTypedArrayView<::hgl::render::vulkan::TypedArrayView3f>(render::VAN::Position);
-        auto color  = pc->GetTypedArrayView<::hgl::render::vulkan::TypedArrayView4f>(render::VAN::Color);
+        auto vertex = pc->GetTypedArrayView<::hgl::render::vulkan::TypedArrayView3f>(::hgl::render::VAN::Position);
+        auto color  = pc->GetTypedArrayView<::hgl::render::vulkan::TypedArrayView4f>(::hgl::render::VAN::Color);
 
         if(!vertex.IsValid()||!color.IsValid())
             return(nullptr);
@@ -51,14 +51,14 @@ namespace hgl::scene::inline_geometry
 
         pc->SetMeshletBuildEnabled(false);
 
-        if(!pc->WriteVertexAttribBuffer(render::VAN::Position,VF_V3F,points))
+        if(!pc->WriteVertexAttribBuffer(::hgl::render::VAN::Position,VF_V3F,points))
             return(nullptr);
 
         if(cci->color_type!=BoundingBoxCreateInfo::ColorType::NoColor)
         {
             RANGE_CHECK_RETURN_NULLPTR(cci->color_type);
 
-            auto color = pc->GetTypedArrayView<::hgl::render::vulkan::TypedArrayView4f>(render::VAN::Color);
+            auto color = pc->GetTypedArrayView<::hgl::render::vulkan::TypedArrayView4f>(::hgl::render::VAN::Color);
 
             if(color.IsValid())
             {
@@ -91,7 +91,7 @@ namespace hgl::scene::inline_geometry
             return(nullptr);
 
         {
-            auto vertex = pc->GetTypedArrayView<::hgl::render::vulkan::TypedArrayView2u8>(render::VAN::Position);  //顶点坐标使用 uint8
+            auto vertex = pc->GetTypedArrayView<::hgl::render::vulkan::TypedArrayView2u8>(::hgl::render::VAN::Position);  //顶点坐标使用 uint8
 
             if(!vertex.IsValid())
                 return(nullptr);

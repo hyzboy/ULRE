@@ -341,11 +341,11 @@ namespace hgl
             /// 本世界**生效**的 env profile：显式设置优先，否则取本世界 RT 的 env_profile，再退回
             /// 内置 default。世界表里的 `addr_ambient_env` / `addr_shadow` 按它解析。
             /// 选本世界的 env profile；`take_ownership=true` 表示"本世界创建的"（Shutdown 时归还）。
-            void SetEnvProfileID(render::EnvProfileID id, bool take_ownership = false);
+            void SetEnvProfileID(::hgl::render::EnvProfileID id, bool take_ownership = false);
 
             /// 建一个**本世界拥有**的 env profile 并立刻选用（Shutdown 时自动 `Release`）。
             /// 返回 `kEnvProfileInvalid` 表示管理不可用 / 创建失败。
-            render::EnvProfileID CreateEnvProfile(const AnsiString &name,
+            ::hgl::render::EnvProfileID CreateEnvProfile(const AnsiString &name,
                                                  const scene::EnvironmentInfo &init = {});
 
             /// 本世界生效 profile 的 **ambient provider 模块名**（`ambient_light_provider` 槽的

@@ -12,7 +12,7 @@
 
 namespace hgl::scene
 {
-    EnvironmentManager::Profile *EnvironmentManager::FindProfile(render::EnvProfileID id) const
+    EnvironmentManager::Profile *EnvironmentManager::FindProfile(::hgl::render::EnvProfileID id) const
     {
         for (const auto &sp : profiles)
             if (sp.valid() && sp->id == id)
@@ -118,7 +118,7 @@ namespace hgl::scene
 
     void EnvironmentManager::EnsureDefault()
     {
-        if (FindProfile(render::kEnvProfileDefault))
+        if (FindProfile(::hgl::render::kEnvProfileDefault))
             return;
 
         auto *gc = GetGraphicsContext();
@@ -129,7 +129,7 @@ namespace hgl::scene
             return;    // BufferManager 未就绪，推迟到下次访问
 
         auto p = hgl::SharedPtr<Profile>(new Profile());
-        p->id = render::kEnvProfileDefault;
+        p->id = ::hgl::render::kEnvProfileDefault;
         p->name = "default";
         // T6b：这里不再调 `sky.SetTime(10,0,0)` —— 天空已不含光源参数（光晕色也不再是字段，
         // shader 直接读主光色）；默认 profile 的天空数据（底色 / 光晕强度 / IBL 句柄）与旧值逐字段相同，
@@ -173,7 +173,7 @@ namespace hgl::scene
         }
     }
 
-    render::EnvProfileID EnvironmentManager::Create(const AnsiString &name, const EnvironmentInfo &init_info)
+    ::hgl::render::EnvProfileID EnvironmentManager::Create(const AnsiString &name, const EnvironmentInfo &init_info)
     {
         if (auto *exist = FindProfile(name))
             return exist->id;
@@ -186,19 +186,19 @@ namespace hgl::scene
         return p->id;
     }
 
-    render::EnvProfileID EnvironmentManager::Find(const AnsiString &name) const
+    ::hgl::render::EnvProfileID EnvironmentManager::Find(const AnsiString &name) const
     {
         auto *p = FindProfile(name);
-        return p ? p->id : render::kEnvProfileInvalid;
+        return p ? p->id : ::hgl::render::kEnvProfileInvalid;
     }
 
-    EnvironmentInfo *EnvironmentManager::Edit(render::EnvProfileID id)
+    EnvironmentInfo *EnvironmentManager::Edit(::hgl::render::EnvProfileID id)
     {
         auto *p = FindProfile(id);
         return p ? &p->cpu : nullptr;
     }
 
-    void EnvironmentManager::MarkDirty(render::EnvProfileID id)
+    void EnvironmentManager::MarkDirty(::hgl::render::EnvProfileID id)
     {
         auto *p = FindProfile(id);
         if (!p)
@@ -212,7 +212,7 @@ namespace hgl::scene
         // 影子数据不在本模块（T6b/P4：随世界，见 ECSContext::CommitShadowInfo）。
     }
 
-    bool EnvironmentManager::SetAmbientProvider(render::EnvProfileID id, const AnsiString &module_name)
+    bool EnvironmentManager::SetAmbientProvider(::hgl::render::EnvProfileID id, const AnsiString &module_name)
     {
         auto *p = FindProfile(id);
         if (!p)
@@ -234,24 +234,24 @@ namespace hgl::scene
         return true;
     }
 
-    const AnsiString &EnvironmentManager::GetAmbientProvider(render::EnvProfileID id) const
+    const AnsiString &EnvironmentManager::GetAmbientProvider(::hgl::render::EnvProfileID id) const
     {
         static const AnsiString empty;
 
         auto *p = FindProfile(id);
         if (!p)
-            p = FindProfile(render::kEnvProfileDefault);      // 无效句柄回退 default（与 Edit 同语义）
+            p = FindProfile(::hgl::render::kEnvProfileDefault);      // 无效句柄回退 default（与 Edit 同语义）
 
         return p ? p->ambient_module_name : empty;
     }
 
-    uint64_t EnvironmentManager::GetAmbientEnvAddress(render::EnvProfileID id)
+    uint64_t EnvironmentManager::GetAmbientEnvAddress(::hgl::render::EnvProfileID id)
     {
         EnsureDefault();
 
         Profile *p = FindProfile(id);
         if (!p)
-            p = FindProfile(render::kEnvProfileDefault);      // 无效句柄回退 default（与 Edit 同语义）
+            p = FindProfile(::hgl::render::kEnvProfileDefault);      // 无效句柄回退 default（与 Edit 同语义）
         if (!p || !MaterializeAmbientEnvUBO(p))
             return 0;
 
@@ -269,10 +269,10 @@ namespace hgl::scene
         return addr;
     }
 
-    void EnvironmentManager::Release(render::EnvProfileID id)
+    void EnvironmentManager::Release(::hgl::render::EnvProfileID id)
     {
         // 内置 default 可共享（任何世界都能用它），**不随任何世界销毁**；无效句柄 no-op。
-        if (id == render::kEnvProfileInvalid || id == render::kEnvProfileDefault)
+        if (id == ::hgl::render::kEnvProfileInvalid || id == ::hgl::render::kEnvProfileDefault)
             return;
 
         for (int i = 0; i < profiles.GetCount(); ++i)

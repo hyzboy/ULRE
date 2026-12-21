@@ -156,7 +156,7 @@ private:
     std::unique_ptr<hgl::world::OffscreenWorld> offscreen;
 
     RenderContext *render_context = nullptr;
-    render::EnvProfileID offscreen_env_profile = render::kEnvProfileDefault;
+    ::hgl::render::EnvProfileID offscreen_env_profile = ::hgl::render::kEnvProfileDefault;
 
     Geometry *geometry = nullptr;
     PrimitiveAsset sphere_asset;

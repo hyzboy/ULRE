@@ -2151,7 +2151,7 @@ namespace hgl::scene
             {
                 bindless_mgr->BindOffsetToCmd(cmd_buf,
                                               layout,
-                                              static_cast<uint32_t>(render::DescriptorSetType::Bindless),
+                                              static_cast<uint32_t>(::hgl::render::DescriptorSetType::Bindless),
                                               bindless_buffer_index,
                                               bind_point);
             }
@@ -2163,7 +2163,7 @@ namespace hgl::scene
             {
                 bindless_mgr->BindToCmd(cmd_buf,
                                         layout,
-                                        static_cast<uint32_t>(render::DescriptorSetType::Bindless),
+                                        static_cast<uint32_t>(::hgl::render::DescriptorSetType::Bindless),
                                         bind_point);
             }
         }

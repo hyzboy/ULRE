@@ -35,9 +35,9 @@ const uint32_t GeometryData::GetVertexAttribBufferCount()const
     return geometry_vertex_format.GetCount();
 }
 
-const int GeometryData::GetVertexAttribBufferIndex(const render::VertexSemantic semantic) const
+const int GeometryData::GetVertexAttribBufferIndex(const ::hgl::render::VertexSemantic semantic) const
 {
-    if(semantic==render::VertexSemantic::Unknown)
+    if(semantic==::hgl::render::VertexSemantic::Unknown)
         return -1;
 
     const uint32_t count=geometry_vertex_format.GetCount();
@@ -53,9 +53,9 @@ const int GeometryData::GetVertexAttribBufferIndex(const render::VertexSemantic 
     return -1;
 }
 
-int GeometryData::DeclareVertexAttribute(const render::VertexSemantic semantic,const VkFormat format,const uint8_t vec_size,const uint32_t stride)
+int GeometryData::DeclareVertexAttribute(const ::hgl::render::VertexSemantic semantic,const VkFormat format,const uint8_t vec_size,const uint32_t stride)
 {
-    if(semantic==render::VertexSemantic::Unknown||format==VK_FORMAT_UNDEFINED)
+    if(semantic==::hgl::render::VertexSemantic::Unknown||format==VK_FORMAT_UNDEFINED)
         return -1;
 
     const int exist_index=GetVertexAttribBufferIndex(semantic);
@@ -99,7 +99,7 @@ bool GeometryData::CreateAllVertexAttribBuffers(const AnsiString &geometry_name)
         if(!attribute)
             return false;
 
-        const char *semantic_name=render::GetVertexSemanticName(attribute->semantic);
+        const char *semantic_name=::hgl::render::GetVertexSemanticName(attribute->semantic);
         const AnsiString semantic_tag=semantic_name?semantic_name:"Unknown";
         AnsiString vab_name = geometry_name + ":" + semantic_tag;
         vab_list[i]=CreateVertexAttribBuffer(i,attribute->format,nullptr,vab_name);
@@ -118,7 +118,7 @@ bool GeometryData::CreateAllVertexAttribBuffers(const AnsiString &geometry_name)
     return vab_list[index];
 }
 
-::hgl::render::vulkan::VertexAttribBuffer *GeometryData::GetVertexAttribBuffer(const render::VertexSemantic semantic)const
+::hgl::render::vulkan::VertexAttribBuffer *GeometryData::GetVertexAttribBuffer(const ::hgl::render::VertexSemantic semantic)const
 {
     const int index=GetVertexAttribBufferIndex(semantic);
 

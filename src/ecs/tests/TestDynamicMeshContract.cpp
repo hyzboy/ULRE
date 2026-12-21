@@ -43,8 +43,8 @@ namespace
     {
         const GeometryVertexFormat format = CreateDynamicMeshVertexFormat();
         Check(format.GetCount() == 2u, "首版格式恰好两条顶点流");
-        const auto *pos = format.Find(render::VertexSemantic::Position);
-        const auto *col = format.Find(render::VertexSemantic::Color);
+        const auto *pos = format.Find(::hgl::render::VertexSemantic::Position);
+        const auto *col = format.Find(::hgl::render::VertexSemantic::Color);
         Check(pos && pos->format == VK_FORMAT_R32G32B32_SFLOAT, "Position 流必须为 V3F");
         Check(col && col->format == VK_FORMAT_R32G32B32A32_SFLOAT, "Color 流必须为 V4F");
     }

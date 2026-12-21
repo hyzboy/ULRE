@@ -46,9 +46,9 @@ namespace hgl::ecs
         scene::GeometryVertexFormat CreateCurveLineGeometryVertexFormat()
         {
             scene::GeometryVertexFormat gvf;
-            gvf.Add(render::VertexSemantic::Position, VK_FORMAT_R32G32B32_SFLOAT, 3, sizeof(float) * 3);
-            gvf.Add(render::VertexSemantic::Color, VK_FORMAT_R8_UINT, 1, sizeof(uint8_t));
-            gvf.Add(render::VertexSemantic::TransformID, VK_FORMAT_R32_UINT, 1, sizeof(uint32_t));
+            gvf.Add(::hgl::render::VertexSemantic::Position, VK_FORMAT_R32G32B32_SFLOAT, 3, sizeof(float) * 3);
+            gvf.Add(::hgl::render::VertexSemantic::Color, VK_FORMAT_R8_UINT, 1, sizeof(uint8_t));
+            gvf.Add(::hgl::render::VertexSemantic::TransformID, VK_FORMAT_R32_UINT, 1, sizeof(uint32_t));
             return gvf;
         }
 
@@ -200,9 +200,9 @@ namespace hgl::ecs
             return record_failure();
 
         scene::Geometry *candidate_geometry = candidate.geometry;
-        const int pos_idx = candidate_geometry->GetVertexAttribBufferIndex(render::VertexSemantic::Position);
-        const int color_idx = candidate_geometry->GetVertexAttribBufferIndex(render::VertexSemantic::Color);
-        const int transform_idx = candidate_geometry->GetVertexAttribBufferIndex(render::VertexSemantic::TransformID);
+        const int pos_idx = candidate_geometry->GetVertexAttribBufferIndex(::hgl::render::VertexSemantic::Position);
+        const int color_idx = candidate_geometry->GetVertexAttribBufferIndex(::hgl::render::VertexSemantic::Color);
+        const int transform_idx = candidate_geometry->GetVertexAttribBufferIndex(::hgl::render::VertexSemantic::TransformID);
         if (pos_idx < 0 || color_idx < 0 || transform_idx < 0)
         {
             MLogErrorF(ECSLine, "[SceneCurveManager] Replacement LineBuffer is missing a required vertex semantic");
@@ -346,12 +346,12 @@ namespace hgl::ecs
         {
             ::hgl::mtl::MaterialBuildRequest mtl_request{};
             mtl_request.recipe = recipe;
-            mtl_request.primitive_type = render::PrimitiveType::Lines;
+            mtl_request.primitive_type = ::hgl::render::PrimitiveType::Lines;
             mtl_request.geometry_vertex_format = &line_gvf;
             ::hgl::mtl::PassProfileValidationDiagnostic template_diagnostic{};
             if (!::hgl::mtl::ResolveScenePassProfileRequest(
                     ::hgl::mtl::PassProfileID::ForwardUnlit,
-                    render::ShaderStage::Fragment,
+                    ::hgl::render::ShaderStage::Fragment,
                     ::hgl::mtl::MakeForwardUnlitProfile(),
                     mtl_request.render_template_request, template_diagnostic))
                 return false;
@@ -837,14 +837,14 @@ namespace hgl::ecs
                     row.addr_luminance = null_addr;
                     row.addr_index = null_addr;
                     row.addr_size = null_addr;
-                    auto fill_addr = [&](render::VertexSemantic semantic, uint64_t &field)
+                    auto fill_addr = [&](::hgl::render::VertexSemantic semantic, uint64_t &field)
                     {
                         if (auto *vab = line_buffer_.geometry->GetVertexAttribBuffer(semantic))
                             field = device_->GetBufferDeviceAddressAligned16(vab->GetVkBuffer());
                     };
-                    fill_addr(render::VertexSemantic::Position, row.addr_position);
-                    fill_addr(render::VertexSemantic::Color, row.addr_color);
-                    fill_addr(render::VertexSemantic::TransformID, row.addr_transform_id);
+                    fill_addr(::hgl::render::VertexSemantic::Position, row.addr_position);
+                    fill_addr(::hgl::render::VertexSemantic::Color, row.addr_color);
+                    fill_addr(::hgl::render::VertexSemantic::TransformID, row.addr_transform_id);
                 }
                 params_row_ok = pool->Write(geometry_id, row);
             }

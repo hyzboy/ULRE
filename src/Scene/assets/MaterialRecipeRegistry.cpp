@@ -178,7 +178,7 @@ namespace hgl::mtl
             }
 
             domain_slot = *slot;
-            const render::SamplerType sampler_type = slot->sampler;
+            const ::hgl::render::SamplerType sampler_type = slot->sampler;
 
             if (binding.array_layer != 0
              && !IsMaterialTextureArraySampler(sampler_type))

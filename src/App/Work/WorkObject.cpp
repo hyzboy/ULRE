@@ -137,7 +137,7 @@ namespace hgl::app
         return nullptr;
     }
 
-    const render::ViewportInfo *WorkObject::GetViewportInfo() const
+    const ::hgl::render::ViewportInfo *WorkObject::GetViewportInfo() const
     {
         if (world)
         {

@@ -89,9 +89,9 @@ namespace
     GeometryVertexFormat MeshFormat()
     {
         return GeometryVertexFormat{
-            {render::VertexSemantic::Position, VF_V3F},
-            {render::VertexSemantic::Normal, VF_V3F},
-            {render::VertexSemantic::TexCoord, VF_V2F},
+            {::hgl::render::VertexSemantic::Position, VF_V3F},
+            {::hgl::render::VertexSemantic::Normal, VF_V3F},
+            {::hgl::render::VertexSemantic::TexCoord, VF_V2F},
         };
     }
 
@@ -126,9 +126,9 @@ namespace
         const GeometryVertexFormat format = MeshFormat();
         GeometryCreater creater(device, format, buffer_manager);
         if (!creater.Init(AnsiString(name), vertex_count)
-         || !creater.WriteVertexAttribBuffer(render::VertexSemantic::Position, VF_V3F, positions)
-         || !creater.WriteVertexAttribBuffer(render::VertexSemantic::Normal, VF_V3F, normals)
-         || !creater.WriteVertexAttribBuffer(render::VertexSemantic::TexCoord, VF_V2F, uvs))
+         || !creater.WriteVertexAttribBuffer(::hgl::render::VertexSemantic::Position, VF_V3F, positions)
+         || !creater.WriteVertexAttribBuffer(::hgl::render::VertexSemantic::Normal, VF_V3F, normals)
+         || !creater.WriteVertexAttribBuffer(::hgl::render::VertexSemantic::TexCoord, VF_V2F, uvs))
             return nullptr;
         Geometry *geometry = creater.Create();
         if (!geometry)

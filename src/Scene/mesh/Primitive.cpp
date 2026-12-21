@@ -15,7 +15,7 @@ GeometryDataBuffer::GeometryDataBuffer(const uint32_t c,::hgl::render::vulkan::I
 
     vab_list=zero_new<VkBuffer>(vab_count);
     vab_offset=zero_new<VkDeviceSize>(vab_count);
-    vab_semantic=zero_new<render::VertexSemantic>(vab_count);
+    vab_semantic=zero_new<::hgl::render::VertexSemantic>(vab_count);
 
     ibo=WindowPointer(ib,_ibo_handle);          // 有托管句柄 ⇒ 不存裸指针（见头文件的借用窗口说明）
     ibo_handle=_ibo_handle;
@@ -95,7 +95,7 @@ Primitive *DirectCreatePrimitive(Geometry *geom,::hgl::render::vulkan::ShaderPro
     for(uint32_t i=0;i<attr_count;i++)
     {
         const GeometryVertexAttributeFormat *attr=gvf.Get(i);
-        if(!attr||attr->semantic==render::VertexSemantic::Unknown)
+        if(!attr||attr->semantic==::hgl::render::VertexSemantic::Unknown)
             continue;
 
         const VkBuffer buf=geom->GetVkBuffer(attr->semantic);
@@ -134,7 +134,7 @@ bool GeometryDataBuffer::Update(const Geometry *geom)
     {
         vab_list[i]=VK_NULL_HANDLE;
         vab_offset[i]=0;
-        vab_semantic[i]=render::VertexSemantic::Unknown;
+        vab_semantic[i]=::hgl::render::VertexSemantic::Unknown;
     }
 
     // 按 Geometry 自带的语义格式列表填充——每个语义一个 SSBO 槽位
@@ -145,7 +145,7 @@ bool GeometryDataBuffer::Update(const Geometry *geom)
     for(uint32_t i=0;i<attr_count;i++)
     {
         const GeometryVertexAttributeFormat *attr=gvf.Get(i);
-        if(!attr||attr->semantic==render::VertexSemantic::Unknown)
+        if(!attr||attr->semantic==::hgl::render::VertexSemantic::Unknown)
             continue;
 
         const VkBuffer buf=geom->GetVkBuffer(attr->semantic);

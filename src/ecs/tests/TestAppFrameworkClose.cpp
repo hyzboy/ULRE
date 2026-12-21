@@ -476,7 +476,7 @@ namespace
                 return false;
 
             const scene::GeometryVertexFormat format{
-                {render::VertexSemantic::Position,VF_V3F}};
+                {::hgl::render::VertexSemantic::Position,VF_V3F}};
             pool=manager->CreateGeometryBufferPool(format);
             if(!pool || !pool->Init(4096,4096,::hgl::render::vulkan::IndexType::U32))
                 return false;

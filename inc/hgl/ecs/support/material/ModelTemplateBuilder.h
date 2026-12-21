@@ -39,7 +39,7 @@ namespace hgl::ecs
         MultiMaterialPartInput material_input{};
         bool can_cast_shadow = true;
         bool is_opaque = true;
-        render::PrimitiveType primitive_type = render::PrimitiveType::Triangles;
+        ::hgl::render::PrimitiveType primitive_type = ::hgl::render::PrimitiveType::Triangles;
     };
 
     /**
@@ -72,7 +72,7 @@ namespace hgl::ecs
         hgl::math::Matrix4f local_matrix{1.0f};
         hgl::math::AABB local_bounds;
         MultiMaterialPartInput material;
-        render::PrimitiveType primitive_type = render::PrimitiveType::Triangles;
+        ::hgl::render::PrimitiveType primitive_type = ::hgl::render::PrimitiveType::Triangles;
     };
 
     /// Publishes nothing until all required geometry and runtime rows are ready.

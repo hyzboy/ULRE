@@ -75,8 +75,8 @@ namespace hgl::scene
     GeometryVertexFormat CreateDynamicMeshVertexFormat()
     {
         GeometryVertexFormat format;
-        format.Add(render::VertexSemantic::Position, VK_FORMAT_R32G32B32_SFLOAT, 3u, sizeof(float) * 3u);
-        format.Add(render::VertexSemantic::Color, VK_FORMAT_R32G32B32A32_SFLOAT, 4u, sizeof(float) * 4u);
+        format.Add(::hgl::render::VertexSemantic::Position, VK_FORMAT_R32G32B32_SFLOAT, 3u, sizeof(float) * 3u);
+        format.Add(::hgl::render::VertexSemantic::Color, VK_FORMAT_R32G32B32A32_SFLOAT, 4u, sizeof(float) * 4u);
         return format;
     }
 

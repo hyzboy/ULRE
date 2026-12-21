@@ -61,13 +61,13 @@ namespace hgl::ecs
         {
             scene::GeometryVertexFormat gvf;
 
-            gvf.Add(render::VertexSemantic::Position, VK_FORMAT_R32G32B32_SFLOAT, 3, sizeof(float) * 3);
-            gvf.Add(render::VertexSemantic::Color, VK_FORMAT_R8_UINT, 1, sizeof(uint8_t));
-            gvf.Add(render::VertexSemantic::TransformID,
+            gvf.Add(::hgl::render::VertexSemantic::Position, VK_FORMAT_R32G32B32_SFLOAT, 3, sizeof(float) * 3);
+            gvf.Add(::hgl::render::VertexSemantic::Color, VK_FORMAT_R8_UINT, 1, sizeof(uint8_t));
+            gvf.Add(::hgl::render::VertexSemantic::TransformID,
                     VK_FORMAT_R32_UINT,
                     1,
                     sizeof(uint32_t));
-            gvf.Add(render::VertexSemantic::Size, VK_FORMAT_R32G32_SFLOAT, 2, sizeof(float) * 2);
+            gvf.Add(::hgl::render::VertexSemantic::Size, VK_FORMAT_R32G32_SFLOAT, 2, sizeof(float) * 2);
 
             return gvf;
         }
@@ -216,10 +216,10 @@ namespace hgl::ecs
 
         scene::Geometry *candidate_geometry = candidate.geometry;
 
-        const int pos_idx = candidate_geometry->GetVertexAttribBufferIndex(render::VertexSemantic::Position);
-        const int color_idx = candidate_geometry->GetVertexAttribBufferIndex(render::VertexSemantic::Color);
-        const int transform_idx = candidate_geometry->GetVertexAttribBufferIndex(render::VertexSemantic::TransformID);
-        const int size_idx = candidate_geometry->GetVertexAttribBufferIndex(render::VertexSemantic::Size);
+        const int pos_idx = candidate_geometry->GetVertexAttribBufferIndex(::hgl::render::VertexSemantic::Position);
+        const int color_idx = candidate_geometry->GetVertexAttribBufferIndex(::hgl::render::VertexSemantic::Color);
+        const int transform_idx = candidate_geometry->GetVertexAttribBufferIndex(::hgl::render::VertexSemantic::TransformID);
+        const int size_idx = candidate_geometry->GetVertexAttribBufferIndex(::hgl::render::VertexSemantic::Size);
 
         if (pos_idx < 0 || color_idx < 0 || transform_idx < 0 || size_idx < 0)
         {
@@ -497,12 +497,12 @@ namespace hgl::ecs
         {
             ::hgl::mtl::MaterialBuildRequest mtl_request{};
             mtl_request.recipe = recipe;
-            mtl_request.primitive_type = render::PrimitiveType::Lines;
+            mtl_request.primitive_type = ::hgl::render::PrimitiveType::Lines;
             mtl_request.geometry_vertex_format = &line_gvf;
             ::hgl::mtl::PassProfileValidationDiagnostic template_diagnostic{};
             if (!::hgl::mtl::ResolveScenePassProfileRequest(
                     ::hgl::mtl::PassProfileID::ForwardUnlit,
-                    render::ShaderStage::Fragment,
+                    ::hgl::render::ShaderStage::Fragment,
                     ::hgl::mtl::MakeForwardUnlitProfile(),
                     mtl_request.render_template_request, template_diagnostic))
                 return false;
@@ -835,16 +835,16 @@ namespace hgl::ecs
 
                     if (line_buffer_.geometry && device_)
                     {
-                        auto fill_addr = [&](render::VertexSemantic semantic, uint64_t &field)
+                        auto fill_addr = [&](::hgl::render::VertexSemantic semantic, uint64_t &field)
                         {
                             if (auto *vab = line_buffer_.geometry->GetVertexAttribBuffer(semantic))
                                 field = device_->GetBufferDeviceAddressAligned16(vab->GetVkBuffer());
                         };
 
-                        fill_addr(render::VertexSemantic::Position,    row.addr_position);
-                        fill_addr(render::VertexSemantic::Color,       row.addr_color);
-                        fill_addr(render::VertexSemantic::TransformID, row.addr_transform_id);
-                        fill_addr(render::VertexSemantic::Size,        row.addr_size);
+                        fill_addr(::hgl::render::VertexSemantic::Position,    row.addr_position);
+                        fill_addr(::hgl::render::VertexSemantic::Color,       row.addr_color);
+                        fill_addr(::hgl::render::VertexSemantic::TransformID, row.addr_transform_id);
+                        fill_addr(::hgl::render::VertexSemantic::Size,        row.addr_size);
                     }
                 }
 

@@ -92,10 +92,10 @@ namespace hgl::ecs
             // primitive 类型与顶点格式来自 asset（无 asset 时 Triangles + 空格式）。
             void GetPrimitiveProgramBuildInputs(
                 Entity *primitive_comp,
-                render::PrimitiveType &out_primitive_type,
+                ::hgl::render::PrimitiveType &out_primitive_type,
                 const scene::GeometryVertexFormat *&out_geometry_vertex_format)
             {
-                out_primitive_type = render::PrimitiveType::Triangles;
+                out_primitive_type = ::hgl::render::PrimitiveType::Triangles;
                 out_geometry_vertex_format = nullptr;
 
                 const GeometryData *geometry = FindGeometryOf(primitive_comp);
@@ -160,7 +160,7 @@ namespace hgl::ecs
 
             bool ClassifyDepthPrepassRole(
                 const ::hgl::mtl::MaterialRecipe &recipe,
-                const render::PrimitiveType primitive_type,
+                const ::hgl::render::PrimitiveType primitive_type,
                 MaterialDepthPrepassRole &role,
                 ::hgl::mtl::MaterialPipelineConfig &source_config)
             {
@@ -173,7 +173,7 @@ namespace hgl::ecs
 
                 source_config = state.pipeline_config;
                 role = ClassifyMaterialDepthPrepassRole(
-                    state,primitive_type==render::PrimitiveType::Triangles);
+                    state,primitive_type==::hgl::render::PrimitiveType::Triangles);
                 return true;
             }
 
@@ -289,7 +289,7 @@ namespace hgl::ecs
             ::hgl::render::vulkan::ShaderProgram *AcquireDepthPrepassProgram(
                 ECSContext *world,
                 const ::hgl::mtl::MaterialRecipe &recipe,
-                const render::PrimitiveType primitive_type,
+                const ::hgl::render::PrimitiveType primitive_type,
                 const scene::GeometryVertexFormat *vertex_format,
                 const bool use_meshlet_task_pipeline)
             {

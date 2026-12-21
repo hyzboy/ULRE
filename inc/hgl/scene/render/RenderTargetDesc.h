@@ -93,7 +93,7 @@ struct RenderTargetDesc
     // ---- 渲染参数（原散落在 WorkObject / ECSContext / RenderSystemCore 三处）----
 
     Color4f      clear_color{0,0,0,1};
-    render::EnvProfileID env_profile = render::kEnvProfileDefault;
+    ::hgl::render::EnvProfileID env_profile = ::hgl::render::kEnvProfileDefault;
 
 public:
 

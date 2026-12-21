@@ -69,7 +69,7 @@ public:
     const   GeometryDrawRange * GetRenderData       ()const{return &draw_range;}
 
             ::hgl::render::vulkan::VertexAttribBuffer *               GetVertexAttribBuffer              (const int index)const{return geometry->GetVertexAttribBuffer(index);}
-            ::hgl::render::vulkan::VertexAttribBuffer *               GetVertexAttribBuffer              (const render::VertexSemantic semantic)const{return geometry->GetVertexAttribBuffer(semantic);}
+            ::hgl::render::vulkan::VertexAttribBuffer *               GetVertexAttribBuffer              (const ::hgl::render::VertexSemantic semantic)const{return geometry->GetVertexAttribBuffer(semantic);}
             ::hgl::render::vulkan::IndexBuffer *       GetIBO              (){return geometry->GetIBO();}
             BufferHandle        GetIBOHandle        (){return geometry->GetIBOHandle();}
 
