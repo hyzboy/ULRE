@@ -92,15 +92,28 @@ public:
         PassMetric(){ for(uint32_t i=0;i<StatCount;i++) stats[i]=0; }
     };
 
+    struct ScopeMetric
+    {
+        uint32_t metric_id = 0;
+        uint64_t correlation = 0;
+        double gpu_ms = -1.0;
+        bool valid = false;
+    };
+
     /// 一帧的已回收指标集合
     struct FrameMetric
     {
         uint64_t frame_id = 0;
+        uint64_t profile_session = 0;
+        uint64_t profile_frame = 0;
         uint32_t pass_count = 0;
         double total_gpu_ms = 0.0;
         bool partial = false;             ///< 重试超限后强收的可用子集
         uint32_t dropped_pass_count = 0;  ///< 本帧因查询不可用而丢弃的 pass 数
+        uint32_t scope_count = 0;
+        uint32_t dropped_scope_count = 0;
         PassMetric passes[kMaxPassesPerFrame];
+        ScopeMetric scopes[kMaxScopesPerFrame];
     };
 
     /// BuildFrameMetric 的 pass 描述（公开纯函数的入参，不暴露内部槽位布局）
@@ -146,6 +159,11 @@ public: // 生命周期（单活动实例：一个渲染设备一份）
     /// Reserves/resets this frame slot's timestamp scope partition before recording inner scopes.
     /// Must be called outside an active render scope; returns false if the slot/partition is unavailable.
     bool BeginScopeRecording(VkCommandBuffer cb);
+
+    /// Explicit logical frame identity (works with or without a swapchain/Present).
+    bool BeginLogicalFrame(uint64_t session, uint64_t frame);
+    bool SealLogicalFrame(Queue *queue, const GpuSubmissionToken &token, bool has_submission = true);
+    bool AbortLogicalFrame();
 
     struct GpuScopeHandle
     {
@@ -237,6 +255,8 @@ protected:
     struct FrameSlot
     {
         uint64_t frame_id   = 0;
+        uint64_t profile_session = 0;
+        uint64_t profile_frame = 0;
         bool conflicting_submission = false;
         uint32_t scope_count = 0;
         ScopeSlot scopes[kMaxScopesPerFrame];
@@ -261,6 +281,7 @@ protected:
 
     /// 设备侧操作接缝（真实实现走 Vulkan；测试替身可控覆盖，用于状态机回归）
     virtual VkResult ReadTimestampResults(uint32_t slot,uint32_t pass_count,uint64_t *buf);
+    virtual VkResult ReadScopeTimestampResults(uint32_t slot,uint32_t scope_count,uint64_t *buf);
     virtual VkResult ReadStatsResults(uint32_t slot,uint32_t pass_count,uint64_t *buf);
     virtual bool IsSubmissionComplete(Queue *queue,const GpuSubmissionToken &token,uint64_t generation);
     virtual void CmdBeginPassQueries(VkCommandBuffer cb,PassSlot &ps);
@@ -304,6 +325,10 @@ private:
     mutable hgl::Mutex history_mutex;
 
     bool enabled = true;
+    bool pending_logical_key = false;
+    bool allow_empty_seal = false;
+    uint64_t pending_profile_session = 0;
+    uint64_t pending_profile_frame = 0;
 
     Queue *submit_queue = nullptr;          ///<提交队列（fence 完成证据的句柄）；nullptr=该入口无证据
     SubmissionTracker *submit_tracker = nullptr;  ///<提交记录权威（生命周期晚于 wrapper）：queue 被遗忘后仍可凭 token 证明

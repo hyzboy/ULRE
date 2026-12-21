@@ -88,6 +88,15 @@ VkResult GpuQueryProfiler::ReadTimestampResults(uint32_t slot,uint32_t pass_coun
         VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
 }
 
+VkResult GpuQueryProfiler::ReadScopeTimestampResults(uint32_t slot,uint32_t scope_count,uint64_t *buf)
+{
+    if(!scope_pool || scope_count==0) return VK_SUCCESS;
+    return vkGetQueryPoolResults(device,scope_pool,
+        slot*kMaxScopesPerFrame*2, scope_count*2,
+        sizeof(uint64_t)*kMaxScopesPerFrame*4, buf, sizeof(uint64_t)*2,
+        VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
+}
+
 VkResult GpuQueryProfiler::ReadStatsResults(uint32_t slot,uint32_t pass_count,uint64_t *buf)
 {
     return vkGetQueryPoolResults(device,stats_pool,
@@ -509,6 +518,45 @@ bool GpuQueryProfiler::CancelUnsubmittedRecording()
     return true;
 }
 
+bool GpuQueryProfiler::BeginLogicalFrame(uint64_t session, uint64_t frame)
+{
+    if (session == 0 || frame == 0 || pending_logical_key)
+        return false;
+    pending_logical_key = true;
+    pending_profile_session = session;
+    pending_profile_frame = frame;
+    return true;
+}
+
+bool GpuQueryProfiler::AbortLogicalFrame()
+{
+    if (!pending_logical_key)
+        return false;
+    if (!CancelUnsubmittedRecording())
+        return false;
+    pending_logical_key = false;
+    pending_profile_session = 0;
+    pending_profile_frame = 0;
+    return true;
+}
+
+bool GpuQueryProfiler::SealLogicalFrame(Queue *queue, const GpuSubmissionToken &token, bool has_submission)
+{
+    if (!pending_logical_key)
+        return false;
+    if (!has_submission)
+    {
+        allow_empty_seal = true;
+        FrameSubmitted(nullptr, GpuSubmissionToken{});
+        allow_empty_seal = false;
+        return true;
+    }
+    if (!token.IsValid())
+        return false;
+    FrameSubmitted(queue, token);
+    return true;
+}
+
 void GpuQueryProfiler::FrameSubmitted(Queue *queue,const GpuSubmissionToken &token)
 {
     // 回收推进与可写槽解耦：无论本帧能否记录，都先非阻塞轮询 FIFO 并释放已证明完成的待退休槽。
@@ -535,13 +583,30 @@ void GpuQueryProfiler::FrameSubmitted(Queue *queue,const GpuSubmissionToken &tok
     if(!token.IsValid())
     {
         // 没有凭据也必须封存槽位，不能覆盖可能已由独立队列提交的查询。
-        ++unproven_frame_count;
-        if((unproven_frame_count & 0xFFu)==1)
-            LogWarningF("GpuQueryProfiler: 帧边界缺少提交凭据，安全丢样（累计 {} 帧）",
-                (unsigned long long)unproven_frame_count);
+        // 显式声明的空帧/无 Present 逻辑帧允许无提交凭据完成。
+        if(!allow_empty_seal)
+        {
+            ++unproven_frame_count;
+            if((unproven_frame_count & 0xFFu)==1)
+                LogWarningF("GpuQueryProfiler: 帧边界缺少提交凭据，安全丢样（累计 {} 帧）",
+                    (unsigned long long)unproven_frame_count);
+        }
     }
 
     fs.frame_id    = frame_counter++;
+    if (pending_logical_key)
+    {
+        fs.profile_session = pending_profile_session;
+        fs.profile_frame = pending_profile_frame;
+        pending_logical_key = false;
+        pending_profile_session = 0;
+        pending_profile_frame = 0;
+    }
+    else
+    {
+        fs.profile_session = 0;
+        fs.profile_frame = 0;
+    }
     fs.submit_token = token;
     fs.submit_queue = queue ? queue : submit_queue;
     fs.submit_generation = ++submit_generation_counter;
@@ -618,9 +683,17 @@ bool GpuQueryProfiler::CollectSlot(uint32_t slot_index)
 {
     FrameSlot &fs = slots[slot_index];
 
-    if(fs.pass_count==0)
+    if(fs.pass_count==0 && fs.scope_count==0)
     {
-        // 空帧（无 pass 记录）：直接可出队
+        // 空逻辑帧也保留原 FrameKey，便于无 Present/仅计算/失败帧按 key 收尾。
+        if (fs.profile_session != 0 && fs.profile_frame != 0)
+        {
+            FrameMetric empty;
+            empty.frame_id = fs.frame_id;
+            empty.profile_session = fs.profile_session;
+            empty.profile_frame = fs.profile_frame;
+            PushHistory(empty);
+        }
         return true;
     }
 
@@ -638,7 +711,7 @@ bool GpuQueryProfiler::CollectSlot(uint32_t slot_index)
     // 带 VK_QUERY_RESULT_WITH_AVAILABILITY_BIT 时 VK_NOT_READY 是**合法返回**：
     // 整批值未必全部有效，但逐查询可用位已写入缓冲 ⇒ 允许部分回收。
     uint64_t ts_buf[kMaxPassesPerFrame*4]{};
-    const VkResult ts_r = ReadTimestampResults(slot_index,fs.pass_count,ts_buf);
+    const VkResult ts_r = fs.pass_count>0 ? ReadTimestampResults(slot_index,fs.pass_count,ts_buf) : VK_SUCCESS;
 
     const bool ts_usable = (ts_r==VK_SUCCESS || ts_r==VK_NOT_READY);
     if(!ts_usable)
@@ -694,8 +767,39 @@ bool GpuQueryProfiler::CollectSlot(uint32_t slot_index)
     const uint32_t avail = BuildFrameMetric(ts_buf,st_usable?st_buf:nullptr,descs,
         fs.pass_count,stats_result_count,stats_result_map,timestamp_period_ns,
         fs.frame_id,metric);
+    metric.profile_session = fs.profile_session;
+    metric.profile_frame = fs.profile_frame;
 
-    const bool complete = (avail==fs.pass_count) && (ts_r==VK_SUCCESS);
+    uint32_t scope_avail = 0;
+    if (fs.scope_count > 0)
+    {
+        uint64_t scope_buf[kMaxScopesPerFrame*4]{};
+        const VkResult scope_r = ReadScopeTimestampResults(slot_index, fs.scope_count, scope_buf);
+        const bool scope_usable = (scope_r == VK_SUCCESS || scope_r == VK_NOT_READY);
+        const GpuTimestampCapabilities caps{timestamp_valid_bits, timestamp_period_ns};
+        for (uint32_t si = 0; si < fs.scope_count; ++si)
+        {
+            ScopeMetric &sm = metric.scopes[metric.scope_count++];
+            sm.metric_id = fs.scopes[si].metric_id;
+            sm.correlation = fs.scopes[si].correlation;
+            const uint64_t *row = scope_buf + si * 4;
+            if (scope_usable && row[1] != 0 && row[3] != 0)
+            {
+                uint64_t delta_ns = 0;
+                if (ConvertGpuTimestampDelta(row[0], row[2], caps, delta_ns))
+                {
+                    sm.gpu_ms = static_cast<double>(delta_ns) / 1.0e6;
+                    sm.valid = true;
+                    ++scope_avail;
+                    continue;
+                }
+            }
+            ++metric.dropped_scope_count;
+        }
+    }
+
+    const bool complete = (avail==fs.pass_count) && (ts_r==VK_SUCCESS) &&
+                          (metric.dropped_scope_count == 0);
     if(!complete)
     {
         for(uint32_t i=0; i<fs.pass_count; ++i)
@@ -729,7 +833,7 @@ bool GpuQueryProfiler::CollectSlot(uint32_t slot_index)
             fs.queries_dirty = true;
             fs.awaiting_retirement = true;
         }
-        if(avail>0)
+        if(avail>0 || metric.scope_count>0)
         {
             metric.partial = true;
             PushHistory(metric);
