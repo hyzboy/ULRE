@@ -47,6 +47,7 @@ using namespace hgl;
 using namespace hgl::app;
 using namespace hgl::render;
 using namespace hgl::mtl;
+#include <hgl/render/vulkan/VkFwd.h>
 using namespace hgl::render::vulkan;
 using namespace hgl::scene;
 using namespace hgl::ecs;

@@ -787,9 +787,6 @@ add_cm_library(ULRE.ECS.Render "ULRE" ${ECS_INCLUDE_PATH}
 add_cm_library(ULRE.ECS.Render.Vulkan "ULRE" ${ECS_INCLUDE_PATH}
     ${ECS_RENDER_VULKAN_SOURCES_ABS} ${ECS_RENDER_VULKAN_HEADERS_ABS})
 
-# Transitional umbrella; removed after consumers migrate to the split targets.
-add_library(ULRE.ECS INTERFACE)
-target_link_libraries(ULRE.ECS INTERFACE ULRE.ECS.Core ULRE.ECS.Render ULRE.ECS.Render.Vulkan)
 
 find_package(Jolt CONFIG REQUIRED)
 # CMCore 是 PUBLIC：Core 的公开头直接用 AnsiString/ValueArray，且实现用 hgl::logger。

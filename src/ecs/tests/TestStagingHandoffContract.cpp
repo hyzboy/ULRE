@@ -26,6 +26,7 @@
 #include <hgl/time/Time.h>
 #include <hgl/type/ManagedArray.h>
 using namespace hgl::render;
+#include <hgl/render/vulkan/VkFwd.h>
 using namespace hgl::render::vulkan;
 
 

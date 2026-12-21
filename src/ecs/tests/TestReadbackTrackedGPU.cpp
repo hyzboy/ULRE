@@ -42,7 +42,7 @@
 
 #include "TestVKValidationCount.h"
 #include "TestThreadTeardown.h"
-#include "../../Vulkan/ReadbackRetirement.h"
+#include "../../Render/Vulkan/ReadbackRetirement.h"
 
 #include <cstring>
 using namespace hgl::render;

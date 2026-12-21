@@ -2,7 +2,7 @@
 #
 # glslang 插件桥：GLSL → SPIR-V 编译 + SPIR-V 反射。**不认识 ShaderGen**。
 #
-# 存在理由：这些 TU 原先住在 src/MtlShaderBuild/compile，而运行时（ULRE.SceneGraph）
+# 存在理由：这些 TU 原先住在 src/MtlShaderBuild/compile，而运行时（Scene/Render）
 # 要调 GetSPVPushConstantEnd，等于运行时反向依赖生成器；发行形态
 # （ULRE_ENABLE_SHADER_PROGRAM_BUILD=OFF）因此断链。本目标把桥提取成独立模块：
 #

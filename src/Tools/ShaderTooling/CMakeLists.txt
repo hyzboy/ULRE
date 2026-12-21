@@ -69,14 +69,14 @@ add_executable(ShaderResourceSchemaRegressionGate
 
 target_link_libraries(ShaderResourceSchemaRegressionGate
     PRIVATE ULRE.ShaderProgramBuild
-            ULRE.SceneGraph
+            ULRE.Scene.Vulkan
             ULRE.Debug
             ULRE.Render.Vulkan
             CMCore
             CMMath
             CMCoreType)
 # SPVParseFlat.h / ShaderReflectionData.h 路径经 ULRE.ShaderCompiler PUBLIC 接口传播。
-# ShaderLibrary 改为包内访问后经 hgl::render::*（AssetSourceMount，位于 ULRE.SceneGraph/ULRE.Debug）。
+# ShaderLibrary 改为包内访问后经 hgl::render::*（AssetSourceMount，位于 ULRE.Scene.Assets/ULRE.Debug）。
 
 SetupToolTarget(ShaderResourceSchemaRegressionGate)
 
@@ -147,7 +147,7 @@ add_executable(ScenePassProfileResolverRegression
 
 target_link_libraries(ScenePassProfileResolverRegression
     PRIVATE ULRE.ShaderProgramBuild
-            ULRE.SceneGraph
+            ULRE.Scene.Vulkan
             ULRE.Debug
             CMCore
             CMCoreType)
@@ -178,7 +178,7 @@ add_executable(ShaderDocumentProductionRegression
 
 target_link_libraries(ShaderDocumentProductionRegression
     PRIVATE ULRE.ShaderProgramBuild
-            ULRE.SceneGraph
+            ULRE.Scene.Vulkan
             ULRE.Debug
             ULRE.Render.Vulkan
             CMCore

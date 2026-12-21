@@ -3,6 +3,7 @@
 #include <hgl/shader/contract/GpuCullContract.h>
 #include <hgl/log/Log.h>
 using namespace hgl::render;
+#include <hgl/render/vulkan/VkFwd.h>
 using namespace hgl::render::vulkan;
 
 using namespace hgl;

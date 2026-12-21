@@ -34,6 +34,7 @@
 #include <hgl/log/Logger.h>
 #include <type_traits>
 using namespace hgl::render;
+#include <hgl/render/vulkan/VkFwd.h>
 using namespace hgl::render::vulkan;
 
 namespace

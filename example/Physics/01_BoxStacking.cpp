@@ -16,6 +16,7 @@
 #include <random>
 using namespace hgl::app;
 using namespace hgl::render;
+#include <hgl/render/vulkan/VkFwd.h>
 using namespace hgl::render::vulkan;
 using namespace hgl::mtl;
 

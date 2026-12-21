@@ -6,6 +6,7 @@
 #include<hgl/log/Logger.h>
 #include<glm/gtc/matrix_transform.hpp>
 using namespace hgl::render;
+#include <hgl/render/vulkan/VkFwd.h>
 using namespace hgl::render::vulkan;
 
 /**

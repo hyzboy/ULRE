@@ -1,4 +1,4 @@
-if(NOT TARGET AssetToolsCommon OR NOT TARGET ULRE.SceneGraph)
+if(NOT TARGET AssetToolsCommon OR NOT TARGET ULRE.Scene.Vulkan)
     message(STATUS "AssetMetaTool: required asset/model targets are unavailable; skipping")
     return()
 endif()
@@ -12,7 +12,7 @@ target_include_directories(AssetMetadataExtract PUBLIC
 
 target_link_libraries(AssetMetadataExtract PUBLIC
     AssetToolsCommon
-    ULRE.SceneGraph
+    ULRE.Scene.Vulkan
     ULRE.ShaderMaterialData
     CMCore
     CMAssetsManage
@@ -25,7 +25,7 @@ add_executable(AssetMetaTool main.cpp)
 target_link_libraries(AssetMetaTool PRIVATE
     AssetMetadataExtract
     AssetToolsCommon
-    ULRE.SceneGraph
+    ULRE.Scene.Vulkan
     ULRE.ShaderMaterialData
     CMCore
     CMAssetsManage

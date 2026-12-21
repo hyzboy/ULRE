@@ -143,13 +143,17 @@ SET(ULRE_RUNTIME
             ULRE.Debug
             ULRE.Render.Contracts
             ULRE.Work
-            ULRE.ECS
+            ULRE.ECS.Core
+            ULRE.ECS.Render
+            ULRE.ECS.Render.Vulkan
             ULRE.Render.Vulkan
             ${ULRE_DEBUG_BRIDGE_TARGET}
             ULRE.ShaderRuntimeContract
             ULRE.ShaderMaterialData
             ULRE.ShaderCompiler
-            ULRE.SceneGraph
+            ULRE.Scene.Core
+            ULRE.Scene.Assets
+            ULRE.Scene.Vulkan
             ULRE.WorldAssembly
             ULRE.InlineGeometry
             # HGL_MATH_LIB(glm::glm) 与 RENDER_LIBRARY(xcb, 仅 UNIX) 看似"与 ULRE 无关"，
@@ -208,9 +212,9 @@ endif()
 # ULRE.ShaderProgramBuild。开发机上的工具/示例仍可继续用 ULRE::Engine。
 #
 # 这里只做「等价聚合」：模块之间的依赖由各自的 CMakeLists 声明（Vulkan → GraphicsContracts、
-# SceneGraph → Vulkan、ECS.Render → ECS.Core/SceneGraph/Vulkan、WorldAssembly → 三者），
+# Scene → Render.Contracts/Render.Vulkan、ECS.Render → ECS.Core/Scene.Core/Scene.Assets、WorldAssembly → 组合层），
 # 聚合目标不再承担「把缺失的模块边平铺补齐」的职责。
-# WorldAssembly 是高层组合目标，单向依赖 ECS、SceneGraph 与 Vulkan，不反向参与它们。
+# WorldAssembly 是高层组合目标，单向依赖 ECS、Scene 与 Render 各目标，不反向参与它们。
 add_library(ULRE_Runtime INTERFACE)
 target_link_libraries(ULRE_Runtime INTERFACE ${ULRE_RUNTIME})
 add_library(ULRE::Runtime ALIAS ULRE_Runtime)
@@ -237,8 +241,8 @@ add_subdirectory(src)
 # 传播「蹭」到头文件路径：
 #   · ULRE.Debug             ULRE_DEBUG.toml 的加载与解析（DebugChannel.cpp）
 #   · ULRE.ShaderMaterialData 采样器预设（SamplerPreset.cpp）
-#   · ULRE.SceneGraph        渲染目标资产（RenderTargetAsset.cpp）与
-#                            inc/hgl/scene/generated/BufferToml.gen.h
+#   · ULRE.Scene.Vulkan      渲染目标资产（RenderTargetAsset.cpp）
+#   · ULRE.Scene.Core        inc/hgl/scene/generated/BufferToml.gen.h
 # 这三个目标都无条件构建，因此统一在 add_subdirectory(src) 之后集中声明。
 find_package(toml11 CONFIG REQUIRED)
 
@@ -246,7 +250,7 @@ target_link_libraries(ULRE.Debug              PRIVATE toml11::toml11)
 target_link_libraries(ULRE.ShaderMaterialData PRIVATE toml11::toml11)
 target_link_libraries(ULRE.Scene.Core         PRIVATE toml11::toml11)
 target_link_libraries(ULRE.Scene.Vulkan       PRIVATE toml11::toml11)
-# meshoptimizer 由 ULRE.SceneGraph 自身链接引擎 CRT 版本的 ULRE.MeshOptimizer（见 src/Scene/CMakeLists.txt），
+# meshoptimizer 由 Scene 目标链接引擎 CRT 版本的 ULRE.MeshOptimizer（见 src/Scene/CMakeLists.txt），
 # 不能链接 GLTFConvert 的动态 CRT 版 meshoptimizer。
 
 # ── nlohmann_json：Debug Bridge 协议解析与诊断 JSON 序列化（经 CMUtil JsonTool）──
@@ -269,7 +273,9 @@ endif()
 
 # 消费 inc/hgl/asset/generated/*.gen.h 的核心库必须在代码生成之后编译；
 # 其它 target（示例、工具、测试）通过链接这些库获得同样的顺序保证。
-ulre_codegen_bind(ULRE.SceneGraph ULRE.ECS.Core ULRE.ECS.Render ULRE.Work ULRE.Render.Vulkan ULRE.InlineGeometry
+ulre_codegen_bind(ULRE.Scene.Core ULRE.Scene.Assets ULRE.Scene.Vulkan
+                  ULRE.ECS.Core ULRE.ECS.Render ULRE.ECS.Render.Vulkan
+                  ULRE.Work ULRE.Render.Vulkan ULRE.InlineGeometry
                   ULRE.WorldAssembly
                   ULRE.ShaderMaterialData ULRE.ShaderRuntimeContract)
 

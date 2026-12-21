@@ -6,8 +6,8 @@
 #   · Scene.Assets : backend-independent asset specs/registries and loaders
 #   · Scene.Vulkan : scene code that consumes the Vulkan backend
 #
-# ULRE.SceneGraph remains temporarily as an aggregate target for existing
-# consumers and is removed after all consumers migrate.
+# Consumers link the target matching their needs; Scene.Vulkan publicly
+# propagates Scene.Core and Scene.Assets through normal target dependencies.
 # ============================================================================
 
 set(SG_INCLUDE_PATH ${ROOT_INCLUDE_PATH}/hgl/scene)
@@ -412,12 +412,5 @@ else()
         font/FontDataSourceFreeType.h)
     target_link_libraries(ULRE.Scene.Vulkan PRIVATE ${FREETYPE_LIBRARIES})
 endif()
-
-# Transitional aggregate target; removed once all consumers link the split targets.
-add_library(ULRE.SceneGraph INTERFACE)
-target_link_libraries(ULRE.SceneGraph INTERFACE
-    ULRE.Scene.Core
-    ULRE.Scene.Assets
-    ULRE.Scene.Vulkan)
 
 add_subdirectory(InlineGeometry)

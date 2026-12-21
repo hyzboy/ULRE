@@ -45,6 +45,7 @@
 #ifdef _MSC_VER
 #include<crtdbg.h>
 using namespace hgl::render;
+#include <hgl/render/vulkan/VkFwd.h>
 using namespace hgl::render::vulkan;
 #endif
 

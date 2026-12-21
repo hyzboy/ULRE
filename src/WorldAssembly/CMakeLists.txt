@@ -25,6 +25,10 @@ target_include_directories(ULRE.WorldAssembly PUBLIC ${ROOT_INCLUDE_PATH})
 # 类型 ⇒ 三条边都必须是 PUBLIC：消费方需要同样的头与目标，而不是靠根聚合。
 target_link_libraries(ULRE.WorldAssembly
     PUBLIC
-        ULRE.ECS
-        ULRE.SceneGraph
+        ULRE.ECS.Core
+        ULRE.ECS.Render
+        ULRE.ECS.Render.Vulkan
+        ULRE.Scene.Core
+        ULRE.Scene.Assets
+        ULRE.Scene.Vulkan
         ULRE.Render.Vulkan)

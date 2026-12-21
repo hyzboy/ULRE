@@ -1,4 +1,4 @@
-if(NOT TARGET AssetToolsCommon OR NOT TARGET ULRE.SceneGraph OR NOT TARGET ULRE.ShaderMaterialData)
+if(NOT TARGET AssetToolsCommon OR NOT TARGET ULRE.Scene.Vulkan OR NOT TARGET ULRE.ShaderMaterialData)
     message(STATUS "AssetBakeTool: required asset/model targets are unavailable; skipping")
     return()
 endif()
@@ -11,7 +11,7 @@ target_include_directories(AssetBakeTool PRIVATE
 
 target_link_libraries(AssetBakeTool PRIVATE
     AssetToolsCommon
-    ULRE.SceneGraph
+    ULRE.Scene.Vulkan
     ULRE.ShaderMaterialData
     CMCore
     CMAssetsManage

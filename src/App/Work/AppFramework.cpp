@@ -221,7 +221,7 @@ namespace hgl::app
         report.stage = ::hgl::render::vulkan::DeviceCloseStage::StopProducers;
 
 #if ULRE_ENABLE_DEBUG_BRIDGE
-        diagnostics::DebugBridgeServer::StopActive();
+        ::hgl::render::diagnostics::DebugBridgeServer::StopActive();
         ::hgl::render::vulkan::DebugCaptureQueue::ResetAllTargets();
 #endif
 
@@ -464,7 +464,7 @@ namespace hgl::app
         if (APP_FRAMEWORK_COUNT == 0)
         {
 #if ULRE_ENABLE_DEBUG_BRIDGE
-            diagnostics::InstallVulkanDebugBridgeHooks();
+            ::hgl::render::diagnostics::InstallVulkanDebugBridgeHooks();
 #endif
             // 发行形态（ULRE_ENABLE_SHADER_PROGRAM_BUILD=0）不带 GLSL→SPIR-V 编译器：
             // 此时 SPV 全部来自预烘焙资产，生成器初始化必须整段消失，否则会拉入 glslang。
