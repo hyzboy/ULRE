@@ -1,4 +1,6 @@
 #include<hgl/vk/Queue.h>
+#include<hgl/vk/DeviceRuntimeState.h>
+#include<hgl/vk/PhysicalDevice.h>
 #include<hgl/vk/VKSemaphore.h>
 #include<hgl/vk/VKSubmissionFaults.h>
 #include<hgl/vk/CommandBuffer.h>
@@ -60,6 +62,24 @@ Queue::Queue(const DeviceRuntimeState *attr,VkQueue q,Fence **fl,const uint32_t 
         LogErrorF("[QUEUE] Queue has no submission tracker ring - instance={} tracker={:p} queue={:p} fence_count={}, submissions will be rejected",
                  (unsigned long long)instance_id,(void*)tracker,(void*)q,fc);
     }
+}
+
+uint32 Queue::GetTimestampValidBits() const
+{
+    if (!dev_attr || !dev_attr->physical_device || queue == VK_NULL_HANDLE)
+        return 0u;
+
+    uint32_t family_index = dev_attr->graphics_family_index;
+    if (dev_attr->transfer_queue && queue == dev_attr->transfer_queue &&
+        queue != dev_attr->graphics_queue)
+        family_index = dev_attr->transfer_family_index;
+
+    const VkQueueFamilyPropertiesList &families = dev_attr->physical_device->GetQueueFamilyProperties();
+    if (family_index >= static_cast<uint32_t>(families.GetCount()))
+        return 0u;
+    const VkQueueFamilyProperties &family = families[static_cast<int>(family_index)];
+    return QueueFamilyTimestampUsable(family.timestampValidBits, family.queueFlags)
+               ? family.timestampValidBits : 0u;
 }
 
 Queue::~Queue()

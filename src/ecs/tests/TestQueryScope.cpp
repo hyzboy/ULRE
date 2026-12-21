@@ -168,5 +168,23 @@ int main()
     ok &= Check(keyed.BeginLogicalFrame(5, 11) && keyed.AbortLogicalFrame() &&
                 !keyed.AbortLogicalFrame(),
                 "aborted logical frame clears identity exactly once");
+
+    // Pass timestamps use the same valid-bit wrap conversion as inner scopes.
+    GpuQueryProfiler::PassDesc pass_desc;
+    pass_desc.name = "WrapPass";
+    pass_desc.timestamp_valid_bits = 32;
+    uint64_t wrap_ts[4] = {0xFFFFFFF0ull, 1ull, 0x10ull, 1ull};
+    GpuQueryProfiler::FrameMetric wrap_metric;
+    ok &= Check(GpuQueryProfiler::BuildFrameMetric(wrap_ts, nullptr, &pass_desc, 1u,
+                                                    0u, nullptr, 2.0, 401u, wrap_metric, 64u) == 1u &&
+                wrap_metric.pass_count == 1u && wrap_metric.dropped_pass_count == 0u &&
+                wrap_metric.passes[0].gpu_ms > 0.000063 && wrap_metric.passes[0].gpu_ms < 0.000065,
+                "32-bit pass timestamp wrap converts explicitly with per-pass valid bits");
+    pass_desc.timestamp_valid_bits = 64;
+    uint64_t backwards_ts[4] = {200ull, 1ull, 100ull, 1ull};
+    ok &= Check(GpuQueryProfiler::BuildFrameMetric(backwards_ts, nullptr, &pass_desc, 1u,
+                                                    0u, nullptr, 2.0, 402u, wrap_metric, 64u) == 0u &&
+                wrap_metric.dropped_pass_count == 1u,
+                "backwards 64-bit pass timestamps are dropped rather than wrapping");
     return ok ? 0 : 1;
 }

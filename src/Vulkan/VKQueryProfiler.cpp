@@ -450,6 +450,7 @@ void GpuQueryProfiler::CommandBufferSubmitted(VkCommandBuffer cb,Queue *queue,co
         {
             ps.submit_token = token;
             ps.submit_queue = queue;
+            ps.timestamp_valid_bits = queue ? queue->GetTimestampValidBits() : timestamp_valid_bits;
         }
     }
     for(uint32_t s=0;s<fs.scope_count;++s)
@@ -466,6 +467,7 @@ void GpuQueryProfiler::CommandBufferSubmitted(VkCommandBuffer cb,Queue *queue,co
         {
             ss.submit_token = token;
             ss.submit_queue = queue;
+            ss.timestamp_valid_bits = queue ? queue->GetTimestampValidBits() : timestamp_valid_bits;
         }
     }
 }
@@ -532,12 +534,14 @@ bool GpuQueryProfiler::AbortLogicalFrame()
 {
     if (!pending_logical_key)
         return false;
-    if (!CancelUnsubmittedRecording())
-        return false;
+    const bool cancelled = CancelUnsubmittedRecording();
+    // Always release the logical identity. If the physical slot is blocked, its
+    // queries remain quarantined by the normal slot state; keeping pending_logical_key
+    // would reject every future logical frame forever.
     pending_logical_key = false;
     pending_profile_session = 0;
     pending_profile_frame = 0;
-    return true;
+    return cancelled;
 }
 
 bool GpuQueryProfiler::SealLogicalFrame(Queue *queue, const GpuSubmissionToken &token, bool has_submission)
@@ -547,17 +551,16 @@ bool GpuQueryProfiler::SealLogicalFrame(Queue *queue, const GpuSubmissionToken &
     if (!has_submission)
     {
         allow_empty_seal = true;
-        FrameSubmitted(nullptr, GpuSubmissionToken{});
+        const bool sealed = FrameSubmitted(nullptr, GpuSubmissionToken{});
         allow_empty_seal = false;
-        return true;
+        return sealed;
     }
     if (!token.IsValid())
         return false;
-    FrameSubmitted(queue, token);
-    return true;
+    return FrameSubmitted(queue, token);
 }
 
-void GpuQueryProfiler::FrameSubmitted(Queue *queue,const GpuSubmissionToken &token)
+bool GpuQueryProfiler::FrameSubmitted(Queue *queue,const GpuSubmissionToken &token)
 {
     // 回收推进与可写槽解耦：无论本帧能否记录，都先非阻塞轮询 FIFO 并释放已证明完成的待退休槽。
     // 旧实现在环满（write_slot 仍 submitted）时提前 return，永远不再 Collect，造成永久卡死。
@@ -573,11 +576,15 @@ void GpuQueryProfiler::FrameSubmitted(Queue *queue,const GpuSubmissionToken &tok
     {
         // 无可写槽（GPU 落后整环或物理槽待退休）：本帧安全丢样，绝不 host reset 在飞查询。
         // 回收仍由上面的 Collect 持续轮询，GPU 恢复后自动续录。
+        // The logical identity belongs to this rejected frame and must not poison the next one.
+        pending_logical_key = false;
+        pending_profile_session = 0;
+        pending_profile_frame = 0;
         ++blocked_frame_count;
         if((blocked_frame_count & 0xFFu)==1)
             LogWarningF("GpuQueryProfiler: 无可写查询槽，安全丢样（累计 {} 帧）",
                 (unsigned long long)blocked_frame_count);
-        return;
+        return false;
     }
 
     if(!token.IsValid())
@@ -618,6 +625,7 @@ void GpuQueryProfiler::FrameSubmitted(Queue *queue,const GpuSubmissionToken &tok
 
     scope_reset_cmd = VK_NULL_HANDLE;
     write_slot = (write_slot+1)%kFrameSlots;
+    return true;
 }
 
 // ── 非阻塞回收 ─────────────────────────────────────────────────────────────
@@ -625,7 +633,7 @@ void GpuQueryProfiler::FrameSubmitted(Queue *queue,const GpuSubmissionToken &tok
 uint32_t GpuQueryProfiler::BuildFrameMetric(const uint64_t *ts_buf,const uint64_t *st_buf,
     const PassDesc *descs,uint32_t pass_count,uint32_t stats_result_count,
     const uint32_t *stats_result_map,double timestamp_period_ns,
-    uint64_t frame_id,FrameMetric &out)
+    uint64_t frame_id,FrameMetric &out,uint32_t timestamp_valid_bits)
 {
     out = FrameMetric();
     out.frame_id = frame_id;
@@ -642,14 +650,17 @@ uint32_t GpuQueryProfiler::BuildFrameMetric(const uint64_t *ts_buf,const uint64_
         const bool stats_ready = want_stats
             && (st_buf[i*(stats_result_count+1)+stats_result_count]!=0);
 
+        const uint32_t valid_bits = descs[i].timestamp_valid_bits ? descs[i].timestamp_valid_bits : timestamp_valid_bits;
+        const GpuTimestampCapabilities caps{valid_bits, timestamp_period_ns};
+        uint64_t delta_ns = 0;
+        if(!ConvertGpuTimestampDelta(ts_buf[i*4+0], ts_buf[i*4+2], caps, delta_ns))
+            continue;
+
         PassMetric &pm = out.passes[n++];
         pm.name    = AnsiString(descs[i].name?descs[i].name:"");
         pm.width   = descs[i].width;
         pm.height  = descs[i].height;
-
-        const uint64_t t0 = ts_buf[i*4+0];
-        const uint64_t t1 = ts_buf[i*4+2];
-        pm.gpu_ms = static_cast<double>(t1-t0) * timestamp_period_ns / 1.0e6;
+        pm.gpu_ms = static_cast<double>(delta_ns) / 1.0e6;
         out.total_gpu_ms += pm.gpu_ms;
 
         if(stats_ready)
@@ -762,11 +773,12 @@ bool GpuQueryProfiler::CollectSlot(uint32_t slot_index)
         descs[i].width     = fs.passes[i].width;
         descs[i].height    = fs.passes[i].height;
         descs[i].has_stats = fs.passes[i].has_stats;
+        descs[i].timestamp_valid_bits = fs.passes[i].timestamp_valid_bits;
     }
     FrameMetric metric;
     const uint32_t avail = BuildFrameMetric(ts_buf,st_usable?st_buf:nullptr,descs,
         fs.pass_count,stats_result_count,stats_result_map,timestamp_period_ns,
-        fs.frame_id,metric);
+        fs.frame_id,metric,timestamp_valid_bits);
     metric.profile_session = fs.profile_session;
     metric.profile_frame = fs.profile_frame;
 
@@ -776,7 +788,6 @@ bool GpuQueryProfiler::CollectSlot(uint32_t slot_index)
         uint64_t scope_buf[kMaxScopesPerFrame*4]{};
         const VkResult scope_r = ReadScopeTimestampResults(slot_index, fs.scope_count, scope_buf);
         const bool scope_usable = (scope_r == VK_SUCCESS || scope_r == VK_NOT_READY);
-        const GpuTimestampCapabilities caps{timestamp_valid_bits, timestamp_period_ns};
         for (uint32_t si = 0; si < fs.scope_count; ++si)
         {
             ScopeMetric &sm = metric.scopes[metric.scope_count++];
@@ -785,6 +796,9 @@ bool GpuQueryProfiler::CollectSlot(uint32_t slot_index)
             const uint64_t *row = scope_buf + si * 4;
             if (scope_usable && row[1] != 0 && row[3] != 0)
             {
+                const uint32_t valid_bits = fs.scopes[si].timestamp_valid_bits
+                    ? fs.scopes[si].timestamp_valid_bits : timestamp_valid_bits;
+                const GpuTimestampCapabilities caps{valid_bits, timestamp_period_ns};
                 uint64_t delta_ns = 0;
                 if (ConvertGpuTimestampDelta(row[0], row[2], caps, delta_ns))
                 {

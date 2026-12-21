@@ -123,6 +123,7 @@ public:
         uint32_t width     = 0;
         uint32_t height    = 0;
         bool has_stats     = false;   ///< 本 pass 是否请求了 statistics 查询
+        uint32_t timestamp_valid_bits = 0; ///< 0=使用 BuildFrameMetric 的统一能力参数
     };
 
     /// 纯函数（不触碰设备）：从一次 vkGetQueryPoolResults 读回的缓冲装配 FrameMetric。
@@ -134,7 +135,7 @@ public:
     static uint32_t BuildFrameMetric(const uint64_t *ts_buf,const uint64_t *st_buf,
         const PassDesc *descs,uint32_t pass_count,uint32_t stats_result_count,
         const uint32_t *stats_result_map,double timestamp_period_ns,
-        uint64_t frame_id,FrameMetric &out);
+        uint64_t frame_id,FrameMetric &out,uint32_t timestamp_valid_bits = 64u);
 
 public: // 生命周期（单活动实例：一个渲染设备一份）
 
@@ -194,7 +195,7 @@ public: // 录制钩子（RenderCmdBuffer 调用；无活动实例/未使能时�
     /// token 必须来自 Queue::Submit() 的输出参数（禁止事后用
     /// GetSubmitCount()/GetLastSubmittedFenceIndex() 组装）；无效 token 意味着
     /// 本帧没有任何完成证据，其查询槽只能安全丢样，绝不 host reset 在飞查询。
-    void FrameSubmitted(Queue *queue,const GpuSubmissionToken &token);
+    bool FrameSubmitted(Queue *queue,const GpuSubmissionToken &token);
 
     /// Queue 的统一成功提交入口调用；按命令缓冲绑定当前槽内各 pass 的真实凭据。
     void CommandBufferSubmitted(VkCommandBuffer cb,Queue *queue,const GpuSubmissionToken &token);
@@ -239,6 +240,7 @@ protected:
         Queue *submit_queue = nullptr;
         bool recording = false;     ///<已 Begin 未 End
         bool has_stats = false;
+        uint32_t timestamp_valid_bits = 0; ///< binding submission's queue family capability
     };
 
     struct ScopeSlot
@@ -250,6 +252,7 @@ protected:
         GpuSubmissionToken submit_token{};
         Queue *submit_queue = nullptr;
         bool recording = false;
+        uint32_t timestamp_valid_bits = 0; ///< binding submission's queue family capability
     };
 
     struct FrameSlot

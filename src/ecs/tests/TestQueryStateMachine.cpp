@@ -130,5 +130,39 @@ int main()
     restart.SetEnabled(true);
     ok &= Check(restart.GetFifoCount() == 0 && restart.Writable(0) && restart.BeginScopeRecording(cb),
                 "stop/restart continues draining old work and resumes recording safely");
+
+    static FakeProfiler blocked;
+    bool blocked_ok = true;
+    for (uint64_t frame = 1; frame <= 8; ++frame)
+    {
+        blocked_ok &= blocked.BeginLogicalFrame(1, frame) &&
+                      blocked.BeginScopeRecording(cb);
+        const auto blocked_scope = blocked.BeginGpuScope(cb, static_cast<uint32_t>(frame));
+        blocked_ok &= blocked_scope.IsValid() && blocked.EndGpuScope(blocked_scope, cb);
+        blocked.CommandBufferSubmitted(cb, nullptr, Token(frame));
+        blocked_ok &= blocked.SealLogicalFrame(nullptr, Token(frame), true);
+    }
+    if (!Check(blocked_ok && !blocked.Writable(0),
+               "eight in-flight frames fill every writable query slot"))
+        return 201;
+    if (!Check(blocked.BeginLogicalFrame(1, 9) &&
+               !blocked.SealLogicalFrame(nullptr, Token(9), true),
+               "a blocked seal rejects its sample instead of queuing more work"))
+        return 202;
+    if (!Check(blocked.BeginLogicalFrame(1, 10),
+               "a blocked logical frame does not poison the next frame key"))
+        return 203;
+    const bool blocked_aborted = blocked.AbortLogicalFrame();
+    const bool blocked_next_begin = blocked.BeginLogicalFrame(1, 11);
+    if (!Check(!blocked_aborted && blocked_next_begin,
+               "abort clears a pending key even when the next physical slot is blocked"))
+        return 204;
+    blocked.completed_serial = 8;
+    blocked.Collect();
+    if (!Check(blocked.Writable(0) && blocked.AbortLogicalFrame() &&
+               blocked.BeginLogicalFrame(1, 12) &&
+               blocked.SealLogicalFrame(nullptr, Token(12), true),
+               "completion proof restores logical frame admission"))
+        return 205;
     return ok ? 0 : (g_fail_line % 190 + 2);
 }

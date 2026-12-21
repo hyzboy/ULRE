@@ -104,6 +104,10 @@ public:
     /// 提交追踪器（本 wrapper 的环所在）。未注册成功时可能为 nullptr。
     SubmissionTracker * GetSubmissionTracker() const override { return tracker; }
 
+    /// Timestamp valid bits of the queue family backing this wrapper. Zero means the
+    /// family cannot be used to read/write timestamps safely.
+    uint32 GetTimestampValidBits() const;
+
     /// 本 wrapper 的提交环是否已注册进 tracker（false ⇒ Submit 一律 fail closed）。
     bool IsRingRegistered() const override { return ring_registered; }
 
