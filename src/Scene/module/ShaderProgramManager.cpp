@@ -1233,7 +1233,7 @@ void ShaderProgramManager::RecordVariantProgramKey(
 // 把编译好的 ShaderBuildContext 装配成可用的 ShaderProgram。
 //
 // 命名口径：**不叫 ...BuildPipeline** —— 本函数不创建 VkPipeline。VkPipeline 由渲染侧
-// 按 pass 创建（RenderPass::CreatePipeline(ShaderProgram*, const MaterialRecipe&)，
+// 按 pass 创建（RenderPass::CreatePipeline(ShaderProgram*, const ResolvedMaterialRenderState&)，
 // 见 RenderCollectSystem 的取用点）。这里只做：ShaderModule 装配 → stage 列表
 // → 全材质共享 pipeline layout。
 bool ShaderProgramManager::BuildRuntimeShaderProgram(::hgl::render::vulkan::ShaderProgram *mtl,
@@ -1261,7 +1261,7 @@ bool ShaderProgramManager::BuildRuntimeShaderProgram(::hgl::render::vulkan::Shad
     // （冷缓存首编译不扫）；这里的 FinalGLSL 文本扫描也看不见 include 进来的
     // alpha_compositor（实测 0 命中）。depth-only 通道的 FS 保留统一由 **recipe
     // 语义**（alpha_test/dither，与 ShadowCasterMasked 模板分派同源）判定，见
-    // RenderPass::CreatePipeline(ShaderProgram*, const MaterialRecipe&)。
+    // RenderPass::CreatePipeline(ShaderProgram*, const ResolvedMaterialRenderState&)。
     //
     // mesh 化后顶点输入统一走 SSBO，无 VBO 顶点输入布局（VS 遗留 vertex_input 已删）
 

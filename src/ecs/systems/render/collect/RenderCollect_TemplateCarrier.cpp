@@ -156,8 +156,17 @@ namespace hgl::ecs
                 effective_recipe = resolved_row->shadow_cached_normalized_recipe;
             }
 
+            ::hgl::mtl::ResolvedMaterialRenderState render_state{};
+            if (!::hgl::mtl::TryGetNormalizedRecipeRenderState(effective_recipe, render_state))
+            {
+                MLogErrorF(Vulkan,"[RenderPass::CreatePipeline] recipe not normalized (call NormalizeRecipe at the authoring/acquire boundary): '{}' domain={}",
+                          effective_recipe.recipe_name.c_str(), ::hgl::mtl::GetMaterialDomainName(effective_recipe.domain));
+                drop_group(g, "TemplatePipelineUnavailable", "Template group pipeline could not be resolved");
+                continue;
+            }
+
             ::hgl::mtl::MaterialPipelineConfig pipeline_config{};
-            ::hgl::render::vulkan::Pipeline *pipeline = render_pass->CreatePipeline(program, effective_recipe, &pipeline_config);
+            ::hgl::render::vulkan::Pipeline *pipeline = render_pass->CreatePipeline(program, render_state, &pipeline_config);
             if (!pipeline)
             {
                 drop_group(g, "TemplatePipelineUnavailable", "Template group pipeline could not be resolved");

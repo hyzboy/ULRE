@@ -217,6 +217,14 @@ namespace hgl::ecs
                 if(role==MaterialDepthPrepassRole::None)
                     return true;
 
+                ::hgl::mtl::ResolvedMaterialRenderState render_state{};
+                if (!::hgl::mtl::TryGetNormalizedRecipeRenderState(recipe, render_state))
+                {
+                    MLogErrorF(Vulkan,"[RenderPass::CreatePipeline] recipe not normalized (call NormalizeRecipe at the authoring/acquire boundary): '{}' domain={}",
+                              recipe.recipe_name.c_str(), ::hgl::mtl::GetMaterialDomainName(recipe.domain));
+                    return false;
+                }
+
                 if(!world)
                     return false;
 
@@ -258,7 +266,7 @@ namespace hgl::ecs
                         return false;
                     result.program = forward_program;
                     result.pipeline = depth_pass->CreatePipeline(
-                        forward_program,recipe,&result.config);
+                        forward_program,render_state,&result.config);
                     if(result.pipeline)
                         result.config = MakeDepthPrepassPipelineConfig(source_config);
                 }
@@ -271,7 +279,7 @@ namespace hgl::ecs
                     }
                     result.program = shadow_program;
                     result.pipeline = depth_pass->CreatePipeline(
-                        shadow_program,recipe,&result.config);
+                        shadow_program,render_state,&result.config);
                     if(result.pipeline)
                         result.config = MakeDepthPrepassPipelineConfig(source_config);
                 }

@@ -83,7 +83,7 @@ Render.Vulkan ──(可选)──> Render.DebugBridge ──> ECS.Core
 ### 边界守卫
 
 - `cmake/module_manifests.cmake` 是 Scene/ECS 文件归属的唯一真源：仓库相对路径按 `ULRE.ECS.Core/Render/Render.Vulkan` 与 `ULRE.Scene.Core/Assets/Vulkan` 显式登记。CMake 配置与 `scripts/check_module_boundaries.py` 都读取同一份清单；清单中有失效路径、重复归属（同清单或跨清单）或磁盘上存在未登记源/头文件时直接失败，不再把未登记文件静默归入默认目标。功能开关（Profiling/DebugView）与平台（Win32/FreeType）只从完整归属派生启用的编译集合。
-- `scripts/check_module_boundaries.py` 基于上述归属，按 include 闭包检查各目标禁止包含的层，报错输出完整包含链。`Render.Vulkan` 已启用传递检查：迁移前 `Render.Vulkan -> Scene` 的 21 个起点（含 8 个公共头）、10 个端点和 54 条路径边记录在 `cmake/module_boundaries_baseline.json`，只允许精确匹配并拒绝新增起点、新增端点、新增中间绕行及陈旧条目。B1 已剥离公共头后的直接配方依赖，公共头到 Scene 为 0，基线收窄为仅 `VKRenderPass.cpp` 的 1 个起点/10 个端点/23 条边；B2 将清零该例外。其余非直接检查目标同样按闭包检查。
+- `scripts/check_module_boundaries.py` 基于上述归属，按 include 闭包检查各目标禁止包含的层，报错输出完整包含链。`Render.Vulkan` 已启用传递检查：迁移前 `Render.Vulkan -> Scene` 的 21 个起点（含 8 个公共头）、10 个端点和 54 条路径边记录在 `cmake/module_boundaries_baseline.json`，只允许精确匹配并拒绝新增起点、新增端点、新增中间绕行及陈旧条目。B1 已剥离公共头后的直接配方依赖，公共头到 Scene 为 0，基线曾收窄为仅 `VKRenderPass.cpp` 的 1 个起点/10 个端点/23 条边；B2 将配方归一化与 `TryGetNormalizedRecipeRenderState` 上移到 ECS/材质调用边界，`RenderPass::CreatePipeline` 只接收 `ResolvedMaterialRenderState`，已清空该例外，Vulkan 全部头及实现到 Scene/ECS 为 0。其余非直接检查目标同样按闭包检查。
 - `cmake/module_boundaries.cmake` 在配置期禁止旧聚合目标重新出现；`cmake/module_link_checks.cmake` 检查关键目标的直接与接口链接，并递归遍历别名、`$<LINK_ONLY:...>` 等生成器表达式和传递目标，报告违规链并正确处理合法依赖环。已注册 CMake 目标 `ULRE.ModuleBoundaryCheck`、CTest `module_boundary_check` 和 CI 脚本 `scripts/ci/check-module-boundaries.ps1`。CI 环境缺少 Python 时配置直接失败，本地保留明确警告。
 - 回归测试：`scripts/tests/test_module_manifests.py`、`scripts/tests/test_module_boundaries.py`、`scripts/tests/test_module_links.py`。
 - 本地验证：

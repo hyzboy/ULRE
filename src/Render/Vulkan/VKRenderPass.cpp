@@ -6,7 +6,7 @@
 #include<cstdint>
 #include<hgl/render/vulkan/pipeline/VKPipelineResolver.h>
 #include<hgl/render/vulkan/VKShaderProgram.h>
-#include<hgl/mtl/MaterialRecipe.h>
+#include<hgl/mtl/PipelineConfig.h>
 #include<hgl/debug/DebugChannel.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>
@@ -365,37 +365,23 @@ Pipeline *RenderPass::CreatePipeline(ShaderProgram *mtl,const ::hgl::mtl::Materi
     return CreatePipelineForProgram(mtl, config, false);
 }
 
-Pipeline *RenderPass::CreatePipeline(ShaderProgram *mtl,const ::hgl::mtl::MaterialRecipe &recipe,
+Pipeline *RenderPass::CreatePipeline(ShaderProgram *mtl,
+                                     const ::hgl::mtl::ResolvedMaterialRenderState &recipe_state,
                                      ::hgl::mtl::MaterialPipelineConfig *out_config)
 {
     if(!mtl)
         return(nullptr);
 
-    // recipe 必须已完成 NormalizeRecipe（组件/acquire 边界负责），此处直接从
-    // 规范化 overrides 重建渲染状态，不再反查 ResolvedMaterial——Vulkan 层
-    // 由此不依赖材质注册表。
-    ::hgl::mtl::ResolvedMaterialRenderState render_state{};
-    if(!::hgl::mtl::TryGetNormalizedRecipeRenderState(recipe, render_state))
-    {
-        // 唯一取用口（S4b/D4）：未归一化 ⇒ 明确失败，不再有"静默给默认值"的第二条路。
-        MLogErrorF(Vulkan,"[RenderPass::CreatePipeline] recipe not normalized (call NormalizeRecipe at the authoring/acquire boundary): '{}' domain={}",
-                  recipe.recipe_name.c_str(), ::hgl::mtl::GetMaterialDomainName(recipe.domain));
-        return nullptr;
-    }
+    // 配方归一化与领域解析由调用方的材质/资产边界完成；Vulkan 只消费已解析状态。
+    ::hgl::mtl::ResolvedMaterialRenderState render_state = recipe_state;
 
     // Lines 图元（LineQuad mesh shader 输出 quad 三角形）：绕序不定——强制双面绘制
     //（cull off）
     if (mtl->GetPrimitiveType() == PrimitiveType::Lines)
         render_state.pipeline_config.cull_mode = CullModeFlagBits::eNone;
 
-    // 剔面语义的唯一表达 = MaterialPipelineConfig::cull_mode（上面 Lines 图元那条是
-    // **按图元类型**的独立规则，与材质语义无关）。
-
     // alpha test / dither 的 discard 依赖片元——depth-only 通道不得剥 FS。
-    // 判据 = recipe 语义（alpha_test/dither）——与 ShadowCasterMasked 模板分派
-    // 同源（ShaderProgramManager 的模板选择也用 normalize 后的 alpha_test）。
-    // 曾经的程序级判据（SPIRV 扫描 + FinalGLSL 文本扫描）经 D8 实测恒 false
-    // （常量写错 / include 不在文本里），已整体删除——勿再引入第二套判据。
+    // 判据 = 解析后的状态（alpha_test/dither），与材质领域语义同源。
     const bool keep_fragment_shader =
         render_state.alpha_test
      || render_state.dither;

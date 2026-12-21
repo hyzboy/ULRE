@@ -51,6 +51,21 @@
 
 namespace hgl::ecs
 {
+    namespace
+    {
+        bool TryCaptureRecipePipelineState(const ::hgl::mtl::MaterialRecipe &recipe,
+                                           ::hgl::mtl::ResolvedMaterialRenderState &out_state)
+        {
+            out_state = {};
+            if (::hgl::mtl::TryGetNormalizedRecipeRenderState(recipe, out_state))
+                return true;
+
+            MLogErrorF(Vulkan,"[RenderPass::CreatePipeline] recipe not normalized (call NormalizeRecipe at the authoring/acquire boundary): '{}' domain={}",
+                      recipe.recipe_name.c_str(), ::hgl::mtl::GetMaterialDomainName(recipe.domain));
+            return false;
+        }
+    }
+
     const AnsiString InstanceRenderPipeline::kName{"Instance"};
 
     namespace
@@ -703,8 +718,8 @@ namespace hgl::ecs
                 key.coverage = static_cast<uint32_t>(coverage);
                 key.textured = 1u;
                 ModeResources *slot = FindOrCreateProgram(key);
-                slot->recipe = request.recipe;
                 slot->recipe_pipeline = true;
+                slot->recipe_state_valid = TryCaptureRecipePipelineState(request.recipe, slot->recipe_state);
                 slot->program_attempted = true;
                 slot->program = resolved ? mat_mgr->AcquireShaderProgram(request) : nullptr;
                 if (!slot->program)
@@ -733,8 +748,8 @@ namespace hgl::ecs
             key.flags = kProgramFlagCardShadow;
             key.alpha_cutoff_bits = cutoff_bits;
             ModeResources *slot = FindOrCreateProgram(key);
-            slot->recipe = request.recipe;
             slot->recipe_pipeline = true;
+            slot->recipe_state_valid = TryCaptureRecipePipelineState(request.recipe, slot->recipe_state);
             slot->program_attempted = true;
             slot->program = resolved ? mat_mgr->AcquireShaderProgram(request) : nullptr;
             if (!slot->program)
@@ -983,7 +998,9 @@ namespace hgl::ecs
             return nullptr;
         if (mode.recipe_pipeline)
         {
-            entry->pipeline = active_pass->CreatePipeline(mode.program, mode.recipe, &entry->resolved_config);
+            if (!mode.recipe_state_valid)
+                return nullptr;
+            entry->pipeline = active_pass->CreatePipeline(mode.program, mode.recipe_state, &entry->resolved_config);
             if (entry->pipeline)
                 entry->resolved_config.cull_mode = ::hgl::render::vulkan::CullModeFlagBits::eNone;
         }
@@ -3463,8 +3480,8 @@ namespace hgl::ecs
                                 true, 0u, InstanceCoverageMode::AlphaTest, request, true, cutoff))
                         {
                             ::hgl::mtl::NormalizeRecipe(request.recipe);
-                            mode->recipe = request.recipe;
                             mode->recipe_pipeline = true;
+                            mode->recipe_state_valid = TryCaptureRecipePipelineState(request.recipe, mode->recipe_state);
                             mode->program = mat_mgr->AcquireShaderProgram(request);
                         }
                     }
@@ -3505,8 +3522,8 @@ namespace hgl::ecs
                     if (mat_mgr && BuildInstanceCardLayerRequest(card_layer_index, cutoff, request))
                     {
                         ::hgl::mtl::NormalizeRecipe(request.recipe);
-                        mode->recipe = request.recipe;
                         mode->recipe_pipeline = true;
+                        mode->recipe_state_valid = TryCaptureRecipePipelineState(request.recipe, mode->recipe_state);
                         mode->program = mat_mgr->AcquireShaderProgram(request);
                     }
                 }
@@ -3537,8 +3554,8 @@ namespace hgl::ecs
                     if (mat_mgr && BuildInstanceImpostorPBRRequest(
                             coverage, request, 0.5f, impostor_ambient_ptr))
                     {
-                        mode->recipe = request.recipe;
                         mode->recipe_pipeline = true;
+                        mode->recipe_state_valid = TryCaptureRecipePipelineState(request.recipe, mode->recipe_state);
                         mode->program = mat_mgr->AcquireShaderProgram(request);
                     }
                     if (!mode->program)
@@ -3562,8 +3579,8 @@ namespace hgl::ecs
                     if (mat_mgr && BuildInstanceShadowReceiveRequest(shader_mode, coverage, request))
                     {
                         ::hgl::mtl::NormalizeRecipe(request.recipe);
-                        mode->recipe = request.recipe;
                         mode->recipe_pipeline = true;
+                        mode->recipe_state_valid = TryCaptureRecipePipelineState(request.recipe, mode->recipe_state);
                         mode->program = mat_mgr->AcquireShaderProgram(request);
                     }
                     if (!mode->program)
@@ -3593,8 +3610,8 @@ namespace hgl::ecs
                     if (mat_mgr && BuildInstanceAlphaBlendRequest(shader_mode, pipeline_config_, request))
                     {
                         ::hgl::mtl::NormalizeRecipe(request.recipe);
-                        mode->recipe = request.recipe;
                         mode->recipe_pipeline = true;
+                        mode->recipe_state_valid = TryCaptureRecipePipelineState(request.recipe, mode->recipe_state);
                         mode->program = mat_mgr->AcquireShaderProgram(request);
                     }
                 }
@@ -3621,7 +3638,6 @@ namespace hgl::ecs
                     if (mat_mgr && BuildInstanceCoverageRequest(false, shader_mode, coverage, request))
                     {
                         ::hgl::mtl::NormalizeRecipe(request.recipe);
-                        mode->recipe = request.recipe;
                         mode->program = mat_mgr->AcquireShaderProgram(request);
                     }
                 }

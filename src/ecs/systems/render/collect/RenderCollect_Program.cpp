@@ -1466,9 +1466,13 @@ namespace hgl::ecs
             effective_recipe = row->cached_normalized_recipe;
 
         ::hgl::mtl::MaterialPipelineConfig resolved_pipeline_config{};
-        ::hgl::render::vulkan::Pipeline *resolved_pipeline = render_pass->CreatePipeline(program,
-                                                                         effective_recipe,
-                                                                         &resolved_pipeline_config);
+        ::hgl::render::vulkan::Pipeline *resolved_pipeline = nullptr;
+        ::hgl::mtl::ResolvedMaterialRenderState render_state{};
+        if (::hgl::mtl::TryGetNormalizedRecipeRenderState(effective_recipe, render_state))
+            resolved_pipeline = render_pass->CreatePipeline(program, render_state, &resolved_pipeline_config);
+        else
+            MLogErrorF(Vulkan,"[RenderPass::CreatePipeline] recipe not normalized (call NormalizeRecipe at the authoring/acquire boundary): '{}' domain={}",
+                      effective_recipe.recipe_name.c_str(), ::hgl::mtl::GetMaterialDomainName(effective_recipe.domain));
         if (!resolved_pipeline)
         {
             MLogWarningF(ECSRenderSystems,"[RenderCollectSystem] ResolveRuntimePipeline failed: CreatePipeline failed for {} material={}",

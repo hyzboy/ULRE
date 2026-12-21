@@ -14,7 +14,7 @@
 #include<hgl/log/Log.h>
 #include<hgl/render/vulkan/VkContractAliases.h>
 
-namespace hgl::mtl { struct MaterialRecipe; struct MaterialPipelineConfig; }
+namespace hgl::mtl { struct ResolvedMaterialRenderState; struct MaterialPipelineConfig; }
 
 namespace hgl::render::vulkan{
 
@@ -263,13 +263,15 @@ public:
     Pipeline *CreatePipeline(ShaderProgram *,const ::hgl::mtl::MaterialPipelineConfig &config);
 
     /**
-     * recipe 重载：从 recipe 解析出 `ResolvedMaterialRenderState` 后建管线。
+     * 预解析渲染状态重载：调用方已在材质/资产边界完成 NormalizeRecipe 并解析出
+     * `ResolvedMaterialRenderState`。管线创建只消费该状态；Lines 双面规则与片元保留
+     * 判据在此统一应用。
      *
      * EDS 1/2/3 下管线**不保存**渲染状态 ⇒ 解析出的 `MaterialPipelineConfig` 是调用方
      * 必须带走的那一份（绘制期用它下发动态状态）。给了 `out_config` 就回传，没给则丢弃
      * ——调用方若还要画这一批，就必须取。
      */
-    Pipeline *CreatePipeline(ShaderProgram *,const ::hgl::mtl::MaterialRecipe &recipe,
+    Pipeline *CreatePipeline(ShaderProgram *,const ::hgl::mtl::ResolvedMaterialRenderState &state,
                              ::hgl::mtl::MaterialPipelineConfig *out_config = nullptr);
 
     /**

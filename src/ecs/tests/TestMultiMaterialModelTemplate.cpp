@@ -708,7 +708,7 @@ namespace
             const char *program_call = strstr(template_carrier_src.c_str(), "EnsureTemplateGroupProgram(");
             const char *shadow_recipe = strstr(template_carrier_src.c_str(), "shadow_cached_normalized_recipe");
             const char *pipeline_call = strstr(template_carrier_src.c_str(),
-                                               "render_pass->CreatePipeline(program, effective_recipe");
+                                               "render_pass->CreatePipeline(program, render_state");
             if (!program_call || !shadow_recipe || !pipeline_call
              || program_call >= shadow_recipe || shadow_recipe >= pipeline_call)
             {

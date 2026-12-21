@@ -324,7 +324,8 @@ namespace hgl::ecs
         struct ModeResources
         {
             ::hgl::render::vulkan::ShaderProgram *program = nullptr;
-            ::hgl::mtl::MaterialRecipe recipe{};
+            ::hgl::mtl::ResolvedMaterialRenderState recipe_state{};
+            bool recipe_state_valid = false;
             bool recipe_pipeline = false;
             bool program_attempted = false;
         };
