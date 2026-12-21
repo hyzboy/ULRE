@@ -1,5 +1,6 @@
 #include<hgl/log/LogModules.h>
 #include<hgl/ecs/support/text/TextRenderPipeline.h>
+#include <hgl/ecs/support/render/RenderProfileRuntime.h>
 #include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include<hgl/graph/contracts/DescriptorSetTypeDef.h>
 #include<hgl/ecs/core/Context.h>
@@ -316,6 +317,13 @@ namespace hgl::ecs
     {
         if (!PrepareFrame())
             return;
+        auto *profile_runtime = profile::RenderProfileRuntime::Current();
+        profile::SpanContext profile_context;
+        if (profile_runtime)
+            profile_context = profile_runtime->MakeContext(reinterpret_cast<uint64_t>(this), 0, 0,
+                static_cast<uint64_t>(profile::RenderProfileMetric::ElementCollect), 0);
+        profile::RenderProfileScope profile_scope(profile_runtime,
+            profile::RenderProfileMetric::ElementCollect, profile_context);
         frame_inputs.clear();
         BuildInputs(frame_texts, frame_inputs);
     }
@@ -324,6 +332,13 @@ namespace hgl::ecs
     {
         if (!PrepareFrame())
             return;
+        auto *profile_runtime = profile::RenderProfileRuntime::Current();
+        profile::SpanContext profile_context;
+        if (profile_runtime)
+            profile_context = profile_runtime->MakeContext(reinterpret_cast<uint64_t>(this), 0, 0,
+                static_cast<uint64_t>(profile::RenderProfileMetric::ElementBuild), 0);
+        profile::RenderProfileScope profile_scope(profile_runtime,
+            profile::RenderProfileMetric::ElementBuild, profile_context);
         ProcessInputs(frame_inputs,
                       frame_render_pass,
                       frame_device);
@@ -521,6 +536,16 @@ namespace hgl::ecs
 
         const bool text_trace = ULRE_DEBUG_ON(Text);
 
+        auto *profile_runtime = profile::RenderProfileRuntime::Current();
+        profile::SpanContext text_profile_context;
+        if (profile_runtime)
+            text_profile_context = profile_runtime->MakeContext(reinterpret_cast<uint64_t>(this),
+                0, 0, static_cast<uint64_t>(profile::RenderProfileMetric::ElementRecord), 0);
+        profile::RenderProfileScope text_profile_scope(profile_runtime,
+            profile::RenderProfileMetric::ElementRecord, text_profile_context);
+        uint64_t drawn_fonts = 0;
+        uint64_t drawn_chars = 0;
+
         for (auto &pair : resources_by_font)
         {
             if (pair.first.layer != layer)
@@ -641,6 +666,15 @@ namespace hgl::ecs
             const uint32_t group_count = (char_count + ::hgl::mtl::TEXT_CHARQUAD_MAX_INVOCATIONS - 1u)
                                         / ::hgl::mtl::TEXT_CHARQUAD_MAX_INVOCATIONS;
             cmd->DrawMeshTasks(group_count);
+            ++drawn_fonts;
+            drawn_chars += char_count;
+        }
+        if (profile_runtime)
+        {
+            profile_runtime->RecordCounter(profile::RenderProfileMetric::WorkInstances,
+                                           drawn_fonts, reinterpret_cast<uint64_t>(this));
+            profile_runtime->RecordCounter(profile::RenderProfileMetric::WorkItems,
+                                           drawn_chars, reinterpret_cast<uint64_t>(this));
         }
     }
 
