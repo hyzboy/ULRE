@@ -24,6 +24,7 @@
 #include<hgl/log/RingBufferLogger.h>
 #include<hgl/ecs/support/storage/FrameProfiler.h>
 #include<hgl/core/ProfileFrameStore.h>
+#include<hgl/ecs/support/render/RenderProfileRuntime.h>
 #include<hgl/type/ValueArray.h>
 #include<hgl/type/UnorderedMap.h>
 #include<hgl/sync/Mutex.h>
@@ -484,7 +485,22 @@ static nlohmann::json MakeProfileFrameJSON(const debug_bridge::Request &request)
                            {"data",MakeProfileMergedFrameJSON(snapshot.source_data[i])}});
     }
 
-    return nlohmann::json{{"valid",true},
+    nlohmann::json dictionary_metrics=nlohmann::json::array();
+    const profile::ProfileRegistry &registry=ecs::profile::Builtin().registry;
+    for(profile::MetricID id=1;;++id)
+    {
+        profile::MetricDefinition definition;
+        if(!registry.Describe(id,definition))
+            break;
+        dictionary_metrics.push_back({{"id",id},{"name",definition.name.c_str()},
+                                      {"kind",static_cast<uint32_t>(definition.kind)},
+                                      {"unit",static_cast<uint32_t>(definition.unit)},
+                                      {"aggregate",static_cast<uint32_t>(definition.aggregate)}});
+    }
+
+    return nlohmann::json{{"schema","ulre.profile.frame"},{"schema_version",1},
+                          {"valid",true},
+                          {"dictionary",{{"version",1},{"metrics",dictionary_metrics}}},
                           {"key",{{"session",snapshot.key.session},{"frame",snapshot.key.frame}}},
                           {"source",{{"world",snapshot.source.world},
                                      {"world_frame",snapshot.source.world_frame},
