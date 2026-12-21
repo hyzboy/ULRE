@@ -1,6 +1,7 @@
 #include <hgl/core/ProfileRecorder.h>
 #include <hgl/core/ProfileBenchmarkStats.h>
 #include <hgl/time/Time.h>
+#include <hgl/type/String.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 
@@ -61,6 +62,7 @@ namespace
                                                  MetricUnit::Bytes, MetricAggregate::Last}).id;
         registry.Freeze();
 
+        ProfileFrameRecorder recorder;
         uint64 frame = 1u;
         for (uint32 round = 0; round < kWarmup + kSamples; ++round)
         {
@@ -68,7 +70,7 @@ namespace
             Workload(sink);
             if (!spec.policy.IsDisabled())
             {
-                ProfileFrameRecorder recorder;
+                recorder.ResetForNextFrame();
                 const FrameKey key{1, ++frame};
                 if (!recorder.BeginFrame(key, spec.policy, registry, 1u))
                     continue;
@@ -94,11 +96,10 @@ namespace
             }
             if (spec.present && (round % 30u) == 0u)
             {
-                char scratch[256];
-                snprintf(scratch, sizeof(scratch),
-                         "FRAME %llu  cpu=%.3f  work=%u  resident=%u",
-                         static_cast<unsigned long long>(frame), 0.125, spec.spans, 4096u);
-                sink += static_cast<uint64>(scratch[0]);
+                AnsiString scratch = "FRAME " + AnsiString::numberOf(frame) +
+                                     "  cpu=0.125  work=" + AnsiString::numberOf(spec.spans) +
+                                     "  resident=4096";
+                sink += static_cast<uint64>(static_cast<unsigned char>(scratch.c_str()[0]));
             }
             const uint64 end = NowNs();
             if (round >= kWarmup && end >= begin)
@@ -114,9 +115,9 @@ int main()
     VariantSpec variants[5] = {
         {"Off",       MakePolicy(0u, 0u, 0u),   0u,  0u, false},
         {"CPU",       MakePolicy(8u, 0u, 4u),   4u,  2u, false},
-        {"CPU+GPU",   MakePolicy(8u, 8u, 4u),   4u,  2u, false},
+        {"CPU+Budget",MakePolicy(8u, 8u, 4u),   4u,  2u, false},
         {"Detailed",  MakePolicy(32u, 8u, 16u), 16u, 8u, false},
-        {"Present",   MakePolicy(8u, 0u, 4u),   4u,  2u, true}
+        {"Format",    MakePolicy(8u, 0u, 4u),   4u,  2u, true}
     };
 
     ValueArray<double> samples[5];
