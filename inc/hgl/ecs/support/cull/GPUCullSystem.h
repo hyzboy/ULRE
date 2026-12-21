@@ -516,6 +516,10 @@ namespace hgl::ecs
         /// Diagnostic readback of one classify decision written by the GPU.
         bool ReadbackModelBatchDecision(uint32_t slot, uint32_t pass, uint32_t index,
                                         scene::ModelBatchDecision &out) const;
+        /// Diagnostic range readback of contiguous classify decisions in one copy.
+        bool ReadbackModelBatchDecisionRange(uint32_t slot, uint32_t pass,
+                                             uint32_t first_index, uint32_t count,
+                                             scene::ModelBatchDecision *out) const;
         bool ReadbackModelBatchObservation(uint32_t slot, uint32_t index,
                                            scene::ModelBatchObservationRecord &out) const;
         bool GetModelBatchObservationLease(uint32_t pass_index, uint32_t entity_index,

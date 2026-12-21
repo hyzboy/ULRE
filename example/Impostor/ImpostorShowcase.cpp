@@ -20,7 +20,7 @@
 //   IMP_VPS=1..8                 每帧生成的视角数（默认 4）
 //   IMP_OUTSIDE=fallback|nearest 并排模式超出视角范围时的策略（默认 nearest 近似；fallback 回退隐藏）
 //   IMP_CAM_DIST / IMP_CAM_YAW / IMP_CAM_PITCH  相机参数（并排默认 3.0 / -90 / 0，正对并排水平居中）
-//   IMP_ANIM=1                   自动推拉相机展示 LOD 阈值迟滞
+//   IMP_ANIM=1                   自动推拉相机展示 LOD 阈值迟滞（森林模式同时小幅环绕旋转）
 //   IMP_ENTER / IMP_EXIT         LOD 进入/退出屏幕占比阈值（默认 0.18 / 0.24）
 //   IMP_MODEL=<URI>              源模型，默认 FlightHelmet
 //   IMP_BAKED_URI=<URI>          baked 模式的发布资产 URI（默认 imp:pack(res):impostor/FlightHelmet）
@@ -38,6 +38,7 @@
 #include<hgl/ecs/support/transform/TransformAccessor.h>
 #include<hgl/ecs/support/instance/InstanceRenderPipeline.h>
 #include<hgl/ecs/support/instance/ModelBatchSystem.h>
+#include<hgl/ecs/support/cull/GPUCullSystem.h>
 #include<hgl/ecs/support/impostor/ImpostorBillboardBatch.h>
 #include<hgl/ecs/support/impostor/ImpostorLod.h>
 #include<hgl/ecs/systems/render/streaming/ModelStreamingSystem.h>
@@ -54,6 +55,7 @@
 #include<hgl/scene/impostor/ImpostorCapture.h>
 #include<hgl/scene/impostor/ImpostorExport.h>
 #include<hgl/scene/impostor/ImpostorJob.h>
+#include<hgl/scene/impostor/ImpostorDemandCoordinator.h>
 #include<hgl/math/Projection.h>
 #include<hgl/vk/VKRenderTarget.h>
 #include<hgl/color/Color.h>
@@ -83,6 +85,22 @@ namespace
     constexpr float kViewportWidth = 1280.0f;
     constexpr float kViewportHeight = 720.0f;
     constexpr float kAspect = kViewportWidth / kViewportHeight;
+    constexpr float kForestSpacingX = 1.35f;
+    constexpr float kForestSpacingY = 1.8f;
+
+    uint32_t ForestColumnCount(const uint32_t count)
+    {
+        if (count <= 2u) return count;
+        if (count <= 4u) return 2u;
+        if (count <= 16u) return 4u;
+        return 8u;
+    }
+
+    uint32_t ForestRowCount(const uint32_t count)
+    {
+        const uint32_t cols = ForestColumnCount(count);
+        return cols > 0u ? (count + cols - 1u) / cols : 1u;
+    }
     constexpr const char *kDefaultModelURI = "pack(res):FlightHelmet.ModelAsset/FlightHelmet.model";
     constexpr const char *kDefaultBakedURI = "imp:pack(res):impostor/FlightHelmet";
     constexpr const os_char *kEnvAssetDirectory = OS_TEXT("ShaderLibrary/asset/environment");
@@ -230,6 +248,14 @@ private:
     uint32_t last_forest_model_count_ = 0u;
     uint32_t last_forest_impostor_count_ = 0u;
     uint32_t last_forest_fallback_count_ = 0u;
+    uint32_t last_forest_hidden_count_ = 0u;
+    uint32_t last_forest_demand_ = 0u;
+    uint32_t last_forest_ready_ = 0u;
+    uint32_t last_forest_inflight_ = 0u;
+    uint32_t last_forest_missing_ = 0u;
+    uint64_t last_forest_capture_ = 0u;
+    uint64_t last_forest_attempts_ = 0u;
+    bool forest_stats_seen_ = false;
 
     AutoDelete<ECSContext> stream_context_;
     TextureStreamingSystem *texture_stream_ = nullptr;
@@ -393,12 +419,16 @@ private:
             return false;
 
         hgl::ValueArray<math::Matrix4f> matrices;
-        const float spacing = 2.2f;
+        const uint32_t forest_cols = ForestColumnCount(forest_count_);
+        const uint32_t forest_rows = ForestRowCount(forest_count_);
         for (uint32_t i = 0u; i < forest_count_; ++i)
         {
-            const float x = (static_cast<float>(i)
-                - static_cast<float>(forest_count_ - 1u) * 0.5f) * spacing;
-            const float y = (i & 1u) ? 0.45f : -0.45f;
+            const uint32_t row = i / forest_cols;
+            const uint32_t col = i % forest_cols;
+            const float x = (static_cast<float>(col)
+                - static_cast<float>(forest_cols - 1u) * 0.5f) * kForestSpacingX;
+            const float y = (static_cast<float>(row)
+                - static_cast<float>(forest_rows - 1u) * 0.5f) * kForestSpacingY;
             const uint32_t phase = i % 3u;
             const float yaw = phase == 0u ? 0.0f : (phase == 1u ? 18.0f : -18.0f);
             math::Matrix4f matrix = glm::translate(math::Matrix4f(1.0f), glm::vec3(x, y, 0.0f));
@@ -486,6 +516,17 @@ private:
         forest_matrix_buffer_ = matrix_buffer;
         forest_template_id_ = template_id;
         forest_batch_created_ = true;
+        last_forest_model_count_ = forest_baked_ ? 0u : forest_count_;
+        last_forest_impostor_count_ = 0u;
+        last_forest_fallback_count_ = 0u;
+        last_forest_hidden_count_ = 0u;
+        last_forest_demand_ = 0u;
+        last_forest_ready_ = 0u;
+        last_forest_inflight_ = 0u;
+        last_forest_missing_ = 0u;
+        last_forest_capture_ = 0u;
+        last_forest_attempts_ = 0u;
+        forest_stats_seen_ = false;
         if (!forest_baked_)
             ecs_context_->Runner().SetImpostorDemandLiveEnabled(true);
         ecs_context_->Spatial().SetEntityVisible(model_entity_id_, false);
@@ -508,24 +549,135 @@ private:
 
         const ModelBatchUploadState upload_state =
             batch_system->GetUploadState(forest_batch_entity_id_);
-        const uint32_t model_count =
-            batch_system->GetModelInstanceCount(forest_batch_entity_id_);
-        const uint32_t impostor_count =
-            batch_system->GetImpostorInstanceCount(forest_batch_entity_id_);
-        const uint32_t fallback_count =
-            batch_system->GetFallbackInstanceCount(forest_batch_entity_id_);
-        if (upload_state == last_forest_upload_state_
-         && model_count == last_forest_model_count_
-         && impostor_count == last_forest_impostor_count_
-         && fallback_count == last_forest_fallback_count_)
+        uint32_t model_count = last_forest_model_count_;
+        uint32_t impostor_count = last_forest_impostor_count_;
+        uint32_t fallback_count = last_forest_fallback_count_;
+        uint32_t hidden_count = last_forest_hidden_count_;
+        if (forest_baked_)
+        {
+            model_count = batch_system->GetModelInstanceCount(forest_batch_entity_id_);
+            impostor_count = batch_system->GetImpostorInstanceCount(forest_batch_entity_id_);
+            fallback_count = batch_system->GetFallbackInstanceCount(forest_batch_entity_id_);
+            hidden_count = 0u;
+        }
+        uint32_t demand_views = 0u;
+        uint32_t ready_views = 0u;
+        uint32_t missing_views = 0u;
+        uint32_t inflight_captures = 0u;
+        uint64_t capture_invocations = 0u;
+        uint64_t capture_attempts = 0u;
+
+        if (!forest_baked_ && graphics_)
+        {
+            uint64_t domain = 0u, ticket = 0u, shared_id = 0u;
+            if (batch_system->GetDemandSubscription(forest_batch_entity_id_,
+                                                     domain, ticket, shared_id))
+            {
+                if (ImpostorDemandCoordinator *coord = graphics_->PeekImpostorDemandCoordinator())
+                {
+                    const uint64_t job_id = coord->FindSubscriptionJob(domain, ticket);
+                    if (job_id != 0u)
+                    {
+                        ImpostorJobInfo job{};
+                        if (coord->GetJobManager().GetJob(job_id, job))
+                        {
+                            demand_views = job.requested_views;
+                            ready_views = job.ready_views;
+                            capture_invocations = job.capture_invocations;
+                            capture_attempts = job.capture_attempts;
+                        }
+                    }
+                    missing_views = coord->GetLastUnionMissingCount();
+                    inflight_captures = coord->GetJobManager().GetInFlightCaptureCount();
+                }
+            }
+
+            if ((example_frame_seen % 10u) == 0u)
+            {
+                GPUCullSystem *cull = ecs_context_->GetSystem<GPUCullSystem>().get();
+                ModelBatchOutputReservation reservation{};
+                GPUCullSystem::ModelBatchResultInfo result_info{};
+                const uint32_t entity_index = static_cast<uint32_t>(forest_batch_entity_id_.index);
+                if (cull
+                 && cull->GetModelBatchGpuReservation(0u, entity_index, reservation)
+                 && reservation.result == ModelBatchReserveResult::Ok
+                 && cull->GetModelBatchResultInfo(0u, 0u, result_info)
+                 && result_info.Consumable()
+                 && reservation.decision_offset < scene::kModelBatchGpuDecisionCapacity
+                 && forest_count_ <= scene::kModelBatchGpuDecisionCapacity - reservation.decision_offset)
+                {
+                    scene::ModelBatchDecision decisions[64];
+                    if (cull->ReadbackModelBatchDecisionRange(
+                            0u, 0u, reservation.decision_offset, forest_count_, decisions))
+                    {
+                        model_count = 0u;
+                        impostor_count = 0u;
+                        fallback_count = 0u;
+                        hidden_count = 0u;
+                        for (uint32_t i = 0u; i < forest_count_; ++i)
+                        {
+                            const scene::ModelBatchDecision &d = decisions[i];
+                            switch (d.state)
+                            {
+                            case static_cast<uint32_t>(scene::ModelBatchDecisionState::Model):
+                                ++model_count;
+                                if (d.reason != 0u)
+                                    ++fallback_count;
+                                break;
+                            case static_cast<uint32_t>(scene::ModelBatchDecisionState::Crossfade):
+                                ++model_count;
+                                ++impostor_count;
+                                break;
+                            case static_cast<uint32_t>(scene::ModelBatchDecisionState::Impostor):
+                                ++impostor_count;
+                                break;
+                            case static_cast<uint32_t>(scene::ModelBatchDecisionState::Hidden):
+                            default:
+                                ++hidden_count;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        const bool changed =
+            !forest_stats_seen_
+         || upload_state != last_forest_upload_state_
+         || model_count != last_forest_model_count_
+         || impostor_count != last_forest_impostor_count_
+         || fallback_count != last_forest_fallback_count_
+         || hidden_count != last_forest_hidden_count_
+         || demand_views != last_forest_demand_
+         || ready_views != last_forest_ready_
+         || missing_views != last_forest_missing_
+         || inflight_captures != last_forest_inflight_
+         || capture_invocations != last_forest_capture_
+         || capture_attempts != last_forest_attempts_;
+        const bool periodic = (example_frame_seen % 30u) == 0u;
+        if (!changed && !periodic)
             return;
 
+        forest_stats_seen_ = true;
         last_forest_upload_state_ = upload_state;
         last_forest_model_count_ = model_count;
         last_forest_impostor_count_ = impostor_count;
         last_forest_fallback_count_ = fallback_count;
-        GLogInfo(u8"[ImpostorShowcase] 森林批次 state=%s model=%u impostor=%u fallback=%u total=%u template=%u",
-                 UploadStateName(upload_state), model_count, impostor_count, fallback_count,
+        last_forest_hidden_count_ = hidden_count;
+        last_forest_demand_ = demand_views;
+        last_forest_ready_ = ready_views;
+        last_forest_missing_ = missing_views;
+        last_forest_inflight_ = inflight_captures;
+        last_forest_capture_ = capture_invocations;
+        last_forest_attempts_ = capture_attempts;
+        GLogInfo(u8"[ImpostorShowcase] 森林统计 frame=%u source=%s state=%s demand=%u ready=%u missing=%u capture=%llu attempts=%llu inflight=%u model=%u proxy=%u fallback=%u hidden=%u total=%u template=%u",
+                 example_frame_seen, forest_baked_ ? "baked" : "ondemand",
+                 UploadStateName(upload_state),
+                 demand_views, ready_views, missing_views,
+                 static_cast<unsigned long long>(capture_invocations),
+                 static_cast<unsigned long long>(capture_attempts),
+                 inflight_captures, model_count, impostor_count, fallback_count, hidden_count,
                  forest_count_, forest_template_id_);
     }
 
@@ -752,7 +904,17 @@ private:
     void UpdateCamera(const double delta_time, const float frame)
     {
         if (animate_)
-            cam_dist_ = 1.6f + 4.4f * (0.5f + 0.5f * std::sin(frame * 0.035f));
+        {
+            if (forest_mode_)
+            {
+                cam_dist_ = 3.4f + 3.4f * (0.5f + 0.5f * std::sin(frame * 0.025f));
+                cam_yaw_ = -90.0f + 35.0f * std::sin(frame * 0.02f);
+                cam_pitch_ = spec_.views.distribution == ImpostorViewDistribution::HorizontalRing
+                    ? 0.0f : 8.0f * std::sin(frame * 0.017f);
+            }
+            else
+                cam_dist_ = 1.6f + 4.4f * (0.5f + 0.5f * std::sin(frame * 0.035f));
+        }
         const float yaw = glm::radians(cam_yaw_);
         const float pitch = glm::radians(cam_pitch_);
         const glm::vec3 dir(std::cos(pitch) * std::cos(yaw),
@@ -1071,14 +1233,16 @@ public:
         const bool side_by_side = !forest_mode_ && mode_ != ShowMode::Live;
         if (forest_mode_)
             target_ = glm::vec3(0.0f, 0.0f, 0.36f);
-        const float forest_default_dist = forest_mode_
-            ? 4.0f + 2.2f * static_cast<float>(forest_count_ - 1u) * 0.6f : 0.0f;
+        const uint32_t forest_rows = forest_mode_ ? ForestRowCount(forest_count_) : 1u;
+        const float forest_default_dist = 3.9f
+            + static_cast<float>(forest_rows > 1u ? forest_rows - 1u : 0u)
+                * (kForestSpacingY * 0.5f);
         cam_dist_ = EnvFloat("IMP_CAM_DIST",
             forest_mode_ ? forest_default_dist : (side_by_side ? 3.0f : 2.2f), 0.3f, 120.0f);
         cam_yaw_ = EnvFloat("IMP_CAM_YAW",
             forest_mode_ ? -90.0f : (side_by_side ? -90.0f : 45.0f), -360.0f, 360.0f);
         cam_pitch_ = EnvFloat("IMP_CAM_PITCH",
-            forest_mode_ ? 12.0f : (side_by_side ? 0.0f : 15.0f), -89.0f, 89.0f);
+            forest_mode_ ? 0.0f : (side_by_side ? 0.0f : 15.0f), -89.0f, 89.0f);
         const char *outside_env = getenv("IMP_OUTSIDE");
         outside_policy_ = (outside_env && strcmp(outside_env, "fallback") == 0)
             ? ImpostorOutsidePolicy::FallbackToModel : ImpostorOutsidePolicy::NearestEdge;

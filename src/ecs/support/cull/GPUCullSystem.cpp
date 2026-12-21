@@ -3848,10 +3848,20 @@ namespace hgl::ecs
                                                    const uint32_t index,
                                                    scene::ModelBatchDecision &out) const
     {
-        std::memset(&out, 0, sizeof(out));
+        return ReadbackModelBatchDecisionRange(slot, pass, index, 1u, &out);
+    }
+
+    bool GPUCullSystem::ReadbackModelBatchDecisionRange(
+        const uint32_t slot, const uint32_t pass, const uint32_t first_index,
+        const uint32_t count, scene::ModelBatchDecision *out) const
+    {
+        if (!out || count == 0u)
+            return false;
+        std::memset(out, 0, size_t(count) * sizeof(scene::ModelBatchDecision));
         if (!model_batch_output_ready_ || !model_batch_decision_buffer_
          || slot >= kCullSubmissionSlots || pass >= kArenaPasses
-         || index >= scene::kModelBatchGpuDecisionCapacity)
+         || first_index >= scene::kModelBatchGpuDecisionCapacity
+         || count > scene::kModelBatchGpuDecisionCapacity - first_index)
             return false;
         // Empty/invalid generations never expose stale decision rows.
         if (!model_batch_results_[slot][pass].IsConsumable())
@@ -3859,9 +3869,9 @@ namespace hgl::ecs
         const VkDeviceSize stride = VkDeviceSize(scene::kModelBatchGpuDecisionCapacity)
                                   * sizeof(scene::ModelBatchDecision);
         const VkDeviceSize offset = (VkDeviceSize(slot) * kArenaPasses + pass) * stride
-                                  + VkDeviceSize(index) * sizeof(scene::ModelBatchDecision);
+                                  + VkDeviceSize(first_index) * sizeof(scene::ModelBatchDecision);
         return vk::ReadbackBuffer(model_batch_decision_buffer_, offset,
-                                  sizeof(scene::ModelBatchDecision), &out);
+                                  VkDeviceSize(count) * sizeof(scene::ModelBatchDecision), out);
     }
 
     bool GPUCullSystem::ReadbackModelBatchObservation(
