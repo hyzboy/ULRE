@@ -2,7 +2,7 @@
 
 FlightHelmet 实时 Impostor 生成、原模型/Impostor 并排对照、显式导出及预烘焙资产加载示例。
 
-默认布局：左侧为真正的原始 FlightHelmet 模型（GPU 模型模板展开），右侧为实时生成的 Impostor Billboard；按住鼠标左键拖动环绕旋转相机，滚轮缩放。
+默认 `compare` 布局：左侧为真正的原始 FlightHelmet 模型（GPU 模型模板展开），右侧为实时生成的 Impostor Billboard；按住鼠标左键拖动环绕旋转相机，滚轮缩放。`forest` 模式改用单个 `GPUInstancedModelBatchComponent` 承载多个同源 FlightHelmet 实例，由批次而非逐树 loader/纹理/Billboard 管理。
 
 ## 运行
 
@@ -25,21 +25,46 @@ $env:IMP_EXPORT=1; $env:IMP_DIST=0; $env:IMP_SIZE=128; $env:IMP_AZ=4; $env:IMP_E
 build\out\Windows_64_Release\ImpostorShowcase.exe
 ```
 
-### 森林式批量演示
+### GPU 批次森林演示
+
+`IMP_MODE=forest`（或 `IMP_FOREST>0`）使用单个 GPU 批次实体承载 1..64 个同源 FlightHelmet 实例。默认按深度行列布置近/远实例，近处保留真实模型、远处进入共享源 Impostor；不再创建逐树 loader、纹理或 Billboard。
 
 ```powershell
-$env:IMP_MODE="live"; $env:IMP_ONDEMAND="1"; $env:IMP_FOREST="8"; $env:IMP_FRAMES="30"
-$env:IMP_SIZE="64"; $env:IMP_VPS="2"; $env:IMP_CAM_DIST="22"
+# 按需实时生成（默认）：单个批次实体 + 受管 device_source + AutoGenerate
+$env:IMP_MODE="forest"; $env:IMP_FOREST="4"; $env:IMP_FOREST_SOURCE="ondemand"; $env:IMP_FRAMES="180"
+$env:IMP_SIZE="64"; $env:IMP_AZ="8"; $env:IMP_EL="4"; $env:IMP_DIST="3"
+build\out\Windows_64_Release\ImpostorShowcase.exe
+
+# 移动/旋转相机：自动推拉并小幅环绕，观察逐实例模型/Impostor 切换与按需追加方向
+$env:IMP_ANIM="1"
+build\out\Windows_64_Release\ImpostorShowcase.exe
+
+# 固定镜头真实帧回读与逐实例可见列表（原始 RT 落盘到当前目录，文件名含宽高与格式）
+$env:IMP_ANIM="0"; Remove-Item Env:IMP_FRAMES
+$env:IMP_DUMP="forest_mix"; $env:IMP_DUMP_FRAME="30"
+build\out\Windows_64_Release\ImpostorShowcase.exe
+
+# 预烘焙来源配置：批次级 BakedAssetUri + CPU 权威矩阵，只读发布资产
+$env:IMP_FOREST_SOURCE="baked"; $env:IMP_BAKED_URI="imp:pack(res):impostor/FlightHelmet"
+$env:IMP_FRAMES="60"
 build\out\Windows_64_Release\ImpostorShowcase.exe
 ```
 
-此模式验证一个模型 LOD 主体加多个共享同一快照的 Impostor-only 实例，并按所有实例变换向作业请求方向；它不等于已完成 GPU 权威实例模型渲染、由 GPU 自动分类模型/Impostor 绘制的完整森林系统。未就绪实例保持隐藏，不声称存在独立原模型回退。
+森林模式运行日志：
+- `森林 GPU 批次就绪 instances=... template=... source=ondemand|baked ...`：批次创建与阈值配置。
+- `森林统计 frame=... demand=... ready=... missing=... capture=... attempts=... inflight=... model=... proxy=... fallback=... hidden=... total=...`：需求、就绪、缺失、捕获、尝试、在途与逐实例模型/代理/回退/隐藏统计；统计变化时输出，并每 30 帧周期输出。
+- `森林可见列表 frame=... index=... state=Model|Crossfade|Impostor|Hidden|Rejected reason=... ratio=... layer=... ideal_layer=... weight_q9=...`：来自示例每 10 帧一次、最多 64 项的连续诊断读回 `ReadbackModelBatchDecisionRange`，用于与真实回读帧对照；它不属于引擎正常帧提交路径。
+
+I43 实测（Windows x64 Release / AMD RX 6700 XT，日志与截图保存在会话 artifacts）：
+- 首次缺视角时 `frame=10 fallback=4`，可见列表四项均为 `Model reason=LayerNotReady`；`frame=16 ready=2`，`frame=20` 自动切为 `model=2 proxy=2 fallback=0`（近排 `ratio≈0.23`、远排 `ratio≈0.16`）。
+- 固定 4 实例 `az=8/el=4`（18 层）在 `frame=30..180` 保持 `capture=5 attempts=5`，不重复捕获已就绪方向；旋转后需求与捕获按新方向逐步增至 8。
+- 自动生成与预烘焙运行期间仓库根/res 均无新增纹理文件写入（`IMP_EXPORT` 未开启时）。仓库目前不含 FlightHelmet 发布态 `.imp.fb`，因此 `baked` 实测为只读加载失败后 `fallback=4` 的真实模型回退；发布资产成功加载契约由 `TestImpostorAssetLoadGPU`/`TestImpostorEndToEndGPU` 覆盖，不把配置路径表述为已完成预烘焙画面验收。GPU 权威外部批次当前阴影 pass 为空（不宣称外部批次阴影代理），外部来源仅 `AutoGenerate` 进入 GPU 自动布局/需求反馈路径。
 
 ### 环境变量
 
 | 变量 | 含义 |
 |---|---|
-| `IMP_MODE=compare\|live\|baked` | `compare`（默认）左原始模型/右实时 Impostor 并排；`live` 单对象 LOD 切换；`baked` 并排对照且右侧加载预烘焙 Impostor |
+| `IMP_MODE=compare\|live\|baked\|forest` | `compare`（默认）左原始模型/右实时 Impostor 并排；`live` 单对象 LOD 切换；`baked` 并排对照且右侧加载预烘焙 Impostor；`forest` 共享源 GPU 批次森林 |
 | `IMP_MAT=0\|1` | `0` FixedColor RGBA；`1`（默认）PBRSurface 五通道（前向重光照，与左侧原模型照明一致） |
 | `IMP_DEPTH=0\|1` | 禁用/启用 8-bit Unorm Depth 通道（默认启用；无深度时 PBR 只显示主视角，不做邻视角重投影混合） |
 | `IMP_FMT=rgba8\|rgb5a1\|mixed` | 实时快照 GPU 通道格式（`rgba8` 默认；`rgb5a1` 全 16-bit；`mixed` 为颜色 `RGB5A1` + 法线/材质 `RGBA8UN` + 深度 `R8UN`） |
@@ -50,23 +75,28 @@ build\out\Windows_64_Release\ImpostorShowcase.exe
 | `IMP_AZ` / `IMP_EL` | 方位/俯仰采样数（默认 `16` / `5`，全球面 50 层），分别钳制到 `1..16` / `1..8` 且总层数不超过 64 |
 | `IMP_VPS=1..8` | 每帧生成视角数（默认 4） |
 | `IMP_CAM_DIST` / `IMP_CAM_YAW` / `IMP_CAM_PITCH` | 初始相机距离/方位/俯仰（并排默认 `3.0` / `-90` / `0`，左键拖动可全角度环绕旋转至近极点、滚轮缩放） |
-| `IMP_ANIM=1` | 相机距离自动往返，用于 LOD 模式观察 `enter/exit` 迟滞不抖动 |
+| `IMP_ANIM=1` | 相机距离自动往返；森林模式同时小幅环绕旋转，用于观察逐实例切换与按需追加方向 |
 | `IMP_ENTER` / `IMP_EXIT` | LOD 进入/退出屏幕占比阈值（默认 `0.18` / `0.24`，要求 `enter < exit`） |
-| `IMP_FOREST=0..15` | 额外 Impostor 实例数量（与主实例共享模型/快照纹理），用于森林式批量演示；建议配合 `IMP_MODE=live`、`IMP_ONDEMAND=1`、`IMP_FRAMES` 限定运行 |
+| `IMP_FOREST=1..64` | 森林实例数量（默认 8；`IMP_FOREST>0` 或 `IMP_MODE=forest` 启用单批次共享源森林） |
+| `IMP_FOREST_SOURCE=ondemand\|baked` | 森林来源：`ondemand`（默认）按需实时生成（受管 `device_source` + AutoGenerate）；`baked` 走批次级 `BakedAssetUri`（CPU 权威矩阵）只读发布资产 |
+| `IMP_CROSSFADE=1` | 森林批次启用 `enter/exit` 过渡带 dither crossfade（CPU 量化权重传入 GPU 做互补 dither，不宣称 GPU 计算权重） |
 | `IMP_MODEL` | 源模型 URI，默认 `pack(res):FlightHelmet.ModelAsset/FlightHelmet.model` |
 | `IMP_BAKED_URI` | `baked` 模式的发布资产 URI，默认 `imp:pack(res):impostor/FlightHelmet` |
-| `IMP_EXPORT=1` / `IMP_EXPORT_DIR=dir` | 快照就绪后显式导出 PNG/TGA 和元数据 TOML |
-| `IMP_FRAMES=N` / `IMP_SELFCHECK=1` / `IMP_DUMP=tag` | 公共有界运行、自检与回读落盘钩子 |
+| `IMP_EXPORT=1` / `IMP_EXPORT_DIR=dir` | 快照就绪后显式导出 PNG/TGA 和元数据 TOML（仅显式导出路径写文件） |
+| `IMP_FRAMES=N` / `IMP_SELFCHECK=1` / `IMP_DUMP=tag` / `IMP_DUMP_FRAME=N` | 公共有界运行、自检与真实帧回读落盘钩子（`IMP_DUMP_FRAME` 默认 8） |
 
 ## 状态与回退
 
-- 原模型通过 `ModelStreamingSystem` 流送并走 GPU 模型模板展开；Billboard 由 `ImpostorBillboardBatch`/`ImpostorLodController` 接入，独立于模型模板 LOD 槽。并排模式下左侧原模型始终显示，右侧 Billboard 随相机实时选层并保持朝向/尺寸匹配；`live` 模式才启用 LOD 控制器切换。
+- 原模型通过 `ModelStreamingSystem` 流送并走 GPU 模型模板展开；并排/`live` 模式的 Billboard 由 `ImpostorBillboardBatch`/`ImpostorLodController` 接入，独立于模型模板 LOD 槽。并排模式下左侧原模型始终显示，右侧 Billboard 随相机实时选层并保持朝向/尺寸匹配；`live` 模式才启用 LOD 控制器切换。
+- `forest` 按需模式：单个批次实体使用受管 `device_source`（`BufferManager` 创建/释放，`producer_completion` 必须为真实队列提交凭据）+ `AutoGenerate`；`ModelBatchBuildSystem` 通过 GPU classify 逐实例决策，首次缺少目标视角时保持真实模型（`reason=LayerNotReady`），共享源视图就绪后自动切换远处实例并为缺失方向建立一次共享捕获；固定镜头不追加已就绪方向，旋转出现新方向后才追加需求。外部 GPU 批次当前仅 `AutoGenerate` 进入该路径，阴影 pass fail-closed 不输出外部批次阴影。
+- `forest` 预烘焙模式：使用批次级 `BakedAssetUri` + CPU 权威矩阵，由批次内 `ImpostorAssetLoader` 只读加载发布资产，不创建逐树资源；缺层/版本/契约不符、缺资产或加载失败时整体回退真实模型并在统计中显示 `fallback`。仓库无 FlightHelmet 发布资产时不会伪造代理画面。
 - 快照未就绪、生成失败/取消、预烘焙缺层或契约不符、观察方向越出采样范围（`IMP_OUTSIDE=fallback`）或 LOD 配置无效时，日志打印原因并保持原模型可见。
-- 固定像素 Billboard 不投射阴影；原模型及其 `ShadowProxy` 阴影保持原配置。
+- 固定像素 Billboard 不投射阴影；CPU 权威批次的逐实例阴影代理按 `doc/impostor-asset-contract.md` 的光源方向/回退边界执行；原模型及其 `ShadowProxy` 阴影保持原配置。多视角混合权重在 CPU 就绪表计算后传入 GPU 做代理重投影，不把 CPU 权重描述为 GPU 计算，也不宣称等价真实几何重建。
 
 ## 实时 GPU 转换与离线导出
 
-- 实时生成全程在 GPU/VRAM 完成：离屏渲染后由 compute shader 一次性转换全部所需通道并打包为目标格式，再直接拷贝到 `Texture2DArray` 层；不回读 CPU、不生成 `.Tex2D`。`IMP_FMT=rgb5a1` 使用 `R5G5B5A1_UNORM_PACK16`（16-bit，覆盖 alpha 仅 1-bit，PBR/深度精度相应降低；默认 `rgba8` 保持完整精度）。
+- 捕获与通道转换在 GPU/VRAM 完成：离屏渲染后由 compute shader 一次性转换全部所需通道并打包为目标格式，再直接拷贝到 `Texture2DArray` 层；不回读 CPU、不生成 `.Tex2D`。`IMP_FMT=rgb5a1` 使用 `R5G5B5A1_UNORM_PACK16`（16-bit，覆盖 alpha 仅 1-bit，PBR/深度精度相应降低；默认 `rgba8` 保持完整精度）。
+- 同步/异步边界：按需捕获可经 `StepIncremental` 分帧提交并轮询完成凭据，但完成后的 GPU 转换与 `TextureManager::ChangeTexture2DArray` 纹理发布仍是同步受栅栏保护的回退路径并计入 `sync_conversion_fallbacks`；不宣称全异步捕获/发布。
 - CPU 侧只保留显式 PNG/TGA 导出：`IMP_EXPORT=1` 调用 `ExportImpostorCapture` 输出每视角/通道 8-bit RGBA PNG、32-bit TGA 与元数据 TOML；ULRE 不再内置 `ImpostorTexConv` 或 `.Tex2D` 写入 API。
 
 ## 离线转换、烘焙与加载

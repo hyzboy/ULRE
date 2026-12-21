@@ -10,11 +10,12 @@
 //                                forest=同一 FlightHelmet 多实例的 GPU 批次森林（配合 IMP_FOREST）
 //   IMP_FOREST=N                森林实例数量（1..64；>0 或 IMP_MODE=forest 启用共享源 GPU 批次）
 //   IMP_FOREST_SOURCE=baked|ondemand
-//                                森林表示来源：baked=预烘焙资产；ondemand（默认）=按需实时生成
+//                                森林表示来源：baked=批次级发布资产只读加载（CPU 矩阵）；ondemand（默认）=按需实时生成（受管 device_source + AutoGenerate）
+//   IMP_CROSSFADE=1              森林批次启用 enter/exit 过渡带 dither crossfade（CPU 量化权重）
 //   IMP_MAT=0|1                  0=FixedColor RGBA，1=PBRSurface 多通道（默认 1，与左侧原模型光照一致）
 //   IMP_DEPTH=0|1                禁用/启用 8-bit Depth 通道（默认启用，PBR 混合视角重建需要深度）
-//   IMP_FMT=rgba8|rgb5a1         实时 Impostor 在 GPU/VRAM 内转换的目标格式（默认 rgba8；RGB5A1 要求偶宽）
-//   IMP_DIST=0..3                0=HorizontalRing，1=LimitedPitchBand，2=UpperHemisphere，3=FullSphere（默认）
+//   IMP_FMT=rgba8|rgb5a1|mixed   实时 Impostor 在 GPU/VRAM 内转换的目标格式（默认 rgba8；RGB5A1 要求偶宽）
+//   IMP_DIST=0..4                0=HorizontalRing，1=LimitedPitchBand，2=UpperHemisphere，3=FullSphere（默认），4=Octahedral
 //   IMP_SIZE=16..256             捕获分辨率（默认 128）
 //   IMP_AZ / IMP_EL              方位/俯仰采样数（默认 16 / 5，范围 1..16 / 1..8，总层数 <= 64）
 //   IMP_VPS=1..8                 每帧生成的视角数（默认 4）
@@ -25,7 +26,7 @@
 //   IMP_MODEL=<URI>              源模型，默认 FlightHelmet
 //   IMP_BAKED_URI=<URI>          baked 模式的发布资产 URI（默认 imp:pack(res):impostor/FlightHelmet）
 //   IMP_EXPORT=1 / IMP_EXPORT_DIR=dir  生成快照后显式导出 PNG/TGA 与元数据
-//   IMP_FRAMES=N / IMP_SELFCHECK=1 / IMP_DUMP=tag  公共有界运行与自检钩子
+//   IMP_FRAMES=N / IMP_SELFCHECK=1 / IMP_DUMP=tag / IMP_DUMP_FRAME=N  公共有界运行、自检与真实帧回读落盘钩子
 
 #include<hgl/app/WorkManager.h>
 #include<hgl/ecs/core/Context.h>
