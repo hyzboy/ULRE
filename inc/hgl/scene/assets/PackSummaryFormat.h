@@ -18,7 +18,7 @@
 #include <cstddef>
 #include <cstring>
 #include <hgl/asset/AssetID.h>
-#include <hgl/scene/texture/TextureLoader.h>
+#include <hgl/scene/assets/TextureFileFormat.h>
 #include <hgl/type/ValueArray.h>
 
 namespace hgl::scene::pack_summary

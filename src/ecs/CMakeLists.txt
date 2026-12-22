@@ -1002,8 +1002,8 @@ add_ecs_test(TestAssetLoadGraph tests/TestAssetLoadGraph.cpp)
 # 阶段三判据：不装载也能抽出场景/配方依赖（内存内合成 MDL2 包与配方文本）
 add_ecs_test(TestModelDependencyExtractor tests/TestModelDependencyExtractor.cpp)
 
-# 包级二进制摘要索引（.asset_summary.bin）契约：写入/解析/二分/损坏拒绝
-add_ecs_test(TestPackSummary tests/TestPackSummary.cpp)
+# 包级二进制摘要索引契约：只用资产层，不链接引擎或 Vulkan 后端。
+add_ulre_unit_test(TestPackSummary tests/TestPackSummary.cpp LIBS ULRE.Scene.Assets CMAssetsManage)
 
 # 阶段三判据：模型包 + 配方 → 任务单（去重 / 拓扑序 / 配方缺失降级 / 坏包拒绝）
 add_ecs_test(TestModelLoadPlan tests/TestModelLoadPlan.cpp)
@@ -1033,7 +1033,7 @@ add_ecs_test(TestStaticMeshModelProgressive tests/TestStaticMeshModelProgressive
 add_ecs_test(TestMaterialTextureFallback tests/TestMaterialTextureFallback.cpp)
 
 # 阶段四判据：包裹取流统一进 LoadedFileManager（索引优先解析、挂载根查询、字节源取流、失败与合并语义）
-add_ecs_test(TestAssetURIByteSource tests/TestAssetURIByteSource.cpp)
+add_ulre_unit_test(TestAssetURIByteSource tests/TestAssetURIByteSource.cpp LIBS ULRE.Scene.Assets CMAssetsManage)
 
 # 落地T2判据：GPU 模型引用/批次组件语义 + 动静 TRS 接入约定（不碰设备）
 add_ecs_test(TestGPUModelComponents tests/TestGPUModelComponents.cpp)

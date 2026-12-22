@@ -1,5 +1,5 @@
 // TestPackSummary — `.asset_summary.bin` 二进制契约、二分查找与损坏拒绝（无 GPU）。
-#include <hgl/scene/vulkan/assets/PackSummaryFormat.h>
+#include <hgl/scene/assets/PackSummaryFormat.h>
 #include <hgl/asset/AssetID.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
@@ -84,6 +84,21 @@ int main()
             || offset != 32 || size != 256)
         {
             GLogError(u8"单级 mip 计算不符");
+            return 1;
+        }
+
+        const TexPixelFormat bc1{.channels = 0, .compress_format = "BC1"};
+        const TexPixelFormat bc7{.channels = 0, .compress_format = "BC7"};
+        // 7x5 -> 3x2 -> 1x1: four blocks at level zero and one per subsequent level.
+        if (GetTextureCompressionFormat(bc1) != TextureCompressionFormat::BC1RGB
+            || ComputeTexture2DMipmapChainBytes(bc1, 7, 5, 0, 3) != 48
+            || !ComputeTexture2DTailMip(bc1, 7, 5, 32, 48, 3, offset, size)
+            || offset != 72 || size != 8
+            || ComputeTexture2DMipmapChainBytes(bc7, 7, 5, 0, 3) != 96
+            || !ComputeTexture2DTailMip(bc7, 7, 5, 64, 96, 3, offset, size)
+            || offset != 112 || size != 16)
+        {
+            GLogError(u8"压缩纹理 tail mip 计算不符: offset=%u size=%u", offset, size);
             return 1;
         }
     }

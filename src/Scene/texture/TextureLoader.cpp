@@ -2,181 +2,31 @@
 #include<hgl/scene/texture/TextureLoader.h>
 #include<hgl/scene/assets/AssetSourceMount.h>
 #include<hgl/io/FileInputStream.h>
+#include<hgl/type/Str.Copy.h>
 #include<hgl/utf.h>
 
 namespace hgl::scene
 {
     namespace
     {
-        constexpr VkFormat CompressFormatList[]=
+        struct VulkanCompressionFormat
         {
-            PF_BC1_RGBUN,
-            PF_BC1_RGBAUN,
-            PF_BC2UN,
-            PF_BC3UN,
-            PF_BC4UN,
-            PF_BC5UN,
-            PF_BC6UF,
-            PF_BC6SF,
-            PF_BC7UN
+            TextureCompressionFormat file_format;
+            VkFormat vk_format;
         };
 
-        constexpr char CompressFormatNameList[][9]=
+        constexpr VulkanCompressionFormat compression_formats[] =
         {
-            "BC1RGB",
-            "BC1RGBA",
-            "BC2",
-            "BC3",
-            "BC4",
-            "BC5",
-            "BC6H",
-            "BC6H_SF",
-            "BC7"
+            {TextureCompressionFormat::BC1RGB,   PF_BC1_RGBUN},
+            {TextureCompressionFormat::BC1RGBA,  PF_BC1_RGBAUN},
+            {TextureCompressionFormat::BC2,      PF_BC2UN},
+            {TextureCompressionFormat::BC3,      PF_BC3UN},
+            {TextureCompressionFormat::BC4,      PF_BC4UN},
+            {TextureCompressionFormat::BC5,      PF_BC5UN},
+            {TextureCompressionFormat::BC6H,     PF_BC6UF},
+            {TextureCompressionFormat::BC6H_SF,  PF_BC6SF},
+            {TextureCompressionFormat::BC7,      PF_BC7UN},
         };
-
-        constexpr uint32 CompressFormatBits[]={4,4,8,8,4,8,8,8,8};
-
-        constexpr uint32 CompressFormatCount=sizeof(CompressFormatList)/sizeof(VkFormat);
-
-        constexpr uint32_t ComputeBCBlockBytes(const uint32_t bits_per_pixel)
-        {
-            return bits_per_pixel <= 4 ? 8u : 16u;
-        }
-
-        constexpr uint32_t ComputeBCLevelBytes2D(const uint32_t width,const uint32_t height,const uint32_t bits_per_pixel)
-        {
-            const uint32_t block_bytes = ComputeBCBlockBytes(bits_per_pixel);
-            const uint32_t blocks_x = (width  + 3u) / 4u;
-            const uint32_t blocks_y = (height + 3u) / 4u;
-            return blocks_x * blocks_y * block_bytes;
-        }
-
-        const int GetCompressFormat(const char *name)
-        {
-            const size_t len =hgl::strlen(name);
-
-            if(len == 0 || len > 7)   //目前没有名字超过7个字符的压缩格式
-                return -1;
-
-            for(uint i=0;i<CompressFormatCount;i++)
-            {
-                if(!memcmp(name,CompressFormatNameList[i],len))
-                    return i;
-            }
-
-            return -1;
-        }
-    }
-
-    const uint TexPixelFormat::pixel_bits()const
-    {
-        if(channels)
-            return bits[0]+bits[1]+bits[2]+bits[3];
-
-        int cf = GetCompressFormat(compress_format);
-
-        if(cf>=0&&cf<CompressFormatCount)
-            return CompressFormatBits[cf];
-
-        return 0;
-    }
-
-    const uint32 ComputeMipmapBytes1D(uint32 length,uint32 bytes,uint mip_level)
-    {
-        uint32 total=0;
-
-        while(length>=1&&mip_level>0)
-        {
-            --mip_level;
-
-            if(bytes<8)
-                total+=8;
-            else
-                total+=bytes;
-
-            if(length==1)break;
-
-            if(length>1){length>>=1;bytes>>=1;}
-        }
-
-        return total;
-    }
-
-    const uint32 ComputeMipmapBytes2D(uint32 width,uint32 height,uint32 bytes,uint mip_level)
-    {
-        uint32 total=0;
-
-        while(width>=1&&height>=1&&mip_level>0)
-        {
-            --mip_level;
-
-            if(bytes<8)
-                total+=8;
-            else
-                total+=bytes;
-
-            if(width==1&&height==1)break;
-
-            if(width >1){width >>=1;bytes>>=1;}
-            if(height>1){height>>=1;bytes>>=1;}
-        }
-
-        return total;
-    }
-
-    const uint32 ComputeMipmapBytes3D(uint32 width,uint32 height,uint32 depth,uint32 bytes,uint mip_level)
-    {
-        uint32 total=0;
-
-        while(width>=1&&height>=1&&depth>=1&&mip_level>0)
-        {
-            --mip_level;
-
-            if(bytes<8)
-                total+=8;
-            else
-                total+=bytes;
-
-            if(width==1&&height==1&&depth==1)break;
-
-            if(depth >1){depth >>=1;bytes>>=1;}
-            if(width >1){width >>=1;bytes>>=1;}
-            if(height>1){height>>=1;bytes>>=1;}
-        }
-
-        return total;
-    }
-
-    const uint32 ComputeTexture2DMipmapChainBytes(const TexPixelFormat &pixel_format,
-                                                  uint32 width,
-                                                  uint32 height,
-                                                  uint32 mipmap_zero_bytes,
-                                                  uint mip_level)
-    {
-        if(mip_level == 0)
-            return 0;
-
-        if(pixel_format.channels == 0)
-        {
-            uint32_t total = 0;
-            const uint32_t bits = pixel_format.pixel_bits();
-
-            while(width >= 1 && height >= 1 && mip_level > 0)
-            {
-                --mip_level;
-                total += ComputeBCLevelBytes2D(width, height, bits);
-
-                if(width == 1 && height == 1)
-                    break;
-
-                if(width  > 1) width  >>= 1;
-                if(height > 1) height >>= 1;
-            }
-
-            return total;
-        }
-
-        return ComputeMipmapBytes2D(width, height, mipmap_zero_bytes, mip_level);
     }
 
     struct VulkanTexturePixelFormat
@@ -262,9 +112,10 @@ namespace hgl::scene
     {
         if (pixel_format.channels == 0)
         {
-            const int cf = GetCompressFormat(pixel_format.compress_format);
-            if (cf >= 0 && cf < static_cast<int>(CompressFormatCount))
-                return CompressFormatList[cf];
+            const auto format = GetTextureCompressionFormat(pixel_format);
+            for (const auto &entry : compression_formats)
+                if (entry.file_format == format)
+                    return entry.vk_format;
             return VK_FORMAT_UNDEFINED;
         }
 
@@ -277,15 +128,13 @@ namespace hgl::scene
         if (format == VK_FORMAT_UNDEFINED)
             return false;
 
-        for (uint i = 0; i < CompressFormatCount; ++i)
+        for (const auto &entry : compression_formats)
         {
-            if (CompressFormatList[i] != format)
+            if (entry.vk_format != format)
                 continue;
 
-            out_pixel_format.channels = 0;
-            memcpy(out_pixel_format.compress_format, CompressFormatNameList[i],
-                   strlen(CompressFormatNameList[i]) + 1);
-            return true;
+            return hgl::strcpy(out_pixel_format.compress_format, sizeof(out_pixel_format.compress_format),
+                               GetTextureCompressionFormatName(entry.file_format)) > 0;
         }
 
         for (uint i = 0; i < VulkanTexturePixelFormatCount; ++i)
@@ -328,25 +177,12 @@ namespace hgl::scene
             return(false);
         }
 
-        VkFormat format;
-
-        if(header.pixel_format.channels==0)
+        const VkFormat format = GetTextureFormatFromPixelFormat(header.pixel_format);
+        if(header.pixel_format.channels==0 && format==VK_FORMAT_UNDEFINED)
         {
-            int cf = GetCompressFormat(header.pixel_format.compress_format);
-
-            if(cf >= 0 && cf < CompressFormatCount)
-                format=CompressFormatList[cf];
-            else
-            {
-                const OSString fmt_name = to_oschar((u8char *)header.pixel_format.compress_format,9);
-
-                MLogError(SceneTexture, OS_TEXT("unknown texture compress format: ") + fmt_name);
-                return(false);
-            }
-        }
-        else
-        {
-            format=GetVulkanFormat(header.pixel_format);
+            const OSString fmt_name = to_oschar((u8char *)header.pixel_format.compress_format,9);
+            MLogError(SceneTexture, OS_TEXT("unknown texture compress format: ") + fmt_name);
+            return(false);
         }
 
         const uint32 pixels_count = header.width*header.height;
@@ -467,24 +303,14 @@ namespace hgl::scene
 //            if(file_header.type!=type)
 //                return(false);
 
-        if(file_header.pixel_format.channels==0)
+        const VkFormat resolved_format = GetTextureFormatFromPixelFormat(file_header.pixel_format);
+        if(file_header.pixel_format.channels==0 && resolved_format==VK_FORMAT_UNDEFINED)
         {
-            int cf = GetCompressFormat(file_header.pixel_format.compress_format);
-
-            if(cf >= 0 && cf < CompressFormatCount)
-                format=CompressFormatList[cf];
-            else
-            {
-                const OSString fmt_name = to_oschar((u8char *)file_header.pixel_format.compress_format,9);
-
-                LogError(OS_TEXT("unknown texture compress format: ") + fmt_name);
-                return(false);
-            }
+            const OSString fmt_name = to_oschar((u8char *)file_header.pixel_format.compress_format,9);
+            LogError(OS_TEXT("unknown texture compress format: ") + fmt_name);
+            return(false);
         }
-        else
-        {
-            format=GetVulkanFormat(file_header.pixel_format);
-        }
+        format=resolved_format;
 
         //计算0级mipmap图像的字节数
         if(file_header.pixel_format.channels==0)

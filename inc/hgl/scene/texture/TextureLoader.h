@@ -5,70 +5,12 @@
 #include<hgl/io/InputStream.h>
 #include<hgl/type/String.h>
 #include<hgl/render/vulkan/Format.h>
+#include<hgl/scene/assets/TextureFileFormat.h>
 #include<hgl/scene/data/BitmapData.h>
 #include<hgl/log/log.h>
 
 namespace hgl::scene
 {
-    #pragma pack(push,1)
-    struct TexPixelFormat
-    {
-        uint8 channels;                 //0: compress 1/2/3/4:normal
-
-        union
-        {
-            struct
-            {
-                char    colors[4];
-                uint8   bits[4];
-                uint8   datatype;
-            };
-
-            struct
-            {
-                char compress_format[9];
-            };
-        };
-
-    public:
-
-        const uint pixel_bits()const;
-    };//struct TexPixelFormat
-
-    constexpr uint TexPixelFormatLength=sizeof(TexPixelFormat);
-
-    struct alignas(8) TextureFileHeader
-    {
-        uint8 id_str[7];                ///<Texture\x1A
-        uint8 version;                  ///<必须为0
-        uint8 type;                     ///<贴图类型，等同于VkImageViewType
-
-        union
-        {
-            uint32 length;              ///<长(1D纹理用)
-            uint32 width;               ///<宽(2D/3D/Cube纹理用)
-        };
-
-        uint32 height;                  ///<高(2D/3D/Cube纹理用)
-
-        union
-        {
-            uint32 depth;               ///<深度(3D纹理用)
-            uint32 layers;              ///<层数(Arrays纹理用)
-        };
-
-        TexPixelFormat pixel_format;    ///<象素格式
-        uint8 mipmaps;                  ///<mipmaps
-    };
-
-    constexpr uint TextureFileHeaderLength=sizeof(TextureFileHeader);           //GPUBuffer内需要64位8字节对齐，如果此值不对齐，请想办法填0
-    #pragma pack(pop)
-
-    const uint32 ComputeMipmapBytes1D(uint32 length,uint32 bytes,uint mip_level);
-    const uint32 ComputeMipmapBytes2D(uint32 width,uint32 height,uint32 bytes,uint mip_level);
-    const uint32 ComputeMipmapBytes3D(uint32 width,uint32 height,uint32 depth,uint32 bytes,uint mip_level);
-    const uint32 ComputeTexture2DMipmapChainBytes(const TexPixelFormat &pixel_format,uint32 width,uint32 height,uint32 mipmap_zero_bytes,uint mip_level);
-
     /**
      * @brief CN: 就地解析内存中的 .Tex2D 文件字节(2D 口径)，不做任何拷贝。
      *        EN: Parse an in-memory .Tex2D payload in place (2D semantics), copying nothing.

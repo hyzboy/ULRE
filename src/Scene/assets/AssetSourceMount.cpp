@@ -1,5 +1,5 @@
 #include<hgl/scene/assets/AssetSourceMount.h>
-#include<hgl/scene/vulkan/assets/PackSummaryRegistry.h>
+#include<hgl/scene/assets/PackSummaryRegistry.h>
 
 #include<hgl/asset/AssetSource.h>
 #include<hgl/asset/AssetStream.h>

@@ -5,9 +5,7 @@
 // 返回 false，不影响资产挂载与正常装载路径。
 #pragma once
 
-#include <hgl/scene/SceneIncludes.h>
-#include <hgl/scene/vulkan/assets/PackSummaryFormat.h>
-#include <hgl/asset/AssetID.h>
+#include <hgl/scene/assets/PackSummaryFormat.h>
 #include <hgl/type/String.h>
 
 namespace hgl::scene

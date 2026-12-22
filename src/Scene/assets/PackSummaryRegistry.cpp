@@ -1,13 +1,14 @@
-#include <hgl/scene/vulkan/assets/PackSummaryRegistry.h>
-#include <hgl/scene/assets/AssetSourceMount.h>
+#include <hgl/scene/assets/PackSummaryRegistry.h>
 #include <hgl/asset/AssetSource.h>
 #include <hgl/asset/AssetIndex.h>
+#include <hgl/asset/AssetURI.h>
 #include <hgl/filesystem/FileSystem.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/log/Log.h>
 #include <hgl/sync/RWLock.h>
 #include <hgl/type/ManagedArray.h>
 #include <hgl/type/ValueArray.h>
+#include <hgl/utf.h>
 
 DEFINE_LOGGER_MODULE(PackSummary)
 USE_MODULE_LOGGER(PackSummary)

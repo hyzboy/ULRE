@@ -61,7 +61,7 @@ Vulkan ──(Debug Bridge 开启)──> ECS.Core
 | `ULRE.Render.Vulkan` | `inc/hgl/render/vulkan`、`src/Render/Vulkan`，namespace `hgl::render::vulkan`；纯 Vulkan 后端 | Vulkan、`ULRE.Debug`、`ULRE.Render.Contracts`、`ULRE.Render.Vulkan.UseEvidenceCore`、`ULRE.ShaderRuntimeContract` |
 | `ULRE.Render.DebugBridge` | `inc/hgl/render/diagnostics`、`src/Render/DebugBridge`；面向 ECS 的可选诊断桥 | `ULRE.Render.Vulkan`、`ULRE.ECS.Core`、`ULRE.Debug`、`ULRE.ShaderMaterialData`、nlohmann_json、CMUtil |
 | `ULRE.Scene.Core` | `inc/hgl/scene` 基础部分；不依赖渲染后端 | `ULRE.Render.Contracts`、`ULRE.ShaderMaterialData`、CMCore、CMMath、`ULRE.Debug`、`ULRE.MeshOptimizer` |
-| `ULRE.Scene.Assets` | `inc/hgl/scene/assets`、`src/Scene/assets` 中后端无关的资产描述 | `ULRE.Scene.Core`、`ULRE.Render.Contracts`、`ULRE.ShaderMaterialData` 等 |
+| `ULRE.Scene.Assets` | `inc/hgl/scene/assets`、`src/Scene/assets` 中后端无关的资产描述、挂载、包摘要与纹理文件布局 | `ULRE.Scene.Core`、`ULRE.Render.Contracts`、`ULRE.ShaderMaterialData` 等 |
 | `ULRE.Scene.Vulkan` | Scene 资源与 GPU/渲染模块、Vulkan 适配 | `ULRE.Scene.Core`、`ULRE.Scene.Assets`、`ULRE.Render.Contracts`、`ULRE.Render.Vulkan`、`ULRE.ShaderMaterialData` |
 | `ULRE.ECS.Core` | 无 scene/Vulkan 依赖的 ECS 内核（含实体、组件池、tick/物理、诊断数据结构） | Jolt、CMCore、CMMath、`ULRE.Debug`、`ULRE.Render.Contracts` |
 | `ULRE.ECS.Render` | 依赖 Scene 非 Vulkan 语义的渲染准备与描述数据 | `ULRE.ECS.Core`、`ULRE.Scene.Core`、`ULRE.Scene.Assets`、`ULRE.Render.Contracts`、`ULRE.ShaderMaterialData` 等 |

@@ -21,7 +21,7 @@
 #include <hgl/mtl/MaterialDataBlockFile.h>
 #include <hgl/mtl/MaterialRecipeFile.h>
 #include <hgl/scene/assets/MaterialDataBlockSpec.h>
-#include <hgl/scene/vulkan/assets/PackSummaryFormat.h>
+#include <hgl/scene/assets/PackSummaryFormat.h>
 #include <hgl/scene/texture/TextureLoader.h>
 #include <hgl/time/Time.h>
 #include <hgl/scene/mesh/ModelPackFormat.h>
