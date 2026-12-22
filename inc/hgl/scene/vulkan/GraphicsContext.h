@@ -34,6 +34,7 @@
 #include <hgl/scene/vulkan/assets/LevelAssetRegistry.h>
 #include <hgl/scene/vulkan/assets/ModelAsset.h>
 #include <hgl/scene/vulkan/assets/AssetResidencyBoard.h>
+#include <hgl/scene/vulkan/SceneAssetReadAccess.h>
 #include <hgl/scene/font/FontSourceRegistry.h>
 #include <hgl/scene/vulkan/assets/MaterialDataBlockRegistry.h>
 #include <hgl/render/vulkan/GeometryBufferAllocator.h>
@@ -627,13 +628,24 @@ namespace hgl::scene
 
         /// 全局异步文件加载管理器（Initialize 后恒为有效，Shutdown 后为 nullptr）。
         /// 调用方只在主线程使用：Submit/Pump/Collect/Stop 有线程亲和性。
-        LoadedFileManager *GetLoadedFileManager() { return loaded_file_manager_; }
-        const LoadedFileManager *GetLoadedFileManager() const { return loaded_file_manager_; }
-        asset::AssetReadService *GetAssetReadService() { return asset_read_service_; }
-        const asset::AssetReadService *GetAssetReadService() const { return asset_read_service_; }
-        uint64 GetAssetDeviceDomain() const { return asset_device_domain_; }
-        AssetResidencyBoard &GetAssetResidencyBoard() { return asset_residency_board_; }
-        const AssetResidencyBoard &GetAssetResidencyBoard() const { return asset_residency_board_; }
+        SceneAssetReadAccess GetAssetReadAccess()
+        {
+            return { loaded_file_manager_, asset_read_service_,
+                     asset_device_domain_, &asset_residency_board_ };
+        }
+        const SceneAssetReadAccess GetAssetReadAccess() const
+        {
+            return { loaded_file_manager_, asset_read_service_,
+                     asset_device_domain_, const_cast<AssetResidencyBoard *>(&asset_residency_board_) };
+        }
+
+        LoadedFileManager *GetLoadedFileManager() { return GetAssetReadAccess().files; }
+        const LoadedFileManager *GetLoadedFileManager() const { return GetAssetReadAccess().files; }
+        asset::AssetReadService *GetAssetReadService() { return GetAssetReadAccess().reads; }
+        const asset::AssetReadService *GetAssetReadService() const { return GetAssetReadAccess().reads; }
+        uint64 GetAssetDeviceDomain() const { return GetAssetReadAccess().device_domain; }
+        AssetResidencyBoard &GetAssetResidencyBoard() { return *GetAssetReadAccess().residency; }
+        const AssetResidencyBoard &GetAssetResidencyBoard() const { return *GetAssetReadAccess().residency; }
 
         /// 全局共享 CPU 任务池（未创建时可能为空 ⇒ 消费者退回自建）
         asset::AssetCPUTaskPool *GetAssetCPUTaskPool() { return asset_cpu_pool_; }

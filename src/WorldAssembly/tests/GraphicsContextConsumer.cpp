@@ -1,4 +1,5 @@
 #include <hgl/scene/vulkan/GraphicsContext.h>
+#include <hgl/scene/vulkan/SceneAssetReadAccess.h>
 
 int main()
 {
@@ -10,7 +11,19 @@ int main()
     const auto get_device = &hgl::scene::GraphicsContext::GetDevice;
     const auto get_texture = &hgl::scene::GraphicsContext::GetManager<hgl::scene::TextureManager>;
     const auto get_geometry = &hgl::scene::GraphicsContext::GetManager<hgl::scene::GeometryManager>;
+    using GC = hgl::scene::GraphicsContext;
+    const auto get_read_access =
+        static_cast<hgl::scene::SceneAssetReadAccess (GC::*)()>(&GC::GetAssetReadAccess);
+    const auto get_files =
+        static_cast<hgl::LoadedFileManager *(GC::*)()>(&GC::GetLoadedFileManager);
+    const auto get_reads =
+        static_cast<hgl::asset::AssetReadService *(GC::*)()>(&GC::GetAssetReadService);
+    const auto get_domain =
+        static_cast<uint64 (GC::*)() const>(&GC::GetAssetDeviceDomain);
+    const auto get_residency =
+        static_cast<hgl::scene::AssetResidencyBoard &(GC::*)()>(&GC::GetAssetResidencyBoard);
 
     return initialize && shutdown && close && stop_async && on_resize
-        && get_device && get_texture && get_geometry ? 0 : 2;
+        && get_device && get_texture && get_geometry
+        && get_read_access && get_files && get_reads && get_domain && get_residency ? 0 : 2;
 }

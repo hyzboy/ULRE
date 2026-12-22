@@ -608,6 +608,7 @@ set(ULRE_SCENE_VULKAN_FILES
     "inc/hgl/scene/core/BufferLifecycleBook.h"
     "inc/hgl/scene/core/CredentialRetireBook.h"
     "inc/hgl/scene/vulkan/GraphicsContext.h"
+    "inc/hgl/scene/vulkan/SceneAssetReadAccess.h"
     "inc/hgl/scene/vulkan/SamplerPresetMaterializer.h"
     "inc/hgl/scene/core/MaterialRecipeResolver.h"
     "inc/hgl/scene/font/FontSource.h"
