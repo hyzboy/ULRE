@@ -17,7 +17,8 @@ if(BUILD_TESTING)
         tests/HeaderMaterialSelectionPolicy.cpp
         tests/HeaderRenderPassSlot.cpp
         tests/HeaderRenderStrategyTable.cpp
-        tests/HeaderPassPlan.cpp)
+        tests/HeaderPassPlan.cpp
+        tests/HeaderBoundingVolumeCull.cpp)
     target_link_libraries(TestRenderPlanningStandalone PRIVATE ULRE.Render.Planning)
     set_target_properties(TestRenderPlanningStandalone PROPERTIES
         FOLDER "ULRE/Tests/Render")

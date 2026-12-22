@@ -15,6 +15,8 @@ set(ULRE_WORLD_CORE_SOURCES
 
 set(ULRE_WORLD_CORE_HEADERS
     "inc/hgl/ecs/core/GameplayContext.h"
+    "inc/hgl/ecs/support/cull/BoundingBoxAccessor.h"
+    "inc/hgl/ecs/support/cull/BoundingBoxDataStorage.h"
     "inc/hgl/ecs/support/cull/VisibilityDataStorage.h"
     "inc/hgl/ecs/support/spatial/ICollisionProxySink.h"
     "inc/hgl/ecs/support/spatial/ISpatialStateAware.h"
@@ -88,9 +90,6 @@ set(ULRE_ECS_CORE_HEADERS
     "inc/hgl/ecs/core/system/SystemRegistry.h"
     "inc/hgl/ecs/core/system/SystemScheduleState.h"
     "inc/hgl/ecs/support/cull/BatchLayoutStaging.h"
-    "inc/hgl/ecs/support/cull/BoundingBoxAccessor.h"
-    "inc/hgl/ecs/support/cull/BoundingBoxDataStorage.h"
-    "inc/hgl/ecs/support/cull/BoundingVolumeCull.h"
     "inc/hgl/ecs/support/cull/CullAcceptanceRunner.h"
     "inc/hgl/ecs/support/cull/CullDiagnosticComparator.h"
     "inc/hgl/ecs/support/cull/CullDiagnosticContract.h"
@@ -867,6 +866,7 @@ set(ULRE_SHADER_MATERIAL_DATA_FILES
 
 set(ULRE_RENDER_PLANNING_FILES
     "inc/hgl/render/planning/BatchOrdering.h"
+    "inc/hgl/render/planning/BoundingVolumeCull.h"
     "inc/hgl/render/planning/BatchPlanning.h"
     "inc/hgl/render/planning/MaterialSelectionFacts.h"
     "inc/hgl/render/planning/MaterialSelectionPolicy.h"

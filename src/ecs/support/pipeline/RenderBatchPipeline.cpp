@@ -1,7 +1,7 @@
 #include<hgl/ecs/support/pipeline/RenderBatchPipeline.h>
 #include<hgl/ecs/support/pipeline/RenderStrategyParity.h>
 #include<hgl/ecs/support/pipeline/BatchPlanning.h>
-#include<hgl/ecs/support/cull/BoundingVolumeCull.h>
+#include<hgl/render/planning/BoundingVolumeCull.h>
 #include<hgl/ecs/support/storage/PerfTimer.h>
 #include<hgl/ecs/support/storage/FrameProfiler.h>
 #include<hgl/type/ValueArray.h>
@@ -588,7 +588,7 @@ namespace hgl::ecs
         const glm::vec3 world_center = glm::vec3(worldMat * glm::vec4(local_center, 1.0f));
 
         //本地尺寸必须乘以世界缩放，否则放大的实体会被误剔除
-        const float radius = ToWorldBoundingRadius(glm::length(local_extents), worldMat);
+        const float radius = ::hgl::render::planning::ToWorldBoundingRadius(glm::length(local_extents), worldMat);
 
         return frustum.SphereIn(world_center, radius) != math::Frustum::Scope::OUTSIDE;
     }
@@ -619,7 +619,7 @@ namespace hgl::ecs
         const glm::vec3 worldPos = transform.GetWorldPosition();
 
         //GetBoundingRadius() 由几何体本地 AABB 求得，不含实体缩放，这里补上世界缩放
-        const float worldRadius = ToWorldBoundingRadius(boundingRadius, item->GetWorldMatrix());
+        const float worldRadius = ::hgl::render::planning::ToWorldBoundingRadius(boundingRadius, item->GetWorldMatrix());
 
         return frustum.SphereIn(worldPos, worldRadius) != math::Frustum::Scope::OUTSIDE;
     }

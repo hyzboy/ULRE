@@ -7,6 +7,7 @@ bool CheckPlanningMaterialSelectionPolicy();
 bool CheckPlanningRenderPassSlot();
 bool CheckPlanningRenderStrategyTable();
 bool CheckPlanningPassPlan();
+bool CheckPlanningBoundingVolumeCull();
 
 int main()
 {
@@ -23,6 +24,7 @@ int main()
         {"RenderPassSlot", &CheckPlanningRenderPassSlot},
         {"RenderStrategyTable", &CheckPlanningRenderStrategyTable},
         {"PassPlan", &CheckPlanningPassPlan},
+        {"BoundingVolumeCull", &CheckPlanningBoundingVolumeCull},
     };
 
     for (const Check &check : checks)

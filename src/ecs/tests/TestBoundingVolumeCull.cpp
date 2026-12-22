@@ -1,4 +1,4 @@
-#include <hgl/ecs/support/cull/BoundingVolumeCull.h>
+#include <hgl/render/planning/BoundingVolumeCull.h>
 #include <hgl/math/geometry/Frustum.h>
 #include <hgl/math/Matrix.h>
 #include <hgl/math/Projection.h>
@@ -11,7 +11,7 @@
 
 using namespace hgl;
 using namespace hgl::math;
-using namespace hgl::ecs;
+using namespace hgl::render::planning;
 
 static int fail_count = 0;
 

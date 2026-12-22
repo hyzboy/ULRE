@@ -7,7 +7,7 @@
 #include <hgl/ecs/support/storage/EntityGPUTable.h>
 #include <hgl/ecs/support/transform/TransformDataStorage.h>
 #include <hgl/ecs/support/transform/TransformAssignmentBuffer.h>
-#include <hgl/ecs/support/cull/BoundingVolumeCull.h>
+#include <hgl/render/planning/BoundingVolumeCull.h>
 #include <hgl/ecs/systems/tick/TransformSystem.h>
 #include <hgl/ecs/systems/render/frame/SwapchainSubmitSystem.h>
 #include <hgl/scene/module/GlobalSSBOBufferRegistry.h>
@@ -424,7 +424,7 @@ namespace hgl::ecs
 
                 world_center = glm::vec3(world_matrix * local_center);
 
-                world_extents = ToWorldAABBExtents(
+                world_extents = ::hgl::render::planning::ToWorldAABBExtents(
                     glm::vec3(tpl->local_bound_extents), world_matrix);
             }
             else
@@ -445,7 +445,7 @@ namespace hgl::ecs
                 const glm::vec4 local_center(aabb->center[0], aabb->center[1], aabb->center[2], 1.0f);
                 world_center = glm::vec3(world_matrix * local_center);
 
-                world_extents = ToWorldAABBExtents(
+                world_extents = ::hgl::render::planning::ToWorldAABBExtents(
                     glm::vec3(aabb->extents[0], aabb->extents[1], aabb->extents[2]),
                     world_matrix);
 

@@ -20,7 +20,6 @@
 #include<hgl/ecs/core/system/SystemOrderPlanner.h>
 #include<hgl/ecs/core/system/SystemRegistry.h>
 #include<hgl/ecs/support/storage/ComponentTypeTable.h>
-#include<hgl/ecs/support/cull/BoundingVolumeCull.h>
 
 #include<hgl/log/Log.h>
 

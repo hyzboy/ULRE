@@ -12,7 +12,7 @@
 
 #include<glm/glm.hpp>
 
-namespace hgl::ecs
+namespace hgl::render::planning
 {
     /**
      * 世界矩阵中的最大轴向缩放（三轴列向量长度取最大者）——**公式的唯一定义点**。
@@ -58,4 +58,4 @@ namespace hgl::ecs
              + glm::abs(glm::vec3(world_matrix[1])) * local_extents.y
              + glm::abs(glm::vec3(world_matrix[2])) * local_extents.z;
     }
-}//namespace hgl::ecs
+}//namespace hgl::render::planning
