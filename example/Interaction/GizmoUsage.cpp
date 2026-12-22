@@ -113,6 +113,9 @@ private:
     uint32_t hide_frame = 0;
     bool gpu_check = false, gpu_check_scheduled = false, gpu_check_completed = false;
     bool gizmo_hidden = false;
+    bool transform_moved = false;
+    bool transform_checked = false;
+    hgl::ecs::EntityID gizmo_root_id = hgl::ecs::EntityID::Invalid();
     ValueArray<uint8_t> gizmo_pixels;
     TextureReadbackInfo gizmo_pixels_info{};
 
@@ -355,7 +358,8 @@ private:
         if(!InitSceneEntities())
             return false;
 
-        if(!gizmo_system || !gizmo_system->SetTargetEntity(cube_entity))
+        if(!gizmo_system || !gizmo_system->SetTargetEntity(cube_entity)
+         || gizmo_system->GetTargetEntity()!=cube_entity)
             return false;
 
         gizmo_system->SetChangedCallback([](const GizmoTransformChange &change)
@@ -417,6 +421,43 @@ public:
         UpdateDebug(input_system.get());
         WorkObject::Tick(delta);
         ++frame_count;
+        if (gpu_check && !transform_moved && frame_count == 4u)
+        {
+            auto target_transform=ecs_context->Spatial().GetTransformByEntity(cube_entity->GetEntityID());
+            if (!target_transform.IsValid())
+            {
+                GLogError(u8"[GIZMO] target transform unavailable");
+                hgl::app::RequestAppExit(1);
+                return;
+            }
+            target_transform.SetLocalPosition(glm::vec3(2.0f, 0.0f, 1.0f));
+            transform_moved = true;
+        }
+        if (gpu_check && transform_moved && !transform_checked && frame_count >= 8u)
+        {
+            ecs_context->ForEachAliveEntity([this](const hgl::ecs::Entity *entity)
+            {
+                if (entity && entity->GetName() == "Gizmo")
+                    gizmo_root_id = entity->GetEntityID();
+            });
+            auto target_transform=ecs_context->Spatial().GetTransformByEntity(cube_entity->GetEntityID());
+            auto root_transform=ecs_context->Spatial().GetTransformByEntity(gizmo_root_id);
+            if (!target_transform.IsValid() || !root_transform.IsValid())
+            {
+                GLogError(u8"[GIZMO] moved gizmo or target transform unavailable");
+                hgl::app::RequestAppExit(1);
+                return;
+            }
+            const glm::vec3 target_pos=target_transform.GetLocalPosition();
+            const glm::vec3 root_pos=root_transform.GetLocalPosition();
+            if (root_pos.x != target_pos.x || root_pos.y != target_pos.y || root_pos.z != target_pos.z)
+            {
+                GLogError(u8"[GIZMO] gizmo root did not follow target transform");
+                hgl::app::RequestAppExit(1);
+                return;
+            }
+            transform_checked = true;
+        }
         if (gpu_check && !gpu_check_scheduled && frame_count >= 12u)
         {
             auto *target = dynamic_cast<SwapchainRenderTarget *>(ecs_context->Environment().GetRenderTarget());
