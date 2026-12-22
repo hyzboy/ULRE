@@ -12,6 +12,7 @@
 #include<hgl/ecs/support/material/MaterialRuntimeTable.h>
 #include<hgl/ecs/support/material/MaterialRuntimePipelineTable.h>
 #include<hgl/ecs/support/material/MaterialVariantTable.h>
+#include<hgl/ecs/support/pipeline/MaterialSelectionFacts.h>
 #include<hgl/render/vulkan/FrameDebugger.h>
 #include<hgl/render/vulkan/VKRenderTargetSwapchain.h>
 #include<hgl/ecs/core/render/PrimitiveRenderItem.h>
@@ -604,6 +605,118 @@ namespace hgl::ecs
             return hasher;
         }
 
+        pass_prepare::MaterialSelectionFacts BuildPrimitiveSelectionFacts(
+            ECSContext *world,
+            Entity *primitive_comp,
+            MaterialRuntimeTable *runtime_table,
+            MaterialRuntimeSlot &slot,
+            const ::hgl::mtl::MaterialRecipe &effective_recipe,
+            uint64_t recipe_hash,
+            ::hgl::render::PrimitiveType primitive_type,
+            const ::hgl::mtl::MaterialVertexInputFacts &vertex_input,
+            ::hgl::mtl::ShaderProgramPurpose program_purpose,
+            ::hgl::mtl::ShaderProgramPurpose runtime_row_purpose,
+            bool shadow_pass,
+            bool complement_dither,
+            uint32_t materialization_epoch,
+            const AnsiString &ambient_provider,
+            bool use_meshlet_task_pipeline,
+            bool program_ready)
+        {
+            const MaterialRuntimeRow *row = runtime_table
+                ? runtime_table->Get(slot.row)
+                : nullptr;
+
+            pass_prepare::MaterialSelectionFactInputs inputs{};
+            inputs.entity_id = primitive_comp->GetEntityID();
+            inputs.subject = pass_prepare::MaterialSelectionSubject::Primitive;
+            inputs.material_source_present = HasAnyMaterialSource(primitive_comp);
+            ResolveMaterialFacts(world, inputs.entity_id, row,
+                                 inputs.material_id, inputs.texture_id);
+            inputs.runtime_row_id = slot.row;
+            inputs.runtime_row_present = row != nullptr;
+            inputs.material_authored_generation =
+                MaterialAuthoredGenerationOf(primitive_comp);
+            inputs.recipe_hash = recipe_hash;
+            inputs.effective_recipe_hash = recipe_hash;
+            inputs.fallback_error_kind = effective_recipe.fallback_error_kind;
+            inputs.primitive_type = primitive_type;
+            inputs.vertex_input = vertex_input;
+            inputs.use_meshlet_task_pipeline = use_meshlet_task_pipeline;
+            inputs.complement_dither = complement_dither;
+            inputs.pass_route = world->Runner().PassScope().GetRoute();
+            inputs.shadow_pass = shadow_pass;
+            inputs.program_purpose = program_purpose;
+            inputs.runtime_row_purpose = runtime_row_purpose;
+            inputs.coverage =
+                pass_prepare::ProjectMaterialCoverageInputFacts(effective_recipe);
+            inputs.materialization_epoch = materialization_epoch;
+            inputs.ambient_provider_hash =
+                HashAmbientProviderModule(ambient_provider);
+            inputs.ambient_provider_valid = !ambient_provider.IsEmpty();
+            inputs.geometry_resource_pending =
+                HasPendingGeometryResource(primitive_comp);
+            inputs.material_resource_pending =
+                HasPendingMaterialResources(primitive_comp);
+            inputs.program_ready = program_ready;
+            return pass_prepare::ProjectMaterialSelectionFacts(inputs);
+        }
+
+        pass_prepare::MaterialSelectionFacts BuildTemplateGroupSelectionFacts(
+            ECSContext *world,
+            const MaterialRuntimeRow *row,
+            MaterialRuntimeRowID row_id,
+            EntityID owner_entity_id,
+            uint32_t template_id,
+            uint32_t group_index,
+            const ::hgl::mtl::MaterialRecipe &effective_recipe,
+            uint64_t recipe_hash,
+            bool shadow_pass,
+            ::hgl::render::PrimitiveType primitive_type,
+            const ::hgl::mtl::MaterialVertexInputFacts &vertex_input,
+            bool use_meshlet_task_pipeline,
+            bool complement_dither,
+            const AnsiString &ambient_provider)
+        {
+            pass_prepare::MaterialSelectionFactInputs inputs{};
+            inputs.entity_id = owner_entity_id;
+            inputs.subject = pass_prepare::MaterialSelectionSubject::TemplateGroup;
+            inputs.template_carrier = true;
+            inputs.template_id = template_id;
+            inputs.group_index = group_index;
+            inputs.material_source_present = !effective_recipe.recipe_name.empty();
+            inputs.runtime_row_id = row_id;
+            inputs.runtime_row_present = row != nullptr;
+            if (row)
+            {
+                inputs.material_id = row->data_index_row != uint32_t(-1)
+                    ? row->data_index_row : 0u;
+                inputs.texture_id =
+                    row->material_texture_configuration.IsValid()
+                        ? row->material_texture_configuration.row_index : 0u;
+            }
+            inputs.recipe_hash = recipe_hash;
+            inputs.effective_recipe_hash = recipe_hash;
+            inputs.fallback_error_kind = effective_recipe.fallback_error_kind;
+            inputs.primitive_type = primitive_type;
+            inputs.vertex_input = vertex_input;
+            inputs.use_meshlet_task_pipeline = use_meshlet_task_pipeline;
+            inputs.complement_dither = complement_dither;
+            inputs.pass_route = world->Runner().PassScope().GetRoute();
+            inputs.shadow_pass = shadow_pass;
+            inputs.program_purpose = shadow_pass
+                ? ::hgl::mtl::ShaderProgramPurpose::ShadowDepth
+                : ::hgl::mtl::ShaderProgramPurpose::ForwardColor;
+            inputs.runtime_row_purpose =
+                ::hgl::mtl::ShaderProgramPurpose::ForwardColor;
+            inputs.coverage =
+                pass_prepare::ProjectMaterialCoverageInputFacts(effective_recipe);
+            inputs.ambient_provider_hash =
+                HashAmbientProviderModule(ambient_provider);
+            inputs.ambient_provider_valid = !ambient_provider.IsEmpty();
+            return pass_prepare::ProjectMaterialSelectionFacts(inputs);
+        }
+
         // A4：材质运行期失效。两种形态（都只动**本实例**的 slot 标志）：
         //   · reset_row_in_place = false（**行键要变**：配方 / 自有 SSBO 行变了）⇒ 释放本
         //     实例对旧共享行的引用（行归零 ⇒ 回收 + 退休其纹理配置池行）；下次解析会
@@ -667,7 +780,10 @@ namespace hgl::ecs
         ::hgl::render::PrimitiveType primitive_type,
         const scene::GeometryVertexFormat *vertex_format,
         bool use_meshlet_task_pipeline,
-        const ::hgl::mtl::MaterialRecipe *recipe_override)
+        const ::hgl::mtl::MaterialRecipe *recipe_override,
+        EntityID owner_entity_id,
+        uint32_t template_id,
+        uint32_t group_index)
     {
         if (!world || !variant_table || !runtime_table || row_id == INVALID_MATERIAL_RUNTIME_ROW_ID)
             return nullptr;
@@ -688,8 +804,6 @@ namespace hgl::ecs
             return nullptr;
 
         const AnsiString &ambient_provider = ResolveAmbientProviderModule(world);
-        const auto purpose = shadow_pass ? ::hgl::mtl::ShaderProgramPurpose::ShadowDepth
-                                         : ::hgl::mtl::ShaderProgramPurpose::ForwardColor;
         // Meshlet Task/Mesh（meshlet_64.mesh）只接受 vec3 位置：
         // 它直接调用位置解码模块的 ReadVertexAttributes()/ApplyVertexSkinning()，
         // 并把 DGF 解出的 vec3 位置写回全局 Position。2D 位置格式（VF_V2F 等）
@@ -707,12 +821,24 @@ namespace hgl::ecs
             && primitive_type == ::hgl::render::PrimitiveType::Triangles
             && use_meshlet_task_pipeline
             && meshlet_position_supported;
+        const uint64_t recipe_hash =
+            scene::HashMaterialRuntimeRecipe(effective_recipe, row->material_ssbo_binding);
+        const ::hgl::mtl::MaterialVertexInputFacts vertex_input =
+            scene::ProjectMaterialVertexInputFacts(vertex_format);
+        const pass_prepare::MaterialSelectionFacts selection =
+            BuildTemplateGroupSelectionFacts(
+                world, row, row_id, owner_entity_id, template_id, group_index,
+                effective_recipe, recipe_hash, shadow_pass, primitive_type,
+                vertex_input, build_meshlet_task_pipeline,
+                recipe_override != nullptr, ambient_provider);
+        const pass_prepare::MaterialSelectionRequestFacts selection_request =
+            pass_prepare::ProjectMaterialSelectionRequestFacts(selection);
         const auto build_hash = ::hgl::mtl::HashMaterialProgramBuildContext(
-            primitive_type, ::hgl::scene::ProjectMaterialVertexInputFacts(vertex_format),
-            graphics->GetPhysicalDeviceProfile(), purpose, ambient_provider.c_str(),
-            build_meshlet_task_pipeline);
+            selection_request.primitive_type, selection_request.vertex_input,
+            graphics->GetPhysicalDeviceProfile(), selection_request.program_purpose,
+            ambient_provider.c_str(), selection_request.use_meshlet_task_pipeline);
         const auto variant_id = variant_table->Intern(MaterialVariantKey{
-            build_hash, scene::HashMaterialRuntimeRecipe(effective_recipe, row->material_ssbo_binding)});
+            build_hash, selection_request.recipe_hash});
         auto *record = variant_table->GetMutable(variant_id);
         if (!record)
             return nullptr;
@@ -730,11 +856,12 @@ namespace hgl::ecs
 
         ::hgl::mtl::MaterialBuildRequest mtl_request{};
         mtl_request.recipe = effective_recipe;
-        mtl_request.primitive_type = primitive_type;
-        mtl_request.vertex_input = ::hgl::scene::ProjectMaterialVertexInputFacts(vertex_format);
-        mtl_request.shader_program_purpose = purpose;
+        mtl_request.primitive_type = selection_request.primitive_type;
+        mtl_request.vertex_input = selection_request.vertex_input;
+        mtl_request.shader_program_purpose = selection_request.program_purpose;
         mtl_request.ambient_module_name = ambient_provider.c_str();
-        mtl_request.use_meshlet_task_pipeline = build_meshlet_task_pipeline;
+        mtl_request.use_meshlet_task_pipeline =
+            selection_request.use_meshlet_task_pipeline;
 
         ::hgl::mtl::ResolvedMaterial template_definition{};
         if (!ResolveResolvedMaterial(effective_recipe, template_definition))
@@ -791,10 +918,12 @@ namespace hgl::ecs
         // 顶点格式/设备 profile/purpose——SetPrimitiveAsset、变体切换都不 bump
         // authored generation，只看 generation 会漏掉顶点格式变化；authored
         // generation 再覆盖 recipe/纹理 authored 变化。
+        const ::hgl::mtl::MaterialVertexInputFacts vertex_input =
+            ::hgl::scene::ProjectMaterialVertexInputFacts(geometry_vertex_format);
         const uint64_t build_context_hash =
             ::hgl::mtl::HashMaterialProgramBuildContext(
                 primitive_type,
-                ::hgl::scene::ProjectMaterialVertexInputFacts(geometry_vertex_format),
+                vertex_input,
                 graphics->GetPhysicalDeviceProfile(),
                 ::hgl::mtl::ShaderProgramPurpose::ShadowDepth);
 
@@ -840,6 +969,18 @@ namespace hgl::ecs
 
         const uint64_t recipe_hash =
             scene::HashMaterialRuntimeRecipe(effective_recipe, material_binding);
+        const ::hgl::mtl::ShaderProgramPurpose forward_purpose =
+            GetEffectiveForwardPurpose(primitive_comp);
+        const AnsiString &ambient_provider = ResolveAmbientProviderModule(world);
+        const pass_prepare::MaterialSelectionFacts selection =
+            BuildPrimitiveSelectionFacts(
+                world, primitive_comp, runtime_table, slot, effective_recipe,
+                recipe_hash, primitive_type, vertex_input,
+                ::hgl::mtl::ShaderProgramPurpose::ShadowDepth, forward_purpose,
+                true, false, materialization.Epoch(), ambient_provider, false,
+                false);
+        const pass_prepare::MaterialSelectionRequestFacts selection_request =
+            pass_prepare::ProjectMaterialSelectionRequestFacts(selection);
 
         // A4：先把**运行期共享行**挂好——键里的 program 身份取**前向** purpose，
         // 于是"阴影 pass 先于主帧"（首帧 prepass / 只有阴影帧的条带重画）也会落在与
@@ -851,11 +992,11 @@ namespace hgl::ecs
             // 否则世界换 ambient 模块后行键不变，阴影侧会认回旧行。
             const uint64_t forward_build_context =
                 ::hgl::mtl::HashMaterialProgramBuildContext(
-                    primitive_type,
-                    ::hgl::scene::ProjectMaterialVertexInputFacts(geometry_vertex_format),
+                    selection_request.primitive_type,
+                    selection_request.vertex_input,
                     graphics->GetPhysicalDeviceProfile(),
-                    GetEffectiveForwardPurpose(primitive_comp),
-                    ResolveAmbientProviderModule(world).c_str());
+                    selection_request.runtime_row_purpose,
+                    ambient_provider.c_str());
 
             AssignSlotRow(runtime_table, slot,
                           MaterialRuntimeKey{forward_build_context, recipe_hash,
@@ -869,7 +1010,8 @@ namespace hgl::ecs
         // **forward** 的 build context ⇒ 阴影变体键是 forward 行键的**兄弟键**（同 recipe、
         // 不同 purpose），不是它的前缀（见 `MaterialRuntimeTable.h` 的键空间权威链）。
         const MaterialVariantID shadow_variant = variant_table
-            ? variant_table->Intern(MaterialVariantKey{build_context_hash, recipe_hash})
+            ? variant_table->Intern(MaterialVariantKey{
+                build_context_hash, selection_request.recipe_hash})
             : INVALID_MATERIAL_VARIANT_ID;
 
         if (shadow_variant == INVALID_MATERIAL_VARIANT_ID)
@@ -907,12 +1049,12 @@ namespace hgl::ecs
         // 依此分派 ShadowCasterOpaque/Masked（按 recipe 的 alpha_test）。
         ::hgl::mtl::MaterialBuildRequest mtl_request{};
         mtl_request.recipe = effective_recipe;
-        mtl_request.primitive_type = primitive_type;
-        mtl_request.vertex_input = ::hgl::scene::ProjectMaterialVertexInputFacts(geometry_vertex_format);
-        mtl_request.shader_program_purpose =
-            ::hgl::mtl::ShaderProgramPurpose::ShadowDepth;
+        mtl_request.primitive_type = selection_request.primitive_type;
+        mtl_request.vertex_input = selection_request.vertex_input;
+        mtl_request.shader_program_purpose = selection_request.program_purpose;
         // 阴影 Pass 暂不开启 meshlet task 管线（GPU Cull 阴影 Pass 暂未发射 WorkItem 且避免 VUID-09631）
-        mtl_request.use_meshlet_task_pipeline = false;
+        mtl_request.use_meshlet_task_pipeline =
+            selection_request.use_meshlet_task_pipeline;
         ::hgl::mtl::ResolvedMaterial template_definition{};
         if (!ResolveResolvedMaterial(effective_recipe, template_definition))
         {
@@ -1039,13 +1181,23 @@ namespace hgl::ecs
         // 环境层选定的 ambient provider 是本路径 program 身份的一部分：
         // 换 ambient 模块 ⇒ 换 fragment 源码 ⇒ 必须换 program/变体。
         const AnsiString &ambient_provider = ResolveAmbientProviderModule(world);
+        const ::hgl::mtl::MaterialVertexInputFacts vertex_input =
+            ::hgl::scene::ProjectMaterialVertexInputFacts(geometry_vertex_format);
+        const pass_prepare::MaterialSelectionFacts selection =
+            BuildPrimitiveSelectionFacts(
+                world, primitive_comp, runtime_table, slot, effective_recipe,
+                recipe_hash, primitive_type, vertex_input, effective_purpose,
+                effective_purpose, false, complement_dither,
+                materialization.Epoch(), ambient_provider, false, false);
+        const pass_prepare::MaterialSelectionRequestFacts selection_request =
+            pass_prepare::ProjectMaterialSelectionRequestFacts(selection);
 
         const uint64_t build_context_hash =
             ::hgl::mtl::HashMaterialProgramBuildContext(
-                primitive_type,
-                ::hgl::scene::ProjectMaterialVertexInputFacts(geometry_vertex_format),
+                selection_request.primitive_type,
+                selection_request.vertex_input,
                 graphics->GetPhysicalDeviceProfile(),
-                effective_purpose,
+                selection_request.program_purpose,
                 ambient_provider.c_str());
 
         // A4：行键 = (program 身份, 配方身份, **自有材质数据行**)。任一维变了 ⇒ 旧共享行
@@ -1097,9 +1249,9 @@ namespace hgl::ecs
         // selects a concrete template request before ShaderGen is invoked.
         ::hgl::mtl::MaterialBuildRequest mtl_request{};
         mtl_request.recipe = effective_recipe;
-        mtl_request.primitive_type = primitive_type;
-        mtl_request.vertex_input = ::hgl::scene::ProjectMaterialVertexInputFacts(geometry_vertex_format);
-        mtl_request.shader_program_purpose = effective_purpose;
+        mtl_request.primitive_type = selection_request.primitive_type;
+        mtl_request.vertex_input = selection_request.vertex_input;
+        mtl_request.shader_program_purpose = selection_request.program_purpose;
         // 环境层（世界）决定用哪个 ambient provider；材质只声明表面。
         mtl_request.ambient_module_name = ambient_provider.c_str();
         ::hgl::mtl::ResolvedMaterial template_definition{};

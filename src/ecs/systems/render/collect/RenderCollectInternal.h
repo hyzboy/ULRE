@@ -70,7 +70,10 @@ namespace hgl::ecs
                 bool shadow_pass, ::hgl::render::PrimitiveType primitive_type,
                 const scene::GeometryVertexFormat *vertex_format,
                 bool use_meshlet_task_pipeline,
-                const ::hgl::mtl::MaterialRecipe *recipe_override = nullptr);
+                const ::hgl::mtl::MaterialRecipe *recipe_override = nullptr,
+                EntityID owner_entity_id = {},
+                uint32_t template_id = 0u,
+                uint32_t group_index = 0xFFFFFFFFu);
 
             bool ApplyComplementDitherRecipe(::hgl::mtl::MaterialRecipe &recipe);
             bool ResolveResolvedMaterial(const ::hgl::mtl::MaterialRecipe &recipe,

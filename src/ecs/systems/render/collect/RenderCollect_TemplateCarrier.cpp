@@ -138,7 +138,8 @@ namespace hgl::ecs
                 world, variant_table, runtime_table, row_id, shadow_pass,
                 grp_desc.primitive_type, vertex_format,
                 use_meshlet_task_pipeline,
-                complement_dither ? &effective_recipe : nullptr);
+                complement_dither ? &effective_recipe : nullptr,
+                entity_id, carrier_template_id, g);
             if (!program || !render_pass || !pass_manager)
             {
                 drop_group(g, "TemplateProgramUnavailable", "Template group program or render pass is unavailable");

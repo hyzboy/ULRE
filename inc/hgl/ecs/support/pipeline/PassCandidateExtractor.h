@@ -180,6 +180,7 @@ namespace hgl::ecs
             bool pending_material_resource = false;
             uint32_t material_id = 0u;
             uint32_t texture_id = 0u;
+            MaterialSelectionFacts material_selection{};
         };
 
         struct PassStrategyEvaluation
@@ -240,6 +241,7 @@ namespace hgl::ecs
             input.pending_material_resource = snapshot.pending_material_resource;
             input.material_id = snapshot.material_id;
             input.texture_id = snapshot.texture_id;
+            input.material_selection = snapshot.material_selection;
 
             out.prepare_input = input;
             out.decision = EvaluatePassPrepareDecision(

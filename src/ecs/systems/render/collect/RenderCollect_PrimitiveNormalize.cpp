@@ -150,7 +150,9 @@ namespace hgl::ecs
                     if (!EnsureTemplateGroupProgram(
                             world, world->RenderData().Variants(), runtime,
                             id, false, binding->groups[g].primitive_type,
-                            binding->groups[g].vertex_format, false))
+                            binding->groups[g].vertex_format, false, nullptr,
+                            entity->GetEntityID(), template_id,
+                            static_cast<uint32_t>(g)))
                         return false;
 
                     const auto old_hash = row->material_texture_configuration_hash;

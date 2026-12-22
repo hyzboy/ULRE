@@ -1,6 +1,7 @@
 #pragma once
 
 #include <hgl/ecs/core/RenderPassScopeState.h>
+#include <hgl/ecs/support/pipeline/MaterialSelectionFacts.h>
 #include <hgl/ecs/support/cull/ModelBatchOutputPlanner.h>
 #include <hgl/ecs/support/cull/ModelGroupRoutingTables.h>
 #include <hgl/ecs/support/pipeline/RenderPassSlot.h>
@@ -136,6 +137,7 @@ namespace hgl::ecs
             bool pending_material_resource = false;
             uint32_t material_id = 0u;
             uint32_t texture_id = 0u;
+            MaterialSelectionFacts material_selection{};
         };
 
         struct PassPrepareItem
@@ -151,6 +153,7 @@ namespace hgl::ecs
             bool template_carrier = false;
             bool pending_geometry_resource = false;
             bool pending_material_resource = false;
+            MaterialSelectionFacts material_selection{};
         };
 
         struct PassPrepareResult
@@ -335,6 +338,7 @@ namespace hgl::ecs
             item.template_carrier = input.template_carrier;
             item.pending_geometry_resource = input.pending_geometry_resource;
             item.pending_material_resource = input.pending_material_resource;
+            item.material_selection = input.material_selection;
             return item;
         }
 

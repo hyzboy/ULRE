@@ -7,7 +7,9 @@
  *   · 主帧抑制只影响非阴影 pass；阴影 caster/距离裁剪/变换无效保持旧语义；
  *   · mobility 过滤、缺 owner、待就绪资源（保留待就绪标记+NotRenderable 原因）、
  *     模板准备失败/无模板的原因；
- *   · 无相机早退与结果身份顺序一致。
+ *   · 无相机早退与结果身份顺序一致；
+ *   · 普通图元/模板组的材质选择事实与请求投影（值所有权、用途/覆盖输入、
+ *     材质/顶点/拓扑/pass/修订/就绪与缺失失败）。
  */
 
 #include <hgl/ecs/support/pipeline/PassCandidateExtractor.h>
@@ -455,6 +457,305 @@ int main()
                 && result.fallback_material_count == 0u,
                    "decision list must preserve candidate identity order and exact skip reason/pending flags"))
             return 42;
+    }
+
+    // ── 6. C2-select-facts：普通图元/模板的材质选择事实投影 ─────────
+    {
+        auto make_vertex_input = [](bool with_normal, bool with_uv)
+        {
+            ::hgl::mtl::MaterialVertexInputFacts out{};
+            out.has_format = true;
+            uint32_t count = 0u;
+            ::hgl::mtl::MaterialVertexAttributeFact position{};
+            position.semantic = ::hgl::render::VertexSemantic::Position;
+            position.format = ::hgl::mtl::MaterialVertexFormat::R32G32B32_SFLOAT;
+            position.vec_size = 3u;
+            position.stride = 32u;
+            out.attributes[count++] = position;
+            if (with_normal)
+            {
+                ::hgl::mtl::MaterialVertexAttributeFact normal{};
+                normal.semantic = ::hgl::render::VertexSemantic::Normal;
+                normal.format = ::hgl::mtl::MaterialVertexFormat::R32G32B32_SFLOAT;
+                normal.vec_size = 3u;
+                normal.stride = 32u;
+                out.attributes[count++] = normal;
+            }
+            if (with_uv)
+            {
+                ::hgl::mtl::MaterialVertexAttributeFact uv{};
+                uv.semantic = ::hgl::render::VertexSemantic::TexCoord;
+                uv.format = ::hgl::mtl::MaterialVertexFormat::R32G32_SFLOAT;
+                uv.vec_size = 2u;
+                uv.stride = 32u;
+                out.attributes[count++] = uv;
+            }
+            out.attribute_count = count;
+            return out;
+        };
+
+        const ::hgl::mtl::MaterialVertexInputFacts primitive_vertex =
+            make_vertex_input(true, true);
+
+        MaterialSelectionFactInputs primitive_input{};
+        primitive_input.entity_id = EntityID(301u, 12u);
+        primitive_input.subject = MaterialSelectionSubject::Primitive;
+        primitive_input.material_source_present = true;
+        primitive_input.material_id = 41u;
+        primitive_input.texture_id = 42u;
+        primitive_input.runtime_row_id = 7u;
+        primitive_input.runtime_row_present = true;
+        primitive_input.material_authored_generation = 11u;
+        primitive_input.recipe_hash = 0x1111u;
+        primitive_input.effective_recipe_hash = 0x2222u;
+        primitive_input.fallback_error_kind =
+            ::hgl::mtl::MaterialErrorKind::MissingTextureResource;
+        primitive_input.primitive_type = ::hgl::render::PrimitiveType::Triangles;
+        primitive_input.vertex_input = primitive_vertex;
+        primitive_input.use_meshlet_task_pipeline = true;
+        primitive_input.complement_dither = true;
+        primitive_input.pass_route = RenderPassRoute::Color;
+        primitive_input.program_purpose =
+            ::hgl::mtl::ShaderProgramPurpose::ForwardColor;
+        primitive_input.runtime_row_purpose =
+            ::hgl::mtl::ShaderProgramPurpose::ForwardColor;
+        primitive_input.coverage.normalized = true;
+        primitive_input.coverage.alpha_test = true;
+        primitive_input.coverage.dither = true;
+        primitive_input.coverage.alpha_cutoff = 0.35f;
+        primitive_input.materialization_epoch = 9u;
+        primitive_input.ambient_provider_hash = 0x55AAu;
+        primitive_input.ambient_provider_valid = true;
+        primitive_input.material_resource_pending = true;
+        primitive_input.program_ready = true;
+
+        const MaterialSelectionFacts primitive_facts =
+            ProjectMaterialSelectionFacts(primitive_input);
+        const MaterialSelectionRequestFacts primitive_request =
+            ProjectMaterialSelectionRequestFacts(primitive_facts);
+
+        primitive_input.material_id = 999u;
+        primitive_input.vertex_input = {};
+
+        if (!Check(primitive_facts.entity_id == EntityID(301u, 12u)
+                && primitive_facts.subject == MaterialSelectionSubject::Primitive
+                && !primitive_facts.template_carrier
+                && primitive_facts.material_source_present
+                && primitive_facts.material_id == 41u
+                && primitive_facts.texture_id == 42u
+                && primitive_facts.runtime_row_id == 7u
+                && primitive_facts.runtime_row_present
+                && primitive_facts.material_authored_generation == 11u
+                && primitive_facts.recipe_hash == 0x1111u
+                && primitive_facts.effective_recipe_hash == 0x2222u
+                && primitive_facts.effective_recipe_ready
+                && primitive_facts.fallback_error_kind
+                    == ::hgl::mtl::MaterialErrorKind::MissingTextureResource
+                && primitive_facts.has_vertex_format
+                && primitive_facts.has_vertex_normal
+                && primitive_facts.has_texcoord
+                && primitive_facts.vertex_input_hash
+                    == primitive_vertex.GetVertexInputHash()
+                && primitive_facts.use_meshlet_task_pipeline
+                && primitive_facts.complement_dither
+                && !primitive_facts.shadow_pass
+                && primitive_facts.pass_index == RenderPassSlot::Main
+                && primitive_facts.program_purpose
+                    == ::hgl::mtl::ShaderProgramPurpose::ForwardColor
+                && primitive_facts.coverage.normalized
+                && primitive_facts.coverage.alpha_test
+                && primitive_facts.coverage.dither
+                && primitive_facts.coverage.alpha_cutoff == 0.35f
+                && primitive_facts.materialization_epoch == 9u
+                && primitive_facts.ambient_provider_hash == 0x55AAu
+                && primitive_facts.ambient_provider_valid
+                && !primitive_facts.geometry_resource_pending
+                && primitive_facts.material_resource_pending
+                && primitive_facts.program_ready
+                && primitive_facts.failure
+                    == MaterialSelectionFailure::None,
+                   "primitive material selection facts must preserve value-owned material/vertex/pass/purpose/coverage/revision/readiness fields"))
+            return 60;
+
+        if (!Check(primitive_request.entity_id == primitive_facts.entity_id
+                && primitive_request.subject == MaterialSelectionSubject::Primitive
+                && primitive_request.material_id == 41u
+                && primitive_request.texture_id == 42u
+                && primitive_request.runtime_row_id == 7u
+                && primitive_request.material_authored_generation == 11u
+                && primitive_request.recipe_hash == 0x1111u
+                && primitive_request.effective_recipe_hash == 0x2222u
+                && primitive_request.fallback_error_kind
+                    == ::hgl::mtl::MaterialErrorKind::MissingTextureResource
+                && primitive_request.primitive_type
+                    == ::hgl::render::PrimitiveType::Triangles
+                && primitive_request.vertex_input.has_format
+                && primitive_request.vertex_input.HasSemantic(
+                    ::hgl::render::VertexSemantic::Normal)
+                && primitive_request.vertex_input.HasSemantic(
+                    ::hgl::render::VertexSemantic::TexCoord)
+                && primitive_request.use_meshlet_task_pipeline
+                && primitive_request.complement_dither
+                && !primitive_request.shadow_pass
+                && primitive_request.pass_index == RenderPassSlot::Main
+                && primitive_request.program_purpose
+                    == ::hgl::mtl::ShaderProgramPurpose::ForwardColor
+                && primitive_request.runtime_row_purpose
+                    == ::hgl::mtl::ShaderProgramPurpose::ForwardColor
+                && primitive_request.coverage.alpha_test
+                && primitive_request.coverage.dither
+                && primitive_request.coverage.alpha_cutoff == 0.35f
+                && primitive_request.materialization_epoch == 9u
+                && primitive_request.ambient_provider_hash == 0x55AAu
+                && primitive_request.ambient_provider_valid
+                && primitive_request.material_resource_pending
+                && primitive_request.program_ready,
+                   "material selection request must keep the same purpose/coverage/vertex and revision identity without borrowing storage"))
+            return 61;
+
+        const ::hgl::mtl::MaterialVertexInputFacts shadow_vertex =
+            make_vertex_input(false, true);
+
+        MaterialSelectionFactInputs template_input{};
+        template_input.entity_id = EntityID(302u, 4u);
+        template_input.subject = MaterialSelectionSubject::TemplateGroup;
+        template_input.template_carrier = true;
+        template_input.template_id = 55u;
+        template_input.group_index = 2u;
+        template_input.runtime_row_id = 0xFFFFFFFFu;
+        template_input.recipe_hash = 0x3333u;
+        template_input.primitive_type = ::hgl::render::PrimitiveType::Lines;
+        template_input.vertex_input = shadow_vertex;
+        template_input.pass_route = RenderPassRoute::ShadowMap;
+        template_input.shadow_pass = true;
+        template_input.program_purpose =
+            ::hgl::mtl::ShaderProgramPurpose::ShadowDepth;
+        template_input.runtime_row_purpose =
+            ::hgl::mtl::ShaderProgramPurpose::ForwardColor;
+        template_input.coverage.normalized = true;
+        template_input.coverage.dither = true;
+        template_input.coverage.alpha_cutoff = 0.5f;
+        template_input.materialization_epoch = 13u;
+        template_input.ambient_provider_hash = 0x77u;
+        template_input.ambient_provider_valid = true;
+        template_input.geometry_resource_pending = true;
+        template_input.material_resource_pending = true;
+        template_input.failure =
+            MaterialSelectionFailure::MissingMaterialRuntimeRow;
+
+        const MaterialSelectionFacts template_facts =
+            ProjectMaterialSelectionFacts(template_input);
+        const MaterialSelectionRequestFacts template_request =
+            ProjectMaterialSelectionRequestFacts(template_facts);
+
+        if (!Check(template_facts.template_carrier
+                && template_facts.template_id == 55u
+                && template_facts.group_index == 2u
+                && template_facts.subject == MaterialSelectionSubject::TemplateGroup
+                && template_facts.shadow_pass
+                && template_facts.pass_index == RenderPassSlot::Shadow
+                && template_facts.pass_route == RenderPassRoute::ShadowMap
+                && template_facts.program_purpose
+                    == ::hgl::mtl::ShaderProgramPurpose::ShadowDepth
+                && template_facts.runtime_row_purpose
+                    == ::hgl::mtl::ShaderProgramPurpose::ForwardColor
+                && template_facts.primitive_type
+                    == ::hgl::render::PrimitiveType::Lines
+                && template_facts.has_vertex_format
+                && !template_facts.has_vertex_normal
+                && template_facts.has_texcoord
+                && !template_facts.runtime_row_present
+                && template_facts.recipe_hash == 0x3333u
+                && template_facts.effective_recipe_hash == 0u
+                && !template_facts.effective_recipe_ready
+                && template_facts.coverage.alpha_test == false
+                && template_facts.coverage.dither
+                && template_facts.geometry_resource_pending
+                && template_facts.material_resource_pending
+                && template_facts.failure
+                    == MaterialSelectionFailure::MissingMaterialRuntimeRow
+                && template_request.shadow_pass
+                && template_request.pass_index == RenderPassSlot::Shadow
+                && template_request.program_purpose
+                    == ::hgl::mtl::ShaderProgramPurpose::ShadowDepth
+                && template_request.failure
+                    == MaterialSelectionFailure::MissingMaterialRuntimeRow,
+                   "template group facts must preserve group identity, shadow purpose, vertex availability and missing/failure facts"))
+            return 62;
+
+        ::hgl::mtl::MaterialRecipe normalized_recipe{};
+        normalized_recipe.render_state_overrides.has_alpha_test = true;
+        normalized_recipe.render_state_overrides.alpha_test = true;
+        normalized_recipe.render_state_overrides.has_alpha_cutoff = true;
+        normalized_recipe.render_state_overrides.alpha_cutoff = 0.3f;
+        normalized_recipe.render_state_overrides.has_dither = true;
+        normalized_recipe.render_state_overrides.dither = true;
+        normalized_recipe.render_state_overrides.has_pipeline_config = true;
+        const MaterialSelectionCoverageInputFacts normalized_coverage =
+            ProjectMaterialCoverageInputFacts(normalized_recipe);
+        if (!Check(normalized_coverage.normalized
+                && normalized_coverage.has_alpha_test
+                && normalized_coverage.has_dither
+                && normalized_coverage.has_alpha_cutoff
+                && normalized_coverage.alpha_test
+                && normalized_coverage.dither
+                && normalized_coverage.alpha_cutoff == 0.3f,
+                   "normalized recipe must project raw alpha/dither coverage inputs"))
+            return 63;
+
+        ::hgl::mtl::MaterialRecipe raw_recipe{};
+        raw_recipe.render_state_overrides.has_alpha_test = true;
+        raw_recipe.render_state_overrides.alpha_test = true;
+        const MaterialSelectionCoverageInputFacts raw_coverage =
+            ProjectMaterialCoverageInputFacts(raw_recipe);
+        if (!Check(!raw_coverage.normalized
+                && raw_coverage.has_alpha_test
+                && raw_coverage.alpha_test
+                && !raw_coverage.has_dither
+                && !raw_coverage.dither
+                && !raw_coverage.has_alpha_cutoff
+                && raw_coverage.alpha_cutoff == 0.5f,
+                   "unnormalized recipe must keep declared raw coverage flags without inventing build-layer derivation"))
+            return 64;
+
+        ValueArray<MaterialSelectionFacts> candidates;
+        candidates.Add(primitive_facts);
+        candidates.Add(template_facts);
+
+        ValueArray<MaterialSelectionRequestFacts> requests;
+        for (int i = 0; i < candidates.GetCount(); ++i)
+            requests.Add(ProjectMaterialSelectionRequestFacts(candidates[i]));
+
+        PassPrepareResult result{};
+        PassEntityFactSnapshot snapshot = BaseSnapshot();
+        snapshot.entity_index = 301u;
+        snapshot.entity_generation = 12u;
+        snapshot.material_selection = primitive_facts;
+        const PassStrategyEvaluation eval =
+            EvaluatePassStrategy(PassVisibilityContext{}, snapshot);
+        AppendPassPrepareDecision(result,
+            BuildPassPrepareItem(eval.prepare_input, eval.needs,
+                                 eval.decision, eval.skip_reason));
+
+        const MaterialSelectionRequestFacts request_copy = requests[1];
+        if (!Check(candidates.GetCount() == 2
+                && requests.GetCount() == 2
+                && requests[0].entity_id == EntityID(301u, 12u)
+                && requests[1].entity_id == EntityID(302u, 4u)
+                && requests[0].subject == MaterialSelectionSubject::Primitive
+                && requests[1].subject == MaterialSelectionSubject::TemplateGroup
+                && result.decisions.GetCount() == 1
+                && result.decisions[0].material_selection.entity_id
+                    == EntityID(301u, 12u)
+                && result.decisions[0].material_selection.has_vertex_normal
+                && result.decisions[0].material_selection.coverage.alpha_test
+                && result.decisions[0].material_selection.recipe_hash == 0x1111u
+                && request_copy.entity_id == EntityID(302u, 4u)
+                && request_copy.template_id == 55u
+                && request_copy.group_index == 2u
+                && request_copy.pass_index == RenderPassSlot::Shadow,
+                   "candidate list and prepare item propagation must preserve order and value-owned material facts"))
+            return 65;
     }
 
     GLogInfo(u8"=== All PassCandidateExtraction fixture checks passed (ECS.Render-only) ===");
