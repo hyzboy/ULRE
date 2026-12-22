@@ -775,7 +775,7 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
         {
             if (!registry->Write(data[2].ssbo_type, data[2].data_index, original_row2))
                 Fail("material row content restoration failed");
-            if (!world->RenderData().GetOrCreateMaterialData(probe)->SetDataResource(MaterialData::MaterialDataAuthoringResource{}))
+            if (!world->RenderData().GetOrCreateMaterialData(probe)->SetDataResource(data[0]))
                 Fail("material row restoration rejected");
             c->HidePart(1u);
         }
@@ -783,11 +783,20 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
         {
             c->ShowAllParts();
         }
-        if (phase == 5) world->RenderData().GetOrCreateMaterialData(probe)->SetRecipe(recipes[2]);
+        if (phase == 5)
+        {
+            auto *probe_material = world->RenderData().GetOrCreateMaterialData(probe);
+            probe_material->SetRecipe(recipes[2]);
+            if (!probe_material->SetDataResource(data[2]))
+                Fail("probe recipe material row switch rejected");
+        }
         if (phase == 6) world->GetOrCreateGeometryData(probe)->SetPrimitiveAsset(&sphere_asset);
         if (phase == 7)
         {
-            world->RenderData().GetOrCreateMaterialData(probe)->ClearRecipeOverride();
+            auto *probe_material = world->RenderData().GetOrCreateMaterialData(probe);
+            probe_material->ClearRecipeOverride();
+            if (!probe_material->SetDataResource(data[0]))
+                Fail("probe asset material row restoration rejected");
             world->GetOrCreateGeometryData(probe)->SetPrimitiveAsset(&assets[0]);
         }
         if (phase == 8)
@@ -974,6 +983,8 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
             recipes[i] = i == 1 ? *double_sided : *solid;
             assets[i] = PrimitiveAsset(cube, &recipes[i], PrimitiveType::Triangles);
             seeds[i] = CreatePrimitive("MaterialPreparation", {1000.0f + float(i) * 2.0f, 0.0f, 0.0f}, &assets[i]);
+            if (!world->RenderData().GetOrCreateMaterialData(seeds[i])->SetDataResource(data[i]))
+                return false;
             parts[i].geometry = cube;
             parts[i].material.can_cast_shadow = false;
             parts[i].local_bounds = cube->GetBoundingVolumes().aabb;
@@ -983,6 +994,8 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
         sphere_asset = PrimitiveAsset(sphere, &recipes[2], PrimitiveType::Triangles);
         line_asset = PrimitiveAsset(cube, &recipes[0], PrimitiveType::Lines);
         probe = CreatePrimitive("DynamicPrimitive", {0.0f, 0.0f, 2.2f}, &assets[0]);
+        if (!world->RenderData().GetOrCreateMaterialData(probe)->SetDataResource(data[0]))
+            return false;
         GlobalSSBOBinding lit_data;
         if (!GetMaterialDataBinding("mtldata:pack(ShaderLibrary):asset/material_data/dual_world_shadows", 0u, lit_data))
             return false;
@@ -999,12 +1012,16 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
                     texture->FailAsyncLoad("GMM expected placeholder retry fixture");
             lit_assets[i] = PrimitiveAsset(cube, &lit_recipes[i], PrimitiveType::Triangles);
             lit_seeds[i] = CreatePrimitive("LitPreparation", {1100.0f + float(i) * 2.0f, 0.0f, 0.0f}, &lit_assets[i]);
+            if (!world->RenderData().GetOrCreateMaterialData(lit_seeds[i])->SetDataResource(lit_data))
+                return false;
         }
         const auto *ground_source = GetRecipe("rcp:pack(res):asset/recipe/Examples/Shadow/DualWorldShadows.Lit");
         if (!ground_source) return false;
         ground_recipe = *ground_source;
         ground_asset = PrimitiveAsset(cube, &ground_recipe, PrimitiveType::Triangles);
         ground = CreatePrimitive("ShadowReceiver", {0.0f, 0.0f, -0.12f}, &ground_asset);
+        if (!world->RenderData().GetOrCreateMaterialData(ground)->SetDataResource(lit_data))
+            return false;
         world->Spatial().GetTransformByEntity(ground->GetEntityID()).SetLocalScale({14.0f, 8.0f, 0.1f});
         world->Spatial().SetEntityVisible(ground->GetEntityID(), false);
         if (!world->EnsureCameraSystem()) return false;
