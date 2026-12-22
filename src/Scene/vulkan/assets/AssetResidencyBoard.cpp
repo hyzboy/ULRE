@@ -14,18 +14,6 @@ namespace hgl::scene
                     || std::memcmp(a.c_str(), b.c_str(), static_cast<size_t>(a.Length())) == 0);
         }
 
-        bool MakeCpuResident(ResourceResidencyDesc &desc, uint64 version)
-        {
-            if (version == 0)
-                return false;
-            desc = ResourceResidencyDesc();
-            desc.rebuild = RebuildCapability::FromSource;
-            desc.has_source = true;
-            desc.source_version = version;
-            if (BeginCpuLoad(desc) != ResidencyOutcome::Ok)
-                return false;
-            return CompleteCpuLoad(desc, version) == ResidencyOutcome::Ok;
-        }
     }
 
     uint64 AllocateAssetDeviceDomain() noexcept
@@ -108,11 +96,6 @@ namespace hgl::scene
             slot->variant = variant;
             slot->format_version = format_version;
             slot->content_version = content_version;
-            if (!MakeCpuResident(slot->residency, content_version))
-            {
-                slots.DeleteAt(slots.GetCount() - 1);
-                return 0;
-            }
             index = slots.GetCount() - 1;
         }
 
@@ -122,6 +105,7 @@ namespace hgl::scene
         Subscription sub;
         sub.id = next_subscription_id++;
         sub.slot_id = slot->id;
+        sub.active = true;
         subscriptions.Add(sub);
 
         if (out_slot)
@@ -135,8 +119,12 @@ namespace hgl::scene
         if (sub_index < 0)
             return false;
 
-        const AssetResidencySlotId slot_id = subscriptions[sub_index].slot_id;
-        subscriptions.Delete(sub_index);
+        Subscription &subscription = subscriptions[sub_index];
+        if (!subscription.active)
+            return true; // duplicate cancel is idempotent
+
+        subscription.active = false;
+        const AssetResidencySlotId slot_id = subscription.slot_id;
 
         const int index = FindSlot(slot_id);
         if (index < 0)
@@ -154,14 +142,16 @@ namespace hgl::scene
             return true;
         }
 
-        ResourceResidencyDesc retired = slot->residency;
         if (slot->state == AssetResidencyState::Resident)
         {
-            const ResidencyOutcome begin = BeginGpuEvict(retired);
-            if (begin != ResidencyOutcome::Ok
-                || CompleteGpuEvict(retired) != ResidencyOutcome::Ok)
-                return false;
+            // The manager owns the actual resource; retain the association until it
+            // confirms release with the issued upload generation.
+            slot->state = AssetResidencyState::Retiring;
+            return true;
         }
+
+        if (slot->state == AssetResidencyState::Retiring)
+            return true;
 
         RemoveSlotAt(index);
         return true;
@@ -179,7 +169,7 @@ namespace hgl::scene
             || slot->state == AssetResidencyState::Uploading)
             return false;
 
-        if (BeginGpuUpload(slot->residency) != ResidencyOutcome::Ok)
+        if (slot->upload_generation == UINT64_MAX)
             return false;
 
         ++slot->upload_generation;
@@ -203,8 +193,6 @@ namespace hgl::scene
 
         if (!success)
         {
-            if (FailGpuUpload(slot->residency) != ResidencyOutcome::Ok)
-                return false;
             if (slot->cancel_requested || slot->consumers <= 0)
             {
                 RemoveSlotAt(index);
@@ -213,9 +201,6 @@ namespace hgl::scene
             slot->state = AssetResidencyState::Failed;
             return true;
         }
-
-        if (CompleteGpuUpload(slot->residency, slot->content_version) != ResidencyOutcome::Ok)
-            return false;
 
         if (slot->cancel_requested || slot->consumers <= 0)
         {
@@ -227,25 +212,20 @@ namespace hgl::scene
         return true;
     }
 
-    bool AssetResidencyBoard::ConfirmRetirement(AssetResidencySlotId slot_id,
-                                                uint64 completion_evidence)
+    bool AssetResidencyBoard::ConfirmRetirement(const AssetResidencySlotId slot_id,
+                                                const uint64 upload_generation)
     {
-        if (completion_evidence == 0)
+        if (upload_generation == 0)
             return false;
 
         const int index = FindSlot(slot_id);
         if (index < 0)
             return false;
 
-        Slot *slot = slots[index];
+        const Slot *slot = slots[index];
         if (slot->state != AssetResidencyState::Retiring
             || slot->consumers > 0
-            || slot->residency.gpu != GpuResidency::Resident)
-            return false;
-
-        ResourceResidencyDesc retired = slot->residency;
-        if (BeginGpuEvict(retired) != ResidencyOutcome::Ok
-            || CompleteGpuEvict(retired) != ResidencyOutcome::Ok)
+            || slot->upload_generation != upload_generation)
             return false;
 
         RemoveSlotAt(index);
@@ -277,20 +257,19 @@ namespace hgl::scene
                                                   AssetResidencySlotId &out_slot) const
     {
         const int index = FindSubscription(subscription_id);
-        if (index < 0)
+        if (index < 0 || !subscriptions[index].active)
             return false;
         out_slot = subscriptions[index].slot_id;
         return true;
     }
 
-    bool AssetResidencyBoard::GetResidency(AssetResidencySlotId slot_id,
-                                           ResourceResidencyDesc &out) const
+    int AssetResidencyBoard::GetSubscriptionCount() const
     {
-        const int index = FindSlot(slot_id);
-        if (index < 0)
-            return false;
-        out = slots[index]->residency;
-        return true;
+        int count = 0;
+        for (int i = 0; i < subscriptions.GetCount(); ++i)
+            if (subscriptions[i].active)
+                ++count;
+        return count;
     }
 
     int AssetResidencyBoard::GetRetiringCount() const

@@ -67,17 +67,19 @@ namespace
         CHECK(snapshot.state == AssetResidencyState::Resident && snapshot.upload_generation == 1);
         CHECK(!board.CompleteUpload(slot_a, generation, true));
 
-        ResourceResidencyDesc desc;
-        CHECK(board.GetResidency(slot_a, desc));
-        CHECK(desc.cpu == CpuResidency::Resident && desc.gpu == GpuResidency::Resident);
-        CHECK(desc.gpu_payload_version == 7);
-
         CHECK(board.Cancel(w1));
         CHECK(board.GetSlot(slot_a, snapshot));
         CHECK(snapshot.consumers == 1 && snapshot.state == AssetResidencyState::Resident);
-        CHECK(!board.Cancel(w1));
+        CHECK(board.Cancel(w1)); // duplicate cancel is idempotent
+        CHECK(board.GetSlot(slot_a, snapshot) && snapshot.consumers == 1);
 
         CHECK(board.Cancel(w2));
+        CHECK(board.GetSlot(slot_a, snapshot)
+           && snapshot.state == AssetResidencyState::Retiring);
+        CHECK(!board.ConfirmRetirement(slot_a, 0));
+        CHECK(!board.ConfirmRetirement(slot_a, generation + 1));
+        CHECK(board.GetSlot(slot_a, snapshot) && snapshot.state == AssetResidencyState::Retiring);
+        CHECK(board.ConfirmRetirement(slot_a, generation));
         CHECK(board.GetSlot(slot_a, snapshot) == false);
         CHECK(board.GetSlot(other_device, snapshot) && snapshot.consumers == 1);
         CHECK(board.GetSubscriptionSlot(d2, other_device));
@@ -125,8 +127,10 @@ namespace
         CHECK(board.GetSlot(slot, snapshot));
         CHECK(snapshot.state == AssetResidencyState::Retiring && snapshot.consumers == 0);
         CHECK(!board.ConfirmRetirement(slot, 0));
+        CHECK(!board.ConfirmRetirement(slot, generation + 1));
+        CHECK(!board.ConfirmRetirement(999999, generation));
         CHECK(board.GetSlotCount() == 1);
-        CHECK(board.ConfirmRetirement(slot, 1));
+        CHECK(board.ConfirmRetirement(slot, generation));
         CHECK(board.GetSlotCount() == 0 && board.GetRetiringCount() == 0);
 
         AssetResidencySlotId replacement = 0;
@@ -167,6 +171,15 @@ namespace
         CHECK(board.GetSlot(slot_b, snapshot)
            && snapshot.device_id == domain_b
            && snapshot.upload_generation == 0);
+        CHECK(board.Cancel(sub_a) && board.Cancel(sub_a));
+        CHECK(board.GetSlot(slot_a, snapshot)
+           && snapshot.state == AssetResidencyState::Retiring && snapshot.consumers == 0);
+        CHECK(!board.ConfirmRetirement(slot_b, generation));
+        CHECK(board.GetSlot(slot_b, snapshot) && snapshot.consumers == 1);
+        CHECK(board.ConfirmRetirement(slot_a, generation));
+        CHECK(board.GetSlot(slot_a, snapshot) == false);
+        CHECK(board.Cancel(sub_b));
+        CHECK(board.GetSlot(slot_b, snapshot) == false); // unsubmitted slot removed on last cancel
     }
 }
 
