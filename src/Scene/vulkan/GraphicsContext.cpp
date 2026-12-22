@@ -645,6 +645,7 @@ namespace hgl::scene
         }
 
         asset_read_service_ = new asset::AssetReadService(loaded_file_manager_);
+        asset_device_domain_ = static_cast<uint64>(reinterpret_cast<uintptr_t>(this));
 
         // 材质车道可能比 LFM 更早创建（懒启动）：此时补注入，保证文件投递碰到盘。
         if (material_async_lane_)
@@ -1426,6 +1427,8 @@ namespace hgl::scene
         // 保证此后不再有 IO 线程访问本上下文持有的任何资源。必须早于模块销毁。
         if (asset_read_service_)
             asset_read_service_->Shutdown();
+
+        asset_residency_board_.Clear();
 
         if (loaded_file_manager_)
         {

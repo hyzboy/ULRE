@@ -33,6 +33,7 @@
 #include <hgl/scene/vulkan/assets/PrimitiveAssetRegistry.h>
 #include <hgl/scene/vulkan/assets/LevelAssetRegistry.h>
 #include <hgl/scene/vulkan/assets/ModelAsset.h>
+#include <hgl/scene/vulkan/assets/AssetResidencyBoard.h>
 #include <hgl/scene/font/FontSourceRegistry.h>
 #include <hgl/scene/vulkan/assets/MaterialDataBlockRegistry.h>
 #include <hgl/render/vulkan/GeometryBufferAllocator.h>
@@ -135,6 +136,10 @@ namespace hgl::scene
 
         /// 设备无关的共享读盘请求服务；生命周期晚于 LFM 回调排空，早于 LFM 销毁。
         asset::AssetReadService *asset_read_service_ = nullptr;
+
+        /// 本上下文即一个设备驻留域；不同上下文使用不同域标识，共享由上层按域订阅。
+        uint64 asset_device_domain_ = 0;
+        AssetResidencyBoard asset_residency_board_;
 
         /// 全局共享的 CPU 工作池（Tier 2：解析/编译等纯 CPU 阶段）。
         /// 归属 GraphicsContext：材质车道等消费者借用它，不再各建各的池；
@@ -626,6 +631,9 @@ namespace hgl::scene
         const LoadedFileManager *GetLoadedFileManager() const { return loaded_file_manager_; }
         asset::AssetReadService *GetAssetReadService() { return asset_read_service_; }
         const asset::AssetReadService *GetAssetReadService() const { return asset_read_service_; }
+        uint64 GetAssetDeviceDomain() const { return asset_device_domain_; }
+        AssetResidencyBoard &GetAssetResidencyBoard() { return asset_residency_board_; }
+        const AssetResidencyBoard &GetAssetResidencyBoard() const { return asset_residency_board_; }
 
         /// 全局共享 CPU 任务池（未创建时可能为空 ⇒ 消费者退回自建）
         asset::AssetCPUTaskPool *GetAssetCPUTaskPool() { return asset_cpu_pool_; }
