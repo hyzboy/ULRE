@@ -556,6 +556,10 @@ set_target_properties(TestPassPrepareContract PROPERTIES FOLDER "ULRE/Tests/ECS"
 add_executable(TestPassCandidateExtraction tests/TestPassCandidateExtraction.cpp)
 target_link_libraries(TestPassCandidateExtraction PRIVATE ULRE.ECS.Render)
 set_target_properties(TestPassCandidateExtraction PROPERTIES FOLDER "ULRE/Tests/ECS")
+# C2-cache：缓存资格与重放计划的设备无关夹具，只链接 ULRE.ECS.Render。
+add_executable(TestPassCacheContract tests/TestPassCacheContract.cpp)
+target_link_libraries(TestPassCacheContract PRIVATE ULRE.ECS.Render)
+set_target_properties(TestPassCacheContract PROPERTIES FOLDER "ULRE/Tests/ECS")
 add_ecs_test(TestGraphicsContextShutdownCallbacks tests/TestGraphicsContextShutdownCallbacks.cpp)
 
 # 方案 A / R2-D：ECSContext 关闭状态机契约（阶段状态、幂等回放、重入 Blocked、适配器语义）
@@ -3265,6 +3269,13 @@ if(BUILD_TESTING)
         COMMAND TestPassCandidateExtraction)
     set_tests_properties(
         TestPassCandidateExtraction
+        PROPERTIES LABELS "ecs;render;prepare" TIMEOUT 60)
+
+    add_test(
+        NAME TestPassCacheContract
+        COMMAND TestPassCacheContract)
+    set_tests_properties(
+        TestPassCacheContract
         PROPERTIES LABELS "ecs;render;prepare" TIMEOUT 60)
 
     add_test(

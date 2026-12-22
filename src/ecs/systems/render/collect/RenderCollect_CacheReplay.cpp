@@ -10,6 +10,8 @@
 #include <hgl/ecs/support/material/MaterialRuntimeTable.h>
 #include <hgl/ecs/support/material/MaterialVariantTable.h>
 #include <hgl/ecs/support/pipeline/RenderStrategyParity.h>
+#include <hgl/ecs/support/pipeline/PassCacheContract.h>
+#include <hgl/ecs/components/GPUModelRefComponent.h>
 #include <hgl/scene/ssbo/ModelTemplateRows.h>
 #include <hgl/scene/render/RenderContext.h>
 #include <hgl/render/vulkan/VKRenderTarget.h>
@@ -21,63 +23,44 @@ namespace hgl::ecs
     using namespace hgl::ecs::detail::render_collect;
 
     bool RenderCollectSystem::TryCachedMainFrameCollect(const bool ambient_provider_changed,
-                                                        const bool texture_binding_changed)
+                                                        const bool texture_binding_changed,
+                                                        const bool has_active_camera)
     {
         if (!world)
             return false;
 
-        // ── 前提①：开关（已把 P2 快照开关合成进判据）+ 只能在主帧 pass 上接管 ──
-        if (!world->Runner().GetMainFrameTopology().IsCollectCacheEnabled())
-            return false;
-
-        if (!world->Runner().IsMainFrameTopologyPass())
-            return false;
-
-        // ── 前提②：天光算法没热切（provider 变 ⇒ program 身份变 ⇒ 材质链必须重跑）──
-        if (ambient_provider_changed)
-            return false;
-
-        // ── 前提②b：RT 附件没重绑（重建后纹理指针变化 ⇒ bindless 与纹例行必须重物化）──
-        if (texture_binding_changed)
-            return false;
-
-        // ── 前提③：上一帧主帧收集是稳态（无任何实例在等流式资源 / 重试失败）──
-        // 否则完整路径必须继续逐帧重试，不能把"启动时未就绪"永久缓存下来。
-        if (!collect_cache.IsLastMainCollectSteady())
-            return false;
-
-        const PrimitiveTopologyLedger &ledger = world->Runner().GetMainFrameTopology().Ledger();
-
-        // ── 前提④：GPU 剔除接管中 ──
-        // CPU 剔除只在接管期间直接 return 而不改 items ⇒ 快照的成员集合与顺序原样成立。
-        // 若本帧退回 CPU 剔除，它会按 items 逐项裁剪（并可能重排），那时成员集合必须
-        // 由收集侧重新产出。
-        if (!ledger.GetLastGPUCullEngaged())
-            return false;
-
-        MainFrameTopologySnapshot &snapshot = world->Runner().GetMainFrameTopology().Snapshot();
-
-        // ── 前提⑤：快照就绪 + 代数一致 + **完整覆盖**上一次收集结果 ──
-        if (!snapshot.IsReady())
-            return false;
-
-        if (snapshot.GetTopologyRevision() != ledger.GetTopologyRevision())
-            return false;
-
+        auto &main_frame_topology = world->Runner().GetMainFrameTopology();
+        const PrimitiveTopologyLedger &ledger = main_frame_topology.Ledger();
+        MainFrameTopologySnapshot &snapshot = main_frame_topology.Snapshot();
+        MaterialRuntimeTable *runtime_table = GetRuntimeTable(world);
         const SnapshotItemRecord *records = snapshot.GetItems();
         const int record_count = snapshot.GetItemCount();
 
-        if (record_count <= 0 || !records)
-            return false;
+        pass_prepare::PassCacheEligibilityInputs eligibility{};
+        eligibility.has_active_camera = has_active_camera;
+        eligibility.cache_enabled = main_frame_topology.IsCollectCacheEnabled();
+        eligibility.main_topology_pass = world->Runner().IsMainFrameTopologyPass();
+        eligibility.ambient_provider_changed = ambient_provider_changed;
+        eligibility.render_target_binding_changed = texture_binding_changed;
+        eligibility.last_main_collect_steady = collect_cache.IsLastMainCollectSteady();
+        eligibility.gpu_cull_engaged = ledger.GetLastGPUCullEngaged();
+        eligibility.snapshot_ready = snapshot.IsReady();
+        eligibility.snapshot_topology_revision = snapshot.GetTopologyRevision();
+        eligibility.current_topology_revision = ledger.GetTopologyRevision();
+        eligibility.materialization_epoch = materialization.Epoch();
+        eligibility.prepared_materialization_epoch =
+            collect_cache.GetPreparedMaterializationEpoch();
+        eligibility.records_available = records != nullptr;
+        eligibility.record_count = record_count > 0
+            ? static_cast<uint32_t>(record_count) : 0u;
+        eligibility.collected_item_count = snapshot.GetCollectedItemCount();
+        eligibility.runtime_table_available = runtime_table != nullptr;
 
-        // `collected_items != item_count` ⇒ 上一帧有项因不可见/几何行缺失被合批阶段过滤掉
-        // ⇒ 快照不是同一套成员，复用会静默丢绘制。
-        if (snapshot.GetCollectedItemCount() != static_cast<uint32_t>(record_count))
-            return false;
-
-        MaterialRuntimeTable *runtime_table = GetRuntimeTable(world);
-
-        if (!runtime_table)
+        pass_prepare::PassCacheReplayPlan replay_plan{};
+        replay_plan.eligibility_reject =
+            pass_prepare::EvaluatePassCacheEligibility(eligibility);
+        if (replay_plan.eligibility_reject
+            != pass_prepare::PassCacheRejectReason::Eligible)
             return false;
 
         RenderFrameCache &cache = world->Runner().FrameCache();
@@ -98,93 +81,126 @@ namespace hgl::ecs
             {
                 const SnapshotItemRecord &record = records[i];
 
-                // 非模板成员不能重放为旧图元项，必须回退完整收集。
-                if (record.entity_index == 0xFFFFFFFFu || record.member_kind == 0)
-                {
-                    ok = false;
-                    break;
-                }
-
                 EntityID entity_id;
                 entity_id.index      = record.entity_index;
                 entity_id.generation = record.entity_generation;
+                Entity *entity = nullptr;
+                TransformAccessor transform;
+                const MaterialRuntimeRow *fact_row = nullptr;
+                const GPUModelRefComponent *model_ref = nullptr;
+                uint32_t group_idx = 0u;
+
+                pass_prepare::PassCacheRecordFacts facts{};
+                // 非模板成员不能重放为旧图元项，必须回退完整收集。
+                facts.identity_valid =
+                    record.entity_index != 0xFFFFFFFFu && record.member_kind != 0u;
 
                 // 代数不符 ⇒ nullptr（陈旧句柄在此判出）
-                Entity *entity = world->GetEntity(entity_id);
-
-                if (!entity)
+                if (facts.identity_valid)
                 {
-                    ok = false;
-                    break;
+                    entity = world->GetEntity(entity_id);
+                    facts.entity_alive = entity != nullptr;
                 }
 
                 // 主颜色 pass 抑制切换必须回退完整收集，避免重放上一帧仍可见的旧成员。
-                if (world->Spatial().IsEntityMainPassSuppressed(entity_id))
+                if (facts.entity_alive)
                 {
-                    ok = false;
-                    break;
-                }
-
-                // P3 不再要求实体挂载 GeometryData；draw_geometry_id 已是快照权威绘制键。
-
-                const TransformAccessor transform = world->Spatial().GetTransformByEntity(entity_id);
-
-                if (!transform.IsValid())
-                {
-                    ok = false;
-                    break;
+                    facts.main_pass_suppressed =
+                        world->Spatial().IsEntityMainPassSuppressed(entity_id);
+                    if (!facts.main_pass_suppressed)
+                    {
+                        // P3 不再要求实体挂载 GeometryData；draw_geometry_id 已是快照权威绘制键。
+                        transform = world->Spatial().GetTransformByEntity(entity_id);
+                        facts.transform_valid = transform.IsValid();
+                    }
                 }
 
                 // 材质共享行必须仍然活着：行被回收 ⇒ 变体/程序/管线/绑定全部失配，
                 // 必须重跑完整材质链才能重建（这正是 P3 不做材质复用的边界）。
-
-                const MaterialRuntimeRow *material_row = runtime_table->Get(record.material_row);
-
-                if (!material_row)
+                if (facts.transform_valid)
                 {
+                    const MaterialRuntimeRow *material_row =
+                        runtime_table->Get(record.material_row);
+                    facts.material_row_alive = material_row != nullptr;
+
+                    if (facts.material_row_alive)
+                    {
+                        model_ref = entity->GetComponent<GPUModelRefComponent>();
+                        facts.model_ref_present = model_ref != nullptr;
+                        if (facts.model_ref_present)
+                        {
+                            facts.template_id_valid =
+                                model_ref->GetTemplateID()
+                                != scene::ssbo::kInvalidModelTemplateID;
+                            if (facts.template_id_valid)
+                            {
+                                const ModelTemplateMaterialTable *template_table =
+                                    world->RenderData().TemplateMaterials();
+                                const TemplateRenderBinding *binding =
+                                    template_table
+                                        ? template_table->FindBinding(model_ref->GetTemplateID())
+                                        : nullptr;
+                                facts.binding_present = binding != nullptr;
+                                if (facts.binding_present)
+                                {
+                                    group_idx = record.member_kind - 1u;
+                                    facts.group_in_range =
+                                        group_idx < static_cast<uint32_t>(
+                                            binding->groups.GetCount());
+                                    if (facts.group_in_range)
+                                    {
+                                        fact_row = model_ref->IsAutomaticallyNormalized()
+                                            ? material_row
+                                            : runtime_table->Get(
+                                                binding->groups[0].runtime_row);
+                                        facts.fact_row_alive = fact_row != nullptr;
+                                        if (facts.fact_row_alive)
+                                        {
+                                            auto *render_target =
+                                                world->Environment().GetRenderTarget();
+                                            auto *current_render_pass = render_target
+                                                ? render_target->GetRenderPass() : nullptr;
+                                            auto *graphics =
+                                                world->Environment().GetGraphicsContext();
+                                            auto cached_pipeline =
+                                                current_render_pass && graphics
+                                                    ? world->RenderData()
+                                                        .GetMaterialRuntimePipelineTable()
+                                                        .Borrow(entity_id,
+                                                                current_render_pass,
+                                                                graphics->GetRenderPassManager(),
+                                                                group_idx)
+                                                    : MaterialRuntimePipelineTable::PipelineBorrow();
+                                            // 若该实体在当前 pass 下未解析过管线，
+                                            // 则快路径不成立，主动回退完整路径重新解析。
+                                            facts.pipeline_available =
+                                                static_cast<bool>(cached_pipeline);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                const pass_prepare::PassCacheRecordRejectReason record_reject =
+                    pass_prepare::EvaluatePassCacheRecord(facts);
+                if (record_reject != pass_prepare::PassCacheRecordRejectReason::None)
+                {
+                    replay_plan.record_reject = record_reject;
+                    replay_plan.rejected_record_index = static_cast<uint32_t>(i);
                     ok = false;
                     break;
                 }
 
                 const uint32_t transform_id = transform.GetID();
                 const uint32_t geometry_id  = record.draw_geometry_id;
-                const auto *model_ref = entity->GetComponent<GPUModelRefComponent>();
-                const uint32_t group_idx = record.member_kind - 1u;
-                const ModelTemplateMaterialTable *template_table = world->RenderData().TemplateMaterials();
-                const TemplateRenderBinding *binding = model_ref && template_table
-                    ? template_table->FindBinding(model_ref->GetTemplateID()) : nullptr;
-                if (!model_ref || model_ref->GetTemplateID() == scene::ssbo::kInvalidModelTemplateID
-                    || !binding || group_idx >= static_cast<uint32_t>(binding->groups.GetCount()))
-                {
-                    ok = false;
-                    break;
-                }
-
-                const MaterialRuntimeRow *fact_row = model_ref->IsAutomaticallyNormalized()
-                    ? material_row : runtime_table->Get(binding->groups[0].runtime_row);
-                if (!fact_row)
-                {
-                    ok = false;
-                    break;
-                }
                 uint32_t material_id;
                 uint32_t texture_id;
                 ResolveMaterialFacts(world, entity_id, fact_row, material_id, texture_id);
 
                 auto *render_target = world->Environment().GetRenderTarget();
                 auto *current_render_pass = render_target ? render_target->GetRenderPass() : nullptr;
-                auto *graphics = world->Environment().GetGraphicsContext();
-                auto cached_pipeline = current_render_pass && graphics
-                    ? world->RenderData().GetMaterialRuntimePipelineTable().Borrow(
-                          entity_id, current_render_pass, graphics->GetRenderPassManager(), group_idx)
-                    : MaterialRuntimePipelineTable::PipelineBorrow();
-
-                // 若该实体在当前 pass 下未解析过管线，则快路径不成立，主动回退完整路径重新解析
-                if (!cached_pipeline)
-                {
-                    ok = false;
-                    break;
-                }
 
                 auto item = std::make_unique<ModelTemplateRenderItem>(
                     entity_id,
@@ -223,6 +239,9 @@ namespace hgl::ecs
 
             return false;
         }
+
+        replay_plan.record_count = eligibility.record_count;
+        replay_plan.valid = true;
 
         collect_cache.RecordHit(static_cast<uint64_t>(record_count));
 

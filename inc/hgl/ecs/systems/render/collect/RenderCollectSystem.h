@@ -86,7 +86,8 @@ namespace hgl::ecs
         /// false = 未接管（任何一条前提不成立，或过程中发现不一致而主动回退），
         /// 调用方照原样跑完整收集。回退时不会留下半成品：`cache` 里已建的项会被
         /// 清掉，已发布的事实行写的都是权威值（完整路径会再写一遍同样的值）。
-        bool TryCachedMainFrameCollect(bool ambient_provider_changed, bool texture_binding_changed);
+        bool TryCachedMainFrameCollect(bool ambient_provider_changed, bool texture_binding_changed,
+                                       bool has_active_camera);
 
         /// 发布一个已装配图元的**全部权威事实**。
         ///

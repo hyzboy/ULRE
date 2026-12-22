@@ -18,6 +18,7 @@ namespace hgl::ecs
     {
     private:
         bool last_main_collect_steady = false;
+        uint64_t prepared_materialization_epoch = 0;
 
         uint64_t hits = 0;
         uint64_t fallbacks = 0;
@@ -29,6 +30,10 @@ namespace hgl::ecs
     public:
         bool IsLastMainCollectSteady() const { return last_main_collect_steady; }
         void SetLastMainCollectSteady(bool steady) { last_main_collect_steady = steady; }
+
+        /// 最近一次完整主帧收集完成时的物化代际；快路径仅在代际一致时可复用。
+        uint64_t GetPreparedMaterializationEpoch() const { return prepared_materialization_epoch; }
+        void SetPreparedMaterializationEpoch(uint64_t epoch) { prepared_materialization_epoch = epoch; }
 
         /// 快路径完整接管一次：记录成员数并累加命中
         void RecordHit(uint64_t items)

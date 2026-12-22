@@ -491,7 +491,8 @@ namespace hgl::ecs
         // P3：主帧收集快路径。命中即本 pass 的收集工作**全部完成** ⇒ 直接返回。
         // 未命中（任一前提不成立，或中途发现不一致而主动回退）⇒ 照原样跑完整收集，
         // 回退路径不留下任何半成品（见 `TryCachedMainFrameCollect` 的契约）。
-        if (TryCachedMainFrameCollect(ambient_provider_changed, texture_binding_changed))
+        if (TryCachedMainFrameCollect(ambient_provider_changed, texture_binding_changed,
+                                      cameraInfo != nullptr))
             return;
 
         PreparePrimitiveTemplates(primitives, active_mobility_filter, ambient_provider_changed, preparation);
@@ -720,6 +721,7 @@ namespace hgl::ecs
         if (world->Runner().IsMainFrameTopologyPass())
         {
             collect_cache.SetLastMainCollectSteady(!preparation.any_material_work && !preparation.any_pending_resources);
+            collect_cache.SetPreparedMaterializationEpoch(materialization.Epoch());
             cache.is_collect_steady     = collect_cache.IsLastMainCollectSteady();
             cache.has_pending_resources = preparation.any_pending_resources;
         }
