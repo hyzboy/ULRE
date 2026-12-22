@@ -141,16 +141,23 @@ cmake --build build --config Debug --target GPUModelMultiMaterial
 cmake -DEXAMPLE=E:\ULRE\build\out\Windows_64_Debug\GPUModelMultiMaterial.exe -DRUNTIME_DIR=E:\ULRE -P example\Instancing\GPUModelMultiMaterialValidate.cmake
 ```
 
-驱动执行三遍：缓存关、缓存开、缓存开且实例反向创建；逐阶段比较 51 份像素摘要，同时检查
-GPU 部件材质/纹理/桶路由、同几何不同拓扑的独立桶与间接命令、缓存中途回退及显式失效重建、
-provider 热切换、阴影深度开关及四轮退休复用。
+驱动执行三遍：缓存关、缓存开、缓存开且实例反向创建；逐轮由共享 `GPUModelMultiMaterialLog.cmake`
+校验阶段 0–16 的 51 个不同颜色样本、阶段 14–16 各 3 次阴影深度样本、缓存命中/回退、
+四轮退休复用及最终宿主关闭证据。宿主 `PrepareClose()` 停止提交并证明静默后，夹具经
+`ReleaseOwnedTrees()` 关闭世界、核对注册表代次与保留行计数，再交由宿主清理工作对象和设备。
+exe 只在 `RunFramework` 返回后输出一次 `[GMM] CHECKS_COMPLETE`，不自行声明最终通过。
+`GPUModelMultiMaterialValidate.cmake` 只有在三轮均退出 0 且逐轮通过该日志门禁后才输出唯一
+`[GMM] PASS`；缺失或重复完成标记、失败退出码、旧式提前 PASS、非预期错误诊断、VUID/同步 hazard
+以及不符的样本、深度、缓存或宿主终态证据都会使门禁失败。
 负例还包括必需资源 Pending、活引用销毁拒绝、部件池耗尽回滚，以及两张纹理的确定性失败后重试。
-预期错误逐条限定次数并过滤，其余渲染错误仍使验证失败。每遍最多 240 帧、120 秒；
-日志及失败回读写入运行驱动时的当前目录，不应加入版本控制。
+预期错误逐条限定次数并过滤，不扩大白名单；其余渲染错误仍使验证失败。每遍最多 240 帧、120 秒；
+每轮原始日志、错误输出及失败回读写入 `GPUModelMultiMaterialValidate.cmake` 所在运行目录，
+不应加入版本控制。`python -B scripts\tests\test_gmm_log.py` 仅用合成日志回归同一门禁，不作为 GPU 验收证据。
 
 `GMM_SELFCHECK=1` 开启自检，`GMM_CASE=all` 为完整序列，`core` 仅验证 Unlit 核心流程及生命周期。
 `GMM_FRAMES` 设置帧预算，`GMM_REVERSE_CREATE=1` 反向创建共享实例，`GMM_DUMP` 指定失败回读路径。
-普通模式不注入失败，默认同样有有限帧预算。
+普通模式不注入失败，默认同样有有限帧预算；非自检有限帧退出不输出验收完成标记。
+自检未完成、帧预算耗尽或宿主预关闭后的验证失败均以非零返回码返回，不会覆盖首次失败记录。
 
 `GID_GPU_CHECK=1` 与 `GID_FRAMES=20` 验证单几何的 100 个实例；
 同时设置 `GID_SPLIT_PIPELINE=1` 验证两个不兼容管线桶。
