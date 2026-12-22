@@ -34,6 +34,7 @@ def run(command, **kwargs):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--converter", type=pathlib.Path, required=True)
+    parser.add_argument("--baker", type=pathlib.Path, required=True)
     parser.add_argument("--loader", type=pathlib.Path, required=True)
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="meshlet-pipeline-") as tmp:
@@ -57,6 +58,13 @@ def main():
         source.write_text(json.dumps(document), encoding="utf-8")
         env = dict(os.environ, OMP_NUM_THREADS="1")
         run([str(args.converter.resolve()), "--no-images", str(source), str(output)], cwd=ROOT, env=env)
+        asset_dir, = output.glob("*.ModelAsset")
+        mount = root / "mount.toml"
+        mount.write_text(
+            '[[mount]]\nname = "fixture"\nroot = "' + asset_dir.as_posix() + '"\nsave_manifest = true\n',
+            encoding="utf-8",
+        )
+        run([str(args.baker.resolve()), "--mount", str(mount)], cwd=ROOT, env=env)
         model, = output.rglob("*.model")
         geometries = sorted(output.rglob("*.geometry"))
         assert len(geometries) == 2
