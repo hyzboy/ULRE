@@ -41,6 +41,7 @@ set(SHADERMATERIALDATA_FILES
     GlslModuleMetadata.cpp
     ${ROOT_INCLUDE_PATH}/hgl/mtl/GlslModuleRegistry.h
     GlslModuleRegistry.cpp
+    GlslModuleRegistryPack.cpp
     ${ROOT_INCLUDE_PATH}/hgl/mtl/ShaderCodeResourceManifest.h
     ShaderCodeResourceManifest.cpp
     # ── 表面领域契约（Fixed-Code Domain Shaders 的单一真源）──

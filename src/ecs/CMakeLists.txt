@@ -1008,6 +1008,16 @@ add_ecs_test(TestModelDependencyExtractor tests/TestModelDependencyExtractor.cpp
 # 包级二进制摘要索引契约：只用资产层，不链接引擎或 Vulkan 后端。
 add_ulre_unit_test(TestPackSummary tests/TestPackSummary.cpp LIBS ULRE.Scene.Assets CMAssetsManage)
 
+# GLSL 文本批次入口：只用材质数据层验证读取/解析计数及依赖收尾。
+add_ulre_unit_test(TestGlslModuleTextIngress tests/TestGlslModuleTextIngress.cpp LIBS ULRE.ShaderMaterialData)
+if(BUILD_TESTING AND ULRE_BUILD_ECS_TEST_TARGETS)
+    add_test(
+        NAME TestGlslModuleTextIngress
+        COMMAND TestGlslModuleTextIngress
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(TestGlslModuleTextIngress PROPERTIES LABELS "ecs;material;glsl" TIMEOUT 60)
+endif()
+
 # 阶段三判据：模型包 + 配方 → 任务单（去重 / 拓扑序 / 配方缺失降级 / 坏包拒绝）
 add_ecs_test(TestModelLoadPlan tests/TestModelLoadPlan.cpp)
 

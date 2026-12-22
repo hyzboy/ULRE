@@ -9,6 +9,18 @@
 
 namespace hgl::mtl
 {
+    /// One source supplied by an asset store or directory scan. The registry owns
+    /// no IO policy: readable=false records a read failure without parsing text.
+    struct GlslModuleTextInput
+    {
+        AnsiString text;
+        AnsiString include_path;
+        OSString source_root;
+        OSString source_path;
+        AnsiString read_error;
+        bool readable = true;
+    };
+
     class GlslModuleRegistry
     {
         // Registered modules in registration order. Identity is the module
@@ -50,6 +62,18 @@ namespace hgl::mtl
         bool LoadFromPack(const char *pack_name,
                           int *out_file_count = nullptr,
                           int *out_error_count = nullptr);
+
+        /**
+         * Register an ordered batch of already located module texts without IO.
+         * Entries are processed in order with one shared dependency-finalization
+         * pass. readable=false counts as an error and never reaches the parser.
+         * parse failures, duplicate names and incomplete dependencies keep the
+         * same counting and rejection rules as LoadDirectory/LoadFromPack.
+         */
+        void LoadModuleTexts(const ManagedArray<GlslModuleTextInput> &inputs,
+                             const OSString &origin,
+                             int *out_file_count = nullptr,
+                             int *out_error_count = nullptr);
 
         const GlslModuleDefinition *FindByName(const char *name) const;
         /// Source of the active file-backed definition; null for metadata-only entries.
