@@ -7,7 +7,9 @@
 #   ComputeFrustumCull   —— 改用引擎 GPUCullSystem 重写，转正式示例 example/Culling/GPUDrivenCull
 #   ComputeAsteroidBelt  —— 2026-12-09 正式弃用并从仓库删除（旧的手动销毁路径不再保留）
 #
-CreateProject(StaticBVHQuery                 StaticBVHQuery.cpp)
+ulre_example_project(StaticBVHQuery
+    SOURCES StaticBVHQuery.cpp
+    LIBS CMMath CMCore ${HGL_MATH_LIB})
 CreateProject(ComputeDispatch                ComputeDispatch.cpp)
 CreateProject(ComputeTransformHierarchy      ComputeTransformHierarchy.cpp)
 CreateProject(ComputeIndirectCount           ComputeIndirectCount.cpp)
