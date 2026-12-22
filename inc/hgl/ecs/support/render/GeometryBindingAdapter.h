@@ -101,6 +101,14 @@ namespace hgl::ecs
         hgl::PrimitiveHandle BindRegistry(EntityID entity_id,
                                           hgl::PrimitiveHandle requested);
 
+        /// Upgrade a pointer only when it is owned by the live primitive registry.
+        /// Unregistered assets stay caller-owned inline sources.
+        hgl::PrimitiveHandle ResolveHandle(const hgl::scene::PrimitiveAsset *asset) const;
+
+        /// Switch an entity to a caller-owned inline asset (or null to unbind),
+        /// releasing any previous registry share and notifying binding invalidation.
+        void BindInline(EntityID entity_id, const hgl::scene::PrimitiveAsset *asset);
+
         bool HasShare(EntityID entity_id, hgl::PrimitiveHandle handle) const;
         bool HasBinding(EntityID entity_id) const;
         uint32_t GetBindingCount() const { return static_cast<uint32_t>(entries.GetCount()); }

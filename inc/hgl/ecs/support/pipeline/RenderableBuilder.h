@@ -41,8 +41,15 @@ namespace hgl::ecs
             const glm::vec3 &scale = glm::vec3(1.0f),
             Mobility mobility = Mobility::Movable);
 
+        /// Bind a caller-owned inline primitive asset. The asset object is not owned
+        /// or released by the world; it must outlive the entity's binding.
         RenderableBuilder &WithPrimitiveAsset(
             const hgl::scene::PrimitiveAsset *asset,
+            uint32_t variant_index = 0);
+
+        /// Bind a registry-owned primitive by generation handle and acquire its share.
+        RenderableBuilder &WithPrimitiveAssetHandle(
+            hgl::PrimitiveHandle handle,
             uint32_t variant_index = 0);
 
         /**

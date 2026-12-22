@@ -15,6 +15,8 @@
 #include <hgl/core/ResourceRegistryTransaction.h>
 #include <hgl/core/ResourceUnloadAdmission.h>
 #include <hgl/ecs/components/GeometryData.h>
+#include <hgl/ecs/render/vulkan/Context.h>
+#include <hgl/ecs/core/entity/Entity.h>
 #include <hgl/ecs/support/assembly/StaticMeshModelInstance.h>
 #include <hgl/world/assembly/LevelLoader.h>
 #include <hgl/scene/vulkan/assets/GeometryAssetRegistry.h>
@@ -1176,13 +1178,15 @@ namespace
             return;
         }
 
-        Check(ContainsToken(geo_src, "handle = registry->HandleOf(asset);"),
-              "IC 统一入口必须先试注册表身份（表内资产不得落内联）");
+        Check(ContainsToken(adapter_src, "registry->HandleOf(asset)")
+           && !ContainsToken(geo_src, "registry->HandleOf(asset)")
+           && !ContainsToken(geo_src, "PrimitiveAssetRegistry"),
+              "R33 注册表指针反查必须只存在于世界执行适配，GeometryData 保持单向内联入口");
         Check(SegmentContains(geo_src,
                               "void GeometryData::SetPrimitiveAsset(const hgl::scene::PrimitiveAsset *asset)",
                               "inline_asset = asset;",
-                              "handle = registry->HandleOf(asset);"),
-              "IC 分类探测必须发生在落内联之前");
+                              "ResolveHandle(asset)"),
+              "R33 显式分类探测必须发生在落内联之前");
         Check(OrderedBefore(geo_src, "if (handle.IsValid())", "inline_asset = asset;"),
               "IC 句柄命中必须短路，表内资产绝不写入内联字段");
         Check(ContainsToken(geo_src, "if (inline_asset == asset && !primitive_handle.IsValid())"),
@@ -1197,8 +1201,10 @@ namespace
         Check(!ContainsToken(geo_hdr, "primitive_share"),
               "R31 GeometryData 不得再持有注册表份额成员");
         Check(ContainsToken(geo_src, "bindings.BindRegistry(entity_id, handle)")
-           && ContainsToken(geo_src, "GeometryBindings().NotifyBindingChanged(owner->GetEntityID())"),
-              "R31 绑定、份额与失效通知必须委托世界执行适配");
+           && ContainsToken(geo_src, "GeometryBindings().BindInline(owner->GetEntityID(), asset)")
+           && ContainsToken(adapter_src, "void GeometryBindingAdapter::BindInline")
+           && ContainsToken(adapter_src, "NotifyBindingChanged(entity_id);"),
+              "R31/R33 绑定、份额与失效通知必须委托世界执行适配");
         Check(ContainsToken(geo_hdr, "void SetPrimitiveAssetHandle("),
               "IC 头文件必须显式暴露句柄入口（需要注册表身份时的指定路径）");
 
@@ -1235,9 +1241,9 @@ namespace
             return;
         }
         Check(SegmentContains(loader_src, "if (uses_primitive_asset)",
-                              "builder.WithPrimitiveAsset(primitive);",
+                              "builder.WithPrimitiveAssetHandle(primitive_handle);",
                               "registry->GetOrLoad(asset_path)"),
-              "IC 关卡图元资产必须经注册表装载后进装配器（句柄路径在场性契约）");
+              "R33 关卡图元资产必须经注册表装载后以句柄进入装配器");
     }
     // ── PC4：绑定失败必须 fail-closed 并向上报告，不得留下「以为接好了」的表 ──
     // 图寿命信标拿不到时，裸指针不能保留：否则后续卸载普查/边登记会解引用一个
@@ -1557,6 +1563,74 @@ namespace
               "R31 Clear 必须归还全部适配器份额");
     }
 
+    // ── R33：单向内联/注册表适配（无需设备）────────────────────────────────
+    void TestR33InlineAndRegistryBinding()
+    {
+        using HolderRegistry = hgl::ResourceHolderRegistry<hgl::PrimitiveAssetTag>;
+        using AdapterAccess = hgl::ecs::GeometryBindingAdapterTestAccess;
+
+        HolderRegistry holders;
+        hgl::scene::PrimitiveAssetRegistry registry;
+        registry.SetHolders(&holders);
+        const PrimitiveHandle handle = PrimitiveAssetRegistryTestAccess::RegisterDefault(registry);
+        const hgl::scene::PrimitiveAsset *registered = registry.Resolve(handle);
+        if (!Check(handle.IsValid() && registered != nullptr,
+                   "R33 测试注册表必须解析出真实注册资产"))
+            return;
+
+        GeometryBindingAdapter adapter;
+        AdapterAccess::SetRegistry(adapter, &registry);
+        hgl::scene::PrimitiveAsset foreign;
+        Check(adapter.ResolveHandle(registered) == handle
+           && !adapter.ResolveHandle(&foreign).IsValid()
+           && !adapter.ResolveHandle(nullptr).IsValid(),
+              "R33 仅注册表资产可升级为句柄，表外/空指针保持内联");
+
+        const EntityID entity_id(31);
+        Check(adapter.BindRegistry(entity_id, handle) == handle
+           && holders.LiveShareCount() == 1,
+              "R33 注册表来源绑定必须取得跨帧份额");
+        adapter.BindInline(entity_id, &foreign);
+        Check(!adapter.HasBinding(entity_id)
+           && holders.LiveShareCount() == 0,
+              "R33 切换到内联来源必须归还旧注册表份额且不销毁调用方对象");
+
+        {
+            ECSContext world("R33InlineOwner");
+            Entity *entity = world.CreateEntity<hgl::ecs::Entity>("inline");
+            GeometryData *data = entity ? world.GetOrCreateGeometryData(entity) : nullptr;
+            if (!Check(data != nullptr, "R33 世界必须创建 GeometryData"))
+                return;
+
+            hgl::scene::PrimitiveAsset first;
+            hgl::scene::PrimitiveAsset second;
+            data->SetPrimitiveAsset(&first);
+            Check(!data->GetPrimitiveHandle().IsValid()
+               && data->BorrowPrimitiveAsset().Get() == &first,
+                  "R33 表外来源必须保持调用方自持内联借用");
+
+            const uint64_t rev_before =
+                world.Runner().GetMainFrameTopology().Ledger().GetTopologyRevision(
+                    TopologyChange::GeometryBinding);
+            data->SetPrimitiveAsset(&first);
+            const uint64_t rev_same =
+                world.Runner().GetMainFrameTopology().Ledger().GetTopologyRevision(
+                    TopologyChange::GeometryBinding);
+            data->SetPrimitiveAsset(&second);
+            const uint64_t rev_changed =
+                world.Runner().GetMainFrameTopology().Ledger().GetTopologyRevision(
+                    TopologyChange::GeometryBinding);
+            Check(rev_same == rev_before && rev_changed == rev_before + 1,
+                  "R33 内联同指针去重不得造假重建，换指针只记一次拓扑变化");
+
+            data->SetPrimitiveAsset(nullptr);
+            Check(data->BorrowPrimitiveAsset().Get() == nullptr
+               && !data->GetPrimitiveHandle().IsValid()
+               && first.GetPrimitiveType() == second.GetPrimitiveType(),
+                  "R33 空值解绑必须清空借用且不销毁调用方自持对象");
+        }
+    }
+
     // ── C45B：释放失败责任可跨析构移交（结构契约 + 编译期返回类型）──────────
     void TestReleaseResponsibilityContract()
     {
@@ -1639,6 +1713,7 @@ int main()
     TestRetirementSourceContract();
     TestBorrowIdentityInvalidationTrap();
     TestGeometryBindingAdapterLifecycle();
+    TestR33InlineAndRegistryBinding();
     TestReleaseResponsibilityContract();
 
     if (g_failed != 0)

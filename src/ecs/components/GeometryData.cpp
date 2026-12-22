@@ -3,7 +3,6 @@
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/scene/vulkan/GraphicsContext.h>
-#include<hgl/scene/vulkan/assets/PrimitiveAssetRegistry.h>
 #include<vector>
 #include<memory>
 #include<hgl/scene/vulkan/assets/PrimitiveAsset.h>
@@ -19,27 +18,14 @@ namespace hgl::ecs
 {
     void GeometryData::SetPrimitiveAsset(const hgl::scene::PrimitiveAsset *asset)
     {
-        // 统一入口：先判断它是不是注册表资产 —— 是则升级为句柄，否则按内联资产借用。
-        hgl::PrimitiveHandle handle;
+        Entity *owner = GetOwner();
+        ECSContext *context = owner ? owner->GetContextAs<hgl::ecs::ECSContext>() : nullptr;
 
-        if (asset)
-        {
-            Entity *owner = GetOwner();
-            ECSContext *context = owner ? owner->GetContextAs<hgl::ecs::ECSContext>() : nullptr;
-
-            if (context)
-            {
-                if (auto *gc = context->Environment().GetGraphicsContext())
-                {
-                    if (auto *registry = gc->GetPrimitiveAssetRegistry())
-                    {
-                        // 表外资产返回无效句柄 ⇒ 自动落到下面的内联资产路径，
-                        // 行为与改造前完全一致（示例里大量成员自持的 asset 走这条）。
-                        handle = registry->HandleOf(asset);
-                    }
-                }
-            }
-        }
+        // 单向适配：仅注册表持有的指针升级为带份额的句柄；表外指针保持调用方自持内联来源。
+        const hgl::PrimitiveHandle handle =
+            (asset && context)
+                ? context->GeometryBindings().ResolveHandle(asset)
+                : hgl::PrimitiveHandle();
 
         if (handle.IsValid())
         {
@@ -47,21 +33,15 @@ namespace hgl::ecs
             return;
         }
 
-        // 内联资产（或解绑）：重复设置同一指针不得再触发管线失效/拓扑变更，
-        // 否则逐帧调用的调用点会制造假重建。
+        // 内联资产（或解绑）：重复设置同一指针不得再触发管线失效/拓扑变更。
         if (inline_asset == asset && !primitive_handle.IsValid())
             return;
 
-        Entity *owner = GetOwner();
-        ECSContext *context = owner ? owner->GetContextAs<hgl::ecs::ECSContext>() : nullptr;
         if (context)
-            context->GeometryBindings().ReleaseBinding(owner->GetEntityID(), false);
+            context->GeometryBindings().BindInline(owner->GetEntityID(), asset);
 
         primitive_handle = hgl::PrimitiveHandle();
         inline_asset = asset;
-
-        if (context)
-            context->GeometryBindings().NotifyBindingChanged(owner->GetEntityID());
     }
 
     void GeometryData::SetPrimitiveAssetHandle(const hgl::PrimitiveHandle handle)

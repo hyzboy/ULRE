@@ -975,7 +975,7 @@ private:
 
         ground_prim = ground_entity->GetContextAs<hgl::ecs::ECSContext>()->GetOrCreateGeometryData(ground_entity);
         hgl::ecs::MaterialData *material_data_comp = ground_entity->GetContextAs<hgl::ecs::ECSContext>()->RenderData().GetOrCreateMaterialData(ground_entity);
-        ground_prim->GetOwner()->GetContextAs<hgl::ecs::ECSContext>()->GetOrCreateGeometryData(ground_prim->GetOwnerID())->SetPrimitiveAsset(&ground_primitive);
+        ground_prim->SetPrimitiveAsset(&ground_primitive);
         // 纹理已由配方文件声明，实体端不再重复绑定
         material_data_comp->SetDataResource(ground_accessor);
         // [A5a] 可见性真值已收敛到实体级（默认即可见）：原组件级 SetVisible(true) 等义调用已删
@@ -1065,7 +1065,7 @@ private:
 
             auto prim = e->GetContextAs<hgl::ecs::ECSContext>()->GetOrCreateGeometryData(e);
             hgl::ecs::MaterialData *material_data_comp = e->GetContextAs<hgl::ecs::ECSContext>()->RenderData().GetOrCreateMaterialData(e);
-            prim->GetOwner()->GetContextAs<hgl::ecs::ECSContext>()->GetOrCreateGeometryData(prim->GetOwnerID())->SetPrimitiveAsset(&builtin_primitives[geom_idx]);
+            prim->SetPrimitiveAsset(&builtin_primitives[geom_idx]);
 
             // 每个物体是同一张数组纹理的不同图层 ⇒ 只覆盖配方里各纹理槽的 array_layer。
             {
@@ -1109,7 +1109,7 @@ private:
 
                 auto prim = e->GetContextAs<hgl::ecs::ECSContext>()->GetOrCreateGeometryData(e);
                 hgl::ecs::MaterialData *material_data_comp = e->GetContextAs<hgl::ecs::ECSContext>()->RenderData().GetOrCreateMaterialData(e);
-                prim->GetOwner()->GetContextAs<hgl::ecs::ECSContext>()->GetOrCreateGeometryData(prim->GetOwnerID())->SetPrimitiveAsset(&alpha_primitive);
+                prim->SetPrimitiveAsset(&alpha_primitive);
                 // base_color 驱动本体棋盘外观；opacity_mask 驱动 ShadowCasterMasked
                 // 的 EvalAlpha（采样 .r，0 = 镂空）——影子应呈同图案棋盘孔。
                 // 两条绑定都写在 alpha_recipe 里（实体端零纹理调用）。

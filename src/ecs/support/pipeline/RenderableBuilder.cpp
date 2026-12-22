@@ -104,6 +104,45 @@ namespace hgl::ecs
         return *this;
     }
 
+    RenderableBuilder &RenderableBuilder::WithPrimitiveAssetHandle(
+        const hgl::PrimitiveHandle handle,
+        const uint32_t variant_index)
+    {
+        if (failed || !entity)
+            return *this;
+
+        if (!handle.IsValid())
+        {
+            Fail("WithPrimitiveAssetHandle");
+            return *this;
+        }
+
+        hgl::scene::GraphicsContext *gc = world->Environment().GetGraphicsContext();
+        hgl::scene::PrimitiveAssetRegistry *registry = gc ? gc->GetPrimitiveAssetRegistry() : nullptr;
+        const hgl::scene::PrimitiveAsset *asset = registry ? registry->Resolve(handle) : nullptr;
+        if (!asset || !asset->IsDeclared() || variant_index >= asset->GetVariantCount())
+        {
+            Fail("WithPrimitiveAssetHandle");
+            return *this;
+        }
+
+        GeometryData *geometry_data = world->GetOrCreateGeometryData(entity);
+        if (!geometry_data)
+        {
+            Fail("WithPrimitiveAssetHandle");
+            return *this;
+        }
+
+        geometry_data->SetPrimitiveAssetHandle(handle);
+        if (!geometry_data->GetPrimitiveHandle().IsValid())
+        {
+            Fail("WithPrimitiveAssetHandle");
+            return *this;
+        }
+        geometry_data->SetPrimitiveVariantIndex(variant_index);
+        return *this;
+    }
+
     RenderableBuilder &RenderableBuilder::WithPrimitiveAssetPath(
         const hgl::OSString &primitive_path,
         const uint32_t variant_index)
@@ -132,7 +171,13 @@ namespace hgl::ecs
             return *this;
         }
 
-        return WithPrimitiveAsset(asset, variant_index);
+        const hgl::PrimitiveHandle handle = registry->HandleOf(asset);
+        if (!handle.IsValid())
+        {
+            Fail("WithPrimitiveAssetPath: HandleOf");
+            return *this;
+        }
+        return WithPrimitiveAssetHandle(handle, variant_index);
     }
 
     RenderableBuilder &RenderableBuilder::WithGeometry(
@@ -182,7 +227,13 @@ namespace hgl::ecs
             return *this;
         }
 
-        return WithPrimitiveAsset(asset).WithRecipe(recipe);
+        const hgl::PrimitiveHandle handle = registry->HandleOf(asset);
+        if (!handle.IsValid())
+        {
+            Fail("WithGeometry: HandleOf");
+            return *this;
+        }
+        return WithPrimitiveAssetHandle(handle).WithRecipe(recipe);
     }
 
     RenderableBuilder &RenderableBuilder::WithRecipe(

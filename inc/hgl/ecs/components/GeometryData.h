@@ -80,11 +80,11 @@ namespace hgl::ecs
 
         // ── 资产（几何 + 默认配方）──
         /**
-         * @brief 绑定图元资产。
+         * @brief 绑定内联/调用方自持图元资产。
          *
-         * 若 `asset` 属于本实体的 `GraphicsContext` 的 `PrimitiveAssetRegistry`，
-         * 会自动升级为**代际句柄**（此后注册表清空/换代都会让本组件解析失败）；
-         * 否则按**内联资产**处理（`inline_asset`），此时：
+         * 指针入口为**单向内联适配**：不反查注册表，不取得份额，也不会销毁或接管
+         * `asset`。注册表持有的资产必须经 `SetPrimitiveAssetHandle()`（或
+         * `RenderableBuilder::WithPrimitiveAssetHandle()`）绑定，以取得跨帧消费者份额。
          *
          * ⚠ 指针稳定性契约：组件只借用，不延长资产寿命。`asset` 必须在
          * 组件生命周期内地址与内容均有效 —— 若资产住在会被增删/扩容的
@@ -92,8 +92,6 @@ namespace hgl::ecs
          * 装载 `.model` 场景进 ECS 时请使用 `StaticMeshModelInstance`
          * （资产复制进实例自持的 `ManagedArray`，逐项堆分配，地址恒定），
          * 或保证外部容器本身满足同样的稳定性要求。传 `nullptr` 表示解绑。
-         *
-         * 需要显式走注册表句柄时用 `SetPrimitiveAssetHandle()`。
          */
         void SetPrimitiveAsset(const hgl::scene::PrimitiveAsset *asset);
 

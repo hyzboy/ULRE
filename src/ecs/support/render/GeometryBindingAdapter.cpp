@@ -67,6 +67,27 @@ namespace hgl::ecs
         return accepted;
     }
 
+    hgl::PrimitiveHandle GeometryBindingAdapter::ResolveHandle(
+        const hgl::scene::PrimitiveAsset *asset) const
+    {
+        if (!asset)
+            return hgl::PrimitiveHandle();
+
+        auto *registry = GetRegistry();
+        return registry ? registry->HandleOf(asset) : hgl::PrimitiveHandle();
+    }
+
+    void GeometryBindingAdapter::BindInline(const EntityID entity_id,
+                                            const hgl::scene::PrimitiveAsset *asset)
+    {
+        (void)asset;
+        if (!entity_id.IsValid())
+            return;
+
+        entries.DeleteByKey(entity_id);
+        NotifyBindingChanged(entity_id);
+    }
+
     bool GeometryBindingAdapter::HasShare(const EntityID entity_id,
                                           const hgl::PrimitiveHandle handle) const
     {

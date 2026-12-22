@@ -665,7 +665,14 @@ namespace hgl::world
                     return false;
                 }
 
-                builder.WithPrimitiveAsset(primitive);
+                const hgl::PrimitiveHandle primitive_handle = registry->HandleOf(primitive);
+                if (!primitive_handle.IsValid())
+                {
+                    MLogError(LevelLoader, "Instantiate: primitive asset has no registry handle");
+                    out_instance.Release();
+                    return false;
+                }
+                builder.WithPrimitiveAssetHandle(primitive_handle);
                 ecs::Entity *entity = builder.Build();
                 if (!entity)
                 {
