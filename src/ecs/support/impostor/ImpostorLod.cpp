@@ -453,6 +453,19 @@ namespace hgl::ecs
         entries_.Clear();
     }
 
+    bool ImpostorLodSystem::GetPresentationFacts(
+        const uint32_t binding_index,
+        presentation::FamilyPresentationFacts &out) const
+    {
+        if(binding_index >= static_cast<uint32_t>(entries_.GetCount()))
+            return false;
+
+        const Entry &entry = entries_[binding_index];
+        out = MakeImpostorPresentationFacts(entry.model_entity, entry.decision,
+                                            entry.instance_enabled);
+        return true;
+    }
+
     const ImpostorLodDecision *ImpostorLodSystem::GetDecision(const uint32_t binding_index) const
     {
         if (binding_index >= static_cast<uint32_t>(entries_.GetCount()))

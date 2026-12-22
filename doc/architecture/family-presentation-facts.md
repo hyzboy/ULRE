@@ -25,3 +25,17 @@ derived from source binding/status. Simulation step ordering is untouched.
 `TestParticleContract`, `TestParticleSimulation`, and the
 `GPUInstanceStaticParticles` example build provide the ordinary-particle and
 static-instance comparison evidence.
+
+## Impostor (D12)
+
+`MakeImpostorPresentationFacts` and `ImpostorLodSystem::GetPresentationFacts`
+derive pointer-free `Impostor` facts from the existing LOD decision. Loading or
+unready decisions stay non-drawable and retain model fallback; completed
+decisions publish one drawable quad. The dedicated view, texture and shadow
+policy fields (`model_color_visible`, `model_shadow_visible`, billboard quad)
+remain authoritative in the existing decision and are not rewritten here.
+
+Evidence: `TestImpostorLod` checks loading/completed/disabled facts, and
+`TestImpostorViews`, `TestImpostorBillboardGPU`, `TestImpostorGpuBatchGPU`,
+`TestImpostorAssetLoadGPU`, `TestImpostorShadowGPU` preserve dedicated view,
+batch, loading and shadow behavior.

@@ -34,6 +34,44 @@ namespace
         return std::fabs(a - b) <= eps;
     }
 
+    bool TestPresentationFacts()
+    {
+        bool ok = true;
+        const EntityID id(7u, 3u);
+        ImpostorLodDecision loading{};
+        loading.state = ImpostorLodState::Impostor;
+        loading.use_impostor = true;
+        loading.quad.draw_billboard = false;
+        loading.fallback_reason = ImpostorStatusReason::ResourceNotReady;
+        const presentation::FamilyPresentationFacts loading_facts =
+            MakeImpostorPresentationFacts(id, loading, true);
+        ok = Check(loading_facts.family == presentation::PresentationFamily::Impostor
+                && loading_facts.stable_id == ((uint64_t(7u) << 32u) | 3u)
+                && loading_facts.visible && !loading_facts.drawable
+                && loading_facts.item_count == 0u,
+                   "loading impostor publishes no drawable candidate") && ok;
+
+        ImpostorLodDecision completed{};
+        completed.state = ImpostorLodState::Impostor;
+        completed.use_impostor = true;
+        completed.model_color_visible = false;
+        completed.quad.draw_billboard = true;
+        completed.fallback_reason = ImpostorStatusReason::None;
+        const presentation::FamilyPresentationFacts completed_facts =
+            MakeImpostorPresentationFacts(id, completed, true);
+        ok = Check(completed_facts.visible && completed_facts.drawable
+                && completed_facts.item_count == 1u
+                && completed.model_color_visible == false
+                && completed.model_shadow_visible == true,
+                   "completed impostor publishes one drawable candidate and keeps shadow policy") && ok;
+
+        const presentation::FamilyPresentationFacts disabled_facts =
+            MakeImpostorPresentationFacts(id, completed, false);
+        ok = Check(!disabled_facts.visible && !disabled_facts.drawable,
+                   "disabled impostor binding publishes nothing") && ok;
+        return ok;
+    }
+
     bool TestConfigValidation()
     {
         bool ok = true;
@@ -219,6 +257,7 @@ int main()
 {
     hgl::logger::InitLogger(OS_TEXT("TestImpostorLod"));
     bool ok = true;
+    ok = TestPresentationFacts() && ok;
     ok = TestConfigValidation() && ok;
     ok = TestScreenRatio() && ok;
     ok = TestMainPassSuppression() && ok;

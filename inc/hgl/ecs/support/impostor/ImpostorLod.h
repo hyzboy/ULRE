@@ -1,6 +1,7 @@
 #pragma once
 
 #include<hgl/ecs/core/entity/EntityHandle.h>
+#include<hgl/ecs/render/FamilyPresentationFacts.h>
 #include<hgl/ecs/support/impostor/ImpostorBillboardBatch.h>
 #include<hgl/scene/impostor/ImpostorBillboard.h>
 #include<hgl/scene/impostor/ImpostorViews.h>
@@ -51,6 +52,29 @@ namespace hgl::ecs
             scene::impostor::ImpostorStatusReason::None;
         scene::impostor::ImpostorBillboardQuad quad;
     };
+
+    /// Device-neutral Impostor facts derived from the existing LOD decision.
+    /// Loading/unready decisions stay non-drawable and keep the model fallback.
+    inline presentation::FamilyPresentationFacts MakeImpostorPresentationFacts(
+        const EntityID entity_id,
+        const ImpostorLodDecision &decision,
+        const bool enabled) noexcept
+    {
+        presentation::FamilyPresentationFacts out{};
+        out.family = presentation::PresentationFamily::Impostor;
+        out.stable_id = (static_cast<uint64_t>(entity_id.index) << 32u)
+                      | static_cast<uint64_t>(entity_id.generation);
+        out.pass_slot = RenderPassSlot::Main;
+        out.pass_route = RenderPassRoute::Color;
+        out.sort_depth = out.stable_id;
+        out.item_count = decision.quad.draw_billboard ? 1u : 0u;
+        out.visible = enabled && decision.state == ImpostorLodState::Impostor;
+        out.drawable = out.visible && decision.use_impostor
+                    && decision.quad.draw_billboard
+                    && decision.fallback_reason
+                        == scene::impostor::ImpostorStatusReason::None;
+        return out;
+    }
 
     /// 模型局部 AABB 经 model_to_world 投影后的屏幕占比：
     /// max(像素宽/视口宽, 像素高/视口高)。任一包围盒角落在相机后方或参数无效返回 false。
@@ -146,6 +170,8 @@ namespace hgl::ecs
         void Clear();
         uint32_t GetBindingCount() const { return static_cast<uint32_t>(entries_.GetCount()); }
         const ImpostorLodDecision *GetDecision(uint32_t binding_index) const;
+        bool GetPresentationFacts(uint32_t binding_index,
+                                  presentation::FamilyPresentationFacts &out) const;
 
         /// 批量更新所有有效绑定的 LOD 决策；返回成功更新的条目数。
         uint32_t UpdateAll(const scene::impostor::ImpostorBillboardCamera &camera,
