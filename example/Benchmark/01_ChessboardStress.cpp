@@ -108,6 +108,7 @@
 #include<hgl/ecs/components/ModelCollisionProxyComponent.h>
 #include<hgl/ecs/components/RigidBodyComponent.h>
 #include<hgl/ecs/systems/tick/CameraSystem.h>
+#include<hgl/ecs/systems/tick/JoltPhysicsInstall.h>
 #include<hgl/ecs/systems/tick/JoltPhysicsSystem.h>
 #include<hgl/ecs/support/cull/GPUCullSystem.h>
 #if ULRE_ENABLE_PROFILING
@@ -475,16 +476,11 @@ private:
 
     bool InitPhysics()
     {
-        physics = ecs_context->GetSystem<JoltPhysicsSystem>();
+        physics = InstallJoltPhysics(ecs_context);
         if (!physics)
         {
-            physics = ecs_context->RegisterSystem<JoltPhysicsSystem>();
-            if (!physics)
-            {
-                printf("[ERROR] InitPhysics: JoltPhysicsSystem 注册失败\n");
-                return false;
-            }
-            physics->Initialize();
+            printf("[ERROR] InitPhysics: JoltPhysicsSystem 注册失败\n");
+            return false;
         }
 
         printf("[CSTRESS] Jolt 物理已就绪（重力默认 Z-up -9.81；骰子 Dynamic）\n");

@@ -34,6 +34,7 @@
 #include <hgl/ecs/components/CameraControlMode.h>
 #include <hgl/ecs/components/ModelCollisionProxyComponent.h>
 #include <hgl/ecs/systems/tick/CameraSystem.h>
+#include <hgl/ecs/systems/tick/JoltPhysicsInstall.h>
 #include <hgl/ecs/systems/tick/JoltPhysicsSystem.h>
 
 #include <glm/glm.hpp>
@@ -259,17 +260,9 @@ namespace hgl::example
 
     inline std::shared_ptr<ecs::JoltPhysicsSystem> PhysicsVisualKit::EnsurePhysics()
     {
-        auto physics = ctx_->GetSystem<ecs::JoltPhysicsSystem>();
+        auto physics = ecs::InstallJoltPhysics(ctx_);
         if(physics == nullptr)
-        {
-            physics = ctx_->RegisterSystem<ecs::JoltPhysicsSystem>();
-            if(physics == nullptr)
-            {
-                GLogError("[PhysicsKit] JoltPhysicsSystem register failed");
-                return nullptr;
-            }
-            physics->Initialize();
-        }
+            GLogError("[PhysicsKit] JoltPhysicsSystem register failed");
         return physics;
     }
 

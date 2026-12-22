@@ -13,6 +13,7 @@
 #include <hgl/ecs/support/transform/TransformAccessor.h>
 #include <hgl/ecs/components/ModelCollisionProxyComponent.h>
 #include <hgl/ecs/components/RigidBodyComponent.h>
+#include <hgl/ecs/systems/tick/JoltPhysicsInstall.h>
 #include <hgl/ecs/systems/tick/JoltPhysicsSystem.h>
 #include <hgl/log/Logger.h>
 
@@ -100,13 +101,12 @@ int main(int argc, char **argv)
              asset.hulls.GetCount(), static_cast<unsigned>(asset.mode));
 
     ECSContext ctx;
-    auto physics = ctx.RegisterSystem<JoltPhysicsSystem>();
+    auto physics = InstallJoltPhysics(&ctx);
     if (!physics)
     {
         GLogError(u8"failed to register JoltPhysicsSystem");
         return 1;
     }
-    physics->Initialize();
 
     Entity *entity = ctx.CreateEntity<Entity>("CollisionEntity");
     if (!entity)

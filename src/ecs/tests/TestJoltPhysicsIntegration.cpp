@@ -1,5 +1,7 @@
 #include <hgl/ecs/components/ModelCollisionProxyComponent.h>
 #include <hgl/ecs/components/RigidBodyComponent.h>
+#include <hgl/ecs/core/GameplayContext.h>
+#include <hgl/ecs/systems/tick/JoltPhysicsInstall.h>
 #include <hgl/ecs/systems/tick/JoltPhysicsSystem.h>
 #include <hgl/ecs/render/vulkan/Context.h>
 #include <hgl/ecs/core/entity/Entity.h>
@@ -53,9 +55,8 @@ namespace
     void TestShapeCreationFromCollisionProxy()
     {
         ECSContext ctx;
-        auto physics = ctx.RegisterSystem<JoltPhysicsSystem>();
+        auto physics = InstallJoltPhysics(&ctx);
         EXPECT(physics != nullptr);
-        physics->Initialize();
 
         // 2.1 盒体 Box
         {
@@ -137,9 +138,8 @@ namespace
     void TestPhysicsDynamicFallingAndTransformSync()
     {
         ECSContext ctx;
-        auto physics = ctx.RegisterSystem<JoltPhysicsSystem>();
+        auto physics = InstallJoltPhysics(&ctx);
         EXPECT(physics != nullptr);
-        physics->Initialize();
 
         // 默认重力是 (0, 0, -9.81)
         math::Vector3f g = physics->GetGravity();
@@ -183,9 +183,8 @@ namespace
     void TestKinematicDriving()
     {
         ECSContext ctx;
-        auto physics = ctx.RegisterSystem<JoltPhysicsSystem>();
+        auto physics = InstallJoltPhysics(&ctx);
         EXPECT(physics != nullptr);
-        physics->Initialize();
 
         Entity *kin = ctx.CreateEntity<Entity>("KinematicEntity");
         ctx.Spatial().CreateTransform(kin->GetEntityID(), Mobility::Movable);
@@ -222,9 +221,8 @@ namespace
     void TestRaycastAndSpatialQueries()
     {
         ECSContext ctx;
-        auto physics = ctx.RegisterSystem<JoltPhysicsSystem>();
+        auto physics = InstallJoltPhysics(&ctx);
         EXPECT(physics != nullptr);
-        physics->Initialize();
 
         // 创建静态地面盒体，位于原点，厚度沿 Z 为 2（half_extents = (10, 10, 1)），表面在 z = 1.0f
         Entity *ground = ctx.CreateEntity<Entity>("GroundEntity");
@@ -288,9 +286,10 @@ namespace
     void TestSpatialInjectionContract()
     {
         ECSContext default_ctx;
-        auto physics = default_ctx.RegisterSystem<JoltPhysicsSystem>();
+        auto physics = InstallJoltPhysics(&default_ctx);
         EXPECT(physics != nullptr);
         EXPECT(physics->GetSpatialState() == &default_ctx.Spatial());
+        EXPECT(InstallJoltPhysics(&default_ctx) == physics);
 
         ECSContext custom_ctx;
         ECSContext other_ctx;
@@ -300,13 +299,33 @@ namespace
         EXPECT(preset->GetSpatialState() == &other_ctx.Spatial());
     }
 
+    // ── 判据 6a：显式选装幂等、世界隔离、空上下文失败 ───────────────────────
+    void TestExplicitPhysicsInstallContract()
+    {
+        EXPECT(InstallJoltPhysics(nullptr) == nullptr);
+
+        ECSGameplayContext first("PhysicsInstallA");
+        ECSGameplayContext second("PhysicsInstallB");
+        auto first_physics = InstallJoltPhysics(&first);
+        auto second_physics = InstallJoltPhysics(&second);
+        EXPECT(first_physics != nullptr && second_physics != nullptr);
+        EXPECT(first_physics != second_physics);
+        EXPECT(InstallJoltPhysics(&first) == first_physics);
+        EXPECT(InstallJoltPhysics(&second) == second_physics);
+        EXPECT(first_physics->GetSpatialState() == &first.Spatial());
+        EXPECT(second_physics->GetSpatialState() == &second.Spatial());
+
+        first.Shutdown();
+        EXPECT(second.GetSystem<JoltPhysicsSystem>() == second_physics);
+        EXPECT(second_physics->GetGravity().z < -9.0f);
+    }
+
     // ── 判据 6：刚体释放与 OnDetach 自动清理 ────────────────────────────────
     void TestRigidBodyOnDetachCleanup()
     {
         ECSContext ctx;
-        auto physics = ctx.RegisterSystem<JoltPhysicsSystem>();
+        auto physics = InstallJoltPhysics(&ctx);
         EXPECT(physics != nullptr);
-        physics->Initialize();
 
         Entity *entity = ctx.CreateEntity<Entity>("CleanupTestEntity");
         ctx.Spatial().CreateTransform(entity->GetEntityID(), Mobility::Movable);
@@ -339,6 +358,7 @@ int main(int argc, char **argv)
     TestKinematicDriving();
     TestRaycastAndSpatialQueries();
     TestSpatialInjectionContract();
+    TestExplicitPhysicsInstallContract();
     TestRigidBodyOnDetachCleanup();
 
     if (g_fail > 0)

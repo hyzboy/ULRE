@@ -19,6 +19,7 @@
 #include<hgl/ecs/support/transform/TransformAccessor.h>
 #include<hgl/ecs/systems/tick/CameraSystem.h>
 #include<hgl/ecs/systems/tick/InputSystem.h>
+#include<hgl/ecs/systems/tick/JoltPhysicsInstall.h>
 #include<hgl/ecs/systems/tick/JoltPhysicsSystem.h>
 #include<hgl/ecs/systems/render/light_shadow/LightSystem.h>
 #include<hgl/ecs/support/cull/GPUCullSystem.h>
@@ -449,14 +450,9 @@ class SplineMeshShowcaseApp final : public ulre_example::ExampleAppBase
 
     bool CreatePhysics()
     {
-        auto physics = world->GetSystem<JoltPhysicsSystem>();
+        auto physics = InstallJoltPhysics(world);
         if(!physics)
-        {
-            physics = world->RegisterSystem<JoltPhysicsSystem>();
-            if(!physics)
-                return false;
-            physics->Initialize();
-        }
+            return false;
         physics_raw = physics.get();
         return physics_raw != nullptr;
     }

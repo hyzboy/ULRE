@@ -29,11 +29,13 @@ set(ULRE_WORLD_CORE_HEADERS
 
 set(ULRE_WORLD_PHYSICS_SOURCES
     "src/ecs/components/RigidBodyComponent.cpp"
+    "src/ecs/systems/tick/JoltPhysicsInstall.cpp"
     "src/ecs/systems/tick/JoltPhysicsSystem.cpp"
 )
 
 set(ULRE_WORLD_PHYSICS_HEADERS
     "inc/hgl/ecs/components/RigidBodyComponent.h"
+    "inc/hgl/ecs/systems/tick/JoltPhysicsInstall.h"
     "inc/hgl/ecs/systems/tick/JoltPhysicsSystem.h"
 )
 

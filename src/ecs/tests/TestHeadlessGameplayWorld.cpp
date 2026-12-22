@@ -1,5 +1,6 @@
 #include <hgl/ecs/core/GameplayContext.h>
 #include <hgl/ecs/systems/tick/SpatialTransformSystem.h>
+#include <hgl/ecs/systems/tick/JoltPhysicsInstall.h>
 #include <hgl/ecs/systems/tick/JoltPhysicsSystem.h>
 #include <hgl/ecs/components/ModelCollisionProxyComponent.h>
 #include <hgl/ecs/components/RigidBodyComponent.h>
@@ -19,7 +20,7 @@ int main()
     world.SetActive(true);
 
     auto tf_sys = world.RegisterSystem<SpatialTransformSystem>();
-    auto physics = world.RegisterSystem<JoltPhysicsSystem>();
+    auto physics = InstallJoltPhysics(&world);
     if (!tf_sys || !physics)
     {
         GLogError(u8"[HeadlessGameplay] 系统注册失败");

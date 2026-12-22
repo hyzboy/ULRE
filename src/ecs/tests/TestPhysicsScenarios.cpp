@@ -7,6 +7,7 @@
 #include <hgl/ecs/render/vulkan/Context.h>
 #include <hgl/ecs/core/entity/Entity.h>
 #include <hgl/ecs/support/transform/TransformAccessor.h>
+#include <hgl/ecs/systems/tick/JoltPhysicsInstall.h>
 #include <hgl/ecs/systems/tick/JoltPhysicsSystem.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
@@ -44,8 +45,7 @@ namespace
     void TestBoxStacking()
     {
         ECSContext ctx;
-        auto physics = ctx.RegisterSystem<JoltPhysicsSystem>();
-        physics->Initialize();
+        auto physics = InstallJoltPhysics(&ctx);
 
         BoxStackingScenario sc = BuildBoxStackingScenario(&ctx);
         EXPECT(sc.ground != nullptr);
@@ -101,8 +101,7 @@ namespace
     void TestCapsuleCompoundSlide()
     {
         ECSContext ctx;
-        auto physics = ctx.RegisterSystem<JoltPhysicsSystem>();
-        physics->Initialize();
+        auto physics = InstallJoltPhysics(&ctx);
 
         CapsuleCompoundScenario sc = BuildCapsuleCompoundScenario(&ctx);
         EXPECT(sc.ground && sc.ramp && sc.capsule && sc.compound_cart);
@@ -128,8 +127,7 @@ namespace
     void TestKinematicPlatform()
     {
         ECSContext ctx;
-        auto physics = ctx.RegisterSystem<JoltPhysicsSystem>();
-        physics->Initialize();
+        auto physics = InstallJoltPhysics(&ctx);
 
         KinematicPlatformScenario sc = BuildKinematicPlatformScenario(&ctx);
         EXPECT(sc.ground && sc.platform && sc.push_wall);
@@ -167,8 +165,7 @@ namespace
     void TestRaycastSensor()
     {
         ECSContext ctx;
-        auto physics = ctx.RegisterSystem<JoltPhysicsSystem>();
-        physics->Initialize();
+        auto physics = InstallJoltPhysics(&ctx);
 
         RaycastSensorScenario sc = BuildRaycastSensorScenario(&ctx);
         EXPECT(sc.ground && sc.sensor && sc.in_sensor_box);
