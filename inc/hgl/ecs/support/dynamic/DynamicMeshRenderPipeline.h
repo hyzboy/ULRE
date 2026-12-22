@@ -1,6 +1,7 @@
 #pragma once
 
 #include<hgl/ecs/support/pipeline/RenderPipelineBase.h>
+#include<hgl/ecs/render/FamilyPresentationFacts.h>
 #include<hgl/core/ResourceHandle.h>
 #include<hgl/scene/render/DynamicMesh.h>
 #include<hgl/mtl/PipelineConfig.h>
@@ -158,6 +159,8 @@ namespace hgl::ecs
         bool RemoveMesh(uint32_t id);
 
         bool GetStats(uint32_t id, DynamicMeshStats &out) const;
+        bool GetPresentationFacts(uint32_t id, presentation::FamilyPresentationFacts &out) const;
+        void CollectPresentationFacts(ValueArray<presentation::FamilyPresentationFacts> &out) const;
         void GetPipelineStats(DynamicMeshPipelineStats &out) const;
         DynamicMeshFrameTelemetry GetFrameTelemetry() const { return frame_telemetry_; }
         bool IsShutdownDeferred() const { return shutdown_deferred_; }

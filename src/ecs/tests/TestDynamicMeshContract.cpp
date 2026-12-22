@@ -1,5 +1,6 @@
 #include<hgl/scene/render/DynamicMesh.h>
 #include<hgl/ecs/support/dynamic/DynamicMeshRenderPipeline.h>
+#include<hgl/ecs/render/FamilyPresentationFacts.h>
 #include<hgl/math/geometry/BoundingVolumes.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/Logger.h>
@@ -237,6 +238,35 @@ int main()
     TestTelemetryPolicy();
     TestValidationAndAtomicSet();
     TestMergeAndOverflow();
+
+    hgl::ecs::DynamicMeshRenderPipeline pipeline(nullptr);
+    const uint32_t mesh_id = pipeline.CreateMesh("Facts");
+    DynamicMeshData data;
+    const DynamicMeshVertex vertices[3] = {
+        MakeVertex(0.0f, 0.0f, 0.0f),
+        MakeVertex(1.0f, 0.0f, 0.0f),
+        MakeVertex(0.0f, 1.0f, 0.0f),
+    };
+    const uint32_t indices[3] = { 0u, 1u, 2u };
+    Check(mesh_id != 0u && data.Set(vertices, 3u, indices, 3u) == DynamicMeshStatus::Ok
+          && pipeline.Publish(mesh_id, data),
+          "动态网格可发布 CPU 版本以导出公共事实");
+    hgl::ecs::presentation::FamilyPresentationFacts fact{};
+    Check(pipeline.GetPresentationFacts(mesh_id, fact)
+          && fact.family == hgl::ecs::presentation::PresentationFamily::DynamicMesh
+          && fact.stable_id == mesh_id && fact.revision == 1u
+          && fact.visible && !fact.drawable,
+          "未同步 GPU 的动态网格只发布可见不可绘制事实");
+    const bool removed = pipeline.RemoveMesh(mesh_id);
+    hgl::ecs::presentation::FamilyPresentationFacts removed_fact{};
+    const bool removed_exists = pipeline.GetPresentationFacts(mesh_id, removed_fact);
+    Check(removed && (!removed_exists
+          || (!removed_fact.visible && !removed_fact.drawable)),
+          "移除动态网格后公共事实不再发布为可绘制");
+    ValueArray<hgl::ecs::presentation::FamilyPresentationFacts> candidates;
+    hgl::ecs::presentation::BuildFamilyPresentationCandidates(
+        ValueArray<hgl::ecs::presentation::FamilyPresentationFacts>{}, candidates);
+    Check(candidates.IsEmpty(), "未就绪家庭事实不产生候选");
 
     if (g_failed == 0)
     {

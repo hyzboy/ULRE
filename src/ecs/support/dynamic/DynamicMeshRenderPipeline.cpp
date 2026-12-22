@@ -216,6 +216,42 @@ namespace hgl::ecs
         return true;
     }
 
+    bool DynamicMeshRenderPipeline::GetPresentationFacts(
+        const uint32_t id, presentation::FamilyPresentationFacts &out) const
+    {
+        const Record *record = FindRecord(id);
+        if(!record)
+            return false;
+
+        out = presentation::FamilyPresentationFacts{};
+        out.family = presentation::PresentationFamily::DynamicMesh;
+        out.stable_id = record->id;
+        out.pass_slot = RenderPassSlot::Main;
+        out.pass_route = RenderPassRoute::Color;
+        out.sort_depth = record->id;
+        out.revision = record->revision;
+        out.item_count = record->active ? record->draw_groups : 0u;
+        out.visible = record->active;
+        out.drawable = record->active && record->current && record->drawable;
+        return true;
+    }
+
+    void DynamicMeshRenderPipeline::CollectPresentationFacts(
+        ValueArray<presentation::FamilyPresentationFacts> &out) const
+    {
+        out.Clear();
+        for(int i = 0; i < records_.GetCount(); ++i)
+        {
+            const Record *record = records_[i];
+            if(!record)
+                continue;
+
+            presentation::FamilyPresentationFacts fact{};
+            if(GetPresentationFacts(record->id, fact))
+                out.Add(fact);
+        }
+    }
+
     void DynamicMeshRenderPipeline::GetPipelineStats(DynamicMeshPipelineStats &out) const
     {
         out = DynamicMeshPipelineStats{};
