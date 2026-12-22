@@ -198,6 +198,29 @@ namespace
                           "GraphicsContext::Close：共享顶点池必须先于 Buffer 收敛释放"
                           "（否则内部借用永不归零，关闭永久 Blocked）");
     }
+    // ── 5b. 借用的映射视图必须先于缓冲批量退休解挂 ─────────────────────────
+    void TestBorrowedViewsDetachedBeforeBufferConvergence()
+    {
+        AnsiString ctx_src;
+        if (!Check(ReadSource(OS_TEXT("src/Scene/vulkan/GraphicsContext.cpp"), ctx_src),
+                   "读取 GraphicsContext.cpp"))
+            return;
+
+        CheckOrderInSlice(ctx_src,
+                          "// ── Buffer 生命周期收敛",
+                          "constexpr int kBufferRetireClosePumpLimit",
+                          "env_manager->DetachGpuResourcesForClose();",
+                          "buffer_lifecycle_.BeginClose();",
+                          "GraphicsContext::Close：环境映射视图必须先于 Buffer 批量退休解挂");
+
+        CheckOrderInSlice(ctx_src,
+                          "// ── Buffer 生命周期收敛",
+                          "constexpr int kBufferRetireClosePumpLimit",
+                          "global_ssbo_registry->DetachGlobalAddressesTableForClose();",
+                          "buffer_lifecycle_.BeginClose();",
+                          "GraphicsContext::Close：全局地址表视图必须先于 Buffer 批量退休解挂");
+    }
+
     // ── 6. 纹理流式关闭：在途读盘必须先取消/排空，再放掉 handler ────────────
     void TestStreamingCancelsInFlightBeforeHandlerRelease()
     {
@@ -283,6 +306,7 @@ int main()
     TestGeometryRegistryOwnershipContract();
     TestPipelineSlotRegistrationGuardedByOwnership();
     TestGeometryPoolsReleasedBeforeBufferConvergence();
+    TestBorrowedViewsDetachedBeforeBufferConvergence();
     TestStreamingCancelsInFlightBeforeHandlerRelease();
     TestWorkObjectManagerSurfaceIsQueryOnly();
 

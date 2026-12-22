@@ -29,6 +29,9 @@
 #include <hgl/type/String.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
+#include <hgl/log/LogMessage.h>
+#include <hgl/sync/Atomic.h>
+#include <cstring>
 using namespace hgl::app;
 using namespace hgl::render;
 using namespace hgl::render::vulkan;
@@ -39,6 +42,52 @@ using namespace hgl;
 
 namespace
 {
+    bool IsDeadBufferViewDiagnostic(const char *file, const char *text, const int length)
+    {
+        if (!file || !text || length <= 0 || !strstr(file, "BufferView.cpp"))
+            return false;
+
+        static const char needle[] = "BufferOwner";
+        constexpr int needle_len = static_cast<int>(sizeof(needle) - 1);
+
+        for (int i = 0; i + needle_len <= length; ++i)
+        {
+            if (memcmp(text + i, needle, static_cast<size_t>(needle_len)) == 0)
+                return true;
+        }
+        return false;
+    }
+
+    class DeadViewLogProbe final : public hgl::logger::Logger
+    {
+    public:
+        DeadViewLogProbe()
+            : Logger(hgl::LogLevel::Verbose)
+        {
+            SetOutputterName(OS_TEXT("DeadViewLogProbe"));
+        }
+
+        void Close() override {}
+
+        void Write(const hgl::logger::LogMessage *msg) override
+        {
+            if (!msg || msg->meta.level != hgl::LogLevel::Error)
+                return;
+
+            const char *file = msg->meta.source_location.file_name();
+            const char *text = reinterpret_cast<const char *>(msg->text.message_u8);
+            if (IsDeadBufferViewDiagnostic(file, text, msg->text.message_u8_length))
+                dead_count_.fetch_add(1u);
+        }
+
+        uint32_t GetDeadCount() const { return dead_count_.load(); }
+
+    private:
+        hgl::atom<uint32_t> dead_count_{0u};
+    };
+
+    DeadViewLogProbe g_dead_view_log_probe;
+
     /// 挂在真实设备上的观测贡献者：次序、静默点、重入保护三件事都只能在这里取样，
     /// 因为它们是「设备阶段进行中」的事实，事后无从还原。
     class WatchContributor final : public ::hgl::render::vulkan::IDeviceCloseContributor
@@ -561,6 +610,19 @@ int main()
 {
     hgl::logger::InitLogger(OS_TEXT("TestAppFrameworkClose"));
 
+    if (!Check(hgl::logger::AddLogger(&g_dead_view_log_probe),
+               "注册宿主关闭日志探针"))
+        return 9;
+
+    const char old_dead_view[] = "BufferView accessor rejected dead BufferOwner";
+    if (!Check(IsDeadBufferViewDiagnostic("BufferView.cpp", old_dead_view,
+                                          static_cast<int>(strlen(old_dead_view))),
+               "日志探针必须拒绝旧的失效 BufferView 诊断")
+        || !Check(!IsDeadBufferViewDiagnostic("Other.cpp", old_dead_view,
+                                              static_cast<int>(strlen(old_dead_view))),
+                  "日志探针不得把其他来源诊断为失效 BufferView"))
+        return 9;
+
     const int p1 = ProbeExplicitClose();
     if (p1 == 1)
     {
@@ -595,6 +657,10 @@ int main()
     const int p4 = ProbeEmptyFramework();
     if (p4 != 0)
         return p4;
+
+    if (!Check(g_dead_view_log_probe.GetDeadCount() == 0u,
+               "正常宿主关闭不得产生失效 BufferOwner / BufferView 诊断"))
+        return 9;
 
     GLogInfo(u8"TestAppFrameworkClose: 全部宿主关闭验收通过");
     return 0;
