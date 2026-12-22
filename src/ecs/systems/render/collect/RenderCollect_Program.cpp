@@ -209,7 +209,9 @@ namespace hgl::ecs
             StrategyFacts facts;
             facts.has_material_source = HasAnyMaterialSource(owner);
             const uint32_t needs = EvaluateRenderNeed(
-                owner ? owner->BuildComponentMask() : 0u, facts.ToMask());
+                ConvertEcsComponentMaskToPlanningMask(
+                    owner ? owner->BuildComponentMask() : 0u),
+                facts.ToMask());
 
             pass_prepare::MaterialFallbackPolicyInputs inputs{};
             inputs.recipe_build_succeeded = false;

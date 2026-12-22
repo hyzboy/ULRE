@@ -55,10 +55,6 @@ namespace hgl
             | RenderPlanningSlotBit(RenderPlanningSlot::GPUModelRef)
             | RenderPlanningSlotBit(RenderPlanningSlot::GPUInstancedModelBatch);
 
-        inline constexpr uint32_t ExpandRenderPlanningSlots(const uint32_t mask)
-        {
-            return mask;
-        }
         /// 渲染需求位：**"提出了什么要求"**，不是"用哪个 PassType"
         enum class RenderNeed : uint32_t
         {
@@ -238,9 +234,8 @@ namespace hgl
         /// 先按 implies 展开组件集合（如 MaterialRuntime ⇒ MaterialData），再逐条套规则。
         constexpr uint32_t EvaluateRenderNeed(uint32_t component_mask, uint32_t fact_mask)
         {
-            // implies 展开：与 `GetImpliedComponentMask` 共用同一份闭包实现
-            // （`ComponentTypeTable.h` 的 `ExpandComponentImplies`；此前这里内联了第二份）
-            const uint32_t slots = ExpandRenderPlanningSlots(component_mask);
+            // Planning receives an already converted and expanded planning slot mask.
+            const uint32_t slots = component_mask;
 
             uint32_t needs = 0;
 

@@ -127,8 +127,10 @@ namespace hgl::ecs
                 shadow_facts.receive_shadow = CanReceiveShadow(shadow_owner);
 
                 const uint32_t shadow_needs =
-                    EvaluateRenderNeed(shadow_owner ? shadow_owner->BuildComponentMask() : 0u,
-                                       shadow_facts.ToMask());
+                    EvaluateRenderNeed(
+                        ConvertEcsComponentMaskToPlanningMask(
+                            shadow_owner ? shadow_owner->BuildComponentMask() : 0u),
+                        shadow_facts.ToMask());
 
 #if ULRE_STRATEGY_PARITY_ENABLED
                 // 反向守卫：参考实现 = 旧判据（Release 下整块编空）

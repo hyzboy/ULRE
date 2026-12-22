@@ -272,7 +272,9 @@ namespace hgl::ecs
         inline uint32_t EvaluatePassPrepareNeeds(
             const PassPrepareEntityInput &input) noexcept
         {
-            return EvaluateRenderNeed(input.component_mask, input.facts.ToMask());
+            return EvaluateRenderNeed(
+                ConvertEcsComponentMaskToPlanningMask(input.component_mask),
+                input.facts.ToMask());
         }
 
         inline PassPrepareDecision EvaluatePassPrepareDecision(

@@ -21,6 +21,13 @@ namespace
     constexpr uint32_t kGeoSlot      = ComponentTypeBit(ComponentType::Geometry);
     constexpr uint32_t kMatRtSlot    = ComponentTypeBit(ComponentType::MaterialRuntime);
 
+    constexpr uint32_t EvaluateConvertedRenderNeed(const uint32_t component_mask,
+                                                   const uint32_t fact_mask) noexcept
+    {
+        return EvaluateRenderNeed(
+            ConvertEcsComponentMaskToPlanningMask(component_mask), fact_mask);
+    }
+
     /// 全部事实为正（主视图）：随后按需翻某个事实来构造用例
     StrategyFacts AllGoodFacts()
     {
@@ -38,14 +45,27 @@ namespace
 
     bool Collect(const uint32_t mask,const StrategyFacts &facts)
     {
-        return HasRenderNeed(EvaluateRenderNeed(mask,facts.ToMask()),RenderNeed::CollectForCurrentPass);
+        return HasRenderNeed(EvaluateConvertedRenderNeed(mask,facts.ToMask()),RenderNeed::CollectForCurrentPass);
     }
 }
 
 // 编译期自检：空组件集合 ⇒ 不产生任何"需要槽位"的需求
-static_assert(EvaluateRenderNeed(0u,(1u << STRATEGY_FACT_COUNT) - 1u) == 0u,
+static_assert(EvaluateConvertedRenderNeed(0u,(1u << STRATEGY_FACT_COUNT) - 1u) == 0u,
               "没有组件槽位就不该有任何渲染需求（规则都要求槽位）");
 static_assert(ComponentTypeBit(ComponentType::MaterialRuntime) == ComponentTypeBit(ComponentType::MaterialRuntime), "");
+static_assert(ConvertEcsComponentMaskToPlanningMask(ComponentTypeBit(ComponentType::Geometry))
+              == RenderPlanningSlotBit(RenderPlanningSlot::Geometry),
+              "Geometry component mask must convert to the planning slot");
+static_assert(ConvertEcsComponentMaskToPlanningMask(
+                  ComponentTypeBit(ComponentType::Geometry)
+                  | ComponentTypeBit(ComponentType::GPUModelRef)
+                  | ComponentTypeBit(ComponentType::GPUInstancedModelBatch))
+              == (RenderPlanningSlotBit(RenderPlanningSlot::Geometry)
+                  | RenderPlanningSlotBit(RenderPlanningSlot::GPUModelRef)
+                  | RenderPlanningSlotBit(RenderPlanningSlot::GPUInstancedModelBatch)),
+              "combined ECS component masks must map to union of planning slots");
+static_assert(ConvertEcsComponentMaskToPlanningMask(ComponentTypeBit(ComponentType::Transform)) == 0u,
+              "non-rendering ECS components must not leak bits into planning");
 
 /**
  * A1 策略判定表（v2 §9.2 P2）
@@ -70,7 +90,7 @@ int main(int argc, char** argv)
     // ─────────────────────────────────────────────────────────────
     {
         const StrategyFacts facts = AllGoodFacts();
-        const uint32_t needs = EvaluateRenderNeed(kGeoSlot,facts.ToMask());
+        const uint32_t needs = EvaluateConvertedRenderNeed(kGeoSlot,facts.ToMask());
 
         if (!HasRenderNeed(needs,RenderNeed::CollectForCurrentPass))
         {
@@ -96,7 +116,7 @@ int main(int argc, char** argv)
             return 10;
         }
 
-        const auto template_needs = EvaluateRenderNeed(
+        const auto template_needs = EvaluateConvertedRenderNeed(
             ComponentTypeBit(ComponentType::GPUModelRef), facts.ToMask());
         if (!HasRenderNeed(template_needs, RenderNeed::ShadowReceiver)
          || !HasRenderNeed(template_needs, RenderNeed::ShadowCaster))
@@ -177,7 +197,7 @@ int main(int argc, char** argv)
         // 用户定稿：它不是剔除条件，而是**材质错误** ⇒ 照常进收集 + 取回退（错误）材质。
         StrategyFacts no_source = AllGoodFacts();
         no_source.has_material_source = false;
-        const uint32_t no_source_needs = EvaluateRenderNeed(kGeoSlot,no_source.ToMask());
+        const uint32_t no_source_needs = EvaluateConvertedRenderNeed(kGeoSlot,no_source.ToMask());
 
         if (!HasRenderNeed(no_source_needs,RenderNeed::CollectForCurrentPass))
         {
@@ -192,7 +212,7 @@ int main(int argc, char** argv)
         }
 
         // 反例：有材质来源 ⇒ 不得置回退位（否则正常材质也会被标成错误色）
-        if (HasRenderNeed(EvaluateRenderNeed(kGeoSlot,AllGoodFacts().ToMask()),
+        if (HasRenderNeed(EvaluateConvertedRenderNeed(kGeoSlot,AllGoodFacts().ToMask()),
                           RenderNeed::FallbackMaterial))
         {
             GLogError(u8"Test 3 Failed: 有材质来源也置了回退材质需求位");
@@ -200,7 +220,7 @@ int main(int argc, char** argv)
         }
 
         // 反例：没有几何槽位 ⇒ 不得置回退位（回退材质是给几何图元的）
-        if (HasRenderNeed(EvaluateRenderNeed(0u,no_source.ToMask()),
+        if (HasRenderNeed(EvaluateConvertedRenderNeed(0u,no_source.ToMask()),
                           RenderNeed::FallbackMaterial))
         {
             GLogError(u8"Test 3 Failed: 没有几何槽位也置了回退材质需求位");
@@ -229,7 +249,7 @@ int main(int argc, char** argv)
             return 13;
         }
 
-        const uint32_t needs = EvaluateRenderNeed(kMatRtSlot,AllGoodFacts().ToMask());
+        const uint32_t needs = EvaluateConvertedRenderNeed(kMatRtSlot,AllGoodFacts().ToMask());
 
         if (!HasRenderNeed(needs,RenderNeed::NeedsMaterialRuntime))
         {
