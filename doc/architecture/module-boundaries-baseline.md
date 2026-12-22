@@ -95,13 +95,13 @@ WorldAssembly PRIVATE ──> Scene.Core / Scene.Assets / Scene.Vulkan
 ### 跳过与暂缓
 
 - **非 Windows P1/P2**：按用户决定 `blocked`/暂缓；未在真实 Linux/其他非 Windows 环境编译、链接、运行 FreeType/字体或无设备用例；`final-review` 不关闭。Windows 结果不代替跨平台验证。
-- `TestCSMIncrementalPass`/`TestTemplateLinkFallback` 等既有失败未重开修复；FreeType ON 只跑指定字体目标，未跑全量 ECS/GPU 套件；`ULRE_WIN32_FREETYPE=ON` 下 `TestMonoBitmapFontSource` 未单独复跑。
+- `TestCSMIncrementalPass` 等既有失败未重开修复；FreeType ON 只跑指定字体目标，未跑全量 ECS/GPU 套件；`ULRE_WIN32_FREETYPE=ON` 下 `TestMonoBitmapFontSource` 未单独复跑。
 - 示例 `BasicLitMeshes` 运行时几何退休 pin 门禁失败（见下）不作为通过证据；关卡成功装载使用 `TestLevelLoadGPU`。
 
 ### 已知失败
 
 - `TestCSMIncrementalPass` exit 11：既有无关源码断言（Test 11 `SamplerPreset.cpp` 禁复活 `ClampToEdge`；文件在 `3a17ed1b4..HEAD` 无差异）。
-- `TestTemplateLinkFallback` 在构建树无法编译：既有缺 `hgl::render`，非本轮引入。
+- `TestTemplateLinkFallback` 已由 `50cda39df` 修复包含顺序（`VkFwd.h` 在 `using namespace hgl::render` 之前引入），当前修订编译并运行 exit 0（`out\m8-build-evidence\build-fix-remaining-examples\TestTemplateLinkFallback.log`）。
 - 完整 ShaderTooling 门禁在 `93eb85f66` 已知失败：I 模块计数 expected 115/got 123；MV particlequad_4 缺 Stage2/Stage3；DH fwd SPV golden 96312/actual 97028；完整门禁保持红，未删断言/重录 golden。
 - `BasicLitMeshes` 有限帧运行 exit -6：关闭阶段 runtime geometry 退休被既有 pin 门禁拒绝（c3-level 已记录）；未改门禁，不作为通过证据。
 - Windows FreeType ON 的 `TestFontSourceRegistry` exit 9（最终 `066e8c0f1` 记录）：38 通过/4 失败，探针点阵文件 `VGA8.F16` 被 FreeType 后端拒绝；默认 Win32 GDI 同测试 69/0 通过。此为已知后端/测试输入不匹配，未修改代码。
