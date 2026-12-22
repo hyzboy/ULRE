@@ -9,10 +9,12 @@
  *     模板准备失败/无模板的原因；
  *   · 无相机早退与结果身份顺序一致；
  *   · 普通图元/模板组的材质选择事实与请求投影（值所有权、用途/覆盖输入、
- *     材质/顶点/拓扑/pass/修订/就绪与缺失失败）。
+ *     材质/顶点/拓扑/pass/修订/就绪与缺失失败）；
+ *   · 材质回退决策与前向/深度/阴影/模板组程序变体选择、请求与原因。
  */
 
 #include <hgl/ecs/support/pipeline/PassCandidateExtractor.h>
+#include <hgl/ecs/support/pipeline/MaterialSelectionPolicy.h>
 #include <hgl/log/Log.h>
 
 #if defined(VK_HEADER_VERSION) || defined(VULKAN_H_)
@@ -756,6 +758,242 @@ int main()
                 && request_copy.pass_index == RenderPassSlot::Shadow,
                    "candidate list and prepare item propagation must preserve order and value-owned material facts"))
             return 65;
+    }
+
+    // ── 7. C2-select：材质、程序变体与回退选择策略 ───────────────────
+    {
+        using ::hgl::mtl::MaterialErrorKind;
+        using ::hgl::mtl::ShaderProgramPurpose;
+
+        MaterialFallbackPolicyInputs fallback{};
+        MaterialFallbackDecision decision =
+            SelectMaterialFallbackDecision(fallback);
+        if (!Check(decision.action == MaterialFallbackAction::RejectRecipe
+                && decision.reason == MaterialFallbackReason::RecipeBuildRejected,
+                   "failed recipe build without fallback requirement must be rejected"))
+            return 70;
+
+        fallback.recipe_build_succeeded = true;
+        decision = SelectMaterialFallbackDecision(fallback);
+        if (!Check(decision.action == MaterialFallbackAction::KeepRecipe
+                && decision.fallback_error_kind == MaterialErrorKind::None
+                && decision.reason == MaterialFallbackReason::None
+                && !decision.attach_marker
+                && !decision.count_fallback_build,
+                   "healthy recipe must keep its primary material"))
+            return 71;
+
+        fallback.recipe_fallback_error_kind =
+            MaterialErrorKind::UnknownMaterialDomain;
+        decision = SelectMaterialFallbackDecision(fallback);
+        if (!Check(decision.action == MaterialFallbackAction::UseRecipeFallback
+                && decision.fallback_error_kind
+                    == MaterialErrorKind::UnknownMaterialDomain
+                && decision.reason == MaterialFallbackReason::RecipeDeclared
+                && decision.attach_marker
+                && decision.count_fallback_build,
+                   "recipe-declared fallback must be selected without reclassifying it"))
+            return 72;
+
+        fallback = {};
+        fallback.recipe_build_succeeded = true;
+        fallback.terminal_required_texture_failure = true;
+        fallback.geometry_error_kind = MaterialErrorKind::MissingVertexNormal;
+        decision = SelectMaterialFallbackDecision(fallback);
+        if (!Check(decision.action == MaterialFallbackAction::BuildFallbackRecipe
+                && decision.fallback_error_kind
+                    == MaterialErrorKind::MissingTextureResource
+                && decision.reason
+                    == MaterialFallbackReason::RequiredTextureTerminalFailure
+                && decision.attach_marker
+                && decision.count_fallback_build,
+                   "terminal texture failure must take priority over geometry mismatch and select texture fallback"))
+            return 73;
+
+        fallback.terminal_required_texture_failure = false;
+        fallback.geometry_error_kind = MaterialErrorKind::MissingTextureUV;
+        decision = SelectMaterialFallbackDecision(fallback);
+        if (!Check(decision.action == MaterialFallbackAction::BuildFallbackRecipe
+                && decision.fallback_error_kind
+                    == MaterialErrorKind::MissingTextureUV
+                && decision.reason == MaterialFallbackReason::GeometryMismatch,
+                   "geometry mismatch must select the classified geometry error fallback"))
+            return 74;
+
+        fallback = {};
+        fallback.fallback_material_required = true;
+        fallback.has_material_source = false;
+        decision = SelectMaterialFallbackDecision(fallback);
+        if (!Check(decision.action == MaterialFallbackAction::BuildFallbackRecipe
+                && decision.fallback_error_kind
+                    == MaterialErrorKind::MissingMaterialSource
+                && decision.reason == MaterialFallbackReason::MissingMaterialSource
+                && decision.attach_marker,
+                   "missing material source must select the error fallback instead of dropping the primitive"))
+            return 75;
+
+        fallback.has_material_source = true;
+        decision = SelectMaterialFallbackDecision(fallback);
+        if (!Check(decision.action == MaterialFallbackAction::RejectRecipe
+                && decision.reason == MaterialFallbackReason::RecipeBuildRejected,
+                   "failed recipe build with a material source must keep the hard failure"))
+            return 76;
+
+        auto make_facts = [](const bool has_source,
+                             const MaterialErrorKind fallback_kind,
+                             const bool template_group,
+                             const bool complement_dither)
+        {
+            MaterialSelectionFactInputs input{};
+            input.entity_id = EntityID(401u, 2u);
+            input.subject = template_group
+                ? MaterialSelectionSubject::TemplateGroup
+                : MaterialSelectionSubject::Primitive;
+            input.template_carrier = template_group;
+            input.template_id = template_group ? 71u : 0u;
+            input.group_index = template_group ? 1u : kInvalidMaterialSelectionGroup;
+            input.material_source_present = has_source;
+            input.material_id = 17u;
+            input.texture_id = 18u;
+            input.runtime_row_id = 9u;
+            input.runtime_row_present = true;
+            input.material_authored_generation = 5u;
+            input.recipe_hash = 0x1234u;
+            input.effective_recipe_hash = 0x1234u;
+            input.fallback_error_kind = fallback_kind;
+            input.primitive_type = ::hgl::render::PrimitiveType::Triangles;
+            input.use_meshlet_task_pipeline = false;
+            input.complement_dither = complement_dither;
+            input.program_purpose = ShaderProgramPurpose::ForwardColor;
+            input.runtime_row_purpose = ShaderProgramPurpose::ForwardColor;
+            input.materialization_epoch = 4u;
+            input.ambient_provider_hash = 0xABCDu;
+            input.ambient_provider_valid = true;
+            return ProjectMaterialSelectionFacts(input);
+        };
+
+        MaterialProgramSelectionInputs selection_inputs{};
+        selection_inputs.facts = make_facts(true, MaterialErrorKind::None,
+                                            false, false);
+        selection_inputs.shadow_pass = false;
+        selection_inputs.forward_purpose = ShaderProgramPurpose::ForwardColor;
+        MaterialProgramSelectionDecision selected =
+            SelectMaterialProgramSelection(selection_inputs);
+        if (!Check(selected.selectable
+                && !selected.use_shadow_variant
+                && selected.use_forward_variant
+                && !selected.use_fallback_material
+                && !selected.requires_fallback_material
+                && selected.program_purpose
+                    == ShaderProgramPurpose::ForwardColor
+                && selected.runtime_row_purpose
+                    == ShaderProgramPurpose::ForwardColor
+                && selected.reason == MaterialSelectionReason::ForwardColor
+                && selected.request.program_purpose
+                    == ShaderProgramPurpose::ForwardColor
+                && selected.request.pass_index == RenderPassSlot::Main
+                && selected.request.recipe_hash == 0x1234u
+                && selected.request.material_authored_generation == 5u
+                && selected.request.ambient_provider_hash == 0xABCDu,
+                   "default forward material must select the forward variant and request without changing keys"))
+            return 77;
+
+        selection_inputs.forward_purpose = ShaderProgramPurpose::DepthOnly;
+        selected = SelectMaterialProgramSelection(selection_inputs);
+        if (!Check(selected.selectable
+                && selected.program_purpose == ShaderProgramPurpose::DepthOnly
+                && selected.runtime_row_purpose
+                    == ShaderProgramPurpose::DepthOnly
+                && selected.use_forward_variant
+                && selected.reason == MaterialSelectionReason::DepthPurpose,
+                   "depth-only purpose must be preserved in selection and request"))
+            return 78;
+
+        selection_inputs.forward_purpose = ShaderProgramPurpose::ShadowDepth;
+        selection_inputs.shadow_pass = true;
+        selected = SelectMaterialProgramSelection(selection_inputs);
+        if (!Check(selected.selectable
+                && selected.program_purpose == ShaderProgramPurpose::ShadowDepth
+                && selected.runtime_row_purpose
+                    == ShaderProgramPurpose::ShadowDepth
+                && selected.use_shadow_variant
+                && !selected.use_forward_variant
+                && selected.reason == MaterialSelectionReason::ShadowPass
+                && selected.request.shadow_pass
+                && selected.request.pass_index == RenderPassSlot::Shadow,
+                   "shadow pass must select ShadowDepth while retaining forward row purpose"))
+            return 79;
+
+        selection_inputs.template_group = true;
+        selection_inputs.shadow_pass = false;
+        selection_inputs.forward_purpose = ShaderProgramPurpose::ForwardColor;
+        selection_inputs.facts = make_facts(true, MaterialErrorKind::None,
+                                            true, false);
+        selected = SelectMaterialProgramSelection(selection_inputs);
+        if (!Check(selected.selectable
+                && selected.reason == MaterialSelectionReason::TemplateGroupForward
+                && selected.request.subject
+                    == MaterialSelectionSubject::TemplateGroup
+                && selected.request.template_id == 71u
+                && selected.request.group_index == 1u
+                && selected.request.program_purpose
+                    == ShaderProgramPurpose::ForwardColor,
+                   "template group forward selection must preserve group identity and forward variant"))
+            return 80;
+
+        selection_inputs.template_group = false;
+        selection_inputs.complement_dither = true;
+        selected = SelectMaterialProgramSelection(selection_inputs);
+        if (!Check(selected.selectable
+                && selected.request.complement_dither
+                && selected.reason == MaterialSelectionReason::ComplementDither,
+                   "complement dither must stay observable in the selection reason and request"))
+            return 81;
+
+        selection_inputs = {};
+        selection_inputs.facts = make_facts(false,
+            MaterialErrorKind::MissingMaterialSource, false, false);
+        selection_inputs.forward_purpose = ShaderProgramPurpose::ForwardColor;
+        selected = SelectMaterialProgramSelection(selection_inputs);
+        if (!Check(selected.selectable
+                && selected.use_fallback_material
+                && selected.requires_fallback_material
+                && selected.fallback_error_kind
+                    == MaterialErrorKind::MissingMaterialSource
+                && selected.reason == MaterialSelectionReason::MissingMaterialSource
+                && selected.request.fallback_error_kind
+                    == MaterialErrorKind::MissingMaterialSource,
+                   "missing material source must select the fallback material and never prune the primitive"))
+            return 82;
+
+        selection_inputs.facts = make_facts(true,
+            MaterialErrorKind::MissingTextureResource, false, false);
+        selected = SelectMaterialProgramSelection(selection_inputs);
+        if (!Check(selected.selectable
+                && selected.use_fallback_material
+                && selected.fallback_error_kind
+                    == MaterialErrorKind::MissingTextureResource
+                && selected.reason
+                    == MaterialSelectionReason::RequiredTextureTerminalFailure
+                && selected.request.material_authored_generation == 5u
+                && selected.request.recipe_hash == 0x1234u,
+                   "texture failure must select fallback while keeping authored revision/request identity"))
+            return 83;
+
+        selection_inputs.facts.failure = MaterialSelectionFailure::RecipeBuildFailed;
+        selected = SelectMaterialProgramSelection(selection_inputs);
+        if (!Check(!selected.selectable
+                && selected.reason == MaterialSelectionReason::RecipeRejected,
+                   "explicit recipe build failure must not be reported as selectable"))
+            return 84;
+
+        selection_inputs.facts.failure =
+            MaterialSelectionFailure::ProgramResolutionFailed;
+        selected = SelectMaterialProgramSelection(selection_inputs);
+        if (!Check(!selected.selectable
+                && selected.reason == MaterialSelectionReason::ProgramRejected,
+                   "explicit program resolution failure must not be reported as selectable"))
+            return 85;
     }
 
     GLogInfo(u8"=== All PassCandidateExtraction fixture checks passed (ECS.Render-only) ===");

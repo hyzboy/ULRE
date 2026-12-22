@@ -13,6 +13,7 @@
 #include<hgl/ecs/support/material/MaterialRuntimePipelineTable.h>
 #include<hgl/ecs/support/material/MaterialVariantTable.h>
 #include<hgl/ecs/support/pipeline/MaterialSelectionFacts.h>
+#include<hgl/ecs/support/pipeline/MaterialSelectionPolicy.h>
 #include<hgl/render/vulkan/FrameDebugger.h>
 #include<hgl/render/vulkan/VKRenderTargetSwapchain.h>
 #include<hgl/ecs/core/render/PrimitiveRenderItem.h>
@@ -200,24 +201,22 @@ namespace hgl::ecs
         // 用户定稿语义：「有几何但无材质来源」**不是剔除条件**，而是**材质错误** ——
         // 必须用保底材质渲染出来，并由**根颜色**标注错误种类。
 
-        /// 回退（错误）材质的**种类判定**：判据同样来自策略表
-        /// （`RenderNeed::FallbackMaterial` = 几何槽位 + 禁 `HasMaterialSource` 事实），
-        /// 种类再经 mtl 侧分类表（`ClassifyMaterialErrorKind`）给出 —— 两级都是数据驱动表。
-        /// 事实只作输入，不是判据本身。
-        ::hgl::mtl::MaterialErrorKind ResolveFallbackMaterialErrorKind(Entity *owner)
+        /// 回退（错误）材质策略：输入仍是现有时点的事实，判定统一交给 ECS.Render
+        /// 的无设备策略表，Vulkan 侧只承担配方合成、绑定与事件时点。
+        pass_prepare::MaterialFallbackDecision ResolveFallbackPolicyDecision(
+            Entity *owner)
         {
             StrategyFacts facts;
             facts.has_material_source = HasAnyMaterialSource(owner);
-            // 其余事实保持缺省（真）：FallbackMaterial 规则不引用它们（只会让别的需求位
-            // 多出），本函数只读 FallbackMaterial 位 ⇒ 与全量事实求值结果一致。
-            // 掩码不再是实体字段（A1(b)）：由行表现场拼（见 `Entity::BuildComponentMask`）。
             const uint32_t needs = EvaluateRenderNeed(
                 owner ? owner->BuildComponentMask() : 0u, facts.ToMask());
 
-            if (!HasRenderNeed(needs, RenderNeed::FallbackMaterial))
-                return ::hgl::mtl::MaterialErrorKind::None;
-
-            return ::hgl::mtl::ClassifyMaterialErrorKind(facts.has_material_source);
+            pass_prepare::MaterialFallbackPolicyInputs inputs{};
+            inputs.recipe_build_succeeded = false;
+            inputs.fallback_material_required =
+                HasRenderNeed(needs, RenderNeed::FallbackMaterial);
+            inputs.has_material_source = facts.has_material_source;
+            return pass_prepare::SelectMaterialFallbackDecision(inputs);
         }
 
         /// 回退（错误）材质的**根颜色宿主**：按 (注册表, 错误种类) 缓存行号。
@@ -397,21 +396,23 @@ namespace hgl::ecs
          *
          * 失败语义：合成回退配方失败 ⇒ 保持原配方（宁可画得不对也不剔除图元）。
          */
-        void ApplyGeometryErrorFallback(Entity *primitive_comp,
-                                        ::hgl::mtl::MaterialRecipe &out_recipe)
+        ::hgl::mtl::MaterialErrorKind ResolveGeometryErrorKind(
+            Entity *primitive_comp,
+            const ::hgl::mtl::MaterialRecipe &recipe)
         {
             ::hgl::mtl::ResolvedMaterial definition{};
+            if (!ResolveResolvedMaterial(recipe, definition))
+                return ::hgl::mtl::MaterialErrorKind::None;
 
-            if (!ResolveResolvedMaterial(out_recipe, definition))
-                return;
+            return ::hgl::mtl::ClassifyMaterialGeometryError(
+                definition, BuildMaterialGeometryFacts(primitive_comp));
+        }
 
-            const ::hgl::mtl::MaterialErrorKind geometry_error =
-                ::hgl::mtl::ClassifyMaterialGeometryError(
-                    definition, BuildMaterialGeometryFacts(primitive_comp));
-
-            if (geometry_error == ::hgl::mtl::MaterialErrorKind::None)
-                return;
-
+        void ApplyGeometryErrorFallbackForKind(
+            Entity *primitive_comp,
+            ::hgl::mtl::MaterialRecipe &out_recipe,
+            const ::hgl::mtl::MaterialErrorKind geometry_error)
+        {
             const ::hgl::mtl::FallbackMaterialRule &rule =
                 ::hgl::mtl::GetFallbackMaterialRule(geometry_error);
 
@@ -458,8 +459,7 @@ namespace hgl::ecs
                                                    geometry ? geometry->GetAssetMaterialRecipe() : nullptr,
                                                    &out_material_binding))
             {
-                // 必需纹理的异步读盘/解码已进入终态失败：不能用 handle 0 静默伪装成功，
-                // 按统一错误规则降级为分类棋盘格。仍处于 MetaOnly/Loading 的纹理不在此判。
+                bool terminal_texture_failure = false;
                 if (out_recipe.fallback_error_kind == ::hgl::mtl::MaterialErrorKind::None)
                 {
                     ECSContext *ecs = primitive_comp->GetContextAs<hgl::ecs::ECSContext>();
@@ -491,25 +491,56 @@ namespace hgl::ecs
                                       binding.resource_id.c_str(), rule.marker_name,
                                       rule.marker_color[0], rule.marker_color[1], rule.marker_color[2], rule.marker_color[3],
                                       GetOwnerName(primitive_comp));
-                            if (!::hgl::mtl::BuildFallbackMaterialRecipe(out_recipe, kind))
-                                MLogErrorF(ECSRenderSystems,"[MaterialFallback] failed to build fallback recipe owner={}", GetOwnerName(primitive_comp));
+                            terminal_texture_failure = true;
                             break;
                         }
                     }
                 }
 
-                // A7d：几何级材质错误 —— 定义与配方都合法，错在顶点格式对不上需求
-                //（缺 Normal / 缺 UV0）。必须在**成功路径**上也判：这正是「材质没写错、
-                // 网格做错了」的场景，数据层与 ShaderGen 都不会报。
+                ::hgl::mtl::MaterialErrorKind geometry_error_kind =
+                    ::hgl::mtl::MaterialErrorKind::None;
                 if (out_recipe.fallback_error_kind == ::hgl::mtl::MaterialErrorKind::None)
-                    ApplyGeometryErrorFallback(primitive_comp, out_recipe);
+                    geometry_error_kind = ResolveGeometryErrorKind(primitive_comp, out_recipe);
 
-                // A7b ②：构建"成功"，但 mtl 侧可能已把**无法解析的材质定义 ID** 换成保底材质
-                // （`NormalizeRecipe` 的分类结果记在 `fallback_error_kind` 上），A7d 也可能刚
-                // 换了配方 ⇒ 计入回退次数。
-                // 报错由各自的判定点承担（见 MaterialResolver.cpp / 上面的
-                // ApplyGeometryErrorFallback），这里**不重复出声**；该位同时是"这帧真的走了
-                // 错误材质"的取数口（配合上面的每帧汇总行）。
+                pass_prepare::MaterialFallbackPolicyInputs fallback_inputs{};
+                fallback_inputs.recipe_build_succeeded = true;
+                fallback_inputs.recipe_fallback_error_kind =
+                    out_recipe.fallback_error_kind;
+                fallback_inputs.has_material_source = true;
+                fallback_inputs.terminal_required_texture_failure =
+                    terminal_texture_failure;
+                fallback_inputs.geometry_error_kind = geometry_error_kind;
+                const pass_prepare::MaterialFallbackDecision fallback_decision =
+                    pass_prepare::SelectMaterialFallbackDecision(fallback_inputs);
+
+                if (fallback_decision.action
+                    == pass_prepare::MaterialFallbackAction::BuildFallbackRecipe)
+                {
+                    if (fallback_decision.reason
+                        == pass_prepare::MaterialFallbackReason::RequiredTextureTerminalFailure)
+                    {
+                        if (!::hgl::mtl::BuildFallbackMaterialRecipe(
+                                out_recipe, fallback_decision.fallback_error_kind))
+                        {
+                            MLogErrorF(ECSRenderSystems,"[MaterialFallback] failed to build fallback recipe owner={}",
+                                      GetOwnerName(primitive_comp));
+                            if (out_recipe.fallback_error_kind
+                                    == ::hgl::mtl::MaterialErrorKind::None
+                             && geometry_error_kind
+                                    != ::hgl::mtl::MaterialErrorKind::None)
+                                ApplyGeometryErrorFallbackForKind(
+                                    primitive_comp, out_recipe, geometry_error_kind);
+                        }
+                    }
+                    else if (fallback_decision.reason
+                        == pass_prepare::MaterialFallbackReason::GeometryMismatch)
+                    {
+                        ApplyGeometryErrorFallbackForKind(
+                            primitive_comp, out_recipe,
+                            fallback_decision.fallback_error_kind);
+                    }
+                }
+
                 if (out_recipe.fallback_error_kind != ::hgl::mtl::MaterialErrorKind::None)
                     ++g_fallback_recipe_builds;
 
@@ -525,12 +556,16 @@ namespace hgl::ecs
             // 合成**回退（错误）材质**，照常产出渲染项（根颜色标注错误种类）。
             // 有材质来源却构建失败（纹理名非法等）⇒ 种类为 None ⇒ 保持既有失败语义，
             // 回退不掩盖真错误。
-            const ::hgl::mtl::MaterialErrorKind fallback_kind =
-                ResolveFallbackMaterialErrorKind(primitive_comp);
-
-            if (fallback_kind == ::hgl::mtl::MaterialErrorKind::None)
+            const pass_prepare::MaterialFallbackDecision fallback_decision =
+                ResolveFallbackPolicyDecision(primitive_comp);
+            if (fallback_decision.action
+                    != pass_prepare::MaterialFallbackAction::BuildFallbackRecipe
+             || fallback_decision.fallback_error_kind
+                    == ::hgl::mtl::MaterialErrorKind::None)
                 return false;
 
+            const ::hgl::mtl::MaterialErrorKind fallback_kind =
+                fallback_decision.fallback_error_kind;
             if (!::hgl::mtl::BuildFallbackMaterialRecipe(out_recipe, fallback_kind))
                 return false;
 
@@ -831,8 +866,17 @@ namespace hgl::ecs
                 effective_recipe, recipe_hash, shadow_pass, primitive_type,
                 vertex_input, build_meshlet_task_pipeline,
                 recipe_override != nullptr, ambient_provider);
-        const pass_prepare::MaterialSelectionRequestFacts selection_request =
-            pass_prepare::ProjectMaterialSelectionRequestFacts(selection);
+        pass_prepare::MaterialProgramSelectionInputs selection_inputs{};
+        selection_inputs.facts = selection;
+        selection_inputs.shadow_pass = shadow_pass;
+        selection_inputs.forward_purpose =
+            ::hgl::mtl::ShaderProgramPurpose::ForwardColor;
+        selection_inputs.complement_dither = recipe_override != nullptr;
+        selection_inputs.template_group = true;
+        const pass_prepare::MaterialProgramSelectionDecision selection_decision =
+            pass_prepare::SelectMaterialProgramSelection(selection_inputs);
+        const pass_prepare::MaterialSelectionRequestFacts &selection_request =
+            selection_decision.request;
         const auto build_hash = ::hgl::mtl::HashMaterialProgramBuildContext(
             selection_request.primitive_type, selection_request.vertex_input,
             graphics->GetPhysicalDeviceProfile(), selection_request.program_purpose,
@@ -979,8 +1023,16 @@ namespace hgl::ecs
                 ::hgl::mtl::ShaderProgramPurpose::ShadowDepth, forward_purpose,
                 true, false, materialization.Epoch(), ambient_provider, false,
                 false);
-        const pass_prepare::MaterialSelectionRequestFacts selection_request =
-            pass_prepare::ProjectMaterialSelectionRequestFacts(selection);
+        pass_prepare::MaterialProgramSelectionInputs selection_inputs{};
+        selection_inputs.facts = selection;
+        selection_inputs.shadow_pass = true;
+        selection_inputs.forward_purpose = forward_purpose;
+        selection_inputs.complement_dither = false;
+        selection_inputs.template_group = false;
+        const pass_prepare::MaterialProgramSelectionDecision selection_decision =
+            pass_prepare::SelectMaterialProgramSelection(selection_inputs);
+        const pass_prepare::MaterialSelectionRequestFacts &selection_request =
+            selection_decision.request;
 
         // A4：先把**运行期共享行**挂好——键里的 program 身份取**前向** purpose，
         // 于是"阴影 pass 先于主帧"（首帧 prepass / 只有阴影帧的条带重画）也会落在与
@@ -1189,8 +1241,16 @@ namespace hgl::ecs
                 recipe_hash, primitive_type, vertex_input, effective_purpose,
                 effective_purpose, false, complement_dither,
                 materialization.Epoch(), ambient_provider, false, false);
-        const pass_prepare::MaterialSelectionRequestFacts selection_request =
-            pass_prepare::ProjectMaterialSelectionRequestFacts(selection);
+        pass_prepare::MaterialProgramSelectionInputs selection_inputs{};
+        selection_inputs.facts = selection;
+        selection_inputs.shadow_pass = false;
+        selection_inputs.forward_purpose = effective_purpose;
+        selection_inputs.complement_dither = complement_dither;
+        selection_inputs.template_group = false;
+        const pass_prepare::MaterialProgramSelectionDecision selection_decision =
+            pass_prepare::SelectMaterialProgramSelection(selection_inputs);
+        const pass_prepare::MaterialSelectionRequestFacts &selection_request =
+            selection_decision.request;
 
         const uint64_t build_context_hash =
             ::hgl::mtl::HashMaterialProgramBuildContext(

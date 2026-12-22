@@ -132,6 +132,7 @@ set(ULRE_ECS_RENDER_HEADERS
     "inc/hgl/ecs/core/render/FixedSyncEdgeLedger.h"
     "inc/hgl/ecs/core/RenderPassScopeState.h"
     "inc/hgl/ecs/support/pipeline/MaterialSelectionFacts.h"
+    "inc/hgl/ecs/support/pipeline/MaterialSelectionPolicy.h"
     "inc/hgl/ecs/support/pipeline/PassCacheContract.h"
     "inc/hgl/ecs/support/pipeline/PassCandidateExtractor.h"
     "inc/hgl/ecs/support/pipeline/PassPrepareContract.h"
