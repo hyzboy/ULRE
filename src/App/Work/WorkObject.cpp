@@ -1,5 +1,7 @@
 #include<hgl/app/WorkObject.h>
 #include<hgl/app/AppExit.h>
+#include<hgl/ecs/render/vulkan/Context.h>
+#include<hgl/scene/render/RenderContext.h>
 #include<hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/ecs/systems/tick/InputSystem.h>
 #include<hgl/scene/module/SwapchainModule.h>
@@ -19,8 +21,45 @@
 #include<hgl/mtl/MtlIncludes.h>
 //#include<iostream>
 
+namespace hgl::scene
+{
+    template<typename T> T *GetGraphicsManager(GraphicsContext *gc)
+    {
+        return gc ? gc->GetManager<T>() : nullptr;
+    }
+
+    template RenderPassManager *GetGraphicsManager<RenderPassManager>(GraphicsContext *);
+    template TextureManager *GetGraphicsManager<TextureManager>(GraphicsContext *);
+    template RenderTargetManager *GetGraphicsManager<RenderTargetManager>(GraphicsContext *);
+    template ShaderProgramManager *GetGraphicsManager<ShaderProgramManager>(GraphicsContext *);
+    template BufferManager *GetGraphicsManager<BufferManager>(GraphicsContext *);
+    template SamplerManager *GetGraphicsManager<SamplerManager>(GraphicsContext *);
+    template GeometryManager *GetGraphicsManager<GeometryManager>(GraphicsContext *);
+    template SSBOBufferRegistry *GetGraphicsManager<SSBOBufferRegistry>(GraphicsContext *);
+    template GlobalSSBOBufferRegistry *GetGraphicsManager<GlobalSSBOBufferRegistry>(GraphicsContext *);
+    template GraphModuleManager *GetGraphicsManager<GraphModuleManager>(GraphicsContext *);
+    template EnvironmentManager *GetGraphicsManager<EnvironmentManager>(GraphicsContext *);
+    template ::hgl::render::vulkan::BindlessTextureManager *GetGraphicsManager<::hgl::render::vulkan::BindlessTextureManager>(GraphicsContext *);
+}
+
 namespace hgl::app
 {
+    scene::RenderContext *WorkObject::GetRenderContext() const
+    {
+        return world ? world->Environment().GetRenderContext() : nullptr;
+    }
+
+    scene::GraphicsContext *WorkObject::GetGraphicsContext() const
+    {
+        return world ? world->Environment().GetGraphicsContext() : nullptr;
+    }
+
+    ::hgl::render::vulkan::Device *WorkObject::GetDevice() const
+    {
+        auto *gc = GetGraphicsContext();
+        return gc ? gc->GetDevice() : nullptr;
+    }
+
     WorkObject::~WorkObject()
     {
         // 外部事件循环宿主可能先销毁 WorkObject 再退出：解绑，避免退出请求写入已释放对象。

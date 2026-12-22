@@ -1,5 +1,6 @@
 #include<hgl/log/LogModules.h>
 #include <hgl/app/AppFramework.h>
+#include <hgl/platform/Window.h>
 #include <hgl/common/RenderOptions.h>
 #include <hgl/render/vulkan/Instance.h>
 #include <hgl/render/vulkan/DeviceCreator.h>
@@ -438,6 +439,16 @@ namespace hgl::app
         // 此处不再手工转发——双路径会让每个输入事件投递两次，实测滚轮
         // 等累加量（wheel_delta += ...）翻倍（注入 10 条滚轮 → InputSystem 收 20 次）。
         return io::WindowEvent::OnEvent(header, data);
+    }
+
+    ::hgl::render::vulkan::SwapchainRenderTarget *AppFramework::GetSwapchainRenderTarget()
+    {
+        return sc_module ? sc_module->GetRenderTarget() : nullptr;
+    }
+
+    const ::hgl::render::vulkan::SwapchainRenderTarget *AppFramework::GetSwapchainRenderTarget() const
+    {
+        return sc_module ? sc_module->GetRenderTarget() : nullptr;
     }
 
     bool AppFramework::SetExternalWindow(Window *external_win)

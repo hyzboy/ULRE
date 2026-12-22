@@ -61,7 +61,6 @@ set(CONTRACT_FILES
     contract/MaterialCoverageContract.cpp
     ${SHADERPROGRAMBUILD_INCLUDE_PATH}/MaterialStageInterface.h
     contract/MaterialStageInterface.cpp
-    ${SHADERPROGRAMBUILD_INCLUDE_PATH}/ShaderSemanticRegistry.h
     contract/ShaderSemanticRegistry.cpp
     # 阶段间 varying 的宏开关发射器（common_options.glsl）。
     # 必须留在本模块：它派生宏名要读 InterStageSemanticRegistry[]，
@@ -79,7 +78,6 @@ set(BUILDER_FILES
     builder/MaterialProgramAssembler.cpp
     builder/VertexABIBuilder.cpp
     builder/MaterialResourceManifestBuilder.h
-    ${SHADERPROGRAMBUILD_INCLUDE_PATH}/VertexShaderNodeConfig.h
     ${SHADERPROGRAMBUILD_INCLUDE_PATH}/VertexNodeConfigResolver.h)
 SOURCE_GROUP("Builder" FILES ${BUILDER_FILES})
 

@@ -1,5 +1,6 @@
 #include<hgl/app/WorkManager.h>
 #include<hgl/app/AppExit.h>
+#include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>
 #include<hgl/time/Time.h>

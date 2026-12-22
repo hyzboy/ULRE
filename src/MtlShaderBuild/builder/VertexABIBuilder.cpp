@@ -5,6 +5,7 @@
 
 #include<hgl/mtl/MaterialResolver.h>
 #include<hgl/mtl/StageSPVCompiler.h>
+#include<hgl/mtl/VertexNodeConfigResolver.h>
 #include<hgl/render/contracts/ShaderBufferContract.h>
 #include<hgl/mtl/GlslModuleRegistry.h>
 #include<hgl/mtl/ShaderLibraryPath.h>

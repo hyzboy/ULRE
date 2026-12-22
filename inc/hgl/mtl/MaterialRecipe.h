@@ -9,7 +9,6 @@
 #include <hgl/render/contracts/VertexAttribDef.h>
 #include <hgl/render/contracts/TextureSamplerTypeDef.h>
 #include <hgl/mtl/GlslModule.h>
-#include <hgl/mtl/VertexNodeConfigResolver.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/mtl/ShaderLinkSpec.h>
 #include <hgl/mtl/MaterialVertexVaryingConfig.h>

@@ -3,6 +3,7 @@
 #include <hgl/app/WorkObject.h>
 #include <hgl/type/String.h>
 #include <hgl/log/Log.h>
+#include <hgl/ecs/render/vulkan/Context.h>
 #include "FrameDigestData.h"
 #include <cstdlib>
 #include <cstring>

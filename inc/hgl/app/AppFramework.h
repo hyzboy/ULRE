@@ -1,14 +1,22 @@
 #pragma once
 
-#include <hgl/platform/Window.h>
-#include <hgl/render/vulkan/Instance.h>
-#include <hgl/render/vulkan/Device.h>
+#include <hgl/io/event/WindowEvent.h>
 #include <hgl/type/String.h>
-#include <hgl/math/Vector.h>
-#include <hgl/scene/module/SwapchainModule.h>
+#include <hgl/render/vulkan/VKDeviceClose.h>
 #include <memory>
-#include <hgl/render/vulkan/VkFwd.h>
-#include<hgl/app/AppIncludes.h>
+
+namespace hgl
+{
+    class Window;
+}
+
+namespace hgl::render::vulkan
+{
+    class Instance;
+    class Device;
+    class VKDebugOut;
+    class SwapchainRenderTarget;
+}
 
 namespace hgl::scene
 {
@@ -92,14 +100,8 @@ namespace hgl::app
 
         /// [框架内部接线] 仅供 AppFramework 初始化/resize 时使用。
         /// 应用代码要取"当前渲染目标"，请统一用 ecs::ECSContext::Environment().GetRenderTarget()（唯一权威入口）。
-        ::hgl::render::vulkan::SwapchainRenderTarget *GetSwapchainRenderTarget()
-        {
-            return sc_module ? sc_module->GetRenderTarget() : nullptr;
-        }
-        const ::hgl::render::vulkan::SwapchainRenderTarget *GetSwapchainRenderTarget() const
-        {
-            return sc_module ? sc_module->GetRenderTarget() : nullptr;
-        }
+        ::hgl::render::vulkan::SwapchainRenderTarget *GetSwapchainRenderTarget();
+        const ::hgl::render::vulkan::SwapchainRenderTarget *GetSwapchainRenderTarget() const;
 
     public:
         explicit AppFramework(const OSString &name);

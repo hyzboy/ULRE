@@ -769,6 +769,8 @@ set(ULRE_SHADER_COMPILER_FILES
 set(ULRE_SHADER_MATERIAL_DATA_FILES
     "inc/hgl/mtl/MaterialResolver.h"
     "src/MtlData/MaterialResolver.cpp"
+    "inc/hgl/mtl/VertexShaderNodeConfig.h"
+    "inc/hgl/mtl/ShaderSemanticRegistry.h"
     "inc/hgl/mtl/MaterialVertexFacts.h"
     "inc/hgl/mtl/MaterialRecipeFile.h"
     "inc/hgl/mtl/MaterialRecipeSpec.h"

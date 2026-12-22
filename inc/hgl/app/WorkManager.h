@@ -7,8 +7,6 @@
 #include<hgl/render/vulkan/VKDeviceClose.h>
 #include<hgl/time/Time.h>
 #include<hgl/type/Smart.h>
-#include<stdlib.h>
-#include<hgl/app/AppIncludes.h>
 
 namespace hgl::app
 {

@@ -1,26 +1,25 @@
 #pragma once
 
-#include<hgl/mtl/MtlIncludes.h>
-
 #include<hgl/object/TickObject.h>
-#include<hgl/ecs/render/vulkan/Context.h>
-#include<hgl/scene/render/RenderContext.h>
-#include<hgl/scene/vulkan/GraphicsContext.h>
-#include<hgl/color/Color4f.h>
-#include<hgl/render/vulkan/VKRenderTarget.h>
 #include<hgl/type/String.h>
-#include <memory>
-#include<hgl/app/AppIncludes.h>
+#include<hgl/log/Log.h>
+#include<hgl/math/VectorTypes.h>
+#include<vulkan/vulkan.h>
+#include <cstdint>
+
+namespace hgl { class Color4f; }
 
 namespace hgl::scene
 {
     class RenderContext;
     class Camera;
+    class GraphicsContext;
     class Geometry;
     class GeometryAsset;
     class GeometryAssetRegistry;
     class GeometryVertexFormat;
     struct GlobalSSBOBinding;
+    template<typename T> T *GetGraphicsManager(GraphicsContext *gc);
 }
 
 namespace hgl::mtl
@@ -28,10 +27,14 @@ namespace hgl::mtl
     struct MaterialRecipe;
 }
 
+namespace hgl::ecs { class ECSContext; }
+
 namespace hgl::render
 {
-struct ViewportInfo;
+    struct ViewportInfo;
 }
+
+namespace hgl::render::vulkan { class Device; }
 
 namespace hgl::graph
 {
@@ -70,15 +73,8 @@ namespace hgl::app
         /// ECS 世界（唯一权威）。图形资源一律经它派生，见下方便捷方法。
         ecs::ECSContext *           GetECSContext       ()const{return world;}
 
-        scene::RenderContext *      GetRenderContext    ()const
-        {
-            return world ? world->Environment().GetRenderContext() : nullptr;
-        }
-
-        scene::GraphicsContext *    GetGraphicsContext  ()const
-        {
-            return world ? world->Environment().GetGraphicsContext() : nullptr;
-        }
+        scene::RenderContext *      GetRenderContext    ()const;
+        scene::GraphicsContext *    GetGraphicsContext  ()const;
 
         /// Find a loaded material recipe, loading the default recipe directory on first miss.
         const ::hgl::mtl::MaterialRecipe *GetRecipe(const char *name);
@@ -132,11 +128,7 @@ namespace hgl::app
         bool LoadRecipeFile(const OSString &path);
         bool LoadRecipeDirectory(const OSString &path);
 
-        ::hgl::render::vulkan::Device *       GetDevice           ()const
-        {
-            auto *gc = GetGraphicsContext();
-            return gc ? gc->GetDevice() : nullptr;
-        }
+        ::hgl::render::vulkan::Device *       GetDevice           ()const;
 
         /// 几何资产注册器（设备级；`GetGeometry` / `GetGeometryAsset` 的真身）。
         /// 需要挂共享顶点池创建器时用 `scene::SharedCreaterScope`。
@@ -152,8 +144,7 @@ namespace hgl::app
          */
         template<typename T> T *    GetManager          ()const
         {
-            auto *gc = GetGraphicsContext();
-            return gc ? gc->GetManager<T>() : nullptr;
+            return scene::GetGraphicsManager<T>(GetGraphicsContext());
         }
 
         const VkExtent2D *          GetExtent           ();
