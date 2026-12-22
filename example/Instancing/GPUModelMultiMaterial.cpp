@@ -130,6 +130,9 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
     TextureAsset *mipmap_variants[2]{};
     Texture2D *mipmap_raced_sync = nullptr;
     bool mipmap_checked = false;
+    uint64_t initial_registry_generation = 0;
+    bool release_completed = false;
+    bool release_cleanup_ok = false;
 
     MaterialRuntimeRowID EntityRow(const Entity *entity) const
     {
@@ -529,16 +532,7 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
             return;
         }
         GLogInfo(u8"[GMM] CACHE hits=%llu", static_cast<unsigned long long>(hits));
-        world->Shutdown();
-        if (templates->GetActiveCount() != templates->GetReservedRowCount()
-         || part_pool->GetActiveCount() != part_pool->GetReservedRowCount())
-        {
-            Fail("world shutdown leaked owned GPU templates or parts");
-            return;
-        }
-        gmm_result.retirement_verified = true;
         gmm_result.render_complete = true;
-        GLogInfo(u8"[GMM] PASS stages, pending publication, routes, cache replay and GPU retirement");
         hgl::app::RequestAppExit(0);
     }
 
@@ -1075,6 +1069,7 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
         world = GetECSContext();
         registry = GetManager<GlobalSSBOBufferRegistry>();
         if (!world || !registry) return false;
+        initial_registry_generation = registry->GetInstanceGeneration();
         selfcheck = getenv("GMM_SELFCHECK") != nullptr;
         gmm_result.selfcheck = selfcheck;
         reverse_creation = getenv("GMM_REVERSE_CREATE") != nullptr;
@@ -1262,6 +1257,83 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
             rt->SetInFrameReadbackHook({});
     }
 
+public:
+    bool ReleaseOwnedTrees(AnsiString &io_reason) override
+    {
+        io_reason.Clear();
+        if (release_completed)
+            return release_cleanup_ok;
+        if (!world)
+            return true;
+
+        auto *device = GetDevice();
+        auto *graphics = GetGraphicsContext();
+        if (!device || !graphics)
+        {
+            LatchFailure("world close requires a live device and graphics context");
+            io_reason = AnsiString("device or graphics context unavailable");
+            return false;
+        }
+
+        const bool admissions_closed = !device->AreAdmissionsOpen();
+        const bool quiesce_proven = device->IsQuiesceProven();
+        const bool device_lost = device->IsDeviceLost();
+        const bool registry_same = registry && graphics->GetGlobalSSBOBufferRegistry() == registry
+            && registry->GetInstanceGeneration() == initial_registry_generation;
+        GLogInfo(u8"[GMM] RETIRE pre admissions_closed=%d quiesce_proven=%d device_lost=%d registry_same=%d",
+                 admissions_closed ? 1 : 0, quiesce_proven ? 1 : 0, device_lost ? 1 : 0, registry_same ? 1 : 0);
+        if (!admissions_closed || !quiesce_proven || device_lost || !registry_same)
+        {
+            LatchFailure("world close requires host-proven quiescence and an unchanged registry");
+            io_reason = AnsiString("pre-close gate not satisfied");
+            return false;
+        }
+
+        auto *templates = registry->GetPool(scene::GlobalSSBOType::ModelTemplatePool);
+        auto *part_pool = registry->GetPool(scene::GlobalSSBOType::ModelPartPool);
+        if (!templates || !part_pool)
+        {
+            LatchFailure("world close registry pools unavailable");
+            io_reason = AnsiString("registry pools unavailable");
+            return false;
+        }
+
+        const auto report = world->Close();
+        GLogInfo(u8"[GMM] RETIRE world status=%s stage=%s lost=%d",
+                 DeviceCloseStatusName(report.status), DeviceCloseStageName(report.stage),
+                 report.device_lost ? 1 : 0);
+        if (report.status != DeviceCloseStatus::Closed || report.device_lost)
+        {
+            LatchFailure("world close did not reach a normal terminal state");
+            io_reason = AnsiString("world close not terminal: ") + report.reason;
+            return false;
+        }
+
+        release_completed = true;
+        release_cleanup_ok = true;
+        if (registry->GetInstanceGeneration() != initial_registry_generation)
+        {
+            GLogInfo(u8"[GMM] RETIRE pools registry_changed=1");
+            LatchFailure("registry changed during world close");
+            return true;
+        }
+
+        const uint32_t templates_active = templates->GetActiveCount();
+        const uint32_t templates_reserved = templates->GetReservedRowCount();
+        const uint32_t parts_active = part_pool->GetActiveCount();
+        const uint32_t parts_reserved = part_pool->GetReservedRowCount();
+        GLogInfo(u8"[GMM] RETIRE pools templates_active=%u templates_reserved=%u parts_active=%u parts_reserved=%u",
+                 templates_active, templates_reserved, parts_active, parts_reserved);
+        if (templates_active != templates_reserved || parts_active != parts_reserved)
+        {
+            LatchFailure("world retirement left owned GPU templates or parts");
+            return true;
+        }
+        gmm_result.retirement_verified = true;
+        return true;
+    }
+
+private:
     void OnPreTick(double) override
     {
         ++frame;
@@ -1385,7 +1457,11 @@ int os_main(int argc, os_char **argv)
         return result;
     if (gmm_result.failed)
         return 1;
-    if (gmm_result.selfcheck && (!gmm_result.render_complete || !gmm_result.retirement_verified))
-        return 1;
+    if (gmm_result.selfcheck)
+    {
+        if (!gmm_result.render_complete || !gmm_result.retirement_verified)
+            return 1;
+        GLogInfo(u8"[GMM] CHECKS_COMPLETE stages, pending publication, routes, cache replay and GPU retirement");
+    }
     return 0;
 }
