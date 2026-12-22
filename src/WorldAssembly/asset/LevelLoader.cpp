@@ -1,4 +1,13 @@
 #include <hgl/world/assembly/LevelLoader.h>
+#include <hgl/color/Color4f.h>
+#include <hgl/core/ResourceHandle.h>
+#include <hgl/ecs/core/entity/EntityHandle.h>
+#include <hgl/ecs/support/assembly/StaticMeshModelInstance.h>
+#include <hgl/scene/assets/LevelSpec.h>
+#include <hgl/scene/module/GlobalSSBOBufferRegistry.h>
+#include <hgl/scene/vulkan/assets/GeometryAsset.h>
+#include <hgl/scene/vulkan/assets/PrimitiveAsset.h>
+#include <hgl/type/ManagedArray.h>
 #include <hgl/render/vulkan/VkFwd.h>
 #include <hgl/scene/vulkan/assets/LevelAssetRegistry.h>
 #include <hgl/scene/vulkan/assets/GeometryAssetRegistry.h>
@@ -29,8 +38,51 @@ USE_MODULE_LOGGER(LevelLoader)
 
 namespace hgl::world
 {
+    namespace ssbo = ::hgl::scene::ssbo;
+
     namespace
     {
+        struct RuntimeMaterial
+        {
+            AnsiString name;
+            scene::GlobalSSBODataAccessor accessor;
+            ManagedArray<scene::LevelTextureSpec> textures;
+        };
+
+        struct RuntimeNode
+        {
+            AnsiString name;
+            ecs::EntityID entity_id = ecs::EntityID::Invalid();
+
+            /// 本节点**自建**的几何（`presets:` 节点，由 `GeometryAssetRegistry` 托管）：
+            /// 归本实例所有，`Release()` 里逐条归还。
+            scene::Geometry *geometry = nullptr;
+
+            /**
+             * `geo:` 节点引用的几何资产**身份**（rh4-level-refs）。
+             *
+             * 这里此前存的是 `const GeometryAsset*` —— 资产表按 URI 持有并可能在
+             * 关卡存续期间被清表/重建，裸指针既不能自证有效也无从核对。关卡实例
+             * 跨帧存活，因此只记身份：需要资产时当次 `BorrowGeometry(handle)` 解析，
+             * 解析不到即 fail-closed（装配阶段失败、运行期跳过该节点）。
+             *
+             * 与 `primitive` 里的几何身份同源（`PrimitiveAsset` 自己也算了一份），
+             * 这里的是「本节点引用了哪份资产」的直接记录，供退休核对与诊断使用。
+             */
+            hgl::GeometryHandle geometry_handle;
+
+            ::hgl::mtl::MaterialRecipe recipe;
+            scene::GlobalSSBOBinding material_binding;
+            scene::PrimitiveVariant variant;
+            scene::PrimitiveAsset primitive;
+            /// `model = "xxx.model"` 节点：实例化后的模型句柄（自带资产副本）
+            ecs::StaticMeshModelInstance model_instance;
+
+            /// c45b：释放进度（幂等重试用）。失败项保留为未完成，不得整体丢弃。
+            bool entity_released = false;
+            bool geometry_released = false;
+        };
+
         OSString ResolveLevelPath(const OSString &level_filename,
                                   const OSString &reference)
         {
@@ -97,7 +149,7 @@ namespace hgl::world
 
         bool CreateMaterial(const scene::LevelMaterialSpec &spec,
                             scene::GlobalSSBOBufferRegistry *registry,
-                            LevelInstance::RuntimeMaterial *runtime)
+                            RuntimeMaterial *runtime)
         {
             if (!registry || !runtime)
                 return false;
@@ -173,31 +225,104 @@ namespace hgl::world
             return true;
         }
 
-        const LevelInstance::RuntimeMaterial *FindMaterial(
-            const LevelInstance &instance,
-            const AnsiString &name)
+
+    }
+
+    struct LevelInstance::Impl
+    {
+        ecs::ECSContext *world = nullptr;
+        scene::GeometryAssetRegistry *geometry_registry = nullptr;
+        ecs::EntityID camera_entity_id = ecs::EntityID::Invalid();
+        Color4f previous_clear_color{0.0f, 0.0f, 0.0f, 1.0f};
+        bool clear_color_changed = false;
+        ManagedArray<RuntimeMaterial> materials;
+        ManagedArray<RuntimeNode> nodes;
+
+        const RuntimeMaterial *FindMaterial(const AnsiString &name) const
         {
-            for (int i = 0; i < instance.GetMaterialCount(); ++i)
+            for (int i = 0; i < materials.GetCount(); ++i)
             {
-                const LevelInstance::RuntimeMaterial *material = instance.GetMaterial(i);
+                const RuntimeMaterial *material = materials[i];
                 if (material && material->name == name)
                     return material;
             }
             return nullptr;
         }
 
-        LevelInstance::RuntimeNode *FindNode(
-            LevelInstance &instance,
-            const AnsiString &name)
+        RuntimeNode *FindNode(const AnsiString &name)
         {
-            for (int i = 0; i < instance.GetNodeCount(); ++i)
+            for (int i = 0; i < nodes.GetCount(); ++i)
             {
-                LevelInstance::RuntimeNode *node = instance.GetNode(i);
+                RuntimeNode *node = nodes[i];
                 if (node && node->name == name)
                     return node;
             }
             return nullptr;
         }
+    };
+
+    LevelInstance::LevelInstance() : impl_(new Impl())
+    {
+    }
+
+    bool LevelInstance::IsInstantiated() const
+    {
+        const Impl *state = static_cast<const Impl *>(impl_);
+        return state && state->world != nullptr;
+    }
+
+    ecs::EntityID LevelInstance::GetCameraEntityID() const
+    {
+        const Impl *state = static_cast<const Impl *>(impl_);
+        return state ? state->camera_entity_id : ecs::EntityID::Invalid();
+    }
+
+    int LevelInstance::GetMaterialCount() const
+    {
+        const Impl *state = static_cast<const Impl *>(impl_);
+        return state ? state->materials.GetCount() : 0;
+    }
+
+    int LevelInstance::GetNodeCount() const
+    {
+        const Impl *state = static_cast<const Impl *>(impl_);
+        return state ? state->nodes.GetCount() : 0;
+    }
+
+    const AnsiString *LevelInstance::GetNodeName(const int index) const
+    {
+        const Impl *state = static_cast<const Impl *>(impl_);
+        if (!state || index < 0 || index >= state->nodes.GetCount())
+            return nullptr;
+        const RuntimeNode *node = state->nodes[index];
+        return node ? &node->name : nullptr;
+    }
+
+    ecs::EntityID LevelInstance::GetNodeEntityID(const int index) const
+    {
+        const Impl *state = static_cast<const Impl *>(impl_);
+        if (!state || index < 0 || index >= state->nodes.GetCount())
+            return ecs::EntityID::Invalid();
+        const RuntimeNode *node = state->nodes[index];
+        return node ? node->entity_id : ecs::EntityID::Invalid();
+    }
+
+    const scene::PrimitiveAsset *LevelInstance::GetNodePrimitive(const int index) const
+    {
+        const Impl *state = static_cast<const Impl *>(impl_);
+        if (!state || index < 0 || index >= state->nodes.GetCount())
+            return nullptr;
+        const RuntimeNode *node = state->nodes[index];
+        return node ? &node->primitive : nullptr;
+    }
+
+    const ::hgl::mtl::MaterialRecipe *LevelInstance::GetNodeRecipe(const int index) const
+    {
+        const Impl *state = static_cast<const Impl *>(impl_);
+        if (!state || index < 0 || index >= state->nodes.GetCount())
+            return nullptr;
+        const RuntimeNode *node = state->nodes[index];
+        return node ? &node->recipe : nullptr;
     }
 
     LevelInstance::~LevelInstance()
@@ -208,11 +333,15 @@ namespace hgl::world
 
     bool LevelInstance::Release()
     {
+        Impl *state = impl_;
+        if (!state)
+            return true;
+
         bool complete = true;
 
-        for (int i = 0; i < nodes.GetCount(); ++i)
+        for (int i = 0; i < state->nodes.GetCount(); ++i)
         {
-            RuntimeNode *node = nodes[i];
+            RuntimeNode *node = state->nodes[i];
 
             if (!node)
                 continue;
@@ -228,15 +357,15 @@ namespace hgl::world
 
                 node->entity_released = true;
             }
-            else if (!node->entity_released && node->entity_id.IsValid() && world)
+            else if (!node->entity_released && node->entity_id.IsValid() && state->world)
             {
-                world->DestroyEntity(node->entity_id);
+                state->world->DestroyEntity(node->entity_id);
                 node->entity_released = true;
             }
 
-            if (!node->geometry_released && node->geometry && geometry_registry)
+            if (!node->geometry_released && node->geometry && state->geometry_registry)
             {
-                geometry_registry->RetireRuntimeGeometry(node->geometry,"LevelInstance::Release");
+                state->geometry_registry->RetireRuntimeGeometry(node->geometry,"LevelInstance::Release");
                 node->geometry = nullptr;
                 node->geometry_released = true;
             }
@@ -246,17 +375,17 @@ namespace hgl::world
         if (!complete)
             return false;
 
-        nodes.Clear();
-        materials.Clear();
-        if (world && camera_entity_id.IsValid())
-            world->DestroyEntity(camera_entity_id);
-        camera_entity_id = ecs::EntityID::Invalid();
-        if (clear_color_changed && world)
-            if (auto *render_target = world->Environment().GetRenderTarget())
-                render_target->SetClearColor(previous_clear_color);
-        clear_color_changed = false;
-        world = nullptr;
-        geometry_registry = nullptr;
+        state->nodes.Clear();
+        state->materials.Clear();
+        if (state->world && state->camera_entity_id.IsValid())
+            state->world->DestroyEntity(state->camera_entity_id);
+        state->camera_entity_id = ecs::EntityID::Invalid();
+        if (state->clear_color_changed && state->world)
+            if (auto *render_target = state->world->Environment().GetRenderTarget())
+                render_target->SetClearColor(state->previous_clear_color);
+        state->clear_color_changed = false;
+        state->world = nullptr;
+        state->geometry_registry = nullptr;
         return true;
     }
 
@@ -273,6 +402,8 @@ namespace hgl::world
             return false;
         }
 
+        auto &state = *out_instance.impl_;
+
         scene::GraphicsContext *gc = world->Environment().GetGraphicsContext();
         if (!gc)
         {
@@ -288,21 +419,21 @@ namespace hgl::world
             return false;
         }
 
-        out_instance.world = world;
-        out_instance.geometry_registry = geometry_registry;
+        state.world = world;
+        state.geometry_registry = geometry_registry;
 
         // geometry / model 节点共用的材质绑定：把 [materials] 的 SSBO 行与纹理写进
         // runtime->recipe。node.material 为空时直接成功并保持 out_bound=false。
         auto bind_material = [&](const scene::LevelNodeSpec &node_spec,
-                                 LevelInstance::RuntimeNode *runtime,
+                                 RuntimeNode *runtime,
                                  bool &out_bound) -> bool
         {
             out_bound = false;
             if (node_spec.material.IsEmpty())
                 return true;
 
-            const LevelInstance::RuntimeMaterial *material =
-                FindMaterial(out_instance, node_spec.material);
+            const RuntimeMaterial *material =
+                state.FindMaterial(node_spec.material);
             if (!material)
             {
                 MLogError(LevelLoader, "Instantiate: node references an unknown scene material");
@@ -358,7 +489,7 @@ namespace hgl::world
 
         for (int i = 0; i < spec.materials.GetCount(); ++i)
         {
-            auto *runtime = out_instance.materials.Create();
+            auto *runtime = state.materials.Create();
             if (!runtime || !CreateMaterial(*spec.materials[i], ssbo_registry, runtime))
             {
                 MLogError(LevelLoader, "Instantiate: failed to allocate scene material row");
@@ -390,7 +521,7 @@ namespace hgl::world
                 return false;
             }
 
-            auto *runtime = out_instance.nodes.Create();
+            auto *runtime = state.nodes.Create();
             if (!runtime)
             {
                 MLogError(LevelLoader, "Instantiate: failed to allocate runtime node");
@@ -580,8 +711,8 @@ namespace hgl::world
             if (node_spec.parent.IsEmpty())
                 continue;
 
-            LevelInstance::RuntimeNode *child = FindNode(out_instance, node_spec.name);
-            LevelInstance::RuntimeNode *parent = FindNode(out_instance, node_spec.parent);
+            RuntimeNode *child = state.FindNode(node_spec.name);
+            RuntimeNode *parent = state.FindNode(node_spec.parent);
             if (!child || !parent)
             {
                 MLogError(LevelLoader, "Instantiate: parent relationship could not be resolved");
@@ -619,7 +750,7 @@ namespace hgl::world
                 out_instance.Release();
                 return false;
             }
-            out_instance.camera_entity_id = camera_entity->GetEntityID();
+            state.camera_entity_id = camera_entity->GetEntityID();
 
             ecs::CameraComponent *camera =
                 world->GetOrCreateCamera(camera_entity, "LevelCamera");
@@ -671,9 +802,9 @@ namespace hgl::world
                 out_instance.Release();
                 return false;
             }
-            out_instance.previous_clear_color = render_target->GetClearColor();
+            state.previous_clear_color = render_target->GetClearColor();
             render_target->SetClearColor(spec.clear_color.value);
-            out_instance.clear_color_changed = true;
+            state.clear_color_changed = true;
         }
 
         return true;

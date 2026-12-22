@@ -20,7 +20,9 @@
 
 #include <hgl/world/assembly/LevelLoader.h>
 #include <hgl/core/GenerationalSlotMap.h>
+#include <hgl/core/ResourceBorrow.h>
 #include <hgl/core/ResourceDomain.h>
+#include <hgl/render/contracts/PrimitiveType.h>
 #include <hgl/type/String.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/io/FileOutputStream.h>
@@ -86,14 +88,10 @@ namespace
     {
         g_phase = 1;
 
-        Check(!Contains(header, "const GeometryAsset *geometry_asset"),
-              "LR-1 装配产物不得再跨帧持有几何资产裸指针");
-        Check(Contains(header, "hgl::GeometryHandle geometry_handle"),
-              "LR-1 装配产物必须记录几何资产身份");
-        Check(Contains(header, "Geometry *geometry = nullptr"),
-              "LR-1 自建几何仍归本实例所有（presets 路径）");
-        Check(Contains(header, "归本实例所有"),
-              "LR-1 必须写清自建几何与引用身份的归属差异");
+        Check(!Contains(header, "const GeometryAsset *geometry_asset")
+           && !Contains(header, "hgl::GeometryHandle geometry_handle")
+           && !Contains(header, "Geometry *geometry = nullptr"),
+              "LR-1 公开头不得暴露几何资产内部装配成员");
     }
 
     // ── LR-2/LR-3 实现契约 ───────────────────────────────────────────────
@@ -103,6 +101,12 @@ namespace
 
         Check(!Contains(impl, "runtime->geometry_asset"),
               "LR-2 实现不得再经成员访问几何资产指针");
+        Check(Contains(impl, "hgl::GeometryHandle geometry_handle"),
+              "LR-1 装配产物必须记录几何资产身份");
+        Check(Contains(impl, "Geometry *geometry = nullptr"),
+              "LR-1 自建几何仍归本实例所有（presets 路径）");
+        Check(Contains(impl, "归本实例所有"),
+              "LR-1 必须写清自建几何与引用身份的归属差异");
         Check(Contains(impl, "runtime->geometry_handle = registry->HandleOf(node_geometry_asset)"),
               "LR-2 装载时必须当场把资产折成身份");
         Check(Contains(impl, "if (!runtime->geometry_handle.IsValid())"),

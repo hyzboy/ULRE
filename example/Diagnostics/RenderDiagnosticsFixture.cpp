@@ -3,6 +3,8 @@
 #include<hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/scene/vulkan/assets/LevelAssetRegistry.h>
 #include<hgl/world/assembly/LevelLoader.h>
+#include<hgl/scene/vulkan/assets/PrimitiveAsset.h>
+#include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/scene/geo/GeometryCreater.h>
 #include<hgl/scene/geo/VKGeometry.h>
 #include<hgl/scene/module/BufferManager.h>
@@ -95,17 +97,22 @@ int os_main(int argc,os_char **argv)
 
     if(::getenv("ULRE_DIAGNOSTIC_SHARED_CUBE"))
     {
-        LevelInstance::RuntimeNode *cube=nullptr,*duplicate=nullptr;
+        int cube_index=-1,duplicate_index=-1;
         for(int i=0;i<instance.GetNodeCount();++i)
         {
-            auto *node=instance.GetNode(i);
-            if(node->name=="Cube") cube=node;
-            if(node->name=="CubeInstance") duplicate=node;
+            const AnsiString *name=instance.GetNodeName(i);
+            if(!name) continue;
+            if(*name=="Cube") cube_index=i;
+            if(*name=="CubeInstance") duplicate_index=i;
         }
-        ecs::GeometryData *geometry=duplicate?world->GetGeometryData(duplicate->entity_id):nullptr;
-        if(!cube || !geometry)
+        const scene::PrimitiveAsset *cube_primitive=cube_index>=0?instance.GetNodePrimitive(cube_index):nullptr;
+        const ::hgl::mtl::MaterialRecipe *cube_recipe=cube_index>=0?instance.GetNodeRecipe(cube_index):nullptr;
+        const ecs::EntityID duplicate_id=duplicate_index>=0?instance.GetNodeEntityID(duplicate_index):ecs::EntityID::Invalid();
+        const ecs::EntityID cube_id=cube_index>=0?instance.GetNodeEntityID(cube_index):ecs::EntityID::Invalid();
+        ecs::GeometryData *geometry=duplicate_index>=0?world->GetGeometryData(duplicate_id):nullptr;
+        if(!cube_primitive || !cube_recipe || !geometry)
             return 15;
-        geometry->SetPrimitiveAsset(&cube->primitive);
+        geometry->SetPrimitiveAsset(cube_primitive);
         if(::getenv("ULRE_DIAGNOSTIC_VERTEX_GEOMETRY"))
         {
             if(!color_vertices->Init(HGL_SIZE_1MB,HGL_SIZE_1MB,IndexType::U32))
@@ -133,8 +140,8 @@ int os_main(int argc,os_char **argv)
                 "RenderDiagnosticsFixture.color_quad");
             if(!color_geometry)
                 return 18;
-            color_primitive=PrimitiveAsset(color_geometry,&cube->recipe);
-            ecs::GeometryData *original=world->GetGeometryData(cube->entity_id);
+            color_primitive=PrimitiveAsset(color_geometry,cube_recipe);
+            ecs::GeometryData *original=world->GetGeometryData(cube_id);
             if(!original)
                 return 19;
             original->SetPrimitiveAsset(&color_primitive);
@@ -143,7 +150,7 @@ int os_main(int argc,os_char **argv)
         if(::getenv("ULRE_DIAGNOSTIC_INSTANCE_ALPHA"))
         {
             auto *registry=graphics->GetGlobalSSBOBufferRegistry();
-            Entity *entity=world->GetEntity(duplicate->entity_id);
+            Entity *entity=world->GetEntity(duplicate_id);
             auto *ref=entity?entity->AddComponent<GPUModelRefComponent>():nullptr;
             if(!registry || !ref)
                 return 16;

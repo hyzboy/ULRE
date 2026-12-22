@@ -1478,11 +1478,14 @@ namespace
                               "bool LevelLoader::Instantiate(", "return false;")
            && OrderedBefore(level_src, "if (!complete)", "nodes.Clear();"),
               "C45B 关卡实例必须保留未完成节点并可重试");
-        Check(level_hdr.Contains("bool entity_released = false;")
-           && level_hdr.Contains("bool geometry_released = false;"),
+        Check(level_src.Contains("bool entity_released = false;")
+           && level_src.Contains("bool geometry_released = false;"),
               "C45B 关卡节点必须逐项记录释放进度（幂等重试）");
         Check(level_hdr.Contains("bool Release();"),
               "C45B 关卡实例 Release 必须返回是否结清");
+        Check(!level_hdr.Contains("RuntimeNode")
+           && !level_hdr.Contains("RuntimeMaterial"),
+              "C45B 关卡实例内部节点/材质实现不得暴露在公开头");
     }
 
 }//namespace

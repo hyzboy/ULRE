@@ -923,6 +923,7 @@ add_ecs_test(TestLevelFile tests/TestLevelFile.cpp)
 
 # rh4-level-refs：关卡实例只持几何身份、不跨帧持裸资产指针（行为 + 源码契约）
 add_ecs_test(TestLevelRefs tests/TestLevelRefs.cpp)
+add_ecs_test(TestLevelLoadGPU tests/TestLevelLoadGPU.cpp)
 
 # rh5-template-owner：模板绑定按身份核对（行号会被复用）——行为 + 源码契约
 add_ecs_test(TestTemplateBindingIdentity tests/TestTemplateBindingIdentity.cpp)
@@ -2597,6 +2598,14 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestLevelRefs
         PROPERTIES LABELS "ecs;resource_handle;scene" TIMEOUT 60)
+
+    add_test(
+        NAME TestLevelLoadGPU
+        COMMAND TestLevelLoadGPU
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestLevelLoadGPU
+        PROPERTIES LABELS "ecs;world;level;gpu" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
 
     add_test(
         NAME TestTemplateBindingIdentity
