@@ -109,7 +109,7 @@ namespace hgl::mtl
     bool SamplerPresetLibrary::Load(const OSString &path)
     {
         // 物理路径入口：离线工具（ShaderTooling 等）保留；运行期调用方
-        // 应走 LoadFromText + mtl::ReadShaderLibraryText 的包内访问渠道。
+        // 运行期应由 Scene.Assets 读取 ShaderLibrary 文本后走 LoadFromText。
         hgl::io::OpenFileInputStream opener(path);
         if (!opener)
         {

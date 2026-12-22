@@ -8,7 +8,7 @@
 #include <hgl/scene/module/ShaderProgramManager.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>
-#include <hgl/mtl/ShaderLibrarySource.h>
+#include <hgl/scene/assets/ShaderLibrarySource.h>
 #include <hgl/sync/Atomic.h>
 #include <hgl/type/Smart.h>
 #include <hgl/render/vulkan/Device.h>
@@ -105,7 +105,7 @@ bool ClusterWorkItemGen::Init(scene::GraphicsContext *context)
 
     AnsiString source;
     const OSString rel = OS_TEXT("module/cluster/cluster_work_item_gen.comp");
-    if (!::hgl::mtl::ReadShaderLibraryText(rel, source) || source.IsEmpty())
+    if (!::hgl::scene::assets::ReadShaderLibraryText(rel, source) || source.IsEmpty())
     {
         MLogErrorF(ECSCull,"[ClusterWorkItemGen] Init: 读不到着色器 {}", rel.c_str());
         context_ = nullptr;

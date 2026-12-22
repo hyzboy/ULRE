@@ -5,7 +5,7 @@
 #include <hgl/scene/vulkan/GraphicsContext.h>
 #include <hgl/scene/module/BufferManager.h>
 #include <hgl/scene/module/ShaderProgramManager.h>
-#include <hgl/mtl/ShaderLibraryPack.h>
+#include <hgl/scene/assets/ShaderLibrarySource.h>
 #include <hgl/render/vulkan/CommandBuffer.h>
 #include <hgl/render/vulkan/Device.h>
 #include <hgl/render/vulkan/VKBufferReadback.h>
@@ -34,7 +34,7 @@ namespace hgl::ecs
         {
 #if ULRE_ENABLE_SHADER_PROGRAM_BUILD
             AnsiString source;
-            if (!mtl::ReadShaderLibraryText(path, source))
+            if (!scene::assets::ReadShaderLibraryText(path, source))
             {
                 MLogErrorF(ECSCull,"[ClusterLOD] Shader source unavailable: {}", name);
                 return static_cast<::hgl::render::vulkan::ComputePipeline *>(nullptr);

@@ -30,6 +30,7 @@ add_cm_library(ULRE.ShaderCompiler "ULRE" ""
 # 桥的插件侧契约：SPVData / 设备 profile / 插件接口 ABI 全在契约层与数据面。
 target_link_libraries(ULRE.ShaderCompiler PUBLIC ULRE.ShaderRuntimeContract
                                                  ULRE.ShaderMaterialData
+                                                 ULRE.Scene.Assets
                                                  ULRE.Debug)
 
 # SPVParseFlat.h 只在插件源码目录里有一份（flat 文件格式的单一真源）。

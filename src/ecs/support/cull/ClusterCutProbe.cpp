@@ -15,7 +15,7 @@
 #include<hgl/type/Smart.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>
-#include<hgl/mtl/ShaderLibrarySource.h>
+#include <hgl/scene/assets/ShaderLibrarySource.h>
 #include<hgl/render/vulkan/Device.h>
 #include<hgl/render/vulkan/DeviceRuntimeState.h>
 #include<hgl/render/vulkan/Queue.h>
@@ -174,7 +174,7 @@ bool ClusterCutProbe::Init(scene::GraphicsContext *context)
     auto make_pipeline = [shader_manager](const OSString &rel, const char *name) -> ::hgl::render::vulkan::ComputePipeline *
     {
         AnsiString source;
-        if (!::hgl::mtl::ReadShaderLibraryText(rel, source) || source.IsEmpty())
+        if (!::hgl::scene::assets::ReadShaderLibraryText(rel, source) || source.IsEmpty())
         {
             MLogErrorF(ECSCull,"[ClusterCutProbe] Init: 读不到着色器 {}", rel.c_str());
             return nullptr;

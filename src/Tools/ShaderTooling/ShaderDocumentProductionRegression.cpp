@@ -23,6 +23,7 @@
 #include <hgl/ShaderCompilerAPI.h>
 #include <hgl/mtl/ShaderLibraryPath.h>
 #include <hgl/mtl/GlslModuleRegistry.h>
+#include <hgl/scene/assets/ShaderLibrarySource.h>
 #include <hgl/filesystem/Path.h>
 #include <hgl/io/FileOutputStream.h>
 #include <hgl/util/hash/FNV1a.h>
@@ -41,7 +42,7 @@ namespace
 {
     bool VerifyPayloadModuleIdentity()
     {
-        auto &registry = mtl::GetGlslModuleRegistry();
+        auto &registry = scene::assets::GetShaderLibraryModuleRegistry();
         const char *source_names[] = { "material_source_texture", "material_source_pbr_surface" };
         const mtl::MaterialDomain material_domains[] = {
             mtl::MaterialDomain::UnlitTexture, mtl::MaterialDomain::StandardOpaque };
@@ -559,7 +560,7 @@ namespace
         if (fixture.ambient_module_name && fixture.ambient_module_name[0])
         {
             const char *name = fixture.ambient_module_name;
-            const auto *source = mtl::GetGlslModuleRegistry().FindFileByName(name);
+            const auto *source = scene::assets::GetShaderLibraryModuleRegistry().FindFileByName(name);
             if (!source
              || CountText(options_text,
                     (AnsiString("#include \"") + source->include_path + "\"")
@@ -1123,7 +1124,7 @@ int main(const int argc, char **argv)
     g_dump_source_dir = options.dump_source_dir;
 
     const hgl::filesystem::Path sampler_toml =
-        hgl::filesystem::Path(ToOSString(mtl::GetShaderLibraryPath().c_str()))
+        hgl::filesystem::Path(mtl::GetShaderLibraryPath())
         / OSString(OS_TEXT("contract/sampler.toml"));
     if (!mtl::SamplerPresetLibrary::Instance().Load(sampler_toml.ToOSString()))
     {

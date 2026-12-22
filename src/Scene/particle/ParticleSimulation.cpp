@@ -1,7 +1,7 @@
 #include<hgl/scene/particle/ParticleSimulation.h>
 #include<hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/scene/module/ShaderProgramManager.h>
-#include<hgl/mtl/ShaderLibrarySource.h>
+#include <hgl/scene/assets/ShaderLibrarySource.h>
 #include<hgl/render/vulkan/Device.h>
 #include<hgl/render/vulkan/CommandBuffer.h>
 #include<hgl/render/vulkan/Queue.h>
@@ -80,9 +80,9 @@ namespace hgl::scene::particle
             return false;
         }
 
-        const AnsiString spawn_src = ::hgl::mtl::LoadShaderLibrarySourceText("compute/particle_spawn.glsl");
-        const AnsiString update_src = ::hgl::mtl::LoadShaderLibrarySourceText("compute/particle_update.glsl");
-        const AnsiString compact_src = ::hgl::mtl::LoadShaderLibrarySourceText("compute/particle_compact.glsl");
+        const AnsiString spawn_src = ::hgl::scene::assets::LoadShaderLibrarySourceText("compute/particle_spawn.glsl");
+        const AnsiString update_src = ::hgl::scene::assets::LoadShaderLibrarySourceText("compute/particle_update.glsl");
+        const AnsiString compact_src = ::hgl::scene::assets::LoadShaderLibrarySourceText("compute/particle_compact.glsl");
         if (spawn_src.IsEmpty() || update_src.IsEmpty() || compact_src.IsEmpty())
         {
             MLogErrorF(SceneParticle,"[GPUParticleSimulation] 无法加载粒子 compute shader 源码");

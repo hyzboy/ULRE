@@ -52,23 +52,11 @@ namespace hgl::mtl
                            int *out_error_count = nullptr);
 
         /**
-         * 从已挂载的资产包（`pack(<pack_name>)`）加载全部代码模块——运行期
-         * 包内访问首选渠道。递归列举包目录树并对每个 `.glsl` 走
-         * OpenAssetInputStream 取流，include_path 与 LoadDirectory 同为
-         * '/'分隔的包内相对路径（含扩展名）。
-         *
-         * @return false 当包未挂载或首层无法列举（调用方应回退 LoadDirectory）。
-         */
-        bool LoadFromPack(const char *pack_name,
-                          int *out_file_count = nullptr,
-                          int *out_error_count = nullptr);
-
-        /**
          * Register an ordered batch of already located module texts without IO.
          * Entries are processed in order with one shared dependency-finalization
          * pass. readable=false counts as an error and never reaches the parser.
          * parse failures, duplicate names and incomplete dependencies keep the
-         * same counting and rejection rules as LoadDirectory/LoadFromPack.
+         * same counting and rejection rules as LoadDirectory.
          */
         void LoadModuleTexts(const ManagedArray<GlslModuleTextInput> &inputs,
                              const OSString &origin,
@@ -109,8 +97,4 @@ namespace hgl::mtl
                                 const OSString &origin);
     };
 
-    // 全局 GLSL 模块注册表单例（懒加载，首次调用时扫描 ShaderLibrary）。
-    // 原挂在 MaterialResolver 上（生命周期被材质注册表"劫持"）——
-    // 2026-08-31 下沉回 glsl_module 自身，材质注册表只保留自己的文件注册表。
-    GlslModuleRegistry &GetGlslModuleRegistry();
 }

@@ -34,7 +34,7 @@
 #include <hgl/mtl/DomainOptions.h>
 #include <hgl/mtl/DomainEntrySource.h>
 #include <hgl/mtl/ShaderLibraryPath.h>
-#include <hgl/mtl/ShaderLibraryPack.h>
+#include <hgl/scene/assets/ShaderLibrarySource.h>
 #include <hgl/mtl/GlslModuleRegistry.h>
 #include <hgl/mtl/ShaderCacheRoot.h>
 #include <hgl/mtl/ShaderCompilerProfileAPI.h>
@@ -228,7 +228,7 @@ namespace hgl::mtl
                 return root->include_path.c_str();
 
             const GlslModuleFileData *source =
-                GetGlslModuleRegistry().FindFileByName(
+                scene::assets::GetShaderLibraryModuleRegistry().FindFileByName(
                     root->module_name.c_str());
             if (!source || source->include_path.IsEmpty())
                 return nullptr;
@@ -481,7 +481,7 @@ namespace hgl::mtl
             const DomainEntrySource &domain_template,
             AnsiString &out_source)
         {
-            if (!ReadShaderLibraryModuleText(
+            if (!scene::assets::ReadShaderLibraryModuleText(
                     domain_template.relative_path, out_source))
             {
                 DomainBuildFailed(u8"[DomainBackend] 读取领域主着色器失败：%s",
@@ -564,20 +564,20 @@ namespace hgl::mtl
             // 编译器 include 根需物理路径：经 GetShaderLibraryRoot 解析（已挂载则取包根），
             // 保证与引擎侧包访问指向同一份 ShaderLibrary 文件。
             OSString library_root_os;
-            if (!GetShaderLibraryRoot(library_root_os))
+            if (!scene::assets::GetShaderLibraryRoot(library_root_os))
             {
                 DomainBuildFailed(u8"[DomainBackend] 找不到 ShaderLibrary 根目录");
                 return false;
             }
-            const std::string library_root = ShaderLibraryPathToUTF8(library_root_os);
-            if (library_root.empty())
+            const AnsiString library_root = mtl::ShaderLibraryPathToUTF8(library_root_os);
+            if (library_root.IsEmpty())
             {
                 DomainBuildFailed(u8"[DomainBackend] 找不到 ShaderLibrary 根目录");
                 return false;
             }
 
-            const std::string options_root_utf8 =
-                ShaderLibraryPathToUTF8(options_root);
+            const AnsiString options_root_utf8 =
+                mtl::ShaderLibraryPathToUTF8(options_root);
 
             // 切根与编译共享进程级全局（include 根表 / compile_info）：
             // 整个「设双根 -> 编译 -> 恢复单根」序列必须互斥执行，
@@ -768,7 +768,7 @@ namespace hgl::mtl
                 AnsiString mesh_source;
                 if (request.use_meshlet_task_pipeline)
                 {
-                    if (!ReadShaderLibraryModuleText(
+                    if (!scene::assets::ReadShaderLibraryModuleText(
                             AnsiString("topology/meshlet.task"),
                             task_source)
                      || task_source.IsEmpty())
@@ -776,7 +776,7 @@ namespace hgl::mtl
                         DomainBuildFailed(u8"[DomainBackend] Meshlet Task固定源不可读");
                         return nullptr;
                     }
-                    if (!ReadShaderLibraryModuleText(
+                    if (!scene::assets::ReadShaderLibraryModuleText(
                             AnsiString("topology/meshlet_64.mesh"),
                             mesh_source)
                      || mesh_source.IsEmpty())

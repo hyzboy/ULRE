@@ -104,6 +104,7 @@ add_cm_library(ULRE.ShaderProgramBuild "ULRE"
 # Program build consumes the runtime contracts, material data, and stage compiler.
 target_link_libraries(ULRE.ShaderProgramBuild PUBLIC ULRE.ShaderRuntimeContract
                                                     ULRE.ShaderMaterialData
+                                                    ULRE.Scene.Assets
                                                     ULRE.ShaderCompiler
                                                     ULRE.Debug)
 

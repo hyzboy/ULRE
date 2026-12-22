@@ -1018,6 +1018,16 @@ if(BUILD_TESTING AND ULRE_BUILD_ECS_TEST_TARGETS)
     set_tests_properties(TestGlslModuleTextIngress PROPERTIES LABELS "ecs;material;glsl" TIMEOUT 60)
 endif()
 
+# ShaderLibrary 来源路由与包/物理回退边界：只依赖 Scene.Assets。
+add_ulre_unit_test(TestShaderLibrarySource tests/TestShaderLibrarySource.cpp LIBS ULRE.Scene.Assets)
+if(BUILD_TESTING AND ULRE_BUILD_ECS_TEST_TARGETS)
+    add_test(
+        NAME TestShaderLibrarySource
+        COMMAND TestShaderLibrarySource
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(TestShaderLibrarySource PROPERTIES LABELS "ecs;asset;glsl" TIMEOUT 60)
+endif()
+
 # 阶段三判据：模型包 + 配方 → 任务单（去重 / 拓扑序 / 配方缺失降级 / 坏包拒绝）
 add_ecs_test(TestModelLoadPlan tests/TestModelLoadPlan.cpp)
 

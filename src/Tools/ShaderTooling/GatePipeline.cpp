@@ -1174,8 +1174,8 @@ namespace gate
         result.name = "AB.shader-library-path";
 
         // Baseline: default resolution must find the repository ShaderLibrary.
-        const std::string root = mtl::GetShaderLibraryPath("ShaderLibrary");
-        const hgl::filesystem::Path root_path(hgl::ToOSString(root));
+        const hgl::OSString root = mtl::GetShaderLibraryPath("ShaderLibrary");
+        const hgl::filesystem::Path root_path(root);
         if (!mtl::IsShaderLibraryRoot(root_path))
         {
             result.diagnostics.emplace_back(
@@ -1195,10 +1195,10 @@ namespace gate
 
         // 1. Env-var override wins over an explicit (invalid) request.
         _wputenv((env_name + OS_TEXT("=") + env_root_os).c_str());
-        const std::string env_override =
+        const hgl::OSString env_override =
             mtl::GetShaderLibraryPath("C:/definitely/not/a/library");
         const hgl::filesystem::Path env_override_path(
-            hgl::ToOSString(env_override));
+            env_override);
         if (!mtl::IsShaderLibraryRoot(env_override_path))
         {
             result.diagnostics.emplace_back(
@@ -1207,8 +1207,8 @@ namespace gate
 
         // 2. Invalid env-var value must be ignored, not fatal.
         _wputenv((env_name + OS_TEXT("=C:/definitely/not/a/library")).c_str());
-        const std::string invalid_env = mtl::GetShaderLibraryPath("ShaderLibrary");
-        if (invalid_env.empty())
+        const hgl::OSString invalid_env = mtl::GetShaderLibraryPath("ShaderLibrary");
+        if (invalid_env.IsEmpty())
         {
             result.diagnostics.emplace_back(
                 "invalid ULRE_SHADERLIBRARY_PATH must fall back, not fail");
@@ -1220,8 +1220,8 @@ namespace gate
             _wputenv((env_name + OS_TEXT("=") + saved_env_os).c_str());
         else
             _wputenv(env_name.c_str());
-        const std::string cleared = mtl::GetShaderLibraryPath("ShaderLibrary");
-        if (cleared.empty())
+        const hgl::OSString cleared = mtl::GetShaderLibraryPath("ShaderLibrary");
+        if (cleared.IsEmpty())
         {
             result.diagnostics.emplace_back(
                 "restoring ULRE_SHADERLIBRARY_PATH must not break resolution");

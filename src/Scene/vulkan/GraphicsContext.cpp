@@ -31,7 +31,7 @@
 #include <hgl/io/InputStream.h>
 #include <hgl/mtl/MaterialRecipeInherit.h>
 #include <hgl/mtl/SamplerPreset.h>
-#include <hgl/mtl/ShaderLibraryPack.h>
+#include <hgl/scene/assets/ShaderLibrarySource.h>
 #include <hgl/type/StdString.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>
@@ -689,7 +689,7 @@ namespace hgl::scene
             const OSString sampler_origin(OS_TEXT("pack(ShaderLibrary):contract/sampler.toml"));
 
             auto &preset_lib = ::hgl::mtl::SamplerPresetLibrary::Instance();
-            if (::hgl::mtl::ReadShaderLibraryText(OS_TEXT("contract/sampler.toml"), sampler_text)
+            if (::hgl::scene::assets::ReadShaderLibraryText(OS_TEXT("contract/sampler.toml"), sampler_text)
                 && preset_lib.LoadFromText(sampler_text, sampler_origin))
             {
                 const uint32 count = preset_lib.GetCount();

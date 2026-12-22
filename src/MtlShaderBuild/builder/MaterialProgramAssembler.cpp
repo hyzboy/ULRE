@@ -15,7 +15,7 @@
 #include <hgl/scene/font/CharQuadConfig.h>
 #include <hgl/mtl/ShaderBuildContext.h>
 #include <hgl/mtl/ShaderLibraryPath.h>
-#include <hgl/mtl/ShaderLibraryPack.h>
+#include <hgl/scene/assets/ShaderLibrarySource.h>
 #include <hgl/mtl/ShaderCompilerProfileAPI.h>
 #include <hgl/mtl/ShaderKeyUtility.h>
 #include <hgl/mtl/contract/ShaderGenProfileTargetVersion.h>
@@ -169,7 +169,7 @@ namespace hgl::mtl
                 PassProfileValidationDiagnostic diagnostic{};
                 if (!ResolvePassProfile(
                        resolved_request,
-                       GetGlslModuleRegistry(),
+                       scene::assets::GetShaderLibraryModuleRegistry(),
                        plan.resolved_render_template,
                        diagnostic))
                 {
@@ -434,7 +434,8 @@ namespace hgl::mtl
                 manifest_definition.code_module_requirements.clear();
             const char *provider_root_names[2]{};
             uint32 provider_root_count = 0;
-            const GlslModuleRegistry &module_registry = GetGlslModuleRegistry();
+            const GlslModuleRegistry &module_registry =
+                scene::assets::GetShaderLibraryModuleRegistry();
             const bool include_coverage_providers =
                 !plan.depth_purpose
              || plan.coverage.requires_alpha_evaluation;
@@ -554,7 +555,7 @@ namespace hgl::mtl
             const AnsiString &include_path,
             AnsiString &out_source)
         {
-            return ReadShaderLibraryModuleText(include_path, out_source);
+            return scene::assets::ReadShaderLibraryModuleText(include_path, out_source);
         }
 
         // ── 固定 mesh 源的拓扑字面量校验 ────────────────────────────────────
@@ -947,7 +948,7 @@ namespace hgl::mtl
                             static_cast<size_t>(include_path.Length()));
 
                         AnsiString module_text;
-                        if (!ReadShaderLibraryModuleText(include_path, module_text))
+                        if (!scene::assets::ReadShaderLibraryModuleText(include_path, module_text))
                         {
                             HashShaderLibraryText(
                                 hasher, "<module-missing>", 16);

@@ -482,6 +482,7 @@ set(ULRE_SCENE_CORE_FILES
 
 set(ULRE_SCENE_ASSET_FILES
     "inc/hgl/scene/assets/AssetSourceMount.h"
+    "inc/hgl/scene/assets/ShaderLibrarySource.h"
     "inc/hgl/scene/assets/EnvironmentAsset.h"
     "inc/hgl/scene/assets/EnvironmentAssetSpec.h"
     "inc/hgl/scene/assets/LevelAssetFile.h"
@@ -507,6 +508,7 @@ set(ULRE_SCENE_ASSET_FILES
     "inc/hgl/scene/mesh/CollisionAsset.h"
     "inc/hgl/scene/mesh/SkeletalAsset.h"
     "src/Scene/assets/AssetSourceMount.cpp"
+    "src/Scene/assets/ShaderLibrarySource.cpp"
     "src/Scene/assets/EnvironmentAsset.cpp"
     "src/Scene/assets/FlatMaterialAssetFile.h"
     "src/Scene/assets/LevelAssetFile.cpp"

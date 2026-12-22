@@ -19,6 +19,7 @@
 #include<hgl/log/LogModules.h>
 #include <hgl/mtl/ShaderCacheRoot.h>
 #include <hgl/mtl/GlslModuleRegistry.h>
+#include <hgl/scene/assets/ShaderLibrarySource.h>
 #include <hgl/type/StdString.h>
 #include <hgl/filesystem/FileSystem.h>
 #include <hgl/debug/DebugChannel.h>
@@ -656,7 +657,7 @@ static bool MaterialSourceRequiresMaterialDataRow(
     const char *module_name, bool &out_required) noexcept
 {
     const GlslModuleDefinition *module =
-        GetGlslModuleRegistry().FindByName(module_name);
+        scene::assets::GetShaderLibraryModuleRegistry().FindByName(module_name);
     if (!module)
     {
         MLogErrorF(MtlShaderBuild,"[StageSPVCompiler] Material source module not registered: {}",

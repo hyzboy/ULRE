@@ -531,14 +531,14 @@ namespace gate
         GateResult result;
         result.name = "M.material-library-contract";
 
-        const std::string root = mtl::GetShaderLibraryPath("ShaderLibrary");
+        const hgl::OSString root = mtl::GetShaderLibraryPath("ShaderLibrary");
         const std::filesystem::path material_dir =
-            std::filesystem::path(root) / "asset" / "recipe";
+            std::filesystem::path(root.c_str()) / "asset" / "recipe";
 
         // 阶段四（Definition 层删除）：材质库只有一个来源 —— 配方资产。
         // 已退役的 `asset/definition/` 若被重新加回来，说明有人把中间层复活了。
         const std::filesystem::path retired_dir =
-            std::filesystem::path(root) / "asset" / "definition";
+            std::filesystem::path(root.c_str()) / "asset" / "definition";
         if (std::filesystem::exists(retired_dir))
         {
             result.diagnostics.emplace_back(
@@ -1236,7 +1236,7 @@ namespace gate
         int module_file_count = 0;
         int module_error_count = 0;
         const bool registry_ok = registry.LoadDirectory(
-            hgl::ToOSString(mtl::GetShaderLibraryPath().c_str()),
+            mtl::GetShaderLibraryPath(),
             &module_file_count, &module_error_count);
         if (!registry_ok)
             result.diagnostics.emplace_back("domain contract: module registry scan failed");
@@ -1371,9 +1371,10 @@ namespace gate
         auto &lib = mtl::SamplerPresetLibrary::Instance();
 
         // 1. 加载 contract/sampler.toml（统一注册机制唯一数据源）。
-        const std::string root = mtl::GetShaderLibraryPath();
+        const hgl::OSString root = mtl::GetShaderLibraryPath();
         const hgl::filesystem::Path sampler_toml(
-            hgl::ToOSString(root + "/contract/sampler.toml"));
+            (hgl::filesystem::Path(root)
+             / hgl::OSString(OS_TEXT("contract/sampler.toml"))).ToOSString());
         if (!lib.Load(sampler_toml.ToOSString()))
         {
             result.diagnostics.emplace_back("contract/sampler.toml load failed");

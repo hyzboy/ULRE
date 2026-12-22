@@ -436,7 +436,7 @@ int main(int argc, char **argv)
         return 3;
     mtl::GlslModuleRegistry registry;
     int load_errors = 0;
-    if (!registry.LoadDirectory(ToOSString(mtl::GetShaderLibraryPath().c_str()), nullptr, &load_errors)
+    if (!registry.LoadDirectory(mtl::GetShaderLibraryPath(), nullptr, &load_errors)
      || load_errors != 0)
         return 5;
     mtl::ResolvedPassProfile resolved{};

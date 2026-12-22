@@ -95,7 +95,7 @@ namespace hgl::mtl
 
         /**
          * 从已读取的 TOML 文本解析（运行期包内访问入口，配合
-         * mtl::ReadShaderLibraryText 使用）。失败返回 false（保留上次成功内容）。
+         * 资产层 ShaderLibrarySource API 使用）。失败返回 false（保留上次成功内容）。
          * @param origin 文本来源描述，仅用于日志定位。
          */
         bool LoadFromText(const AnsiString &text, const OSString &origin);

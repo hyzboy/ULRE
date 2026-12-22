@@ -1970,12 +1970,15 @@ namespace gate
         if (lib.GetCount() != 0)
             return true;
 
-        const std::string path = mtl::GetShaderLibraryPath() + "/contract/sampler.toml";
-        const hgl::filesystem::Path sampler_toml(hgl::ToOSString(path));
+        const hgl::filesystem::Path sampler_toml =
+            hgl::filesystem::Path(mtl::GetShaderLibraryPath())
+            / hgl::OSString(OS_TEXT("contract/sampler.toml"));
         if (lib.Load(sampler_toml.ToOSString()))
             return true;
 
-        diagnostic = "cannot load sampler presets from " + path;
+        diagnostic = "cannot load sampler presets from ";
+        diagnostic += mtl::ShaderLibraryPathToUTF8(
+            sampler_toml.ToOSString()).c_str();
         return false;
     }
 

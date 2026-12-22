@@ -29,7 +29,7 @@
 #include <hgl/type/MemoryUtil.h>
 #include <hgl/scene/module/GlobalSSBOBufferRegistry.h>
 #include <hgl/mtl/MeshShaderLimits.h>
-#include <hgl/mtl/ShaderLibraryPack.h>
+#include <hgl/scene/assets/ShaderLibrarySource.h>
 #include <hgl/scene/module/ShaderProgramManager.h>
 #include <hgl/scene/module/BufferManager.h>
 #include <hgl/scene/vulkan/GraphicsContext.h>
@@ -591,7 +591,7 @@ namespace hgl::ecs
         // 包内访问：经 pack(ShaderLibrary) 读着色器源码（未挂载时回退物理根）。
         const OSString shader_rel(OS_TEXT("module/descriptor/ecs/entity_gpu_cull.glsl"));
         AnsiString shader_source;
-        if (!::hgl::mtl::ReadShaderLibraryText(shader_rel, shader_source)
+        if (!::hgl::scene::assets::ReadShaderLibraryText(shader_rel, shader_source)
             || shader_source.IsEmpty())
         {
             MLogErrorF(ECSCull,"[GPUCullSystem] CreateComputePipeline: Failed to load shader source: {}",
@@ -647,7 +647,7 @@ namespace hgl::ecs
                                       uint32_t push_bytes) -> bool
         {
             AnsiString shader_source;
-            if (!::hgl::mtl::ReadShaderLibraryText(shader_rel, shader_source) || shader_source.IsEmpty())
+            if (!::hgl::scene::assets::ReadShaderLibraryText(shader_rel, shader_source) || shader_source.IsEmpty())
             {
                 MLogErrorF(ECSCull,"[GPUCullSystem] Failed to load shader: {}", shader_rel.c_str());
                 return false;
@@ -1127,7 +1127,7 @@ namespace hgl::ecs
     #if ULRE_ENABLE_SHADER_PROGRAM_BUILD
         const OSString shader_rel(OS_TEXT("module/cull/hzb_reduce.comp"));
         AnsiString shader_source;
-        if (!::hgl::mtl::ReadShaderLibraryText(shader_rel, shader_source)
+        if (!::hgl::scene::assets::ReadShaderLibraryText(shader_rel, shader_source)
             || shader_source.IsEmpty())
         {
             MLogErrorF(ECSCull,"[GPUCullSystem] Failed to load HZB shader: {}",

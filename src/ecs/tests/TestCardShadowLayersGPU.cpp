@@ -3,7 +3,7 @@
 #include <hgl/scene/vulkan/GraphicsContext.h>
 #include <hgl/scene/module/BufferManager.h>
 #include <hgl/scene/module/ShaderProgramManager.h>
-#include <hgl/mtl/ShaderLibrarySource.h>
+#include <hgl/scene/assets/ShaderLibrarySource.h>
 #include <hgl/scene/render/CardShadowExclusionContract.h>
 #include <hgl/render/vulkan/Device.h>
 #include <hgl/render/vulkan/CommandBuffer.h>
@@ -138,7 +138,7 @@ int main()
         static_cast<VkDeviceSize>(kPixels) * sizeof(LayersGpu),
         BufferAllocPolicy::CPUVisible);
     ok = input && output;
-    const AnsiString glsl = ::hgl::mtl::LoadShaderLibrarySourceText("compute/card_shadow_layers_probe.glsl");
+    const AnsiString glsl = ::hgl::scene::assets::LoadShaderLibrarySourceText("compute/card_shadow_layers_probe.glsl");
     ComputePipeline *pipeline = (ok && !glsl.IsEmpty())
         ? gc->GetMaterialManager()->CreateComputePipeline(
               "CardShadowLayersProbe.TwoLayer",

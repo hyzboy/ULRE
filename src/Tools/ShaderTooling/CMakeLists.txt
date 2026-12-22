@@ -76,7 +76,7 @@ target_link_libraries(ShaderResourceSchemaRegressionGate
             CMMath
             CMCoreType)
 # SPVParseFlat.h / ShaderReflectionData.h 路径经 ULRE.ShaderCompiler PUBLIC 接口传播。
-# ShaderLibrary 改为包内访问后经 hgl::render::*（AssetSourceMount，位于 ULRE.Scene.Assets/ULRE.Debug）。
+# ShaderLibrary 文本与物理根经 hgl::scene::assets::ShaderLibrarySource（ULRE.Scene.Assets）访问。
 
 SetupToolTarget(ShaderResourceSchemaRegressionGate)
 
