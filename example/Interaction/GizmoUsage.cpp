@@ -128,9 +128,11 @@ private:
              || !ecs_context->Spatial().IsEntityVisible(entity->GetEntityID()))
                 return;
             const auto *material = ecs_context->RenderData().GetMaterialData(entity->GetEntityID());
-            if (material && material->HasDataResource()
-             && !gizmo_rows.Contains(material->data_resource.data_index))
-                gizmo_rows.Add(material->data_resource.data_index);
+            const auto *binding = material ? material->GetDataResourceBinding() : nullptr;
+            if (material && material->HasDataResource() && binding
+             && binding->data_index != uint32_t(-1)
+             && !gizmo_rows.Contains(binding->data_index))
+                gizmo_rows.Add(binding->data_index);
         });
 
         auto cull = ecs_context->GetSystem<hgl::ecs::GPUCullSystem>();
