@@ -11,7 +11,7 @@ ulre_example_project(ChessboardStress
     SOURCES 01_ChessboardStress.cpp
 
     LIBS ULRE.Work ULRE.ECS.Render.Vulkan ULRE.ECS.Render ULRE.World.Core ULRE.World.Physics ULRE.ECS.Core ULRE.Render.Vulkan ULRE.Scene.Vulkan ULRE.Scene.Core ULRE.ShaderMaterialData ULRE.InlineGeometry CMCore CMHash ${HGL_MATH_LIB}
-    CAPABILITIES SHADER_PROGRAM_BUILD)
+    CAPABILITIES SHADER_PROGRAM_BUILD JOLT)
 ulre_example_project(MultiframeSubmissionBench
     SOURCES MultiframeSubmissionBench.cpp
     LIBS ULRE.Work ULRE.WorldAssembly ULRE.ECS.Render.Vulkan ULRE.Render.Vulkan ULRE.Scene.Vulkan CMCore ${HGL_MATH_LIB}

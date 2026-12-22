@@ -165,10 +165,14 @@ add_cm_library(ULRE.ECS.Core "ULRE" ${ECS_INCLUDE_PATH}
 add_cm_library(ULRE.World.Core "ULRE" ${ECS_INCLUDE_PATH}
     ${WORLD_CORE_SOURCES_ABS} ${WORLD_CORE_HEADERS_ABS})
 
-# World.Physics：物理刚体与模拟适配，依赖 World.Core 但不向 Core/Render 暴露具体后端。
-find_package(Jolt CONFIG REQUIRED)
-add_cm_library(ULRE.World.Physics "ULRE" ${ECS_INCLUDE_PATH}
-    ${WORLD_PHYSICS_SOURCES_ABS} ${WORLD_PHYSICS_HEADERS_ABS})
+# World.Physics：可选物理刚体与模拟适配，依赖 World.Core 但不向 Core/Render 暴露具体后端。
+if(ULRE_ENABLE_JOLT)
+    find_package(Jolt CONFIG REQUIRED)
+    add_cm_library(ULRE.World.Physics "ULRE" ${ECS_INCLUDE_PATH}
+        ${WORLD_PHYSICS_SOURCES_ABS} ${WORLD_PHYSICS_HEADERS_ABS})
+else()
+    message(STATUS "ULRE_ENABLE_JOLT=OFF: skip ULRE.World.Physics, Jolt discovery, physics examples and tests")
+endif()
 
 # Render：ECS 后端无关的渲染准备与描述数据。
 add_cm_library(ULRE.ECS.Render "ULRE" ${ECS_INCLUDE_PATH}
@@ -186,10 +190,12 @@ target_link_libraries(ULRE.World.Core
     PUBLIC
         ULRE.ECS.Core
         ULRE.Render.Contracts)
-target_link_libraries(ULRE.World.Physics
-    PUBLIC
-        ULRE.World.Core
-        Jolt::Jolt)
+if(TARGET ULRE.World.Physics)
+    target_link_libraries(ULRE.World.Physics
+        PUBLIC
+            ULRE.World.Core
+            Jolt::Jolt)
+endif()
 # Render 的图形集成依赖显式声明：ECS 不再是「靠根目标平铺链接才编得过」的库。
 target_link_libraries(ULRE.ECS.Render
     PUBLIC
@@ -219,7 +225,9 @@ target_link_libraries(ULRE.ECS.Render.Vulkan
 if(ULRE_ECS_DEBUG_API)
     target_compile_definitions(ULRE.ECS.Core           PUBLIC ULRE_ECS_DEBUG_API=1)
     target_compile_definitions(ULRE.World.Core         PUBLIC ULRE_ECS_DEBUG_API=1)
-    target_compile_definitions(ULRE.World.Physics      PUBLIC ULRE_ECS_DEBUG_API=1)
+    if(TARGET ULRE.World.Physics)
+        target_compile_definitions(ULRE.World.Physics   PUBLIC ULRE_ECS_DEBUG_API=1)
+    endif()
     target_compile_definitions(ULRE.ECS.Render         PUBLIC ULRE_ECS_DEBUG_API=1)
     target_compile_definitions(ULRE.ECS.Render.Vulkan  PUBLIC ULRE_ECS_DEBUG_API=1)
 endif()
@@ -544,9 +552,11 @@ add_executable(TestECSCoreBoundary tests/TestECSCoreBoundary.cpp)
 target_link_libraries(TestECSCoreBoundary PRIVATE ULRE.ECS.Core)
 set_target_properties(TestECSCoreBoundary PROPERTIES FOLDER "ULRE/Tests/ECS")
 
-add_executable(TestHeadlessGameplayWorld tests/TestHeadlessGameplayWorld.cpp)
-target_link_libraries(TestHeadlessGameplayWorld PRIVATE ULRE.World.Physics)
-set_target_properties(TestHeadlessGameplayWorld PROPERTIES FOLDER "ULRE/Tests/ECS")
+if(ULRE_ENABLE_JOLT)
+    add_executable(TestHeadlessGameplayWorld tests/TestHeadlessGameplayWorld.cpp)
+    target_link_libraries(TestHeadlessGameplayWorld PRIVATE ULRE.World.Physics)
+    set_target_properties(TestHeadlessGameplayWorld PROPERTIES FOLDER "ULRE/Tests/ECS")
+endif()
 
 add_executable(TestHeadlessWorldTransforms tests/TestHeadlessWorldTransforms.cpp)
 target_link_libraries(TestHeadlessWorldTransforms PRIVATE ULRE.World.Core)
@@ -555,9 +565,11 @@ set_target_properties(TestHeadlessWorldTransforms PROPERTIES FOLDER "ULRE/Tests/
 add_test(NAME TestECSCoreBoundary COMMAND TestECSCoreBoundary
     WORKING_DIRECTORY ${ULRE_RUNTIME_PATH})
 set_tests_properties(TestECSCoreBoundary PROPERTIES LABELS "ecs;architecture" TIMEOUT 30)
-add_test(NAME TestHeadlessGameplayWorld COMMAND TestHeadlessGameplayWorld
-    WORKING_DIRECTORY ${ULRE_RUNTIME_PATH})
-set_tests_properties(TestHeadlessGameplayWorld PROPERTIES LABELS "ecs;physics" TIMEOUT 30)
+if(ULRE_ENABLE_JOLT)
+    add_test(NAME TestHeadlessGameplayWorld COMMAND TestHeadlessGameplayWorld
+        WORKING_DIRECTORY ${ULRE_RUNTIME_PATH})
+    set_tests_properties(TestHeadlessGameplayWorld PROPERTIES LABELS "ecs;physics" TIMEOUT 30)
+endif()
 add_test(NAME TestHeadlessWorldTransforms COMMAND TestHeadlessWorldTransforms
     WORKING_DIRECTORY ${ULRE_RUNTIME_PATH})
 set_tests_properties(TestHeadlessWorldTransforms PROPERTIES LABELS "ecs;world" TIMEOUT 30)
@@ -1178,14 +1190,16 @@ add_ecs_test(TestGPUModelStress tests/TestGPUModelStress.cpp)
 # Stage 1 多材质模型模板（Step 1.4）：材质表生命周期、载体项与源码契约
 add_ecs_test(TestMultiMaterialModelTemplate tests/TestMultiMaterialModelTemplate.cpp)
 
-# JoltPhysics 物理引擎对接与 ModelCollisionProxyComponent 集成测试
-add_ecs_test(TestJoltPhysicsIntegration tests/TestJoltPhysicsIntegration.cpp
-    LIBS Jolt::Jolt)
+if(ULRE_ENABLE_JOLT)
+    # JoltPhysics 物理引擎对接与 ModelCollisionProxyComponent 集成测试
+    add_ecs_test(TestJoltPhysicsIntegration tests/TestJoltPhysicsIntegration.cpp
+        LIBS Jolt::Jolt)
 
-# 范例 1~4 场景层（PhysicsScenarios）的无头数值验证：堆叠/斜坡滑滚/运动学平台/射线与传感器
-add_ecs_test(TestPhysicsScenarios tests/TestPhysicsScenarios.cpp
-    EXTRA_SOURCES tests/PhysicsScenarios.cpp
-    LIBS Jolt::Jolt)
+    # 范例 1~4 场景层（PhysicsScenarios）的无头数值验证：堆叠/斜坡滑滚/运动学平台/射线与传感器
+    add_ecs_test(TestPhysicsScenarios tests/TestPhysicsScenarios.cpp
+        EXTRA_SOURCES tests/PhysicsScenarios.cpp
+        LIBS Jolt::Jolt)
+endif()
 
 if(BUILD_TESTING)
     add_test(
@@ -3554,21 +3568,23 @@ if(BUILD_TESTING)
         TestMultiMaterialModelTemplate
         PROPERTIES LABELS "ecs;gpu-model" TIMEOUT 60)
 
-    add_test(
-        NAME TestJoltPhysicsIntegration
-        COMMAND TestJoltPhysicsIntegration
-        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-    set_tests_properties(
-        TestJoltPhysicsIntegration
-        PROPERTIES LABELS "ecs;physics;jolt" TIMEOUT 60)
+    if(ULRE_ENABLE_JOLT)
+        add_test(
+            NAME TestJoltPhysicsIntegration
+            COMMAND TestJoltPhysicsIntegration
+            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+        set_tests_properties(
+            TestJoltPhysicsIntegration
+            PROPERTIES LABELS "ecs;physics;jolt" TIMEOUT 60)
 
-    add_test(
-        NAME TestPhysicsScenarios
-        COMMAND TestPhysicsScenarios
-        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-    set_tests_properties(
-        TestPhysicsScenarios
-        PROPERTIES LABELS "ecs;physics;jolt" TIMEOUT 120)
+        add_test(
+            NAME TestPhysicsScenarios
+            COMMAND TestPhysicsScenarios
+            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+        set_tests_properties(
+            TestPhysicsScenarios
+            PROPERTIES LABELS "ecs;physics;jolt" TIMEOUT 120)
+    endif()
 
     # 追加在末尾：不改动既有用例的 ctest 编号（历史证据里引用过具体编号）。
     add_test(

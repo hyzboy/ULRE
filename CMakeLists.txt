@@ -110,6 +110,26 @@ option(ULRE_WIN32_FREETYPE "Use FreeType instead of Win32 GDI for bitmap fonts o
 option(ULRE_ENABLE_DEBUG_BRIDGE "Build DebugBridge, GPU snapshots, and render diagnostics" ON)
 option(ULRE_ENABLE_PROFILING "Build CPU/GPU profiling and the Prof overlay" ON)
 option(ULRE_ENABLE_DEBUG_VIEW "Build the DebugView offscreen debug rendering feature (all view modes)" ON)
+option(ULRE_ENABLE_JOLT "Build optional Jolt physics module and physics-dependent targets" ON)
+option(ULRE_REQUIRE_JOLT "Fail configuration unless Jolt physics is enabled and resolvable" OFF)
+
+if(ULRE_ENABLE_JOLT)
+    set(ULRE_PHYSICS_TARGET ULRE.World.Physics)
+else()
+    set(ULRE_PHYSICS_TARGET "")
+endif()
+
+function(ulre_require_jolt consumer)
+    if(NOT ULRE_ENABLE_JOLT)
+        message(FATAL_ERROR
+            "Target '${consumer}' explicitly requires Jolt physics, but ULRE_ENABLE_JOLT=OFF. "
+            "Enable physics with -DULRE_ENABLE_JOLT=ON or remove the physical dependency.")
+    endif()
+    if(NOT TARGET ULRE.World.Physics)
+        message(FATAL_ERROR
+            "Target '${consumer}' requires ULRE.World.Physics, but the Jolt package could not be resolved.")
+    endif()
+endfunction()
 
 if(ULRE_ENABLE_DEBUG_BRIDGE)
     add_compile_definitions(ULRE_ENABLE_DEBUG_BRIDGE=1)
@@ -148,7 +168,7 @@ SET(ULRE_RUNTIME
             ULRE.Work
             ULRE.ECS.Core
             ULRE.World.Core
-            ULRE.World.Physics
+            ${ULRE_PHYSICS_TARGET}
             ULRE.ECS.Render
             ULRE.ECS.Render.Vulkan
             ULRE.Render.Vulkan
@@ -237,6 +257,10 @@ if(ULRE_ENABLE_DEBUG_BRIDGE)
 endif()
 
 add_subdirectory(src)
+
+if(ULRE_REQUIRE_JOLT)
+    ulre_require_jolt("ULRE_REQUIRE_JOLT")
+endif()
 
 # ── toml11：主仓仍有 4 个 TU 自己读写 toml（TOML 文本层，不经 `CMAssetsManage`）──
 #

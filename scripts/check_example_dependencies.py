@@ -8,7 +8,7 @@ import re
 import sys
 from pathlib import Path
 
-SUPPORTED_CAPABILITIES = {"SHADER_PROGRAM_BUILD", "DEBUG_BRIDGE", "DEBUG_VIEW", "PROFILING"}
+SUPPORTED_CAPABILITIES = {"SHADER_PROGRAM_BUILD", "DEBUG_BRIDGE", "DEBUG_VIEW", "PROFILING", "JOLT"}
 FORBIDDEN_LIBS = re.compile(r"^(ULRE::(Runtime|Engine)|ULRE_(Runtime|Engine)|ULRE\.(Runtime|Engine))$")
 PROJECT_CALL = re.compile(r"ulre_example_project\s*\(([^)]*)\)", re.S)
 
@@ -79,6 +79,11 @@ def check_repo(repo: Path) -> list[str]:
                     errors.append(
                         f"{cmake_file.relative_to(repo)} ({name}): links ULRE.ShaderProgramBuild without "
                         "SHADER_PROGRAM_BUILD capability"
+                    )
+                if lib == "ULRE.World.Physics" and "JOLT" not in sections["CAPABILITIES"]:
+                    errors.append(
+                        f"{cmake_file.relative_to(repo)} ({name}): links ULRE.World.Physics without "
+                        "JOLT capability"
                     )
             for cap in sections["CAPABILITIES"]:
                 if cap not in SUPPORTED_CAPABILITIES:
