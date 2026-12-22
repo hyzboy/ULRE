@@ -53,6 +53,18 @@ namespace
 {
     constexpr float PartX(uint32_t part) { return (float(part) - 1.0f) * 0.85f; }
     constexpr float ModelX(uint32_t model) { return (float(model) - 1.0f) * 3.2f; }
+
+    struct GMMResult
+    {
+        bool selfcheck = false;
+        bool failed = false;
+        bool render_complete = false;
+        bool retirement_verified = false;
+        uint32_t fail_phase = 0;
+        uint32_t fail_frame = 0;
+    };
+
+    GMMResult gmm_result;
 }
 
 class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
@@ -100,7 +112,6 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
     bool selfcheck = false;
     bool sample_done = false;
     bool sample_ok = false;
-    bool finished = false;
     bool core_only = false;
     bool reverse_creation = false;
     uint64_t placeholder_hash = 0;
@@ -126,9 +137,19 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
         return slot && slot->valid ? slot->row : INVALID_MATERIAL_RUNTIME_ROW_ID;
     }
 
+    void LatchFailure(const char *reason)
+    {
+        if (gmm_result.failed)
+            return;
+        gmm_result.failed = true;
+        gmm_result.fail_phase = phase;
+        gmm_result.fail_frame = frame;
+        GLogError(u8"[GMM] FAIL phase=%u frame=%u: %s", phase, frame, reason);
+    }
+
     void Fail(const char *reason)
     {
-        GLogError(u8"[GMM] FAIL phase=%u frame=%u: %s", phase, frame, reason);
+        LatchFailure(reason);
         hgl::app::RequestAppExit(1);
     }
 
@@ -157,13 +178,19 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
         ModelTemplateBuildStatus status;
         const uint32_t built = BuildMultiMaterialModelTemplate(registry, world, parts, 3u, &status);
         if (status == ModelTemplateBuildStatus::Failed)
+        {
             Fail("template build failed");
+            return false;
+        }
         if (!built)
             return false;
         template_id = built;
         const auto *binding = world->RenderData().TemplateMaterials()->FindBinding(template_id);
         if (!binding || binding->groups.GetCount() != 2)
+        {
             Fail("expected two real shading groups");
+            return false;
+        }
         for (uint32_t n = 0; n < 3; ++n)
         {
             const uint32_t i = reverse_creation ? 2u - n : n;
@@ -174,23 +201,34 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
             models[i]->AddComponent<GPUModelRefComponent>()->SetTemplateBinding(template_id);
             models[i]->AddComponent<ShadowProxy>();
             if (models[i]->GetComponent<hgl::ecs::GeometryData>())
+            {
                 Fail("model must not have representative GeometryData");
+                return false;
+            }
         }
         for (auto *seed : lit_seeds)
             world->Spatial().SetEntityVisible(seed->GetEntityID(), false);
         if (phase == 0u && selfcheck && !core_only)
         {
             ReplaceWithLit(0u);
+            if (gmm_result.failed)
+                return false;
             models[2]->GetComponent<GPUModelRefComponent>()->SetTemplateBinding(template_id);
             const auto *row = world->RenderData().RuntimeMaterials()->Get(EntityRow(lit_seeds[0]));
             placeholder_hash = row->material_texture_configuration_hash;
             if (const TextureAsset *rec0 = BorrowRecipeTexture(lit_recipes[0], 0))
             {
                 if (rec0->IsReady())
+                {
                     Fail("streaming fixture must start with an unresolved texture");
+                    return false;
+                }
             }
             else
+            {
                 Fail("streaming fixture recipe texture handle is invalid");
+                return false;
+            }
             GLogInfo(u8"[GMM] TEXTURE placeholder template=%u row=%u", lit_templates[0], EntityRow(lit_seeds[0]));
         }
         return true;
@@ -198,6 +236,8 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
 
     void ReplaceWithLit(uint32_t index)
     {
+        if (gmm_result.failed)
+            return;
         if (lit_templates[index])
         {
             models[2]->GetComponent<GPUModelRefComponent>()->SetTemplateBinding(lit_templates[index]);
@@ -214,7 +254,10 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
         ModelTemplateBuildStatus status;
         const auto built = BuildMultiMaterialModelTemplate(registry, world, replacement, 3u, &status);
         if (!built || status != ModelTemplateBuildStatus::Ready)
+        {
             Fail("ready replacement did not publish");
+            return;
+        }
         lit_templates[index] = built;
         models[2]->GetComponent<GPUModelRefComponent>()->SetTemplateBinding(built);
         world->MarkTopologyChanged(TopologyChange::ModelTemplate);
@@ -222,6 +265,8 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
 
     void CheckPendingReplacement()
     {
+        if (gmm_result.failed)
+            return;
         auto *templates = registry->GetPool(::hgl::scene::GlobalSSBOType::ModelTemplatePool);
         auto *part_pool = registry->GetPool(::hgl::scene::GlobalSSBOType::ModelPartPool);
         const auto template_count = templates->GetActiveCount();
@@ -233,19 +278,27 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
         ModelTemplateBuildStatus status;
         if (BuildMultiMaterialModelTemplate(registry, world, replacement, 3u, &status)
          || status != ModelTemplateBuildStatus::Pending)
+        {
             Fail("missing geometry must wait without publishing");
+            return;
+        }
         replacement[1] = parts[1];
         replacement[1].material.runtime_row = INVALID_MATERIAL_RUNTIME_ROW_ID;
         if (BuildMultiMaterialModelTemplate(registry, world, replacement, 3u, &status)
          || status != ModelTemplateBuildStatus::Pending
          || templates->GetActiveCount() != template_count || part_pool->GetActiveCount() != part_count
          || models[2]->GetComponent<GPUModelRefComponent>()->GetTemplateID() != old_id)
+        {
             Fail("pending replacement allocated rows or changed the visible template");
+            return;
+        }
         GLogInfo(u8"[GMM] Pending replacements preserved template=%u and pool counts", old_id);
     }
 
     void CheckFailedPublication()
     {
+        if (gmm_result.failed)
+            return;
         auto *templates = registry->GetPool(::hgl::scene::GlobalSSBOType::ModelTemplatePool);
         auto *part_pool = registry->GetPool(::hgl::scene::GlobalSSBOType::ModelPartPool);
         const auto template_count = templates->GetActiveCount();
@@ -255,28 +308,46 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
         if (DestroyMultiMaterialModelTemplate(registry, world, template_id)
          || templates->IsPendingRelease(template_id)
          || world->RenderData().TemplateMaterials()->FindBinding(template_id) != binding)
+        {
             Fail("destroying a live shared template must be rejected");
+            return;
+        }
 
         ValueArray<uint32_t> held;
         const auto available = part_pool->GetRowCapacity() - part_count;
+        bool fixture_ready = true;
         for (uint32_t i = 0; i < available; ++i)
         {
             const auto row = part_pool->Acquire();
             if (row == ActiveRowPool::InvalidRowID)
+            {
                 Fail("could not prepare allocation rollback fixture");
+                fixture_ready = false;
+                break;
+            }
             held.Add(row);
         }
-        ModelTemplateBuildStatus status;
-        const auto failed = BuildMultiMaterialModelTemplate(registry, world, parts, 3u, &status);
+        uint32_t failed = 0u;
+        ModelTemplateBuildStatus status = ModelTemplateBuildStatus::Pending;
+        if (fixture_ready)
+            failed = BuildMultiMaterialModelTemplate(registry, world, parts, 3u, &status);
+        bool all_released = true;
         for (const auto row : held)
             if (!part_pool->Release(row))
-                Fail("could not release allocation rollback fixture");
+                all_released = false;
+        if (!all_released)
+            Fail("could not release allocation rollback fixture");
+        if (gmm_result.failed)
+            return;
         if (failed || status != ModelTemplateBuildStatus::Failed
          || templates->GetActiveCount() != template_count || part_pool->GetActiveCount() != part_count
          || world->RenderData().RuntimeMaterials()->GetRefCount(SeedRow(0)) != refs
          || world->RenderData().TemplateMaterials()->FindBinding(template_id) != binding
          || models[2]->GetComponent<GPUModelRefComponent>()->GetTemplateID() != template_id)
+        {
             Fail("allocation failure changed live template, references or pool counts");
+            return;
+        }
         GLogInfo(u8"[GMM] ROLLBACK live destroy rejected; exhausted part pool preserved published template");
     }
 
@@ -288,14 +359,25 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
             ::hgl::scene::GlobalSSBOType::ModelPartPool, source->part_offset) : nullptr;
         const auto *lit_row = world->RenderData().RuntimeMaterials()->Get(EntityRow(lit_seeds[0]));
         if (!source || !source_part || !lit_row || !lit_row->material_texture_configuration.IsValid())
+        {
             Fail("legacy material fixture source unavailable");
+            return;
+        }
 
         ssbo::ModelTemplateRow model = *source;
         ssbo::ModelPartRow part = *source_part;
         legacy_template_id = registry->Acquire(::hgl::scene::GlobalSSBOType::ModelTemplatePool);
         legacy_part_id = registry->Acquire(::hgl::scene::GlobalSSBOType::ModelPartPool);
         if (legacy_template_id == ActiveRowPool::InvalidRowID || legacy_part_id == ActiveRowPool::InvalidRowID)
+        {
+            if (legacy_template_id != ActiveRowPool::InvalidRowID)
+                registry->ReleaseID(::hgl::scene::GlobalSSBOType::ModelTemplatePool, legacy_template_id);
+            if (legacy_part_id != ActiveRowPool::InvalidRowID)
+                registry->ReleaseID(::hgl::scene::GlobalSSBOType::ModelPartPool, legacy_part_id);
+            legacy_template_id = legacy_part_id = 0u;
             Fail("legacy material fixture allocation failed");
+            return;
+        }
         model.part_offset = legacy_part_id;
         model.part_count = 1u;
         model.part_bucket_count = 1u;
@@ -309,25 +391,40 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
         part.part_flags |= ssbo::kModelPartFlagHasMaterial;
         if (!registry->Write(::hgl::scene::GlobalSSBOType::ModelPartPool, legacy_part_id, part)
          || !registry->Write(::hgl::scene::GlobalSSBOType::ModelTemplatePool, legacy_template_id, model))
+        {
             Fail("legacy material fixture publication failed");
+            return;
+        }
         probe->GetComponent<GPUModelRefComponent>()->SetTemplateBinding(legacy_template_id);
     }
 
     void RemoveLegacyPartMaterialFixture()
     {
+        if (gmm_result.failed)
+            return;
         probe->GetComponent<GPUModelRefComponent>()->SetTemplateBinding(0u);
         if (!GetDevice()->WaitIdle()
          || !world->RenderData().TemplateMaterials()->UnregisterBinding(legacy_template_id)
          || !registry->ReleaseID(::hgl::scene::GlobalSSBOType::ModelTemplatePool, legacy_template_id)
          || !registry->ReleaseID(::hgl::scene::GlobalSSBOType::ModelPartPool, legacy_part_id))
+        {
             Fail("legacy material fixture cleanup failed");
+            return;
+        }
         legacy_template_id = legacy_part_id = legacy_texture_id = 0u;
     }
 
     void RetireInstances()
     {
+        if (gmm_result.failed)
+            return;
         const auto *row = registry->GetTypedRow<ssbo::ModelTemplateRow>(
             ::hgl::scene::GlobalSSBOType::ModelTemplatePool, template_id);
+        if (!row)
+        {
+            Fail("template retirement source row unavailable");
+            return;
+        }
         retired_id = template_id;
         retired_first = row->part_offset;
         for (auto *&model : models)
@@ -338,13 +435,18 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
         if (!DestroyMultiMaterialModelTemplate(registry, world, template_id)
          || world->RenderData().TemplateMaterials()->FindBinding(template_id)
          || !registry->GetPool(::hgl::scene::GlobalSSBOType::ModelTemplatePool)->IsPendingRelease(template_id))
+        {
             Fail("template retirement did not detach and defer GPU rows");
+            return;
+        }
         template_id = 0u;
         lifecycle_frames = 0u;
     }
 
     void BeginLifecycle()
     {
+        if (gmm_result.failed)
+            return;
         world->RenderData().TemplateMaterials()->CollectRetiredTemplates();
         auto *pool = registry->GetPool(::hgl::scene::GlobalSSBOType::ModelTemplatePool);
         const auto a = pool->Acquire();
@@ -358,7 +460,10 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
          || pool->IsActive(a) || !pool->IsActive(b)
          || pool->CollectRecyclable(1u, nullptr, &lifecycle_cycles) != 1u
          || pool->IsActive(b))
+        {
             Fail("retirement completion epochs or owner domains crossed");
+            return;
+        }
         baseline_templates = registry->GetPool(::hgl::scene::GlobalSSBOType::ModelTemplatePool)->GetActiveCount() - 1u;
         baseline_parts = registry->GetPool(::hgl::scene::GlobalSSBOType::ModelPartPool)->GetActiveCount() - 3u;
         for (uint32_t i = 0; i < 3; ++i)
@@ -369,6 +474,8 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
 
     void RunLifecycle()
     {
+        if (gmm_result.failed)
+            return;
         auto *table = world->RenderData().TemplateMaterials();
         table->CollectRetiredTemplates();
         if (template_id)
@@ -382,33 +489,55 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
         if (templates->IsActive(retired_id))
             return;
         if (templates->GetActiveCount() != baseline_templates || part_pool->GetActiveCount() != baseline_parts)
+        {
             Fail("template/part active counts did not return to their baseline");
+            return;
+        }
         for (uint32_t i = 0; i < 3; ++i)
             if (world->RenderData().RuntimeMaterials()->GetRefCount(SeedRow(i)) != baseline_refs[i])
+            {
                 Fail("shared runtime material references leaked");
+                return;
+            }
         GLogInfo(u8"[GMM] LIFETIME cycle=%u templates=%u parts=%u refs=%u,%u,%u",
                  lifecycle_cycles, baseline_templates, baseline_parts,
                  baseline_refs[0], baseline_refs[1], baseline_refs[2]);
         if (++lifecycle_cycles < 4u)
         {
             if (!Publish())
-                Fail("retired template could not be rebuilt");
+            {
+                if (!gmm_result.failed)
+                    Fail("retired template could not be rebuilt");
+                return;
+            }
+            if (gmm_result.failed)
+                return;
             const auto *row = registry->GetTypedRow<ssbo::ModelTemplateRow>(
                 ::hgl::scene::GlobalSSBOType::ModelTemplatePool, template_id);
             if (row->part_offset != retired_first)
+            {
                 Fail("contiguous part rows were not reused after retirement");
+                return;
+            }
             return;
         }
         auto collect = world->GetSystem<RenderCollectSystem>();
         const auto hits = collect ? collect->GetCollectCacheHits() : 0u;
         if (world->Runner().GetMainFrameTopology().IsCollectCacheEnabled() && !hits)
+        {
             Fail("cache enabled but never replayed");
+            return;
+        }
         GLogInfo(u8"[GMM] CACHE hits=%llu", static_cast<unsigned long long>(hits));
         world->Shutdown();
         if (templates->GetActiveCount() != templates->GetReservedRowCount()
          || part_pool->GetActiveCount() != part_pool->GetReservedRowCount())
+        {
             Fail("world shutdown leaked owned GPU templates or parts");
-        finished = true;
+            return;
+        }
+        gmm_result.retirement_verified = true;
+        gmm_result.render_complete = true;
         GLogInfo(u8"[GMM] PASS stages, pending publication, routes, cache replay and GPU retirement");
         hgl::app::RequestAppExit(0);
     }
@@ -717,21 +846,32 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
 
     void Advance()
     {
+        if (gmm_result.failed)
+            return;
         if (!sample_ok)
+        {
             Fail("GPU data or per-part pixel validation failed");
+            return;
+        }
         ++phase_samples;
         if (phase == 0u && phase_samples == 1u && world->Runner().GetMainFrameTopology().IsCollectCacheEnabled())
         {
             const auto &snapshot = world->Runner().GetMainFrameTopology().Snapshot();
             const auto *items = snapshot.GetItems();
             if (!snapshot.IsReady() || snapshot.GetItemCount() < 2 || !items)
+            {
                 Fail("cache fallback fixture requires a complete snapshot");
+                return;
+            }
             const auto &last = items[snapshot.GetItemCount() - 1];
             EntityID id;
             id.index = last.entity_index;
             id.generation = last.entity_generation;
             if (!world->GetEntity(id))
+            {
                 Fail("cache fallback fixture entity unavailable");
+                return;
+            }
             fallback_count_before = world->GetSystem<RenderCollectSystem>()->GetCollectCacheFallbacks();
             world->RenderData().GetMaterialRuntimePipelineTable().Clear(id);
             fallback_fixture = true;
@@ -744,12 +884,18 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
             const auto *row1 = registry->GetTypedRow<ssbo::EmissiveSurfaceRow>(
                 data[1].ssbo_type, data[1].data_index);
             if (!row2 || !row1)
+            {
                 Fail("material content rows unavailable");
+                return;
+            }
             original_row2 = *row2;
             row_update_revision = world->Runner().GetMainFrameTopology().Ledger().GetTopologyRevision(TopologyChange::EntityStructure);
             row_update_cache_hits = world->GetSystem<RenderCollectSystem>()->GetCollectCacheHits();
             if (!registry->Write(data[2].ssbo_type, data[2].data_index, *row1))
+            {
                 Fail("material row content update failed");
+                return;
+            }
             warmup = 2u;
         }
         if (phase_samples < 3u)
@@ -769,14 +915,23 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
             MaterialData::MaterialDataAuthoringResource row;
             row = data[2];
             if (!world->RenderData().GetOrCreateMaterialData(probe)->SetDataResource(row))
+            {
                 Fail("material row switch rejected");
+                return;
+            }
         }
         if (phase == 3)
         {
             if (!registry->Write(data[2].ssbo_type, data[2].data_index, original_row2))
+            {
                 Fail("material row content restoration failed");
+                return;
+            }
             if (!world->RenderData().GetOrCreateMaterialData(probe)->SetDataResource(data[0]))
+            {
                 Fail("material row restoration rejected");
+                return;
+            }
             c->HidePart(1u);
         }
         if (phase == 4)
@@ -788,7 +943,10 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
             auto *probe_material = world->RenderData().GetOrCreateMaterialData(probe);
             probe_material->SetRecipe(recipes[2]);
             if (!probe_material->SetDataResource(data[2]))
+            {
                 Fail("probe recipe material row switch rejected");
+                return;
+            }
         }
         if (phase == 6) world->GetOrCreateGeometryData(probe)->SetPrimitiveAsset(&sphere_asset);
         if (phase == 7)
@@ -796,13 +954,20 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
             auto *probe_material = world->RenderData().GetOrCreateMaterialData(probe);
             probe_material->ClearRecipeOverride();
             if (!probe_material->SetDataResource(data[0]))
+            {
                 Fail("probe asset material row restoration rejected");
+                return;
+            }
             world->GetOrCreateGeometryData(probe)->SetPrimitiveAsset(&assets[0]);
         }
         if (phase == 8)
         {
             CheckPendingReplacement();
+            if (gmm_result.failed)
+                return;
             CheckFailedPublication();
+            if (gmm_result.failed)
+                return;
             if (core_only) { BeginLifecycle(); return; }
             for (auto &recipe : lit_recipes)
                 if (TextureAsset *texture = BorrowRecipeTexture(recipe, 0))
@@ -811,17 +976,41 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
             streaming->SetEnabled(true);
             streaming->Update(0.0f);
             if (!mipmap_variants[0]->IsAsyncRequested())
+            {
                 Fail("mipmap race request was not submitted");
+                return;
+            }
             mipmap_raced_sync = GetManager<TextureManager>()->LoadTexture2D(
                 mipmap_variants[0]->GetFilename(), false);
-            if (!mipmap_raced_sync) Fail("mipmap race sync load failed");
+            if (!mipmap_raced_sync)
+            {
+                Fail("mipmap race sync load failed");
+                return;
+            }
         }
-        if (phase == 9) { ReplaceWithLit(0u); world->Spatial().SetEntityVisible(ground->GetEntityID(), true); }
+        if (phase == 9)
+        {
+            ReplaceWithLit(0u);
+            if (gmm_result.failed)
+                return;
+            world->Spatial().SetEntityVisible(ground->GetEntityID(), true);
+        }
         if (phase == 10 && !world->GetSystem<EnvironmentSystem>()->SetAmbientProvider("ambient_light_none"))
+        {
             Fail("ambient provider switch rejected");
+            return;
+        }
         if (phase == 11 && !world->GetSystem<EnvironmentSystem>()->SetAmbientProvider("ambient_light_sh"))
+        {
             Fail("ambient provider restoration rejected");
-        if (phase == 12) ReplaceWithLit(1u);
+            return;
+        }
+        if (phase == 12)
+        {
+            ReplaceWithLit(1u);
+            if (gmm_result.failed)
+                return;
+        }
         if (phase == 13)
         {
             c->SetTemplateBinding(template_id);
@@ -829,24 +1018,39 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
             for (auto &id : lit_templates)
             {
                 if (!DestroyMultiMaterialModelTemplate(registry, world, id))
+                {
                     Fail("replacement template retirement rejected");
+                    return;
+                }
                 id = 0u;
             }
             InstallLegacyPartMaterialFixture();
+            if (gmm_result.failed)
+                return;
             line_probe = CreatePrimitive("LineTopologyProbe", {4.0f, 0.0f, 2.2f}, &line_asset);
             if (!line_probe)
+            {
                 Fail("line topology fixture creation failed");
+                return;
+            }
             MaterialData::MaterialDataAuthoringResource line_data;
             line_data = data[2];
             if (!world->RenderData().GetOrCreateMaterialData(line_probe)->SetDataResource(line_data))
+            {
                 Fail("line topology fixture material rejected");
+                return;
+            }
         }
         if (phase == 14)
         {
             world->DestroyEntity(line_probe->GetEntityID());
             line_probe = nullptr;
             RemoveLegacyPartMaterialFixture();
+            if (gmm_result.failed)
+                return;
             ReplaceWithLit(0u);
+            if (gmm_result.failed)
+                return;
             world->Spatial().SetEntityVisible(ground->GetEntityID(), true);
         }
         if (phase == 15) models[2]->GetComponent<ShadowProxy>()->SetCastShadow(false);
@@ -855,9 +1059,14 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
         {
             c->SetTemplateBinding(template_id);
             if (!DestroyMultiMaterialModelTemplate(registry, world, lit_templates[0]))
+            {
                 Fail("shadow template retirement rejected");
+                return;
+            }
             world->Spatial().SetEntityVisible(ground->GetEntityID(), false);
             BeginLifecycle();
+            if (gmm_result.failed)
+                return;
         }
     }
 
@@ -867,6 +1076,7 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
         registry = GetManager<GlobalSSBOBufferRegistry>();
         if (!world || !registry) return false;
         selfcheck = getenv("GMM_SELFCHECK") != nullptr;
+        gmm_result.selfcheck = selfcheck;
         reverse_creation = getenv("GMM_REVERSE_CREATE") != nullptr;
         if (const char *value = getenv("GMM_CASE"))
         {
@@ -923,13 +1133,19 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
             if (!face || !cube_texture || static_cast<Texture *>(face) == cube_texture
                 || textures->LoadTexture2D(cube_path) != face
                 || textures->LoadTextureCube(cube_path) != cube_texture)
+            {
                 Fail("2D and cube texture caches were not isolated");
+                return false;
+            }
             // 业务层已没有「立即销毁一张已缓存纹理」的入口：缓存里的纹理只能走句柄
             // 退休（RetireTextureAsset + 提交凭据）。这里改为校验类别缓存互不串台，
             // 且重复加载稳定命中同一对象。
             if (textures->LoadTextureCube(cube_path) != cube_texture
                 || textures->LoadTexture2D(cube_path) != face)
+            {
                 Fail("texture kind caches were not stable across reloads");
+                return false;
+            }
             GLogInfo(u8"[GMM] TEXTURE kind caches isolated");
         }
 #if ULRE_ENABLE_PROFILING
@@ -1038,38 +1254,84 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
         return true;
     }
 
+    void ClearReadbackHook()
+    {
+        if (!world)
+            return;
+        if (auto *rt = dynamic_cast<SwapchainRenderTarget *>(world->Environment().GetRenderTarget()))
+            rt->SetInFrameReadbackHook({});
+    }
+
     void OnPreTick(double) override
     {
         ++frame;
+        if (gmm_result.failed)
+        {
+            ClearReadbackHook();
+            return;
+        }
         if (sample_done)
         {
             sample_done = false;
             Advance();
+            if (gmm_result.failed)
+            {
+                ClearReadbackHook();
+                return;
+            }
         }
         if (phase >= 17u)
+        {
             RunLifecycle();
+            if (gmm_result.failed)
+            {
+                ClearReadbackHook();
+                return;
+            }
+        }
         else if (!template_id)
         {
             ModelTemplateBuildStatus status;
             const uint32_t pending = BuildMultiMaterialModelTemplate(registry, world, parts, 3u, &status);
             if (pending || status != ModelTemplateBuildStatus::Pending)
+            {
                 Fail("unprepared material must not publish a template");
+                ClearReadbackHook();
+                return;
+            }
             if (SeedRow(0) != INVALID_MATERIAL_RUNTIME_ROW_ID
              && SeedRow(1) != INVALID_MATERIAL_RUNTIME_ROW_ID
              && SeedRow(2) != INVALID_MATERIAL_RUNTIME_ROW_ID
              && EntityRow(lit_seeds[0]) != INVALID_MATERIAL_RUNTIME_ROW_ID
              && EntityRow(lit_seeds[1]) != INVALID_MATERIAL_RUNTIME_ROW_ID)
-                Publish();
+            {
+                if (!Publish() && gmm_result.failed)
+                {
+                    ClearReadbackHook();
+                    return;
+                }
+            }
+        }
+        if (gmm_result.failed)
+        {
+            ClearReadbackHook();
+            return;
         }
         if (frame >= frame_limit)
         {
-            if (selfcheck && !finished) Fail("frame budget exhausted before acceptance completed");
-            hgl::app::RequestAppExit(0);
+            if (selfcheck && !gmm_result.render_complete)
+                Fail("frame budget exhausted before acceptance completed");
+            if (!gmm_result.failed)
+                hgl::app::RequestAppExit(0);
+            else
+                ClearReadbackHook();
         }
     }
 
     void OnTick(double) override
     {
+        if (gmm_result.failed)
+            return;
         if (selfcheck && template_id && phase < 17u)
         {
             if (!core_only && phase >= 9u && !mipmap_checked)
@@ -1087,7 +1349,10 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
                     || textures->FindTextureByFilename(path, true) != generated
                     || textures->LoadTexture2D(path, false) != plain
                     || textures->LoadTexture2D(path, true) != generated)
+                {
                     Fail("mipmap variants were not isolated");
+                    return;
+                }
                 mipmap_checked = true;
                 GLogInfo(u8"[GMM] MIPMAP variants ready");
             }
@@ -1101,7 +1366,11 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
             }
             if (warmup) { --warmup; return; }
             auto *rt = dynamic_cast<SwapchainRenderTarget *>(world->Environment().GetRenderTarget());
-            if (!rt) Fail("self-check requires a swapchain");
+            if (!rt)
+            {
+                Fail("self-check requires a swapchain");
+                return;
+            }
             rt->SetInFrameReadbackHook([this]() { Sample(); });
         }
     }
@@ -1109,6 +1378,14 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
 
 int os_main(int argc, os_char **argv)
 {
-    return RunFramework<GPUModelMultiMaterialApp>(
+    gmm_result = GMMResult{};
+    const int result = RunFramework<GPUModelMultiMaterialApp>(
         OS_TEXT("GPU multi-material model regression"), argc, argv, 1280, 720);
+    if (result != 0)
+        return result;
+    if (gmm_result.failed)
+        return 1;
+    if (gmm_result.selfcheck && (!gmm_result.render_complete || !gmm_result.retirement_verified))
+        return 1;
+    return 0;
 }
