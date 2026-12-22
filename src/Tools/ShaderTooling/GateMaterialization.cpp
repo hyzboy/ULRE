@@ -6,6 +6,7 @@
 #include <hgl/scene/vulkan/assets/MaterialRuntimeBinding.h>
 #include <hgl/scene/vulkan/SamplerPresetMaterializer.h>
 #include <hgl/mtl/MaterialRecipeInherit.h>
+#include <hgl/mtl/VertexNodeConfigResolver.h>
 
 namespace gate
 {
