@@ -106,7 +106,13 @@ target_link_libraries(ULRE.Scene.Vulkan
         CMUtil
         CMCore
         CMMath
-        ULRE.Debug)
+        ULRE.Debug
+        ULRE.ShaderCompiler)
+
+# 生成器运行时编译路径仅在生成器目标存在时链接；OFF 形态对应 TU 编译期按宏剥离。
+if(TARGET ULRE.ShaderProgramBuild)
+    target_link_libraries(ULRE.Scene.Vulkan PRIVATE ULRE.ShaderProgramBuild)
+endif()
 
 if(WIN32 AND ULRE_WIN32_FREETYPE)
     target_link_libraries(ULRE.Scene.Vulkan PRIVATE Freetype::Freetype)
@@ -115,3 +121,4 @@ elseif(NOT WIN32)
 endif()
 
 add_subdirectory(InlineGeometry)
+target_link_libraries(ULRE.Scene.Vulkan PRIVATE ULRE.InlineGeometry)
