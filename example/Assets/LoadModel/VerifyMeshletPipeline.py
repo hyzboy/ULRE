@@ -72,8 +72,15 @@ def main():
         for entries, expected in zip(packs, (indices, reversed_indices)):
             fixture.verify_geometry(entries, expected, True, 3)
 
-        env.update(LS_SCENE=str(model), LS_FRAMES="1200", LS_DEBUGNORMAL="1", LS_MESHLET_TRACE="1")
-        output_text = run([str(args.loader.resolve())], cwd=ROOT, env=env)
+        (root / "asset_mount.toml").write_text(
+            '[[mount]]\nname = "res"\nroot = "' + (ROOT / "res").as_posix() + '"\n'
+            '[[mount]]\nname = "ShaderLibrary"\nroot = "' + (ROOT / "ShaderLibrary").as_posix() + '"\nload_manifest = false\n'
+            '[[mount]]\nname = "fixture"\nroot = "' + asset_dir.as_posix() + '"\n',
+            encoding="utf-8",
+        )
+        env.update(LS_SCENE="pack(fixture):" + model.relative_to(asset_dir).as_posix(),
+                   LS_FRAMES="1200", LS_DEBUGNORMAL="1", LS_MESHLET_TRACE="1")
+        output_text = run([str(args.loader.resolve())], cwd=root, env=env)
         assert "[LSMESHLET] complete" in output_text, "engine did not publish Meshlet rows"
         assert "[LSASYNC] scene ready" in output_text, "model did not reach ready state"
         assert "[LSMESHLET] invalid" not in output_text
@@ -91,32 +98,38 @@ def main():
         pattern = r"\[LSMESHLET\] descriptor=(\d+) vertex=(\d+) triangle=(\d+) bounds=(\d+) vertices=(\d+) triangles=(\d+)"
         for pack_index, (entries, chunk) in enumerate(zip(packs, chunks)):
             descriptors = [tuple(map(int, row)) for row in re.findall(pattern, chunk)]
-            source_desc = entries["meshlets"]
-            source_vertices = entries["meshlet_vertices"]
-            source_triangles = entries["meshlet_triangles"]
-            source_bounds = entries["meshlet_bounds"]
-            assert len(descriptors) == len(source_desc) // 16 > 1
-            first_vertex, first_triangle, first_bound = descriptors[0][1:4]
+            header = fixture.parse_cluster_header(entries["cluster_header"])
+            assert not (header["flags"] & 1), "fixture must use Standard cluster encoding"
+            source_desc = entries["cluster_descriptors"]
+            source_vertices = entries["cluster_vertices"]
+            source_triangles = entries["cluster_triangles"]
+            source_bounds = entries["cluster_bounds"]
+            leaf_count = header["leaf_count"]
+            assert len(descriptors) == leaf_count > 1
+            first_vo, first_to, first_file_bounds, _ = struct.unpack_from("<IIII", source_desc, 0)
+            vertex_base = descriptors[0][1] - first_vo
+            triangle_base = descriptors[0][2] - first_to
+            bounds_base = descriptors[0][3] - first_file_bounds
             first_desc = descriptors[0][0]
             if pack_index:
-                assert min(first_desc, first_vertex, first_triangle, first_bound) > 0
+                assert first_desc > 0
             for i, (row, vo, to, bo, vc, tc) in enumerate(descriptors):
-                file_vo, file_to, file_vc, file_tc, _, _ = struct.unpack_from("<IIBBHI", source_desc, i * 16)
-                assert (row, vo, to, bo, vc, tc) == (first_desc + i, first_vertex + file_vo,
-                                                      first_triangle + file_to, first_bound + i,
+                file_vo, file_to, file_bounds, packed = struct.unpack_from("<IIII", source_desc, i * 16)
+                file_vc, file_tc = packed & 255, (packed >> 8) & 255
+                assert (row, vo, to, bo, vc, tc) == (first_desc + i, vertex_base + file_vo,
+                                                      triangle_base + file_to, bounds_base + file_bounds,
                                                       file_vc, file_tc)
                 for v in range(vc):
                     expected, = struct.unpack_from("<I", source_vertices, (file_vo + v) * 4)
                     assert vertex_rows[vo + v] == expected
                 for t in range(tc):
-                    a, b, c = source_triangles[(file_to + t) * 3:(file_to + t + 1) * 3]
-                    assert triangle_rows[to + t] == a | b << 8 | c << 16
-                file_bound = struct.unpack_from("<11f4b", source_bounds, i * 48)
+                    expected, = struct.unpack_from("<I", source_triangles, (file_to + t) * 4)
+                    assert triangle_rows[to + t] == expected
+                file_bound = struct.unpack_from("<4f3fI", source_bounds, file_bounds * 32)
                 got = bounds_rows[bo]
                 assert all(math.isclose(a, b, rel_tol=1e-6, abs_tol=1e-6)
                            for a, b in zip(got[:7], file_bound[:7]))
-                expected_cone = sum((x & 255) << (j * 8) for j, x in enumerate(file_bound[11:]))
-                assert got[7] == expected_cone
+                assert got[7] == file_bound[7]
         print(f"Meshlet pipeline passed: {len(packs)} geometries")
 
 

@@ -72,6 +72,14 @@ using namespace hgl::ecs;
 
 namespace
 {
+    template<typename T>
+    const T *GetArenaRow(const scene::GlobalSSBOBufferRegistry *registry,
+                         scene::GlobalSSBOType type, uint32_t row)
+    {
+        const auto *pool = registry->GetRangePool(type);
+        return pool && pool->MatchesRowSize<T>() ? static_cast<const T *>(pool->RowCPU(row)) : nullptr;
+    }
+
     GeometryVertexFormat CreateStandardGeometryVertexFormat(VkFormat normal_format = VF_V2UN8)
     {
         GeometryVertexFormat gvf{
@@ -822,18 +830,23 @@ public:
                         const scene::Geometry *geometry = asset.GetGeometry();
                         const uint32_t first = geometry->GetMeshletOffset();
                         const uint32_t count = geometry->GetMeshletCount();
+                        const auto *base = registry->GetTypedRow<scene::ssbo::ClusterGeometryBaseRow>(
+                            scene::GlobalSSBOType::ClusterGeometryBasePool, geometry->GetPublishedGeometryID());
                         GLogInfo(u8"[LSMESHLET] geometry first=%u count=%u", first, count);
                         for (uint32_t i = 0; i < count; ++i)
                         {
-                            const auto *descriptor = registry->GetTypedRow<scene::ssbo::MeshletDescriptorRow>(
-                                scene::GlobalSSBOType::ClusterDescriptorPool, first + i);
-                            if (!descriptor)
+                            const auto *descriptor = GetArenaRow<scene::ssbo::MeshletDescriptorRow>(
+                                registry, scene::GlobalSSBOType::ClusterDescriptorPool, first + i);
+                            if (!descriptor || !base)
                             {
                                 GLogError(u8"[LSMESHLET] invalid descriptor row");
                                 return;
                             }
-                            const auto *bound = registry->GetTypedRow<scene::ssbo::MeshletBoundsRow>(
-                                scene::GlobalSSBOType::ClusterBoundsPool, descriptor->bounds_index);
+                            const uint32_t vertex_offset = base->vertex_first + descriptor->vertex_offset;
+                            const uint32_t triangle_offset = base->triangle_first + descriptor->triangle_offset;
+                            const uint32_t bounds_index = base->bounds_first + descriptor->bounds_index;
+                            const auto *bound = GetArenaRow<scene::ssbo::MeshletBoundsRow>(
+                                registry, scene::GlobalSSBOType::ClusterBoundsPool, bounds_index);
                             if (!bound)
                             {
                                 GLogError(u8"[LSMESHLET] invalid bounds row");
@@ -842,17 +855,17 @@ public:
                             const uint32_t vertex_count = descriptor->packed_counts & 255u;
                             const uint32_t triangle_count = (descriptor->packed_counts >> 8) & 255u;
                             GLogInfo(u8"[LSMESHLET] descriptor=%u vertex=%u triangle=%u bounds=%u vertices=%u triangles=%u",
-                                     first + i, descriptor->vertex_offset, descriptor->triangle_offset,
-                                     descriptor->bounds_index, vertex_count, triangle_count);
+                                     first + i, vertex_offset, triangle_offset,
+                                     bounds_index, vertex_count, triangle_count);
                             GLogInfo(u8"[LSMESHLET] bound=%u center=%.9g,%.9g,%.9g radius=%.9g apex=%.9g,%.9g,%.9g cone=%u",
-                                     descriptor->bounds_index, bound->center_radius.x, bound->center_radius.y,
+                                     bounds_index, bound->center_radius.x, bound->center_radius.y,
                                      bound->center_radius.z, bound->center_radius.w, bound->cone_apex[0],
                                      bound->cone_apex[1], bound->cone_apex[2], bound->cone_axis_cutoff_packed);
                             for (uint32_t v = 0; v < vertex_count; ++v)
                             {
-                                const uint32_t index = descriptor->vertex_offset + v;
-                                const auto *row = registry->GetTypedRow<scene::ssbo::MeshletVertexRow>(
-                                    scene::GlobalSSBOType::MeshletVertexPool, index);
+                                const uint32_t index = vertex_offset + v;
+                                const auto *row = GetArenaRow<scene::ssbo::MeshletVertexRow>(
+                                    registry, scene::GlobalSSBOType::MeshletVertexPool, index);
                                 if (!row)
                                 {
                                     GLogError(u8"[LSMESHLET] invalid vertex row");
@@ -862,9 +875,9 @@ public:
                             }
                             for (uint32_t t = 0; t < triangle_count; ++t)
                             {
-                                const uint32_t index = descriptor->triangle_offset + t;
-                                const auto *row = registry->GetTypedRow<scene::ssbo::MeshletTriangleRow>(
-                                    scene::GlobalSSBOType::MeshletTrianglePool, index);
+                                const uint32_t index = triangle_offset + t;
+                                const auto *row = GetArenaRow<scene::ssbo::MeshletTriangleRow>(
+                                    registry, scene::GlobalSSBOType::MeshletTrianglePool, index);
                                 if (!row)
                                 {
                                     GLogError(u8"[LSMESHLET] invalid triangle row");
