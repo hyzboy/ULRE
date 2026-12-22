@@ -1,115 +1,138 @@
-# Render/Scene/ECS 模块边界基线
+# Render/Scene/ECS 模块边界与 Windows 收口矩阵
 
-本基线记录结构迁移前的目标、目录和依赖关系，不代表最终的模块设计要求。
+## 范围与修订
 
-## 当前 CMake 目标与依赖
+- **最终 Windows 功能/测试修订**：`066e8c0f124ed31a51ebdeb649bf7275dcc5fbbe`（Windows x64，MSVC/Vulkan Debug/Release 生成。本 G3 文档提交仅同步文档，不改变代码、CMake 或运行行为）。
+- **平台边界**：本文档只陈述 Windows 结果，不代表跨平台完成。真实非 Windows 的 P1（基线）与 P2（分支验收）按用户决定保持 `blocked`/暂缓，`final-review` 未关闭；Windows 可选 FreeType 支线已完成，不替代非 Windows 验证。
+- **默认开关**：`BUILD_TESTING=ON`（测试树）、`ULRE_ENABLE_SHADER_PROGRAM_BUILD=ON`、`ULRE_ENABLE_DEBUG_BRIDGE=ON`、`ULRE_ENABLE_DEBUG_VIEW=ON`、`ULRE_WIN32_FREETYPE=OFF`（Windows 默认 Win32 GDI）。
+- **证据位置**：`out\m8-build-evidence\`（`c2-04/`、`c3/`、`c3-02/`、`c3-03/`、`g3-rules/`、`g3/`）；已验收历史修订与最终修订分别列出，不把旧 SHA 证据冒充最终修订。
 
-| 目标 | 源/公共头 | 直接依赖 |
-|---|---|---|
-| `ULRE.GraphicsContracts` | `src/Graph`（目标定义）、`inc/hgl/graph/contracts` | 无（INTERFACE，仅传播 include 路径） |
-| `ULRE.Vulkan.UseEvidenceCore` | `src/Vulkan/VKFrameSubmission.cpp`、`VKResourceUseSet.cpp`、`ResourceUseIndex.cpp` | `ULRE.Debug` |
-| `ULRE.Vulkan` | `src/Vulkan`、`inc/hgl/vk` | Vulkan、`ULRE.Debug`、`ULRE.GraphicsContracts`、`ULRE.Vulkan.UseEvidenceCore`、`ULRE.ShaderMaterialData`；Debug Bridge 开启时私有依赖 CMUtil、nlohmann_json、`ULRE.ECS.Core` |
-| `ULRE.SceneGraph` | `src/Scene`、`inc/hgl/scene` | `ULRE.Vulkan`、`ULRE.GraphicsContracts`（PUBLIC）；CMAssetsManage、`ULRE.MeshOptimizer`、toml11（PRIVATE） |
-| `ULRE.ECS.Core` | ECS 清单中的无图形闭包源码/头 | Jolt、CMCore、CMMath、`ULRE.Debug` |
-| `ULRE.ECS.Render` | ECS 清单中的其余源码/头 | `ULRE.ECS.Core`、`ULRE.SceneGraph`、`ULRE.Vulkan`、`ULRE.ShaderMaterialData` |
-| `ULRE.ECS` | INTERFACE 聚合目标 | `ULRE.ECS.Core`、`ULRE.ECS.Render` |
-| `ULRE.WorldAssembly` | `src/WorldAssembly` | `ULRE.ECS`、`ULRE.SceneGraph`、`ULRE.Vulkan` |
+## 最终目标依赖矩阵（Windows，`066e8c0f1`）
 
-当前依赖方向：
+`PUBLIC/PRIVATE` 为 CMake 声明；静态库私有依赖会以 `LINK_ONLY` 进入最终消费者链接闭包。下表省略无条件的基础 CM 传递细节，关键边界如下：
+
+| 目标 | 职责/源 | 公开依赖 | 私有/条件依赖 |
+|---|---|---|---|
+| `ULRE.Render.Contracts` | `inc/hgl/render/contracts`，中立契约（INTERFACE） | 无 | 无 |
+| `ULRE.Render.Vulkan.UseEvidenceCore` | Vulkan 提交/资源用途状态机 | `ULRE.Debug` | — |
+| `ULRE.Render.Vulkan` | `inc/hgl/render/vulkan`、`src/Render/Vulkan`，纯 Vulkan 后端 | Vulkan、`ULRE.Debug`、`ULRE.Render.Contracts`、`ULRE.Render.Vulkan.UseEvidenceCore`、`ULRE.ShaderRuntimeContract` | DebugBridge 开启时 `nlohmann_json`、`CMUtil` |
+| `ULRE.Render.DebugBridge` | `inc/hgl/render/diagnostics`、`src/Render/DebugBridge`，可选诊断桥 | 无（实现目标） | `ULRE.Render.Vulkan`、`ULRE.ECS.Core`、`ULRE.Debug`、`ULRE.Render.Contracts`、`CMUtil`、`nlohmann_json`；受 `ULRE_ENABLE_DEBUG_BRIDGE` 控制 |
+| `ULRE.ShaderRuntimeContract` | 运行时/产物/设备契约 | 无 | 无 GLSL/IO/外部编译器插件 |
+| `ULRE.ShaderMaterialData` | 材质/Shader 数据面（配方、采样器预设、产物清单、中立数据） | `ULRE.ShaderRuntimeContract`、`ULRE.Debug`、`ULRE.Render.Contracts` | `CMAssetsManage`、`toml11` |
+| `ULRE.ShaderCompiler` | GLSL→SPV/反射插件桥（不依赖 Scene.Vulkan/ECS） | `ULRE.ShaderRuntimeContract`、`ULRE.Scene.Assets`、`ULRE.Debug` | 插件工具路径（经 PUBLIC include 传播） |
+| `ULRE.ShaderProgramBuild` | 材质程序构建侧（仅 `ULRE_ENABLE_SHADER_PROGRAM_BUILD=ON`） | `ULRE.ShaderRuntimeContract`、`ULRE.ShaderMaterialData`、`ULRE.Scene.Assets`、`ULRE.ShaderCompiler`、`ULRE.Debug` | 无（发行形态不定义此目标） |
+| `ULRE.Scene.Core` | `inc/hgl/scene` 后端无关基础 | `ULRE.Render.Contracts`、`ULRE.ShaderMaterialData`、`CMCore`、`CMMath`、`ULRE.Debug` | `ULRE.MeshOptimizer`、`toml11` |
+| `ULRE.Scene.Assets` | `inc/hgl/scene/assets`、`src/Scene/assets` 描述/注册/加载计划 | `ULRE.Scene.Core`、`ULRE.Render.Contracts`、`ULRE.ShaderMaterialData` | `CMAssetsManage`、`CMUtil`、`ULRE.Debug` |
+| `ULRE.Scene.Vulkan` | Scene GPU/资源管理与 Vulkan 适配（含 GraphicsContext） | `ULRE.Scene.Core`、`ULRE.Scene.Assets`、`ULRE.Render.Contracts`、`ULRE.Render.Vulkan`、`ULRE.ShaderMaterialData` | `ULRE.MeshOptimizer`、`CMAssetsManage`、`CMUtil`、`CMCore`、`CMMath`、`ULRE.Debug`、`ULRE.ShaderCompiler`、`ULRE.InlineGeometry`、`toml11`、条件 `ULRE.ShaderProgramBuild`（目标存在时）、Windows FreeType 开启时 `Freetype::Freetype`（非 Windows `${FREETYPE_LIBRARIES}`） |
+| `ULRE.ECS.Core` | ECS 内核（实体/组件/存储/tick/物理） | `Jolt::Jolt`、`CMCore`、`CMMath`、`ULRE.Debug`、`ULRE.Render.Contracts` | — |
+| `ULRE.ECS.Render` | ECS 后端无关渲染准备/描述 | `ULRE.ECS.Core`、`ULRE.Scene.Core`、`ULRE.Scene.Assets`、`ULRE.Render.Contracts`、`ULRE.ShaderMaterialData`、`CMCore`、`CMMath`、`ULRE.Debug` | — |
+| `ULRE.ECS.Render.Vulkan` | ECS Vulkan 收集/批处理/管线/GPU 表 | `ULRE.ECS.Render`、`ULRE.ECS.Core`、`ULRE.Scene.Vulkan`、`ULRE.Render.Vulkan`、`ULRE.ShaderMaterialData` | — |
+| `ULRE.InlineGeometry` | 内置几何生成器 | 基础 CM 依赖 | 被 `ULRE.Scene.Vulkan` 私有直接链接 |
+| `ULRE.WorldAssembly` | OffscreenWorld / LevelLoader / Gizmo 组装接口 | `ULRE.ECS.Core`、`ULRE.ECS.Render`、`ULRE.ECS.Render.Vulkan`、`ULRE.Render.Vulkan` | `ULRE.Scene.Core`、`ULRE.Scene.Assets`、`ULRE.Scene.Vulkan`（静态 PRIVATE 以 LINK_ONLY 传播；公开头不再把 Scene 作为公开使用要求） |
+| `ULRE.Work` | `WorkObject` / `WorkManager` / `AppFramework` 宿主运行框架 | 基础/组装目标由消费方声明（`ULRE::Runtime`/`ULRE::Engine` 聚合） | 不参与下层边界回流 |
+
+### 组装与聚合
+
+- `ULRE::Runtime`（`ULRE_Runtime` INTERFACE）：运行时聚合，含 `ULRE.Work`、ECS/Scene/Render/WorldAssembly、`ULRE.ShaderRuntimeContract`、`ULRE.ShaderMaterialData`、`ULRE.ShaderCompiler`、`ULRE.InlineGeometry` 等，**不含** `ULRE.ShaderProgramBuild`。发行形态（`ULRE_ENABLE_SHADER_PROGRAM_BUILD=OFF`）不生成该目标。
+- `ULRE::Engine`（`ULRE_Engine` INTERFACE）：开发/工具聚合，等价包含 `ULRE` 与开发形态程序构建目标；示例仍可使用它，但本轮新增的独立窄消费者不加 `ULRE::Engine`。
+- 旧聚合 `ULRE.GraphicsContracts`、`ULRE.Vulkan`、`ULRE.SceneGraph`、`ULRE.ECS` 已移除；配置期禁止重新出现。
+
+### 依赖方向（`A ──> B` 表示 A 依赖 B）
 
 ```text
-GraphicsContracts ──> Vulkan ──> SceneGraph ──> ECS.Render ──> WorldAssembly
-                            └──> ECS.Render
-ECS.Core ──> ECS.Render ──> WorldAssembly
-Vulkan ──(Debug Bridge 开启)──> ECS.Core
+Render.Contracts ──> Render.Vulkan ──> Scene.Vulkan ──> ECS.Render.Vulkan ──> WorldAssembly
+Render.Contracts ──> Scene.Core ──> Scene.Assets ──> Scene.Vulkan
+Render.Contracts ──> ECS.Core ──> ECS.Render ──> ECS.Render.Vulkan
+ShaderRuntimeContract ──> Render.Vulkan / ShaderMaterialData / ShaderCompiler
+ShaderMaterialData ──> Scene.Core / Scene.Assets / Scene.Vulkan / ECS.Render / ECS.Render.Vulkan
+ShaderCompiler ──> Scene.Assets（仅来源路由，不反向进入 Scene.Vulkan）
+ShaderProgramBuild ──> ShaderCompiler / ShaderMaterialData / Scene.Assets（仅 ON；Scene.Vulkan 私有条件链接）
+Scene.Vulkan ──> ShaderCompiler / InlineGeometry / [ShaderProgramBuild] / [Freetype::Freetype on Windows when ON]
+WorldAssembly PUBLIC ──> ECS.Core / ECS.Render / ECS.Render.Vulkan / Render.Vulkan
+WorldAssembly PRIVATE ──> Scene.Core / Scene.Assets / Scene.Vulkan
 ```
 
-## 目录与文件规模（迁移前）
+### 公开头收窄结果（C3）
 
-| 目录 | 文件数（含测试/实现） |
-|---|---:|
-| `inc/hgl/graph/contracts` | 9 |
-| `src/Graph` | 1（仅 `CMakeLists.txt`） |
-| `inc/hgl/vk` | 114 |
-| `src/Vulkan` | 94 |
-| `inc/hgl/scene` | 193 |
-| `src/Scene` | 177 |
-| `inc/hgl/ecs` | 205 |
-| `src/ecs` | 492 |
+| 公开头 | 收窄后仓库头包含闭包 | 公开边界/所有权结论 |
+|---|---:|---|
+| `inc/hgl/world/assembly/OffscreenWorld.h` | 296 → 18 | 移除 WorldIncludes/管理器/系统/ECS Context 完整头；`struct Impl` 持有 RT 租约 `RenderTargetOwnership`、子世界与系统；公开方法签名不变，返回仍为非拥有借用 |
+| `inc/hgl/world/assembly/LevelLoader.h` | 117 → 4 | 移除 Mtl/WorldIncludes/Geometry/Primitive/GlobalSSBO/LevelSpec 等实现头；`RuntimeMaterial/RuntimeNode` 移入 cpp `AutoDelete<Impl>`；`GetNode/GetMaterial` 移除，新增 `GetNodeName/GetNodeEntityID/GetNodePrimitive/GetNodeRecipe` 只读借用访问器；三个 `LevelLoader::Instantiate` 重载不变 |
+| `inc/hgl/world/assembly/gizmo/GizmoTypes.h` | 2 → 1 | 移除未用 `VkFwd.h`，枚举/回调/结构不变 |
+| `inc/hgl/world/assembly/gizmo/TransformGizmoSystem.h` | 26 → 6 | 仅保留 GizmoTypes/RenderSystem 完整类型；Entity/TransformAccessor 前向声明；不引入万能上下文 |
+| `inc/hgl/world/assembly/gizmo/SunDirectionControlSystem.h` | 26 → 12 | 保留 VectorTypes/RenderSystem/TransformAccessor（值成员需要完整类型）；GizmoECS 前向声明；公开接口/资源路径不变 |
+| `inc/hgl/scene/vulkan/GraphicsContext.h` | 168（未改头） | 仅 `ULRE.Scene.Vulkan` 公开边保留：Scene.Core/Scene.Assets/ShaderMaterialData/Render.Contracts/Render.Vulkan 均被公开完整类型或公开声明直接需要；实现侧私有依赖补齐 ShaderCompiler/InlineGeometry/条件 ShaderProgramBuild |
 
-## 主要 include 事实
+### 真实生成链接证据（Windows）
 
-- `inc/hgl/graph/contracts` 只包含基础库、数学类型和一个 Vulkan 前向声明，不含场景资源实现。
-- `inc/hgl/vk` 被 Scene、ECS 和 Shader/材质相关目标直接包含；Vulkan 公共头也包含契约头。
-- `inc/hgl/scene/asset` 包含 46 个头文件；`src/Scene/asset` 包含 35 个实现文件及一个内部头。资源类型位于 `HGL::Scene` 体系，并被 App、WorldAssembly、ECS 流送和材质/模块代码使用。
-- 当前 `ULRE.SceneGraph` 是一个大目标，无法从目标名区分场景基础、场景资产与 Vulkan 适配职责。
-- 当前 `ULRE.ECS.Render` 按 include 闭包与 `ULRE.ECS.Core` 分离，但渲染目标仍同时依赖 SceneGraph 和 Vulkan；后端无关渲染组织与 Vulkan 执行适配没有独立目标。
-- `hgl/graph/CameraInfo.h` 实际位于 `CMMath/inc/hgl/graph/CameraInfo.h`，属于 CM 基础库，不随本次结构迁移改动。
+- `out\m8-build-evidence\g3\narrow-consumer-links.txt`：`TestWorldAssemblyOffscreenConsumer`/`LevelConsumer`/`GizmoConsumer` 仅链 `ULRE.WorldAssembly` 的生成闭包（无 `ULRE::Engine`），`TestSceneVulkanContextConsumer` 仅链 `ULRE.Scene.Vulkan` 的生成闭包。两者闭包均含真实静态实现依赖（Scene.Vulkan、ECS.Render.Vulkan、ShaderProgramBuild、ShaderCompiler、InlineGeometry 等），不靠 Engine 或全局 include 补齐。
+- `ULRE.WorldAssembly.vcxproj` 对 `Consumer.cpp` 引用数为 0；测试源不被编入库。
+- `Freetype::Freetype` 开启时，`TestFontSourceFreeType.vcxproj` 的 Debug `AdditionalDependencies` 含 `E:\vcpkg\installed\x64-windows\debug\lib\freetyped.lib`，Release/其他配置含 `freetype.lib`；默认关闭时 `ULRE.Scene.Vulkan.vcxproj` 无任何 freetype 链接项（`out\m8-build-evidence\g3\freetype-on-link.txt`、`freetype-on-generated-project.txt`、`default-generated-project.txt`）。
+- `cmake --build build --config Debug --target ULRE.ModuleBoundaryCheck` 配置期执行全部 CMake 反向链接断言并运行 include/声明检查，exit 0。
 
-## 迁移约束
+## 构建开关矩阵与 Windows FreeType 支线
 
-1. 以文件 include 闭包和实际 CMake 依赖为依据划分目标。
-2. 结构和依赖迁移不等同于调整实现逻辑；本轮不更改算法、资源所有权、执行顺序或诊断行为。
-3. 不修改 `CM*` 子仓库；仓库内消费者随公共路径、namespace 和目标名同步迁移。
-4. 移除旧聚合目标后，每个新目标应可独立声明依赖并接受边界检查。
+| 开关/配置 | 默认 | 最终 SHA/支线证据 | 结论/注意 |
+|---|---|---|---|
+| `ULRE_WIN32_FREETYPE=OFF`（Windows 默认 Win32 GDI） | OFF | 最终 SHA：Scene.Vulkan 工程仅 `FontDataSourceWin.cpp`，freetype 引用 0；`TestFontSourceRegistry` 69 通过/0 失败，`TestFontSourceOwnership`、`TestFontSourceRetirement`、`TestTextRectLayout`、`TestMonoBitmapFontSource` 全 exit 0（`out\m8-build-evidence\g3\*-default.log`） | 默认 Windows 字体路径通过 |
+| `ULRE_WIN32_FREETYPE=ON`（Windows 可选 FreeType） | OFF | 最终 SHA：仅 `FontDataSourceFreeType.cpp` 编入；链接 vcpkg `freetyped.lib`/`freetype.lib`；`TestFontSourceFreeType` 32 项断言 exit 0，`TestFontSourceOwnership`/`Retirement`/`TextRectLayout` exit 0 | **已知失败**：`TestFontSourceRegistry` exit 9（38 通过/4 失败）：该测试用点阵资源 `res/font/VGA8.F16` 作为 `RequestFontSource` 探针，FreeType 后端不接受原始点阵文件为 face；非 C3 修改引入，G3 文档任务不改代码。默认 OFF 路径该测试 69/69 通过 |
+| FreeType 缺失（`CMAKE_DISABLE_FIND_PACKAGE_Freetype=ON` + `ULRE_WIN32_FREETYPE=ON`） | — | 功能支线提交 `f821972da` 证据（session `files\win-font-ft-negative-config.log`）：`find_package(Freetype REQUIRED)` 配置失败并给出 REQUIRED 不能禁用的明确错误 | 明确失败而非静默降级；最终 SHA 未重复运行负配置（字体 CMake 段未改） |
+| `ULRE_ENABLE_SHADER_PROGRAM_BUILD=ON` | ON | 最终 SHA 默认测试树/Release 生成；独立消费者闭包含 `ULRE.ShaderProgramBuild` 与 Scene.Vulkan 私有条件链接；C3-02/C3-03 GPU/关闭套件通过 | 开发形态路径通过 |
+| `ULRE_ENABLE_SHADER_PROGRAM_BUILD=OFF` | OFF 切换 | 最终 SHA 在 `out\m8-build-noprog` 重配置并构建 `ULRE.WorldAssembly` exit 0（`out\m8-build-evidence\g3\noprog-final-build.log`）；Scene.Vulkan 的 ShaderProgramManager 编译期宏剥离 ShaderProgramBuild 符号，仅 link 始终构建的 ShaderCompiler/InlineGeometry | 发行形态缺 `ULRE.ShaderProgramBuild` 目标仍可构建/链接；全量运行矩阵未在最终 SHA 重跑 |
+| `ULRE_ENABLE_DEBUG_BRIDGE` / `ULRE_ENABLE_DEBUG_VIEW` | 均 ON | 主测试树最终 SHA 两者 ON；`out\m8-build-bridgeonly`（Bridge ON/View OFF）为 M8 既有同修订矩阵树（`3a17ed1b4`），并非最终 SHA 重新全量验证 | 开关存在且配置边界受控；最终 SHA 未重跑 bridgeonly 全量矩阵 |
 
-## 迁移后的目标边界
+## Windows 回归汇总
 
-| 目标 | 地址/职责 | 主要直接依赖 |
-|---|---|---|
-| `ULRE.Render.Contracts` | `inc/hgl/render/contracts`，namespace `hgl::render`；共享 `ViewportInfo` 等渲染数据契约；`EntityID` 归 `inc/hgl/core/EntityID.h`（`hgl::EntityID`），`AssetAdmissionGate` 归 `inc/hgl/core/AssetAdmissionGate.h`（`hgl::AssetAdmissionGate`）资源生命周期层 | 无（INTERFACE） |
-| `ULRE.Render.Vulkan` | `inc/hgl/render/vulkan`、`src/Render/Vulkan`，namespace `hgl::render::vulkan`；纯 Vulkan 后端 | Vulkan、`ULRE.Debug`、`ULRE.Render.Contracts`、`ULRE.Render.Vulkan.UseEvidenceCore`、`ULRE.ShaderRuntimeContract` |
-| `ULRE.Render.DebugBridge` | `inc/hgl/render/diagnostics`、`src/Render/DebugBridge`；面向 ECS 的可选诊断桥 | `ULRE.Render.Vulkan`、`ULRE.ECS.Core`、`ULRE.Debug`、`ULRE.ShaderMaterialData`、nlohmann_json、CMUtil |
-| `ULRE.Scene.Core` | `inc/hgl/scene` 基础部分；不依赖渲染后端 | `ULRE.Render.Contracts`、`ULRE.ShaderMaterialData`、CMCore、CMMath、`ULRE.Debug`、`ULRE.MeshOptimizer` |
-| `ULRE.Scene.Assets` | `inc/hgl/scene/assets`、`src/Scene/assets` 中后端无关的资产描述、挂载、包摘要与纹理文件布局 | `ULRE.Scene.Core`、`ULRE.Render.Contracts`、`ULRE.ShaderMaterialData` 等 |
-| `ULRE.Scene.Vulkan` | Scene 资源与 GPU/渲染模块、Vulkan 适配 | `ULRE.Scene.Core`、`ULRE.Scene.Assets`、`ULRE.Render.Contracts`、`ULRE.Render.Vulkan`、`ULRE.ShaderMaterialData` |
-| `ULRE.ECS.Core` | 无 scene/Vulkan 依赖的 ECS 内核（含实体、组件池、tick/物理、诊断数据结构） | Jolt、CMCore、CMMath、`ULRE.Debug`、`ULRE.Render.Contracts` |
-| `ULRE.ECS.Render` | 依赖 Scene 非 Vulkan 语义的渲染准备与描述数据 | `ULRE.ECS.Core`、`ULRE.Scene.Core`、`ULRE.Scene.Assets`、`ULRE.Render.Contracts`、`ULRE.ShaderMaterialData` 等 |
-| `ULRE.ECS.Render.Vulkan` | 依赖 Vulkan/Scene.Vulkan 的收集、批处理、管线与 GPU 表 | `ULRE.ECS.Render`、`ULRE.ECS.Core`、`ULRE.Scene.Vulkan`、`ULRE.Render.Vulkan`、`ULRE.ShaderMaterialData` |
+| 范围 | 修订 | 结果 | 证据 |
+|---|---|---|---|
+| C2 无设备准备/CPU/离屏/GPU/GMM 三轮矩阵 | `ae9d674f3` | 18 项相关 CPU 17 exit 0（`TestCSMIncrementalPass` 既有无关断言失败，`TestTemplateLinkFallback` 既有编译缺失）；正式 GMM 全新冷缓存三轮 exit 0，hits=0/77/77，每轮 51 FRAME/9 SHADOW/4 LIFETIME，唯一 CHECKS_COMPLETE、严格门禁通过、AppFramework Closed/lost=0；`MaterialErrorFallback`/实例阴影/纹理等 GPU 回归 exit 0 | `out\m8-build-evidence\c2-04\summary.md`、`matrix\` |
+| C3 组装接口/窄消费者/关卡/关闭/多世界/Gizmo | `b0adcb89f`（验收基线；c3-03 纯验收） | 四个无 Engine 窄目标构建/运行 exit 0；`TestGraphicsContextShutdownCallbacks`、`TestAppFrameworkClose`、`TestGeometryPoolCloseGPU`、`TestOffscreenColorOnlyGPU`、`TestMultiframeOffscreenGPU`、`TestMultiviewIsolationGPU`、`TestMultiWindowOffscreenGPU`（42 checks）、`TestTextureMipStreamRenderGPU`（180 项）、`TestMultiWorldCloseGPU`（76 项、跳过 0）、`TestLevelLoadGPU`、`TestLevelFile`、`TestLevelRefs`、`TestTargetConsumers` 全 exit 0；正常关闭 Closed/lost=0/rt_live=0；`GizmoUsage` 40 帧 GPU 自检 exit 0（buckets=6/authored=4/visible=4，隐藏改变 4234 像素，目标跟随） | `out\m8-build-evidence\c3\summary.md`、`c3-02\summary.md`、`c3-03\summary.md` |
+| 边界规则/入口与独立消费者 | `066e8c0f1` | CI 脚本 exit 0（manifest 4 / include+声明 20 / link 13 测试 OK）；实际违规探针 exit 1 后合法 exit 0；`ULRE.ModuleBoundaryCheck` 配置/目标 exit 0；`ctest -L architecture` 6/6 通过（module_boundary_check、材质独立消费者、四个 WorldAssembly/Scene.Vulkan 窄消费者）；`git diff --check` exit 0 | `out\m8-build-evidence\g3-rules\summary.md` |
+| Windows 字体开关回归 | `066e8c0f1` | 默认 OFF：5 个字体测试全 exit 0（Registry 69/0）；ON：`TestFontSourceFreeType` 32 项断言、Ownership/Retirement/TextRectLayout exit 0，生成工程仅 FreeType 源且真实链接 vcpkg freetype；ON 的 Registry exit 9 已单列为已知失败；恢复 OFF 后 Registry 再验 69/0 exit 0 | `out\m8-build-evidence\g3\` 全部 `*-default.log`/`*-freetype.log`/`*-restore.log` 与生成工程提取 |
 
-依赖方向：
+## 跳过 / 已知失败 / 未归因 / 缺证据（单列）
+
+### 跳过与暂缓
+
+- **非 Windows P1/P2**：按用户决定 `blocked`/暂缓；未在真实 Linux/其他非 Windows 环境编译、链接、运行 FreeType/字体或无设备用例；`final-review` 不关闭。Windows 结果不代替跨平台验证。
+- `TestCSMIncrementalPass`/`TestTemplateLinkFallback` 等既有失败未重开修复；FreeType ON 只跑指定字体目标，未跑全量 ECS/GPU 套件；`ULRE_WIN32_FREETYPE=ON` 下 `TestMonoBitmapFontSource` 未单独复跑。
+- 示例 `BasicLitMeshes` 运行时几何退休 pin 门禁失败（见下）不作为通过证据；关卡成功装载使用 `TestLevelLoadGPU`。
+
+### 已知失败
+
+- `TestCSMIncrementalPass` exit 11：既有无关源码断言（Test 11 `SamplerPreset.cpp` 禁复活 `ClampToEdge`；文件在 `3a17ed1b4..HEAD` 无差异）。
+- `TestTemplateLinkFallback` 在构建树无法编译：既有缺 `hgl::render`，非本轮引入。
+- 完整 ShaderTooling 门禁在 `93eb85f66` 已知失败：I 模块计数 expected 115/got 123；MV particlequad_4 缺 Stage2/Stage3；DH fwd SPV golden 96312/actual 97028；完整门禁保持红，未删断言/重录 golden。
+- `BasicLitMeshes` 有限帧运行 exit -6：关闭阶段 runtime geometry 退休被既有 pin 门禁拒绝（c3-level 已记录）；未改门禁，不作为通过证据。
+- Windows FreeType ON 的 `TestFontSourceRegistry` exit 9（最终 `066e8c0f1` 记录）：38 通过/4 失败，探针点阵文件 `VGA8.F16` 被 FreeType 后端拒绝；默认 Win32 GDI 同测试 69/0 通过。此为已知后端/测试输入不匹配，未修改代码。
+
+### 未归因差异
+
+- 替代示例 `PBRGrid` 初始化失败（`[RenderableBuilder] WithPrimitiveAsset failed`）、`CoverageVariants`/`AlphaModes` 像素自检失败；历史日志中的二进制/输入未证明与基线修订对应，保持未归因，不作为基线或通过证据，未放宽阈值或重录。
+
+### 缺证据 / 未在最终修订重跑
+
+- 正式 GMM 三轮矩阵/阴影与纹理全矩阵的最后完整证据在 `ae9d674f3`（C2-04），C3 后的 `b0adcb89f` 做了 C3-03 GPU/关闭套件，但最终功能/测试修订 `066e8c0f1` 未重跑 GMM 三轮矩阵或完整 ShaderTooling 门禁。
+- `out\m8-build-bridgeonly`（DebugView OFF/Bridge ON）为 M8 历史同修订证据（`3a17ed1b4`），未在最终 SHA 全量重跑；最终 SHA 只重跑默认 ON 与 noprog 的定向构建/边界/回归。
+- FreeType 缺包负配置在功能提交 `f821972da` 验证，未在最终 SHA 重复；`ULRE_ENABLE_SHADER_PROGRAM_BUILD=OFF` 最终 SHA 只验证 `ULRE.WorldAssembly` 构建，未重跑全量 OFF 测试矩阵；非 Windows 无任何运行证据。
+
+## 边界守卫与所有权结论
+
+- `cmake/module_manifests.cmake` 是 Scene/ECS/Shader 归属唯一真源，CMake 配置与 `scripts/check_module_boundaries.py` 共用；未登记/重复/缺失文件直接失败；功能开关与平台只从完整归属派生编译集合。
+- `scripts/check_module_boundaries.py` 对 `Render.Contracts`、`ShaderRuntimeContract`、`ShaderMaterialData`、`ShaderCompiler`、`ShaderProgramBuild`、`Render.Vulkan`、`Scene.Core/Assets/Vulkan`、`ECS.Core/Render/Render.Vulkan` 做直接/传递 include 检查，输出完整链；`cmake/module_boundaries_baseline.json` 保持空 exceptions（`Render.Vulkan` 到 Scene/ECS 为 0）。
+- 声明/SDK 规则 `cmake/module_declaration_rules.json` 覆盖 ECS.Core、ShaderRuntimeContract、ShaderMaterialData、MaterialPublicHeaders、ShaderCompiler、ShaderProgramBuild，以及 `ULRE.WorldAssembly.PublicHeaders`（禁止公开头传递引入 Scene/材质/WorldIncludes/ECS 后端实现头，允许前向声明）。
+- `cmake/module_boundaries.cmake` + `module_link_checks.cmake` 在配置期禁止旧聚合目标、基础模块反向回流、`ULRE.WorldAssembly` 向上链接 Runtime/Engine/Work；检查别名、`LINK_ONLY`、嵌套生成器表达式与静态 PRIVATE 链；无法验证的条件表达式显式失败。`ULRE.ModuleBoundaryCheck`、CTest `module_boundary_check`、CTest `architecture`（含四个窄消费者与材质消费者）和 CI `scripts/ci/check-module-boundaries.ps1` 使用同一 Python 检查入口；workflow 触发路径覆盖全部清单/规则/受检目录。
+- 所有权/绕层审计：OffscreenWorld 的 `RenderTargetOwnership`/子世界、LevelLoader 的 `RuntimeMaterial/RuntimeNode` 均在实现侧（`Impl`）持有；公开返回均为非拥有借用；Gizmo 未引入万能上下文或替换资源管理路径；`GraphicsContext.h` 未改且仍由宿主拥有；无新增跨帧借用、提交时序或所有权转移。
+
+## 本地验证入口
 
 ```text
-Render.Contracts ──> Render.Vulkan ──> Scene.Vulkan ──> ECS.Render.Vulkan
-        │                  ▲                                   ▲
-        ├──> Scene.Core ───┴──> Scene.Assets                    │
-        ├──> ECS.Core ──────> ECS.Render ────────────────────────┘
-        └──(仅头文件共享契约，无实现反向依赖)
-Render.Vulkan ──(可选)──> Render.DebugBridge ──> ECS.Core
-```
-
-原有聚合目标 `ULRE.GraphicsContracts`、`ULRE.Vulkan`、`ULRE.SceneGraph`、`ULRE.ECS` 已移除；消费方直接声明所需拆分目标。
-
-### B5 路径归属校准
-
-- `ULRE.Scene.Assets` 保持在后端无关位置：`inc/hgl/scene/assets/` 与 `src/Scene/assets/`（仅描述、注册、解析与加载计划）。
-- `ULRE.Scene.Vulkan` 的 GPU/驻留资产与上下文迁到明确后端路径：`inc/hgl/scene/vulkan/assets/`、`src/Scene/vulkan/assets/`、`inc/hgl/scene/vulkan/GraphicsContext.h`、`src/Scene/vulkan/GraphicsContext.cpp`。公共头命名空间保持兼容，路径迁移不改变资产解析、资源所有权与关闭语义。
-- `ULRE.ECS.Core` 的基础世界 `ECSCoreContext`/`GameplayContext` 保留在 `inc/hgl/ecs/core/`；依赖 Vulkan/Scene.Vulkan 的渲染 `ECSContext` 头与拆分实现迁到 `inc/hgl/ecs/render/vulkan/Context.h` 与 `src/ecs/render/vulkan/Context*.cpp`，并同步 ECS IDE 分组与清单归属。
-
-### 边界守卫
-
-- `cmake/module_manifests.cmake` 是 Scene/ECS 文件归属的唯一真源：仓库相对路径按 `ULRE.ECS.Core/Render/Render.Vulkan` 与 `ULRE.Scene.Core/Assets/Vulkan` 显式登记。CMake 配置与 `scripts/check_module_boundaries.py` 都读取同一份清单；清单中有失效路径、重复归属（同清单或跨清单）或磁盘上存在未登记源/头文件时直接失败，不再把未登记文件静默归入默认目标。功能开关（Profiling/DebugView）与平台（Win32/FreeType）只从完整归属派生启用的编译集合。
-- `scripts/check_module_boundaries.py` 基于上述归属，按 include 闭包检查各目标禁止包含的层，报错输出完整包含链。材质/Shader 目标同样使用 `cmake/module_manifests.cmake` 的共享归属清单：`ULRE.ShaderRuntimeContract` 与 `ULRE.ShaderMaterialData` 禁止 Scene/ECS，Vulkan/诊断桥与 SDK include；`ULRE.ShaderCompiler` 禁止 Scene.Core/SSBO/Vulkan/ECS 及 Vulkan SDK，但允许它使用的 `Scene.Assets` ShaderLibrary source API；`ULRE.ShaderProgramBuild` 禁止 Vulkan/ECS/诊断桥，只保留它确实需要的 Scene.Core/Assets 依赖。声明规则同时对 include 闭包做传递 SDK 检查，避免中性头间接拉入 Vulkan SDK。`Render.Vulkan` 已启用传递检查：迁移前 `Render.Vulkan -> Scene` 的 21 个起点（含 8 个公共头）、10 个端点和 54 条路径边记录在 `cmake/module_boundaries_baseline.json`，只允许精确匹配并拒绝新增起点、新增端点、新增中间绕行及陈旧条目。B1 已剥离公共头后的直接配方依赖，公共头到 Scene 为 0，基线曾收窄为仅 `VKRenderPass.cpp` 的 1 个起点/10 个端点/23 条边；B2 将配方归一化与 `TryGetNormalizedRecipeRenderState` 上移到 ECS/材质调用边界，`RenderPass::CreatePipeline` 只接收 `ResolvedMaterialRenderState`，已清空该例外，Vulkan 全部头及实现到 Scene/ECS 为 0。其余非直接检查目标同样按闭包检查。
-- `cmake/module_boundaries.cmake` 在配置期禁止旧聚合目标重新出现，并禁止各基础模块链接 `ULRE::Runtime`/`ULRE::Engine`、`ULRE.WorldAssembly`、`ULRE.Work` 等高层组装目标（反向回流）；`ULRE.WorldAssembly` 自身也不得向上链接 `ULRE::Runtime`/`ULRE::Engine`、`ULRE.Work`/`ULRE.Runtime`/`ULRE.Engine`/`ULRE.ModuleBoundaryCheck`；`cmake/module_link_checks.cmake` 检查直接与接口链接，递归遍历别名、`$<LINK_ONLY:...>`、`$<TARGET_NAME_IF_EXISTS:...>`、`$<BUILD_INTERFACE:...>`、`$<INSTALL_INTERFACE:...>`（含嵌套）和传递目标，报告违规链并正确处理合法依赖环。材质相关目标的反向链接同时受 `ulre_assert_no_link` 约束：数据面/契约不链 Scene、ECS、Vulkan、编译桥；编译桥不链 Vulkan/ECS/构建层；`Render.Vulkan`/`Render.DebugBridge` 不链完整材质数据、编译桥或构建层。无法解析但引用被禁目标的生成器表达式（例如条件表达式 `$<$<CONFIG:Debug>:...>`）会显式报“cannot verify generator expression”，不静默放过；无关外部库表达式不受影响。已注册 CMake 目标 `ULRE.ModuleBoundaryCheck`、CTest `module_boundary_check` 和 CI 脚本 `scripts/ci/check-module-boundaries.ps1`。CI 环境缺少 Python 时配置直接失败，本地保留明确警告。
-- `ShaderCompiler` 不直接链接 `ShaderMaterialData`，但生成目标闭包仍经 `Scene.Assets` 到达它：资产层公开的 ShaderLibrary registry API 使用 `GlslModuleRegistry`。该传递边是源码/接口归属所需，不能误报为 Vulkan、ECS 或构建层回流。
-- 回归测试：`scripts/tests/test_module_manifests.py`、`scripts/tests/test_module_boundaries.py`、`scripts/tests/test_module_links.py`；材质独立消费者 `TestMaterialDataBoundaryConsumer` 只链接 `ULRE.ShaderMaterialData`，覆盖公开材质头编译、领域契约、配方解析/继承与中立管线枚举。WorldAssembly 独立消费者（`TestSceneVulkanContextConsumer`、`TestWorldAssemblyOffscreenConsumer/LevelConsumer/GizmoConsumer`）只链接 `ULRE.Scene.Vulkan`/`ULRE.WorldAssembly`，以 `architecture` CTest 标签运行。
-- WorldAssembly 公开头声明规则 `ULRE.WorldAssembly.PublicHeaders` 对 `inc/hgl/world/assembly/**/*.h` 做传递 include 检查，禁止重新引入 Scene/Assets、材质数据、WorldIncludes、ECS 后端上下文/系统实现头与诊断桥头；内部实现依赖只能留在实现侧。CI 入口触发路径覆盖所有受检清单/声明规则/WorldAssembly 与材质/Shader 目标目录。
-- 声明/ SDK 规则能力：`scripts/check_module_boundaries.py` 可读取可选的 `cmake/module_declaration_rules.json`，按文件清单或 glob（含嵌套目录）扫描公共声明中的类型正则（忽略注释和字符串字面量）与禁止的 SDK include；规则留空时不改变现有门禁，责任包在清理对应层后启用，不提供文件级豁免。当前已对 `ULRE.ECS.Core` 的完整头/源清单启用：禁止 `hgl::render::vulkan`、`Vk*` 类型声明/使用、`vulkan/` SDK include，以及渲染相位/组策略符号（`ExecutionPhase`、`SystemGroupID`、组名/组件组映射等）和 `hgl/ecs/render/`、`hgl/ecs/support/render/`、渲染策略/缓存/系统头包含。PhaseGraph、组注册/策略表、渲染缓存/统计与系统头已按“纯策略归 `ECS.Render`、图形世界接口归 `ECS.Render.Vulkan`”迁移出 Core 清单；Core Tick 系统使用自身顺序号，不包含渲染相位头。
-- 材质声明规则已对 `ULRE.ShaderRuntimeContract`、`ULRE.ShaderMaterialData`、`ULRE.MaterialPublicHeaders`、`ULRE.ShaderCompiler`、`ULRE.ShaderProgramBuild` 启用：禁止 SDK include、`Vk*`/`hgl::render::vulkan` 等后端类型以及跨层 Scene/ECS 类型；`GlobalSSBOType` 契约头归 `inc/hgl/render/contracts/GlobalSSBOType.h`，纯规约头 `MaterialRecipeSpec.h` 归 `inc/hgl/mtl/`，依赖纹理池的 `MaterialRecipeRegistry` 归 `inc/hgl/scene/vulkan/assets/`，Vulkan 枚举文本与设备 profile 适配器归 `inc/hgl/render/vulkan/`。
-- 本地验证：
-
-```text
-python scripts/check_module_boundaries.py --repo-root .
-python -B scripts/tests/test_module_manifests.py
-python -B scripts/tests/test_module_boundaries.py
-python -B scripts/tests/test_module_links.py
-pwsh -File scripts/ci/check-module-boundaries.ps1
-cmake -S . -B build
+python -B scripts\check_module_boundaries.py --repo-root .
+python -B scripts\tests\test_module_manifests.py
+python -B scripts\tests\test_module_boundaries.py
+python -B scripts\tests\test_module_links.py
+pwsh -File scripts\ci\check-module-boundaries.ps1
+cmake -S . -B build -DULRE_WIN32_FREETYPE=OFF
 cmake --build build --config Debug --target ULRE.ModuleBoundaryCheck
+ctest --test-dir build -C Debug -L architecture --output-on-failure
 ```
-
-### 已知遗留耦合（本轮不改变业务逻辑）
-
-- B1/B2 已把 `ULRE.Render.Vulkan` 的 include 闭包升级为传递检查并清空 Vulkan→Scene 例外（`cmake/module_boundaries_baseline.json` 为空）。这证明静态可解析 include 不再反向到达 Scene/ECS，不等价于所有 API 语义已中立。
-- 材质数据不依赖 Scene/ECS/Vulkan 的边界已由公开头清理、归属迁移与上述声明/链接规则钉住：`MaterialDomain`/`MaterialRecipe` 只使用 `hgl/render/contracts/GlobalSSBOType.h`，纯规约 `MaterialRecipeSpec.h` 位于 `inc/hgl/mtl/`，依赖纹理池的 `MaterialRecipeRegistry` 归 `Scene.Vulkan`，Vulkan 枚举文本与设备 profile 适配器归 `Render.Vulkan`，`SerializedVertexEntry` 只持有中立 `MaterialVertexFormat`。`ShaderCompiler` 只保留对 `Scene.Assets` 的来源路由依赖，不回连 Vulkan/Scene.Vulkan/ECS 或构建层。
-- `inc/hgl/core/ObjectType.h`、`ResourceHandle.h`、`ResourceDomain.h`、`ResourceLifecycle.h` 中无实际 Vulkan 类型使用的 `VkFwd.h` 已移除，避免基础资源头和调试通道头向 ECS/Scene 层传递不需要的 Vulkan 依赖。
