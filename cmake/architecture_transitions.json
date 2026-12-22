@@ -53,6 +53,60 @@
       "owner_task": "A03",
       "callers": ["External tools and consumers of the former Vulkan primitive parser header"],
       "removal_condition": "Remove this forwarder in M02 after consumers use the asset header"
+    },
+    {
+      "kind": "header",
+      "legacy": "inc/hgl/ecs/support/pipeline/BatchOrdering.h",
+      "replacement": "inc/hgl/render/planning/BatchOrdering.h",
+      "replacement_include": "hgl/render/planning/BatchOrdering.h",
+      "owner_task": "R01",
+      "callers": ["Render batch planning consumers using the ECS pipeline header"],
+      "removal_condition": "Remove this forwarder in M02 after consumers use Render.Planning headers"
+    },
+    {
+      "kind": "header",
+      "legacy": "inc/hgl/ecs/support/pipeline/BatchPlanning.h",
+      "replacement": "inc/hgl/render/planning/BatchPlanning.h",
+      "replacement_include": "hgl/render/planning/BatchPlanning.h",
+      "owner_task": "R01",
+      "callers": ["Render batch planning consumers using the ECS pipeline header"],
+      "removal_condition": "Remove this forwarder in M02 after consumers use Render.Planning headers"
+    },
+    {
+      "kind": "header",
+      "legacy": "inc/hgl/ecs/support/pipeline/MaterialSelectionFacts.h",
+      "replacement": "inc/hgl/render/planning/MaterialSelectionFacts.h",
+      "replacement_include": "hgl/render/planning/MaterialSelectionFacts.h",
+      "owner_task": "R01",
+      "callers": ["Render material planning consumers using the ECS pipeline header"],
+      "removal_condition": "Remove this forwarder in M02 after consumers use Render.Planning headers"
+    },
+    {
+      "kind": "header",
+      "legacy": "inc/hgl/ecs/support/pipeline/MaterialSelectionPolicy.h",
+      "replacement": "inc/hgl/render/planning/MaterialSelectionPolicy.h",
+      "replacement_include": "hgl/render/planning/MaterialSelectionPolicy.h",
+      "owner_task": "R01",
+      "callers": ["Render material planning consumers using the ECS pipeline header"],
+      "removal_condition": "Remove this forwarder in M02 after consumers use Render.Planning headers"
+    },
+    {
+      "kind": "header",
+      "legacy": "inc/hgl/ecs/support/pipeline/RenderPassSlot.h",
+      "replacement": "inc/hgl/render/planning/RenderPassSlot.h",
+      "replacement_include": "hgl/render/planning/RenderPassSlot.h",
+      "owner_task": "R01",
+      "callers": ["Render pass planning consumers using the ECS pipeline header"],
+      "removal_condition": "Remove this forwarder in M02 after consumers use Render.Planning headers"
+    },
+    {
+      "kind": "header",
+      "legacy": "inc/hgl/ecs/support/pipeline/RenderStrategyTable.h",
+      "replacement": "inc/hgl/render/planning/RenderStrategyTable.h",
+      "replacement_include": "hgl/render/planning/RenderStrategyTable.h",
+      "owner_task": "R01",
+      "callers": ["Render strategy consumers using the ECS pipeline header"],
+      "removal_condition": "Remove this forwarder in M02 after consumers use Render.Planning headers"
     }
   ]
 }

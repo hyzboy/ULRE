@@ -178,6 +178,7 @@ target_link_libraries(ULRE.ECS.Render
         ULRE.Scene.Core
         ULRE.Asset.Data
         ULRE.Render.Contracts
+        ULRE.Render.Planning
         ULRE.ShaderMaterialData
         CMCore
         CMMath

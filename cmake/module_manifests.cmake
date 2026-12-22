@@ -843,9 +843,19 @@ set(ULRE_SHADER_MATERIAL_DATA_FILES
     "inc/hgl/common/RenderTargetOutputConfig.h"
 )
 
+set(ULRE_RENDER_PLANNING_FILES
+    "inc/hgl/render/planning/BatchOrdering.h"
+    "inc/hgl/render/planning/BatchPlanning.h"
+    "inc/hgl/render/planning/MaterialSelectionFacts.h"
+    "inc/hgl/render/planning/MaterialSelectionPolicy.h"
+    "inc/hgl/render/planning/RenderPassSlot.h"
+    "inc/hgl/render/planning/RenderStrategyTable.h"
+)
+
 get_filename_component(ULRE_MODULE_MANIFEST_REPO_ROOT "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
 
 set(ULRE_MODULE_MANIFEST_LISTS
+    ULRE_RENDER_PLANNING_FILES
     ULRE_ECS_CORE_SOURCES
     ULRE_ECS_CORE_HEADERS
     ULRE_ECS_RENDER_SOURCES
@@ -867,7 +877,7 @@ function(ulre_module_manifest_validate)
             message(FATAL_ERROR "Module manifest: missing list ${_list_name}")
         endif()
         foreach(_rel IN LISTS ${_list_name})
-            if(NOT _rel MATCHES "^(src/ecs|inc/hgl/ecs|src/Scene|inc/hgl/scene|src/MtlData|src/ShaderCompiler|src/ShaderRuntimeContract|inc/hgl/mtl|inc/hgl/common|inc/hgl/ShaderCompilerAPI\\.h)" OR _rel MATCHES "\\.\\.")
+            if(NOT _rel MATCHES "^(src/ecs|inc/hgl/ecs|src/Scene|inc/hgl/scene|src/MtlData|src/ShaderCompiler|src/ShaderRuntimeContract|inc/hgl/render/planning|inc/hgl/mtl|inc/hgl/common|inc/hgl/ShaderCompilerAPI\\.h)" OR _rel MATCHES "\\.\\.")
                 message(FATAL_ERROR "Module manifest: invalid repository path '${_rel}' in ${_list_name}")
             endif()
             if(NOT _rel MATCHES "\\.(h|hpp|cpp|c|inl)$")
