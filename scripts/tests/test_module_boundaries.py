@@ -263,6 +263,44 @@ class DeclarationRuleTests(unittest.TestCase):
         self.assertIn("forbidden SDK header hgl/ecs/render/SystemPhases.h", result.stderr)
 
 
+class WorldAssemblyPublicHeaderRuleTests(unittest.TestCase):
+    def fixture(self) -> BoundaryFixture:
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        fixture = BoundaryFixture(root)
+        fixture.add_scene("inc/hgl/scene/vulkan/GraphicsContext.h")
+        return fixture
+
+    def test_public_header_glob_rejects_scene_implementation_include(self):
+        fixture = self.fixture()
+        fixture.add(
+            "inc/hgl/world/assembly/OffscreenWorld.h",
+            "#include <hgl/scene/vulkan/GraphicsContext.h>\n",
+        )
+        fixture.declaration_rules([{
+            "target": "ULRE.WorldAssembly.PublicHeaders",
+            "globs": ["inc/hgl/world/assembly/**/*.h"],
+            "forbid_sdk_includes": ["hgl/scene/"],
+        }])
+        result = fixture.run_check()
+        self.assertNotEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ULRE.WorldAssembly.PublicHeaders", result.stderr)
+        self.assertIn("forbidden SDK header hgl/scene/vulkan/GraphicsContext.h", result.stderr)
+
+    def test_public_header_glob_accepts_forward_declaration(self):
+        fixture = self.fixture()
+        fixture.add(
+            "inc/hgl/world/assembly/OffscreenWorld.h",
+            "namespace hgl::scene { class GraphicsContext; }\n",
+        )
+        fixture.declaration_rules([{
+            "target": "ULRE.WorldAssembly.PublicHeaders",
+            "globs": ["inc/hgl/world/assembly/**/*.h"],
+            "forbid_sdk_includes": ["hgl/scene/"],
+        }])
+        result = fixture.run_check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+
 class MaterialBoundaryTests(unittest.TestCase):
     def fixture(self) -> BoundaryFixture:
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))

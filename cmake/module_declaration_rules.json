@@ -139,6 +139,26 @@
         "hgl::ecs",
         "\\bVk[A-Z][A-Za-z0-9_]*\\b"
       ]
+    },
+    {
+      "target": "ULRE.WorldAssembly.PublicHeaders",
+      "globs": [
+        "inc/hgl/world/assembly/**/*.h",
+        "inc/hgl/world/assembly/**/*.hpp",
+        "inc/hgl/world/assembly/**/*.inl"
+      ],
+      "forbid_sdk_includes": [
+        "hgl/scene/",
+        "hgl/mtl/",
+        "hgl/world/WorldIncludes.h",
+        "hgl/render/diagnostics/",
+        "hgl/ecs/render/vulkan/",
+        "hgl/ecs/support/assembly/",
+        "hgl/ecs/systems/render/frame/",
+        "hgl/ecs/systems/render/collect/",
+        "hgl/ecs/systems/render/buffer/",
+        "hgl/ecs/systems/tick/"
+      ]
     }
   ]
 }

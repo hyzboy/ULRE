@@ -60,6 +60,16 @@ class ModuleLinkCheckTests(unittest.TestCase):
             "Root -> Mid -> ULRE.Forbidden",
         )
 
+    def test_static_private_link_reports_chain(self):
+        self.assert_violation(
+            'file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/dummy.cpp" "int boundary_dummy = 0;\\n")\n'
+            "add_library(ULRE.Forbidden INTERFACE)\n"
+            'add_library(Root STATIC "${CMAKE_CURRENT_BINARY_DIR}/dummy.cpp")\n'
+            "target_link_libraries(Root PRIVATE ULRE.Forbidden)\n"
+            'ulre_assert_no_link(Root "^ULRE\\\\.Forbidden$")\n',
+            "Root -> ULRE.Forbidden",
+        )
+
     def test_alias_link_reports_real_target(self):
         self.assert_violation(
             "add_library(ULRE.Forbidden INTERFACE)\n"

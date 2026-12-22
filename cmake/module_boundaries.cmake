@@ -27,6 +27,8 @@ ulre_assert_no_link(ULRE.Scene.Vulkan "ULRE\\.(ECS|Render\\.DebugBridge)|${_ulre
 ulre_assert_no_link(ULRE.ECS.Core "ULRE\\.(Render\\.(Vulkan|DebugBridge)|RENDER\\.|Scene\\.)|${_ulre_no_assembly_upward}")
 ulre_assert_no_link(ULRE.ECS.Render "ULRE\\.(Render\\.Vulkan|Render\\.DebugBridge|Scene\\.Vulkan)|${_ulre_no_assembly_upward}")
 ulre_assert_no_link(ULRE.ECS.Render.Vulkan "${_ulre_no_assembly_upward}")
+# 组装层自身也不得向上链接 Runtime/Engine/Work 等聚合目标；仅允许其声明的基础模块。
+ulre_assert_no_link(ULRE.WorldAssembly "ULRE::(Runtime|Engine)|ULRE\\.(Work|Runtime|Engine|ModuleBoundaryCheck)")
 
 find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_Interpreter_FOUND)

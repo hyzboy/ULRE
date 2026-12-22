@@ -62,4 +62,11 @@ if(BUILD_TESTING)
     add_test(NAME TestWorldAssemblyGizmoConsumer
         COMMAND TestWorldAssemblyGizmoConsumer
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+
+    set_tests_properties(
+        TestSceneVulkanContextConsumer
+        TestWorldAssemblyOffscreenConsumer
+        TestWorldAssemblyLevelConsumer
+        TestWorldAssemblyGizmoConsumer
+        PROPERTIES LABELS "architecture" TIMEOUT 60)
 endif()
