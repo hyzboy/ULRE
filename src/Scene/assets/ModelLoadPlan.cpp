@@ -1,7 +1,7 @@
-#include <hgl/scene/vulkan/assets/ModelLoadPlan.h>
+#include <hgl/scene/assets/ModelLoadPlan.h>
 
 #include <hgl/scene/assets/AssetSourceMount.h>
-#include <hgl/scene/vulkan/assets/ModelDependencyExtractor.h>
+#include <hgl/scene/assets/ModelDependencyExtractor.h>
 #include <hgl/scene/mesh/ModelPackFormat.h>
 #include <hgl/asset/AssetSource.h>
 #include <hgl/filesystem/FileSystem.h>

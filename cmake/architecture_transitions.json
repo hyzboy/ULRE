@@ -8,6 +8,33 @@
       "owner_task": "A01",
       "callers": ["External consumers of the published ULRE.Scene.Assets target"],
       "removal_condition": "Remove the alias in M02 after all consumers use ULRE.Asset.Data"
+    },
+    {
+      "kind": "header",
+      "legacy": "inc/hgl/scene/vulkan/assets/AssetLoadGraph.h",
+      "replacement": "inc/hgl/scene/assets/AssetLoadGraph.h",
+      "replacement_include": "hgl/scene/assets/AssetLoadGraph.h",
+      "owner_task": "A02",
+      "callers": ["External consumers of the former Scene.Vulkan asset planning headers"],
+      "removal_condition": "Remove this forwarder in M02 after consumers use the asset header"
+    },
+    {
+      "kind": "header",
+      "legacy": "inc/hgl/scene/vulkan/assets/ModelDependencyExtractor.h",
+      "replacement": "inc/hgl/scene/assets/ModelDependencyExtractor.h",
+      "replacement_include": "hgl/scene/assets/ModelDependencyExtractor.h",
+      "owner_task": "A02",
+      "callers": ["External consumers of the former Scene.Vulkan asset planning headers"],
+      "removal_condition": "Remove this forwarder in M02 after consumers use the asset header"
+    },
+    {
+      "kind": "header",
+      "legacy": "inc/hgl/scene/vulkan/assets/ModelLoadPlan.h",
+      "replacement": "inc/hgl/scene/assets/ModelLoadPlan.h",
+      "replacement_include": "hgl/scene/assets/ModelLoadPlan.h",
+      "owner_task": "A02",
+      "callers": ["External consumers of the former Scene.Vulkan asset planning headers"],
+      "removal_condition": "Remove this forwarder in M02 after consumers use the asset header"
     }
   ]
 }

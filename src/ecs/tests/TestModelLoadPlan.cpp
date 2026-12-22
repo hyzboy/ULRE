@@ -15,8 +15,8 @@
 //   ---- data block ----
 //   [bytes] 各条目数据
 
-#include <hgl/scene/vulkan/assets/AssetLoadGraph.h>
-#include <hgl/scene/vulkan/assets/ModelLoadPlan.h>
+#include <hgl/scene/assets/AssetLoadGraph.h>
+#include <hgl/scene/assets/ModelLoadPlan.h>
 #include <hgl/scene/assets/AssetSourceMount.h>
 #include <hgl/scene/vulkan/GraphicsContext.h>
 #include <hgl/scene/mesh/LoadStaticMesh.h>

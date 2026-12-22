@@ -40,7 +40,7 @@
 #include<hgl/scene/SceneIncludes.h>
 
 #include <hgl/CoreType.h>
-#include <hgl/scene/vulkan/assets/ModelLoadPlan.h>
+#include <hgl/scene/assets/ModelLoadPlan.h>
 #include <hgl/scene/mesh/LoadStaticMesh.h>
 #include <hgl/scene/mesh/StaticMeshModelMeta.h>
 #include <hgl/type/String.h>

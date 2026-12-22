@@ -1,4 +1,4 @@
-#include <hgl/scene/vulkan/assets/ModelDependencyExtractor.h>
+#include <hgl/scene/assets/ModelDependencyExtractor.h>
 
 #include <hgl/scene/mesh/ModelPackFormat.h>
 #include <hgl/scene/mesh/ModelPackView.h>

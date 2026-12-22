@@ -480,6 +480,12 @@ set(ULRE_SCENE_CORE_FILES
 )
 
 set(ULRE_SCENE_ASSET_FILES
+    "inc/hgl/scene/assets/AssetLoadGraph.h"
+    "inc/hgl/scene/assets/ModelDependencyExtractor.h"
+    "inc/hgl/scene/assets/ModelLoadPlan.h"
+    "inc/hgl/scene/vulkan/assets/AssetLoadGraph.h"
+    "inc/hgl/scene/vulkan/assets/ModelDependencyExtractor.h"
+    "inc/hgl/scene/vulkan/assets/ModelLoadPlan.h"
     "inc/hgl/scene/mesh/ModelPackFormat.h"
     "inc/hgl/scene/mesh/ModelPackView.h"
     "inc/hgl/scene/mesh/ModelPackWriter.h"
@@ -509,6 +515,9 @@ set(ULRE_SCENE_ASSET_FILES
     "inc/hgl/scene/impostor/ImpostorAssetData.h"
     "inc/hgl/scene/mesh/CollisionAsset.h"
     "inc/hgl/scene/mesh/SkeletalAsset.h"
+    "src/Scene/assets/AssetLoadGraph.cpp"
+    "src/Scene/assets/ModelDependencyExtractor.cpp"
+    "src/Scene/assets/ModelLoadPlan.cpp"
     "src/Scene/mesh/ModelPackView.cpp"
     "src/Scene/mesh/ModelPackWriter.cpp"
     "src/Scene/assets/AssetSourceMount.cpp"
@@ -527,7 +536,6 @@ set(ULRE_SCENE_ASSET_FILES
 
 set(ULRE_SCENE_VULKAN_FILES
     "inc/hgl/scene/RootAddressPush.h"
-    "inc/hgl/scene/vulkan/assets/AssetLoadGraph.h"
     "inc/hgl/scene/vulkan/assets/EnvironmentAssetObject.h"
     "inc/hgl/scene/vulkan/assets/EnvironmentAssetRegistry.h"
     "inc/hgl/scene/vulkan/assets/GeometryAsset.h"
@@ -547,8 +555,6 @@ set(ULRE_SCENE_VULKAN_FILES
     "inc/hgl/scene/vulkan/assets/MaterialRecipeRegistry.h"
     "inc/hgl/scene/vulkan/assets/MaterialRuntimeBinding.h"
     "inc/hgl/scene/vulkan/assets/ModelAsset.h"
-    "inc/hgl/scene/vulkan/assets/ModelDependencyExtractor.h"
-    "inc/hgl/scene/vulkan/assets/ModelLoadPlan.h"
     "inc/hgl/scene/vulkan/assets/ModelTemplateManager.h"
     "inc/hgl/scene/vulkan/assets/PrimitiveAsset.h"
     "inc/hgl/scene/vulkan/assets/PrimitiveAssetFile.h"
@@ -633,7 +639,6 @@ set(ULRE_SCENE_VULKAN_FILES
     "inc/hgl/scene/texture/TextureMemoryLoader.h"
     "inc/hgl/scene/texture/TextureMipStreaming.h"
     "inc/hgl/scene/tile/TileData.h"
-    "src/Scene/vulkan/assets/AssetLoadGraph.cpp"
     "src/Scene/vulkan/assets/EnvironmentAssetObject.cpp"
     "src/Scene/vulkan/assets/EnvironmentAssetRegistry.cpp"
     "src/Scene/vulkan/assets/GeometryAsset.cpp"
@@ -652,8 +657,6 @@ set(ULRE_SCENE_VULKAN_FILES
     "src/Scene/vulkan/assets/MaterialRecipeAsset.cpp"
     "src/Scene/vulkan/assets/MaterialRecipeRegistry.cpp"
     "src/Scene/vulkan/assets/ModelAsset.cpp"
-    "src/Scene/vulkan/assets/ModelDependencyExtractor.cpp"
-    "src/Scene/vulkan/assets/ModelLoadPlan.cpp"
     "src/Scene/vulkan/assets/ModelTemplateManager.cpp"
     "src/Scene/vulkan/assets/PrimitiveAssetFile.cpp"
     "src/Scene/vulkan/assets/PrimitiveAssetRegistry.cpp"

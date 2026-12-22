@@ -1041,6 +1041,7 @@ endif()
 
 # 阶段三判据：模型包 + 配方 → 任务单（去重 / 拓扑序 / 配方缺失降级 / 坏包拒绝）
 add_ecs_test(TestModelLoadPlan tests/TestModelLoadPlan.cpp)
+add_ulre_unit_test(TestAssetPlanningStandalone tests/TestAssetPlanningStandalone.cpp LIBS ULRE.Asset.Data)
 
 # MDL3 显式材质绑定解析与分类错误回退（无需 GPU）
 add_ecs_test(TestModelMaterialBinding tests/TestModelMaterialBinding.cpp)
@@ -3378,6 +3379,13 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestPackSummary
         PROPERTIES LABELS "ecs;asset" TIMEOUT 60)
+
+    add_test(
+        NAME TestAssetPlanningStandalone
+        COMMAND TestAssetPlanningStandalone)
+    set_tests_properties(
+        TestAssetPlanningStandalone
+        PROPERTIES LABELS "architecture;asset" TIMEOUT 60)
 
     add_test(
         NAME TestModelLoadPlan
