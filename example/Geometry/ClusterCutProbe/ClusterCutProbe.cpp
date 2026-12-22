@@ -13,6 +13,7 @@
 //   * 阈值升高时绘制三角形数单调不增（far.tri <= near.tri 的静态等价形式）；
 //   * 任一不满足 ⇒ 打印 [CUTPROBE] ... FAIL。
 
+#include<hgl/scene/vulkan/GraphicsContext.h>
 #include <hgl/app/AppFramework.h>
 #include <hgl/app/WorkManager.h>
 #include <hgl/app/AppExit.h>

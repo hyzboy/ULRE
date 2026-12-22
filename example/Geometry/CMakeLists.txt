@@ -5,11 +5,22 @@ include_directories(${CMAKE_CURRENT_SOURCE_DIR}/../../src/Scene/Vulkan)        #
 #   WallsFromPolyline    —— 旧版手动顶点池/几何销毁路径退役，不再保留源码
 
 # 线渲染几何
-CreateProject(MixedBufferMeshes                  MixedBufferMeshes.cpp)
-CreateProject(LineRender                        LineRender.cpp)
-CreateProject(SimpleLineRender                  SimpleLineRender.cpp)
-CreateProject(DynamicMeshShowcase                DynamicMeshShowcase.cpp)
-CreateProject(SplineMeshShowcase                 SplineMeshShowcase.cpp)
-CreateProject(SplineCurveEditor                  SplineCurveEditor.cpp)
-
+ulre_example_project(MixedBufferMeshes
+    SOURCES MixedBufferMeshes.cpp
+    LIBS ULRE.Work ULRE.ECS.Render.Vulkan ULRE.ECS.Render ULRE.ECS.Core ULRE.Scene.Vulkan ULRE.Scene.Core ULRE.ShaderMaterialData ULRE.InlineGeometry CMCore ${HGL_MATH_LIB})
+ulre_example_project(LineRender
+    SOURCES LineRender.cpp
+    LIBS ULRE.Work ULRE.ECS.Render.Vulkan ULRE.ECS.Render ULRE.ECS.Core ULRE.Render.Vulkan CMMath CMCoreType ${HGL_MATH_LIB})
+ulre_example_project(SimpleLineRender
+    SOURCES SimpleLineRender.cpp
+    LIBS ULRE.Work ULRE.ECS.Render.Vulkan ULRE.ECS.Render ULRE.ECS.Core ULRE.Render.Vulkan CMMath CMCoreType ${HGL_MATH_LIB})
+ulre_example_project(DynamicMeshShowcase
+    SOURCES DynamicMeshShowcase.cpp
+    LIBS ULRE.Work ULRE.ECS.Render.Vulkan ULRE.ECS.Render ULRE.ECS.Core ULRE.Render.Vulkan ULRE.Scene.Vulkan ULRE.Scene.Core CMCore CMMath CMCoreType CMHash ${HGL_MATH_LIB})
+ulre_example_project(SplineMeshShowcase
+    SOURCES SplineMeshShowcase.cpp
+    LIBS ULRE.Work ULRE.ECS.Render.Vulkan ULRE.ECS.Render ULRE.ECS.Core ULRE.Render.Vulkan ULRE.Scene.Vulkan ULRE.Scene.Core ULRE.ShaderMaterialData ULRE.InlineGeometry CMCore CMMath CMCoreType CMHash ${HGL_MATH_LIB})
+ulre_example_project(SplineCurveEditor
+    SOURCES SplineCurveEditor.cpp
+    LIBS ULRE.Work ULRE.WorldAssembly ULRE.ECS.Render.Vulkan ULRE.ECS.Render ULRE.ECS.Core ULRE.Render.Vulkan ULRE.Scene.Vulkan ULRE.ShaderMaterialData CMCore CMMath CMCoreType CMHash ${HGL_MATH_LIB})
 add_subdirectory(ClusterCutProbe)

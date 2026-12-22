@@ -1,19 +1,46 @@
-﻿CreateProject(AtmosphereSkyMinimal              AtmosphereSkyMinimal.cpp)
+ulre_example_project(AtmosphereSkyMinimal
+    SOURCES AtmosphereSkyMinimal.cpp
+    LIBS ULRE.Work ULRE.ECS.Render.Vulkan ULRE.ECS.Render ULRE.ECS.Core ULRE.Render.Vulkan ULRE.Render.Contracts ULRE.Scene.Vulkan ULRE.InlineGeometry CMCore CMHash ${HGL_MATH_LIB})
+ulre_example_project(AtmosphereSkySunGizmo
 
-CreateProject(AtmosphereSkySunGizmo             AtmosphereSkySunGizmo.cpp)
+    SOURCES AtmosphereSkySunGizmo.cpp
 
-CreateProject(AtmosphereSkyAmbient              AtmosphereSkyAmbient.cpp)
+    LIBS ULRE.Work ULRE.WorldAssembly ULRE.ECS.Render.Vulkan ULRE.ECS.Render ULRE.ECS.Core ULRE.Render.Contracts ULRE.Scene.Vulkan ULRE.InlineGeometry ${HGL_MATH_LIB})
+ulre_example_project(AtmosphereSkyAmbient
 
-CreateProject(BasicLitSunDirection              BasicLitSunDirection.cpp)
+    SOURCES AtmosphereSkyAmbient.cpp
 
-CreateProject(IBLEnvironment                    IBLEnvironment.cpp)
-CreateProject(IBLEnvironmentMipStream         IBLEnvironmentMipStream.cpp)
+    LIBS ULRE.Work ULRE.ECS.Render.Vulkan ULRE.ECS.Render ULRE.ECS.Core ULRE.Scene.Vulkan ULRE.Scene.Core ULRE.ShaderMaterialData ULRE.InlineGeometry CMCore ${HGL_MATH_LIB})
+ulre_example_project(BasicLitSunDirection
 
-CreateProject(SkyEnvironmentShowcase             SkyEnvironmentShowcase.cpp)
+    SOURCES BasicLitSunDirection.cpp
 
-CreateProject(SkyCubeSphere                     SkyCubeSphere.cpp)
+    LIBS ULRE.Work ULRE.WorldAssembly ULRE.ECS.Render.Vulkan ULRE.ECS.Render ULRE.ECS.Core ULRE.Scene.Vulkan ULRE.Scene.Core ULRE.ShaderMaterialData ULRE.InlineGeometry CMCore ${HGL_MATH_LIB})
+ulre_example_project(IBLEnvironment
 
-CreateProject(SkyCubeSphereOct                  SkyCubeSphereOct.cpp)
+    SOURCES IBLEnvironment.cpp
 
-CreateProject(SkyLambertDome                    SkyLambertDome.cpp)
+    LIBS ULRE.Work ULRE.WorldAssembly ULRE.ECS.Render.Vulkan ULRE.ECS.Render ULRE.ECS.Core ULRE.Render.Vulkan ULRE.Scene.Vulkan ULRE.Scene.Core ULRE.ShaderMaterialData ULRE.InlineGeometry CMCore CMHash ${HGL_MATH_LIB})
+ulre_example_project(IBLEnvironmentMipStream
+    SOURCES IBLEnvironmentMipStream.cpp
+    LIBS ULRE.Work ULRE.WorldAssembly ULRE.ECS.Render.Vulkan ULRE.ECS.Render ULRE.ECS.Core ULRE.Render.Vulkan ULRE.Scene.Vulkan ULRE.Scene.Core ULRE.ShaderMaterialData ULRE.InlineGeometry CMCore CMHash ${HGL_MATH_LIB})
+ulre_example_project(SkyEnvironmentShowcase
 
+    SOURCES SkyEnvironmentShowcase.cpp
+
+    LIBS ULRE.Work ULRE.WorldAssembly ULRE.ECS.Render.Vulkan ULRE.ECS.Render ULRE.ECS.Core ULRE.Render.Vulkan ULRE.Scene.Vulkan ULRE.Scene.Core ULRE.ShaderMaterialData ULRE.InlineGeometry CMCore CMHash ${HGL_MATH_LIB})
+ulre_example_project(SkyCubeSphere
+
+    SOURCES SkyCubeSphere.cpp
+
+    LIBS ULRE.Work ULRE.ECS.Render.Vulkan ULRE.ECS.Render ULRE.ECS.Core ULRE.Scene.Vulkan ULRE.ShaderMaterialData ULRE.InlineGeometry ${HGL_MATH_LIB})
+ulre_example_project(SkyCubeSphereOct
+
+    SOURCES SkyCubeSphereOct.cpp
+
+    LIBS ULRE.Work ULRE.ECS.Render.Vulkan ULRE.ECS.Render ULRE.ECS.Core ULRE.Scene.Vulkan ULRE.ShaderMaterialData ULRE.InlineGeometry ${HGL_MATH_LIB})
+ulre_example_project(SkyLambertDome
+
+    SOURCES SkyLambertDome.cpp
+
+    LIBS ULRE.Work ULRE.ECS.Render.Vulkan ULRE.ECS.Render ULRE.ECS.Core ULRE.Scene.Vulkan ULRE.ShaderMaterialData ULRE.InlineGeometry ${HGL_MATH_LIB})
