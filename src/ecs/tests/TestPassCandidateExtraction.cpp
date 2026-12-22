@@ -16,9 +16,9 @@
  */
 
 #include <hgl/ecs/support/pipeline/PassCandidateExtractor.h>
-#include <hgl/ecs/support/pipeline/MaterialSelectionPolicy.h>
-#include <hgl/ecs/support/pipeline/BatchOrdering.h>
-#include <hgl/ecs/support/pipeline/BatchPlanning.h>
+#include <hgl/render/planning/MaterialSelectionPolicy.h>
+#include <hgl/render/planning/BatchOrdering.h>
+#include <hgl/render/planning/BatchPlanning.h>
 #include <hgl/mtl/MaterialResolver.h>
 #include <hgl/log/Log.h>
 

@@ -1,4 +1,4 @@
-#include<hgl/ecs/support/pipeline/RenderPassSlot.h>
+#include<hgl/render/planning/RenderPassSlot.h>
 #include<hgl/ecs/support/cull/GPUCullSystem.h>
 #include<hgl/ecs/support/cull/ModelBatchOutputPlanner.h>
 #include<hgl/ecs/support/pipeline/PipelineMaterialRenderer.h>

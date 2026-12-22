@@ -5,8 +5,8 @@
 #include <hgl/ecs/support/render/MaterialBindingAdapter.h>
 #include <hgl/ecs/support/material/MaterialAuthoringSideTable.h>
 #include <hgl/ecs/support/material/ModelTemplateMaterialTable.h>
-#include <hgl/ecs/support/pipeline/BatchPlanning.h>
-#include <hgl/ecs/support/pipeline/MaterialSelectionFacts.h>
+#include <hgl/render/planning/BatchPlanning.h>
+#include <hgl/render/planning/MaterialSelectionFacts.h>
 #include <hgl/ecs/render/vulkan/Context.h>
 #include <hgl/ecs/core/entity/Entity.h>
 #include <hgl/log/Log.h>
