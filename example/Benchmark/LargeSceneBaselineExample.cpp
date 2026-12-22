@@ -10,6 +10,7 @@
 // 输出 [LSB] ready / [LSB] stats 日志：Ready 帧、活跃实例数、ModelTemplate/Part/
 // BoneMatrixPool/Geometry/Texture 活跃计数与批次数。
 
+#include<hgl/scene/vulkan/GraphicsContext.h>
 #include <hgl/app/WorkManager.h>
 #include <hgl/scene/geo/GeometryBufferPool.h>
 #include <hgl/scene/geo/GeometryVertexFormat.h>

@@ -8,6 +8,7 @@
 // 5. ECS 集成：MaterialBatch::icb_count_buffer 自动触发 Indirect Count Multi-Draw
 
 #include <hgl/ecs/render/SystemPhases.h>
+#include<hgl/render/vulkan/Queue.h>
 #include<hgl/app/WorkManager.h>
 #include "../Shared/ExampleBoundedRun.h"
 #include<hgl/type/Smart.h>

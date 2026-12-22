@@ -14,6 +14,7 @@
  */
 
 #include<hgl/app/WorkManager.h>
+#include<hgl/render/vulkan/Queue.h>
 #include<hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/scene/module/ShaderProgramManager.h>
 #include<hgl/scene/assets/ShaderLibrarySource.h>

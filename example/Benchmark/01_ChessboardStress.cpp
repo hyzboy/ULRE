@@ -84,6 +84,7 @@
 //   `doc/primitive-collect-cache-and-batch-plan.md`
 
 #include<hgl/app/WorkManager.h>
+#include<hgl/scene/vulkan/assets/ModelAsset.h>
 #include<hgl/scene/vulkan/assets/ModelTemplateManager.h>
 #include<hgl/scene/vulkan/assets/PrimitiveAsset.h>
 #include<hgl/scene/geo/InlineGeometry.h>

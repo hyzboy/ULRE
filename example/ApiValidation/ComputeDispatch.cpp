@@ -16,6 +16,7 @@
 #include<hgl/scene/assets/ShaderLibrarySource.h>
 #include<hgl/scene/module/BufferManager.h>
 #include<hgl/render/vulkan/Device.h>
+#include<hgl/render/vulkan/Queue.h>
 #include<hgl/render/vulkan/CommandBuffer.h>
 #include<hgl/render/vulkan/buffer/Buffer.h>
 #include<hgl/log/Log.h>
