@@ -32,6 +32,7 @@ static_assert(hgl::scene::kMainLightRowIndex == 0, "主方向光恒为 0 号行�
 
 // 本文件是工具链测试程序（非引擎生产代码），沿用本仓测试的既有做法允许 STL；
 // 生产代码仍必须使用 HGL 类型。
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -2547,8 +2548,9 @@ int main(int argc, char** argv)
               "解析文件里不得再出现枚举名字面量，也不得再手写 name<->value 表",
               true },
             { "SamplerPreset.cpp", OS_TEXT("src/MtlData/SamplerPreset.cpp"),
-              "ClampToEdge",
-              "同上：contract/sampler.toml 的 filter/mipmap_mode/address_mode/compare_op 一律走 VkEnumText.h",
+              "VkEnumText",
+              "SamplerPreset 已改为设备无关的 SamplerPresetValue 解析（3b0bb6b3d）："
+              "拼写真源为 SamplerPreset.cpp 的 neutral 枚举解析，不得再依赖 Vulkan 枚举头",
               true },
             { "MaterialRecipeFile.cpp",
               OS_TEXT("src/MtlData/MaterialRecipeFile.cpp"),
@@ -5305,8 +5307,8 @@ int main(int argc, char** argv)
 
             // ② 收集侧：按表结论走回退材质（判据 = 表，不是手写 if）
             { "RenderCollectSystem.cpp", OS_TEXT("src/ecs/systems/render/collect/RenderCollectSystem.cpp"),
-              "ResolveFallbackMaterialErrorKind(",
-              "回退路由不再经策略表求值器（回退判定脱离唯一判据）" },
+              "SelectMaterialFallbackDecision(",
+              "回退路由不再经 ECS.Render 共享策略求值器（回退判定脱离唯一判据）" },
             { "RenderCollectSystem.cpp", OS_TEXT("src/ecs/systems/render/collect/RenderCollectSystem.cpp"),
               "RenderNeed::FallbackMaterial",
               "收集侧不再查 FallbackMaterial 需求位（表不再是唯一判据）" },
@@ -5443,7 +5445,7 @@ int main(int argc, char** argv)
               "旧嵌套枚举名在 CameraSystem.cpp 复活", true },
 
             // ④ 示例侧真的在用世界级访问器（不是只把类型名藏起来）
-            { "SimpleCube.cpp", OS_TEXT("example/GettingStarted/SimpleCube.cpp"),
+            { "RenderToTexture.cpp", OS_TEXT("example/Offscreen/RenderToTexture.cpp"),
               "ecs_context->GetOrCreateCamera(",
               "示例建相机未走世界级访问器" },
             { "AlphaTestShadow.cpp", OS_TEXT("example/Shadow/AlphaTestShadow.cpp"),
@@ -5484,7 +5486,17 @@ int main(int argc, char** argv)
             const std::string src((std::istreambuf_iterator<char>(in)),
                                    std::istreambuf_iterator<char>());
 
-            if (src.find("CameraComponent") != std::string::npos)
+            static constexpr const char *kComponentAccesses[] =
+            {
+                "AddComponent<CameraComponent>",
+                "GetComponent<CameraComponent>",
+                "GetOrCreateComponent<CameraComponent>",
+                "CameraComponent::ControlMode",
+            };
+            const bool component_access = std::any_of(
+                std::begin(kComponentAccesses), std::end(kComponentAccesses),
+                [&src](const char *needle) { return src.find(needle) != std::string::npos; });
+            if (component_access)
             {
                 if (hits == 0)
                     first_hit = entry.path().string();
@@ -5501,7 +5513,7 @@ int main(int argc, char** argv)
 
         if (hits != 0)
         {
-            GLogError(u8"Test 27 Failed: example/ 下仍有 %u 个文件提到组件类型名（首个：%s）"
+            GLogError(u8"Test 27 Failed: example/ 下仍有 %u 个文件使用组件级相机访问（首个：%s）"
                       u8"——示例的相机作者流程必须只经世界级访问器（A7c 验收：命中 0）",
                       hits, first_hit.c_str());
             return 27;
@@ -5744,11 +5756,11 @@ int main(int argc, char** argv)
         const SourceContract kB3Contracts[] =
         {
             // ① 类型与池
-            { "SSBOTypes.h", OS_TEXT("inc/hgl/scene/ssbo/SSBOTypes.h"),
-              "GeometryAABB,           // 几何本地 AABB（32 B），与 MeshDrawParams 同 ID 索引的平行表",
-              "GeometryAABB 不在 ::hgl::scene::GlobalSSBOType 里（AABB 无处成表，只能塞回 MeshDrawParams 行）" },
             { "GlobalSSBOTypes.h", OS_TEXT("inc/hgl/scene/ssbo/GlobalSSBOTypes.h"),
-              "HGL_ENUM_BEGIN(hgl::scene::GlobalSSBOType)",
+              "HGL_ENUM_ITEM(GeometryAABB,",
+              "GeometryAABB 不在 ::hgl::render::GlobalSSBOType 里（AABB 无处成表，只能塞回 MeshDrawParams 行）" },
+            { "GlobalSSBOTypes.h", OS_TEXT("inc/hgl/scene/ssbo/GlobalSSBOTypes.h"),
+              "HGL_ENUM_BEGIN(hgl::render::GlobalSSBOType)",
               "类型名拼写登记块丢失（覆盖性断言与诊断日志失去判据）" },
             { "GlobalSSBOBufferRegistry.cpp", OS_TEXT("src/Scene/module/GlobalSSBOBufferRegistry.cpp"),
               "sizeof(::hgl::mtl::GeometryAABB)",
@@ -6669,7 +6681,7 @@ int main(int argc, char** argv)
             // 该拓扑（独立子世界 × 只渲染一帧）没有"第 2 帧自愈"兜底，任何"晚一帧"缺陷都直接
             // 变成"永不绘制"。以下针钉住已修的四层里可源码判定的两层 + 禁两条旧护栏复活。
             { "WorldRenderRunner.cpp", OS_TEXT("src/ecs/support/render/WorldRenderRunner.cpp"),
-              "FrameProfileSpan transform_span(FrameProfileSlot::TransformSubmit);\r\n"
+              "FrameProfileSpan transform_span(FrameProfileSlot::TransformSubmit);\n"
               "            transform_system->SubmitTransformUpdates();",
               "§9 M8：PrepareRenderPassSetup 必须在 collect/派发**之前**提交变换——`SubmitTransformUpdates` 是 "
               "L2W 矩阵行与实体行 row[Transform] 的唯一落盘点，而 GPU 剔除派发在同帧 RenderFrameSync 就读它们；"
@@ -6702,8 +6714,8 @@ int main(int argc, char** argv)
             // （无断言、无日志）。现在内聚在 BeginManagedRenderFrame 里、以「主帧」为条件执行
             // （离屏帧传 need_swapchain_acquire=false ⇒ 不重复 prepass，嵌套阴影 pass 也不递归）。
             { "WorldRenderRunner.cpp", OS_TEXT("src/ecs/support/render/WorldRenderRunner.cpp"),
-              "if (need_swapchain_acquire)\r\n        "
-              "{\r\n            FrameProfileSpan prepass_span(FrameProfileSlot::ScenePrePass);\r\n"
+              "if (need_swapchain_acquire)\n        "
+              "{\n            FrameProfileSpan prepass_span(FrameProfileSlot::ScenePrePass);\n"
               "            ExecuteScenePrePassWorkflow(deltaTime);",
               "§9 M12：场景预处理必须在**主帧帧入口**执行（守卫与调用一起钉：只留调用 ⇒ 离屏帧也跑 "
               "prepass；只留守卫 ⇒ 入口又退回「调用方负责」的单入口形态；2026-11 起包体含 prepass 性能账 span，"
@@ -7047,8 +7059,8 @@ int main(int argc, char** argv)
               "context->RenderData().Lights().SetRow(scene::kMainLightRowIndex, row);",
               "T6b：光源域的唯一写入口（值变才标脏由行表判定）" },
 
-            { "CMakeLists.txt", OS_TEXT("src/Scene/CMakeLists.txt"),
-              "render/shadow/CascadedShadowController.h",
+            { "module_manifests.cmake", OS_TEXT("cmake/module_manifests.cmake"),
+              "inc/hgl/scene/render/shadow/CascadedShadowController.h",
               "T6b/P3：控制器归位 render/shadow/（目录名与内容一致）" },
 
             { "CMakeLists.txt", OS_TEXT("src/Scene/CMakeLists.txt"),
@@ -7466,7 +7478,7 @@ int main(int argc, char** argv)
               true },
 
             { "CMakeLists.txt", OS_TEXT("example/Shadow/CMakeLists.txt"),
-              "CreateProject(DualWorldShadows",
+              "ulre_example_project(DualWorldShadows",
               "V7：两世界隔离台架必须注册进构建（否则判据只是文本）" },
 
             { "DualWorldShadows.cpp", OS_TEXT("example/Shadow/DualWorldShadows.cpp"),
