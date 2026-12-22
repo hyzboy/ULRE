@@ -539,6 +539,11 @@ add_test(NAME TestHeadlessWorldTransforms COMMAND TestHeadlessWorldTransforms
     WORKING_DIRECTORY ${ULRE_RUNTIME_PATH})
 set_tests_properties(TestHeadlessWorldTransforms PROPERTIES LABELS "ecs;world" TIMEOUT 30)
 
+add_ecs_test(TestDefaultSystemAssembly tests/TestDefaultSystemAssembly.cpp)
+add_test(NAME TestDefaultSystemAssembly COMMAND TestDefaultSystemAssembly
+    WORKING_DIRECTORY ${ULRE_RUNTIME_PATH})
+set_tests_properties(TestDefaultSystemAssembly PROPERTIES LABELS "ecs;render;architecture" TIMEOUT 30)
+
 add_ecs_test(TestTransformFlatStorage tests/TestTransformFlatStorage.cpp)
 
 if(ULRE_ENABLE_DEBUG_BRIDGE)
