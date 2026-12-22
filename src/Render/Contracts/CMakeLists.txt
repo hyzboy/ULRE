@@ -23,4 +23,8 @@ add_library(ULRE.Render.Contracts INTERFACE)
 
 target_include_directories(ULRE.Render.Contracts INTERFACE ${ROOT_INCLUDE_PATH})
 
+# 契约公开头（如 ViewportInfo）直接包含 CMMath 头并内联调用 OrthoMatrix；
+# 头文件库须把该链接需求传播给消费者，不能依赖上层聚合目标偶然补齐。
+target_link_libraries(ULRE.Render.Contracts INTERFACE CMMath)
+
 target_sources(ULRE.Render.Contracts INTERFACE ${RENDER_CONTRACTS_HEADERS})

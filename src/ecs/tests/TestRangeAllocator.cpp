@@ -36,7 +36,7 @@ int main()
     Check(!alloc.Init(1024, 0), "对齐 0 拒绝");
     Check(alloc.Init(1024, 64), "初始化 1024/64");
 
-    VkDeviceSize offset = 0, size = 0;
+    uint64 offset = 0, size = 0;
     Check(!alloc.Acquire(0, offset, size), "零字节申请拒绝");
     Check(!alloc.Acquire(2048, offset, size), "超过容量拒绝");
 
@@ -61,7 +61,7 @@ int main()
     Check(alloc.Acquire(64, offset, size) && offset == 128, "第三块 128");
     Check(alloc.Release(64, 64), "释放中间块");
     Check(alloc.Release(128, 64), "释放尾块");
-    VkDeviceSize merged_off = 0, merged_size = 0;
+    uint64 merged_off = 0, merged_size = 0;
     Check(alloc.Acquire(128, merged_off, merged_size) && merged_off == 64 && merged_size == 128,
           "相邻空闲段合并后可分配 128B");
 
