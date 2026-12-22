@@ -1,5 +1,5 @@
 #include <hgl/mtl/MaterialRecipeFile.h>
-#include <hgl/mtl/MaterialRecipeRegistry.h>
+#include <hgl/scene/vulkan/assets/MaterialRecipeRegistry.h>
 #include <hgl/scene/module/TextureManager.h>
 #include <hgl/scene/vulkan/GraphicsContext.h>
 #include <hgl/scene/assets/AssetSourceMount.h>

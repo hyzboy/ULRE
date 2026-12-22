@@ -1,4 +1,4 @@
-#include <hgl/mtl/MaterialRecipeRegistry.h>
+#include <hgl/scene/vulkan/assets/MaterialRecipeRegistry.h>
 #include <hgl/core/ResourceTelemetryLedger.h>
 #include <hgl/core/ResourceRegistryTransaction.h>
 #include <hgl/mtl/MaterialRecipeInherit.h>

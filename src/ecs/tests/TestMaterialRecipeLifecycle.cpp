@@ -22,7 +22,7 @@
  * 运行：`TestMaterialRecipeLifecycle`（仓库根），退出码 0 = 全部通过。
  */
 
-#include <hgl/mtl/MaterialRecipeRegistry.h>
+#include <hgl/scene/vulkan/assets/MaterialRecipeRegistry.h>
 #include <hgl/scene/module/TextureManager.h>
 #include <hgl/core/ResourceHolderRights.h>
 #include <hgl/io/FileInputStream.h>
@@ -351,7 +351,7 @@ namespace
     {
         AnsiString hdr, cpp;
 
-        if (!Check(ReadSource(OS_TEXT("inc/hgl/mtl/MaterialRecipeRegistry.h"), hdr)
+        if (!Check(ReadSource(OS_TEXT("inc/hgl/scene/vulkan/assets/MaterialRecipeRegistry.h"), hdr)
                 && ReadSource(OS_TEXT("src/Scene/vulkan/assets/MaterialRecipeRegistry.cpp"), cpp),
                    "MR-C0 必须能读到配方注册表源码（cwd = 仓库根）"))
             return;

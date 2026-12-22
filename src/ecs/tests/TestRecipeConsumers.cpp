@@ -173,7 +173,7 @@ int main(int, char **)
 {
     AnsiString hdr;
 
-    if (!ReadSource(OS_TEXT("inc/hgl/mtl/MaterialRecipeRegistry.h"), hdr))
+    if (!ReadSource(OS_TEXT("inc/hgl/scene/vulkan/assets/MaterialRecipeRegistry.h"), hdr))
     {
         GLogError(u8"TestRecipeConsumers: 读取注册表头文件失败");
         return 9;

@@ -4,7 +4,7 @@
 
 #include<hgl/mtl/MtlIncludes.h>
 
-#include<hgl/mtl/MaterialRecipeRegistry.h>
+#include<hgl/scene/vulkan/assets/MaterialRecipeRegistry.h>
 #include<hgl/type/String.h>
 #include<hgl/type/UnorderedMap.h>
 

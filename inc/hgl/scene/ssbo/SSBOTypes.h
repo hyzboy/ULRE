@@ -4,55 +4,15 @@
 
 #include<hgl/mtl/MtlIncludes.h>
 
+#include <hgl/render/contracts/GlobalSSBOType.h>
 #include <hgl/type/EnumUtil.h>
 #include <hgl/CoreType.h>
 
 namespace hgl::scene
 {
-    /**
-     * GlobalSSBOType - 全局单一数组池类型枚举
-     * 统一管理由 GlobalSSBOBufferRegistry 托管的固定上限 Arena 行池
-     * （MeshDrawParams + 材质表面字段；原 ::hgl::mtl::MaterialSSBOType 已并入本枚举）。
-     * 每个类型在 GPU 侧拥有唯一持久 BDA，地址登记进全局地址表（GlobalAddresses SSBO，
-     * 经 pc_root.addr_global_addresses 寻址——原 Set 0 的 GlobalAddressesInfo UBO 已退役）。
-     *
-     * `GeometryAABB` 与 `ClusterGeometryBasePool` 是**不自发行号**的类型（一号双表）：
-     * 它们与 `MeshDrawParams` **同 ID 索引**，行号唯一来源 = MeshDrawParams 池，
-     * 本池只把 [0, capacity) 静态置 Active（B3 定稿；C3-W5 沿用同款口径）。
-     */
-    enum class GlobalSSBOType : uint8_t
-    {
-        MeshDrawParams = 0,
-        PBRSurface,
-        EmissiveSurface,
-        TransmissionSurface,
-        PBRAdvancedSurface,     // Filament 高级材质扩展行（64 B）：前 32B 与 PBRSurfaceRow 逐字节同构
-        GeometryAABB,           // 几何本地 AABB（32 B），与 MeshDrawParams 同 ID 索引的平行表
-        // （原 MaterialData 材质数据组件行已退役：GPU 侧从未消费该池 —— 收集路径经
-        //  MaterialAuthoringSideTable 把 content 行三元组写入 Scene 运行行绑定（MaterialRuntimeRow），
-        //  shader 只经 MaterialInstanceAddresses 的 BDA 读内容行。2026-11 refactor）
-        ModelTemplatePool,      // 模型模板行（128 B）：部件段索引 + LOD/阴影代理槽（GPU 常驻模板池，plan T1）
-        ModelPartPool,          // 模型部件行（128 B）：模板内连续部件段（local_matrix + AABB + geometry/material id）
-        InstanceCustomDataPool, // 实例自定义数据行（16 B）：Vector4f custom_color（T6.2）
-        MeshletVertexPool,      // Meshlet 局部顶点到 Geometry 顶点的映射（4 B）
-        MeshletTrianglePool,    // 每行一个打包的三角形局部索引（4 B）
-        // ── Cluster DAG GPU-Native 全量表（7 个几何明细池）──
-        // 叶 cluster 固定位于 ClusterDescriptorPool/ClusterBoundsPool 本几何区间的 [0, leaf_count)。
-        ClusterMetaPool,        // ClusterMetaRow（16 B）：owner_group / refined_group / depth+flags
-        ClusterDescriptorPool,  // MeshletDescriptorRow（16 B）：全部 cluster（前 leaf_count 行即叶）
-        ClusterBoundsPool,      // MeshletBoundsRow（32 B）：全部 cluster 的可见性 bounds
-        ClusterGroupPool,       // ClusterGroupRow（48 B）：误差球 + 成员段
-        ClusterMemberPool,      // ClusterMemberRow（4 B）：group 成员 cluster 下标
-        ClusterDgfBlockPool,    // DgfBlockRow（128 B）：DGF 模式 1 Cluster = 1 块
-        // **一号双表**（与 MeshDrawParams 同 ID 索引）：汇总一个几何的 7 表基址与计数。
-        ClusterGeometryBasePool,
-        // Phase 3：GPU 蒙皮矩阵池（64 B/行 = 单个列主序 mat4；连续行区间 = 一个实体的骨骼调色板）
-        BoneMatrixPool,
-
-        ENUM_CLASS_RANGE(MeshDrawParams, BoneMatrixPool)
-    };
-
-    constexpr uint32_t GlobalSSBOTypeCount = static_cast<uint32_t>(GlobalSSBOType::RANGE_SIZE);
+    using ::hgl::render::GlobalSSBOType;
+    using ::hgl::render::GlobalSSBOTypeCount;
+    using ::hgl::render::IsGlobalSSBOType;
 }
 
 namespace hgl::mtl

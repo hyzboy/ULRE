@@ -4,7 +4,7 @@
 #include<hgl/scene/vulkan/assets/PrimitiveAssetFile.h>
 #include<hgl/scene/vulkan/assets/GeometryAssetRegistry.h>
 #include<hgl/asset/AssetURI.h>
-#include<hgl/mtl/MaterialRecipeRegistry.h>
+#include<hgl/scene/vulkan/assets/MaterialRecipeRegistry.h>
 #include<hgl/filesystem/Path.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>

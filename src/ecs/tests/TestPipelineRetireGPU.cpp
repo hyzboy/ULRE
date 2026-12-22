@@ -47,7 +47,7 @@
 #include <hgl/scene/geo/GeometryVertexFormat.h>
 #include <hgl/common/RenderOptions.h>
 #include <hgl/mtl/MaterialResolver.h>
-#include <hgl/mtl/MaterialRecipeRegistry.h>
+#include <hgl/scene/vulkan/assets/MaterialRecipeRegistry.h>
 #include <hgl/mtl/PipelineConfig.h>
 #include <hgl/ShaderCompilerAPI.h>
 #include <hgl/log/Log.h>

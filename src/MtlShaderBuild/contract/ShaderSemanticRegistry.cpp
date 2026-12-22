@@ -1,6 +1,5 @@
 #include <hgl/mtl/ShaderSemanticRegistry.h>
 
-#include <hgl/scene/geo/GeometryVertexFormat.h>
 #include <hgl/shader/contract/PipelineContract.h>
 #include <cstring>
 

@@ -13,8 +13,8 @@
 #include <hgl/asset/AssetObject.h>
 #include <hgl/asset/generated/MaterialRecipeSerialize.gen.h>
 #include <hgl/asset/generated/MaterialRecipeMeta.gen.h>
-#include <hgl/scene/vulkan/assets/MaterialRecipeSpec.h>
-#include <hgl/mtl/MaterialRecipeRegistry.h>
+#include <hgl/mtl/MaterialRecipeSpec.h>
+#include <hgl/scene/vulkan/assets/MaterialRecipeRegistry.h>
 #include <hgl/io/MemoryInputStream.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>

@@ -218,7 +218,7 @@
 
 以下 5 处含 `ShaderGen` 字样但语义是「物理设备/契约描述」，不在本轮命名轴（Pass 剖面 / GLSL 模块 / 领域入口）内，**本轮不改名**，留待后续单独评估：
 
-`inc/hgl/mtl/contract/ShaderGenContract.h`、`inc/hgl/mtl/contract/ShaderGenPhysicalDeviceProfileJson.h`、`inc/hgl/mtl/contract/ShaderGenPhysicalDeviceProfileAdapter.h`、`src/Vulkan/ShaderGenPhysicalDeviceProfileAdapter.cpp`、`inc/hgl/mtl/contract/ShaderGenProfileTargetVersion.h`（文件名保留，仅内部常量改名）。
+`inc/hgl/mtl/contract/ShaderGenContract.h`、`inc/hgl/mtl/contract/ShaderGenPhysicalDeviceProfileJson.h`、`inc/hgl/render/vulkan/ShaderGenPhysicalDeviceProfileAdapter.h`、`src/Vulkan/ShaderGenPhysicalDeviceProfileAdapter.cpp`、`inc/hgl/mtl/contract/ShaderGenProfileTargetVersion.h`（文件名保留，仅内部常量改名）。
 
 ---
 

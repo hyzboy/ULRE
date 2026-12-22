@@ -43,7 +43,7 @@ struct StageSPVCompileConfig
     // Per-material SSBO 单一声明（名称为 DefaultMaterialPrivateDataName）。
     // Material payloads are tracked with the material-specific enum, not the generic
     // runtime SSBO enum.
-    ::hgl::scene::GlobalSSBOType material_private_data = ::hgl::scene::GlobalSSBOType::PBRSurface;
+    ::hgl::render::GlobalSSBOType material_private_data = ::hgl::render::GlobalSSBOType::PBRSurface;
     // Optional: definition view for texture-reference validation + 运行时数据行需求直判。
     const mtl::ResolvedMaterial *material_definition = nullptr;
     // Optional unified stage/link contract. When supplied, the compiler
@@ -105,7 +105,7 @@ void DumpStageGLSL(const char *stage, const AnsiString &text);
  * 判定材质定义是否需要 payload 行（MTL_ROW）。
  */
 bool ResolvedMaterialRequiresPayloadRow(
-    ::hgl::scene::GlobalSSBOType material_private_data,
+    ::hgl::render::GlobalSSBOType material_private_data,
     const ResolvedMaterial *material_definition,
     bool &out_required) noexcept;
 

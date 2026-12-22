@@ -13,20 +13,8 @@
 # 判据：本目标产出的 .lib 里不允许出现 GLSLCompiler / glslang / TOML 解析 /
 # 目录扫描相关的任何符号。ShaderRuntimeContract.cpp 是这条约束的编译期哨兵。
 
-set(SHADERRUNTIMECONTRACT_FILES
-    ${ROOT_INCLUDE_PATH}/hgl/mtl/ShaderProgramKey.h
-    ${ROOT_INCLUDE_PATH}/hgl/mtl/ShaderStageKey.h
-    ${ROOT_INCLUDE_PATH}/hgl/mtl/ShaderKeyUtility.h
-    ${ROOT_INCLUDE_PATH}/hgl/mtl/ShaderLinkSpec.h
-    ${ROOT_INCLUDE_PATH}/hgl/mtl/ShaderArtifactContract.h
-    ${ROOT_INCLUDE_PATH}/hgl/mtl/MeshShaderLimits.h
-    ${ROOT_INCLUDE_PATH}/hgl/mtl/ShaderCompilerProfileAPI.h
-    ${ROOT_INCLUDE_PATH}/hgl/mtl/contract/ShaderGenContract.h
-    ${ROOT_INCLUDE_PATH}/hgl/mtl/contract/ShaderGenProfileTargetVersion.h
-    ${ROOT_INCLUDE_PATH}/hgl/mtl/contract/ShaderGenPhysicalDeviceProfileAdapter.h
-    ${ROOT_INCLUDE_PATH}/hgl/mtl/contract/ShaderGenPhysicalDeviceProfileJson.h
-    ${ROOT_INCLUDE_PATH}/hgl/mtl/ShaderCompilerSPVData.h
-    ShaderRuntimeContract.cpp)
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/module_manifests.cmake")
+ulre_module_manifest_to_abs(SHADERRUNTIMECONTRACT_FILES ${ULRE_SHADER_RUNTIME_CONTRACT_FILES})
 SOURCE_GROUP("Contract Types" FILES ${SHADERRUNTIMECONTRACT_FILES})
 
 # include_path 传空：这些头都在全局 include 根 inc/ 下，无需额外导出目录。

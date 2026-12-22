@@ -1,7 +1,7 @@
 // 阶段 5 拆分自 ShaderResourceSchemaRegressionGate.cpp：组 materialization 的 case 实现。
 #include "GateTestSupport.h"
 
-#include <hgl/scene/vulkan/assets/MaterialRecipeSpec.h>
+#include <hgl/mtl/MaterialRecipeSpec.h>
 #include <hgl/scene/vulkan/assets/MaterialRuntimeBinding.h>
 #include <hgl/scene/vulkan/SamplerPresetMaterializer.h>
 #include <hgl/mtl/MaterialRecipeInherit.h>

@@ -64,7 +64,7 @@
 
 ### C. 平行解析表（中）
 
-**2026-10-11 处置**：`纹理 filter`/`纹理 wrap`/`纹理 compare` 三行的实现 A 随 **S2** 整删（材质侧那套双端空转）；`VkCompareOp` 的两份同名实现 + 采样器侧 filter/mipmap/address/compare 四份手写解析器随 **S3a** 收敛到 `inc/hgl/mtl/VkEnumText.h`（单一真源，见 §10）；`采样器类型名` 的三张表与四个注册表盲区 ⇒ **S3b 待办**。
+**2026-10-11 处置**：`纹理 filter`/`纹理 wrap`/`纹理 compare` 三行的实现 A 随 **S2** 整删（材质侧那套双端空转）；`VkCompareOp` 的两份同名实现 + 采样器侧 filter/mipmap/address/compare 四份手写解析器随 **S3a** 收敛到 `inc/hgl/render/vulkan/VkEnumText.h`（单一真源，见 §10）；`采样器类型名` 的三张表与四个注册表盲区 ⇒ **S3b 待办**。
 **另（新发现）**：`src/Vulkan/VKString.{h,cpp}` 的整套 Vk↔文本注册表（9 个枚举 + DynamicState 大表、`String2VkEnum`）**全仓 0 消费者**——它覆盖的 compare/blend/cull 正是 ShaderGen 手写的那几份 ⇒ 真死代码，交用户拍板（删 / 日后并入公共头）。
 
 | 枚举 | 实现 A | 实现 B（同语义第二份） | 备注 |
@@ -437,7 +437,7 @@ cook `38/0`；`PBRSpheres` 15s 0 错误；`CascadeShadowMap` 12s 0 错误。
 
 | 项 | 内容 |
 |---|---|
-| **新增** `inc/hgl/mtl/VkEnumText.h`（单一真源，154 行） | 6 张表 + 6 对 `ParseVk*`/`GetVk*Name`：`VkCullModeFlags`/`VkCompareOp`/`VkBlendFactor`（材质 TOML）与 `VkFilter`/`VkSamplerMipmapMode`/`VkSamplerAddressMode`（sampler.toml）。拼写只此一份、精确匹配；未知名/空名 ⇒ `false` |
+| **新增** `inc/hgl/render/vulkan/VkEnumText.h`（单一真源，154 行） | 6 张表 + 6 对 `ParseVk*`/`GetVk*Name`：`VkCullModeFlags`/`VkCompareOp`/`VkBlendFactor`（材质 TOML）与 `VkFilter`/`VkSamplerMipmapMode`/`VkSamplerAddressMode`（sampler.toml）。拼写只此一份、精确匹配；未知名/空名 ⇒ `false` |
 | `ResolvedMaterialFile.cpp` | 删 3 个解析器（−69 行），4 处调用改 `ParseVk*(value.c_str(), …)`；语义等价（本来就是未知名即失败） |
 | `SamplerPreset.cpp` | 删 4 个解析器（−32 行），4 处调用改严格解析：未知名 ⇒ 打印 `非法 <key>: <值>` 并 `return false`（原先静默落 Linear/Repeat/Never） |
 | 门 | 新增 `C.vk-enum-text`：**for 遍历全部 6 张表**（正查命中且值一致 + 反查非空；新增条目自动纳入，不手列断言）+ 8 条未知名/空名必须被拒 |
@@ -459,7 +459,7 @@ cook `38/0`；`PBRSpheres` 15s 0 错误；`CascadeShadowMap` 12s 0 错误。
 
 ### 10.4 本批踩坑
 
-1. **头文件破坏点的反证必须先 purge，否则假绿**：反证① 第一次直接 `cmake --build` 得到 `rc=0` + 门仍 43 PASS（MSBuild 没重编 include 该头的 TU）⇒ 差点误判"表不是真源"。补 `purge-stale-deps.sh … -- inc/hgl/mtl/VkEnumText.h`（`TUs=4 objs=6`）后同一破坏立刻精确报红。⇒ 破坏与还原**两侧**都要先 purge 再编。
+1. **头文件破坏点的反证必须先 purge，否则假绿**：反证① 第一次直接 `cmake --build` 得到 `rc=0` + 门仍 43 PASS（MSBuild 没重编 include 该头的 TU）⇒ 差点误判"表不是真源"。补 `purge-stale-deps.sh … -- inc/hgl/render/vulkan/VkEnumText.h`（`TUs=4 objs=6`）后同一破坏立刻精确报红。⇒ 破坏与还原**两侧**都要先 purge 再编。
 2. **本档曾整篇 CRCRLF（doc/ 89 档里唯一一档，且已入库）**：早前写盘时对已是 CRLF 的内容又做了一次换行扩展，且叠出三层 CR（205/426 行）。已收敛为 CRLF。判据除 `loneLF==0` 外，必须同时判 `count(b"\r\r\n")==0`。
 
 ### 10.5 新发现（未擅自处理）
@@ -485,7 +485,7 @@ BlendFactor/BlendOp/DynamicState）的 name↔value 注册表，含 `VkEnum2Stri
 | `inc/hgl/vk/VKString.h`（公共头） | 删除（含 4 个导出声明） |
 | `src/Vulkan/VKString.cpp` | 删除（含注册表实现 + `VK_ENUM_STRING_LIST` 宏 + DynamicState 大表） |
 | `src/Vulkan/CMakeLists.txt` | 去掉两行（`${VK_INCLUDE_PATH}/VKString.h` 头文件登记；`VKString.cpp` 源文件，`)` 收在 `VKFormat.cpp` 行上） |
-| `inc/hgl/mtl/VkEnumText.h` 注释 | 「另有 `src/Vulkan/VKString.cpp` 一套…」改为「…**已于 2026-10-11 整删**」（否则注释把读者指向已删文件） |
+| `inc/hgl/render/vulkan/VkEnumText.h` 注释 | 「另有 `src/Vulkan/VKString.cpp` 一套…」改为「…**已于 2026-10-11 整删**」（否则注释把读者指向已删文件） |
 | 禁复活针 | `src/Vulkan/CMakeLists.txt` 不得再出现 `VKString.cpp` |
 
 ### 11.2 验收（实测）
@@ -802,7 +802,7 @@ if (recipe.mtl_def_id.empty())
     `validate_` 前缀以免与解析侧同名 ⇒ 契约针可唯一定位）；
   · 粘性单值 `SetParseTable` **整删**（零兼容：不留"看起来可选"的第二套机制）。
   · 判据（账本原话）实测：`lit.material.toml` 临时加 `[render_state.pipeline] cull_mode = "Bogus"` ⇒ 示例日志
-    `材质定义解析失败: … (InvalidValue) render_state.pipeline.cull_mode = "Bogus" (未知值（见 inc/hgl/mtl/VkEnumText.h）)`；
+    `材质定义解析失败: … (InvalidValue) render_state.pipeline.cull_mode = "Bogus" (未知值（见 inc/hgl/render/vulkan/VkEnumText.h）)`；
     **红版**（去掉那两个作用域）同一实验只报 `cull_mode = "Bogus"` ⇒ 路径栈是真源。
   · 针 4 条（Test 25 组⑫）：3 存在性（`render_state` / `pipeline` / 索引形态）+ 1 禁复活（`SetParseTable(` 不得回来）。
   · 注：**门（gate）自身不初始化 logger**，所以解析失败的 GLog 不出现在门的标准输出里 —— 该判据要走**示例**

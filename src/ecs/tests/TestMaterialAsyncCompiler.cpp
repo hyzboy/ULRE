@@ -16,7 +16,7 @@
 #include <hgl/scene/vulkan/assets/MaterialAsyncCompile.h>
 #include <hgl/scene/vulkan/assets/MaterialDataBlockRegistry.h>
 #include <hgl/scene/module/TextureManager.h>
-#include <hgl/mtl/MaterialRecipeRegistry.h>
+#include <hgl/scene/vulkan/assets/MaterialRecipeRegistry.h>
 
 #include <hgl/asset/LoadedFileManager.h>
 #include <hgl/filesystem/FileSystem.h>

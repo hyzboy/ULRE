@@ -3,7 +3,7 @@
 #include <hgl/scene/vulkan/assets/MaterialDataBlockRegistry.h>
 #include <hgl/asset/LoadedFile.h>
 #include <hgl/scene/module/TextureManager.h>
-#include <hgl/mtl/MaterialRecipeRegistry.h>
+#include <hgl/scene/vulkan/assets/MaterialRecipeRegistry.h>
 
 #include <hgl/asset/AssetCPUTaskPool.h>
 #include<hgl/log/Log.h>

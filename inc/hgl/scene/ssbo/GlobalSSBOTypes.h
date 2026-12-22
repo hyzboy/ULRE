@@ -10,14 +10,10 @@
 
 namespace hgl::scene
 {
-    // GlobalSSBOType 枚举定义于 SSBOTypes.h（供仅含 SSBOTypes.h 的 mtl 头直接使用）。
+    // GlobalSSBOType 枚举定义于 hgl/render/contracts/GlobalSSBOType.h；
+    // scene/ 与 mtl/ 仅保留同类型别名，供既有调用方使用。
 
-    constexpr bool IsGlobalSSBOType(const GlobalSSBOType type) noexcept
-    {
-        return type >= GlobalSSBOType::BEGIN_RANGE && type <= GlobalSSBOType::END_RANGE;
-    }
-
-    // 名字↔值的唯一真源 = 本文件末尾的 `HGL_ENUM_BEGIN(hgl::scene::GlobalSSBOType)`
+    // 名字↔值的唯一真源 = 本文件末尾的 `HGL_ENUM_BEGIN(hgl::render::GlobalSSBOType)`
     // 登记块；取名字用 `hgl::serialize::EnumNameOf`，解析用 `hgl::serialize::EnumParse`。
     // 登记块项数与 `GlobalSSBOTypeCount` 的一致性由末尾的 `static_assert` 编译期守住。
 
@@ -122,7 +118,7 @@ namespace hgl::scene
 }
 // ── 枚举登记（拼写与 GUI 说明的唯一真源）─────────────────────────────────────
 
-HGL_ENUM_BEGIN(hgl::scene::GlobalSSBOType)
+HGL_ENUM_BEGIN(hgl::render::GlobalSSBOType)
     HGL_ENUM_ITEM(MeshDrawParams,        "网格绘制参数行")
     HGL_ENUM_ITEM(PBRSurface,            "PBR 表面材质字段行")
     HGL_ENUM_ITEM(EmissiveSurface,       "自发光表面材质字段行")
@@ -142,9 +138,9 @@ HGL_ENUM_BEGIN(hgl::scene::GlobalSSBOType)
     HGL_ENUM_ITEM(ClusterDgfBlockPool,   "AMD DGF 128B 几何块行")
     HGL_ENUM_ITEM(ClusterGeometryBasePool,"Cluster DAG geometry 基址行（一号双表，行号 = geometry_id）")
     HGL_ENUM_ITEM(BoneMatrixPool,        "GPU 蒙皮矩阵池（64 B/行 = 列主序 mat4）")
-HGL_ENUM_END(hgl::scene::GlobalSSBOType)
+HGL_ENUM_END(hgl::render::GlobalSSBOType)
 
-static_assert(::hgl::serialize::EnumMeta<::hgl::scene::GlobalSSBOType>::Count == ::hgl::scene::GlobalSSBOTypeCount,
+static_assert(::hgl::serialize::EnumMeta<::hgl::render::GlobalSSBOType>::Count == ::hgl::render::GlobalSSBOTypeCount,
     "GlobalSSBOType 登记块必须覆盖全部枚举项（漏登记会让 EnumNameOf 静默返回 nullptr）");
 
 namespace hgl::mtl

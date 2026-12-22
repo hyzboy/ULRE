@@ -7,12 +7,6 @@ namespace hgl::mtl {}
 #include <hgl/CoreType.h>
 #include <hgl/render/contracts/VertexAttribDef.h>
 
-namespace hgl::scene
-{
-    class GeometryVertexFormat;
-}
-
-
 namespace hgl::mtl
 {
     constexpr uint32 InvalidShaderSemanticLocation = uint32(-1);

@@ -6,7 +6,7 @@
 #include <hgl/mtl/MaterialDomain.h>
 #include <hgl/mtl/DomainEntrySource.h>
 #include <hgl/mtl/DomainOptions.h>
-#include <hgl/mtl/VkEnumText.h>
+#include <hgl/render/vulkan/VkEnumText.h>
 #include <hgl/mtl/SamplerPreset.h>
 #include <hgl/mtl/ResolvedPassProfile.h>
 #include <hgl/mtl/StageSPVCompiler.h>

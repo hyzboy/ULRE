@@ -14,7 +14,7 @@
 #include <hgl/ecs/render/vulkan/Context.h>
 #include <hgl/ecs/systems/render/streaming/TextureStreamingSystem.h>
 #include <hgl/mtl/MaterialRecipe.h>
-#include <hgl/mtl/MaterialRecipeRegistry.h>
+#include <hgl/scene/vulkan/assets/MaterialRecipeRegistry.h>
 #include <hgl/asset/generated/MaterialRecipeSerialize.gen.h>
 #include <hgl/serialize/FlatCodec.h>
 #include <hgl/io/InputStream.h>

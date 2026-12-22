@@ -12,23 +12,23 @@ namespace hgl::mtl::contract
 {
     // 硬性 Vulkan 1.4（vulkan1.4.md 第 1 项）：版本/SPIR-V 阶梯整体塌缩为常量。
     // 1.3 起 SPIR-V 1.6 即核心，1.4 下无条件成立——不再按 api_version 探测。
-    constexpr uint32_t MakeVkVersion(const uint32_t major, const uint32_t minor, const uint32_t patch = 0)
+    constexpr uint32_t MakeVulkanVersion(const uint32_t major, const uint32_t minor, const uint32_t patch = 0)
     {
         return (major << 22) | (minor << 12) | patch;
     }
 
-    constexpr uint32_t VkVersionMajor(const uint32_t version)
+    constexpr uint32_t VulkanVersionMajor(const uint32_t version)
     {
         return version >> 22;
     }
 
-    constexpr uint32_t VkVersionMinor(const uint32_t version)
+    constexpr uint32_t VulkanVersionMinor(const uint32_t version)
     {
         return (version >> 12) & 0x3ffu;
     }
 
     constexpr uint32_t SPV_VERSION_1_6 = (1u << 16) | (6u << 8);
-    constexpr uint32_t TARGET_VULKAN_VERSION = MakeVkVersion(1, 4);
+    constexpr uint32_t TARGET_VULKAN_VERSION = MakeVulkanVersion(1, 4);
     constexpr uint32_t TARGET_SPV_VERSION = SPV_VERSION_1_6;
 
     // 代码生成代数：GLSL 发射逻辑语义变化（如材质数据 Arena+BDA 改造）时 +1，

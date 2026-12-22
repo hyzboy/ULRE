@@ -40,7 +40,7 @@
 namespace hgl::mtl {
 // 发射层（文件末尾）里的判定函数，供本文件较早的调用点前向可见。
 bool ResolvedMaterialRequiresPayloadRow(
-    ::hgl::scene::GlobalSSBOType material_private_data,
+    ::hgl::render::GlobalSSBOType material_private_data,
     const ResolvedMaterial *material_definition,
     bool &out_required) noexcept;
 
@@ -357,14 +357,14 @@ static bool CreateBuildContext(
 static bool ResolveEffectiveMaterialPrivateData(
     const StageSPVCompileConfig &config,
     CompileContext &c,
-    ::hgl::scene::GlobalSSBOType &out_material_private_data)
+    ::hgl::render::GlobalSSBOType &out_material_private_data)
 {
     (void)c;
     out_material_private_data = config.material_private_data;
 
     // Material payloads are tracked by the material-specific enum; the generic
     // SSBOType namespace is reserved for non-material resources only.
-    return scene::IsGlobalSSBOType(out_material_private_data);
+    return ::hgl::render::IsGlobalSSBOType(out_material_private_data);
 }
 
 
@@ -479,7 +479,7 @@ ShaderBuildContext *CompileMaterialStages(
     ShaderBuildContext *ctx = c.ctx;
 
     // ── Step 3: 材质私有数据 SSBO 类型（编译配置单一声明）──
-    ::hgl::scene::GlobalSSBOType effective_material_private_data = ::hgl::scene::GlobalSSBOType::PBRSurface;
+    ::hgl::render::GlobalSSBOType effective_material_private_data = ::hgl::render::GlobalSSBOType::PBRSurface;
     if (!ResolveEffectiveMaterialPrivateData(config, c, effective_material_private_data))
         return FailCompile(c);
 
@@ -516,7 +516,7 @@ ShaderBuildContext *CompileMaterialStages(
         && (!config.resource_manifest
          || config.resource_manifest->texture_reference_count != 0);
     const bool has_material_ssbo_payload =
-        scene::IsGlobalSSBOType(effective_material_private_data)
+        ::hgl::render::IsGlobalSSBOType(effective_material_private_data)
         && (!config.material_definition
          || config.material_definition->vertex_varying.emit_data_index_id);
     const bool requires_recipe_runtime_rows =
@@ -696,12 +696,12 @@ static bool MaterialProviderRequiresPayloadRow(
 }
 
 bool ResolvedMaterialRequiresPayloadRow(
-    const ::hgl::scene::GlobalSSBOType material_private_data,
+    const ::hgl::render::GlobalSSBOType material_private_data,
     const ResolvedMaterial *material_definition,
     bool &out_required) noexcept
 {
     out_required = false;
-    if (!scene::IsGlobalSSBOType(material_private_data))
+    if (!::hgl::render::IsGlobalSSBOType(material_private_data))
         return true;
 
     if (!material_definition)

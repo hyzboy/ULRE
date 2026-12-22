@@ -607,7 +607,7 @@ namespace gate
             mtl::PassProfileID::ForwardUnlit,
             mtl::MakeForwardUnlitProfile());
         contract::PhysicalDeviceProfileLite profile{};
-        profile.api_version = contract::MakeVkVersion(1, 4);
+        profile.api_version = contract::MakeVulkanVersion(1, 4);
         profile.limits.max_uniform_buffer_range = 65536;
         profile.limits.max_storage_buffer_range = 1ull << 30;
         const auto lit_targeted = build(

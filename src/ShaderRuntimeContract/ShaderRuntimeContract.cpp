@@ -13,7 +13,6 @@
 #include <hgl/mtl/ShaderCompilerProfileAPI.h>
 #include <hgl/mtl/contract/ShaderGenContract.h>
 #include <hgl/mtl/contract/ShaderGenProfileTargetVersion.h>
-#include <hgl/mtl/contract/ShaderGenPhysicalDeviceProfileAdapter.h>
 #include <hgl/mtl/contract/ShaderGenPhysicalDeviceProfileJson.h>
 
 #include <cstddef>

@@ -81,6 +81,9 @@ MANIFEST_LISTS = (
     "ULRE_SCENE_CORE_FILES",
     "ULRE_SCENE_ASSET_FILES",
     "ULRE_SCENE_VULKAN_FILES",
+    "ULRE_SHADER_RUNTIME_CONTRACT_FILES",
+    "ULRE_SHADER_COMPILER_FILES",
+    "ULRE_SHADER_MATERIAL_DATA_FILES",
 )
 SOURCE_SUFFIXES = {".h", ".hpp", ".cpp", ".c", ".inl"}
 
@@ -102,7 +105,11 @@ def validate_manifest(repo: Path, lists: dict[str, list[str]]) -> list[str]:
     for name in MANIFEST_LISTS:
         for rel in lists.get(name, []):
             path = rel.replace("\\", "/")
-            if (not path.startswith(("src/ecs/", "inc/hgl/ecs/", "src/Scene/", "inc/hgl/scene/"))
+            if (not (
+                    path.startswith(("src/ecs/", "inc/hgl/ecs/", "src/Scene/", "inc/hgl/scene/",
+                                     "src/MtlData/", "src/ShaderCompiler/", "src/ShaderRuntimeContract/",
+                                     "inc/hgl/mtl/", "inc/hgl/common/"))
+                    or path == "inc/hgl/ShaderCompilerAPI.h")
                     or ".." in path.split("/")):
                 errors.append(f"{name}: invalid repository path {rel}")
             if Path(path).suffix.lower() not in SOURCE_SUFFIXES:
@@ -121,6 +128,9 @@ def validate_manifest(repo: Path, lists: dict[str, list[str]]) -> list[str]:
         ("src/ecs/support", SOURCE_SUFFIXES),
         ("src/ecs/systems", SOURCE_SUFFIXES),
         ("src/Scene", SOURCE_SUFFIXES),
+        ("src/MtlData", SOURCE_SUFFIXES),
+        ("src/ShaderCompiler", SOURCE_SUFFIXES),
+        ("src/ShaderRuntimeContract", SOURCE_SUFFIXES),
         ("inc/hgl/ecs", {".h", ".hpp", ".inl"}),
         ("inc/hgl/scene", {".h", ".hpp", ".inl"}),
     )
@@ -173,6 +183,32 @@ def direct_includes(repo: Path, path: Path) -> list[Path]:
 BASELINE_PATH = "cmake/module_boundaries_baseline.json"
 
 
+def forbidden_sdk_includes(repo: Path, start: Path,
+                           include_prefixes: list[str]) -> list[tuple[list[str], str, int]]:
+    """Return (repository include chain, forbidden header name, line) for direct and transitive includes."""
+    root = start.resolve()
+    root_name = repo_relative(repo, root) or str(root)
+    queue = deque([(root, [root_name])])
+    seen = {root}
+    results: list[tuple[list[str], str, int]] = []
+    while queue:
+        node, chain = queue.popleft()
+        text = read(node)
+        masked = mask_comments(text)
+        for match in _inc_re.finditer(masked):
+            name = match.group(1).replace("\\", "/")
+            if any(name.startswith(prefix) for prefix in include_prefixes):
+                line = text.count("\n", 0, match.start()) + 1
+                results.append((chain, name, line))
+                continue
+            resolved = resolve_include(repo, node, name)
+            if resolved is not None and resolved.resolve() not in seen:
+                seen.add(resolved.resolve())
+                queue.append((resolved.resolve(),
+                              chain + [repo_relative(repo, resolved) or str(resolved)]))
+    return results
+
+
 def load_declaration_rules(repo: Path) -> list[dict]:
     path = repo / DECLARATION_RULES_PATH
     if not path.is_file():
@@ -219,11 +255,15 @@ def check_declaration_rules(repo: Path, manifests: dict[str, list[str]], rules: 
                 continue
             text = read(path)
             if include_prefixes:
-                for name in _inc_re.findall(mask_comments(text)):
-                    normalized = name.replace("\\", "/")
-                    if any(normalized.startswith(prefix) for prefix in include_prefixes):
-                        line = text.count("\n", 0, text.find(name)) + 1
-                        errors.append(f"{target}: {rel}:{line} includes forbidden SDK header {normalized}")
+                for chain, normalized, line in forbidden_sdk_includes(repo, path, include_prefixes):
+                    location = chain[-1]
+                    if len(chain) == 1:
+                        errors.append(f"{target}: {location}:{line} includes forbidden SDK header {normalized}")
+                    else:
+                        path_text = " -> ".join(chain + [normalized])
+                        errors.append(
+                            f"{target}: {location}:{line} includes forbidden SDK header {normalized} "
+                            f"(via {path_text})")
             if compiled:
                 masked = mask_comments(text, mask_strings=True)
                 for expr, regex in compiled:
@@ -383,8 +423,27 @@ def main() -> int:
         if p.is_file() and p.suffix.lower() in {".h", ".hpp", ".cpp", ".c", ".inl"}
     }
 
+    material_data_files = set(manifests["ULRE_SHADER_MATERIAL_DATA_FILES"])
+    runtime_contract_files = set(manifests["ULRE_SHADER_RUNTIME_CONTRACT_FILES"])
+    compiler_files = set(manifests["ULRE_SHADER_COMPILER_FILES"])
+    material_owned = material_data_files | runtime_contract_files
+    program_build_headers = {
+        p.relative_to(repo).as_posix()
+        for p in (repo / "inc/hgl/mtl").rglob("*")
+        if p.is_file() and p.suffix.lower() in {".h", ".hpp", ".inl"}
+    } - material_owned
+    program_build_files = program_build_headers | {
+        p.relative_to(repo).as_posix()
+        for p in (repo / "src/MtlShaderBuild").rglob("*")
+        if p.is_file() and p.suffix.lower() in {".h", ".hpp", ".cpp", ".c", ".inl"}
+    }
+
     cases = [
         ("ULRE.Render.Contracts", contract_files, ["hgl/render/vulkan/", "hgl/scene/", "hgl/ecs/", "src/"], set(), False),
+        ("ULRE.ShaderRuntimeContract", runtime_contract_files, ["hgl/render/vulkan/", "hgl/render/diagnostics/", "hgl/scene/", "hgl/ecs/", "src/Render/", "src/Scene/", "src/ecs/"], set(), False),
+        ("ULRE.ShaderCompiler", compiler_files, ["hgl/render/vulkan/", "hgl/render/diagnostics/", "hgl/scene/vulkan/", "hgl/scene/core/", "hgl/scene/ssbo/", "hgl/ecs/", "src/Render/", "src/Scene/", "src/ecs/"], set(), False),
+        ("ULRE.ShaderMaterialData", material_data_files, ["hgl/render/vulkan/", "hgl/render/diagnostics/", "hgl/scene/", "hgl/ecs/", "src/Render/", "src/Scene/", "src/ecs/"], set(), False),
+        ("ULRE.ShaderProgramBuild", program_build_files, ["hgl/render/vulkan/", "hgl/render/diagnostics/", "hgl/scene/vulkan/", "hgl/ecs/", "src/Render/", "src/Scene/", "src/ecs/"], set(), False),
         # Shader/material is an existing lower data layer; B1/B2 shrink the temporary baseline to zero.
         ("ULRE.Render.Vulkan", render_vulkan, ["hgl/scene/", "hgl/ecs/", "hgl/render/diagnostics/", "src/Scene/", "src/ecs/", "src/Render/DebugBridge/"], set(), False),
         ("ULRE.Render.DebugBridge", debug_bridge, ["hgl/scene/", "src/Scene/"], set(), True),
@@ -457,7 +516,9 @@ def main() -> int:
     print("Module boundary check passed "
           f"(Contracts={len(contract_files)}, Render.Vulkan={len(render_vulkan)}, "
           f"Scene.Core={len(scene_core)}, Scene.Assets={len(scene_assets)}, Scene.Vulkan={len(scene_vulkan)}, "
-          f"ECS.Core={len(ecs_core)}, ECS.Render={len(ecs_render)}, ECS.Render.Vulkan={len(ecs_render_vulkan)}).")
+          f"ECS.Core={len(ecs_core)}, ECS.Render={len(ecs_render)}, ECS.Render.Vulkan={len(ecs_render_vulkan)}, "
+          f"ShaderRuntimeContract={len(runtime_contract_files)}, ShaderCompiler={len(compiler_files)}, "
+          f"ShaderMaterialData={len(material_data_files)}, ShaderProgramBuild={len(program_build_files)}).")
     return 0
 
 

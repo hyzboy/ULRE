@@ -157,8 +157,8 @@ namespace gate
             if (rg16_entries.size() != rg32_entries.size()
              || rg16_entries.size() != 1
              || rg16_entries[0].semantic != rg32_entries[0].semantic
-             || rg16_entries[0].format != VF_V2HF
-             || rg32_entries[0].format != VF_V2F)
+             || rg16_entries[0].format != mtl::MaterialVertexFormat::R16G16_SFLOAT
+             || rg32_entries[0].format != mtl::MaterialVertexFormat::R32G32_SFLOAT)
             {
                 result.diagnostics.emplace_back("equivalent-format ABI shape mismatch");
             }
@@ -504,7 +504,7 @@ namespace gate
 
         // ── ③ 设备能力上限低于契约 ⇒ 必须构建失败 ──
         contract::PhysicalDeviceProfileLite narrow{};
-        narrow.api_version = contract::MakeVkVersion(1, 4);
+        narrow.api_version = contract::MakeVulkanVersion(1, 4);
         narrow.limits.max_mesh_work_group_size_x =
             mtl::TEXT_CHARQUAD_MAX_INVOCATIONS / 2u;
         if (build(&narrow, definition, nullptr))
@@ -516,7 +516,7 @@ namespace gate
 
         // ── ④ 设备上限高于契约 ⇒ 仍锁在契约值（不退让也不放大）──
         contract::PhysicalDeviceProfileLite wide{};
-        wide.api_version = contract::MakeVkVersion(1, 4);
+        wide.api_version = contract::MakeVulkanVersion(1, 4);
         wide.limits.max_mesh_work_group_size_x =
             mtl::TEXT_CHARQUAD_MAX_INVOCATIONS * 2u;
         wide.limits.max_mesh_output_vertices = 1024u;

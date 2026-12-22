@@ -285,7 +285,7 @@ extern_include = "hgl/mtl/PipelineConfig.h"
 
 ## 9. 在引擎里使用生成产物
 
-`MaterialRecipeSpec`（`inc/hgl/scene/vulkan/assets/MaterialRecipeSpec.h`）是当前最完整的
+`MaterialRecipeSpec`（`inc/hgl/mtl/MaterialRecipeSpec.h`）是当前最完整的
 范例：7 个字段、含嵌套子表、`ManagedArray` 表数组和 `Presence<T>` 三态覆盖。
 
 解析侧不再手写字段抽取：

@@ -82,7 +82,7 @@
     {
       "item": "rh3-close-protocol 范围声明的域迁移部分就地更正：四个域中两个已迁移、两个仍未",
       "status": "met",
-      "evidence": "scripts/ci/evidence/rh3-close-protocol.json 的 notes 第 6 条曾声明 MaterialRecipeRegistry、TextureAssetTable、GlobalSSBOBufferRegistry 的 model_template_slots 与 VKRenderPass 的 pipeline_slots 仍走既有 CloseDomain 路径。本次逐文件实证该陈述只是部分过时：src/Vulkan/VKRenderPass.cpp:61 已改为 pipeline_slots.TryCloseAndTakeAlive；inc/hgl/mtl/MaterialRecipeRegistry.h:258 的 CloseAll 已改为 slot_map.TryCloseAndTakeAlive，其析构（:89 到 :99）先 CloseAll 再 Clear 再 CloseDomain，末尾的 CloseDomain 只是收尾标记；而 inc/hgl/graph/module/TextureAssetTable.h:89 的析构仍只调 slot_map.CloseDomain，src/SceneGraph/module/GlobalSSBOBufferRegistry.cpp:118 的析构仍只调 model_template_slots.CloseDomain。更正写入 §101，不改历史证据文件本身，避免把部分过时误记为全部过时。"
+      "evidence": "scripts/ci/evidence/rh3-close-protocol.json 的 notes 第 6 条曾声明 MaterialRecipeRegistry、TextureAssetTable、GlobalSSBOBufferRegistry 的 model_template_slots 与 VKRenderPass 的 pipeline_slots 仍走既有 CloseDomain 路径。本次逐文件实证该陈述只是部分过时：src/Vulkan/VKRenderPass.cpp:61 已改为 pipeline_slots.TryCloseAndTakeAlive；inc/hgl/scene/vulkan/assets/MaterialRecipeRegistry.h:258 的 CloseAll 已改为 slot_map.TryCloseAndTakeAlive，其析构（:89 到 :99）先 CloseAll 再 Clear 再 CloseDomain，末尾的 CloseDomain 只是收尾标记；而 inc/hgl/graph/module/TextureAssetTable.h:89 的析构仍只调 slot_map.CloseDomain，src/SceneGraph/module/GlobalSSBOBufferRegistry.cpp:118 的析构仍只调 model_template_slots.CloseDomain。更正写入 §101，不改历史证据文件本身，避免把部分过时误记为全部过时。"
     },
     {
       "item": "四配置取证矩阵：build 与 build-bridge 各 Debug 与 Release，24 条全绿",

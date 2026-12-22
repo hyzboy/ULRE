@@ -2,7 +2,7 @@
 
 #include<hgl/mtl/MtlIncludes.h>
 
-#include <hgl/scene/vulkan/assets/MaterialRecipeSpec.h>
+#include <hgl/mtl/MaterialRecipeSpec.h>
 #include <hgl/mtl/MaterialRecipe.h>
 #include <hgl/type/String.h>
 

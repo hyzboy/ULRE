@@ -7605,7 +7605,7 @@ snapshot 为顶层清单异或行清单乘 `0x9E3779B97F4A7C15ull`；sources 再
 | 域 | 权威位置 | 现状 |
 |---|---|---|
 | `VKRenderPass::pipeline_slots` | `src/Vulkan/VKRenderPass.cpp:61` | 已迁移：`TryCloseAndTakeAlive(alive, nullptr, &close_blockers)` |
-| `MaterialRecipeRegistry` | `inc/hgl/mtl/MaterialRecipeRegistry.h:258` | 已迁移：`CloseAll()` 走 `slot_map.TryCloseAndTakeAlive(handed, nullptr, out_blockers)` |
+| `MaterialRecipeRegistry` | `inc/hgl/scene/vulkan/assets/MaterialRecipeRegistry.h:258` | 已迁移：`CloseAll()` 走 `slot_map.TryCloseAndTakeAlive(handed, nullptr, out_blockers)` |
 | `TextureAssetTable` | `inc/hgl/scene/module/TextureAssetTable.h:89` | **仍未迁移**：析构只调 `slot_map.CloseDomain()` |
 | `GlobalSSBOBufferRegistry::model_template_slots` | `src/Scene/module/GlobalSSBOBufferRegistry.cpp:118` | **仍未迁移**：析构只调 `model_template_slots.CloseDomain()` |
 

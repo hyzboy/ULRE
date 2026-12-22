@@ -622,7 +622,7 @@ namespace gate
         return result;
     }
 
-    // S3a（2026-10-11）：Vk 枚举 name↔value 单一真源（inc/hgl/mtl/VkEnumText.h）。
+    // S3a（2026-10-11）：Vk 枚举 name↔value 单一真源（inc/hgl/render/vulkan/VkEnumText.h）。
     // 判据用 for 遍历全表 —— 表里新增一项自动纳入，不需要手列断言。
     GateResult RunVkEnumTextCase()
     {

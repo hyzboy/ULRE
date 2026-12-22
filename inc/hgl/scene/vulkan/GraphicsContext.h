@@ -25,7 +25,7 @@
 #include <hgl/render/vulkan/Device.h>
 #include <hgl/core/AssetAdmissionGate.h>
 #include <hgl/core/ResourceDependencyGraph.h>
-#include <hgl/mtl/MaterialRecipeRegistry.h>
+#include <hgl/scene/vulkan/assets/MaterialRecipeRegistry.h>
 #include <hgl/type/UnorderedMap.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/scene/core/MaterialRecipeResolver.h>

@@ -1,7 +1,5 @@
 #pragma once
 
-#include<hgl/scene/SceneIncludes.h>
-
 #include<hgl/mtl/MtlIncludes.h>
 
 /**

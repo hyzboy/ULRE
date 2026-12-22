@@ -10,7 +10,7 @@
 #include <cstddef>
 
 #include <hgl/asset/AssetObject.h>
-#include <hgl/scene/vulkan/assets/MaterialRecipeSpec.h>
+#include <hgl/mtl/MaterialRecipeSpec.h>
 #include <hgl/mtl/MaterialDomain.h>
 #include <hgl/mtl/PipelineConfig.h>
 #include <hgl/mtl/VertexShaderNodeConfig.h>

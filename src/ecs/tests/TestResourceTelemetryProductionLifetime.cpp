@@ -71,7 +71,7 @@
 #include <hgl/ShaderCompilerAPI.h>
 #include <hgl/render/vulkan/VKRenderPass.h>
 #include <hgl/render/vulkan/VKRenderAttachmentInfo.h>
-#include <hgl/mtl/MaterialRecipeRegistry.h>
+#include <hgl/scene/vulkan/assets/MaterialRecipeRegistry.h>
 #include <hgl/core/ResourceTelemetryLedger.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/log/Log.h>

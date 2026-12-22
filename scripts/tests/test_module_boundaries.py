@@ -16,6 +16,8 @@ MANIFEST_LISTS = (
     "ULRE_ECS_RENDER_SOURCES", "ULRE_ECS_RENDER_HEADERS",
     "ULRE_ECS_RENDER_VULKAN_SOURCES", "ULRE_ECS_RENDER_VULKAN_HEADERS",
     "ULRE_SCENE_CORE_FILES", "ULRE_SCENE_ASSET_FILES", "ULRE_SCENE_VULKAN_FILES",
+    "ULRE_SHADER_RUNTIME_CONTRACT_FILES", "ULRE_SHADER_COMPILER_FILES",
+    "ULRE_SHADER_MATERIAL_DATA_FILES",
 )
 
 
@@ -32,6 +34,7 @@ class BoundaryFixture:
         self.files: dict[str, str] = {}
         self.scene_files: list[str] = []
         self.core_headers: list[str] = []
+        self.material_files: list[str] = []
 
     def add(self, rel: str, text: str) -> None:
         self.files[rel] = text
@@ -44,6 +47,10 @@ class BoundaryFixture:
         self.add(rel, text)
         self.core_headers.append(rel)
 
+    def add_material(self, rel: str, text: str) -> None:
+        self.add(rel, text)
+        self.material_files.append(rel)
+
     def write(self) -> None:
         lines = []
         for name in MANIFEST_LISTS:
@@ -53,6 +60,9 @@ class BoundaryFixture:
                     lines.append(f'    "{rel}"')
             if name == "ULRE_ECS_CORE_HEADERS":
                 for rel in self.core_headers:
+                    lines.append(f'    "{rel}"')
+            if name == "ULRE_SHADER_MATERIAL_DATA_FILES":
+                for rel in self.material_files:
                     lines.append(f'    "{rel}"')
             lines.append(")")
         (self.root / "cmake/module_manifests.cmake").write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -251,6 +261,92 @@ class DeclarationRuleTests(unittest.TestCase):
         result = fixture.run_check()
         self.assertNotEqual(result.returncode, 0, result.stderr)
         self.assertIn("forbidden SDK header hgl/ecs/render/SystemPhases.h", result.stderr)
+
+
+class MaterialBoundaryTests(unittest.TestCase):
+    def fixture(self) -> BoundaryFixture:
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        fixture = BoundaryFixture(root)
+        fixture.add_scene("inc/hgl/scene/Bad.h")
+        return fixture
+
+    def test_material_indirect_scene_include_rejected(self):
+        fixture = self.fixture()
+        fixture.add("inc/hgl/mtl/Indirect.h", '#include "hgl/scene/Bad.h"\n')
+        fixture.add_material("inc/hgl/mtl/MaterialBad.h", '#include "Indirect.h"\n')
+        result = fixture.run_check()
+        self.assertNotEqual(result.returncode, 0, result.stderr)
+        self.assertIn(
+            "inc/hgl/mtl/MaterialBad.h -> inc/hgl/mtl/Indirect.h -> inc/hgl/scene/Bad.h",
+            result.stderr,
+        )
+
+    def test_material_neutral_contract_include_passes(self):
+        fixture = self.fixture()
+        fixture.add("inc/hgl/render/contracts/GlobalSSBOType.h", "#pragma once\nnamespace hgl::render { enum class GlobalSSBOType : unsigned char { PBRSurface = 1 }; }\n")
+        fixture.add_material(
+            "inc/hgl/mtl/Neutral.h",
+            '#include <hgl/render/contracts/GlobalSSBOType.h>\nnamespace hgl::mtl { struct Neutral { hgl::render::GlobalSSBOType type; }; }\n',
+        )
+        result = fixture.run_check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_material_forward_declaration_rule_rejects_vulkan_type(self):
+        fixture = self.fixture()
+        fixture.add_material(
+            "inc/hgl/mtl/BadForward.h",
+            "namespace hgl::render::vulkan { class PhysicalDevice; }\n",
+        )
+        fixture.declaration_rules([{
+            "target": "ULRE.ShaderMaterialData",
+            "manifest_lists": ["ULRE_SHADER_MATERIAL_DATA_FILES"],
+            "forbid_type_regexes": [r"hgl::render::vulkan", r"\bVk[A-Z]\w*\b"],
+        }])
+        result = fixture.run_check()
+        self.assertNotEqual(result.returncode, 0, result.stderr)
+        self.assertIn("inc/hgl/mtl/BadForward.h:1", result.stderr)
+        self.assertIn("hgl::render::vulkan", result.stderr)
+
+    def test_material_forward_declaration_rule_accepts_neutral_type(self):
+        fixture = self.fixture()
+        fixture.add_material(
+            "inc/hgl/mtl/NeutralForward.h",
+            "namespace hgl::mtl { struct MaterialRecipe; }\n",
+        )
+        fixture.declaration_rules([{
+            "target": "ULRE.ShaderMaterialData",
+            "manifest_lists": ["ULRE_SHADER_MATERIAL_DATA_FILES"],
+            "forbid_type_regexes": [r"hgl::render::vulkan", r"\bVk[A-Z]\w*\b"],
+        }])
+        result = fixture.run_check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_material_indirect_sdk_include_rejected(self):
+        fixture = self.fixture()
+        fixture.add("inc/hgl/mtl/SdkLeak.h", "#include <vulkan/vulkan.h>\n")
+        fixture.add_material("inc/hgl/mtl/BadSdk.h", '#include "SdkLeak.h"\n')
+        fixture.declaration_rules([{
+            "target": "ULRE.ShaderMaterialData",
+            "manifest_lists": ["ULRE_SHADER_MATERIAL_DATA_FILES"],
+            "forbid_sdk_includes": ["vulkan/"],
+        }])
+        result = fixture.run_check()
+        self.assertNotEqual(result.returncode, 0, result.stderr)
+        self.assertIn("forbidden SDK header vulkan/vulkan.h", result.stderr)
+        self.assertIn("inc/hgl/mtl/BadSdk.h -> inc/hgl/mtl/SdkLeak.h -> vulkan/vulkan.h", result.stderr)
+
+    def test_material_indirect_neutral_include_is_not_flagged_as_sdk(self):
+        fixture = self.fixture()
+        fixture.add("inc/hgl/mtl/NeutralMid.h", "#include <hgl/render/contracts/GlobalSSBOType.h>\n")
+        fixture.add("inc/hgl/render/contracts/GlobalSSBOType.h", "#pragma once\n")
+        fixture.add_material("inc/hgl/mtl/OkSdk.h", '#include "NeutralMid.h"\n')
+        fixture.declaration_rules([{
+            "target": "ULRE.ShaderMaterialData",
+            "manifest_lists": ["ULRE_SHADER_MATERIAL_DATA_FILES"],
+            "forbid_sdk_includes": ["vulkan/"],
+        }])
+        result = fixture.run_check()
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 if __name__ == "__main__":

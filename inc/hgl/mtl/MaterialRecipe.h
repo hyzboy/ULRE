@@ -165,8 +165,8 @@ namespace hgl::mtl
         std::string domain_name;
 
         // Part-B: 材质私有数据 SSBO（单一声明，名字为 DefaultMaterialPrivateDataName）。
-        // ::hgl::scene::GlobalSSBOType：统一的全局 SSBO 池类型（材质表面字段与 MeshDrawParams 共用）。
-        ::hgl::scene::GlobalSSBOType material_private_data = ::hgl::scene::GlobalSSBOType::PBRSurface;
+        // ::hgl::render::GlobalSSBOType：统一的全局 SSBO 池类型（材质表面字段与 MeshDrawParams 共用）。
+        ::hgl::render::GlobalSSBOType material_private_data = ::hgl::render::GlobalSSBOType::PBRSurface;
 
         // Part-B0: 表面领域（Fixed-Code Domain Shaders）。
         // `domain = "StandardOpaque"` → 解析期按领域契约校验顶点语义与纹理槽

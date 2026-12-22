@@ -30,7 +30,7 @@
   "acceptance": [
     {
       "item": "消费者有生产借用入口：注册表暴露借用类型与 Borrow(handle)，Resolve 明确降级为诊断用途",
-      "evidence": "inc/hgl/mtl/MaterialRecipeRegistry.h 新增 using MaterialRecipeBorrow = ResourceBorrow<MaterialRecipeTag,MaterialRecipeAsset> 与 RecipeSlotMap 别名；提供 MaterialRecipeBorrow Borrow(const MaterialRecipeHandle)；Resolve 注释写明「诊断用途，内部走 PeekForDiagnostics，需要跨调用保活的消费方必须用 Borrow」。TestRecipeConsumers RC-2 断言借用类型与 Borrow 入口存在",
+      "evidence": "inc/hgl/scene/vulkan/assets/MaterialRecipeRegistry.h 新增 using MaterialRecipeBorrow = ResourceBorrow<MaterialRecipeTag,MaterialRecipeAsset> 与 RecipeSlotMap 别名；提供 MaterialRecipeBorrow Borrow(const MaterialRecipeHandle)；Resolve 注释写明「诊断用途，内部走 PeekForDiagnostics，需要跨调用保活的消费方必须用 Borrow」。TestRecipeConsumers RC-2 断言借用类型与 Borrow 入口存在",
       "status": "met"
     },
     {
@@ -55,7 +55,7 @@
     }
   ],
   "sources": [
-    "inc/hgl/mtl/MaterialRecipeRegistry.h",
+    "inc/hgl/scene/vulkan/assets/MaterialRecipeRegistry.h",
     "src/ecs/tests/TestRecipeConsumers.cpp",
     "src/ecs/CMakeLists.txt",
     "doc/resource-handle-r4-correction.md"
@@ -87,7 +87,7 @@
     }
   ],
   "deliverables": [
-    "inc/hgl/mtl/MaterialRecipeRegistry.h",
+    "inc/hgl/scene/vulkan/assets/MaterialRecipeRegistry.h",
     "src/ecs/tests/TestRecipeConsumers.cpp",
     "src/ecs/CMakeLists.txt",
     "doc/resource-handle-r4-correction.md",

@@ -3,6 +3,7 @@
 #include<hgl/scene/SceneIncludes.h>
 
 #include<hgl/mtl/MtlIncludes.h>
+#include<hgl/scene/ssbo/SSBOTypes.h>
 
 #include <hgl/scene/module/GraphModule.h>
 #include <hgl/mtl/MaterialRecipe.h>

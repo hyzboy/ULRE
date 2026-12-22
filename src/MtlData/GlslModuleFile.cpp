@@ -1,6 +1,6 @@
 #include <hgl/mtl/GlslModuleFile.h>
 #include <hgl/mtl/MaterialRecipe.h>
-#include <hgl/render/vulkan/VK.h>
+#include <hgl/render/contracts/ShaderStageDef.h>
 
 #include <cstring>
 
@@ -276,17 +276,20 @@ namespace hgl::mtl
                 std::memcpy(part, cursor, length);
                 part[length] = 0;
 
+                // 与历史 VkShaderStageFlagBits 数值逐位一致；数值奇偶由 Render.Vulkan 断言。
+                constexpr uint32 kAllGraphicsStageBits = 0x0000001Fu;
+
                 uint32 bit = 0;
                 if (std::strcmp(part, "Mesh") == 0)
-                    bit = VK_SHADER_STAGE_MESH_BIT_EXT;
+                    bit = static_cast<uint32>(::hgl::render::ShaderStage::Mesh);
                 else if (std::strcmp(part, "Fragment") == 0)
-                    bit = VK_SHADER_STAGE_FRAGMENT_BIT;
+                    bit = static_cast<uint32>(::hgl::render::ShaderStage::Fragment);
                 else if (std::strcmp(part, "Compute") == 0)
-                    bit = VK_SHADER_STAGE_COMPUTE_BIT;
+                    bit = static_cast<uint32>(::hgl::render::ShaderStage::Compute);
                 else if (std::strcmp(part, "AllGraphics") == 0)
-                    bit = VK_SHADER_STAGE_ALL_GRAPHICS;
+                    bit = kAllGraphicsStageBits;
                 else if (std::strcmp(part, "MeshFragment") == 0)
-                    bit = VK_SHADER_STAGE_MESH_BIT_EXT | VK_SHADER_STAGE_FRAGMENT_BIT;
+                    bit = ::hgl::render::kMeshFragment;
                 else
                     return false;
 

@@ -1018,6 +1018,16 @@ if(BUILD_TESTING AND ULRE_BUILD_ECS_TEST_TARGETS)
     set_tests_properties(TestGlslModuleTextIngress PROPERTIES LABELS "ecs;material;glsl" TIMEOUT 60)
 endif()
 
+# 独立消费者：仅链接材质数据层，编译公开材质头并验证无 Scene/Vulkan 依赖。
+add_ulre_unit_test(TestMaterialDataBoundaryConsumer tests/TestMaterialDataBoundaryConsumer.cpp LIBS ULRE.ShaderMaterialData)
+if(BUILD_TESTING AND ULRE_BUILD_ECS_TEST_TARGETS)
+    add_test(
+        NAME TestMaterialDataBoundaryConsumer
+        COMMAND TestMaterialDataBoundaryConsumer
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(TestMaterialDataBoundaryConsumer PROPERTIES LABELS "ecs;material;architecture" TIMEOUT 60)
+endif()
+
 # ShaderLibrary 来源路由与包/物理回退边界：只依赖 Scene.Assets。
 add_ulre_unit_test(TestShaderLibrarySource tests/TestShaderLibrarySource.cpp LIBS ULRE.Scene.Assets)
 if(BUILD_TESTING AND ULRE_BUILD_ECS_TEST_TARGETS)

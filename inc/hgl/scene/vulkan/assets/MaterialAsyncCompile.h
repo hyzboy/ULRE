@@ -70,7 +70,7 @@
 
 #include <hgl/mtl/MaterialDataBlockFile.h>
 #include <hgl/mtl/MaterialRecipeFile.h>
-#include <hgl/mtl/MaterialRecipeRegistry.h>
+#include <hgl/scene/vulkan/assets/MaterialRecipeRegistry.h>
 
 #include <hgl/type/String.h>
 #include <hgl/type/ValueArray.h>

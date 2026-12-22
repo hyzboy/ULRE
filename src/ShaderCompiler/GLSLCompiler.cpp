@@ -187,8 +187,8 @@ namespace hgl
             compile_info.spv_version = ::hgl::mtl::contract::TARGET_SPV_VERSION;
 
             MLogInfoF(ShaderCompiler,"[GLSLCompiler] target vulkan={}.{} spv={}.{}",
-                     ::hgl::mtl::contract::VkVersionMajor(compile_info.vulkan_version),
-                     ::hgl::mtl::contract::VkVersionMinor(compile_info.vulkan_version),
+                     ::hgl::mtl::contract::VulkanVersionMajor(compile_info.vulkan_version),
+                     ::hgl::mtl::contract::VulkanVersionMinor(compile_info.vulkan_version),
                      (compile_info.spv_version >> 16) & 0xff,
                      (compile_info.spv_version >> 8) & 0xff);
 

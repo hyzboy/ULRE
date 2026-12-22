@@ -17,14 +17,10 @@
 #      ABI 单一真源在插件侧；本模块经 PUBLIC 接口把该路径传播给引用
 #      ShaderReflectionData.h 的消费者（ShaderProgramBuild / ShaderTooling 门禁）
 
-set(SHADERCOMPILER_FILES
-    GLSLCompiler.cpp
-    ShaderReflectionData.h
-    ShaderReflectionData.cpp
-    TBuiltInResourceCompat.h)
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/module_manifests.cmake")
+ulre_module_manifest_to_abs(SHADERCOMPILER_FILES ${ULRE_SHADER_COMPILER_FILES})
 
 add_cm_library(ULRE.ShaderCompiler "ULRE" ""
-    ${ROOT_INCLUDE_PATH}/hgl/ShaderCompilerAPI.h
     ${SHADERCOMPILER_FILES})
 
 # 桥的插件侧契约：SPVData / 设备 profile / 插件接口 ABI 全在契约层与数据面。

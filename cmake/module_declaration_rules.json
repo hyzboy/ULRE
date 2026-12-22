@@ -41,6 +41,104 @@
         "\\bRenderSystem\\b",
         "\\bRenderStrategyTable\\b"
       ]
+    },
+    {
+      "target": "ULRE.ShaderRuntimeContract",
+      "manifest_lists": [
+        "ULRE_SHADER_RUNTIME_CONTRACT_FILES"
+      ],
+      "forbid_sdk_includes": [
+        "vulkan/",
+        "hgl/render/vulkan/",
+        "hgl/render/diagnostics/",
+        "hgl/scene/",
+        "hgl/ecs/"
+      ],
+      "forbid_type_regexes": [
+        "hgl::render::vulkan",
+        "\\bVk[A-Z][A-Za-z0-9_]*\\b"
+      ]
+    },
+    {
+      "target": "ULRE.ShaderMaterialData",
+      "manifest_lists": [
+        "ULRE_SHADER_MATERIAL_DATA_FILES"
+      ],
+      "forbid_sdk_includes": [
+        "vulkan/",
+        "hgl/render/vulkan/",
+        "hgl/render/diagnostics/",
+        "hgl/scene/",
+        "hgl/ecs/"
+      ],
+      "forbid_type_regexes": [
+        "hgl::scene",
+        "hgl::ecs",
+        "hgl::render::vulkan",
+        "\\bVk[A-Z][A-Za-z0-9_]*\\b"
+      ]
+    },
+    {
+      "target": "ULRE.MaterialPublicHeaders",
+      "globs": [
+        "inc/hgl/mtl/**/*.h",
+        "inc/hgl/mtl/**/*.hpp",
+        "inc/hgl/mtl/**/*.inl"
+      ],
+      "forbid_sdk_includes": [
+        "vulkan/",
+        "hgl/render/vulkan/",
+        "hgl/render/diagnostics/",
+        "hgl/scene/",
+        "hgl/ecs/"
+      ],
+      "forbid_type_regexes": [
+        "hgl::scene",
+        "hgl::ecs",
+        "hgl::render::vulkan",
+        "\\bVk[A-Z][A-Za-z0-9_]*\\b"
+      ]
+    },
+    {
+      "target": "ULRE.ShaderCompiler",
+      "manifest_lists": [
+        "ULRE_SHADER_COMPILER_FILES"
+      ],
+      "forbid_sdk_includes": [
+        "vulkan/",
+        "hgl/render/vulkan/",
+        "hgl/render/diagnostics/",
+        "hgl/scene/vulkan/",
+        "hgl/scene/core/",
+        "hgl/scene/ssbo/",
+        "hgl/ecs/"
+      ],
+      "forbid_type_regexes": [
+        "hgl::render::vulkan",
+        "hgl::scene::vulkan",
+        "hgl::ecs",
+        "\\bVk[A-Z][A-Za-z0-9_]*\\b"
+      ]
+    },
+    {
+      "target": "ULRE.ShaderProgramBuild",
+      "globs": [
+        "src/MtlShaderBuild/**/*.h",
+        "src/MtlShaderBuild/**/*.cpp"
+      ],
+      "forbid_sdk_includes": [
+        "vulkan/",
+        "hgl/render/vulkan/",
+        "hgl/render/diagnostics/",
+        "hgl/scene/vulkan/",
+        "hgl/ecs/"
+      ],
+      "forbid_type_regexes": [
+        "hgl::render::vulkan",
+        "hgl::scene::vulkan",
+        "hgl::ecs",
+        "\\bVk[A-Z][A-Za-z0-9_]*\\b"
+      ]
     }
   ]
 }

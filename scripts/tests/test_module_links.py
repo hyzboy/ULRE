@@ -118,6 +118,26 @@ class ModuleLinkCheckTests(unittest.TestCase):
             "Root -> ULRE::Engine",
         )
 
+    def test_interface_backflow_through_public_link_reports_chain(self):
+        self.assert_violation(
+            "add_library(ULRE.Forbidden INTERFACE)\n"
+            "add_library(Backflow INTERFACE)\n"
+            "target_link_libraries(Backflow INTERFACE ULRE.Forbidden)\n"
+            "add_library(Consumer INTERFACE)\n"
+            "target_link_libraries(Consumer INTERFACE Backflow)\n"
+            'ulre_assert_no_link(Consumer "^ULRE\\\\.Forbidden$")\n',
+            "Consumer -> Backflow -> ULRE.Forbidden",
+        )
+
+    def test_legal_narrow_interface_dependency_passes(self):
+        result = self.configure(
+            "add_library(ULRE.Allowed INTERFACE)\n"
+            "add_library(Consumer INTERFACE)\n"
+            "target_link_libraries(Consumer INTERFACE ULRE.Allowed)\n"
+            'ulre_assert_no_link(Consumer "^ULRE\\\\.Forbidden$")\n',
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_legal_dependency_cycle_terminates(self):
         result = self.configure(
             "add_library(A INTERFACE)\n"

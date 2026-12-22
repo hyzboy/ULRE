@@ -15,7 +15,7 @@
 #include <hgl/scene/assets/AssetSourceMount.h>
 #include <hgl/asset/LoadedFileManager.h>
 #include <hgl/time/Time.h>
-#include <hgl/mtl/MaterialRecipeRegistry.h>
+#include <hgl/scene/vulkan/assets/MaterialRecipeRegistry.h>
 #include <hgl/mtl/MaterialResolver.h>
 #include <hgl/filesystem/FileSystem.h>
 #include <hgl/filesystem/Path.h>

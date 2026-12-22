@@ -26,7 +26,7 @@
 #include <hgl/scene/vulkan/assets/PrimitiveAsset.h>
 #include <hgl/scene/vulkan/assets/MaterialAsyncCompile.h>
 #include <hgl/scene/module/TextureManager.h>
-#include <hgl/mtl/MaterialRecipeRegistry.h>
+#include <hgl/scene/vulkan/assets/MaterialRecipeRegistry.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 #include <hgl/time/Time.h>

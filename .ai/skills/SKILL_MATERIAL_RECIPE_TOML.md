@@ -8,7 +8,7 @@
 
 | 层 | 类型 | 位置 | 职责 |
 |---|---|---|---|
-| 规约（作者格式） | `MaterialRecipeSpec` | `inc/hgl/scene/asset/MaterialRecipeSpec.h` | `HGL_ASSET_STRUCT` 注解结构，字段清单由 Clang AST 提取；TOML/FBS/Meta 三套派生物**全部由 AssetGen 生成** |
+| 规约（作者格式） | `MaterialRecipeSpec` | `inc/hgl/mtl/MaterialRecipeSpec.h` | `HGL_ASSET_STRUCT` 注解结构，字段清单由 Clang AST 提取；TOML/FBS/Meta 三套派生物**全部由 AssetGen 生成** |
 | 句柄（身份） | `MaterialRecipeAsset` | `inc/hgl/scene/asset/MaterialRecipeAsset.h` | 继承 `hgl::asset::AssetObject`；同时给出规约、运行时结果、来源与状态 |
 | 运行时（可渲染） | `MaterialRecipe` | `inc/hgl/mtl/MaterialRecipe.h` | 领域契约校验 + `NormalizeRecipe` 后的结果，带 TextureAsset 句柄 |
 
@@ -19,7 +19,7 @@
 
 `MaterialRecipeFile.cpp`（`ULRE.ShaderMaterialData`）只做三件事：结构校验（`schema`/`name`/`domain` 存在）、严格键校验（按生成的 `ClassMetaInfo` 递归匹配 `toml_key`，未命中即 `UnknownKey`）、把 `MaterialRecipeSpec` 装配成 `MaterialRecipe`（含枚举专用诊断措辞）。字段抽取本身由生成 codec 完成，失败路径由 `Archive::FailedPath()` 当场拼出（`render_state.pipeline.cull_mode`），因此诊断永远指对表。
 
-依赖 `TextureManager` 的 `MaterialRecipeRegistry` 位于 `ULRE.SceneGraph`，表项是 `MaterialRecipeAsset`：解析 → 按名查重 → 入库 → `SetSource` → `ResolveAndValidate`（领域契约、纹理槽、`NormalizeRecipe`）→ `MarkReady`。任一步失败即整条不入库，因此 `GetCount()` 在失败路径上不会瞬态跳变。
+依赖 `TextureManager` 的 `MaterialRecipeRegistry` 位于 `ULRE.Scene.Vulkan`（`inc/hgl/scene/vulkan/assets/MaterialRecipeRegistry.h`），表项是 `MaterialRecipeAsset`：解析 → 按名查重 → 入库 → `SetSource` → `ResolveAndValidate`（领域契约、纹理槽、`NormalizeRecipe`）→ `MarkReady`。任一步失败即整条不入库，因此 `GetCount()` 在失败路径上不会瞬态跳变。
 
 `MaterialRecipeAsset` 的状态机只有三态 `Parsed / Ready / Failed`——配方本体没有 IO 等待，编造加载态没有意义。异步轴落在纹理句柄上，由 `AreTexturesResident()` / `GetPendingTextureCount()` 聚合，未来接统一流式加载时它就是门禁条件。
 

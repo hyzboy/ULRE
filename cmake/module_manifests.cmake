@@ -540,8 +540,8 @@ set(ULRE_SCENE_VULKAN_FILES
     "inc/hgl/scene/vulkan/assets/MaterialDataBlockObject.h"
     "inc/hgl/scene/vulkan/assets/MaterialDataBlockRegistry.h"
     "inc/hgl/scene/vulkan/assets/MaterialRecipeAsset.h"
+    "inc/hgl/scene/vulkan/assets/MaterialRecipeRegistry.h"
     "inc/hgl/scene/vulkan/assets/MaterialRuntimeBinding.h"
-    "inc/hgl/scene/vulkan/assets/MaterialRecipeSpec.h"
     "inc/hgl/scene/vulkan/assets/ModelAsset.h"
     "inc/hgl/scene/vulkan/assets/ModelDependencyExtractor.h"
     "inc/hgl/scene/vulkan/assets/ModelLoadPlan.h"
@@ -738,6 +738,94 @@ set(ULRE_SCENE_VULKAN_FILES
     "src/Scene/font/FontDataSourceFreeType.h"
 )
 
+# ── Shader/材质目标归属（与目标 CMake 共用，供边界检查声明规则使用）──
+set(ULRE_SHADER_RUNTIME_CONTRACT_FILES
+    "inc/hgl/mtl/ShaderProgramKey.h"
+    "inc/hgl/mtl/ShaderStageKey.h"
+    "inc/hgl/mtl/ShaderKeyUtility.h"
+    "inc/hgl/mtl/ShaderLinkSpec.h"
+    "inc/hgl/mtl/ShaderArtifactContract.h"
+    "inc/hgl/mtl/MeshShaderLimits.h"
+    "inc/hgl/mtl/ShaderCompilerProfileAPI.h"
+    "inc/hgl/mtl/contract/ShaderGenContract.h"
+    "inc/hgl/mtl/contract/ShaderGenProfileTargetVersion.h"
+    "inc/hgl/mtl/contract/ShaderGenPhysicalDeviceProfileJson.h"
+    "inc/hgl/mtl/ShaderCompilerSPVData.h"
+    "src/ShaderRuntimeContract/ShaderRuntimeContract.cpp"
+)
+
+set(ULRE_SHADER_COMPILER_FILES
+    "inc/hgl/ShaderCompilerAPI.h"
+    "src/ShaderCompiler/GLSLCompiler.cpp"
+    "src/ShaderCompiler/ShaderReflectionData.h"
+    "src/ShaderCompiler/ShaderReflectionData.cpp"
+    "src/ShaderCompiler/TBuiltInResourceCompat.h"
+)
+
+set(ULRE_SHADER_MATERIAL_DATA_FILES
+    "inc/hgl/mtl/MaterialResolver.h"
+    "src/MtlData/MaterialResolver.cpp"
+    "inc/hgl/mtl/MaterialVertexFacts.h"
+    "inc/hgl/mtl/MaterialRecipeFile.h"
+    "inc/hgl/mtl/MaterialRecipeSpec.h"
+    "src/MtlData/MaterialRecipeFile.cpp"
+    "inc/hgl/mtl/MaterialRecipeInherit.h"
+    "src/MtlData/MaterialRecipeInherit.cpp"
+    "inc/hgl/mtl/MaterialDataBlockSpec.h"
+    "inc/hgl/mtl/MaterialDataBlockFile.h"
+    "src/MtlData/MaterialDataBlockFile.cpp"
+    "inc/hgl/mtl/MaterialRecipe.h"
+    "inc/hgl/mtl/DebugViewRecipe.h"
+    "src/MtlData/DebugViewRecipe.cpp"
+    "inc/hgl/mtl/MaterialTextureProjection.h"
+    "src/MtlData/MaterialTextureProjection.cpp"
+    "inc/hgl/mtl/MaterialVertexVaryingConfig.h"
+    "inc/hgl/mtl/GlslModule.h"
+    "src/MtlData/GlslModule.cpp"
+    "inc/hgl/mtl/GlslModuleFile.h"
+    "src/MtlData/GlslModuleFile.cpp"
+    "inc/hgl/mtl/GlslModuleMetadata.h"
+    "src/MtlData/GlslModuleMetadata.cpp"
+    "inc/hgl/mtl/GlslModuleRegistry.h"
+    "src/MtlData/GlslModuleRegistry.cpp"
+    "inc/hgl/mtl/ShaderCodeResourceManifest.h"
+    "src/MtlData/ShaderCodeResourceManifest.cpp"
+    "inc/hgl/mtl/MaterialDomain.h"
+    "src/MtlData/MaterialDomain.cpp"
+    "inc/hgl/mtl/DomainOptions.h"
+    "src/MtlData/DomainOptionsEmitter.cpp"
+    "inc/hgl/mtl/DomainEntrySource.h"
+    "src/MtlData/DomainEntrySource.cpp"
+    "inc/hgl/mtl/PassProfile.h"
+    "src/MtlData/PassProfile.cpp"
+    "inc/hgl/mtl/ScenePassProfileResolver.h"
+    "src/MtlData/ScenePassProfileResolver.cpp"
+    "inc/hgl/mtl/ShaderArtifactStore.h"
+    "src/MtlData/ShaderArtifactStore.cpp"
+    "inc/hgl/mtl/ShaderCreateInfo.h"
+    "src/MtlData/ShaderCreateInfo.cpp"
+    "inc/hgl/mtl/ShaderCreateInfoMap.h"
+    "inc/hgl/mtl/ShaderBuildContext.h"
+    "inc/hgl/mtl/ShaderProgramBuildBackend.h"
+    "src/MtlData/ShaderProgramBuildBackend.cpp"
+    "inc/hgl/mtl/SamplerPreset.h"
+    "src/MtlData/SamplerPreset.cpp"
+    "inc/hgl/mtl/ShaderLibraryPath.h"
+    "inc/hgl/mtl/ShaderCacheRoot.h"
+    "src/MtlData/ShaderManifestFileCodec.h"
+    "inc/hgl/mtl/ShaderProgramManifest.h"
+    "src/MtlData/ShaderProgramManifest.cpp"
+    "inc/hgl/mtl/ShaderProgramManifestKey.h"
+    "src/MtlData/ShaderProgramManifestKey.cpp"
+    "inc/hgl/mtl/ShaderProgramManifestBackend.h"
+    "src/MtlData/ShaderProgramManifestBackend.cpp"
+    "inc/hgl/mtl/ShaderComputeProgramManifest.h"
+    "src/MtlData/ShaderComputeProgramManifest.cpp"
+    "inc/hgl/mtl/PipelineConfig.h"
+    "inc/hgl/mtl/MeshShaderMode.h"
+    "inc/hgl/common/RenderTargetOutputConfig.h"
+)
+
 get_filename_component(ULRE_MODULE_MANIFEST_REPO_ROOT "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
 
 set(ULRE_MODULE_MANIFEST_LISTS
@@ -749,7 +837,10 @@ set(ULRE_MODULE_MANIFEST_LISTS
     ULRE_ECS_RENDER_VULKAN_HEADERS
     ULRE_SCENE_CORE_FILES
     ULRE_SCENE_ASSET_FILES
-    ULRE_SCENE_VULKAN_FILES)
+    ULRE_SCENE_VULKAN_FILES
+    ULRE_SHADER_RUNTIME_CONTRACT_FILES
+    ULRE_SHADER_COMPILER_FILES
+    ULRE_SHADER_MATERIAL_DATA_FILES)
 
 function(ulre_module_manifest_validate)
     set(_all_paths)
@@ -759,7 +850,7 @@ function(ulre_module_manifest_validate)
             message(FATAL_ERROR "Module manifest: missing list ${_list_name}")
         endif()
         foreach(_rel IN LISTS ${_list_name})
-            if(NOT _rel MATCHES "^(src/ecs|inc/hgl/ecs|src/Scene|inc/hgl/scene)/" OR _rel MATCHES "\\.\\.")
+            if(NOT _rel MATCHES "^(src/ecs|inc/hgl/ecs|src/Scene|inc/hgl/scene|src/MtlData|src/ShaderCompiler|src/ShaderRuntimeContract|inc/hgl/mtl|inc/hgl/common|inc/hgl/ShaderCompilerAPI\\.h)" OR _rel MATCHES "\\.\\.")
                 message(FATAL_ERROR "Module manifest: invalid repository path '${_rel}' in ${_list_name}")
             endif()
             if(NOT _rel MATCHES "\\.(h|hpp|cpp|c|inl)$")
