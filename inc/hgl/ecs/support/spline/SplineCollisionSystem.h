@@ -2,6 +2,7 @@
 
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/components/ModelCollisionProxyComponent.h>
+#include<hgl/ecs/support/spatial/ICollisionProxySink.h>
 #include<hgl/ecs/support/spline/SplineMeshRenderPipeline.h>
 #include<hgl/type/String.h>
 #include<hgl/type/ValueArray.h>
@@ -10,7 +11,6 @@
 namespace hgl::ecs
 {
     class ECSContext;
-    class JoltPhysicsSystem;
 
     struct SplineCollisionBindingDesc
     {
@@ -46,8 +46,8 @@ namespace hgl::ecs
         void Clear();
 
         /// 同步全部绑定的曲线网格（仅 revision 变化时重建碰撞体）。
-        uint32_t SyncAll(SplineMeshRenderPipeline *pipeline, JoltPhysicsSystem *jolt = nullptr);
-        uint32_t SyncMesh(SplineMeshRenderPipeline *pipeline, uint32_t mesh_id, JoltPhysicsSystem *jolt = nullptr);
+        uint32_t SyncAll(SplineMeshRenderPipeline *pipeline, ICollisionProxySink *sink = nullptr);
+        uint32_t SyncMesh(SplineMeshRenderPipeline *pipeline, uint32_t mesh_id, ICollisionProxySink *sink = nullptr);
 
         uint32_t GetBindingCount() const { return static_cast<uint32_t>(bindings_.GetCount()); }
         uint32_t GetTotalSyncedSegments() const;

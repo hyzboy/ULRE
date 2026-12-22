@@ -4,4 +4,4 @@
 - `ULRE.World.Core` 拥有 `ECSGameplayContext`、`WorldSpatialState`、`TransformAccessor`、`TransformDataStorage`、`TransformSlotTable`、`VisibilityDataStorage`、`SpatialTransformSystem` 与 `InputSystem`，公开依赖 `ULRE.ECS.Core` 和共享的 `ULRE.Render.Contracts`。
 - `ULRE.World.Physics` 拥有 `JoltPhysicsSystem` 和 `RigidBodyComponent`，公开依赖 `ULRE.World.Core` 与 `Jolt::Jolt`。
 - 无头变换、无头物理、ECS 内核边界、物理示例及代表性渲染示例已重建验证。
-- 过渡说明：`SplineCollisionSystem` 的物理桥当前仍在 `ECS.Render.Vulkan`，因此该目标暂公开链接 `ULRE.World.Physics`；W13 会拆出物理桥并移除该反向/可选物理依赖。
+- `SplineCollisionSystem` 通过 `ICollisionProxySink` 通知物理侧重建，不包含 Jolt 头或类型；`JoltPhysicsSystem` 实现该可选钩子。`ECS.Render`/`ECS.Render.Vulkan`、`WorldAssembly` 与 `Work` 不再传递链接 `World.Physics` 或 `Jolt::Jolt`，仅显式选装物理的消费者链接。

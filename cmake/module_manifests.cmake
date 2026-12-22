@@ -16,6 +16,7 @@ set(ULRE_WORLD_CORE_SOURCES
 set(ULRE_WORLD_CORE_HEADERS
     "inc/hgl/ecs/core/GameplayContext.h"
     "inc/hgl/ecs/support/cull/VisibilityDataStorage.h"
+    "inc/hgl/ecs/support/spatial/ICollisionProxySink.h"
     "inc/hgl/ecs/support/spatial/ISpatialStateAware.h"
     "inc/hgl/ecs/support/spatial/WorldSpatialState.h"
     "inc/hgl/ecs/support/transform/TransformAccessor.h"

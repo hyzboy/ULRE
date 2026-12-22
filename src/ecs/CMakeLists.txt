@@ -209,8 +209,6 @@ target_link_libraries(ULRE.ECS.Render.Vulkan
         ULRE.ECS.Render
         ULRE.ECS.Core
         ULRE.World.Core
-        # W12：SplineCollisionSystem 的物理桥仍直接使用 JoltPhysicsSystem；W13 拆分后移除。
-        ULRE.World.Physics
         ULRE.Scene.Vulkan
         ULRE.Asset.Runtime
         ULRE.Render.Vulkan

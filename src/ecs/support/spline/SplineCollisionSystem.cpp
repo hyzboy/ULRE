@@ -1,5 +1,4 @@
 #include<hgl/ecs/support/spline/SplineCollisionSystem.h>
-#include<hgl/ecs/systems/tick/JoltPhysicsSystem.h>
 #include<hgl/curve/CurvePath.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/LogModules.h>
@@ -229,7 +228,7 @@ namespace hgl::ecs
 
     uint32_t SplineCollisionSystem::SyncMesh(SplineMeshRenderPipeline *pipeline,
                                              const uint32_t mesh_id,
-                                             JoltPhysicsSystem *jolt)
+                                             ICollisionProxySink *sink)
     {
         if(!pipeline || mesh_id == 0u)
             return 0u;
@@ -296,16 +295,16 @@ namespace hgl::ecs
         binding->segment_count = added;
         binding->last_synced_revision = stats.published_revision;
 
-        if(jolt && added > 0u)
-            jolt->CreateOrUpdateBody(binding->entity);
+        if(sink && added > 0u)
+            sink->OnCollisionProxyUpdated(binding->entity);
         return added;
     }
 
-    uint32_t SplineCollisionSystem::SyncAll(SplineMeshRenderPipeline *pipeline, JoltPhysicsSystem *jolt)
+    uint32_t SplineCollisionSystem::SyncAll(SplineMeshRenderPipeline *pipeline, ICollisionProxySink *sink)
     {
         uint32_t total = 0u;
         for(int i = 0; i < bindings_.GetCount(); ++i)
-            total += SyncMesh(pipeline, bindings_[i].mesh_id, jolt);
+            total += SyncMesh(pipeline, bindings_[i].mesh_id, sink);
         return total;
     }
 }

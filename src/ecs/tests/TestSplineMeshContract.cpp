@@ -125,7 +125,8 @@ namespace
            && Contains(glsl_inst, "gl_InstanceIndex"), "SMC-5 single and instanced transform modules bind correct instance");
 
         Check(Contains(collision_cpp, "ModelCollisionProxyComponent") && Contains(collision_cpp, "AddConvexHull")
-           && Contains(collision_cpp, "CreateOrUpdateBody")
+           && Contains(collision_cpp, "OnCollisionProxyUpdated")
+           && !Contains(collision_cpp, "JoltPhysicsSystem")
            && !Contains(collision_cpp, "GetVkBuffer") && !Contains(collision_cpp, "GetBufferDeviceAddress"),
               "SMC-6 physics proxies consume CPU sections only and never read GPU BDA");
         Check(Contains(collision_h, "SyncAll") && Contains(collision_h, "last_synced_revision"),
