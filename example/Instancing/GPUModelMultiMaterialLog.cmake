@@ -44,6 +44,18 @@ function(gmm_validate_log LOG_FILE CACHE_ENABLED OUT_FRAMES OUT_DEPTH OUT_ERROR)
         _gmm_fail("unexpected failure or error diagnostic in log")
     endif()
 
+    foreach(marker IN ITEMS
+            "\\[GMM\\] MIPMAP variants ready"
+            "\\[GMM\\] TEXTURE kind caches isolated"
+            "\\[GMM\\] LIFETIME cycle=3"
+            "\\[GMM\\] ROLLBACK live destroy rejected")
+        string(REGEX MATCHALL "${marker}[^\n]*" marker_lines "${log}")
+        list(LENGTH marker_lines marker_count)
+        if(marker_count LESS 1)
+            _gmm_fail("missing required acceptance marker: ${marker}")
+        endif()
+    endforeach()
+
     # Color samples: phases 0..16 x samples 0..2 exactly once, exact sequence preserved.
     string(REGEX MATCHALL "\\[GMM\\] FRAME phase=[0-9]+ sample=[0-9]+ hash=[0-9a-fA-F]+" frame_lines "${log}")
     list(LENGTH frame_lines frame_count)
