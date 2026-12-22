@@ -3,6 +3,7 @@
 #include <memory>
 #include <hgl/ecs/render/vulkan/Context.h>
 #include <hgl/ecs/render/vulkan/SystemGroupInstallers.h>
+#include <hgl/ecs/render/vulkan/TextGroupInstaller.h>
 #include <hgl/ecs/core/system/SystemGroup.h>
 #include <hgl/ecs/systems/tick/InputSystem.h>
 #include <hgl/ecs/systems/tick/CameraSystem.h>
@@ -35,12 +36,6 @@
 #include <hgl/ecs/support/particle/ParticleRenderSystem.h>
 #include <hgl/type/Smart.h>
 #include <hgl/ecs/systems/render/collect/SimpleLineStatsSystem.h>
-#include <hgl/ecs/support/text/TextRenderPipeline.h>
-#include <hgl/ecs/support/text/TextCollectSystem.h>
-#include <hgl/ecs/support/text/TextBuildSystem.h>
-#include <hgl/ecs/support/text/TextSyncSystem.h>
-#include <hgl/ecs/support/text/TextRenderSystem.h>
-#include <hgl/ecs/support/text/TextOverlayRenderSystem.h>
 #include <hgl/ecs/systems/render/collect/LineStatsSystem.h>
 #include <hgl/ecs/systems/render/light_shadow/EnvironmentSystem.h>
 #include <hgl/ecs/systems/render/light_shadow/LightSystem.h>
@@ -166,27 +161,6 @@ namespace
         return true;
     }
 
-    bool InstallTextGroup(hgl::ecs::ECSContext* ctx, hgl::render::vulkan::IRenderTarget* /*default_rt*/)
-    {
-        if (!ctx)
-            return false;
-
-        // Register the Text pipeline (direct RenderPipelineBase derived) and its
-        // thin proxy systems directly
-        auto text_pipeline = std::make_unique<hgl::ecs::TextRenderPipeline>();
-        text_pipeline->SetWorld(ctx);
-        text_pipeline->SetRenderContext(ctx->Environment().GetRenderContext());
-        ctx->PipelineRegistry().Register("Text", text_pipeline.release());
-        ctx->RegisterSystem<hgl::ecs::TextCollectSystem>();
-        ctx->RegisterSystem<hgl::ecs::TextBuildSystem>();
-        ctx->RegisterSystem<hgl::ecs::TextSyncSystem>();
-        ctx->RegisterSystem<hgl::ecs::TextRenderSystem>();
-        ctx->RegisterSystem<hgl::ecs::TextOverlayRenderSystem>();
-
-        return true;
-    }
-
-
     bool InstallLineGroup(hgl::ecs::ECSContext* ctx, hgl::render::vulkan::IRenderTarget* /*default_rt*/)
     {
         if (!ctx)
@@ -259,7 +233,7 @@ namespace
 
         // A2：组名统一取自 kSystemGroupNames（唯一一份字符串），不再就地写字面量
         hgl::ecs::RegisterVulkanGroupInstaller(hgl::ecs::SystemGroupName(hgl::ecs::SystemGroupID::Primitive), InstallPrimitiveGroup);
-        hgl::ecs::RegisterVulkanGroupInstaller(hgl::ecs::SystemGroupName(hgl::ecs::SystemGroupID::Text),      InstallTextGroup);
+        hgl::ecs::RegisterVulkanGroupInstaller(hgl::ecs::SystemGroupName(hgl::ecs::SystemGroupID::Text),      hgl::ecs::InstallTextGroup);
         hgl::ecs::RegisterVulkanGroupInstaller(hgl::ecs::SystemGroupName(hgl::ecs::SystemGroupID::Line),      InstallLineGroup);
         hgl::ecs::RegisterVulkanGroupInstaller(hgl::ecs::SystemGroupName(hgl::ecs::SystemGroupID::Hierarchy2D), InstallHierarchy2DGroup);
 

@@ -115,6 +115,7 @@ set(ULRE_ECS_RENDER_SOURCES
 
 set(ULRE_ECS_RENDER_HEADERS
     "inc/hgl/ecs/render/SystemPhases.h"
+    "inc/hgl/ecs/render/vulkan/TextGroupInstaller.h"
     "inc/hgl/ecs/render/SystemGroupPolicy.h"
     "inc/hgl/ecs/components/CameraComponent.h"
     "inc/hgl/ecs/support/camera/CameraFraming.h"
@@ -157,6 +158,7 @@ set(ULRE_ECS_RENDER_VULKAN_SOURCES
     "src/ecs/render/vulkan/ContextSystems.cpp"
     "src/ecs/render/vulkan/SystemExtension.cpp"
     "src/ecs/render/vulkan/SystemGroupInstallers.cpp"
+    "src/ecs/render/vulkan/TextGroupInstaller.cpp"
     "src/ecs/core/DefaultSystems.cpp"
     "src/ecs/core/FrameLaneWaitSet.cpp"
     "src/ecs/core/render/MaterialBatch.cpp"
