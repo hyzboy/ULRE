@@ -1,5 +1,6 @@
 #include <hgl/scene/vulkan/GraphicsContext.h>
 #include <hgl/scene/vulkan/SceneAssetReadAccess.h>
+#include <hgl/scene/vulkan/SceneDeviceCloseAccess.h>
 
 int main()
 {
@@ -22,8 +23,11 @@ int main()
         static_cast<uint64 (GC::*)() const>(&GC::GetAssetDeviceDomain);
     const auto get_residency =
         static_cast<hgl::scene::AssetResidencyBoard &(GC::*)()>(&GC::GetAssetResidencyBoard);
+    const auto get_close_access =
+        &GC::GetDeviceCloseAccess;
 
     return initialize && shutdown && close && stop_async && on_resize
         && get_device && get_texture && get_geometry
-        && get_read_access && get_files && get_reads && get_domain && get_residency ? 0 : 2;
+        && get_read_access && get_files && get_reads && get_domain && get_residency
+        && get_close_access ? 0 : 2;
 }

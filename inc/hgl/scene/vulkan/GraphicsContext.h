@@ -35,6 +35,7 @@
 #include <hgl/scene/vulkan/assets/ModelAsset.h>
 #include <hgl/scene/vulkan/assets/AssetResidencyBoard.h>
 #include <hgl/scene/vulkan/SceneAssetReadAccess.h>
+#include <hgl/scene/vulkan/SceneDeviceCloseAccess.h>
 #include <hgl/scene/font/FontSourceRegistry.h>
 #include <hgl/scene/vulkan/assets/MaterialDataBlockRegistry.h>
 #include <hgl/render/vulkan/GeometryBufferAllocator.h>
@@ -646,6 +647,22 @@ namespace hgl::scene
         uint64 GetAssetDeviceDomain() const { return GetAssetReadAccess().device_domain; }
         AssetResidencyBoard &GetAssetResidencyBoard() { return *GetAssetReadAccess().residency; }
         const AssetResidencyBoard &GetAssetResidencyBoard() const { return *GetAssetReadAccess().residency; }
+
+        /// Narrow close-facing access split into residency, frame-resource and evidence facets.
+        SceneDeviceCloseAccess GetDeviceCloseAccess() const
+        {
+            SceneDeviceCloseAccess access{};
+            access.residency.residency = &asset_residency_board_;
+            access.frame_resources.textures = tex_manager;
+            access.frame_resources.global_ssbo = global_ssbo_registry;
+            access.frame_resources.buffer_lifecycle = &buffer_lifecycle_;
+            access.evidence.report = &close_report_;
+            access.evidence.admissions_open = AreAdmissionsOpen();
+            access.evidence.shutdown_started = shutdown_started_;
+            access.evidence.refused_admissions = GetRefusedAdmissionCount();
+            access.evidence.refused_retirements = GetRefusedRetirementCount();
+            return access;
+        }
 
         /// 全局共享 CPU 任务池（未创建时可能为空 ⇒ 消费者退回自建）
         asset::AssetCPUTaskPool *GetAssetCPUTaskPool() { return asset_cpu_pool_; }
