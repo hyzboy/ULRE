@@ -1,7 +1,5 @@
 #pragma once
 
-#include<hgl/world/WorldIncludes.h>
-
 /**
  * OffscreenWorld —— 离屏世界（子世界）的标准设施
  *
@@ -23,20 +21,25 @@
  * @endcode
  */
 
-#include<hgl/scene/render/RenderTargetDesc.h>
-#include <hgl/render/vulkan/VkFwd.h>
-#include<hgl/scene/module/RenderTargetManager.h>
-#include<hgl/scene/render/RenderContext.h>
-#include<hgl/ecs/render/vulkan/Context.h>
-#include<hgl/ecs/systems/render/frame/RenderTargetSystem.h>
-#include<hgl/ecs/systems/render/collect/RenderCollectSystem.h>
-#include<hgl/ecs/systems/render/buffer/RenderSceneUBOSystem.h>
-#include<hgl/ecs/systems/tick/CameraSystem.h>
-#include<hgl/ecs/systems/tick/InputSystem.h>
+#include<hgl/color/Color4f.h>
 #include<hgl/ecs/core/render/TargetPassRequest.h>
+#include<hgl/render/contracts/EnvironmentProfile.h>
+#include<hgl/render/vulkan/Format.h>
+#include <hgl/render/vulkan/VkFwd.h>
+#include<hgl/type/String.h>
 
 #include<memory>
-#include<hgl/type/String.h>
+
+namespace hgl::scene
+{
+    class GraphicsContext;
+}
+
+namespace hgl::ecs
+{
+    class ECSContext;
+    class CameraSystem;
+}
 
 namespace hgl::world
 {
@@ -122,7 +125,7 @@ namespace hgl::world
          */
         bool DestroyDependents(AnsiString &io_reason);
 
-        bool IsValid()const{return world_ && rt_;}
+        bool IsValid()const;
 
     public: // 渲染
 
@@ -142,7 +145,7 @@ namespace hgl::world
         bool IsSceneContentReady()const;
 
         /// 离屏输出是否已产出可采样的内容（= `rt:<name>:*` 句柄内容就绪位）
-        bool IsContentReady()const{return content_ready_;}
+        bool IsContentReady()const;
 
         /**
          * 手动声明内容已就绪。
@@ -162,16 +165,18 @@ namespace hgl::world
 
     public: // 访问
 
-        ::hgl::render::vulkan::IRenderTarget * GetRenderTarget ()const{return rt_.get();}
+        ::hgl::render::vulkan::IRenderTarget * GetRenderTarget ()const;
         ::hgl::render::vulkan::Texture2D *     GetColorTexture (const uint32_t index = 0)const;
         ::hgl::render::vulkan::Texture2D *     GetDepthTexture ()const;
 
-        ecs::ECSContext *                       GetWorld        ()const{return world_.get();}
-        std::shared_ptr<ecs::CameraSystem>      GetCameraSystem ()const{return camera_system_;}
+        ecs::ECSContext *                       GetWorld        ()const;
+        std::shared_ptr<ecs::CameraSystem>      GetCameraSystem ()const;
 
     private:
 
-        OffscreenWorld()=default;
+        struct Impl;
+
+        OffscreenWorld();
 
         bool Init(scene::GraphicsContext *gc, ecs::ECSContext *main_world, const OffscreenWorldDesc &desc);
 
@@ -181,34 +186,7 @@ namespace hgl::world
 
     private:
 
-        scene::GraphicsContext *   gc_              = nullptr;
-        ecs::ECSContext *   main_world_      = nullptr;
-        scene::RenderContext *     render_context_  = nullptr;
-
-        /// RT 的 RAII 句柄；声明在 world_ 之前，故析构时晚于 world_ 释放
-        scene::RenderTargetOwnership  rt_;
-
-        /// 本世界 pass 的剔除模式（取自 desc，显式声明）
-        ecs::CullMode       cull_mode_       = ecs::CullMode::Inherit;
-
-        /// 离屏输出是否已产出可采样内容（生产侧就绪位，供下游 `CanRender` 使用）
-        bool                content_ready_   = false;
-
-        /// 本 RT 的名字（`RenderTargetDesc::name` 的 OSString 形式，用于寻址 rt: 句柄）
-        OSString            rt_name_;
-
-        /// 等待资源就绪的帧数（诊断用：长时间不就绪时打印一次告警）
-        uint32_t            pending_frames_  = 0;
-
-        std::unique_ptr<ecs::ECSContext> world_;
-
-        /// R2-D：`DestroyDependents()` 的幂等位（Blocked 时保持 false 以便重试）
-        bool dependents_destroyed_ = false;
-
-        std::shared_ptr<ecs::RenderTargetSystem>            rt_system_;
-        std::shared_ptr<ecs::RenderCollectSystem>  collect_system_;
-        std::shared_ptr<ecs::RenderSceneUBOSystem>          ubo_system_;
-        std::shared_ptr<ecs::CameraSystem>                  camera_system_;
+        std::unique_ptr<Impl> impl_;
     };//class OffscreenWorld
 
 }//namespace hgl::world

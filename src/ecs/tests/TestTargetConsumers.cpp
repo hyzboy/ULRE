@@ -129,7 +129,7 @@ namespace
     // ── TC-2 契约：环境/拥有者/捕获队列各自的形式 ───────────────────────
     void TestConsumerContracts(const AnsiString &env_hdr, const AnsiString &env_cpp,
                                const AnsiString &shadow_hdr, const AnsiString &world_hdr,
-                               const AnsiString &capture_hdr)
+                               const AnsiString &world_cpp, const AnsiString &capture_hdr)
     {
         // 1. 环境：跨帧持有 → 必须带身份与借用入口
         Check(strstr(env_hdr.c_str(), "hgl::RenderTargetHandle    render_target_handle;") != nullptr,
@@ -151,8 +151,11 @@ namespace
         // 2. 拥有者：用租约，不得回退成裸指针成员
         Check(strstr(shadow_hdr.c_str(), "scene::RenderTargetOwnership cascade_rts[scene::kMaxShadowCascades]") != nullptr,
               "TC-2 阴影级联用拥有型租约");
-        Check(strstr(world_hdr.c_str(), "RenderTargetOwnership  rt_;") != nullptr,
+        Check(strstr(world_cpp.c_str(), "RenderTargetOwnership  rt_;") != nullptr,
               "TC-2 离屏世界用拥有型租约");
+        Check(strstr(world_hdr.c_str(), "RenderTargetOwnership  rt_;") == nullptr
+           && strstr(world_hdr.c_str(), "struct Impl;") != nullptr,
+              "TC-2 离屏世界公开头不得暴露实现侧拥有对象");
 
         // 3. 捕获队列：按 id 索引，注册时只临时用指针
         Check(strstr(capture_hdr.c_str(), "class IRenderTarget;") != nullptr,
@@ -168,12 +171,14 @@ int main(int, char **)
     AnsiString env_cpp;
     AnsiString shadow_hdr;
     AnsiString world_hdr;
+    AnsiString world_cpp;
     AnsiString capture_hdr;
 
     if (!ReadSource(OS_TEXT("inc/hgl/ecs/support/render/WorldRenderEnvironment.h"), env_hdr)
         || !ReadSource(OS_TEXT("src/ecs/support/render/WorldRenderEnvironment.cpp"), env_cpp)
         || !ReadSource(OS_TEXT("inc/hgl/ecs/systems/render/light_shadow/MainLightShadowSystem.h"), shadow_hdr)
         || !ReadSource(OS_TEXT("inc/hgl/world/assembly/OffscreenWorld.h"), world_hdr)
+        || !ReadSource(OS_TEXT("src/WorldAssembly/module/OffscreenWorld.cpp"), world_cpp)
         || !ReadSource(OS_TEXT("inc/hgl/render/vulkan/DebugCaptureQueue.h"), capture_hdr))
     {
         GLogError(u8"TestTargetConsumers: 读取源文件失败");
@@ -181,7 +186,7 @@ int main(int, char **)
     }
 
     g_phase = 1; TestBorrowDefersDestroy();
-    g_phase = 2; TestConsumerContracts(env_hdr, env_cpp, shadow_hdr, world_hdr, capture_hdr);
+    g_phase = 2; TestConsumerContracts(env_hdr, env_cpp, shadow_hdr, world_hdr, world_cpp, capture_hdr);
 
     if (g_failed == 0)
     {
