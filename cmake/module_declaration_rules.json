@@ -11,7 +11,7 @@
         "vulkan/",
         "hgl/ecs/render/",
         "hgl/ecs/support/render/",
-        "hgl/ecs/support/pipeline/RenderStrategyTable.h",
+        "hgl/ecs/support/pipeline/EcsRenderPlanningAdapter.h",
         "hgl/ecs/support/pipeline/RenderStrategyParity.h",
         "hgl/ecs/support/pipeline/TemplateFactCache.h",
         "hgl/ecs/support/storage/MainFrameTopologySnapshot.h",

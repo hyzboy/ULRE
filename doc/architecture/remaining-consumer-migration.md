@@ -4,8 +4,9 @@ Remaining test consumers of planning forwarders were migrated to canonical
 `hgl/render/planning/*` headers. Tests that require the ECS component-mask
 adapter continue to include the ECS `RenderStrategyTable.h` compatibility
 wrapper; it is a real adapter, not a stale alias. Legacy forwarder headers and
-`ULRE.Scene.Assets` remain present for M13 removal check; no assertion or
-screenshot baseline was deleted or rewritten to make a failing test pass.
+`ULRE.Scene.Assets` were removed in M13 after the zero-consumer check; no
+assertion or screenshot baseline was deleted or rewritten to make a failing
+test pass.
 
 Diagnostic/example builds and representative family suites:
 

@@ -12,7 +12,7 @@
  */
 #pragma once
 
-#include<hgl/ecs/support/pipeline/RenderStrategyTable.h>
+#include<hgl/ecs/support/pipeline/EcsRenderPlanningAdapter.h>
 #include<hgl/common/RenderOptions.h>   // 编译期开关台帐（§2 校验面）
 
 namespace hgl

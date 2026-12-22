@@ -5,7 +5,7 @@
 #include <hgl/ecs/support/cull/ModelBatchOutputPlanner.h>
 #include <hgl/ecs/support/cull/ModelGroupRoutingTables.h>
 #include <hgl/render/planning/RenderPassSlot.h>
-#include <hgl/ecs/support/pipeline/RenderStrategyTable.h>
+#include <hgl/ecs/support/pipeline/EcsRenderPlanningAdapter.h>
 #include <hgl/type/ValueArray.h>
 
 #include <cstdint>

@@ -5287,7 +5287,7 @@ int main(int argc, char** argv)
         const SourceContract kA7bContracts[] =
         {
             // ① 策略表：回退需求位 + 收集去掉材质来源硬要求（数据驱动，不是特例 if）
-            { "RenderStrategyTable.h", OS_TEXT("inc/hgl/ecs/support/pipeline/RenderStrategyTable.h"),
+            { "RenderStrategyTable.h", OS_TEXT("inc/hgl/render/planning/RenderStrategyTable.h"),
               "FallbackMaterial = 1u << 5",
               "策略表没有回退（错误）材质需求位（材质缺失无处表达）" },
             { "MaterialRecipe.h", OS_TEXT("inc/hgl/mtl/MaterialRecipe.h"),

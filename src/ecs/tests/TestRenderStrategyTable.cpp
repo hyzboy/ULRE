@@ -1,5 +1,5 @@
 #define ULRE_STRATEGY_PARITY_ENABLED 1
-#include <hgl/ecs/support/pipeline/RenderStrategyTable.h>
+#include <hgl/ecs/support/pipeline/EcsRenderPlanningAdapter.h>
 #include <hgl/ecs/support/pipeline/RenderStrategyParity.h>
 #include <hgl/mtl/MaterialRecipe.h>
 #include <hgl/mtl/MaterialResolver.h>

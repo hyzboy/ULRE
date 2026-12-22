@@ -90,7 +90,6 @@ target_link_libraries(ULRE.Asset.Data
         CMAssetsManage
         CMUtil
         ULRE.Debug)
-add_library(ULRE.Scene.Assets ALIAS ULRE.Asset.Data)
 
 add_cm_library(ULRE.Scene.Vulkan "ULRE" ${SG_INCLUDE_PATH} ${SG_VULKAN_ENABLED_FILES})
 target_include_directories(ULRE.Scene.Vulkan PUBLIC ${ROOT_INCLUDE_PATH})
