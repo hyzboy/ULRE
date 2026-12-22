@@ -74,8 +74,10 @@ namespace hgl::scene
         segment = ::hgl::render::vulkan::StructView<T>::Create(buf, false);
         if (!segment)
         {
-            buffer_manager->ReleaseByHandle(buf->GetHandle(), buf->GetBufferKind(), "environment-buffer");
+            const BufferHandle handle = buf->GetHandle();
             MLogErrorF(SceneModule,"[EnvironmentManager] create {} accessor failed: {}", seg_name, profile->name.c_str());
+            if (buffer_manager->ReleaseDeviceBuffer(handle) == BufferReleaseStatus::Failed)
+                MLogErrorF(SceneModule,"[EnvironmentManager] create {} accessor 回滚释放未被受理", seg_name);
             return false;
         }
 
@@ -86,9 +88,11 @@ namespace hgl::scene
         {
             MLogErrorF(SceneModule,"[EnvironmentManager] {} 取不到设备地址（usage / 16B 对齐）：{}",
                       seg_name, profile->name.c_str());
-            buffer_manager->ReleaseByHandle(buf->GetHandle(), buf->GetBufferKind(), "environment-buffer");
+            const BufferHandle handle = segment->GetBufferHandle();
             delete segment;
             segment = nullptr;
+            if (buffer_manager->ReleaseDeviceBuffer(handle) == BufferReleaseStatus::Failed)
+                MLogErrorF(SceneModule,"[EnvironmentManager] {} 取址失败回滚释放未被受理", seg_name);
             return false;
         }
 
@@ -97,28 +101,55 @@ namespace hgl::scene
 
     bool EnvironmentManager::MaterializeAmbientEnvUBO(Profile *profile)
     {
+        if (gpu_detached)
+            return false;
+
         return MaterializeProfileSegment(GetGraphicsContext(), profile,
                                          profile->ambient_env_ubo, profile->cpu.ambient_env, "AmbientEnvUBO");
     }
 
-    /// 释放一个参数段（模块析构 / 归还 profile 共用；两个段同形）。
+    /// 解挂一个参数段的视图，返回供显式归还使用的句柄快照（不得在载荷退休后读取原指针）。
+    template<typename T>
+    static BufferHandle DetachProfileSegment(::hgl::render::vulkan::StructView<T> *&segment)
+    {
+        if (!segment)
+            return BufferHandle();
+
+        const BufferHandle handle = segment->GetBufferHandle();
+        delete segment;
+        segment = nullptr;
+        return handle;
+    }
+
+    /// 归还一个参数段（运行期归还 / 初始化回滚共用；两个段同形）。
     template<typename T>
     static void ReleaseProfileSegment(::hgl::render::vulkan::StructView<T> *&segment, BufferManager *buffer_manager)
     {
-        if (!segment)
+        const BufferHandle handle = DetachProfileSegment(segment);
+        if (!buffer_manager || !handle.IsValid())
             return;
 
-        auto *buf = segment->GetBuffer();
-        delete segment;
-        segment = nullptr;
+        if (buffer_manager->ReleaseDeviceBuffer(handle) == BufferReleaseStatus::Failed)
+            MLogErrorF(SceneModule,"[EnvironmentManager] environment-buffer 释放请求未被受理，责任仍由调用方承担");
+    }
 
-        if (buffer_manager && buf)
-            buffer_manager->ReleaseByHandle(buf->GetHandle(), buf->GetBufferKind(), "environment-buffer");
+    void EnvironmentManager::DetachGpuResourcesForClose()
+    {
+        gpu_detached = true;
+
+        for (auto &sp : profiles)
+        {
+            if (!sp.valid())
+                continue;
+
+            // 载荷仍由统一的生命周期簿持有并即将退休；此处只撤掉视图和 CPU 别名。
+            (void)DetachProfileSegment(sp->ambient_env_ubo);
+        }
     }
 
     void EnvironmentManager::EnsureDefault()
     {
-        if (FindProfile(::hgl::render::kEnvProfileDefault))
+        if (gpu_detached || FindProfile(::hgl::render::kEnvProfileDefault))
             return;
 
         auto *gc = GetGraphicsContext();
@@ -168,6 +199,12 @@ namespace hgl::scene
         {
             if (!sp.valid())
                 continue;
+
+            if (gpu_detached)
+            {
+                (void)DetachProfileSegment(sp->ambient_env_ubo);
+                continue;
+            }
 
             ReleaseProfileSegment(sp->ambient_env_ubo, buffer_manager);
         }
@@ -247,6 +284,9 @@ namespace hgl::scene
 
     uint64_t EnvironmentManager::GetAmbientEnvAddress(::hgl::render::EnvProfileID id)
     {
+        if (gpu_detached)
+            return 0;
+
         EnsureDefault();
 
         Profile *p = FindProfile(id);
@@ -284,7 +324,10 @@ namespace hgl::scene
             auto *gc = GetGraphicsContext();
             auto *buffer_manager = gc ? gc->GetBufferManager() : nullptr;
 
-            ReleaseProfileSegment(p->ambient_env_ubo, buffer_manager);
+            if (gpu_detached)
+                (void)DetachProfileSegment(p->ambient_env_ubo);
+            else
+                ReleaseProfileSegment(p->ambient_env_ubo, buffer_manager);
 
             MLogInfoF(SceneModule,"[EnvironmentManager] Release profile: {} (id={})",
                      p->name.c_str(), p->id);

@@ -1695,6 +1695,9 @@ namespace hgl::scene
             }
         }
 
+        if (env_manager)
+            env_manager->DetachGpuResourcesForClose();
+
         {
             buffer_lifecycle_.BeginClose();
             constexpr int kBufferRetireClosePumpLimit = 1024;

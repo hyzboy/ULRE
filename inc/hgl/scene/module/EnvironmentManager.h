@@ -69,6 +69,11 @@ namespace hgl::scene
 
     private:
 
+        friend class GraphicsContext;
+
+        /// 关闭期已解除所有 GPU 视图：此后拒绝懒物化，避免在统一的缓冲退休前重建载荷。
+        bool gpu_detached = false;
+
         ::hgl::render::EnvProfileID next_id = ::hgl::render::kEnvProfileDefault + 1;
 
         /// Profile 注册表。用 `SharedPtr` 承载所有权：`FindProfile` 交出的裸指针是**借用**，
@@ -79,6 +84,7 @@ namespace hgl::scene
         Profile *FindProfile(const AnsiString &name) const;
 
         bool MaterializeAmbientEnvUBO(Profile *profile);
+        void DetachGpuResourcesForClose();
 
         void EnsureDefault();
 
@@ -115,6 +121,7 @@ namespace hgl::scene
 
         /// 世界表用：本 profile 的 ambient_env 段**设备地址**（懒物化）。取不到返回 0 并报错 ——
         /// 同取址纪律（0 地址会让读该段的 shader 解引用 0 基址 ⇒ 静默发黑）。
+        /// 关闭期 GPU 资源已解挂后返回 0 且不再懒物化。
         uint64_t GetAmbientEnvAddress(::hgl::render::EnvProfileID id);
 
         /// 归还 profile：释放它的参数段 GPU 物化并从注册表移除。
