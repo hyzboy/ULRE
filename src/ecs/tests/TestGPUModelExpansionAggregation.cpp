@@ -430,10 +430,11 @@ namespace
 
     bool TestSourceContracts()
     {
-        AnsiString cull_src, batch_src, payload_src, task_src, meshlet_src, varying_src;
+        AnsiString cull_src, batch_src, planning_src, payload_src, task_src, meshlet_src, varying_src;
 
         if (!ReadSource(OS_TEXT("ShaderLibrary/module/descriptor/ecs/entity_gpu_cull.glsl"), cull_src)
             || !ReadSource(OS_TEXT("src/ecs/support/pipeline/RenderBatchPipeline.cpp"), batch_src)
+            || !ReadSource(OS_TEXT("inc/hgl/render/planning/BatchPlanning.h"), planning_src)
             || !ReadSource(OS_TEXT("ShaderLibrary/module/meshlet/meshlet_task_payload.glsl"),
                            payload_src)
             || !ReadSource(OS_TEXT("ShaderLibrary/topology/meshlet.task"), task_src)
@@ -507,8 +508,10 @@ namespace
             const char *why;
         } kCpuChecks[] =
         {
-            { "draft.buckets[static_cast<int>(group.group_bucket + slot)].capacity +=",
-              "容量必须逐实例累加到**模板组**的槽上（聚合而非每实例一组桶）" },
+            { "draft.buckets[static_cast<int>(group.group_bucket + slot)].capacity",
+              "容量必须累加到**模板组**的槽上（聚合而非每实例一组桶）" },
+            { "slot_cnt_data[slot] * owner_instances;",
+              "模板组槽容量必须按部件数与实例数累加" },
             { "const uint32_t group_size = MeshDispatchGroupSize(batch_is_lines);",
               "CPU 必须用 MeshDispatchGroupSize 单一真源下发组大小" },
             { "const uint32_t dispatch_mode = GetBatchDispatchMode(b->key.shader_program);",
@@ -523,13 +526,33 @@ namespace
               "模板实体必须按实体写回**组表偏移**（二级表寻址）" },
             { "gpu_cull->SetModelGroupBucketBase(pass_index, group.group_table_offset,",
               "各组的块内首桶号必须回填进二级组表" },
-            { "need_rows += bucket_drafts[bucket_index].capacity;",
-              "竞技场前置校验必须按 Σ(1 + 容量) 计（实例行连续占用）" },
         };
 
         for (const auto &c : kCpuChecks)
         {
             if (ContainsToken(batch_src, c.needle))
+                continue;
+
+            ok = false;
+            GLogError(u8"TestGPUModelExpansionAggregation 失败: %s", c.why);
+        }
+
+        const struct
+        {
+            const char *needle;
+            const char *why;
+        } kPlanningChecks[] =
+        {
+            { "AlignBatchSliceCapacity(",
+              "每桶容量必须按统一对齐规则换算为实例行" },
+            { "need_rows += aligned;",
+              "竞技场前置校验必须累加所有桶的实例行占用" },
+            { "need_rows > sector_end - row_cursor",
+              "竞技场前置校验必须拒绝超过扇区剩余容量的批次范围" },
+        };
+        for (const auto &c : kPlanningChecks)
+        {
+            if (ContainsToken(planning_src, c.needle))
                 continue;
 
             ok = false;

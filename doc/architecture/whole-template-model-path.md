@@ -14,3 +14,17 @@ Evidence: `TestModelAsset`, `TestModelAutoInstantiate`,
 `TestModelMaterialBinding`, and `TestModelStreamingSystem` pass, covering
 template counts, material bindings, failure rollback/retry, multi-material and
 progressive loading, and shared read lifetime.
+
+## Instances and indirect draws (G11)
+
+Instance and template expansion keep the existing GPU tables and indirect
+command path. Empty batches produce no commands, alpha blending keeps its layer
+and draw behavior, model-to-entity/group mappings and indirect instance counts
+remain driven by the existing planning/GPU cull contracts. The source contract
+test now checks the extracted `BatchPlanning.h` alignment/row summation rather
+than the pre-extraction inline spelling; semantic capacity checks are retained.
+
+Evidence: `TestInstanceTransformGPU`, `TestInstanceAlphaBlendGPU`,
+`TestInstanceShadowGPU`, `TestModelIndirectUsesGPU`, `TestBatchPlanKeys`,
+`TestBatchLayoutStaging`, `TestGPUModelComponents`, `TestGPUModelTemplate`,
+`TestGPUModelExpansionParity`, and `TestGPUModelExpansionAggregation` pass.
