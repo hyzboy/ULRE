@@ -357,7 +357,7 @@ namespace hgl::ecs
             uint32_t flags = 0u;
             if(GetBatchDispatchMode(batch->key.shader_program)
                     == GPUCullSystem::kBatchDispatchMeshlet
-                && batch->pipeline_config.cull_mode == VK_CULL_MODE_BACK_BIT)
+                && batch->pipeline_config.cull_mode == ::hgl::mtl::MaterialCullMode::Back)
                 flags |= GPUCullSystem::kBatchDispatchFlagAllowBackfaceConeCull;
 
             flags |= static_cast<uint32_t>(batch->depth_prepass_role)

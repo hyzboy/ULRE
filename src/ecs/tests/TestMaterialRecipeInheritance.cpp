@@ -317,7 +317,7 @@ namespace
         MergeMaterialRecipeSpec(no_pipeline, with_pipeline, merged);
         Check(merged.render_state.pipeline.present
               && merged.render_state.pipeline.value.cull_mode.present
-              && merged.render_state.pipeline.value.cull_mode.value == VK_CULL_MODE_NONE,
+              && merged.render_state.pipeline.value.cull_mode.value == MaterialCullMode::None,
               "pipeline 双层：父无表时取子表");
         Check(!merged.render_state.pipeline.value.depth_test.present,
               "pipeline 双层：父无表时子表其余字段仍缺键");
@@ -326,7 +326,7 @@ namespace
         MaterialRecipeSpec back;
         MergeMaterialRecipeSpec(with_pipeline, no_pipeline, back);
         Check(back.render_state.pipeline.present
-              && back.render_state.pipeline.value.cull_mode.value == VK_CULL_MODE_NONE,
+              && back.render_state.pipeline.value.cull_mode.value == MaterialCullMode::None,
               "pipeline 双层：子无表时保留父表");
     }
 

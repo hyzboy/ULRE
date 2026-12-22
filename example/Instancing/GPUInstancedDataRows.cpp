@@ -179,7 +179,7 @@ private:
         if (split_pipeline)
         {
             alternate_recipe = recipe;
-            alternate_recipe.render_state_overrides.pipeline_config.cull_mode = VK_CULL_MODE_NONE;
+            alternate_recipe.render_state_overrides.pipeline_config.cull_mode = MaterialCullMode::None;
             alternate_recipe.render_state_overrides.pipeline_config_mask =
                 static_cast<::hgl::mtl::MaterialPipelineFieldMask>(::hgl::mtl::MaterialPipelineField::CullMode);
             alternate_primitive = PrimitiveAsset(sphere_geometry, &alternate_recipe, PrimitiveType::Triangles);

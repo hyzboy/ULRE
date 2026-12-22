@@ -1,6 +1,7 @@
 ﻿#include<hgl/log/LogModules.h>
 #include<hgl/render/vulkan/CommandBuffer.h>
 #include<hgl/render/vulkan/VKRenderPass.h>
+#include<hgl/render/vulkan/PipelineStateVk.h>
 #include<hgl/render/vulkan/VKFramebuffer.h>
 #include<hgl/render/vulkan/DeviceRuntimeState.h>
 #include<hgl/render/vulkan/PhysicalDevice.h>
@@ -543,7 +544,7 @@ void RenderCmdBuffer::ApplyPipelineState(const ::hgl::mtl::MaterialPipelineConfi
     // pass 级显式声明（如 shadow map 渲染背面）优先于材质配置；材质显式声明
     // 双面（cull NONE——MaterialPipelineConfig 默认 Back；Lines 图元在管线创建时
     // 被合并为 NONE）时保持双面，语义不被 pass 覆盖改写
-    CullModeFlags cull_mode_value = config.cull_mode;
+    CullModeFlags cull_mode_value = ToVkCullMode(config.cull_mode.value);
 
     if(cull_mode >= 0 && cull_mode_value != CullModeFlagBits::eNone)
         cull_mode_value = CullModeFlags(static_cast<uint32_t>(cull_mode));
@@ -560,7 +561,7 @@ void RenderCmdBuffer::ApplyPipelineState(const ::hgl::mtl::MaterialPipelineConfi
         if(dev_attr->cmd_set_depth_write_enable)
             dev_attr->cmd_set_depth_write_enable(cmd_buf, effective_depth_write ? VK_TRUE : VK_FALSE);
         if(dev_attr->cmd_set_depth_compare_op)
-            dev_attr->cmd_set_depth_compare_op(cmd_buf, config.depth_compare_op);
+            dev_attr->cmd_set_depth_compare_op(cmd_buf, ToVkCompareOp(config.depth_compare_op.value));
 
         // 颜色混合：attachment 0（alpha 通道 src=ONE/dst=ZERO——RGB 通道混合、alpha 通道直通，
         // 与旧 pipeline 烘焙路径的 SetAlphaBlend 一致）
@@ -574,8 +575,8 @@ void RenderCmdBuffer::ApplyPipelineState(const ::hgl::mtl::MaterialPipelineConfi
             if(dev_attr->cmd_set_color_blend_equation)
             {
                 VkColorBlendEquationEXT blend_equation{};
-                blend_equation.srcColorBlendFactor = config.blend_src;
-                blend_equation.dstColorBlendFactor = config.blend_dst;
+                blend_equation.srcColorBlendFactor = ToVkBlendFactor(config.blend_src.value);
+                blend_equation.dstColorBlendFactor = ToVkBlendFactor(config.blend_dst.value);
                 blend_equation.colorBlendOp = VK_BLEND_OP_ADD;
                 blend_equation.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
                 blend_equation.dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
@@ -620,7 +621,7 @@ void RenderCmdBuffer::ApplyPipelineState(const ::hgl::mtl::MaterialPipelineConfi
         dev_attr->cmd_set_depth_write_enable(cmd_buf, effective_depth_write ? VK_TRUE : VK_FALSE);
 
     if(config.depth_compare_op != cached_pipeline_config_.depth_compare_op && dev_attr->cmd_set_depth_compare_op)
-        dev_attr->cmd_set_depth_compare_op(cmd_buf, config.depth_compare_op);
+        dev_attr->cmd_set_depth_compare_op(cmd_buf, ToVkCompareOp(config.depth_compare_op.value));
 
     if(active_color_attachment_count_ > 0)
     {
@@ -636,8 +637,8 @@ void RenderCmdBuffer::ApplyPipelineState(const ::hgl::mtl::MaterialPipelineConfi
            || config.blend_dst != cached_pipeline_config_.blend_dst)
         {
             VkColorBlendEquationEXT blend_equation{};
-            blend_equation.srcColorBlendFactor = config.blend_src;
-            blend_equation.dstColorBlendFactor = config.blend_dst;
+            blend_equation.srcColorBlendFactor = ToVkBlendFactor(config.blend_src.value);
+            blend_equation.dstColorBlendFactor = ToVkBlendFactor(config.blend_dst.value);
             blend_equation.colorBlendOp = VK_BLEND_OP_ADD;
             blend_equation.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
             blend_equation.dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;

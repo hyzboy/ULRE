@@ -15,7 +15,7 @@
  * ── 为什么字段要包 `hgl::serialize::Presence<T>` ───────────────────────────
  *
  * 配方是**局部覆盖**语义：作者只写和领域默认不同的键。`Archive` 的缺键行为是
- * 「保留类内缺省值」，这已经解决了取值问题；但 `false` / `0` / `VK_CULL_MODE_NONE`
+ * 「保留类内缺省值」，这已经解决了取值问题；但 `false` / `0` / `MaterialCullMode::None`
  * 都是合法取值，光看值分不清「写成了缺省值」和「根本没写」。`Presence<T>` 把
  * 「这个键出现过」单独记下来，于是：
  *
@@ -95,7 +95,7 @@ namespace hgl::mtl
     struct HGL_ASSET_STRUCT RecipePipelineSpec
     {
         HGL_PROPERTY(EditAnywhere, Category = "Pipeline")
-        hgl::serialize::Presence<VkCullModeFlagBits> cull_mode;
+        hgl::serialize::Presence<MaterialCullMode> cull_mode;
 
         HGL_PROPERTY(EditAnywhere, Category = "Pipeline")
         hgl::serialize::Presence<bool> depth_test;
@@ -104,16 +104,16 @@ namespace hgl::mtl
         hgl::serialize::Presence<bool> depth_write;
 
         HGL_PROPERTY(EditAnywhere, Category = "Pipeline")
-        hgl::serialize::Presence<VkCompareOp> depth_compare_op;
+        hgl::serialize::Presence<MaterialCompareOp> depth_compare_op;
 
         HGL_PROPERTY(EditAnywhere, Category = "Pipeline")
         hgl::serialize::Presence<bool> alpha_blend;
 
         HGL_PROPERTY(EditAnywhere, Category = "Pipeline")
-        hgl::serialize::Presence<VkBlendFactor> blend_src;
+        hgl::serialize::Presence<MaterialBlendFactor> blend_src;
 
         HGL_PROPERTY(EditAnywhere, Category = "Pipeline")
-        hgl::serialize::Presence<VkBlendFactor> blend_dst;
+        hgl::serialize::Presence<MaterialBlendFactor> blend_dst;
 
         HGL_PROPERTY(EditAnywhere, Category = "Pipeline")
         hgl::serialize::Presence<bool> dynamic_line_width;

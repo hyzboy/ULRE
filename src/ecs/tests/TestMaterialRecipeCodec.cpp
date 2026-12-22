@@ -4,7 +4,7 @@
 //   2. `Presence<T>` 三态：缺键 / 显式写缺省值 / 显式写非缺省值；
 //   3. `[render_state.pipeline]` 逐字段覆盖：只写一个键时其余 10 个必须不 present；
 //   4. 字符串数组（`samplers` / `defines`）：`[]` 与「不写这一行」语义不同；
-//   5. 枚举拼写：内部枚举走 `stricmp`，转发到 `VkEnumText` 的外部枚举走 `strcmp`；
+//   5. 枚举拼写：内部枚举走 `stricmp`，转发到中立拼写表的外部枚举走 `strcmp`；
 //   6. 类型不符必须失败（不能静默吞掉）；
 //   7. FlatBuffers Encode → Finish → Decode 往返保持 presence 与字符串数组；
 //   8. 元数据 `struct_meta` 接线正确（解析层的严格键校验靠它递归）。
@@ -157,13 +157,13 @@ namespace
             && spec.render_state.dither.value
             && spec.render_state.pipeline.present
             && pipeline.cull_mode.present
-            && pipeline.cull_mode.value == VK_CULL_MODE_FRONT_AND_BACK
+            && pipeline.cull_mode.value == MaterialCullMode::FrontAndBack
             && pipeline.depth_test.present
             && !pipeline.depth_test.value
-            && pipeline.depth_compare_op.value == VK_COMPARE_OP_ALWAYS
+            && pipeline.depth_compare_op.value == MaterialCompareOp::Always
             && pipeline.alpha_blend.value
-            && pipeline.blend_src.value == VK_BLEND_FACTOR_SRC_ALPHA
-            && pipeline.blend_dst.value == VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA
+            && pipeline.blend_src.value == MaterialBlendFactor::SrcAlpha
+            && pipeline.blend_dst.value == MaterialBlendFactor::OneMinusSrcAlpha
             && pipeline.dynamic_line_width.present
             && pipeline.overlay.value
             && pipeline.wireframe.value
@@ -214,7 +214,7 @@ namespace
             && back.transform.projection.value == ProjectionMode::OrthoViewport
             && back.render_state.alpha_cutoff.value == 0.25f
             && back.render_state.pipeline.present
-            && back_pipeline.cull_mode.value == VK_CULL_MODE_FRONT_AND_BACK
+            && back_pipeline.cull_mode.value == MaterialCullMode::FrontAndBack
             && back_pipeline.line_width.value == 2.5f
             && back_pipeline.depth_write.present
             && back.textures.GetCount() == 2
@@ -319,7 +319,7 @@ namespace
             return false;
 
         const RecipePipelineSpec &p = spec.render_state.pipeline.value;
-        if (!p.cull_mode.present || p.cull_mode.value != VK_CULL_MODE_NONE)
+        if (!p.cull_mode.present || p.cull_mode.value != MaterialCullMode::None)
             return false;
 
         // 局部覆盖往返后仍只有 1 个键。
@@ -415,8 +415,8 @@ namespace
     bool TestEnumSpelling()
     {
         // 枚举拼写表只有一份真源，且**没有中间转发层**：
-        //   · `MaterialDomain` / `PrimitiveType` / Vulkan 三枚举的真源是普通函数
-        //     （`ParseMaterialDomain` / `ParsePrimitiveTypeName` / `ParseVkCullMode`），
+        //   · `MaterialDomain` / `PrimitiveType` / 材质三中立枚举的真源是普通函数
+        //     （`ParseMaterialDomain` / `ParsePrimitiveTypeName` / `ParseMaterialCullMode`），
         //     生成器只调它们，不自带字面量表；
         //   · 顶点节点那批枚举的真源是 `HGL_ENUM_BEGIN` 登记块，调用方直接用
         //     `hgl::serialize::EnumParse` / `EnumNameOf`。
@@ -455,7 +455,7 @@ namespace
         if (spec.transform.orientation.present || spec.transform.scale.present)
             return false;
 
-        // 外部枚举（转发到 `VkEnumText`）走的也是 `strcmp`：拼写必须与真源逐字一致。
+        // 外部枚举（转发到中立拼写表）走的也是 `strcmp`：拼写必须与真源逐字一致。
         constexpr char kBadCase[] =
             "schema = 1\n"
             "name = \"RecipeCodec.BadCase\"\n"
@@ -473,7 +473,7 @@ namespace
             "name = \"RecipeCodec.EnumTag\"\n"
             "domain = \"UnlitTexture\"\n"
             "[render_state.pipeline]\n"
-            "cull_mode = \"VK_CULL_MODE_NONE\"\n";
+            "cull_mode = \"MaterialCullMode::None\"\n";
 
         MaterialRecipeSpec rejected_tag;
         return !ReadText(kEnumTag, rejected_tag);
@@ -552,7 +552,7 @@ namespace
 
         // 局部覆盖：只写 2 个管线键。
         source.render_state.pipeline.present = true;
-        source.render_state.pipeline.value.cull_mode = VK_CULL_MODE_BACK_BIT;
+        source.render_state.pipeline.value.cull_mode = MaterialCullMode::Back;
         source.render_state.pipeline.value.line_width = 1.5f;
 
         RecipeTextureSpec *tex = source.textures.Create();
@@ -598,7 +598,7 @@ namespace
             && !back.transform.orientation.present
             && back.render_state.pipeline.present
             && pipeline.cull_mode.present
-            && pipeline.cull_mode.value == VK_CULL_MODE_BACK_BIT
+            && pipeline.cull_mode.value == MaterialCullMode::Back
             && pipeline.line_width.present
             && pipeline.line_width.value == 1.5f
             && !pipeline.depth_test.present

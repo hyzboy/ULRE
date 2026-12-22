@@ -1,14 +1,220 @@
 ﻿#pragma once
 
-#include<hgl/mtl/MtlIncludes.h>
-
-#include <hgl/render/vulkan/VK.h>
 #include <hgl/util/hash/FNV1a.h>
 #include <hgl/mtl/RenderLayer.h>
+#include <cstddef>
 #include <cstdint>
+#include <type_traits>
 
 namespace hgl::mtl
 {
+    // ── 中立管线状态枚举（数值与历史 Vulkan 枚举逐值一致，保持哈希/比较兼容）──
+    enum class MaterialCullMode : uint32_t
+    {
+        None = 0,
+        Front = 1,
+        Back = 2,
+        FrontAndBack = 3,
+    };
+
+    enum class MaterialCompareOp : uint32_t
+    {
+        Never = 0,
+        Less = 1,
+        Equal = 2,
+        LessOrEqual = 3,
+        Greater = 4,
+        NotEqual = 5,
+        GreaterOrEqual = 6,
+        Always = 7,
+    };
+
+    enum class MaterialBlendFactor : uint32_t
+    {
+        Zero = 0,
+        One = 1,
+        SrcColor = 2,
+        OneMinusSrcColor = 3,
+        DstColor = 4,
+        OneMinusDstColor = 5,
+        SrcAlpha = 6,
+        OneMinusSrcAlpha = 7,
+        DstAlpha = 8,
+        OneMinusDstAlpha = 9,
+        // 10-13 为 Vulkan 的 Constant* 因子，材质拼写表未暴露；保留数值空洞以对齐 VkBlendFactor。
+        SrcAlphaSaturate = 14,
+    };
+
+    template<typename E>
+    struct MaterialEnumText
+    {
+        E           value;
+        const char *text;
+    };
+
+    inline bool MaterialEnumTextEquals(const char *a, const char *b) noexcept
+    {
+        if (!a || !b)
+            return false;
+
+        for (size_t i = 0;; ++i)
+        {
+            if (a[i] != b[i])
+                return false;
+            if (a[i] == '\0')
+                return true;
+        }
+    }
+
+    template<typename E, size_t N>
+    inline bool FindMaterialEnumText(const MaterialEnumText<E> (&table)[N],
+                                     const char *text, E &out) noexcept
+    {
+        if (!text || !*text)
+            return false;
+
+        for (size_t i = 0; i < N; ++i)
+        {
+            if (MaterialEnumTextEquals(text, table[i].text))
+            {
+                out = table[i].value;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    template<typename E, size_t N>
+    constexpr const char *FindMaterialEnumTextName(const MaterialEnumText<E> (&table)[N],
+                                                   const E value) noexcept
+    {
+        for (size_t i = 0; i < N; ++i)
+            if (table[i].value == value)
+                return table[i].text;
+
+        return nullptr;
+    }
+
+    /// 材质管线枚举的**唯一中立拼写表**（TOML 精确匹配；未知名返回 false）。
+    inline constexpr const MaterialEnumText<MaterialCullMode> kMaterialCullModeText[] =
+    {
+        { MaterialCullMode::None,          "None"         },
+        { MaterialCullMode::Front,         "Front"        },
+        { MaterialCullMode::Back,          "Back"         },
+        { MaterialCullMode::FrontAndBack,  "FrontAndBack" },
+    };
+
+    inline bool ParseMaterialCullMode(const char *text, MaterialCullMode &out) noexcept
+    { return FindMaterialEnumText(kMaterialCullModeText, text, out); }
+
+    inline constexpr const char *GetMaterialCullModeName(const MaterialCullMode value) noexcept
+    { return FindMaterialEnumTextName(kMaterialCullModeText, value); }
+
+    inline constexpr const MaterialEnumText<MaterialCompareOp> kMaterialCompareOpText[] =
+    {
+        { MaterialCompareOp::Never,          "Never"          },
+        { MaterialCompareOp::Less,           "Less"           },
+        { MaterialCompareOp::Equal,          "Equal"          },
+        { MaterialCompareOp::LessOrEqual,    "LessOrEqual"    },
+        { MaterialCompareOp::Greater,        "Greater"        },
+        { MaterialCompareOp::NotEqual,       "NotEqual"       },
+        { MaterialCompareOp::GreaterOrEqual, "GreaterOrEqual" },
+        { MaterialCompareOp::Always,         "Always"         },
+    };
+
+    inline bool ParseMaterialCompareOp(const char *text, MaterialCompareOp &out) noexcept
+    { return FindMaterialEnumText(kMaterialCompareOpText, text, out); }
+
+    inline constexpr const char *GetMaterialCompareOpName(const MaterialCompareOp value) noexcept
+    { return FindMaterialEnumTextName(kMaterialCompareOpText, value); }
+
+    inline constexpr const MaterialEnumText<MaterialBlendFactor> kMaterialBlendFactorText[] =
+    {
+        { MaterialBlendFactor::Zero,              "Zero"              },
+        { MaterialBlendFactor::One,               "One"               },
+        { MaterialBlendFactor::SrcColor,          "SrcColor"          },
+        { MaterialBlendFactor::OneMinusSrcColor,  "OneMinusSrcColor"  },
+        { MaterialBlendFactor::DstColor,          "DstColor"          },
+        { MaterialBlendFactor::OneMinusDstColor,  "OneMinusDstColor"  },
+        { MaterialBlendFactor::SrcAlpha,          "SrcAlpha"          },
+        { MaterialBlendFactor::OneMinusSrcAlpha,  "OneMinusSrcAlpha"  },
+        { MaterialBlendFactor::DstAlpha,          "DstAlpha"          },
+        { MaterialBlendFactor::OneMinusDstAlpha,  "OneMinusDstAlpha"  },
+        { MaterialBlendFactor::SrcAlphaSaturate,  "SrcAlphaSaturate"  },
+    };
+
+    inline bool ParseMaterialBlendFactor(const char *text, MaterialBlendFactor &out) noexcept
+    { return FindMaterialEnumText(kMaterialBlendFactorText, text, out); }
+
+    inline constexpr const char *GetMaterialBlendFactorName(const MaterialBlendFactor value) noexcept
+    { return FindMaterialEnumTextName(kMaterialBlendFactorText, value); }
+
+    /// 兼容字段载体：内部只存中立枚举值；允许旧 Vulkan 枚举常量直接比较/赋值，
+    /// 后端必须经显式 ToVk* 转换，不把 Vulkan 类型带进中立头。
+    template<typename EnumType>
+    struct MaterialEnumField
+    {
+        EnumType value{};
+
+        constexpr MaterialEnumField() noexcept = default;
+        constexpr MaterialEnumField(const EnumType v) noexcept : value(v) {}
+
+        template<typename LegacyEnum,
+                 std::enable_if_t<std::is_enum_v<LegacyEnum>, int> = 0>
+        constexpr MaterialEnumField(const LegacyEnum legacy) noexcept
+            : value(static_cast<EnumType>(static_cast<uint32_t>(legacy)))
+        {
+        }
+
+        template<typename LegacyEnum,
+                 std::enable_if_t<std::is_enum_v<LegacyEnum>, int> = 0>
+        constexpr MaterialEnumField &operator=(const LegacyEnum legacy) noexcept
+        {
+            value = static_cast<EnumType>(static_cast<uint32_t>(legacy));
+            return *this;
+        }
+
+        constexpr operator EnumType() const noexcept { return value; }
+
+        friend constexpr bool operator==(const MaterialEnumField &a, const MaterialEnumField &b) noexcept
+        { return a.value == b.value; }
+        friend constexpr bool operator!=(const MaterialEnumField &a, const MaterialEnumField &b) noexcept
+        { return a.value != b.value; }
+        friend constexpr bool operator<(const MaterialEnumField &a, const MaterialEnumField &b) noexcept
+        { return a.value < b.value; }
+        friend constexpr bool operator<=(const MaterialEnumField &a, const MaterialEnumField &b) noexcept
+        { return a.value <= b.value; }
+        friend constexpr bool operator>(const MaterialEnumField &a, const MaterialEnumField &b) noexcept
+        { return a.value > b.value; }
+        friend constexpr bool operator>=(const MaterialEnumField &a, const MaterialEnumField &b) noexcept
+        { return a.value >= b.value; }
+
+        template<typename LegacyEnum,
+                 std::enable_if_t<std::is_enum_v<LegacyEnum>, int> = 0>
+        friend constexpr bool operator==(const MaterialEnumField &a, const LegacyEnum b) noexcept
+        { return static_cast<uint32_t>(a.value) == static_cast<uint32_t>(b); }
+
+        template<typename LegacyEnum,
+                 std::enable_if_t<std::is_enum_v<LegacyEnum>, int> = 0>
+        friend constexpr bool operator==(const LegacyEnum a, const MaterialEnumField &b) noexcept
+        { return static_cast<uint32_t>(a) == static_cast<uint32_t>(b.value); }
+
+        template<typename LegacyEnum,
+                 std::enable_if_t<std::is_enum_v<LegacyEnum>, int> = 0>
+        friend constexpr bool operator!=(const MaterialEnumField &a, const LegacyEnum b) noexcept
+        { return static_cast<uint32_t>(a.value) != static_cast<uint32_t>(b); }
+
+        template<typename LegacyEnum,
+                 std::enable_if_t<std::is_enum_v<LegacyEnum>, int> = 0>
+        friend constexpr bool operator!=(const LegacyEnum a, const MaterialEnumField &b) noexcept
+        { return static_cast<uint32_t>(a) != static_cast<uint32_t>(b.value); }
+    };
+
+    static_assert(sizeof(MaterialEnumField<MaterialCullMode>) == sizeof(MaterialCullMode));
+    static_assert(sizeof(MaterialEnumField<MaterialCompareOp>) == sizeof(MaterialCompareOp));
+    static_assert(sizeof(MaterialEnumField<MaterialBlendFactor>) == sizeof(MaterialBlendFactor));
+
     /**
      * CN: 材质管线配置（纯数据，替代旧的 PipelinePreset 枚举）。
      *     所有字段均为显式声明，不再由系统自动猜测（如“VEC2 输入即 2D”）。
@@ -17,13 +223,13 @@ namespace hgl::mtl
      */
     struct MaterialPipelineConfig
     {
-        hgl::render::vulkan::CullModeFlags cull_mode = hgl::render::vulkan::CullModeFlagBits::eBack;  // 剔除模式
+        MaterialEnumField<MaterialCullMode> cull_mode{MaterialCullMode::Back};  // 剔除模式
         bool depth_test = true;                                     // 深度测试
         bool depth_write = true;                                    // 深度写入
-        VkCompareOp depth_compare_op = VK_COMPARE_OP_GREATER_OR_EQUAL;  // 深度比较（引擎 Vulkan RH_ZO 默认）
+        MaterialEnumField<MaterialCompareOp> depth_compare_op{MaterialCompareOp::GreaterOrEqual};  // 深度比较（引擎 Vulkan RH_ZO 默认）
         bool alpha_blend = false;                                   // 颜色混合
-        VkBlendFactor blend_src = VK_BLEND_FACTOR_SRC_ALPHA;        // 混合源因子
-        VkBlendFactor blend_dst = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;  // 混合目标因子
+        MaterialEnumField<MaterialBlendFactor> blend_src{MaterialBlendFactor::SrcAlpha};        // 混合源因子
+        MaterialEnumField<MaterialBlendFactor> blend_dst{MaterialBlendFactor::OneMinusSrcAlpha};  // 混合目标因子
         float line_width = 1.0f;                                    // 线宽（启用动态线宽时由命令缓冲覆盖）
         bool dynamic_line_width = false;                            // 启用动态线宽
         bool overlay = false;                                       // 覆盖层渲染路径（替代 IsOverlayPipelinePreset）
@@ -180,7 +386,7 @@ namespace hgl::mtl
         // Line mesh shader（P2：line-to-quad）——quad 三角形绕序不定（clip 空间偏移可能翻转），
         // 必须双面绘制（cull off）；深度行为与 Solid3D 一致（test+write）。
         MaterialPipelineConfig config;
-        config.cull_mode = hgl::render::vulkan::CullModeFlagBits::eNone;
+        config.cull_mode = MaterialCullMode::None;
         return config;
     }
 
@@ -194,9 +400,9 @@ namespace hgl::mtl
     inline MaterialPipelineConfig MakeGizmoOverlayConfig()
     {
         MaterialPipelineConfig config;
-        config.cull_mode = hgl::render::vulkan::CullModeFlagBits::eNone;
+        config.cull_mode = MaterialCullMode::None;
         config.depth_write = false;
-        config.depth_compare_op = VK_COMPARE_OP_ALWAYS;
+        config.depth_compare_op = MaterialCompareOp::Always;
         config.overlay = true;
         config.render_layer = RenderLayer::Gizmo;
         return config;
@@ -205,10 +411,10 @@ namespace hgl::mtl
     inline MaterialPipelineConfig MakeSolid2DConfig()
     {
         MaterialPipelineConfig config;
-        config.cull_mode = hgl::render::vulkan::CullModeFlagBits::eNone;
+        config.cull_mode = MaterialCullMode::None;
         config.depth_test = false;
         config.depth_write = false;
-        config.depth_compare_op = VK_COMPARE_OP_ALWAYS;
+        config.depth_compare_op = MaterialCompareOp::Always;
         config.overlay = true;
         config.render_layer = RenderLayer::UI2D;
         return config;
@@ -225,7 +431,7 @@ namespace hgl::mtl
     {
         MaterialPipelineConfig config;
         // Sky geometry is viewed from inside; winding is not a visibility filter.
-        config.cull_mode = hgl::render::vulkan::CullModeFlagBits::eNone;
+        config.cull_mode = MaterialCullMode::None;
         config.depth_write = false;
         return config;
     }
@@ -234,7 +440,7 @@ namespace hgl::mtl
     {
         MaterialPipelineConfig config = MakeSkyConfig();
         // This sample uses a dedicated face-culling mode instead of the inside-view sky default.
-        config.cull_mode = hgl::render::vulkan::CullModeFlagBits::eFront;
+        config.cull_mode = MaterialCullMode::Front;
         return config;
     }
 
@@ -242,13 +448,13 @@ namespace hgl::mtl
     {
         hgl::hash::FNV1aHasher64 h;
 
-        h << config.cull_mode
+        h << config.cull_mode.value
           << config.depth_test
           << config.depth_write
-          << config.depth_compare_op
+          << config.depth_compare_op.value
           << config.alpha_blend
-          << config.blend_src
-          << config.blend_dst
+          << config.blend_src.value
+          << config.blend_dst.value
           << config.line_width
           << config.dynamic_line_width
           << config.overlay

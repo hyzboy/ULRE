@@ -1,6 +1,5 @@
 #include <hgl/mtl/MaterialRecipeFile.h>
 #include <hgl/mtl/DomainEntrySource.h>
-#include <hgl/mtl/VkEnumText.h>
 
 #include <hgl/asset/generated/MaterialRecipeMeta.gen.h>
 #include <hgl/asset/generated/MaterialRecipeSerialize.gen.h>

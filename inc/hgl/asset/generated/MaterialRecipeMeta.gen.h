@@ -12,33 +12,28 @@
 #include <hgl/asset/AssetObject.h>
 #include <hgl/scene/vulkan/assets/MaterialRecipeSpec.h>
 #include <hgl/mtl/MaterialDomain.h>
+#include <hgl/mtl/PipelineConfig.h>
 #include <hgl/mtl/VertexShaderNodeConfig.h>
-#include <hgl/mtl/VkEnumText.h>
 
 namespace hgl::asset::generated
 {
-    inline const char *AssetEnumName_VkCullModeFlagBits(const ::VkCullModeFlagBits v)
-    { return hgl::mtl::GetVkCullModeName(static_cast<::VkCullModeFlags>(v)); }
+    inline const char *AssetEnumName_MaterialCullMode(const hgl::mtl::MaterialCullMode v)
+    { return hgl::mtl::GetMaterialCullModeName(v); }
 
-    inline bool AssetEnumParse_VkCullModeFlagBits(const char *s, ::VkCullModeFlagBits &out)
-    {
-        ::VkCullModeFlags tmp = static_cast<::VkCullModeFlags>(out);
-        if (!hgl::mtl::ParseVkCullMode(s, tmp)) return false;
-        out = static_cast<::VkCullModeFlagBits>(tmp);
-        return true;
-    }
+    inline bool AssetEnumParse_MaterialCullMode(const char *s, hgl::mtl::MaterialCullMode &out)
+    { return hgl::mtl::ParseMaterialCullMode(s, out); }
 
-    inline const char *AssetEnumName_VkCompareOp(const ::VkCompareOp v)
-    { return hgl::mtl::GetVkCompareOpName(v); }
+    inline const char *AssetEnumName_MaterialCompareOp(const hgl::mtl::MaterialCompareOp v)
+    { return hgl::mtl::GetMaterialCompareOpName(v); }
 
-    inline bool AssetEnumParse_VkCompareOp(const char *s, ::VkCompareOp &out)
-    { return hgl::mtl::ParseVkCompareOp(s, out); }
+    inline bool AssetEnumParse_MaterialCompareOp(const char *s, hgl::mtl::MaterialCompareOp &out)
+    { return hgl::mtl::ParseMaterialCompareOp(s, out); }
 
-    inline const char *AssetEnumName_VkBlendFactor(const ::VkBlendFactor v)
-    { return hgl::mtl::GetVkBlendFactorName(v); }
+    inline const char *AssetEnumName_MaterialBlendFactor(const hgl::mtl::MaterialBlendFactor v)
+    { return hgl::mtl::GetMaterialBlendFactorName(v); }
 
-    inline bool AssetEnumParse_VkBlendFactor(const char *s, ::VkBlendFactor &out)
-    { return hgl::mtl::ParseVkBlendFactor(s, out); }
+    inline bool AssetEnumParse_MaterialBlendFactor(const char *s, hgl::mtl::MaterialBlendFactor &out)
+    { return hgl::mtl::ParseMaterialBlendFactor(s, out); }
 
     inline const char *AssetEnumName_MaterialDomain(const hgl::mtl::MaterialDomain v)
     { return hgl::mtl::GetMaterialDomainName(v); }
@@ -46,35 +41,35 @@ namespace hgl::asset::generated
     inline bool AssetEnumParse_MaterialDomain(const char *s, hgl::mtl::MaterialDomain &out)
     { return hgl::mtl::ParseMaterialDomain(s, out); }
 
-    inline const char *AssetEnumName64_VkCullModeFlagBits(const int64_t v)
-    { return AssetEnumName_VkCullModeFlagBits(static_cast<::VkCullModeFlagBits>(v)); }
+    inline const char *AssetEnumName64_MaterialCullMode(const int64_t v)
+    { return AssetEnumName_MaterialCullMode(static_cast<hgl::mtl::MaterialCullMode>(v)); }
 
-    inline bool AssetEnumParse64_VkCullModeFlagBits(const char *s, int64_t &out)
+    inline bool AssetEnumParse64_MaterialCullMode(const char *s, int64_t &out)
     {
-        ::VkCullModeFlagBits tmp{};
-        if (!AssetEnumParse_VkCullModeFlagBits(s, tmp)) return false;
+        hgl::mtl::MaterialCullMode tmp{};
+        if (!AssetEnumParse_MaterialCullMode(s, tmp)) return false;
         out = static_cast<int64_t>(tmp);
         return true;
     }
 
-    inline const char *AssetEnumName64_VkCompareOp(const int64_t v)
-    { return AssetEnumName_VkCompareOp(static_cast<::VkCompareOp>(v)); }
+    inline const char *AssetEnumName64_MaterialCompareOp(const int64_t v)
+    { return AssetEnumName_MaterialCompareOp(static_cast<hgl::mtl::MaterialCompareOp>(v)); }
 
-    inline bool AssetEnumParse64_VkCompareOp(const char *s, int64_t &out)
+    inline bool AssetEnumParse64_MaterialCompareOp(const char *s, int64_t &out)
     {
-        ::VkCompareOp tmp{};
-        if (!AssetEnumParse_VkCompareOp(s, tmp)) return false;
+        hgl::mtl::MaterialCompareOp tmp{};
+        if (!AssetEnumParse_MaterialCompareOp(s, tmp)) return false;
         out = static_cast<int64_t>(tmp);
         return true;
     }
 
-    inline const char *AssetEnumName64_VkBlendFactor(const int64_t v)
-    { return AssetEnumName_VkBlendFactor(static_cast<::VkBlendFactor>(v)); }
+    inline const char *AssetEnumName64_MaterialBlendFactor(const int64_t v)
+    { return AssetEnumName_MaterialBlendFactor(static_cast<hgl::mtl::MaterialBlendFactor>(v)); }
 
-    inline bool AssetEnumParse64_VkBlendFactor(const char *s, int64_t &out)
+    inline bool AssetEnumParse64_MaterialBlendFactor(const char *s, int64_t &out)
     {
-        ::VkBlendFactor tmp{};
-        if (!AssetEnumParse_VkBlendFactor(s, tmp)) return false;
+        hgl::mtl::MaterialBlendFactor tmp{};
+        if (!AssetEnumParse_MaterialBlendFactor(s, tmp)) return false;
         out = static_cast<int64_t>(tmp);
         return true;
     }
@@ -170,13 +165,13 @@ namespace hgl::asset::generated
 
     inline const PropertyMetaInfo Meta_RecipePipelineSpec[] =
     {
-        { "cull_mode", "cull_mode", "cull_mode", "Pipeline", "", "hgl::serialize::Presence<VkCullModeFlagBits>", "::VkCullModeFlagBits", nullptr, PropertyKind::Enum, PF_EditAnywhere | PF_Serialized | PF_SerializedToml | PF_SerializedFlatBuffers | PF_Presence, (uint32_t)offsetof(hgl::mtl::RecipePipelineSpec, cull_mode), (uint32_t)sizeof(::VkCullModeFlagBits), 0u, 0.0, 0.0, 0.0, nullptr, PropertyKind::None, &AssetEnumParse64_VkCullModeFlagBits, &AssetEnumName64_VkCullModeFlagBits },
+        { "cull_mode", "cull_mode", "cull_mode", "Pipeline", "", "hgl::serialize::Presence<MaterialCullMode>", "hgl::mtl::MaterialCullMode", nullptr, PropertyKind::Enum, PF_EditAnywhere | PF_Serialized | PF_SerializedToml | PF_SerializedFlatBuffers | PF_Presence, (uint32_t)offsetof(hgl::mtl::RecipePipelineSpec, cull_mode), (uint32_t)sizeof(hgl::mtl::MaterialCullMode), 0u, 0.0, 0.0, 0.0, nullptr, PropertyKind::None, &AssetEnumParse64_MaterialCullMode, &AssetEnumName64_MaterialCullMode },
         { "depth_test", "depth_test", "depth_test", "Pipeline", "", "hgl::serialize::Presence<bool>", nullptr, nullptr, PropertyKind::Bool, PF_EditAnywhere | PF_Serialized | PF_SerializedToml | PF_SerializedFlatBuffers | PF_Presence, (uint32_t)offsetof(hgl::mtl::RecipePipelineSpec, depth_test), (uint32_t)sizeof(bool), 0u, 0.0, 0.0, 0.0, nullptr, PropertyKind::None, nullptr, nullptr },
         { "depth_write", "depth_write", "depth_write", "Pipeline", "", "hgl::serialize::Presence<bool>", nullptr, nullptr, PropertyKind::Bool, PF_EditAnywhere | PF_Serialized | PF_SerializedToml | PF_SerializedFlatBuffers | PF_Presence, (uint32_t)offsetof(hgl::mtl::RecipePipelineSpec, depth_write), (uint32_t)sizeof(bool), 0u, 0.0, 0.0, 0.0, nullptr, PropertyKind::None, nullptr, nullptr },
-        { "depth_compare_op", "depth_compare_op", "depth_compare_op", "Pipeline", "", "hgl::serialize::Presence<VkCompareOp>", "::VkCompareOp", nullptr, PropertyKind::Enum, PF_EditAnywhere | PF_Serialized | PF_SerializedToml | PF_SerializedFlatBuffers | PF_Presence, (uint32_t)offsetof(hgl::mtl::RecipePipelineSpec, depth_compare_op), (uint32_t)sizeof(::VkCompareOp), 0u, 0.0, 0.0, 0.0, nullptr, PropertyKind::None, &AssetEnumParse64_VkCompareOp, &AssetEnumName64_VkCompareOp },
+        { "depth_compare_op", "depth_compare_op", "depth_compare_op", "Pipeline", "", "hgl::serialize::Presence<MaterialCompareOp>", "hgl::mtl::MaterialCompareOp", nullptr, PropertyKind::Enum, PF_EditAnywhere | PF_Serialized | PF_SerializedToml | PF_SerializedFlatBuffers | PF_Presence, (uint32_t)offsetof(hgl::mtl::RecipePipelineSpec, depth_compare_op), (uint32_t)sizeof(hgl::mtl::MaterialCompareOp), 0u, 0.0, 0.0, 0.0, nullptr, PropertyKind::None, &AssetEnumParse64_MaterialCompareOp, &AssetEnumName64_MaterialCompareOp },
         { "alpha_blend", "alpha_blend", "alpha_blend", "Pipeline", "", "hgl::serialize::Presence<bool>", nullptr, nullptr, PropertyKind::Bool, PF_EditAnywhere | PF_Serialized | PF_SerializedToml | PF_SerializedFlatBuffers | PF_Presence, (uint32_t)offsetof(hgl::mtl::RecipePipelineSpec, alpha_blend), (uint32_t)sizeof(bool), 0u, 0.0, 0.0, 0.0, nullptr, PropertyKind::None, nullptr, nullptr },
-        { "blend_src", "blend_src", "blend_src", "Pipeline", "", "hgl::serialize::Presence<VkBlendFactor>", "::VkBlendFactor", nullptr, PropertyKind::Enum, PF_EditAnywhere | PF_Serialized | PF_SerializedToml | PF_SerializedFlatBuffers | PF_Presence, (uint32_t)offsetof(hgl::mtl::RecipePipelineSpec, blend_src), (uint32_t)sizeof(::VkBlendFactor), 0u, 0.0, 0.0, 0.0, nullptr, PropertyKind::None, &AssetEnumParse64_VkBlendFactor, &AssetEnumName64_VkBlendFactor },
-        { "blend_dst", "blend_dst", "blend_dst", "Pipeline", "", "hgl::serialize::Presence<VkBlendFactor>", "::VkBlendFactor", nullptr, PropertyKind::Enum, PF_EditAnywhere | PF_Serialized | PF_SerializedToml | PF_SerializedFlatBuffers | PF_Presence, (uint32_t)offsetof(hgl::mtl::RecipePipelineSpec, blend_dst), (uint32_t)sizeof(::VkBlendFactor), 0u, 0.0, 0.0, 0.0, nullptr, PropertyKind::None, &AssetEnumParse64_VkBlendFactor, &AssetEnumName64_VkBlendFactor },
+        { "blend_src", "blend_src", "blend_src", "Pipeline", "", "hgl::serialize::Presence<MaterialBlendFactor>", "hgl::mtl::MaterialBlendFactor", nullptr, PropertyKind::Enum, PF_EditAnywhere | PF_Serialized | PF_SerializedToml | PF_SerializedFlatBuffers | PF_Presence, (uint32_t)offsetof(hgl::mtl::RecipePipelineSpec, blend_src), (uint32_t)sizeof(hgl::mtl::MaterialBlendFactor), 0u, 0.0, 0.0, 0.0, nullptr, PropertyKind::None, &AssetEnumParse64_MaterialBlendFactor, &AssetEnumName64_MaterialBlendFactor },
+        { "blend_dst", "blend_dst", "blend_dst", "Pipeline", "", "hgl::serialize::Presence<MaterialBlendFactor>", "hgl::mtl::MaterialBlendFactor", nullptr, PropertyKind::Enum, PF_EditAnywhere | PF_Serialized | PF_SerializedToml | PF_SerializedFlatBuffers | PF_Presence, (uint32_t)offsetof(hgl::mtl::RecipePipelineSpec, blend_dst), (uint32_t)sizeof(hgl::mtl::MaterialBlendFactor), 0u, 0.0, 0.0, 0.0, nullptr, PropertyKind::None, &AssetEnumParse64_MaterialBlendFactor, &AssetEnumName64_MaterialBlendFactor },
         { "dynamic_line_width", "dynamic_line_width", "dynamic_line_width", "Pipeline", "", "hgl::serialize::Presence<bool>", nullptr, nullptr, PropertyKind::Bool, PF_EditAnywhere | PF_Serialized | PF_SerializedToml | PF_SerializedFlatBuffers | PF_Presence, (uint32_t)offsetof(hgl::mtl::RecipePipelineSpec, dynamic_line_width), (uint32_t)sizeof(bool), 0u, 0.0, 0.0, 0.0, nullptr, PropertyKind::None, nullptr, nullptr },
         { "overlay", "overlay", "overlay", "Pipeline", "", "hgl::serialize::Presence<bool>", nullptr, nullptr, PropertyKind::Bool, PF_EditAnywhere | PF_Serialized | PF_SerializedToml | PF_SerializedFlatBuffers | PF_Presence, (uint32_t)offsetof(hgl::mtl::RecipePipelineSpec, overlay), (uint32_t)sizeof(bool), 0u, 0.0, 0.0, 0.0, nullptr, PropertyKind::None, nullptr, nullptr },
         { "wireframe", "wireframe", "wireframe", "Pipeline", "", "hgl::serialize::Presence<bool>", nullptr, nullptr, PropertyKind::Bool, PF_EditAnywhere | PF_Serialized | PF_SerializedToml | PF_SerializedFlatBuffers | PF_Presence, (uint32_t)offsetof(hgl::mtl::RecipePipelineSpec, wireframe), (uint32_t)sizeof(bool), 0u, 0.0, 0.0, 0.0, nullptr, PropertyKind::None, nullptr, nullptr },
@@ -263,9 +258,9 @@ namespace hgl::asset::generated
 
     // 序列化契约指纹：字段/类型/旗标/默认值声明变化时改变，供离线工具判断是否需要重烘。
     inline constexpr char kSchemaFingerprint_RecipeTextureSpec[] = "906f7c6870da2b0fc7bd195076ea78ea";
-    inline constexpr char kSchemaFingerprint_RecipePipelineSpec[] = "b5d2ee49d5c56dcfc18240bdb824440f";
-    inline constexpr char kSchemaFingerprint_RecipeRenderStateSpec[] = "ce5777717dda507bbf642c7a583c1206";
+    inline constexpr char kSchemaFingerprint_RecipePipelineSpec[] = "aa40fd664ea9d1c3b6d481e0cb49688e";
+    inline constexpr char kSchemaFingerprint_RecipeRenderStateSpec[] = "f80887237c178059b0027172f7c2a35f";
     inline constexpr char kSchemaFingerprint_RecipeFragmentSpec[] = "80877782ca806a512dcb7748e871e732";
     inline constexpr char kSchemaFingerprint_RecipeTransformSpec[] = "98d946c3d624a60cf369ffbb421e0448";
-    inline constexpr char kSchemaFingerprint_MaterialRecipeSpec[] = "e64af88a5714c328042c31d7b1f6adb3";
+    inline constexpr char kSchemaFingerprint_MaterialRecipeSpec[] = "aab6230451536ce3f200b7f3a1d82b97";
 } // namespace hgl::asset::generated

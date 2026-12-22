@@ -378,7 +378,7 @@ Pipeline *RenderPass::CreatePipeline(ShaderProgram *mtl,
     // Lines 图元（LineQuad mesh shader 输出 quad 三角形）：绕序不定——强制双面绘制
     //（cull off）
     if (mtl->GetPrimitiveType() == PrimitiveType::Lines)
-        render_state.pipeline_config.cull_mode = CullModeFlagBits::eNone;
+        render_state.pipeline_config.cull_mode = ::hgl::mtl::MaterialCullMode::None;
 
     // alpha test / dither 的 discard 依赖片元——depth-only 通道不得剥 FS。
     // 判据 = 解析后的状态（alpha_test/dither），与材质领域语义同源。

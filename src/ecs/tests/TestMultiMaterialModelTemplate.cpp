@@ -425,7 +425,7 @@ namespace
         auto *program_b = reinterpret_cast<::hgl::render::vulkan::ShaderProgram *>(&tokens[4]);
         ::hgl::mtl::MaterialPipelineConfig config_a{};
         ::hgl::mtl::MaterialPipelineConfig config_b{};
-        config_b.cull_mode = VK_CULL_MODE_NONE;
+        config_b.cull_mode = ::hgl::mtl::MaterialCullMode::None;
         config_b.alpha_blend = true;
 
         // 每实体 × 每组隔离（nullptr pass 为统一键）。

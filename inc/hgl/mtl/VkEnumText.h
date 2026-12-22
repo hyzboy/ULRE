@@ -1,14 +1,17 @@
 ﻿#pragma once
 
 #include<hgl/mtl/MtlIncludes.h>
+#include<hgl/mtl/PipelineConfig.h>
 
 #include <vulkan/vulkan.h>
 
 #include <cstring>
 
-// ── Vk 枚举 ↔ 引擎文本名：材质 / 采样器 TOML 的唯一解析真源 ───────────────
+// ── Vk 枚举 ↔ 引擎文本名（采样器与旧调用方兼容层）────────────────────────────
 // 覆盖：
-//   材质 TOML  pipeline.cull_mode / pipeline.depth_compare_op / pipeline.blend_src|blend_dst
+//   material TOML pipeline.cull_mode / depth_compare_op / blend_src|blend_dst
+//     —— 拼写与名值真源已迁到 inc/hgl/mtl/PipelineConfig.h 的中立表，这里只保留
+//        兼容名表/Parse/Get 包装，后端转换走 PipelineStateVk.h；
 //   contract/sampler.toml mag_filter / min_filter / mipmap_mode / address_mode / compare_op
 //
 // 口径（T1：一个枚举的名字↔值只有一份实现）：
@@ -56,61 +59,85 @@ namespace hgl::mtl
         return nullptr;
     }
 
-    // ── VkCullModeFlags ─────────────────────────────────────────────────
+    // ── VkCullModeFlags（兼容包装；拼写真源 = PipelineConfig.h 中立表）──────
     inline constexpr const VkEnumText<VkCullModeFlags> kCullModeText[]=
     {
-        { VK_CULL_MODE_NONE,           "None"         },
-        { VK_CULL_MODE_FRONT_BIT,      "Front"        },
-        { VK_CULL_MODE_BACK_BIT,       "Back"         },
-        { VK_CULL_MODE_FRONT_AND_BACK, "FrontAndBack" },
+        { VK_CULL_MODE_NONE,           GetMaterialCullModeName(MaterialCullMode::None)          },
+        { VK_CULL_MODE_FRONT_BIT,      GetMaterialCullModeName(MaterialCullMode::Front)         },
+        { VK_CULL_MODE_BACK_BIT,       GetMaterialCullModeName(MaterialCullMode::Back)          },
+        { VK_CULL_MODE_FRONT_AND_BACK, GetMaterialCullModeName(MaterialCullMode::FrontAndBack)  },
     };
 
     inline bool ParseVkCullMode(const char *text,VkCullModeFlags &out) noexcept
-    { return FindVkEnumText(kCullModeText,text,out); }
+    {
+        MaterialCullMode mode=MaterialCullMode::None;
+        if(!ParseMaterialCullMode(text,mode))
+            return false;
+        out=static_cast<VkCullModeFlags>(mode);
+        return true;
+    }
 
     inline const char *GetVkCullModeName(const VkCullModeFlags &value) noexcept
-    { return FindVkEnumTextName(kCullModeText,value); }
+    {
+        return GetMaterialCullModeName(static_cast<MaterialCullMode>(static_cast<uint32_t>(value)));
+    }
 
-    // ── VkCompareOp ─────────────────────────────────────────────────────
+    // ── VkCompareOp（兼容包装；拼写/名值真源 = PipelineConfig.h 中立表）──────
     inline constexpr const VkEnumText<VkCompareOp> kCompareOpText[]=
     {
-        { VK_COMPARE_OP_NEVER,            "Never"          },
-        { VK_COMPARE_OP_LESS,             "Less"           },
-        { VK_COMPARE_OP_EQUAL,            "Equal"          },
-        { VK_COMPARE_OP_LESS_OR_EQUAL,    "LessOrEqual"    },
-        { VK_COMPARE_OP_GREATER,          "Greater"        },
-        { VK_COMPARE_OP_NOT_EQUAL,        "NotEqual"       },
-        { VK_COMPARE_OP_GREATER_OR_EQUAL, "GreaterOrEqual" },
-        { VK_COMPARE_OP_ALWAYS,           "Always"         },
+        { VK_COMPARE_OP_NEVER,            GetMaterialCompareOpName(MaterialCompareOp::Never)          },
+        { VK_COMPARE_OP_LESS,             GetMaterialCompareOpName(MaterialCompareOp::Less)           },
+        { VK_COMPARE_OP_EQUAL,            GetMaterialCompareOpName(MaterialCompareOp::Equal)          },
+        { VK_COMPARE_OP_LESS_OR_EQUAL,    GetMaterialCompareOpName(MaterialCompareOp::LessOrEqual)    },
+        { VK_COMPARE_OP_GREATER,          GetMaterialCompareOpName(MaterialCompareOp::Greater)        },
+        { VK_COMPARE_OP_NOT_EQUAL,        GetMaterialCompareOpName(MaterialCompareOp::NotEqual)       },
+        { VK_COMPARE_OP_GREATER_OR_EQUAL, GetMaterialCompareOpName(MaterialCompareOp::GreaterOrEqual) },
+        { VK_COMPARE_OP_ALWAYS,           GetMaterialCompareOpName(MaterialCompareOp::Always)         },
     };
 
     inline bool ParseVkCompareOp(const char *text,VkCompareOp &out) noexcept
-    { return FindVkEnumText(kCompareOpText,text,out); }
+    {
+        MaterialCompareOp op=MaterialCompareOp::Never;
+        if(!ParseMaterialCompareOp(text,op))
+            return false;
+        out=static_cast<VkCompareOp>(op);
+        return true;
+    }
 
     inline const char *GetVkCompareOpName(const VkCompareOp &value) noexcept
-    { return FindVkEnumTextName(kCompareOpText,value); }
+    {
+        return GetMaterialCompareOpName(static_cast<MaterialCompareOp>(static_cast<uint32_t>(value)));
+    }
 
-    // ── VkBlendFactor ───────────────────────────────────────────────────
+    // ── VkBlendFactor（兼容包装；拼写/名值真源 = PipelineConfig.h 中立表）────
     inline constexpr const VkEnumText<VkBlendFactor> kBlendFactorText[]=
     {
-        { VK_BLEND_FACTOR_ZERO,                 "Zero"              },
-        { VK_BLEND_FACTOR_ONE,                  "One"               },
-        { VK_BLEND_FACTOR_SRC_ALPHA,            "SrcAlpha"          },
-        { VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,  "OneMinusSrcAlpha"  },
-        { VK_BLEND_FACTOR_DST_ALPHA,            "DstAlpha"          },
-        { VK_BLEND_FACTOR_ONE_MINUS_DST_ALPHA,  "OneMinusDstAlpha"  },
-        { VK_BLEND_FACTOR_SRC_COLOR,            "SrcColor"          },
-        { VK_BLEND_FACTOR_ONE_MINUS_SRC_COLOR,  "OneMinusSrcColor"  },
-        { VK_BLEND_FACTOR_DST_COLOR,            "DstColor"          },
-        { VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR,  "OneMinusDstColor"  },
-        { VK_BLEND_FACTOR_SRC_ALPHA_SATURATE,   "SrcAlphaSaturate"  },
+        { VK_BLEND_FACTOR_ZERO,                 GetMaterialBlendFactorName(MaterialBlendFactor::Zero)              },
+        { VK_BLEND_FACTOR_ONE,                  GetMaterialBlendFactorName(MaterialBlendFactor::One)               },
+        { VK_BLEND_FACTOR_SRC_COLOR,            GetMaterialBlendFactorName(MaterialBlendFactor::SrcColor)          },
+        { VK_BLEND_FACTOR_ONE_MINUS_SRC_COLOR,  GetMaterialBlendFactorName(MaterialBlendFactor::OneMinusSrcColor)  },
+        { VK_BLEND_FACTOR_DST_COLOR,            GetMaterialBlendFactorName(MaterialBlendFactor::DstColor)          },
+        { VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR,  GetMaterialBlendFactorName(MaterialBlendFactor::OneMinusDstColor)  },
+        { VK_BLEND_FACTOR_SRC_ALPHA,            GetMaterialBlendFactorName(MaterialBlendFactor::SrcAlpha)          },
+        { VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,  GetMaterialBlendFactorName(MaterialBlendFactor::OneMinusSrcAlpha)  },
+        { VK_BLEND_FACTOR_DST_ALPHA,            GetMaterialBlendFactorName(MaterialBlendFactor::DstAlpha)          },
+        { VK_BLEND_FACTOR_ONE_MINUS_DST_ALPHA,  GetMaterialBlendFactorName(MaterialBlendFactor::OneMinusDstAlpha)  },
+        { VK_BLEND_FACTOR_SRC_ALPHA_SATURATE,   GetMaterialBlendFactorName(MaterialBlendFactor::SrcAlphaSaturate)  },
     };
 
     inline bool ParseVkBlendFactor(const char *text,VkBlendFactor &out) noexcept
-    { return FindVkEnumText(kBlendFactorText,text,out); }
+    {
+        MaterialBlendFactor factor=MaterialBlendFactor::Zero;
+        if(!ParseMaterialBlendFactor(text,factor))
+            return false;
+        out=static_cast<VkBlendFactor>(factor);
+        return true;
+    }
 
     inline const char *GetVkBlendFactorName(const VkBlendFactor &value) noexcept
-    { return FindVkEnumTextName(kBlendFactorText,value); }
+    {
+        return GetMaterialBlendFactorName(static_cast<MaterialBlendFactor>(static_cast<uint32_t>(value)));
+    }
 
     // ── VkFilter ────────────────────────────────────────────────────────
     inline constexpr const VkEnumText<VkFilter> kFilterText[]=

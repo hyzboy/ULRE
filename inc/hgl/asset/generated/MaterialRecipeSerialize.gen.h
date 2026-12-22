@@ -13,31 +13,31 @@
 
 namespace hgl::serialize
 {
-    template<> struct EnumTraits<::VkCullModeFlagBits>
+    template<> struct EnumTraits<hgl::mtl::MaterialCullMode>
     {
         static constexpr bool defined = true;
-        static const char *ToName(::VkCullModeFlagBits v)
-        { return hgl::asset::generated::AssetEnumName_VkCullModeFlagBits(v); }
-        static bool FromName(const char *s, ::VkCullModeFlagBits &out)
-        { return hgl::asset::generated::AssetEnumParse_VkCullModeFlagBits(s, out); }
+        static const char *ToName(hgl::mtl::MaterialCullMode v)
+        { return hgl::asset::generated::AssetEnumName_MaterialCullMode(v); }
+        static bool FromName(const char *s, hgl::mtl::MaterialCullMode &out)
+        { return hgl::asset::generated::AssetEnumParse_MaterialCullMode(s, out); }
     };
 
-    template<> struct EnumTraits<::VkCompareOp>
+    template<> struct EnumTraits<hgl::mtl::MaterialCompareOp>
     {
         static constexpr bool defined = true;
-        static const char *ToName(::VkCompareOp v)
-        { return hgl::asset::generated::AssetEnumName_VkCompareOp(v); }
-        static bool FromName(const char *s, ::VkCompareOp &out)
-        { return hgl::asset::generated::AssetEnumParse_VkCompareOp(s, out); }
+        static const char *ToName(hgl::mtl::MaterialCompareOp v)
+        { return hgl::asset::generated::AssetEnumName_MaterialCompareOp(v); }
+        static bool FromName(const char *s, hgl::mtl::MaterialCompareOp &out)
+        { return hgl::asset::generated::AssetEnumParse_MaterialCompareOp(s, out); }
     };
 
-    template<> struct EnumTraits<::VkBlendFactor>
+    template<> struct EnumTraits<hgl::mtl::MaterialBlendFactor>
     {
         static constexpr bool defined = true;
-        static const char *ToName(::VkBlendFactor v)
-        { return hgl::asset::generated::AssetEnumName_VkBlendFactor(v); }
-        static bool FromName(const char *s, ::VkBlendFactor &out)
-        { return hgl::asset::generated::AssetEnumParse_VkBlendFactor(s, out); }
+        static const char *ToName(hgl::mtl::MaterialBlendFactor v)
+        { return hgl::asset::generated::AssetEnumName_MaterialBlendFactor(v); }
+        static bool FromName(const char *s, hgl::mtl::MaterialBlendFactor &out)
+        { return hgl::asset::generated::AssetEnumParse_MaterialBlendFactor(s, out); }
     };
 
     template<> struct EnumTraits<hgl::mtl::MaterialDomain>

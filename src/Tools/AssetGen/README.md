@@ -238,26 +238,27 @@ fq             = "hgl::graph::mtl::ProjectionMode"
 enum_meta      = true
 extern_include = "hgl/mtl/VertexShaderNodeConfig.h"   # 只为了让生成的 Meta.gen.h 看得见登记块
 
-# ④ 真源是普通函数（Vulkan 拼写表 / 保留历史 TOML 拼写的枚举）
+# ④ 真源是普通函数（中立拼写表 / 保留历史 TOML 拼写的枚举）
 [[enum]]
 name           = "PrimitiveType"
-fq             = "hgl::graph::PrimitiveType"
-extern_from    = "hgl::graph::ParsePrimitiveTypeName"
-extern_to      = "hgl::graph::GetPrimitiveTypeName"
-extern_include = "hgl/graph/contracts/PrimitiveType.h"
+fq             = "hgl::render::PrimitiveType"
+extern_from    = "hgl::render::ParsePrimitiveTypeName"
+extern_to      = "hgl::render::GetPrimitiveTypeName"
+extern_include = "hgl/render/contracts/PrimitiveType.h"
 
-# ④' 类型名与枚举真名不一致时（typedef 到整数的 Flags 类）用中介类型
+# ④' 材质管线枚举：真源是 PipelineConfig.h 的中立拼写表，生成头不引用 Vulkan SDK
 [[enum]]
-name            = "VkCullModeFlagBits"
-extern_mediator = "::VkCullModeFlags"
-extern_from     = "::hgl::graph::mtl::GetVkCullModeName"
-extern_to       = "::hgl::graph::mtl::ParseVkCullMode"
-extern_include  = "hgl/mtl/VkEnumText.h"
+name           = "MaterialCullMode"
+fq             = "hgl::mtl::MaterialCullMode"
+extern_from    = "hgl::mtl::ParseMaterialCullMode"
+extern_to      = "hgl::mtl::GetMaterialCullModeName"
+extern_include = "hgl/mtl/PipelineConfig.h"
 ```
 
-`extern_mediator` 用于 `VkCullModeFlags` 这类「值域是枚举、类型是整数的 typedef」：
+`extern_mediator` 仍保留给 `VkCullModeFlags` 这类「值域是枚举、类型是整数的 typedef」：
 `EnumTraits` 若挂在整数 typedef 上会误伤所有同宽整数字段，所以转发函数先做一次
-显式转换。④ / ④' 的任一必填项缺失时，`main()` 会直接报错而不是生成半成品。
+显式转换；当前材质三枚举改用中立类型，不再需要中介。④ / ④' 的任一必填项缺失时，
+`main()` 会直接报错而不是生成半成品。
 
 ### `enum_meta = true`（③）生成什么
 
@@ -276,10 +277,11 @@ extern_include  = "hgl/mtl/VkEnumText.h"
 - ③（`EnumMeta`）的解析是**宽松**的：忽略大小写、忽略 `_` / `-`，并额外接受十进制与
   `0x` 十六进制字面量；写出永远用登记块里的 `ITEM_NAME`（蛇形），历史拼写走
   `ITEM_ALIAS` 的 `|` 分隔备用列表。
-- ④（转发到函数）的解析接受哪些拼写完全由引擎侧决定（`VkEnumText.h` 与
-  `ParsePrimitiveTypeName` 当前是 `hgl::stricmp`，`ParseMaterialDomain` 是
-  `hgl::strcmp` 精确匹配）—— 这些枚举**故意**保留自己的口径，不为了统一而改历史
-  TOML 契约。
+- ④（转发到函数）的解析接受哪些拼写完全由引擎侧决定（材质三枚举走
+  `PipelineConfig.h` 的中立拼写表，`ParseMaterialDomain` / `ParsePrimitiveTypeName`
+  等保留各自口径）—— 这些枚举**故意**保留自己的口径，不为了统一而改历史 TOML 契约。
+  `VkEnumText.h` 的材质包装与 `Vk*` 枚举只用于采样器/旧工具兼容，Vulkan 值转换在
+  `PipelineStateVk.h` 显式完成。
 
 ## 9. 在引擎里使用生成产物
 

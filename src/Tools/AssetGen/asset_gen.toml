@@ -22,34 +22,29 @@ aliases = ["PBRSurface", "EmissiveSurface", "TransmissionSurface", "PBRAdvancedS
 name = "LevelCameraMode"
 aliases = ["view_model", "free", "look_at", "first_person"]
 
-# ── 外部枚举：拼写表已有唯一真源，生成器只转发 ──────────────────────────────
-# Vulkan 三枚举的名字↔值真源是 `inc/hgl/mtl/VkEnumText.h`（去前缀 CamelCase、
-# 精确匹配）。材质 TOML 的历史拼写完全由那张表决定，所以这里只声明「去哪转发」，
-# 不复制任何字面量——一个枚举的名字↔值全仓仍然只有一份实现。
+# ── 材质管线中立枚举：拼写表已有唯一真源，生成器只转发 ──────────────────────
+# 材质 TOML 的历史拼写由 `inc/hgl/mtl/PipelineConfig.h` 中的中立拼写表唯一决定；
+# Vulkan 转换只在后端显式进行，生成头不引用 Vulkan SDK/枚举。
 [[enum]]
-name        = "VkCullModeFlagBits"
-fq          = "::VkCullModeFlagBits"
-extern_from = "hgl::mtl::ParseVkCullMode"
-extern_to   = "hgl::mtl::GetVkCullModeName"
-# `VkCullModeFlags` 只是 `uint32_t` 的 typedef，若直接拿它挂 EnumTraits 会退化
-# 成 `EnumTraits<uint32_t>` 特化、误伤所有 uint32 字段；所以这里用真正的枚举
-# `VkCullModeFlagBits`，转发时经中转型换到拼写表要求的 `VkCullModeFlags`。
-extern_mediator = "::VkCullModeFlags"
-extern_include  = "hgl/mtl/VkEnumText.h"
+name        = "MaterialCullMode"
+fq          = "hgl::mtl::MaterialCullMode"
+extern_from = "hgl::mtl::ParseMaterialCullMode"
+extern_to   = "hgl::mtl::GetMaterialCullModeName"
+extern_include = "hgl/mtl/PipelineConfig.h"
 
 [[enum]]
-name        = "VkCompareOp"
-fq          = "::VkCompareOp"
-extern_from = "hgl::mtl::ParseVkCompareOp"
-extern_to   = "hgl::mtl::GetVkCompareOpName"
-extern_include = "hgl/mtl/VkEnumText.h"
+name        = "MaterialCompareOp"
+fq          = "hgl::mtl::MaterialCompareOp"
+extern_from = "hgl::mtl::ParseMaterialCompareOp"
+extern_to   = "hgl::mtl::GetMaterialCompareOpName"
+extern_include = "hgl/mtl/PipelineConfig.h"
 
 [[enum]]
-name        = "VkBlendFactor"
-fq          = "::VkBlendFactor"
-extern_from = "hgl::mtl::ParseVkBlendFactor"
-extern_to   = "hgl::mtl::GetVkBlendFactorName"
-extern_include = "hgl/mtl/VkEnumText.h"
+name        = "MaterialBlendFactor"
+fq          = "hgl::mtl::MaterialBlendFactor"
+extern_from = "hgl::mtl::ParseMaterialBlendFactor"
+extern_to   = "hgl::mtl::GetMaterialBlendFactorName"
+extern_include = "hgl/mtl/PipelineConfig.h"
 
 # ── 引擎侧枚举：真源是枚举定义旁的 `HGL_ENUM_BEGIN` 登记块 ───────────────────
 # `enum_meta = true` 表示「名字↔值真源 = `hgl::serialize::EnumMeta` 登记块」：

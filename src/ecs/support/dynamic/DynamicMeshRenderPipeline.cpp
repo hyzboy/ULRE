@@ -296,7 +296,7 @@ namespace hgl::ecs
         }
 
         pipeline_config_ = MakeSolid3DConfig();
-        pipeline_config_.cull_mode = ::hgl::render::vulkan::CullModeFlagBits::eNone;
+        pipeline_config_.cull_mode = ::hgl::mtl::MaterialCullMode::None;
 
         const math::Matrix4f identity = math::Identity4f;
         uint32_t one_draw = 1u;

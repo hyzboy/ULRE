@@ -12,6 +12,7 @@
 #include<hgl/mtl/MtlIncludes.h>
 using namespace hgl::render;
 #include <hgl/render/vulkan/VkFwd.h>
+#include <hgl/render/vulkan/PipelineStateVk.h>
 using namespace hgl::render::vulkan;
 
 using namespace hgl;
@@ -55,6 +56,78 @@ namespace
         "required = true\n"
         "layer = 0\n";
 
+    static_assert(static_cast<uint32_t>(MaterialCullMode::None) == VK_CULL_MODE_NONE);
+    static_assert(static_cast<uint32_t>(MaterialCullMode::Front) == VK_CULL_MODE_FRONT_BIT);
+    static_assert(static_cast<uint32_t>(MaterialCullMode::Back) == VK_CULL_MODE_BACK_BIT);
+    static_assert(static_cast<uint32_t>(MaterialCullMode::FrontAndBack) == VK_CULL_MODE_FRONT_AND_BACK);
+    static_assert(static_cast<uint32_t>(MaterialCompareOp::Never) == VK_COMPARE_OP_NEVER);
+    static_assert(static_cast<uint32_t>(MaterialCompareOp::Always) == VK_COMPARE_OP_ALWAYS);
+    static_assert(static_cast<uint32_t>(MaterialBlendFactor::Zero) == VK_BLEND_FACTOR_ZERO);
+    static_assert(static_cast<uint32_t>(MaterialBlendFactor::SrcAlpha) == VK_BLEND_FACTOR_SRC_ALPHA);
+    static_assert(static_cast<uint32_t>(MaterialBlendFactor::SrcAlphaSaturate) == VK_BLEND_FACTOR_SRC_ALPHA_SATURATE);
+
+    bool CheckNeutralPipelineEnums()
+    {
+        MaterialCullMode cull = MaterialCullMode::None;
+        MaterialCompareOp compare = MaterialCompareOp::Never;
+        MaterialBlendFactor blend = MaterialBlendFactor::Zero;
+
+        if (!ParseMaterialCullMode("FrontAndBack", cull) || cull != MaterialCullMode::FrontAndBack
+            || ParseMaterialCullMode("frontandback", cull)
+            || ParseMaterialCullMode("VK_CULL_MODE_NONE", cull)
+            || ParseMaterialCullMode(nullptr, cull))
+            return false;
+
+        if (!ParseMaterialCompareOp("LessOrEqual", compare) || compare != MaterialCompareOp::LessOrEqual
+            || ParseMaterialCompareOp("lessorequal", compare)
+            || ParseMaterialCompareOp("", compare))
+            return false;
+
+        if (!ParseMaterialBlendFactor("OneMinusSrcAlpha", blend) || blend != MaterialBlendFactor::OneMinusSrcAlpha
+            || ParseMaterialBlendFactor("Src", blend)
+            || ParseMaterialBlendFactor(nullptr, blend))
+            return false;
+
+        const uint32_t cull_values[] = { 0, 1, 2, 3 };
+        for (const uint32_t value : cull_values)
+        {
+            const MaterialCullMode mode = static_cast<MaterialCullMode>(value);
+            if (GetMaterialCullModeName(mode) == nullptr
+                || static_cast<uint32_t>(::hgl::render::vulkan::ToVkCullMode(mode)) != value)
+                return false;
+        }
+
+        const uint32_t compare_values[] = { 0, 1, 2, 3, 4, 5, 6, 7 };
+        for (const uint32_t value : compare_values)
+        {
+            const MaterialCompareOp op = static_cast<MaterialCompareOp>(value);
+            if (GetMaterialCompareOpName(op) == nullptr
+                || static_cast<uint32_t>(::hgl::render::vulkan::ToVkCompareOp(op)) != value)
+                return false;
+        }
+
+        const uint32_t blend_values[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 14 };
+        for (const uint32_t value : blend_values)
+        {
+            const MaterialBlendFactor factor = static_cast<MaterialBlendFactor>(value);
+            if (GetMaterialBlendFactorName(factor) == nullptr
+                || static_cast<uint32_t>(::hgl::render::vulkan::ToVkBlendFactor(factor)) != value)
+                return false;
+        }
+
+        if (GetMaterialBlendFactorName(static_cast<MaterialBlendFactor>(10)) != nullptr)
+            return false;
+
+        const MaterialPipelineConfig defaults{};
+        if (defaults.cull_mode != MaterialCullMode::Back
+            || defaults.depth_compare_op != MaterialCompareOp::GreaterOrEqual
+            || defaults.blend_src != MaterialBlendFactor::SrcAlpha
+            || defaults.blend_dst != MaterialBlendFactor::OneMinusSrcAlpha)
+            return false;
+
+        return true;
+    }
+
     bool Parse(const char *text, MaterialRecipeFileData &data)
     {
         return ParseMaterialRecipeFile(
@@ -97,7 +170,7 @@ namespace
             && recipe.render_state_overrides.has_alpha_test
             && recipe.render_state_overrides.alpha_test
             && recipe.render_state_overrides.has_pipeline_config
-            && recipe.render_state_overrides.pipeline_config.cull_mode == VK_CULL_MODE_NONE
+            && recipe.render_state_overrides.pipeline_config.cull_mode == MaterialCullMode::None
             && !recipe.render_state_overrides.pipeline_config.depth_test
             && recipe.render_state_overrides.pipeline_config.alpha_blend
             && recipe.textures.size() == 1
@@ -172,7 +245,7 @@ namespace
     // 值解析失败发生在**嵌套表内部**时，诊断必须带上完整路径（`render_state.pipeline`），
     // 而不是退化成空表名或上一层的陈旧表名 —— 否则报错会指错位置。这是 codec 读完字段
     // 才发现失败的那一类：键校验（按生成元数据递归）认得出 `cull_mode` 是合法键，
-    // 只有把 `NotACullMode` 解析成 `VkCullModeFlagBits` 时才会失败，失败路径由
+    // 只有把 `NotACullMode` 解析成 `MaterialCullMode` 时才会失败，失败路径由
     // `Archive::FailedPath()` 在递归下钻时逐层拼出，不依赖任何粘性状态。
     bool CheckNestedPipelineDiagnostic()
     {
@@ -205,7 +278,38 @@ namespace
             return false;
         }
 
-        return true;
+        constexpr char kBadCompareRecipe[] =
+            "schema = 1\n"
+            "name = \"RecipeParser.NestedBadCompare\"\n"
+            "domain = \"StandardOpaque\"\n"
+            "\n"
+            "[render_state.pipeline]\n"
+            "depth_compare_op = \"NotACompareOp\"\n";
+        MaterialRecipeFileData compare_data;
+        if (ParseMaterialRecipeFile(kBadCompareRecipe,
+                                    static_cast<int>(strlen(kBadCompareRecipe)),
+                                    compare_data)
+                != MaterialRecipeFileParseResult::InvalidValue
+            || compare_data.parse_error.table != "render_state.pipeline"
+            || compare_data.parse_error.key != "depth_compare_op"
+            || compare_data.parse_error.value != "NotACompareOp")
+            return false;
+
+        constexpr char kBadBlendRecipe[] =
+            "schema = 1\n"
+            "name = \"RecipeParser.NestedBadBlend\"\n"
+            "domain = \"StandardOpaque\"\n"
+            "\n"
+            "[render_state.pipeline]\n"
+            "blend_src = \"Src\"\n";
+        MaterialRecipeFileData blend_data;
+        return ParseMaterialRecipeFile(kBadBlendRecipe,
+                                       static_cast<int>(strlen(kBadBlendRecipe)),
+                                       blend_data)
+                == MaterialRecipeFileParseResult::InvalidValue
+            && blend_data.parse_error.table == "render_state.pipeline"
+            && blend_data.parse_error.key == "blend_src"
+            && blend_data.parse_error.value == "Src";
     }
 
     // `[render_state.pipeline]` 是局部覆盖：只写与默认不同的键，未写的字段保持
@@ -242,10 +346,10 @@ namespace
         const ResolvedMaterialRenderState defaults{};
         const ResolvedMaterialRenderState merged =
             ResolveMaterialRenderState(defaults, data.recipe);
-        if (merged.pipeline_config.cull_mode != VK_CULL_MODE_NONE
+        if (merged.pipeline_config.cull_mode != MaterialCullMode::None
          || !merged.pipeline_config.depth_test
          || !merged.pipeline_config.depth_write
-         || merged.pipeline_config.depth_compare_op != VK_COMPARE_OP_GREATER_OR_EQUAL
+         || merged.pipeline_config.depth_compare_op != MaterialCompareOp::GreaterOrEqual
          || merged.pipeline_config.overlay)
             return false;
 
@@ -271,6 +375,16 @@ namespace
         base.pipeline_config.depth_write = true;
         base.pipeline_config.line_width = 1.0f;
 
+        const MaterialPipelineFieldMask expected_explicit_mask =
+            static_cast<MaterialPipelineFieldMask>(MaterialPipelineField::DepthWrite)
+          | static_cast<MaterialPipelineFieldMask>(MaterialPipelineField::AlphaBlend)
+          | static_cast<MaterialPipelineFieldMask>(MaterialPipelineField::Overlay)
+          | static_cast<MaterialPipelineFieldMask>(MaterialPipelineField::RenderLayer)
+          | static_cast<MaterialPipelineFieldMask>(MaterialPipelineField::LineWidth);
+        if (explicit_data.recipe.render_state_overrides.pipeline_config_mask
+                != expected_explicit_mask)
+            return false;
+
         const ResolvedMaterialRenderState explicit_merged =
             ResolveMaterialRenderState(base, explicit_data.recipe);
         return !explicit_merged.pipeline_config.depth_write
@@ -278,7 +392,7 @@ namespace
             && explicit_merged.pipeline_config.overlay
             && explicit_merged.pipeline_config.line_width == 2.5f
             && explicit_merged.pipeline_config.depth_test
-            && explicit_merged.pipeline_config.cull_mode == VK_CULL_MODE_BACK_BIT;
+            && explicit_merged.pipeline_config.cull_mode == MaterialCullMode::Back;
     }
 
     bool CheckMaterialDataIsRuntimeOnly()
@@ -514,10 +628,10 @@ namespace
         const MaterialPipelineConfig &quad_pipeline =
             texture_quad.recipe.render_state_overrides.pipeline_config;
         if (!texture_quad.recipe.render_state_overrides.has_pipeline_config
-         || quad_pipeline.cull_mode != VK_CULL_MODE_NONE
+         || quad_pipeline.cull_mode != MaterialCullMode::None
          || quad_pipeline.depth_test
          || quad_pipeline.depth_write
-         || quad_pipeline.depth_compare_op != VK_COMPARE_OP_ALWAYS
+         || quad_pipeline.depth_compare_op != MaterialCompareOp::Always
          || !quad_pipeline.overlay
          || quad_pipeline.alpha_blend)
             return false;
@@ -600,6 +714,89 @@ namespace
         hgl::scene::UnmountAllAssetSources();
         return true;
     }
+
+    // 中立值必须保持与历史 Vulkan 枚举数值一致，且配置的比较/严格弱序/哈希
+    // 对每个字段都敏感；同时验证兼容载体仍可与旧枚举常量互操作。
+    bool CheckPipelineConfigIdentity()
+    {
+        const MaterialPipelineConfig base{};
+        const MaterialPipelineConfig same{};
+        if (!(base == same) || (base != same)
+            || HashMaterialPipelineConfig(base) != HashMaterialPipelineConfig(same)
+            || LessMaterialPipelineConfig(base, same)
+            || LessMaterialPipelineConfig(same, base))
+            return false;
+
+        const MaterialPipelineConfig variants[] =
+        {
+            [] { MaterialPipelineConfig c; c.cull_mode = MaterialCullMode::Front; return c; }(),
+            [] { MaterialPipelineConfig c; c.depth_test = false; return c; }(),
+            [] { MaterialPipelineConfig c; c.depth_write = false; return c; }(),
+            [] { MaterialPipelineConfig c; c.depth_compare_op = MaterialCompareOp::Always; return c; }(),
+            [] { MaterialPipelineConfig c; c.alpha_blend = true; return c; }(),
+            [] { MaterialPipelineConfig c; c.blend_src = MaterialBlendFactor::One; return c; }(),
+            [] { MaterialPipelineConfig c; c.blend_dst = MaterialBlendFactor::DstAlpha; return c; }(),
+            [] { MaterialPipelineConfig c; c.line_width = 2.0f; return c; }(),
+            [] { MaterialPipelineConfig c; c.dynamic_line_width = true; return c; }(),
+            [] { MaterialPipelineConfig c; c.overlay = true; return c; }(),
+            [] { MaterialPipelineConfig c; c.wireframe = true; return c; }(),
+            [] { MaterialPipelineConfig c; c.render_layer = RenderLayer::Gizmo; return c; }(),
+        };
+
+        const uint64_t base_hash = HashMaterialPipelineConfig(base);
+        bool saw_less = false;
+        bool saw_greater = false;
+        for (const MaterialPipelineConfig &variant : variants)
+        {
+            if (variant == base || !(variant != base))
+                return false;
+            if (HashMaterialPipelineConfig(variant) == base_hash)
+                return false;
+            const bool lt = LessMaterialPipelineConfig(variant, base);
+            const bool gt = LessMaterialPipelineConfig(base, variant);
+            if (lt == gt)
+                return false;
+            saw_less = saw_less || lt;
+            saw_greater = saw_greater || gt;
+        }
+
+        if (!saw_less || !saw_greater)
+            return false;
+
+        MaterialPipelineConfig legacy{};
+        legacy.cull_mode = VK_CULL_MODE_FRONT_BIT;
+        legacy.depth_compare_op = VK_COMPARE_OP_NEVER;
+        legacy.blend_src = VK_BLEND_FACTOR_ONE;
+        legacy.blend_dst = VK_BLEND_FACTOR_SRC_ALPHA_SATURATE;
+        if (legacy.cull_mode != MaterialCullMode::Front
+         || legacy.depth_compare_op != MaterialCompareOp::Never
+         || legacy.blend_src != MaterialBlendFactor::One
+         || legacy.blend_dst != MaterialBlendFactor::SrcAlphaSaturate
+         || static_cast<MaterialCullMode>(legacy.cull_mode) != MaterialCullMode::Front
+         || static_cast<MaterialBlendFactor>(legacy.blend_dst) != MaterialBlendFactor::SrcAlphaSaturate)
+            return false;
+
+        const ResolvedMaterialRenderState state_a{};
+        ResolvedMaterialRenderState state_b = state_a;
+        state_b.dither = true;
+        if (HashResolvedMaterialRenderState(state_a) == HashResolvedMaterialRenderState(state_b))
+            return false;
+        state_b = state_a;
+        state_b.alpha_test = true;
+        if (HashResolvedMaterialRenderState(state_a) == HashResolvedMaterialRenderState(state_b))
+            return false;
+
+        // Lines 配方必须关闭剔面且保持深度测试/写入；明确锁住中立值构造器行为。
+        const MaterialPipelineConfig line_config = MakeLineMeshConfig();
+        if (line_config.cull_mode != MaterialCullMode::None
+            || !line_config.depth_test || !line_config.depth_write
+            || line_config.alpha_blend)
+            return false;
+
+        const MaterialPipelineConfig alpha_config = MakeAlpha3DConfig();
+        return alpha_config.alpha_blend && alpha_config.blend_src == MaterialBlendFactor::SrcAlpha
+            && alpha_config.blend_dst == MaterialBlendFactor::OneMinusSrcAlpha;
+    }
 }
 
 int main(int argc, char **argv)
@@ -608,6 +805,11 @@ int main(int argc, char **argv)
     (void)argv;
     hgl::logger::InitLogger(OS_TEXT("TestMaterialRecipeFile"));
 
+    if (!CheckNeutralPipelineEnums())
+    {
+        GLogError(u8"TestMaterialRecipeFile failed: neutral pipeline enum policy");
+        return 11;
+    }
     if (!CheckValidRecipe())
     {
         GLogError(u8"TestMaterialRecipeFile failed: valid recipe parsing");
@@ -627,6 +829,11 @@ int main(int argc, char **argv)
     {
         GLogError(u8"TestMaterialRecipeFile failed: partial pipeline override");
         return 4;
+    }
+    if (!CheckPipelineConfigIdentity())
+    {
+        GLogError(u8"TestMaterialRecipeFile failed: pipeline config identity");
+        return 12;
     }
     if (!CheckMaterialDataIsRuntimeOnly())
     {

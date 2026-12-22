@@ -18,6 +18,7 @@
 #include<hgl/render/vulkan/VKTextureCreateInfo.h>
 #include<hgl/render/vulkan/VKTextureReadback.h>
 #include<hgl/render/vulkan/CommandBuffer.h>
+#include<hgl/render/vulkan/PipelineStateVk.h>
 #include<hgl/render/vulkan/Queue.h>
 #include<hgl/render/vulkan/buffer/Buffer.h>
 #include<hgl/render/vulkan/buffer/VertexAttribBuffer.h>
@@ -1566,7 +1567,7 @@ void main()
                                       subsurface_strength);
 
                 MaterialGpu g{};
-                const VkCullModeFlags cull_flags = static_cast<VkCullModeFlags>(render_state.pipeline_config.cull_mode);
+                const VkCullModeFlags cull_flags = ::hgl::render::vulkan::ToVkCullMode(render_state.pipeline_config.cull_mode.value);
                 if (cull_flags == VK_CULL_MODE_NONE) g.cull_index = 0u;
                 else if (cull_flags == VK_CULL_MODE_FRONT_BIT) g.cull_index = 2u;
                 else if (cull_flags == VK_CULL_MODE_FRONT_AND_BACK) g.cull_index = 3u;

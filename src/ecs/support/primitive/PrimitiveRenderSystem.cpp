@@ -117,7 +117,7 @@ namespace hgl::ecs
                 unified_config = batch->pipeline_config;
                 unified_config.depth_test = true;
                 unified_config.depth_write = false;
-                unified_config.depth_compare_op = VK_COMPARE_OP_EQUAL;
+                unified_config.depth_compare_op = ::hgl::mtl::MaterialCompareOp::Equal;
                 config_override = &unified_config;
             }
 

@@ -164,7 +164,7 @@ namespace hgl::ecs
         }
 
         pipeline_config_ = ::hgl::mtl::MakeSolid3DConfig();
-        pipeline_config_.cull_mode = ::hgl::render::vulkan::CullModeFlagBits::eNone;
+        pipeline_config_.cull_mode = ::hgl::mtl::MaterialCullMode::None;
         initialized_ = true;
         return true;
     }

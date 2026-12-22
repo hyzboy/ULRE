@@ -383,12 +383,12 @@ namespace hgl::ecs
             auto &overrides = request.recipe.render_state_overrides;
             overrides.has_pipeline_config = true;
             overrides.pipeline_config = base_config;
-            overrides.pipeline_config.cull_mode = VK_CULL_MODE_NONE;
+            overrides.pipeline_config.cull_mode = ::hgl::mtl::MaterialCullMode::None;
             overrides.pipeline_config.depth_test = true;
             overrides.pipeline_config.depth_write = false;
             overrides.pipeline_config.alpha_blend = true;
-            overrides.pipeline_config.blend_src = VK_BLEND_FACTOR_SRC_ALPHA;
-            overrides.pipeline_config.blend_dst = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+            overrides.pipeline_config.blend_src = ::hgl::mtl::MaterialBlendFactor::SrcAlpha;
+            overrides.pipeline_config.blend_dst = ::hgl::mtl::MaterialBlendFactor::OneMinusSrcAlpha;
             request.primitive_type = ::hgl::render::PrimitiveType::Triangles;
             static const scene::GeometryVertexFormat gvf = MakeInstanceQuadVertexFormat();
             request.geometry_vertex_format = &gvf;
@@ -425,10 +425,10 @@ namespace hgl::ecs
             overrides.dither = false;
             overrides.has_pipeline_config = true;
             overrides.pipeline_config = ::hgl::mtl::MaterialPipelineConfig{};
-            overrides.pipeline_config.cull_mode = ::hgl::render::vulkan::CullModeFlagBits::eNone;
+            overrides.pipeline_config.cull_mode = ::hgl::mtl::MaterialCullMode::None;
             overrides.pipeline_config.depth_test = true;
             overrides.pipeline_config.depth_write = true;
-            overrides.pipeline_config.depth_compare_op = VK_COMPARE_OP_GREATER_OR_EQUAL;
+            overrides.pipeline_config.depth_compare_op = ::hgl::mtl::MaterialCompareOp::GreaterOrEqual;
             overrides.pipeline_config.alpha_blend = false;
             return recipe;
         }
@@ -953,7 +953,7 @@ namespace hgl::ecs
         shadow_pipeline_config_ = ::hgl::mtl::MakeLineMeshConfig();
         shadow_pipeline_config_.depth_test = true;
         shadow_pipeline_config_.depth_write = true;
-        shadow_pipeline_config_.depth_compare_op = VK_COMPARE_OP_GREATER_OR_EQUAL;
+        shadow_pipeline_config_.depth_compare_op = ::hgl::mtl::MaterialCompareOp::GreaterOrEqual;
         shadow_pipeline_config_.alpha_blend = false;
         initialized_ = true;
         return true;
@@ -1002,7 +1002,7 @@ namespace hgl::ecs
                 return nullptr;
             entry->pipeline = active_pass->CreatePipeline(mode.program, mode.recipe_state, &entry->resolved_config);
             if (entry->pipeline)
-                entry->resolved_config.cull_mode = ::hgl::render::vulkan::CullModeFlagBits::eNone;
+                entry->resolved_config.cull_mode = ::hgl::mtl::MaterialCullMode::None;
         }
         else
         {
