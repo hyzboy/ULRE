@@ -54,3 +54,15 @@ non-drawable state; `TestLineUseGateGPU`, `TestLineGrowthGPU`,
 gates, growth/retirement and debug-line behavior. `TestLineShapeGenerator`
 still has its pre-existing RetroCamera outline assertion failures (LSG-41),
 unrelated to this change.
+
+## Text (O11)
+
+`TextRenderPipeline` exports pointer-free facts per existing font/layer bucket.
+UI2D regular and HUD text stay in the shared `Text` family and keep current
+layout/bucket order; `RenderLayer::Overlay` debug/stat text uses `StatText` and
+is sorted after UI2D by `sort_layer` without changing any layout or submission
+code. Counts come from published draw characters and generation.
+
+Evidence: `TestTextRectLayout` checks family classification and empty facts;
+`TestTextTeardown` and `TestTextBufferCoverageGPU` preserve text resource
+publication, teardown and GPU coverage.

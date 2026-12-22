@@ -510,6 +510,42 @@ namespace hgl::ecs
         return true;
     }
 
+    bool TextRenderPipeline::GetPresentationFacts(
+        const hgl::FontAggregateHandle font_handle,
+        const ::hgl::mtl::RenderLayer layer,
+        presentation::FamilyPresentationFacts &out) const
+    {
+        out = presentation::FamilyPresentationFacts{};
+        const auto it = resources_by_font.find(TextLayerKey{font_handle, layer});
+        if (it == resources_by_font.end())
+            return false;
+
+        const RenderResources &res = it->second;
+        out.family = GetTextPresentationFamily(layer);
+        out.stable_id = font_handle.HighWord() ^ (font_handle.LowWord() * 0x9E3779B97F4A7C15ull);
+        out.pass_slot = RenderPassSlot::Main;
+        out.pass_route = RenderPassRoute::Color;
+        out.sort_layer = static_cast<uint32_t>(layer);
+        out.revision = res.published_generation;
+        out.item_count = res.last_draw_char_count;
+        out.visible = res.last_draw_char_count > 0u;
+        out.drawable = out.visible;
+        return true;
+    }
+
+    void TextRenderPipeline::CollectPresentationFacts(
+        ValueArray<presentation::FamilyPresentationFacts> &out) const
+    {
+        out.Clear();
+        for (const auto &pair : resources_by_font)
+        {
+            presentation::FamilyPresentationFacts fact{};
+            if (!GetPresentationFacts(pair.first.font_handle, pair.first.layer, fact))
+                continue;
+            out.Add(fact);
+        }
+    }
+
     void TextRenderPipeline::Render(::hgl::render::vulkan::RenderCmdBuffer* cmd)
     {
         RenderLayer(cmd, ::hgl::mtl::RenderLayer::UI2D);

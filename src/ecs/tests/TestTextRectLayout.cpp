@@ -6,6 +6,7 @@
 #include <hgl/scene/font/FontSource.h>
 #include <hgl/scene/font/TextLayout.h>
 #include <hgl/ecs/components/TextComponent.h>
+#include <hgl/ecs/support/text/TextRenderPipeline.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 using namespace hgl::render;
@@ -519,6 +520,29 @@ int main(int argc,char **argv)
         }
 
         GLogInfo(u8"Test 11 Passed: TextComponent 字符级装饰区间往返正常");
+    }
+
+    // ── 12. 文字家庭事实保持 UI2D 与最终 Overlay 顺序 ────────────────
+    {
+        hgl::ecs::TextRenderPipeline pipeline;
+        hgl::ValueArray<hgl::ecs::presentation::FamilyPresentationFacts> facts;
+        pipeline.CollectPresentationFacts(facts);
+
+        const auto ui_family = hgl::ecs::GetTextPresentationFamily(
+            hgl::mtl::RenderLayer::UI2D);
+        const auto overlay_family = hgl::ecs::GetTextPresentationFamily(
+            hgl::mtl::RenderLayer::Overlay);
+        if (!facts.IsEmpty()
+         || ui_family != hgl::ecs::presentation::PresentationFamily::Text
+         || overlay_family != hgl::ecs::presentation::PresentationFamily::StatText
+         || static_cast<uint8_t>(hgl::mtl::RenderLayer::UI2D)
+                >= static_cast<uint8_t>(hgl::mtl::RenderLayer::Overlay))
+        {
+            GLogError(u8"Test 12 Failed: 文字家庭事实分类或顺序错误");
+            return 12;
+        }
+
+        GLogInfo(u8"Test 12 Passed: 文字家庭事实保持 UI2D 到 Overlay 顺序");
     }
 
     GLogInfo(u8"=== All TextRectLayout tests passed successfully! ===");

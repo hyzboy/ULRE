@@ -4,6 +4,7 @@
 #include<hgl/mtl/ShaderBufferSources.h>
 
 #include<hgl/ecs/support/pipeline/RenderPipelineBase.h>
+#include<hgl/ecs/render/FamilyPresentationFacts.h>
 #include<hgl/type/UnorderedMap.h>
 #include<hgl/scene/font/TextLayout.h>
 #include<hgl/scene/font/FontSourceRegistry.h>
@@ -56,6 +57,16 @@ namespace hgl
                 return font_handle == o.font_handle && layer == o.layer;
             }
         };
+
+        /// UI2D text (regular and HUD) shares the Text family; final debug/stat
+        /// overlay text stays distinct and ordered after UI2D.
+        inline presentation::PresentationFamily GetTextPresentationFamily(
+            const ::hgl::mtl::RenderLayer layer) noexcept
+        {
+            return layer == ::hgl::mtl::RenderLayer::Overlay
+                ? presentation::PresentationFamily::StatText
+                : presentation::PresentationFamily::Text;
+        }
 
         struct TextLayerKeyHash
         {
@@ -216,6 +227,11 @@ namespace hgl
             bool GetResourceStats(hgl::FontAggregateHandle font_handle,
                                   ::hgl::mtl::RenderLayer layer,
                                   TextResourceStats &out) const;
+            bool GetPresentationFacts(hgl::FontAggregateHandle font_handle,
+                                      ::hgl::mtl::RenderLayer layer,
+                                      presentation::FamilyPresentationFacts &out) const;
+            void CollectPresentationFacts(
+                ValueArray<presentation::FamilyPresentationFacts> &out) const;
 
             /// 测试接缝：下一次事务中令指定表（0=CharInfo, 1=CharStyle, 2=CharInstance）
             /// 的候选准备失败一次，随后自动复位；用于验证三表原子发布与重试。
