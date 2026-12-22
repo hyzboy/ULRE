@@ -81,7 +81,7 @@ bool ValidateInterStageInterfaceReflection(
     hgl::ValueArray<uint8> mesh_flat_storage;
     ::ShaderFlatView mesh_view{};
     if (!::hgl::render::ReflectSPVData(mesh_spv, mesh_spv_size,
-                        static_cast<uint32>(VK_SHADER_STAGE_MESH_BIT_EXT),
+                        static_cast<uint32>(::hgl::render::ShaderStage::Mesh),
                         "main", mesh_flat_storage, mesh_view))
     {
         out_error = "ReflectSPVData on mesh stage failed";
@@ -97,7 +97,7 @@ bool ValidateInterStageInterfaceReflection(
     hgl::ValueArray<uint8> frag_flat_storage;
     ::ShaderFlatView frag_view{};
     if (!::hgl::render::ReflectSPVData(frag_spv, frag_spv_size,
-                        static_cast<uint32>(VK_SHADER_STAGE_FRAGMENT_BIT),
+                        static_cast<uint32>(::hgl::render::ShaderStage::Fragment),
                         "main", frag_flat_storage, frag_view))
     {
         out_error = "ReflectSPVData on fragment stage failed";

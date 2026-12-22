@@ -1,5 +1,4 @@
 #include <hgl/mtl/SamplerPreset.h>
-#include <hgl/mtl/VkEnumText.h>
 
 #include <hgl/asset/generated/SamplerPresetSerialize.gen.h>
 #include <hgl/io/FileInputStream.h>
@@ -9,16 +8,61 @@
 #include <hgl/serialize/TomlCodec.h>
 #include <hgl/type/Smart.h>
 
-#include <cstring>
-
 #include<hgl/mtl/MtlIncludes.h>
 
 namespace hgl::mtl
 {
     namespace
     {
+        bool ParseSamplerFilter(const AnsiString &text, SamplerFilter &out) noexcept
+        {
+            if (text == "Nearest")
+            {
+                out = SamplerFilter::Nearest;
+                return true;
+            }
+            if (text == "Linear")
+            {
+                out = SamplerFilter::Linear;
+                return true;
+            }
+            return false;
+        }
+
+        bool ParseSamplerMipmapMode(const AnsiString &text, SamplerMipmapMode &out) noexcept
+        {
+            if (text == "Nearest")
+            {
+                out = SamplerMipmapMode::Nearest;
+                return true;
+            }
+            if (text == "Linear")
+            {
+                out = SamplerMipmapMode::Linear;
+                return true;
+            }
+            return false;
+        }
+
+        bool ParseSamplerAddressMode(const AnsiString &text, SamplerAddressMode &out) noexcept
+        {
+            if (text == "Repeat")
+                out = SamplerAddressMode::Repeat;
+            else if (text == "MirroredRepeat")
+                out = SamplerAddressMode::MirroredRepeat;
+            else if (text == "ClampToEdge")
+                out = SamplerAddressMode::ClampToEdge;
+            else if (text == "ClampToBorder")
+                out = SamplerAddressMode::ClampToBorder;
+            else if (text == "MirrorClampToEdge")
+                out = SamplerAddressMode::MirrorClampToEdge;
+            else
+                return false;
+            return true;
+        }
+
         /// 全局采样器库写锁：并发 Load()/Clear() 串行化，防止双写损坏容器。
-        /// 读侧（GetIndex/GetCount/GetCreateInfo）保持无锁：假定「编译并发期
+        /// 读侧（GetIndex/GetCount/GetPreset）保持无锁：假定「编译并发期
         /// 库不变」——Load 只在引擎初始化或单线程工具阶段调用（现状如此，
         /// 头文件注释已声明该契约）。
         hgl::Mutex g_sampler_library_write_mutex;
@@ -34,7 +78,7 @@ namespace hgl::mtl
     void SamplerPresetLibrary::Clear()
     {
         hgl::MutexLock lock(&g_sampler_library_write_mutex);
-        infos_.clear();
+        presets_.Clear();
         name_to_index_.Clear();
     }
 
@@ -52,15 +96,14 @@ namespace hgl::mtl
 
     uint32 SamplerPresetLibrary::GetCount() const
     {
-        return static_cast<uint32>(infos_.size());
+        return static_cast<uint32>(presets_.GetCount());
     }
 
-    const VkSamplerCreateInfo *SamplerPresetLibrary::GetCreateInfo(uint32 index) const
+    const SamplerPresetValue *SamplerPresetLibrary::GetPreset(uint32 index) const
     {
-        const size_t i = static_cast<size_t>(index);
-        if (i >= infos_.size())
+        if (index >= static_cast<uint32>(presets_.GetCount()))
             return nullptr;
-        return &infos_[i];
+        return &presets_[static_cast<int>(index)];
     }
 
     bool SamplerPresetLibrary::Load(const OSString &path)
@@ -108,9 +151,7 @@ namespace hgl::mtl
     bool SamplerPresetLibrary::ParseTextLocked(const char *data, size_t size, const OSString &origin)
     {
         // 字段规约来自 [group.SamplerPreset] 生成的序列化器（asset_gen.toml）。
-        // 文本层只管「文本 → 值树 → 规约结构」；枚举拼写仍是字符串，在这里
-        // 才转换 VkSamplerCreateInfo：未知名 = 加载失败（不静默落默认值），
-        // 拼写真源 = inc/hgl/mtl/VkEnumText.h。
+        // 这里将文本枚举转换成设备无关值；未知名使整个加载失败并保留上次数据。
         SamplerPresetFileSpec root;
         hgl::serialize::Archive archive;
         hgl::serialize::TomlParseError parse_error;
@@ -143,10 +184,14 @@ namespace hgl::mtl
             return false;
         }
 
-        // 先解析到临时容器，全部成功后原子替换（失败保留上次成功内容）。
-        std::vector<VkSamplerCreateInfo> new_infos;
+        // 先解析到临时容器，全部成功后替换（失败保留上次成功内容）。
+        hgl::ValueArray<SamplerPresetValue> new_presets;
         hgl::UnorderedMap<AnsiString, uint32> new_map;
-        new_infos.reserve(static_cast<size_t>(count));
+        if (!new_presets.Reserve(count))
+        {
+            MLogErrorF(MtlData,"[SamplerPreset] 无法预留 {} 个预设", count);
+            return false;
+        }
 
         for (int i = 0; i < count; ++i)
         {
@@ -164,31 +209,10 @@ namespace hgl::mtl
                 return false;
             }
 
-            // 缺省值 = SamplerPresetSpec 的类内缺省（与历史硬编码默认一致）。
-            VkSamplerCreateInfo sci{};
-            sci.sType                   = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
-            sci.pNext                   = nullptr;
-            sci.flags                   = 0;
-            sci.magFilter               = VK_FILTER_LINEAR;
-            sci.minFilter               = VK_FILTER_LINEAR;
-            sci.mipmapMode              = VK_SAMPLER_MIPMAP_MODE_LINEAR;
-            sci.addressModeU            = VK_SAMPLER_ADDRESS_MODE_REPEAT;
-            sci.addressModeV            = VK_SAMPLER_ADDRESS_MODE_REPEAT;
-            sci.addressModeW            = VK_SAMPLER_ADDRESS_MODE_REPEAT;
-            sci.mipLodBias              = 0.0f;
-            sci.anisotropyEnable        = VK_FALSE;
-            sci.maxAnisotropy           = 1.0f;
-            sci.compareEnable           = VK_FALSE;
-            sci.compareOp               = VK_COMPARE_OP_NEVER;
-            sci.minLod                  = 0.0f;
-            sci.maxLod                  = spec.max_lod;
-            sci.borderColor             = VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK;
-            sci.unnormalizedCoordinates = VK_FALSE;
-
-            // 枚举取值一律走 inc/hgl/mtl/VkEnumText.h 的单一真源；空串 = 保持缺省。
+            SamplerPresetValue preset{};
             if (spec.mag_filter.Length() > 0)
             {
-                if (!ParseVkFilter(spec.mag_filter.c_str(), sci.magFilter))
+                if (!ParseSamplerFilter(spec.mag_filter, preset.mag_filter))
                 {
                     MLogErrorF(MtlData,"[SamplerPreset] {}: 非法 mag_filter: {}", name.c_str(), spec.mag_filter.c_str());
                     return false;
@@ -196,7 +220,7 @@ namespace hgl::mtl
             }
             if (spec.min_filter.Length() > 0)
             {
-                if (!ParseVkFilter(spec.min_filter.c_str(), sci.minFilter))
+                if (!ParseSamplerFilter(spec.min_filter, preset.min_filter))
                 {
                     MLogErrorF(MtlData,"[SamplerPreset] {}: 非法 min_filter: {}", name.c_str(), spec.min_filter.c_str());
                     return false;
@@ -204,7 +228,7 @@ namespace hgl::mtl
             }
             if (spec.mipmap_mode.Length() > 0)
             {
-                if (!ParseVkSamplerMipmapMode(spec.mipmap_mode.c_str(), sci.mipmapMode))
+                if (!ParseSamplerMipmapMode(spec.mipmap_mode, preset.mipmap_mode))
                 {
                     MLogErrorF(MtlData,"[SamplerPreset] {}: 非法 mipmap_mode: {}", name.c_str(), spec.mipmap_mode.c_str());
                     return false;
@@ -212,38 +236,33 @@ namespace hgl::mtl
             }
             if (spec.address_mode.Length() > 0)
             {
-                VkSamplerAddressMode am = VK_SAMPLER_ADDRESS_MODE_REPEAT;
-                if (!ParseVkSamplerAddressMode(spec.address_mode.c_str(), am))
+                if (!ParseSamplerAddressMode(spec.address_mode, preset.address_mode))
                 {
                     MLogErrorF(MtlData,"[SamplerPreset] {}: 非法 address_mode: {}", name.c_str(), spec.address_mode.c_str());
                     return false;
                 }
-                sci.addressModeU = am;
-                sci.addressModeV = am;
-                sci.addressModeW = am;
             }
             if (spec.anisotropy)
             {
-                sci.anisotropyEnable = VK_TRUE;
-                sci.maxAnisotropy = spec.max_anisotropy;
+                preset.anisotropy = true;
+                preset.max_anisotropy = spec.max_anisotropy;
             }
             if (spec.compare_op.Length() > 0)
             {
-                VkCompareOp op = VK_COMPARE_OP_NEVER;
-                if (!ParseVkCompareOp(spec.compare_op.c_str(), op))
+                if (!ParseMaterialCompareOp(spec.compare_op.c_str(), preset.compare_op))
                 {
                     MLogErrorF(MtlData,"[SamplerPreset] {}: 非法 compare_op: {}", name.c_str(), spec.compare_op.c_str());
                     return false;
                 }
-                sci.compareEnable = VK_TRUE;
-                sci.compareOp = op;
+                preset.compare_enabled = true;
             }
+            preset.max_lod = spec.max_lod;
 
             new_map.Add(name, static_cast<uint32>(i));
-            new_infos.push_back(sci);
+            new_presets.Add(preset);
         }
 
-        infos_ = new_infos;
+        presets_ = new_presets;
         name_to_index_ = new_map;
 
         MLogInfoF(MtlData,"[SamplerPreset] 加载 {} 个 sampler: {}", static_cast<uint32>(count), origin.c_str());

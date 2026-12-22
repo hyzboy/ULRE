@@ -3,6 +3,7 @@
 
 #include <hgl/scene/vulkan/assets/MaterialRecipeSpec.h>
 #include <hgl/scene/vulkan/assets/MaterialRuntimeBinding.h>
+#include <hgl/scene/vulkan/SamplerPresetMaterializer.h>
 #include <hgl/mtl/MaterialRecipeInherit.h>
 
 namespace gate
@@ -1422,50 +1423,152 @@ namespace gate
         if (lib.GetIndex(nullptr) != ~0u)
             result.diagnostics.emplace_back("null name must yield invalid index");
 
-        // 4. max_lod 统一 15.0（不再按纹理 mip 级数派生）。
+        // 4. 越界索引无结果；合法预设由 Vulkan 适配器转换。
+        if (lib.GetPreset(lib.GetCount()) != nullptr)
+            result.diagnostics.emplace_back("out-of-range preset lookup must return null");
+
         for (uint32_t i = 0; i < lib.GetCount(); ++i)
         {
-            const VkSamplerCreateInfo *sci = lib.GetCreateInfo(i);
-            if (!sci)
+            const mtl::SamplerPresetValue *preset = lib.GetPreset(i);
+            VkSamplerCreateInfo info{};
+            if (!preset
+             || !scene::vulkan::BuildSamplerPresetCreateInfo(*preset, info))
             {
-                result.diagnostics.emplace_back(
-                    "GetCreateInfo(" + std::to_string(i) + ") returned null");
+                result.diagnostics.emplace_back("sampler preset conversion failed");
                 continue;
             }
-            if (sci->maxLod != 15.0f)
+            if (info.maxLod != 15.0f)
             {
-                result.diagnostics.emplace_back(
-                    "preset " + std::to_string(i) + " maxLod != 15.0");
+                result.diagnostics.emplace_back("sampler preset maxLod != 15.0");
+            }
+            if (info.sType != VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO
+             || info.pNext != nullptr
+             || info.flags != 0
+             || info.mipLodBias != 0.0f
+             || info.minLod != 0.0f
+             || info.borderColor != VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK
+             || info.unnormalizedCoordinates != VK_FALSE
+             || info.addressModeV != info.addressModeU
+             || info.addressModeW != info.addressModeU)
+            {
+                result.diagnostics.emplace_back("sampler preset Vulkan defaults mismatch");
             }
         }
 
         // 5. 关键预设过滤语义。
-        const VkSamplerCreateInfo *nearest = lib.GetCreateInfo(0);
-        if (nearest
-            && (nearest->magFilter != VK_FILTER_NEAREST
-             || nearest->minFilter != VK_FILTER_NEAREST))
+        VkSamplerCreateInfo nearest{};
+        if (lib.GetPreset(0)
+         && scene::vulkan::BuildSamplerPresetCreateInfo(*lib.GetPreset(0), nearest)
+         && (nearest.magFilter != VK_FILTER_NEAREST
+          || nearest.minFilter != VK_FILTER_NEAREST))
             result.diagnostics.emplace_back("Nearest filter mismatch");
 
-        const VkSamplerCreateInfo *trilinear = lib.GetCreateInfo(2);
-        if (trilinear
-            && trilinear->mipmapMode != VK_SAMPLER_MIPMAP_MODE_LINEAR)
+        VkSamplerCreateInfo trilinear{};
+        if (lib.GetPreset(2)
+         && scene::vulkan::BuildSamplerPresetCreateInfo(*lib.GetPreset(2), trilinear)
+         && trilinear.mipmapMode != VK_SAMPLER_MIPMAP_MODE_LINEAR)
             result.diagnostics.emplace_back("Trilinear mipmap mode mismatch");
 
-        const VkSamplerCreateInfo *aniso = lib.GetCreateInfo(3);
-        if (aniso && aniso->anisotropyEnable != VK_TRUE)
+        VkSamplerCreateInfo aniso{};
+        if (lib.GetPreset(3)
+         && scene::vulkan::BuildSamplerPresetCreateInfo(*lib.GetPreset(3), aniso)
+         && (aniso.anisotropyEnable != VK_TRUE
+          || aniso.maxAnisotropy != 16.0f))
             result.diagnostics.emplace_back("TrilinearAniso anisotropy mismatch");
 
-        const VkSamplerCreateInfo *pcf = lib.GetCreateInfo(4);
-        if (pcf
-            && (pcf->compareEnable != VK_TRUE
-             || pcf->addressModeU != VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE))
+        VkSamplerCreateInfo pcf{};
+        if (lib.GetPreset(4)
+         && scene::vulkan::BuildSamplerPresetCreateInfo(*lib.GetPreset(4), pcf)
+         && (pcf.compareEnable != VK_TRUE
+          || pcf.compareOp != VK_COMPARE_OP_GREATER_OR_EQUAL
+          || pcf.addressModeU != VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE))
             result.diagnostics.emplace_back("ShadowPCF compare/clamp mismatch");
 
-        const VkSamplerCreateInfo *clamp = lib.GetCreateInfo(7);
-        if (clamp
-            && (clamp->addressModeU != VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE
-             || clamp->mipmapMode != VK_SAMPLER_MIPMAP_MODE_LINEAR))
+        if (lib.GetPreset(1))
+        {
+            VkSamplerCreateInfo linear{};
+            if (scene::vulkan::BuildSamplerPresetCreateInfo(*lib.GetPreset(1), linear)
+             && (linear.anisotropyEnable != VK_FALSE
+              || linear.maxAnisotropy != 1.0f
+              || linear.compareEnable != VK_FALSE
+              || linear.compareOp != VK_COMPARE_OP_NEVER
+              || linear.addressModeU != VK_SAMPLER_ADDRESS_MODE_REPEAT))
+                result.diagnostics.emplace_back("Linear default optional fields mismatch");
+        }
+
+        const mtl::SamplerAddressMode extra_address_modes[] =
+        {
+            mtl::SamplerAddressMode::MirroredRepeat,
+            mtl::SamplerAddressMode::ClampToBorder,
+            mtl::SamplerAddressMode::MirrorClampToEdge
+        };
+        const VkSamplerAddressMode expected_address_modes[] =
+        {
+            VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT,
+            VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER,
+            VK_SAMPLER_ADDRESS_MODE_MIRROR_CLAMP_TO_EDGE
+        };
+        for (uint32_t i = 0;
+             i < sizeof(extra_address_modes) / sizeof(extra_address_modes[0]);
+             ++i)
+        {
+            mtl::SamplerPresetValue preset{};
+            preset.address_mode = extra_address_modes[i];
+            VkSamplerCreateInfo info{};
+            if (!scene::vulkan::BuildSamplerPresetCreateInfo(preset, info)
+             || info.addressModeU != expected_address_modes[i])
+                result.diagnostics.emplace_back("sampler address mode conversion mismatch");
+        }
+
+        const mtl::MaterialCompareOp compare_ops[] =
+        {
+            mtl::MaterialCompareOp::Never,
+            mtl::MaterialCompareOp::Less,
+            mtl::MaterialCompareOp::Equal,
+            mtl::MaterialCompareOp::LessOrEqual,
+            mtl::MaterialCompareOp::Greater,
+            mtl::MaterialCompareOp::NotEqual,
+            mtl::MaterialCompareOp::GreaterOrEqual,
+            mtl::MaterialCompareOp::Always
+        };
+        const VkCompareOp expected_compare_ops[] =
+        {
+            VK_COMPARE_OP_NEVER,
+            VK_COMPARE_OP_LESS,
+            VK_COMPARE_OP_EQUAL,
+            VK_COMPARE_OP_LESS_OR_EQUAL,
+            VK_COMPARE_OP_GREATER,
+            VK_COMPARE_OP_NOT_EQUAL,
+            VK_COMPARE_OP_GREATER_OR_EQUAL,
+            VK_COMPARE_OP_ALWAYS
+        };
+        for (uint32_t i = 0;
+             i < sizeof(compare_ops) / sizeof(compare_ops[0]);
+             ++i)
+        {
+            mtl::SamplerPresetValue preset{};
+            preset.compare_op = compare_ops[i];
+            VkSamplerCreateInfo info{};
+            if (!scene::vulkan::BuildSamplerPresetCreateInfo(preset, info)
+             || info.compareOp != expected_compare_ops[i])
+                result.diagnostics.emplace_back("sampler compare-op conversion mismatch");
+        }
+
+        VkSamplerCreateInfo clamp{};
+        if (lib.GetPreset(7)
+         && scene::vulkan::BuildSamplerPresetCreateInfo(*lib.GetPreset(7), clamp)
+         && (clamp.addressModeU != VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE
+          || clamp.mipmapMode != VK_SAMPLER_MIPMAP_MODE_LINEAR))
             result.diagnostics.emplace_back("TrilinearClamp addressMode/mipmap mismatch");
+
+        const uint32_t loaded_count = lib.GetCount();
+        const AnsiString invalid_sampler_text =
+            "[[samplers]]\nname = \"InvalidPreset\"\nmag_filter = \"UnknownFilter\"\n";
+        if (lib.LoadFromText(invalid_sampler_text, OS_TEXT("sampler-preset-regression")))
+            result.diagnostics.emplace_back("invalid enum value must reject the entire load");
+        if (lib.GetCount() != loaded_count
+         || lib.GetIndex("Nearest") != 0u)
+            result.diagnostics.emplace_back("failed sampler load must preserve prior presets");
 
         // 6. sampler 宏注入（name→idx 与运行时 binding=1 数组下标一致）。
         const std::vector<std::string> names =

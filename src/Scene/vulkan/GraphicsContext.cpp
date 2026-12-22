@@ -1,4 +1,5 @@
 #include <hgl/scene/vulkan/GraphicsContext.h>
+#include <hgl/scene/vulkan/SamplerPresetMaterializer.h>
 #include <stdlib.h>
 #include <hgl/core/ResourceTelemetryLedger.h>
 #include <hgl/render/vulkan/Device.h>
@@ -701,7 +702,16 @@ namespace hgl::scene
 
                 for (uint32 i = 0; created && i < count; ++i)
                 {
-                    VkSamplerCreateInfo sci = *preset_lib.GetCreateInfo(i);
+                    VkSamplerCreateInfo sci{};
+                    const auto *preset = preset_lib.GetPreset(i);
+                    if (!preset
+                     || !::hgl::scene::vulkan::BuildSamplerPresetCreateInfo(*preset, sci))
+                    {
+                        MLogErrorF(SceneRender,"[GraphicsContext] sampler preset materialization failed idx={}", i);
+                        created = false;
+                        break;
+                    }
+
                     ::hgl::render::vulkan::Sampler *sampler = sampler_manager->CreateSampler(&sci);
 
                     if (!sampler)

@@ -32,7 +32,7 @@ namespace hgl::asset::generated
 
     inline const ClassMetaInfo Class_SamplerPresetSpec =
     {
-        "SamplerPresetSpec", "", "contract/sampler.toml 里一个 [[samplers]] 条目的字段规约（文本契约层）。 由 `[group.SamplerPreset]`（src/Tools/AssetGen/asset_gen.toml）生成序列化器， 缺键 = 保留这里的类内缺省值；枚举一律用文本（空串 = 引擎默认）， 非法拼写在解析层报错（拼写真源 = hgl/mtl/VkEnumText.h）。 与 VkSamplerCreateInfo 的转换在 SamplerPresetLibrary::Load 中完成。",
+        "SamplerPresetSpec", "", "contract/sampler.toml 里一个 [[samplers]] 条目的字段规约（文本契约层）。 由 `[group.SamplerPreset]`（src/Tools/AssetGen/asset_gen.toml）生成序列化器， 缺键 = 保留这里的类内缺省值；枚举一律用文本（空串 = 引擎默认）， 非法拼写在解析层报错。",
         Meta_SamplerPresetSpec, (uint32_t)(sizeof(Meta_SamplerPresetSpec) / sizeof(Meta_SamplerPresetSpec[0])),
         (uint32_t)sizeof(hgl::mtl::SamplerPresetSpec), (uint32_t)alignof(hgl::mtl::SamplerPresetSpec)
     };
