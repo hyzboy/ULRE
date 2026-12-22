@@ -1,6 +1,8 @@
 add_cm_library(ULRE.Asset.Runtime "ULRE"
+    "${ROOT_INCLUDE_PATH}/hgl/asset/AssetPrimitiveReadiness.h"
     "${ROOT_INCLUDE_PATH}/hgl/asset/AssetRequestBroker.h"
     "${ROOT_INCLUDE_PATH}/hgl/asset/AssetReadService.h"
+    AssetPrimitiveReadiness.cpp
     AssetRequestBroker.cpp
     AssetReadService.cpp)
 target_include_directories(ULRE.Asset.Runtime PUBLIC ${ROOT_INCLUDE_PATH})
@@ -16,4 +18,9 @@ if(BUILD_TESTING)
     target_link_libraries(TestAssetReadService PRIVATE ULRE.Asset.Runtime CMAssetsManage CMUtil CMCore)
     add_test(NAME TestAssetReadService COMMAND TestAssetReadService)
     set_tests_properties(TestAssetReadService PROPERTIES LABELS "architecture;asset" TIMEOUT 60)
+
+    add_executable(TestAssetPrimitiveReadiness tests/TestAssetPrimitiveReadiness.cpp)
+    target_link_libraries(TestAssetPrimitiveReadiness PRIVATE ULRE.Asset.Runtime CMCore)
+    add_test(NAME TestAssetPrimitiveReadiness COMMAND TestAssetPrimitiveReadiness)
+    set_tests_properties(TestAssetPrimitiveReadiness PROPERTIES LABELS "architecture;asset" TIMEOUT 60)
 endif()
