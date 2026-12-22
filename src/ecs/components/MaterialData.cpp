@@ -234,44 +234,49 @@ namespace hgl::ecs
         return hgl::ecs::EvaluateRequiredTextureReadiness(this, GetTextureManager());
     }
 
-    // ── 内容行绑定（2026-11 收敛：真源 = 本记录字段；设备组件行池已退役）───────────
+    // ── 内容行绑定（声明归记录，GPU 绑定归世界执行侧适配；设备组件行池已退役）───────
 
     bool MaterialData::SetDataResource(
-        const MaterialDataAuthoringResource &resource)
+        const MaterialDataResourceDeclaration &resource)
     {
-        if (resource.ssbo_id == 0)
+        if (!render_data)
+            return false;
+
+        MaterialBindingAdapter &bindings = render_data->MaterialBindings();
+
+        if (resource.IsEmpty())
         {
             // 清空路径：已绑就复位引用并推进代数；未绑 ⇒ 本来就没有 ⇒ 直接成功。
-            if (has_data_resource)
-            {
-                data_resource = {};
-                has_data_resource = false;
+            if (bindings.Clear(entity_id))
                 TouchAuthored();
-            }
             return true;
         }
 
-        if (!resource.GetGlobalSSBOBinding().IsValid())
+        if (!resource.IsBound()
+         || !bindings.Bind(entity_id, resource))
         {
             MLogErrorF(ECSCore,"[MaterialData] Material data resource rejected missing active row ID type={} ssbo_id={} data_index={}",
-                hgl::serialize::EnumNameOf(
-                    resource.ssbo_type),
+                resource.ssbo_type,
                 resource.ssbo_id,
                 resource.data_index);
             return false;
         }
 
-        const hgl::scene::GlobalSSBOBinding binding = resource.GetGlobalSSBOBinding();
-
-        data_resource = binding;
-        has_data_resource = true;
         TouchAuthored();
         return true;
     }
 
     bool MaterialData::HasDataResource() const
     {
-        return has_data_resource;
+        return render_data
+            && render_data->MaterialBindings().HasBinding(entity_id);
+    }
+
+    const hgl::scene::GlobalSSBOBinding *MaterialData::GetDataResourceBinding() const
+    {
+        return render_data
+            ? render_data->MaterialBindings().Find(entity_id)
+            : nullptr;
     }
 
     uint32_t MaterialData::GetAuthoredGeneration() const
@@ -287,18 +292,17 @@ namespace hgl::ecs
         // P1：上游来源变化（asset 默认配方 / 变体切换）会让解析结果与 shader 身份失配 ⇒
         // 材质批的键集合可能变化，按拓扑变更记账（而不是动态事实）。
         if (render_data)
-            render_data->NotifyPipelineInvalidated();
+            render_data->InvalidateMaterialAuthoring(entity_id);
     }
 
-    // 授权变更唯一入口（见 .h 注释）：代数 +1 + 拓扑记账。
+    // 授权变更唯一入口（见 .h 注释）：代数 +1 + 只清本实体运行期管线缓存 + 拓扑记账。
     void MaterialData::TouchAuthored()
     {
         ++authored_generation;
 
-        // P1：授权状态变化 = 材质批的划分依据可能变（从 Basic 升到 Textured
-        // 会换 shader 身份 ⇒ 换 MaterialBatch 键）。归到拓扑类别，让快照拒绝复用。
+        // 授权状态变化只使本实体的管线缓存与运行期行失效；拓扑修订用于拒绝批计划快照。
         if (render_data)
-            render_data->NotifyPipelineInvalidated();
+            render_data->InvalidateMaterialAuthoring(entity_id);
     }
 
     bool MaterialData::BuildResolvedRecipe(hgl::mtl::MaterialRecipe &out_recipe,
@@ -398,17 +402,15 @@ namespace hgl::ecs
             }
         }
 
-        // 运行行绑定真源 = 本记录字段（Scene 运行层）；描述配方不保存绑定。
-        if (has_data_resource)
+        // GPU 绑定真源 = 世界执行侧适配；授权记录不保存设备绑定副本。
+        if (const hgl::scene::GlobalSSBOBinding *material_ssbo_binding =
+                GetDataResourceBinding())
         {
-            const hgl::scene::GlobalSSBOBinding material_ssbo_binding =
-                data_resource;
-
-            if (!material_ssbo_binding.IsValid())
+            if (!material_ssbo_binding->IsValid())
                 return false;
 
             if (out_material_binding)
-                *out_material_binding = material_ssbo_binding;
+                *out_material_binding = *material_ssbo_binding;
         }
 
         // 数据层边界规范化：写回领域契约默认值与解析后的渲染状态，

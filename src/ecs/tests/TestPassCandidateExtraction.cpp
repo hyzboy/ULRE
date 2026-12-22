@@ -1203,10 +1203,13 @@ int main()
         const BatchTemplateGroupKey k_group{10u, 2u, 100u};
         const BatchTemplateGroupKey k_offset{10u, 1u, 200u};
         const BatchTemplateGroupKey k_template{11u, 1u, 100u};
+        const BatchTemplateGroupKey k_lines{
+            10u, 1u, 100u, ::hgl::render::PrimitiveType::Lines};
         if (!Check(k_a == k_a_same
                 && !(k_a == k_group)
                 && !(k_a == k_offset)
                 && !(k_a == k_template)
+                && !(k_a == k_lines)
                 && MakeTemplateGroupRouteKey(10u, false, 1u)
                     == MakeTemplateGroupRouteKey(10u, false, 2u)
                 && MakeTemplateGroupRouteKey(10u, true, 1u)
@@ -1235,6 +1238,8 @@ int main()
                 && FindBatchGroupIndex(groups, k_group, get_group_key) == 1u
                 && FindBatchGroupIndex(groups, k_offset, get_group_key) == 2u
                 && FindBatchGroupIndex(groups, k_template, get_group_key)
+                    == UINT32_MAX
+                && FindBatchGroupIndex(groups, k_lines, get_group_key)
                     == UINT32_MAX,
                    "batch group lookup must merge only exact template/group/offset keys and preserve first-occurrence order"))
             return 106;

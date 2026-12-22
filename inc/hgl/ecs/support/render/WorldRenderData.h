@@ -9,6 +9,7 @@
 #include <hgl/ecs/support/material/MaterialAuthoringSideTable.h>
 #include <hgl/ecs/support/material/MaterialRuntimePipelineTable.h>
 #include <hgl/ecs/support/material/ModelTemplateMaterialTable.h>
+#include <hgl/ecs/support/render/MaterialBindingAdapter.h>
 #include <hgl/ecs/support/storage/CameraInfoStorage.h>
 #include <hgl/ecs/components/CameraComponent.h>
 #include <hgl/render/vulkan/VkFwd.h>
@@ -67,6 +68,9 @@ namespace hgl::ecs
         /// 运行期管线缓存表
         AutoDelete<MaterialRuntimePipelineTable> material_runtime_pipeline_table;
 
+        /// 材质内容行 GPU 绑定（授权记录只存声明，绑定归世界执行侧）
+        MaterialBindingAdapter material_binding_adapter;
+
         /// 模板材质表
         AutoDelete<ModelTemplateMaterialTable> model_template_material_table;
 
@@ -111,6 +115,9 @@ namespace hgl::ecs
         MaterialRuntimePipelineTable &GetMaterialRuntimePipelineTable() { return *material_runtime_pipeline_table; }
         const MaterialRuntimePipelineTable &GetMaterialRuntimePipelineTable() const { return *material_runtime_pipeline_table; }
 
+        MaterialBindingAdapter &MaterialBindings() { return material_binding_adapter; }
+        const MaterialBindingAdapter &MaterialBindings() const { return material_binding_adapter; }
+
         MaterialAuthoringSideTable *AuthoringMaterials() { return material_authoring_side_table; }
         const MaterialAuthoringSideTable *AuthoringMaterials() const { return material_authoring_side_table; }
 
@@ -132,6 +139,8 @@ namespace hgl::ecs
         MaterialData *GetOrCreateMaterialData(Entity *owner);
 
         void InvalidateEntityRuntimePipeline(EntityID owner);
+        /// Invalidate only this entity's cached runtime pipeline, then mark topology.
+        void InvalidateMaterialAuthoring(EntityID owner);
         void NotifyPipelineInvalidated() const;
         void NotifyModelTemplateChanged() const;
 

@@ -73,6 +73,8 @@ namespace hgl::ecs
             uint32_t bucket_count  = 0;
             uint32_t group_count   = 1;
             uint32_t group_table_offset = scene::kModelExpansionInvalidBucketBase;
+            ::hgl::render::PrimitiveType primitive_type =
+                ::hgl::render::PrimitiveType::Triangles;
         };
 
         struct BatchLayoutDraft
@@ -269,6 +271,8 @@ namespace hgl::ecs
                 uint32_t grp_bucket_count = 0;
                 const uint32_t *slot_geo_data = nullptr;
                 const uint32_t *slot_cnt_data = nullptr;
+                ::hgl::render::PrimitiveType group_primitive_type =
+                    ::hgl::render::PrimitiveType::Triangles;
 
                 if (binding && target_group < static_cast<uint32_t>(binding->groups.GetCount()))
                 {
@@ -276,6 +280,7 @@ namespace hgl::ecs
                     grp_bucket_count = static_cast<uint32_t>(grp_desc.slot_geometry.GetCount());
                     slot_geo_data = grp_desc.slot_geometry.GetData();
                     slot_cnt_data = grp_desc.slot_count.GetData();
+                    group_primitive_type = grp_desc.primitive_type;
                 }
                 else if (facts->shading_group_count == 1u)
                 {
@@ -290,7 +295,7 @@ namespace hgl::ecs
                 }
 
                 const pass_prepare::BatchTemplateGroupKey group_key{
-                    owner_template, target_group, group_table_offset};
+                    owner_template, target_group, group_table_offset, group_primitive_type};
                 uint32_t group_index = pass_prepare::FindBatchGroupIndex(
                     draft.template_groups, group_key,
                     [](const TemplateGroupDraft &group)
@@ -298,7 +303,8 @@ namespace hgl::ecs
                         return pass_prepare::BatchTemplateGroupKey{
                             group.template_id,
                             group.shading_group,
-                            group.group_table_offset};
+                            group.group_table_offset,
+                            group.primitive_type};
                     });
 
                 if (group_index == UINT32_MAX)
@@ -313,6 +319,7 @@ namespace hgl::ecs
                     group.bucket_count = grp_bucket_count;
                     group.group_count = facts->shading_group_count;
                     group.group_table_offset = group_table_offset;
+                    group.primitive_type = group_primitive_type;
 
                     for (uint32_t slot = 0; slot < grp_bucket_count; ++slot)
                     {

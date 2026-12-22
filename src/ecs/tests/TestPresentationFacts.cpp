@@ -4,6 +4,7 @@
  */
 
 #include <hgl/ecs/render/PresentationFacts.h>
+#include <hgl/ecs/render/MaterialAuthoringDeclaration.h>
 #include <hgl/ecs/core/ECSCoreContext.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/log/Log.h>
@@ -44,6 +45,13 @@ namespace
 
 int main()
 {
+    MaterialDataResourceDeclaration declaration{};
+    declaration.ssbo_type = 1u;
+    declaration.ssbo_id = 2u;
+    declaration.data_index = 3u;
+    if (!Check(declaration.IsBound(), "pure sheet declaration must stay usable without device bindings"))
+        return 12;
+
     ECSCoreContext world("PresentationFactsWorld");
     Entity *owned = world.CreateEntity("OwnedGeometry");
     Entity *missing = world.CreateEntity("MissingGeometry");

@@ -28,6 +28,7 @@
 #include<hgl/scene/ssbo/MaterialSSBOLayout.h>    // SetMaterialDataRow 的行类型特征/版本
 #include<hgl/scene/module/GlobalSSBOBufferRegistry.h> // hgl::scene::GlobalSSBODataAccessor
 #include<hgl/ecs/core/entity/EntityHandle.h>     // hgl::ecs::EntityID（键类型）
+#include<hgl/ecs/render/MaterialAuthoringDeclaration.h>
 #include<hgl/type/String.h>
 #include<hgl/type/UnorderedMap.h>
 #include<cstdint>
@@ -173,25 +174,17 @@ namespace hgl::ecs
         friend class MaterialAuthoringSideTable;
 
     public:
+        /// Compatibility conversion wrapper for GPU binding producers.
+        /// Persistent storage uses the device-neutral MaterialDataResourceDeclaration.
         struct MaterialDataAuthoringResource
-            : hgl::scene::GlobalSSBOBinding
+            : MaterialDataResourceDeclaration
         {
-            // B4-i：GPU 面只剩**类型 + 行号**（基类 `GlobalSSBOBinding`）——原先还挂着每实体的
-            // 缓冲指针 + 元素容量 + 字节步长三个**死字段**（实测外部读者 0、示例赋值 0 处；容量与
-            // 步长的真源在 `SSBOBufferRegistry::RegisterBuffer`，由字节数 ÷ 容量反算步长）
-            // ⇒ 与 B3-iii「删几何三指针」同构，整组删除；名字不再出现，契约按「零残留」判。
-            // 2026-10-10（审计 §1.1）：字段 `authored` 已删除 —— `.authored` 全仓**读写 0 处**，
-            // 与本结构 B4-i 自己立的「零残留」判据（GPU 面只剩类型 + 行号）矛盾；上面那句注释里的
-            // 三个死字段同批被判过。Test 31 的对应 needle 已由「必须存在」改为「禁复活」
-            // （⚠ 注释里不得再出现该声明原文，否则会撞上那条禁复活针）。
-
             MaterialDataAuthoringResource() = default;
-            MaterialDataAuthoringResource(
-                const MaterialDataAuthoringResource &) = default;
+            MaterialDataAuthoringResource(const MaterialDataAuthoringResource &) = default;
             MaterialDataAuthoringResource(
                 const hgl::scene::GlobalSSBOBinding &binding) noexcept
-                : hgl::scene::GlobalSSBOBinding(binding)
             {
+                AssignBinding(binding);
             }
 
             MaterialDataAuthoringResource &operator=(
@@ -200,14 +193,21 @@ namespace hgl::ecs
             MaterialDataAuthoringResource &operator=(
                 const hgl::scene::GlobalSSBOBinding &binding) noexcept
             {
-                hgl::scene::GlobalSSBOBinding::operator=(binding);
+                AssignBinding(binding);
                 return *this;
             }
 
-            hgl::scene::GlobalSSBOBinding
-                GetGlobalSSBOBinding() const noexcept
+            hgl::scene::GlobalSSBOBinding GetGlobalSSBOBinding() const noexcept
             {
-                return {ssbo_type, ssbo_id, data_index};
+                return {static_cast<hgl::scene::GlobalSSBOType>(ssbo_type), ssbo_id, data_index};
+            }
+
+        private:
+            void AssignBinding(const hgl::scene::GlobalSSBOBinding &binding) noexcept
+            {
+                ssbo_type = static_cast<uint32_t>(binding.ssbo_type);
+                ssbo_id = binding.ssbo_id;
+                data_index = binding.data_index;
             }
         };
 
@@ -219,13 +219,8 @@ namespace hgl::ecs
         hgl::UnorderedMap<hgl::AnsiString, MaterialTextureAuthoringResource>
             named_texture_resources;
 
-        // ── 2026-11 从退役的 MaterialData 设备组件行吸收的字段 ──────────────
-        /// 授权的内容行三元组（= 旧组件行 surface_type/ssbo_id/data_index）。
-        /// `has_data_resource == false` 时本字段无意义。
-        hgl::scene::GlobalSSBOBinding data_resource{};
-        bool has_data_resource = false;
-        /// 授权代数（= 旧组件行高 24 位 revision 的行内镜像）。每次授权变更 ++，
-        /// 收集路径据此判断「配方是否需要在下一帧重解析」。
+        // ── 授权声明字段；内容行 GPU 绑定归世界执行侧 MaterialBindingAdapter ──
+        /// 授权代数。每次授权变更 ++，收集路径据此判断配方是否需要在下一帧重解析。
         uint32_t authored_generation = 0;
         uint64_t recipe_generation = 0;
 
@@ -312,17 +307,19 @@ namespace hgl::ecs
         // ── 材质数据行资源（内容行三元组）──
         /// 授权 / 清空本实体引用的**内容行**（PBR/自发光/透射…池里的行）。
         /// `resource.ssbo_id == 0` ⇒ 清空；其余情况要求 binding 有效（无效即报错拒绝）。
-        /// 真源写在本记录的 `data_resource` 字段；每次变更推进授权代数。
-        bool SetDataResource(const MaterialDataAuthoringResource &resource);
+        /// 声明经世界执行侧 MaterialBindingAdapter 解析为 GPU 绑定；每次变更推进授权代数。
+        bool SetDataResource(const MaterialDataResourceDeclaration &resource);
+        bool SetDataResource(const hgl::scene::GlobalSSBOBinding &binding)
+        {
+            const MaterialDataAuthoringResource resource(binding);
+            return SetDataResource(static_cast<const MaterialDataResourceDeclaration &>(resource));
+        }
 
         /// 是否已绑上材质数据行（未授权 ⇒ false）。
         bool HasDataResource() const;
 
         /// 已绑定的材质数据行（未授权返回 nullptr）。
-        const hgl::scene::GlobalSSBOBinding *GetDataResourceBinding() const
-        {
-            return has_data_resource ? &data_resource : nullptr;
-        }
+        const hgl::scene::GlobalSSBOBinding *GetDataResourceBinding() const;
 
         /// Write a typed material row through a caller-owned lease and bind it.
         /// The accessor must outlive this record's use of the bound row.

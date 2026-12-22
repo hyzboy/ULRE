@@ -117,8 +117,12 @@ namespace hgl::ecs
                 texture_id = row && row->material_texture_configuration.IsValid()
                     ? row->material_texture_configuration.row_index : 0u;
                 const MaterialData *data = world ? world->RenderData().GetMaterialData(entity_id) : nullptr;
-                if (data && data->has_data_resource && data->data_resource.data_index != uint32_t(-1))
-                    material_id = data->data_resource.data_index;
+                if (const hgl::scene::GlobalSSBOBinding *binding =
+                        data ? data->GetDataResourceBinding() : nullptr)
+                {
+                    if (binding->data_index != uint32_t(-1))
+                        material_id = binding->data_index;
+                }
             }
 
             // program 解析（forward 与 ShadowCaster 双槽）共用的构建上下文输入：

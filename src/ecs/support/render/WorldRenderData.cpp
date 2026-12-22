@@ -59,6 +59,8 @@ namespace hgl::ecs
         if (model_template_material_table && !model_template_material_table->Clear())
             return false;
 
+        material_binding_adapter.ClearAll();
+
         if (material_variant_table)
         {
             auto *graphics = GetGraphicsContext();
@@ -87,6 +89,7 @@ namespace hgl::ecs
 
         if (material_runtime_pipeline_table)
             material_runtime_pipeline_table->Clear(id);
+        material_binding_adapter.Clear(id);
         if (material_authoring_side_table)
             material_authoring_side_table->Remove(id);
 
@@ -168,6 +171,14 @@ namespace hgl::ecs
     void WorldRenderData::InvalidateEntityRuntimePipeline(EntityID owner)
     {
         if (material_runtime_pipeline_table)
+            material_runtime_pipeline_table->Clear(owner);
+
+        NotifyPipelineInvalidated();
+    }
+
+    void WorldRenderData::InvalidateMaterialAuthoring(EntityID owner)
+    {
+        if (material_runtime_pipeline_table && owner.IsValid())
             material_runtime_pipeline_table->Clear(owner);
 
         NotifyPipelineInvalidated();

@@ -674,6 +674,9 @@ add_ecs_test(TestMaterialVertexFacts tests/TestMaterialVertexFacts.cpp)
 # A4 材质运行期表（共享行 interned + CoW + refcount + 世代 + 每实例 slot）
 add_ecs_test(TestMaterialRuntimeTable tests/TestMaterialRuntimeTable.cpp)
 
+# R32：材质授权声明、世界执行绑定与拓扑键边界。
+add_ecs_test(TestMaterialBindingBoundary tests/TestMaterialBindingBoundary.cpp)
+
 # TOML MaterialRecipe parser schema and diagnostics.
 add_ecs_test(TestMaterialRecipeFile tests/TestMaterialRecipeFile.cpp)
 
@@ -2589,6 +2592,13 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestMaterialRuntimeTable
         PROPERTIES LABELS "ecs;material_runtime")
+
+    add_test(
+        NAME TestMaterialBindingBoundary
+        COMMAND TestMaterialBindingBoundary)
+    set_tests_properties(
+        TestMaterialBindingBoundary
+        PROPERTIES LABELS "ecs;material;architecture" TIMEOUT 60)
 
     add_test(
         NAME TestMaterialRecipeFile

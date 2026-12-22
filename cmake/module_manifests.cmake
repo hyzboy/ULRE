@@ -138,6 +138,7 @@ set(ULRE_ECS_RENDER_SOURCES
 set(ULRE_ECS_RENDER_HEADERS
     "inc/hgl/ecs/render/SystemPhases.h"
     "inc/hgl/ecs/render/PresentationFacts.h"
+    "inc/hgl/ecs/render/MaterialAuthoringDeclaration.h"
     "inc/hgl/ecs/render/vulkan/TextGroupInstaller.h"
     "inc/hgl/ecs/render/vulkan/LineGroupInstaller.h"
     "inc/hgl/ecs/render/vulkan/Hierarchy2DGroupInstaller.h"
@@ -258,6 +259,7 @@ set(ULRE_ECS_RENDER_VULKAN_SOURCES
     "src/ecs/support/render/WorldRenderPipelineRegistry.cpp"
     "src/ecs/support/render/WorldRenderRunner.cpp"
     "src/ecs/support/render/GeometryBindingAdapter.cpp"
+    "src/ecs/support/render/MaterialBindingAdapter.cpp"
     "src/ecs/support/spline/SplineCollisionSystem.cpp"
     "src/ecs/support/spline/SplineMeshRenderPipeline.cpp"
     "src/ecs/support/spline/SplineMeshRenderSystem.cpp"
@@ -364,6 +366,7 @@ set(ULRE_ECS_RENDER_VULKAN_HEADERS
     "inc/hgl/ecs/support/line/SimpleLineRenderPipeline.h"
     "inc/hgl/ecs/support/line/SimpleLineRenderSystem.h"
     "inc/hgl/ecs/support/material/MaterialAuthoringSideTable.h"
+    "inc/hgl/ecs/support/render/MaterialBindingAdapter.h"
     "inc/hgl/ecs/support/material/MaterialRuntimePipelineTable.h"
     "inc/hgl/ecs/support/material/MaterialRuntimeTable.h"
     "inc/hgl/ecs/support/material/MaterialVariantTable.h"

@@ -5984,8 +5984,8 @@ int main(int argc, char** argv)
               "struct HGL_SSBO_ROW MaterialDataRow",
               "设备级材质组件行结构复活（该池 GPU 从未消费，已退役）", true },
             { "MaterialData.cpp", OS_TEXT("src/ecs/components/MaterialData.cpp"),
-              "has_data_resource = false;",
-              "清空路径不再复位旁表条目（残留旧引用）" },
+              "bindings.Clear(entity_id)",
+              "清空路径不再归还世界执行侧的内容行绑定（残留旧引用）" },
 
             // ② 禁复活：每实体死指针与派生数
             { "MaterialAuthoringSideTable.h", OS_TEXT("inc/hgl/ecs/support/material/MaterialAuthoringSideTable.h"),
@@ -6056,8 +6056,8 @@ int main(int argc, char** argv)
               "material_authoring_side_table->GetOrCreate(owner)",
               "授权写入未以 EntityID 为键落旁表" },
             { "MaterialData.cpp", OS_TEXT("src/ecs/components/MaterialData.cpp"),
-              "has_data_resource = true;",
-              "内容行绑定未写进旁表记录（绑定真源丢失）" },
+              "bindings.Bind(entity_id, resource)",
+              "内容行绑定未写进世界执行侧适配（绑定真源丢失）" },
             { "WorldRenderData.cpp", OS_TEXT("src/ecs/support/render/WorldRenderData.cpp"),
               "material_authoring_side_table->Remove(id);",
               "实体死亡未摘除旁表记录（跨生命周期串味 + 泄漏）" },

@@ -538,14 +538,15 @@ namespace
 
         // 设置专属材质数据行 (data_index = 42u, 属于 PBRSurface 池)
         MaterialData::MaterialDataAuthoringResource res{};
-        res.ssbo_type = scene::GlobalSSBOType::PBRSurface;
+        res.ssbo_type = static_cast<uint32_t>(scene::GlobalSSBOType::PBRSurface);
         res.ssbo_id = 1u;
         res.data_index = 42u;
 
         if (!mat_data->SetDataResource(res))
             return false;
 
-        if (!mat_data->HasDataResource() || mat_data->data_resource.data_index != 42u)
+        const auto *binding = mat_data->GetDataResourceBinding();
+        if (!mat_data->HasDataResource() || !binding || binding->data_index != 42u)
             return false;
 
         MaterialRuntimeRow runtime_row{};
@@ -556,18 +557,22 @@ namespace
                                                      &runtime_row, material_id, texture_id);
         if (material_id != 42u || texture_id != 0u)
             return false;
-        mat_data->has_data_resource = false;
+
+        if (!mat_data->SetDataResource(MaterialDataResourceDeclaration{}))
+            return false;
         detail::render_collect::ResolveMaterialFacts(&context, entity->GetEntityID(),
                                                      &runtime_row, material_id, texture_id);
-        if (material_id != 7u)
+        if (material_id != 7u || mat_data->HasDataResource())
             return false;
-        mat_data->has_data_resource = true;
-        mat_data->data_resource.data_index = uint32_t(-1);
-        detail::render_collect::ResolveMaterialFacts(&context, entity->GetEntityID(),
-                                                     &runtime_row, material_id, texture_id);
-        if (material_id != 7u)
+
+        MaterialDataResourceDeclaration invalid{};
+        invalid.ssbo_type = static_cast<uint32_t>(scene::GlobalSSBOType::PBRSurface);
+        invalid.ssbo_id = 1u;
+        if (mat_data->SetDataResource(invalid) || mat_data->HasDataResource())
             return false;
-        mat_data->data_resource.data_index = 42u;
+
+        if (!mat_data->SetDataResource(res))
+            return false;
         detail::render_collect::ResolveMaterialFacts(&context, entity->GetEntityID(),
                                                      &runtime_row, material_id, texture_id);
 

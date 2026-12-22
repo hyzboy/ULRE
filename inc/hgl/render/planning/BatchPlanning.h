@@ -1,6 +1,7 @@
 #pragma once
 
 #include <hgl/type/ValueArray.h>
+#include <hgl/render/contracts/PrimitiveType.h>
 
 #include <cstdint>
 
@@ -148,6 +149,8 @@ namespace hgl::ecs
             uint32_t template_id = 0u;
             uint32_t shading_group = 0u;
             uint32_t group_table_offset = 0u;
+            ::hgl::render::PrimitiveType primitive_type =
+                ::hgl::render::PrimitiveType::Triangles;
         };
 
         inline bool operator==(
@@ -156,7 +159,8 @@ namespace hgl::ecs
         {
             return lhs.template_id == rhs.template_id
                 && lhs.shading_group == rhs.shading_group
-                && lhs.group_table_offset == rhs.group_table_offset;
+                && lhs.group_table_offset == rhs.group_table_offset
+                && lhs.primitive_type == rhs.primitive_type;
         }
 
         inline uint64_t MakeTemplateGroupRouteKey(
