@@ -160,6 +160,7 @@ namespace hgl::asset
         job->file_id = file_id;
         job->task_id = task;
         job->generation = generation;
+        ++read_stats.submitted_reads;
         return true;
     }
 
@@ -189,10 +190,12 @@ namespace hgl::asset
         const uint64 size = file ? file->GetSize() : 0;
         if (!file || size == 0 || size > static_cast<uint64>(UINT32_MAX))
         {
+            ++read_stats.failed_reads;
             broker.Complete(job.task_id, job.generation, false);
             return;
         }
 
+        ++read_stats.completed_reads;
         broker.Complete(job.task_id, job.generation, true, file->GetData(),
                         static_cast<uint32>(size));
     }
@@ -206,6 +209,7 @@ namespace hgl::asset
 
         const Job job = jobs[index];
         jobs.DeleteSwap(index);
+        ++read_stats.failed_reads;
         broker.Complete(job.task_id, job.generation, false);
     }
 
@@ -213,6 +217,9 @@ namespace hgl::asset
     {
         const int index = FindJob(ticket.id);
         if (index >= 0)
+        {
             jobs.DeleteSwap(index);
+            ++read_stats.cancelled_reads;
+        }
     }
 }//namespace hgl::asset

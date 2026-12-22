@@ -97,6 +97,7 @@ namespace hgl::ecs
      */
     class ModelStreamingSystem final : public RenderSystem
     {
+        friend struct ModelStreamingSystemTestAccess;
     public:
 
         /// 解析模型包所需的外部设定。

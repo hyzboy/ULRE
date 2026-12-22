@@ -405,11 +405,24 @@ namespace hgl::ecs
             if (submitted >= kMaxSubmitPerFrame)
                 break;
 
-            if (!asset || asset->GetState() != scene::ModelAssetState::Unloaded)
+            if (!asset)
                 continue;
 
-            AssetStream *stream = EnsureStream(registry->HandleOf(asset),
-                                               asset->GetRequestEpoch());
+            const scene::ModelAssetState asset_state = asset->GetState();
+            if (asset_state != scene::ModelAssetState::Unloaded
+                && asset_state != scene::ModelAssetState::Loading)
+                continue;
+
+            const ModelAssetHandle handle = registry->HandleOf(asset);
+            if (asset_state == scene::ModelAssetState::Loading)
+            {
+                AssetStream *existing = FindStream(handle);
+                if (existing
+                    && (existing->read_subscription != 0 || existing->request.IsReady()))
+                    continue;
+            }
+
+            AssetStream *stream = EnsureStream(handle, asset->GetRequestEpoch());
 
             if (!stream)
                 continue;
@@ -445,7 +458,8 @@ namespace hgl::ecs
 
             if (subscription == 0)
             {
-                asset->Fail("模型包读盘提交失败");
+                if (asset_state == scene::ModelAssetState::Unloaded)
+                    asset->Fail("模型包读盘提交失败");
                 stream->settled = true;
                 continue;
             }
@@ -455,17 +469,20 @@ namespace hgl::ecs
             stream->read_generation = read_generation;
             stream->read_path = read_path;
 
-            if (!asset->BeginStreaming(read_task))
+            if (asset_state == scene::ModelAssetState::Unloaded)
             {
-                // 关闭竞态：派发已被拒 ⇒ 仅撤销本世界订阅，其他世界不受影响。
-                ReleaseReadSubscription(stream);
-                stream->read_path.Clear();
-                stream->settled = true;
-                continue;
+                if (!asset->BeginStreaming(read_task))
+                {
+                    // 关闭竞态：派发已被拒 ⇒ 仅撤销本世界订阅，其他世界不受影响。
+                    ReleaseReadSubscription(stream);
+                    stream->read_path.Clear();
+                    stream->settled = true;
+                    continue;
+                }
             }
 
-            // R5-a：`BeginStreaming` 会推进派发代次 —— 流必须记**派发之后**的代次，
-            // 否则下一轮比较永远不相等（每次都被判为过期流，反复重建）。
+            // R5-a：首个世界 `BeginStreaming` 会推进派发代次；后续世界加入同一
+            // 在途任务时沿用当前派发代次并持有自己的订阅份额。
             stream->dispatch_epoch = asset->GetRequestEpoch();
             stream->settled = false;
             ++submitted;

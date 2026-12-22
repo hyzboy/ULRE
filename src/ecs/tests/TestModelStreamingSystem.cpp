@@ -12,6 +12,13 @@
 #include<hgl/log/Log.h>
 #include<hgl/log/Logger.h>
 #include<hgl/type/String.h>
+#include <hgl/asset/AssetReadService.h>
+#include <hgl/asset/LoadedFileManager.h>
+#include <hgl/ecs/render/vulkan/Context.h>
+#include <hgl/filesystem/FileSystem.h>
+#include <hgl/io/FileOutputStream.h>
+#include <hgl/utf.h>
+#include <hgl/time/Time.h>
 
 #include<hgl/mtl/MtlIncludes.h>
 using namespace hgl::render;
@@ -42,11 +49,152 @@ static int g_fail = 0;
         }                                                                       \
     } while (0)
 
+namespace hgl::ecs
+{
+    struct ModelStreamingSystemTestAccess
+    {
+        static void SetReadService(ModelStreamingSystem &system,
+                                   asset::AssetReadService *service)
+        {
+            system.read_service = service;
+        }
+
+        static void AcquireOneFrame(ModelStreamingSystem &system)
+        {
+            system.AcquireOneFrame();
+        }
+    };
+}
+
 namespace
 {
     using namespace hgl;
     using hgl::scene::ModelAssetRegistryTestAccess;
     using namespace hgl::ecs;
+    using hgl::asset::AssetReadService;
+    using hgl::asset::AssetTaskSnapshot;
+    using hgl::asset::AssetTaskState;
+
+    bool WriteTempModel(const OSString &path, const char *bytes, const uint32 size)
+    {
+        io::FileOutputStream *stream = io::CreateFileOutputStream(path);
+        if (!stream)
+            return false;
+        const bool ok = stream->Write(bytes, size) == static_cast<int64>(size);
+        delete stream;
+        return ok;
+    }
+
+    AnsiString PathUri(const OSString &path)
+    {
+        const U8String utf8 = ToU8String(path);
+        return AnsiString(reinterpret_cast<const char *>(utf8.c_str()), utf8.Length());
+    }
+
+    void WaitReadServiceIdle(AssetReadService &service)
+    {
+        const double start = GetTimeSec();
+        while (GetTimeSec() - start < 5.0)
+        {
+            service.Pump();
+            service.Collect();
+            if (service.GetJobCount() == 0)
+                return;
+            SleepSecond(0.002);
+        }
+    }
+
+    void RunTwoWorldReadScenario(const OSString &file_path,
+                                 const bool cancel_first_before_completion,
+                                 const bool cancel_both_before_completion)
+    {
+        const char payload[] = "not-a-valid-model-pack-but-observable-bytes";
+        const uint32 payload_size = static_cast<uint32>(sizeof(payload) - 1);
+        filesystem::FileDelete(file_path);
+        EXPECT(WriteTempModel(file_path, payload, payload_size));
+
+        LoadedFileManager manager;
+        EXPECT(manager.Start(1));
+        {
+            AssetReadService service(&manager);
+            scene::ModelAssetRegistry registry;
+            scene::SetDefaultModelAssetRegistry(&registry);
+            scene::ModelAsset *asset = scene::RequestModelAsset(PathUri(file_path));
+            EXPECT(asset != nullptr);
+
+            ECSContext world_a("ReadWorldA");
+            ECSContext world_b("ReadWorldB");
+            ModelStreamingSystem system_a;
+            ModelStreamingSystem system_b;
+            scene::GeometryVertexFormat format;
+            ::hgl::mtl::MaterialRecipe recipe;
+            system_a.SetBuildSettings(format, &recipe, nullptr, 0, OS_TEXT("."));
+            system_b.SetBuildSettings(format, &recipe, nullptr, 0, OS_TEXT("."));
+            system_a.SetContext(&world_a);
+            system_b.SetContext(&world_b);
+            ModelStreamingSystemTestAccess::SetReadService(system_a, &service);
+            ModelStreamingSystemTestAccess::SetReadService(system_b, &service);
+
+            ModelStreamingSystemTestAccess::AcquireOneFrame(system_a);
+            ModelStreamingSystemTestAccess::AcquireOneFrame(system_b);
+            EXPECT(service.GetBroker().GetTaskCount() == 1);
+            EXPECT(service.GetBroker().GetSubscriptionCount() == 2);
+            EXPECT(service.GetJobCount() == 0);
+
+            EXPECT(service.DispatchPending() == 1);
+            EXPECT(service.GetStats().submitted_reads == 1);
+            EXPECT(service.GetJobCount() == 1);
+
+            if (cancel_both_before_completion)
+            {
+                system_a.Shutdown();
+                system_b.Shutdown();
+                EXPECT(service.GetBroker().GetTaskCount() == 0);
+                EXPECT(service.GetBroker().GetSubscriptionCount() == 0);
+                WaitReadServiceIdle(service);
+                EXPECT(service.GetJobCount() == 0);
+                EXPECT(service.GetStats().cancelled_reads == 1
+                    || service.GetStats().completed_reads == 1);
+            }
+            else if (cancel_first_before_completion)
+            {
+                system_a.Shutdown();
+                EXPECT(service.GetBroker().GetTaskCount() == 1);
+                EXPECT(service.GetBroker().GetSubscriptionCount() == 1);
+                EXPECT(service.GetJobCount() == 1);
+                WaitReadServiceIdle(service);
+                EXPECT(service.GetStats().submitted_reads == 1);
+                EXPECT(service.GetStats().completed_reads == 1);
+                system_b.Shutdown();
+                EXPECT(service.GetBroker().GetTaskCount() == 0);
+            }
+            else
+            {
+                WaitReadServiceIdle(service);
+                EXPECT(service.GetStats().submitted_reads == 1);
+                EXPECT(service.GetStats().completed_reads == 1);
+                system_a.Shutdown();
+                EXPECT(service.GetBroker().GetTaskCount() == 1);
+                system_b.Shutdown();
+                EXPECT(service.GetBroker().GetTaskCount() == 0);
+            }
+
+            scene::SetDefaultModelAssetRegistry(nullptr);
+        }
+        manager.Stop();
+        filesystem::FileDelete(file_path);
+    }
+
+    void TestTwoProductionWorldsShareRead()
+    {
+        const OSString root = OS_TEXT("ModelStreamingTwoWorldTmp");
+        filesystem::DeletePath(root);
+        EXPECT(filesystem::MakePath(root));
+        RunTwoWorldReadScenario(root + OS_TEXT("/shared.dat"), false, false);
+        RunTwoWorldReadScenario(root + OS_TEXT("/cancel_one.dat"), true, false);
+        RunTwoWorldReadScenario(root + OS_TEXT("/cancel_last.dat"), false, true);
+        filesystem::DeletePath(root);
+    }
 
     // ── 判据 1：构造即自洽，析构可重入 ────────────────────────────────────
 
@@ -381,6 +529,7 @@ int main(int argc, char **argv)
     TestEmptyGeometryPlaceholderConverges();
     TestAsyncGeometryKeepsWaiting();
     TestMixedReadyAndFailedConverges();
+    TestTwoProductionWorldsShareRead();
 
     if (g_fail > 0)
     {

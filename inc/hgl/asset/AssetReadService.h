@@ -32,6 +32,18 @@ namespace hgl::asset
         ValueArray<Job> jobs;
         bool accepting = true;
 
+    public:
+        struct ReadStats
+        {
+            uint64 submitted_reads = 0;
+            uint64 completed_reads = 0;
+            uint64 failed_reads = 0;
+            uint64 cancelled_reads = 0;
+        };
+
+    private:
+        ReadStats read_stats;
+
         int FindJob(FileLoadId file_id)const;
         bool ExecuteSubmit(AssetTaskId task, uint64 generation,
                            const AnsiString &identity);
@@ -60,6 +72,7 @@ namespace hgl::asset
         const AssetRequestBroker &GetBroker()const { return broker; }
         int GetJobCount()const { return jobs.GetCount(); }
         bool IsAccepting()const { return accepting; }
+        const ReadStats &GetStats()const { return read_stats; }
 
     public: // LoadedFileHandler
         void OnFileLoaded(const FileLoadTicket &ticket, LoadedFile *file) override;
