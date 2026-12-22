@@ -199,13 +199,17 @@ namespace hgl::scene
         EnvironmentAsset *asset = Attach(std::move(const_cast<EnvironmentSpec&>(temp_asset.GetSpec())), label);
 
         if (asset)
+        {
+            const char *env_name = asset->GetEnvironmentName().IsEmpty()
+                                 ? "<unnamed>" : asset->GetEnvironmentName().c_str();
+            const char *mode_name = hgl::asset::generated::AssetEnumName_SkyMode(
+                                        asset->GetSpec().ambient.mode.present
+                                            ? asset->GetSpec().ambient.mode.value
+                                            : SkyMode::SHLightOnly);
             MLogInfoF(SceneAsset,"[EnvironmentAssetRegistry] 环境已加载: {} name={} mode={}",
-                     label ? label : OS_TEXT("<memory>"),
-                     asset->GetEnvironmentName().c_str(),
-                     hgl::asset::generated::AssetEnumName_SkyMode(
-                         asset->GetSpec().ambient.mode.present
-                             ? asset->GetSpec().ambient.mode.value
-                             : SkyMode::SHLightOnly));
+                     label ? label : OS_TEXT("<memory>"), env_name,
+                     mode_name ? mode_name : "<unknown>");
+        }
 
         return asset;
     }
@@ -245,13 +249,17 @@ namespace hgl::scene
         EnvironmentAsset *asset = Attach(std::move(const_cast<EnvironmentSpec&>(temp_asset.GetSpec())), label);
 
         if (asset)
+        {
+            const char *env_name = asset->GetEnvironmentName().IsEmpty()
+                                 ? "<unnamed>" : asset->GetEnvironmentName().c_str();
+            const char *mode_name = hgl::asset::generated::AssetEnumName_SkyMode(
+                                        asset->GetSpec().ambient.mode.present
+                                            ? asset->GetSpec().ambient.mode.value
+                                            : SkyMode::SHLightOnly);
             MLogInfoF(SceneAsset,"[EnvironmentAssetRegistry] 环境已加载(FlatBuffers): {} name={} mode={}",
-                     label ? label : OS_TEXT("<memory>"),
-                     asset->GetEnvironmentName().c_str(),
-                     hgl::asset::generated::AssetEnumName_SkyMode(
-                         asset->GetSpec().ambient.mode.present
-                             ? asset->GetSpec().ambient.mode.value
-                             : SkyMode::SHLightOnly));
+                     label ? label : OS_TEXT("<memory>"), env_name,
+                     mode_name ? mode_name : "<unknown>");
+        }
 
         return asset;
     }
@@ -302,13 +310,16 @@ namespace hgl::scene
         EnvironmentAsset *asset = Attach(std::move(const_cast<EnvironmentSpec&>(temp_asset.GetSpec())), path.c_str());
 
         if (asset)
+        {
+            const char *env_name = asset->GetEnvironmentName().IsEmpty()
+                                 ? "<unnamed>" : asset->GetEnvironmentName().c_str();
+            const char *mode_name = hgl::asset::generated::AssetEnumName_SkyMode(
+                                        asset->GetSpec().ambient.mode.present
+                                            ? asset->GetSpec().ambient.mode.value
+                                            : SkyMode::SHLightOnly);
             MLogInfoF(SceneAsset,"[EnvironmentAssetRegistry] 环境已加载: {} name={} mode={}",
-                     path.c_str(),
-                     asset->GetEnvironmentName().c_str(),
-                     hgl::asset::generated::AssetEnumName_SkyMode(
-                         asset->GetSpec().ambient.mode.present
-                             ? asset->GetSpec().ambient.mode.value
-                             : SkyMode::SHLightOnly));
+                     path.c_str(), env_name, mode_name ? mode_name : "<unknown>");
+        }
 
         return asset;
     }

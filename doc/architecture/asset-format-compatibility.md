@@ -24,6 +24,21 @@
 - `PrimitiveAssetSpec` 与解析头/实现留在资产数据域；用途枚举移出运行时 `PrimitiveAsset.h`，旧 Vulkan 路径为登记过的转发头。
 - `inc/hgl/asset/generated/GeometryMeta.gen.h` 与 AssetGen 配置改用数据头；独立程序 `TestAssetPlanningStandalone` 只链接 `ULRE.Asset.Data` 与基础库即可解析几何、图元、模型包、抽取依赖并检测依赖环。
 
+## A03 验收收口（几何/图元拆分之后）
+
+### 目标与头文件归属
+
+- `ULRE.Asset.Data` 的清单成员均已核对；目标元数据依赖闭包为 Scene.Core、Render.Contracts、ShaderMaterialData、CMCore/CMMath/CMAssetsManage 等数据/基础库，不链接 Scene.Vulkan、Render.Vulkan 或 ECS。
+- 扫描 Asset.Data 清单源文件与头文件的直接包含：没有 Vulkan、Render.Vulkan、ECS 或 GraphicsContext 引用；唯一渲染层包含是 `PrimitiveAssetSpec.h` 对后端无关 `render/contracts/PrimitiveType.h` 的使用，符合契约依赖。
+- 几何/图元的纯规格和 TOML 解析位于 `Asset.Data`；几何创建、VkFormat 映射、注册与 GPU 对象留在 `Scene.Vulkan`。材质数据块、引用集、纹理配置、纹理数组规格/加载、环境、关卡、骨骼与碰撞文件均在 Asset.Data 清单内，设备注册表/上传对象留在 Scene.Vulkan。
+
+### 版本与旧产物验证
+
+- 不修改持久化格式、版本或字段。包摘要、材质数据块/引用集/纹理配置、环境、关卡、纹理数组的测试覆盖旧 schema 读入或未知版本拒绝；几何、图元测试覆盖其当前 schema 和非法输入。
+- 本轮实际构建并运行 14 项无设备测试全部通过：`TestMaterialDataBlockCodec`、`TestMaterialDataReferenceSet`、`TestMaterialTextureConfiguration`、`TestTextureArraySpec`、`TestEnvironmentAssetURI`、`TestGeometryAssetFile`、`TestPrimitiveAssetFile`、`TestLevelFile`、`TestAssetLoadGraph`、`TestModelDependencyExtractor`、`TestPackSummary`、`TestAssetPlanningStandalone`、`TestModelLoadPlan`、`TestStaticMeshModelProgressive`。
+- 收口时修复两处迁移后验证暴露的问题：`TestPrimitiveAssetFile` 显式使用 `hgl::render::PrimitiveType` 命名空间；未命名环境资产在成功日志中不再把空 `AnsiString::c_str()` 传给格式化器导致调试运行中断（仅修正日志，不改解析结果）。
+- 已构建相关 GPU 消费者 `TestLevelLoadGPU`、`TestGeometryRetireGPU` 与 `ULRE.Scene.Vulkan`/`ULRE.ECS.Render.Vulkan`；本包未运行这些 GPU 用例或进行画面比较。骨骼、碰撞由模型依赖/渐进解析测试和源码归属核对覆盖，没有单独的二进制旧样本夹具；不据此宣称外部存量资产已全部清点。
+
 ## 后续保护要求
 
-若后续为上述拆分调整格式，必须先登记字段、生产者/消费者与回滚点，落实新写双读、转换或重烘和旧样本测试；存量未清点为零前不删除旧读路径。当前只读验证继续复用 `TestModelDependencyExtractor`、`TestAssetLoadGraph`、`TestModelLoadPlan` 与新增 `TestAssetPlanningStandalone`。
+若后续为上述拆分调整格式，必须先登记字段、生产者/消费者与回滚点，落实新写双读、转换或重烘和旧样本测试；存量未清点为零前不删除旧读路径。当前只读验证继续复用上述 14 项测试，并在涉及 GPU 资产注册的包中运行对应消费者。

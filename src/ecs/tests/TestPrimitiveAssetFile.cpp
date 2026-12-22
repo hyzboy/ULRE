@@ -6,6 +6,7 @@
 
 using namespace hgl;
 using namespace hgl::scene;
+using namespace hgl::render;
 
 namespace
 {
