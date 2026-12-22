@@ -2,6 +2,7 @@
 #include <hgl/ecs/render/SystemGroupPolicy.h>
 #include<hgl/ecs/core/render/PhaseGraph.h>
 #include<hgl/ecs/core/system/SystemGroup.h>
+#include<hgl/render/planning/PassPlan.h>
 #include<hgl/ecs/render/vulkan/Context.h>
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/systems/render/frame/RenderSystemCore.h>
@@ -303,18 +304,25 @@ namespace hgl
             //      gizmo 被后续普通图元盖掉。
             //   2) N× 重录：旧逻辑「每活动组一个 slice、slice 不做组过滤」，
             //      导致整段绘制区间按活动组数量重复录制。
-            static const ExecutionPhase kFixedSegments[] =
-            {
-                ExecutionPhase::RenderDrawSubmit,
-                ExecutionPhase::RenderDebug,
-                ExecutionPhase::RenderUI2D,
-                ExecutionPhase::RenderOverlay,
-                ExecutionPhase::RenderStat,
-            };
+            static_assert(static_cast<int32_t>(ExecutionPhase::RenderDrawSubmit)
+                              == render::planning::kPhaseRenderDrawSubmit, "pass plan phase parity: DrawSubmit");
+            static_assert(static_cast<int32_t>(ExecutionPhase::RenderDebug)
+                              == render::planning::kPhaseRenderDebug, "pass plan phase parity: Debug");
+            static_assert(static_cast<int32_t>(ExecutionPhase::RenderUI2D)
+                              == render::planning::kPhaseRenderUI2D, "pass plan phase parity: UI2D");
+            static_assert(static_cast<int32_t>(ExecutionPhase::RenderOverlay)
+                              == render::planning::kPhaseRenderOverlay, "pass plan phase parity: Overlay");
+            static_assert(static_cast<int32_t>(ExecutionPhase::RenderStat)
+                              == render::planning::kPhaseRenderStat, "pass plan phase parity: Stat");
 
-            for (const ExecutionPhase phase : kFixedSegments)
+            const render::planning::RenderPassPlan plan =
+                render::planning::BuildFixedRenderPassPlan();
+
+            for (int i = 0; i < plan.slices.GetCount(); ++i)
             {
-                graph.Add(PhaseSlice(phase, phase));
+                const render::planning::RenderPassSlice &slice = plan.slices[i];
+                graph.Add(PhaseSlice(static_cast<ExecutionPhase>(slice.start_phase),
+                                     static_cast<ExecutionPhase>(slice.end_phase)));
             }
 
             return graph;
