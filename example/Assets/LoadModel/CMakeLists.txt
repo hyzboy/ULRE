@@ -1,7 +1,10 @@
 # Uses CreateProject macro from example/CMakeLists.txt.
 
-CreateProject(LoadModel   LoadModel.cpp)
+ulre_example_project(LoadModel
 
+    SOURCES LoadModel.cpp
+
+    LIBS ULRE.Work ULRE.ECS.Render.Vulkan ULRE.ECS.Render ULRE.ECS.Core ULRE.Render.Vulkan ULRE.Scene.Vulkan ULRE.Scene.Assets ULRE.Scene.Core ULRE.ShaderMaterialData CMCore CMCoreType CMHash ${HGL_MATH_LIB})
 if(TARGET GLTFConvert)
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_Interpreter_FOUND)
