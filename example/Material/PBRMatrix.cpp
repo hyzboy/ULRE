@@ -12,6 +12,7 @@
 //   PBRM_PITCH / PBRM_YAW / PBRM_DIST / PBRM_TX / PBRM_Z  相机覆盖（敏感性对照）。
 
 #include<hgl/app/WorkManager.h>
+#include<hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/scene/geo/GeometryBufferPool.h>
 #include<hgl/scene/vulkan/assets/PrimitiveAsset.h>
 #include<hgl/scene/geo/GeometryCreater.h>
@@ -336,3 +337,4 @@ int os_main(int argc, os_char **argv)
     return RunFramework<PBRMatrixApp>(
         OS_TEXT("PBR Matrix 10x10 - Filament materials.spheres"), argc, argv, 1280, 720);
 }
+

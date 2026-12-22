@@ -7,6 +7,7 @@
 // Metallic/roughness gradients control material properties.
 
 #include<hgl/app/WorkManager.h>
+#include<hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/scene/geo/GeometryBufferPool.h>
 #include<hgl/scene/vulkan/assets/PrimitiveAsset.h>
 #include<hgl/scene/vulkan/assets/GeometryPreset.h>
@@ -560,3 +561,4 @@ int os_main(int argc, os_char **argv)
 {
     return RunFramework<PBRMeshTextureArrayGridApp>(OS_TEXT("Standard BuiltinGeometry x Albedo+Normal 10x10"), argc, argv, 1280, 720);
 }
+

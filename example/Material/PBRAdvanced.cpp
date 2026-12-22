@@ -14,6 +14,7 @@
 //   PBRADV_PITCH / PBRADV_YAW / PBRADV_DIST / PBRADV_TX / PBRADV_TZ  相机覆盖（敏感性对照）。
 
 #include<hgl/app/WorkManager.h>
+#include<hgl/scene/vulkan/GraphicsContext.h>
 #include<hgl/scene/geo/GeometryBufferPool.h>
 #include<hgl/scene/vulkan/assets/PrimitiveAsset.h>
 #include<hgl/scene/geo/GeometryCreater.h>
@@ -339,3 +340,4 @@ int os_main(int argc, os_char **argv)
     return RunFramework<PBRAdvancedApp>(
         OS_TEXT("PBR Advanced 4x10 - Filament ClearCoat/Sheen/Aniso/SubSurface"), argc, argv, 1280, 720);
 }
+

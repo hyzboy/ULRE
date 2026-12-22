@@ -16,6 +16,7 @@
 //       用于直观验证"异步加载完成 → 显存就绪 → 材质切换"这条链路。
 
 #include <hgl/app/WorkManager.h>
+#include <hgl/scene/vulkan/GraphicsContext.h>
 #include <hgl/asset/LoadedFileManager.h>
 #include <hgl/scene/vulkan/assets/PrimitiveAsset.h>
 #include <hgl/scene/geo/GeometryCreater.h>
