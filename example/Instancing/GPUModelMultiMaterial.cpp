@@ -1,3 +1,4 @@
+#include<hgl/scene/vulkan/GraphicsContext.h>
 #include <hgl/app/WorkManager.h>
 #include <hgl/app/AppExit.h>
 #include <hgl/ecs/components/GPUModelRefComponent.h>

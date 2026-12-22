@@ -3,6 +3,7 @@
 // material recipe, and per-entity PBRSurface data rows.
 // GIMM_GPU_CHECK=1 with GIMM_FRAMES>=14 validates the ten GPU mesh buckets.
 
+#include<hgl/scene/vulkan/GraphicsContext.h>
 #include <hgl/app/WorkManager.h>
 #include <hgl/app/AppExit.h>
 #include <hgl/scene/geo/GeometryBufferPool.h>

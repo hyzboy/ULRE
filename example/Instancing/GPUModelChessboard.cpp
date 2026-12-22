@@ -32,6 +32,7 @@
 //   CB_YAW/CB_PITCH/CB_DIST/CB_TX/CB_TY/CB_TZ  相机覆盖（取景迭代，无需重编）
 
 #include<hgl/app/WorkManager.h>
+#include<hgl/scene/vulkan/assets/ModelAsset.h>
 #include<hgl/scene/vulkan/assets/ModelTemplateManager.h>
 #include<hgl/scene/vulkan/assets/PrimitiveAsset.h>
 #include<hgl/scene/geo/InlineGeometry.h>

@@ -104,6 +104,7 @@ target_link_libraries(ULRE.Scene.Vulkan
         ULRE.MeshOptimizer
         CMAssetsManage
         CMUtil
+        CM2D
         CMCore
         CMMath
         ULRE.Debug

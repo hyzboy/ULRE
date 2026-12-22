@@ -4,6 +4,7 @@
 // GID_GPU_CHECK=1 with GID_FRAMES>=14 validates GPU rows; GID_SPLIT_PIPELINE=1
 // additionally splits the same mesh into two incompatible pipeline batches.
 
+#include<hgl/scene/vulkan/GraphicsContext.h>
 #include <hgl/app/WorkManager.h>
 #include <hgl/app/AppExit.h>
 #include <hgl/scene/geo/GeometryBufferPool.h>
