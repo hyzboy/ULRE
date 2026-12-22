@@ -39,3 +39,18 @@ Evidence: `TestImpostorLod` checks loading/completed/disabled facts, and
 `TestImpostorViews`, `TestImpostorBillboardGPU`, `TestImpostorGpuBatchGPU`,
 `TestImpostorAssetLoadGPU`, `TestImpostorShadowGPU` preserve dedicated view,
 batch, loading and shadow behavior.
+
+## Lines (O10)
+
+`LineRenderPipeline`, `SimpleLineRenderPipeline` and `DebugLineShapeManager`
+export distinct `Line`, `SimpleLine` and `DebugLine` family facts. The two line
+pipelines remain separate (LineQuad screen-space width versus LineList 1px),
+and DebugLine keeps its own buffer/readiness path. Existing collect stats,
+line counts, depth configuration and GPU buffers are unchanged.
+
+Evidence: `TestSimpleLineContract` checks separate family facts and empty
+non-drawable state; `TestLineUseGateGPU`, `TestLineGrowthGPU`,
+`TestDebugLineShapeContract` and `TestPipelineRetireGPU` preserve line use
+gates, growth/retirement and debug-line behavior. `TestLineShapeGenerator`
+still has its pre-existing RetroCamera outline assertion failures (LSG-41),
+unrelated to this change.

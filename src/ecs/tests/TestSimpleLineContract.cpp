@@ -95,6 +95,24 @@ namespace
               "SLP-8 超过 kSimpleLineMaxLines 必须拒绝（防止 vertex_count 溢出）");
     }
 
+    void TestFamilyFacts()
+    {
+        SimpleLineRenderPipeline simple(nullptr);
+        LineRenderPipeline line(nullptr);
+        presentation::FamilyPresentationFacts simple_facts{};
+        presentation::FamilyPresentationFacts line_facts{};
+        Check(simple.GetPresentationFacts(simple_facts)
+              && simple_facts.family == presentation::PresentationFamily::SimpleLine
+              && !simple_facts.visible && !simple_facts.drawable
+              && simple_facts.item_count == 0u,
+              "SLP-25 空 SimpleLine 只导出独立家庭事实且不可绘制");
+        Check(line.GetPresentationFacts(line_facts)
+              && line_facts.family == presentation::PresentationFamily::Line
+              && line_facts.family != simple_facts.family
+              && !line_facts.visible && !line_facts.drawable,
+              "SLP-26 Line 与 SimpleLine 事实保持独立且不合并管线");
+    }
+
     void TestSourceContracts()
     {
         AnsiString simple_cpp;
@@ -162,6 +180,7 @@ namespace
 int main()
 {
     TestDispatchPlanBoundaries();
+    TestFamilyFacts();
     TestSourceContracts();
 
     if (g_failed > 0)

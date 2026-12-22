@@ -3,6 +3,7 @@
 #include <hgl/ecs/support/line/LineShapeTypes.h>
 #include <hgl/ecs/support/line/LineBufferCommon.h>
 #include <hgl/ecs/support/pipeline/RenderPipelineBase.h>
+#include <hgl/ecs/render/FamilyPresentationFacts.h>
 #include <hgl/mtl/PipelineConfig.h>
 #include <hgl/mtl/MeshShaderLimits.h>
 #include <hgl/type/ManagedArray.h>
@@ -165,6 +166,19 @@ namespace hgl::ecs
         uint32_t GetTotalLineCount() const { return total_line_count_; }
         bool IsDrawReady() const { return line_buffer_.draw_ready; }
         bool IsBufferDirty() const { return buffer_dirty_; }
+        bool GetPresentationFacts(presentation::FamilyPresentationFacts &out) const
+        {
+            out = presentation::FamilyPresentationFacts{};
+            out.family = presentation::PresentationFamily::DebugLine;
+            out.stable_id = 1u;
+            out.pass_slot = RenderPassSlot::Main;
+            out.pass_route = RenderPassRoute::Color;
+            out.revision = next_generation_;
+            out.item_count = total_line_count_;
+            out.visible = GetShapeCount() > 0u;
+            out.drawable = line_buffer_.draw_ready && total_line_count_ > 0u;
+            return true;
+        }
     };
 
     /// 从世界管线注册表取 DebugLineShapeManager（未注册或世界为空返回 nullptr）。

@@ -3,6 +3,7 @@
 #include<hgl/mtl/MtlIncludes.h>
 
 #include <hgl/ecs/support/pipeline/RenderPipelineBase.h>
+#include <hgl/ecs/render/FamilyPresentationFacts.h>
 #include <hgl/ecs/support/line/LineBufferCommon.h>
 #include <hgl/common/RenderOptions.h>
 #include <hgl/render/vulkan/buffer/TypedArrayView.h>
@@ -172,6 +173,20 @@ namespace hgl::ecs
 
         /// Collect phase statistics (after RunCollect)
         const LineCollectStats& GetCollectStats() const { return stats_; }
+
+        bool GetPresentationFacts(presentation::FamilyPresentationFacts &out) const
+        {
+            out = presentation::FamilyPresentationFacts{};
+            out.family = presentation::PresentationFamily::Line;
+            out.stable_id = 1u;
+            out.pass_slot = RenderPassSlot::Main;
+            out.pass_route = RenderPassRoute::Color;
+            out.revision = total_line_count_;
+            out.item_count = total_line_count_;
+            out.visible = stats_.visible_components > 0u;
+            out.drawable = total_line_count_ > 0u;
+            return true;
+        }
 
         // ---- L3 acceptance diagnostics ----
         //
