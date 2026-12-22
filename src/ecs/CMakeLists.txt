@@ -525,6 +525,20 @@ add_executable(TestHeadlessGameplayWorld tests/TestHeadlessGameplayWorld.cpp)
 target_link_libraries(TestHeadlessGameplayWorld PRIVATE ULRE.ECS.Core)
 set_target_properties(TestHeadlessGameplayWorld PROPERTIES FOLDER "ULRE/Tests/ECS")
 
+add_executable(TestHeadlessWorldTransforms tests/TestHeadlessWorldTransforms.cpp)
+target_link_libraries(TestHeadlessWorldTransforms PRIVATE ULRE.ECS.Core)
+set_target_properties(TestHeadlessWorldTransforms PROPERTIES FOLDER "ULRE/Tests/ECS")
+
+add_test(NAME TestECSCoreBoundary COMMAND TestECSCoreBoundary
+    WORKING_DIRECTORY ${ULRE_RUNTIME_PATH})
+set_tests_properties(TestECSCoreBoundary PROPERTIES LABELS "ecs;architecture" TIMEOUT 30)
+add_test(NAME TestHeadlessGameplayWorld COMMAND TestHeadlessGameplayWorld
+    WORKING_DIRECTORY ${ULRE_RUNTIME_PATH})
+set_tests_properties(TestHeadlessGameplayWorld PROPERTIES LABELS "ecs;physics" TIMEOUT 30)
+add_test(NAME TestHeadlessWorldTransforms COMMAND TestHeadlessWorldTransforms
+    WORKING_DIRECTORY ${ULRE_RUNTIME_PATH})
+set_tests_properties(TestHeadlessWorldTransforms PROPERTIES LABELS "ecs;world" TIMEOUT 30)
+
 add_ecs_test(TestTransformFlatStorage tests/TestTransformFlatStorage.cpp)
 
 if(ULRE_ENABLE_DEBUG_BRIDGE)

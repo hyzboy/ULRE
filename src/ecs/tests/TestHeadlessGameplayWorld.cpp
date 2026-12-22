@@ -94,8 +94,9 @@ int main()
     }
 
     // 3. 验证实体销毁自动回收空间行
-    world.DestroyEntity(child);
-    if (IsValidTransformID(world.Spatial().GetTransformID(child->GetEntityID())))
+    const EntityID child_id = child->GetEntityID();
+    world.DestroyEntity(child_id);
+    if (IsValidTransformID(world.Spatial().GetTransformID(child_id)))
     {
         GLogError(u8"[HeadlessGameplay] 实体销毁后未回收空间变换行");
         return 6;
