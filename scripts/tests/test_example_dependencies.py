@@ -44,6 +44,18 @@ class ExampleDependencyCheckTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0, output)
         self.assertIn("Module boundary violation", output)
 
+    def test_cmake_fixture_rejects_jolt_physics_in_off_form(self):
+        result = self.configure_cmake_fixture(
+            "set(ULRE_ENABLE_SHADER_PROGRAM_BUILD OFF)\n"
+            "set(ULRE_ENABLE_JOLT OFF)\n"
+            "add_library(ULRE.World.Physics INTERFACE)\n"
+            "add_library(Demo INTERFACE)\n"
+            "set_property(GLOBAL APPEND PROPERTY ULRE_DECLARED_EXAMPLE_TARGETS Demo)\n"
+        )
+        output = result.stdout + result.stderr
+        self.assertNotEqual(result.returncode, 0, output)
+        self.assertIn("OFF form must not define ULRE.World.Physics", output)
+
     def test_cmake_fixture_rejects_shader_build_in_off_form(self):
         result = self.configure_cmake_fixture(
             "set(ULRE_ENABLE_SHADER_PROGRAM_BUILD OFF)\n"
@@ -97,6 +109,17 @@ class ExampleDependencyCheckTests(unittest.TestCase):
             "ulre_example_project(Demo SOURCES Demo.cpp LIBS CMCore)\n"
         )
         self.assertTrue(any("legacy CreateProject" in e for e in check_repo(root)))
+
+    def test_jolt_physics_requires_capability(self):
+        root = self.make_repo(
+            "ulre_example_project(Demo SOURCES Demo.cpp LIBS ULRE.World.Physics)\n"
+        )
+        self.assertTrue(any("without JOLT capability" in e for e in check_repo(root)))
+        root_with_cap = self.make_repo(
+            "ulre_example_project(Demo SOURCES Demo.cpp LIBS ULRE.World.Physics "
+            "CAPABILITIES JOLT)\n"
+        )
+        self.assertEqual(check_repo(root_with_cap), [])
 
     def test_shader_program_build_requires_capability(self):
         root = self.make_repo(

@@ -4,6 +4,10 @@ if(NOT ULRE_ENABLE_SHADER_PROGRAM_BUILD AND TARGET ULRE.ShaderProgramBuild)
     message(FATAL_ERROR "OFF form must not define ULRE.ShaderProgramBuild")
 endif()
 
+if(NOT ULRE_ENABLE_JOLT AND TARGET ULRE.World.Physics)
+    message(FATAL_ERROR "OFF form must not define ULRE.World.Physics")
+endif()
+
 get_property(_ulre_declared_example_targets GLOBAL PROPERTY ULRE_DECLARED_EXAMPLE_TARGETS)
 foreach(_ulre_example_target IN LISTS _ulre_declared_example_targets)
     if(TARGET ${_ulre_example_target})

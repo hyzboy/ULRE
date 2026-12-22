@@ -27,19 +27,11 @@
 
 ## 2. 依赖与构建集成
 
-- `src/ecs/CMakeLists.txt`：
-
-  ```cmake
-  find_package(Jolt CONFIG REQUIRED)
-  target_link_libraries(ULRE.ECS PUBLIC Jolt::Jolt)
-  ```
-
-  ULRE.ECS 以 PUBLIC 方式链接，范例与测试目标自动获得 Jolt 头文件与库。
-- 测试目标（同文件）：
-  - `add_ecs_test(TestJoltPhysicsIntegration tests/TestJoltPhysicsIntegration.cpp LIBS Jolt::Jolt)`
-  - `add_ecs_test(TestPhysicsScenarios ...)`（同时编译 `PhysicsScenarios.cpp`）
-  - ctest 属性：`LABELS "ecs;physics;jolt"`，`TIMEOUT 60/120`。
-- GUI 范例：`example/Physics/CMakeLists.txt` 用统一 `CreateProject` 宏注册 4 个可执行目标，每个目标额外编译 `../../src/ecs/tests/PhysicsScenarios.cpp`（场景层与测试共用同一份实现）。
+- 根 `CMakeLists.txt` 提供 `ULRE_ENABLE_JOLT`（默认 `ON`）与 `ULRE_REQUIRE_JOLT`（默认 `OFF`）。需要物理的产品显式选择开启；关闭时跳过 Jolt 包发现、`ULRE.World.Physics`、物理示例和物理测试。
+- `src/ecs/CMakeLists.txt` 仅在 `ULRE_ENABLE_JOLT=ON` 时发现 Jolt 并构建 `ULRE.World.Physics`；后者公开依赖 `ULRE.World.Core` 与 `Jolt::Jolt`，不向 ECS 内核、渲染或组装层传递依赖。
+- 应用在世界中显式调用 `InstallJoltPhysics(&ctx)`；物理系统不会由默认系统或渲染组件自动安装。
+- 测试目标：`TestJoltPhysicsIntegration`、`TestPhysicsScenarios` 只在开启物理时注册，ctest 标签为 `"ecs;physics;jolt"`，超时 `60/120` 秒。
+- 物理范例：`example/Physics/CMakeLists.txt` 通过 `ulre_example_project(... CAPABILITIES JOLT)` 声明能力，每个目标额外编译 `../../src/ecs/tests/PhysicsScenarios.cpp`（场景层与测试共用同一份实现）。
 - 引擎核心不出现 `JPH::` 类型泄漏：`JoltPhysicsSystem.h` 仅前向声明 `JPH::BodyInterface / JPH::PhysicsSystem`，实例由 **PIMPL（`class Impl`）** 持有；对外接口全部使用 `math::Vector3f`、`glm::quat`、`EntityID`、整型编码的 `body_id` 等 HGL/ECS 类型。
 
 ---
@@ -220,9 +212,8 @@ GUI 公共支撑：`example/Physics/PhysicsAppCommon.h`（header-only `PhysicsVi
 ## 11. 快速上手
 
 ```cpp
-// 1. 注册并初始化物理系统
-auto physics = ctx.RegisterSystem<hgl::ecs::JoltPhysicsSystem>();
-physics->Initialize();
+// 1. 显式选装物理系统（重复调用返回已有实例）
+auto physics = hgl::ecs::InstallJoltPhysics(&ctx);
 
 // 2. 用场景层搭世界（或直接给实体挂代理 + 刚体组件）
 auto sc = hgl::ecs::BuildBoxStackingScenario(&ctx);
@@ -236,9 +227,12 @@ if (physics->Raycast(origin, dir, 100.0f, hit) && hit.entity)
 构建与运行（Windows / Debug）：
 
 ```powershell
-cmake -B build -S .
+cmake -B build -S . -DULRE_ENABLE_JOLT=ON
 cmake --build build --target Physics01BoxStacking --config Debug   # 02/03/04 同理
 ctest --test-dir build -C Debug -R "TestJolt|TestPhysicsScenarios" --output-on-failure
+
+# 不需要物理的产品：不配置、不编译、不部署 Jolt
+cmake -B build-no-physics -S . -DULRE_ENABLE_JOLT=OFF
 ```
 
 范例可执行文件输出在 `build\out\Windows_64_Debug\`。
