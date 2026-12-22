@@ -558,6 +558,14 @@ int main()
             if (!Check(sc_rt != nullptr, "R1-E 交换链目标必须创建成功"))
                 break;
 
+            const auto record_empty_pass = [](RenderCmdBuffer *cmd, SwapchainRenderTarget *target)
+            {
+                if (!cmd->BeginRendering(target))
+                    return false;
+                cmd->EndRenderingPresent(target);
+                return true;
+            };
+
             // 正常帧基线。
             if (!Check(sc_rt->NextFrame(), "R1-E 正常下一帧必须可 acquire"))
                 break;
@@ -565,6 +573,7 @@ int main()
             if (!Check(sc_cmd != nullptr && sc_rt->IsRenderRecordingValid(),
                        "R1-E 正常帧 BeginRender 后录制有效"))
                 break;
+            Check(record_empty_pass(sc_cmd, sc_rt), "R1-E 正常帧最小渲染通道必须把交换链图像转入呈现布局");
             sc_rt->EndRender();
             if (!Check(sc_rt->IsRenderRecordingValid(), "R1-E 正常帧 EndRender 后录制仍有效"))
                 break;
@@ -626,6 +635,7 @@ int main()
             if (!Check(sc_cmd != nullptr && sc_rt->IsRenderRecordingValid(),
                        "R1-E 中途失败重建后下一帧必须可录制"))
                 break;
+            Check(record_empty_pass(sc_cmd, sc_rt), "R1-E 重建恢复帧最小渲染通道必须可录制");
             sc_rt->EndRender();
             if (!Check(sc_rt->IsRenderRecordingValid(), "R1-E 恢复帧录制必须有效"))
                 break;
@@ -642,6 +652,7 @@ int main()
                 if (Check(sc_cmd != nullptr && sc_rt->IsRenderRecordingValid(),
                           "R1-H Present 失败注入帧必须可录制"))
                 {
+                    Check(record_empty_pass(sc_cmd, sc_rt), "R1-H 注入帧最小渲染通道必须可录制");
                     sc_rt->EndRender();
                     ::hgl::render::vulkan::SubmissionFaults::Arm(::hgl::render::vulkan::kSubmissionFaultPresentFail, 1u);
                     const ::hgl::render::vulkan::SubmitResult present_failed = sc_rt->SubmitDetailed(nullptr, 0);
