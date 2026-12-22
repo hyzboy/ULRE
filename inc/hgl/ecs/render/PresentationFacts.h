@@ -2,6 +2,7 @@
 
 #include <hgl/core/EntityID.h>
 #include <hgl/core/ResourceHandle.h>
+#include <hgl/type/ValueArray.h>
 #include <hgl/render/contracts/PrimitiveType.h>
 #include <hgl/render/planning/RenderPassRoute.h>
 #include <hgl/render/planning/RenderPassSlot.h>
@@ -233,5 +234,42 @@ namespace hgl::ecs::presentation
         key.entity_index = facts.entity_id.index;
         key.entity_generation = facts.entity_id.generation;
         return key;
+    }
+
+    /// Read-only candidate built from value-only facts for one pass.
+    struct PresentationCandidate
+    {
+        PresentationFacts facts{};
+        PresentationSortKey sort_key{};
+    };
+
+    /// Filter renderable facts and stable-sort by identity/variant/pass facts.
+    /// No registry, lease, device handle or raw entity pointer is retained.
+    inline void BuildPresentationCandidates(
+        const hgl::ValueArray<PresentationFacts> &facts,
+        const uint32_t pass_slot,
+        const RenderPassRoute pass_route,
+        hgl::ValueArray<PresentationCandidate> &out) noexcept
+    {
+        out.Clear();
+        const int count = facts.GetCount();
+        for (int i = 0; i < count; ++i)
+        {
+            if (!facts[i].IsRenderable())
+                continue;
+
+            PresentationCandidate candidate{};
+            candidate.facts = facts[i];
+            candidate.sort_key = MakePresentationSortKey(facts[i], pass_slot, pass_route);
+
+            int insert = out.GetCount();
+            out.Add(candidate);
+            while (insert > 0 && candidate.sort_key < out[insert - 1].sort_key)
+            {
+                out[insert] = out[insert - 1];
+                --insert;
+            }
+            out[insert] = candidate;
+        }
     }
 }//namespace hgl::ecs::presentation

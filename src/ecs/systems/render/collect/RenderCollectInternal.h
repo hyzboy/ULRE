@@ -18,6 +18,7 @@
 
 #include <hgl/ecs/render/vulkan/Context.h>
 #include <hgl/ecs/components/GeometryData.h>
+#include <hgl/ecs/support/pipeline/PassCandidateExtractor.h>
 #include <hgl/ecs/support/material/MaterialRuntimeTable.h>
 #include <hgl/ecs/support/material/MaterialRuntimePipelineTable.h>
 #include <hgl/scene/GraphTypes.h>
@@ -58,7 +59,9 @@ namespace hgl::ecs
             const AnsiString &ResolveAmbientProviderModule(ECSContext *world);
             uint64_t HashAmbientProviderModule(const AnsiString &name);
 
-            void CollectPrimitiveEntities(ECSContext *world, ValueArray<Entity *> &entities);
+            /// Read-only entity scan: emits stable identities only, never cached raw entity pointers.
+            void CollectPrimitiveCandidates(ECSContext *world,
+                                            ValueArray<pass_prepare::PassCandidateIdentity> &candidates);
 
             void ResolveMaterialFacts(ECSContext *world, EntityID entity_id,
                                       const MaterialRuntimeRow *row,

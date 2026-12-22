@@ -201,15 +201,17 @@ namespace hgl::ecs
     }
 
     void RenderCollectSystem::PreparePrimitiveTemplates(
-        const ValueArray<Entity *> &primitives, int active_mobility_filter,
-        bool ambient_provider_changed, PreparationState &state)
+        const ValueArray<pass_prepare::PassCandidateIdentity> &candidates,
+        const int active_mobility_filter,
+        const bool ambient_provider_changed, PreparationState &state)
     {
         auto &cache = world->Runner().FrameCache();
         MaterialRuntimeTable *runtime_table = world->RenderData().RuntimeMaterials();
         FrameProfileSpan prescan_span(FrameProfileSlot::CollectPreScan);
 
-        for (Entity *entity : primitives)
+        for (const pass_prepare::PassCandidateIdentity &candidate : candidates)
         {
+            Entity *entity = world->GetEntity(candidate.entity_id);
             if (!entity)
                 continue;
 
@@ -300,7 +302,7 @@ namespace hgl::ecs
             {
                 state.any_material_work = true;
                 state.any_pending_resources = true;
-                state.failed_template_preparations.Add(entity);
+                state.failed_template_preparations.Add(candidate.entity_id);
             }
             if (is_batch_carrier)
                 continue;
@@ -426,8 +428,8 @@ namespace hgl::ecs
         // 纯模板载体 = 挂 `GPUModelRefComponent` 但**不挂** `GeometryData` 的实体
         //（整模型根实体：部件几何/材质都在模板池里，CPU 侧没有任何几何副本）。
         // 旧实现只扫 GeometryData 池 ⇒ 这类实体永不入批（模板展开也就永远不执行）。
-        ValueArray<Entity *> primitives;
-        CollectPrimitiveEntities(world, primitives);
+        ValueArray<pass_prepare::PassCandidateIdentity> primitives;
+        CollectPrimitiveCandidates(world, primitives);
 
         // 天光算法热切兜底：ambient provider 名是 program 身份的一部分
         // （EnsureForwardProgram 把它折进 build context），但它不在材质授权代里，
@@ -510,8 +512,9 @@ namespace hgl::ecs
         {
             FrameProfileSpan main_span(FrameProfileSlot::CollectMainLoop);
 
-        for (Entity *entity : primitives)
+        for (const pass_prepare::PassCandidateIdentity &candidate : primitives)
         {
+            Entity *entity = world->GetEntity(candidate.entity_id);
             if (!entity)
                 continue;
 
@@ -646,7 +649,7 @@ namespace hgl::ecs
                 continue;
             }
 
-            if (preparation.failed_template_preparations.Contains(entity))
+            if (preparation.failed_template_preparations.Contains(candidate.entity_id))
             {
                 ++cache.dropped_other;
                 cache.RecordDrop(entity_name, entity_id.index, "RenderCollect",

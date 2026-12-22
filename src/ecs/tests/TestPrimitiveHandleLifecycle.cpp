@@ -1631,6 +1631,26 @@ namespace
         }
     }
 
+    // ── R34：生产收集扫描只输出身份候选，裸指针只在执行循环解析 ────────────
+    void TestR34CandidateIdentityContract()
+    {
+        AnsiString internal_src, system_src, header_src;
+        if (!Check(ReadSource(OS_TEXT("src/ecs/systems/render/collect/RenderCollectInternal.cpp"), internal_src)
+                && ReadSource(OS_TEXT("src/ecs/systems/render/collect/RenderCollectSystem.cpp"), system_src)
+                && ReadSource(OS_TEXT("inc/hgl/ecs/systems/render/collect/RenderCollectSystem.h"), header_src),
+                   "R34 RenderCollect source files must be readable from repository root"))
+            return;
+
+        Check(ContainsToken(internal_src, "ExtractPassCandidates(inputs, result)")
+           && ContainsToken(internal_src, "candidates.Add(result.candidates[i])")
+           && ContainsToken(system_src, "CollectPrimitiveCandidates(world, primitives)")
+           && ContainsToken(system_src, "world->GetEntity(candidate.entity_id)")
+           && !ContainsToken(system_src, "ValueArray<Entity *> primitives")
+           && !ContainsToken(header_src, "ValueArray<Entity *> failed_template_preparations")
+           && ContainsToken(header_src, "ValueArray<EntityID> failed_template_preparations"),
+              "R34 production scan must emit read-only identities and resolve entity pointers only in execution");
+    }
+
     // ── C45B：释放失败责任可跨析构移交（结构契约 + 编译期返回类型）──────────
     void TestReleaseResponsibilityContract()
     {
@@ -1714,6 +1734,7 @@ int main()
     TestBorrowIdentityInvalidationTrap();
     TestGeometryBindingAdapterLifecycle();
     TestR33InlineAndRegistryBinding();
+    TestR34CandidateIdentityContract();
     TestReleaseResponsibilityContract();
 
     if (g_failed != 0)

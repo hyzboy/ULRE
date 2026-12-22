@@ -56,8 +56,13 @@ namespace hgl::ecs
                 return world ? world->RenderData().RuntimeMaterials() : nullptr;
             }
 
-            void CollectPrimitiveEntities(ECSContext *world, ValueArray<Entity *> &entities)
+            void CollectPrimitiveCandidates(ECSContext *world,
+                                            ValueArray<pass_prepare::PassCandidateIdentity> &candidates)
             {
+                candidates.Clear();
+                if (!world)
+                    return;
+
                 pass_prepare::PassCandidateExtractionInputs inputs{};
 
                 ValueArray<GeometryData *> geometry_rows;
@@ -102,11 +107,9 @@ namespace hgl::ecs
                 pass_prepare::ExtractPassCandidates(inputs, result);
 
                 const int candidate_count = result.candidates.GetCount();
+                candidates.Reserve(candidate_count);
                 for (int i = 0; i < candidate_count; ++i)
-                {
-                    if (Entity *entity = world->GetEntity(result.candidates[i].entity_id))
-                        entities.Add(entity);
-                }
+                    candidates.Add(result.candidates[i]);
             }
 
             void ResolveMaterialFacts(ECSContext *world, EntityID entity_id,

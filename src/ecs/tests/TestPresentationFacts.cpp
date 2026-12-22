@@ -174,6 +174,60 @@ int main()
                "sorted order must be main/earlier entity then shadow"))
         return 11;
 
+    {
+        ValueArray<PresentationFacts> facts_input;
+        facts_input.Add(shadow);
+        facts_input.Add(with_resource);
+        facts_input.Add(hidden);
+        PresentationFacts line = with_resource;
+        line.entity_id = EntityID(19u, 1u);
+        line.variant.variant_index = 3u;
+        line.topology.primitive_type = hgl::render::PrimitiveType::Lines;
+        facts_input.Add(line);
+
+        ValueArray<PresentationCandidate> main_candidates;
+        BuildPresentationCandidates(facts_input, RenderPassSlot::Main,
+                                    RenderPassRoute::Color, main_candidates);
+        ValueArray<PresentationFacts> reversed_input;
+        for (int i = facts_input.GetCount() - 1; i >= 0; --i)
+            reversed_input.Add(facts_input[i]);
+
+        ValueArray<PresentationCandidate> main_reversed;
+        BuildPresentationCandidates(reversed_input, RenderPassSlot::Main,
+                                    RenderPassRoute::Color, main_reversed);
+
+        if (!Check(main_candidates.GetCount() == 3
+                && main_candidates.GetCount() == main_reversed.GetCount()
+                && main_candidates[0].facts.entity_id == shadow.entity_id
+                && main_candidates[0].facts.variant.variant_index == 1u
+                && main_candidates[1].facts.entity_id == with_resource.entity_id
+                && main_candidates[1].facts.variant.variant_index == 2u
+                && main_candidates[2].facts.entity_id == line.entity_id
+                && main_candidates[2].facts.variant.variant_index == 3u
+                && main_candidates[2].facts.topology.primitive_type
+                    == hgl::render::PrimitiveType::Lines,
+                   "candidate extraction must filter hidden facts and keep entity/variant facts"))
+            return 13;
+
+        for (int i = 0; i < main_candidates.GetCount(); ++i)
+        {
+            if (!Check(main_candidates[i].sort_key == main_reversed[i].sort_key,
+                       "candidate order must be insertion-independent"))
+                return 14;
+        }
+
+        ValueArray<PresentationCandidate> shadow_candidates;
+        BuildPresentationCandidates(facts_input, RenderPassSlot::Shadow,
+                                    RenderPassRoute::ShadowMap, shadow_candidates);
+        if (!Check(shadow_candidates.GetCount() == 3
+                && shadow_candidates[0].sort_key.pass_slot == RenderPassSlot::Shadow
+                && shadow_candidates[0].sort_key.pass_route == RenderPassRoute::ShadowMap
+                && shadow_candidates[0].facts.variant.purpose
+                    == hgl::scene::PrimitiveVariantPurpose::DepthOnly,
+                   "candidate pass facts must preserve shadow pass route and variant purpose"))
+            return 15;
+    }
+
     GLogInfo(u8"[TestPresentationFacts] presentation facts no-device contract passed");
     return 0;
 }

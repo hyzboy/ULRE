@@ -5,6 +5,7 @@
 #include <hgl/ecs/support/material/MaterialRuntimeTable.h>
 #include <hgl/ecs/support/material/MaterializationEpochState.h>
 #include <hgl/ecs/support/storage/CollectCacheState.h>
+#include <hgl/ecs/support/pipeline/PassCandidateExtractor.h>
 #include <hgl/math/geometry/AABB.h>
 #include <hgl/mtl/ShaderBufferSources.h>
 #include <hgl/type/ValueArray.h>
@@ -158,11 +159,12 @@ namespace hgl::ecs
             bool any_material_work = false;
             bool any_possible_runtime_rows_visible = false;
             bool any_pending_resources = false;
-            ValueArray<Entity *> failed_template_preparations;
+            ValueArray<EntityID> failed_template_preparations;
         };
-        void PreparePrimitiveTemplates(const ValueArray<Entity *> &entities,
-                                       int mobility_filter, bool ambient_provider_changed,
-                                       PreparationState &state);
+        void PreparePrimitiveTemplates(
+            const ValueArray<pass_prepare::PassCandidateIdentity> &candidates,
+            int mobility_filter, bool ambient_provider_changed,
+            PreparationState &state);
 
         /// 阶段 1：前置确保图元实体的 GPUModelRefComponent 与模型模板
         bool EnsurePrimitiveModelTemplate(Entity *entity);
