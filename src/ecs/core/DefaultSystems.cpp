@@ -5,12 +5,10 @@
 #include <hgl/ecs/render/vulkan/SystemGroupInstallers.h>
 #include <hgl/ecs/render/vulkan/TextGroupInstaller.h>
 #include <hgl/ecs/render/vulkan/LineGroupInstaller.h>
+#include <hgl/ecs/render/vulkan/Hierarchy2DGroupInstaller.h>
 #include <hgl/ecs/core/system/SystemGroup.h>
 #include <hgl/ecs/systems/tick/InputSystem.h>
 #include <hgl/ecs/systems/tick/CameraSystem.h>
-#include <hgl/ecs/systems/tick/Transform2DSystem.h>
-#include <hgl/ecs/support/hierarchy2d/CullAndSort2DSystem.h>
-#include <hgl/ecs/support/hierarchy2d/Sprite2DSyncSystem.h>
 #include <hgl/ecs/support/line/DebugLineShapeManager.h>
 #include <hgl/ecs/support/line/DebugLineShapeSystems.h>
 #include <hgl/ecs/support/curve/SceneCurveManager.h>
@@ -150,29 +148,6 @@ namespace
         return true;
     }
 
-    bool InstallHierarchy2DGroup(hgl::ecs::ECSContext* ctx, hgl::render::vulkan::IRenderTarget* /*default_rt*/)
-    {
-        if (!ctx)
-            return false;
-
-        // 2D 层级求值器（tick 相位）：挂载 Transform2D/Layer2D 即懒装
-        auto transform_2d_system = EnsureSystem<hgl::ecs::Transform2DSystem>(ctx);
-        if (transform_2d_system)
-            transform_2d_system->SetWorld(ctx);
-
-        // 剔除 + 排序表（RenderBatch 相位，依赖上者）
-        auto cull_sort_2d = EnsureSystem<hgl::ecs::CullAndSort2DSystem>(ctx);
-        if (cull_sort_2d)
-            cull_sort_2d->SetWorld(ctx);
-
-        // 精灵桥：Sprite2DComponent → 场景管线 UnlitTexture 单位矩形（TickPostCamera）
-        auto sprite_sync = EnsureSystem<hgl::ecs::Sprite2DSyncSystem>(ctx);
-        if (sprite_sync)
-            sprite_sync->SetWorld(ctx);
-
-        return true;
-    }
-
     void RegisterBuiltinSystemGroupInstallers()
     {
         static bool registered = false;
@@ -183,7 +158,7 @@ namespace
         hgl::ecs::RegisterVulkanGroupInstaller(hgl::ecs::SystemGroupName(hgl::ecs::SystemGroupID::Primitive), InstallPrimitiveGroup);
         hgl::ecs::RegisterVulkanGroupInstaller(hgl::ecs::SystemGroupName(hgl::ecs::SystemGroupID::Text),      hgl::ecs::InstallTextGroup);
         hgl::ecs::RegisterVulkanGroupInstaller(hgl::ecs::SystemGroupName(hgl::ecs::SystemGroupID::Line),      hgl::ecs::InstallLineGroup);
-        hgl::ecs::RegisterVulkanGroupInstaller(hgl::ecs::SystemGroupName(hgl::ecs::SystemGroupID::Hierarchy2D), InstallHierarchy2DGroup);
+        hgl::ecs::RegisterVulkanGroupInstaller(hgl::ecs::SystemGroupName(hgl::ecs::SystemGroupID::Hierarchy2D), hgl::ecs::InstallHierarchy2DGroup);
 
         registered = true;
     }
