@@ -24,30 +24,36 @@ namespace
         AssetResidencyBoard board;
         AssetResidencySlotId slot_a = 0, slot_b = 0, slot_texture = 0;
         AssetResidencySlotId other_device = 0, other_version = 0, other_variant = 0;
+        AssetResidencySlotId other_format = 0;
 
         const AssetResidencySubscriptionId w1 = board.Subscribe(
             1, AssetResidencyKind::Geometry, AnsiString("geo/chess.geometry"),
-            AnsiString("high"), 7, &slot_a);
+            AnsiString("high"), 1, 7, &slot_a);
         const AssetResidencySubscriptionId w2 = board.Subscribe(
             1, AssetResidencyKind::Geometry, AnsiString("geo/chess.geometry"),
-            AnsiString("high"), 7, &slot_b);
+            AnsiString("high"), 1, 7, &slot_b);
         const AssetResidencySubscriptionId w3 = board.Subscribe(
             1, AssetResidencyKind::Texture, AnsiString("geo/chess.geometry"),
-            AnsiString("high"), 7, &slot_texture);
+            AnsiString("high"), 1, 7, &slot_texture);
         const AssetResidencySubscriptionId d2 = board.Subscribe(
             2, AssetResidencyKind::Geometry, AnsiString("geo/chess.geometry"),
-            AnsiString("high"), 7, &other_device);
+            AnsiString("high"), 1, 7, &other_device);
         const AssetResidencySubscriptionId v2 = board.Subscribe(
             1, AssetResidencyKind::Geometry, AnsiString("geo/chess.geometry"),
-            AnsiString("high"), 8, &other_version);
+            AnsiString("high"), 1, 8, &other_version);
         const AssetResidencySubscriptionId var2 = board.Subscribe(
             1, AssetResidencyKind::Geometry, AnsiString("geo/chess.geometry"),
-            AnsiString("low"), 7, &other_variant);
+            AnsiString("low"), 1, 7, &other_variant);
+        const AssetResidencySubscriptionId f2 = board.Subscribe(
+            1, AssetResidencyKind::Geometry, AnsiString("geo/chess.geometry"),
+            AnsiString("high"), 2, 7, &other_format);
 
         CHECK(w1 != 0 && w2 != 0 && slot_a == slot_b);
         CHECK(slot_texture != slot_a && other_device != slot_a);
-        CHECK(other_version != slot_a && other_variant != slot_a);
-        CHECK(board.GetSlotCount() == 5 && board.GetSubscriptionCount() == 6);
+        CHECK(other_version != slot_a && other_variant != slot_a && other_format != slot_a);
+        CHECK(board.GetSlotCount() == 6 && board.GetSubscriptionCount() == 7);
+        CHECK(!board.Subscribe(1, AssetResidencyKind::Geometry,
+                               AnsiString("geo/bad.format"), AnsiString("high"), 0, 7));
 
         AssetResidencySnapshot snapshot;
         CHECK(board.GetSlot(slot_a, snapshot));
@@ -77,7 +83,9 @@ namespace
         CHECK(board.GetSubscriptionSlot(d2, other_device));
         CHECK(board.GetSlot(other_version, snapshot) && snapshot.content_version == 8);
         CHECK(board.GetSlot(other_variant, snapshot) && snapshot.variant == AnsiString("low"));
-        CHECK(board.Cancel(w3) && board.Cancel(d2) && board.Cancel(v2) && board.Cancel(var2));
+        CHECK(board.GetSlot(other_format, snapshot) && snapshot.format_version == 2);
+        CHECK(board.Cancel(w3) && board.Cancel(d2) && board.Cancel(v2)
+           && board.Cancel(var2) && board.Cancel(f2));
         CHECK(board.GetSlotCount() == 0 && board.GetSubscriptionCount() == 0);
     }
 
@@ -87,7 +95,7 @@ namespace
         AssetResidencySlotId slot = 0;
         const AssetResidencySubscriptionId sub = board.Subscribe(
             1, AssetResidencyKind::Material, AnsiString("mat/oak.material"),
-            AnsiString("default"), 3, &slot);
+            AnsiString("default"), 1, 3, &slot);
         CHECK(sub != 0);
         CHECK(board.Cancel(sub));
         CHECK(board.GetSlotCount() == 0 && board.GetSubscriptionCount() == 0);
@@ -100,7 +108,7 @@ namespace
         AssetResidencySlotId slot = 0;
         const AssetResidencySubscriptionId sub = board.Subscribe(
             1, AssetResidencyKind::Texture, AnsiString("tex/chess.Tex2D"),
-            AnsiString("srgb"), 4, &slot);
+            AnsiString("srgb"), 1, 4, &slot);
         CHECK(sub != 0);
 
         uint64 generation = 0;
@@ -123,8 +131,42 @@ namespace
 
         AssetResidencySlotId replacement = 0;
         CHECK(board.Subscribe(1, AssetResidencyKind::Texture, AnsiString("tex/chess.Tex2D"),
-                              AnsiString("srgb"), 4, &replacement) != 0);
+                              AnsiString("srgb"), 1, 4, &replacement) != 0);
         CHECK(replacement > slot);
+    }
+
+    void TestDeviceDomainAndUploadGenerationIsolation()
+    {
+        const uint64 domain_a = AllocateAssetDeviceDomain();
+        const uint64 domain_b = AllocateAssetDeviceDomain();
+        CHECK(domain_a != 0 && domain_b != 0 && domain_a != domain_b && domain_b > domain_a);
+
+        AssetResidencyBoard board;
+        AssetResidencySlotId slot_a = 0, slot_b = 0;
+        const AssetResidencySubscriptionId sub_a = board.Subscribe(
+            domain_a, AssetResidencyKind::Geometry, AnsiString("geo/a"),
+            AnsiString("default"), 3, 11, &slot_a);
+        const AssetResidencySubscriptionId sub_b = board.Subscribe(
+            domain_b, AssetResidencyKind::Geometry, AnsiString("geo/a"),
+            AnsiString("default"), 3, 11, &slot_b);
+        CHECK(sub_a != 0 && sub_b != 0 && slot_a != slot_b);
+
+        uint64 generation = 0;
+        CHECK(board.BeginUpload(slot_a, &generation) && generation == 1);
+        CHECK(board.CompleteUpload(slot_a, generation, false));
+        CHECK(board.BeginUpload(slot_a, &generation) && generation == 2);
+        CHECK(!board.CompleteUpload(slot_a, 1, true));
+        CHECK(board.CompleteUpload(slot_a, generation, true));
+        AssetResidencySnapshot snapshot;
+        CHECK(board.GetSlot(slot_a, snapshot)
+           && snapshot.device_id == domain_a
+           && snapshot.format_version == 3
+           && snapshot.content_version == 11
+           && snapshot.upload_generation == 2
+           && snapshot.state == AssetResidencyState::Resident);
+        CHECK(board.GetSlot(slot_b, snapshot)
+           && snapshot.device_id == domain_b
+           && snapshot.upload_generation == 0);
     }
 }
 
@@ -135,6 +177,7 @@ int main()
     TestSharingAndIsolation();
     TestCancelBeforeSubmit();
     TestCancelAfterSubmitRequiresCompletion();
+    TestDeviceDomainAndUploadGenerationIsolation();
 
     if (failures != 0)
         return 1;

@@ -1,4 +1,5 @@
 #include <hgl/scene/vulkan/assets/AssetResidencyBoard.h>
+#include <hgl/sync/Atomic.h>
 
 #include <cstring>
 
@@ -27,6 +28,12 @@ namespace hgl::scene
         }
     }
 
+    uint64 AllocateAssetDeviceDomain() noexcept
+    {
+        static hgl::atom_uint64 next_domain{1};
+        return next_domain++;
+    }
+
     int AssetResidencyBoard::FindSlot(AssetResidencySlotId id) const
     {
         for (int i = 0; i < slots.GetCount(); ++i)
@@ -46,6 +53,7 @@ namespace hgl::scene
     int AssetResidencyBoard::FindShareableSlot(uint64 device_id, AssetResidencyKind kind,
                                                const AnsiString &identity,
                                                const AnsiString &variant,
+                                               uint32_t format_version,
                                                uint64 content_version) const
     {
         for (int i = 0; i < slots.GetCount(); ++i)
@@ -57,6 +65,7 @@ namespace hgl::scene
                 continue;
             if (slot->device_id == device_id
                 && slot->kind == kind
+                && slot->format_version == format_version
                 && slot->content_version == content_version
                 && SameText(slot->identity, identity)
                 && SameText(slot->variant, variant))
@@ -80,12 +89,15 @@ namespace hgl::scene
     AssetResidencySubscriptionId AssetResidencyBoard::Subscribe(
         uint64 device_id, AssetResidencyKind kind,
         const AnsiString &identity, const AnsiString &variant,
-        uint64 content_version, AssetResidencySlotId *out_slot)
+        uint32_t format_version, uint64 content_version,
+        AssetResidencySlotId *out_slot)
     {
-        if (device_id == 0 || content_version == 0 || identity.Length() <= 0)
+        if (device_id == 0 || format_version == 0 || content_version == 0
+            || identity.Length() <= 0)
             return 0;
 
-        int index = FindShareableSlot(device_id, kind, identity, variant, content_version);
+        int index = FindShareableSlot(
+            device_id, kind, identity, variant, format_version, content_version);
         if (index < 0)
         {
             Slot *slot = slots.Create();
@@ -94,6 +106,7 @@ namespace hgl::scene
             slot->kind = kind;
             slot->identity = identity;
             slot->variant = variant;
+            slot->format_version = format_version;
             slot->content_version = content_version;
             if (!MakeCpuResident(slot->residency, content_version))
             {
@@ -251,6 +264,7 @@ namespace hgl::scene
         out.kind = slot->kind;
         out.identity = slot->identity;
         out.variant = slot->variant;
+        out.format_version = slot->format_version;
         out.content_version = slot->content_version;
         out.upload_generation = slot->upload_generation;
         out.state = slot->state;

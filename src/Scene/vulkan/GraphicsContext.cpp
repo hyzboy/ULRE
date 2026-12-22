@@ -645,7 +645,7 @@ namespace hgl::scene
         }
 
         asset_read_service_ = new asset::AssetReadService(loaded_file_manager_);
-        asset_device_domain_ = static_cast<uint64>(reinterpret_cast<uintptr_t>(this));
+        asset_device_domain_ = scene::AllocateAssetDeviceDomain();
 
         // 材质车道可能比 LFM 更早创建（懒启动）：此时补注入，保证文件投递碰到盘。
         if (material_async_lane_)
